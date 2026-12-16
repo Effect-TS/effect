@@ -1,5 +1,5 @@
-import { describe, it } from "@effect/vitest"
-import { Effect, Option } from "effect"
+import { assert, describe, it } from "@effect/vitest"
+import { Effect, Exit, Option } from "effect"
 import {
   Chat,
   ChatAdapter,
@@ -10,7 +10,6 @@ import {
   ChatTest,
   ChatThread
 } from "effect/chat"
-import { Assert } from "effect/testing"
 
 const kinds = { "@": "user", "@&": "role", "#": "channel", "!": "broadcast" } as const
 
@@ -124,10 +123,10 @@ describe("ChatTest", () => {
       userPosts: () => Effect.die("unused"),
       parseMention
     }))
-    Assert.contains(withoutHooks, "unsupported/buttons")
+    assert.include(withoutHooks, "unsupported/buttons")
     for (const name of ["post/refusedFile", "actions/valueRoundTrips", "command/arrives", "retries/retrySafe"]) {
-      Assert.notContains(withoutHooks, name)
-      Assert.contains(ruleNames, name)
+      assert.notInclude(withoutHooks, name)
+      assert.include(ruleNames, name)
     }
   })
 
@@ -139,8 +138,8 @@ describe("ChatTest", () => {
       listed.delete("edit")
       yield* registry.register({ ...adapter, descriptor: { ...adapter.descriptor, capabilities: listed } })
       const failure = yield* Effect.flip(Effect.flatMap(suite, (rules) => rules["unsupported/edit"]))
-      Assert.strictEquals(failure.rule, "unsupported/edit")
-      Assert.strictEquals(failure.actual, "success")
+      assert.strictEqual(failure.rule, "unsupported/edit")
+      assert.strictEqual(failure.actual, "success")
     }).pipe(Effect.provide(ChatTest.layer())))
 
   it.effect("fails a rule whose listed capability fails with Unsupported", () =>
@@ -159,7 +158,7 @@ describe("ChatTest", () => {
           )
       })
       const failure = yield* Effect.flip(Effect.flatMap(suite, (rules) => rules["edit/keepsId"]))
-      Assert.strictEquals(failure.actual, "Unsupported(edit) for a listed capability")
+      assert.strictEqual(failure.actual, "Unsupported(edit) for a listed capability")
     }).pipe(Effect.provide(ChatTest.layer())))
 
   it.effect("post/refusedFile cleans up a refused write that landed", () =>
@@ -175,8 +174,8 @@ describe("ChatTest", () => {
           test.failNext("post", new ChatError.Forbidden({ detail: ChatError.fileRefused }), { landed: true })
       })
       const error = yield* Effect.flip(rules["post/refusedFile"])
-      Assert.strictEquals(error.expected, "no new message")
-      Assert.equals(yield* test.messages(thread), [])
+      assert.strictEqual(error.expected, "no new message")
+      assert.deepStrictEqual(yield* test.messages(thread), [])
     }).pipe(Effect.provide(ChatTest.layer())))
 
   it.live("deletes every bot message the suite posts", () =>
@@ -185,7 +184,7 @@ describe("ChatTest", () => {
       const thread = yield* test.makeThread()
       yield* Effect.forEach(Object.values(rulesFor(test, thread)), (rule) => rule, { discard: true })
       const left = (yield* test.messages(thread)).filter((message) => message.author.isSelf)
-      Assert.equals(left.map((message) => message.text), [])
+      assert.deepStrictEqual(left.map((message) => message.text), [])
     }).pipe(Effect.provide(ChatTest.layer())))
 
   it.effect("checkInteraction rejects an empty messageId", () =>
@@ -199,7 +198,7 @@ describe("ChatTest", () => {
         raw: null
       })
       const failure = yield* Effect.flip(ChatTest.checkInteraction(submitted, { platform: "test" }))
-      Assert.strictEquals(failure.actual, "an empty messageId")
+      assert.strictEqual(failure.actual, "an empty messageId")
     }))
 
   it.effect("repliesToSelf is true only for a reply to the bot's message; checkMessage rejects bad replyTo and mentions", () =>
@@ -208,21 +207,21 @@ describe("ChatTest", () => {
       const chat = yield* Chat.Chat
       const thread = yield* test.makeThread()
       const message = (event: { readonly _tag: string; readonly message?: ChatMessage.ChatMessage }) => {
-        Assert.ok(event._tag === "MessageCreated" && event.message !== undefined)
+        assert(event._tag === "MessageCreated" && event.message !== undefined)
         return event.message
       }
       const own = yield* chat.post(thread, { markdown: "from the bot" })
       const plain = message(yield* test.userPosts(thread, { text: "no reply" }))
       const toBot = message(yield* test.userPosts(thread, { text: "to the bot", replyTo: { messageId: own.id } }))
       const toUser = message(yield* test.userPosts(thread, { text: "to a person", replyTo: { messageId: plain.id } }))
-      Assert.equals([plain, toBot, toUser].map(ChatMessage.repliesToSelf), [false, true, false])
-      Assert.isFalse(ChatMessage.mentionsSelf(toBot))
+      assert.deepStrictEqual([plain, toBot, toUser].map(ChatMessage.repliesToSelf), [false, true, false])
+      assert.isFalse(ChatMessage.mentionsSelf(toBot))
       // checkMessage rejects an author without isSelf, and isSelf without an author.
       for (const replyTo of [{ messageId: own.id, authorId: test.selfId }, { messageId: own.id, isSelf: true }]) {
         const exit = yield* Effect.exit(
           ChatTest.checkMessage({ ...toBot, replyTo }, { platform: "test", parseMention })
         )
-        Assert.isExitFailure(exit)
+        assert.isTrue(Exit.isFailure(exit))
       }
       // It also rejects a mention whose slice is not its token.
       const mentioning = message(yield* test.userPosts(thread, { text: "hi", mentionsSelf: true }))
@@ -232,7 +231,7 @@ describe("ChatTest", () => {
         mentions: mentioning.mentions.map((mention) => ({ ...mention, start: mention.start + 1 }))
       }
       const exit = yield* Effect.exit(ChatTest.checkMessage(shifted, { platform: "test", parseMention }))
-      Assert.isExitFailure(exit)
+      assert.isTrue(Exit.isFailure(exit))
     }).pipe(Effect.provide(ChatTest.layer())))
 
   it.effect("ChatHandler.layer drops the bot's own messages unless deliverSelf", () =>
@@ -251,6 +250,6 @@ describe("ChatTest", () => {
         (event) => Effect.sync(() => void received.push("self " + event._tag)),
         { deliverSelf: true }
       )))
-      Assert.equals(received, ["MessageCreated", "self MessageCreated"])
+      assert.deepStrictEqual(received, ["MessageCreated", "self MessageCreated"])
     }).pipe(Effect.provide(ChatTest.layer())))
 })

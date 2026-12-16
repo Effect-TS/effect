@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Assert } from "effect/testing"
 import { UiSchema, View } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { DirectionProvider, NavigationLinks } from "effect/ui/kit"
@@ -134,70 +133,70 @@ describe("NavigationLinks", () => {
   it.effect("marks only the active link, keeps links in the Tab order, and moves focus with arrow keys past disabled and nested links", () =>
     Effect.gen(function*() {
       const { app, links } = yield* mount()
-      Assert.equals(
+      assert.deepStrictEqual(
         links.map((link) => link.getAttribute("aria-current")),
         ["page", null, null, null, null]
       )
-      Assert.equals(
+      assert.deepStrictEqual(
         links.map((link) => link.getAttribute("data-active")),
         ["", null, null, null, null]
       )
-      Assert.isTrue(links.every((link) => !link.hasAttribute("tabindex")))
+      assert.isTrue(links.every((link) => !link.hasAttribute("tabindex")))
 
-      Assert.isFalse(press("ArrowRight", { shiftKey: true }))
-      Assert.isFalse(press("ArrowDown"))
-      Assert.strictEquals(focused(), "Home")
-      Assert.isTrue(press("ArrowRight"))
-      Assert.strictEquals(focused(), "People")
-      Assert.isTrue(press("ArrowRight"))
-      Assert.strictEquals(focused(), "Nested")
-      Assert.isFalse(press("ArrowRight"))
-      Assert.strictEquals(focused(), "Nested")
-      Assert.isTrue(press("ArrowLeft"))
-      Assert.strictEquals(focused(), "People")
+      assert.isFalse(press("ArrowRight", { shiftKey: true }))
+      assert.isFalse(press("ArrowDown"))
+      assert.strictEqual(focused(), "Home")
+      assert.isTrue(press("ArrowRight"))
+      assert.strictEqual(focused(), "People")
+      assert.isTrue(press("ArrowRight"))
+      assert.strictEqual(focused(), "Nested")
+      assert.isFalse(press("ArrowRight"))
+      assert.strictEqual(focused(), "Nested")
+      assert.isTrue(press("ArrowLeft"))
+      assert.strictEqual(focused(), "People")
       press("ArrowLeft")
-      Assert.isFalse(press("ArrowLeft"))
-      Assert.strictEquals(focused(), "Home")
+      assert.isFalse(press("ArrowLeft"))
+      assert.strictEqual(focused(), "Home")
 
       app.querySelector("button")!.click()
       yield* tick
       links[0]!.focus()
-      Assert.isFalse(press("ArrowRight"))
-      Assert.isTrue(press("ArrowDown"))
-      Assert.strictEquals(focused(), "People")
-      Assert.isTrue(press("ArrowUp"))
-      Assert.strictEquals(focused(), "Home")
+      assert.isFalse(press("ArrowRight"))
+      assert.isTrue(press("ArrowDown"))
+      assert.strictEqual(focused(), "People")
+      assert.isTrue(press("ArrowUp"))
+      assert.strictEqual(focused(), "Home")
     }).pipe(Effect.scoped))
 
   it.effect("an arrow key passes over a link that can't take focus, and is left alone when no link can", () =>
     Effect.gen(function*() {
       const { links } = yield* mount()
       links[1]!.parentElement!.setAttribute("inert", "")
-      Assert.isTrue(press("ArrowRight"))
-      Assert.strictEquals(focused(), "Nested")
+      assert.isTrue(press("ArrowRight"))
+      assert.strictEqual(focused(), "Nested")
       links[0]!.parentElement!.setAttribute("inert", "")
-      Assert.isFalse(press("ArrowLeft"))
-      Assert.strictEquals(focused(), "Nested")
+      assert.isFalse(press("ArrowLeft"))
+      assert.strictEqual(focused(), "Nested")
     }).pipe(Effect.scoped))
 
   it.effect("an arrow key the consumer's own handler cancelled leaves focus where it is", () =>
     Effect.gen(function*() {
       yield* mount({ claimsRight: true })
-      Assert.isTrue(press("ArrowRight"))
-      Assert.strictEquals(focused(), "Home")
+      assert.isTrue(press("ArrowRight"))
+      assert.strictEqual(focused(), "Home")
     }).pipe(Effect.scoped))
 
   it.effect("in a right-to-left list, Left moves to the next link, and a DirectionProvider wins over CSS", () =>
     Effect.gen(function*() {
       yield* Effect.scoped(Effect.gen(function*() {
         yield* mount({ rtl: true })
-        Assert.isFalse(press("ArrowRight"))
-        Assert.isTrue(press("ArrowLeft"))
-        Assert.strictEquals(focused(), "People")
+        assert.isFalse(press("ArrowRight"))
+        assert.isTrue(press("ArrowLeft"))
+        assert.strictEqual(focused(), "People")
       }))
       yield* mount({ provided: true })
-      Assert.isTrue(press("ArrowRight"))
-      Assert.strictEquals(focused(), "People")
+      assert.isTrue(press("ArrowRight"))
+      assert.strictEqual(focused(), "People")
     }).pipe(Effect.scoped))
 
   it("the link keeps the consumer's attributes, but its own win, present or absent", () => {
@@ -210,8 +209,8 @@ describe("NavigationLinks", () => {
       .attr("aria-label", "Home")
     const scope = View.build(navigationLinks.link({ element: h.a }), [])
       .attrs["data-navigation-item"]
-    Assert.isString(scope)
-    Assert.equals(
+    assert.isString(scope)
+    assert.deepStrictEqual(
       View.build(
         navigationLinks.link({
           element: element.attr("aria-current", "step").attr("data-active", "")
@@ -227,7 +226,7 @@ describe("NavigationLinks", () => {
         "data-navigation-item": scope
       }
     )
-    Assert.equals(
+    assert.deepStrictEqual(
       View.build(
         navigationLinks.link({
           element: element.attr("aria-current", "step"),

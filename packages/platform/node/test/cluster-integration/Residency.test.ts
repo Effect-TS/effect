@@ -1,8 +1,7 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Fiber, Latch, Schema } from "effect"
 import { ClusterSchema, Entity } from "effect/cluster"
 import { Rpc } from "effect/rpc"
-import { Assert } from "effect/testing"
 import { type Backend, make } from "./harness.ts"
 
 const ResidencyEntity = Entity.make("ClusterIntegrationResidency", [
@@ -52,12 +51,12 @@ describe("cluster residency integration", () => {
         }
 
         // resident entities keep receiving messages while at the cap
-        Assert.strictEquals(yield* client("held-1").Ping({ id: "first" }), "first")
-        Assert.strictEquals(yield* client("held-2").Ping({ id: "second" }), "second")
+        assert.strictEqual(yield* client("held-1").Ping({ id: "first" }), "first")
+        assert.strictEqual(yield* client("held-2").Ping({ id: "second" }), "second")
 
         // the runner never spawned entities for the backlog
-        Assert.strictEquals(yield* runner.sharding.activeEntityCount, 3)
-        Assert.greaterThanOrEqualTo(yield* cluster.unprocessedMessageCount, 8)
+        assert.strictEqual(yield* runner.sharding.activeEntityCount, 3)
+        assert.isAtLeast(yield* cluster.unprocessedMessageCount, 8)
 
         // release the held entities: as slots free up, the backlog drains in
         // waves without ever exceeding the cap
@@ -66,7 +65,7 @@ describe("cluster residency integration", () => {
         yield* cluster.waitUntil(
           "The backlog did not drain after entity slots freed up",
           Effect.gen(function*() {
-            Assert.lessThanOrEqualTo(yield* runner.sharding.activeEntityCount, 3)
+            assert.isAtMost(yield* runner.sharding.activeEntityCount, 3)
             const counts = yield* cluster.messageCounts()
             return counts.unprocessed === 0 && counts.failed === 0
           }),

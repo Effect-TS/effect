@@ -1,5 +1,4 @@
-import { describe, it } from "@effect/vitest"
-import { Assert } from "effect/testing"
+import { assert, describe, it } from "@effect/vitest"
 import { readFileSync } from "node:fs"
 import { format, type Framework, load, summary, value } from "./Results.ts"
 
@@ -19,7 +18,7 @@ describe("benchmark results", () => {
       const row = load.find((row) => row.benchmark === benchmark)!
       return format(value(row, "effect-ui"))
     }
-    Assert.equals(
+    assert.deepStrictEqual(
       Array.from(
         paragraph.matchAll(/(\d+(?:\.\d+)?)(?:×| ms| MB)/g),
         (match) => match[1]

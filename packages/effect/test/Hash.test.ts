@@ -1,6 +1,5 @@
-import { describe, it, vi } from "@effect/vitest"
+import { assert, describe, it, vi } from "@effect/vitest"
 import { Chunk, Equal, Graph, Hash, HashMap, HashSet, Trie } from "effect"
-import { Assert } from "effect/testing"
 import { Window } from "happy-dom"
 
 const range = (length: number): ReadonlyArray<number> => Array.from({ length }, (_, index) => index)
@@ -49,7 +48,7 @@ const assertNoHashCollisions = (values: Iterable<unknown>): void => {
     hashes.add(Hash.hash(value))
     count++
   }
-  Assert.strictEquals(hashes.size, count)
+  assert.strictEqual(hashes.size, count)
 }
 
 const twoNodeGraph = (type: Graph.Kind, first: number, second: number) =>
@@ -94,7 +93,7 @@ describe("Hash", () => {
     })
 
     it("does not give distinct HashSets one constant hash", () => {
-      Assert.notStrictEquals(Hash.hash(HashSet.make(1)), Hash.hash(HashSet.make(2)))
+      assert.notStrictEqual(Hash.hash(HashSet.make(1)), Hash.hash(HashSet.make(2)))
     })
 
     it("does not collide for every permutation of seven integers", () => {
@@ -122,13 +121,13 @@ describe("Hash", () => {
     })
 
     it("keeps array order and length in the hash", () => {
-      Assert.notStrictEquals(Hash.hash([1, 2]), Hash.hash([2, 1]))
-      Assert.notStrictEquals(Hash.hash([1, 2, 3]), Hash.hash([]))
+      assert.notStrictEqual(Hash.hash([1, 2]), Hash.hash([2, 1]))
+      assert.notStrictEqual(Hash.hash([1, 2, 3]), Hash.hash([]))
     })
 
     it("does not hash null, undefined, booleans and symbols like their names", () => {
       for (const value of [null, undefined, true, false, Symbol.for("a")]) {
-        Assert.notStrictEquals(Hash.hash(value), Hash.hash(String(value)))
+        assert.notStrictEqual(Hash.hash(value), Hash.hash(String(value)))
       }
     })
 
@@ -141,23 +140,23 @@ describe("Hash", () => {
     })
 
     it("does not collide for ArrayBuffers with different bytes", () => {
-      Assert.notStrictEquals(Hash.hash(Uint8Array.of(1, 2).buffer), Hash.hash(Uint8Array.of(9, 9).buffer))
+      assert.notStrictEqual(Hash.hash(Uint8Array.of(1, 2).buffer), Hash.hash(Uint8Array.of(9, 9).buffer))
     })
   })
 
   // The protocol key is a string, so data can carry it without implementing the protocol.
   it("hashes a non-callable protocol key as data", () => {
-    Assert.isFalse(Hash.isHash({ [Hash.symbol]: "v1" }))
-    Assert.strictEquals(Hash.hash({ [Hash.symbol]: "v1" }), Hash.hash({ [Hash.symbol]: "v1" }))
-    Assert.notStrictEquals(Hash.hash({ [Hash.symbol]: "v1" }), Hash.hash({ [Hash.symbol]: "v2" }))
+    assert.isFalse(Hash.isHash({ [Hash.symbol]: "v1" }))
+    assert.strictEqual(Hash.hash({ [Hash.symbol]: "v1" }), Hash.hash({ [Hash.symbol]: "v1" }))
+    assert.notStrictEqual(Hash.hash({ [Hash.symbol]: "v1" }), Hash.hash({ [Hash.symbol]: "v2" }))
     // Distinct functions hash differently as data, so equal hashes mean the protocol ran.
-    Assert.isTrue(Hash.isHash({ [Hash.symbol]: () => 42 }))
-    Assert.strictEquals(Hash.hash({ [Hash.symbol]: () => 42 }), Hash.hash({ [Hash.symbol]: () => 42 }))
+    assert.isTrue(Hash.isHash({ [Hash.symbol]: () => 42 }))
+    assert.strictEqual(Hash.hash({ [Hash.symbol]: () => 42 }), Hash.hash({ [Hash.symbol]: () => 42 }))
   })
 
   describe("floats", () => {
     it("hashes 0 and -0 the same", () => {
-      Assert.strictEquals(Hash.hash(0), Hash.hash(-0))
+      assert.strictEqual(Hash.hash(0), Hash.hash(-0))
     })
 
     it("hashes every NaN the same", () => {
@@ -169,12 +168,12 @@ describe("Hash", () => {
       bytes[0] = 0
       bytes[1] = 0xfff00001
       const signalingNegative = view[0]
-      Assert.isNaN(quietPayload)
-      Assert.isNaN(signalingNegative)
-      Assert.strictEquals(Hash.hash(NaN), Hash.hash(0 / 0))
-      Assert.strictEquals(Hash.hash(NaN), Hash.hash(quietPayload))
-      Assert.strictEquals(Hash.hash(NaN), Hash.hash(signalingNegative))
-      Assert.notStrictEquals(Hash.hash(Infinity), Hash.hash(-Infinity))
+      assert.isNaN(quietPayload)
+      assert.isNaN(signalingNegative)
+      assert.strictEqual(Hash.hash(NaN), Hash.hash(0 / 0))
+      assert.strictEqual(Hash.hash(NaN), Hash.hash(quietPayload))
+      assert.strictEqual(Hash.hash(NaN), Hash.hash(signalingNegative))
+      assert.notStrictEqual(Hash.hash(Infinity), Hash.hash(-Infinity))
     })
   })
 
@@ -199,8 +198,8 @@ describe("Hash", () => {
         const keys = Array.from(new Set(range(1 + random(80)).map(() => random(1000))))
         const entries = keys.map((key) => [key, random(3)] as const)
         const reordered = shuffle(entries)
-        Assert.strictEquals(Hash.hash(HashMap.fromIterable(entries)), Hash.hash(HashMap.fromIterable(reordered)))
-        Assert.strictEquals(Hash.hash(HashSet.fromIterable(keys)), Hash.hash(HashSet.fromIterable(shuffle(keys))))
+        assert.strictEqual(Hash.hash(HashMap.fromIterable(entries)), Hash.hash(HashMap.fromIterable(reordered)))
+        assert.strictEqual(Hash.hash(HashSet.fromIterable(keys)), Hash.hash(HashSet.fromIterable(shuffle(keys))))
       }
     })
 
@@ -223,8 +222,8 @@ describe("Hash", () => {
             map = HashMap.set(map, randomKey(), random(3))
           }
           const rebuilt = HashMap.fromIterable(shuffle(Array.from(map)))
-          Assert.isTrue(Equal.equals(map, rebuilt))
-          Assert.strictEquals(Hash.hash(map), Hash.hash(rebuilt))
+          assert.isTrue(Equal.equals(map, rebuilt))
+          assert.strictEqual(Hash.hash(map), Hash.hash(rebuilt))
         }
       }
     })
@@ -246,15 +245,15 @@ describe("Hash", () => {
         mutable[Hash.symbol]()
 
         HashMap.set(mutable, third, 3)
-        Assert.strictEquals(mutable[Hash.symbol](), Hash.hash(HashMap.fromIterable(mutable)))
+        assert.strictEqual(mutable[Hash.symbol](), Hash.hash(HashMap.fromIterable(mutable)))
 
         mutable[Hash.symbol]()
         HashMap.set(mutable, second, 20)
-        Assert.strictEquals(mutable[Hash.symbol](), Hash.hash(HashMap.fromIterable(mutable)))
+        assert.strictEqual(mutable[Hash.symbol](), Hash.hash(HashMap.fromIterable(mutable)))
 
         mutable[Hash.symbol]()
         HashMap.remove(mutable, first)
-        Assert.strictEquals(mutable[Hash.symbol](), Hash.hash(HashMap.fromIterable(mutable)))
+        assert.strictEqual(mutable[Hash.symbol](), Hash.hash(HashMap.fromIterable(mutable)))
       })
     })
   })
@@ -267,10 +266,10 @@ describe("Hash", () => {
       const detached = window.document.implementation.createHTMLDocument().createElement("div")
       const random = vi.spyOn(Math, "random").mockReturnValue(0)
       try {
-        Assert.strictEquals(Hash.hash(node), Hash.random(node))
-        Assert.strictEquals(Hash.hash(range), Hash.random(range))
-        Assert.strictEquals(Hash.hash(detached), Hash.random(detached))
-        Assert.strictEquals(Hash.hash({ node }), Hash.hash({ node }))
+        assert.strictEqual(Hash.hash(node), Hash.random(node))
+        assert.strictEqual(Hash.hash(range), Hash.random(range))
+        assert.strictEqual(Hash.hash(detached), Hash.random(detached))
+        assert.strictEqual(Hash.hash({ node }), Hash.hash({ node }))
       } finally {
         random.mockRestore()
       }
@@ -288,11 +287,11 @@ describe("Hash", () => {
         }
       }
       const bookmark = new Bookmark(node, 0)
-      Assert.strictEquals(Hash.hash(bookmark), Hash.structure(bookmark))
+      assert.strictEqual(Hash.hash(bookmark), Hash.structure(bookmark))
       const snapshot = new SelectionSnapshot(node, node, true)
-      Assert.strictEquals(Hash.hash(snapshot), Hash.structure(snapshot))
+      assert.strictEqual(Hash.hash(snapshot), Hash.structure(snapshot))
       const custom = Object.assign(window.document.createElement("div"), { [Hash.symbol]: () => 42 })
-      Assert.strictEquals(Hash.hash(custom), 42)
+      assert.strictEqual(Hash.hash(custom), 42)
     } finally {
       await window.happyDOM.close()
     }
@@ -309,7 +308,7 @@ describe("Hash", () => {
         return error
       }
 
-      Assert.strictEquals(Hash.hash(withSiteMetadata(1)), Hash.hash(withSiteMetadata(2)))
+      assert.strictEqual(Hash.hash(withSiteMetadata(1)), Hash.hash(withSiteMetadata(2)))
     })
   })
 
@@ -329,7 +328,7 @@ describe("Hash", () => {
       b2.next = a2
 
       Hash.hash(b2)
-      Assert.strictEquals(Hash.hash(a1), Hash.hash(a2))
+      assert.strictEqual(Hash.hash(a1), Hash.hash(a2))
     })
 
     it("does not cache a HashMap subtree hash computed from a circular sentinel", () => {
@@ -342,7 +341,7 @@ describe("Hash", () => {
       const first = make()
       const second = make()
       Hash.hash(first.map)
-      Assert.strictEquals(Hash.hash(first.holder), Hash.hash(second.holder))
+      assert.strictEqual(Hash.hash(first.holder), Hash.hash(second.holder))
     })
 
     it("clears visited state when a custom hasher throws", () => {
@@ -352,8 +351,8 @@ describe("Hash", () => {
         }
       }
 
-      Assert.match(Assert.throws(() => Hash.hash(value), Error).message, /boom/)
-      Assert.match(Assert.throws(() => Hash.hash(value), Error).message, /boom/)
+      assert.throws(() => Hash.hash(value), /boom/)
+      assert.throws(() => Hash.hash(value), /boom/)
     })
   })
 })

@@ -1,6 +1,5 @@
 import * as I18nManager from "@effect/ui-native/kit/I18nManager"
-import { Assert } from "effect/testing"
-import { describe, it } from "vitest"
+import { assert, describe, it } from "vitest"
 import * as FakeDevice from "../utils/FakeDevice.ts"
 
 describe("I18nManager", () => {
@@ -13,7 +12,7 @@ describe("I18nManager", () => {
       })
     })
     const fake = FakeDevice.make("android", { I18nManager: i18n.module })
-    Assert.equals(
+    assert.deepStrictEqual(
       await FakeDevice.run(fake.device, I18nManager.get),
       {
         isRTL: true,
@@ -21,7 +20,7 @@ describe("I18nManager", () => {
         localeIdentifier: "ar_EG"
       }
     )
-    Assert.equals(
+    assert.deepStrictEqual(
       await FakeDevice.run(FakeDevice.make("unknown").device, I18nManager.get),
       {
         isRTL: false,
@@ -38,7 +37,7 @@ describe("I18nManager", () => {
       I18nManager.ForceRTL.make({ value: true }).effect
     )
     await FakeDevice.run(ios.device, I18nManager.swapLeftAndRightInRTL(true))
-    Assert.equals(writer.calls, [
+    assert.deepStrictEqual(writer.calls, [
       ["allowRTL", false],
       ["forceRTL", true],
       ["swapLeftAndRightInRTL", true]

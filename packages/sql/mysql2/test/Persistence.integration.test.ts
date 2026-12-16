@@ -1,4 +1,4 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Layer, Schema } from "effect"
 import * as PersistedCacheTest from "effect-test/persistence/PersistedCacheTest"
 import * as PersistedQueueSqlTest from "effect-test/persistence/PersistedQueueSqlTest"
@@ -7,7 +7,7 @@ import * as SqlCleanupTest from "effect-test/persistence/SqlCleanupTest"
 import * as Arr from "effect/Array"
 import { PersistedQueue, Persistence } from "effect/persistence"
 import { SqlClient } from "effect/sql"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 import { MysqlDatabase } from "./utils.ts"
 
 it.layer(MysqlDatabase.layerClient, { timeout: "90 seconds" })("Persistence", (it) => {
@@ -35,7 +35,7 @@ it.layer(MysqlDatabase.layerClient, { timeout: "90 seconds" })("Persistence", (i
       const payload = "x".repeat(200_000)
       yield* queue.offer(payload)
       const value = yield* queue.take(Effect.succeed)
-      Assert.strictEquals(value, payload)
+      assert.strictEqual(value, payload)
     }).pipe(TestClock.withLive), { timeout: 30000 })
 
   describe("single-table persistence", { concurrent: false }, () => {
@@ -66,7 +66,7 @@ it.layer(MysqlDatabase.layerClient, { timeout: "90 seconds" })("Persistence", (i
           value: "{}",
           expires: SqlCleanupTest.expiredAtEpoch
         }))
-        Assert.ok(Arr.isArrayNonEmpty(entries))
+        assert(Arr.isArrayNonEmpty(entries))
         yield* sql`INSERT INTO ${table} ${sql.insert(entries)}`.unprepared
         yield* sql`
           INSERT INTO ${table} (store_id, id, value, expires)
@@ -76,11 +76,11 @@ it.layer(MysqlDatabase.layerClient, { timeout: "90 seconds" })("Persistence", (i
         yield* Layer.build(Persistence.layerBackingSql).pipe(TestClock.withLive)
 
         const expired = yield* SqlCleanupTest.waitForCount(expiredCount, (count) => count === 0)
-        Assert.strictEquals(expired, 0)
+        assert.strictEqual(expired, 0)
         const live = yield* sql<{ readonly count: number }>`
           SELECT COUNT(*) AS count FROM ${table} WHERE store_id = 'live'
         `
-        Assert.strictEquals(Number(live[0].count), 2)
+        assert.strictEqual(Number(live[0].count), 2)
 
         const indexes = yield* sql<{ readonly count: number }>`
           SELECT COUNT(*) AS count FROM information_schema.statistics
@@ -88,7 +88,7 @@ it.layer(MysqlDatabase.layerClient, { timeout: "90 seconds" })("Persistence", (i
             AND table_name = 'effect_persistence'
             AND index_name = 'effect_persistence_expires_idx'
         `
-        Assert.strictEquals(Number(indexes[0].count), 1)
+        assert.strictEqual(Number(indexes[0].count), 1)
       }), { timeout: SqlCleanupTest.testTimeout })
   })
 })

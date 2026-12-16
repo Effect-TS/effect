@@ -1,7 +1,6 @@
-import { it } from "@effect/vitest"
+import { assert, it } from "@effect/vitest"
 import { Effect, Fiber } from "effect"
 import * as SqlClient from "effect/sql/SqlClient"
-import { Assert } from "effect/testing"
 import { MssqlContainer } from "./utils.ts"
 
 // One connection, so the statement after the interruption runs on the
@@ -21,7 +20,7 @@ it.layer(MssqlContainer.layerClientWith({ maxConnections: 1 }), {
 
         const rows = yield* sql<{ n: number }>`SELECT 1 AS n`
 
-        Assert.equals(rows, [{ n: 1 }])
+        assert.deepStrictEqual(rows, [{ n: 1 }])
       }),
     { timeout: 30_000 }
   )

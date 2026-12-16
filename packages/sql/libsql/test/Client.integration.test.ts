@@ -1,10 +1,9 @@
 import { LibsqlClient } from "@effect/sql-libsql"
-import { describe, it, layer } from "@effect/vitest"
+import { assert, describe, it, layer } from "@effect/vitest"
 import * as Libsql from "@libsql/client"
 import { Cause, Deferred, Effect, Exit, Fiber, Layer, Option } from "effect"
 import * as Reactivity from "effect/reactivity/Reactivity"
 import { SqlError } from "effect/sql/SqlError"
-import { Assert } from "effect/testing"
 import { LibsqlContainer } from "./util.ts"
 
 const Migrations = Layer.effectDiscard(
@@ -28,13 +27,13 @@ describe("Client", () => {
         Effect.map(Effect.serviceOption(b.transactionService), Option.isSome)
       ])
 
-      Assert.equals(yield* active, [false, false])
+      assert.deepStrictEqual(yield* active, [false, false])
       yield* a.withTransaction(Effect.gen(function*() {
-        Assert.equals(yield* active, [true, false])
-        Assert.equals(yield* b.withTransaction(active), [true, true])
-        Assert.equals(yield* active, [true, false])
+        assert.deepStrictEqual(yield* active, [true, false])
+        assert.deepStrictEqual(yield* b.withTransaction(active), [true, true])
+        assert.deepStrictEqual(yield* active, [true, false])
       }))
-      Assert.equals(yield* active, [false, false])
+      assert.deepStrictEqual(yield* active, [false, false])
     }).pipe(Effect.provide(Reactivity.layer)))
 
   it.effect.each(["transaction", "savepoint"] as const)(
@@ -59,10 +58,10 @@ describe("Client", () => {
           return stale
         })
         const stale = yield* level === "savepoint" ? sql.withTransaction(attempt) : attempt
-        Assert.equals(yield* sql`SELECT value FROM stale_reserve`, [])
+        assert.deepStrictEqual(yield* sql`SELECT value FROM stale_reserve`, [])
         const error = yield* Effect.flip(Fiber.join(stale))
-        Assert.instanceOf(error, SqlError)
-        Assert.equals(
+        assert.instanceOf(error, SqlError)
+        assert.deepStrictEqual(
           [error.reason._tag, error.reason.message, error.isRetryable],
           ["UnknownError", "SqlClient: the transaction has already ended", false]
         )
@@ -81,17 +80,17 @@ describe("Client", () => {
             )
           ).pipe(Effect.ignore)
           const error = yield* sql`RELEASE SAVEPOINT effect_sql_1`.unprepared.pipe(Effect.flip)
-          Assert.strictEquals(error._tag, "SqlError")
+          assert.strictEqual(error._tag, "SqlError")
         }
       }))
-      Assert.equals(yield* sql`SELECT value FROM savepoint_release`, [{ value: 1 }])
+      assert.deepStrictEqual(yield* sql`SELECT value FROM savepoint_release`, [{ value: 1 }])
       const error = yield* sql.withTransaction(
         sql.withTransaction(sql`INSERT INTO savepoint_release VALUES (2)`).pipe(
           Effect.andThen(Effect.fail("outer rollback"))
         )
       ).pipe(Effect.flip)
-      Assert.strictEquals(error, "outer rollback")
-      Assert.equals(yield* sql`SELECT value FROM savepoint_release`, [{ value: 1 }])
+      assert.strictEqual(error, "outer rollback")
+      assert.deepStrictEqual(yield* sql`SELECT value FROM savepoint_release`, [{ value: 1 }])
     }).pipe(Effect.provide(Reactivity.layer)))
 
   it.effect("keeps transactions isolated between clients", () =>
@@ -105,7 +104,7 @@ describe("Client", () => {
       yield* b`INSERT INTO marker VALUES ('B')`
 
       const rows = yield* a.withTransaction(b`SELECT owner FROM marker`)
-      Assert.equals(rows, [{ owner: "B" }])
+      assert.deepStrictEqual(rows, [{ owner: "B" }])
     }).pipe(
       Effect.scoped,
       Effect.provide(Reactivity.layer)
@@ -131,12 +130,12 @@ describe("Client", () => {
     return Effect.gen(function*() {
       const client = yield* LibsqlClient.make({ liveClient: liveClient as any })
       const first = yield* Effect.exit(client.withTransaction(Effect.void))
-      Assert.isExitFailure(first)
+      assert.isTrue(Exit.isFailure(first))
 
       yield* Effect.forkChild(client.withTransaction(Effect.void))
       yield* Effect.yieldNow
 
-      Assert.strictEquals(transactionCalls, 2)
+      assert.strictEqual(transactionCalls, 2)
     }).pipe(
       Effect.scoped,
       Effect.provide(Reactivity.layer)
@@ -181,22 +180,22 @@ describe("Client", () => {
         begin.resolve(transaction)
         const exit = yield* Fiber.await(fiber)
 
-        Assert.isExitFailure(exit)
+        assert.isTrue(Exit.isFailure(exit))
         if (Exit.isFailure(exit)) {
-          Assert.isTrue(Cause.hasInterrupts(exit.cause))
+          assert.isTrue(Cause.hasInterrupts(exit.cause))
           const defects = exit.cause.reasons.filter(Cause.isDieReason).map((reason) => reason.defect)
-          Assert.strictEquals(defects.length, rollbackFails ? 1 : 0)
+          assert.strictEqual(defects.length, rollbackFails ? 1 : 0)
           if (rollbackFails) {
-            Assert.instanceOf(defects[0], SqlError)
-            Assert.strictEquals((defects[0] as SqlError).reason.cause, rollbackError)
+            assert.instanceOf(defects[0], SqlError)
+            assert.strictEqual((defects[0] as SqlError).reason.cause, rollbackError)
           }
         }
-        Assert.equals(calls, ["rollback"])
+        assert.deepStrictEqual(calls, ["rollback"])
 
         yield* client.withTransaction(Effect.sync(() => {
           calls.push("next body")
         }))
-        Assert.equals(calls, ["rollback", "next body", "commit"])
+        assert.deepStrictEqual(calls, ["rollback", "next body", "commit"])
       }).pipe(Effect.provide(Reactivity.layer)))
   }
 
@@ -232,7 +231,7 @@ describe("Client", () => {
         Effect.all([client`SELECT 1`, client`SELECT 2`], { concurrency: "unbounded" })
       )
       yield* Effect.yieldNow
-      Assert.equals(calls, ["execute", "execute"])
+      assert.deepStrictEqual(calls, ["execute", "execute"])
 
       statement.resolve({ rows: [] })
       yield* Fiber.join(statements)
@@ -259,7 +258,7 @@ describe("Client", () => {
       yield* Deferred.succeed(release, undefined)
       yield* Fiber.join(tx)
 
-      Assert.equals(yield* Fiber.join(read), [{ value: 1 }])
+      assert.deepStrictEqual(yield* Fiber.join(read), [{ value: 1 }])
     }).pipe(Effect.provide(Reactivity.layer)))
 
   describe("batch", () => {
@@ -277,8 +276,8 @@ describe("Client", () => {
 
         const results = yield* sql.batch([sql`SELECT ${1} AS a`, sql`SELECT ${"x"} AS b`])
 
-        Assert.equals(results, [[{ a: 1 }], [{ b: "x" }]])
-        Assert.strictEquals(batches, 1)
+        assert.deepStrictEqual(results, [[{ a: 1 }], [{ b: "x" }]])
+        assert.strictEqual(batches, 1)
       }).pipe(Effect.provide(Reactivity.layer)))
 
     it.effect("keeps nothing from a batch when a later statement fails", () =>
@@ -291,8 +290,8 @@ describe("Client", () => {
           sql`INSERT INTO batch_rollback VALUES (1)`
         ]).pipe(Effect.flip)
 
-        Assert.instanceOf(error, SqlError)
-        Assert.equals(yield* sql`SELECT id FROM batch_rollback`, [])
+        assert.instanceOf(error, SqlError)
+        assert.deepStrictEqual(yield* sql`SELECT id FROM batch_rollback`, [])
       }).pipe(Effect.provide(Reactivity.layer)))
   })
 
@@ -302,11 +301,11 @@ describe("Client", () => {
       Effect.gen(function*() {
         const sql = yield* LibsqlClient.LibsqlClient
         let response = yield* sql`INSERT INTO test (name) VALUES ('hello')`
-        Assert.equals(response, [])
+        assert.deepStrictEqual(response, [])
         response = yield* sql`SELECT * FROM test`
-        Assert.equals(response, [{ id: 1, name: "hello" }])
+        assert.deepStrictEqual(response, [{ id: 1, name: "hello" }])
         response = yield* sql`SELECT * FROM test`
-        Assert.equals(yield* sql`select * from test`.values, [
+        assert.deepStrictEqual(yield* sql`select * from test`.values, [
           [1, "hello"]
         ])
       }).pipe(Effect.provide(Migrations)))
@@ -317,7 +316,7 @@ describe("Client", () => {
         let response: any
         response = yield* sql`CREATE TABLE test2 (id INTEGER PRIMARY KEY, name TEXT)`.raw
         yield* Effect.addFinalizer(() => sql`DROP TABLE test2;`.pipe(Effect.ignore))
-        Assert.equals(response.toJSON(), {
+        assert.deepStrictEqual(response.toJSON(), {
           columnTypes: [],
           columns: [],
           lastInsertRowid: null,
@@ -325,7 +324,7 @@ describe("Client", () => {
           rowsAffected: 0
         })
         response = yield* sql`INSERT INTO test (name) VALUES ('hello')`.raw
-        Assert.equals(response.toJSON(), {
+        assert.deepStrictEqual(response.toJSON(), {
           columnTypes: [],
           columns: [],
           lastInsertRowid: "1",
@@ -333,7 +332,7 @@ describe("Client", () => {
           rowsAffected: 1
         })
         response = yield* sql`SELECT * FROM test`.raw
-        Assert.equals(response.toJSON(), {
+        assert.deepStrictEqual(response.toJSON(), {
           columnTypes: ["INTEGER", "TEXT"],
           columns: ["id", "name"],
           lastInsertRowid: null,
@@ -347,7 +346,7 @@ describe("Client", () => {
         const sql = yield* LibsqlClient.LibsqlClient
         yield* sql.withTransaction(sql`INSERT INTO test (name) VALUES ('hello')`)
         const rows = yield* sql`SELECT * FROM test`
-        Assert.equals(rows, [{ id: 1, name: "hello" }])
+        assert.deepStrictEqual(rows, [{ id: 1, name: "hello" }])
       }).pipe(Effect.provide(Migrations)))
 
     it.effect("withTransaction rollback", () =>
@@ -359,7 +358,7 @@ describe("Client", () => {
           Effect.ignore
         )
         const rows = yield* sql`SELECT * FROM test`
-        Assert.equals(rows, [])
+        assert.deepStrictEqual(rows, [])
       }).pipe(Effect.provide(Migrations)))
 
     it.effect("withTransaction nested", () =>
@@ -369,7 +368,7 @@ describe("Client", () => {
 
         yield* stmt.pipe(Effect.andThen(() => stmt.pipe(sql.withTransaction)), sql.withTransaction)
         const rows = yield* sql<{ total_rows: number }>`select count(*) as total_rows FROM test`
-        Assert.equals(rows.at(0)?.total_rows, 2)
+        assert.deepStrictEqual(rows.at(0)?.total_rows, 2)
       }).pipe(Effect.provide(Migrations)))
 
     it.effect("withTransaction nested rollback", () =>
@@ -382,7 +381,7 @@ describe("Client", () => {
           sql.withTransaction
         )
         const rows = yield* sql<{ total_rows: number }>`select count(*) as total_rows FROM test`
-        Assert.equals(rows.at(0)?.total_rows, 1)
+        assert.deepStrictEqual(rows.at(0)?.total_rows, 1)
       }).pipe(Effect.provide(Migrations)))
   })
 })

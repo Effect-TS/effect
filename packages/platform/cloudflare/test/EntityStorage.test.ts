@@ -1,8 +1,7 @@
 import type { EntityAlarm } from "@effect/platform-cloudflare/internal/entityStorage"
 import { armAlarm } from "@effect/platform-cloudflare/internal/entityStorage"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Assert } from "effect/testing"
 
 // The single Durable Object alarm only ever moves earlier.
 const armFrom = Effect.fnUntraced(function*(current: number | null, deliverAt: number) {
@@ -21,11 +20,11 @@ const armFrom = Effect.fnUntraced(function*(current: number | null, deliverAt: n
 describe("armAlarm", () => {
   it.effect("keeps an already earlier alarm", () =>
     Effect.gen(function*() {
-      Assert.equals(yield* armFrom(500, 1000), [])
+      assert.deepStrictEqual(yield* armFrom(500, 1000), [])
     }))
 
   it.effect("moves a later alarm forward", () =>
     Effect.gen(function*() {
-      Assert.equals(yield* armFrom(2000, 1000), [1000])
+      assert.deepStrictEqual(yield* armFrom(2000, 1000), [1000])
     }))
 })

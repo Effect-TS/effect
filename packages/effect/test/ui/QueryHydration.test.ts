@@ -1,4 +1,4 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import {
   Cause,
   type Context,
@@ -16,7 +16,7 @@ import {
   Stream
 } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 import { Query } from "effect/ui"
 import { redactAST } from "effect/ui/internal/schemaRedact"
 import { TestQuery } from "effect/ui/testing"
@@ -96,14 +96,14 @@ describe("Query snapshots", () => {
       AsyncResult.success({ id: "1", name: "Ann" }, { timestamp: 5 })
     )
     const encoded = Schema.encodeUnknownSync(json)(success)
-    Assert.equals(encoded, [
+    assert.deepStrictEqual(encoded, [
       `{"id":"1"}`,
       0,
       { id: "1", name: "Ann" },
       5,
       false
     ])
-    Assert.isTrue(
+    assert.isTrue(
       Equal.equals(Schema.decodeUnknownSync(json)(encoded), success)
     )
 
@@ -118,17 +118,17 @@ describe("Query snapshots", () => {
       })
     )
     const failureEncoded = Schema.encodeUnknownSync(json)(failure)
-    Assert.equals(failureEncoded, [`{"id":"1"}`, 1, ["nope"], [{
+    assert.deepStrictEqual(failureEncoded, [`{"id":"1"}`, 1, ["nope"], [{
       id: "1",
       name: "Ann"
     }, 5]])
-    Assert.isTrue(
+    assert.isTrue(
       Equal.equals(Schema.decodeUnknownSync(json)(failureEncoded), failure)
     )
 
     const empty = Query.makeSnapshot(def, "user", undefined, undefined)
-    Assert.equals(Schema.encodeUnknownSync(json)(empty), [])
-    Assert.isTrue(Equal.equals(Schema.decodeUnknownSync(json)([]), empty))
+    assert.deepStrictEqual(Schema.encodeUnknownSync(json)(empty), [])
+    assert.isTrue(Equal.equals(Schema.decodeUnknownSync(json)([]), empty))
   })
 
   it("never carries waiting, and records the patched flag only over a Success", () => {
@@ -145,7 +145,7 @@ describe("Query snapshots", () => {
     const decoded = Query.snapshotData(
       Schema.decodeUnknownSync(json)(Schema.encodeUnknownSync(json)(waiting))
     )
-    Assert.equals([
+    assert.deepStrictEqual([
       decoded?.result?.waiting,
       decoded?.patched,
       decoded?.argsKey
@@ -164,7 +164,7 @@ describe("Query snapshots", () => {
     )
     const Results = Schema.Struct({ user: resultSchema(GetUser, "user") })
     const made = Results.make({ user: waiting })
-    Assert.isTrue(Query.snapshotData(made.user)?.result?.waiting)
+    assert.isTrue(Query.snapshotData(made.user)?.result?.waiting)
     const failing = Query.makeSnapshot(
       def,
       "user",
@@ -174,7 +174,7 @@ describe("Query snapshots", () => {
     const decoded = Schema.decodeUnknownSync(resultSchema(GetUser, "user"))(
       failing
     )
-    Assert.isTrue(Query.snapshotData(decoded)?.result?.waiting)
+    assert.isTrue(Query.snapshotData(decoded)?.result?.waiting)
   })
 
   it("accepts a patched value as it is, so make doesn't throw on a value PatchInvalid reported", () => {
@@ -186,7 +186,7 @@ describe("Query snapshots", () => {
       true
     )
     const schema = resultSchema(GetUser, "user")
-    Assert.isTrue(
+    assert.isTrue(
       Equal.equals(Schema.decodeUnknownSync(schema)(patched), patched)
     )
     const unpatched = Query.makeSnapshot(
@@ -195,7 +195,7 @@ describe("Query snapshots", () => {
       at,
       AsyncResult.success({ id: "1", name: 42 }, { timestamp: 5 })
     )
-    Assert.throws(() => Schema.decodeUnknownSync(schema)(unpatched))
+    assert.throws(() => Schema.decodeUnknownSync(schema)(unpatched))
   })
 
   it("is branded by read and label", () => {
@@ -206,10 +206,10 @@ describe("Query snapshots", () => {
       staleTime: 0
     }) {}
     const snapshot = Query.makeSnapshot(def, "user", undefined, undefined)
-    Assert.isTrue(Schema.is(resultSchema(GetUser, "user"))(snapshot))
-    Assert.isFalse(Schema.is(resultSchema(GetUser, "users"))(snapshot))
-    Assert.isFalse(Schema.is(resultSchema(Other, "user"))(snapshot))
-    Assert.isFalse(Schema.is(resultSchema(GetUser, "user"))({ user: "forged" }))
+    assert.isTrue(Schema.is(resultSchema(GetUser, "user"))(snapshot))
+    assert.isFalse(Schema.is(resultSchema(GetUser, "users"))(snapshot))
+    assert.isFalse(Schema.is(resultSchema(Other, "user"))(snapshot))
+    assert.isFalse(Schema.is(resultSchema(GetUser, "user"))({ user: "forged" }))
   })
 
   it("a Schema.Redacted in a query's args and success is redacted by the log's walk, and kept in the clear otherwise", () => {
@@ -234,7 +234,7 @@ describe("Query snapshots", () => {
         Schema.make<Schema.Codec<unknown, unknown>>(redactAST(Results.ast))
       )
     )({ secret: snapshot })
-    Assert.equals(logged, {
+    assert.deepStrictEqual(logged, {
       secret: [
         `{"token":{"~redacted":true}}`,
         0,
@@ -247,7 +247,7 @@ describe("Query snapshots", () => {
     const page = Schema.encodeUnknownSync(Schema.toCodecJson(Results))({
       secret: snapshot
     })
-    Assert.equals(page, {
+    assert.deepStrictEqual(page, {
       secret: [`{"token":"t"}`, 0, { value: "v" }, 1, false]
     })
   })
@@ -262,29 +262,29 @@ describe("Query hydration", () => {
       const missing = yield* GetUser.get({ id: "404" }).pipe(Effect.forkScoped)
       yield* advance(10)
       yield* Fiber.join(ok)
-      Assert.equals(
+      assert.deepStrictEqual(
         yield* Fiber.await(missing),
         Exit.fail("not found")
       )
       // Never stale after, and a bare Failure nobody watches is stored.
       yield* advance("2 minutes")
-      Assert.equals(
+      assert.deepStrictEqual(
         yield* Effect.exit(GetUser.get({ id: "404" })),
         Exit.fail("not found")
       )
-      Assert.equals(yield* GetUser.get({ id: "1" }), {
+      assert.deepStrictEqual(yield* GetUser.get({ id: "1" }), {
         id: "1",
         name: "Ann"
       })
-      Assert.strictEquals(db.calls, 2)
+      assert.strictEqual(db.calls, 2)
       yield* GetUser.invalidate({ id: "1" })
-      Assert.equals(
+      assert.deepStrictEqual(
         problems.map((p) => [p._tag, (p as Query.InvalidateIgnored).query]),
         [
           ["InvalidateIgnored", "users/GetUser"]
         ]
       )
-      Assert.equals((yield* cache).dehydrate(), {
+      assert.deepStrictEqual((yield* cache).dehydrate(), {
         "users/GetUser": [[`{"id":"1"}`, 0, { id: "1", name: "Ann" }, 10], [
           `{"id":"404"}`,
           1,
@@ -309,12 +309,12 @@ describe("Query hydration", () => {
       yield* GetUser.get({ id: "1" }).pipe(Effect.forkScoped)
       yield* Dead.get({}).pipe(Effect.exit, Effect.forkScoped)
       yield* flush
-      Assert.equals((yield* cache).misses(), [{
+      assert.deepStrictEqual((yield* cache).misses(), [{
         query: "users/GetUser",
         logKey: `{"id":"1"}`
       }])
       yield* advance(10)
-      Assert.equals((yield* cache).misses(), [])
+      assert.deepStrictEqual((yield* cache).misses(), [])
     }).pipe(
       Effect.provide(Layer.mergeAll(GetUser.layer, Dead.layer, settleOnce([])))
     )
@@ -327,8 +327,8 @@ describe("Query hydration", () => {
       yield* advance(10)
       const internals = yield* cache
       const shipped = JSON.parse(JSON.stringify(internals.dehydrate()))
-      Assert.equals(internals.checkWire(shipped), [])
-      Assert.equals(
+      assert.deepStrictEqual(internals.checkWire(shipped), [])
+      assert.deepStrictEqual(
         internals.checkWire({
           "users/GetUser": [[`{"id":"1"}`, 0, { id: 1 }, 10]]
         }),
@@ -336,7 +336,7 @@ describe("Query hydration", () => {
           `the entry of "users/GetUser" at {"id":"1"} failed to decode or encode again`
         ]
       )
-      Assert.equals(
+      assert.deepStrictEqual(
         internals.checkWire({
           "users/GetUser": [[`{ "id": "1" }`, 0, { id: "1", name: "Ann" }, 10]]
         }),
@@ -344,13 +344,13 @@ describe("Query hydration", () => {
           `an entry of "users/GetUser" at {"id":"1"} has args that key differently once decoded`
         ]
       )
-      Assert.equals(
+      assert.deepStrictEqual(
         internals.checkWire({ Unknown: [["{}", 0, 1, 0]] }),
         [
           `the query "Unknown" shipped entries, and this cache doesn't know it`
         ]
       )
-      Assert.equals(internals.checkWire([1]), [
+      assert.deepStrictEqual(internals.checkWire([1]), [
         "the ~query state isn't the tuple shape"
       ])
     }).pipe(Effect.provide(Layer.merge(GetUser.layer, settleOnce([]))))
@@ -368,8 +368,8 @@ describe("Query hydration", () => {
     const problems: Array<Query.Problem.Any> = []
     return Effect.gen(function*() {
       yield* GetCount.get({})
-      Assert.equals((yield* cache).dehydrate(), {})
-      Assert.equals(problems.map((p) => p._tag), ["EncodeFailed"])
+      assert.deepStrictEqual((yield* cache).dehydrate(), {})
+      assert.deepStrictEqual(problems.map((p) => p._tag), ["EncodeFailed"])
     }).pipe(Effect.provide(Layer.merge(GetCount.layer, settleOnce(problems))))
   })
 
@@ -387,7 +387,7 @@ describe("Query hydration", () => {
           7
         ]]
       })
-      Assert.isTrue(query.isWindowOpen())
+      assert.isTrue(query.isWindowOpen())
       const seen: Array<unknown> = []
       const watcher = yield* GetUser.changes({ id: "1" }).pipe(
         runForEach((result) => seen.push(result)),
@@ -395,23 +395,23 @@ describe("Query hydration", () => {
       )
       yield* advance(10)
       // The wire timestamp is display-only: the first emission equals the server's snapshot.
-      Assert.equals(seen, [
+      assert.deepStrictEqual(seen, [
         AsyncResult.success({ id: "1", name: "Server" }, { timestamp: 7 })
       ])
-      Assert.equals(
+      assert.deepStrictEqual(
         yield* Effect.exit(GetUser.get({ id: "404" })),
         Exit.fail("not found")
       )
       yield* GetUser.prefetch({ id: "1" })
-      Assert.strictEquals(db.calls, 0)
+      assert.strictEqual(db.calls, 0)
 
       query.closeWindow()
-      Assert.isUndefined(yield* TestQuery.entry(GetUser, { id: "404" }))
+      assert.isUndefined(yield* TestQuery.entry(GetUser, { id: "404" }))
       // After it the entry is ordinary: stale at staleTime 0, so a get fetches.
       const fresh = yield* GetUser.get({ id: "1" }).pipe(Effect.forkScoped)
       yield* advance(10)
-      Assert.strictEquals((yield* Fiber.join(fresh)).name, "Ann")
-      Assert.equals(yield* fetchLog, ["get"])
+      assert.strictEqual((yield* Fiber.join(fresh)).name, "Ann")
+      assert.deepStrictEqual(yield* fetchLog, ["get"])
       yield* Fiber.interrupt(watcher)
     }).pipe(Effect.provide(Layer.merge(GetUser.layer, TestQuery.layer())))
   })
@@ -431,7 +431,7 @@ describe("Query hydration", () => {
       yield* advance(1)
       yield* query.invalidate(Users)
       yield* advance(10)
-      Assert.equals(yield* fetchLog, ["invalidation"])
+      assert.deepStrictEqual(yield* fetchLog, ["invalidation"])
       // The raw entry of a query the cache never saw is gone: registering it later finds nothing.
       class Other extends Query.Service<Other>()("other/Read", {
         args: {},
@@ -439,7 +439,7 @@ describe("Query hydration", () => {
         error: Schema.Never,
         staleTime: "1 minute"
       }) {}
-      Assert.isUndefined(yield* TestQuery.entry(Other, {}))
+      assert.isUndefined(yield* TestQuery.entry(Other, {}))
       yield* Fiber.interrupt(watcher)
     }).pipe(Effect.provide(Layer.merge(GetUser.layer, TestQuery.layer())))
   })
@@ -463,10 +463,10 @@ describe("Query hydration", () => {
         },
         { static: true }
       )
-      Assert.isFalse(query.isWindowOpen())
-      Assert.isTrue((yield* TestQuery.entry(GetUser, { id: "1" }))?.stale)
-      Assert.isFalse((yield* TestQuery.entry(Forever, {}))?.stale)
-      Assert.strictEquals(yield* Forever.get({}), 1)
+      assert.isFalse(query.isWindowOpen())
+      assert.isTrue((yield* TestQuery.entry(GetUser, { id: "1" }))?.stale)
+      assert.isFalse((yield* TestQuery.entry(Forever, {}))?.stale)
+      assert.strictEqual(yield* Forever.get({}), 1)
     }).pipe(
       Effect.provide(
         Layer.mergeAll(GetUser.layer, Forever.layer, TestQuery.layer())
@@ -479,7 +479,7 @@ describe("Query hydration", () => {
     return Effect.gen(function*() {
       const query = yield* cache
       query.hydrate({ "users/GetUser": [["{}", 2, null, 0]] })
-      Assert.equals(
+      assert.deepStrictEqual(
         (yield* TestQuery.expectProblem("HydrationMalformed")).length,
         1
       )
@@ -490,9 +490,9 @@ describe("Query hydration", () => {
           ["not json", 0, { id: "3", name: "Cid" }, 0]
         ]
       })
-      Assert.isUndefined(yield* TestQuery.entry(GetUser, { id: "1" }))
+      assert.isUndefined(yield* TestQuery.entry(GetUser, { id: "1" }))
       const failed = yield* TestQuery.expectProblem("HydrationDecodeFailed")
-      Assert.equals(failed.map((p) => [p.part, p.logKey]), [
+      assert.deepStrictEqual(failed.map((p) => [p.part, p.logKey]), [
         ["value", `{"id":"1"}`],
         ["args", undefined],
         ["args", undefined]
@@ -544,15 +544,15 @@ describe("Query hydration", () => {
         unsubscribed = Deferred.await(release)
         const got = yield* GetNote.get({ id: "1" }).pipe(Effect.forkScoped)
         yield* flush
-        Assert.strictEquals(streams.length, 1)
+        assert.strictEqual(streams.length, 1)
         streams[0].emit("Server")
         yield* flush
         // Stored and shipped while the unsubscribe is still running.
-        Assert.equals(yield* Fiber.join(got), {
+        assert.deepStrictEqual(yield* Fiber.join(got), {
           id: "1",
           title: "Server"
         })
-        Assert.isTrue(streams[0].closed)
+        assert.isTrue(streams[0].closed)
         const out = (yield* cache).dehydrate()
         yield* Deferred.succeed(release, undefined)
         unsubscribed = Effect.void
@@ -562,7 +562,7 @@ describe("Query hydration", () => {
         Effect.provide(Layer.merge(GetNote.layer, settleOnce([])))
       )
 
-      Assert.equals(shipped, {
+      assert.deepStrictEqual(shipped, {
         "notes/GetNote": [[`{"id":"1"}`, 0, { id: "1", title: "Server" }, 0]]
       })
 
@@ -592,18 +592,18 @@ describe("Query hydration", () => {
           Effect.forkScoped
         )
         yield* flush
-        Assert.equals(seen, ["Server"])
-        Assert.strictEquals(streams.length, 1)
+        assert.deepStrictEqual(seen, ["Server"])
+        assert.strictEqual(streams.length, 1)
 
         query.closeWindow()
         yield* flush
-        Assert.strictEquals(streams.length, 2)
-        Assert.equals(seen, ["Server", "Server waiting"])
-        Assert.equals(watchers, ["/Note"])
+        assert.strictEqual(streams.length, 2)
+        assert.deepStrictEqual(seen, ["Server", "Server waiting"])
+        assert.deepStrictEqual(watchers, ["/Note"])
 
         streams[1].emit("Live")
         yield* flush
-        Assert.equals(seen, ["Server", "Server waiting", "Live"])
+        assert.deepStrictEqual(seen, ["Server", "Server waiting", "Live"])
         yield* Fiber.interrupt(watcher)
         note.unregister()
       }).pipe(
@@ -631,11 +631,11 @@ describe("Query history restore", () => {
     return Effect.gen(function*() {
       const query = yield* cache
       // Never from a snapshot taken under a patch.
-      Assert.isFalse(query.seed(snapshotOf(GetUser, "Patched", true)))
-      Assert.isUndefined(yield* TestQuery.entry(GetUser, { id: "1" }))
-      Assert.isTrue(query.seed(snapshotOf(GetUser, "Restored")))
+      assert.isFalse(query.seed(snapshotOf(GetUser, "Patched", true)))
+      assert.isUndefined(yield* TestQuery.entry(GetUser, { id: "1" }))
+      assert.isTrue(query.seed(snapshotOf(GetUser, "Restored")))
       // Seeding only fills a cold entry.
-      Assert.isFalse(query.seed(snapshotOf(GetUser, "Again")))
+      assert.isFalse(query.seed(snapshotOf(GetUser, "Again")))
       const seen: Array<string> = []
       const watcher = yield* GetUser.changes({ id: "1" }).pipe(
         runForEach((result) =>
@@ -647,8 +647,8 @@ describe("Query history restore", () => {
         Effect.forkScoped
       )
       yield* advance(10)
-      Assert.equals(seen, ["Restored waiting", "Ann"])
-      Assert.equals(yield* fetchLog, ["watch"])
+      assert.deepStrictEqual(seen, ["Restored waiting", "Ann"])
+      assert.deepStrictEqual(yield* fetchLog, ["watch"])
       yield* Fiber.interrupt(watcher)
     }).pipe(Effect.provide(Layer.merge(GetUser.layer, TestQuery.layer())))
   })
@@ -678,18 +678,22 @@ describe("Query snapshot identity", () => {
     // Through text, as page state and history.state carry it: JSON text has no -0 in an args object.
     const text = JSON.stringify(Schema.encodeUnknownSync(json)(snapshot))
     const decoded = Schema.decodeUnknownSync(json)(JSON.parse(text))
-    Assert.strictEquals(Query.snapshotData(decoded)?.argsKey, `{"n":-0}`)
-    Assert.isTrue(Equal.equals(decoded, snapshot))
+    assert.strictEqual(Query.snapshotData(decoded)?.argsKey, `{"n":-0}`)
+    assert.isTrue(Equal.equals(decoded, snapshot))
     // A key that doesn't key back to itself is rejected, not seeded under another entry.
-    Assert.isExitFailure(Schema.decodeUnknownExit(json)([`{ "n": 0 }`, 0, "x", 1, false]))
+    assert.isTrue(
+      Exit.isFailure(
+        Schema.decodeUnknownExit(json)([`{ "n": 0 }`, 0, "x", 1, false])
+      )
+    )
     return Effect.gen(function*() {
       const query = yield* cache
-      Assert.isTrue(query.seed(decoded))
-      Assert.strictEquals(
+      assert.isTrue(query.seed(decoded))
+      assert.strictEqual(
         (yield* TestQuery.entry(GetPoint, { n: -0 }))?.stored?._tag,
         "Success"
       )
-      Assert.isUndefined(yield* TestQuery.entry(GetPoint, { n: 0 }))
+      assert.isUndefined(yield* TestQuery.entry(GetPoint, { n: 0 }))
     }).pipe(Effect.provide(Layer.merge(GetPoint.layer, TestQuery.layer())))
   })
 
@@ -706,7 +710,11 @@ describe("Query snapshot identity", () => {
     const def = Query.defOf(GetTrimmed)
     const json = Schema.toCodecJson(resultSchema(GetTrimmed, "trimmed"))
     // " a " decodes to "a", whose key is {"s":"a"}: the snapshot would name an entry it wasn't taken from.
-    Assert.isExitFailure(Schema.decodeUnknownExit(json)([`{"s":" a "}`, 0, "cached", 1, false]))
+    assert.isTrue(
+      Exit.isFailure(
+        Schema.decodeUnknownExit(json)([`{"s":" a "}`, 0, "cached", 1, false])
+      )
+    )
     const decoded = Schema.decodeUnknownSync(json)([
       `{"s":"a"}`,
       0,
@@ -714,8 +722,8 @@ describe("Query snapshot identity", () => {
       1,
       false
     ])
-    Assert.equals(Query.snapshotData(decoded)?.args, { s: "a" })
-    Assert.strictEquals(
+    assert.deepStrictEqual(Query.snapshotData(decoded)?.args, { s: "a" })
+    assert.strictEqual(
       Query.snapshotData(decoded)?.argsKey,
       def.argsKey({ s: "a" })
     )
@@ -748,11 +756,11 @@ describe("Query snapshot identity", () => {
       AsyncResult.success("one", { timestamp: 1 })
     )
     const encoded = Schema.encodeUnknownSync(json)(snapshot)
-    Assert.equals(encoded, [`{"id":"1"}`, 0, "one", 1, false])
+    assert.deepStrictEqual(encoded, [`{"id":"1"}`, 0, "one", 1, false])
     const decoded = Schema.decodeUnknownSync(json)(
       JSON.parse(JSON.stringify(encoded))
     )
-    Assert.strictEquals(Query.snapshotData(decoded)?.argsKey, def.argsKey(args))
+    assert.strictEqual(Query.snapshotData(decoded)?.argsKey, def.argsKey(args))
   })
 })
 

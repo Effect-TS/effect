@@ -1,7 +1,6 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema, SchemaGetter, SchemaParser } from "effect"
 import { SchemaCompiler, SchemaJITCompiler } from "effect/schema"
-import { Assert } from "effect/testing"
 
 describe("compiled homogeneous Array traversal", () => {
   it.effect("keeps detailed errors and sparse input behavior", () =>
@@ -20,7 +19,7 @@ describe("compiled homogeneous Array traversal", () => {
       })
       const interpreted = yield* snapshot()
       SchemaJITCompiler.enable(schema.ast)
-      Assert.equals(yield* snapshot(), interpreted)
+      assert.deepStrictEqual(yield* snapshot(), interpreted)
     }))
 
   it.effect("resumes without replaying the pending element or rereading its accessor", () =>
@@ -46,9 +45,9 @@ describe("compiled homogeneous Array traversal", () => {
         }
       })
       SchemaJITCompiler.enable(schema.ast)
-      Assert.equals(yield* SchemaParser.decodeUnknownEffect(schema)(input), ["A", "B"])
-      Assert.equals(events, ["a", "b"])
-      Assert.strictEquals(reads, 1)
+      assert.deepStrictEqual(yield* SchemaParser.decodeUnknownEffect(schema)(input), ["A", "B"])
+      assert.deepStrictEqual(events, ["a", "b"])
+      assert.strictEqual(reads, 1)
     }))
 
   it("passes missing constructor results to the shared element step", () => {
@@ -64,10 +63,10 @@ describe("compiled homogeneous Array traversal", () => {
       const make = SchemaParser.make(schema)
       if (optional) {
         const output = make(["a"])
-        Assert.strictEquals(output.length, 1)
-        Assert.strictEquals(0 in output, false)
+        assert.strictEqual(output.length, 1)
+        assert.strictEqual(0 in output, false)
       } else {
-        Assert.match(Assert.throws(() => make(["a"]), Error).message, /Schema validation failed/)
+        assert.throws(() => make(["a"]), /Schema validation failed/)
       }
     }
   })

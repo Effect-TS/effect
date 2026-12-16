@@ -1,7 +1,6 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Module } from "effect/Codegen"
 import * as Imports from "effect/internal/schema/codeImports"
-import { Assert } from "effect/testing"
 
 describe("code generation imports", () => {
   it("reads local bindings from import syntax", () => {
@@ -31,7 +30,7 @@ describe("code generation imports", () => {
     ] as const
     for (const [source, expected] of cases) {
       const parsed = Imports.parse(source)
-      Assert.equals(
+      assert.deepStrictEqual(
         parsed.map((binding) =>
           binding.kind === "SideEffect" ? binding : [
             binding.kind,
@@ -43,7 +42,7 @@ describe("code generation imports", () => {
         expected.map((binding) => [...binding]),
         source
       )
-      Assert.isTrue(parsed.every((binding) => binding.module === "module"))
+      assert.isTrue(parsed.every((binding) => binding.module === "module"))
     }
   })
 
@@ -66,7 +65,7 @@ describe("code generation imports", () => {
         return [module.addImport(imported)]
       })
     )
-    Assert.equals(module.finalize(bindings).imports, [
+    assert.deepStrictEqual(module.finalize(bindings).imports, [
       "import \"side-effect\"",
       "import { Value } from \"first\"",
       "import Data from \"data.json\" with { \"type\": \"json\" }",
@@ -88,7 +87,7 @@ describe("code generation imports", () => {
         String.raw`import A from "\01"`
       ]
     ) {
-      Assert.includes(Assert.throws(() => Imports.parse(source), Error).message, "Invalid import declaration")
+      assert.throws(() => Imports.parse(source), "Invalid import declaration")
     }
   })
 })

@@ -1,12 +1,12 @@
 import * as OtelMetrics from "@effect/opentelemetry/OtelMetrics"
 import * as Resource from "@effect/opentelemetry/Resource"
-import { describe, it, vi } from "@effect/vitest"
+import { assert, describe, it, vi } from "@effect/vitest"
 import { Context, Duration, Exit, Fiber, Layer, Metric, Ref, String } from "effect"
 import * as Effect from "effect/Effect"
 import { constVoid } from "effect/Function"
 import { HttpClient, type HttpClientError, HttpClientResponse } from "effect/http"
 import { OtlpExporter, OtlpMetrics, OtlpSerialization } from "effect/observability"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 
 const attributes = { x: "a", y: "b" }
 
@@ -31,8 +31,8 @@ describe("Metric", () => {
 
       const valueA = yield* Metric.value(counter).pipe(Effect.provideService(Metric.MetricRegistry, registryA))
       const valueB = yield* Metric.value(counter).pipe(Effect.provideService(Metric.MetricRegistry, registryB))
-      Assert.equals(valueA, { count: 3, incremental: false })
-      Assert.equals(valueB, { count: 10, incremental: false })
+      assert.deepStrictEqual(valueA, { count: 3, incremental: false })
+      assert.deepStrictEqual(valueB, { count: 10, incremental: false })
     }))
 
   it.effect("update, modify, value and remove use the context of each run", () =>
@@ -53,7 +53,7 @@ describe("Metric", () => {
       const registry: Metric.MetricRegistry = new Map()
 
       for (const current of [new Map(), registry, registry]) {
-        Assert.equals(yield* run.pipe(Effect.provideService(Metric.MetricRegistry, current)), [0, 5])
+        assert.deepStrictEqual(yield* run.pipe(Effect.provideService(Metric.MetricRegistry, current)), [0, 5])
       }
     }))
 
@@ -64,7 +64,7 @@ describe("Metric", () => {
         throw error
       })
 
-      Assert.equals(yield* Effect.exit(Metric.modify(counter, 1)), Exit.die(error))
+      assert.deepStrictEqual(yield* Effect.exit(Metric.modify(counter, 1)), Exit.die(error))
     }).pipe(Effect.provideService(Metric.MetricRegistry, new Map())))
 
   it.effect("keeps attributed metrics scoped to the active registry", () =>
@@ -78,8 +78,8 @@ describe("Metric", () => {
 
       const valueA = yield* Metric.value(counter).pipe(Effect.provideService(Metric.MetricRegistry, registryA))
       const valueB = yield* Metric.value(counter).pipe(Effect.provideService(Metric.MetricRegistry, registryB))
-      Assert.strictEquals(valueA.count, 1)
-      Assert.strictEquals(valueB.count, 10)
+      assert.strictEqual(valueA.count, 1)
+      assert.strictEqual(valueB.count, 10)
     }))
 
   it.effect("registers an unattributed metric again after the registry is cleared", () => {
@@ -92,8 +92,8 @@ describe("Metric", () => {
       yield* Metric.update(counter, 10)
 
       const snapshots = yield* Metric.snapshot
-      Assert.equals(snapshots.map((snapshot) => snapshot.state), [{ count: 10, incremental: false }])
-      Assert.strictEquals((yield* Metric.value(counter)).count, 10)
+      assert.deepStrictEqual(snapshots.map((snapshot) => snapshot.state), [{ count: 10, incremental: false }])
+      assert.strictEqual((yield* Metric.value(counter)).count, 10)
     }).pipe(Effect.provideService(Metric.MetricRegistry, registry))
   })
 
@@ -108,8 +108,8 @@ describe("Metric", () => {
       yield* Metric.update(second, 10)
       yield* Metric.update(third, 100)
 
-      Assert.strictEquals((yield* Metric.snapshot).length, 1)
-      Assert.strictEquals((yield* Metric.value(first)).count, 111)
+      assert.strictEqual((yield* Metric.snapshot).length, 1)
+      assert.strictEqual((yield* Metric.value(first)).count, 111)
     }).pipe(Effect.provideService(Metric.MetricRegistry, new Map())))
 
   it.effect("keeps distinct attribute sets in separate series", () =>
@@ -121,8 +121,8 @@ describe("Metric", () => {
       yield* Metric.update(first, 1)
       yield* Metric.update(second, 10)
 
-      Assert.strictEquals((yield* Metric.value(first)).count, 1)
-      Assert.strictEquals((yield* Metric.value(second)).count, 10)
+      assert.strictEqual((yield* Metric.value(first)).count, 1)
+      assert.strictEqual((yield* Metric.value(second)).count, 10)
     }))
 
   it.effect("keeps an id containing a colon apart from an id with a description", () =>
@@ -134,9 +134,9 @@ describe("Metric", () => {
       yield* Metric.update(first, 1)
       yield* Metric.update(second, 10)
 
-      Assert.strictEquals((yield* Metric.value(first)).count, 1)
-      Assert.strictEquals((yield* Metric.value(second)).count, 10)
-      Assert.strictEquals((yield* Metric.snapshot).length, 2)
+      assert.strictEqual((yield* Metric.value(first)).count, 1)
+      assert.strictEqual((yield* Metric.value(second)).count, 10)
+      assert.strictEqual((yield* Metric.snapshot).length, 2)
     }).pipe(Effect.provideService(Metric.MetricRegistry, new Map())))
 
   it.effect("keeps a description apart from attributes", () =>
@@ -148,9 +148,9 @@ describe("Metric", () => {
       yield* Metric.update(first, 1)
       yield* Metric.update(second, 10)
 
-      Assert.strictEquals((yield* Metric.value(first)).count, 1)
-      Assert.strictEquals((yield* Metric.value(second)).count, 10)
-      Assert.strictEquals((yield* Metric.snapshot).length, 2)
+      assert.strictEqual((yield* Metric.value(first)).count, 1)
+      assert.strictEqual((yield* Metric.value(second)).count, 10)
+      assert.strictEqual((yield* Metric.snapshot).length, 2)
     }).pipe(Effect.provideService(Metric.MetricRegistry, new Map())))
 
   it.effect("keeps equal attribute names with different values in separate series", () =>
@@ -162,7 +162,7 @@ describe("Metric", () => {
       yield* Metric.update(first, 1)
       yield* Metric.update(second, 10)
 
-      Assert.strictEquals((yield* Metric.value(first)).count, 1)
+      assert.strictEqual((yield* Metric.value(first)).count, 1)
     }))
 
   it.effect("shares a series for equal attributes in different record orders", () =>
@@ -174,7 +174,7 @@ describe("Metric", () => {
       yield* Metric.update(first, 1)
       yield* Metric.update(second, 10)
 
-      Assert.strictEquals((yield* Metric.value(first)).count, 11)
+      assert.strictEqual((yield* Metric.value(first)).count, 11)
     }))
 
   it.effect("follows contextual attributes that change between updates of a plain metric", () =>
@@ -187,7 +187,7 @@ describe("Metric", () => {
       yield* Metric.update(counter, 100).pipe(Effect.provideService(Metric.CurrentMetricAttributes, tenantA))
       yield* Metric.update(counter, 1000)
 
-      Assert.equals(yield* series, [[null, 1000], [{ tenant: "a" }, 101], [{ tenant: "b" }, 10]])
+      assert.deepStrictEqual(yield* series, [[null, 1000], [{ tenant: "a" }, 101], [{ tenant: "b" }, 10]])
     }).pipe(Effect.provideService(Metric.MetricRegistry, new Map())))
 
   it.effect("shares a series after merging metric and contextual attributes", () =>
@@ -202,7 +202,7 @@ describe("Metric", () => {
         Effect.provideService(Metric.CurrentMetricAttributes, { route: "/users" })
       )
 
-      Assert.strictEquals(
+      assert.strictEqual(
         (yield* Metric.value(first).pipe(Effect.provideService(Metric.CurrentMetricAttributes, firstContext))).count,
         11
       )
@@ -215,7 +215,7 @@ describe("Metric", () => {
       yield* Metric.update(metric, 1)
       const snapshot = yield* Metric.snapshot
 
-      Assert.equals(Object.keys(snapshot[0].attributes ?? {}), ["route", "method"])
+      assert.deepStrictEqual(Object.keys(snapshot[0].attributes ?? {}), ["route", "method"])
     }).pipe(Effect.provideService(Metric.MetricRegistry, new Map())))
 
   it.effect("remove deletes only the series for the current attributes", () =>
@@ -226,10 +226,10 @@ describe("Metric", () => {
       yield* Metric.update(counter, 1).pipe(tenantA)
       yield* Metric.update(counter, 10)
       yield* Metric.remove(counter).pipe(tenantA)
-      Assert.equals(yield* series, [[null, 10]])
+      assert.deepStrictEqual(yield* series, [[null, 10]])
 
       yield* Metric.update(counter, 100).pipe(tenantA)
-      Assert.equals(yield* series, [[null, 10], [{ tenant: "a" }, 100]])
+      assert.deepStrictEqual(yield* series, [[null, 10], [{ tenant: "a" }, 100]])
     }).pipe(Effect.provideService(Metric.MetricRegistry, new Map())))
 
   it("registerUnsafe reads on snapshot and removes only its own registration", () => {
@@ -240,15 +240,15 @@ describe("Metric", () => {
     let size = BigInt(1)
 
     const first = Metric.registerUnsafe(gauge, context, callback(() => ({ value: size })))
-    Assert.equals(values(), [{ value: BigInt(1) }])
+    assert.deepStrictEqual(values(), [{ value: BigInt(1) }])
     size = BigInt(2)
-    Assert.equals(values(), [{ value: BigInt(2) }])
+    assert.deepStrictEqual(values(), [{ value: BigInt(2) }])
 
     const second = Metric.registerUnsafe(gauge, context, callback(() => ({ value: BigInt(3) })))
     first.remove()
-    Assert.equals(values(), [{ value: BigInt(3) }])
+    assert.deepStrictEqual(values(), [{ value: BigInt(3) }])
     second.remove()
-    Assert.equals(values(), [])
+    assert.deepStrictEqual(values(), [])
   })
 
   it("registerUnsafe ignores update and modify through an input-changing transform", () => {
@@ -263,8 +263,8 @@ describe("Metric", () => {
     lengths.updateUnsafe("hello", context)
     lengths.modifyUnsafe("hi", context)
 
-    Assert.equals(received, [])
-    Assert.equals(lengths.valueUnsafe(context), { value: 1 })
+    assert.deepStrictEqual(received, [])
+    assert.deepStrictEqual(lengths.valueUnsafe(context), { value: 1 })
   })
 
   describe("withAttributes", () => {
@@ -285,7 +285,7 @@ describe("Metric", () => {
         yield* Metric.remove(error)
         yield* Metric.update(error, 1)
 
-        Assert.equals(yield* series, [
+        assert.deepStrictEqual(yield* series, [
           [{ route: "/users", outcome: "error" }, 2],
           [{ route: "/users", outcome: "ok" }, 203],
           [{ tenant: "a", route: "/users", outcome: "ok" }, 10]
@@ -305,7 +305,7 @@ describe("Metric", () => {
       // `forEach` passes extra arguments, here another metric.
       new Map([[b, context]]).forEach(a.updateUnsafe.bind(a, 100))
 
-      Assert.equals(Metric.snapshotUnsafe(context).map((m) => [m.id, m.attributes, m.state]), [
+      assert.deepStrictEqual(Metric.snapshotUnsafe(context).map((m) => [m.id, m.attributes, m.state]), [
         ["a", { route: "/users" }, { count: 1, incremental: false }],
         ["b", undefined, { count: 10, incremental: false }],
         ["a", undefined, { count: 100, incremental: false }]
@@ -331,7 +331,7 @@ describe("Metric", () => {
         yield* update({ tenant: "a" }, 10)
         yield* update(serialized, 100)
 
-        Assert.equals(yield* series, [[{ tenant: "a" }, 11], [{ tenant: "private" }, 100]])
+        assert.deepStrictEqual(yield* series, [[{ tenant: "a" }, 11], [{ tenant: "private" }, 100]])
       }).pipe(Effect.provideService(Metric.MetricRegistry, new Map())))
 
     it.effect("follows the contextual attributes when they change between updates", () =>
@@ -343,7 +343,7 @@ describe("Metric", () => {
         yield* Metric.update(counter, 100).pipe(Effect.provideService(Metric.CurrentMetricAttributes, { tenant: "b" }))
         yield* Metric.update(counter, 1000)
 
-        Assert.equals(yield* series, [
+        assert.deepStrictEqual(yield* series, [
           [{ route: "/users" }, 1001],
           [{ tenant: "a", route: "/users" }, 10],
           [{ tenant: "b", route: "/users" }, 100]
@@ -362,7 +362,7 @@ describe("Metric", () => {
         )
         yield* Metric.update(counter, 10)
 
-        Assert.equals(yield* series, [
+        assert.deepStrictEqual(yield* series, [
           [{ a: "inner", b: "outer", c: "context", d: "own" }, 1],
           [{ a: "inner", b: "outer", c: "own", d: "own" }, 10]
         ])
@@ -377,7 +377,7 @@ describe("Metric", () => {
         registry.clear()
         yield* Metric.update(counter, 10)
 
-        Assert.equals(yield* series, [[{ route: "/users" }, 10]])
+        assert.deepStrictEqual(yield* series, [[{ route: "/users" }, 10]])
       }).pipe(Effect.provideService(Metric.MetricRegistry, registry))
     })
 
@@ -389,7 +389,7 @@ describe("Metric", () => {
         yield* Metric.update(Metric.withAttributes(counter, []), 100)
         yield* Metric.update(counter, 1)
 
-        Assert.equals(yield* series, [[null, 111]])
+        assert.deepStrictEqual(yield* series, [[null, 111]])
       }).pipe(Effect.provideService(Metric.MetricRegistry, new Map())))
 
     it.effect("modifies and reads the attributed series", () =>
@@ -401,8 +401,8 @@ describe("Metric", () => {
         yield* Metric.modify(tagged, 2)
         yield* Metric.update(gauge, 1)
 
-        Assert.strictEquals((yield* Metric.value(tagged)).value, 7)
-        Assert.strictEquals((yield* Metric.value(gauge)).value, 1)
+        assert.strictEqual((yield* Metric.value(tagged)).value, 7)
+        assert.strictEqual((yield* Metric.value(gauge)).value, 1)
       }).pipe(Effect.provideService(Metric.MetricRegistry, new Map())))
   })
 
@@ -431,7 +431,7 @@ describe("Metric", () => {
         intervals.push([point.startTime, point.endTime])
       }
 
-      Assert.equals(intervals, [
+      assert.deepStrictEqual(intervals, [
         [[1, 0], [2, 0]],
         [[2, 0], [3, 0]]
       ])
@@ -458,9 +458,9 @@ describe("Metric", () => {
       const result1 = yield* Metric.value(counter1)
       const result2 = yield* Metric.value(counter2)
       const result3 = yield* Metric.value(counter3)
-      Assert.equals(result1, { count: 2, incremental: false })
-      Assert.equals(result2, { count: 2, incremental: false })
-      Assert.equals(result3, { count: 1, incremental: false })
+      assert.deepStrictEqual(result1, { count: 2, incremental: false })
+      assert.deepStrictEqual(result2, { count: 2, incremental: false })
+      assert.deepStrictEqual(result3, { count: 1, incremental: false })
     }))
 
   it.effect("should dump the current state of all metrics", () =>
@@ -488,7 +488,7 @@ describe("Metric", () => {
          |name=counter  description=  type=Counter  attributes=[z: c]        state=[count: [1]]`
       )
 
-      Assert.strictEquals(result, expected)
+      assert.strictEqual(result, expected)
     }).pipe(Effect.provideService(Metric.MetricRegistry, new Map())))
 
   it.effect("should record fiber runtime metrics once for yielded fibers", () => {
@@ -511,8 +511,8 @@ describe("Metric", () => {
 
       yield* Fiber.join(fiber)
 
-      Assert.strictEquals(starts, 1)
-      Assert.strictEquals(ends, 1)
+      assert.strictEqual(starts, 1)
+      assert.strictEqual(ends, 1)
     }).pipe(Effect.provideService(Metric.FiberRuntimeMetrics, service))
   })
 
@@ -570,7 +570,7 @@ describe("Metric", () => {
           Effect.provideService(Metric.MetricRegistry, new Map())
         )
 
-        Assert.equals(values, [5, -2, 4])
+        assert.deepStrictEqual(values, [5, -2, 4])
       }))
 
     it.effect("custom increment with value", () =>
@@ -582,7 +582,7 @@ describe("Metric", () => {
         yield* Effect.trackSuccesses(Effect.succeed(1), counter)
         yield* Effect.trackSuccesses(Effect.succeed(2), counter)
         const result = yield* Metric.value(counter)
-        Assert.equals(result, { count: 3, incremental: false })
+        assert.deepStrictEqual(result, { count: 3, incremental: false })
       }))
 
     it.effect("custom increment with constant", () =>
@@ -595,7 +595,7 @@ describe("Metric", () => {
         yield* Effect.trackSuccesses(Effect.succeed(1), counter)
         yield* Effect.trackSuccesses(Effect.succeed(2), counter)
         const result = yield* Metric.value(counter)
-        Assert.equals(result, { count: 2, incremental: false })
+        assert.deepStrictEqual(result, { count: 2, incremental: false })
       }))
 
     it.effect("custom decrement with value", () =>
@@ -607,7 +607,7 @@ describe("Metric", () => {
         yield* Effect.trackSuccesses(Effect.succeed(-1), counter)
         yield* Effect.trackSuccesses(Effect.succeed(-2), counter)
         const result = yield* Metric.value(counter)
-        Assert.equals(result, { count: -3, incremental: false })
+        assert.deepStrictEqual(result, { count: -3, incremental: false })
       }))
 
     it.effect("custom decrement with constant", () =>
@@ -620,7 +620,7 @@ describe("Metric", () => {
         yield* Effect.trackSuccesses(Effect.succeed(-1), counter)
         yield* Effect.trackSuccesses(Effect.succeed(-2), counter)
         const result = yield* Metric.value(counter)
-        Assert.equals(result, { count: -2, incremental: false })
+        assert.deepStrictEqual(result, { count: -2, incremental: false })
       }))
 
     it.effect("custom increment with bigint value", () =>
@@ -632,7 +632,7 @@ describe("Metric", () => {
         yield* Effect.trackSuccesses(Effect.succeed(BigInt(1)), counter)
         yield* Effect.trackSuccesses(Effect.succeed(BigInt(2)), counter)
         const result = yield* Metric.value(counter)
-        Assert.equals(result, { count: BigInt(3), incremental: false })
+        assert.deepStrictEqual(result, { count: BigInt(3), incremental: false })
       }))
 
     it.effect("custom increment with bigint constant", () =>
@@ -645,7 +645,7 @@ describe("Metric", () => {
         yield* Effect.trackSuccesses(Effect.succeed(BigInt(1)), counter)
         yield* Effect.trackSuccesses(Effect.succeed(BigInt(2)), counter)
         const result = yield* Metric.value(counter)
-        Assert.equals(result, { count: BigInt(2), incremental: false })
+        assert.deepStrictEqual(result, { count: BigInt(2), incremental: false })
       }))
 
     it.effect("custom decrement with bigint value", () =>
@@ -657,7 +657,7 @@ describe("Metric", () => {
         yield* Effect.trackSuccesses(Effect.succeed(BigInt(-1)), counter)
         yield* Effect.trackSuccesses(Effect.succeed(BigInt(-2)), counter)
         const result = yield* Metric.value(counter)
-        Assert.equals(result, { count: BigInt(-3), incremental: false })
+        assert.deepStrictEqual(result, { count: BigInt(-3), incremental: false })
       }))
 
     it.effect("custom decrement with bigint constant", () =>
@@ -670,7 +670,7 @@ describe("Metric", () => {
         yield* Effect.trackSuccesses(Effect.succeed(BigInt(-1)), counter)
         yield* Effect.trackSuccesses(Effect.succeed(BigInt(-2)), counter)
         const result = yield* Metric.value(counter)
-        Assert.equals(result, { count: BigInt(-2), incremental: false })
+        assert.deepStrictEqual(result, { count: BigInt(-2), incremental: false })
       }))
 
     it.effect("fails to decrement incremental counter", () =>
@@ -683,7 +683,7 @@ describe("Metric", () => {
         yield* Effect.trackSuccesses(Effect.succeed(-1), counter)
         yield* Effect.trackSuccesses(Effect.succeed(-2), counter)
         const result = yield* Metric.value(counter)
-        Assert.equals(result, { count: 0, incremental: true })
+        assert.deepStrictEqual(result, { count: 0, incremental: true })
       }))
 
     it.effect("fails to decrement incremental bigint counter", () =>
@@ -696,7 +696,7 @@ describe("Metric", () => {
         yield* Effect.trackSuccesses(Effect.succeed(BigInt(-1)), counter)
         yield* Effect.trackSuccesses(Effect.succeed(BigInt(-2)), counter)
         const result = yield* Metric.value(counter)
-        Assert.equals(result, { count: BigInt(0), incremental: true })
+        assert.deepStrictEqual(result, { count: BigInt(0), incremental: true })
       }))
   })
 
@@ -710,7 +710,7 @@ describe("Metric", () => {
         yield* Effect.trackSuccesses(Effect.succeed(1), gauge)
         yield* Effect.trackSuccesses(Effect.succeed(2), gauge)
         const result = yield* Metric.value(gauge)
-        Assert.equals(result, { value: 2 })
+        assert.deepStrictEqual(result, { value: 2 })
       }))
 
     it.effect("custom set with constant", () =>
@@ -723,7 +723,7 @@ describe("Metric", () => {
         yield* Effect.trackSuccesses(Effect.succeed(1), gauge)
         yield* Effect.trackSuccesses(Effect.succeed(2), gauge)
         const result = yield* Metric.value(gauge)
-        Assert.equals(result, { value: 1 })
+        assert.deepStrictEqual(result, { value: 1 })
       }))
 
     it.effect("custom set with negative value", () =>
@@ -735,7 +735,7 @@ describe("Metric", () => {
         yield* Effect.trackSuccesses(Effect.succeed(-1), gauge)
         yield* Effect.trackSuccesses(Effect.succeed(-2), gauge)
         const result = yield* Metric.value(gauge)
-        Assert.equals(result, { value: -2 })
+        assert.deepStrictEqual(result, { value: -2 })
       }))
 
     it.effect("custom set with negative constant", () =>
@@ -748,7 +748,7 @@ describe("Metric", () => {
         yield* Effect.trackSuccesses(Effect.succeed(-1), gauge)
         yield* Effect.trackSuccesses(Effect.succeed(-2), gauge)
         const result = yield* Metric.value(gauge)
-        Assert.equals(result, { value: -1 })
+        assert.deepStrictEqual(result, { value: -1 })
       }))
 
     it.effect("custom set with bigint value", () =>
@@ -760,7 +760,7 @@ describe("Metric", () => {
         yield* Effect.trackSuccesses(Effect.succeed(BigInt(1)), gauge)
         yield* Effect.trackSuccesses(Effect.succeed(BigInt(2)), gauge)
         const result = yield* Metric.value(gauge)
-        Assert.equals(result, { value: BigInt(2) })
+        assert.deepStrictEqual(result, { value: BigInt(2) })
       }))
 
     it.effect("custom set with bigint constant", () =>
@@ -773,7 +773,7 @@ describe("Metric", () => {
         yield* Effect.trackSuccesses(Effect.succeed(BigInt(1)), gauge)
         yield* Effect.trackSuccesses(Effect.succeed(BigInt(2)), gauge)
         const result = yield* Metric.value(gauge)
-        Assert.equals(result, { value: BigInt(1) })
+        assert.deepStrictEqual(result, { value: BigInt(1) })
       }))
 
     it.effect("custom set with negative bigint value", () =>
@@ -785,7 +785,7 @@ describe("Metric", () => {
         yield* Effect.trackSuccesses(Effect.succeed(BigInt(-1)), gauge)
         yield* Effect.trackSuccesses(Effect.succeed(BigInt(-2)), gauge)
         const result = yield* Metric.value(gauge)
-        Assert.equals(result, { value: BigInt(-2) })
+        assert.deepStrictEqual(result, { value: BigInt(-2) })
       }))
 
     it.effect("custom set with negative bigint constant", () =>
@@ -798,7 +798,7 @@ describe("Metric", () => {
         yield* Effect.trackSuccesses(Effect.succeed(BigInt(-1)), gauge)
         yield* Effect.trackSuccesses(Effect.succeed(BigInt(-2)), gauge)
         const result = yield* Metric.value(gauge)
-        Assert.equals(result, { value: BigInt(-1) })
+        assert.deepStrictEqual(result, { value: BigInt(-1) })
       }))
   })
 
@@ -811,8 +811,8 @@ describe("Metric", () => {
         yield* Metric.update(frequency, "200")
         yield* Metric.update(frequency, "503")
         const after = yield* Metric.value(frequency)
-        Assert.equals(before.occurrences, new Map([["200", 1]]))
-        Assert.equals(after.occurrences, new Map([["200", 2], ["503", 1]]))
+        assert.deepStrictEqual(before.occurrences, new Map([["200", 1]]))
+        assert.deepStrictEqual(after.occurrences, new Map([["200", 2], ["503", 1]]))
       }))
 
     it.effect("custom occurence with value", () =>
@@ -824,7 +824,7 @@ describe("Metric", () => {
         yield* Effect.trackSuccesses(Effect.succeed("foo"), frequency)
         yield* Effect.trackSuccesses(Effect.succeed("bar"), frequency)
         const result = yield* Metric.value(frequency)
-        Assert.equals(result, {
+        assert.deepStrictEqual(result, {
           occurrences: new Map([["foo", 1], ["bar", 1]])
         })
       }))
@@ -839,7 +839,7 @@ describe("Metric", () => {
         yield* Effect.trackSuccesses(Effect.succeed("foo"), frequency)
         yield* Effect.trackSuccesses(Effect.succeed("bar"), frequency)
         const result = yield* Metric.value(frequency)
-        Assert.equals(result, {
+        assert.deepStrictEqual(result, {
           occurrences: new Map([["constant", 2]])
         })
       }))
@@ -855,18 +855,18 @@ describe("Metric", () => {
       })
       const histogramState = yield* Metric.value(histogram)
       const summaryState = yield* Metric.value(summary)
-      Assert.equals(
+      assert.deepStrictEqual(
         { min: histogramState.min, max: histogramState.max },
         { min: Number.MAX_VALUE, max: -Number.MAX_VALUE }
       )
-      Assert.equals(
+      assert.deepStrictEqual(
         { min: summaryState.min, max: summaryState.max },
         { min: Number.MAX_VALUE, max: -Number.MAX_VALUE }
       )
     }))
 
   it("creates evenly spaced linear boundaries", () => {
-    Assert.equals(
+    assert.deepStrictEqual(
       Metric.linearBoundaries({ start: 10, width: 20, count: 5 }),
       [10, 30, 50, 70, Number.POSITIVE_INFINITY]
     )
@@ -879,8 +879,8 @@ describe("Metric", () => {
         yield* Metric.update(histogram, -10)
         yield* Metric.update(histogram, -5)
         const result = yield* Metric.value(histogram)
-        Assert.strictEquals(result.min, -10)
-        Assert.strictEquals(result.max, -5)
+        assert.strictEqual(result.min, -10)
+        assert.strictEqual(result.max, -5)
       }))
 
     it.effect("custom observe with value", () =>
@@ -893,7 +893,7 @@ describe("Metric", () => {
         yield* Effect.trackSuccesses(Effect.succeed(1), histogram)
         yield* Effect.trackSuccesses(Effect.succeed(3), histogram)
         const result = yield* Metric.value(histogram)
-        Assert.equals(result, {
+        assert.deepStrictEqual(result, {
           buckets: makeBuckets(boundaries, [1, 3]),
           count: 2,
           sum: 4,
@@ -913,7 +913,7 @@ describe("Metric", () => {
         yield* Effect.trackSuccesses(Effect.succeed(1), histogram)
         yield* Effect.trackSuccesses(Effect.succeed(3), histogram)
         const result = yield* Metric.value(histogram)
-        Assert.equals(result, {
+        assert.deepStrictEqual(result, {
           buckets: makeBuckets(boundaries, [1, 1]),
           count: 2,
           sum: 2,
@@ -932,7 +932,7 @@ describe("Metric", () => {
 
         result.buckets.forEach(([boundary], index) => {
           if (index < boundaries.length) {
-            Assert.strictEquals(boundary, boundaries[index])
+            assert.strictEqual(boundary, boundaries[index])
           }
         })
       }))
@@ -947,7 +947,7 @@ describe("Metric", () => {
           quantiles: [Number.NaN]
         })
         const result = yield* Effect.exit(Metric.update(summary, 1))
-        Assert.equals(result, Exit.die(new Error("Quantile must be between 0 and 1, found: NaN")))
+        assert.deepStrictEqual(result, Exit.die(new Error("Quantile must be between 0 and 1, found: NaN")))
       }))
 
     it.effect("reports the maximum for negative-only observations", () =>
@@ -960,8 +960,8 @@ describe("Metric", () => {
         yield* Metric.update(summary, -10)
         yield* Metric.update(summary, -5)
         const result = yield* Metric.value(summary)
-        Assert.strictEquals(result.min, -10)
-        Assert.strictEquals(result.max, -5)
+        assert.strictEqual(result.min, -10)
+        assert.strictEqual(result.max, -5)
       }))
 
     it.effect("custom observe with value", () =>
@@ -976,7 +976,7 @@ describe("Metric", () => {
         yield* Effect.trackSuccesses(Effect.succeed(1), summary)
         yield* Effect.trackSuccesses(Effect.succeed(3), summary)
         const result = yield* Metric.value(summary)
-        Assert.equals(result, {
+        assert.deepStrictEqual(result, {
           quantiles: [[0, 1], [0.1, 1], [0.9, 3]],
           count: 2,
           sum: 4,
@@ -1000,7 +1000,7 @@ describe("Metric", () => {
         yield* Effect.trackSuccesses(Effect.succeed(1), summary)
         yield* Effect.trackSuccesses(Effect.succeed(3), summary)
         const result = yield* Metric.value(summary)
-        Assert.equals(result, {
+        assert.deepStrictEqual(result, {
           quantiles: [[0, 1], [0.1, 1], [0.9, 1]],
           count: 2,
           sum: 2,
@@ -1020,7 +1020,7 @@ describe("Metric", () => {
         })
         yield* Effect.forEach(samples, (sample) => Metric.update(summary, sample))
         const result = yield* Metric.value(summary)
-        Assert.equals(result, {
+        assert.deepStrictEqual(result, {
           quantiles: [[0.5, 10]],
           count: 10,
           min: 10,
@@ -1055,8 +1055,8 @@ describe("Metric", () => {
             exits.push(yield* Effect.exit(track(effect, counter)))
             counts.push((yield* Metric.value(counter)).count)
           }
-          Assert.equals(exits, [Exit.succeed(1), Exit.fail(1), Exit.die(1)])
-          Assert.equals(counts, expected)
+          assert.deepStrictEqual(exits, [Exit.succeed(1), Exit.fail(1), Exit.die(1)])
+          assert.deepStrictEqual(counts, expected)
         }))
     }
   })
@@ -1073,10 +1073,10 @@ describe("Metric", () => {
         yield* TestClock.adjust("1 hour")
         yield* Fiber.join(fiber)
         const result = yield* Metric.value(timer)
-        Assert.strictEquals(result.count, 1)
-        Assert.strictEquals(result.min, Duration.toMillis(Duration.hours(1)))
-        Assert.strictEquals(result.max, Duration.toMillis(Duration.hours(1)))
-        Assert.strictEquals(result.sum, Duration.toMillis(Duration.hours(1)))
+        assert.strictEqual(result.count, 1)
+        assert.strictEqual(result.min, Duration.toMillis(Duration.hours(1)))
+        assert.strictEqual(result.max, Duration.toMillis(Duration.hours(1)))
+        assert.strictEqual(result.sum, Duration.toMillis(Duration.hours(1)))
       }))
 
     it.effect("uses monotonic time when wall time moves backward", () =>
@@ -1090,10 +1090,10 @@ describe("Metric", () => {
         }).pipe(Effect.trackDuration(timer))
 
         const result = yield* Metric.value(timer)
-        Assert.strictEquals(result.count, 1)
-        Assert.strictEquals(result.min, 100)
-        Assert.strictEquals(result.max, 100)
-        Assert.strictEquals(result.sum, 100)
+        assert.strictEqual(result.count, 1)
+        assert.strictEqual(result.min, 100)
+        assert.strictEqual(result.max, 100)
+        assert.strictEqual(result.sum, 100)
       }))
   })
 
@@ -1109,7 +1109,7 @@ describe("Metric", () => {
         yield* TestClock.adjust("1 hour")
         yield* Fiber.join(fiber)
         const result = yield* Metric.value(gauge)
-        Assert.equals(result, { value: 60 })
+        assert.deepStrictEqual(result, { value: 60 })
       }))
   })
 })

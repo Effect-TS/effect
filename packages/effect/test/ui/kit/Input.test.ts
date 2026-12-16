@@ -1,6 +1,5 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Assert } from "effect/testing"
 import { UiSchema, View } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Input, type InputElement } from "effect/ui/kit"
@@ -38,11 +37,11 @@ describe("Input", () => {
     Effect.gen(function*() {
       const scene = yield* Scene.make(Profile, {})
       scene.fire(input, "input", { value: "Grace", checked: false })
-      Assert.strictEquals(scene.get(input).props?.value, "Grace")
+      assert.strictEqual(scene.get(input).props?.value, "Grace")
 
       scene.props({ disabled: true })
-      Assert.match(
-        Assert.throws(() => scene.fire(input, "input", { value: "Linus", checked: false }), Error).message,
+      assert.throws(
+        () => scene.fire(input, "input", { value: "Linus", checked: false }),
         /nothing handles/i
       )
     }))
@@ -58,8 +57,8 @@ describe("Input", () => {
     const enabled = build(
       Input(h, { props: { value: "Ada" }, element: element.disabled(true) })
     )
-    Assert.equals(enabled.attrs, { type: "email" })
-    Assert.strictEquals(enabled.props.value, "Ada")
+    assert.deepStrictEqual(enabled.attrs, { type: "email" })
+    assert.strictEqual(enabled.props.value, "Ada")
 
     const disabled = build(
       Input(h, { props: { value: "Ada", disabled: true }, element })
@@ -68,13 +67,13 @@ describe("Input", () => {
         .attr("data-disabled", undefined)
         .value("after")
     )
-    Assert.equals(disabled.attrs, {
+    assert.deepStrictEqual(disabled.attrs, {
       "aria-label": "Name",
       type: "email",
       "data-disabled": "",
       disabled: ""
     })
-    Assert.strictEquals(disabled.props.value, "Ada")
+    assert.strictEqual(disabled.props.value, "Ada")
   })
 
   it("the input keeps a caller's input handler without onUpdate, and refuses it with one in every state", () => {
@@ -83,20 +82,20 @@ describe("Input", () => {
     const clash = /Input: the element already handles input/
     for (const disabled of [false, true]) {
       const props = { value: "", disabled }
-      Assert.strictEquals(
+      assert.strictEqual(
         build(Input(h, { props, element: own })).handlers.input,
         handler
       )
-      Assert.strictEquals(
+      assert.strictEqual(
         build(Input(h, { props }).on("input", handler)).handlers.input,
         handler
       )
-      Assert.match(
-        Assert.throws(() => build(Input(h, { props, element: own, onUpdate: handler })), Error).message,
+      assert.throws(
+        () => build(Input(h, { props, element: own, onUpdate: handler })),
         clash
       )
-      Assert.match(
-        Assert.throws(() => build(Input(h, { props, onUpdate: handler }).on("input", handler)), Error).message,
+      assert.throws(
+        () => build(Input(h, { props, onUpdate: handler }).on("input", handler)),
         clash
       )
     }

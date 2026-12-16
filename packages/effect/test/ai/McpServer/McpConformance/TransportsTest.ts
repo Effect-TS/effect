@@ -5,7 +5,6 @@ import * as Cause from "effect/Cause"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
-import { Assert } from "effect/testing"
 import { MCP_ENDPOINT } from "../TestUtils/McpHttpHarness.ts"
 import { makeMcpStdioHarness } from "../TestUtils/McpStdioHarness.ts"
 import { McpConformance, type McpConformanceLayer } from "./McpConformance.ts"
@@ -34,12 +33,12 @@ const assertTransportRejection = Effect.fnUntraced(function*(
   ...patterns: ReadonlyArray<RegExp>
 ) {
   const test = yield* McpConformance
-  Assert.strictEquals(response.status, status)
+  assert.strictEqual(response.status, status)
   const error = yield* test.decodeError(response)
-  Assert.isNull(error.id)
-  Assert.strictEquals(error.error.code, McpSchema.INVALID_REQUEST_ERROR_CODE)
+  assert.isNull(error.id)
+  assert.strictEqual(error.error.code, McpSchema.INVALID_REQUEST_ERROR_CODE)
   for (const pattern of patterns) {
-    Assert.match(error.error.message, pattern)
+    assert.match(error.error.message, pattern)
   }
 })
 
@@ -64,11 +63,11 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
               }
             })
             const frame = yield* fixture.takeRawStdout
-            Assert.isTrue(frame.endsWith("\n"))
-            Assert.isFalse(frame.slice(0, -1).includes("\n"))
+            assert.strictEqual(frame.endsWith("\n"), true)
+            assert.strictEqual(frame.slice(0, -1).includes("\n"), false)
             const message = JSON.parse(frame)
             assert.deepInclude(message, { jsonrpc: "2.0", id: 1 })
-            Assert.hasProperty(message, "result")
+            assert.property(message, "result")
           }))
 
         it.effect("SCENARIO parses UTF-8 JSON-RPC records split across input chunks", () =>
@@ -113,12 +112,12 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
             yield* fixture.takeFrame
             yield* fixture.sendRaw({ jsonrpc: "2.0", id: 2, method: "ping", params: {} })
             yield* fixture.sendRaw({ jsonrpc: "2.0", id: 3, method: "ping", params: {} })
-            Assert.equals(yield* fixture.takeFrame, {
+            assert.deepStrictEqual(yield* fixture.takeFrame, {
               jsonrpc: "2.0",
               id: 2,
               result: {}
             })
-            Assert.equals(yield* fixture.takeFrame, {
+            assert.deepStrictEqual(yield* fixture.takeFrame, {
               jsonrpc: "2.0",
               id: 3,
               result: {}
@@ -145,7 +144,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
                 { jsonrpc: "2.0", id: 2, method: "ping", params: {} },
                 { jsonrpc: "2.0", id: 3, method: "ping", params: {} }
               ])
-              Assert.equals(yield* fixture.takeFrame, {
+              assert.deepStrictEqual(yield* fixture.takeFrame, {
                 jsonrpc: "2.0",
                 id: null,
                 error: {
@@ -161,7 +160,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
             const fixture = yield* makeMcpStdioHarness(protocol)
             yield* fixture.close
             const exit = yield* Fiber.await(fixture.serverFiber)
-            Assert.isTrue(
+            assert.isTrue(
               Exit.isSuccess(exit) ||
                 (Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause))
             )
@@ -186,7 +185,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
               const test = yield* McpConformance
               const response = yield* test.post(test.initializeRequest())
 
-              Assert.strictEquals(response.status, 200)
+              assert.strictEqual(response.status, 200)
             }))
 
           it.effect("MUST accept JSON-RPC notifications through POST on the MCP endpoint", () =>
@@ -195,8 +194,8 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
               const initialized = yield* test.initialize()
               const response = yield* test.notifyInitialized(initialized)
 
-              Assert.strictEquals(response.status, 202)
-              Assert.strictEquals(yield* Effect.promise(() => response.text()), "")
+              assert.strictEqual(response.status, 202)
+              assert.strictEqual(yield* Effect.promise(() => response.text()), "")
             }))
 
           it.effect("MUST accept JSON-RPC responses through POST on the MCP endpoint", () =>
@@ -209,8 +208,8 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
                 result: {}
               })
 
-              Assert.strictEquals(response.status, 202)
-              Assert.strictEquals(yield* Effect.promise(() => response.text()), "")
+              assert.strictEqual(response.status, 202)
+              assert.strictEqual(yield* Effect.promise(() => response.text()), "")
             }))
 
           it.effect.skipIf(["2024-11-05", "2025-03-26"].includes(protocol.protocolVersion))(
@@ -219,14 +218,14 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
               Effect.gen(function*() {
                 const test = yield* McpConformance
                 const initialized = yield* test.initialize()
-                Assert.notNull(initialized.sessionId)
+                assert.isNotNull(initialized.sessionId)
 
                 const mismatched = yield* test.ping(initialized, {
                   id: 3,
                   protocolVersion: protocol.protocolVersion === "2025-11-25" ? "2025-06-18" : "2025-03-26"
                 })
 
-                Assert.greaterThanOrEqualTo(mismatched.status, 400)
+                assert.isAtLeast(mismatched.status, 400)
               })
           )
 
@@ -236,7 +235,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
               const accepted = yield* test.request(jsonRequest("POST", test.initializeRequest(), {
                 "content-type": "Application/JSON; charset=utf-8"
               }))
-              Assert.strictEquals(accepted.status, 200)
+              assert.strictEqual(accepted.status, 200)
 
               for (const contentType of ["text/plain", "application/json-malicious", ""]) {
                 const response = yield* test.request(jsonRequest("POST", test.initializeRequest(), {
@@ -252,7 +251,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
               const accepted = yield* test.request(jsonRequest("POST", test.initializeRequest(), {
                 accept: " Text/Event-Stream; q=0.9, Application/JSON "
               }))
-              Assert.strictEquals(accepted.status, 200)
+              assert.strictEqual(accepted.status, 200)
 
               for (
                 const accept of [
@@ -277,7 +276,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
               const test = yield* McpConformance
               const response = yield* test.post(test.initializeRequest())
 
-              Assert.match(response.headers.get("content-type") ?? "", /^application\/json\b/)
+              assert.match(response.headers.get("content-type") ?? "", /^application\/json\b/)
             }))
           it.effect("MUST return an empty 202 response for accepted notifications and responses", () =>
             Effect.gen(function*() {
@@ -290,10 +289,10 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
                 result: {}
               })
 
-              Assert.strictEquals(notification.status, 202)
-              Assert.strictEquals(yield* Effect.promise(() => notification.text()), "")
-              Assert.strictEquals(response.status, 202)
-              Assert.strictEquals(yield* Effect.promise(() => response.text()), "")
+              assert.strictEqual(notification.status, 202)
+              assert.strictEqual(yield* Effect.promise(() => notification.text()), "")
+              assert.strictEqual(response.status, 202)
+              assert.strictEqual(yield* Effect.promise(() => response.text()), "")
             }))
 
           it.effect("MUST reject unsupported HTTP methods with method not allowed", () =>
@@ -301,7 +300,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
               const test = yield* McpConformance
               for (const method of ["PUT", "PATCH", "HEAD"] as const) {
                 const response = yield* test.request(jsonRequest(method))
-                Assert.strictEquals(response.status, 405)
+                assert.strictEqual(response.status, 405)
               }
             }))
         })
@@ -311,9 +310,9 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
             Effect.gen(function*() {
               const test = yield* McpConformance
               const response = yield* test.request(jsonRequest("GET"))
-              Assert.strictEquals(response.status, 405)
-              Assert.strictEquals(response.headers.get("allow"), "POST")
-              Assert.strictEquals(yield* Effect.promise(() => response.text()), "")
+              assert.strictEqual(response.status, 405)
+              assert.strictEqual(response.headers.get("allow"), "POST")
+              assert.strictEqual(yield* Effect.promise(() => response.text()), "")
             }))
         })
 
@@ -323,22 +322,22 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
               const test = yield* McpConformance
               const initialized = yield* test.initialize()
 
-              Assert.notNull(initialized.sessionId)
+              assert.isNotNull(initialized.sessionId)
             }))
           it.effect("SCENARIO uses distinct UUIDv4 session identifiers", () =>
             Effect.gen(function*() {
               const test = yield* McpConformance
               const first = yield* test.initialize()
               const second = yield* test.initialize({ id: 2 })
-              Assert.match(
+              assert.match(
                 first.sessionId ?? "",
                 /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
               )
-              Assert.match(
+              assert.match(
                 second.sessionId ?? "",
                 /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
               )
-              Assert.notStrictEquals(first.sessionId, second.sessionId)
+              assert.notStrictEqual(first.sessionId, second.sessionId)
             }))
           it.effect("MUST require the returned session identifier on subsequent HTTP requests", () =>
             Effect.gen(function*() {
@@ -347,11 +346,11 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
               const response = yield* test.request(jsonRequest("POST", test.pingRequest(), {
                 "Mcp-Protocol-Version": protocol.protocolVersion
               }))
-              Assert.strictEquals(response.status, 400)
+              assert.strictEqual(response.status, 400)
               const error = yield* test.decodeError(response)
-              Assert.strictEquals(error.id, 2)
-              Assert.strictEquals(error.error.code, McpSchema.INVALID_REQUEST_ERROR_CODE)
-              Assert.strictEquals(
+              assert.strictEqual(error.id, 2)
+              assert.strictEqual(error.error.code, McpSchema.INVALID_REQUEST_ERROR_CODE)
+              assert.strictEqual(
                 error.error.message,
                 "MCP-Session-Id header is required; send initialize to start a session"
               )
@@ -364,12 +363,12 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
                 "Mcp-Session-Id": "unknown-session"
               }))
 
-              Assert.strictEquals(response.status, 404)
+              assert.strictEqual(response.status, 404)
               const error = yield* test.decodeError(response)
-              Assert.strictEquals(error.id, 2)
-              Assert.strictEquals(error.error.code, McpSchema.INVALID_REQUEST_ERROR_CODE)
-              Assert.match(error.error.message, /initialize/i)
-              Assert.match(error.error.message, /MCP-Session-Id/i)
+              assert.strictEqual(error.id, 2)
+              assert.strictEqual(error.error.code, McpSchema.INVALID_REQUEST_ERROR_CODE)
+              assert.match(error.error.message, /initialize/i)
+              assert.match(error.error.message, /MCP-Session-Id/i)
 
               const batchResponse = yield* test.request(jsonRequest("POST", [test.pingRequest()], {
                 "Mcp-Protocol-Version": protocol.protocolVersion,
@@ -395,36 +394,36 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
             Effect.gen(function*() {
               const test = yield* McpConformance
               const initialized = yield* test.initialize()
-              Assert.notNull(initialized.sessionId)
+              assert.isNotNull(initialized.sessionId)
               const response = yield* test.request(jsonRequest("DELETE", undefined, {
                 "Mcp-Protocol-Version": protocol.protocolVersion,
                 "Mcp-Session-Id": initialized.sessionId
               }))
-              Assert.strictEquals(response.status, 405)
-              Assert.strictEquals(response.headers.get("allow"), "POST")
-              Assert.strictEquals((yield* test.ping(initialized)).status, 200)
+              assert.strictEqual(response.status, 405)
+              assert.strictEqual(response.headers.get("allow"), "POST")
+              assert.strictEqual((yield* test.ping(initialized)).status, 200)
             }))
           it.effect("MUST reject initialize requests carrying a session identifier", () =>
             Effect.gen(function*() {
               const test = yield* McpConformance
               const initialized = yield* test.initialize()
               const repeated = yield* test.send(initialized, test.initializeRequest({ id: 2 }))
-              Assert.strictEquals(repeated.status, 400)
+              assert.strictEqual(repeated.status, 400)
               const error = yield* test.decodeError(repeated)
-              Assert.strictEquals(error.id, 2)
-              Assert.strictEquals(error.error.code, McpSchema.INVALID_REQUEST_ERROR_CODE)
+              assert.strictEqual(error.id, 2)
+              assert.strictEqual(error.error.code, McpSchema.INVALID_REQUEST_ERROR_CODE)
               const unknown = yield* test.request(jsonRequest("POST", test.initializeRequest({ id: 3 }), {
                 "Mcp-Session-Id": "unknown-session"
               }))
-              Assert.strictEquals(unknown.status, 404)
+              assert.strictEqual(unknown.status, 404)
             }))
           it.effect("SCENARIO keeps two distinct POST sessions live", () =>
             Effect.gen(function*() {
               const test = yield* McpConformance
               const first = yield* test.initialize()
               const second = yield* test.initialize({ id: 2 })
-              Assert.strictEquals((yield* test.ping(first, { id: 3 })).status, 200)
-              Assert.strictEquals((yield* test.ping(second, { id: 4 })).status, 200)
+              assert.strictEqual((yield* test.ping(first, { id: 3 })).status, 200)
+              assert.strictEqual((yield* test.ping(second, { id: 4 })).status, 200)
             }))
         })
 
@@ -439,9 +438,9 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
                 const response = yield* test.ping(initialized, {
                   includeProtocolVersion: false
                 })
-                Assert.strictEquals(response.status, 200)
-                Assert.strictEquals(response.headers.get("Mcp-Protocol-Version"), protocol.protocolVersion)
-                Assert.equals((yield* test.decodeResult(response)).result, {})
+                assert.strictEqual(response.status, 200)
+                assert.strictEqual(response.headers.get("Mcp-Protocol-Version"), protocol.protocolVersion)
+                assert.deepStrictEqual((yield* test.decodeResult(response)).result, {})
               }))
             it.effect("MUST accept the negotiated protocol version", () =>
               Effect.gen(function*() {
@@ -451,7 +450,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
                   includeProtocolVersion: true,
                   protocolVersion: protocol.protocolVersion
                 })
-                Assert.strictEquals(response.status, 200)
+                assert.strictEqual(response.status, 200)
               }))
             it.effect("MUST reject an unsupported protocol version with bad request", () =>
               Effect.gen(function*() {
@@ -461,11 +460,11 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
                   includeProtocolVersion: true,
                   protocolVersion: "2099-01-01"
                 })
-                Assert.strictEquals(response.status, 400)
+                assert.strictEqual(response.status, 400)
                 const error = yield* test.decodeError(response)
-                Assert.strictEquals(error.id, 2)
-                Assert.strictEquals(error.error.code, -32022)
-                Assert.equals(error.error.data, {
+                assert.strictEqual(error.id, 2)
+                assert.strictEqual(error.error.code, -32022)
+                assert.deepStrictEqual(error.error.data, {
                   supported: [protocol.protocolVersion],
                   requested: "2099-01-01"
                 })
@@ -474,12 +473,12 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
               Effect.gen(function*() {
                 const test = yield* McpConformance
                 const initialized = yield* test.initialize()
-                Assert.strictEquals(
+                assert.strictEqual(
                   initialized.response.headers.get("Mcp-Protocol-Version"),
                   protocol.protocolVersion
                 )
                 const response = yield* test.ping(initialized, { includeProtocolVersion: true })
-                Assert.strictEquals(response.headers.get("Mcp-Protocol-Version"), protocol.protocolVersion)
+                assert.strictEqual(response.headers.get("Mcp-Protocol-Version"), protocol.protocolVersion)
               }))
           }
         )
@@ -488,8 +487,8 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
           it.effect("MUST validate the Origin header before every MCP route", () =>
             Effect.gen(function*() {
               const test = yield* McpConformance
-              Assert.strictEquals((yield* test.post(test.initializeRequest())).status, 200)
-              Assert.strictEquals(
+              assert.strictEqual((yield* test.post(test.initializeRequest())).status, 200)
+              assert.strictEqual(
                 (yield* test.request(jsonRequest("POST", test.initializeRequest({ id: 2 }), {
                   origin: "https://allowed.example"
                 }))).status,
@@ -501,7 +500,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
                   method === "POST" ? test.initializeRequest({ id: 3 }) : undefined,
                   { origin: "https://attacker.example" }
                 ))
-                Assert.strictEquals(response.status, 403)
+                assert.strictEqual(response.status, 403)
                 if (method !== "HEAD") {
                   yield* assertTransportRejection(response, 403, /origin/i)
                 }
@@ -541,8 +540,8 @@ export const statelessModernSuite = (
           const response = yield* fixture.sendRequest("server/discover", {}, 1).pipe(Effect.forkChild)
           const frame = yield* fixture.takeRawStdout
 
-          Assert.isTrue(frame.endsWith("\n"))
-          Assert.isFalse(frame.slice(0, -1).includes("\n"))
+          assert.strictEqual(frame.endsWith("\n"), true)
+          assert.strictEqual(frame.slice(0, -1).includes("\n"), false)
           assert.deepInclude(JSON.parse(frame), { jsonrpc: "2.0", id: 1 })
           yield* Fiber.join(response)
         }))
@@ -578,7 +577,7 @@ export const statelessModernSuite = (
           yield* fixture.close
           const exit = yield* Fiber.await(fixture.serverFiber)
 
-          Assert.isTrue(Exit.isSuccess(exit) || (Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)))
+          assert.isTrue(Exit.isSuccess(exit) || (Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)))
         }))
 
       // MethodNotFound also covers unadvertised capabilities, and modern HTTP maps it to 404.
@@ -588,13 +587,13 @@ export const statelessModernSuite = (
         Effect.gen(function*() {
           const test = yield* McpConformance
           const discovered = yield* test.initialize()
-          Assert.isUndefined(discovered.message.result.capabilities.prompts)
+          assert.isUndefined(discovered.message.result.capabilities.prompts)
 
           const response = yield* test.post(request("unavailable", "prompts/list"), headers("prompts/list"))
           const error = yield* test.decodeError(response)
-          Assert.strictEquals(error.id, "unavailable")
-          Assert.strictEquals(error.error.code, McpSchema.METHOD_NOT_FOUND_ERROR_CODE)
-          Assert.strictEquals(response.status, 404)
+          assert.strictEqual(error.id, "unavailable")
+          assert.strictEqual(error.error.code, McpSchema.METHOD_NOT_FOUND_ERROR_CODE)
+          assert.strictEqual(response.status, 404)
         }))
 
       // https://modelcontextprotocol.io/specification/2026-07-28/basic/transports#sending-messages-to-the-server
@@ -615,7 +614,7 @@ export const statelessModernSuite = (
             "content-type": "Application/JSON; charset=utf-8",
             accept: "Text/Event-Stream, Application/JSON"
           }))
-          Assert.strictEquals(accepted.status, 200)
+          assert.strictEqual(accepted.status, 200)
 
           for (const contentType of ["text/plain", "application/json-malicious", ""]) {
             const response = yield* test.request(jsonRequest("POST", body, {
@@ -636,8 +635,8 @@ export const statelessModernSuite = (
           const test = yield* McpConformance
           const response = yield* test.request(jsonRequest("POST", request(5), headers()))
 
-          Assert.strictEquals(response.status, 200)
-          Assert.match(response.headers.get("content-type") ?? "", /^application\/json\b/)
+          assert.strictEqual(response.status, 200)
+          assert.match(response.headers.get("content-type") ?? "", /^application\/json\b/)
         }))
 
       // https://modelcontextprotocol.io/specification/2026-07-28/basic/transports#listening-for-messages-from-the-server
@@ -646,9 +645,9 @@ export const statelessModernSuite = (
           const test = yield* McpConformance
           for (const method of ["GET", "PUT", "PATCH", "HEAD"] as const) {
             const response = yield* test.request(jsonRequest(method))
-            Assert.strictEquals(response.status, 405)
-            Assert.strictEquals(response.headers.get("allow"), "POST")
-            Assert.strictEquals(yield* Effect.promise(() => response.text()), "")
+            assert.strictEqual(response.status, 405)
+            assert.strictEqual(response.headers.get("allow"), "POST")
+            assert.strictEqual(yield* Effect.promise(() => response.text()), "")
           }
         }))
 
@@ -662,7 +661,7 @@ export const statelessModernSuite = (
               method === "POST" ? request(6) : undefined,
               { ...headers(), origin: "https://attacker.example" }
             ))
-            Assert.strictEquals(response.status, 403)
+            assert.strictEqual(response.status, 403)
             if (method !== "HEAD") {
               yield* assertTransportRejection(response, 403, /origin/i)
             }

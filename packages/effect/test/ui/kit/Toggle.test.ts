@@ -1,6 +1,5 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Assert } from "effect/testing"
 import { UiSchema, View } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Toggle, type ToggleElement, Tooltip } from "effect/ui/kit"
@@ -51,20 +50,20 @@ describe("Toggle", () => {
     Effect.gen(function*() {
       const root = yield* TestHost.mount(Toolbar, {})
       const before = root.get(toggle).attrs
-      Assert.strictEquals(before?.["data-popup-open"], "")
+      assert.strictEqual(before?.["data-popup-open"], "")
 
       Locator.fire(root.get(toggle), "click")
       yield* TestHost.settle
       const after = root.get(toggle).attrs
-      Assert.strictEquals(after?.["aria-pressed"], "true")
-      Assert.strictEquals(after?.["data-pressed"], "")
-      Assert.isUndefined(after?.["data-popup-open"])
+      assert.strictEqual(after?.["aria-pressed"], "true")
+      assert.strictEqual(after?.["data-pressed"], "")
+      assert.isUndefined(after?.["data-popup-open"])
 
       Locator.fire(root.get(toggle), "click")
       yield* TestHost.settle
       const released = root.get(toggle).attrs
-      Assert.strictEquals(released?.["aria-pressed"], "false")
-      Assert.isUndefined(released?.["data-pressed"])
+      assert.strictEqual(released?.["aria-pressed"], "false")
+      assert.isUndefined(released?.["data-pressed"])
     }).pipe(Effect.provide(TestHost.layer())))
 
   it("the toggle's own attributes win before and after the call, the consumer's others stay, and a click handler clashes with onToggle", () => {
@@ -84,7 +83,7 @@ describe("Toggle", () => {
       Toggle(h, { element: own(h.button), props: { pressed: false } }),
       []
     )
-    Assert.equals(before.attrs, {
+    assert.deepStrictEqual(before.attrs, {
       class: "tool",
       type: "button",
       "aria-pressed": "false"
@@ -92,7 +91,7 @@ describe("Toggle", () => {
     const onToggle = ({ pressed }: { readonly pressed: boolean }) => ToolbarMessage.ToggledBold({ pressed })
     const { click } = View.build(Toggle(h, { props: { pressed: false }, onToggle }), [])
       .handlers
-    Assert.equals(
+    assert.deepStrictEqual(
       typeof click === "function" ? click({}) : click,
       ToolbarMessage.ToggledBold({ pressed: true })
     )
@@ -100,8 +99,8 @@ describe("Toggle", () => {
     // Chained after the call, the state sets each one.
     const props = { pressed: true, disabled: true }
     const after = View.build(own(Toggle(h, { props, onToggle })), [])
-    Assert.isUndefined(after.handlers.click)
-    Assert.equals(after.attrs, {
+    assert.isUndefined(after.handlers.click)
+    assert.deepStrictEqual(after.attrs, {
       class: "tool",
       type: "button",
       "aria-pressed": "true",
@@ -111,7 +110,7 @@ describe("Toggle", () => {
     })
 
     const clicked = ToolbarMessage.RequestedCloseTip()
-    Assert.equals(
+    assert.deepStrictEqual(
       View.build(
         Toggle(h, {
           element: h.button.on("click", clicked),
@@ -123,8 +122,8 @@ describe("Toggle", () => {
     )
     for (const disabled of [false, true]) {
       const props = { pressed: false, disabled }
-      Assert.match(
-        Assert.throws(() =>
+      assert.throws(
+        () =>
           View.build(
             Toggle(h, {
               element: h.button.on("click", clicked),
@@ -132,11 +131,11 @@ describe("Toggle", () => {
               onToggle
             }),
             []
-          ), Error).message,
+          ),
         /Toggle: the element already handles click/
       )
-      Assert.match(
-        Assert.throws(() => View.build(Toggle(h, { props, onToggle }).on("click", clicked), []), Error).message,
+      assert.throws(
+        () => View.build(Toggle(h, { props, onToggle }).on("click", clicked), []),
         /Toggle: the element already handles click/
       )
     }

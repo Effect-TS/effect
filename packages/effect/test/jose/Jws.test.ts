@@ -1,11 +1,10 @@
-import { it } from "@effect/vitest"
+import { assert, it } from "@effect/vitest"
 import { CryptoError, Mac, Signature } from "effect/crypto"
 import * as Effect from "effect/Effect"
 import { JoseError, Jwk, Jwks, Jws } from "effect/jose"
 import * as Layer from "effect/Layer"
 import * as Redacted from "effect/Redacted"
 import * as Schema from "effect/Schema"
-import { Assert } from "effect/testing"
 import * as jose from "jose"
 import * as NodeUtil from "node:util"
 import { assertReason, base64url, es256PublicJwk, layer, rfc7515, rs256PublicJwk, text, utf8 } from "./utils.ts"
@@ -16,17 +15,17 @@ it.effect("verifies the RFC 7515 Appendix A compact serializations", () =>
 
     const hmac = yield* Jwk.importSecret(Redacted.make(rfc7515.hs256.jwk), "HS256")
     const a1 = yield* Jws.verify(rfc7515.hs256.token, hmac)
-    Assert.equals(a1.protectedHeader, { typ: "JWT", alg: "HS256" })
-    Assert.equals(a1.payload, payload)
+    assert.deepStrictEqual(a1.protectedHeader, { typ: "JWT", alg: "HS256" })
+    assert.deepStrictEqual(a1.payload, payload)
 
     const rsa = yield* Jwk.importPublic(rs256PublicJwk, "RS256")
     const a2 = yield* Jws.verify(Redacted.make(rfc7515.rs256.token), rsa)
-    Assert.equals(a2.protectedHeader, { alg: "RS256" })
-    Assert.equals(a2.payload, payload)
+    assert.deepStrictEqual(a2.protectedHeader, { alg: "RS256" })
+    assert.deepStrictEqual(a2.payload, payload)
 
     const ec = yield* Jwk.importPublic(es256PublicJwk, "ES256")
     const a3 = yield* Jws.verify(rfc7515.es256.token, ec)
-    Assert.equals(a3.payload, payload)
+    assert.deepStrictEqual(a3.payload, payload)
   }).pipe(Effect.provide(layer)))
 
 // RSASSA-PKCS1-v1_5 is deterministic, so signing the RFC payload with the RFC
@@ -35,7 +34,7 @@ it.effect("reproduces the RFC 7515 A.2 RS256 signature", () =>
   Effect.gen(function*() {
     const key = yield* Jwk.importPrivate(Redacted.make(rfc7515.rs256.jwk), "RS256")
     const token = yield* Jws.sign(base64url(rfc7515.payload), key)
-    Assert.strictEquals(Redacted.value(token), rfc7515.rs256.token)
+    assert.strictEqual(Redacted.value(token), rfc7515.rs256.token)
   }).pipe(Effect.provide(layer)))
 
 it.effect("reproduces the RFC 7520 Section 4.4 HS256 signature with the key's kid", () =>
@@ -53,13 +52,13 @@ it.effect("reproduces the RFC 7520 Section 4.4 HS256 signature with the key's ki
     const payload =
       "SXTigJlzIGEgZGFuZ2Vyb3VzIGJ1c2luZXNzLCBGcm9kbywgZ29pbmcgb3V0IHlvdXIgZG9vci4gWW91IHN0ZXAgb250byB0aGUgcm9hZCwgYW5kIGlmIHlvdSBkb24ndCBrZWVwIHlvdXIgZmVldCwgdGhlcmXigJlzIG5vIGtub3dpbmcgd2hlcmUgeW91IG1pZ2h0IGJlIHN3ZXB0IG9mZiB0by4"
     const token = yield* Jws.sign(base64url(payload), key)
-    Assert.strictEquals(
+    assert.strictEqual(
       Redacted.value(token),
       "eyJhbGciOiJIUzI1NiIsImtpZCI6IjAxOGMwYWU1LTRkOWItNDcxYi1iZmQ2LWVlZjMxNGJjNzAzNyJ9" +
         `.${payload}.s0h6KThzkfBBBkLspW1h84VsJZFTsPPqMDA7g1Md7p0`
     )
     // An explicit `kid: undefined` falls back to the key's kid.
-    Assert.strictEquals(
+    assert.strictEqual(
       Redacted.value(yield* Jws.sign(base64url(payload), key, { kid: undefined })),
       Redacted.value(token)
     )
@@ -74,13 +73,13 @@ it.effect("preserves extension headers when signing, verifying, and resolving a 
     const expected = { alg: "ES256" as const, ...header }
     const theirKey = yield* Effect.promise(() => jose.importJWK(jwk, "ES256"))
     const theirs = yield* Effect.promise(() => jose.compactVerify(Redacted.value(token), theirKey))
-    Assert.equals(theirs.protectedHeader, expected)
+    assert.deepStrictEqual(theirs.protectedHeader, expected)
 
     const keySet = Layer.succeed(
       Jwks.Jwks,
       Jwks.Jwks.of({
         resolve: (selection) => {
-          Assert.equals(selection.protectedHeader, expected)
+          assert.deepStrictEqual(selection.protectedHeader, expected)
           return Jwk.importPublic(
             Schema.decodeUnknownSync(Jwk.PublicJwk)(selection.protectedHeader?.jwk),
             selection.algorithm
@@ -89,7 +88,7 @@ it.effect("preserves extension headers when signing, verifying, and resolving a 
       })
     )
     const verified = yield* Jws.verifyWithKeySet(token, { algorithms: ["ES256"] }).pipe(Effect.provide(keySet))
-    Assert.equals(verified.protectedHeader, expected)
+    assert.deepStrictEqual(verified.protectedHeader, expected)
 
     const cyclic: Record<string, unknown> = {}
     cyclic.self = cyclic
@@ -138,16 +137,16 @@ it.effect("interoperates with jose for every supported algorithm and carries the
 
       const ours = yield* Jws.sign(utf8("hello"), signingKey, { typ: "JOSE" })
       const theirs = yield* Effect.promise(() => jose.compactVerify(Redacted.value(ours), theirKey))
-      Assert.strictEquals(text(theirs.payload), "hello")
+      assert.strictEqual(text(theirs.payload), "hello")
       // `kid` comes from the key, `alg` from its algorithm.
-      Assert.equals(theirs.protectedHeader, { alg: algorithm, kid: "k1", typ: "JOSE" })
+      assert.deepStrictEqual(theirs.protectedHeader, { alg: algorithm, kid: "k1", typ: "JOSE" })
 
       const theirToken = yield* Effect.promise(() =>
         new jose.CompactSign(utf8("hello")).setProtectedHeader({ alg: algorithm, kid: "k1" }).sign(theirSigningKey)
       )
       const verified = yield* Jws.verify(theirToken, verificationKey)
-      Assert.strictEquals(text(verified.payload), "hello")
-      Assert.strictEquals(verified.protectedHeader.kid, "k1")
+      assert.strictEqual(text(verified.payload), "hello")
+      assert.strictEqual(verified.protectedHeader.kid, "k1")
     }
   }).pipe(Effect.provide(layer)))
 
@@ -210,9 +209,9 @@ it.effect("resolves the verification key from the Jwks service by algorithm and 
     const token = yield* Jws.sign(utf8("payload"), signingKey)
 
     const verified = yield* Jws.verifyWithKeySet(token, { algorithms: ["ES256"] }).pipe(Effect.provide(keySet))
-    Assert.strictEquals(text(verified.payload), "payload")
-    Assert.strictEquals(verified.key.kid, "two")
-    Assert.equals(verified.key.jwk, two.publicKey)
+    assert.strictEqual(text(verified.payload), "payload")
+    assert.strictEqual(verified.key.kid, "two")
+    assert.deepStrictEqual(verified.key.jwk, two.publicKey)
 
     // The allowlist is enforced before any key lookup.
     assertReason(
@@ -255,21 +254,21 @@ it.effect("maps crypto backend failures without exposing diagnostics", () =>
     for (const { description, effect, method } of operations) {
       const error = yield* effect.pipe(Effect.provide(unsupported), Effect.flip)
       assertReason(error, "CryptoFailed")
-      Assert.isTrue(JoseError.isJoseErrorReason(error.reason))
-      Assert.strictEquals(error.reason.description, description)
-      Assert.strictEquals(error.reason.module, "Mac")
-      Assert.strictEquals(error.reason.method, method)
-      Assert.strictEquals(error.reason.reason, "Unsupported")
-      Assert.strictEquals(error.message, `${description} (Mac.${method}: Unsupported)`)
-      Assert.isUndefined(error.cause)
-      Assert.notIncludes(NodeUtil.inspect(error, { depth: Infinity }), marker)
+      assert.isTrue(JoseError.isJoseErrorReason(error.reason))
+      assert.strictEqual(error.reason.description, description)
+      assert.strictEqual(error.reason.module, "Mac")
+      assert.strictEqual(error.reason.method, method)
+      assert.strictEqual(error.reason.reason, "Unsupported")
+      assert.strictEqual(error.message, `${description} (Mac.${method}: Unsupported)`)
+      assert.isUndefined(error.cause)
+      assert.notInclude(NodeUtil.inspect(error, { depth: Infinity }), marker)
     }
 
     const invalidKey = makeMac(new CryptoError.InvalidKey({ description: marker, cause: new Error(marker) }))
     const error = yield* Jws.sign(utf8("payload"), key).pipe(Effect.provide(invalidKey), Effect.flip)
     assertReason(error, "InvalidKey")
-    Assert.strictEquals(error.reason.description, "Could not sign with the key")
-    Assert.strictEquals(error.message, "Could not sign with the key")
-    Assert.isUndefined(error.cause)
-    Assert.notIncludes(NodeUtil.inspect(error, { depth: Infinity }), marker)
+    assert.strictEqual(error.reason.description, "Could not sign with the key")
+    assert.strictEqual(error.message, "Could not sign with the key")
+    assert.isUndefined(error.cause)
+    assert.notInclude(NodeUtil.inspect(error, { depth: Infinity }), marker)
   }).pipe(Effect.provide(layer)))

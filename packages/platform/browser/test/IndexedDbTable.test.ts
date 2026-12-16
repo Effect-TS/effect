@@ -1,7 +1,6 @@
 import { IndexedDb, IndexedDbTable } from "@effect/platform-browser"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Schema } from "effect"
-import { Assert } from "effect/testing"
 
 describe("IndexedDbTable", () => {
   it("make", () => {
@@ -15,12 +14,12 @@ describe("IndexedDbTable", () => {
       keyPath: "id"
     }) {}
 
-    Assert.strictEquals(Table.tableName, "todo")
-    Assert.strictEquals(Table.autoIncrement, false)
-    Assert.equals(Table.tableSchema.fields.id, Schema.Number)
-    Assert.equals(Table.tableSchema.fields.title, Schema.String)
-    Assert.equals(Table.tableSchema.fields.completed, Schema.Boolean)
-    Assert.strictEquals(Table.keyPath, "id")
+    assert.equal(Table.tableName, "todo")
+    assert.equal(Table.autoIncrement, false)
+    assert.deepStrictEqual(Table.tableSchema.fields.id, Schema.Number)
+    assert.deepStrictEqual(Table.tableSchema.fields.title, Schema.String)
+    assert.deepStrictEqual(Table.tableSchema.fields.completed, Schema.Boolean)
+    assert.equal(Table.keyPath, "id")
   })
 
   it("autoIncrement", () => {
@@ -44,23 +43,23 @@ describe("IndexedDbTable", () => {
       autoIncrement: false
     }) {}
 
-    Assert.strictEquals(Table1.tableName, "todo")
-    Assert.strictEquals(Table1.autoIncrement, true)
-    Assert.equals(
+    assert.equal(Table1.tableName, "todo")
+    assert.equal(Table1.autoIncrement, true)
+    assert.deepStrictEqual(
       Table1.tableSchema.fields.id,
       IndexedDb.AutoIncrement
     )
-    Assert.equals(Table1.tableSchema.fields.title, Schema.String)
-    Assert.strictEquals(Table1.keyPath, "id")
+    assert.deepStrictEqual(Table1.tableSchema.fields.title, Schema.String)
+    assert.equal(Table1.keyPath, "id")
 
-    Assert.strictEquals(Table2.tableName, "todo")
-    Assert.strictEquals(Table2.autoIncrement, false)
-    Assert.equals(
+    assert.equal(Table2.tableName, "todo")
+    assert.equal(Table2.autoIncrement, false)
+    assert.deepStrictEqual(
       Table2.tableSchema.fields.id,
       IndexedDb.AutoIncrement
     )
-    Assert.equals(Table2.tableSchema.fields.title, Schema.String)
-    Assert.strictEquals(Table2.keyPath, "id")
+    assert.deepStrictEqual(Table2.tableSchema.fields.title, Schema.String)
+    assert.equal(Table2.keyPath, "id")
   })
 
   it("multiple keyPath", () => {
@@ -74,12 +73,12 @@ describe("IndexedDbTable", () => {
       keyPath: ["id", "title"]
     })
 
-    Assert.strictEquals(Table.tableName, "todo")
-    Assert.strictEquals(Table.autoIncrement, false)
-    Assert.equals(Table.tableSchema.fields.id, Schema.Number)
-    Assert.equals(Table.tableSchema.fields.title, Schema.String)
-    Assert.equals(Table.tableSchema.fields.completed, Schema.Boolean)
-    Assert.equals(Table.keyPath, ["id", "title"])
+    assert.equal(Table.tableName, "todo")
+    assert.equal(Table.autoIncrement, false)
+    assert.deepStrictEqual(Table.tableSchema.fields.id, Schema.Number)
+    assert.deepStrictEqual(Table.tableSchema.fields.title, Schema.String)
+    assert.deepStrictEqual(Table.tableSchema.fields.completed, Schema.Boolean)
+    assert.deepStrictEqual(Table.keyPath, ["id", "title"])
   })
 
   it("no keyPath", () => {
@@ -92,11 +91,11 @@ describe("IndexedDbTable", () => {
       })
     })
 
-    Assert.strictEquals(Table.tableName, "todo")
-    Assert.strictEquals(Table.autoIncrement, false)
-    Assert.equals(Table.tableSchema.fields.id, Schema.Number)
-    Assert.equals(Table.tableSchema.fields.title, Schema.String)
-    Assert.equals(Table.tableSchema.fields.completed, Schema.Boolean)
-    Assert.equals(Table.keyPath, undefined)
+    assert.equal(Table.tableName, "todo")
+    assert.equal(Table.autoIncrement, false)
+    assert.deepStrictEqual(Table.tableSchema.fields.id, Schema.Number)
+    assert.deepStrictEqual(Table.tableSchema.fields.title, Schema.String)
+    assert.deepStrictEqual(Table.tableSchema.fields.completed, Schema.Boolean)
+    assert.deepStrictEqual(Table.keyPath, undefined)
   })
 })

@@ -1,9 +1,8 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Exit, Schema, SchemaAST, SchemaParser } from "effect"
 import * as CompilerRegistry from "effect/internal/schema/compilerRegistry"
 import * as SchemaAOTCompiler from "effect/schema/SchemaAOTCompiler"
 import * as SchemaTransformation from "effect/SchemaTransformation"
-import { Assert } from "effect/testing"
 import { execFileSync } from "node:child_process"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
@@ -35,49 +34,49 @@ describe("SchemaAOTCompiler", { concurrent: false }, () => {
     const before = CompilerRegistry.resolve(schema.ast)
     const targets = [{ ast: schema.ast, operations: ["decode"] }] as const
     const source = SchemaAOTCompiler.compile(targets)
-    Assert.strictEquals(SchemaAOTCompiler.compile(targets), source)
-    Assert.strictEquals(CompilerRegistry.resolve(schema.ast), before)
-    Assert.strictEquals(checks, 0)
-    Assert.includes(source, "effect/schema/SchemaCompiler/runtime")
-    Assert.notIncludes(source, "new Function")
-    Assert.notIncludes(source, "SchemaJITCompiler")
+    assert.strictEqual(SchemaAOTCompiler.compile(targets), source)
+    assert.strictEqual(CompilerRegistry.resolve(schema.ast), before)
+    assert.strictEqual(checks, 0)
+    assert.include(source, "effect/schema/SchemaCompiler/runtime")
+    assert.notInclude(source, "new Function")
+    assert.notInclude(source, "SchemaJITCompiler")
   })
 
   it("emits only the requested operation family", () => {
     const schema = Schema.Struct({ value: Schema.String })
     const decode = SchemaAOTCompiler.compile([{ ast: schema.ast, operations: ["decode"] }])
-    Assert.includes(decode, "case \"decode\":{")
-    Assert.includes(decode, "case \"decodeEffect\":{")
-    Assert.notIncludes(decode, "case \"is\":{")
-    Assert.notIncludes(decode, "case \"make\":{")
-    Assert.notIncludes(decode, "case \"makeEffect\":{")
+    assert.include(decode, "case \"decode\":{")
+    assert.include(decode, "case \"decodeEffect\":{")
+    assert.notInclude(decode, "case \"is\":{")
+    assert.notInclude(decode, "case \"make\":{")
+    assert.notInclude(decode, "case \"makeEffect\":{")
 
     const make = SchemaAOTCompiler.compile([{ ast: schema.ast, operations: ["make"] }])
-    Assert.includes(make, "case \"make\":{")
-    Assert.includes(make, "case \"makeEffect\":{")
-    Assert.notIncludes(make, "case \"is\":{")
-    Assert.notIncludes(make, "case \"decode\":{")
+    assert.include(make, "case \"make\":{")
+    assert.include(make, "case \"makeEffect\":{")
+    assert.notInclude(make, "case \"is\":{")
+    assert.notInclude(make, "case \"decode\":{")
   })
 
   it("allows a target without requested operations", () => {
     const schema = Schema.Struct({ value: Schema.String })
     const source = SchemaAOTCompiler.compile([{ ast: schema.ast, operations: [] }])
-    Assert.strictEquals(source, SchemaAOTCompiler.compile([]))
+    assert.strictEqual(source, SchemaAOTCompiler.compile([]))
   })
 
   it("omits fast decode operations from diagnostic-only dependencies", () => {
     const child = Schema.Struct({ value: Schema.String })
     const schema = Schema.Array(child)
     const source = SchemaAOTCompiler.compile([{ ast: schema.ast, operations: ["decode"] }])
-    Assert.strictEquals(source.match(/case "decode":\{/g)?.length, 1)
-    Assert.strictEquals(source.match(/case "decodeEffect":\{/g)?.length, 2)
+    assert.strictEqual(source.match(/case "decode":\{/g)?.length, 1)
+    assert.strictEqual(source.match(/case "decodeEffect":\{/g)?.length, 2)
 
     const targeted = SchemaAOTCompiler.compile([
       { ast: schema.ast, operations: ["decode"] },
       { ast: child.ast, operations: ["decode"] }
     ])
-    Assert.strictEquals(targeted.match(/case "decode":\{/g)?.length, 2)
-    Assert.strictEquals(targeted.match(/case "decodeEffect":\{/g)?.length, 2)
+    assert.strictEqual(targeted.match(/case "decode":\{/g)?.length, 2)
+    assert.strictEqual(targeted.match(/case "decodeEffect":\{/g)?.length, 2)
   })
 
   it("uses registry fallbacks for operations that were not requested", async () => {
@@ -86,12 +85,12 @@ describe("SchemaAOTCompiler", { concurrent: false }, () => {
     install()
 
     const entry = CompilerRegistry.resolve(schema.ast)
-    Assert.strictEquals(typeof entry.compiled, "function")
-    Assert.defined(entry.decode)
-    Assert.isUndefined(entry.is)
-    Assert.isUndefined(entry.make)
-    Assert.isTrue(SchemaParser.is(schema)({ value: "a" }))
-    Assert.equals(SchemaParser.make(schema)({ value: "a" }), { value: "a" })
+    assert.strictEqual(typeof entry.compiled, "function")
+    assert.isDefined(entry.decode)
+    assert.isUndefined(entry.is)
+    assert.isUndefined(entry.make)
+    assert.strictEqual(SchemaParser.is(schema)({ value: "a" }), true)
+    assert.deepStrictEqual(SchemaParser.make(schema)({ value: "a" }), { value: "a" })
   })
 
   it("preserves registered dependencies in both directions without initializing them", async () => {
@@ -118,14 +117,14 @@ describe("SchemaAOTCompiler", { concurrent: false }, () => {
     )
     install()
     install()
-    children.forEach((ast, i) => Assert.strictEquals(CompilerRegistry.resolve(ast), entries[i]))
-    Assert.strictEquals(initialized, 0)
+    children.forEach((ast, i) => assert.strictEqual(CompilerRegistry.resolve(ast), entries[i]))
+    assert.strictEqual(initialized, 0)
 
     const value = { payload: 36 }
     const encoded = SchemaParser.encodeUnknownSync(parent, { errors: "all" })(value)
-    Assert.equals(encoded, { payload: "36" })
-    Assert.equals(SchemaParser.decodeUnknownSync(parent, { errors: "all" })(encoded), value)
-    Assert.equals(calls, [1, 1])
+    assert.deepStrictEqual(encoded, { payload: "36" })
+    assert.deepStrictEqual(SchemaParser.decodeUnknownSync(parent, { errors: "all" })(encoded), value)
+    assert.deepStrictEqual(calls, [1, 1])
   })
 
   for (const order of ["parent-first", "child-first", "dependency-only"] as const) {
@@ -138,7 +137,7 @@ describe("SchemaAOTCompiler", { concurrent: false }, () => {
       installChild()
       const original = CompilerRegistry.resolve(child.ast)
       const captured = SchemaParser.decodeUnknownSync(child)
-      Assert.strictEquals(captured("1"), 1)
+      assert.strictEqual(captured("1"), 1)
 
       const targets = {
         "parent-first": [parentTarget, childTarget],
@@ -148,10 +147,10 @@ describe("SchemaAOTCompiler", { concurrent: false }, () => {
       const install = await compileInstaller(...targets)
       install()
       const installed = CompilerRegistry.resolve(child.ast)
-      if (order === "dependency-only") Assert.strictEquals(installed, original)
-      else Assert.notStrictEquals(installed, original)
-      Assert.strictEquals(captured("2"), 2)
-      Assert.equals(SchemaParser.decodeUnknownSync(parent)({ value: "3" }), { value: 3 })
+      if (order === "dependency-only") assert.strictEqual(installed, original)
+      else assert.notStrictEqual(installed, original)
+      assert.strictEqual(captured("2"), 2)
+      assert.deepStrictEqual(SchemaParser.decodeUnknownSync(parent)({ value: "3" }), { value: 3 })
     })
   }
 
@@ -165,8 +164,8 @@ describe("SchemaAOTCompiler", { concurrent: false }, () => {
     const install = await compileInstaller({ ast: schema.ast, operations: ["decode", "is"] })
     install()
     const { decode, is } = CompilerRegistry.resolve(schema.ast)
-    Assert.ok(decode, "Expected a compiled decoder")
-    Assert.ok(is, "Expected a compiled type guard")
+    assert.ok(decode, "Expected a compiled decoder")
+    assert.ok(is, "Expected a compiled type guard")
     const strict = { onExcessProperty: "error" } as const
     const expected = { "field-1": 1, [visible]: 2 }
     const input = Object.defineProperties({ ...expected }, {
@@ -180,13 +179,13 @@ describe("SchemaAOTCompiler", { concurrent: false }, () => {
       }
     })
     for (const options of [SchemaAST.defaultParseOptions, strict]) {
-      Assert.equals(decode(input, options), { ...expected, fixed: "declared" })
-      Assert.isTrue(is(input, options))
-      Assert.strictEquals(decode({ [visible]: "invalid" }, options), CompilerRegistry.invalid)
+      assert.deepStrictEqual(decode(input, options), { ...expected, fixed: "declared" })
+      assert.isTrue(is(input, options))
+      assert.strictEqual(decode({ [visible]: "invalid" }, options), CompilerRegistry.invalid)
     }
-    Assert.strictEquals(decode({ ...expected, extra: 1 }, strict), CompilerRegistry.invalid)
-    Assert.isFalse(is({ ...expected, extra: 1 }, strict))
-    Assert.equals(decode({}, strict), {})
+    assert.strictEqual(decode({ ...expected, extra: 1 }, strict), CompilerRegistry.invalid)
+    assert.isFalse(is({ ...expected, extra: 1 }, strict))
+    assert.deepStrictEqual(decode({}, strict), {})
   })
 
   it("upgrades an interpreted dependency and initializes its compiled operations on first use", async () => {
@@ -198,22 +197,22 @@ describe("SchemaAOTCompiler", { concurrent: false }, () => {
       Schema.annotate({ title: "lazy AOT dependency" })
     )
     const schema = Schema.Struct({ child })
-    Assert.strictEquals(SchemaParser.decodeUnknownSync(child)("1"), 1)
-    Assert.isUndefined(CompilerRegistry.resolve(child.ast).compiled)
+    assert.strictEqual(SchemaParser.decodeUnknownSync(child)("1"), 1)
+    assert.isUndefined(CompilerRegistry.resolve(child.ast).compiled)
 
     const install = await compileInstaller({ ast: schema.ast, operations: ["decode"] })
     install()
 
     const dependency = CompilerRegistry.resolve(child.ast)
-    Assert.strictEquals(typeof dependency.compiled, "function")
-    Assert.isFalse(Object.hasOwn(dependency, "decodeEffect"))
+    assert.isFunction(dependency.compiled)
+    assert.isFalse(Object.hasOwn(dependency, "decodeEffect"))
 
     const decode = SchemaParser.decodeUnknownSync(schema)
-    Assert.equals(decode({ child: "1" }), { child: 1 })
-    Assert.isFalse(Object.hasOwn(dependency, "decodeEffect"))
+    assert.deepStrictEqual(decode({ child: "1" }), { child: 1 })
+    assert.isFalse(Object.hasOwn(dependency, "decodeEffect"))
 
-    Assert.throws(() => decode({ child: false }))
-    Assert.isTrue(Object.hasOwn(dependency, "decodeEffect"))
+    assert.throws(() => decode({ child: false }))
+    assert.isTrue(Object.hasOwn(dependency, "decodeEffect"))
   })
 
   it("deduplicates repeated roots and dependencies shared across roots", () => {
@@ -224,7 +223,7 @@ describe("SchemaAOTCompiler", { concurrent: false }, () => {
       { ast: first.ast, operations: ["decode"] },
       { ast: second.ast, operations: ["decode"] }
     ])
-    Assert.strictEquals(
+    assert.strictEqual(
       SchemaAOTCompiler.compile([
         { ast: first.ast, operations: ["decode"] },
         { ast: second.ast, operations: ["decode"] },
@@ -233,7 +232,7 @@ describe("SchemaAOTCompiler", { concurrent: false }, () => {
       ]),
       source
     )
-    Assert.strictEquals(source.match(/runtime\.setCompiler(?:Dependency)?\(/g)?.length, 3)
+    assert.strictEqual(source.match(/runtime\.setCompiler(?:Dependency)?\(/g)?.length, 3)
   })
 
   it("reuses identical decoder factories", () => {
@@ -241,7 +240,7 @@ describe("SchemaAOTCompiler", { concurrent: false }, () => {
       Array.from({ length: 8 }, (_, tag) => Schema.Struct({ tag: Schema.Literal(tag), value: Schema.Number }))
     )
     const source = SchemaAOTCompiler.compile([{ ast: schema.ast, operations: ["decode"] }])
-    Assert.strictEquals(source.match(/function d\d+\(ast,resolve,operation\)/g)?.length, 2)
+    assert.strictEqual(source.match(/function d\d+\(ast,resolve,operation\)/g)?.length, 2)
   })
 
   it("preserves required, optional, and __proto__ property presence checks", () => {
@@ -253,15 +252,15 @@ describe("SchemaAOTCompiler", { concurrent: false }, () => {
       ["__proto__"]: Schema.String
     })
     const decode = SchemaAOTCompiler.compile([{ ast: schema.ast, operations: ["decode"] }])
-    Assert.includes(decode, "if(!(\"required\" in i))return I")
-    Assert.notIncludes(decode, "if(!(\"plain\" in i))")
-    Assert.notIncludes(decode, "if(!(\"optional\" in i))")
-    Assert.includes(decode, "if(\"optional\" in i){")
-    Assert.includes(decode, "if(!(Object.hasOwn(i,\"__proto__\")))return I")
-    Assert.includes(decode, "if(!(Object.hasOwn(i,\"constructor\")))return I")
+    assert.include(decode, "if(!(\"required\" in i))return I")
+    assert.notInclude(decode, "if(!(\"plain\" in i))")
+    assert.notInclude(decode, "if(!(\"optional\" in i))")
+    assert.include(decode, "if(\"optional\" in i){")
+    assert.include(decode, "if(!(Object.hasOwn(i,\"__proto__\")))return I")
+    assert.include(decode, "if(!(Object.hasOwn(i,\"constructor\")))return I")
 
     const guard = SchemaAOTCompiler.compile([{ ast: schema.ast, operations: ["is"] }])
-    Assert.includes(guard, "if(!(\"required\" in i))return false")
+    assert.include(guard, "if(!(\"required\" in i))return false")
   })
 
   it("inlines built-in representations and primitive unions while keeping unknown checks on K", () => {
@@ -273,11 +272,11 @@ describe("SchemaAOTCompiler", { concurrent: false }, () => {
       annotatedInt: Schema.Number.check(Schema.isInt().annotate({ expected: "custom" }).abort())
     })
     const source = SchemaAOTCompiler.compile([{ ast: schema.ast, operations: ["decode", "is"] }])
-    Assert.includes(source, "Number.isFinite(")
-    Assert.includes(source, "Number.isSafeInteger(")
-    Assert.includes(source, "new RegExp(")
-    Assert.notIncludes(source, "U(C[")
-    Assert.notIncludes(source, "K(C[")
+    assert.include(source, "Number.isFinite(")
+    assert.include(source, "Number.isSafeInteger(")
+    assert.include(source, "new RegExp(")
+    assert.notInclude(source, "U(C[")
+    assert.notInclude(source, "K(C[")
 
     const custom = Schema.Struct({
       value: Schema.Number.check(
@@ -287,7 +286,7 @@ describe("SchemaAOTCompiler", { concurrent: false }, () => {
       )
     })
     const customSource = SchemaAOTCompiler.compile([{ ast: custom.ast, operations: ["is"] }])
-    Assert.includes(customSource, "K(C[")
+    assert.include(customSource, "K(C[")
   })
 
   it("runs generated checks using built-in representation identities", async () => {
@@ -311,8 +310,8 @@ describe("SchemaAOTCompiler", { concurrent: false }, () => {
     })
     const targets = [{ ast: schema.ast, operations: ["decode", "is"] }] as const
     const source = SchemaAOTCompiler.compile(targets)
-    Assert.notIncludes(source, "K(C[")
-    Assert.notIncludes(source, "U(C[")
+    assert.notInclude(source, "K(C[")
+    assert.notInclude(source, "U(C[")
     const install = await compileInstaller(...targets)
     install()
 
@@ -332,12 +331,12 @@ describe("SchemaAOTCompiler", { concurrent: false }, () => {
       optional: null
     }
     for (let i = 0; i < 2; i++) {
-      Assert.isTrue(guard(input))
+      assert.strictEqual(guard(input), true)
       const result = decode(input)
-      Assert.ok(Exit.isSuccess(result))
-      Assert.equals(result.value, input)
+      assert(Exit.isSuccess(result))
+      assert.deepStrictEqual(result.value, input)
     }
-    Assert.strictEquals(runs, 0)
+    assert.strictEqual(runs, 0)
     for (
       const invalid of [
         { ...input, int: 1.5 },
@@ -356,9 +355,9 @@ describe("SchemaAOTCompiler", { concurrent: false }, () => {
         { ...input, optional: 1.5 }
       ]
     ) {
-      Assert.isFalse(guard(invalid))
-      Assert.ok(Exit.isFailure(decode(invalid)))
-      Assert.ok(Exit.isSuccess(decode(invalid, { disableChecks: true })))
+      assert.strictEqual(guard(invalid), false)
+      assert(Exit.isFailure(decode(invalid)))
+      assert(Exit.isSuccess(decode(invalid, { disableChecks: true })))
     }
   })
 
@@ -378,13 +377,13 @@ describe("SchemaAOTCompiler", { concurrent: false }, () => {
     for (const metadata of annotations) {
       const schema = Schema.Number.check(Schema.makeFilter<number>((value) => value > 0, metadata))
       const targets = [{ ast: schema.ast, operations: ["decode", "is"] }] as const
-      Assert.includes(SchemaAOTCompiler.compile(targets), "K(C[")
+      assert.include(SchemaAOTCompiler.compile(targets), "K(C[")
       const install = await compileInstaller(...targets)
       install()
-      Assert.isTrue(SchemaParser.is(schema)(1))
-      Assert.isFalse(SchemaParser.is(schema)(-1))
-      Assert.ok(Exit.isSuccess(SchemaParser.decodeUnknownExit(schema)(1)))
-      Assert.ok(Exit.isFailure(SchemaParser.decodeUnknownExit(schema)(-1)))
+      assert.strictEqual(SchemaParser.is(schema)(1), true)
+      assert.strictEqual(SchemaParser.is(schema)(-1), false)
+      assert(Exit.isSuccess(SchemaParser.decodeUnknownExit(schema)(1)))
+      assert(Exit.isFailure(SchemaParser.decodeUnknownExit(schema)(-1)))
     }
 
     const stringAnnotations: Array<Schema.Annotations.Filter> = [
@@ -399,13 +398,13 @@ describe("SchemaAOTCompiler", { concurrent: false }, () => {
     for (const metadata of stringAnnotations) {
       const schema = Schema.String.check(Schema.makeFilter<string>((value) => value === "ok", metadata))
       const targets = [{ ast: schema.ast, operations: ["decode", "is"] }] as const
-      Assert.includes(SchemaAOTCompiler.compile(targets), "K(C[")
+      assert.include(SchemaAOTCompiler.compile(targets), "K(C[")
       const install = await compileInstaller(...targets)
       install()
-      Assert.isTrue(SchemaParser.is(schema)("ok"))
-      Assert.isFalse(SchemaParser.is(schema)("bad"))
-      Assert.ok(Exit.isSuccess(SchemaParser.decodeUnknownExit(schema)("ok")))
-      Assert.ok(Exit.isFailure(SchemaParser.decodeUnknownExit(schema)("bad")))
+      assert.strictEqual(SchemaParser.is(schema)("ok"), true)
+      assert.strictEqual(SchemaParser.is(schema)("bad"), false)
+      assert(Exit.isSuccess(SchemaParser.decodeUnknownExit(schema)("ok")))
+      assert(Exit.isFailure(SchemaParser.decodeUnknownExit(schema)("bad")))
     }
   })
 
@@ -415,13 +414,13 @@ describe("SchemaAOTCompiler", { concurrent: false }, () => {
     const mixed = Schema.Number.check(Schema.isInt().and(Schema.makeFilter<number>((value) => value > 0)))
     for (const schema of [removed, renamed, mixed]) {
       const targets = [{ ast: schema.ast, operations: ["decode", "is"] }] as const
-      Assert.includes(SchemaAOTCompiler.compile(targets), "K(C[")
+      assert.include(SchemaAOTCompiler.compile(targets), "K(C[")
       const install = await compileInstaller(...targets)
       install()
-      Assert.isTrue(SchemaParser.is(schema)(1))
-      Assert.isFalse(SchemaParser.is(schema)(1.5))
+      assert.strictEqual(SchemaParser.is(schema)(1), true)
+      assert.strictEqual(SchemaParser.is(schema)(1.5), false)
     }
-    Assert.isFalse(SchemaParser.is(mixed)(-1))
+    assert.strictEqual(SchemaParser.is(mixed)(-1), false)
   })
 
   it("preserves literal lookup behavior for duplicates, NaN, symbols, and empty unions", async () => {
@@ -448,14 +447,14 @@ describe("SchemaAOTCompiler", { concurrent: false }, () => {
       const guard = SchemaParser.is(schema)
       const decode = SchemaParser.decodeUnknownExit(schema)
       for (const input of valid) {
-        Assert.isTrue(guard(input))
+        assert.strictEqual(guard(input), true)
         const result = decode(input)
-        Assert.ok(Exit.isSuccess(result))
-        Assert.equals(result.value, input)
+        assert(Exit.isSuccess(result))
+        assert.deepStrictEqual(result.value, input)
       }
       for (const input of invalid) {
-        Assert.isFalse(guard(input))
-        Assert.ok(Exit.isFailure(decode(input)))
+        assert.strictEqual(guard(input), false)
+        assert(Exit.isFailure(decode(input)))
       }
     }
   })
@@ -474,15 +473,15 @@ describe("SchemaAOTCompiler", { concurrent: false }, () => {
         for (const mixed of [value, true, false]) {
           const input = { value, mixed }
           const result = decode(input)
-          Assert.ok(Exit.isSuccess(result))
-          Assert.equals(result.value, input)
-          Assert.isTrue(guard(input))
+          assert(Exit.isSuccess(result))
+          assert.deepStrictEqual(result.value, input)
+          assert.strictEqual(guard(input), true)
         }
       }
       for (const value of ["absent", NaN, undefined, null, false]) {
         const input = { value, mixed: true }
-        Assert.ok(Exit.isFailure(decode(input)))
-        Assert.isFalse(guard(input))
+        assert(Exit.isFailure(decode(input)))
+        assert.strictEqual(guard(input), false)
       }
     }
   })
@@ -501,7 +500,7 @@ describe("SchemaAOTCompiler", { concurrent: false }, () => {
         SchemaAOTCompiler.compile(roots.map((ast) => ({ ast, operations: ["decode", "is", "make"] })))
       )
       writeFileSync(join(directory, "empty.mjs"), SchemaAOTCompiler.compile([]))
-      Assert.strictEquals(suspendEvaluations, 0)
+      assert.strictEqual(suspendEvaluations, 0)
       for (const mode of ["single", "multiple"]) {
         const output = execFileSync(process.execPath, [
           "--disallow-code-generation-from-strings",
@@ -511,7 +510,7 @@ describe("SchemaAOTCompiler", { concurrent: false }, () => {
           directory,
           mode
         ], { encoding: "utf8" })
-        Assert.includes(output, "AOT integration passed")
+        assert.include(output, "AOT integration passed")
       }
     } finally {
       rmSync(directory, { recursive: true, force: true })

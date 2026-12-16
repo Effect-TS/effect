@@ -1,7 +1,6 @@
 import * as TypeSafeSchema from "@effect/ai-typesafe/TypeSafeSchema"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Schema } from "effect"
-import { Assert } from "effect/testing"
 
 const choiceAnswer = {
   type: "choice",
@@ -50,7 +49,7 @@ describe("TypeSafeSchema", () => {
     const decoded = Schema.decodeUnknownSync(TypeSafeSchema.SystemOneRequest)(request)
     const encoded = Schema.encodeSync(TypeSafeSchema.SystemOneRequest)(decoded)
 
-    Assert.equals(JSON.parse(JSON.stringify(encoded)), request)
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(encoded)), request)
   })
 
   it("accepts a noul question without criteria", () => {
@@ -59,8 +58,8 @@ describe("TypeSafeSchema", () => {
       instructions: "The message conveys urgency"
     })
 
-    Assert.strictEquals(decoded.type, "noul")
-    Assert.isUndefined(decoded.criteria)
+    assert.strictEqual(decoded.type, "noul")
+    assert.isUndefined(decoded.criteria)
   })
 
   it("decodes a systemone response with choice, score, and noul answers", () => {
@@ -76,15 +75,15 @@ describe("TypeSafeSchema", () => {
 
     const decoded = Schema.decodeUnknownSync(TypeSafeSchema.SystemOneResponse)(response)
 
-    Assert.equals(JSON.parse(JSON.stringify(decoded)), response)
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(decoded)), response)
   })
 
   it("decodes a score answer without a legend", () => {
     const { legend: _legend, ...withoutLegend } = scoreAnswer
     const decoded = Schema.decodeUnknownSync(TypeSafeSchema.ScoreAnswer)(withoutLegend)
 
-    Assert.strictEquals(decoded.score, 1.6)
-    Assert.equals(decoded.probabilities, { "0": 0.05, "1": 0.3, "2": 0.65 })
+    assert.strictEqual(decoded.score, 1.6)
+    assert.deepStrictEqual(decoded.probabilities, { "0": 0.05, "1": 0.3, "2": 0.65 })
   })
 
   it.each([
@@ -95,7 +94,7 @@ describe("TypeSafeSchema", () => {
     { name: "noul answer without noul", answer: { type: "noul" } },
     { name: "answer with an unknown type", answer: { type: "rank", rank: [] } }
   ])("rejects a $name", ({ answer }) => {
-    Assert.throws(() => Schema.decodeUnknownSync(TypeSafeSchema.Answer)(answer))
+    assert.throws(() => Schema.decodeUnknownSync(TypeSafeSchema.Answer)(answer))
   })
 
   it.each([
@@ -107,7 +106,7 @@ describe("TypeSafeSchema", () => {
     const response = { model: "jev-latest", answers: { urgent: noulAnswer }, ...extra }
     const decoded = Schema.decodeUnknownSync(TypeSafeSchema.SystemOneResponse)(response)
 
-    Assert.equals(JSON.parse(JSON.stringify(decoded)), response)
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(decoded)), response)
   })
 
   it.each([
@@ -118,7 +117,7 @@ describe("TypeSafeSchema", () => {
     const response = { models: [model] }
     const decoded = Schema.decodeUnknownSync(TypeSafeSchema.ListModelsResponse)(response)
 
-    Assert.equals(JSON.parse(JSON.stringify(decoded)), response)
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(decoded)), response)
   })
 
   it("decodes a models list response", () => {
@@ -130,6 +129,6 @@ describe("TypeSafeSchema", () => {
 
     const decoded = Schema.decodeUnknownSync(TypeSafeSchema.ListModelsResponse)(response)
 
-    Assert.equals(JSON.parse(JSON.stringify(decoded)), response)
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(decoded)), response)
   })
 })

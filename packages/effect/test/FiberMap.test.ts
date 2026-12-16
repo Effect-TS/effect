@@ -1,6 +1,7 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
+import { assertFalse, assertTrue, strictEqual } from "@effect/vitest/utils"
 import { Array, Deferred, Effect, Exit, Fiber, FiberMap, Option, pipe, Ref, Scope } from "effect"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 import { assertRegistersDuringStartup } from "./utils/forkRegistration.ts"
 
 const makeWorker = Effect.gen(function*() {
@@ -54,7 +55,7 @@ describe("FiberMap", () => {
       yield* Fiber.join(closing)
       yield* Fiber.await(previous)
 
-      Assert.equals(events, ["worker cleanup done", "resource released"])
+      assert.deepStrictEqual(events, ["worker cleanup done", "resource released"])
     }))
 
   it.effect("run defers startup", () =>
@@ -69,9 +70,9 @@ describe("FiberMap", () => {
         }),
         { startImmediately: false }
       )
-      Assert.isFalse(started)
+      assert.isFalse(started)
       yield* Fiber.join(fiber)
-      Assert.isTrue(started)
+      assert.isTrue(started)
     }))
 
   it.effect("retains ownership of replacements made by a synchronous finalizer", () =>
@@ -92,12 +93,12 @@ describe("FiberMap", () => {
       )
       const replacement = run("key", Effect.never)
       fibers.push(previous, replacement)
-      Assert.strictEquals(fibers.length, 3)
+      assert.strictEqual(fibers.length, 3)
 
       yield* Scope.close(scope, Exit.void)
 
       for (const fiber of fibers) {
-        Assert.defined(fiber.pollUnsafe())
+        assert.isDefined(fiber.pollUnsafe())
       }
     }))
 
@@ -107,9 +108,9 @@ describe("FiberMap", () => {
       const previous = yield* FiberMap.run(map, "key", Effect.never)
       const replacement = yield* FiberMap.run(map, "key", Effect.succeed("done"))
 
-      Assert.equals(yield* Fiber.join(replacement), "done")
-      Assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(previous)))
-      Assert.strictEquals(yield* FiberMap.size(map), 0)
+      assert.deepStrictEqual(yield* Fiber.join(replacement), "done")
+      assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(previous)))
+      assert.strictEqual(yield* FiberMap.size(map), 0)
     }))
 
   it.effect("interrupts fibers", () =>
@@ -132,7 +133,7 @@ describe("FiberMap", () => {
         Effect.scoped
       )
 
-      Assert.strictEquals(yield* (Ref.get(ref)), 10)
+      strictEqual(yield* (Ref.get(ref)), 10)
     }))
 
   it.effect("runtime", () =>
@@ -156,31 +157,31 @@ describe("FiberMap", () => {
         Effect.scoped
       )
 
-      Assert.strictEquals(yield* (Ref.get(ref)), 10)
+      strictEqual(yield* (Ref.get(ref)), 10)
     }))
 
   it.effect("get and getUnsafe", () =>
     Effect.gen(function*() {
       const map = yield* FiberMap.make<string, string>()
 
-      Assert.isNone(FiberMap.getUnsafe(map, "a"))
-      Assert.equals(yield* FiberMap.get(map, "a"), Option.none())
+      assert.deepStrictEqual(FiberMap.getUnsafe(map, "a"), Option.none())
+      assert.deepStrictEqual(yield* FiberMap.get(map, "a"), Option.none())
 
       const fiber = yield* FiberMap.run(map, "a", Effect.never)
 
       const unsafeFiber = FiberMap.getUnsafe(map, "a")
       if (Option.isNone(unsafeFiber)) {
-        Assert.fail("expected Option.some from getUnsafe")
+        assert.fail("expected Option.some from getUnsafe")
         return
       }
-      Assert.strictEquals(unsafeFiber.value, fiber)
+      strictEqual(unsafeFiber.value, fiber)
 
       const safeFiber = yield* FiberMap.get(map, "a")
       if (Option.isNone(safeFiber)) {
-        Assert.fail("expected Option.some from get")
+        assert.fail("expected Option.some from get")
         return
       }
-      Assert.strictEquals(safeFiber.value, fiber)
+      strictEqual(safeFiber.value, fiber)
     }))
 
   it.effect("join reports the first failure without interrupting siblings or closing the map", () =>
@@ -190,7 +191,7 @@ describe("FiberMap", () => {
       const sibling = yield* FiberMap.run(map, "a", Deferred.await(release))
       yield* FiberMap.run(map, "b", Effect.fail("fail"))
       yield* FiberMap.run(map, "c", Effect.fail("ignored"))
-      Assert.strictEquals(yield* Effect.flip(FiberMap.join(map)), "fail")
+      strictEqual(yield* Effect.flip(FiberMap.join(map)), "fail")
       const next = yield* FiberMap.run(map, "d", Deferred.succeed(release, undefined))
       yield* Fiber.join(next)
       yield* Fiber.join(sibling)
@@ -202,9 +203,9 @@ describe("FiberMap", () => {
       const set = yield* pipe(FiberMap.make<string>(), Scope.provide(scope))
       FiberMap.setUnsafe(set, "a", Effect.runFork(Effect.never))
       FiberMap.setUnsafe(set, "b", Effect.runFork(Effect.never))
-      Assert.strictEquals(yield* FiberMap.size(set), 2)
+      strictEqual(yield* FiberMap.size(set), 2)
       yield* Scope.close(scope, Exit.void)
-      Assert.strictEquals(yield* FiberMap.size(set), 0)
+      strictEqual(yield* FiberMap.size(set), 0)
     }))
 
   it.effect("onlyIfMissing", () =>
@@ -214,9 +215,9 @@ describe("FiberMap", () => {
       const fiberB = yield* FiberMap.run(handle, "a", Effect.never, { onlyIfMissing: true })
       const fiberC = yield* FiberMap.run(handle, "a", Effect.never, { onlyIfMissing: true })
       yield* Effect.yieldNow
-      Assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(fiberB)))
-      Assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(fiberC)))
-      Assert.isUndefined(fiberA.pollUnsafe())
+      assertTrue(Exit.hasInterrupts(yield* Fiber.await(fiberB)))
+      assertTrue(Exit.hasInterrupts(yield* Fiber.await(fiberC)))
+      strictEqual(fiberA.pollUnsafe(), undefined)
     }))
 
   it.effect("onlyIfMissing keeps the same registered fiber", () =>
@@ -226,9 +227,9 @@ describe("FiberMap", () => {
       FiberMap.setUnsafe(map, "key", worker.fiber)
       FiberMap.setUnsafe(map, "key", worker.fiber, { onlyIfMissing: true })
 
-      Assert.strictEquals(Option.getOrUndefined(FiberMap.getUnsafe(map, "key")), worker.fiber)
-      Assert.isUndefined(worker.fiber.pollUnsafe())
-      Assert.strictEquals(yield* Ref.get(worker.cleanups), 0)
+      strictEqual(Option.getOrUndefined(FiberMap.getUnsafe(map, "key")), worker.fiber)
+      strictEqual(worker.fiber.pollUnsafe(), undefined)
+      strictEqual(yield* Ref.get(worker.cleanups), 0)
     }))
 
   for (const propagateInterruption of [false, true]) {
@@ -243,7 +244,7 @@ describe("FiberMap", () => {
         })
 
         yield* Fiber.interrupt(worker.fiber)
-        Assert.strictEquals(yield* Deferred.isDone(map.deferred), propagateInterruption)
+        strictEqual(yield* Deferred.isDone(map.deferred), propagateInterruption)
       }))
   }
 
@@ -254,9 +255,9 @@ describe("FiberMap", () => {
       const fiberB = run("a", Effect.never, { onlyIfMissing: true })
       const fiberC = run("a", Effect.never, { onlyIfMissing: true })
       yield* Effect.yieldNow
-      Assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(fiberB)))
-      Assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(fiberC)))
-      Assert.isUndefined(fiberA.pollUnsafe())
+      assertTrue(Exit.hasInterrupts(yield* Fiber.await(fiberB)))
+      assertTrue(Exit.hasInterrupts(yield* Fiber.await(fiberC)))
+      strictEqual(fiberA.pollUnsafe(), undefined)
     }))
 
   it.effect("propagateInterruption false", () =>
@@ -267,7 +268,7 @@ describe("FiberMap", () => {
       })
       yield* Effect.yieldNow
       yield* Fiber.interrupt(fiber)
-      Assert.isFalse(yield* Deferred.isDone(map.deferred))
+      assertFalse(yield* Deferred.isDone(map.deferred))
     }))
 
   it.effect("propagateInterruption true", () =>
@@ -279,8 +280,8 @@ describe("FiberMap", () => {
       )
       fiber.interruptUnsafe()
       yield* Deferred.succeed(release, undefined)
-      Assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(fiber)))
-      Assert.isTrue(Exit.hasInterrupts(
+      assertTrue(Exit.hasInterrupts(yield* Fiber.await(fiber)))
+      assertTrue(Exit.hasInterrupts(
         yield* FiberMap.join(map).pipe(
           Effect.exit
         )
@@ -297,15 +298,15 @@ describe("FiberMap", () => {
 
       const fiber = yield* Effect.forkChild(FiberMap.awaitEmpty(map))
       yield* TestClock.adjust(500)
-      Assert.isUndefined(fiber.pollUnsafe())
+      assert.isUndefined(fiber.pollUnsafe())
       yield* TestClock.adjust(500)
-      Assert.defined(fiber.pollUnsafe())
+      assert.isDefined(fiber.pollUnsafe())
     }))
 
   it.effect("makeRuntimePromise", () =>
     Effect.gen(function*() {
       const run = yield* FiberMap.makeRuntimePromise<never, string>()
       const result = yield* Effect.promise(() => run("a", Effect.succeed("done")))
-      Assert.strictEquals(result, "done")
+      strictEqual(result, "done")
     }))
 })

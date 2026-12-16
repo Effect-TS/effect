@@ -1,11 +1,12 @@
 import * as BrowserPersistence from "@effect/platform-browser/BrowserPersistence"
-import { afterEach, beforeEach, describe, it } from "@effect/vitest"
+import { afterEach, assert, beforeEach, describe, it } from "@effect/vitest"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
+import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
 import * as Persistence from "effect/persistence/Persistence"
 import * as Scheduler from "effect/Scheduler"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 import { IDBVersionChangeEvent, indexedDB as fakeIndexedDb } from "fake-indexeddb"
 
 const defaultDatabase = "effect_persistence"
@@ -44,7 +45,7 @@ describe("BrowserPersistence", { concurrent: false }, () => {
       yield* store.set("key1", { name: "Alice" }, undefined)
 
       const value = yield* store.get("key1")
-      Assert.equals(value, { name: "Alice" })
+      assert.deepStrictEqual(value, { name: "Alice" })
     }).pipe(
       Effect.provide(BrowserPersistence.layerBackingIndexedDb())
     ))
@@ -55,7 +56,7 @@ describe("BrowserPersistence", { concurrent: false }, () => {
       const error = yield* Effect.flip(
         Effect.provide(Persistence.Persistence, BrowserPersistence.layerIndexedDb())
       )
-      Assert.instanceOf(error, Persistence.PersistenceError)
+      assert.instanceOf(error, Persistence.PersistenceError)
     }))
 
   it.effect("closes the connection on versionchange and reports later reads as PersistenceError", () =>
@@ -64,8 +65,8 @@ describe("BrowserPersistence", { concurrent: false }, () => {
         yield* store.set("key1", { name: "Alice" }, undefined)
         yield* deleteDatabase(defaultDatabase)
         const error = yield* Effect.flip(store.get("key1"))
-        Assert.instanceOf(error, Persistence.PersistenceError)
-        Assert.propertyEquals(error.cause, "name", "InvalidStateError")
+        assert.instanceOf(error, Persistence.PersistenceError)
+        assert.propertyVal(error.cause, "name", "InvalidStateError")
       })))
 
   it.effect("waits after blocked and succeeds once the blocking connection closes", () =>
@@ -86,14 +87,14 @@ describe("BrowserPersistence", { concurrent: false }, () => {
             store.set("key1", { name: "Alice" }, undefined).pipe(Effect.andThen(store.get("key1"))))
         )
         yield* Effect.yieldNow
-        Assert.defined(openRequest)
+        assert.isDefined(openRequest)
         openRequest.dispatchEvent(new IDBVersionChangeEvent("blocked"))
         yield* Effect.yieldNow
-        Assert.isUndefined(opening.pollUnsafe())
+        assert.isUndefined(opening.pollUnsafe())
 
         held.close()
         yield* deleted
-        Assert.equals(yield* Fiber.join(opening), { name: "Alice" })
+        assert.deepStrictEqual(yield* Fiber.join(opening), { name: "Alice" })
       })))
 
   it.effect("interrupts acquisition and closes connections delivered after or during cancellation", () =>
@@ -133,7 +134,7 @@ describe("BrowserPersistence", { concurrent: false }, () => {
           Effect.forkChild
         )
         yield* Effect.yieldNow
-        Assert.strictEquals(typeof request.onsuccess, "function")
+        assert.isFunction(request.onsuccess)
         return {
           opening,
           deliver: () => {
@@ -146,17 +147,17 @@ describe("BrowserPersistence", { concurrent: false }, () => {
 
       const afterCancel = yield* startPendingOpen
       yield* Fiber.interrupt(afterCancel.opening)
-      Assert.isFalse(afterCancel.isClosed())
+      assert.isFalse(afterCancel.isClosed())
       afterCancel.deliver()
-      Assert.isTrue(afterCancel.isClosed())
+      assert.isTrue(afterCancel.isClosed())
 
       const duringHandoff = yield* startPendingOpen
       yieldNext = true
       duringHandoff.deliver()
-      Assert.isFalse(yieldNext)
+      assert.isFalse(yieldNext)
       yield* Fiber.interrupt(duringHandoff.opening)
-      Assert.isExitFailure(yield* Fiber.await(duringHandoff.opening))
-      Assert.isTrue(duringHandoff.isClosed())
+      assert.isTrue(Exit.isFailure(yield* Fiber.await(duringHandoff.opening)))
+      assert.isTrue(duringHandoff.isClosed())
     }))
 
   it.effect("rolls back setMany when a request throws synchronously", () =>
@@ -167,9 +168,9 @@ describe("BrowserPersistence", { concurrent: false }, () => {
           ["key2", { notCloneable: () => "Bob" }, undefined]
         ]))
 
-        Assert.instanceOf(error, Persistence.PersistenceError)
-        Assert.propertyEquals(error.cause, "name", "DataCloneError")
-        Assert.isUndefined(yield* store.get("key1"))
+        assert.instanceOf(error, Persistence.PersistenceError)
+        assert.propertyVal(error.cause, "name", "DataCloneError")
+        assert.isUndefined(yield* store.get("key1"))
       })))
 
   it.effect("setMany + getMany preserves order, missing keys, and duplicates", () =>
@@ -184,7 +185,7 @@ describe("BrowserPersistence", { concurrent: false }, () => {
       ])
 
       const values = yield* store.getMany(["key3", "missing", "key1", "key1", "key2"])
-      Assert.equals(Array.from(values), [
+      assert.deepStrictEqual(values, [
         { name: "Charlie" },
         undefined,
         { name: "Alice" },
@@ -208,7 +209,7 @@ describe("BrowserPersistence", { concurrent: false }, () => {
       yield* store.remove("key1")
 
       const values = yield* store.getMany(["key1", "key2"])
-      Assert.equals(Array.from(values), [undefined, { name: "Bob" }])
+      assert.deepStrictEqual(values, [undefined, { name: "Bob" }])
     }).pipe(
       Effect.provide(BrowserPersistence.layerBackingIndexedDb())
     ))
@@ -225,9 +226,9 @@ describe("BrowserPersistence", { concurrent: false }, () => {
 
       yield* storeA.clear
 
-      Assert.equals(yield* storeA.get("shared"), undefined)
-      Assert.equals(yield* storeA.get("only-a"), undefined)
-      Assert.equals(yield* storeB.get("shared"), { owner: "B" })
+      assert.deepStrictEqual(yield* storeA.get("shared"), undefined)
+      assert.deepStrictEqual(yield* storeA.get("only-a"), undefined)
+      assert.deepStrictEqual(yield* storeB.get("shared"), { owner: "B" })
     }).pipe(
       Effect.provide(BrowserPersistence.layerBackingIndexedDb())
     ))
@@ -240,15 +241,15 @@ describe("BrowserPersistence", { concurrent: false }, () => {
       yield* store.set("ttl-key", { name: "expiring" }, Duration.seconds(10))
 
       const rowBefore = yield* getRawEntry(defaultDatabase, "users", "ttl-key").pipe(Effect.orDie)
-      Assert.isTrue(rowBefore !== undefined)
+      assert.isTrue(rowBefore !== undefined)
 
       yield* TestClock.adjust(Duration.seconds(11))
 
       const expired = yield* store.get("ttl-key")
-      Assert.equals(expired, undefined)
+      assert.deepStrictEqual(expired, undefined)
 
       const rowAfter = yield* getRawEntry(defaultDatabase, "users", "ttl-key").pipe(Effect.orDie)
-      Assert.equals(rowAfter, undefined)
+      assert.deepStrictEqual(rowAfter, undefined)
     }).pipe(
       Effect.provide(BrowserPersistence.layerBackingIndexedDb())
     ))
@@ -264,8 +265,8 @@ describe("BrowserPersistence", { concurrent: false }, () => {
 
       yield* storeA.remove("same-key")
 
-      Assert.equals(yield* storeA.get("same-key"), undefined)
-      Assert.equals(yield* storeB.get("same-key"), { value: "B" })
+      assert.deepStrictEqual(yield* storeA.get("same-key"), undefined)
+      assert.deepStrictEqual(yield* storeB.get("same-key"), { value: "B" })
     }).pipe(
       Effect.provide(BrowserPersistence.layerBackingIndexedDb())
     ))
@@ -282,8 +283,8 @@ describe("BrowserPersistence", { concurrent: false }, () => {
       const fromCustom = yield* withStore("users", { database: customDatabase }, (store) =>
         store.get("shared"))
 
-      Assert.equals(fromDefault, { database: "default" })
-      Assert.equals(fromCustom, { database: "custom" })
+      assert.deepStrictEqual(fromDefault, { database: "default" })
+      assert.deepStrictEqual(fromCustom, { database: "custom" })
     }))
 })
 

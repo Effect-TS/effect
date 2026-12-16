@@ -1,4 +1,4 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import {
   Data,
   DateTime,
@@ -14,7 +14,7 @@ import {
   Terminal
 } from "effect"
 import { Prompt } from "effect/cli"
-import { Assert, TestTerminal } from "effect/testing"
+import { TestTerminal } from "effect/testing"
 import { afterEach, vi } from "vitest"
 import { withIgnoredProperties } from "../utils/structFields.ts"
 
@@ -83,7 +83,7 @@ describe("Prompt colors", () => {
       Object.defineProperty(process.stdout, "isTTY", { value: true, configurable: true })
       vi.stubEnv("NO_COLOR", "1")
 
-      Assert.isFalse(Prompt.makeTheme().colors)
+      assert.isFalse(Prompt.makeTheme().colors)
     })
   })
 
@@ -96,8 +96,8 @@ describe("Prompt colors", () => {
       }))
 
       const output = (yield* TestTerminal.output).join("\n")
-      Assert.includes(output, "Choose a color")
-      Assert.notMatch(output, new RegExp(`${escape}\\[[0-9;]*m`))
+      assert.include(output, "Choose a color")
+      assert.notMatch(output, new RegExp(`${escape}\\[[0-9;]*m`))
     }).pipe(
       Effect.provideService(Prompt.Theme, Prompt.makeTheme({ colors: false })),
       Effect.provide(TestLayer)
@@ -116,7 +116,7 @@ describe("Prompt.Date", () => {
       yield* Prompt.run(Prompt.Date({ message: "When", initial, dateMask: "YY Do A" }))
       const output = (yield* TestTerminal.output).map(String).join("\n")
 
-      Assert.includes(output, "24 11th PM")
+      assert.include(output, "24 11th PM")
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("starts a fresh typed buffer when Tab advances to the next field", () =>
@@ -128,7 +128,7 @@ describe("Prompt.Date", () => {
 
       const result = yield* Prompt.run(Prompt.Date({ message: "When", initial, dateMask: "MM-DD" }))
 
-      Assert.equals(result, new Date(2024, 0, 5, 12))
+      assert.deepStrictEqual(result, new Date(2024, 0, 5, 12))
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("starts a fresh typed buffer when Tab wraps to the first field", () =>
@@ -141,7 +141,7 @@ describe("Prompt.Date", () => {
 
       const result = yield* Prompt.run(Prompt.Date({ message: "When", initial, dateMask: "DD-MM" }))
 
-      Assert.equals(result, new Date(2024, 0, 5, 12))
+      assert.deepStrictEqual(result, new Date(2024, 0, 5, 12))
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("accumulates multiple digits while staying in the same field", () =>
@@ -151,7 +151,7 @@ describe("Prompt.Date", () => {
 
       const result = yield* Prompt.run(Prompt.Date({ message: "When", initial, dateMask: "DD" }))
 
-      Assert.equals(result, new Date(2024, 0, 15, 12))
+      assert.deepStrictEqual(result, new Date(2024, 0, 15, 12))
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("starts a fresh typed buffer when Tab wraps a single editable field", () =>
@@ -163,7 +163,7 @@ describe("Prompt.Date", () => {
 
       const result = yield* Prompt.run(Prompt.Date({ message: "When", initial, dateMask: "DD" }))
 
-      Assert.equals(result, new Date(2024, 0, 5, 12))
+      assert.deepStrictEqual(result, new Date(2024, 0, 5, 12))
     }).pipe(Effect.provide(TestLayer)))
 })
 
@@ -187,8 +187,8 @@ describe("Prompt.succeed", () => {
         )
       )
 
-      Assert.strictEquals(result, "x")
-      Assert.strictEquals(acquisitions, 0)
+      assert.strictEqual(result, "x")
+      assert.strictEqual(acquisitions, 0)
     }).pipe(Effect.provide(TestLayer)))
 })
 
@@ -201,19 +201,19 @@ describe("Prompt.all", () => {
         [key]: Prompt.succeed(1)
       }))
 
-      Assert.equals(result, { name: "value", [key]: 1 })
+      assert.deepStrictEqual(result, { name: "value", [key]: 1 })
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("supports an empty record", () =>
     Effect.gen(function*() {
       const result = yield* Prompt.all({})
-      Assert.equals(result, {})
+      assert.deepStrictEqual(result, {})
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("supports a non-array iterable", () =>
     Effect.gen(function*() {
       const result = yield* Prompt.all(new Set([Prompt.succeed(1)]))
-      Assert.equals(result, [1])
+      assert.deepStrictEqual(result, [1])
     }).pipe(Effect.provide(TestLayer)))
 })
 
@@ -225,7 +225,7 @@ describe("Prompt.Int", () => {
       yield* TestTerminal.inputKey("enter")
 
       const result = yield* Prompt.run(prompt)
-      Assert.strictEquals(result, 42)
+      assert.strictEqual(result, 42)
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("starts from the default value so it can be edited", () =>
@@ -235,7 +235,7 @@ describe("Prompt.Int", () => {
       yield* TestTerminal.inputText("2\n")
 
       const result = yield* Prompt.run(prompt)
-      Assert.strictEquals(result, 42)
+      assert.strictEqual(result, 42)
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("clears the default value on ctrl-u", () =>
@@ -246,7 +246,7 @@ describe("Prompt.Int", () => {
       yield* TestTerminal.inputText("7\n")
 
       const result = yield* Prompt.run(prompt)
-      Assert.strictEquals(result, 7)
+      assert.strictEqual(result, 7)
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("preserves the sign of a negative integer with a leading zero", () =>
@@ -255,7 +255,7 @@ describe("Prompt.Int", () => {
 
       const value = yield* Prompt.run(Prompt.Int({ message: "Count" }))
 
-      Assert.strictEquals(value, -7)
+      assert.strictEqual(value, -7)
     }).pipe(Effect.provide(TestLayer)))
 })
 
@@ -266,7 +266,7 @@ describe("Prompt.Number", () => {
 
       const value = yield* Prompt.run(Prompt.Number({ message: "Rate" }))
 
-      Assert.strictEquals(value, 0.05)
+      assert.strictEqual(value, 0.05)
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("accepts a negative value between -1 and 0", () =>
@@ -275,7 +275,7 @@ describe("Prompt.Number", () => {
 
       const value = yield* Prompt.run(Prompt.Number({ message: "Rate" }))
 
-      Assert.strictEquals(value, -0.05)
+      assert.strictEqual(value, -0.05)
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("renders appended input without literal parsed", () =>
@@ -285,14 +285,14 @@ describe("Prompt.Number", () => {
       yield* TestTerminal.inputText("12.5\n")
 
       const result = yield* Prompt.run(prompt)
-      Assert.strictEquals(result, 12.5)
+      assert.strictEqual(result, 12.5)
 
       const output = yield* TestTerminal.output
       const frames = toFrames(output)
       const rendered = frames.join("\n")
 
-      Assert.isTrue(rendered.includes("12.5"))
-      Assert.isFalse(rendered.includes("parsed"))
+      assert.isTrue(rendered.includes("12.5"))
+      assert.isFalse(rendered.includes("parsed"))
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("clears the current input on ctrl-u", () =>
@@ -304,7 +304,7 @@ describe("Prompt.Number", () => {
       yield* TestTerminal.inputText("7.25\n")
 
       const result = yield* Prompt.run(prompt)
-      Assert.strictEquals(result, 7.25)
+      assert.strictEqual(result, 7.25)
     }).pipe(Effect.provide(TestLayer)))
 })
 
@@ -316,7 +316,7 @@ describe("Prompt.String", () => {
       yield* Prompt.run(Prompt.String({ message: "Name" }))
 
       const frames = toFrames(yield* TestTerminal.output)
-      Assert.includes(frames[0] ?? "", "? Name")
+      assert.include(frames[0] ?? "", "? Name")
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("renders the prompt theme from context", () =>
@@ -336,8 +336,8 @@ describe("Prompt.String", () => {
       )
 
       const frames = toFrames(yield* TestTerminal.output)
-      Assert.includes(frames[0] ?? "", "! Name >")
-      Assert.includes(frames.at(-1) ?? "", "+ Name ~")
+      assert.include(frames[0] ?? "", "! Name >")
+      assert.include(frames.at(-1) ?? "", "+ Name ~")
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("renders theme colors from context with per-prompt overrides", () =>
@@ -361,11 +361,11 @@ describe("Prompt.String", () => {
       )
 
       const output = toRawFrames(yield* TestTerminal.output).join("\n")
-      Assert.includes(output, `${escape}[35m?`)
-      Assert.includes(output, `${escape}[34m›`)
-      Assert.includes(output, `${escape}[33m✔`)
-      Assert.includes(output, `${escape}[36mA`)
-      Assert.notIncludes(output, `${escape}[31m?`)
+      assert.include(output, `${escape}[35m?`)
+      assert.include(output, `${escape}[34m›`)
+      assert.include(output, `${escape}[33m✔`)
+      assert.include(output, `${escape}[36mA`)
+      assert.notInclude(output, `${escape}[31m?`)
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("renders validation errors with the theme error color", () =>
@@ -381,9 +381,9 @@ describe("Prompt.String", () => {
       }))
 
       const output = toRawFrames(yield* TestTerminal.output).join("\n")
-      Assert.includes(output, `${escape}[35m›`)
-      Assert.includes(output, `${escape}[35mbad`)
-      Assert.notIncludes(output, `${escape}[31m›`)
+      assert.include(output, `${escape}[35m›`)
+      assert.include(output, `${escape}[35mbad`)
+      assert.notInclude(output, `${escape}[31m›`)
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("omits spacing for empty theme symbols", () =>
@@ -396,7 +396,7 @@ describe("Prompt.String", () => {
       }))
 
       const frames = toFrames(yield* TestTerminal.output)
-      Assert.strictEquals(frames[0], "Name")
+      assert.strictEqual(frames[0], "Name")
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("starts from the default value so it can be edited", () =>
@@ -409,7 +409,7 @@ describe("Prompt.String", () => {
       yield* TestTerminal.inputText(" Doe\n")
 
       const result = yield* Prompt.run(prompt)
-      Assert.strictEquals(result, "Jane Doe")
+      assert.strictEqual(result, "Jane Doe")
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("clears the current input on ctrl-u", () =>
@@ -424,7 +424,7 @@ describe("Prompt.String", () => {
       yield* TestTerminal.inputText("John\n")
 
       const result = yield* Prompt.run(prompt)
-      Assert.strictEquals(result, "John")
+      assert.strictEqual(result, "John")
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("moves the cursor to the beginning on ctrl-a", () =>
@@ -439,7 +439,7 @@ describe("Prompt.String", () => {
       yield* TestTerminal.inputText("Dr. \n")
 
       const result = yield* Prompt.run(prompt)
-      Assert.strictEquals(result, "Dr. Jane Doe")
+      assert.strictEqual(result, "Dr. Jane Doe")
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("moves the cursor to the end on ctrl-e", () =>
@@ -455,7 +455,7 @@ describe("Prompt.String", () => {
       yield* TestTerminal.inputText(" Doe\n")
 
       const result = yield* Prompt.run(prompt)
-      Assert.strictEquals(result, "Jane Doe")
+      assert.strictEqual(result, "Jane Doe")
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("does not insert characters for unsupported ctrl key combinations", () =>
@@ -469,7 +469,7 @@ describe("Prompt.String", () => {
       yield* TestTerminal.inputText("ne\n")
 
       const result = yield* Prompt.run(prompt)
-      Assert.strictEquals(result, "Jane")
+      assert.strictEqual(result, "Jane")
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("does not render or submit the cleared default value", () =>
@@ -483,14 +483,14 @@ describe("Prompt.String", () => {
       yield* TestTerminal.inputKey("enter")
 
       const result = yield* Prompt.run(prompt)
-      Assert.strictEquals(result, "")
+      assert.strictEqual(result, "")
 
       const output = yield* TestTerminal.output
       const frames = toFrames(output)
       const lastFrame = frames.at(-1)
 
-      Assert.isTrue(lastFrame !== undefined)
-      Assert.isFalse(lastFrame?.includes("Jane"))
+      assert.isTrue(lastFrame !== undefined)
+      assert.isFalse(lastFrame?.includes("Jane"))
     }).pipe(Effect.provide(TestLayer)))
 })
 
@@ -501,7 +501,7 @@ describe("Prompt.List", () => {
 
       const result = yield* Prompt.run(Prompt.List({ message: "Letters", delimiter: "" }))
 
-      Assert.equals(result, ["h", "e", "l", "l", "o"])
+      assert.deepStrictEqual(result, ["h", "e", "l", "l", "o"])
     }).pipe(Effect.provide(TestLayer)))
 })
 
@@ -518,15 +518,15 @@ describe("Prompt.Select", () => {
         ]
       }))
 
-      Assert.strictEquals(result, "second")
+      assert.strictEqual(result, "second")
       const output = yield* TestTerminal.output
       const frames = toFrames(output)
-      Assert.equals(frames, [
+      assert.deepStrictEqual(frames, [
         "❯ First \n  Second ",
         "  First \n❯ Second ",
         "✔ Second\n"
       ])
-      Assert.isTrue(toRawFrames(output)[1]?.startsWith(`${escape}[2K${escape}[1A${escape}[2K${escape}[G`))
+      assert.isTrue(toRawFrames(output)[1]?.startsWith(`${escape}[2K${escape}[1A${escape}[2K${escape}[G`))
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("keeps the header when message is empty", () =>
@@ -536,7 +536,7 @@ describe("Prompt.Select", () => {
       yield* Prompt.run(Prompt.Select({ message: "", choices: [{ title: "First", value: "first" }] }))
 
       const frames = toFrames(yield* TestTerminal.output)
-      Assert.strictEquals(frames[0]?.split("\n")[0], "?  › ")
+      assert.strictEqual(frames[0]?.split("\n")[0], "?  › ")
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("renders a per-prompt theme across redraws", () =>
@@ -557,10 +557,10 @@ describe("Prompt.Select", () => {
         ]
       }))
 
-      Assert.strictEquals(result, "second")
+      assert.strictEqual(result, "second")
       const frames = toFrames(yield* TestTerminal.output)
-      Assert.strictEquals(frames.filter((frame) => frame.includes("! Pick item")).length, 2)
-      Assert.isTrue(frames.some((frame) => frame.includes("> Second : two")))
+      assert.strictEqual(frames.filter((frame) => frame.includes("! Pick item")).length, 2)
+      assert.isTrue(frames.some((frame) => frame.includes("> Second : two")))
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("renders selection colors from the prompt theme", () =>
@@ -579,10 +579,10 @@ describe("Prompt.Select", () => {
       }))
 
       const output = toRawFrames(yield* TestTerminal.output).join("\n")
-      Assert.includes(output, `${escape}[35m❯`)
-      Assert.includes(output, `${escape}[34m- one`)
-      Assert.includes(output, `${escape}[33m✔`)
-      Assert.includes(output, `${escape}[36mFirst`)
+      assert.include(output, `${escape}[35m❯`)
+      assert.include(output, `${escape}[34m- one`)
+      assert.include(output, `${escape}[33m✔`)
+      assert.include(output, `${escape}[36mFirst`)
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("keeps title and description separated when the theme separator is empty", () =>
@@ -601,9 +601,9 @@ describe("Prompt.Select", () => {
       const output = yield* TestTerminal.output
       const frames = toFrames(output)
       const rawFrames = toRawFrames(output)
-      Assert.isTrue(frames.some((frame) => frame.includes("First one")))
-      Assert.isFalse(frames.some((frame) => frame.includes("Firstone")))
-      Assert.isTrue(rawFrames.some((frame) => frame.includes(`${escape}[34mone${escape}[0m`)))
+      assert.isTrue(frames.some((frame) => frame.includes("First one")))
+      assert.isFalse(frames.some((frame) => frame.includes("Firstone")))
+      assert.isTrue(rawFrames.some((frame) => frame.includes(`${escape}[34mone${escape}[0m`)))
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("aligns choices when paging arrows have different widths", () =>
@@ -624,8 +624,8 @@ describe("Prompt.Select", () => {
       }))
 
       const frames = toFrames(yield* TestTerminal.output)
-      Assert.isTrue(frames.some((frame) => frame.includes("❯   Alpha") && frame.includes("vvv Beta")))
-      Assert.isTrue(frames.some((frame) => frame.includes("    Beta") && frame.includes("❯   Gamma")))
+      assert.isTrue(frames.some((frame) => frame.includes("❯   Alpha") && frame.includes("vvv Beta")))
+      assert.isTrue(frames.some((frame) => frame.includes("    Beta") && frame.includes("❯   Gamma")))
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("fails with QuitError when scripted input runs out", () =>
@@ -637,7 +637,7 @@ describe("Prompt.Select", () => {
         choices: [{ title: "Alpha", value: "alpha" }]
       })))
 
-      Assert.isTrue(Terminal.isQuitError(error))
+      assert.isTrue(Terminal.isQuitError(error))
     }).pipe(Effect.provide(TestLayer)))
 })
 
@@ -651,8 +651,8 @@ describe("Prompt.Password", () => {
       )
 
       const frames = toFrames(yield* TestTerminal.output)
-      Assert.isTrue(frames.some((frame) => frame.includes("•••")))
-      Assert.isFalse(frames.some((frame) => frame.includes("***")))
+      assert.isTrue(frames.some((frame) => frame.includes("•••")))
+      assert.isFalse(frames.some((frame) => frame.includes("***")))
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("keeps cursor movement aligned with a multi-character password mask", () =>
@@ -667,7 +667,7 @@ describe("Prompt.Password", () => {
       }))
 
       const frames = toRawFrames(yield* TestTerminal.output)
-      Assert.isTrue(frames.some((frame) => frame.includes("******") && frame.endsWith(`${escape}[2D`)))
+      assert.isTrue(frames.some((frame) => frame.includes("******") && frame.endsWith(`${escape}[2D`)))
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("starts from the default value so it can be edited", () =>
@@ -680,7 +680,7 @@ describe("Prompt.Password", () => {
       yield* TestTerminal.inputText("123\n")
 
       const result = yield* Prompt.run(prompt)
-      Assert.strictEquals(Redacted.value(result), "secret123")
+      assert.strictEqual(Redacted.value(result), "secret123")
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("does not submit the cleared default value", () =>
@@ -694,7 +694,7 @@ describe("Prompt.Password", () => {
       yield* TestTerminal.inputKey("enter")
 
       const result = yield* Prompt.run(prompt)
-      Assert.strictEquals(Redacted.value(result), "")
+      assert.strictEqual(Redacted.value(result), "")
     }).pipe(Effect.provide(TestLayer)))
 })
 
@@ -709,8 +709,8 @@ describe("Prompt.Toggle", () => {
       }))
 
       const frames = toFrames(yield* TestTerminal.output)
-      Assert.isTrue(frames.some((frame) => frame.includes("on | off")))
-      Assert.isFalse(frames.some((frame) => frame.includes("on / off")))
+      assert.isTrue(frames.some((frame) => frame.includes("on | off")))
+      assert.isFalse(frames.some((frame) => frame.includes("on / off")))
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("keeps labels separated when the theme separator is empty", () =>
@@ -723,8 +723,8 @@ describe("Prompt.Toggle", () => {
       }))
 
       const frames = toFrames(yield* TestTerminal.output)
-      Assert.isTrue(frames.some((frame) => frame.includes("on off")))
-      Assert.isFalse(frames.some((frame) => frame.includes("onoff")))
+      assert.isTrue(frames.some((frame) => frame.includes("on off")))
+      assert.isFalse(frames.some((frame) => frame.includes("onoff")))
     }).pipe(Effect.provide(TestLayer)))
 })
 
@@ -743,15 +743,15 @@ describe("Prompt.AutoComplete", () => {
       yield* TestTerminal.inputText("ban\n")
 
       const result = yield* Prompt.run(prompt)
-      Assert.strictEquals(result, "banana")
+      assert.strictEqual(result, "banana")
 
       const output = yield* TestTerminal.output
       const frames = toFrames(output)
       const filteredFrame = findFrame(frames, "[filter: ban]")
 
-      Assert.isTrue(filteredFrame !== undefined)
-      Assert.isTrue(filteredFrame?.includes("Banana"))
-      Assert.isFalse(filteredFrame?.includes("Apple"))
+      assert.isTrue(filteredFrame !== undefined)
+      assert.isTrue(filteredFrame?.includes("Banana"))
+      assert.isFalse(filteredFrame?.includes("Apple"))
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("removes the last character on backspace", () =>
@@ -770,17 +770,17 @@ describe("Prompt.AutoComplete", () => {
       yield* TestTerminal.inputKey("enter")
 
       const result = yield* Prompt.run(prompt)
-      Assert.strictEquals(result, "alpha")
+      assert.strictEqual(result, "alpha")
 
       const output = yield* TestTerminal.output
       const frames = toFrames(output)
       const narrowedFrame = findFrame(frames, "[filter: al]")
       const expandedFrame = findFrame(frames, "[filter: a]")
 
-      Assert.isTrue(narrowedFrame !== undefined)
-      Assert.isTrue(expandedFrame !== undefined)
-      Assert.isFalse(narrowedFrame?.includes("Beta"))
-      Assert.isTrue(expandedFrame?.includes("Beta"))
+      assert.isTrue(narrowedFrame !== undefined)
+      assert.isTrue(expandedFrame !== undefined)
+      assert.isFalse(narrowedFrame?.includes("Beta"))
+      assert.isTrue(expandedFrame?.includes("Beta"))
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("clears the filter input on ctrl-u", () =>
@@ -799,17 +799,17 @@ describe("Prompt.AutoComplete", () => {
       yield* TestTerminal.inputKey("enter")
 
       const result = yield* Prompt.run(prompt)
-      Assert.strictEquals(result, "alpha")
+      assert.strictEqual(result, "alpha")
 
       const output = yield* TestTerminal.output
       const frames = toFrames(output)
       const narrowedFrame = findFrame(frames, "[filter: al]")
       const clearedFrame = findFrame(frames, "[filter: type to filter]")
 
-      Assert.isTrue(narrowedFrame !== undefined)
-      Assert.isTrue(clearedFrame !== undefined)
-      Assert.isFalse(narrowedFrame?.includes("Beta"))
-      Assert.isTrue(clearedFrame?.includes("Beta"))
+      assert.isTrue(narrowedFrame !== undefined)
+      assert.isTrue(clearedFrame !== undefined)
+      assert.isFalse(narrowedFrame?.includes("Beta"))
+      assert.isTrue(clearedFrame?.includes("Beta"))
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("renders empty message and beeps on submit with no matches", () =>
@@ -829,13 +829,13 @@ describe("Prompt.AutoComplete", () => {
       yield* TestTerminal.inputKey("enter")
 
       const result = yield* Prompt.run(prompt)
-      Assert.strictEquals(result, "cat")
+      assert.strictEqual(result, "cat")
 
       const output = yield* TestTerminal.output
       const frames = toFrames(output)
 
-      Assert.isTrue(output.some((line) => String(line).includes("\x07")))
-      Assert.isTrue(findFrame(frames, "No matches") !== undefined)
+      assert.isTrue(output.some((line) => String(line).includes("\x07")))
+      assert.isTrue(findFrame(frames, "No matches") !== undefined)
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("beeps when submitting a disabled choice", () =>
@@ -853,10 +853,10 @@ describe("Prompt.AutoComplete", () => {
       yield* TestTerminal.inputKey("enter")
 
       const result = yield* Prompt.run(prompt)
-      Assert.strictEquals(result, "fast")
+      assert.strictEqual(result, "fast")
 
       const output = yield* TestTerminal.output
-      Assert.isTrue(output.some((line) => String(line).includes("\x07")))
+      assert.isTrue(output.some((line) => String(line).includes("\x07")))
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("renders empty message with no choices", () =>
@@ -868,12 +868,12 @@ describe("Prompt.AutoComplete", () => {
 
       yield* TestTerminal.inputKey("c", { ctrl: true })
       const exit = yield* Prompt.run(prompt).pipe(Effect.exit)
-      Assert.isTrue(exit._tag === "Failure")
+      assert.isTrue(exit._tag === "Failure")
 
       const output = yield* TestTerminal.output
       const frames = toFrames(output)
 
-      Assert.isTrue(findFrame(frames, "No matches") !== undefined)
+      assert.isTrue(findFrame(frames, "No matches") !== undefined)
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("keeps `j` and `k` in the filter query instead of moving the cursor", () =>
@@ -890,15 +890,15 @@ describe("Prompt.AutoComplete", () => {
       yield* TestTerminal.inputText("jira\n")
 
       const result = yield* Prompt.run(prompt)
-      Assert.strictEquals(result, "feat/jira-fetch-tool")
+      assert.strictEqual(result, "feat/jira-fetch-tool")
 
       const output = yield* TestTerminal.output
       const frames = toFrames(output)
       const filteredFrame = findFrame(frames, "[filter: jira]")
 
-      Assert.isTrue(filteredFrame !== undefined)
-      Assert.isTrue(filteredFrame?.includes("feat/jira-fetch-tool"))
-      Assert.isFalse(filteredFrame?.includes("main"))
+      assert.isTrue(filteredFrame !== undefined)
+      assert.isTrue(filteredFrame?.includes("feat/jira-fetch-tool"))
+      assert.isFalse(filteredFrame?.includes("main"))
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("filters a query that merely contains a `k`", () =>
@@ -915,15 +915,15 @@ describe("Prompt.AutoComplete", () => {
       yield* TestTerminal.inputText("worktree\n")
 
       const result = yield* Prompt.run(prompt)
-      Assert.strictEquals(result, "feat/worktree-tool")
+      assert.strictEqual(result, "feat/worktree-tool")
 
       const output = yield* TestTerminal.output
       const frames = toFrames(output)
       const filteredFrame = findFrame(frames, "[filter: worktree]")
 
-      Assert.isTrue(filteredFrame !== undefined)
-      Assert.isTrue(filteredFrame?.includes("feat/worktree-tool"))
-      Assert.isFalse(filteredFrame?.includes("feat/jira-fetch-tool"))
+      assert.isTrue(filteredFrame !== undefined)
+      assert.isTrue(filteredFrame?.includes("feat/worktree-tool"))
+      assert.isFalse(filteredFrame?.includes("feat/jira-fetch-tool"))
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("moves the cursor with ctrl-n and ctrl-p", () =>
@@ -943,7 +943,7 @@ describe("Prompt.AutoComplete", () => {
       yield* TestTerminal.inputKey("enter")
 
       const result = yield* Prompt.run(prompt)
-      Assert.strictEquals(result, "beta")
+      assert.strictEqual(result, "beta")
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("moves the cursor up with ctrl-k", () =>
@@ -963,7 +963,7 @@ describe("Prompt.AutoComplete", () => {
       yield* TestTerminal.inputKey("enter")
 
       const result = yield* Prompt.run(prompt)
-      Assert.strictEquals(result, "beta")
+      assert.strictEqual(result, "beta")
     }).pipe(Effect.provide(TestLayer)))
 })
 
@@ -998,7 +998,7 @@ describe("Prompt.File", () => {
       yield* TestTerminal.inputKey("enter")
 
       const result = yield* Prompt.run(prompt)
-      Assert.strictEquals(result, "/workspace/banana.txt")
+      assert.strictEqual(result, "/workspace/banana.txt")
     }).pipe(Effect.provide(FilePromptLayer)))
 
   it.effect("filters files as you type", () =>
@@ -1011,16 +1011,16 @@ describe("Prompt.File", () => {
       yield* TestTerminal.inputText("ban\n")
 
       const result = yield* Prompt.run(prompt)
-      Assert.strictEquals(result, "/workspace/banana.txt")
+      assert.strictEqual(result, "/workspace/banana.txt")
 
       const output = yield* TestTerminal.output
       const frames = toFrames(output)
       const filteredFrame = findFrame(frames, "[filter: ban]")
 
-      Assert.isTrue(filteredFrame !== undefined)
-      Assert.isTrue(filteredFrame?.includes("banana.txt"))
-      Assert.isFalse(filteredFrame?.includes("alpha.txt"))
-      Assert.isFalse(filteredFrame?.includes("basket.txt"))
+      assert.isTrue(filteredFrame !== undefined)
+      assert.isTrue(filteredFrame?.includes("banana.txt"))
+      assert.isFalse(filteredFrame?.includes("alpha.txt"))
+      assert.isFalse(filteredFrame?.includes("basket.txt"))
     }).pipe(Effect.provide(FilePromptLayer)))
 
   it.effect("removes the last character on backspace", () =>
@@ -1035,17 +1035,17 @@ describe("Prompt.File", () => {
       yield* TestTerminal.inputKey("enter")
 
       const result = yield* Prompt.run(prompt)
-      Assert.strictEquals(result, "/workspace/banana.txt")
+      assert.strictEqual(result, "/workspace/banana.txt")
 
       const output = yield* TestTerminal.output
       const frames = toFrames(output)
       const narrowedFrame = findFrame(frames, "[filter: ban]")
       const expandedFrame = findFrame(frames, "[filter: ba]")
 
-      Assert.isTrue(narrowedFrame !== undefined)
-      Assert.isTrue(expandedFrame !== undefined)
-      Assert.isFalse(narrowedFrame?.includes("basket.txt"))
-      Assert.isTrue(expandedFrame?.includes("basket.txt"))
+      assert.isTrue(narrowedFrame !== undefined)
+      assert.isTrue(expandedFrame !== undefined)
+      assert.isFalse(narrowedFrame?.includes("basket.txt"))
+      assert.isTrue(expandedFrame?.includes("basket.txt"))
     }).pipe(Effect.provide(FilePromptLayer)))
 
   const JkFilePromptLayer = Layer.mergeAll(
@@ -1073,15 +1073,15 @@ describe("Prompt.File", () => {
       yield* TestTerminal.inputText("jest\n")
 
       const result = yield* Prompt.run(prompt)
-      Assert.strictEquals(result, "/workspace/jest.config.ts")
+      assert.strictEqual(result, "/workspace/jest.config.ts")
 
       const output = yield* TestTerminal.output
       const frames = toFrames(output)
       const filteredFrame = findFrame(frames, "[filter: jest]")
 
-      Assert.isTrue(filteredFrame !== undefined)
-      Assert.isTrue(filteredFrame?.includes("jest.config.ts"))
-      Assert.isFalse(filteredFrame?.includes("readme.md"))
+      assert.isTrue(filteredFrame !== undefined)
+      assert.isTrue(filteredFrame?.includes("jest.config.ts"))
+      assert.isFalse(filteredFrame?.includes("readme.md"))
     }).pipe(Effect.provide(JkFilePromptLayer)))
 
   it.effect("keeps `k` in the filter query instead of moving the cursor", () =>
@@ -1094,15 +1094,15 @@ describe("Prompt.File", () => {
       yield* TestTerminal.inputText("package\n")
 
       const result = yield* Prompt.run(prompt)
-      Assert.strictEquals(result, "/workspace/package.json")
+      assert.strictEqual(result, "/workspace/package.json")
 
       const output = yield* TestTerminal.output
       const frames = toFrames(output)
       const filteredFrame = findFrame(frames, "[filter: package]")
 
-      Assert.isTrue(filteredFrame !== undefined)
-      Assert.isTrue(filteredFrame?.includes("package.json"))
-      Assert.isFalse(filteredFrame?.includes("readme.md"))
+      assert.isTrue(filteredFrame !== undefined)
+      assert.isTrue(filteredFrame?.includes("package.json"))
+      assert.isFalse(filteredFrame?.includes("readme.md"))
     }).pipe(Effect.provide(JkFilePromptLayer)))
 
   it.effect("moves the cursor with ctrl-n and ctrl-p", () =>
@@ -1118,7 +1118,7 @@ describe("Prompt.File", () => {
       yield* TestTerminal.inputKey("enter")
 
       const result = yield* Prompt.run(prompt)
-      Assert.strictEquals(result, "/workspace/alpha.txt")
+      assert.strictEqual(result, "/workspace/alpha.txt")
     }).pipe(Effect.provide(FilePromptLayer)))
 
   it.effect("moves the cursor up with ctrl-k", () =>
@@ -1134,7 +1134,7 @@ describe("Prompt.File", () => {
       yield* TestTerminal.inputKey("enter")
 
       const result = yield* Prompt.run(prompt)
-      Assert.strictEquals(result, "/workspace/alpha.txt")
+      assert.strictEqual(result, "/workspace/alpha.txt")
     }).pipe(Effect.provide(FilePromptLayer)))
 })
 
@@ -1151,16 +1151,16 @@ describe("Prompt.MultiSelect", () => {
         ]
       }))
 
-      Assert.equals(result, ["first", "second"])
+      assert.deepStrictEqual(result, ["first", "second"])
       const output = yield* TestTerminal.output
       const frames = toFrames(output)
-      Assert.equals(frames, [
+      assert.deepStrictEqual(frames, [
         "  Select All\n  Inverse Selection\n  ☐ First \n  ☐ Second ",
         "  Select None\n  Inverse Selection\n  ☒ First \n  ☒ Second ",
         "✔ First, Second\n"
       ])
       const clearChoices = `${escape}[2K${escape}[1A`.repeat(3) + `${escape}[2K${escape}[G`
-      Assert.isTrue(toRawFrames(output)[1]?.startsWith(clearChoices))
+      assert.isTrue(toRawFrames(output)[1]?.startsWith(clearChoices))
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("clears validation errors without a message", () =>
@@ -1177,17 +1177,17 @@ describe("Prompt.MultiSelect", () => {
         ]
       }))
 
-      Assert.equals(result, ["first", "second"])
+      assert.deepStrictEqual(result, ["first", "second"])
       const output = yield* TestTerminal.output
       const frames = toFrames(output)
-      Assert.isTrue(frames[1]?.endsWith("\n❯ At least 1 are required"))
-      Assert.strictEquals(frames.at(-1), "✔ First, Second\n")
+      assert.isTrue(frames[1]?.endsWith("\n❯ At least 1 are required"))
+      assert.strictEqual(frames.at(-1), "✔ First, Second\n")
 
       const clearError = `${escape}[1B${escape}[2K${escape}[1A${escape}[2K${escape}[G`
       const clearChoices = `${escape}[2K${escape}[1A`.repeat(3) + `${escape}[2K${escape}[G`
       const rawFrames = toRawFrames(output)
-      Assert.isTrue(rawFrames[2]?.startsWith(clearError + clearChoices))
-      Assert.isTrue(rawFrames[3]?.startsWith(clearError + clearChoices))
+      assert.isTrue(rawFrames[2]?.startsWith(clearError + clearChoices))
+      assert.isTrue(rawFrames[3]?.startsWith(clearError + clearChoices))
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("renders paging and checkbox symbols from the prompt theme", () =>
@@ -1212,10 +1212,10 @@ describe("Prompt.MultiSelect", () => {
 
       const value = yield* Prompt.run(prompt)
 
-      Assert.equals(value, ["alpha"])
+      assert.deepStrictEqual(value, ["alpha"])
       const frames = toFrames(yield* TestTerminal.output)
-      Assert.isTrue(frames.some((frame) => frame.includes("v [ ] Alpha")))
-      Assert.isTrue(frames.some((frame) => frame.includes("[x] Alpha")))
+      assert.isTrue(frames.some((frame) => frame.includes("v [ ] Alpha")))
+      assert.isTrue(frames.some((frame) => frame.includes("[x] Alpha")))
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("aligns choices when checkbox symbols have different widths", () =>
@@ -1235,10 +1235,10 @@ describe("Prompt.MultiSelect", () => {
       const frame = toFrames(yield* TestTerminal.output).find((frame) =>
         frame.includes("[x] Alpha") && frame.includes("Beta")
       )
-      Assert.isTrue(frame !== undefined)
+      assert.isTrue(frame !== undefined)
       const alpha = frame?.split("\n").find((line) => line.includes("Alpha")) ?? ""
       const beta = frame?.split("\n").find((line) => line.includes("Beta")) ?? ""
-      Assert.strictEquals(alpha.indexOf("Alpha"), beta.indexOf("Beta"))
+      assert.strictEqual(alpha.indexOf("Alpha"), beta.indexOf("Beta"))
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("does not allow a disabled multi-select choice to be selected", () =>
@@ -1254,9 +1254,9 @@ describe("Prompt.MultiSelect", () => {
 
       const value = yield* Prompt.run(prompt)
 
-      Assert.equals(value, [])
+      assert.deepStrictEqual(value, [])
       const output = yield* TestTerminal.output
-      Assert.isTrue(output.some((line) => String(line).includes("\x07")))
+      assert.isTrue(output.some((line) => String(line).includes("\x07")))
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("does not select disabled choices when selecting all", () =>
@@ -1273,9 +1273,9 @@ describe("Prompt.MultiSelect", () => {
 
       const value = yield* Prompt.run(prompt)
 
-      Assert.equals(value, ["available"])
+      assert.deepStrictEqual(value, ["available"])
       const output = yield* TestTerminal.output
-      Assert.isTrue(findFrame(toFrames(output), "Select None") !== undefined)
+      assert.isTrue(findFrame(toFrames(output), "Select None") !== undefined)
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("does not select disabled choices when inverting the selection", () =>
@@ -1293,7 +1293,7 @@ describe("Prompt.MultiSelect", () => {
 
       const value = yield* Prompt.run(prompt)
 
-      Assert.equals(value, ["available"])
+      assert.deepStrictEqual(value, ["available"])
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("ignores disabled preselected choices when validating and submitting", () =>
@@ -1310,12 +1310,12 @@ describe("Prompt.MultiSelect", () => {
 
       const value = yield* Prompt.run(prompt)
 
-      Assert.equals(value, ["available"])
+      assert.deepStrictEqual(value, ["available"])
       const output = yield* TestTerminal.output
       const initialFrame = findFrame(toFrames(output), "Unavailable")
-      Assert.isTrue(initialFrame?.includes("☐ Unavailable"))
+      assert.isTrue(initialFrame?.includes("☐ Unavailable"))
       const rawInitialFrame = findFrame(toRawFrames(output), "Unavailable")
-      Assert.isTrue(rawInitialFrame?.includes(`${escape}[9m${escape}[90mUnavailable`))
+      assert.isTrue(rawInitialFrame?.includes(`${escape}[9m${escape}[90mUnavailable`))
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("underlines the active label", () =>
@@ -1341,13 +1341,13 @@ describe("Prompt.MultiSelect", () => {
       const frames = toRawFrames(output)
       const highlightedFrame = [...frames].reverse().find((frame) => frame.includes("Beta"))
 
-      Assert.isTrue(highlightedFrame !== undefined)
-      Assert.isTrue(highlightedFrame?.includes(`${escape}[4m${escape}[96mBeta${escape}[0m`))
+      assert.isTrue(highlightedFrame !== undefined)
+      assert.isTrue(highlightedFrame?.includes(`${escape}[4m${escape}[96mBeta${escape}[0m`))
 
       yield* TestTerminal.inputKey("enter")
 
       const result = yield* Fiber.join(fiber)
-      Assert.equals(result, [])
+      assert.deepStrictEqual(result, [])
     }).pipe(Effect.provide(makeTestLayer({ open: true }))))
 })
 
@@ -1391,16 +1391,16 @@ describe("Prompt.Custom", () => {
         const fiber = yield* Prompt.run(prompt).pipe(Effect.forkChild)
         yield* Deferred.await(rendering)
 
-        Assert.equals(yield* TestTerminal.output, ["Frame 0"])
-        Assert.equals(calls, [
+        assert.deepStrictEqual(yield* TestTerminal.output, ["Frame 0"])
+        assert.deepStrictEqual(calls, [
           "render 0 NextFrame",
           `clear 0 ${transition}`,
           `render ${transition === "NextFrame" ? 1 : 0} ${transition}`
         ])
 
         yield* Deferred.succeed(resume, undefined)
-        Assert.strictEquals(yield* Fiber.join(fiber), 42)
-        Assert.equals(
+        assert.strictEqual(yield* Fiber.join(fiber), 42)
+        assert.deepStrictEqual(
           yield* TestTerminal.output,
           transition === "NextFrame"
             ? ["Frame 0", `${clear}Frame 1`, bell, `${clear}Done 1`, `${escape}[?25h`]
@@ -1446,7 +1446,7 @@ describe("Prompt.Custom", () => {
       yield* TestTerminal.inputKey("enter")
 
       const result = yield* Fiber.join(fiber)
-      Assert.strictEquals(result, 2)
+      assert.strictEqual(result, 2)
     }).pipe(Effect.provide(makeTestLayer({ open: true }))))
 
   it.effect("falls back to process when no events are pending", () =>
@@ -1478,7 +1478,7 @@ describe("Prompt.Custom", () => {
       yield* TestTerminal.inputKey("c")
 
       const result = yield* Prompt.run(prompt)
-      Assert.strictEquals(result, 3)
+      assert.strictEqual(result, 3)
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("Input variant exposes the input field with UserInput", () =>
@@ -1508,6 +1508,6 @@ describe("Prompt.Custom", () => {
       yield* TestTerminal.inputText("xy\n")
 
       const result = yield* Prompt.run(prompt)
-      Assert.strictEquals(result, "xy")
+      assert.strictEqual(result, "xy")
     }).pipe(Effect.provide(TestLayer)))
 })

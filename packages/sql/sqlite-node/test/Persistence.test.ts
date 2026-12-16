@@ -1,13 +1,13 @@
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem"
 import { SqliteClient } from "@effect/sql-sqlite-node"
-import { it } from "@effect/vitest"
+import { assert, expect, it } from "@effect/vitest"
 import { Duration, Effect, FileSystem, Layer } from "effect"
 import * as PersistedQueueSqlTest from "effect-test/persistence/PersistedQueueSqlTest"
 import * as SqlCleanupTest from "effect-test/persistence/SqlCleanupTest"
 import * as Arr from "effect/Array"
 import { Persistence } from "effect/persistence"
 import * as SqlClient from "effect/sql/SqlClient"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 
 const ClientLayer = Effect.gen(function*() {
   const fs = yield* FileSystem.FileSystem
@@ -42,7 +42,7 @@ const suite = (
         const store = yield* persistence.make("test_store")
         yield* store.set("key1", { name: "Alice" }, undefined)
         const value = yield* store.get("key1")
-        Assert.equals(value, { name: "Alice" })
+        expect(value).toEqual({ name: "Alice" })
 
         // test upsert
         yield* store.set("key1", { name: "Alice" }, undefined)
@@ -58,7 +58,7 @@ const suite = (
           ["key3", { name: "Charlie" }, undefined]
         ])
         const values = yield* store.getMany(["key1", "key2", "key3", "key4"])
-        Assert.equals(values, [
+        expect(values).toEqual([
           { name: "Alice" },
           { name: "Bob" },
           { name: "Charlie" },
@@ -72,7 +72,7 @@ const suite = (
         const store = yield* persistence.make("test_store_duplicate_keys")
         yield* store.set("key", { value: 1 }, undefined)
 
-        Assert.equals(yield* store.getMany(["key", "key"]), [{ value: 1 }, { value: 1 }])
+        expect(yield* store.getMany(["key", "key"])).toEqual([{ value: 1 }, { value: 1 }])
       }))
 
     it.effect("remove", () =>
@@ -86,7 +86,7 @@ const suite = (
         ])
         yield* store.remove("key2")
         const valuesAfter = yield* store.getMany(["key1", "key2", "key3"])
-        Assert.equals(valuesAfter, [{ name: "Alice" }, undefined, { name: "Charlie" }])
+        expect(valuesAfter).toEqual([{ name: "Alice" }, undefined, { name: "Charlie" }])
       }))
 
     it.effect("expires", () =>
@@ -99,13 +99,13 @@ const suite = (
           ["key3", { name: "Charlie" }, Duration.seconds(10)]
         ])
         let values = yield* store.getMany(["key1", "key2", "key3"])
-        Assert.equals(values, [{ name: "Alice" }, { name: "Bob" }, { name: "Charlie" }])
+        expect(values).toEqual([{ name: "Alice" }, { name: "Bob" }, { name: "Charlie" }])
         yield* TestClock.adjust(Duration.seconds(5))
         values = yield* store.getMany(["key1", "key2", "key3"])
-        Assert.equals(values, [{ name: "Alice" }, { name: "Bob" }, { name: "Charlie" }])
+        expect(values).toEqual([{ name: "Alice" }, { name: "Bob" }, { name: "Charlie" }])
         yield* TestClock.adjust(Duration.seconds(5))
         values = yield* store.getMany(["key1", "key2", "key3"])
-        Assert.equals(values, [{ name: "Alice" }, { name: "Bob" }, undefined])
+        expect(values).toEqual([{ name: "Alice" }, { name: "Bob" }, undefined])
       }))
 
     it.effect("reused get expires", () =>
@@ -115,9 +115,9 @@ const suite = (
         yield* store.set("key", { name: "Alice" }, Duration.seconds(10))
         const get = store.get("key")
 
-        Assert.equals(yield* get, { name: "Alice" })
+        assert.deepStrictEqual(yield* get, { name: "Alice" })
         yield* TestClock.adjust(Duration.seconds(10))
-        Assert.strictEquals(yield* get, undefined)
+        assert.strictEqual(yield* get, undefined)
       }))
 
     it.effect("reused getMany expires", () =>
@@ -127,9 +127,9 @@ const suite = (
         yield* store.set("key", { name: "Alice" }, Duration.seconds(10))
         const getMany = store.getMany(["key"])
 
-        Assert.equals(yield* getMany, [{ name: "Alice" }])
+        assert.deepStrictEqual(yield* getMany, [{ name: "Alice" }])
         yield* TestClock.adjust(Duration.seconds(10))
-        Assert.equals(yield* getMany, [undefined])
+        assert.deepStrictEqual(yield* getMany, [undefined])
       }))
 
     it.effect("isolation between stores", () =>
@@ -141,13 +141,13 @@ const suite = (
         yield* storeA.set("shared-key", { name: "Alice" }, undefined)
         yield* storeB.set("shared-key", { name: "Bob" }, undefined)
 
-        Assert.equals(yield* storeA.get("shared-key"), { name: "Alice" })
-        Assert.equals(yield* storeB.get("shared-key"), { name: "Bob" })
+        expect(yield* storeA.get("shared-key")).toEqual({ name: "Alice" })
+        expect(yield* storeB.get("shared-key")).toEqual({ name: "Bob" })
 
         yield* storeA.clear
 
-        Assert.equals(yield* storeA.get("shared-key"), undefined)
-        Assert.equals(yield* storeB.get("shared-key"), { name: "Bob" })
+        expect(yield* storeA.get("shared-key")).toEqual(undefined)
+        expect(yield* storeB.get("shared-key")).toEqual({ name: "Bob" })
       }))
 
     it.effect("getMany treats keys containing single quotes as data", () =>
@@ -159,7 +159,7 @@ const suite = (
         // Keys must be bound as parameters, not
         // interpolated into the `IN` list as raw string literals.
         const values = yield* store.getMany(["it's-a-key", "missing'key"])
-        Assert.equals(values, [{ name: "Alice" }, undefined])
+        expect(values).toEqual([{ name: "Alice" }, undefined])
       }))
 
     it.effect("getMany preserves store isolation for crafted keys", () =>
@@ -175,8 +175,8 @@ const suite = (
         // interpolated into raw SQL it escapes the `IN` list and exfiltrates
         // the victim store's `secret` entry into the attacker's results.
         const values = yield* attacker.getMany(["secret", options.injectionProbe])
-        Assert.equals(values, [undefined, undefined])
-        Assert.equals(yield* attacker.get("secret"), undefined)
+        expect(values).toEqual([undefined, undefined])
+        expect(yield* attacker.get("secret")).toEqual(undefined)
       }))
   })
 
@@ -219,7 +219,7 @@ it.layer(ClientLayer)("Persistence SQL cleanup", (it) => {
         value: "{}",
         expires: SqlCleanupTest.expiredAtEpoch
       }))
-      Assert.ok(Arr.isArrayNonEmpty(entries))
+      assert(Arr.isArrayNonEmpty(entries))
       yield* sql`INSERT INTO ${table} ${sql.insert(entries)}`.unprepared
       yield* sql`
         INSERT INTO ${table} (store_id, id, value, expires)
@@ -229,17 +229,17 @@ it.layer(ClientLayer)("Persistence SQL cleanup", (it) => {
       yield* Layer.build(Persistence.layerBackingSql).pipe(TestClock.withLive)
 
       const expired = yield* SqlCleanupTest.waitForCount(expiredCount, (count) => count === 0)
-      Assert.strictEquals(expired, 0)
+      assert.strictEqual(expired, 0)
       const live = yield* sql<{ readonly count: number }>`
         SELECT COUNT(*) AS count FROM ${table} WHERE store_id = 'live'
       `
-      Assert.strictEquals(live[0].count, 2)
+      assert.strictEqual(live[0].count, 2)
 
       const indexes = yield* sql<{ readonly count: number }>`
         SELECT COUNT(*) AS count FROM sqlite_master
         WHERE type = 'index'
           AND name = 'effect_persistence_expires_idx'
       `
-      Assert.strictEquals(indexes[0].count, 1)
+      assert.strictEqual(indexes[0].count, 1)
     }), { timeout: SqlCleanupTest.testTimeout })
 })

@@ -1,8 +1,8 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { type Cause, Deferred, Duration, Effect, Fiber, Queue, Stream } from "effect"
 import { Chat, ChatAdapter, ChatError, ChatInteraction, ChatMarkdown, ChatTest } from "effect/chat"
 import type { ChatThread, ChatUi } from "effect/chat"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 
 const codePoints = (markdown: string) => [...markdown].length
 
@@ -73,11 +73,11 @@ describe("ChatMarkdown", () => {
         const { test, thread } = yield* setup
         const input = paragraphs(10, 40)
         const result = yield* ChatMarkdown.post(thread, input, { maxParts: 10 })
-        Assert.isTrue(result.parts.length > 1)
-        Assert.strictEquals(joined(result.parts), input)
-        for (const part of result.parts) Assert.lessThanOrEqualTo(codePoints(part.markdown), 100)
-        for (const part of result.parts.slice(0, -1)) Assert.isTrue(part.text.endsWith("\n\n"), part.text)
-        Assert.equals(yield* texts(test, thread), result.parts.map((part) => part.markdown))
+        assert.isTrue(result.parts.length > 1)
+        assert.strictEqual(joined(result.parts), input)
+        for (const part of result.parts) assert.isAtMost(codePoints(part.markdown), 100)
+        for (const part of result.parts.slice(0, -1)) assert.isTrue(part.text.endsWith("\n\n"), part.text)
+        assert.deepStrictEqual(yield* texts(test, thread), result.parts.map((part) => part.markdown))
       }).pipe(Effect.provide(ChatTest.layer({ limits: { messageLength: 100 } }))))
 
     it.effect("keeps a fenced block that exactly fits in one message", () =>
@@ -85,7 +85,7 @@ describe("ChatMarkdown", () => {
         const { test, thread } = yield* setup
         const block = "```\nx\n```\n"
         yield* ChatMarkdown.post(thread, block + "rest", { maxParts: 2 })
-        Assert.equals(yield* texts(test, thread), [block, "rest"])
+        assert.deepStrictEqual(yield* texts(test, thread), [block, "rest"])
       }).pipe(Effect.provide(ChatTest.layer({ limits: { messageLength: 10 } }))))
 
     it.effect("closes a code fence and reopens it in the next part", () =>
@@ -93,23 +93,23 @@ describe("ChatMarkdown", () => {
         const { thread } = yield* setup
         const input = "```ts\n" + "const a = 1\n".repeat(10) + "```\n"
         const result = yield* ChatMarkdown.post(thread, input)
-        Assert.isTrue(result.parts.length > 1)
-        Assert.strictEquals(joined(result.parts), input)
-        Assert.isTrue(result.parts[0].markdown.endsWith("\n```"), result.parts[0].markdown)
-        for (const part of result.parts.slice(1)) Assert.isTrue(part.markdown.startsWith("```ts\n"), part.markdown)
-        for (const part of result.parts) Assert.lessThanOrEqualTo(codePoints(part.markdown), 60)
+        assert.isTrue(result.parts.length > 1)
+        assert.strictEqual(joined(result.parts), input)
+        assert.isTrue(result.parts[0].markdown.endsWith("\n```"), result.parts[0].markdown)
+        for (const part of result.parts.slice(1)) assert.isTrue(part.markdown.startsWith("```ts\n"), part.markdown)
+        for (const part of result.parts) assert.isAtMost(codePoints(part.markdown), 60)
       }).pipe(Effect.provide(ChatTest.layer({ limits: { messageLength: 60 } }))))
 
     it.effect("replies with the first part only", () =>
       Effect.gen(function*() {
         const { test, thread } = yield* setup
         const event = yield* test.userPosts(thread, { text: "question" })
-        Assert.ok(event._tag === "MessageCreated")
+        assert(event._tag === "MessageCreated")
         const replyTo = { messageId: event.message.id }
         const result = yield* ChatMarkdown.post(thread, paragraphs(3, 20), { replyTo })
         const messages = yield* test.messages(thread)
         const replies = result.parts.map((part) => messages.find((message) => message.id === part.messageId)?.replyTo)
-        Assert.equals(replies.map((reply) => reply?.messageId), [event.message.id, undefined, undefined])
+        assert.deepStrictEqual(replies.map((reply) => reply?.messageId), [event.message.id, undefined, undefined])
       }).pipe(Effect.provide(ChatTest.layer({ limits: { messageLength: 30 } }))))
 
     it.effect("remainingFence is the fence remaining was cut in, and reopening it gives the rest back", () =>
@@ -118,15 +118,15 @@ describe("ChatMarkdown", () => {
         const code = Array.from({ length: 6 }, (_, i) => "const line" + i + " = " + i).join("\n")
         const input = "Intro\n\n~~~ts title\n" + code + "\n~~~\n\nOutro"
         const error = yield* Effect.flip(ChatMarkdown.post(thread, input, { maxParts: 2 }))
-        Assert.strictEquals(error.cause._tag, "Overflow")
-        Assert.strictEquals(joined(error.posted) + error.remaining, input)
-        Assert.isTrue(error.remaining.startsWith("const line"), error.remaining)
-        Assert.strictEquals(error.remainingFence, "~~~ts title")
+        assert.strictEqual(error.cause._tag, "Overflow")
+        assert.strictEqual(joined(error.posted) + error.remaining, input)
+        assert.isTrue(error.remaining.startsWith("const line"), error.remaining)
+        assert.strictEqual(error.remainingFence, "~~~ts title")
         // Sent again with the fence reopened, the thread reads as the input does.
         yield* ChatMarkdown.post(thread, error.remainingFence + "\n" + error.remaining)
         const sent = yield* texts(test, thread)
-        Assert.isTrue(sent.every((text) => (text.match(/^~~~/gm) ?? []).length % 2 === 0), sent.join("\n---\n"))
-        Assert.equals(
+        assert.isTrue(sent.every((text) => (text.match(/^~~~/gm) ?? []).length % 2 === 0), sent.join("\n---\n"))
+        assert.deepStrictEqual(
           sent.flatMap((text) => text.split("\n")).filter((line) => line.startsWith("const line")),
           code.split("\n")
         )
@@ -142,12 +142,12 @@ describe("ChatMarkdown", () => {
           files,
           unattachedNote: (files) => "\n\n(" + files.length + " file not attached)"
         })
-        Assert.equals(result.parts.map((part) => [part.markdown, part.text]), [[
+        assert.deepStrictEqual(result.parts.map((part) => [part.markdown, part.text]), [[
           "Report\n\n(1 file not attached)",
           "Report"
         ]])
         const messages = yield* test.messages(thread)
-        Assert.equals(messages.map((message) => message.attachments.length), [0])
+        assert.deepStrictEqual(messages.map((message) => message.attachments.length), [0])
       }).pipe(Effect.provide(ChatTest.layer())))
 
     it.effect("fails on a TooLarge that does not blame the files", () =>
@@ -158,9 +158,9 @@ describe("ChatMarkdown", () => {
           files,
           unattachedNote: () => " (file not attached)"
         }))
-        Assert.strictEquals(error.cause._tag === "Chat" && error.cause.error.reason._tag, "TooLarge")
-        Assert.equals([error.posted, error.uncertain, error.remaining], [[], undefined, "Report"])
-        Assert.equals(yield* texts(test, thread), [])
+        assert.strictEqual(error.cause._tag === "Chat" && error.cause.error.reason._tag, "TooLarge")
+        assert.deepStrictEqual([error.posted, error.uncertain, error.remaining], [[], undefined, "Report"])
+        assert.deepStrictEqual(yield* texts(test, thread), [])
       }).pipe(Effect.provide(ChatTest.layer())))
 
     it.effect("does not post a note for an uncertain file write", () =>
@@ -173,8 +173,8 @@ describe("ChatMarkdown", () => {
           files,
           unattachedNote: () => " (file not attached)"
         }))
-        Assert.equals([error.posted, error.uncertain, error.remaining], [[], "Report", ""])
-        Assert.equals(yield* texts(test, thread), ["Report"])
+        assert.deepStrictEqual([error.posted, error.uncertain, error.remaining], [[], "Report", ""])
+        assert.deepStrictEqual(yield* texts(test, thread), ["Report"])
       }).pipe(Effect.provide(ChatTest.layer())))
 
     it.effect("keeps the files and blank text that follow the last cut", () =>
@@ -182,9 +182,9 @@ describe("ChatMarkdown", () => {
         const { test, thread } = yield* setup
         const input = "abcde\n\n"
         const result = yield* ChatMarkdown.post(thread, input, { files })
-        Assert.equals(result.parts.map((part) => [part.markdown, part.text]), [["abcde", input]])
+        assert.deepStrictEqual(result.parts.map((part) => [part.markdown, part.text]), [["abcde", input]])
         const messages = yield* test.messages(thread)
-        Assert.equals(messages.map((message) => message.attachments.length), [1])
+        assert.deepStrictEqual(messages.map((message) => message.attachments.length), [1])
       }).pipe(Effect.provide(ChatTest.layer({ limits: { messageLength: 5 } }))))
 
     it.effect("preserves overflow as text when files are refused", () =>
@@ -198,10 +198,10 @@ describe("ChatMarkdown", () => {
           overflow: { file: { name: "rest.md" } },
           unattachedNote: () => " (not attached)"
         })
-        Assert.strictEquals(joined(result.parts), input)
+        assert.strictEqual(joined(result.parts), input)
         const messages = yield* test.messages(thread)
-        Assert.strictEquals(messages.map((message) => message.text).join(""), input + " (not attached)")
-        Assert.isTrue(messages.every((message) => message.attachments.length === 0))
+        assert.strictEqual(messages.map((message) => message.text).join(""), input + " (not attached)")
+        assert.isTrue(messages.every((message) => message.attachments.length === 0))
       }).pipe(Effect.provide(ChatTest.layer({ limits: { messageLength: 30 } }))))
 
     it.effect("sends the files with the overflow file", () =>
@@ -213,10 +213,10 @@ describe("ChatMarkdown", () => {
           maxParts: 2,
           overflow: { file: { name: "rest.md" } }
         })
-        Assert.equals(result.parts.map((part) => part.kind), ["text", "text", "overflowFile"])
-        Assert.strictEquals(joined(result.parts), input)
+        assert.deepStrictEqual(result.parts.map((part) => part.kind), ["text", "text", "overflowFile"])
+        assert.strictEqual(joined(result.parts), input)
         const last = (yield* test.messages(thread)).at(-1)!
-        Assert.equals(last.attachments.map((attachment) => attachment.name), ["rest.md", "a.txt"])
+        assert.deepStrictEqual(last.attachments.map((attachment) => attachment.name), ["rest.md", "a.txt"])
       }).pipe(Effect.provide(ChatTest.layer({ limits: { messageLength: 30 } }))))
 
     const button = ChatInteraction.button("go", { label: "Go" }).of()
@@ -228,15 +228,15 @@ describe("ChatMarkdown", () => {
       Effect.gen(function*() {
         const { test, thread } = yield* setup
         const error = yield* Effect.flip(ChatMarkdown.post(thread, "a", { actions: [button] }))
-        Assert.strictEquals(error.cause._tag === "Chat" && error.cause.error.reason._tag, "TooLarge")
-        Assert.equals(yield* test.messages(thread), [])
+        assert.strictEqual(error.cause._tag === "Chat" && error.cause.error.reason._tag, "TooLarge")
+        assert.deepStrictEqual(yield* test.messages(thread), [])
       }).pipe(Effect.provide(ChatTest.layer({ limits: { messageLength: 9 }, measure: costing(10) }))))
 
     it.effect("fills the parts before the last one without leaving room for the actions", () =>
       Effect.gen(function*() {
         const { test, thread } = yield* setup
         const result = yield* ChatMarkdown.post(thread, "a".repeat(25), { actions: [button] })
-        Assert.equals(result.parts.map((part) => part.text), ["a".repeat(24), "a"])
+        assert.deepStrictEqual(result.parts.map((part) => part.text), ["a".repeat(24), "a"])
         yield* test.click(result.parts[1].messageId, "go")
       }).pipe(Effect.provide(ChatTest.layer({ limits: { messageLength: 30 }, measure: costing(29) }))))
 
@@ -244,13 +244,13 @@ describe("ChatMarkdown", () => {
       Effect.gen(function*() {
         const { test, thread } = yield* setup
         const result = yield* ChatMarkdown.post(thread, "Hello", { actions: [button], files })
-        Assert.equals(result.parts.map((part) => part.text), ["Hello", ""])
+        assert.deepStrictEqual(result.parts.map((part) => part.text), ["Hello", ""])
         const messages = yield* test.messages(thread)
-        Assert.equals(messages.map((message) => [message.text, message.attachments.length]), [
+        assert.deepStrictEqual(messages.map((message) => [message.text, message.attachments.length]), [
           ["Hello", 0],
           ["", 1]
         ])
-        Assert.strictEquals((yield* Effect.flip(test.click(result.parts[0].messageId, "go")))._tag, "NoSuchElement")
+        assert.strictEqual((yield* Effect.flip(test.click(result.parts[0].messageId, "go")))._tag, "NoSuchElement")
         yield* test.click(result.parts[1].messageId, "go")
       }).pipe(Effect.provide(ChatTest.layer({ limits: { messageLength: 30 }, measure: costing(30) }))))
 
@@ -258,9 +258,9 @@ describe("ChatMarkdown", () => {
       Effect.gen(function*() {
         const { test, thread } = yield* setup
         const error = yield* Effect.flip(ChatMarkdown.post(thread, "Hello", { actions: [button], maxParts: 1 }))
-        Assert.strictEquals(error.cause._tag, "Overflow")
-        Assert.equals([error.posted.map((part) => part.text), error.remaining], [["Hello"], ""])
-        Assert.strictEquals((yield* test.messages(thread)).length, 1)
+        assert.strictEqual(error.cause._tag, "Overflow")
+        assert.deepStrictEqual([error.posted.map((part) => part.text), error.remaining], [["Hello"], ""])
+        assert.strictEqual((yield* test.messages(thread)).length, 1)
       }).pipe(Effect.provide(ChatTest.layer({ limits: { messageLength: 30 }, measure: costing(30) }))))
 
     it.effect("moves the actions to an unattached note posted on its own", () =>
@@ -272,8 +272,8 @@ describe("ChatMarkdown", () => {
           files,
           unattachedNote: () => " note"
         })
-        Assert.equals(result.parts.map((part) => part.markdown), ["a".repeat(20), " note"])
-        Assert.strictEquals((yield* Effect.flip(test.click(result.parts[0].messageId, "go")))._tag, "NoSuchElement")
+        assert.deepStrictEqual(result.parts.map((part) => part.markdown), ["a".repeat(20), " note"])
+        assert.strictEqual((yield* Effect.flip(test.click(result.parts[0].messageId, "go")))._tag, "NoSuchElement")
         yield* test.click(result.parts[1].messageId, "go")
       }).pipe(Effect.provide(ChatTest.layer({ limits: { messageLength: 30 }, measure: costing(10) }))))
 
@@ -286,9 +286,9 @@ describe("ChatMarkdown", () => {
           files,
           unattachedNote: () => "n".repeat(25)
         })
-        Assert.equals(result.parts.map((part) => part.markdown), ["a".repeat(20), "n".repeat(25), ""])
+        assert.deepStrictEqual(result.parts.map((part) => part.markdown), ["a".repeat(20), "n".repeat(25), ""])
         for (const part of result.parts.slice(0, 2)) {
-          Assert.strictEquals((yield* Effect.flip(test.click(part.messageId, "go")))._tag, "NoSuchElement")
+          assert.strictEqual((yield* Effect.flip(test.click(part.messageId, "go")))._tag, "NoSuchElement")
         }
         yield* test.click(result.parts[2].messageId, "go")
       }).pipe(Effect.provide(ChatTest.layer({ limits: { messageLength: 30 }, measure: costing(10) }))))
@@ -299,8 +299,8 @@ describe("ChatMarkdown", () => {
         // The 10th code unit is the "e" of "e\u0301", and the flag is two code points of one cluster.
         const input = "aaaaaaaaae\u0301bbbbbbb\u{1F1EF}\u{1F1F5}cc"
         const result = yield* ChatMarkdown.post(thread, input)
-        Assert.strictEquals(joined(result.parts), input)
-        Assert.equals(result.parts.map((part) => part.text), [
+        assert.strictEqual(joined(result.parts), input)
+        assert.deepStrictEqual(result.parts.map((part) => part.text), [
           "aaaaaaaaa",
           "e\u0301bbbbbbb",
           "\u{1F1EF}\u{1F1F5}cc"
@@ -311,8 +311,8 @@ describe("ChatMarkdown", () => {
       Effect.gen(function*() {
         const { thread } = yield* setup
         const error = yield* Effect.flip(ChatMarkdown.post(thread, paragraphs(5, 20), { maxParts: 1 }))
-        Assert.notIncludes(error.message, "Paragraph")
-        Assert.notIncludes(JSON.stringify(error.toJSON()), "Paragraph")
+        assert.notInclude(error.message, "Paragraph")
+        assert.notInclude(JSON.stringify(error.toJSON()), "Paragraph")
       }).pipe(Effect.provide(ChatTest.layer({ limits: { messageLength: 30 } }))))
   })
 
@@ -322,11 +322,11 @@ describe("ChatMarkdown", () => {
         const { test, thread } = yield* setup
         const { end, send } = yield* feed(thread)
         yield* send("one\n\n")
-        Assert.equals(yield* test.calls, [])
+        assert.deepStrictEqual(yield* test.calls, [])
         yield* send("two ".repeat(10) + "\n\nthree")
         const result = yield* end
-        Assert.equals(result.parts.map((part) => part.transport), ["post", "post"])
-        Assert.equals(yield* texts(test, thread), ["one\n\n" + "two ".repeat(10) + "\n\n", "three"])
+        assert.deepStrictEqual(result.parts.map((part) => part.transport), ["post", "post"])
+        assert.deepStrictEqual(yield* texts(test, thread), ["one\n\n" + "two ".repeat(10) + "\n\n", "three"])
       }).pipe(Effect.provide(ChatTest.layer({ capabilities: ["files"], limits: { messageLength: 50 } }))))
 
     it.effect("writes natively with a recipient, sending held text again", () =>
@@ -337,13 +337,13 @@ describe("ChatMarkdown", () => {
         yield* send("x < y\n")
         yield* send("```ts\ncode")
         const result = yield* end
-        Assert.equals(result.parts.map((part) => [part.transport, part.text]), [[
+        assert.deepStrictEqual(result.parts.map((part) => [part.transport, part.text]), [[
           "native",
           "hello\nx < y\n```ts\ncode"
         ]])
-        Assert.equals(yield* texts(test, thread), ["hello\nx < y\n```ts\ncode\n```"])
+        assert.deepStrictEqual(yield* texts(test, thread), ["hello\nx < y\n```ts\ncode\n```"])
         const calls = yield* test.calls
-        Assert.equals(calls.map((call) => [call.op, call.markdown]), [
+        assert.deepStrictEqual(calls.map((call) => [call.op, call.markdown]), [
           ["nativeStream.start", "hello\n"],
           ["nativeStream.append", "x < y\n"],
           ["nativeStream.append", "< y\n```ts\ncod"],
@@ -365,13 +365,13 @@ describe("ChatMarkdown", () => {
           const { test, thread } = yield* setup
           const { end, send } = yield* feed(thread, { recipient: "U1" })
           yield* send(prefix + first)
-          Assert.equals((yield* test.calls).map((call) => call.markdown), [prefix])
+          assert.deepStrictEqual((yield* test.calls).map((call) => call.markdown), [prefix])
           yield* send(rest + "\n")
-          Assert.equals((yield* test.calls).map((call) => call.markdown), [prefix, whole + "\n"])
+          assert.deepStrictEqual((yield* test.calls).map((call) => call.markdown), [prefix, whole + "\n"])
           yield* send("z")
           const result = yield* end
-          Assert.strictEquals(joined(result.parts), prefix + whole + "\nz")
-          Assert.equals(yield* texts(test, thread), [prefix + whole + "\nz" + close])
+          assert.strictEqual(joined(result.parts), prefix + whole + "\nz")
+          assert.deepStrictEqual(yield* texts(test, thread), [prefix + whole + "\nz" + close])
         }).pipe(Effect.provide(ChatTest.layer())))
     }
 
@@ -382,15 +382,15 @@ describe("ChatMarkdown", () => {
         const input = paragraphs(6, 28) + "\n\n"
         for (const chunk of input.split(/(?<=\n\n)/)) yield* send(chunk)
         const result = yield* end
-        Assert.isTrue(result.parts.length > 1)
-        Assert.strictEquals(joined(result.parts), input)
+        assert.isTrue(result.parts.length > 1)
+        assert.strictEqual(joined(result.parts), input)
         for (const part of result.parts) {
-          Assert.strictEquals(part.transport, "native")
-          Assert.isTrue(part.text.endsWith("\n\n"), part.text)
+          assert.strictEqual(part.transport, "native")
+          assert.isTrue(part.text.endsWith("\n\n"), part.text)
         }
         const messages = yield* texts(test, thread)
-        Assert.equals(messages, result.parts.map((part) => part.markdown))
-        for (const message of messages) Assert.lessThanOrEqualTo(codePoints(message), 100)
+        assert.deepStrictEqual(messages, result.parts.map((part) => part.markdown))
+        for (const message of messages) assert.isAtMost(codePoints(message), 100)
       }).pipe(Effect.provide(ChatTest.layer({ limits: { messageLength: 100 } }))))
 
     it.effect("forces a rollover on a TooLarge append", () =>
@@ -401,8 +401,8 @@ describe("ChatMarkdown", () => {
         yield* test.failNext("nativeStream.append", new ChatError.TooLarge({ detail: "msg_too_long" }))
         yield* send("two\n")
         const result = yield* end
-        Assert.equals(result.parts.map((part) => part.text), ["one\n", "two\n"])
-        Assert.equals(yield* texts(test, thread), ["one\n", "two\n"])
+        assert.deepStrictEqual(result.parts.map((part) => part.text), ["one\n", "two\n"])
+        assert.deepStrictEqual(yield* texts(test, thread), ["one\n", "two\n"])
       }).pipe(Effect.provide(ChatTest.layer())))
 
     it.effect("falls back to post-then-edit when the start is Unsupported, closing an open fence", () =>
@@ -410,8 +410,8 @@ describe("ChatMarkdown", () => {
         const { test, thread } = yield* setup
         yield* test.failNext("nativeStream.start", new ChatError.Unsupported({ capability: "nativeStream" }))
         const result = yield* ChatMarkdown.stream(thread, Stream.make("one\n", "```ts\ncode"), { recipient: "U1" })
-        Assert.equals(result.parts.map((part) => part.transport), ["edit"])
-        Assert.equals(yield* texts(test, thread), ["one\n```ts\ncode\n```"])
+        assert.deepStrictEqual(result.parts.map((part) => part.transport), ["edit"])
+        assert.deepStrictEqual(yield* texts(test, thread), ["one\n```ts\ncode\n```"])
       }).pipe(Effect.provide(ChatTest.layer())))
 
     it.effect("ends the reply stopped when an append comes back stopped", () =>
@@ -427,8 +427,8 @@ describe("ChatMarkdown", () => {
         yield* test.closeStream(ids[0])
         yield* send("two\n")
         const result = yield* Fiber.join(fiber)
-        Assert.isTrue(result.stopped)
-        Assert.strictEquals(joined(result.parts), "one\n")
+        assert.isTrue(result.stopped)
+        assert.strictEqual(joined(result.parts), "one\n")
       }).pipe(Effect.provide(ChatTest.layer())))
 
     it.effect("carries on by edit when the stream is closed", () =>
@@ -443,8 +443,8 @@ describe("ChatMarkdown", () => {
         yield* test.closeStream(ids[0])
         yield* send("two\n")
         const result = yield* end
-        Assert.equals(result.parts.map((part) => [part.transport, part.text]), [["native", "one\ntwo\n"]])
-        Assert.equals(yield* texts(test, thread), ["one\ntwo\n"])
+        assert.deepStrictEqual(result.parts.map((part) => [part.transport, part.text]), [["native", "one\ntwo\n"]])
+        assert.deepStrictEqual(yield* texts(test, thread), ["one\ntwo\n"])
       }).pipe(Effect.provide(ChatTest.layer())))
 
     it.effect("does not post again when interrupted while onPart runs", () =>
@@ -462,8 +462,8 @@ describe("ChatMarkdown", () => {
         yield* settle
         yield* Deferred.succeed(release, undefined)
         yield* Fiber.join(interrupt)
-        Assert.equals(yield* texts(test, thread), ["hello\n"])
-        Assert.contains((yield* test.calls).map((call) => call.op), "nativeStream.stop")
+        assert.deepStrictEqual(yield* texts(test, thread), ["hello\n"])
+        assert.include((yield* test.calls).map((call) => call.op), "nativeStream.stop")
       }).pipe(Effect.provide(ChatTest.layer())))
 
     it.effect("repairs with the retried chunk while the upstream is paused", () =>
@@ -478,9 +478,9 @@ describe("ChatMarkdown", () => {
         yield* TestClock.adjust("200 millis")
         yield* settle
         const ops = (yield* test.calls).map((call) => call.op)
-        Assert.strictEquals(ops.filter((op) => op === "nativeStream.append").length, 3)
-        Assert.contains(ops, "nativeStream.stop")
-        Assert.equals(yield* texts(test, thread), ["one\ntwo\n"])
+        assert.strictEqual(ops.filter((op) => op === "nativeStream.append").length, 3)
+        assert.include(ops, "nativeStream.stop")
+        assert.deepStrictEqual(yield* texts(test, thread), ["one\ntwo\n"])
       }).pipe(Effect.provide(ChatTest.layer())))
 
     it.effect("partitions an uncertain repair followed by a denied edit", () =>
@@ -494,7 +494,7 @@ describe("ChatMarkdown", () => {
         yield* test.failNext("edit", new ChatError.Forbidden({}))
         yield* send("three\n")
         const error = yield* Effect.flip(Fiber.join(fiber))
-        Assert.equals([joined(error.posted), error.uncertain, error.remaining], ["one\n", "two\n", "three\n"])
+        assert.deepStrictEqual([joined(error.posted), error.uncertain, error.remaining], ["one\n", "two\n", "three\n"])
       }).pipe(Effect.provide(ChatTest.layer())))
 
     it.effect("leaves room in a native stream to close a code fence", () =>
@@ -504,12 +504,12 @@ describe("ChatMarkdown", () => {
         yield* send("~~~\n")
         yield* send("a".repeat(16))
         const result = yield* end
-        Assert.strictEquals(joined(result.parts), "~~~\n" + "a".repeat(16))
+        assert.strictEqual(joined(result.parts), "~~~\n" + "a".repeat(16))
         const messages = yield* texts(test, thread)
-        Assert.isTrue(messages.length > 1)
+        assert.isTrue(messages.length > 1)
         for (const message of messages) {
-          Assert.isTrue(message.endsWith("\n~~~"), message)
-          Assert.lessThanOrEqualTo(codePoints(message), 20)
+          assert.isTrue(message.endsWith("\n~~~"), message)
+          assert.isAtMost(codePoints(message), 20)
         }
       }).pipe(Effect.provide(ChatTest.layer({ limits: { messageLength: 20 } }))))
 
@@ -523,12 +523,12 @@ describe("ChatMarkdown", () => {
         yield* TestClock.adjust("1 second")
         yield* settle
         const calls = yield* test.calls
-        Assert.equals(calls.map((call) => [call.op, call.markdown]), [["post", "a\n"], ["edit", "a\nb\nc\n"]])
+        assert.deepStrictEqual(calls.map((call) => [call.op, call.markdown]), [["post", "a\n"], ["edit", "a\nb\nc\n"]])
         const ended = yield* Effect.forkChild(end)
         yield* settle
         yield* TestClock.adjust("1 second")
         const result = yield* Fiber.join(ended)
-        Assert.strictEquals(joined(result.parts), "a\nb\nc\n")
+        assert.strictEqual(joined(result.parts), "a\nb\nc\n")
       }).pipe(Effect.provide(ChatTest.layer({ limits: { minWriteInterval: Duration.seconds(1) } }))))
 
     it.effect("a rotated stream's start names the part it continues", () =>
@@ -547,7 +547,7 @@ describe("ChatMarkdown", () => {
         yield* TestClock.adjust("9 minutes")
         yield* send("two\n")
         const result = yield* end
-        Assert.equals(continues, [undefined, result.parts[0].messageId])
+        assert.deepStrictEqual(continues, [undefined, result.parts[0].messageId])
       }).pipe(Effect.provide(ChatTest.layer())))
 
     it.effect("sends a stop again when interrupted during it", () =>
@@ -581,7 +581,7 @@ describe("ChatMarkdown", () => {
         yield* settle
         yield* Deferred.succeed(release, undefined)
         yield* Fiber.join(interrupt)
-        Assert.equals(yield* texts(test, thread), ["~~~\none\n~~~", "~~~\ntwo\n~~~"])
+        assert.deepStrictEqual(yield* texts(test, thread), ["~~~\none\n~~~", "~~~\ntwo\n~~~"])
       }).pipe(Effect.provide(ChatTest.layer())))
 
     it.effect("bounds an append in flight when the upstream fails", () =>
@@ -597,11 +597,11 @@ describe("ChatMarkdown", () => {
         const finished = fiber.pollUnsafe() !== undefined
         yield* Deferred.succeed(release, undefined)
         const error = yield* Effect.flip(Fiber.join(fiber))
-        Assert.isTrue(finished)
-        Assert.equals(error.cause, { _tag: "Upstream", error: "boom" })
-        Assert.equals([joined(error.posted), error.uncertain, error.remaining], ["one\n", "two\n", ""])
+        assert.isTrue(finished)
+        assert.deepStrictEqual(error.cause, { _tag: "Upstream", error: "boom" })
+        assert.deepStrictEqual([joined(error.posted), error.uncertain, error.remaining], ["one\n", "two\n", ""])
         yield* settle
-        Assert.equals(yield* texts(test, thread), ["one\n"])
+        assert.deepStrictEqual(yield* texts(test, thread), ["one\n"])
       }).pipe(Effect.provide(ChatTest.layer())))
 
     it.effect("stops the stream after a denied append when the upstream then fails", () =>
@@ -621,9 +621,9 @@ describe("ChatMarkdown", () => {
         yield* fail("boom")
         yield* Deferred.succeed(release, undefined)
         const error = yield* Effect.flip(Fiber.join(fiber))
-        Assert.strictEquals(error.cause._tag === "Chat" && error.cause.error.reason._tag, "Forbidden")
-        Assert.equals([joined(error.posted), error.uncertain, error.remaining], ["one\n", undefined, "two\n"])
-        Assert.equals(yield* texts(test, thread), ["one\n"])
+        assert.strictEqual(error.cause._tag === "Chat" && error.cause.error.reason._tag, "Forbidden")
+        assert.deepStrictEqual([joined(error.posted), error.uncertain, error.remaining], ["one\n", undefined, "two\n"])
+        assert.deepStrictEqual(yield* texts(test, thread), ["one\n"])
         // An open native stream would refuse the edit.
         yield* chat.edit(thread, ids[0], { markdown: "edited" })
       }).pipe(Effect.provide(ChatTest.layer())))

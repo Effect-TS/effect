@@ -1,6 +1,6 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Layer, Schema, Stream } from "effect"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 import { Command, Component, MessageLog, UiSchema } from "effect/ui"
 import { Story, TestHost } from "effect/ui/testing"
 
@@ -102,26 +102,26 @@ describe("Component.noop", () => {
       const root = yield* TestHost.mount(Recorder, {})
       root.send(Message.Fire({ command: "Quiet" }))
       yield* TestHost.settle
-      Assert.equals(root.model(), ["Fire"])
-      Assert.equals(
+      assert.deepStrictEqual(root.model(), ["Fire"])
+      assert.deepStrictEqual(
         root.log().filter((entry) => entry._tag === "Update").length,
         1
       )
       const [entry] = ended(root)
-      Assert.strictEquals(entry.name, "Quiet")
-      Assert.strictEquals(entry.silent, true)
-      Assert.strictEquals(typeof entry.spanId, "string")
-      Assert.strictEquals(typeof entry.traceId, "string")
-      Assert.equals(root.pending(), [])
+      assert.strictEqual(entry.name, "Quiet")
+      assert.strictEqual(entry.silent, true)
+      assert.strictEqual(typeof entry.spanId, "string")
+      assert.strictEqual(typeof entry.traceId, "string")
+      assert.deepStrictEqual(root.pending(), [])
       // The wire keeps the flag and the ids.
       const wire = MessageLog.makeEncoder().encode(entry)
-      Assert.equals(
+      assert.deepStrictEqual(
         Schema.decodeUnknownSync(MessageLog.Wire)(
           JSON.parse(JSON.stringify(wire))
         ),
         wire
       )
-      Assert.equals(
+      assert.deepStrictEqual(
         [(wire as any).silent, (wire as any).spanId, (wire as any).traceId],
         [true, entry.spanId, entry.traceId]
       )
@@ -132,17 +132,17 @@ describe("Component.noop", () => {
       const root = yield* TestHost.mount(Recorder, {})
       root.send(Message.Fire({ command: "Loud" }))
       yield* TestHost.settle
-      Assert.equals(root.model(), ["Fire", "Got 0"])
+      assert.deepStrictEqual(root.model(), ["Fire", "Got 0"])
       const [entry] = ended(root)
-      Assert.isFalse(entry.silent)
+      assert.isFalse(entry.silent)
       const update = root.log().find((entry) => entry._tag === "Update" && entry.source._tag === "Command")
-      Assert.defined(update)
+      assert.isDefined(update)
       if (update?._tag !== "Update" || update.source._tag !== "Command") return
-      Assert.equals([entry.spanId, entry.traceId], [
+      assert.deepStrictEqual([entry.spanId, entry.traceId], [
         update.source.spanId,
         update.source.traceId
       ])
-      Assert.strictEquals(typeof entry.spanId, "string")
+      assert.strictEqual(typeof entry.spanId, "string")
     })))
 
   it.effect("asNoop silences a Command that has a message", () =>
@@ -150,8 +150,8 @@ describe("Component.noop", () => {
       const root = yield* TestHost.mount(Recorder, {})
       root.send(Message.Fire({ command: "LoudAsNoop" }))
       yield* TestHost.settle
-      Assert.equals(root.model(), ["Fire"])
-      Assert.strictEquals(ended(root)[0].silent, true)
+      assert.deepStrictEqual(root.model(), ["Fire"])
+      assert.strictEqual(ended(root)[0].silent, true)
     })))
 
   it.effect("a Stream's silent elements send nothing and the Stream carries on", () =>
@@ -159,9 +159,9 @@ describe("Component.noop", () => {
       const root = yield* TestHost.mount(Recorder, {})
       root.send(Message.Fire({ command: "Mixed" }))
       yield* TestHost.settle
-      Assert.equals(root.model(), ["Fire", "Got 1", "Got 2"])
+      assert.deepStrictEqual(root.model(), ["Fire", "Got 1", "Got 2"])
       // Some elements had a message, so the run isn't silent.
-      Assert.isFalse(ended(root)[0].silent)
+      assert.isFalse(ended(root)[0].silent)
     })))
 
   it.effect("a Stream whose every element is silent is silent, and an empty Stream isn't", () =>
@@ -170,8 +170,8 @@ describe("Component.noop", () => {
       root.send(Message.Fire({ command: "AllQuiet" }))
       root.send(Message.Fire({ command: "Empty" }))
       yield* TestHost.settle
-      Assert.equals(root.model(), ["Fire", "Fire"])
-      Assert.equals(
+      assert.deepStrictEqual(root.model(), ["Fire", "Fire"])
+      assert.deepStrictEqual(
         ended(root).map((entry) => [entry.name, entry.silent]),
         [
           ["AllQuiet", true],
@@ -189,19 +189,19 @@ describe("Component.noop", () => {
       yield* TestHost.settle
       yield* TestClock.adjust("60 millis")
       yield* TestHost.settle
-      Assert.equals(root.model(), [
+      assert.deepStrictEqual(root.model(), [
         "Queue",
         "Queue",
         "Queue",
         "Got 0",
         "Got 2"
       ])
-      Assert.equals(ended(root).map((entry) => entry.silent), [
+      assert.deepStrictEqual(ended(root).map((entry) => entry.silent), [
         false,
         true,
         false
       ])
-      Assert.equals(root.pending(), [])
+      assert.deepStrictEqual(root.pending(), [])
     })))
 
   it.effect("a mapper turns a Command's Component.noop into a message", () =>
@@ -209,7 +209,7 @@ describe("Component.noop", () => {
       const root = yield* TestHost.mount(Recorder, {})
       root.send(Message.Fire({ command: "QuietAsGot" }))
       yield* TestHost.settle
-      Assert.equals(root.model(), ["Fire", "Got 7"])
+      assert.deepStrictEqual(root.model(), ["Fire", "Got 7"])
     })))
 
   it.effect("a story resolves a run with Component.noop, or with a result its mapper turns into it, and sends nothing", () =>
@@ -217,11 +217,11 @@ describe("Component.noop", () => {
       const story = yield* Story.make(Recorder, {})
       story.send(Message.Fire({ command: "Quiet" }))
         .resolve(Quiet, Component.noop)
-      Assert.equals(story.model, ["Fire"])
+      assert.deepStrictEqual(story.model, ["Fire"])
       // `resolve` takes the definition's own result, which `asNoop` maps to `Component.noop`.
       story.send(Message.Fire({ command: "LoudAsNoop" }))
         .resolve(Loud, got(0))
-      Assert.equals(story.model, ["Fire", "Fire"])
+      assert.deepStrictEqual(story.model, ["Fire", "Fire"])
       story.expectNone()
     }))
 
@@ -265,7 +265,7 @@ describe("Component.noop", () => {
       )
       const root = yield* TestHost.mount(Runner, {})
       yield* TestHost.settle
-      Assert.equals(
+      assert.deepStrictEqual(
         ended(root).map((entry) => [entry.name, entry.silent]),
         [["test/Implicit", true], ["test/Explicit", true]]
       )
@@ -312,12 +312,12 @@ describe("Component.noop", () => {
       yield* TestHost.settle
       root.send(Close.Close())
       yield* TestHost.settle
-      Assert.equals(root.pending(), [])
+      assert.deepStrictEqual(root.pending(), [])
       yield* TestClock.adjust("1 second")
       yield* TestHost.settle
-      Assert.strictEquals(mapped, 0)
-      Assert.equals(ended(root), [])
-      Assert.equals(
+      assert.strictEqual(mapped, 0)
+      assert.deepStrictEqual(ended(root), [])
+      assert.deepStrictEqual(
         root.log().flatMap((entry) => entry._tag === "CommandInterrupted" ? [entry.name] : []),
         ["test/Slow"]
       )

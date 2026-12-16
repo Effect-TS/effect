@@ -1,7 +1,6 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Schema } from "effect"
 import { Persistable } from "effect/persistence"
-import { Assert } from "effect/testing"
 
 describe("Persistable", () => {
   it("caches exitSchema by schema descriptor across fresh requests", () => {
@@ -20,11 +19,11 @@ describe("Persistable", () => {
       error
     }) {}
 
-    Assert.strictEquals(
+    assert.strictEqual(
       Persistable.exitSchema(new GetUser({ id: 1 })),
       Persistable.exitSchema(new GetUser({ id: 2 }))
     )
-    Assert.notStrictEquals(
+    assert.notStrictEqual(
       Persistable.exitSchema(new GetUser({ id: 1 })),
       Persistable.exitSchema(new OtherRequest({ id: 1 }))
     )

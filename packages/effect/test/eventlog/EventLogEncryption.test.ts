@@ -1,4 +1,4 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Cause, Effect, Exit, Layer } from "effect"
 import * as Aead from "effect/crypto/Aead"
 import * as Digest from "effect/crypto/Digest"
@@ -6,7 +6,6 @@ import * as SecureRandom from "effect/crypto/SecureRandom"
 import * as EventJournal from "effect/eventlog/EventJournal"
 import * as EventLog from "effect/eventlog/EventLog"
 import * as EventLogEncryption from "effect/eventlog/EventLogEncryption"
-import { Assert } from "effect/testing"
 
 const fromHex = (hex: string) => Uint8Array.from(hex.match(/../g)!, (byte) => parseInt(byte, 16))
 
@@ -35,7 +34,7 @@ describe("EventLogEncryption", () => {
       const encryption = yield* EventLogEncryption.EventLogEncryption
       const entries = yield* encryption.decrypt(identity, "default", [recordedBatch])
 
-      Assert.equals(
+      assert.deepStrictEqual(
         entries.map(({ entry, remoteSequence }) => ({
           remoteSequence,
           id: entry.id,
@@ -67,7 +66,7 @@ describe("EventLogEncryption", () => {
       const encryption = yield* EventLogEncryption.EventLogEncryption
       const exit = yield* encryption.decrypt(identity, "other", [recordedBatch]).pipe(Effect.exit)
 
-      Assert.isTrue(Exit.isFailure(exit) && Cause.hasDies(exit.cause))
+      assert.isTrue(Exit.isFailure(exit) && Cause.hasDies(exit.cause))
     }).pipe(Effect.provide(EventLogEncryption.layerSubtle)))
 
   it.effect("encrypts in the recorded format on the crypto services in context", () =>
@@ -88,7 +87,7 @@ describe("EventLogEncryption", () => {
         })
       ])
 
-      Assert.equals(batches, [{
+      assert.deepStrictEqual(batches, [{
         entryIds: recordedBatch.entryIds,
         iv: recordedBatch.iv,
         encryptedBatch: recordedBatch.encryptedBatch

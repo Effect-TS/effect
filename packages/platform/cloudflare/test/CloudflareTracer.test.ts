@@ -1,8 +1,7 @@
 import * as CloudflareTracer from "@effect/platform-cloudflare/CloudflareTracer"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Cause, Effect, Exit, Option } from "effect"
 import { HttpTraceContext } from "effect/http"
-import { Assert } from "effect/testing"
 import { AsyncLocalStorage } from "node:async_hooks"
 import { vi } from "vitest"
 
@@ -122,12 +121,12 @@ describe("CloudflareTracer", { concurrent: false }, () => {
         Effect.provide(CloudflareTracer.layer)
       )
 
-      Assert.equals(cloudflare.spans.map((span) => span.path), [
+      assert.deepStrictEqual(cloudflare.spans.map((span) => span.path), [
         "request-1 > handle-request",
         "request-1 > handle-request > load-user"
       ])
-      Assert.equals(cloudflare.spans[1].attributes, { "user.id": 42 })
-      Assert.equals(cloudflare.spans.map((span) => span.ended), [true, true])
+      assert.deepStrictEqual(cloudflare.spans[1].attributes, { "user.id": 42 })
+      assert.deepStrictEqual(cloudflare.spans.map((span) => span.ended), [true, true])
     }))
 
   it.effect("gives Effect spans the trace and span ids Cloudflare assigned", () =>
@@ -139,8 +138,8 @@ describe("CloudflareTracer", { concurrent: false }, () => {
         Effect.provide(CloudflareTracer.layer)
       )
 
-      Assert.strictEquals(span.traceId, "0af7651916cd43dd8448eb211c80319c")
-      Assert.strictEquals(span.spanId, "0000000000000001")
+      assert.strictEqual(span.traceId, "0af7651916cd43dd8448eb211c80319c")
+      assert.strictEqual(span.spanId, "0000000000000001")
     }))
 
   it.effect("nests spans the Workers runtime creates under the current Effect span", () =>
@@ -155,7 +154,7 @@ describe("CloudflareTracer", { concurrent: false }, () => {
         Effect.provide(CloudflareTracer.layer)
       )
 
-      Assert.equals(cloudflare.spans.map((span) => span.path), [
+      assert.deepStrictEqual(cloudflare.spans.map((span) => span.path), [
         "request-1 > load-user",
         "request-1 > load-user > kv_get"
       ])
@@ -172,9 +171,9 @@ describe("CloudflareTracer", { concurrent: false }, () => {
       )
 
       const span = cloudflare.spans[0]
-      Assert.equals(span.status, { code: "error", message: "card declined" })
-      Assert.equals(span.exceptions.map((exception) => exception.message), ["card declined"])
-      Assert.isTrue(span.ended)
+      assert.deepStrictEqual(span.status, { code: "error", message: "card declined" })
+      assert.deepStrictEqual(span.exceptions.map((exception) => exception.message), ["card declined"])
+      assert.isTrue(span.ended)
     }))
 
   it.effect("marks a span ended by interruption as interrupted rather than failed", () =>
@@ -188,10 +187,10 @@ describe("CloudflareTracer", { concurrent: false }, () => {
       )
 
       const span = cloudflare.spans[0]
-      Assert.equals(span.attributes, { "effect.fiber.interrupted": true })
-      Assert.equals(span.status, { code: "unset" })
-      Assert.equals(span.exceptions, [])
-      Assert.isTrue(span.ended)
+      assert.deepStrictEqual(span.attributes, { "effect.fiber.interrupted": true })
+      assert.deepStrictEqual(span.status, { code: "unset" })
+      assert.deepStrictEqual(span.exceptions, [])
+      assert.isTrue(span.ended)
     }))
 
   it.effect("records no Cloudflare span for an unsampled span and nests its work under the sampled parent", () =>
@@ -207,14 +206,14 @@ describe("CloudflareTracer", { concurrent: false }, () => {
         Effect.provide(CloudflareTracer.layer)
       )
 
-      Assert.equals(cloudflare.spans.map((span) => span.path), [
+      assert.deepStrictEqual(cloudflare.spans.map((span) => span.path), [
         "request-1 > handle-request",
         "request-1 > handle-request > kv_get"
       ])
-      Assert.equals(cloudflare.spans[0].attributes, {})
+      assert.deepStrictEqual(cloudflare.spans[0].attributes, {})
       // Outgoing requests still carry a valid, unsampled trace context.
       const propagated = HttpTraceContext.w3c(HttpTraceContext.toHeaders(span))
-      Assert.strictEquals(Option.getOrUndefined(propagated)?.sampled, false)
+      assert.strictEqual(Option.getOrUndefined(propagated)?.sampled, false)
     }))
 
   it.effect("keeps the caller's AsyncLocalStorage values under a span created elsewhere", () =>
@@ -241,8 +240,8 @@ describe("CloudflareTracer", { concurrent: false }, () => {
           ))
       ).pipe(Effect.withParentSpan(outer), Effect.provide(tracer))
 
-      Assert.equals(values, ["caller", "caller", "caller"])
-      Assert.equals(cloudflare.spans.map((span) => span.path), [
+      assert.deepStrictEqual(values, ["caller", "caller", "caller"])
+      assert.deepStrictEqual(cloudflare.spans.map((span) => span.path), [
         "request-1 > outer",
         "request-1 > outer > kv_get",
         "request-1 > outer > inner",
@@ -264,8 +263,8 @@ describe("CloudflareTracer", { concurrent: false }, () => {
         }))
       )
 
-      Assert.isTrue(Exit.isFailure(exit) && Exit.hasDies(exit))
-      Assert.includes(String(Exit.isFailure(exit) && Cause.squash(exit.cause)), "nodejs_compat")
+      assert.isTrue(Exit.isFailure(exit) && Exit.hasDies(exit))
+      assert.include(String(Exit.isFailure(exit) && Cause.squash(exit.cause)), "nodejs_compat")
     }))
 
   it.effect("keeps running an effect whose span outlived its invocation", () =>
@@ -283,11 +282,11 @@ describe("CloudflareTracer", { concurrent: false }, () => {
         Effect.provide(CloudflareTracer.layer)
       )
 
-      Assert.equals(cloudflare.spans.map((span) => span.path), [
+      assert.deepStrictEqual(cloudflare.spans.map((span) => span.path), [
         "request-1 > background",
         "request-2 > refresh-cache"
       ])
       // Cloudflare gives unrecorded spans all-zero ids, which are not valid to propagate.
-      Assert.isSome(HttpTraceContext.w3c(HttpTraceContext.toHeaders(background)))
+      assert.isTrue(Option.isSome(HttpTraceContext.w3c(HttpTraceContext.toHeaders(background))))
     }))
 })

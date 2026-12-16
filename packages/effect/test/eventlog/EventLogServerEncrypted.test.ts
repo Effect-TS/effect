@@ -9,7 +9,7 @@ import * as EventLogServerEncrypted from "effect/eventlog/EventLogServerEncrypte
 import * as EventLogSessionAuth from "effect/eventlog/EventLogSessionAuth"
 import { makeGetIdentityRootSecretMaterial } from "effect/eventlog/internal/identityRootSecretDerivation"
 import * as RpcTest from "effect/rpc/RpcTest"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 import * as CompactionTest from "./EventLogServerEncryptedCompactionTest.ts"
 import * as EncryptedTest from "./EventLogServerEncryptedTest.ts"
 
@@ -27,7 +27,7 @@ it.effect("memory storage fails to start unless grace is longer than the lag and
       yield* start({ grace: "25 hours", lag: "24 hours", stageTtl: "24 hours" })
     ]
 
-    Assert.equals(exits.map(Exit.isSuccess), [false, false, true])
+    assert.deepStrictEqual(exits.map(Exit.isSuccess), [false, false, true])
   }))
 
 const storeId = EventLogMessage.StoreId.make("store-a")
@@ -53,7 +53,7 @@ const makeBatch = (entryIds: EntryIds): EventLogEncryption.EncryptedBatch => ({
 })
 
 const started = <A extends { readonly _tag: string }>(result: A) =>
-  result._tag === "Started" ? result as Extract<A, { readonly _tag: "Started" }> : Assert.fail(`got ${result._tag}`)
+  result._tag === "Started" ? result as Extract<A, { readonly _tag: "Started" }> : assert.fail(`got ${result._tag}`)
 
 const makeServer = Effect.fnUntraced(function*(compaction: EventLogServerEncrypted.CompactionOptions) {
   const context = yield* Layer.build(
@@ -153,7 +153,7 @@ const withSnapshot = Effect.fnUntraced(function*(compaction: EventLogServerEncry
   yield* TestClock.adjust(23 * hour)
   const { stageId } = started(yield* conn.begin)
   const committed = yield* conn.snapshot(stageId, [[[ids[1]], [ids[3]]]])
-  const compactionStorage = server.storage.compaction ?? Assert.fail("Storage does not provide compaction")
+  const compactionStorage = server.storage.compaction ?? assert.fail("Storage does not provide compaction")
   const rollback = Effect.gen(function*() {
     const active = (yield* compactionStorage.history(server.scope.publicKey, storeId)).find((a) => a.active)!
     yield* compactionStorage.rollback(server.scope.publicKey, storeId, active.activationId)
@@ -187,7 +187,7 @@ it.effect("isolates pending segment pieces and aborts by store on the same conne
     yield* Effect.exit(conn.client["EventLog.CompactionAbort"]({ ...server.scope, storeId: otherStore, stageId }))
     yield* part(storeId, 1, data.slice(split))
 
-    Assert.strictEquals(yield* conn.commit(stageId, { _tag: "Snapshot", segmentCount: 1 }), "Committed")
+    assert.strictEqual(yield* conn.commit(stageId, { _tag: "Snapshot", segmentCount: 1 }), "Committed")
   }))
 
 it.effect("logs snapshot commit counts and the committed and rollback activation ids", () => {
@@ -199,23 +199,23 @@ it.effect("logs snapshot commit counts and the committed and rollback activation
     yield* conn.write(ids)
     yield* TestClock.adjust(pastLag)
     const { stageId } = started(yield* conn.begin)
-    Assert.strictEquals(yield* conn.snapshot(stageId, [[[ids[1]]]]), "Committed")
+    assert.strictEqual(yield* conn.snapshot(stageId, [[[ids[1]]]]), "Committed")
     const compaction = server.storage.compaction!
     const active = (yield* compaction.history(server.scope.publicKey, storeId)).find((a) => a.active)!
     const rollbackId = yield* compaction.rollback(server.scope.publicKey, storeId, active.activationId)
     const commitLog = logs.find((log) => log.annotations.activationId === active.activationId)
     const rollbackLog = logs.find((log) => log.annotations.activationId === rollbackId)
 
-    Assert.defined(commitLog)
-    Assert.strictEquals(commitLog!.level, "INFO")
+    assert.isDefined(commitLog)
+    assert.strictEqual(commitLog!.level, "INFO")
     assert.containsSubset(commitLog!.annotations, {
       ...server.scope,
       keptCount: 1,
       through: 2,
       activationId: active.activationId
     })
-    Assert.defined(rollbackLog)
-    Assert.strictEquals(rollbackLog!.level, "INFO")
+    assert.isDefined(rollbackLog)
+    assert.strictEqual(rollbackLog!.level, "INFO")
     assert.containsSubset(rollbackLog!.annotations, {
       ...server.scope,
       activationId: rollbackId,
@@ -243,10 +243,10 @@ it.effect("loses the compare-and-swap after a rollback and frees busy on abort",
     yield* rollback
     const lost = yield* conn.snapshot(third.stageId, [[[ids[7]]]])
 
-    Assert.isTrue(conn.hello.compaction)
-    Assert.strictEquals(committed, "Committed")
-    Assert.strictEquals(busy._tag, "Busy")
-    Assert.strictEquals(lost, "Superseded")
+    assert.isTrue(conn.hello.compaction)
+    assert.strictEqual(committed, "Committed")
+    assert.strictEqual(busy._tag, "Busy")
+    assert.strictEqual(lost, "Superseded")
   }))
 
 it.effect("fails Input with NotFound once the stage's pin was pruned", () =>
@@ -270,7 +270,7 @@ it.effect("fails Input with NotFound once the stage's pin was pruned", () =>
     yield* TestClock.adjust(3 * hour)
     const afterPrune = yield* outcome(stageId)
 
-    Assert.equals({ beforePrune, afterPrune }, { beforePrune: "ok", afterPrune: "NotFound" })
+    assert.deepStrictEqual({ beforePrune, afterPrune }, { beforePrune: "ok", afterPrune: "NotFound" })
   }))
 
 it.effect("rejects a commit whose kept ids are not a non-empty, in-order subsequence of the pinned input", () =>
@@ -298,7 +298,7 @@ it.effect("rejects a commit whose kept ids are not a non-empty, in-order subsequ
         return error.code
       }))
 
-    Assert.equals(rejections, [
+    assert.deepStrictEqual(rejections, [
       "InvalidRequest",
       "InvalidRequest",
       "InvalidRequest",
@@ -325,8 +325,8 @@ it.effect("accepts kept ids matched to a later occurrence of a repeated input id
     )
     const sequenceOfA = served.find((batch) => key(batch.entryIds[0]) === key(a))!.sequence
 
-    Assert.strictEquals(committed, "Committed")
-    Assert.greaterThanOrEqualTo(sequenceOfA, 2)
+    assert.strictEqual(committed, "Committed")
+    assert.isAtLeast(sequenceOfA, 2)
   }))
 
 it.effect("answers Begin with NotWanted below the threshold and logs no-ops while backing off multiplicatively", () => {
@@ -339,7 +339,7 @@ it.effect("answers Begin with NotWanted below the threshold and logs no-ops whil
     const begin = Effect.gen(function*() {
       const result = yield* conn.begin
       if (result._tag === "Started") {
-        Assert.strictEquals(yield* conn.commit(result.stageId, { _tag: "NoOp" }), "Committed")
+        assert.strictEqual(yield* conn.commit(result.stageId, { _tag: "NoOp" }), "Committed")
         noOps.push(result.stageId)
       }
       return result._tag
@@ -356,10 +356,10 @@ it.effect("answers Begin with NotWanted below the threshold and logs no-ops whil
     // H = 5, then 9 (4 past the first no-op), 13 and 17 (8 past the second).
     results.push(yield* begin, yield* begin, yield* writePastLag, yield* writePastLag, yield* writePastLag)
 
-    Assert.equals(results, ["NotWanted", "Started", "NotWanted", "Started", "NotWanted", "Started"])
+    assert.deepStrictEqual(results, ["NotWanted", "Started", "NotWanted", "Started", "NotWanted", "Started"])
     for (const [index, stageId] of noOps.entries()) {
       const stageLogs = logs.filter((log) => log.annotations.stageId === stageId && log.level === "INFO")
-      Assert.strictEquals(stageLogs.length, 1, "NoOp commit must emit exactly one audit record per stage")
+      assert.lengthOf(stageLogs, 1, "NoOp commit must emit exactly one audit record per stage")
       assert.containsSubset(stageLogs[0].annotations, { ...server.scope, stageId, through: [5, 9, 17][index] })
     }
   }).pipe(Effect.provide(Logger.layer([Logger.formatStructured.pipe(Logger.map((log) => {
@@ -388,12 +388,12 @@ it.effect("keeps activation off live changes and omits acks for re-uploads at or
 
     const summarize = (batches: ReadonlyArray<EventLogEncryption.EncryptedRemoteBatch>) =>
       batches.map((batch) => ({ sequence: batch.sequence, entryIds: batch.entryIds.map(key) }))
-    Assert.equals(summarize(caughtUp), [{ sequence: 6, entryIds: [key(ids[6])] }])
-    Assert.strictEquals(committed, "Committed")
-    Assert.equals(acks.map((ack) => ({ entryId: key(ack.entryId), sequence: ack.sequence })), [
+    assert.deepStrictEqual(summarize(caughtUp), [{ sequence: 6, entryIds: [key(ids[6])] }])
+    assert.strictEqual(committed, "Committed")
+    assert.deepStrictEqual(acks.map((ack) => ({ entryId: key(ack.entryId), sequence: ack.sequence })), [
       { entryId: key(ids[6]), sequence: 6 }
     ])
-    Assert.equals(summarize(live), [{ sequence: 7, entryIds: [key(ids[7])] }])
+    assert.deepStrictEqual(summarize(live), [{ sequence: 7, entryIds: [key(ids[7])] }])
   }))
 
 it.effect.prop(
@@ -440,14 +440,14 @@ it.effect.prop(
 
       let previousLast = firstSequence - 1
       for (const batch of served) {
-        Assert.greaterThan(batch.sequence, previousLast)
+        assert.isAbove(batch.sequence, previousLast)
         batch.entryIds.forEach((id, i) => {
-          Assert.greaterThanOrEqualTo(batch.sequence + i, inputSequence.get(key(id))!)
-          Assert.lessThanOrEqualTo(batch.sequence + i, base)
+          assert.isAtLeast(batch.sequence + i, inputSequence.get(key(id))!)
+          assert.isAtMost(batch.sequence + i, base)
         })
         previousLast = batch.sequence + batch.entryIds.length - 1
       }
-      Assert.equals(served.flatMap((batch) => batch.entryIds.map(key)), kept.map(key))
+      assert.deepStrictEqual(served.flatMap((batch) => batch.entryIds.map(key)), kept.map(key))
     },
     Effect.scoped
   ),

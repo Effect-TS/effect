@@ -1,12 +1,12 @@
 import * as TypeSafeClient from "@effect/ai-typesafe/TypeSafeClient"
 import * as TypeSafeConfig from "@effect/ai-typesafe/TypeSafeConfig"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Config, ConfigProvider, Context, Duration, Effect, Layer, Redacted } from "effect"
 import * as HttpClient from "effect/http/HttpClient"
 import * as HttpClientError from "effect/http/HttpClientError"
 import * as HttpClientRequest from "effect/http/HttpClientRequest"
 import * as HttpClientResponse from "effect/http/HttpClientResponse"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 const systemOneRequest = {
   state: "My card was charged twice.",
   model: "jev-latest",
@@ -35,7 +35,7 @@ describe("TypeSafeClient", () => {
         yield* client.systemOne(systemOneRequest)
 
         const requests = yield* MockHttpClient.requests
-        Assert.strictEquals(requests[0]?.headers["authorization"], "Bearer ts-test-12345")
+        assert.strictEqual(requests[0]?.headers["authorization"], "Bearer ts-test-12345")
       }).pipe(Effect.provide(makeTestLayer({
         apiKey: Redacted.make("ts-test-12345")
       }))))
@@ -46,12 +46,12 @@ describe("TypeSafeClient", () => {
         const response = yield* client.systemOne(systemOneRequest)
 
         const requests = yield* MockHttpClient.requests
-        Assert.strictEquals(requests[0]?.method, "POST")
-        Assert.strictEquals(requests[0]?.url, "https://api.typesafe.ai/v1/systemone")
-        Assert.strictEquals(requests[0]?.headers["content-type"], "application/json")
-        Assert.equals(yield* getRequestBody(requests[0]), systemOneRequest)
-        Assert.strictEquals(response.model, "jev-latest")
-        Assert.equals(response.usage, { input_tokens: 360, output_tokens: 39 })
+        assert.strictEqual(requests[0]?.method, "POST")
+        assert.strictEqual(requests[0]?.url, "https://api.typesafe.ai/v1/systemone")
+        assert.strictEqual(requests[0]?.headers["content-type"], "application/json")
+        assert.deepStrictEqual(yield* getRequestBody(requests[0]), systemOneRequest)
+        assert.strictEqual(response.model, "jev-latest")
+        assert.deepStrictEqual(response.usage, { input_tokens: 360, output_tokens: 39 })
       }).pipe(Effect.provide(makeTestLayer())))
 
     for (
@@ -67,7 +67,7 @@ describe("TypeSafeClient", () => {
           yield* client.systemOne({ ...systemOneRequest, ...extra })
 
           const requests = yield* MockHttpClient.requests
-          Assert.strictEquals(requests[0]?.headers["typesafe-danger-zone-images"], header)
+          assert.strictEqual(requests[0]?.headers["typesafe-danger-zone-images"], header)
         }).pipe(Effect.provide(makeTestLayer())))
     }
 
@@ -77,7 +77,7 @@ describe("TypeSafeClient", () => {
         yield* client.systemOne(systemOneRequest)
 
         const requests = yield* MockHttpClient.requests
-        Assert.strictEquals(requests[0]?.url, "https://custom.api.com/v2/systemone")
+        assert.strictEqual(requests[0]?.url, "https://custom.api.com/v2/systemone")
       }).pipe(Effect.provide(makeTestLayer({
         apiKey: Redacted.make("test-key"),
         apiUrl: "https://custom.api.com/v2"
@@ -89,9 +89,9 @@ describe("TypeSafeClient", () => {
         const response = yield* client.listModels()
 
         const requests = yield* MockHttpClient.requests
-        Assert.strictEquals(requests[0]?.method, "GET")
-        Assert.strictEquals(requests[0]?.url, "https://api.typesafe.ai/v1/models")
-        Assert.equals(response.models, [
+        assert.strictEqual(requests[0]?.method, "GET")
+        assert.strictEqual(requests[0]?.url, "https://api.typesafe.ai/v1/models")
+        assert.deepStrictEqual(response.models, [
           { name: "jev-1.13.0", description: "Jev 1.13", release_date: "2026-08-01" }
         ])
       }).pipe(Effect.provide(makeTestLayer(undefined, {
@@ -106,7 +106,7 @@ describe("TypeSafeClient", () => {
       return Effect.gen(function*() {
         const client = yield* TypeSafeClient.TypeSafeClient
         yield* client.systemOne(systemOneRequest)
-        Assert.isTrue(transformApplied)
+        assert.isTrue(transformApplied)
       }).pipe(Effect.provide(makeTestLayer({
         apiKey: Redacted.make("test-key"),
         transformClient: (client) => {
@@ -122,9 +122,9 @@ describe("TypeSafeClient", () => {
         yield* client.client.execute(HttpClientRequest.get("/models"))
 
         const requests = yield* MockHttpClient.requests
-        Assert.strictEquals(requests[0]?.url, "https://api.typesafe.ai/v1/models")
-        Assert.strictEquals(requests[0]?.headers["authorization"], "Bearer test-key")
-        Assert.strictEquals(requests[0]?.headers["x-client-field"], "enabled")
+        assert.strictEqual(requests[0]?.url, "https://api.typesafe.ai/v1/models")
+        assert.strictEqual(requests[0]?.headers["authorization"], "Bearer test-key")
+        assert.strictEqual(requests[0]?.headers["x-client-field"], "enabled")
       }).pipe(Effect.provide(makeTestLayer({
         apiKey: Redacted.make("test-key"),
         transformClient: (client) =>
@@ -147,9 +147,9 @@ describe("TypeSafeClient", () => {
         )
 
         const requests = yield* MockHttpClient.requests
-        Assert.isTrue(optionsTransformApplied)
-        Assert.isTrue(configTransformApplied)
-        Assert.strictEquals(requests[0]?.headers["x-typesafe-transform"], "config")
+        assert.isTrue(optionsTransformApplied)
+        assert.isTrue(configTransformApplied)
+        assert.strictEqual(requests[0]?.headers["x-typesafe-transform"], "config")
       }).pipe(Effect.provide(makeTestLayer({
         apiKey: Redacted.make("test-key"),
         transformClient: (client) => {
@@ -166,7 +166,7 @@ describe("TypeSafeClient", () => {
     it.effect("creates working service", () =>
       Effect.gen(function*() {
         const client = yield* TypeSafeClient.TypeSafeClient
-        Assert.notNull(client.client)
+        assert.isNotNull(client.client)
       }).pipe(Effect.provide(makeTestLayer())))
 
     it.effect("layerConfig loads from Config", () => {
@@ -182,8 +182,8 @@ describe("TypeSafeClient", () => {
         yield* client.systemOne(systemOneRequest)
 
         const requests = yield* MockHttpClient.requests
-        Assert.strictEquals(requests[0]?.headers["authorization"], "Bearer ts-config-key")
-        Assert.strictEquals(requests[0]?.url, "https://config.api.com/v1/systemone")
+        assert.strictEqual(requests[0]?.headers["authorization"], "Bearer ts-config-key")
+        assert.strictEqual(requests[0]?.url, "https://config.api.com/v1/systemone")
       }).pipe(Effect.provide(makeConfigTestLayer(configProvider)))
     })
 
@@ -199,8 +199,8 @@ describe("TypeSafeClient", () => {
         yield* client.systemOne(systemOneRequest)
 
         const requests = yield* MockHttpClient.requests
-        Assert.strictEquals(requests[0]?.headers["authorization"], "Bearer ts-env-key")
-        Assert.strictEquals(requests[0]?.url, "https://api.typesafe.ai/v1/systemone")
+        assert.strictEqual(requests[0]?.headers["authorization"], "Bearer ts-env-key")
+        assert.strictEqual(requests[0]?.url, "https://api.typesafe.ai/v1/systemone")
       }).pipe(Effect.provide(
         TypeSafeClient.layerConfig().pipe(
           Layer.provideMerge(HttpClientLayer),
@@ -217,12 +217,12 @@ describe("TypeSafeClient", () => {
         const client = yield* TypeSafeClient.TypeSafeClient
         const result = yield* client.systemOne(systemOneRequest).pipe(Effect.flip)
 
-        Assert.strictEquals(result.reason._tag, "InvalidRequestError")
+        assert.strictEqual(result.reason._tag, "InvalidRequestError")
         if (result.reason._tag !== "InvalidRequestError" || result.reason.http === undefined) {
           return yield* Effect.die(new Error("Expected InvalidRequestError with HTTP context"))
         }
-        Assert.notIncludes(JSON.stringify(result), "secret-key")
-        Assert.strictEquals(result.reason.http.response?.status, 422)
+        assert.notInclude(JSON.stringify(result), "secret-key")
+        assert.strictEqual(result.reason.http.response?.status, 422)
       }).pipe(Effect.provide(makeTestLayer({
         apiKey: Redacted.make("secret-key")
       }, {
@@ -237,10 +237,10 @@ describe("TypeSafeClient", () => {
         const client = yield* TypeSafeClient.TypeSafeClient
         const result = yield* client.systemOne(systemOneRequest).pipe(Effect.flip)
 
-        Assert.strictEquals(result.reason._tag, "UnknownError")
+        assert.strictEqual(result.reason._tag, "UnknownError")
         if (result.reason._tag === "UnknownError") {
-          Assert.strictEquals(result.reason.http?.response?.status, 409)
-          Assert.includes(result.reason.description ?? "", "Conflict")
+          assert.strictEqual(result.reason.http?.response?.status, 409)
+          assert.include(result.reason.description ?? "", "Conflict")
         }
       }).pipe(Effect.provide(makeTestLayer(undefined, {
         status: 409,
@@ -252,14 +252,14 @@ describe("TypeSafeClient", () => {
         const client = yield* TypeSafeClient.TypeSafeClient
         const result = yield* client.systemOne(systemOneRequest).pipe(Effect.flip)
 
-        Assert.strictEquals(result.reason._tag, "RateLimitError")
+        assert.strictEqual(result.reason._tag, "RateLimitError")
         if (result.reason._tag === "RateLimitError") {
-          Assert.equals(result.reason.metadata.typesafe, {
+          assert.deepStrictEqual(result.reason.metadata.typesafe, {
             requestId: "req_typesafe_429",
             errorCode: "rate_limit_exceeded",
             errorType: "requests"
           })
-          Assert.strictEquals(result.reason.http?.response?.status, 429)
+          assert.strictEqual(result.reason.http?.response?.status, 429)
         }
       }).pipe(Effect.provide(makeTestLayer(undefined, {
         status: 429,
@@ -280,10 +280,10 @@ describe("TypeSafeClient", () => {
             const client = yield* TypeSafeClient.TypeSafeClient
             const result = yield* client.systemOne(systemOneRequest).pipe(Effect.flip)
 
-            Assert.strictEquals(result.reason._tag, "RateLimitError")
+            assert.strictEqual(result.reason._tag, "RateLimitError")
             if (result.reason._tag === "RateLimitError") {
-              Assert.defined(result.reason.retryAfter)
-              Assert.strictEquals(Duration.toMillis(result.reason.retryAfter!), expected)
+              assert.isDefined(result.reason.retryAfter)
+              assert.strictEqual(Duration.toMillis(result.reason.retryAfter!), expected)
             }
           }).pipe(Effect.provide(makeTestLayer(undefined, {
             status: 429,
@@ -301,11 +301,11 @@ describe("TypeSafeClient", () => {
         })
         const result = yield* client.systemOne(systemOneRequest).pipe(Effect.flip)
 
-        Assert.strictEquals(result._tag, "AiError")
-        Assert.strictEquals(result.module, "TypeSafeClient")
-        Assert.strictEquals(result.method, "systemOne")
-        Assert.strictEquals(result.reason._tag, "NetworkError")
-        Assert.strictEquals(result.reason._tag === "NetworkError" && result.reason.cause, failures[0])
+        assert.strictEqual(result._tag, "AiError")
+        assert.strictEqual(result.module, "TypeSafeClient")
+        assert.strictEqual(result.method, "systemOne")
+        assert.strictEqual(result.reason._tag, "NetworkError")
+        assert.strictEqual(result.reason._tag === "NetworkError" && result.reason.cause, failures[0])
       }).pipe(Effect.provide(Layer.succeed(HttpClient.HttpClient, makeTransportErrorHttpClient(failures))))
     })
 
@@ -314,10 +314,10 @@ describe("TypeSafeClient", () => {
         const client = yield* TypeSafeClient.TypeSafeClient
         const result = yield* client.systemOne(systemOneRequest).pipe(Effect.flip)
 
-        Assert.strictEquals(result._tag, "AiError")
-        Assert.strictEquals(result.module, "TypeSafeClient")
-        Assert.strictEquals(result.method, "systemOne")
-        Assert.strictEquals(result.reason._tag, "InvalidRequestError")
+        assert.strictEqual(result._tag, "AiError")
+        assert.strictEqual(result.module, "TypeSafeClient")
+        assert.strictEqual(result.method, "systemOne")
+        assert.strictEqual(result.reason._tag, "InvalidRequestError")
       }).pipe(Effect.provide(makeTestLayer(undefined, {
         status: 400,
         body: { message: "Bad request" }
@@ -328,12 +328,12 @@ describe("TypeSafeClient", () => {
         const client = yield* TypeSafeClient.TypeSafeClient
         const result = yield* client.systemOne(systemOneRequest).pipe(Effect.flip)
 
-        Assert.strictEquals(result._tag, "AiError")
-        Assert.strictEquals(result.reason._tag, "AuthenticationError")
+        assert.strictEqual(result._tag, "AiError")
+        assert.strictEqual(result.reason._tag, "AuthenticationError")
         if (result.reason._tag === "AuthenticationError") {
-          Assert.strictEquals(result.reason.kind, "InvalidKey")
-          Assert.includes(result.reason.description ?? "", "Invalid API key")
-          Assert.includes(result.reason.description ?? "", "req_typesafe")
+          assert.strictEqual(result.reason.kind, "InvalidKey")
+          assert.include(result.reason.description ?? "", "Invalid API key")
+          assert.include(result.reason.description ?? "", "req_typesafe")
         }
       }).pipe(Effect.provide(makeTestLayer(undefined, {
         status: 401,
@@ -346,9 +346,9 @@ describe("TypeSafeClient", () => {
         const client = yield* TypeSafeClient.TypeSafeClient
         const result = yield* client.systemOne(systemOneRequest).pipe(Effect.flip)
 
-        Assert.strictEquals(result.reason._tag, "AuthenticationError")
+        assert.strictEqual(result.reason._tag, "AuthenticationError")
         if (result.reason._tag === "AuthenticationError") {
-          Assert.strictEquals(result.reason.kind, "InsufficientPermissions")
+          assert.strictEqual(result.reason.kind, "InsufficientPermissions")
         }
       }).pipe(Effect.provide(makeTestLayer(undefined, {
         status: 403,
@@ -360,7 +360,7 @@ describe("TypeSafeClient", () => {
         const client = yield* TypeSafeClient.TypeSafeClient
         const result = yield* client.systemOne(systemOneRequest).pipe(Effect.flip)
 
-        Assert.strictEquals(result.reason._tag, "InvalidRequestError")
+        assert.strictEqual(result.reason._tag, "InvalidRequestError")
       }).pipe(Effect.provide(makeTestLayer(undefined, {
         status: 404,
         body: { message: "Not found" }
@@ -371,9 +371,9 @@ describe("TypeSafeClient", () => {
         const client = yield* TypeSafeClient.TypeSafeClient
         const result = yield* client.systemOne(systemOneRequest).pipe(Effect.flip)
 
-        Assert.strictEquals(result.reason._tag, "InvalidRequestError")
+        assert.strictEqual(result.reason._tag, "InvalidRequestError")
         if (result.reason._tag === "InvalidRequestError") {
-          Assert.includes(result.reason.description!, "criteria must contain at least two levels")
+          assert.include(result.reason.description, "criteria must contain at least two levels")
         }
       }).pipe(Effect.provide(makeTestLayer(undefined, {
         status: 422,
@@ -385,10 +385,10 @@ describe("TypeSafeClient", () => {
         const client = yield* TypeSafeClient.TypeSafeClient
         const result = yield* client.systemOne(systemOneRequest).pipe(Effect.flip)
 
-        Assert.strictEquals(result.reason._tag, "RateLimitError")
+        assert.strictEqual(result.reason._tag, "RateLimitError")
         if (result.reason._tag === "RateLimitError") {
-          Assert.defined(result.reason.retryAfter)
-          Assert.strictEquals(Duration.toMillis(result.reason.retryAfter!), 2000)
+          assert.isDefined(result.reason.retryAfter)
+          assert.strictEqual(Duration.toMillis(result.reason.retryAfter!), 2000)
         }
       }).pipe(Effect.provide(makeTestLayer(undefined, {
         status: 429,
@@ -401,10 +401,10 @@ describe("TypeSafeClient", () => {
         const client = yield* TypeSafeClient.TypeSafeClient
         const result = yield* client.systemOne(systemOneRequest).pipe(Effect.flip)
 
-        Assert.strictEquals(result.reason._tag, "RateLimitError")
+        assert.strictEqual(result.reason._tag, "RateLimitError")
         if (result.reason._tag === "RateLimitError") {
-          Assert.defined(result.reason.retryAfter)
-          Assert.strictEquals(Duration.toMillis(result.reason.retryAfter!), 1500)
+          assert.isDefined(result.reason.retryAfter)
+          assert.strictEqual(Duration.toMillis(result.reason.retryAfter!), 1500)
         }
       }).pipe(Effect.provide(makeTestLayer(undefined, {
         status: 429,
@@ -417,9 +417,9 @@ describe("TypeSafeClient", () => {
         const client = yield* TypeSafeClient.TypeSafeClient
         const result = yield* client.systemOne(systemOneRequest).pipe(Effect.flip)
 
-        Assert.strictEquals(result.reason._tag, "RateLimitError")
+        assert.strictEqual(result.reason._tag, "RateLimitError")
         if (result.reason._tag === "RateLimitError") {
-          Assert.isUndefined(result.reason.retryAfter)
+          assert.isUndefined(result.reason.retryAfter)
         }
       }).pipe(Effect.provide(makeTestLayer(undefined, {
         status: 429,
@@ -431,9 +431,9 @@ describe("TypeSafeClient", () => {
         const client = yield* TypeSafeClient.TypeSafeClient
         const result = yield* client.systemOne(systemOneRequest).pipe(Effect.flip)
 
-        Assert.strictEquals(result.reason._tag, "InternalProviderError")
+        assert.strictEqual(result.reason._tag, "InternalProviderError")
         if (result.reason._tag === "InternalProviderError") {
-          Assert.strictEquals(result.reason.http?.response?.status, 529)
+          assert.strictEqual(result.reason.http?.response?.status, 529)
         }
       }).pipe(Effect.provide(makeTestLayer(undefined, {
         status: 529,
@@ -445,7 +445,7 @@ describe("TypeSafeClient", () => {
         const client = yield* TypeSafeClient.TypeSafeClient
         const result = yield* client.systemOne(systemOneRequest).pipe(Effect.flip)
 
-        Assert.strictEquals(result.reason._tag, "InternalProviderError")
+        assert.strictEqual(result.reason._tag, "InternalProviderError")
       }).pipe(Effect.provide(makeTestLayer(undefined, {
         status: 500,
         body: { message: "Internal error" }
@@ -456,9 +456,9 @@ describe("TypeSafeClient", () => {
         const client = yield* TypeSafeClient.TypeSafeClient
         const result = yield* client.systemOne(systemOneRequest).pipe(Effect.flip)
 
-        Assert.strictEquals(result._tag, "AiError")
-        Assert.strictEquals(result.method, "systemOne")
-        Assert.strictEquals(result.reason._tag, "InvalidResponseError")
+        assert.strictEqual(result._tag, "AiError")
+        assert.strictEqual(result.method, "systemOne")
+        assert.strictEqual(result.reason._tag, "InvalidResponseError")
       }).pipe(Effect.provide(makeTestLayer(undefined, {
         status: 200,
         body: { model: "jev-latest", answers: { urgent: { type: "noul" } } }
@@ -469,9 +469,9 @@ describe("TypeSafeClient", () => {
         const client = yield* TypeSafeClient.TypeSafeClient
         const result = yield* client.listModels().pipe(Effect.flip)
 
-        Assert.strictEquals(result.module, "TypeSafeClient")
-        Assert.strictEquals(result.method, "listModels")
-        Assert.strictEquals(result.reason._tag, "AuthenticationError")
+        assert.strictEqual(result.module, "TypeSafeClient")
+        assert.strictEqual(result.method, "listModels")
+        assert.strictEqual(result.reason._tag, "AuthenticationError")
       }).pipe(Effect.provide(makeTestLayer(undefined, {
         status: 401,
         body: { message: "Invalid API key" }

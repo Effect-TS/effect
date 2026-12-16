@@ -1,7 +1,7 @@
 import * as Config from "@effect/graphql-generator/Config"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
+import * as Exit from "effect/Exit"
 import * as Schema from "effect/Schema"
-import { Assert } from "effect/testing"
 
 const example = {
   schema: "./schema/github.graphql",
@@ -14,16 +14,16 @@ const example = {
 
 describe("Config", () => {
   it("the config Schema decodes the documented example", () => {
-    Assert.equals(Schema.decodeUnknownSync(Config.Config)(example), example)
+    assert.deepStrictEqual(Schema.decodeUnknownSync(Config.Config)(example), example)
   })
 
   it("importExtension is .ts or .js; an empty extension is rejected", () => {
-    Assert.isExitSuccess(Schema.decodeUnknownExit(Config.Config)({ ...example, importExtension: ".js" }))
-    Assert.isExitFailure(Schema.decodeUnknownExit(Config.Config)({ ...example, importExtension: "" }))
+    assert.isTrue(Exit.isSuccess(Schema.decodeUnknownExit(Config.Config)({ ...example, importExtension: ".js" })))
+    assert.isTrue(Exit.isFailure(Schema.decodeUnknownExit(Config.Config)({ ...example, importExtension: "" })))
   })
 
   it("rejects a scalar specifier without a #", () => {
     const exit = Schema.decodeUnknownExit(Config.Config)({ ...example, scalars: { URI: "./scalars.ts" } })
-    Assert.isExitFailure(exit)
+    assert.isTrue(Exit.isFailure(exit))
   })
 })

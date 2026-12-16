@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { NavigationMenu } from "effect/ui/kit"
@@ -132,15 +132,15 @@ describe("NavigationMenu panels in a document", { concurrent: false }, () => {
   it.effect("a trigger discloses its panel of plain links: a press toggles it, another trigger switches it, and focus stays on the trigger", () =>
     Effect.gen(function*() {
       const { log } = yield* mountPage()
-      Assert.equals(expanded(), ["false", "false"])
+      assert.deepStrictEqual(expanded(), ["false", "false"])
       byId("products").focus()
       click(byId("products"))
       yield* tick
       yield* tick
-      Assert.equals(log(), ["RequestedOpen products trigger-press"])
-      Assert.equals(expanded(), ["true", "false"])
-      Assert.strictEquals(focused(), "products")
-      Assert.isTrue(
+      assert.deepStrictEqual(log(), ["RequestedOpen products trigger-press"])
+      assert.deepStrictEqual(expanded(), ["true", "false"])
+      assert.strictEqual(focused(), "products")
+      assert.isTrue(
         byId(byId("products").getAttribute("aria-controls")!).contains(
           byId("products-first")
         )
@@ -149,52 +149,52 @@ describe("NavigationMenu panels in a document", { concurrent: false }, () => {
       click(byId("solutions"))
       yield* tick
       yield* tick
-      Assert.equals(log().slice(1), [
+      assert.deepStrictEqual(log().slice(1), [
         "RequestedOpen solutions trigger-press"
       ])
-      Assert.equals(expanded(), ["false", "true"])
+      assert.deepStrictEqual(expanded(), ["false", "true"])
       click(byId("solutions"))
       yield* tick
       yield* tick
-      Assert.equals(log().slice(2), ["RequestedClose trigger-press"])
-      Assert.equals(expanded(), ["false", "false"])
+      assert.deepStrictEqual(log().slice(2), ["RequestedClose trigger-press"])
+      assert.deepStrictEqual(expanded(), ["false", "false"])
     }))
 
   it.effect("arrow keys move across triggers and links, ArrowDown opens a panel, and Tab goes into it and back out after its trigger", () =>
     Effect.gen(function*() {
       const { log } = yield* mountPage()
       byId("products").focus()
-      Assert.isTrue(key("ArrowRight"))
-      Assert.isTrue(key("ArrowRight"))
-      Assert.strictEquals(focused(), "docs")
+      assert.isTrue(key("ArrowRight"))
+      assert.isTrue(key("ArrowRight"))
+      assert.strictEqual(focused(), "docs")
       byId("products").focus()
 
-      Assert.isTrue(key("ArrowDown"))
+      assert.isTrue(key("ArrowDown"))
       yield* tick
       yield* tick
-      Assert.equals(log(), ["RequestedOpen products list-navigation"])
-      Assert.strictEquals(focused(), "products")
+      assert.deepStrictEqual(log(), ["RequestedOpen products list-navigation"])
+      assert.strictEqual(focused(), "products")
 
-      Assert.isTrue(key("Tab"))
-      Assert.strictEquals(focused(), "products-first")
-      Assert.isTrue(key("Tab", { shiftKey: true }))
-      Assert.strictEquals(focused(), "products")
+      assert.isTrue(key("Tab"))
+      assert.strictEqual(focused(), "products-first")
+      assert.isTrue(key("Tab", { shiftKey: true }))
+      assert.strictEqual(focused(), "products")
       byId("products-last").focus()
-      Assert.isTrue(key("Tab"))
-      Assert.strictEquals(focused(), "solutions")
+      assert.isTrue(key("Tab"))
+      assert.strictEqual(focused(), "solutions")
       yield* tick
       yield* tick
-      Assert.equals(log().slice(1), ["RequestedClose focus-out"])
+      assert.deepStrictEqual(log().slice(1), ["RequestedClose focus-out"])
 
-      Assert.isTrue(key("ArrowDown"))
+      assert.isTrue(key("ArrowDown"))
       yield* tick
       yield* tick
       key("ArrowRight")
-      Assert.strictEquals(focused(), "docs")
-      Assert.isTrue(key("Tab"))
-      Assert.strictEquals(focused(), "outside")
+      assert.strictEqual(focused(), "docs")
+      assert.isTrue(key("Tab"))
+      assert.strictEqual(focused(), "outside")
       yield* tick
-      Assert.equals(log().slice(2), [
+      assert.deepStrictEqual(log().slice(2), [
         "RequestedOpen solutions list-navigation",
         "RequestedClose focus-out"
       ])
@@ -203,14 +203,14 @@ describe("NavigationMenu panels in a document", { concurrent: false }, () => {
       // browser would step into next.
       byId("outside").tabIndex = -1
       byId("solutions").focus()
-      Assert.isTrue(key("ArrowDown"))
+      assert.isTrue(key("ArrowDown"))
       yield* tick
       yield* tick
       key("ArrowRight")
-      Assert.isFalse(key("Tab"))
-      Assert.notNull(byId("solutions-first").closest("[inert]"))
+      assert.isFalse(key("Tab"))
+      assert.isNotNull(byId("solutions-first").closest("[inert]"))
       yield* tick
-      Assert.isNull(byId("solutions-first").closest("[inert]"))
+      assert.isNull(byId("solutions-first").closest("[inert]"))
     }))
 
   it.effect("Escape in the panel returns focus to its trigger, and an outside press closes it without moving focus there", () =>
@@ -223,8 +223,8 @@ describe("NavigationMenu panels in a document", { concurrent: false }, () => {
       key("Escape")
       yield* tick
       yield* tick
-      Assert.equals(log().slice(1), ["RequestedClose escape-key"])
-      Assert.strictEquals(focused(), "products")
+      assert.deepStrictEqual(log().slice(1), ["RequestedClose escape-key"])
+      assert.strictEqual(focused(), "products")
 
       click(byId("products"))
       yield* tick
@@ -233,11 +233,11 @@ describe("NavigationMenu panels in a document", { concurrent: false }, () => {
       press(byId("outside"))
       yield* tick
       yield* tick
-      Assert.equals(log().slice(2), [
+      assert.deepStrictEqual(log().slice(2), [
         "RequestedOpen products trigger-press",
         "RequestedClose outside-press"
       ])
-      Assert.notStrictEquals(focused(), "products")
+      assert.notStrictEqual(focused(), "products")
     }))
 
   it.effect("resting the mouse on a trigger opens its panel, another trigger switches at once, and leaving closes only a panel opened by hover", () =>
@@ -246,34 +246,34 @@ describe("NavigationMenu panels in a document", { concurrent: false }, () => {
       const wait = Effect.andThen(TestClock.adjust("50 millis"), tick)
       mouse(byId("products"), "mouseenter")
       yield* tick
-      Assert.equals(log(), [])
+      assert.deepStrictEqual(log(), [])
       yield* wait
-      Assert.equals(log(), ["RequestedOpen products trigger-hover"])
+      assert.deepStrictEqual(log(), ["RequestedOpen products trigger-hover"])
       mouse(byId("products"), "mouseleave")
       mouse(byId("solutions"), "mouseenter")
       yield* tick
-      Assert.equals(log().slice(1), [
+      assert.deepStrictEqual(log().slice(1), [
         "RequestedOpen solutions trigger-hover"
       ])
       mouse(byId("solutions"), "mouseleave")
       mouse(byId("outside"), "mousemove")
       yield* tick
-      Assert.strictEquals(log().length, 2)
+      assert.strictEqual(log().length, 2)
       yield* wait
-      Assert.equals(log().slice(2), ["RequestedClose trigger-hover"])
+      assert.deepStrictEqual(log().slice(2), ["RequestedClose trigger-hover"])
 
       mouse(byId("products"), "mouseenter")
       yield* wait
       click(byId("products"))
       yield* tick
-      Assert.equals(log().slice(3), [
+      assert.deepStrictEqual(log().slice(3), [
         "RequestedOpen products trigger-hover",
         "RequestedOpen products trigger-press"
       ])
       mouse(byId("products"), "mouseleave")
       mouse(byId("outside"), "mousemove")
       yield* wait
-      Assert.strictEquals(log().length, 5)
+      assert.strictEqual(log().length, 5)
     }))
 
   it.effect("a hover switch the consumer turns down leaves the pressed panel as it was", () =>
@@ -283,7 +283,7 @@ describe("NavigationMenu panels in a document", { concurrent: false }, () => {
       yield* tick
       mouse(byId("solutions"), "mouseenter")
       yield* tick
-      Assert.equals(log(), [
+      assert.deepStrictEqual(log(), [
         "RequestedOpen products trigger-press",
         "RequestedOpen solutions trigger-hover"
       ])
@@ -291,7 +291,7 @@ describe("NavigationMenu panels in a document", { concurrent: false }, () => {
       mouse(byId("outside"), "mousemove")
       yield* TestClock.adjust("50 millis")
       yield* tick
-      Assert.strictEquals(log().length, 2)
+      assert.strictEqual(log().length, 2)
     }))
 
   it.effect("a trigger disabled before or during the hover delay opens nothing", () =>
@@ -308,7 +308,7 @@ describe("NavigationMenu panels in a document", { concurrent: false }, () => {
       mouse(pricing, "mouseenter")
       yield* TestClock.adjust("50 millis")
       yield* tick
-      Assert.equals(log(), [])
+      assert.deepStrictEqual(log(), [])
     }))
 
   it.effect("tapping another trigger switches to its panel", () =>
@@ -339,10 +339,10 @@ describe("NavigationMenu panels in a document", { concurrent: false }, () => {
       )
       yield* tick
       yield* tick
-      Assert.equals(log().slice(1), [
+      assert.deepStrictEqual(log().slice(1), [
         "RequestedOpen solutions trigger-press"
       ])
-      Assert.equals(expanded(), ["false", "true"])
+      assert.deepStrictEqual(expanded(), ["false", "true"])
     }))
 
   it.effect("a link with closeOnClick closes the panel without returning focus to the trigger, and focus leaving the menu closes it", () =>
@@ -355,18 +355,18 @@ describe("NavigationMenu panels in a document", { concurrent: false }, () => {
       click(last)
       yield* tick
       yield* tick
-      Assert.equals(log().slice(1), ["RequestedClose link-press"])
-      Assert.notStrictEquals(focused(), "products")
+      assert.deepStrictEqual(log().slice(1), ["RequestedClose link-press"])
+      assert.notStrictEqual(focused(), "products")
 
       click(byId("products"))
       yield* tick
       byId("products-first").focus()
       byId("solutions").focus()
       yield* tick
-      Assert.equals(log().slice(3), [])
+      assert.deepStrictEqual(log().slice(3), [])
       byId("outside").focus()
       yield* tick
-      Assert.equals(log().slice(2), [
+      assert.deepStrictEqual(log().slice(2), [
         "RequestedOpen products trigger-press",
         "RequestedClose focus-out"
       ])

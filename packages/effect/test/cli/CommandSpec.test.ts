@@ -1,7 +1,6 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Config, Context, Effect, Option } from "effect"
 import { Argument, Command, CommandSpec, Flag, GlobalFlag, Prompt } from "effect/cli"
-import { Assert } from "effect/testing"
 
 // Contract tests for the `CommandSpec` projection (EFF-3379). `resolve` is
 // pure and synchronous: it reads a command tree without running handlers,
@@ -15,13 +14,13 @@ const specOf = (
 
 const flagOf = (spec: CommandSpec.Spec, name: string): CommandSpec.Flag => {
   const flag = spec.flags.find((flag) => flag.name === name)
-  Assert.defined(flag, `flag --${name} not found`)
+  assert.isDefined(flag, `flag --${name} not found`)
   return flag
 }
 
 const argumentOf = (spec: CommandSpec.Spec, name: string): CommandSpec.Argument => {
   const argument = spec.arguments.find((argument) => argument.name === name)
-  Assert.defined(argument, `argument <${name}> not found`)
+  assert.isDefined(argument, `argument <${name}> not found`)
   return argument
 }
 
@@ -36,20 +35,20 @@ describe("CommandSpec", () => {
       const app = Command.make("app").pipe(Command.withSubcommands([db]))
 
       const spec = specOf(app, ["app", "db", "push"])
-      Assert.equals(spec.path, ["app", "db", "push"])
-      Assert.strictEquals(spec.name, "push")
-      Assert.strictEquals(spec.description, "Push migrations")
+      assert.deepStrictEqual(spec.path, ["app", "db", "push"])
+      assert.strictEqual(spec.name, "push")
+      assert.strictEqual(spec.description, "Push migrations")
 
       // The root command resolves to itself.
-      Assert.strictEquals(specOf(app, ["app"]).name, "app")
+      assert.strictEqual(specOf(app, ["app"]).name, "app")
 
       // Paths are canonical names only: aliases, unknown segments, a foreign
       // root and the empty path are all rejected instead of resolving to the
       // deepest matching ancestor.
-      Assert.isNone(CommandSpec.resolve(app, ["app", "database", "push"]))
-      Assert.isNone(CommandSpec.resolve(app, ["app", "db", "pull"]))
-      Assert.isNone(CommandSpec.resolve(app, ["other", "db"]))
-      Assert.isNone(CommandSpec.resolve(app, []))
+      assert.isTrue(Option.isNone(CommandSpec.resolve(app, ["app", "database", "push"])))
+      assert.isTrue(Option.isNone(CommandSpec.resolve(app, ["app", "db", "pull"])))
+      assert.isTrue(Option.isNone(CommandSpec.resolve(app, ["other", "db"])))
+      assert.isTrue(Option.isNone(CommandSpec.resolve(app, [])))
     })
 
     it("reports the effective flags of a path with their provenance", () => {
@@ -69,7 +68,7 @@ describe("CommandSpec", () => {
       // Local first, then inherited shared flags root to leaf, then globals
       // with built-ins ahead of declarations. Flags local to an ancestor
       // (`--workspace`) are not part of the leaf's surface.
-      Assert.equals(
+      assert.deepStrictEqual(
         spec.flags.map((flag) => [flag.name, flag.scope] as const),
         [
           ["topic", { _tag: "Local" }],
@@ -85,13 +84,13 @@ describe("CommandSpec", () => {
 
       // Built-ins come from the options and default to `GlobalFlag.BuiltIns`.
       const withoutBuiltIns = specOf(app, ["app", "admin", "leaf"], { builtIns: [] })
-      Assert.equals(
+      assert.deepStrictEqual(
         withoutBuiltIns.flags.map((flag) => flag.name),
         ["topic", "profile", "region"]
       )
 
       // A global declared on a descendant is not active on its ancestors.
-      Assert.isFalse(specOf(app, ["app"]).flags.some((flag) => flag.name === "region"))
+      assert.isFalse(specOf(app, ["app"]).flags.some((flag) => flag.name === "region"))
     })
 
     it("includes hidden flags and unlisted subcommands and marks them", () => {
@@ -113,7 +112,7 @@ describe("CommandSpec", () => {
 
       const spec = specOf(app, ["app"], { builtIns: [] })
 
-      Assert.equals(
+      assert.deepStrictEqual(
         spec.flags.map((flag) => [flag.name, flag.hidden] as const),
         [["debug-port", true], ["verbose", false]]
       )
@@ -121,7 +120,7 @@ describe("CommandSpec", () => {
       // Same order as help: ungrouped subcommands first, then groups in
       // declaration order. An aliased subcommand is listed once, with its
       // alias as data.
-      Assert.equals(spec.subcommands, [
+      assert.deepStrictEqual(spec.subcommands, [
         {
           name: "experimental-foo",
           alias: undefined,
@@ -159,27 +158,27 @@ describe("CommandSpec", () => {
       const spec = specOf(app, ["app"], { builtIns: [] })
 
       const port = flagOf(spec, "port")
-      Assert.equals(port.aliases, ["p"])
-      Assert.strictEquals(port.description, "Port to listen on")
-      Assert.equals(port.type, { _tag: "Int" })
-      Assert.strictEquals(port.typeName, "integer")
-      Assert.strictEquals(port.metavar, "PORT")
-      Assert.isTrue(port.required)
-      Assert.equals(port.fallbacks, [])
+      assert.deepStrictEqual(port.aliases, ["p"])
+      assert.strictEqual(port.description, "Port to listen on")
+      assert.deepStrictEqual(port.type, { _tag: "Int" })
+      assert.strictEqual(port.typeName, "integer")
+      assert.strictEqual(port.metavar, "PORT")
+      assert.isTrue(port.required)
+      assert.deepStrictEqual(port.fallbacks, [])
 
-      Assert.equals(flagOf(spec, "config").type, { _tag: "FileText" })
-      Assert.equals(flagOf(spec, "format").type, { _tag: "Choice", values: ["json", "table"] })
+      assert.deepStrictEqual(flagOf(spec, "config").type, { _tag: "FileText" })
+      assert.deepStrictEqual(flagOf(spec, "format").type, { _tag: "Choice", values: ["json", "table"] })
 
       // A bare boolean flag fails with MissingOption when omitted, like any
       // other flag; only a fallback makes it optional. Help's display rule
       // (booleans never shown as required) is not the parser's rule.
       const force = flagOf(spec, "force")
-      Assert.isTrue(force.required)
-      Assert.strictEquals(force.negation, "no-force")
-      Assert.isFalse(flagOf(spec, "dry-run").required)
-      Assert.strictEquals(flagOf(spec, "quiet").negation, undefined)
+      assert.isTrue(force.required)
+      assert.strictEqual(force.negation, "no-force")
+      assert.isFalse(flagOf(spec, "dry-run").required)
+      assert.strictEqual(flagOf(spec, "quiet").negation, undefined)
 
-      Assert.strictEquals(flagOf(spec, "color").optionalValue, "auto")
+      assert.strictEqual(flagOf(spec, "color").optionalValue, "auto")
     })
 
     it("records fallbacks structurally in the order they are consulted, without executing them", () => {
@@ -210,8 +209,8 @@ describe("CommandSpec", () => {
       const spec = specOf(app, ["app"], { builtIns: [] })
 
       const port = flagOf(spec, "port")
-      Assert.isFalse(port.required)
-      Assert.equals(port.fallbacks, [
+      assert.isFalse(port.required)
+      assert.deepStrictEqual(port.fallbacks, [
         { _tag: "Config" },
         { _tag: "Default", value: 8080 }
       ])
@@ -219,17 +218,17 @@ describe("CommandSpec", () => {
       // A config fallback alone does not make the flag optional on the
       // command line; the parser still fails when neither supplies a value.
       const token = flagOf(spec, "token")
-      Assert.isTrue(token.required)
-      Assert.equals(token.fallbacks, [{ _tag: "Config" }])
+      assert.isTrue(token.required)
+      assert.deepStrictEqual(token.fallbacks, [{ _tag: "Config" }])
 
-      Assert.equals(flagOf(spec, "retries").fallbacks, [{ _tag: "DefaultEffect" }])
-      Assert.equals(flagOf(spec, "name").fallbacks, [{ _tag: "Prompt" }])
-      Assert.isFalse(defaultEvaluated)
-      Assert.isFalse(promptBuilt)
+      assert.deepStrictEqual(flagOf(spec, "retries").fallbacks, [{ _tag: "DefaultEffect" }])
+      assert.deepStrictEqual(flagOf(spec, "name").fallbacks, [{ _tag: "Prompt" }])
+      assert.isFalse(defaultEvaluated)
+      assert.isFalse(promptBuilt)
 
       const tag = flagOf(spec, "tag")
-      Assert.isFalse(tag.required)
-      Assert.equals(tag.fallbacks, [])
+      assert.isFalse(tag.required)
+      assert.deepStrictEqual(tag.fallbacks, [])
     })
 
     it("carries user annotations and keeps metadata through later combinators", () => {
@@ -248,12 +247,12 @@ describe("CommandSpec", () => {
       const spec = specOf(app, ["app"], { builtIns: [] })
 
       const port = flagOf(spec, "port")
-      Assert.strictEquals(Context.get(port.annotations, EnvVar), "APP_PORT")
-      Assert.equals(port.fallbacks, [{ _tag: "Default", value: 8080 }])
-      Assert.equals(port.aliases, ["p"])
-      Assert.strictEquals(port.metavar, "PORT")
+      assert.strictEqual(Context.get(port.annotations, EnvVar), "APP_PORT")
+      assert.deepStrictEqual(port.fallbacks, [{ _tag: "Default", value: 8080 }])
+      assert.deepStrictEqual(port.aliases, ["p"])
+      assert.strictEqual(port.metavar, "PORT")
 
-      Assert.isNone(Context.getOption(flagOf(spec, "plain").annotations, EnvVar))
+      assert.isTrue(Option.isNone(Context.getOption(flagOf(spec, "plain").annotations, EnvVar)))
     })
 
     it("reports argument requiredness and variadic bounds", () => {
@@ -266,17 +265,17 @@ describe("CommandSpec", () => {
       const spec = specOf(app, ["app"], { builtIns: [] })
 
       const target = argumentOf(spec, "target")
-      Assert.isTrue(target.required)
-      Assert.strictEquals(target.variadic, undefined)
+      assert.isTrue(target.required)
+      assert.strictEqual(target.variadic, undefined)
 
       // A zero-minimum variadic accepts no values, so it is not required.
       const files = argumentOf(spec, "files")
-      Assert.isFalse(files.required)
-      Assert.equals(files.variadic, { min: undefined, max: undefined })
+      assert.isFalse(files.required)
+      assert.deepStrictEqual(files.variadic, { min: undefined, max: undefined })
 
       const names = argumentOf(spec, "names")
-      Assert.isTrue(names.required)
-      Assert.equals(names.variadic, { min: 1, max: undefined })
+      assert.isTrue(names.required)
+      assert.deepStrictEqual(names.variadic, { min: 1, max: undefined })
     })
 
     it("reports each alternative branch with the wrappers on its own path", () => {
@@ -301,23 +300,23 @@ describe("CommandSpec", () => {
       // when absent with no fallback on its own path; it does not say the
       // whole parameter fails, since a sibling alternative may satisfy it.
       const config = flagOf(spec, "config")
-      Assert.isTrue(config.required)
-      Assert.equals(config.fallbacks, [])
+      assert.isTrue(config.required)
+      assert.deepStrictEqual(config.fallbacks, [])
       const configUrl = flagOf(spec, "config-url")
-      Assert.isFalse(configUrl.required)
-      Assert.equals(configUrl.fallbacks, [{ _tag: "Default", value: "https://example.com/config" }])
+      assert.isFalse(configUrl.required)
+      assert.deepStrictEqual(configUrl.fallbacks, [{ _tag: "Default", value: "https://example.com/config" }])
 
       // A default on the main branch is not copied onto the alternative.
-      Assert.equals(flagOf(spec, "output").fallbacks, [{ _tag: "Default", value: "stdout" }])
+      assert.deepStrictEqual(flagOf(spec, "output").fallbacks, [{ _tag: "Default", value: "stdout" }])
       const outputFile = flagOf(spec, "output-file")
-      Assert.isTrue(outputFile.required)
-      Assert.equals(outputFile.fallbacks, [])
+      assert.isTrue(outputFile.required)
+      assert.deepStrictEqual(outputFile.fallbacks, [])
 
       // A wrapper outside the alternation applies to every branch.
       for (const name of ["format", "format-file"]) {
         const flag = flagOf(spec, name)
-        Assert.isFalse(flag.required, name)
-        Assert.equals(flag.fallbacks, [{ _tag: "Default", value: "json" }])
+        assert.isFalse(flag.required, name)
+        assert.deepStrictEqual(flag.fallbacks, [{ _tag: "Default", value: "json" }])
       }
     })
 
@@ -333,18 +332,18 @@ describe("CommandSpec", () => {
       // A per-item default inside the variadic does not satisfy the outer
       // minimum: empty input still fails with MissingArgument/MissingOption.
       const files = argumentOf(spec, "files")
-      Assert.isTrue(files.required)
-      Assert.equals(files.fallbacks, [])
-      Assert.equals(files.variadic, { min: 1, max: undefined })
+      assert.isTrue(files.required)
+      assert.deepStrictEqual(files.fallbacks, [])
+      assert.deepStrictEqual(files.variadic, { min: 1, max: undefined })
       const tags = flagOf(spec, "tag")
-      Assert.isTrue(tags.required)
-      Assert.equals(tags.fallbacks, [])
+      assert.isTrue(tags.required)
+      assert.deepStrictEqual(tags.fallbacks, [])
 
       // A default applied outside the variadic does satisfy omission.
       const names = argumentOf(spec, "names")
-      Assert.isFalse(names.required)
-      Assert.equals(names.fallbacks, [{ _tag: "Default", value: ["anonymous"] }])
-      Assert.equals(names.variadic, { min: 1, max: undefined })
+      assert.isFalse(names.required)
+      assert.deepStrictEqual(names.fallbacks, [{ _tag: "Default", value: ["anonymous"] }])
+      assert.deepStrictEqual(names.variadic, { min: 1, max: undefined })
     })
 
     it("never reports an Action global as required", () => {
@@ -356,8 +355,8 @@ describe("CommandSpec", () => {
 
       // The runner parses an Action only when it is present on the command
       // line, but parses every Setting on every run.
-      Assert.isFalse(flagOf(spec, "print").required)
-      Assert.isTrue(flagOf(spec, "region").required)
+      assert.isFalse(flagOf(spec, "print").required)
+      assert.isTrue(flagOf(spec, "region").required)
     })
 
     it("keeps an active global flag whose name a local flag shadows", () => {
@@ -370,7 +369,7 @@ describe("CommandSpec", () => {
       // the local flag while the unshadowed `-v` alias still prints the
       // version. Globals are deduplicated by identity only, as in help, so
       // both entries remain and a generator can still document `-v`.
-      Assert.equals(
+      assert.deepStrictEqual(
         spec.flags.map((flag) => [flag.name, flag.scope._tag, flag.aliases] as const),
         [["version", "Local", []], ["version", "Global", ["v"]]]
       )
@@ -384,7 +383,7 @@ describe("CommandSpec", () => {
       )
       const app = Command.make("app").pipe(Command.withSubcommands([deploy]))
 
-      Assert.equals(specOf(app, ["app", "deploy"]).examples, [
+      assert.deepStrictEqual(specOf(app, ["app", "deploy"]).examples, [
         { command: "app deploy --prod", description: "Deploy to production" }
       ])
     })

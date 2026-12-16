@@ -1,6 +1,5 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Cron, Effect } from "effect"
-import { Assert } from "effect/testing"
 import { makeCluster } from "./harness.ts"
 
 describe("Cloudflare cluster integration | Singleton and ClusterCron", () => {
@@ -16,7 +15,7 @@ describe("Cloudflare cluster integration | Singleton and ClusterCron", () => {
       )
       yield* cluster.fetchJson("/singleton/wake")
       const blocked = yield* cluster.fetchJson("/state")
-      Assert.strictEquals(blocked.singleton.starts, 1, "A concurrent wake started a second singleton run")
+      assert.strictEqual(blocked.singleton.starts, 1, "A concurrent wake started a second singleton run")
 
       yield* cluster.openGate("singleton")
       yield* cluster.waitUntil(
@@ -31,7 +30,7 @@ describe("Cloudflare cluster integration | Singleton and ClusterCron", () => {
         Effect.map(cluster.fetchJson("/state"), (state) => state.singleton.done === 2)
       )
       const state = yield* cluster.fetchJson("/state")
-      Assert.strictEquals(state.singleton.maxActive, 1, "Two singleton runs were active at the same time")
+      assert.strictEqual(state.singleton.maxActive, 1, "Two singleton runs were active at the same time")
     }), 60_000)
 
   it.effect(
@@ -51,7 +50,7 @@ describe("Cloudflare cluster integration | Singleton and ClusterCron", () => {
         const state = yield* cluster.fetchJson("/state")
         const ticks: Array<{ at: number; scheduled: string }> = state.ticks
         const scheduled = ticks.map((tick) => tick.scheduled)
-        Assert.strictEquals(
+        assert.strictEqual(
           new Set(scheduled).size,
           scheduled.length,
           "The ClusterCron ran more than one tick for a single scheduled instant"
@@ -59,11 +58,11 @@ describe("Cloudflare cluster integration | Singleton and ClusterCron", () => {
         for (const tick of ticks) {
           if (tick.scheduled === "initial") continue
           const instant = Date.parse(tick.scheduled)
-          Assert.isTrue(
+          assert.isTrue(
             Cron.match(cron, new Date(instant)),
             `The tick instant ${tick.scheduled} is not a valid cron occurrence`
           )
-          Assert.greaterThanOrEqualTo(
+          assert.isAtLeast(
             tick.at,
             instant,
             `The tick for ${tick.scheduled} ran before its scheduled instant`

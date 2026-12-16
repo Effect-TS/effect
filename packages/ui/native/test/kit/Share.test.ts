@@ -1,6 +1,6 @@
 import * as Share from "@effect/ui-native/kit/Share"
 import * as Effect from "effect/Effect"
-import { Assert } from "effect/testing"
+import * as Result from "effect/Result"
 import { assert, describe, it } from "vitest"
 import * as FakeDevice from "../utils/FakeDevice.ts"
 
@@ -19,19 +19,21 @@ describe("Share", () => {
         dialogTitle: "Share"
       })
     )
-    Assert.equals(shared, {
+    assert.deepStrictEqual(shared, {
       action: "shared",
       activityType: undefined
     })
-    Assert.equals(module.calls, [[
+    assert.deepStrictEqual(module.calls, [[
       "share",
       { title: "Hi", message: "Effect https://effect.website" },
       "Share"
     ]])
-    Assert.isFailure(
-      await FakeDevice.run(
-        FakeDevice.make("android").device,
-        Share.Share.make({ message: "Hi" }).effect
+    assert.isTrue(
+      Result.isFailure(
+        await FakeDevice.run(
+          FakeDevice.make("android").device,
+          Share.Share.make({ message: "Hi" }).effect
+        )
       )
     )
   })
@@ -41,7 +43,7 @@ describe("Share", () => {
       showShareActionSheetWithOptions: (_options, _onError, onDone) => onDone(true, "com.apple.UIKit.activity.Mail")
     })
     const fake = FakeDevice.make("ios", { ActionSheetManager: sheets.module })
-    Assert.equals(
+    assert.deepStrictEqual(
       await FakeDevice.run(
         fake.device,
         Share.share({
@@ -62,14 +64,14 @@ describe("Share", () => {
       fake.device,
       Share.share({ message: "Hi", tintColor: "nope" })
     )
-    Assert.isUndefined((sheets.calls[1][1] as any).tintColor)
+    assert.isUndefined((sheets.calls[1][1] as any).tintColor)
 
     const dismissed = FakeDevice.make("ios", {
       ActionSheetManager: FakeDevice.module({
         showShareActionSheetWithOptions: (_options, _onError, onDone) => onDone(false, null)
       }).module
     })
-    Assert.equals(
+    assert.deepStrictEqual(
       await FakeDevice.run(dismissed.device, Share.share({ message: "Hi" })),
       { action: "dismissed" }
     )
@@ -78,7 +80,7 @@ describe("Share", () => {
         showShareActionSheetWithOptions: (_options, onError) => onError({ message: "No" })
       }).module
     })
-    Assert.strictEquals(
+    assert.strictEqual(
       (await FakeDevice.run(
         failed.device,
         Effect.flip(Share.share({ message: "Hi" }))
@@ -96,12 +98,12 @@ describe("Share", () => {
       fake.device,
       Effect.flip(Share.share(empty))
     )
-    Assert.strictEquals(error.module, "ActionSheetManager")
+    assert.strictEqual(error.module, "ActionSheetManager")
     const command = await FakeDevice.run(
       fake.device,
       Share.Share.make({ subject: "Hi" } as any).effect
     )
-    Assert.isFailure(command)
-    Assert.equals(sheets.calls, [])
+    assert.isTrue(Result.isFailure(command))
+    assert.deepStrictEqual(sheets.calls, [])
   })
 })

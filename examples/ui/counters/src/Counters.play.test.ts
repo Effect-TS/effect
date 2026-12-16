@@ -1,6 +1,5 @@
-import { it } from "@effect/vitest"
+import { assert, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Assert } from "effect/testing"
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
 import { Counters } from "./Counters.ts"
@@ -31,7 +30,7 @@ it.layer(TestHost.layer())("Counters", (it) => {
       yield* play.expect(counter(2)).toBeAbsent()
       yield* play.expect(countOf(1)).toHaveText("1")
       yield* play.expect(countOf(3)).toHaveText("-1")
-      Assert.strictEquals(play.root.head().title, "Counters (2)")
+      assert.strictEqual(play.root.head().title, "Counters (2)")
 
       yield* play.click(addCounter)
       yield* play.expect(countOf(4)).toHaveText("0")

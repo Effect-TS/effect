@@ -1,9 +1,8 @@
-import { it } from "@effect/vitest"
+import { assert, it } from "@effect/vitest"
 import type { Vitest } from "@effect/vitest"
 import type { Duration, Layer } from "effect"
 import { Context, Data, Effect, Exit, Schema } from "effect"
 import { Persistable, PersistedCache, Persistence } from "effect/persistence"
-import { Assert } from "effect/testing"
 
 class User extends Schema.Class<User>("User")({
   id: Schema.Number,
@@ -43,14 +42,14 @@ export const suiteWith = <R>(
           timeToLive: () => 5000
         })
         const user = yield* cache.get(new TTLRequest({ id: 1 }))
-        Assert.equals(user, new User({ id: 1, name: "John" }))
-        Assert.equals(
+        assert.deepStrictEqual(user, new User({ id: 1, name: "John" }))
+        assert.deepStrictEqual(
           yield* store.get(new TTLRequest({ id: 1 })),
           Exit.succeed(new User({ id: 1, name: "John" }))
         )
-        Assert.strictEquals(invocations, 1)
-        Assert.equals(yield* cache.get(new TTLRequest({ id: 1 })), new User({ id: 1, name: "John" }))
-        Assert.strictEquals(invocations, 1)
+        assert.strictEqual(invocations, 1)
+        assert.deepStrictEqual(yield* cache.get(new TTLRequest({ id: 1 })), new User({ id: 1, name: "John" }))
+        assert.strictEqual(invocations, 1)
 
         cache = yield* PersistedCache.make((req: TTLRequest) =>
           Effect.sync(() => {
@@ -60,15 +59,15 @@ export const suiteWith = <R>(
           storeId: "users",
           timeToLive: (_req, _exit) => 5000
         })
-        Assert.equals(yield* cache.get(new TTLRequest({ id: 1 })), new User({ id: 1, name: "John" }))
-        Assert.strictEquals(invocations, 1)
+        assert.deepStrictEqual(yield* cache.get(new TTLRequest({ id: 1 })), new User({ id: 1, name: "John" }))
+        assert.strictEqual(invocations, 1)
 
         yield* store.setMany([
           [new TTLRequest({ id: 1 }), Exit.fail("Not found")],
           [new TTLRequest({ id: 2 }), Exit.succeed(new User({ id: 2, name: "Jane" }))]
         ])
         const results = yield* store.getMany([new TTLRequest({ id: 1 }), new TTLRequest({ id: 2 })])
-        Assert.equals(results, [
+        assert.deepStrictEqual(results, [
           Exit.fail("Not found"),
           Exit.succeed(new User({ id: 2, name: "Jane" }))
         ])
@@ -103,13 +102,13 @@ export const suiteWith = <R>(
             (_req: Request) => Effect.succeed({ name: "John", age: 42 }),
             options
           )
-          Assert.equals(yield* cache.get(request), { name: "John", age: 42 })
+          assert.deepStrictEqual(yield* cache.get(request), { name: "John", age: 42 })
 
           const freshCache = yield* PersistedCache.make(
             (_req: Request) => Effect.die("The persisted replacement should be reused"),
             options
           )
-          Assert.equals(yield* freshCache.get(request), { name: "John", age: 42 })
+          assert.deepStrictEqual(yield* freshCache.get(request), { name: "John", age: 42 })
         }))
     }
 
@@ -134,9 +133,9 @@ export const suiteWith = <R>(
           Effect.provideService(LookupService, LookupService.of({ value: "third" }))
         )
 
-        Assert.equals(result1, new User({ id: 1, name: "first" }))
-        Assert.equals(result2, new User({ id: 2, name: "second" }))
-        Assert.equals(result3, new User({ id: 1, name: "first" }))
+        assert.deepStrictEqual(result1, new User({ id: 1, name: "first" }))
+        assert.deepStrictEqual(result2, new User({ id: 2, name: "second" }))
+        assert.deepStrictEqual(result3, new User({ id: 1, name: "first" }))
       }), 30_000)
   })
 

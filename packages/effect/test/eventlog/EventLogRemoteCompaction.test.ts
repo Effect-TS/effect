@@ -1,11 +1,10 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Exit, Layer, Schema, Stream } from "effect"
 import type * as Event from "effect/eventlog/Event"
 import * as EventGroup from "effect/eventlog/EventGroup"
 import * as EventJournal from "effect/eventlog/EventJournal"
 import * as EventLog from "effect/eventlog/EventLog"
 import * as RemoteCompaction from "effect/eventlog/internal/remoteCompaction"
-import { Assert } from "effect/testing"
 
 const Item = Schema.Struct({ id: Schema.String, value: Schema.Number })
 const Items = EventGroup.empty.add({ tag: "ItemSet", primaryKey: (payload) => payload.id, payload: Item })
@@ -86,7 +85,7 @@ describe("RemoteCompaction", () => {
         ),
         [items[0], notes[0], items[1], notes[1]]
       )
-      Assert.equals(kept, [items[0], items[1], notes[1]])
+      assert.deepStrictEqual(kept, [items[0], items[1], notes[1]])
     }))
 
   it.effect("keeps entries with fields the schema does not know, even when the compactor drops them", () =>
@@ -99,7 +98,7 @@ describe("RemoteCompaction", () => {
       })
       const newer = yield* makeEntry(3000, "ItemSet", Items.events.ItemSet.payloadSchemaBinary, { id: "a", value: 3 })
       const kept = yield* run(keepLatest(Items), [older, skewed, newer])
-      Assert.equals(kept, [skewed, newer])
+      assert.deepStrictEqual(kept, [skewed, newer])
     }))
 
   it.effect("keeps entries holding values the schema cannot read", () =>
@@ -152,7 +151,7 @@ describe("RemoteCompaction", () => {
           value: 3
         })
         const kept = yield* run(keepLatest(Reader), [older, skewed, newer])
-        Assert.equals(kept, [skewed, newer], name)
+        assert.deepStrictEqual(kept, [skewed, newer], name)
       }
     }))
 
@@ -193,11 +192,11 @@ describe("RemoteCompaction", () => {
         entries,
         2
       )
-      Assert.equals(kept, [entries[0], entries[1], entries[3], entries[4], entries[5]])
+      assert.deepStrictEqual(kept, [entries[0], entries[1], entries[3], entries[4], entries[5]])
       // The chunk is at least 2 entries and at least the kept set: the first
       // two chunks hold 2 entries, the third waits for 3, and the last call is
       // the pass over the kept set.
-      Assert.equals(calls, [1, 2, 3, 2])
+      assert.deepStrictEqual(calls, [1, 2, 3, 2])
     }))
 
   it.effect("fails the run when the kept set does not survive another pass", () =>
@@ -212,7 +211,7 @@ describe("RemoteCompaction", () => {
         { remote: true }
       )
       const error = yield* Effect.flip(run(dropFirst, entries))
-      Assert.strictEquals(error._tag, "IdempotenceError")
+      assert.strictEqual(error._tag, "IdempotenceError")
     }))
 
   it.effect("fails the run when a compactor dies", () =>
@@ -221,6 +220,6 @@ describe("RemoteCompaction", () => {
       const exit = yield* Effect.exit(
         run(EventLog.groupBatchCompaction(Items, () => Effect.die("boom"), { remote: true }), [entry])
       )
-      Assert.isTrue(Exit.hasDies(exit))
+      assert.isTrue(Exit.hasDies(exit))
     }))
 })

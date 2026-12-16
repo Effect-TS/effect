@@ -1,10 +1,9 @@
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem"
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform"
 import * as NodePathLayer from "@effect/platform-node/NodePath"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { HttpRouter, HttpStaticServer } from "effect/http"
 import * as Layer from "effect/Layer"
-import { Assert } from "effect/testing"
 import * as Fs from "node:fs"
 import { copyFile, cp, mkdtemp, rm, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -68,18 +67,18 @@ describe("HttpStaticServer", { concurrent: false }, () => {
   it("serves files with expected content type and body", async () => {
     await withStaticFiles(async ({ handler }) => {
       const response = await handler(new Request("http://localhost/hello.txt"))
-      Assert.strictEquals(response.status, 200)
-      Assert.strictEquals(response.headers.get("content-type"), "text/plain; charset=utf-8")
-      Assert.strictEquals((await response.text()).trimEnd(), "hello static file")
+      assert.strictEqual(response.status, 200)
+      assert.strictEqual(response.headers.get("content-type"), "text/plain; charset=utf-8")
+      assert.strictEqual((await response.text()).trimEnd(), "hello static file")
     })
   })
 
   it("serves default index file for directory paths", async () => {
     await withStaticFiles(async ({ handler }) => {
       const response = await handler(new Request("http://localhost/guide/"))
-      Assert.strictEquals(response.status, 200)
-      Assert.strictEquals(response.headers.get("content-type"), "text/html; charset=utf-8")
-      Assert.strictEquals((await response.text()).trimEnd(), "<html><body>guide index</body></html>")
+      assert.strictEqual(response.status, 200)
+      assert.strictEqual(response.headers.get("content-type"), "text/html; charset=utf-8")
+      assert.strictEqual((await response.text()).trimEnd(), "<html><body>guide index</body></html>")
     })
   })
 
@@ -87,15 +86,15 @@ describe("HttpStaticServer", { concurrent: false }, () => {
     it(`redirects directory URLs with their query string under ${prefix || "/"}`, async () => {
       await withStaticFiles(async ({ handler }) => {
         const response = await handler(new Request(`http://localhost${prefix}/guide?x=1&next=%2Fdocs`))
-        Assert.strictEquals(response.status, 301)
-        Assert.strictEquals(response.headers.get("location"), `${prefix}/guide/?x=1&next=%2Fdocs`)
+        assert.strictEqual(response.status, 301)
+        assert.strictEqual(response.headers.get("location"), `${prefix}/guide/?x=1&next=%2Fdocs`)
 
         const index = await handler(
           new Request(new URL(response.headers.get("location")!, "http://localhost"))
         )
-        Assert.strictEquals(index.status, 200)
-        Assert.isNull(index.headers.get("location"))
-        Assert.strictEquals((await index.text()).trimEnd(), "<html><body>guide index</body></html>")
+        assert.strictEqual(index.status, 200)
+        assert.strictEqual(index.headers.get("location"), null)
+        assert.strictEqual((await index.text()).trimEnd(), "<html><body>guide index</body></html>")
       }, { prefix: prefix || undefined })
     })
   }
@@ -103,13 +102,13 @@ describe("HttpStaticServer", { concurrent: false }, () => {
   it("supports custom index file and disabled index fallback", async () => {
     await withStaticFiles(async ({ handler }) => {
       const response = await handler(new Request("http://localhost/custom/"))
-      Assert.strictEquals(response.status, 200)
-      Assert.strictEquals((await response.text()).trimEnd(), "<html><body>custom home</body></html>")
+      assert.strictEqual(response.status, 200)
+      assert.strictEqual((await response.text()).trimEnd(), "<html><body>custom home</body></html>")
     }, { index: "home.html" })
 
     await withStaticFiles(async ({ handler }) => {
       const response = await handler(new Request("http://localhost/custom"))
-      Assert.strictEquals(response.status, 404)
+      assert.strictEqual(response.status, 404)
     }, { index: undefined })
   })
 
@@ -117,7 +116,7 @@ describe("HttpStaticServer", { concurrent: false }, () => {
     await withStaticFiles(async ({ handler }) => {
       const warmup = await handler(new Request("http://localhost/conditional.txt"))
       const etag = warmup.headers.get("etag")
-      Assert.notStrictEquals(etag, null)
+      assert.notStrictEqual(etag, null)
       if (etag === null) {
         throw new Error("missing etag")
       }
@@ -131,11 +130,11 @@ describe("HttpStaticServer", { concurrent: false }, () => {
       )
       const any = await handler(new Request("http://localhost/conditional.txt", { headers: { "If-None-Match": "*" } }))
 
-      Assert.equals([exact.status, weak.status, any.status], [304, 304, 304])
-      Assert.strictEquals(exact.headers.get("etag"), etag)
-      Assert.strictEquals(exact.headers.get("cache-control"), "public, max-age=60")
-      Assert.isNull(exact.headers.get("content-type"))
-      Assert.isNull(exact.headers.get("content-length"))
+      assert.deepStrictEqual([exact.status, weak.status, any.status], [304, 304, 304])
+      assert.strictEqual(exact.headers.get("etag"), etag)
+      assert.strictEqual(exact.headers.get("cache-control"), "public, max-age=60")
+      assert.strictEqual(exact.headers.get("content-type"), null)
+      assert.strictEqual(exact.headers.get("content-length"), null)
     }, { cacheControl: "public, max-age=60" })
   })
 
@@ -143,7 +142,7 @@ describe("HttpStaticServer", { concurrent: false }, () => {
     await withStaticFiles(async ({ handler, root }) => {
       const first = await handler(new Request("http://localhost/conditional.txt"))
       const lastModified = first.headers.get("last-modified")
-      Assert.notStrictEquals(lastModified, null)
+      assert.notStrictEqual(lastModified, null)
       if (lastModified === null) {
         throw new Error("missing last-modified")
       }
@@ -155,7 +154,7 @@ describe("HttpStaticServer", { concurrent: false }, () => {
           }
         })
       )
-      Assert.strictEquals(notModified.status, 304)
+      assert.strictEqual(notModified.status, 304)
 
       const conditionalFile = NodePath.join(root, "conditional.txt")
       await writeFile(conditionalFile, "updated conditional body")
@@ -169,8 +168,8 @@ describe("HttpStaticServer", { concurrent: false }, () => {
           }
         })
       )
-      Assert.strictEquals(modified.status, 200)
-      Assert.strictEquals(await modified.text(), "updated conditional body")
+      assert.strictEqual(modified.status, 200)
+      assert.strictEqual(await modified.text(), "updated conditional body")
     })
   })
 
@@ -178,7 +177,7 @@ describe("HttpStaticServer", { concurrent: false }, () => {
     await withStaticFiles(async ({ handler, root }) => {
       const first = await handler(new Request("http://localhost/range.txt"))
       const etag = first.headers.get("etag")!
-      Assert.isFalse(etag.startsWith("W/"))
+      assert.strictEqual(etag.startsWith("W/"), false)
       const fullBody = await first.text()
       vi.mocked(Fs.createReadStream).mockClear()
 
@@ -187,11 +186,11 @@ describe("HttpStaticServer", { concurrent: false }, () => {
           headers: { Range: "bytes=0-10", "If-Range": etag }
         })
       )
-      Assert.strictEquals(matching.status, 206)
-      Assert.strictEquals(matching.headers.get("content-range"), `bytes 0-10/${fullBody.length}`)
-      Assert.strictEquals(await matching.text(), "0123456789a")
+      assert.strictEqual(matching.status, 206)
+      assert.strictEqual(matching.headers.get("content-range"), `bytes 0-10/${fullBody.length}`)
+      assert.strictEqual(await matching.text(), "0123456789a")
       // Only the selected range acquires a source, not the discarded full response.
-      Assert.equals(vi.mocked(Fs.createReadStream).mock.calls, [[NodePath.join(root, "range.txt"), {
+      assert.deepStrictEqual(vi.mocked(Fs.createReadStream).mock.calls, [[NodePath.join(root, "range.txt"), {
         start: 0,
         end: 10
       }]])
@@ -204,9 +203,9 @@ describe("HttpStaticServer", { concurrent: false }, () => {
             headers: { Range: "bytes=0-10", "If-Range": ifRange }
           })
         )
-        Assert.strictEquals(response.status, 200)
-        Assert.isNull(response.headers.get("content-range"))
-        Assert.strictEquals(await response.text(), fullBody)
+        assert.strictEqual(response.status, 200)
+        assert.strictEqual(response.headers.get("content-range"), null)
+        assert.strictEqual(await response.text(), fullBody)
       }
     })
   })
@@ -225,11 +224,11 @@ describe("HttpStaticServer", { concurrent: false }, () => {
             headers: { Range: range, "If-Range": etag }
           })
         )
-        Assert.strictEquals(resumed.status, 200)
-        Assert.isNull(resumed.headers.get("content-range"))
-        Assert.strictEquals(resumed.headers.get("content-length"), String(updatedBody.length))
-        Assert.notStrictEquals(resumed.headers.get("etag"), etag)
-        Assert.strictEquals(await resumed.text(), updatedBody)
+        assert.strictEqual(resumed.status, 200)
+        assert.strictEqual(resumed.headers.get("content-range"), null)
+        assert.strictEqual(resumed.headers.get("content-length"), String(updatedBody.length))
+        assert.notStrictEqual(resumed.headers.get("etag"), etag)
+        assert.strictEqual(await resumed.text(), updatedBody)
       })
     }
   )
@@ -242,19 +241,19 @@ describe("HttpStaticServer", { concurrent: false }, () => {
       const fileSize = fullBody.length
 
       const first = await handler(new Request("http://localhost/range.txt", { headers: { Range: "bytes=0-10" } }))
-      Assert.strictEquals(first.status, 206)
-      Assert.strictEquals(first.headers.get("content-range"), `bytes 0-10/${fileSize}`)
-      Assert.strictEquals(await first.text(), "0123456789a")
+      assert.strictEqual(first.status, 206)
+      assert.strictEqual(first.headers.get("content-range"), `bytes 0-10/${fileSize}`)
+      assert.strictEqual(await first.text(), "0123456789a")
 
       const openEnded = await handler(new Request("http://localhost/range.txt", { headers: { Range: "bytes=5-" } }))
-      Assert.strictEquals(openEnded.status, 206)
-      Assert.strictEquals(openEnded.headers.get("content-range"), `bytes 5-${fileSize - 1}/${fileSize}`)
-      Assert.strictEquals(await openEnded.text(), fullBody.slice(5))
+      assert.strictEqual(openEnded.status, 206)
+      assert.strictEqual(openEnded.headers.get("content-range"), `bytes 5-${fileSize - 1}/${fileSize}`)
+      assert.strictEqual(await openEnded.text(), fullBody.slice(5))
 
       const suffix = await handler(new Request("http://localhost/range.txt", { headers: { Range: "bytes=-10" } }))
-      Assert.strictEquals(suffix.status, 206)
-      Assert.strictEquals(suffix.headers.get("content-range"), `bytes ${fileSize - 10}-${fileSize - 1}/${fileSize}`)
-      Assert.strictEquals(await suffix.text(), fullBody.slice(-10))
+      assert.strictEqual(suffix.status, 206)
+      assert.strictEqual(suffix.headers.get("content-range"), `bytes ${fileSize - 10}-${fileSize - 1}/${fileSize}`)
+      assert.strictEqual(await suffix.text(), fullBody.slice(-10))
 
       vi.mocked(Fs.createReadStream).mockClear()
       const invalid = await handler(
@@ -262,14 +261,14 @@ describe("HttpStaticServer", { concurrent: false }, () => {
           headers: { Range: "bytes=100-200", "If-Range": etag }
         })
       )
-      Assert.strictEquals(invalid.status, 416)
-      Assert.strictEquals(invalid.headers.get("content-range"), `bytes */${fileSize}`)
-      Assert.strictEquals(await invalid.text(), "")
-      Assert.equals(vi.mocked(Fs.createReadStream).mock.calls, [])
+      assert.strictEqual(invalid.status, 416)
+      assert.strictEqual(invalid.headers.get("content-range"), `bytes */${fileSize}`)
+      assert.strictEqual(await invalid.text(), "")
+      assert.deepStrictEqual(vi.mocked(Fs.createReadStream).mock.calls, [])
 
       const malformed = await handler(new Request("http://localhost/range.txt", { headers: { Range: "bytes=abc" } }))
-      Assert.strictEquals(malformed.status, 200)
-      Assert.strictEquals(await malformed.text(), fullBody)
+      assert.strictEqual(malformed.status, 200)
+      assert.strictEqual(await malformed.text(), fullBody)
     })
   })
 
@@ -285,9 +284,9 @@ describe("HttpStaticServer", { concurrent: false }, () => {
         new Request("http://localhost/range.txt", { headers: { Range: range } })
       )
 
-      Assert.strictEquals(response.status, 416)
-      Assert.strictEquals(response.headers.get("content-range"), `bytes */${fullBody.length}`)
-      Assert.strictEquals(await response.text(), "")
+      assert.strictEqual(response.status, 416)
+      assert.strictEqual(response.headers.get("content-range"), `bytes */${fullBody.length}`)
+      assert.strictEqual(await response.text(), "")
     })
   })
 
@@ -299,10 +298,10 @@ describe("HttpStaticServer", { concurrent: false }, () => {
       const fullBody = await handler(new Request("http://localhost/range.txt")).then((response) => response.text())
       const response = await handler(new Request("http://localhost/range.txt", { headers: { Range: range } }))
 
-      Assert.strictEquals(response.status, 206)
-      Assert.strictEquals(response.headers.get("content-range"), `bytes 0-${fullBody.length - 1}/${fullBody.length}`)
-      Assert.strictEquals(response.headers.get("content-length"), String(fullBody.length))
-      Assert.strictEquals(await response.text(), fullBody)
+      assert.strictEqual(response.status, 206)
+      assert.strictEqual(response.headers.get("content-range"), `bytes 0-${fullBody.length - 1}/${fullBody.length}`)
+      assert.strictEqual(response.headers.get("content-length"), String(fullBody.length))
+      assert.strictEqual(await response.text(), fullBody)
     })
   })
 
@@ -313,28 +312,28 @@ describe("HttpStaticServer", { concurrent: false }, () => {
         new Request("http://localhost/range.txt", { headers: { Range: `bytes=5-${unsafeRangeInteger}` } })
       )
 
-      Assert.strictEquals(response.status, 206)
-      Assert.strictEquals(response.headers.get("content-range"), `bytes 5-${fullBody.length - 1}/${fullBody.length}`)
-      Assert.strictEquals(response.headers.get("content-length"), String(fullBody.length - 5))
-      Assert.strictEquals(await response.text(), fullBody.slice(5))
+      assert.strictEqual(response.status, 206)
+      assert.strictEqual(response.headers.get("content-range"), `bytes 5-${fullBody.length - 1}/${fullBody.length}`)
+      assert.strictEqual(response.headers.get("content-length"), String(fullBody.length - 5))
+      assert.strictEqual(await response.text(), fullBody.slice(5))
     })
   })
 
   it("handles SPA fallback for html accept and missing routes", async () => {
     await withStaticFiles(async ({ handler }) => {
       const htmlFallback = await handler(new Request("http://localhost/missing", { headers: { accept: "text/html" } }))
-      Assert.strictEquals(htmlFallback.status, 200)
-      Assert.strictEquals((await htmlFallback.text()).trimEnd(), "<html><body>root index</body></html>")
+      assert.strictEqual(htmlFallback.status, 200)
+      assert.strictEqual((await htmlFallback.text()).trimEnd(), "<html><body>root index</body></html>")
 
       const withExtension = await handler(
         new Request("http://localhost/missing.js", { headers: { accept: "text/html" } })
       )
-      Assert.strictEquals(withExtension.status, 404)
+      assert.strictEqual(withExtension.status, 404)
 
       const withoutHtmlAccept = await handler(
         new Request("http://localhost/missing", { headers: { accept: "application/json" } })
       )
-      Assert.strictEquals(withoutHtmlAccept.status, 404)
+      assert.strictEqual(withoutHtmlAccept.status, 404)
     }, { spa: true, index: "index.html" })
   })
 
@@ -346,7 +345,7 @@ describe("HttpStaticServer", { concurrent: false }, () => {
         new Request(`http://localhost/..%2F${encodeURIComponent(NodePath.basename(outsideFile))}`)
       )
 
-      Assert.equals([
+      assert.deepStrictEqual([
         plainTraversal.status,
         encodedTraversal.status,
         encodedExistingParentFileTraversal.status
@@ -363,16 +362,16 @@ describe("HttpStaticServer", { concurrent: false }, () => {
       const nullByte = await handler(new Request("http://localhost/null%00byte.txt"))
       const malformed = await handler(new Request("http://localhost/%E0%A4%A"))
 
-      Assert.equals([nullByte.status, malformed.status], [404, 404])
+      assert.deepStrictEqual([nullByte.status, malformed.status], [404, 404])
     })
   })
 
   it("applies custom mime types and cache-control", async () => {
     await withStaticFiles(async ({ handler }) => {
       const response = await handler(new Request("http://localhost/hello.txt"))
-      Assert.strictEquals(response.status, 200)
-      Assert.strictEquals(response.headers.get("content-type"), "application/x-custom-text")
-      Assert.strictEquals(response.headers.get("cache-control"), "public, max-age=120")
+      assert.strictEqual(response.status, 200)
+      assert.strictEqual(response.headers.get("content-type"), "application/x-custom-text")
+      assert.strictEqual(response.headers.get("cache-control"), "public, max-age=120")
     }, {
       cacheControl: "public, max-age=120",
       mimeTypes: {
@@ -384,11 +383,11 @@ describe("HttpStaticServer", { concurrent: false }, () => {
   it("uses application/octet-stream for unknown extension and 404 for missing file", async () => {
     await withStaticFiles(async ({ handler }) => {
       const unknown = await handler(new Request("http://localhost/file.binx"))
-      Assert.strictEquals(unknown.status, 200)
-      Assert.strictEquals(unknown.headers.get("content-type"), "application/octet-stream")
+      assert.strictEqual(unknown.status, 200)
+      assert.strictEqual(unknown.headers.get("content-type"), "application/octet-stream")
 
       const missing = await handler(new Request("http://localhost/does-not-exist.txt"))
-      Assert.strictEquals(missing.status, 404)
+      assert.strictEqual(missing.status, 404)
     })
   })
 })

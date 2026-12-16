@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
-import { it } from "@effect/vitest"
+import { assert, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Assert } from "effect/testing"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { Slider } from "effect/ui/kit"
@@ -75,7 +74,7 @@ it.effect("a track press reads a direction change made in the same task, before 
     pointer(document, "pointerup", 30)
     yield* tick
     // Thirty from the left is seventy from the right.
-    Assert.strictEquals(app.querySelector("input")!.value, "70")
+    assert.strictEqual(app.querySelector("input")!.value, "70")
   }).pipe(Effect.scoped))
 
 it.effect("inside a shadow root, a direction change there or above its host moves the thumb", () =>
@@ -87,16 +86,16 @@ it.effect("inside a shadow root, a direction change there or above its host move
     yield* BrowserHost.mountEffect(Page, {}, wrapper)
     yield* tick
     const thumb = () => shadow.querySelector(".thumb")!.getAttribute("style")
-    Assert.strictEquals(thumb(), "--slider-thumb-position:40%")
+    assert.strictEqual(thumb(), "--slider-thumb-position:40%")
     wrapper.style.direction = "rtl"
     yield* tick
-    Assert.strictEquals(thumb(), "--slider-thumb-position:60%")
+    assert.strictEqual(thumb(), "--slider-thumb-position:60%")
     wrapper.style.removeProperty("direction")
     yield* tick
-    Assert.strictEquals(thumb(), "--slider-thumb-position:40%")
+    assert.strictEqual(thumb(), "--slider-thumb-position:40%")
     app.style.direction = "rtl"
     yield* tick
-    Assert.strictEquals(thumb(), "--slider-thumb-position:60%")
+    assert.strictEqual(thumb(), "--slider-thumb-position:60%")
   }).pipe(Effect.scoped))
 
 it.effect("a lost pointer capture or window blur ends a drag with one commit, and later moves and releases change nothing", () =>
@@ -120,15 +119,15 @@ it.effect("a lost pointer capture or window blur ends a drag with one commit, an
       pointer(control, "pointerdown", 30)
       pointer(document, "pointermove", 50)
       yield* tick
-      Assert.isTrue(slider.hasAttribute("data-dragging"))
+      assert.isTrue(slider.hasAttribute("data-dragging"))
       interrupt()
       yield* tick
-      Assert.isFalse(slider.hasAttribute("data-dragging"))
-      Assert.strictEquals(root.model()!.commits, index + 1)
+      assert.isFalse(slider.hasAttribute("data-dragging"))
+      assert.strictEqual(root.model()!.commits, index + 1)
       pointer(document, "pointermove", 80)
       pointer(document, "pointerup", 80)
       yield* tick
-      Assert.strictEquals(root.model()!.value, 50)
-      Assert.strictEquals(root.model()!.commits, index + 1)
+      assert.strictEqual(root.model()!.value, 50)
+      assert.strictEqual(root.model()!.commits, index + 1)
     }
   }).pipe(Effect.scoped))

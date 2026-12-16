@@ -1,9 +1,8 @@
 import { SqliteClient } from "@effect/sql-sqlite-node"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Context, Effect, Schema, SchemaGetter } from "effect"
 import { Model } from "effect/schema"
 import { SqlClient, SqlModel, SqlResolver } from "effect/sql"
-import { Assert } from "effect/testing"
 
 class NameDecoder extends Context.Service<NameDecoder, { readonly prefix: string }>()("test/NameDecoder") {}
 class NameEncoder extends Context.Service<NameEncoder, { readonly prefix: string }>()("test/NameEncoder") {}
@@ -32,20 +31,20 @@ const createTable = Effect.gen(function*() {
 describe("SqlModel insert native node:sqlite runtime controls", () => {
   it.effect("decoder is supplied at request execution, not resolver construction", () =>
     Effect.gen(function*() {
-      Assert.strictEquals(process.versions.bun, undefined)
-      Assert.isString(process.versions.sqlite)
+      assert.strictEqual(process.versions.bun, undefined)
+      assert.isString(process.versions.sqlite)
       const sql = yield* createTable
       const resolvers = yield* SqlModel.makeResolvers(User, options)
       const result = yield* SqlResolver.request({ id: 1, name: "Ada" }, resolvers.insert).pipe(
         Effect.provideService(NameDecoder, { prefix: "read:" })
       )
-      Assert.instanceOf(result, User)
-      Assert.strictEquals(result.name, "read:Ada")
-      Assert.equals(yield* sql`SELECT * FROM users`, [{ id: 1, name: "Ada" }])
+      assert.instanceOf(result, User)
+      assert.strictEqual(result.name, "read:Ada")
+      assert.deepStrictEqual(yield* sql`SELECT * FROM users`, [{ id: 1, name: "Ada" }])
       const found = yield* SqlResolver.request(1, resolvers.findById).pipe(
         Effect.provideService(NameDecoder, { prefix: "find:" })
       )
-      Assert.strictEquals(found.name, "find:Ada")
+      assert.strictEqual(found.name, "find:Ada")
     }).pipe(Effect.provide(database)))
 
   it.effect("distinct encoder and decoder execute in their own directions", () =>
@@ -56,9 +55,9 @@ describe("SqlModel insert native node:sqlite runtime controls", () => {
         Effect.provideService(NameEncoder, { prefix: "write:" }),
         Effect.provideService(NameDecoder, { prefix: "read:" })
       )
-      Assert.instanceOf(result, Both)
-      Assert.strictEquals(result.name, "read:write:Ada")
-      Assert.equals(yield* sql`SELECT * FROM users`, [{ id: 2, name: "write:Ada" }])
+      assert.instanceOf(result, Both)
+      assert.strictEqual(result.name, "read:write:Ada")
+      assert.deepStrictEqual(yield* sql`SELECT * FROM users`, [{ id: 2, name: "write:Ada" }])
     }).pipe(Effect.provide(database)))
 
   it.effect("plain model insert is unchanged", () =>
@@ -66,9 +65,9 @@ describe("SqlModel insert native node:sqlite runtime controls", () => {
       const sql = yield* createTable
       const resolvers = yield* SqlModel.makeResolvers(Plain, options)
       const result = yield* SqlResolver.request({ id: 3, name: "plain" }, resolvers.insert)
-      Assert.instanceOf(result, Plain)
-      Assert.strictEquals(result.name, "plain")
-      Assert.equals(yield* sql`SELECT * FROM users`, [{ id: 3, name: "plain" }])
+      assert.instanceOf(result, Plain)
+      assert.strictEqual(result.name, "plain")
+      assert.deepStrictEqual(yield* sql`SELECT * FROM users`, [{ id: 3, name: "plain" }])
     }).pipe(Effect.provide(database)))
 
   it.effect("insertVoid does not execute the model decoder", () =>
@@ -76,7 +75,7 @@ describe("SqlModel insert native node:sqlite runtime controls", () => {
       const sql = yield* createTable
       const resolvers = yield* SqlModel.makeResolvers(User, options)
       yield* SqlResolver.request({ id: 4, name: "void" }, resolvers.insertVoid)
-      Assert.equals(yield* sql`SELECT * FROM users`, [{ id: 4, name: "void" }])
+      assert.deepStrictEqual(yield* sql`SELECT * FROM users`, [{ id: 4, name: "void" }])
     }).pipe(Effect.provide(database)))
 
   it.effect("SQL failures keep their typed SqlError", () =>
@@ -88,8 +87,8 @@ describe("SqlModel insert native node:sqlite runtime controls", () => {
         Effect.provideService(NameDecoder, { prefix: "read:" }),
         Effect.flip
       )
-      Assert.strictEquals(error._tag, "SqlError")
-      Assert.equals(yield* sql`SELECT * FROM users`, [{ id: 5, name: "existing" }])
+      assert.strictEqual(error._tag, "SqlError")
+      assert.deepStrictEqual(yield* sql`SELECT * FROM users`, [{ id: 5, name: "existing" }])
     }).pipe(Effect.provide(database)))
 
   it.effect("a real returned-row schema failure keeps its typed SchemaError", () =>
@@ -101,7 +100,7 @@ describe("SqlModel insert native node:sqlite runtime controls", () => {
         Effect.provideService(NameDecoder, { prefix: "read:" }),
         Effect.flip
       )
-      Assert.strictEquals(error._tag, "SchemaError")
-      Assert.equals(yield* sql`SELECT * FROM users`, [{ id: "6.0", name: "invalid row" }])
+      assert.strictEqual(error._tag, "SchemaError")
+      assert.deepStrictEqual(yield* sql`SELECT * FROM users`, [{ id: "6.0", name: "invalid row" }])
     }).pipe(Effect.provide(database)))
 })

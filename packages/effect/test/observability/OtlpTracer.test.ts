@@ -1,9 +1,8 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Cause, ConfigProvider, Effect, Exit, Layer, Tracer } from "effect"
 import { HttpClient, HttpClientResponse } from "effect/http"
 import type { HttpClientError } from "effect/http"
 import { OtlpExporter, OtlpSerialization, OtlpTracer } from "effect/observability"
-import { Assert } from "effect/testing"
 import * as Version from "effect/Version"
 
 const url = "http://localhost:4318/v1/traces"
@@ -24,7 +23,7 @@ const capture = (tracer = tracerLayer()) => {
   const httpClient = HttpClient.makeWith(
     Effect.fnUntraced(function*(requestEffect) {
       const request = yield* requestEffect
-      Assert.ok(request.body._tag === "Uint8Array")
+      assert(request.body._tag === "Uint8Array")
       const body = JSON.parse(new TextDecoder().decode(request.body.body))
       exports.push(body.resourceSpans[0].scopeSpans[0])
       return HttpClientResponse.fromWeb(request, new Response())
@@ -69,7 +68,7 @@ describe("OtlpTracer", () => {
     return Effect.gen(function*() {
       yield* Effect.void.pipe(Effect.withSpan("test"))
       yield* (yield* OtlpExporter.Flusher).flush
-      Assert.equals(exports[0].scope, { name: "effect", version: Version.getCurrentVersion() })
+      assert.deepStrictEqual(exports[0].scope, { name: "effect", version: Version.getCurrentVersion() })
     }).pipe(Effect.provide(layer))
   })
 
@@ -81,7 +80,7 @@ describe("OtlpTracer", () => {
     return Effect.gen(function*() {
       yield* Effect.exit(effect.pipe(Effect.withSpan("test")))
       yield* (yield* OtlpExporter.Flusher).flush
-      Assert.equals(exports[0].spans[0].status, { code: 0 })
+      assert.deepStrictEqual(exports[0].spans[0].status, { code: 0 })
     }).pipe(Effect.provide(layer))
   })
 
@@ -91,8 +90,8 @@ describe("OtlpTracer", () => {
     return Effect.gen(function*() {
       yield* Effect.void.pipe(Effect.withSpan("test", { parent, links: [{ span: parent, attributes: {} }] }))
       yield* (yield* OtlpExporter.Flusher).flush
-      Assert.strictEquals(exports[0].spans[0].traceId, "0000000000000000463ac35c9f6413ad")
-      Assert.strictEquals(exports[0].spans[0].links[0].traceId, "0000000000000000463ac35c9f6413ad")
+      assert.strictEqual(exports[0].spans[0].traceId, "0000000000000000463ac35c9f6413ad")
+      assert.strictEqual(exports[0].spans[0].links[0].traceId, "0000000000000000463ac35c9f6413ad")
     }).pipe(Effect.provide(layer))
   })
 
@@ -110,7 +109,7 @@ describe("OtlpTracer", () => {
           yield* Effect.void.pipe(Effect.withSpan(name, { parent }))
         }
         yield* (yield* OtlpExporter.Flusher).flush
-        Assert.equals(exportedNames(), ["at"])
+        assert.deepStrictEqual(exportedNames(), ["at"])
       }).pipe(Effect.provide(layer))
     })
 
@@ -123,7 +122,7 @@ describe("OtlpTracer", () => {
             yield* Effect.void.pipe(Effect.withSpan("span", { parent }))
             yield* (yield* OtlpExporter.Flusher).flush
           }).pipe(Effect.provide(layer))
-          Assert.equals(exportedNames(), expected, `ratio ${ratio}`)
+          assert.deepStrictEqual(exportedNames(), expected, `ratio ${ratio}`)
         }
       }))
 
@@ -131,7 +130,7 @@ describe("OtlpTracer", () => {
       const { exportedNames, layer } = capture(tracerLayer({ ratio: 0 }))
       return Effect.gen(function*() {
         yield* emitSpans
-        Assert.equals(exportedNames(), ["remote"])
+        assert.deepStrictEqual(exportedNames(), ["remote"])
       }).pipe(Effect.provide(layer))
     })
 
@@ -149,7 +148,7 @@ describe("OtlpTracer", () => {
         ) {
           const { exportedNames, layer } = capture(layerFromEnv(env))
           yield* Effect.provide(emitSpans, layer)
-          Assert.equals(exportedNames(), expected, JSON.stringify(env))
+          assert.deepStrictEqual(exportedNames(), expected, JSON.stringify(env))
         }
       }))
 
@@ -162,8 +161,8 @@ describe("OtlpTracer", () => {
           ] as const
         ) {
           const exit = yield* Effect.exit(Layer.build(capture(layerFromEnv(env)).layer))
-          Assert.ok(Exit.isFailure(exit))
-          Assert.includes(Cause.pretty(exit.cause), `at ["${variable}"]`)
+          assert(Exit.isFailure(exit))
+          assert.include(Cause.pretty(exit.cause), `at ["${variable}"]`)
         }
       }))
   })

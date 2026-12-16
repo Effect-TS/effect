@@ -1,6 +1,5 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Cause, Deferred, Effect, Layer, Schema } from "effect"
-import { Assert } from "effect/testing"
 import { Command, Component, Feature, Head, type MessageLog, UiSchema } from "effect/ui"
 import { Locator, TestHost } from "effect/ui/testing"
 
@@ -85,7 +84,7 @@ describe("bound children", () => {
       const saving = yield* Deferred.make<void>()
       const root = yield* TestHost.mount(makeSettings(makeForm(saving)), {})
       yield* TestHost.settle
-      Assert.strictEquals(root.text(), "draft@profile:savesaved:")
+      assert.strictEqual(root.text(), "draft@profile:savesaved:")
 
       click(root, "draft@profile:")
       yield* TestHost.settle
@@ -93,19 +92,19 @@ describe("bound children", () => {
       yield* TestHost.settle
       root.send(SettingsMsg.Show({ tab: "billing" }))
       yield* TestHost.settle
-      Assert.strictEquals(root.text(), "billing")
-      Assert.strictEquals(root.head().title, "Settings")
-      Assert.equals(root.pending().map((p) => p.path), ["/Settings/Profile[form]"])
+      assert.strictEqual(root.text(), "billing")
+      assert.strictEqual(root.head().title, "Settings")
+      assert.deepStrictEqual(root.pending().map((p) => p.path), ["/Settings/Profile[form]"])
 
       yield* Deferred.succeed(saving, undefined)
       yield* TestHost.settle
-      Assert.equals(root.model()?.saved, ["a@billing"])
+      assert.deepStrictEqual(root.model()?.saved, ["a@billing"])
 
       root.send(SettingsMsg.Show({ tab: "profile" }))
       yield* TestHost.settle
-      Assert.strictEquals(root.text(), "draft@profile:asavesaved:a")
-      Assert.strictEquals(root.head().title, "Profile")
-      Assert.equals(lifecycle(root, "/Settings/Profile[form]"), [
+      assert.strictEqual(root.text(), "draft@profile:asavesaved:a")
+      assert.strictEqual(root.head().title, "Profile")
+      assert.deepStrictEqual(lifecycle(root, "/Settings/Profile[form]"), [
         "Mounted",
         "Placed",
         "PropsChanged",
@@ -119,21 +118,21 @@ describe("bound children", () => {
     provideHost(Effect.gen(function*() {
       const root = yield* TestHost.mount(Shelf, {})
       yield* TestHost.settle
-      Assert.strictEquals(root.text(), "")
-      Assert.equals(root.model()?.started, ["c"])
-      Assert.equals(lifecycle(root, "/Shelf/Counter[c]"), ["Mounted"])
+      assert.strictEqual(root.text(), "")
+      assert.deepStrictEqual(root.model()?.started, ["c"])
+      assert.deepStrictEqual(lifecycle(root, "/Shelf/Counter[c]"), ["Mounted"])
 
       root.send(ShelfMsg.Shown({ shown: true }))
       yield* TestHost.settle
       click(root, "count:0")
       yield* TestHost.settle
-      Assert.strictEquals(root.text(), "count:1note")
+      assert.strictEqual(root.text(), "count:1note")
       root.send(ShelfMsg.Shown({ shown: false }))
       yield* TestHost.settle
       root.send(ShelfMsg.Shown({ shown: true }))
       yield* TestHost.settle
-      Assert.strictEquals(root.text(), "count:1note")
-      Assert.equals(lifecycle(root, "/Shelf/Counter[c]/Note[]"), ["Mounted", "Unmounted", "Mounted"])
+      assert.strictEqual(root.text(), "count:1note")
+      assert.deepStrictEqual(lifecycle(root, "/Shelf/Counter[c]/Note[]"), ["Mounted", "Unmounted", "Mounted"])
     })))
 
   it.effect("ends a child its binding drops, and starts it again under a new key", () =>
@@ -146,13 +145,13 @@ describe("bound children", () => {
       yield* TestHost.settle
       root.send(ShelfMsg.Key({ key: "d" }))
       yield* TestHost.settle
-      Assert.strictEquals(root.text(), "count:0note")
-      Assert.equals(root.model()?.started, ["c", "d"])
-      Assert.equals(lifecycle(root, "/Shelf/Counter[c]"), ["Mounted", "Placed", "Unmounted"])
+      assert.strictEqual(root.text(), "count:0note")
+      assert.deepStrictEqual(root.model()?.started, ["c", "d"])
+      assert.deepStrictEqual(lifecycle(root, "/Shelf/Counter[c]"), ["Mounted", "Placed", "Unmounted"])
       root.send(ShelfMsg.Key({ key: undefined }))
       yield* TestHost.settle
-      Assert.strictEquals(root.text(), "")
-      Assert.equals(lifecycle(root, "/Shelf/Counter[d]"), ["Mounted", "Placed", "Unmounted"])
+      assert.strictEqual(root.text(), "")
+      assert.deepStrictEqual(lifecycle(root, "/Shelf/Counter[d]"), ["Mounted", "Placed", "Unmounted"])
     })))
 
   it.effect("moves a child's nodes to its new place in one render", () =>
@@ -164,32 +163,32 @@ describe("bound children", () => {
       const button = root.get(Locator.text("count:0", { exact: true }))
       root.send(ShelfMsg.Side({ left: false }))
       yield* TestHost.settle
-      Assert.strictEquals(root.get(Locator.text("count:0", { exact: true })), button)
-      Assert.strictEquals(root.get(Locator.tag("main")).children!.length, 0)
-      Assert.strictEquals(root.get(Locator.tag("aside")).children!.length, 1)
-      Assert.equals(lifecycle(root, "/Shelf/Counter[c]"), ["Mounted", "Placed"])
-      Assert.equals(lifecycle(root, "/Shelf/Counter[c]/Note[]"), ["Mounted"])
+      assert.strictEqual(root.get(Locator.text("count:0", { exact: true })), button)
+      assert.strictEqual(root.get(Locator.tag("main")).children!.length, 0)
+      assert.strictEqual(root.get(Locator.tag("aside")).children!.length, 1)
+      assert.deepStrictEqual(lifecycle(root, "/Shelf/Counter[c]"), ["Mounted", "Placed"])
+      assert.deepStrictEqual(lifecycle(root, "/Shelf/Counter[c]/Note[]"), ["Mounted"])
     })))
 
   it.effect("fails the parent that places one child twice in a render", () =>
     provideHost(Effect.gen(function*() {
       const root = yield* TestHost.mount(Twice, {})
       yield* TestHost.settle
-      Assert.strictEquals(root.text(), "down")
-      Assert.includes(Cause.pretty(failureOf(root)!.cause), "Counter[c]")
+      assert.strictEqual(root.text(), "down")
+      assert.include(Cause.pretty(failureOf(root)!.cause), "Counter[c]")
     })))
 
   it.effect("binds one child per key, and hands its key to onEmit", () =>
     provideHost(Effect.gen(function*() {
       const root = yield* TestHost.mount(Rows, {})
       yield* TestHost.settle
-      Assert.strictEquals(root.text(), "count:0note")
-      Assert.equals(root.model()?.started, ["a", "b"])
+      assert.strictEqual(root.text(), "count:0note")
+      assert.deepStrictEqual(root.model()?.started, ["a", "b"])
       root.send(RowsMsg.Keys({ keys: ["b", "c"] }))
       yield* TestHost.settle
-      Assert.equals(root.model()?.started, ["a", "b", "c"])
-      Assert.equals(lifecycle(root, "/Rows/Counter[a]"), ["Mounted", "Placed", "Unmounted"])
-      Assert.equals(lifecycle(root, "/Rows/Counter[b]"), ["Mounted"])
+      assert.deepStrictEqual(root.model()?.started, ["a", "b", "c"])
+      assert.deepStrictEqual(lifecycle(root, "/Rows/Counter[a]"), ["Mounted", "Placed", "Unmounted"])
+      assert.deepStrictEqual(lifecycle(root, "/Rows/Counter[b]"), ["Mounted"])
     })))
 
   it.effect("places nothing for a key its childMany doesn't bind, even one another binding has", () =>
@@ -216,9 +215,9 @@ describe("bound children", () => {
       })
       const root = yield* TestHost.mount(Two, {})
       yield* TestHost.settle
-      Assert.strictEquals(root.text(), "")
-      Assert.isUndefined(failureOf(root))
-      Assert.equals(asked, [])
+      assert.strictEqual(root.text(), "")
+      assert.isUndefined(failureOf(root))
+      assert.deepStrictEqual(asked, [])
     })))
 
   it.effect("starts loading a lazy child when bound, and shows a placement's fallback until it loads", () =>
@@ -239,12 +238,12 @@ describe("bound children", () => {
         view: (h, shown) => h.el("main", shown ? h.children.counter({ fallback: () => h.el("p", "loading") }) : null)
       })
       const root = yield* TestHost.mount(Parent, {})
-      Assert.strictEquals(loads, 1)
-      Assert.equals(root.pending(), [{ _tag: "Load", path: "/Parent/LazyCounter[c]", name: "LazyCounter" }])
+      assert.strictEqual(loads, 1)
+      assert.deepStrictEqual(root.pending(), [{ _tag: "Load", path: "/Parent/LazyCounter[c]", name: "LazyCounter" }])
       root.send(true)
       yield* TestHost.settle
-      Assert.equals(root.frames(), ["", "loading", "count:0note"])
-      Assert.strictEquals(loads, 1)
+      assert.deepStrictEqual(root.frames(), ["", "loading", "count:0note"])
+      assert.strictEqual(loads, 1)
     })))
 
   it.effect("shows a failed load, retries when bound again, and updates other placements showing the failure", () =>
@@ -271,15 +270,15 @@ describe("bound children", () => {
       const first = yield* TestHost.mount(Parent, {})
       const second = yield* TestHost.mount(Parent, {})
       yield* TestHost.settle
-      Assert.strictEquals(first.text(), "failed")
-      Assert.strictEquals(second.text(), "failed")
+      assert.strictEqual(first.text(), "failed")
+      assert.strictEqual(second.text(), "failed")
       first.send(false)
       yield* TestHost.settle
       first.send(true)
       yield* TestHost.settle
-      Assert.strictEquals(loads, 2)
-      Assert.strictEquals(first.text(), "count:0note")
-      Assert.strictEquals(second.text(), "count:0note")
+      assert.strictEqual(loads, 2)
+      assert.strictEqual(first.text(), "count:0note")
+      assert.strictEqual(second.text(), "count:0note")
     })))
 
   it.effect("resolves a feature child from its parent's Layers and starts it again under a keyed provide's new Layer", () =>
@@ -304,10 +303,10 @@ describe("bound children", () => {
       const Keyed = Component.provide(Room, { key: (_, room) => room, layer: (room) => Greeting.toLayer(word(room)) })
       const root = yield* TestHost.mount(Keyed, {})
       yield* TestHost.settle
-      Assert.strictEquals(root.text(), "a")
+      assert.strictEqual(root.text(), "a")
       root.send("b")
       yield* TestHost.settle
-      Assert.strictEquals(root.text(), "b")
+      assert.strictEqual(root.text(), "b")
     })))
 
   it.effect("change the Layer of one no view places when its Model changes the key", () =>
@@ -331,10 +330,10 @@ describe("bound children", () => {
       })
       const root = yield* TestHost.mount(Shell, {})
       yield* TestHost.settle
-      Assert.isUndefined(failureOf(root))
+      assert.isUndefined(failureOf(root))
       root.send(true)
       yield* TestHost.settle
-      Assert.strictEquals(root.text(), "b")
+      assert.strictEqual(root.text(), "b")
     })))
 })
 

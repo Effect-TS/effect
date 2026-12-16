@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Assert } from "effect/testing"
 import { BrowserHost, Html } from "effect/ui/html"
 import { ScrollArea, type ScrollAreaProps } from "effect/ui/kit"
 import { container, tick } from "./utils/document.ts"
@@ -82,8 +81,8 @@ describe("ScrollArea in a document", { concurrent: false }, () => {
         { overflowEdgeThreshold: { yStart: 10, yEnd: 10 } },
         { horizontal: true }
       )
-      Assert.isNull(barY())
-      Assert.isNull(corner())
+      assert.isNull(barY())
+      assert.isNull(corner())
 
       stubMetrics(viewport, {
         clientHeight: 100,
@@ -94,9 +93,9 @@ describe("ScrollArea in a document", { concurrent: false }, () => {
       viewport.dispatchEvent(new Event("scroll"))
       yield* tick
 
-      Assert.notNull(barY())
-      Assert.notNull(barX())
-      Assert.notNull(corner())
+      assert.isNotNull(barY())
+      assert.isNotNull(barX())
+      assert.isNotNull(corner())
 
       stubMetrics(barY()!, { offsetHeight: 100, offsetWidth: 12 })
       stubMetrics(barX()!, { offsetHeight: 10, offsetWidth: 100 })
@@ -104,40 +103,40 @@ describe("ScrollArea in a document", { concurrent: false }, () => {
       viewport.dispatchEvent(new Event("scroll"))
       yield* tick
 
-      Assert.strictEquals(
+      assert.strictEqual(
         root.style.getPropertyValue("--scroll-area-corner-width"),
         "12px"
       )
-      Assert.strictEquals(
+      assert.strictEqual(
         root.style.getPropertyValue("--scroll-area-corner-height"),
         "10px"
       )
-      Assert.strictEquals(
+      assert.strictEqual(
         barY()!.style.getPropertyValue("--scroll-area-thumb-height"),
         "22.5px"
       )
-      Assert.strictEquals(
+      assert.strictEqual(
         viewport.style.getPropertyValue("--scroll-area-overflow-y-start"),
         "150px"
       )
-      Assert.strictEquals(
+      assert.strictEqual(
         viewport.style.getPropertyValue("--scroll-area-overflow-y-end"),
         "150px"
       )
-      Assert.isTrue(root.hasAttribute("data-overflow-y-start"))
-      Assert.isTrue(root.hasAttribute("data-overflow-y-end"))
-      Assert.notStrictEquals(thumbY()!.style.transform, "")
+      assert.isTrue(root.hasAttribute("data-overflow-y-start"))
+      assert.isTrue(root.hasAttribute("data-overflow-y-end"))
+      assert.notStrictEqual(thumbY()!.style.transform, "")
 
       viewport.scrollTop = 5
       viewport.dispatchEvent(new Event("scroll"))
       yield* tick
-      Assert.isFalse(root.hasAttribute("data-overflow-y-start"))
-      Assert.isTrue(root.hasAttribute("data-overflow-y-end"))
+      assert.isFalse(root.hasAttribute("data-overflow-y-start"))
+      assert.isTrue(root.hasAttribute("data-overflow-y-end"))
 
       viewport.scrollTop = 1
       viewport.dispatchEvent(new Event("scroll"))
       yield* tick
-      Assert.strictEquals(
+      assert.strictEqual(
         viewport.style.getPropertyValue("--scroll-area-overflow-y-start"),
         "0px"
       )
@@ -174,7 +173,7 @@ describe("ScrollArea in a document", { concurrent: false }, () => {
         cancelable: true
       })
       barY()!.dispatchEvent(mouseDown)
-      Assert.isTrue(mouseDown.defaultPrevented)
+      assert.isTrue(mouseDown.defaultPrevented)
 
       barY()!.dispatchEvent(
         new PointerEvent("pointerdown", {
@@ -185,8 +184,8 @@ describe("ScrollArea in a document", { concurrent: false }, () => {
         })
       )
       yield* tick
-      Assert.strictEquals(viewport.scrollTop, 200)
-      Assert.strictEquals(viewport.style.scrollSnapType, "none")
+      assert.strictEqual(viewport.scrollTop, 200)
+      assert.strictEqual(viewport.style.scrollSnapType, "none")
 
       thumbY()!.dispatchEvent(
         new PointerEvent("pointermove", {
@@ -198,8 +197,8 @@ describe("ScrollArea in a document", { concurrent: false }, () => {
         })
       )
       yield* tick
-      Assert.strictEquals(viewport.scrollTop, 300)
-      Assert.isTrue(barY()!.hasAttribute("data-scrolling"))
+      assert.strictEqual(viewport.scrollTop, 300)
+      assert.isTrue(barY()!.hasAttribute("data-scrolling"))
 
       thumbY()!.dispatchEvent(
         new PointerEvent("pointermove", {
@@ -211,9 +210,9 @@ describe("ScrollArea in a document", { concurrent: false }, () => {
         })
       )
       yield* tick
-      Assert.strictEquals(viewport.scrollTop, 300)
-      Assert.strictEquals(viewport.style.scrollSnapType, "y mandatory")
-      Assert.isFalse(barY()!.hasAttribute("data-scrolling"))
+      assert.strictEqual(viewport.scrollTop, 300)
+      assert.strictEqual(viewport.style.scrollSnapType, "y mandatory")
+      assert.isFalse(barY()!.hasAttribute("data-scrolling"))
 
       const wheelMid = new WheelEvent("wheel", {
         deltaY: 50,
@@ -221,8 +220,8 @@ describe("ScrollArea in a document", { concurrent: false }, () => {
         cancelable: true
       })
       barY()!.dispatchEvent(wheelMid)
-      Assert.isTrue(wheelMid.defaultPrevented)
-      Assert.strictEquals(viewport.scrollTop, 350)
+      assert.isTrue(wheelMid.defaultPrevented)
+      assert.strictEqual(viewport.scrollTop, 350)
 
       viewport.scrollTop = 400
       const wheelEdge = new WheelEvent("wheel", {
@@ -231,7 +230,7 @@ describe("ScrollArea in a document", { concurrent: false }, () => {
         cancelable: true
       })
       barY()!.dispatchEvent(wheelEdge)
-      Assert.isFalse(wheelEdge.defaultPrevented)
+      assert.isFalse(wheelEdge.defaultPrevented)
 
       thumbY()!.dispatchEvent(
         new PointerEvent("pointerdown", {
@@ -242,13 +241,13 @@ describe("ScrollArea in a document", { concurrent: false }, () => {
         })
       )
       yield* tick
-      Assert.strictEquals(viewport.style.scrollSnapType, "none")
+      assert.strictEqual(viewport.style.scrollSnapType, "none")
 
       stubMetrics(viewport, { clientHeight: 100, scrollHeight: 100 })
       viewport.dispatchEvent(new Event("scroll"))
       yield* tick
-      Assert.isNull(barY())
-      Assert.strictEquals(viewport.style.scrollSnapType, "y mandatory")
+      assert.isNull(barY())
+      assert.strictEqual(viewport.style.scrollSnapType, "y mandatory")
     }))
 
   it.effect("tracks user scroll timer and ignores programmatic scrolls", () =>
@@ -267,8 +266,8 @@ describe("ScrollArea in a document", { concurrent: false }, () => {
       viewport.scrollLeft = 30
       viewport.dispatchEvent(new Event("scroll"))
       yield* tick
-      Assert.isFalse(root.hasAttribute("data-scrolling"))
-      Assert.isFalse(barX()!.hasAttribute("data-scrolling"))
+      assert.isFalse(root.hasAttribute("data-scrolling"))
+      assert.isFalse(barX()!.hasAttribute("data-scrolling"))
 
       viewport.dispatchEvent(
         new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })
@@ -276,12 +275,12 @@ describe("ScrollArea in a document", { concurrent: false }, () => {
       viewport.scrollTop = 80
       viewport.dispatchEvent(new Event("scroll"))
       yield* tick
-      Assert.isTrue(root.hasAttribute("data-scrolling"))
-      Assert.isTrue(barY()!.hasAttribute("data-scrolling"))
-      Assert.isFalse(barX()!.hasAttribute("data-scrolling"))
+      assert.isTrue(root.hasAttribute("data-scrolling"))
+      assert.isTrue(barY()!.hasAttribute("data-scrolling"))
+      assert.isFalse(barX()!.hasAttribute("data-scrolling"))
 
       yield* wait(550)
       yield* tick
-      Assert.isFalse(root.hasAttribute("data-scrolling"))
+      assert.isFalse(root.hasAttribute("data-scrolling"))
     }))
 })

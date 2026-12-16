@@ -1,8 +1,8 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Deferred, type Duration, Effect, Fiber, Latch, Layer } from "effect"
 import { DevTools, DevToolsClient } from "effect/devtools"
 import { Socket } from "effect/socket"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 
 const refused = Effect.fail(
   new Socket.SocketError({
@@ -63,7 +63,7 @@ describe("DevToolsClient", () => {
       )
 
       yield* TestClock.adjust("100 millis")
-      Assert.isTrue(yield* Deferred.isDone(built))
+      assert.isTrue(yield* Deferred.isDone(built))
     }))
 
   it.effect("closes its scope while the endpoint remains unavailable", () =>
@@ -88,7 +88,7 @@ describe("DevToolsClient", () => {
       yield* TestClock.adjust("2 seconds")
       yield* Fiber.join(fiber)
 
-      Assert.isTrue(closedDuringOutage)
+      assert.isTrue(closedDuringOutage)
     }))
 
   for (const scenario of ["healthy", "startup refusal", "connection loss"] as const) {
@@ -138,7 +138,7 @@ describe("DevToolsClient", () => {
         yield* TestClock.adjust("2 minutes")
         yield* Fiber.join(fiber)
 
-        Assert.equals(spans.map((span) => span.status._tag), ["Started", "Ended"])
+        assert.deepStrictEqual(spans.map((span) => span.status._tag), ["Started", "Ended"])
       }))
   }
 
@@ -203,6 +203,6 @@ describe("DevToolsClient", () => {
         )
       )
 
-      Assert.equals(spans.map((span) => span.status._tag), ["Started", "Ended"])
+      assert.deepStrictEqual(spans.map((span) => span.status._tag), ["Started", "Ended"])
     }))
 })

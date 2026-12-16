@@ -1,4 +1,4 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Redacted } from "effect"
 import type * as EventLog from "effect/eventlog/EventLog"
 import {
@@ -6,7 +6,6 @@ import {
   makeGetIdentityRootSecretMaterial,
   SigningDerivationLabelV1
 } from "effect/eventlog/internal/identityRootSecretDerivation"
-import { Assert } from "effect/testing"
 
 const makeIdentity = (options: {
   readonly publicKey: string
@@ -48,11 +47,11 @@ describe("EventLog root secret derivation", () => {
         rootSecret
       }))
 
-      Assert.isTrue(EncryptionDerivationLabelV1.includes("/v1/"))
-      Assert.isTrue(SigningDerivationLabelV1.includes("/v1/"))
-      Assert.equals(first.encryptionKeyMaterial, second.encryptionKeyMaterial)
-      Assert.equals(first.signingPublicKey, second.signingPublicKey)
-      Assert.equals(Redacted.value(first.signingPrivateKey), Redacted.value(second.signingPrivateKey))
+      assert.strictEqual(EncryptionDerivationLabelV1.includes("/v1/"), true)
+      assert.strictEqual(SigningDerivationLabelV1.includes("/v1/"), true)
+      assert.deepStrictEqual(first.encryptionKeyMaterial, second.encryptionKeyMaterial)
+      assert.deepStrictEqual(first.signingPublicKey, second.signingPublicKey)
+      assert.deepStrictEqual(Redacted.value(first.signingPrivateKey), Redacted.value(second.signingPrivateKey))
     }))
 
   it.effect("uses versioned, domain-separated labels for encryption and signing", () =>
@@ -65,8 +64,8 @@ describe("EventLog root secret derivation", () => {
 
       const signingSeed = extractSigningSeedFromPkcs8(Redacted.value(derived.signingPrivateKey))
 
-      Assert.isFalse(equalBytes(derived.encryptionKeyMaterial, signingSeed))
-      Assert.notStrictEquals(EncryptionDerivationLabelV1, SigningDerivationLabelV1)
+      assert.strictEqual(equalBytes(derived.encryptionKeyMaterial, signingSeed), false)
+      assert.notStrictEqual(EncryptionDerivationLabelV1, SigningDerivationLabelV1)
     }))
 
   it.effect("memoizes derived material for the same identity instance", () =>
@@ -80,7 +79,7 @@ describe("EventLog root secret derivation", () => {
       const first = yield* derive(identity)
       const second = yield* derive(identity)
 
-      Assert.strictEquals(first, second)
-      Assert.strictEquals(first.encryptionKey, second.encryptionKey)
+      assert.strictEqual(first, second)
+      assert.strictEqual(first.encryptionKey, second.encryptionKey)
     }))
 })

@@ -1,6 +1,5 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Assert } from "effect/testing"
 import { makeCluster } from "./harness.ts"
 
 describe("Cloudflare cluster integration | Entity DurableObjectSqlClient", () => {
@@ -11,9 +10,9 @@ describe("Cloudflare cluster integration | Entity DurableObjectSqlClient", () =>
         const cluster = yield* makeCluster
 
         const appended = yield* cluster.fetchJson("/journal/append?id=one&entries=a,b")
-        Assert.equals(appended, { _tag: "Success", value: 2 })
-        Assert.equals(yield* cluster.fetchJson("/journal/list?id=one"), { entries: ["a", "b"] })
-        Assert.equals(
+        assert.deepStrictEqual(appended, { _tag: "Success", value: 2 })
+        assert.deepStrictEqual(yield* cluster.fetchJson("/journal/list?id=one"), { entries: ["a", "b"] })
+        assert.deepStrictEqual(
           yield* cluster.fetchJson("/journal/list?id=two"),
           { entries: [] },
           "Rows leaked into another entity's Durable Object"
@@ -21,7 +20,7 @@ describe("Cloudflare cluster integration | Entity DurableObjectSqlClient", () =>
 
         yield* cluster.restart
 
-        Assert.equals(
+        assert.deepStrictEqual(
           yield* cluster.fetchJson("/journal/list?id=one"),
           { entries: ["a", "b"] },
           "Handler rows did not survive the isolate restart"
@@ -35,17 +34,17 @@ describe("Cloudflare cluster integration | Entity DurableObjectSqlClient", () =>
       const cluster = yield* makeCluster
 
       const failed = yield* cluster.fetchJson("/journal/append?id=rollback&entries=a,b&fail=true")
-      Assert.strictEquals(failed._tag, "Failure")
-      Assert.includes(failed.cause, "rejected")
-      Assert.equals(
+      assert.strictEqual(failed._tag, "Failure")
+      assert.include(failed.cause, "rejected")
+      assert.deepStrictEqual(
         yield* cluster.fetchJson("/journal/list?id=rollback"),
         { entries: [] },
         "A failed transaction left partial rows behind"
       )
 
       const appended = yield* cluster.fetchJson("/journal/append?id=rollback&entries=c,d")
-      Assert.equals(appended, { _tag: "Success", value: 2 })
-      Assert.equals(yield* cluster.fetchJson("/journal/list?id=rollback"), { entries: ["c", "d"] })
+      assert.deepStrictEqual(appended, { _tag: "Success", value: 2 })
+      assert.deepStrictEqual(yield* cluster.fetchJson("/journal/list?id=rollback"), { entries: ["c", "d"] })
     }), 60_000)
 
   it.effect("keeps another handler's stored reply out of a rolled-back transaction", () =>
@@ -53,10 +52,10 @@ describe("Cloudflare cluster integration | Entity DurableObjectSqlClient", () =>
       const cluster = yield* makeCluster
 
       const result = yield* cluster.fetchJson("/coordinated/release?id=gate")
-      Assert.strictEquals(result.released._tag, "Failure")
-      Assert.includes(result.released.cause, "rejected")
-      Assert.strictEquals(result.waited, "released")
-      Assert.equals(
+      assert.strictEqual(result.released._tag, "Failure")
+      assert.include(result.released.cause, "rejected")
+      assert.strictEqual(result.waited, "released")
+      assert.deepStrictEqual(
         result.rows.map((row: { readonly message_id: string; readonly processed: number }) => [
           row.message_id,
           row.processed

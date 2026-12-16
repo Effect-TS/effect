@@ -1,4 +1,4 @@
-import { it } from "@effect/vitest"
+import { assert, expect, it } from "@effect/vitest"
 import { Context, Effect, Layer, Schema, Stream, Struct } from "effect"
 import {
   FetchHttpClient,
@@ -10,7 +10,7 @@ import {
   HttpServerRequest,
   HttpServerResponse
 } from "effect/http"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 
 const Todo = Schema.Struct({
   userId: Schema.Number,
@@ -110,7 +110,7 @@ const TestServerLayer = Layer.unwrap(Effect.promise(() =>
         const response = yield* HttpClient.get("/").pipe(
           Effect.flatMap((_) => _.text)
         )
-        Assert.strictEquals(response, "test")
+        expect(response).toBe("test")
       }).pipe(Effect.provide(testLayer)))
 
     it.effect("followRedirects", () =>
@@ -120,11 +120,11 @@ const TestServerLayer = Layer.unwrap(Effect.promise(() =>
         )
         const response = yield* client.get("/redirect")
         // Fetch follows redirects natively and retains the original request.
-        Assert.strictEquals(new URL(response.request.url).pathname, "/redirect")
-        Assert.strictEquals(new URL(response.url).pathname, "/")
-        Assert.strictEquals(new URL(response.url).search, "?value=a%23b")
-        Assert.strictEquals(new URL(response.url).hash, "")
-        Assert.strictEquals(yield* response.text, "test")
+        expect(new URL(response.request.url).pathname).toBe("/redirect")
+        expect(new URL(response.url).pathname).toBe("/")
+        assert.strictEqual(new URL(response.url).search, "?value=a%23b")
+        assert.strictEqual(new URL(response.url).hash, "")
+        expect(yield* response.text).toBe("test")
       }).pipe(Effect.provide(testLayer)))
 
     it.effect("followRedirects with manual fetch redirects", () =>
@@ -133,9 +133,9 @@ const TestServerLayer = Layer.unwrap(Effect.promise(() =>
           HttpClient.followRedirects()
         )
         const response = yield* client.get("/redirect")
-        Assert.strictEquals(new URL(response.request.url).pathname, "/")
-        Assert.strictEquals(new URL(response.url).search, "?value=a%23b")
-        Assert.strictEquals(yield* response.text, "test")
+        expect(new URL(response.request.url).pathname).toBe("/")
+        assert.strictEqual(new URL(response.url).search, "?value=a%23b")
+        expect(yield* response.text).toBe("test")
       }).pipe(
         Effect.provide(testLayer),
         Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" })
@@ -150,7 +150,7 @@ const TestServerLayer = Layer.unwrap(Effect.promise(() =>
           Stream.decodeText(),
           Stream.mkString
         )
-        Assert.strictEquals(response, "test")
+        expect(response).toBe("test")
       }).pipe(Effect.provide(testLayer)))
 
     it.effect("jsonplaceholder", () =>
@@ -159,7 +159,7 @@ const TestServerLayer = Layer.unwrap(Effect.promise(() =>
         const response = yield* jp.client.get("/todos/1").pipe(
           Effect.flatMap(HttpClientResponse.schemaBodyJson(Todo))
         )
-        Assert.strictEquals(response.id, 1)
+        expect(response.id).toBe(1)
       }).pipe(Effect.provide(testLayer)))
 
     it.effect("jsonplaceholder schemaBodyJson", () =>
@@ -170,7 +170,7 @@ const TestServerLayer = Layer.unwrap(Effect.promise(() =>
           title: "test",
           completed: false
         })
-        Assert.strictEquals(response.title, "test")
+        expect(response.title).toBe("test")
       }).pipe(Effect.provide(testLayer)))
 
     it.effect("head request with schemaJson", () =>
@@ -181,7 +181,7 @@ const TestServerLayer = Layer.unwrap(Effect.promise(() =>
             HttpClientResponse.schemaJson(Schema.Struct({ status: Schema.Literal(200) }))
           )
         )
-        Assert.equals(response, { status: 200 })
+        expect(response).toEqual({ status: 200 })
       }).pipe(Effect.provide(testLayer)))
 
     it.effect("interrupt", () =>
@@ -194,13 +194,13 @@ const TestServerLayer = Layer.unwrap(Effect.promise(() =>
           Effect.catchTag("TimeoutError", () => Effect.succeedNone),
           TestClock.withLive
         )
-        Assert.equals(response._tag, "None")
+        expect(response._tag).toEqual("None")
       }).pipe(Effect.provide(testLayer)))
 
     it.effect("close early", () =>
       Effect.gen(function*() {
         const response = yield* HttpClient.get("/stream")
-        Assert.strictEquals(response.status, 200)
+        expect(response.status).toBe(200)
       }).pipe(Effect.provide(testLayer)))
   })
 })

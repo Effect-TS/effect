@@ -1,7 +1,6 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Result, Schema } from "effect"
 import * as Arbitrary from "effect/Arbitrary"
-import { Assert } from "effect/testing"
 
 describe("Arbitrary shared shrink contexts", () => {
   const field = Arbitrary.schema(Schema.Literals([8, 1]), { shrink: (n) => n === 8 ? [1] as const : [] })
@@ -29,12 +28,12 @@ describe("Arbitrary shared shrink contexts", () => {
           return value[0] !== 8
         }
         const result = yield* Arbitrary.checkEffect(arbitrary, property, { runs: 1, seed, maxShrinks: 100 })
-        Assert.strictEquals(result._tag, "Falsified")
+        assert.strictEqual(result._tag, "Falsified")
         if (result._tag === "Falsified") {
-          Assert.equals(result.initialInput, initial)
-          Assert.equals(result.shrunkInput, [8, 1])
-          Assert.isTrue(seen.some(([a, b]) => a === 1 && b === 1))
-          Assert.equals(yield* Arbitrary.checkEffect(arbitrary, property, { replay: result.replay }), result)
+          assert.deepStrictEqual(result.initialInput, initial)
+          assert.deepStrictEqual(result.shrunkInput, [8, 1])
+          assert.isTrue(seen.some(([a, b]) => a === 1 && b === 1))
+          assert.deepStrictEqual(yield* Arbitrary.checkEffect(arbitrary, property, { replay: result.replay }), result)
         }
       }))
   }
@@ -61,11 +60,11 @@ describe("Arbitrary shared shrink contexts", () => {
           .map((value) => JSON.stringify(value))
         const property = (value: ReadonlyArray<ReadonlyArray<number>>) => !failures.includes(JSON.stringify(value))
         const result = yield* Arbitrary.checkEffect(arbitrary, property, { runs: 1, size: 3, seed })
-        Assert.strictEquals(result._tag, "Falsified")
+        assert.strictEqual(result._tag, "Falsified")
         if (result._tag === "Falsified") {
-          Assert.equals(result.initialInput, initial)
-          Assert.equals(result.shrunkInput, [[1, 1], [0, 8]])
-          Assert.equals(yield* Arbitrary.checkEffect(arbitrary, property, { replay: result.replay }), result)
+          assert.deepStrictEqual(result.initialInput, initial)
+          assert.deepStrictEqual(result.shrunkInput, [[1, 1], [0, 8]])
+          assert.deepStrictEqual(yield* Arbitrary.checkEffect(arbitrary, property, { replay: result.replay }), result)
         }
       }))
   }
@@ -80,8 +79,8 @@ describe("Arbitrary shared shrink contexts", () => {
       const options = { runs: 1, count: 1, seed: 13, size: 2 }
       const [initial] = yield* Arbitrary.sampleEffect(record, options)
       const [firstKey, secondKey] = Object.keys(initial)
-      Assert.notStrictEquals(firstKey, "a")
-      Assert.notStrictEquals(secondKey, "a")
+      assert.notStrictEqual(firstKey, "a")
+      assert.notStrictEqual(secondKey, "a")
       // Reject changing the first key alone. Exploring that branch tries the
       // second key's "a" candidate too, which must remain available at the root.
       const arbitrary = record.pipe(
@@ -90,15 +89,15 @@ describe("Arbitrary shared shrink contexts", () => {
         )
       )
       const property = (value: Record<string, null>) => {
-        Assert.isTrue(Schema.is(schema)(value))
+        assert.isTrue(Schema.is(schema)(value))
         return !Object.hasOwn(value, firstKey)
       }
       const result = yield* Arbitrary.checkEffect(arbitrary, property, { ...options, maxShrinks: 100 })
-      Assert.strictEquals(result._tag, "Falsified")
+      assert.strictEqual(result._tag, "Falsified")
       if (result._tag === "Falsified") {
-        Assert.equals(result.initialInput, initial)
-        Assert.equals(result.shrunkInput, { [firstKey]: null, a: null })
-        Assert.equals(yield* Arbitrary.checkEffect(arbitrary, property, { replay: result.replay }), result)
+        assert.deepStrictEqual(result.initialInput, initial)
+        assert.deepStrictEqual(result.shrunkInput, { [firstKey]: null, a: null })
+        assert.deepStrictEqual(yield* Arbitrary.checkEffect(arbitrary, property, { replay: result.replay }), result)
       }
     }))
 
@@ -109,10 +108,10 @@ describe("Arbitrary shared shrink contexts", () => {
         Arbitrary.filter((value) => value[0] === 1)
       )
       const result = yield* Arbitrary.checkEffect(arbitrary, () => false, { runs: 1, seed: 198, maxShrinks: 100 })
-      Assert.strictEquals(result._tag, "Falsified")
+      assert.strictEqual(result._tag, "Falsified")
       if (result._tag === "Falsified") {
-        Assert.equals(result.initialInput, [1, 1, 1, 1, 1, 1, 1])
-        Assert.equals(result.shrunkInput, [1, 0, 0, 0, 0, 0, 0])
+        assert.deepStrictEqual(result.initialInput, [1, 1, 1, 1, 1, 1, 1])
+        assert.deepStrictEqual(result.shrunkInput, [1, 0, 0, 0, 0, 0, 0])
       }
     }))
 })

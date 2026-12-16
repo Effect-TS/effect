@@ -1,7 +1,6 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import * as McpProtocol from "effect/ai/McpProtocol"
 import * as Effect from "effect/Effect"
-import { Assert } from "effect/testing"
 import * as BaseProtocolTest from "./McpConformance/BaseProtocolTest.ts"
 import * as LifecycleTest from "./McpConformance/LifecycleTest.ts"
 import * as LoggingTest from "./McpConformance/LoggingTest.ts"
@@ -41,7 +40,7 @@ it.layer(testLayer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
           const test = yield* McpConformance.McpConformance
           const initialized = yield* test.initialize({ server: "features" })
 
-          Assert.notHasProperty(initialized.message.result.capabilities, "completions")
+          assert.notProperty(initialized.message.result.capabilities, "completions")
         }))
     })
   })

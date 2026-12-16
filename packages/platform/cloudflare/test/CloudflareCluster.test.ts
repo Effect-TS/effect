@@ -4,13 +4,13 @@ import {
   CurrentReplyRegistry,
   makeReplyRegistry
 } from "@effect/platform-cloudflare/internal/entityReply"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Cause, Context, DateTime, Effect, Exit, Fiber, Layer, PrimaryKey, Schema, Stream } from "effect"
 import { ClusterSchema, DeliverAt, Entity, EntityProxy, EntityProxyServer, Sharding } from "effect/cluster"
 import { PersistenceError } from "effect/cluster/ClusterError"
 import { Headers } from "effect/http"
 import { Rpc, RpcMiddleware, RpcSchema, RpcTest } from "effect/rpc"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 import * as v8 from "node:v8"
 import * as vm from "node:vm"
 
@@ -164,14 +164,14 @@ describe("CloudflareCluster", () => {
           Effect.provide(CloudflareCluster.layer(options))
         )
       )
-      Assert.strictEquals(result, "pong")
+      assert.strictEqual(result, "pong")
     })
 
     it.effect("keeps working after the scope it was obtained in closes", () =>
       Effect.gen(function*() {
         const makeClient = yield* Effect.scoped(User.client)
         const result = yield* makeClient("42").Ping(void 0)
-        Assert.strictEquals(result, "pong")
+        assert.strictEqual(result, "pong")
       }).pipe(Effect.provide(CloudflareCluster.layer(makeOptions(pongStub()).options))))
 
     it.effect("returns a Dequeue for a streaming RPC with asQueue: true", () => {
@@ -194,7 +194,7 @@ describe("CloudflareCluster", () => {
         const makeClient = yield* Numbers.client
         const queue = yield* makeClient("42").Count(void 0, { asQueue: true })
         const values = yield* Stream.runCollect(Stream.fromQueue(queue))
-        Assert.equals(values, [1, 2])
+        assert.deepStrictEqual(values, [1, 2])
       }).pipe(Effect.provide(CloudflareCluster.layer(makeOptions(stub).options)))
     })
 
@@ -206,7 +206,7 @@ describe("CloudflareCluster", () => {
           Effect.timeout("1 second"),
           TestClock.withLive
         )
-        Assert.instanceOf(error, PersistenceError)
+        assert.instanceOf(error, PersistenceError)
       }).pipe(Effect.provide(CloudflareCluster.layer(
         makeOptions(replyingStub((requestId) => [
           { _tag: "Chunk", requestId, id: "chunk", sequence: 0, values: [1] }
@@ -227,8 +227,8 @@ describe("CloudflareCluster", () => {
       )
       return Effect.gen(function*() {
         const makeClient = yield* Stamped.client
-        Assert.strictEquals(yield* makeClient("42").Ping(void 0), "pong")
-        Assert.strictEquals(envelopes[0].headers["x-stamp"], "layer")
+        assert.strictEqual(yield* makeClient("42").Ping(void 0), "pong")
+        assert.strictEqual(envelopes[0].headers["x-stamp"], "layer")
       }).pipe(Effect.provide(CloudflareCluster.layer(makeOptions(stub).options).pipe(Layer.provide(StampClient))))
     })
   })
@@ -267,8 +267,8 @@ describe("CloudflareCluster", () => {
         const client = yield* RpcTest.makeClient(proxy)
         const result = yield* client["User.Ping"]({ entityId: "proxy:id", payload: undefined })
 
-        Assert.strictEquals(result, "pong")
-        Assert.equals(entityNamespace.names, ["4:Userproxy:id"])
+        assert.strictEqual(result, "pong")
+        assert.deepStrictEqual(entityNamespace.names, ["4:Userproxy:id"])
       }).pipe(
         Effect.provide(EntityProxyServer.layerRpcHandlers(User)),
         Effect.provide(CloudflareCluster.layer(options))
@@ -308,10 +308,10 @@ describe("CloudflareCluster", () => {
       return Effect.gen(function*() {
         const makeClient = yield* User.client
         const result = yield* makeClient("42").Ping(void 0)
-        Assert.strictEquals(result, "pong")
-        Assert.match(envelopes[0].requestId, /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
-        Assert.strictEquals(envelopes[0].address.entityType, "User")
-        Assert.strictEquals(envelopes[0].address.entityId, "42")
+        assert.strictEqual(result, "pong")
+        assert.match(envelopes[0].requestId, /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+        assert.strictEqual(envelopes[0].address.entityType, "User")
+        assert.strictEqual(envelopes[0].address.entityId, "42")
       }).pipe(Effect.provide(CloudflareCluster.layer(options)))
     })
 
@@ -325,7 +325,7 @@ describe("CloudflareCluster", () => {
       })
       const stub = {
         invoke(envelopeText: string, _discard: boolean, delivery: { readonly replyTo?: string }) {
-          Assert.strictEquals(delivery.replyTo, "6:Callerone")
+          assert.strictEqual(delivery.replyTo, "6:Callerone")
           clientRequestIds.push(JSON.parse(envelopeText).requestId)
           return new Promise<any>((resolve) => {
             pending.push(resolve)
@@ -369,12 +369,12 @@ describe("CloudflareCluster", () => {
               exit: { _tag: "Success", value: "callback" }
             })
           )
-          Assert.isTrue(delivered)
+          assert.isTrue(delivered)
         }
         for (const resolve of pending) resolve({ _tag: "Success", requestId: storageRequestId, replies: [] })
 
-        Assert.equals(yield* Fiber.join(first), "callback")
-        Assert.equals(yield* Fiber.join(second), "callback")
+        assert.deepStrictEqual(yield* Fiber.join(first), "callback")
+        assert.deepStrictEqual(yield* Fiber.join(second), "callback")
       }).pipe(Effect.provide(CloudflareCluster.layer(options)))
     })
 
@@ -401,9 +401,11 @@ describe("CloudflareCluster", () => {
         const makeClient = yield* Scheduled.client
         const client = makeClient("one")
         const deliverAt = Date.now() + 60_000
-        Assert.isExitFailure(yield* client.Unkeyed({ deliverAt }).pipe(Effect.exit))
-        Assert.isExitFailure(yield* client.Stream({ deliverAt, id: "stream" }).pipe(Stream.runDrain, Effect.exit))
-        Assert.strictEquals(invoked, 0)
+        assert.isTrue(Exit.isFailure(yield* client.Unkeyed({ deliverAt }).pipe(Effect.exit)))
+        assert.isTrue(
+          Exit.isFailure(yield* client.Stream({ deliverAt, id: "stream" }).pipe(Stream.runDrain, Effect.exit))
+        )
+        assert.strictEqual(invoked, 0)
       }).pipe(Effect.provide(CloudflareCluster.layer(options)))
     })
 
@@ -432,8 +434,8 @@ describe("CloudflareCluster", () => {
           Effect.provideService(CurrentReplyRegistry, registry),
           Effect.exit
         )
-        Assert.isExitFailure(exit)
-        Assert.isFalse(registry.deliver("original-tell", "unused"))
+        assert.isTrue(Exit.isFailure(exit))
+        assert.isFalse(registry.deliver("original-tell", "unused"))
       }).pipe(Effect.provide(CloudflareCluster.layer(options)))
     })
 
@@ -479,9 +481,9 @@ describe("CloudflareCluster", () => {
           yield* client.Ping(void 0)
         }
 
-        Assert.isFalse(yield* sharding.reset(requestIds[0] as any))
-        Assert.isTrue(yield* sharding.reset(requestIds.at(-1)! as any))
-        Assert.equals(resets, [requestIds.at(-1)])
+        assert.isFalse(yield* sharding.reset(requestIds[0] as any))
+        assert.isTrue(yield* sharding.reset(requestIds.at(-1)! as any))
+        assert.deepStrictEqual(resets, [requestIds.at(-1)])
       }).pipe(Effect.provide(CloudflareCluster.layer(options)))
     })
 
@@ -506,9 +508,9 @@ describe("CloudflareCluster", () => {
         const makeClient = yield* PersistedUser.client
         const error = yield* withTestClock(Effect.flip(makeClient("42").Ping(void 0)))
 
-        Assert.instanceOf(error, PersistenceError)
-        Assert.greaterThan(invokedOn.length, 1)
-        Assert.strictEquals(new Set(invokedOn).size, invokedOn.length)
+        assert.instanceOf(error, PersistenceError)
+        assert.isAbove(invokedOn.length, 1)
+        assert.strictEqual(new Set(invokedOn).size, invokedOn.length)
       }).pipe(Effect.provide(CloudflareCluster.layer(options)))
     })
 
@@ -525,8 +527,8 @@ describe("CloudflareCluster", () => {
         const makeClient = yield* User.client
         const error = yield* withTestClock(Effect.flip(makeClient("42").Ping(void 0)))
 
-        Assert.instanceOf(error, PersistenceError)
-        Assert.strictEquals(invoked, 1)
+        assert.instanceOf(error, PersistenceError)
+        assert.strictEqual(invoked, 1)
       }).pipe(Effect.provide(CloudflareCluster.layer(makeOptions(stub).options)))
     })
 
@@ -560,7 +562,7 @@ describe("CloudflareCluster", () => {
         yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 0)))
         yield* Fiber.interrupt(fiber)
 
-        Assert.equals(interrupts, [])
+        assert.deepStrictEqual(interrupts, [])
       }).pipe(Effect.provide(CloudflareCluster.layer(options)))
     })
 
@@ -588,12 +590,12 @@ describe("CloudflareCluster", () => {
           return Context.make(Marker, marker)
         }
         for (let index = 0; index < outcomes.length; index++) {
-          Assert.isExitFailure(yield* Effect.exit(client.Ping(void 0, { context: tracked() })))
+          assert.isTrue(Exit.isFailure(yield* Effect.exit(client.Ping(void 0, { context: tracked() }))))
         }
         yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 0)))
         forceGc!()
 
-        Assert.equals(refs.map((ref) => ref.deref() === undefined), [true, true, true])
+        assert.deepStrictEqual(refs.map((ref) => ref.deref() === undefined), [true, true, true])
       }).pipe(Effect.provide(CloudflareCluster.layer(makeOptions(stub).options)))
     })
 
@@ -602,8 +604,8 @@ describe("CloudflareCluster", () => {
         const sharding = yield* Sharding.Sharding
         const exit = yield* Effect.exit(sharding.getSnowflake)
 
-        Assert.isTrue(Exit.isFailure(exit) && Cause.hasDies(exit.cause))
-        Assert.match(String(Cause.squash((exit as Exit.Failure<never, never>).cause)), /not supported/)
+        assert.isTrue(Exit.isFailure(exit) && Cause.hasDies(exit.cause))
+        assert.match(String(Cause.squash((exit as Exit.Failure<never, never>).cause)), /not supported/)
       }).pipe(Effect.provide(CloudflareCluster.layer(makeOptions().options))))
 
     it.effect("fails for an entity type not bound at Worker init", () =>
@@ -613,8 +615,8 @@ describe("CloudflareCluster", () => {
           Effect.provide(CloudflareCluster.layer(options)),
           Effect.exit
         )
-        Assert.isExitFailure(exit)
-        Assert.equals(entityNamespace.names, [])
+        assert.isTrue(Exit.isFailure(exit))
+        assert.deepStrictEqual(entityNamespace.names, [])
       }))
 
     it.effect("ignores duplicate handler registration", () =>
@@ -636,7 +638,7 @@ describe("CloudflareCluster", () => {
             Layer.provide(CloudflareCluster.layer(options))
           )
         ).pipe(Effect.exit)
-        Assert.isExitFailure(exit)
+        assert.isTrue(Exit.isFailure(exit))
       }))
   })
 })

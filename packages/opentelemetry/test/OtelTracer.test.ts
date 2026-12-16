@@ -19,7 +19,6 @@ import * as HttpRouter from "effect/http/HttpRouter"
 import * as HttpServerResponse from "effect/http/HttpServerResponse"
 import * as Layer from "effect/Layer"
 import * as Option from "effect/Option"
-import { Assert } from "effect/testing"
 import * as EffectTracer from "effect/Tracer"
 import * as Version from "effect/Version"
 
@@ -42,8 +41,8 @@ describe("Tracer", () => {
     return Effect.gen(function*() {
       yield* Effect.void.pipe(Effect.withSpan("test"))
       const scope = exporter.getFinishedSpans()[0]!.instrumentationScope
-      Assert.strictEquals(scope.name, "effect")
-      Assert.strictEquals(scope.version, Version.getCurrentVersion())
+      assert.strictEqual(scope.name, "effect")
+      assert.strictEqual(scope.version, Version.getCurrentVersion())
     }).pipe(Effect.provide(layer))
   })
 
@@ -80,9 +79,9 @@ describe("Tracer", () => {
           })
       )
       const rootContext = rootOtel.spanContext()
-      Assert.strictEquals(root.sampled, false)
-      Assert.isTrue(OtelApi.trace.isSpanContextValid(rootContext))
-      Assert.strictEquals(rootContext.traceFlags, OtelApi.TraceFlags.NONE)
+      assert.strictEqual(root.sampled, false)
+      assert.isTrue(OtelApi.trace.isSpanContextValid(rootContext))
+      assert.strictEqual(rootContext.traceFlags, OtelApi.TraceFlags.NONE)
 
       const [[child, childOtel], [grandchild, grandchildOtel]] = yield* Effect.gen(function*() {
         const outer = yield* Effect.all([Effect.currentSpan, OtelTracer.currentOtelSpan])
@@ -94,17 +93,17 @@ describe("Tracer", () => {
 
       for (const [span, otelSpan] of [[child, childOtel], [grandchild, grandchildOtel]] as const) {
         const spanContext = otelSpan.spanContext()
-        Assert.strictEquals(span.sampled, false)
-        Assert.isTrue(OtelApi.trace.isSpanContextValid(spanContext))
-        Assert.strictEquals(spanContext.traceFlags, OtelApi.TraceFlags.NONE)
-        Assert.strictEquals(spanContext.traceId, parentTraceId)
-        Assert.strictEquals(spanContext.traceState?.serialize(), "vendor=1")
+        assert.strictEqual(span.sampled, false)
+        assert.isTrue(OtelApi.trace.isSpanContextValid(spanContext))
+        assert.strictEqual(spanContext.traceFlags, OtelApi.TraceFlags.NONE)
+        assert.strictEqual(spanContext.traceId, parentTraceId)
+        assert.strictEqual(spanContext.traceState?.serialize(), "vendor=1")
       }
-      Assert.notStrictEquals(child.spanId, parentSpanId)
-      Assert.notStrictEquals(grandchild.spanId, child.spanId)
+      assert.notStrictEqual(child.spanId, parentSpanId)
+      assert.notStrictEqual(grandchild.spanId, child.spanId)
 
       yield* Effect.void.pipe(Effect.withSpan("default"))
-      Assert.equals(exporter.getFinishedSpans().map((span) => span.name), expected)
+      assert.deepStrictEqual(exporter.getFinishedSpans().map((span) => span.name), expected)
     }).pipe(Effect.provide(layer))
   })
 
@@ -128,17 +127,17 @@ describe("Tracer", () => {
     )
 
     const response = await handler(new Request("http://localhost/"))
-    Assert.strictEquals(await response.text(), "ok")
+    assert.strictEqual(await response.text(), "ok")
     await dispose()
 
-    Assert.equals(exported, ["GET"])
+    assert.deepStrictEqual(exported, ["GET"])
   })
 
   describe("provided", () => {
     it.effect("withSpan", () =>
       Effect.gen(function*() {
         const span = yield* Effect.currentSpan
-        Assert.instanceOf(span, OtelTracer.OtelSpan)
+        assert.instanceOf(span, OtelTracer.OtelSpan)
       }).pipe(
         Effect.withSpan("ok"),
         Effect.provide(TracingLayer)
@@ -151,8 +150,8 @@ describe("Tracer", () => {
           Effect.withSpan("A"),
           Effect.linkSpans(linkedSpan)
         )
-        Assert.instanceOf(span, OtelTracer.OtelSpan)
-        Assert.strictEquals(span.links.length, 1)
+        assert.instanceOf(span, OtelTracer.OtelSpan)
+        assert.lengthOf(span.links, 1)
       }).pipe(
         Effect.provide(TracingLayer)
       ))
@@ -163,10 +162,10 @@ describe("Tracer", () => {
           Effect.withSpan("child"),
           Effect.withSpan("parent")
         )
-        Assert.instanceOf(child, OtelTracer.OtelSpan)
-        Assert.strictEquals(child.name, "child")
-        Assert.defined(child.parent)
-        Assert.strictEquals((child.parent.valueOrUndefined! as OtelTracer.OtelSpan).name, "parent")
+        assert.instanceOf(child, OtelTracer.OtelSpan)
+        assert.strictEqual(child.name, "child")
+        assert.isDefined(child.parent)
+        assert.strictEqual((child.parent.valueOrUndefined! as OtelTracer.OtelSpan).name, "parent")
       }).pipe(
         Effect.provide(TracingLayer)
       ))
@@ -175,13 +174,13 @@ describe("Tracer", () => {
       Effect.gen(function*() {
         const activeContext = Effect.sync(() => OtelApi.context.active())
         const first = yield* activeContext
-        Assert.strictEquals(yield* activeContext, first)
+        assert.strictEqual(yield* activeContext, first)
 
         const [inner, innerContext] = yield* Effect.all([OtelTracer.currentOtelSpan, activeContext]).pipe(
           Effect.withSpan("inner")
         )
-        Assert.strictEquals(OtelApi.trace.getSpan(innerContext), inner)
-        Assert.strictEquals(yield* activeContext, first)
+        assert.strictEqual(OtelApi.trace.getSpan(innerContext), inner)
+        assert.strictEqual(yield* activeContext, first)
 
         const key = OtelApi.createContextKey("test/other")
         const services = yield* Effect.context<never>()
@@ -191,7 +190,7 @@ describe("Tracer", () => {
             () => Effect.runPromiseWith(services)(activeContext)
           )
         )
-        Assert.strictEquals(other.getValue(key), "kept")
+        assert.strictEqual(other.getValue(key), "kept")
       }).pipe(
         Effect.withSpan("outer"),
         Effect.provide(TracingLayer)
@@ -209,8 +208,8 @@ describe("Tracer", () => {
                 Effect.provideContext(services)
               ))
 
-              Assert.strictEquals(child.traceId, parent.spanContext().traceId)
-              Assert.strictEquals(Option.getOrThrow(child.parent).spanId, parent.spanContext().spanId)
+              assert.strictEqual(child.traceId, parent.spanContext().traceId)
+              assert.strictEqual(Option.getOrThrow(child.parent).spanId, parent.spanContext().spanId)
             } finally {
               parent.end()
             }
@@ -230,8 +229,8 @@ describe("Tracer", () => {
             ))
           )
 
-          Assert.isNone(child.parent)
-          Assert.notStrictEquals(child.traceId, outer.traceId)
+          assert.isTrue(Option.isNone(child.parent))
+          assert.notStrictEqual(child.traceId, outer.traceId)
         }).pipe(Effect.withSpan("outer"))
       }).pipe(Effect.provide(TracingLayer)))
 
@@ -242,13 +241,13 @@ describe("Tracer", () => {
           Effect.withSpan("disabled", { annotations: EffectTracer.DisablePropagation.context(true) })
         )
 
-        Assert.isNone(child.parent)
+        assert.isTrue(Option.isNone(child.parent))
       }).pipe(Effect.provide(TracingLayer)))
 
     it.effect("supervisor sets context", () =>
       Effect.sync(() => {
         const context = OtelApi.context.active()
-        Assert.defined(OtelApi.trace.getSpan(context))
+        assert.isDefined(OtelApi.trace.getSpan(context))
       }).pipe(
         Effect.withSpan("ok"),
         Effect.provide(TracingLayer)
@@ -258,7 +257,7 @@ describe("Tracer", () => {
       Effect.gen(function*() {
         yield* Effect.yieldNow
         const context = OtelApi.context.active()
-        Assert.defined(OtelApi.trace.getSpan(context))
+        assert.isDefined(OtelApi.trace.getSpan(context))
       }).pipe(
         Effect.withSpan("ok"),
         Effect.provide(TracingLayer)
@@ -268,7 +267,7 @@ describe("Tracer", () => {
       Effect.gen(function*() {
         const span = yield* Effect.currentSpan
         const otelSpan = yield* OtelTracer.currentOtelSpan
-        Assert.strictEquals((span as OtelTracer.OtelSpan).span, otelSpan)
+        assert.strictEqual((span as OtelTracer.OtelSpan).span, otelSpan)
       }).pipe(
         Effect.withSpan("ok"),
         Effect.provide(TracingLayer)
@@ -282,9 +281,9 @@ describe("Tracer", () => {
           const wrapper = yield* OtelTracer.currentOtelSpan
           wrapper.setStatus({ code: status })
           wrapper.end()
-          Assert.strictEquals(span.status._tag, "Ended")
+          assert.strictEqual(span.status._tag, "Ended")
           if (span.status._tag === "Ended") {
-            Assert.strictEquals(span.status.exit._tag, "Success")
+            assert.strictEqual(span.status.exit._tag, "Success")
           }
         }).pipe(Effect.withSpan("repro"))
     )
@@ -295,17 +294,17 @@ describe("Tracer", () => {
         const wrapper = yield* OtelTracer.currentOtelSpan
         wrapper.setStatus({ code: OtelApi.SpanStatusCode.ERROR })
         wrapper.end()
-        Assert.strictEquals(span.status._tag, "Ended")
+        assert.strictEqual(span.status._tag, "Ended")
         if (span.status._tag === "Ended") {
-          Assert.strictEquals(span.status.exit._tag, "Failure")
+          assert.strictEqual(span.status.exit._tag, "Failure")
         }
       }).pipe(Effect.withSpan("repro")))
 
     it.effect("preserves the sampling decision of generic external spans", () =>
       Effect.gen(function*() {
         const span = yield* Effect.currentSpan
-        Assert.instanceOf(span, OtelTracer.OtelSpan)
-        Assert.strictEquals(span.span.spanContext().traceFlags, OtelApi.TraceFlags.NONE)
+        assert.instanceOf(span, OtelTracer.OtelSpan)
+        assert.strictEqual(span.span.spanContext().traceFlags, OtelApi.TraceFlags.NONE)
       }).pipe(
         Effect.withSpan("child"),
         Effect.withParentSpan(EffectTracer.externalSpan({
@@ -328,7 +327,7 @@ describe("Tracer", () => {
       let receivedParent: OtelApi.SpanContext | undefined
       const tracer = {
         startSpan(_name: string, _options: unknown, context: OtelApi.Context) {
-          Assert.strictEquals(OtelApi.trace.getSpan(context), OtelApi.trace.getSpan(active))
+          assert.strictEqual(OtelApi.trace.getSpan(context), OtelApi.trace.getSpan(active))
           receivedParent = OtelApi.trace.getSpanContext(context)
           return {
             spanContext: () => ({
@@ -356,8 +355,8 @@ describe("Tracer", () => {
         }
       )
 
-      Assert.instanceOf(child, OtelTracer.OtelSpan)
-      Assert.equals(
+      assert.instanceOf(child, OtelTracer.OtelSpan)
+      assert.deepStrictEqual(
         [receivedParent?.traceState?.serialize(), receivedParent?.isRemote],
         ["vendor=value", false]
       )
@@ -392,9 +391,9 @@ describe("Tracer", () => {
                 Effect.provideContext(services)
               )))
           )
-          Assert.strictEquals(child.traceId, parent.traceId)
-          Assert.strictEquals(Option.getOrThrow(child.parent).spanId, parent.spanId)
-          Assert.strictEquals((child as OtelTracer.OtelSpan).span.spanContext().traceFlags, traceFlags)
+          assert.strictEqual(child.traceId, parent.traceId)
+          assert.strictEqual(Option.getOrThrow(child.parent).spanId, parent.spanId)
+          assert.strictEqual((child as OtelTracer.OtelSpan).span.spanContext().traceFlags, traceFlags)
         }).pipe(Effect.provide(TracingLayer))
     )
 
@@ -423,8 +422,8 @@ describe("Tracer", () => {
           return yield* Effect.die("Missing span data")
         }
         const exceptionEvents = spanData.events.filter((event) => event.name === "exception")
-        Assert.strictEquals(exceptionEvents.length, 2)
-        Assert.strictEquals(spanData.status.message, "first")
+        assert.lengthOf(exceptionEvents, 2)
+        assert.strictEqual(spanData.status.message, "first")
       }))
 
     it.effect("renders nested error causes in the stacktrace", () =>
@@ -450,10 +449,10 @@ describe("Tracer", () => {
           return yield* Effect.die("Missing span data")
         }
         const exceptionEvent = spanData.events.find((event) => event.name === "exception")
-        Assert.ok(exceptionEvent !== undefined)
+        assert(exceptionEvent !== undefined)
         const stacktrace = exceptionEvent.attributes?.["exception.stacktrace"]
-        Assert.isString(stacktrace)
-        Assert.includes(stacktrace as string, "[cause]: Error: inner cause")
+        assert.isString(stacktrace)
+        assert.include(stacktrace as string, "[cause]: Error: inner cause")
       }))
 
     it.effect("leaves interruption Unset with effect.fiber.interrupted", () => {
@@ -462,10 +461,10 @@ describe("Tracer", () => {
         const span = yield* Effect.makeSpan("test")
         span.end(span.status.startTime + 1n, Exit.interrupt())
         const spans = exporter.getFinishedSpans()
-        Assert.strictEquals(spans.length, 1)
-        Assert.equals(spans[0].status, { code: OtelApi.SpanStatusCode.UNSET })
-        Assert.equals(spans[0].events, [])
-        Assert.equals(spans[0].attributes, { "effect.fiber.interrupted": true })
+        assert.lengthOf(spans, 1)
+        assert.deepStrictEqual(spans[0].status, { code: OtelApi.SpanStatusCode.UNSET })
+        assert.deepStrictEqual(spans[0].events, [])
+        assert.deepStrictEqual(spans[0].attributes, { "effect.fiber.interrupted": true })
       }).pipe(Effect.provide(NodeSdk.layer(() => ({
         resource: { serviceName: "test" },
         spanProcessor: [new SimpleSpanProcessor({ exporter })]
@@ -490,7 +489,7 @@ describe("Tracer", () => {
           if (status !== undefined) span.setStatus({ code: status })
           yield* effect
         }).pipe(Effect.withSpan("test"), Effect.exit)
-        Assert.equals(exporter.getFinishedSpans()[0].status, {
+        assert.deepStrictEqual(exporter.getFinishedSpans()[0].status, {
           code: status ?? OtelApi.SpanStatusCode.UNSET
         })
       }).pipe(Effect.provide(NodeSdk.layer(() => ({
@@ -527,17 +526,17 @@ describe("Tracer", () => {
         if (spanData === undefined) {
           return yield* Effect.die("Missing span data")
         }
-        Assert.equals(spanData.attributes.strings, ["a", "b"])
-        Assert.equals(spanData.attributes.numbers, [1, 2])
-        Assert.equals(spanData.attributes.booleans, [true, false])
-        Assert.isString(spanData.attributes.mixed)
+        assert.deepStrictEqual(spanData.attributes.strings, ["a", "b"])
+        assert.deepStrictEqual(spanData.attributes.numbers, [1, 2])
+        assert.deepStrictEqual(spanData.attributes.booleans, [true, false])
+        assert.isString(spanData.attributes.mixed)
       }))
 
     it.effect("withSpanContext", () =>
       Effect.gen(function*() {
         const effect = Effect.gen(function*() {
           const span = yield* Effect.currentParentSpan
-          Assert.ok(span._tag === "Span")
+          assert(span._tag === "Span")
           if (span.parent._tag === "None") {
             return yield* Effect.die("No parent span")
           }
@@ -576,7 +575,7 @@ describe("Tracer", () => {
     it.effect("withSpan", () =>
       Effect.gen(function*() {
         const span = yield* Effect.currentSpan
-        Assert.notInstanceOf(span, OtelTracer.OtelSpan)
+        assert.notInstanceOf(span, OtelTracer.OtelSpan)
       }).pipe(
         Effect.withSpan("ok")
       ))

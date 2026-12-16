@@ -1,8 +1,8 @@
+import { assert } from "@effect/vitest"
 import type * as McpProtocol from "effect/ai/McpProtocol"
 import * as Effect from "effect/Effect"
 import * as HttpRouter from "effect/http/HttpRouter"
 import * as Layer from "effect/Layer"
-import { Assert } from "effect/testing"
 import { readMcpHttpResponse } from "./McpHttpResponse.ts"
 
 export const MCP_ENDPOINT = "http://localhost/mcp"
@@ -82,7 +82,7 @@ export const initializeHttpSession = Effect.fnUntraced(function*(
   })
   yield* readMcpHttpResponse(response)
   const sessionId = response.headers.get("Mcp-Session-Id")
-  Assert.notNull(sessionId)
+  assert.isNotNull(sessionId)
   const headers = { "Mcp-Session-Id": sessionId, "Mcp-Protocol-Version": selectedProtocol.protocolVersion }
   yield* harness.post({ jsonrpc: "2.0", method: "notifications/initialized" }, headers)
   return headers

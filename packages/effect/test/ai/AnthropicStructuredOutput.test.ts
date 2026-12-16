@@ -1,15 +1,15 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { type JsonSchema, Schema } from "effect"
 import { toCodecAnthropic } from "effect/ai/AnthropicStructuredOutput"
 import * as Tool from "effect/ai/Tool"
-import { Assert, TestSchema } from "effect/testing"
+import { TestSchema } from "effect/testing"
 
 function assertJsonSchema(schema: Schema.Constraint, expected: JsonSchema.JsonSchema) {
-  Assert.equals(toCodecAnthropic(schema).jsonSchema, expected)
+  assert.deepStrictEqual(toCodecAnthropic(schema).jsonSchema, expected)
 }
 
 function assertError(schema: Schema.Constraint, message: string) {
-  Assert.includes(Assert.throws(() => toCodecAnthropic(schema), Error).message, message)
+  assert.throws(() => toCodecAnthropic(schema), message)
 }
 
 describe("toCodecAnthropic", () => {
@@ -594,7 +594,7 @@ describe("toCodecAnthropic", () => {
         Schema.String
       )
       const result = toCodecAnthropic(schema)
-      Assert.equals(result.jsonSchema, {
+      assert.deepStrictEqual(result.jsonSchema, {
         type: "array",
         description: "Object encoded as array of [key, value] pairs. Apply object constraints to the decoded object",
         items: {
@@ -624,7 +624,7 @@ describe("toCodecAnthropic", () => {
         [{ 0: "fixed", 1: "required" }, { 0: "dynamic", 1: "value" }],
         { fixed: "required", dynamic: "value" }
       )
-      Assert.strictEquals(
+      assert.strictEqual(
         Schema.decodeUnknownExit(result.codec)([{ 0: "dynamic", 1: "value" }])._tag,
         "Failure"
       )
@@ -653,7 +653,7 @@ describe("toCodecAnthropic", () => {
     it("Record(String, Finite) + isMinProperties", async () => {
       const schema = Schema.Record(Schema.String, Schema.Finite).check(Schema.isMinProperties(2))
       const result = toCodecAnthropic(schema)
-      Assert.equals(result.jsonSchema, {
+      assert.deepStrictEqual(result.jsonSchema, {
         "type": "array",
         "description":
           "Object encoded as array of [key, value] pairs. Apply object constraints to the decoded object; a value with at least 2 entries",

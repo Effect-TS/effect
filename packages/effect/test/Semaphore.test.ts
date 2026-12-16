@@ -1,12 +1,12 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Duration, Effect, Exit, Fiber, Option, PartitionedSemaphore, Scope, Semaphore, Tracer } from "effect"
 import * as Scheduler from "effect/Scheduler"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 
 describe("Semaphore", () => {
   it("isSemaphore accepts a Semaphore and rejects a PartitionedSemaphore", () => {
-    Assert.isTrue(Semaphore.isSemaphore(Semaphore.makeUnsafe(1)))
-    Assert.isFalse(Semaphore.isSemaphore(PartitionedSemaphore.makeUnsafe({ permits: 1 })))
+    assert.isTrue(Semaphore.isSemaphore(Semaphore.makeUnsafe(1)))
+    assert.isFalse(Semaphore.isSemaphore(PartitionedSemaphore.makeUnsafe({ permits: 1 })))
   })
 
   it.effect("take admits requests in FIFO order when a holder immediately reacquires", () =>
@@ -26,7 +26,7 @@ describe("Semaphore", () => {
       yield* TestClock.adjust("100 millis")
       yield* Fiber.join(chained)
       yield* Fiber.joinAll(others)
-      Assert.equals(admitted, [0, 1, 2, 3, 4, 5])
+      assert.deepStrictEqual(admitted, [0, 1, 2, 3, 4, 5])
     }))
 
   it.effect("admits queued requests covered by a release in one dispatcher turn", () =>
@@ -52,7 +52,7 @@ describe("Semaphore", () => {
 
       yield* sem.release(2).pipe(Effect.provideService(Scheduler.Scheduler, scheduler))
       yield* Effect.sync(() => turns.shift()!())
-      Assert.equals(admitted, [0, 1])
+      assert.deepStrictEqual(admitted, [0, 1])
       yield* Fiber.joinAll(waiters)
     }))
 
@@ -78,20 +78,20 @@ describe("Semaphore", () => {
       // The positive waiter is eligible but has not resumed, so take(0) must queue behind it.
       const cancelled = yield* request(0)
       const zero = yield* request(0)
-      Assert.isUndefined(cancelled.pollUnsafe())
+      assert.isUndefined(cancelled.pollUnsafe())
       yield* Fiber.interrupt(cancelled)
-      Assert.isUndefined(zero.pollUnsafe())
-      Assert.equals(admitted, [])
+      assert.isUndefined(zero.pollUnsafe())
+      assert.deepStrictEqual(admitted, [])
 
       yield* Effect.sync(() => turns.shift()!())
-      Assert.equals(admitted, [1, 0])
+      assert.deepStrictEqual(admitted, [1, 0])
       yield* Fiber.joinAll([positive, zero])
       yield* sem.release(1)
       yield* Effect.sync(() => {
         while (turns.length > 0) turns.shift()!()
       })
-      Assert.isTrue(yield* sem.takeIfAvailable(1))
-      Assert.isFalse(yield* sem.takeIfAvailable(1))
+      assert.isTrue(yield* sem.takeIfAvailable(1))
+      assert.isFalse(yield* sem.takeIfAvailable(1))
     }))
 
   it.effect("basic single partition operation", () =>
@@ -114,10 +114,10 @@ describe("Semaphore", () => {
       )
 
       yield* TestClock.adjust(Duration.seconds(3))
-      Assert.strictEquals(messages.length, 2)
+      assert.strictEqual(messages.length, 2)
 
       yield* TestClock.adjust(Duration.seconds(3))
-      Assert.strictEquals(messages.length, 4)
+      assert.strictEqual(messages.length, 4)
     }))
 
   it.effect("multiple partitions share total permits", () =>
@@ -149,10 +149,10 @@ describe("Semaphore", () => {
       )
 
       yield* TestClock.adjust(Duration.seconds(3))
-      Assert.strictEquals(messages.length, 2)
+      assert.strictEqual(messages.length, 2)
 
       yield* TestClock.adjust(Duration.seconds(3))
-      Assert.strictEquals(messages.length, 3)
+      assert.strictEqual(messages.length, 3)
     }))
 
   it.effect("round-robin fairness across partitions", () =>
@@ -191,7 +191,7 @@ describe("Semaphore", () => {
 
       yield* TestClock.adjust(Duration.seconds(3))
 
-      Assert.equals(messages, [
+      assert.deepStrictEqual(messages, [
         "p1-initial",
         "p1-task1",
         "p2-task1",
@@ -212,7 +212,7 @@ describe("Semaphore", () => {
 
       yield* TestClock.adjust(Duration.seconds(10))
 
-      Assert.isUndefined(fiber.pollUnsafe())
+      assert.isUndefined(fiber.pollUnsafe())
     }))
 
   it.effect("single permit operations", () =>
@@ -235,13 +235,13 @@ describe("Semaphore", () => {
       )
 
       yield* TestClock.adjust(Duration.seconds(1.5))
-      Assert.strictEquals(messages.length, 1)
+      assert.strictEqual(messages.length, 1)
 
       yield* TestClock.adjust(Duration.seconds(1))
-      Assert.strictEquals(messages.length, 2)
+      assert.strictEqual(messages.length, 2)
 
       yield* TestClock.adjust(Duration.seconds(1))
-      Assert.strictEquals(messages.length, 3)
+      assert.strictEqual(messages.length, 3)
     }))
 
   it.effect("different permit sizes on same partition", () =>
@@ -273,7 +273,7 @@ describe("Semaphore", () => {
       )
 
       yield* TestClock.adjust(Duration.seconds(3))
-      Assert.strictEquals(messages.length, 3)
+      assert.strictEqual(messages.length, 3)
     }))
 
   it.effect("interruption releases permits", () =>
@@ -297,8 +297,8 @@ describe("Semaphore", () => {
         Effect.sync(() => messages.push("after-interrupt"))
       )
 
-      Assert.strictEquals(messages.length, 1)
-      Assert.strictEquals(messages[0], "after-interrupt")
+      assert.strictEqual(messages.length, 1)
+      assert.strictEqual(messages[0], "after-interrupt")
     }))
 
   it.effect("interruption with partial permit acquisition releases all taken permits", () =>
@@ -330,18 +330,18 @@ describe("Semaphore", () => {
         Effect.sync(() => messages.push("can-acquire-one"))
       )
 
-      Assert.equals(messages, ["can-acquire-one"])
+      assert.deepStrictEqual(messages, ["can-acquire-one"])
 
       yield* TestClock.adjust(Duration.seconds(5))
       yield* Fiber.join(fiber1)
 
-      Assert.equals(messages, ["can-acquire-one", "first"])
+      assert.deepStrictEqual(messages, ["can-acquire-one", "first"])
 
       yield* sem.withPermits("partition-4", 3)(
         Effect.sync(() => messages.push("all-three"))
       )
 
-      Assert.equals(messages, ["can-acquire-one", "first", "all-three"])
+      assert.deepStrictEqual(messages, ["can-acquire-one", "first", "all-three"])
     }))
 
   it.effect("take interruption does not leak permits", () =>
@@ -382,17 +382,17 @@ describe("Semaphore", () => {
 
       yield* Effect.yieldNow
       yield* sem.release(1).pipe(Effect.provideService(Scheduler.Scheduler, scheduler))
-      Assert.isUndefined(waiter.pollUnsafe())
+      assert.isUndefined(waiter.pollUnsafe())
 
       shouldYield = true
       yield* step
-      Assert.isUndefined(waiter.pollUnsafe())
+      assert.isUndefined(waiter.pollUnsafe())
 
       yield* Fiber.interrupt(waiter)
       yield* step
 
       const result = yield* sem.withPermitsIfAvailable(1)(Effect.void)
-      Assert.isSome(result)
+      assert.isTrue(Option.isSome(result))
     }))
 
   describe("withPermitsTraced", () => {
@@ -412,19 +412,19 @@ describe("Semaphore", () => {
         const sem = yield* Semaphore.make(1)
         const traced = Semaphore.withPermitsTraced(sem, 1, "wait")
         yield* traced(Effect.void)
-        Assert.strictEquals(spans.length, 0)
+        assert.lengthOf(spans, 0)
 
         yield* sem.take(1)
         const waiter = yield* Effect.forkChild(
           traced(Effect.gen(function*() {
-            Assert.strictEquals(spans[0]!.status._tag, "Ended")
-            Assert.strictEquals(yield* Effect.currentSpan, caller)
+            assert.strictEqual(spans[0]!.status._tag, "Ended")
+            assert.strictEqual(yield* Effect.currentSpan, caller)
           })),
           { startImmediately: true }
         )
-        Assert.equals(spans.map((span) => span.name), ["wait"])
-        Assert.strictEquals(Option.getOrThrow(spans[0]!.parent), caller)
-        Assert.strictEquals(spans[0]!.status._tag, "Started")
+        assert.deepStrictEqual(spans.map((span) => span.name), ["wait"])
+        assert.strictEqual(Option.getOrThrow(spans[0]!.parent), caller)
+        assert.strictEqual(spans[0]!.status._tag, "Started")
         yield* sem.release(1)
         yield* Fiber.join(waiter)
       }).pipe(recordSpans(spans), Effect.withSpan("caller"))
@@ -441,8 +441,8 @@ describe("Semaphore", () => {
         )
         yield* Fiber.interrupt(waiter)
         const status = spans[0]!.status
-        Assert.isTrue(status._tag === "Ended" && Exit.hasInterrupts(status.exit))
-        Assert.strictEquals(yield* sem.release(1), 1)
+        assert.isTrue(status._tag === "Ended" && Exit.hasInterrupts(status.exit))
+        assert.strictEqual(yield* sem.release(1), 1)
       }).pipe(recordSpans(spans))
     })
   })
@@ -458,20 +458,20 @@ describe("Semaphore", () => {
       ).pipe(Effect.forkChild)
 
       yield* Effect.yieldNow
-      Assert.isUndefined(waiter.pollUnsafe())
+      assert.isUndefined(waiter.pollUnsafe())
 
       yield* Fiber.interrupt(waiter)
-      Assert.isFalse(acquired)
+      assert.isFalse(acquired)
 
       const result = yield* sem.withPermitsIfAvailable(1)(Effect.void)
-      Assert.isSome(result)
+      assert.isTrue(Option.isSome(result))
 
       yield* sem.withPermits(1)(
         Effect.sync(() => {
           acquired = true
         })
       )
-      Assert.isTrue(acquired)
+      assert.isTrue(acquired)
     }))
 
   it.effect("withPermits interrupted at any operation does not leak permits", () =>
@@ -521,8 +521,8 @@ describe("Semaphore", () => {
         recovered.push(Option.isSome(result))
       }
 
-      Assert.equals(recovered, Array.from({ length: operations }, () => true))
-      Assert.isTrue(ranUnderPermits)
+      assert.deepStrictEqual(recovered, Array.from({ length: operations }, () => true))
+      assert.isTrue(ranUnderPermits)
     }))
 
   it.effect("queued withPermits interrupted at any operation does not leak permits", () =>
@@ -593,8 +593,8 @@ describe("Semaphore", () => {
         recovered.push(Option.isSome(result))
       }
 
-      Assert.equals(recovered, Array.from({ length: operations }, () => true))
-      Assert.isTrue(ranUnderPermits)
+      assert.deepStrictEqual(recovered, Array.from({ length: operations }, () => true))
+      assert.isTrue(ranUnderPermits)
     }))
 
   it.effect("takeIfAvailable acquires permits when they are available", () =>
@@ -602,13 +602,13 @@ describe("Semaphore", () => {
       const sem = yield* Semaphore.make(2)
 
       const acquired = yield* Semaphore.takeIfAvailable(sem, 2)
-      Assert.isTrue(acquired)
+      assert.isTrue(acquired)
 
       const unavailable = yield* sem.takeIfAvailable(1)
-      Assert.isFalse(unavailable)
+      assert.isFalse(unavailable)
 
       const released = yield* sem.release(2)
-      Assert.strictEquals(released, 2)
+      assert.strictEqual(released, 2)
     }))
 
   it.effect("takeIfAvailable returns immediately when permits are unavailable", () =>
@@ -618,10 +618,10 @@ describe("Semaphore", () => {
       yield* sem.take(1)
 
       const acquired = yield* Semaphore.takeIfAvailable(1)(sem)
-      Assert.isFalse(acquired)
+      assert.isFalse(acquired)
 
       yield* sem.release(1)
-      Assert.isTrue(yield* sem.takeIfAvailable(1))
+      assert.isTrue(yield* sem.takeIfAvailable(1))
     }))
 
   it.effect("takeScoped holds permits until the scope closes", () =>
@@ -630,10 +630,10 @@ describe("Semaphore", () => {
       const scope = yield* Scope.make()
 
       yield* Scope.provide(sem.takeScoped(2), scope)
-      Assert.isFalse(yield* sem.takeIfAvailable(1))
+      assert.isFalse(yield* sem.takeIfAvailable(1))
 
       yield* Scope.close(scope, Exit.void)
-      Assert.isTrue(yield* sem.takeIfAvailable(2))
+      assert.isTrue(yield* sem.takeIfAvailable(2))
     }))
 
   it.effect("takeScoped takes no permits when interrupted while waiting", () =>
@@ -646,7 +646,7 @@ describe("Semaphore", () => {
 
       yield* Fiber.interrupt(waiter)
       yield* sem.release(1)
-      Assert.isTrue(yield* sem.takeIfAvailable(1))
+      assert.isTrue(yield* sem.takeIfAvailable(1))
     }))
 
   it.effect("module-level combinators delegate to the instance api", () =>
@@ -654,33 +654,33 @@ describe("Semaphore", () => {
       const sem = yield* Semaphore.make(1)
 
       const taken = yield* Semaphore.take(sem, 1)
-      Assert.strictEquals(taken, 1)
+      assert.strictEqual(taken, 1)
 
       const released = yield* Semaphore.release(sem, 1)
-      Assert.strictEquals(released, 1)
+      assert.strictEqual(released, 1)
 
       yield* Semaphore.resize(sem, 2)
 
       const value = yield* Semaphore.withPermit(sem, Effect.succeed(1))
-      Assert.strictEquals(value, 1)
+      assert.strictEqual(value, 1)
 
       const value2 = yield* Semaphore.withPermits(sem, 2, Effect.succeed(2))
-      Assert.strictEquals(value2, 2)
+      assert.strictEqual(value2, 2)
 
       const available = yield* Semaphore.withPermitsIfAvailable(sem, 1, Effect.succeed("ok"))
-      Assert.equals(available, Option.some("ok"))
+      assert.deepStrictEqual(available, Option.some("ok"))
 
       const piped = yield* Effect.succeed(3).pipe(Semaphore.withPermit(sem))
-      Assert.strictEquals(piped, 3)
+      assert.strictEqual(piped, 3)
 
       const piped2 = yield* Effect.succeed(4).pipe(Semaphore.withPermits(sem, 1))
-      Assert.strictEquals(piped2, 4)
+      assert.strictEqual(piped2, 4)
 
       const pipedAvailable = yield* Effect.succeed("pipe").pipe(Semaphore.withPermitsIfAvailable(sem, 1))
-      Assert.equals(pipedAvailable, Option.some("pipe"))
+      assert.deepStrictEqual(pipedAvailable, Option.some("pipe"))
 
       const releasedAll = yield* Semaphore.releaseAll(sem)
-      Assert.strictEquals(releasedAll, 2)
+      assert.strictEqual(releasedAll, 2)
     }))
 
   it.effect("exact permit match", () =>
@@ -706,11 +706,11 @@ describe("Semaphore", () => {
       )
 
       yield* TestClock.adjust(Duration.seconds(3))
-      Assert.strictEquals(messages.length, 1)
-      Assert.strictEquals(messages[0], "exact-match")
+      assert.strictEqual(messages.length, 1)
+      assert.strictEqual(messages[0], "exact-match")
 
       yield* TestClock.adjust(Duration.seconds(3))
-      Assert.strictEquals(messages.length, 2)
+      assert.strictEqual(messages.length, 2)
     }))
 
   it.effect("many partitions", () =>
@@ -732,16 +732,16 @@ describe("Semaphore", () => {
       )
 
       yield* TestClock.adjust(Duration.seconds(1.5))
-      Assert.strictEquals(messages.length, 3)
+      assert.strictEqual(messages.length, 3)
 
       yield* TestClock.adjust(Duration.seconds(1))
-      Assert.strictEquals(messages.length, 6)
+      assert.strictEqual(messages.length, 6)
 
       yield* TestClock.adjust(Duration.seconds(1))
-      Assert.strictEquals(messages.length, 9)
+      assert.strictEqual(messages.length, 9)
 
       yield* TestClock.adjust(Duration.seconds(1))
-      Assert.strictEquals(messages.length, 10)
+      assert.strictEqual(messages.length, 10)
     }))
 
   it.effect("partial permit allocation", () =>
@@ -768,13 +768,13 @@ describe("Semaphore", () => {
 
       yield* TestClock.adjust(Duration.millis(100))
 
-      Assert.isUndefined(fiber.pollUnsafe())
-      Assert.strictEquals(messages.length, 0)
+      assert.isUndefined(fiber.pollUnsafe())
+      assert.strictEqual(messages.length, 0)
 
       yield* TestClock.adjust(Duration.seconds(3))
 
-      Assert.strictEquals(messages.length, 2)
-      Assert.equals(messages, ["first", "second"])
+      assert.strictEqual(messages.length, 2)
+      assert.deepStrictEqual(messages, ["first", "second"])
     }))
 
   it.effect("zero permits requested", () =>
@@ -788,7 +788,7 @@ describe("Semaphore", () => {
         })
       )
 
-      Assert.isTrue(executed)
+      assert.isTrue(executed)
     }))
 
   it.effect("sequential tasks in same partition", () =>
@@ -808,6 +808,6 @@ describe("Semaphore", () => {
         Effect.sync(() => messages.push("task-3"))
       )
 
-      Assert.equals(messages, ["task-1", "task-2", "task-3"])
+      assert.deepStrictEqual(messages, ["task-1", "task-2", "task-3"])
     }))
 })

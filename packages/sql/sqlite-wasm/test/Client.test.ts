@@ -1,7 +1,7 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Deferred, Effect, Exit, Fiber, Option } from "effect"
 import { Reactivity } from "effect/reactivity"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 import { vi } from "vitest"
 
 const state = vi.hoisted(() => ({ vfsCloseCalls: 0 }))
@@ -38,6 +38,7 @@ vi.mock("@effect/wa-sqlite", () => ({
     vfs_register() {}
   })
 }))
+
 import { OpfsWorker, SqliteClient } from "@effect/sql-sqlite-wasm"
 
 class FakePort extends EventTarget {
@@ -108,7 +109,7 @@ describe("Client", () => {
   it.effect("closes the OPFS VFS when the worker loop closes", () =>
     Effect.gen(function*() {
       yield* OpfsWorker.run({ port: new FakePort(), dbName: "test.db" })
-      Assert.strictEquals(state.vfsCloseCalls, 1)
+      assert.strictEqual(state.vfsCloseCalls, 1)
     }))
 
   it.effect("keeps columns scoped to each statement", () =>
@@ -120,7 +121,7 @@ describe("Client", () => {
 
       const rows = yield* sql`SELECT 1 AS first; SELECT 2 AS second, 3 AS third`
 
-      Assert.equals(rows, [{ first: 1 }, { second: 2, third: 3 }])
+      assert.deepStrictEqual(rows, [{ first: 1 }, { second: 2, third: 3 }])
     }).pipe(Effect.provide(Reactivity.layer)))
 
   it.effect("settles an in-flight query when the worker errors and reconnects", () =>
@@ -136,8 +137,8 @@ describe("Client", () => {
       const joinFiber = yield* Fiber.join(fiber).pipe(Effect.exit, Effect.timeoutOption("100 millis"), Effect.forkChild)
       yield* TestClock.adjust("100 millis")
       const result = yield* Fiber.join(joinFiber)
-      Assert.ok(Option.isSome(result), "the request remained pending after worker replacement")
-      Assert.ok(Exit.isFailure(result.value))
+      assert(Option.isSome(result), "the request remained pending after worker replacement")
+      assert(Exit.isFailure(result.value))
     }).pipe(Effect.provide(Reactivity.layer)))
 
   it.effect("starts a MessagePort transport so the ready message arrives", () =>
@@ -146,8 +147,8 @@ describe("Client", () => {
       port.deliver(["ready", undefined, undefined])
       const fiber = yield* Effect.forkChild(SqliteClient.make({ worker: Effect.succeed(port as unknown as Worker) }))
       const result = yield* settled(Fiber.join(fiber))
-      Assert.ok(Option.isSome(result), "the ready message was never delivered")
-      Assert.ok(Exit.isSuccess(result.value))
+      assert(Option.isSome(result), "the ready message was never delivered")
+      assert(Exit.isSuccess(result.value))
     }).pipe(Effect.provide(Reactivity.layer)))
 
   it.effect("starts a MessagePort port so worker requests are consumed", () =>
@@ -156,7 +157,7 @@ describe("Client", () => {
       port.deliver(["close"])
       const fiber = yield* Effect.forkChild(OpfsWorker.run({ port, dbName: "test.db" }))
       const result = yield* settled(Fiber.join(fiber))
-      Assert.ok(Option.isSome(result), "the queued request was never consumed")
-      Assert.ok(Exit.isSuccess(result.value))
+      assert(Option.isSome(result), "the queued request was never consumed")
+      assert(Exit.isSuccess(result.value))
     }))
 })

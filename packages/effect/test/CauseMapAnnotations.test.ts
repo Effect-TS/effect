@@ -1,6 +1,5 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Cause, Context } from "effect"
-import { Assert } from "effect/testing"
 
 describe("Cause.map", () => {
   it("preserves annotations on mapped failures", () => {
@@ -11,6 +10,6 @@ describe("Cause.map", () => {
       Cause.map((error) => error.toUpperCase())
     )
 
-    Assert.strictEquals(Context.getOrUndefined(Cause.annotations(cause), RequestId), "request-1")
+    assert.strictEqual(Context.getOrUndefined(Cause.annotations(cause), RequestId), "request-1")
   })
 })

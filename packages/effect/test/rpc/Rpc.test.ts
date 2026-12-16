@@ -1,10 +1,9 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Cause, Context, Effect, Exit, Option, Schema } from "effect"
 import { Headers } from "effect/http"
 import { Rpc, RpcGroup } from "effect/rpc"
 import { RequestId } from "effect/rpc/RpcMessage"
 import * as RpcSchema from "effect/rpc/RpcSchema"
-import { Assert } from "effect/testing"
 
 const TestGroup = RpcGroup.make(
   Rpc.make("one"),
@@ -32,7 +31,7 @@ describe("Rpc", () => {
         remoteParentSpan: undefined,
         headers: Headers.empty
       })
-      Assert.strictEquals(result, "two")
+      assert.strictEqual(result, "two")
     }))
 
   it("exitSchema uses custom defect schema", () => {
@@ -50,21 +49,21 @@ describe("Rpc", () => {
 
     const roundTripped = decode(encode(exit))
 
-    Assert.ok(Exit.isFailure(roundTripped))
+    assert(Exit.isFailure(roundTripped))
     const defect = Cause.squash(roundTripped.cause)
-    Assert.equals(defect, error)
+    assert.deepStrictEqual(defect, error)
   })
 
   it("JSON-encoded interrupt exits use null for a missing fiberId", () => {
     const codec = Schema.toCodecJson(Rpc.exitSchema(Rpc.make("probe")))
     const encoded = Schema.encodeSync(codec)(Exit.interrupt())
 
-    Assert.equals(encoded, {
+    assert.deepStrictEqual(encoded, {
       _tag: "Failure",
       cause: [{ _tag: "Interrupt", fiberId: null }]
     })
-    Assert.equals(Schema.decodeSync(codec)(encoded), Exit.interrupt())
-    Assert.equals(Schema.encodeSync(codec)(Schema.decodeSync(codec)(encoded)), encoded)
+    assert.deepStrictEqual(Schema.decodeSync(codec)(encoded), Exit.interrupt())
+    assert.deepStrictEqual(Schema.encodeSync(codec)(Schema.decodeSync(codec)(encoded)), encoded)
   })
 
   it("RpcSchema.getStreamSchemas returns Option", () => {
@@ -75,21 +74,21 @@ describe("Rpc", () => {
       stream: true
     })
     const none = RpcSchema.getStreamSchemas(plain.successSchema)
-    Assert.ok(Option.isNone(none))
+    assert(Option.isNone(none))
 
     const some = RpcSchema.getStreamSchemas(stream.successSchema)
     if (Option.isNone(some)) {
-      Assert.fail("Expected stream schema")
+      assert.fail("Expected stream schema")
     }
-    Assert.strictEquals(some.value.success, Schema.String)
-    Assert.strictEquals(some.value.error, Schema.Number)
+    assert.strictEqual(some.value.success, Schema.String)
+    assert.strictEqual(some.value.error, Schema.Number)
   })
 
   it("RpcGroup supports pipe on fresh and derived groups", () => {
     const group = RpcGroup.make(Rpc.make("one"))
     const derived = group.add(Rpc.make("two"))
 
-    Assert.strictEquals(group.pipe((g) => g), group)
-    Assert.strictEquals(derived.pipe((g) => g.requests.size, (n) => n + 1), 3)
+    assert.strictEqual(group.pipe((g) => g), group)
+    assert.strictEqual(derived.pipe((g) => g.requests.size, (n) => n + 1), 3)
   })
 })

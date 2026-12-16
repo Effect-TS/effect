@@ -1,4 +1,4 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import * as ByteSize from "effect/ByteSize"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
@@ -7,7 +7,6 @@ import * as Layer from "effect/Layer"
 import * as Option from "effect/Option"
 import * as Path from "effect/Path"
 import * as Stream from "effect/Stream"
-import { Assert } from "effect/testing"
 
 const services = Layer.mergeAll(
   Path.layer,
@@ -48,7 +47,7 @@ describe("HttpStaticServer", () => {
       )
       yield* Effect.promise(() => response.arrayBuffer())
 
-      Assert.strictEquals(response.headers.get("content-type"), "text/javascript; charset=utf-8")
+      assert.strictEqual(response.headers.get("content-type"), "text/javascript; charset=utf-8")
     }).pipe(Effect.provide(layer))
   })
 
@@ -64,9 +63,9 @@ describe("HttpStaticServer", () => {
         )
       )
 
-      Assert.strictEquals(response.status, 200)
-      Assert.strictEquals(response.headers.get("content-length"), "10")
-      Assert.isNull(response.headers.get("content-range"))
+      assert.strictEqual(response.status, 200)
+      assert.strictEqual(response.headers.get("content-length"), "10")
+      assert.strictEqual(response.headers.get("content-range"), null)
     }).pipe(Effect.provide(services)))
 })
 
@@ -114,10 +113,10 @@ describe("HttpStaticServer conditional requests", () => {
         ] as const
       ) {
         const response = yield* Effect.promise(() => handler(new Request("http://localhost/file.txt", { headers })))
-        Assert.strictEquals(response.status, status, JSON.stringify(headers))
+        assert.strictEqual(response.status, status, JSON.stringify(headers))
         if (status === 412) {
-          Assert.strictEquals(yield* Effect.promise(() => response.text()), "")
-          Assert.isNull(response.headers.get("content-range"))
+          assert.strictEqual(yield* Effect.promise(() => response.text()), "")
+          assert.strictEqual(response.headers.get("content-range"), null)
         }
       }
     }).pipe(Effect.provide(services)))
@@ -138,7 +137,7 @@ describe("HttpStaticServer conditional requests", () => {
             })
           )
         )
-        Assert.strictEquals(response.status, 200)
+        assert.strictEqual(response.status, 200)
       } finally {
         if (previousTimeZone === undefined) {
           delete process.env.TZ
@@ -192,9 +191,9 @@ describe("HttpStaticServer precision", () => {
           HttpServerRequest.HttpServerRequest,
           HttpServerRequest.fromWeb(new Request(`http://localhost${url}`, { headers: { Range: range } }))
         ))
-        Assert.strictEquals(response.status, 206)
-        Assert.strictEquals(response.headers["content-range"], `bytes ${start}-${end}/${size}`)
-        Assert.equals(calls, [{
+        assert.strictEqual(response.status, 206)
+        assert.strictEqual(response.headers["content-range"], `bytes ${start}-${end}/${size}`)
+        assert.deepStrictEqual(calls, [{
           path: url === "/directory/" ? "/root/directory/index.html" : "/root/file.bin",
           options: { status: 206, offset: start, bytesToRead: end - start + 1n }
         }])
@@ -210,9 +209,9 @@ describe("HttpStaticServer precision", () => {
         HttpServerRequest.HttpServerRequest,
         HttpServerRequest.fromWeb(new Request("http://localhost/file.bin", { headers: { Range: "bytes=-0" } }))
       ))
-      Assert.strictEquals(response.status, 416)
-      Assert.strictEquals(response.headers["content-range"], `bytes */${size}`)
-      Assert.equals(calls, [])
+      assert.strictEqual(response.status, 416)
+      assert.strictEqual(response.headers["content-range"], `bytes */${size}`)
+      assert.deepStrictEqual(calls, [])
     }).pipe(Effect.provide(precisionServices(size, calls)))
   })
 })
@@ -226,8 +225,8 @@ describe("HttpStaticServer paths", () => {
         HttpServerRequest.HttpServerRequest,
         HttpServerRequest.fromWeb(new Request("http://localhost//nested/file.txt"))
       ))
-      Assert.strictEquals(response.status, 200)
-      Assert.equals(calls.map((call) => call.path), ["/root/nested/file.txt"])
+      assert.strictEqual(response.status, 200)
+      assert.deepStrictEqual(calls.map((call) => call.path), ["/root/nested/file.txt"])
     }).pipe(Effect.provide(precisionServices(10n, calls)))
   })
 })

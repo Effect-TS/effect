@@ -1,6 +1,5 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Assert } from "effect/testing"
 import { makeCluster } from "./harness.ts"
 
 describe("Cloudflare cluster integration | KeepAlive", () => {
@@ -19,11 +18,11 @@ describe("Cloudflare cluster integration | KeepAlive", () => {
         // A second holder does not stack a second hold on the object.
         yield* cluster.fetchJson("/pinned/pin?id=one")
         const stacked = yield* cluster.fetchJson("/holds?type=Pinned&id=one")
-        Assert.strictEquals(stacked.holds, 1, "A second keepAlive holder opened a duplicate hold on the Durable Object")
+        assert.strictEqual(stacked.holds, 1, "A second keepAlive holder opened a duplicate hold on the Durable Object")
 
         yield* cluster.fetchJson("/pinned/unpin?id=one")
         const held = yield* cluster.fetchJson("/holds?type=Pinned&id=one")
-        Assert.strictEquals(held.holds, 1, "Releasing one of two keepAlive holders dropped the hold early")
+        assert.strictEqual(held.holds, 1, "Releasing one of two keepAlive holders dropped the hold early")
 
         yield* cluster.fetchJson("/pinned/unpin?id=one")
         yield* cluster.waitUntil(
@@ -39,7 +38,7 @@ describe("Cloudflare cluster integration | KeepAlive", () => {
       const cluster = yield* makeCluster
 
       const value = yield* cluster.fetchJson("/holder/get?id=ttl")
-      Assert.strictEquals(value.value, 1, "The EntityResource was not acquired on first use")
+      assert.strictEqual(value.value, 1, "The EntityResource was not acquired on first use")
       yield* cluster.waitUntil(
         "Acquiring the EntityResource did not pin the entity Durable Object",
         Effect.map(cluster.fetchJson("/holds?type=Holder&id=ttl"), (result) => result.holds === 1)
@@ -56,7 +55,7 @@ describe("Cloudflare cluster integration | KeepAlive", () => {
 
       // The next use re-acquires the resource.
       const again = yield* cluster.fetchJson("/holder/get?id=ttl")
-      Assert.strictEquals(again.value, 2, "The EntityResource was not re-acquired after the idle release")
+      assert.strictEqual(again.value, 2, "The EntityResource was not re-acquired after the idle release")
     }), 60_000)
 
   it.effect("releases an EntityResource hold on explicit close", () =>

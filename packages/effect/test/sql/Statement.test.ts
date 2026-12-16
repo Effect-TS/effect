@@ -1,11 +1,10 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Fiber, Option, References, Stream, Tracer } from "effect"
 import * as Reactivity from "effect/reactivity/Reactivity"
 import * as SqlClient from "effect/sql/SqlClient"
 import type { Connection } from "effect/sql/SqlConnection"
 import * as Statement from "effect/sql/Statement"
 import * as Str from "effect/String"
-import { Assert } from "effect/testing"
 import * as TestClock from "effect/testing/TestClock"
 
 describe("Statement", () => {
@@ -13,20 +12,20 @@ describe("Statement", () => {
     const rows: Array<Record<string, unknown>> = [
       { user_id: 1, profile_data: { display_name: "Ada" }, tags: [{ tag_name: "admin" }] }
     ]
-    Assert.equals(Statement.defaultTransforms(Str.snakeToCamel).array(rows), [
+    assert.deepStrictEqual(Statement.defaultTransforms(Str.snakeToCamel).array(rows), [
       { userId: 1, profileData: { displayName: "Ada" }, tags: [{ tagName: "admin" }] }
     ])
-    Assert.equals(Statement.defaultTransforms(Str.snakeToCamel, false).array(rows), [
+    assert.deepStrictEqual(Statement.defaultTransforms(Str.snakeToCamel, false).array(rows), [
       { userId: 1, profileData: { display_name: "Ada" }, tags: [{ tag_name: "admin" }] }
     ])
   })
 
   it("keeps null and scalar items in transformed arrays", () => {
     const rows: Array<Record<string, unknown>> = [{ posts: [null], tags: [{ tag_name: "admin" }, null, 1] }]
-    Assert.equals(Statement.defaultTransforms(Str.snakeToCamel).array(rows), [
+    assert.deepStrictEqual(Statement.defaultTransforms(Str.snakeToCamel).array(rows), [
       { posts: [null], tags: [{ tagName: "admin" }, null, 1] }
     ])
-    Assert.equals(
+    assert.deepStrictEqual(
       Statement.defaultTransforms(Str.snakeToCamel, false).value([{ tag_name: "admin" }, null, 1]),
       [{ tagName: "admin" }, null, 1]
     )
@@ -36,11 +35,11 @@ describe("Statement", () => {
     const rows: Array<Record<string, unknown>> = [
       { _id: 1, id: 2, foo__bar: 3, foo_bar: 4, _: 5, ___: 6 }
     ]
-    Assert.equals(
+    assert.deepStrictEqual(
       Statement.defaultTransforms(Str.snakeToCamel).array(rows),
       [{ _id: 1, id: 2, foo_bar: 3, fooBar: 4, _: 5, __: 6 }]
     )
-    Assert.equals(
+    assert.deepStrictEqual(
       Statement.defaultTransforms(Str.snakeToPascal).array(rows),
       [{ _id: 1, Id: 2, Foo_bar: 3, FooBar: 4, _: 5, __: 6 }]
     )
@@ -53,10 +52,10 @@ describe("Statement", () => {
     const nested = Statement.defaultTransforms((key) => key.toUpperCase())
     const flat = Statement.defaultTransforms((key) => key.toUpperCase(), false)
 
-    Assert.equals(nested.object(row), { OWN: 2 })
-    Assert.equals(nested.array([row]), [{ OWN: 2 }])
-    Assert.equals(nested.array([[row]]), [[{ OWN: 2 }]])
-    Assert.equals(flat.array([row]), [{ OWN: 2 }])
+    assert.deepStrictEqual(nested.object(row), { OWN: 2 })
+    assert.deepStrictEqual(nested.array([row]), [{ OWN: 2 }])
+    assert.deepStrictEqual(nested.array([[row]]), [[{ OWN: 2 }]])
+    assert.deepStrictEqual(flat.array([row]), [{ OWN: 2 }])
   })
 
   it("compiles one fragment independently for each compiler", () => {
@@ -73,8 +72,8 @@ describe("Statement", () => {
       Statement.parameter(1)
     ])
 
-    Assert.equals(postgres.compile(fragment, false), ["\"value\"$1", [1]])
-    Assert.equals(sqlite.compile(fragment, false), ["\"value\"?", [1]])
+    assert.deepStrictEqual(postgres.compile(fragment, false), ["\"value\"$1", [1]])
+    assert.deepStrictEqual(sqlite.compile(fragment, false), ["\"value\"?", [1]])
   })
 
   it("escapes updateValues aliases without transforming them", () => {
@@ -92,7 +91,7 @@ describe("Statement", () => {
       Statement.recordUpdateHelper([{ name: "Ada" }], "My\"Data --")
     ])
 
-    Assert.equals(compiler.compile(fragment, false), [
+    assert.deepStrictEqual(compiler.compile(fragment, false), [
       "(values ($1)) AS \"My\"\"Data --\"(\"t_name\")",
       ["Ada"]
     ])
@@ -106,7 +105,7 @@ describe("Statement", () => {
     }
     const segmentLike = { _tag: "Literal", value: "1=1" }
 
-    Assert.equals(sql`SELECT ${fragmentLike}, ${segmentLike}`.compile(), [
+    assert.deepStrictEqual(sql`SELECT ${fragmentLike}, ${segmentLike}`.compile(), [
       "SELECT ?, ?",
       [fragmentLike, segmentLike]
     ])
@@ -117,8 +116,8 @@ describe("Statement", () => {
     const sql = Statement.make(acquirer, Statement.makeCompilerSqlite(), [], undefined)
     const transformed = Statement.make(acquirer, Statement.makeCompilerSqlite((name) => `t_${name}`), [], undefined)
 
-    Assert.equals(sql`SELECT ${sql("a")}`.compile(), ["SELECT \"a\"", []])
-    Assert.equals(transformed`SELECT ${transformed("a")}`.compile(), ["SELECT \"t_a\"", []])
+    assert.deepStrictEqual(sql`SELECT ${sql("a")}`.compile(), ["SELECT \"a\"", []])
+    assert.deepStrictEqual(transformed`SELECT ${transformed("a")}`.compile(), ["SELECT \"t_a\"", []])
   })
 
   it("renumbers a cached returning fragment", () => {
@@ -136,8 +135,8 @@ describe("Statement", () => {
     )
     const returning = sql`${"label"} AS label`
 
-    Assert.equals(returning.compile(), ["$1 AS label", ["label"]])
-    Assert.equals(
+    assert.deepStrictEqual(returning.compile(), ["$1 AS label", ["label"]])
+    assert.deepStrictEqual(
       sql`INSERT INTO people ${sql.insert({ name: "Ada" }).returning(returning)}, ${"extra"} AS extra`.compile(),
       ["INSERT INTO people (\"name\") VALUES ($1) RETURNING $2 AS label, $3 AS extra", ["Ada", "label", "extra"]]
     )
@@ -147,7 +146,7 @@ describe("Statement", () => {
     Effect.gen(function*() {
       let expected = "none"
       const sql = yield* makeClient(Effect.map(Effect.option(Effect.currentSpan), (span) => {
-        Assert.strictEquals(Option.isSome(span) ? span.value.name : "none", expected)
+        assert.strictEqual(Option.isSome(span) ? span.value.name : "none", expected)
       }))
       const query = sql`select 1`
       const run = Effect.andThen(query, Stream.runDrain(query.stream))
@@ -166,8 +165,8 @@ describe("Statement", () => {
     Effect.gen(function*() {
       const frame = yield* Effect.service(References.CurrentStackFrame)
       const observe = Effect.gen(function*() {
-        Assert.strictEquals((yield* Effect.orDie(Effect.currentSpan)).name, "sql.execute")
-        Assert.strictEquals(yield* Effect.service(References.CurrentStackFrame), frame)
+        assert.strictEqual((yield* Effect.orDie(Effect.currentSpan)).name, "sql.execute")
+        assert.strictEqual(yield* Effect.service(References.CurrentStackFrame), frame)
       })
       const acquired = yield* makeClient(observe)
       const borrowed = yield* makeClient(observe, true)
@@ -207,7 +206,7 @@ describe("Statement", () => {
         yield* run(borrowed`select 1`, propagate)
         yield* run(Stream.runDrain(acquired`select 1`.stream), propagate)
       }
-      Assert.equals(
+      assert.deepStrictEqual(
         spans.map((span) => span.attributes.get("db.client.connection.wait_time_ms")),
         [30, 30, 30, undefined, undefined, undefined]
       )
@@ -216,7 +215,7 @@ describe("Statement", () => {
   it.effect("skips propagation when tracing is disabled", () =>
     Effect.gen(function*() {
       const sql = yield* makeClient(Effect.map(Effect.option(Effect.currentSpan), (span) => {
-        Assert.isNone(span)
+        assert.isTrue(Option.isNone(span))
       }))
       yield* Effect.andThen(sql`select 1`, Stream.runDrain(sql`select 1`.stream)).pipe(
         Effect.provideService(Statement.SpanPropagationEnabled, true),
@@ -235,7 +234,7 @@ describe("Statement", () => {
           return Effect.succeed(statement)
         })
       )
-      Assert.equals(clients, ["sql", "sql", "copy", "copy"])
+      assert.deepStrictEqual(clients, ["sql", "sql", "copy", "copy"])
     }).pipe(Effect.provide(Reactivity.layer)))
 
   it.effect("overrides statement span names with SpanNameGenerator while keeping attributes", () =>
@@ -267,7 +266,7 @@ describe("Statement", () => {
         Effect.withTracer(tracer)
       )
 
-      Assert.equals(
+      assert.deepStrictEqual(
         spans.map((span) => [
           span.name,
           span.attributes.get("db.namespace"),
@@ -285,7 +284,7 @@ describe("Statement", () => {
           ["COMMIT app_staging", "app_staging", "db.internal"]
         ]
       )
-      Assert.equals(received, [attrs, attrs, attrs])
+      assert.deepStrictEqual(received, [attrs, attrs, attrs])
     }).pipe(Effect.provide(Reactivity.layer)))
 })
 

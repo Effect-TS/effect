@@ -1,21 +1,20 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Array, Cause, Effect, Exit, Fiber, Latch, Number, Option, Random, Stream, SubscriptionRef } from "effect"
-import { Assert } from "effect/testing"
 
 describe("SubscriptionRef", () => {
   it.effect("isSubscriptionRef", () =>
     Effect.gen(function*() {
       const ref = yield* SubscriptionRef.make(0)
-      Assert.isTrue(SubscriptionRef.isSubscriptionRef(ref))
-      Assert.isFalse(SubscriptionRef.isSubscriptionRef([0]))
+      assert.isTrue(SubscriptionRef.isSubscriptionRef(ref))
+      assert.isFalse(SubscriptionRef.isSubscriptionRef([0]))
     }))
 
   it.effect("getAndUpdateEffect", () =>
     Effect.gen(function*() {
       const ref = yield* SubscriptionRef.make(1)
       const previous = yield* SubscriptionRef.getAndUpdateEffect(ref, (value) => Effect.succeed(value + 1))
-      Assert.strictEquals(previous, 1)
-      Assert.strictEquals(yield* SubscriptionRef.get(ref), 2)
+      assert.strictEqual(previous, 1)
+      assert.strictEqual(yield* SubscriptionRef.get(ref), 2)
     }))
 
   it.effect("getAndUpdateSome returns the current value when no update is selected", () =>
@@ -23,7 +22,7 @@ describe("SubscriptionRef", () => {
       const ref = yield* SubscriptionRef.make(1)
       const previous = yield* SubscriptionRef.getAndUpdateSome(ref, () => Option.none())
 
-      Assert.strictEquals(previous, 1)
+      assert.strictEqual(previous, 1)
     }))
 
   it.effect("multiple subscribers can receive changes", () =>
@@ -49,8 +48,8 @@ describe("SubscriptionRef", () => {
       yield* SubscriptionRef.update(ref, Number.increment)
       const result1 = yield* Fiber.join(fiber1)
       const result2 = yield* Fiber.join(fiber2)
-      Assert.equals(result1, [0, 1, 2])
-      Assert.equals(result2, [1, 2])
+      assert.deepStrictEqual(result1, [0, 1, 2])
+      assert.deepStrictEqual(result2, [1, 2])
     }))
 
   it.effect("subscriptions are interruptible", () =>
@@ -77,8 +76,8 @@ describe("SubscriptionRef", () => {
       yield* Fiber.interrupt(fiber1)
       const result1 = yield* Fiber.await(fiber1)
       const result2 = yield* Fiber.join(fiber2)
-      Assert.isTrue(Exit.isFailure(result1) && Cause.hasInterruptsOnly(result1.cause))
-      Assert.equals(result2, [1, 2])
+      assert.isTrue(Exit.isFailure(result1) && Cause.hasInterruptsOnly(result1.cause))
+      assert.deepStrictEqual(result2, [1, 2])
     }))
 
   it.effect("concurrent subscribes and unsubscribes are handled correctly", () =>
@@ -93,8 +92,8 @@ describe("SubscriptionRef", () => {
         makeConsumer(ref)
       ], { concurrency: 2 })
       yield* Fiber.interrupt(producer)
-      Assert.equals(result1, Array.sort(Number.Order)(result1))
-      Assert.equals(result2, Array.sort(Number.Order)(result2))
+      assert.deepStrictEqual(result1, Array.sort(Number.Order)(result1))
+      assert.deepStrictEqual(result2, Array.sort(Number.Order)(result2))
     }))
 })
 

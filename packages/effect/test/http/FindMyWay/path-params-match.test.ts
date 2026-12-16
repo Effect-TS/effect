@@ -1,6 +1,5 @@
-import { it } from "@effect/vitest"
+import { assert, it } from "@effect/vitest"
 import { FindMyWay as Router } from "effect/http"
-import { Assert } from "effect/testing"
 
 it("path params match", () => {
   const router = Router.make<1 | 2 | "c" | "param">()
@@ -10,33 +9,33 @@ it("path params match", () => {
   router.on("GET", "/ac", "c")
   router.on("GET", "/:pam", "param")
 
-  Assert.strictEquals(router.find("GET", "/ab1")?.handler, 1)
-  Assert.strictEquals(router.find("GET", "/ab1/")?.handler, 1)
-  Assert.strictEquals(router.find("GET", "//ab1")?.handler, 1)
-  Assert.strictEquals(router.find("GET", "//ab1//")?.handler, 1)
-  Assert.strictEquals(router.find("GET", "/ab2")?.handler, 2)
-  Assert.strictEquals(router.find("GET", "/ab2/")?.handler, 2)
-  Assert.strictEquals(router.find("GET", "//ab2")?.handler, 2)
-  Assert.strictEquals(router.find("GET", "//ab2//")?.handler, 2)
-  Assert.strictEquals(router.find("GET", "/ac")?.handler, "c")
-  Assert.strictEquals(router.find("GET", "/ac/")?.handler, "c")
-  Assert.strictEquals(router.find("GET", "//ac")?.handler, "c")
-  Assert.strictEquals(router.find("GET", "//ac//")?.handler, "c")
-  Assert.strictEquals(router.find("GET", "/foo")?.handler, "param")
-  Assert.strictEquals(router.find("GET", "/foo/")?.handler, "param")
-  Assert.strictEquals(router.find("GET", "//foo")?.handler, "param")
-  Assert.strictEquals(router.find("GET", "//foo//")?.handler, "param")
-  Assert.equals(router.find("GET", "/abcdef"), {
+  assert.strictEqual(router.find("GET", "/ab1")?.handler, 1)
+  assert.strictEqual(router.find("GET", "/ab1/")?.handler, 1)
+  assert.strictEqual(router.find("GET", "//ab1")?.handler, 1)
+  assert.strictEqual(router.find("GET", "//ab1//")?.handler, 1)
+  assert.strictEqual(router.find("GET", "/ab2")?.handler, 2)
+  assert.strictEqual(router.find("GET", "/ab2/")?.handler, 2)
+  assert.strictEqual(router.find("GET", "//ab2")?.handler, 2)
+  assert.strictEqual(router.find("GET", "//ab2//")?.handler, 2)
+  assert.strictEqual(router.find("GET", "/ac")?.handler, "c")
+  assert.strictEqual(router.find("GET", "/ac/")?.handler, "c")
+  assert.strictEqual(router.find("GET", "//ac")?.handler, "c")
+  assert.strictEqual(router.find("GET", "//ac//")?.handler, "c")
+  assert.strictEqual(router.find("GET", "/foo")?.handler, "param")
+  assert.strictEqual(router.find("GET", "/foo/")?.handler, "param")
+  assert.strictEqual(router.find("GET", "//foo")?.handler, "param")
+  assert.strictEqual(router.find("GET", "//foo//")?.handler, "param")
+  assert.deepStrictEqual(router.find("GET", "/abcdef"), {
     handler: "param",
     params: { pam: "abcdef" },
     searchParams: {}
   })
-  Assert.equals(router.find("GET", "/abcdef/"), {
+  assert.deepStrictEqual(router.find("GET", "/abcdef/"), {
     handler: "param",
     params: { pam: "abcdef" },
     searchParams: {}
   })
-  Assert.equals(router.find("GET", "//abcdef"), {
+  assert.deepStrictEqual(router.find("GET", "//abcdef"), {
     handler: "param",
     params: { pam: "abcdef" },
     searchParams: {}
@@ -57,8 +56,8 @@ it("builds null-prototype params for static and parameterized routes", () => {
     ] as const
   ) {
     const params = router.find("GET", path)!.params
-    Assert.isNull(Object.getPrototypeOf(params))
-    Assert.equals({ ...params }, expected)
+    assert.strictEqual(Object.getPrototypeOf(params), null)
+    assert.deepStrictEqual({ ...params }, expected)
   }
 })
 
@@ -75,15 +74,15 @@ it("does not compile parameter names with Function", () => {
     const router = Router.make<boolean>()
     router.on("GET", "/users/:id", true)
     router.on("GET", "/orgs/:org/repos/:repo", true)
-    Assert.equals({ ...router.find("GET", "/users/42")!.params }, { id: "42" })
-    Assert.equals({ ...router.find("GET", "/orgs/effect/repos/core")!.params }, {
+    assert.deepStrictEqual({ ...router.find("GET", "/users/42")!.params }, { id: "42" })
+    assert.deepStrictEqual({ ...router.find("GET", "/orgs/effect/repos/core")!.params }, {
       org: "effect",
       repo: "core"
     })
   } finally {
     globalThis.Function = OriginalFunction
   }
-  Assert.strictEquals(constructions, 0)
+  assert.strictEqual(constructions, 0)
 })
 
 it("does not read inherited static child entries", () => {
@@ -98,7 +97,7 @@ it("does not read inherited static child entries", () => {
     const router = Router.make<boolean>()
     router.on("GET", `/${label}`, true)
 
-    Assert.strictEquals(router.find("GET", `/${label}`)?.handler, true)
+    assert.strictEqual(router.find("GET", `/${label}`)?.handler, true)
   } finally {
     Reflect.deleteProperty(Object.prototype, label)
   }

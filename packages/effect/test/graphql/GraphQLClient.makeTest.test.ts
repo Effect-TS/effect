@@ -1,7 +1,6 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Context, DateTime, Effect, Schema, Stream } from "effect"
 import { GraphQL, GraphQLClient, GraphQLGroup } from "effect/graphql"
-import { Assert } from "effect/testing"
 import { IssuesGroup } from "./fixtures.ts"
 
 const viewerResult = Schema.Struct({ viewer: Schema.Struct({ login: Schema.String }) })
@@ -43,8 +42,8 @@ describe("GraphQLClient.makeTest", () => {
       const since = DateTime.makeUnsafe("2026-01-01T00:00:00Z")
       const called = { ...variables, since }
 
-      Assert.strictEquals(yield* client.RepoIssues(called), result)
-      Assert.strictEquals(received[0], called)
+      assert.strictEqual(yield* client.RepoIssues(called), result)
+      assert.strictEqual(received[0], called)
 
       const nullable = GraphQLClient.makeTest(GraphQLGroup.make(NullableVariables))({
         NullableVariables: (variables) => {
@@ -53,7 +52,7 @@ describe("GraphQLClient.makeTest", () => {
         }
       })
       yield* nullable.NullableVariables(null)
-      Assert.strictEquals(received[1], null)
+      assert.strictEqual(received[1], null)
     }))
 
   it.effect("partial: true returns the handler's value as data with no errors", () =>
@@ -64,8 +63,8 @@ describe("GraphQLClient.makeTest", () => {
       })
 
       const partial = yield* client.RepoIssues(variables, { partial: true })
-      Assert.strictEquals(partial.data, result)
-      Assert.equals(partial.errors, [])
+      assert.strictEqual(partial.data, result)
+      assert.deepStrictEqual(partial.errors, [])
     }))
 
   it.effect("an operation without a handler dies with an UnimplementedError", () =>
@@ -73,14 +72,14 @@ describe("GraphQLClient.makeTest", () => {
       const client = GraphQLClient.makeTest(IssuesGroup)({})
 
       const defect = yield* client.RepoIssues(variables).pipe(Effect.catchDefect(Effect.fail), Effect.flip)
-      Assert.instanceOf(defect, Error)
-      Assert.strictEquals(defect.name, "UnimplementedError")
-      Assert.strictEquals(defect.message, `GraphQLClient: Unimplemented operation "RepoIssues"`)
+      assert.instanceOf(defect, Error)
+      assert.strictEqual(defect.name, "UnimplementedError")
+      assert.strictEqual(defect.message, `GraphQLClient: Unimplemented operation "RepoIssues"`)
 
       const inherited = GraphQLClient.makeTest(GraphQLGroup.make(ToString))({})
       const inheritedDefect = yield* inherited.toString().pipe(Effect.catchDefect(Effect.fail), Effect.flip)
-      Assert.instanceOf(inheritedDefect, Error)
-      Assert.strictEquals(inheritedDefect.name, "UnimplementedError")
+      assert.instanceOf(inheritedDefect, Error)
+      assert.strictEqual(inheritedDefect.name, "UnimplementedError")
     }))
 
   it.effect("GraphQLClient.pages drives a mock method across two pages", () =>
@@ -100,8 +99,8 @@ describe("GraphQLClient.makeTest", () => {
       const pages = yield* Stream.runCollect(
         GraphQLClient.pages(client.RepoIssues, { variables, connection: (r) => r.repository?.issues })
       )
-      Assert.equals(pages.map((p) => p.nodes?.map((i) => i?.number)), [[1], [2]])
-      Assert.equals(cursors, [undefined, "c1"])
+      assert.deepStrictEqual(pages.map((p) => p.nodes?.map((i) => i?.number)), [[1], [2]])
+      assert.deepStrictEqual(cursors, [undefined, "c1"])
     }))
 
   it.effect("layerTest provides the mock client through the service tag", () =>
@@ -114,6 +113,6 @@ describe("GraphQLClient.makeTest", () => {
       const actual = yield* Issues.use((client) => client.RepoIssues(variables)).pipe(
         Effect.provide(Issues.layerTest({ RepoIssues: () => Effect.succeed(result) }))
       )
-      Assert.strictEquals(actual, result)
+      assert.strictEqual(actual, result)
     }))
 })

@@ -1,4 +1,4 @@
-import { describe, expectTypeOf, it } from "@effect/vitest"
+import { assert, describe, expectTypeOf, it } from "@effect/vitest"
 import { type Cause, Deferred, Effect, Layer, Schema } from "effect"
 import { AsyncResult, Atom, AtomRegistry, AtomRpc, Hydration } from "effect/reactivity"
 import {
@@ -10,7 +10,6 @@ import {
   type RpcSerialization,
   RpcTest
 } from "effect/rpc"
-import { Assert } from "effect/testing"
 
 const Group = RpcGroup.make(
   Rpc.make("getUser", {
@@ -77,7 +76,7 @@ describe("AtomRpc", () => {
       const server = AtomRegistry.make()
       yield* Effect.addFinalizer(() => Effect.sync(() => server.dispose()))
       yield* AtomRegistry.mount(server, atom)
-      Assert.strictEquals(yield* AtomRegistry.getResult(server, atom), 1)
+      assert.strictEqual(yield* AtomRegistry.getResult(server, atom), 1)
       const state = Hydration.dehydrate(server)
 
       for (const [reader, expected] of [[atom, 1], [query(0), 2]] as const) {
@@ -86,12 +85,12 @@ describe("AtomRpc", () => {
         Hydration.hydrate(client, state)
         yield* AtomRegistry.mount(client, reader)
         const seed = client.get(reader)
-        Assert.ok(AsyncResult.isSuccess(seed))
-        Assert.strictEquals(seed.value, 1)
+        assert(AsyncResult.isSuccess(seed))
+        assert.strictEqual(seed.value, 1)
         yield* Effect.yieldNow
         const result = yield* AtomRegistry.getResult(client, reader, { suspendOnWaiting: true })
-        Assert.strictEquals(result, expected)
-        Assert.strictEquals(requests, expected)
+        assert.strictEqual(result, expected)
+        assert.strictEqual(requests, expected)
       }
     }))
 
@@ -134,7 +133,7 @@ describe("AtomRpc", () => {
       registry.set(createB, { payload: { name: "bob" } })
       const resultB = yield* AtomRegistry.getResult(registry, createB, { suspendOnWaiting: true })
 
-      Assert.equals({ results: [resultA, resultB], requests }, {
+      assert.deepStrictEqual({ results: [resultA, resultB], requests }, {
         results: [`${idA} ok`, `${idB} ok`],
         requests: [
           { service: idA, name: "alice" },
@@ -188,7 +187,7 @@ describe("AtomRpc", () => {
         serializationKey: "1"
       })
 
-      Assert.equals(
+      assert.deepStrictEqual(
         {
           idleTTL: atom.idleTTL,
           serializable: Atom.isSerializable(atom)
@@ -198,14 +197,14 @@ describe("AtomRpc", () => {
           serializable: true
         }
       )
-      Assert.strictEquals(Client.query("getUser", { id: 2 }, { timeToLive: 0 }).idleTTL, 0)
-      Assert.strictEquals(Client.query("getUser", { id: 3 }, { timeToLive: 0n }).idleTTL, 0)
+      assert.strictEqual(Client.query("getUser", { id: 2 }, { timeToLive: 0 }).idleTTL, 0)
+      assert.strictEqual(Client.query("getUser", { id: 3 }, { timeToLive: 0n }).idleTTL, 0)
       const keepAliveAtom = Client.query("getUser", { id: 2 }, {
         reactivityKeys: ["users"],
         timeToLive: "Infinity",
         serializationKey: "keep-alive"
       })
-      Assert.equals(
+      assert.deepStrictEqual(
         {
           keepAlive: keepAliveAtom.keepAlive,
           serializable: Atom.isSerializable(keepAliveAtom)
@@ -216,7 +215,7 @@ describe("AtomRpc", () => {
         }
       )
       if (!Atom.isSerializable(atom)) {
-        Assert.fail("expected query atom to be serializable")
+        assert.fail("expected query atom to be serializable")
       }
       const key = atom[Atom.SerializableTypeId].key
 
@@ -228,12 +227,9 @@ describe("AtomRpc", () => {
         timeToLive: "1 minute",
         serializationKey: "1"
       })
-      Assert.ok(
-        Atom.isSerializable(atomFromEncodedPayload),
-        "expected query atom from encoded payload to be serializable"
-      )
-      Assert.ok(atom === atomFromEncodedPayload)
-      Assert.strictEquals(atomFromEncodedPayload[Atom.SerializableTypeId].key, key)
+      assert(Atom.isSerializable(atomFromEncodedPayload), "expected query atom from encoded payload to be serializable")
+      assert(atom === atomFromEncodedPayload)
+      assert.strictEqual(atomFromEncodedPayload[Atom.SerializableTypeId].key, key)
 
       const registry = AtomRegistry.make()
       const unmount = registry.mount(atom)
@@ -241,8 +237,8 @@ describe("AtomRpc", () => {
       yield* Effect.yieldNow
 
       const dehydrated = Hydration.toValues(Hydration.dehydrate(registry))
-      Assert.strictEquals(dehydrated.length, 1)
-      Assert.strictEquals(dehydrated[0]!.key, key)
+      assert.lengthOf(dehydrated, 1)
+      assert.strictEqual(dehydrated[0]!.key, key)
 
       unmount()
     }))
@@ -268,10 +264,10 @@ describe("AtomRpc", () => {
       yield* Effect.yieldNow
       yield* Effect.yieldNow
 
-      Assert.ok(AsyncResult.isFailure(registry.get(failedAtom)))
+      assert(AsyncResult.isFailure(registry.get(failedAtom)))
       const dehydrated = Hydration.toValues(Hydration.dehydrate(registry))
-      Assert.isUndefined(dehydrated.find((entry) => entry.key === "AtomRpc:getUser:failed"))
-      Assert.strictEquals(dehydrated.find((entry) => entry.key === "unaffected")?.value, 42)
+      assert.isUndefined(dehydrated.find((entry) => entry.key === "AtomRpc:getUser:failed"))
+      assert.strictEqual(dehydrated.find((entry) => entry.key === "unaffected")?.value, 42)
 
       unmountUnaffected()
       unmountFailed()
@@ -294,13 +290,13 @@ describe("AtomRpc", () => {
       const registry = AtomRegistry.make()
       const unmountFailed = registry.mount(failedAtom)
 
-      Assert.ok(AsyncResult.isInitial(registry.get(failedAtom)))
+      assert(AsyncResult.isInitial(registry.get(failedAtom)))
       const dehydrated = Hydration.toValues(Hydration.dehydrate(registry, {
         encodeInitialAs: "promise"
       }))
       const resultPromise = dehydrated.find((entry) => entry.key === "AtomRpc:getUser:deferred-failure")
         ?.resultPromise
-      Assert.defined(resultPromise)
+      assert.isDefined(resultPromise)
 
       let notifications = 0
       const unsubscribe = registry.subscribe(failedAtom, () => notifications++)
@@ -310,7 +306,7 @@ describe("AtomRpc", () => {
       yield* Deferred.succeed(failMiddleware, undefined)
       yield* Effect.promise(() => resultPromise).pipe(Effect.timeout("1 second"))
 
-      Assert.strictEquals(notifications, 1)
+      assert.strictEqual(notifications, 1)
       const unmountHydrated = hydratedRegistry.mount(failedAtom)
 
       unmountHydrated()

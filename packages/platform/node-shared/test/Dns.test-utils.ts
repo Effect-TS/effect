@@ -1,4 +1,4 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Hex from "effect/encoding/Hex"
@@ -8,7 +8,6 @@ import * as Host from "effect/net/Host"
 import * as NetAddress from "effect/net/NetAddress"
 import * as Result from "effect/Result"
 import type * as Scope from "effect/Scope"
-import { Assert } from "effect/testing"
 import * as NodeDnsApi from "node:dns"
 import * as Fs from "node:fs/promises"
 import * as Os from "node:os"
@@ -71,9 +70,9 @@ const expected: { readonly [K in Dns.RecordType]: ReadonlyArray<Dns.RecordFor<K>
  * servers may rotate the order of records in an answer.
  */
 const assertRecords = (actual: ReadonlyArray<Dns.DnsRecord>, records: ReadonlyArray<Dns.DnsRecord>) => {
-  Assert.strictEquals(actual.length, records.length, `expected ${records.map(Dns.formatRecord).join(", ")}`)
+  assert.strictEqual(actual.length, records.length, `expected ${records.map(Dns.formatRecord).join(", ")}`)
   for (const record of records) {
-    Assert.isTrue(
+    assert.isTrue(
       actual.some((candidate) => Equal.equals(candidate, record)),
       `expected ${Dns.formatRecord(record)} in ${actual.map(Dns.formatRecord).join(", ")}`
     )
@@ -215,7 +214,7 @@ export const describeDnsServer = (
     it.effect("looks up localhost from the hosts file", () =>
       Effect.gen(function*() {
         const addresses = yield* (yield* dns()).lookup(name("localhost"), { family: "IPv4" })
-        Assert.isTrue(addresses.some((address) => NetAddress.formatIp(address) === "127.0.0.1"))
+        assert.isTrue(addresses.some((address) => NetAddress.formatIp(address) === "127.0.0.1"))
       }))
 
     it.effect("queries every record type", () =>
@@ -234,8 +233,8 @@ export const describeDnsServer = (
         const query = (yield* dns()).resolve(name("_443._tcp.example.test"), "TLSA")
         if (isBun || isDeno) {
           const error = yield* Effect.flip(query)
-          Assert.strictEquals(error.reason, "Unsupported")
-          Assert.strictEquals(error.recordType, "TLSA")
+          assert.strictEqual(error.reason, "Unsupported")
+          assert.strictEqual(error.recordType, "TLSA")
         } else {
           assertRecords(yield* query, expected.TLSA)
         }
@@ -274,14 +273,14 @@ export const describeDnsServer = (
     it.effect("keeps the root after a label ending with an escaped dot", () =>
       Effect.gen(function*() {
         const records = yield* (yield* dns()).resolve(name("_dot._tcp.edge.test"), "PTR")
-        Assert.equals(records.map(Dns.formatRecord), ["PTR printer\\.."])
+        assert.deepStrictEqual(records.map(Dns.formatRecord), ["PTR printer\\.."])
       }))
 
     it.effect("looks up the host names of an address, skipping invalid names", () =>
       Effect.gen(function*() {
         const resolver = yield* dns()
-        Assert.equals<ReadonlyArray<string>>(yield* resolver.reverse(ip("192.0.2.1")), ["example.test."])
-        Assert.equals<ReadonlyArray<string>>(yield* resolver.reverse(ip("192.0.2.2")), [
+        assert.deepStrictEqual<ReadonlyArray<string>>(yield* resolver.reverse(ip("192.0.2.1")), ["example.test."])
+        assert.deepStrictEqual<ReadonlyArray<string>>(yield* resolver.reverse(ip("192.0.2.2")), [
           "good.example.test."
         ])
       }))
@@ -289,18 +288,18 @@ export const describeDnsServer = (
     it.effect("fails when no record can be represented", () =>
       Effect.gen(function*() {
         const error = yield* Effect.flip((yield* dns()).resolve(name("bad-mx.example.test"), "MX"))
-        Assert.strictEquals(error.reason, "InvalidResponse")
+        assert.strictEqual(error.reason, "InvalidResponse")
       }))
 
     it.effect("reports missing names and records", () =>
       Effect.gen(function*() {
         const resolver = yield* dns()
         const missingName = yield* Effect.flip(resolver.resolve(name("missing.example.test"), "A"))
-        Assert.strictEquals(missingName.reason, "NotFound")
+        assert.strictEqual(missingName.reason, "NotFound")
         const missingRecord = yield* Effect.flip(resolver.resolve(name("ns1.example.test."), "SRV"))
-        Assert.strictEquals(missingRecord.reason, "NotFound")
+        assert.strictEqual(missingRecord.reason, "NotFound")
         const missingAddress = yield* Effect.flip(resolver.reverse(ip("192.0.2.9")))
-        Assert.strictEquals(missingAddress.reason, "NotFound")
+        assert.strictEqual(missingAddress.reason, "NotFound")
       }))
 
     // `Deno.resolveDns` reports every error response, including refused
@@ -308,6 +307,6 @@ export const describeDnsServer = (
     it.effect.skipIf(isDeno)("reports refused queries", () =>
       Effect.gen(function*() {
         const error = yield* Effect.flip((yield* dns()).resolve(name("outside.invalid"), "A"))
-        Assert.strictEquals(error.reason, "Refused")
+        assert.strictEqual(error.reason, "Refused")
       }))
   })

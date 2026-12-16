@@ -1,6 +1,5 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Assert } from "effect/testing"
 import { makeCluster } from "./harness.ts"
 
 describe("Cloudflare cluster integration | DeliverAt", () => {
@@ -15,10 +14,10 @@ describe("Cloudflare cluster integration | DeliverAt", () => {
         const scheduled = yield* cluster.fetchJson("/counter/scheduled?id=delayed&op=one&offset=2000&discard=true")
 
         const pending = yield* cluster.fetchJson("/counter/rows?id=delayed")
-        Assert.strictEquals(pending.rows.length, 1, "The delayed tell was not persisted in the destination mailbox")
-        Assert.strictEquals(pending.rows[0].processed, 0, "The delayed tell ran before its DeliverAt deadline")
-        Assert.strictEquals(pending.rows[0].deliver_at, scheduled.deliverAt)
-        Assert.strictEquals(
+        assert.strictEqual(pending.rows.length, 1, "The delayed tell was not persisted in the destination mailbox")
+        assert.strictEqual(pending.rows[0].processed, 0, "The delayed tell ran before its DeliverAt deadline")
+        assert.strictEqual(pending.rows[0].deliver_at, scheduled.deliverAt)
+        assert.strictEqual(
           pending.alarm,
           scheduled.deliverAt,
           "The destination alarm was not armed at the DeliverAt deadline"
@@ -30,15 +29,15 @@ describe("Cloudflare cluster integration | DeliverAt", () => {
         )
         const state = yield* cluster.fetchJson("/state")
         const delivery = state.deliveries.delayed[0]
-        Assert.greaterThanOrEqualTo(
+        assert.isAtLeast(
           delivery.deliveredAt,
           delivery.deliverAt,
           "The alarm delivered the scheduled request before its deadline"
         )
 
         const done = yield* cluster.fetchJson("/counter/rows?id=delayed")
-        Assert.strictEquals(done.rows[0].processed, 1, "The delivered row was not marked processed")
-        Assert.isNull(done.alarm, "The alarm stayed armed with no scheduled rows left")
+        assert.strictEqual(done.rows[0].processed, 1, "The delivered row was not marked processed")
+        assert.isNull(done.alarm, "The alarm stayed armed with no scheduled rows left")
       }),
     60_000
   )
@@ -60,7 +59,7 @@ describe("Cloudflare cluster integration | DeliverAt", () => {
         Effect.map(cluster.fetchJson("/state"), (state) => (state.deliveries["cold-alarm"]?.length ?? 0) === 1)
       )
       const read = yield* cluster.fetchJson("/counter/get?id=cold-alarm")
-      Assert.strictEquals(read.value, 1, "The alarm-delivered request did not run the entity handler")
+      assert.strictEqual(read.value, 1, "The alarm-delivered request did not run the entity handler")
     }), 60_000)
 
   it.effect("keeps a Worker delayed ask open and deduplicates concurrent primary keys", () =>
@@ -72,11 +71,11 @@ describe("Cloudflare cluster integration | DeliverAt", () => {
         cluster.fetchJson("/counter/scheduled?id=ask&op=same&offset=400")
       ], { concurrency: "unbounded" })
 
-      Assert.strictEquals(first.value, 1, "The delayed ask did not resolve with the handler result")
-      Assert.strictEquals(second.value, 1, "The deduplicated delayed ask did not share the stored reply")
+      assert.strictEqual(first.value, 1, "The delayed ask did not resolve with the handler result")
+      assert.strictEqual(second.value, 1, "The deduplicated delayed ask did not share the stored reply")
 
       const read = yield* cluster.fetchJson("/counter/get?id=ask")
-      Assert.strictEquals(read.value, 1, "The deduplicated delayed ask ran the handler twice")
+      assert.strictEqual(read.value, 1, "The deduplicated delayed ask ran the handler twice")
     }), 60_000)
 
   it.effect("delivers a delayed ask reply back to the calling entity", () =>
@@ -84,9 +83,9 @@ describe("Cloudflare cluster integration | DeliverAt", () => {
       const cluster = yield* makeCluster
 
       const result = yield* cluster.fetchJson("/relay/scheduled?id=caller&target=relay-delayed")
-      Assert.strictEquals(result.value, 1, "The delayed reply did not reach the calling entity")
+      assert.strictEqual(result.value, 1, "The delayed reply did not reach the calling entity")
       const state = yield* cluster.fetchJson("/state")
       const delivery = state.deliveries["relay-delayed"][0]
-      Assert.greaterThanOrEqualTo(delivery.deliveredAt, delivery.deliverAt, "The delayed ask ran before its deadline")
+      assert.isAtLeast(delivery.deliveredAt, delivery.deliverAt, "The delayed ask ran before its deadline")
     }), 60_000)
 })

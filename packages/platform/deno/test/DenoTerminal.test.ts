@@ -1,6 +1,5 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
-import { Assert } from "effect/testing"
 import { spawn, spawnSync } from "node:child_process"
 import { fileURLToPath } from "node:url"
 
@@ -15,9 +14,9 @@ const runFixture = (mode: string, input: string) =>
 
 const assertResult = (mode: string, input: string, expected: string) => {
   const result = runFixture(mode, input)
-  Assert.isUndefined(result.error)
-  Assert.strictEquals(result.status, 0, result.stderr)
-  Assert.isTrue(result.stderr.includes(`RESULT ${expected}`), result.stderr)
+  assert.isUndefined(result.error)
+  assert.strictEqual(result.status, 0, result.stderr)
+  assert.isTrue(result.stderr.includes(`RESULT ${expected}`), result.stderr)
 }
 
 const assertOpenResult = (mode: string, input: string, expected: string) =>

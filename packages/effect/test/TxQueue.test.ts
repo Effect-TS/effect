@@ -1,6 +1,5 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Cause, Effect, Fiber, Option, Result, TxQueue } from "effect"
-import { Assert } from "effect/testing"
 
 describe("TxQueue", () => {
   describe("interfaces", () => {
@@ -12,14 +11,14 @@ describe("TxQueue", () => {
         const enqueue: TxQueue.TxEnqueue<number> = queue
 
         // TxEnqueue type guard should work
-        Assert.isTrue(TxQueue.isTxEnqueue(enqueue))
+        assert.strictEqual(TxQueue.isTxEnqueue(enqueue), true)
 
         // Can use enqueue operations
         const offered = yield* TxQueue.offer(queue, 42)
-        Assert.strictEquals(offered, true)
+        assert.strictEqual(offered, true)
 
         const rejected = yield* TxQueue.offerAll(queue, [1, 2, 3])
-        Assert.equals(rejected, [])
+        assert.deepStrictEqual(rejected, [])
       })))
 
     it.effect("TxDequeue provides read-only interface", () =>
@@ -31,14 +30,14 @@ describe("TxQueue", () => {
         const dequeue: TxQueue.TxDequeue<number> = queue
 
         // TxDequeue type guard should work
-        Assert.isTrue(TxQueue.isTxDequeue(dequeue))
+        assert.strictEqual(TxQueue.isTxDequeue(dequeue), true)
 
         // Can use dequeue operations
         const item = yield* TxQueue.take(queue)
-        Assert.strictEquals(item, 1)
+        assert.strictEqual(item, 1)
 
         const maybe = yield* TxQueue.poll(queue)
-        Assert.equals(maybe, Option.some(2))
+        assert.deepStrictEqual(maybe, Option.some(2))
       })))
 
     it.effect("TxQueue provides both enqueue and dequeue operations", () =>
@@ -46,14 +45,14 @@ describe("TxQueue", () => {
         const queue = yield* TxQueue.bounded<number>(5)
 
         // TxQueue should be both TxEnqueue and TxDequeue
-        Assert.isTrue(TxQueue.isTxQueue(queue))
-        Assert.isTrue(TxQueue.isTxEnqueue(queue))
-        Assert.isTrue(TxQueue.isTxDequeue(queue))
+        assert.strictEqual(TxQueue.isTxQueue(queue), true)
+        assert.strictEqual(TxQueue.isTxEnqueue(queue), true)
+        assert.strictEqual(TxQueue.isTxDequeue(queue), true)
 
         // Can use both enqueue and dequeue operations
         yield* TxQueue.offer(queue, 42)
         const item = yield* TxQueue.take(queue)
-        Assert.strictEquals(item, 42)
+        assert.strictEqual(item, 42)
       })))
   })
 
@@ -65,17 +64,17 @@ describe("TxQueue", () => {
 
         // Enqueue operations should work
         const accepted = yield* TxQueue.offer(enqueue, 42)
-        Assert.strictEquals(accepted, true)
+        assert.strictEqual(accepted, true)
 
         const rejected = yield* TxQueue.offerAll(enqueue, [1, 2, 3])
-        Assert.equals(rejected, [])
+        assert.deepStrictEqual(rejected, [])
 
         // State management operations should work
         const result = yield* TxQueue.failCause(enqueue, Cause.interrupt())
-        Assert.strictEquals(result, true)
+        assert.strictEqual(result, true)
 
         const endResult = yield* TxQueue.end(enqueue)
-        Assert.strictEquals(endResult, false) // Already done
+        assert.strictEqual(endResult, false) // Already done
       })))
 
     it.effect("TxDequeue interface enforces read-only operations", () =>
@@ -86,23 +85,23 @@ describe("TxQueue", () => {
 
         // Dequeue operations should work
         const item = yield* TxQueue.take(dequeue)
-        Assert.strictEquals(item, 1)
+        assert.strictEqual(item, 1)
 
         const maybe = yield* TxQueue.poll(dequeue)
-        Assert.equals(maybe, Option.some(2))
+        assert.deepStrictEqual(maybe, Option.some(2))
 
         const peek = yield* TxQueue.peek(dequeue)
-        Assert.strictEquals(peek, 3) // Should be 3 since we took 1 and poll took 2
+        assert.strictEqual(peek, 3) // Should be 3 since we took 1 and poll took 2
 
         // State inspection operations should work
         const size = yield* TxQueue.size(dequeue)
-        Assert.strictEquals(size, 1)
+        assert.strictEqual(size, 1)
 
         const isEmpty = yield* TxQueue.isEmpty(dequeue)
-        Assert.strictEquals(isEmpty, false)
+        assert.strictEqual(isEmpty, false)
 
         const isOpen = yield* TxQueue.isOpen(dequeue)
-        Assert.strictEquals(isOpen, true)
+        assert.strictEqual(isOpen, true)
       })))
 
     it.effect("Interface assignments maintain type safety", () =>
@@ -121,13 +120,13 @@ describe("TxQueue", () => {
         const item1 = yield* TxQueue.take(dequeue)
         const item2 = yield* TxQueue.take(fullQueue)
 
-        Assert.strictEquals(item1, 1)
-        Assert.strictEquals(item2, 2)
+        assert.strictEqual(item1, 1)
+        assert.strictEqual(item2, 2)
 
         // State queries work on all interfaces
         const size1 = yield* TxQueue.size(dequeue)
         const size2 = yield* TxQueue.size(fullQueue)
-        Assert.strictEquals(size1, size2)
+        assert.strictEqual(size1, size2)
       })))
 
     it.effect("Interface type guards work correctly", () =>
@@ -137,15 +136,15 @@ describe("TxQueue", () => {
         const dequeue: TxQueue.TxDequeue<number> = queue
 
         // All type guards should return true for interfaces implemented by TxQueue
-        Assert.isTrue(TxQueue.isTxQueue(queue))
-        Assert.isTrue(TxQueue.isTxEnqueue(enqueue))
-        Assert.isTrue(TxQueue.isTxDequeue(dequeue))
+        assert.strictEqual(TxQueue.isTxQueue(queue), true)
+        assert.strictEqual(TxQueue.isTxEnqueue(enqueue), true)
+        assert.strictEqual(TxQueue.isTxDequeue(dequeue), true)
 
         // Cross-interface type guards should work since TxQueue implements both
-        Assert.isTrue(TxQueue.isTxEnqueue(queue))
-        Assert.isTrue(TxQueue.isTxDequeue(queue))
-        Assert.isTrue(TxQueue.isTxQueue(enqueue))
-        Assert.isTrue(TxQueue.isTxQueue(dequeue))
+        assert.strictEqual(TxQueue.isTxEnqueue(queue), true)
+        assert.strictEqual(TxQueue.isTxDequeue(queue), true)
+        assert.strictEqual(TxQueue.isTxQueue(enqueue), true)
+        assert.strictEqual(TxQueue.isTxQueue(dequeue), true)
       })))
   })
 
@@ -156,8 +155,8 @@ describe("TxQueue", () => {
         const size = yield* TxQueue.size(queue)
         const isEmpty = yield* TxQueue.isEmpty(queue)
 
-        Assert.strictEquals(size, 0)
-        Assert.strictEquals(isEmpty, true)
+        assert.strictEqual(size, 0)
+        assert.strictEqual(isEmpty, true)
       })))
 
     it.effect("unbounded creates queue with unlimited capacity", () =>
@@ -166,8 +165,8 @@ describe("TxQueue", () => {
         const size = yield* TxQueue.size(queue)
         const isEmpty = yield* TxQueue.isEmpty(queue)
 
-        Assert.strictEquals(size, 0)
-        Assert.strictEquals(isEmpty, true)
+        assert.strictEqual(size, 0)
+        assert.strictEqual(isEmpty, true)
       })))
 
     it.effect("dropping creates queue with dropping strategy", () =>
@@ -176,8 +175,8 @@ describe("TxQueue", () => {
         const size = yield* TxQueue.size(queue)
         const isEmpty = yield* TxQueue.isEmpty(queue)
 
-        Assert.strictEquals(size, 0)
-        Assert.strictEquals(isEmpty, true)
+        assert.strictEqual(size, 0)
+        assert.strictEqual(isEmpty, true)
       })))
 
     it.effect("sliding creates queue with sliding strategy", () =>
@@ -186,8 +185,8 @@ describe("TxQueue", () => {
         const size = yield* TxQueue.size(queue)
         const isEmpty = yield* TxQueue.isEmpty(queue)
 
-        Assert.strictEquals(size, 0)
-        Assert.strictEquals(isEmpty, true)
+        assert.strictEqual(size, 0)
+        assert.strictEqual(isEmpty, true)
       })))
   })
 
@@ -197,10 +196,10 @@ describe("TxQueue", () => {
         const queue = yield* TxQueue.bounded<string>(10)
 
         const offered = yield* TxQueue.offer(queue, "hello")
-        Assert.strictEquals(offered, true)
+        assert.strictEqual(offered, true)
 
         const item = yield* TxQueue.take(queue)
-        Assert.strictEquals(item, "hello")
+        assert.strictEqual(item, "hello")
       })))
 
     it.effect("poll returns Option.none for empty queue", () =>
@@ -208,7 +207,7 @@ describe("TxQueue", () => {
         const queue = yield* TxQueue.bounded<number>(10)
 
         const maybe = yield* TxQueue.poll(queue)
-        Assert.equals(maybe, Option.none())
+        assert.deepStrictEqual(maybe, Option.none())
       })))
 
     it.effect("poll returns Option.some for non-empty queue", () =>
@@ -217,7 +216,7 @@ describe("TxQueue", () => {
         yield* TxQueue.offer(queue, 42)
 
         const maybe = yield* TxQueue.poll(queue)
-        Assert.equals(maybe, Option.some(42))
+        assert.deepStrictEqual(maybe, Option.some(42))
       })))
 
     it.effect("poll completes a closing queue after removing the last item", () =>
@@ -226,8 +225,8 @@ describe("TxQueue", () => {
         yield* TxQueue.offer(queue, 42)
         yield* TxQueue.interrupt(queue)
 
-        Assert.equals(yield* TxQueue.poll(queue), Option.some(42))
-        Assert.strictEquals(yield* TxQueue.isDone(queue), true)
+        assert.deepStrictEqual(yield* TxQueue.poll(queue), Option.some(42))
+        assert.strictEqual(yield* TxQueue.isDone(queue), true)
       })))
 
     it.effect("clear completes a closing queue after removing all items", () =>
@@ -236,8 +235,8 @@ describe("TxQueue", () => {
         yield* TxQueue.offer(queue, 42)
         yield* TxQueue.interrupt(queue)
 
-        Assert.equals(yield* TxQueue.clear(queue), [42])
-        Assert.strictEquals(yield* TxQueue.isDone(queue), true)
+        assert.deepStrictEqual(yield* TxQueue.clear(queue), [42])
+        assert.strictEqual(yield* TxQueue.isDone(queue), true)
       })))
 
     it.effect("offerAll works correctly", () =>
@@ -245,10 +244,10 @@ describe("TxQueue", () => {
         const queue = yield* TxQueue.bounded<number>(10)
 
         const rejected = yield* TxQueue.offerAll(queue, [1, 2, 3, 4, 5])
-        Assert.equals(rejected, [])
+        assert.deepStrictEqual(rejected, [])
 
         const size = yield* TxQueue.size(queue)
-        Assert.strictEquals(size, 5)
+        assert.strictEqual(size, 5)
       })))
 
     it.effect("offerAll preserves a one-shot iterable across retries and runs", () =>
@@ -262,12 +261,12 @@ describe("TxQueue", () => {
         const offer = TxQueue.offerAll(queue, values)
         const fiber = yield* Effect.forkChild(offer, { startImmediately: true })
 
-        Assert.strictEquals(yield* TxQueue.take(queue), 1)
-        Assert.equals(yield* Fiber.join(fiber), [])
-        Assert.equals(yield* TxQueue.poll(queue), Option.some(2))
+        assert.strictEqual(yield* TxQueue.take(queue), 1)
+        assert.deepStrictEqual(yield* Fiber.join(fiber), [])
+        assert.deepStrictEqual(yield* TxQueue.poll(queue), Option.some(2))
 
-        Assert.equals(yield* offer, [])
-        Assert.equals(yield* TxQueue.poll(queue), Option.some(2))
+        assert.deepStrictEqual(yield* offer, [])
+        assert.deepStrictEqual(yield* TxQueue.poll(queue), Option.some(2))
       }))
 
     it.effect("takeAll works correctly with new signature", () =>
@@ -276,10 +275,10 @@ describe("TxQueue", () => {
         yield* TxQueue.offerAll(queue, [1, 2, 3, 4, 5])
 
         const items = yield* TxQueue.takeAll(queue)
-        Assert.equals(items, [1, 2, 3, 4, 5])
+        assert.deepStrictEqual(items, [1, 2, 3, 4, 5])
 
         const size = yield* TxQueue.size(queue)
-        Assert.strictEquals(size, 0)
+        assert.strictEqual(size, 0)
       })))
 
     it.effect("takeAll with interrupted queue returns done flag", () =>
@@ -290,7 +289,7 @@ describe("TxQueue", () => {
 
         // takeAll should return all items
         const items = yield* TxQueue.takeAll(queue)
-        Assert.equals(items, [1, 2])
+        assert.deepStrictEqual(items, [1, 2])
       })))
 
     it.effect("takeAll with failed queue propagates error", () =>
@@ -301,7 +300,7 @@ describe("TxQueue", () => {
 
         // takeAll should fail with the queue error
         const result = yield* Effect.flip(TxQueue.takeAll(queue))
-        Assert.strictEquals(result, "queue failed")
+        assert.strictEqual(result, "queue failed")
       })))
 
     it.effect("takeN works correctly with new signature", () =>
@@ -310,26 +309,26 @@ describe("TxQueue", () => {
         yield* TxQueue.offerAll(queue, [1, 2, 3, 4, 5])
 
         const items = yield* TxQueue.takeN(queue, 3)
-        Assert.equals(items, [1, 2, 3])
+        assert.deepStrictEqual(items, [1, 2, 3])
 
         const size = yield* TxQueue.size(queue)
-        Assert.strictEquals(size, 2)
+        assert.strictEqual(size, 2)
       })))
 
     it.effect("takeN and takeBetween normalize element counts before waiting", () =>
       Effect.tx(Effect.gen(function*() {
         const takeNQueue = yield* TxQueue.unbounded<number>()
         yield* TxQueue.offer(takeNQueue, 1)
-        Assert.equals(yield* TxQueue.takeN(takeNQueue, 1.9), [1])
+        assert.deepStrictEqual(yield* TxQueue.takeN(takeNQueue, 1.9), [1])
 
         const takeBetweenQueue = yield* TxQueue.unbounded<number>()
         yield* TxQueue.offer(takeBetweenQueue, 1)
-        Assert.equals(yield* TxQueue.takeBetween(takeBetweenQueue, 1.9, 2.9), [1])
+        assert.deepStrictEqual(yield* TxQueue.takeBetween(takeBetweenQueue, 1.9, 2.9), [1])
 
         const invalidQueue = yield* TxQueue.unbounded<number>()
         yield* TxQueue.offer(invalidQueue, 1)
-        Assert.equals(yield* TxQueue.takeN(invalidQueue, Number.NaN), [])
-        Assert.equals(yield* TxQueue.takeAll(invalidQueue), [1])
+        assert.deepStrictEqual(yield* TxQueue.takeN(invalidQueue, Number.NaN), [])
+        assert.deepStrictEqual(yield* TxQueue.takeAll(invalidQueue), [1])
       })))
 
     it.effect("takeN with queue completion gets available items", () =>
@@ -340,7 +339,7 @@ describe("TxQueue", () => {
 
         // Take more than available - should get all items
         const items = yield* TxQueue.takeN(queue, 5)
-        Assert.equals(items, [1, 2])
+        assert.deepStrictEqual(items, [1, 2])
       })))
 
     it.effect("takeN with failed queue propagates error", () =>
@@ -351,7 +350,7 @@ describe("TxQueue", () => {
 
         // takeN should fail with the queue error
         const result = yield* Effect.flip(TxQueue.takeN(queue, 2))
-        Assert.strictEquals(result, "queue failed")
+        assert.strictEqual(result, "queue failed")
       })))
 
     it.effect("takeN with capacity constraint takes available items", () =>
@@ -361,10 +360,10 @@ describe("TxQueue", () => {
 
         // Request more than capacity - should take all available immediately
         const items = yield* TxQueue.takeN(queue, 10)
-        Assert.equals(items, [1, 2, 3])
+        assert.deepStrictEqual(items, [1, 2, 3])
 
         const size = yield* TxQueue.size(queue)
-        Assert.strictEquals(size, 0)
+        assert.strictEqual(size, 0)
       })))
 
     it.effect("takeAll() on empty closed queue gets interrupted", () =>
@@ -374,9 +373,9 @@ describe("TxQueue", () => {
 
         // takeAll should get interrupted since queue is Done
         const result = yield* Effect.exit(TxQueue.takeAll(queue))
-        Assert.strictEquals(result._tag, "Failure")
+        assert.strictEqual(result._tag, "Failure")
         if (result._tag === "Failure") {
-          Assert.isTrue(Cause.hasInterruptsOnly(result.cause))
+          assert.strictEqual(Cause.hasInterruptsOnly(result.cause), true)
         }
       })))
 
@@ -392,7 +391,7 @@ describe("TxQueue", () => {
 
         // Now takeAll should complete and return the items
         const items = yield* Fiber.join(fiber)
-        Assert.equals(items, [1, 2, 3])
+        assert.deepStrictEqual(items, [1, 2, 3])
       })))
 
     it.effect("takeAll() during state transition handles race condition", () =>
@@ -405,11 +404,11 @@ describe("TxQueue", () => {
 
         // takeAll should get items and transition queue to Done
         const items = yield* TxQueue.takeAll(queue)
-        Assert.equals(items, [1, 2])
+        assert.deepStrictEqual(items, [1, 2])
 
         // Verify queue is now Done
         const isDone = yield* TxQueue.isDone(queue)
-        Assert.strictEquals(isDone, true)
+        assert.strictEqual(isDone, true)
       })))
 
     it.effect("takeN(0) returns empty array", () =>
@@ -418,11 +417,11 @@ describe("TxQueue", () => {
         yield* TxQueue.offerAll(queue, [1, 2, 3])
 
         const items = yield* TxQueue.takeN(queue, 0)
-        Assert.equals(items, [])
+        assert.deepStrictEqual(items, [])
 
         // Queue should still have all items
         const size = yield* TxQueue.size(queue)
-        Assert.strictEquals(size, 3)
+        assert.strictEqual(size, 3)
       })))
 
     it.effect("takeN() with closing queue returns available items", () =>
@@ -433,11 +432,11 @@ describe("TxQueue", () => {
 
         // Request more than available - should get what's available and transition to Done
         const items = yield* TxQueue.takeN(queue, 5)
-        Assert.equals(items, [1, 2])
+        assert.deepStrictEqual(items, [1, 2])
 
         // Queue should now be Done
         const isDone = yield* TxQueue.isDone(queue)
-        Assert.strictEquals(isDone, true)
+        assert.strictEqual(isDone, true)
       })))
 
     it.effect("takeN() signature validation - returns Array<A> not [Array<A>, boolean]", () =>
@@ -448,11 +447,11 @@ describe("TxQueue", () => {
         const items = yield* TxQueue.takeN(queue, 2)
 
         // Verify return type is Array<A>, not [Array<A>, boolean]
-        Assert.isTrue(Array.isArray(items))
-        Assert.equals(items, [1, 2])
+        assert.strictEqual(Array.isArray(items), true)
+        assert.deepStrictEqual(items, [1, 2])
 
         // Verify it's not a tuple - should not have boolean as second element
-        Assert.strictEquals(typeof items[2], "undefined")
+        assert.strictEqual(typeof items[2], "undefined")
       })))
 
     it.effect("takeBetween() basic functionality", () =>
@@ -462,17 +461,17 @@ describe("TxQueue", () => {
 
         // Take between 2 and 5 items
         const batch1 = yield* TxQueue.takeBetween(queue, 2, 5)
-        Assert.strictEquals(batch1.length, 5)
-        Assert.equals(batch1, [1, 2, 3, 4, 5])
+        assert.strictEqual(batch1.length, 5)
+        assert.deepStrictEqual(batch1, [1, 2, 3, 4, 5])
 
         // Take between 1 and 10 items (but only 3 remain)
         const batch2 = yield* TxQueue.takeBetween(queue, 1, 10)
-        Assert.strictEquals(batch2.length, 3)
-        Assert.equals(batch2, [6, 7, 8])
+        assert.strictEqual(batch2.length, 3)
+        assert.deepStrictEqual(batch2, [6, 7, 8])
 
         // Verify queue is empty
         const empty = yield* TxQueue.isEmpty(queue)
-        Assert.strictEquals(empty, true)
+        assert.strictEqual(empty, true)
       })))
 
     it.effect("takeBetween() takes up to maximum when available", () =>
@@ -482,12 +481,12 @@ describe("TxQueue", () => {
 
         // Take between 3 and 5 items - should take exactly 5 (the maximum)
         const items = yield* TxQueue.takeBetween(queue, 3, 5)
-        Assert.strictEquals(items.length, 5)
-        Assert.equals(items, [1, 2, 3, 4, 5])
+        assert.strictEqual(items.length, 5)
+        assert.deepStrictEqual(items, [1, 2, 3, 4, 5])
 
         // Remaining items should still be in queue
         const remaining = yield* TxQueue.takeAll(queue)
-        Assert.equals(remaining, [6, 7])
+        assert.deepStrictEqual(remaining, [6, 7])
       })))
 
     it.effect("takeBetween() with invalid parameters", () =>
@@ -497,17 +496,17 @@ describe("TxQueue", () => {
 
         // Invalid parameters should return empty array
         const result1 = yield* TxQueue.takeBetween(queue, 0, 5)
-        Assert.equals(result1, [])
+        assert.deepStrictEqual(result1, [])
 
         const result2 = yield* TxQueue.takeBetween(queue, -1, 5)
-        Assert.equals(result2, [])
+        assert.deepStrictEqual(result2, [])
 
         const result3 = yield* TxQueue.takeBetween(queue, 5, 2) // min > max
-        Assert.equals(result3, [])
+        assert.deepStrictEqual(result3, [])
 
         // Queue should still have all items
         const size = yield* TxQueue.size(queue)
-        Assert.strictEquals(size, 3)
+        assert.strictEqual(size, 3)
       })))
 
     it.effect("takeBetween() with failed queue propagates error", () =>
@@ -516,11 +515,11 @@ describe("TxQueue", () => {
         yield* TxQueue.fail(queue, "test error")
 
         const result = yield* Effect.exit(TxQueue.takeBetween(queue, 1, 5))
-        Assert.strictEquals(result._tag, "Failure")
+        assert.strictEqual(result._tag, "Failure")
         if (result._tag === "Failure") {
           const error = Cause.findError(result.cause)
-          Assert.ok(Result.isSuccess(error))
-          Assert.strictEquals(error.success, "test error")
+          assert.ok(Result.isSuccess(error))
+          assert.strictEqual(error.success, "test error")
         }
       })))
 
@@ -534,11 +533,11 @@ describe("TxQueue", () => {
 
         // Should return available items even if less than minimum
         const items = yield* TxQueue.takeBetween(queue, 3, 5)
-        Assert.equals(items, [1, 2])
+        assert.deepStrictEqual(items, [1, 2])
 
         // Queue should be done now
         const done = yield* TxQueue.isDone(queue)
-        Assert.strictEquals(done, true)
+        assert.strictEqual(done, true)
       })))
 
     it.effect("takeBetween() exact minimum and maximum", () =>
@@ -548,11 +547,11 @@ describe("TxQueue", () => {
 
         // Take exactly 3 items (min=max=3)
         const items = yield* TxQueue.takeBetween(queue, 3, 3)
-        Assert.strictEquals(items.length, 3)
-        Assert.equals(items, [1, 2, 3])
+        assert.strictEqual(items.length, 3)
+        assert.deepStrictEqual(items, [1, 2, 3])
 
         const empty = yield* TxQueue.isEmpty(queue)
-        Assert.strictEquals(empty, true)
+        assert.strictEqual(empty, true)
       })))
 
     it.effect("takeBetween() returns Array<A> not tuple", () =>
@@ -563,11 +562,11 @@ describe("TxQueue", () => {
         const items = yield* TxQueue.takeBetween(queue, 2, 3)
 
         // Verify return type is Array<A>, not [Array<A>, boolean]
-        Assert.isTrue(Array.isArray(items))
-        Assert.equals(items, [1, 2, 3])
+        assert.strictEqual(Array.isArray(items), true)
+        assert.deepStrictEqual(items, [1, 2, 3])
 
         // Verify it's not a tuple - should not have boolean as extra element
-        Assert.strictEquals(typeof items[3], "undefined")
+        assert.strictEqual(typeof items[3], "undefined")
       })))
 
     it.effect("peek works correctly", () =>
@@ -576,11 +575,11 @@ describe("TxQueue", () => {
         yield* TxQueue.offer(queue, 42)
 
         const item = yield* TxQueue.peek(queue)
-        Assert.strictEquals(item, 42)
+        assert.strictEqual(item, 42)
 
         // Item should still be in queue
         const size = yield* TxQueue.size(queue)
-        Assert.strictEquals(size, 1)
+        assert.strictEqual(size, 1)
       })))
   })
 
@@ -591,19 +590,19 @@ describe("TxQueue", () => {
         yield* TxQueue.offerAll(queue, [1, 2, 3])
 
         const size = yield* TxQueue.size(queue)
-        Assert.strictEquals(size, 3)
+        assert.strictEqual(size, 3)
       })))
 
     it.effect("isEmpty and isNonEmpty reflect queue contents", () =>
       Effect.tx(Effect.gen(function*() {
         const queue = yield* TxQueue.bounded<number>(10)
 
-        Assert.strictEquals(yield* TxQueue.isEmpty(queue), true)
-        Assert.strictEquals(yield* TxQueue.isNonEmpty(queue), false)
+        assert.strictEqual(yield* TxQueue.isEmpty(queue), true)
+        assert.strictEqual(yield* TxQueue.isNonEmpty(queue), false)
 
         yield* TxQueue.offer(queue, 1)
-        Assert.strictEquals(yield* TxQueue.isEmpty(queue), false)
-        Assert.strictEquals(yield* TxQueue.isNonEmpty(queue), true)
+        assert.strictEqual(yield* TxQueue.isEmpty(queue), false)
+        assert.strictEqual(yield* TxQueue.isNonEmpty(queue), true)
       })))
 
     it.effect("isFull works correctly for bounded queue", () =>
@@ -611,11 +610,11 @@ describe("TxQueue", () => {
         const queue = yield* TxQueue.bounded<number>(2)
 
         const full1 = yield* TxQueue.isFull(queue)
-        Assert.strictEquals(full1, false)
+        assert.strictEqual(full1, false)
 
         yield* TxQueue.offerAll(queue, [1, 2])
         const full2 = yield* TxQueue.isFull(queue)
-        Assert.strictEquals(full2, true)
+        assert.strictEqual(full2, true)
       })))
 
     it.effect("isFull returns false for unbounded queue", () =>
@@ -624,7 +623,7 @@ describe("TxQueue", () => {
         yield* TxQueue.offerAll(queue, [1, 2, 3, 4, 5])
 
         const full = yield* TxQueue.isFull(queue)
-        Assert.strictEquals(full, false)
+        assert.strictEqual(full, false)
       })))
   })
 
@@ -635,16 +634,16 @@ describe("TxQueue", () => {
         yield* TxQueue.offerAll(queue, [1, 2, 3, 4, 5])
 
         const sizeBefore = yield* TxQueue.size(queue)
-        Assert.strictEquals(sizeBefore, 5)
+        assert.strictEqual(sizeBefore, 5)
 
         const cleared = yield* TxQueue.clear(queue)
-        Assert.equals(cleared, [1, 2, 3, 4, 5])
+        assert.deepStrictEqual(cleared, [1, 2, 3, 4, 5])
 
         const sizeAfter = yield* TxQueue.size(queue)
-        Assert.strictEquals(sizeAfter, 0)
+        assert.strictEqual(sizeAfter, 0)
 
         const isEmpty = yield* TxQueue.isEmpty(queue)
-        Assert.strictEquals(isEmpty, true)
+        assert.strictEqual(isEmpty, true)
       })))
 
     it.effect("clear does not affect queue state", () =>
@@ -653,18 +652,18 @@ describe("TxQueue", () => {
         yield* TxQueue.offerAll(queue, [1, 2, 3])
 
         const cleared = yield* TxQueue.clear(queue)
-        Assert.equals(cleared, [1, 2, 3])
+        assert.deepStrictEqual(cleared, [1, 2, 3])
 
         // Queue should still be open
         const isOpen = yield* TxQueue.isOpen(queue)
-        Assert.strictEquals(isOpen, true)
+        assert.strictEqual(isOpen, true)
 
         // Should be able to offer new items
         const offered = yield* TxQueue.offer(queue, 42)
-        Assert.strictEquals(offered, true)
+        assert.strictEqual(offered, true)
 
         const size = yield* TxQueue.size(queue)
-        Assert.strictEquals(size, 1)
+        assert.strictEqual(size, 1)
       })))
 
     it.effect("clear works on empty queue", () =>
@@ -672,13 +671,13 @@ describe("TxQueue", () => {
         const queue = yield* TxQueue.bounded<number>(10)
 
         const cleared = yield* TxQueue.clear(queue)
-        Assert.equals(cleared, [])
+        assert.deepStrictEqual(cleared, [])
 
         const size = yield* TxQueue.size(queue)
-        Assert.strictEquals(size, 0)
+        assert.strictEqual(size, 0)
 
         const isEmpty = yield* TxQueue.isEmpty(queue)
-        Assert.strictEquals(isEmpty, true)
+        assert.strictEqual(isEmpty, true)
       })))
 
     it.effect("clear works on queue ended with Done", () =>
@@ -692,18 +691,18 @@ describe("TxQueue", () => {
 
         // Verify it's done before clearing
         const isDoneBefore = yield* TxQueue.isDone(queue)
-        Assert.strictEquals(isDoneBefore, true)
+        assert.strictEqual(isDoneBefore, true)
 
         // clear() returns empty array for halt causes (like Done)
         const cleared = yield* TxQueue.clear(queue)
-        Assert.equals(cleared, [])
+        assert.deepStrictEqual(cleared, [])
 
         const size = yield* TxQueue.size(queue)
-        Assert.strictEquals(size, 0)
+        assert.strictEqual(size, 0)
 
         // Should still be done after clearing
         const isDoneAfter = yield* TxQueue.isDone(queue)
-        Assert.strictEquals(isDoneAfter, true)
+        assert.strictEqual(isDoneAfter, true)
       })))
   })
 
@@ -713,11 +712,11 @@ describe("TxQueue", () => {
         const queue = yield* TxQueue.bounded<number>(10)
 
         const isShutdown1 = yield* TxQueue.isShutdown(queue)
-        Assert.strictEquals(isShutdown1, false)
+        assert.strictEqual(isShutdown1, false)
 
         yield* TxQueue.shutdown(queue)
         const isShutdown2 = yield* TxQueue.isShutdown(queue)
-        Assert.strictEquals(isShutdown2, true)
+        assert.strictEqual(isShutdown2, true)
       })))
 
     it.effect("offer fails after shutdown", () =>
@@ -726,7 +725,7 @@ describe("TxQueue", () => {
         yield* TxQueue.shutdown(queue)
 
         const offered = yield* TxQueue.offer(queue, 42)
-        Assert.strictEquals(offered, false)
+        assert.strictEqual(offered, false)
       })))
 
     it.effect("poll returns none after shutdown", () =>
@@ -736,7 +735,7 @@ describe("TxQueue", () => {
         yield* TxQueue.shutdown(queue)
 
         const maybe = yield* TxQueue.poll(queue)
-        Assert.equals(maybe, Option.none())
+        assert.deepStrictEqual(maybe, Option.none())
       })))
   })
 
@@ -748,15 +747,15 @@ describe("TxQueue", () => {
         // Fill to capacity
         const accepted1 = yield* TxQueue.offer(queue, 1)
         const accepted2 = yield* TxQueue.offer(queue, 2)
-        Assert.strictEquals(accepted1, true)
-        Assert.strictEquals(accepted2, true)
+        assert.strictEqual(accepted1, true)
+        assert.strictEqual(accepted2, true)
 
         // This should be dropped
         const accepted3 = yield* TxQueue.offer(queue, 3)
-        Assert.strictEquals(accepted3, false)
+        assert.strictEqual(accepted3, false)
 
         const size = yield* TxQueue.size(queue)
-        Assert.strictEquals(size, 2)
+        assert.strictEqual(size, 2)
       })))
   })
 
@@ -771,14 +770,14 @@ describe("TxQueue", () => {
 
         // This should evict item 1
         const accepted = yield* TxQueue.offer(queue, 3)
-        Assert.strictEquals(accepted, true)
+        assert.strictEqual(accepted, true)
 
         const size = yield* TxQueue.size(queue)
-        Assert.strictEquals(size, 2)
+        assert.strictEqual(size, 2)
 
         // First item should be 2 (item 1 was evicted)
         const item = yield* TxQueue.take(queue)
-        Assert.strictEquals(item, 2)
+        assert.strictEqual(item, 2)
       })))
   })
 
@@ -791,7 +790,7 @@ describe("TxQueue", () => {
 
           yield* TxQueue.offer(queue, 42)
           const item = yield* TxQueue.take(queue) // Effect<number, never>
-          Assert.strictEquals(item, 42)
+          assert.strictEqual(item, 42)
         })))
 
       it.effect("explicit E parameter works correctly", () =>
@@ -801,7 +800,7 @@ describe("TxQueue", () => {
 
           yield* TxQueue.offer(queue, 42)
           const item = yield* TxQueue.take(queue) // Effect<number, never> (no errors when queue is open)
-          Assert.strictEquals(item, 42)
+          assert.strictEqual(item, 42)
         })))
     })
 
@@ -814,9 +813,9 @@ describe("TxQueue", () => {
           const isClosing = yield* TxQueue.isClosing(queue)
           const isDone = yield* TxQueue.isDone(queue)
 
-          Assert.strictEquals(isOpen, true)
-          Assert.strictEquals(isClosing, false)
-          Assert.strictEquals(isDone, false)
+          assert.strictEqual(isOpen, true)
+          assert.strictEqual(isClosing, false)
+          assert.strictEqual(isDone, false)
         })))
 
       it.effect("interrupt() transitions Open → Done when empty", () =>
@@ -824,15 +823,15 @@ describe("TxQueue", () => {
           const queue = yield* TxQueue.bounded<number>(5)
 
           const result = yield* TxQueue.interrupt(queue)
-          Assert.strictEquals(result, true)
+          assert.strictEqual(result, true)
 
           const isOpen = yield* TxQueue.isOpen(queue)
           const isClosing = yield* TxQueue.isClosing(queue)
           const isDone = yield* TxQueue.isDone(queue)
 
-          Assert.strictEquals(isOpen, false)
-          Assert.strictEquals(isClosing, false)
-          Assert.strictEquals(isDone, true)
+          assert.strictEqual(isOpen, false)
+          assert.strictEqual(isClosing, false)
+          assert.strictEqual(isDone, true)
         })))
 
       it.effect("interrupt() transitions Open → Closing → Done when not empty", () =>
@@ -841,16 +840,16 @@ describe("TxQueue", () => {
           yield* TxQueue.offerAll(queue, [1, 2, 3])
 
           const result = yield* TxQueue.interrupt(queue)
-          Assert.strictEquals(result, true)
+          assert.strictEqual(result, true)
 
           // Should be in Closing state
           const isOpen1 = yield* TxQueue.isOpen(queue)
           const isClosing1 = yield* TxQueue.isClosing(queue)
           const isDone1 = yield* TxQueue.isDone(queue)
 
-          Assert.strictEquals(isOpen1, false)
-          Assert.strictEquals(isClosing1, true)
-          Assert.strictEquals(isDone1, false)
+          assert.strictEqual(isOpen1, false)
+          assert.strictEqual(isClosing1, true)
+          assert.strictEqual(isDone1, false)
 
           // Take all items to trigger Closing → Done
           yield* TxQueue.takeAll(queue)
@@ -860,9 +859,9 @@ describe("TxQueue", () => {
           const isClosing2 = yield* TxQueue.isClosing(queue)
           const isDone2 = yield* TxQueue.isDone(queue)
 
-          Assert.strictEquals(isOpen2, false)
-          Assert.strictEquals(isClosing2, false)
-          Assert.strictEquals(isDone2, true)
+          assert.strictEqual(isOpen2, false)
+          assert.strictEqual(isClosing2, false)
+          assert.strictEqual(isDone2, true)
         })))
 
       it.effect("fail() transitions directly to Done", () =>
@@ -871,15 +870,15 @@ describe("TxQueue", () => {
           yield* TxQueue.offer(queue, 42)
 
           const result = yield* TxQueue.fail(queue, "test error")
-          Assert.strictEquals(result, true)
+          assert.strictEqual(result, true)
 
           const isOpen = yield* TxQueue.isOpen(queue)
           const isClosing = yield* TxQueue.isClosing(queue)
           const isDone = yield* TxQueue.isDone(queue)
 
-          Assert.strictEquals(isOpen, false)
-          Assert.strictEquals(isClosing, false)
-          Assert.strictEquals(isDone, true)
+          assert.strictEqual(isOpen, false)
+          assert.strictEqual(isClosing, false)
+          assert.strictEqual(isDone, true)
         })))
 
       it.effect("done() with custom cause works correctly", () =>
@@ -888,10 +887,10 @@ describe("TxQueue", () => {
 
           const customCause = Cause.interrupt()
           const result = yield* TxQueue.failCause(queue, customCause)
-          Assert.strictEquals(result, true)
+          assert.strictEqual(result, true)
 
           const isDone = yield* TxQueue.isDone(queue)
-          Assert.strictEquals(isDone, true)
+          assert.strictEqual(isDone, true)
         })))
     })
 
@@ -901,7 +900,7 @@ describe("TxQueue", () => {
           const queue = yield* TxQueue.bounded<number>(5)
 
           const interruptResult = yield* TxQueue.interrupt(queue)
-          Assert.strictEquals(interruptResult, true)
+          assert.strictEqual(interruptResult, true)
 
           // awaitCompletion should succeed
           yield* TxQueue.awaitCompletion(queue)
@@ -912,7 +911,7 @@ describe("TxQueue", () => {
           const queue = yield* TxQueue.bounded<number, string>(5)
 
           const failResult = yield* TxQueue.fail(queue, "test error")
-          Assert.strictEquals(failResult, true)
+          assert.strictEqual(failResult, true)
 
           // awaitCompletion should succeed once queue is done (not propagate the error)
           yield* TxQueue.awaitCompletion(queue)
@@ -925,8 +924,8 @@ describe("TxQueue", () => {
           const result1 = yield* TxQueue.interrupt(queue)
           const result2 = yield* TxQueue.interrupt(queue)
 
-          Assert.strictEquals(result1, true)
-          Assert.strictEquals(result2, false)
+          assert.strictEqual(result1, true)
+          assert.strictEqual(result2, false)
         })))
 
       it.effect("operations on closed queue fail appropriately", () =>
@@ -936,11 +935,11 @@ describe("TxQueue", () => {
 
           // Offer should return false
           const offerResult = yield* TxQueue.offer(queue, 42)
-          Assert.strictEquals(offerResult, false)
+          assert.strictEqual(offerResult, false)
 
           // Poll should return none
           const pollResult = yield* TxQueue.poll(queue)
-          Assert.equals(pollResult, Option.none())
+          assert.deepStrictEqual(pollResult, Option.none())
         })))
     })
 
@@ -994,15 +993,15 @@ describe("TxQueue", () => {
 
           const shutdown1 = yield* TxQueue.isShutdown(queue)
           const done1 = yield* TxQueue.isDone(queue)
-          Assert.strictEquals(shutdown1, done1)
-          Assert.strictEquals(shutdown1, false)
+          assert.strictEqual(shutdown1, done1)
+          assert.strictEqual(shutdown1, false)
 
           yield* TxQueue.shutdown(queue)
 
           const shutdown2 = yield* TxQueue.isShutdown(queue)
           const done2 = yield* TxQueue.isDone(queue)
-          Assert.strictEquals(shutdown2, done2)
-          Assert.strictEquals(shutdown2, true)
+          assert.strictEqual(shutdown2, done2)
+          assert.strictEqual(shutdown2, true)
         })))
 
       it.effect("shutdown() clears queue and marks as done", () =>
@@ -1015,8 +1014,8 @@ describe("TxQueue", () => {
           const size = yield* TxQueue.size(queue)
           const isDone = yield* TxQueue.isDone(queue)
 
-          Assert.strictEquals(size, 0)
-          Assert.strictEquals(isDone, true)
+          assert.strictEqual(size, 0)
+          assert.strictEqual(isDone, true)
         })))
     })
 
@@ -1028,7 +1027,7 @@ describe("TxQueue", () => {
 
           // take() should interrupt on successfully interrupted queue
           const result = yield* Effect.exit(TxQueue.take(queue))
-          Assert.strictEquals(result._tag, "Failure")
+          assert.strictEqual(result._tag, "Failure")
         })))
 
       it.effect("take() on failed queue fails with error directly", () =>
@@ -1038,7 +1037,7 @@ describe("TxQueue", () => {
 
           // take() should fail with the error directly
           const result = yield* Effect.flip(TxQueue.take(queue))
-          Assert.strictEquals(result, "test error")
+          assert.strictEqual(result, "test error")
         })))
 
       it.effect("take() on shutdown queue interrupts (success exit)", () =>
@@ -1048,7 +1047,7 @@ describe("TxQueue", () => {
 
           // take() should interrupt since shutdown creates success exit
           const result = yield* Effect.exit(TxQueue.take(queue))
-          Assert.strictEquals(result._tag, "Failure")
+          assert.strictEqual(result._tag, "Failure")
         })))
 
       it.effect("take() with explicit interrupt cause propagates interruption", () =>
@@ -1059,10 +1058,10 @@ describe("TxQueue", () => {
 
           // take() should propagate the interruption directly, not wrap in Option
           const result = yield* Effect.exit(TxQueue.take(queue))
-          Assert.strictEquals(result._tag, "Failure")
+          assert.strictEqual(result._tag, "Failure")
           // The cause should contain an interrupt, not a typed error
           if (result._tag === "Failure") {
-            Assert.isTrue(Cause.hasInterrupts(result.cause))
+            assert.strictEqual(Cause.hasInterrupts(result.cause), true)
           }
         })))
 
@@ -1076,7 +1075,7 @@ describe("TxQueue", () => {
 
           // take() should extract the custom error directly
           const result = yield* Effect.flip(TxQueue.take(queue))
-          Assert.strictEquals(result, customError)
+          assert.strictEqual(result, customError)
         })))
 
       it.effect("take() with Cause.die (defect) propagates defect", () =>
@@ -1089,10 +1088,10 @@ describe("TxQueue", () => {
 
           // take() should propagate the defect directly, not wrap in Option
           const result = yield* Effect.exit(TxQueue.take(queue))
-          Assert.strictEquals(result._tag, "Failure")
+          assert.strictEqual(result._tag, "Failure")
           // The cause should contain a defect
           if (result._tag === "Failure") {
-            Assert.isTrue(Cause.hasDies(result.cause))
+            assert.strictEqual(Cause.hasDies(result.cause), true)
           }
         })))
 
@@ -1108,7 +1107,7 @@ describe("TxQueue", () => {
 
           // take() should extract the typed error directly
           const result = yield* Effect.flip(TxQueue.take(queue))
-          Assert.strictEquals(result, "typed error")
+          assert.strictEqual(result, "typed error")
         })))
 
       it.effect("peek() on successfully interrupted queue interrupts", () =>
@@ -1118,7 +1117,7 @@ describe("TxQueue", () => {
 
           // peek() should interrupt on interrupted queue
           const result = yield* Effect.exit(TxQueue.peek(queue))
-          Assert.strictEquals(result._tag, "Failure")
+          assert.strictEqual(result._tag, "Failure")
         })))
 
       it.effect("peek() on failed queue fails with error directly", () =>
@@ -1128,7 +1127,7 @@ describe("TxQueue", () => {
 
           // peek() should fail with the error directly
           const result = yield* Effect.flip(TxQueue.peek(queue))
-          Assert.strictEquals(result, "peek error")
+          assert.strictEqual(result, "peek error")
         })))
 
       it.effect("poll() on failed queue returns none", () =>
@@ -1139,7 +1138,7 @@ describe("TxQueue", () => {
 
           // poll() should return none on failed queue (doesn't propagate errors)
           const result = yield* TxQueue.poll(queue)
-          Assert.equals(result, Option.none())
+          assert.deepStrictEqual(result, Option.none())
         })))
 
       it.effect("takeN() with partial items available before failure", () =>
@@ -1150,7 +1149,7 @@ describe("TxQueue", () => {
 
           // takeN should fail even with some items available when queue is failed
           const result = yield* Effect.flip(TxQueue.takeN(queue, 3))
-          Assert.strictEquals(result, "partial error")
+          assert.strictEqual(result, "partial error")
         })))
 
       it.effect("error propagation with different error types", () =>
@@ -1166,11 +1165,11 @@ describe("TxQueue", () => {
 
           // Should propagate Error objects correctly
           const result1 = yield* Effect.flip(TxQueue.take(queue1))
-          Assert.strictEquals(result1, customError)
+          assert.strictEqual(result1, customError)
 
           // Should propagate custom object errors correctly
           const result2 = yield* Effect.flip(TxQueue.take(queue2))
-          Assert.equals(result2, customObject)
+          assert.deepStrictEqual(result2, customObject)
         })))
 
       it.effect("closing queue allows remaining items to be consumed", () =>
@@ -1185,20 +1184,20 @@ describe("TxQueue", () => {
           const item1 = yield* TxQueue.take(queue)
           const item2 = yield* TxQueue.take(queue)
 
-          Assert.strictEquals(item1, 1)
-          Assert.strictEquals(item2, 2)
+          assert.strictEqual(item1, 1)
+          assert.strictEqual(item2, 2)
 
           // Queue should still be closing
           const isClosing = yield* TxQueue.isClosing(queue)
-          Assert.strictEquals(isClosing, true)
+          assert.strictEqual(isClosing, true)
 
           // Take last item - should transition to Done
           const item3 = yield* TxQueue.take(queue)
-          Assert.strictEquals(item3, 3)
+          assert.strictEqual(item3, 3)
 
           // Queue should now be Done
           const isDone = yield* TxQueue.isDone(queue)
-          Assert.strictEquals(isDone, true)
+          assert.strictEqual(isDone, true)
         })))
     })
   })
@@ -1212,18 +1211,18 @@ describe("TxQueue", () => {
 
         // Signal the end of the queue
         const result = yield* TxQueue.end(queue)
-        Assert.strictEquals(result, true)
+        assert.strictEqual(result, true)
 
         // Queue should be closing since it has items
         const isClosing = yield* TxQueue.isClosing(queue)
-        Assert.strictEquals(isClosing, true)
+        assert.strictEqual(isClosing, true)
 
         // Consume all items to transition to Done
         yield* TxQueue.takeAll(queue)
 
         // Queue should now be done
         const isDone = yield* TxQueue.isDone(queue)
-        Assert.strictEquals(isDone, true)
+        assert.strictEqual(isDone, true)
       })))
 
     it.effect("take() on ended queue fails with Done", () =>
@@ -1234,12 +1233,12 @@ describe("TxQueue", () => {
 
         // First take should still get the item since queue is in Closing state
         const item = yield* TxQueue.take(queue)
-        Assert.strictEquals(item, 42)
+        assert.strictEqual(item, 42)
 
         // Second take should fail with Done since queue is now done
         const takeResult = yield* Effect.flip(TxQueue.take(queue))
-        Assert.isTrue(Cause.isDone(takeResult))
-        Assert.strictEquals(takeResult, Cause.Done())
+        assert.strictEqual(Cause.isDone(takeResult), true)
+        assert.strictEqual(takeResult, Cause.Done())
       })))
 
     it.effect("end() works with TxEnqueue interface", () =>
@@ -1248,18 +1247,18 @@ describe("TxQueue", () => {
 
         yield* TxQueue.offer(queue, 1)
         const result = yield* TxQueue.end(queue)
-        Assert.strictEquals(result, true)
+        assert.strictEqual(result, true)
 
         // Queue should be closing since it has items
         const isClosing = yield* TxQueue.isClosing(queue)
-        Assert.strictEquals(isClosing, true)
+        assert.strictEqual(isClosing, true)
 
         // Consume the item to transition to Done
         yield* TxQueue.take(queue)
 
         // Now verify queue is done
         const isDone = yield* TxQueue.isDone(queue)
-        Assert.strictEquals(isDone, true)
+        assert.strictEqual(isDone, true)
       })))
 
     it.effect("end() returns false if queue is already done", () =>
@@ -1268,11 +1267,11 @@ describe("TxQueue", () => {
 
         // End the queue once
         const result1 = yield* TxQueue.end(queue)
-        Assert.strictEquals(result1, true)
+        assert.strictEqual(result1, true)
 
         // Try to end it again
         const result2 = yield* TxQueue.end(queue)
-        Assert.strictEquals(result2, false)
+        assert.strictEqual(result2, false)
       })))
   })
 })

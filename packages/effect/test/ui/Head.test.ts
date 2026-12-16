@@ -1,6 +1,5 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Assert } from "effect/testing"
 import { Component, Head, type MessageLog } from "effect/ui"
 import { Story, TestHost } from "effect/ui/testing"
 import { Tiny } from "./fixtures/vocabulary.ts"
@@ -18,12 +17,12 @@ describe("Head", () => {
         [Head.titleTemplate((t) => `${t} · People`), Head.title("People")],
         ...children
       )
-    Assert.strictEquals(
+    assert.strictEqual(
       Head.merge(app(people(node([Head.title("Ada")])))).title,
       "Ada · People · App"
     )
-    Assert.strictEquals(Head.merge(app(people())).title, "People · App")
-    Assert.strictEquals(
+    assert.strictEqual(Head.merge(app(people())).title, "People · App")
+    assert.strictEqual(
       Head.merge(node([Head.titleTemplate((t) => `${t}!`), Head.title("Root")]))
         .title,
       "Root"
@@ -39,9 +38,12 @@ describe("Head", () => {
       children: [node([Head.title("Ada")])],
       onError: (error) => errors.push(error)
     }
-    Assert.strictEquals(Head.merge(tree).title, "Ada")
-    Assert.strictEquals(errors.length, 1)
-    Assert.match(Assert.throws(() => Head.merge({ ...tree, onError: undefined }), Error).message, /bad template/)
+    assert.strictEqual(Head.merge(tree).title, "Ada")
+    assert.strictEqual(errors.length, 1)
+    assert.throws(
+      () => Head.merge({ ...tree, onError: undefined }),
+      /bad template/
+    )
   })
 
   it("rejects siblings without distinct paths, in either order", () => {
@@ -59,10 +61,10 @@ describe("Head", () => {
       const message = first === undefined
         ? /two siblings have no path/
         : /two siblings share the path \/App\/Page/
-      Assert.match(Assert.throws(() => Head.merge(node([], a, b)), Error).message, message)
-      Assert.match(Assert.throws(() => Head.merge(node([], b, a)), Error).message, message)
+      assert.throws(() => Head.merge(node([], a, b)), message)
+      assert.throws(() => Head.merge(node([], b, a)), message)
     }
-    Assert.strictEquals(
+    assert.strictEqual(
       Head.merge(node([], at(undefined, "A"), node([]))).title,
       "A"
     )
@@ -114,10 +116,10 @@ describe("Head", () => {
       })
       const root = yield* TestHost.mount(App, {})
       yield* TestHost.settle
-      Assert.strictEquals(root.text(), "down")
-      Assert.strictEquals(root.head().title, "App")
+      assert.strictEqual(root.text(), "down")
+      assert.strictEqual(root.head().title, "App")
       const failed = root.log().filter((entry): entry is MessageLog.Failed => entry._tag === "Failed")
-      Assert.equals(failed.map((entry) => [entry.path, entry.in]), [[
+      assert.deepStrictEqual(failed.map((entry) => [entry.path, entry.in]), [[
         "/App/Layout[layout]",
         "head"
       ]])
@@ -154,13 +156,13 @@ describe("Head", () => {
         fallback: (_, h) => h.text("down")
       })
       yield* TestHost.settle
-      Assert.equals(root.head() as unknown, { title: "Ada · App" })
+      assert.deepStrictEqual(root.head() as unknown, { title: "Ada · App" })
       root.send(true)
       const crashed = yield* Effect.flip(TestHost.settle)
-      Assert.strictEquals(crashed._tag, "RootCrashed")
-      Assert.strictEquals(root.text(), "down")
+      assert.strictEqual(crashed._tag, "RootCrashed")
+      assert.strictEqual(root.text(), "down")
       // The failed root and the page under it contribute nothing: the title it had goes.
-      Assert.equals(root.head(), { title: undefined })
+      assert.deepStrictEqual(root.head(), { title: undefined })
     }).pipe(Effect.provide(TestHost.layer())))
 
   it.effect("a vocabulary's own fold gets every instance, headless ones included, in document order", () =>
@@ -219,7 +221,7 @@ describe("Head", () => {
         path: string,
         entries: ReadonlyArray<string> = []
       ): Shape => ({ path, entries, children: [] })
-      Assert.equals(root.head() as unknown, {
+      assert.deepStrictEqual(root.head() as unknown, {
         path: "/App",
         entries: [],
         children: [
@@ -265,10 +267,10 @@ describe("Head", () => {
       })
       const root = yield* TestHost.mount(App, {})
       yield* TestHost.settle
-      Assert.strictEquals(root.head().title, "Note a")
+      assert.strictEqual(root.head().title, "Note a")
       root.send("b")
       yield* TestHost.settle
-      Assert.strictEquals(root.head().title, "Note b")
+      assert.strictEqual(root.head().title, "Note b")
     }).pipe(Effect.scoped, Effect.provide(TestHost.layer())))
 
   it.effect("head resolves shadowed, optional and hosted providers even when view ignores them", () =>
@@ -341,14 +343,14 @@ describe("Head", () => {
       }).pipe(Component.provide([{ provider: Locale, props: () => ({ title: "Hosted" }) }]))
       const root = yield* TestHost.mount(App, {})
       yield* TestHost.settle
-      Assert.strictEquals(root.text(), "static")
-      Assert.strictEquals(root.head().title, "Hosted")
+      assert.strictEqual(root.text(), "static")
+      assert.strictEqual(root.head().title, "Hosted")
       root.send({ inner: "Shadowed", suffix: "App" })
       yield* TestHost.settle
-      Assert.strictEquals(root.head().title, "Shadowed · App")
+      assert.strictEqual(root.head().title, "Shadowed · App")
       root.send({ inner: "Updated", suffix: "App" })
       yield* TestHost.settle
-      Assert.strictEquals(root.head().title, "Updated · App")
+      assert.strictEqual(root.head().title, "Updated · App")
     }).pipe(Effect.scoped, Effect.provide(TestHost.layer())))
 
   it("Story.head resolves declared reads from provider defaults and .shared overrides", () => {
@@ -382,9 +384,9 @@ describe("Head", () => {
       head: ({ reads }) => [Head.title(reads.locale.title)],
       view: (h) => h.text(h.reads.locale.title)
     })
-    Assert.equals(Story.head(Page, null), [Head.title("Default")])
+    assert.deepStrictEqual(Story.head(Page, null), [Head.title("Default")])
     const story = Story.start(Page, {}).shared(Locale, { title: "Override" }).current
-    Assert.equals(Story.head(story), [Head.title("Override")])
+    assert.deepStrictEqual(Story.head(story), [Head.title("Override")])
   })
 
   it.effect("a component with a head that mounts after the first render sets it, and unmounting clears it", () =>
@@ -412,16 +414,16 @@ describe("Head", () => {
       )
       const root = yield* TestHost.mount(App, {})
       yield* TestHost.settle
-      Assert.strictEquals(root.head().title, undefined)
+      assert.strictEqual(root.head().title, undefined)
       root.send(true)
       yield* TestHost.settle
-      Assert.strictEquals(root.head().title, "Page")
+      assert.strictEqual(root.head().title, "Page")
       root.send(false)
       yield* TestHost.settle
-      Assert.strictEquals(root.head().title, undefined)
+      assert.strictEqual(root.head().title, undefined)
       root.send(true)
       yield* TestHost.settle
-      Assert.strictEquals(root.head().title, "Page")
+      assert.strictEqual(root.head().title, "Page")
     }).pipe(Effect.scoped, Effect.provide(TestHost.layer())))
 
   it.effect("a component placed in a child's fallback contributes its head", () =>
@@ -470,8 +472,8 @@ describe("Head", () => {
       })
       const root = yield* TestHost.mount(App, {})
       yield* TestHost.settle
-      Assert.strictEquals(root.text(), "unavailable")
-      Assert.strictEquals(root.head().title, "Unavailable · App")
+      assert.strictEqual(root.text(), "unavailable")
+      assert.strictEqual(root.head().title, "Unavailable · App")
     }).pipe(Effect.scoped, Effect.provide(TestHost.layer())))
 
   const Titled = Component.define({
@@ -514,12 +516,12 @@ describe("Head", () => {
       ]
       const conflicts = yield* TestHost.expectProblem("HeadConflict")
       const paths = ["/App/Titled[first]", "/App/Titled[second]"]
-      Assert.equals(
+      assert.deepStrictEqual(
         conflicts.map((conflict) => (conflict as Head.Conflict).paths),
         [paths, paths]
       )
       yield* TestHost.settle
-      Assert.equals(roots.map((root) => root.head().title), [
+      assert.deepStrictEqual(roots.map((root) => root.head().title), [
         undefined,
         undefined
       ])

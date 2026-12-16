@@ -1,4 +1,4 @@
-import { it } from "@effect/vitest"
+import { assert, it } from "@effect/vitest"
 import { Context, Effect, Exit, Layer, Redacted, Schema } from "effect"
 import * as EventGroup from "effect/eventlog/EventGroup"
 import * as EventJournal from "effect/eventlog/EventJournal"
@@ -9,7 +9,6 @@ import * as EventLogServerUnencrypted from "effect/eventlog/EventLogServerUnencr
 import * as EventLogSessionAuth from "effect/eventlog/EventLogSessionAuth"
 import { makeGetIdentityRootSecretMaterial } from "effect/eventlog/internal/identityRootSecretDerivation"
 import * as RpcTest from "effect/rpc/RpcTest"
-import { Assert } from "effect/testing"
 
 const group = EventGroup.empty.add({
   tag: "Set",
@@ -107,7 +106,7 @@ export const suite = (name: string, storage: Layer.Layer<EventLogServerUnencrypt
 
           const history = yield* storage.entriesAfter(storeId, boundary)
 
-          Assert.equals(history.map((entry) => entry.entry.idString), [
+          assert.deepStrictEqual(history.map((entry) => entry.entry.idString), [
             otherKey.idString,
             boundary.idString,
             otherEvent.idString,
@@ -123,7 +122,7 @@ export const suite = (name: string, storage: Layer.Layer<EventLogServerUnencrypt
           yield* write([newer])
           yield* write([older])
           const result = yield* Effect.exit(write([older]))
-          Assert.equals({ acknowledged: Exit.isSuccess(result), calls: handled.length }, {
+          assert.deepStrictEqual({ acknowledged: Exit.isSuccess(result), calls: handled.length }, {
             acknowledged: true,
             calls: 2
           })
@@ -134,10 +133,10 @@ export const suite = (name: string, storage: Layer.Layer<EventLogServerUnencrypt
           const { write, handled } = yield* makeClient("equal-timestamps")
           const entries = [yield* makeEntry(1_000, "a"), yield* makeEntry(1_000, "b")]
             .sort(EventJournal.Entry.Order)
-          Assert.notStrictEquals(entries[0].idString, entries[1].idString)
+          assert.notStrictEqual(entries[0].idString, entries[1].idString)
           yield* write([entries[0], entries[1]])
           const result = yield* Effect.exit(write([entries[0], entries[1]]))
-          Assert.equals({ acknowledged: Exit.isSuccess(result), calls: handled.length }, {
+          assert.deepStrictEqual({ acknowledged: Exit.isSuccess(result), calls: handled.length }, {
             acknowledged: true,
             calls: 2
           })
@@ -158,7 +157,7 @@ export const suite = (name: string, storage: Layer.Layer<EventLogServerUnencrypt
             yield* write([v, w])
             results.push(handled)
           }
-          Assert.equals(results, [
+          assert.deepStrictEqual(results, [
             [{ key: "c", conflicts: [] }, { key: "a", conflicts: [z.idString] }],
             [{ key: "c", conflicts: [] }, { key: "a", conflicts: [z.idString] }]
           ])
@@ -173,7 +172,7 @@ export const suite = (name: string, storage: Layer.Layer<EventLogServerUnencrypt
           yield* write([storedSet])
           handled.length = 0
           yield* write([yield* makeEntry(1_000, "a"), yield* makeEntry(1_500, "a", "Other")])
-          Assert.equals(handled, [
+          assert.deepStrictEqual(handled, [
             { key: "a", conflicts: [storedSet.idString] },
             { key: "a", conflicts: [storedOther.idString] }
           ])
@@ -200,7 +199,7 @@ export const suite = (name: string, storage: Layer.Layer<EventLogServerUnencrypt
           }
           // `stored` has the same timestamp as `higher` but a lower id, so it
           // never conflicts with `higher`, whatever else is in the batch.
-          Assert.equals(results, [
+          assert.deepStrictEqual(results, [
             [[stored.idString]],
             [[]],
             [[stored.idString], []]
@@ -223,7 +222,7 @@ export const suite = (name: string, storage: Layer.Layer<EventLogServerUnencrypt
           yield* write([stored])
           handled.length = 0
           yield* write([entries[0], second, ...entries.slice(3)])
-          Assert.equals(handled[1], { key: "b", conflicts: [stored.idString] })
+          assert.deepStrictEqual(handled[1], { key: "b", conflicts: [stored.idString] })
         }))
 
       it.effect("matches long primary keys exactly", () =>
@@ -234,7 +233,7 @@ export const suite = (name: string, storage: Layer.Layer<EventLogServerUnencrypt
           yield* write([stored])
           handled.length = 0
           yield* write([yield* makeEntry(1_000, `${prefix}a`), yield* makeEntry(1_500, `${prefix}b`)])
-          Assert.equals(handled.map(({ conflicts }) => conflicts), [[stored.idString], []])
+          assert.deepStrictEqual(handled.map(({ conflicts }) => conflicts), [[stored.idString], []])
         }))
 
       it.effect("skips a stored duplicate inside a mixed batch and persists the rest", () =>
@@ -248,7 +247,7 @@ export const suite = (name: string, storage: Layer.Layer<EventLogServerUnencrypt
           yield* write([before, stored, after])
           yield* write([yield* makeEntry(500, "a")])
           // Conflicts are reported in id order, not upload order.
-          Assert.equals(handled, [
+          assert.deepStrictEqual(handled, [
             { key: "a", conflicts: [stored.idString] },
             { key: "a", conflicts: [] },
             { key: "a", conflicts: [before.idString, stored.idString, after.idString] }
@@ -260,7 +259,7 @@ export const suite = (name: string, storage: Layer.Layer<EventLogServerUnencrypt
           const { write, handled } = yield* makeClient("same-batch")
           const sameMillis = [yield* makeEntry(1_000, "a"), yield* makeEntry(1_000, "a")]
           yield* write([yield* makeEntry(2_000, "a"), ...sameMillis])
-          Assert.equals(handled.map(({ conflicts }) => conflicts), [[], [], []])
+          assert.deepStrictEqual(handled.map(({ conflicts }) => conflicts), [[], [], []])
         }))
     }
   )

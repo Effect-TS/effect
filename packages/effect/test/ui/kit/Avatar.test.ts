@@ -1,6 +1,5 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Layer, Schema } from "effect"
-import { Assert } from "effect/testing"
 import { type Component, UiSchema, View } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { TestImages } from "effect/ui/html/testing"
@@ -30,9 +29,9 @@ describe("Avatar", () => {
         src: "/ada.png",
         fallbackDelay: 600
       }, standIn)
-      Assert.isUndefined(scene.query(fallback))
+      assert.isUndefined(scene.query(fallback))
       scene.subscription("fallbackDelay:600", { _tag: "ElapsedFallbackDelay" })
-      Assert.defined(scene.query(fallback))
+      assert.isDefined(scene.query(fallback))
     }))
 
   it.effect("on TestHost, the fallback shows until the current source's load settles, even if an old load settles as the source changes", () =>
@@ -69,15 +68,15 @@ describe("Avatar", () => {
       yield* TestImages.load(ada)
       root.send(Message.Picked(ada))
       yield* TestHost.settle
-      Assert.equals(root.frames(), ["fallback"])
+      assert.deepStrictEqual(root.frames(), ["fallback"])
       yield* TestImages.load(ada)
       yield* TestHost.settle
       root.send(Message.Picked({ src: "" }))
       yield* TestHost.settle
       root.send(Message.Picked(ada))
       yield* TestHost.settle
-      Assert.defined(root.query(Locator.attr("data-status", "loading")))
-      Assert.equals(root.frames(), ["fallback", "image", "fallback"])
+      assert.isDefined(root.query(Locator.attr("data-status", "loading")))
+      assert.deepStrictEqual(root.frames(), ["fallback", "image", "fallback"])
     }).pipe(Effect.provide(Layer.merge(TestHost.layer(), TestImages.layer))))
 
   it("the image keeps the consumer's attributes, but its own win, present or absent, before the part or after, and come last with src after the rest", () => {
@@ -105,7 +104,7 @@ describe("Avatar", () => {
         []
       ).attrs
     }
-    Assert.equals(shown({ src: "/ada.png" }), {
+    assert.deepStrictEqual(shown({ src: "/ada.png" }), {
       class: "photo",
       alt: "Ada Lovelace",
       title: "Ada",
@@ -119,7 +118,7 @@ describe("Avatar", () => {
       referrerPolicy: "no-referrer"
     })
     // The host applies entries in order; setting src can start the fetch.
-    Assert.equals(Object.entries(attrs), [
+    assert.deepStrictEqual(Object.entries(attrs), [
       ["class", "photo"],
       ["alt", "Ada Lovelace"],
       ["title", "Ada"],

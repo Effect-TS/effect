@@ -1,8 +1,7 @@
 import { MssqlClient } from "@effect/sql-mssql"
-import { it } from "@effect/vitest"
+import { assert, it } from "@effect/vitest"
 import { Effect, Fiber, Redacted } from "effect"
 import * as Reactivity from "effect/reactivity/Reactivity"
-import { Assert } from "effect/testing"
 import { MssqlContainer } from "./utils.ts"
 
 it.layer(MssqlContainer.layer, { timeout: "90 seconds" })((it) => {
@@ -25,6 +24,6 @@ it.layer(MssqlContainer.layer, { timeout: "90 seconds" })((it) => {
       const pending = yield* client`WAITFOR DELAY '00:00:10'`.pipe(Effect.forkScoped({ startImmediately: true }))
       yield* Fiber.interrupt(pending)
       const rows = yield* client<{ value: number }>`SELECT 42 AS value`
-      Assert.equals(rows, [{ value: 42 }])
+      assert.deepStrictEqual(rows, [{ value: 42 }])
     }).pipe(Effect.provide(Reactivity.layer)))
 })

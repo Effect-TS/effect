@@ -1,8 +1,8 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Array as Arr, ConfigProvider, Context, Effect, Layer, Metric, Ref } from "effect"
 import { HttpClient, type HttpClientError, HttpClientResponse } from "effect/http"
 import { Otlp, OtlpExporter, OtlpSerialization } from "effect/observability"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 
 describe("Otlp.layerFromConfig", () => {
   it.effect("configures exporters from OTEL environment variables", () =>
@@ -18,20 +18,20 @@ describe("Otlp.layerFromConfig", () => {
       const metricRequest = findRequest(requests, "http://collector.example/v1/metrics")
       const traceRequest = findRequest(requests, "http://collector.example/v1/traces")
 
-      Assert.defined(logRequest)
-      Assert.strictEquals(logRequest!.headers["x-signal"], "logs")
-      Assert.strictEquals(logRequest!.headers["x-shared"], undefined)
-      Assert.strictEquals(logRequest!.headers.authorization, undefined)
+      assert.isDefined(logRequest)
+      assert.strictEqual(logRequest!.headers["x-signal"], "logs")
+      assert.strictEqual(logRequest!.headers["x-shared"], undefined)
+      assert.strictEqual(logRequest!.headers.authorization, undefined)
 
-      Assert.defined(metricRequest)
-      Assert.strictEquals(metricRequest!.headers["x-shared"], "shared")
-      Assert.strictEquals(metricRequest!.headers.authorization, "Basic dXNlcjpwYXNzd29yZA==")
+      assert.isDefined(metricRequest)
+      assert.strictEqual(metricRequest!.headers["x-shared"], "shared")
+      assert.strictEqual(metricRequest!.headers.authorization, "Basic dXNlcjpwYXNzd29yZA==")
       const metric = findMetric(metricRequest!.body as OtlpMetricsBody, "otel_config_counter")
-      Assert.strictEquals(metric?.sum?.aggregationTemporality, 1)
+      assert.strictEqual(metric?.sum?.aggregationTemporality, 1)
 
-      Assert.defined(traceRequest)
-      Assert.strictEquals(traceRequest!.headers["x-shared"], "shared")
-      Assert.strictEquals(traceRequest!.headers.authorization, "Basic dXNlcjpwYXNzd29yZA==")
+      assert.isDefined(traceRequest)
+      assert.strictEqual(traceRequest!.headers["x-shared"], "shared")
+      assert.strictEqual(traceRequest!.headers.authorization, "Basic dXNlcjpwYXNzd29yZA==")
     }).pipe(
       Effect.provide(testLayer({
         OTEL_SERVICE_NAME: "otel-config-test",
@@ -58,7 +58,7 @@ describe("Otlp.layerFromConfig", () => {
       yield* TestClock.adjust("1 second")
 
       const requests = yield* MockHttpClient.requests
-      Assert.equals(requests, [])
+      assert.deepStrictEqual(requests, [])
     }).pipe(
       Effect.provide(testLayer({
         OTEL_SDK_DISABLED: "true",
@@ -82,20 +82,20 @@ describe("Otlp.layerFromConfig", () => {
       yield* Effect.void.pipe(Effect.withSpan("span-1"))
       yield* Effect.void.pipe(Effect.withSpan("span-2"))
       yield* Effect.void.pipe(Effect.withSpan("span-3"))
-      Assert.strictEquals(dropped, 2)
+      assert.strictEqual(dropped, 2)
 
       yield* (yield* OtlpExporter.Flusher).flush
       const requests = yield* MockHttpClient.requests
       const logRequest = findRequest(requests, "http://collector.example/v1/logs")
       const traceRequest = findRequest(requests, "http://collector.example/v1/traces")
-      Assert.defined(logRequest)
-      Assert.defined(traceRequest)
-      Assert.strictEquals(
+      assert.isDefined(logRequest)
+      assert.isDefined(traceRequest)
+      assert.strictEqual(
         (logRequest!.body as { resourceLogs: Array<{ scopeLogs: Array<{ logRecords: Array<unknown> }> }> })
           .resourceLogs[0].scopeLogs[0].logRecords.length,
         2
       )
-      Assert.strictEquals(
+      assert.strictEqual(
         (traceRequest!.body as { resourceSpans: Array<{ scopeSpans: Array<{ spans: Array<unknown> }> }> })
           .resourceSpans[0].scopeSpans[0].spans.length,
         2
@@ -128,7 +128,7 @@ describe("Otlp.layerFromConfig", () => {
       yield* TestClock.adjust("1 second")
 
       const requests = yield* MockHttpClient.requests
-      Assert.equals(requests, [])
+      assert.deepStrictEqual(requests, [])
     }).pipe(
       Effect.provide(testLayer({
         OTEL_SERVICE_NAME: "otel-config-test",

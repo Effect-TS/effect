@@ -1,125 +1,127 @@
 import { describe, it } from "@effect/vitest"
-import { BigDecimal, Equal, Hash } from "effect"
-import { Assert } from "effect/testing"
+import {
+  assertEquals,
+  assertFalse,
+  assertNone,
+  assertTrue,
+  deepStrictEqual,
+  strictEqual,
+  throws
+} from "@effect/vitest/utils"
+import { BigDecimal, Equal, Hash, Option } from "effect"
 import * as fc from "fast-check"
-import { isDeepStrictEqual } from "node:util"
 
 const $ = BigDecimal.fromStringUnsafe
 
+const assertSomeBigDecimal = (option: Option.Option<BigDecimal.BigDecimal>, expected: BigDecimal.BigDecimal) => {
+  if (Option.isNone(option)) {
+    throw new Error("Expected Option.some")
+  }
+  assertEquals(option.value, expected)
+}
+
 const assertDivide = (x: string, y: string, z: string) => {
-  Assert.some(BigDecimal.divide($(x), $(y)), $(z))
-  Assert.equals(BigDecimal.divideUnsafe($(x), $(y)), $(z))
+  assertSomeBigDecimal(BigDecimal.divide($(x), $(y)), $(z))
+  assertEquals(BigDecimal.divideUnsafe($(x), $(y)), $(z))
 }
 
 describe("BigDecimal", () => {
   it("make", () => {
-    Assert.strictEquals(BigDecimal.make(1n, Number.MAX_SAFE_INTEGER).scale, Number.MAX_SAFE_INTEGER)
-    Assert.strictEquals(BigDecimal.make(1n, Number.MIN_SAFE_INTEGER).scale, Number.MIN_SAFE_INTEGER)
+    strictEqual(BigDecimal.make(1n, Number.MAX_SAFE_INTEGER).scale, Number.MAX_SAFE_INTEGER)
+    strictEqual(BigDecimal.make(1n, Number.MIN_SAFE_INTEGER).scale, Number.MIN_SAFE_INTEGER)
     for (const scale of [0.5, NaN, Infinity, -Infinity, Number.MAX_VALUE, Number.MIN_SAFE_INTEGER - 1]) {
-      Assert.strictEquals(
-        Assert.throws(() => BigDecimal.make(1n, scale), RangeError).message,
-        `Scale must be a safe integer, got ${scale}`
-      )
+      throws(() => BigDecimal.make(1n, scale), new RangeError(`Scale must be a safe integer, got ${scale}`))
     }
   })
 
   it("makeNormalizedUnsafe validates the value and scale", () => {
-    Assert.strictEquals(
-      Assert.throws(() => BigDecimal.makeNormalizedUnsafe(120n, 0), RangeError).message,
-      "Value must be normalized"
-    )
-    Assert.strictEquals(
-      Assert.throws(() => BigDecimal.makeNormalizedUnsafe(-120n, 0), RangeError).message,
-      "Value must be normalized"
-    )
-    Assert.strictEquals(
-      Assert.throws(() => BigDecimal.makeNormalizedUnsafe(1n, 0.5), RangeError).message,
-      "Scale must be a safe integer, got 0.5"
-    )
+    throws(() => BigDecimal.makeNormalizedUnsafe(120n, 0), new RangeError("Value must be normalized"))
+    throws(() => BigDecimal.makeNormalizedUnsafe(-120n, 0), new RangeError("Value must be normalized"))
+    throws(() => BigDecimal.makeNormalizedUnsafe(1n, 0.5), new RangeError("Scale must be a safe integer, got 0.5"))
   })
 
   it("isBigDecimal", () => {
-    Assert.isTrue(BigDecimal.isBigDecimal($("0")))
-    Assert.isTrue(BigDecimal.isBigDecimal($("987")))
-    Assert.isTrue(BigDecimal.isBigDecimal($("123.0")))
-    Assert.isTrue(BigDecimal.isBigDecimal($("0.123")))
-    Assert.isTrue(BigDecimal.isBigDecimal($("123.456")))
-    Assert.isFalse(BigDecimal.isBigDecimal("1"))
-    Assert.isFalse(BigDecimal.isBigDecimal(true))
+    assertTrue(BigDecimal.isBigDecimal($("0")))
+    assertTrue(BigDecimal.isBigDecimal($("987")))
+    assertTrue(BigDecimal.isBigDecimal($("123.0")))
+    assertTrue(BigDecimal.isBigDecimal($("0.123")))
+    assertTrue(BigDecimal.isBigDecimal($("123.456")))
+    assertFalse(BigDecimal.isBigDecimal("1"))
+    assertFalse(BigDecimal.isBigDecimal(true))
   })
 
   it("sign", () => {
-    Assert.strictEquals(BigDecimal.sign($("-5")), -1)
-    Assert.strictEquals(BigDecimal.sign($("0")), 0)
-    Assert.strictEquals(BigDecimal.sign($("5")), 1)
-    Assert.strictEquals(BigDecimal.sign($("-123.456")), -1)
-    Assert.strictEquals(BigDecimal.sign($("456.789")), 1)
+    strictEqual(BigDecimal.sign($("-5")), -1)
+    strictEqual(BigDecimal.sign($("0")), 0)
+    strictEqual(BigDecimal.sign($("5")), 1)
+    strictEqual(BigDecimal.sign($("-123.456")), -1)
+    strictEqual(BigDecimal.sign($("456.789")), 1)
   })
 
   it("equals", () => {
-    Assert.isTrue(BigDecimal.equals($("1"), $("1")))
-    Assert.isTrue(BigDecimal.equals($("0.00012300"), $("0.000123")))
-    Assert.isTrue(BigDecimal.equals($("5"), $("5.0")))
-    Assert.isTrue(BigDecimal.equals($("123.0000"), $("123.00")))
-    Assert.isFalse(BigDecimal.equals($("1"), $("2")))
-    Assert.isFalse(BigDecimal.equals($("1"), $("1.1")))
-    Assert.isFalse(BigDecimal.equals($("1"), $("0.1")))
+    assertTrue(BigDecimal.equals($("1"), $("1")))
+    assertTrue(BigDecimal.equals($("0.00012300"), $("0.000123")))
+    assertTrue(BigDecimal.equals($("5"), $("5.0")))
+    assertTrue(BigDecimal.equals($("123.0000"), $("123.00")))
+    assertFalse(BigDecimal.equals($("1"), $("2")))
+    assertFalse(BigDecimal.equals($("1"), $("1.1")))
+    assertFalse(BigDecimal.equals($("1"), $("0.1")))
   })
 
   it("sum", () => {
-    Assert.equals(BigDecimal.sum($("2"), $("0")), $("2"))
-    Assert.equals(BigDecimal.sum($("0"), $("2")), $("2"))
-    Assert.equals(BigDecimal.sum($("0"), $("0")), $("0"))
-    Assert.equals(BigDecimal.sum($("2"), $("1")), $("3"))
-    Assert.equals(BigDecimal.sum($("3.00000"), $("50")), $("53"))
-    Assert.equals(BigDecimal.sum($("1.23"), $("0.0045678")), $("1.2345678"))
-    Assert.equals(BigDecimal.sum($("123.456"), $("-123.456")), $("0"))
+    assertEquals(BigDecimal.sum($("2"), $("0")), $("2"))
+    assertEquals(BigDecimal.sum($("0"), $("2")), $("2"))
+    assertEquals(BigDecimal.sum($("0"), $("0")), $("0"))
+    assertEquals(BigDecimal.sum($("2"), $("1")), $("3"))
+    assertEquals(BigDecimal.sum($("3.00000"), $("50")), $("53"))
+    assertEquals(BigDecimal.sum($("1.23"), $("0.0045678")), $("1.2345678"))
+    assertEquals(BigDecimal.sum($("123.456"), $("-123.456")), $("0"))
   })
 
   it("sumAll", () => {
-    Assert.equals(BigDecimal.sumAll([]), $("0"))
-    Assert.equals(BigDecimal.sumAll([$("2"), $("3"), $("4")]), $("9"))
-    Assert.equals(BigDecimal.sumAll([$("1.5"), $("-1.5")]), $("0"))
+    assertEquals(BigDecimal.sumAll([]), $("0"))
+    assertEquals(BigDecimal.sumAll([$("2"), $("3"), $("4")]), $("9"))
+    assertEquals(BigDecimal.sumAll([$("1.5"), $("-1.5")]), $("0"))
   })
 
   it("multiply", () => {
-    Assert.equals(BigDecimal.multiply($("3"), $("2")), $("6"))
-    Assert.equals(BigDecimal.multiply($("3"), $("0")), $("0"))
-    Assert.equals(BigDecimal.multiply($("3"), $("-1")), $("-3"))
-    Assert.equals(BigDecimal.multiply($("3"), $("0.5")), $("1.5"))
-    Assert.equals(BigDecimal.multiply($("3"), $("-2.5")), $("-7.5"))
+    assertEquals(BigDecimal.multiply($("3"), $("2")), $("6"))
+    assertEquals(BigDecimal.multiply($("3"), $("0")), $("0"))
+    assertEquals(BigDecimal.multiply($("3"), $("-1")), $("-3"))
+    assertEquals(BigDecimal.multiply($("3"), $("0.5")), $("1.5"))
+    assertEquals(BigDecimal.multiply($("3"), $("-2.5")), $("-7.5"))
   })
 
   it("multiplyAll", () => {
-    Assert.equals(BigDecimal.multiplyAll([]), $("1"))
-    Assert.equals(BigDecimal.multiplyAll([$("2"), $("3"), $("4")]), $("24"))
-    Assert.equals(BigDecimal.multiplyAll([$("2"), $("0"), $("4")]), $("0"))
+    assertEquals(BigDecimal.multiplyAll([]), $("1"))
+    assertEquals(BigDecimal.multiplyAll([$("2"), $("3"), $("4")]), $("24"))
+    assertEquals(BigDecimal.multiplyAll([$("2"), $("0"), $("4")]), $("0"))
   })
 
   it("subtract", () => {
-    Assert.equals(BigDecimal.subtract($("0"), $("1")), $("-1"))
-    Assert.equals(BigDecimal.subtract($("2.1"), $("1")), $("1.1"))
-    Assert.equals(BigDecimal.subtract($("3"), $("1")), $("2"))
-    Assert.equals(BigDecimal.subtract($("3"), $("0")), $("3"))
-    Assert.equals(BigDecimal.subtract($("3"), $("-1")), $("4"))
-    Assert.equals(BigDecimal.subtract($("3"), $("0.5")), $("2.5"))
-    Assert.equals(BigDecimal.subtract($("3"), $("-2.5")), $("5.5"))
+    assertEquals(BigDecimal.subtract($("0"), $("1")), $("-1"))
+    assertEquals(BigDecimal.subtract($("2.1"), $("1")), $("1.1"))
+    assertEquals(BigDecimal.subtract($("3"), $("1")), $("2"))
+    assertEquals(BigDecimal.subtract($("3"), $("0")), $("3"))
+    assertEquals(BigDecimal.subtract($("3"), $("-1")), $("4"))
+    assertEquals(BigDecimal.subtract($("3"), $("0.5")), $("2.5"))
+    assertEquals(BigDecimal.subtract($("3"), $("-2.5")), $("5.5"))
   })
 
   it("roundTerminal", () => {
-    Assert.strictEquals(BigDecimal.roundTerminal(0n), 0n)
-    Assert.strictEquals(BigDecimal.roundTerminal(4n), 0n)
-    Assert.strictEquals(BigDecimal.roundTerminal(5n), 1n)
-    Assert.strictEquals(BigDecimal.roundTerminal(9n), 1n)
-    Assert.strictEquals(BigDecimal.roundTerminal(49n), 0n)
-    Assert.strictEquals(BigDecimal.roundTerminal(59n), 1n)
-    Assert.strictEquals(BigDecimal.roundTerminal(99n), 1n)
-    Assert.strictEquals(BigDecimal.roundTerminal(-4n), 0n)
-    Assert.strictEquals(BigDecimal.roundTerminal(-5n), 1n)
-    Assert.strictEquals(BigDecimal.roundTerminal(-9n), 1n)
-    Assert.strictEquals(BigDecimal.roundTerminal(-49n), 0n)
-    Assert.strictEquals(BigDecimal.roundTerminal(-59n), 1n)
-    Assert.strictEquals(BigDecimal.roundTerminal(-99n), 1n)
+    strictEqual(BigDecimal.roundTerminal(0n), 0n)
+    strictEqual(BigDecimal.roundTerminal(4n), 0n)
+    strictEqual(BigDecimal.roundTerminal(5n), 1n)
+    strictEqual(BigDecimal.roundTerminal(9n), 1n)
+    strictEqual(BigDecimal.roundTerminal(49n), 0n)
+    strictEqual(BigDecimal.roundTerminal(59n), 1n)
+    strictEqual(BigDecimal.roundTerminal(99n), 1n)
+    strictEqual(BigDecimal.roundTerminal(-4n), 0n)
+    strictEqual(BigDecimal.roundTerminal(-5n), 1n)
+    strictEqual(BigDecimal.roundTerminal(-9n), 1n)
+    strictEqual(BigDecimal.roundTerminal(-49n), 0n)
+    strictEqual(BigDecimal.roundTerminal(-59n), 1n)
+    strictEqual(BigDecimal.roundTerminal(-99n), 1n)
   })
 
   it("divide", () => {
@@ -165,31 +167,28 @@ describe("BigDecimal", () => {
       "355.8714617763535752237966114591019517738921035021887792661748076460636467881768727839301952739175132"
     )
 
-    Assert.isNone(BigDecimal.divide($("5"), $("0")))
-    Assert.strictEquals(
-      Assert.throws(() => BigDecimal.divideUnsafe($("5"), $("0")), RangeError).message,
-      "Division by zero"
-    )
+    assertNone(BigDecimal.divide($("5"), $("0")))
+    throws(() => BigDecimal.divideUnsafe($("5"), $("0")), new RangeError("Division by zero"))
   })
 
   it("Equivalence", () => {
-    Assert.isTrue(BigDecimal.Equivalence($("1"), $("1")))
-    Assert.isTrue(BigDecimal.Equivalence($("0.00012300"), $("0.000123")))
-    Assert.isTrue(BigDecimal.Equivalence($("5"), $("5.00")))
-    Assert.isFalse(BigDecimal.Equivalence($("1"), $("2")))
-    Assert.isFalse(BigDecimal.Equivalence($("1"), $("1.1")))
+    assertTrue(BigDecimal.Equivalence($("1"), $("1")))
+    assertTrue(BigDecimal.Equivalence($("0.00012300"), $("0.000123")))
+    assertTrue(BigDecimal.Equivalence($("5"), $("5.00")))
+    assertFalse(BigDecimal.Equivalence($("1"), $("2")))
+    assertFalse(BigDecimal.Equivalence($("1"), $("1.1")))
   })
 
   it("Order", () => {
-    Assert.strictEquals(BigDecimal.Order($("1"), $("2")), -1)
-    Assert.strictEquals(BigDecimal.Order($("2"), $("1")), 1)
-    Assert.strictEquals(BigDecimal.Order($("2"), $("2")), 0)
-    Assert.strictEquals(BigDecimal.Order($("1"), $("1.1")), -1)
-    Assert.strictEquals(BigDecimal.Order($("1.1"), $("1")), 1)
-    Assert.strictEquals(BigDecimal.Order($("0.00012300"), $("0.000123")), 0)
-    Assert.strictEquals(BigDecimal.Order($("5"), $("5.000")), 0)
-    Assert.strictEquals(BigDecimal.Order($("5"), $("0.500")), 1)
-    Assert.strictEquals(BigDecimal.Order($("5"), $("50.00")), -1)
+    strictEqual(BigDecimal.Order($("1"), $("2")), -1)
+    strictEqual(BigDecimal.Order($("2"), $("1")), 1)
+    strictEqual(BigDecimal.Order($("2"), $("2")), 0)
+    strictEqual(BigDecimal.Order($("1"), $("1.1")), -1)
+    strictEqual(BigDecimal.Order($("1.1"), $("1")), 1)
+    strictEqual(BigDecimal.Order($("0.00012300"), $("0.000123")), 0)
+    strictEqual(BigDecimal.Order($("5"), $("5.000")), 0)
+    strictEqual(BigDecimal.Order($("5"), $("0.500")), 1)
+    strictEqual(BigDecimal.Order($("5"), $("50.00")), -1)
   })
 
   it("Order and Equivalence support extreme scale differences", () => {
@@ -199,32 +198,32 @@ describe("BigDecimal", () => {
     const negativeTiny = BigDecimal.make(-1n, Number.MAX_SAFE_INTEGER)
     const zeroTiny = BigDecimal.make(0n, Number.MAX_SAFE_INTEGER)
 
-    Assert.strictEquals(BigDecimal.Order(positive, positiveTiny), 1)
-    Assert.strictEquals(BigDecimal.Order(positiveTiny, positive), -1)
-    Assert.strictEquals(BigDecimal.Order(negative, negativeTiny), -1)
-    Assert.strictEquals(BigDecimal.Order(negativeTiny, negative), 1)
-    Assert.strictEquals(BigDecimal.Order(BigDecimal.make(0n, 0), zeroTiny), 0)
-    Assert.isFalse(BigDecimal.Equivalence(positive, positiveTiny))
-    Assert.isTrue(BigDecimal.Equivalence(BigDecimal.make(0n, 0), zeroTiny))
+    strictEqual(BigDecimal.Order(positive, positiveTiny), 1)
+    strictEqual(BigDecimal.Order(positiveTiny, positive), -1)
+    strictEqual(BigDecimal.Order(negative, negativeTiny), -1)
+    strictEqual(BigDecimal.Order(negativeTiny, negative), 1)
+    strictEqual(BigDecimal.Order(BigDecimal.make(0n, 0), zeroTiny), 0)
+    assertFalse(BigDecimal.Equivalence(positive, positiveTiny))
+    assertTrue(BigDecimal.Equivalence(BigDecimal.make(0n, 0), zeroTiny))
 
     const equal = Object.freeze(BigDecimal.make(10n ** 101n, 101))
-    Assert.strictEquals(BigDecimal.Order(Object.freeze(BigDecimal.make(1n, 0)), equal), 0)
-    Assert.isTrue(BigDecimal.Equivalence(Object.freeze(BigDecimal.make(1n, 0)), equal))
+    strictEqual(BigDecimal.Order(Object.freeze(BigDecimal.make(1n, 0)), equal), 0)
+    assertTrue(BigDecimal.Equivalence(Object.freeze(BigDecimal.make(1n, 0)), equal))
 
     const scale = Number.MAX_SAFE_INTEGER
     const below = BigDecimal.make(9n, -scale)
     const above = BigDecimal.make(10n ** 102n, -(scale - 101))
-    Assert.strictEquals(BigDecimal.Order(below, above), -1)
-    Assert.strictEquals(BigDecimal.Order(above, below), 1)
-    Assert.isFalse(BigDecimal.Equivalence(below, above))
+    strictEqual(BigDecimal.Order(below, above), -1)
+    strictEqual(BigDecimal.Order(above, below), 1)
+    assertFalse(BigDecimal.Equivalence(below, above))
 
     const power = 10n ** 102n
     for (const sign of [-1n, 1n]) {
       const exact = BigDecimal.make(sign, -1)
       const next = BigDecimal.make(sign * (power + 1n), 101)
-      Assert.strictEquals(BigDecimal.Order(exact, next), sign === 1n ? -1 : 1)
-      Assert.strictEquals(BigDecimal.Order(next, exact), sign === 1n ? 1 : -1)
-      Assert.isFalse(BigDecimal.Equivalence(exact, next))
+      strictEqual(BigDecimal.Order(exact, next), sign === 1n ? -1 : 1)
+      strictEqual(BigDecimal.Order(next, exact), sign === 1n ? 1 : -1)
+      assertFalse(BigDecimal.Equivalence(exact, next))
     }
   })
 
@@ -239,119 +238,104 @@ describe("BigDecimal", () => {
         const selfValue = BigDecimal.scale(self, scale).value
         const thatValue = BigDecimal.scale(that, scale).value
         const expected = selfValue < thatValue ? -1 : selfValue > thatValue ? 1 : 0
-        Assert.strictEquals(BigDecimal.Order(self, that), expected)
-        Assert.strictEquals(BigDecimal.Equivalence(self, that), expected === 0)
+        strictEqual(BigDecimal.Order(self, that), expected)
+        strictEqual(BigDecimal.Equivalence(self, that), expected === 0)
       }
     }
   })
 
   it("isLessThan", () => {
-    Assert.isTrue(BigDecimal.isLessThan($("2"), $("3")))
-    Assert.isFalse(BigDecimal.isLessThan($("3"), $("3")))
-    Assert.isFalse(BigDecimal.isLessThan($("4"), $("3")))
+    assertTrue(BigDecimal.isLessThan($("2"), $("3")))
+    assertFalse(BigDecimal.isLessThan($("3"), $("3")))
+    assertFalse(BigDecimal.isLessThan($("4"), $("3")))
   })
 
   it("isLessThanOrEqualTo", () => {
-    Assert.isTrue(BigDecimal.isLessThanOrEqualTo($("2"), $("3")))
-    Assert.isTrue(BigDecimal.isLessThanOrEqualTo($("3"), $("3")))
-    Assert.isFalse(BigDecimal.isLessThanOrEqualTo($("4"), $("3")))
+    assertTrue(BigDecimal.isLessThanOrEqualTo($("2"), $("3")))
+    assertTrue(BigDecimal.isLessThanOrEqualTo($("3"), $("3")))
+    assertFalse(BigDecimal.isLessThanOrEqualTo($("4"), $("3")))
   })
 
   it("isGreaterThan", () => {
-    Assert.isFalse(BigDecimal.isGreaterThan($("2"), $("3")))
-    Assert.isFalse(BigDecimal.isGreaterThan($("3"), $("3")))
-    Assert.isTrue(BigDecimal.isGreaterThan($("4"), $("3")))
+    assertFalse(BigDecimal.isGreaterThan($("2"), $("3")))
+    assertFalse(BigDecimal.isGreaterThan($("3"), $("3")))
+    assertTrue(BigDecimal.isGreaterThan($("4"), $("3")))
   })
 
   it("isGreaterThanOrEqualTo", () => {
-    Assert.isFalse(BigDecimal.isGreaterThanOrEqualTo($("2"), $("3")))
-    Assert.isTrue(BigDecimal.isGreaterThanOrEqualTo($("3"), $("3")))
-    Assert.isTrue(BigDecimal.isGreaterThanOrEqualTo($("4"), $("3")))
+    assertFalse(BigDecimal.isGreaterThanOrEqualTo($("2"), $("3")))
+    assertTrue(BigDecimal.isGreaterThanOrEqualTo($("3"), $("3")))
+    assertTrue(BigDecimal.isGreaterThanOrEqualTo($("4"), $("3")))
   })
 
   it("between", () => {
-    Assert.isTrue(BigDecimal.between({ minimum: $("0"), maximum: $("5") })($("3")))
-    Assert.isFalse(BigDecimal.between({ minimum: $("0"), maximum: $("5") })($("-1")))
-    Assert.isFalse(BigDecimal.between({ minimum: $("0"), maximum: $("5") })($("6")))
-    Assert.isFalse(BigDecimal.between({ minimum: $("0.02"), maximum: $("5") })($("0.0123")))
-    Assert.isTrue(BigDecimal.between({ minimum: $("0.02"), maximum: $("5") })($("0.05")))
+    assertTrue(BigDecimal.between({ minimum: $("0"), maximum: $("5") })($("3")))
+    assertFalse(BigDecimal.between({ minimum: $("0"), maximum: $("5") })($("-1")))
+    assertFalse(BigDecimal.between({ minimum: $("0"), maximum: $("5") })($("6")))
+    assertFalse(BigDecimal.between({ minimum: $("0.02"), maximum: $("5") })($("0.0123")))
+    assertTrue(BigDecimal.between({ minimum: $("0.02"), maximum: $("5") })($("0.05")))
 
-    Assert.isTrue(BigDecimal.between($("3"), { minimum: $("0"), maximum: $("5") }))
+    assertTrue(BigDecimal.between($("3"), { minimum: $("0"), maximum: $("5") }))
   })
 
   it("clamp", () => {
-    Assert.equals(BigDecimal.clamp({ minimum: $("0"), maximum: $("5") })($("3")), $("3"))
-    Assert.equals(BigDecimal.clamp({ minimum: $("0"), maximum: $("5") })($("-1")), $("0"))
-    Assert.equals(BigDecimal.clamp({ minimum: $("0"), maximum: $("5") })($("6")), $("5"))
-    Assert.equals(BigDecimal.clamp({ minimum: $("0.02"), maximum: $("5") })($("0.0123")), $("0.02"))
+    assertEquals(BigDecimal.clamp({ minimum: $("0"), maximum: $("5") })($("3")), $("3"))
+    assertEquals(BigDecimal.clamp({ minimum: $("0"), maximum: $("5") })($("-1")), $("0"))
+    assertEquals(BigDecimal.clamp({ minimum: $("0"), maximum: $("5") })($("6")), $("5"))
+    assertEquals(BigDecimal.clamp({ minimum: $("0.02"), maximum: $("5") })($("0.0123")), $("0.02"))
 
-    Assert.equals(BigDecimal.clamp($("3"), { minimum: $("0"), maximum: $("5") }), $("3"))
+    assertEquals(BigDecimal.clamp($("3"), { minimum: $("0"), maximum: $("5") }), $("3"))
   })
 
   it("min", () => {
-    Assert.equals(BigDecimal.min($("2"), $("3")), $("2"))
-    Assert.equals(BigDecimal.min($("5"), $("0.1")), $("0.1"))
-    Assert.equals(BigDecimal.min($("0.005"), $("3")), $("0.005"))
-    Assert.equals(BigDecimal.min($("123.456"), $("1.2")), $("1.2"))
+    assertEquals(BigDecimal.min($("2"), $("3")), $("2"))
+    assertEquals(BigDecimal.min($("5"), $("0.1")), $("0.1"))
+    assertEquals(BigDecimal.min($("0.005"), $("3")), $("0.005"))
+    assertEquals(BigDecimal.min($("123.456"), $("1.2")), $("1.2"))
   })
 
   it("max", () => {
-    Assert.equals(BigDecimal.max($("2"), $("3")), $("3"))
-    Assert.equals(BigDecimal.max($("5"), $("0.1")), $("5"))
-    Assert.equals(BigDecimal.max($("0.005"), $("3")), $("3"))
-    Assert.equals(BigDecimal.max($("123.456"), $("1.2")), $("123.456"))
+    assertEquals(BigDecimal.max($("2"), $("3")), $("3"))
+    assertEquals(BigDecimal.max($("5"), $("0.1")), $("5"))
+    assertEquals(BigDecimal.max($("0.005"), $("3")), $("3"))
+    assertEquals(BigDecimal.max($("123.456"), $("1.2")), $("123.456"))
   })
 
   it("abs", () => {
-    Assert.equals(BigDecimal.abs($("2")), $("2"))
-    Assert.equals(BigDecimal.abs($("-3")), $("3"))
-    Assert.equals(BigDecimal.abs($("0.000456")), $("0.000456"))
-    Assert.equals(BigDecimal.abs($("-0.123")), $("0.123"))
+    assertEquals(BigDecimal.abs($("2")), $("2"))
+    assertEquals(BigDecimal.abs($("-3")), $("3"))
+    assertEquals(BigDecimal.abs($("0.000456")), $("0.000456"))
+    assertEquals(BigDecimal.abs($("-0.123")), $("0.123"))
   })
 
   it("negate", () => {
-    Assert.equals(BigDecimal.negate($("2")), $("-2"))
-    Assert.equals(BigDecimal.negate($("-3")), $("3"))
-    Assert.equals(BigDecimal.negate($("0.000456")), $("-0.000456"))
-    Assert.equals(BigDecimal.negate($("-0.123")), $("0.123"))
+    assertEquals(BigDecimal.negate($("2")), $("-2"))
+    assertEquals(BigDecimal.negate($("-3")), $("3"))
+    assertEquals(BigDecimal.negate($("0.000456")), $("-0.000456"))
+    assertEquals(BigDecimal.negate($("-0.123")), $("0.123"))
   })
 
   it("remainder", () => {
-    Assert.some(BigDecimal.remainder($("5"), $("2")), $("1"))
-    Assert.some(BigDecimal.remainder($("4"), $("2")), $("0"))
-    Assert.some(BigDecimal.remainder($("123.456"), $("0.2")), $("0.056"))
-    Assert.isNone(BigDecimal.remainder($("5"), $("0")))
+    assertSomeBigDecimal(BigDecimal.remainder($("5"), $("2")), $("1"))
+    assertSomeBigDecimal(BigDecimal.remainder($("4"), $("2")), $("0"))
+    assertSomeBigDecimal(BigDecimal.remainder($("123.456"), $("0.2")), $("0.056"))
+    assertNone(BigDecimal.remainder($("5"), $("0")))
   })
 
   it("unsafeRemainder", () => {
-    Assert.equals(BigDecimal.remainderUnsafe($("5"), $("2")), $("1"))
-    Assert.equals(BigDecimal.remainderUnsafe($("4"), $("2")), $("0"))
-    Assert.equals(BigDecimal.remainderUnsafe($("123.456"), $("0.2")), $("0.056"))
-    Assert.strictEquals(
-      Assert.throws(() => BigDecimal.remainderUnsafe($("5"), $("0")), RangeError).message,
-      "Division by zero"
-    )
+    assertEquals(BigDecimal.remainderUnsafe($("5"), $("2")), $("1"))
+    assertEquals(BigDecimal.remainderUnsafe($("4"), $("2")), $("0"))
+    assertEquals(BigDecimal.remainderUnsafe($("123.456"), $("0.2")), $("0.056"))
+    throws(() => BigDecimal.remainderUnsafe($("5"), $("0")), new RangeError("Division by zero"))
   })
 
   it("normalize", () => {
-    Assert.equals(BigDecimal.normalize($("0")), BigDecimal.makeNormalizedUnsafe(0n, 0), {
-      equivalence: isDeepStrictEqual
-    })
-    Assert.equals(BigDecimal.normalize($("0.123000")), BigDecimal.makeNormalizedUnsafe(123n, 3), {
-      equivalence: isDeepStrictEqual
-    })
-    Assert.equals(BigDecimal.normalize($("123.000")), BigDecimal.makeNormalizedUnsafe(123n, 0), {
-      equivalence: isDeepStrictEqual
-    })
-    Assert.equals(BigDecimal.normalize($("-0.000123000")), BigDecimal.makeNormalizedUnsafe(-123n, 6), {
-      equivalence: isDeepStrictEqual
-    })
-    Assert.equals(BigDecimal.normalize($("-123.000")), BigDecimal.makeNormalizedUnsafe(-123n, 0), {
-      equivalence: isDeepStrictEqual
-    })
-    Assert.equals(BigDecimal.normalize($("12300000")), BigDecimal.makeNormalizedUnsafe(123n, -5), {
-      equivalence: isDeepStrictEqual
-    })
+    deepStrictEqual(BigDecimal.normalize($("0")), BigDecimal.makeNormalizedUnsafe(0n, 0))
+    deepStrictEqual(BigDecimal.normalize($("0.123000")), BigDecimal.makeNormalizedUnsafe(123n, 3))
+    deepStrictEqual(BigDecimal.normalize($("123.000")), BigDecimal.makeNormalizedUnsafe(123n, 0))
+    deepStrictEqual(BigDecimal.normalize($("-0.000123000")), BigDecimal.makeNormalizedUnsafe(-123n, 6))
+    deepStrictEqual(BigDecimal.normalize($("-123.000")), BigDecimal.makeNormalizedUnsafe(-123n, 0))
+    deepStrictEqual(BigDecimal.normalize($("12300000")), BigDecimal.makeNormalizedUnsafe(123n, -5))
   })
 
   it("normalize caches results without changing the original's enumerable properties", () => {
@@ -367,14 +351,14 @@ describe("BigDecimal", () => {
     ) {
       const decimal = BigDecimal.make(value, scale)
       const normalized = BigDecimal.normalize(decimal)
-      Assert.strictEquals(normalized.value, expectedValue)
-      Assert.strictEquals(normalized.scale, expectedScale)
-      Assert.strictEquals(BigDecimal.normalize(decimal), normalized)
-      Assert.strictEquals(BigDecimal.normalize(normalized), normalized)
-      Assert.strictEquals(decimal.value, value)
-      Assert.strictEquals(decimal.scale, scale)
-      Assert.equals(Object.keys(decimal), ["value", "scale"])
-      Assert.equals(Object.keys(normalized), ["value", "scale"])
+      strictEqual(normalized.value, expectedValue)
+      strictEqual(normalized.scale, expectedScale)
+      strictEqual(BigDecimal.normalize(decimal), normalized)
+      strictEqual(BigDecimal.normalize(normalized), normalized)
+      strictEqual(decimal.value, value)
+      strictEqual(decimal.scale, scale)
+      deepStrictEqual(Object.keys(decimal), ["value", "scale"])
+      deepStrictEqual(Object.keys(normalized), ["value", "scale"])
     }
   })
 
@@ -390,137 +374,141 @@ describe("BigDecimal", () => {
       }
     }
     const decimal = new Proxy($("12.50"), handler) as BigDecimal.BigDecimal
-    Assert.strictEquals(BigDecimal.normalize(decimal), BigDecimal.normalize(decimal))
+    strictEqual(BigDecimal.normalize(decimal), BigDecimal.normalize(decimal))
   })
 
   it("normalize rejects an unsafe resulting scale", () => {
     const decimal = BigDecimal.make(10n, Number.MIN_SAFE_INTEGER)
-    const message = `Scale must be a safe integer, got ${Number.MIN_SAFE_INTEGER - 1}`
-    Assert.strictEquals(Assert.throws(() => BigDecimal.normalize(decimal), RangeError).message, message)
-    Assert.strictEquals(Assert.throws(() => BigDecimal.normalize(decimal), RangeError).message, message)
+    const error = new RangeError(`Scale must be a safe integer, got ${Number.MIN_SAFE_INTEGER - 1}`)
+    throws(() => BigDecimal.normalize(decimal), error)
+    throws(() => BigDecimal.normalize(decimal), error)
   })
 
   it("fromString", () => {
-    Assert.some(BigDecimal.fromString("2"), BigDecimal.make(2n, 0))
-    Assert.some(BigDecimal.fromString("-2"), BigDecimal.make(-2n, 0))
-    Assert.some(BigDecimal.fromString("0.123"), BigDecimal.make(123n, 3))
-    Assert.some(BigDecimal.fromString("200"), BigDecimal.make(200n, 0))
-    Assert.some(BigDecimal.fromString("20000000"), BigDecimal.make(20000000n, 0))
-    Assert.some(BigDecimal.fromString("-20000000"), BigDecimal.make(-20000000n, 0))
-    Assert.some(BigDecimal.fromString("2.00"), BigDecimal.make(200n, 2))
-    Assert.some(BigDecimal.fromString("0.0000200"), BigDecimal.make(200n, 7))
-    Assert.some(BigDecimal.fromString(""), BigDecimal.normalize(BigDecimal.make(0n, 0)))
-    Assert.some(BigDecimal.fromString("1e5"), BigDecimal.make(1n, -5))
-    Assert.some(BigDecimal.fromString("1E15"), BigDecimal.make(1n, -15))
-    Assert.some(BigDecimal.fromString("1e+5"), BigDecimal.make(1n, -5))
-    Assert.some(BigDecimal.fromString("1E+15"), BigDecimal.make(1n, -15))
-    Assert.some(BigDecimal.fromString("-1.5E3"), BigDecimal.make(-15n, -2))
-    Assert.some(BigDecimal.fromString("-1.5e3"), BigDecimal.make(-15n, -2))
-    Assert.some(BigDecimal.fromString("-.5e3"), BigDecimal.make(-5n, -2))
-    Assert.some(BigDecimal.fromString("-5e3"), BigDecimal.make(-5n, -3))
-    Assert.some(BigDecimal.fromString("-5e-3"), BigDecimal.make(-5n, 3))
-    Assert.some(BigDecimal.fromString("15e-3"), BigDecimal.make(15n, 3))
-    Assert.some(BigDecimal.fromString("0.00002e5"), BigDecimal.make(2n, 0))
-    Assert.some(BigDecimal.fromString("0.00002e-5"), BigDecimal.make(2n, 10))
-    Assert.isNone(BigDecimal.fromString("0.0000e2e1"))
-    Assert.isNone(BigDecimal.fromString("0.1.2"))
-    Assert.isNone(BigDecimal.fromString(".-1"))
-    Assert.isNone(BigDecimal.fromString(".+1"))
+    assertSomeBigDecimal(BigDecimal.fromString("2"), BigDecimal.make(2n, 0))
+    assertSomeBigDecimal(BigDecimal.fromString("-2"), BigDecimal.make(-2n, 0))
+    assertSomeBigDecimal(BigDecimal.fromString("0.123"), BigDecimal.make(123n, 3))
+    assertSomeBigDecimal(BigDecimal.fromString("200"), BigDecimal.make(200n, 0))
+    assertSomeBigDecimal(BigDecimal.fromString("20000000"), BigDecimal.make(20000000n, 0))
+    assertSomeBigDecimal(BigDecimal.fromString("-20000000"), BigDecimal.make(-20000000n, 0))
+    assertSomeBigDecimal(BigDecimal.fromString("2.00"), BigDecimal.make(200n, 2))
+    assertSomeBigDecimal(BigDecimal.fromString("0.0000200"), BigDecimal.make(200n, 7))
+    assertSomeBigDecimal(BigDecimal.fromString(""), BigDecimal.normalize(BigDecimal.make(0n, 0)))
+    assertSomeBigDecimal(BigDecimal.fromString("1e5"), BigDecimal.make(1n, -5))
+    assertSomeBigDecimal(BigDecimal.fromString("1E15"), BigDecimal.make(1n, -15))
+    assertSomeBigDecimal(BigDecimal.fromString("1e+5"), BigDecimal.make(1n, -5))
+    assertSomeBigDecimal(BigDecimal.fromString("1E+15"), BigDecimal.make(1n, -15))
+    assertSomeBigDecimal(BigDecimal.fromString("-1.5E3"), BigDecimal.make(-15n, -2))
+    assertSomeBigDecimal(BigDecimal.fromString("-1.5e3"), BigDecimal.make(-15n, -2))
+    assertSomeBigDecimal(BigDecimal.fromString("-.5e3"), BigDecimal.make(-5n, -2))
+    assertSomeBigDecimal(BigDecimal.fromString("-5e3"), BigDecimal.make(-5n, -3))
+    assertSomeBigDecimal(BigDecimal.fromString("-5e-3"), BigDecimal.make(-5n, 3))
+    assertSomeBigDecimal(BigDecimal.fromString("15e-3"), BigDecimal.make(15n, 3))
+    assertSomeBigDecimal(BigDecimal.fromString("0.00002e5"), BigDecimal.make(2n, 0))
+    assertSomeBigDecimal(BigDecimal.fromString("0.00002e-5"), BigDecimal.make(2n, 10))
+    assertNone(BigDecimal.fromString("0.0000e2e1"))
+    assertNone(BigDecimal.fromString("0.1.2"))
+    assertNone(BigDecimal.fromString(".-1"))
+    assertNone(BigDecimal.fromString(".+1"))
   })
 
   it("fromString rejects scales beyond 10_000", () => {
-    Assert.some(BigDecimal.fromString("1e10000"), BigDecimal.make(1n, -10_000))
-    Assert.some(BigDecimal.fromString("1e-10000"), BigDecimal.make(1n, 10_000))
-    Assert.isNone(BigDecimal.fromString("1e10001"))
-    Assert.isNone(BigDecimal.fromString("1e-10001"))
-    Assert.isNone(BigDecimal.fromString("0.1e-10000"))
-    Assert.isNone(BigDecimal.fromString(`1.${"0".repeat(10_001)}`))
-    Assert.isNone(BigDecimal.fromString("10e10000"))
-    Assert.isNone(BigDecimal.fromString("1e300000000"))
+    assertSomeBigDecimal(BigDecimal.fromString("1e10000"), BigDecimal.make(1n, -10_000))
+    assertSomeBigDecimal(BigDecimal.fromString("1e-10000"), BigDecimal.make(1n, 10_000))
+    assertNone(BigDecimal.fromString("1e10001"))
+    assertNone(BigDecimal.fromString("1e-10001"))
+    assertNone(BigDecimal.fromString("0.1e-10000"))
+    assertNone(BigDecimal.fromString(`1.${"0".repeat(10_001)}`))
+    assertNone(BigDecimal.fromString("10e10000"))
+    assertNone(BigDecimal.fromString("1e300000000"))
   })
 
   it("arithmetic rejects scale alignment beyond 20_000", () => {
+    const throwsRangeError = (thunk: () => unknown) =>
+      throws(thunk, (e) => {
+        assertTrue(e instanceof RangeError)
+      })
     const large = BigDecimal.make(1n, -20_001)
     const small = BigDecimal.make(1n, 20_001)
 
-    Assert.throws(() => BigDecimal.sum(large, $("1")), RangeError)
-    Assert.throws(() => BigDecimal.subtract($("1"), large), RangeError)
-    Assert.throws(() => BigDecimal.remainder(large, $("1")), RangeError)
-    Assert.throws(() => BigDecimal.scale(large, 0), RangeError)
-    Assert.throws(() => BigDecimal.truncate(small), RangeError)
-    Assert.throws(() => BigDecimal.round(small), RangeError)
+    throwsRangeError(() => BigDecimal.sum(large, $("1")))
+    throwsRangeError(() => BigDecimal.subtract($("1"), large))
+    throwsRangeError(() => BigDecimal.remainder(large, $("1")))
+    throwsRangeError(() => BigDecimal.scale(large, 0))
+    throwsRangeError(() => BigDecimal.truncate(small))
+    throwsRangeError(() => BigDecimal.round(small))
 
-    Assert.equals(
+    assertEquals(
       BigDecimal.sum($("1e10000"), $("1e-10000")),
       $(`1${"0".repeat(10_000)}.${"0".repeat(9_999)}1`)
     )
-    Assert.equals(BigDecimal.truncate(BigDecimal.make(1n, 20_000)), $("0"))
+    assertEquals(BigDecimal.truncate(BigDecimal.make(1n, 20_000)), $("0"))
 
     // no alignment needed
     const huge = BigDecimal.make(1n, -300_000_000)
-    Assert.equals(BigDecimal.sum(huge, $("0")), huge)
-    Assert.equals(BigDecimal.scale(huge, huge.scale), huge)
-    Assert.equals(BigDecimal.truncate(huge), huge)
-    Assert.equals(BigDecimal.floor(huge), huge)
-    Assert.equals(BigDecimal.ceil(huge), huge)
-    Assert.equals(BigDecimal.round(huge), huge)
-    Assert.equals(BigDecimal.round($("1e10000"), { mode: "half-even" }), $("1e10000"))
+    assertEquals(BigDecimal.sum(huge, $("0")), huge)
+    assertEquals(BigDecimal.scale(huge, huge.scale), huge)
+    assertEquals(BigDecimal.truncate(huge), huge)
+    assertEquals(BigDecimal.floor(huge), huge)
+    assertEquals(BigDecimal.ceil(huge), huge)
+    assertEquals(BigDecimal.round(huge), huge)
+    assertEquals(BigDecimal.round($("1e10000"), { mode: "half-even" }), $("1e10000"))
   })
 
   it("format", () => {
-    Assert.strictEquals(BigDecimal.format($("0")), "0")
-    Assert.strictEquals(BigDecimal.format($("2")), "2")
-    Assert.strictEquals(BigDecimal.format($("-2")), "-2")
-    Assert.strictEquals(BigDecimal.format($("0.123")), "0.123")
-    Assert.strictEquals(BigDecimal.format($("200")), "200")
-    Assert.strictEquals(BigDecimal.format($("20000000")), "20000000")
-    Assert.strictEquals(BigDecimal.format($("-20000000")), "-20000000")
-    Assert.strictEquals(BigDecimal.format($("2.00")), "2")
-    Assert.strictEquals(BigDecimal.format($("0.200")), "0.2")
-    Assert.strictEquals(BigDecimal.format($("0.123000")), "0.123")
-    Assert.strictEquals(BigDecimal.format($("-456.123")), "-456.123")
-    Assert.strictEquals(BigDecimal.format(BigDecimal.make(10n, -1)), "100")
-    Assert.strictEquals(BigDecimal.format(BigDecimal.make(1n, -25)), "1e+25")
-    Assert.strictEquals(BigDecimal.format(BigDecimal.make(12345n, -25)), "1.2345e+29")
-    Assert.strictEquals(BigDecimal.format(BigDecimal.make(12345n, 25)), "1.2345e-21")
-    Assert.strictEquals(BigDecimal.format(BigDecimal.make(-12345n, 20)), "-1.2345e-16")
+    strictEqual(BigDecimal.format($("0")), "0")
+    strictEqual(BigDecimal.format($("2")), "2")
+    strictEqual(BigDecimal.format($("-2")), "-2")
+    strictEqual(BigDecimal.format($("0.123")), "0.123")
+    strictEqual(BigDecimal.format($("200")), "200")
+    strictEqual(BigDecimal.format($("20000000")), "20000000")
+    strictEqual(BigDecimal.format($("-20000000")), "-20000000")
+    strictEqual(BigDecimal.format($("2.00")), "2")
+    strictEqual(BigDecimal.format($("0.200")), "0.2")
+    strictEqual(BigDecimal.format($("0.123000")), "0.123")
+    strictEqual(BigDecimal.format($("-456.123")), "-456.123")
+    strictEqual(BigDecimal.format(BigDecimal.make(10n, -1)), "100")
+    strictEqual(BigDecimal.format(BigDecimal.make(1n, -25)), "1e+25")
+    strictEqual(BigDecimal.format(BigDecimal.make(12345n, -25)), "1.2345e+29")
+    strictEqual(BigDecimal.format(BigDecimal.make(12345n, 25)), "1.2345e-21")
+    strictEqual(BigDecimal.format(BigDecimal.make(-12345n, 20)), "-1.2345e-16")
   })
 
   it("format preserves the boundary between plain and scientific notation", () => {
-    Assert.strictEquals(BigDecimal.format(BigDecimal.make(1n, 15)), "0.000000000000001")
-    Assert.strictEquals(BigDecimal.format(BigDecimal.make(-1n, 16)), "-1e-16")
-    Assert.strictEquals(BigDecimal.format(BigDecimal.make(-1n, -15)), "-1000000000000000")
-    Assert.strictEquals(BigDecimal.format(BigDecimal.make(1n, -16)), "1e+16")
+    strictEqual(BigDecimal.format(BigDecimal.make(1n, 15)), "0.000000000000001")
+    strictEqual(BigDecimal.format(BigDecimal.make(-1n, 16)), "-1e-16")
+    strictEqual(BigDecimal.format(BigDecimal.make(-1n, -15)), "-1000000000000000")
+    strictEqual(BigDecimal.format(BigDecimal.make(1n, -16)), "1e+16")
   })
 
   it("toExponential", () => {
-    Assert.strictEquals(BigDecimal.toExponential(BigDecimal.make(0n, 42)), "0e+0")
-    Assert.strictEquals(BigDecimal.toExponential($("-1")), "-1e+0")
-    Assert.strictEquals(BigDecimal.toExponential($("123.4500")), "1.2345e+2")
-    Assert.strictEquals(BigDecimal.toExponential($("-0.0012345")), "-1.2345e-3")
+    strictEqual(BigDecimal.toExponential(BigDecimal.make(0n, 42)), "0e+0")
+    strictEqual(BigDecimal.toExponential($("-1")), "-1e+0")
+    strictEqual(BigDecimal.toExponential($("123.4500")), "1.2345e+2")
+    strictEqual(BigDecimal.toExponential($("-0.0012345")), "-1.2345e-3")
   })
 
   it("toJSON()", () => {
-    Assert.equals(JSON.stringify($("2")), JSON.stringify({ _id: "BigDecimal", value: "2", scale: 0 }))
+    deepStrictEqual(JSON.stringify($("2")), JSON.stringify({ _id: "BigDecimal", value: "2", scale: 0 }))
   })
 
   it("inspect", () => {
     if (typeof window === "undefined") {
       // oxlint-disable-next-line @typescript-eslint/no-require-imports
       const { inspect } = require("node:util")
-      Assert.equals(inspect($("2")), inspect({ _id: "BigDecimal", value: "2", scale: 0 }))
+      deepStrictEqual(inspect($("2")), inspect({ _id: "BigDecimal", value: "2", scale: 0 }))
     }
   })
 
   it("toString()", () => {
-    Assert.strictEquals(String($("2")), "BigDecimal(2)")
+    strictEqual(String($("2")), "BigDecimal(2)")
   })
 
   it("Equal.symbol", () => {
-    Assert.isTrue(Equal.equals($("2"), $("2")))
-    Assert.isTrue(Equal.equals($("2"), $("2.00")))
-    Assert.isFalse(Equal.equals($("2"), $("2.01")))
-    Assert.isFalse(Equal.equals($("2"), 2))
+    assertTrue(Equal.equals($("2"), $("2")))
+    assertTrue(Equal.equals($("2"), $("2.00")))
+    assertFalse(Equal.equals($("2"), $("2.01")))
+    assertFalse(Equal.equals($("2"), 2))
   })
 
   it("Hash.symbol preserves hashes across equivalent representations", () => {
@@ -534,176 +522,176 @@ describe("BigDecimal", () => {
     ) {
       const decimal = BigDecimal.make(value, scale)
       const normalized = BigDecimal.make(normalizedValue, normalizedScale)
-      Assert.strictEquals(Hash.hash(decimal), Hash.combine(Hash.hash(normalizedValue), Hash.number(normalizedScale)))
-      Assert.strictEquals(Hash.hash(decimal), Hash.hash(normalized))
+      strictEqual(Hash.hash(decimal), Hash.combine(Hash.hash(normalizedValue), Hash.number(normalizedScale)))
+      strictEqual(Hash.hash(decimal), Hash.hash(normalized))
     }
   })
 
   it("pipe()", () => {
-    Assert.equals($("2").pipe(BigDecimal.multiply($("3"))), $("6"), { equivalence: isDeepStrictEqual })
+    deepStrictEqual($("2").pipe(BigDecimal.multiply($("3"))), $("6"))
   })
 
   it("scale", () => {
-    Assert.equals(BigDecimal.scale($("3.0005"), 3), $("3.000"), { equivalence: isDeepStrictEqual })
+    deepStrictEqual(BigDecimal.scale($("3.0005"), 3), $("3.000"))
   })
 
   it("fromBigInt", () => {
-    Assert.equals(BigDecimal.fromBigInt(1n), BigDecimal.make(1n, 0), { equivalence: isDeepStrictEqual })
+    deepStrictEqual(BigDecimal.fromBigInt(1n), BigDecimal.make(1n, 0))
   })
 
   it("fromNumber", () => {
-    Assert.some(BigDecimal.fromNumber(123), BigDecimal.make(123n, 0))
-    Assert.some(BigDecimal.fromNumber(123.456), BigDecimal.make(123456n, 3))
-    Assert.isNone(BigDecimal.fromNumber(Infinity))
+    assertSomeBigDecimal(BigDecimal.fromNumber(123), BigDecimal.make(123n, 0))
+    assertSomeBigDecimal(BigDecimal.fromNumber(123.456), BigDecimal.make(123456n, 3))
+    assertNone(BigDecimal.fromNumber(Infinity))
   })
 
   it("toNumberUnsafe", () => {
-    Assert.strictEquals(BigDecimal.toNumberUnsafe($("123.456")), 123.456)
+    strictEqual(BigDecimal.toNumberUnsafe($("123.456")), 123.456)
   })
 
   it("isInteger", () => {
-    Assert.isTrue(BigDecimal.isInteger($("0")))
-    Assert.isTrue(BigDecimal.isInteger($("1")))
-    Assert.isFalse(BigDecimal.isInteger($("1.1")))
+    assertTrue(BigDecimal.isInteger($("0")))
+    assertTrue(BigDecimal.isInteger($("1")))
+    assertFalse(BigDecimal.isInteger($("1.1")))
   })
 
   it("isZero", () => {
-    Assert.isTrue(BigDecimal.isZero($("0")))
-    Assert.isFalse(BigDecimal.isZero($("1")))
+    assertTrue(BigDecimal.isZero($("0")))
+    assertFalse(BigDecimal.isZero($("1")))
   })
 
   it("isNegative", () => {
-    Assert.isTrue(BigDecimal.isNegative($("-1")))
-    Assert.isFalse(BigDecimal.isNegative($("0")))
-    Assert.isFalse(BigDecimal.isNegative($("1")))
+    assertTrue(BigDecimal.isNegative($("-1")))
+    assertFalse(BigDecimal.isNegative($("0")))
+    assertFalse(BigDecimal.isNegative($("1")))
   })
 
   it("isPositive", () => {
-    Assert.isFalse(BigDecimal.isPositive($("-1")))
-    Assert.isFalse(BigDecimal.isPositive($("0")))
-    Assert.isTrue(BigDecimal.isPositive($("1")))
+    assertFalse(BigDecimal.isPositive($("-1")))
+    assertFalse(BigDecimal.isPositive($("0")))
+    assertTrue(BigDecimal.isPositive($("1")))
   })
 
   it("digitAt", () => {
-    Assert.equals(BigDecimal.digitAt($("12.34"), -2), 0n)
-    Assert.equals(BigDecimal.digitAt($("12.34"), -1), 1n)
-    Assert.equals(BigDecimal.digitAt($("12.34"), 0), 2n)
-    Assert.equals(BigDecimal.digitAt($("12.34"), 1), 3n)
-    Assert.equals(BigDecimal.digitAt($("12.34"), 2), 4n)
-    Assert.equals(BigDecimal.digitAt($("12.34"), 3), 0n)
+    assertEquals(BigDecimal.digitAt($("12.34"), -2), 0n)
+    assertEquals(BigDecimal.digitAt($("12.34"), -1), 1n)
+    assertEquals(BigDecimal.digitAt($("12.34"), 0), 2n)
+    assertEquals(BigDecimal.digitAt($("12.34"), 1), 3n)
+    assertEquals(BigDecimal.digitAt($("12.34"), 2), 4n)
+    assertEquals(BigDecimal.digitAt($("12.34"), 3), 0n)
   })
 
   it("round: ceil", () => {
-    Assert.equals(BigDecimal.ceil($("145"), -1), $("150"))
-    Assert.equals(BigDecimal.ceil(-1)($("145")), $("150"))
-    Assert.equals(BigDecimal.ceil($("-14.5")), $("-14"))
+    assertEquals(BigDecimal.ceil($("145"), -1), $("150"))
+    assertEquals(BigDecimal.ceil(-1)($("145")), $("150"))
+    assertEquals(BigDecimal.ceil($("-14.5")), $("-14"))
 
-    Assert.equals(BigDecimal.round($("321.123"), { mode: "ceil", scale: -3 }), $("1000"))
-    Assert.equals(BigDecimal.round($("145"), { mode: "ceil", scale: -1 }), $("150"))
-    Assert.equals(BigDecimal.round($("-2.0"), { mode: "ceil", scale: 0 }), $("-2"))
-    Assert.equals(BigDecimal.round($("-1.9"), { mode: "ceil", scale: 0 }), $("-1"))
-    Assert.equals(BigDecimal.round($("0.12345678987654321"), { mode: "ceil", scale: 13 }), $("0.1234567898766"))
-    Assert.equals(BigDecimal.round($("-0.12345678987654321"), { mode: "ceil", scale: 13 }), $("-0.1234567898765"))
+    assertEquals(BigDecimal.round($("321.123"), { mode: "ceil", scale: -3 }), $("1000"))
+    assertEquals(BigDecimal.round($("145"), { mode: "ceil", scale: -1 }), $("150"))
+    assertEquals(BigDecimal.round($("-2.0"), { mode: "ceil", scale: 0 }), $("-2"))
+    assertEquals(BigDecimal.round($("-1.9"), { mode: "ceil", scale: 0 }), $("-1"))
+    assertEquals(BigDecimal.round($("0.12345678987654321"), { mode: "ceil", scale: 13 }), $("0.1234567898766"))
+    assertEquals(BigDecimal.round($("-0.12345678987654321"), { mode: "ceil", scale: 13 }), $("-0.1234567898765"))
   })
 
   it("round: floor", () => {
-    Assert.equals(BigDecimal.floor($("145"), -1), $("140"))
-    Assert.equals(BigDecimal.floor(-1)($("145")), $("140"))
-    Assert.equals(BigDecimal.floor($("-14.5")), $("-15"))
+    assertEquals(BigDecimal.floor($("145"), -1), $("140"))
+    assertEquals(BigDecimal.floor(-1)($("145")), $("140"))
+    assertEquals(BigDecimal.floor($("-14.5")), $("-15"))
 
-    Assert.equals(BigDecimal.round($("321.123"), { mode: "floor", scale: -3 }), $("0"))
-    Assert.equals(BigDecimal.round($("145"), { mode: "floor", scale: -1 }), $("140"))
-    Assert.equals(BigDecimal.round($("-2.1"), { mode: "floor", scale: 0 }), $("-3"))
-    Assert.equals(BigDecimal.round($("-1.9"), { mode: "floor", scale: 0 }), $("-2"))
-    Assert.equals(BigDecimal.round($("0.12345678987654321"), { mode: "floor", scale: 13 }), $("0.1234567898765"))
-    Assert.equals(BigDecimal.round($("-0.12345678987654321"), { mode: "floor", scale: 13 }), $("-0.1234567898766"))
+    assertEquals(BigDecimal.round($("321.123"), { mode: "floor", scale: -3 }), $("0"))
+    assertEquals(BigDecimal.round($("145"), { mode: "floor", scale: -1 }), $("140"))
+    assertEquals(BigDecimal.round($("-2.1"), { mode: "floor", scale: 0 }), $("-3"))
+    assertEquals(BigDecimal.round($("-1.9"), { mode: "floor", scale: 0 }), $("-2"))
+    assertEquals(BigDecimal.round($("0.12345678987654321"), { mode: "floor", scale: 13 }), $("0.1234567898765"))
+    assertEquals(BigDecimal.round($("-0.12345678987654321"), { mode: "floor", scale: 13 }), $("-0.1234567898766"))
   })
 
   it("round: to-zero (truncate)", () => {
-    Assert.equals(BigDecimal.truncate($("145"), -1), $("140"))
-    Assert.equals(BigDecimal.truncate(-1)($("145")), $("140"))
-    Assert.equals(BigDecimal.truncate($("-14.5")), $("-14"))
+    assertEquals(BigDecimal.truncate($("145"), -1), $("140"))
+    assertEquals(BigDecimal.truncate(-1)($("145")), $("140"))
+    assertEquals(BigDecimal.truncate($("-14.5")), $("-14"))
 
-    Assert.equals(BigDecimal.round($("321.123"), { mode: "to-zero", scale: -3 }), $("0"))
-    Assert.equals(BigDecimal.round($("145"), { mode: "to-zero", scale: -1 }), $("140"))
-    Assert.equals(BigDecimal.round($("-2.1"), { mode: "to-zero", scale: 0 }), $("-2"))
-    Assert.equals(BigDecimal.round($("-1.9"), { mode: "to-zero", scale: 0 }), $("-1"))
-    Assert.equals(BigDecimal.round($("0.12345678987654321"), { mode: "to-zero", scale: 13 }), $("0.1234567898765"))
-    Assert.equals(BigDecimal.round($("-0.12345678987654321"), { mode: "to-zero", scale: 13 }), $("-0.1234567898765"))
+    assertEquals(BigDecimal.round($("321.123"), { mode: "to-zero", scale: -3 }), $("0"))
+    assertEquals(BigDecimal.round($("145"), { mode: "to-zero", scale: -1 }), $("140"))
+    assertEquals(BigDecimal.round($("-2.1"), { mode: "to-zero", scale: 0 }), $("-2"))
+    assertEquals(BigDecimal.round($("-1.9"), { mode: "to-zero", scale: 0 }), $("-1"))
+    assertEquals(BigDecimal.round($("0.12345678987654321"), { mode: "to-zero", scale: 13 }), $("0.1234567898765"))
+    assertEquals(BigDecimal.round($("-0.12345678987654321"), { mode: "to-zero", scale: 13 }), $("-0.1234567898765"))
   })
 
   it("round: from-zero", () => {
-    Assert.equals(BigDecimal.round($("321.123"), { mode: "from-zero", scale: -3 }), $("1000"))
-    Assert.equals(BigDecimal.round($("145"), { mode: "from-zero", scale: -1 }), $("150"))
-    Assert.equals(BigDecimal.round($("-2.1"), { mode: "from-zero", scale: 0 }), $("-3"))
-    Assert.equals(BigDecimal.round($("-1.9"), { mode: "from-zero", scale: 0 }), $("-2"))
-    Assert.equals(BigDecimal.round($("0.12345678987654321"), { mode: "from-zero", scale: 13 }), $("0.1234567898766"))
-    Assert.equals(BigDecimal.round($("-0.12345678987654321"), { mode: "from-zero", scale: 13 }), $("-0.1234567898766"))
+    assertEquals(BigDecimal.round($("321.123"), { mode: "from-zero", scale: -3 }), $("1000"))
+    assertEquals(BigDecimal.round($("145"), { mode: "from-zero", scale: -1 }), $("150"))
+    assertEquals(BigDecimal.round($("-2.1"), { mode: "from-zero", scale: 0 }), $("-3"))
+    assertEquals(BigDecimal.round($("-1.9"), { mode: "from-zero", scale: 0 }), $("-2"))
+    assertEquals(BigDecimal.round($("0.12345678987654321"), { mode: "from-zero", scale: 13 }), $("0.1234567898766"))
+    assertEquals(BigDecimal.round($("-0.12345678987654321"), { mode: "from-zero", scale: 13 }), $("-0.1234567898766"))
   })
 
   it("round: half-ceil", () => {
-    Assert.equals(BigDecimal.round($("321.123"), { mode: "half-ceil", scale: -3 }), $("0"))
-    Assert.equals(BigDecimal.round($("145"), { mode: "half-ceil", scale: -1 }), $("150"))
-    Assert.equals(BigDecimal.round($("-2.5"), { mode: "half-ceil", scale: 0 }), $("-2"))
-    Assert.equals(BigDecimal.round($("1.95"), { mode: "half-ceil", scale: 1 }), $("2"))
-    Assert.equals(BigDecimal.round($("-1.95"), { mode: "half-ceil", scale: 1 }), $("-1.9"))
-    Assert.equals(BigDecimal.round($("0.1234567898765"), { mode: "half-ceil", scale: 12 }), $("0.123456789877"))
-    Assert.equals(BigDecimal.round($("-0.1234567898765"), { mode: "half-ceil", scale: 12 }), $("-0.123456789876"))
+    assertEquals(BigDecimal.round($("321.123"), { mode: "half-ceil", scale: -3 }), $("0"))
+    assertEquals(BigDecimal.round($("145"), { mode: "half-ceil", scale: -1 }), $("150"))
+    assertEquals(BigDecimal.round($("-2.5"), { mode: "half-ceil", scale: 0 }), $("-2"))
+    assertEquals(BigDecimal.round($("1.95"), { mode: "half-ceil", scale: 1 }), $("2"))
+    assertEquals(BigDecimal.round($("-1.95"), { mode: "half-ceil", scale: 1 }), $("-1.9"))
+    assertEquals(BigDecimal.round($("0.1234567898765"), { mode: "half-ceil", scale: 12 }), $("0.123456789877"))
+    assertEquals(BigDecimal.round($("-0.1234567898765"), { mode: "half-ceil", scale: 12 }), $("-0.123456789876"))
   })
 
   it("round: half-floor", () => {
-    Assert.equals(BigDecimal.round($("321.123"), { mode: "half-floor", scale: -3 }), $("0"))
-    Assert.equals(BigDecimal.round($("145"), { mode: "half-floor", scale: -1 }), $("140"))
-    Assert.equals(BigDecimal.round($("-2.4"), { mode: "half-floor", scale: 0 }), $("-2"))
-    Assert.equals(BigDecimal.round($("-2.5"), { mode: "half-floor", scale: 0 }), $("-3"))
-    Assert.equals(BigDecimal.round($("1.95"), { mode: "half-floor", scale: 1 }), $("1.9"))
-    Assert.equals(BigDecimal.round($("-1.95"), { mode: "half-floor", scale: 1 }), $("-2"))
-    Assert.equals(BigDecimal.round($("0.1234567898765"), { mode: "half-floor", scale: 12 }), $("0.123456789876"))
-    Assert.equals(BigDecimal.round($("-0.1234567898765"), { mode: "half-floor", scale: 12 }), $("-0.123456789877"))
+    assertEquals(BigDecimal.round($("321.123"), { mode: "half-floor", scale: -3 }), $("0"))
+    assertEquals(BigDecimal.round($("145"), { mode: "half-floor", scale: -1 }), $("140"))
+    assertEquals(BigDecimal.round($("-2.4"), { mode: "half-floor", scale: 0 }), $("-2"))
+    assertEquals(BigDecimal.round($("-2.5"), { mode: "half-floor", scale: 0 }), $("-3"))
+    assertEquals(BigDecimal.round($("1.95"), { mode: "half-floor", scale: 1 }), $("1.9"))
+    assertEquals(BigDecimal.round($("-1.95"), { mode: "half-floor", scale: 1 }), $("-2"))
+    assertEquals(BigDecimal.round($("0.1234567898765"), { mode: "half-floor", scale: 12 }), $("0.123456789876"))
+    assertEquals(BigDecimal.round($("-0.1234567898765"), { mode: "half-floor", scale: 12 }), $("-0.123456789877"))
   })
 
   it("round: half-to-zero", () => {
-    Assert.equals(BigDecimal.round($("321.123"), { mode: "half-to-zero", scale: -3 }), $("0"))
-    Assert.equals(BigDecimal.round($("145"), { mode: "half-to-zero", scale: -1 }), $("140"))
-    Assert.equals(BigDecimal.round($("-2.4"), { mode: "half-to-zero", scale: 0 }), $("-2"))
-    Assert.equals(BigDecimal.round($("-2.5"), { mode: "half-to-zero", scale: 0 }), $("-2"))
-    Assert.equals(BigDecimal.round($("1.95"), { mode: "half-to-zero", scale: 1 }), $("1.9"))
-    Assert.equals(BigDecimal.round($("-1.95"), { mode: "half-to-zero", scale: 1 }), $("-1.9"))
-    Assert.equals(BigDecimal.round($("0.1234567898765"), { mode: "half-to-zero", scale: 12 }), $("0.123456789876"))
-    Assert.equals(BigDecimal.round($("-0.1234567898765"), { mode: "half-to-zero", scale: 12 }), $("-0.123456789876"))
+    assertEquals(BigDecimal.round($("321.123"), { mode: "half-to-zero", scale: -3 }), $("0"))
+    assertEquals(BigDecimal.round($("145"), { mode: "half-to-zero", scale: -1 }), $("140"))
+    assertEquals(BigDecimal.round($("-2.4"), { mode: "half-to-zero", scale: 0 }), $("-2"))
+    assertEquals(BigDecimal.round($("-2.5"), { mode: "half-to-zero", scale: 0 }), $("-2"))
+    assertEquals(BigDecimal.round($("1.95"), { mode: "half-to-zero", scale: 1 }), $("1.9"))
+    assertEquals(BigDecimal.round($("-1.95"), { mode: "half-to-zero", scale: 1 }), $("-1.9"))
+    assertEquals(BigDecimal.round($("0.1234567898765"), { mode: "half-to-zero", scale: 12 }), $("0.123456789876"))
+    assertEquals(BigDecimal.round($("-0.1234567898765"), { mode: "half-to-zero", scale: 12 }), $("-0.123456789876"))
   })
 
   it("round: half-from-zero", () => {
-    Assert.equals(BigDecimal.round($("321.123"), { mode: "half-from-zero", scale: -3 }), $("0"))
-    Assert.equals(BigDecimal.round($("145"), { mode: "half-from-zero", scale: -1 }), $("150"))
-    Assert.equals(BigDecimal.round($("-2.4"), { mode: "half-from-zero", scale: 0 }), $("-2"))
-    Assert.equals(BigDecimal.round($("-2.5"), { mode: "half-from-zero", scale: 0 }), $("-3"))
-    Assert.equals(BigDecimal.round($("1.95"), { mode: "half-from-zero", scale: 1 }), $("2"))
-    Assert.equals(BigDecimal.round($("-1.95"), { mode: "half-from-zero", scale: 1 }), $("-2"))
-    Assert.equals(BigDecimal.round($("0.1234567898765"), { mode: "half-from-zero", scale: 12 }), $("0.123456789877"))
-    Assert.equals(BigDecimal.round($("-0.1234567898765"), { mode: "half-from-zero", scale: 12 }), $("-0.123456789877"))
+    assertEquals(BigDecimal.round($("321.123"), { mode: "half-from-zero", scale: -3 }), $("0"))
+    assertEquals(BigDecimal.round($("145"), { mode: "half-from-zero", scale: -1 }), $("150"))
+    assertEquals(BigDecimal.round($("-2.4"), { mode: "half-from-zero", scale: 0 }), $("-2"))
+    assertEquals(BigDecimal.round($("-2.5"), { mode: "half-from-zero", scale: 0 }), $("-3"))
+    assertEquals(BigDecimal.round($("1.95"), { mode: "half-from-zero", scale: 1 }), $("2"))
+    assertEquals(BigDecimal.round($("-1.95"), { mode: "half-from-zero", scale: 1 }), $("-2"))
+    assertEquals(BigDecimal.round($("0.1234567898765"), { mode: "half-from-zero", scale: 12 }), $("0.123456789877"))
+    assertEquals(BigDecimal.round($("-0.1234567898765"), { mode: "half-from-zero", scale: 12 }), $("-0.123456789877"))
   })
 
   it("round: half-even", () => {
-    Assert.equals(BigDecimal.round($("321.123"), { mode: "half-even", scale: -3 }), $("0"))
-    Assert.equals(BigDecimal.round($("145"), { mode: "half-even", scale: -1 }), $("140"))
-    Assert.equals(BigDecimal.round($("-2.4"), { mode: "half-even", scale: 0 }), $("-2"))
-    Assert.equals(BigDecimal.round($("-2.5"), { mode: "half-even", scale: 0 }), $("-2"))
-    Assert.equals(BigDecimal.round($("1.95"), { mode: "half-even", scale: 1 }), $("2"))
-    Assert.equals(BigDecimal.round($("-1.95"), { mode: "half-even", scale: 1 }), $("-2"))
-    Assert.equals(BigDecimal.round($("0.1234567898765"), { mode: "half-even", scale: 12 }), $("0.123456789876"))
-    Assert.equals(BigDecimal.round($("-0.1234567898765"), { mode: "half-even", scale: 12 }), $("-0.123456789876"))
+    assertEquals(BigDecimal.round($("321.123"), { mode: "half-even", scale: -3 }), $("0"))
+    assertEquals(BigDecimal.round($("145"), { mode: "half-even", scale: -1 }), $("140"))
+    assertEquals(BigDecimal.round($("-2.4"), { mode: "half-even", scale: 0 }), $("-2"))
+    assertEquals(BigDecimal.round($("-2.5"), { mode: "half-even", scale: 0 }), $("-2"))
+    assertEquals(BigDecimal.round($("1.95"), { mode: "half-even", scale: 1 }), $("2"))
+    assertEquals(BigDecimal.round($("-1.95"), { mode: "half-even", scale: 1 }), $("-2"))
+    assertEquals(BigDecimal.round($("0.1234567898765"), { mode: "half-even", scale: 12 }), $("0.123456789876"))
+    assertEquals(BigDecimal.round($("-0.1234567898765"), { mode: "half-even", scale: 12 }), $("-0.123456789876"))
   })
 
   it("round: half-odd", () => {
-    Assert.equals(BigDecimal.round($("321.123"), { mode: "half-odd", scale: -3 }), $("0"))
-    Assert.equals(BigDecimal.round($("145"), { mode: "half-odd", scale: -1 }), $("150"))
-    Assert.equals(BigDecimal.round($("-2.4"), { mode: "half-odd", scale: 0 }), $("-2"))
-    Assert.equals(BigDecimal.round($("-2.5"), { mode: "half-odd", scale: 0 }), $("-3"))
-    Assert.equals(BigDecimal.round($("1.95"), { mode: "half-odd", scale: 1 }), $("1.9"))
-    Assert.equals(BigDecimal.round($("-1.95"), { mode: "half-odd", scale: 1 }), $("-1.9"))
-    Assert.equals(BigDecimal.round($("0.1234567898765"), { mode: "half-odd", scale: 12 }), $("0.123456789877"))
-    Assert.equals(BigDecimal.round($("-0.1234567898765"), { mode: "half-odd", scale: 12 }), $("-0.123456789877"))
+    assertEquals(BigDecimal.round($("321.123"), { mode: "half-odd", scale: -3 }), $("0"))
+    assertEquals(BigDecimal.round($("145"), { mode: "half-odd", scale: -1 }), $("150"))
+    assertEquals(BigDecimal.round($("-2.4"), { mode: "half-odd", scale: 0 }), $("-2"))
+    assertEquals(BigDecimal.round($("-2.5"), { mode: "half-odd", scale: 0 }), $("-3"))
+    assertEquals(BigDecimal.round($("1.95"), { mode: "half-odd", scale: 1 }), $("1.9"))
+    assertEquals(BigDecimal.round($("-1.95"), { mode: "half-odd", scale: 1 }), $("-1.9"))
+    assertEquals(BigDecimal.round($("0.1234567898765"), { mode: "half-odd", scale: 12 }), $("0.123456789877"))
+    assertEquals(BigDecimal.round($("-0.1234567898765"), { mode: "half-odd", scale: 12 }), $("-0.123456789877"))
   })
 })
 

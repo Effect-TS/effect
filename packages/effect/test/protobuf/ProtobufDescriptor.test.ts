@@ -1,7 +1,6 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { ProtobufDescriptor, ProtobufMessage } from "effect/protobuf"
 import * as Result from "effect/Result"
-import { Assert } from "effect/testing"
 import { execFileSync } from "node:child_process"
 import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
@@ -50,36 +49,36 @@ describe("ProtobufDescriptor", () => {
     ]
     for (const [typeName, name, expected] of cases) {
       it(`${typeName}.${name}`, () => {
-        Assert.equals(resolved(fieldOf(typeName, name)), expected)
+        assert.deepStrictEqual(resolved(fieldOf(typeName, name)), expected)
       })
     }
   })
 
   it("resolves map fields, and hides their entry messages", () => {
     const counts = fieldOf("test.Shape", "counts")
-    Assert.strictEquals(counts.kind, "map")
+    assert.strictEqual(counts.kind, "map")
     if (counts.kind !== "map") return
-    Assert.strictEquals(counts.key.scalar, "string")
-    Assert.equals(counts.type.kind === "scalar" && counts.type.scalar, "int32")
-    Assert.isUndefined(registry.getMessage("test.Shape.CountsEntry"))
-    Assert.equals(message("test.Shape").messages, [])
+    assert.strictEqual(counts.key.scalar, "string")
+    assert.deepStrictEqual(counts.type.kind === "scalar" && counts.type.scalar, "int32")
+    assert.isUndefined(registry.getMessage("test.Shape.CountsEntry"))
+    assert.deepStrictEqual(message("test.Shape").messages, [])
   })
 
   it("keeps oneofs, but not the synthetic oneofs of proto3 optional fields", () => {
     const shape = message("test.Shape")
-    Assert.equals(shape.oneofs.map((o) => [o.name, o.fields.map((f) => f.name)]), [
+    assert.deepStrictEqual(shape.oneofs.map((o) => [o.name, o.fields.map((f) => f.name)]), [
       ["kind", ["label", "center"]]
     ])
-    Assert.equals(message("test.Optional").oneofs, [])
-    Assert.isUndefined(fieldOf("test.Optional", "a").oneof)
+    assert.deepStrictEqual(message("test.Optional").oneofs, [])
+    assert.isUndefined(fieldOf("test.Optional", "a").oneof)
   })
 
   it("preserves original field and oneof names", () => {
-    Assert.equals(
+    assert.deepStrictEqual(
       message("test.Names").fields.map((f) => f.name),
       ["constructor", "foo_bar"]
     )
-    Assert.equals(message("legacy.OriginalNames").fields.map((f) => f.name), [
+    assert.deepStrictEqual(message("legacy.OriginalNames").fields.map((f) => f.name), [
       "bar",
       "bar_",
       "constructor",
@@ -87,13 +86,13 @@ describe("ProtobufDescriptor", () => {
       "toString"
     ])
     const oneof = message("test.NamedOneof").oneofs[0]
-    Assert.strictEquals(oneof.name, "__proto__")
-    Assert.equals(oneof.fields.map((f) => f.name), ["child_value", "toString"])
+    assert.strictEqual(oneof.name, "__proto__")
+    assert.deepStrictEqual(oneof.fields.map((f) => f.name), ["child_value", "toString"])
   })
 
   it("resolves services, extensions and enums", () => {
     const service = registry.getService("test.Shapes")!
-    Assert.equals(
+    assert.deepStrictEqual(
       service.methods.map((m) => [m.name, m.input.typeName, m.output.typeName, m.serverStreaming, m.idempotency]),
       [["Get", "test.Point", "test.Shape", false, "noSideEffects"], [
         "Watch",
@@ -104,12 +103,12 @@ describe("ProtobufDescriptor", () => {
       ]]
     )
     const priority = registry.getExtension("legacy.priority")!
-    Assert.strictEquals(registry.findExtension("legacy.Legacy", 100), priority)
-    Assert.strictEquals(priority.extendee, message("legacy.Legacy"))
+    assert.strictEqual(registry.findExtension("legacy.Legacy", 100), priority)
+    assert.strictEqual(priority.extendee, message("legacy.Legacy"))
     const member = registry.getExtension("legacy.SetMember.member")!
-    Assert.strictEquals(member.parent, message("legacy.SetMember"))
-    Assert.isTrue(member.extendee.messageSetWireFormat)
-    Assert.equals(registry.getEnum("legacy.Mode")!.values.map((v) => [v.name, v.number]), [["A", 1], ["B", 2]])
+    assert.strictEqual(member.parent, message("legacy.SetMember"))
+    assert.isTrue(member.extendee.messageSetWireFormat)
+    assert.deepStrictEqual(registry.getEnum("legacy.Mode")!.values.map((v) => [v.name, v.number]), [["A", 1], ["B", 2]])
   })
 
   it("uses the larger extension-number range only for MessageSet", () => {
@@ -138,10 +137,10 @@ describe("ProtobufDescriptor", () => {
       if (valid) {
         const resolved = Result.getOrThrow(result)
         const extension = resolved.getExtension("payload")!
-        Assert.strictEquals(extension.field.number, number)
-        Assert.strictEquals(resolved.findExtension("Container", number), extension)
+        assert.strictEqual(extension.field.number, number)
+        assert.strictEqual(resolved.findExtension("Container", number), extension)
       } else {
-        Assert.isFailure(result)
+        assert.isTrue(Result.isFailure(result))
       }
     }
   })
@@ -153,7 +152,7 @@ describe("ProtobufDescriptor", () => {
           name: "bad.proto",
           message_type: [{ name: "Bad", field: [field("x", number, "int32")] }]
         }])
-        Assert.isFailure(result)
+        assert.isTrue(Result.isFailure(result))
       }
     })
 
@@ -172,7 +171,7 @@ describe("ProtobufDescriptor", () => {
         { name: "Bad", oneof_decl: [{ name: "choice" }, { name: "choice" }] }
       ]
       for (const message of cases) {
-        Assert.isFailure(ProtobufDescriptor.make([{ name: "bad.proto", message_type: [message] }]))
+        assert.isTrue(Result.isFailure(ProtobufDescriptor.make([{ name: "bad.proto", message_type: [message] }])))
       }
     })
 
@@ -193,7 +192,7 @@ describe("ProtobufDescriptor", () => {
             }]
           }]
         }])
-        Assert.isFailure(result)
+        assert.isTrue(Result.isFailure(result))
       }
     })
 
@@ -235,8 +234,8 @@ describe("ProtobufDescriptor", () => {
     for (const [name, files, message_] of cases) {
       it(name, () => {
         const result = ProtobufDescriptor.make(files)
-        Assert.isFailure(result)
-        if (Result.isFailure(result)) Assert.strictEquals(result.failure.message, message_)
+        assert.isTrue(Result.isFailure(result))
+        if (Result.isFailure(result)) assert.strictEqual(result.failure.message, message_)
       })
     }
   })
@@ -256,12 +255,12 @@ describe("ProtobufDescriptor", () => {
 
     it("resolves the files of a descriptor set", () => {
       const resolved = Result.getOrThrow(ProtobufDescriptor.fromFileDescriptorSet(bytes))
-      Assert.equals(resolved.files.map((f) => [f.name, f.edition]), [
+      assert.deepStrictEqual(resolved.files.map((f) => [f.name, f.edition]), [
         ["google/protobuf/descriptor.proto", "proto2"],
         ["google/protobuf/compiler/plugin.proto", "proto2"]
       ])
       const request = resolved.getMessage("google.protobuf.compiler.CodeGeneratorRequest")!
-      Assert.equals(
+      assert.deepStrictEqual(
         request.fields.map((f) => f.kind === "list" || f.type.kind !== "message" ? f.name : f.type.message.typeName),
         ["file_to_generate", "parameter", "proto_file", "source_file_descriptors", "google.protobuf.compiler.Version"]
       )
@@ -272,8 +271,8 @@ describe("ProtobufDescriptor", () => {
       const comments = (set.file as any)[0].source_code_info.location.filter((l: any) =>
         l.leading_comments !== undefined
       )
-      Assert.isTrue(comments.length > 0)
-      Assert.equals(Result.getOrThrow(ProtobufMessage.encode(FileDescriptorSet)(set)), new Uint8Array(bytes))
+      assert.isTrue(comments.length > 0)
+      assert.deepStrictEqual(Result.getOrThrow(ProtobufMessage.encode(FileDescriptorSet)(set)), new Uint8Array(bytes))
     })
 
     it("has descriptor.proto as protoc describes it", () => {
@@ -283,7 +282,7 @@ describe("ProtobufDescriptor", () => {
       const encode = ProtobufMessage.encode(FileDescriptorProto)
       const set = Result.getOrThrow(ProtobufMessage.decode(FileDescriptorSet)(bytes))
       const { source_code_info: _, ...protoc } = (set.file as any)[0]
-      Assert.equals(
+      assert.deepStrictEqual(
         Result.getOrThrow(encode(ProtobufDescriptor.descriptorFile.proto)),
         Result.getOrThrow(encode(protoc))
       )
@@ -291,9 +290,9 @@ describe("ProtobufDescriptor", () => {
 
     it("fails for malformed bytes", () => {
       const result = ProtobufDescriptor.fromFileDescriptorSet(new Uint8Array([0x0a, 0x05]))
-      Assert.isFailure(result)
+      assert.isTrue(Result.isFailure(result))
       if (Result.isFailure(result)) {
-        Assert.strictEquals(result.failure.message, "file[0]: Expected a complete value at offset 2")
+        assert.strictEqual(result.failure.message, "file[0]: Expected a complete value at offset 2")
       }
     })
   })

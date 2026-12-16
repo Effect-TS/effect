@@ -3,7 +3,6 @@ import { ImageBackground } from "@effect/ui-native/kit/ImageBackground"
 import * as Native from "@effect/ui-native/Native"
 import * as NativeHost from "@effect/ui-native/NativeHost"
 import * as Schema from "effect/Schema"
-import { Assert } from "effect/testing"
 import * as Renderer from "effect/ui/Renderer"
 import * as UiSchema from "effect/ui/UiSchema"
 import { type PackagerAsset, registerAsset } from "react-native/asset-registry"
@@ -136,7 +135,7 @@ describe("Image and ImageBackground", () => {
     )
 
     const img = () => find(FakeFabric.byName("RCTImageView"))
-    Assert.equals(img().props.source, [{
+    assert.deepStrictEqual(img().props.source, [{
       __packager_asset: true,
       uri: "http://localhost:8081/assets/src/assets/mark@2x.png?platform=android&hash=abc123",
       width: 24,
@@ -165,7 +164,7 @@ describe("Image and ImageBackground", () => {
     fabric.emit(img(), "topError", { error: "404" })
     fabric.emit(img(), "topLoadEnd", {})
     await settle()
-    Assert.includes(
+    assert.include(
       printed(),
       "0:start,progress:5/10,load:48x48,error:404,end"
     )
@@ -173,36 +172,36 @@ describe("Image and ImageBackground", () => {
     // Inline source object sets Android headers and doesn't re-clone on unrelated re-render.
     root.send(Message.SetMode({ mode: "inline" }))
     await settle()
-    Assert.equals(img().props.headers, { Authorization: "Bearer tok" })
+    assert.deepStrictEqual(img().props.headers, { Authorization: "Bearer tok" })
     assert.include(img().props, { resizeMode: "contain", overflow: "visible" })
-    Assert.isUndefined(img().props.shouldNotifyLoadEvents)
+    assert.isUndefined(img().props.shouldNotifyLoadEvents)
 
     const before = img()
     root.send(Message.Bump())
     await settle()
-    Assert.strictEquals(img(), before)
+    assert.strictEqual(img(), before)
 
     // Clearing headers sends {}, removing overrides restores defaults, press alone skips load notifications.
     root.send(Message.SetMode({ mode: "clear" }))
     await settle()
-    Assert.equals(img().props.source, [{
+    assert.deepStrictEqual(img().props.source, [{
       uri: "https://example.com/b.png"
     }])
-    Assert.equals(img().props.headers, {})
+    assert.deepStrictEqual(img().props.headers, {})
     assert.include(img().props, { resizeMode: "cover", overflow: "hidden" })
-    Assert.isUndefined(img().props.shouldNotifyLoadEvents)
+    assert.isUndefined(img().props.shouldNotifyLoadEvents)
 
     // Source equality checks key membership, not just key count.
     root.send(Message.SetMode({ mode: "undefKey" }))
     await settle()
     root.send(Message.SetMode({ mode: "acceptHeader" }))
     await settle()
-    Assert.equals(img().props.headers, { Accept: "image/webp" })
+    assert.deepStrictEqual(img().props.headers, { Accept: "image/webp" })
 
     // Multi-source candidates always carry numeric width/height for Android.
     root.send(Message.SetMode({ mode: "multi" }))
     await settle()
-    Assert.equals(img().props.source, [
+    assert.deepStrictEqual(img().props.source, [
       {
         __packager_asset: true,
         uri: "src_assets_vec",
@@ -240,7 +239,7 @@ describe("Image and ImageBackground", () => {
       )!.props.source as ReadonlyArray<Record<string, unknown>>)[0]!
     }
 
-    Assert.equals(
+    assert.deepStrictEqual(
       resolve(
         "android",
         "assets://index.android.bundle",
@@ -264,7 +263,7 @@ describe("Image and ImageBackground", () => {
       }
     )
 
-    Assert.equals(
+    assert.deepStrictEqual(
       resolve(
         "android",
         "file:///data/user/0/app/files/bundle/index.android.bundle",
@@ -288,7 +287,7 @@ describe("Image and ImageBackground", () => {
       }
     )
 
-    Assert.equals(
+    assert.deepStrictEqual(
       resolve(
         "ios",
         "file:///var/containers/App/main.jsbundle",
@@ -312,7 +311,7 @@ describe("Image and ImageBackground", () => {
       }
     )
 
-    Assert.strictEquals(
+    assert.strictEqual(
       resolve(
         "android",
         "http://localhost:8081/index.bundle",
@@ -340,8 +339,8 @@ describe("Image and ImageBackground", () => {
     })
     const apk = "assets://index.android.bundle"
     const scale = { window: { scale: 1 } }
-    Assert.strictEquals(resolve("android", apk, scale, shared).uri, "shared")
-    Assert.strictEquals(
+    assert.strictEqual(resolve("android", apk, scale, shared).uri, "shared")
+    assert.strictEqual(
       resolve("ios", null, scale, shared).uri,
       "file://assets/shared.png"
     )
@@ -377,7 +376,7 @@ describe("Image and ImageBackground", () => {
       (container) => Renderer.mount(Card, {}, container),
       { module }
     )
-    Assert.strictEquals(
+    assert.strictEqual(
       printed(),
       "<RCTView><RCTImageView></><RCTText>Over the image</></>"
     )
@@ -390,7 +389,7 @@ describe("Image and ImageBackground", () => {
       left: 0,
       opacity: 0.5
     })
-    Assert.isUndefined(image.props.width)
-    Assert.isUndefined(image.props.height)
+    assert.isUndefined(image.props.width)
+    assert.isUndefined(image.props.height)
   })
 })

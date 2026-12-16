@@ -1,6 +1,6 @@
 import * as internal from "@effect/opentelemetry/internal/metrics"
 import * as OtelMetrics from "@effect/opentelemetry/OtelMetrics"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { ValueType } from "@opentelemetry/api"
 import { resourceFromAttributes } from "@opentelemetry/resources"
 import { MetricReader } from "@opentelemetry/sdk-metrics"
@@ -8,7 +8,6 @@ import * as Cause from "effect/Cause"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Metric from "effect/Metric"
-import { Assert } from "effect/testing"
 
 const findMetric = (metrics: any, name: string) =>
   metrics.resourceMetrics.scopeMetrics[0].metrics.find((_: any) => _.descriptor.name === name)
@@ -46,11 +45,11 @@ describe("Metrics", () => {
           Effect.exit
         )
 
-        Assert.isTrue(Exit.isFailure(exit) && Cause.hasDies(exit.cause))
-        Assert.strictEquals(alreadyBound.shutdowns, 0)
-        Assert.strictEquals(fresh.shutdowns, 1)
+        assert.isTrue(Exit.isFailure(exit) && Cause.hasDies(exit.cause))
+        assert.strictEqual(alreadyBound.shutdowns, 0)
+        assert.strictEqual(fresh.shutdowns, 1)
         if (Exit.isFailure(exit)) {
-          Assert.includes(Cause.pretty(exit.cause), "MetricReader can not be bound to a MeterProvider again.")
+          assert.include(Cause.pretty(exit.cause), "MetricReader can not be bound to a MeterProvider again.")
         }
       })
   )
@@ -78,13 +77,13 @@ describe("Metrics", () => {
 
       const results = yield* Effect.promise(() => producer.collect())
       const object = JSON.parse(JSON.stringify(results))
-      Assert.equals(object.resourceMetrics.resource._rawAttributes, [
+      assert.deepEqual(object.resourceMetrics.resource._rawAttributes, [
         ["name", "test"],
         ["version", "1.0.0"]
       ])
-      Assert.strictEquals(object.resourceMetrics.scopeMetrics.length, 1)
+      assert.equal(object.resourceMetrics.scopeMetrics.length, 1)
       const metric = findMetric(object, "rps")
-      Assert.equals(metric, {
+      assert.deepStrictEqual(metric, {
         "dataPointType": 2,
         "descriptor": {
           "name": "rps",
@@ -140,13 +139,13 @@ describe("Metrics", () => {
 
       const results = yield* Effect.promise(() => producer.collect())
       const object = JSON.parse(JSON.stringify(results))
-      Assert.equals(object.resourceMetrics.resource._rawAttributes, [
+      assert.deepEqual(object.resourceMetrics.resource._rawAttributes, [
         ["name", "test"],
         ["version", "1.0.0"]
       ])
-      Assert.strictEquals(object.resourceMetrics.scopeMetrics.length, 1)
+      assert.equal(object.resourceMetrics.scopeMetrics.length, 1)
       const metric = findMetric(object, "rps-bigint")
-      Assert.equals(metric, {
+      assert.deepEqual(metric, {
         "dataPointType": 2,
         "descriptor": {
           "name": "rps-bigint",
@@ -202,13 +201,13 @@ describe("Metrics", () => {
 
       const results = yield* Effect.promise(() => producer.collect())
       const object = JSON.parse(JSON.stringify(results))
-      Assert.equals(object.resourceMetrics.resource._rawAttributes, [
+      assert.deepEqual(object.resourceMetrics.resource._rawAttributes, [
         ["name", "test"],
         ["version", "1.0.0"]
       ])
-      Assert.strictEquals(object.resourceMetrics.scopeMetrics.length, 1)
+      assert.equal(object.resourceMetrics.scopeMetrics.length, 1)
       const metric = findMetric(object, "counter")
-      Assert.equals(metric, {
+      assert.deepEqual(metric, {
         "dataPointType": 3,
         "descriptor": {
           "name": "counter",
@@ -268,13 +267,13 @@ describe("Metrics", () => {
 
       const results = yield* Effect.promise(() => producer.collect())
       const object = JSON.parse(JSON.stringify(results))
-      Assert.equals(object.resourceMetrics.resource._rawAttributes, [
+      assert.deepEqual(object.resourceMetrics.resource._rawAttributes, [
         ["name", "test"],
         ["version", "1.0.0"]
       ])
-      Assert.strictEquals(object.resourceMetrics.scopeMetrics.length, 1)
+      assert.equal(object.resourceMetrics.scopeMetrics.length, 1)
       const metric = findMetric(object, "counter-inc")
-      Assert.equals(metric, {
+      assert.deepEqual(metric, {
         "dataPointType": 3,
         "descriptor": {
           "name": "counter-inc",
@@ -335,13 +334,13 @@ describe("Metrics", () => {
 
       const results = yield* Effect.promise(() => producer.collect())
       const object = JSON.parse(JSON.stringify(results))
-      Assert.equals(object.resourceMetrics.resource._rawAttributes, [
+      assert.deepEqual(object.resourceMetrics.resource._rawAttributes, [
         ["name", "test"],
         ["version", "1.0.0"]
       ])
-      Assert.strictEquals(object.resourceMetrics.scopeMetrics.length, 1)
+      assert.equal(object.resourceMetrics.scopeMetrics.length, 1)
       const metric = findMetric(object, "counter-bigint")
-      Assert.equals(metric, {
+      assert.deepEqual(metric, {
         "dataPointType": 3,
         "descriptor": {
           "name": "counter-bigint",
@@ -386,7 +385,7 @@ describe("Metrics", () => {
       const secondResult = yield* Effect.promise(() => second.collect())
       const firstValue = (firstResult.resourceMetrics.scopeMetrics[0]!.metrics[0] as any).dataPoints[0].value
       const secondValue = (secondResult.resourceMetrics.scopeMetrics[0]!.metrics[0] as any).dataPoints[0].value
-      Assert.equals([firstValue, secondValue], [1, 1])
+      assert.deepStrictEqual([firstValue, secondValue], [1, 1])
     }).pipe(Effect.provideService(Metric.MetricRegistry, new Map())))
 
   it.effect("keeps series of one metric apart by their attributes across collections", () =>
@@ -405,7 +404,7 @@ describe("Metrics", () => {
       yield* Metric.update(ok, 3)
       yield* Metric.update(failed, 1)
       const first = yield* collect
-      Assert.equals(first, [
+      assert.deepStrictEqual(first, [
         [{ route: "/users", status: "200" }, 3],
         [{ route: "/users", status: "500" }, 1]
       ])
@@ -413,7 +412,7 @@ describe("Metrics", () => {
       // an exporter mutating reported attributes must not affect later collections
       Reflect.set(first[0][0], "status", "mutated")
       yield* Metric.update(failed, 4)
-      Assert.equals(yield* collect, [
+      assert.deepStrictEqual(yield* collect, [
         [{ route: "/users", status: "200" }, 0],
         [{ route: "/users", status: "500" }, 4]
       ])
@@ -438,10 +437,10 @@ describe("Metrics", () => {
 
       yield* Metric.update(requests, 3)
       fail = true
-      Assert.throws(() => producer.collect())
+      assert.throws(() => producer.collect())
       fail = false
       const result = yield* Effect.promise(() => producer.collect())
-      Assert.strictEquals(findMetric(result, "requests").dataPoints[0].value, 3)
+      assert.strictEqual(findMetric(result, "requests").dataPoints[0].value, 3)
     }).pipe(Effect.provideService(Metric.MetricRegistry, new Map())))
 
   it.effect("reports a removed and recreated series from zero with delta temporality", () =>
@@ -462,9 +461,9 @@ describe("Metrics", () => {
       yield* Metric.update(histogram, 7)
       const result = yield* collect
 
-      Assert.strictEquals(findMetric(result, "requests").dataPoints[0].value, 7)
+      assert.strictEqual(findMetric(result, "requests").dataPoints[0].value, 7)
       const histogramValue = findMetric(result, "latency").dataPoints[0].value
-      Assert.equals([histogramValue.count, histogramValue.sum], [1, 7])
+      assert.deepStrictEqual([histogramValue.count, histogramValue.sum], [1, 7])
     }).pipe(Effect.provideService(Metric.MetricRegistry, new Map())))
 
   it.effect.each(["delta", "cumulative"] as const)(
@@ -480,7 +479,7 @@ describe("Metrics", () => {
         yield* Metric.update(histogram, 1)
         yield* Metric.update(histogram, 100)
         const first = findMetric(yield* Effect.promise(() => producer.collect()), "latency").dataPoints[0].value
-        Assert.equals(first, {
+        assert.deepStrictEqual(first, {
           buckets: { boundaries: [50], counts: [1, 1] },
           count: 2,
           sum: 101,
@@ -491,7 +490,7 @@ describe("Metrics", () => {
         yield* Metric.update(histogram, 50)
         yield* Metric.update(histogram, 60)
         const second = findMetric(yield* Effect.promise(() => producer.collect()), "latency").dataPoints[0].value
-        Assert.equals(
+        assert.deepStrictEqual(
           second,
           temporality === "delta"
             ? {
@@ -520,6 +519,6 @@ describe("Metrics", () => {
       yield* Metric.update(histogram, 75)
       yield* Metric.update(histogram, 500)
       const value = findMetric(yield* Effect.promise(() => producer.collect()), "latency").dataPoints[0].value
-      Assert.equals(value.buckets, { boundaries: [10, 50, 100], counts: [0, 1, 1, 1] })
+      assert.deepStrictEqual(value.buckets, { boundaries: [10, 50, 100], counts: [0, 1, 1, 1] })
     }).pipe(Effect.provideService(Metric.MetricRegistry, new Map())))
 })

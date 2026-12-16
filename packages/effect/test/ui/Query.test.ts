@@ -1,4 +1,4 @@
-import { describe, it, vi } from "@effect/vitest"
+import { assert, describe, it, vi } from "@effect/vitest"
 import {
   Cause,
   Effect,
@@ -17,7 +17,7 @@ import {
 import type { Duration } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { AsyncResult, Reactivity } from "effect/reactivity"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 import { Query, QueryPersistence } from "effect/ui"
 import { TestHost, TestQuery } from "effect/ui/testing"
 
@@ -138,9 +138,9 @@ describe("Query", () => {
     vi.stubGlobal("queueMicrotask", (task: () => void) => void microtasks.push(task))
     signal.set(false)
     vi.unstubAllGlobals()
-    Assert.equals(seen, [false])
-    Assert.strictEquals(microtasks.length, 1)
-    Assert.includes(Assert.throws(microtasks[0], Error).message, "listener failed")
+    assert.deepStrictEqual(seen, [false])
+    assert.strictEqual(microtasks.length, 1)
+    assert.throws(microtasks[0], "listener failed")
   })
 
   it.effect("TestHost.setOnline fails with a connectivity listener's error", () =>
@@ -149,7 +149,7 @@ describe("Query", () => {
       connectivity.subscribe((online) => {
         if (!online) throw new Error("listener failed")
       })
-      Assert.isTrue(Exit.hasDies(yield* Effect.exit(TestHost.setOnline(false))))
+      assert.isTrue(Exit.hasDies(yield* Effect.exit(TestHost.setOnline(false))))
     }).pipe(Effect.provide(TestHost.layer())))
 
   it.effect("only the zero-to-one watcher transition fetches, and watchers share the fetch", () => {
@@ -157,38 +157,38 @@ describe("Query", () => {
     return Effect.gen(function*() {
       const a = yield* watch(GetUser.changes({ id: "1" }))
       const b = yield* watch(GetUser.changes({ id: "1" }))
-      Assert.strictEquals(db.calls, 1)
+      assert.strictEqual(db.calls, 1)
       // Quiet over a cold entry.
-      Assert.equals(a.seen, [])
-      Assert.equals(
+      assert.deepStrictEqual(a.seen, [])
+      assert.deepStrictEqual(
         yield* GetUser.peek({ id: "1" }),
         AsyncResult.initial(true)
       )
       yield* advance(10)
-      Assert.equals(a.seen, ["Ann"])
-      Assert.equals(b.seen, ["Ann"])
+      assert.deepStrictEqual(a.seen, ["Ann"])
+      assert.deepStrictEqual(b.seen, ["Ann"])
 
       yield* advance("31 seconds")
-      Assert.isTrue((yield* TestQuery.entry(GetUser, { id: "1" }))?.stale)
+      assert.isTrue((yield* TestQuery.entry(GetUser, { id: "1" }))?.stale)
       // A joining watcher never refetches, even over a stale entry.
       const c = yield* watch(GetUser.changes({ id: "1" }))
       yield* advance(20)
-      Assert.equals(c.seen, ["Ann"])
-      Assert.strictEquals(db.calls, 1)
+      assert.deepStrictEqual(c.seen, ["Ann"])
+      assert.strictEqual(db.calls, 1)
 
       yield* a.stop
       yield* b.stop
       yield* c.stop
-      Assert.strictEquals(
+      assert.strictEqual(
         (yield* TestQuery.entry(GetUser, { id: "1" }))?.watchers,
         0
       )
       // Zero-to-one over a stale entry serves the stale value at once and refetches.
       const d = yield* watch(GetUser.changes({ id: "1" }))
-      Assert.equals(d.seen, ["Ann waiting"])
+      assert.deepStrictEqual(d.seen, ["Ann waiting"])
       yield* advance(10)
-      Assert.equals(d.seen, ["Ann waiting", "Ann"])
-      Assert.equals(yield* triggers, ["watch", "watch"])
+      assert.deepStrictEqual(d.seen, ["Ann waiting", "Ann"])
+      assert.deepStrictEqual(yield* triggers, ["watch", "watch"])
     }).pipe(provide)
   })
 
@@ -206,21 +206,21 @@ describe("Query", () => {
       yield* flush
       alone.unregister(true)
       yield* advance(10)
-      Assert.isUndefined(yield* TestQuery.entry(GetUser, { id: "1" }))
+      assert.isUndefined(yield* TestQuery.entry(GetUser, { id: "1" }))
       // Joined by a get, which still gets its value.
       const waited = watchOne("2")
       const got = yield* Effect.forkScoped(GetUser.get({ id: "2" }))
       yield* flush
       waited.unregister(true)
       yield* advance(10)
-      Assert.equals(yield* Fiber.join(got), { id: "2", name: "Ann" })
+      assert.deepStrictEqual(yield* Fiber.join(got), { id: "2", name: "Ann" })
       // Joined by a prefetch, which outlives its caller.
       const prefetched = watchOne("3")
       yield* GetUser.prefetch({ id: "3" })
       yield* flush
       prefetched.unregister(true)
       yield* advance(10)
-      Assert.isTrue(
+      assert.isTrue(
         AsyncResult.isSuccess(
           (yield* TestQuery.entry(GetUser, { id: "3" }))!.stored
         )
@@ -232,7 +232,7 @@ describe("Query", () => {
       yield* flush
       restarted.unregister(true)
       yield* advance(10)
-      Assert.isTrue(
+      assert.isTrue(
         AsyncResult.isSuccess(
           (yield* TestQuery.entry(GetUser, { id: "4" }))!.stored
         )
@@ -243,8 +243,8 @@ describe("Query", () => {
       yield* flush
       after.unregister(true)
       yield* advance(10)
-      Assert.isTrue((yield* TestQuery.entry(GetUser, { id: "4" }))!.stale)
-      Assert.strictEquals(db.calls, 5)
+      assert.isTrue((yield* TestQuery.entry(GetUser, { id: "4" }))!.stale)
+      assert.strictEqual(db.calls, 5)
     }).pipe(provide)
   })
 
@@ -265,24 +265,24 @@ describe("Query", () => {
       const next = watchOne()
       old.unregister()
       yield* flush
-      Assert.strictEquals(
+      assert.strictEqual(
         (yield* TestQuery.entry(GetUser, { id: "1" }))?.fetch,
         "none"
       )
       release()
-      Assert.strictEquals(next.current().waiting, true)
+      assert.strictEqual(next.current().waiting, true)
       yield* advance(10)
-      Assert.strictEquals(db.calls, 2)
+      assert.strictEqual(db.calls, 2)
       // A watcher from before the hold survives it: a join.
       yield* advance("31 seconds")
       const releaseAgain = cache.hold()
       const joining = watchOne()
       releaseAgain()
       yield* advance(10)
-      Assert.strictEquals(db.calls, 2)
+      assert.strictEqual(db.calls, 2)
       next.unregister()
       joining.unregister()
-      Assert.equals(yield* triggers, ["watch", "watch"])
+      assert.deepStrictEqual(yield* triggers, ["watch", "watch"])
     }).pipe(provide)
   })
 
@@ -303,7 +303,7 @@ describe("Query", () => {
       watchOne("1").unregister()
       release()
       yield* advance(10)
-      Assert.isTrue(
+      assert.isTrue(
         AsyncResult.isSuccess(
           (yield* TestQuery.entry(GetUser, { id: "1" }))!.stored
         )
@@ -320,9 +320,9 @@ describe("Query", () => {
         taken = true
       })
       releaseAgain()
-      Assert.isTrue(taken)
+      assert.isTrue(taken)
       yield* advance(10)
-      Assert.strictEquals(db.calls, 3)
+      assert.strictEqual(db.calls, 3)
     }).pipe(provide)
   })
 
@@ -345,19 +345,19 @@ describe("Query", () => {
       db.mode = "fail"
       const old = watchOne("old")
       yield* advance(10)
-      Assert.equals(seen, ["old Failure(nope)"])
+      assert.deepStrictEqual(seen, ["old Failure(nope)"])
 
       // Join: old survives the hold.
       const releaseJoin = cache.hold()
       const joining = watchOne("joining")
       // It reads what it would had the Failure been dropped: cold, with no fetch yet.
-      Assert.equals(joining.current(), AsyncResult.initial())
+      assert.deepStrictEqual(joining.current(), AsyncResult.initial())
       releaseJoin()
-      Assert.equals(seen, [
+      assert.deepStrictEqual(seen, [
         "old Failure(nope)",
         "joining Failure(nope)"
       ])
-      Assert.strictEquals(show(joining.current() as Seen), "Failure(nope)")
+      assert.strictEqual(show(joining.current() as Seen), "Failure(nope)")
       joining.unregister()
 
       // Swap: the new watcher registers before old leaves, and never sees the Failure.
@@ -365,13 +365,13 @@ describe("Query", () => {
       const releaseSwap = cache.hold()
       const next = watchOne("next")
       old.unregister()
-      Assert.equals(next.patchedView().result, AsyncResult.initial())
+      assert.deepStrictEqual(next.patchedView().result, AsyncResult.initial())
       releaseSwap()
-      Assert.equals(next.current(), AsyncResult.initial(true))
+      assert.deepStrictEqual(next.current(), AsyncResult.initial(true))
       db.mode = "ok"
       yield* advance(10)
-      Assert.equals(seen, ["next Ann"])
-      Assert.equals(yield* triggers, ["watch", "watch"])
+      assert.deepStrictEqual(seen, ["next Ann"])
+      assert.deepStrictEqual(yield* triggers, ["watch", "watch"])
       next.unregister()
     }).pipe(provide)
   })
@@ -416,7 +416,7 @@ describe("Query", () => {
             next.unregister()
             return { before, after, seen, triggers: yield* triggers }
           }).pipe(provide)
-          Assert.equals(result, {
+          assert.deepStrictEqual(result, {
             before: "Initial",
             after: "Initial waiting",
             seen: ["next Ann"],
@@ -460,7 +460,7 @@ describe("Query", () => {
             inside.unregister()
             return { before, after, seen, triggers: yield* triggers }
           }).pipe(provide)
-          Assert.equals(
+          assert.deepStrictEqual(
             result,
             survives
               // A join on the hydrated Failure: delivered at release, with no fetch.
@@ -492,25 +492,25 @@ describe("Query", () => {
         })
       )
       yield* advance(10)
-      Assert.equals(yield* Fiber.join(first), [{
+      assert.deepStrictEqual(yield* Fiber.join(first), [{
         id: "1",
         name: "Ann"
       }, { id: "1", name: "Ann" }])
-      Assert.equals(yield* GetUser.get({ id: "1" }), {
+      assert.deepStrictEqual(yield* GetUser.get({ id: "1" }), {
         id: "1",
         name: "Ann"
       })
-      Assert.strictEquals(db.calls, 1)
+      assert.strictEqual(db.calls, 1)
 
       db.name = "Bea"
       yield* advance("30 seconds")
       const second = yield* Effect.forkScoped(GetUser.get({ id: "1" }))
       yield* advance(10)
-      Assert.equals(yield* Fiber.join(second), {
+      assert.deepStrictEqual(yield* Fiber.join(second), {
         id: "1",
         name: "Bea"
       })
-      Assert.equals(yield* triggers, ["get", "get"])
+      assert.deepStrictEqual(yield* triggers, ["get", "get"])
 
       // A failed refetch is stored over the old value. A failed first fetch of an unwatched entry isn't stored.
       db.mode = "fail"
@@ -524,17 +524,17 @@ describe("Query", () => {
         )
       )
       yield* advance(10)
-      Assert.exitSuccess(
+      assert.deepStrictEqual(
         (yield* Fiber.join(failed)).pipe(
           Exit.map((results) => results.map((result) => result._tag))
         ),
-        ["Failure", "Failure"]
+        Exit.succeed(["Failure", "Failure"])
       )
-      Assert.strictEquals(
+      assert.strictEqual(
         show(yield* GetUser.peek({ id: "1" })),
         "Failure(nope) previous"
       )
-      Assert.isUndefined(yield* TestQuery.entry(GetUser, { id: "2" }))
+      assert.isUndefined(yield* TestQuery.entry(GetUser, { id: "2" }))
     }).pipe(provide)
   })
 
@@ -545,45 +545,45 @@ describe("Query", () => {
     })
     return Effect.gen(function*() {
       // peek neither creates an entry nor fetches.
-      Assert.equals(
+      assert.deepStrictEqual(
         yield* GetUser.peek({ id: "1" }),
         AsyncResult.initial()
       )
-      Assert.isUndefined(yield* TestQuery.entry(GetUser, { id: "1" }))
+      assert.isUndefined(yield* TestQuery.entry(GetUser, { id: "1" }))
 
       yield* GetUser.prefetch({ id: "1" })
-      Assert.strictEquals(
+      assert.strictEqual(
         show(yield* GetUser.peek({ id: "1" })),
         "Initial waiting"
       )
       yield* advance(10)
-      Assert.strictEquals(show(yield* GetUser.peek({ id: "1" })), "Ann")
-      Assert.equals(yield* triggers, ["prefetch"])
+      assert.strictEqual(show(yield* GetUser.peek({ id: "1" })), "Ann")
+      assert.deepStrictEqual(yield* triggers, ["prefetch"])
 
       // The idle timer started at settle. get and prefetch reset it, peek doesn't.
       yield* advance("50 seconds")
       yield* GetUser.prefetch({ id: "1" })
       yield* advance("50 seconds")
       yield* GetUser.peek({ id: "1" })
-      Assert.defined(yield* TestQuery.entry(GetUser, { id: "1" }))
+      assert.isDefined(yield* TestQuery.entry(GetUser, { id: "1" }))
       yield* advance("10 seconds")
-      Assert.isUndefined(yield* TestQuery.entry(GetUser, { id: "1" }))
+      assert.isUndefined(yield* TestQuery.entry(GetUser, { id: "1" }))
 
       // A watched entry is never collected, and it outlives its last watcher by the idle time.
       const watcher = yield* watch(GetUser.changes({ id: "1" }))
       yield* advance("5 minutes")
       yield* watcher.stop
       yield* advance("59 seconds")
-      Assert.strictEquals(show(yield* GetUser.peek({ id: "1" })), "Ann")
+      assert.strictEqual(show(yield* GetUser.peek({ id: "1" })), "Ann")
       yield* advance("1 second")
-      Assert.isUndefined(yield* TestQuery.entry(GetUser, { id: "1" }))
+      assert.isUndefined(yield* TestQuery.entry(GetUser, { id: "1" }))
 
       // A failed prefetch of an unwatched entry stores nothing.
       db.mode = "fail"
       yield* GetUser.prefetch({ id: "2" })
       yield* advance(10)
-      Assert.isUndefined(yield* TestQuery.entry(GetUser, { id: "2" }))
-      Assert.strictEquals(db.calls, 3)
+      assert.isUndefined(yield* TestQuery.entry(GetUser, { id: "2" }))
+      assert.strictEqual(db.calls, 3)
     }).pipe(provide)
   })
 
@@ -594,28 +594,28 @@ describe("Query", () => {
       yield* advance(10)
       yield* advance("31 seconds")
       // Going stale on its own fetches nothing.
-      Assert.strictEquals(db.calls, 1)
+      assert.strictEqual(db.calls, 1)
 
       yield* TestQuery.setVisible(false)
       yield* TestQuery.setOnline(false)
       yield* TestQuery.setVisible(true)
       yield* flush
-      Assert.strictEquals(db.calls, 1)
+      assert.strictEqual(db.calls, 1)
       yield* TestQuery.setOnline(true)
       yield* advance(10)
-      Assert.strictEquals(db.calls, 2)
+      assert.strictEqual(db.calls, 2)
 
       // A fresh entry isn't refetched.
       yield* TestQuery.setVisible(false)
       yield* TestQuery.setVisible(true)
       yield* flush
-      Assert.strictEquals(db.calls, 2)
+      assert.strictEqual(db.calls, 2)
 
       yield* advance("31 seconds")
       yield* TestQuery.setVisible(false)
       yield* TestQuery.setVisible(true)
       yield* advance(10)
-      Assert.equals(yield* triggers, [
+      assert.deepStrictEqual(yield* triggers, [
         "watch",
         "connectivity",
         "visibility"
@@ -633,15 +633,15 @@ describe("Query", () => {
       yield* advance(10)
       yield* advance("5 seconds")
       yield* advance(10)
-      Assert.equals(yield* triggers, ["watch", "interval"])
+      assert.deepStrictEqual(yield* triggers, ["watch", "interval"])
 
       // Hidden: the interval doesn't fire. Due on the edge: it fires at once.
       yield* TestQuery.setVisible(false)
       yield* advance("6 seconds")
-      Assert.strictEquals(db.calls, 2)
+      assert.strictEqual(db.calls, 2)
       yield* TestQuery.setVisible(true)
       yield* advance(10)
-      Assert.equals(yield* triggers, [
+      assert.deepStrictEqual(yield* triggers, [
         "watch",
         "interval",
         "visibility"
@@ -653,24 +653,24 @@ describe("Query", () => {
       yield* advance("1 second")
       yield* TestQuery.setVisible(true)
       yield* advance("1 second")
-      Assert.strictEquals(db.calls, 3)
+      assert.strictEqual(db.calls, 3)
       yield* advance("1 second")
-      Assert.strictEquals(db.calls, 4)
+      assert.strictEqual(db.calls, 4)
 
       // A reverted fetch isn't a settle, and polling carries on from it.
       db.mode = "interrupt"
       yield* advance(10)
       db.mode = "ok"
       yield* advance("4 seconds")
-      Assert.strictEquals(db.calls, 4)
+      assert.strictEqual(db.calls, 4)
       yield* advance("1 second")
-      Assert.strictEquals(db.calls, 5)
+      assert.strictEqual(db.calls, 5)
       yield* advance(10)
 
       // It runs only while the entry is watched.
       yield* watcher.stop
       yield* advance("10 seconds")
-      Assert.strictEquals(db.calls, 5)
+      assert.strictEqual(db.calls, 5)
     }).pipe(provide)
   })
 
@@ -686,30 +686,30 @@ describe("Query", () => {
       yield* watch(GetUser.changes({ id: "1" }))
       yield* advance(10)
       const [threw] = yield* TestQuery.expectProblem("IntervalThrew")
-      Assert.strictEquals(threw.query, "users/GetUser")
-      Assert.strictEquals(threw.logKey, `{"id":"1"}`)
-      Assert.strictEquals((threw.error as Error).message, "bad interval")
+      assert.strictEqual(threw.query, "users/GetUser")
+      assert.strictEqual(threw.logKey, `{"id":"1"}`)
+      assert.strictEqual((threw.error as Error).message, "bad interval")
       yield* advance("10 seconds")
-      Assert.strictEquals(db.calls, 1)
+      assert.strictEqual(db.calls, 1)
 
       // A bare number under 1000 is a mistake, as is zero.
       interval = () => 5
       yield* GetUser.invalidate({ id: "1" })
       yield* advance(10)
-      Assert.strictEquals(
+      assert.strictEqual(
         (yield* TestQuery.expectProblem("IntervalInvalid")).length,
         1
       )
       yield* advance("10 seconds")
-      Assert.strictEquals(db.calls, 2)
+      assert.strictEqual(db.calls, 2)
 
       // The next settle asks again. A sub-second interval spelt as a Duration is fine.
       interval = () => "500 millis"
       yield* GetUser.invalidate({ id: "1" })
       yield* advance(10)
       yield* advance(500)
-      Assert.strictEquals(db.calls, 4)
-      Assert.equals(yield* TestQuery.problems, [])
+      assert.strictEqual(db.calls, 4)
+      assert.deepStrictEqual(yield* TestQuery.problems, [])
     }).pipe(provide)
   })
 
@@ -718,30 +718,30 @@ describe("Query", () => {
     return Effect.gen(function*() {
       // A never-fetched entry is a no-op.
       yield* GetUser.invalidate({ id: "9" })
-      Assert.isUndefined(yield* TestQuery.entry(GetUser, { id: "9" }))
+      assert.isUndefined(yield* TestQuery.entry(GetUser, { id: "9" }))
 
       yield* GetUser.prefetch({ id: "1" })
       const watcher = yield* watch(GetUser.changes({ id: "2" }))
       yield* advance(10)
-      Assert.strictEquals(db.calls, 2)
+      assert.strictEqual(db.calls, 2)
 
       // The whole query: the watched entry refetches now, the unwatched one on its next use.
       yield* GetUser.invalidate()
       yield* flush
-      Assert.strictEquals(db.calls, 3)
-      Assert.equals(watcher.seen, ["Ann", "Ann waiting"])
-      Assert.isTrue((yield* TestQuery.entry(GetUser, { id: "1" }))?.stale)
+      assert.strictEqual(db.calls, 3)
+      assert.deepStrictEqual(watcher.seen, ["Ann", "Ann waiting"])
+      assert.isTrue((yield* TestQuery.entry(GetUser, { id: "1" }))?.stale)
 
       // A fetch in flight is interrupted and restarted, and keeps its trigger.
       yield* GetUser.invalidate({ id: "2" })
       yield* advance(10)
-      Assert.strictEquals(db.calls, 4)
-      Assert.equals(watcher.seen, ["Ann", "Ann waiting", "Ann"])
+      assert.strictEqual(db.calls, 4)
+      assert.deepStrictEqual(watcher.seen, ["Ann", "Ann waiting", "Ann"])
 
       const get = yield* Effect.forkScoped(GetUser.get({ id: "1" }))
       yield* advance(10)
       yield* Fiber.join(get)
-      Assert.equals(yield* triggers, [
+      assert.deepStrictEqual(yield* triggers, [
         "prefetch",
         "watch",
         "invalidation",
@@ -758,11 +758,11 @@ describe("Query", () => {
       yield* advance(10)
       yield* Query.invalidate(Query.Tag("nothing-lists-this"))
       yield* advance(10)
-      Assert.strictEquals(db.calls, 1)
+      assert.strictEqual(db.calls, 1)
       // An entry hit twice in one call restarts once.
       yield* Query.invalidate(Query.Tag("users"), Users)
       yield* advance(10)
-      Assert.equals(yield* triggers, ["watch", "invalidation"])
+      assert.deepStrictEqual(yield* triggers, ["watch", "invalidation"])
     }).pipe(provide)
   })
 
@@ -790,9 +790,9 @@ describe("Query", () => {
       yield* flush
       yield* Scope.close(scopeA, Exit.void)
       yield* advance(10)
-      Assert.equals(yield* Fiber.join(get), { id: "1", name: "Ann" })
-      Assert.equals(a.seen, ["Ann"])
-      Assert.equals(yield* triggers, ["watch", "watch restart"])
+      assert.deepStrictEqual(yield* Fiber.join(get), { id: "1", name: "Ann" })
+      assert.deepStrictEqual(a.seen, ["Ann"])
+      assert.deepStrictEqual(yield* triggers, ["watch", "watch restart"])
       yield* a.stop
 
       // No build survives: a stale Success stays and stops waiting.
@@ -800,7 +800,7 @@ describe("Query", () => {
       const b = yield* watch(
         GetUser.changes({ id: "1" }).pipe(Stream.provideContext(buildB))
       )
-      Assert.equals(b.seen, ["Ann waiting"])
+      assert.deepStrictEqual(b.seen, ["Ann waiting"])
       // A cold entry is removed outright, and its get caller is interrupted.
       const cold = yield* Effect.forkScoped(
         GetUser.get({ id: "2" }).pipe(Effect.provideContext(buildB))
@@ -808,12 +808,12 @@ describe("Query", () => {
       yield* flush
       yield* Scope.close(scopeB, Exit.void)
       yield* flush
-      Assert.equals(b.seen, ["Ann waiting", "Ann"])
+      assert.deepStrictEqual(b.seen, ["Ann waiting", "Ann"])
       const entry = yield* TestQuery.entry(GetUser, { id: "1" })
-      Assert.equals([entry?.stale, entry?.fetch], [true, "none"])
-      Assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(cold)))
-      Assert.isUndefined(yield* TestQuery.entry(GetUser, { id: "2" }))
-      Assert.strictEquals(db.calls, 4)
+      assert.deepStrictEqual([entry?.stale, entry?.fetch], [true, "none"])
+      assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(cold)))
+      assert.isUndefined(yield* TestQuery.entry(GetUser, { id: "2" }))
+      assert.strictEqual(db.calls, 4)
     }).pipe(Effect.provide(TestQuery.layer()))
   })
 
@@ -849,10 +849,10 @@ describe("Query", () => {
       yield* flush
       yield* Slow.invalidate({})
       yield* flush
-      Assert.equals(events, ["fetch started"])
+      assert.deepStrictEqual(events, ["fetch started"])
       yield* cleanup.open
       yield* flush
-      Assert.equals(events, [
+      assert.deepStrictEqual(events, [
         "fetch started",
         "fetch cleaned up",
         "fetch started"
@@ -861,14 +861,14 @@ describe("Query", () => {
       yield* cleanup.close
       const closing = yield* Effect.forkScoped(Scope.close(scope, Exit.void))
       yield* flush
-      Assert.equals(events, [
+      assert.deepStrictEqual(events, [
         "fetch started",
         "fetch cleaned up",
         "fetch started"
       ])
       yield* cleanup.open
       yield* Fiber.join(closing)
-      Assert.equals(events, [
+      assert.deepStrictEqual(events, [
         "fetch started",
         "fetch cleaned up",
         "fetch started",
@@ -896,12 +896,12 @@ describe("Query", () => {
         report: () => {},
         idleMs: 300_000
       })
-      Assert.strictEquals(listeners, 0)
+      assert.strictEqual(listeners, 0)
       const scope = yield* Scope.make()
       yield* make.pipe(Scope.provide(scope))
-      Assert.strictEquals(listeners, 2)
+      assert.strictEqual(listeners, 2)
       yield* Scope.close(scope, Exit.void)
-      Assert.strictEquals(listeners, 0)
+      assert.strictEqual(listeners, 0)
     })
   })
 
@@ -940,8 +940,8 @@ describe("Query", () => {
       fiber.interruptUnsafe()
       yield* Fiber.await(fiber)
       yield* Scope.close(scope, Exit.void)
-      Assert.isTrue(yielded)
-      Assert.strictEquals(listeners, 0)
+      assert.isTrue(yielded)
+      assert.strictEqual(listeners, 0)
     })
   })
 
@@ -982,10 +982,10 @@ describe("Query", () => {
         )
       )
       yield* flush
-      Assert.equals(events, [])
+      assert.deepStrictEqual(events, [])
       yield* cleanup.open
       yield* Fiber.join(closing)
-      Assert.equals(events, ["fetch cleaned up", "cache disposed"])
+      assert.deepStrictEqual(events, ["fetch cleaned up", "cache disposed"])
     })
   })
 
@@ -1006,7 +1006,7 @@ describe("Query", () => {
       yield* watcher.stop
       yield* Scope.close(scope, Exit.void)
       const entry = yield* TestQuery.entry(GetUser, { id: "1" })
-      Assert.equals([entry?.stale, entry?.fetch, db.calls], [
+      assert.deepStrictEqual([entry?.stale, entry?.fetch, db.calls], [
         false,
         "none",
         2
@@ -1024,7 +1024,7 @@ describe("Query", () => {
       yield* GetUser.invalidate({ id: "1" })
       yield* advance(10)
       const failure = yield* GetUser.peek({ id: "1" })
-      Assert.equals(
+      assert.deepStrictEqual(
         AsyncResult.isFailure(failure)
           ? failure.cause.reasons.map((reason) => reason._tag)
           : [],
@@ -1034,7 +1034,7 @@ describe("Query", () => {
       db.mode = "interrupt"
       yield* GetUser.invalidate({ id: "1" })
       yield* advance(10)
-      Assert.equals(watcher.seen, [
+      assert.deepStrictEqual(watcher.seen, [
         "Ann",
         "Ann waiting",
         "Failure(nope) previous",
@@ -1044,16 +1044,16 @@ describe("Query", () => {
       // A get waiting on a fetch that reverts is interrupted.
       const pending = yield* Effect.forkScoped(GetUser.get({ id: "1" }))
       yield* advance(10)
-      Assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(pending)))
+      assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(pending)))
 
       db.mode = "die"
       yield* GetUser.invalidate({ id: "1" })
       yield* advance(10)
-      Assert.equals(
+      assert.deepStrictEqual(
         yield* Fiber.await(watcher.fiber),
         Exit.die("boom")
       )
-      Assert.strictEquals(
+      assert.strictEqual(
         show(yield* GetUser.peek({ id: "1" })),
         "Failure(nope) previous"
       )
@@ -1062,9 +1062,9 @@ describe("Query", () => {
       db.mode = "fail"
       const bare = yield* watch(GetUser.changes({ id: "2" }))
       yield* advance(10)
-      Assert.equals(bare.seen, ["Failure(nope)"])
+      assert.deepStrictEqual(bare.seen, ["Failure(nope)"])
       yield* bare.stop
-      Assert.isUndefined(yield* TestQuery.entry(GetUser, { id: "2" }))
+      assert.isUndefined(yield* TestQuery.entry(GetUser, { id: "2" }))
     }).pipe(provide)
   })
 
@@ -1073,10 +1073,10 @@ describe("Query", () => {
     return Effect.gen(function*() {
       yield* watch(GetUser.changes({ id: "1" }))
       for (let i = 0; i < 9; i++) yield* GetUser.invalidate({ id: "1" })
-      Assert.equals(yield* TestQuery.problems, [])
+      assert.deepStrictEqual(yield* TestQuery.problems, [])
       for (let i = 0; i < 5; i++) yield* GetUser.invalidate({ id: "1" })
       const problems = yield* TestQuery.expectProblem("FetchRestarted")
-      Assert.equals(
+      assert.deepStrictEqual(
         problems.map((problem) => [problem.query, problem.logKey]),
         [[
           "users/GetUser",
@@ -1088,7 +1088,7 @@ describe("Query", () => {
       yield* advance(10)
       yield* GetUser.invalidate({ id: "1" })
       for (let i = 0; i < 10; i++) yield* GetUser.invalidate({ id: "1" })
-      Assert.strictEquals(
+      assert.strictEqual(
         (yield* TestQuery.expectProblem("FetchRestarted")).length,
         1
       )
@@ -1102,14 +1102,14 @@ describe("Query", () => {
       yield* first.GetUser.prefetch({ id: "1" })
       yield* advance(10)
       // The second definition says "always stale". The first one's staleTime is the entry's.
-      Assert.equals(yield* second.GetUser.get({ id: "1" }), {
+      assert.deepStrictEqual(yield* second.GetUser.get({ id: "1" }), {
         id: "1",
         name: "Ann"
       })
       yield* second.GetUser.peek({ id: "1" })
-      Assert.strictEquals(first.db.calls, 1)
+      assert.strictEqual(first.db.calls, 1)
       const problems = yield* TestQuery.expectProblem("DuplicateName")
-      Assert.equals(problems.map((problem) => problem.query), [
+      assert.deepStrictEqual(problems.map((problem) => problem.query), [
         "users/GetUser"
       ])
       // One name is one service key, so both classes resolve to the one fetcher provided.
@@ -1159,8 +1159,8 @@ describe("Query", () => {
         yield* ById.get("1"),
         yield* ById.get(1)
       ]
-      Assert.equals(results, [1, 1, 2, 3, 4])
-      Assert.equals(
+      assert.deepStrictEqual(results, [1, 1, 2, 3, 4])
+      assert.deepStrictEqual(
         (yield* TestQuery.fetches).map((fetch) => fetch.logKey),
         [
           `{"filter":{"a":"a","b":"b"},"page":1,"token":{"~redacted":true}}`,
@@ -1193,7 +1193,7 @@ describe("Query", () => {
             : "no throw"
         )
       }
-      Assert.equals(messages, [
+      assert.deepStrictEqual(messages, [
         `[Query] "Search": the args don't encode with the query's args Schema`,
         `[Query] "ById": the encoded args hold a value JSON can't carry (a bigint). Give the args Schema a JSON encoding.`,
         `[Query] "ById": the encoded args hold a value JSON can't carry (a class instance). Give the args Schema a JSON encoding.`,
@@ -1270,8 +1270,8 @@ describe("Query", () => {
         yield* Keyed.get({ a: undefined, b: 1 }),
         yield* Keyed.get({ b: 1 })
       ]
-      Assert.equals(results, [1, 1, 2, 3, 3, 4, 4])
-      Assert.equals(
+      assert.deepStrictEqual(results, [1, 1, 2, 3, 3, 4, 4])
+      assert.deepStrictEqual(
         (yield* TestQuery.fetches).map((fetch) => fetch.query + " " + fetch.logKey),
         [
           `Search {"cursor":null,"token":{"~redacted":true}}`,
@@ -1281,7 +1281,7 @@ describe("Query", () => {
         ]
       )
       const exact = yield* Effect.exit(Exact.get({ page: undefined } as {}))
-      Assert.strictEquals(
+      assert.strictEqual(
         Exit.isFailure(exact)
           ? (Cause.squash(exact.cause) as Error).message
           : "no throw",
@@ -1367,10 +1367,10 @@ describe("Query", () => {
             : "no throw"
       )
     return Effect.gen(function*() {
-      Assert.strictEquals(yield* Checked.get({ page: 1 }), 1)
-      Assert.strictEquals(yield* Guarded.get({ when: undefined }), 1)
-      Assert.equals(guarded, [])
-      Assert.equals([
+      assert.strictEqual(yield* Checked.get({ page: 1 }), 1)
+      assert.strictEqual(yield* Guarded.get({ when: undefined }), 1)
+      assert.deepStrictEqual(guarded, [])
+      assert.deepStrictEqual([
         yield* thrown(Checked.get({ page: undefined })),
         yield* thrown(Checked.get({})),
         yield* thrown(Encoded.get(1)),
@@ -1381,7 +1381,7 @@ describe("Query", () => {
         `[Query] "Encoded": the args don't encode with the query's args Schema`,
         `[Query] "Guarded": the args don't encode with the query's args Schema`
       ])
-      Assert.equals(guarded, [undefined])
+      assert.deepStrictEqual(guarded, [undefined])
       // The Schema reads `id`, which isn't enumerable, and never reads `broken`, which throws.
       const defined = Object.defineProperties({ page: undefined }, {
         id: { value: "1" },
@@ -1409,9 +1409,9 @@ describe("Query", () => {
       for (const args of [defined, same, getter, inherited]) {
         yield* Plain.get(args)
       }
-      Assert.strictEquals(seen[1], same)
-      Assert.strictEquals(reads, 1)
-      Assert.equals(
+      assert.strictEqual(seen[1], same)
+      assert.strictEqual(reads, 1)
+      assert.deepStrictEqual(
         (yield* TestQuery.fetches).map((fetch) => fetch.query + " " + fetch.logKey),
         [
           `Checked {"page":1}`,
@@ -1506,8 +1506,8 @@ describe("Query", () => {
         yield* ByUnion.get(page),
         yield* BySuspend.get(page)
       ]
-      Assert.equals(results, [1, 1, 2, 2, 3, 4, 5, 6, 7, 8])
-      Assert.equals(
+      assert.deepStrictEqual(results, [1, 1, 2, 2, 3, 4, 5, 6, 7, 8])
+      assert.deepStrictEqual(
         (yield* TestQuery.fetches).map((fetch) => fetch.query + " " + fetch.logKey),
         [
           `Nested {"filter":{"page":null},"id":"a"}`,
@@ -1545,34 +1545,37 @@ describe("Query", () => {
         staleTime: 0,
         ...options
       })
-    Assert.includes(
-      Assert.throws(define({ staleTime: -1 }), Error).message,
+    assert.throws(
+      define({ staleTime: -1 }),
       `[Query] "Bad": staleTime can't be negative`
     )
-    Assert.includes(Assert.throws(define({ staleTime: "-Infinity" }), Error).message, "staleTime can't be negative")
-    Assert.includes(
-      Assert.throws(define({ idleTimeToLive: "-1 second" as Duration.Input }), Error).message,
+    assert.throws(
+      define({ staleTime: "-Infinity" }),
+      "staleTime can't be negative"
+    )
+    assert.throws(
+      define({ idleTimeToLive: "-1 second" as Duration.Input }),
       "idleTimeToLive can't be negative"
     )
-    Assert.includes(Assert.throws(define({ refetchInterval: 0 }), Error).message, `"500 millis"`)
-    Assert.includes(
-      Assert.throws(define({ refetchInterval: "0 seconds" }), Error).message,
+    assert.throws(define({ refetchInterval: 0 }), `"500 millis"`)
+    assert.throws(
+      define({ refetchInterval: "0 seconds" }),
       "refetchInterval must be positive"
     )
-    Assert.includes(Assert.throws(define({ refetchInterval: 999 }), Error).message, `"500 millis"`)
-    Assert.includes(
-      Assert.throws(() => Query.layer({ idleTimeToLive: -1 }), Error).message,
+    assert.throws(define({ refetchInterval: 999 }), `"500 millis"`)
+    assert.throws(
+      () => Query.layer({ idleTimeToLive: -1 }),
       "[Query] idleTimeToLive can't be negative"
     )
     // Zero and "Infinity" are legal where they mean something.
-    Assert.doesNotThrow(
+    assert.doesNotThrow(
       define({
         staleTime: "Infinity",
         idleTimeToLive: 0,
         refetchInterval: "500 millis"
       })
     )
-    Assert.doesNotThrow(define({ refetchInterval: 1000 }))
+    assert.doesNotThrow(define({ refetchInterval: 1000 }))
   })
 
   it.effect("an unexpected problem fails the test's Scope", () => {
@@ -1588,8 +1591,8 @@ describe("Query", () => {
         )
       )
       const defect = Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined
-      Assert.instanceOf(defect, TestQuery.ProblemsError)
-      Assert.equals(defect.problems.map((problem) => problem._tag), [
+      assert.instanceOf(defect, TestQuery.ProblemsError)
+      assert.deepStrictEqual(defect.problems.map((problem) => problem._tag), [
         "DuplicateName"
       ])
     })
@@ -1626,13 +1629,13 @@ describe("Query", () => {
       yield* flush
       gate.openUnsafe()
       const exit = yield* Fiber.join(consumer)
-      Assert.strictEquals(
+      assert.strictEqual(
         Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined,
         "boom"
       )
-      Assert.equals(waiting, [false, true])
+      assert.deepStrictEqual(waiting, [false, true])
       const cache = yield* Query.Cache
-      Assert.strictEquals(
+      assert.strictEqual(
         Query.internals(cache).inspect(Query.defOf(Flaky), { id: "1" })
           ?.watchers,
         0
@@ -1646,11 +1649,11 @@ describe("Query", () => {
       success: Schema.Number,
       staleTime: 0
     }) {}
-    Assert.strictEquals(GetUser.success, User)
-    Assert.strictEquals(GetUser.error, Schema.String)
-    Assert.strictEquals(GetUser.args.fields.id, Schema.String)
-    Assert.strictEquals(Now.error, Schema.Never)
-    Assert.equals(Now.args.fields, {})
+    assert.strictEqual(GetUser.success, User)
+    assert.strictEqual(GetUser.error, Schema.String)
+    assert.strictEqual(GetUser.args.fields.id, Schema.String)
+    assert.strictEqual(Now.error, Schema.Never)
+    assert.deepStrictEqual(Now.args.fields, {})
   })
 
   it.effect("persists a query success across cache builds and keeps it across a failed refetch", () => {
@@ -1677,15 +1680,15 @@ describe("Query", () => {
       const saved = yield* GetNotes.get({ folder: "inbox" }).pipe(
         Effect.provide(session)
       )
-      Assert.equals(saved, ["draft", "todo"])
-      Assert.strictEquals(calls, 1)
+      assert.deepStrictEqual(saved, ["draft", "todo"])
+      assert.strictEqual(calls, 1)
 
       online = false
       yield* Effect.gen(function*() {
         const before = yield* GetNotes.peek({ folder: "inbox" })
-        Assert.ok(AsyncResult.isSuccess(before))
-        Assert.equals(before.value, ["draft", "todo"])
-        Assert.isFalse(before.waiting)
+        assert(AsyncResult.isSuccess(before))
+        assert.deepStrictEqual(before.value, ["draft", "todo"])
+        assert.isFalse(before.waiting)
 
         const seen: Array<
           AsyncResult.AsyncResult<ReadonlyArray<string>, string>
@@ -1699,19 +1702,22 @@ describe("Query", () => {
         yield* flush
         yield* Fiber.interrupt(fiber)
 
-        Assert.strictEquals(calls, 2)
-        Assert.strictEquals(seen.length, 2)
-        Assert.ok(AsyncResult.isSuccess(seen[0]))
-        Assert.equals(seen[0].value, ["draft", "todo"])
-        Assert.isTrue(seen[0].waiting)
+        assert.strictEqual(calls, 2)
+        assert.strictEqual(seen.length, 2)
+        assert(AsyncResult.isSuccess(seen[0]))
+        assert.deepStrictEqual(seen[0].value, ["draft", "todo"])
+        assert.isTrue(seen[0].waiting)
 
         const after = yield* GetNotes.peek({ folder: "inbox" })
         for (const result of [seen[1], after]) {
-          Assert.ok(AsyncResult.isFailure(result))
-          Assert.isFalse(result.waiting)
-          Assert.some(Cause.findErrorOption(result.cause), "offline")
-          Assert.ok(Option.isSome(result.previousSuccess))
-          Assert.equals(result.previousSuccess.value.value, [
+          assert(AsyncResult.isFailure(result))
+          assert.isFalse(result.waiting)
+          assert.deepStrictEqual(
+            Cause.findErrorOption(result.cause),
+            Option.some("offline")
+          )
+          assert(Option.isSome(result.previousSuccess))
+          assert.deepStrictEqual(result.previousSuccess.value.value, [
             "draft",
             "todo"
           ])
@@ -1742,7 +1748,7 @@ describe("Query", () => {
         GetNotes.get({ folder: "inbox" }),
         GetNotes.get({ folder: "archive" })
       ).pipe(Effect.provide(session))
-      Assert.strictEquals(calls, 2)
+      assert.strictEqual(calls, 2)
 
       yield* Effect.gen(function*() {
         const cache = Query.internals(yield* Query.Cache)
@@ -1753,23 +1759,23 @@ describe("Query", () => {
         })
 
         const inbox = yield* GetNotes.peek({ folder: "inbox" })
-        Assert.ok(AsyncResult.isSuccess(inbox))
-        Assert.equals(inbox.value, ["server"])
-        Assert.strictEquals(inbox.timestamp, 100)
-        Assert.equals(
+        assert(AsyncResult.isSuccess(inbox))
+        assert.deepStrictEqual(inbox.value, ["server"])
+        assert.strictEqual(inbox.timestamp, 100)
+        assert.deepStrictEqual(
           yield* GetNotes.get({ folder: "inbox" }),
           ["server"]
         )
-        Assert.strictEquals(calls, 2)
+        assert.strictEqual(calls, 2)
 
-        Assert.strictEquals(
+        assert.strictEqual(
           (yield* GetNotes.peek({ folder: "archive" }))._tag,
           "Initial"
         )
         cache.closeWindow()
         const archive = yield* GetNotes.peek({ folder: "archive" })
-        Assert.ok(AsyncResult.isSuccess(archive))
-        Assert.equals(archive.value, ["saved"])
+        assert(AsyncResult.isSuccess(archive))
+        assert.deepStrictEqual(archive.value, ["saved"])
       }).pipe(Effect.provide(session))
     }).pipe(Effect.provide(KeyValueStore.layerMemory))
   })
@@ -1812,10 +1818,10 @@ describe("Query", () => {
       yield* advance("2 days")
       online = false
       yield* Effect.gen(function*() {
-        Assert.equals(yield* pages, [1, 2])
+        assert.deepStrictEqual(yield* pages, [1, 2])
         yield* ListNotes.reset({})
       }).pipe(Effect.provide(session))
-      Assert.equals(yield* Effect.provide(pages, session), [1])
+      assert.deepStrictEqual(yield* Effect.provide(pages, session), [1])
     }).pipe(Effect.provide(KeyValueStore.layerMemory))
   })
 
@@ -1868,11 +1874,11 @@ describe("Query", () => {
               )
             )
             yield* flush
-            Assert.equals(seen, delay === 0 ? ["Failure"] : [])
+            assert.deepStrictEqual(seen, delay === 0 ? ["Failure"] : [])
             cache.closeWindow()
             yield* advance("1 second")
             // A fetch that failed before adoption gets the saved value under it.
-            Assert.equals(seen, [
+            assert.deepStrictEqual(seen, [
               delay === 0 ? "Failure" : "Success saved",
               "Failure over saved"
             ])
@@ -1919,7 +1925,7 @@ describe("Query", () => {
       failGets = true
       yield* Effect.provide(Effect.void, session("app/u1"))
       failGets = false
-      Assert.strictEquals(
+      assert.strictEqual(
         (yield* GetNotes.peek({}).pipe(Effect.provide(session("app/u1"))))._tag,
         "Success"
       )
@@ -1946,9 +1952,9 @@ describe("Query", () => {
       const memory = yield* KeyValueStore.KeyValueStore
       yield* Old.get({}).pipe(Effect.provide(yield* persisted(Old.layer)))
       yield* Effect.gen(function*() {
-        Assert.strictEquals((yield* New.peek({}))._tag, "Initial")
+        assert.strictEqual((yield* New.peek({}))._tag, "Initial")
       }).pipe(Effect.provide(yield* persisted(New.layer)))
-      Assert.equals(yield* memory.keys, [])
+      assert.deepStrictEqual(yield* memory.keys, [])
     }).pipe(Effect.provide(KeyValueStore.layerMemory))
   })
 
@@ -1996,45 +2002,45 @@ describe("Query", () => {
 
       yield* fetch
       yield* flush
-      Assert.isUndefined(yield* saved)
+      assert.isUndefined(yield* saved)
 
       // No clock advance or scope close: hiding alone must start the write, even offline.
       gate.closeUnsafe()
       connectivity.set(false)
       visibility.set(false)
       yield* flush
-      Assert.strictEquals(writes, 1)
+      assert.strictEqual(writes, 1)
 
       // The newer value must wait for the blocked write, without another delay.
       value = "v2"
       yield* fetch
       yield* flush
-      Assert.strictEquals(writes, 1)
+      assert.strictEqual(writes, 1)
 
       gate.openUnsafe()
       yield* flush
-      Assert.strictEquals(yield* saved, "v2")
+      assert.strictEqual(yield* saved, "v2")
 
       visibility.set(true)
       value = "v3"
       yield* fetch
       yield* flush
-      Assert.strictEquals(yield* saved, "v2")
+      assert.strictEqual(yield* saved, "v2")
 
       gate.closeUnsafe()
       yield* advance("1 second")
-      Assert.strictEquals(writes, 3)
+      assert.strictEqual(writes, 3)
 
       value = "v4"
       yield* fetch
       // Scope close must wait for the blocked write before draining the newer value.
       const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void))
       yield* flush
-      Assert.strictEquals(writes, 3)
+      assert.strictEqual(writes, 3)
 
       gate.openUnsafe()
       yield* Fiber.join(closing)
-      Assert.strictEquals(yield* saved, "v4")
+      assert.strictEqual(yield* saved, "v4")
     }).pipe(Effect.provide(KeyValueStore.layerMemory))
   })
 
@@ -2053,18 +2059,18 @@ describe("Query", () => {
       db.name = "Bea"
       yield* Reactivity.invalidate(["users:1"])
       yield* advance(10)
-      Assert.equals(watched.seen, ["Ann", "Ann waiting", "Bea"])
-      Assert.equals(other.seen, ["Ann"])
+      assert.deepStrictEqual(watched.seen, ["Ann", "Ann waiting", "Bea"])
+      assert.deepStrictEqual(other.seen, ["Ann"])
 
       // Invalidating an unwatched settled entry marks it stale and refetches on the next get.
       yield* Reactivity.invalidate(["users:2"])
       yield* flush
-      Assert.isTrue((yield* TestQuery.entry(GetUser, { id: "2" }))?.stale)
-      Assert.isFalse((yield* TestQuery.entry(GetUser, { id: "3" }))?.stale)
+      assert.isTrue((yield* TestQuery.entry(GetUser, { id: "2" }))?.stale)
+      assert.isFalse((yield* TestQuery.entry(GetUser, { id: "3" }))?.stale)
       const got = yield* Effect.forkScoped(GetUser.get({ id: "2" }))
       yield* advance(10)
-      Assert.equals(yield* Fiber.join(got), { id: "2", name: "Bea" })
-      Assert.equals(yield* triggers, [
+      assert.deepStrictEqual(yield* Fiber.join(got), { id: "2", name: "Bea" })
+      assert.deepStrictEqual(yield* triggers, [
         "watch",
         "watch",
         "prefetch",
@@ -2105,25 +2111,25 @@ describe("Query", () => {
       // Idle collection unregisters the entry.
       yield* GetUser.prefetch({ id: "1" }).pipe(Effect.provideContext(ctx))
       yield* advance(10)
-      Assert.strictEquals(registrations, 1)
+      assert.strictEqual(registrations, 1)
       yield* advance("1 minute")
-      Assert.isUndefined(
+      assert.isUndefined(
         yield* TestQuery.entry(GetUser, { id: "1" }).pipe(
           Effect.provideContext(ctx)
         )
       )
-      Assert.strictEquals(registrations, 0)
+      assert.strictEqual(registrations, 0)
 
       // Cache disposal unregisters remaining entries, and a late watch registers nothing.
       yield* GetUser.prefetch({ id: "2" }).pipe(Effect.provideContext(ctx))
       yield* advance(10)
-      Assert.strictEquals(registrations, 1)
+      assert.strictEqual(registrations, 1)
       yield* Scope.close(scope, Exit.void)
-      Assert.strictEquals(registrations, 0)
+      assert.strictEqual(registrations, 0)
       const late = yield* watch(
         GetUser.changes({ id: "3" }).pipe(Stream.provideContext(ctx))
       )
-      Assert.strictEquals(registrations, 0)
+      assert.strictEqual(registrations, 0)
       yield* late.stop
     }).pipe(Effect.provide(reactivityLayer))
   })
@@ -2140,12 +2146,12 @@ describe("Query", () => {
         })
       )
       yield* advance(10)
-      Assert.equals(yield* Fiber.join(got), [
+      assert.deepStrictEqual(yield* Fiber.join(got), [
         { id: "1", name: "Ann" },
         { id: "2", name: "Ann" }
       ])
       const problems = yield* TestQuery.expectProblem("ReactivityMissing")
-      Assert.equals(problems.map((problem) => problem.query), [
+      assert.deepStrictEqual(problems.map((problem) => problem.query), [
         "users/GetUser"
       ])
     }).pipe(provide)

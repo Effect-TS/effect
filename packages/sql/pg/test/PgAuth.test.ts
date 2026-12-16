@@ -1,27 +1,26 @@
 import { PgAuth } from "@effect/sql-pg"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import * as Result from "effect/Result"
-import { Assert } from "effect/testing"
 import { bytes, md5, scram } from "./fixtures/goldens.ts"
 
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 
 const success = <A, E>(result: Result.Result<A, E>): A => {
-  Assert.isSuccess(result)
+  assert.isTrue(Result.isSuccess(result))
   return (result as Result.Success<A, E>).success
 }
 
 const assertFailureTagged = (tag: string, run: () => Result.Result<unknown, { readonly _tag: string }>) => {
   const result = run()
-  Assert.isFailure(result)
-  if (Result.isFailure(result)) Assert.strictEquals(result.failure._tag, tag)
+  assert.isTrue(Result.isFailure(result))
+  if (Result.isFailure(result)) assert.strictEqual(result.failure._tag, tag)
 }
 
 describe("PgAuth", () => {
   describe("md5Password", () => {
     it("matches the response PostgreSQL accepted", () => {
-      Assert.strictEquals(
+      assert.strictEqual(
         success(PgAuth.md5Password({ user: md5.user, password: md5.password, salt: bytes(md5.salt) })),
         md5.expected
       )
@@ -33,14 +32,14 @@ describe("PgAuth", () => {
         password: md5.password,
         salt: bytes("00000000")
       }))
-      Assert.notStrictEquals(other, md5.expected)
+      assert.notStrictEqual(other, md5.expected)
     })
 
     it("rejects a salt that is not exactly four bytes", () => {
       for (const salt of [new Uint8Array(0), new Uint8Array(3), new Uint8Array(5)]) {
         const result = PgAuth.md5Password({ user: "u", password: "p", salt })
-        Assert.isFailure(result)
-        if (Result.isFailure(result)) Assert.strictEquals(result.failure._tag, "PgAuthError")
+        assert.isTrue(Result.isFailure(result))
+        if (Result.isFailure(result)) assert.strictEqual(result.failure._tag, "PgAuthError")
       }
     })
   })
@@ -48,10 +47,10 @@ describe("PgAuth", () => {
   describe("SCRAM-SHA-256", () => {
     it("replays a captured PostgreSQL exchange", () => {
       const started = success(PgAuth.scramInit({ password: scram.password, nonce: scram.clientNonce }))
-      Assert.strictEquals(decoder.decode(started.response), scram.clientFirstMessage)
+      assert.strictEqual(decoder.decode(started.response), scram.clientFirstMessage)
 
       const continued = success(PgAuth.scramContinue(started.state, encoder.encode(scram.serverFirstMessage)))
-      Assert.strictEquals(decoder.decode(continued.response), scram.clientFinalMessage)
+      assert.strictEqual(decoder.decode(continued.response), scram.clientFinalMessage)
 
       success(PgAuth.scramFinish(continued.state, encoder.encode(scram.serverFinalMessage)))
     })
@@ -163,7 +162,7 @@ describe("PgAuth", () => {
     it("derives a different proof for a different password", () => {
       const started = success(PgAuth.scramInit({ password: "wrong", nonce: scram.clientNonce }))
       const continued = success(PgAuth.scramContinue(started.state, encoder.encode(scram.serverFirstMessage)))
-      Assert.notStrictEquals(decoder.decode(continued.response), scram.clientFinalMessage)
+      assert.notStrictEqual(decoder.decode(continued.response), scram.clientFinalMessage)
       assertFailureTagged(
         "PgAuthError",
         () => PgAuth.scramFinish(continued.state, encoder.encode(scram.serverFinalMessage))
@@ -184,8 +183,8 @@ describe("PgAuth", () => {
           goldenContinued.saltedPassword
         )
       )
-      Assert.strictEquals(decoder.decode(continued.response), scram.clientFinalMessage)
-      Assert.strictEquals(continued.saltedPassword, goldenContinued.saltedPassword)
+      assert.strictEqual(decoder.decode(continued.response), scram.clientFinalMessage)
+      assert.strictEqual(continued.saltedPassword, goldenContinued.saltedPassword)
       success(PgAuth.scramFinish(continued.state, encoder.encode(scram.serverFinalMessage)))
     })
 
@@ -200,9 +199,9 @@ describe("PgAuth", () => {
         const continued = success(
           PgAuth.scramContinue(started.state, encoder.encode(scram.serverFirstMessage), stale)
         )
-        Assert.strictEquals(decoder.decode(continued.response), scram.clientFinalMessage)
-        Assert.strictEquals(continued.saltedPassword.salt, "DBRmN4Xi9iMOo1tZfsi+Hg==")
-        Assert.strictEquals(continued.saltedPassword.iterations, 4096)
+        assert.strictEqual(decoder.decode(continued.response), scram.clientFinalMessage)
+        assert.strictEqual(continued.saltedPassword.salt, "DBRmN4Xi9iMOo1tZfsi+Hg==")
+        assert.strictEqual(continued.saltedPassword.iterations, 4096)
         success(PgAuth.scramFinish(continued.state, encoder.encode(scram.serverFinalMessage)))
       }
     })

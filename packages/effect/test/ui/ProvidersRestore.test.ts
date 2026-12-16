@@ -1,6 +1,5 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Deferred, Effect, Schema, SchemaGetter } from "effect"
-import { Assert } from "effect/testing"
 import { Command, Component, Feature, type MessageLog, Route, Router, UiSchema, type View } from "effect/ui"
 import { Locator, TestHost } from "effect/ui/testing"
 
@@ -129,7 +128,7 @@ describe("restore of a hosted provider", () => {
         history.go(-1)
         yield* TestHost.settle
         // The host stayed mounted: its providers keep their Models and take the route's props.
-        Assert.includes(app.text(), "kept 2 fresh 2 place Page 2")
+        assert.include(app.text(), "kept 2 fresh 2 place Page 2")
       }).pipe(Effect.scoped, Effect.provide(router))
       const reloaded = yield* Effect.gen(function*() {
         const app = yield* TestHost.mount(App, Router.props(AppRoute))
@@ -137,7 +136,7 @@ describe("restore of a hosted provider", () => {
         return [app.text(), app.log().filter((entry) => entry._tag === "PropsChanged").length] as const
       }).pipe(Effect.scoped, Effect.provide(router))
       // What the entry saved when the app left it, with props from the restored route.
-      Assert.equals(reloaded, ["Homekept 1 fresh 0 place Page 1", 0])
+      assert.deepStrictEqual(reloaded, ["Homekept 1 fresh 0 place Page 1", 0])
     }).pipe(Effect.provide(TestHost.layer())))
 
   it.effect.each(
@@ -184,7 +183,7 @@ describe("restore of a hosted provider", () => {
           : place === "child"
           ? twice(Outer, state, bump)
           : twice(Featured, state, bump))
-        Assert.strictEquals(text, "count 1")
+        assert.strictEqual(text, "count 1")
       }).pipe(Effect.provide(TestHost.layer()))
   )
 
@@ -223,8 +222,8 @@ describe("restore of a hosted provider", () => {
         click(app, "on false")
         return TestHost.settle
       })
-      Assert.strictEquals(text, "on true")
+      assert.strictEqual(text, "on true")
       const collected = (entry: MessageLog.Entry) => entry._tag === "Update" && entry.source._tag === "Collected"
-      Assert.isFalse(log.some(collected))
+      assert.isFalse(log.some(collected))
     }).pipe(Effect.provide(TestHost.layer())))
 })

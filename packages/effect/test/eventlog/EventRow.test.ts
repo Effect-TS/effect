@@ -1,12 +1,11 @@
-import { describe, it } from "@effect/vitest"
-import { Context, Effect, Layer, Option, Queue, Schema, SchemaGetter } from "effect"
+import { assert, describe, it } from "@effect/vitest"
+import { Context, Effect, Exit, Layer, Option, Queue, Schema, SchemaGetter } from "effect"
 import * as EventGroup from "effect/eventlog/EventGroup"
 import * as EventJournal from "effect/eventlog/EventJournal"
 import * as EventLog from "effect/eventlog/EventLog"
 import * as EventLogEncryption from "effect/eventlog/EventLogEncryption"
 import * as EventLogRemote from "effect/eventlog/EventLogRemote"
 import * as EventRow from "effect/eventlog/EventRow"
-import { Assert } from "effect/testing"
 
 const Grocery = EventRow.make("grocery", {
   key: "id",
@@ -260,7 +259,7 @@ const makeReplica = Effect.fnUntraced(function*(compact = false) {
 
 describe("EventRow", () => {
   it("constructs tagged events for set, patch and remove", () => {
-    Assert.equals([Grocery.set(X), Grocery.patch("g1", P), Grocery.remove("g1")], [
+    assert.deepStrictEqual([Grocery.set(X), Grocery.patch("g1", P), Grocery.remove("g1")], [
       { event: "grocery", payload: { _tag: "set", row: X } },
       { event: "grocery", payload: { _tag: "patch", key: "g1", fields: P } },
       { event: "grocery", payload: { _tag: "remove", key: "g1" } }
@@ -279,7 +278,7 @@ describe("EventRow", () => {
       ) {
         const codec = EventGroup.empty.add(row).events.bytes.payloadSchemaBinary
         const initial = { id, value: 1 }
-        Assert.equals(row.keyOf(initial), primaryKey)
+        assert.deepStrictEqual(row.keyOf(initial), primaryKey)
         const calls: Array<unknown> = []
         const handler = EventRow.handler(row, {
           set: (value, key) => Effect.sync(() => calls.push(["set", value, key])),
@@ -288,11 +287,11 @@ describe("EventRow", () => {
         })
         const payloads = [row.set(initial).payload, row.patch(key, { value: 2 }).payload, row.remove(key).payload]
         for (const [i, payload] of payloads.entries()) {
-          Assert.strictEquals(row.primaryKey(payload), primaryKey)
+          assert.strictEqual(row.primaryKey(payload), primaryKey)
           const entry = yield* makeEntryWith(1000 + i, row, codec, payload)
           const decoded = yield* Schema.decodeUnknownEffect(codec)(entry.payload)
-          Assert.equals(decoded, payload)
-          Assert.strictEquals(row.primaryKey(decoded), primaryKey)
+          assert.deepStrictEqual(decoded, payload)
+          assert.strictEqual(row.primaryKey(decoded), primaryKey)
           yield* handler({
             storeId: yield* EventLog.CurrentStoreId,
             payload: decoded,
@@ -300,7 +299,7 @@ describe("EventRow", () => {
             conflicts: []
           })
         }
-        Assert.equals(calls, [["set", initial, key], ["patch", key, { value: 2 }], ["remove", key]])
+        assert.deepStrictEqual(calls, [["set", initial, key], ["patch", key, { value: 2 }], ["remove", key]])
       })
       yield* check(EventRow.make("bytes", { key: "id", schema: rowSchema }), id)
       yield* check(EventRow.make("bytes", { key: { fields: ["id"] }, schema: rowSchema }), { id })
@@ -319,7 +318,7 @@ describe("EventRow", () => {
           patch: (key) => Effect.sync(() => calls.push(key)),
           remove: (key) => Effect.sync(() => calls.push(key))
         })
-        Assert.notStrictEquals(row.keyOf(key), row.keyOf({ list: "a", aisle: "b|c" }))
+        assert.notStrictEqual(row.keyOf(key), row.keyOf({ list: "a", aisle: "b|c" }))
         for (
           const payload of [
             row.set({ ...key, value: 1 }).payload,
@@ -330,18 +329,18 @@ describe("EventRow", () => {
           const entry = yield* makeEntryWith(1000, row, codec, payload)
           const decoded = yield* Schema.decodeUnknownEffect(codec)(entry.payload)
           const expected = derive ? "[\"a|b\",\"c\"]" : "[\"A|B\",\"c\"]"
-          Assert.strictEquals(entry.primaryKey, expected)
-          Assert.strictEquals(row.primaryKey(decoded), expected)
+          assert.strictEqual(entry.primaryKey, expected)
+          assert.strictEqual(row.primaryKey(decoded), expected)
           yield* handler({ storeId: yield* EventLog.CurrentStoreId, payload: decoded, entry, conflicts: [] })
         }
-        Assert.equals(calls, [key, key, key])
+        assert.deepStrictEqual(calls, [key, key, key])
       }
       const suspended = EventRow.make("suspended", {
         key: "id",
         schema: Schema.Struct({ id: Schema.suspend(() => Schema.Literal("a")) })
       })
-      Assert.strictEquals(suspended.keyOf({ id: "a" }), "a")
-      Assert.strictEquals(suspended.primaryKey(suspended.set({ id: "a" }).payload), "a")
+      assert.strictEqual(suspended.keyOf({ id: "a" }), "a")
+      assert.strictEqual(suspended.primaryKey(suspended.set({ id: "a" }).payload), "a")
     }))
 
   it.effect("compacts only shadowed entries within the same row tag and key", () =>
@@ -353,9 +352,9 @@ describe("EventRow", () => {
         Layer.build(layer.pipe(Layer.provide(Layer.succeed(EventLog.Registry, registry))))
       yield* register(EventRow.compaction(group, Grocery))
       yield* register(EventRow.compaction(group, Other))
-      Assert.equals([...registry.compactors.get("grocery")!.events], ["grocery"])
-      Assert.equals([...registry.compactors.get("other")!.events], ["other"])
-      Assert.isTrue(registry.compactors.get("grocery")!.remote)
+      assert.deepStrictEqual([...registry.compactors.get("grocery")!.events], ["grocery"])
+      assert.deepStrictEqual([...registry.compactors.get("other")!.events], ["other"])
+      assert.isTrue(registry.compactors.get("grocery")!.remote)
 
       type Input = readonly ["grocery" | "other", Payload]
       const cases: ReadonlyArray<readonly [string, ReadonlyArray<Input>, ReadonlyArray<number>]> = [
@@ -422,13 +421,13 @@ describe("EventRow", () => {
             entries: entries.filter((entry) => entry.event === tag).reverse(),
             write: (entry, source) =>
               Effect.sync(() => {
-                Assert.isUndefined(source, name)
-                Assert.isTrue(entries.includes(entry), name)
+                assert.isUndefined(source, name)
+                assert.isTrue(entries.includes(entry), name)
                 output.push(entry)
               })
           })
         }
-        Assert.equals(output.sort(EventJournal.Entry.Order), kept.map((i) => entries[i]), name)
+        assert.deepStrictEqual(output.sort(EventJournal.Entry.Order), kept.map((i) => entries[i]), name)
       }
     }).pipe(Effect.provide(EventLog.layerRegistry)))
 
@@ -451,7 +450,7 @@ describe("EventRow", () => {
       ]
       const actual = yield* Effect.forEach(cases, ([name, conflicts]) =>
         Effect.map(replay(Grocery.set(E).payload, conflicts), (calls) => [name, calls] as const))
-      Assert.equals(
+      assert.deepStrictEqual(
         actual,
         cases.map(([name, , calls]) =>
           [name, calls] as const
@@ -491,7 +490,7 @@ describe("EventRow", () => {
         cases,
         ([name, payload, conflicts]) => Effect.map(replay(payload, conflicts), (calls) => [name, calls] as const)
       )
-      Assert.equals(actual, cases.map(([name, , , calls]) => [name, calls] as const))
+      assert.deepStrictEqual(actual, cases.map(([name, , , calls]) => [name, calls] as const))
     }))
 
   it.effect("replicas decode patches without filling in defaults for unwritten fields", () =>
@@ -508,7 +507,7 @@ describe("EventRow", () => {
       const payloads = [Task.patch("t1", { done: true }).payload, Task.patch("t1", {}).payload]
       const replayed = yield* Effect.forEach(payloads, (payload) =>
         Schema.encodeUnknownEffect(codec)(payload).pipe(Effect.flatMap(Schema.decodeUnknownEffect(codec))))
-      Assert.equals(replayed, payloads)
+      assert.deepStrictEqual(replayed, payloads)
     }))
 
   it.effect("passes the same values to callbacks for a local write and its replay", () =>
@@ -536,7 +535,7 @@ describe("EventRow", () => {
           conflicts: []
         })
       }
-      Assert.equals(calls, [
+      assert.deepStrictEqual(calls, [
         ["set", { id: "s1", mark: "x!" }],
         ["set", { id: "s1", mark: "x!" }],
         ["patch", "s1", { mark: "x!" }],
@@ -559,8 +558,8 @@ describe("EventRow", () => {
       const none = yield* Effect.exit(
         Schema.encodeUnknownEffect(ShelfCodec)(Shelf.patch("s1", { label: Option.none() }).payload)
       )
-      Assert.equals(replayed, some)
-      Assert.isExitFailure(none)
+      assert.deepStrictEqual(replayed, some)
+      assert.isTrue(Exit.isFailure(none))
     }))
 
   it.effect.prop(
@@ -571,7 +570,7 @@ describe("EventRow", () => {
         const drop = yield* makeDrop()
         const older = yield* toEntries(a)
         const later = yield* toEntries(b)
-        Assert.equals(
+        assert.deepStrictEqual(
           ids(yield* drop([...(yield* drop(older)), ...later])),
           ids(yield* drop([...older, ...later]))
         )
@@ -589,7 +588,7 @@ describe("EventRow", () => {
         const drop = yield* makeDrop()
         const entries = yield* toEntries(drafts)
         const shuffled = entries.map((entry, i) => [drafts[i].rank, entry] as const).sort(([x], [y]) => x - y)
-        Assert.equals(ids(yield* drop(shuffled.map(([, entry]) => entry))), ids(yield* drop(entries)))
+        assert.deepStrictEqual(ids(yield* drop(shuffled.map(([, entry]) => entry))), ids(yield* drop(entries)))
       },
       Effect.scoped,
       Effect.provide(EventLog.layerRegistry)
@@ -697,7 +696,7 @@ describe("EventRow", () => {
           }
         }
       }
-      Assert.equals(
+      assert.deepStrictEqual(
         replicas.map(({ plain, compacted }) =>
           [plain, compacted].map((replica) => Object.fromEntries(replica.storage))
         ),

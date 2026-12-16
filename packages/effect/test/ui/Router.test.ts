@@ -1,7 +1,7 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Context, Deferred, Effect, Exit, Fiber, Layer, Option, Scheduler, Schema, Scope, Stream } from "effect"
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 import {
   Command,
   Component,
@@ -67,7 +67,7 @@ describe("Router", { concurrent: false }, () => {
               return entry._tag
           }
         })
-        Assert.equals(entries.slice(0, 7), [
+        assert.deepStrictEqual(entries.slice(0, 7), [
           "Update /App Go(DomEvent)",
           "CommandStarted",
           "Update /App ChangedRoute(Subscription)",
@@ -86,7 +86,7 @@ describe("Router", { concurrent: false }, () => {
       Effect.gen(function*() {
         const root = yield* mount
         yield* TestHost.settle
-        Assert.isFalse(
+        assert.isFalse(
           root.log().some((entry) => entry._tag === "Update" && entry.source._tag === "Subscription")
         )
         const router = yield* Router.Router
@@ -94,7 +94,7 @@ describe("Router", { concurrent: false }, () => {
         yield* TestHost.settle
         yield* router.navigate("/")
         yield* TestHost.settle
-        Assert.strictEquals(
+        assert.strictEqual(
           root.log().filter((entry) =>
             entry._tag === "SubscriptionStarted" &&
             entry.key === "effect/ui/Router"
@@ -102,7 +102,7 @@ describe("Router", { concurrent: false }, () => {
             .length,
           1
         )
-        Assert.equals(yield* TestHost.problems, [])
+        assert.deepStrictEqual(yield* TestHost.problems, [])
       })
     ))
 
@@ -115,25 +115,25 @@ describe("Router", { concurrent: false }, () => {
         })
         yield* Effect.exit(TestHost.settle)
         const reported = yield* TestHost.expectProblem("RouteMismatch")
-        Assert.strictEquals(reported.length, 1)
-        Assert.strictEquals(
+        assert.strictEqual(reported.length, 1)
+        assert.strictEqual(
           (reported[0] as Router.RouteMismatch).have,
           "/people/2"
         )
-        Assert.strictEquals(
+        assert.strictEqual(
           (reported[0] as Router.RouteMismatch).router,
           "/people/1"
         )
-        Assert.strictEquals(root.model()?.route._tag, "Person")
+        assert.strictEqual(root.model()?.route._tag, "Person")
         const router = yield* Router.Router
         yield* router.navigate("/people/2")
         const delayed = yield* TestHost.mount(App, { route: AppRoute.Home() })
         yield* TestHost.settle
-        Assert.equals(
+        assert.deepStrictEqual(
           delayed.model()?.route,
           AppRoute.Person({ params: { id: 2 } })
         )
-        Assert.equals(yield* TestHost.problems, [])
+        assert.deepStrictEqual(yield* TestHost.problems, [])
       })
     ))
 
@@ -158,8 +158,8 @@ describe("Router", { concurrent: false }, () => {
       yield* Effect.yieldNow
       yield* router.navigate("/people/2")
       yield* Effect.yieldNow
-      Assert.equals(messages, [People.Person({ params: { id: 2 } })])
-      Assert.equals(problems, [])
+      assert.deepStrictEqual(messages, [People.Person({ params: { id: 2 } })])
+      assert.deepStrictEqual(problems, [])
     }).pipe(
       Effect.provide(Router.memory({ routes: AppRoute })),
       Effect.provideService(Query.Problems, (problem) => problems.push(problem))
@@ -197,13 +197,13 @@ describe("Router", { concurrent: false }, () => {
       const healthy = yield* TestHost.mount(Healthy, Router.props(routes))
       yield* TestHost.settle
       const router = yield* Router.Router
-      Assert.strictEquals(yield* router.navigate("/other"), "navigated")
+      assert.strictEqual(yield* router.navigate("/other"), "navigated")
       yield* Effect.exit(TestHost.settle)
-      Assert.strictEquals(router.location().url, "/other")
-      Assert.strictEquals(healthy.text(), "Other")
+      assert.strictEqual(router.location().url, "/other")
+      assert.strictEqual(healthy.text(), "Other")
       const failed = broken.log().find((entry) => entry._tag === "Failed") as MessageLog.Failed
-      Assert.strictEquals(failed.in, "subscription")
-      Assert.isUndefined(broken.model())
+      assert.strictEqual(failed.in, "subscription")
+      assert.isUndefined(broken.model())
     }).pipe(
       Effect.provide(Router.memory({ routes })),
       Effect.provide(TestHost.layer())
@@ -251,14 +251,14 @@ describe("Router", { concurrent: false }, () => {
         root.send(Message.Follow({ on: false }))
       }
       const router = yield* Router.Router
-      Assert.strictEquals(yield* router.navigate("/other"), "navigated")
+      assert.strictEqual(yield* router.navigate("/other"), "navigated")
       yield* TestHost.settle
-      Assert.strictEquals(root.text(), "Home")
-      Assert.equals(settled, ["Home"])
+      assert.strictEqual(root.text(), "Home")
+      assert.deepStrictEqual(settled, ["Home"])
       root.send(Message.Follow({ on: true }))
       yield* TestHost.settle
-      Assert.strictEquals(root.text(), "Other")
-      Assert.equals(settled, ["Home", "Other"])
+      assert.strictEqual(root.text(), "Other")
+      assert.deepStrictEqual(settled, ["Home", "Other"])
     }).pipe(
       Effect.provide(Router.make({
         routes,
@@ -281,9 +281,9 @@ describe("Router", { concurrent: false }, () => {
     const history = Router.memoryHistory("/?utm=x&page=abc")
     return Effect.gen(function*() {
       const router = yield* Router.Router
-      Assert.equals(history.entries(), ["/?utm=x"])
+      assert.deepStrictEqual(history.entries(), ["/?utm=x"])
       yield* router.navigate("/?page=x&sort=a&utm=y")
-      Assert.equals(history.entries(), ["/?utm=x", "/?sort=a&utm=y"])
+      assert.deepStrictEqual(history.entries(), ["/?utm=x", "/?sort=a&utm=y"])
     }).pipe(Effect.provide(Router.memory({ routes, history })))
   })
 
@@ -305,47 +305,47 @@ describe("Router", { concurrent: false }, () => {
         (route) => Effect.sync(() => messages.push(route))
       ).pipe(Effect.forkScoped)
       yield* Effect.yieldNow
-      Assert.strictEquals(yield* router.push(x), "navigated")
-      Assert.strictEquals(yield* router.patchSearch(x, { q: "x" }), "navigated")
+      assert.strictEqual(yield* router.push(x), "navigated")
+      assert.strictEqual(yield* router.patchSearch(x, { q: "x" }), "navigated")
       yield* Effect.yieldNow
-      Assert.equals(messages, [])
-      Assert.equals(history.entries(), ["/search?q=x&utm=1"])
+      assert.deepStrictEqual(messages, [])
+      assert.deepStrictEqual(history.entries(), ["/search?q=x&utm=1"])
 
-      Assert.strictEquals(yield* router.replace(x), "navigated")
+      assert.strictEqual(yield* router.replace(x), "navigated")
       yield* Effect.yieldNow
-      Assert.equals(messages, [])
-      Assert.equals(history.entries(), ["/search?q=x"])
-      Assert.strictEquals(router.location().url, "/search?q=x")
-      Assert.strictEquals(router.location().seq, 0)
-      Assert.strictEquals(router.location().action, "initial")
+      assert.deepStrictEqual(messages, [])
+      assert.deepStrictEqual(history.entries(), ["/search?q=x"])
+      assert.strictEqual(router.location().url, "/search?q=x")
+      assert.strictEqual(router.location().seq, 0)
+      assert.strictEqual(router.location().action, "initial")
 
       // A new hash gets one history entry, even when followed twice.
       yield* router.navigate("/search?q=x#top")
       yield* router.navigate("/search?q=x#top")
       yield* Effect.yieldNow
-      Assert.equals(messages, [x, x])
-      Assert.equals(hashes, ["#top", "#top"])
-      Assert.equals(history.entries(), [
+      assert.deepStrictEqual(messages, [x, x])
+      assert.deepStrictEqual(hashes, ["#top", "#top"])
+      assert.deepStrictEqual(history.entries(), [
         "/search?q=x",
         "/search?q=x#top"
       ])
 
       // Updating only the query must not scroll back to the unchanged fragment.
-      Assert.strictEquals(yield* router.navigate("/search?q=x&utm=2#top", { replace: true }), "navigated")
+      assert.strictEqual(yield* router.navigate("/search?q=x&utm=2#top", { replace: true }), "navigated")
       yield* Effect.yieldNow
-      Assert.equals(messages, [x, x, x])
-      Assert.strictEquals(router.location().url, "/search?q=x&utm=2")
-      Assert.strictEquals(router.location().seq, 0)
-      Assert.equals(hashes, ["#top", "#top"])
-      Assert.equals(history.entries(), [
+      assert.deepStrictEqual(messages, [x, x, x])
+      assert.strictEqual(router.location().url, "/search?q=x&utm=2")
+      assert.strictEqual(router.location().seq, 0)
+      assert.deepStrictEqual(hashes, ["#top", "#top"])
+      assert.deepStrictEqual(history.entries(), [
         "/search?q=x",
         "/search?q=x&utm=2#top"
       ])
 
       yield* router.navigate("/search?q=x#bio", { replace: true })
       yield* Effect.yieldNow
-      Assert.equals(hashes, ["#top", "#top", "#bio"])
-      Assert.equals(history.entries(), [
+      assert.deepStrictEqual(hashes, ["#top", "#top", "#bio"])
+      assert.deepStrictEqual(history.entries(), [
         "/search?q=x",
         "/search?q=x#bio"
       ])
@@ -356,22 +356,24 @@ describe("Router", { concurrent: false }, () => {
     Effect.gen(function*() {
       const current = Router.currentRoute(AppRoute)
       const router = yield* Router.Router
-      Assert.strictEquals((yield* current)._tag, "Home")
+      assert.strictEqual((yield* current)._tag, "Home")
       yield* router.navigate("/people/2")
-      Assert.equals(
+      assert.deepStrictEqual(
         yield* current,
         AppRoute.Person({ params: { id: 2 } })
       )
       const subset = Route.union({
         Person: Route.make("/people/:id", { params: { id: Schema.Number } })
       })
-      Assert.equals(
+      assert.deepStrictEqual(
         yield* Router.currentRoute(subset),
         subset.Person({ params: { id: 2 } })
       )
       yield* router.navigate("/")
-      Assert.isExitFailure(yield* Effect.exit(Router.currentRoute(subset)))
-      Assert.strictEquals(
+      assert.isTrue(
+        Exit.isFailure(yield* Effect.exit(Router.currentRoute(subset)))
+      )
+      assert.strictEqual(
         (yield* current.pipe(
           Effect.provide(Router.static({ routes: AppRoute, url: "/people/3" }))
         ))._tag,
@@ -390,7 +392,7 @@ describe("Router", { concurrent: false }, () => {
       const memory = yield* build(second.layer)
       const staticRouter = yield* build(Router.static({ routes: AppRoute, url: "/" }))
       const rebuilt = yield* build(second.layer)
-      Assert.strictEquals(Context.get(rebuilt, Router.Push), Context.get(memory, Router.Push))
+      assert.strictEqual(Context.get(rebuilt, Router.Push), Context.get(memory, Router.Push))
 
       const memoryRoot = yield* mount.pipe(Effect.provide(memory))
       const staticRoot = yield* mount.pipe(Effect.provide(staticRouter))
@@ -400,10 +402,10 @@ describe("Router", { concurrent: false }, () => {
       click(staticRoot, "Person 1")
       yield* TestHost.settle
 
-      Assert.equals(memoryRoot.model()?.outcomes, ["navigated"])
-      Assert.equals(staticRoot.model()?.outcomes, ["blocked"])
-      Assert.equals(first.history.entries(), ["/"])
-      Assert.equals(second.history.entries(), ["/", "/people/1"])
+      assert.deepStrictEqual(memoryRoot.model()?.outcomes, ["navigated"])
+      assert.deepStrictEqual(staticRoot.model()?.outcomes, ["blocked"])
+      assert.deepStrictEqual(first.history.entries(), ["/"])
+      assert.deepStrictEqual(second.history.entries(), ["/", "/people/1"])
     }).pipe(Effect.provide(TestHost.layer())))
 
   it.effect("navigates by Command, back and forward, and the head follows the route", () => {
@@ -413,27 +415,27 @@ describe("Router", { concurrent: false }, () => {
       Effect.gen(function*() {
         const root = yield* mount
         yield* TestHost.settle
-        Assert.strictEquals(root.head<HtmlHead.HtmlHead>().title, "Home · App")
-        Assert.strictEquals(root.head<HtmlHead.HtmlHead>().html.lang, "en")
-        Assert.equals(
+        assert.strictEqual(root.head<HtmlHead.HtmlHead>().title, "Home · App")
+        assert.strictEqual(root.head<HtmlHead.HtmlHead>().html.lang, "en")
+        assert.deepStrictEqual(
           root.head<HtmlHead.HtmlHead>().meta.map((meta) => meta.content),
           ["The home page"]
         )
 
         click(root, "Person 1")
         yield* TestHost.settle
-        Assert.equals(history.entries(), ["/", "/people/1"])
-        Assert.strictEquals(
+        assert.deepStrictEqual(history.entries(), ["/", "/people/1"])
+        assert.strictEqual(
           root.head<HtmlHead.HtmlHead>().title,
           "Person 1 · App"
         )
-        Assert.equals(
+        assert.deepStrictEqual(
           root.head<HtmlHead.HtmlHead>().meta.map((meta) => meta.content),
           ["About Person 1"]
         )
-        Assert.equals(root.model()?.outcomes, ["navigated"])
+        assert.deepStrictEqual(root.model()?.outcomes, ["navigated"])
         // Settling waits for provided Layers, not Commands: the loading title is the one announced.
-        Assert.equals(
+        assert.deepStrictEqual(
           settled.map((
             done
           ) => [done.location.action, done.location.url, done.title]),
@@ -445,15 +447,15 @@ describe("Router", { concurrent: false }, () => {
 
         click(root, "Back")
         yield* TestHost.settle
-        Assert.strictEquals(root.model()?.route._tag, "Home")
-        Assert.strictEquals(root.head<HtmlHead.HtmlHead>().title, "Home · App")
+        assert.strictEqual(root.model()?.route._tag, "Home")
+        assert.strictEqual(root.head<HtmlHead.HtmlHead>().title, "Home · App")
         history.go(1)
         yield* TestHost.settle
-        Assert.strictEquals(
+        assert.strictEqual(
           root.head<HtmlHead.HtmlHead>().title,
           "Person 1 · App"
         )
-        Assert.equals(settled.map((done) => done.location.action), [
+        assert.deepStrictEqual(settled.map((done) => done.location.action), [
           "initial",
           "push",
           "pop",
@@ -465,7 +467,7 @@ describe("Router", { concurrent: false }, () => {
           entry._tag === "Update" && entry.source._tag === "Subscription" &&
           (entry.message as any)._tag === "ChangedRoute"
         )
-        Assert.equals(
+        assert.deepStrictEqual(
           changes.map((entry) => AppRoute.print((entry.message as any).route)),
           [
             "/people/1",
@@ -488,30 +490,30 @@ describe("Router", { concurrent: false }, () => {
         yield* TestHost.settle
         click(root, "count 1")
         yield* TestHost.settle
-        Assert.isTrue(root.text().includes("count 2"))
+        assert.isTrue(root.text().includes("count 2"))
 
         click(root, "Home")
         yield* TestHost.settle
         history.go(-1)
         yield* TestHost.settle
-        Assert.isTrue(root.text().includes("Person 1count 2"))
+        assert.isTrue(root.text().includes("Person 1count 2"))
         const path = "/App/Person[/people/1]"
         const mounted = root.log().filter((
           entry
         ): entry is MessageLog.Mounted => entry._tag === "Mounted" && entry.path === path)
-        Assert.equals(mounted.map((entry) => entry.adopted), [
+        assert.deepStrictEqual(mounted.map((entry) => entry.adopted), [
           false,
           true
         ])
         // Nothing is dropped on replay: init's Command runs again, as on any mount.
-        Assert.isFalse(
+        assert.isFalse(
           root.log().some((entry) => entry._tag === "CommandDropped")
         )
         const visits = root.log().filter((entry): entry is MessageLog.Update =>
           entry._tag === "Update" && entry.path === path &&
           (entry.message as any)._tag === "Visited"
         )
-        Assert.equals(
+        assert.deepStrictEqual(
           visits.map((entry) => (entry.model as any).visits),
           [1, 2]
         )
@@ -521,7 +523,7 @@ describe("Router", { concurrent: false }, () => {
         yield* TestHost.settle
         click(root, "Person 1")
         yield* TestHost.settle
-        Assert.isTrue(root.text().includes("Person 1count 0"))
+        assert.isTrue(root.text().includes("Person 1count 0"))
       })
     )
   })
@@ -542,7 +544,7 @@ describe("Router", { concurrent: false }, () => {
       yield* TestHost.settle
       history.go(-1)
       yield* TestHost.settle
-      Assert.isTrue(root.text().includes("Person 1count 1"))
+      assert.isTrue(root.text().includes("Person 1count 1"))
     })
     return Effect.gen(function*() {
       yield* run(layer, page).pipe(Effect.scoped)
@@ -564,7 +566,7 @@ describe("Router", { concurrent: false }, () => {
       return Effect.gen(function*() {
         personFetches.count = 0
         yield* run(layer, page).pipe(Effect.scoped)
-        Assert.strictEquals(personFetches.count, 1)
+        assert.strictEqual(personFetches.count, 1)
         personFetches.delay = 10
         personFetches.fail = fail
         yield* run(
@@ -581,50 +583,50 @@ describe("Router", { concurrent: false }, () => {
               entry._tag === "Mounted" &&
               entry.path === "/App/Person[/people/1]"
             )!
-            Assert.isTrue(mounted.adopted)
+            assert.isTrue(mounted.adopted)
             // Mounted holds the restored result.
             const person = mounted.queries?.person
-            Assert.notStrictEquals(
+            assert.notStrictEqual(
               person,
               componentQueries.boundOf(mounted.component)!.empty.person
             )
-            Assert.strictEquals(
+            assert.strictEqual(
               root.frames().at(-1),
               "HomePerson 1Person 2SlowBackBlockUnblockPerson 1Refreshingcount 0Rename"
             )
-            Assert.strictEquals(
+            assert.strictEqual(
               root.entry(GetPerson, { id: 1 })?.fetch,
               "running"
             )
             yield* TestClock.adjust("10 millis")
             yield* TestHost.settle
-            Assert.equals(
+            assert.deepStrictEqual(
               root.fetches().map((fetch) => [fetch.query, fetch.trigger]),
               [[
                 "GetPerson",
                 "watch"
               ]]
             )
-            Assert.strictEquals(personFetches.count, 2)
+            assert.strictEqual(personFetches.count, 2)
             const entry = root.entry(GetPerson, { id: 1 })!
             if (fail) {
               // The failed refetch keeps the seed as its previous success.
-              Assert.strictEquals(entry.stored._tag, "Failure")
-              Assert.isTrue(
+              assert.strictEqual(entry.stored._tag, "Failure")
+              assert.isTrue(
                 AsyncResult.isFailure(entry.stored) &&
                   Option.isSome(entry.stored.previousSuccess)
               )
-              Assert.equals(
+              assert.deepStrictEqual(
                 AsyncResult.isFailure(entry.stored)
                   ? Option.map(entry.stored.previousSuccess, (s) => s.value)
                   : undefined,
                 Option.some("Person 1")
               )
             } else {
-              Assert.strictEquals(entry.stored._tag, "Success")
-              Assert.isFalse(entry.stale)
+              assert.strictEqual(entry.stored._tag, "Success")
+              assert.isFalse(entry.stale)
             }
-            Assert.isFalse(root.text().includes("Refreshing"))
+            assert.isFalse(root.text().includes("Refreshing"))
           })
         ).pipe(
           Effect.scoped,
@@ -648,7 +650,7 @@ describe("Router", { concurrent: false }, () => {
           // The rename never finishes, so its patch is live when the push snapshots the page.
           click(root, "Rename")
           yield* TestHost.settle
-          Assert.isTrue(root.text().includes("Renamed"))
+          assert.isTrue(root.text().includes("Renamed"))
           click(root, "Home")
           yield* TestHost.settle
         })
@@ -663,22 +665,22 @@ describe("Router", { concurrent: false }, () => {
           const log = root.log()
           const index = log.findIndex((entry) => entry._tag === "Mounted" && entry.path === path)
           const restored = log[index] as MessageLog.Mounted
-          Assert.defined(restored)
-          Assert.isTrue(restored.adopted)
+          assert.isDefined(restored)
+          assert.isTrue(restored.adopted)
           // The Model is restored; the result isn't (a restored result is logged right after Mounted), so the
           // query starts from loading, and the fetch fills it.
-          Assert.strictEquals(
+          assert.strictEqual(
             (restored.model as { readonly name: string }).name,
             "Renamed"
           )
-          Assert.notStrictEquals(log[index + 1]?._tag, "QueryChanged")
-          Assert.isTrue(
+          assert.notStrictEqual(log[index + 1]?._tag, "QueryChanged")
+          assert.isTrue(
             log.slice(index + 1).some((entry) =>
               entry._tag === "QueryChanged" && entry.path === path &&
               entry.name === "person"
             )
           )
-          Assert.isTrue(root.text().includes("Person 1"))
+          assert.isTrue(root.text().includes("Person 1"))
         })
       ).pipe(Effect.scoped)
     })
@@ -699,11 +701,11 @@ describe("Router", { concurrent: false }, () => {
           click(root, "Home")
           yield* TestHost.settle
           history.go(-1)
-          Assert.notIncludes(JSON.stringify(history.current().state), "Person 1")
+          assert.notInclude(JSON.stringify(history.current().state), "Person 1")
           yield* TestHost.settle
           // The warm cache serves both, with no fetch.
-          Assert.includes(root.text(), card)
-          Assert.strictEquals(personFetches.count, 2)
+          assert.include(root.text(), card)
+          assert.strictEqual(personFetches.count, 2)
           click(root, "Home")
           yield* TestHost.settle
         })
@@ -716,7 +718,7 @@ describe("Router", { concurrent: false }, () => {
           history.go(-1)
           yield* TestHost.settle
           // After a reload, only the opted-out result is fetched.
-          Assert.equals(root.frames().slice(1), [
+          assert.deepStrictEqual(root.frames().slice(1), [
             "HomePerson 1Person 2SlowBackBlockUnblockLoadingPerson 2count 1",
             "HomePerson 1Person 2SlowBackBlockUnblock" + card
           ])
@@ -746,16 +748,16 @@ describe("Router", { concurrent: false }, () => {
         click(root, "Home")
         // settle fails on the problem once it has run everything.
         const unexpected = yield* Effect.flip(TestHost.settle)
-        Assert.strictEquals(unexpected._tag, "ProblemsError")
+        assert.strictEqual(unexpected._tag, "ProblemsError")
         const [problem] = yield* TestHost.expectProblem("SnapshotWriteFailed")
-        Assert.instanceOf(problem, Router.SnapshotWriteFailed)
+        assert.instanceOf(problem, Router.SnapshotWriteFailed)
         // The entry keeps its index only, and back still restores from memory.
         history.go(-1)
         yield* TestHost.settle
-        Assert.isFalse(
+        assert.isFalse(
           JSON.stringify(inner.current().state).includes("snapshot")
         )
-        Assert.isTrue(root.text().includes("count 1"))
+        assert.isTrue(root.text().includes("count 1"))
       })
     )
   })
@@ -776,7 +778,7 @@ describe("Router", { concurrent: false }, () => {
           entry._tag === "SubscriptionStarted" &&
           entry.name === "effect/ui/Router/blocked"
         ) as MessageLog.SubscriptionStarted
-        Assert.equals([block.deps, block.key], [
+        assert.deepStrictEqual([block.deps, block.key], [
           ["editing"],
           "effect/ui/Router/blocked:\"editing\""
         ])
@@ -784,7 +786,7 @@ describe("Router", { concurrent: false }, () => {
         click(root, "Person 2")
         click(root, "Back")
         yield* TestHost.settle
-        Assert.equals(root.model()?.outcomes, [
+        assert.deepStrictEqual(root.model()?.outcomes, [
           "navigated",
           "blocked",
           "blocked"
@@ -793,16 +795,16 @@ describe("Router", { concurrent: false }, () => {
         // The back button can't be blocked: the Router moves forward again, and announces nothing.
         history.go(-1)
         yield* TestHost.settle
-        Assert.strictEquals(history.index(), 1)
-        Assert.strictEquals(root.model()?.route._tag, "Person")
-        Assert.strictEquals(settled.length, 2)
+        assert.strictEqual(history.index(), 1)
+        assert.strictEqual(root.model()?.route._tag, "Person")
+        assert.strictEqual(settled.length, 2)
 
         click(root, "Unblock")
         yield* TestHost.settle
         click(root, "Back")
         yield* TestHost.settle
-        Assert.strictEquals(root.model()?.route._tag, "Home")
-        Assert.strictEquals(settled.length, 3)
+        assert.strictEqual(root.model()?.route._tag, "Home")
+        assert.strictEqual(settled.length, 3)
       })
     )
   })
@@ -830,7 +832,7 @@ describe("Router", { concurrent: false }, () => {
         yield* router.block("b").pipe(Scope.provide(b))
         yield* Scope.close(a, Exit.void)
         yield* Scope.close(b, Exit.void)
-        Assert.equals(calls, [[true, true], [false, false]])
+        assert.deepStrictEqual(calls, [[true, true], [false, false]])
 
         // A callback that throws rolls the block back immediately without firing onBlocked(false).
         calls.length = 0
@@ -839,17 +841,17 @@ describe("Router", { concurrent: false }, () => {
         const exit = yield* Effect.exit(
           router.block("c").pipe(Scope.provide(c))
         )
-        Assert.isTrue(Exit.hasDies(exit))
-        Assert.isFalse(router.blocked())
+        assert.isTrue(Exit.hasDies(exit))
+        assert.isFalse(router.blocked())
         throws = false
         yield* Scope.close(c, Exit.void)
-        Assert.equals(calls, [[true, true]])
+        assert.deepStrictEqual(calls, [[true, true]])
 
         // Acquiring in an already-closed Scope balances true then false.
         calls.length = 0
         yield* router.block("d").pipe(Scope.provide(c))
-        Assert.isFalse(router.blocked())
-        Assert.equals(calls, [[true, true], [false, false]])
+        assert.isFalse(router.blocked())
+        assert.deepStrictEqual(calls, [[true, true], [false, false]])
       })
     )
   })
@@ -886,11 +888,11 @@ describe("Router", { concurrent: false }, () => {
         const scope = yield* Scope.fork(yield* Effect.scope)
         yield* TestHost.mount(Editor, {}).pipe(Scope.provide(scope))
         yield* TestHost.settle
-        Assert.isTrue(router.blocked())
+        assert.isTrue(router.blocked())
         yield* Scope.close(scope, Exit.void)
         yield* TestHost.settle
-        Assert.isFalse(router.blocked())
-        Assert.isTrue(stopped)
+        assert.isFalse(router.blocked())
+        assert.isTrue(stopped)
       })
     )
   })
@@ -958,25 +960,25 @@ describe("Router", { concurrent: false }, () => {
           root.send(GuardMessage.Hold({ key: "a" }))
           root.send(GuardMessage.Hold({ key: "b" }))
           yield* TestHost.settle
-          Assert.strictEquals(yield* router.push(GuardRoute.Other()), "blocked")
+          assert.strictEqual(yield* router.push(GuardRoute.Other()), "blocked")
           yield* TestHost.settle
           const attempt = { _tag: "Navigate", href: "/other", replace: false }
-          Assert.equals(root.model()?.heard, [{ key: "b", attempt }])
+          assert.deepStrictEqual(root.model()?.heard, [{ key: "b", attempt }])
 
           // Retried under the block still held, the attempt goes to that block.
           root.send(GuardMessage.Confirm({ key: "b" }))
           yield* TestHost.settle
-          Assert.equals(root.model()?.heard, [
+          assert.deepStrictEqual(root.model()?.heard, [
             { key: "b", attempt },
             { key: "a", attempt }
           ])
-          Assert.equals(history.entries(), ["/"])
+          assert.deepStrictEqual(history.entries(), ["/"])
 
           // Releasing the last block and retrying in one update navigates.
           root.send(GuardMessage.Confirm({ key: "a" }))
           yield* TestHost.settle
-          Assert.equals(history.entries(), ["/", "/other"])
-          Assert.strictEquals(router.location().route._tag, "Other")
+          assert.deepStrictEqual(history.entries(), ["/", "/other"])
+          assert.strictEqual(router.location().route._tag, "Other")
         })
       )
     })
@@ -991,15 +993,15 @@ describe("Router", { concurrent: false }, () => {
           const root = yield* TestHost.mount(Guard, {})
           root.send(GuardMessage.Hold({ key: "a" }))
           yield* TestHost.settle
-          Assert.strictEquals(
+          assert.strictEqual(
             yield* router.load("https://example.com/"),
             "blocked"
           )
-          Assert.strictEquals(yield* router.back, "blocked")
+          assert.strictEqual(yield* router.back, "blocked")
           history.go(-1)
           yield* TestHost.settle
-          Assert.strictEquals(history.index(), 1)
-          Assert.equals(
+          assert.strictEqual(history.index(), 1)
+          assert.deepStrictEqual(
             root.model()?.heard.map(({ attempt }) => attempt),
             [
               { _tag: "Load", href: "https://example.com/" },
@@ -1014,9 +1016,9 @@ describe("Router", { concurrent: false }, () => {
           })
           root.send(GuardMessage.Confirm({ key: "a" }))
           yield* TestHost.settle
-          Assert.strictEquals(history.index(), 0)
-          Assert.strictEquals(router.location().route._tag, "Home")
-          Assert.equals(history.loaded(), [])
+          assert.strictEqual(history.index(), 0)
+          assert.strictEqual(router.location().route._tag, "Home")
+          assert.deepStrictEqual(history.loaded(), [])
         })
       )
     })
@@ -1040,7 +1042,7 @@ describe("Router", { concurrent: false }, () => {
       yield* a.pipe(Scope.provide(last))
       yield* Scope.close(last, Exit.void)
       yield* router.push(AppRoute.Home())
-      Assert.equals(heard, ["b"])
+      assert.deepStrictEqual(heard, ["b"])
     }).pipe(
       Effect.provide(Router.memory({ routes: AppRoute, url: "/people/1" }))
     ))
@@ -1049,7 +1051,7 @@ describe("Router", { concurrent: false }, () => {
     const history = Router.memoryHistory("/")
     history.push("/other", undefined)
     history.go(-0.5)
-    Assert.strictEquals(history.current().url, "/other")
+    assert.strictEqual(history.current().url, "/other")
   })
 
   it.effect("returns blocked when a block's mapper throws", () => {
@@ -1073,7 +1075,7 @@ describe("Router", { concurrent: false }, () => {
         const router = yield* Router.Router
         yield* TestHost.mount(Throwing, {})
         yield* TestHost.settle
-        Assert.strictEquals(
+        assert.strictEqual(
           yield* router.push(AppRoute.Person({ params: { id: 1 } })),
           "blocked"
         )
@@ -1091,8 +1093,8 @@ describe("Router", { concurrent: false }, () => {
         yield* TestHost.settle
         yield* router.navigate("/slow?token=secret")
         yield* TestHost.settle
-        Assert.isTrue(root.text().includes("Slow"))
-        Assert.equals(settled.map((done) => done.title), [
+        assert.isTrue(root.text().includes("Slow"))
+        assert.deepStrictEqual(settled.map((done) => done.title), [
           "Home · App"
         ])
         // Settlement belongs to the pending entry, even after a hash push creates another entry.
@@ -1101,8 +1103,8 @@ describe("Router", { concurrent: false }, () => {
         yield* router.navigate("/slow?utm=2", { replace: true })
         yield* TestClock.adjust("1 second")
         yield* TestHost.settle
-        Assert.equals(history.entries(), ["/", "/slow", "/slow?utm=2"])
-        Assert.equals(settled.map((done) => [done.title, done.index, done.location.url]), [
+        assert.deepStrictEqual(history.entries(), ["/", "/slow", "/slow?utm=2"])
+        assert.deepStrictEqual(settled.map((done) => [done.title, done.index, done.location.url]), [
           ["Home · App", 0, "/"],
           ["Slow · App", 1, "/slow"]
         ])
@@ -1161,27 +1163,27 @@ describe("Router", { concurrent: false }, () => {
         const root = yield* TestHost.mount(Root, Router.props(routes))
         const loader = yield* TestHost.mount(Loader, {})
         yield* TestHost.settle
-        Assert.equals(summary(), [[0, "/", "Home"]])
+        assert.deepStrictEqual(summary(), [[0, "/", "Home"]])
 
         const router = yield* Router.Router
-        Assert.strictEquals(yield* router.navigate("/first"), "navigated")
+        assert.strictEqual(yield* router.navigate("/first"), "navigated")
         yield* TestHost.settle
-        Assert.strictEquals(router.location().url, "/first")
-        Assert.strictEquals(root.text(), "Home")
-        Assert.equals(summary(), [[0, "/", "Home"]])
+        assert.strictEqual(router.location().url, "/first")
+        assert.strictEqual(root.text(), "Home")
+        assert.deepStrictEqual(summary(), [[0, "/", "Home"]])
 
         // A second navigation before commit supersedes the first without settling either.
-        Assert.strictEquals(yield* router.navigate("/second"), "navigated")
+        assert.strictEqual(yield* router.navigate("/second"), "navigated")
         yield* TestHost.settle
-        Assert.strictEquals(router.location().url, "/second")
-        Assert.equals(history.entries(), ["/", "/first", "/second"])
-        Assert.strictEquals(root.text(), "Home")
-        Assert.equals(summary(), [[0, "/", "Home"]])
+        assert.strictEqual(router.location().url, "/second")
+        assert.deepStrictEqual(history.entries(), ["/", "/first", "/second"])
+        assert.strictEqual(root.text(), "Home")
+        assert.deepStrictEqual(summary(), [[0, "/", "Home"]])
 
         root.send(Message.Commit())
         yield* TestHost.settle
-        Assert.strictEquals(root.text(), "Second")
-        Assert.equals(summary(), [
+        assert.strictEqual(root.text(), "Second")
+        assert.deepStrictEqual(summary(), [
           [0, "/", "Home"],
           [2, "/second", "Second"]
         ])
@@ -1191,15 +1193,15 @@ describe("Router", { concurrent: false }, () => {
         yield* router.navigate("/")
         root.send(Message.Commit())
         yield* TestHost.settle
-        Assert.strictEquals(root.text(), "Home")
-        Assert.equals(summary(), [
+        assert.strictEqual(root.text(), "Home")
+        assert.deepStrictEqual(summary(), [
           [0, "/", "Home"],
           [2, "/second", "Second"]
         ])
 
         loader.send(false)
         yield* TestHost.settle
-        Assert.equals(summary(), [
+        assert.deepStrictEqual(summary(), [
           [0, "/", "Home"],
           [2, "/second", "Second"],
           [3, "/", "Home"]
@@ -1219,10 +1221,10 @@ describe("Router", { concurrent: false }, () => {
         // Back to another entry of the same URL, while the Layer builds, is still the page load.
         yield* router.navigate("/slow#bio")
         history.go(-1)
-        Assert.equals(settled, [])
+        assert.deepStrictEqual(settled, [])
         yield* TestClock.adjust("1 second")
         yield* TestHost.settle
-        Assert.equals(
+        assert.deepStrictEqual(
           settled.map((done) => [
             done.location.seq,
             done.location.action,
@@ -1242,8 +1244,8 @@ describe("Router", { concurrent: false }, () => {
         yield* TestHost.settle
         yield* router.navigate("/people/1")
         yield* TestHost.settle
-        Assert.equals(yield* Fiber.join(seen), settled)
-        Assert.strictEquals(settled.length, 2)
+        assert.deepStrictEqual(yield* Fiber.join(seen), settled)
+        assert.strictEqual(settled.length, 2)
       })
     ).pipe(Effect.scoped)
   })
@@ -1259,7 +1261,7 @@ describe("Router", { concurrent: false }, () => {
         yield* router.navigate("/people/1")
         yield* TestClock.adjust("1 second")
         yield* TestHost.settle
-        Assert.equals(settled.map((done) => done.location.seq), [1])
+        assert.deepStrictEqual(settled.map((done) => done.location.seq), [1])
       })
     )
   })
@@ -1270,36 +1272,36 @@ describe("Router", { concurrent: false }, () => {
       layer,
       Effect.gen(function*() {
         const router = yield* Router.Router
-        Assert.equals(history.entries(), ["/people/2"])
-        Assert.strictEquals(router.location().action, "initial")
+        assert.deepStrictEqual(history.entries(), ["/people/2"])
+        assert.strictEqual(router.location().action, "initial")
         const root = yield* mount
         yield* TestHost.settle
-        Assert.equals(settled.map((done) => done.location.url), [
+        assert.deepStrictEqual(settled.map((done) => done.location.url), [
           "/people/2"
         ])
 
-        Assert.strictEquals(yield* router.navigate("/old/1"), "navigated")
+        assert.strictEqual(yield* router.navigate("/old/1"), "navigated")
         yield* TestHost.settle
-        Assert.equals(history.entries(), ["/people/2", "/people/1"])
-        Assert.strictEquals(settled.length, 2)
+        assert.deepStrictEqual(history.entries(), ["/people/2", "/people/1"])
+        assert.strictEqual(settled.length, 2)
 
         // The current URL, and a hash within it, aren't navigations: nothing settles.
         yield* router.navigate("/people/1")
         yield* router.navigate("/people/1#bio")
         yield* TestHost.settle
-        Assert.equals(history.entries(), [
+        assert.deepStrictEqual(history.entries(), [
           "/people/2",
           "/people/1",
           "/people/1#bio"
         ])
-        Assert.strictEquals(settled.length, 2)
-        Assert.strictEquals(root.model()?.route._tag, "Person")
+        assert.strictEqual(settled.length, 2)
+        assert.strictEqual(root.model()?.route._tag, "Person")
 
         // A malformed path resolves to the catch-all without loading a new page.
-        Assert.strictEquals(yield* router.navigate("/people/%"), "navigated")
+        assert.strictEqual(yield* router.navigate("/people/%"), "navigated")
         yield* TestHost.settle
-        Assert.strictEquals(root.model()?.route._tag, "NotFound")
-        Assert.equals(history.loaded(), [])
+        assert.strictEqual(root.model()?.route._tag, "NotFound")
+        assert.deepStrictEqual(history.loaded(), [])
       })
     )
   })
@@ -1316,13 +1318,13 @@ describe("Router", { concurrent: false }, () => {
         yield* router.navigate("javascript:alert(1)")
         yield* router.load(" Java\tScript:alert(1)")
         yield* router.retry({ _tag: "Load", href: "vbscript:msgbox(1)" })
-        Assert.equals(heard, [])
+        assert.deepStrictEqual(heard, [])
 
         yield* Scope.close(scope, Exit.void)
         yield* router.navigate("javascript:alert(1)")
         yield* router.load("java script:notes")
         yield* router.navigate("https://example.com/")
-        Assert.equals(history.loaded(), ["java script:notes", "https://example.com/"])
+        assert.deepStrictEqual(history.loaded(), ["java script:notes", "https://example.com/"])
       })
     )
   })
@@ -1385,10 +1387,10 @@ describe("Router", { concurrent: false }, () => {
         yield* TestHost.settle
         yield* router.navigate("/people/1")
         yield* TestHost.settle
-        Assert.strictEquals(root.text(), "down")
-        Assert.strictEquals(root.head<HtmlHead.HtmlHead>().title, "App")
+        assert.strictEqual(root.text(), "down")
+        assert.strictEqual(root.head<HtmlHead.HtmlHead>().title, "App")
         // The removed page's title is never announced.
-        Assert.equals(settled.map((done) => done.title), [
+        assert.deepStrictEqual(settled.map((done) => done.title), [
           "App",
           "App"
         ])
@@ -1464,8 +1466,8 @@ describe("Router", { concurrent: false }, () => {
         history.go(-1)
         yield* TestHost.settle
         // No mount message or view with a stale draft.
-        Assert.equals(views, ["a:a", "b:b", "a:a"])
-        Assert.strictEquals(root.get(Locator.tag("input")), input)
+        assert.deepStrictEqual(views, ["a:a", "b:b", "a:a"])
+        assert.strictEqual(root.get(Locator.tag("input")), input)
       })
     )
   })
@@ -1475,7 +1477,7 @@ describe("Router", { concurrent: false }, () => {
     return Effect.gen(function*() {
       const router = yield* Router.Router
       const first = yield* Stream.runHead(router.changes)
-      Assert.strictEquals(Option.getOrThrow(first).url, "/people/3")
+      assert.strictEqual(Option.getOrThrow(first).url, "/people/3")
     }).pipe(Effect.provide(layer))
   })
 
@@ -1501,7 +1503,7 @@ describe("Router", { concurrent: false }, () => {
       yield* router.replace(AppRoute.Home())
       history.go(-1)
       yield* Effect.yieldNow
-      Assert.equals(seen, [
+      assert.deepStrictEqual(seen, [
         "initial 0",
         "push 1",
         "push 2",
@@ -1511,15 +1513,15 @@ describe("Router", { concurrent: false }, () => {
         "replace 1",
         "pop 0"
       ])
-      Assert.strictEquals(router.location().index, 0)
+      assert.strictEqual(router.location().index, 0)
     }).pipe(Effect.scoped, Effect.provide(layer))
   })
 
   it.effect("Router.static is fixed at its URL", () =>
     Effect.gen(function*() {
       const router = yield* Router.Router
-      Assert.strictEquals(router.location().route._tag, "Person")
-      Assert.strictEquals(yield* router.push(AppRoute.Home()), "blocked")
+      assert.strictEqual(router.location().route._tag, "Person")
+      assert.strictEqual(yield* router.push(AppRoute.Home()), "blocked")
     }).pipe(Effect.provide(Router.static({ routes: AppRoute, url: "/old/4" }))))
 
   it.effect("reports the entries left and reached on a pop with the same URL and hash", () => {
@@ -1532,7 +1534,7 @@ describe("Router", { concurrent: false }, () => {
       events.length = 0
       yield* router.back
       yield* router.forward
-      Assert.equals(events, ["leave:1", "pop:0:#top", "leave:0", "pop:1:#top"])
+      assert.deepStrictEqual(events, ["leave:1", "pop:0:#top", "leave:0", "pop:1:#top"])
     }).pipe(
       Effect.provide(Router.make({
         routes: AppRoute,
@@ -1563,10 +1565,10 @@ describe("Router", { concurrent: false }, () => {
       base.push("/unknown", null)
       notify!("/unknown", null)
       const state = base.current().state
-      Assert.equals(left, [0])
+      assert.deepStrictEqual(left, [0])
 
       notify!("/unknown", state)
-      Assert.equals(left, [0])
+      assert.deepStrictEqual(left, [0])
     }).pipe(
       Effect.scoped,
       Effect.provide(Router.make({ routes: StrictRoute, history, onLeave: (index) => left.push(index) }))
@@ -1708,43 +1710,43 @@ describe("Router.patchSearch", { concurrent: false }, () => {
         yield* TestHost.settle
         click(root, "q=a")
         yield* TestHost.settle
-        Assert.equals(history.entries(), [
+        assert.deepStrictEqual(history.entries(), [
           "/search?q=a&utm_source=news"
         ])
         click(root, "page=2")
         yield* TestHost.settle
-        Assert.equals(history.entries(), [
+        assert.deepStrictEqual(history.entries(), [
           "/search?q=a&page=2&utm_source=news"
         ])
-        Assert.isTrue(root.text().includes("q=a page=2;"))
+        assert.isTrue(root.text().includes("q=a page=2;"))
         // undefined removes a param, or resets it to its default.
         click(root, "clear")
         yield* TestHost.settle
-        Assert.equals(history.entries(), ["/search?utm_source=news"])
-        Assert.equals(root.model()?.route, Routes.Search())
+        assert.deepStrictEqual(history.entries(), ["/search?utm_source=news"])
+        assert.deepStrictEqual(root.model()?.route, Routes.Search())
         // Two writers in one round trip both land: each patches the Router's search, not the held route.
         click(root, "both")
         yield* TestHost.settle
-        Assert.equals(history.entries(), [
+        assert.deepStrictEqual(history.entries(), [
           "/search?q=x&page=5&utm_source=news"
         ])
-        Assert.isTrue(root.text().includes("q=x page=5;"))
-        Assert.isTrue(
+        assert.isTrue(root.text().includes("q=x page=5;"))
+        assert.isTrue(
           root.text().includes(
             "outcomes navigated,navigated,navigated,navigated,navigated;"
           )
         )
         // The page keyed by its path stayed mounted.
-        Assert.strictEquals(mounts(root), 1)
+        assert.strictEqual(mounts(root), 1)
         // The first writer was superseded; the remaining navigations settle quietly.
-        Assert.equals(quietness(settled), [
+        assert.deepStrictEqual(quietness(settled), [
           "initial /search?utm_source=news&q=z quiet",
           "replace /search?q=a&utm_source=news quiet",
           "replace /search?q=a&page=2&utm_source=news quiet",
           "replace /search?utm_source=news quiet",
           "replace /search?q=x&page=5&utm_source=news quiet"
         ])
-        Assert.equals(yield* TestHost.problems, [])
+        assert.deepStrictEqual(yield* TestHost.problems, [])
       })
     )
   })
@@ -1759,16 +1761,16 @@ describe("Router.patchSearch", { concurrent: false }, () => {
         yield* TestHost.settle
         click(root, "push page=3")
         yield* TestHost.settle
-        Assert.equals(history.entries(), ["/search", "/search?page=3"])
+        assert.deepStrictEqual(history.entries(), ["/search", "/search?page=3"])
         history.go(-1)
         yield* TestHost.settle
-        Assert.isTrue(root.text().includes("q= page=1;"))
+        assert.isTrue(root.text().includes("q= page=1;"))
         history.go(1)
         yield* TestHost.settle
-        Assert.isTrue(root.text().includes("q= page=3;"))
+        assert.isTrue(root.text().includes("q= page=3;"))
         // The page kept its live Model through both pops.
-        Assert.strictEquals(mounts(root), 1)
-        Assert.isTrue(root.text().includes("outcomes navigated;"))
+        assert.strictEqual(mounts(root), 1)
+        assert.isTrue(root.text().includes("outcomes navigated;"))
         // A replace to the same path is quiet; a push to the same path, as a link, stays loud.
         yield* router.navigate("/search?page=4", { replace: true })
         yield* TestHost.settle
@@ -1779,7 +1781,7 @@ describe("Router.patchSearch", { concurrent: false }, () => {
         yield* TestHost.settle
         history.go(-1)
         yield* TestHost.settle
-        Assert.equals(quietness(settled), [
+        assert.deepStrictEqual(quietness(settled), [
           "initial /search quiet",
           "push /search?page=3 quiet",
           "pop /search quiet",
@@ -1797,32 +1799,32 @@ describe("Router.patchSearch", { concurrent: false }, () => {
     Effect.gen(function*() {
       const router = yield* Router.Router
       const item1 = Routes.Item({ params: { id: 1 } })
-      Assert.strictEquals(
+      assert.strictEqual(
         yield* router.patchSearch(item1, { tab: "a" }),
         "navigated"
       )
-      Assert.strictEquals(router.location().url, "/items/1?tab=a")
+      assert.strictEqual(router.location().url, "/items/1?tab=a")
       yield* router.navigate("/items/2")
-      Assert.strictEquals(
+      assert.strictEqual(
         yield* router.patchSearch(item1, { tab: "b" }),
         "stale"
       )
-      Assert.strictEquals(yield* router.patchSearch(Routes.Home(), {}), "stale")
-      Assert.strictEquals(router.location().url, "/items/2")
+      assert.strictEqual(yield* router.patchSearch(Routes.Home(), {}), "stale")
+      assert.strictEqual(router.location().url, "/items/2")
       // A patch that changes nothing is no navigation.
       const seq = router.location().seq
-      Assert.strictEquals(
+      assert.strictEqual(
         yield* router.patchSearch(Routes.Item({ params: { id: 2 } }), {
           tab: undefined
         }),
         "navigated"
       )
-      Assert.strictEquals(router.location().seq, seq)
+      assert.strictEqual(router.location().seq, seq)
       // The static Router changes nothing.
       const fixed = yield* Router.Router.pipe(
         Effect.provide(Router.static({ routes: Routes, url: "/items/1" }))
       )
-      Assert.strictEquals(
+      assert.strictEqual(
         yield* fixed.patchSearch(item1, { tab: "a" }),
         "blocked"
       )
@@ -1842,29 +1844,29 @@ describe("Router.patchSearch", { concurrent: false }, () => {
         yield* TestHost.settle
         click(root, "push page=3")
         yield* TestHost.settle
-        Assert.equals(history.entries(), [
+        assert.deepStrictEqual(history.entries(), [
           "/search?q=a",
           "/search?q=a&page=3"
         ])
-        Assert.isTrue(root.text().includes("outcomes navigated,navigated;"))
+        assert.isTrue(root.text().includes("outcomes navigated,navigated;"))
         // Back within the page isn't reverted.
         history.go(-1)
         yield* TestHost.settle
-        Assert.strictEquals(history.index(), 0)
-        Assert.isTrue(root.text().includes("q=a page=1;"))
+        assert.strictEqual(history.index(), 0)
+        assert.isTrue(root.text().includes("q=a page=1;"))
         // Leaving the page is still blocked.
-        Assert.strictEquals(yield* router.push(Routes.Home()), "blocked")
-        Assert.strictEquals(
+        assert.strictEqual(yield* router.push(Routes.Home()), "blocked")
+        assert.strictEqual(
           yield* router.replace(Routes.Search({ search: { q: "b" } })),
           "blocked"
         )
-        Assert.equals(quietness(settled), [
+        assert.deepStrictEqual(quietness(settled), [
           "initial /search quiet",
           "replace /search?q=a quiet",
           "push /search?q=a&page=3 quiet",
           "pop /search?q=a quiet"
         ])
-        Assert.equals(yield* TestHost.problems, [])
+        assert.deepStrictEqual(yield* TestHost.problems, [])
       })
     )
   })
@@ -1883,14 +1885,14 @@ describe("Router.patchSearch", { concurrent: false }, () => {
         click(root, "q=a")
         yield* Effect.exit(TestHost.settle)
         const lost = yield* TestHost.expectProblem("PatchSearchLostBlock")
-        Assert.equals(
+        assert.deepStrictEqual(
           lost.map((problem) => (problem as Router.PatchSearchLostBlock).keys),
           [["draft"]]
         )
         // Without a block, nothing is reported.
         click(root, "page=2")
         yield* TestHost.settle
-        Assert.equals(yield* TestHost.problems, [])
+        assert.deepStrictEqual(yield* TestHost.problems, [])
       })
     )
   })
@@ -1901,26 +1903,26 @@ describe("Router.patchSearch", { concurrent: false }, () => {
     return Effect.gen(function*() {
       const router = yield* Router.Router
       const held = Routes.Search({ search: { q: "a" } })
-      Assert.equals(history.entries(), ["#/search?utm=1&q=a"])
-      Assert.strictEquals(
+      assert.deepStrictEqual(history.entries(), ["#/search?utm=1&q=a"])
+      assert.strictEqual(
         yield* router.patchSearch(held, { page: 2 }),
         "navigated"
       )
-      Assert.equals(history.entries(), ["#/search?q=a&page=2&utm=1"])
-      Assert.strictEquals(
+      assert.deepStrictEqual(history.entries(), ["#/search?q=a&page=2&utm=1"])
+      assert.strictEqual(
         yield* router.patchSearch(held, { q: undefined }, { history: "push" }),
         "navigated"
       )
-      Assert.equals(history.entries(), [
+      assert.deepStrictEqual(history.entries(), [
         "#/search?q=a&page=2&utm=1",
         "#/search?page=2&utm=1"
       ])
-      Assert.equals(
+      assert.deepStrictEqual(
         router.location().route,
         Routes.Search({ search: { page: 2 } })
       )
       yield* router.navigate("#/items/1")
-      Assert.strictEquals(yield* router.patchSearch(held, { page: 3 }), "stale")
+      assert.strictEqual(yield* router.patchSearch(held, { page: 3 }), "stale")
     }).pipe(
       Effect.provide(Router.memory({ routes: Routes, history })),
       Effect.ensuring(Effect.sync(() => Routes.setBase("")))
@@ -1967,14 +1969,14 @@ describe("Router.prefetch", { concurrent: false }, () => {
         const before = root.fetches().length
         yield* router.intent("/walk")
         // The page's read and its component child's. The feature is skipped, and so is the note behind a provide.
-        Assert.equals(fetched(root).slice(before), [
+        assert.deepStrictEqual(fetched(root).slice(before), [
           ["GetPerson{\"id\":1}", "prefetch"],
           ["GetPerson{\"id\":2}", "prefetch"]
         ])
         const missing = yield* TestHost.expectProblem(
           "PrefetchQueryNotProvided"
         )
-        Assert.equals(
+        assert.deepStrictEqual(
           missing.map((
             problem
           ) => [
@@ -1985,7 +1987,7 @@ describe("Router.prefetch", { concurrent: false }, () => {
         )
         // A throw stops that page's walk only, after its queries ran.
         yield* router.intent("/broken")
-        Assert.equals(
+        assert.deepStrictEqual(
           fetched(root).slice(before + 2).map(([key]) => key),
           [
             "GetPerson{\"id\":3}",
@@ -1993,7 +1995,7 @@ describe("Router.prefetch", { concurrent: false }, () => {
           ]
         )
         const threw = yield* TestHost.expectProblem("PrefetchThrew")
-        Assert.equals(
+        assert.deepStrictEqual(
           threw.map((problem) => (problem as Router.PrefetchThrew).page),
           ["Broken"]
         )
@@ -2003,10 +2005,10 @@ describe("Router.prefetch", { concurrent: false }, () => {
         // Within 30 seconds the declaration doesn't run again, so nothing is reported.
         yield* TestClock.adjust("29 seconds")
         yield* router.intent("/walk")
-        Assert.equals(tags(yield* TestHost.problems), [])
+        assert.deepStrictEqual(tags(yield* TestHost.problems), [])
         yield* TestClock.adjust("1 second")
         yield* router.intent("/walk")
-        Assert.strictEquals(
+        assert.strictEqual(
           (yield* TestHost.expectProblem("PrefetchQueryNotProvided")).length,
           1
         )
@@ -2026,17 +2028,17 @@ describe("Router.prefetch", { concurrent: false }, () => {
         yield* router.navigate("/people/2")
         yield* TestHost.settle
         // The page found its entry fetched by the prefetch, and nothing was reported.
-        Assert.equals(Prefetching.probe.seen, ["/people/1"])
+        assert.deepStrictEqual(Prefetching.probe.seen, ["/people/1"])
         yield* router.back
         yield* TestHost.settle
-        Assert.equals(
+        assert.deepStrictEqual(
           fetched(root).filter(([key]) => key !== "GetPerson{\"id\":0}"),
           [
             ["GetPerson{\"id\":1}", "watch"],
             ["GetPerson{\"id\":2}", "prefetch"]
           ]
         )
-        Assert.equals(Prefetching.probe.seen, ["/people/1"])
+        assert.deepStrictEqual(Prefetching.probe.seen, ["/people/1"])
       })
     ))
 
@@ -2053,7 +2055,7 @@ describe("Router.prefetch", { concurrent: false }, () => {
         const unwatched = yield* TestHost.expectProblem(
           "PrefetchEntryNotWatched"
         )
-        Assert.equals(
+        assert.deepStrictEqual(
           unwatched.map((
             problem
           ) => [
@@ -2068,7 +2070,7 @@ describe("Router.prefetch", { concurrent: false }, () => {
         const unmounted = yield* TestHost.expectProblem(
           "PrefetchPageNotMounted"
         )
-        Assert.equals(
+        assert.deepStrictEqual(
           unmounted.map((problem) => (problem as Router.PrefetchPageNotMounted).page),
           ["Detail"]
         )
@@ -2081,7 +2083,7 @@ describe("Router.prefetch", { concurrent: false }, () => {
           Effect.catchTag("ChildFailed", () => Effect.void)
         )
         yield* TestHost.expectFailure("/App/Failing[/failing]")
-        Assert.equals(tags(yield* TestHost.problems), [])
+        assert.deepStrictEqual(tags(yield* TestHost.problems), [])
       })
     ))
 
@@ -2096,24 +2098,24 @@ describe("Router.prefetch", { concurrent: false }, () => {
         yield* TestHost.settle
         // A search the routes don't declare doesn't change the printed route.
         yield* router.intent("/people/1?unused=a")
-        Assert.equals(Prefetching.probe.seen, [])
+        assert.deepStrictEqual(Prefetching.probe.seen, [])
         yield* router.intent("/people/2?unused=a")
         yield* router.intent("/people/2?unused=b")
         yield* router.intent("/people/2")
-        Assert.equals(Prefetching.probe.seen, ["/people/1"])
+        assert.deepStrictEqual(Prefetching.probe.seen, ["/people/1"])
         // A push records its run under the printed route too.
         yield* router.navigate("/people/4?unused=a")
         yield* TestHost.settle
         yield* router.navigate("/")
         yield* TestHost.settle
         yield* router.intent("/people/4")
-        Assert.equals(Prefetching.probe.seen, [
+        assert.deepStrictEqual(Prefetching.probe.seen, [
           "/people/1",
           "/people/1"
         ])
         yield* TestClock.adjust("30 seconds")
         yield* router.intent("/people/4?unused=b")
-        Assert.equals(Prefetching.probe.seen, [
+        assert.deepStrictEqual(Prefetching.probe.seen, [
           "/people/1",
           "/people/1",
           "/"
@@ -2131,9 +2133,9 @@ describe("Router.prefetch", { concurrent: false }, () => {
         yield* router.navigate("/people/2")
         yield* router.navigate("/people/3")
         yield* TestHost.settle
-        Assert.strictEquals(router.location().url, "/people/3")
-        Assert.defined(root.model())
-        Assert.equals(tags(yield* TestHost.problems), [])
+        assert.strictEqual(router.location().url, "/people/3")
+        assert.isDefined(root.model())
+        assert.deepStrictEqual(tags(yield* TestHost.problems), [])
       })
     ))
 
@@ -2150,14 +2152,14 @@ describe("Router.prefetch", { concurrent: false }, () => {
         // A replace stays on the page: no declaration runs.
         yield* router.patchSearch(held, { tab: "a" })
         yield* TestHost.settle
-        Assert.equals(Prefetching.probe.seen, [])
+        assert.deepStrictEqual(Prefetching.probe.seen, [])
         yield* router.patchSearch(held, { tab: "b" }, { history: "push" })
         yield* Effect.exit(TestHost.settle)
-        Assert.equals(Prefetching.probe.seen, ["/people/7?tab=a"])
+        assert.deepStrictEqual(Prefetching.probe.seen, ["/people/7?tab=a"])
         const unwatched = yield* TestHost.expectProblem(
           "PrefetchEntryNotWatched"
         )
-        Assert.equals(
+        assert.deepStrictEqual(
           unwatched.map((problem) => (problem as Router.PrefetchEntryNotWatched).logKey),
           ["{\"id\":70}"]
         )
@@ -2183,7 +2185,7 @@ describe("Router.prefetch", { concurrent: false }, () => {
         })
         yield* TestHost.mount(Twice, {})
         const error = yield* Effect.flip(TestHost.settle)
-        Assert.strictEquals(error._tag, "RootCrashed")
+        assert.strictEqual(error._tag, "RootCrashed")
       })
     ))
 
@@ -2248,12 +2250,12 @@ describe("Router.prefetch", { concurrent: false }, () => {
       yield* TestHost.settle
       yield* router.intent("/detail")
       yield* TestHost.settle
-      Assert.strictEquals(runs, 1)
-      Assert.isUndefined(root.entry(GetDetail, {}))
+      assert.strictEqual(runs, 1)
+      assert.isUndefined(root.entry(GetDetail, {}))
       yield* router.push(ScopedRoutes.Detail())
       yield* TestHost.settle
-      Assert.strictEquals(root.text(), "detail 1")
-      Assert.strictEquals(runs, 1)
+      assert.strictEqual(root.text(), "detail 1")
+      assert.strictEqual(runs, 1)
     }).pipe(
       Effect.provide(Router.memory({ routes: ScopedRoutes, url: "/" })),
       Effect.provide(TestHost.layer())
@@ -2344,21 +2346,21 @@ describe("Router.prefetch", { concurrent: false }, () => {
         const root = yield* mountLazy
         yield* TestHost.settle
         yield* router.intent("/people/1")
-        Assert.equals(fetched(root), [])
+        assert.deepStrictEqual(fetched(root), [])
         releasePage()
         yield* macrotask
-        Assert.equals(fetched(root), [["GetPerson{\"id\":1}", "prefetch"]])
+        assert.deepStrictEqual(fetched(root), [["GetPerson{\"id\":1}", "prefetch"]])
         releaseCard()
         yield* macrotask
-        Assert.equals(fetched(root), [
+        assert.deepStrictEqual(fetched(root), [
           ["GetPerson{\"id\":1}", "prefetch"],
           ["GetPerson{\"id\":101}", "prefetch"]
         ])
         yield* router.navigate("/people/1")
         yield* TestHost.settle
-        Assert.strictEquals(root.text(), "Card")
-        Assert.equals(tags(yield* TestHost.problems), [])
-        Assert.strictEquals(fetched(root).length, 2)
+        assert.strictEqual(root.text(), "Card")
+        assert.deepStrictEqual(tags(yield* TestHost.problems), [])
+        assert.strictEqual(fetched(root).length, 2)
       })
     ))
 
@@ -2373,13 +2375,13 @@ describe("Router.prefetch", { concurrent: false }, () => {
         yield* router.navigate("/people/2")
         yield* TestHost.TestHost.useSync((host) => host.drain(host.budget))
         yield* macrotask
-        Assert.strictEquals(root.text(), "loading")
-        Assert.equals(tags(yield* TestHost.problems), [])
+        assert.strictEqual(root.text(), "loading")
+        assert.deepStrictEqual(tags(yield* TestHost.problems), [])
         releasePage()
         releaseCard()
         yield* TestHost.settle
-        Assert.strictEquals(root.text(), "Card")
-        Assert.equals(tags(yield* TestHost.problems), [])
+        assert.strictEqual(root.text(), "Card")
+        assert.deepStrictEqual(tags(yield* TestHost.problems), [])
       })
     ))
 
@@ -2397,7 +2399,7 @@ describe("Router.prefetch", { concurrent: false }, () => {
         releaseCard()
         yield* TestHost.settle
         // One walk and one mount.
-        Assert.strictEquals(inits.count, 2)
+        assert.strictEqual(inits.count, 2)
       })
     ))
 
@@ -2416,7 +2418,7 @@ describe("Router.prefetch", { concurrent: false }, () => {
         releaseCard()
         yield* TestHost.settle
         // The mount fetches person 1 itself. Person 11 is only the click's.
-        Assert.equals(
+        assert.deepStrictEqual(
           fetched(root).find(([entry]) => entry === "GetPerson{\"id\":11}"),
           ["GetPerson{\"id\":11}", "prefetch"]
         )
@@ -2526,31 +2528,31 @@ describe("Router.prefetch", { concurrent: false }, () => {
       // Hold Home until the declared prefetch settles. The dependent query adds no wait.
       yield* router.push(HeldRoutes.Person({ params: { id: 1 } }))
       yield* TestHost.settle
-      Assert.strictEquals(root.text(), "Home")
-      Assert.strictEquals(fetches, 1)
+      assert.strictEqual(root.text(), "Home")
+      assert.strictEqual(fetches, 1)
       yield* Deferred.succeed(pending.get(1)!, "Person 1")
       yield* TestHost.settle
-      Assert.strictEquals(root.text(), "Person 1")
-      Assert.equals(root.model()?.outcomes, ["ready"])
+      assert.strictEqual(root.text(), "Person 1")
+      assert.deepStrictEqual(root.model()?.outcomes, ["ready"])
 
       // A failure settles the wait.
       yield* router.push(HeldRoutes.Person({ params: { id: 2 } }))
       yield* TestHost.settle
       yield* Deferred.fail(pending.get(2)!, "boom")
       yield* TestHost.settle
-      Assert.equals(root.model()?.outcomes, ["ready", "ready"])
+      assert.deepStrictEqual(root.model()?.outcomes, ["ready", "ready"])
 
       // Back to a stale route refetches and waits for it.
       yield* TestClock.adjust("5 seconds")
       const beforeBack = fetches
       yield* router.back
       yield* TestHost.settle
-      Assert.strictEquals(fetches, beforeBack + 1)
-      Assert.equals(root.model()?.outcomes, ["ready", "ready"])
+      assert.strictEqual(fetches, beforeBack + 1)
+      assert.deepStrictEqual(root.model()?.outcomes, ["ready", "ready"])
       yield* Deferred.succeed(pending.get(1)!, "Person 1 fresh")
       yield* TestHost.settle
-      Assert.strictEquals(root.text(), "Person 1 fresh")
-      Assert.equals(root.model()?.outcomes, ["ready", "ready", "ready"])
+      assert.strictEqual(root.text(), "Person 1 fresh")
+      assert.deepStrictEqual(root.model()?.outcomes, ["ready", "ready", "ready"])
 
       // A timeout releases the hold while the prefetch continues.
       yield* router.push(HeldRoutes.Person({ params: { id: 3 } }))
@@ -2558,12 +2560,12 @@ describe("Router.prefetch", { concurrent: false }, () => {
       const beforeTimeout = fetches
       yield* TestClock.adjust("1 second")
       yield* TestHost.settle
-      Assert.equals(root.model()?.outcomes, ["ready", "ready", "ready", "timedOut"])
-      Assert.strictEquals(root.text(), "loading")
+      assert.deepStrictEqual(root.model()?.outcomes, ["ready", "ready", "ready", "timedOut"])
+      assert.strictEqual(root.text(), "loading")
       yield* Deferred.succeed(pending.get(3)!, "Person 3")
       yield* TestHost.settle
-      Assert.strictEquals(root.text(), "Person 3")
-      Assert.strictEquals(fetches, beforeTimeout)
+      assert.strictEqual(root.text(), "Person 3")
+      assert.strictEqual(fetches, beforeTimeout)
     }).pipe(
       Effect.provide(LoadPerson.layer),
       Effect.provide(LoadExtra.layer),
@@ -2648,25 +2650,25 @@ describe("Router.prefetch", { concurrent: false }, () => {
 
       const fiber = yield* Effect.forkChild(router.awaitPrefetch(LazyRoutes.Person({ params: { id: 1 } })))
       yield* TestHost.settle
-      Assert.isUndefined(fiber.pollUnsafe())
+      assert.isUndefined(fiber.pollUnsafe())
 
       pageGate.release()
       yield* macrotask
       yield* TestHost.settle
-      Assert.isUndefined(fiber.pollUnsafe())
+      assert.isUndefined(fiber.pollUnsafe())
 
       yield* Deferred.succeed(pending.get(1)!, "P1")
       yield* TestHost.settle
-      Assert.isUndefined(fiber.pollUnsafe())
+      assert.isUndefined(fiber.pollUnsafe())
 
       childGate.release()
       yield* macrotask
       yield* TestHost.settle
-      Assert.isUndefined(fiber.pollUnsafe())
+      assert.isUndefined(fiber.pollUnsafe())
 
       yield* Deferred.succeed(pending.get(101)!, "P101")
       yield* TestHost.settle
-      Assert.isExitSuccess(yield* Fiber.await(fiber))
+      assert.isTrue(Exit.isSuccess(yield* Fiber.await(fiber)))
     }).pipe(
       Effect.provide(LazyPersonQuery.layer),
       Effect.provide(Router.memory({ routes: LazyRoutes, url: "/" })),
@@ -2727,25 +2729,25 @@ describe("Router.prefetch", { concurrent: false }, () => {
       // Settle the navigation's fetch before waiting, even though it is immediately stale.
       yield* router.push(JoinRoutes.Person({ params: { id: 1 } }))
       yield* TestHost.settle
-      Assert.strictEquals(fetches, 1)
+      assert.strictEqual(fetches, 1)
       // Mounting a watcher starts a new fetch without reopening the navigation's wait.
       root.send({ declaring: true, watching: true })
       yield* TestHost.settle
-      Assert.strictEquals(fetches, 2)
+      assert.strictEqual(fetches, 2)
       const joined = yield* Effect.forkChild(router.awaitPrefetch(JoinRoutes.Person({ params: { id: 1 } })))
       yield* TestHost.settle
-      Assert.defined(joined.pollUnsafe())
-      Assert.strictEquals(fetches, 2)
+      assert.isDefined(joined.pollUnsafe())
+      assert.strictEqual(fetches, 2)
       root.send({ declaring: true, watching: false })
 
       // Removing the declarer ends its part of a wait, and leaves the fetch running.
       const removed = yield* Effect.forkChild(router.awaitPrefetch(JoinRoutes.Person({ params: { id: 2 } })))
       yield* TestHost.settle
-      Assert.strictEquals(fetches, 3)
-      Assert.isUndefined(removed.pollUnsafe())
+      assert.strictEqual(fetches, 3)
+      assert.isUndefined(removed.pollUnsafe())
       root.send({ declaring: false, watching: false })
       yield* TestHost.settle
-      Assert.isExitSuccess(yield* Fiber.await(removed))
+      assert.isTrue(Exit.isSuccess(yield* Fiber.await(removed)))
 
       // Waiting starts a walk for declarations mounted after navigation.
       yield* router.push(JoinRoutes.Person({ params: { id: 3 } }))
@@ -2754,10 +2756,10 @@ describe("Router.prefetch", { concurrent: false }, () => {
       yield* TestHost.settle
       const late = yield* Effect.forkChild(router.awaitPrefetch(JoinRoutes.Person({ params: { id: 3 } })))
       yield* TestHost.settle
-      Assert.strictEquals(fetches, 4)
-      Assert.isUndefined(late.pollUnsafe())
+      assert.strictEqual(fetches, 4)
+      assert.isUndefined(late.pollUnsafe())
       yield* Deferred.succeed(slow, "slow")
-      Assert.isExitSuccess(yield* Fiber.await(late))
+      assert.isTrue(Exit.isSuccess(yield* Fiber.await(late)))
     }).pipe(
       Effect.provide(FirstFast.layer),
       Effect.provide(Router.memory({ routes: JoinRoutes, url: "/" })),
@@ -2840,11 +2842,11 @@ describe("Router.prefetch", { concurrent: false }, () => {
         yield* TestHost.settle
         yield* router.intent("/people/5")
         yield* TestHost.settle
-        Assert.equals(fetched(root), [["GetPerson{\"id\":17}", "prefetch"]])
+        assert.deepStrictEqual(fetched(root), [["GetPerson{\"id\":17}", "prefetch"]])
         yield* router.navigate("/people/5")
         yield* TestHost.settle
-        Assert.strictEquals(root.text(), "5:Person 17")
-        Assert.strictEquals(fetched(root).length, 1)
+        assert.strictEqual(root.text(), "5:Person 17")
+        assert.strictEqual(fetched(root).length, 1)
       }).pipe(Effect.provide(AtomRegistry.layer))
     )
   })
@@ -2890,11 +2892,11 @@ describe("Router.prefetch", { concurrent: false }, () => {
         yield* TestHost.settle
         yield* router.intent("/people/3")
         yield* TestHost.settle
-        Assert.equals(fetched(root), [])
+        assert.deepStrictEqual(fetched(root), [])
         yield* router.navigate("/people/3")
         yield* TestHost.settle
-        Assert.strictEquals(root.text(), "Person 3")
-        Assert.equals(fetched(root), [["GetPerson{\"id\":3}", "watch"]])
+        assert.strictEqual(root.text(), "Person 3")
+        assert.deepStrictEqual(fetched(root), [["GetPerson{\"id\":3}", "watch"]])
       })
     )
   })
@@ -2985,30 +2987,30 @@ describe("Router throttle", { concurrent: false }, () => {
       yield* replaceQuery("ab")
       yield* replaceQuery("abc")
       // The Router moved at once; the history has the first write only.
-      Assert.strictEquals(router.location().url, "/search?q=abc")
-      Assert.equals(t.writes, ["replace /search?q=a"])
+      assert.strictEqual(router.location().url, "/search?q=abc")
+      assert.deepStrictEqual(t.writes, ["replace /search?q=a"])
       yield* TestClock.adjust("199 millis")
-      Assert.equals(t.writes, ["replace /search?q=a"])
+      assert.deepStrictEqual(t.writes, ["replace /search?q=a"])
       yield* TestClock.adjust("1 millis")
-      Assert.equals(t.writes, [
+      assert.deepStrictEqual(t.writes, [
         "replace /search?q=a",
         "replace /search?q=abc"
       ])
       // The deferred write carries the entry's state.
-      Assert.equals(t.inner.current(), {
+      assert.deepStrictEqual(t.inner.current(), {
         url: "/search?q=abc",
         state: { "effect/ui": { index: 0 } }
       })
       // The write it made starts another interval.
       yield* replaceQuery("abcd")
-      Assert.strictEquals(t.writes.length, 2)
+      assert.strictEqual(t.writes.length, 2)
       yield* TestClock.adjust("200 millis")
-      Assert.equals(t.writes.slice(2), ["replace /search?q=abcd"])
+      assert.deepStrictEqual(t.writes.slice(2), ["replace /search?q=abcd"])
       // Once an interval passes with nothing to write, the next write is immediate again.
       yield* TestClock.adjust("1 second")
       yield* replaceQuery("x")
-      Assert.equals(t.writes.slice(3), ["replace /search?q=x"])
-      Assert.equals(t.problems, [])
+      assert.deepStrictEqual(t.writes.slice(3), ["replace /search?q=x"])
+      assert.deepStrictEqual(t.problems, [])
     }))
   })
 
@@ -3075,9 +3077,9 @@ describe("Router throttle", { concurrent: false }, () => {
         yield* replaceQuery("a")
         yield* replaceQuery("ab")
         yield* trigger(t)
-        Assert.equals(t.writes, ["replace /search?q=a", ...expected])
+        assert.deepStrictEqual(t.writes, ["replace /search?q=a", ...expected])
         yield* TestClock.adjust("1 second")
-        Assert.equals(t.writes, ["replace /search?q=a", ...expected])
+        assert.deepStrictEqual(t.writes, ["replace /search?q=a", ...expected])
       }))
     })
   }
@@ -3092,10 +3094,10 @@ describe("Router throttle", { concurrent: false }, () => {
       t.writes.length = 0
       // The back button: the history moves, then reports the entry it landed on.
       t.inner.go(-1)
-      Assert.strictEquals(router.location().url, "/other")
+      assert.strictEqual(router.location().url, "/other")
       yield* TestClock.adjust("1 second")
-      Assert.equals(t.writes, [])
-      Assert.equals(t.inner.entries(), ["/other", "/search?q=a"])
+      assert.deepStrictEqual(t.writes, [])
+      assert.deepStrictEqual(t.inner.entries(), ["/other", "/search?q=a"])
     }))
   })
 
@@ -3112,11 +3114,11 @@ describe("Router throttle", { concurrent: false }, () => {
       t.writes.length = 0
       // The back button, while blocked: the Router moves the history forward again.
       t.inner.go(-1)
-      Assert.strictEquals(router.location().url, "/search?q=ab")
+      assert.strictEqual(router.location().url, "/search?q=ab")
       yield* TestClock.adjust("200 millis")
-      Assert.equals(t.writes, ["go 1", "replace /search?q=ab"])
-      Assert.equals(t.inner.entries(), ["/other", "/search?q=ab"])
-      Assert.strictEquals(t.inner.current().url, "/search?q=ab")
+      assert.deepStrictEqual(t.writes, ["go 1", "replace /search?q=ab"])
+      assert.deepStrictEqual(t.inner.entries(), ["/other", "/search?q=ab"])
+      assert.strictEqual(t.inner.current().url, "/search?q=ab")
     }))
   })
 
@@ -3128,11 +3130,11 @@ describe("Router throttle", { concurrent: false }, () => {
     })).pipe(
       Effect.tap(() =>
         Effect.sync(() => {
-          Assert.equals(t.writes, [
+          assert.deepStrictEqual(t.writes, [
             "replace /search?q=a",
             "replace /search?q=ab"
           ])
-          Assert.equals(t.cleanups, ["flushOn"])
+          assert.deepStrictEqual(t.cleanups, ["flushOn"])
         })
       )
     )
@@ -3142,15 +3144,15 @@ describe("Router throttle", { concurrent: false }, () => {
     const t = throttled("/search", (url) => url.includes("q=b"))
     return t.run(Effect.gen(function*() {
       const router = yield* Router.Router
-      Assert.strictEquals(yield* replaceQuery("b"), "navigated")
-      Assert.strictEquals(router.location().url, "/search?q=b")
+      assert.strictEqual(yield* replaceQuery("b"), "navigated")
+      assert.strictEqual(router.location().url, "/search?q=b")
       yield* replaceQuery("bc")
       yield* TestClock.adjust("200 millis")
-      Assert.equals(t.writes, [
+      assert.deepStrictEqual(t.writes, [
         "replace /search?q=b",
         "replace /search?q=bc"
       ])
-      Assert.equals(
+      assert.deepStrictEqual(
         t.problems.map((
           problem
         ) => [problem._tag, (problem as Router.HistoryWriteFailed).url]),
@@ -3159,8 +3161,8 @@ describe("Router throttle", { concurrent: false }, () => {
           ["HistoryWriteFailed", "/search?q=bc"]
         ]
       )
-      Assert.instanceOf(t.problems[0], Router.HistoryWriteFailed)
-      Assert.strictEquals(router.location().url, "/search?q=bc")
+      assert.instanceOf(t.problems[0], Router.HistoryWriteFailed)
+      assert.strictEqual(router.location().url, "/search?q=bc")
     }))
   })
 
@@ -3169,9 +3171,9 @@ describe("Router throttle", { concurrent: false }, () => {
     const problems: Array<Query.Problem.Any> = []
     return Effect.gen(function*() {
       const router = yield* Router.Router
-      Assert.strictEquals(yield* replaceQuery("a"), "navigated")
-      Assert.strictEquals(router.location().url, "/search?q=a")
-      Assert.equals(problems.map((problem) => problem._tag), [
+      assert.strictEqual(yield* replaceQuery("a"), "navigated")
+      assert.strictEqual(router.location().url, "/search?q=a")
+      assert.deepStrictEqual(problems.map((problem) => problem._tag), [
         "HistoryWriteFailed"
       ])
     }).pipe(
@@ -3187,9 +3189,9 @@ describe("Router throttle", { concurrent: false }, () => {
     return Effect.gen(function*() {
       yield* replaceQuery("a")
       yield* replaceQuery("ab")
-      Assert.equals(history.entries(), ["/search?q=ab"])
+      assert.deepStrictEqual(history.entries(), ["/search?q=ab"])
       yield* replaceQuery("abc")
-      Assert.equals(history.entries(), ["/search?q=abc"])
+      assert.deepStrictEqual(history.entries(), ["/search?q=abc"])
     }).pipe(Effect.provide(Router.memory({ routes: Routes, history })))
   })
 
@@ -3258,9 +3260,9 @@ describe("Router throttle", { concurrent: false }, () => {
       yield* Fiber.join(first)
       yield* Fiber.join(existing)
       yield* Fiber.join(late!)
-      Assert.equals(firstSeqs, [0, 1, 2, 3, 4])
-      Assert.equals(existingSeqs, [0, 1, 2, 3, 4, 4])
-      Assert.equals(lateSeqs, [3, 4, 4])
+      assert.deepStrictEqual(firstSeqs, [0, 1, 2, 3, 4])
+      assert.deepStrictEqual(existingSeqs, [0, 1, 2, 3, 4, 4])
+      assert.deepStrictEqual(lateSeqs, [3, 4, 4])
     }).pipe(
       Effect.scoped,
       Effect.provide(

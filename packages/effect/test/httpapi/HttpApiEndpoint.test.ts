@@ -1,7 +1,6 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Schema } from "effect"
 import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiSchema, OpenApi } from "effect/http-api"
-import { Assert } from "effect/testing"
 
 const Events = Schema.Struct({
   event: Schema.Literal("user.created"),
@@ -21,51 +20,50 @@ describe("HttpApiEndpoint", () => {
     })
     const schema = endpoint.query as typeof endpoint["~Query"]
 
-    Assert.equals(Schema.encodeSync(schema)({ search: undefined, absent: undefined }), {})
-    Assert.equals(Schema.encodeSync(schema)({ search: "value" }), { search: "value" })
+    assert.deepStrictEqual(Schema.encodeSync(schema)({ search: undefined, absent: undefined }), {})
+    assert.deepStrictEqual(Schema.encodeSync(schema)({ search: "value" }), { search: "value" })
   })
 
   it("stores the supplied identifier", () => {
     const endpoint = HttpApiEndpoint.get("getUser", "/users/:id")
 
-    Assert.strictEquals(endpoint.identifier, "getUser")
+    assert.strictEqual(endpoint.identifier, "getUser")
   })
 
   it("can be extended as a class", () => {
     const endpoint = HttpApiEndpoint.get("getUser", "/users/:id")
     class GetUser extends endpoint {}
 
-    Assert.strictEquals(typeof endpoint, "function")
-    Assert.strictEquals(GetUser.name, "GetUser")
-    Assert.strictEquals(GetUser.identifier, "getUser")
-    Assert.isTrue(HttpApiEndpoint.isHttpApiEndpoint(GetUser))
+    assert.strictEqual(typeof endpoint, "function")
+    assert.strictEqual(GetUser.name, "GetUser")
+    assert.strictEqual(GetUser.identifier, "getUser")
+    assert.isTrue(HttpApiEndpoint.isHttpApiEndpoint(GetUser))
 
     const prefixed = GetUser.prefix("/v1")
-    Assert.strictEquals(prefixed.identifier, "getUser")
-    Assert.strictEquals(prefixed.path, "/v1/users/:id")
+    assert.strictEqual(prefixed.identifier, "getUser")
+    assert.strictEqual(prefixed.path, "/v1/users/:id")
   })
 })
 
 describe("HttpApiEndpoint path parameter validation", () => {
   it("rejects undeclared segment-leading parameters on explicit closed params", () => {
-    Assert.match(
-      Assert.throws(() =>
+    assert.throws(
+      () =>
         HttpApiEndpoint.get("getPost", "/users/:userId/posts/:postId", {
           params: { userId: Schema.NumberFromString } as any
-        }), Error).message,
+        }),
       /HttpApiEndpoint "getPost" \(GET \/users\/:userId\/posts\/:postId\): missing path parameter ":postId" in params schema/
     )
-    Assert.match(
-      Assert.throws(() => HttpApiEndpoint.get("getPost", "/users/:userId/posts/:postId", { params: {} as any }), Error)
-        .message,
+    assert.throws(
+      () => HttpApiEndpoint.get("getPost", "/users/:userId/posts/:postId", { params: {} as any }),
       /missing path parameters ":userId", ":postId" in params schema/
     )
-    Assert.match(
-      Assert.throws(() =>
+    assert.throws(
+      () =>
         HttpApiEndpoint.get("getPost", "/users/:userId/posts/:postId", {
           disableCodecs: true,
           params: Schema.Struct({ userId: Schema.String }) as any
-        }), Error).message,
+        }),
       /missing path parameter ":postId"/
     )
 
@@ -81,30 +79,22 @@ describe("HttpApiEndpoint path parameter validation", () => {
         ["/files/:id.json", "\":id\""]
       ] as const
     ) {
-      Assert.match(
-        Assert.throws(() => HttpApiEndpoint.get("ep", path as any, { params: {} as any }), Error).message,
+      assert.throws(
+        () => HttpApiEndpoint.get("ep", path as any, { params: {} as any }),
         new RegExp(`missing path parameter ${expected}`)
       )
     }
 
-    Assert.match(
-      Assert.throws(
-        () => HttpApiEndpoint.get("regexSlash", "/:id([^/:x.]+)/:postId", { params: { id: Schema.String } as any }),
-        Error
-      )
-        .message,
+    assert.throws(
+      () => HttpApiEndpoint.get("regexSlash", "/:id([^/:x.]+)/:postId", { params: { id: Schema.String } as any }),
       /missing path parameter ":postId"/
     )
-    Assert.match(
-      Assert.throws(
-        () => HttpApiEndpoint.get("literalParen", "/offers:resolve(/:id/detail)", { params: {} as any }),
-        Error
-      ).message,
+    assert.throws(
+      () => HttpApiEndpoint.get("literalParen", "/offers:resolve(/:id/detail)", { params: {} as any }),
       /missing path parameter ":id"/
     )
-    Assert.match(
-      Assert.throws(() => HttpApiEndpoint.get("escapedParen", "/items/::literal(/:id", { params: {} as any }), Error)
-        .message,
+    assert.throws(
+      () => HttpApiEndpoint.get("escapedParen", "/items/::literal(/:id", { params: {} as any }),
       /missing path parameter ":id"/
     )
   })
@@ -116,17 +106,16 @@ describe("HttpApiEndpoint path parameter validation", () => {
 
     HttpApiEndpoint.get("ok", "/users/:user_id", { params: EncodedParams })
     HttpApiEndpoint.get("okDisabled", "/users/:user_id", { disableCodecs: true, params: EncodedParams })
-    Assert.match(
-      Assert.throws(() => HttpApiEndpoint.get("bad", "/users/:userId", { params: EncodedParams as any }), Error)
-        .message,
+    assert.throws(
+      () => HttpApiEndpoint.get("bad", "/users/:userId", { params: EncodedParams as any }),
       /missing path parameter ":userId"/
     )
-    Assert.match(
-      Assert.throws(() =>
+    assert.throws(
+      () =>
         HttpApiEndpoint.get("badDisabled", "/users/:userId", {
           disableCodecs: true,
           params: EncodedParams as any
-        }), Error).message,
+        }),
       /missing path parameter ":userId"/
     )
   })
@@ -136,14 +125,13 @@ describe("HttpApiEndpoint path parameter validation", () => {
       params: { postId: Schema.String }
     })
 
-    Assert.match(Assert.throws(() => post.prefix("/users/:userId"), Error).message, /missing path parameter ":userId"/)
-    Assert.match(
-      Assert.throws(() => HttpApiGroup.make("posts").add(post).prefix("/users/:userId"), Error).message,
+    assert.throws(() => post.prefix("/users/:userId"), /missing path parameter ":userId"/)
+    assert.throws(
+      () => HttpApiGroup.make("posts").add(post).prefix("/users/:userId"),
       /missing path parameter ":userId"/
     )
-    Assert.match(
-      Assert.throws(() => HttpApi.make("api").add(HttpApiGroup.make("posts").add(post)).prefix("/users/:userId"), Error)
-        .message,
+    assert.throws(
+      () => HttpApi.make("api").add(HttpApiGroup.make("posts").add(post)).prefix("/users/:userId"),
       /missing path parameter ":userId"/
     )
 
@@ -180,8 +168,8 @@ describe("HttpApiEndpoint payload schemas", () => {
     })
 
     const entry = endpoint.payload.get("application/vnd.effect+json")
-    Assert.defined(entry)
-    Assert.strictEquals(entry.encoding.contentType, contentType)
+    assert.isDefined(entry)
+    assert.strictEqual(entry.encoding.contentType, contentType)
   })
 
   it("rejects incompatible encodings for equivalent content types", () => {
@@ -192,8 +180,8 @@ describe("HttpApiEndpoint payload schemas", () => {
       HttpApiSchema.asText({ contentType: "application/vnd.effect+data" })
     )
 
-    Assert.match(
-      Assert.throws(() => HttpApiEndpoint.post("create", "/", { payload: [JsonPayload, TextPayload] }), Error).message,
+    assert.throws(
+      () => HttpApiEndpoint.post("create", "/", { payload: [JsonPayload, TextPayload] }),
       /Multiple payload encodings/
     )
   })
@@ -201,14 +189,14 @@ describe("HttpApiEndpoint payload schemas", () => {
 
 describe("HttpApiEndpoint streaming payload schemas", () => {
   it("rejects two streaming payloads", () => {
-    Assert.match(
-      Assert.throws(() =>
+    assert.throws(
+      () =>
         HttpApiEndpoint.post("upload", "/upload", {
           payload: [
             HttpApiSchema.StreamNdjson({ schema: Schema.Number }),
             HttpApiSchema.StreamUint8Array()
           ]
-        }), Error).message,
+        }),
       /Multiple streaming payloads/
     )
   })
@@ -219,27 +207,19 @@ describe("HttpApiEndpoint streaming payload schemas", () => {
       contentType: ["application/x-ndjson", "application/json"]
     })
 
-    Assert.match(
-      Assert.throws(
-        () => HttpApiEndpoint.post("upload", "/upload", { payload: [stream, Schema.Struct({ ok: Schema.Boolean })] }),
-        Error
-      )
-        .message,
+    assert.throws(
+      () => HttpApiEndpoint.post("upload", "/upload", { payload: [stream, Schema.Struct({ ok: Schema.Boolean })] }),
       /Cannot combine buffered and streaming payloads for content-type: application\/json/
     )
-    Assert.match(
-      Assert.throws(
-        () => HttpApiEndpoint.get("export", "/export", { success: [stream, Schema.Struct({ ok: Schema.Boolean })] }),
-        Error
-      )
-        .message,
+    assert.throws(
+      () => HttpApiEndpoint.get("export", "/export", { success: [stream, Schema.Struct({ ok: Schema.Boolean })] }),
       /Cannot combine buffered and streaming success responses for status 200 and content-type: application\/json/
     )
   })
 
   it("rejects streaming payloads on no-body methods", () => {
     const payload: any = HttpApiSchema.StreamUint8Array()
-    Assert.match(Assert.throws(() => HttpApiEndpoint.get("upload", "/upload", { payload }), Error).message, /GET/)
+    assert.throws(() => HttpApiEndpoint.get("upload", "/upload", { payload }), /GET/)
   })
 })
 
@@ -250,7 +230,7 @@ describe("HttpApiEndpoint streaming success schemas", () => {
       success: stream
     })
 
-    Assert.isTrue(endpoint.success.has(stream))
+    assert.isTrue(endpoint.success.has(stream))
   })
 
   it("GET endpoint accepts StreamUint8Array success", () => {
@@ -259,11 +239,11 @@ describe("HttpApiEndpoint streaming success schemas", () => {
       success: stream
     })
 
-    Assert.isTrue(endpoint.success.has(stream))
+    assert.isTrue(endpoint.success.has(stream))
   })
 
   it("streaming schema in error throws during endpoint construction", () => {
-    Assert.throws(() =>
+    assert.throws(() =>
       HttpApiEndpoint.get("events", "/events", {
         error: sse() as any
       })
@@ -271,7 +251,7 @@ describe("HttpApiEndpoint streaming success schemas", () => {
   })
 
   it("HEAD with streaming success throws", () => {
-    Assert.throws(() =>
+    assert.throws(() =>
       HttpApiEndpoint.head("events", "/events", {
         success: sse()
       })
@@ -279,7 +259,7 @@ describe("HttpApiEndpoint streaming success schemas", () => {
   })
 
   it("streaming success mixed with NoContent at the same status throws", () => {
-    Assert.throws(() =>
+    assert.throws(() =>
       HttpApiEndpoint.get("events", "/events", {
         success: [
           sse(),
@@ -298,11 +278,11 @@ describe("HttpApiEndpoint streaming success schemas", () => {
       ]
     })
 
-    Assert.isTrue(endpoint.success.has(stream))
+    assert.isTrue(endpoint.success.has(stream))
   })
 
   it("streaming success mixed with a buffered success at the same content type throws", () => {
-    Assert.throws(() =>
+    assert.throws(() =>
       HttpApiEndpoint.get("events", "/events", {
         success: [
           HttpApiSchema.StreamSse({ contentType: "application/json", events: Events, error: StreamError }),
@@ -313,7 +293,7 @@ describe("HttpApiEndpoint streaming success schemas", () => {
   })
 
   it("streaming success mixed with a buffered success at content types differing only by parameters throws", () => {
-    Assert.throws(() =>
+    assert.throws(() =>
       HttpApiEndpoint.get("events", "/events", {
         success: [
           HttpApiSchema.StreamSse({
@@ -336,7 +316,7 @@ describe("HttpApiEndpoint streaming success schemas", () => {
       ]
     })
 
-    Assert.isTrue(endpoint.success.has(stream))
+    assert.isTrue(endpoint.success.has(stream))
   })
 
   it("streaming success mixed with NoContent at distinct statuses is allowed", () => {
@@ -348,11 +328,11 @@ describe("HttpApiEndpoint streaming success schemas", () => {
       ]
     })
 
-    Assert.isTrue(endpoint.success.has(stream))
+    assert.isTrue(endpoint.success.has(stream))
   })
 
   it("two streaming successes for the same status throw", () => {
-    Assert.throws(() =>
+    assert.throws(() =>
       HttpApiEndpoint.get("events", "/events", {
         success: [
           sse(),
@@ -368,8 +348,8 @@ describe("HttpApiEndpoint streaming success schemas", () => {
       HttpApiSchema.StreamUint8Array({ contentType: "application/custom-stream" })
     )
 
-    Assert.includes(
-      Assert.throws(() => HttpApiEndpoint.get("events", "/events", { success: [stream, bytes] }), Error).message,
+    assert.throws(
+      () => HttpApiEndpoint.get("events", "/events", { success: [stream, bytes] }),
       "Multiple streaming success responses are not supported"
     )
   })
@@ -383,7 +363,7 @@ describe("HttpApiEndpoint streaming success schemas", () => {
       error: StreamError
     })
 
-    Assert.throws(() =>
+    assert.throws(() =>
       HttpApiEndpoint.get("events", "/events", {
         success: stream
       })
@@ -393,8 +373,8 @@ describe("HttpApiEndpoint streaming success schemas", () => {
 
 describe("HttpApiEndpoint WithHeaders schemas", () => {
   it("rejects a WithHeaders success sharing its status and content type", () => {
-    Assert.includes(
-      Assert.throws(() =>
+    assert.throws(
+      () =>
         HttpApiEndpoint.get("get", "/", {
           success: [
             Schema.Struct({ plain: Schema.String }),
@@ -403,7 +383,7 @@ describe("HttpApiEndpoint WithHeaders schemas", () => {
               { "x-trace-id": Schema.String }
             )
           ]
-        }), Error).message,
+        }),
       "Cannot combine a response with headers with another response for status 200 and content-type: application/json"
     )
   })
@@ -419,21 +399,21 @@ describe("HttpApiEndpoint WithHeaders schemas", () => {
       })
     )
 
-    Assert.includes(
-      Assert.throws(() =>
+    assert.throws(
+      () =>
         HttpApiEndpoint.get("get", "/", {
           error: [
             Schema.Struct({ plain: Schema.String }),
             ErrorWithHeaders
           ]
-        }), Error).message,
+        }),
       "Cannot combine a response with headers with another response for status 500 and content-type: application/json"
     )
   })
 
   it("rejects two WithHeaders successes sharing a status across content types", () => {
-    Assert.includes(
-      Assert.throws(() =>
+    assert.throws(
+      () =>
         HttpApiEndpoint.get("get", "/", {
           success: [
             HttpApiSchema.WithHeaders(
@@ -445,7 +425,7 @@ describe("HttpApiEndpoint WithHeaders schemas", () => {
               { "x-text": Schema.String }
             )
           ]
-        }), Error).message,
+        }),
       "Cannot declare multiple responses with headers for status 200"
     )
   })
@@ -470,8 +450,8 @@ describe("HttpApiEndpoint WithHeaders schemas", () => {
       })
     )
 
-    Assert.includes(
-      Assert.throws(() => HttpApiEndpoint.get("get", "/", { error: [JsonError, TextError] }), Error).message,
+    assert.throws(
+      () => HttpApiEndpoint.get("get", "/", { error: [JsonError, TextError] }),
       "Cannot declare multiple responses with headers for status 500"
     )
   })
@@ -487,8 +467,8 @@ describe("HttpApiEndpoint WithHeaders schemas", () => {
       })
     )
 
-    Assert.includes(
-      Assert.throws(() =>
+    assert.throws(
+      () =>
         HttpApiEndpoint.get("get", "/", {
           error: [
             HttpApiSchema.WithHeaders(
@@ -497,7 +477,7 @@ describe("HttpApiEndpoint WithHeaders schemas", () => {
             ),
             AnnotatedError
           ]
-        }), Error).message,
+        }),
       "Cannot declare multiple responses with headers for status 429"
     )
   })
@@ -513,7 +493,7 @@ describe("HttpApiEndpoint WithHeaders schemas", () => {
       ]
     })
 
-    Assert.strictEquals(endpoint.success.size, 2)
+    assert.strictEqual(endpoint.success.size, 2)
   })
 
   it("allows responses with headers on distinct statuses", () => {
@@ -530,7 +510,7 @@ describe("HttpApiEndpoint WithHeaders schemas", () => {
       ]
     })
 
-    Assert.strictEquals(endpoint.success.size, 2)
+    assert.strictEqual(endpoint.success.size, 2)
   })
 
   it("keeps the wrapper in the success set with codec-transformed parts", () => {
@@ -541,9 +521,9 @@ describe("HttpApiEndpoint WithHeaders schemas", () => {
     })
 
     const [schema] = Array.from(endpoint.success)
-    Assert.isTrue(HttpApiSchema.isWithHeaders(schema))
+    assert.isTrue(HttpApiSchema.isWithHeaders(schema))
     if (HttpApiSchema.isWithHeaders(schema)) {
-      Assert.equals(
+      assert.deepStrictEqual(
         Schema.encodeSync(schema.headers as any)({ "x-count": 3 }),
         { "x-count": "3" }
       )
@@ -559,7 +539,7 @@ describe("HttpApiEndpoint WithHeaders schemas", () => {
       success: wrapped
     })
 
-    Assert.isTrue(endpoint.success.has(wrapped))
+    assert.isTrue(endpoint.success.has(wrapped))
   })
 
   it("preserves disableCodecs through derived endpoints", () => {
@@ -568,10 +548,10 @@ describe("HttpApiEndpoint WithHeaders schemas", () => {
       success: Schema.Struct({ a: Schema.String })
     })
 
-    Assert.isTrue(endpoint.disableCodecs)
-    Assert.isTrue(endpoint.prefix("/api").disableCodecs)
-    Assert.isTrue(endpoint.annotate(OpenApi.Title, "Users").disableCodecs)
-    Assert.isFalse(HttpApiEndpoint.get("plain", "/plain").disableCodecs)
+    assert.isTrue(endpoint.disableCodecs)
+    assert.isTrue(endpoint.prefix("/api").disableCodecs)
+    assert.isTrue(endpoint.annotate(OpenApi.Title, "Users").disableCodecs)
+    assert.isFalse(HttpApiEndpoint.get("plain", "/plain").disableCodecs)
   })
 
   it("keeps a wrapped stream schema as the inner schema", () => {
@@ -581,9 +561,9 @@ describe("HttpApiEndpoint WithHeaders schemas", () => {
     })
 
     const [schema] = Array.from(endpoint.success)
-    Assert.isTrue(HttpApiSchema.isWithHeaders(schema))
+    assert.isTrue(HttpApiSchema.isWithHeaders(schema))
     if (HttpApiSchema.isWithHeaders(schema)) {
-      Assert.strictEquals(schema.schema, stream)
+      assert.strictEqual(schema.schema, stream)
     }
   })
 
@@ -595,11 +575,11 @@ describe("HttpApiEndpoint WithHeaders schemas", () => {
     })
 
     const [schema] = Array.from(endpoint.success)
-    Assert.strictEquals(HttpApiSchema.getStatusSuccessSchema(schema), 201)
+    assert.strictEqual(HttpApiSchema.getStatusSuccessSchema(schema), 201)
   })
 
   it("validates a wrapped stream like a bare stream", () => {
-    Assert.throws(() =>
+    assert.throws(() =>
       HttpApiEndpoint.get("events", "/events", {
         success: [
           HttpApiSchema.WithHeaders(sse(), { "x-count": Schema.Int }),
@@ -607,7 +587,7 @@ describe("HttpApiEndpoint WithHeaders schemas", () => {
         ]
       })
     )
-    Assert.throws(() =>
+    assert.throws(() =>
       HttpApiEndpoint.head("events", "/events", {
         success: HttpApiSchema.WithHeaders(sse(), { "x-count": Schema.Int }) as any
       })
@@ -615,8 +595,8 @@ describe("HttpApiEndpoint WithHeaders schemas", () => {
   })
 
   it("rejects wrapped and bare streams at distinct statuses", () => {
-    Assert.includes(
-      Assert.throws(() =>
+    assert.throws(
+      () =>
         HttpApiEndpoint.get("events", "/events", {
           success: [
             HttpApiSchema.status(206)(
@@ -629,18 +609,18 @@ describe("HttpApiEndpoint WithHeaders schemas", () => {
               { "x-source": Schema.String }
             )
           ]
-        }), Error).message,
+        }),
       "Multiple streaming success responses are not supported"
     )
 
-    Assert.includes(
-      Assert.throws(() =>
+    assert.throws(
+      () =>
         HttpApiEndpoint.get("events", "/events", {
           success: [
             HttpApiSchema.WithHeaders(sse(), { "x-count": Schema.Int }),
             sse()
           ]
-        }), Error).message,
+        }),
       "Multiple streaming success responses are not supported"
     )
   })
@@ -654,10 +634,10 @@ describe("HttpApiEndpoint WithHeaders schemas", () => {
     })
 
     const [schema] = Array.from(endpoint.error)
-    Assert.isTrue(HttpApiSchema.isWithHeaders(schema))
-    Assert.strictEquals(HttpApiSchema.getStatusErrorSchema(schema), 429)
+    assert.isTrue(HttpApiSchema.isWithHeaders(schema))
+    assert.strictEqual(HttpApiSchema.getStatusErrorSchema(schema), 429)
     if (HttpApiSchema.isWithHeaders(schema)) {
-      Assert.equals(
+      assert.deepStrictEqual(
         Schema.encodeSync(schema.headers as any)({ "retry-after": 30 }),
         { "retry-after": "30" }
       )
@@ -673,7 +653,7 @@ describe("HttpApiEndpoint WithHeaders schemas", () => {
     ])("accepts an upgrade with $name", ({ success }) => {
       const endpoint = HttpApiEndpoint.post("start", "/start", { success: [upgrade, success] })
 
-      Assert.equals(Array.from(endpoint.success).map(HttpApiSchema.isUpgrade), [true, false])
+      assert.deepStrictEqual(Array.from(endpoint.success).map(HttpApiSchema.isUpgrade), [true, false])
     })
 
     it.each([
@@ -748,7 +728,7 @@ describe("HttpApiEndpoint WithHeaders schemas", () => {
         message: "Upgrade does not support WebSocket"
       }
     ])("rejects an upgrade $name", ({ make, message }) => {
-      Assert.includes(Assert.throws(make, Error).message, message)
+      assert.throws(make, message)
     })
   })
 })

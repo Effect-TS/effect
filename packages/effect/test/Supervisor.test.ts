@@ -1,7 +1,5 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Context, Deferred, Effect, Fiber, Supervisor, TxRef } from "effect"
-import { Assert } from "effect/testing"
-import { isDeepStrictEqual } from "node:util"
 
 type Event =
   | { readonly _tag: "start"; readonly fiber: Fiber.Fiber<unknown, unknown>; readonly parent: unknown }
@@ -51,7 +49,7 @@ const blockOf = Effect.fnUntraced(function*<A, E>(wait: Effect.Effect<A, E>) {
   )
   const block = events.find((event) => event._tag === "block" && event.fiber === fiber)
   yield* Fiber.interrupt(fiber)
-  Assert.ok(block?._tag === "block", "the fiber did not block")
+  assert(block?._tag === "block", "the fiber did not block")
   return block
 })
 
@@ -67,11 +65,11 @@ describe("Supervisor", () => {
           const root = Effect.runForkWith(Context.make(Supervisor.Supervisor, supervisor))(Effect.void)
           return [child, root] as const
         }).pipe(Effect.provideService(Supervisor.Supervisor, supervisor))
-        Assert.equals(events.filter((event) => event._tag === "start" || event._tag === "mark"), [
+        assert.deepStrictEqual(events.filter((event) => event._tag === "start" || event._tag === "mark"), [
           { _tag: "start", fiber: child, parent: forker },
           { _tag: "mark", label: "forker continues" },
           { _tag: "start", fiber: root, parent: undefined }
-        ], { equivalence: isDeepStrictEqual })
+        ])
       }))
 
     it.effect("a wait that completes at once, or a yield, does not block", () =>
@@ -81,7 +79,7 @@ describe("Supervisor", () => {
           Effect.andThen(Effect.callback<void>((resume) => resume(Effect.void)), Effect.yieldNow)
         ).pipe(Effect.provideService(Supervisor.Supervisor, supervisor))
         yield* Fiber.join(child)
-        Assert.equals(tagsOf(child), ["start", "end"])
+        assert.deepStrictEqual(tagsOf(child), ["start", "end"])
       }))
 
     it.effect("a blocked fiber unblocks when its wait completes or it is interrupted", () =>
@@ -90,7 +88,7 @@ describe("Supervisor", () => {
         const deferred = Deferred.makeUnsafe<number>()
         // A wait with a signal and a cleanup effect, which run when it is interrupted
         const withCleanup = Effect.callback<void>((_resume, signal) => {
-          Assert.isFalse(signal.aborted)
+          assert.isFalse(signal.aborted)
           return Effect.void
         })
         const [completed, interrupted, cleanedUp] = yield* Effect.all([
@@ -98,13 +96,13 @@ describe("Supervisor", () => {
           Effect.forkChild(Effect.never, { startImmediately: true }),
           Effect.forkChild(withCleanup, { startImmediately: true })
         ]).pipe(Effect.provideService(Supervisor.Supervisor, supervisor))
-        Assert.equals(tagsOf(completed), ["start", "block"])
+        assert.deepStrictEqual(tagsOf(completed), ["start", "block"])
         yield* Deferred.succeed(deferred, 1)
         yield* Fiber.join(completed)
         yield* Fiber.interrupt(interrupted)
         yield* Fiber.interrupt(cleanedUp)
         for (const fiber of [completed, interrupted, cleanedUp]) {
-          Assert.equals(tagsOf(fiber), ["start", "block", "unblock", "end"])
+          assert.deepStrictEqual(tagsOf(fiber), ["start", "block", "unblock", "end"])
         }
       }))
 
@@ -119,10 +117,10 @@ describe("Supervisor", () => {
         )
         const inner = yield* Fiber.join(outer)
         yield* Fiber.await(inner)
-        Assert.equals(first.tagsOf(outer), ["start", "end"])
-        Assert.equals(second.tagsOf(outer), [])
-        Assert.equals(second.tagsOf(inner), ["start", "end"])
-        Assert.equals(first.tagsOf(inner), [])
+        assert.deepStrictEqual(first.tagsOf(outer), ["start", "end"])
+        assert.deepStrictEqual(second.tagsOf(outer), [])
+        assert.deepStrictEqual(second.tagsOf(inner), ["start", "end"])
+        assert.deepStrictEqual(first.tagsOf(inner), [])
       }))
   })
 
@@ -130,15 +128,15 @@ describe("Supervisor", () => {
     it.effect("a Deferred wait reports the Deferred", () =>
       Effect.gen(function*() {
         const deferred = Deferred.makeUnsafe<void>()
-        Assert.strictEquals((yield* blockOf(Deferred.await(deferred))).blockedOn, deferred)
+        assert.strictEqual((yield* blockOf(Deferred.await(deferred))).blockedOn, deferred)
       }))
 
     it.effect("a race reports the Set of fibers it forked", () =>
       Effect.gen(function*() {
         const block = yield* blockOf(Effect.race(Effect.never, Effect.never))
-        Assert.instanceOf(block.blockedOn, Set)
-        Assert.strictEquals(block.members?.length, 2)
-        Assert.isTrue(block.members?.every((member) => Fiber.isFiber(member)))
+        assert.instanceOf(block.blockedOn, Set)
+        assert.strictEqual(block.members?.length, 2)
+        assert.isTrue(block.members?.every((member) => Fiber.isFiber(member)))
       }))
 
     it.effect("a transaction that retries reports the TxRefs it read", () =>
@@ -150,8 +148,8 @@ describe("Supervisor", () => {
           yield* TxRef.get(second)
           return yield* Effect.txRetry
         })))
-        Assert.isTrue(Array.isArray(block.blockedOn))
-        Assert.equals(block.members, [first, second])
+        assert.isTrue(Array.isArray(block.blockedOn))
+        assert.deepStrictEqual(block.members, [first, second])
       }))
 
     it.effect("Effect.callback reports its blockedOn option, or undefined without one", () =>
@@ -161,9 +159,9 @@ describe("Supervisor", () => {
         const withOption = Effect.callback<void>((_resume, signal_) => {
           signal = signal_
         }, { blockedOn })
-        Assert.strictEquals((yield* blockOf(withOption)).blockedOn, blockedOn)
-        Assert.isTrue(signal?.aborted)
-        Assert.isUndefined((yield* blockOf(Effect.callback<void>(() => {}))).blockedOn)
+        assert.strictEqual((yield* blockOf(withOption)).blockedOn, blockedOn)
+        assert.isTrue(signal?.aborted)
+        assert.isUndefined((yield* blockOf(Effect.callback<void>(() => {}))).blockedOn)
       }))
   })
 
@@ -181,12 +179,12 @@ describe("Supervisor", () => {
           supervisor.onStart(fiber, undefined)
           return [...log]
         }
-        Assert.equals(starts(Supervisor.combine(ab, Supervisor.combine(b, c))), [
+        assert.deepStrictEqual(starts(Supervisor.combine(ab, Supervisor.combine(b, c))), [
           "a start",
           "b start",
           "c start"
         ])
-        Assert.equals(starts(Supervisor.combine(a, ab)), ["a start", "b start"])
+        assert.deepStrictEqual(starts(Supervisor.combine(a, ab)), ["a start", "b start"])
       }))
 
     it.effect("Supervisor.layer adds to the Supervisor in place, unless it is already there", () =>
@@ -199,7 +197,7 @@ describe("Supervisor", () => {
           Effect.provide(Supervisor.layer(logging(log, "b"))),
           Effect.provideService(Supervisor.Supervisor, a)
         )
-        Assert.equals(log, ["a start", "b start", "a end", "b end"])
+        assert.deepStrictEqual(log, ["a start", "b start", "a end", "b end"])
       }))
 
     it.effect("Effect.withSupervisor observes its own child fiber and what it forks, and returns the result", () =>
@@ -210,10 +208,10 @@ describe("Supervisor", () => {
           const forked = yield* Effect.forkChild(Effect.void)
           return [yield* Effect.fiber, forked, "result"] as const
         }).pipe(Effect.withSupervisor(supervisor))
-        Assert.strictEquals(result, "result")
-        Assert.notStrictEquals(region, caller)
+        assert.strictEqual(result, "result")
+        assert.notStrictEqual(region, caller)
         const starts = events.flatMap((event) => event._tag === "start" ? [[event.fiber, event.parent]] : [])
-        Assert.equals(starts, [[region, caller], [forked, region]], { equivalence: isDeepStrictEqual })
+        assert.deepStrictEqual(starts, [[region, caller], [forked, region]])
       }))
   })
 })

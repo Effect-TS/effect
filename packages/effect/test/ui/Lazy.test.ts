@@ -1,7 +1,6 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Layer, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import { Assert } from "effect/testing"
 import { Component, type MessageLog, Mount, Renderer, UiSchema } from "effect/ui"
 import { HtmlServer } from "effect/ui/html"
 import { Locator, Scene, TestHost } from "effect/ui/testing"
@@ -112,7 +111,7 @@ describe("Component.lazy", () => {
       })
       const App = makeApp(LazyPage)
       const root = yield* TestHost.mount(App, {})
-      Assert.equals(root.pending(), [{
+      assert.deepStrictEqual(root.pending(), [{
         _tag: "Load",
         path: "/App/LazyPage[]",
         name: "LazyPage"
@@ -122,21 +121,21 @@ describe("Component.lazy", () => {
       yield* TestHost.settle
       root.send(AppMessage.Toggled())
       yield* TestHost.settle
-      Assert.equals(root.frames(), [
+      assert.deepStrictEqual(root.frames(), [
         "app:loading",
         "app:page:a",
         "app:",
         "app:page:a"
       ])
       const again = yield* TestHost.mount(App, {})
-      Assert.strictEquals(again.text(), "app:page:a")
-      Assert.strictEquals(loads, 1)
+      assert.strictEqual(again.text(), "app:page:a")
+      assert.strictEqual(loads, 1)
     })))
 
   it.effect("settle waits for lazy children drawn in a headless child's view closure or in a slot", () =>
     provideHost(Effect.gen(function*() {
       const root = yield* TestHost.mount(makePlacedApp(), {})
-      Assert.equals(
+      assert.deepStrictEqual(
         root.pending().map((load) => load.path),
         [
           "/App/LazyPage[b]",
@@ -145,7 +144,7 @@ describe("Component.lazy", () => {
         ]
       )
       yield* TestHost.settle
-      Assert.strictEquals(root.text(), "page:apage:bpage:c")
+      assert.strictEqual(root.text(), "page:apage:bpage:c")
     })))
 
   it.effect("the server ships a failed load's fallback drawn away from its author without deferring the author", () =>
@@ -154,7 +153,7 @@ describe("Component.lazy", () => {
         makePlacedApp(() => Promise.reject(new Error("offline"))),
         {}
       )
-      Assert.equals(rendered.state["~deferred"], [])
+      assert.deepStrictEqual(rendered.state["~deferred"], [])
     }))
 
   it.effect("shows the fallback's Failure branch when the load fails, and a retry shows the component in every slot", () =>
@@ -171,15 +170,15 @@ describe("Component.lazy", () => {
       const sibling = yield* TestHost.mount(makeApp(LazyPage), {})
       for (let i = 0; i < 3; i++) {
         yield* TestHost.settle
-        Assert.strictEquals(root.text(), "app:failed")
+        assert.strictEqual(root.text(), "app:failed")
         root.send(AppMessage.Toggled())
         yield* TestHost.settle
         root.send(AppMessage.Toggled())
       }
       yield* TestHost.settle
-      Assert.strictEquals(root.text(), "app:page:a")
-      Assert.strictEquals(sibling.text(), "app:page:a")
-      Assert.strictEquals(loads, 4)
+      assert.strictEqual(root.text(), "app:page:a")
+      assert.strictEqual(sibling.text(), "app:page:a")
+      assert.strictEqual(loads, 4)
     })))
 
   it.effect("stops waiting for a load once its slot is removed", () =>
@@ -192,7 +191,7 @@ describe("Component.lazy", () => {
       )
       root.send(AppMessage.Toggled())
       yield* TestHost.settle
-      Assert.equals(root.pending(), [])
+      assert.deepStrictEqual(root.pending(), [])
     })))
 
   it.effect("keeps a bound lazy child while unplaced, and closes its Scope when its binding ends it", () =>
@@ -240,20 +239,20 @@ describe("Component.lazy", () => {
           )
       })
       const root = yield* TestHost.mount(Host, {})
-      Assert.strictEquals(root.text(), "loading")
+      assert.strictEqual(root.text(), "loading")
       yield* TestHost.settle
       Locator.fire(root.get(Locator.text("draft:0")), "click")
       yield* TestHost.settle
       root.send(HostMessage.Toggled())
       yield* TestHost.settle
-      Assert.strictEquals(root.text(), "")
+      assert.strictEqual(root.text(), "")
       root.send(HostMessage.Toggled())
       yield* TestHost.settle
-      Assert.strictEquals(root.text(), "draft:1")
-      Assert.strictEquals(closed, 0)
+      assert.strictEqual(root.text(), "draft:1")
+      assert.strictEqual(closed, 0)
       root.send(HostMessage.Ended())
       yield* TestHost.settle
-      Assert.strictEquals(closed, 1)
+      assert.strictEqual(closed, 1)
     })))
 
   it.effect.each(
@@ -319,27 +318,27 @@ describe("Component.lazy", () => {
             ? Effect.sync(() => root.send(open))
             : Effect.sync(() => Locator.fire(root.get(Locator.text("toggle")), "click"))
         if (!direct) {
-          Assert.strictEquals(root.text(), shown)
+          assert.strictEqual(root.text(), shown)
           yield* setOpen(true)
           yield* drain
         }
-        Assert.strictEquals(root.text(), `${shown}loading1`)
+        assert.strictEqual(root.text(), `${shown}loading1`)
         yield* setOpen(false)
         yield* drain
-        Assert.strictEquals(root.text(), shown)
-        Assert.strictEquals((root.pending()).length, 1)
+        assert.strictEqual(root.text(), shown)
+        assert.lengthOf(root.pending(), 1)
         yield* setOpen(true)
         yield* drain
         // The fallback belongs to the placement, so a new placement starts it again.
-        Assert.strictEquals(root.text(), `${shown}loading2`)
+        assert.strictEqual(root.text(), `${shown}loading2`)
         yield* setOpen(false)
         yield* drain
         load()
         yield* TestHost.settle
         yield* setOpen(true)
         yield* TestHost.settle
-        Assert.strictEquals(root.text(), `${shown}page:a`)
-        Assert.equals(lifecycle(root, "/Host/LazyPage[p]"), ["Mounted", "Placed"])
+        assert.strictEqual(root.text(), `${shown}page:a`)
+        assert.deepStrictEqual(lifecycle(root, "/Host/LazyPage[p]"), ["Mounted", "Placed"])
       }))
   )
 
@@ -348,7 +347,7 @@ describe("Component.lazy", () => {
       const LazyPage = Component.lazy("LazyPage", () => later(Page))
       yield* Effect.promise(() => LazyPage.preload())
       const root = yield* TestHost.mount(makeApp(LazyPage), {})
-      Assert.strictEquals(root.text(), "app:page:a")
+      assert.strictEqual(root.text(), "app:page:a")
     })))
 
   it.effect("starts a loaded child's mounts once its nodes are placed", () => {
@@ -372,7 +371,7 @@ describe("Component.lazy", () => {
     return Effect.gen(function*() {
       yield* TestHost.mount(App, {})
       yield* TestHost.settle
-      Assert.isTrue(placed)
+      assert.isTrue(placed)
     }).pipe(
       Effect.provide(Renderer.layer({ ...TestHost.makeHost(), runsMounts: true })),
       provideHost
@@ -383,7 +382,7 @@ describe("Component.lazy", () => {
     Effect.gen(function*() {
       const LazyPage = Component.lazy("LazyPage", () => later(Page))
       const rendered = yield* HtmlServer.renderToHtml(makeApp(LazyPage), {})
-      Assert.includes(rendered.html, "page:a")
+      assert.include(rendered.html, "page:a")
     }))
 
   it.effect("a loaded child's beforeCommit mount starts on a node in the document", () => {
@@ -409,8 +408,8 @@ describe("Component.lazy", () => {
     return Effect.gen(function*() {
       const root = yield* TestHost.mount(App, {})
       yield* TestHost.settle
-      Assert.strictEquals(tops.length, 1)
-      Assert.strictEquals(tops[0], root.container)
+      assert.strictEqual(tops.length, 1)
+      assert.strictEqual(tops[0], root.container)
     }).pipe(
       Effect.provide(Renderer.layer({ ...TestHost.makeHost(), runsMounts: true })),
       provideHost

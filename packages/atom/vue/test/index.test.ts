@@ -1,7 +1,6 @@
 import { useAtomRef } from "@effect/atom-vue"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import * as AtomRef from "effect/reactivity/AtomRef"
-import { Assert } from "effect/testing"
 import { effectScope, nextTick, shallowRef } from "vue"
 
 describe("atom-vue", () => {
@@ -16,7 +15,7 @@ describe("atom-vue", () => {
 
         selected.value = second
         await nextTick()
-        Assert.strictEquals(value.value, 10)
+        assert.strictEqual(value.value, 10)
       } finally {
         scope.stop()
       }

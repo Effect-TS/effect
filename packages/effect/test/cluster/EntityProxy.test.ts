@@ -1,8 +1,7 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { PrimaryKey, Schema } from "effect"
 import { Entity, EntityProxy } from "effect/cluster"
 import { Rpc } from "effect/rpc"
-import { Assert } from "effect/testing"
 
 describe("EntityProxy", () => {
   it("constructs the original RPC payload", () => {
@@ -21,6 +20,6 @@ describe("EntityProxy", () => {
 
     const originalPayload: unknown = payload.payload
     const primaryKey = PrimaryKey.isPrimaryKey(originalPayload) ? PrimaryKey.value(originalPayload) : undefined
-    Assert.strictEquals(primaryKey, "request-id")
+    assert.strictEqual(primaryKey, "request-id")
   })
 })

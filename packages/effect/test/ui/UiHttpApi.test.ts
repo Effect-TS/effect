@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Context, Effect, Layer, Schema } from "effect"
 import { HttpClient, HttpClientResponse } from "effect/http"
 import {
@@ -13,7 +13,6 @@ import {
   HttpApiSchema
 } from "effect/http-api"
 import { AsyncResult } from "effect/reactivity"
-import { Assert } from "effect/testing"
 import { Command, type Query, UiHttpApi } from "effect/ui"
 import { Html, HtmlServer } from "effect/ui/html"
 import { ssr } from "effect/ui/html/testing"
@@ -117,12 +116,12 @@ describe("UiHttpApi", () => {
     return Effect.gen(function*() {
       const rendered = yield* ssr(App, {})
       const wire = HtmlServer.serializeState(rendered.state)
-      Assert.notIncludes(wire, "todos.internal")
-      Assert.notIncludes(wire, "s3cret")
+      assert.notInclude(wire, "todos.internal")
+      assert.notInclude(wire, "s3cret")
       const text = ["up", "one", "missing 2", "Unauthorized", "Forbidden", "SchemaError", "DecodeError (502)"].join("")
       // The browser renders its decoded errors to the server's text, without fetching.
-      Assert.equals(rendered.root.frames(), [text])
-      Assert.equals(rendered.root.fetches(), [])
+      assert.deepStrictEqual(rendered.root.frames(), [text])
+      assert.deepStrictEqual(rendered.root.fetches(), [])
     }).pipe(
       Effect.provide(Layer.mergeAll(GetTodo.layer, Health.layer).pipe(Layer.provide(TodosClient.layer))),
       Effect.provide(TestHost.layer())
@@ -137,11 +136,11 @@ describe("UiHttpApi", () => {
       // Extra properties pass structural typing, so a response mode must not reach the client.
       const args = { payload: { title: "new" }, responseMode: "response-only" as const }
       const raw = CreateTodo.make(args)
-      Assert.strictEquals(raw._tag, "Effect")
+      assert.strictEqual(raw._tag, "Effect")
       const command = raw.pipe(
         Command.match({ onSuccess: (todo) => todo.title, onFailure: (error) => error._tag })
       )
-      Assert.strictEquals(yield* command.effect, "new")
+      assert.strictEqual(yield* command.effect, "new")
     }).pipe(Effect.provide(CreateTodo.layer.pipe(Layer.provide(TodosClient.layer))))
   })
 
@@ -156,7 +155,7 @@ describe("UiHttpApi", () => {
       endpoint: "secret",
       clientError: Schema.NumberFromString
     })
-    Assert.strictEquals(Schema.encodeUnknownSync(error)(1), 1)
+    assert.strictEqual(Schema.encodeUnknownSync(error)(1), 1)
     // A broad clientError doesn't swallow HttpApiClientError on the JSON round trip.
     const json = Schema.toCodecJson(
       UiHttpApi.schemas({ api: Secret, group: "g", endpoint: "secret", clientError: Schema.Unknown }).error
@@ -164,8 +163,8 @@ describe("UiHttpApi", () => {
     const decoded = Schema.decodeUnknownSync(json)(
       Schema.encodeUnknownSync(json)(new HttpApiClientError.HttpApiClientError({ kind: "DecodeError", status: 502 }))
     )
-    Assert.instanceOf(decoded, HttpApiClientError.HttpApiClientError)
-    Assert.strictEquals(decoded.message, "DecodeError (502)")
+    assert.instanceOf(decoded, HttpApiClientError.HttpApiClientError)
+    assert.strictEqual(decoded.message, "DecodeError (502)")
   })
 
   it("throws at definition for a missing endpoint, a streaming response or a payload without request", () => {
@@ -184,19 +183,10 @@ describe("UiHttpApi", () => {
         staleTime: 0,
         ...options
       } as never)
-    Assert.match(Assert.throws(define("events", "nope"), Error).message, /Other has no group "nope"/)
-    Assert.match(Assert.throws(define("nope"), Error).message, /group "files" has no endpoint "nope"/)
-    Assert.match(
-      Assert.throws(define("events"), Error).message,
-      /files\.events has a streaming, Upgrade or WithHeaders response/
-    )
-    Assert.match(
-      Assert.throws(define("upload"), Error).message,
-      /upload has a multipart or streaming payload: pass args and request/
-    )
-    Assert.match(
-      Assert.throws(define("upload", "files", { args: {} }), Error).message,
-      /upload has args without a request function/
-    )
+    assert.throws(define("events", "nope"), /Other has no group "nope"/)
+    assert.throws(define("nope"), /group "files" has no endpoint "nope"/)
+    assert.throws(define("events"), /files\.events has a streaming, Upgrade or WithHeaders response/)
+    assert.throws(define("upload"), /upload has a multipart or streaming payload: pass args and request/)
+    assert.throws(define("upload", "files", { args: {} }), /upload has args without a request function/)
   })
 })

@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Cause, Effect, Schema } from "effect"
-import { Assert } from "effect/testing"
 import { Mount, UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
@@ -47,17 +46,17 @@ describe("HtmlScene", () => {
       scene.drop(Locator.text("Inner child"), {
         data: { "application/x-todo": "milk" }
       })
-      Assert.isTrue(scene.defaultPrevented)
+      assert.isTrue(scene.defaultPrevented)
       scene.drop(Locator.text("Inner child"), {
         data: { "text/uri-list": "https://example.com" }
       })
         .drop(Locator.text("Plain"), { files: [new File(["x"], "a.txt")] })
         .expect(log).toHaveText("outer milk|inner|outer a.txt")
-      Assert.match(
-        Assert.throws(() =>
+      assert.throws(
+        () =>
           scene.drop(Locator.text("Plain"), {
             data: { "text/plain": "hello" }
-          }), Error).message,
+          }),
         /HtmlScene\.drop: nothing at text "Plain" accepts "text\/plain"/
       )
     }))
@@ -83,15 +82,15 @@ describe("HtmlScene", () => {
     }
     for (const [name, run] of Object.entries(steps)) {
       const scene = HtmlScene.start(Board, {}).click("Plain")
-      Assert.match(
-        Assert.throws(() => run(scene), Error).message,
+      assert.throws(
+        () => run(scene),
         new RegExp(
           `^HtmlScene\\.${name}: earlier work isn't settled or acknowledged`
         )
       )
       scene.expectIgnored()
-      Assert.match(
-        Assert.throws(() => run(scene), Error).message,
+      assert.throws(
+        () => run(scene),
         new RegExp(`^HtmlScene\\.${name}: (nothing matches|no child)`)
       )
     }
@@ -144,8 +143,8 @@ describe("HtmlScene", () => {
         // The definition's own result: the view's Mount.map makes the message.
         .mounted(DrawChart, 300)
         .expect(Locator.tag("p")).toHaveText("width 300")
-      Assert.match(
-        Assert.throws(() => scene.expectMount(DrawChart({ points: [] })), Error).message,
+      assert.throws(
+        () => scene.expectMount(DrawChart({ points: [] })),
         /HtmlScene\.expectMount: no rendered mount matches DrawChart\(\{"points":\[\]\}\); mounts: DrawChart\(\{"points":\[1,2,3\]\}\)/
       )
     }))
@@ -238,7 +237,7 @@ describe("HtmlScene", () => {
       .keydown(propBox, " ")
       .keydown(Locator.attr("id", "ce-child"), "g")
       .keydown(Locator.attr("id", "ce-island-btn"), "g")
-    Assert.equals(
+    assert.deepStrictEqual(
       scene.get(log).children?.map((child) => child.text).join("").split("\n"),
       [
         `input {"value":"A","checked":false,"files":[],"composing":false,"inputType":"insertText","selectionStart":null,"selectionEnd":null}`,
@@ -319,23 +318,23 @@ describe("HtmlScene", () => {
         .expect(HtmlLocator.label("Off")).toHaveAttribute("disabled", "")
         .expect(HtmlLocator.label("Zip code")).toHaveAccessibleName("Zip code")
       const started = HtmlScene.start(Settings, {})
-      Assert.match(
-        Assert.throws(() => started.expect(HtmlLocator.label("Agree")).toBeChecked(), Error).message,
+      assert.throws(
+        () => started.expect(HtmlLocator.label("Agree")).toBeChecked(),
         /toBeChecked\(\): it is unchecked/
       )
-      Assert.match(
-        Assert.throws(() => started.expect(HtmlLocator.label("Agree")).toBeDisabled(), Error).message,
+      assert.throws(
+        () => started.expect(HtmlLocator.label("Agree")).toBeDisabled(),
         /toBeDisabled\(\): it is enabled/
       )
-      Assert.match(
-        Assert.throws(() => started.expect(HtmlLocator.label("Zip code")).toHaveValue("1"), Error).message,
+      assert.throws(
+        () => started.expect(HtmlLocator.label("Zip code")).toHaveValue("1"),
         /toHaveValue\("1"\): its value is ""/
       )
-      Assert.match(
-        Assert.throws(() =>
+      assert.throws(
+        () =>
           started.expect(HtmlLocator.label("Zip code")).toHaveAccessibleName(
             "Zip"
-          ), Error).message,
+          ),
         /toHaveAccessibleName\("Zip"\): its accessible name is "Zip code"/
       )
     }))
@@ -389,25 +388,25 @@ describe("HtmlScene", () => {
         "--missing": false
       })
 
-    Assert.match(
-      Assert.throws(() =>
+    assert.throws(
+      () =>
         scene.expect(panel).toHaveStyle({
           left: "1px",
           color: /^r/,
           marginLeft: false
-        }), Error).message,
+        }),
       /HtmlScene\.expect\(testId "panel"\)\.toHaveStyle\(.*\/\^r\/.*\): it has no "left" declaration, its "color" declaration is "blue", its "margin-left" declaration is "1px"; elements:/
     )
   })
 
   it("clicking a disabled control throws", () => {
     const scene = HtmlScene.start(Settings, {})
-    Assert.match(
-      Assert.throws(() => scene.click(HtmlLocator.label("Off")), Error).message,
+    assert.throws(
+      () => scene.click(HtmlLocator.label("Off")),
       /^HtmlScene\.click: label "Off" is disabled/
     )
-    Assert.match(
-      Assert.throws(() => scene.click("Later"), Error).message,
+    assert.throws(
+      () => scene.click("Later"),
       /^HtmlScene\.click: text "Later" is disabled/
     )
   })
@@ -418,7 +417,10 @@ describe("HtmlScene", () => {
       acceptEscape: false
     })
     scene.click("Ask")
-    Assert.match(Assert.throws(() => scene.click("Remove"), Error).message, /^HtmlScene\.click: text "Remove" is inert/)
+    assert.throws(
+      () => scene.click("Remove"),
+      /^HtmlScene\.click: text "Remove" is inert/
+    )
   })
 
   it.effect("click, type and keydown send what BrowserHost sends for the same actions", () =>
@@ -450,11 +452,11 @@ describe("HtmlScene", () => {
         .keydown(HtmlLocator.label("Zip code"), "Enter", { shift: true })
         .click(HtmlLocator.role("checkbox", { name: "Agree" }))
         .click(HtmlLocator.role("button", { name: "Go" }))
-      Assert.strictEquals(
+      assert.strictEqual(
         browser,
         "zip:10001|key:Enter+shift|agree:true|submit:zip=10001&agree=on&via=go"
       )
-      Assert.strictEquals(
+      assert.strictEqual(
         scene.get(log).children?.map((child) => child.text).join(""),
         browser
       )
@@ -544,12 +546,12 @@ describe("HtmlScene", () => {
         .expect(Locator.text("In legend")).toBeEnabled()
         .click("In legend")
         .expect(log).toHaveText("legend")
-      Assert.match(
-        Assert.throws(() => scene.expect(Locator.text("In body")).toBeEnabled(), Error).message,
+      assert.throws(
+        () => scene.expect(Locator.text("In body")).toBeEnabled(),
         /toBeEnabled\(\): it is disabled/
       )
-      Assert.match(
-        Assert.throws(() => scene.click("In body"), Error).message,
+      assert.throws(
+        () => scene.click("In body"),
         /^HtmlScene\.click: text "In body" is disabled/
       )
     })
@@ -626,8 +628,8 @@ describe("HtmlScene", () => {
           .expect(log).toHaveText(/\|remove-down$/)
           .click("Disable")
           .expect(log).toHaveText(/\|disable-pd$/)
-        Assert.match(
-          Assert.throws(() => scene.click("Unhandled"), Error).message,
+        assert.throws(
+          () => scene.click("Unhandled"),
           /^HtmlScene\.click: nothing handles "click" at text "Unhandled"/
         )
       }))
@@ -735,8 +737,8 @@ describe("HtmlScene", () => {
         scene.click("ChildClick")
           .expectDefaultPrevented()
           .expect(log).toHaveText("saved|ck|form-md")
-        Assert.match(
-          Assert.throws(() => scene.click("ChildOnly"), Error).message,
+        assert.throws(
+          () => scene.click("ChildOnly"),
           /only \/Parent\/TooltipLike\[\] handles "mousedown"/
         )
       }))

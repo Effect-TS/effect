@@ -1,6 +1,5 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Assert } from "effect/testing"
 import { Component, MessageLog, UiSchema } from "effect/ui"
 import { Locator, Story, TestHost } from "effect/ui/testing"
 
@@ -70,14 +69,14 @@ describe("$.send to an owner", () => {
   it.effect("delivers several sends in the order they were issued, each logged as a Send", () =>
     provideHost(Effect.gen(function*() {
       const root = yield* mountAndClick
-      Assert.strictEquals(root.text(), "log:b,a,b")
+      assert.strictEqual(root.text(), "log:b,a,b")
       const [sent] = updates(root.log(), "/Page/Log[log]/Item[i]")
-      Assert.equals(sent.sends?.map(MessageLog.encodeSend), [
+      assert.deepStrictEqual(sent.sends?.map(MessageLog.encodeSend), [
         { owner: "Log", message: { _tag: "Add", id: "b" } },
         { owner: "Log", message: { _tag: "Add", id: "a" } },
         { owner: "Log", message: { _tag: "Add", id: "b" } }
       ])
-      Assert.equals(
+      assert.deepStrictEqual(
         updates(root.log(), "/Page/Log[log]").map((
           entry
         ) => [entry.message, entry.source]),
@@ -150,13 +149,13 @@ describe("$.send to an owner", () => {
       )
       Locator.fire(root.get(Locator.text("in:", { exact: true })), "click")
       yield* TestHost.settle
-      Assert.strictEquals(root.text(), "out:alonein:a")
+      assert.strictEqual(root.text(), "out:alonein:a")
       const dropped = root.log().filter((
         entry
       ): entry is MessageLog.SendDropped => entry._tag === "SendDropped")
-      Assert.equals(dropped.map((entry) => entry.owner), ["KeyLog"])
+      assert.deepStrictEqual(dropped.map((entry) => entry.owner), ["KeyLog"])
       const [sent] = updates(root.log(), "/KeyHost/KeyLog[log]/KeySender[in]")
-      Assert.equals(sent.sends?.map(MessageLog.encodeSend), [
+      assert.deepStrictEqual(sent.sends?.map(MessageLog.encodeSend), [
         { owner: "KeyLog", message: { _tag: "Add", id: "a" } }
       ])
     })))
@@ -165,34 +164,37 @@ describe("$.send to an owner", () => {
 describe("Story and sends", () => {
   it("records what update sent until sent acknowledges it, and given throws rather than discard it", () => {
     const steps = Story.start(Item, {}).send(ItemMessage.Adds({ ids: ["b"] }))
-    Assert.equals(
+    assert.deepStrictEqual(
       steps.current.sent.map((send) => [send.owner, send.message]),
       [
         [Log, { _tag: "Add", id: "b" }]
       ]
     )
     // An unacknowledged send blocks the next acting step.
-    Assert.match(
-      Assert.throws(() => steps.send(ItemMessage.Adds({ ids: ["c"] })), Error).message,
+    assert.throws(
+      () => steps.send(ItemMessage.Adds({ ids: ["c"] })),
       /Story\.send: earlier work isn't settled or acknowledged:\n {2}- \{"_tag":"Add","id":"b"\} to the provider Log was sent/
     )
     // sent asserts the oldest send, then drops it from the record.
-    Assert.match(
-      Assert.throws(() => steps.sent(Log, LogMessage.Add({ id: "a" })), Error).message,
+    assert.throws(
+      () => steps.sent(Log, LogMessage.Add({ id: "a" })),
       /Story\.sent: expected/
     )
-    Assert.strictEquals(steps.sent(Log, LogMessage.Add({ id: "b" })).current.sent.length, 0)
+    assert.lengthOf(
+      steps.sent(Log, LogMessage.Add({ id: "b" })).current.sent,
+      0
+    )
     // The record holds only what isn't acknowledged: the new send, not the earlier one.
     steps.send(ItemMessage.Adds({ ids: ["c"] }))
-    Assert.equals(steps.current.sent.map((send) => send.message), [{
+    assert.deepStrictEqual(steps.current.sent.map((send) => send.message), [{
       _tag: "Add",
       id: "c"
     }])
-    Assert.match(
-      Assert.throws(() => steps.given(0), Error).message,
+    assert.throws(
+      () => steps.given(0),
       /Story\.given: given would discard work not settled or acknowledged/
     )
-    Assert.strictEquals(
+    assert.strictEqual(
       steps.sent(Log, LogMessage.Add({ id: "c" })).given(0).current.model,
       0
     )
@@ -207,7 +209,7 @@ describe("Story and sends", () => {
         owner: "Log",
         message: { _tag: "Add", id }
       }))
-      Assert.equals(
+      assert.deepStrictEqual(
         (wire.find((frame) => frame.seq === sent.seq) as any).sends,
         recorded
       )
@@ -217,11 +219,11 @@ describe("Story and sends", () => {
         view: itemView
       })
       for (const entries of [log, wire]) {
-        Assert.isUndefined(Story.fromLog(Item, entries).divergence)
+        assert.isUndefined(Story.fromLog(Item, entries).divergence)
         const divergence = Story.fromLog(Changed, entries).divergence
-        Assert.strictEquals(divergence?.seq, sent.seq)
-        Assert.equals(divergence?.recorded.sends, recorded)
-        Assert.equals(divergence?.recomputed.sends, [{
+        assert.strictEqual(divergence?.seq, sent.seq)
+        assert.deepStrictEqual(divergence?.recorded.sends, recorded)
+        assert.deepStrictEqual(divergence?.recomputed.sends, [{
           owner: "Log",
           message: { _tag: "Add", id: "z" }
         }])

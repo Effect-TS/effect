@@ -1,24 +1,23 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Context, Effect, Exit, Schema, Scope, Stream } from "effect"
-import { Assert } from "effect/testing"
 import { Component, Subscription, UiSchema } from "effect/ui"
 import { TestHost } from "effect/ui/testing"
 
 describe("Subscription", () => {
   it("a Subscription without deps is keyed by its name", () => {
-    Assert.strictEquals(Subscription.make("tick", Stream.empty).key, "tick")
+    assert.strictEqual(Subscription.make("tick", Stream.empty).key, "tick")
   })
 
   it("a name can't pass for a name with deps", () => {
-    Assert.strictEquals(
+    assert.strictEqual(
       Subscription.make("page:null", Stream.empty).key,
       "page::null"
     )
-    Assert.strictEquals(
+    assert.strictEqual(
       Subscription.make("page", null, () => Stream.empty).key,
       "page:null"
     )
-    Assert.strictEquals(
+    assert.strictEqual(
       Subscription.make("a:b", "c", () => Stream.empty).key,
       "a::b:\"c\""
     )
@@ -35,46 +34,46 @@ describe("Subscription", () => {
       key(-0),
       key("null")
     ]
-    Assert.strictEquals(new Set(keys).size, keys.length)
-    Assert.strictEquals(key(NaN), "page:NaN")
-    Assert.strictEquals(key(-0), "page:-0")
-    Assert.strictEquals(key(0), "page:0")
+    assert.strictEqual(new Set(keys).size, keys.length)
+    assert.strictEqual(key(NaN), "page:NaN")
+    assert.strictEqual(key(-0), "page:-0")
+    assert.strictEqual(key(0), "page:0")
   })
 
   it("deps join the key without colliding", () => {
     const key = (deps: Subscription.Deps) => Subscription.make("room", deps, () => Stream.empty).key
-    Assert.strictEquals(key("42"), "room:\"42\"")
-    Assert.strictEquals(key(42), "room:42")
-    Assert.notStrictEquals(key("1"), key(1))
-    Assert.notStrictEquals(key(["a,b", "c"]), key(["a", "b,c"]))
-    Assert.notStrictEquals(key([true, null]), key(["true", "null"]))
-    Assert.strictEquals(key([1, "x"]), Subscription.keyOf("room", [1, "x"]))
+    assert.strictEqual(key("42"), "room:\"42\"")
+    assert.strictEqual(key(42), "room:42")
+    assert.notStrictEqual(key("1"), key(1))
+    assert.notStrictEqual(key(["a,b", "c"]), key(["a", "b,c"]))
+    assert.notStrictEqual(key([true, null]), key(["true", "null"]))
+    assert.strictEqual(key([1, "x"]), Subscription.keyOf("room", [1, "x"]))
   })
 
   it("keeps the name and deps its key was built from", () => {
     const room = Subscription.make("room", "42", () => Stream.empty)
-    Assert.equals([room.name, room.deps, room.key], [
+    assert.deepStrictEqual([room.name, room.deps, room.key], [
       "room",
       ["42"],
       "room:\"42\""
     ])
     // A single dep and a one-element tuple share a key, so they share their deps.
-    Assert.equals(
+    assert.deepStrictEqual(
       Subscription.make("room", ["42"], () => Stream.empty).deps,
       ["42"]
     )
-    Assert.equals(
+    assert.deepStrictEqual(
       Subscription.make("cell", [1, true], () => Stream.empty).deps,
       [1, true]
     )
     // No deps isn't an empty tuple of them: the keys differ too.
-    Assert.isUndefined(Subscription.make("tick", Stream.empty).deps)
-    Assert.equals(
+    assert.isUndefined(Subscription.make("tick", Stream.empty).deps)
+    assert.deepStrictEqual(
       Subscription.make("tick", [], () => Stream.empty).deps,
       []
     )
     // The key escapes the name, and the name is kept as given.
-    Assert.strictEquals(
+    assert.strictEqual(
       Subscription.make("page:null", Stream.empty).name,
       "page:null"
     )
@@ -87,10 +86,10 @@ describe("Subscription", () => {
         seen.push(deps)
         return Stream.empty
       })
-      Assert.equals(seen, [])
+      assert.deepStrictEqual(seen, [])
       yield* Stream.runDrain(subscription.stream)
       yield* Stream.runDrain(subscription.stream)
-      Assert.equals(seen, [["a", 1], ["a", 1]])
+      assert.deepStrictEqual(seen, [["a", 1], ["a", 1]])
     }))
 
   it.effect("direct delivers latest state, runs accepted synchronously, and detaches on stop", () =>
@@ -142,19 +141,19 @@ describe("Subscription", () => {
       yield* TestHost.settle
 
       fire!(2)
-      Assert.equals(accepted, [1])
+      assert.deepStrictEqual(accepted, [1])
       yield* TestHost.settle
-      Assert.strictEquals(root.model()?.count, 3)
+      assert.strictEqual(root.model()?.count, 3)
 
       fire!(2)
-      Assert.equals(accepted, [1, 3])
+      assert.deepStrictEqual(accepted, [1, 3])
       yield* TestHost.settle
-      Assert.strictEquals(root.model()?.count, 9)
+      assert.strictEqual(root.model()?.count, 9)
 
       root.send(Message.Stop())
       yield* TestHost.settle
-      Assert.isTrue(detached)
-      Assert.isUndefined(fire)
+      assert.isTrue(detached)
+      assert.isUndefined(fire)
     }).pipe(Effect.provide(TestHost.layer())))
 
   it.effect("a direct Subscription that stops itself in attach closes its attachment and scope without starting, even if close throws", () =>
@@ -189,8 +188,8 @@ describe("Subscription", () => {
 
       const exit = yield* Effect.exit(TestHost.mount(SelfStop, {}))
       yield* TestHost.settle
-      Assert.isTrue(Exit.hasDies(exit))
-      Assert.equals(events, ["attach", "close", "finalize"])
+      assert.isTrue(Exit.hasDies(exit))
+      assert.deepStrictEqual(events, ["attach", "close", "finalize"])
     }).pipe(Effect.provide(TestHost.layer())))
 
   it.effect("settle waits for a Promise-backed Subscription to emit", () =>
@@ -221,6 +220,6 @@ describe("Subscription", () => {
 
       const root = yield* TestHost.mount(AsyncSub, {})
       yield* TestHost.settle
-      Assert.strictEquals(root.model(), "ready")
+      assert.strictEqual(root.model(), "ready")
     }).pipe(Effect.provide(TestHost.layer())))
 })

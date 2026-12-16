@@ -1,6 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Assert } from "effect/testing"
 import type { Component, Mount, View } from "effect/ui"
 import { Html, HtmlCommand } from "effect/ui/html"
 import { HtmlScene } from "effect/ui/html/testing"
@@ -261,7 +260,7 @@ describe("Combobox", () => {
         autocomplete: "off",
         value: "Banana"
       })
-      Assert.isUndefined(scene.get(input).attrs?.["aria-controls"])
+      assert.isUndefined(scene.get(input).attrs?.["aria-controls"])
       assert.deepInclude(scene.get(group).attrs, { role: "group" })
       assert.deepInclude(scene.get(trigger).attrs, {
         type: "button",
@@ -290,7 +289,7 @@ describe("Combobox", () => {
         role: "status",
         "aria-live": "polite"
       })
-      Assert.strictEquals(Locator.textOf(scene.get(empty)), "")
+      assert.strictEqual(Locator.textOf(scene.get(empty)), "")
       assert.deepInclude(scene.get(clearButton).attrs, {
         type: "button",
         tabindex: "-1",
@@ -305,7 +304,7 @@ describe("Combobox", () => {
       )
       scene.resolve(HtmlCommand.Focus, { found: true })
       scene.props({ ...base, name: "fruit" })
-      Assert.isUndefined(scene.query(clearButton))
+      assert.isUndefined(scene.query(clearButton))
     }))
 
   it.effect("keeps the name, form and required a consumer puts on the input, and a button's text name", () =>
@@ -339,7 +338,7 @@ describe("Combobox", () => {
       })
       // Its text names the trigger, so it gets no fallback name, but hidden
       // text doesn't name the clear button.
-      Assert.isUndefined(scene.get(trigger).attrs?.["aria-label"])
+      assert.isUndefined(scene.get(trigger).attrs?.["aria-label"])
       assert.deepInclude(scene.get(clearButton).attrs, {
         "aria-label": "Clear"
       })
@@ -348,8 +347,8 @@ describe("Combobox", () => {
         elements: Html,
         view: (combobox: Parts, h: H) => combobox.trigger(h.button.class("trigger")).children(Icon(h, {}))
       })
-      Assert.isUndefined(withIcon.get(trigger).attrs?.["aria-label"])
-      Assert.strictEquals(withIcon.get(trigger).attrs?.title, "Open popup")
+      assert.isUndefined(withIcon.get(trigger).attrs?.["aria-label"])
+      assert.strictEqual(withIcon.get(trigger).attrs?.title, "Open popup")
     }))
 
   it.effect("typing opens and filters; autofill reports without opening; composition waits for compositionend", () =>
@@ -363,16 +362,16 @@ describe("Combobox", () => {
         opened("input-change")
       )
       show(scene.props({ ...base, open: true, inputValue: "ap" }))
-      Assert.equals(values(scene), ["apple", "apricot", "grape"])
-      Assert.isNull(partsOf(scene).highlighted)
+      assert.deepStrictEqual(values(scene), ["apple", "apricot", "grape"])
+      assert.isNull(partsOf(scene).highlighted)
       assert.deepInclude(scene.get(input).attrs, {
         "aria-expanded": "true",
         "aria-controls": scene.get(list).attrs?.id
       })
       scene.fire(input, "input", typed("zz")).emitted(edited("zz"))
       scene.props({ ...base, open: true, inputValue: "zz" })
-      Assert.isTrue(partsOf(scene).listEmpty)
-      Assert.strictEquals(Locator.textOf(scene.get(empty)), "No fruit found")
+      assert.isTrue(partsOf(scene).listEmpty)
+      assert.strictEqual(Locator.textOf(scene.get(empty)), "No fruit found")
       assert.deepInclude(scene.get(positioner).attrs, { "data-empty": "" })
       scene.props(base)
       scene.fire(input, "input", typed("り", "insertCompositionText", true))
@@ -387,34 +386,34 @@ describe("Combobox", () => {
     Effect.gen(function*() {
       const open = { ...base, open: true, inputValue: "a" }
       const scene = yield* shown(open)
-      Assert.equals(values(scene), [
+      assert.deepStrictEqual(values(scene), [
         "apple",
         "apricot",
         "banana",
         "grape"
       ])
       scene.props({ ...open, filter: "startsWith" })
-      Assert.equals(values(scene), ["apple", "apricot"])
+      assert.deepStrictEqual(values(scene), ["apple", "apricot"])
       scene.props({ ...open, filter: "endsWith", inputValue: "e" })
-      Assert.equals(values(scene), ["apple", "grape"])
+      assert.deepStrictEqual(values(scene), ["apple", "grape"])
       scene.props({ ...open, filter: "none" })
-      Assert.strictEquals(values(scene).length, 5)
+      assert.strictEqual(values(scene).length, 5)
       scene.props({ ...open, limit: 2 })
-      Assert.equals(values(scene), ["apple", "apricot"])
+      assert.deepStrictEqual(values(scene), ["apple", "apricot"])
       scene.props({
         ...open,
         value: "grape",
         filteredItems: [{ value: "grape", label: "Filtered Grape" }]
       })
-      Assert.equals(values(scene), ["grape"])
-      Assert.strictEquals(partsOf(scene).selectedItems[0]?.label, "Grape")
+      assert.deepStrictEqual(values(scene), ["grape"])
+      assert.strictEqual(partsOf(scene).selectedItems[0]?.label, "Grape")
       const grouped = [
         { value: "apple", label: "Apple", group: "fruit" },
         { value: "kale", label: "Kale", group: "vegetable" },
         { value: "leek", label: "Leek", group: "vegetable" }
       ]
       scene.props({ ...base, items: grouped, inputValue: "ka", open: true })
-      Assert.equals(
+      assert.deepStrictEqual(
         partsOf(scene).groups.map((g) => [g.key, g.items.map((i) => i.value)]),
         [["vegetable", ["kale"]]]
       )
@@ -460,7 +459,7 @@ describe("Combobox", () => {
         opened("trigger-press")
       )
       scene.props({ ...base, open: true, highlightItemOnHover: false })
-      Assert.strictEquals(partsOf(scene).openMethod, "touch")
+      assert.strictEqual(partsOf(scene).openMethod, "touch")
       scene.fire(item("banana"), "pointerenter").expectIgnored()
       scene.props({ ...base, open: false, openOnInputClick: false })
       scene.fire(input, "mousedown", pointer("mouse")).expectIgnored()
@@ -506,7 +505,7 @@ describe("Combobox", () => {
         highlighted("apple", 0)
       )
       scene.fire(input, "keydown", key("ArrowUp")).expectDefaultPrevented()
-      Assert.strictEquals(partsOf(scene).highlighted, "apple")
+      assert.strictEqual(partsOf(scene).highlighted, "apple")
       scene.fire(input, "keydown", key("ArrowDown")).emitted(
         highlighted("apricot", 1)
       )
@@ -541,7 +540,7 @@ describe("Combobox", () => {
           open: true
         })
       )
-      Assert.strictEquals(values(scene).length, 5)
+      assert.strictEqual(values(scene).length, 5)
     }))
 
   it.effect("autoHighlight, Enter, Space and Escape pick, dismiss or clear", () =>
@@ -562,7 +561,7 @@ describe("Combobox", () => {
           inputValue: "an"
         })
       )
-      Assert.strictEquals(
+      assert.strictEqual(
         scene.get(input).attrs?.["aria-activedescendant"],
         scene.get(item("banana")).attrs?.id
       )
@@ -627,11 +626,11 @@ describe("Combobox", () => {
         dismissed("item-press")
       )
       scene.props({ ...base, value: "apricot", inputValue: "Apricot" })
-      Assert.equals(values(scene), ["apple", "apricot", "grape"])
-      Assert.strictEquals(partsOf(scene).transitionStatus, "ending")
+      assert.deepStrictEqual(values(scene), ["apple", "apricot", "grape"])
+      assert.strictEqual(partsOf(scene).transitionStatus, "ending")
       scene.mounted(tracked(scene), sent("FinishedTransition", { open: false }))
         .emitted(settled(false))
-      Assert.strictEquals(values(scene).length, 5)
+      assert.strictEqual(values(scene).length, 5)
       scene.fire(input, "input", typed("gr")).emitted(
         edited("gr"),
         opened("input-change")
@@ -672,7 +671,7 @@ describe("Combobox", () => {
       assert.deepInclude(scene.get(Locator.attr("class", "chips")).attrs, {
         role: "toolbar"
       })
-      Assert.strictEquals(scene.all(Locator.attr("name", "fruit")).length, 1)
+      assert.strictEqual(scene.all(Locator.attr("name", "fruit")).length, 1)
       scene.fire(item("grape"), "click", pointer("mouse")).emitted(
         picked(["apple", "grape"])
       )
@@ -705,9 +704,9 @@ describe("Combobox", () => {
         picked(["apple"], "none")
       )
       // Only a removal the selection takes is announced.
-      Assert.strictEquals(Locator.textOf(scene.get(removal)), "")
+      assert.strictEqual(Locator.textOf(scene.get(removal)), "")
       scene.props({ ...base, multiple: true, value: ["apple"] })
-      Assert.strictEquals(Locator.textOf(scene.get(removal)), "Grape, removed")
+      assert.strictEqual(Locator.textOf(scene.get(removal)), "Grape, removed")
       scene.props({ ...base, multiple: true, value: ["apple", "grape"] })
       scene.fire(
         input,
@@ -742,9 +741,9 @@ describe("Combobox", () => {
       })
       scene.fire(input, "keydown", key("Backspace")).expectIgnored()
       // A chip has no role, so ARIA allows it no aria-disabled or aria-readonly.
-      Assert.isUndefined(scene.get(item("chip-apple")).attrs?.["aria-disabled"])
-      Assert.isUndefined(scene.get(item("chip-apple")).attrs?.["aria-readonly"])
-      Assert.isUndefined(
+      assert.isUndefined(scene.get(item("chip-apple")).attrs?.["aria-disabled"])
+      assert.isUndefined(scene.get(item("chip-apple")).attrs?.["aria-readonly"])
+      assert.isUndefined(
         scene.get(item("chip-apple")).attrs?.["aria-keyshortcuts"]
       )
     }))
@@ -764,8 +763,8 @@ describe("Combobox", () => {
         "aria-expanded": "false",
         "aria-labelledby": scene.get(Locator.attr("class", "label")).attrs?.id
       })
-      Assert.isUndefined(scene.get(trigger).attrs?.tabindex)
-      Assert.strictEquals(
+      assert.isUndefined(scene.get(trigger).attrs?.tabindex)
+      assert.strictEqual(
         Locator.textOf(scene.get(Locator.attr("class", "value"))),
         "Pick a fruit"
       )
@@ -781,7 +780,7 @@ describe("Combobox", () => {
       scene.fire(trigger, "keydown", key("g")).emitted(picked("grape", "none"))
       scene.resolve(Typeahead.WaitReset, undefined)
       scene.props({ ...props, value: "grape" })
-      Assert.strictEquals(
+      assert.strictEqual(
         Locator.textOf(scene.get(Locator.attr("class", "value"))),
         "Grape"
       )
@@ -791,7 +790,7 @@ describe("Combobox", () => {
       )
         .expectDefaultPrevented(false)
       show(scene.props({ ...props, value: "grape", open: true }))
-      Assert.strictEquals(
+      assert.strictEqual(
         scene.get(trigger).attrs?.["aria-controls"],
         scene.get(popup).attrs?.id
       )
@@ -802,7 +801,7 @@ describe("Combobox", () => {
         highlighted(null, -1, "none")
       )
       scene.props({ ...props, value: "grape", open: true, inputValue: "ba" })
-      Assert.equals(values(scene), ["banana"])
+      assert.deepStrictEqual(values(scene), ["banana"])
       scene.fire(input, "keydown", key("ArrowDown")).emitted(
         highlighted("banana", 0)
       )
@@ -835,7 +834,7 @@ describe("Combobox", () => {
         "aria-label": "Emoji"
       })
       assert.deepInclude(scene.get(list).attrs, { role: "grid" })
-      Assert.strictEquals(scene.all(Locator.attr("class", "row")).length, 3)
+      assert.strictEqual(scene.all(Locator.attr("class", "row")).length, 3)
       assert.deepInclude(scene.all(Locator.attr("class", "row"))[0]!.attrs, {
         role: "row"
       })
@@ -911,7 +910,7 @@ describe("Combobox", () => {
         disabled: true
       })
       scene.fire(input, "keyup", key("Escape"))
-      Assert.equals(scene.current.emitted, [])
+      assert.deepStrictEqual(scene.current.emitted, [])
     }))
 
   it.effect("disabled ignores input, and readOnly browses without picking", () =>
@@ -942,7 +941,7 @@ describe("Combobox", () => {
         value: "Cherry",
         checked: false
       })
-      Assert.equals(scene.current.emitted, [])
+      assert.deepStrictEqual(scene.current.emitted, [])
     }))
 
   it.effect("clears consumer aria-disabled on native controls, keeps custom value content, and validates hidden part tags", () =>
@@ -981,7 +980,7 @@ describe("Combobox", () => {
             )
           )
       })
-      Assert.strictEquals(
+      assert.strictEqual(
         Locator.textOf(scene.get(Locator.attr("class", "custom-value"))),
         "Chosen"
       )
@@ -992,8 +991,8 @@ describe("Combobox", () => {
         Locator.attr("class", "chip-remove")
       ]
       for (const loc of controls) {
-        Assert.strictEquals(scene.get(loc).attrs?.disabled, "")
-        Assert.isUndefined(scene.get(loc).attrs?.["aria-disabled"])
+        assert.strictEqual(scene.get(loc).attrs?.disabled, "")
+        assert.isUndefined(scene.get(loc).attrs?.["aria-disabled"])
       }
       scene.props({
         ...base,
@@ -1003,8 +1002,8 @@ describe("Combobox", () => {
         disabled: false
       })
       for (const loc of controls) {
-        Assert.isUndefined(scene.get(loc).attrs?.disabled)
-        Assert.isUndefined(scene.get(loc).attrs?.["aria-disabled"])
+        assert.isUndefined(scene.get(loc).attrs?.disabled)
+        assert.isUndefined(scene.get(loc).attrs?.["aria-disabled"])
       }
       scene.expectMount(chipsTracked(scene))
       const hiddenTagCases: ReadonlyArray<
@@ -1028,8 +1027,8 @@ describe("Combobox", () => {
             view: render
           })
         )
-        if (exit._tag !== "Failure") Assert.fail("expected failure")
-        Assert.includes(String(exit.cause), "a part for")
+        if (exit._tag !== "Failure") assert.fail("expected failure")
+        assert.include(String(exit.cause), "a part for")
       }
     }))
 })
@@ -1037,14 +1036,14 @@ describe("Combobox", () => {
 describe("makeComboboxFilter", () => {
   it("matches ignoring case, accents and punctuation", () => {
     const filter = makeComboboxFilter("en")
-    Assert.isTrue(filter.contains("Crème brûlée", "creme"))
-    Assert.isTrue(filter.startsWith("Éclair", "ecl"))
-    Assert.isTrue(filter.endsWith("Apple", "PLE"))
-    Assert.isTrue(filter.contains("Co-op", "coop"))
-    Assert.isTrue(filter.endsWith("Co-op", "oop"))
-    Assert.isTrue(filter.contains("e\u0301clair", "eclair"))
-    Assert.isFalse(filter.contains("Apple", "x"))
-    Assert.isTrue(filter.contains("Apple", ""))
+    assert.isTrue(filter.contains("Crème brûlée", "creme"))
+    assert.isTrue(filter.startsWith("Éclair", "ecl"))
+    assert.isTrue(filter.endsWith("Apple", "PLE"))
+    assert.isTrue(filter.contains("Co-op", "coop"))
+    assert.isTrue(filter.endsWith("Co-op", "oop"))
+    assert.isTrue(filter.contains("e\u0301clair", "eclair"))
+    assert.isFalse(filter.contains("Apple", "x"))
+    assert.isTrue(filter.contains("Apple", ""))
   })
 
   it("keeps a mark with its letter, in either Unicode form", () => {
@@ -1054,10 +1053,10 @@ describe("makeComboboxFilter", () => {
       const city = "Göteborg".normalize(form)
       // Swedish "ö" isn't "o", and Spanish "ñ" isn't "n", even where the
       // query stops right after the letter.
-      Assert.isFalse(swedish.startsWith(city, "Go"))
-      Assert.isFalse(spanish.contains("mañana".normalize(form), "mana"))
-      Assert.isTrue(swedish.contains(city, "Göt".normalize("NFD")))
-      Assert.isTrue(
+      assert.isFalse(swedish.startsWith(city, "Go"))
+      assert.isFalse(spanish.contains("mañana".normalize(form), "mana"))
+      assert.isTrue(swedish.contains(city, "Göt".normalize("NFD")))
+      assert.isTrue(
         makeComboboxFilter("en").startsWith("éclair".normalize(form), "eclair")
       )
     }

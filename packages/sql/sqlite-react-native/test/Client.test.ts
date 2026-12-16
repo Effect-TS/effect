@@ -1,4 +1,4 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Reactivity } from "effect/reactivity"
 import { createRequire } from "node:module"
@@ -18,8 +18,8 @@ const state = vi.hoisted(() => ({
 vi.mock("@op-engineering/op-sqlite", () => ({
   open: () => state.database
 }))
+
 import { SqliteClient } from "@effect/sql-sqlite-react-native"
-import { Assert } from "effect/testing"
 
 const require = createRequire(import.meta.url)
 
@@ -31,8 +31,8 @@ describe("Client", () => {
       const sql = yield* SqliteClient.make({ filename: "test.db" })
       const rows = yield* sql`SELECT 1 AS value`.values
       const unpreparedRows = yield* sql`SELECT 1 AS value`.valuesUnprepared
-      Assert.equals(rows, [[1]])
-      Assert.equals(unpreparedRows, [[1]])
+      assert.deepStrictEqual(rows, [[1]])
+      assert.deepStrictEqual(unpreparedRows, [[1]])
     }).pipe(Effect.provide(Reactivity.layer)))
 
   it.effect("returns array rows from asynchronous values queries", () =>
@@ -40,14 +40,14 @@ describe("Client", () => {
       const sql = yield* SqliteClient.make({ filename: "test.db" })
       const rows = yield* SqliteClient.withAsyncQuery(sql`SELECT 1 AS value`.values)
       const unpreparedRows = yield* SqliteClient.withAsyncQuery(sql`SELECT 1 AS value`.valuesUnprepared)
-      Assert.equals(rows, [[1]])
-      Assert.equals(unpreparedRows, [[1]])
+      assert.deepStrictEqual(rows, [[1]])
+      assert.deepStrictEqual(unpreparedRows, [[1]])
     }).pipe(Effect.provide(Reactivity.layer)))
 
   it("peer range accepts op-sqlite 17 and the tested op-sqlite version", () => {
     const peerRange = require("../package.json").peerDependencies["@op-engineering/op-sqlite"]
     const testedVersion = require("@op-engineering/op-sqlite/package.json").version
-    Assert.isTrue(Semver.satisfies("17.1.2", peerRange))
-    Assert.isTrue(Semver.satisfies(testedVersion, peerRange), `${testedVersion} is outside ${peerRange}`)
+    assert.isTrue(Semver.satisfies("17.1.2", peerRange))
+    assert.isTrue(Semver.satisfies(testedVersion, peerRange), `${testedVersion} is outside ${peerRange}`)
   })
 })

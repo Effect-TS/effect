@@ -1,7 +1,7 @@
 import type { ApiSnapshot } from "@effect/api-diff/Model"
 import { Snapshotter } from "@effect/api-diff/Snapshot"
 import { Worktrees } from "@effect/api-diff/Worktrees"
-import { it } from "@effect/vitest"
+import { assert, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Layer from "effect/Layer"
@@ -9,7 +9,6 @@ import * as Path from "effect/Path"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import * as Sink from "effect/Sink"
 import * as Stream from "effect/Stream"
-import { Assert } from "effect/testing"
 
 const snapshot = {
   version: 1,
@@ -82,7 +81,7 @@ it.effect("skips the cache write when a snapshot is too large to serialize", () 
       sha: snapshot.sha
     })
 
-    Assert.strictEquals(result, snapshot)
-    Assert.strictEquals(writes, 0)
+    assert.strictEqual(result, snapshot)
+    assert.strictEqual(writes, 0)
   }).pipe(Effect.provide(MainLayer))
 })

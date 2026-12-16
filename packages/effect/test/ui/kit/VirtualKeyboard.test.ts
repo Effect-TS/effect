@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Assert } from "effect/testing"
 import { Mount, UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import * as VirtualKeyboard from "effect/ui/kit/VirtualKeyboard"
@@ -140,7 +139,7 @@ describe("VirtualKeyboard.step", () => {
       band: null
     }
   ])("$name", ({ band, samples }) => {
-    Assert.equals(bandAfter(samples), band)
+    assert.deepStrictEqual(bandAfter(samples), band)
   })
 })
 
@@ -183,19 +182,19 @@ describe("VirtualKeyboard.TrackKeyboard", { concurrent: false }, () => {
         yield* tick
         const sheet = byId("sheet")
         const inset = () => sheet.style.getPropertyValue("--keyboard-inset")
-        Assert.equals(root.model()!.bands, [null])
-        Assert.strictEquals(inset(), "")
+        assert.deepStrictEqual(root.model()!.bands, [null])
+        assert.strictEqual(inset(), "")
 
         byId("field").focus()
         visual.move({ height: 500 }, "resize")
         yield* tick
-        Assert.strictEquals(inset(), "300px")
-        Assert.strictEquals(sheet.style.getPropertyValue("color"), "red")
+        assert.strictEqual(inset(), "300px")
+        assert.strictEqual(sheet.style.getPropertyValue("color"), "red")
 
         visual.move({ offsetTop: 100 }, "scroll")
         yield* tick
-        Assert.strictEquals(inset(), "200px")
-        Assert.equals(root.model()!.bands, [
+        assert.strictEqual(inset(), "200px")
+        assert.deepStrictEqual(root.model()!.bands, [
           null,
           { top: 0, bottom: 500, inset: 300, resizing: false },
           { top: 100, bottom: 600, inset: 200, resizing: false }
@@ -203,18 +202,18 @@ describe("VirtualKeyboard.TrackKeyboard", { concurrent: false }, () => {
 
         byId("done").focus()
         yield* tick
-        Assert.strictEquals(inset(), "")
-        Assert.isNull(root.model()!.bands.at(-1))
+        assert.strictEqual(inset(), "")
+        assert.deepStrictEqual(root.model()!.bands.at(-1), null)
 
         byId("field").focus()
         visual.move({ height: 400 }, "resize")
         yield* tick
-        Assert.strictEquals(inset(), "300px")
-        Assert.strictEquals(probes(), 1)
+        assert.strictEqual(inset(), "300px")
+        assert.strictEqual(probes(), 1)
         return sheet
       }))
-      Assert.strictEquals(sheet.style.getPropertyValue("--keyboard-inset"), "")
-      Assert.strictEquals(probes(), 0)
+      assert.strictEqual(sheet.style.getPropertyValue("--keyboard-inset"), "")
+      assert.strictEqual(probes(), 0)
     }))
 
   it.effect("reads WebKit's zoomed innerWidth and innerHeight at the layout viewport's size", () =>
@@ -247,7 +246,7 @@ describe("VirtualKeyboard.TrackKeyboard", { concurrent: false }, () => {
       byId("field").focus()
       visual.move({ height: 250 })
       yield* tick
-      Assert.strictEquals(
+      assert.strictEqual(
         byId("sheet").style.getPropertyValue("--keyboard-inset"),
         "550px"
       )

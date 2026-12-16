@@ -1,6 +1,5 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Assert } from "effect/testing"
 import { Story } from "effect/ui/testing"
 import {
   FinishHoverPlay,
@@ -15,12 +14,12 @@ describe("Showcase", () => {
       const story = yield* Story.make(Showcase, {})
       story.send(ShowcaseMessage.EnteredTile({ name: "Switch" }))
         .expectExact(FinishHoverPlay)
-      Assert.equals(story.model.hovered, ["Switch"])
+      assert.deepStrictEqual(story.model.hovered, ["Switch"])
       story.resolve(
         FinishHoverPlay,
         ShowcaseMessage.FinishedHoverPlay({ name: "Switch" })
       )
-      Assert.equals(story.model.hovered, [])
+      assert.deepStrictEqual(story.model.hovered, [])
     }))
 
   it.effect("ignores the pointer on a tile that is already playing", () =>
@@ -30,6 +29,6 @@ describe("Showcase", () => {
       const [first] = playingAt(0)
       story.given({ step: 0, hovered: [] })
         .send(ShowcaseMessage.EnteredTile({ name: first! }))
-      Assert.equals(story.model.hovered, [])
+      assert.deepStrictEqual(story.model.hovered, [])
     }))
 })

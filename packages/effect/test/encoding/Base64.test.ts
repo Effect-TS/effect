@@ -1,8 +1,7 @@
-import { describe, it, vi } from "@effect/vitest"
+import { assert, describe, it, vi } from "@effect/vitest"
 import { Result } from "effect"
 import * as Base64 from "effect/encoding/Base64"
 import type * as EncodingError from "effect/encoding/EncodingError"
-import { Assert } from "effect/testing"
 import { describeWithFallback, describeWithoutNatives } from "../utils/encoding.ts"
 
 describeWithFallback("Base64", () => {
@@ -12,11 +11,11 @@ describeWithFallback("Base64", () => {
 
     for (const [length, encoded] of vectors.entries()) {
       const view = bytes.subarray(1, 1 + length)
-      Assert.strictEquals(Base64.encode(view), encoded)
-      Assert.strictEquals(Base64.encodeUnpadded(view), encoded.replace(/=+$/, ""))
-      Assert.equals(Result.getOrThrow(Base64.decode(encoded)), view)
+      assert.strictEqual(Base64.encode(view), encoded)
+      assert.strictEqual(Base64.encodeUnpadded(view), encoded.replace(/=+$/, ""))
+      assert.deepStrictEqual(Result.getOrThrow(Base64.decode(encoded)), view)
     }
-    Assert.equals(bytes, new Uint8Array([42, 251, 255, 128, 42]))
+    assert.deepStrictEqual(bytes, new Uint8Array([42, 251, 255, 128, 42]))
   })
 
   describe("native toBase64", () => {
@@ -50,21 +49,21 @@ describeWithFallback("Base64", () => {
     it("is used from 32 bytes", () => {
       const { receivers, toBase64 } = spyToBase64()
       withToBase64(toBase64, () => {
-        for (const view of views) Assert.strictEquals(Base64.encode(view), reference(view))
+        for (const view of views) assert.strictEqual(Base64.encode(view), reference(view))
       })
-      Assert.equals(receivers.map((view) => view.length), [32, 33, 34, 127, 128, 129, 130])
+      assert.deepStrictEqual(receivers.map((view) => view.length), [32, 33, 34, 127, 128, 129, 130])
     })
 
     it("is not required", () => {
       withToBase64(undefined, () => {
-        for (const view of views) Assert.strictEquals(Base64.encode(view), reference(view))
+        for (const view of views) assert.strictEqual(Base64.encode(view), reference(view))
       })
     })
 
     it("is not read from the input itself", () => {
       const view = Object.assign(bytes.subarray(1, 35), { toBase64: () => "x" })
       for (const toBase64 of [spyToBase64().toBase64, undefined]) {
-        withToBase64(toBase64, () => Assert.strictEquals(Base64.encode(view), reference(view)))
+        withToBase64(toBase64, () => assert.strictEqual(Base64.encode(view), reference(view)))
       }
     })
 
@@ -72,59 +71,59 @@ describeWithFallback("Base64", () => {
       const detached = new Uint8Array(32)
       structuredClone(detached.buffer, { transfer: [detached.buffer] })
       const { receivers, toBase64 } = spyToBase64()
-      withToBase64(toBase64, () => Assert.strictEquals(Base64.encode(detached), ""))
-      withToBase64(undefined, () => Assert.strictEquals(Base64.encode(detached), ""))
-      Assert.equals(receivers, [])
+      withToBase64(toBase64, () => assert.strictEqual(Base64.encode(detached), ""))
+      withToBase64(undefined, () => assert.strictEqual(Base64.encode(detached), ""))
+      assert.deepStrictEqual(receivers, [])
     })
   })
 
   it("encodes strings and bytes", () => {
-    Assert.strictEquals(Base64.encode("hello"), "aGVsbG8=")
-    Assert.strictEquals(Base64.encodeUnpadded("hello"), "aGVsbG8")
-    Assert.strictEquals(Base64.encode(new Uint8Array([72, 101, 108, 108, 111])), "SGVsbG8=")
+    assert.strictEqual(Base64.encode("hello"), "aGVsbG8=")
+    assert.strictEqual(Base64.encodeUnpadded("hello"), "aGVsbG8")
+    assert.strictEqual(Base64.encode(new Uint8Array([72, 101, 108, 108, 111])), "SGVsbG8=")
   })
 
   it("encodes unpaired surrogates as the UTF-8 replacement character", () => {
-    Assert.strictEquals(Base64.encode("\uD800"), "77+9")
-    Assert.strictEquals(Base64.encode("\uDC00"), "77+9")
+    assert.strictEqual(Base64.encode("\uD800"), "77+9")
+    assert.strictEqual(Base64.encode("\uDC00"), "77+9")
   })
 
   it("decodes bytes and UTF-8 strings", () => {
-    Assert.equals(
+    assert.deepStrictEqual(
       Result.getOrThrow(Base64.decode("SGVs\r\nbG8=")),
       new Uint8Array([72, 101, 108, 108, 111])
     )
-    Assert.strictEquals(Result.getOrThrow(Base64.decodeString("8J+Riw==")), "👋")
+    assert.strictEqual(Result.getOrThrow(Base64.decodeString("8J+Riw==")), "👋")
   })
 
   it("preserves a leading U+FEFF when round-tripping strings", () => {
-    Assert.strictEquals(Result.getOrThrow(Base64.decodeString(Base64.encode("\uFEFFa"))), "\uFEFFa")
+    assert.strictEqual(Result.getOrThrow(Base64.decodeString(Base64.encode("\uFEFFa"))), "\uFEFFa")
   })
 
   it("rejects invalid input with format information", () => {
     const invalidLength = Base64.decode("abc")
-    Assert.isFailure(invalidLength)
+    assert.isTrue(Result.isFailure(invalidLength))
     if (Result.isFailure(invalidLength)) {
-      Assert.strictEquals(invalidLength.failure.kind, "Decode")
-      Assert.strictEquals(invalidLength.failure.module, "Base64")
-      Assert.strictEquals(invalidLength.failure.input, "abc")
+      assert.strictEqual(invalidLength.failure.kind, "Decode")
+      assert.strictEqual(invalidLength.failure.module, "Base64")
+      assert.strictEqual(invalidLength.failure.input, "abc")
     }
 
-    Assert.isFailure(Base64.decode("ab=c"))
-    Assert.isFailure(Base64.decode("!!!!"))
+    assert.isTrue(Result.isFailure(Base64.decode("ab=c")))
+    assert.isTrue(Result.isFailure(Base64.decode("!!!!")))
   })
 
   it("round trips every byte value", () => {
     const bytes = Uint8Array.from({ length: 256 }, (_, i) => i)
     const encoded = Base64.encode(bytes)
-    Assert.equals(Result.getOrThrow(Base64.decode(encoded)), bytes)
+    assert.deepStrictEqual(Result.getOrThrow(Base64.decode(encoded)), bytes)
     // MIME-style 76-character lines
-    Assert.equals(Result.getOrThrow(Base64.decode(encoded.replace(/.{76}/g, "$&\r\n"))), bytes)
+    assert.deepStrictEqual(Result.getOrThrow(Base64.decode(encoded.replace(/.{76}/g, "$&\r\n"))), bytes)
   })
 
   it("ignores non-zero trailing bits", () => {
-    Assert.equals(Result.getOrThrow(Base64.decode("Zh==")), new Uint8Array([102]))
-    Assert.equals(Result.getOrThrow(Base64.decode("Zm9=")), new Uint8Array([102, 111]))
+    assert.deepStrictEqual(Result.getOrThrow(Base64.decode("Zh==")), new Uint8Array([102]))
+    assert.deepStrictEqual(Result.getOrThrow(Base64.decode("Zm9=")), new Uint8Array([102, 111]))
   })
 
   it("decodes either alphabet, with or without padding", () => {
@@ -132,10 +131,10 @@ describeWithFallback("Base64", () => {
       const prefix = "AAAA".repeat(length)
       const bytes = new Uint8Array([...new Uint8Array(length * 3), 251, 255])
       for (const encoded of ["+/8=", "+/8", "-_8=", "-_8"]) {
-        Assert.equals(Result.getOrThrow(Base64.decodeLenient(prefix + encoded)), bytes)
+        assert.deepStrictEqual(Result.getOrThrow(Base64.decodeLenient(prefix + encoded)), bytes)
       }
-      Assert.equals(Result.getOrThrow(Base64.decodeLenient(prefix + "+w")), bytes.subarray(0, -1))
-      Assert.strictEquals(Base64.encodeUnpadded(bytes), prefix + "+/8")
+      assert.deepStrictEqual(Result.getOrThrow(Base64.decodeLenient(prefix + "+w")), bytes.subarray(0, -1))
+      assert.strictEqual(Base64.encodeUnpadded(bytes), prefix + "+/8")
     }
   })
 
@@ -145,10 +144,10 @@ describeWithFallback("Base64", () => {
       for (const suffix of ["Zm9vY", "Zg=", "-_!\r\n=", "Zg=v", "+_8", "-/8="]) {
         const input = prefix + suffix
         const result = Base64.decodeLenient(input)
-        Assert.isFailure(result, input)
+        assert.isTrue(Result.isFailure(result), input)
         if (Result.isFailure(result)) {
           const { input: actual, kind, module } = result.failure
-          Assert.equals({ kind, module, input: actual }, { kind: "Decode", module: "Base64", input })
+          assert.deepStrictEqual({ kind, module, input: actual }, { kind: "Decode", module: "Base64", input })
         }
       }
     }
@@ -179,10 +178,10 @@ describeWithoutNatives("Base64 Buffer fallback", () => {
     const encoded = btoa(String.fromCharCode(...bytes))
     const from = vi.spyOn(Buffer, "from")
     try {
-      Assert.strictEquals(Base64.encode(bytes), encoded)
-      Assert.strictEquals(from.mock.calls.length, 1)
-      Assert.equals(Result.getOrThrow(Base64.decode(encoded)), bytes)
-      Assert.strictEquals(from.mock.calls.length, 2)
+      assert.strictEqual(Base64.encode(bytes), encoded)
+      assert.strictEqual(from.mock.calls.length, 1)
+      assert.deepStrictEqual(Result.getOrThrow(Base64.decode(encoded)), bytes)
+      assert.strictEqual(from.mock.calls.length, 2)
     } finally {
       from.mockRestore()
     }
@@ -195,10 +194,10 @@ const assertFailure = (raw: string, stripped: string, expected: string) => {
     Base64.decodeString(raw)
   ]
   for (const result of results) {
-    Assert.isFailure(result, raw)
+    assert.isTrue(Result.isFailure(result), raw)
     if (Result.isFailure(result)) {
       const { input, kind, message, module } = result.failure
-      Assert.equals(
+      assert.deepStrictEqual(
         { kind, module, input, message },
         { kind: "Decode", module: "Base64", input: stripped, message: expected }
       )

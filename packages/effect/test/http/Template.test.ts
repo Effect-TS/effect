@@ -1,7 +1,7 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Deferred, Effect, Fiber, Stream } from "effect"
 import { Template } from "effect/http"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 
 describe("Template", () => {
   it.effect("preserves template segment order", () =>
@@ -12,7 +12,7 @@ describe("Template", () => {
       yield* Effect.yieldNow
       yield* TestClock.adjust("1 second")
       const chunks = yield* Fiber.join(fiber)
-      Assert.strictEquals(chunks.join(""), "aslowbfastc")
+      assert.strictEqual(chunks.join(""), "aslowbfastc")
     }))
 
   it.effect("evaluates effect interpolations concurrently", () =>
@@ -31,8 +31,8 @@ describe("Template", () => {
       )
       yield* Deferred.await(firstStarted)
       yield* Effect.yieldNow
-      Assert.isTrue(yield* Deferred.isDone(secondStarted))
+      assert.isTrue(yield* Deferred.isDone(secondStarted))
       yield* Deferred.succeed(releaseFirst, void 0)
-      Assert.equals(yield* Fiber.join(fiber), ["first", "second"])
+      assert.deepStrictEqual(yield* Fiber.join(fiber), ["first", "second"])
     }))
 })

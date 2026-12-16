@@ -1,6 +1,5 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Assert } from "effect/testing"
 import { makeCluster } from "./harness.ts"
 
 const pollComplete = (cluster: { fetchJson: (path: string) => Effect.Effect<any> }, name: string, id: string) =>
@@ -19,11 +18,11 @@ describe("Cloudflare cluster integration | Workflow", () => {
         cluster.fetchJson("/workflow/execute?name=email&id=dedup&value=41")
       ], { concurrency: "unbounded" })
 
-      Assert.strictEquals(first.result, 42, "The workflow did not run its activity end to end")
-      Assert.strictEquals(second.result, 42, "The concurrent duplicate execution did not share the same result")
+      assert.strictEqual(first.result, 42, "The workflow did not run its activity end to end")
+      assert.strictEqual(second.result, 42, "The concurrent duplicate execution did not share the same result")
 
       const state = yield* cluster.fetchJson("/state")
-      Assert.strictEquals(
+      assert.strictEqual(
         state.activityRuns.dedup,
         1,
         "Concurrent executions with one idempotency key ran the Send activity more than once"
@@ -37,17 +36,17 @@ describe("Cloudflare cluster integration | Workflow", () => {
         const cluster = yield* makeCluster
 
         const done = yield* cluster.fetchJson("/workflow/execute?name=email&id=replay&value=1")
-        Assert.strictEquals(done.result, 2)
+        assert.strictEqual(done.result, 2)
 
         yield* cluster.restart
 
         // Polling after the restart loads the execution from workflow Durable
         // Object SQLite; the completed result must survive without re-running.
         const polled = yield* pollComplete(cluster, "email", "replay")
-        Assert.defined(polled, "The completed workflow execution was lost by the isolate restart")
-        Assert.equals(polled.exit, { _tag: "Success", value: 2 })
+        assert.isDefined(polled, "The completed workflow execution was lost by the isolate restart")
+        assert.deepStrictEqual(polled.exit, { _tag: "Success", value: 2 })
         const state = yield* cluster.fetchJson("/state")
-        Assert.isUndefined(
+        assert.isUndefined(
           state.activityRuns.replay,
           "The Send activity re-ran after the restart instead of replaying its stored result"
         )
@@ -68,8 +67,8 @@ describe("Cloudflare cluster integration | Workflow", () => {
         Effect.map(pollComplete(cluster, "clock", "sleeper"), (result) => result !== undefined)
       )
       const polled = yield* pollComplete(cluster, "clock", "sleeper")
-      Assert.strictEquals(polled.exit._tag, "Success")
-      Assert.greaterThanOrEqualTo(
+      assert.strictEqual(polled.exit._tag, "Success")
+      assert.isAtLeast(
         polled.exit.value,
         started + 500,
         "The durable clock completed before its 600 millisecond sleep elapsed"
@@ -99,7 +98,7 @@ describe("Cloudflare cluster integration | Workflow", () => {
           Effect.map(pollComplete(cluster, "door", "waiting"), (result) => result !== undefined)
         )
         const polled = yield* pollComplete(cluster, "door", "waiting")
-        Assert.equals(polled.exit, { _tag: "Success", value: "after-restart" })
+        assert.deepStrictEqual(polled.exit, { _tag: "Success", value: "after-restart" })
       }),
     60_000
   )
@@ -122,15 +121,15 @@ describe("Cloudflare cluster integration | Workflow", () => {
       yield* cluster.restart
 
       const drained = yield* cluster.fetchJson("/queue/drain?id=item")
-      Assert.strictEquals(drained.processed, 1, "The queue worker did not receive the persisted item")
+      assert.strictEqual(drained.processed, 1, "The queue worker did not receive the persisted item")
       yield* cluster.waitUntil(
         "Processing the queued item did not complete the workflow after the restart",
         Effect.map(pollComplete(cluster, "queue", "item"), (result) => result !== undefined)
       )
       const polled = yield* pollComplete(cluster, "queue", "item")
-      Assert.equals(polled.exit, { _tag: "Success", value: "processed:item" })
+      assert.deepStrictEqual(polled.exit, { _tag: "Success", value: "processed:item" })
       const state = yield* cluster.fetchJson("/state")
-      Assert.strictEquals(state.queueRuns.item, 1, "The durable queue item was processed more than once")
+      assert.strictEqual(state.queueRuns.item, 1, "The durable queue item was processed more than once")
     }), 60_000)
 
   it.effect("persists a workflow interruption", () =>
@@ -152,7 +151,7 @@ describe("Cloudflare cluster integration | Workflow", () => {
         Effect.map(pollComplete(cluster, "door", "doomed"), (result) => result !== undefined)
       )
       const polled = yield* pollComplete(cluster, "door", "doomed")
-      Assert.strictEquals(polled.exit._tag, "Failure", "The interrupted workflow did not complete with an interruption")
-      Assert.includes(polled.exit.cause, "interrupt", "The stored exit does not identify the interruption")
+      assert.strictEqual(polled.exit._tag, "Failure", "The interrupted workflow did not complete with an interruption")
+      assert.include(polled.exit.cause, "interrupt", "The stored exit does not identify the interruption")
     }), 60_000)
 })

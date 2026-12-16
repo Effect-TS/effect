@@ -1,5 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import * as Aead from "effect/crypto/Aead"
 import * as Digest from "effect/crypto/Digest"
 import * as Kdf from "effect/crypto/Kdf"
@@ -10,7 +10,6 @@ import * as Effect from "effect/Effect"
 import * as Hex from "effect/encoding/Hex"
 import * as Layer from "effect/Layer"
 import * as Result from "effect/Result"
-import { Assert } from "effect/testing"
 import * as NodeCryptoModule from "node:crypto"
 
 const encode = (text: string): Uint8Array => new TextEncoder().encode(text)
@@ -46,13 +45,13 @@ describe("NodeCrypto", () => {
       const digest = yield* Digest.Digest
       const abc = new TextEncoder().encode("abc")
       // RFC 1321 and FIPS 180-2 "abc" vectors.
-      Assert.strictEquals(yield* digest.digestHex(Digest.md5, abc), "900150983cd24fb0d6963f7d28e17f72")
-      Assert.strictEquals(yield* digest.digestHex(Digest.sha1, abc), "a9993e364706816aba3e25717850c26c9cd0d89d")
-      Assert.strictEquals(
+      assert.strictEqual(yield* digest.digestHex(Digest.md5, abc), "900150983cd24fb0d6963f7d28e17f72")
+      assert.strictEqual(yield* digest.digestHex(Digest.sha1, abc), "a9993e364706816aba3e25717850c26c9cd0d89d")
+      assert.strictEqual(
         yield* digest.digestHex(Digest.sha256, abc),
         "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
       )
-      Assert.strictEquals((yield* digest.digest(Digest.sha512, abc)).length, 64)
+      assert.strictEqual((yield* digest.digest(Digest.sha512, abc)).length, 64)
     }).pipe(Effect.provide(NodeCrypto.layerDigest)))
 
   it.effect("layerMac signs with byte-backed and CryptoKey-backed keys", () =>
@@ -70,9 +69,9 @@ describe("NodeCrypto", () => {
       )
       for (const key of [yield* Mac.key(Mac.hmacSha256, secret), yield* Mac.fromCryptoKey(Mac.hmacSha256, cryptoKey)]) {
         const tag = yield* mac.sign(key, message)
-        Assert.strictEquals(Hex.encode(tag), expected)
-        Assert.isTrue(yield* mac.verify(key, tag, message))
-        Assert.isFalse(yield* mac.verify(key, tag.subarray(1), message))
+        assert.strictEqual(Hex.encode(tag), expected)
+        assert.isTrue(yield* mac.verify(key, tag, message))
+        assert.isFalse(yield* mac.verify(key, tag.subarray(1), message))
       }
     }).pipe(Effect.provide(NodeCrypto.layerMac.pipe(Layer.provide(SecureRandom.layerWebCrypto)))))
 
@@ -84,16 +83,16 @@ describe("NodeCrypto", () => {
       // From the Argon2 reference CLI: `argon2 somesalt -id -t 2 -k 64 -p 1 -l 32`.
       const argon2id = Kdf.argon2id({ memory: 64, passes: 2, parallelism: 1 })
       if (typeof NodeCryptoModule.argon2 === "function") {
-        Assert.strictEquals(
+        assert.strictEqual(
           Hex.encode(yield* kdf.derive(argon2id, password, { salt, length: 32 })),
           "16a1a498734609dd01456da406de9f3d9da93e6c86c300a12fc1465214ce4922"
         )
       } else {
         const error = yield* Effect.flip(kdf.derive(argon2id, password, { salt, length: 32 }))
-        Assert.strictEquals(error.reason._tag, "Unsupported")
+        assert.strictEqual(error.reason._tag, "Unsupported")
       }
       // RFC 5869, test case 3.
-      Assert.strictEquals(
+      assert.strictEqual(
         Hex.encode(
           yield* kdf.derive(Kdf.hkdfSha256, new Uint8Array(22).fill(0x0b), { salt: new Uint8Array(), length: 42 })
         ),
@@ -106,7 +105,7 @@ describe("NodeCrypto", () => {
       Effect.gen(function*() {
         const passwords = yield* Password.Password
         const stored = "$argon2id$v=19$m=65536,t=2,p=1$c29tZXNhbHQ$CTFhFdXPJO1aFaMaO6Mm5c8y7cJHAph8ArZWb2GRPPc"
-        Assert.isTrue(yield* passwords.verify("password", stored))
+        assert.isTrue(yield* passwords.verify("password", stored))
       }).pipe(Effect.provide(Password.layer({ algorithm: Kdf.pbkdf2Sha256 }).pipe(Layer.provide(NodeCrypto.layer)))))
   }
 
@@ -118,17 +117,17 @@ describe("NodeCrypto", () => {
         const key = yield* Aead.key(algorithm, bytes(keyHex))
         const nonce = bytes(nonceHex)
         const sealed = yield* aead.encrypt(key, sunscreen, { nonce, aad })
-        Assert.strictEquals(Hex.encode(sealed), expected)
-        Assert.equals(yield* aead.decrypt(key, sealed, { nonce, aad }), sunscreen)
+        assert.strictEqual(Hex.encode(sealed), expected)
+        assert.deepStrictEqual(yield* aead.decrypt(key, sealed, { nonce, aad }), sunscreen)
         sealed[sealed.length - 1] ^= 1
         for (const data of [sealed, sealed.subarray(0, 15)]) {
           const error = yield* Effect.flip(aead.decrypt(key, data, { nonce, aad }))
-          Assert.strictEquals(error.reason._tag, "DecryptionFailed")
-          Assert.strictEquals(error.message, "Aead.decrypt: Could not decrypt the data")
+          assert.strictEqual(error.reason._tag, "DecryptionFailed")
+          assert.strictEqual(error.message, "Aead.decrypt: Could not decrypt the data")
         }
         // node:crypto would throw its own error for a wrong nonce length.
         const error = yield* Effect.flip(aead.encrypt(key, sunscreen, { nonce: new Uint8Array(16) }))
-        Assert.strictEquals(error.reason._tag, "InvalidArgument")
+        assert.strictEqual(error.reason._tag, "InvalidArgument")
       }
 
       const cryptoKey = yield* Effect.promise(() =>
@@ -142,7 +141,7 @@ describe("NodeCrypto", () => {
       ) {
         const nonce = new Uint8Array(12)
         // The GCM specification, test case 13.
-        Assert.strictEquals(
+        assert.strictEqual(
           Hex.encode(yield* aead.encrypt(key, new Uint8Array(), { nonce })),
           "530f8afbc74536b9a963b4f1c4cb738b"
         )
@@ -160,7 +159,7 @@ describe("NodeCrypto", () => {
       const encrypt = aead.encrypt(key, data, options)
       const decrypt = aead.decrypt(key, data, options)
       options.nonce = new Uint8Array(16)
-      Assert.strictEquals((yield* Effect.flip(encrypt)).reason._tag, "InvalidArgument")
-      Assert.strictEquals((yield* Effect.flip(decrypt)).reason._tag, "InvalidArgument")
+      assert.strictEqual((yield* Effect.flip(encrypt)).reason._tag, "InvalidArgument")
+      assert.strictEqual((yield* Effect.flip(decrypt)).reason._tag, "InvalidArgument")
     }).pipe(Effect.provide(NodeCrypto.layerAead.pipe(Layer.provide(SecureRandom.layerWebCrypto)))))
 })

@@ -1,8 +1,7 @@
 import { callDurableObject } from "@effect/platform-cloudflare/internal/transport"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schedule } from "effect"
 import { PersistenceError } from "effect/cluster/ClusterError"
-import { Assert } from "effect/testing"
 
 // Cloudflare rejects a failed Durable Object call with an Error carrying
 // these flags.
@@ -22,12 +21,12 @@ describe("callDurableObject", () => {
         retry: Schedule.recurs(3)
       }).pipe(Effect.flip)
 
-      Assert.instanceOf(error, PersistenceError)
+      assert.instanceOf(error, PersistenceError)
       const cause = error.cause as ReturnType<typeof cloudflareError>
-      Assert.isTrue(cause.retryable)
-      Assert.isTrue(cause.overloaded)
-      Assert.isTrue(cause.remote)
-      Assert.strictEquals(calls, 1)
+      assert.isTrue(cause.retryable)
+      assert.isTrue(cause.overloaded)
+      assert.isTrue(cause.remote)
+      assert.strictEqual(calls, 1)
     }))
 
   it.effect("retries a retryable rejection on a freshly resolved stub and stops at a non-retryable one", () =>
@@ -43,8 +42,8 @@ describe("callDurableObject", () => {
         retry: Schedule.recurs(3)
       }).pipe(Effect.flip)
 
-      Assert.strictEquals(error.cause, final)
-      Assert.strictEquals(used.length, 2)
-      Assert.notStrictEquals(used[0], used[1])
+      assert.strictEqual(error.cause, final)
+      assert.strictEqual(used.length, 2)
+      assert.notStrictEqual(used[0], used[1])
     }))
 })

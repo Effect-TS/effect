@@ -1,7 +1,6 @@
 import * as DenoDatagramSocket from "@effect/platform-deno/DenoDatagramSocket"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Assert } from "effect/testing"
 
 // Deno tests in a file run concurrently; keep this global mutation isolated.
 describe("DenoDatagramSocket without unstable-net", () => {
@@ -12,8 +11,8 @@ describe("DenoDatagramSocket without unstable-net", () => {
       try {
         const socket = yield* DenoDatagramSocket.make()
         const error = yield* socket.reader.pipe(Effect.scoped, Effect.flip)
-        Assert.strictEquals(error.reason._tag, "DatagramSocketUnsupportedError")
-        Assert.match(error.message, /--unstable-net|unstable/)
+        assert.strictEqual(error.reason._tag, "DatagramSocketUnsupportedError")
+        assert.match(error.message, /--unstable-net|unstable/)
       } finally {
         Object.defineProperty(Deno, "listenDatagram", descriptor)
       }

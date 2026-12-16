@@ -18,12 +18,11 @@ import * as Layer from "effect/Layer"
 import * as Option from "effect/Option"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
-import { Assert } from "effect/testing"
 import * as Command from "effect/ui/Command"
 import * as Renderer from "effect/ui/Renderer"
 import { Locator, Play, TestHost } from "effect/ui/testing"
 import * as UiSchema from "effect/ui/UiSchema"
-import { describe, it } from "vitest"
+import { assert, describe, it } from "vitest"
 
 const run = <A, E>(
   platform: TestDevice.Platform,
@@ -46,7 +45,7 @@ describe("TestDevice", () => {
       run(platform, (device) =>
         Effect.gen(function*() {
           const size = { width: 390, height: 844, scale: 3, fontScale: 1 }
-          Assert.equals(yield* Dimensions.get, {
+          assert.deepStrictEqual(yield* Dimensions.get, {
             window: size,
             screen: size
           })
@@ -56,27 +55,27 @@ describe("TestDevice", () => {
             scale: 2
           })
           device.setFontScale(1.5)
-          Assert.equals(yield* Dimensions.get, {
+          assert.deepStrictEqual(yield* Dimensions.get, {
             window: { width: 844, height: 390, scale: 3, fontScale: 1.5 },
             screen: { width: 844, height: 400, scale: 2, fontScale: 1.5 }
           })
 
-          Assert.strictEquals(yield* Appearance.get, "light")
+          assert.strictEqual(yield* Appearance.get, "light")
           device.setColorScheme("dark")
-          Assert.strictEquals(yield* Appearance.get, "dark")
+          assert.strictEqual(yield* Appearance.get, "dark")
           yield* Appearance.setColorScheme("light")
           device.setColorScheme("dark")
-          Assert.strictEquals(yield* Appearance.get, "light")
+          assert.strictEqual(yield* Appearance.get, "light")
           yield* Appearance.setColorScheme("auto")
-          Assert.strictEquals(yield* Appearance.get, "dark")
+          assert.strictEqual(yield* Appearance.get, "dark")
 
-          Assert.strictEquals(yield* AppState.get, "active")
+          assert.strictEqual(yield* AppState.get, "active")
           device.setAppState("background")
-          Assert.strictEquals(yield* AppState.get, "background")
+          assert.strictEqual(yield* AppState.get, "background")
 
-          Assert.isUndefined(yield* Keyboard.get)
+          assert.isUndefined(yield* Keyboard.get)
           device.showKeyboard(300)
-          Assert.equals(yield* Keyboard.get, {
+          assert.deepStrictEqual(yield* Keyboard.get, {
             screenX: 0,
             screenY: 100,
             width: 844,
@@ -85,26 +84,26 @@ describe("TestDevice", () => {
             easing: "keyboard"
           })
           yield* Keyboard.dismiss
-          Assert.isUndefined(yield* Keyboard.get)
+          assert.isUndefined(yield* Keyboard.get)
 
           device.setInitialURL("app://start")
-          Assert.equals(
+          assert.deepStrictEqual(
             yield* Linking.initialURL,
             Option.some("app://start")
           )
           device.setOpenable((url) => url.startsWith("https:"))
-          Assert.isFalse(yield* Linking.canOpenURL("mailto:ada@example.com"))
+          assert.isFalse(yield* Linking.canOpenURL("mailto:ada@example.com"))
           const error = yield* Effect.flip(
             Linking.openURL("mailto:ada@example.com")
           )
-          Assert.strictEquals(error._tag, "DeviceError")
+          assert.strictEqual(error._tag, "DeviceError")
 
           device.setPermission("android.permission.CAMERA", "granted")
-          Assert.strictEquals(
+          assert.strictEqual(
             yield* PermissionsAndroid.check("android.permission.CAMERA"),
             android
           )
-          Assert.equals(
+          assert.deepStrictEqual(
             yield* PermissionsAndroid.requestMultiple([
               "android.permission.CAMERA",
               "android.permission.RECORD_AUDIO"
@@ -117,8 +116,8 @@ describe("TestDevice", () => {
 
           device.setAccessibility("reduceMotion", true)
           device.setAccessibility("boldText", true)
-          Assert.isTrue(yield* AccessibilityInfo.isEnabled("reduceMotion"))
-          Assert.strictEquals(
+          assert.isTrue(yield* AccessibilityInfo.isEnabled("reduceMotion"))
+          assert.strictEqual(
             yield* AccessibilityInfo.isEnabled("boldText"),
             !android
           )
@@ -148,7 +147,7 @@ describe("TestDevice", () => {
           const play = yield* Play.make(Listener, {})
           device.setColorScheme("dark")
           if (android) {
-            Assert.match(Assert.throws(() => device.memoryWarning(), Error).message, /no memory warning/)
+            assert.throws(() => device.memoryWarning(), /no memory warning/)
           } else {
             device.memoryWarning()
           }
@@ -156,7 +155,7 @@ describe("TestDevice", () => {
           device.setAccessibility("screenReader", true)
           if (android) device.pressBack()
           yield* TestHost.settle
-          Assert.equals(play.root.model(), [
+          assert.deepStrictEqual(play.root.model(), [
             "light",
             "screenReader false",
             "dark",
@@ -178,9 +177,9 @@ describe("TestDevice", () => {
           const alert = yield* open(
             Alert.alert({ title: "Delete?", buttons, cancelable: true })
           )
-          Assert.match(Assert.throws(() => device.answerAlert("Keep"), Error).message, /no button "Keep"/)
+          assert.throws(() => device.answerAlert("Keep"), /no button "Keep"/)
           device.answerAlert("Cancel")
-          Assert.strictEquals(yield* Fiber.join(alert), "cancel")
+          assert.strictEqual(yield* Fiber.join(alert), "cancel")
 
           // Buttons with the same text, which only an id tells apart.
           const four = [
@@ -192,15 +191,15 @@ describe("TestDevice", () => {
           const leave = yield* open(
             Alert.alert({ title: "Leave?", buttons: four })
           )
-          Assert.match(Assert.throws(() => device.answerAlert("OK"), Error).message, /several "OK" buttons/)
+          assert.throws(() => device.answerAlert("OK"), /several "OK" buttons/)
           if (android) {
-            Assert.match(
-              Assert.throws(() => device.answerAlert({ buttons: four, id: "first" }), Error).message,
+            assert.throws(
+              () => device.answerAlert({ buttons: four, id: "first" }),
               /only the last three buttons/
             )
           }
           device.answerAlert({ buttons: four, id: "discard" })
-          Assert.strictEquals(yield* Fiber.join(leave), "discard")
+          assert.strictEqual(yield* Fiber.join(leave), "discard")
 
           const dismissed = yield* open(
             Alert.alert({ title: "Hi", cancelable: true })
@@ -208,25 +207,25 @@ describe("TestDevice", () => {
           if (android) {
             // Back goes to the alert, and a new alert dismisses the open one.
             device.pressBack()
-            Assert.isUndefined(yield* Fiber.join(dismissed))
+            assert.isUndefined(yield* Fiber.join(dismissed))
             const stuck = yield* open(Alert.alert({ title: "Hi" }))
             device.pressBack()
-            Assert.match(Assert.throws(() => device.dismissAlert(), Error).message, /isn't cancelable/)
+            assert.throws(() => device.dismissAlert(), /isn't cancelable/)
             const next = yield* open(
               Alert.alert({
                 title: "Next",
                 buttons: [{ id: "next", text: "Next" }]
               })
             )
-            Assert.isUndefined(yield* Fiber.join(stuck))
-            Assert.match(Assert.throws(() => device.answerAlert("OK"), Error).message, /no button "OK"/)
+            assert.isUndefined(yield* Fiber.join(stuck))
+            assert.throws(() => device.answerAlert("OK"), /no button "OK"/)
             device.answerAlert("Next")
-            Assert.strictEquals(yield* Fiber.join(next), "next")
+            assert.strictEqual(yield* Fiber.join(next), "next")
             device.pressBack()
           } else {
-            Assert.match(Assert.throws(() => device.dismissAlert(), Error).message, /only with a button/)
+            assert.throws(() => device.dismissAlert(), /only with a button/)
             device.answerAlert("OK")
-            Assert.strictEquals(yield* Fiber.join(dismissed), "ok")
+            assert.strictEqual(yield* Fiber.join(dismissed), "ok")
           }
 
           const prompt = yield* open(
@@ -235,11 +234,14 @@ describe("TestDevice", () => {
             )
           )
           if (android) {
-            Assert.match(Assert.throws(() => device.answerPrompt("OK", "secret"), Error).message, /No prompt is open/)
-            Assert.isFailure(yield* Fiber.join(prompt))
+            assert.throws(
+              () => device.answerPrompt("OK", "secret"),
+              /No prompt is open/
+            )
+            assert.isTrue(Result.isFailure(yield* Fiber.join(prompt)))
           } else {
             device.answerPrompt({ buttons: [], id: "ok" }, "secret", "ada")
-            Assert.equals(
+            assert.deepStrictEqual(
               yield* Fiber.join(prompt),
               Result.succeed({
                 id: "ok" as const,
@@ -253,18 +255,18 @@ describe("TestDevice", () => {
             Share.share({ message: "Hi", url: "https://effect.website" })
           )
           if (android) {
-            Assert.match(Assert.throws(() => device.answerShare(), Error).message, /once the sheet opens/)
+            assert.throws(() => device.answerShare(), /once the sheet opens/)
           } else {
             device.answerShare("com.apple.mail")
           }
-          Assert.equals(yield* Fiber.join(share), {
+          assert.deepStrictEqual(yield* Fiber.join(share), {
             action: "shared",
             activityType: android ? undefined : "com.apple.mail"
           })
           if (!android) {
             const unshared = yield* open(Share.share({ message: "Hi" }))
             device.dismissShare()
-            Assert.equals(yield* Fiber.join(unshared), {
+            assert.deepStrictEqual(yield* Fiber.join(unshared), {
               action: "dismissed"
             })
           }
@@ -321,7 +323,7 @@ describe("TestDevice", () => {
               { _tag: "Share", message: "Hi", url: "https://effect.website" },
               { _tag: "Share", message: "Hi" }
             ]
-          Assert.equals(device.log(), [
+          assert.deepStrictEqual(device.log(), [
             ...alerts,
             { _tag: "OpenURL", url: "https://effect.website" },
             { _tag: "OpenSettings" },
@@ -392,7 +394,7 @@ describe("TestDevice", () => {
         device.setMeasure((node) => node === list ? { x: 0, y: 0, width: 120, height: 600 } : undefined)
         yield* play.fire(Locator.text("width:0"), "press")
         yield* play.expect(Locator.text("width:120")).toExist()
-        Assert.equals(device.log(), [{
+        assert.deepStrictEqual(device.log(), [{
           _tag: "Command",
           node: list,
           name: "scrollTo",

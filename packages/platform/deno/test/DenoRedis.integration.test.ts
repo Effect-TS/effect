@@ -1,9 +1,9 @@
 import * as DenoRedis from "@effect/platform-deno/DenoRedis"
-import { it } from "@effect/vitest"
+import { assert, it } from "@effect/vitest"
 import { RedisContainer } from "@testcontainers/redis"
 import { Deferred, Effect, Exit, Fiber, Layer, Queue, Schema } from "effect"
 import { CircuitBreaker, PersistedQueue, Persistence, Redis } from "effect/persistence"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 import * as CircuitBreakerRedisTest from "../../../effect/test/persistence/CircuitBreakerRedisTest.ts"
 import * as CircuitBreakerTest from "../../../effect/test/persistence/CircuitBreakerTest.ts"
 import * as PersistedCacheTest from "../../../effect/test/persistence/PersistedCacheTest.ts"
@@ -66,9 +66,9 @@ it.layer(PersistedQueueRedisLayer, { timeout: "30 seconds" })(
         const subscription = yield* redis.subscribe("effect-test")
 
         const subscribers = yield* redis.send<number>("PUBLISH", "effect-test", "hello")
-        Assert.strictEquals(subscribers, 1)
+        assert.strictEqual(subscribers, 1)
 
-        Assert.equals(yield* Queue.take(subscription), {
+        assert.deepStrictEqual(yield* Queue.take(subscription), {
           channel: "effect-test",
           message: "hello"
         })
@@ -90,7 +90,7 @@ it.layer(PersistedQueueRedisLayer, { timeout: "30 seconds" })(
         )
         yield* redis.send("XADD", "effect-test-reserve", "*", "key", "value")
 
-        Assert.includes(JSON.stringify(yield* Fiber.join(read)), "value")
+        assert.include(JSON.stringify(yield* Fiber.join(read)), "value")
       }))
 
     it.effect("fails a reserved command when its connection drops instead of replaying it", () =>
@@ -112,8 +112,8 @@ it.layer(PersistedQueueRedisLayer, { timeout: "30 seconds" })(
           return yield* Fiber.await(pop)
         }))
 
-        Assert.isExitFailure(exit)
-        Assert.strictEquals(yield* redis.send<number>("LLEN", list), 1)
+        assert.isTrue(Exit.isFailure(exit))
+        assert.strictEqual(yield* redis.send<number>("LLEN", list), 1)
       }))
 
     it.effect("moves exhausted elements to the failed list", () =>
@@ -128,17 +128,17 @@ it.layer(PersistedQueueRedisLayer, { timeout: "30 seconds" })(
         })
         const id = yield* queue.offer({ n: 42 })
         const error = yield* queue.take(() => Effect.fail("boom")).pipe(Effect.flip)
-        Assert.strictEquals(error, "boom")
+        assert.strictEqual(error, "boom")
 
         const failed = yield* redis.use((client) => client.lrange(`effectq:${queueName}:failed`, 0, -1))
-        Assert.strictEquals(failed.length, 1)
+        assert.strictEqual(failed.length, 1)
         const failedItem = JSON.parse(failed[0])
-        Assert.strictEquals(failedItem.id, id)
-        Assert.equals(failedItem.element, { n: 42 })
-        Assert.strictEquals(failedItem.attempts, 1)
+        assert.strictEqual(failedItem.id, id)
+        assert.deepStrictEqual(failedItem.element, { n: 42 })
+        assert.strictEqual(failedItem.attempts, 1)
 
         const pending = yield* redis.use((client) => client.hlen(`effectq:${queueName}:pending`))
-        Assert.strictEquals(pending, 0)
+        assert.strictEqual(pending, 0)
       }))
   }
 )
@@ -169,7 +169,7 @@ it.effect("closes the connection when interrupted during acquisition", () =>
     yield* Deferred.succeed(sendAuthReply, void 0)
     yield* Fiber.join(interruptFiber)
 
-    Assert.isNull(yield* Fiber.join(server))
+    assert.isNull(yield* Fiber.join(server))
   }))
 
 it.effect("uses the URL username for two-argument AUTH", () =>
@@ -188,7 +188,7 @@ it.effect("uses the URL username for two-argument AUTH", () =>
       password: undefined
     }))
 
-    Assert.strictEquals(
+    assert.strictEqual(
       yield* Fiber.join(server),
       "*3\r\n$4\r\nAUTH\r\n$5\r\nalice\r\n$6\r\nsecret\r\n"
     )
@@ -209,7 +209,7 @@ it.effect("decodes URL authority credentials once", () =>
       url: `redis://app%3A%2540:p%40ss%2525@127.0.0.1:${port}`
     }))
 
-    Assert.strictEquals(
+    assert.strictEqual(
       yield* Fiber.join(server),
       "*3\r\n$4\r\nAUTH\r\n$7\r\napp:%40\r\n$7\r\np@ss%25\r\n"
     )
@@ -230,7 +230,7 @@ it.effect("does not decode a query-string password twice", () =>
       url: `redis://alice@127.0.0.1:${port}/?password=p%2540ss`
     }))
 
-    Assert.strictEquals(
+    assert.strictEqual(
       yield* Fiber.join(server),
       "*3\r\n$4\r\nAUTH\r\n$5\r\nalice\r\n$6\r\np%40ss\r\n"
     )
@@ -253,7 +253,7 @@ it.effect("prefers explicit credentials over URL credentials", () =>
       password: "other"
     }))
 
-    Assert.strictEquals(
+    assert.strictEqual(
       yield* Fiber.join(server),
       "*3\r\n$4\r\nAUTH\r\n$3\r\nbob\r\n$5\r\nother\r\n"
     )

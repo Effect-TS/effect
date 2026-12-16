@@ -1,6 +1,5 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Assert } from "effect/testing"
 import { UiSchema, View } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Locator, Scene } from "effect/ui/testing"
@@ -69,15 +68,15 @@ describe("slots in a story", () => {
         .childEmit(Note, "n", { _tag: "Saved", text: "hi" })
         .expect(Locator.tag("output")).toHaveText("hi")
       // The child's own view isn't run: only what the parent passed shows.
-      Assert.strictEquals(
+      assert.strictEqual(
         Locator.textOf(scene.view as Locator.Node),
         "bumps 1bumphi"
       )
-      Assert.equals(
+      assert.deepStrictEqual(
         scene.all(Locator.text("bump")).map((node) => node.tag),
         ["button"]
       )
-      Assert.equals(
+      assert.deepStrictEqual(
         Scene.children(scene.view, Note).map((child) => child.key),
         ["n"]
       )
@@ -91,12 +90,12 @@ describe("slots in a story", () => {
           body: [h.em("the body"), Note(h, { key: "n" })]
         })
       })
-      Assert.strictEquals(Locator.textOf(scene.get(Locator.tag("h2"))), "hello")
-      Assert.strictEquals(
+      assert.strictEqual(Locator.textOf(scene.get(Locator.tag("h2"))), "hello")
+      assert.strictEqual(
         Locator.textOf(scene.get(Locator.tag("section"))),
         "hellopanel's ownthe body"
       )
-      Assert.equals(
+      assert.deepStrictEqual(
         Scene.children(scene.view, Note).map((child) => child.key),
         ["n"]
       )
@@ -113,9 +112,9 @@ describe("View queries", () => {
         "d"
       )
     )
-    Assert.strictEquals(View.textOf(node), "acbd")
+    assert.strictEqual(View.textOf(node), "acbd")
     const tags = [...View.nodes(node)].map((n) => n._tag === "Element" ? n.tag : n._tag === "Text" ? n.text : n._tag)
-    Assert.equals(tags, ["div", "a", "Child", "b", "c", "b", "d"])
+    assert.deepStrictEqual(tags, ["div", "a", "Child", "b", "c", "b", "d"])
   })
 })
 
@@ -171,6 +170,6 @@ describe("headless closures in slot content", () => {
           body: Headless(h, { key: "ext", view: () => Note(h, { key: "N" }) })
         })
       })
-      Assert.strictEquals(Scene.children(scene.view, Note).length, 2)
+      assert.strictEqual(Scene.children(scene.view, Note).length, 2)
     }))
 })

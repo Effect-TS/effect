@@ -1,7 +1,6 @@
 import * as OpenRouterSchema from "@effect/ai-openrouter/OpenRouterSchema"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Schema } from "effect"
-import { Assert } from "effect/testing"
 
 const choiceAnswer = {
   type: "choice",
@@ -47,7 +46,7 @@ describe("OpenRouterSchema", () => {
     const decoded = Schema.decodeUnknownSync(OpenRouterSchema.DecisionsRequest)(request)
     const encoded = Schema.encodeSync(OpenRouterSchema.DecisionsRequest)(decoded)
 
-    Assert.equals(JSON.parse(JSON.stringify(encoded)), request)
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(encoded)), request)
   })
 
   it("accepts a request carrying routing and tracing options", () => {
@@ -60,8 +59,8 @@ describe("OpenRouterSchema", () => {
       user: "user-1"
     })
 
-    Assert.strictEquals(decoded.session_id, "session-1")
-    Assert.strictEquals(decoded.user, "user-1")
+    assert.strictEqual(decoded.session_id, "session-1")
+    assert.strictEqual(decoded.user, "user-1")
   })
 
   it("accepts a noul question without criteria", () => {
@@ -70,8 +69,8 @@ describe("OpenRouterSchema", () => {
       instructions: "The message conveys urgency"
     })
 
-    Assert.strictEquals(decoded.type, "noul")
-    Assert.isUndefined(decoded.criteria)
+    assert.strictEqual(decoded.type, "noul")
+    assert.isUndefined(decoded.criteria)
   })
 
   it.each([
@@ -85,7 +84,7 @@ describe("OpenRouterSchema", () => {
       questions: { urgent: { type: "noul", instructions: "Urgent" } }
     })
 
-    Assert.equals(decoded.state, state)
+    assert.deepStrictEqual(decoded.state, state)
   })
 
   it("decodes a response with choice, score and noul answers", () => {
@@ -99,7 +98,7 @@ describe("OpenRouterSchema", () => {
 
     const decoded = Schema.decodeUnknownSync(OpenRouterSchema.DecisionsResponse)(response)
 
-    Assert.equals(JSON.parse(JSON.stringify(decoded)), response)
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(decoded)), response)
   })
 
   it("decodes a response without id, provider or cost", () => {
@@ -109,9 +108,9 @@ describe("OpenRouterSchema", () => {
       usage: { input_tokens: 10, output_tokens: 2 }
     })
 
-    Assert.isUndefined(decoded.id)
-    Assert.isUndefined(decoded.provider)
-    Assert.isUndefined(decoded.usage.cost)
+    assert.isUndefined(decoded.id)
+    assert.isUndefined(decoded.provider)
+    assert.isUndefined(decoded.usage.cost)
   })
 
   it.each([
@@ -122,7 +121,7 @@ describe("OpenRouterSchema", () => {
   ])("decodes a $name, since the field is optional upstream", ({ answer }) => {
     const decoded = Schema.decodeUnknownSync(OpenRouterSchema.Answer)(answer)
 
-    Assert.strictEquals(decoded.type, (answer as { type: string }).type)
+    assert.strictEqual(decoded.type, (answer as { type: string }).type)
   })
 
   it.each([
@@ -131,11 +130,11 @@ describe("OpenRouterSchema", () => {
     { name: "noul answer without noul", answer: { type: "noul" } },
     { name: "answer with an unknown type", answer: { type: "rank", rank: [] } }
   ])("rejects a $name", ({ answer }) => {
-    Assert.throws(() => Schema.decodeUnknownSync(OpenRouterSchema.Answer)(answer))
+    assert.throws(() => Schema.decodeUnknownSync(OpenRouterSchema.Answer)(answer))
   })
 
   it("rejects a response without usage", () => {
-    Assert.throws(() =>
+    assert.throws(() =>
       Schema.decodeUnknownSync(OpenRouterSchema.DecisionsResponse)({
         model: "openai/gpt-4o-mini",
         answers: { urgent: noulAnswer }

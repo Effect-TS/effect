@@ -1,4 +1,4 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import type * as McpProtocol from "effect/ai/McpProtocol"
 import * as McpSchema from "effect/ai/McpSchema"
 import * as McpServer from "effect/ai/McpServer"
@@ -9,7 +9,6 @@ import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Layer from "effect/Layer"
 import * as Schema from "effect/Schema"
-import { Assert } from "effect/testing"
 import { makeHttpHarness } from "../TestUtils/McpHttpHarness.ts"
 import { makeMcpSseReader, readMcpHttpResponse } from "../TestUtils/McpHttpResponse.ts"
 import { makeServerLayer } from "../TestUtils/McpServerLayer.ts"
@@ -115,7 +114,7 @@ export const suite = (
           })
           yield* readMcpHttpResponse(initialized)
           const sessionId = initialized.headers.get("Mcp-Session-Id")
-          Assert.notNull(sessionId)
+          assert.isNotNull(sessionId)
           const headers = { "Mcp-Session-Id": sessionId, "Mcp-Protocol-Version": protocol.protocolVersion }
           yield* harness.post({ jsonrpc: "2.0", method: "notifications/initialized" }, headers)
           const response = yield* harness.post({
@@ -127,18 +126,18 @@ export const suite = (
           const stream = makeMcpSseReader(response)
           yield* Effect.addFinalizer(() => stream.cancel)
           const reverse = yield* stream.take()
-          Assert.strictEquals(reverse.method, "elicitation/create")
-          Assert.defined(reverse.id)
+          assert.strictEqual(reverse.method, "elicitation/create")
+          assert.isDefined(reverse.id)
           const cancelled = yield* harness.post({
             jsonrpc: "2.0",
             method: "notifications/cancelled",
             params: { requestId: "approval-tool" }
           }, headers)
-          Assert.strictEquals(cancelled.status, 202)
+          assert.strictEqual(cancelled.status, 202)
           const remaining = yield* stream.drain().pipe(Effect.timeout("1 second"))
-          Assert.equals(remaining.map((message) => message.method), ["notifications/cancelled"])
-          Assert.propertyEquals(remaining[0].params, "requestId", reverse.id)
-          Assert.isFalse(remaining.some((message) => message.method?.startsWith("@effect/rpc/")))
+          assert.deepStrictEqual(remaining.map((message) => message.method), ["notifications/cancelled"])
+          assert.propertyVal(remaining[0].params, "requestId", reverse.id)
+          assert.isFalse(remaining.some((message) => message.method?.startsWith("@effect/rpc/")))
         }))
 
       for (const responseSession of ["missing", "unknown", "unrelated", "owner"] as const) {
@@ -176,7 +175,7 @@ export const suite = (
               })
               yield* readMcpHttpResponse(response)
               const sessionId = response.headers.get("Mcp-Session-Id")
-              Assert.notNull(sessionId)
+              assert.isNotNull(sessionId)
               yield* harness.post({ jsonrpc: "2.0", method: "notifications/initialized" }, {
                 "Mcp-Session-Id": sessionId,
                 "Mcp-Protocol-Version": protocol.protocolVersion
@@ -194,8 +193,8 @@ export const suite = (
             const stream = makeMcpSseReader(response)
             yield* Effect.addFinalizer(() => stream.cancel)
             const reverse = yield* stream.take()
-            Assert.strictEquals(reverse.method, "elicitation/create")
-            Assert.defined(reverse.id)
+            assert.strictEqual(reverse.method, "elicitation/create")
+            assert.isDefined(reverse.id)
             const sessionId = responseSession === "owner" ? owner : responseSession === "unknown" ? "unknown" : other
             const injected = yield* harness.post(
               {
@@ -214,18 +213,18 @@ export const suite = (
                 id: reverse.id,
                 result: { action: "accept", content: { approved: false } }
               }, { "Mcp-Session-Id": owner, "Mcp-Protocol-Version": protocol.protocolVersion })
-              Assert.strictEquals(legitimate.status, 202)
+              assert.strictEqual(legitimate.status, 202)
             }
             const completed = yield* stream.take()
-            Assert.strictEquals(completed.id, "approval-tool")
+            assert.strictEqual(completed.id, "approval-tool")
             const result = yield* Schema.decodeUnknownEffect(McpSchema.CallToolResult)(completed.result)
-            Assert.equals(result.content, [{
+            assert.deepStrictEqual(result.content, [{
               type: "text",
               text: JSON.stringify({ approved: responseSession === "owner" })
             }])
-            if (responseSession === "missing") Assert.strictEquals(injected.status, 400)
-            if (responseSession === "unknown") Assert.strictEquals(injected.status, 404)
-            if (responseSession === "owner") Assert.strictEquals(injected.status, 202)
+            if (responseSession === "missing") assert.strictEqual(injected.status, 400)
+            if (responseSession === "unknown") assert.strictEqual(injected.status, 404)
+            if (responseSession === "owner") assert.strictEqual(injected.status, 202)
           }))
       }
 
@@ -245,7 +244,7 @@ export const suite = (
 
               yield* peer.reverseClient.elicit(Schema.decodeUnknownSync(McpSchema.Elicit.payloadSchema)(request))
 
-              Assert.equals((yield* peer.takeRequest).payload, request)
+              assert.deepStrictEqual((yield* peer.takeRequest).payload, request)
             })
         )
 
@@ -265,10 +264,10 @@ export const suite = (
                 elicitationId: "authorization-1"
               }))
 
-              Assert.strictEquals(formOnUrlOnly._tag, "Failure")
-              Assert.strictEquals(urlOnFormOnly._tag, "Failure")
-              Assert.equals(yield* formOnly.requests, [])
-              Assert.equals(yield* urlOnly.requests, [])
+              assert.strictEqual(formOnUrlOnly._tag, "Failure")
+              assert.strictEqual(urlOnFormOnly._tag, "Failure")
+              assert.deepStrictEqual(yield* formOnly.requests, [])
+              assert.deepStrictEqual(yield* urlOnly.requests, [])
             })
         )
       })
@@ -294,12 +293,12 @@ export const suite = (
             const recorded = yield* peer.takeRequest
             const payload = yield* decodeElicitationRequest(recorded.payload)
 
-            Assert.strictEquals(recorded.method, "elicitation/create")
-            Assert.strictEquals(payload.message, request.message)
-            Assert.equals(payload.requestedSchema, request.requestedSchema)
-            Assert.strictEquals(result.action, "accept")
+            assert.strictEqual(recorded.method, "elicitation/create")
+            assert.strictEqual(payload.message, request.message)
+            assert.deepStrictEqual(payload.requestedSchema, request.requestedSchema)
+            assert.strictEqual(result.action, "accept")
             if (result.action === "accept") {
-              Assert.equals(result.content, {
+              assert.deepStrictEqual(result.content, {
                 name: "Ada",
                 age: 37,
                 subscribed: true
@@ -325,7 +324,7 @@ export const suite = (
               )
 
               const requests = yield* peer.requests
-              Assert.equals(requests.map((_) => _.payload), [request, { ...request, mode: "form" }])
+              assert.deepStrictEqual(requests.map((_) => _.payload), [request, { ...request, mode: "form" }])
             })
         )
 
@@ -352,7 +351,7 @@ export const suite = (
               })
             )
 
-            Assert.equals(result, { name: "Ada", age: 37 })
+            assert.deepStrictEqual(result, { name: "Ada", age: 37 })
           }))
 
         it.effect("MUST reject schemas outside the elicitation subset before sending", () =>
@@ -366,11 +365,11 @@ export const suite = (
               Schema.Struct({ nested: Schema.Struct({ value: Schema.String }) })
             ))
 
-            Assert.isExitFailure(exit)
+            assert.isTrue(Exit.isFailure(exit))
             if (Exit.isFailure(exit)) {
-              Assert.isTrue(Cause.hasDies(exit.cause))
+              assert.isTrue(Cause.hasDies(exit.cause))
             }
-            Assert.equals(yield* peer.requests, [])
+            assert.deepStrictEqual(yield* peer.requests, [])
           }))
 
         it.effect("SCENARIO returns a typed failure when the user declines", () =>
@@ -389,7 +388,7 @@ export const suite = (
               Schema.Struct({ name: Schema.String })
             ).pipe(Effect.flip)
 
-            Assert.instanceOf(error, McpSchema.ElicitationDeclined)
+            assert.instanceOf(error, McpSchema.ElicitationDeclined)
           }))
 
         it.effect("SCENARIO interrupts the operation when the user cancels", () =>
@@ -408,9 +407,9 @@ export const suite = (
               Schema.Struct({ name: Schema.String })
             ))
 
-            Assert.isExitFailure(exit)
+            assert.isTrue(Exit.isFailure(exit))
             if (Exit.isFailure(exit)) {
-              Assert.isTrue(Cause.hasInterrupts(exit.cause))
+              assert.isTrue(Cause.hasInterrupts(exit.cause))
             }
           }))
 
@@ -434,9 +433,9 @@ export const suite = (
               Schema.Struct({ name: Schema.String })
             ))
 
-            Assert.isExitFailure(exit)
+            assert.isTrue(Exit.isFailure(exit))
             if (Exit.isFailure(exit)) {
-              Assert.isTrue(Cause.hasDies(exit.cause))
+              assert.isTrue(Cause.hasDies(exit.cause))
             }
           }))
       })
@@ -462,8 +461,8 @@ export const suite = (
                 Schema.decodeUnknownSync(McpSchema.Elicit.payloadSchema)(request)
               )
 
-              Assert.equals((yield* peer.takeRequest).payload, request)
-              Assert.strictEquals(result.action, "accept")
+              assert.deepStrictEqual((yield* peer.takeRequest).payload, request)
+              assert.strictEqual(result.action, "accept")
             })
         )
       })

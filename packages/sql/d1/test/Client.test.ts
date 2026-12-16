@@ -1,10 +1,9 @@
 import type { D1Result } from "@cloudflare/workers-types"
 import { D1Client } from "@effect/sql-d1"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Cause, Effect, Tracer } from "effect"
 import * as Reactivity from "effect/reactivity/Reactivity"
 import { Statement } from "effect/sql"
-import { Assert } from "effect/testing"
 import { D1Miniflare } from "./utils.ts"
 
 // Each test starts its own Miniflare instance. Concurrent startups compete for
@@ -15,10 +14,10 @@ describe("Client", { concurrent: false, timeout: 30_000 }, () => {
       const sql = yield* D1Client.D1Client
       yield* sql`CREATE TABLE raw_test (id INTEGER PRIMARY KEY, name TEXT)`
       const raw = (yield* sql`INSERT INTO raw_test (name) VALUES (${"effect"})`.raw) as D1Result
-      Assert.strictEquals(raw.success, true)
-      Assert.equals(raw.results, [])
-      Assert.strictEquals(raw.meta.changes, 1)
-      Assert.strictEquals(raw.meta.last_row_id, 1)
+      assert.strictEqual(raw.success, true)
+      assert.deepStrictEqual(raw.results, [])
+      assert.strictEqual(raw.meta.changes, 1)
+      assert.strictEqual(raw.meta.last_row_id, 1)
     }).pipe(Effect.provide(D1Miniflare.layerClient)))
 
   it.effect("classifies native errors without stable sqlite codes as UnknownError", () =>
@@ -35,7 +34,7 @@ describe("Client", { concurrent: false, timeout: 30_000 }, () => {
 
       const client = yield* D1Client.make({ db: failingDb })
       const error = yield* Effect.flip(client`SELECT 1`)
-      Assert.strictEquals(error.reason._tag, "UnknownError")
+      assert.strictEqual(error.reason._tag, "UnknownError")
     }).pipe(
       Effect.scoped,
       Effect.provide(Reactivity.layer)
@@ -54,9 +53,9 @@ describe("Client", { concurrent: false, timeout: 30_000 }, () => {
 
       for (const query of [client`SELECT 1`.raw, client`SELECT 1`.unprepared]) {
         const error = yield* Effect.flip(query)
-        Assert.strictEquals(error.reason._tag, "UnknownError")
-        Assert.strictEquals(error.reason.operation, "prepare")
-        Assert.strictEquals(error.reason.cause, cause)
+        assert.strictEqual(error.reason._tag, "UnknownError")
+        assert.strictEqual(error.reason.operation, "prepare")
+        assert.strictEqual(error.reason.cause, cause)
       }
     }).pipe(
       Effect.scoped,
@@ -69,10 +68,10 @@ describe("Client", { concurrent: false, timeout: 30_000 }, () => {
       yield* sql`CREATE TABLE test (id INTEGER PRIMARY KEY, name TEXT)`
       yield* sql`INSERT INTO test (name) VALUES ('hello')`
       let rows = yield* sql`SELECT * FROM test`
-      Assert.equals(rows, [{ id: 1, name: "hello" }])
+      assert.deepStrictEqual(rows, [{ id: 1, name: "hello" }])
       yield* sql`INSERT INTO test (name) VALUES ('world')`
       rows = yield* sql`SELECT * FROM test`
-      Assert.equals(rows, [
+      assert.deepStrictEqual(rows, [
         { id: 1, name: "hello" },
         { id: 2, name: "world" }
       ])
@@ -84,7 +83,7 @@ describe("Client", { concurrent: false, timeout: 30_000 }, () => {
       yield* sql`CREATE TABLE test (id INTEGER PRIMARY KEY, name TEXT)`
       yield* sql`INSERT INTO test ${sql.insert({ name: "hello" })}`
       const rows = yield* sql`SELECT * FROM test WHERE name = ${"hello"}`
-      Assert.equals(rows, [{ id: 1, name: "hello" }])
+      assert.deepStrictEqual(rows, [{ id: 1, name: "hello" }])
     }).pipe(Effect.provide(D1Miniflare.layerClient)))
 
   it.effect("should execute statements in a batch", () =>
@@ -104,7 +103,7 @@ describe("Client", { concurrent: false, timeout: 30_000 }, () => {
         ] as const
       )
 
-      Assert.equals(results, [
+      assert.deepStrictEqual(results, [
         [{ id: 1, name: "hello" }],
         [{ id: 2, name: "world" }],
         [{ count: 2 }]
@@ -126,23 +125,23 @@ describe("Client", { concurrent: false, timeout: 30_000 }, () => {
         const [rows] = yield* transformed.batch([
           transformed<{ firstName: string }>`SELECT ${transformed("firstName")} FROM test`
         ])
-        Assert.equals(rows, [{ firstName: "John" }])
+        assert.deepStrictEqual(rows, [{ firstName: "John" }])
 
         const withoutTransforms = transformed.withoutTransforms()
         const [rawRows] = yield* withoutTransforms.batch([
           withoutTransforms<{ firstName: string }>`SELECT ${withoutTransforms("firstName")} FROM test`
         ])
-        Assert.equals(rawRows, [{ firstName: "Jane" }])
+        assert.deepStrictEqual(rawRows, [{ firstName: "Jane" }])
 
         const [rawRowsFromTransformedBatch] = yield* transformed.batch([
           withoutTransforms<{ first_name: string }>`SELECT ${withoutTransforms("first_name")} FROM test`
         ])
-        Assert.equals(rawRowsFromTransformedBatch, [{ first_name: "John" }])
+        assert.deepStrictEqual(rawRowsFromTransformedBatch, [{ first_name: "John" }])
 
         const [transformedRowsFromRawBatch] = yield* withoutTransforms.batch([
           transformed<{ firstName: string }>`SELECT ${transformed("firstName")} FROM test`
         ])
-        Assert.equals(transformedRowsFromRawBatch, [{ firstName: "John" }])
+        assert.deepStrictEqual(transformedRowsFromRawBatch, [{ firstName: "John" }])
       }).pipe(
         Effect.scoped,
         Effect.provide(Reactivity.layer)
@@ -163,13 +162,13 @@ describe("Client", { concurrent: false, timeout: 30_000 }, () => {
         const [transformedRows] = yield* transformed.batch([
           transformed<{ first_name: string }>`SELECT ${transformed("firstName")} FROM test`
         ])
-        Assert.equals(transformedRows, [{ first_name: "John" }])
+        assert.deepStrictEqual(transformedRows, [{ first_name: "John" }])
 
         const withoutTransforms = transformed.withoutTransforms()
         const [rawRows] = yield* withoutTransforms.batch([
           withoutTransforms<{ firstName: string }>`SELECT ${withoutTransforms("firstName")} FROM test`
         ])
-        Assert.equals(rawRows, [{ firstName: "Jane" }])
+        assert.deepStrictEqual(rawRows, [{ firstName: "Jane" }])
       }).pipe(
         Effect.scoped,
         Effect.provide(Reactivity.layer)
@@ -186,17 +185,17 @@ describe("Client", { concurrent: false, timeout: 30_000 }, () => {
         sql`INSERT INTO test (name) VALUES (${"duplicate"})`
       ]).pipe(Effect.flip)
 
-      Assert.strictEquals(error.reason._tag, "UnknownError")
-      Assert.strictEquals(error.reason.operation, "execute")
+      assert.strictEqual(error.reason._tag, "UnknownError")
+      assert.strictEqual(error.reason.operation, "execute")
       const rows = yield* sql`SELECT * FROM test`
-      Assert.equals(rows, [])
+      assert.deepStrictEqual(rows, [])
     }).pipe(Effect.provide(D1Miniflare.layerClient)))
 
   it.effect("should support an empty batch", () =>
     Effect.gen(function*() {
       const sql = yield* D1Client.D1Client
       const results: readonly [] = yield* sql.batch([])
-      Assert.equals(results, [])
+      assert.deepStrictEqual(results, [])
     }).pipe(Effect.provide(D1Miniflare.layerClient)))
 
   it.effect("should apply statement transformers in a batch", () =>
@@ -214,8 +213,8 @@ describe("Client", { concurrent: false, timeout: 30_000 }, () => {
           }).pipe(Effect.as(sql`SELECT ${3} AS value`)))
       )
 
-      Assert.equals(queries, ["SELECT ? AS value", "SELECT ? AS value"])
-      Assert.equals(results, [[{ value: 3 }], [{ value: 3 }]])
+      assert.deepStrictEqual(queries, ["SELECT ? AS value", "SELECT ? AS value"])
+      assert.deepStrictEqual(results, [[{ value: 3 }], [{ value: 3 }]])
     }).pipe(Effect.provide(D1Miniflare.layerClient)))
 
   it.effect("should defect on transactions", () =>
@@ -228,8 +227,8 @@ describe("Client", { concurrent: false, timeout: 30_000 }, () => {
         Effect.flip
       )
       const rows = yield* sql`SELECT * FROM test`
-      Assert.equals(rows, [])
-      Assert.isTrue(Cause.hasDies(res))
+      assert.deepStrictEqual(rows, [])
+      assert.equal(Cause.hasDies(res), true)
     }).pipe(Effect.provide(D1Miniflare.layerClient)))
 
   it.effect("names batches with the configured target and SpanNameGenerator", () =>
@@ -257,7 +256,7 @@ describe("Client", { concurrent: false, timeout: 30_000 }, () => {
         Effect.provideService(Statement.SpanNameGenerator, () => "sql.execute"),
         Effect.withTracer(tracer)
       )
-      Assert.equals(
+      assert.deepStrictEqual(
         spans.map((span) => [span.name, span.attributes.get("db.namespace")]),
         [
           ["BATCH app", "app"],
@@ -283,7 +282,7 @@ describe("Client", { concurrent: false, timeout: 30_000 }, () => {
         Effect.flip
       )
       const rows = yield* sql`SELECT * FROM test`
-      Assert.equals(rows, [])
-      Assert.isTrue(Cause.hasDies(res))
+      assert.deepStrictEqual(rows, [])
+      assert.equal(Cause.hasDies(res), true)
     }).pipe(Effect.provide(D1Miniflare.layerClient)))
 })

@@ -1,6 +1,5 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { DateTime, Effect } from "effect"
-import { Assert } from "effect/testing"
 import type { Component, Mount, View } from "effect/ui"
 import { View as V } from "effect/ui"
 import { Html } from "effect/ui/html"
@@ -161,7 +160,7 @@ const owns = (
 ) => {
   const attrs = scene.get(locator).attrs ?? {}
   for (const [name, value] of Object.entries(expected)) {
-    Assert.strictEquals(attrs[name], value, name)
+    assert.strictEqual(attrs[name], value, name)
   }
 }
 
@@ -203,20 +202,20 @@ describe("Calendar", () => {
 
       scene.parts((calendar) => {
         const [month] = calendar.months
-        Assert.strictEquals(calendar.months.length, 1)
-        Assert.strictEquals(iso(month.month), "2026-11-01")
-        Assert.strictEquals(month.title, "November 2026")
-        Assert.strictEquals(calendar.weekdays.length, 7)
-        Assert.strictEquals(calendar.weekdays[0]!.long, "Monday")
-        Assert.strictEquals(calendar.weekdays[6]!.long, "Sunday")
+        assert.strictEqual(calendar.months.length, 1)
+        assert.strictEqual(iso(month.month), "2026-11-01")
+        assert.strictEqual(month.title, "November 2026")
+        assert.strictEqual(calendar.weekdays.length, 7)
+        assert.strictEqual(calendar.weekdays[0]!.long, "Monday")
+        assert.strictEqual(calendar.weekdays[6]!.long, "Sunday")
         // Nov 2026 starting Monday: Oct 26 .. Dec 6 (6 weeks)
-        Assert.strictEquals(month.weeks.length, 6)
-        Assert.strictEquals(iso(month.weeks[0]![0]!), "2026-10-26")
-        Assert.strictEquals(iso(month.weeks[5]![6]!), "2026-12-06")
+        assert.strictEqual(month.weeks.length, 6)
+        assert.strictEqual(iso(month.weeks[0]![0]!), "2026-10-26")
+        assert.strictEqual(iso(month.weeks[5]![6]!), "2026-12-06")
       })
 
       const headingId = scene.get(loc("heading")).attrs!.id!
-      Assert.notStrictEquals(headingId, "mine")
+      assert.notStrictEqual(headingId, "mine")
 
       owns(scene, loc("root"), {
         class: "root",
@@ -343,12 +342,12 @@ describe("Calendar", () => {
 
       // Default firstDayOfWeek comes from the locale, including a `-u-fw-` override
       const us = yield* makeScene(baseProps({ locale: "en-US" }))
-      us.parts((cal) => Assert.strictEquals(cal.weekdays[0]!.long, "Sunday"))
+      us.parts((cal) => assert.strictEqual(cal.weekdays[0]!.long, "Sunday"))
       const fw = yield* makeScene(baseProps({ locale: "en-US-u-fw-mon" }))
-      fw.parts((cal) => Assert.strictEquals(cal.weekdays[0]!.long, "Monday"))
+      fw.parts((cal) => assert.strictEqual(cal.weekdays[0]!.long, "Monday"))
       // Labels use the grid's Gregorian months, in the locale's digits
       const fa = yield* makeScene(baseProps({ locale: "fa-IR" }))
-      fa.parts((cal) => Assert.includes(cal.months[0].title, "۲۰۲۶"))
+      fa.parts((cal) => assert.include(cal.months[0].title, "۲۰۲۶"))
 
       const h = V.makeHelper<never, {}, Html.Elements>({}, Html)
       const p = Story.parts(Calendar, {
@@ -363,11 +362,11 @@ describe("Calendar", () => {
         },
         props: baseProps()
       })
-      Assert.throws(() => p.weekday({ element: h.th, index: 7 }))
-      Assert.throws(() => p.weekday({ element: h.th, index: -1 }))
-      Assert.throws(() => p.months[0].day({ element: h.div as never, date: utc("2026-11-15") }))
-      Assert.throws(() => p.previous(h.div as never))
-      Assert.throws(() => p.months[0].grid(h.div as never))
+      assert.throws(() => p.weekday({ element: h.th, index: 7 }))
+      assert.throws(() => p.weekday({ element: h.th, index: -1 }))
+      assert.throws(() => p.months[0].day({ element: h.div as never, date: utc("2026-11-15") }))
+      assert.throws(() => p.previous(h.div as never))
+      assert.throws(() => p.months[0].grid(h.div as never))
     }))
 
   it.effect("emits Picked and RequestedMonth, and moves focus on month change", () =>
@@ -407,7 +406,7 @@ describe("Calendar", () => {
         })
       )
       owns(scene, dayLoc("2026-02-28"), { tabindex: "0" })
-      Assert.equals(focused(scene), ["2026-02-28"])
+      assert.deepStrictEqual(focused(scene), ["2026-02-28"])
 
       // Changing month to one containing value moves focus stop to value
       syncMonth(
@@ -419,7 +418,7 @@ describe("Calendar", () => {
         })
       )
       owns(scene, dayLoc("2026-03-12"), { tabindex: "0" })
-      Assert.equals(focused(scene), ["2026-03-12"])
+      assert.deepStrictEqual(focused(scene), ["2026-03-12"])
 
       // A focused trailing day moves to the new month's value, like any other day.
       syncMonth(
@@ -430,7 +429,7 @@ describe("Calendar", () => {
           today: utc("2026-01-10")
         })
       )
-      Assert.equals(focused(scene), ["2026-04-20"])
+      assert.deepStrictEqual(focused(scene), ["2026-04-20"])
     }))
 
   it.effect("handles every APG grid key, RTL swap, cross-month requests (accepted and refused), and min/max clamping", () =>
@@ -446,28 +445,28 @@ describe("Calendar", () => {
 
       scene.focus(dayLoc("2026-11-15"))
 
-      Assert.equals(
+      assert.deepStrictEqual(
         focused(
           scene.keydown(dayLoc("2026-11-15"), "ArrowRight")
             .expectDefaultPrevented()
         ),
         ["2026-11-16"]
       )
-      Assert.equals(
+      assert.deepStrictEqual(
         focused(
           scene.keydown(dayLoc("2026-11-16"), "ArrowLeft")
             .expectDefaultPrevented()
         ),
         ["2026-11-15"]
       )
-      Assert.equals(
+      assert.deepStrictEqual(
         focused(
           scene.keydown(dayLoc("2026-11-15"), "ArrowDown")
             .expectDefaultPrevented()
         ),
         ["2026-11-22"]
       )
-      Assert.equals(
+      assert.deepStrictEqual(
         focused(
           scene.keydown(dayLoc("2026-11-22"), "ArrowUp")
             .expectDefaultPrevented()
@@ -476,13 +475,13 @@ describe("Calendar", () => {
       )
 
       scene.focus(dayLoc("2026-11-18"))
-      Assert.equals(
+      assert.deepStrictEqual(
         focused(
           scene.keydown(dayLoc("2026-11-18"), "Home").expectDefaultPrevented()
         ),
         ["2026-11-15"]
       )
-      Assert.equals(
+      assert.deepStrictEqual(
         focused(
           scene.keydown(dayLoc("2026-11-18"), "End").expectDefaultPrevented()
         ),
@@ -496,14 +495,14 @@ describe("Calendar", () => {
         .expectIgnored().expectDefaultPrevented(false)
 
       scene.shared(DirectionProvider, { direction: "rtl" })
-      Assert.equals(
+      assert.deepStrictEqual(
         focused(
           scene.keydown(dayLoc("2026-11-15"), "ArrowLeft")
             .expectDefaultPrevented()
         ),
         ["2026-11-16"]
       )
-      Assert.equals(
+      assert.deepStrictEqual(
         focused(
           scene.keydown(dayLoc("2026-11-16"), "ArrowRight")
             .expectDefaultPrevented()
@@ -517,7 +516,7 @@ describe("Calendar", () => {
       scene.keydown(dayLoc("2026-11-30"), "ArrowRight")
         .expectDefaultPrevented()
         .emitted(CalendarEvents.RequestedMonth({ month: utc("2026-12-01") }))
-      Assert.equals(focused(scene), [])
+      assert.deepStrictEqual(focused(scene), [])
       owns(scene, dayLoc("2026-11-30"), { tabindex: "0", "data-focused": "" })
 
       // PageDown -> consumer accepts -> focus lands on target day in Dec
@@ -533,7 +532,7 @@ describe("Calendar", () => {
           firstDayOfWeek: 0
         })
       )
-      Assert.equals(focused(scene), ["2026-12-30"])
+      assert.deepStrictEqual(focused(scene), ["2026-12-30"])
       owns(scene, dayLoc("2026-12-30"), { tabindex: "0" })
 
       scene.keydown(dayLoc("2026-12-30"), "PageUp")
@@ -557,18 +556,18 @@ describe("Calendar", () => {
         })
       )
       bounded.focus(dayLoc("2026-11-15"))
-      Assert.equals(
+      assert.deepStrictEqual(
         focused(bounded.keydown(dayLoc("2026-11-15"), "ArrowDown")),
         ["2026-11-20"]
       )
       bounded.keydown(dayLoc("2026-11-20"), "ArrowRight")
-      Assert.equals(bounded.current.emitted, [])
-      Assert.equals(focused(bounded), [])
-      Assert.equals(
+      assert.deepStrictEqual(bounded.current.emitted, [])
+      assert.deepStrictEqual(focused(bounded), [])
+      assert.deepStrictEqual(
         focused(bounded.keydown(dayLoc("2026-11-20"), "PageUp")),
         ["2026-11-10"]
       )
-      Assert.equals(bounded.current.emitted, [])
+      assert.deepStrictEqual(bounded.current.emitted, [])
 
       // With no day of the shown month in range, a rendered day in range is the tab stop
       const later = yield* makeScene(
@@ -588,7 +587,7 @@ describe("Calendar", () => {
       )
 
       scene.focus(dayLoc("2026-11-15"))
-      Assert.equals(
+      assert.deepStrictEqual(
         focused(scene.keydown(dayLoc("2026-11-15"), "ArrowRight")),
         ["2026-11-16"]
       )
@@ -596,7 +595,7 @@ describe("Calendar", () => {
       owns(scene, dayLoc("2026-11-16"), { tabindex: "0", "data-focused": "" })
 
       scene.click(dayLoc("2026-11-16")).expectDefaultPrevented()
-      Assert.equals(scene.current.emitted, [])
+      assert.deepStrictEqual(scene.current.emitted, [])
     }))
 
   it.effect("initial grid tab stop skips unavailable days unless selected or all unavailable", () =>
@@ -660,15 +659,15 @@ describe("Calendar", () => {
       })
 
       scene.fire(dayLoc("2026-11-15"), "click")
-      Assert.equals(scene.current.emitted, [])
+      assert.deepStrictEqual(scene.current.emitted, [])
       scene.fire(loc("prev"), "click")
-      Assert.equals(scene.current.emitted, [])
+      assert.deepStrictEqual(scene.current.emitted, [])
       scene.fire(loc("next"), "click")
-      Assert.equals(scene.current.emitted, [])
+      assert.deepStrictEqual(scene.current.emitted, [])
       scene.fire(dayLoc("2026-11-15"), "focus")
       scene.keydown(dayLoc("2026-11-15"), "ArrowRight").expectIgnored()
-      Assert.equals(scene.current.emitted, [])
-      Assert.equals(scene.current.pending, [])
+      assert.deepStrictEqual(scene.current.emitted, [])
+      assert.deepStrictEqual(scene.current.pending, [])
 
       // Re-enabling after disabledWhileFocused keeps data-focused cleared
       const sub = scene.subscriptions.find((key) => key.startsWith("disabledWhileFocused"))
@@ -690,7 +689,7 @@ describe("Calendar", () => {
       })
 
       scene.focus(dayLoc("2026-11-15"))
-      Assert.equals(
+      assert.deepStrictEqual(
         focused(scene.keydown(dayLoc("2026-11-15"), "ArrowRight")),
         ["2026-11-16"]
       )
@@ -699,7 +698,7 @@ describe("Calendar", () => {
       )
 
       scene.click(dayLoc("2026-11-16"))
-      Assert.equals(scene.current.emitted, [])
+      assert.deepStrictEqual(scene.current.emitted, [])
     }))
 
   it.effect("Zoned value and today whose UTC day differs from their local day show their local day", () =>
@@ -785,18 +784,18 @@ describe("Calendar", () => {
       )
 
       scene.parts((calendar) =>
-        Assert.equals(
+        assert.deepStrictEqual(
           calendar.months.map((month) => month.title),
           ["November 2026", "December 2026"]
         )
       )
 
       const heading1 = scene.get(loc("heading-1")).attrs!.id!
-      Assert.notStrictEquals(scene.get(loc("heading-0")).attrs!.id, heading1)
+      assert.notStrictEqual(scene.get(loc("heading-0")).attrs!.id, heading1)
       owns(scene, loc("grid-1"), { "aria-labelledby": heading1 })
 
       // One roving tab stop across both grids
-      Assert.strictEquals(scene.all(Locator.attr("tabindex", "0")).length, 1)
+      assert.strictEqual(scene.all(Locator.attr("tabindex", "0")).length, 1)
       owns(scene, dayIn(0, "2026-11-15"), { tabindex: "0" })
       owns(scene, dayIn(0, "2026-10-26"), {
         disabled: undefined,
@@ -805,14 +804,14 @@ describe("Calendar", () => {
 
       // ArrowRight from the last day of month 0 focuses month 1 with no RequestedMonth
       scene.focus(dayIn(0, "2026-11-30"))
-      Assert.equals(
+      assert.deepStrictEqual(
         focused(
           scene.keydown(dayIn(0, "2026-11-30"), "ArrowRight")
             .expectDefaultPrevented()
         ),
         ["2026-12-01"]
       )
-      Assert.equals(scene.current.emitted, [])
+      assert.deepStrictEqual(scene.current.emitted, [])
       scene.focus(dayIn(1, "2026-12-01"))
       // Its copy in November's grid is disabled and never the focused day
       owns(scene, dayIn(0, "2026-12-01"), {
@@ -837,7 +836,7 @@ describe("Calendar", () => {
           ...extra
         })
       syncMonth(scene, december())
-      Assert.equals(focused(scene), ["2027-01-01"])
+      assert.deepStrictEqual(focused(scene), ["2027-01-01"])
 
       // Leaving the start of the window puts the target's month first
       scene.focus(dayIn(0, "2026-12-01"))
@@ -855,11 +854,11 @@ describe("Calendar", () => {
       // Changing `months` keeps focus on a day still in its grid...
       scene.focus(dayIn(0, "2026-12-20"))
       syncMonth(scene, december({ months: 1 }))
-      Assert.equals(focused(scene), [])
+      assert.deepStrictEqual(focused(scene), [])
       // ...and moves a trailing day to its own month's grid
       scene.focus(dayIn(0, "2027-01-01"))
       syncMonth(scene, december())
-      Assert.equals(focused(scene), ["2027-01-01"])
+      assert.deepStrictEqual(focused(scene), ["2027-01-01"])
       owns(scene, dayIn(1, "2027-01-01"), { tabindex: "0" })
 
       // Keys before a window change mounts shift only if the new window lacks
@@ -870,8 +869,8 @@ describe("Calendar", () => {
         .emitted(CalendarEvents.RequestedMonth({ month: utc("2026-11-01") }))
       scene.props(november())
       scene.keydown(dayIn(0, "2026-12-01"), "ArrowRight")
-      Assert.equals(scene.current.emitted, [])
-      Assert.equals(focused(syncMonth(scene, november())), [
+      assert.deepStrictEqual(scene.current.emitted, [])
+      assert.deepStrictEqual(focused(syncMonth(scene, november())), [
         "2026-12-01"
       ])
 
@@ -879,7 +878,7 @@ describe("Calendar", () => {
       scene.props(november({ months: 1 }))
       scene.keydown(dayIn(0, "2026-11-30"), "ArrowRight")
         .emitted(CalendarEvents.RequestedMonth({ month: utc("2026-12-01") }))
-      Assert.equals(
+      assert.deepStrictEqual(
         focused(syncMonth(scene, november({ months: 1 }))),
         []
       )
@@ -892,8 +891,8 @@ describe("Calendar", () => {
       scene.keydown(dayIn(0, "2026-11-30"), "ArrowRight")
       // ...and nothing once a key has
       scene.fire(dayIn(0, "2026-11-30"), "click", { pointerType: "" })
-      Assert.equals(scene.current.emitted, [])
-      Assert.equals(focused(syncMonth(scene, november())), [
+      assert.deepStrictEqual(scene.current.emitted, [])
+      assert.deepStrictEqual(focused(syncMonth(scene, november())), [
         "2026-12-02"
       ])
     }))

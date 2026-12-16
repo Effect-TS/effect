@@ -1,6 +1,5 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import * as Utf8 from "effect/internal/utf8"
-import { Assert } from "effect/testing"
 
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
 
@@ -19,11 +18,11 @@ describe("Utf8", () => {
     const end = start + length
     bytes[0] = bytes[end] = 0xFF
 
-    Assert.strictEquals(Utf8.decode(bytes, start, end), decode(bytes.subarray(start, end)))
+    assert.strictEqual(Utf8.decode(bytes, start, end), decode(bytes.subarray(start, end)))
     for (let i = start; i < end; i++) {
       const ascii = bytes[i]
       bytes[i] = 0x80
-      Assert.strictEquals(
+      assert.strictEqual(
         Utf8.decode(bytes, start, end),
         decode(bytes.subarray(start, end)),
         `non-ASCII byte at offset ${i - start}`

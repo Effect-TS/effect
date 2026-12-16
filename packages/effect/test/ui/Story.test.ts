@@ -1,7 +1,6 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Cause, Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import { Assert } from "effect/testing"
 import { Command, Component, Query, Route, Router, Subscription, UiSchema, View } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Locator, Scene, Story } from "effect/ui/testing"
@@ -44,25 +43,25 @@ describe("Story", () => {
     })
     const story = Story.start(Ticker, {})
     story.send((model) => ({ _tag: "Set", value: model + 1 }))
-    Assert.strictEquals(story.model, 2)
+    assert.strictEqual(story.model, 2)
     story.send((model) => ({ _tag: "Set", value: model * 3 }))
-    Assert.strictEquals(story.model, 6)
-    Assert.equals(story.subscriptions, ["tick"])
-    Assert.match(
-      Assert.throws(() => story.subscription("missing", { _tag: "Stop" }), Error).message,
+    assert.strictEqual(story.model, 6)
+    assert.deepStrictEqual(story.subscriptions, ["tick"])
+    assert.throws(
+      () => story.subscription("missing", { _tag: "Stop" }),
       /Story.subscription.*missing.*active keys:.*tick/
     )
-    Assert.match(
-      Assert.throws(() => story.subscription("~query/users", { _tag: "Stop" }), Error).message,
+    assert.throws(
+      () => story.subscription("~query/users", { _tag: "Stop" }),
       /Story.subscription.*query watch.*active keys:.*tick/
     )
     story.subscription("tick", { _tag: "Stop" })
-    Assert.strictEquals(story.model, 0)
-    Assert.match(
-      Assert.throws(() => story.subscription("tick", { _tag: "Set", value: 10 }), Error).message,
+    assert.strictEqual(story.model, 0)
+    assert.throws(
+      () => story.subscription("tick", { _tag: "Set", value: 10 }),
       /active keys: \[\]/
     )
-    Assert.strictEquals(story.model, 0)
+    assert.strictEqual(story.model, 0)
   })
 
   it("reports two Subscriptions that share a key, as the runtime does", () => {
@@ -80,12 +79,12 @@ describe("Story", () => {
       view: (h) => h.text("twice")
     })
     const story = Story.start(Twice, {})
-    Assert.includes(
-      Assert.throws(() => story.subscriptions, Error).message,
+    assert.throws(
+      () => story.subscriptions,
       "/Twice: two Subscriptions share the key room:\"42\""
     )
-    Assert.includes(
-      Assert.throws(() => story.subscription("room:\"42\"", null), Error).message,
+    assert.throws(
+      () => story.subscription("room:\"42\"", null),
       "/Twice: two Subscriptions share the key room:\"42\""
     )
   })
@@ -93,16 +92,16 @@ describe("Story", () => {
   it("subscription keys follow dependency keys and model changes", () => {
     const steps = Story.start(SearchBox, {})
     const tick = SearchMessage.Tick()
-    Assert.match(
-      Assert.throws(() => steps.subscription("tick", tick), Error).message,
+    assert.throws(
+      () => steps.subscription("tick", tick),
       /Story.subscription.*tick.*inactive.*active keys:.*query/
     )
     steps.subscription("query:\"\"", SearchMessage.Progress({ percent: 50 }))
       .subscription("tick", tick)
-    Assert.strictEquals(steps.model.ticks, 1)
+    assert.strictEqual(steps.model.ticks, 1)
     steps.subscription("tick", SearchMessage.Progress({ percent: 100 }))
-    Assert.match(Assert.throws(() => steps.subscription("tick", tick), Error).message, /active keys:.*query/)
-    Assert.strictEquals(steps.current.model.ticks, 1)
+    assert.throws(() => steps.subscription("tick", tick), /active keys:.*query/)
+    assert.strictEqual(steps.current.model.ticks, 1)
   })
 
   it.effect("drives a headless owner with no parts", () =>
@@ -120,7 +119,7 @@ describe("Story", () => {
       })
       const story = yield* Story.make(Provider, {})
       story.send(Message.Opened({ id: "a" }))
-      Assert.strictEquals(story.model.open, "a")
+      assert.strictEqual(story.model.open, "a")
     }))
 
   describe("Counter", () => {
@@ -131,7 +130,7 @@ describe("Story", () => {
           .click("+")
           .click("-")
           .expect(Locator.tag("span")).toHaveText("2")
-        Assert.strictEquals(View.textOf(scene.view), "-2+")
+        assert.strictEqual(View.textOf(scene.view), "-2+")
       }))
 
     it.effect("given starts from any Model, and a function of the cursor is a shared setup", () =>
@@ -139,7 +138,7 @@ describe("Story", () => {
         const twice = (scene: Scene.Steps<typeof Counter>) => scene.click("+").click("+")
         const scene = yield* Scene.make(Counter, { initial: 1 })
         scene.given({ count: 10 }).pipe(twice)
-        Assert.strictEquals(Locator.textOf(scene.get(Locator.tag("span"))), "12")
+        assert.strictEqual(Locator.textOf(scene.get(Locator.tag("span"))), "12")
       }))
 
     it.effect("steps run as separate statements on one cursor", () =>
@@ -147,7 +146,7 @@ describe("Story", () => {
         const scene = yield* Scene.make(Counter, { initial: 0 })
         scene.click("+")
         scene.click("+")
-        Assert.strictEquals(Locator.textOf(scene.get(Locator.tag("span"))), "2")
+        assert.strictEqual(Locator.textOf(scene.get(Locator.tag("span"))), "2")
       }))
 
     it.effect("a step shared by any component keeps the caller's type", () =>
@@ -159,10 +158,10 @@ describe("Story", () => {
 
     it("the record answers locator queries over the view", () => {
       const scene = Scene.start(Counter, { initial: 3 }).current
-      Assert.strictEquals(Locator.textOf(scene.get(Locator.tag("span"))), "3")
-      Assert.strictEquals((scene.all(Locator.tag("button"))).length, 2)
-      Assert.isUndefined(scene.query(Locator.text("missing")))
-      Assert.strictEquals<unknown>(scene.root, scene.view())
+      assert.strictEqual(Locator.textOf(scene.get(Locator.tag("span"))), "3")
+      assert.lengthOf(scene.all(Locator.tag("button")), 2)
+      assert.isUndefined(scene.query(Locator.text("missing")))
+      assert.strictEqual<unknown>(scene.root, scene.view())
     })
   })
 
@@ -221,23 +220,23 @@ describe("Story", () => {
       }))
 
     it("a locator that matches nothing or several elements throws", () => {
-      Assert.match(
-        Assert.throws(() => Scene.start(Form, {}).click("Save"), Error).message,
+      assert.throws(
+        () => Scene.start(Form, {}).click("Save"),
         /Scene\.click: 2 elements match text "Save"/
       )
-      Assert.match(
-        Assert.throws(() => Scene.start(Form, {}).click("missing"), Error).message,
+      assert.throws(
+        () => Scene.start(Form, {}).click("missing"),
         /Scene\.click: nothing matches text "missing"/
       )
     })
 
     it("an element nothing handles the event for throws", () => {
-      Assert.match(
-        Assert.throws(() => Scene.start(Form, {}).click("plain"), Error).message,
+      assert.throws(
+        () => Scene.start(Form, {}).click("plain"),
         /Scene\.click: nothing handles "click" at text "plain"/
       )
-      Assert.match(
-        Assert.throws(() => Scene.start(Form, {}).fire(Locator.testId("name"), "change"), Error).message,
+      assert.throws(
+        () => Scene.start(Form, {}).fire(Locator.testId("name"), "change"),
         /Scene\.fire: nothing handles "change"/
       )
     })
@@ -279,25 +278,25 @@ describe("Story", () => {
         scene.pipe(keyDown("Enter"))
           // Checks read the record without making a new one.
           .expect(Locator.tag("output")).toHaveText("1")
-        Assert.isTrue(scene.defaultPrevented)
+        assert.isTrue(scene.defaultPrevented)
         scene.props({})
-        Assert.isFalse(scene.defaultPrevented)
+        assert.isFalse(scene.defaultPrevented)
         scene.pipe(keyDown("Enter"))
           .pipe(keyDown("a"))
           .expectIgnored()
-        Assert.isFalse(scene.defaultPrevented)
+        assert.isFalse(scene.defaultPrevented)
         // A form's submission is always cancelled, whatever its handler returns.
         scene.fire(Locator.text("Ignored"), "submit").expectIgnored()
-        Assert.isTrue(scene.defaultPrevented)
+        assert.isTrue(scene.defaultPrevented)
         // A form with no submit handler is like any element nothing handles the event for.
-        Assert.match(
-          Assert.throws(() => scene.fire(Locator.text("Unhandled"), "submit"), Error).message,
+        assert.throws(
+          () => scene.fire(Locator.text("Unhandled"), "submit"),
           /Scene\.fire: nothing handles "submit"/
         )
         scene.expect(Locator.tag("output")).toHaveText("2")
         // "always" cancels whatever the handler returns.
         scene.fire(Locator.text("Menu"), "contextmenu").expectIgnored()
-        Assert.isTrue(scene.defaultPrevented)
+        assert.isTrue(scene.defaultPrevented)
       }))
   })
 
@@ -313,7 +312,7 @@ describe("Story", () => {
       Effect.gen(function*() {
         const scene = yield* Scene.make(TodoItem, { todo })
         scene.props({ todo: { ...todo, done: true } })
-        Assert.includes(View.textOf(scene.view), "[x]")
+        assert.include(View.textOf(scene.view), "[x]")
         scene.expect(Locator.text("save", { exact: true })).toExist()
       }))
 
@@ -324,7 +323,7 @@ describe("Story", () => {
           .expect(Locator.text("saving")).toExist()
           .expectExact(SaveTodo.make(todo))
           .expectHas(SaveTodo)
-        Assert.equals(
+        assert.deepStrictEqual(
           scene.pending.map((
             entry
           ) => [entry.command.name, entry.command.args, entry.status]),
@@ -344,7 +343,7 @@ describe("Story", () => {
           const story = yield* Story.make(TodoItem, { todo })
           story.send(TodoItemMessage.Save())
         }))
-        Assert.match(
+        assert.match(
           message,
           /Story\.make: the test ends with work not settled or acknowledged:\n.*todos\/SaveTodo.* \[running\] is pending/
         )
@@ -352,13 +351,13 @@ describe("Story", () => {
 
     it("resolving by instance matches the arguments", () => {
       const scene = Scene.start(TodoItem, { todo })
-      Assert.match(
-        Assert.throws(() =>
+      assert.throws(
+        () =>
           scene.click("save")
             .resolve(
               SaveTodo.make({ ...todo, id: "other" }),
               TodoItemMessage.Saved()
-            ), Error).message,
+            ),
         /no running todos\/SaveTodo/
       )
     })
@@ -415,13 +414,13 @@ describe("Story", () => {
         const scene = yield* Scene.make(Editor, {})
         scene.click("save")
           .fail(Save, new SaveFailed({ reason: "disk full" }))
-        Assert.includes(View.textOf(scene.view), "failed: disk full")
+        assert.include(View.textOf(scene.view), "failed: disk full")
       }))
 
     it("fail throws for a Command with no typed failure", () => {
       const scene = Scene.start(TodoItem, { todo })
-      Assert.match(
-        Assert.throws(() => scene.click("save").fail(SaveTodo as any, new Error("no")), Error).message,
+      assert.throws(
+        () => scene.click("save").fail(SaveTodo as any, new Error("no")),
         /has no typed failure mapped by Command\.match/
       )
     })
@@ -429,15 +428,15 @@ describe("Story", () => {
     it.effect("h.isRunning is derived from the pending Commands", () =>
       Effect.gen(function*() {
         const scene = yield* Scene.make(Editor, {})
-        Assert.includes(View.textOf(scene.view), "idle")
+        assert.include(View.textOf(scene.view), "idle")
         scene.click("save")
-        Assert.includes(View.textOf(scene.view), "saving")
+        assert.include(View.textOf(scene.view), "saving")
         scene.resolve(Save, undefined)
-        Assert.includes(View.textOf(scene.view), "saved")
+        assert.include(View.textOf(scene.view), "saved")
         scene.click("save")
           .keepPending(Save)
           .click("stop")
-        Assert.includes(View.textOf(scene.view), "saved")
+        assert.include(View.textOf(scene.view), "saved")
         scene.expectNone()
       }))
   })
@@ -445,7 +444,7 @@ describe("Story", () => {
   describe("TodoList", () => {
     it("declares one keyed child per todo", () => {
       const scene = Scene.start(TodoList, { initial: todos }).current
-      Assert.equals(
+      assert.deepStrictEqual(
         Scene.children(scene.view(), TodoItem).map((child) => child.key),
         ["t1", "t2"]
       )
@@ -455,7 +454,7 @@ describe("Story", () => {
       Effect.gen(function*() {
         const scene = yield* Scene.make(TodoList, { initial: todos })
         scene.childEmit(TodoItem, "t2", TodoItemEvents.Toggled({ done: true }))
-        Assert.equals(
+        assert.deepStrictEqual(
           Scene.children(scene.view, TodoItem).map((child) =>
             (child.props as { readonly todo: typeof todo }).todo.done
           ),
@@ -471,12 +470,12 @@ describe("Story", () => {
         const scene = yield* Scene.make(TodoList, { initial: todos })
         scene.childFailure(TodoItem, "t1", failure.cause)
         const fallback = Scene.fallback(scene.view, TodoItem, "t1", failure)
-        Assert.strictEquals(View.textOf(fallback!), "buy milk failed")
+        assert.strictEqual(View.textOf(fallback!), "buy milk failed")
         scene.expect(Locator.text("rows failed: t1")).toExist()
         const story = Story.start(TodoList, { initial: todos }).layerFailed(
           failure
         )
-        Assert.equals(story.model.failed, [])
+        assert.deepStrictEqual(story.model.failed, [])
       }))
 
     it("applies Component.provide's onFailure", () => {
@@ -488,7 +487,7 @@ describe("Story", () => {
       const story = Story.start(Provided, { initial: todos }).layerFailed(
         AsyncResult.failure(Cause.fail("offline"))
       )
-      Assert.equals(story.model.failed, ["layer"])
+      assert.deepStrictEqual(story.model.failed, ["layer"])
     })
   })
 
@@ -498,7 +497,7 @@ describe("Story", () => {
         const story = yield* Story.make(SearchBox, {})
         story.send(SearchMessage.Query({ text: "a" }))
           .send(SearchMessage.Query({ text: "ab" }))
-        Assert.equals(
+        assert.deepStrictEqual(
           story.interrupted.map((command) => command.args),
           [{
             text: "a"
@@ -506,7 +505,7 @@ describe("Story", () => {
         )
         story.expectExact(Search.make({ text: "ab" }))
           .resolve(Search, SearchMessage.Results({ items: ["ab"] }))
-        Assert.equals(story.model.items, ["ab"])
+        assert.deepStrictEqual(story.model.items, ["ab"])
       }))
 
     it.effect("a stream Command takes next and end, and an interrupt stops it", () =>
@@ -514,11 +513,11 @@ describe("Story", () => {
         const story = yield* Story.make(SearchBox, {})
         story.send(SearchMessage.Start())
         story.next(Upload, SearchMessage.Progress({ percent: 50 }))
-        Assert.strictEquals(story.model.percent, 50)
-        Assert.equals(story.subscriptions, ["tick", "query:\"\""])
+        assert.strictEqual(story.model.percent, 50)
+        assert.deepStrictEqual(story.subscriptions, ["tick", "query:\"\""])
         story.expectHas(Upload)
           .send(SearchMessage.Cancel())
-        Assert.equals(
+        assert.deepStrictEqual(
           story.interrupted.map((command) => command.name),
           [
             "Upload"
@@ -534,8 +533,8 @@ describe("Story", () => {
       const story = Story.start(SearchBox, {}).send(
         SearchMessage.Query({ text: "a" })
       )
-      Assert.match(
-        Assert.throws(() => story.next(Search as any, SearchMessage.Tick()), Error).message,
+      assert.throws(
+        () => story.next(Search as any, SearchMessage.Tick()),
         /not a stream Command/
       )
     })
@@ -576,7 +575,7 @@ describe("Story", () => {
         story.send(Message.Upload())
           .expectExact(UploadFile.make({ name: "me.png" }))
           .resolve(UploadFile, "https://cdn/me.png")
-        Assert.strictEquals(story.model.url, "https://cdn/me.png")
+        assert.strictEqual(story.model.url, "https://cdn/me.png")
       }))
 
     it.effect("a mapped Command as the target still takes the definition's own result", () =>
@@ -587,7 +586,7 @@ describe("Story", () => {
         const story = yield* Story.make(Avatar, {})
         story.send(Message.Upload())
           .resolve(mapped, "https://cdn/me.png")
-        Assert.strictEquals(story.model.url, "https://cdn/me.png")
+        assert.strictEqual(story.model.url, "https://cdn/me.png")
       }))
   })
 
@@ -623,9 +622,9 @@ describe("Story", () => {
       Effect.gen(function*() {
         const story = yield* Story.make(Nav, {})
         story.send(Message.Go())
-        Assert.strictEquals(story.model.outcome, "")
+        assert.strictEqual(story.model.outcome, "")
         story.resolve(Router.Push, "navigated")
-        Assert.strictEquals(story.model.outcome, "navigated")
+        assert.strictEqual(story.model.outcome, "navigated")
       }))
 
     it.effect("a search patch is named by its class, issued with the patch, and resolves with its own outcome", () =>
@@ -667,7 +666,7 @@ describe("Story", () => {
         story.send(BoxMessage.Typed({ value: "ada" }))
           .expectExact(Router.patchSearch(Routes, route, { q: "ada" }))
           .resolve(Router.PatchSearch, "stale")
-        Assert.strictEquals(story.model.outcome, "stale")
+        assert.strictEqual(story.model.outcome, "stale")
       }))
   })
 
@@ -690,15 +689,9 @@ describe("Story", () => {
       })
       const story = yield* Story.make(Slides, {})
       story.send(Message.Next()).expectViewTransition(["forward", "slide-fade"])
-      Assert.equals(story.current.viewTransition, ["slide-fade", "forward"])
-      Assert.match(
-        Assert.throws(() => story.expectViewTransition(["slide-fade"]), Error).message,
-        /Story\.expectViewTransition: expected/
-      )
-      Assert.match(
-        Assert.throws(() => story.expectNoViewTransition(), Error).message,
-        /Story\.expectNoViewTransition: the last step asked for one/
-      )
+      assert.deepStrictEqual(story.current.viewTransition, ["slide-fade", "forward"])
+      assert.throws(() => story.expectViewTransition(["slide-fade"]), /Story\.expectViewTransition: expected/)
+      assert.throws(() => story.expectNoViewTransition(), /Story\.expectNoViewTransition: the last step asked for one/)
       story.send(Message.Select()).expectNoViewTransition()
       story.send(Message.Jump()).expectViewTransition()
     }))
@@ -722,13 +715,13 @@ describe("Story", () => {
       Effect.gen(function*() {
         yield* Scene.make(Broken, {})
         const scene = Scene.start(Broken, {})
-        Assert.match(Assert.throws(() => scene.click("bump"), Error).message, /view broke at 1/)
+        assert.throws(() => scene.click("bump"), /view broke at 1/)
       }))
 
     it.effect("fail initialisation when init's Model can't be rendered", () =>
       Effect.gen(function*() {
         const scene = Scene.start(Broken, {})
-        Assert.match(Assert.throws(() => scene.given({ n: 5 }), Error).message, /view broke at 5/)
+        assert.throws(() => scene.given({ n: 5 }), /view broke at 5/)
         const AlwaysBroken = Component.define({
           name: "AlwaysBroken",
           model: Schema.Struct({}),
@@ -741,7 +734,7 @@ describe("Story", () => {
           }
         })
         const message = yield* defect(Scene.make(AlwaysBroken, {}))
-        Assert.match(message, /no view/)
+        assert.match(message, /no view/)
       }))
   })
 
@@ -750,14 +743,14 @@ describe("Story", () => {
       Effect.gen(function*() {
         const names = (record: Story.Story<any, any, any, any>) => record.queryInfo().map((info) => info.name)
         const story = yield* Story.make(Note, { author: "1" })
-        Assert.equals(names(story.current), ["author"])
-        Assert.equals(story.queryInfo, story.current.queryInfo())
+        assert.deepStrictEqual(names(story.current), ["author"])
+        assert.deepStrictEqual(story.queryInfo, story.current.queryInfo())
         story.loaded("author", { id: "1", name: "Ann", email: "", likes: 0 })
-          .check((story) => Assert.equals(names(story), ["author"]))
+          .check((story) => assert.deepStrictEqual(names(story), ["author"]))
         // The record make's cursor ends with, as the callback form returned it.
-        Assert.equals(names(story.current), ["author"])
-        Assert.strictEquals(story.current.queries().author._tag, "Success")
-        Assert.strictEquals(story.queries.author._tag, "Success")
+        assert.deepStrictEqual(names(story.current), ["author"])
+        assert.strictEqual(story.current.queries().author._tag, "Success")
+        assert.strictEqual(story.queries.author._tag, "Success")
       }))
 
     const text = (scene: { readonly root: Locator.Node }) => Locator.textOf(scene.root)
@@ -775,24 +768,24 @@ describe("Story", () => {
     it.effect("loaded writes the query's result, at the query's current args", () =>
       Effect.gen(function*() {
         const scene = yield* Scene.make(users.ListPage, {})
-        Assert.includes(text(scene), "Loading users…")
-        Assert.equals(scene.queryInfo, [{
+        assert.include(text(scene), "Loading users…")
+        assert.deepStrictEqual(scene.queryInfo, [{
           name: "users",
           query: "users/ListUsers",
           args: { page: 0 }
         }])
         scene.loaded("users", page(0, ["Ann", "Bea"]))
-        Assert.includes(text(scene), "AnnBea")
+        assert.include(text(scene), "AnnBea")
         // Keep the current page visible while the next loads.
         scene.click("Next")
-        Assert.equals(scene.queryInfo.map((query) => query.args), [{
+        assert.deepStrictEqual(scene.queryInfo.map((query) => query.args), [{
           page: 1
         }])
-        Assert.includes(text(scene), "AnnBea")
-        Assert.includes(text(scene), "Loading page 2…")
+        assert.include(text(scene), "AnnBea")
+        assert.include(text(scene), "Loading page 2…")
         scene.loaded("users", page(1, ["Cy"]))
-        Assert.includes(text(scene), "Cy")
-        Assert.notIncludes(text(scene), "Loading page")
+        assert.include(text(scene), "Cy")
+        assert.notInclude(text(scene), "Loading page")
       }))
 
     it.effect("loadFailed keeps the query's Success at the current args as previousSuccess, and waiting shows", () =>
@@ -803,9 +796,9 @@ describe("Story", () => {
           { id: "1", name: "Ann", email: "ann@x", likes: 0 },
           { waiting: true }
         )
-        Assert.includes(text(scene), "Updating…")
+        assert.include(text(scene), "Updating…")
         scene.loadFailed("user", new users.UserNotFound({ id: "1" }))
-        Assert.strictEquals(text(scene), "This user doesn't exist.")
+        assert.strictEqual(text(scene), "This user doesn't exist.")
         const story = yield* Story.make(users.UserCard, { id: "1" })
         story
           .loaded("user", { id: "1", name: "Ann", email: "ann@x", likes: 0 }, {
@@ -813,14 +806,14 @@ describe("Story", () => {
           })
           .loadFailed("user", new users.UserNotFound({ id: "1" }))
         const kept = story.queries.user
-        Assert.isTrue(
+        assert.isTrue(
           AsyncResult.isFailure(kept) && Option.isSome(kept.previousSuccess)
         )
         // Another user's result doesn't carry over.
         story.props({ id: "2" })
           .loadFailed("user", new users.UserNotFound({ id: "2" }))
         const other = story.queries.user
-        Assert.isTrue(
+        assert.isTrue(
           AsyncResult.isFailure(other) && Option.isNone(other.previousSuccess)
         )
       }))
@@ -845,10 +838,10 @@ describe("Story", () => {
         const first = { value: "a" }
         const story = yield* Story.make(Draft, first)
         story.props({ value: "a" })
-        Assert.strictEquals(story.model, "a")
+        assert.strictEqual(story.model, "a")
         story.props({ value: "b" })
-        Assert.strictEquals(story.model, "a>b")
-        Assert.strictEquals(seen[0], first)
+        assert.strictEqual(story.model, "a>b")
+        assert.strictEqual(seen[0], first)
       }))
 
     it.effect("given takes an updater and keeps the results, and loaded throws for a name that isn't a query", () =>
@@ -856,36 +849,36 @@ describe("Story", () => {
         const story = yield* Story.make(users.RenameForm, { id: "1" })
         story.given((model) => ({ ...model, draft: Option.some("Zed") }))
           .loaded("user", { id: "1", name: "Ann", email: "", likes: 0 })
-        Assert.strictEquals(story.model.draft._tag, "Some")
+        assert.strictEqual(story.model.draft._tag, "Some")
         story.given((model) => ({ ...model, draft: Option.none() }))
-        Assert.strictEquals(story.model.draft._tag, "None")
-        Assert.strictEquals(story.queries.user._tag, "Success")
-        Assert.equals(story.subscriptions, [])
-        Assert.match(
-          Assert.throws(() =>
+        assert.strictEqual(story.model.draft._tag, "None")
+        assert.strictEqual(story.queries.user._tag, "Success")
+        assert.deepStrictEqual(story.subscriptions, [])
+        assert.throws(
+          () =>
             Story.start(users.RenameForm, { id: "1" }).loaded(
               "draft" as any,
               "x"
-            ), Error).message,
+            ),
           /draft/
         )
       }))
 
     it("loaded and loadFailed name the Story step in their errors", () => {
-      Assert.match(
-        Assert.throws(() =>
+      assert.throws(
+        () =>
           Story.start(users.RenameForm, { id: "1" }).loaded(
             "draft" as any,
             "x"
-          ), Error).message,
+          ),
         /^Story\.loaded: "draft" is not a query of /
       )
-      Assert.match(
-        Assert.throws(() =>
+      assert.throws(
+        () =>
           Story.start(users.RenameForm, { id: "1" }).loadFailed(
             "draft" as any,
             "x"
-          ), Error).message,
+          ),
         /^Story\.loadFailed: "draft" is not a query of /
       )
     })
@@ -954,12 +947,12 @@ describe("Story", () => {
         const scene = yield* Scene.make(Team, { id: "1" })
         renders.length = 0
         scene.given({ changes: 0 }, loaded)
-        Assert.strictEquals(text(scene), "Ann Bea ?+Ivy 1 0")
+        assert.strictEqual(text(scene), "Ann Bea ?+Ivy 1 0")
         // A load step after it still sends onChange.
         scene.loaded("user", user("1", "Anna", "2"))
-        Assert.strictEquals(text(scene), "Anna Bea ?+Ivy 1 1")
+        assert.strictEqual(text(scene), "Anna Bea ?+Ivy 1 1")
         scene.keepPending("others")
-        Assert.equals(renders, [
+        assert.deepStrictEqual(renders, [
           "Ann Bea ?+Ivy 1 0",
           "Anna Bea ?+Ivy 1 1"
         ])
@@ -968,27 +961,27 @@ describe("Story", () => {
           "user",
           user("1", "Anna", "2")
         ).keepPending("others")
-        Assert.strictEquals(final.queries.friend._tag, "Success")
-        Assert.match(
-          Assert.throws(() =>
+        assert.strictEqual(final.queries.friend._tag, "Success")
+        assert.throws(
+          () =>
             Story.start(Team, { id: "1" }).given({ changes: 0 }, {
               friend: user("2", "Bea")
-            }), Error).message,
+            }),
           /friend.*disabled/
         )
         // A keyed entry at args the query doesn't return.
-        Assert.match(
-          Assert.throws(() =>
+        assert.throws(
+          () =>
             Story.start(Team, { id: "1" }).given({ changes: 0 }, {
               others: [{ args: { id: "7" }, value: user("7", "Uma") }]
-            }), Error).message,
+            }),
           /others.*given args/
         )
         // Queries that aren't named keep their results.
         const kept = yield* Scene.make(Team, { id: "1" })
         kept.given({ changes: 0 }, { user: user("1", "Ann", "2") })
           .given({ changes: 5 }, { friend: user("2", "Bea") })
-        Assert.strictEquals(text(kept), "Ann Bea ?+? ? 5")
+        assert.strictEqual(text(kept), "Ann Bea ?+? ? 5")
         kept.keepPending("others")
           .keepPending("list")
       }))
@@ -1000,13 +993,13 @@ describe("Story", () => {
           user: user("1", "Ann", "2"),
           friend: user("2", "Bea")
         })
-        Assert.strictEquals(text(scene), "Ann Bea ?+? ? 0")
+        assert.strictEqual(text(scene), "Ann Bea ?+? ? 0")
         // The friend is named first, while the held user still points at "2".
         scene.given({ changes: 0 }, {
           friend: user("3", "Cy"),
           user: user("1", "Ann", "3")
         })
-        Assert.strictEquals(text(scene), "Ann Cy ?+? ? 0")
+        assert.strictEqual(text(scene), "Ann Cy ?+? ? 0")
         scene.keepPending("others")
           .keepPending("list")
       }))
@@ -1046,18 +1039,18 @@ describe("Story", () => {
           user: user("1", "Ann", "2"),
           friends: [{ args: { id: "2" }, value: user("2", "Bea") }]
         })
-        Assert.strictEquals(text(scene), "1 0")
+        assert.strictEqual(text(scene), "1 0")
         // The friend id moves to "3": the held "2" is pruned, silently.
         scene.given({ changes: 0 }, { user: user("1", "Ann", "3") })
-        Assert.strictEquals(text(scene), "0 0")
+        assert.strictEqual(text(scene), "0 0")
         scene.loadedMany("friends", [{
           args: { id: "3" },
           value: user("3", "Cy")
         }])
-        Assert.strictEquals(text(scene), "1 1")
+        assert.strictEqual(text(scene), "1 1")
         // An ordinary step's prune sends onChange.
         scene.loaded("user", user("1", "Ann", "4"))
-        Assert.strictEquals(text(scene), "0 2")
+        assert.strictEqual(text(scene), "0 2")
         scene.keepPending("friends")
       }))
 
@@ -1106,15 +1099,15 @@ describe("Story", () => {
           user: user("1", "Ann", "shared"),
           friends: [{ args: { id: "shared" }, value: user("shared", "Sam") }]
         })
-        Assert.strictEquals(text(scene), "Sam 0")
+        assert.strictEqual(text(scene), "Sam 0")
         // The new user points at the same friend: the held result stays.
         scene.given({ id: "2", changes: 0 }, {
           user: user("2", "Bob", "shared")
         })
-        Assert.strictEquals(text(scene), "Sam 0")
+        assert.strictEqual(text(scene), "Sam 0")
         // A friend the new user doesn't point at is still dropped, silently.
         scene.given({ id: "3", changes: 0 }, { user: user("3", "Cy", "other") })
-        Assert.strictEquals(text(scene), "? 0")
+        assert.strictEqual(text(scene), "? 0")
         scene.keepPending("friends")
       }))
 
@@ -1122,7 +1115,7 @@ describe("Story", () => {
       Effect.gen(function*() {
         const story = yield* Story.make(Counter, { initial: 0 })
         story.given({ count: 3 }, {})
-        Assert.strictEquals(story.model.count, 3)
+        assert.strictEqual(story.model.count, 3)
       }))
   })
 
@@ -1165,7 +1158,7 @@ describe("Story", () => {
         } catch (cause) {
           return (cause as Error).message
         }
-        return Assert.fail("expected a failure")
+        return assert.fail("expected a failure")
       }
 
       for (const kind of ["emit", "send"] as const) {
@@ -1194,18 +1187,18 @@ describe("Story", () => {
                 )
               ]
               for (const text of messages) {
-                Assert.includes(text, `{"~redacted":true}`)
+                assert.include(text, `{"~redacted":true}`)
                 // When encoding fails, an event keeps its other fields with a placeholder for the failing one;
                 // a send's union can't tell which member's secret it holds, so it is one placeholder.
                 if (Number.isNaN(at)) {
-                  Assert.includes(
+                  assert.include(
                     text,
                     kind === "emit"
                       ? `"at":{"~unserialisable":"number"}`
                       : `{"~redacted":true} to the provider SecretReceiver`
                   )
                 }
-                Assert.notMatch(text, /synthetic-\w+-secret/)
+                assert.notMatch(text, /synthetic-\w+-secret/)
               }
             }))
         }
@@ -1222,8 +1215,8 @@ describe("Story", () => {
           .send(NoteMessage.Sync())
           .send(NoteMessage.Follow())
           .send(NoteMessage.Save())
-        Assert.match(
-          Assert.throws(() => story.send(edit), Error).message,
+        assert.throws(
+          () => story.send(edit),
           /^Story\.send: earlier work isn't settled or acknowledged:\n {2}- notes\/SaveNote\(\{"text":""\}\) \[running\] is pending/
         )
         story.keepPending(SaveNoteCommand).send(edit)
@@ -1232,7 +1225,7 @@ describe("Story", () => {
           const story = yield* Story.make(Note, {})
           story.send(NoteMessage.Find({ text: "a" }))
         }))
-        Assert.match(
+        assert.match(
           message,
           /^Story\.make: the test ends with work not settled or acknowledged:\n {2}- notes\/FindNotes/
         )
@@ -1240,12 +1233,12 @@ describe("Story", () => {
 
     it.effect("an enabled query with no result blocks a message step and the end, unless kept", () =>
       Effect.gen(function*() {
-        Assert.match(
-          Assert.throws(() => Story.start(Note, { author: "1" }).send(edit), Error).message,
+        assert.throws(
+          () => Story.start(Note, { author: "1" }).send(edit),
           /the query "author" has no result/
         )
         const message = yield* defect(Story.make(Note, { author: "1" }))
-        Assert.match(
+        assert.match(
           message,
           /^Story\.make: .*\n {2}- the query "author" has no result/
         )
@@ -1260,13 +1253,13 @@ describe("Story", () => {
       Effect.gen(function*() {
         const story = Story.start(Note, {}).send(NoteMessage.Save())
           .resolve(SaveNoteCommand, NoteMessage.Saved())
-        Assert.match(Assert.throws(() => story.send(edit), Error).message, /was emitted/)
-        Assert.match(
-          Assert.throws(() => story.emitted(NoteEvents.Saved({ text: "other" })), Error).message,
+        assert.throws(() => story.send(edit), /was emitted/)
+        assert.throws(
+          () => story.emitted(NoteEvents.Saved({ text: "other" })),
           /^Story\.emitted: /
         )
         story.emitted(saved)
-        Assert.strictEquals(story.current.emitted.length, 0)
+        assert.lengthOf(story.current.emitted, 0)
         const message = yield* defect(Effect.gen(function*() {
           const story = yield* Story.make(Note, {})
           story.send(NoteMessage.Save()).resolve(
@@ -1274,21 +1267,21 @@ describe("Story", () => {
             NoteMessage.Saved()
           )
         }))
-        Assert.match(message, /^Story\.make: .*\n {2}- .*Saved.* was emitted/)
+        assert.match(message, /^Story\.make: .*\n {2}- .*Saved.* was emitted/)
       }))
 
     it.effect("given replaces what init produced, and throws after an acting step rather than discard work", () =>
       Effect.gen(function*() {
         const story = Story.start(Note, {}).send(NoteMessage.Save())
-        Assert.match(Assert.throws(() => story.given((model) => model), Error).message, /^Story\.given: /)
+        assert.throws(() => story.given((model) => model), /^Story\.given: /)
         const kept = yield* Story.make(Note, {})
         kept.given((model) => ({ ...model, text: "kept" }))
-        Assert.strictEquals(kept.model.text, "kept")
+        assert.strictEqual(kept.model.text, "kept")
         // A query a message enabled is work too: given can't disable it before it has a result.
         const author = NoteMessage.Author({ id: "1" })
         const enabled = Story.start(Note, {}).send(author)
-        Assert.match(
-          Assert.throws(() => enabled.given((model) => ({ ...model, author: undefined })), Error).message,
+        assert.throws(
+          () => enabled.given((model) => ({ ...model, author: undefined })),
           /^Story\.given: given would discard work not settled or acknowledged:\n {2}- the query "author" has no result, and given would drop it/
         )
         // Giving it a result, or leaving it waiting, discards nothing.
@@ -1349,13 +1342,13 @@ describe("Story", () => {
             invariant: (story) => story.model.saving === (story.pending.length > 0)
           })
         )
-        Assert.includes(message, "Story.start(Editor, {})")
-        Assert.match(
+        assert.include(message, "Story.start(Editor, {})")
+        assert.match(
           message,
           /\.send\(\{"_tag":"ClickedSave"\}\)[\s\S]*\.keepPending\(todos\/Save\)[\s\S]*\.send\(\{"_tag":"ClickedSave"\}\)[\s\S]*\.resolve\(todos\/Save,\s*\{"_tag":"CompletedSave"\}\)/
         )
-        Assert.notIncludes(message, `"_tag":"Typed"`)
-        Assert.includes(message, `"saving":false`)
+        assert.notInclude(message, `"_tag":"Typed"`)
+        assert.include(message, `"saving":false`)
       }))
 
     it.effect("fails naming a Command.make Command without a commands override, and passes with one", () =>
@@ -1366,7 +1359,7 @@ describe("Story", () => {
             messages: NoteMessage.cases.Save
           })
         )
-        Assert.includes(message, "notes/SaveNote")
+        assert.include(message, "notes/SaveNote")
         yield* Story.check(Note, {}, {
           seed: 1,
           messages: NoteMessage.cases.Save,
@@ -1475,7 +1468,7 @@ describe("Story", () => {
           view: (h) => h.el("div", "")
         })
         const message = yield* defect(Story.check(Emitter, {}, { seed: 1 }))
-        Assert.includes(message, "the events Schema")
+        assert.include(message, "the events Schema")
       }))
 
     it.effect("runs settle-only stories when messages is Schema.Never", () =>
@@ -1493,7 +1486,7 @@ describe("Story", () => {
             transition: ({ message }) => message._tag !== "CompletedSave"
           })
         )
-        Assert.match(
+        assert.match(
           message,
           /^Story\.check: the transition rule returned false[\s\S]*\.resolve\(todos\/Save,\s*\{"_tag":"CompletedSave"\}\)\s*update: \{"_tag":"CompletedSave"\}\s*before: \{"text":"","saving":true\}\s*after: \{"text":"","saving":false\}/
         )
@@ -1553,7 +1546,7 @@ describe("Story", () => {
         if (error instanceof TypeError) throw error
         return error instanceof Error ? error.message : String(error)
       }
-      Assert.fail("expected Story.explore to throw")
+      assert.fail("expected Story.explore to throw")
     }
 
     it("finds the shortest stale-result interleaving under concurrent mode", () => {
@@ -1568,7 +1561,7 @@ describe("Story", () => {
           depth: 6
         })
       })
-      Assert.strictEquals(
+      assert.strictEqual(
         message,
         `Story.explore: the invariant returned false:
 
@@ -1598,16 +1591,16 @@ Story.start(ExploreSearch, {})
           depth: 6,
           ...bounds
         })
-      Assert.isFalse(explore({}).closed)
-      Assert.match(
-        Assert.throws(() => explore({ states: 10 }), Error).message,
+      assert.isFalse(explore({}).closed)
+      assert.throws(
+        () => explore({ states: 10 }),
         /^Story\.explore: the budget of 10 states ran out/
       )
       for (
         const bounds of [{ depth: Number.NaN }, { depth: -1 }, { states: 0 }]
       ) {
-        Assert.match(
-          Assert.throws(() => explore(bounds), Error).message,
+        assert.throws(
+          () => explore(bounds),
           /^Story\.explore: `(depth|states)` must be an integer/
         )
       }
@@ -1661,11 +1654,11 @@ Story.start(ExploreSearch, {})
           depth: 2
         })
       })
-      Assert.includes(
+      assert.include(
         reversed,
         `.send({"_tag":"Reverse"})\n  .send({"_tag":"Check"})`
       )
-      Assert.equals(
+      assert.deepStrictEqual(
         Story.explore(Order, {}, { messages: [OrderMsg.Loop()], depth: 1 }),
         { states: 1, closed: true }
       )
@@ -1677,7 +1670,7 @@ Story.start(ExploreSearch, {})
           depth: 2
         })
       })
-      Assert.match(
+      assert.match(
         mapped,
         /the step threw: bad mapper[\s\S]*\.resolve\(order\/Work, 1\)/
       )
@@ -1745,12 +1738,12 @@ Story.start(ExploreSearch, {})
             depth: 2
           })
         })
-        Assert.includes(
+        assert.include(
           failure,
           `.send({"_tag":"${tag}"})\n  .send({"_tag":"Check"})`
         )
       }
-      Assert.equals(
+      assert.deepStrictEqual(
         Story.explore(Opaque, {}, {
           messages: [OpaqueMsg.Loop()],
           depth: 3,
@@ -1769,7 +1762,7 @@ Story.start(ExploreSearch, {})
           depth: 2
         })
       })
-      Assert.includes(message, "notes/SaveNote")
+      assert.include(message, "notes/SaveNote")
 
       Story.explore(Note, { author: "1" }, {
         messages: [NoteMessage.Save()],
@@ -1799,7 +1792,7 @@ Story.start(ExploreSearch, {})
           messages: [Toggled.Toggled({ id: "a" })],
           depth: 2,
           transition: ({ after, before, message }) =>
-            Assert.equals(
+            assert.deepStrictEqual(
               after.selected,
               before.selected.includes(message.id)
                 ? before.selected.filter((id) => id !== message.id)
@@ -1807,9 +1800,9 @@ Story.start(ExploreSearch, {})
             )
         })
       )
-      Assert.strictEquals(
+      assert.strictEqual(
         message,
-        `Story.explore: the transition rule threw: equals: expected [], got ["a"]:
+        `Story.explore: the transition rule threw: expected [ 'a' ] to deeply equal []:
 
 Story.start(FilterList, {})
   .send({"_tag":"Toggled","id":"a"})

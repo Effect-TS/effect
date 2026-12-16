@@ -1,44 +1,43 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Result } from "effect"
 import type * as EncodingError from "effect/encoding/EncodingError"
 import * as Hex from "effect/encoding/Hex"
-import { Assert } from "effect/testing"
 import { describeWithFallback } from "../utils/encoding.ts"
 
 const assertRandom = (length: number, expectedLength: number): void => {
   const value = Hex.random(length)
-  Assert.strictEquals(value.length, expectedLength)
-  Assert.match(value, /^[0-9a-f]*$/)
+  assert.strictEqual(value.length, expectedLength)
+  assert.match(value, /^[0-9a-f]*$/)
 }
 
 describeWithFallback("Hex", () => {
   it("encodes strings and bytes as lowercase hexadecimal", () => {
-    Assert.strictEquals(Hex.encode("hello"), "68656c6c6f")
-    Assert.strictEquals(Hex.encode(new Uint8Array([72, 101, 108, 108, 111])), "48656c6c6f")
+    assert.strictEqual(Hex.encode("hello"), "68656c6c6f")
+    assert.strictEqual(Hex.encode(new Uint8Array([72, 101, 108, 108, 111])), "48656c6c6f")
   })
 
   it("decodes mixed-case bytes and UTF-8 strings", () => {
-    Assert.equals(
+    assert.deepStrictEqual(
       Result.getOrThrow(Hex.decode("48656C6c6F")),
       new Uint8Array([72, 101, 108, 108, 111])
     )
-    Assert.strictEquals(Result.getOrThrow(Hex.decodeString("f09f918b")), "👋")
+    assert.strictEqual(Result.getOrThrow(Hex.decodeString("f09f918b")), "👋")
   })
 
   it("preserves a leading U+FEFF when round-tripping strings", () => {
-    Assert.strictEquals(Result.getOrThrow(Hex.decodeString(Hex.encode("\uFEFFa"))), "\uFEFFa")
+    assert.strictEqual(Result.getOrThrow(Hex.decodeString(Hex.encode("\uFEFFa"))), "\uFEFFa")
   })
 
   it("rejects odd lengths and non-hexadecimal characters", () => {
     const oddLength = Hex.decode("abc")
-    Assert.isFailure(oddLength)
+    assert.isTrue(Result.isFailure(oddLength))
     if (Result.isFailure(oddLength)) {
-      Assert.strictEquals(oddLength.failure.kind, "Decode")
-      Assert.strictEquals(oddLength.failure.module, "Hex")
-      Assert.strictEquals(oddLength.failure.input, "abc")
+      assert.strictEqual(oddLength.failure.kind, "Decode")
+      assert.strictEqual(oddLength.failure.module, "Hex")
+      assert.strictEqual(oddLength.failure.input, "abc")
     }
 
-    Assert.isFailure(Hex.decode("zz"))
+    assert.isTrue(Result.isFailure(Hex.decode("zz")))
   })
 
   it("accepts exactly the hexadecimal digits in either case", () => {
@@ -48,9 +47,9 @@ describeWithFallback("Hex", () => {
       const char = String.fromCharCode(charCode)
       const decoded = Hex.decode(`0${char}`)
       if (/^[0-9a-fA-F]$/.test(char)) {
-        Assert.equals(Result.getOrThrow(decoded), new Uint8Array([parseInt(char, 16)]))
+        assert.deepStrictEqual(Result.getOrThrow(decoded), new Uint8Array([parseInt(char, 16)]))
       } else {
-        Assert.isFailure(decoded, `decoded 0x${charCode.toString(16)}`)
+        assert.isTrue(Result.isFailure(decoded), `decoded 0x${charCode.toString(16)}`)
       }
     }
   })
@@ -60,9 +59,9 @@ describeWithFallback("Hex", () => {
     for (const length of [256, 600]) {
       const bytes = Uint8Array.from({ length }, (_, i) => i & 0xff)
       const encoded = Hex.encode(bytes)
-      Assert.strictEquals(encoded, Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join(""))
-      Assert.equals(Result.getOrThrow(Hex.decode(encoded)), bytes)
-      Assert.equals(Result.getOrThrow(Hex.decode(encoded.toUpperCase())), bytes)
+      assert.strictEqual(encoded, Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join(""))
+      assert.deepStrictEqual(Result.getOrThrow(Hex.decode(encoded)), bytes)
+      assert.deepStrictEqual(Result.getOrThrow(Hex.decode(encoded.toUpperCase())), bytes)
     }
   })
 
@@ -87,10 +86,10 @@ describeWithFallback("Hex", () => {
         Hex.decodeString(input)
       ]
       for (const result of results) {
-        Assert.isFailure(result, input)
+        assert.isTrue(Result.isFailure(result), input)
         if (Result.isFailure(result)) {
           const { kind, module } = result.failure
-          Assert.equals(
+          assert.deepStrictEqual(
             { kind, module, input: result.failure.input, message: result.failure.message },
             { kind: "Decode", module: "Hex", input, message }
           )

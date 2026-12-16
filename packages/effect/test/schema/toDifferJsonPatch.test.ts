@@ -1,10 +1,8 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import * as Arbitrary from "effect/Arbitrary"
 import * as DateTime from "effect/DateTime"
-import { Assert } from "effect/testing"
-import { isDeepStrictEqual } from "node:util"
-import { assertSchemaIssueError } from "./assertSchemaIssueError.ts"
+import { assertSchemaIssueError, deepStrictEqual, strictEqual, throws } from "../utils/assert.ts"
 
 /**
  * This suite intentionally avoids re-testing generic JSON Patch behavior
@@ -50,12 +48,12 @@ const roundtrip = Effect.fnUntraced(function*<T, E>(codec: Schema.Codec<T, E>) {
         return true
       }
 
-      Assert.equals(patched, v2)
+      deepStrictEqual(patched, v2)
       return true
     },
     { runs: 100, seed: "toDifferJsonPatch" }
   )
-  Assert.strictEquals(result._tag, "Passed")
+  assert.strictEqual(result._tag, "Passed")
 })
 
 describe("Schema.toDifferJsonPatch", () => {
@@ -65,7 +63,7 @@ describe("Schema.toDifferJsonPatch", () => {
       const differ = Schema.toDifferJsonPatch(schema)
       const value = { a: "a" }
 
-      Assert.strictEquals(differ.patch(value, []), value)
+      strictEqual(differ.patch(value, []), value)
     })
 
     it("root replace returns the provided reference (no clone)", () => {
@@ -74,8 +72,8 @@ describe("Schema.toDifferJsonPatch", () => {
       const newRef = { hello: "world" }
       const out = differ.patch({ old: true }, [{ op: "replace", path: "", value: newRef }])
 
-      Assert.strictEquals(out, newRef)
-      Assert.equals(out, newRef)
+      strictEqual(out, newRef)
+      deepStrictEqual(out, newRef)
     })
 
     it("immutability: patch does not mutate the input", () => {
@@ -89,8 +87,8 @@ describe("Schema.toDifferJsonPatch", () => {
         { op: "remove", path: "/a/b/2" }
       ])
 
-      Assert.equals(oldValue, snapshot)
-      Assert.equals(out, { a: { b: [1, 9] } })
+      deepStrictEqual(oldValue, snapshot)
+      deepStrictEqual(out, { a: { b: [1, 9] } })
     })
   })
 
@@ -98,34 +96,35 @@ describe("Schema.toDifferJsonPatch", () => {
     it("Number: distinguishes 0 and -0; treats NaN as equal to NaN", () => {
       const differ = Schema.toDifferJsonPatch(Schema.Number)
 
-      Assert.equals(differ.diff(0, -0), [{ op: "replace", path: "", value: -0 }], { equivalence: isDeepStrictEqual })
-      Assert.equals(differ.diff(-0, 0), [{ op: "replace", path: "", value: 0 }], { equivalence: isDeepStrictEqual })
+      deepStrictEqual(differ.diff(0, -0), [{ op: "replace", path: "", value: -0 }])
+      deepStrictEqual(differ.diff(-0, 0), [{ op: "replace", path: "", value: 0 }])
 
-      Assert.equals(differ.diff(NaN, NaN), [])
-      Assert.equals(differ.diff(Infinity, Infinity), [])
-      Assert.equals(differ.diff(-Infinity, -Infinity), [])
+      deepStrictEqual(differ.diff(NaN, NaN), [])
+      deepStrictEqual(differ.diff(Infinity, Infinity), [])
+      deepStrictEqual(differ.diff(-Infinity, -Infinity), [])
 
-      Assert.strictEquals(differ.patch(0, [{ op: "replace", path: "", value: -0 }]), -0)
-      Assert.strictEquals(differ.patch(-0, [{ op: "replace", path: "", value: 0 }]), 0)
+      deepStrictEqual(differ.patch(0, [{ op: "replace", path: "", value: -0 }]), -0)
+      deepStrictEqual(differ.patch(-0, [{ op: "replace", path: "", value: 0 }]), 0)
     })
 
     it("Date: rejects an invalid Date on diff", () => {
       const differ = Schema.toDifferJsonPatch(Schema.Date)
 
-      const error = Assert.throws(() => differ.diff(new Date("1970-01-01T00:00:00.000Z"), new Date(NaN)))
-      assertSchemaIssueError(error, "Expected a valid Date")
+      throws(() => differ.diff(new Date("1970-01-01T00:00:00.000Z"), new Date(NaN)), (error) => {
+        assertSchemaIssueError(error, "Expected a valid Date")
+      })
     })
 
     it("Defect: diff encodes an Error to a plain object; patch decodes back to Error", () => {
       const differ = Schema.toDifferJsonPatch(Schema.Defect())
 
-      Assert.equals(differ.diff("", new Error("b")), [{
+      deepStrictEqual(differ.diff("", new Error("b")), [{
         op: "replace",
         path: "",
         value: { name: "Error", message: "b" }
       }])
 
-      Assert.equals(
+      deepStrictEqual(
         differ.patch("", [{
           op: "replace",
           path: "",
@@ -138,7 +137,7 @@ describe("Schema.toDifferJsonPatch", () => {
     it("DateTimeUtcFromMillis: diff uses millis and patch rehydrates DateTime", () => {
       const differ = Schema.toDifferJsonPatch(Schema.DateTimeUtcFromMillis)
 
-      Assert.equals(
+      deepStrictEqual(
         differ.diff(
           DateTime.makeUnsafe("2021-01-01T00:00:00.000Z"),
           DateTime.makeUnsafe("2021-01-01T00:00:00.000Z")
@@ -146,7 +145,7 @@ describe("Schema.toDifferJsonPatch", () => {
         []
       )
 
-      Assert.equals(
+      deepStrictEqual(
         differ.diff(
           DateTime.makeUnsafe("2021-01-01T00:00:00.000Z"),
           DateTime.makeUnsafe("2021-01-02T00:00:00.000Z")
@@ -154,7 +153,7 @@ describe("Schema.toDifferJsonPatch", () => {
         [{ op: "replace", path: "", value: 1609545600000 }]
       )
 
-      Assert.equals(
+      deepStrictEqual(
         differ.patch(
           DateTime.makeUnsafe("2021-01-01T00:00:00.000Z"),
           [{ op: "replace", path: "", value: 1609545600000 }]
@@ -168,14 +167,14 @@ describe("Schema.toDifferJsonPatch", () => {
     it("diff/patch works when root container kind changes", () => {
       const differ = Schema.toDifferJsonPatch(Schema.Any)
 
-      Assert.equals(differ.diff([], {}), [{ op: "replace", path: "", value: {} }])
-      Assert.equals(differ.patch([], [{ op: "replace", path: "", value: {} }]), {})
+      deepStrictEqual(differ.diff([], {}), [{ op: "replace", path: "", value: {} }])
+      deepStrictEqual(differ.patch([], [{ op: "replace", path: "", value: {} }]), {})
     })
 
     it("patch throws when asked to do an invalid replace (replace requires existence)", () => {
       const differ = Schema.toDifferJsonPatch(Schema.Any)
       const doc = {}
-      Assert.throws(() => differ.patch(doc, [{ op: "replace", path: "/x", value: 1 }]))
+      throws(() => differ.patch(doc, [{ op: "replace", path: "/x", value: 1 }]))
     })
   })
 

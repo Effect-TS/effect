@@ -1,6 +1,5 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import type * as EqualModule from "effect/Equal"
-import { Assert } from "effect/testing"
 import { vi } from "vitest"
 
 // The protocol methods of Exit, Cause and Context compare and hash nested
@@ -38,8 +37,8 @@ describe("runtime data types", () => {
     const same = values(1)
     const other = values(2)
     for (const name of names) {
-      Assert.isTrue(self[name][Equal.symbol](same[name]), name)
-      Assert.isFalse(self[name][Equal.symbol](other[name]), name)
+      assert.isTrue(self[name][Equal.symbol](same[name]), name)
+      assert.isFalse(self[name][Equal.symbol](other[name]), name)
     }
   })
 
@@ -49,11 +48,11 @@ describe("runtime data types", () => {
     const same = values(1)
     const other = values(2)
     for (const name of names) {
-      Assert.strictEquals(self[name][Hash.symbol](), same[name][Hash.symbol](), name)
+      assert.strictEqual(self[name][Hash.symbol](), same[name][Hash.symbol](), name)
     }
     // Context hashes its size only, so two contexts of one service collide
     for (const name of ["success", "failure", "cause", "fail", "die"] as const) {
-      Assert.notStrictEquals(self[name][Hash.symbol](), other[name][Hash.symbol](), name)
+      assert.notStrictEqual(self[name][Hash.symbol](), other[name][Hash.symbol](), name)
     }
   })
 })

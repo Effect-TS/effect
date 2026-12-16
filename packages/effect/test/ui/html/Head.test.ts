@@ -1,10 +1,9 @@
 // @vitest-environment happy-dom
 import { Effect, Schema } from "effect"
-import { Assert } from "effect/testing"
 import { Head, UiSchema } from "effect/ui"
 import { BrowserHost, Html, HtmlHead, HtmlHydrate, HtmlServer } from "effect/ui/html"
 import type * as runtime from "effect/ui/internal/runtime"
-import { afterEach, describe, it } from "vitest"
+import { afterEach, describe, expect, it } from "vitest"
 
 const head = (...entries: ReadonlyArray<HtmlHead.Entry>) => HtmlHead.merge({ entries, children: [] })
 
@@ -54,7 +53,7 @@ describe("BrowserHost head", { concurrent: false }, () => {
       HtmlHead.link({ rel: "alternate", href: " Java\tScript:" })
     ]
     const rendered = await render(entries)
-    Assert.strictEquals(rendered.head, "<link rel=\"alternate\" data-eui>")
+    expect(rendered.head).toBe("<link rel=\"alternate\" data-eui>")
     for (const hydrate of [false, true]) {
       const target = new DOMParser().parseFromString(
         `<html><head>${hydrate ? rendered.head : ""}</head><body></body></html>`,
@@ -65,8 +64,8 @@ describe("BrowserHost head", { concurrent: false }, () => {
       hosts.push(host)
       host.head!(head(...entries))
       const link = target.head.querySelector("link")!
-      if (hydrate) Assert.strictEquals(link, before)
-      Assert.equals(link.getAttributeNames(), ["rel", "data-eui"])
+      if (hydrate) expect(link).toBe(before)
+      expect(link.getAttributeNames()).toEqual(["rel", "data-eui"])
     }
   })
 
@@ -118,11 +117,15 @@ describe("BrowserHost head", { concurrent: false }, () => {
     ]
     const rendered = await render(entries)
     const invalidOnly = await render(unsafeData)
-    Assert.strictEquals(invalidOnly.htmlAttributes, "")
-    Assert.strictEquals(invalidOnly.bodyAttributes, "")
-    Assert.strictEquals(rendered.head, "<link rel=\"alternate\" href=\"/last\" data-eui>")
-    Assert.strictEquals(rendered.htmlAttributes, "data-theme=\"a&quot;&lt;&amp;\" data-eui=\"data-theme\"")
-    Assert.strictEquals(rendered.bodyAttributes, rendered.htmlAttributes)
+    expect(invalidOnly.htmlAttributes).toBe("")
+    expect(invalidOnly.bodyAttributes).toBe("")
+    expect(rendered.head).toBe(
+      "<link rel=\"alternate\" href=\"/last\" data-eui>"
+    )
+    expect(rendered.htmlAttributes).toBe(
+      "data-theme=\"a&quot;&lt;&amp;\" data-eui=\"data-theme\""
+    )
+    expect(rendered.bodyAttributes).toBe(rendered.htmlAttributes)
     for (const hydrate of [false, true]) {
       const target = new DOMParser().parseFromString(
         hydrate
@@ -138,14 +141,14 @@ describe("BrowserHost head", { concurrent: false }, () => {
       hosts.push(host)
       host.head!(head(...entries))
       const link = target.head.querySelector("link")!
-      if (hydrate) Assert.strictEquals(link, before)
-      Assert.equals(link.getAttributeNames(), ["rel", "href", "data-eui"])
-      Assert.strictEquals(link.getAttribute("href"), "/last")
-      Assert.isNull(target.querySelector("script"))
+      if (hydrate) expect(link).toBe(before)
+      expect(link.getAttributeNames()).toEqual(["rel", "href", "data-eui"])
+      expect(link.getAttribute("href")).toBe("/last")
+      expect(target.querySelector("script")).toBeNull()
       for (const element of [target.documentElement, target.body]) {
-        Assert.equals(element.getAttributeNames(), ["data-theme", "data-eui"])
-        Assert.strictEquals(element.getAttribute("data-theme"), "a\"<&")
-        Assert.strictEquals(element.getAttribute("data-eui"), "data-theme")
+        expect(element.getAttributeNames()).toEqual(["data-theme", "data-eui"])
+        expect(element.getAttribute("data-theme")).toBe("a\"<&")
+        expect(element.getAttribute("data-eui")).toBe("data-theme")
       }
       host.head!(
         head(
@@ -154,19 +157,21 @@ describe("BrowserHost head", { concurrent: false }, () => {
         )
       )
       for (const element of [target.documentElement, target.body]) {
-        Assert.strictEquals(element.getAttribute("data-theme"), "updated")
-        Assert.strictEquals(element.getAttribute("data-eui"), "data-theme")
+        expect(element.getAttribute("data-theme")).toBe("updated")
+        expect(element.getAttribute("data-eui")).toBe("data-theme")
       }
       host.head!(HtmlHead.empty)
-      Assert.strictEquals(target.head.children.length, 0)
+      expect(target.head.children.length).toBe(0)
       for (const element of [target.documentElement, target.body]) {
-        Assert.strictEquals(element.getAttribute("data-theme"), hydrate ? null : "shell")
-        Assert.isFalse(element.hasAttribute("data-eui"))
+        expect(element.getAttribute("data-theme")).toBe(
+          hydrate ? null : "shell"
+        )
+        expect(element.hasAttribute("data-eui")).toBe(false)
       }
       host.head!(head(...unsafeData))
-      Assert.isFalse(target.documentElement.hasAttribute("data-eui"))
-      Assert.isFalse(target.body.hasAttribute("data-eui"))
-      Assert.equals(warnings, [])
+      expect(target.documentElement.hasAttribute("data-eui")).toBe(false)
+      expect(target.body.hasAttribute("data-eui")).toBe(false)
+      expect(warnings).toEqual([])
     }
   })
 
@@ -185,20 +190,16 @@ describe("BrowserHost head", { concurrent: false }, () => {
       HtmlHead.link({ rel: "alternate", href: "/same", hreflang: "fr" })
     ]
     const rendered = await render(entries)
-    Assert.strictEquals(
-      rendered.head,
+    expect(rendered.head).toBe(
       "<link rel=\"canonical\" href=\"/last\" data-eui><link rel=\"alternate\" href=\"/same\" hreflang=\"fr\" data-eui>"
     )
     const { apply } = sync()
     apply(head(...entries))
-    Assert.equals(
-      [...document.head.querySelectorAll("link")].map((link) => [
-        link.getAttribute("rel"),
-        link.getAttribute("href"),
-        link.getAttribute("hreflang")
-      ]),
-      [["canonical", "/last", null], ["alternate", "/same", "fr"]]
-    )
+    expect([...document.head.querySelectorAll("link")].map((link) => [
+      link.getAttribute("rel"),
+      link.getAttribute("href"),
+      link.getAttribute("hreflang")
+    ])).toEqual([["canonical", "/last", null], ["alternate", "/same", "fr"]])
   })
 
   it("escapes data names in the serialized ownership marker", async () => {
@@ -207,17 +208,19 @@ describe("BrowserHost head", { concurrent: false }, () => {
       HtmlHead.bodyData("data-a&copy;", "amp")
     ]
     const rendered = await render(entries)
-    Assert.strictEquals(rendered.htmlAttributes, "data-a&copy;=\"amp\" data-eui=\"data-a&amp;copy;\"")
-    Assert.strictEquals(rendered.bodyAttributes, rendered.htmlAttributes)
+    expect(rendered.htmlAttributes).toBe(
+      "data-a&copy;=\"amp\" data-eui=\"data-a&amp;copy;\""
+    )
+    expect(rendered.bodyAttributes).toBe(rendered.htmlAttributes)
     const { apply } = sync()
     apply(head(...entries))
     for (const element of [document.documentElement, document.body]) {
-      Assert.strictEquals(element.getAttribute("data-a&copy;"), "amp")
-      Assert.strictEquals(element.getAttribute("data-eui"), "data-a&copy;")
+      expect(element.getAttribute("data-a&copy;")).toBe("amp")
+      expect(element.getAttribute("data-eui")).toBe("data-a&copy;")
     }
     apply(HtmlHead.empty)
-    Assert.isFalse(document.documentElement.hasAttribute("data-a&copy;"))
-    Assert.isFalse(document.body.hasAttribute("data-a&copy;"))
+    expect(document.documentElement.hasAttribute("data-a&copy;")).toBe(false)
+    expect(document.body.hasAttribute("data-a&copy;")).toBe(false)
   })
 
   it("adopts the server's marked tags, so the first sync changes nothing", () => {
@@ -232,17 +235,19 @@ describe("BrowserHost head", { concurrent: false }, () => {
       HtmlHead.jsonLd({ name: "Ada" })
     ]
     apply(head(...entries))
-    Assert.strictEquals(document.head.querySelector("meta"), meta)
-    Assert.strictEquals(document.head.querySelector("script"), script)
-    Assert.strictEquals(document.head.children.length, 3)
+    expect(document.head.querySelector("meta")).toBe(meta)
+    expect(document.head.querySelector("script")).toBe(script)
+    expect(document.head.children.length).toBe(3)
 
     // A JSON-LD block is rewritten only when its canonical form changes.
     apply(
       head(...entries.slice(0, 2), HtmlHead.jsonLd({ name: "Ada", born: 1815 }))
     )
-    Assert.notStrictEquals(document.head.querySelector("script"), script)
-    Assert.strictEquals(document.head.querySelector("script")!.textContent, "{\"born\":1815,\"name\":\"Ada\"}")
-    Assert.strictEquals(document.head.querySelector("meta"), meta)
+    expect(document.head.querySelector("script")).not.toBe(script)
+    expect(document.head.querySelector("script")!.textContent).toBe(
+      "{\"born\":1815,\"name\":\"Ada\"}"
+    )
+    expect(document.head.querySelector("meta")).toBe(meta)
   })
 
   it("restores the shell's title, lang and data values and removes owned class tokens", () => {
@@ -258,22 +263,22 @@ describe("BrowserHost head", { concurrent: false }, () => {
       HtmlHead.bodyClass("dark app"),
       HtmlHead.bodyData("data-theme", "dark")
     ))
-    Assert.strictEquals(document.title, "App")
-    Assert.strictEquals(document.documentElement.getAttribute("lang"), "en")
-    Assert.strictEquals(document.documentElement.getAttribute("data-eui"), "lang dir")
-    Assert.strictEquals(document.body.className, "shell dark app")
-    Assert.strictEquals(document.body.getAttribute("data-eui"), "class data-theme")
-    Assert.strictEquals(document.body.getAttribute("data-theme"), "dark")
+    expect(document.title).toBe("App")
+    expect(document.documentElement.getAttribute("lang")).toBe("en")
+    expect(document.documentElement.getAttribute("data-eui")).toBe("lang dir")
+    expect(document.body.className).toBe("shell dark app")
+    expect(document.body.getAttribute("data-eui")).toBe("class data-theme")
+    expect(document.body.getAttribute("data-theme")).toBe("dark")
 
     apply(HtmlHead.empty)
-    Assert.strictEquals(document.title, "Shell")
-    Assert.strictEquals(document.documentElement.getAttribute("lang"), "fr")
-    Assert.isFalse(document.documentElement.hasAttribute("dir"))
-    Assert.isFalse(document.documentElement.hasAttribute("data-eui"))
+    expect(document.title).toBe("Shell")
+    expect(document.documentElement.getAttribute("lang")).toBe("fr")
+    expect(document.documentElement.hasAttribute("dir")).toBe(false)
+    expect(document.documentElement.hasAttribute("data-eui")).toBe(false)
     // "dark" was the framework's once an entry contributed it.
-    Assert.strictEquals(document.body.className, "shell")
-    Assert.strictEquals(document.body.getAttribute("data-theme"), "light")
-    Assert.isFalse(document.body.hasAttribute("data-eui"))
+    expect(document.body.className).toBe("shell")
+    expect(document.body.getAttribute("data-theme")).toBe("light")
+    expect(document.body.hasAttribute("data-eui")).toBe(false)
   })
 
   it("hands the shell's values to the next host once the last one is disposed", () => {
@@ -288,21 +293,21 @@ describe("BrowserHost head", { concurrent: false }, () => {
       )
     )
     first.dispose()
-    Assert.strictEquals(document.title, "Shell")
-    Assert.strictEquals(document.documentElement.getAttribute("lang"), "fr")
-    Assert.isNull(document.head.querySelector("meta"))
+    expect(document.title).toBe("Shell")
+    expect(document.documentElement.getAttribute("lang")).toBe("fr")
+    expect(document.head.querySelector("meta")).toBeNull()
     const { apply } = sync()
     apply(head(Head.title("Second")))
-    Assert.strictEquals(document.title, "Second")
+    expect(document.title).toBe("Second")
     apply(HtmlHead.empty)
-    Assert.strictEquals(document.title, "Shell")
+    expect(document.title).toBe("Shell")
   })
 
   it("leaves the server's head in place when a host that never synced is disposed", () => {
     document.head.innerHTML = `<title data-eui>Ada</title><meta name="description" content="About Ada" data-eui>`
     BrowserHost.makeHost(document).dispose()
-    Assert.strictEquals(document.title, "Ada")
-    Assert.notNull(document.head.querySelector("meta"))
+    expect(document.title).toBe("Ada")
+    expect(document.head.querySelector("meta")).not.toBeNull()
   })
 
   it("keeps unmarked shell tags and warns when an entry duplicates one", () => {
@@ -316,11 +321,13 @@ describe("BrowserHost head", { concurrent: false }, () => {
       HtmlHead.jsonLd({ a: 1 }),
       HtmlHead.lang("en")
     ))
-    Assert.strictEquals(warnings.length, 4)
-    Assert.strictEquals(document.head.querySelectorAll("meta").length, 2)
+    expect(warnings.length).toBe(4)
+    expect(document.head.querySelectorAll("meta").length).toBe(2)
     apply(HtmlHead.empty)
-    Assert.strictEquals(document.head.querySelector("meta")!.getAttribute("content"), "Shell")
-    Assert.strictEquals(document.head.querySelectorAll("[data-eui]").length, 0)
+    expect(document.head.querySelector("meta")!.getAttribute("content")).toBe(
+      "Shell"
+    )
+    expect(document.head.querySelectorAll("[data-eui]").length).toBe(0)
   })
 
   it("warns when an attribute the marker lists doesn't hold the head's value", () => {
@@ -329,10 +336,10 @@ describe("BrowserHost head", { concurrent: false }, () => {
     document.documentElement.setAttribute("data-eui", "class")
     const { apply, warnings } = sync()
     apply(head(HtmlHead.htmlClass("dark")))
-    Assert.equals(warnings, [
+    expect(warnings).toEqual([
       "Head: <html> is missing the class tokens dark the marker lists"
     ])
-    Assert.strictEquals(document.documentElement.className, "h-full dark")
+    expect(document.documentElement.className).toBe("h-full dark")
   })
 
   it("keeps managed tags in the merged order", () => {
@@ -341,21 +348,21 @@ describe("BrowserHost head", { concurrent: false }, () => {
     const sheet = (href: string) => HtmlHead.link({ rel: "alternate", href })
     const hrefs = () => [...document.head.querySelectorAll("link[data-eui]")].map((link) => link.getAttribute("href"))
     apply(head(sheet("a.css"), sheet("b.css")))
-    Assert.equals(hrefs(), ["a.css", "b.css"])
+    expect(hrefs()).toEqual(["a.css", "b.css"])
     const b = document.head.querySelector("link[href='b.css']")
     apply(head(sheet("a2.css"), sheet("b.css")))
-    Assert.equals(hrefs(), ["a2.css", "b.css"])
-    Assert.strictEquals(document.head.querySelector("link[href='b.css']"), b)
+    expect(hrefs()).toEqual(["a2.css", "b.css"])
+    expect(document.head.querySelector("link[href='b.css']")).toBe(b)
     apply(head(sheet("b.css"), sheet("a2.css"), sheet("c.css")))
-    Assert.equals(hrefs(), ["b.css", "a2.css", "c.css"])
-    Assert.strictEquals(document.head.querySelector("link[href='b.css']"), b)
+    expect(hrefs()).toEqual(["b.css", "a2.css", "c.css"])
+    expect(document.head.querySelector("link[href='b.css']")).toBe(b)
   })
 
   it("warns about a duplicated shell tag whose attribute value holds quotes", () => {
     document.head.innerHTML = `<meta name='say "hi"' content="Shell">`
     const { apply, warnings } = sync()
     apply(head(HtmlHead.meta({ name: "say \"hi\"", content: "App" })))
-    Assert.equals(warnings, [
+    expect(warnings).toEqual([
       `Head: the shell has its own meta[name="say \\"hi\\""], which a head entry also sets`
     ])
   })
@@ -422,23 +429,23 @@ describe("BrowserHost head", { concurrent: false }, () => {
       const root = yield* HtmlHydrate.hydrateEffect(Page, {}, app, rendered.state)
       yield* root.adopted
       yield* tick
-      Assert.equals([...document.head.querySelectorAll("style[data-eui]")], [serverStyle])
-      Assert.strictEquals(base?.isConnected, true)
+      expect([...document.head.querySelectorAll("style[data-eui]")]).toEqual([serverStyle])
+      expect(base?.isConnected).toBe(true)
 
       root.send({ count: 1, extra: false })
       yield* tick
-      Assert.equals([...document.head.querySelectorAll("style[data-eui]")], [serverStyle])
+      expect([...document.head.querySelectorAll("style[data-eui]")]).toEqual([serverStyle])
 
       root.send({ count: 0, extra: false })
       yield* tick
-      Assert.strictEquals(document.head.querySelectorAll("style[data-eui]").length, 0)
+      expect(document.head.querySelectorAll("style[data-eui]").length).toBe(0)
 
       // A style first contributed on the client keeps the removed server style's nonce.
       root.send({ count: 0, extra: true })
       yield* tick
       const created = document.head.querySelector("style[data-eui]") as HTMLStyleElement
-      Assert.strictEquals(created.textContent, ".late{opacity:1}")
-      Assert.strictEquals(created.nonce, "n0nce")
+      expect(created.textContent).toBe(".late{opacity:1}")
+      expect(created.nonce).toBe("n0nce")
     }))))
 
   it("resolves scoped provider reads in head during SSR and hydrates cleanly", () =>
@@ -480,7 +487,7 @@ describe("BrowserHost head", { concurrent: false }, () => {
       })
 
       const rendered = yield* HtmlServer.renderToHtml(App, {})
-      Assert.strictEquals(rendered.head, "<title data-eui>Home</title>")
+      expect(rendered.head).toBe("<title data-eui>Home</title>")
       document.head.innerHTML = rendered.head
 
       const app = yield* Effect.acquireRelease(
@@ -495,12 +502,12 @@ describe("BrowserHost head", { concurrent: false }, () => {
       const root = yield* HtmlHydrate.hydrateEffect(App, {}, app, rendered.state)
       yield* root.adopted
       yield* tick
-      Assert.strictEquals(document.title, "Home")
+      expect(document.title).toBe("Home")
 
       root.send("Accueil")
       yield* tick
-      Assert.strictEquals(document.title, "Accueil")
-      Assert.strictEquals(app.textContent, "Accueil")
+      expect(document.title).toBe("Accueil")
+      expect(app.textContent).toBe("Accueil")
     }))))
 })
 
@@ -548,16 +555,20 @@ describe("BrowserHost head ownership", { concurrent: false }, () => {
       const app = yield* mountIn("App")
       const widget = yield* mountIn("Widget", { head: false })
       yield* tick
-      Assert.strictEquals(document.title, "App")
-      Assert.equals([...document.head.querySelectorAll("meta")].map((meta) => meta.content), ["App"])
+      expect(document.title).toBe("App")
+      expect(
+        [...document.head.querySelectorAll("meta")].map((meta) => meta.content)
+      ).toEqual(["App"])
       const ownedHead = document.head.innerHTML
       widget.send(Rename.Rename({ title: "Renamed" }))
       yield* tick
-      Assert.strictEquals((widget.head() as HtmlHead.HtmlHead).title, "Renamed")
-      Assert.strictEquals(document.head.innerHTML, ownedHead)
+      expect((widget.head() as HtmlHead.HtmlHead).title).toBe("Renamed")
+      expect(document.head.innerHTML).toBe(ownedHead)
       app.send(Rename.Rename({ title: "Home" }))
       yield* tick
-      Assert.strictEquals(document.title, "Home")
-      Assert.equals([...document.head.querySelectorAll("meta")].map((meta) => meta.content), ["Home"])
+      expect(document.title).toBe("Home")
+      expect(
+        [...document.head.querySelectorAll("meta")].map((meta) => meta.content)
+      ).toEqual(["Home"])
     }))))
 })

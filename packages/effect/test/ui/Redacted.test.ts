@@ -1,6 +1,5 @@
-import { describe, it } from "@effect/vitest"
-import { Effect, Logger, Redacted, Schema } from "effect"
-import { Assert } from "effect/testing"
+import { assert, describe, it } from "@effect/vitest"
+import { Effect, Exit, Logger, Redacted, Schema } from "effect"
 import { Component, Query, Renderer } from "effect/ui"
 import * as componentQueries from "effect/ui/internal/queries"
 import * as routeRun from "effect/ui/internal/routeRun"
@@ -229,13 +228,13 @@ describe("Redacted state", () => {
       const history = historyHooks()
       const root = yield* mountWith(history.hooks)
       yield* TestHost.settle
-      Assert.strictEquals(root.text(), "001")
+      assert.strictEqual(root.text(), "001")
       const snapshot = history.snapshot()
-      Assert.equals(Object.keys(snapshot), [
+      assert.deepStrictEqual(Object.keys(snapshot), [
         "/Page",
         "/Page/Plain[plain]"
       ])
-      Assert.notIncludes(JSON.stringify(snapshot), "secret")
+      assert.notInclude(JSON.stringify(snapshot), "secret")
     }).pipe(Effect.scoped, Effect.provide(TestHost.layer())))
 
   it.effect("doesn't restore stored state for a component whose state holds a Redacted", () =>
@@ -249,11 +248,19 @@ describe("Redacted state", () => {
       const root = yield* mountWith(history.hooks)
       yield* TestHost.settle
       // Only the plain component adopts its stored Model.
-      Assert.strictEquals(root.text(), "007")
-      Assert.isExitFailure(Effect.runSyncExit(
-        runtime.stateCodecOf(Secret).decode({ token: "plain", n: 1 })
-      ))
-      Assert.isExitFailure(Effect.runSyncExit(runtime.stateCodecOf(Loaded).decode(loaded)))
+      assert.strictEqual(root.text(), "007")
+      assert.isTrue(
+        Exit.isFailure(
+          Effect.runSyncExit(
+            runtime.stateCodecOf(Secret).decode({ token: "plain", n: 1 })
+          )
+        )
+      )
+      assert.isTrue(
+        Exit.isFailure(
+          Effect.runSyncExit(runtime.stateCodecOf(Loaded).decode(loaded))
+        )
+      )
     }).pipe(Effect.scoped, Effect.provide(TestHost.layer())))
 
   it.effect("defers an instance whose state holds a Redacted on the server, and warns once per component", () =>
@@ -268,11 +275,11 @@ describe("Redacted state", () => {
       )
       const first = yield* render
       yield* render
-      Assert.equals(first.state["~deferred"], [
+      assert.deepStrictEqual(first.state["~deferred"], [
         "/Page/Secret[secret]",
         "/Page/Loaded[loaded]"
       ])
-      Assert.equals(
+      assert.deepStrictEqual(
         Object.keys(first.state).filter((key) => key.startsWith("/")),
         [
           "/Page",
@@ -282,8 +289,8 @@ describe("Redacted state", () => {
       const paths = Object.fromEntries(
         Object.entries(first.state).filter(([key]) => key.startsWith("/"))
       )
-      Assert.notIncludes(JSON.stringify(paths), "secret")
-      Assert.equals(
+      assert.notInclude(JSON.stringify(paths), "secret")
+      assert.deepStrictEqual(
         warnings.map((message) => String(message).split(":")[0]),
         ["Secret", "Loaded"]
       )
@@ -292,13 +299,13 @@ describe("Redacted state", () => {
   it.effect("finds a Redacted in a query's args, error or keyed args, and leaves its page state out", () =>
     Effect.gen(function*() {
       for (const part of [ByArgs, ByError, ByKeys]) {
-        Assert.isTrue(runtime.stateCodecOf(part).redacted)
+        assert.isTrue(runtime.stateCodecOf(part).redacted)
       }
       const rendered = yield* Renderer.prerender(QueryPage, {}).pipe(
         Effect.provide([GetByKey.layer, GetFailing.layer]),
         Effect.provide(Logger.layer([]))
       )
-      Assert.equals(rendered.state["~deferred"], [
+      assert.deepStrictEqual(rendered.state["~deferred"], [
         "/QueryPage/ByArgs[args]",
         "/QueryPage/ByError[error]",
         "/QueryPage/ByKeys[keys]"
@@ -306,11 +313,11 @@ describe("Redacted state", () => {
       const paths = Object.fromEntries(
         Object.entries(rendered.state).filter(([key]) => key.startsWith("/"))
       )
-      Assert.equals(Object.keys(paths), [
+      assert.deepStrictEqual(Object.keys(paths), [
         "/QueryPage",
         "/QueryPage/Plain[plain]"
       ])
-      Assert.notIncludes(JSON.stringify(paths), "secret")
+      assert.notInclude(JSON.stringify(paths), "secret")
     }))
 
   it.effect("serialises a suspended or recursive Schema without a Redacted, and finds one behind a suspend", () =>
@@ -328,8 +335,8 @@ describe("Redacted state", () => {
       const rendered = yield* Renderer.prerender(Lazy, {}).pipe(
         Effect.provide(Logger.layer([]))
       )
-      Assert.equals(rendered.state["~deferred"], [])
-      Assert.strictEquals(rendered.state["/Lazy"], 1)
+      assert.deepStrictEqual(rendered.state["~deferred"], [])
+      assert.strictEqual(rendered.state["/Lazy"], 1)
       const component = (model: Schema.Codec<any, any>) =>
         Component.define({
           name: "Tree",
@@ -340,7 +347,7 @@ describe("Redacted state", () => {
           update: ($) => $.model,
           view: (h) => h.text("")
         })
-      Assert.isFalse(runtime.stateCodecOf(component(Tree)).redacted)
-      Assert.isTrue(runtime.stateCodecOf(component(SecretTree)).redacted)
+      assert.isFalse(runtime.stateCodecOf(component(Tree)).redacted)
+      assert.isTrue(runtime.stateCodecOf(component(SecretTree)).redacted)
     }))
 })

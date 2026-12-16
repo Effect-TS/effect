@@ -1,6 +1,5 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Deferred, Effect, Exit, Fiber } from "effect"
-import { Assert } from "effect/testing"
 import * as Worker from "effect/workers/Worker"
 import { isWorkerError, WorkerError, WorkerReceiveError } from "effect/workers/WorkerError"
 
@@ -35,7 +34,7 @@ describe("Worker", () => {
       })
       const worker = yield* platform.spawn(0)
       const error = yield* Effect.flip(worker.run(() => Effect.void))
-      Assert.isTrue(isWorkerError(error))
+      assert.isTrue(isWorkerError(error))
     }).pipe(Effect.provide(spawnerLayer)))
 
   it.effect("run fails when the worker exits while waiting for ready", () =>
@@ -49,11 +48,11 @@ describe("Worker", () => {
         worker.run(() => Effect.void),
         { startImmediately: true }
       )
-      Assert.isUndefined(fiber.pollUnsafe())
+      assert.isUndefined(fiber.pollUnsafe())
 
       Deferred.doneUnsafe(deferred!, exitError)
       const exit = yield* Fiber.await(fiber)
-      Assert.isExitFailure(exit)
+      assert.isTrue(Exit.isFailure(exit))
     }).pipe(Effect.provide(spawnerLayer)))
 
   it.effect("run is interruptible while waiting for ready", () =>
@@ -64,11 +63,11 @@ describe("Worker", () => {
         worker.run(() => Effect.void),
         { startImmediately: true }
       )
-      Assert.isUndefined(fiber.pollUnsafe())
+      assert.isUndefined(fiber.pollUnsafe())
 
       yield* Fiber.interrupt(fiber)
       const exit = yield* Fiber.await(fiber)
-      Assert.isTrue(Exit.hasInterrupts(exit))
+      assert.isTrue(Exit.hasInterrupts(exit))
     }).pipe(Effect.provide(spawnerLayer)))
 
   it.effect("run still fails on worker exit after ready", () =>
@@ -83,11 +82,11 @@ describe("Worker", () => {
         worker.run(() => Effect.void),
         { startImmediately: true }
       )
-      Assert.isUndefined(fiber.pollUnsafe())
+      assert.isUndefined(fiber.pollUnsafe())
 
       Deferred.doneUnsafe(deferred!, exitError)
       const exit = yield* Fiber.await(fiber)
-      Assert.isExitFailure(exit)
+      assert.isTrue(Exit.isFailure(exit))
     }).pipe(Effect.provide(spawnerLayer)))
 
   it.effect("run discards messages buffered for a failed run", () =>
@@ -116,6 +115,6 @@ describe("Worker", () => {
       yield* Effect.flip(worker.run(() => Effect.void))
       yield* worker.send("retry")
       yield* Effect.flip(worker.run(() => Effect.void))
-      Assert.equals(posted, ["retry"])
+      assert.deepStrictEqual(posted, ["retry"])
     }))
 })

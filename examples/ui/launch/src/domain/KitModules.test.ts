@@ -1,5 +1,4 @@
-import { describe, it } from "@effect/vitest"
-import { Assert } from "effect/testing"
+import { assert, describe, it } from "@effect/vitest"
 import { readdirSync, readFileSync } from "node:fs"
 import { modules } from "./KitModules.ts"
 
@@ -14,13 +13,13 @@ describe("kit components", () => {
     const sourceModules = readdirSync(kit)
       .filter((file) => file.endsWith(".ts") && file !== "index.ts")
       .map((file) => file.slice(0, -".ts".length))
-    Assert.equals(
+    assert.deepStrictEqual(
       [...modules].sort(),
       sourceModules.sort()
     )
   })
 
   it("is counted correctly in the article", () => {
-    Assert.includes(article, `${modules.length} modules`)
+    assert.include(article, `${modules.length} modules`)
   })
 })

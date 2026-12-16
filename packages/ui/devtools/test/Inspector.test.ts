@@ -1,7 +1,6 @@
 import { Inspector } from "@effect/ui-devtools"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Assert } from "effect/testing"
 import { Command, Component, UiSchema } from "effect/ui"
 import * as MessageLog from "effect/ui/MessageLog"
 import { TestHost } from "effect/ui/testing"
@@ -41,7 +40,7 @@ const load = (capture: Capture, size?: number) => {
     tag: Tag
   ) => {
     const resolved = session.resolve(seq!)
-    Assert.strictEquals(resolved._tag, tag)
+    assert.strictEqual(resolved._tag, tag)
     return resolved as Extract<Entry, { readonly _tag: Tag }>
   }
   const commandReasons = (label: string) =>
@@ -66,25 +65,25 @@ describe("Inspector", () => {
     )
     const n2 = instanceOf("Editor[n2]")
 
-    Assert.strictEquals(session.app, "Workspace")
-    Assert.equals(commandReasons("Editor[n1]"), ["ended"])
-    Assert.equals(commandReasons("Editor[n2]"), ["interrupt"])
-    Assert.strictEquals(instanceOf("Editor[n1]").unmounted, undefined)
+    assert.strictEqual(session.app, "Workspace")
+    assert.deepStrictEqual(commandReasons("Editor[n1]"), ["ended"])
+    assert.deepStrictEqual(commandReasons("Editor[n2]"), ["interrupt"])
+    assert.strictEqual(instanceOf("Editor[n1]").unmounted, undefined)
 
     const [save] = updates("Editor[n2]", "ClickedSave")
-    Assert.equals(save.source, { _tag: "DomEvent", name: "click" })
-    Assert.strictEquals(save.commands[0].name, "notes/SaveNote")
+    assert.deepStrictEqual(save.source, { _tag: "DomEvent", name: "click" })
+    assert.strictEqual(save.commands[0].name, "notes/SaveNote")
     const run = session.run({ seq: save.seq, index: 0 })!
     const started = entry(run.start, "CommandStarted")
-    Assert.match(started.spanId, /^[0-9a-f]{16}$/)
+    assert.match(started.spanId, /^[0-9a-f]{16}$/)
     const interrupted = entry(run.end, "CommandInterrupted")
-    Assert.strictEquals(interrupted.reason, "interrupt")
-    Assert.strictEquals(run.reason, "interrupt")
+    assert.strictEqual(interrupted.reason, "interrupt")
+    assert.strictEqual(run.reason, "interrupt")
 
     const escape = entry(interrupted.causedBy, "Update")
-    Assert.equals(escape.message, { _tag: "PressedEscape" })
-    Assert.strictEquals(escape.instance, n2.instance)
-    Assert.equals(escape.commands, [{
+    assert.deepStrictEqual(escape.message, { _tag: "PressedEscape" })
+    assert.strictEqual(escape.instance, n2.instance)
+    assert.deepStrictEqual(escape.commands, [{
       _tag: "Interrupt",
       name: "notes/SaveNote",
       group: save.commands[0].group,
@@ -92,32 +91,32 @@ describe("Inspector", () => {
     }])
     const source = session.back(escape.seq).find((link) => link.rel === "source")
     const subscription = entry(source?.seq, "SubscriptionStarted")
-    Assert.strictEquals(subscription.instance, n2.instance)
-    Assert.strictEquals(subscription.name, "effect/ui/html/document")
-    Assert.equals(subscription.deps, ["keydown"])
+    assert.strictEqual(subscription.instance, n2.instance)
+    assert.strictEqual(subscription.name, "effect/ui/html/document")
+    assert.deepStrictEqual(subscription.deps, ["keydown"])
 
-    Assert.strictEquals(entry(interrupted.issued.seq, "Update"), save)
-    Assert.equals(session.forward(save.seq), [
+    assert.strictEqual(entry(interrupted.issued.seq, "Update"), save)
+    assert.deepStrictEqual(session.forward(save.seq), [
       { rel: "causedBy", seq: started.seq },
       { rel: "issued", seq: started.seq, index: 0 },
       { rel: "issued", seq: interrupted.seq, index: 0 }
     ])
-    Assert.equals(session.forward(escape.seq), [{
+    assert.deepStrictEqual(session.forward(escape.seq), [{
       rel: "causedBy",
       seq: interrupted.seq
     }])
 
     const previous = session.previous(save.seq)!
     const before = entry(previous.seq, "Update")
-    Assert.equals(before.message, {
+    assert.deepStrictEqual(before.message, {
       _tag: "UpdatedDraft",
       text: "Follow the command"
     })
-    Assert.strictEquals(previous.changed, true)
-    Assert.equals(Inspector.diff(before.model, save.model), [
+    assert.strictEqual(previous.changed, true)
+    assert.deepStrictEqual(Inspector.diff(before.model, save.model), [
       { kind: "changed", path: ["status"], before: "Dirty", after: "Saving" }
     ])
-    Assert.equals(Inspector.diff(before.props, save.props), [
+    assert.deepStrictEqual(Inspector.diff(before.props, save.props), [
       {
         kind: "unknown",
         path: ["token"],
@@ -127,7 +126,7 @@ describe("Inspector", () => {
     ])
 
     const lifecycle = session.records(n2.instance).filter((record) => record.kind !== "command")
-    Assert.equals(
+    assert.deepStrictEqual(
       lifecycle.map((record) => [record.kind, record.name, record.reason]),
       [
         ["layer", "Editor", "ready"],
@@ -135,7 +134,7 @@ describe("Inspector", () => {
         ["mount", "FocusBody", "completed"]
       ]
     )
-    Assert.strictEquals(lifecycle[1].end, n2.unmounted)
+    assert.strictEqual(lifecycle[1].end, n2.unmounted)
     entry(n2.unmounted, "Unmounted")
   })
 
@@ -146,12 +145,12 @@ describe("Inspector", () => {
       closed.session.run({ seq: closedSave.seq, index: 0 })!.end,
       "CommandInterrupted"
     )
-    Assert.strictEquals(unmounted.reason, "unmount")
-    Assert.equals(closed.entry(unmounted.causedBy, "Update").message, {
+    assert.strictEqual(unmounted.reason, "unmount")
+    assert.deepStrictEqual(closed.entry(unmounted.causedBy, "Update").message, {
       _tag: "ClickedClose",
       noteId: "n2"
     })
-    Assert.strictEquals(
+    assert.strictEqual(
       closed.entry(closed.instanceOf("Editor[n2]").unmounted, "Unmounted")
         .causedBy,
       unmounted.causedBy
@@ -163,9 +162,9 @@ describe("Inspector", () => {
       switched.session.run({ seq: first.seq, index: 0 })!.end,
       "CommandInterrupted"
     )
-    Assert.strictEquals(cut.reason, "switch")
-    Assert.strictEquals(cut.causedBy, second.seq)
-    Assert.equals(switched.commandReasons("Editor[n2]"), [
+    assert.strictEqual(cut.reason, "switch")
+    assert.strictEqual(cut.causedBy, second.seq)
+    assert.deepStrictEqual(switched.commandReasons("Editor[n2]"), [
       "switch",
       undefined
     ])
@@ -173,12 +172,12 @@ describe("Inspector", () => {
     const open = load("open")
     const [hung] = open.updates("Editor[n2]", "ClickedSave")
     const run = open.session.run({ seq: hung.seq, index: 0 })!
-    Assert.match(
+    assert.match(
       open.entry(run.start, "CommandStarted").spanId,
       /^[0-9a-f]{16}$/
     )
-    Assert.strictEquals(run.end, undefined)
-    Assert.strictEquals(run.reason, undefined)
+    assert.strictEqual(run.end, undefined)
+    assert.strictEqual(run.reason, undefined)
   })
 
   it("keeps each interruption reason, and gives no start to a run the log has none for", () => {
@@ -238,7 +237,7 @@ describe("Inspector", () => {
     ])
     const session = inspector.sessions()[0]
 
-    Assert.equals(
+    assert.deepStrictEqual(
       session.records(1).map((
         record
       ) => [record.issued?.index, record.start, record.end, record.reason]),
@@ -251,7 +250,7 @@ describe("Inspector", () => {
         [5, undefined, undefined, undefined]
       ]
     )
-    Assert.isUndefined(session.run({ seq: 0, index: 0 }))
+    assert.strictEqual(session.run({ seq: 0, index: 0 }), undefined)
   })
 
   it.effect("ends only the run a Failed names, of two running the same Command", () =>
@@ -292,7 +291,7 @@ describe("Inspector", () => {
       const inspector = Inspector.make()
       inspector.ingest([...before, failed])
       const session = inspector.sessions()[0]
-      Assert.equals(runs(session), [
+      assert.deepStrictEqual(runs(session), [
         ["test/Save", 0, undefined, undefined],
         ["test/Save", 1, failed.seq, "failed"]
       ])
@@ -305,11 +304,11 @@ describe("Inspector", () => {
 
       inspector.ingest(logged)
       const other = session.run({ seq: mounted.seq, index: 0 })!
-      Assert.equals([session.resolve(other.end!)._tag, other.reason], [
+      assert.deepStrictEqual([session.resolve(other.end!)._tag, other.reason], [
         "CommandInterrupted",
         "unmount"
       ])
-      Assert.strictEquals(
+      assert.strictEqual(
         session.run({ seq: mounted.seq, index: 1 })!.end,
         failed.seq
       )
@@ -320,7 +319,7 @@ describe("Inspector", () => {
       >
       const unnamed = Inspector.make()
       unnamed.ingest([...before, unlinked])
-      Assert.equals(runs(unnamed.sessions()[0]), [
+      assert.deepStrictEqual(runs(unnamed.sessions()[0]), [
         ["test/Save", 0, undefined, undefined],
         ["test/Save", 1, undefined, undefined]
       ])
@@ -331,7 +330,7 @@ describe("Inspector", () => {
     const { entries, inspector, instanceOf, session } = load("interrupted", 6)
     const n1 = instanceOf("Editor[n1]")
 
-    Assert.equals(entries.map((entry) => entry.seq), [
+    assert.deepStrictEqual(entries.map((entry) => entry.seq), [
       24,
       25,
       26,
@@ -339,13 +338,13 @@ describe("Inspector", () => {
       28,
       29
     ])
-    Assert.equals(session.resolve(21), { _tag: "Outside", seq: 21 })
-    Assert.equals(session.forward(21), [{
+    assert.deepStrictEqual(session.resolve(21), { _tag: "Outside", seq: 21 })
+    assert.deepStrictEqual(session.forward(21), [{
       rel: "issued",
       seq: 27,
       index: 0
     }])
-    Assert.equals(
+    assert.deepStrictEqual(
       session.records(n1.instance).map((
         record
       ) => [record.kind, record.start, record.end, record.reason]),
@@ -353,15 +352,15 @@ describe("Inspector", () => {
     )
 
     inspector.ingest(frames("interrupted"))
-    Assert.strictEquals(session.entries().length, 6)
+    assert.strictEqual(session.entries().length, 6)
 
     session.clear()
-    Assert.equals(session.entries(), [])
-    Assert.equals(
+    assert.deepStrictEqual(session.entries(), [])
+    assert.deepStrictEqual(
       session.instances().map((instance) => instance.path),
       ["/Workspace", "/Workspace/Editor[n1]"]
     )
-    Assert.equals(
+    assert.deepStrictEqual(
       session.records().map((record) => [record.kind, record.start]),
       [["subscription", 5]]
     )
@@ -373,33 +372,33 @@ describe("Inspector", () => {
     const later = (seq: number): Entry => ({ ...last, seq })
 
     const small = load("interrupted", 3)
-    Assert.equals(small.session.resolve(last.seq), {
+    assert.deepStrictEqual(small.session.resolve(last.seq), {
       _tag: "Outside",
       seq: last.seq
     })
     small.inspector.ingest([later(30), later(31)])
-    Assert.equals(small.session.previous(30), { seq: last.seq })
-    Assert.equals(small.session.previous(31), {
+    assert.deepStrictEqual(small.session.previous(30), { seq: last.seq })
+    assert.deepStrictEqual(small.session.previous(31), {
       seq: 30,
       changed: false
     })
     small.inspector.ingest([later(32), later(33)])
-    Assert.equals(small.session.resolve(30), {
+    assert.deepStrictEqual(small.session.resolve(30), {
       _tag: "Outside",
       seq: 30
     })
-    Assert.equals(small.session.previous(31), {
+    assert.deepStrictEqual(small.session.previous(31), {
       seq: 30,
       changed: false
     })
 
     full.session.clear()
-    Assert.equals(full.session.resolve(last.seq), {
+    assert.deepStrictEqual(full.session.resolve(last.seq), {
       _tag: "Outside",
       seq: last.seq
     })
     full.inspector.ingest([later(30)])
-    Assert.equals(full.session.previous(30), {
+    assert.deepStrictEqual(full.session.previous(30), {
       seq: last.seq,
       changed: false,
       model: last.model,
@@ -462,7 +461,7 @@ describe("Inspector", () => {
       update(3, 1, "/A", "A", "Clicked", { x: 0, n: 1 })
     ])
     const session = inspector.sessions()[0]
-    Assert.equals(session.entries().map((entry) => entry.seq), [
+    assert.deepStrictEqual(session.entries().map((entry) => entry.seq), [
       1,
       2,
       3
@@ -472,42 +471,42 @@ describe("Inspector", () => {
       inspector.ingest([update(3 + i, 1, "/A", "A", "Moved", { x: i, n: 1 })])
     }
     inspector.ingest([update(24, 2, "/B", "B", "Moved", { y: 5 }, 4)])
-    Assert.equals(session.entries().map((entry) => entry.seq), [
+    assert.deepStrictEqual(session.entries().map((entry) => entry.seq), [
       1,
       2,
       3
     ])
-    Assert.equals(session.resolve(4), { _tag: "Outside", seq: 4 })
-    Assert.strictEquals(session.resolve(23)._tag, "Update")
-    Assert.equals(session.back(24), [{ rel: "causedBy", seq: 4 }])
+    assert.deepStrictEqual(session.resolve(4), { _tag: "Outside", seq: 4 })
+    assert.strictEqual(session.resolve(23)._tag, "Update")
+    assert.deepStrictEqual(session.back(24), [{ rel: "causedBy", seq: 4 }])
 
     inspector.ingest([update(25, 2, "/B", "B", "Clicked", { y: 6 })])
     inspector.ingest([update(26, 1, "/A", "A", "Moved", { x: 99, n: 1 })])
-    Assert.strictEquals(session.resolve(23)._tag, "Update")
-    Assert.strictEquals(session.resolve(26)._tag, "Update")
-    Assert.equals(session.entries().map((entry) => entry.seq), [
+    assert.strictEqual(session.resolve(23)._tag, "Update")
+    assert.strictEqual(session.resolve(26)._tag, "Update")
+    assert.deepStrictEqual(session.entries().map((entry) => entry.seq), [
       2,
       3,
       25
     ])
 
     inspector.ingest([update(27, 1, "/A", "A", "Clicked", { x: 99, n: 2 })])
-    Assert.equals(session.entries().map((entry) => entry.seq), [
+    assert.deepStrictEqual(session.entries().map((entry) => entry.seq), [
       3,
       25,
       27
     ])
-    Assert.equals(session.previous(27), { seq: 26, changed: true })
-    Assert.equals((session.resolve(26) as Update).model, {
+    assert.deepStrictEqual(session.previous(27), { seq: 26, changed: true })
+    assert.deepStrictEqual((session.resolve(26) as Update).model, {
       x: 99,
       n: 1
     })
 
     inspector.ingest([update(28, 1, "/A", "A", "Moved", { x: 100, n: 2 })])
     session.clear()
-    Assert.equals(session.entries(), [])
+    assert.deepStrictEqual(session.entries(), [])
     inspector.ingest([update(29, 1, "/A", "A", "Clicked", { x: 100, n: 3 })])
-    Assert.equals(session.previous(29), {
+    assert.deepStrictEqual(session.previous(29), {
       seq: 28,
       changed: true,
       model: { x: 100, n: 2 },
@@ -521,11 +520,11 @@ describe("Inspector", () => {
       update(3, 2, "/B", "B", "Clicked", { b: 1 })
     ])
     const quietSession = quiet.sessions()[0]
-    Assert.equals(quietSession.resolve(1), { _tag: "Outside", seq: 1 })
+    assert.deepStrictEqual(quietSession.resolve(1), { _tag: "Outside", seq: 1 })
     quietSession.clear()
-    Assert.equals(quietSession.resolve(1), { _tag: "Outside", seq: 1 })
+    assert.deepStrictEqual(quietSession.resolve(1), { _tag: "Outside", seq: 1 })
     quiet.ingest([update(4, 1, "/A", "A", "Clicked", { a: 1 })])
-    Assert.equals(quietSession.previous(4), {
+    assert.deepStrictEqual(quietSession.previous(4), {
       seq: 1,
       changed: true,
       model: { a: 0 },
@@ -538,7 +537,7 @@ describe("Inspector", () => {
       update(11, 2, "/B", "B", "Moved", { b: 1 }),
       update(12, 1, "/A", "A", "Moved", { a: 2 })
     ])
-    Assert.equals(
+    assert.deepStrictEqual(
       late.sessions()[0].instances().map((instance) => instance.path),
       ["/A", "/B"]
     )
@@ -567,7 +566,7 @@ describe("Inspector", () => {
         { ...run, _tag: "CommandEnded", seq: seq + 2, silent: false } as Entry
       ])
     }
-    Assert.strictEquals((ticking.sessions()[0].records(1)).length, 1)
+    assert.lengthOf(ticking.sessions()[0].records(1), 1)
     ticking.ingest([
       {
         ...base(1, "/A", "A"),
@@ -579,7 +578,7 @@ describe("Inspector", () => {
     ])
     // Clear evicts the hidden end with its update, then reaches it again.
     ticking.sessions()[0].clear()
-    Assert.equals(ticking.sessions()[0].records(1), [])
+    assert.deepStrictEqual(ticking.sessions()[0].records(1), [])
   })
 
   it("summarizes instances as entries arrive and leave", () => {
@@ -647,8 +646,8 @@ describe("Inspector", () => {
     const paths = (summaries: ReadonlyArray<Inspector.Summary>) => summaries.map((summary) => summary.path)
     const numbers = (summaries: ReadonlyArray<Inspector.Summary>) => summaries.map((summary) => summary.instance)
 
-    Assert.strictEquals(session.instanceCount(), 4)
-    Assert.equals(session.summary(1)!.below, {
+    assert.strictEqual(session.instanceCount(), 4)
+    assert.deepStrictEqual(session.summary(1)!.below, {
       instances: 3,
       failing: 0,
       running: 1
@@ -666,35 +665,35 @@ describe("Inspector", () => {
       update(8, 3, "/App/List[]/Group[g]", "Moved")
     ])
     const row = session.summary(4)!
-    Assert.equals([row.waiting, row.running, row.ended, row.latest], [
+    assert.deepStrictEqual([row.waiting, row.running, row.ended, row.latest], [
       0,
       0,
       [{ reason: "server", count: 1 }],
       7
     ])
-    Assert.equals(session.summary(1)!.below, {
+    assert.deepStrictEqual(session.summary(1)!.below, {
       instances: 3,
       failing: 1,
       running: 0
     })
-    Assert.equals(paths(session.active()), [
+    assert.deepStrictEqual(paths(session.active()), [
       "/App/List[]/Group[g]/Row[r1]",
       "/App/List[]"
     ])
-    Assert.equals(numbers(session.children()), [1])
-    Assert.equals(numbers(session.children(2)), [3])
-    Assert.equals(paths(session.find("row[R")), [
+    assert.deepStrictEqual(numbers(session.children()), [1])
+    assert.deepStrictEqual(numbers(session.children(2)), [3])
+    assert.deepStrictEqual(paths(session.find("row[R")), [
       "/App/List[]/Group[g]/Row[r1]"
     ])
-    Assert.equals(paths(session.find("group")), [
+    assert.deepStrictEqual(paths(session.find("group")), [
       "/App/List[]/Group[g]"
     ])
 
     session.clear()
-    Assert.equals(session.active(), [])
-    Assert.equals(session.summary(4)!.ended, [])
-    Assert.strictEquals(session.summary(4)!.latest, undefined)
-    Assert.equals(session.summary(1)!.below, {
+    assert.deepStrictEqual(session.active(), [])
+    assert.deepStrictEqual(session.summary(4)!.ended, [])
+    assert.strictEqual(session.summary(4)!.latest, undefined)
+    assert.deepStrictEqual(session.summary(1)!.below, {
       instances: 3,
       failing: 0,
       running: 0
@@ -708,20 +707,20 @@ describe("Inspector", () => {
       mounted(13, 7, "/App/List[]/Group[g]"),
       mounted(14, 8, "/App/List[]/Group[g]/Row[r2]")
     ])
-    Assert.equals(numbers(session.children(1)), [2, 5])
-    Assert.equals(numbers(session.children(5)), [6])
-    Assert.equals(numbers(session.children(2)), [3, 7])
-    Assert.equals(numbers(session.children(3)), [4])
-    Assert.equals(numbers(session.children(7)), [8])
-    Assert.strictEquals(session.summary(8)!.parent, 7)
-    Assert.strictEquals(session.summary(7)!.below.instances, 1)
-    Assert.strictEquals(session.summary(1)!.below.instances, 7)
-    Assert.equals(numbers(session.find("doc[a/b]")), [5])
-    Assert.equals(numbers(session.find("note[")), [6])
+    assert.deepStrictEqual(numbers(session.children(1)), [2, 5])
+    assert.deepStrictEqual(numbers(session.children(5)), [6])
+    assert.deepStrictEqual(numbers(session.children(2)), [3, 7])
+    assert.deepStrictEqual(numbers(session.children(3)), [4])
+    assert.deepStrictEqual(numbers(session.children(7)), [8])
+    assert.strictEqual(session.summary(8)!.parent, 7)
+    assert.strictEqual(session.summary(7)!.below.instances, 1)
+    assert.strictEqual(session.summary(1)!.below.instances, 7)
+    assert.deepStrictEqual(numbers(session.find("doc[a/b]")), [5])
+    assert.deepStrictEqual(numbers(session.find("note[")), [6])
   })
 
   it("diffs nested values by key and by index", () => {
-    Assert.equals(
+    assert.deepStrictEqual(
       Inspector.diff(
         { open: ["n1", "n2"], draft: { text: "a" }, saved: null },
         { open: ["n1"], draft: { text: "a", size: 1 }, viewers: 2 }
@@ -743,19 +742,19 @@ describe("Inspector", () => {
       { kind: "unknown", path: ["shared", "token"], before: { "~redacted": true }, after: { "~redacted": true } },
       { kind: "changed", path: ["count"], before: 1, after: 2 }
     ]
-    Assert.equals(Inspector.diff(before, after), expected)
-    Assert.equals(
+    assert.deepStrictEqual(Inspector.diff(before, after), expected)
+    assert.deepStrictEqual(
       Inspector.diff(JSON.parse(JSON.stringify(before)), JSON.parse(JSON.stringify(after))),
       expected
     )
     const branch: { key: string | { readonly "~redacted": true } } = { key: "value" }
-    Assert.equals(Inspector.diff(branch, branch), [])
+    assert.deepStrictEqual(Inspector.diff(branch, branch), [])
     branch.key = { "~redacted": true }
-    Assert.equals(Inspector.diff(branch, branch), [
+    assert.deepStrictEqual(Inspector.diff(branch, branch), [
       { kind: "unknown", path: ["key"], before: { "~redacted": true }, after: { "~redacted": true } }
     ])
     const rows = Object.setPrototypeOf([{ "~redacted": true }], null)
-    Assert.equals(Inspector.diff(rows, rows), [
+    assert.deepStrictEqual(Inspector.diff(rows, rows), [
       { kind: "unknown", path: [0], before: { "~redacted": true }, after: { "~redacted": true } }
     ])
   })

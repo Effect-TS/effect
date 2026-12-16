@@ -1,8 +1,7 @@
 import { AnthropicClient, AnthropicWorkloadIdentity } from "@effect/ai-anthropic"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Layer, Redacted } from "effect"
 import { HttpClient, type HttpClientRequest, HttpClientResponse } from "effect/http"
-import { Assert } from "effect/testing"
 
 const IDENTITY_TOKEN = "identity.token.signature"
 const TOKEN_URL = "https://api.anthropic.com/v1/oauth/token"
@@ -25,10 +24,10 @@ describe("AnthropicWorkloadIdentity", () => {
       })
 
       const [exchange, request] = http.requests
-      Assert.strictEquals(exchange.url, TOKEN_URL)
-      Assert.isUndefined(exchange.headers.authorization)
-      Assert.strictEquals(exchange.headers["anthropic-beta"], "oauth-2025-04-20,oidc-federation-2026-04-01")
-      Assert.equals(bodyJson(exchange), {
+      assert.strictEqual(exchange.url, TOKEN_URL)
+      assert.isUndefined(exchange.headers.authorization)
+      assert.strictEqual(exchange.headers["anthropic-beta"], "oauth-2025-04-20,oidc-federation-2026-04-01")
+      assert.deepStrictEqual(bodyJson(exchange), {
         grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
         assertion: IDENTITY_TOKEN,
         federation_rule_id: "fdrl_1",
@@ -36,8 +35,8 @@ describe("AnthropicWorkloadIdentity", () => {
         service_account_id: "svac_1",
         workspace_id: "wrkspc_1"
       })
-      Assert.strictEquals(request.headers.authorization, "Bearer access-1")
-      Assert.strictEquals(request.headers["anthropic-beta"], "files-api-2025-04-14,oauth-2025-04-20")
+      assert.strictEqual(request.headers.authorization, "Bearer access-1")
+      assert.strictEqual(request.headers["anthropic-beta"], "files-api-2025-04-14,oauth-2025-04-20")
     }))
 
   it.effect("maps a rejected exchange to an AiError without the identity token", () =>
@@ -60,8 +59,8 @@ describe("AnthropicWorkloadIdentity", () => {
         payload: { model: "claude-sonnet-4-20250514", max_tokens: 1, messages: [{ role: "user", content: "hello" }] }
       }))
 
-      Assert.strictEquals(error.reason._tag, "AuthenticationError")
-      Assert.includes(error.message, "Authentication failed for <redacted>")
+      assert.strictEqual(error.reason._tag, "AuthenticationError")
+      assert.include(error.message, "Authentication failed for <redacted>")
     }))
 })
 

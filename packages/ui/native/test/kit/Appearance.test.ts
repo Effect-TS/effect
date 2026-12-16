@@ -1,7 +1,6 @@
 import * as Appearance from "@effect/ui-native/kit/Appearance"
 import * as Effect from "effect/Effect"
-import { Assert } from "effect/testing"
-import { describe, it } from "vitest"
+import { assert, describe, it } from "vitest"
 import * as FakeDevice from "../utils/FakeDevice.ts"
 
 describe("Appearance", () => {
@@ -19,7 +18,7 @@ describe("Appearance", () => {
       (got) => Appearance.onChange(got)
     )
     await listener.settle()
-    Assert.equals(
+    assert.deepStrictEqual(
       appearance.calls.filter(([m]) => m === "addListener"),
       [["addListener", "appearanceChanged"]]
     )
@@ -32,13 +31,13 @@ describe("Appearance", () => {
       )
     )
     await listener.settle()
-    Assert.equals(listener.values(), ["dark", "light", "dark"])
-    Assert.equals(
+    assert.deepStrictEqual(listener.values(), ["dark", "light", "dark"])
+    assert.deepStrictEqual(
       appearance.calls.filter(([m]) => m === "setColorScheme"),
       [["setColorScheme", "dark"], ["setColorScheme", "auto"]]
     )
     await listener.close()
-    Assert.strictEquals(
+    assert.strictEqual(
       await FakeDevice.run(FakeDevice.make("unknown").device, Appearance.get),
       "light"
     )

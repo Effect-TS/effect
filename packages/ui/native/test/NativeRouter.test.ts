@@ -10,7 +10,6 @@ import * as Layer from "effect/Layer"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import * as Stream from "effect/Stream"
-import { Assert } from "effect/testing"
 import * as Head from "effect/ui/Head"
 import * as Renderer from "effect/ui/Renderer"
 import * as Route from "effect/ui/Route"
@@ -229,9 +228,9 @@ describe("NativeRouter", { concurrent: false }, () => {
     await app.press("count 0")
     await app.press("count 1")
     await app.press("Ada")
-    Assert.isTrue(app.shown("person 1 backs 0"))
+    assert.isTrue(app.shown("person 1 backs 0"))
     const [home, person] = app.screens()
-    Assert.strictEquals(app.screens().length, 2)
+    assert.strictEqual(app.screens().length, 2)
     assert.include(home!.props, {
       opacity: 0,
       pointerEvents: "none",
@@ -239,20 +238,20 @@ describe("NativeRouter", { concurrent: false }, () => {
       accessibilityElementsHidden: true
     })
     assert.include(person!.props, { opacity: 1, pointerEvents: "auto" })
-    Assert.equals(app.focused(), [person!.tag])
+    assert.deepStrictEqual(app.focused(), [person!.tag])
 
     await app.back()
-    Assert.isFalse(app.shown("person 1 backs 0"))
-    Assert.isTrue(app.shown("count 2"))
-    Assert.strictEquals(app.screens().length, 1)
+    assert.isFalse(app.shown("person 1 backs 0"))
+    assert.isTrue(app.shown("count 2"))
+    assert.strictEqual(app.screens().length, 1)
     assert.include(app.screens()[0]!.props, { opacity: 1 })
-    Assert.equals(app.focused(), [person!.tag, home!.tag])
-    Assert.strictEquals(app.exits(), 0)
+    assert.deepStrictEqual(app.focused(), [person!.tag, home!.tag])
+    assert.strictEqual(app.exits(), 0)
 
     await app.back()
-    Assert.strictEquals(app.exits(), 1)
+    assert.strictEqual(app.exits(), 1)
     await app.close()
-    Assert.strictEquals(app.fake.listening("hardwareBackPress"), 0)
+    assert.strictEqual(app.fake.listening("hardwareBackPress"), 0)
   })
 
   it.each([false, true])(
@@ -264,17 +263,17 @@ describe("NativeRouter", { concurrent: false }, () => {
       // The covered Home starts its handler after Person's.
       await app.press("count 0")
       await app.back()
-      Assert.isTrue(app.shown("person 1 backs 1"))
-      Assert.isTrue(app.shown("home backs 0"))
+      assert.isTrue(app.shown("person 1 backs 1"))
+      assert.isTrue(app.shown("home backs 0"))
 
       await app.press("take back")
       await app.back()
-      Assert.isTrue(app.shown("home backs 0"))
-      Assert.isFalse(app.shown("person 1 backs 1"))
+      assert.isTrue(app.shown("home backs 0"))
+      assert.isFalse(app.shown("person 1 backs 1"))
 
       await app.back()
-      Assert.isTrue(app.shown("home backs 1"))
-      Assert.strictEquals(app.exits(), 0)
+      assert.isTrue(app.shown("home backs 1"))
+      assert.strictEqual(app.exits(), 0)
       await app.close()
     }
   )
@@ -285,13 +284,13 @@ describe("NativeRouter", { concurrent: false }, () => {
     await app.press("count 1")
     await app.press("Ada")
     await app.run(app.router.replace(AppRoute.Home()))
-    Assert.isTrue(app.shown("count 0"))
-    Assert.strictEquals(app.screens().length, 2)
+    assert.isTrue(app.shown("count 0"))
+    assert.strictEqual(app.screens().length, 2)
     await app.back()
-    Assert.strictEquals(app.screens().length, 1)
-    Assert.isTrue(app.shown("count 2"))
+    assert.strictEqual(app.screens().length, 1)
+    assert.isTrue(app.shown("count 2"))
     await app.back()
-    Assert.strictEquals(app.exits(), 1)
+    assert.strictEqual(app.exits(), 1)
     await app.close()
   })
 
@@ -299,14 +298,14 @@ describe("NativeRouter", { concurrent: false }, () => {
     const app = await start()
     await app.press("Ada")
     await app.run(app.router.navigate("/people/1#bio"))
-    Assert.strictEquals(app.screens().length, 3)
+    assert.strictEqual(app.screens().length, 3)
     await app.back()
-    Assert.strictEquals(app.screens().length, 2)
+    assert.strictEqual(app.screens().length, 2)
     await app.back()
-    Assert.strictEquals(app.screens().length, 1)
-    Assert.strictEquals(app.exits(), 0)
+    assert.strictEqual(app.screens().length, 1)
+    assert.strictEqual(app.exits(), 0)
     await app.back()
-    Assert.strictEquals(app.exits(), 1)
+    assert.strictEqual(app.exits(), 1)
     await app.close()
   })
 
@@ -314,20 +313,20 @@ describe("NativeRouter", { concurrent: false }, () => {
     const app = await start()
     const link = app.find((n) => n.props.accessibilityRole === "link")
     // Android sends a click only to a focusable view.
-    Assert.strictEquals(link.props.focusable, true)
+    assert.strictEqual(link.props.focusable, true)
     // A touch's click has a pointer, and the touch has already pressed.
     app.fabric.emit(link, "topClick", { pointerId: 1, pointerType: "touch" })
     await app.settle()
-    Assert.strictEquals(app.router.location().index, 0)
+    assert.strictEqual(app.router.location().index, 0)
     // TalkBack activates the Pressable, around the text.
     const counter = app.find((n) => n.children.some((c) => c.children.some(FakeFabric.byText("count 0"))))
     app.fabric.emit(counter, "topClick", {})
     await app.settle()
-    Assert.isTrue(app.shown("count 1"))
+    assert.isTrue(app.shown("count 1"))
     app.fabric.emit(link, "topClick", {})
     await app.settle()
-    Assert.strictEquals(app.router.location().index, 1)
-    Assert.isTrue(app.shown("person 1 backs 0"))
+    assert.strictEqual(app.router.location().index, 1)
+    assert.isTrue(app.shown("person 1 backs 0"))
     await app.close()
   })
 
@@ -335,8 +334,8 @@ describe("NativeRouter", { concurrent: false }, () => {
     const app = await start()
     await app.run(app.router.replace(AppRoute.Person({ params: { id: 1 } })))
     const [person] = app.screens()
-    Assert.isTrue(app.shown("person 1 backs 0"))
-    Assert.equals(app.focused(), [person!.tag])
+    assert.isTrue(app.shown("person 1 backs 0"))
+    assert.deepStrictEqual(app.focused(), [person!.tag])
     await app.close()
   })
 
@@ -345,12 +344,12 @@ describe("NativeRouter", { concurrent: false }, () => {
     await app.press("Ada")
     await app.press("dirty")
     await app.back()
-    Assert.isTrue(app.shown("person 1 backs 0"))
-    Assert.isTrue(app.shown("asks 1"))
-    Assert.strictEquals(app.exits(), 0)
+    assert.isTrue(app.shown("person 1 backs 0"))
+    assert.isTrue(app.shown("asks 1"))
+    assert.strictEqual(app.exits(), 0)
     await app.press("dirty")
     await app.back()
-    Assert.isFalse(app.shown("person 1 backs 0"))
+    assert.isFalse(app.shown("person 1 backs 0"))
     await app.close()
   })
 
@@ -358,36 +357,36 @@ describe("NativeRouter", { concurrent: false }, () => {
     const app = await start("myapp://people/7")
     // A fractional index from a direct call moves nowhere.
     await app.run(app.router.retry({ _tag: "Go", index: -0.5 }))
-    Assert.strictEquals(app.exits(), 0)
+    assert.strictEqual(app.exits(), 0)
     await app.press("dirty")
     await app.back()
-    Assert.strictEquals(app.exits(), 0)
+    assert.strictEqual(app.exits(), 0)
     await app.press("dirty")
     await app.run(app.router.retry({ _tag: "Go", index: -1 }))
-    Assert.strictEquals(app.exits(), 1)
+    assert.strictEqual(app.exits(), 1)
     await app.close()
   })
 
   it("starts at the deep link that launched the app, pushes later ones, and ignores the rest", async () => {
     const app = await start("myapp://people/7")
-    Assert.isTrue(app.shown("person 7 backs 0"))
-    Assert.strictEquals(app.screens().length, 1)
+    assert.isTrue(app.shown("person 7 backs 0"))
+    assert.strictEqual(app.screens().length, 1)
 
     app.fake.emit("url", { url: "myapp://people/8" })
     await app.settle()
-    Assert.isTrue(app.shown("person 8 backs 0"))
-    Assert.strictEquals(app.screens().length, 2)
+    assert.isTrue(app.shown("person 8 backs 0"))
+    assert.strictEqual(app.screens().length, 2)
 
     // An unparsed one isn't opened with Linking, which would open the app again.
     app.fake.emit("url", { url: "myapp://missing" })
     await app.settle()
-    Assert.strictEquals(app.screens().length, 2)
-    Assert.equals(app.opened(), [])
+    assert.strictEqual(app.screens().length, 2)
+    assert.deepStrictEqual(app.opened(), [])
 
     await app.back()
-    Assert.isTrue(app.shown("person 7 backs 0"))
+    assert.isTrue(app.shown("person 7 backs 0"))
     await app.back()
-    Assert.strictEquals(app.exits(), 1)
+    assert.strictEqual(app.exits(), 1)
     await app.close()
   })
 
@@ -431,15 +430,15 @@ describe("NativeRouter", { concurrent: false }, () => {
         [hashed, null, toHash]
       ] as const
     ) started.push(await launchedAt(routes, url, prefixes))
-    Assert.equals(started, ["/", "/missing", "#/about", "#/", "#/"])
+    assert.deepStrictEqual(started, ["/", "/missing", "#/about", "#/", "#/"])
   })
 
   it("opens an href the routes don't parse with Linking", async () => {
     const app = await start()
     await app.press("Docs")
     await new Promise((r) => setTimeout(r, 0))
-    Assert.equals(app.opened(), ["https://effect.website"])
-    Assert.strictEquals(app.screens().length, 1)
+    assert.deepStrictEqual(app.opened(), ["https://effect.website"])
+    assert.strictEqual(app.screens().length, 1)
     await app.close()
   })
 
@@ -457,8 +456,8 @@ describe("NativeRouter", { concurrent: false }, () => {
     await app.settle()
     await app.back()
     await app.settle()
-    Assert.equals(await titles, ["Home", "Person 1", "Home"])
-    Assert.equals(app.announced(), [])
+    assert.deepStrictEqual(await titles, ["Home", "Person 1", "Home"])
+    assert.deepStrictEqual(app.announced(), [])
     await app.close()
   })
 })
@@ -466,22 +465,25 @@ describe("NativeRouter", { concurrent: false }, () => {
 describe("NativeRouter.pathOf", () => {
   it("routes a URL that starts with a prefix, with the rest as its path", () => {
     const prefixes = ["myapp://", "https://example.com"]
-    Assert.equals(
+    assert.deepStrictEqual(
       NativeRouter.pathOf(prefixes, "myapp://people/1?tab=a"),
       Option.some("/people/1?tab=a")
     )
-    Assert.equals(
+    assert.deepStrictEqual(
       NativeRouter.pathOf(prefixes, "https://example.com/people/1"),
       Option.some("/people/1")
     )
-    Assert.equals(
+    assert.deepStrictEqual(
       NativeRouter.pathOf(prefixes, "https://example.com"),
       Option.some("/")
     )
-    Assert.equals(
+    assert.deepStrictEqual(
       NativeRouter.pathOf(prefixes, "https://example.community/x"),
       Option.none()
     )
-    Assert.some(NativeRouter.pathOf((url) => url.slice(3), "abc/x"), "/x")
+    assert.deepStrictEqual(
+      NativeRouter.pathOf((url) => url.slice(3), "abc/x"),
+      Option.some("/x")
+    )
   })
 })

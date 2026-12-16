@@ -1,8 +1,8 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Duration, Effect } from "effect"
 import { RateLimiter } from "effect/persistence"
 import { makeMemoryStore } from "effect/persistence/RateLimiter"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 import * as RateLimiterTest from "./RateLimiterTest.ts"
 
 RateLimiterTest.suite("memory", RateLimiter.layerStoreMemory)
@@ -25,14 +25,14 @@ describe(`RateLimiter`, () => {
               tokens
             }))
 
-          Assert.equals(
+          assert.deepStrictEqual(
             results.map((result) => Duration.toMillis(result.delay)),
             algorithm === "fixed-window"
               ? [0, 60_000, 180_000, 240_000, 300_000]
               : [0, 60_000, 135_000, 210_000, 270_000]
           )
-          Assert.equals(results.map((result) => result.remaining), [0, -4, -9, -14, -18])
-          Assert.equals(
+          assert.deepStrictEqual(results.map((result) => result.remaining), [0, -4, -9, -14, -18])
+          assert.deepStrictEqual(
             results.map((result) => Duration.toMillis(result.resetAfter)),
             [60_000, 120_000, 195_000, 270_000, 330_000]
           )
@@ -52,13 +52,13 @@ describe(`RateLimiter`, () => {
           if (error.reason._tag !== "RateLimitExceeded") {
             throw new Error("Expected RateLimitExceeded")
           }
-          Assert.strictEquals(error.reason.key, "oversized")
-          Assert.strictEquals(error.reason.limit, 4)
-          Assert.strictEquals(error.reason.remaining, 0)
-          Assert.equals(error.reason.retryAfter, Duration.minutes(1))
+          assert.strictEqual(error.reason.key, "oversized")
+          assert.strictEqual(error.reason.limit, 4)
+          assert.strictEqual(error.reason.remaining, 0)
+          assert.deepStrictEqual(error.reason.retryAfter, Duration.minutes(1))
 
           const result = yield* limiter.consume({ ...options, tokens: 4 })
-          Assert.strictEquals(result.remaining, 0)
+          assert.strictEqual(result.remaining, 0)
         }).pipe(Effect.provide(RateLimiter.layerStoreMemory)))
 
       it.effect("rejects positive token requests with a zero limit", () =>
@@ -69,15 +69,15 @@ describe(`RateLimiter`, () => {
           if (error.reason._tag !== "RateLimitExceeded") {
             throw new Error("Expected RateLimitExceeded")
           }
-          Assert.strictEquals(error.reason.remaining, 0)
+          assert.strictEqual(error.reason.remaining, 0)
 
           const result = yield* limiter.consume({ ...options, onExceeded: "delay" })
-          Assert.equals(result.delay, Duration.infinity)
-          Assert.equals(result.resetAfter, Duration.infinity)
+          assert.deepStrictEqual(result.delay, Duration.infinity)
+          assert.deepStrictEqual(result.resetAfter, Duration.infinity)
 
           const query = yield* limiter.consume({ ...options, onExceeded: "delay", tokens: 0 })
-          Assert.equals(query.delay, Duration.zero)
-          Assert.equals(query.resetAfter, Duration.zero)
+          assert.deepStrictEqual(query.delay, Duration.zero)
+          assert.deepStrictEqual(query.resetAfter, Duration.zero)
         }).pipe(Effect.provide(RateLimiter.layerStoreMemory)))
     })
   }
@@ -93,7 +93,7 @@ describe(`RateLimiter`, () => {
         key: "partial"
       })
 
-      Assert.strictEquals(result.remaining, 4)
+      assert.strictEqual(result.remaining, 4)
     }).pipe(
       Effect.provide(RateLimiter.layerStoreMemory)
     ))
@@ -108,7 +108,7 @@ describe(`RateLimiter`, () => {
         key: "direct"
       })
 
-      Assert.strictEquals(result.remaining, 4)
+      assert.strictEqual(result.remaining, 4)
     }).pipe(
       Effect.provide(RateLimiter.layerStoreMemory)
     ))
@@ -126,10 +126,10 @@ describe(`RateLimiter`, () => {
           tokens: 5
         })
 
-        Assert.strictEquals(result.limit, 5)
-        Assert.strictEquals(result.remaining, 0)
-        Assert.equals(result.delay, Duration.zero)
-        Assert.strictEquals(Duration.toMillis(result.resetAfter), 60_000)
+        assert.strictEqual(result.limit, 5)
+        assert.strictEqual(result.remaining, 0)
+        assert.deepStrictEqual(result.delay, Duration.zero)
+        assert.strictEqual(Duration.toMillis(result.resetAfter), 60_000)
       }).pipe(Effect.provide(RateLimiter.layerStoreMemory)))
 
     it.effect("reports a fresh partial reset lifetime without rounding", () =>
@@ -144,10 +144,10 @@ describe(`RateLimiter`, () => {
           tokens: 1
         })
 
-        Assert.strictEquals(result.limit, 5)
-        Assert.strictEquals(result.remaining, 4)
-        Assert.equals(result.delay, Duration.zero)
-        Assert.strictEquals(Duration.toMillis(result.resetAfter), 12_000)
+        assert.strictEqual(result.limit, 5)
+        assert.strictEqual(result.remaining, 4)
+        assert.deepStrictEqual(result.delay, Duration.zero)
+        assert.strictEqual(Duration.toMillis(result.resetAfter), 12_000)
       }).pipe(Effect.provide(RateLimiter.layerStoreMemory)))
 
     it.effect("subtracts elapsed time from reset metadata", () =>
@@ -171,10 +171,10 @@ describe(`RateLimiter`, () => {
           tokens: 1
         })
 
-        Assert.strictEquals(result.limit, 5)
-        Assert.strictEquals(result.remaining, 0)
-        Assert.equals(result.delay, Duration.zero)
-        Assert.strictEquals(Duration.toMillis(result.resetAfter), 50_000)
+        assert.strictEqual(result.limit, 5)
+        assert.strictEqual(result.remaining, 0)
+        assert.deepStrictEqual(result.delay, Duration.zero)
+        assert.strictEqual(Duration.toMillis(result.resetAfter), 50_000)
       }).pipe(Effect.provide(RateLimiter.layerStoreMemory)))
 
     it.effect("reports the exact reserved lifetime without changing overflow delay", () =>
@@ -191,10 +191,10 @@ describe(`RateLimiter`, () => {
         for (let i = 0; i < 5; i++) yield* consume
         const result = yield* consume
 
-        Assert.strictEquals(result.limit, 5)
-        Assert.strictEquals(result.remaining, -1)
-        Assert.equals(result.delay, Duration.minutes(1))
-        Assert.strictEquals(Duration.toMillis(result.resetAfter), 72_000)
+        assert.strictEqual(result.limit, 5)
+        assert.strictEqual(result.remaining, -1)
+        assert.deepStrictEqual(result.delay, Duration.minutes(1))
+        assert.strictEqual(Duration.toMillis(result.resetAfter), 72_000)
       }).pipe(Effect.provide(RateLimiter.layerStoreMemory)))
 
     it.effect("returns accumulated delays after the fixed window is exceeded", () =>
@@ -210,25 +210,25 @@ describe(`RateLimiter`, () => {
         })
         yield* Effect.repeat(consume, { times: 3 }) // 1 + 3
         let result = yield* consume // 5
-        Assert.equals(result.delay, Duration.zero)
+        assert.deepStrictEqual(result.delay, Duration.zero)
         result = yield* consume // 6
-        Assert.equals(result.delay, Duration.minutes(1))
+        assert.deepStrictEqual(result.delay, Duration.minutes(1))
 
         yield* Effect.repeat(consume, { times: 2 }) // 7,8,9
         result = yield* consume // 10
-        Assert.equals(result.delay, Duration.minutes(1))
+        assert.deepStrictEqual(result.delay, Duration.minutes(1))
         result = yield* consume // 11
-        Assert.equals(result.delay, Duration.minutes(2))
+        assert.deepStrictEqual(result.delay, Duration.minutes(2))
 
         yield* TestClock.adjust(Duration.seconds(30))
 
         result = yield* consume // 12
-        Assert.equals(result.delay, Duration.seconds(90))
+        assert.deepStrictEqual(result.delay, Duration.seconds(90))
 
         yield* TestClock.adjust(Duration.seconds(45))
 
         result = yield* consume // 13
-        Assert.equals(result.delay, Duration.seconds(45))
+        assert.deepStrictEqual(result.delay, Duration.seconds(45))
       }).pipe(
         Effect.provide(RateLimiter.layerStoreMemory)
       ))
@@ -246,13 +246,13 @@ describe(`RateLimiter`, () => {
         })
         yield* Effect.repeat(consume, { times: 3 })
         let result = yield* consume
-        Assert.equals(result.delay, Duration.zero)
+        assert.deepStrictEqual(result.delay, Duration.zero)
         let error = yield* Effect.flip(consume)
         if (error.reason._tag !== "RateLimitExceeded") {
           throw new Error("Expected RateLimitExceeded")
         }
-        Assert.equals(error.reason.retryAfter, Duration.minutes(1))
-        Assert.strictEquals(error.reason.remaining, 0)
+        assert.deepStrictEqual(error.reason.retryAfter, Duration.minutes(1))
+        assert.strictEqual(error.reason.remaining, 0)
 
         yield* TestClock.adjust(Duration.seconds(30))
 
@@ -260,14 +260,14 @@ describe(`RateLimiter`, () => {
         if (error.reason._tag !== "RateLimitExceeded") {
           throw new Error("Expected RateLimitExceeded")
         }
-        Assert.equals(error.reason.retryAfter, Duration.seconds(30))
-        Assert.strictEquals(error.reason.remaining, 0)
+        assert.deepStrictEqual(error.reason.retryAfter, Duration.seconds(30))
+        assert.strictEqual(error.reason.remaining, 0)
 
         yield* TestClock.adjust(Duration.seconds(30))
 
         result = yield* consume
-        Assert.equals(result.delay, Duration.zero)
-        Assert.strictEquals(result.remaining, 4)
+        assert.deepStrictEqual(result.delay, Duration.zero)
+        assert.strictEqual(result.remaining, 4)
       }).pipe(
         Effect.provide(RateLimiter.layerStoreMemory)
       ))
@@ -286,15 +286,15 @@ describe(`RateLimiter`, () => {
           onSuccess: (result) => result.remaining,
           onFailure: (error) => error.reason._tag
         }))
-        Assert.equals(yield* Effect.forEach([0, 1, 2, 3], () => attempt), [4, 3, 2, 1])
+        assert.deepStrictEqual(yield* Effect.forEach([0, 1, 2, 3], () => attempt), [4, 3, 2, 1])
 
         yield* TestClock.adjust("48 seconds")
-        Assert.equals(yield* Effect.forEach([0, 1], () => attempt), [0, "RateLimitExceeded"])
+        assert.deepStrictEqual(yield* Effect.forEach([0, 1], () => attempt), [0, "RateLimitExceeded"])
 
         yield* TestClock.adjust("12 seconds")
         const result = yield* consume
-        Assert.strictEquals(result.remaining, 4)
-        Assert.strictEquals(Duration.toMillis(result.resetAfter), 60_000)
+        assert.strictEqual(result.remaining, 4)
+        assert.strictEqual(Duration.toMillis(result.resetAfter), 60_000)
       }).pipe(
         Effect.provide(RateLimiter.layerStoreMemory)
       ))
@@ -315,17 +315,17 @@ describe(`RateLimiter`, () => {
         const refillRate = Duration.divideUnsafe(Duration.minutes(1), 5)
         yield* Effect.repeat(consume, { times: 3 }) // 1 + 3
         let result = yield* consume // 5
-        Assert.equals(result.delay, Duration.zero)
+        assert.deepStrictEqual(result.delay, Duration.zero)
         result = yield* consume // 6
-        Assert.equals(result.delay, refillRate)
+        assert.deepStrictEqual(result.delay, refillRate)
         result = yield* consume // 7
-        Assert.equals(result.delay, Duration.times(refillRate, 2))
+        assert.deepStrictEqual(result.delay, Duration.times(refillRate, 2))
 
         yield* TestClock.adjust(Duration.minutes(1)) // 2
 
         result = yield* consume // 3
-        Assert.equals(result.delay, Duration.zero)
-        Assert.strictEquals(result.remaining, 2)
+        assert.deepStrictEqual(result.delay, Duration.zero)
+        assert.strictEqual(result.remaining, 2)
       }).pipe(
         Effect.provide(RateLimiter.layerStoreMemory)
       ))
@@ -344,19 +344,19 @@ describe(`RateLimiter`, () => {
         const refillRate = Duration.divideUnsafe(Duration.minutes(1), 5)
         yield* Effect.repeat(consume, { times: 3 }) // 1 + 3
         let result = yield* consume
-        Assert.equals(result.delay, Duration.zero)
+        assert.deepStrictEqual(result.delay, Duration.zero)
         const error = yield* Effect.flip(consume)
         if (error.reason._tag !== "RateLimitExceeded") {
           throw new Error("Expected RateLimitExceeded")
         }
-        Assert.equals(error.reason.retryAfter, Duration.seconds(12))
-        Assert.strictEquals(error.reason.remaining, 0)
+        assert.deepStrictEqual(error.reason.retryAfter, Duration.seconds(12))
+        assert.strictEqual(error.reason.remaining, 0)
 
         yield* TestClock.adjust(Duration.times(refillRate, 3))
 
         result = yield* consume
-        Assert.equals(result.delay, Duration.zero)
-        Assert.strictEquals(result.remaining, 2)
+        assert.deepStrictEqual(result.delay, Duration.zero)
+        assert.strictEqual(result.remaining, 2)
       }).pipe(
         Effect.provide(RateLimiter.layerStoreMemory)
       ))
@@ -374,9 +374,9 @@ describe(`RateLimiter`, () => {
         })
 
         let result = yield* consume
-        Assert.equals(result.delay, Duration.zero)
-        Assert.strictEquals(result.epoch, 0)
-        Assert.strictEquals(result.phase, "inactive")
+        assert.deepStrictEqual(result.delay, Duration.zero)
+        assert.strictEqual(result.epoch, 0)
+        assert.strictEqual(result.phase, "inactive")
 
         yield* store.adaptiveFeedback({
           key: "a",
@@ -387,9 +387,9 @@ describe(`RateLimiter`, () => {
         })
 
         result = yield* consume
-        Assert.equals(result.delay, Duration.zero)
-        Assert.strictEquals(result.epoch, 0)
-        Assert.strictEquals(result.phase, "inactive")
+        assert.deepStrictEqual(result.delay, Duration.zero)
+        assert.strictEqual(result.epoch, 0)
+        assert.strictEqual(result.phase, "inactive")
 
         yield* store.adaptiveFeedback({
           key: "a",
@@ -400,9 +400,9 @@ describe(`RateLimiter`, () => {
         })
 
         result = yield* consume
-        Assert.equals(result.delay, Duration.zero)
-        Assert.strictEquals(result.epoch, 0)
-        Assert.strictEquals(result.phase, "inactive")
+        assert.deepStrictEqual(result.delay, Duration.zero)
+        assert.strictEqual(result.epoch, 0)
+        assert.strictEqual(result.phase, "inactive")
       }).pipe(
         Effect.provide(RateLimiter.layerStoreMemory)
       ))
@@ -431,9 +431,9 @@ describe(`RateLimiter`, () => {
           fallbackLimit: 5,
           fallbackWindow: Duration.minutes(1)
         })
-        Assert.equals(result.delay, Duration.seconds(5))
-        Assert.strictEquals(result.epoch, 0)
-        Assert.strictEquals(result.phase, "cooldown")
+        assert.deepStrictEqual(result.delay, Duration.seconds(5))
+        assert.strictEqual(result.epoch, 0)
+        assert.strictEqual(result.phase, "cooldown")
 
         const otherKey = yield* store.adaptiveConsume({
           key: "b",
@@ -441,9 +441,9 @@ describe(`RateLimiter`, () => {
           fallbackLimit: 5,
           fallbackWindow: Duration.minutes(1)
         })
-        Assert.equals(otherKey.delay, Duration.zero)
-        Assert.strictEquals(otherKey.epoch, 0)
-        Assert.strictEquals(otherKey.phase, "inactive")
+        assert.deepStrictEqual(otherKey.delay, Duration.zero)
+        assert.strictEqual(otherKey.epoch, 0)
+        assert.strictEqual(otherKey.phase, "inactive")
       }).pipe(
         Effect.provide(RateLimiter.layerStoreMemory)
       ))
@@ -472,9 +472,9 @@ describe(`RateLimiter`, () => {
           fallbackLimit: 5,
           fallbackWindow: Duration.minutes(1)
         })
-        Assert.equals(result.delay, Duration.millis(1))
-        Assert.strictEquals(result.epoch, 0)
-        Assert.strictEquals(result.phase, "cooldown")
+        assert.deepStrictEqual(result.delay, Duration.millis(1))
+        assert.strictEqual(result.epoch, 0)
+        assert.strictEqual(result.phase, "cooldown")
       }).pipe(
         Effect.provide(RateLimiter.layerStoreMemory)
       ))
@@ -503,9 +503,9 @@ describe(`RateLimiter`, () => {
           fallbackLimit: 5,
           fallbackWindow: Duration.minutes(1)
         })
-        Assert.equals(result.delay, Duration.hours(1))
-        Assert.strictEquals(result.epoch, 0)
-        Assert.strictEquals(result.phase, "cooldown")
+        assert.deepStrictEqual(result.delay, Duration.hours(1))
+        assert.strictEqual(result.epoch, 0)
+        assert.strictEqual(result.phase, "cooldown")
 
         yield* TestClock.adjust(Duration.hours(1))
 
@@ -515,9 +515,9 @@ describe(`RateLimiter`, () => {
           fallbackLimit: 5,
           fallbackWindow: Duration.minutes(1)
         })
-        Assert.equals(result.delay, Duration.zero)
-        Assert.strictEquals(result.epoch, 1)
-        Assert.strictEquals(result.phase, "learning")
+        assert.deepStrictEqual(result.delay, Duration.zero)
+        assert.strictEqual(result.epoch, 1)
+        assert.strictEqual(result.phase, "learning")
       }).pipe(
         Effect.provide(RateLimiter.layerStoreMemory)
       ))
@@ -547,9 +547,9 @@ describe(`RateLimiter`, () => {
           fallbackLimit: 5,
           fallbackWindow: Duration.minutes(1)
         })
-        Assert.equals(result.delay, Duration.seconds(6))
-        Assert.strictEquals(result.epoch, 0)
-        Assert.strictEquals(result.phase, "cooldown")
+        assert.deepStrictEqual(result.delay, Duration.seconds(6))
+        assert.strictEqual(result.epoch, 0)
+        assert.strictEqual(result.phase, "cooldown")
       }).pipe(
         Effect.provide(RateLimiter.layerStoreMemory)
       ))
@@ -579,9 +579,9 @@ describe(`RateLimiter`, () => {
           fallbackLimit: 5,
           fallbackWindow: Duration.minutes(1)
         })
-        Assert.equals(result.delay, Duration.zero)
-        Assert.strictEquals(result.epoch, 1)
-        Assert.strictEquals(result.phase, "learning")
+        assert.deepStrictEqual(result.delay, Duration.zero)
+        assert.strictEqual(result.epoch, 1)
+        assert.strictEqual(result.phase, "learning")
       }).pipe(
         Effect.provide(RateLimiter.layerStoreMemory)
       ))
@@ -611,7 +611,7 @@ describe(`RateLimiter`, () => {
           fallbackLimit: 5,
           fallbackWindow: Duration.minutes(1)
         })
-        Assert.strictEquals(learning.phase, "learning")
+        assert.strictEqual(learning.phase, "learning")
 
         const result = yield* store.adaptiveConsume({
           key: "a",
@@ -619,9 +619,9 @@ describe(`RateLimiter`, () => {
           fallbackLimit: 5,
           fallbackWindow: Duration.minutes(1)
         })
-        Assert.equals(result.delay, Duration.zero)
-        Assert.strictEquals(result.epoch, learning.epoch)
-        Assert.strictEquals(result.phase, "learning")
+        assert.deepStrictEqual(result.delay, Duration.zero)
+        assert.strictEqual(result.epoch, learning.epoch)
+        assert.strictEqual(result.phase, "learning")
       }).pipe(
         Effect.provide(RateLimiter.layerStoreMemory)
       ))
@@ -668,7 +668,7 @@ describe(`RateLimiter`, () => {
         })
         yield* TestClock.adjust(Duration.seconds(6))
 
-        Assert.strictEquals(learning.epoch, rejected.epoch)
+        assert.strictEqual(learning.epoch, rejected.epoch)
 
         let result = yield* store.adaptiveConsume({
           key: "a",
@@ -676,8 +676,8 @@ describe(`RateLimiter`, () => {
           fallbackLimit: 5,
           fallbackWindow: Duration.minutes(1)
         })
-        Assert.equals(result.delay, Duration.zero)
-        Assert.strictEquals(result.phase, "learned")
+        assert.deepStrictEqual(result.delay, Duration.zero)
+        assert.strictEqual(result.phase, "learned")
 
         result = yield* store.adaptiveConsume({
           key: "a",
@@ -685,8 +685,8 @@ describe(`RateLimiter`, () => {
           fallbackLimit: 5,
           fallbackWindow: Duration.minutes(1)
         })
-        Assert.equals(result.delay, Duration.zero)
-        Assert.strictEquals(result.phase, "learned")
+        assert.deepStrictEqual(result.delay, Duration.zero)
+        assert.strictEqual(result.phase, "learned")
 
         result = yield* store.adaptiveConsume({
           key: "a",
@@ -694,8 +694,8 @@ describe(`RateLimiter`, () => {
           fallbackLimit: 5,
           fallbackWindow: Duration.minutes(1)
         })
-        Assert.equals(result.delay, Duration.seconds(10))
-        Assert.strictEquals(result.phase, "learned")
+        assert.deepStrictEqual(result.delay, Duration.seconds(10))
+        assert.strictEqual(result.phase, "learned")
       }).pipe(
         Effect.provide(RateLimiter.layerStoreMemory)
       ))
@@ -740,9 +740,9 @@ describe(`RateLimiter`, () => {
           fallbackLimit: 5,
           fallbackWindow: Duration.minutes(1)
         })
-        Assert.equals(result.delay, Duration.zero)
-        Assert.strictEquals(result.epoch, learning.epoch)
-        Assert.strictEquals(result.phase, "learning")
+        assert.deepStrictEqual(result.delay, Duration.zero)
+        assert.strictEqual(result.epoch, learning.epoch)
+        assert.strictEqual(result.phase, "learning")
       }).pipe(
         Effect.provide(RateLimiter.layerStoreMemory)
       ))
@@ -800,9 +800,9 @@ describe(`RateLimiter`, () => {
           fallbackLimit: 5,
           fallbackWindow: Duration.minutes(1)
         })
-        Assert.equals(learned.delay, Duration.seconds(5))
-        Assert.strictEquals(learned.epoch, rejected.epoch + 1)
-        Assert.strictEquals(learned.phase, "learned")
+        assert.deepStrictEqual(learned.delay, Duration.seconds(5))
+        assert.strictEqual(learned.epoch, rejected.epoch + 1)
+        assert.strictEqual(learned.phase, "learned")
       }).pipe(
         Effect.provide(RateLimiter.layerStoreMemory)
       ))
@@ -874,9 +874,9 @@ describe(`RateLimiter`, () => {
           fallbackLimit: 5,
           fallbackWindow: Duration.minutes(1)
         })
-        Assert.equals(result.delay, Duration.seconds(10))
-        Assert.strictEquals(result.epoch, learned.epoch)
-        Assert.strictEquals(result.phase, "cooldown")
+        assert.deepStrictEqual(result.delay, Duration.seconds(10))
+        assert.strictEqual(result.epoch, learned.epoch)
+        assert.strictEqual(result.phase, "cooldown")
       }).pipe(
         Effect.provide(RateLimiter.layerStoreMemory)
       ))
@@ -920,9 +920,9 @@ describe(`RateLimiter`, () => {
           fallbackLimit: 5,
           fallbackWindow: Duration.minutes(1)
         })
-        Assert.equals(result.delay, Duration.seconds(5))
-        Assert.strictEquals(result.epoch, learning.epoch)
-        Assert.strictEquals(result.phase, "cooldown")
+        assert.deepStrictEqual(result.delay, Duration.seconds(5))
+        assert.strictEqual(result.epoch, learning.epoch)
+        assert.strictEqual(result.phase, "cooldown")
 
         yield* TestClock.adjust(Duration.seconds(5))
 
@@ -932,9 +932,9 @@ describe(`RateLimiter`, () => {
           fallbackLimit: 5,
           fallbackWindow: Duration.minutes(1)
         })
-        Assert.equals(result.delay, Duration.zero)
-        Assert.strictEquals(result.epoch, learning.epoch + 1)
-        Assert.strictEquals(result.phase, "learning")
+        assert.deepStrictEqual(result.delay, Duration.zero)
+        assert.strictEqual(result.epoch, learning.epoch + 1)
+        assert.strictEqual(result.phase, "learning")
       }).pipe(
         Effect.provide(RateLimiter.layerStoreMemory)
       ))
@@ -987,9 +987,9 @@ describe(`RateLimiter`, () => {
           fallbackLimit: 5,
           fallbackWindow: Duration.minutes(1)
         })
-        Assert.equals(result.delay, Duration.zero)
-        Assert.strictEquals(result.epoch, 0)
-        Assert.strictEquals(result.phase, "inactive")
+        assert.deepStrictEqual(result.delay, Duration.zero)
+        assert.strictEqual(result.epoch, 0)
+        assert.strictEqual(result.phase, "inactive")
       }).pipe(
         Effect.provide(RateLimiter.layerStoreMemory)
       ))
@@ -1040,8 +1040,8 @@ describe(`RateLimiter`, () => {
           fallbackLimit: 5,
           fallbackWindow: Duration.minutes(1)
         })
-        Assert.equals(result.delay, Duration.hours(1))
-        Assert.strictEquals(result.phase, "learned")
+        assert.deepStrictEqual(result.delay, Duration.hours(1))
+        assert.strictEqual(result.phase, "learned")
 
         yield* TestClock.adjust(Duration.minutes(61))
 
@@ -1051,9 +1051,9 @@ describe(`RateLimiter`, () => {
           fallbackLimit: 5,
           fallbackWindow: Duration.minutes(1)
         })
-        Assert.equals(result.delay, Duration.zero)
-        Assert.strictEquals(result.epoch, 0)
-        Assert.strictEquals(result.phase, "inactive")
+        assert.deepStrictEqual(result.delay, Duration.zero)
+        assert.strictEqual(result.epoch, 0)
+        assert.strictEqual(result.phase, "inactive")
       }).pipe(
         Effect.provide(RateLimiter.layerStoreMemory)
       ))
@@ -1075,10 +1075,10 @@ describe(`RateLimiter`, () => {
         })
 
         yield* TestClock.adjust("2 minutes")
-        Assert.strictEquals(memory.size, 1)
+        assert.strictEqual(memory.size, 1)
 
         yield* TestClock.adjust("2 minutes")
-        Assert.strictEquals(memory.size, 0)
+        assert.strictEqual(memory.size, 0)
       }).pipe(Effect.scoped))
 
     it.effect("starts an expired token bucket fresh before the next sweep", () =>
@@ -1089,7 +1089,7 @@ describe(`RateLimiter`, () => {
         // Past the bucket's expiry, before any sweep: a new configuration starts fresh.
         yield* TestClock.adjust("2 seconds")
         const result = yield* limiter.consume({ algorithm: "token-bucket", key: "bucket", limit: 1, window: "1 hour" })
-        Assert.strictEquals(result.remaining, 0)
+        assert.strictEqual(result.remaining, 0)
       }).pipe(Effect.provide(RateLimiter.layerStoreMemory)))
   })
 })

@@ -1,8 +1,7 @@
-import { it } from "@effect/vitest"
+import { assert, it } from "@effect/vitest"
 import { Cause, Effect, Schema } from "effect"
 import { Model } from "effect/schema"
 import { SqlClient, SqlModel, SqlResolver } from "effect/sql"
-import { Assert } from "effect/testing"
 import { MysqlDatabase } from "./utils.ts"
 
 class User extends Model.Class<User>("User")({
@@ -35,7 +34,7 @@ it.layer(MysqlDatabase.layer, { timeout: "90 seconds", excludeTestServices: true
       yield* sql`CREATE TABLE users_insert (id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(255), age INT)`
 
       const result = yield* repo.insert(User.insert.make({ name: "Alice", age: 30 }))
-      Assert.equals(result, new User({ id: 1, name: "Alice", age: 30 }))
+      assert.deepStrictEqual(result, new User({ id: 1, name: "Alice", age: 30 }))
     }).pipe(
       Effect.provide(MysqlDatabase.client)
     ), { timeout: 60_000 })
@@ -51,7 +50,7 @@ it.layer(MysqlDatabase.layer, { timeout: "90 seconds", excludeTestServices: true
       yield* sql`CREATE TABLE users_insert_transforms (id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(255), age INT)`
 
       const result = yield* repo.insert(User.insert.make({ name: "Alice", age: 30 }))
-      Assert.equals(result, new User({ id: 1, name: "Alice", age: 30 }))
+      assert.deepStrictEqual(result, new User({ id: 1, name: "Alice", age: 30 }))
     }).pipe(
       Effect.provide(MysqlDatabase.clientWithTransforms)
     ), { timeout: 60_000 })
@@ -67,7 +66,7 @@ it.layer(MysqlDatabase.layer, { timeout: "90 seconds", excludeTestServices: true
       yield* sql`CREATE TABLE users_insert_void (id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(255), age INT)`
 
       const result = yield* repo.insertVoid(User.insert.make({ name: "Alice", age: 30 }))
-      Assert.strictEquals(result, void 0)
+      assert.strictEqual(result, void 0)
     }).pipe(
       Effect.provide(MysqlDatabase.client)
     ), { timeout: 60_000 })
@@ -86,8 +85,8 @@ it.layer(MysqlDatabase.layer, { timeout: "90 seconds", excludeTestServices: true
         SqlResolver.request(User.insert.make({ name: "Alice", age: 30 }), repo.insert),
         SqlResolver.request(User.insert.make({ name: "John", age: 30 }), repo.insert)
       ], { concurrency: "unbounded" })
-      Assert.equals(alice.name, "Alice")
-      Assert.equals(john.name, "John")
+      assert.deepStrictEqual(alice.name, "Alice")
+      assert.deepStrictEqual(john.name, "John")
     }).pipe(
       Effect.provide(MysqlDatabase.client)
     ), { timeout: 60_000 })
@@ -109,8 +108,8 @@ it.layer(MysqlDatabase.layer, { timeout: "90 seconds", excludeTestServices: true
         SqlResolver.request(john.id, repo.findById)
       ], { concurrency: "unbounded" })
 
-      Assert.equals(alice2.name, "Alice")
-      Assert.equals(john2.name, "John")
+      assert.deepStrictEqual(alice2.name, "Alice")
+      assert.deepStrictEqual(john2.name, "John")
     }).pipe(
       Effect.provide(MysqlDatabase.client)
     ), { timeout: 60_000 })
@@ -131,20 +130,20 @@ it.layer(MysqlDatabase.layer, { timeout: "90 seconds", excludeTestServices: true
       yield* sql`UPDATE soft_delete_users SET deletedAt = CURRENT_TIMESTAMP WHERE id = ${bob.id}`
 
       const aliceResult = yield* repo.findById(alice.id)
-      Assert.equals(aliceResult, new SoftDeleteUser({ id: alice.id, name: "Alice", deletedAt: null }))
+      assert.deepStrictEqual(aliceResult, new SoftDeleteUser({ id: alice.id, name: "Alice", deletedAt: null }))
 
       const error = yield* Effect.flip(repo.findById(bob.id))
-      Assert.isTrue(Cause.isNoSuchElementError(error))
+      assert.isTrue(Cause.isNoSuchElementError(error))
 
       yield* repo.delete(alice.id)
       const rows = yield* sql<
         { deletedAt: string | null }
       >`SELECT deletedAt FROM soft_delete_users WHERE id = ${alice.id}`
-      Assert.strictEquals(rows.length, 1)
-      Assert.notNull(rows[0]!.deletedAt)
+      assert.strictEqual(rows.length, 1)
+      assert.isNotNull(rows[0]!.deletedAt)
 
       const deletedError = yield* Effect.flip(repo.findById(alice.id))
-      Assert.isTrue(Cause.isNoSuchElementError(deletedError))
+      assert.isTrue(Cause.isNoSuchElementError(deletedError))
     }).pipe(
       Effect.provide(MysqlDatabase.client)
     ), { timeout: 60_000 })
@@ -165,20 +164,20 @@ it.layer(MysqlDatabase.layer, { timeout: "90 seconds", excludeTestServices: true
       yield* sql`UPDATE soft_delete_user_resolvers SET deletedAt = CURRENT_TIMESTAMP WHERE id = ${bob.id}`
 
       const aliceResult = yield* SqlResolver.request(alice.id, repo.findById)
-      Assert.equals(aliceResult, new SoftDeleteUser({ id: alice.id, name: "Alice", deletedAt: null }))
+      assert.deepStrictEqual(aliceResult, new SoftDeleteUser({ id: alice.id, name: "Alice", deletedAt: null }))
 
       const error = yield* Effect.flip(SqlResolver.request(bob.id, repo.findById))
-      Assert.isTrue(Cause.isNoSuchElementError(error))
+      assert.isTrue(Cause.isNoSuchElementError(error))
 
       yield* SqlResolver.request(alice.id, repo.delete)
       const rows = yield* sql<
         { deletedAt: string | null }
       >`SELECT deletedAt FROM soft_delete_user_resolvers WHERE id = ${alice.id}`
-      Assert.strictEquals(rows.length, 1)
-      Assert.notNull(rows[0]!.deletedAt)
+      assert.strictEqual(rows.length, 1)
+      assert.isNotNull(rows[0]!.deletedAt)
 
       const deletedError = yield* Effect.flip(SqlResolver.request(alice.id, repo.findById))
-      Assert.isTrue(Cause.isNoSuchElementError(deletedError))
+      assert.isTrue(Cause.isNoSuchElementError(deletedError))
     }).pipe(
       Effect.provide(MysqlDatabase.client)
     ), { timeout: 60_000 })
@@ -195,7 +194,7 @@ it.layer(MysqlDatabase.layer, { timeout: "90 seconds", excludeTestServices: true
 
       let result = yield* repo.insert(User.insert.make({ name: "Alice", age: 30 }))
       result = yield* repo.update(User.update.make({ ...result, name: "Bob" }))
-      Assert.equals(result, new User({ id: 1, name: "Bob", age: 30 }))
+      assert.deepStrictEqual(result, new User({ id: 1, name: "Bob", age: 30 }))
     }).pipe(
       Effect.provide(MysqlDatabase.client)
     ), { timeout: 60_000 })
@@ -212,7 +211,7 @@ it.layer(MysqlDatabase.layer, { timeout: "90 seconds", excludeTestServices: true
 
       let result = yield* repo.insert(User.insert.make({ name: "Alice", age: 30 }))
       result = yield* repo.update(User.update.make({ ...result, name: "Bob" }))
-      Assert.equals(result, new User({ id: 1, name: "Bob", age: 30 }))
+      assert.deepStrictEqual(result, new User({ id: 1, name: "Bob", age: 30 }))
     }).pipe(
       Effect.provide(MysqlDatabase.clientWithTransforms)
     ), { timeout: 60_000 })

@@ -1,6 +1,5 @@
 import * as StatusBar from "@effect/ui-native/kit/StatusBar"
-import { Assert } from "effect/testing"
-import { describe, it } from "vitest"
+import { assert, describe, it } from "vitest"
 import * as FakeDevice from "../utils/FakeDevice.ts"
 
 const setup = (os: string) => {
@@ -11,11 +10,11 @@ const setup = (os: string) => {
 
 describe("StatusBar", () => {
   it("reads height and sends platform-specific style and hidden arguments", async () => {
-    Assert.strictEquals(
+    assert.strictEqual(
       await FakeDevice.run(setup("android").device, StatusBar.height),
       24
     )
-    Assert.strictEquals(
+    assert.strictEqual(
       await FakeDevice.run(FakeDevice.make("unknown").device, StatusBar.height),
       0
     )
@@ -29,7 +28,7 @@ describe("StatusBar", () => {
       ios.device,
       StatusBar.SetHidden.make({ hidden: true, animation: "fade" }).effect
     )
-    Assert.equals(ios.calls, [
+    assert.deepStrictEqual(ios.calls, [
       ["setStyle", "light-content", true],
       ["setHidden", true, "fade"]
     ])
@@ -37,7 +36,7 @@ describe("StatusBar", () => {
     const android = setup("android")
     await FakeDevice.run(android.device, StatusBar.setStyle("default"))
     await FakeDevice.run(android.device, StatusBar.setHidden(true))
-    Assert.equals(android.calls, [
+    assert.deepStrictEqual(android.calls, [
       ["setStyle", "default"],
       ["setHidden", true]
     ])
@@ -54,18 +53,18 @@ describe("StatusBar", () => {
       fake.device,
       () => StatusBar.configure({ hidden: true })
     )
-    Assert.equals(fake.calls, [
+    assert.deepStrictEqual(fake.calls, [
       ["setStyle", "dark-content"],
       ["setStyle", "light-content"],
       ["setHidden", true]
     ])
     // Imperative updates apply once no configure overrides that field.
     await FakeDevice.run(fake.device, StatusBar.setStyle("default"))
-    Assert.equals(fake.calls.at(-1), ["setStyle", "light-content"])
+    assert.deepStrictEqual(fake.calls.at(-1), ["setStyle", "light-content"])
     await inner.close()
-    Assert.equals(fake.calls.at(-1), ["setHidden", false])
+    assert.deepStrictEqual(fake.calls.at(-1), ["setHidden", false])
     const before = fake.calls.length
     await outer.close()
-    Assert.equals(fake.calls.slice(before), [["setStyle", "default"]])
+    assert.deepStrictEqual(fake.calls.slice(before), [["setStyle", "default"]])
   })
 })

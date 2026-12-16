@@ -1,6 +1,6 @@
 import { describe, it } from "@effect/vitest"
-import { Equal, Hash, pipe, SemVer, SemVerRange } from "effect"
-import { Assert } from "effect/testing"
+import { assertFalse, assertTrue, deepStrictEqual, strictEqual, throws } from "@effect/vitest/utils"
+import { Equal, Hash, Option, pipe, Result, SemVer, SemVerRange } from "effect"
 
 const $ = SemVer.parseUnsafe
 const range = SemVerRange.parseUnsafe
@@ -22,9 +22,9 @@ describe("SemVerRange", () => {
         ["<=1.2.3-beta.1", "<=1.2.3-beta.1"]
       ] as const
     ) {
-      Assert.strictEquals(SemVerRange.format(range(input)), expected)
+      strictEqual(SemVerRange.format(range(input)), expected)
     }
-    Assert.isTrue(Equal.equals(SemVerRange.fromInputUnsafe("^1.2"), range("^1.2")))
+    assertTrue(Equal.equals(SemVerRange.fromInputUnsafe("^1.2"), range("^1.2")))
   })
 
   it("rejects invalid ranges", () => {
@@ -41,26 +41,26 @@ describe("SemVerRange", () => {
         "latest"
       ]
     ) {
-      Assert.isFailure(SemVerRange.parse(input), input)
+      assertTrue(Result.isFailure(SemVerRange.parse(input)), input)
     }
     const result = SemVerRange.parse("1.x.3")
-    Assert.isFailure(result)
-    Assert.isTrue(SemVer.isSemVerError(result.failure))
-    Assert.strictEquals(
+    assertTrue(Result.isFailure(result))
+    assertTrue(SemVer.isSemVerError(result.failure))
+    strictEqual(
       result.failure.message,
       `Invalid SemVer range "1.x.3": a version component cannot follow a wildcard, received "1.x.3"`
     )
-    Assert.throws(() => SemVerRange.fromInputUnsafe("^v1"))
+    throws(() => SemVerRange.fromInputUnsafe("^v1"))
   })
 
   it("compares ranges by normalized syntax", () => {
-    Assert.isTrue(SemVerRange.isSemVerRange(range("^1")))
-    Assert.isFalse(SemVerRange.isSemVerRange("^1"))
-    Assert.isTrue(Equal.equals(range("1.x || >=2"), range("1 || >= 2")))
-    Assert.strictEquals(Hash.hash(range("1.x")), Hash.hash(range("1")))
-    Assert.isFalse(Equal.equals(range("^1"), range("1")))
-    Assert.strictEquals(String(range("^1.2")), "SemVerRange(^1.2)")
-    Assert.equals(range("^1.2").toJSON(), { _id: "SemVerRange", value: "^1.2" })
+    assertTrue(SemVerRange.isSemVerRange(range("^1")))
+    assertFalse(SemVerRange.isSemVerRange("^1"))
+    assertTrue(Equal.equals(range("1.x || >=2"), range("1 || >= 2")))
+    strictEqual(Hash.hash(range("1.x")), Hash.hash(range("1")))
+    assertFalse(Equal.equals(range("^1"), range("1")))
+    strictEqual(String(range("^1.2")), "SemVerRange(^1.2)")
+    deepStrictEqual(range("^1.2").toJSON(), { _id: "SemVerRange", value: "^1.2" })
   })
 
   it("constructors build ranges from versions without build metadata", () => {
@@ -78,7 +78,7 @@ describe("SemVerRange", () => {
         [SemVerRange.any, "*"]
       ] as const
     ) {
-      Assert.isTrue(Equal.equals(built, range(expected)), expected)
+      assertTrue(Equal.equals(built, range(expected)), expected)
     }
   })
 
@@ -100,46 +100,46 @@ describe("SemVerRange", () => {
       ["* || ^1.2.3-beta.1", ["1.2.3-beta.2"], ["1.2.4-beta"]]
     ]
     for (const [input, included, excluded] of cases) {
-      for (const version of included) {
-        Assert.isTrue(SemVerRange.matches(range(input), $(version)), `${version} ${input}`)
-      }
-      for (const version of excluded) {
-        Assert.isFalse(SemVerRange.matches(range(input), $(version)), `${version} ${input}`)
-      }
+      for (const version of included) assertTrue(SemVerRange.matches(range(input), $(version)), `${version} ${input}`)
+      for (const version of excluded) assertFalse(SemVerRange.matches(range(input), $(version)), `${version} ${input}`)
     }
   })
 
   it("includePrerelease lets pre-releases match within bounds", () => {
     const options = { includePrerelease: true }
-    Assert.isTrue(SemVerRange.matches(range("^1.2.3"), $("1.5.0-rc.1"), options))
-    Assert.isTrue(SemVerRange.matches(range("1.x"), $("1.0.0-0"), options))
-    Assert.isFalse(SemVerRange.matches(range("^1.2.3"), $("2.0.0-0"), options))
-    Assert.isTrue(pipe(range("*"), SemVerRange.matches($("1.0.0-beta"), options)))
+    assertTrue(SemVerRange.matches(range("^1.2.3"), $("1.5.0-rc.1"), options))
+    assertTrue(SemVerRange.matches(range("1.x"), $("1.0.0-0"), options))
+    assertFalse(SemVerRange.matches(range("^1.2.3"), $("2.0.0-0"), options))
+    assertTrue(pipe(range("*"), SemVerRange.matches($("1.0.0-beta"), options)))
   })
 
   it("maxSatisfying / minSatisfying", () => {
     const versions = ["1.2.0", "1.4.1+a", "1.4.1+b", "2.0.0", "1.5.0-rc.1", "1.1.0"].map($)
     const caret = range("^1.2.0")
-    Assert.some(SemVerRange.maxSatisfying(caret, versions), versions[1])
-    Assert.some(SemVerRange.minSatisfying(caret, versions), versions[0])
-    Assert.some(pipe(caret, SemVerRange.maxSatisfying(versions, { includePrerelease: true })), versions[4])
-    Assert.isNone(SemVerRange.maxSatisfying(range("^3"), versions))
+    deepStrictEqual(SemVerRange.maxSatisfying(caret, versions), Option.some(versions[1]))
+    deepStrictEqual(SemVerRange.minSatisfying(caret, versions), Option.some(versions[0]))
+    deepStrictEqual(
+      pipe(caret, SemVerRange.maxSatisfying(versions, { includePrerelease: true })),
+      Option.some(versions[4])
+    )
+    deepStrictEqual(SemVerRange.maxSatisfying(range("^3"), versions), Option.none())
   })
 
   it("accepts SemVer.Input in place of versions", () => {
-    Assert.isTrue(Equal.equals(SemVerRange.caret("1.2.3+build"), range("^1.2.3")))
-    Assert.isTrue(
+    assertTrue(Equal.equals(SemVerRange.caret("1.2.3+build"), range("^1.2.3")))
+    assertTrue(
       Equal.equals(
         SemVerRange.between({ minimum: "1.0.0", maximum: { major: 2, minor: 0, patch: 0 } }),
         range(">=1.0.0 <=2.0.0")
       )
     )
-    Assert.isTrue(SemVerRange.matches(range("^1.2.3"), "1.5.0"))
-    Assert.isTrue(pipe(range("^1.2.3"), SemVerRange.matches({ major: 1, minor: 5, patch: 0 })))
-    Assert.some(SemVerRange.maxSatisfying(range("^1.2.0"), ["1.2.0", $("1.4.1"), "2.0.0"]), $("1.4.1"))
-    Assert.some(SemVerRange.minSatisfying(range("^1.2.0"), ["1.4.1", "1.2.0+b"]), $("1.2.0+b"))
-    const error = Assert.throws(() => SemVerRange.caret({ major: -1, minor: 0, patch: 0 }))
-    Assert.isTrue(SemVer.isSemVerError(error))
-    Assert.throws(() => SemVerRange.matches(range("*"), "1.2.3-"))
+    assertTrue(SemVerRange.matches(range("^1.2.3"), "1.5.0"))
+    assertTrue(pipe(range("^1.2.3"), SemVerRange.matches({ major: 1, minor: 5, patch: 0 })))
+    deepStrictEqual(SemVerRange.maxSatisfying(range("^1.2.0"), ["1.2.0", $("1.4.1"), "2.0.0"]), Option.some($("1.4.1")))
+    deepStrictEqual(SemVerRange.minSatisfying(range("^1.2.0"), ["1.4.1", "1.2.0+b"]), Option.some($("1.2.0+b")))
+    throws(() => SemVerRange.caret({ major: -1, minor: 0, patch: 0 }), (error) => {
+      assertTrue(SemVer.isSemVerError(error))
+    })
+    throws(() => SemVerRange.matches(range("*"), "1.2.3-"))
   })
 })

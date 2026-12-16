@@ -1,6 +1,7 @@
+import { assert } from "@effect/vitest"
 import { type JsonSchema, Schema, SchemaRepresentation } from "effect"
-import { Assert } from "effect/testing"
 import { describe, it } from "vitest"
+import { throws } from "../../utils/assert.ts"
 
 const options = { includeAnnotationKey: (key: string) => key.startsWith("x-") }
 
@@ -20,7 +21,7 @@ describe("JSON Schema import includeAnnotationKey", () => {
   it("ignores custom annotations by default and leaves standard annotations independent of selection", () => {
     const input = { type: "string", title: "Name", description: "A name", "x-sensitive": true }
     for (const options of [undefined, { includeAnnotationKey: () => false }]) {
-      Assert.equals(fromJsonSchema(input, options).ast.annotations, {
+      assert.deepStrictEqual(fromJsonSchema(input, options).ast.annotations, {
         title: "Name",
         description: "A name"
       })
@@ -49,9 +50,9 @@ describe("JSON Schema import includeAnnotationKey", () => {
       "x-bigint": 1n,
       "x-cycle": cyclic
     }
-    Assert.equals(fromJsonSchema(input, options).ast.annotations, metadata)
-    Assert.equals(roundTrip(input), { type: "string", ...metadata })
-    Assert.equals(
+    assert.deepStrictEqual(fromJsonSchema(input, options).ast.annotations, metadata)
+    assert.deepStrictEqual(roundTrip(input), { type: "string", ...metadata })
+    assert.deepStrictEqual(
       fromJsonSchema(input, {
         includeAnnotationKey: (key) => key === "markdownDescription"
       }).ast.annotations,
@@ -107,12 +108,12 @@ describe("JSON Schema import includeAnnotationKey", () => {
         return true
       }
     })
-    Assert.equals(keys, ["x-sensitive"])
-    Assert.equals(schema.ast.annotations, { description: "name", "x-sensitive": true })
+    assert.deepStrictEqual(keys, ["x-sensitive"])
+    assert.deepStrictEqual(schema.ast.annotations, { description: "name", "x-sensitive": true })
     const is = Schema.is(schema)
-    Assert.isTrue(is("Alice"))
-    Assert.isFalse(is(""))
-    Assert.isFalse(is(1))
+    assert.isTrue(is("Alice"))
+    assert.isFalse(is(""))
+    assert.isFalse(is(1))
   })
 
   it("handles own __proto__ metadata without changing prototypes and ignores inherited keys", () => {
@@ -122,11 +123,11 @@ describe("JSON Schema import includeAnnotationKey", () => {
     }
     Object.setPrototypeOf(input, { "x-inherited": true })
     const schema = fromJsonSchema(input, { includeAnnotationKey: () => true })
-    Assert.equals(schema.ast.annotations, JSON.parse("{\"__proto__\":{\"sensitive\":true}}"))
-    Assert.strictEquals(Object.getPrototypeOf(schema.ast.annotations), Object.prototype)
+    assert.deepStrictEqual(schema.ast.annotations, JSON.parse("{\"__proto__\":{\"sensitive\":true}}"))
+    assert.strictEqual(Object.getPrototypeOf(schema.ast.annotations), Object.prototype)
     const output = Schema.toJsonSchemaDocument(schema, { includeAnnotationKey: () => true }).schema
-    Assert.equals(output, JSON.parse("{\"type\":\"string\",\"__proto__\":{\"sensitive\":true}}"))
-    Assert.strictEquals(Object.getPrototypeOf(output), Object.prototype)
+    assert.deepStrictEqual(output, JSON.parse("{\"type\":\"string\",\"__proto__\":{\"sensitive\":true}}"))
+    assert.strictEqual(Object.getPrototypeOf(output), Object.prototype)
   })
 
   it("selects from the onEnter result and treats metadata values as opaque", () => {
@@ -139,20 +140,20 @@ describe("JSON Schema import includeAnnotationKey", () => {
         return { type: schema.type, "x-after": metadata }
       }
     })
-    Assert.strictEquals(visited.length, 1)
-    Assert.equals(schema.ast.annotations, { "x-after": metadata })
+    assert.strictEqual(visited.length, 1)
+    assert.deepStrictEqual(schema.ast.annotations, { "x-after": metadata })
   })
 
   it("propagates predicate exceptions unchanged", () => {
     const cause = new Error("annotation selection failed")
-    const error = Assert.throws(() =>
+    throws(() =>
       fromJsonSchema({ type: "string", "x-sensitive": true }, {
         includeAnnotationKey: () => {
           throw cause
         }
-      })
-    )
-    Assert.strictEquals(error, cause)
+      }), (error: unknown) => {
+      assert.strictEqual(error, cause)
+    })
   })
 
   it("keeps metadata at nested property, item, and union member locations", () => {
@@ -174,14 +175,14 @@ describe("JSON Schema import includeAnnotationKey", () => {
       additionalProperties: false,
       "x-record": true
     }
-    Assert.equals(roundTrip(input), { ...input, additionalProperties: true })
+    assert.deepStrictEqual(roundTrip(input), { ...input, additionalProperties: true })
   })
 
   it("retains custom metadata when constraints simplify to literals in either order", () => {
     const constraint = { type: "string", minLength: 1, "x-sensitive": true }
     const literal = { const: "hello" }
     for (const allOf of [[constraint, literal], [literal, constraint]]) {
-      Assert.equals(roundTrip({ type: "string", allOf }), {
+      assert.deepStrictEqual(roundTrip({ type: "string", allOf }), {
         type: "string",
         enum: ["hello"],
         "x-sensitive": true
@@ -197,13 +198,13 @@ describe("JSON Schema import includeAnnotationKey", () => {
         { type: "string", minLength: 1, description: "nonempty", "x-source": "inner", "x-sensitive": true }
       ]
     }, options)
-    Assert.equals(schema.ast.annotations, { "x-source": "inner", "x-sensitive": true })
-    Assert.strictEquals(schema.ast.checks?.[0].annotations?.description, "nonempty")
-    Assert.isUndefined(schema.ast.checks?.[0].annotations?.["x-sensitive"])
+    assert.deepStrictEqual(schema.ast.annotations, { "x-source": "inner", "x-sensitive": true })
+    assert.strictEqual(schema.ast.checks?.[0].annotations?.description, "nonempty")
+    assert.isUndefined(schema.ast.checks?.[0].annotations?.["x-sensitive"])
   })
 
   it("retains metadata through deduplicated checks and uses the existing merge precedence", () => {
-    Assert.equals(
+    assert.deepStrictEqual(
       roundTrip({
         type: "number",
         allOf: [
@@ -217,7 +218,7 @@ describe("JSON Schema import includeAnnotationKey", () => {
   })
 
   it("preserves metadata in schema dependencies of nested check groups", () => {
-    Assert.equals(
+    assert.deepStrictEqual(
       roundTrip({
         type: "object",
         allOf: [{
@@ -242,7 +243,7 @@ describe("JSON Schema import includeAnnotationKey", () => {
   })
 
   it("merges metadata on duplicate literal alternatives that survive an intersection", () => {
-    Assert.equals(
+    assert.deepStrictEqual(
       roundTrip({
         allOf: [
           { enum: ["a", "b"] },
@@ -260,7 +261,7 @@ describe("JSON Schema import includeAnnotationKey", () => {
   })
 
   it("discards metadata on eliminated alternatives without lifting it to the surviving value", () => {
-    Assert.equals(
+    assert.deepStrictEqual(
       roundTrip({
         type: "string",
         anyOf: [
@@ -273,7 +274,7 @@ describe("JSON Schema import includeAnnotationKey", () => {
   })
 
   it("discards metadata on unreachable tuple elements", () => {
-    Assert.equals(
+    assert.deepStrictEqual(
       roundTrip({
         allOf: [
           { type: "array", prefixItems: [{ type: "string", "x-discarded": true }], items: false },
@@ -298,7 +299,7 @@ describe("JSON Schema import includeAnnotationKey", () => {
           schema: { allOf },
           definitions: { Unused: { not: { type: "string" } } }
         }, importOptions)
-        Assert.equals(Schema.toJsonSchemaDocument(schema, options), {
+        assert.deepStrictEqual(Schema.toJsonSchemaDocument(schema, options), {
           dialect: "draft-2020-12",
           schema: empty,
           definitions: {}
@@ -325,11 +326,11 @@ describe("JSON Schema import includeAnnotationKey", () => {
       ],
       definitions: { A: { $ref: "#/$defs/A" } }
     }, options)
-    Assert.equals(Schema.toJsonSchemaDocument(schemas[0], options).schema, {
+    assert.deepStrictEqual(Schema.toJsonSchemaDocument(schemas[0], options).schema, {
       type: "array",
       items: false
     })
-    Assert.strictEquals(schemas[1].ast._tag, "Suspend")
+    assert.strictEqual(schemas[1].ast._tag, "Suspend")
   })
 
   it("preserves shared definition metadata and keeps reference-local annotations isolated", () => {
@@ -346,14 +347,14 @@ describe("JSON Schema import includeAnnotationKey", () => {
       }
     }, {
       includeAnnotationKey: (key) => {
-        Assert.notStrictEquals(key, "x-unused")
+        assert.notStrictEqual(key, "x-unused")
         return options.includeAnnotationKey(key)
       }
     })
-    Assert.equals(schemas[0].ast.annotations, { "x-local": true })
-    Assert.strictEquals(Schema.toJsonSchemaDocument(schemas[0], options).definitions.Name["x-definition"], true)
-    Assert.equals(schemas[1].ast.annotations, { identifier: "Name", "x-definition": true })
-    Assert.equals(schemas[2].ast.annotations, { "x-array": true })
-    Assert.strictEquals(Schema.toJsonSchemaDocument(schemas[2], options).definitions.Name["x-definition"], true)
+    assert.deepStrictEqual(schemas[0].ast.annotations, { "x-local": true })
+    assert.strictEqual(Schema.toJsonSchemaDocument(schemas[0], options).definitions.Name["x-definition"], true)
+    assert.deepStrictEqual(schemas[1].ast.annotations, { identifier: "Name", "x-definition": true })
+    assert.deepStrictEqual(schemas[2].ast.annotations, { "x-array": true })
+    assert.strictEqual(Schema.toJsonSchemaDocument(schemas[2], options).definitions.Name["x-definition"], true)
   })
 })

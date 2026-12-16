@@ -1,6 +1,5 @@
-import { afterAll, beforeAll, beforeEach, describe, it, vi } from "@effect/vitest"
+import { afterAll, assert, beforeAll, beforeEach, describe, it, vi } from "@effect/vitest"
 import { Effect, Layer } from "effect"
-import { Assert } from "effect/testing"
 
 const pendingReleases: Array<Promise<void>> = []
 
@@ -41,8 +40,8 @@ for (const mode of ["effect", "live"] as const) {
 
     it("awaits the finalizer before starting the next test", () => {
       events.push("next:start")
-      Assert.isTrue(signal?.aborted)
-      Assert.equals(events, ["test:acquired", "test:release:start", "test:release:end", "next:start"])
+      assert.isTrue(signal?.aborted)
+      assert.deepStrictEqual(events, ["test:acquired", "test:release:start", "test:release:end", "next:start"])
     })
   })
 }
@@ -66,7 +65,7 @@ describe("it.effect timeout finalizer defects", { concurrent: false }, () => {
     }), { timeout: 75 })
 
   it("reports the finalizer defect", () => {
-    Assert.isTrue(logged.some((line) => line.includes("finalizer failed")))
+    assert.isTrue(logged.some((line) => line.includes("finalizer failed")))
   })
 })
 
@@ -85,7 +84,7 @@ describe("beforeEach timeout finalizers", { concurrent: false }, () => {
 
   it("awaits the finalizer before starting the next test", () => {
     events.push("next:start")
-    Assert.equals(events, ["hook:acquired", "hook:release:start", "hook:release:end", "next:start"])
+    assert.deepStrictEqual(events, ["hook:acquired", "hook:release:start", "hook:release:end", "next:start"])
   })
 })
 
@@ -100,7 +99,7 @@ describe("beforeEach teardown timeout finalizers", { concurrent: false }, () => 
 
   it("awaits the finalizer before starting the next test", () => {
     events.push("next:start")
-    Assert.equals(events, ["hook:acquired", "hook:release:start", "hook:release:end", "next:start"])
+    assert.deepStrictEqual(events, ["hook:acquired", "hook:release:start", "hook:release:end", "next:start"])
   })
 })
 
@@ -109,7 +108,7 @@ describe("beforeEach teardown timeout finalizers", { concurrent: false }, () => 
 const expectBeforeAllFailure = (message: string) =>
   // oxlint-disable-next-line no-empty-pattern
   afterAll(({}, suite) => {
-    Assert.includes(suite.result?.errors?.map((error) => error.message).join("\n") ?? "", message)
+    assert.include(suite.result?.errors?.map((error) => error.message).join("\n"), message)
     suite.result!.state = "pass"
     suite.result!.errors = []
   })
@@ -143,7 +142,7 @@ describe("beforeAll failure finalizers", { concurrent: false }, () => {
 
   it("awaits the finalizers before starting the next test", () => {
     events.push("next:start")
-    Assert.equals(events, [
+    assert.deepStrictEqual(events, [
       "failed:acquired",
       "failed:release:start",
       "failed:release:end",
@@ -208,7 +207,7 @@ for (const hooks of ["stack", "list", "parallel"] as const) {
 
     it("releases after the suite's afterAll hooks, within the hook's timeout", () => {
       events.push("next:start")
-      Assert.equals(events, [
+      assert.deepStrictEqual(events, [
         "ordered:acquired",
         "afterAll",
         "ordered:cleanup",
@@ -239,7 +238,7 @@ describe("it.effect timeout retry finalizers", { concurrent: false }, () => {
       // Before Vitest 5.1.1, the inherited aborted signal would interrupt this assertion.
       return Effect.sync(() => {
         events.push("retry:start")
-        Assert.equals(events, [
+        assert.deepStrictEqual(events, [
           "attempt1:acquired",
           "attempt1:release:start",
           "attempt1:release:end",
@@ -255,8 +254,8 @@ describe("it.effect timeout retry finalizers", { concurrent: false }, () => {
 
   it("completes a genuine retry before starting the next test", () => {
     events.push("next:start")
-    Assert.strictEquals(attempts, 2)
-    Assert.equals(events, [
+    assert.strictEqual(attempts, 2)
+    assert.deepStrictEqual(events, [
       "attempt1:acquired",
       "attempt1:release:start",
       "attempt1:release:end",
@@ -281,8 +280,8 @@ describe("it.layer timeout finalizers", { concurrent: false, retry: 0, repeats: 
 
   it("awaits both test and layer finalizers before starting the next test", () => {
     events.push("next:start")
-    Assert.isTrue(signal?.aborted)
-    Assert.equals(events, [
+    assert.isTrue(signal?.aborted)
+    assert.deepStrictEqual(events, [
       "layer:acquired",
       "test:acquired",
       "test:release:start",
@@ -306,7 +305,7 @@ describe("it.layer release timeout", { concurrent: false }, () => {
   })
 
   it("releases within the layer's timeout", () => {
-    Assert.equals(events, ["layer:acquired", "layer:release:start", "layer:release:end"])
+    assert.deepStrictEqual(events, ["layer:acquired", "layer:release:start", "layer:release:end"])
   })
 })
 

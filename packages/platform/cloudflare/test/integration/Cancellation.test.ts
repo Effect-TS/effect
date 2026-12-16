@@ -1,6 +1,5 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Assert } from "effect/testing"
 import { makeCluster } from "./harness.ts"
 
 describe("Cloudflare cluster integration | Cancellation", () => {
@@ -11,9 +10,9 @@ describe("Cloudflare cluster integration | Cancellation", () => {
         const cluster = yield* makeCluster
         const result = yield* cluster.fetchJson("/serial/cancel?id=one")
 
-        Assert.strictEquals(result.interrupted, 1, "The client interrupt did not reach the in-flight entity handler")
-        Assert.strictEquals(result.completed, 0, "The interrupted handler still ran to completion")
-        Assert.strictEquals(
+        assert.strictEqual(result.interrupted, 1, "The client interrupt did not reach the in-flight entity handler")
+        assert.strictEqual(result.completed, 0, "The interrupted handler still ran to completion")
+        assert.strictEqual(
           result.quick,
           "ok",
           "The entity leaked its concurrency permit after the handler was interrupted"
@@ -27,12 +26,12 @@ describe("Cloudflare cluster integration | Cancellation", () => {
       const cluster = yield* makeCluster
       const result = yield* cluster.fetchJson("/serial/uninterruptible?id=one")
 
-      Assert.strictEquals(
+      assert.strictEqual(
         result.completed,
         1,
         "The Uninterruptible handler was interrupted instead of running to completion"
       )
-      Assert.strictEquals(
+      assert.strictEqual(
         result.quick,
         "ok",
         "The entity leaked its concurrency permit after the Uninterruptible handler finished"

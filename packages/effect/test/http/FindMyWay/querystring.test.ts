@@ -1,11 +1,10 @@
-import { it } from "@effect/vitest"
+import { assert, it } from "@effect/vitest"
 import { FindMyWay as Router } from "effect/http"
-import { Assert } from "effect/testing"
 
 it("should sanitize the url - query", () => {
   const router = Router.make<boolean>()
   router.on("GET", "/test", true)
-  Assert.equals(
+  assert.deepStrictEqual(
     router.find("GET", "/test?hello=world")?.searchParams,
     { hello: "world" }
   )
@@ -16,7 +15,7 @@ it("should sanitize the url - hash", () => {
 
   router.on("GET", "/test", true)
 
-  Assert.equals(router.find("GET", "/test#hello")?.searchParams, {
+  assert.deepStrictEqual(router.find("GET", "/test#hello")?.searchParams, {
     hello: ""
   })
 })
@@ -24,7 +23,7 @@ it("should sanitize the url - hash", () => {
 it("handles path and query separated by ;", () => {
   const router = Router.make<boolean>()
   router.on("GET", "/test", true)
-  Assert.equals(
+  assert.deepStrictEqual(
     router.find("GET", "/test;jsessionid=123456")?.searchParams,
     { jsessionid: "123456" }
   )
@@ -33,7 +32,7 @@ it("handles path and query separated by ;", () => {
 it("handles %", () => {
   const router = Router.make<boolean>()
   router.on("GET", "/test", true)
-  Assert.equals(router.find("GET", "/test?%")?.searchParams, {
+  assert.deepStrictEqual(router.find("GET", "/test?%")?.searchParams, {
     "%": ""
   })
 })
@@ -42,8 +41,8 @@ it("normalizes duplicate path slashes without changing query slashes", () => {
   const router = Router.make<boolean>()
   router.on("GET", "/user/:id", true)
   const result = router.find("GET", "//user//1?u=https://x.com/y")
-  Assert.equals(result?.params, { id: "1" })
-  Assert.equals(result?.searchParams, { u: "https://x.com/y" })
+  assert.deepStrictEqual(result?.params, { id: "1" })
+  assert.deepStrictEqual(result?.searchParams, { u: "https://x.com/y" })
 })
 
 it("decodes percent-heavy parameters exactly once without changing query boundaries", () => {
@@ -53,12 +52,12 @@ it("decodes percent-heavy parameters exactly once without changing query boundar
   const decoded = "%".repeat(50_000) + "%2F/é %"
   for (const delimiter of ["?", "#", ";"]) {
     const result = router.find("GET", "/test/" + encoded + delimiter + "value=%2525")
-    Assert.strictEquals(result?.handler, true)
-    Assert.equals(result?.params, { id: decoded })
-    Assert.equals(result?.searchParams, { value: "%25" })
+    assert.strictEqual(result?.handler, true)
+    assert.deepStrictEqual(result?.params, { id: decoded })
+    assert.deepStrictEqual(result?.searchParams, { value: "%25" })
   }
-  Assert.equals(router.find("GET", "/test/" + encoded)?.params, { id: decoded })
-  Assert.isUndefined(router.find("GET", "/test/" + encoded + "%zz"))
+  assert.deepStrictEqual(router.find("GET", "/test/" + encoded)?.params, { id: decoded })
+  assert.strictEqual(router.find("GET", "/test/" + encoded + "%zz"), undefined)
 })
 
 it("keeps ; in the path when useSemicolonDelimiter is false", () => {
@@ -66,8 +65,8 @@ it("keeps ; in the path when useSemicolonDelimiter is false", () => {
   router.on("GET", "/test", "static")
   router.on("GET", "/test/:id", "param")
 
-  Assert.isUndefined(router.find("GET", "/test;jsessionid=123456"))
-  Assert.equals(router.find("GET", "/test/a;v=1?x=1;y=2"), {
+  assert.isUndefined(router.find("GET", "/test;jsessionid=123456"))
+  assert.deepStrictEqual(router.find("GET", "/test/a;v=1?x=1;y=2"), {
     handler: "param",
     params: { id: "a;v=1" },
     searchParams: { x: "1;y=2" }
@@ -95,30 +94,30 @@ it("matches static segments literally when decodeStaticPath is false", () => {
       ["/café", "/caf%C3%A9"]
     ] as const
   ) {
-    Assert.isUndefined(findLiteral(route, url), url)
+    assert.isUndefined(findLiteral(route, url), url)
   }
-  Assert.defined(findLiteral("/internal/signing/submit", "/internal/signing/submit"))
-  Assert.defined(findLiteral("/caf%C3%A9", "/caf%C3%A9"))
-  Assert.defined(findLiteral("/caf%C3%A9", "/caf%c3%a9"))
+  assert.isDefined(findLiteral("/internal/signing/submit", "/internal/signing/submit"))
+  assert.isDefined(findLiteral("/caf%C3%A9", "/caf%C3%A9"))
+  assert.isDefined(findLiteral("/caf%C3%A9", "/caf%c3%a9"))
 })
 
 it("decodes parameters once when decodeStaticPath is false", () => {
-  Assert.equals(findLiteral("/keys/:id", "/keys/a%2Fb%20caf%C3%A9")?.params, { id: "a/b café" })
-  Assert.equals(findLiteral("/keys/:id", "/keys/%252f")?.params, { id: "%2f" })
-  Assert.equals(findLiteral("/a/:a/b/:b", "/a/x%20y/b/c%2Fd")?.params, { a: "x y", b: "c/d" })
-  Assert.equals(findLiteral("/files/*", "/files/a%2Fb/c%20d")?.params, { "*": "a/b/c d" })
-  Assert.equals(findLiteral("/files/:name.png", "/files/a%2Epng")?.params, { name: "a" })
-  Assert.equals(findLiteral("/files/pre-:name.png", "/files/pre-a%2Epng")?.params, { name: "a" })
-  Assert.equals(findLiteral("/files/pre*", "/files/prex%2Fy")?.params, { "*": "x/y" })
-  Assert.equals(findLiteral("/n/:id(^\\d+$)", "/n/%31%32")?.params, { id: "12" })
-  Assert.isUndefined(findLiteral("/slugs/:slug([^.]+)", "/slugs/a%2Eb"))
+  assert.deepStrictEqual(findLiteral("/keys/:id", "/keys/a%2Fb%20caf%C3%A9")?.params, { id: "a/b café" })
+  assert.deepStrictEqual(findLiteral("/keys/:id", "/keys/%252f")?.params, { id: "%2f" })
+  assert.deepStrictEqual(findLiteral("/a/:a/b/:b", "/a/x%20y/b/c%2Fd")?.params, { a: "x y", b: "c/d" })
+  assert.deepStrictEqual(findLiteral("/files/*", "/files/a%2Fb/c%20d")?.params, { "*": "a/b/c d" })
+  assert.deepStrictEqual(findLiteral("/files/:name.png", "/files/a%2Epng")?.params, { name: "a" })
+  assert.deepStrictEqual(findLiteral("/files/pre-:name.png", "/files/pre-a%2Epng")?.params, { name: "a" })
+  assert.deepStrictEqual(findLiteral("/files/pre*", "/files/prex%2Fy")?.params, { "*": "x/y" })
+  assert.deepStrictEqual(findLiteral("/n/:id(^\\d+$)", "/n/%31%32")?.params, { id: "12" })
+  assert.isUndefined(findLiteral("/slugs/:slug([^.]+)", "/slugs/a%2Eb"))
 })
 
 it("applies maxParamLength to decoded parameters when decodeStaticPath is false", () => {
-  Assert.equals(findLiteral("/keys/:id", "/keys/%41%42%43%44%45%46%47%48")?.params, { id: "ABCDEFGH" })
-  Assert.isUndefined(findLiteral("/keys/:id", "/keys/%41%42%43%44%45%46%47%48%49"))
-  Assert.equals(findLiteral("/n/:id(^\\w+$)", "/n/%41%42%43%44%45%46%47%48")?.params, { id: "ABCDEFGH" })
-  Assert.isUndefined(findLiteral("/n/:id(^\\w+$)", "/n/%41%42%43%44%45%46%47%48%49"))
+  assert.deepStrictEqual(findLiteral("/keys/:id", "/keys/%41%42%43%44%45%46%47%48")?.params, { id: "ABCDEFGH" })
+  assert.isUndefined(findLiteral("/keys/:id", "/keys/%41%42%43%44%45%46%47%48%49"))
+  assert.deepStrictEqual(findLiteral("/n/:id(^\\w+$)", "/n/%41%42%43%44%45%46%47%48")?.params, { id: "ABCDEFGH" })
+  assert.isUndefined(findLiteral("/n/:id(^\\w+$)", "/n/%41%42%43%44%45%46%47%48%49"))
 })
 
 it("treats malformed escapes in parameters as a miss when decodeStaticPath is false", () => {
@@ -129,32 +128,32 @@ it("treats malformed escapes in parameters as a miss when decodeStaticPath is fa
       ["/files/*", "/files/a/%zz"]
     ] as const
   ) {
-    Assert.isUndefined(findLiteral(route, url), url)
+    assert.isUndefined(findLiteral(route, url), url)
   }
   // A literal % before the parameter is route text, not part of the decoded value.
-  Assert.equals(findLiteral("/files/100%:id", "/files/100%a")?.params, { id: "a" })
-  Assert.isUndefined(findLiteral("/files/100%:id", "/files/100%%zz"))
+  assert.deepStrictEqual(findLiteral("/files/100%:id", "/files/100%a")?.params, { id: "a" })
+  assert.isUndefined(findLiteral("/files/100%:id", "/files/100%%zz"))
 
   const router = Router.make<string>({ decodeStaticPath: false })
   router.on("GET", "/en/:page", "page")
   router.on("GET", "/:lang/100%", "percent")
-  Assert.equals(router.find("GET", "/en/100%")?.params, { lang: "en" })
+  assert.deepStrictEqual(router.find("GET", "/en/100%")?.params, { lang: "en" })
 })
 
 it("applies each path option independently", () => {
   const literal = Router.make<true>({ decodeStaticPath: false })
   literal.on("GET", "/internal/signing", true)
-  Assert.defined(literal.find("GET", "/INTERNAL//signing/;v=1"))
-  Assert.isUndefined(literal.find("GET", "/internal/%73igning"))
+  assert.isDefined(literal.find("GET", "/INTERNAL//signing/;v=1"))
+  assert.isUndefined(literal.find("GET", "/internal/%73igning"))
 
   const semicolon = Router.make<true>({ useSemicolonDelimiter: false })
   semicolon.on("GET", "/internal/signing", true)
-  Assert.defined(semicolon.find("GET", "/INTERNAL//%73igning/"))
-  Assert.isUndefined(semicolon.find("GET", "/internal/signing;v=1"))
+  assert.isDefined(semicolon.find("GET", "/INTERNAL//%73igning/"))
+  assert.isUndefined(semicolon.find("GET", "/internal/signing;v=1"))
 
   const defaults = Router.make<true>({ decodeStaticPath: undefined, useSemicolonDelimiter: undefined })
   defaults.on("GET", "/internal/signing", true)
-  Assert.defined(defaults.find("GET", "/internal/%73igning;v=1"))
+  assert.isDefined(defaults.find("GET", "/internal/%73igning;v=1"))
 })
 
 it("strictConfig only matches the registered path", () => {
@@ -162,8 +161,8 @@ it("strictConfig only matches the registered path", () => {
   router.on("GET", "/internal/signing/submit", true)
   router.on("GET", "/caf%C3%A9", true)
 
-  Assert.defined(router.find("GET", "/internal/signing/submit?x=1"))
-  Assert.defined(router.find("GET", "/caf%C3%A9"))
+  assert.isDefined(router.find("GET", "/internal/signing/submit?x=1"))
+  assert.isDefined(router.find("GET", "/caf%C3%A9"))
   for (
     const url of [
       "/internal/SIGNING/submit",
@@ -174,6 +173,6 @@ it("strictConfig only matches the registered path", () => {
       "/caf%c3%a9"
     ]
   ) {
-    Assert.isUndefined(router.find("GET", url), url)
+    assert.isUndefined(router.find("GET", url), url)
   }
 })

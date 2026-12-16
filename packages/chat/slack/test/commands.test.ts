@@ -5,14 +5,13 @@
  * provenance.
  */
 import * as SlackChat from "@effect/chat-slack/SlackChat"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import * as Chat from "effect/chat/Chat"
 import * as ChatInteraction from "effect/chat/ChatInteraction"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as Option from "effect/Option"
-import { Assert } from "effect/testing"
 import { authTest, fixture, makeFake, slackLayer, team } from "./utils.ts"
 
 const recorded = fixture("commands")
@@ -66,18 +65,18 @@ describe("recorded slash commands", () => {
       const fake = makeFake({ "auth.test": authTest })
       for (const what of ["private", "public", "mention", "defer"]) {
         const answer = yield* interact(fake, recorded.commands[what])
-        Assert.equals(answer, recorded.answers[what] ?? undefined, what)
+        assert.deepStrictEqual(answer, recorded.answers[what] ?? undefined, what)
       }
     }))
 
   it("takes a click on a private answer, which has no message, from its container", () => {
     const payload = recorded.clicks.privateAnswer
-    Assert.isFalse("message" in payload)
+    assert.isFalse("message" in payload)
     const click = normalize(payload)
-    Assert.strictEquals(click._tag, "ButtonClicked")
+    assert.strictEqual(click._tag, "ButtonClicked")
     // The id names where the click came from. chat.update on it answered
     // message_not_found: a private answer is not a message Chat can reach.
-    Assert.equals([click.id, (click as ChatInteraction.ButtonClicked).messageId, click.thread.id], [
+    assert.deepStrictEqual([click.id, (click as ChatInteraction.ButtonClicked).messageId, click.thread.id], [
       "cap-ack",
       payload.container.message_ts,
       `${team}/${channel}`
@@ -105,12 +104,12 @@ describe("recorded slash commands", () => {
       const ok = followUp(recorded.responseUrl.followUp.response)
       yield* ok.sent
       const [{ params: { url, ...body } }] = ok.fake.called("response_url")
-      Assert.strictEquals(url, new URL((command.raw as any).response_url).href)
-      Assert.equals(body, recorded.responseUrl.followUp.request)
+      assert.strictEqual(url, new URL((command.raw as any).response_url).href)
+      assert.deepStrictEqual(body, recorded.responseUrl.followUp.request)
 
       for (const answer of [recorded.responseUrl.spent.response, recorded.responseUrl.expired.responses[0]]) {
         const error = yield* Effect.flip(followUp(answer).sent)
-        Assert.equals([error.op, error.reason._tag, error.reason.detail, (error.reason as any).cause], [
+        assert.deepStrictEqual([error.op, error.reason._tag, error.reason.detail, (error.reason as any).cause], [
           "followUp",
           "NotFound",
           "interaction_expired",

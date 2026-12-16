@@ -1,9 +1,8 @@
 import { TypeSafeClient, TypeSafeDecisionModel } from "@effect/ai-typesafe"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Layer, Redacted, Schema } from "effect"
 import { Decision, DecisionModel, Model } from "effect/ai"
 import { HttpClient, type HttpClientError, type HttpClientRequest, HttpClientResponse } from "effect/http"
-import { Assert } from "effect/testing"
 
 const Ticket = Schema.Struct({
   message: Schema.String,
@@ -108,8 +107,8 @@ describe("TypeSafeDecisionModel", () => {
         ))
       )
 
-      Assert.strictEquals(answers.neutral3.label, "neutral")
-      Assert.closeTo(Object.values(answers.neutral3.probabilities).reduce((sum, value) => sum + value, 0), 1, 1e-6)
+      assert.strictEqual(answers.neutral3.label, "neutral")
+      assert.closeTo(Object.values(answers.neutral3.probabilities).reduce((sum, value) => sum + value, 0), 1, 1e-6)
     }))
 
   it.effect("normalizes rounded score probabilities", () =>
@@ -130,7 +129,7 @@ describe("TypeSafeDecisionModel", () => {
           }))
         ))
       )
-      Assert.closeTo(Object.values(answers.score.probabilities).reduce((sum, value) => sum + value, 0), 1, 1e-6)
+      assert.closeTo(Object.values(answers.score.probabilities).reduce((sum, value) => sum + value, 0), 1, 1e-6)
     }))
 
   it.effect("rejects a distribution outside two-decimal rounding", () =>
@@ -149,7 +148,7 @@ describe("TypeSafeDecisionModel", () => {
         )),
         Effect.flip
       )
-      Assert.strictEquals(error.reason._tag, "InvalidOutputError")
+      assert.strictEqual(error.reason._tag, "InvalidOutputError")
     }))
 
   for (
@@ -177,7 +176,7 @@ describe("TypeSafeDecisionModel", () => {
           )),
           Effect.flip
         )
-        Assert.strictEquals(error.reason._tag, reason)
+        assert.strictEqual(error.reason._tag, reason)
       }))
   }
 
@@ -194,7 +193,7 @@ describe("TypeSafeDecisionModel", () => {
         Effect.provide(makeClientLayer((request) =>
           Effect.gen(function*() {
             const { questions } = yield* getRequestBody(request)
-            Assert.equals(questions.urgent, {
+            assert.deepStrictEqual(questions.urgent, {
               type: "noul",
               instructions: "Needs action now"
             })
@@ -208,7 +207,7 @@ describe("TypeSafeDecisionModel", () => {
         ))
       )
 
-      Assert.equals(answers.urgent, { probability: 0.75 })
+      assert.deepStrictEqual(answers.urgent, { probability: 0.75 })
     }))
 
   for (const key of ["__proto__", "constructor", "toString"]) {
@@ -230,11 +229,11 @@ describe("TypeSafeDecisionModel", () => {
               const { questions } = yield* getRequestBody(request)
               const criteria = questions.category.criteria
 
-              Assert.isTrue(Object.hasOwn(criteria, key))
-              Assert.isTrue(Object.getOwnPropertyDescriptor(criteria, key)?.enumerable)
-              Assert.equals(Object.keys(criteria), [key, "ordinary"])
-              Assert.strictEquals(criteria[key], "Special category")
-              Assert.strictEquals(Object.getPrototypeOf(criteria), Object.prototype)
+              assert.isTrue(Object.hasOwn(criteria, key))
+              assert.isTrue(Object.getOwnPropertyDescriptor(criteria, key)?.enumerable)
+              assert.deepStrictEqual(Object.keys(criteria), [key, "ordinary"])
+              assert.strictEqual(criteria[key], "Special category")
+              assert.strictEqual(Object.getPrototypeOf(criteria), Object.prototype)
 
               return jsonResponse(request, {
                 model: "jev-latest",
@@ -252,12 +251,12 @@ describe("TypeSafeDecisionModel", () => {
         )
         const { label, probabilities } = answers.category
 
-        Assert.isTrue(Object.hasOwn(probabilities, key))
-        Assert.isTrue(Object.getOwnPropertyDescriptor(probabilities, key)?.enumerable)
-        Assert.equals(Object.keys(probabilities), [key, "ordinary"])
-        Assert.equals(probabilities, { [key]: 0.75, ordinary: 0.25 })
-        Assert.strictEquals(label, key)
-        Assert.isNull(Object.getPrototypeOf(probabilities))
+        assert.isTrue(Object.hasOwn(probabilities, key))
+        assert.isTrue(Object.getOwnPropertyDescriptor(probabilities, key)?.enumerable)
+        assert.deepStrictEqual(Object.keys(probabilities), [key, "ordinary"])
+        assert.deepStrictEqual(probabilities, { [key]: 0.75, ordinary: 0.25 })
+        assert.strictEqual(label, key)
+        assert.strictEqual(Object.getPrototypeOf(probabilities), null)
       }))
 
     it.effect("maps a score distribution to a rate level named " + key, () =>
@@ -273,7 +272,7 @@ describe("TypeSafeDecisionModel", () => {
           Effect.provide(makeClientLayer((request) =>
             Effect.gen(function*() {
               const { questions } = yield* getRequestBody(request)
-              Assert.equals(questions.intensity.criteria, ["low", key, "high"])
+              assert.deepStrictEqual(questions.intensity.criteria, ["low", key, "high"])
 
               return jsonResponse(request, {
                 model: "jev-latest",
@@ -292,13 +291,13 @@ describe("TypeSafeDecisionModel", () => {
         )
         const { label, probabilities, rating } = answers.intensity
 
-        Assert.isTrue(Object.hasOwn(probabilities, key))
-        Assert.isTrue(Object.getOwnPropertyDescriptor(probabilities, key)?.enumerable)
-        Assert.equals(Object.keys(probabilities), ["low", key, "high"])
-        Assert.equals(probabilities, { low: 0.1, [key]: 0.7, high: 0.2 })
-        Assert.strictEquals(label, key)
-        Assert.strictEquals(rating, 1.1)
-        Assert.isNull(Object.getPrototypeOf(probabilities))
+        assert.isTrue(Object.hasOwn(probabilities, key))
+        assert.isTrue(Object.getOwnPropertyDescriptor(probabilities, key)?.enumerable)
+        assert.deepStrictEqual(Object.keys(probabilities), ["low", key, "high"])
+        assert.deepStrictEqual(probabilities, { low: 0.1, [key]: 0.7, high: 0.2 })
+        assert.strictEqual(label, key)
+        assert.strictEqual(rating, 1.1)
+        assert.strictEqual(Object.getPrototypeOf(probabilities), null)
       }))
 
     it.effect("sends an own enumerable question named " + key, () =>
@@ -318,11 +317,11 @@ describe("TypeSafeDecisionModel", () => {
             Effect.gen(function*() {
               const { questions } = yield* getRequestBody(request)
 
-              Assert.strictEquals(Object.getPrototypeOf(questions), Object.prototype)
-              Assert.isTrue(Object.hasOwn(questions, key))
-              Assert.isTrue(Object.getOwnPropertyDescriptor(questions, key)?.enumerable)
-              Assert.equals(Object.keys(questions), [key])
-              Assert.equals(questions[key], {
+              assert.strictEqual(Object.getPrototypeOf(questions), Object.prototype)
+              assert.isTrue(Object.hasOwn(questions, key))
+              assert.isTrue(Object.getOwnPropertyDescriptor(questions, key)?.enumerable)
+              assert.deepStrictEqual(Object.keys(questions), [key])
+              assert.deepStrictEqual(questions[key], {
                 type: "noul",
                 instructions: "Needs action now",
                 criteria: { false: "No", true: "Yes" }
@@ -337,11 +336,11 @@ describe("TypeSafeDecisionModel", () => {
           ))
         )
 
-        Assert.isNull(Object.getPrototypeOf(answers))
-        Assert.isTrue(Object.hasOwn(answers, key))
-        Assert.isTrue(Object.getOwnPropertyDescriptor(answers, key)?.enumerable)
-        Assert.equals(Object.keys(answers), [key])
-        Assert.equals(answers[key], { probability: 0.75 })
+        assert.strictEqual(Object.getPrototypeOf(answers), null)
+        assert.isTrue(Object.hasOwn(answers, key))
+        assert.isTrue(Object.getOwnPropertyDescriptor(answers, key)?.enumerable)
+        assert.deepStrictEqual(Object.keys(answers), [key])
+        assert.deepStrictEqual(answers[key], { probability: 0.75 })
       }))
   }
 
@@ -351,9 +350,9 @@ describe("TypeSafeDecisionModel", () => {
       const modelName = yield* Model.ModelName
       const model = yield* DecisionModel.DecisionModel
 
-      Assert.strictEquals(provider, "typesafe")
-      Assert.strictEquals(modelName, "jev-latest")
-      Assert.defined(model.decide)
+      assert.strictEqual(provider, "typesafe")
+      assert.strictEqual(modelName, "jev-latest")
+      assert.isDefined(model.decide)
     }).pipe(
       Effect.provide(TypeSafeDecisionModel.model("jev-latest")),
       Effect.provideService(TypeSafeClient.TypeSafeClient, noopTypeSafeClient)
@@ -372,13 +371,13 @@ describe("TypeSafeDecisionModel", () => {
         Effect.provide(clientLayer)
       )
 
-      Assert.strictEquals(requests.length, 1)
-      Assert.strictEquals(requests[0].method, "POST")
-      Assert.strictEquals(requests[0].url, "https://api.typesafe.ai/v1/systemone")
-      Assert.strictEquals(requests[0].headers["authorization"], "Bearer ts-test-key")
+      assert.strictEqual(requests.length, 1)
+      assert.strictEqual(requests[0].method, "POST")
+      assert.strictEqual(requests[0].url, "https://api.typesafe.ai/v1/systemone")
+      assert.strictEqual(requests[0].headers["authorization"], "Bearer ts-test-key")
 
       const body = yield* getRequestBody(requests[0])
-      Assert.equals(body, {
+      assert.deepStrictEqual(body, {
         state: {
           message: ticket.message,
           orderId: "A-104"
@@ -418,24 +417,24 @@ describe("TypeSafeDecisionModel", () => {
         Effect.provide(makeClientLayer((request) => Effect.succeed(jsonResponse(request, systemOneResponse))))
       )
 
-      Assert.strictEquals(answers.department.label, "billing")
-      Assert.equals(answers.department.probabilities, { billing: 0.84, technical: 0.159, sales: 0.001 })
-      Assert.strictEquals(answers.department.confidence, 0.596)
+      assert.strictEqual(answers.department.label, "billing")
+      assert.deepStrictEqual(answers.department.probabilities, { billing: 0.84, technical: 0.159, sales: 0.001 })
+      assert.strictEqual(answers.department.confidence, 0.596)
 
-      Assert.strictEquals(answers.frustration.rating, 1.6)
-      Assert.strictEquals(answers.frustration.label, "Very angry, strong language")
-      Assert.equals(answers.frustration.probabilities, {
+      assert.strictEqual(answers.frustration.rating, 1.6)
+      assert.strictEqual(answers.frustration.label, "Very angry, strong language")
+      assert.deepStrictEqual(answers.frustration.probabilities, {
         "Calm, just stating facts": 0.05,
         "Frustrated but civil": 0.3,
         "Very angry, strong language": 0.65
       })
-      Assert.strictEquals(answers.frustration.confidence, 0.78)
+      assert.strictEqual(answers.frustration.confidence, 0.78)
 
-      Assert.strictEquals(answers.urgent.probability, 0.999)
-      Assert.isFalse("confidence" in answers.urgent)
+      assert.strictEqual(answers.urgent.probability, 0.999)
+      assert.isFalse("confidence" in answers.urgent)
 
-      Assert.strictEquals(usage.inputTokens, 312)
-      Assert.strictEquals(usage.outputTokens, 48)
+      assert.strictEqual(usage.inputTokens, 312)
+      assert.strictEqual(usage.outputTokens, 48)
     }))
 
   it.effect("encodes an explicitly undefined optional input field as JSON null", () =>
@@ -455,10 +454,10 @@ describe("TypeSafeDecisionModel", () => {
         }))
       )
 
-      Assert.strictEquals(requests.length, 1)
+      assert.strictEqual(requests.length, 1)
       const body = yield* getRequestBody(requests[0])
-      Assert.equals(body.state, { message: ticket.message, orderId: null })
-      Assert.strictEquals(answers.urgent.probability, 0.999)
+      assert.deepStrictEqual(body.state, { message: ticket.message, orderId: null })
+      assert.strictEqual(answers.urgent.probability, 0.999)
     }))
 
   for (
@@ -477,11 +476,11 @@ describe("TypeSafeDecisionModel", () => {
           Effect.provide(makeClientLayer((request) => Effect.succeed(jsonResponse(request, { ...response, ...extra }))))
         )
 
-        Assert.strictEquals(answers.department.label, "billing")
-        Assert.strictEquals(answers.frustration.rating, 1.6)
-        Assert.strictEquals(answers.urgent.probability, 0.999)
-        Assert.strictEquals(usage.inputTokens, inputTokens)
-        Assert.strictEquals(usage.outputTokens, outputTokens)
+        assert.strictEqual(answers.department.label, "billing")
+        assert.strictEqual(answers.frustration.rating, 1.6)
+        assert.strictEqual(answers.urgent.probability, 0.999)
+        assert.strictEqual(usage.inputTokens, inputTokens)
+        assert.strictEqual(usage.outputTokens, outputTokens)
       }))
   }
 
@@ -501,8 +500,8 @@ describe("TypeSafeDecisionModel", () => {
       )
 
       const body = yield* getRequestBody(requests[0])
-      Assert.strictEquals(modelName, "jev-1.13.0")
-      Assert.strictEquals(body.model, "jev-1.13.0")
+      assert.strictEqual(modelName, "jev-1.13.0")
+      assert.strictEqual(body.model, "jev-1.13.0")
     }))
 
   it.effect("passes a string input through as a string state", () =>
@@ -531,7 +530,7 @@ describe("TypeSafeDecisionModel", () => {
       )
 
       const body = yield* getRequestBody(requests[0])
-      Assert.strictEquals(body.state, "My card was charged twice.")
+      assert.strictEqual(body.state, "My card was charged twice.")
     }))
 
   it.effect("passes an array input through as an array state", () =>
@@ -562,7 +561,7 @@ describe("TypeSafeDecisionModel", () => {
       )
 
       const body = yield* getRequestBody(requests[0])
-      Assert.equals(body.state, ["Hi", "My customer number is TS1337.", "My card was charged twice."])
+      assert.deepStrictEqual(body.state, ["Hi", "My customer number is TS1337.", "My card was charged twice."])
     }))
 
   it.effect("fails with InvalidOutputError when an answer type does not match the decision", () =>
@@ -586,8 +585,8 @@ describe("TypeSafeDecisionModel", () => {
         Effect.flip
       )
 
-      Assert.strictEquals(error._tag, "AiError")
-      Assert.strictEquals(error.reason._tag, "InvalidOutputError")
+      assert.strictEqual(error._tag, "AiError")
+      assert.strictEqual(error.reason._tag, "InvalidOutputError")
     }))
 
   it.effect("fails with InvalidOutputError when an answer is missing", () =>
@@ -601,8 +600,8 @@ describe("TypeSafeDecisionModel", () => {
         Effect.flip
       )
 
-      Assert.strictEquals(error._tag, "AiError")
-      Assert.strictEquals(error.reason._tag, "InvalidOutputError")
+      assert.strictEqual(error._tag, "AiError")
+      assert.strictEqual(error.reason._tag, "InvalidOutputError")
     }))
 
   it.effect("fails with a non-retryable InvalidResponseError when a score answer omits probabilities", () =>
@@ -619,8 +618,8 @@ describe("TypeSafeDecisionModel", () => {
         Effect.flip
       )
 
-      Assert.strictEquals(error._tag, "AiError")
-      Assert.strictEquals(error.reason._tag, "InvalidResponseError")
+      assert.strictEqual(error._tag, "AiError")
+      assert.strictEqual(error.reason._tag, "InvalidResponseError")
     }))
 
   it.effect("fails with InvalidOutputError when a score distribution skips a level index", () =>
@@ -642,8 +641,8 @@ describe("TypeSafeDecisionModel", () => {
         Effect.flip
       )
 
-      Assert.strictEquals(error._tag, "AiError")
-      Assert.strictEquals(error.reason._tag, "InvalidOutputError")
+      assert.strictEqual(error._tag, "AiError")
+      assert.strictEqual(error.reason._tag, "InvalidOutputError")
     }))
 
   it.effect("surfaces client errors through decide", () =>
@@ -664,21 +663,21 @@ describe("TypeSafeDecisionModel", () => {
         Effect.flip
       )
 
-      Assert.strictEquals(error._tag, "AiError")
-      Assert.strictEquals(error.reason._tag, "RateLimitError")
+      assert.strictEqual(error._tag, "AiError")
+      assert.strictEqual(error.reason._tag, "RateLimitError")
     }))
 
   it.effect("sends structured descriptions and maps score indices to labels", () =>
     Effect.gen(function*() {
       const result = yield* DecisionModel.decide(Structured, { input: "Checkout is down" })
-      Assert.strictEquals(result.answers.severity.label, "Critical")
-      Assert.equals({ ...result.answers.severity.probabilities }, { Minor: 0.1, Critical: 0.9 })
+      assert.strictEqual(result.answers.severity.label, "Critical")
+      assert.deepStrictEqual({ ...result.answers.severity.probabilities }, { Minor: 0.1, Critical: 0.9 })
     }).pipe(
       Effect.provide(TypeSafeDecisionModel.layer({ model: "jev-latest" })),
       Effect.provide(makeClientLayer((request) =>
         Effect.gen(function*() {
           const body = yield* getRequestBody(request)
-          Assert.equals(body.questions, {
+          assert.deepStrictEqual(body.questions, {
             severity: { type: "score", instructions: ["How severe?"], criteria: ["Minor", { impact: "outage" }] }
           })
           return jsonResponse(request, {
@@ -729,13 +728,13 @@ describe("TypeSafeDecisionModel", () => {
       return Effect.gen(function*() {
         const { answers } = yield* DecisionModel.decide(FindMug, { input })
 
-        Assert.equals(answers, {
+        assert.deepStrictEqual(answers, {
           present: { probability: 0.97 },
           mug: { box: { left: 0.44, top: 0.25, right: 0.84, bottom: 0.82 }, confidence: 0.92 }
         })
         const body = yield* getRequestBody(requests[0])
         const [photo, jpeg, dataUrl] = [body.state.photo, ...body.state.gallery]
-        Assert.equals(body, {
+        assert.deepStrictEqual(body, {
           model: "jev-preview",
           state: { message: "Kitchen counter", photo, gallery: [jpeg, dataUrl] },
           questions: {
@@ -777,7 +776,7 @@ describe("TypeSafeDecisionModel", () => {
             .pipe(
               Effect.flip
             )
-          Assert.strictEquals(error.reason._tag, "InvalidUserInputError")
+          assert.strictEqual(error.reason._tag, "InvalidUserInputError")
         }).pipe(
           Effect.provide(TypeSafeDecisionModel.layer({ model: "jev-preview" })),
           Effect.provide(makeClientLayer(() => Effect.die(new Error("Invalid images must not be sent"))))

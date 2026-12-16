@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Assert } from "effect/testing"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { Field, Switch } from "effect/ui/kit"
@@ -50,13 +49,13 @@ describe("Switch in a document", { concurrent: false }, () => {
       yield* tick
       const form = byId("form") as HTMLFormElement
       const notify = byId("notify")
-      Assert.isFalse(form.checkValidity())
+      assert.isFalse(form.checkValidity())
       ;(notify.nextElementSibling as HTMLInputElement).focus()
       yield* tick
-      Assert.strictEquals(document.activeElement, notify)
+      assert.strictEqual(document.activeElement, notify)
       notify.click()
       yield* tick
-      Assert.isTrue(form.checkValidity())
-      Assert.equals([...new FormData(form)], [["notify", "on"]])
+      assert.isTrue(form.checkValidity())
+      assert.deepStrictEqual([...new FormData(form)], [["notify", "on"]])
     }).pipe(Effect.scoped))
 })

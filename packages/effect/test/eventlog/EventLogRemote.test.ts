@@ -1,4 +1,4 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Array, Context, Deferred, Effect, Exit, Fiber, Layer, Option, Queue, type Scope, Stream } from "effect"
 import * as EventJournal from "effect/eventlog/EventJournal"
 import * as EventLog from "effect/eventlog/EventLog"
@@ -18,7 +18,7 @@ import type { FromServer } from "effect/rpc/RpcMessage"
 import * as RpcServer from "effect/rpc/RpcServer"
 import * as RpcTest from "effect/rpc/RpcTest"
 import * as Socket from "effect/socket/Socket"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 
 describe("EventLogRemote", () => {
   it.effect("retries wrapped Forbidden authentication errors", () =>
@@ -56,7 +56,7 @@ describe("EventLogRemote", () => {
         entries: [makeEntry()]
       })
 
-      Assert.strictEquals(authenticationAttempts, 2)
+      assert.strictEqual(authenticationAttempts, 2)
     }).pipe(Effect.provide(EventLogEncryption.layerSubtle)))
 
   it.effect("makeUnencrypted authenticates before writing plaintext entries", () =>
@@ -73,17 +73,17 @@ describe("EventLogRemote", () => {
       yield* authenticate({ harness, identity })
 
       const request = yield* harness.take
-      Assert.ok(request._tag === "EventLog.WriteSingle")
+      assert(request._tag === "EventLog.WriteSingle")
       const payload = request.request as Rpc.Payload<typeof EventLogMessage.WriteSingleRpc>
       const decoded = yield* EventLogMessage.WriteEntriesUnencrypted.decode(payload.data)
 
-      Assert.strictEquals(decoded.publicKey, identity.publicKey)
-      Assert.strictEquals(decoded.storeId, defaultStoreId)
-      Assert.strictEquals(decoded.entries.length, 1)
-      Assert.strictEquals(decoded.entries[0].idString, entry.idString)
+      assert.strictEqual(decoded.publicKey, identity.publicKey)
+      assert.strictEqual(decoded.storeId, defaultStoreId)
+      assert.strictEqual(decoded.entries.length, 1)
+      assert.strictEqual(decoded.entries[0].idString, entry.idString)
       const acks = [{ entryId: entry.id, sequence: 5 }]
       request.resume(Effect.succeed(acks))
-      Assert.equals(yield* Fiber.join(writeFiber), acks)
+      assert.deepStrictEqual(yield* Fiber.join(writeFiber), acks)
     }).pipe(Effect.provide(EventLogEncryption.layerSubtle)))
 
   it.effect("pipelines at most four chunks and retains completion acks before a later empty response", () =>
@@ -99,15 +99,15 @@ describe("EventLogRemote", () => {
       yield* authenticate({ harness, identity })
 
       const first = yield* harness.take
-      Assert.ok(first._tag === "EventLog.WriteChunked")
+      assert(first._tag === "EventLog.WriteChunked")
       // A virtual deadline turns a sequential sender into an assertion failure,
       // rather than hanging the test while the first response is withheld.
       const takeChunk = Effect.gen(function*() {
         const pending = yield* harness.take.pipe(Effect.timeoutOption("1 second"), Effect.forkChild)
         yield* TestClock.adjust("1 second")
         const result = yield* Fiber.join(pending)
-        Assert.ok(Option.isSome(result), "expected another chunk before acknowledging the first")
-        Assert.ok(result.value._tag === "EventLog.WriteChunked")
+        assert(Option.isSome(result), "expected another chunk before acknowledging the first")
+        assert(result.value._tag === "EventLog.WriteChunked")
         return result.value
       })
       const second = yield* takeChunk
@@ -115,15 +115,15 @@ describe("EventLogRemote", () => {
       const fourth = yield* takeChunk
       const pendingFifth = yield* harness.take.pipe(Effect.timeoutOption("1 second"), Effect.forkChild)
       yield* TestClock.adjust("1 second")
-      Assert.isNone(yield* Fiber.join(pendingFifth), "expected the fifth chunk to wait for a response")
+      assert.isTrue(Option.isNone(yield* Fiber.join(pendingFifth)), "expected the fifth chunk to wait for a response")
 
       second.resume(Effect.succeed([]))
       const fifth = yield* takeChunk
       const parts = [first, second, third, fourth, fifth].map((request) =>
         request.request as Rpc.Payload<typeof EventLogMessage.WriteChunkedRpc>
       )
-      Assert.equals(parts.map((part) => part.part), [[0, 5], [1, 5], [2, 5], [3, 5], [4, 5]])
-      Assert.isTrue(parts.every((part) => part.id === parts[0].id))
+      assert.deepStrictEqual(parts.map((part) => part.part), [[0, 5], [1, 5], [2, 5], [3, 5], [4, 5]])
+      assert.isTrue(parts.every((part) => part.id === parts[0].id))
 
       // Part 0 completes the message; part 4 has a delayed empty reply.
       third.resume(Effect.succeed([]))
@@ -132,7 +132,7 @@ describe("EventLogRemote", () => {
       first.resume(Effect.succeed(acks))
       yield* TestClock.adjust("1 second")
       fifth.resume(Effect.succeed([]))
-      Assert.equals(yield* Fiber.join(write), acks)
+      assert.deepStrictEqual(yield* Fiber.join(write), acks)
     }).pipe(Effect.provide(EventLogEncryption.layerSubtle)))
 
   it.effect("makeEncrypted authenticates before writing encrypted entries", () =>
@@ -148,14 +148,14 @@ describe("EventLogRemote", () => {
       yield* authenticate({ harness, identity })
 
       const request = yield* harness.take
-      Assert.ok(request._tag === "EventLog.WriteSingle")
+      assert(request._tag === "EventLog.WriteSingle")
       const payload = request.request as Rpc.Payload<typeof EventLogMessage.WriteSingleRpc>
       const decoded = yield* EventLogMessage.WriteEntries.decode(payload.data)
 
-      Assert.strictEquals(decoded.publicKey, identity.publicKey)
-      Assert.strictEquals(decoded.storeId, defaultStoreId)
-      Assert.strictEquals(decoded.batches.length, 1)
-      Assert.strictEquals(decoded.batches[0].entryIds.length, 1)
+      assert.strictEqual(decoded.publicKey, identity.publicKey)
+      assert.strictEqual(decoded.storeId, defaultStoreId)
+      assert.strictEqual(decoded.batches.length, 1)
+      assert.strictEqual(decoded.batches[0].entryIds.length, 1)
 
       request.resume(Effect.void)
       yield* Fiber.join(writeFiber)
@@ -177,16 +177,16 @@ describe("EventLogRemote", () => {
       }).pipe(Effect.forkScoped)
 
       const auth = yield* harness.take
-      Assert.ok(auth._tag === "EventLog.Authenticate")
+      assert(auth._tag === "EventLog.Authenticate")
       const payload = auth.request as Rpc.Payload<typeof EventLogMessage.AuthenticateRpc>
-      Assert.equals(
+      assert.deepStrictEqual(
         payload.signingPublicKey,
         Uint8Array.from(
           "166a4b5a7f8c32a6517e2a37208bcb2d02926d4c49edda85134b80547234b090".match(/../g)!,
           (byte) => parseInt(byte, 16)
         )
       )
-      Assert.isTrue(
+      assert.isTrue(
         yield* EventLogSessionAuth.verifySessionAuthenticateRequest({ remoteId, challenge, ...payload })
       )
     }).pipe(Effect.provide(EventLogEncryption.layerSubtle)))
@@ -247,7 +247,7 @@ const makeHarness = Effect.fn(function*(
   )
 
   const hello = yield* Queue.take(requests)
-  Assert.ok(hello._tag === "EventLog.Hello")
+  assert(hello._tag === "EventLog.Hello")
   hello.resume(Effect.succeed(
     new EventLogMessage.HelloResponse({
       remoteId,
@@ -282,13 +282,13 @@ const authenticate = Effect.fnUntraced(function*(options: {
   readonly identity: EventLog.Identity["Service"]
 }) {
   const auth = yield* options.harness.take
-  Assert.ok(auth._tag === "EventLog.Authenticate")
+  assert(auth._tag === "EventLog.Authenticate")
   const payload = auth.request as Rpc.Payload<typeof EventLogMessage.AuthenticateRpc>
   const rootSecretMaterial = yield* getIdentityRootSecretMaterial(options.identity)
 
-  Assert.strictEquals(payload.publicKey, options.identity.publicKey)
-  Assert.strictEquals(payload.algorithm, "Ed25519")
-  Assert.equals(payload.signingPublicKey, rootSecretMaterial.signingPublicKey)
+  assert.strictEqual(payload.publicKey, options.identity.publicKey)
+  assert.strictEqual(payload.algorithm, "Ed25519")
+  assert.deepStrictEqual(payload.signingPublicKey, rootSecretMaterial.signingPublicKey)
 
   const verified = yield* EventLogSessionAuth.verifySessionAuthenticateRequest({
     remoteId,
@@ -298,7 +298,7 @@ const authenticate = Effect.fnUntraced(function*(options: {
     signature: payload.signature,
     algorithm: payload.algorithm
   })
-  Assert.isTrue(verified)
+  assert.isTrue(verified)
   auth.resume(Effect.void)
 })
 
@@ -363,10 +363,10 @@ const makeServer = Effect.fnUntraced(function*(encrypted: boolean) {
       writeChunked: Effect.fnUntraced(function*(entries: ReadonlyArray<EventJournal.Entry>) {
         const data = yield* encodeWrite(entries)
         const parts = Array.reverse(EventLogMessage.ChunkedMessage.split(clientId, data))
-        Assert.greaterThan(parts.length, 1)
+        assert.isAbove(parts.length, 1)
         const responses = yield* Effect.forEach(parts, (part) => client["EventLog.WriteChunked"](part))
         // Earlier parts acknowledge nothing.
-        Assert.equals(responses.slice(0, -1), parts.slice(1).map(() => []))
+        assert.deepStrictEqual(responses.slice(0, -1), parts.slice(1).map(() => []))
         return responses[responses.length - 1]
       })
     }
@@ -418,14 +418,14 @@ describe("EventLogRemote write acknowledgements", () => {
       yield* Queue.offer(input, { entryIds: [a, b], sequence: 2 })
       const firstMarker = marker(3)
       yield* Queue.offer(input, firstMarker)
-      Assert.equals(yield* Queue.take(output), firstMarker)
+      assert.deepStrictEqual(yield* Queue.take(output), firstMarker)
       yield* Deferred.succeed(firstDone, [{ entryId: a, sequence: 1 }, { entryId: b, sequence: 2 }])
       yield* Fiber.join(first)
 
       yield* Queue.offer(input, { entryIds: [a, c], sequence: 5 })
       const secondMarker = marker(6)
       yield* Queue.offer(input, secondMarker)
-      Assert.equals(yield* Queue.take(output), secondMarker)
+      assert.deepStrictEqual(yield* Queue.take(output), secondMarker)
       yield* Deferred.succeed(secondDone, [{ entryId: a, sequence: 4 }, { entryId: c, sequence: 5 }])
       yield* Fiber.join(second)
     }))
@@ -437,7 +437,7 @@ describe("EventLogRemote write acknowledgements", () => {
         const identity = yield* EventLog.makeIdentity
         const writer = yield* server.connect(identity)
         const reader = yield* server.connect(identity)
-        Assert.strictEquals(writer.remote.firstSequence ?? 0, encrypted ? 0 : 1)
+        assert.strictEqual(writer.remote.firstSequence ?? 0, encrypted ? 0 : 1)
         const writerChanges = yield* writer.remote.changes({ identity, storeId: defaultStoreId, startSequence: 0 })
         const readerChanges = yield* reader.remote.changes({ identity, storeId: defaultStoreId, startSequence: 0 })
         // A third connection's entry makes both subscriptions live.
@@ -449,10 +449,10 @@ describe("EventLogRemote write acknowledgements", () => {
         const a = makeEntry()
         const b = makeEntry({ payloadSize: EventLogMessage.ChunkedMessage.chunkSize })
         const acks = yield* writer.writeSingle([a, b])
-        Assert.equals(yield* writer.writeChunked([b, a]), [...acks].reverse())
+        assert.deepStrictEqual(yield* writer.writeChunked([b, a]), [...acks].reverse())
         const delivered = yield* Queue.takeN(readerChanges, 2)
-        Assert.equals(delivered.map(({ entry }) => entry.idString), [a.idString, b.idString])
-        Assert.equals(
+        assert.deepStrictEqual(delivered.map(({ entry }) => entry.idString), [a.idString, b.idString])
+        assert.deepStrictEqual(
           acks,
           delivered.map(({ entry, remoteSequence }) => ({
             entryId: entry.id,
@@ -462,13 +462,13 @@ describe("EventLogRemote write acknowledgements", () => {
 
         const marker = makeEntry()
         yield* reader.writeSingle([marker])
-        Assert.strictEquals((yield* Queue.take(writerChanges)).entry.idString, marker.idString)
+        assert.strictEqual((yield* Queue.take(writerChanges)).entry.idString, marker.idString)
         const replay = yield* (yield* server.connect(identity)).remote.changes({
           identity,
           storeId: defaultStoreId,
           startSequence: 0
         })
-        Assert.equals((yield* Queue.takeN(replay, 3)).map(({ entry }) => entry.idString), [
+        assert.deepStrictEqual((yield* Queue.takeN(replay, 3)).map(({ entry }) => entry.idString), [
           seed.idString,
           a.idString,
           b.idString
@@ -496,7 +496,7 @@ describe("EventLogRemote write acknowledgements", () => {
       const delivered = yield* Queue.takeN(readerChanges, 3)
       const marker = makeEntry()
       yield* reader.writeSingle([marker])
-      Assert.equals({
+      assert.deepStrictEqual({
         acks,
         nextForWriter: (yield* Queue.take(writerChanges)).entry.idString
       }, {
@@ -580,15 +580,15 @@ const beginWith = Effect.fnUntraced(function*(
   identity: EventLog.Identity["Service"],
   entries: ReadonlyArray<EventJournal.Entry>
 ) {
-  const compaction = writer.compaction ?? Assert.fail("expected the remote to support compaction")
+  const compaction = writer.compaction ?? assert.fail("expected the remote to support compaction")
   yield* writer.write({ identity, storeId: defaultStoreId, entries })
   yield* TestClock.adjust("26 hours")
   const begun = yield* compaction.begin({ identity, storeId: defaultStoreId })
-  Assert.ok(begun._tag === "Started", `expected Started, got ${begun._tag}`)
+  assert(begun._tag === "Started", `expected Started, got ${begun._tag}`)
   const stage = { ...begun, identity, storeId: defaultStoreId }
   const headers = yield* Stream.runCollect(compaction.input(stage))
   const input = yield* Stream.runCollect(compaction.fetch(stage, headers.map((header) => header.sequence)))
-  Assert.equals(input.map(({ entry }) => entry.idString), entries.map((entry) => entry.idString))
+  assert.deepStrictEqual(input.map(({ entry }) => entry.idString), entries.map((entry) => entry.idString))
   return { compaction, stage, input: input.map(({ entry }) => entry) }
 })
 
@@ -600,7 +600,7 @@ describe("EventLogRemote compaction", () => {
       const server = yield* makeCompactionServer(layerStorageWithoutCompaction)
       const { remote } = yield* server.connect(yield* EventLog.makeIdentity)
 
-      Assert.isUndefined(remote.compaction)
+      assert.isUndefined(remote.compaction)
     }).pipe(Effect.provide(EventLogEncryption.layerSubtle)))
 
   it.effect("uploads kept entries in segments of about 512 KB, splitting an oversized one, with their original bytes", () =>
@@ -634,7 +634,7 @@ describe("EventLogRemote compaction", () => {
       // small batch doesn't fit after it.
       const pieces = new Map<number, number>()
       for (const part of writer.parts) pieces.set(part.id, (pieces.get(part.id) ?? 0) + 1)
-      Assert.equals({
+      assert.deepStrictEqual({
         segmentCount,
         pieces: [...pieces].sort(([a], [b]) => a - b),
         largestPiece: Math.max(...writer.parts.map((part) => part.data.byteLength)),
@@ -645,7 +645,7 @@ describe("EventLogRemote compaction", () => {
         largestPiece: EventLogMessage.ChunkedMessage.chunkSize,
         committed: "Committed"
       })
-      Assert.equals(served.map(({ entry }) => entryFields(entry)), entries.slice(1).map(entryFields))
+      assert.deepStrictEqual(served.map(({ entry }) => entryFields(entry)), entries.slice(1).map(entryFields))
     }).pipe(Effect.provide(EventLogEncryption.layerSubtle)))
 
   it.effect("resends a whole segment after a dropped connection", () =>
@@ -662,7 +662,7 @@ describe("EventLogRemote compaction", () => {
       const { segmentCount } = yield* compaction.upload(stage, input.slice(1))
       const committed = yield* compaction.commit(stage, { _tag: "Snapshot", segmentCount })
 
-      Assert.equals({
+      assert.deepStrictEqual({
         segmentCount,
         pieces: writer.parts.map((part) => `${part.id}:${part.part[0]}/${part.part[1]}`).sort(),
         committed

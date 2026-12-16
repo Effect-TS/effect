@@ -7,11 +7,11 @@ import type { EntityRegistration } from "@effect/platform-cloudflare/internal/en
 import { makeEntityManager } from "@effect/platform-cloudflare/internal/entityRuntime"
 import type { EntityManager, EntityManagerOptions } from "@effect/platform-cloudflare/internal/entityRuntime"
 import { ensureEntityStorage } from "@effect/platform-cloudflare/internal/entityStorage"
-import { afterAll, beforeAll, describe, it, vi } from "@effect/vitest"
-import { Context, Deferred, Effect, Fiber, Option, Schema, Stream } from "effect"
+import { afterAll, assert, beforeAll, describe, it, vi } from "@effect/vitest"
+import { Context, Deferred, Effect, Exit, Fiber, Option, Schema, Stream } from "effect"
 import { ClusterSchema, Entity, EntityAddress, EntityId, EntityType, ShardId } from "effect/cluster"
 import { Rpc, RpcSchema } from "effect/rpc"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 import { DatabaseSync } from "node:sqlite"
 import { SqliteStorage } from "./fixtures/sqliteStorage.ts"
 
@@ -177,7 +177,7 @@ const makeIdleStream = Effect.fnUntraced(function*(name: string, options?: {
     context: Context.empty()
   }
   yield* Effect.acquireRelease(
-    Effect.sync(() => Assert.isTrue(registerEntity(entity.type, handlers))),
+    Effect.sync(() => assert.isTrue(registerEntity(entity.type, handlers))),
     () => Effect.sync(() => unregisterEntity(entity.type, handlers))
   )
   return { entity, state }
@@ -221,13 +221,13 @@ const makeGatedAckStream = Effect.fnUntraced(function*(name: string, uninterrupt
     context: Context.empty()
   }
   yield* Effect.acquireRelease(
-    Effect.sync(() => Assert.isTrue(registerEntity(entity.type, handlers))),
+    Effect.sync(() => assert.isTrue(registerEntity(entity.type, handlers))),
     () => Effect.sync(() => unregisterEntity(entity.type, handlers))
   )
   const mailbox = yield* makeMailbox(name, entity.type)
   const requestId = nextRequestId()
   const first = yield* mailbox.manager.invoke(mailbox.envelope("Watch", null, requestId), false)
-  Assert.ok(first._tag === "Success")
+  assert(first._tag === "Success")
   yield* Effect.forkChild(mailbox.manager.invoke(mailbox.envelope("HoldTx"), false))
   yield* Deferred.await(inTransaction)
   return {
@@ -241,7 +241,7 @@ const makeGatedAckStream = Effect.fnUntraced(function*(name: string, uninterrupt
 
 describe("EntityManager", () => {
   beforeAll(() => {
-    Assert.isTrue(registerEntity(Mailbox.type, registration))
+    assert.isTrue(registerEntity(Mailbox.type, registration))
   })
   afterAll(() => {
     unregisterEntity(Mailbox.type, registration)
@@ -286,11 +286,11 @@ describe("EntityManager", () => {
         yield* settle
         yield* Deferred.succeed(release, undefined)
         const original = yield* Fiber.join(first)
-        Assert.ok(original._tag === "Success")
-        Assert.strictEquals(original.replies.length, 1)
-        Assert.strictEquals(exitOf(original.replies[0])._tag, outcome === "failure" ? "Failure" : "Success")
-        Assert.equals(yield* Fiber.join(duplicate), original)
-        Assert.strictEquals(runs, 1)
+        assert(original._tag === "Success")
+        assert.strictEqual(original.replies.length, 1)
+        assert.strictEqual(exitOf(original.replies[0])._tag, outcome === "failure" ? "Failure" : "Success")
+        assert.deepStrictEqual(yield* Fiber.join(duplicate), original)
+        assert.strictEqual(runs, 1)
       }))
   }
 
@@ -299,16 +299,16 @@ describe("EntityManager", () => {
       const { envelope, manager, storage, waitUntilFibers } = yield* makeMailbox("interrupted")
       const streamRequestId = nextRequestId()
       const first = yield* manager.invoke(envelope("Watch", null, streamRequestId), false)
-      Assert.strictEquals(first._tag === "Success" ? JSON.parse(first.replies[0])._tag : first._tag, "Chunk")
+      assert.strictEqual(first._tag === "Success" ? JSON.parse(first.replies[0])._tag : first._tag, "Chunk")
 
       yield* manager.interrupt(streamRequestId)
       const get = yield* manager.invoke(envelope("Get"), false)
       yield* Effect.yieldNow
 
-      Assert.strictEquals(get._tag, "Success")
-      Assert.strictEquals(streamRuns.get("interrupted"), 1)
-      Assert.isTrue(waitUntilFibers.every((fiber) => fiber.pollUnsafe() !== undefined))
-      Assert.strictEquals((yield* loadNextReply(storage.sql, streamRequestId))?.kind, "WithExit")
+      assert.strictEqual(get._tag, "Success")
+      assert.strictEqual(streamRuns.get("interrupted"), 1)
+      assert.isTrue(waitUntilFibers.every((fiber) => fiber.pollUnsafe() !== undefined))
+      assert.strictEqual((yield* loadNextReply(storage.sql, streamRequestId))?.kind, "WithExit")
     }))
 
   it.effect("serves other requests while a stream chunk awaits acknowledgement", () =>
@@ -316,18 +316,18 @@ describe("EntityManager", () => {
       const { envelope, exitOf, manager } = yield* makeMailbox("unacked")
       const streamRequestId = nextRequestId()
       const first = yield* manager.invoke(envelope("Watch", null, streamRequestId), false)
-      Assert.ok(first._tag === "Success")
+      assert(first._tag === "Success")
       const chunk = JSON.parse(first.replies[0])
-      Assert.strictEquals(chunk._tag, "Chunk")
+      assert.strictEqual(chunk._tag, "Chunk")
 
       // The default concurrency is 1, so a stream holding its permit while
       // parked on the acknowledgement would block this request.
       const get = yield* manager.invoke(envelope("Get"), false).pipe(Effect.timeout("1 second"), TestClock.withLive)
-      Assert.ok(get._tag === "Success")
-      Assert.equals(exitOf(get.replies[0]), { _tag: "Success", value: 0 })
+      assert(get._tag === "Success")
+      assert.deepStrictEqual(exitOf(get.replies[0]), { _tag: "Success", value: 0 })
 
       const next = yield* manager.acknowledge(streamRequestId, chunk.id)
-      Assert.equals(JSON.parse(next[0]).values, [2])
+      assert.deepStrictEqual(JSON.parse(next[0]).values, [2])
     }))
 
   for (const window of ["handler finalization", "terminal reply persistence"] as const) {
@@ -367,13 +367,13 @@ describe("EntityManager", () => {
             context: Context.empty()
           }
           yield* Effect.acquireRelease(
-            Effect.sync(() => Assert.isTrue(registerEntity(entity.type, handlers))),
+            Effect.sync(() => assert.isTrue(registerEntity(entity.type, handlers))),
             () => Effect.sync(() => unregisterEntity(entity.type, handlers))
           )
           const { envelope, manager, restart, storage } = yield* makeMailbox(window, entity.type)
           const requestId = nextRequestId()
           const first = yield* manager.invoke(envelope("Watch", null, requestId), false)
-          Assert.strictEquals(first._tag === "Success" ? JSON.parse(first.replies[0])._tag : first._tag, "Chunk")
+          assert.strictEqual(first._tag === "Success" ? JSON.parse(first.replies[0])._tag : first._tag, "Chunk")
           const heartbeat = storage.alarm!
           let cleanupDeadline: number | undefined
 
@@ -406,7 +406,7 @@ describe("EntityManager", () => {
             yield* Deferred.succeed(releaseFinalizer, undefined)
             yield* Deferred.await(settlingAlarm)
             // The handler has ended, but its durable reply is still a chunk.
-            Assert.strictEquals((yield* loadNextReply(storage.sql, requestId))?.kind, "Chunk")
+            assert.strictEqual((yield* loadNextReply(storage.sql, requestId))?.kind, "Chunk")
             // Race an alarm against the terminal write once cleanup releases
             // the entry permit. Cleanup must not arm immediate replay meanwhile.
             const alarm = yield* Effect.forkChild(manager.alarm, { startImmediately: true })
@@ -415,15 +415,15 @@ describe("EntityManager", () => {
           }
           yield* Fiber.join(cancelling)
           const reply = yield* loadNextReply(storage.sql, requestId)
-          Assert.strictEquals(reply?.kind, "WithExit")
-          Assert.strictEquals(JSON.parse(reply!.reply).exit._tag, "Failure")
+          assert.strictEqual(reply?.kind, "WithExit")
+          assert.strictEqual(JSON.parse(reply!.reply).exit._tag, "Failure")
 
           // A fresh manager shares durable storage, but none of the old sessions.
           yield* restart().alarm
-          Assert.strictEquals(storage.alarm, null)
-          Assert.strictEquals(runs, 1, "Cancellation allowed the persisted handler to execute again")
+          assert.strictEqual(storage.alarm, null)
+          assert.strictEqual(runs, 1, "Cancellation allowed the persisted handler to execute again")
           if (window === "terminal reply persistence" && cleanupDeadline !== undefined) {
-            Assert.greaterThanOrEqualTo(
+            assert.isAtLeast(
               cleanupDeadline,
               heartbeat,
               "Cleanup armed replay before the interruption reply was durable"
@@ -443,8 +443,8 @@ describe("EntityManager", () => {
       )
 
       const get = yield* manager.invoke(envelope("Get"), false)
-      Assert.ok(get._tag === "Success")
-      Assert.equals(exitOf(get.replies[0]), { _tag: "Success", value: 0 })
+      assert(get._tag === "Success")
+      assert.deepStrictEqual(exitOf(get.replies[0]), { _tag: "Success", value: 0 })
     }))
 
   it.effect("rejects an ask deduplicated onto a pending tell without running the tell", () =>
@@ -454,11 +454,11 @@ describe("EntityManager", () => {
       yield* manager.invoke(envelope("Add", { operationId: "same" }), true, delivery)
 
       const ask = yield* manager.invoke(envelope("Add", { operationId: "same" }), false, delivery)
-      Assert.strictEquals(ask._tag, "AskDeduplicatedToTell")
+      assert.strictEqual(ask._tag, "AskDeduplicatedToTell")
 
       const get = yield* manager.invoke(envelope("Get"), false)
-      Assert.ok(get._tag === "Success")
-      Assert.equals(exitOf(get.replies[0]), { _tag: "Success", value: 0 })
+      assert(get._tag === "Success")
+      assert.deepStrictEqual(exitOf(get.replies[0]), { _tag: "Success", value: 0 })
     }))
 
   it.effect("interrupts only the matching waiter of a deduplicated delayed ask", () =>
@@ -506,7 +506,7 @@ describe("EntityManager", () => {
       yield* Fiber.await(secondShared).pipe(Effect.timeout("1 second"), TestClock.withLive)
       yield* Fiber.await(secondInFlight).pipe(Effect.timeout("1 second"), TestClock.withLive)
 
-      Assert.isUndefined(first.pollUnsafe(), "Interrupting the duplicate also ended the original waiter")
+      assert.isUndefined(first.pollUnsafe(), "Interrupting the duplicate also ended the original waiter")
       yield* manager.interrupt(firstRequestId)
       yield* Fiber.await(first).pipe(Effect.timeout("1 second"), TestClock.withLive)
     }))
@@ -541,8 +541,8 @@ describe("EntityManager", () => {
         Effect.timeout("1 second"),
         TestClock.withLive
       )
-      Assert.ok(forked._tag === "Success")
-      Assert.equals(exitOf(forked.replies[0]), { _tag: "Success", value: "forked" })
+      assert(forked._tag === "Success")
+      assert.deepStrictEqual(exitOf(forked.replies[0]), { _tag: "Success", value: "forked" })
 
       yield* Deferred.succeed(release, undefined)
       yield* Fiber.join(hold)
@@ -592,7 +592,7 @@ describe("EntityManager", () => {
 
       yield* Deferred.succeed(release, undefined)
       yield* Fiber.join(hold)
-      Assert.strictEquals(queuedRuns, 0)
+      assert.strictEqual(queuedRuns, 0)
     }))
 
   it.effect("interrupts non-persisted and persisted asks that arrive after their interrupt", () =>
@@ -601,17 +601,17 @@ describe("EntityManager", () => {
       const nonPersistedId = nextRequestId()
       yield* manager.interrupt(nonPersistedId)
       const nonPersisted = yield* manager.invoke(envelope("Get", null, nonPersistedId), false)
-      Assert.equals(nonPersisted, { _tag: "Success", requestId: nonPersistedId, replies: [] })
+      assert.deepStrictEqual(nonPersisted, { _tag: "Success", requestId: nonPersistedId, replies: [] })
 
       const persistedId = nextRequestId()
       yield* manager.interrupt(persistedId)
       const persisted = yield* manager.invoke(envelope("Add", { operationId: "early" }, persistedId), false)
-      Assert.equals(persisted, { _tag: "Success", requestId: persistedId, replies: [] })
+      assert.deepStrictEqual(persisted, { _tag: "Success", requestId: persistedId, replies: [] })
 
       const get = yield* restart().invoke(envelope("Get"), false)
-      Assert.ok(get._tag === "Success")
-      Assert.equals(exitOf(get.replies[0]), { _tag: "Success", value: 0 })
-      Assert.isUndefined(counts.get("early-interrupt"))
+      assert(get._tag === "Success")
+      assert.deepStrictEqual(exitOf(get.replies[0]), { _tag: "Success", value: 0 })
+      assert.isUndefined(counts.get("early-interrupt"))
     }))
 
   it.effect("interrupts an active ask holding a SQL transaction while another persisted invoke waits on it", () =>
@@ -654,11 +654,11 @@ describe("EntityManager", () => {
       const holdResult = yield* Fiber.join(hold).pipe(Effect.timeout("1 second"), TestClock.withLive)
       const writeResult = yield* Fiber.join(write).pipe(Effect.timeout("1 second"), TestClock.withLive)
 
-      Assert.equals(holdResult, { _tag: "Success", requestId: holdRequestId, replies: [] })
-      Assert.ok(writeResult._tag === "Success")
-      Assert.equals(exitOf(writeResult.replies[0]), { _tag: "Success", value: "written" })
+      assert.deepStrictEqual(holdResult, { _tag: "Success", requestId: holdRequestId, replies: [] })
+      assert(writeResult._tag === "Success")
+      assert.deepStrictEqual(exitOf(writeResult.replies[0]), { _tag: "Success", value: "written" })
       const reply = yield* loadNextReply(storage.sql, holdRequestId)
-      Assert.strictEquals(exitOf(reply!.reply)._tag, "Failure")
+      assert.strictEqual(exitOf(reply!.reply)._tag, "Failure")
     }))
 
   it.effect("keeps ownership when an interrupt during persisted startup fails its terminal write", () =>
@@ -687,12 +687,12 @@ describe("EntityManager", () => {
       }
       yield* Deferred.succeed(releaseStart, undefined)
       const exit = yield* Fiber.await(first).pipe(Effect.timeout("1 second"), TestClock.withLive)
-      Assert.isExitFailure(exit)
+      assert.isTrue(Exit.isFailure(exit))
 
       const get = yield* manager.invoke(envelope("Get"), false)
-      Assert.ok(get._tag === "Success")
-      Assert.equals(exitOf(get.replies[0]), { _tag: "Success", value: 0 })
-      Assert.isUndefined(counts.get("failed-startup-cancel"))
+      assert(get._tag === "Success")
+      assert.deepStrictEqual(exitOf(get.replies[0]), { _tag: "Success", value: 0 })
+      assert.isUndefined(counts.get("failed-startup-cancel"))
     }))
 
   it.effect("decrements in-flight persisted count when interrupted before the handler fiber starts", () =>
@@ -713,14 +713,14 @@ describe("EntityManager", () => {
         Effect.timeout("1 second"),
         TestClock.withLive
       )
-      Assert.equals(first, { _tag: "Success", requestId: firstRequestId, replies: [] })
-      Assert.defined(interrupting)
+      assert.deepStrictEqual(first, { _tag: "Success", requestId: firstRequestId, replies: [] })
+      assert.isDefined(interrupting)
       yield* Fiber.join(interrupting!).pipe(Effect.timeout("1 second"), TestClock.withLive)
-      Assert.isNull(storage.alarm, "In-flight persisted count leaked after pre-start interrupt")
+      assert.isNull(storage.alarm, "In-flight persisted count leaked after pre-start interrupt")
 
       const second = yield* Effect.forkChild(manager.invoke(envelope("Add", { operationId: "second" }), false))
       yield* Deferred.await(started)
-      Assert.notNull(storage.alarm, "Next persisted ask skipped arming its recovery heartbeat")
+      assert.isNotNull(storage.alarm, "Next persisted ask skipped arming its recovery heartbeat")
       yield* Deferred.succeed(release, undefined)
       yield* Fiber.join(second)
     }))
@@ -734,7 +734,7 @@ describe("EntityManager", () => {
         manager.invoke(envelope("Add", { operationId: "same" }, requestId), false)
       )
       yield* Deferred.await(started)
-      Assert.strictEquals(state.runs, 1)
+      assert.strictEqual(state.runs, 1)
 
       yield* manager.interrupt(requestId)
       yield* Fiber.join(first)
@@ -743,9 +743,9 @@ describe("EntityManager", () => {
       yield* manager.reset(requestId)
       yield* manager.alarm
 
-      Assert.strictEquals(state.runs, 2)
+      assert.strictEqual(state.runs, 2)
       const reply = yield* loadNextReply(storage.sql, requestId)
-      Assert.equals(exitOf(reply!.reply), { _tag: "Success", value: 2 })
+      assert.deepStrictEqual(exitOf(reply!.reply), { _tag: "Success", value: 2 })
     }))
 
   it.effect("lets an Rpc.uninterruptible handler finish after an interrupt", () =>
@@ -786,10 +786,10 @@ describe("EntityManager", () => {
       yield* Fiber.join(interrupt)
       yield* Fiber.join(invoke)
 
-      Assert.isTrue(completed)
+      assert.isTrue(completed)
       // The handler's late success must not replace the interrupt reply.
       const reply = yield* loadNextReply(storage.sql, requestId)
-      Assert.strictEquals(exitOf(reply!.reply)._tag, "Failure")
+      assert.strictEqual(exitOf(reply!.reply)._tag, "Failure")
     }))
 
   it.effect("ignores an interrupt for a server-uninterruptible request", () =>
@@ -830,7 +830,7 @@ describe("EntityManager", () => {
       yield* Fiber.join(invoke)
 
       const reply = yield* loadNextReply(storage.sql, requestId)
-      Assert.equals(exitOf(reply!.reply), { _tag: "Success", value: "done" })
+      assert.deepStrictEqual(exitOf(reply!.reply), { _tag: "Success", value: "done" })
     }))
 
   it.effect("resumes a running scheduled ask for a duplicate sent after its deadline", () =>
@@ -854,10 +854,10 @@ describe("EntityManager", () => {
       const retried = yield* Fiber.join(duplicate)
       yield* Fiber.join(alarm)
 
-      Assert.strictEquals(state.runs, 1, "The duplicate started a second execution of the scheduled ask")
-      Assert.ok(original._tag === "Success")
-      Assert.equals(exitOf(original.replies[0]), { _tag: "Success", value: 1 })
-      Assert.equals(retried, original)
+      assert.strictEqual(state.runs, 1, "The duplicate started a second execution of the scheduled ask")
+      assert(original._tag === "Success")
+      assert.deepStrictEqual(exitOf(original.replies[0]), { _tag: "Success", value: 1 })
+      assert.deepStrictEqual(retried, original)
     }))
 
   it.effect("pushes a deduplicated scheduled reply to each caller under its own request id", () =>
@@ -899,7 +899,7 @@ describe("EntityManager", () => {
 
       // The reply goes to each target under the id that caller registered
       // before sending, so it cannot arrive ahead of the registration.
-      Assert.equals(
+      assert.deepStrictEqual(
         pushed.map(({ replyTo, requestId }) => ({ replyTo, requestId })).sort((a, b) =>
           a.replyTo.localeCompare(b.replyTo)
         ),
@@ -910,7 +910,7 @@ describe("EntityManager", () => {
         ]
       )
       for (const delivery of pushed) {
-        Assert.equals(exitOf(delivery.reply), { _tag: "Success", value: 1 })
+        assert.deepStrictEqual(exitOf(delivery.reply), { _tag: "Success", value: 1 })
       }
     }))
 
@@ -942,10 +942,10 @@ describe("EntityManager", () => {
       )
       const original = yield* Fiber.join(first).pipe(Effect.timeout("1 second"), TestClock.withLive)
 
-      Assert.strictEquals(state.runs, 1)
-      Assert.ok(original._tag === "Success")
-      Assert.equals(exitOf(original.replies[0]), { _tag: "Success", value: 1 })
-      Assert.equals(retried, original)
+      assert.strictEqual(state.runs, 1)
+      assert(original._tag === "Success")
+      assert.deepStrictEqual(exitOf(original.replies[0]), { _tag: "Success", value: 1 })
+      assert.deepStrictEqual(retried, original)
     }))
 
   it.effect("returns the next chunk for a stream acknowledged after a restart", () =>
@@ -953,9 +953,9 @@ describe("EntityManager", () => {
       const { envelope, manager, restart } = yield* makeMailbox("restartedAck")
       const requestId = nextRequestId()
       const first = yield* manager.invoke(envelope("Watch", null, requestId), false)
-      Assert.ok(first._tag === "Success")
+      assert(first._tag === "Success")
       const chunk = JSON.parse(first.replies[0])
-      Assert.equals(chunk.values, [1])
+      assert.deepStrictEqual(chunk.values, [1])
 
       // The new instance has no session for the stream, and its second chunk
       // has not been produced yet.
@@ -963,8 +963,8 @@ describe("EntityManager", () => {
         Effect.timeout("1 second"),
         TestClock.withLive
       )
-      Assert.strictEquals(next.length, 1)
-      Assert.equals(JSON.parse(next[0]).values, [2])
+      assert.strictEqual(next.length, 1)
+      assert.deepStrictEqual(JSON.parse(next[0]).values, [2])
     }))
 
   it.effect("returns the next chunk for a stream acknowledged while its replay is producing it", () =>
@@ -1001,7 +1001,7 @@ describe("EntityManager", () => {
       const { envelope, manager, restart, storage } = yield* makeMailbox("replaying", entity.type)
       const requestId = nextRequestId()
       const first = yield* manager.invoke(envelope("Watch", null, requestId), false)
-      Assert.ok(first._tag === "Success")
+      assert(first._tag === "Success")
       const chunk = JSON.parse(first.replies[0])
 
       // Restart between storing the ack and the next chunk, then replay
@@ -1017,8 +1017,8 @@ describe("EntityManager", () => {
       yield* Deferred.succeed(release, undefined)
       const next = yield* Fiber.join(acknowledged).pipe(Effect.timeout("1 second"), TestClock.withLive)
 
-      Assert.strictEquals(next.length, 1)
-      Assert.equals(JSON.parse(next[0]).values, [2])
+      assert.strictEqual(next.length, 1)
+      assert.deepStrictEqual(JSON.parse(next[0]).values, [2])
     }))
 
   it.effect("answers the first request after a restart without waiting for a replayed ask", () =>
@@ -1032,7 +1032,7 @@ describe("EntityManager", () => {
       const restarted = restart()
       const ping = yield* Effect.exit(admitted(restarted, envelope))
       yield* Deferred.succeed(release, undefined)
-      Assert.isExitSuccess(ping, "The first request waited for the replayed ask")
+      assert.isTrue(Exit.isSuccess(ping), "The first request waited for the replayed ask")
     }))
 
   it.effect("resumes a stream retried before its first chunk", () =>
@@ -1074,9 +1074,9 @@ describe("EntityManager", () => {
       const original = yield* Fiber.join(first)
       const duplicate = yield* Fiber.join(retried).pipe(Effect.timeout("1 second"), TestClock.withLive)
 
-      Assert.ok(original._tag === "Success")
-      Assert.equals(JSON.parse(original.replies[0]).values, [1])
-      Assert.equals(duplicate, original)
+      assert(original._tag === "Success")
+      assert.deepStrictEqual(JSON.parse(original.replies[0]).values, [1])
+      assert.deepStrictEqual(duplicate, original)
     }))
 
   it.effect("cancels an unacknowledged non-persisted stream after its idle timeout", () =>
@@ -1103,27 +1103,27 @@ describe("EntityManager", () => {
         context: Context.empty()
       }
       yield* Effect.acquireRelease(
-        Effect.sync(() => Assert.isTrue(registerEntity(entity.type, handlers))),
+        Effect.sync(() => assert.isTrue(registerEntity(entity.type, handlers))),
         () => Effect.sync(() => unregisterEntity(entity.type, handlers))
       )
       const { envelope, manager, waitUntilFibers } = yield* makeMailbox("abandoned", entity.type)
       const requestId = nextRequestId()
       const first = yield* manager.invoke(envelope("Watch", null, requestId), false)
-      Assert.ok(first._tag === "Success")
+      assert(first._tag === "Success")
       const chunk = JSON.parse(first.replies[0])
-      Assert.strictEquals(chunk._tag, "Chunk")
-      Assert.equals(chunk.values, [1])
+      assert.strictEqual(chunk._tag, "Chunk")
+      assert.deepStrictEqual(chunk.values, [1])
 
       yield* TestClock.adjust("4 minutes")
       yield* settle
-      Assert.strictEquals(finalized, 0)
+      assert.strictEqual(finalized, 0)
 
       yield* TestClock.adjust("1 minute")
       yield* settle
-      Assert.strictEquals(finalized, 1)
-      Assert.strictEquals(emitted, 1)
-      Assert.isTrue(waitUntilFibers.every((fiber) => fiber.pollUnsafe() !== undefined))
-      Assert.equals(yield* manager.acknowledge(requestId, chunk.id), [])
+      assert.strictEqual(finalized, 1)
+      assert.strictEqual(emitted, 1)
+      assert.isTrue(waitUntilFibers.every((fiber) => fiber.pollUnsafe() !== undefined))
+      assert.deepStrictEqual(yield* manager.acknowledge(requestId, chunk.id), [])
     }))
 
   it.effect("does not time out a non-persisted stream wrapped in Rpc.uninterruptible", () =>
@@ -1149,31 +1149,31 @@ describe("EntityManager", () => {
         context: Context.empty()
       }
       yield* Effect.acquireRelease(
-        Effect.sync(() => Assert.isTrue(registerEntity(entity.type, handlers))),
+        Effect.sync(() => assert.isTrue(registerEntity(entity.type, handlers))),
         () => Effect.sync(() => unregisterEntity(entity.type, handlers))
       )
       const { envelope, exitOf, manager, waitUntilFibers } = yield* makeMailbox("uninterruptible-stream", entity.type)
       const requestId = nextRequestId()
       const first = yield* manager.invoke(envelope("Watch", null, requestId), false)
-      Assert.ok(first._tag === "Success")
+      assert(first._tag === "Success")
       const chunk = JSON.parse(first.replies[0])
-      Assert.strictEquals(chunk._tag, "Chunk")
-      Assert.equals(chunk.values, [1])
+      assert.strictEqual(chunk._tag, "Chunk")
+      assert.deepStrictEqual(chunk.values, [1])
 
       yield* TestClock.adjust("6 minutes")
       yield* settle
-      Assert.strictEquals(finalized, 0)
+      assert.strictEqual(finalized, 0)
 
       const next = yield* manager.acknowledge(requestId, chunk.id).pipe(
         Effect.timeout("1 second"),
         TestClock.withLive
       )
-      Assert.strictEquals(next.length, 1)
-      Assert.strictEquals(JSON.parse(next[0])._tag, "WithExit")
-      Assert.strictEquals(exitOf(next[0])._tag, "Success")
+      assert.strictEqual(next.length, 1)
+      assert.strictEqual(JSON.parse(next[0])._tag, "WithExit")
+      assert.strictEqual(exitOf(next[0])._tag, "Success")
       yield* settle
-      Assert.strictEquals(finalized, 1)
-      Assert.isTrue(waitUntilFibers.every((fiber) => fiber.pollUnsafe() !== undefined))
+      assert.strictEqual(finalized, 1)
+      assert.isTrue(waitUntilFibers.every((fiber) => fiber.pollUnsafe() !== undefined))
     }))
 
   it.effect("suspends an idle persisted stream and resumes it from storage after a restart", () =>
@@ -1194,18 +1194,18 @@ describe("EntityManager", () => {
 
       yield* TestClock.adjust("5 minutes")
       yield* settle
-      Assert.strictEquals(state.finalized, 1)
-      Assert.isNull(storage.alarm)
+      assert.strictEqual(state.finalized, 1)
+      assert.isNull(storage.alarm)
 
       // A restart's alarm does not run the handler while its chunk waits.
       const restarted = restart()
       yield* restarted.alarm
-      Assert.isNull(storage.alarm)
+      assert.isNull(storage.alarm)
 
       const duplicate = yield* restarted.invoke(envelope("Watch", null, requestId), false)
-      Assert.ok(duplicate._tag === "Success")
-      Assert.equals(valuesOf(duplicate.replies), [[1]])
-      Assert.strictEquals(state.runs, 1)
+      assert(duplicate._tag === "Success")
+      assert.deepStrictEqual(valuesOf(duplicate.replies), [[1]])
+      assert.strictEqual(state.runs, 1)
 
       // A restart right after the acknowledgement commits must still find an alarm.
       const exec = storage.sql.exec.bind(storage.sql)
@@ -1217,21 +1217,21 @@ describe("EntityManager", () => {
       const firstId = JSON.parse(duplicate.replies[0]).id
       // The resumed handler inherits this fiber's clock, so it stays on the TestClock.
       const next = yield* restarted.acknowledge(requestId, firstId)
-      Assert.equals(valuesOf(next), [[2]])
-      Assert.notNull(alarmAtAck ?? null)
-      Assert.strictEquals(state.runs, 2)
+      assert.deepStrictEqual(valuesOf(next), [[2]])
+      assert.isNotNull(alarmAtAck ?? null)
+      assert.strictEqual(state.runs, 2)
 
       // A stale acknowledgement must leave the object asleep.
       yield* TestClock.adjust("5 minutes")
       yield* settle
-      Assert.isNull(storage.alarm)
+      assert.isNull(storage.alarm)
       const stale = yield* restarted.acknowledge(requestId, firstId)
-      Assert.equals(stale, next)
-      Assert.isNull(storage.alarm)
+      assert.deepStrictEqual(stale, next)
+      assert.isNull(storage.alarm)
 
       yield* restarted.interrupt(requestId)
       const reply = yield* loadNextReply(storage.sql, requestId)
-      Assert.strictEquals(exitOf(reply!.reply)._tag, "Failure")
+      assert.strictEqual(exitOf(reply!.reply)._tag, "Failure")
     }))
 
   it.effect("resumes a stream acknowledged while its suspension is finalizing", () =>
@@ -1249,7 +1249,7 @@ describe("EntityManager", () => {
       const { envelope, manager } = yield* makeMailbox("suspending", entity.type)
       const requestId = nextRequestId()
       const first = yield* manager.invoke(envelope("Watch", null, requestId), false)
-      Assert.ok(first._tag === "Success")
+      assert(first._tag === "Success")
 
       yield* TestClock.adjust("5 minutes")
       yield* Deferred.await(finalizing)
@@ -1257,12 +1257,12 @@ describe("EntityManager", () => {
         startImmediately: true
       })
       yield* settle
-      Assert.strictEquals(state.runs, 1, "A replay started before the suspended handler finished")
+      assert.strictEqual(state.runs, 1, "A replay started before the suspended handler finished")
       yield* Deferred.succeed(release, undefined)
 
       const next = yield* Fiber.join(acknowledged).pipe(Effect.timeout("1 second"), TestClock.withLive)
-      Assert.equals(valuesOf(next), [[2]])
-      Assert.strictEquals(state.runs, 2)
+      assert.deepStrictEqual(valuesOf(next), [[2]])
+      assert.strictEqual(state.runs, 2)
     }))
 
   it.effect("resumes a live stream when a duplicate acknowledgement commits after the first is interrupted", () =>
@@ -1277,8 +1277,8 @@ describe("EntityManager", () => {
       yield* release
 
       const next = yield* Fiber.join(retried).pipe(Effect.timeout("1 second"), TestClock.withLive)
-      Assert.equals(valuesOf(next), [[2]])
-      Assert.strictEquals(state.runs, 1)
+      assert.deepStrictEqual(valuesOf(next), [[2]])
+      assert.strictEqual(state.runs, 1)
     }))
 
   it.effect("finishes cancelling an Rpc.uninterruptible stream whose acknowledgement write is interrupted", () =>
@@ -1295,7 +1295,7 @@ describe("EntityManager", () => {
 
       yield* Fiber.join(interrupted).pipe(Effect.timeout("1 second"), TestClock.withLive)
       const reply = yield* loadNextReply(storage.sql, requestId)
-      Assert.strictEquals(exitOf(reply!.reply)._tag, "Failure")
+      assert.strictEqual(exitOf(reply!.reply)._tag, "Failure")
     }))
 
   for (const uninterruptible of ["rpc", "schema"] as const) {
@@ -1307,17 +1307,17 @@ describe("EntityManager", () => {
         const { envelope, manager } = yield* makeMailbox(`uninterruptible-idle-${uninterruptible}`, entity.type)
         const requestId = nextRequestId()
         const first = yield* manager.invoke(envelope("Watch", null, requestId), false)
-        Assert.ok(first._tag === "Success")
+        assert(first._tag === "Success")
 
         yield* TestClock.adjust("6 minutes")
         yield* settle
-        Assert.strictEquals(state.finalized, 0)
+        assert.strictEqual(state.finalized, 0)
         const next = yield* manager.acknowledge(requestId, JSON.parse(first.replies[0]).id).pipe(
           Effect.timeout("1 second"),
           TestClock.withLive
         )
-        Assert.equals(valuesOf(next), [[2]])
-        Assert.strictEquals(state.runs, 1)
+        assert.deepStrictEqual(valuesOf(next), [[2]])
+        assert.strictEqual(state.runs, 1)
       }))
   }
 })

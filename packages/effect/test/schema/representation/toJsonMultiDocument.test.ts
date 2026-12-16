@@ -1,6 +1,5 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Schema, SchemaRepresentation } from "effect"
-import { Assert } from "effect/testing"
 
 describe("SchemaRepresentation.toJsonMultiDocument", () => {
   it("encodes every root in order", () => {
@@ -10,7 +9,7 @@ describe("SchemaRepresentation.toJsonMultiDocument", () => {
       Schema.Literal(1n).ast
     ])
 
-    Assert.equals(SchemaRepresentation.toJsonMultiDocument(document), {
+    assert.deepStrictEqual(SchemaRepresentation.toJsonMultiDocument(document), {
       representations: [
         { _tag: "String", checks: [] },
         { _tag: "Number", checks: [] },
@@ -24,7 +23,7 @@ describe("SchemaRepresentation.toJsonMultiDocument", () => {
     const shared = Schema.String.annotate({ identifier: "Shared", callback: () => "live" })
     const document = SchemaRepresentation.toRepresentations([shared.ast, shared.ast])
 
-    Assert.equals(SchemaRepresentation.toJsonMultiDocument(document), {
+    assert.deepStrictEqual(SchemaRepresentation.toJsonMultiDocument(document), {
       representations: [
         { _tag: "Reference", $ref: "Shared" },
         { _tag: "Reference", $ref: "Shared" }

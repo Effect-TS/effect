@@ -1,13 +1,13 @@
-import { describe, it } from "@effect/vitest"
-import { Schema, SchemaIssue } from "effect"
-import { Assert } from "effect/testing"
+import { assert, describe, it } from "@effect/vitest"
+import { Result, Schema, SchemaIssue } from "effect"
+import { assertFalse, assertTrue } from "../utils/assert.ts"
 
 describe("SchemaIssue", () => {
   const formatIssue = SchemaIssue.makeFormatterDefault()
 
   it("isIssue", () => {
-    Assert.isTrue(SchemaIssue.isIssue(new SchemaIssue.MissingKey(undefined)))
-    Assert.isFalse(SchemaIssue.isIssue({ "~effect/SchemaIssue/Issue": false }))
+    assertTrue(SchemaIssue.isIssue(new SchemaIssue.MissingKey(undefined)))
+    assertFalse(SchemaIssue.isIssue({ "~effect/SchemaIssue/Issue": false }))
   })
 
   it("does not expose an actual field", () => {
@@ -28,7 +28,7 @@ describe("SchemaIssue", () => {
     ]
 
     for (const issue of issues) {
-      Assert.isFalse("actual" in issue)
+      assertFalse("actual" in issue)
     }
   })
 
@@ -41,11 +41,11 @@ describe("SchemaIssue", () => {
     const successes = [Schema.String.ast]
     const oneOf = new SchemaIssue.OneOf(union, successes)
 
-    Assert.strictEquals(invalidType.ast, Schema.String.ast)
-    Assert.strictEquals(invalidValue.annotations, annotations)
-    Assert.strictEquals(unexpectedKey.ast, Schema.Number.ast)
-    Assert.strictEquals(oneOf.ast, union)
-    Assert.strictEquals(oneOf.successes, successes)
+    assert.strictEqual(invalidType.ast, Schema.String.ast)
+    assert.strictEqual(invalidValue.annotations, annotations)
+    assert.strictEqual(unexpectedKey.ast, Schema.Number.ast)
+    assert.strictEqual(oneOf.ast, union)
+    assert.strictEqual(oneOf.successes, successes)
   })
 
   it("formats leaf issues with static built-in messages", () => {
@@ -60,15 +60,15 @@ describe("SchemaIssue", () => {
     ]
 
     for (const [issue, expected] of cases) {
-      Assert.strictEquals(formatIssue(issue), expected)
+      assert.strictEqual(formatIssue(issue), expected)
     }
   })
 
   it("uses an empty AnyOf when no union candidates apply", () => {
     const result = Schema.decodeUnknownResult(Schema.Union([Schema.String, Schema.Number]))(null)
 
-    Assert.isFailure(result)
-    Assert.isTrue(result.failure.issue._tag === "AnyOf")
-    Assert.equals(result.failure.issue.issues, [])
+    assertTrue(Result.isFailure(result))
+    assertTrue(result.failure.issue._tag === "AnyOf")
+    assert.deepStrictEqual(result.failure.issue.issues, [])
   })
 })

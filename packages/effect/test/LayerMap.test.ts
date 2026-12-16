@@ -1,6 +1,6 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Context, Duration, Effect, Exit, Layer, LayerMap, Option, Scope } from "effect"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 import { withIgnoredProperties } from "./utils/structFields.ts"
 
 const makeLayer = (key: string, acquired: Array<string>, released: Array<string>): Layer.Layer<any> =>
@@ -24,15 +24,15 @@ describe("LayerMap", () => {
         (key: string) => Layer.effectDiscard(Effect.sync(() => acquired.push(key))) as Layer.Layer<any>
       )
 
-      Assert.equals(yield* layerMap.contextEffectOption("key"), Option.none())
-      Assert.equals(acquired, [])
+      assert.deepStrictEqual(yield* layerMap.contextEffectOption("key"), Option.none())
+      assert.deepStrictEqual(acquired, [])
 
       const ownerScope = yield* Scope.make()
       const borrowerScope = yield* Scope.make()
       yield* layerMap.contextEffect("key").pipe(Scope.provide(ownerScope))
       const cached = yield* layerMap.contextEffectOption("key").pipe(Scope.provide(borrowerScope))
-      Assert.isSome(cached)
-      Assert.equals(acquired, ["key"])
+      assert.isTrue(Option.isSome(cached))
+      assert.deepStrictEqual(acquired, ["key"])
 
       yield* Scope.close(ownerScope, Exit.void)
       yield* Scope.close(borrowerScope, Exit.void)
@@ -46,15 +46,15 @@ describe("LayerMap", () => {
       }) {}
 
       yield* Effect.gen(function*() {
-        Assert.equals(yield* TestMap.contextEffectOption("key"), Option.none())
-        Assert.equals(acquired, [])
+        assert.deepStrictEqual(yield* TestMap.contextEffectOption("key"), Option.none())
+        assert.deepStrictEqual(acquired, [])
 
         const ownerScope = yield* Scope.make()
         const borrowerScope = yield* Scope.make()
         yield* TestMap.contextEffect("key").pipe(Scope.provide(ownerScope))
         const cached = yield* TestMap.contextEffectOption("key").pipe(Scope.provide(borrowerScope))
-        Assert.isSome(cached)
-        Assert.equals(acquired, ["key"])
+        assert.isTrue(Option.isSome(cached))
+        assert.deepStrictEqual(acquired, ["key"])
 
         yield* Scope.close(ownerScope, Exit.void)
         yield* Scope.close(borrowerScope, Exit.void)
@@ -69,8 +69,8 @@ describe("LayerMap", () => {
         (key: string) => makeLayer(key, acquired, released),
         { preloadKeys: ["a", "b"] }
       )
-      Assert.equals(acquired, [])
-      Assert.equals(released, [])
+      assert.deepStrictEqual(acquired, [])
+      assert.deepStrictEqual(released, [])
     }))
 
   it.effect("make preloads only keys with non-zero idle TTL", () =>
@@ -84,17 +84,17 @@ describe("LayerMap", () => {
           idleTimeToLive: (key: string) => key === "zero" ? 0 : key === "finite" ? 1000 : Duration.infinity
         }
       )
-      Assert.equals(acquired, ["finite", "infinite"])
-      Assert.equals(released, [])
+      assert.deepStrictEqual(acquired, ["finite", "infinite"])
+      assert.deepStrictEqual(released, [])
       yield* Effect.scoped(layerMap.contextEffect("finite"))
-      Assert.equals(acquired, ["finite", "infinite"])
+      assert.deepStrictEqual(acquired, ["finite", "infinite"])
       yield* TestClock.adjust(999)
-      Assert.equals(released, [])
+      assert.deepStrictEqual(released, [])
       yield* TestClock.adjust(1)
-      Assert.equals(released, ["finite"])
+      assert.deepStrictEqual(released, ["finite"])
       yield* Effect.scoped(layerMap.contextEffect("infinite"))
-      Assert.equals(acquired, ["finite", "infinite"])
-      Assert.equals(released, ["finite"])
+      assert.deepStrictEqual(acquired, ["finite", "infinite"])
+      assert.deepStrictEqual(released, ["finite"])
     }))
 
   it.effect("make fails construction when a non-zero TTL preload fails", () =>
@@ -103,7 +103,7 @@ describe("LayerMap", () => {
         (key: string) => Layer.effectDiscard(Effect.fail(key)) as Layer.Layer<any, string>,
         { preloadKeys: ["broken"], idleTimeToLive: 1000 }
       ))
-      Assert.isExitFailure(exit)
+      assert.isTrue(Exit.isFailure(exit))
     }))
 
   it.effect("make supports dynamic idleTimeToLive", () =>
@@ -117,14 +117,14 @@ describe("LayerMap", () => {
 
       yield* Effect.scoped(layerMap.contextEffect("short:a"))
       yield* Effect.scoped(layerMap.contextEffect("long:b"))
-      Assert.equals(acquired, ["short:a", "long:b"])
-      Assert.equals(released, [])
+      assert.deepStrictEqual(acquired, ["short:a", "long:b"])
+      assert.deepStrictEqual(released, [])
 
       yield* TestClock.adjust(500)
-      Assert.equals(released, ["short:a"])
+      assert.deepStrictEqual(released, ["short:a"])
 
       yield* TestClock.adjust(1500)
-      Assert.equals(released, ["short:a", "long:b"])
+      assert.deepStrictEqual(released, ["short:a", "long:b"])
     }))
 
   it.effect("fromRecord preloads only enumerable own string and symbol entries", () =>
@@ -138,7 +138,7 @@ describe("LayerMap", () => {
       })
       yield* LayerMap.fromRecord(layers, { preload: true, idleTimeToLive: Duration.infinity })
 
-      Assert.equals(acquired, ["a", key])
+      assert.deepStrictEqual(acquired, ["a", key])
     }))
 
   it.effect("fromRecord supports dynamic idleTimeToLive", () =>
@@ -161,14 +161,14 @@ describe("LayerMap", () => {
 
       yield* Effect.scoped(layerMap.contextEffect("short"))
       yield* Effect.scoped(layerMap.contextEffect("long"))
-      Assert.equals(acquired, ["short", "long"])
-      Assert.equals(released, [])
+      assert.deepStrictEqual(acquired, ["short", "long"])
+      assert.deepStrictEqual(released, [])
 
       yield* TestClock.adjust(500)
-      Assert.equals(released, ["short"])
+      assert.deepStrictEqual(released, ["short"])
 
       yield* TestClock.adjust(1500)
-      Assert.equals(released, ["short", "long"])
+      assert.deepStrictEqual(released, ["short", "long"])
     }))
 
   it.effect("Service supports dynamic idleTimeToLive", () =>
@@ -194,9 +194,9 @@ describe("LayerMap", () => {
 
       yield* Effect.scoped(LookupMap.contextEffect("short:a").pipe(Effect.provide(LookupMap.layer)))
       yield* Effect.scoped(RecordMap.contextEffect("short").pipe(Effect.provide(RecordMap.layer)))
-      Assert.equals(acquired, ["short:a", "short"])
+      assert.deepStrictEqual(acquired, ["short:a", "short"])
 
       yield* TestClock.adjust(500)
-      Assert.equals(released, ["short:a", "short"])
+      assert.deepStrictEqual(released, ["short:a", "short"])
     }))
 })

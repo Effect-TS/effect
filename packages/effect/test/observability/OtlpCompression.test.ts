@@ -1,8 +1,8 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Cause, ConfigProvider, Deferred, Effect, Exit, Fiber, Layer, Metric } from "effect"
 import { HttpBody, HttpClient, type HttpClientError, type HttpClientRequest, HttpClientResponse } from "effect/http"
 import { Otlp, OtlpExporter, OtlpSerialization } from "effect/observability"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 
 const signals = ["logs", "metrics", "traces"] as const
 const largeServiceName = "compression-service-".repeat(150)
@@ -51,15 +51,15 @@ const checkRequests = (
   format: "json" | "protobuf",
   compressed: ReadonlyArray<string>
 ) => {
-  Assert.strictEquals(requests.length, 3)
+  assert.strictEqual(requests.length, 3)
   for (const signal of signals) {
     const request = requests.find((request) => request.url.endsWith("/v1/" + signal))!
-    Assert.defined(request)
-    Assert.strictEquals(
+    assert.isDefined(request)
+    assert.strictEqual(
       request.headers["content-type"],
       format === "json" ? "application/json" : "application/x-protobuf"
     )
-    Assert.strictEquals(request.headers["content-encoding"], compressed.includes(signal) ? "gzip" : undefined)
+    assert.strictEqual(request.headers["content-encoding"], compressed.includes(signal) ? "gzip" : undefined)
   }
 }
 
@@ -110,8 +110,8 @@ describe("OTLP compression", () => {
         Effect.provide(configuredLayer({ OTEL_EXPORTER_OTLP_COMPRESSION: "brotli" })),
         Effect.provideService(HttpClient.HttpClient, httpClient)
       ))
-      Assert.ok(Exit.isFailure(exit))
-      Assert.includes(Cause.pretty(exit.cause), "OTEL_EXPORTER_OTLP_COMPRESSION")
+      assert(Exit.isFailure(exit))
+      assert.include(Cause.pretty(exit.cause), "OTEL_EXPORTER_OTLP_COMPRESSION")
     })
   })
 
@@ -138,9 +138,9 @@ describe("OTLP compression", () => {
         yield* Deferred.await(firstAttempt)
         yield* TestClock.adjust("1 second")
         yield* Fiber.join(fiber)
-        Assert.strictEquals(requests.length, 2)
-        Assert.strictEquals(requests[0].headers["content-encoding"], "gzip")
-        Assert.strictEquals(requests[0].body, requests[1].body)
+        assert.strictEqual(requests.length, 2)
+        assert.strictEqual(requests[0].headers["content-encoding"], "gzip")
+        assert.strictEqual(requests[0].body, requests[1].body)
       }).pipe(
         Effect.scoped,
         Effect.provide(OtlpExporter.layerFlusher),

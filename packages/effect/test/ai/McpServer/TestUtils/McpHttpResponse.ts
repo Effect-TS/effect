@@ -1,5 +1,5 @@
+import { assert } from "@effect/vitest"
 import * as Effect from "effect/Effect"
-import { Assert } from "effect/testing"
 import type { JsonRpcMessage } from "./McpStdioHarness.ts"
 
 export const readMcpHttpResponse = (response: Response): Effect.Effect<unknown> =>
@@ -15,9 +15,9 @@ export const readMcpHttpResponse = (response: Response): Effect.Effect<unknown> 
   })
 
 export const makeMcpSseReader = (response: Response) => {
-  Assert.match(response.headers.get("content-type") ?? "", /^text\/event-stream(?:;|$)/)
+  assert.match(response.headers.get("content-type") ?? "", /^text\/event-stream(?:;|$)/)
   const body = response.body
-  Assert.notNull(body)
+  assert.isNotNull(body)
   const reader = body.getReader()
   const decoder = new TextDecoder()
   let pending = ""
@@ -45,7 +45,7 @@ export const makeMcpSseReader = (response: Response) => {
   })
   const take = Effect.fnUntraced(function*() {
     const message = yield* takeOrEnd()
-    Assert.defined(message)
+    assert.isDefined(message)
     return message
   })
   return {

@@ -1,5 +1,4 @@
-import { describe, it } from "@effect/vitest"
-import { Assert } from "effect/testing"
+import { assert, describe, it } from "@effect/vitest"
 import { View } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { NavigationMenu } from "effect/ui/kit"
@@ -35,8 +34,8 @@ describe("NavigationMenu", () => {
       []
     ).attrs
     const scope = closed["data-navigation-item"]
-    Assert.isString(scope)
-    Assert.equals(closed, {
+    assert.isString(scope)
+    assert.deepStrictEqual(closed, {
       class: "trigger",
       "aria-label": "Products",
       "aria-controls": "elsewhere",
@@ -51,15 +50,15 @@ describe("NavigationMenu", () => {
       []
     )
     const open = built.attrs
-    Assert.strictEquals(open["aria-expanded"], "true")
-    Assert.strictEquals(
+    assert.strictEqual(open["aria-expanded"], "true")
+    assert.strictEqual(
       open["aria-controls"],
       `elsewhere ${View.build(parts.popup(h.div), []).attrs.id}`
     )
-    Assert.strictEquals(open["data-popup-open"], "")
-    Assert.strictEquals(open["data-disabled"], "")
-    Assert.strictEquals(open.disabled, "")
-    Assert.isUndefined(open["aria-disabled"])
+    assert.strictEqual(open["data-popup-open"], "")
+    assert.strictEqual(open["data-disabled"], "")
+    assert.strictEqual(open.disabled, "")
+    assert.isUndefined(open["aria-disabled"])
   })
 
   it("panel links are plain links, and the portal draws nothing while no panel shows", () => {
@@ -72,9 +71,9 @@ describe("NavigationMenu", () => {
       }),
       []
     ).attrs
-    Assert.strictEquals(link["aria-current"], "page")
-    Assert.strictEquals(link.role, "menuitem")
-    Assert.isUndefined(parts.portal(h.div))
-    Assert.defined(partsFor("products").portal(h.div))
+    assert.strictEqual(link["aria-current"], "page")
+    assert.strictEqual(link.role, "menuitem")
+    assert.isUndefined(parts.portal(h.div))
+    assert.isDefined(partsFor("products").portal(h.div))
   })
 })

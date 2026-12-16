@@ -1,6 +1,6 @@
 import * as DenoFileSystem from "@effect/platform-deno/DenoFileSystem"
 import * as DenoHttpPlatform from "@effect/platform-deno/DenoHttpPlatform"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import * as ByteSize from "effect/ByteSize"
 import * as Cause from "effect/Cause"
 import * as Effect from "effect/Effect"
@@ -8,14 +8,13 @@ import * as FileSystem from "effect/FileSystem"
 import * as Etag from "effect/http/Etag"
 import type * as HttpBody from "effect/http/HttpBody"
 import * as HttpPlatform from "effect/http/HttpPlatform"
-import { Assert } from "effect/testing"
 
 const fixture = `${import.meta.dirname}/fixtures/text.txt`
 
 const readStream = (stream: ReadableStream<Uint8Array>) => Effect.promise(() => new globalThis.Response(stream).text())
 
 const readBody = (body: HttpBody.HttpBody) => {
-  Assert.strictEquals(body._tag, "Raw")
+  assert.strictEqual(body._tag, "Raw")
   return Effect.promise(() => new Response((body as HttpBody.Raw).body as BodyInit).text())
 }
 
@@ -26,7 +25,7 @@ describe("DenoHttpPlatform", () => {
       const response = yield* platform.fileWebResponse(new File([], "script.js", { type: "text/plain" }), {
         contentType: "text/javascript"
       })
-      Assert.strictEquals(response.headers["content-type"], "text/javascript")
+      assert.strictEqual(response.headers["content-type"], "text/javascript")
     }).pipe(Effect.provide(DenoHttpPlatform.layer)))
 
   for (const [name, expected] of [["image.png", "image/png"], ["file", "application/octet-stream"]]) {
@@ -34,7 +33,7 @@ describe("DenoHttpPlatform", () => {
       Effect.gen(function*() {
         const platform = yield* HttpPlatform.HttpPlatform
         const response = yield* platform.fileWebResponse(new File([], name))
-        Assert.strictEquals(response.headers["content-type"], expected)
+        assert.strictEqual(response.headers["content-type"], expected)
       }).pipe(Effect.provide(DenoHttpPlatform.layer)))
   }
 
@@ -55,8 +54,8 @@ describe("DenoHttpPlatform", () => {
       ] as const
       for (const [options, expected] of cases) {
         const response = yield* platform.fileWebResponse(file, options)
-        Assert.strictEquals(yield* readBody(response.body), expected)
-        Assert.strictEquals(response.headers["content-length"], String(expected.length))
+        assert.strictEqual(yield* readBody(response.body), expected)
+        assert.strictEqual(response.headers["content-length"], String(expected.length))
       }
     }).pipe(Effect.provide(DenoHttpPlatform.layer)))
 
@@ -76,7 +75,7 @@ describe("DenoHttpPlatform", () => {
         const response = yield* platform.fileWebResponse(file, { offset, bytesToRead })
         const text = yield* readBody(response.body)
 
-        Assert.equals(
+        assert.deepStrictEqual(
           { contentLength: response.headers["content-length"], body: text },
           { contentLength: String(expected.length), body: expected }
         )
@@ -99,10 +98,10 @@ describe("DenoHttpPlatform", () => {
       )
 
       const exit = yield* Effect.exit(platform.fileResponse(`${directory}/missing.txt`))
-      Assert.strictEquals(exit._tag, "Failure")
+      assert.strictEqual(exit._tag, "Failure")
       if (exit._tag === "Failure") {
-        Assert.isTrue(Cause.hasDies(exit.cause))
-        Assert.isFalse(Cause.hasFails(exit.cause))
+        assert.isTrue(Cause.hasDies(exit.cause))
+        assert.isFalse(Cause.hasFails(exit.cause))
       }
     }).pipe(Effect.scoped, Effect.provide(DenoFileSystem.layer)))
 
@@ -113,7 +112,7 @@ describe("DenoHttpPlatform", () => {
       const sliced = yield* platform.fileWebResponse(file, { offset: 1, bytesToRead: 2 })
       const empty = yield* platform.fileWebResponse(file, { offset: 1, bytesToRead: 0 })
 
-      Assert.equals(
+      assert.deepStrictEqual(
         {
           slicedLength: sliced.headers["content-length"],
           slicedBody: yield* readBody(sliced.body),
@@ -132,13 +131,13 @@ describe("DenoHttpPlatform", () => {
         bytesToRead: ByteSize.bytes(5)
       })
 
-      Assert.strictEquals(response.headers["content-length"], "5")
-      Assert.strictEquals(response.body._tag, "Raw")
+      assert.strictEqual(response.headers["content-length"], "5")
+      assert.strictEqual(response.body._tag, "Raw")
       const body = (response.body as HttpBody.Raw).body
-      Assert.ok(body instanceof ReadableStream)
+      assert(body instanceof ReadableStream)
 
       const text = yield* readStream(body)
-      Assert.strictEquals(text, "ipsum")
+      assert.strictEqual(text, "ipsum")
     }).pipe(Effect.provide(DenoHttpPlatform.layer)))
 
   for (
@@ -158,9 +157,9 @@ describe("DenoHttpPlatform", () => {
           bytesToRead: bytesToRead === undefined ? undefined : ByteSize.bytes(bytesToRead)
         })
 
-        Assert.strictEquals(response.body._tag, "Raw")
+        assert.strictEqual(response.body._tag, "Raw")
         const text = yield* readStream((response.body as HttpBody.Raw).body as ReadableStream<Uint8Array>)
-        Assert.equals(
+        assert.deepStrictEqual(
           { contentLength: response.headers["content-length"], body: text },
           { contentLength: String(expected.length), body: expected }
         )
@@ -175,12 +174,12 @@ describe("DenoHttpPlatform", () => {
         bytesToRead: ByteSize.zero
       })
 
-      Assert.strictEquals(response.headers["content-length"], "0")
-      Assert.strictEquals(response.body._tag, "Raw")
+      assert.strictEqual(response.headers["content-length"], "0")
+      assert.strictEqual(response.body._tag, "Raw")
       const body = (response.body as HttpBody.Raw).body
-      Assert.ok(body instanceof ReadableStream)
+      assert(body instanceof ReadableStream)
 
       const text = yield* readStream(body)
-      Assert.strictEquals(text, "")
+      assert.strictEqual(text, "")
     }).pipe(Effect.provide(DenoHttpPlatform.layer)))
 })

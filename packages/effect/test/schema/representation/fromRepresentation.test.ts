@@ -1,6 +1,6 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Brand, Schema, SchemaRepresentation } from "effect"
-import { Assert } from "effect/testing"
+import { throws } from "../../utils/assert.ts"
 
 const filterId = "acme/schema/minLength"
 
@@ -33,12 +33,19 @@ function assertRepresentationRoundtrip(
 ): Schema.Top {
   const expected = SchemaRepresentation.toJson(SchemaRepresentation.toRepresentation(schema.ast))
   const revived = SchemaRepresentation.fromRepresentation(SchemaRepresentation.fromJson(expected), { revivers })
-  Assert.equals(SchemaRepresentation.toJson(SchemaRepresentation.toRepresentation(revived.ast)), expected)
+  assert.deepStrictEqual(SchemaRepresentation.toJson(SchemaRepresentation.toRepresentation(revived.ast)), expected)
   return revived
 }
 
 function errorFrom(run: () => unknown): Error {
-  return Assert.throws(run, Error)
+  let result: Error | undefined
+  throws(run, (error: unknown) => {
+    assert.instanceOf(error, Error)
+    result = error
+    return undefined
+  })
+  assert.isDefined(result)
+  return result
 }
 
 function filterJson(): Schema.Json {
@@ -79,8 +86,8 @@ describe("SchemaRepresentation.fromRepresentation", () => {
   it("revives a string with content without parsing its value", () => {
     const schema = revive(Schema.fromJsonString(Schema.Boolean)) as Schema.Codec<unknown>
 
-    Assert.strictEquals(Schema.decodeUnknownSync(schema)("not JSON"), "not JSON")
-    Assert.isFalse(Schema.is(schema)(true))
+    assert.strictEqual(Schema.decodeUnknownSync(schema)("not JSON"), "not JSON")
+    assert.isFalse(Schema.is(schema)(true))
   })
 
   it("revives Number", () => {
@@ -114,28 +121,28 @@ describe("SchemaRepresentation.fromRepresentation", () => {
       ] as const
     ) {
       const schema = assertRepresentationRoundtrip(Schema.Literal(literal))
-      Assert.isTrue(Schema.is(schema)(literal))
-      Assert.isFalse(Schema.is(schema)(differentType))
+      assert.isTrue(Schema.is(schema)(literal))
+      assert.isFalse(Schema.is(schema)(differentType))
     }
   })
 
   it("revives UniqueSymbol", () => {
     const symbol = Symbol.for("acme/schema/symbol")
     const schema = assertRepresentationRoundtrip(Schema.UniqueSymbol(symbol))
-    Assert.isTrue(Schema.is(schema)(symbol))
-    Assert.isFalse(Schema.is(schema)(Symbol.for("acme/schema/other")))
+    assert.isTrue(Schema.is(schema)(symbol))
+    assert.isFalse(Schema.is(schema)(Symbol.for("acme/schema/other")))
   })
 
   it("revives Enum", () => {
     const schema = assertRepresentationRoundtrip(Schema.Enum({ A: "a", One: 1 }))
-    Assert.isTrue(Schema.is(schema)("a"))
-    Assert.isTrue(Schema.is(schema)(1))
-    Assert.isFalse(Schema.is(schema)("other"))
+    assert.isTrue(Schema.is(schema)("a"))
+    assert.isTrue(Schema.is(schema)(1))
+    assert.isFalse(Schema.is(schema)("other"))
   })
 
   it("rejects non-finite numeric Enum values", () => {
-    Assert.strictEquals(
-      Assert.throws(() =>
+    throws(
+      () =>
         SchemaRepresentation.fromRepresentation({
           representation: {
             _tag: "Enum",
@@ -143,26 +150,26 @@ describe("SchemaRepresentation.fromRepresentation", () => {
             checks: []
           },
           references: {}
-        }, { revivers: [] }), Error).message,
-      "A numeric enum value must be finite, got NaN"
+        }, { revivers: [] }),
+      new Error("A numeric enum value must be finite, got NaN")
     )
   })
 
   it("revives TemplateLiteral", () => {
     const schema = assertRepresentationRoundtrip(Schema.TemplateLiteral(["prefix-", Schema.String]))
-    Assert.isTrue(Schema.is(schema)("prefix-value"))
-    Assert.isFalse(Schema.is(schema)("value"))
+    assert.isTrue(Schema.is(schema)("prefix-value"))
+    assert.isFalse(Schema.is(schema)("value"))
   })
 
   it("revives a reference in TemplateLiteral as a concrete part", () => {
     const schema = assertRepresentationRoundtrip(
       Schema.TemplateLiteral(["prefix-", Schema.String.annotate({ identifier: "Part" })])
     )
-    Assert.strictEquals(schema.ast._tag, "TemplateLiteral")
+    assert.strictEqual(schema.ast._tag, "TemplateLiteral")
     if (schema.ast._tag === "TemplateLiteral") {
-      Assert.strictEquals(schema.ast.parts[1]._tag, "String")
+      assert.strictEqual(schema.ast.parts[1]._tag, "String")
     }
-    Assert.isTrue(Schema.is(schema)("prefix-value"))
+    assert.isTrue(Schema.is(schema)("prefix-value"))
   })
 
   it("revives nested references in a TemplateLiteral union", () => {
@@ -175,9 +182,9 @@ describe("SchemaRepresentation.fromRepresentation", () => {
         ]).annotate({ identifier: "Part" })
       ])
     )
-    Assert.isTrue(Schema.is(schema)("prefix-a"))
-    Assert.isTrue(Schema.is(schema)("prefix-b"))
-    Assert.isFalse(Schema.is(schema)("prefix-c"))
+    assert.isTrue(Schema.is(schema)("prefix-a"))
+    assert.isTrue(Schema.is(schema)("prefix-b"))
+    assert.isFalse(Schema.is(schema)("prefix-c"))
   })
 
   it("revives Tuple", () => {
@@ -210,11 +217,11 @@ describe("SchemaRepresentation.fromRepresentation", () => {
     const schema = assertRepresentationRoundtrip(
       Schema.Record(Schema.String.annotate({ identifier: "Key" }), Schema.Number)
     )
-    Assert.strictEquals(schema.ast._tag, "Objects")
+    assert.strictEqual(schema.ast._tag, "Objects")
     if (schema.ast._tag === "Objects") {
-      Assert.strictEquals(schema.ast.indexSignatures[0].parameter._tag, "String")
+      assert.strictEqual(schema.ast.indexSignatures[0].parameter._tag, "String")
     }
-    Assert.equals(Schema.decodeUnknownSync(schema as Schema.Codec<unknown>)({ a: 1 }), { a: 1 })
+    assert.deepStrictEqual(Schema.decodeUnknownSync(schema as Schema.Codec<unknown>)({ a: 1 }), { a: 1 })
   })
 
   it("revives StructWithRest", () => {
@@ -225,9 +232,9 @@ describe("SchemaRepresentation.fromRepresentation", () => {
 
   it("revives Union", () => {
     const schema = assertRepresentationRoundtrip(Schema.Union([Schema.String, Schema.Number]))
-    Assert.isTrue(Schema.is(schema)("value"))
-    Assert.isTrue(Schema.is(schema)(1))
-    Assert.isFalse(Schema.is(schema)(true))
+    assert.isTrue(Schema.is(schema)("value"))
+    assert.isTrue(Schema.is(schema)(1))
+    assert.isFalse(Schema.is(schema)(true))
   })
 
   it("revives Union options through live and JSON representation roundtrips", () => {
@@ -239,14 +246,14 @@ describe("SchemaRepresentation.fromRepresentation", () => {
     } as const satisfies SchemaRepresentation.Representation
     const document = { representation, references: {} }
     const revived = SchemaRepresentation.fromRepresentation(document, { revivers: [] })
-    Assert.strictEquals(revived.ast._tag, "Union")
-    if (revived.ast._tag === "Union") Assert.equals(revived.ast.options, representation.options)
+    assert.strictEqual(revived.ast._tag, "Union")
+    if (revived.ast._tag === "Union") assert.deepStrictEqual(revived.ast.options, representation.options)
     const fromJson = SchemaRepresentation.fromRepresentation(
       SchemaRepresentation.fromJson(SchemaRepresentation.toJson(document)),
       { revivers: [] }
     )
-    Assert.strictEquals(fromJson.ast._tag, "Union")
-    if (fromJson.ast._tag === "Union") Assert.equals(fromJson.ast.options, representation.options)
+    assert.strictEqual(fromJson.ast._tag, "Union")
+    if (fromJson.ast._tag === "Union") assert.deepStrictEqual(fromJson.ast.options, representation.options)
   })
 
   it("revives an empty Union as Never", () => {
@@ -254,8 +261,8 @@ describe("SchemaRepresentation.fromRepresentation", () => {
       representation: { _tag: "Union", types: [], options: { mode: "anyOf" }, checks: [] },
       references: {}
     }, { revivers: [] })
-    Assert.isFalse(Schema.is(schema)(undefined))
-    Assert.isFalse(Schema.is(schema)(null))
+    assert.isFalse(Schema.is(schema)(undefined))
+    assert.isFalse(Schema.is(schema)(null))
   })
 
   it("revives Suspend", () => {
@@ -268,16 +275,16 @@ describe("SchemaRepresentation.fromRepresentation", () => {
       children: Schema.Array(Schema.suspend((): Schema.Codec<Category> => Category))
     }).annotate({ identifier: "Category" })
     const schema = revive(Category) as Schema.Codec<unknown>
-    Assert.strictEquals(schema.ast._tag, "Objects")
+    assert.strictEqual(schema.ast._tag, "Objects")
     if (schema.ast._tag === "Objects") {
       const children = schema.ast.propertySignatures.find((property) => property.name === "children")
-      Assert.defined(children)
-      Assert.strictEquals(children.type._tag, "Arrays")
+      assert.isDefined(children)
+      assert.strictEqual(children.type._tag, "Arrays")
       if (children.type._tag === "Arrays") {
-        Assert.strictEquals(children.type.rest[0]._tag, "Suspend")
+        assert.strictEqual(children.type.rest[0]._tag, "Suspend")
       }
     }
-    Assert.equals(
+    assert.deepStrictEqual(
       Schema.decodeUnknownSync(schema)({
         name: "root",
         children: [{ name: "child", children: [] }]
@@ -287,12 +294,12 @@ describe("SchemaRepresentation.fromRepresentation", () => {
         children: [{ name: "child", children: [] }]
       }
     )
-    Assert.strictEquals(SchemaRepresentation.toRepresentation(schema.ast).representation._tag, "Reference")
+    assert.strictEqual(SchemaRepresentation.toRepresentation(schema.ast).representation._tag, "Reference")
   })
 
   it("restores node annotations", () => {
     const schema = revive(Schema.String.annotate({ title: "Name" }))
-    Assert.strictEquals(schema.ast.annotations?.title, "Name")
+    assert.strictEqual(schema.ast.annotations?.title, "Name")
   })
 
   it("restores node annotations before checks", () => {
@@ -303,26 +310,26 @@ describe("SchemaRepresentation.fromRepresentation", () => {
       [minLengthReviver]
     )
 
-    Assert.strictEquals(schema.ast.annotations?.title, "node")
-    Assert.strictEquals(schema.ast.checks?.[0].annotations?.description, "check")
-    Assert.strictEquals(schema.ast.checks?.[0].annotations?.title, undefined)
+    assert.strictEqual(schema.ast.annotations?.title, "node")
+    assert.strictEqual(schema.ast.checks?.[0].annotations?.description, "check")
+    assert.strictEqual(schema.ast.checks?.[0].annotations?.title, undefined)
   })
 
   it("restores tuple element annotations", () => {
     const schema = revive(Schema.Tuple([Schema.String.annotateKey({ description: "element" })]))
     const representation = SchemaRepresentation.toRepresentation(schema.ast).representation
-    Assert.strictEquals(representation._tag, "Arrays")
+    assert.strictEqual(representation._tag, "Arrays")
     if (representation._tag === "Arrays") {
-      Assert.strictEquals(representation.elements[0].annotations?.description, "element")
+      assert.strictEqual(representation.elements[0].annotations?.description, "element")
     }
   })
 
   it("restores property annotations", () => {
     const schema = revive(Schema.Struct({ value: Schema.String.annotateKey({ description: "property" }) }))
     const representation = SchemaRepresentation.toRepresentation(schema.ast).representation
-    Assert.strictEquals(representation._tag, "Objects")
+    assert.strictEqual(representation._tag, "Objects")
     if (representation._tag === "Objects") {
-      Assert.strictEquals(representation.propertySignatures[0].annotations?.description, "property")
+      assert.strictEqual(representation.propertySignatures[0].annotations?.description, "property")
     }
   })
 
@@ -340,9 +347,9 @@ describe("SchemaRepresentation.fromRepresentation", () => {
       SchemaRepresentation.isIntReviver,
       SchemaRepresentation.isGreaterThanReviver
     ])
-    Assert.isTrue(Schema.is(restored)(1))
-    Assert.isFalse(Schema.is(restored)(1.2))
-    Assert.isFalse(Schema.is(restored)(-1))
+    assert.isTrue(Schema.is(restored)(1))
+    assert.isFalse(Schema.is(restored)(1.2))
+    assert.isFalse(Schema.is(restored)(-1))
   })
 
   it("restores a node representation annotation without schema dependencies", () => {
@@ -366,17 +373,17 @@ describe("SchemaRepresentation.fromRepresentation", () => {
       Schema.String.check(minLengthCheck(2, { description: "at least two" }).abort()),
       [minLengthReviver]
     )
-    Assert.strictEquals(Schema.decodeUnknownResult(schema as Schema.Codec<unknown>)("a")._tag, "Failure")
-    Assert.strictEquals(schema.ast.checks?.[0]._tag, "Filter")
-    Assert.isTrue(schema.ast.checks?.[0]._tag === "Filter" && schema.ast.checks[0].aborted)
-    Assert.strictEquals(schema.ast.checks?.[0].annotations?.description, "at least two")
+    assert.strictEqual(Schema.decodeUnknownResult(schema as Schema.Codec<unknown>)("a")._tag, "Failure")
+    assert.strictEqual(schema.ast.checks?.[0]._tag, "Filter")
+    assert.isTrue(schema.ast.checks?.[0]._tag === "Filter" && schema.ast.checks[0].aborted)
+    assert.strictEqual(schema.ast.checks?.[0].annotations?.description, "at least two")
   })
 
   it("revives a FilterGroup without an identity from its children", () => {
     const group = Schema.makeFilterGroup([minLengthCheck(2), minLengthCheck(3)], { description: "both" })
     const schema = assertRepresentationRoundtrip(Schema.String.check(group), [minLengthReviver])
-    Assert.strictEquals(Schema.decodeUnknownResult(schema as Schema.Codec<unknown>)("ab")._tag, "Failure")
-    Assert.strictEquals(schema.ast.checks?.[0].annotations?.description, "both")
+    assert.strictEqual(Schema.decodeUnknownResult(schema as Schema.Codec<unknown>)("ab")._tag, "Failure")
+    assert.strictEqual(schema.ast.checks?.[0].annotations?.description, "both")
   })
 
   it("uses an identified FilterGroup reviver instead of its persisted children", () => {
@@ -402,8 +409,8 @@ describe("SchemaRepresentation.fromRepresentation", () => {
       revive: () => Schema.makeFilterGroup([Schema.makeFilter<string>((value) => value !== "blocked")])
     }
     const schema = SchemaRepresentation.fromRepresentation(document, { revivers: [reviver] }) as Schema.Codec<unknown>
-    Assert.strictEquals(Schema.decodeUnknownSync(schema)("allowed"), "allowed")
-    Assert.strictEquals(Schema.decodeUnknownResult(schema)("blocked")._tag, "Failure")
+    assert.strictEqual(Schema.decodeUnknownSync(schema)("allowed"), "allowed")
+    assert.strictEqual(Schema.decodeUnknownResult(schema)("blocked")._tag, "Failure")
   })
 
   it("revives a Declaration", () => {
@@ -424,11 +431,11 @@ describe("SchemaRepresentation.fromRepresentation", () => {
         )
     }
     const schema = assertRepresentationRoundtrip(Box, [reviver]) as Schema.Codec<unknown>
-    Assert.equals(Schema.decodeUnknownSync(schema)({ value: "ok" }), { value: "ok" })
+    assert.deepStrictEqual(Schema.decodeUnknownSync(schema)({ value: "ok" }), { value: "ok" })
   })
 
   it("reports a missing reviver", () => {
-    Assert.strictEquals(
+    assert.strictEqual(
       errorFrom(() =>
         SchemaRepresentation.fromRepresentation(SchemaRepresentation.fromJson(filterJson()), { revivers: [] })
       )
@@ -438,7 +445,7 @@ describe("SchemaRepresentation.fromRepresentation", () => {
   })
 
   it("rejects duplicate reviver IDs", () => {
-    Assert.strictEquals(
+    assert.strictEqual(
       errorFrom(() =>
         SchemaRepresentation.fromRepresentation({
           representation: { _tag: "String", checks: [] },
@@ -452,7 +459,7 @@ describe("SchemaRepresentation.fromRepresentation", () => {
   it("rejects an invalid reviver payload", () => {
     const json = filterJson() as any
     json.representation.checks[0].representation.payload = { minimum: "two" }
-    Assert.strictEquals(
+    assert.strictEqual(
       errorFrom(() =>
         SchemaRepresentation.fromRepresentation(SchemaRepresentation.fromJson(json), {
           revivers: [minLengthReviver]
@@ -470,7 +477,7 @@ describe("SchemaRepresentation.fromRepresentation", () => {
         throw cause
       }
     }
-    Assert.strictEquals(
+    assert.strictEqual(
       errorFrom(() =>
         SchemaRepresentation.fromRepresentation(SchemaRepresentation.fromJson(filterJson()), {
           revivers: [reviver]
@@ -481,7 +488,7 @@ describe("SchemaRepresentation.fromRepresentation", () => {
   })
 
   it("requires a representation identity on a Filter", () => {
-    Assert.strictEquals(
+    assert.strictEqual(
       errorFrom(() =>
         SchemaRepresentation.fromRepresentation(
           {
@@ -496,7 +503,7 @@ describe("SchemaRepresentation.fromRepresentation", () => {
   })
 
   it("requires a representation identity on a Declaration", () => {
-    Assert.strictEquals(
+    assert.strictEqual(
       errorFrom(() =>
         SchemaRepresentation.fromRepresentation(
           {
@@ -511,7 +518,7 @@ describe("SchemaRepresentation.fromRepresentation", () => {
   })
 
   it("reports an invalid reference", () => {
-    Assert.strictEquals(
+    assert.strictEqual(
       errorFrom(() =>
         SchemaRepresentation.fromRepresentation({
           representation: { _tag: "Reference", $ref: "Missing" },

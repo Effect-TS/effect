@@ -1,16 +1,15 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Schema, type SchemaRepresentation } from "effect"
-import { Assert } from "effect/testing"
 
 describe("Schema.toJsonSchemaDocument", () => {
   it("uses the encoded side for representations and JSON Schema", () => {
     const representation = Schema.toRepresentation(Schema.FiniteFromString)
-    Assert.strictEquals(representation.representation._tag, "String")
+    assert.strictEqual(representation.representation._tag, "String")
 
     const typeRepresentation = Schema.toRepresentation(Schema.toType(Schema.FiniteFromString))
-    Assert.strictEquals(typeRepresentation.representation._tag, "Number")
+    assert.strictEqual(typeRepresentation.representation._tag, "Number")
 
-    Assert.equals(Schema.toJsonSchemaDocument(Schema.FiniteFromString), {
+    assert.deepStrictEqual(Schema.toJsonSchemaDocument(Schema.FiniteFromString), {
       dialect: "draft-2020-12",
       schema: { type: "string" },
       definitions: {}
@@ -26,8 +25,8 @@ describe("Schema.toJsonSchemaDocument", () => {
 
     const document = Schema.toJsonSchemaDocument(schema)
 
-    Assert.equals(Object.keys(document.definitions), ["Value"])
-    Assert.equals(document.schema, {
+    assert.deepStrictEqual(Object.keys(document.definitions), ["Value"])
+    assert.deepStrictEqual(document.schema, {
       type: "object",
       properties: {
         required: { $ref: "#/$defs/Value" },
@@ -41,7 +40,7 @@ describe("Schema.toJsonSchemaDocument", () => {
   it("inlines repeated anonymous schemas by default", () => {
     const shared = Schema.Struct({ value: Schema.String })
 
-    Assert.equals(
+    assert.deepStrictEqual(
       Schema.toJsonSchemaDocument(Schema.Struct({ first: shared, second: shared })),
       {
         dialect: "draft-2020-12",
@@ -73,8 +72,8 @@ describe("Schema.toJsonSchemaDocument", () => {
     const shared = Schema.String.annotate({ identifier: "Shared" })
     const options = { referencePolicy: () => undefined }
 
-    Assert.equals(Schema.toRepresentation(shared, options).references, {})
-    Assert.equals(Schema.toJsonSchemaDocument(shared, options), {
+    assert.deepStrictEqual(Schema.toRepresentation(shared, options).references, {})
+    assert.deepStrictEqual(Schema.toJsonSchemaDocument(shared, options), {
       dialect: "draft-2020-12",
       schema: { type: "string" },
       definitions: {}
@@ -87,12 +86,12 @@ describe("Schema.toJsonSchemaDocument", () => {
         return undefined
       }
     })
-    Assert.strictEquals(inputs[0].ast._tag, "String")
-    Assert.strictEquals(inputs[0].identifier, "DateEncoded")
+    assert.strictEqual(inputs[0].ast._tag, "String")
+    assert.strictEqual(inputs[0].identifier, "DateEncoded")
   })
 
   it("projects encoded tuple elements for JSON Schema", () => {
-    Assert.equals(Schema.toJsonSchemaDocument(Schema.Tuple([Schema.NumberFromString])).schema, {
+    assert.deepStrictEqual(Schema.toJsonSchemaDocument(Schema.Tuple([Schema.NumberFromString])).schema, {
       type: "array",
       prefixItems: [{ type: "string" }],
       minItems: 1,
@@ -101,7 +100,7 @@ describe("Schema.toJsonSchemaDocument", () => {
   })
 
   it("does not project checks through an artificial JSON encoding", () => {
-    Assert.equals(
+    assert.deepStrictEqual(
       Schema.toJsonSchemaDocument(Schema.Number.check(Schema.isGreaterThan(0))),
       {
         dialect: "draft-2020-12",
@@ -120,7 +119,7 @@ describe("Schema.toJsonSchemaDocument", () => {
   })
 
   it("preserves checks when no artificial JSON encoding is needed", () => {
-    Assert.equals(
+    assert.deepStrictEqual(
       Schema.toJsonSchemaDocument(Schema.Number.check(Schema.isFinite(), Schema.isGreaterThan(0))),
       {
         dialect: "draft-2020-12",
@@ -146,8 +145,8 @@ describe("Schema.toJsonSchemaDocument", () => {
       definitions: {}
     }
 
-    Assert.equals(Schema.toJsonSchemaDocument(schema), expected)
-    Assert.equals(Schema.toJsonSchemaDocument(Schema.toCodecJson(schema)), expected)
+    assert.deepStrictEqual(Schema.toJsonSchemaDocument(schema), expected)
+    assert.deepStrictEqual(Schema.toJsonSchemaDocument(Schema.toCodecJson(schema)), expected)
   })
 
   it("preserves output, references and generation options", () => {
@@ -167,7 +166,7 @@ describe("Schema.toJsonSchemaDocument", () => {
       includeAnnotationKey: (key) => key === "x-consumer"
     }
 
-    Assert.equals(Schema.toJsonSchemaDocument(schema, options), {
+    assert.deepStrictEqual(Schema.toJsonSchemaDocument(schema, options), {
       dialect: "draft-2020-12",
       schema: {
         type: "object",
@@ -205,7 +204,7 @@ describe("Schema.toJsonSchemaDocument", () => {
       toJsonSchema: () => ({ minLength: 2 })
     }))
 
-    Assert.equals(Schema.toJsonSchemaDocument(custom), {
+    assert.deepStrictEqual(Schema.toJsonSchemaDocument(custom), {
       dialect: "draft-2020-12",
       schema: {
         type: "string",
@@ -220,7 +219,7 @@ describe("Schema.toJsonSchemaDocument", () => {
       value: Schema.FiniteFromString
     }))
 
-    Assert.equals(Schema.toJsonSchemaDocument(schema).schema, {
+    assert.deepStrictEqual(Schema.toJsonSchemaDocument(schema).schema, {
       type: "string",
       contentMediaType: "application/json",
       contentSchema: {
@@ -242,7 +241,7 @@ describe("Schema.toJsonSchemaDocument", () => {
       }
     })
 
-    Assert.equals(Schema.toJsonSchemaDocument(schema), {
+    assert.deepStrictEqual(Schema.toJsonSchemaDocument(schema), {
       dialect: "draft-2020-12",
       schema: {},
       definitions: {}

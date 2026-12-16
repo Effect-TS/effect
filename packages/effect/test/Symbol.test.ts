@@ -1,50 +1,50 @@
 import * as Symbol_ from "effect/Symbol"
-import { Assert } from "effect/testing"
+import assert from "node:assert/strict"
 import { describe, it } from "vitest"
 
 describe("Symbol", () => {
   describe("isSymbol", () => {
     it("returns true for primitive symbols created with Symbol()", () => {
-      Assert.isTrue(Symbol_.isSymbol(Symbol()))
+      assert.strictEqual(Symbol_.isSymbol(Symbol()), true)
     })
 
     it("returns true for global registry symbols created with Symbol.for()", () => {
-      Assert.isTrue(Symbol_.isSymbol(Symbol.for("test")))
+      assert.strictEqual(Symbol_.isSymbol(Symbol.for("test")), true)
     })
 
     it("returns true for well-known primitive symbols", () => {
-      Assert.isTrue(Symbol_.isSymbol(Symbol.iterator))
-      Assert.isTrue(Symbol_.isSymbol(Symbol.hasInstance))
-      Assert.isTrue(Symbol_.isSymbol(Symbol.toPrimitive))
+      assert.strictEqual(Symbol_.isSymbol(Symbol.iterator), true)
+      assert.strictEqual(Symbol_.isSymbol(Symbol.hasInstance), true)
+      assert.strictEqual(Symbol_.isSymbol(Symbol.toPrimitive), true)
     })
 
     it("returns false for strings", () => {
-      Assert.isFalse(Symbol_.isSymbol("symbol"))
-      Assert.isFalse(Symbol_.isSymbol(""))
+      assert.strictEqual(Symbol_.isSymbol("symbol"), false)
+      assert.strictEqual(Symbol_.isSymbol(""), false)
     })
 
     it("returns false for numbers", () => {
-      Assert.isFalse(Symbol_.isSymbol(0))
-      Assert.isFalse(Symbol_.isSymbol(NaN))
+      assert.strictEqual(Symbol_.isSymbol(0), false)
+      assert.strictEqual(Symbol_.isSymbol(NaN), false)
     })
 
     it("returns false for booleans", () => {
-      Assert.isFalse(Symbol_.isSymbol(true))
-      Assert.isFalse(Symbol_.isSymbol(false))
+      assert.strictEqual(Symbol_.isSymbol(true), false)
+      assert.strictEqual(Symbol_.isSymbol(false), false)
     })
 
     it("returns false for null and undefined", () => {
-      Assert.isFalse(Symbol_.isSymbol(null))
-      Assert.isFalse(Symbol_.isSymbol(undefined))
+      assert.strictEqual(Symbol_.isSymbol(null), false)
+      assert.strictEqual(Symbol_.isSymbol(undefined), false)
     })
 
     it("returns false for objects and arrays", () => {
-      Assert.isFalse(Symbol_.isSymbol({}))
-      Assert.isFalse(Symbol_.isSymbol([]))
+      assert.strictEqual(Symbol_.isSymbol({}), false)
+      assert.strictEqual(Symbol_.isSymbol([]), false)
     })
 
     it("returns false for functions", () => {
-      Assert.isFalse(Symbol_.isSymbol(() => {}))
+      assert.strictEqual(Symbol_.isSymbol(() => {}), false)
     })
   })
 })

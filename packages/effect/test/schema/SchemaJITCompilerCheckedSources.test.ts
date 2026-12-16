@@ -1,13 +1,13 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Result, Schema, SchemaAST, SchemaGetter, SchemaParser, SchemaTransformation } from "effect"
 import * as Codegen from "effect/internal/schema/codegen"
 import * as Registry from "effect/internal/schema/compilerRegistry"
 import { SchemaJITCompiler } from "effect/schema"
 import * as SchemaAOTCompiler from "effect/schema/SchemaAOTCompiler"
-import { Assert } from "effect/testing"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
+import { deepStrictEqual } from "../utils/assert.ts"
 
 type Options = Parameters<ReturnType<typeof SchemaParser.decodeUnknownResult>>[1]
 
@@ -437,10 +437,10 @@ describe("Schema compilers: transformations with checked sources", { concurrent:
           if (compiled) await install[compiler](schema)
           const is = SchemaParser.is(schema)
           const make = SchemaParser.make(schema)
-          Assert.isFalse(is(input("x")))
-          Assert.isTrue(is(input("y")))
-          Assert.throws(() => make(input("x") as never))
-          Assert.equals(make(input("y") as never), input("y"))
+          assert.isFalse(is(input("x")))
+          assert.isTrue(is(input("y")))
+          assert.throws(() => make(input("x") as never))
+          deepStrictEqual(make(input("y") as never), input("y"))
         }
       }
     })
@@ -451,21 +451,21 @@ describe("Schema compilers: transformations with checked sources", { concurrent:
         const { describeResult } = makeDescriber(
           collectKnown([schema.ast, SchemaAST.toType(schema.ast)], [...testCase.inputs, ...testCase.make ?? []])
         )
-        Assert.isUndefined(Registry.resolve(schema.ast).compiled)
+        assert.isUndefined(Registry.resolve(schema.ast).compiled)
         const interpretedChecks: Array<{ readonly count: number; readonly fallback: boolean }> = []
         const compiledChecks: Array<{ readonly count: number; readonly fallback: boolean }> = []
         const interpreted = snapshot(schema, testCase, describeResult, interpretedChecks)
         await install[compiler](schema)
-        Assert.defined(Registry.resolve(schema.ast).compiled)
+        assert.isDefined(Registry.resolve(schema.ast).compiled)
         const compiled = snapshot(schema, testCase, describeResult, compiledChecks)
-        Assert.equals(compiled, interpreted)
+        deepStrictEqual(compiled, interpreted)
         compiledChecks.forEach(({ count, fallback }, index) => {
           const expected = interpretedChecks[index].count
           if (testCase.replay === "always" || testCase.replay === "fallback" && fallback) {
-            Assert.greaterThanOrEqualTo(count, expected)
-            Assert.lessThanOrEqualTo(count, 2 * expected)
+            assert.isAtLeast(count, expected)
+            assert.isAtMost(count, 2 * expected)
           } else {
-            Assert.strictEquals(count, expected, `check runs for decode #${index}`)
+            assert.strictEqual(count, expected, `check runs for decode #${index}`)
           }
         })
       })
@@ -475,19 +475,19 @@ describe("Schema compilers: transformations with checked sources", { concurrent:
   it("inlines a transformation whose source has checks", () => {
     const f = makeFixtures()
     const field = Codegen.generate(f.DigitsToNumber.ast, "decodeEffect")
-    Assert.defined(field)
-    Assert.notIncludes(field, "R.decode(")
-    Assert.includes(field, "R.getCheckIssues(")
+    assert.isDefined(field)
+    assert.notInclude(field, "R.decode(")
+    assert.include(field, "R.getCheckIssues(")
 
     const struct = Codegen.generate(Schema.Struct({ a: f.DigitsToNumber, b: f.StringToNumber }).ast, "decodeEffect")
-    Assert.defined(struct)
+    assert.isDefined(struct)
     // Every property is inlined, so the properties are resolved lazily.
-    Assert.includes(struct, "const p=i=>getProperties()[i]")
-    Assert.includes(struct, "invalidSource(")
+    assert.include(struct, "const p=i=>getProperties()[i]")
+    assert.include(struct, "invalidSource(")
 
     const mixed = Codegen.generate(Schema.Struct({ s: f.Checked, n: f.TwoLinks }).ast, "decodeEffect")
-    Assert.defined(mixed)
-    Assert.includes(mixed, "R.invalidEncodingChecks(p1.type,v1,")
+    assert.isDefined(mixed)
+    assert.include(mixed, "R.invalidEncodingChecks(p1.type,v1,")
   })
 
   for (const compiler of ["jit", "aot"] as const) {
@@ -506,8 +506,8 @@ describe("Schema compilers: transformations with checked sources", { concurrent:
         const decode = SchemaParser.decodeUnknownResult(schema as Schema.Codec<unknown>)
         for (const [value, succeeds] of [["1", true], ["x", false]] as const) {
           counters.checks = 0
-          Assert.strictEquals(Result.isSuccess(decode(input(value))), succeeds)
-          Assert.strictEquals(counters.checks, 1)
+          assert.strictEqual(Result.isSuccess(decode(input(value))), succeeds)
+          assert.strictEqual(counters.checks, 1)
         }
       }
     })
@@ -517,9 +517,9 @@ describe("Schema compilers: transformations with checked sources", { concurrent:
     const { describeOutput } = makeDescriber(new Set())
     const a = Symbol("n")
     const b = Symbol("n")
-    Assert.notEquals(describeOutput({ [Symbol.for("n")]: 1 }), describeOutput({ "Symbol(n)": 1 }))
-    Assert.notEquals(describeOutput({ [a]: 1 }), describeOutput({ [b]: 1 }))
-    Assert.equals(describeOutput({ [a]: 1 }), describeOutput({ [a]: 1 }))
+    assert.notDeepEqual(describeOutput({ [Symbol.for("n")]: 1 }), describeOutput({ "Symbol(n)": 1 }))
+    assert.notDeepEqual(describeOutput({ [a]: 1 }), describeOutput({ [b]: 1 }))
+    assert.deepEqual(describeOutput({ [a]: 1 }), describeOutput({ [a]: 1 }))
   })
 
   it("uses TemplateLiteral parsers for transformation diagnostics", () => {
@@ -539,8 +539,8 @@ describe("Schema compilers: transformations with checked sources", { concurrent:
       f.prefixed as SchemaTransformation.Transformation<`#${string}`, string>
     ))
     for (const schema of [source, target, unchecked]) {
-      Assert.includes(Codegen.generate(schema.ast, "decodeEffect")!, "R.decode(")
-      Assert.notIncludes(Codegen.generate(Schema.Struct({ n: schema }).ast, "decodeEffect")!, "R.getCheckIssues(")
+      assert.include(Codegen.generate(schema.ast, "decodeEffect"), "R.decode(")
+      assert.notInclude(Codegen.generate(Schema.Struct({ n: schema }).ast, "decodeEffect"), "R.getCheckIssues(")
     }
   })
 })

@@ -1,6 +1,5 @@
 import * as Source from "@effect/doctest/Source"
-import { describe, it } from "@effect/vitest"
-import { Assert } from "effect/testing"
+import { assert, describe, it } from "@effect/vitest"
 
 describe("Source", () => {
   describe("JSDoc", () => {
@@ -21,7 +20,7 @@ describe("Source", () => {
         "const second = 2"
       ].join("\n")
 
-      Assert.equals(Source.extract(source), [
+      assert.deepStrictEqual(Source.extract(source), [
         { source: "const first = 1", line: 3, name: "first" },
         { source: "const second = 2", line: 9, name: "second example" }
       ])
@@ -39,7 +38,7 @@ describe("Source", () => {
         " */"
       ].join("\n")
 
-      Assert.equals(Source.extract(source), [
+      assert.deepStrictEqual(Source.extract(source), [
         { source: "const inside = true", line: 5, name: undefined }
       ])
     })
@@ -56,7 +55,7 @@ describe("Source", () => {
         " */"
       ].join("\n")
 
-      Assert.strictEquals((Source.extract(source)).length, 0)
+      assert.isEmpty(Source.extract(source))
     })
 
     it("preserves assertion comments in snippet source", () => {
@@ -68,7 +67,7 @@ describe("Source", () => {
         " */"
       ].join("\n")
 
-      Assert.equals(Source.extract(source), [{
+      assert.deepStrictEqual(Source.extract(source), [{
         source: "const value = 1 // => 1",
         line: 2,
         name: undefined
@@ -86,7 +85,7 @@ describe("Source", () => {
         " */"
       ].join("\n")
 
-      Assert.equals(Source.extract(source), [{
+      assert.deepStrictEqual(Source.extract(source), [{
         source: [
           "// Explain the output to the reader.",
           "const value = 0 // ordinary inline comment",
@@ -112,7 +111,7 @@ describe("Source", () => {
         "~~~"
       ].join("\n")
 
-      Assert.equals(Source.extract(source, "markdown"), [
+      assert.deepStrictEqual(Source.extract(source, "markdown"), [
         { source: "const value = 1", line: 7, name: "example" }
       ])
     })
@@ -132,7 +131,7 @@ describe("Source", () => {
         "```"
       ].join("\n")
 
-      Assert.equals(Source.extract(source, "markdown"), [
+      assert.deepStrictEqual(Source.extract(source, "markdown"), [
         { source: "const result = 42", line: 7, name: undefined }
       ])
     })

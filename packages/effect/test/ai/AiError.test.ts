@@ -1,8 +1,7 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Duration, Effect, Redacted, Schema } from "effect"
 import { AiError } from "effect/ai"
 import { HttpClientError, HttpClientRequest } from "effect/http"
-import { Assert } from "effect/testing"
 
 describe("AiError", () => {
   describe("reason types", () => {
@@ -44,7 +43,7 @@ describe("AiError", () => {
           false
         ]
       ]
-      Assert.equals(
+      assert.deepStrictEqual(
         cases.map(([error]) => [error._tag, error.isRetryable]),
         cases.map(([, tag, retryable]) => [tag, retryable])
       )
@@ -57,11 +56,11 @@ describe("AiError", () => {
           HttpClientRequest.setHeader("authorization", "Bearer header-secret")
         )
         const error = AiError.NetworkError.fromRequestError(new HttpClientError.TransportError({ request }))
-        Assert.strictEquals(error.method, "GET")
-        Assert.strictEquals(error.url, "https://example.com/models")
+        assert.strictEqual(error.method, "GET")
+        assert.strictEqual(error.url, "https://example.com/models")
         const output = JSON.stringify(error)
-        Assert.notIncludes(output, "param-secret")
-        Assert.notIncludes(output, "header-secret")
+        assert.notInclude(output, "param-secret")
+        assert.notInclude(output, "header-secret")
       })
 
       it("keeps fromRequestError usable as a callback", () => {
@@ -70,7 +69,7 @@ describe("AiError", () => {
           new HttpClientError.InvalidUrlError({ request: HttpClientRequest.get("https://example.com/b") })
         ]
         const errors = reasons.map(AiError.NetworkError.fromRequestError)
-        Assert.equals(errors.map((error) => error.cause), [undefined, undefined])
+        assert.deepStrictEqual(errors.map((error) => error.cause), [undefined, undefined])
       })
 
       it.effect("round-trips an extension method", () =>
@@ -81,10 +80,10 @@ describe("AiError", () => {
             url: "https://api.example.com/resources"
           })
           const encoded = yield* Schema.encodeEffect(AiError.NetworkError)(error)
-          Assert.strictEquals(encoded.method, "PROPFIND")
+          assert.strictEqual(encoded.method, "PROPFIND")
           const decoded = yield* Schema.decodeEffect(AiError.NetworkError)(encoded)
-          Assert.strictEquals(decoded.method, "PROPFIND")
-          Assert.isUndefined(decoded.cause)
+          assert.strictEqual(decoded.method, "PROPFIND")
+          assert.isUndefined(decoded.cause)
         }))
     })
 
@@ -93,30 +92,30 @@ describe("AiError", () => {
         const error = new AiError.RateLimitError({
           retryAfter: Duration.seconds(60)
         })
-        Assert.match(error.message, /Retry after/)
+        assert.match(error.message, /Retry after/)
       })
     })
 
     describe("QuotaExhaustedError", () => {
       it("should format message correctly", () => {
         const error = new AiError.QuotaExhaustedError({})
-        Assert.match(error.message, /Quota exhausted/)
+        assert.match(error.message, /Quota exhausted/)
       })
     })
 
     describe("AuthenticationError", () => {
       it("should format message based on kind", () => {
         const invalidKey = new AiError.AuthenticationError({ kind: "InvalidKey" })
-        Assert.match(invalidKey.message, /InvalidKey/)
+        assert.match(invalidKey.message, /InvalidKey/)
 
         const expiredKey = new AiError.AuthenticationError({ kind: "ExpiredKey" })
-        Assert.match(expiredKey.message, /ExpiredKey/)
+        assert.match(expiredKey.message, /ExpiredKey/)
 
         const missingKey = new AiError.AuthenticationError({ kind: "MissingKey" })
-        Assert.match(missingKey.message, /MissingKey/)
+        assert.match(missingKey.message, /MissingKey/)
 
         const insufficientPermissions = new AiError.AuthenticationError({ kind: "InsufficientPermissions" })
-        Assert.match(insufficientPermissions.message, /InsufficientPermissions/)
+        assert.match(insufficientPermissions.message, /InsufficientPermissions/)
       })
 
       it("should render the description after the kind suggestion when present", () => {
@@ -124,7 +123,7 @@ describe("AiError", () => {
           kind: "InsufficientPermissions",
           description: "anthropic.claude-sonnet-5 is not available for this account"
         })
-        Assert.strictEquals(
+        assert.strictEqual(
           error.message,
           "InsufficientPermissions: Your API key lacks required permissions. anthropic.claude-sonnet-5 is not available for this account"
         )
@@ -132,11 +131,11 @@ describe("AiError", () => {
 
       it("should render the message unchanged when description is absent", () => {
         const error = new AiError.AuthenticationError({ kind: "InsufficientPermissions" })
-        Assert.strictEquals(
+        assert.strictEqual(
           error.message,
           "InsufficientPermissions: Your API key lacks required permissions"
         )
-        Assert.isUndefined(error.description)
+        assert.isUndefined(error.description)
       })
 
       it("should round-trip the description through the schema", () => {
@@ -146,7 +145,7 @@ describe("AiError", () => {
         })
         const encoded = Schema.encodeUnknownSync(AiError.AuthenticationError)(error)
         const decoded = Schema.decodeUnknownSync(AiError.AuthenticationError)(encoded)
-        Assert.strictEquals(decoded.description, "The security token included in the request is expired")
+        assert.strictEqual(decoded.description, "The security token included in the request is expired")
       })
     })
 
@@ -155,8 +154,8 @@ describe("AiError", () => {
         const error = new AiError.ContentPolicyError({
           description: "Input contains prohibited content"
         })
-        Assert.match(error.message, /Content policy violation/)
-        Assert.match(error.message, /Input contains prohibited content/)
+        assert.match(error.message, /Content policy violation/)
+        assert.match(error.message, /Input contains prohibited content/)
       })
     })
 
@@ -167,9 +166,9 @@ describe("AiError", () => {
           constraint: "must be between 0 and 2",
           description: "Value 5 is invalid"
         })
-        Assert.match(error.message, /parameter 'temperature'/)
-        Assert.match(error.message, /must be between 0 and 2/)
-        Assert.match(error.message, /Value 5 is invalid/)
+        assert.match(error.message, /parameter 'temperature'/)
+        assert.match(error.message, /must be between 0 and 2/)
+        assert.match(error.message, /Value 5 is invalid/)
       })
     })
 
@@ -178,8 +177,8 @@ describe("AiError", () => {
         const error = new AiError.InternalProviderError({
           description: "Unexpected server failure"
         })
-        Assert.match(error.message, /Internal provider error/)
-        Assert.match(error.message, /Unexpected server failure/)
+        assert.match(error.message, /Internal provider error/)
+        assert.match(error.message, /Unexpected server failure/)
       })
     })
 
@@ -188,8 +187,8 @@ describe("AiError", () => {
         const error = new AiError.InvalidOutputError({
           description: "Expected string but got number"
         })
-        Assert.match(error.message, /Invalid output/)
-        Assert.match(error.message, /Expected string but got number/)
+        assert.match(error.message, /Invalid output/)
+        assert.match(error.message, /Expected string but got number/)
       })
 
       it.effect("should create from SchemaError", () =>
@@ -203,8 +202,8 @@ describe("AiError", () => {
             const cause = result.cause
             if ("error" in cause && Schema.isSchemaError(cause.error)) {
               const parseError = AiError.InvalidOutputError.fromSchemaError(cause.error)
-              Assert.strictEquals(parseError._tag, "InvalidOutputError")
-              Assert.isString(parseError.description)
+              assert.strictEqual(parseError._tag, "InvalidOutputError")
+              assert.isString(parseError.description)
             }
           }
         }))
@@ -221,11 +220,11 @@ describe("AiError", () => {
           const TestSchema = Schema.Struct({ choices: Schema.Array(Schema.String) })
           const schemaError = yield* Schema.decodeUnknownEffect(TestSchema)({ choices: "none" }).pipe(Effect.flip)
           const error = AiError.InvalidResponseError.fromSchemaError(schemaError)
-          Assert.strictEquals(error._tag, "InvalidResponseError")
-          Assert.strictEquals(error.description, schemaError.message)
-          Assert.isFalse(error.isRetryable)
-          Assert.isFalse(AiError.make({ module: "Test", method: "test", reason: error }).isRetryable)
-          Assert.isTrue(AiError.isAiErrorReason(error))
+          assert.strictEqual(error._tag, "InvalidResponseError")
+          assert.strictEqual(error.description, schemaError.message)
+          assert.isFalse(error.isRetryable)
+          assert.isFalse(AiError.make({ module: "Test", method: "test", reason: error }).isRetryable)
+          assert.isTrue(AiError.isAiErrorReason(error))
         }))
 
       it("should preserve classification and HTTP context through schema round trip", () => {
@@ -235,9 +234,9 @@ describe("AiError", () => {
         })
         const encoded = Schema.encodeUnknownSync(AiError.AiErrorReason)(error)
         const decoded = Schema.decodeUnknownSync(AiError.AiErrorReason)(encoded)
-        Assert.ok(decoded._tag === "InvalidResponseError")
-        Assert.isFalse(decoded.isRetryable)
-        Assert.equals(decoded.http, http)
+        assert(decoded._tag === "InvalidResponseError")
+        assert.isFalse(decoded.isRetryable)
+        assert.deepStrictEqual(decoded.http, http)
       })
     })
 
@@ -246,12 +245,12 @@ describe("AiError", () => {
         const error = new AiError.UnknownError({
           description: "Something unexpected happened"
         })
-        Assert.strictEquals(error.message, "Something unexpected happened")
+        assert.strictEqual(error.message, "Something unexpected happened")
       })
 
       it("should use default message without description", () => {
         const error = new AiError.UnknownError({})
-        Assert.strictEquals(error.message, "Unknown error")
+        assert.strictEqual(error.message, "Unknown error")
       })
     })
 
@@ -261,8 +260,8 @@ describe("AiError", () => {
           toolName: "UnknownTool",
           availableTools: ["GetWeather", "GetTime"]
         })
-        Assert.match(error.message, /Tool 'UnknownTool' not found/)
-        Assert.match(error.message, /Available tools: GetWeather, GetTime/)
+        assert.match(error.message, /Tool 'UnknownTool' not found/)
+        assert.match(error.message, /Available tools: GetWeather, GetTime/)
       })
 
       it("should format message with no available tools", () => {
@@ -270,7 +269,7 @@ describe("AiError", () => {
           toolName: "UnknownTool",
           availableTools: []
         })
-        Assert.match(error.message, /Available tools: none/)
+        assert.match(error.message, /Available tools: none/)
       })
     })
 
@@ -280,8 +279,8 @@ describe("AiError", () => {
           toolName: "GetWeather",
           description: "Expected string, got number"
         })
-        Assert.match(error.message, /Invalid parameters for tool 'GetWeather'/)
-        Assert.match(error.message, /Expected string, got number/)
+        assert.match(error.message, /Invalid parameters for tool 'GetWeather'/)
+        assert.match(error.message, /Expected string, got number/)
       })
     })
 
@@ -291,8 +290,8 @@ describe("AiError", () => {
           toolName: "GetWeather",
           description: "missing 'temperature' field"
         })
-        Assert.match(error.message, /Tool 'GetWeather' returned invalid result/)
-        Assert.match(error.message, /missing 'temperature' field/)
+        assert.match(error.message, /Tool 'GetWeather' returned invalid result/)
+        assert.match(error.message, /missing 'temperature' field/)
       })
     })
 
@@ -303,8 +302,8 @@ describe("AiError", () => {
           toolResult: { circular: "ref" },
           description: "Cannot encode circular reference"
         })
-        Assert.match(error.message, /Failed to encode result for tool 'GetWeather'/)
-        Assert.match(error.message, /Cannot encode circular reference/)
+        assert.match(error.message, /Failed to encode result for tool 'GetWeather'/)
+        assert.match(error.message, /Cannot encode circular reference/)
       })
     })
 
@@ -314,8 +313,8 @@ describe("AiError", () => {
           toolName: "OpenAiWebSearch",
           description: "search_context_size must be between 1 and 10"
         })
-        Assert.match(error.message, /Invalid configuration for tool 'OpenAiWebSearch'/)
-        Assert.match(error.message, /search_context_size must be between 1 and 10/)
+        assert.match(error.message, /Invalid configuration for tool 'OpenAiWebSearch'/)
+        assert.match(error.message, /search_context_size must be between 1 and 10/)
       })
     })
 
@@ -325,8 +324,8 @@ describe("AiError", () => {
           description: "Expected a valid JSON object",
           responseText: "{\"test\":true}"
         })
-        Assert.match(error.message, /Structured output validation failed/)
-        Assert.match(error.message, /Expected a valid JSON object/)
+        assert.match(error.message, /Structured output validation failed/)
+        assert.match(error.message, /Expected a valid JSON object/)
       })
 
       it.effect("should create from SchemaError", () =>
@@ -340,9 +339,9 @@ describe("AiError", () => {
             const cause = result.cause
             if ("error" in cause && Schema.isSchemaError(cause.error)) {
               const parseError = AiError.StructuredOutputError.fromSchemaError(cause.error, "{\"name\":123}")
-              Assert.strictEquals(parseError._tag, "StructuredOutputError")
-              Assert.isString(parseError.description)
-              Assert.strictEquals(parseError.responseText, "{\"name\":123}")
+              assert.strictEqual(parseError._tag, "StructuredOutputError")
+              assert.isString(parseError.description)
+              assert.strictEqual(parseError.responseText, "{\"name\":123}")
             }
           }
         }))
@@ -353,8 +352,8 @@ describe("AiError", () => {
         const error = new AiError.UnsupportedSchemaError({
           description: "Unions are not supported in Anthropic structured output"
         })
-        Assert.match(error.message, /Unsupported schema/)
-        Assert.match(error.message, /Unions are not supported in Anthropic structured output/)
+        assert.match(error.message, /Unsupported schema/)
+        assert.match(error.message, /Unions are not supported in Anthropic structured output/)
       })
     })
   })
@@ -366,14 +365,14 @@ describe("AiError", () => {
         method: "completion",
         reason: new AiError.RateLimitError({})
       })
-      Assert.isTrue(retryableError.isRetryable)
+      assert.isTrue(retryableError.isRetryable)
 
       const nonRetryableError = new AiError.AiError({
         module: "OpenAI",
         method: "completion",
         reason: new AiError.AuthenticationError({ kind: "InvalidKey" })
       })
-      Assert.isFalse(nonRetryableError.isRetryable)
+      assert.isFalse(nonRetryableError.isRetryable)
     })
 
     it("should delegate retryAfter to reason", () => {
@@ -384,14 +383,14 @@ describe("AiError", () => {
           retryAfter: Duration.seconds(60)
         })
       })
-      Assert.defined(errorWithRetryAfter.retryAfter)
+      assert.isDefined(errorWithRetryAfter.retryAfter)
 
       const errorWithoutRetryAfter = new AiError.AiError({
         module: "OpenAI",
         method: "completion",
         reason: new AiError.AuthenticationError({ kind: "InvalidKey" })
       })
-      Assert.isUndefined(errorWithoutRetryAfter.retryAfter)
+      assert.isUndefined(errorWithoutRetryAfter.retryAfter)
     })
 
     it("should format message with module, method, and reason", () => {
@@ -400,8 +399,8 @@ describe("AiError", () => {
         method: "completion",
         reason: new AiError.RateLimitError({})
       })
-      Assert.match(error.message, /OpenAI\.completion:/)
-      Assert.match(error.message, /Rate limit exceeded/)
+      assert.match(error.message, /OpenAI\.completion:/)
+      assert.match(error.message, /Rate limit exceeded/)
     })
   })
 
@@ -413,32 +412,32 @@ describe("AiError", () => {
           method: "completion",
           reason: new AiError.RateLimitError({})
         })
-        Assert.strictEquals(error._tag, "AiError")
-        Assert.strictEquals(error.module, "OpenAI")
-        Assert.strictEquals(error.method, "completion")
-        Assert.strictEquals(error.reason._tag, "RateLimitError")
+        assert.strictEqual(error._tag, "AiError")
+        assert.strictEqual(error.module, "OpenAI")
+        assert.strictEqual(error.method, "completion")
+        assert.strictEqual(error.reason._tag, "RateLimitError")
       })
     })
 
     describe("reasonFromHttpStatus", () => {
       it("should map 400 to InvalidRequestError", () => {
         const reason = AiError.reasonFromHttpStatus({ status: 400 })
-        Assert.strictEquals(reason._tag, "InvalidRequestError")
+        assert.strictEqual(reason._tag, "InvalidRequestError")
       })
 
       it("should map 401 to AuthenticationError with InvalidKey", () => {
         const reason = AiError.reasonFromHttpStatus({ status: 401 })
-        Assert.strictEquals(reason._tag, "AuthenticationError")
+        assert.strictEqual(reason._tag, "AuthenticationError")
         if (reason._tag === "AuthenticationError") {
-          Assert.strictEquals(reason.kind, "InvalidKey")
+          assert.strictEqual(reason.kind, "InvalidKey")
         }
       })
 
       it("should map 403 to AuthenticationError with InsufficientPermissions", () => {
         const reason = AiError.reasonFromHttpStatus({ status: 403 })
-        Assert.strictEquals(reason._tag, "AuthenticationError")
+        assert.strictEqual(reason._tag, "AuthenticationError")
         if (reason._tag === "AuthenticationError") {
-          Assert.strictEquals(reason.kind, "InsufficientPermissions")
+          assert.strictEqual(reason.kind, "InsufficientPermissions")
         }
       })
 
@@ -447,28 +446,28 @@ describe("AiError", () => {
           status: 403,
           description: "User is not authorized to perform: bedrock:InvokeModel"
         })
-        Assert.strictEquals(reason._tag, "AuthenticationError")
+        assert.strictEqual(reason._tag, "AuthenticationError")
         if (reason._tag === "AuthenticationError") {
-          Assert.strictEquals(reason.description, "User is not authorized to perform: bedrock:InvokeModel")
-          Assert.includes(reason.message, "User is not authorized to perform: bedrock:InvokeModel")
+          assert.strictEqual(reason.description, "User is not authorized to perform: bedrock:InvokeModel")
+          assert.include(reason.message, "User is not authorized to perform: bedrock:InvokeModel")
         }
       })
 
       it("should map 429 to RateLimitError", () => {
         const reason = AiError.reasonFromHttpStatus({ status: 429 })
-        Assert.strictEquals(reason._tag, "RateLimitError")
+        assert.strictEqual(reason._tag, "RateLimitError")
       })
 
       it("should map 5xx to InternalProviderError", () => {
-        Assert.strictEquals(
+        assert.strictEqual(
           AiError.reasonFromHttpStatus({ status: 500 })._tag,
           "InternalProviderError"
         )
-        Assert.strictEquals(
+        assert.strictEqual(
           AiError.reasonFromHttpStatus({ status: 502 })._tag,
           "InternalProviderError"
         )
-        Assert.strictEquals(
+        assert.strictEqual(
           AiError.reasonFromHttpStatus({ status: 503 })._tag,
           "InternalProviderError"
         )
@@ -476,7 +475,7 @@ describe("AiError", () => {
 
       it("should map unknown status to UnknownError", () => {
         const reason = AiError.reasonFromHttpStatus({ status: 418 })
-        Assert.strictEquals(reason._tag, "UnknownError")
+        assert.strictEqual(reason._tag, "UnknownError")
       })
     })
   })
@@ -489,14 +488,14 @@ describe("AiError", () => {
           method: "test",
           reason: new AiError.UnknownError({})
         })
-        Assert.isTrue(AiError.isAiError(error))
+        assert.isTrue(AiError.isAiError(error))
       })
 
       it("should return false for non-AiError values", () => {
-        Assert.isFalse(AiError.isAiError(new Error("regular error")))
-        Assert.isFalse(AiError.isAiError(null))
-        Assert.isFalse(AiError.isAiError(undefined))
-        Assert.isFalse(AiError.isAiError({ _tag: "FakeError" }))
+        assert.isFalse(AiError.isAiError(new Error("regular error")))
+        assert.isFalse(AiError.isAiError(null))
+        assert.isFalse(AiError.isAiError(undefined))
+        assert.isFalse(AiError.isAiError({ _tag: "FakeError" }))
       })
 
       it("should return false for reason types", () => {
@@ -505,7 +504,7 @@ describe("AiError", () => {
           method: "GET",
           url: "https://example.com"
         })
-        Assert.isFalse(AiError.isAiError(networkError))
+        assert.isFalse(AiError.isAiError(networkError))
       })
     })
   })
@@ -522,7 +521,7 @@ describe("AiError", () => {
           }
           const encoded = yield* Schema.encodeEffect(AiError.ProviderMetadata)(metadata)
           const decoded = yield* Schema.decodeEffect(AiError.ProviderMetadata)(encoded)
-          Assert.equals(decoded, metadata)
+          assert.deepStrictEqual(decoded, metadata)
         }))
     })
 
@@ -536,7 +535,7 @@ describe("AiError", () => {
           }
           const encoded = yield* Schema.encodeEffect(AiError.UsageInfo)(usage)
           const decoded = yield* Schema.decodeEffect(AiError.UsageInfo)(encoded)
-          Assert.equals(decoded, usage)
+          assert.deepStrictEqual(decoded, usage)
         }))
     })
 
@@ -552,7 +551,7 @@ describe("AiError", () => {
           }
           const encoded = yield* Schema.encodeEffect(AiError.HttpContext)(context)
           const decoded = yield* Schema.decodeEffect(AiError.HttpContext)(encoded)
-          Assert.equals(decoded, context)
+          assert.deepStrictEqual(decoded, context)
         }))
     })
   })
@@ -565,8 +564,8 @@ describe("AiError", () => {
         })
         const encoded = yield* Schema.encodeEffect(AiError.RateLimitError)(error)
         const decoded = yield* Schema.decodeEffect(AiError.RateLimitError)(encoded)
-        Assert.strictEquals(decoded._tag, "RateLimitError")
-        Assert.defined(decoded.retryAfter)
+        assert.strictEqual(decoded._tag, "RateLimitError")
+        assert.isDefined(decoded.retryAfter)
       }))
 
     it.effect("AiErrorReason union roundtrip", () =>
@@ -574,14 +573,14 @@ describe("AiError", () => {
         const rateLimitError: AiError.AiErrorReason = new AiError.RateLimitError({})
         const encoded = yield* Schema.encodeEffect(AiError.AiErrorReason)(rateLimitError)
         const decoded = yield* Schema.decodeEffect(AiError.AiErrorReason)(encoded)
-        Assert.strictEquals(decoded._tag, "RateLimitError")
+        assert.strictEqual(decoded._tag, "RateLimitError")
 
         const authError: AiError.AiErrorReason = new AiError.AuthenticationError({
           kind: "ExpiredKey"
         })
         const authEncoded = yield* Schema.encodeEffect(AiError.AiErrorReason)(authError)
         const authDecoded = yield* Schema.decodeEffect(AiError.AiErrorReason)(authEncoded)
-        Assert.strictEquals(authDecoded._tag, "AuthenticationError")
+        assert.strictEqual(authDecoded._tag, "AuthenticationError")
       }))
 
     it.effect("AiError roundtrip", () =>
@@ -593,10 +592,10 @@ describe("AiError", () => {
         })
         const encoded = yield* Schema.encodeEffect(AiError.AiError)(error)
         const decoded = yield* Schema.decodeEffect(AiError.AiError)(encoded)
-        Assert.strictEquals(decoded._tag, "AiError")
-        Assert.strictEquals(decoded.module, "OpenAI")
-        Assert.strictEquals(decoded.method, "completion")
-        Assert.strictEquals(decoded.reason._tag, "RateLimitError")
+        assert.strictEqual(decoded._tag, "AiError")
+        assert.strictEqual(decoded.module, "OpenAI")
+        assert.strictEqual(decoded.method, "completion")
+        assert.strictEqual(decoded.reason._tag, "RateLimitError")
       }))
 
     it.effect("ToolNotFoundError roundtrip", () =>
@@ -607,9 +606,9 @@ describe("AiError", () => {
         })
         const encoded = yield* Schema.encodeEffect(AiError.ToolNotFoundError)(error)
         const decoded = yield* Schema.decodeEffect(AiError.ToolNotFoundError)(encoded)
-        Assert.strictEquals(decoded._tag, "ToolNotFoundError")
-        Assert.strictEquals(decoded.toolName, "UnknownTool")
-        Assert.equals(decoded.availableTools, ["GetWeather", "GetTime"])
+        assert.strictEqual(decoded._tag, "ToolNotFoundError")
+        assert.strictEqual(decoded.toolName, "UnknownTool")
+        assert.deepStrictEqual(decoded.availableTools, ["GetWeather", "GetTime"])
       }))
 
     it.effect("ToolParameterValidationError roundtrip", () =>
@@ -620,9 +619,9 @@ describe("AiError", () => {
         })
         const encoded = yield* Schema.encodeEffect(AiError.ToolParameterValidationError)(error)
         const decoded = yield* Schema.decodeEffect(AiError.ToolParameterValidationError)(encoded)
-        Assert.strictEquals(decoded._tag, "ToolParameterValidationError")
-        Assert.strictEquals(decoded.toolName, "GetWeather")
-        Assert.strictEquals(decoded.description, "Expected string")
+        assert.strictEqual(decoded._tag, "ToolParameterValidationError")
+        assert.strictEqual(decoded.toolName, "GetWeather")
+        assert.strictEqual(decoded.description, "Expected string")
       }))
 
     it.effect("InvalidToolResultError roundtrip", () =>
@@ -633,9 +632,9 @@ describe("AiError", () => {
         })
         const encoded = yield* Schema.encodeEffect(AiError.InvalidToolResultError)(error)
         const decoded = yield* Schema.decodeEffect(AiError.InvalidToolResultError)(encoded)
-        Assert.strictEquals(decoded._tag, "InvalidToolResultError")
-        Assert.strictEquals(decoded.toolName, "GetWeather")
-        Assert.strictEquals(decoded.description, "missing required field")
+        assert.strictEqual(decoded._tag, "InvalidToolResultError")
+        assert.strictEqual(decoded.toolName, "GetWeather")
+        assert.strictEqual(decoded.description, "missing required field")
       }))
 
     it.effect("ToolResultEncodingError roundtrip", () =>
@@ -647,9 +646,9 @@ describe("AiError", () => {
         })
         const encoded = yield* Schema.encodeEffect(AiError.ToolResultEncodingError)(error)
         const decoded = yield* Schema.decodeEffect(AiError.ToolResultEncodingError)(encoded)
-        Assert.strictEquals(decoded._tag, "ToolResultEncodingError")
-        Assert.strictEquals(decoded.toolName, "GetWeather")
-        Assert.strictEquals(decoded.description, "Circular reference")
+        assert.strictEqual(decoded._tag, "ToolResultEncodingError")
+        assert.strictEqual(decoded.toolName, "GetWeather")
+        assert.strictEqual(decoded.description, "Circular reference")
       }))
 
     it.effect("ToolConfigurationError roundtrip", () =>
@@ -660,9 +659,9 @@ describe("AiError", () => {
         })
         const encoded = yield* Schema.encodeEffect(AiError.ToolConfigurationError)(error)
         const decoded = yield* Schema.decodeEffect(AiError.ToolConfigurationError)(encoded)
-        Assert.strictEquals(decoded._tag, "ToolConfigurationError")
-        Assert.strictEquals(decoded.toolName, "OpenAiCodeInterpreter")
-        Assert.strictEquals(decoded.description, "Invalid container ID format")
+        assert.strictEqual(decoded._tag, "ToolConfigurationError")
+        assert.strictEqual(decoded.toolName, "OpenAiCodeInterpreter")
+        assert.strictEqual(decoded.description, "Invalid container ID format")
       }))
 
     it.effect("StructuredOutputError roundtrip", () =>
@@ -673,9 +672,9 @@ describe("AiError", () => {
         })
         const encoded = yield* Schema.encodeEffect(AiError.StructuredOutputError)(error)
         const decoded = yield* Schema.decodeEffect(AiError.StructuredOutputError)(encoded)
-        Assert.strictEquals(decoded._tag, "StructuredOutputError")
-        Assert.strictEquals(decoded.description, "Invalid JSON structure")
-        Assert.strictEquals(decoded.responseText, "{\"invalid\":}")
+        assert.strictEqual(decoded._tag, "StructuredOutputError")
+        assert.strictEqual(decoded.description, "Invalid JSON structure")
+        assert.strictEqual(decoded.responseText, "{\"invalid\":}")
       }))
 
     it.effect("UnsupportedSchemaError roundtrip", () =>
@@ -685,8 +684,8 @@ describe("AiError", () => {
         })
         const encoded = yield* Schema.encodeEffect(AiError.UnsupportedSchemaError)(error)
         const decoded = yield* Schema.decodeEffect(AiError.UnsupportedSchemaError)(encoded)
-        Assert.strictEquals(decoded._tag, "UnsupportedSchemaError")
-        Assert.strictEquals(decoded.description, "Unions are not supported")
+        assert.strictEqual(decoded._tag, "UnsupportedSchemaError")
+        assert.strictEqual(decoded.description, "Unions are not supported")
       }))
 
     it.effect("AiErrorReason union with tool errors roundtrip", () =>
@@ -697,7 +696,7 @@ describe("AiError", () => {
         })
         const encoded = yield* Schema.encodeEffect(AiError.AiErrorReason)(toolNotFound)
         const decoded = yield* Schema.decodeEffect(AiError.AiErrorReason)(encoded)
-        Assert.strictEquals(decoded._tag, "ToolNotFoundError")
+        assert.strictEqual(decoded._tag, "ToolNotFoundError")
 
         const paramError: AiError.AiErrorReason = new AiError.ToolParameterValidationError({
           toolName: "Test",
@@ -705,7 +704,7 @@ describe("AiError", () => {
         })
         const paramEncoded = yield* Schema.encodeEffect(AiError.AiErrorReason)(paramError)
         const paramDecoded = yield* Schema.decodeEffect(AiError.AiErrorReason)(paramEncoded)
-        Assert.strictEquals(paramDecoded._tag, "ToolParameterValidationError")
+        assert.strictEqual(paramDecoded._tag, "ToolParameterValidationError")
       }))
   })
 })

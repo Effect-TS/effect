@@ -1,8 +1,7 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import * as McpProtocol from "effect/ai/McpProtocol"
 import * as McpSchema from "effect/ai/McpSchema"
 import * as Effect from "effect/Effect"
-import { Assert } from "effect/testing"
 import * as BaseProtocolTest from "./McpConformance/BaseProtocolTest.ts"
 import * as CompletionTest from "./McpConformance/CompletionTest.ts"
 import * as ElicitationTest from "./McpConformance/ElicitationTest.ts"
@@ -54,8 +53,8 @@ it.layer(testLayer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
         })
         const error = yield* test.decodeError(response)
 
-        Assert.strictEquals(error.error.code, McpSchema.METHOD_NOT_FOUND_ERROR_CODE)
-        Assert.strictEquals((yield* test.observations).toolInvocations, before)
+        assert.strictEqual(error.error.code, McpSchema.METHOD_NOT_FOUND_ERROR_CODE)
+        assert.strictEqual((yield* test.observations).toolInvocations, before)
       }))
   })
 })

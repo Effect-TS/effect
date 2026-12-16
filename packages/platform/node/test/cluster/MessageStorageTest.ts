@@ -1,4 +1,4 @@
-import { describe, it } from "@effect/vitest"
+import { describe, expect, it } from "@effect/vitest"
 import { Context, Effect, Exit, Fiber, Latch, Layer, Option, Schema } from "effect"
 import {
   EntityAddress,
@@ -15,7 +15,7 @@ import {
 } from "effect/cluster"
 import { Headers } from "effect/http"
 import { Rpc, RpcSchema } from "effect/rpc"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 
 const MemoryLayer = MessageStorage.layerMemory.pipe(
   Layer.provideMerge(Snowflake.layerGenerator),
@@ -29,9 +29,9 @@ describe("MessageStorage", () => {
         const storage = yield* MessageStorage.MessageStorage
         const request = yield* makeRequest()
         const result = yield* storage.saveRequest(request)
-        Assert.equals(result._tag, "Success")
+        expect(result._tag).toEqual("Success")
         const messages = yield* storage.unprocessedMessages([request.envelope.address.shardId])
-        Assert.strictEquals(messages.length, 1)
+        expect(messages).toHaveLength(1)
       }).pipe(Effect.provide(MemoryLayer)))
 
     it.effect("detects duplicates", () =>
@@ -49,7 +49,7 @@ describe("MessageStorage", () => {
             payload: PrimaryKeyTest.payloadSchema.make({ id: 123 })
           })
         )
-        Assert.equals(result._tag, "Duplicate")
+        expect(result._tag).toEqual("Duplicate")
       }).pipe(Effect.provide(MemoryLayer)))
 
     it.effect("unprocessedMessages excludes complete requests", () =>
@@ -59,7 +59,7 @@ describe("MessageStorage", () => {
         yield* storage.saveRequest(request)
         yield* storage.saveReply(yield* makeReply(request))
         const messages = yield* storage.unprocessedMessages([request.envelope.address.shardId])
-        Assert.strictEquals(messages.length, 0)
+        expect(messages).toHaveLength(0)
       }).pipe(Effect.provide(MemoryLayer)))
 
     it.effect("repliesFor", () =>
@@ -68,11 +68,11 @@ describe("MessageStorage", () => {
         const request = yield* makeRequest()
         yield* storage.saveRequest(request)
         let replies = yield* storage.repliesFor([request])
-        Assert.strictEquals(replies.length, 0)
+        expect(replies).toHaveLength(0)
         yield* storage.saveReply(yield* makeReply(request))
         replies = yield* storage.repliesFor([request])
-        Assert.strictEquals(replies.length, 1)
-        Assert.equals(replies[0].requestId, request.envelope.requestId)
+        expect(replies).toHaveLength(1)
+        expect(replies[0].requestId).toEqual(request.envelope.requestId)
       }).pipe(Effect.provide(MemoryLayer)))
 
     it.effect("registerReplyHandler", () =>

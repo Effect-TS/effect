@@ -1,7 +1,7 @@
-import { it } from "@effect/vitest"
+import { assert, it } from "@effect/vitest"
 import { Effect, Layer, Option } from "effect"
 import { KeyValueStore } from "effect/persistence"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 import { Router } from "effect/ui"
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
@@ -41,8 +41,8 @@ it.layer(AppTest("/login"), { buildPerTest: true })("App at /login", (it) => {
       yield* play.click(HtmlLocator.role("button", { name: "Sign In" }))
       yield* TestClock.adjust("1 second")
       yield* play.expect(Locator.text("Welcome back, alice!")).toExist()
-      Assert.equals(yield* storedSession, Option.some(alice))
-      Assert.strictEquals(yield* currentUrl, "/dashboard")
+      assert.deepStrictEqual(yield* storedSession, Option.some(alice))
+      assert.strictEqual(yield* currentUrl, "/dashboard")
     }))
 
   it.effect("a stored session redirects from /login to the dashboard", () =>
@@ -50,7 +50,7 @@ it.layer(AppTest("/login"), { buildPerTest: true })("App at /login", (it) => {
       yield* storeSession(alice)
       const play = yield* HtmlPlay.make(App, appProps)
       yield* play.expect(Locator.text("Welcome back, alice!")).toExist()
-      Assert.strictEquals(yield* currentUrl, "/dashboard")
+      assert.strictEqual(yield* currentUrl, "/dashboard")
     }))
 })
 
@@ -61,7 +61,7 @@ it.layer(AppTest("/dashboard"), { buildPerTest: true })(
       Effect.gen(function*() {
         const play = yield* HtmlPlay.make(App, appProps)
         yield* play.expect(signInHeading).toExist()
-        Assert.strictEquals(yield* currentUrl, "/login")
+        assert.strictEqual(yield* currentUrl, "/login")
       }))
   }
 )
@@ -77,8 +77,8 @@ it.layer(AppTest("/settings"), { buildPerTest: true })(
         yield* play.expect(
           HtmlLocator.role("heading", { name: "Welcome to Auth Example" })
         ).toExist()
-        Assert.equals(yield* storedSession, Option.none())
-        Assert.strictEquals(yield* currentUrl, "/")
+        assert.deepStrictEqual(yield* storedSession, Option.none())
+        assert.strictEqual(yield* currentUrl, "/")
       }))
   }
 )
@@ -90,6 +90,6 @@ it.layer(AppTest("/"), { buildPerTest: true })("App at /", (it) => {
       const router = yield* Router.Router
       yield* router.navigate("/settings")
       yield* play.expect(signInHeading).toExist()
-      Assert.strictEquals(yield* currentUrl, "/login")
+      assert.strictEqual(yield* currentUrl, "/login")
     }))
 })

@@ -3,7 +3,6 @@ import type * as McpProtocol from "effect/ai/McpProtocol"
 import * as McpSchema from "effect/ai/McpSchema"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
-import { Assert } from "effect/testing"
 import { McpConformance, type McpConformanceLayer } from "./McpConformance.ts"
 
 const SamplingRequest = Schema.Struct({
@@ -81,7 +80,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
 
             yield* peer.reverseClient.createMessage(samplingRequest)
 
-            Assert.strictEquals((yield* peer.takeRequest).method, "sampling/createMessage")
+            assert.strictEqual((yield* peer.takeRequest).method, "sampling/createMessage")
           }))
 
         it.effect.skipIf(protocol.protocolVersion !== "2025-11-25")(
@@ -97,8 +96,8 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
 
               const exit = yield* Effect.exit(peer.reverseClient.createMessage(request))
 
-              Assert.strictEquals(exit._tag, "Failure")
-              Assert.equals(yield* peer.requests, [])
+              assert.strictEqual(exit._tag, "Failure")
+              assert.deepStrictEqual(yield* peer.requests, [])
             })
         )
 
@@ -155,8 +154,8 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
                 const request = Schema.decodeUnknownSync(McpSchema.CreateMessage.payloadSchema)(testCase.request)
                 const exit = yield* Effect.exit(peer.reverseClient.createMessage(request))
 
-                Assert.strictEquals(exit._tag, "Failure", testCase.name)
-                Assert.equals(yield* peer.requests, [], testCase.name)
+                assert.strictEqual(exit._tag, "Failure", testCase.name)
+                assert.deepStrictEqual(yield* peer.requests, [], testCase.name)
               }
             })
         )
@@ -188,8 +187,8 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
                 })
               )
 
-              Assert.strictEquals((yield* peer.requests).length, 1)
-              Assert.equals(JSON.parse(JSON.stringify(result.content)), [
+              assert.strictEqual((yield* peer.requests).length, 1)
+              assert.deepStrictEqual(JSON.parse(JSON.stringify(result.content)), [
                 { type: "text", text: "First" },
                 { type: "text", text: "Second" }
               ])
@@ -216,8 +215,8 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
 
               const exit = yield* Effect.exit(peer.reverseClient.createMessage(samplingRequest))
 
-              Assert.strictEquals(exit._tag, "Failure")
-              Assert.strictEquals((yield* peer.requests).length, 1)
+              assert.strictEqual(exit._tag, "Failure")
+              assert.strictEqual((yield* peer.requests).length, 1)
             })
         )
       })
@@ -239,7 +238,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
             const recorded = yield* peer.takeRequest
             const payload = yield* decodeSamplingRequest(recorded.payload)
 
-            Assert.equals(
+            assert.deepStrictEqual(
               payload.messages.map((message) => ({
                 role: message.role,
                 text: message.content.text
@@ -249,17 +248,17 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
                 { role: "assistant", text: "second" }
               ]
             )
-            Assert.strictEquals(payload.systemPrompt, "System")
-            Assert.equals(payload.modelPreferences, {
+            assert.strictEqual(payload.systemPrompt, "System")
+            assert.deepStrictEqual(payload.modelPreferences, {
               hints: [{ name: "test-model" }],
               costPriority: 0.2,
               speedPriority: 0.4,
               intelligencePriority: 0.8
             })
-            Assert.strictEquals(payload.maxTokens, 64)
-            Assert.equals(payload.stopSequences, ["STOP"])
-            Assert.equals(payload.metadata, { request: "metadata" })
-            Assert.strictEquals(payload.includeContext, "thisServer")
+            assert.strictEqual(payload.maxTokens, 64)
+            assert.deepStrictEqual(payload.stopSequences, ["STOP"])
+            assert.deepStrictEqual(payload.metadata, { request: "metadata" })
+            assert.strictEqual(payload.includeContext, "thisServer")
           }))
 
         it.effect("MUST accept and decode text sampling content", () =>
@@ -274,10 +273,10 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
 
             const result = yield* peer.reverseClient.createMessage(samplingRequest)
 
-            Assert.strictEquals(result.role, "assistant")
-            Assert.strictEquals(result.model, "test-model")
-            Assert.strictEquals(result.stopReason, "endTurn")
-            Assert.equals(result.content, {
+            assert.strictEqual(result.role, "assistant")
+            assert.strictEqual(result.model, "test-model")
+            assert.strictEqual(result.stopReason, "endTurn")
+            assert.deepStrictEqual(result.content, {
               type: "text",
               text: "sampled"
             })
@@ -304,7 +303,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
 
             const result = yield* peer.reverseClient.createMessage(samplingRequest)
 
-            Assert.equals(result.content, {
+            assert.deepStrictEqual(result.content, {
               type: "image",
               data: new Uint8Array([1, 2, 3]),
               mimeType: "image/png"
@@ -334,7 +333,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
 
               const result = yield* peer.reverseClient.createMessage(samplingRequest)
 
-              Assert.equals(result.content, {
+              assert.deepStrictEqual(result.content, {
                 type: "audio",
                 data: new Uint8Array([4, 5, 6]),
                 mimeType: "audio/wav"
@@ -359,8 +358,8 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
 
             const error = yield* peer.reverseClient.createMessage(samplingRequest).pipe(Effect.flip)
 
-            Assert.instanceOf(error, McpSchema.McpReverseOperationError)
-            Assert.strictEquals(error.operation, "sampling/createMessage")
+            assert.instanceOf(error, McpSchema.McpReverseOperationError)
+            assert.strictEqual(error.operation, "sampling/createMessage")
             assert.deepInclude(error.cause, { code: McpSchema.INTERNAL_ERROR_CODE, message: "Sampling failed" })
           }))
 
@@ -419,8 +418,8 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
               const result = yield* peer.reverseClient.createMessage(request)
               const recorded = yield* peer.takeRequest
 
-              Assert.strictEquals(recorded.method, "sampling/createMessage")
-              Assert.equals(recorded.payload, {
+              assert.strictEqual(recorded.method, "sampling/createMessage")
+              assert.deepStrictEqual(recorded.payload, {
                 messages: [
                   {
                     role: "assistant",
@@ -448,7 +447,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
                 toolChoice: { mode: "required" },
                 maxTokens: 64
               })
-              Assert.equals(JSON.parse(JSON.stringify(result)), response)
+              assert.deepStrictEqual(JSON.parse(JSON.stringify(result)), response)
             })
         )
       })

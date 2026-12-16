@@ -1,10 +1,10 @@
-import { it } from "@effect/vitest"
-import { Clock, Effect, Fiber, Layer, Stream } from "effect"
+import { assert, it } from "@effect/vitest"
+import { Clock, Effect, Exit, Fiber, Layer, Stream } from "effect"
 import * as EventJournal from "effect/eventlog/EventJournal"
 import type * as EventLogEncryption from "effect/eventlog/EventLogEncryption"
 import * as EventLogMessage from "effect/eventlog/EventLogMessage"
 import * as EventLogServerEncrypted from "effect/eventlog/EventLogServerEncrypted"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 
 const storeId = EventLogMessage.StoreId.make("store-a")
 const minute = 60_000
@@ -43,13 +43,13 @@ const header = (sequence: number, entryIds: ReadonlyArray<EventJournal.EntryId>,
 })
 
 const started = (result: EventLogServerEncrypted.CompactionBeginResult) =>
-  result._tag === "Started" ? result : Assert.fail(`expected Started, got ${result._tag}`)
+  result._tag === "Started" ? result : assert.fail(`expected Started, got ${result._tag}`)
 
 // A store holding [e0, e1] at 0, [e2, e3] at 2, [e4] at 4 and [e5] at 5,
 // counted from the storage's first sequence by `seq`.
 const makeStore = Effect.gen(function*() {
   const storage = yield* EventLogServerEncrypted.Storage
-  const compaction = storage.compaction ?? Assert.fail("Storage does not provide compaction")
+  const compaction = storage.compaction ?? assert.fail("Storage does not provide compaction")
   const first = storage.firstSequence ?? 0
   const seq = (offset: number) => first + offset
   const publicKey = crypto.randomUUID()
@@ -125,9 +125,9 @@ export const suite = <R>(
             Effect.flip
           )
 
-          Assert.equals(busy, { _tag: "Busy", expiresAt: begunAt + 15 * minute })
-          Assert.notStrictEquals(second.stageId, first.stageId)
-          Assert.strictEquals(stale._tag, "CompactionNotFound")
+          assert.deepStrictEqual(busy, { _tag: "Busy", expiresAt: begunAt + 15 * minute })
+          assert.notStrictEqual(second.stageId, first.stageId)
+          assert.strictEqual(stale._tag, "CompactionNotFound")
         }))
 
       it.effect("acknowledges a retried segment without staging it twice", () =>
@@ -142,8 +142,8 @@ export const suite = <R>(
           ]
           const staged = yield* Stream.runCollect(compaction.stagedHeaders(publicKey, storeId, stageId))
 
-          Assert.equals(results, ["Stored", "AlreadyStored"])
-          Assert.equals(staged.map((header) => header.entryIds), [[ids[1]]])
+          assert.deepStrictEqual(results, ["Stored", "AlreadyStored"])
+          assert.deepStrictEqual(staged.map((header) => header.entryIds), [[ids[1]]])
         }))
 
       it.effect("releases the claim on abort and no-op, and clears the no-op state on commit", () =>
@@ -159,9 +159,9 @@ export const suite = <R>(
           const commit = yield* compaction.commit(publicKey, storeId, stageId, [seq(1)])
           const afterCommit = (yield* compaction.status(publicKey, storeId)).noOp
 
-          Assert.equals(afterNoOp, { at: seq(4), count: 1 })
-          Assert.strictEquals(commit, "Committed")
-          Assert.strictEquals(afterCommit, undefined)
+          assert.deepStrictEqual(afterNoOp, { at: seq(4), count: 1 })
+          assert.strictEqual(commit, "Committed")
+          assert.strictEqual(afterCommit, undefined)
         }))
 
       it.effect("reports as the lag head the last sequence of each storage hour once it ended a lag ago", () =>
@@ -186,7 +186,7 @@ export const suite = <R>(
           yield* TestClock.adjust(2 * minute)
           const afterSecond = yield* lagHead
 
-          Assert.equals(
+          assert.deepStrictEqual(
             { beforeFirst, afterFirst, beforeSecond, afterSecond },
             { beforeFirst: seq(-1), afterFirst: seq(5), beforeSecond: seq(5), afterSecond: seq(6) }
           )
@@ -205,7 +205,7 @@ export const suite = <R>(
             yield* outcome(compaction.stagedHeaders(publicKey, storeId, stageId))
           ]
 
-          Assert.equals(reads, ["CompactionNotFound", "CompactionNotFound", "CompactionNotFound"])
+          assert.deepStrictEqual(reads, ["CompactionNotFound", "CompactionNotFound", "CompactionNotFound"])
         }).pipe(Effect.provide(storage({}))))
 
       it.effect("fails an Input or Fetch read again after its stage's pin was pruned", () =>
@@ -228,14 +228,14 @@ export const suite = <R>(
             yield* outcome(fetch)
           ]
 
-          Assert.equals(beforePrune, ["3 items", "3 items"])
-          Assert.equals(afterPrune, ["CompactionNotFound", "CompactionNotFound"])
+          assert.deepStrictEqual(beforePrune, ["3 items", "3 items"])
+          assert.deepStrictEqual(afterPrune, ["CompactionNotFound", "CompactionNotFound"])
         }).pipe(Effect.provide(storage({ compaction: { grace: "25 hours", lag: "24 hours", stageTtl: "24 hours" } }))))
 
       it.effect("serves the snapshot at or below the base and the originals above it", () =>
         Effect.gen(function*() {
           const { changes, commitSnapshot, compaction, ids, publicKey, seq } = yield* makeStore
-          Assert.strictEquals(yield* commitSnapshot, "Committed")
+          assert.strictEqual(yield* commitSnapshot, "Committed")
 
           const fromBelow = yield* changes(0, 3)
           const fromInside = yield* changes(2, 2)
@@ -247,15 +247,15 @@ export const suite = <R>(
           const snapshotFirst = header(seq(1), [ids[1]], 11)
           const snapshotSecond = header(seq(3), [ids[3], ids[4]], 13)
           const tail = header(seq(5), [ids[5]], 5)
-          Assert.equals(summarize(fromBelow), [snapshotFirst, snapshotSecond, tail])
-          Assert.equals(summarize(fromInside), [snapshotSecond, tail])
-          Assert.equals(summarize(fromAbove), [tail])
-          Assert.equals(summarize(input), [
+          assert.deepStrictEqual(summarize(fromBelow), [snapshotFirst, snapshotSecond, tail])
+          assert.deepStrictEqual(summarize(fromInside), [snapshotSecond, tail])
+          assert.deepStrictEqual(summarize(fromAbove), [tail])
+          assert.deepStrictEqual(summarize(input), [
             header(seq(1), [ids[1]]),
             header(seq(3), [ids[3], ids[4]]),
             header(seq(5), [ids[5]])
           ])
-          Assert.equals(summarize(fetched), [snapshotSecond, tail])
+          assert.deepStrictEqual(summarize(fetched), [snapshotSecond, tail])
         }))
 
       it.effect("fails changes when the active snapshot has no rows", () =>
@@ -266,7 +266,7 @@ export const suite = <R>(
 
           const exit = yield* Effect.exit(changes(0, 1))
 
-          Assert.isExitFailure(exit)
+          assert.isTrue(Exit.isFailure(exit))
         }))
 
       it.effect("rolls back to the originals within grace, and the sweep leaves them", () =>
@@ -283,9 +283,9 @@ export const suite = <R>(
           yield* TestClock.adjust(2 * day)
           const served = yield* changes(0, 4)
 
-          Assert.strictEquals(commit, "Superseded")
-          Assert.strictEquals(status.base, seq(-1))
-          Assert.equals(summarize(served), [
+          assert.strictEqual(commit, "Superseded")
+          assert.strictEqual(status.base, seq(-1))
+          assert.deepStrictEqual(summarize(served), [
             header(seq(0), [ids[0], ids[1]], 0),
             header(seq(2), [ids[2], ids[3]], 2),
             header(seq(4), [ids[4]], 4),
@@ -321,9 +321,9 @@ export const suite = <R>(
           yield* follow(first.sequence + first.entryIds.length, partway)
           yield* Fiber.join(wholeFiber)
 
-          Assert.sameMembers(beforeRollback, [ids[1], ids[3], ids[4], ids[5]].map(key))
-          Assert.sameMembers([...new Set(whole)], all)
-          Assert.sameMembers([...new Set(partway)], all)
+          assert.sameMembers(beforeRollback, [ids[1], ids[3], ids[4], ids[5]].map(key))
+          assert.sameMembers([...new Set(whole)], all)
+          assert.sameMembers([...new Set(partway)], all)
         }))
 
       it.effect("prunes the superseded originals after grace and then refuses to roll back to them", () =>
@@ -342,10 +342,10 @@ export const suite = <R>(
           const rollback = yield* compaction.rollback(publicKey, storeId, snapshot.activationId).pipe(Effect.flip)
           const served = yield* changes(0, 3)
 
-          Assert.equals({ base: originals.base, active: originals.active }, { base: seq(-1), active: false })
-          Assert.equals({ beforeGrace, afterGrace }, { beforeGrace: true, afterGrace: false })
-          Assert.equals(rollback.reason, "PruneStarted")
-          Assert.equals(summarize(served).map((batch) => batch.marker), [11, 13, 5])
+          assert.deepStrictEqual({ base: originals.base, active: originals.active }, { base: seq(-1), active: false })
+          assert.deepStrictEqual({ beforeGrace, afterGrace }, { beforeGrace: true, afterGrace: false })
+          assert.deepStrictEqual(rollback.reason, "PruneStarted")
+          assert.deepStrictEqual(summarize(served).map((batch) => batch.marker), [11, 13, 5])
         }))
     }
   )

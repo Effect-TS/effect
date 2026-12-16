@@ -1,5 +1,4 @@
-import { describe, it } from "@effect/vitest"
-import { Assert } from "effect/testing"
+import { assert, describe, it } from "@effect/vitest"
 import { assertDefinitions, assertDiagnostic, name, namedType, parseOrThrow, str, stripLoc } from "./utils/ast.ts"
 
 describe("Parser: executable documents", () => {
@@ -18,16 +17,16 @@ describe("Parser: executable documents", () => {
 
   it("locations are UTF-16 offsets into the body with an exclusive end", () => {
     const document = parseOrThrow("{ a }")
-    Assert.equals(document.loc, { start: 0, end: 5 })
+    assert.deepStrictEqual(document.loc, { start: 0, end: 5 })
     const operation = document.definitions[0]!
-    Assert.ok(operation._tag === "OperationDefinition")
-    Assert.equals(operation.selectionSet.selections[0]!.loc, { start: 2, end: 3 })
+    assert(operation._tag === "OperationDefinition")
+    assert.deepStrictEqual(operation.selectionSet.selections[0]!.loc, { start: 2, end: 3 })
   })
 
   it("operations and variable definitions carry descriptions (September 2025 edition)", () => {
     // Expectations are untyped until `Ast.ts` gains `description` on these nodes.
     const definitions: unknown = stripLoc(parseOrThrow("\"op doc\" query Q(\"x doc\" $x: Int) { a }")).definitions
-    Assert.equals(definitions, [{
+    assert.deepStrictEqual(definitions, [{
       _tag: "OperationDefinition",
       description: str("op doc"),
       operation: "query",

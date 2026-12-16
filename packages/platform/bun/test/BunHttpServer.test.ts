@@ -1,5 +1,5 @@
 import * as BunHttpServer from "@effect/platform-bun/BunHttpServer"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import * as ByteSize from "effect/ByteSize"
 import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
@@ -21,7 +21,6 @@ import * as References from "effect/References"
 import * as Scope from "effect/Scope"
 import * as Socket from "effect/socket/Socket"
 import * as Stream from "effect/Stream"
-import { Assert } from "effect/testing"
 import { mkdtemp, rm } from "node:fs/promises"
 import * as Net from "node:net"
 import { tmpdir } from "node:os"
@@ -239,12 +238,12 @@ describe("BunHttpServer", () => {
           })))
         }))
         const response = yield* HttpClient.get("/")
-        Assert.strictEquals(response.status, 200)
+        assert.strictEqual(response.status, 200)
         yield* response.text
-        Assert.defined(cancellation)
+        assert.isDefined(cancellation)
         yield* Effect.promise(() => cancellation!)
-        Assert.strictEquals(pulled, false)
-        Assert.strictEquals(finalized, true)
+        assert.strictEqual(pulled, false)
+        assert.strictEqual(finalized, true)
       }).pipe(Effect.timeout("2 seconds"), Effect.provide(BunHttpServer.layerTest)))
 
     it.live("interrupts a streaming body suspended during startup when the serve scope closes", () =>
@@ -274,9 +273,9 @@ describe("BunHttpServer", () => {
         // Not awaited: headers may not be sent while the body is suspended.
         fetch(NetAddress.formatUrlUnsafe(server.address), { headers: { connection: "close" } }).catch(() => undefined)
         yield* Deferred.await(started)
-        Assert.strictEquals(finalized, false)
+        assert.strictEqual(finalized, false)
         yield* Scope.close(serveScope, Exit.void)
-        Assert.strictEquals(finalized, true)
+        assert.strictEqual(finalized, true)
       }).pipe(Effect.timeout("2 seconds")))
   })
 
@@ -314,7 +313,7 @@ describe("BunHttpServer", () => {
             () => true
           )
         )
-        Assert.isTrue(aborted)
+        assert.isTrue(aborted)
         yield* Deferred.await(closed).pipe(Effect.timeout("2 seconds"))
       }).pipe(Effect.provide(BunHttpServer.layerTest)), 5000)
   }
@@ -338,8 +337,8 @@ describe("BunHttpServer", () => {
       const [omitted, explicit] = yield* Effect.all([Effect.scoped(quietStream()), Effect.scoped(quietStream(1))], {
         concurrency: "unbounded"
       })
-      Assert.equals(omitted, Exit.succeed("ab"))
-      Assert.isTrue(Exit.hasDies(explicit))
+      assert.deepStrictEqual(omitted, Exit.succeed("ab"))
+      assert.isTrue(Exit.hasDies(explicit))
     }).pipe(Effect.timeout("25 seconds")), 30000)
 
   describe("body omission", () => {
@@ -367,12 +366,12 @@ describe("BunHttpServer", () => {
                 )
             }))
             const response = yield* HttpClient.get("/")
-            Assert.strictEquals(response.status, status)
-            Assert.strictEquals(yield* response.text, "")
-            Assert.strictEquals(streamStarted, false)
-            Assert.strictEquals(finalized, true)
+            assert.strictEqual(response.status, status)
+            assert.strictEqual(yield* response.text, "")
+            assert.strictEqual(streamStarted, false)
+            assert.strictEqual(finalized, true)
             if (status === 304) {
-              Assert.strictEquals(response.headers["content-type"], "text/plain")
+              assert.strictEqual(response.headers["content-type"], "text/plain")
             }
           }).pipe(
             Effect.timeout("2 seconds"),
@@ -401,14 +400,14 @@ describe("BunHttpServer", () => {
             contentLength: 4
           })))
           const response = yield* (method === "HEAD" ? HttpClient.head("/") : HttpClient.get("/"))
-          Assert.strictEquals(response.status, status)
-          Assert.strictEquals(yield* response.text, "")
-          Assert.strictEquals(cancelled, true)
+          assert.strictEqual(response.status, status)
+          assert.strictEqual(yield* response.text, "")
+          assert.strictEqual(cancelled, true)
           if (method === "HEAD") {
-            Assert.strictEquals(response.headers["content-length"], "4")
+            assert.strictEqual(response.headers["content-length"], "4")
           }
           if (method === "HEAD" || status === 304) {
-            Assert.strictEquals(response.headers["content-type"], "text/plain")
+            assert.strictEqual(response.headers["content-type"], "text/plain")
           }
         }).pipe(
           Effect.timeout("2 seconds"),
@@ -428,16 +427,16 @@ describe("BunHttpServer", () => {
       Effect.gen(function*() {
         const server = yield* HttpServer.HttpServer
         if (server.address._tag !== expectedTag) {
-          return Assert.fail(`expected ${expectedTag}, got ${server.address._tag}`)
+          return assert.fail(`expected ${expectedTag}, got ${server.address._tag}`)
         }
-        Assert.strictEquals(NetAddress.formatIp(server.address.address), expectedIp)
-        Assert.greaterThan(server.address.port, 0)
+        assert.strictEqual(NetAddress.formatIp(server.address.address), expectedIp)
+        assert.isAbove(server.address.port, 0)
 
         yield* server.serve(Effect.succeed(HttpServerResponse.text("default hostname")))
         const client = yield* HttpServer.makeTestClient.pipe(Effect.provide(FetchHttpClient.layer))
         const response = yield* client.get("/")
-        Assert.strictEquals(response.status, 200)
-        Assert.strictEquals(yield* response.text, "default hostname")
+        assert.strictEqual(response.status, 200)
+        assert.strictEqual(yield* response.text, "default hostname")
       }).pipe(Effect.provide(BunHttpServer.layer(options))))
   }
 
@@ -445,21 +444,21 @@ describe("BunHttpServer", () => {
     Effect.gen(function*() {
       for (const hostname of ["localhost", "127.0.0.1"]) {
         const server = yield* BunHttpServer.make({ unix: undefined, hostname, port: 0 })
-        Assert.isTrue(server.address._tag === "InetAddressV4" || server.address._tag === "InetAddressV6")
+        assert.isTrue(server.address._tag === "InetAddressV4" || server.address._tag === "InetAddressV6")
         yield* server.serve(Effect.succeed(HttpServerResponse.text("tcp")))
         const client = yield* HttpServer.makeTestClient.pipe(
           Effect.provideService(HttpServer.HttpServer, server),
           Effect.provide(FetchHttpClient.layer)
         )
         const response = yield* client.get("/")
-        Assert.strictEquals(yield* response.text, "tcp")
+        assert.strictEqual(yield* response.text, "tcp")
       }
     }))
 
   it.effect("resolves hostnames and formats Unix socket addresses", () =>
     Effect.gen(function*() {
       const server = yield* BunHttpServer.make({ hostname: "localhost", port: 0 })
-      Assert.isTrue(server.address._tag === "InetAddressV4" || server.address._tag === "InetAddressV6")
+      assert.isTrue(server.address._tag === "InetAddressV4" || server.address._tag === "InetAddressV6")
 
       const directory = yield* Effect.acquireRelease(
         Effect.promise(() => mkdtemp(join(tmpdir(), "bun-http-"))),
@@ -468,9 +467,9 @@ describe("BunHttpServer", () => {
       const path = join(directory, "server.sock")
       const unixServer = yield* BunHttpServer.make({ unix: path })
 
-      Assert.strictEquals(unixServer.address._tag, "UnixPathAddress")
-      Assert.strictEquals(unixServer.address._tag === "UnixPathAddress" ? unixServer.address.path : undefined, path)
-      Assert.strictEquals(NetAddress.formatUrlUnsafe(unixServer.address), `unix://${path}`)
+      assert.strictEqual(unixServer.address._tag, "UnixPathAddress")
+      assert.strictEqual(unixServer.address._tag === "UnixPathAddress" ? unixServer.address.path : undefined, path)
+      assert.strictEqual(NetAddress.formatUrlUnsafe(unixServer.address), `unix://${path}`)
     }))
 
   it.effect("returns 413 for a body over MaxBodySize", () =>
@@ -483,7 +482,7 @@ describe("BunHttpServer", () => {
         )
       ).pipe(HttpRouter.serve, Layer.build)
       const response = yield* HttpClient.post("/body", { body: HttpBody.text("12345") })
-      Assert.strictEquals(response.status, 413)
+      assert.strictEqual(response.status, 413)
     }).pipe(Effect.provide(BunHttpServer.layerTest)))
 
   it.effect("answers CONNECT with 501 without running the app", () =>
@@ -513,8 +512,8 @@ describe("BunHttpServer", () => {
         socket.on("close", () => resume(Effect.succeed(received)))
         return Effect.sync(() => socket.destroy())
       })
-      Assert.strictEquals(statusLine.split(" ")[1], "501")
-      Assert.strictEquals(calls, 0)
+      assert.strictEqual(statusLine.split(" ")[1], "501")
+      assert.strictEqual(calls, 0)
     }).pipe(Effect.provide(BunHttpServer.layerTest)))
 
   it.effect("closing an older serve scope keeps the newer handler active", () =>
@@ -531,9 +530,9 @@ describe("BunHttpServer", () => {
       yield* server.serve(Effect.succeed(HttpServerResponse.text("second"))).pipe(Scope.provide(secondScope))
       const url = NetAddress.formatUrlUnsafe(server.address)
 
-      Assert.strictEquals(yield* fetchText(url), "second")
+      assert.strictEqual(yield* fetchText(url), "second")
       yield* Scope.close(firstScope, Exit.void)
-      Assert.strictEquals(yield* fetchText(url), "second")
+      assert.strictEqual(yield* fetchText(url), "second")
     }))
 
   it.effect("closing the newer serve scope restores the older handler", () =>
@@ -550,9 +549,9 @@ describe("BunHttpServer", () => {
       yield* server.serve(Effect.succeed(HttpServerResponse.text("second"))).pipe(Scope.provide(secondScope))
       const url = NetAddress.formatUrlUnsafe(server.address)
 
-      Assert.strictEquals(yield* fetchText(url), "second")
+      assert.strictEqual(yield* fetchText(url), "second")
       yield* Scope.close(secondScope, Exit.void)
-      Assert.strictEquals(yield* fetchText(url), "first")
+      assert.strictEqual(yield* fetchText(url), "first")
     }))
 
   it.effect("answers 503 while no app is served", () =>
@@ -562,14 +561,14 @@ describe("BunHttpServer", () => {
       const url = NetAddress.formatUrlUnsafe(server.address)
       const assertUnavailable = Effect.gen(function*() {
         const response = yield* fetchResponse(url)
-        Assert.strictEquals(response.status, 503)
-        Assert.strictEquals(response.headers.get("cache-control"), "no-store")
-        Assert.strictEquals(response.headers.get("retry-after"), "1")
+        assert.strictEqual(response.status, 503)
+        assert.strictEqual(response.headers.get("cache-control"), "no-store")
+        assert.strictEqual(response.headers.get("retry-after"), "1")
       })
 
       yield* assertUnavailable
       yield* server.serve(Effect.succeed(HttpServerResponse.text("served"))).pipe(Scope.provide(serveScope))
-      Assert.strictEquals(yield* fetchText(url), "served")
+      assert.strictEqual(yield* fetchText(url), "served")
       yield* Scope.close(serveScope, Exit.void)
       yield* assertUnavailable
     }))
@@ -587,16 +586,16 @@ describe("BunHttpServer", () => {
       const url = NetAddress.formatUrlUnsafe(server.address)
 
       yield* server.serve(Effect.succeed(HttpServerResponse.text("first"))).pipe(Scope.provide(firstScope))
-      Assert.strictEquals(yield* fetchText(`${url}/static`), "static")
-      Assert.strictEquals(yield* fetchText(`${url}/fallback`), "first")
+      assert.strictEqual(yield* fetchText(`${url}/static`), "static")
+      assert.strictEqual(yield* fetchText(`${url}/fallback`), "first")
 
       yield* server.serve(Effect.succeed(HttpServerResponse.text("second"))).pipe(Scope.provide(secondScope))
-      Assert.strictEquals(yield* fetchText(`${url}/static`), "static")
-      Assert.strictEquals(yield* fetchText(`${url}/fallback`), "second")
+      assert.strictEqual(yield* fetchText(`${url}/static`), "static")
+      assert.strictEqual(yield* fetchText(`${url}/fallback`), "second")
 
       yield* Scope.close(secondScope, Exit.void)
-      Assert.strictEquals(yield* fetchText(`${url}/static`), "static")
-      Assert.strictEquals(yield* fetchText(`${url}/fallback`), "first")
+      assert.strictEqual(yield* fetchText(`${url}/static`), "static")
+      assert.strictEqual(yield* fetchText(`${url}/fallback`), "first")
     }))
 
   it.effect("compresses outgoing WebSocket messages when per-message deflate is negotiated", () =>
@@ -606,10 +605,10 @@ describe("BunHttpServer", () => {
       const port = (server.address as NetAddress.InetAddress).port
       const { frames, headers } = yield* readWebSocketFrames(port, true)
 
-      Assert.match(headers, /^sec-websocket-extensions:.*permessage-deflate/im)
-      Assert.equals(frames.map((frame) => frame.opcode), [1, 2])
-      Assert.isTrue(frames.every((frame) => frame.rsv1))
-      Assert.isTrue(frames.every((frame) => frame.payloadLength < payload.length))
+      assert.match(headers, /^sec-websocket-extensions:.*permessage-deflate/im)
+      assert.deepStrictEqual(frames.map((frame) => frame.opcode), [1, 2])
+      assert.isTrue(frames.every((frame) => frame.rsv1))
+      assert.isTrue(frames.every((frame) => frame.payloadLength < payload.length))
     }))
 
   it.effect("leaves small WebSocket messages uncompressed even when per-message deflate is negotiated", () =>
@@ -619,10 +618,10 @@ describe("BunHttpServer", () => {
       const port = (server.address as NetAddress.InetAddress).port
       const { frames, headers } = yield* readWebSocketFrames(port, true)
 
-      Assert.match(headers, /^sec-websocket-extensions:.*permessage-deflate/im)
-      Assert.equals(frames.map((frame) => frame.opcode), [1, 2])
-      Assert.isFalse(frames.some((frame) => frame.rsv1))
-      Assert.isTrue(frames.every((frame) => frame.payloadLength === payload.length))
+      assert.match(headers, /^sec-websocket-extensions:.*permessage-deflate/im)
+      assert.deepStrictEqual(frames.map((frame) => frame.opcode), [1, 2])
+      assert.isFalse(frames.some((frame) => frame.rsv1))
+      assert.isTrue(frames.every((frame) => frame.payloadLength === payload.length))
     }))
 
   it.effect("compresses small WebSocket messages when below a custom compressionThreshold", () =>
@@ -632,9 +631,9 @@ describe("BunHttpServer", () => {
       const port = (server.address as NetAddress.InetAddress).port
       const { frames } = yield* readWebSocketFrames(port, true)
 
-      Assert.equals(frames.map((frame) => frame.opcode), [1, 2])
-      Assert.isTrue(frames.every((frame) => frame.rsv1))
-      Assert.isTrue(frames.every((frame) => frame.payloadLength < payload.length))
+      assert.deepStrictEqual(frames.map((frame) => frame.opcode), [1, 2])
+      assert.isTrue(frames.every((frame) => frame.rsv1))
+      assert.isTrue(frames.every((frame) => frame.payloadLength < payload.length))
     }))
 
   it.effect("supports WebSocket clients without per-message deflate", () =>
@@ -644,11 +643,11 @@ describe("BunHttpServer", () => {
       const port = (server.address as NetAddress.InetAddress).port
       const { frames, headers } = yield* readWebSocketFrames(port, false)
 
-      Assert.notMatch(headers, /^sec-websocket-extensions:.*permessage-deflate/im)
-      Assert.equals(frames.map((frame) => frame.opcode), [1, 2])
-      Assert.isFalse(frames.some((frame) => frame.rsv1))
-      Assert.isTrue(frames.every((frame) => frame.payloadLength === payload.length))
-      Assert.equals(frames.map((frame) => new TextDecoder().decode(frame.payload)), [payload, payload])
+      assert.notMatch(headers, /^sec-websocket-extensions:.*permessage-deflate/im)
+      assert.deepStrictEqual(frames.map((frame) => frame.opcode), [1, 2])
+      assert.isFalse(frames.some((frame) => frame.rsv1))
+      assert.isTrue(frames.every((frame) => frame.payloadLength === payload.length))
+      assert.deepStrictEqual(frames.map((frame) => new TextDecoder().decode(frame.payload)), [payload, payload])
     }))
 
   for (
@@ -696,10 +695,10 @@ describe("BunHttpServer", () => {
                 yield* Deferred.await(read)
                 const reader = activeReader ?? (yield* socket.reader)
                 // the frame crossing the mark stays readable, and the later "late" is dropped
-                Assert.equals(yield* reader.pull, [...queued, overflow])
+                assert.deepStrictEqual(yield* reader.pull, [...queued, overflow])
                 const error = yield* Effect.flip(reader.pull)
-                Assert.ok(error.reason._tag === "SocketReadError")
-                Assert.strictEquals(
+                assert(error.reason._tag === "SocketReadError")
+                assert.strictEqual(
                   String(error.reason.cause),
                   `Error: Socket highWaterMark of ${highWaterMark} bytes exceeded`
                 )
@@ -724,8 +723,8 @@ describe("BunHttpServer", () => {
             Effect.timeout("1 second"),
             Effect.ensuring(Deferred.succeed(read, undefined))
           )
-          Assert.strictEquals(event.code, 1008)
-          Assert.strictEquals(event.reason, "Inbound message buffer limit exceeded")
+          assert.strictEqual(event.code, 1008)
+          assert.strictEqual(event.reason, "Inbound message buffer limit exceeded")
           yield* Deferred.await(checked)
         }).pipe(Effect.timeout("5 seconds")),
       10000
@@ -770,8 +769,8 @@ describe("BunHttpServer", () => {
         ).pipe(Effect.provide(Logger.layer([logger])))
         const port = (server.address as NetAddress.InetAddress).port
         const actual = yield* readWebSocketClose(port, opened)
-        Assert.strictEquals(actual, code)
-        if (exit === "success") Assert.strictEquals(yield* Deferred.await(logged), 101)
+        assert.strictEqual(actual, code)
+        if (exit === "success") assert.strictEqual(yield* Deferred.await(logged), 101)
       }).pipe(Effect.timeout("5 seconds")), 10000)
   }
 
@@ -801,8 +800,8 @@ describe("BunHttpServer", () => {
       yield* server.serve(app, HttpMiddleware.logger).pipe(Effect.provide(Logger.layer([logger])))
       const port = (server.address as NetAddress.InetAddress).port
       const actual = yield* readWebSocketClose(port, opened, "/ws")
-      Assert.strictEquals(actual, 1000)
-      Assert.strictEquals(yield* Deferred.await(logged), 101)
+      assert.strictEqual(actual, 1000)
+      assert.strictEqual(yield* Deferred.await(logged), 101)
     }).pipe(Effect.timeout("5 seconds")), 10000)
 
   it.effect("logs status 101 when the client closes an upgraded WebSocket", () =>
@@ -828,7 +827,7 @@ describe("BunHttpServer", () => {
       const port = (server.address as NetAddress.InetAddress).port
       const ws = new WebSocket(`ws://127.0.0.1:${port}/`)
       ws.addEventListener("open", () => ws.close(1000))
-      Assert.strictEquals(yield* Deferred.await(logged), 101)
+      assert.strictEqual(yield* Deferred.await(logged), 101)
     }).pipe(Effect.timeout("5 seconds")), 10000)
 
   it.effect("fails a concurrent reader waiting behind a closed reader", () =>
@@ -865,7 +864,7 @@ describe("BunHttpServer", () => {
       const port = (server.address as NetAddress.InetAddress).port
       yield* readWebSocketFrames(port, false)
       const failed = yield* Deferred.await(secondReaderFailed)
-      Assert.isTrue(failed)
+      assert.isTrue(failed)
     }))
 
   it.live("discards unread messages when a WebSocket reader is released", () =>
@@ -887,7 +886,7 @@ describe("BunHttpServer", () => {
             yield* Deferred.await(received)
             yield* Scope.close(readerScope, Exit.void)
             const error = yield* Effect.flip(socket.reader)
-            Assert.equals(
+            assert.deepStrictEqual(
               error.reason,
               new Socket.SocketCloseError({
                 code: 1000,
@@ -926,7 +925,7 @@ describe("BunHttpServer", () => {
           headers: { connection: "Upgrade", upgrade: "tcp" }
         })
       )
-      Assert.strictEquals(response.status, 501)
-      Assert.includes(yield* Effect.promise(() => response.text()), "Bun.serve only supports WebSocket upgrades")
+      assert.strictEqual(response.status, 501)
+      assert.include(yield* Effect.promise(() => response.text()), "Bun.serve only supports WebSocket upgrades")
     }))
 })

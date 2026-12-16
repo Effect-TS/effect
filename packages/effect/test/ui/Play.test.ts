@@ -1,6 +1,6 @@
-import { it } from "@effect/vitest"
+import { assert, it } from "@effect/vitest"
 import { Cause, Context, Effect, Exit, Layer, PubSub, Queue, Schema, Stream } from "effect"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui"
 import { Case, Locator, Play, TestHost } from "effect/ui/testing"
 import { SearchBox } from "./fixtures/components.ts"
@@ -101,20 +101,20 @@ it.layer(TestHost.layer(), { buildPerTest: true })("Play", (it) => {
       yield* play.expect(saves).toHaveText("saves: 0")
       yield* TestClock.adjust("1 second")
       yield* play.expect(saves).toHaveText("saves: 1")
-      Assert.strictEquals(play.root.model(), 1)
+      assert.strictEqual(play.root.model(), 1)
     }))
 
   it.effect("an interaction that produced no message must be acknowledged before the next and at the end", () =>
     Effect.gen(function*() {
       const play = yield* Play.make(Page, {})
       yield* play.click("Nothing")
-      Assert.match(
+      assert.match(
         failureOf(yield* Effect.exit(play.click("Save"))),
         /Play\.click: the click before it produced no message: acknowledge it with expectIgnored\(\)/
       )
       yield* play.expectIgnored()
       yield* play.click("Save")
-      Assert.match(
+      assert.match(
         failureOf(yield* Effect.exit(play.expectIgnored())),
         /the last interaction produced a message/
       )
@@ -123,7 +123,7 @@ it.layer(TestHost.layer(), { buildPerTest: true })("Play", (it) => {
         Play.make(Page, {}),
         (play) => play.click("Nothing")
       )))
-      Assert.match(
+      assert.match(
         failureOf(unacknowledged),
         /Play\.make: the last click produced no message/
       )
@@ -133,7 +133,7 @@ it.layer(TestHost.layer(), { buildPerTest: true })("Play", (it) => {
     Effect.gen(function*() {
       const play = yield* Play.make(Page, {})
       yield* play.expect(saves).toHaveAttribute("data-missing", false)
-      Assert.match(
+      assert.match(
         failureOf(
           yield* Effect.exit(play.expect(saves).toHaveText("saves: 9"))
         ),
@@ -146,7 +146,7 @@ it.layer(TestHost.layer(), { buildPerTest: true })("Play", (it) => {
       const play = yield* Play.make(bombPage("none"), {})
       yield* TestClock.adjust("1 second")
       const step = play.expect(Locator.tag("p")).toHaveText("failures: 0")
-      Assert.match(
+      assert.match(
         failureOf(yield* Effect.exit(step)),
         /ChildFailed: \/Page\/Bomb\[\] failed in update: Error: boom/
       )
@@ -157,7 +157,7 @@ it.layer(TestHost.layer(), { buildPerTest: true })("Play", (it) => {
         Play.make(bombPage("brokenFallback"), {}),
         TestClock.adjust("1 second")
       )))
-      Assert.match(
+      assert.match(
         failureOf(atTheEnd),
         /ChildFailed: \/Page\/Bomb\[\] failed in fallback/
       )
@@ -337,20 +337,20 @@ it.layer(TestHost.layer(), { buildPerTest: true })("Play", (it) => {
         }
       })
 
-      Assert.strictEquals(cases.saved.name, "Item/saved")
-      Assert.strictEquals(cases.saved.component, Item)
+      assert.strictEqual(cases.saved.name, "Item/saved")
+      assert.strictEqual(cases.saved.component, Item)
 
       const saved = yield* Play.fromCase(cases.saved)
       yield* saved.expect(Locator.tag("p")).toHaveText("t1:saved")
-      Assert.strictEquals(initLoads, 0)
+      assert.strictEqual(initLoads, 0)
 
       const saving = yield* Play.fromCase(cases.saving)
       yield* saving.expect(Locator.tag("p")).toHaveText("t2:saving")
 
       // `model: undefined` counts as left out: `init` runs.
       const unset = yield* Play.fromCase(cases.unset)
-      Assert.equals(unset.root.model(), { saved: false, loaded: true })
-      Assert.equals(
+      assert.deepStrictEqual(unset.root.model(), { saved: false, loaded: true })
+      assert.deepStrictEqual(
         Case.make(SearchBox, { idle: { props: undefined } }).idle.props,
         {}
       )
@@ -364,7 +364,7 @@ it.layer(TestHost.layer(), { buildPerTest: true })("Play", (it) => {
         update: ($) => $.model,
         view: (h) => h.el("p")
       })
-      Assert.isNull(Case.make(Nullable, { empty: { props: null } }).empty.props)
+      assert.isNull(Case.make(Nullable, { empty: { props: null } }).empty.props)
     }))
 
   it.effect("custom adds a host's steps under the Play's rules", () =>
@@ -406,13 +406,13 @@ it.layer(TestHost.layer(), { buildPerTest: true })("Play", (it) => {
       yield* pad.expect(saves).toHaveText("saves: 1")
       yield* pad.expect(saves).toBeTag("p")
       yield* pad.hum()
-      Assert.match(
+      assert.match(
         failureOf(yield* Effect.exit(pad.tap("Save"))),
         /Pad\.tap: the hum before it produced no message: acknowledge it with expectIgnored\(\)/
       )
       yield* pad.expectIgnored()
       // The Play's own steps look elements up through `refuse` too.
-      Assert.match(
+      assert.match(
         failureOf(yield* Effect.exit(pad.click("saves: 1"))),
         /Pad\.click: text "saves: 1" is a paragraph/
       )
@@ -437,15 +437,15 @@ it.layer(TestHost.layer(), { buildPerTest: true })("Play", (it) => {
         refuse: (element) => element.tag === "p" ? "is a paragraph" : undefined,
         steps: () => ({})
       })
-      Assert.match(
+      assert.match(
         failureOf(yield* Effect.exit(pad.expectMount(Locator.tag("p"), Probe()))),
         /Pad\.expectMount: <p> is a paragraph/
       )
-      Assert.match(
+      assert.match(
         failureOf(yield* Effect.exit(pad.mounted(Locator.tag("p"), Probe, "done"))),
         /Pad\.mounted: <p> is a paragraph/
       )
-      Assert.strictEquals(pad.root.model(), "idle")
+      assert.strictEqual(pad.root.model(), "idle")
     }))
 
   it.effect("custom calls around once per run", () =>
@@ -460,7 +460,7 @@ it.layer(TestHost.layer(), { buildPerTest: true })("Play", (it) => {
       })
       const first = yield* Effect.scoped(make)
       const second = yield* Effect.scoped(make)
-      Assert.notStrictEquals(first.state, second.state)
+      assert.notStrictEqual(first.state, second.state)
     }))
 
   it.effect("custom keeps its own step and end check when a host names a step step or finish", () =>
@@ -487,7 +487,7 @@ it.layer(TestHost.layer(), { buildPerTest: true })("Play", (it) => {
       Effect.scoped,
       Effect.exit,
       Effect.map((exit) =>
-        Assert.match(
+        assert.match(
           failureOf(exit),
           /Pad\.make: the last finish produced no message/
         )

@@ -6,13 +6,12 @@ import type { EntityRegistration } from "@effect/platform-cloudflare/internal/en
 import { makeEntityManager } from "@effect/platform-cloudflare/internal/entityRuntime"
 import { ensureEntityStorage } from "@effect/platform-cloudflare/internal/entityStorage"
 import * as SqliteClient from "@effect/sql-sqlite-do/SqliteClient"
-import { afterAll, beforeAll, describe, it } from "@effect/vitest"
+import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest"
 import { Cause, Context, Effect, Exit, Schema, Scope, String } from "effect"
 import { ClusterSchema, Entity, EntityAddress, EntityId, EntityType, ShardId } from "effect/cluster"
 import * as Reactivity from "effect/reactivity/Reactivity"
 import { Rpc } from "effect/rpc"
 import { SqlClient } from "effect/sql"
-import { Assert } from "effect/testing"
 import { DatabaseSync } from "node:sqlite"
 import { SqliteStorage } from "./fixtures/sqliteStorage.ts"
 
@@ -117,9 +116,9 @@ const makeNotes = Effect.fnUntraced(function*(entityId: string) {
       JSON.stringify({ _tag: "Request", requestId, address, tag, payload, headers: {} }),
       false
     )
-    Assert.strictEquals(result._tag, "Success")
+    assert.strictEqual(result._tag, "Success")
     const reply = JSON.parse(result._tag === "Success" ? result.replies[0] : "null")
-    Assert.strictEquals(reply?._tag, "WithExit")
+    assert.strictEqual(reply?._tag, "WithExit")
     return reply.exit as { readonly _tag: "Success"; readonly value: any } | { readonly _tag: "Failure" }
   })
 
@@ -139,18 +138,18 @@ describe("Entity DurableObjectSqlClient", () => {
         Effect.provideService(CloudflareCluster.DurableObjectSqlClient, appSql)
       )
 
-      Assert.strictEquals(sql, appSql)
+      assert.strictEqual(sql, appSql)
     }))
 
   it.effect("orDie defects when no Durable Object client is provided", () =>
     Effect.gen(function*() {
       const exit = yield* Effect.exit(CloudflareCluster.DurableObjectSqlClient.orDie)
 
-      Assert.isTrue(Exit.isFailure(exit) && Cause.hasDies(exit.cause))
+      assert.isTrue(Exit.isFailure(exit) && Cause.hasDies(exit.cause))
     }))
 
   beforeAll(() => {
-    Assert.isTrue(registerEntity(Notes.type, registration))
+    assert.isTrue(registerEntity(Notes.type, registration))
   })
   afterAll(() => {
     unregisterEntity(Notes.type, registration)
@@ -163,9 +162,9 @@ describe("Entity DurableObjectSqlClient", () => {
       const first = yield* makeNotes("first")
       const second = yield* makeNotes("second")
 
-      Assert.equals(yield* first.save(["a", "b"]), { _tag: "Success", value: 2 })
-      Assert.equals(yield* first.list, ["a", "b"])
-      Assert.equals(yield* second.list, [], "Rows leaked into another entity's Durable Object")
+      assert.deepStrictEqual(yield* first.save(["a", "b"]), { _tag: "Success", value: 2 })
+      assert.deepStrictEqual(yield* first.list, ["a", "b"])
+      assert.deepStrictEqual(yield* second.list, [], "Rows leaked into another entity's Durable Object")
     }))
 
   it.effect("keeps user rows when the cluster resets a request", () =>
@@ -173,20 +172,20 @@ describe("Entity DurableObjectSqlClient", () => {
       const notes = yield* makeNotes("reset")
       const requestId = nextRequestId()
 
-      Assert.equals(yield* notes.save(["a"], { requestId }), { _tag: "Success", value: 1 })
+      assert.deepStrictEqual(yield* notes.save(["a"], { requestId }), { _tag: "Success", value: 1 })
       yield* notes.manager.reset(requestId)
 
-      Assert.equals(yield* notes.list, ["a"], "reset removed rows from a user table")
+      assert.deepStrictEqual(yield* notes.list, ["a"], "reset removed rows from a user table")
     }))
 
   it.effect("leaves the Worker layer's SqlClient reachable inside handlers", () =>
     Effect.gen(function*() {
       const notes = yield* makeNotes("audit")
 
-      Assert.equals(yield* notes.audit("a"), { _tag: "Success", value: null })
+      assert.deepStrictEqual(yield* notes.audit("a"), { _tag: "Success", value: null })
 
       const rows = appDatabase.prepare("SELECT id FROM audit").all()
-      Assert.equals(
+      assert.deepStrictEqual(
         rows.map((row) => row.id),
         ["a"],
         "The entity client shadowed the app-wide SqlClient"

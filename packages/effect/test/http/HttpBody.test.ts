@@ -1,7 +1,6 @@
-import { it } from "@effect/vitest"
+import { assert, it } from "@effect/vitest"
 import { ByteSize, Effect, FileSystem, Stream } from "effect"
 import { HttpBody } from "effect/http"
-import { Assert } from "effect/testing"
 
 const maxSafe = BigInt(Number.MAX_SAFE_INTEGER)
 const oversized = 9007199254740993n
@@ -26,7 +25,7 @@ it.each([
   { name: "zero byte count", size: oversized, options: { bytesToRead: 0 }, expected: 0 }
 ])("fileFromInfo handles $name", async ({ expected, options, size }) => {
   const body = await Effect.runPromise(fromInfo(size, options))
-  Assert.strictEquals(body.contentLength, expected)
+  assert.strictEqual(body.contentLength, expected)
 })
 
 it.each([
@@ -46,9 +45,9 @@ it.each([
   { name: "unsafe numeric byte count", size: 6n, options: { bytesToRead: Number.MAX_SAFE_INTEGER + 1 } }
 ])("fileFromInfo rejects $name with typed BadArgument", async ({ options, size }) => {
   const error = await Effect.runPromise(fromInfo(size, options).pipe(Effect.flip))
-  Assert.strictEquals(error._tag, "PlatformError")
-  Assert.strictEquals(error.reason._tag, "BadArgument")
-  Assert.strictEquals(error.reason.method, "fileFromInfo")
+  assert.strictEqual(error._tag, "PlatformError")
+  assert.strictEqual(error.reason._tag, "BadArgument")
+  assert.strictEqual(error.reason.method, "fileFromInfo")
 })
 
 for (const constructor of ["file", "fileFromInfo"] as const) {
@@ -73,18 +72,18 @@ for (const constructor of ["file", "fileFromInfo"] as const) {
               statCalls++
               return Effect.succeed(info)
             },
-            stream: () => Assert.fail("invalid ranges must fail before creating a stream")
+            stream: () => assert.fail("invalid ranges must fail before creating a stream")
           })
         )
       )
-    Assert.strictEquals(reads, 0)
-    Assert.strictEquals(statCalls, 0)
+    assert.strictEqual(reads, 0)
+    assert.strictEqual(statCalls, 0)
     const error = await Effect.runPromise(body.pipe(Effect.flip))
-    Assert.strictEquals(error._tag, "PlatformError")
-    Assert.strictEquals(error.reason._tag, "BadArgument")
-    Assert.strictEquals(error.reason.method, constructor)
-    Assert.greaterThan(reads, 0)
-    Assert.strictEquals(statCalls, constructor === "file" ? 1 : 0)
+    assert.strictEqual(error._tag, "PlatformError")
+    assert.strictEqual(error.reason._tag, "BadArgument")
+    assert.strictEqual(error.reason.method, constructor)
+    assert.isAbove(reads, 0)
+    assert.strictEqual(statCalls, constructor === "file" ? 1 : 0)
   })
 }
 
@@ -96,8 +95,8 @@ it("fileFromInfo preserves a small selected range and stream options", async () 
         FileSystem.FileSystem,
         FileSystem.makeNoop({
           stream: (path, range) => {
-            Assert.strictEquals(path, "x")
-            Assert.equals(range, options)
+            assert.strictEqual(path, "x")
+            assert.deepStrictEqual(range, options)
             return Stream.succeed(new Uint8Array([3, 4]))
           }
         })
@@ -105,13 +104,13 @@ it("fileFromInfo preserves a small selected range and stream options", async () 
     )
   )
   const bytes = await Effect.runPromise(Stream.mkUint8Array(body.stream))
-  Assert.equals(Array.from(bytes), [3, 4])
-  Assert.strictEquals(body.contentLength, bytes.length)
-  Assert.strictEquals(body.contentType, "text/plain")
+  assert.deepStrictEqual(Array.from(bytes), [3, 4])
+  assert.strictEqual(body.contentLength, bytes.length)
+  assert.strictEqual(body.contentType, "text/plain")
 })
 
 it("identifies HTTP body errors", () => {
-  Assert.isTrue(HttpBody.isHttpBodyError(new HttpBody.HttpBodyError({ reason: { _tag: "JsonError" } })))
-  Assert.isFalse(HttpBody.isHttpBodyError({ _tag: "HttpBodyError" }))
-  Assert.isFalse(HttpBody.isHttpBodyError(null))
+  assert.isTrue(HttpBody.isHttpBodyError(new HttpBody.HttpBodyError({ reason: { _tag: "JsonError" } })))
+  assert.isFalse(HttpBody.isHttpBodyError({ _tag: "HttpBodyError" }))
+  assert.isFalse(HttpBody.isHttpBodyError(null))
 })

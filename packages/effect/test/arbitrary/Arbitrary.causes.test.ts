@@ -1,8 +1,7 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Cause, Context, Effect, Exit, Option } from "effect"
 import * as Arrays from "effect/internal/arbitrary/array"
 import * as Model from "effect/internal/arbitrary/model"
-import { Assert } from "effect/testing"
 
 describe("Arbitrary shrink causes", () => {
   const wrappers: ReadonlyArray<{
@@ -69,13 +68,13 @@ describe("Arbitrary shrink causes", () => {
         const sample = (yield* Model.toEffect(wrap(source)))!
         const first = yield* Effect.exit(sample.shrinks!)
 
-        Assert.equals(first, Exit.failCause(unexpected))
-        Assert.strictEquals(pulls, 1)
+        assert.deepStrictEqual(first, Exit.failCause(unexpected))
+        assert.strictEqual(pulls, 1)
 
         const second = yield* sample.shrinks!
-        Assert.strictEquals(second._tag, "Generated")
-        if (second._tag === "Generated") Assert.equals(second.value, expected)
-        Assert.strictEquals(pulls, 2)
+        assert.strictEqual(second._tag, "Generated")
+        if (second._tag === "Generated") assert.deepStrictEqual(second.value, expected)
+        assert.strictEqual(pulls, 2)
       }))
   }
 })

@@ -2,10 +2,9 @@ import { KeyboardAvoidingView, type KeyboardAvoidingViewProps } from "@effect/ui
 import * as Native from "@effect/ui-native/Native"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
-import { Assert } from "effect/testing"
 import * as Renderer from "effect/ui/Renderer"
 import * as UiSchema from "effect/ui/UiSchema"
-import { describe, it } from "vitest"
+import { assert, describe, it } from "vitest"
 import * as FakeDevice from "../utils/FakeDevice.ts"
 import * as FakeFabric from "../utils/FakeFabric.ts"
 
@@ -106,20 +105,20 @@ describe("KeyboardAvoidingView", () => {
   it("pads the view, follows offset and enabled props, and resets on hide", async () => {
     const screen = await setup({})
     await screen.keyboard(544)
-    Assert.strictEquals(screen.view().props.paddingBottom, 308)
-    Assert.includes(screen.printed(), "inset 300")
+    assert.strictEqual(screen.view().props.paddingBottom, 308)
+    assert.include(screen.printed(), "inset 300")
     await screen.layout()
-    Assert.strictEquals(screen.view().props.paddingBottom, 308)
+    assert.strictEqual(screen.view().props.paddingBottom, 308)
     await screen.setProps({ offset: 20 })
-    Assert.strictEquals(screen.view().props.paddingBottom, 328)
+    assert.strictEqual(screen.view().props.paddingBottom, 328)
     await screen.setProps({ enabled: false })
-    Assert.strictEquals(screen.view().props.paddingBottom, 8)
-    Assert.includes(screen.printed(), "inset 0")
+    assert.strictEqual(screen.view().props.paddingBottom, 8)
+    assert.include(screen.printed(), "inset 0")
     await screen.setProps({ offset: 0, enabled: true })
-    Assert.strictEquals(screen.view().props.paddingBottom, 308)
+    assert.strictEqual(screen.view().props.paddingBottom, 308)
     await screen.keyboard(undefined)
-    Assert.strictEquals(screen.view().props.paddingBottom, 8)
-    Assert.includes(screen.printed(), "inset 0")
+    assert.strictEqual(screen.view().props.paddingBottom, 8)
+    assert.include(screen.printed(), "inset 0")
     await screen.close()
   })
 
@@ -127,25 +126,25 @@ describe("KeyboardAvoidingView", () => {
     const screen = await setup({ behavior: "height" })
     await screen.layout()
     await screen.keyboard(544)
-    Assert.strictEquals(screen.view().props.height, 500)
-    Assert.strictEquals(screen.view().props.flex, 0)
+    assert.strictEqual(screen.view().props.height, 500)
+    assert.strictEqual(screen.view().props.flex, 0)
     await screen.layout()
     await screen.layout()
-    Assert.strictEquals(screen.view().props.height, 500)
+    assert.strictEqual(screen.view().props.height, 500)
     await screen.keyboard(600)
-    Assert.strictEquals(screen.view().props.height, 556)
+    assert.strictEqual(screen.view().props.height, 556)
     await screen.keyboard(undefined)
-    Assert.strictEquals(screen.view().props.flex, 1)
+    assert.strictEqual(screen.view().props.flex, 1)
     await screen.close()
   })
 
   it("moves the view up with position behavior across layouts", async () => {
     const screen = await setup({ behavior: "position" })
     await screen.keyboard(544)
-    Assert.strictEquals(screen.view().props.bottom, 300)
+    assert.strictEqual(screen.view().props.bottom, 300)
     await screen.layout()
     await screen.layout()
-    Assert.strictEquals(screen.view().props.bottom, 300)
+    assert.strictEqual(screen.view().props.bottom, 300)
     await screen.close()
   })
 
@@ -206,15 +205,15 @@ describe("KeyboardAvoidingView", () => {
       await screen.keyboard(keyboard)
       for (let i = 0; i < 6; i++) {
         await screen.layout()
-        Assert.strictEquals(screen.view().props[prop], value)
-        Assert.includes(screen.printed(), "inset 4")
+        assert.strictEqual(screen.view().props[prop], value)
+        assert.include(screen.printed(), "inset 4")
       }
       await screen.keyboard(undefined)
       await screen.layout()
-      Assert.includes(screen.printed(), "inset 0")
+      assert.include(screen.printed(), "inset 0")
       await screen.keyboard(keyboard)
       await screen.layout()
-      Assert.strictEquals(screen.view().props[prop], value)
+      assert.strictEqual(screen.view().props[prop], value)
       await screen.close()
     }
   )
@@ -226,8 +225,8 @@ describe("KeyboardAvoidingView", () => {
       screen.move(0.5)
       await screen.layout()
     }
-    Assert.strictEquals(screen.view().props.paddingBottom, 312)
-    Assert.includes(screen.printed(), "inset 304")
+    assert.strictEqual(screen.view().props.paddingBottom, 312)
+    assert.include(screen.printed(), "inset 304")
     await screen.close()
   })
 })

@@ -1,6 +1,5 @@
 import { computeJSDocInputHash, extractJSDocsSync, loadJSDocConfig, parseJSDoc } from "@effect/jsdocs"
-import { describe, it } from "@effect/vitest"
-import { Assert } from "effect/testing"
+import { assert, describe, it } from "@effect/vitest"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
@@ -133,9 +132,9 @@ describe("jsdocs", { concurrent: false }, () => {
  * @category constructors
  * @since 1.0.0
  */`)
-    Assert.strictEquals(result._tag, "Success")
+    assert.strictEqual(result._tag, "Success")
     if (result._tag === "Success") {
-      Assert.strictEquals(result.value.description.short, "Creates a value.")
+      assert.strictEqual(result.value.description.short, "Creates a value.")
     }
   })
 
@@ -147,29 +146,29 @@ describe("jsdocs", { concurrent: false }, () => {
  * @category constructors
  * @since 1.0.0
  */`)
-    Assert.strictEquals(result._tag, "Success")
+    assert.strictEqual(result._tag, "Success")
   })
 
   it("accepts experimental declarations", () => {
-    Assert.equals(stabilityResult("@stability experimental"), {
+    assert.deepStrictEqual(stabilityResult("@stability experimental"), {
       diagnostics: [],
       stability: "experimental"
     })
   })
 
   it("accepts explicit stable declarations", () => {
-    Assert.equals(stabilityResult("@stability stable"), {
+    assert.deepStrictEqual(stabilityResult("@stability stable"), {
       diagnostics: [],
       stability: "stable"
     })
   })
 
   it("rejects unknown stability values", () => {
-    Assert.equals(stabilityResult("@stability bogus").diagnostics, ["invalid-stability"])
+    assert.deepStrictEqual(stabilityResult("@stability bogus").diagnostics, ["invalid-stability"])
   })
 
   it("requires @stability on directly importable declarations", () => {
-    Assert.equals(
+    assert.deepStrictEqual(
       missingStabilityDiagnostics({
         "Declaration.ts": `/**
  * A value.
@@ -232,13 +231,13 @@ export declare namespace Group {
   })
 
   it("requires @stability on module JSDoc", () => {
-    Assert.equals(missingStabilityDiagnostics({ "Module.ts": "" }, "Has no stability tag."), {
+    assert.deepStrictEqual(missingStabilityDiagnostics({ "Module.ts": "" }, "Has no stability tag."), {
       "Module.ts": ["Module JSDoc must include @stability"]
     })
   })
 
   it("requires @stability on namespace re-exports", () => {
-    Assert.equals(
+    assert.deepStrictEqual(
       missingStabilityDiagnostics({
         "Missing.ts": `/**
  * Re-exports a module.
@@ -306,7 +305,7 @@ export const value = 1
 `
       )
       const model = extractJSDocsSync({ ...config, cwd })
-      Assert.equals(
+      assert.deepStrictEqual(
         model.files.find((file) => file.file === "packages/atom/vue/src/index.ts")?.diagnostics
           .filter((diagnostic) => diagnostic.code === "missing-tag")
           .map((diagnostic) => diagnostic.message),
@@ -318,13 +317,13 @@ export const value = 1
   })
 
   it("rejects duplicate stability tags", () => {
-    Assert.equals(stabilityResult("@stability unstable\n * @stability unstable").diagnostics, [
+    assert.deepStrictEqual(stabilityResult("@stability unstable\n * @stability unstable").diagnostics, [
       "duplicate-tag"
     ])
   })
 
   it("rejects legacy unstable tags", () => {
-    Assert.equals(stabilityResult("@unstable").diagnostics, ["forbidden-tag", "missing-tag"])
+    assert.deepStrictEqual(stabilityResult("@unstable").diagnostics, ["forbidden-tag", "missing-tag"])
   })
 
   it("accepts doctest metadata on TypeScript fences", () => {
@@ -340,7 +339,7 @@ export const value = 1
  * @category constructors
  * @since 1.0.0
  */`)
-    Assert.strictEquals(result._tag, "Success")
+    assert.strictEqual(result._tag, "Success")
   })
 
   it("accepts practical When to use forms", () => {
@@ -354,9 +353,9 @@ export const value = 1
  * @category constructors
  * @since 1.0.0
  */`)
-    Assert.strictEquals(result._tag, "Success")
+    assert.strictEqual(result._tag, "Success")
     if (result._tag === "Success") {
-      Assert.strictEquals(
+      assert.strictEqual(
         result.value.description.whenToUse,
         "Use to create a value when construction should be explicit."
       )
@@ -374,9 +373,9 @@ export const value = 1
  * @category constructors
  * @since 1.0.0
  */`)
-    Assert.strictEquals(result._tag, "Failure")
+    assert.strictEqual(result._tag, "Failure")
     if (result._tag === "Failure") {
-      Assert.equals(
+      assert.deepStrictEqual(
         result.error.diagnostics.map((diagnostic) => diagnostic.code),
         ["when-to-use-format"]
       )
@@ -422,15 +421,15 @@ export const makeValue = () => 1
       output: ".data/jsdocs.json"
     }
     const model = extractJSDocsSync(options)
-    Assert.strictEquals(model.version, 3)
-    Assert.equals(model.files.map((file) => file.file), ["src/Foo.ts", "src/index.ts"])
+    assert.strictEqual(model.version, 3)
+    assert.deepStrictEqual(model.files.map((file) => file.file), ["src/Foo.ts", "src/index.ts"])
     const index = model.files.find((file) => file.file === "src/index.ts")
-    Assert.equals(index?.diagnostics, [])
-    Assert.strictEquals(index?.namespaces[0]?.name, "Foo")
-    Assert.isTrue(model.apis.some((api) => api.apiFqn === "@effect/sample.Foo"))
-    Assert.strictEquals(model.files[0]?.declarations[0]?.name, "makeValue")
-    Assert.strictEquals(model.apis[0]?.apiFqn, "@effect/sample/Foo.makeValue")
-    Assert.equals(model.apis[0]?.importGuidance, {
+    assert.deepStrictEqual(index?.diagnostics, [])
+    assert.strictEqual(index?.namespaces[0]?.name, "Foo")
+    assert.strictEqual(model.apis.some((api) => api.apiFqn === "@effect/sample.Foo"), true)
+    assert.strictEqual(model.files[0]?.declarations[0]?.name, "makeValue")
+    assert.strictEqual(model.apis[0]?.apiFqn, "@effect/sample/Foo.makeValue")
+    assert.deepStrictEqual(model.apis[0]?.importGuidance, {
       style: "namespace-barrel",
       importDeclaration: "import { Foo } from \"@effect/sample\"",
       usage: "Foo.makeValue"
@@ -439,7 +438,7 @@ export const makeValue = () => 1
     const sourcePath = path.join(cwd, "src/Foo.ts")
     fs.writeFileSync(sourcePath, fs.readFileSync(sourcePath, "utf8").replaceAll("makeValue", "makeUpdatedValue"))
     const updated = extractJSDocsSync(options)
-    Assert.strictEquals(updated.files[0]?.declarations[0]?.name, "makeUpdatedValue")
+    assert.strictEqual(updated.files[0]?.declarations[0]?.name, "makeUpdatedValue")
   })
 
   it("stores a stable input hash for cache checks", () => {
@@ -490,11 +489,11 @@ export const makeValue = () => 1
     }
     const inputHash = computeJSDocInputHash(options)
     const model = extractJSDocsSync(options)
-    Assert.strictEquals(model.inputHash, inputHash)
-    Assert.strictEquals(computeJSDocInputHash(options), inputHash)
+    assert.strictEqual(model.inputHash, inputHash)
+    assert.strictEqual(computeJSDocInputHash(options), inputHash)
 
     fs.appendFileSync(path.join(cwd, "src/Foo.ts"), "\n")
-    Assert.notStrictEquals(computeJSDocInputHash(options), inputHash)
+    assert.notStrictEqual(computeJSDocInputHash(options), inputHash)
   })
 
   it("extracts typechecker signatures for top-level functions", () => {
@@ -776,42 +775,42 @@ export interface Sample {
       output: ".data/jsdocs.json"
     })
     const signatureByName = new Map(model.apis.map((api) => [api.apiName, api.signature]))
-    Assert.equals(model.files.flatMap((file) => file.diagnostics), [])
+    assert.deepStrictEqual(model.files.flatMap((file) => file.diagnostics), [])
     for (const api of model.apis) {
       if (api.signature !== null) {
         const diagnostics = signatureParseDiagnostics(api.signature)
         if (diagnostics.length > 0) {
-          Assert.fail(`${api.apiName}: ${diagnostics.join(", ")}`)
+          assert.fail(`${api.apiName}: ${diagnostics.join(", ")}`)
         }
       }
     }
-    Assert.strictEquals(
+    assert.strictEqual(
       signatureByName.get("parse"),
       "declare function parse(value: string): string\ndeclare function parse(value: number): number"
     )
-    Assert.strictEquals(signatureByName.get("inferred"), "declare function inferred(value: number): string")
-    Assert.strictEquals(signatureByName.get("renamed"), "declare function renamed(value: boolean): boolean")
-    Assert.strictEquals(
+    assert.strictEqual(signatureByName.get("inferred"), "declare function inferred(value: number): string")
+    assert.strictEqual(signatureByName.get("renamed"), "declare function renamed(value: boolean): boolean")
+    assert.strictEqual(
       signatureByName.get("try"),
       `declare const _try: {
   (value: string): number;
 }
 export { _try as try }`
     )
-    Assert.strictEquals(signatureByName.get("external"), "declare function external(value: string): External")
+    assert.strictEqual(signatureByName.get("external"), "declare function external(value: string): External")
     const manyLines = signatureByName.get("many")?.split("\n")
-    Assert.strictEquals(manyLines?.length, 1)
-    Assert.strictEquals(manyLines?.[0], "declare function many(value: 1): 1")
+    assert.strictEqual(manyLines?.length, 1)
+    assert.strictEqual(manyLines?.[0], "declare function many(value: 1): 1")
     const pipelineLines = signatureByName.get("pipeline")?.split("\n") ?? []
-    Assert.strictEquals(pipelineLines.length, 6)
-    Assert.equals(pipelineLines.map((line) => line.match(/=>/g)?.length ?? 0), [0, 1, 2, 3, 4, 8])
+    assert.strictEqual(pipelineLines.length, 6)
+    assert.deepStrictEqual(pipelineLines.map((line) => line.match(/=>/g)?.length ?? 0), [0, 1, 2, 3, 4, 8])
     const boxedSignature = signatureByName.get("boxed")
-    Assert.strictEquals(
+    assert.strictEqual(
       boxedSignature,
       "declare const boxed: <A extends Box<any>>(value_0: Check<Box.Inner<A>>, ...value: Check<Box.Inner<A>>[]) => Ctor<A>"
     )
     const modeLines = signatureByName.get("modes")?.split("\n")
-    Assert.equals(modeLines, [
+    assert.deepStrictEqual(modeLines, [
       "declare function modes(body: () => string): string",
       "declare function modes(body: (this: string) => string): string",
       "declare function modes(body: () => string, map: (value: string) => number): number",
@@ -821,10 +820,10 @@ export { _try as try }`
       "declare function modes(predicate: (value: number) => boolean, body: () => number): number",
       "declare function modes(refinement: (value: string | number) => value is string, body: () => string): string"
     ])
-    Assert.isNull(signatureByName.get("Service"))
-    Assert.isNull(signatureByName.get("Service.run"))
-    Assert.isNull(signatureByName.get("count"))
-    Assert.isNull(signatureByName.get("Sample"))
+    assert.strictEqual(signatureByName.get("Service"), null)
+    assert.strictEqual(signatureByName.get("Service.run"), null)
+    assert.strictEqual(signatureByName.get("count"), null)
+    assert.strictEqual(signatureByName.get("Sample"), null)
   })
 
   it("stores valid top-of-file module JSDoc", () => {
@@ -883,8 +882,8 @@ export const makeValue = () => 1
       include: ["src/**/*.ts"],
       output: ".data/jsdocs.json"
     })
-    Assert.isTrue(model.files[0]?.moduleJSDoc?.raw.includes("The Foo module provides helpers"))
-    Assert.equals(model.files[0]?.diagnostics, [])
+    assert.strictEqual(model.files[0]?.moduleJSDoc?.raw.includes("The Foo module provides helpers"), true)
+    assert.deepStrictEqual(model.files[0]?.diagnostics, [])
   })
 
   it("does not treat the first exported declaration JSDoc as module JSDoc", () => {
@@ -925,8 +924,8 @@ export const makeValue = () => 1
       include: ["src/**/*.ts"],
       output: ".data/jsdocs.json"
     })
-    Assert.strictEquals(model.files[0]?.moduleJSDoc, undefined)
-    Assert.equals(model.files[0]?.diagnostics, [])
+    assert.strictEqual(model.files[0]?.moduleJSDoc, undefined)
+    assert.deepStrictEqual(model.files[0]?.diagnostics, [])
   })
 
   it("flags inline links that TypeScript does not bind", () => {
@@ -968,11 +967,11 @@ export const makeValue = () => 1
       include: ["src/**/*.ts"],
       output: ".data/jsdocs.json"
     })
-    Assert.equals(
+    assert.deepStrictEqual(
       model.files[0]?.diagnostics.map((diagnostic) => diagnostic.code),
       ["unresolved-link"]
     )
-    Assert.equals(
+    assert.deepStrictEqual(
       model.files[0]?.diagnostics.map((diagnostic) => diagnostic.message),
       ["Unresolved JSDoc inline link: {@link Schema}"]
     )
@@ -1030,11 +1029,11 @@ export const makeValue = () => 1
       include: ["src/**/*.ts"],
       output: ".data/jsdocs.json"
     })
-    Assert.equals(
+    assert.deepStrictEqual(
       model.files[0]?.diagnostics.map((diagnostic) => diagnostic.code).sort(),
       ["loose-ts-fence", "missing-tag", "public-see-target"].sort()
     )
-    Assert.isTrue(model.files[0]?.moduleJSDoc?.raw.includes("The Foo module provides helpers"))
+    assert.strictEqual(model.files[0]?.moduleJSDoc?.raw.includes("The Foo module provides helpers"), true)
   })
 
   it("flags @see links to targets without public JSDoc", () => {
@@ -1088,11 +1087,11 @@ export const useHidden = () => undefined
       include: ["src/**/*.ts"],
       output: ".data/jsdocs.json"
     })
-    Assert.equals(
+    assert.deepStrictEqual(
       model.files[0]?.diagnostics.map((diagnostic) => diagnostic.code),
       ["undocumented-see-target"]
     )
-    Assert.equals(model.files[0]?.imports?.barrel, {
+    assert.deepStrictEqual(model.files[0]?.imports?.barrel, {
       type: "namespace",
       module: "@effect/sample",
       name: "Foo"
@@ -1179,8 +1178,8 @@ export const makeReducer = () => Reducer
     })
     const makeReducer = model.apis.find((api) => api.apiFqn === "@effect/sample/Eq.makeReducer")
     const link = makeReducer?.see[0]?.links[0]
-    Assert.equals(model.files.flatMap((file) => file.diagnostics), [])
-    Assert.equals(link?.resolution, {
+    assert.deepStrictEqual(model.files.flatMap((file) => file.diagnostics), [])
+    assert.deepStrictEqual(link?.resolution, {
       _tag: "Resolved",
       apiId: "root-declaration:type:@effect/sample/Reducer.Reducer",
       apiFqn: "@effect/sample/Reducer.Reducer"
@@ -1235,11 +1234,11 @@ export const useHidden = () => Hidden
       include: ["src/**/*.ts"],
       output: ".data/jsdocs.json"
     })
-    Assert.equals(
+    assert.deepStrictEqual(
       model.files[0]?.diagnostics.map((diagnostic) => diagnostic.code),
       ["public-see-target"]
     )
-    Assert.equals(
+    assert.deepStrictEqual(
       model.files[0]?.diagnostics.map((diagnostic) => diagnostic.message),
       [
         "@see link {@link Hidden} does not resolve to a public JSDoc API. Check that the target is exported and has valid public JSDoc."
@@ -1321,12 +1320,15 @@ export const useTarget = () => Foo.Target
     })
     const foo = model.files.find((file) => file.file === "src/Foo.ts")
     const bar = model.files.find((file) => file.file === "src/Bar.ts")
-    Assert.equals(
+    assert.deepStrictEqual(
       foo?.diagnostics.map((diagnostic) => diagnostic.code),
       ["malformed-example"]
     )
-    Assert.equals(bar?.diagnostics, [])
-    Assert.isTrue(model.apis.some((api) => api.apiFqn === "@effect/sample/Foo.Target"))
+    assert.deepStrictEqual(bar?.diagnostics, [])
+    assert.strictEqual(
+      model.apis.some((api) => api.apiFqn === "@effect/sample/Foo.Target"),
+      true
+    )
   })
 
   it("resolves @see links to aliased export specifiers", () => {
@@ -1388,8 +1390,8 @@ export const Tuple = Array
     })
     const tuple = model.apis.find((api) => api.apiFqn === "@effect/sample/Foo.Tuple")
     const links = tuple?.see.flatMap((tag) => tag.links) ?? []
-    Assert.equals(model.files.flatMap((file) => file.diagnostics), [])
-    Assert.equals(links.map((link) => link.resolution), [{
+    assert.deepStrictEqual(model.files.flatMap((file) => file.diagnostics), [])
+    assert.deepStrictEqual(links.map((link) => link.resolution), [{
       _tag: "Resolved",
       apiId: "root-declaration:value:@effect/sample/Foo.Array",
       apiFqn: "@effect/sample/Foo.Array"
@@ -1531,9 +1533,9 @@ export declare namespace StableGroup {
         .map((api) => [api.apiFqn, api.tags.stability])
     )
 
-    Assert.equals(foo?.diagnostics ?? [], [])
-    Assert.match(foo?.moduleJSDoc?.raw ?? "", /@stability unstable/)
-    Assert.equals(stabilityByName, {
+    assert.deepStrictEqual(foo?.diagnostics ?? [], [])
+    assert.match(foo?.moduleJSDoc?.raw ?? "", /@stability unstable/)
+    assert.deepStrictEqual(stabilityByName, {
       "@effect/sample/Foo.Box": "stable",
       "@effect/sample/Foo.Box.value": "unstable",
       "@effect/sample/Foo.Box.label": "stable",

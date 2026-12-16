@@ -1,4 +1,4 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import {
   BigDecimal,
   Brand,
@@ -35,12 +35,20 @@ import {
   Struct,
   Tuple
 } from "effect"
-import { Assert, TestSchema } from "effect/testing"
+import { TestSchema } from "effect/testing"
 import { produce } from "immer"
+import { deepStrictEqual, fail, strictEqual } from "node:assert"
 import { inspect } from "node:util"
 import { vi } from "vitest"
+import {
+  assertExitSuccess,
+  assertFalse,
+  assertInclude,
+  assertSchemaIssueError,
+  assertTrue,
+  throws
+} from "../utils/assert.ts"
 import { withIgnoredProperties } from "../utils/structFields.ts"
-import { assertSchemaIssueError } from "./assertSchemaIssueError.ts"
 
 const verifyGeneration = true
 
@@ -58,14 +66,14 @@ describe("Schema", () => {
     // A synchronous parser already produces an `Exit`, so the adapter must hand
     // it back as-is instead of wrapping it in something a fiber has to run.
     const eagerExit = <A>(effect: Effect.Effect<A, Schema.SchemaError>): Exit.Exit<A, Schema.SchemaError> => {
-      Assert.isTrue(Exit.isExit(effect), "expected the adapter to return an Exit")
+      assertTrue(Exit.isExit(effect), "expected the adapter to return an Exit")
       return effect as Exit.Exit<A, Schema.SchemaError>
     }
     const schemaError = <A>(exit: Exit.Exit<A, Schema.SchemaError>) =>
       Exit.isFailure(exit) ? Cause.findErrorOption(exit.cause) : Option.none()
 
-    Assert.exitSuccess(eagerExit(Schema.decodeUnknownEffect(Schema.String)("a")), "a")
-    Assert.exitSuccess(eagerExit(Schema.encodeUnknownEffect(Schema.String)("a")), "a")
+    assertExitSuccess(eagerExit(Schema.decodeUnknownEffect(Schema.String)("a")), "a")
+    assertExitSuccess(eagerExit(Schema.encodeUnknownEffect(Schema.String)("a")), "a")
 
     for (
       const effect of [
@@ -74,7 +82,7 @@ describe("Schema", () => {
       ]
     ) {
       const error = schemaError(eagerExit(effect))
-      Assert.isTrue(Option.isSome(error) && Schema.isSchemaError(error.value))
+      assertTrue(Option.isSome(error) && Schema.isSchemaError(error.value))
     }
   })
 
@@ -83,44 +91,44 @@ describe("Schema", () => {
       a: Schema.String
     })) {}
     class B extends Schema.Opaque<B>()(Schema.Struct({ a: Schema.String })) {}
-    Assert.isTrue(Schema.isSchema(Schema.String))
-    Assert.isTrue(Schema.isSchema(A))
-    Assert.isTrue(Schema.isSchema(B))
-    Assert.isFalse(Schema.isSchema({}))
+    assertTrue(Schema.isSchema(Schema.String))
+    assertTrue(Schema.isSchema(A))
+    assertTrue(Schema.isSchema(B))
+    assertFalse(Schema.isSchema({}))
   })
 
   it("toString", () => {
     const schema = Schema.String
     const result = Schema.decodeUnknownExit(schema)(null)
-    Assert.isExitFailure(result)
-    Assert.strictEquals(String(result.cause.reasons[0]), "Fail(SchemaError(Expected string))")
+    assertTrue(Exit.isFailure(result))
+    strictEqual(String(result.cause.reasons[0]), "Fail(SchemaError(Expected string))")
   })
 
   describe("SchemaError", () => {
     it("serializes as a tagged formatted message", () => {
       const schema = Schema.Struct({ profile: Schema.Struct({ email: Schema.String }) })
       const result = Schema.decodeUnknownResult(schema)({ profile: { email: null } })
-      Assert.isFailure(result)
+      assertTrue(Result.isFailure(result))
       const error = result.failure
       const expected = {
         _tag: "SchemaError",
         message: "Expected string\n  at [\"profile\"][\"email\"]"
       }
 
-      Assert.equals(error.toJSON(), expected)
-      Assert.equals(JSON.parse(JSON.stringify(error)), expected)
+      deepStrictEqual(error.toJSON(), expected)
+      deepStrictEqual(JSON.parse(JSON.stringify(error)), expected)
     })
 
     it("inspects as a tagged formatted message", () => {
       const result = Schema.decodeUnknownResult(Schema.String)(null)
-      Assert.isFailure(result)
+      assertTrue(Result.isFailure(result))
       const error = result.failure
       const expected = {
         _tag: "SchemaError",
         message: "Expected string"
       }
 
-      Assert.strictEquals(
+      strictEqual(
         inspect(error, { depth: null }),
         inspect(expected, { depth: null })
       )
@@ -128,29 +136,29 @@ describe("Schema", () => {
 
     it("extends Error and exposes the issue", () => {
       const result = SchemaParser.decodeUnknownResult(Schema.String)(null)
-      Assert.isFailure(result)
+      assertTrue(Result.isFailure(result))
       const error = new Schema.SchemaError(result.failure)
 
-      Assert.isTrue(error instanceof Error)
-      Assert.isTrue(Schema.isSchemaError(error))
-      Assert.isFalse(Schema.isSchemaError({ "~effect/Schema/SchemaError": false }))
-      Assert.strictEquals(error._tag, "SchemaError")
-      Assert.strictEquals(error.name, "SchemaError")
-      Assert.strictEquals(error.issue, result.failure)
-      Assert.strictEquals(error.message, "Expected string")
-      Assert.strictEquals(String(error), "SchemaError(Expected string)")
+      assertTrue(error instanceof Error)
+      assertTrue(Schema.isSchemaError(error))
+      assertFalse(Schema.isSchemaError({ "~effect/Schema/SchemaError": false }))
+      strictEqual(error._tag, "SchemaError")
+      strictEqual(error.name, "SchemaError")
+      strictEqual(error.issue, result.failure)
+      strictEqual(error.message, "Expected string")
+      strictEqual(String(error), "SchemaError(Expected string)")
     })
 
     it("does not capture stack frames", () => {
       const result = SchemaParser.decodeUnknownResult(Schema.String)(null)
-      Assert.isFailure(result)
+      assertTrue(Result.isFailure(result))
       const ErrorWithLimit = Error as typeof Error & { stackTraceLimit?: number | undefined }
       const stackTraceLimit = ErrorWithLimit.stackTraceLimit
 
       const error = new Schema.SchemaError(result.failure)
 
-      Assert.strictEquals(error.stack, "SchemaError: Expected string")
-      Assert.strictEquals(ErrorWithLimit.stackTraceLimit, stackTraceLimit)
+      strictEqual(error.stack, "SchemaError: Expected string")
+      strictEqual(ErrorWithLimit.stackTraceLimit, stackTraceLimit)
     })
   })
 
@@ -197,9 +205,9 @@ Missing key
         Schema.check(Schema.isMaxProperties(1)),
         Schema.flip
       )
-      Assert.isTrue(SchemaAST.isObjects(schema.ast))
-      Assert.strictEquals(schema.ast.checks, undefined)
-      Assert.strictEquals(schema.ast.encodingChecks?.length, 1)
+      assertTrue(SchemaAST.isObjects(schema.ast))
+      strictEqual(schema.ast.checks, undefined)
+      strictEqual(schema.ast.encodingChecks?.length, 1)
       const asserts = new TestSchema.Asserts(schema)
 
       const decoding = asserts.decoding({ parseOptions: { errors: "all" } })
@@ -218,12 +226,12 @@ Missing key
       const decode = Schema.decodeUnknownExit(schema, { onExcessProperty: "error" })
 
       const failure = decode({ a: "a", b: "b" })
-      Assert.isExitFailure(failure)
+      assertTrue(Exit.isFailure(failure))
 
       const success = decode({ a: "a", b: "b" }, { onExcessProperty: "ignore" })
-      Assert.isExitSuccess(success)
-      Assert.equals(success.value, { a: "a" })
-      Assert.isExitFailure(decode({ a: "a", b: "b" }))
+      assertTrue(Exit.isSuccess(success))
+      deepStrictEqual(success.value, { a: "a" })
+      assertTrue(Exit.isFailure(decode({ a: "a", b: "b" })))
     })
 
     it("encoders can receive options when they are created", () => {
@@ -233,51 +241,42 @@ Missing key
       const encode = Schema.encodeUnknownExit(schema, { onExcessProperty: "error" })
 
       const failure = encode({ a: "a", b: "b" })
-      Assert.isExitFailure(failure)
+      assertTrue(Exit.isFailure(failure))
 
       const success = encode({ a: "a", b: "b" }, { onExcessProperty: "ignore" })
-      Assert.isExitSuccess(success)
-      Assert.equals(success.value, { a: "a" })
-      Assert.isExitFailure(encode({ a: "a", b: "b" }))
+      assertTrue(Exit.isSuccess(success))
+      deepStrictEqual(success.value, { a: "a" })
+      assertTrue(Exit.isFailure(encode({ a: "a", b: "b" })))
     })
   })
 
   describe("Literal", () => {
     it("should throw an error if the literal is not a finite number", () => {
-      Assert.strictEquals(
-        Assert.throws(
-          // @effect-diagnostics-next-line schemaLiteralNonFinite:off
-          () => Schema.Literal(Infinity),
-          Error
-        ).message,
-        "A numeric literal must be finite, got Infinity"
+      throws(
+        // @effect-diagnostics-next-line schemaLiteralNonFinite:off
+        () => Schema.Literal(Infinity),
+        new Error("A numeric literal must be finite, got Infinity")
       )
-      Assert.strictEquals(
-        Assert.throws(
-          // @effect-diagnostics-next-line schemaLiteralNonFinite:off
-          () => Schema.Literal(-Infinity),
-          Error
-        ).message,
-        "A numeric literal must be finite, got -Infinity"
+      throws(
+        // @effect-diagnostics-next-line schemaLiteralNonFinite:off
+        () => Schema.Literal(-Infinity),
+        new Error("A numeric literal must be finite, got -Infinity")
       )
-      Assert.strictEquals(
-        Assert.throws(
-          // @effect-diagnostics-next-line schemaLiteralNonFinite:off
-          () => Schema.Literal(NaN),
-          Error
-        ).message,
-        "A numeric literal must be finite, got NaN"
+      throws(
+        // @effect-diagnostics-next-line schemaLiteralNonFinite:off
+        () => Schema.Literal(NaN),
+        new Error("A numeric literal must be finite, got NaN")
       )
     })
 
     it("should expose the literal", () => {
       const schema = Schema.Literal("a")
-      Assert.strictEquals(schema.literal, "a")
+      strictEqual(schema.literal, "a")
       const rebuilt = schema.annotate({})
-      Assert.strictEquals(rebuilt.literal, "a")
+      strictEqual(rebuilt.literal, "a")
       const transformed = rebuilt.transform("b")
-      Assert.strictEquals(Schema.decodeSync(transformed)("a"), "b")
-      Assert.strictEquals(Schema.encodeSync(transformed)("b"), "a")
+      strictEqual(Schema.decodeSync(transformed)("a"), "b")
+      strictEqual(Schema.encodeSync(transformed)("b"), "a")
     })
 
     it(`"a"`, async () => {
@@ -318,8 +317,8 @@ Missing key
       for (const literal of [0, -0]) {
         const schema = Schema.Literal(literal)
         for (const input of [0, -0]) {
-          Assert.isTrue(Object.is(Schema.decodeUnknownSync(schema)(input), input))
-          Assert.isTrue(Object.is(Schema.encodeUnknownSync(schema)(input), input))
+          assertTrue(Object.is(Schema.decodeUnknownSync(schema)(input), input))
+          assertTrue(Object.is(Schema.encodeUnknownSync(schema)(input), input))
         }
       }
     })
@@ -341,9 +340,9 @@ Missing key
   describe("Literals", () => {
     it("validates every literal during construction", () => {
       for (const value of [Infinity, -Infinity, NaN]) {
-        Assert.strictEquals(
-          Assert.throws(() => Schema.Literals(["ok", value]), Error).message,
-          `A numeric literal must be finite, got ${String(value)}`
+        throws(
+          () => Schema.Literals(["ok", value]),
+          new Error(`A numeric literal must be finite, got ${String(value)}`)
         )
       }
     })
@@ -351,7 +350,7 @@ Missing key
     it("exposes members as an own data property and reuses them on rebuild", () => {
       const values = ["a", "b", "a"] as const
       const schema = Schema.Literals(values)
-      Assert.equals(Object.getOwnPropertyDescriptor(schema, "members"), {
+      deepStrictEqual(Object.getOwnPropertyDescriptor(schema, "members"), {
         value: schema.members,
         writable: true,
         enumerable: true,
@@ -360,14 +359,14 @@ Missing key
       const rebuilt = schema.annotate({ title: "Choices" })
       Object.freeze(schema)
       const members = rebuilt.members
-      Assert.strictEquals(schema.literals, values)
-      Assert.strictEquals(schema.members, members)
-      Assert.equals(members.map((member) => member.literal), ["a", "b", "a"])
-      Assert.notStrictEquals(members[0], members[2])
-      members.forEach((member, index) => Assert.strictEquals(member.ast, schema.ast.types[index]))
-      Assert.strictEquals(Schema.decodeUnknownSync(schema)("a"), "a")
-      Assert.strictEquals(Schema.encodeUnknownSync(rebuilt)("a"), "a")
-      Assert.equals(Object.keys(schema), ["literals", "members", "mapMembers", "pick", "transform", "ast"])
+      strictEqual(schema.literals, values)
+      strictEqual(schema.members, members)
+      deepStrictEqual(members.map((member) => member.literal), ["a", "b", "a"])
+      assert.notStrictEqual(members[0], members[2])
+      members.forEach((member, index) => strictEqual(member.ast, schema.ast.types[index]))
+      strictEqual(Schema.decodeUnknownSync(schema)("a"), "a")
+      strictEqual(Schema.encodeUnknownSync(rebuilt)("a"), "a")
+      deepStrictEqual(Object.keys(schema), ["literals", "members", "mapMembers", "pick", "transform", "ast"])
     })
 
     it("rebuilds with the original literal members through a subclass", () => {
@@ -375,29 +374,29 @@ Missing key
       class Derived extends original {
         static override readonly members = Schema.Literals([0, 1]).members
       }
-      Assert.notStrictEquals(Derived.members, original.members)
-      Assert.strictEquals(Derived.annotate({}).members, original.members)
+      assert.notStrictEqual(Derived.members, original.members)
+      strictEqual(Derived.annotate({}).members, original.members)
     })
 
     it("keeps the original members and their operations when rebuilt", () => {
       const original = Schema.Literals([0, 1])
       const rebuilt = original.annotate({ title: "Choices" })
-      Assert.strictEquals(rebuilt.literals, original.literals)
-      Assert.strictEquals(rebuilt.members, original.members)
-      Assert.strictEquals(rebuilt.mapMembers((members) => members).members, original.members)
+      strictEqual(rebuilt.literals, original.literals)
+      strictEqual(rebuilt.members, original.members)
+      strictEqual(rebuilt.mapMembers((members) => members).members, original.members)
       const pick = rebuilt.pick
-      Assert.equals(pick([1]).literals, [1])
+      deepStrictEqual(pick([1]).literals, [1])
       const transform = rebuilt.transform
       const converted = transform(["a", "b"])
-      Assert.strictEquals(converted.members[0].from, original.members[0])
-      Assert.strictEquals(Schema.decodeUnknownSync(converted)(1), "b")
-      Assert.strictEquals(Schema.encodeUnknownSync(converted)("a"), 0)
+      strictEqual(converted.members[0].from, original.members[0])
+      strictEqual(Schema.decodeUnknownSync(converted)(1), "b")
+      strictEqual(Schema.encodeUnknownSync(converted)("a"), 0)
     })
 
     it("red, green, blue", async () => {
       const schema = Schema.Literals(["red", "green", "blue"])
 
-      Assert.equals(schema.literals, ["red", "green", "blue"])
+      deepStrictEqual(schema.literals, ["red", "green", "blue"])
 
       const asserts = new TestSchema.Asserts(schema)
       const make = asserts.make()
@@ -425,7 +424,7 @@ Missing key
     it("pick", () => {
       const schema = Schema.Literals(["a", "b", "c"]).pick(["a", "b"])
 
-      Assert.equals(schema.literals, ["a", "b"])
+      deepStrictEqual(schema.literals, ["a", "b"])
     })
   })
 
@@ -504,7 +503,7 @@ Missing key
     const schema = Schema.StringForLiteralAutocomplete
     const asserts = new TestSchema.Asserts(schema)
 
-    Assert.strictEquals(schema.ast, SchemaAST.string)
+    strictEqual(schema.ast, SchemaAST.string)
 
     const make = asserts.make()
     await make.succeed("a")
@@ -526,7 +525,7 @@ Missing key
     ])
     const asserts = new TestSchema.Asserts(schema)
 
-    Assert.equals(schema.members[1].literals, ["GET", "POST"])
+    deepStrictEqual(schema.members[1].literals, ["GET", "POST"])
 
     const make = asserts.make()
     await make.succeed("GET")
@@ -679,21 +678,21 @@ Missing key
 
   it("optionalKey", () => {
     const schema = Schema.optionalKey(Schema.String)
-    Assert.strictEquals(schema.ast.context?.isOptional, true)
-    Assert.strictEquals(Schema.optionalKey(Schema.String).ast, schema.ast)
-    Assert.strictEquals(Schema.optionalKey(schema).ast, schema.ast)
+    strictEqual(schema.ast.context?.isOptional, true)
+    strictEqual(Schema.optionalKey(Schema.String).ast, schema.ast)
+    strictEqual(Schema.optionalKey(schema).ast, schema.ast)
   })
 
   it("preserves the wrapped schema when rebuilding keys and projections", () => {
     const source = Schema.NumberFromString
     const key = Schema.optionalKey(source).annotate({ title: "Key" })
-    Assert.strictEquals(Schema.requiredKey(key), source)
-    Assert.strictEquals(Schema.readonlyKey(Schema.mutableKey(key).annotate({ title: "Mutable" })), key)
-    Assert.strictEquals(Schema.required(Schema.optional(source).annotate({ title: "Optional" })), source)
-    Assert.strictEquals(Schema.toType(source).annotate({ title: "Type" }).schema, source)
-    Assert.strictEquals(Schema.toEncoded(source).annotate({ title: "Encoded" }).schema, source)
+    strictEqual(Schema.requiredKey(key), source)
+    strictEqual(Schema.readonlyKey(Schema.mutableKey(key).annotate({ title: "Mutable" })), key)
+    strictEqual(Schema.required(Schema.optional(source).annotate({ title: "Optional" })), source)
+    strictEqual(Schema.toType(source).annotate({ title: "Type" }).schema, source)
+    strictEqual(Schema.toEncoded(source).annotate({ title: "Encoded" }).schema, source)
     const array = Schema.Array(source)
-    Assert.strictEquals(Schema.mutable(array).annotate({ title: "Array" }).schema, array)
+    strictEqual(Schema.mutable(array).annotate({ title: "Array" }).schema, array)
   })
 
   it("preserves the original schema when rebuilding defaults, refinements and middleware", () => {
@@ -712,12 +711,12 @@ Missing key
       }))
     ]
     for (const wrapper of wrappers) {
-      Assert.strictEquals(wrapper.annotate({ title: "Rebuilt" }).schema, source)
-      Assert.strictEquals(wrapper.annotateKey({ title: "Field" }).schema, source)
+      strictEqual(wrapper.annotate({ title: "Rebuilt" }).schema, source)
+      strictEqual(wrapper.annotateKey({ title: "Field" }).schema, source)
     }
     const tag = Schema.tag("A")
     const record = Schema.Struct({ _tag: tag.annotate({ title: "Tag" }) })
-    Assert.equals(record.make({}), { _tag: "A" })
+    deepStrictEqual(record.make({}), { _tag: "A" })
   })
 
   it("shares the inner schema when a rebuilt tag or optional field is read first", () => {
@@ -725,9 +724,9 @@ Missing key
       const rebuilt = field.annotateKey({ title: "Field" })
       Object.freeze(field)
       const inner = rebuilt.schema
-      Assert.strictEquals(field.schema, inner)
-      Assert.strictEquals({ ...field }.schema, inner)
-      Assert.strictEquals(SchemaAST.replaceContext(field.ast, undefined), inner.ast)
+      strictEqual(field.schema, inner)
+      strictEqual({ ...field }.schema, inner)
+      strictEqual(SchemaAST.replaceContext(field.ast, undefined), inner.ast)
     }
   })
 
@@ -741,12 +740,12 @@ Missing key
       static override readonly schema = replacement
     }
     const rebuilt = Values.annotate({ title: "List" }).check(Schema.isMinLength(1))
-    Assert.strictEquals(rebuilt.value, source)
-    Assert.strictEquals(Field.annotateKey({ title: "Field" }).schema, source)
-    Assert.isTrue(Schema.is(rebuilt)(["a"]))
-    Assert.isFalse(Schema.is(rebuilt)([]))
-    Assert.strictEquals(Values.value, replacement)
-    Assert.strictEquals(Field.schema, replacement)
+    strictEqual(rebuilt.value, source)
+    strictEqual(Field.annotateKey({ title: "Field" }).schema, source)
+    assertTrue(Schema.is(rebuilt)(["a"]))
+    assertFalse(Schema.is(rebuilt)([]))
+    strictEqual(Values.value, replacement)
+    strictEqual(Field.schema, replacement)
   })
 
   it("keeps explicit Schema.make options when copying built-in schemas", () => {
@@ -763,7 +762,7 @@ Missing key
       ]
     ) {
       const copy = Schema.make<typeof original>(original.ast, { ...original, label: "copy" })
-      Assert.strictEquals(Reflect.get(copy.annotate({ title: "Copy" }), "label"), "copy")
+      strictEqual(Reflect.get(copy.annotate({ title: "Copy" }), "label"), "copy")
     }
   })
 
@@ -773,8 +772,8 @@ Missing key
       static override readonly transform = Schema.Literal("a").transform
     }
     const rebuilt = Derived.annotate({ title: "First" }).annotate({ title: "Second" })
-    Assert.strictEquals(rebuilt.transform, original.transform)
-    Assert.strictEquals(rebuilt.transform("b").from, original)
+    strictEqual(rebuilt.transform, original.transform)
+    strictEqual(rebuilt.transform("b").from, original)
   })
 
   it("reuses the original conversion through multiple inherited rebuilds", () => {
@@ -782,58 +781,58 @@ Missing key
       static override readonly from = Schema.String.annotate({ title: "Other" })
     }
     const positive = Amount.annotate({ title: "Amount" }).check(Schema.isGreaterThan(0))
-    Assert.strictEquals(positive.from, Schema.NumberFromString.from)
-    Assert.strictEquals(positive.to, Schema.NumberFromString.to)
-    Assert.strictEquals(Schema.decodeUnknownSync(positive)("1"), 1)
-    Assert.strictEquals(Schema.encodeSync(positive)(1), "1")
-    Assert.throws(() => Schema.decodeUnknownSync(positive)("0"))
+    strictEqual(positive.from, Schema.NumberFromString.from)
+    strictEqual(positive.to, Schema.NumberFromString.to)
+    strictEqual(Schema.decodeUnknownSync(positive)("1"), 1)
+    strictEqual(Schema.encodeSync(positive)(1), "1")
+    throws(() => Schema.decodeUnknownSync(positive)("0"))
   })
 
   it("optionalKey & mutableKey", () => {
     const schema = Schema.String.pipe(Schema.optionalKey, Schema.mutableKey)
-    Assert.strictEquals(schema.ast.context?.isOptional, true)
-    Assert.strictEquals(schema.ast.context?.isMutable, true)
+    strictEqual(schema.ast.context?.isOptional, true)
+    strictEqual(schema.ast.context?.isMutable, true)
   })
 
   it("optional", () => {
     const schema = Schema.optional(Schema.String)
-    Assert.strictEquals(schema.ast.context?.isOptional, true)
-    Assert.strictEquals(Schema.optional(Schema.String).ast, schema.ast)
+    strictEqual(schema.ast.context?.isOptional, true)
+    strictEqual(Schema.optional(Schema.String).ast, schema.ast)
     const nested = Schema.optional(schema)
-    Assert.strictEquals(Schema.required(nested), schema)
+    strictEqual(Schema.required(nested), schema)
   })
 
   it("keeps the union inside an optional field required and preserves its members", () => {
     const source = Schema.NumberFromString
     const field = Schema.optional(source)
     const inner = field.schema
-    Assert.strictEquals(inner.members[0], source)
-    Assert.strictEquals(inner.members[1], Schema.Undefined)
-    Assert.strictEquals(inner.ast.context, undefined)
+    strictEqual(inner.members[0], source)
+    strictEqual(inner.members[1], Schema.Undefined)
+    strictEqual(inner.ast.context, undefined)
     const decode = Schema.decodeUnknownSync(Schema.Struct({ field }))
-    Assert.equals(decode({}), {})
-    Assert.equals(decode({ field: undefined }), { field: undefined })
-    Assert.equals(decode({ field: "1" }), { field: 1 })
-    Assert.throws(() => Schema.decodeUnknownSync(Schema.Struct({ field: inner }))({}))
-    Assert.strictEquals(Schema.encodeUnknownSync(inner)(1), "1")
+    deepStrictEqual(decode({}), {})
+    deepStrictEqual(decode({ field: undefined }), { field: undefined })
+    deepStrictEqual(decode({ field: "1" }), { field: 1 })
+    throws(() => Schema.decodeUnknownSync(Schema.Struct({ field: inner }))({}))
+    strictEqual(Schema.encodeUnknownSync(inner)(1), "1")
   })
 
   it("mutableKey", () => {
     const schema = Schema.mutableKey(Schema.String)
-    Assert.strictEquals(schema.ast.context?.isMutable, true)
-    Assert.strictEquals(Schema.mutableKey(Schema.String).ast, schema.ast)
-    Assert.strictEquals(Schema.mutableKey(schema).ast, schema.ast)
+    strictEqual(schema.ast.context?.isMutable, true)
+    strictEqual(Schema.mutableKey(Schema.String).ast, schema.ast)
+    strictEqual(Schema.mutableKey(schema).ast, schema.ast)
   })
 
   it("mutableKey & optionalKey", () => {
     const schema = Schema.String.pipe(Schema.mutableKey, Schema.optionalKey)
-    Assert.strictEquals(schema.ast.context?.isOptional, true)
-    Assert.strictEquals(schema.ast.context?.isMutable, true)
+    strictEqual(schema.ast.context?.isOptional, true)
+    strictEqual(schema.ast.context?.isMutable, true)
   })
 
   it("readonlyKey", () => {
     const schema = Schema.readonlyKey(Schema.mutableKey(Schema.String))
-    Assert.strictEquals(schema.ast.context?.isMutable, undefined)
+    strictEqual(schema.ast.context?.isMutable, undefined)
   })
 
   describe("Struct", () => {
@@ -842,13 +841,13 @@ Missing key
       const schema = Schema.Struct(fields)
       const rebuilt = schema.annotate({ identifier: "User" })
 
-      Assert.strictEquals(schema.fields, fields)
-      Assert.strictEquals(rebuilt.fields, fields)
+      strictEqual(schema.fields, fields)
+      strictEqual(rebuilt.fields, fields)
       const extended = rebuilt.mapFields(Struct.assign({ name: Schema.String }))
       const input = { id: "1", name: "Ada" }
       const value = { id: 1, name: "Ada" }
-      Assert.equals(Schema.decodeUnknownSync(extended)(input), value)
-      Assert.equals(Schema.encodeSync(extended)(value), input)
+      assert.deepStrictEqual(Schema.decodeUnknownSync(extended)(input), value)
+      assert.deepStrictEqual(Schema.encodeSync(extended)(value), input)
     })
 
     it("preserves the original collection arguments through inherited rebuilds", () => {
@@ -863,9 +862,9 @@ Missing key
       class UnionSchema extends Schema.Union(elements) {
         static override readonly members = [Schema.String.annotate({ title: "Override" }), Schema.Number] as const
       }
-      Assert.strictEquals(RecordSchema.annotate({}).fields, fields)
-      Assert.strictEquals(TupleSchema.annotate({}).elements, elements)
-      Assert.strictEquals(UnionSchema.annotate({}).members, elements)
+      strictEqual(RecordSchema.annotate({}).fields, fields)
+      strictEqual(TupleSchema.annotate({}).elements, elements)
+      strictEqual(UnionSchema.annotate({}).members, elements)
     })
 
     it("discovers only enumerable own string and symbol field definitions", () => {
@@ -873,8 +872,8 @@ Missing key
       const schema = Schema.Struct(withIgnoredProperties({ a: Schema.Number, [key]: Schema.String }))
       const input = { a: 1, [key]: "value" }
 
-      Assert.equals(Schema.decodeUnknownSync(schema)(input), input)
-      Assert.equals(Schema.encodeSync(schema)(input), input)
+      assert.deepStrictEqual(Schema.decodeUnknownSync(schema)(input), input)
+      assert.deepStrictEqual(Schema.encodeSync(schema)(input), input)
     })
 
     it("reads each field once in key order and keeps the original fields", () => {
@@ -895,9 +894,9 @@ Missing key
         }
       })
       const schema = Schema.Struct(fields)
-      Assert.strictEquals(schema.fields, fields)
-      Assert.equals(reads, ["1", "name", key])
-      Assert.equals(schema.ast.propertySignatures.map((p) => p.name), reads)
+      strictEqual(schema.fields, fields)
+      deepStrictEqual(reads, ["1", "name", key])
+      deepStrictEqual(schema.ast.propertySignatures.map((p) => p.name), reads)
     })
 
     it("allows duplicate property signatures in the low-level AST constructor", () => {
@@ -909,7 +908,7 @@ Missing key
         ],
         []
       )
-      Assert.equals(ast.propertySignatures.map((propertySignature) => propertySignature.name), ["a", "b", "a"])
+      deepStrictEqual(ast.propertySignatures.map((propertySignature) => propertySignature.name), ["a", "b", "a"])
     })
 
     describe("onExcessProperty", () => {
@@ -1032,7 +1031,7 @@ Expected no excess property
       const asserts = new TestSchema.Asserts(schema)
 
       // Should be able to access the fields
-      Assert.equals(schema.fields, { a: Schema.String })
+      deepStrictEqual(schema.fields, { a: Schema.String })
 
       const make = asserts.make()
       await make.succeed({ a: "a" })
@@ -1305,19 +1304,19 @@ Missing key
     it("keeps the original elements and mapElements when rebuilt", () => {
       const elements = [Schema.String, Schema.Number] as const
       const rebuilt = Schema.Tuple(elements).annotate({})
-      Assert.strictEquals(rebuilt.elements, elements)
+      strictEqual(rebuilt.elements, elements)
       const extended = rebuilt.mapElements(Tuple.appendElement(Schema.Boolean))
-      Assert.equals(Schema.decodeUnknownSync(extended)(["a", 1, true]), ["a", 1, true])
+      assert.deepStrictEqual(Schema.decodeUnknownSync(extended)(["a", 1, true]), ["a", 1, true])
     })
 
     it("A required element cannot follow an optional element", () => {
-      Assert.strictEquals(
-        Assert.throws(() => Schema.Tuple([Schema.optionalKey(Schema.String), Schema.String]), Error).message,
-        "A required element cannot follow an optional element. ts(1257)"
+      throws(
+        () => Schema.Tuple([Schema.optionalKey(Schema.String), Schema.String]),
+        new Error("A required element cannot follow an optional element. ts(1257)")
       )
-      Assert.strictEquals(
-        Assert.throws(() => Schema.Tuple([Schema.optional(Schema.String), Schema.String]), Error).message,
-        "A required element cannot follow an optional element. ts(1257)"
+      throws(
+        () => Schema.Tuple([Schema.optional(Schema.String), Schema.String]),
+        new Error("A required element cannot follow an optional element. ts(1257)")
       )
     })
 
@@ -1346,7 +1345,7 @@ Expected no excess property
       const asserts = new TestSchema.Asserts(schema)
 
       // should be able to access the elements
-      Assert.equals(schema.elements, [Schema.NonEmptyString])
+      deepStrictEqual(schema.elements, [Schema.NonEmptyString])
 
       const make = asserts.make()
       await make.succeed(["a"])
@@ -1405,8 +1404,8 @@ Expected no excess property
   describe("Array", () => {
     it("should expose the element schema via .value", () => {
       const schema = Schema.Array(Schema.String)
-      Assert.strictEquals(schema.value, Schema.String)
-      Assert.strictEquals(schema.annotate({}).value, Schema.String)
+      strictEqual(schema.value, Schema.String)
+      strictEqual(schema.annotate({}).value, Schema.String)
     })
 
     it("readonly string[]", async () => {
@@ -1459,15 +1458,15 @@ Expected no excess property
     })
 
     it("does not support withDecodingDefaultType before mutable", () => {
-      Assert.strictEquals(
-        Assert.throws(() =>
+      throws(
+        () =>
           Schema.Struct({
             value: Schema.Array(Schema.String).pipe(
               Schema.withDecodingDefaultType(Effect.succeed(["default"])),
               Schema.mutable
             )
-          }), Error).message,
-        "mutable does not support encodings"
+          }),
+        new Error("mutable does not support encodings")
       )
     })
 
@@ -1482,10 +1481,10 @@ Expected no excess property
       )
       const mutable = Schema.mutable(schema)
 
-      Assert.strictEquals(mutable.ast.annotations, schema.ast.annotations)
-      Assert.strictEquals(mutable.ast.checks, schema.ast.checks)
-      Assert.strictEquals(mutable.ast.encodingChecks, schema.ast.encodingChecks)
-      Assert.strictEquals(mutable.ast.context, schema.ast.context)
+      strictEqual(mutable.ast.annotations, schema.ast.annotations)
+      strictEqual(mutable.ast.checks, schema.ast.checks)
+      strictEqual(mutable.ast.encodingChecks, schema.ast.encodingChecks)
+      strictEqual(mutable.ast.context, schema.ast.context)
 
       const asserts = new TestSchema.Asserts(mutable)
       await asserts.decoding().fail([], "Expected a value with a length of at least 1")
@@ -1495,9 +1494,9 @@ Expected no excess property
 
   it("ArrayEnsure", async () => {
     const schema = Schema.ArrayEnsure(Schema.FiniteFromString)
-    Assert.strictEquals(schema.from.members[0], Schema.FiniteFromString)
-    Assert.strictEquals(schema.from.members[1].value, Schema.FiniteFromString)
-    Assert.strictEquals(schema.to.value.schema, Schema.FiniteFromString)
+    strictEqual(schema.from.members[0], Schema.FiniteFromString)
+    strictEqual(schema.from.members[1].value, Schema.FiniteFromString)
+    strictEqual(schema.to.value.schema, Schema.FiniteFromString)
     const asserts = new TestSchema.Asserts(schema)
 
     const decoding = asserts.decoding()
@@ -1521,19 +1520,19 @@ Expected no excess property
   it("ArrayEnsure roundtrips array-valued elements", () => {
     const schema = Schema.ArrayEnsure(Schema.Tuple([Schema.Number, Schema.Number]))
     const encoded = Schema.encodeSync(schema)([[1, 2]])
-    Assert.equals(encoded, [1, 2])
-    Assert.equals(Schema.decodeSync(schema)(encoded), [[1, 2]])
+    deepStrictEqual(encoded, [1, 2])
+    deepStrictEqual(Schema.decodeSync(schema)(encoded), [[1, 2]])
   })
 
   it("ArrayEnsure preserves outer-array encoding", () => {
     const schema = Schema.ArrayEnsure(Schema.fromJsonString(Schema.Unknown))
-    Assert.equals(Schema.encodeSync(schema)([1, 2]), ["1", "2"])
+    deepStrictEqual(Schema.encodeSync(schema)([1, 2]), ["1", "2"])
   })
 
   describe("NonEmptyArray", () => {
     it("should expose the element schema via .value", () => {
       const schema = Schema.NonEmptyArray(Schema.String)
-      Assert.strictEquals(schema.value, Schema.String)
+      strictEqual(schema.value, Schema.String)
     })
 
     it("readonly string[]", async () => {
@@ -1680,12 +1679,12 @@ Expected a string including "c"`
       })
 
       it("suspended checks are not supported", () => {
-        Assert.strictEquals(
-          Assert.throws(() => {
+        throws(
+          () => {
             Schema.suspend(() => Schema.Struct({ a: Schema.FiniteFromString })).check(
               Schema.makeFilter((o) => typeof o.a === "number", { expected: "a is a number" })
             )
-          }, Error).message,
+          },
           "Cannot add checks to Suspend"
         )
       })
@@ -1739,7 +1738,7 @@ Expected a string including "c"`
 
           await decoding.succeed("a")
           await decoding.succeed("a")
-          Assert.strictEquals(regExp.lastIndex, 0)
+          strictEqual(regExp.lastIndex, 0)
         }
       })
 
@@ -1904,15 +1903,15 @@ Expected a string including "c"`
         const custom = check(1, { message: "custom", expected: "one" })
         const annotated = first.annotate({ message: "annotated" }).abort()
         const next = check(1)
-        Assert.notStrictEquals(first, next)
-        Assert.notStrictEquals(first.annotations, next.annotations)
-        Assert.strictEquals(custom.annotations?.message, "custom")
-        Assert.strictEquals(custom.annotations?.expected, "one")
-        Assert.strictEquals(annotated.annotations?.message, "annotated")
-        Assert.strictEquals(annotated.aborted, true)
-        Assert.strictEquals(next.aborted, false)
-        Assert.strictEquals(next.annotations?.message, undefined)
-        Assert.strictEquals(next.annotations?.expected, first.annotations?.expected)
+        assert.notStrictEqual(first, next)
+        assert.notStrictEqual(first.annotations, next.annotations)
+        strictEqual(custom.annotations?.message, "custom")
+        strictEqual(custom.annotations?.expected, "one")
+        strictEqual(annotated.annotations?.message, "annotated")
+        strictEqual(annotated.aborted, true)
+        strictEqual(next.aborted, false)
+        strictEqual(next.annotations?.message, undefined)
+        strictEqual(next.annotations?.expected, first.annotations?.expected)
       }
     })
 
@@ -1921,10 +1920,10 @@ Expected a string including "c"`
         const size = Math.max(0, Math.floor(limit))
         const min = Schema.isMinLength(limit)
         const max = Schema.isMaxLength(limit)
-        Assert.equals(min.annotations?.representation?.payload, { minLength: size })
-        Assert.equals(max.annotations?.representation?.payload, { maxLength: size })
-        Assert.strictEquals(Schema.is(Schema.String.check(min))("x"), size <= 1)
-        Assert.strictEquals(Schema.is(Schema.Array(Schema.String).check(max))(["x"]), size >= 1)
+        deepStrictEqual(min.annotations?.representation?.payload, { minLength: size })
+        deepStrictEqual(max.annotations?.representation?.payload, { maxLength: size })
+        strictEqual(Schema.is(Schema.String.check(min))("x"), size <= 1)
+        strictEqual(Schema.is(Schema.Array(Schema.String).check(max))(["x"]), size >= 1)
       }
     })
 
@@ -1932,8 +1931,8 @@ Expected a string including "c"`
       it("keeps distinct bounds and preserves signed zero across calls", () => {
         for (const minimum of [0, -0, 32, 2 ** 32, 0.5, -1, 0]) {
           const check = Schema.isGreaterThanOrEqualTo(minimum)
-          Assert.equals(check.annotations?.representation?.payload, { minimum })
-          Assert.strictEquals(Schema.is(Schema.Number.check(check))(0), minimum <= 0)
+          deepStrictEqual(check.annotations?.representation?.payload, { minimum })
+          strictEqual(Schema.is(Schema.Number.check(check))(0), minimum <= 0)
         }
       })
 
@@ -1947,13 +1946,13 @@ Expected a string including "c"`
           ] as const
         ) {
           const filter = check(-0, { expected: "custom bound" })
-          Assert.strictEquals(filter.annotations?.expected, "custom bound")
+          strictEqual(filter.annotations?.expected, "custom bound")
           const is = Schema.is(Schema.Number.check(filter))
           for (const value of [NaN, -Infinity, -1, -0, 0, 1, Infinity]) {
-            Assert.strictEquals(is(value), compare(value, -0))
+            strictEqual(is(value), compare(value, -0))
           }
           for (const bound of [NaN, -Infinity, Infinity]) {
-            Assert.throws(() => check(bound), RangeError)
+            assert.throws(() => check(bound), RangeError)
           }
         }
       })
@@ -2028,7 +2027,7 @@ Expected a string including "c"`
       it("isMultipleOf rejects nonzero subnormal remainders", () => {
         const is = Schema.is(Schema.Number.check(Schema.isMultipleOf(Number("1e-323"))))
 
-        Assert.isFalse(is(Number("1.042e-321")))
+        assertFalse(is(Number("1.042e-321")))
       })
 
       it("isMultipleOf normalizes negative divisors", async () => {
@@ -2045,9 +2044,9 @@ Expected a string including "c"`
 
       it("isMultipleOf rejects invalid divisors", () => {
         for (const divisor of [0, -0, NaN, Infinity, -Infinity]) {
-          Assert.strictEquals(
-            Assert.throws(() => Schema.isMultipleOf(divisor), RangeError).message,
-            `Expected a finite non-zero number, got ${String(divisor)}`
+          throws(
+            () => Schema.isMultipleOf(divisor),
+            new RangeError(`Expected a finite non-zero number, got ${String(divisor)}`)
           )
         }
       })
@@ -2310,13 +2309,13 @@ Expected a value between -2147483648 and 2147483647`
         const key = Symbol("key")
         const input = withIgnoredProperties({ a: 1, [key]: 2 })
 
-        Assert.isTrue(Schema.is(Schema.ObjectKeyword.check(Schema.isMinProperties(2)))(input))
-        Assert.isFalse(Schema.is(Schema.ObjectKeyword.check(Schema.isMinProperties(3)))(input))
-        Assert.isTrue(Schema.is(Schema.ObjectKeyword.check(Schema.isMaxProperties(2)))(input))
-        Assert.isFalse(Schema.is(Schema.ObjectKeyword.check(Schema.isMaxProperties(1)))(input))
-        Assert.isTrue(Schema.is(Schema.ObjectKeyword.check(Schema.isBetweenProperties(2, 2)))(input))
-        Assert.isFalse(Schema.is(Schema.ObjectKeyword.check(Schema.isBetweenProperties(3, 4)))(input))
-        Assert.isTrue(
+        assert.isTrue(Schema.is(Schema.ObjectKeyword.check(Schema.isMinProperties(2)))(input))
+        assert.isFalse(Schema.is(Schema.ObjectKeyword.check(Schema.isMinProperties(3)))(input))
+        assert.isTrue(Schema.is(Schema.ObjectKeyword.check(Schema.isMaxProperties(2)))(input))
+        assert.isFalse(Schema.is(Schema.ObjectKeyword.check(Schema.isMaxProperties(1)))(input))
+        assert.isTrue(Schema.is(Schema.ObjectKeyword.check(Schema.isBetweenProperties(2, 2)))(input))
+        assert.isFalse(Schema.is(Schema.ObjectKeyword.check(Schema.isBetweenProperties(3, 4)))(input))
+        assert.isTrue(
           Schema.is(Schema.ObjectKeyword.check(Schema.isBetweenProperties(0, 0)))(withIgnoredProperties({}))
         )
       })
@@ -2327,10 +2326,10 @@ Expected a value between -2147483648 and 2147483647`
           Schema.isPropertyNames(Schema.Union([Schema.Literal("a"), Schema.UniqueSymbol(key)]))
         )
 
-        Assert.isTrue(Schema.is(schema)(withIgnoredProperties({ a: 1, [key]: 2 })))
-        Assert.isTrue(Schema.is(schema)(withIgnoredProperties({})))
-        Assert.isFalse(Schema.is(schema)({ b: 1 }))
-        Assert.isFalse(Schema.is(schema)({ [Symbol("other")]: 1 }))
+        assert.isTrue(Schema.is(schema)(withIgnoredProperties({ a: 1, [key]: 2 })))
+        assert.isTrue(Schema.is(schema)(withIgnoredProperties({})))
+        assert.isFalse(Schema.is(schema)({ b: 1 }))
+        assert.isFalse(Schema.is(schema)({ [Symbol("other")]: 1 }))
       })
 
       it("isMinProperties", async () => {
@@ -2493,8 +2492,8 @@ Expected a value between -2147483648 and 2147483647`
         const decode = Schema.decodeSync(schema)
         for (const [value, text] of [[0, "0"], [-0, "-0"]] as const) {
           const encoded = encode(value)
-          Assert.strictEquals(encoded, text)
-          Assert.isTrue(Object.is(decode(encoded), value))
+          assert.strictEqual(encoded, text)
+          assert.isTrue(Object.is(decode(encoded), value))
         }
       }
     })
@@ -2748,11 +2747,11 @@ Expected a value between -2147483648 and 2147483647`
     it("should expose the source and the target schemas", () => {
       const schema = Schema.FiniteFromString
 
-      Assert.strictEquals(schema.from.ast._tag, "String")
-      Assert.strictEquals(schema.to, Schema.Finite)
+      strictEqual(schema.from.ast._tag, "String")
+      strictEqual(schema.to, Schema.Finite)
       const rebuilt = schema.annotate({})
-      Assert.strictEquals(rebuilt.from, schema.from)
-      Assert.strictEquals(rebuilt.to, schema.to)
+      strictEqual(rebuilt.from, schema.from)
+      strictEqual(rebuilt.to, schema.to)
     })
 
     it("required to required", async () => {
@@ -3088,7 +3087,7 @@ Expected a value between -2147483648 and 2147483647`
         a: Schema.String
       })
       const flipped = schema.pipe(Schema.flip)
-      Assert.strictEquals(flipped.schema, schema)
+      strictEqual(flipped.schema, schema)
     })
 
     it("string & isMinLength(3) <-> number & isGreaterThan(2)", async () => {
@@ -3119,9 +3118,9 @@ Expected a value between -2147483648 and 2147483647`
         Schema.check(Schema.makeFilter((o) => o.a.length > 1, { expected: "a length > 1" })),
         Schema.flip
       )
-      Assert.isTrue(SchemaAST.isObjects(schema.ast))
-      Assert.strictEquals(schema.ast.checks, undefined)
-      Assert.strictEquals(schema.ast.encodingChecks?.length, 1)
+      assertTrue(SchemaAST.isObjects(schema.ast))
+      strictEqual(schema.ast.checks, undefined)
+      strictEqual(schema.ast.encodingChecks?.length, 1)
       const asserts = new TestSchema.Asserts(schema)
 
       const decoding = asserts.decoding()
@@ -3145,9 +3144,9 @@ Expected a value between -2147483648 and 2147483647`
         Schema.check(Schema.makeFilter((tuple) => tuple[0].length > 1, { expected: "head length > 1" })),
         Schema.flip
       )
-      Assert.isTrue(SchemaAST.isArrays(schema.ast))
-      Assert.strictEquals(schema.ast.checks, undefined)
-      Assert.strictEquals(schema.ast.encodingChecks?.length, 1)
+      assertTrue(SchemaAST.isArrays(schema.ast))
+      strictEqual(schema.ast.checks, undefined)
+      strictEqual(schema.ast.encodingChecks?.length, 1)
       const asserts = new TestSchema.Asserts(schema)
 
       const decoding = asserts.decoding()
@@ -3171,9 +3170,9 @@ Expected a value between -2147483648 and 2147483647`
         Schema.check(Schema.makeFilter((s) => s === "aa", { expected: `"aa"` })),
         Schema.flip
       )
-      Assert.isTrue(SchemaAST.isUnion(schema.ast))
-      Assert.strictEquals(schema.ast.checks, undefined)
-      Assert.strictEquals(schema.ast.encodingChecks?.length, 1)
+      assertTrue(SchemaAST.isUnion(schema.ast))
+      strictEqual(schema.ast.checks, undefined)
+      strictEqual(schema.ast.encodingChecks?.length, 1)
       const asserts = new TestSchema.Asserts(schema)
 
       const decoding = asserts.decoding()
@@ -3200,9 +3199,9 @@ Expected a value between -2147483648 and 2147483647`
         Schema.check(Schema.makeFilter((s) => s.length > 1, { expected: "a length > 1" })),
         Schema.flip
       )
-      Assert.isTrue(SchemaAST.isDeclaration(schema.ast))
-      Assert.strictEquals(schema.ast.checks, undefined)
-      Assert.strictEquals(schema.ast.encodingChecks?.length, 1)
+      assertTrue(SchemaAST.isDeclaration(schema.ast))
+      strictEqual(schema.ast.checks, undefined)
+      strictEqual(schema.ast.encodingChecks?.length, 1)
       const asserts = new TestSchema.Asserts(schema)
 
       const decoding = asserts.decoding()
@@ -3234,9 +3233,9 @@ Expected a value between -2147483648 and 2147483647`
           encode: SchemaGetter.transform<{ readonly b: string }, { readonly a: string }>((o) => ({ b: o.a }))
         })
       )
-      Assert.isTrue(SchemaAST.isObjects(schema.ast))
-      Assert.strictEquals(schema.ast.encoding?.length, 1)
-      Assert.strictEquals(schema.ast.encodingChecks?.length, 1)
+      assertTrue(SchemaAST.isObjects(schema.ast))
+      strictEqual(schema.ast.encoding?.length, 1)
+      strictEqual(schema.ast.encodingChecks?.length, 1)
       const asserts = new TestSchema.Asserts(schema)
 
       const decoding = asserts.decoding()
@@ -3266,13 +3265,13 @@ Expected a value between -2147483648 and 2147483647`
 
       const flipped = schema.pipe(Schema.flip)
       const assertsFlipped = new TestSchema.Asserts(flipped)
-      Assert.throws(() => flipped.make({} as any))
+      throws(() => flipped.make({} as any))
       const makeFlipped = assertsFlipped.make()
       await makeFlipped.succeed({ a: "1" })
 
       const flipped2 = flipped.pipe(Schema.flip)
       const assertsFlipped2 = new TestSchema.Asserts(flipped2)
-      Assert.equals(flipped2.fields, schema.fields)
+      deepStrictEqual(flipped2.fields, schema.fields)
       const makeFlipped2 = assertsFlipped2.make()
       await makeFlipped2.succeed({ a: 1 })
       await makeFlipped2.succeed({}, { a: -1 })
@@ -3282,12 +3281,12 @@ Expected a value between -2147483648 and 2147483647`
   it("keeps declaration predicates separate across schema classes", () => {
     class Positive extends Schema.declare((u): u is number => typeof u === "number" && u > 0) {}
     class Negative extends Schema.declare((u): u is number => typeof u === "number" && u < 0) {}
-    Assert.equals(Positive.ast.typeParameters, [])
-    Assert.strictEquals(Positive.make(1), 1)
-    Assert.strictEquals(Negative.make(-1), -1)
-    Assert.isFalse(Schema.is(Positive)(-1))
-    Assert.isFalse(Schema.is(Negative)(1))
-    Assert.strictEquals(Schema.encodeSync(Positive.annotate({ title: "Positive" }))(1), 1)
+    deepStrictEqual(Positive.ast.typeParameters, [])
+    strictEqual(Positive.make(1), 1)
+    strictEqual(Negative.make(-1), -1)
+    assertFalse(Schema.is(Positive)(-1))
+    assertFalse(Schema.is(Negative)(1))
+    strictEqual(Schema.encodeSync(Positive.annotate({ title: "Positive" }))(1), 1)
   })
 
   it("declare", async () => {
@@ -3305,8 +3304,8 @@ Expected a value between -2147483648 and 2147483647`
   describe("Redacted", () => {
     it("should expose the value", () => {
       const schema = Schema.Redacted(Schema.String)
-      Assert.strictEquals(schema.value, Schema.String)
-      Assert.strictEquals(schema.annotate({}).value, Schema.String)
+      strictEqual(schema.value, Schema.String)
+      strictEqual(schema.annotate({}).value, Schema.String)
     })
 
     it("does not expose unwrapped inputs", async () => {
@@ -3368,8 +3367,8 @@ Expected a value between -2147483648 and 2147483647`
       const decoding = asserts.decoding()
       await decoding.succeed(Redacted.make("123"), Redacted.make(123))
       const decoded = Schema.decodeUnknownSync(schema)(Redacted.make("123", { label: "secret" }))
-      Assert.strictEquals(Redacted.value(decoded), 123)
-      Assert.strictEquals(decoded.label, "secret")
+      strictEqual(Redacted.value(decoded), 123)
+      strictEqual(decoded.label, "secret")
       await decoding.fail(null, `Expected Redacted`)
       await decoding.fail(
         Redacted.make(null),
@@ -3390,8 +3389,8 @@ Expected a value between -2147483648 and 2147483647`
       const encoding = asserts.encoding()
       await encoding.succeed(Redacted.make(123), Redacted.make("123"))
       const encoded = Schema.encodeSync(schema)(Redacted.make(123, { label: "secret" }))
-      Assert.strictEquals(Redacted.value(encoded), "123")
-      Assert.strictEquals(encoded.label, "secret")
+      strictEqual(Redacted.value(encoded), "123")
+      strictEqual(encoded.label, "secret")
       await encoding.fail(null, `Expected Redacted`)
       await encoding.fail(
         Redacted.make(null),
@@ -3452,15 +3451,15 @@ Expected a value between -2147483648 and 2147483647`
       const schema = Schema.RedactedFromValue(Schema.FiniteFromString, { label: "secret", disallowEncode: true })
       const rebuilt = schema.annotate({ title: "Amount" })
       const target = rebuilt.to
-      Assert.strictEquals(rebuilt.from, Schema.FiniteFromString)
-      Assert.strictEquals(schema.to, target)
-      Assert.strictEquals(target.ast, SchemaAST.toType(schema.ast))
-      Assert.strictEquals(target.value.schema, Schema.FiniteFromString)
-      Assert.strictEquals(target.value.ast, target.ast.typeParameters[0])
+      strictEqual(rebuilt.from, Schema.FiniteFromString)
+      strictEqual(schema.to, target)
+      strictEqual(target.ast, SchemaAST.toType(schema.ast))
+      strictEqual(target.value.schema, Schema.FiniteFromString)
+      strictEqual(target.value.ast, target.ast.typeParameters[0])
 
       const decoded = Schema.decodeUnknownSync(rebuilt)("1")
-      Assert.strictEquals(decoded.label, "secret")
-      Assert.isFalse(Schema.is(target)(Redacted.make(1)))
+      strictEqual(decoded.label, "secret")
+      assertFalse(Schema.is(target)(Redacted.make(1)))
       await new TestSchema.Asserts(rebuilt).encoding().fail(decoded, `Cannot encode Redacted with label: "secret"`)
       await new TestSchema.Asserts(Schema.toCodecJson(target)).encoding().fail(
         decoded,
@@ -3503,20 +3502,20 @@ Expected a value between -2147483648 and 2147483647`
       },
       { title: "Amount" }
     )
-    Assert.strictEquals(parameters.length, 0)
-    Assert.strictEquals(schema.ast.typeParameters[0], Schema.FiniteFromString.ast)
-    Assert.strictEquals(schema.ast.annotations?.title, "Amount")
-    Assert.strictEquals(Schema.decodeUnknownSync(schema)("2"), 2)
-    Assert.strictEquals(Schema.encodeUnknownSync(schema)(3), "3")
-    Assert.strictEquals(parameters[0], Schema.FiniteFromString.ast)
-    Assert.strictEquals(parameters[1], SchemaAST.flip(Schema.FiniteFromString.ast))
+    strictEqual(parameters.length, 0)
+    strictEqual(schema.ast.typeParameters[0], Schema.FiniteFromString.ast)
+    strictEqual(schema.ast.annotations?.title, "Amount")
+    strictEqual(Schema.decodeUnknownSync(schema)("2"), 2)
+    strictEqual(Schema.encodeUnknownSync(schema)(3), "3")
+    strictEqual(parameters[0], Schema.FiniteFromString.ast)
+    strictEqual(parameters[1], SchemaAST.flip(Schema.FiniteFromString.ast))
   })
 
   describe("Option", () => {
     it("should expose the value", () => {
       const schema = Schema.Option(Schema.String)
-      Assert.strictEquals(schema.value, Schema.String)
-      Assert.strictEquals(schema.annotate({}).value, Schema.String)
+      strictEqual(schema.value, Schema.String)
+      strictEqual(schema.annotate({}).value, Schema.String)
     })
 
     it("Option(FiniteFromString)", async () => {
@@ -3554,15 +3553,15 @@ Expected a value between -2147483648 and 2147483647`
     const rebuilt = schema.annotate({ title: "Amount" })
     Object.freeze(schema)
     const target = rebuilt.to
-    Assert.strictEquals(schema.to, target)
-    Assert.strictEquals({ ...schema }.to, target)
-    Assert.strictEquals(rebuilt.from, schema.from)
-    Assert.strictEquals(schema.from.ast, schema.ast.encoding?.[0].to)
-    Assert.strictEquals(target.ast, SchemaAST.toType(schema.ast))
-    Assert.strictEquals(target.value.schema, Schema.FiniteFromString)
-    Assert.strictEquals(target.value.ast, target.ast.typeParameters[0])
-    Assert.some(Schema.decodeUnknownSync(target)(Option.some(1)), 1)
-    Assert.some(Schema.decodeUnknownSync(rebuilt)("1"), 1)
+    strictEqual(schema.to, target)
+    strictEqual({ ...schema }.to, target)
+    strictEqual(rebuilt.from, schema.from)
+    strictEqual(schema.from.ast, schema.ast.encoding?.[0].to)
+    strictEqual(target.ast, SchemaAST.toType(schema.ast))
+    strictEqual(target.value.schema, Schema.FiniteFromString)
+    strictEqual(target.value.ast, target.ast.typeParameters[0])
+    deepStrictEqual(Schema.decodeUnknownSync(target)(Option.some(1)), Option.some(1))
+    deepStrictEqual(Schema.decodeUnknownSync(rebuilt)("1"), Option.some(1))
   })
 
   it("OptionFromNullOr", async () => {
@@ -3765,10 +3764,10 @@ Expected a value between -2147483648 and 2147483647`
   describe("Result", () => {
     it("should expose the values", () => {
       const schema = Schema.Result(Schema.String, Schema.Number)
-      Assert.strictEquals(schema.success, Schema.String)
-      Assert.strictEquals(schema.annotate({}).success, Schema.String)
-      Assert.strictEquals(schema.failure, Schema.Number)
-      Assert.strictEquals(schema.annotate({}).failure, Schema.Number)
+      strictEqual(schema.success, Schema.String)
+      strictEqual(schema.annotate({}).success, Schema.String)
+      strictEqual(schema.failure, Schema.Number)
+      strictEqual(schema.annotate({}).failure, Schema.Number)
     })
 
     it("Result(FiniteFromString, FiniteFromString)", async () => {
@@ -3849,22 +3848,22 @@ Expected a value between -2147483648 and 2147483647`
 
   it("ErrorInstance and Defect memoize equivalent options", () => {
     const assertMemoized = <S>(schema: (options?: Schema.ErrorOptions) => S) => {
-      Assert.strictEquals(schema(), schema({}))
-      Assert.strictEquals(schema(), schema({ includeStack: false }))
-      Assert.strictEquals(schema(), schema({ excludeCause: false }))
-      Assert.strictEquals(schema(), schema({ includeStack: false, excludeCause: false }))
-      Assert.strictEquals(schema({ includeStack: true }), schema({ includeStack: true }))
-      Assert.strictEquals(schema({ includeStack: true }), schema({ includeStack: true, excludeCause: false }))
-      Assert.strictEquals(schema({ excludeCause: true }), schema({ excludeCause: true }))
-      Assert.strictEquals(schema({ excludeCause: true }), schema({ includeStack: false, excludeCause: true }))
-      Assert.strictEquals(
+      strictEqual(schema(), schema({}))
+      strictEqual(schema(), schema({ includeStack: false }))
+      strictEqual(schema(), schema({ excludeCause: false }))
+      strictEqual(schema(), schema({ includeStack: false, excludeCause: false }))
+      strictEqual(schema({ includeStack: true }), schema({ includeStack: true }))
+      strictEqual(schema({ includeStack: true }), schema({ includeStack: true, excludeCause: false }))
+      strictEqual(schema({ excludeCause: true }), schema({ excludeCause: true }))
+      strictEqual(schema({ excludeCause: true }), schema({ includeStack: false, excludeCause: true }))
+      strictEqual(
         schema({ includeStack: true, excludeCause: true }),
         schema({ includeStack: true, excludeCause: true })
       )
-      Assert.isFalse(schema() === schema({ includeStack: true }))
-      Assert.isFalse(schema() === schema({ excludeCause: true }))
-      Assert.isFalse(schema({ includeStack: true }) === schema({ includeStack: true, excludeCause: true }))
-      Assert.isFalse(schema({ excludeCause: true }) === schema({ includeStack: true, excludeCause: true }))
+      assertFalse(schema() === schema({ includeStack: true }))
+      assertFalse(schema() === schema({ excludeCause: true }))
+      assertFalse(schema({ includeStack: true }) === schema({ includeStack: true, excludeCause: true }))
+      assertFalse(schema({ excludeCause: true }) === schema({ includeStack: true, excludeCause: true }))
     }
 
     assertMemoized(Schema.ErrorInstance)
@@ -3874,10 +3873,10 @@ Expected a value between -2147483648 and 2147483647`
   describe("CauseReason", () => {
     it("should expose the values", () => {
       const schema = Schema.CauseReason(Schema.String, Schema.Number)
-      Assert.strictEquals(schema.error, Schema.String)
-      Assert.strictEquals(schema.annotate({}).error, Schema.String)
-      Assert.strictEquals(schema.defect, Schema.Number)
-      Assert.strictEquals(schema.annotate({}).defect, Schema.Number)
+      strictEqual(schema.error, Schema.String)
+      strictEqual(schema.annotate({}).error, Schema.String)
+      strictEqual(schema.defect, Schema.Number)
+      strictEqual(schema.annotate({}).defect, Schema.Number)
     })
 
     it("CauseReason(FiniteFromString, FiniteFromString)", async () => {
@@ -3901,18 +3900,18 @@ Expected a value between -2147483648 and 2147483647`
       ])
       const wire =
         "[{\"_tag\":\"Fail\",\"error\":\"boom\"},{\"_tag\":\"Die\",\"defect\":42},{\"_tag\":\"Interrupt\",\"fiberId\":7},{\"_tag\":\"Interrupt\",\"fiberId\":null}]"
-      Assert.strictEquals(Schema.encodeSync(schema)(cause), wire)
-      Assert.strictEquals(Schema.encodeSync(schema, { onExcessProperty: "error" })(cause), wire)
-      Assert.equals(Schema.decodeSync(schema)(wire), cause)
-      Assert.equals(Schema.decodeSync(schema, { onExcessProperty: "error" })(wire), cause)
+      strictEqual(Schema.encodeSync(schema)(cause), wire)
+      strictEqual(Schema.encodeSync(schema, { onExcessProperty: "error" })(cause), wire)
+      assert.deepStrictEqual(Schema.decodeSync(schema)(wire), cause)
+      assert.deepStrictEqual(Schema.decodeSync(schema, { onExcessProperty: "error" })(wire), cause)
     })
 
     it("should expose the values", () => {
       const schema = Schema.Cause(Schema.String, Schema.Number)
-      Assert.strictEquals(schema.error, Schema.String)
-      Assert.strictEquals(schema.annotate({}).error, Schema.String)
-      Assert.strictEquals(schema.defect, Schema.Number)
-      Assert.strictEquals(schema.annotate({}).defect, Schema.Number)
+      strictEqual(schema.error, Schema.String)
+      strictEqual(schema.annotate({}).error, Schema.String)
+      strictEqual(schema.defect, Schema.Number)
+      strictEqual(schema.annotate({}).defect, Schema.Number)
     })
 
     it("Cause(FiniteFromString, FiniteFromString)", async () => {
@@ -3998,12 +3997,12 @@ Expected a value between -2147483648 and 2147483647`
   describe("Exit", () => {
     it("should expose the values", () => {
       const schema = Schema.Exit(Schema.String, Schema.Number, Schema.Boolean)
-      Assert.strictEquals(schema.value, Schema.String)
-      Assert.strictEquals(schema.annotate({}).value, Schema.String)
-      Assert.strictEquals(schema.error, Schema.Number)
-      Assert.strictEquals(schema.annotate({}).error, Schema.Number)
-      Assert.strictEquals(schema.defect, Schema.Boolean)
-      Assert.strictEquals(schema.annotate({}).defect, Schema.Boolean)
+      strictEqual(schema.value, Schema.String)
+      strictEqual(schema.annotate({}).value, Schema.String)
+      strictEqual(schema.error, Schema.Number)
+      strictEqual(schema.annotate({}).error, Schema.Number)
+      strictEqual(schema.defect, Schema.Boolean)
+      strictEqual(schema.annotate({}).defect, Schema.Boolean)
     })
 
     it("Exit(FiniteFromString, String, Unknown)", async () => {
@@ -4102,9 +4101,9 @@ Expected a value between -2147483648 and 2147483647`
         ["__proto__"]: value
       })
 
-      Assert.isTrue(Schema.isSchema(schema))
-      Assert.isTrue(Object.hasOwn(schema, "__proto__"))
-      Assert.strictEquals((schema as any)["__proto__"], value)
+      assertTrue(Schema.isSchema(schema))
+      assertTrue(Object.hasOwn(schema, "__proto__"))
+      strictEqual((schema as any)["__proto__"], value)
     })
 
     it("preserves name and length as options", () => {
@@ -4113,13 +4112,13 @@ Expected a value between -2147483648 and 2147483647`
         length: 2
       })
 
-      Assert.strictEquals((schema as any).name, "CustomSchema")
-      Assert.strictEquals((schema as any).length, 2)
+      strictEqual((schema as any).name, "CustomSchema")
+      strictEqual((schema as any).length, 2)
 
       const rebuilt = schema.annotate({})
 
-      Assert.strictEquals((rebuilt as any).name, "CustomSchema")
-      Assert.strictEquals((rebuilt as any).length, 2)
+      strictEqual((rebuilt as any).name, "CustomSchema")
+      strictEqual((rebuilt as any).length, 2)
     })
 
     it("keeps explicit fields when rebuilding a schema made from another schema's properties", () => {
@@ -4131,10 +4130,10 @@ Expected a value between -2147483648 and 2147483647`
         [marker]: 1
       })
       const rebuilt = schema.annotate({}).annotate({ title: "Record" })
-      Assert.strictEquals(Reflect.get(rebuilt, "name"), "Row")
-      Assert.strictEquals(Reflect.get(rebuilt, marker), 1)
-      Assert.strictEquals(rebuilt.fields, original.fields)
-      Assert.strictEquals(rebuilt.ast.annotations?.title, "Record")
+      strictEqual(Reflect.get(rebuilt, "name"), "Row")
+      strictEqual(Reflect.get(rebuilt, marker), 1)
+      strictEqual(rebuilt.fields, original.fields)
+      strictEqual(rebuilt.ast.annotations?.title, "Record")
     })
 
     it("assigns options", () => {
@@ -4142,12 +4141,12 @@ Expected a value between -2147483648 and 2147483647`
         custom: "value"
       })
 
-      Assert.isTrue(Schema.isSchema(schema))
-      Assert.strictEquals((schema as any).custom, "value")
+      assertTrue(Schema.isSchema(schema))
+      strictEqual((schema as any).custom, "value")
 
       const rebuilt = schema.annotate({})
 
-      Assert.strictEquals((rebuilt as any).custom, "value")
+      strictEqual((rebuilt as any).custom, "value")
     })
 
     it("should throw an error when the cause contains both a schema issue and a defect", () => {
@@ -4159,23 +4158,25 @@ Expected a value between -2147483648 and 2147483647`
         a: Schema.String.pipe(Schema.withConstructorDefault(Effect.failCause(cause)))
       })
 
-      const e = Assert.throws(() => schema.make({}), Error)
-      Assert.strictEquals(e.message, "Constructor adapter can only throw schema issues")
-      Assert.isTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
+      throws(() => schema.make({}), (e) => {
+        assertTrue(e instanceof Error)
+        strictEqual(e.message, "Constructor adapter can only throw schema issues")
+        assertTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
+      })
     })
   })
 
   describe("makeOption", () => {
     it("Struct", () => {
       const schema = Schema.Struct({ a: Schema.Number.check(Schema.isGreaterThan(0)) })
-      Assert.some(schema.makeOption({ a: 1 }), { a: 1 })
-      Assert.isNone(schema.makeOption({ a: -1 }))
+      deepStrictEqual(schema.makeOption({ a: 1 }), Option.some({ a: 1 }))
+      deepStrictEqual(schema.makeOption({ a: -1 }), Option.none())
     })
 
     it("Class", () => {
       class A extends Schema.Class<A>("A")(Schema.Struct({ a: Schema.Number.check(Schema.isGreaterThan(0)) })) {}
-      Assert.some(A.makeOption({ a: 1 }), new A({ a: 1 }))
-      Assert.isNone(A.makeOption({ a: -1 }))
+      deepStrictEqual(A.makeOption({ a: 1 }), Option.some(new A({ a: 1 })))
+      deepStrictEqual(A.makeOption({ a: -1 }), Option.none())
     })
 
     it("should throw an error when the cause is not a schema issue", () => {
@@ -4184,16 +4185,16 @@ Expected a value between -2147483648 and 2147483647`
       })
       class A extends Schema.Class<A>("A")(schema) {}
 
-      {
-        const e = Assert.throws(() => schema.makeOption({}), Error)
-        Assert.strictEquals(e.message, "Option adapter can only return none for schema issues")
-        Assert.isTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
-      }
-      {
-        const e = Assert.throws(() => A.makeOption(), Error)
-        Assert.strictEquals(e.message, "Option adapter can only return none for schema issues")
-        Assert.isTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
-      }
+      throws(() => schema.makeOption({}), (e) => {
+        assertTrue(e instanceof Error)
+        strictEqual(e.message, "Option adapter can only return none for schema issues")
+        assertTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
+      })
+      throws(() => A.makeOption(), (e) => {
+        assertTrue(e instanceof Error)
+        strictEqual(e.message, "Option adapter can only return none for schema issues")
+        assertTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
+      })
     })
   })
 
@@ -4203,10 +4204,10 @@ Expected a value between -2147483648 and 2147483647`
         const schema = Schema.Struct({ a: Schema.Number.check(Schema.isGreaterThan(0)) })
 
         const success = yield* schema.makeEffect({ a: 1 }).pipe(Effect.result)
-        Assert.equals(success, Result.succeed({ a: 1 }))
+        deepStrictEqual(success, Result.succeed({ a: 1 }))
 
         const failure = yield* schema.makeEffect({ a: -1 }).pipe(Effect.flip)
-        Assert.isTrue(SchemaIssue.isIssue(failure))
+        assertTrue(SchemaIssue.isIssue(failure))
       }))
 
     it.effect("Class", () =>
@@ -4214,10 +4215,10 @@ Expected a value between -2147483648 and 2147483647`
         class A extends Schema.Class<A>("A")(Schema.Struct({ a: Schema.Number.check(Schema.isGreaterThan(0)) })) {}
 
         const success = yield* A.makeEffect({ a: 1 })
-        Assert.equals(success, new A({ a: 1 }))
+        deepStrictEqual(success, new A({ a: 1 }))
 
         const failure = yield* A.makeEffect({ a: -1 }).pipe(Effect.flip)
-        Assert.isTrue(SchemaIssue.isIssue(failure))
+        assertTrue(SchemaIssue.isIssue(failure))
       }))
 
     it.effect("should preserve mixed schema issue and defect causes", () =>
@@ -4231,11 +4232,11 @@ Expected a value between -2147483648 and 2147483647`
         })
 
         const exit = yield* schema.makeEffect({}).pipe(Effect.exit)
-        Assert.isExitFailure(exit)
-        Assert.isTrue(Exit.hasDies(exit))
+        assertTrue(Exit.isFailure(exit))
+        assertTrue(Exit.hasDies(exit))
         const error = Cause.findError(exit.cause)
-        Assert.isSuccess(error)
-        Assert.isTrue(SchemaIssue.isIssue(error.success))
+        assertTrue(Result.isSuccess(error))
+        assertTrue(SchemaIssue.isIssue(error.success))
       }))
   })
 
@@ -4272,7 +4273,7 @@ Expected a value between -2147483648 and 2147483647`
         })
 
         const result = schema.make({ a: { a: "a" } })
-        Assert.isTrue(result.a instanceof A)
+        assertTrue(result.a instanceof A)
       })
 
       describe("nested defaults", () => {
@@ -4304,9 +4305,9 @@ Expected a value between -2147483648 and 2147483647`
           await make.succeed({ a: {} }, new A({ a: { b: -1 } }))
           await make.succeed({}, new A({ a: { b: -1 } }))
 
-          Assert.equals(A.make({ a: { b: 1 } }), new A({ a: { b: 1 } }))
-          Assert.equals(A.make({ a: {} }), new A({ a: { b: -1 } }))
-          Assert.equals(A.make({}), new A({ a: { b: -1 } }))
+          deepStrictEqual(A.make({ a: { b: 1 } }), new A({ a: { b: 1 } }))
+          deepStrictEqual(A.make({ a: {} }), new A({ a: { b: -1 } }))
+          deepStrictEqual(A.make({}), new A({ a: { b: -1 } }))
         })
       })
 
@@ -4316,7 +4317,7 @@ Expected a value between -2147483648 and 2147483647`
         }) {}
 
         const instance = new A({}, { disableChecks: true })
-        Assert.equals(instance.a, "default")
+        deepStrictEqual(instance.a, "default")
       })
 
       it("Struct & Effect async", async () => {
@@ -4398,7 +4399,7 @@ Expected a value between -2147483648 and 2147483647`
           Effect.result,
           Effect.runPromise
         )
-        Assert.equals(effect, Result.succeed({ a: 0 }))
+        deepStrictEqual(effect, Result.succeed({ a: 0 }))
       })
     })
 
@@ -4500,7 +4501,7 @@ Expected a value between -2147483648 and 2147483647`
         Blue = 2
       }
       const schema = Schema.Record(Schema.Enum(Color), Schema.Number)
-      Assert.equals(schema.ast.propertySignatures.map((property) => property.name), ["red", "green", 2])
+      assert.deepStrictEqual(schema.ast.propertySignatures.map((property) => property.name), ["red", "green", 2])
       const asserts = new TestSchema.Asserts(schema)
 
       const decoding = asserts.decoding()
@@ -4518,7 +4519,7 @@ Expected a value between -2147483648 and 2147483647`
       await asserts.encoding().succeed({ red: 1, green: 2, 2: 3 })
 
       const union = Schema.Record(Schema.Union([Schema.Enum(Color), Schema.Literal("red")]), Schema.Number)
-      Assert.equals(union.ast.propertySignatures.map((property) => property.name), ["red", "green", 2])
+      assert.deepStrictEqual(union.ast.propertySignatures.map((property) => property.name), ["red", "green", 2])
       await new TestSchema.Asserts(union).decoding().succeed({ red: 1, green: 2, 2: 3 })
     })
 
@@ -4552,8 +4553,8 @@ Expected a value between -2147483648 and 2147483647`
         const schema = Schema.Record(Schema.String, value)
         const input = { a: "a", b: "b", c: "c" }
 
-        Assert.equals(yield* Schema.decodeUnknownEffect(schema)(input), input)
-        Assert.equals(calls, ["a", "b", "c"])
+        deepStrictEqual(yield* Schema.decodeUnknownEffect(schema)(input), input)
+        deepStrictEqual(calls, ["a", "b", "c"])
       }))
 
     const optionalIndexSignatureError = new Error(
@@ -4567,10 +4568,7 @@ Expected a value between -2147483648 and 2147483647`
           Schema.optionalKey(Schema.Number).pipe(Schema.decodeTo(Schema.Number))
         ]
       ) {
-        Assert.strictEquals(
-          Assert.throws(() => Schema.Record(Schema.String, value), Error).message,
-          optionalIndexSignatureError.message
-        )
+        throws(() => Schema.Record(Schema.String, value), optionalIndexSignatureError)
       }
     })
 
@@ -4581,10 +4579,7 @@ Expected a value between -2147483648 and 2147483647`
           Schema.optional(Schema.Number).pipe(Schema.decodeTo(Schema.UndefinedOr(Schema.Number)))
         ]
       ) {
-        Assert.strictEquals(
-          Assert.throws(() => Schema.Record(Schema.String, value), Error).message,
-          optionalIndexSignatureError.message
-        )
+        throws(() => Schema.Record(Schema.String, value), optionalIndexSignatureError)
       }
     })
 
@@ -4623,14 +4618,14 @@ Expected a value between -2147483648 and 2147483647`
       const schema = Schema.Record(Schema.String.check(Schema.isPattern(/^a/)), Schema.Number)
       const input = { a: 1, b: 2 }
 
-      Assert.equals(Schema.decodeUnknownSync(schema)(input, { onExcessProperty: "ignore" }), { a: 1 })
-      Assert.equals(Schema.encodeUnknownSync(schema)(input, { onExcessProperty: "ignore" }), { a: 1 })
-      Assert.strictEquals(
-        Assert.throws(() => Schema.decodeUnknownSync(schema)(input, { onExcessProperty: "error" }), Error).message,
+      deepStrictEqual(Schema.decodeUnknownSync(schema)(input, { onExcessProperty: "ignore" }), { a: 1 })
+      deepStrictEqual(Schema.encodeUnknownSync(schema)(input, { onExcessProperty: "ignore" }), { a: 1 })
+      throws(
+        () => Schema.decodeUnknownSync(schema)(input, { onExcessProperty: "error" }),
         `Expected no excess property\n  at ["b"]`
       )
-      Assert.strictEquals(
-        Assert.throws(() => Schema.encodeUnknownSync(schema)(input, { onExcessProperty: "error" }), Error).message,
+      throws(
+        () => Schema.encodeUnknownSync(schema)(input, { onExcessProperty: "error" }),
         `Expected no excess property\n  at ["b"]`
       )
     })
@@ -4640,8 +4635,8 @@ Expected a value between -2147483648 and 2147483647`
       const schema = Schema.Record(Schema.Union([Schema.Literal(1), Schema.Symbol]), Schema.String)
       const input = { 1: "one", [symbol]: "symbol" }
 
-      Assert.equals(Schema.decodeUnknownSync(schema)(input, { onExcessProperty: "error" }), input)
-      Assert.equals(Schema.encodeUnknownSync(schema)(input, { onExcessProperty: "error" }), input)
+      deepStrictEqual(Schema.decodeUnknownSync(schema)(input, { onExcessProperty: "error" }), input)
+      deepStrictEqual(Schema.encodeUnknownSync(schema)(input, { onExcessProperty: "error" }), input)
     })
 
     it("Record(Symbol, Number)", async () => {
@@ -4744,13 +4739,9 @@ Expected a value between -2147483648 and 2147483647`
     describe("Literals keys", () => {
       it("rejects numeric and string names for the same property", () => {
         for (const keys of [[1, "1"], ["1", 1], [-0, "0"], ["0", -0]] as const) {
-          Assert.match(
-            Assert.throws(() => Schema.Record(Schema.Literals(keys), Schema.String), Error).message,
-            /Duplicate identifier/
-          )
-          Assert.match(
-            Assert.throws(() => Schema.Record(Schema.Enum({ first: keys[0], second: keys[1] }), Schema.String), Error)
-              .message,
+          assert.throws(() => Schema.Record(Schema.Literals(keys), Schema.String), /Duplicate identifier/)
+          assert.throws(
+            () => Schema.Record(Schema.Enum({ first: keys[0], second: keys[1] }), Schema.String),
             /Duplicate identifier/
           )
         }
@@ -4769,7 +4760,7 @@ Expected a value between -2147483648 and 2147483647`
           Schema.String
         )
         const names = ["a", "b", 1, "01", "Symbol(key)", first, second]
-        Assert.equals(schema.ast.propertySignatures.map((property) => property.name), names)
+        deepStrictEqual(schema.ast.propertySignatures.map((property) => property.name), names)
       })
 
       it("Record(Literals, Number)", async () => {
@@ -4920,10 +4911,10 @@ Expected a value between -2147483648 and 2147483647`
       class B extends Schema.Union([Schema.Boolean, Schema.String]) {}
       const b = B.mapMembers((members) => members)
       const a = A.mapMembers((members) => members)
-      Assert.strictEquals(a.members, A.members)
-      Assert.strictEquals(a.ast.options?.mode, "oneOf")
-      Assert.strictEquals(b.members, B.members)
-      Assert.strictEquals(b.ast.options, undefined)
+      strictEqual(a.members, A.members)
+      strictEqual(a.ast.options?.mode, "oneOf")
+      strictEqual(b.members, B.members)
+      strictEqual(b.ast.options, undefined)
     })
 
     it("empty", async () => {
@@ -4968,7 +4959,7 @@ Expected a value between -2147483648 and 2147483647`
       const schema = Schema.Union([Schema.String, Schema.Number])
       const asserts = new TestSchema.Asserts(schema)
 
-      Assert.equals(schema.members, [Schema.String, Schema.Number])
+      deepStrictEqual(schema.members, [Schema.String, Schema.Number])
 
       const decoding = asserts.decoding()
       await decoding.succeed("a")
@@ -5201,10 +5192,10 @@ Expected a value between -2147483648 and 2147483647`
       ).decoding()
 
       await decoding.succeed("a", "a")
-      Assert.strictEquals(decodingEvaluations, 0)
+      strictEqual(decodingEvaluations, 0)
       await decoding.succeed("b", "b")
       await decoding.succeed("c", "c")
-      Assert.strictEquals(decodingEvaluations, 1)
+      strictEqual(decodingEvaluations, 1)
 
       let encodingEvaluations = 0
       const encodingSuspended = Schema.suspend(() => {
@@ -5216,7 +5207,7 @@ Expected a value between -2147483648 and 2147483647`
       ).encoding()
 
       await encoding.succeed("a", "a")
-      Assert.strictEquals(encodingEvaluations, 0)
+      strictEqual(encodingEvaluations, 0)
 
       let oneOfEvaluations = 0
       const oneOfSuspended = Schema.suspend(() => {
@@ -5228,7 +5219,7 @@ Expected a value between -2147483648 and 2147483647`
       ).decoding()
 
       await oneOf.fail("a", "Expected exactly one member to match")
-      Assert.strictEquals(oneOfEvaluations, 1)
+      strictEqual(oneOfEvaluations, 1)
     })
 
     it("does not force a recursive suspended member after an earlier success", async () => {
@@ -5242,7 +5233,7 @@ Expected a value between -2147483648 and 2147483647`
 
       const decoding = new TestSchema.Asserts(recursive).decoding()
       await decoding.succeed("end", "end")
-      Assert.strictEquals(evaluations, 0)
+      strictEqual(evaluations, 0)
     })
 
     it.effect("does not start later members after an asynchronous success", () =>
@@ -5274,10 +5265,10 @@ Expected a value between -2147483648 and 2147483647`
 
         yield* Deferred.await(firstStarted)
         yield* Effect.yieldNow
-        Assert.strictEquals(secondCalls, 0)
+        strictEqual(secondCalls, 0)
         yield* Deferred.succeed(firstLatch, undefined)
-        Assert.strictEquals(yield* Fiber.join(fiber), "first")
-        Assert.strictEquals(secondCalls, 0)
+        strictEqual(yield* Fiber.join(fiber), "first")
+        strictEqual(secondCalls, 0)
       }))
 
     it.effect("starts the next member only after an asynchronous failure", () =>
@@ -5309,10 +5300,10 @@ Expected a value between -2147483648 and 2147483647`
 
         yield* Deferred.await(firstStarted)
         yield* Effect.yieldNow
-        Assert.strictEquals(secondCalls, 0)
+        strictEqual(secondCalls, 0)
         yield* Deferred.succeed(firstLatch, undefined)
-        Assert.strictEquals(yield* Fiber.join(fiber), "second")
-        Assert.strictEquals(secondCalls, 1)
+        strictEqual(yield* Fiber.join(fiber), "second")
+        strictEqual(secondCalls, 1)
       }))
 
     it(`mode: "oneOf" succeeds on each execution of the same suspended decode effect`, () => {
@@ -5323,8 +5314,8 @@ Expected a value between -2147483648 and 2147483647`
       const schema = Schema.Union([first, Schema.String.check(Schema.isMinLength(5))], { mode: "oneOf" })
       const effect = SchemaParser.decodeUnknownEffect(schema)("a")
 
-      Assert.strictEquals(Effect.runSync(effect), "a")
-      Assert.strictEquals(Effect.runSync(effect), "a")
+      strictEqual(Effect.runSync(effect), "a")
+      strictEqual(Effect.runSync(effect), "a")
     })
 
     it(`mode: "anyOf" does not reuse a previous success when all members now fail`, () => {
@@ -5340,9 +5331,9 @@ Expected a value between -2147483648 and 2147483647`
       const schema = Schema.Union([first, Schema.String.check(Schema.isMinLength(5))])
       const effect = SchemaParser.decodeUnknownEffect(schema)("a")
 
-      Assert.strictEquals(Effect.runSync(effect), "a")
+      strictEqual(Effect.runSync(effect), "a")
       succeeds = false
-      Assert.strictEquals(Effect.runSync(Effect.flip(effect))._tag, "AnyOf")
+      strictEqual(Effect.runSync(Effect.flip(effect))._tag, "AnyOf")
     })
 
     it.effect(`mode: "oneOf" detects asynchronous successes in member order`, () =>
@@ -5376,20 +5367,20 @@ Expected a value between -2147483648 and 2147483647`
 
         yield* Deferred.await(firstStarted)
         yield* Effect.yieldNow
-        Assert.strictEquals(secondCalls, 0)
+        strictEqual(secondCalls, 0)
         yield* Deferred.succeed(firstLatch, undefined)
         const exit = yield* Fiber.join(fiber)
-        Assert.strictEquals(secondCalls, 1)
-        Assert.strictEquals(exit._tag, "Failure")
+        strictEqual(secondCalls, 1)
+        strictEqual(exit._tag, "Failure")
         if (exit._tag === "Failure") {
           const reason = exit.cause.reasons[0]
-          Assert.strictEquals(reason._tag, "Fail")
+          strictEqual(reason._tag, "Fail")
           if (reason._tag === "Fail") {
-            Assert.isTrue(Schema.isSchemaError(reason.error))
+            assertTrue(Schema.isSchemaError(reason.error))
             if (Schema.isSchemaError(reason.error)) {
-              Assert.strictEquals(reason.error.issue._tag, "OneOf")
+              strictEqual(reason.error.issue._tag, "OneOf")
               if (reason.error.issue._tag === "OneOf") {
-                Assert.equals(reason.error.issue.successes, [first.ast, second.ast])
+                deepStrictEqual(reason.error.issue.successes, [first.ast, second.ast])
               }
             }
           }
@@ -5507,40 +5498,40 @@ Expected a value between -2147483648 and 2147483647`
 
   describe("TupleWithRest", () => {
     it("A required element cannot follow an optional element", () => {
-      Assert.strictEquals(
-        Assert.throws(() =>
+      throws(
+        () =>
           Schema.TupleWithRest(
             Schema.Tuple([Schema.optionalKey(Schema.String)]),
             [Schema.Boolean, Schema.String]
-          ), Error).message,
-        "A required element cannot follow an optional element. ts(1257)"
+          ),
+        new Error("A required element cannot follow an optional element. ts(1257)")
       )
-      Assert.strictEquals(
-        Assert.throws(() =>
+      throws(
+        () =>
           Schema.TupleWithRest(
             Schema.Tuple([Schema.optional(Schema.String)]),
             [Schema.Boolean, Schema.String]
-          ), Error).message,
-        "A required element cannot follow an optional element. ts(1257)"
+          ),
+        new Error("A required element cannot follow an optional element. ts(1257)")
       )
     })
 
     it("An optional element cannot follow a rest element", () => {
-      Assert.strictEquals(
-        Assert.throws(() =>
+      throws(
+        () =>
           Schema.TupleWithRest(
             Schema.Tuple([]),
             [Schema.Boolean, Schema.optionalKey(Schema.String)]
-          ), Error).message,
-        "An optional element cannot follow a rest element. ts(1266)"
+          ),
+        new Error("An optional element cannot follow a rest element. ts(1266)")
       )
-      Assert.strictEquals(
-        Assert.throws(() =>
+      throws(
+        () =>
           Schema.TupleWithRest(
             Schema.Tuple([]),
             [Schema.Boolean, Schema.optional(Schema.String)]
-          ), Error).message,
-        "An optional element cannot follow a rest element. ts(1266)"
+          ),
+        new Error("An optional element cannot follow a rest element. ts(1266)")
       )
     })
 
@@ -5636,37 +5627,31 @@ Expected a value between -2147483648 and 2147483647`
         const first = Schema.Record(Schema.Literal(keys[0]), Schema.String)
         for (const value of [Schema.String, Schema.FiniteFromString]) {
           const second = Schema.Record(Schema.Literal(keys[1]), value)
-          Assert.match(
-            Assert.throws(() => Schema.StructWithRest(first, [second]), Error).message,
-            /Duplicate identifier/
-          )
-          Assert.match(
-            Assert.throws(() => Schema.StructWithRest(Schema.Struct({}), [first, second]), Error).message,
-            /Duplicate identifier/
-          )
+          assert.throws(() => Schema.StructWithRest(first, [second]), /Duplicate identifier/)
+          assert.throws(() => Schema.StructWithRest(Schema.Struct({}), [first, second]), /Duplicate identifier/)
         }
       }
     })
 
     it("should throw an error if there are duplicate property signatures", () => {
-      Assert.strictEquals(
-        Assert.throws(() =>
+      throws(
+        () =>
           Schema.StructWithRest(
             Schema.Struct({ a: Schema.String }),
             [Schema.Record(Schema.Literals(["a", "b"]), Schema.Number)]
-          ), Error).message,
-        `Duplicate identifier: "a". ts(2300)`
+          ),
+        new Error(`Duplicate identifier: "a". ts(2300)`)
       )
     })
 
     it("should throw an error if there are encodings", () => {
-      Assert.strictEquals(
-        Assert.throws(() =>
+      throws(
+        () =>
           Schema.StructWithRest(
             Schema.Struct({}).pipe(Schema.encodeTo(Schema.Struct({}))),
             [Schema.Record(Schema.String, Schema.Number)]
-          ), Error).message,
-        `StructWithRest does not support encodings`
+          ),
+        new Error(`StructWithRest does not support encodings`)
       )
     })
 
@@ -5734,14 +5719,14 @@ Expected a value between -2147483648 and 2147483647`
       const input = { fixed: 0, a: 1, b: 2 }
       const expected = { fixed: 0, a: 1 }
 
-      Assert.equals(Schema.decodeUnknownSync(schema)(input, { onExcessProperty: "ignore" }), expected)
-      Assert.equals(Schema.encodeUnknownSync(schema)(input, { onExcessProperty: "ignore" }), expected)
-      Assert.strictEquals(
-        Assert.throws(() => Schema.decodeUnknownSync(schema)(input, { onExcessProperty: "error" }), Error).message,
+      deepStrictEqual(Schema.decodeUnknownSync(schema)(input, { onExcessProperty: "ignore" }), expected)
+      deepStrictEqual(Schema.encodeUnknownSync(schema)(input, { onExcessProperty: "ignore" }), expected)
+      throws(
+        () => Schema.decodeUnknownSync(schema)(input, { onExcessProperty: "error" }),
         `Expected no excess property\n  at ["b"]`
       )
-      Assert.strictEquals(
-        Assert.throws(() => Schema.encodeUnknownSync(schema)(input, { onExcessProperty: "error" }), Error).message,
+      throws(
+        () => Schema.encodeUnknownSync(schema)(input, { onExcessProperty: "error" }),
         `Expected no excess property\n  at ["b"]`
       )
     })
@@ -5903,10 +5888,10 @@ Expected a value between -2147483648 and 2147483647`
       const asserts = new TestSchema.Asserts(schema)
       for (const input of ["a\uD800b", "a\uDC00b"]) {
         await asserts.encoding().fail(input, "Expected a well-formed Unicode string")
-        Assert.isTrue(Schema.is(schema)(input))
+        assert.isTrue(Schema.is(schema)(input))
       }
       const text = "😀\uFFFD"
-      Assert.strictEquals(Schema.decodeSync(schema)(Schema.encodeSync(schema)(text)), text)
+      assert.strictEqual(Schema.decodeSync(schema)(Schema.encodeSync(schema)(text)), text)
     })
   }
 
@@ -6169,8 +6154,8 @@ Expected a value between -2147483648 and 2147483647`
     const schema = Schema.ReadonlySet(Schema.FiniteFromString)
     const asserts = new TestSchema.Asserts(schema)
 
-    Assert.strictEquals(schema.value, Schema.FiniteFromString)
-    Assert.strictEquals(schema.annotate({}).value, Schema.FiniteFromString)
+    strictEqual(schema.value, Schema.FiniteFromString)
+    strictEqual(schema.annotate({}).value, Schema.FiniteFromString)
 
     if (verifyGeneration) {
       asserts.arbitrary().verifyGeneration()
@@ -6190,8 +6175,8 @@ Expected a value between -2147483648 and 2147483647`
     const schema = Schema.HashSet(Schema.FiniteFromString)
     const asserts = new TestSchema.Asserts(schema)
 
-    Assert.strictEquals(schema.value, Schema.FiniteFromString)
-    Assert.strictEquals(schema.annotate({}).value, Schema.FiniteFromString)
+    strictEqual(schema.value, Schema.FiniteFromString)
+    strictEqual(schema.annotate({}).value, Schema.FiniteFromString)
 
     if (verifyGeneration) {
       asserts.arbitrary().verifyGeneration()
@@ -6214,8 +6199,8 @@ Expected a value between -2147483648 and 2147483647`
     const schema = Schema.Chunk(Schema.FiniteFromString)
     const asserts = new TestSchema.Asserts(schema)
 
-    Assert.strictEquals(schema.value, Schema.FiniteFromString)
-    Assert.strictEquals(schema.annotate({}).value, Schema.FiniteFromString)
+    strictEqual(schema.value, Schema.FiniteFromString)
+    strictEqual(schema.annotate({}).value, Schema.FiniteFromString)
 
     if (verifyGeneration) {
       asserts.arbitrary().verifyGeneration()
@@ -6238,10 +6223,10 @@ Expected a value between -2147483648 and 2147483647`
     const schema = Schema.ReadonlyMap(Schema.String, Schema.FiniteFromString)
     const asserts = new TestSchema.Asserts(schema)
 
-    Assert.strictEquals(schema.key, Schema.String)
-    Assert.strictEquals(schema.annotate({}).key, Schema.String)
-    Assert.strictEquals(schema.value, Schema.FiniteFromString)
-    Assert.strictEquals(schema.annotate({}).value, Schema.FiniteFromString)
+    strictEqual(schema.key, Schema.String)
+    strictEqual(schema.annotate({}).key, Schema.String)
+    strictEqual(schema.value, Schema.FiniteFromString)
+    strictEqual(schema.annotate({}).value, Schema.FiniteFromString)
 
     if (verifyGeneration) {
       asserts.arbitrary().verifyGeneration()
@@ -6264,10 +6249,10 @@ Expected a value between -2147483648 and 2147483647`
     const schema = Schema.HashMap(Schema.String, Schema.FiniteFromString)
     const asserts = new TestSchema.Asserts(schema)
 
-    Assert.strictEquals(schema.key, Schema.String)
-    Assert.strictEquals(schema.annotate({}).key, Schema.String)
-    Assert.strictEquals(schema.value, Schema.FiniteFromString)
-    Assert.strictEquals(schema.annotate({}).value, Schema.FiniteFromString)
+    strictEqual(schema.key, Schema.String)
+    strictEqual(schema.annotate({}).key, Schema.String)
+    strictEqual(schema.value, Schema.FiniteFromString)
+    strictEqual(schema.annotate({}).value, Schema.FiniteFromString)
 
     if (verifyGeneration) {
       asserts.arbitrary().verifyGeneration()
@@ -6317,7 +6302,7 @@ Expected a value between -2147483648 and 2147483647`
     it("returns the original schema", () => {
       const schema = Schema.Struct({ a: Schema.String })
 
-      Assert.strictEquals(Schema.Opaque<{ readonly a: string }>()(schema), schema)
+      strictEqual(Schema.Opaque<{ readonly a: string }>()(schema), schema)
     })
 
     it("Struct", () => {
@@ -6326,8 +6311,8 @@ Expected a value between -2147483648 and 2147483647`
       const schema = A
 
       const instance = schema.make({ a: "a" })
-      Assert.strictEquals(instance.a, "a")
-      Assert.equals(A.fields, { a: Schema.String })
+      strictEqual(instance.a, "a")
+      deepStrictEqual(A.fields, { a: Schema.String })
     })
   })
 
@@ -6847,14 +6832,14 @@ Expected a value between -2147483648 and 2147483647`
       vi.unstubAllGlobals()
       vi.resetModules()
     })
-    Assert.isTrue(schema.is(schema.File)(new File([], "a.txt")))
+    assertTrue(schema.is(schema.File)(new File([], "a.txt")))
   })
 
   it("FormData guard", () => {
     const is = Schema.is(Schema.FormData)
-    Assert.isTrue(is(new FormData()))
+    assertTrue(is(new FormData()))
     for (const value of [undefined, null, {}, [], { append() {}, entries() {} }]) {
-      Assert.isFalse(is(value))
+      assertFalse(is(value))
     }
   })
 
@@ -6974,7 +6959,7 @@ Expected a value between -2147483648 and 2147483647`
       const input = { a: shared, b: shared, c: array, d: array }
       for (const schema of [Schema.fromFormData(Schema.Any), Schema.fromURLSearchParams(Schema.Any)]) {
         const encoded = yield* Schema.encodeUnknownEffect(schema)(input)
-        Assert.equals(Array.from(encoded.entries()), [
+        deepStrictEqual(Array.from(encoded.entries()), [
           ["a[name]", "Alice"],
           ["b[name]", "Alice"],
           ["c[0][name]", "Alice"],
@@ -7054,7 +7039,7 @@ Expected a value between -2147483648 and 2147483647`
     it("should expose the parts", () => {
       const parts = ["a", Schema.String] as const
       const schema = Schema.TemplateLiteral(parts)
-      Assert.equals(schema.parts, parts)
+      deepStrictEqual(schema.parts, parts)
     })
 
     it(`NonEmptyString + String`, async () => {
@@ -7068,24 +7053,20 @@ Expected a value between -2147483648 and 2147483647`
     it("rejects checks on Literal, Enum, TemplateLiteral, and Union parts", () => {
       const check = Schema.makeFilter(() => true)
 
-      Assert.strictEquals(
-        Assert.throws(() => Schema.TemplateLiteral([Schema.Literal("a").check(check)]), Error).message,
+      throws(
+        () => Schema.TemplateLiteral([Schema.Literal("a").check(check)]),
         "Invalid TemplateLiteral part Literal"
       )
-      Assert.strictEquals(
-        Assert.throws(() => Schema.TemplateLiteral([Schema.Enum({ A: "a" }).check(check)]), Error).message,
+      throws(
+        () => Schema.TemplateLiteral([Schema.Enum({ A: "a" }).check(check)]),
         "Invalid TemplateLiteral part Enum"
       )
-      Assert.strictEquals(
-        Assert.throws(() => Schema.TemplateLiteral([Schema.TemplateLiteral(["a"]).check(check)]), Error).message,
+      throws(
+        () => Schema.TemplateLiteral([Schema.TemplateLiteral(["a"]).check(check)]),
         "Invalid TemplateLiteral part TemplateLiteral"
       )
-      Assert.strictEquals(
-        Assert.throws(
-          () => Schema.TemplateLiteral([Schema.Union([Schema.Literal("a"), Schema.Literal("b")]).check(check)]),
-          Error
-        )
-          .message,
+      throws(
+        () => Schema.TemplateLiteral([Schema.Union([Schema.Literal("a"), Schema.Literal("b")]).check(check)]),
         "Invalid TemplateLiteral part Union"
       )
     })
@@ -7434,8 +7415,8 @@ Expected a value between -2147483648 and 2147483647`
     })
 
     it(`rejects "a" + transformation`, () => {
-      Assert.strictEquals(
-        Assert.throws(() => Schema.TemplateLiteral(["a", Schema.FiniteFromString]), Error).message,
+      throws(
+        () => Schema.TemplateLiteral(["a", Schema.FiniteFromString]),
         "TemplateLiteral parts cannot have an encoding at parts[1]"
       )
     })
@@ -7445,7 +7426,7 @@ Expected a value between -2147483648 and 2147483647`
     it("should expose the parts", () => {
       const parts = ["a", Schema.String] as const
       const schema = Schema.TemplateLiteralParser(parts)
-      Assert.equals(schema.parts, parts)
+      deepStrictEqual(schema.parts, parts)
     })
 
     it("preserves greedy segmentation at repeated literal anchors", async () => {
@@ -7665,14 +7646,14 @@ Expected a value between -2147483648 and 2147483647`
         }
         const instance = new A({ a: "a" })
 
-        Assert.strictEquals(A.make(instance), instance)
-        Assert.strictEquals(SchemaParser.make(A)(instance), instance)
-        Assert.strictEquals(Option.getOrThrow(A.makeOption(instance)), instance)
-        Assert.strictEquals(yield* A.makeEffect(instance), instance)
-        Assert.strictEquals(constructions, 1)
+        assert.strictEqual(A.make(instance), instance)
+        assert.strictEqual(SchemaParser.make(A)(instance), instance)
+        assert.strictEqual(Option.getOrThrow(A.makeOption(instance)), instance)
+        assert.strictEqual(yield* A.makeEffect(instance), instance)
+        assert.strictEqual(constructions, 1)
 
-        Assert.notStrictEquals(new A(instance), instance)
-        Assert.strictEquals(constructions, 2)
+        assert.notStrictEqual(new A(instance), instance)
+        assert.strictEqual(constructions, 2)
       }))
 
     it("make applies defaults, source checks, and the constructor once", () => {
@@ -7694,11 +7675,11 @@ Expected a value between -2147483648 and 2147483647`
 
       const instance = A.make({})
 
-      Assert.instanceOf(instance, A)
-      Assert.strictEquals(instance.a, "default")
-      Assert.strictEquals(defaults, 1)
-      Assert.strictEquals(checks, 1)
-      Assert.strictEquals(constructions, 1)
+      assert.instanceOf(instance, A)
+      assert.strictEqual(instance.a, "default")
+      assert.strictEqual(defaults, 1)
+      assert.strictEqual(checks, 1)
+      assert.strictEqual(constructions, 1)
     })
 
     it("make preserves constructor defects", () => {
@@ -7709,15 +7690,17 @@ Expected a value between -2147483648 and 2147483647`
         })()
       }
 
-      const error = Assert.throws(() => A.make({ a: "a" }), Error)
-      Assert.equals(error.cause, Cause.die(defect))
+      throws(() => A.make({ a: "a" }), (error) => {
+        assertTrue(error instanceof Error)
+        assert.deepStrictEqual(error.cause, Cause.die(defect))
+      })
     })
 
     it("make with void input", () => {
       class A extends Schema.Class<A>("A")({}) {}
-      Assert.equals(A.make(), new A())
-      Assert.some(A.makeOption(), new A())
-      Assert.equals(Effect.runSync(A.makeEffect()), new A())
+      deepStrictEqual(A.make(), new A())
+      deepStrictEqual(A.makeOption(), Option.some(new A()))
+      deepStrictEqual(Effect.runSync(A.makeEffect()), new A())
     })
 
     it("decoding validates the class struct once", () => {
@@ -7732,8 +7715,8 @@ Expected a value between -2147483648 and 2147483647`
 
       const instance = Schema.decodeUnknownSync(A)({ a: "a" })
 
-      Assert.isTrue(instance instanceof A)
-      Assert.strictEquals(checks, 1)
+      assertTrue(instance instanceof A)
+      strictEqual(checks, 1)
     })
 
     it("make validates an existing nested Class once", () => {
@@ -7747,8 +7730,8 @@ Expected a value between -2147483648 and 2147483647`
       })
       const instance = A.make({ a: "a" })
 
-      Assert.strictEquals(schema.make({ a: instance }).a, instance)
-      Assert.strictEquals(checks, 1)
+      strictEqual(schema.make({ a: instance }).a, instance)
+      strictEqual(checks, 1)
     })
 
     it("make validates a nested Class source and output once", () => {
@@ -7767,16 +7750,16 @@ Expected a value between -2147483648 and 2147483647`
         }))
       })
 
-      Assert.isTrue(schema.make({ a: { a: "a" } }).a instanceof A)
-      Assert.strictEquals(sourceChecks, 1)
-      Assert.strictEquals(classChecks, 1)
+      assertTrue(schema.make({ a: { a: "a" } }).a instanceof A)
+      strictEqual(sourceChecks, 1)
+      strictEqual(classChecks, 1)
     })
 
     it("make allows an optional nested Class to be omitted", () => {
       class A extends Schema.Class<A>("A")({ a: Schema.String }) {}
       const schema = Schema.Struct({ a: Schema.optionalKey(A) })
 
-      Assert.equals(schema.make({}), {})
+      deepStrictEqual(schema.make({}), {})
     })
 
     it("make applies constructor defaults only at a field occurrence", () => {
@@ -7790,13 +7773,13 @@ Expected a value between -2147483648 and 2147483647`
       const field = Schema.Struct({ value: defaulted })
       const unionMember = Schema.Struct({ value: Schema.Union([defaulted, Schema.Number]) })
 
-      Assert.isNone(defaulted.makeOption(undefined as any))
-      Assert.strictEquals(defaults, 0)
-      Assert.equals(field.make({}), { value: "default" })
-      Assert.strictEquals(defaults, 1)
-      Assert.isNone(unionMember.makeOption({} as any))
-      Assert.isNone(unionMember.makeOption({ value: undefined } as any))
-      Assert.strictEquals(defaults, 1)
+      deepStrictEqual(defaulted.makeOption(undefined as any), Option.none())
+      strictEqual(defaults, 0)
+      deepStrictEqual(field.make({}), { value: "default" })
+      strictEqual(defaults, 1)
+      deepStrictEqual(unionMember.makeOption({} as any), Option.none())
+      deepStrictEqual(unionMember.makeOption({ value: undefined } as any), Option.none())
+      strictEqual(defaults, 1)
     })
 
     it("suspend before initialization", async () => {
@@ -7820,20 +7803,20 @@ Expected a value between -2147483648 and 2147483647`
       const nested = Schema.Struct({ value: A })
       const annotated = A.annotate({ title: "Annotated" })
       const rebuilt = A.rebuild(A.ast)
-      Assert.strictEquals(nested.ast.propertySignatures[0].type, A.ast)
-      Assert.strictEquals(annotated.from, rebuilt.from)
-      Assert.strictEquals(annotated.to, rebuilt.to)
-      Assert.strictEquals(rebuilt.to.ast.encoding, undefined)
+      strictEqual(nested.ast.propertySignatures[0].type, A.ast)
+      strictEqual(annotated.from, rebuilt.from)
+      strictEqual(annotated.to, rebuilt.to)
+      strictEqual(rebuilt.to.ast.encoding, undefined)
       const value = Schema.decodeUnknownSync(annotated)({ a: "1" })
-      Assert.isTrue(value instanceof A)
-      Assert.strictEquals(value.a, 1)
+      assertTrue(value instanceof A)
+      strictEqual(value.a, 1)
     })
 
     it("should set the identifier annotation", () => {
       class A extends Schema.Class<A>("A")({
         a: Schema.String
       }) {}
-      Assert.strictEquals(A.ast.annotations?.identifier, "A")
+      strictEqual(A.ast.annotations?.identifier, "A")
     })
 
     describe("should be compatible with `immer`", () => {
@@ -7851,10 +7834,10 @@ Expected a value between -2147483648 and 2147483647`
           }
         })
 
-        Assert.isTrue(modified instanceof A)
-        Assert.strictEquals(modified.a?.b, 2)
-        Assert.strictEquals(modified.c, 2)
-        Assert.strictEquals(a.a?.b, 1)
+        assertTrue(modified instanceof A)
+        strictEqual(modified.a?.b, 2)
+        strictEqual(modified.c, 2)
+        strictEqual(a.a?.b, 1)
       })
 
       it("Equality", () => {
@@ -7869,8 +7852,8 @@ Expected a value between -2147483648 and 2147483647`
         const a2 = produce(a, (draft) => {
           draft.a = "a1"
         })
-        Assert.isTrue(Equal.equals(a1, new A({ a: "a1" })))
-        Assert.isTrue(Equal.equals(a1, a2))
+        assertTrue(Equal.equals(a1, new A({ a: "a1" })))
+        assertTrue(Equal.equals(a1, a2))
       })
     })
 
@@ -7879,7 +7862,7 @@ Expected a value between -2147483648 and 2147483647`
         a: Schema.String
       }) {}
       const schema = A.mapFields((fields) => ({ ...fields, b: Schema.Number }))
-      Assert.equals(schema.fields, { a: Schema.String, b: Schema.Number })
+      deepStrictEqual(schema.fields, { a: Schema.String, b: Schema.Number })
     })
 
     it("Struct with nested Class", async () => {
@@ -7917,10 +7900,10 @@ Expected a value between -2147483648 and 2147483647`
       class UnionTable extends Schema.Class<UnionTable>("UnionTable")({ rows: Schema.Array(Schema.Union([Row])) }) {}
       const row = Row.make({ value: "a" })
 
-      Assert.strictEquals(DirectTable.make({ rows: [row] }).rows[0], row)
-      Assert.strictEquals(UnionTable.make({ rows: [row] }).rows[0], row)
-      Assert.isNone(DirectTable.makeOption({ rows: [{ value: 1 } as any] }))
-      Assert.isNone(UnionTable.makeOption({ rows: [{ value: 1 } as any] }))
+      strictEqual(DirectTable.make({ rows: [row] }).rows[0], row)
+      strictEqual(UnionTable.make({ rows: [row] }).rows[0], row)
+      deepStrictEqual(DirectTable.makeOption({ rows: [{ value: 1 } as any] }), Option.none())
+      deepStrictEqual(UnionTable.makeOption({ rows: [{ value: 1 } as any] }), Option.none())
     })
 
     it("make constructs nested Class instances with and without Union", () => {
@@ -7928,8 +7911,8 @@ Expected a value between -2147483648 and 2147483647`
       const direct = Schema.Struct({ a: A })
       const union = Schema.Struct({ a: Schema.Union([A]) })
 
-      Assert.isTrue(direct.make({ a: { a: "a" } }).a instanceof A)
-      Assert.isTrue(union.make({ a: { a: "a" } }).a instanceof A)
+      assertTrue(direct.make({ a: { a: "a" } }).a instanceof A)
+      assertTrue(union.make({ a: { a: "a" } }).a instanceof A)
     })
 
     it("make selects the first TaggedClass Union member when the tag is defaulted", () => {
@@ -7937,7 +7920,7 @@ Expected a value between -2147483648 and 2147483647`
       class B extends Schema.TaggedClass<B>()("B", { a: Schema.String }) {}
       const schema = Schema.Union([A, B])
 
-      Assert.isTrue(schema.make({ a: "a" } as any) instanceof A)
+      assertTrue(schema.make({ a: "a" } as any) instanceof A)
     })
 
     it("should be possible to define a class with a mutable field", async () => {
@@ -7956,7 +7939,7 @@ Expected a value between -2147483648 and 2147483647`
 
       const a = new A({ a: "a" })
       a.update()
-      Assert.strictEquals(a.a, "b")
+      strictEqual(a.a, "b")
     })
 
     it("Fields argument", async () => {
@@ -7968,24 +7951,24 @@ Expected a value between -2147483648 and 2147483647`
       const asserts = new TestSchema.Asserts(A)
 
       // should be a schema
-      Assert.isTrue(Schema.isSchema(A))
+      assertTrue(Schema.isSchema(A))
       // should expose the fields
-      Assert.equals(A.fields, { a: Schema.String })
+      deepStrictEqual(A.fields, { a: Schema.String })
       // should expose the identifier
-      Assert.strictEquals(A.identifier, "A")
+      strictEqual(A.identifier, "A")
 
-      Assert.strictEquals(A.name, "A")
+      strictEqual(A.name, "A")
 
-      Assert.isTrue(new A({ a: "a" }) instanceof A)
-      Assert.isTrue(A.make({ a: "a" }) instanceof A)
+      assertTrue(new A({ a: "a" }) instanceof A)
+      assertTrue(A.make({ a: "a" }) instanceof A)
 
       // test additional fields
-      Assert.strictEquals(new A({ a: "a" })._a, 1)
-      Assert.strictEquals(A.make({ a: "a" })._a, 1)
+      strictEqual(new A({ a: "a" })._a, 1)
+      strictEqual(A.make({ a: "a" })._a, 1)
 
       // test Equal.equals
-      Assert.isTrue(Equal.equals(new A({ a: "a" }), new A({ a: "a" })))
-      Assert.isFalse(Equal.equals(new A({ a: "a" }), new A({ a: "b" })))
+      assertTrue(Equal.equals(new A({ a: "a" }), new A({ a: "a" })))
+      assertFalse(Equal.equals(new A({ a: "a" }), new A({ a: "b" })))
 
       const make = asserts.make()
       await make.succeed(new A({ a: "a" }))
@@ -8024,24 +8007,24 @@ Expected a value between -2147483648 and 2147483647`
       const asserts = new TestSchema.Asserts(A)
 
       // should be a schema
-      Assert.isTrue(Schema.isSchema(A))
+      assertTrue(Schema.isSchema(A))
       // should expose the fields
-      Assert.equals(A.fields, { a: Schema.String })
+      deepStrictEqual(A.fields, { a: Schema.String })
       // should expose the identifier
-      Assert.strictEquals(A.identifier, "A")
+      strictEqual(A.identifier, "A")
 
-      Assert.strictEquals(A.name, "A")
+      strictEqual(A.name, "A")
 
-      Assert.isTrue(new A({ a: "a" }) instanceof A)
-      Assert.isTrue(A.make({ a: "a" }) instanceof A)
+      assertTrue(new A({ a: "a" }) instanceof A)
+      assertTrue(A.make({ a: "a" }) instanceof A)
 
       // test additional fields
-      Assert.strictEquals(new A({ a: "a" })._a, 1)
-      Assert.strictEquals(A.make({ a: "a" })._a, 1)
+      strictEqual(new A({ a: "a" })._a, 1)
+      strictEqual(A.make({ a: "a" })._a, 1)
 
       // test Equal.equals
-      Assert.isTrue(Equal.equals(new A({ a: "a" }), new A({ a: "a" })))
-      Assert.isFalse(Equal.equals(new A({ a: "a" }), new A({ a: "b" })))
+      assertTrue(Equal.equals(new A({ a: "a" }), new A({ a: "a" })))
+      assertFalse(Equal.equals(new A({ a: "a" }), new A({ a: "b" })))
 
       const make = asserts.make()
       await make.succeed(new A({ a: "a" }))
@@ -8078,8 +8061,8 @@ Expected a value between -2147483648 and 2147483647`
 
       const instance = new A({ a: "a", extra: "extra" } as any)
 
-      Assert.strictEquals(instance.a, "a")
-      Assert.isFalse("extra" in instance)
+      strictEqual(instance.a, "a")
+      assertFalse("extra" in instance)
     })
 
     it("constructor strips excess properties with explicit ignore", () => {
@@ -8091,8 +8074,8 @@ Expected a value between -2147483648 and 2147483647`
         parseOptions: { onExcessProperty: "ignore" }
       })
 
-      Assert.strictEquals(instance.a, "a")
-      Assert.isFalse("extra" in instance)
+      strictEqual(instance.a, "a")
+      assertFalse("extra" in instance)
     })
 
     it("constructor rejects excess properties when requested", () => {
@@ -8100,7 +8083,7 @@ Expected a value between -2147483648 and 2147483647`
         a: Schema.String
       }) {}
 
-      Assert.throws(() =>
+      throws(() =>
         new A({ a: "a", extra: "extra" } as any, {
           parseOptions: { onExcessProperty: "error" }
         })
@@ -8115,11 +8098,11 @@ Expected a value between -2147483648 and 2147483647`
       const Annotated = A.annotate({})
 
       // should be a schema
-      Assert.isTrue(Schema.isSchema(Annotated))
+      assertTrue(Schema.isSchema(Annotated))
       // should expose the fields
-      Assert.equals(Annotated.from.fields, { a: Schema.String })
+      deepStrictEqual(Annotated.from.fields, { a: Schema.String })
 
-      Assert.isTrue(Annotated.make(new A({ a: "a" })) instanceof A)
+      assertTrue(Annotated.make(new A({ a: "a" })) instanceof A)
     })
 
     describe("extend", () => {
@@ -8138,15 +8121,15 @@ Expected a value between -2147483648 and 2147483647`
 
         const instance = new B({ a: "a", b: 2 })
 
-        Assert.isTrue(instance instanceof A)
-        Assert.isTrue(B.make({ a: "a", b: 2 }) instanceof A)
-        Assert.isTrue(instance instanceof B)
-        Assert.isTrue(B.make({ a: "a", b: 2 }) instanceof B)
+        assertTrue(instance instanceof A)
+        assertTrue(B.make({ a: "a", b: 2 }) instanceof A)
+        assertTrue(instance instanceof B)
+        assertTrue(B.make({ a: "a", b: 2 }) instanceof B)
 
-        Assert.strictEquals(instance.a, "a")
-        Assert.strictEquals(instance._a, 1)
-        Assert.strictEquals(instance.b, 2)
-        Assert.strictEquals(instance._b, 2)
+        strictEqual(instance.a, "a")
+        strictEqual(instance._a, 1)
+        strictEqual(instance.b, 2)
+        strictEqual(instance._b, 2)
 
         const make = asserts.make()
         await make.succeed(new B({ a: "a", b: 2 }))
@@ -8178,9 +8161,9 @@ Expected a value between -2147483648 and 2147483647`
 
         const instance = Schema.decodeUnknownSync(B)({ a: "a", b: 1 })
 
-        Assert.isTrue(instance instanceof B)
-        Assert.strictEquals(baseChecks, 1)
-        Assert.strictEquals(extensionChecks, 1)
+        assertTrue(instance instanceof B)
+        strictEqual(baseChecks, 1)
+        strictEqual(extensionChecks, 1)
       })
 
       it("constructor preserves subclass fields while ignoring excess properties by default", () => {
@@ -8193,9 +8176,9 @@ Expected a value between -2147483648 and 2147483647`
 
         const instance = new B({ a: "a", b: 2, extra: "extra" } as any)
 
-        Assert.strictEquals(instance.a, "a")
-        Assert.strictEquals(instance.b, 2)
-        Assert.isFalse("extra" in instance)
+        strictEqual(instance.a, "a")
+        strictEqual(instance.b, 2)
+        assertFalse("extra" in instance)
       })
 
       it("constructor keeps subclass fields and strips excess properties with explicit ignore", () => {
@@ -8210,9 +8193,9 @@ Expected a value between -2147483648 and 2147483647`
           parseOptions: { onExcessProperty: "ignore" }
         })
 
-        Assert.strictEquals(instance.a, "a")
-        Assert.strictEquals(instance.b, 2)
-        Assert.isFalse("extra" in instance)
+        strictEqual(instance.a, "a")
+        strictEqual(instance.b, 2)
+        assertFalse("extra" in instance)
       })
 
       it("constructor does not treat subclass fields as excess properties", () => {
@@ -8227,10 +8210,10 @@ Expected a value between -2147483648 and 2147483647`
           parseOptions: { onExcessProperty: "error" }
         })
 
-        Assert.strictEquals(instance.a, "a")
-        Assert.strictEquals(instance.b, 2)
+        strictEqual(instance.a, "a")
+        strictEqual(instance.b, 2)
 
-        Assert.throws(() =>
+        throws(() =>
           new B({ a: "a", b: 2, extra: "extra" } as any, {
             parseOptions: { onExcessProperty: "error" }
           })
@@ -8265,7 +8248,7 @@ Expected a value between -2147483648 and 2147483647`
         class B extends A.extend<B, typeof A>("B")({
           b: Schema.Number
         }) {}
-        Assert.strictEquals(B.aStatic, "value")
+        strictEqual(B.aStatic, "value")
       })
     })
   })
@@ -8273,16 +8256,16 @@ Expected a value between -2147483648 and 2147483647`
   describe("TaggedClass", () => {
     it("make with void input", () => {
       class A extends Schema.TaggedClass<A>()("A", {}) {}
-      Assert.equals(A.make(), new A())
-      Assert.some(A.makeOption(), new A())
-      Assert.equals(Effect.runSync(A.makeEffect()), new A())
+      deepStrictEqual(A.make(), new A())
+      deepStrictEqual(A.makeOption(), Option.some(new A()))
+      deepStrictEqual(Effect.runSync(A.makeEffect()), new A())
     })
 
     it("explicit identifier", async () => {
       class A extends Schema.TaggedClass<A>("B")("A", {
         a: Schema.String
       }) {}
-      Assert.strictEquals(A.identifier, "B")
+      strictEqual(A.identifier, "B")
     })
 
     it("fields argument", async () => {
@@ -8291,14 +8274,14 @@ Expected a value between -2147483648 and 2147483647`
       }) {}
       const asserts = new TestSchema.Asserts(A)
 
-      Assert.isTrue(Schema.isSchema(A))
-      Assert.equals(Object.keys(A.fields).sort(), ["_tag", "a"])
-      Assert.strictEquals(A.identifier, "A")
+      assertTrue(Schema.isSchema(A))
+      deepStrictEqual(Object.keys(A.fields).sort(), ["_tag", "a"])
+      strictEqual(A.identifier, "A")
 
       const instance = new A({ a: "a" })
-      Assert.strictEquals(instance._tag, "A")
-      Assert.strictEquals(instance.a, "a")
-      Assert.isTrue(instance instanceof A)
+      strictEqual(instance._tag, "A")
+      strictEqual(instance.a, "a")
+      assertTrue(instance instanceof A)
 
       const make = asserts.make()
       await make.succeed(new A({ a: "a" }))
@@ -8318,9 +8301,9 @@ Expected a value between -2147483648 and 2147483647`
 
       const instance = new A({ a: "a", extra: "extra" } as any)
 
-      Assert.strictEquals(instance._tag, "A")
-      Assert.strictEquals(instance.a, "a")
-      Assert.isFalse("extra" in instance)
+      strictEqual(instance._tag, "A")
+      strictEqual(instance.a, "a")
+      assertFalse("extra" in instance)
     })
 
     it("Struct argument", async () => {
@@ -8357,20 +8340,20 @@ Expected a value between -2147483648 and 2147483647`
 
       const instance = new B({ a: "a", b: 2, extra: "extra" } as any)
 
-      Assert.strictEquals(instance._tag, "A")
-      Assert.strictEquals(instance.a, "a")
-      Assert.strictEquals(instance.b, 2)
-      Assert.isFalse("extra" in instance)
+      strictEqual(instance._tag, "A")
+      strictEqual(instance.a, "a")
+      strictEqual(instance.b, 2)
+      assertFalse("extra" in instance)
 
       const strictInstance = new B({ a: "a", b: 2 }, {
         parseOptions: { onExcessProperty: "error" }
       })
 
-      Assert.strictEquals(strictInstance._tag, "A")
-      Assert.strictEquals(strictInstance.a, "a")
-      Assert.strictEquals(strictInstance.b, 2)
+      strictEqual(strictInstance._tag, "A")
+      strictEqual(strictInstance.a, "a")
+      strictEqual(strictInstance.b, 2)
 
-      Assert.throws(() =>
+      throws(() =>
         new B({ a: "a", b: 2, extra: "extra" } as any, {
           parseOptions: { onExcessProperty: "error" }
         })
@@ -8388,7 +8371,7 @@ Expected a value between -2147483648 and 2147483647`
         for (const ErrorClass of [Untagged, Tagged]) {
           const makeErrorAtCallsite = () => ErrorClass.make({ message: "failure" })
           const error = makeErrorAtCallsite()
-          Assert.includes(error.stack!, "makeErrorAtCallsite")
+          assert.include(error.stack, "makeErrorAtCallsite")
         }
       } finally {
         Error.stackTraceLimit = limit
@@ -8397,9 +8380,9 @@ Expected a value between -2147483648 and 2147483647`
 
     it("make with void input", () => {
       class E extends Schema.Error<E>("E")({}) {}
-      Assert.equals(E.make(), new E())
-      Assert.some(E.makeOption(), new E())
-      Assert.equals(Effect.runSync(E.makeEffect()), new E())
+      deepStrictEqual(E.make(), new E())
+      deepStrictEqual(E.makeOption(), Option.some(new E()))
+      deepStrictEqual(Effect.runSync(E.makeEffect()), new E())
     })
 
     it("fields argument", async () => {
@@ -8410,9 +8393,9 @@ Expected a value between -2147483648 and 2147483647`
 
       const err = new E({ id: 1 })
 
-      Assert.strictEquals(String(err), `E`)
-      Assert.includes(err.stack!, "Schema.test.ts:")
-      Assert.strictEquals(err.id, 1)
+      strictEqual(String(err), `E`)
+      assertInclude(err.stack, "Schema.test.ts:")
+      strictEqual(err.id, 1)
 
       const make = asserts.make()
       await make.succeed(new E({ id: 1 }))
@@ -8429,10 +8412,10 @@ Expected a value between -2147483648 and 2147483647`
 
       const err = new E({ message: "boom", cause, code: 1, extra: "extra" } as any)
 
-      Assert.strictEquals(err.message, "boom")
-      Assert.strictEquals(err.cause, cause)
-      Assert.strictEquals(err.code, 1)
-      Assert.isFalse("extra" in err)
+      strictEqual(err.message, "boom")
+      strictEqual(err.cause, cause)
+      strictEqual(err.code, 1)
+      assertFalse("extra" in err)
     })
 
     it("constructor strips excess properties with explicit ignore", () => {
@@ -8445,9 +8428,9 @@ Expected a value between -2147483648 and 2147483647`
         parseOptions: { onExcessProperty: "ignore" }
       })
 
-      Assert.strictEquals(err.message, "boom")
-      Assert.strictEquals(err.code, 1)
-      Assert.isFalse("extra" in err)
+      strictEqual(err.message, "boom")
+      strictEqual(err.code, 1)
+      assertFalse("extra" in err)
     })
 
     it("Struct argument", async () => {
@@ -8458,9 +8441,9 @@ Expected a value between -2147483648 and 2147483647`
 
       const err = new E({ id: 1 })
 
-      Assert.strictEquals(String(err), `E`)
-      Assert.includes(err.stack!, "Schema.test.ts:")
-      Assert.strictEquals(err.id, 1)
+      strictEqual(String(err), `E`)
+      assertInclude(err.stack, "Schema.test.ts:")
+      strictEqual(err.id, 1)
 
       const make = asserts.make()
       await make.succeed(new E({ id: 1 }))
@@ -8486,18 +8469,18 @@ Expected a value between -2147483648 and 2147483647`
 
       const instance = new B({ a: "a", b: 2 })
 
-      Assert.strictEquals(String(instance), `B`)
-      Assert.includes(instance.stack!, "Schema.test.ts:")
+      strictEqual(String(instance), `B`)
+      assertInclude(instance.stack, "Schema.test.ts:")
 
-      Assert.isTrue(instance instanceof A)
-      Assert.isTrue(B.make({ a: "a", b: 2 }) instanceof A)
-      Assert.isTrue(instance instanceof B)
-      Assert.isTrue(B.make({ a: "a", b: 2 }) instanceof B)
+      assertTrue(instance instanceof A)
+      assertTrue(B.make({ a: "a", b: 2 }) instanceof A)
+      assertTrue(instance instanceof B)
+      assertTrue(B.make({ a: "a", b: 2 }) instanceof B)
 
-      Assert.strictEquals(instance.a, "a")
-      Assert.strictEquals(instance._a, 1)
-      Assert.strictEquals(instance.b, 2)
-      Assert.strictEquals(instance._b, 2)
+      strictEqual(instance.a, "a")
+      strictEqual(instance._a, 1)
+      strictEqual(instance.b, 2)
+      strictEqual(instance._b, 2)
 
       const make = asserts.make()
       await make.succeed(new B({ a: "a", b: 2 }))
@@ -8517,9 +8500,9 @@ Expected a value between -2147483648 and 2147483647`
 
       const err = new B({ message: "boom", code: 1, extra: "extra" } as any)
 
-      Assert.strictEquals(err.message, "boom")
-      Assert.strictEquals(err.code, 1)
-      Assert.isFalse("extra" in err)
+      strictEqual(err.message, "boom")
+      strictEqual(err.code, 1)
+      assertFalse("extra" in err)
     })
 
     it("extended constructor does not treat subclass fields as excess properties", () => {
@@ -8534,8 +8517,8 @@ Expected a value between -2147483648 and 2147483647`
         parseOptions: { onExcessProperty: "error" }
       })
 
-      Assert.strictEquals(err.message, "boom")
-      Assert.strictEquals(err.code, 1)
+      strictEqual(err.message, "boom")
+      strictEqual(err.code, 1)
     })
 
     it("`toString` to match native `Error` output format", async () => {
@@ -8543,7 +8526,7 @@ Expected a value between -2147483648 and 2147483647`
         message: Schema.String
       }) {}
       const err = new E({ message: "my message" })
-      Assert.strictEquals(String(err), `E: my message`)
+      strictEqual(String(err), `E: my message`)
     })
   })
 
@@ -8552,14 +8535,14 @@ Expected a value between -2147483648 and 2147483647`
       class E extends Schema.TaggedError<E>()("E", { message: Schema.String }) {}
       const instance = new E({ message: "failure" })
 
-      Assert.strictEquals(E.make(instance), instance)
+      assert.strictEqual(E.make(instance), instance)
     })
 
     it("make with void input", () => {
       class E extends Schema.TaggedError<E>()("E", {}) {}
-      Assert.equals(E.make(), new E())
-      Assert.some(E.makeOption(), new E())
-      Assert.equals(Effect.runSync(E.makeEffect()), new E())
+      deepStrictEqual(E.make(), new E())
+      deepStrictEqual(E.makeOption(), Option.some(new E()))
+      deepStrictEqual(Effect.runSync(E.makeEffect()), new E())
     })
 
     it("fields argument", async () => {
@@ -8569,9 +8552,9 @@ Expected a value between -2147483648 and 2147483647`
       const asserts = new TestSchema.Asserts(E)
 
       const err = new E({ id: 1 })
-      Assert.strictEquals(err._tag, "E")
-      Assert.strictEquals(err.id, 1)
-      Assert.includes(err.stack!, "Schema.test.ts:")
+      strictEqual(err._tag, "E")
+      strictEqual(err.id, 1)
+      assertInclude(err.stack, "Schema.test.ts:")
 
       const make = asserts.make()
       await make.succeed(new E({ id: 1 }))
@@ -8591,9 +8574,9 @@ Expected a value between -2147483648 and 2147483647`
 
       const err = new E({ id: 1, extra: "extra" } as any)
 
-      Assert.strictEquals(err._tag, "E")
-      Assert.strictEquals(err.id, 1)
-      Assert.isFalse("extra" in err)
+      strictEqual(err._tag, "E")
+      strictEqual(err.id, 1)
+      assertFalse("extra" in err)
     })
 
     it("Struct argument", async () => {
@@ -8605,9 +8588,9 @@ Expected a value between -2147483648 and 2147483647`
       ) {}
 
       const err = new E({ id: 1 })
-      Assert.strictEquals(err._tag, "E")
-      Assert.strictEquals(err.id, 1)
-      Assert.equals(Object.keys(E.fields).sort(), ["_tag", "id"])
+      strictEqual(err._tag, "E")
+      strictEqual(err.id, 1)
+      deepStrictEqual(Object.keys(E.fields).sort(), ["_tag", "id"])
     })
 
     it("name matches tag", () => {
@@ -8616,7 +8599,7 @@ Expected a value between -2147483648 and 2147483647`
       }) {}
 
       const err = new E({ id: 1 })
-      Assert.strictEquals(err.name, "TaggedErrorName")
+      strictEqual(err.name, "TaggedErrorName")
     })
 
     it("name matches identifier", () => {
@@ -8625,7 +8608,7 @@ Expected a value between -2147483648 and 2147483647`
       }) {}
 
       const err = new E({ a: 1 })
-      Assert.strictEquals(err.name, "A")
+      strictEqual(err.name, "A")
     })
 
     it("name matches identifier after extend", () => {
@@ -8637,7 +8620,7 @@ Expected a value between -2147483648 and 2147483647`
       }) {}
 
       const err = new E2({ a: 1, b: "b" })
-      Assert.strictEquals(err.name, "C")
+      strictEqual(err.name, "C")
     })
 
     it("zero-field TaggedError allows omitting props argument", () => {
@@ -8645,13 +8628,13 @@ Expected a value between -2147483648 and 2147483647`
 
       // new NotFoundError() should work without passing {}
       const a = new NotFoundError()
-      Assert.strictEquals(a._tag, "NotFoundError")
-      Assert.isTrue(a instanceof NotFoundError)
+      strictEqual(a._tag, "NotFoundError")
+      assertTrue(a instanceof NotFoundError)
 
       // new NotFoundError({}) should also still work
       const b = new NotFoundError({})
-      Assert.strictEquals(b._tag, "NotFoundError")
-      Assert.isTrue(b instanceof NotFoundError)
+      strictEqual(b._tag, "NotFoundError")
+      assertTrue(b instanceof NotFoundError)
     })
 
     it("extend", async () => {
@@ -8662,9 +8645,9 @@ Expected a value between -2147483648 and 2147483647`
         b: Schema.Number
       }) {}
       const instance = new B({ a: "a", b: 2 })
-      Assert.strictEquals(instance._tag, "A")
-      Assert.isTrue(instance instanceof A)
-      Assert.isTrue(instance instanceof B)
+      strictEqual(instance._tag, "A")
+      assertTrue(instance instanceof A)
+      assertTrue(instance instanceof B)
     })
 
     it("extended constructor ignores excess properties by default", () => {
@@ -8677,10 +8660,10 @@ Expected a value between -2147483648 and 2147483647`
 
       const instance = new B({ a: "a", b: 2, extra: "extra" } as any)
 
-      Assert.strictEquals(instance._tag, "A")
-      Assert.strictEquals(instance.a, "a")
-      Assert.strictEquals(instance.b, 2)
-      Assert.isFalse("extra" in instance)
+      strictEqual(instance._tag, "A")
+      strictEqual(instance.a, "a")
+      strictEqual(instance.b, 2)
+      assertFalse("extra" in instance)
     })
 
     it("extended constructor does not treat subclass fields as excess properties", () => {
@@ -8695,18 +8678,18 @@ Expected a value between -2147483648 and 2147483647`
         parseOptions: { onExcessProperty: "error" }
       })
 
-      Assert.strictEquals(instance._tag, "A")
-      Assert.strictEquals(instance.a, "a")
-      Assert.strictEquals(instance.b, 2)
+      strictEqual(instance._tag, "A")
+      strictEqual(instance.a, "a")
+      strictEqual(instance.b, 2)
     })
   })
 
   describe("Enum", () => {
     it("rejects non-finite numeric values", () => {
       for (const value of [NaN, Infinity, -Infinity]) {
-        Assert.strictEquals(
-          Assert.throws(() => Schema.Enum({ value }), Error).message,
-          `A numeric enum value must be finite, got ${String(value)}`
+        throws(
+          () => Schema.Enum({ value }),
+          new Error(`A numeric enum value must be finite, got ${String(value)}`)
         )
       }
     })
@@ -8717,8 +8700,8 @@ Expected a value between -2147483648 and 2147483647`
         Banana
       }
       const schema = Schema.Enum(Fruits)
-      Assert.strictEquals(schema.enums.Apple, 0)
-      Assert.strictEquals(schema.enums.Banana, 1)
+      strictEqual(schema.enums.Apple, 0)
+      strictEqual(schema.enums.Banana, 1)
     })
 
     it("Numeric enum", async () => {
@@ -9272,8 +9255,8 @@ Expected a value between -2147483648 and 2147483647`
     it("FiniteFromString", () => {
       const schema = Schema.FiniteFromString
       const is = Schema.is(schema)
-      Assert.isTrue(is(1))
-      Assert.isFalse(is("a"))
+      assertTrue(is(1))
+      assertFalse(is("a"))
     })
   })
 
@@ -9283,11 +9266,11 @@ Expected a value between -2147483648 and 2147483647`
       try {
         Schema.asserts(schema, 1)
       } catch {
-        Assert.fail("Expected asserts to not throw an error")
+        fail("Expected asserts to not throw an error")
       }
       try {
         Schema.asserts(schema, "a")
-        Assert.fail("Expected asserts to throw an error")
+        fail("Expected asserts to throw an error")
       } catch (e) {
         assertSchemaIssueError(e, "Expected number")
       }
@@ -9303,27 +9286,27 @@ Expected a value between -2147483648 and 2147483647`
       const encodeUnknownPromiseIssue = SchemaParser.encodeUnknownPromise(schema)
 
       const r1 = await decodeUnknownPromise("1").then(Result.succeed, Result.fail)
-      Assert.equals(r1, Result.succeed(1))
+      deepStrictEqual(r1, Result.succeed(1))
 
       const r2 = await decodeUnknownPromise(null).then(Result.succeed, Result.fail)
-      Assert.isFailure(r2)
-      Assert.isTrue(Schema.isSchemaError(r2.failure))
-      Assert.strictEquals(r2.failure.message, "Expected string")
+      assertTrue(Result.isFailure(r2))
+      assertTrue(Schema.isSchemaError(r2.failure))
+      strictEqual(r2.failure.message, "Expected string")
 
       const r3 = await encodeUnknownPromise(1).then(Result.succeed, Result.fail)
-      Assert.equals(r3, Result.succeed("1"))
+      deepStrictEqual(r3, Result.succeed("1"))
 
       const r4 = await encodeUnknownPromise(null).then(Result.succeed, Result.fail)
-      Assert.isFailure(r4)
-      Assert.isTrue(Schema.isSchemaError(r4.failure))
-      Assert.strictEquals(r4.failure.message, "Expected number")
+      assertTrue(Result.isFailure(r4))
+      assertTrue(Schema.isSchemaError(r4.failure))
+      strictEqual(r4.failure.message, "Expected number")
 
       const r5 = await decodeUnknownPromiseIssue(null).then(Result.succeed, Result.fail)
-      Assert.isFailure(r5)
+      assertTrue(Result.isFailure(r5))
       assertSchemaIssueError(r5.failure, "Expected string")
 
       const r6 = await encodeUnknownPromiseIssue(null).then(Result.succeed, Result.fail)
-      Assert.isFailure(r6)
+      assertTrue(Result.isFailure(r6))
       assertSchemaIssueError(r6.failure, "Expected number")
     })
 
@@ -9342,16 +9325,16 @@ Expected a value between -2147483648 and 2147483647`
       }))
 
       const r1 = await Schema.decodeUnknownPromise(decodeSchema)("a").then(Result.succeed, Result.fail)
-      Assert.isFailure(r1)
-      Assert.isTrue(r1.failure instanceof Error)
-      Assert.strictEquals(r1.failure.message, "Promise adapter can only reject schema errors")
-      Assert.isTrue(Cause.hasDies(r1.failure.cause as Cause.Cause<never>))
+      assertTrue(Result.isFailure(r1))
+      assertTrue(r1.failure instanceof Error)
+      strictEqual(r1.failure.message, "Promise adapter can only reject schema errors")
+      assertTrue(Cause.hasDies(r1.failure.cause as Cause.Cause<never>))
 
       const r2 = await Schema.encodeUnknownPromise(encodeSchema)("a").then(Result.succeed, Result.fail)
-      Assert.isFailure(r2)
-      Assert.isTrue(r2.failure instanceof Error)
-      Assert.strictEquals(r2.failure.message, "Promise adapter can only reject schema errors")
-      Assert.isTrue(Cause.hasDies(r2.failure.cause as Cause.Cause<never>))
+      assertTrue(Result.isFailure(r2))
+      assertTrue(r2.failure instanceof Error)
+      strictEqual(r2.failure.message, "Promise adapter can only reject schema errors")
+      assertTrue(Cause.hasDies(r2.failure.cause as Cause.Cause<never>))
     })
   })
 
@@ -9362,16 +9345,16 @@ Expected a value between -2147483648 and 2147483647`
       const encodeUnknownOption = Schema.encodeUnknownOption(schema)
 
       const r1 = decodeUnknownOption("1")
-      Assert.isSome(r1)
-      Assert.strictEquals(r1.value, 1)
+      assertTrue(Option.isSome(r1))
+      strictEqual(r1.value, 1)
 
-      Assert.isNone(decodeUnknownOption(null))
+      assertTrue(Option.isNone(decodeUnknownOption(null)))
 
       const r2 = encodeUnknownOption(1)
-      Assert.isSome(r2)
-      Assert.strictEquals(r2.value, "1")
+      assertTrue(Option.isSome(r2))
+      strictEqual(r2.value, "1")
 
-      Assert.isNone(encodeUnknownOption(null))
+      assertTrue(Option.isNone(encodeUnknownOption(null)))
     })
 
     it("should throw an error when the cause is not a schema issue", () => {
@@ -9384,16 +9367,16 @@ Expected a value between -2147483648 and 2147483647`
         encode: SchemaGetter.transformOptionalEffect(() => Effect.die(new Error("encode defect")))
       }))
 
-      {
-        const e = Assert.throws(() => Schema.decodeUnknownOption(decodeSchema)("a"), Error)
-        Assert.strictEquals(e.message, "Option adapter can only return none for schema issues")
-        Assert.isTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
-      }
-      {
-        const e = Assert.throws(() => Schema.encodeUnknownOption(encodeSchema)("a"), Error)
-        Assert.strictEquals(e.message, "Option adapter can only return none for schema issues")
-        Assert.isTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
-      }
+      throws(() => Schema.decodeUnknownOption(decodeSchema)("a"), (e) => {
+        assertTrue(e instanceof Error)
+        strictEqual(e.message, "Option adapter can only return none for schema issues")
+        assertTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
+      })
+      throws(() => Schema.encodeUnknownOption(encodeSchema)("a"), (e) => {
+        assertTrue(e instanceof Error)
+        strictEqual(e.message, "Option adapter can only return none for schema issues")
+        assertTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
+      })
     })
 
     it("should throw an error when the cause contains both a schema issue and a defect", () => {
@@ -9410,16 +9393,16 @@ Expected a value between -2147483648 and 2147483647`
         encode: SchemaGetter.transformOptionalEffect(() => Effect.failCause(cause))
       }))
 
-      {
-        const e = Assert.throws(() => Schema.decodeUnknownOption(decodeSchema)("a"), Error)
-        Assert.strictEquals(e.message, "Option adapter can only return none for schema issues")
-        Assert.isTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
-      }
-      {
-        const e = Assert.throws(() => Schema.encodeUnknownOption(encodeSchema)("a"), Error)
-        Assert.strictEquals(e.message, "Option adapter can only return none for schema issues")
-        Assert.isTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
-      }
+      throws(() => Schema.decodeUnknownOption(decodeSchema)("a"), (e) => {
+        assertTrue(e instanceof Error)
+        strictEqual(e.message, "Option adapter can only return none for schema issues")
+        assertTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
+      })
+      throws(() => Schema.encodeUnknownOption(encodeSchema)("a"), (e) => {
+        assertTrue(e instanceof Error)
+        strictEqual(e.message, "Option adapter can only return none for schema issues")
+        assertTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
+      })
     })
   })
 
@@ -9430,32 +9413,32 @@ Expected a value between -2147483648 and 2147483647`
       const encodeUnknownResult = Schema.encodeUnknownResult(schema)
 
       const r1 = decodeUnknownResult("1")
-      Assert.isSuccess(r1)
-      Assert.strictEquals(r1.success, 1)
+      assertTrue(Result.isSuccess(r1))
+      strictEqual(r1.success, 1)
 
       const r2 = decodeUnknownResult(null)
-      Assert.isFailure(r2)
-      Assert.isTrue(Schema.isSchemaError(r2.failure))
-      Assert.strictEquals(r2.failure.message, "Expected string")
+      assertTrue(Result.isFailure(r2))
+      assertTrue(Schema.isSchemaError(r2.failure))
+      strictEqual(r2.failure.message, "Expected string")
 
       const r3 = encodeUnknownResult(1)
-      Assert.isSuccess(r3)
-      Assert.strictEquals(r3.success, "1")
+      assertTrue(Result.isSuccess(r3))
+      strictEqual(r3.success, "1")
 
       const r4 = encodeUnknownResult(null)
-      Assert.isFailure(r4)
-      Assert.isTrue(Schema.isSchemaError(r4.failure))
-      Assert.strictEquals(r4.failure.message, "Expected number")
+      assertTrue(Result.isFailure(r4))
+      assertTrue(Schema.isSchemaError(r4.failure))
+      strictEqual(r4.failure.message, "Expected number")
 
       const r5 = SchemaParser.decodeUnknownResult(schema)(null)
-      Assert.isFailure(r5)
-      Assert.isTrue(SchemaIssue.isIssue(r5.failure))
-      Assert.strictEquals(formatIssue(r5.failure), "Expected string")
+      assertTrue(Result.isFailure(r5))
+      assertTrue(SchemaIssue.isIssue(r5.failure))
+      strictEqual(formatIssue(r5.failure), "Expected string")
 
       const r6 = SchemaParser.encodeUnknownResult(schema)(null)
-      Assert.isFailure(r6)
-      Assert.isTrue(SchemaIssue.isIssue(r6.failure))
-      Assert.strictEquals(formatIssue(r6.failure), "Expected number")
+      assertTrue(Result.isFailure(r6))
+      assertTrue(SchemaIssue.isIssue(r6.failure))
+      strictEqual(formatIssue(r6.failure), "Expected number")
     })
 
     it("should throw an error when the cause contains both a schema issue and a defect", () => {
@@ -9472,16 +9455,16 @@ Expected a value between -2147483648 and 2147483647`
         encode: SchemaGetter.transformOptionalEffect(() => Effect.failCause(cause))
       }))
 
-      {
-        const e = Assert.throws(() => Schema.decodeUnknownResult(decodeSchema)("a"), Error)
-        Assert.strictEquals(e.message, "Result adapter can only return schema issues")
-        Assert.isTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
-      }
-      {
-        const e = Assert.throws(() => Schema.encodeUnknownResult(encodeSchema)("a"), Error)
-        Assert.strictEquals(e.message, "Result adapter can only return schema issues")
-        Assert.isTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
-      }
+      throws(() => Schema.decodeUnknownResult(decodeSchema)("a"), (e) => {
+        assertTrue(e instanceof Error)
+        strictEqual(e.message, "Result adapter can only return schema issues")
+        assertTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
+      })
+      throws(() => Schema.encodeUnknownResult(encodeSchema)("a"), (e) => {
+        assertTrue(e instanceof Error)
+        strictEqual(e.message, "Result adapter can only return schema issues")
+        assertTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
+      })
     })
   })
 
@@ -9489,30 +9472,26 @@ Expected a value between -2147483648 and 2147483647`
     it("FiniteFromString", () => {
       const schema = Schema.FiniteFromString
 
-      Assert.strictEquals(Schema.decodeUnknownSync(schema)("1"), 1)
-      Assert.strictEquals(Schema.encodeUnknownSync(schema)(1), "1")
+      strictEqual(Schema.decodeUnknownSync(schema)("1"), 1)
+      strictEqual(Schema.encodeUnknownSync(schema)(1), "1")
 
-      {
-        const e = Assert.throws(() => Schema.decodeUnknownSync(schema)(null))
-        Assert.isTrue(Schema.isSchemaError(e))
-        Assert.strictEquals(e.message, "Expected string")
-      }
+      throws(() => Schema.decodeUnknownSync(schema)(null), (e) => {
+        assertTrue(Schema.isSchemaError(e))
+        strictEqual(e.message, "Expected string")
+      })
 
-      {
-        const e = Assert.throws(() => Schema.encodeUnknownSync(schema)(null))
-        Assert.isTrue(Schema.isSchemaError(e))
-        Assert.strictEquals(e.message, "Expected number")
-      }
+      throws(() => Schema.encodeUnknownSync(schema)(null), (e) => {
+        assertTrue(Schema.isSchemaError(e))
+        strictEqual(e.message, "Expected number")
+      })
 
-      {
-        const e = Assert.throws(() => SchemaParser.decodeUnknownSync(schema)(null))
+      throws(() => SchemaParser.decodeUnknownSync(schema)(null), (e) => {
         assertSchemaIssueError(e, "Expected string")
-      }
+      })
 
-      {
-        const e = Assert.throws(() => SchemaParser.encodeUnknownSync(schema)(null))
+      throws(() => SchemaParser.encodeUnknownSync(schema)(null), (e) => {
         assertSchemaIssueError(e, "Expected number")
-      }
+      })
     })
 
     it("should throw an error when the cause contains both a schema issue and a defect", () => {
@@ -9529,16 +9508,16 @@ Expected a value between -2147483648 and 2147483647`
         encode: SchemaGetter.transformOptionalEffect(() => Effect.failCause(cause))
       }))
 
-      {
-        const e = Assert.throws(() => Schema.decodeUnknownSync(decodeSchema)("a"), Error)
-        Assert.strictEquals(e.message, "Sync adapter can only throw schema errors")
-        Assert.isTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
-      }
-      {
-        const e = Assert.throws(() => Schema.encodeUnknownSync(encodeSchema)("a"), Error)
-        Assert.strictEquals(e.message, "Sync adapter can only throw schema errors")
-        Assert.isTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
-      }
+      throws(() => Schema.decodeUnknownSync(decodeSchema)("a"), (e) => {
+        assertTrue(e instanceof Error)
+        strictEqual(e.message, "Sync adapter can only throw schema errors")
+        assertTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
+      })
+      throws(() => Schema.encodeUnknownSync(encodeSchema)("a"), (e) => {
+        assertTrue(e instanceof Error)
+        strictEqual(e.message, "Sync adapter can only throw schema errors")
+        assertTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
+      })
     })
   })
 
@@ -9555,7 +9534,7 @@ Expected a value between -2147483648 and 2147483647`
       }))
       const schema = AsyncString
 
-      Assert.throws(() => SchemaParser.decodeUnknownResult(schema)("1"))
+      throws(() => SchemaParser.decodeUnknownResult(schema)("1"))
     })
 
     it("should throw on missing dependency", () => {
@@ -9571,7 +9550,7 @@ Expected a value between -2147483648 and 2147483647`
       }))
       const schema = DepString
 
-      Assert.throws(() => SchemaParser.decodeUnknownResult(schema as any)(1))
+      throws(() => SchemaParser.decodeUnknownResult(schema as any)(1))
     })
   })
 
@@ -9589,7 +9568,7 @@ Expected a value between -2147483648 and 2147483647`
       const schema = AsyncString
 
       const exit = SchemaParser.decodeUnknownExit(schema)("1")
-      Assert.isTrue(Exit.hasDies(exit))
+      assertTrue(Exit.hasDies(exit))
     })
 
     it("should die on missing dependency", () => {
@@ -9605,7 +9584,7 @@ Expected a value between -2147483648 and 2147483647`
       }))
       const schema = DepString
       const exit = SchemaParser.decodeUnknownExit(schema as any)(1)
-      Assert.isTrue(Exit.hasDies(exit))
+      assertTrue(Exit.hasDies(exit))
     })
   })
 
@@ -9625,18 +9604,18 @@ Expected a value between -2147483648 and 2147483647`
       }))
 
       const decodeExit = Schema.decodeUnknownExit(decodeSchema)("a")
-      Assert.isExitFailure(decodeExit)
-      Assert.isTrue(Exit.hasDies(decodeExit))
+      assertTrue(Exit.isFailure(decodeExit))
+      assertTrue(Exit.hasDies(decodeExit))
       const decodeError = Cause.findError(decodeExit.cause)
-      Assert.isSuccess(decodeError)
-      Assert.isTrue(Schema.isSchemaError(decodeError.success))
+      assertTrue(Result.isSuccess(decodeError))
+      assertTrue(Schema.isSchemaError(decodeError.success))
 
       const encodeExit = Schema.encodeUnknownExit(encodeSchema)("a")
-      Assert.isExitFailure(encodeExit)
-      Assert.isTrue(Exit.hasDies(encodeExit))
+      assertTrue(Exit.isFailure(encodeExit))
+      assertTrue(Exit.hasDies(encodeExit))
       const encodeError = Cause.findError(encodeExit.cause)
-      Assert.isSuccess(encodeError)
-      Assert.isTrue(Schema.isSchemaError(encodeError.success))
+      assertTrue(Result.isSuccess(encodeError))
+      assertTrue(Schema.isSchemaError(encodeError.success))
     })
   })
 
@@ -9677,14 +9656,14 @@ Expected a value between -2147483648 and 2147483647`
       const schema = Schema.String.pipe(
         Schema.annotateEncoded({ title: "encoded title" })
       )
-      Assert.strictEquals(SchemaAST.toEncoded(schema.ast).annotations?.title, "encoded title")
+      strictEqual(SchemaAST.toEncoded(schema.ast).annotations?.title, "encoded title")
     })
 
     it("transforming schema", () => {
       const schema = Schema.NumberFromString.pipe(
         Schema.annotateEncoded({ title: "encoded title" })
       )
-      Assert.strictEquals(SchemaAST.toEncoded(schema.ast).annotations?.title, "encoded title")
+      strictEqual(SchemaAST.toEncoded(schema.ast).annotations?.title, "encoded title")
     })
   })
 
@@ -9695,7 +9674,7 @@ Expected a value between -2147483648 and 2147483647`
         withIgnoredProperties({ ...fields, [key]: Schema.String })
       )
 
-      Assert.equals(Schema.decodeUnknownSync(schema)({ a: 1, [key]: "value" }), { a: 1, [key]: "value" })
+      assert.deepStrictEqual(Schema.decodeUnknownSync(schema)({ a: 1, [key]: "value" }), { a: 1, [key]: "value" })
     })
 
     it("evolve", () => {
@@ -9959,12 +9938,12 @@ Expected a value between -2147483648 and 2147483647`
       const schema = Schema.Union([Schema.String, Schema.Number], options)
 
       const rebuilt = schema.annotate({})
-      Assert.strictEquals(rebuilt.members, schema.members)
-      Assert.strictEquals(rebuilt.mapMembers(Tuple.appendElement(Schema.Boolean)).ast.options, options)
-      Assert.strictEquals(schema.mapMembers(Tuple.appendElement(Schema.Boolean)).ast.options, options)
+      strictEqual(rebuilt.members, schema.members)
+      strictEqual(rebuilt.mapMembers(Tuple.appendElement(Schema.Boolean)).ast.options, options)
+      strictEqual(schema.mapMembers(Tuple.appendElement(Schema.Boolean)).ast.options, options)
       const flipped = Schema.flip(schema).ast
-      Assert.isTrue(SchemaAST.isUnion(flipped))
-      Assert.strictEquals(flipped.options, options)
+      assertTrue(SchemaAST.isUnion(flipped))
+      strictEqual(flipped.options, options)
     })
   })
 
@@ -10054,8 +10033,8 @@ Expected a value between -2147483648 and 2147483647`
         [field]: Schema.String
       })).pipe(Schema.encodeKeys({ a: "renamed", [field]: "field" }))
 
-      Assert.equals(Schema.decodeUnknownSync(schema)({ renamed: 1, field: "a" }), { a: 1, [field]: "a" })
-      Assert.equals(Schema.encodeSync(schema)({ a: 1, [field]: "a" }), { renamed: 1, field: "a" })
+      assert.deepStrictEqual(Schema.decodeUnknownSync(schema)({ renamed: 1, field: "a" }), { a: 1, [field]: "a" })
+      assert.deepStrictEqual(Schema.encodeSync(schema)({ a: 1, [field]: "a" }), { renamed: 1, field: "a" })
     })
 
     it("supports symbol destination keys", () => {
@@ -10064,48 +10043,57 @@ Expected a value between -2147483648 and 2147483647`
         field: Schema.String
       }).pipe(Schema.encodeKeys({ field }))
 
-      Assert.equals(Schema.decodeUnknownSync(schema)({ [field]: "a" }), { field: "a" })
-      Assert.equals(Schema.encodeSync(schema)({ field: "a" }), { [field]: "a" })
+      deepStrictEqual(Schema.decodeUnknownSync(schema)({ [field]: "a" }), { field: "a" })
+      deepStrictEqual(Schema.encodeSync(schema)({ field: "a" }), { [field]: "a" })
     })
 
     it("rejects duplicate destination keys", () => {
-      const e = Assert.throws(() =>
-        Schema.Struct({
-          a: Schema.String,
-          b: Schema.String
-        }).pipe(Schema.encodeKeys({ a: "c", b: "c" }))
+      throws(
+        () =>
+          Schema.Struct({
+            a: Schema.String,
+            b: Schema.String
+          }).pipe(Schema.encodeKeys({ a: "c", b: "c" })),
+        (e) => {
+          assertInclude(String(e), "Duplicate encoded keys")
+        }
       )
-      Assert.includes(String(e), "Duplicate encoded keys")
     })
 
     it("rejects destination keys that collide with unmapped fields", () => {
-      const e = Assert.throws(() =>
-        Schema.Struct({
-          a: Schema.String,
-          b: Schema.String
-        }).pipe(Schema.encodeKeys({ a: "b" }))
+      throws(
+        () =>
+          Schema.Struct({
+            a: Schema.String,
+            b: Schema.String
+          }).pipe(Schema.encodeKeys({ a: "b" })),
+        (e) => {
+          assertInclude(String(e), "Duplicate encoded keys")
+        }
       )
-      Assert.includes(String(e), "Duplicate encoded keys")
     })
 
     it("rejects canonical number and string destination key collisions", () => {
-      const e = Assert.throws(() =>
-        Schema.Struct({
-          a: Schema.String,
-          b: Schema.String
-        }).pipe(Schema.encodeKeys({ a: 1, b: "1" }))
+      throws(
+        () =>
+          Schema.Struct({
+            a: Schema.String,
+            b: Schema.String
+          }).pipe(Schema.encodeKeys({ a: 1, b: "1" })),
+        (e) => {
+          assertInclude(String(e), "Duplicate encoded keys")
+        }
       )
-      Assert.includes(String(e), "Duplicate encoded keys")
     })
 
     it("allows inherited names as encoded keys and rejects repeated own keys", () => {
       const schema = Schema.Struct({ a: Schema.String, b: Schema.Number })
       const codec = schema.pipe(Schema.encodeKeys({ a: "__proto__", b: "constructor" }))
       const input = { ["__proto__"]: "ok", constructor: 1 }
-      Assert.equals(Schema.decodeUnknownSync(codec)(input), { a: "ok", b: 1 })
-      Assert.equals(Schema.encodeUnknownSync(codec)({ a: "ok", b: 1 }), input)
-      Assert.strictEquals(
-        Assert.throws(() => schema.pipe(Schema.encodeKeys({ a: "__proto__", b: "__proto__" })), Error).message,
+      deepStrictEqual(Schema.decodeUnknownSync(codec)(input), { a: "ok", b: 1 })
+      deepStrictEqual(Schema.encodeUnknownSync(codec)({ a: "ok", b: 1 }), input)
+      throws(
+        () => schema.pipe(Schema.encodeKeys({ a: "__proto__", b: "__proto__" })),
         "Duplicate encoded keys: \"__proto__\""
       )
     })
@@ -10307,8 +10295,8 @@ pointed message
 
       const encoded = { a: 1, [existing]: "value" }
       const decoded = { a: 1, b: 2, [existing]: "value", [added]: "value!" }
-      Assert.equals(Schema.decodeUnknownSync(schema)(encoded), decoded)
-      Assert.equals(Schema.encodeSync(schema)(decoded), encoded)
+      assert.deepStrictEqual(Schema.decodeUnknownSync(schema)(encoded), decoded)
+      assert.deepStrictEqual(Schema.encodeSync(schema)(decoded), encoded)
     })
 
     it("Struct", async () => {
@@ -10367,11 +10355,11 @@ pointed message
         const union = Schema.Union([member, Schema.Tuple([Schema.Literal("other"), Schema.Boolean])])
         const schema = union.pipe(Schema.toTaggedUnion(0))
 
-        Assert.strictEquals(schema, union)
-        Assert.strictEquals(schema.cases[tag], member)
-        Assert.equals(schema.discriminants, [tag, "other"])
-        Assert.isTrue(schema.guards[tag]([tag, 1]))
-        Assert.isFalse(schema.guards[tag]([tag, "1"]))
+        strictEqual(schema, union)
+        strictEqual(schema.cases[tag], member)
+        deepStrictEqual(schema.discriminants, [tag, "other"])
+        assertTrue(schema.guards[tag]([tag, 1]))
+        assertFalse(schema.guards[tag]([tag, "1"]))
       })
 
       it("should augment a union of structs", () => {
@@ -10385,65 +10373,65 @@ pointed message
           ])
         ]).pipe(Schema.toTaggedUnion("_tag"))
 
-        Assert.equals(schema.discriminants, ["A", b, 1, "D"])
+        deepStrictEqual(schema.discriminants, ["A", b, 1, "D"])
 
         // cases
-        Assert.equals(schema.cases.A, schema.members[0])
-        Assert.equals(schema.cases[b], schema.members[1])
-        Assert.equals(schema.cases[1], schema.members[2].members[0])
-        Assert.equals(schema.cases["1"], schema.members[2].members[0])
-        Assert.equals(schema.cases.D, schema.members[2].members[1])
+        deepStrictEqual(schema.cases.A, schema.members[0])
+        deepStrictEqual(schema.cases[b], schema.members[1])
+        deepStrictEqual(schema.cases[1], schema.members[2].members[0])
+        deepStrictEqual(schema.cases["1"], schema.members[2].members[0])
+        deepStrictEqual(schema.cases.D, schema.members[2].members[1])
 
         // isAnyOf
         const isAOr1 = schema.isAnyOf(["A", 1])
-        Assert.isTrue(isAOr1({ _tag: "A", a: "a" }))
-        Assert.isTrue(isAOr1({ _tag: 1, c: true }))
-        Assert.isFalse(isAOr1({ _tag: "D", d: new Date() }))
-        Assert.isFalse(isAOr1({ _tag: b, b: 1 }))
+        assertTrue(isAOr1({ _tag: "A", a: "a" }))
+        assertTrue(isAOr1({ _tag: 1, c: true }))
+        assertFalse(isAOr1({ _tag: "D", d: new Date() }))
+        assertFalse(isAOr1({ _tag: b, b: 1 }))
 
         // guards
-        Assert.isTrue(schema.guards.A({ _tag: "A", a: "a" }))
-        Assert.isFalse(schema.guards.A({ _tag: "A", a: 1 }))
+        assertTrue(schema.guards.A({ _tag: "A", a: "a" }))
+        assertFalse(schema.guards.A({ _tag: "A", a: 1 }))
 
-        Assert.isTrue(schema.guards[b]({ _tag: b, b: 1 }))
-        Assert.isFalse(schema.guards[b]({ _tag: b, b: "b" }))
+        assertTrue(schema.guards[b]({ _tag: b, b: 1 }))
+        assertFalse(schema.guards[b]({ _tag: b, b: "b" }))
 
-        Assert.isTrue(schema.guards[1]({ _tag: 1, c: true }))
-        Assert.isFalse(schema.guards[1]({ _tag: 1, c: 1 }))
+        assertTrue(schema.guards[1]({ _tag: 1, c: true }))
+        assertFalse(schema.guards[1]({ _tag: 1, c: 1 }))
 
-        Assert.isTrue(schema.guards.D({ _tag: "D", d: new Date() }))
-        Assert.isFalse(schema.guards.D({ _tag: "D", d: "d" }))
+        assertTrue(schema.guards.D({ _tag: "D", d: new Date() }))
+        assertFalse(schema.guards.D({ _tag: "D", d: "d" }))
 
         // match
-        Assert.equals(
+        deepStrictEqual(
           schema.match({ _tag: "A", a: "a" }, { A: () => "A", [b]: () => "B", 1: () => "C", D: () => "D" }),
           "A"
         )
-        Assert.equals(
+        deepStrictEqual(
           pipe({ _tag: "A", a: "a" }, schema.match({ A: () => "A", [b]: () => "B", 1: () => "C", D: () => "D" })),
           "A"
         )
-        Assert.equals(
+        deepStrictEqual(
           schema.match({ _tag: b, b: 1 }, { A: () => "A", [b]: () => "B", 1: () => "C", D: () => "D" }),
           "B"
         )
-        Assert.equals(
+        deepStrictEqual(
           pipe({ _tag: b, b: 1 }, schema.match({ A: () => "A", [b]: () => "B", 1: () => "C", D: () => "D" })),
           "B"
         )
-        Assert.equals(
+        deepStrictEqual(
           schema.match({ _tag: 1, c: true }, { A: () => "A", [b]: () => "B", 1: () => "C", D: () => "D" }),
           "C"
         )
-        Assert.equals(
+        deepStrictEqual(
           pipe({ _tag: 1, c: true }, schema.match({ A: () => "A", [b]: () => "B", 1: () => "C", D: () => "D" })),
           "C"
         )
-        Assert.equals(
+        deepStrictEqual(
           schema.match({ _tag: "D", d: new Date() }, { A: () => "A", [b]: () => "B", 1: () => "C", D: () => "D" }),
           "D"
         )
-        Assert.equals(
+        deepStrictEqual(
           pipe(
             { _tag: "D", d: new Date() },
             schema.match({ A: () => "A", [b]: () => "B", 1: () => "C", D: () => "D" })
@@ -10452,20 +10440,20 @@ pointed message
         )
 
         // matchOrElse
-        Assert.equals(
+        deepStrictEqual(
           schema.matchOrElse({ _tag: "A", a: "a" }, { A: () => "A" }, () => "fallback"),
           "A"
         )
-        Assert.equals(
+        deepStrictEqual(
           schema.matchOrElse({ _tag: b, b: 1 }, { A: () => "A" }, (value) => value._tag),
           b
         )
-        Assert.equals(
+        deepStrictEqual(
           pipe({ _tag: b, b: 1 }, schema.matchOrElse({ A: () => "A" }, (value) => value._tag)),
           b
         )
         const undefinedCases = { A: undefined } as unknown as { A?: () => string }
-        Assert.equals(
+        deepStrictEqual(
           schema.matchOrElse({ _tag: "A", a: "a" }, undefinedCases, () => "fallback"),
           "fallback"
         )
@@ -10477,11 +10465,11 @@ pointed message
           Schema.Struct({ _tag: Schema.tag("B"), type: Schema.tag("TypeB"), b: Schema.FiniteFromString })
         ]).pipe(Schema.toTaggedUnion("type"))
 
-        Assert.strictEquals(schema.tag, "type")
+        strictEqual(schema.tag, "type")
 
         // cases
-        Assert.equals(schema.cases.TypeA, schema.members[0])
-        Assert.equals(schema.cases.TypeB, schema.members[1])
+        deepStrictEqual(schema.cases.TypeA, schema.members[0])
+        deepStrictEqual(schema.cases.TypeB, schema.members[1])
       })
 
       it("should expose a symbol tag", () => {
@@ -10491,27 +10479,27 @@ pointed message
           Schema.Struct({ [tag]: Schema.tag("B") })
         ]).pipe(Schema.toTaggedUnion(tag))
 
-        Assert.strictEquals(schema.tag, tag)
+        strictEqual(schema.tag, tag)
       })
 
       it("should throw on duplicate discriminants", () => {
-        Assert.strictEquals(
-          Assert.throws(() =>
+        throws(
+          () =>
             Schema.Union([
               Schema.Struct({ event: Schema.Literal("A"), a: Schema.String }),
               Schema.Union([
                 Schema.Struct({ event: Schema.Literal("B"), b: Schema.String }),
                 Schema.Struct({ event: Schema.Literal("A"), c: Schema.String })
               ])
-            ]).pipe(Schema.toTaggedUnion("event")), Error).message,
+            ]).pipe(Schema.toTaggedUnion("event")),
           "Duplicate discriminant: A"
         )
-        Assert.strictEquals(
-          Assert.throws(() =>
+        throws(
+          () =>
             Schema.Union([
               Schema.Struct({ event: Schema.Literal(1) }),
               Schema.Struct({ event: Schema.Literal("1") })
-            ]).pipe(Schema.toTaggedUnion("event")), Error).message,
+            ]).pipe(Schema.toTaggedUnion("event")),
           "Duplicate discriminant: 1"
         )
       })
@@ -10519,22 +10507,22 @@ pointed message
       it("should collect no discriminants from an empty union", () => {
         const schema = Schema.Union([]).pipe(Schema.toTaggedUnion("event"))
 
-        Assert.equals(schema.discriminants, [])
+        deepStrictEqual(schema.discriminants, [])
       })
 
       it("should support __proto__ as a discriminant", () => {
         const member = Schema.Struct({ event: Schema.Literal("__proto__"), value: Schema.String })
         const schema = Schema.Union([member]).pipe(Schema.toTaggedUnion("event"))
 
-        Assert.isTrue(Object.hasOwn(schema.cases, "__proto__"))
-        Assert.strictEquals(schema.cases["__proto__"], member)
-        Assert.isTrue(Object.hasOwn(schema.guards, "__proto__"))
+        assertTrue(Object.hasOwn(schema.cases, "__proto__"))
+        strictEqual(schema.cases["__proto__"], member)
+        assertTrue(Object.hasOwn(schema.guards, "__proto__"))
         const value = { event: "__proto__", value: "a" } as const
-        Assert.isTrue(schema.guards["__proto__"](value))
-        Assert.strictEquals(schema.matchOrElse(value, {}, () => "fallback"), "fallback")
-        Assert.strictEquals(schema.match({ ["__proto__"]: (x) => x.value })(value), "a")
-        Assert.strictEquals(
-          Assert.throws(() => Schema.Union([member, member]).pipe(Schema.toTaggedUnion("event")), Error).message,
+        assertTrue(schema.guards["__proto__"](value))
+        strictEqual(schema.matchOrElse(value, {}, () => "fallback"), "fallback")
+        strictEqual(schema.match({ ["__proto__"]: (x) => x.value })(value), "a")
+        throws(
+          () => Schema.Union([member, member]).pipe(Schema.toTaggedUnion("event")),
           "Duplicate discriminant: __proto__"
         )
       })
@@ -10552,22 +10540,19 @@ pointed message
         const schema = Schema.Union([A, B]).pipe(Schema.toTaggedUnion("_tag"))
 
         // cases
-        Assert.equals(schema.cases.A, A)
-        Assert.equals(schema.cases.B, B)
+        deepStrictEqual(schema.cases.A, A)
+        deepStrictEqual(schema.cases.B, B)
       })
     })
 
     describe("TaggedUnion", () => {
       it("keeps the public case key when a field overrides the tag", () => {
         const schema = Schema.TaggedUnion({ Original: { _tag: Schema.Literal("Override") } })
-        Assert.equals(Object.keys(schema.cases), ["Original"])
-        Assert.equals(Object.keys(schema.guards), ["Override"])
-        Assert.equals<unknown>(Schema.decodeUnknownSync(schema)({ _tag: "Override" }), { _tag: "Override" })
-        Assert.strictEquals(
-          Assert.throws(
-            () => Schema.TaggedUnion({ Original: { _tag: Schema.Literal("Override") }, Override: {} }),
-            Error
-          ).message,
+        deepStrictEqual(Object.keys(schema.cases), ["Original"])
+        deepStrictEqual(Object.keys(schema.guards), ["Override"])
+        deepStrictEqual(Schema.decodeUnknownSync(schema)({ _tag: "Override" }), { _tag: "Override" })
+        throws(
+          () => Schema.TaggedUnion({ Original: { _tag: Schema.Literal("Override") }, Override: {} }),
           "Duplicate discriminant: Override"
         )
       })
@@ -10579,70 +10564,70 @@ pointed message
           B: { b: Schema.FiniteFromString }
         }).annotate({})
 
-        Assert.strictEquals(schema.tag, "_tag")
+        strictEqual(schema.tag, "_tag")
 
         const { A, B, C } = schema.cases
 
         // cases
-        Assert.strictEquals(A.fields._tag.ast.literal, "A")
-        Assert.strictEquals(A.fields.a, Schema.String)
-        Assert.strictEquals(B.fields._tag.ast.literal, "B")
-        Assert.strictEquals(B.fields.b, Schema.FiniteFromString)
-        Assert.strictEquals(C.fields._tag.ast.literal, "C")
-        Assert.strictEquals(C.fields.c, Schema.Boolean)
+        strictEqual(A.fields._tag.ast.literal, "A")
+        strictEqual(A.fields.a, Schema.String)
+        strictEqual(B.fields._tag.ast.literal, "B")
+        strictEqual(B.fields.b, Schema.FiniteFromString)
+        strictEqual(C.fields._tag.ast.literal, "C")
+        strictEqual(C.fields.c, Schema.Boolean)
 
         // isAnyOf
         const isAOrB = schema.isAnyOf(["A", "B"])
-        Assert.isTrue(isAOrB({ _tag: "A", a: "a" }))
-        Assert.isTrue(isAOrB({ _tag: "B", b: 1 }))
-        Assert.isFalse(isAOrB({ _tag: "C", c: true }))
+        assertTrue(isAOrB({ _tag: "A", a: "a" }))
+        assertTrue(isAOrB({ _tag: "B", b: 1 }))
+        assertFalse(isAOrB({ _tag: "C", c: true }))
 
         // guards
-        Assert.isTrue(schema.guards.A({ _tag: "A", a: "a" }))
+        assertTrue(schema.guards.A({ _tag: "A", a: "a" }))
         const isB = schema.guards.B
-        Assert.isFalse(isB({ _tag: "B", b: "1" }))
-        Assert.isTrue(isB({ _tag: "B", b: 1 }))
-        Assert.isTrue(schema.guards.C({ _tag: "C", c: true }))
-        Assert.isFalse(schema.guards.A({ _tag: "A", b: 1 }))
-        Assert.isFalse(schema.guards.B({ _tag: "B", a: "a" }))
-        Assert.isFalse(schema.guards.C({ _tag: "C", c: 1 }))
+        assertFalse(isB({ _tag: "B", b: "1" }))
+        assertTrue(isB({ _tag: "B", b: 1 }))
+        assertTrue(schema.guards.C({ _tag: "C", c: true }))
+        assertFalse(schema.guards.A({ _tag: "A", b: 1 }))
+        assertFalse(schema.guards.B({ _tag: "B", a: "a" }))
+        assertFalse(schema.guards.C({ _tag: "C", c: 1 }))
 
         // match
-        Assert.equals(
+        deepStrictEqual(
           schema.match({ _tag: "A", a: "a" }, { A: () => "A", B: () => "B", C: () => "C" }),
           "A"
         )
-        Assert.equals(
+        deepStrictEqual(
           pipe({ _tag: "A", a: "a" }, schema.match({ A: () => "A", B: () => "B", C: () => "C" })),
           "A"
         )
-        Assert.equals(
+        deepStrictEqual(
           schema.match({ _tag: "B", b: 1 }, { A: () => "A", B: () => "B", C: () => "C" }),
           "B"
         )
-        Assert.equals(
+        deepStrictEqual(
           pipe({ _tag: "B", b: 1 }, schema.match({ A: () => "A", B: () => "B", C: () => "C" })),
           "B"
         )
-        Assert.equals(
+        deepStrictEqual(
           schema.match({ _tag: "C", c: true }, { A: () => "A", B: () => "B", C: () => "C" }),
           "C"
         )
-        Assert.equals(
+        deepStrictEqual(
           pipe({ _tag: "C", c: true }, schema.match({ A: () => "A", B: () => "B", C: () => "C" })),
           "C"
         )
 
         // matchOrElse
-        Assert.equals(
+        deepStrictEqual(
           schema.matchOrElse({ _tag: "A", a: "a" }, { A: (value) => value.a }, () => "fallback"),
           "a"
         )
-        Assert.equals(
+        deepStrictEqual(
           schema.matchOrElse({ _tag: "B", b: 1 }, { A: () => "A" }, (value) => value._tag),
           "B"
         )
-        Assert.equals(
+        deepStrictEqual(
           pipe({ _tag: "B", b: 1 }, schema.matchOrElse({ A: () => "A" }, (value) => value._tag)),
           "B"
         )
@@ -10664,13 +10649,13 @@ pointed message
       const value = { name: undefined }
       const encoded = Schema.encodeSync(schema)(value)
 
-      Assert.isTrue(Object.hasOwn(encoded, "name"))
-      Assert.equals(encoded, value)
-      Assert.equals(decode(encoded), value)
-      Assert.equals(decode({ name: "Alice" }), { name: "Alice" })
-      Assert.strictEquals(defaults, 0)
-      Assert.equals(decode({}), { name: "guest" })
-      Assert.strictEquals(defaults, 1)
+      assertTrue(Object.hasOwn(encoded, "name"))
+      deepStrictEqual(encoded, value)
+      deepStrictEqual(decode(encoded), value)
+      deepStrictEqual(decode({ name: "Alice" }), { name: "Alice" })
+      strictEqual(defaults, 0)
+      deepStrictEqual(decode({}), { name: "guest" })
+      strictEqual(defaults, 1)
     }
   })
 
@@ -10685,10 +10670,10 @@ pointed message
       const value = { name: Option.none() }
       const encoded = Schema.encodeSync(schema)(value)
 
-      Assert.equals(decode({}), { name: Option.some("guest") })
-      Assert.isTrue(Object.hasOwn(encoded, "name"))
-      Assert.strictEquals(encoded.name, undefined)
-      Assert.equals(decode(encoded), value)
+      deepStrictEqual(decode({}), { name: Option.some("guest") })
+      assertTrue(Object.hasOwn(encoded, "name"))
+      strictEqual(encoded.name, undefined)
+      deepStrictEqual(decode(encoded), value)
     })
 
     it("keeps successful decoding defaults eager", () => {
@@ -10697,8 +10682,8 @@ pointed message
       })
       const effect = Schema.decodeUnknownEffect(schema)({})
 
-      Assert.isTrue(Exit.isExit(effect))
-      Assert.exitSuccess(effect, { a: 1 })
+      assertTrue(Exit.isExit(effect))
+      assertExitSuccess(effect, { a: 1 })
     })
 
     it("should return a decoding default value if the key is missing", async () => {
@@ -10789,12 +10774,12 @@ pointed message
       })
 
       const exit = Schema.decodeUnknownExit(schema)({})
-      Assert.isExitFailure(exit)
-      Assert.isTrue(Exit.hasDies(exit))
+      assertTrue(Exit.isFailure(exit))
+      assertTrue(Exit.hasDies(exit))
       const error = Cause.findError(exit.cause)
-      Assert.isSuccess(error)
-      Assert.isTrue(Schema.isSchemaError(error.success))
-      Assert.strictEquals(
+      assertTrue(Result.isSuccess(error))
+      assertTrue(Schema.isSchemaError(error.success))
+      strictEqual(
         error.success.message,
         `decoding default failed
   at ["a"]`
@@ -10890,12 +10875,12 @@ pointed message
       })
 
       const exit = Schema.decodeUnknownExit(schema)({})
-      Assert.isExitFailure(exit)
-      Assert.isTrue(Exit.hasDies(exit))
+      assertTrue(Exit.isFailure(exit))
+      assertTrue(Exit.hasDies(exit))
       const error = Cause.findError(exit.cause)
-      Assert.isSuccess(error)
-      Assert.isTrue(Schema.isSchemaError(error.success))
-      Assert.strictEquals(
+      assertTrue(Result.isSuccess(error))
+      assertTrue(Schema.isSchemaError(error.success))
+      strictEqual(
         error.success.message,
         `decoding default failed
   at ["a"]`
@@ -11364,7 +11349,7 @@ describe("Check", () => {
     const isNumberKey = (s: string) => Object.keys(decodeNumberKeys({ [s]: "" })).length === 1
 
     it("representation", () => {
-      Assert.equals(Schema.resolveAnnotations(schema)?.representation, {
+      deepStrictEqual(Schema.resolveAnnotations(schema)?.representation, {
         id: "effect/schema/isStringFinite",
         payload: null
       })
@@ -11372,28 +11357,28 @@ describe("Check", () => {
 
     it("accepts finite number strings", () => {
       for (const s of ["1", "-1", "+01", "1.5", ".5", "1e5", "-.5E+5"]) {
-        Assert.isTrue(isFiniteString(s), s)
+        assertTrue(isFiniteString(s), s)
       }
       for (const s of ["", ".", "1.", "1..5", "1e", "e5", "1.e5", " 1", "Infinity", "NaN"]) {
-        Assert.isFalse(isFiniteString(s), s)
+        assertFalse(isFiniteString(s), s)
       }
     })
 
     it("rejects long digit runs in linear time", () => {
       const digits = "1".repeat(100_000)
       for (const s of [`${digits}x`, `${digits}.`, `${digits}e`, `-${digits}x`]) {
-        Assert.isFalse(isFiniteString(s))
-        Assert.isFalse(isNumberKey(s))
+        assertFalse(isFiniteString(s))
+        assertFalse(isNumberKey(s))
       }
-      Assert.isTrue(isFiniteString(digits))
-      Assert.isTrue(isNumberKey(digits))
+      assertTrue(isFiniteString(digits))
+      assertTrue(isNumberKey(digits))
     })
   })
 
   it("isStringBigInt", async () => {
     const schema = Schema.String.check(Schema.isStringBigInt())
 
-    Assert.equals(Schema.resolveAnnotations(schema)?.representation, {
+    deepStrictEqual(Schema.resolveAnnotations(schema)?.representation, {
       id: "effect/schema/isStringBigInt",
       payload: null
     })
@@ -11402,7 +11387,7 @@ describe("Check", () => {
   it("isStringSymbol", async () => {
     const schema = Schema.String.check(Schema.isStringSymbol())
 
-    Assert.equals(Schema.resolveAnnotations(schema)?.representation, {
+    deepStrictEqual(Schema.resolveAnnotations(schema)?.representation, {
       id: "effect/schema/isStringSymbol",
       payload: null
     })
@@ -11416,7 +11401,7 @@ describe("Check", () => {
       asserts.arbitrary().verifyGeneration()
     }
 
-    Assert.equals(Schema.resolveAnnotations(schema)?.representation, {
+    deepStrictEqual(Schema.resolveAnnotations(schema)?.representation, {
       id: "effect/schema/isUUID",
       payload: { version: null }
     })
@@ -11456,7 +11441,7 @@ describe("Check", () => {
       asserts.arbitrary().verifyGeneration()
     }
 
-    Assert.equals(Schema.resolveAnnotations(schema)?.representation, {
+    deepStrictEqual(Schema.resolveAnnotations(schema)?.representation, {
       id: "effect/schema/isGUID",
       payload: null
     })
@@ -11478,7 +11463,7 @@ describe("Check", () => {
       asserts.arbitrary().verifyGeneration()
     }
 
-    Assert.equals(Schema.resolveAnnotations(schema)?.representation, {
+    deepStrictEqual(Schema.resolveAnnotations(schema)?.representation, {
       id: "effect/schema/isULID",
       payload: null
     })
@@ -11504,7 +11489,7 @@ describe("Check", () => {
       asserts.arbitrary().verifyGeneration()
     }
 
-    Assert.equals(Schema.resolveAnnotations(schema)?.representation, {
+    deepStrictEqual(Schema.resolveAnnotations(schema)?.representation, {
       id: "effect/schema/isAscii",
       payload: null
     })
@@ -11523,7 +11508,7 @@ describe("Check", () => {
       asserts.arbitrary().verifyGeneration()
     }
 
-    Assert.equals(Schema.resolveAnnotations(schema)?.representation, {
+    deepStrictEqual(Schema.resolveAnnotations(schema)?.representation, {
       id: "effect/schema/isBase64",
       payload: null
     })
@@ -11546,7 +11531,7 @@ describe("Check", () => {
       asserts.arbitrary().verifyGeneration()
     }
 
-    Assert.equals(Schema.resolveAnnotations(schema)?.representation, {
+    deepStrictEqual(Schema.resolveAnnotations(schema)?.representation, {
       id: "effect/schema/isBase64Url",
       payload: null
     })
@@ -11564,21 +11549,21 @@ describe("Check", () => {
   describe("brand", () => {
     it("single brand", async () => {
       const schema = Schema.String.pipe(Schema.brand("Positive"))
-      Assert.strictEquals(schema.ast, Schema.String.ast)
-      Assert.strictEquals(schema.schema, Schema.String)
-      Assert.strictEquals(schema.identifier, "Positive")
+      strictEqual(schema.ast, Schema.String.ast)
+      strictEqual(schema.schema, Schema.String)
+      strictEqual(schema.identifier, "Positive")
     })
 
     it("double brand", async () => {
       const schema = Schema.String.pipe(Schema.brand("Positive"), Schema.brand("Int"))
-      Assert.strictEquals(schema.ast, Schema.String.ast)
-      Assert.strictEquals(schema.schema.identifier, "Positive")
-      Assert.strictEquals(schema.identifier, "Int")
+      strictEqual(schema.ast, Schema.String.ast)
+      strictEqual(schema.schema.identifier, "Positive")
+      strictEqual(schema.identifier, "Int")
     })
 
     it("override the default identifier", async () => {
       const schema = Schema.String.pipe(Schema.brand("Positive"), Schema.brand("Int")).annotate({ identifier: "MyInt" })
-      Assert.equals(schema.ast.annotations, { identifier: "MyInt" })
+      deepStrictEqual(schema.ast.annotations, { identifier: "MyInt" })
     })
   })
 
@@ -11591,7 +11576,7 @@ describe("Check", () => {
       await decoding.succeed("a")
       await decoding.fail(1, `Expected string`)
 
-      Assert.strictEquals(schema.ast, Schema.String.ast)
+      strictEqual(schema.ast, Schema.String.ast)
     })
 
     it("single brand", async () => {
@@ -11748,25 +11733,25 @@ Missing key
     it("wrapping a primitive schema", () => {
       class A extends Schema.String {}
 
-      Assert.strictEquals(Schema.decodeUnknownSync(A)("a"), "a")
+      strictEqual(Schema.decodeUnknownSync(A)("a"), "a")
     })
 
     it("inherits the schema protocol", () => {
       class A extends Schema.String {}
 
-      Assert.isTrue(Schema.isSchema(A))
-      Assert.strictEquals(A.make("a"), "a")
+      assertTrue(Schema.isSchema(A))
+      strictEqual(A.make("a"), "a")
 
       const annotated = A.annotate({ title: "A" })
-      Assert.isTrue(Schema.isSchema(annotated))
-      Assert.strictEquals(Schema.resolveAnnotations(annotated)?.title, "A")
+      assertTrue(Schema.isSchema(annotated))
+      strictEqual(Schema.resolveAnnotations(annotated)?.title, "A")
     })
 
     it("extending a rebuilt schema", () => {
       class A extends Schema.Struct({ name: Schema.String }).annotate({ title: "A" }) {}
 
-      Assert.equals(Schema.decodeUnknownSync(A)({ name: "a" }), { name: "a" })
-      Assert.strictEquals(Schema.resolveAnnotations(A)?.title, "A")
+      deepStrictEqual(Schema.decodeUnknownSync(A)({ name: "a" }), { name: "a" })
+      strictEqual(Schema.resolveAnnotations(A)?.title, "A")
     })
 
     it("static getter using this", () => {
@@ -11776,7 +11761,7 @@ Missing key
         }
       }
 
-      Assert.strictEquals(A.decodeUnknownSync("a"), "a")
+      strictEqual(A.decodeUnknownSync("a"), "a")
     })
 
     it("static property", () => {
@@ -11784,7 +11769,7 @@ Missing key
         static readonly decodeUnknownSync = Schema.decodeUnknownSync(this)
       }
 
-      Assert.strictEquals(A.decodeUnknownSync("a"), "a")
+      strictEqual(A.decodeUnknownSync("a"), "a")
     })
 
     it("static property using Schema.suspend", () => {
@@ -11792,7 +11777,7 @@ Missing key
         static readonly decodeUnknownSync = Schema.decodeUnknownSync(Schema.suspend(() => this))
       }
 
-      Assert.strictEquals(A.decodeUnknownSync("a"), "a")
+      strictEqual(A.decodeUnknownSync("a"), "a")
     })
 
     it("wrapping a Struct schema", () => {
@@ -11805,8 +11790,8 @@ Missing key
         }
       }
 
-      Assert.equals(A.decodeUnknownSync({ name: "a" }), { name: "a" })
-      Assert.strictEquals(A.fields, struct.fields)
+      deepStrictEqual(A.decodeUnknownSync({ name: "a" }), { name: "a" })
+      strictEqual(A.fields, struct.fields)
     })
 
     it("does not create class instances", () => {
@@ -11814,8 +11799,8 @@ Missing key
 
       const value = A.make({ name: "a" })
 
-      Assert.isFalse(value instanceof A)
-      Assert.equals(value, { name: "a" })
+      assertFalse(value instanceof A)
+      deepStrictEqual(value, { name: "a" })
     })
 
     it("subclassing", () => {
@@ -11829,37 +11814,37 @@ Missing key
         static encodeSync = Schema.encodeSync(this)
       }
 
-      Assert.strictEquals(B.decodeUnknownSync("1"), 1)
-      Assert.strictEquals(B.encodeSync(1), "1")
+      strictEqual(B.decodeUnknownSync("1"), 1)
+      strictEqual(B.encodeSync(1), "1")
     })
   })
 })
 
 describe("resolveAnnotations", () => {
   it("returns undefined for a schema without annotations", () => {
-    Assert.isUndefined(Schema.resolveAnnotations(Schema.String))
+    strictEqual(Schema.resolveAnnotations(Schema.String), undefined)
   })
 
   it("returns annotations from the base schema", () => {
     const schema = Schema.String.annotate({ title: "my string" })
-    Assert.equals(Schema.resolveAnnotations(schema), { title: "my string" })
+    deepStrictEqual(Schema.resolveAnnotations(schema), { title: "my string" })
   })
 
   it("returns annotations from the last check", () => {
     const schema = Schema.String
       .annotate({ title: "base" })
       .check(Schema.isNonEmpty().annotate({ title: "check" }))
-    Assert.strictEquals(Schema.resolveAnnotations(schema)?.title, "check")
+    strictEqual(Schema.resolveAnnotations(schema)?.title, "check")
   })
 })
 
 describe("resolveAnnotationsKey", () => {
   it("returns undefined for a schema without key annotations", () => {
-    Assert.isUndefined(Schema.resolveAnnotationsKey(Schema.String))
+    strictEqual(Schema.resolveAnnotationsKey(Schema.String), undefined)
   })
 
   it("returns key annotations", () => {
     const schema = Schema.String.annotateKey({ messageMissingKey: "required" })
-    Assert.equals(Schema.resolveAnnotationsKey(schema), { messageMissingKey: "required" })
+    deepStrictEqual(Schema.resolveAnnotationsKey(schema), { messageMissingKey: "required" })
   })
 })

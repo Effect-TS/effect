@@ -1,12 +1,11 @@
 import * as NodeStream from "@effect/platform-node-shared/NodeStream"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import * as Array from "effect/Array"
 import * as ByteSize from "effect/ByteSize"
 import * as Channel from "effect/Channel"
 import * as Console from "effect/Console"
 import * as Stream from "effect/Stream"
-import { Assert } from "effect/testing"
 import { Duplex, Readable, Transform } from "node:stream"
 import * as Zlib from "node:zlib"
 
@@ -36,11 +35,11 @@ describe("Stream", () => {
           ...(chunkSize === undefined ? {} : { chunkSize })
         }).pipe(Stream.chunks, Stream.take(1), Stream.runCollect)
 
-        Assert.strictEquals(chunks.length, 1)
-        Assert.strictEquals(chunks[0].length, expectedSize)
-        Assert.equals(chunks, [Array.range(1, expectedSize)])
+        assert.strictEqual(chunks.length, 1)
+        assert.strictEqual(chunks[0].length, expectedSize)
+        assert.deepEqual(chunks, [Array.range(1, expectedSize)])
         // Node may prefetch one object into its own buffer.
-        Assert.lessThanOrEqualTo(reads, expectedSize + 1)
+        assert.isAtMost(reads, expectedSize + 1)
       }))
   }
 
@@ -62,7 +61,7 @@ describe("Stream", () => {
           ...options
         }).pipe(Stream.chunks, Stream.runCollect)
 
-        Assert.equals(
+        assert.deepEqual(
           chunks.map((batch) => batch.map((bytes) => Buffer.from(bytes).toString())),
           expected.map((batch) => [...batch])
         )
@@ -75,7 +74,7 @@ describe("Stream", () => {
         Stream.runDrain,
         Effect.flip
       )
-      Assert.strictEquals(code, "ERR_STREAM_PREMATURE_CLOSE")
+      assert.strictEqual(code, "ERR_STREAM_PREMATURE_CLOSE")
     }))
 
   it.effect("fromReadable fails on an already destroyed readable", () =>
@@ -88,7 +87,7 @@ describe("Stream", () => {
         Stream.runDrain,
         Effect.flip
       )
-      Assert.strictEquals(code, "ERR_STREAM_PREMATURE_CLOSE")
+      assert.strictEqual(code, "ERR_STREAM_PREMATURE_CLOSE")
     }))
 
   it.effect("fromReadable removes its listeners when destroyed without a close event", () =>
@@ -97,20 +96,20 @@ describe("Stream", () => {
       readable.push("a")
       yield* NodeStream.fromReadable({ evaluate: () => readable }).pipe(Stream.take(1), Stream.runDrain)
       yield* Effect.promise(() => new Promise((resolve) => setImmediate(resolve)))
-      Assert.strictEquals(readable.listenerCount("error"), 0)
-      Assert.strictEquals(readable.listenerCount("close"), 0)
+      assert.strictEqual(readable.listenerCount("error"), 0)
+      assert.strictEqual(readable.listenerCount("close"), 0)
     }))
 
   it.effect("toString fails on premature close", () =>
     Effect.gen(function*() {
       const code = yield* NodeStream.toString(destroyedOnRead, { onError: errorCode }).pipe(Effect.flip)
-      Assert.strictEquals(code, "ERR_STREAM_PREMATURE_CLOSE")
+      assert.strictEqual(code, "ERR_STREAM_PREMATURE_CLOSE")
     }))
 
   it.effect("toArrayBuffer fails on premature close", () =>
     Effect.gen(function*() {
       const code = yield* NodeStream.toArrayBuffer(destroyedOnRead, { onError: errorCode }).pipe(Effect.flip)
-      Assert.strictEquals(code, "ERR_STREAM_PREMATURE_CLOSE")
+      assert.strictEqual(code, "ERR_STREAM_PREMATURE_CLOSE")
     }))
 
   it.effect("toString keeps the maxBytes failure when destroy fails", () =>
@@ -128,7 +127,7 @@ describe("Stream", () => {
         maxBytes: 1,
         onError: (error) => (error as Error).message
       }).pipe(Effect.flip)
-      Assert.strictEquals(error, "maxBytes exceeded")
+      assert.strictEqual(error, "maxBytes exceeded")
       yield* Effect.promise(() => closed)
     }))
 
@@ -143,14 +142,14 @@ describe("Stream", () => {
         onError: (error) => error
       }).pipe(Effect.flip)
 
-      Assert.instanceOf(error, NodeStream.MaxBytesError)
-      Assert.isFalse(readable.destroyed)
+      assert.instanceOf(error, NodeStream.MaxBytesError)
+      assert.isFalse(readable.destroyed)
       readable.push(Buffer.from("remaining upload"))
       const closed = new Promise<void>((resolve) => readable.once("close", resolve))
       readable.destroy(new Error("late upload failure"))
       yield* Effect.promise(() => closed)
       for (const event of ["data", "end", "error", "close", "finish"]) {
-        Assert.strictEquals(readable.listenerCount(event), 0)
+        assert.strictEqual(readable.listenerCount(event), 0)
       }
     }))
 
@@ -161,7 +160,7 @@ describe("Stream", () => {
         onError: () => "error"
       })
       const items = yield* Stream.runCollect(stream)
-      Assert.equals(items, ["a", "b", "c"])
+      assert.deepEqual(items, ["a", "b", "c"])
     }))
 
   it.effect("fromDuplex", () =>
@@ -180,7 +179,7 @@ describe("Stream", () => {
         Stream.mkString
       )
 
-      Assert.strictEquals(result, "ABC")
+      assert.strictEqual(result, "ABC")
     }))
 
   for (const adapter of ["fromDuplex", "pipeThroughDuplex"] as const) {
@@ -218,20 +217,20 @@ describe("Stream", () => {
           Stream.chunks,
           Stream.tap((batch) =>
             Effect.sync(() => {
-              Assert.lessThanOrEqualTo(batch.length, 2)
+              assert.isAtMost(batch.length, 2)
               if (batches++ === 0) {
-                Assert.equals(batch.map((bytes) => Buffer.from(bytes).toString()), ["abc", "def"])
+                assert.deepEqual(batch.map((bytes) => Buffer.from(bytes).toString()), ["abc", "def"])
                 // Allow one Node-prefetched buffer, but not the entire source.
-                Assert.lessThanOrEqualTo(reads, 3)
+                assert.isAtMost(reads, 3)
               }
             })
           ),
           Stream.runCollect
         )
-        Assert.greaterThan(batches, 1)
+        assert.isAbove(batches, 1)
         const bytes = chunks.flat()
-        Assert.equals(bytes.map((chunk) => chunk.length), [3, 3, 3, 2])
-        Assert.strictEquals(Buffer.concat(bytes).toString(), "abcdefghijk")
+        assert.deepEqual(bytes.map((chunk) => chunk.length), [3, 3, 3, 2])
+        assert.strictEqual(Buffer.concat(bytes).toString(), "abcdefghijk")
       }))
   }
 
@@ -251,7 +250,7 @@ describe("Stream", () => {
         Effect.flip
       )
 
-      Assert.strictEquals(result, "error")
+      assert.strictEqual(result, "error")
     }))
 
   it.effect("pipeThroughDuplex", () =>
@@ -270,7 +269,7 @@ describe("Stream", () => {
         Stream.mkString
       )
 
-      Assert.strictEquals(result, "ABC")
+      assert.strictEqual(result, "ABC")
     }))
 
   it.effect("pipeThroughDuplex propagates upstream failure", () =>
@@ -289,7 +288,7 @@ describe("Stream", () => {
         Effect.flip
       )
 
-      Assert.strictEquals(result, "upstream error")
+      assert.strictEqual(result, "upstream error")
     }))
 
   it.effect("pipeThroughDuplex write error", () =>
@@ -308,7 +307,7 @@ describe("Stream", () => {
         Stream.runDrain,
         Effect.flip
       )
-      Assert.strictEquals(result, "error")
+      assert.strictEqual(result, "error")
     }))
 
   it.effect("pipeThroughSimple", () =>
@@ -326,7 +325,7 @@ describe("Stream", () => {
         Stream.mkString
       )
 
-      Assert.strictEquals(result, "ABC")
+      assert.strictEqual(result, "ABC")
     }))
 
   it.effect("fromDuplex should work with node:zlib", () =>
@@ -352,7 +351,7 @@ describe("Stream", () => {
         Stream.decodeText(),
         Stream.mkString
       )
-      Assert.strictEquals(result, text)
+      assert.strictEqual(result, text)
     }))
 
   it.effect("toReadable roundtrip", () =>
@@ -369,7 +368,7 @@ describe("Stream", () => {
         Stream.decodeText(),
         Stream.runCollect
       )
-      Assert.strictEquals(items.join(""), Array.range(0, 10000).join(""))
+      assert.strictEqual(items.join(""), Array.range(0, 10000).join(""))
     }))
 
   it.effect("toReadable with error", () =>
@@ -384,7 +383,7 @@ describe("Stream", () => {
         Effect.tapError((_) => Console.log(_)),
         Effect.flip
       )
-      Assert.equals(error.cause, "error")
+      assert.deepEqual(error.cause, "error")
     }))
 
   it.effect("toString registers one error listener", () =>
@@ -394,7 +393,7 @@ describe("Stream", () => {
       })
       yield* NodeStream.toString(() => stream).pipe(Effect.forkChild)
       yield* Effect.yieldNow
-      Assert.strictEquals(stream.listenerCount("error"), 1)
+      assert.strictEqual(stream.listenerCount("error"), 1)
     }))
 
   it.effect("collects strings and array buffers with an Infinity maxBytes limit", () =>
@@ -403,8 +402,8 @@ describe("Stream", () => {
       const text = yield* NodeStream.toString(() => Readable.from(chunks), { maxBytes: Infinity })
       const buffer = yield* NodeStream.toArrayBuffer(() => Readable.from(chunks), { maxBytes: Infinity })
 
-      Assert.strictEquals(text, "hello world")
-      Assert.equals(new Uint8Array(buffer), new TextEncoder().encode("hello world"))
+      assert.strictEqual(text, "hello world")
+      assert.deepStrictEqual(new Uint8Array(buffer), new TextEncoder().encode("hello world"))
     }))
 
   it.effect("toString enforces a zero maxBytes limit", () =>
@@ -422,8 +421,8 @@ describe("Stream", () => {
         onError: () => "maxBytes exceeded" as const
       }).pipe(Effect.flip)
 
-      Assert.strictEquals(error, "maxBytes exceeded")
-      Assert.isTrue(stream.destroyed)
+      assert.strictEqual(error, "maxBytes exceeded")
+      assert.isTrue(stream.destroyed)
     }))
 
   it.effect("toString limits the bytes read before decoding", () =>
@@ -438,8 +437,8 @@ describe("Stream", () => {
         onError: (error) => error
       }).pipe(Effect.flip)
 
-      Assert.strictEquals(latin1, "é")
-      Assert.instanceOf(utf16le, NodeStream.MaxBytesError)
+      assert.strictEqual(latin1, "é")
+      assert.instanceOf(utf16le, NodeStream.MaxBytesError)
     }))
 
   it.effect("toString decodes characters split across chunks", () =>
@@ -447,7 +446,7 @@ describe("Stream", () => {
       const chunks = [Buffer.from([0xe2, 0x82]), Buffer.from([0xac, 0xe2])]
       const text = yield* NodeStream.toString(() => Readable.from(chunks), { maxBytes: 4 })
 
-      Assert.strictEquals(text, "€\ufffd")
+      assert.strictEqual(text, "€\ufffd")
     }))
 
   it.effect("toString limits the bytes read by a stream that already decodes", () =>
@@ -461,7 +460,7 @@ describe("Stream", () => {
       stream.setEncoding("utf8")
       const text = yield* NodeStream.toString(() => stream, { encoding: "latin1", maxBytes: 1 })
 
-      Assert.strictEquals(text, "é")
+      assert.strictEqual(text, "é")
     }))
 
   it.effect("toString limits object-mode strings by their UTF-8 length", () =>
@@ -472,7 +471,7 @@ describe("Stream", () => {
         onError: (error) => error
       }).pipe(Effect.flip)
 
-      Assert.instanceOf(error, NodeStream.MaxBytesError)
+      assert.instanceOf(error, NodeStream.MaxBytesError)
     }))
 
   it.effect("toArrayBuffer enforces a zero maxBytes limit", () =>
@@ -490,8 +489,8 @@ describe("Stream", () => {
         onError: () => "maxBytes exceeded" as const
       }).pipe(Effect.flip)
 
-      Assert.strictEquals(error, "maxBytes exceeded")
-      Assert.isTrue(stream.destroyed)
+      assert.strictEqual(error, "maxBytes exceeded")
+      assert.isTrue(stream.destroyed)
     }))
 
   it.effect("toArrayBuffer encodes strings from a stream that already decodes", () =>
@@ -500,7 +499,7 @@ describe("Stream", () => {
       stream.setEncoding("latin1")
       const buffer = yield* NodeStream.toArrayBuffer(() => stream)
 
-      Assert.equals(new Uint8Array(buffer), new Uint8Array([0x63, 0x61, 0x66, 0xe9]))
+      assert.deepStrictEqual(new Uint8Array(buffer), new Uint8Array([0x63, 0x61, 0x66, 0xe9]))
     }))
 
   it.effect("toArrayBuffer limits string chunks by their UTF-8 length", () =>
@@ -511,7 +510,7 @@ describe("Stream", () => {
         Effect.flip
       )
 
-      Assert.equals(new Uint8Array(buffer), new Uint8Array([0x63, 0x61, 0x66, 0xc3, 0xa9]))
-      Assert.instanceOf(error, NodeStream.MaxBytesError)
+      assert.deepStrictEqual(new Uint8Array(buffer), new Uint8Array([0x63, 0x61, 0x66, 0xc3, 0xa9]))
+      assert.instanceOf(error, NodeStream.MaxBytesError)
     }))
 })

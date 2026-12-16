@@ -1,6 +1,5 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Assert } from "effect/testing"
 import { Story } from "effect/ui/testing"
 import { Counter, CounterMessage, DelayReset } from "./Counter.ts"
 
@@ -15,18 +14,18 @@ describe("Counter", () => {
         .send(CounterMessage.ClickedResetAfterDelay())
         .expectExact(DelayReset)
         .resolve(DelayReset, CounterMessage.CompletedDelayReset())
-      Assert.strictEquals(story.model.count, 0)
+      assert.strictEqual(story.model.count, 0)
     }))
 
   it.effect("counts each tick while auto-counting", () =>
     Effect.gen(function*() {
       const story = yield* Story.make(Counter, {})
-      Assert.equals(story.subscriptions, [])
+      assert.deepStrictEqual(story.subscriptions, [])
       story.send(CounterMessage.ClickedToggleAutoCount())
-      Assert.equals(story.subscriptions, ["tick"])
+      assert.deepStrictEqual(story.subscriptions, ["tick"])
       story.subscription("tick", CounterMessage.Ticked())
-      Assert.strictEquals(story.model.count, 1)
+      assert.strictEqual(story.model.count, 1)
       story.send(CounterMessage.ClickedToggleAutoCount())
-      Assert.equals(story.subscriptions, [])
+      assert.deepStrictEqual(story.subscriptions, [])
     }))
 })

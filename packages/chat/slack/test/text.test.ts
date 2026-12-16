@@ -1,9 +1,8 @@
 import * as Escape from "@effect/chat-slack/internal/escape"
 import * as Text from "@effect/chat-slack/internal/text"
 import * as SlackChat from "@effect/chat-slack/SlackChat"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
-import { Assert } from "effect/testing"
 import { adapter, channel, makeFake, slackLayer, team } from "./utils.ts"
 
 const codePoints = (text: string) => [...text].length
@@ -47,25 +46,25 @@ describe("request bodies", () => {
     const label = `${op} ${JSON.stringify(markdown.slice(0, 40))} ${JSON.stringify(notify)}`
     const block = JSON.parse(params.blocks)[0].text as string
     const text = params.text
-    Assert.isUndefined(params.markdown_text, label)
-    Assert.greaterThan(text.length, 0, label)
-    if (op === "post") Assert.lessThanOrEqualTo(codePoints(text), Text.postTextLength, label)
-    else Assert.lessThanOrEqualTo(bytes(text), Text.updateTextBytes, label)
+    assert.isUndefined(params.markdown_text, label)
+    assert.isAbove(text.length, 0, label)
+    if (op === "post") assert.isAtMost(codePoints(text), Text.postTextLength, label)
+    else assert.isAtMost(bytes(text), Text.updateTextBytes, label)
     // No token survives in text but an allowed one, and every & starts an entity.
     let rest = text
     for (const token of allowedTokens(notify)) rest = rest.replaceAll(token, "")
-    Assert.notMatch(rest, /[<>]|&(?!lt;|gt;|amp;)/, label)
+    assert.notMatch(rest, /[<>]|&(?!lt;|gt;|amp;)/, label)
     // An allowed token the block sends intact is in text too, cut or not.
     for (const token of allowedTokens(notify)) {
-      if (block.includes(token)) Assert.includes(text, token, label)
+      if (block.includes(token)) assert.include(text, token, label)
     }
     // A cut is a prefix of the whole text, on a grapheme boundary and outside an entity.
     const whole = Text.build(markdown, notify, { unit: "codePoints", limit: Infinity }).text
     if (text !== whole) {
       const head = text.slice(0, text.lastIndexOf("…"))
-      Assert.isTrue(whole.startsWith(head), label)
-      Assert.notMatch(head, /&[a-z]*$/, label)
-      Assert.isTrue(isBoundary(whole, head.length), label)
+      assert.isTrue(whole.startsWith(head), label)
+      assert.notMatch(head, /&[a-z]*$/, label)
+      assert.isTrue(isBoundary(whole, head.length), label)
     }
   }
 
@@ -91,17 +90,17 @@ describe("request bodies", () => {
               : slack.edit(thread, `1.${count + 2}`, { markdown })
             yield* write.pipe(SlackChat.withPostOptions({ notify }))
             const call = fake.calls[fake.calls.length - 1]
-            Assert.strictEquals(fake.calls.length, before + 1)
-            Assert.strictEquals(call.method, op === "post" ? "chat.postMessage" : "chat.update")
+            assert.strictEqual(fake.calls.length, before + 1)
+            assert.strictEqual(call.method, op === "post" ? "chat.postMessage" : "chat.update")
             check(op, markdown, notify, call.params)
             if (call.params.text.includes("…")) cuts++
             count++
           }
         }
       }
-      Assert.strictEquals(count, 2 * (2 * (short.length + 110) + withToken.length))
+      assert.strictEqual(count, 2 * (2 * (short.length + 110) + withToken.length))
       // The long inputs reach both budgets.
-      Assert.greaterThan(cuts, 2 * withToken.length)
+      assert.isAbove(cuts, 2 * withToken.length)
     }).pipe(Effect.provide(slackLayer(fake)))
   }, 60_000)
 })
@@ -172,20 +171,20 @@ describe("stream bodies", () => {
                 .map((call) => call.params.markdown_text).join("")
               if (across === "appends") {
                 // Held text keeps every allowed token whole, and nothing else.
-                Assert.equals(tokens(streamed), tokens("s " + word).filter(allowed), label)
+                assert.deepStrictEqual(tokens(streamed), tokens("s " + word).filter(allowed), label)
               } else {
                 // The start holds nothing, so it may break an allowed token, but never makes one.
-                Assert.equals(tokens(streamed).filter((found) => !allowed(found)), [], label)
+                assert.deepStrictEqual(tokens(streamed).filter((found) => !allowed(found)), [], label)
               }
               const update = calls.find((call) => call.method === "chat.update")
               const left = update === undefined ? streamed : update.params.blocks + update.params.text
-              Assert.notIncludes(left, "\u200B", label)
+              assert.notInclude(left, "\u200B", label)
               if (update !== undefined) cleaned++
             }
           }
         }
       }
-      Assert.greaterThan(cleaned, 0)
+      assert.isAbove(cleaned, 0)
     }).pipe(Effect.provide(slackLayer(fake)))
   }, 120_000)
 })

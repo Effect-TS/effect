@@ -1,10 +1,9 @@
 import { Pan } from "@effect/ui-native/kit/Pan"
 import * as Native from "@effect/ui-native/Native"
 import * as Schema from "effect/Schema"
-import { Assert } from "effect/testing"
 import * as Renderer from "effect/ui/Renderer"
 import * as UiSchema from "effect/ui/UiSchema"
-import { describe, it } from "vitest"
+import { assert, describe, it } from "vitest"
 import * as FakeDevice from "./utils/FakeDevice.ts"
 import * as FakeFabric from "./utils/FakeFabric.ts"
 
@@ -127,18 +126,18 @@ describe("scroll keyboardShouldPersistTaps", { concurrent: false }, () => {
     // An input is focused, but no keyboard shows, as with a hardware one.
     t.focus()
     await t.tap(t.row)
-    Assert.equals([t.presses(), t.blurs()], [1, 0])
+    assert.deepStrictEqual([t.presses(), t.blurs()], [1, 0])
 
     t.emit("keyboardDidShow", shown)
     // A tap on the input keeps the keyboard.
     await t.tap(t.input)
-    Assert.equals([t.presses(), t.blurs()], [1, 0])
+    assert.deepStrictEqual([t.presses(), t.blurs()], [1, 0])
     // The first tap elsewhere only dismisses it.
     await t.tap(t.row)
-    Assert.equals([t.presses(), t.blurs()], [1, 1])
+    assert.deepStrictEqual([t.presses(), t.blurs()], [1, 1])
     t.blurred()
     await t.tap(t.row)
-    Assert.equals([t.presses(), t.blurs()], [2, 1])
+    assert.deepStrictEqual([t.presses(), t.blurs()], [2, 1])
 
     // A touch that scrolls the view keeps the keyboard.
     t.focus()
@@ -147,7 +146,7 @@ describe("scroll keyboardShouldPersistTaps", { concurrent: false }, () => {
     t.fabric.emit(scroller, "topScroll", { contentOffset: { y: 10 } })
     t.fabric.emit(t.row, "topTouchEnd", {})
     await t.settle()
-    Assert.equals([t.presses(), t.blurs()], [2, 1])
+    assert.deepStrictEqual([t.presses(), t.blurs()], [2, 1])
 
     // A keyboard that hides before the touch ends isn't dismissed again,
     // but the touch still presses nothing.
@@ -155,7 +154,7 @@ describe("scroll keyboardShouldPersistTaps", { concurrent: false }, () => {
     t.emit("keyboardDidHide", {})
     t.fabric.emit(t.row, "topTouchEnd", {})
     await t.settle()
-    Assert.equals([t.presses(), t.blurs()], [2, 1])
+    assert.deepStrictEqual([t.presses(), t.blurs()], [2, 1])
     await t.close()
   })
 
@@ -166,14 +165,14 @@ describe("scroll keyboardShouldPersistTaps", { concurrent: false }, () => {
       t.emit(os === "ios" ? "keyboardWillShow" : "keyboardDidShow", shown)
       await t.mode("handled")
       await t.tap(t.row)
-      Assert.equals([t.presses(), t.blurs()], [1, 0])
+      assert.deepStrictEqual([t.presses(), t.blurs()], [1, 0])
       await t.tap(t.plain)
-      Assert.equals([t.presses(), t.blurs()], [1, 1])
+      assert.deepStrictEqual([t.presses(), t.blurs()], [1, 1])
 
       await t.mode("always")
       await t.tap(t.plain)
       await t.tap(t.row)
-      Assert.equals([t.presses(), t.blurs()], [2, 1])
+      assert.deepStrictEqual([t.presses(), t.blurs()], [2, 1])
       t.emit(os === "ios" ? "keyboardWillHide" : "keyboardDidHide", {})
       await t.close()
     })
@@ -190,7 +189,7 @@ describe("scroll keyboardShouldPersistTaps", { concurrent: false }, () => {
     }
     // The scroll view takes the tap from the view around it.
     await t.tap(t.pan)
-    Assert.equals(counts(), [0, 0, 1])
+    assert.deepStrictEqual(counts(), [0, 0, 1])
     t.blurred()
     t.focus()
     const at = (y: number, down = true) => {
@@ -201,7 +200,7 @@ describe("scroll keyboardShouldPersistTaps", { concurrent: false }, () => {
     t.fabric.emit(t.pan, "topTouchMove", at(40))
     t.fabric.emit(t.pan, "topTouchEnd", at(40, false))
     await t.settle()
-    Assert.equals(counts(), [1, 0, 1])
+    assert.deepStrictEqual(counts(), [1, 0, 1])
     t.emit("keyboardDidHide", {})
     await t.close()
   })
@@ -215,7 +214,7 @@ describe("scroll keyboardShouldPersistTaps", { concurrent: false }, () => {
     await t.settle()
     await t.mode("always")
     await t.tap(t.plain)
-    Assert.strictEquals(t.blurs(), 0)
+    assert.strictEqual(t.blurs(), 0)
     t.emit("keyboardDidHide", {})
     await t.close()
   })
@@ -230,7 +229,7 @@ describe("scroll keyboardShouldPersistTaps", { concurrent: false }, () => {
     t.fabric.emit(scroller, "topScroll", { contentOffset: { y: 10 } })
     t.fabric.emit(t.row, "topTouchEnd", { changedTouches: [{}] })
     await t.settle()
-    Assert.equals([t.presses(), t.blurs()], [1, 1])
+    assert.deepStrictEqual([t.presses(), t.blurs()], [1, 1])
     t.emit("keyboardDidHide", {})
     await t.close()
   })
@@ -243,10 +242,10 @@ describe("scroll keyboardShouldPersistTaps", { concurrent: false }, () => {
       endCoordinates: { screenY: 844, height: 300 }
     })
     await t.tap(t.row)
-    Assert.equals([t.presses(), t.blurs()], [1, 0])
+    assert.deepStrictEqual([t.presses(), t.blurs()], [1, 0])
     t.emit("keyboardWillChangeFrame", shown)
     await t.tap(t.row)
-    Assert.equals([t.presses(), t.blurs()], [1, 1])
+    assert.deepStrictEqual([t.presses(), t.blurs()], [1, 1])
     t.emit("keyboardDidHide", {})
     await t.close()
   })
@@ -255,10 +254,10 @@ describe("scroll keyboardShouldPersistTaps", { concurrent: false }, () => {
     const t = await setup("android", 29)
     t.focus()
     await t.tap(t.row)
-    Assert.equals([t.presses(), t.blurs()], [0, 1])
+    assert.deepStrictEqual([t.presses(), t.blurs()], [0, 1])
     t.blurred()
     await t.tap(t.row)
-    Assert.equals([t.presses(), t.blurs()], [1, 1])
+    assert.deepStrictEqual([t.presses(), t.blurs()], [1, 1])
     await t.close()
   })
 })

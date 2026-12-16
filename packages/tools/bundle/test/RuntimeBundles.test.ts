@@ -1,7 +1,6 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { nodeResolve } from "@rollup/plugin-node-resolve"
 import terser from "@rollup/plugin-terser"
-import { Assert } from "effect/testing"
 import * as esbuild from "esbuild"
 import * as path from "node:path"
 import { fileURLToPath } from "node:url"
@@ -76,10 +75,10 @@ const evaluate = (code: string): Copy => new Function(`${code}\nreturn bundle`)(
 
 const assertProtocols = (self: Values, same: Values, other: Values, names: ReadonlyArray<string>) => {
   for (const name of names) {
-    Assert.isTrue(self[name]["~effect/Equal"](same[name]), name)
-    Assert.isFalse(self[name]["~effect/Equal"](other[name]), name)
-    Assert.strictEquals(self[name]["~effect/Hash"](), same[name]["~effect/Hash"](), name)
-    Assert.strictEquals(self[name].toString(), same[name].toString(), name)
+    assert.isTrue(self[name]["~effect/Equal"](same[name]), name)
+    assert.isFalse(self[name]["~effect/Equal"](other[name]), name)
+    assert.strictEqual(self[name]["~effect/Hash"](), same[name]["~effect/Hash"](), name)
+    assert.strictEqual(self[name].toString(), same[name].toString(), name)
   }
 }
 
@@ -92,7 +91,7 @@ describe("bundled", () => {
       .filter(([id, module]) => id.startsWith(effectSrcDir) && module.renderedLength > 0)
       .map(([id, module]) => [path.relative(effectSrcDir, id).split(path.sep).join("/"), module] as const)
     // A module joining this list needs a reason to be in every program
-    Assert.equals(rendered.map(([file]) => file).sort(), [
+    assert.deepStrictEqual(rendered.map(([file]) => file).sort(), [
       "Context.ts",
       "Effect.ts",
       "Equal.ts",
@@ -111,9 +110,9 @@ describe("bundled", () => {
       "internal/predicate.ts"
     ])
     const [, functionModule] = rendered.find(([file]) => file === "Function.ts")!
-    Assert.notContains(functionModule.renderedExports, "dual")
+    assert.notInclude(functionModule.renderedExports, "dual")
     const [, contextModule] = rendered.find(([file]) => file === "Context.ts")!
-    Assert.notContains(contextModule.renderedExports, "addUnsafe")
+    assert.notInclude(contextModule.renderedExports, "addUnsafe")
   })
 
   for (

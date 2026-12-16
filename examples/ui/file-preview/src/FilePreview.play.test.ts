@@ -1,6 +1,5 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Assert } from "effect/testing"
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
 import { FilePreview } from "./FilePreview.ts"
@@ -36,6 +35,6 @@ describe("FilePreview", () => {
       yield* play.expect(Locator.text("Reading huge.log…")).toExist()
       yield* play.click(HtmlLocator.role("button", { name: "Cancel" }))
       yield* play.expect(Locator.text("Cancelled reading huge.log.")).toExist()
-      Assert.isTrue(file.cancelled)
+      assert.isTrue(file.cancelled)
     }).pipe(Effect.scoped, Effect.provide(TestHost.layer())))
 })

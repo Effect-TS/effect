@@ -2,7 +2,7 @@
 import * as Generator from "@effect/graphql-generator/Generator"
 import * as Watch from "@effect/graphql-generator/internal/Watch"
 import * as NodeServices from "@effect/platform-node/NodeServices"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import * as Cause from "effect/Cause"
 import { CliOutput } from "effect/cli"
 import * as Deferred from "effect/Deferred"
@@ -15,7 +15,7 @@ import * as Path from "effect/Path"
 import * as PubSub from "effect/PubSub"
 import * as Stdio from "effect/Stdio"
 import * as Stream from "effect/Stream"
-import { Assert, TestClock, TestConsole } from "effect/testing"
+import { TestClock, TestConsole } from "effect/testing"
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 
@@ -114,14 +114,14 @@ const waitFor = Effect.fnUntraced(function*(
     const exit = fiber.pollUnsafe()
     if (exit !== undefined) {
       const reason = Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "it completed"
-      return Assert.fail(`the watch loop exited while waiting for ${description}: ${reason}\n${show(yield* output)}`)
+      return assert.fail(`the watch loop exited while waiting for ${description}: ${reason}\n${show(yield* output)}`)
     }
     const out = yield* output
     if (done(out)) return out
     yield* TestClock.adjust("50 millis")
     yield* liveSleep(25)
   }
-  return Assert.fail(`timed out waiting for ${description}\n${show(yield* output)}`)
+  return assert.fail(`timed out waiting for ${description}\n${show(yield* output)}`)
 })
 
 /** Starts `Watch.run` over a fake `FileSystem.watch` and returns a handle to drive it. */
@@ -153,7 +153,7 @@ const start = Effect.fnUntraced(function*(configPath: string, onWatch?: (watched
     waitForCycle: (count: number) =>
       waitFor(fiber, `cycle ${count}`, (out) => cycles(out).length >= count).pipe(
         Effect.map((out) => {
-          Assert.strictEquals(cycles(out).length, count, show(out))
+          assert.strictEqual(cycles(out).length, count, show(out))
           return cycles(out)[count - 1]
         })
       )
@@ -223,7 +223,7 @@ describe("graphqlgen --watch", () => {
         yield* Deferred.succeed(releaseParent, undefined)
         yield* Deferred.await(initialScanFoundNested)
         yield* Effect.yieldNow
-        Assert.equals(cycles(yield* output), [], "generation ran before subtree discovery completed")
+        assert.deepStrictEqual(cycles(yield* output), [], "generation ran before subtree discovery completed")
 
         // The root stays alive, but removing C cancels the owner of D's discovery.
         yield* fs.remove(parent, { recursive: true })
@@ -267,15 +267,15 @@ describe("graphqlgen --watch", () => {
         const initial = yield* generated(p.dir, p.file("src/a.graphql.ts"))
         yield* TestClock.adjust("200 millis")
         yield* liveSleep(100)
-        Assert.isUndefined(fiber.pollUnsafe(), "the watch loop exited before installation")
-        Assert.equals(cycles(yield* output), [], "generation ran before document watcher installation")
-        Assert.isFalse(yield* exists(p.file("src/a.graphql.ts")))
+        assert.isUndefined(fiber.pollUnsafe(), "the watch loop exited before installation")
+        assert.deepStrictEqual(cycles(yield* output), [], "generation ran before document watcher installation")
+        assert.isFalse(yield* exists(p.file("src/a.graphql.ts")))
 
         // An editor saves while no document subscription exists. No event is replayed on installation.
         yield* write(p.dir, { "src/a.tmp": query("A", "id", "name") })
         yield* fs.rename(p.file("src/a.tmp"), p.file("src/a.graphql"))
         const expected = yield* generated(p.dir, p.file("src/a.graphql.ts"))
-        Assert.notStrictEquals(initial, expected)
+        assert.notStrictEqual(initial, expected)
         yield* Deferred.succeed(release, undefined)
         yield* Deferred.await(installed)
 
@@ -284,7 +284,7 @@ describe("graphqlgen --watch", () => {
           "the installation-gap replacement output without another edit",
           () => existsSync(p.file("src/a.graphql.ts")) && readFileSync(p.file("src/a.graphql.ts"), "utf8") === expected
         )
-        Assert.strictEquals(yield* read(p.file("src/a.graphql.ts")), expected)
+        assert.strictEqual(yield* read(p.file("src/a.graphql.ts")), expected)
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     15_000
   )
@@ -303,17 +303,17 @@ describe("graphqlgen --watch", () => {
       // The reconcile cycle replaces the pending watcher with a tree watcher on the new root.
       // It needs no event, so it can land before the initial cycle is observed.
       const reconciled = yield* loop.waitFor("the reconcile cycle", (out) => cycles(out).length >= 2)
-      Assert.equals(
+      assert.deepStrictEqual(
         cycles(reconciled),
         ["regenerated 2 files, deleted 0", "regenerated 0 files, deleted 0"],
         show(reconciled)
       )
-      Assert.isTrue(existsSync(p.file("src/a.graphql.ts")))
+      assert.isTrue(existsSync(p.file("src/a.graphql.ts")))
 
       yield* write(p.dir, { "src/a.graphql": query("A", "id", "name") })
       yield* loop.emit(p.file("src/a.graphql"))
       yield* loop.waitForCycle(3)
-      Assert.strictEquals(yield* read(p.file("src/a.graphql.ts")), yield* generated(p.dir, p.file("src/a.graphql.ts")))
+      assert.strictEqual(yield* read(p.file("src/a.graphql.ts")), yield* generated(p.dir, p.file("src/a.graphql.ts")))
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)))
 
   it.effect("a document root created after startup is watched", () =>
@@ -325,7 +325,7 @@ describe("graphqlgen --watch", () => {
       yield* write(p.dir, { "src/a.graphql": query("A", "id") })
       yield* loop.emit(p.file("src"), "Create")
       yield* loop.waitForCycle(2)
-      Assert.strictEquals(yield* read(p.file("src/a.graphql.ts")), yield* generated(p.dir, p.file("src/a.graphql.ts")))
+      assert.strictEqual(yield* read(p.file("src/a.graphql.ts")), yield* generated(p.dir, p.file("src/a.graphql.ts")))
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)))
 
   it.effect("an error cycle reports diagnostics without replacing the last good output", () =>
@@ -341,8 +341,8 @@ describe("graphqlgen --watch", () => {
         "the error diagnostic",
         (out) => out.stderr.some((line) => line.includes(`src/a.graphql:3:5: error: Cannot query field "nope"`))
       )
-      Assert.strictEquals(cycles(failed).length, 1, show(failed))
-      Assert.strictEquals(yield* read(p.file("src/a.graphql.ts")), good)
+      assert.strictEqual(cycles(failed).length, 1, show(failed))
+      assert.strictEqual(yield* read(p.file("src/a.graphql.ts")), good)
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)))
 
   it.effect("an invalid config edit keeps the previous config active", () =>
@@ -359,7 +359,7 @@ describe("graphqlgen --watch", () => {
 
       yield* write(p.dir, { "src/a.graphql": query("A", "id", "name") })
       yield* loop.emit(p.file("src/a.graphql"))
-      Assert.strictEquals(yield* loop.waitForCycle(2), "regenerated 1 file, deleted 0")
+      assert.strictEqual(yield* loop.waitForCycle(2), "regenerated 1 file, deleted 0")
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)))
 
   it.effect("a burst of document events runs one debounced cycle", () =>
@@ -375,12 +375,12 @@ describe("graphqlgen --watch", () => {
         yield* TestClock.adjust("20 millis")
       }
       yield* liveSleep(100)
-      Assert.strictEquals(cycles(yield* output).length, 1, "a cycle ran within 20 ms of the last event")
+      assert.strictEqual(cycles(yield* output).length, 1, "a cycle ran within 20 ms of the last event")
 
       yield* loop.waitForCycle(2)
       yield* TestClock.adjust("200 millis")
       yield* liveSleep(100)
-      Assert.equals(cycles(yield* output), ["regenerated 2 files, deleted 0", "regenerated 1 file, deleted 0"])
+      assert.deepStrictEqual(cycles(yield* output), ["regenerated 2 files, deleted 0", "regenerated 1 file, deleted 0"])
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)))
 
   it.live(
@@ -406,12 +406,12 @@ describe("graphqlgen --watch", () => {
               const exit = fiber.pollUnsafe()
               if (exit !== undefined) {
                 const reason = Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "it completed"
-                return Assert.fail(`graphqlgen --watch exited while waiting for ${description}: ${reason}`)
+                return assert.fail(`graphqlgen --watch exited while waiting for ${description}: ${reason}`)
               }
               if (yield* done) return
               yield* Effect.sleep("50 millis")
             }
-            return Assert.fail(`timed out waiting for ${description}`)
+            return assert.fail(`timed out waiting for ${description}`)
           }
         )
 

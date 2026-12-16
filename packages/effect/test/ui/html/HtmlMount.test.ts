@@ -1,6 +1,5 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Fiber, Queue, Stream } from "effect"
-import { Assert } from "effect/testing"
 import { Mount } from "effect/ui"
 import { HtmlMount } from "effect/ui/html"
 
@@ -64,26 +63,26 @@ describe("HtmlMount.OnScreen", () => {
         changes: Stream.fromQueue(changes)
       })
       const first = yield* Queue.take(observers)
-      Assert.equals(first.options, { rootMargin: "200px", threshold: 0.5 })
+      assert.deepStrictEqual(first.options, { rootMargin: "200px", threshold: 0.5 })
       first.report([false, 0])
       first.report([true, 0.25], [true, 0.5], [true, 1], [false, 0])
-      Assert.equals(yield* Queue.takeN(sent, 3), [false, true, false])
+      assert.deepStrictEqual(yield* Queue.takeN(sent, 3), [false, true, false])
 
       yield* Queue.offer(changes, {})
       const second = yield* Queue.take(observers)
-      Assert.equals(second.options, { rootMargin: "0px", threshold: 0 })
+      assert.deepStrictEqual(second.options, { rootMargin: "0px", threshold: 0 })
       second.report([false, 0])
       second.report([true, 0.1])
-      Assert.isTrue(yield* Queue.take(sent))
-      Assert.isFalse(first.connected)
+      assert.isTrue(yield* Queue.take(sent))
+      assert.isFalse(first.connected)
 
       yield* Fiber.interrupt(fiber)
-      Assert.isFalse(second.connected)
+      assert.isFalse(second.connected)
     }))
 
   it.effect("reports true without an IntersectionObserver", () =>
     Effect.gen(function*() {
       const { sent } = yield* run({ args: {}, observer: false })
-      Assert.isTrue(yield* Queue.take(sent))
+      assert.isTrue(yield* Queue.take(sent))
     }))
 })

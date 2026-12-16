@@ -1,6 +1,5 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Assert } from "effect/testing"
 import { UiSchema, View } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Button } from "effect/ui/kit"
@@ -51,11 +50,11 @@ describe("Button", () => {
         button: { type: "reset" }
       })
       scene.fire(button, "click")
-      Assert.strictEquals(clicked(scene), "card")
-      Assert.isFalse(scene.defaultPrevented)
+      assert.strictEqual(clicked(scene), "card")
+      assert.isFalse(scene.defaultPrevented)
 
       scene.props({ press: true, button: { type: "reset", disabled: true } })
-      Assert.equals(scene.get(button).attrs, {
+      assert.deepStrictEqual(scene.get(button).attrs, {
         type: "reset",
         disabled: "",
         "data-disabled": ""
@@ -67,22 +66,22 @@ describe("Button", () => {
       })
         .fire(button, "click")
         .expectIgnored()
-      Assert.equals(scene.get(button).attrs, {
+      assert.deepStrictEqual(scene.get(button).attrs, {
         type: "reset",
         "aria-disabled": "true",
         "data-disabled": ""
       })
-      Assert.isTrue(scene.defaultPrevented)
-      Assert.strictEquals(clicked(scene), "card")
+      assert.isTrue(scene.defaultPrevented)
+      assert.strictEqual(clicked(scene), "card")
 
       scene.props({
         press: true,
         button: { type: "reset", disabled: false, focusableWhenDisabled: true }
       })
         .fire(button, "click")
-      Assert.equals(scene.get(button).attrs, { type: "reset" })
-      Assert.isFalse(scene.defaultPrevented)
-      Assert.strictEquals(clicked(scene), "save")
+      assert.deepStrictEqual(scene.get(button).attrs, { type: "reset" })
+      assert.isFalse(scene.defaultPrevented)
+      assert.strictEqual(clicked(scene), "save")
     }))
 
   it("the caller chains a class, attributes and children, the button's own win, and a click handler clashing with onPress throws", () => {
@@ -99,25 +98,25 @@ describe("Button", () => {
       .disabled(false)
       .children("Save")
     const node = View.build(styled, [])
-    Assert.equals(node.attrs, {
+    assert.deepStrictEqual(node.attrs, {
       class: "save",
       "aria-label": "Save note",
       type: "button",
       "data-disabled": "",
       disabled: ""
     })
-    Assert.equals(node.children, [{ _tag: "Text", text: "Save" }])
+    assert.deepStrictEqual(node.children, [{ _tag: "Text", text: "Save" }])
 
     const click = CardMessage.ClickedCard()
     const own = h.button.on("click", click)
     const clash = /already handles click/
     for (const disabled of [false, true]) {
       const props = { disabled }
-      Assert.equals(
+      assert.deepStrictEqual(
         View.build(Button(h, { props, element: own }), []).handlers,
         { click }
       )
-      Assert.equals(
+      assert.deepStrictEqual(
         View.build(Button(h, { props }).on("click", click), []).handlers,
         { click }
       )
@@ -126,8 +125,14 @@ describe("Button", () => {
         { props: { disabled, focusableWhenDisabled: true } }
       ]
       for (const options of reserving) {
-        Assert.match(Assert.throws(() => View.build(Button(h, { ...options, element: own }), []), Error).message, clash)
-        Assert.match(Assert.throws(() => View.build(Button(h, options).on("click", click), []), Error).message, clash)
+        assert.throws(
+          () => View.build(Button(h, { ...options, element: own }), []),
+          clash
+        )
+        assert.throws(
+          () => View.build(Button(h, options).on("click", click), []),
+          clash
+        )
       }
     }
   })

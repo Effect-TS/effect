@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Assert } from "effect/testing"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { Dialog, Field, Select } from "effect/ui/kit"
@@ -353,14 +352,14 @@ describe("Select in a document", { concurrent: false }, () => {
       const { root } = yield* mountPage()
       keydown(byId("trigger"), "ArrowDown")
       yield* tick
-      Assert.isTrue(shown())
-      Assert.strictEquals(style("left"), "60px")
-      Assert.strictEquals(style("top"), "330px")
+      assert.isTrue(shown())
+      assert.strictEqual(style("left"), "60px")
+      assert.strictEqual(style("top"), "330px")
       yield* until(() => revealed.length > 0)
-      Assert.equals(revealed, ["light with the popup at 330px"])
-      Assert.strictEquals(style("--anchor-width"), "120px")
-      Assert.strictEquals(byId("positioner").getAttribute("data-side"), "bottom")
-      Assert.strictEquals(
+      assert.deepStrictEqual(revealed, ["light with the popup at 330px"])
+      assert.strictEqual(style("--anchor-width"), "120px")
+      assert.strictEqual(byId("positioner").getAttribute("data-side"), "bottom")
+      assert.strictEqual(
         byId("trigger").getAttribute("data-popup-side"),
         "bottom"
       )
@@ -369,8 +368,8 @@ describe("Select in a document", { concurrent: false }, () => {
       rects.set("trigger", { x: 100, y: 700, width: 120, height: 30 })
       keydown(byId("trigger"), "ArrowDown")
       yield* tick
-      Assert.strictEquals(style("top"), "550px")
-      Assert.strictEquals(byId("positioner").getAttribute("data-side"), "top")
+      assert.strictEqual(style("top"), "550px")
+      assert.strictEqual(byId("positioner").getAttribute("data-side"), "top")
     }).pipe(Effect.scoped))
 
   it.effect("in a shadow root, ArrowDown places the popup below the trigger and focuses the highlighted item", () =>
@@ -383,9 +382,9 @@ describe("Select in a document", { concurrent: false }, () => {
       keydown(shadow.getElementById("trigger")!, "ArrowDown")
       yield* tick
       const positioner = shadow.getElementById("positioner")!
-      Assert.strictEquals(positioner.style.getPropertyValue("left"), "60px")
-      Assert.strictEquals(positioner.style.getPropertyValue("top"), "330px")
-      Assert.strictEquals(
+      assert.strictEqual(positioner.style.getPropertyValue("left"), "60px")
+      assert.strictEqual(positioner.style.getPropertyValue("top"), "330px")
+      assert.strictEqual(
         shadow.activeElement,
         shadow.querySelector("[data-testid=light]")
       )
@@ -398,20 +397,20 @@ describe("Select in a document", { concurrent: false }, () => {
       yield* tick
       mousedown(byId("trigger"))
       yield* tick
-      Assert.isTrue(shown())
-      Assert.strictEquals(byId("positioner").getAttribute("data-side"), "none")
-      Assert.strictEquals(style("left"), "102px")
-      Assert.strictEquals(style("top"), "255px")
-      Assert.strictEquals(style("margin-top"), "10px")
-      Assert.strictEquals(style("margin-bottom"), "10px")
-      Assert.strictEquals(style("height"), "150px")
-      Assert.strictEquals(style("max-height"), "none")
-      Assert.strictEquals(style("--anchor-width"), "120px")
+      assert.isTrue(shown())
+      assert.strictEqual(byId("positioner").getAttribute("data-side"), "none")
+      assert.strictEqual(style("left"), "102px")
+      assert.strictEqual(style("top"), "255px")
+      assert.strictEqual(style("margin-top"), "10px")
+      assert.strictEqual(style("margin-bottom"), "10px")
+      assert.strictEqual(style("height"), "150px")
+      assert.strictEqual(style("max-height"), "none")
+      assert.strictEqual(style("--anchor-width"), "120px")
       document.dispatchEvent(new Event("scroll"))
       yield* tick
-      Assert.strictEquals(style("left"), "102px")
-      Assert.strictEquals(style("top"), "255px")
-      Assert.strictEquals(document.activeElement, item("dark"))
+      assert.strictEqual(style("left"), "102px")
+      assert.strictEqual(style("top"), "255px")
+      assert.strictEqual(document.activeElement, item("dark"))
       const margins = document.head.appendChild(document.createElement("style"))
       yield* Effect.addFinalizer(() => Effect.sync(() => margins.remove()))
       for (
@@ -425,9 +424,9 @@ describe("Select in a document", { concurrent: false }, () => {
         margins.textContent = "#positioner { " + css + " }"
         mousedown(byId("trigger"))
         yield* tick
-        Assert.strictEquals(style("top"), top)
-        Assert.strictEquals(style("margin-top"), marginTop)
-        Assert.strictEquals(style("margin-bottom"), marginBottom)
+        assert.strictEqual(style("top"), top)
+        assert.strictEqual(style("margin-top"), marginTop)
+        assert.strictEqual(style("margin-bottom"), marginBottom)
       }
     }).pipe(Effect.scoped))
 
@@ -440,15 +439,15 @@ describe("Select in a document", { concurrent: false }, () => {
       yield* tick
       mousedown(byId("trigger"))
       yield* until(() => revealed.length > 0)
-      Assert.equals(revealed, ["dark with the popup at 40px"])
-      Assert.strictEquals(byId("positioner").getAttribute("data-side"), "bottom")
-      Assert.strictEquals(style("left"), "60px")
-      Assert.strictEquals(style("top"), "40px")
-      Assert.strictEquals(style("height"), "")
+      assert.deepStrictEqual(revealed, ["dark with the popup at 40px"])
+      assert.strictEqual(byId("positioner").getAttribute("data-side"), "bottom")
+      assert.strictEqual(style("left"), "60px")
+      assert.strictEqual(style("top"), "40px")
+      assert.strictEqual(style("height"), "")
       const blocker = byId("positioner").querySelector<HTMLElement>(
         "[data-select-blocker]"
       )!
-      Assert.includes(blocker.style.getPropertyValue("clip-path"), "100px 10px")
+      assert.include(blocker.style.getPropertyValue("clip-path"), "100px 10px")
     }).pipe(Effect.scoped))
 
   it.effect("aligned from the bottom after a fallback, it drops the top the fallback left", () =>
@@ -457,7 +456,7 @@ describe("Select in a document", { concurrent: false }, () => {
       const { root } = yield* mountPage({ align: true })
       mousedown(byId("trigger"))
       yield* until(() => style("top") !== "")
-      Assert.strictEquals(style("top"), "40px")
+      assert.strictEqual(style("top"), "40px")
       root.send(Message.RequestedClose({ reason: "test" }))
       yield* tick
       rects.set("trigger", { x: 100, y: 300, width: 120, height: 30 })
@@ -478,9 +477,9 @@ describe("Select in a document", { concurrent: false }, () => {
       )
       mousedown(byId("trigger"))
       yield* tick
-      Assert.strictEquals(byId("positioner").getAttribute("data-side"), "none")
-      Assert.strictEquals(style("bottom"), "0px")
-      Assert.strictEquals(style("top"), "auto")
+      assert.strictEqual(byId("positioner").getAttribute("data-side"), "none")
+      assert.strictEqual(style("bottom"), "0px")
+      assert.strictEqual(style("top"), "auto")
     }).pipe(Effect.scoped))
 
   it.effect("moves focus into the items, and back to the trigger before it hides, so the field isn't touched", () =>
@@ -489,39 +488,39 @@ describe("Select in a document", { concurrent: false }, () => {
       const { log } = yield* mountPage()
       byId(byId("trigger").getAttribute("aria-labelledby")!).click()
       yield* tick
-      Assert.strictEquals(document.activeElement, byId("trigger"))
-      Assert.isFalse(shown())
+      assert.strictEqual(document.activeElement, byId("trigger"))
+      assert.isFalse(shown())
       keydown(byId("trigger"), "ArrowDown")
       yield* tick
-      Assert.strictEquals(document.activeElement, item("light"))
-      Assert.strictEquals(item("light").tabIndex, 0)
+      assert.strictEqual(document.activeElement, item("light"))
+      assert.strictEqual(item("light").tabIndex, 0)
       scrolled.length = 0
       keydown(item("light"), "ArrowDown")
       yield* tick
-      Assert.strictEquals(document.activeElement, item("dark"))
+      assert.strictEqual(document.activeElement, item("dark"))
       yield* until(() => scrolled.length > 0)
-      Assert.equals(scrolled, ["dark with the popup at 330px"])
+      assert.deepStrictEqual(scrolled, ["dark with the popup at 330px"])
       scrolled.length = 0
       mouse(item("system"), "mouseenter")
       yield* tick
-      Assert.strictEquals(document.activeElement, item("system"))
-      Assert.equals(scrolled, [])
+      assert.strictEqual(document.activeElement, item("system"))
+      assert.deepStrictEqual(scrolled, [])
       const escape = keydown(item("system"), "Escape")
-      Assert.isTrue(escape.defaultPrevented)
+      assert.isTrue(escape.defaultPrevented)
       yield* tick
-      Assert.strictEquals(document.activeElement, byId("trigger"))
-      Assert.isFalse(shown())
-      Assert.isFalse(touched())
+      assert.strictEqual(document.activeElement, byId("trigger"))
+      assert.isFalse(shown())
+      assert.isFalse(touched())
       keydown(byId("trigger"), "ArrowDown")
       yield* tick
       keydown(item("light"), "ArrowDown")
       yield* tick
       keydown(item("dark"), "Enter")
       yield* tick
-      Assert.strictEquals(document.activeElement, byId("trigger"))
-      Assert.strictEquals(byId("trigger").textContent, "Dark")
-      Assert.isFalse(touched())
-      Assert.equals(log(), [
+      assert.strictEqual(document.activeElement, byId("trigger"))
+      assert.strictEqual(byId("trigger").textContent, "Dark")
+      assert.isFalse(touched())
+      assert.deepStrictEqual(log(), [
         "RequestedOpen list-navigation",
         "RequestedClose escape-key",
         "RequestedOpen list-navigation",
@@ -536,12 +535,12 @@ describe("Select in a document", { concurrent: false }, () => {
       yield* mountPage()
       keydown(byId("trigger"), "ArrowDown")
       yield* tick
-      Assert.isNull(item("light").closest("[inert]"))
+      assert.isNull(item("light").closest("[inert]"))
       keydown(item("light"), "Escape")
       yield* tick
-      Assert.isTrue(shown())
-      Assert.notNull(item("light").closest("[inert]"))
-      Assert.strictEquals(document.activeElement, byId("trigger"))
+      assert.isTrue(shown())
+      assert.isNotNull(item("light").closest("[inert]"))
+      assert.strictEqual(document.activeElement, byId("trigger"))
     }).pipe(Effect.scoped))
 
   it.effect("Space picks on keyup, so the trigger doesn't open again", () =>
@@ -552,10 +551,10 @@ describe("Select in a document", { concurrent: false }, () => {
       keydown(item("light"), " ")
       keyup(item("light"), " ")
       yield* tick
-      Assert.strictEquals(document.activeElement, byId("trigger"))
+      assert.strictEqual(document.activeElement, byId("trigger"))
       keyup(byId("trigger"), " ")
       yield* tick
-      Assert.equals(log(), [
+      assert.deepStrictEqual(log(), [
         "RequestedOpen list-navigation",
         "Picked light",
         "RequestedClose item-press"
@@ -583,23 +582,23 @@ describe("Select in a document", { concurrent: false }, () => {
           const reopenAndClose = Effect.gen(function*() {
             root.send(Message.RequestedOpen({ reason: "test" }))
             yield* tick
-            Assert.strictEquals(document.activeElement, item("light"))
+            assert.strictEqual(document.activeElement, item("light"))
             root.send(Message.RequestedClose({ reason: "test" }))
             yield* tick
-            Assert.strictEquals(document.activeElement, back, String(kept))
+            assert.strictEqual(document.activeElement, back, String(kept))
           })
           keydown(byId("trigger"), "ArrowDown")
           yield* tick
           byId("after").focus()
           yield* tick
-          Assert.strictEquals(document.activeElement, byId("after"))
+          assert.strictEqual(document.activeElement, byId("after"))
           yield* reopenAndClose
           keydown(byId("trigger"), "ArrowDown")
           yield* tick
           keydown(item("light"), "Escape")
           yield* tick
           yield* reopenAndClose
-          Assert.equals(visible, [undefined, true, undefined])
+          assert.deepStrictEqual(visible, [undefined, true, undefined])
         }))
         yield* Effect.scoped(Effect.gen(function*() {
           const { log, root } = yield* mountPage({
@@ -611,19 +610,19 @@ describe("Select in a document", { concurrent: false }, () => {
             yield* tick
             byId("after").focus()
             yield* tick
-            Assert.isTrue(shown())
+            assert.isTrue(shown())
             if (returned) item("light").focus()
             root.send(Message.RequestedClose({ reason: "test" }))
             yield* tick
-            Assert.isFalse(shown())
+            assert.isFalse(shown())
             const expected = returned ? (kept ? "final" : "trigger") : "after"
-            Assert.strictEquals(
+            assert.strictEqual(
               document.activeElement,
               byId(expected),
               kept + " " + returned
             )
           }
-          Assert.equals(log(), [
+          assert.deepStrictEqual(log(), [
             "RequestedOpen list-navigation",
             "RequestedClose focus-out",
             "RequestedClose test",
@@ -642,9 +641,9 @@ describe("Select in a document", { concurrent: false }, () => {
       yield* tick
       byId("after").focus()
       yield* tick
-      Assert.isFalse(shown())
-      Assert.strictEquals(document.activeElement, byId("after"))
-      Assert.isTrue(touched())
+      assert.isFalse(shown())
+      assert.strictEqual(document.activeElement, byId("after"))
+      assert.isTrue(touched())
       keydown(byId("trigger"), "ArrowDown")
       yield* tick
       const page = document.documentElement
@@ -655,11 +654,11 @@ describe("Select in a document", { concurrent: false }, () => {
       yield* Effect.addFinalizer(() => Effect.sync(() => delete (page as any).scrollHeight))
       pressAt(page, 1005)
       yield* tick
-      Assert.isTrue(shown())
+      assert.isTrue(shown())
       pressAt(page, 500)
       yield* tick
-      Assert.isFalse(shown())
-      Assert.equals(log(), [
+      assert.isFalse(shown())
+      assert.deepStrictEqual(log(), [
         "RequestedOpen list-navigation",
         "RequestedClose focus-out",
         "RequestedOpen list-navigation",
@@ -674,23 +673,23 @@ describe("Select in a document", { concurrent: false }, () => {
       byId("trigger").focus()
       keydown(byId("trigger"), "ArrowDown")
       yield* tick
-      Assert.strictEquals(document.querySelector(".popup"), popup)
-      Assert.strictEquals(document.body.style.overflowY, "hidden")
+      assert.strictEqual(document.querySelector(".popup"), popup)
+      assert.strictEqual(document.body.style.overflowY, "hidden")
       const blocker = byId("positioner").querySelector("[data-select-blocker]")!
-      Assert.notNull(blocker)
+      assert.isNotNull(blocker)
       const down = new MouseEvent("mousedown", {
         bubbles: true,
         cancelable: true,
         button: 0
       })
       blocker.dispatchEvent(down)
-      Assert.isTrue(down.defaultPrevented)
+      assert.isTrue(down.defaultPrevented)
       press(blocker)
       yield* tick
-      Assert.isFalse(shown())
-      Assert.strictEquals(document.body.style.overflowY, "")
-      Assert.strictEquals(document.activeElement, byId("trigger"))
-      Assert.isFalse(touched())
+      assert.isFalse(shown())
+      assert.strictEqual(document.body.style.overflowY, "")
+      assert.strictEqual(document.activeElement, byId("trigger"))
+      assert.isFalse(touched())
     }).pipe(Effect.scoped))
 
   it.effect("driven from the parent window in an iframe, a quick drag picks an item, a scrollbar press keeps it open, and a backdrop press closes it", () =>
@@ -724,14 +723,14 @@ describe("Select in a document", { concurrent: false }, () => {
       })
       pressAt(page, 1005)
       yield* tick
-      Assert.isTrue(byId("positioner", doc).matches(":popover-open"))
+      assert.isTrue(byId("positioner", doc).matches(":popover-open"))
       const blocker = byId("positioner", doc).querySelector(
         "[data-select-blocker]"
       )!
       press(blocker)
-      Assert.isFalse(mousedown(blocker))
+      assert.isFalse(mousedown(blocker))
       yield* tick
-      Assert.equals(log(), [
+      assert.deepStrictEqual(log(), [
         "RequestedOpen trigger-press",
         "Picked dark",
         "RequestedClose item-press",
@@ -749,8 +748,8 @@ describe("Select in a document", { concurrent: false }, () => {
       for (const modal of [false, true]) {
         root.setProps({ ...props, modal })
         yield* tick
-        Assert.strictEquals(document.querySelector(".popup"), popup)
-        Assert.strictEquals(
+        assert.strictEqual(document.querySelector(".popup"), popup)
+        assert.strictEqual(
           byId("positioner").querySelector("[data-select-blocker]") !== null,
           modal
         )
@@ -763,16 +762,16 @@ describe("Select in a document", { concurrent: false }, () => {
       const hidden = (id: string) => byId(id).closest("[aria-hidden=true]") !== null
       keydown(byId("trigger"), "ArrowDown")
       yield* tick
-      Assert.isTrue(hidden("before"))
-      Assert.isFalse(hidden("trigger"))
-      Assert.isFalse(hidden("positioner"))
+      assert.isTrue(hidden("before"))
+      assert.isFalse(hidden("trigger"))
+      assert.isFalse(hidden("positioner"))
       const dismiss = byId("positioner").querySelector<HTMLElement>(
         "[role=button][aria-label=Dismiss]"
       )!
       dismiss.click()
       yield* tick
-      Assert.isFalse(hidden("before"))
-      Assert.equals(log(), [
+      assert.isFalse(hidden("before"))
+      assert.deepStrictEqual(log(), [
         "RequestedOpen list-navigation",
         "RequestedClose close-press"
       ])
@@ -787,11 +786,11 @@ describe("Select in a document", { concurrent: false }, () => {
       yield* tick
       press(item("dark"))
       yield* tick
-      Assert.equals(log(), [
+      assert.deepStrictEqual(log(), [
         "RequestedOpen list-navigation",
         "RequestedClose escape-key"
       ])
-      Assert.strictEquals(document.activeElement, byId("trigger"))
+      assert.strictEqual(document.activeElement, byId("trigger"))
     }).pipe(Effect.scoped))
 
   it.effect("a required select blocks its form until it has a value, and submits it", () =>
@@ -799,15 +798,15 @@ describe("Select in a document", { concurrent: false }, () => {
       const { root } = yield* mountPage({ required: true })
       const form = byId("form") as HTMLFormElement
       const input = form.querySelector("input")!
-      Assert.strictEquals(byId("trigger").parentElement, input.parentElement)
-      Assert.strictEquals(input.parentElement!.style.display, "contents")
-      Assert.isFalse(form.checkValidity())
+      assert.strictEqual(byId("trigger").parentElement, input.parentElement)
+      assert.strictEqual(input.parentElement!.style.display, "contents")
+      assert.isFalse(form.checkValidity())
       root.send(Message.Picked({ value: "system" }))
       yield* tick
-      Assert.isTrue(form.checkValidity())
-      Assert.strictEquals(new FormData(form).get("theme"), "system")
+      assert.isTrue(form.checkValidity())
+      assert.strictEqual(new FormData(form).get("theme"), "system")
       input.focus()
       yield* tick
-      Assert.strictEquals(document.activeElement, byId("trigger"))
+      assert.strictEqual(document.activeElement, byId("trigger"))
     }).pipe(Effect.scoped))
 })

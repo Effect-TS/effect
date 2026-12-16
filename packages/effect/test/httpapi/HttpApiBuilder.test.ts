@@ -1,4 +1,4 @@
-import { describe, it, vi } from "@effect/vitest"
+import { assert, describe, it, vi } from "@effect/vitest"
 import {
   Cause,
   Context,
@@ -42,7 +42,7 @@ import {
   HttpApiTest
 } from "effect/http-api"
 import { RateLimiter } from "effect/persistence"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 
 const textDecoder = new TextDecoder()
 
@@ -71,14 +71,14 @@ it.layer(TestServices)("HttpApiBuilder ParseOptions", (it) => {
       const client = yield* HttpApiTest.groups(api, ["test"]).pipe(Effect.provide(GroupLayer))
       const response = yield* client.test.events({ responseMode: "response-only" })
       const text = yield* response.text
-      Assert.isTrue(text.startsWith("event: effect/http-api/stream/failure\ndata: "))
+      assert.isTrue(text.startsWith("event: effect/http-api/stream/failure\ndata: "))
       const data = text.split("\n")[1]!.slice("data: ".length)
       const FailureSchema = Schema.fromJsonString(Schema.toCodecJson(Schema.Cause(StreamError, Schema.Defect())))
       const cause = yield* Schema.decodeUnknownEffect(FailureSchema)(data)
       const error = Cause.squash(cause)
-      Assert.instanceOf(error, Error)
-      Assert.includes(error.message, "Expected no excess property")
-      Assert.includes(error.message, "[\"data\"][\"extra\"]")
+      assert.instanceOf(error, Error)
+      assert.include(error.message, "Expected no excess property")
+      assert.include(error.message, "[\"data\"][\"extra\"]")
     }))
 
   it.effect("SSE encoding aggregates all user data issues in the reserved failure event", () =>
@@ -94,14 +94,14 @@ it.layer(TestServices)("HttpApiBuilder ParseOptions", (it) => {
       const client = yield* HttpApiTest.groups(api, ["test"]).pipe(Effect.provide(GroupLayer))
       const response = yield* client.test.events({ responseMode: "response-only" })
       const text = yield* response.text
-      Assert.isTrue(text.startsWith("event: effect/http-api/stream/failure\ndata: "))
+      assert.isTrue(text.startsWith("event: effect/http-api/stream/failure\ndata: "))
       const data = text.split("\n")[1]!.slice("data: ".length)
       const FailureSchema = Schema.fromJsonString(Schema.toCodecJson(Schema.Cause(StreamError, Schema.Defect())))
       const cause = yield* Schema.decodeUnknownEffect(FailureSchema)(data)
       const error = Cause.squash(cause)
-      Assert.instanceOf(error, Error)
-      Assert.includes(error.message, "firstName")
-      Assert.includes(error.message, "lastName")
+      assert.instanceOf(error, Error)
+      assert.include(error.message, "firstName")
+      assert.include(error.message, "lastName")
     }))
 
   const Create = HttpApiEndpoint.post("create", "/users", {
@@ -127,11 +127,11 @@ it.layer(TestServices)("HttpApiBuilder ParseOptions", (it) => {
       ),
       Effect.exit
     )
-    Assert.strictEquals(exit._tag, "Failure")
+    assert.strictEqual(exit._tag, "Failure")
     if (exit._tag === "Success") throw new Error("Expected payload decoding to fail")
     const error = Cause.squash(exit.cause)
-    Assert.ok(HttpApiError.HttpApiSchemaError.is(error))
-    Assert.strictEquals(error.kind, "Payload")
+    assert.ok(HttpApiError.HttpApiSchemaError.is(error))
+    assert.strictEqual(error.kind, "Payload")
     return error.cause.message
   })
 
@@ -141,14 +141,14 @@ it.layer(TestServices)("HttpApiBuilder ParseOptions", (it) => {
         Api.annotate(HttpApi.ParseOptions, { errors: "all" }),
         { firstName: "Grace", lastName: 1 }
       )
-      Assert.strictEquals(message, `Expected "Ada"\n  at ["firstName"]\nExpected string\n  at ["lastName"]`)
+      assert.strictEqual(message, `Expected "Ada"\n  at ["firstName"]\nExpected string\n  at ["lastName"]`)
     }))
 
   it.effect("POST payload decoding defaults to the first issue", () =>
     Effect.gen(function*() {
       const message = yield* payloadError(Api)
-      Assert.includes(message, "firstName")
-      Assert.notIncludes(message, "lastName")
+      assert.include(message, "firstName")
+      assert.notInclude(message, "lastName")
     }))
 
   it.effect("endpoint options replace the whole API value", () =>
@@ -159,9 +159,9 @@ it.layer(TestServices)("HttpApiBuilder ParseOptions", (it) => {
         )
       ).annotate(HttpApi.ParseOptions, { errors: "all" })
       const message = yield* payloadError(api)
-      Assert.includes(message, "firstName")
-      Assert.notIncludes(message, "lastName")
-      Assert.includes(yield* payloadError(api, { firstName: "Ada", lastName: "Lovelace", extra: true }), "extra")
+      assert.include(message, "firstName")
+      assert.notInclude(message, "lastName")
+      assert.include(yield* payloadError(api, { firstName: "Ada", lastName: "Lovelace", extra: true }), "extra")
     }))
 
   it.effect("error responses stay encodable under strict excess options", () =>
@@ -206,19 +206,19 @@ it.layer(TestServices)("HttpApiBuilder ParseOptions", (it) => {
 
       const failure = yield* respond(`{"decision":"approve"}`)
       if (failure._tag === "Failure") {
-        return Assert.fail("Expected the error response to be encodable")
+        return assert.fail("Expected the error response to be encodable")
       }
-      Assert.strictEquals(failure.value.status, 404)
+      assert.strictEqual(failure.value.status, 404)
 
       const rejected = yield* respond(`{"decision":"approve","extra":true}`)
-      Assert.strictEquals(rejected._tag, "Failure")
+      assert.strictEqual(rejected._tag, "Failure")
       if (rejected._tag === "Success") {
-        return Assert.fail("Expected payload decoding to fail")
+        return assert.fail("Expected payload decoding to fail")
       }
       const error = Cause.squash(rejected.cause)
-      Assert.ok(HttpApiError.HttpApiSchemaError.is(error))
-      Assert.strictEquals(error.kind, "Payload")
-      Assert.strictEquals(error.cause.message, `Expected no excess property\n  at ["extra"]`)
+      assert.ok(HttpApiError.HttpApiSchemaError.is(error))
+      assert.strictEqual(error.kind, "Payload")
+      assert.strictEqual(error.cause.message, `Expected no excess property\n  at ["extra"]`)
     }))
 })
 
@@ -267,26 +267,26 @@ it.layer(TestServices)("HttpApiBuilder slot ParseOptions", (it) => {
 
       // Unset slots fall back to the strict endpoint ParseOptions, headers included.
       let api = HttpApi.make("Api").add(Group)
-      Assert.strictEquals(failedSlot(yield* create(api)), "Headers")
+      assert.strictEqual(failedSlot(yield* create(api)), "Headers")
       api = api.annotate(HttpApi.HeadersParseOptions, {})
-      Assert.strictEquals(failedSlot(yield* create(api)), "Query")
+      assert.strictEqual(failedSlot(yield* create(api)), "Query")
       api = api.annotate(HttpApi.QueryParseOptions, {})
-      Assert.strictEquals(failedSlot(yield* create(api)), "Payload")
+      assert.strictEqual(failedSlot(yield* create(api)), "Payload")
       // Replaces ParseOptions: onExcessProperty is not merged in.
       api = api.annotate(HttpApi.PayloadParseOptions, { errors: "first" })
-      Assert.strictEquals(failedSlot(yield* create(api)), "Body")
+      assert.strictEqual(failedSlot(yield* create(api)), "Body")
       api = api.annotate(HttpApi.SuccessParseOptions, {})
       const created = yield* create(api)
-      Assert.strictEquals(created._tag, "Success")
+      assert.strictEqual(created._tag, "Success")
       if (created._tag === "Success") {
-        Assert.equals(yield* Effect.promise(() => HttpServerResponse.toWeb(created.value).json()), {
+        assert.deepStrictEqual(yield* Effect.promise(() => HttpServerResponse.toWeb(created.value).json()), {
           name: "Ada"
         })
       }
 
-      Assert.strictEquals((yield* respond(api, new Request("http://localhost/fail")))._tag, "Failure")
+      assert.strictEqual((yield* respond(api, new Request("http://localhost/fail")))._tag, "Failure")
       const failed = yield* respond(api.annotate(HttpApi.ErrorParseOptions, {}), new Request("http://localhost/fail"))
-      Assert.strictEquals(failed._tag === "Success" && failed.value.status, 400)
+      assert.strictEqual(failed._tag === "Success" && failed.value.status, 400)
     }))
 
   it.effect("encodeToWithHeaders response headers use HeadersParseOptions", () =>
@@ -326,15 +326,15 @@ it.layer(TestServices)("HttpApiBuilder slot ParseOptions", (it) => {
       const relaxed = yield* respond(
         Api.annotate(HttpApi.ParseOptions, { onExcessProperty: "error" }).annotate(HttpApi.HeadersParseOptions, {})
       )
-      Assert.strictEquals(relaxed._tag, "Success")
+      assert.strictEqual(relaxed._tag, "Success")
       if (relaxed._tag === "Success") {
-        Assert.strictEquals(relaxed.value.status, 429)
-        Assert.strictEquals(relaxed.value.headers["x-id"], "1")
-        Assert.isUndefined(relaxed.value.headers["x-extra"])
+        assert.strictEqual(relaxed.value.status, 429)
+        assert.strictEqual(relaxed.value.headers["x-id"], "1")
+        assert.isUndefined(relaxed.value.headers["x-extra"])
       }
       // Strict header options apply even with default error body options.
       const strict = yield* respond(Api.annotate(HttpApi.HeadersParseOptions, { onExcessProperty: "error" }))
-      Assert.strictEquals(strict._tag, "Failure")
+      assert.strictEqual(strict._tag, "Failure")
     }))
 })
 
@@ -354,7 +354,7 @@ it.layer(TestServices)("HttpApiBuilder.handler", (it) => {
           Effect.succeed(params.id)))
       const client = yield* HttpApiTest.groups(Api, ["operations"]).pipe(Effect.provide(GroupLayer))
 
-      Assert.strictEquals(yield* client.operations.wait({ params: { id: "op_1" } }), "op_1")
+      assert.strictEqual(yield* client.operations.wait({ params: { id: "op_1" } }), "op_1")
     }))
 
   it.effect("round trips path parameters with regex constraints", () =>
@@ -377,8 +377,8 @@ it.layer(TestServices)("HttpApiBuilder.handler", (it) => {
           .handle("preview", ({ params }) => Effect.succeed(params.id)))
       const client = yield* HttpApiTest.groups(Api, ["users"]).pipe(Effect.provide(GroupLayer))
 
-      Assert.strictEquals(yield* client.users.get({ params: { id: 12 } }), 12)
-      Assert.strictEquals(yield* client.users.preview({ params: { id: 12 } }), 12)
+      assert.strictEqual(yield* client.users.get({ params: { id: 12 } }), 12)
+      assert.strictEqual(yield* client.users.preview({ params: { id: 12 } }), 12)
     }))
 
   it.effect("does not bind a non-word schema key in a literal client path", () =>
@@ -394,7 +394,7 @@ it.layer(TestServices)("HttpApiBuilder.handler", (it) => {
           Effect.succeed(params)))
       const client = yield* HttpApiTest.groups(Api, ["test"]).pipe(Effect.provide(GroupLayer))
 
-      Assert.equals(yield* client.test.get({ params: { "a$b": "value" } }), {})
+      assert.deepStrictEqual(yield* client.test.get({ params: { "a$b": "value" } }), {})
     }))
 
   it.effect("preserves omitted params for raw HttpRouter.RouteContext handlers", () =>
@@ -418,7 +418,7 @@ it.layer(TestServices)("HttpApiBuilder.handler", (it) => {
       const response = yield* Effect.promise(() =>
         handler(new Request("http://localhost/users/42"))
       )
-      Assert.strictEquals(yield* Effect.promise(() => response.text()), "\"42\"")
+      assert.strictEqual(yield* Effect.promise(() => response.text()), "\"42\"")
     }))
 
   it.effect("returns the callback unchanged and supports registration in a group", () =>
@@ -438,15 +438,15 @@ it.layer(TestServices)("HttpApiBuilder.handler", (it) => {
       }) => Effect.succeed({ id: params.id, name: payload.name }))
       const handler = HttpApiBuilder.handler(Api, "users", "create", callback)
 
-      Assert.strictEquals(handler, callback)
-      Assert.strictEquals(callback.mock.calls.length, 0)
+      assert.strictEqual(handler, callback)
+      assert.strictEqual(callback.mock.calls.length, 0)
 
       const GroupLayer = HttpApiBuilder.group(Api, "users", (handlers) => handlers.handle("create", handler))
       const client = yield* HttpApiTest.groups(Api, ["users"]).pipe(Effect.provide(GroupLayer))
       const result = yield* client.users.create({ params: { id: 42 }, payload: { name: "Ada" } })
 
-      Assert.equals(result, { id: 42, name: "Ada" })
-      Assert.strictEquals(callback.mock.calls.length, 1)
+      assert.deepStrictEqual(result, { id: 42, name: "Ada" })
+      assert.strictEqual(callback.mock.calls.length, 1)
     }))
 
   it.effect("round trips a QUERY request body", () =>
@@ -465,7 +465,7 @@ it.layer(TestServices)("HttpApiBuilder.handler", (it) => {
           Effect.succeed(payload)))
       const client = yield* HttpApiTest.groups(Api, ["search"]).pipe(Effect.provide(GroupLayer))
 
-      Assert.equals(yield* client.search.run({ payload: { query: "effect" } }), { query: "effect" })
+      assert.deepStrictEqual(yield* client.search.run({ payload: { query: "effect" } }), { query: "effect" })
     }))
 })
 
@@ -488,11 +488,11 @@ it.layer(TestServices)("HttpApiBuilder StreamNdjson responses", (it) => {
       const client = yield* HttpApiTest.groups(api, ["test"]).pipe(Effect.provide(GroupLayer))
 
       const response = yield* client.test.items({ responseMode: "response-only" })
-      Assert.strictEquals(response.headers["content-type"], "application/x-ndjson")
-      Assert.strictEquals(yield* response.text, "{\"text\":\"a\"}\n{\"text\":\"b\"}\n")
+      assert.strictEqual(response.headers["content-type"], "application/x-ndjson")
+      assert.strictEqual(yield* response.text, "{\"text\":\"a\"}\n{\"text\":\"b\"}\n")
 
       const decoded = yield* client.test.items().pipe(Effect.flatMap(Stream.runCollect))
-      Assert.equals(decoded, [{ text: "a" }, { text: "b" }])
+      assert.deepStrictEqual(decoded, [{ text: "a" }, { text: "b" }])
     }))
 })
 
@@ -537,9 +537,9 @@ it.layer(TestServices)("HttpApiTest pre-response handlers", (it) => {
           true)
       )
 
-      Assert.strictEquals(attempts, 2)
-      Assert.strictEquals(response.status, 200)
-      Assert.strictEquals(handlerRuns, 2)
+      assert.strictEqual(attempts, 2)
+      assert.strictEqual(response.status, 200)
+      assert.strictEqual(handlerRuns, 2)
     }))
 
   it.effect("runs registered pre-response handlers", () =>
@@ -560,10 +560,10 @@ it.layer(TestServices)("HttpApiTest pre-response handlers", (it) => {
       const client = yield* HttpApiTest.groups(Api, ["test"]).pipe(Effect.provide(GroupLayer))
       const response = yield* client.test.get({ responseMode: "response-only" })
 
-      Assert.strictEquals(response.url, "http://localhost:3000/fixture")
-      Assert.strictEquals(response.status, 200)
-      Assert.strictEquals(response.headers["x-fixture"], "present")
-      Assert.strictEquals(yield* response.text, "ok")
+      assert.strictEqual(response.url, "http://localhost:3000/fixture")
+      assert.strictEqual(response.status, 200)
+      assert.strictEqual(response.headers["x-fixture"], "present")
+      assert.strictEqual(yield* response.text, "ok")
     }))
 })
 
@@ -588,8 +588,8 @@ it.layer(TestServices)("HttpApiBuilder query parameters", (it) => {
       const multiple = yield* client.test.list({ query: { ids: ["a", "b"] } })
       const single = yield* client.test.list({ query: { ids: ["a"] } })
 
-      Assert.equals(multiple, { ids: ["a", "b"] })
-      Assert.equals(single, { ids: ["a"] })
+      assert.deepStrictEqual(multiple, { ids: ["a", "b"] })
+      assert.deepStrictEqual(single, { ids: ["a"] })
     }))
 })
 
@@ -620,7 +620,7 @@ it.effect("reuses response schema transformations by source AST", () => {
         const responseSchemaCalls = decodeTo.mock.calls.filter(
           ([schema]) => schema === SharedSuccess || schema === DistinctSuccess
         )
-        Assert.strictEquals(responseSchemaCalls.length, 2)
+        assert.strictEqual(responseSchemaCalls.length, 2)
       }),
     (decodeTo) => Effect.sync(() => decodeTo.mockRestore())
   )
@@ -663,8 +663,8 @@ it.layer(TestServices)("HttpApiBuilder payload content types", (it) => {
         payload: { name: "Grace" }
       })
 
-      Assert.equals(declared, { name: "Ada" })
-      Assert.equals(received, { name: "Grace" })
+      assert.deepStrictEqual(declared, { name: "Ada" })
+      assert.deepStrictEqual(received, { name: "Grace" })
     }))
 
   it.effect("round trips custom form-urlencoded media types", () =>
@@ -689,7 +689,7 @@ it.layer(TestServices)("HttpApiBuilder payload content types", (it) => {
       const client = yield* HttpApiTest.groups(Api, ["test"]).pipe(Effect.provide(GroupLayer))
       const result = yield* client.test.create({ payload: { name: "Ada" } })
 
-      Assert.equals(result, { name: "Ada" })
+      assert.deepStrictEqual(result, { name: "Ada" })
     }))
 })
 
@@ -712,16 +712,16 @@ it.layer(TestServices)("HttpApiBuilder array payloads", (it) => {
     Effect.gen(function*() {
       const client = yield* HttpApiTest.groups(Api, ["test"]).pipe(Effect.provide(GroupLayer))
 
-      Assert.equals(yield* client.test.create({ payload: { tags: ["a"] } }), { tags: ["a"] })
-      Assert.equals(yield* client.test.create({ payload: { tags: ["a", "b"] } }), { tags: ["a", "b"] })
+      assert.deepStrictEqual(yield* client.test.create({ payload: { tags: ["a"] } }), { tags: ["a"] })
+      assert.deepStrictEqual(yield* client.test.create({ payload: { tags: ["a", "b"] } }), { tags: ["a", "b"] })
     }))
 
   it.effect("round trips GET array payloads with one or more values", () =>
     Effect.gen(function*() {
       const client = yield* HttpApiTest.groups(Api, ["test"]).pipe(Effect.provide(GroupLayer))
 
-      Assert.equals(yield* client.test.list({ payload: { tags: ["a"] } }), { tags: ["a"] })
-      Assert.equals(yield* client.test.list({ payload: { tags: ["a", "b"] } }), { tags: ["a", "b"] })
+      assert.deepStrictEqual(yield* client.test.list({ payload: { tags: ["a"] } }), { tags: ["a"] })
+      assert.deepStrictEqual(yield* client.test.list({ payload: { tags: ["a", "b"] } }), { tags: ["a", "b"] })
     }))
 })
 
@@ -765,8 +765,8 @@ it.layer(TestServices)("HttpApiBuilder WithHeaders responses", (it) => {
       const client = yield* HttpApiTest.groups(Api, ["test"]).pipe(Effect.provide(GroupLayer))
       const response = yield* client.test.result({ responseMode: "response-only" })
 
-      Assert.strictEquals(response.status, 201)
-      Assert.strictEquals(response.headers["x-source"], "created:value")
+      assert.strictEqual(response.status, 201)
+      assert.strictEqual(response.headers["x-source"], "created:value")
     }))
 
   it.effect("encodes a branded response against the header-carrying member when body shapes overlap", () =>
@@ -798,8 +798,8 @@ it.layer(TestServices)("HttpApiBuilder WithHeaders responses", (it) => {
       const client = yield* HttpApiTest.groups(Api, ["test"]).pipe(Effect.provide(GroupLayer))
       const response = yield* client.test.result({ responseMode: "response-only" })
 
-      Assert.strictEquals(response.status, 200)
-      Assert.strictEquals(response.headers["x-source"], "value")
+      assert.strictEqual(response.status, 200)
+      assert.strictEqual(response.headers["x-source"], "value")
     }))
 
   it.effect("fails with a Body schema error when a branded response body matches no header-carrying member", () =>
@@ -831,11 +831,11 @@ it.layer(TestServices)("HttpApiBuilder WithHeaders responses", (it) => {
       const client = yield* HttpApiTest.groups(Api, ["test"]).pipe(Effect.provide(GroupLayer))
       const exit = yield* Effect.exit(client.test.result({ responseMode: "response-only" }))
 
-      Assert.strictEquals(exit._tag, "Failure")
+      assert.strictEqual(exit._tag, "Failure")
       if (exit._tag === "Failure") {
         const error = Cause.squash(exit.cause) as any
-        Assert.strictEquals(error._tag, "HttpApiSchemaError")
-        Assert.strictEquals(error.kind, "Body")
+        assert.strictEqual(error._tag, "HttpApiSchemaError")
+        assert.strictEqual(error.kind, "Body")
       }
     }))
 
@@ -866,7 +866,7 @@ it.layer(TestServices)("HttpApiBuilder WithHeaders responses", (it) => {
       const client = yield* HttpApiTest.groups(Api, ["test"]).pipe(Effect.provide(GroupLayer))
       const result = yield* client.test.result({})
 
-      Assert.equals(
+      assert.deepStrictEqual(
         result,
         HttpApiSchema.withHeaders({ body: "ok", headers: { "x-count": 2 } })
       )
@@ -920,10 +920,10 @@ it.layer(TestServices)("HttpApiBuilder WithHeaders responses", (it) => {
         throw new Error("Expected WithHeaders error")
       }
 
-      Assert.strictEquals(successResponse.headers["x-count"], "2")
-      Assert.equals(success.headers, { "x-count": "2" })
-      Assert.strictEquals(errorResponse.headers["retry-after"], "30")
-      Assert.equals(error.headers, { "retry-after": "30" })
+      assert.strictEqual(successResponse.headers["x-count"], "2")
+      assert.deepStrictEqual(success.headers, { "x-count": "2" })
+      assert.strictEqual(errorResponse.headers["retry-after"], "30")
+      assert.deepStrictEqual(error.headers, { "retry-after": "30" })
     }))
 
   it.effect("encodes and decodes response headers with codecs enabled", () =>
@@ -952,8 +952,8 @@ it.layer(TestServices)("HttpApiBuilder WithHeaders responses", (it) => {
       const client = yield* HttpApiTest.groups(Api, ["test"]).pipe(Effect.provide(GroupLayer))
       const [value, response] = yield* client.test.created({ responseMode: "decoded-and-response" })
 
-      Assert.strictEquals(response.headers["x-count"], "2")
-      Assert.equals(
+      assert.strictEqual(response.headers["x-count"], "2")
+      assert.deepStrictEqual(
         value,
         HttpApiSchema.withHeaders({
           body: { id: 1 },
@@ -985,8 +985,8 @@ it.layer(TestServices)("HttpApiBuilder WithHeaders responses", (it) => {
       const client = yield* HttpApiTest.groups(Api, ["test"]).pipe(Effect.provide(GroupLayer))
       const value = yield* client.test.created({})
 
-      Assert.strictEquals(value.body.toISOString(), "2024-01-02T03:04:05.000Z")
-      Assert.equals(value.headers, { "x-source": "schema" })
+      assert.strictEqual(value.body.toISOString(), "2024-01-02T03:04:05.000Z")
+      assert.deepStrictEqual(value.headers, { "x-source": "schema" })
     }))
 
   it.effect("round trips a client-received branded value through another handler", () =>
@@ -1019,8 +1019,8 @@ it.layer(TestServices)("HttpApiBuilder WithHeaders responses", (it) => {
       forwarded = value
       const result = yield* client.test.forwarded({})
 
-      Assert.strictEquals(response.status, 201)
-      Assert.equals(result, value)
+      assert.strictEqual(response.status, 201)
+      assert.deepStrictEqual(result, value)
     }))
 
   it.effect("encodes a buffered success body and its declared headers", () =>
@@ -1052,10 +1052,10 @@ it.layer(TestServices)("HttpApiBuilder WithHeaders responses", (it) => {
       const client = yield* HttpApiTest.groups(Api, ["test"]).pipe(Effect.provide(GroupLayer))
       const response = yield* client.test.created({ responseMode: "response-only" })
 
-      Assert.strictEquals(response.status, 201)
-      Assert.strictEquals(response.headers["x-count"], "2")
-      Assert.isFalse("x-optional" in response.headers)
-      Assert.equals(yield* response.json, { id: 1 })
+      assert.strictEqual(response.status, 201)
+      assert.strictEqual(response.headers["x-count"], "2")
+      assert.isFalse("x-optional" in response.headers)
+      assert.deepStrictEqual(yield* response.json, { id: 1 })
     }))
 
   it.effect("does not unwrap an unbranded value in a mixed success union", () =>
@@ -1083,9 +1083,9 @@ it.layer(TestServices)("HttpApiBuilder WithHeaders responses", (it) => {
       const client = yield* HttpApiTest.groups(Api, ["test"]).pipe(Effect.provide(GroupLayer))
       const response = yield* client.test.mixed({ responseMode: "response-only" })
 
-      Assert.strictEquals(response.headers["content-type"], "application/vnd.plain+json")
-      Assert.isFalse("x-source" in response.headers)
-      Assert.equals(yield* response.json, { body: "plain", headers: { "x-source": "body" } })
+      assert.strictEqual(response.headers["content-type"], "application/vnd.plain+json")
+      assert.isFalse("x-source" in response.headers)
+      assert.deepStrictEqual(yield* response.json, { body: "plain", headers: { "x-source": "body" } })
     }))
 
   it.effect("decodes a plain value in a mixed WithHeaders success union", () =>
@@ -1111,7 +1111,7 @@ it.layer(TestServices)("HttpApiBuilder WithHeaders responses", (it) => {
       const client = yield* HttpApiTest.groups(Api, ["test"]).pipe(Effect.provide(GroupLayer))
       const value = yield* client.test.mixed({})
 
-      Assert.equals(value, { _tag: "Plain", value: "plain" })
+      assert.deepStrictEqual(value, { _tag: "Plain", value: "plain" })
     }))
 
   it.effect("applies declared headers after body encoding", () =>
@@ -1140,9 +1140,9 @@ it.layer(TestServices)("HttpApiBuilder WithHeaders responses", (it) => {
       const client = yield* HttpApiTest.groups(Api, ["test"]).pipe(Effect.provide(GroupLayer))
       const response = yield* client.test.override({ responseMode: "response-only" })
 
-      Assert.strictEquals(response.headers["content-type"], "application/custom")
-      Assert.strictEquals(response.headers["x-source"], "schema")
-      Assert.strictEquals(yield* response.text, "ok")
+      assert.strictEqual(response.headers["content-type"], "application/custom")
+      assert.strictEqual(response.headers["x-source"], "schema")
+      assert.strictEqual(yield* response.text, "ok")
     }))
 
   it.effect("encodes error headers through encodeToWithHeaders", () =>
@@ -1173,10 +1173,10 @@ it.layer(TestServices)("HttpApiBuilder WithHeaders responses", (it) => {
       const client = yield* HttpApiTest.groups(Api, ["test"]).pipe(Effect.provide(GroupLayer))
       const response = yield* client.test.limited({ responseMode: "response-only" })
 
-      Assert.strictEquals(response.status, 429)
-      Assert.strictEquals(response.headers["content-type"], "text/plain")
-      Assert.strictEquals(response.headers["retry-after"], "30")
-      Assert.strictEquals(yield* response.text, "slow down")
+      assert.strictEqual(response.status, 429)
+      assert.strictEqual(response.headers["content-type"], "text/plain")
+      assert.strictEqual(response.headers["retry-after"], "30")
+      assert.strictEqual(yield* response.text, "slow down")
     }))
 
   it.effect("encodes annotation headers from their declared encoded shape", () =>
@@ -1209,8 +1209,8 @@ it.layer(TestServices)("HttpApiBuilder WithHeaders responses", (it) => {
       const response = yield* client.test.limited({ responseMode: "response-only" })
       const error = yield* Effect.flip(client.test.limited({}))
 
-      Assert.strictEquals(response.headers["expires-at"], "2026-08-05T02:00:00.000Z")
-      Assert.equals(error, new RateLimited({ expiresAt }))
+      assert.strictEqual(response.headers["expires-at"], "2026-08-05T02:00:00.000Z")
+      assert.deepStrictEqual(error, new RateLimited({ expiresAt }))
     }))
 
   it.effect("encodes and decodes an error wrapped in WithHeaders", () =>
@@ -1237,10 +1237,10 @@ it.layer(TestServices)("HttpApiBuilder WithHeaders responses", (it) => {
       const client = yield* HttpApiTest.groups(Api, ["test"]).pipe(Effect.provide(GroupLayer))
       const response = yield* client.test.limited({ responseMode: "response-only" })
 
-      Assert.strictEquals(response.status, 429)
-      Assert.strictEquals(response.headers["retry-after"], "30")
-      Assert.equals(yield* response.json, expected.body)
-      Assert.equals(yield* Effect.flip(client.test.limited({})), expected)
+      assert.strictEqual(response.status, 429)
+      assert.strictEqual(response.headers["retry-after"], "30")
+      assert.deepStrictEqual(yield* response.json, expected.body)
+      assert.deepStrictEqual(yield* Effect.flip(client.test.limited({})), expected)
     }))
 
   it.effect("passes through string-shaped encodeToWithHeaders values when endpoint codecs are disabled", () =>
@@ -1274,10 +1274,10 @@ it.layer(TestServices)("HttpApiBuilder WithHeaders responses", (it) => {
       const client = yield* HttpApiTest.groups(Api, ["test"]).pipe(Effect.provide(GroupLayer))
       const response = yield* client.test.limited({ responseMode: "response-only" })
 
-      Assert.strictEquals(response.status, 429)
-      Assert.strictEquals(response.headers["retry-after"], "30")
-      Assert.strictEquals(yield* response.text, "slow down")
-      Assert.equals(
+      assert.strictEqual(response.status, 429)
+      assert.strictEqual(response.headers["retry-after"], "30")
+      assert.strictEqual(yield* response.text, "slow down")
+      assert.deepStrictEqual(
         yield* Effect.flip(client.test.limited({})),
         new RateLimited({ retryAfter: "30" })
       )
@@ -1320,7 +1320,7 @@ it.layer(TestServices)("HttpApiBuilder WithHeaders responses", (it) => {
       const client = yield* HttpApiTest.groups(Api, ["test"]).pipe(Effect.provide(GroupLayer))
       const error = yield* Effect.flip(client.test.limited({}))
 
-      Assert.equals(error, new RateLimited({ message: "slow down", retryAfter: 30 }))
+      assert.deepStrictEqual(error, new RateLimited({ message: "slow down", retryAfter: 30 }))
     }))
 
   it.effect("defects with ResponseHeaders when success header encoding fails", () =>
@@ -1346,11 +1346,11 @@ it.layer(TestServices)("HttpApiBuilder WithHeaders responses", (it) => {
       const client = yield* HttpApiTest.groups(Api, ["test"]).pipe(Effect.provide(GroupLayer))
       const exit = yield* Effect.exit(client.test.invalid({ responseMode: "response-only" }))
 
-      Assert.strictEquals(exit._tag, "Failure")
+      assert.strictEqual(exit._tag, "Failure")
       if (exit._tag === "Failure") {
         const error = Cause.squash(exit.cause) as any
-        Assert.strictEquals(error._tag, "HttpApiSchemaError")
-        Assert.strictEquals(error.kind, "ResponseHeaders")
+        assert.strictEqual(error._tag, "HttpApiSchemaError")
+        assert.strictEqual(error.kind, "ResponseHeaders")
       }
     }))
 })
@@ -1389,15 +1389,15 @@ it.layer(TestServices)("HttpApiBuilder streaming success responses", (it) => {
         const response = yield* client.test.download({ responseMode: "response-only" })
         const chunks = yield* Stream.runCollect(response.stream)
 
-        Assert.strictEquals(response.status, expectedStatus)
-        Assert.strictEquals(response.headers["content-type"], "application/octet-stream")
-        Assert.strictEquals(response.headers["x-note"], "test")
-        Assert.equals(Array.from(chunks, (chunk) => Array.from(chunk)), [[1, 2]])
+        assert.strictEqual(response.status, expectedStatus)
+        assert.strictEqual(response.headers["content-type"], "application/octet-stream")
+        assert.strictEqual(response.headers["x-note"], "test")
+        assert.deepStrictEqual(Array.from(chunks, (chunk) => Array.from(chunk)), [[1, 2]])
 
         const decoded = yield* client.test.download({})
         const decodedChunks = yield* Stream.runCollect(decoded.body)
-        Assert.equals(decoded.headers, { "x-note": "test" })
-        Assert.equals(Array.from(decodedChunks, (chunk) => Array.from(chunk)), [[1, 2]])
+        assert.deepStrictEqual(decoded.headers, { "x-note": "test" })
+        assert.deepStrictEqual(Array.from(decodedChunks, (chunk) => Array.from(chunk)), [[1, 2]])
       }))
   }
 
@@ -1427,9 +1427,9 @@ it.layer(TestServices)("HttpApiBuilder streaming success responses", (it) => {
       const response = yield* client.test.download({ responseMode: "response-only" })
       const chunks = yield* response.stream.pipe(Stream.runCollect)
 
-      Assert.strictEquals(response.status, 206)
-      Assert.strictEquals(response.headers["content-type"], "application/custom-bytes")
-      Assert.equals(Array.from(chunks, (chunk) => Array.from(chunk)), [[1, 2], [3]])
+      assert.strictEqual(response.status, 206)
+      assert.strictEqual(response.headers["content-type"], "application/custom-bytes")
+      assert.deepStrictEqual(Array.from(chunks, (chunk) => Array.from(chunk)), [[1, 2], [3]])
     }))
 
   it.effect("unwraps WithHeaders StreamUint8Array responses before stream dispatch", () =>
@@ -1461,10 +1461,10 @@ it.layer(TestServices)("HttpApiBuilder streaming success responses", (it) => {
       const response = yield* client.test.download({ responseMode: "response-only" })
       const chunks = yield* response.stream.pipe(Stream.runCollect)
 
-      Assert.strictEquals(response.status, 206)
-      Assert.strictEquals(response.headers["content-type"], "application/overridden")
-      Assert.strictEquals(response.headers["x-count"], "2")
-      Assert.equals(Array.from(chunks, (chunk) => Array.from(chunk)), [[1, 2], [3]])
+      assert.strictEqual(response.status, 206)
+      assert.strictEqual(response.headers["content-type"], "application/overridden")
+      assert.strictEqual(response.headers["x-count"], "2")
+      assert.deepStrictEqual(Array.from(chunks, (chunk) => Array.from(chunk)), [[1, 2], [3]])
     }))
 
   it.effect("sends the first listed stream content type unless a declared header selects another", () =>
@@ -1503,9 +1503,9 @@ it.layer(TestServices)("HttpApiBuilder streaming success responses", (it) => {
       const multiplexed = yield* client.test.multiplexed({})
       const chunks = yield* Stream.runCollect(multiplexed.body)
 
-      Assert.strictEquals(raw.headers["content-type"], "application/vnd.docker.raw-stream")
-      Assert.equals(multiplexed.headers, { "content-type": "application/vnd.docker.multiplexed-stream" })
-      Assert.equals(Array.from(chunks, (chunk) => Array.from(chunk)), [[2]])
+      assert.strictEqual(raw.headers["content-type"], "application/vnd.docker.raw-stream")
+      assert.deepStrictEqual(multiplexed.headers, { "content-type": "application/vnd.docker.multiplexed-stream" })
+      assert.deepStrictEqual(Array.from(chunks, (chunk) => Array.from(chunk)), [[2]])
     }))
 
   it.effect("renders successful StreamSse events incrementally with the declared content type", () =>
@@ -1543,9 +1543,9 @@ it.layer(TestServices)("HttpApiBuilder streaming success responses", (it) => {
       const response = yield* client.test.events({ responseMode: "response-only" })
       const chunks = yield* response.stream.pipe(Stream.runCollect)
 
-      Assert.strictEquals(response.status, 202)
-      Assert.strictEquals(response.headers["content-type"], "text/event-stream; charset=utf-8")
-      Assert.equals(
+      assert.strictEqual(response.status, 202)
+      assert.strictEqual(response.headers["content-type"], "text/event-stream; charset=utf-8")
+      assert.deepStrictEqual(
         Array.from(chunks, (chunk) => textDecoder.decode(chunk)),
         ["event: first\ndata: one\n\n", "event: second\ndata: two\n\n"]
       )
@@ -1572,7 +1572,7 @@ it.layer(TestServices)("HttpApiBuilder streaming success responses", (it) => {
       yield* TestClock.adjust("30 seconds")
       const chunks = yield* Fiber.join(fiber)
 
-      Assert.equals(Array.from(chunks, (chunk) => textDecoder.decode(chunk)), [
+      assert.deepStrictEqual(Array.from(chunks, (chunk) => textDecoder.decode(chunk)), [
         `data: "hello"\n\n`,
         ": keepalive\n\n",
         ": keepalive\n\n"
@@ -1616,10 +1616,10 @@ it.layer(TestServices)("HttpApiBuilder streaming success responses", (it) => {
       const response = yield* client.test.events({ responseMode: "response-only" })
       const chunks = yield* response.stream.pipe(Stream.runCollect)
 
-      Assert.strictEquals(response.status, 202)
-      Assert.strictEquals(response.headers["content-type"], "text/event-stream; charset=utf-8")
-      Assert.strictEquals(response.headers["x-count"], "1")
-      Assert.equals(Array.from(chunks, (chunk) => textDecoder.decode(chunk)), [
+      assert.strictEqual(response.status, 202)
+      assert.strictEqual(response.headers["content-type"], "text/event-stream; charset=utf-8")
+      assert.strictEqual(response.headers["x-count"], "1")
+      assert.deepStrictEqual(Array.from(chunks, (chunk) => textDecoder.decode(chunk)), [
         "event: first\ndata: one\n\n"
       ])
     }))
@@ -1650,11 +1650,11 @@ it.layer(TestServices)("HttpApiBuilder streaming success responses", (it) => {
       const client = yield* HttpApiTest.groups(Api, ["test"]).pipe(Effect.provide(GroupLayer))
       const exit = yield* Effect.exit(client.test.download({ responseMode: "response-only" }))
 
-      Assert.strictEquals(exit._tag, "Failure")
+      assert.strictEqual(exit._tag, "Failure")
       if (exit._tag === "Failure") {
         const error = Cause.squash(exit.cause) as any
-        Assert.strictEquals(error._tag, "HttpApiSchemaError")
-        Assert.strictEquals(error.kind, "ResponseHeaders")
+        assert.strictEqual(error._tag, "HttpApiSchemaError")
+        assert.strictEqual(error.kind, "ResponseHeaders")
       }
     }))
 
@@ -1688,15 +1688,15 @@ it.layer(TestServices)("HttpApiBuilder streaming success responses", (it) => {
       const chunks = yield* response.stream.pipe(Stream.runCollect)
       const rendered = Array.from(chunks, (chunk) => textDecoder.decode(chunk))
 
-      Assert.strictEquals(response.headers["content-type"], "text/event-stream")
-      Assert.strictEquals(rendered.length, 1)
-      Assert.isTrue(rendered[0]!.startsWith("event: effect/http-api/stream/failure\ndata: "))
-      Assert.isTrue(rendered[0]!.endsWith("\n\n"))
+      assert.strictEqual(response.headers["content-type"], "text/event-stream")
+      assert.strictEqual(rendered.length, 1)
+      assert.isTrue(rendered[0]!.startsWith("event: effect/http-api/stream/failure\ndata: "))
+      assert.isTrue(rendered[0]!.endsWith("\n\n"))
 
       const data = rendered[0]!.split("\n")[1]!.slice("data: ".length)
       const FailureSchema = Schema.toCodecJson(Schema.Cause(StreamError, Schema.Defect()))
       const cause = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(FailureSchema))(data)
-      Assert.equals(cause, Cause.fail({ reason: "boom" }))
+      assert.deepStrictEqual(cause, Cause.fail({ reason: "boom" }))
     }))
 
   it.effect("supports buffered and stream successes with the same status", () =>
@@ -1734,15 +1734,15 @@ it.layer(TestServices)("HttpApiBuilder streaming success responses", (it) => {
 
       const client = yield* HttpApiTest.groups(Api, ["test"]).pipe(Effect.provide(GroupLayer))
       const bufferedResponse = yield* client.test.chat({ query: { stream: "false" }, responseMode: "response-only" })
-      Assert.strictEquals(bufferedResponse.status, 200)
-      Assert.strictEquals(bufferedResponse.headers["content-type"], "application/json")
+      assert.strictEqual(bufferedResponse.status, 200)
+      assert.strictEqual(bufferedResponse.headers["content-type"], "application/json")
 
       const streamResponse = yield* client.test.chat({ query: { stream: "true" }, responseMode: "response-only" })
       const chunks = yield* Stream.runCollect(streamResponse.stream)
 
-      Assert.strictEquals(streamResponse.status, 200)
-      Assert.strictEquals(streamResponse.headers["content-type"], "text/event-stream")
-      Assert.equals(Array.from(chunks, (chunk) => textDecoder.decode(chunk)), [
+      assert.strictEqual(streamResponse.status, 200)
+      assert.strictEqual(streamResponse.headers["content-type"], "text/event-stream")
+      assert.deepStrictEqual(Array.from(chunks, (chunk) => textDecoder.decode(chunk)), [
         `data: {"text":"hello"}\n\n`
       ])
     }))
@@ -1772,8 +1772,8 @@ it.layer(TestServices)("HttpApiBuilder streaming success responses", (it) => {
       const client = yield* HttpApiTest.groups(Api, ["test"]).pipe(Effect.provide(GroupLayer))
       const response = yield* client.test.result({ responseMode: "response-only" })
 
-      Assert.strictEquals(response.headers["content-type"], "application/json")
-      Assert.equals(yield* response.json, { message: "done" })
+      assert.strictEqual(response.headers["content-type"], "application/json")
+      assert.deepStrictEqual(yield* response.json, { message: "done" })
     }))
 
   it.effect("detects a wrapped buffered alternative alongside a plain stream", () =>
@@ -1803,9 +1803,9 @@ it.layer(TestServices)("HttpApiBuilder streaming success responses", (it) => {
       const client = yield* HttpApiTest.groups(Api, ["test"]).pipe(Effect.provide(GroupLayer))
       const response = yield* client.test.result({ responseMode: "response-only" })
 
-      Assert.strictEquals(response.headers["content-type"], "application/json")
-      Assert.strictEquals(response.headers["x-source"], "buffered")
-      Assert.equals(yield* response.json, { message: "done" })
+      assert.strictEqual(response.headers["content-type"], "application/json")
+      assert.strictEqual(response.headers["x-source"], "buffered")
+      assert.deepStrictEqual(yield* response.json, { message: "done" })
     }))
 
   it.effect("registers handleAll handlers at runtime", () =>
@@ -1858,8 +1858,8 @@ it.layer(TestServices)("HttpApiBuilder streaming success responses", (it) => {
       const getUser = yield* client.users.getUser({ params: { id: "user-1" } })
       const createUser = yield* client.users.createUser({ payload: { name: "Grace" } })
 
-      Assert.equals(getUser, { id: "user-1", name: "Ada" })
-      Assert.equals(createUser, { id: "created", name: "Grace" })
+      assert.deepStrictEqual(getUser, { id: "user-1", name: "Ada" })
+      assert.deepStrictEqual(createUser, { id: "created", name: "Grace" })
     }))
 
   it.effect("rejects unknown endpoint identifiers", () =>
@@ -1878,11 +1878,11 @@ it.layer(TestServices)("HttpApiBuilder streaming success responses", (it) => {
         )
         const exit = yield* Effect.exit(Effect.scoped(Layer.build(GroupLayer)))
 
-        Assert.strictEquals(exit._tag, "Failure")
+        assert.strictEqual(exit._tag, "Failure")
         if (exit._tag === "Failure") {
           const error = Cause.squash(exit.cause)
-          Assert.instanceOf(error, Error)
-          Assert.strictEquals(
+          assert.instanceOf(error, Error)
+          assert.strictEqual(
             error.message,
             `HttpApiEndpoint "${identifier}" not found in HttpApiGroup "users"`
           )
@@ -1914,11 +1914,11 @@ it.layer(TestServices)("HttpApiBuilder streaming success responses", (it) => {
         )
       ))
 
-      Assert.strictEquals(exit._tag, "Failure")
+      assert.strictEqual(exit._tag, "Failure")
       if (exit._tag === "Failure") {
         const error = Cause.squash(exit.cause)
-        Assert.instanceOf(error, Error)
-        Assert.strictEquals(
+        assert.instanceOf(error, Error)
+        assert.strictEqual(
           error.message,
           `HttpApiEndpoint "stats.stream" (GET /stats) has the same method and path as "stats.once". Declare one endpoint whose query, headers, payload or success schemas cover each variant instead.`
         )
@@ -1951,11 +1951,11 @@ it.layer(TestServices)("HttpApiBuilder streaming success responses", (it) => {
 
       for (const GroupLayer of [HandleLayer, HandleAllLayer]) {
         const exit = yield* Effect.exit(Effect.scoped(Layer.build(GroupLayer)))
-        Assert.strictEquals(exit._tag, "Failure")
+        assert.strictEqual(exit._tag, "Failure")
         if (exit._tag === "Failure") {
           const error = Cause.squash(exit.cause)
-          Assert.instanceOf(error, Error)
-          Assert.strictEquals(
+          assert.instanceOf(error, Error)
+          assert.strictEqual(
             error.message,
             "Handler for HttpApiEndpoint \"getUser\" is already registered in HttpApiGroup \"users\""
           )
@@ -1990,7 +1990,7 @@ it.layer(TestServices)("HttpApiBuilder streaming success responses", (it) => {
 
       const client = yield* HttpApiTest.groups(Api, ["users"]).pipe(Effect.provide(GroupLayer))
 
-      Assert.strictEquals(yield* client.users.getUser(), "own")
+      assert.strictEqual(yield* client.users.getUser(), "own")
     }))
 
   it.effect("executes effectful handler builders", () =>
@@ -2027,7 +2027,7 @@ it.layer(TestServices)("HttpApiBuilder streaming success responses", (it) => {
       const client = yield* HttpApiTest.groups(Api, ["users"]).pipe(Effect.provide(GroupLayer))
       const getUser = yield* client.users.getUser({ params: { id: "user-1" } })
 
-      Assert.equals(getUser, { id: "user-1", name: "Ada" })
+      assert.deepStrictEqual(getUser, { id: "user-1", name: "Ada" })
     }))
 
   it.effect("does not try another security scheme after the handler fails", () =>
@@ -2083,7 +2083,7 @@ it.layer(TestServices)("HttpApiBuilder streaming success responses", (it) => {
       )
       const error = yield* Effect.flip(client.test.protected({ headers: { "x-first": "ok" } }))
 
-      Assert.equals(error, new HandlerFailure({ message: "handler failed" }))
+      assert.deepStrictEqual(error, new HandlerFailure({ message: "handler failed" }))
     }))
 })
 
@@ -2114,7 +2114,7 @@ it.layer(TestServices)("HttpApiBuilder middleware error responses", (it) => {
       )
       const error = yield* Effect.flip(client.test.limited())
 
-      Assert.equals(error, { retryAfter: 30n })
+      assert.deepStrictEqual(error, { retryAfter: 30n })
     }))
 
   it.effect("adds Retry-After to a declared 429 from HttpMiddleware.rateLimit", () =>
@@ -2157,7 +2157,7 @@ it.layer(TestServices)("HttpApiBuilder middleware error responses", (it) => {
       yield* client.test.login()
       const response = yield* client.test.login({ responseMode: "response-only" })
 
-      Assert.equals([response.status, response.headers["retry-after"]], [429, "60"])
+      assert.deepStrictEqual([response.status, response.headers["retry-after"]], [429, "60"])
     }))
 })
 
@@ -2233,25 +2233,25 @@ describe("HttpApiBuilder RedactedNames", () => {
       await dispose()
     }
 
-    Assert.equals(statuses, [200, 400, 500])
+    assert.deepStrictEqual(statuses, [200, 400, 500])
     const [success, invalid, failed] = spans
-    Assert.strictEquals(success.attributes.get("url.full"), "http://localhost/build/REDACTED?remote=REDACTED&t=app")
-    Assert.strictEquals(success.attributes.get("url.query"), "remote=REDACTED&t=app")
-    Assert.strictEquals(success.attributes.get("http.request.header.x-registry-config"), "<redacted>")
-    Assert.strictEquals(success.attributes.get("http.request.header.x-page"), "1")
+    assert.strictEqual(success.attributes.get("url.full"), "http://localhost/build/REDACTED?remote=REDACTED&t=app")
+    assert.strictEqual(success.attributes.get("url.query"), "remote=REDACTED&t=app")
+    assert.strictEqual(success.attributes.get("http.request.header.x-registry-config"), "<redacted>")
+    assert.strictEqual(success.attributes.get("http.request.header.x-page"), "1")
     // The handler sees the values unchanged.
-    Assert.equals(received, {
+    assert.deepStrictEqual(received, {
       token: "tok",
       remote: "https://user:pass@host/repo.git",
       t: "app",
       config: "cfg-s3cret"
     })
-    Assert.strictEquals(invalid.attributes.get("url.full"), "http://localhost/build/REDACTED?remote=REDACTED")
-    Assert.strictEquals(invalid.attributes.get("http.request.header.x-registry-config"), "<redacted>")
-    Assert.strictEquals(failed.attributes.get("url.full"), "http://localhost/build/REDACTED?remote=REDACTED&t=fail")
-    Assert.ok(failed.status._tag === "Ended" && failed.status.exit._tag === "Failure")
+    assert.strictEqual(invalid.attributes.get("url.full"), "http://localhost/build/REDACTED?remote=REDACTED")
+    assert.strictEqual(invalid.attributes.get("http.request.header.x-registry-config"), "<redacted>")
+    assert.strictEqual(failed.attributes.get("url.full"), "http://localhost/build/REDACTED?remote=REDACTED&t=fail")
+    assert(failed.status._tag === "Ended" && failed.status.exit._tag === "Failure")
     const error = Cause.squash(failed.status.exit.cause) as HttpServerError.HttpServerError
-    Assert.strictEquals(error.request.url, "/build/REDACTED?remote=REDACTED&t=fail")
+    assert.strictEqual(error.request.url, "/build/REDACTED?remote=REDACTED&t=fail")
   })
 
   it("redacts Redacted path, query and header fields in server spans and route logs without listing them", async () => {
@@ -2322,34 +2322,34 @@ describe("HttpApiBuilder RedactedNames", () => {
         ),
         context
       )
-      Assert.strictEquals(response.status, 200)
+      assert.strictEqual(response.status, 200)
       const recordResponse = await handler(
         new Request("http://localhost/t/tenant-s3cret/record/tok-s3cret"),
         context
       )
-      Assert.strictEquals(recordResponse.status, 200)
+      assert.strictEqual(recordResponse.status, 200)
     } finally {
       await dispose()
     }
 
     const [span, recordSpan] = spans
-    Assert.strictEquals(
+    assert.strictEqual(
       span.attributes.get("url.full"),
       "http://localhost/t/REDACTED/build/REDACTED?remote=REDACTED&t=app"
     )
-    Assert.strictEquals(span.attributes.get("url.path"), "/t/REDACTED/build/REDACTED")
-    Assert.strictEquals(span.attributes.get("url.query"), "remote=REDACTED&t=app")
-    Assert.strictEquals(span.attributes.get("http.request.header.x-registry-config"), "<redacted>")
+    assert.strictEqual(span.attributes.get("url.path"), "/t/REDACTED/build/REDACTED")
+    assert.strictEqual(span.attributes.get("url.query"), "remote=REDACTED&t=app")
+    assert.strictEqual(span.attributes.get("http.request.header.x-registry-config"), "<redacted>")
     // The handler still receives the values.
-    Assert.equals(received, {
+    assert.deepStrictEqual(received, {
       token: "tok",
       remote: "https://user:pass@host/repo.git",
       config: "cfg-s3cret"
     })
-    Assert.strictEquals(recordSpan.attributes.get("url.full"), "http://localhost/t/REDACTED/record/REDACTED")
-    Assert.strictEquals(recordSpan.attributes.get("url.path"), "/t/REDACTED/record/REDACTED")
-    Assert.equals(loggedUrls, ["/t/REDACTED/build/REDACTED", "/t/REDACTED/record/REDACTED"])
-    Assert.strictEquals(receivedRecord, "tok-s3cret")
+    assert.strictEqual(recordSpan.attributes.get("url.full"), "http://localhost/t/REDACTED/record/REDACTED")
+    assert.strictEqual(recordSpan.attributes.get("url.path"), "/t/REDACTED/record/REDACTED")
+    assert.deepStrictEqual(loggedUrls, ["/t/REDACTED/build/REDACTED", "/t/REDACTED/record/REDACTED"])
+    assert.strictEqual(receivedRecord, "tok-s3cret")
   })
 })
 
@@ -2415,11 +2415,11 @@ describe("HttpApiBuilder streaming payloads", () => {
       const response = handler(post("/upload", "application/x-ndjson", body))
 
       controller.enqueue(encoder.encode(`{"n":1}\n`))
-      Assert.equals(await Promise.race([first.promise, response.then((r) => r.status)]), { n: 1 })
+      assert.deepStrictEqual(await Promise.race([first.promise, response.then((r) => r.status)]), { n: 1 })
       controller.enqueue(encoder.encode(`{"n":2}\n`))
       controller.close()
 
-      Assert.strictEquals(await (await response).json(), 2)
+      assert.strictEqual(await (await response).json(), 2)
     })
   })
 
@@ -2441,21 +2441,21 @@ describe("HttpApiBuilder streaming payloads", () => {
 
     await withHandler(HttpApiBuilder.layer(api).pipe(Layer.provide(groups)), async (handler) => {
       const badLine = await handler(post("/ndjson", "application/x-ndjson", `{"n":1}\nnot json\n`))
-      Assert.strictEquals(badLine.status, 400)
+      assert.strictEqual(badLine.status, 400)
 
       const longLine = await handler(post("/ndjson", "application/x-ndjson", `{"n":1}\n{"n":123}\n`))
-      Assert.strictEquals(longLine.status, 413)
-      Assert.strictEquals(await longLine.text(), "")
+      assert.strictEqual(longLine.status, 413)
+      assert.strictEqual(await longLine.text(), "")
 
       const withinLimit = await handler(
         post("/bytes", "application/octet-stream", new Blob([new Uint8Array(3)]).stream())
       )
-      Assert.strictEquals(withinLimit.status, 204)
+      assert.strictEqual(withinLimit.status, 204)
       const overLimit = await handler(
         post("/bytes", "application/octet-stream", new Blob([new Uint8Array(3), new Uint8Array(3)]).stream())
       )
-      Assert.strictEquals(overLimit.status, 413)
-      Assert.strictEquals(await overLimit.text(), "")
+      assert.strictEqual(overLimit.status, 413)
+      assert.strictEqual(await overLimit.text(), "")
     })
   })
 
@@ -2490,10 +2490,10 @@ describe("HttpApiBuilder streaming payloads", () => {
       }, { highWaterMark: 0 })
       const response = await handler(post("/upload", "application/octet-stream", body, { "content-length": "8" }))
 
-      Assert.strictEquals(response.status, 413)
-      Assert.strictEquals(response.headers.get("connection"), "close")
-      Assert.isFalse(handled)
-      Assert.isFalse(pulled)
+      assert.strictEqual(response.status, 413)
+      assert.strictEqual(response.headers.get("connection"), "close")
+      assert.isFalse(handled)
+      assert.isFalse(pulled)
     })
   })
 
@@ -2515,11 +2515,11 @@ describe("HttpApiBuilder streaming payloads", () => {
 
     await withHandler(HttpApiBuilder.layer(api).pipe(Layer.provide(groups)), async (handler) => {
       const alias = await handler(post("/upload", "application/jsonl", `{"n":1}\n`))
-      Assert.strictEquals(alias.status, 415)
+      assert.strictEqual(alias.status, 415)
 
       const withParameters = await handler(post("/upload", "Application/X-NDJSON; charset=utf-8", `{"n":1}\n`))
-      Assert.strictEquals(withParameters.status, 200)
-      Assert.strictEquals(await withParameters.json(), 1)
+      assert.strictEqual(withParameters.status, 200)
+      assert.strictEqual(await withParameters.json(), 1)
     })
   })
 
@@ -2547,16 +2547,16 @@ describe("HttpApiBuilder streaming payloads", () => {
     await withHandler(HttpApiBuilder.layer(api).pipe(Layer.provide(groups)), async (handler) => {
       for (const contentType of ["application/x-tar", "application/gzip"]) {
         const response = await handler(post("/bytes", contentType, new Blob([new Uint8Array(3)]).stream()))
-        Assert.strictEquals(response.status, 200)
-        Assert.strictEquals(await response.json(), 3)
+        assert.strictEqual(response.status, 200)
+        assert.strictEqual(await response.json(), 3)
       }
       for (const contentType of ["application/jsonl", "application/json"]) {
         const response = await handler(post("/ndjson", contentType, `{"n":1}\n{"n":2}\n`))
-        Assert.strictEquals(response.status, 200)
-        Assert.strictEquals(await response.json(), 2)
+        assert.strictEqual(response.status, 200)
+        assert.strictEqual(await response.json(), 2)
       }
-      Assert.strictEquals((await handler(post("/bytes", "application/octet-stream", "abc"))).status, 415)
-      Assert.strictEquals((await handler(post("/ndjson", "application/x-ndjson", `{"n":1}\n`))).status, 415)
+      assert.strictEqual((await handler(post("/bytes", "application/octet-stream", "abc"))).status, 415)
+      assert.strictEqual((await handler(post("/ndjson", "application/x-ndjson", `{"n":1}\n`))).status, 415)
     })
   })
 })

@@ -1,10 +1,9 @@
 import * as PlatformColor from "@effect/ui-native/kit/PlatformColor"
-import { Assert } from "effect/testing"
-import { describe, it } from "vitest"
+import { assert, describe, it } from "vitest"
 
 describe("PlatformColor", () => {
   it("builds semantic and resource_paths with optional fallback", () => {
-    Assert.equals(
+    assert.deepStrictEqual(
       PlatformColor.make({
         ios: "label",
         android: ["?attr/a", "?attr/b"],
@@ -16,14 +15,14 @@ describe("PlatformColor", () => {
         fallback: "black"
       }
     )
-    Assert.equals(
+    assert.deepStrictEqual(
       PlatformColor.make({ ios: ["systemBlue"] }) as unknown,
       { semantic: ["systemBlue"], resource_paths: [] }
     )
   })
 
   it("builds dynamic colours with an Android fallback and requires android when light is native", () => {
-    Assert.equals(
+    assert.deepStrictEqual(
       PlatformColor.dynamic({ light: "white", dark: "black" }) as unknown,
       {
         dynamic: { light: "white", dark: "black" },
@@ -31,7 +30,7 @@ describe("PlatformColor", () => {
         fallback: "white"
       }
     )
-    Assert.strictEquals(
+    assert.strictEqual(
       (PlatformColor.dynamic({ light: 0x00ff0080, dark: "black" }) as any)
         .fallback,
       "#00ff0080"
@@ -39,7 +38,7 @@ describe("PlatformColor", () => {
     const label = PlatformColor.make({ ios: "label" })
     // @ts-expect-error Android can't show a NativeColor as its fallback.
     PlatformColor.dynamic({ light: label, dark: "black" })
-    Assert.strictEquals(
+    assert.strictEqual(
       (PlatformColor.dynamic({
         light: label,
         dark: "black",

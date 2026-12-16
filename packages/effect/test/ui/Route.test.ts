@@ -1,6 +1,5 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Option, Schema } from "effect"
-import { Assert } from "effect/testing"
 import { Route, Router } from "effect/ui"
 
 const makeRoutes = () =>
@@ -36,12 +35,12 @@ const parse = (routes: Route.AnyUnion, url: string): any => Option.getOrUndefine
 describe("Route", () => {
   it("ranks a static segment above a param, whatever the order", () => {
     const routes = makeRoutes()
-    Assert.equals(parse(routes, "/people/new"), {
+    assert.deepStrictEqual(parse(routes, "/people/new"), {
       _tag: "NewPerson",
       params: {},
       search: {}
     })
-    Assert.equals(parse(routes, "/people/1"), {
+    assert.deepStrictEqual(parse(routes, "/people/1"), {
       _tag: "Person",
       params: { id: 1 },
       search: {}
@@ -50,11 +49,11 @@ describe("Route", () => {
       Person: Route.make("/people/:id", { params: { id: Schema.String } }),
       NewPerson: Route.make("/people/new")
     })
-    Assert.strictEquals(parse(reordered, "/people/new")?._tag, "NewPerson")
+    assert.strictEqual(parse(reordered, "/people/new")?._tag, "NewPerson")
   })
 
   it("falls through when a path param fails to decode", () => {
-    Assert.equals(parse(makeRoutes(), "/people/ada"), {
+    assert.deepStrictEqual(parse(makeRoutes(), "/people/ada"), {
       _tag: "PersonBySlug",
       params: { slug: "ada" },
       search: {}
@@ -63,18 +62,18 @@ describe("Route", () => {
 
   it("makes a required search field that fails to decode a 404, without falling through", () => {
     const routes = makeRoutes()
-    Assert.equals(parse(routes, "/search?q=a+b&page=2"), {
+    assert.deepStrictEqual(parse(routes, "/search?q=a+b&page=2"), {
       _tag: "Search",
       params: {},
       search: { q: "a b", page: 2 }
     })
-    Assert.strictEquals(parse(routes, "/search")?._tag, "NotFound")
-    Assert.strictEquals(parse(routes, "/search?q=a&q=b")?._tag, "NotFound")
+    assert.strictEqual(parse(routes, "/search")?._tag, "NotFound")
+    assert.strictEqual(parse(routes, "/search?q=a&q=b")?._tag, "NotFound")
   })
 
   it("treats an optional field that fails to decode as absent, and names it", () => {
     const routes = makeRoutes()
-    Assert.equals(
+    assert.deepStrictEqual(
       Option.getOrThrow(routes.resolve("/search?q=a&page=x")),
       {
         route: { _tag: "Search", params: {}, search: { q: "a" } },
@@ -83,7 +82,7 @@ describe("Route", () => {
         invalid: ["page"]
       }
     )
-    Assert.equals(
+    assert.deepStrictEqual(
       Option.getOrThrow(routes.resolve("/people/1?tab=a&tab=b")),
       {
         route: { _tag: "Person", params: { id: 1 }, search: {} },
@@ -107,7 +106,7 @@ describe("Route", () => {
       Required: Route.make("/req", { search: { q: Schema.String } }),
       NotFound: Route.make("/*")
     })
-    Assert.equals(
+    assert.deepStrictEqual(
       Option.getOrThrow(routes.resolve("/search?q%=1&q=ok&ref=%E0%A4")),
       {
         route: { _tag: "Search", params: {}, search: { q: "ok" } },
@@ -117,7 +116,7 @@ describe("Route", () => {
       }
     )
     const before = calls
-    Assert.equals(
+    assert.deepStrictEqual(
       Option.getOrThrow(routes.resolve("/search?q=%")),
       {
         route: { _tag: "Search", params: {}, search: { q: `default ${before + 1}` } },
@@ -126,8 +125,8 @@ describe("Route", () => {
         invalid: ["q"]
       }
     )
-    Assert.strictEquals(calls, before + 1)
-    Assert.isTrue(Option.getOrThrow(routes.resolve("/req?q=%")).notFound)
+    assert.strictEqual(calls, before + 1)
+    assert.isTrue(Option.getOrThrow(routes.resolve("/req?q=%")).notFound)
   })
 
   it("decodes a lone value into an array field", () => {
@@ -137,9 +136,9 @@ describe("Route", () => {
       })
     })
     const route = routes.Tags({ search: { tag: ["x"] } })
-    Assert.strictEquals(routes.print(route), "/?tag=x")
-    Assert.equals(parse(routes, "/?tag=x"), route)
-    Assert.equals(
+    assert.strictEqual(routes.print(route), "/?tag=x")
+    assert.deepStrictEqual(parse(routes, "/?tag=x"), route)
+    assert.deepStrictEqual(
       parse(routes, "/?tag=c&tag=a&tag=b").search,
       { tag: ["c", "a", "b"] }
     )
@@ -164,10 +163,10 @@ describe("Route", () => {
       params: {},
       search: { page: 1, sort: "name" }
     }
-    Assert.equals(routes.make({ _tag: "Search" }), defaults)
-    Assert.equals(routes.Search(), defaults)
-    Assert.equals(parse(routes, "/search"), defaults)
-    Assert.equals(
+    assert.deepStrictEqual(routes.make({ _tag: "Search" }), defaults)
+    assert.deepStrictEqual(routes.Search(), defaults)
+    assert.deepStrictEqual(parse(routes, "/search"), defaults)
+    assert.deepStrictEqual(
       Option.getOrThrow(routes.resolve("/search?page=abc")),
       {
         route: defaults,
@@ -176,11 +175,11 @@ describe("Route", () => {
         invalid: ["page"]
       }
     )
-    Assert.strictEquals(
+    assert.strictEqual(
       routes.print(routes.Search({ search: { q: "a" } })),
       "/search?q=a"
     )
-    Assert.strictEquals(
+    assert.strictEqual(
       routes.print(routes.Search({ search: { page: 2, sort: "date" } })),
       "/search?page=2&sort=date"
     )
@@ -198,12 +197,12 @@ describe("Route", () => {
       })
     })
     fallback = 2
-    Assert.strictEquals(
+    assert.strictEqual(
       Option.getOrThrow(routes.parse("/search")).search.page,
       2
     )
     fallback = 3
-    Assert.strictEquals(
+    assert.strictEqual(
       Option.getOrThrow(routes.parse("/search?page=abc")).search.page,
       3
     )
@@ -211,8 +210,8 @@ describe("Route", () => {
 
   it("treats Object.prototype names as ordinary search keys", () => {
     const routes = makeRoutes()
-    Assert.strictEquals(parse(routes, "/?constructor=x")?._tag, "Home")
-    Assert.equals(
+    assert.strictEqual(parse(routes, "/?constructor=x")?._tag, "Home")
+    assert.deepStrictEqual(
       parse(
         routes,
         "/search?q=a&constructor=x&__proto__=y&toString=z&toString=w"
@@ -228,7 +227,7 @@ describe("Route", () => {
         search: { constructor: Schema.optional(Schema.String) }
       })
     })
-    Assert.equals(parse(keyed, "/?constructor=x"), {
+    assert.deepStrictEqual(parse(keyed, "/?constructor=x"), {
       _tag: "Page",
       params: {},
       search: { constructor: "x" }
@@ -236,12 +235,12 @@ describe("Route", () => {
   })
 
   it("matches the catch-all last, with the path as its rest param", () => {
-    Assert.equals(parse(makeRoutes(), "/a/b"), {
+    assert.deepStrictEqual(parse(makeRoutes(), "/a/b"), {
       _tag: "NotFound",
       params: { "*": "a/b" },
       search: {}
     })
-    Assert.equals(parse(makeRoutes(), "/files/a/b%20c"), {
+    assert.deepStrictEqual(parse(makeRoutes(), "/files/a/b%20c"), {
       _tag: "Files",
       params: { "*": "a/b c" },
       search: {}
@@ -251,23 +250,23 @@ describe("Route", () => {
   it("strips a trailing slash, matches case-sensitively and ignores the hash", () => {
     const routes = makeRoutes()
     const resolved = Option.getOrThrow(routes.resolve("/people/1/"))
-    Assert.equals(resolved, {
+    assert.deepStrictEqual(resolved, {
       route: { _tag: "Person", params: { id: 1 }, search: {} },
       redirected: true,
       notFound: false,
       invalid: []
     })
-    Assert.strictEquals(parse(routes, "/people/1///")?._tag, "Person")
+    assert.strictEqual(parse(routes, "/people/1///")?._tag, "Person")
     const root = Option.getOrThrow(routes.resolve("///"))
-    Assert.strictEquals(root.route._tag, "Home")
-    Assert.isTrue(root.redirected)
-    Assert.strictEquals(parse(routes, "/People/1")?._tag, "NotFound")
-    Assert.strictEquals(parse(routes, "/people/1#bio")?._tag, "Person")
+    assert.strictEqual(root.route._tag, "Home")
+    assert.isTrue(root.redirected)
+    assert.strictEqual(parse(routes, "/People/1")?._tag, "NotFound")
+    assert.strictEqual(parse(routes, "/people/1#bio")?._tag, "Person")
   })
 
   it("resolves redirects inside parse", () => {
     const routes = makeRoutes()
-    Assert.equals(Option.getOrThrow(routes.resolve("/old/3")), {
+    assert.deepStrictEqual(Option.getOrThrow(routes.resolve("/old/3")), {
       route: { _tag: "Person", params: { id: 3 }, search: {} },
       redirected: true,
       notFound: false,
@@ -287,22 +286,22 @@ describe("Route", () => {
         return { _tag: "Home", params: {}, search: {} }
       })
     )
-    Assert.isTrue(Option.getOrThrow(routes.resolve("/old?a=1&b=%&b=2&c=x&c=%")).redirected)
-    Assert.equals({ ...seen }, { a: "1" })
+    assert.isTrue(Option.getOrThrow(routes.resolve("/old?a=1&b=%&b=2&c=x&c=%")).redirected)
+    assert.deepStrictEqual({ ...seen }, { a: "1" })
   })
 
   it("reports notFound when the URL resolves to the catch-all", () => {
     const routes = makeRoutes()
-    Assert.isFalse(Option.getOrThrow(routes.resolve("/people/1")).notFound)
-    Assert.isFalse(Option.getOrThrow(routes.resolve("/files/a")).notFound)
-    Assert.equals(Option.getOrThrow(routes.resolve("/a/b")), {
+    assert.isFalse(Option.getOrThrow(routes.resolve("/people/1")).notFound)
+    assert.isFalse(Option.getOrThrow(routes.resolve("/files/a")).notFound)
+    assert.deepStrictEqual(Option.getOrThrow(routes.resolve("/a/b")), {
       route: { _tag: "NotFound", params: { "*": "a/b" }, search: {} },
       redirected: false,
       notFound: true,
       invalid: []
     })
     // A required search field that fails to decode falls back to the catch-all.
-    Assert.equals(
+    assert.deepStrictEqual(
       Option.getOrThrow(routes.resolve("/search?page=x")),
       {
         route: { _tag: "NotFound", params: { "*": "search" }, search: {} },
@@ -312,7 +311,7 @@ describe("Route", () => {
       }
     )
     // A malformed path escape falls back to the catch-all with the raw segment.
-    Assert.equals(
+    assert.deepStrictEqual(
       Option.getOrThrow(routes.resolve("/people/a%ZZ")),
       {
         route: { _tag: "NotFound", params: { "*": "people/a%ZZ" }, search: {} },
@@ -322,24 +321,24 @@ describe("Route", () => {
       }
     )
     const noCatchAll = Route.union({ Home: Route.make("/") })
-    Assert.isFalse(Option.getOrThrow(noCatchAll.resolve("/")).notFound)
-    Assert.isNone(noCatchAll.resolve("/missing"))
+    assert.isFalse(Option.getOrThrow(noCatchAll.resolve("/")).notFound)
+    assert.isTrue(Option.isNone(noCatchAll.resolve("/missing")))
   })
 
   it("prints through the same Schemas, with no trailing slash", () => {
     const routes = makeRoutes()
-    Assert.strictEquals(routes.print(routes.Home()), "/")
-    Assert.strictEquals(
+    assert.strictEqual(routes.print(routes.Home()), "/")
+    assert.strictEqual(
       routes.print(
         routes.Person({ params: { id: 2 }, search: { tab: "x y+z~" } })
       ),
       "/people/2?tab=x+y%2Bz%7E"
     )
-    Assert.strictEquals(
+    assert.strictEqual(
       routes.print(routes.Search({ search: { q: "a&b", page: 3 } })),
       "/search?q=a%26b&page=3"
     )
-    Assert.strictEquals(
+    assert.strictEqual(
       routes.print(routes.Files({ params: { "*": "a/b c" } })),
       "/files/a/b%20c"
     )
@@ -351,7 +350,7 @@ describe("Route", () => {
         "/files/a/b%20c"
       ]
     ) {
-      Assert.strictEquals(
+      assert.strictEqual(
         routes.print(Option.getOrThrow(routes.parse(url))),
         url
       )
@@ -361,62 +360,62 @@ describe("Route", () => {
   it("parses and prints under the base path", () => {
     const routes = makeRoutes()
     routes.setBase("/en")
-    Assert.strictEquals(routes.base(), "/en")
-    Assert.strictEquals(routes.print(routes.Home()), "/en")
-    Assert.strictEquals(routes.print(routes.NewPerson()), "/en/people/new")
-    Assert.strictEquals(
+    assert.strictEqual(routes.base(), "/en")
+    assert.strictEqual(routes.print(routes.Home()), "/en")
+    assert.strictEqual(routes.print(routes.NewPerson()), "/en/people/new")
+    assert.strictEqual(
       routes.printPath(routes.Search({ search: { q: "x" } })),
       "/en/search"
     )
-    Assert.strictEquals(parse(routes, "/en/people/5")?._tag, "Person")
-    Assert.strictEquals(parse(routes, "/en")?._tag, "Home")
-    Assert.isUndefined(parse(routes, "/fr/people/5"))
+    assert.strictEqual(parse(routes, "/en/people/5")?._tag, "Person")
+    assert.strictEqual(parse(routes, "/en")?._tag, "Home")
+    assert.isUndefined(parse(routes, "/fr/people/5"))
   })
 
   it("keeps a trailing-slash base for Home and treats relative or URL bases as root", () => {
     const routes = makeRoutes()
     routes.setBase("/docs/")
-    Assert.strictEquals(routes.print(routes.Home()), "/docs/")
-    Assert.strictEquals(routes.print(routes.NewPerson()), "/docs/people/new")
-    Assert.isFalse(Option.getOrThrow(routes.resolve("/docs/")).redirected)
-    Assert.isTrue(Option.getOrThrow(routes.resolve("/docs")).redirected)
+    assert.strictEqual(routes.print(routes.Home()), "/docs/")
+    assert.strictEqual(routes.print(routes.NewPerson()), "/docs/people/new")
+    assert.isFalse(Option.getOrThrow(routes.resolve("/docs/")).redirected)
+    assert.isTrue(Option.getOrThrow(routes.resolve("/docs")).redirected)
 
     for (const base of ["./", "https://cdn.example.com/static/"]) {
       routes.setBase(base)
-      Assert.strictEquals(routes.base(), "")
+      assert.strictEqual(routes.base(), "")
     }
   })
 
   it("parses and prints in the fragment with a # base", () => {
     const routes = makeRoutes()
     routes.setBase("#")
-    Assert.strictEquals(
+    assert.strictEqual(
       routes.print(routes.Person({ params: { id: 1 } })),
       "#/people/1"
     )
-    Assert.strictEquals(
+    assert.strictEqual(
       routes.printPath(routes.Search({ search: { q: "x" } })),
       "#/search"
     )
-    Assert.equals(parse(routes, "#/search?q=x"), {
+    assert.deepStrictEqual(parse(routes, "#/search?q=x"), {
       _tag: "Search",
       params: {},
       search: { q: "x" }
     })
-    Assert.strictEquals(parse(routes, "#")?._tag, "Home")
-    Assert.isUndefined(parse(routes, "/people/1"))
+    assert.strictEqual(parse(routes, "#")?._tag, "Home")
+    assert.isUndefined(parse(routes, "/people/1"))
   })
 
   it("subsets a union for a section", () => {
     const routes = makeRoutes()
     const people = routes.subset(["NewPerson", "Person"])
-    Assert.strictEquals(
+    assert.strictEqual(
       people.print(people.Person({ params: { id: 1 } })),
       "/people/1"
     )
-    Assert.isUndefined(parse(people, "/"))
-    Assert.isUndefined((people as any).Home)
-    Assert.isTrue(routes.isAnyOf(["NewPerson", "Person"])(routes.NewPerson()))
+    assert.isUndefined(parse(people, "/"))
+    assert.isUndefined((people as any).Home)
+    assert.isTrue(routes.isAnyOf(["NewPerson", "Person"])(routes.NewPerson()))
   })
 
   it.effect("navigates from a wrapped frozen union and its subsets", () => {
@@ -427,7 +426,7 @@ describe("Route", () => {
     const push = navigation.Person.push({ params: { id: 1 } })
     const replace = search.Search.replace({ search: { q: "a" } })
     routes.setBase("/en")
-    Assert.strictEquals(
+    assert.strictEqual(
       search.Search.href({ search: { q: "a" } }),
       "/en/search?q=a"
     )
@@ -435,7 +434,7 @@ describe("Route", () => {
     return Effect.gen(function*() {
       yield* push.effect
       yield* replace.effect
-      Assert.equals(history.entries(), ["/en", "/en/search?q=a"])
+      assert.deepStrictEqual(history.entries(), ["/en", "/en/search?q=a"])
     }).pipe(Effect.provide(Router.make({ routes, history })))
   })
 
@@ -446,7 +445,7 @@ describe("Route", () => {
       params: { id: 1 },
       search: {}
     })
-    Assert.equals(decoded, {
+    assert.deepStrictEqual(decoded, {
       _tag: "Person",
       params: { id: 1 },
       search: {}
@@ -454,27 +453,24 @@ describe("Route", () => {
   })
 
   it("rejects a tag that names a member of the union", () => {
-    Assert.match(
-      Assert.throws(() => Route.union({ parse: Route.make("/") } as any), Error).message,
+    assert.throws(
+      () => Route.union({ parse: Route.make("/") } as any),
       /Route tag "parse" is reserved/
     )
-    Assert.match(
-      Assert.throws(() => Route.union({ name: Route.make("/") } as any), Error).message,
+    assert.throws(
+      () => Route.union({ name: Route.make("/") } as any),
       /Route tag "name" is reserved/
     )
-    Assert.match(
-      Assert.throws(
-        // oxlint-disable-next-line unicorn/no-thenable
-        () => Route.union({ then: Route.make("/") } as any),
-        Error
-      ).message,
+    assert.throws(
+      // oxlint-disable-next-line unicorn/no-thenable
+      () => Route.union({ then: Route.make("/") } as any),
       /Route tag "then" is reserved/
     )
   })
 
   it("requires a Schema for every param", () => {
-    Assert.match(
-      Assert.throws(() => (Route.make as any)("/people/:id", { params: {} }), Error).message,
+    assert.throws(
+      () => (Route.make as any)("/people/:id", { params: {} }),
       /no Schema for its :id param/
     )
   })
@@ -491,24 +487,24 @@ describe("Route", () => {
         ["/files/..%2Fadmin", "NotFound", { "*": "files/../admin" }]
       ] as const
     ) {
-      Assert.equals(parse(routes, url), { _tag, params, search: {} })
+      assert.deepStrictEqual(parse(routes, url), { _tag, params, search: {} })
     }
     const requiredSearch = Route.union({ NotFound: Route.make("/*", { search: { lang: Schema.String } }) })
-    Assert.isNone(requiredSearch.resolve("/%2Fevil.com"))
+    assert.isTrue(Option.isNone(requiredSearch.resolve("/%2Fevil.com")))
 
-    Assert.strictEquals(routes.NotFound.href({ params: { "*": "/evil.com" } }), "/evil.com")
+    assert.strictEqual(routes.NotFound.href({ params: { "*": "/evil.com" } }), "/evil.com")
     for (const slug of ["", ".", ".."]) {
-      Assert.match(Assert.throws(() => routes.PersonBySlug.href({ params: { slug } }), Error).message, /can't print/)
+      assert.throws(() => routes.PersonBySlug.href({ params: { slug } }), /can't print/)
     }
     for (const base of ["/en/../admin", "/\t/evil.com"]) {
       routes.setBase(base)
-      Assert.strictEquals(routes.base(), "")
+      assert.strictEqual(routes.base(), "")
     }
-    Assert.match(Assert.throws(() => Route.make("//evil.com"), Error).message, /invalid static segment/)
+    assert.throws(() => Route.make("//evil.com"), /invalid static segment/)
 
     const history = Router.memoryHistory("/\\evil.com")
     return Effect.scoped(Effect.provide(Effect.void, Router.make({ routes, history }))).pipe(
-      Effect.map(() => Assert.equals(history.entries(), ["/%5Cevil.com"]))
+      Effect.map(() => assert.deepStrictEqual(history.entries(), ["/%5Cevil.com"]))
     )
   })
 })

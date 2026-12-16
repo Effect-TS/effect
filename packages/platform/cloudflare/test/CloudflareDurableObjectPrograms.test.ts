@@ -22,11 +22,10 @@ import {
   saveClock,
   saveCompletion
 } from "@effect/platform-cloudflare/internal/workflowStorage"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Cause, Context, Deferred, Effect, Exit } from "effect"
 import { ClusterSchema, Entity } from "effect/cluster"
 import { Rpc } from "effect/rpc"
-import { Assert } from "effect/testing"
 import { DatabaseSync, type SQLInputValue } from "node:sqlite"
 import { SqliteStorage } from "./fixtures/sqliteStorage.ts"
 
@@ -164,9 +163,9 @@ describe("CloudflareDurableObjectPrograms", () => {
         fake.alarmError = error
         const construction: Effect.Effect<unknown> = make(fake.state)
         const exit = yield* Effect.exit(construction)
-        Assert.isExitFailure(exit)
+        assert.isTrue(Exit.isFailure(exit))
         if (Exit.isFailure(exit)) {
-          Assert.equals(Cause.squash(exit.cause), error)
+          assert.deepStrictEqual(Cause.squash(exit.cause), error)
         }
       }))
   }
@@ -186,12 +185,12 @@ describe("CloudflareDurableObjectPrograms", () => {
         const alarm = program.alarm()
         fake.sql.singletonState = { name: "Singleton/program-deferred-state", wake_at: 1_000 }
         yield* alarm
-        Assert.strictEquals(runs, 1)
-        Assert.strictEquals(fake.sql.singletonState.wake_at, null)
+        assert.strictEqual(runs, 1)
+        assert.strictEqual(fake.sql.singletonState.wake_at, null)
         // Reusing the same Effect must observe the now-cleared pending wake.
         yield* alarm
-        Assert.strictEquals(runs, 1)
-        Assert.strictEquals(fake.deletedAlarms, 1)
+        assert.strictEqual(runs, 1)
+        assert.strictEqual(fake.deletedAlarms, 1)
       }))
   })
 
@@ -207,15 +206,15 @@ describe("CloudflareDurableObjectPrograms", () => {
         storage.alarm = 60_000
 
         const program = yield* makeClusterWorkflowProgram(state)
-        Assert.strictEquals(storage.alarm, 60_000)
+        assert.strictEqual(storage.alarm, 60_000)
 
         yield* program.alarm()
         yield* called
-        Assert.strictEquals(storage.alarm, null)
+        assert.strictEqual(storage.alarm, null)
 
         const cold = yield* makeClusterWorkflowProgram(state)
-        Assert.strictEquals(yield* cold.poll(), JSON.stringify({ _tag: "Complete" }))
-        Assert.strictEquals(storage.alarm, null)
+        assert.strictEqual(yield* cold.poll(), JSON.stringify({ _tag: "Complete" }))
+        assert.strictEqual(storage.alarm, null)
       }))
 
     it.effect("re-arms a pending clock on construction and indexes clock lookups over fired rows", () =>
@@ -243,13 +242,13 @@ describe("CloudflareDurableObjectPrograms", () => {
         }) as typeof storage.sql.exec
 
         const program = yield* makeClusterWorkflowProgram(state)
-        Assert.strictEquals(storage.alarm, 100_000)
+        assert.strictEqual(storage.alarm, 100_000)
         const onConstruct = queries.length
-        Assert.greaterThan(onConstruct, 0)
+        assert.isAbove(onConstruct, 0)
 
         yield* program.alarm()
-        Assert.strictEquals(storage.alarm, 100_000)
-        Assert.greaterThan(queries.length, onConstruct)
+        assert.strictEqual(storage.alarm, 100_000)
+        assert.isAbove(queries.length, onConstruct)
 
         const partialIndexes = new Set(
           (database.prepare(
@@ -258,13 +257,13 @@ describe("CloudflareDurableObjectPrograms", () => {
             .filter((index) => /\bWHERE\b[\s\S]*\bfired\s*=\s*0\b/i.test(index.sql))
             .map((index) => index.name)
         )
-        Assert.greaterThan(partialIndexes.size, 0, "expected a partial index on pending workflow_clocks rows")
+        assert.isAbove(partialIndexes.size, 0, "expected a partial index on pending workflow_clocks rows")
 
         for (const { bindings, query } of queries) {
           const plan = (database.prepare(`EXPLAIN QUERY PLAN ${query}`).all(
             ...bindings as Array<SQLInputValue>
           ) as Array<{ readonly detail: string }>).map((row) => row.detail)
-          Assert.isTrue(
+          assert.isTrue(
             plan.some((detail) => {
               const match = /USING (?:COVERING )?INDEX (\S+)/.exec(detail)
               return match !== null && partialIndexes.has(match[1])
@@ -288,7 +287,7 @@ describe("CloudflareDurableObjectPrograms", () => {
           const program = yield* makeClusterWorkflowProgram(state)
           yield* program.alarm()
 
-          Assert.equals(yield* called, {
+          assert.deepStrictEqual(yield* called, {
             scope: jurisdiction ?? "unrestricted",
             name: encodeName("Parent", "p1"),
             method: "resume"
@@ -308,7 +307,7 @@ describe("CloudflareDurableObjectPrograms", () => {
         const program = yield* makeClusterEntityProgram(state)
         yield* program.alarm()
 
-        Assert.equals(yield* called, { scope: "eu", name, method: "hold" })
+        assert.deepStrictEqual(yield* called, { scope: "eu", name, method: "hold" })
       }))
 
     it.effect("scheduled ask pushes its reply to the caller in the same jurisdiction", () =>
@@ -328,7 +327,7 @@ describe("CloudflareDurableObjectPrograms", () => {
         yield* program.invoke(envelope, false, { deliverAt: 1, replyTo: caller })
         yield* program.alarm()
 
-        Assert.equals(yield* called, { scope: "eu", name: caller, method: "deliverReply" })
+        assert.deepStrictEqual(yield* called, { scope: "eu", name: caller, method: "deliverReply" })
       }))
   })
 })

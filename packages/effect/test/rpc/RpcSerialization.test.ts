@@ -1,11 +1,10 @@
-import { afterEach, describe, it } from "@effect/vitest"
+import { afterEach, assert, describe, it } from "@effect/vitest"
 import { Effect, Exit, Layer, Schema, Stream } from "effect"
 import { SchemaBinary } from "effect/encoding"
 import { HttpRouter } from "effect/http"
 import * as HttpClient from "effect/http/HttpClient"
 import * as HttpClientResponse from "effect/http/HttpClientResponse"
 import { Rpc, RpcClient, RpcGroup, type RpcMessage, RpcSchema, RpcSerialization, RpcServer } from "effect/rpc"
-import { Assert } from "effect/testing"
 
 const responseExitSuccess = (requestId: string | number, value: unknown) => ({
   _tag: "Exit",
@@ -40,10 +39,10 @@ const expectedJsonRpcSuccess = [{
 const assertMaxBufferSizeExceeded = (f: () => unknown, maxBufferSize: number) => {
   try {
     f()
-    Assert.fail("Expected MaxBufferSizeExceeded")
+    assert.fail("Expected MaxBufferSizeExceeded")
   } catch (error) {
-    Assert.instanceOf(error, RpcSerialization.MaxBufferSizeExceeded)
-    Assert.strictEquals(error.maxBufferSize, maxBufferSize)
+    assert.instanceOf(error, RpcSerialization.MaxBufferSizeExceeded)
+    assert.strictEqual(error.maxBufferSize, maxBufferSize)
   }
 }
 
@@ -190,8 +189,8 @@ describe("RpcSerialization", () => {
           exit: { _tag: "Failure", cause }
         }
         const encoded = serialization.makeUnsafe().encode(response)
-        Assert.defined(encoded)
-        Assert.equals(serialization.makeUnsafe().decode(encoded!), [response])
+        assert.isDefined(encoded)
+        assert.deepStrictEqual(serialization.makeUnsafe().decode(encoded!), [response])
       })
 
       it("encodes a protocol defect as an internal error without a request id", () => {
@@ -200,13 +199,13 @@ describe("RpcSerialization", () => {
           defect: { message: "protocol failed" }
         }
         const encoded = serialization.makeUnsafe().encode(response)
-        Assert.defined(encoded)
-        Assert.equals(JSON.parse(encoded as string), {
+        assert.isDefined(encoded)
+        assert.deepStrictEqual(JSON.parse(encoded as string), {
           jsonrpc: "2.0",
           id: null,
           error: { _tag: "Defect", code: -32603, message: "Internal error", data: { message: "protocol failed" } }
         })
-        Assert.equals(serialization.makeUnsafe().decode(encoded!), [response])
+        assert.deepStrictEqual(serialization.makeUnsafe().decode(encoded!), [response])
       })
     })
   }
@@ -226,7 +225,7 @@ describe("RpcSerialization", () => {
       params: { requestId }
     })
 
-    Assert.equals(parser.decode(encoded), [{ _tag, requestId }])
+    assert.deepStrictEqual(parser.decode(encoded), [{ _tag, requestId }])
   })
 
   it.each(
@@ -238,7 +237,7 @@ describe("RpcSerialization", () => {
     const parser = serialization.makeUnsafe()
     const encoded = JSON.stringify({ jsonrpc: "2.0", method: "@effect/rpc/Eof" }) + delimiter
 
-    Assert.equals(parser.decode(encoded), [{
+    assert.deepStrictEqual(parser.decode(encoded), [{
       _tag: "Request",
       id: "",
       tag: "@effect/rpc/Eof",
@@ -256,82 +255,82 @@ describe("RpcSerialization", () => {
     })
 
     it("decodes a success response with a clean prototype", () => {
-      Assert.equals(decodeJsonRpcSuccess(), expectedJsonRpcSuccess)
+      assert.deepStrictEqual(decodeJsonRpcSuccess(), expectedJsonRpcSuccess)
     })
 
     it("ignores an inherited method", () => {
       polluteObjectPrototype("method", "attacker.evil")
-      Assert.equals(decodeJsonRpcSuccess(), expectedJsonRpcSuccess)
+      assert.deepStrictEqual(decodeJsonRpcSuccess(), expectedJsonRpcSuccess)
     })
 
     it("ignores an inherited defect error", () => {
       polluteObjectPrototype("error", { _tag: "Defect", data: "pwn" })
-      Assert.equals(decodeJsonRpcSuccess(), expectedJsonRpcSuccess)
+      assert.deepStrictEqual(decodeJsonRpcSuccess(), expectedJsonRpcSuccess)
     })
 
     it("ignores an inherited chunk marker", () => {
       polluteObjectPrototype("chunk", true)
-      Assert.equals(decodeJsonRpcSuccess(), expectedJsonRpcSuccess)
+      assert.deepStrictEqual(decodeJsonRpcSuccess(), expectedJsonRpcSuccess)
     })
 
     it("ignores an inherited exit error", () => {
       polluteObjectPrototype("error", { _tag: "Cause", data: [] })
-      Assert.equals(decodeJsonRpcSuccess(), expectedJsonRpcSuccess)
+      assert.deepStrictEqual(decodeJsonRpcSuccess(), expectedJsonRpcSuccess)
     })
 
     it("reports a value whose only method is inherited as an invalid message", () => {
       polluteObjectPrototype("method", "attacker.evil")
       const errors: Array<unknown> = []
       const parser = RpcSerialization.jsonRpc().makeUnsafe({ onDecodeError: (error) => errors.push(error) })
-      Assert.equals(parser.decode("{\"id\":5}"), [])
-      Assert.strictEquals(errors.length, 1)
-      Assert.instanceOf(errors[0], RpcSerialization.JsonRpcDecodeError)
+      assert.deepStrictEqual(parser.decode("{\"id\":5}"), [])
+      assert.strictEqual(errors.length, 1)
+      assert.instanceOf(errors[0], RpcSerialization.JsonRpcDecodeError)
     })
   })
 
   it("json decode keeps array payloads flat", () => {
     const parser = RpcSerialization.json.makeUnsafe()
     const decoded = parser.decode("[1,2,3]")
-    Assert.strictEquals(decoded.length, 3)
-    Assert.equals(decoded, [1, 2, 3])
+    assert.strictEqual(decoded.length, 3)
+    assert.deepStrictEqual(decoded, [1, 2, 3])
   })
 
   it("json decode wraps non-array payloads", () => {
     const parser = RpcSerialization.json.makeUnsafe()
     const decoded = parser.decode("{\"a\":1}")
-    Assert.strictEquals(decoded.length, 1)
-    Assert.equals(decoded, [{ a: 1 }])
+    assert.strictEqual(decoded.length, 1)
+    assert.deepStrictEqual(decoded, [{ a: 1 }])
   })
 
   it("ndjson fails when an unterminated frame exceeds maxBufferSize", () => {
     const parser = RpcSerialization.makeNdjson({ maxBufferSize: 4 }).makeUnsafe()
 
-    Assert.equals(parser.decode("12"), [])
-    Assert.equals(parser.decode("34"), [])
+    assert.deepStrictEqual(parser.decode("12"), [])
+    assert.deepStrictEqual(parser.decode("34"), [])
     assertMaxBufferSizeExceeded(() => parser.decode("5"), 4)
   })
 
   it("ndjson allows an unbounded incomplete frame", () => {
     const parser = RpcSerialization.makeNdjson({ maxBufferSize: "unbounded" }).makeUnsafe()
 
-    Assert.equals(parser.decode("x".repeat(1024)), [])
+    assert.deepStrictEqual(parser.decode("x".repeat(1024)), [])
   })
 
   it("ndjson decodes a multibyte character split across byte chunks", () => {
     const parser = RpcSerialization.ndjson.makeUnsafe()
     const message = { value: "\u20ac" }
     const encoded = parser.encode(message)
-    Assert.ok(typeof encoded === "string")
+    assert(typeof encoded === "string")
     const bytes = new TextEncoder().encode(encoded)
     const split = bytes.indexOf(0xe2) + 1
 
-    Assert.equals(parser.decode(bytes.slice(0, split)), [])
-    Assert.equals(parser.decode(bytes.slice(split)), [message])
+    assert.deepStrictEqual(parser.decode(bytes.slice(0, split)), [])
+    assert.deepStrictEqual(parser.decode(bytes.slice(split)), [message])
   })
 
   it("ndjson uses the application/x-ndjson content type", () => {
-    Assert.strictEquals(RpcSerialization.makeNdjson().contentType, "application/x-ndjson")
-    Assert.strictEquals(RpcSerialization.ndjson.contentType, "application/x-ndjson")
+    assert.strictEqual(RpcSerialization.makeNdjson().contentType, "application/x-ndjson")
+    assert.strictEqual(RpcSerialization.ndjson.contentType, "application/x-ndjson")
   })
 
   it("ndjson fails with NdjsonDecodeError and a SyntaxError cause for a malformed non-empty line", () => {
@@ -343,15 +342,15 @@ describe("RpcSerialization", () => {
     } catch (cause) {
       error = cause
     }
-    Assert.instanceOf(error, RpcSerialization.NdjsonDecodeError)
-    Assert.strictEquals(error._tag, "NdjsonDecodeError")
-    Assert.instanceOf(error.cause, SyntaxError)
+    assert.instanceOf(error, RpcSerialization.NdjsonDecodeError)
+    assert.strictEqual(error._tag, "NdjsonDecodeError")
+    assert.instanceOf(error.cause, SyntaxError)
   })
 
   it.each(["\n", "\r\n"])("ndjson skips blank lines with %j line endings", (newline) => {
     const parser = RpcSerialization.ndjson.makeUnsafe()
 
-    Assert.equals(parser.decode(`${newline}{"id":1}${newline}${newline}{"id":2}${newline}`), [
+    assert.deepStrictEqual(parser.decode(`${newline}{"id":1}${newline}${newline}{"id":2}${newline}`), [
       { id: 1 },
       { id: 2 }
     ])
@@ -361,8 +360,8 @@ describe("RpcSerialization", () => {
     const parser = RpcSerialization.ndjson.makeUnsafe()
 
     // A malformed line, then the first byte of a two-byte character.
-    Assert.throws(() => parser.decode(new Uint8Array([123, 10, 195])), RpcSerialization.NdjsonDecodeError)
-    Assert.equals(parser.decode(new TextEncoder().encode("{\"ok\":true}\n")), [{ ok: true }])
+    assert.throws(() => parser.decode(new Uint8Array([123, 10, 195])), RpcSerialization.NdjsonDecodeError)
+    assert.deepStrictEqual(parser.decode(new TextEncoder().encode("{\"ok\":true}\n")), [{ ok: true }])
   })
 
   it.effect("layerNdjsonWith forwards maxBufferSize to its decoder", () =>
@@ -370,8 +369,8 @@ describe("RpcSerialization", () => {
       const serialization = yield* RpcSerialization.RpcSerialization
       const parser = serialization.makeUnsafe()
 
-      Assert.equals(parser.decode("12"), [])
-      Assert.equals(parser.decode("34"), [])
+      assert.deepStrictEqual(parser.decode("12"), [])
+      assert.deepStrictEqual(parser.decode("34"), [])
       assertMaxBufferSizeExceeded(() => parser.decode("5"), 4)
     }).pipe(
       Effect.provide(RpcSerialization.layerNdjsonWith({ maxBufferSize: 4 }))
@@ -380,22 +379,22 @@ describe("RpcSerialization", () => {
   it("ndJsonRpc forwards maxBufferSize to its ndjson framing parser", () => {
     const parser = RpcSerialization.ndJsonRpc({ maxBufferSize: 4 }).makeUnsafe()
 
-    Assert.equals(parser.decode("12"), [])
-    Assert.equals(parser.decode("34"), [])
-    Assert.throws(() => parser.decode("5"), RpcSerialization.MaxBufferSizeExceeded)
+    assert.deepStrictEqual(parser.decode("12"), [])
+    assert.deepStrictEqual(parser.decode("34"), [])
+    assert.throws(() => parser.decode("5"), RpcSerialization.MaxBufferSizeExceeded)
   })
 
   it("jsonRpc encodes a non-batched single response array as an object", () => {
     const parser = RpcSerialization.jsonRpc().makeUnsafe()
     const decoded = parser.decode("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"users.get\"}")
-    Assert.strictEquals(decoded.length, 1)
+    assert.strictEqual(decoded.length, 1)
 
     const encoded = parser.encode([responseExitSuccess("1", { id: 1 })])
-    Assert.ok(encoded !== undefined)
+    assert(encoded !== undefined)
 
     const message = JSON.parse(encoded as string)
-    Assert.isFalse(Array.isArray(message))
-    Assert.equals(message, {
+    assert.strictEqual(Array.isArray(message), false)
+    assert.deepStrictEqual(message, {
       jsonrpc: "2.0",
       id: "1",
       result: {
@@ -409,18 +408,18 @@ describe("RpcSerialization", () => {
     const decoded = parser.decode(
       "[{\"jsonrpc\":\"2.0\",\"id\":\"1\",\"method\":\"users.get\"},{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"users.list\"}]"
     )
-    Assert.strictEquals(decoded.length, 2)
+    assert.strictEqual(decoded.length, 2)
 
     const encoded = parser.encode([
       responseExitSuccess("1", "one"),
       responseExitSuccess(2, "two")
     ])
     console.log(encoded)
-    Assert.ok(encoded !== undefined)
+    assert(encoded !== undefined)
 
     const message = JSON.parse(encoded as string)
-    Assert.isTrue(Array.isArray(message))
-    Assert.equals(message, [
+    assert.strictEqual(Array.isArray(message), true)
+    assert.deepStrictEqual(message, [
       {
         jsonrpc: "2.0",
         id: "1",
@@ -441,10 +440,10 @@ describe("RpcSerialization", () => {
     )
 
     const chunk = parser.encode({ _tag: "Chunk", requestId: 1, values: ["a"] })
-    Assert.equals(JSON.parse(chunk as string), { jsonrpc: "2.0", chunk: true, id: 1, result: ["a"] })
-    Assert.isUndefined(parser.encode(responseExitSuccess(1, null)))
+    assert.deepStrictEqual(JSON.parse(chunk as string), { jsonrpc: "2.0", chunk: true, id: 1, result: ["a"] })
+    assert.strictEqual(parser.encode(responseExitSuccess(1, null)), undefined)
     const exits = parser.encode(responseExitSuccess(2, "two"))
-    Assert.equals(JSON.parse(exits as string), [
+    assert.deepStrictEqual(JSON.parse(exits as string), [
       { jsonrpc: "2.0", id: 1, result: null },
       { jsonrpc: "2.0", id: 2, result: "two" }
     ])
@@ -453,7 +452,7 @@ describe("RpcSerialization", () => {
   it("jsonRpc preserves id 0 across decode and encode", () => {
     const parser = RpcSerialization.jsonRpc().makeUnsafe()
     const decoded = parser.decode("{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"users.get\"}")
-    Assert.equals(decoded, [{
+    assert.deepStrictEqual(decoded, [{
       _tag: "Request",
       id: 0,
       tag: "users.get",
@@ -468,7 +467,7 @@ describe("RpcSerialization", () => {
       payload: null,
       headers: []
     })
-    Assert.strictEquals(
+    assert.strictEqual(
       encoded,
       "{\"jsonrpc\":\"2.0\",\"method\":\"users.get\",\"params\":null,\"id\":0}"
     )
@@ -477,7 +476,7 @@ describe("RpcSerialization", () => {
   it("jsonRpc maps null id to internal notification sentinel", () => {
     const parser = RpcSerialization.jsonRpc().makeUnsafe()
     const decoded = parser.decode("{\"jsonrpc\":\"2.0\",\"id\":null,\"method\":\"users.get\"}")
-    Assert.equals(decoded, [{
+    assert.deepStrictEqual(decoded, [{
       _tag: "Request",
       id: "",
       tag: "users.get",
@@ -489,9 +488,9 @@ describe("RpcSerialization", () => {
   it("jsonRpc skips non-objects in a batch without losing requests", () => {
     const parser = RpcSerialization.jsonRpc().makeUnsafe()
 
-    Assert.equals(parser.decode("null"), [])
-    Assert.equals(parser.decode("7"), [])
-    Assert.equals(
+    assert.deepStrictEqual(parser.decode("null"), [])
+    assert.deepStrictEqual(parser.decode("7"), [])
+    assert.deepStrictEqual(
       parser.decode(
         "[null,{\"jsonrpc\":\"2.0\",\"method\":1},{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"users.get\"}]"
       ),
@@ -515,7 +514,7 @@ describe("RpcSerialization", () => {
   it("ndJsonRpc keeps requests that share a chunk with a value that is not a message", () => {
     const parser = RpcSerialization.ndJsonRpc().makeUnsafe()
 
-    Assert.equals(parser.decode("null\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"users.get\"}\n"), [{
+    assert.deepStrictEqual(parser.decode("null\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"users.get\"}\n"), [{
       _tag: "Request",
       id: 2,
       tag: "users.get",
@@ -527,7 +526,7 @@ describe("RpcSerialization", () => {
   it("jsonRpc preserves empty string id across decode and encode", () => {
     const parser = RpcSerialization.jsonRpc().makeUnsafe()
     const decoded = parser.decode("{\"jsonrpc\":\"2.0\",\"id\":\"\",\"method\":\"users.get\"}")
-    Assert.equals(decoded, [{
+    assert.deepStrictEqual(decoded, [{
       _tag: "Request",
       id: "",
       tag: "users.get",
@@ -542,7 +541,7 @@ describe("RpcSerialization", () => {
       payload: null,
       headers: []
     })
-    Assert.strictEquals(
+    assert.strictEqual(
       encoded,
       "{\"jsonrpc\":\"2.0\",\"method\":\"users.get\",\"params\":null,\"id\":\"\"}"
     )
@@ -552,7 +551,7 @@ describe("RpcSerialization", () => {
     const parser = RpcSerialization.jsonRpc().makeUnsafe()
     const error = { code: -32021, message: "Missing capability", data: { requiredCapabilities: {} } }
 
-    Assert.equals(
+    assert.deepStrictEqual(
       parser.decode(JSON.stringify({
         jsonrpc: "2.0",
         id: 1,
@@ -572,7 +571,7 @@ describe("RpcSerialization", () => {
   it("jsonRpc encodes a notification without an id", () => {
     const parser = RpcSerialization.jsonRpc().makeUnsafe()
     const decoded = parser.decode("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/message\"}")
-    Assert.equals(decoded, [{
+    assert.deepStrictEqual(decoded, [{
       _tag: "Request",
       id: "",
       tag: "notifications/message",
@@ -592,7 +591,7 @@ describe("RpcSerialization", () => {
       sampled: true,
       isNotification: true
     })
-    Assert.strictEquals(
+    assert.strictEqual(
       encoded,
       "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/message\",\"params\":{\"level\":\"info\"},\"headers\":[[\"x-test\",\"value\"]],\"traceId\":\"trace\",\"spanId\":\"span\",\"sampled\":true}"
     )
@@ -609,14 +608,14 @@ describe("RpcSerialization", () => {
         const parser = serialization.makeUnsafe()
         const encodeJson = (message: RpcMessage.FromClientEncoded | RpcMessage.FromServerEncoded) => {
           const encoded = parser.encode(message)
-          Assert.defined(encoded)
+          assert.isDefined(encoded)
           if (delimiter !== "") {
-            Assert.isTrue((encoded as string).endsWith(delimiter))
+            assert.isTrue((encoded as string).endsWith(delimiter))
           }
           return JSON.parse(encoded as string)
         }
 
-        Assert.equals(
+        assert.deepStrictEqual(
           encodeJson({
             _tag: "Request",
             id: 1,
@@ -630,12 +629,12 @@ describe("RpcSerialization", () => {
           { jsonrpc: "2.0", id: 1, method: "users.get", params: { id: 1 } }
         )
 
-        Assert.equals(
+        assert.deepStrictEqual(
           encodeJson({ _tag: "Request", id: 2, tag: "ping", payload: null, headers: [] }),
           { jsonrpc: "2.0", id: 2, method: "ping" }
         )
 
-        Assert.equals(
+        assert.deepStrictEqual(
           encodeJson({
             _tag: "Request",
             id: 3,
@@ -650,12 +649,12 @@ describe("RpcSerialization", () => {
           { jsonrpc: "2.0", method: "notifications/log", params: { level: "info" } }
         )
 
-        Assert.equals(
+        assert.deepStrictEqual(
           encodeJson({ _tag: "Exit", requestId: 2, exit: { _tag: "Success", value: undefined } }),
           { jsonrpc: "2.0", id: 2, result: null }
         )
 
-        Assert.equals(
+        assert.deepStrictEqual(
           encodeJson({
             _tag: "Exit",
             requestId: 3,
@@ -674,7 +673,7 @@ describe("RpcSerialization", () => {
           }
         )
 
-        Assert.equals(
+        assert.deepStrictEqual(
           encodeJson({
             _tag: "Exit",
             requestId: 4,
@@ -699,13 +698,13 @@ describe("RpcSerialization", () => {
             []
           ] as const
         ) {
-          Assert.equals(
+          assert.deepStrictEqual(
             encodeJson({ _tag: "Exit", requestId: 5, exit: { _tag: "Failure", cause } }),
             { jsonrpc: "2.0", id: 5, error: { code: -32603, message: "Internal error" } }
           )
         }
 
-        Assert.equals(
+        assert.deepStrictEqual(
           encodeJson({ _tag: "Defect", defect: { message: "secret defect" } }),
           { jsonrpc: "2.0", id: null, error: { code: -32603, message: "Internal error" } }
         )
@@ -720,15 +719,15 @@ describe("RpcSerialization", () => {
             { _tag: "Chunk", requestId: 1, values: ["a"] }
           ] as const
         ) {
-          Assert.isUndefined(parser.encode(control))
+          assert.isUndefined(parser.encode(control))
         }
 
         // Batched responses are emitted as one JSON-RPC array frame.
         parser.decode(
           JSON.stringify([{ jsonrpc: "2.0", id: 1, method: "a" }, { jsonrpc: "2.0", id: 2, method: "b" }]) + delimiter
         )
-        Assert.isUndefined(parser.encode({ _tag: "Exit", requestId: 1, exit: { _tag: "Success", value: 1 } }))
-        Assert.strictEquals(
+        assert.isUndefined(parser.encode({ _tag: "Exit", requestId: 1, exit: { _tag: "Success", value: 1 } }))
+        assert.strictEqual(
           parser.encode({ _tag: "Exit", requestId: 2, exit: { _tag: "Success", value: 2 } }),
           JSON.stringify([{ jsonrpc: "2.0", id: 1, result: 1 }, { jsonrpc: "2.0", id: 2, result: 2 }]) + delimiter
         )
@@ -738,7 +737,7 @@ describe("RpcSerialization", () => {
         const parser = serialization.makeUnsafe()
         const decode = (message: unknown) => parser.decode(JSON.stringify(message) + delimiter)
 
-        Assert.equals(decode({ jsonrpc: "2.0", method: "@effect/rpc/Eof" }), [{
+        assert.deepStrictEqual(decode({ jsonrpc: "2.0", method: "@effect/rpc/Eof" }), [{
           _tag: "Request",
           id: "",
           tag: "@effect/rpc/Eof",
@@ -747,7 +746,7 @@ describe("RpcSerialization", () => {
           isNotification: true
         }])
 
-        Assert.equals(
+        assert.deepStrictEqual(
           decode({
             jsonrpc: "2.0",
             id: 1,
@@ -768,7 +767,7 @@ describe("RpcSerialization", () => {
           }]
         )
 
-        Assert.equals(
+        assert.deepStrictEqual(
           decode({ jsonrpc: "2.0", id: 2, chunk: true, result: ["a"] }),
           [{
             _tag: "Exit",
@@ -778,7 +777,7 @@ describe("RpcSerialization", () => {
         )
 
         const causeLikeError = { _tag: "Cause", code: -32000, message: "err", data: [{ _tag: "Die", defect: "x" }] }
-        Assert.equals(
+        assert.deepStrictEqual(
           decode({ jsonrpc: "2.0", id: 3, error: causeLikeError }),
           [{
             _tag: "Exit",
@@ -788,7 +787,7 @@ describe("RpcSerialization", () => {
         )
 
         const defectLikeError = { _tag: "Defect", code: -32000, message: "err", data: "x" }
-        Assert.equals(
+        assert.deepStrictEqual(
           decode({ jsonrpc: "2.0", id: 4, error: defectLikeError }),
           [{
             _tag: "Exit",
@@ -805,16 +804,16 @@ describe("RpcSerialization", () => {
       Effect.gen(function*() {
         const client = yield* makeBinaryClient()
 
-        Assert.strictEquals(yield* client.Echo({ value: "hi" }), "hi!")
-        Assert.equals(yield* Stream.runCollect(client.Counts({ to: 3 })), [1, 2, 3])
+        assert.strictEqual(yield* client.Echo({ value: "hi" }), "hi!")
+        assert.deepStrictEqual(yield* Stream.runCollect(client.Counts({ to: 3 })), [1, 2, 3])
 
         const error = yield* Effect.flip(client.Fail({}))
-        Assert.instanceOf(error, EchoError)
-        Assert.strictEquals(error.at.getTime(), failedAt.getTime())
+        assert.instanceOf(error, EchoError)
+        assert.strictEqual(error.at.getTime(), failedAt.getTime())
 
         const exit = yield* Effect.exit(client.Boom({}))
-        Assert.ok(Exit.isFailure(exit))
-        Assert.includes(String(exit.cause), "boom")
+        assert(Exit.isFailure(exit))
+        assert.include(String(exit.cause), "boom")
       }))
 
     it.effect("fingerprints envelopes", () =>
@@ -837,7 +836,7 @@ describe("RpcSerialization", () => {
           headers: []
         })
 
-        Assert.match(Assert.throws(() => parser.decode(frame), Error).message, /matching layout fingerprint/)
+        assert.throws(() => parser.decode(frame), /matching layout fingerprint/)
       }).pipe(Effect.provide(RpcSerialization.layerSchemaBinary())))
 
     it.effect("does not fingerprint payloads by default", () =>
@@ -850,8 +849,8 @@ describe("RpcSerialization", () => {
         const Reader = Schema.Struct({ value: Schema.String })
         const encoded = Schema.encodeSync(serialization.codecFor(Writer))({ value: "ok", added: "new" })
 
-        Assert.instanceOf(encoded, Uint8Array)
-        Assert.equals(Schema.decodeSync(serialization.codecFor(Reader))(encoded), { value: "ok" })
+        assert.instanceOf(encoded, Uint8Array)
+        assert.deepStrictEqual(Schema.decodeSync(serialization.codecFor(Reader))(encoded), { value: "ok" })
       }).pipe(Effect.provide(RpcSerialization.layerSchemaBinary())))
 
     it.effect("layerSchemaBinary fingerprints payloads when enabled", () =>
@@ -861,9 +860,9 @@ describe("RpcSerialization", () => {
         const Reader = Schema.Struct({ value: Schema.Number })
         const encoded = Schema.encodeSync(serialization.codecFor(Writer))({ value: "ok" })
 
-        Assert.equals(Schema.decodeSync(serialization.codecFor(Writer))(encoded), { value: "ok" })
-        Assert.match(
-          Assert.throws(() => Schema.decodeSync(serialization.codecFor(Reader))(encoded), Error).message,
+        assert.deepStrictEqual(Schema.decodeSync(serialization.codecFor(Writer))(encoded), { value: "ok" })
+        assert.throws(
+          () => Schema.decodeSync(serialization.codecFor(Reader))(encoded),
           /matching layout fingerprint/
         )
       }).pipe(Effect.provide(RpcSerialization.layerSchemaBinary({ fingerprintPayloads: true }))))
@@ -881,10 +880,10 @@ describe("RpcSerialization", () => {
         }
         const frame = parser.encode(request)
 
-        Assert.strictEquals(serialization.contentType, "application/vnd.effect.rpc+schema-binary")
-        Assert.strictEquals(serialization.includesFraming, true)
-        Assert.instanceOf(frame, Uint8Array)
-        Assert.equals(parser.decode(frame), [request])
+        assert.strictEqual(serialization.contentType, "application/vnd.effect.rpc+schema-binary")
+        assert.strictEqual(serialization.includesFraming, true)
+        assert.instanceOf(frame, Uint8Array)
+        assert.deepStrictEqual(parser.decode(frame), [request])
       }).pipe(Effect.provide(RpcSerialization.layerSchemaBinary())))
 
     it.effect("keeps varied frames decodable across parser replacement", () =>
@@ -904,11 +903,11 @@ describe("RpcSerialization", () => {
 
         for (const request of requests) {
           const frame = encoder.encode(request)
-          Assert.instanceOf(frame, Uint8Array)
+          assert.instanceOf(frame, Uint8Array)
           const split = 1 + request.tag.length % (frame.length - 1)
           const parser = serialization.makeUnsafe()
-          Assert.equals(parser.decode(frame.subarray(0, split)), [])
-          Assert.equals(parser.decode(frame.subarray(split)), [request])
+          assert.deepStrictEqual(parser.decode(frame.subarray(0, split)), [])
+          assert.deepStrictEqual(parser.decode(frame.subarray(split)), [request])
         }
       }).pipe(Effect.provide(RpcSerialization.layerSchemaBinary())))
 
@@ -925,14 +924,14 @@ describe("RpcSerialization", () => {
           headers: []
         }
         const frame = encoder.encode(request)
-        Assert.ok(frame instanceof Uint8Array)
+        assert(frame instanceof Uint8Array)
         const expected = frame.slice()
 
         payload.fill(9)
         for (let i = 0; i < 1_000; i++) encoder.encode({ ...request, id: i })
 
-        Assert.equals(frame, expected)
-        Assert.equals(serialization.makeUnsafe().decode(frame), [{
+        assert.deepStrictEqual(frame, expected)
+        assert.deepStrictEqual(serialization.makeUnsafe().decode(frame), [{
           ...request,
           payload: Uint8Array.of(1, 2, 3)
         }])
@@ -941,7 +940,7 @@ describe("RpcSerialization", () => {
     it.effect("defaults maxFrameSize to 16 MiB", () =>
       Effect.gen(function*() {
         const serialization = yield* RpcSerialization.RpcSerialization
-        Assert.equals(serialization.makeUnsafe().decode(uvarint(16 * 1024 * 1024)), [])
+        assert.deepStrictEqual(serialization.makeUnsafe().decode(uvarint(16 * 1024 * 1024)), [])
         assertMaxBufferSizeExceeded(
           () => serialization.makeUnsafe().decode(uvarint(16 * 1024 * 1024 + 1)),
           16 * 1024 * 1024
@@ -951,7 +950,7 @@ describe("RpcSerialization", () => {
     it.effect("layerSchemaBinary overrides maxFrameSize", () =>
       Effect.gen(function*() {
         const serialization = yield* RpcSerialization.RpcSerialization
-        Assert.equals(serialization.makeUnsafe().decode(uvarint(4)), [])
+        assert.deepStrictEqual(serialization.makeUnsafe().decode(uvarint(4)), [])
         assertMaxBufferSizeExceeded(() => serialization.makeUnsafe().decode(uvarint(5)), 4)
       }).pipe(Effect.provide(RpcSerialization.layerSchemaBinary({ maxFrameSize: 4 }))))
 
@@ -966,16 +965,16 @@ describe("RpcSerialization", () => {
     it.effect("layerSchemaBinary allows an unbounded maxFrameSize", () =>
       Effect.gen(function*() {
         const serialization = yield* RpcSerialization.RpcSerialization
-        Assert.equals(serialization.makeUnsafe().decode(uvarint(16 * 1024 * 1024 + 1)), [])
+        assert.deepStrictEqual(serialization.makeUnsafe().decode(uvarint(16 * 1024 * 1024 + 1)), [])
       }).pipe(Effect.provide(RpcSerialization.layerSchemaBinary({ maxFrameSize: "unbounded" }))))
   })
 
   describe("codecFor", () => {
     it("text serializations JSON-lower the hole", () => {
       const encode = Schema.encodeSync(RpcSerialization.json.codecFor(Schema.Date))
-      Assert.strictEquals(encode(new Date(0)), "1970-01-01T00:00:00.000Z")
-      Assert.strictEquals(RpcSerialization.ndjson.codecFor, RpcSerialization.json.codecFor)
-      Assert.strictEquals(RpcSerialization.jsonRpc().codecFor, RpcSerialization.json.codecFor)
+      assert.strictEqual(encode(new Date(0)), "1970-01-01T00:00:00.000Z")
+      assert.strictEqual(RpcSerialization.ndjson.codecFor, RpcSerialization.json.codecFor)
+      assert.strictEqual(RpcSerialization.jsonRpc().codecFor, RpcSerialization.json.codecFor)
     })
 
     it.effect("builds each server's codecs when that server is created", () =>
@@ -995,28 +994,28 @@ describe("RpcSerialization", () => {
             Effect.scoped
           )
 
-        Assert.strictEquals(yield* echo("first"), "first!")
+        assert.strictEqual(yield* echo("first"), "first!")
         asJsonString = true
-        Assert.strictEquals(yield* echo("second"), "second!")
+        assert.strictEqual(yield* echo("second"), "second!")
       }))
 
     it.effect("fills the request payload hole with the serialization's codec", () =>
       Effect.gen(function*() {
         const { client, requests } = yield* makeClient()
 
-        Assert.strictEquals(yield* client.Echo({ value: "hi" }), "hi!")
+        assert.strictEqual(yield* client.Echo({ value: "hi" }), "hi!")
 
-        Assert.strictEquals(requests.length, 1)
+        assert.strictEqual(requests.length, 1)
         const frame = JSON.parse(requests[0])
-        Assert.strictEquals(typeof frame.payload, "string", "the payload hole must carry the codec's output")
-        Assert.equals(JSON.parse(frame.payload), { value: "hi" })
+        assert.strictEqual(typeof frame.payload, "string", "the payload hole must carry the codec's output")
+        assert.deepStrictEqual(JSON.parse(frame.payload), { value: "hi" })
       }))
 
     it.effect("fills the stream chunk holes with the serialization's codec", () =>
       Effect.gen(function*() {
         const { client } = yield* makeClient()
 
-        Assert.equals(yield* Stream.runCollect(client.Counts({ to: 3 })), [1, 2, 3])
+        assert.deepStrictEqual(yield* Stream.runCollect(client.Counts({ to: 3 })), [1, 2, 3])
       }))
 
     it.effect("fills the exit hole with the serialization's codec", () =>
@@ -1024,8 +1023,8 @@ describe("RpcSerialization", () => {
         const { client } = yield* makeClient()
 
         const error = yield* Effect.flip(client.Fail({}))
-        Assert.instanceOf(error, EchoError)
-        Assert.strictEquals(error.at.getTime(), failedAt.getTime())
+        assert.instanceOf(error, EchoError)
+        assert.strictEqual(error.at.getTime(), failedAt.getTime())
       }))
 
     it.effect("fills the defect hole with the serialization's codec", () =>
@@ -1034,9 +1033,9 @@ describe("RpcSerialization", () => {
 
         const exit = yield* Effect.exit(client.Boom({}))
         if (Exit.isSuccess(exit)) {
-          return Assert.fail("expected the handler defect to reach the client")
+          return assert.fail("expected the handler defect to reach the client")
         }
-        Assert.includes(String(exit.cause), "boom")
+        assert.include(String(exit.cause), "boom")
       }))
   })
 })

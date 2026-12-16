@@ -1,7 +1,7 @@
 import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import * as Equal from "effect/Equal"
-import { Assert } from "effect/testing"
+import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join, relative } from "node:path"
@@ -29,20 +29,20 @@ describe("Data", () => {
 
     it("compares instances structurally", () => {
       const a = new Person({ name: "Bob", age: 25 })
-      Assert.isTrue(Equal.equals(a, new Person({ name: "Bob", age: 25 })))
-      Assert.isFalse(Equal.equals(a, new Person({ name: "Bob", age: 26 })))
+      assert.strictEqual(Equal.equals(a, new Person({ name: "Bob", age: 25 })), true)
+      assert.strictEqual(Equal.equals(a, new Person({ name: "Bob", age: 26 })), false)
     })
 
     it("supports .pipe()", () => {
       const p = new Person({ name: "C", age: 1 })
       const result = p.pipe((x) => x.name)
-      Assert.strictEquals(result, "C")
+      assert.strictEqual(result, "C")
     })
 
     it("allows classes without fields to be constructed without args", () => {
       class Empty extends Data.Class {}
       const e = new Empty()
-      Assert.ok(e instanceof Empty)
+      assert.ok(e instanceof Empty)
     })
 
     it("copies own enumerable string and symbol keys only, as enumerable fields", () => {
@@ -50,19 +50,19 @@ describe("Data", () => {
       const args: any = { name: "E", age: 3, [sym]: "value" }
       Object.defineProperty(args, "hidden", { value: 1, enumerable: false })
       const p: any = new Person(args)
-      Assert.strictEquals(p.name, "E")
-      Assert.strictEquals(p.age, 3)
-      Assert.strictEquals(p[sym], "value")
-      Assert.equals(Object.keys(p), ["name", "age"])
-      Assert.equals(Reflect.ownKeys(p), ["name", "age", sym])
+      assert.strictEqual(p.name, "E")
+      assert.strictEqual(p.age, 3)
+      assert.strictEqual(p[sym], "value")
+      assert.deepStrictEqual(Object.keys(p), ["name", "age"])
+      assert.deepStrictEqual(Reflect.ownKeys(p), ["name", "age", sym])
     })
 
     it("keeps the class prototype when args has an own __proto__ key", () => {
       const args = JSON.parse(`{"name":"F","age":4,"__proto__":{"polluted":true}}`)
       const p = new Person(args)
-      Assert.strictEquals(Object.getPrototypeOf(p), Person.prototype)
-      Assert.strictEquals(Object.getOwnPropertyDescriptor(p, "__proto__")?.value, args.__proto__)
-      Assert.strictEquals(p.name, "F")
+      assert.strictEqual(Object.getPrototypeOf(p), Person.prototype)
+      assert.strictEqual(Object.getOwnPropertyDescriptor(p, "__proto__")?.value, args.__proto__)
+      assert.strictEqual(p.name, "F")
     })
   })
 
@@ -71,27 +71,27 @@ describe("Data", () => {
 
     it("sets _tag to the provided tag and assigns fields", () => {
       const f = new Foo({ value: 42 })
-      Assert.strictEquals(f._tag, "Foo")
-      Assert.strictEquals(f.value, 42)
+      assert.strictEqual(f._tag, "Foo")
+      assert.strictEqual(f.value, 42)
     })
 
     it("compares instances structurally, including _tag", () => {
       class Bar extends Data.TaggedClass("Bar")<{ readonly value: number }> {}
       const a = new Foo({ value: 1 })
-      Assert.isTrue(Equal.equals(a, new Foo({ value: 1 })))
-      Assert.isFalse(Equal.equals(a, new Bar({ value: 1 })))
+      assert.strictEqual(Equal.equals(a, new Foo({ value: 1 })), true)
+      assert.strictEqual(Equal.equals(a, new Bar({ value: 1 })), false)
     })
 
     it("allows tagged classes without fields to be constructed without args", () => {
       class Empty extends Data.TaggedClass("Empty") {}
       const e = new Empty()
-      Assert.strictEquals(e._tag, "Empty")
+      assert.strictEqual(e._tag, "Empty")
     })
 
     it("supports .pipe()", () => {
       const f = new Foo({ value: 10 })
       const result = f.pipe((x) => x._tag)
-      Assert.strictEquals(result, "Foo")
+      assert.strictEqual(result, "Foo")
     })
   })
 
@@ -103,18 +103,18 @@ describe("Data", () => {
     const Shape = Data.taggedEnum<Shape>()
 
     it("constructors create tagged variants", () => {
-      Assert.equals(Shape.Circle({ radius: 5 }), { _tag: "Circle", radius: 5 })
-      Assert.equals(Shape.Rect({ width: 3, height: 4 }), { _tag: "Rect", width: 3, height: 4 })
+      assert.deepStrictEqual(Shape.Circle({ radius: 5 }), { _tag: "Circle", radius: 5 })
+      assert.deepStrictEqual(Shape.Rect({ width: 3, height: 4 }), { _tag: "Rect", width: 3, height: 4 })
     })
 
     it("$is only accepts values with the named tag", () => {
       const isCircle = Shape.$is("Circle")
-      Assert.isTrue(isCircle(Shape.Circle({ radius: 1 })))
-      Assert.isFalse(isCircle(Shape.Rect({ width: 1, height: 1 })))
-      Assert.isFalse(isCircle(null))
-      Assert.isFalse(isCircle(undefined))
-      Assert.isFalse(isCircle("string"))
-      Assert.isFalse(isCircle({}))
+      assert.strictEqual(isCircle(Shape.Circle({ radius: 1 })), true)
+      assert.strictEqual(isCircle(Shape.Rect({ width: 1, height: 1 })), false)
+      assert.strictEqual(isCircle(null), false)
+      assert.strictEqual(isCircle(undefined), false)
+      assert.strictEqual(isCircle("string"), false)
+      assert.strictEqual(isCircle({}), false)
     })
 
     it("$match dispatches on _tag, data-last and data-first", () => {
@@ -123,10 +123,10 @@ describe("Data", () => {
         Rect: ({ width, height }: { readonly width: number; readonly height: number }) => width * height
       }
       const measure = Shape.$match(cases)
-      Assert.strictEquals(measure(Shape.Circle({ radius: 5 })), 10)
-      Assert.strictEquals(measure(Shape.Rect({ width: 3, height: 4 })), 12)
-      Assert.strictEquals(Shape.$match(Shape.Circle({ radius: 1 }), cases), 2)
-      Assert.strictEquals(Shape.$match(Shape.Rect({ width: 2, height: 5 }), cases), 10)
+      assert.strictEqual(measure(Shape.Circle({ radius: 5 })), 10)
+      assert.strictEqual(measure(Shape.Rect({ width: 3, height: 4 })), 12)
+      assert.strictEqual(Shape.$match(Shape.Circle({ radius: 1 }), cases), 2)
+      assert.strictEqual(Shape.$match(Shape.Rect({ width: 2, height: 5 }), cases), 10)
     })
 
     it("constructs and matches variants without fields", () => {
@@ -139,9 +139,9 @@ describe("Data", () => {
         None: () => "none",
         Some: ({ value }) => `some(${value})`
       })
-      Assert.strictEquals(Option.None()._tag, "None")
-      Assert.strictEquals(show(Option.None()), "none")
-      Assert.strictEquals(show(Option.Some({ value: 42 })), "some(42)")
+      assert.strictEqual(Option.None()._tag, "None")
+      assert.strictEqual(show(Option.None()), "none")
+      assert.strictEqual(show(Option.Some({ value: 42 })), "some(42)")
     })
 
     it("declarations reference the named constructor types", async () => {
@@ -195,15 +195,15 @@ export const TE = Data.taggedEnum<TEDefinition>()
           ["-p", join(directory, "tsconfig.json"), "--pretty", "false"],
           repositoryRoot
         )
-        Assert.strictEquals(result.status, 0, `${result.stdout}${result.stderr}`)
+        assert.strictEqual(result.status, 0, `${result.stdout}${result.stderr}`)
         const declarations = readFileSync(
           join(directory, "out", relative(packageRoot, directory), "fixture.d.ts"),
           "utf8"
         )
         const [plain = "", ...rest] = declarations.match(/^export declare const .*$/gm) ?? []
         // the plain union alias is not preserved, only the named constructor
-        Assert.match(plain, /^export declare const Plain: Data\.TaggedEnum\.Constructor</)
-        Assert.equals(rest, [
+        assert.match(plain, /^export declare const Plain: Data\.TaggedEnum\.Constructor</)
+        assert.deepStrictEqual(rest, [
           "export declare const TE: Data.TaggedEnum.GenericConstructor<TEDefinition>;"
         ])
       } finally {
@@ -217,16 +217,16 @@ export const TE = Data.taggedEnum<TEDefinition>()
 
     it("is a globalThis.Error with a stack trace and the provided fields", () => {
       const e = new MyError({ code: 404, message: "not found" })
-      Assert.ok(e instanceof globalThis.Error)
-      Assert.ok(typeof e.stack === "string" && e.stack.length > 0)
-      Assert.strictEquals(e.code, 404)
-      Assert.strictEquals(e.message, "not found")
+      assert.ok(e instanceof globalThis.Error)
+      assert.ok(typeof e.stack === "string" && e.stack.length > 0)
+      assert.strictEqual(e.code, 404)
+      assert.strictEqual(e.message, "not found")
     })
 
     it("allows errors without fields to be constructed without args", () => {
       class Empty extends Data.Error {}
       const e = new Empty()
-      Assert.ok(e instanceof globalThis.Error)
+      assert.ok(e instanceof globalThis.Error)
     })
 
     it("can be yielded in Effect.gen to fail", () =>
@@ -236,14 +236,14 @@ export const TE = Data.taggedEnum<TEDefinition>()
             return yield* new MyError({ code: 1, message: "boom" })
           })
         )
-        Assert.ok(exit._tag === "Failure")
+        assert.ok(exit._tag === "Failure")
       }).pipe(Effect.runPromise))
 
     it("toJSON includes fields", () => {
       const e = new MyError({ code: 1, message: "test" })
       const json = (e as any).toJSON()
-      Assert.strictEquals(json.code, 1)
-      Assert.strictEquals(json.message, "test")
+      assert.strictEqual(json.code, 1)
+      assert.strictEqual(json.message, "test")
     })
   })
 
@@ -254,10 +254,10 @@ export const TE = Data.taggedEnum<TEDefinition>()
 
     it("is a globalThis.Error named after its _tag, with the provided fields", () => {
       const e = new NotFound({ resource: "/users" })
-      Assert.ok(e instanceof globalThis.Error)
-      Assert.strictEquals(e._tag, "NotFound")
-      Assert.strictEquals(e.name, "NotFound")
-      Assert.strictEquals(e.resource, "/users")
+      assert.ok(e instanceof globalThis.Error)
+      assert.strictEqual(e._tag, "NotFound")
+      assert.strictEqual(e.name, "NotFound")
+      assert.strictEqual(e.resource, "/users")
     })
 
     it("can be caught with Effect.catchTag", () =>
@@ -267,21 +267,21 @@ export const TE = Data.taggedEnum<TEDefinition>()
         }).pipe(
           Effect.catchTag("NotFound", (e) => Effect.succeed(`caught: ${e.resource}`))
         )
-        Assert.strictEquals(result, "caught: /test")
+        assert.strictEqual(result, "caught: /test")
       }).pipe(Effect.runPromise))
 
     it("allows tagged errors without fields to be constructed without args", () => {
       class Boom extends Data.TaggedError("Boom") {}
       const e = new Boom()
-      Assert.strictEquals(e._tag, "Boom")
-      Assert.ok(e instanceof globalThis.Error)
+      assert.strictEqual(e._tag, "Boom")
+      assert.ok(e instanceof globalThis.Error)
     })
 
     it("different tags produce non-equal errors", () => {
       class Forbidden extends Data.TaggedError("Forbidden")<{ readonly resource: string }> {}
       const a = new NotFound({ resource: "x" })
       const b = new Forbidden({ resource: "x" })
-      Assert.isFalse(Equal.equals(a, b))
+      assert.strictEqual(Equal.equals(a, b), false)
     })
   })
 })

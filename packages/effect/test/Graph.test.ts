@@ -1,6 +1,5 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Equal, Graph, Hash, Option } from "effect"
-import { Assert } from "effect/testing"
 import { runInNewContext } from "node:vm"
 
 const directed = <N, E>(
@@ -28,19 +27,19 @@ const assertGraphError = (thunk: () => unknown, message: string): void => {
   } catch (cause) {
     error = cause
   }
-  Assert.ok(error instanceof Graph.GraphError)
-  Assert.strictEquals(error.message, message)
+  assert.ok(error instanceof Graph.GraphError)
+  assert.strictEqual(error.message, message)
 }
 
 const assertSnapshot = <N, E, T extends Graph.Kind>(
   graph: Graph.Graph<N, E, T> | Graph.MutableGraph<N, E, T>,
   expected: Graph.Snapshot<N, E, T>
 ): void => {
-  Assert.equals(Graph.toSnapshot(graph), expected)
+  assert.deepStrictEqual(Graph.toSnapshot(graph), expected)
 }
 
 const assertPath = <E>(actual: Option.Option<Graph.PathResult<E>>, expected: Graph.PathResult<E>): void => {
-  Assert.equals(actual, Option.some(expected))
+  assert.deepStrictEqual(actual, Option.some(expected))
 }
 
 const assertComponents = (
@@ -49,11 +48,11 @@ const assertComponents = (
 ) => {
   const canonicalize = (components: ReadonlyArray<ReadonlyArray<number>>) =>
     components.map((component) => Array.from(component).sort((a, b) => a - b)).sort((a, b) => a[0] - b[0])
-  Assert.equals(canonicalize(actual), canonicalize(expected))
+  assert.deepStrictEqual(canonicalize(actual), canonicalize(expected))
 }
 
 const assertIndices = <N>(walker: Graph.NodeWalker<N>, expected: ReadonlyArray<number>): void => {
-  Assert.equals(Array.from(Graph.indices(walker)), expected)
+  assert.deepStrictEqual(Array.from(Graph.indices(walker)), expected)
 }
 
 describe("Graph", () => {
@@ -62,11 +61,11 @@ describe("Graph", () => {
       const directedGraph = Graph.make("directed")<string, number>()
       const undirectedGraph = Graph.undirected<string, number>()
 
-      Assert.strictEquals(directedGraph.type, "directed")
-      Assert.strictEquals(undirectedGraph.type, "undirected")
-      Assert.strictEquals(directedGraph.mutable, false)
-      Assert.strictEquals(Graph.nodeCount(directedGraph), 0)
-      Assert.strictEquals(Graph.edgeCount(undirectedGraph), 0)
+      assert.strictEqual(directedGraph.type, "directed")
+      assert.strictEqual(undirectedGraph.type, "undirected")
+      assert.strictEqual(directedGraph.mutable, false)
+      assert.strictEqual(Graph.nodeCount(directedGraph), 0)
+      assert.strictEqual(Graph.edgeCount(undirectedGraph), 0)
     })
 
     it("rejects invalid runtime graph kinds", () => {
@@ -77,23 +76,23 @@ describe("Graph", () => {
     })
 
     it("recognizes immutable and mutable graphs only", () => {
-      Assert.isTrue(Graph.isGraph(Graph.directed()))
-      Assert.isTrue(Graph.isGraph(Graph.beginMutation(Graph.undirected())))
+      assert.strictEqual(Graph.isGraph(Graph.directed()), true)
+      assert.strictEqual(Graph.isGraph(Graph.beginMutation(Graph.undirected())), true)
       for (const value of [{}, null, undefined, "graph", 1, []]) {
-        Assert.isFalse(Graph.isGraph(value))
+        assert.strictEqual(Graph.isGraph(value), false)
       }
     })
 
     it("supports stringification, piping, and node iteration in graph order", () => {
       const graph = directed(["A", "B"], [[0, 1, 1]])
 
-      Assert.strictEquals(String(graph), "Graph(directed, 2, 1)")
-      Assert.strictEquals(graph.pipe(Graph.nodeCount), 2)
-      Assert.equals(Array.from(graph), [[0, "A"], [1, "B"]])
+      assert.strictEqual(String(graph), "Graph(directed, 2, 1)")
+      assert.strictEqual(graph.pipe(Graph.nodeCount), 2)
+      assert.deepStrictEqual(Array.from(graph), [[0, "A"], [1, "B"]])
       const iterator = graph[Symbol.iterator]()
-      Assert.equals(iterator.next(), { done: false, value: [0, "A"] })
-      Assert.equals(iterator.next(), { done: false, value: [1, "B"] })
-      Assert.equals(iterator.next(), { done: true, value: undefined })
+      assert.deepStrictEqual(iterator.next(), { done: false, value: [0, "A"] })
+      assert.deepStrictEqual(iterator.next(), { done: false, value: [1, "B"] })
+      assert.deepStrictEqual(iterator.next(), { done: true, value: undefined })
     })
   })
 
@@ -111,9 +110,9 @@ describe("Graph", () => {
       const graph = Graph.fromSnapshot(snapshot)
 
       assertSnapshot(graph, snapshot)
-      Assert.equals(Graph.neighbors(graph, 2), [5])
-      Assert.equals(Graph.neighbors(graph, 5), [2, 5])
-      Assert.isTrue(Equal.equals(Graph.fromSnapshot(Graph.toSnapshot(graph)), graph))
+      assert.deepStrictEqual(Graph.neighbors(graph, 2), [5])
+      assert.deepStrictEqual(Graph.neighbors(graph, 5), [2, 5])
+      assert.strictEqual(Equal.equals(Graph.fromSnapshot(Graph.toSnapshot(graph)), graph), true)
     })
 
     it("snapshots mutable state without exposing stored records", () => {
@@ -140,8 +139,8 @@ describe("Graph", () => {
         edges: [{ index: 4, source: 2, target: 5, data: 1 }]
       }))
 
-      Assert.strictEquals(Graph.addNode(mutable, "C"), 6)
-      Assert.strictEquals(Graph.addEdge(mutable, 2, 5, 2), 5)
+      assert.strictEqual(Graph.addNode(mutable, "C"), 6)
+      assert.strictEqual(Graph.addEdge(mutable, 2, 5, 2), 5)
     })
 
     it("rejects malformed snapshot records and indexes", () => {
@@ -271,16 +270,16 @@ describe("Graph", () => {
       const left = undirected(["A", "B"], [[0, 1, "first"], [0, 1, "second"], [0, 0, "loop"]])
       const right = undirected(["A", "B"], [[1, 0, "first"], [1, 0, "second"], [0, 0, "loop"]])
 
-      Assert.isTrue(Equal.equals(left, right))
-      Assert.strictEquals(Hash.hash(left), Hash.hash(right))
+      assert.strictEqual(Equal.equals(left, right), true)
+      assert.strictEqual(Hash.hash(left), Hash.hash(right))
     })
 
     it("distinguishes undirected self-loops on different nodes", () => {
       const onA = undirected(["A", "B"], [[0, 0, "loop"]])
       const onB = undirected(["A", "B"], [[1, 1, "loop"]])
 
-      Assert.isFalse(Equal.equals(onA, onB))
-      Assert.notStrictEquals(Hash.hash(onA), Hash.hash(onB))
+      assert.strictEqual(Equal.equals(onA, onB), false)
+      assert.notStrictEqual(Hash.hash(onA), Hash.hash(onB))
     })
 
     it("distinguishes node payload, edge payload, missing edge, kind, and sparse indexes", () => {
@@ -298,8 +297,8 @@ describe("Graph", () => {
       ]
 
       for (const candidate of cases) {
-        Assert.isFalse(Equal.equals(base, candidate))
-        Assert.isFalse(Equal.equals(candidate, base))
+        assert.strictEqual(Equal.equals(base, candidate), false)
+        assert.strictEqual(Equal.equals(candidate, base), false)
       }
     })
 
@@ -309,8 +308,8 @@ describe("Graph", () => {
       const parallel = undirected(["A", "B"], [[0, 1, "first"], [0, 1, "second"]])
       const reordered = undirected(["A", "B"], [[1, 0, "second"], [1, 0, "first"]])
 
-      Assert.isFalse(Equal.equals(directedLeft, directedRight))
-      Assert.isFalse(Equal.equals(parallel, reordered))
+      assert.strictEqual(Equal.equals(directedLeft, directedRight), false)
+      assert.strictEqual(Equal.equals(parallel, reordered), false)
     })
 
     it("ignores removed trailing allocator history while preserving future allocation", () => {
@@ -325,19 +324,19 @@ describe("Graph", () => {
         Graph.removeEdge(mutable, edge)
       })
 
-      Assert.isTrue(Equal.equals(left, right))
-      Assert.strictEquals(Hash.hash(left), Hash.hash(right))
+      assert.strictEqual(Equal.equals(left, right), true)
+      assert.strictEqual(Hash.hash(left), Hash.hash(right))
       Graph.mutate(left, (mutable) => {
-        Assert.strictEquals(Graph.addNode(mutable, "next"), 2)
+        assert.strictEqual(Graph.addNode(mutable, "next"), 2)
       })
       Graph.mutate(right, (mutable) => {
-        Assert.strictEquals(Graph.addNode(mutable, "next"), 3)
+        assert.strictEqual(Graph.addNode(mutable, "next"), 3)
       })
       Graph.mutate(left, (mutable) => {
-        Assert.strictEquals(Graph.addEdge(mutable, 0, 1, "next"), 1)
+        assert.strictEqual(Graph.addEdge(mutable, 0, 1, "next"), 1)
       })
       Graph.mutate(right, (mutable) => {
-        Assert.strictEquals(Graph.addEdge(mutable, 0, 1, "next"), 2)
+        assert.strictEqual(Graph.addEdge(mutable, 0, 1, "next"), 2)
       })
     })
 
@@ -347,17 +346,17 @@ describe("Graph", () => {
       const right = Graph.beginMutation(graph)
       const hash = Hash.hash(left)
 
-      Assert.isFalse(Equal.equals(left, right))
+      assert.strictEqual(Equal.equals(left, right), false)
       Graph.addNode(left, "C")
-      Assert.strictEquals(Hash.hash(left), hash)
+      assert.strictEqual(Hash.hash(left), hash)
       const finalized = Graph.endMutation(left)
-      Assert.isTrue(Equal.equals(finalized, directed(["A", "B", "C"], [[0, 1, "edge"]])))
+      assert.strictEqual(Equal.equals(finalized, directed(["A", "B", "C"], [[0, 1, "edge"]])), true)
     })
 
     it("supports undefined node and edge payloads structurally", () => {
       const make = () => directed<undefined, undefined>([undefined, undefined], [[0, 1, undefined]])
-      Assert.isTrue(Equal.equals(make(), make()))
-      Assert.strictEquals(Hash.hash(make()), Hash.hash(make()))
+      assert.strictEqual(Equal.equals(make(), make()), true)
+      assert.strictEqual(Hash.hash(make()), Hash.hash(make()))
     })
   })
 
@@ -368,10 +367,10 @@ describe("Graph", () => {
       Graph.addNode(mutable, "C")
       const result = Graph.endMutation(mutable)
 
-      Assert.strictEquals(Graph.nodeCount(source), 2)
-      Assert.strictEquals(Graph.nodeCount(result), 3)
-      Assert.notStrictEquals(result, source)
-      Assert.strictEquals(result.mutable, false)
+      assert.strictEqual(Graph.nodeCount(source), 2)
+      assert.strictEqual(Graph.nodeCount(result), 3)
+      assert.notStrictEqual(result, source)
+      assert.strictEqual(result.mutable, false)
     })
 
     it("supports data-first and data-last scoped mutation", () => {
@@ -405,7 +404,7 @@ describe("Graph", () => {
       } catch (error) {
         actual = error
       }
-      Assert.strictEquals(actual, cause)
+      assert.strictEqual(actual, cause)
       assertGraphError(() => Graph.addNode(thrown!, "late"), "Graph is not mutable")
     })
 
@@ -444,7 +443,7 @@ describe("Graph", () => {
         } catch (error) {
           actual = error
         }
-        Assert.strictEquals(actual, cause)
+        assert.strictEqual(actual, cause)
       }
     })
 
@@ -608,15 +607,15 @@ describe("Graph", () => {
   describe("node operations", () => {
     it("allocates stable indexes and supports lookup, membership, and count", () => {
       const mutable = Graph.beginMutation(Graph.directed<string | undefined, never>())
-      Assert.strictEquals(Graph.addNode(mutable, undefined), 0)
-      Assert.strictEquals(Graph.addNode(mutable, "B"), 1)
+      assert.strictEqual(Graph.addNode(mutable, undefined), 0)
+      assert.strictEqual(Graph.addNode(mutable, "B"), 1)
 
-      Assert.strictEquals(Graph.nodeCount(mutable), 2)
-      Assert.isTrue(Graph.hasNode(mutable, 0))
-      Assert.isFalse(Graph.hasNode(mutable, 2))
-      Assert.some(Graph.getNode(mutable, 0), undefined)
-      Assert.some(Graph.getNode(0)(mutable), undefined)
-      Assert.isNone(Graph.getNode(mutable, 2))
+      assert.strictEqual(Graph.nodeCount(mutable), 2)
+      assert.strictEqual(Graph.hasNode(mutable, 0), true)
+      assert.strictEqual(Graph.hasNode(mutable, 2), false)
+      assert.deepStrictEqual(Graph.getNode(mutable, 0), Option.some(undefined))
+      assert.deepStrictEqual(Graph.getNode(0)(mutable), Option.some(undefined))
+      assert.deepStrictEqual(Graph.getNode(mutable, 2), Option.none())
     })
 
     it("updates existing payloads and ignores missing indexes", () => {
@@ -625,15 +624,15 @@ describe("Graph", () => {
       Graph.updateNode(mutable, 1, () => undefined)
       Graph.updateNode(mutable, 99, () => "missing")
 
-      Assert.equals(Array.from(mutable), [[0, "A"], [1, undefined]])
+      assert.deepStrictEqual(Array.from(mutable), [[0, "A"], [1, undefined]])
     })
 
     it("finds the first and all matching nodes in graph order", () => {
       const graph = directed<string | undefined, never>([undefined, "B", undefined], [])
 
-      Assert.some(Graph.findNode(graph, (node) => node === undefined), 0)
-      Assert.isNone(Graph.findNode((node: string | undefined) => node === "missing")(graph))
-      Assert.equals(Graph.findNodes(graph, (node) => node === undefined), [0, 2])
+      assert.deepStrictEqual(Graph.findNode(graph, (node) => node === undefined), Option.some(0))
+      assert.deepStrictEqual(Graph.findNode((node: string | undefined) => node === "missing")(graph), Option.none())
+      assert.deepStrictEqual(Graph.findNodes(graph, (node) => node === undefined), [0, 2])
     })
   })
 
@@ -642,9 +641,9 @@ describe("Graph", () => {
       const graph = Graph.undirected<string, string>((mutable) => {
         Graph.addNode(mutable, "A")
         Graph.addNode(mutable, "B")
-        Assert.strictEquals(Graph.addEdge(mutable, 1, 0, "first"), 0)
-        Assert.strictEquals(Graph.addEdge(mutable, 1, 0, "parallel"), 1)
-        Assert.strictEquals(Graph.addEdge(mutable, 0, 0, "loop"), 2)
+        assert.strictEqual(Graph.addEdge(mutable, 1, 0, "first"), 0)
+        assert.strictEqual(Graph.addEdge(mutable, 1, 0, "parallel"), 1)
+        assert.strictEqual(Graph.addEdge(mutable, 0, 0, "loop"), 2)
       })
 
       assertSnapshot(graph, {
@@ -673,26 +672,26 @@ describe("Graph", () => {
       ;(fromWalker as { target: number; data: number | undefined }).target = 0
       ;(fromWalker as { target: number; data: number | undefined }).data = 1
 
-      Assert.some(Graph.getEdge(mutable, 0), { source: 0, target: 1, data: undefined })
+      assert.deepStrictEqual(Graph.getEdge(mutable, 0), Option.some({ source: 0, target: 1, data: undefined }))
       assertSnapshot(mutable, {
         type: "directed",
         nodes: [{ index: 0, data: "A" }, { index: 1, data: "B" }],
         edges: [{ index: 0, source: 0, target: 1, data: undefined }]
       })
-      Assert.equals(Graph.neighbors(mutable, 0), [1])
-      Assert.equals(Graph.neighbors(mutable, 1), [])
+      assert.deepStrictEqual(Graph.neighbors(mutable, 0), [1])
+      assert.deepStrictEqual(Graph.neighbors(mutable, 1), [])
 
       Graph.updateEdge(mutable, 0, () => 2)
       Graph.updateEdge(mutable, 99, () => 3)
 
-      Assert.some(Graph.getEdge(mutable, 0), { source: 0, target: 1, data: 2 })
-      Assert.isNone(Graph.getEdge(99)(mutable))
+      assert.deepStrictEqual(Graph.getEdge(mutable, 0), Option.some({ source: 0, target: 1, data: 2 }))
+      assert.deepStrictEqual(Graph.getEdge(99)(mutable), Option.none())
       assertSnapshot(mutable, {
         type: "directed",
         nodes: [{ index: 0, data: "A" }, { index: 1, data: "B" }],
         edges: [{ index: 0, source: 0, target: 1, data: 2 }]
       })
-      Assert.equals(Graph.neighbors(mutable, 0), [1])
+      assert.deepStrictEqual(Graph.neighbors(mutable, 0), [1])
     })
 
     it("removes parallel undirected edges and self-loops independently", () => {
@@ -706,8 +705,8 @@ describe("Graph", () => {
         nodes: [{ index: 0, data: "A" }, { index: 1, data: "B" }],
         edges: [{ index: 1, source: 0, target: 1, data: "second" }]
       })
-      Assert.equals(Graph.neighbors(mutable, 0), [1])
-      Assert.equals(Graph.neighbors(mutable, 1), [0])
+      assert.deepStrictEqual(Graph.neighbors(mutable, 0), [1])
+      assert.deepStrictEqual(Graph.neighbors(mutable, 1), [0])
     })
 
     it("removes undirected nodes with reversed edges, parallel edges, and self-loops", () => {
@@ -729,31 +728,31 @@ describe("Graph", () => {
     it("collects graph-backed iterables before bulk removal", () => {
       const edges = Graph.beginMutation(directed(["A", "B"], [[0, 1, 1], [1, 0, 2]]))
       Graph.removeEdges(edges, Graph.indices(Graph.edges(edges)))
-      Assert.strictEquals(Graph.edgeCount(edges), 0)
+      assert.strictEqual(Graph.edgeCount(edges), 0)
 
       const nodes = Graph.beginMutation(directed<string, never>(["A", "B"], []))
       Graph.removeNodes(nodes, Graph.indices(Graph.nodes(nodes)))
-      Assert.strictEquals(Graph.nodeCount(nodes), 0)
+      assert.strictEqual(Graph.nodeCount(nodes), 0)
     })
 
     it("keeps caches fresh when bulk-removal iterables query the graph", () => {
       const edges = Graph.beginMutation(directed(["A", "B"], [[0, 1, 1]]))
       Graph.removeEdges(edges, {
         *[Symbol.iterator]() {
-          Assert.isTrue(Graph.hasPath(edges, 0, 1))
+          assert.strictEqual(Graph.hasPath(edges, 0, 1), true)
           yield 0
         }
       })
-      Assert.isFalse(Graph.hasPath(edges, 0, 1))
+      assert.strictEqual(Graph.hasPath(edges, 0, 1), false)
 
       const nodes = Graph.beginMutation(directed(["A", "B"], [[0, 1, 1], [1, 0, 2]]))
       Graph.removeNodes(nodes, {
         *[Symbol.iterator]() {
-          Assert.isFalse(Graph.isAcyclic(nodes))
+          assert.strictEqual(Graph.isAcyclic(nodes), false)
           yield 1
         }
       })
-      Assert.isTrue(Graph.isAcyclic(nodes))
+      assert.strictEqual(Graph.isAcyclic(nodes), true)
     })
 
     it("rejects finalization from bulk-removal iterables", () => {
@@ -765,8 +764,8 @@ describe("Graph", () => {
             yield 0
           }
         }), "Cannot mutate graph during a transformation")
-      Assert.strictEquals(mutable.mutable, true)
-      Assert.strictEquals(Graph.edgeCount(mutable), 1)
+      assert.strictEqual(mutable.mutable, true)
+      assert.strictEqual(Graph.edgeCount(mutable), 1)
     })
   })
 
@@ -832,7 +831,7 @@ describe("Graph", () => {
         nodeStates.push(Array.from(Graph.values(Graph.nodes(nodes))))
         return node.toUpperCase()
       })
-      Assert.equals(nodeStates, [["a", "b"], ["A", "b"]])
+      assert.deepStrictEqual(nodeStates, [["a", "b"], ["A", "b"]])
 
       const edges = Graph.beginMutation(directed(["A", "B", "C"], [[0, 1, 1], [1, 2, 2]]))
       const edgeStates: Array<Array<number>> = []
@@ -840,41 +839,41 @@ describe("Graph", () => {
         edgeStates.push(Array.from(Graph.values(Graph.edges(edges)), (value) => value.data))
         return edge * 2
       })
-      Assert.equals(edgeStates, [[1, 2], [2, 2]])
+      assert.deepStrictEqual(edgeStates, [[1, 2], [2, 2]])
     })
 
     it("publishes updated callback values to subsequent graph reads", () => {
       const nodes = Graph.beginMutation(directed<string, never>(["old"], []))
       Graph.updateNode(nodes, 0, () => {
-        Assert.equals(Array.from(Graph.values(Graph.bfs(nodes, { start: [0] }))), ["old"])
+        assert.deepStrictEqual(Array.from(Graph.values(Graph.bfs(nodes, { start: [0] }))), ["old"])
         return "new"
       })
-      Assert.equals(Array.from(Graph.values(Graph.bfs(nodes, { start: [0] }))), ["new"])
+      assert.deepStrictEqual(Array.from(Graph.values(Graph.bfs(nodes, { start: [0] }))), ["new"])
 
       const edges = Graph.beginMutation(directed(["source", "target"], [[0, 1, 1]]))
       Graph.updateEdge(edges, 0, () => {
-        Assert.equals(Array.from(Graph.simplePaths(edges, { source: 0, target: 1 }))[0].costs, [1])
+        assert.deepStrictEqual(Array.from(Graph.simplePaths(edges, { source: 0, target: 1 }))[0].costs, [1])
         return 2
       })
-      Assert.equals(Array.from(Graph.simplePaths(edges, { source: 0, target: 1 }))[0].costs, [2])
+      assert.deepStrictEqual(Array.from(Graph.simplePaths(edges, { source: 0, target: 1 }))[0].costs, [2])
     })
 
     it("reverses directed edges and leaves undirected stored orientation unchanged", () => {
       const directedMutable = Graph.beginMutation(directed(["A", "B", "C"], [[0, 1, 1], [1, 2, 2]]))
       Graph.reverse(directedMutable)
       Graph.addEdge(directedMutable, 0, 1, 3)
-      Assert.equals(Graph.toSnapshot(directedMutable).edges, [
+      assert.deepStrictEqual(Graph.toSnapshot(directedMutable).edges, [
         { index: 0, source: 1, target: 0, data: 1 },
         { index: 1, source: 2, target: 1, data: 2 },
         { index: 2, source: 0, target: 1, data: 3 }
       ])
-      Assert.equals(Graph.neighbors(directedMutable, 2), [1])
-      Assert.isTrue(Graph.hasEdge(directedMutable, 1, 0))
-      Assert.isTrue(Graph.hasEdge(directedMutable, 0, 1))
+      assert.deepStrictEqual(Graph.neighbors(directedMutable, 2), [1])
+      assert.strictEqual(Graph.hasEdge(directedMutable, 1, 0), true)
+      assert.strictEqual(Graph.hasEdge(directedMutable, 0, 1), true)
 
       const undirectedMutable = Graph.beginMutation(undirected(["A", "B"], [[1, 0, 1]]))
       Graph.reverse(undirectedMutable)
-      Assert.equals(Graph.toSnapshot(undirectedMutable).edges, [{ index: 0, source: 1, target: 0, data: 1 }])
+      assert.deepStrictEqual(Graph.toSnapshot(undirectedMutable).edges, [{ index: 0, source: 1, target: 0, data: 1 }])
     })
   })
 
@@ -919,14 +918,14 @@ describe("Graph", () => {
         nodes: ["a:A1", "b:B2", "c:C2", "d:D2"],
         edges: ["a->b:left", "c->d:right"]
       }
-      Assert.equals(semantic(Graph.compose(left(), right(), identity)), composed)
-      Assert.equals(semantic(Graph.compose(right(), identity)(left())), composed)
-      Assert.equals(semantic(Graph.intersection(left(), right(), identity)), intersected)
-      Assert.equals(semantic(Graph.intersection(right(), identity)(left())), intersected)
-      Assert.equals(semantic(Graph.difference(left(), right(), identity)), differed)
-      Assert.equals(semantic(Graph.difference(right(), identity)(left())), differed)
-      Assert.equals(semantic(Graph.symmetricDifference(left(), right(), identity)), symmetric)
-      Assert.equals(semantic(Graph.symmetricDifference(right(), identity)(left())), symmetric)
+      assert.deepStrictEqual(semantic(Graph.compose(left(), right(), identity)), composed)
+      assert.deepStrictEqual(semantic(Graph.compose(right(), identity)(left())), composed)
+      assert.deepStrictEqual(semantic(Graph.intersection(left(), right(), identity)), intersected)
+      assert.deepStrictEqual(semantic(Graph.intersection(right(), identity)(left())), intersected)
+      assert.deepStrictEqual(semantic(Graph.difference(left(), right(), identity)), differed)
+      assert.deepStrictEqual(semantic(Graph.difference(right(), identity)(left())), differed)
+      assert.deepStrictEqual(semantic(Graph.symmetricDifference(left(), right(), identity)), symmetric)
+      assert.deepStrictEqual(semantic(Graph.symmetricDifference(right(), identity)(left())), symmetric)
     })
 
     it("supports Effect Equal and Hash node identities", () => {
@@ -941,7 +940,7 @@ describe("Graph", () => {
       }
 
       const result = Graph.compose(left(), right(), { nodeIdentity: (node) => new NodeKey(node.id) })
-      Assert.equals(semantic(result), {
+      assert.deepStrictEqual(semantic(result), {
         nodes: ["a:A1", "b:B2", "c:C2", "d:D2"],
         edges: ["a->b:left", "b->c:shared", "c->d:right"]
       })
@@ -956,8 +955,8 @@ describe("Graph", () => {
       const result = Graph.compose(graph, Graph.directed<Node, string>(), identity)
       const edge = Array.from(Graph.values(Graph.edges(result)))[0]
 
-      Assert.equals(Array.from(Graph.values(Graph.nodes(result))), [{ id: "a", label: "last" }])
-      Assert.strictEquals(edge.source, edge.target)
+      assert.deepStrictEqual(Array.from(Graph.values(Graph.nodes(result))), [{ id: "a", label: "last" }])
+      assert.strictEqual(edge.source, edge.target)
     })
 
     it("uses right edge payloads for custom-identity compose and intersection", () => {
@@ -966,11 +965,11 @@ describe("Graph", () => {
       const right = directed<string, Edge>(["A", "B"], [[0, 1, { id: "shared", label: "right" }]])
       const options = { edgeIdentity: (edge: Edge) => edge.id }
 
-      Assert.strictEquals(
+      assert.strictEqual(
         Array.from(Graph.values(Graph.edges(Graph.compose(left, right, options))))[0].data.label,
         "right"
       )
-      Assert.strictEquals(
+      assert.strictEqual(
         Array.from(Graph.values(Graph.edges(Graph.intersection(left, right, options))))[0].data.label,
         "right"
       )
@@ -980,14 +979,14 @@ describe("Graph", () => {
       const first = directed(["A", "B"], [[0, 1, "left"]])
       const second = directed(["A", "B"], [[0, 1, "right"]])
 
-      Assert.strictEquals(Graph.edgeCount(Graph.compose(first, second)), 2)
-      Assert.strictEquals(Graph.edgeCount(Graph.intersection(first, second)), 0)
-      Assert.strictEquals(Graph.edgeCount(Graph.difference(first, second)), 1)
-      Assert.strictEquals(Graph.edgeCount(Graph.symmetricDifference(first, second)), 2)
+      assert.strictEqual(Graph.edgeCount(Graph.compose(first, second)), 2)
+      assert.strictEqual(Graph.edgeCount(Graph.intersection(first, second)), 0)
+      assert.strictEqual(Graph.edgeCount(Graph.difference(first, second)), 1)
+      assert.strictEqual(Graph.edgeCount(Graph.symmetricDifference(first, second)), 2)
     })
 
     it("uses undefined node data as the default node identity", () => {
-      Assert.strictEquals(
+      assert.strictEqual(
         Graph.nodeCount(Graph.compose(directed<undefined, never>([undefined], []), directed([undefined], []))),
         1
       )
@@ -998,18 +997,18 @@ describe("Graph", () => {
       const one = directed(["A", "B"], [[0, 1, "same"]])
       const empty = Graph.directed<string, string>()
 
-      Assert.strictEquals(Graph.edgeCount(Graph.compose(parallel, empty)), 1)
-      Assert.strictEquals(Graph.edgeCount(Graph.intersection(parallel, one)), 1)
-      Assert.strictEquals(Graph.edgeCount(Graph.difference(parallel, empty)), 2)
-      Assert.strictEquals(Graph.edgeCount(Graph.difference(parallel, one)), 0)
-      Assert.strictEquals(Graph.edgeCount(Graph.symmetricDifference(parallel, empty)), 1)
+      assert.strictEqual(Graph.edgeCount(Graph.compose(parallel, empty)), 1)
+      assert.strictEqual(Graph.edgeCount(Graph.intersection(parallel, one)), 1)
+      assert.strictEqual(Graph.edgeCount(Graph.difference(parallel, empty)), 2)
+      assert.strictEqual(Graph.edgeCount(Graph.difference(parallel, one)), 0)
+      assert.strictEqual(Graph.edgeCount(Graph.symmetricDifference(parallel, empty)), 1)
     })
 
     it("matches undirected identities independent of stored orientation", () => {
       const first = undirected(["A", "B"], [[0, 1, "same"]])
       const second = undirected(["B", "A"], [[0, 1, "same"]])
-      Assert.strictEquals(Graph.edgeCount(Graph.intersection(first, second)), 1)
-      Assert.strictEquals(Graph.edgeCount(Graph.difference(first, second)), 0)
+      assert.strictEqual(Graph.edgeCount(Graph.intersection(first, second)), 1)
+      assert.strictEqual(Graph.edgeCount(Graph.difference(first, second)), 0)
     })
 
     it("rejects runtime kind mismatches for every binary set operation", () => {
@@ -1130,38 +1129,38 @@ describe("Graph", () => {
     ])
 
     it("reports exact edge order, multiplicity, and directed degrees", () => {
-      Assert.equals(Graph.incidentEdges(graph, 0), [0, 1, 2, 3, 4])
-      Assert.equals(Graph.outgoingEdges(graph, 0), [0, 1, 3, 4])
-      Assert.equals(Graph.incomingEdges(graph, 0), [2, 3])
-      Assert.equals(Graph.edgesBetween(graph, 0, 1), [0, 1])
-      Assert.equals(Graph.edgesBetween(graph, 1, 0), [])
-      Assert.strictEquals(Graph.outDegree(graph, 0), 4)
-      Assert.strictEquals(Graph.inDegree(graph, 0), 2)
+      assert.deepStrictEqual(Graph.incidentEdges(graph, 0), [0, 1, 2, 3, 4])
+      assert.deepStrictEqual(Graph.outgoingEdges(graph, 0), [0, 1, 3, 4])
+      assert.deepStrictEqual(Graph.incomingEdges(graph, 0), [2, 3])
+      assert.deepStrictEqual(Graph.edgesBetween(graph, 0, 1), [0, 1])
+      assert.deepStrictEqual(Graph.edgesBetween(graph, 1, 0), [])
+      assert.strictEqual(Graph.outDegree(graph, 0), 4)
+      assert.strictEqual(Graph.inDegree(graph, 0), 2)
     })
 
     it("deduplicates neighbors in first-edge occurrence order", () => {
-      Assert.equals(Graph.neighbors(graph, 0), [1, 0, 2])
-      Assert.equals(Graph.successors(0)(graph), [1, 0, 2])
-      Assert.equals(Graph.predecessors(graph, 0), [2, 0])
-      Assert.equals(Graph.neighborsDirected(graph, 0, "outgoing"), [1, 0, 2])
-      Assert.equals(Graph.successors(graph, 0.5), [])
+      assert.deepStrictEqual(Graph.neighbors(graph, 0), [1, 0, 2])
+      assert.deepStrictEqual(Graph.successors(0)(graph), [1, 0, 2])
+      assert.deepStrictEqual(Graph.predecessors(graph, 0), [2, 0])
+      assert.deepStrictEqual(Graph.neighborsDirected(graph, 0, "outgoing"), [1, 0, 2])
+      assert.deepStrictEqual(Graph.successors(graph, 0.5), [])
     })
 
     it("deduplicates high-degree neighbors in first-edge occurrence order", () => {
       const targets = Array.from({ length: 34 }, (_, i) => i + 1)
       const graph = directed([0, ...targets], [2, 1, ...targets, 1].map((target) => [0, target, null] as const))
-      Assert.equals(Graph.neighbors(graph, 0), [2, 1, ...targets.slice(2)])
+      assert.deepStrictEqual(Graph.neighbors(graph, 0), [2, 1, ...targets.slice(2)])
     })
 
     it("handles undirected orientation, self-loops, parallel edges, and degree", () => {
       const graph = undirected(["A", "B"], [[1, 0, 1], [0, 1, 2], [0, 0, 3]])
-      Assert.equals(Graph.neighbors(graph, 0), [1, 0])
-      Assert.equals(Graph.neighbors(graph, 1), [0])
-      Assert.equals(Graph.incidentEdges(graph, 0), [0, 1, 2])
-      Assert.equals(Graph.edgesBetween(graph, 0, 1), [0, 1])
-      Assert.strictEquals(Graph.degree(graph, 0), 4)
-      Assert.isTrue(Graph.hasEdge(graph, 0, 1))
-      Assert.isTrue(Graph.hasEdge(graph, 1, 0))
+      assert.deepStrictEqual(Graph.neighbors(graph, 0), [1, 0])
+      assert.deepStrictEqual(Graph.neighbors(graph, 1), [0])
+      assert.deepStrictEqual(Graph.incidentEdges(graph, 0), [0, 1, 2])
+      assert.deepStrictEqual(Graph.edgesBetween(graph, 0, 1), [0, 1])
+      assert.strictEqual(Graph.degree(graph, 0), 4)
+      assert.strictEqual(Graph.hasEdge(graph, 0, 1), true)
+      assert.strictEqual(Graph.hasEdge(graph, 1, 0), true)
     })
 
     it("preserves edge order when merging directed incidence and scanning undirected adjacency", () => {
@@ -1172,8 +1171,8 @@ describe("Graph", () => {
         [0, 2, "out-last"],
         [1, 0, "in-last"]
       ])
-      Assert.equals(Graph.incidentEdges(directedGraph, 0), [0, 1, 2, 3, 4])
-      Assert.equals(Graph.edgesBetween(directedGraph, 0, 0), [2])
+      assert.deepStrictEqual(Graph.incidentEdges(directedGraph, 0), [0, 1, 2, 3, 4])
+      assert.deepStrictEqual(Graph.edgesBetween(directedGraph, 0, 0), [2])
 
       const undirectedGraph = undirected([0, 1, 2], [
         [1, 0, "reverse"],
@@ -1181,31 +1180,31 @@ describe("Graph", () => {
         [0, 2, "forward"],
         [2, 0, "reverse-last"]
       ])
-      Assert.equals(Graph.incidentEdges(undirectedGraph, 0), [0, 1, 2, 3])
-      Assert.equals(Graph.edgesBetween(undirectedGraph, 0, 2), [2, 3])
-      Assert.equals(Graph.edgesBetween(undirectedGraph, 2, 0), [2, 3])
+      assert.deepStrictEqual(Graph.incidentEdges(undirectedGraph, 0), [0, 1, 2, 3])
+      assert.deepStrictEqual(Graph.edgesBetween(undirectedGraph, 0, 2), [2, 3])
+      assert.deepStrictEqual(Graph.edgesBetween(undirectedGraph, 2, 0), [2, 3])
     })
 
     it("reports directed edge membership without assuming symmetry", () => {
       const graph = directed(["A", "B", "C"], [[0, 1, 1]])
-      Assert.isTrue(Graph.hasEdge(graph, 0, 1))
-      Assert.isFalse(Graph.hasEdge(graph, 1, 0))
-      Assert.isFalse(Graph.hasEdge(graph, 0, 2))
-      Assert.isFalse(Graph.hasEdge(graph, 99, 0))
+      assert.strictEqual(Graph.hasEdge(graph, 0, 1), true)
+      assert.strictEqual(Graph.hasEdge(graph, 1, 0), false)
+      assert.strictEqual(Graph.hasEdge(graph, 0, 2), false)
+      assert.strictEqual(Graph.hasEdge(graph, 99, 0), false)
     })
 
     it("passes stored endpoints to edge finder predicates", () => {
       const graph = undirected(["A", "B", "C"], [[2, 0, "match"], [0, 1, "match"]])
       const calls: Array<readonly [string, number, number]> = []
-      Assert.some(
+      assert.deepStrictEqual(
         Graph.findEdge(graph, (data, source, target) => {
           calls.push([data, source, target])
           return source === 0
         }),
-        1
+        Option.some(1)
       )
-      Assert.equals(calls, [["match", 2, 0], ["match", 0, 1]])
-      Assert.equals(Graph.findEdges(graph, (_, source, target) => source > target), [0])
+      assert.deepStrictEqual(calls, [["match", 2, 0], ["match", 0, 1]])
+      assert.deepStrictEqual(Graph.findEdges(graph, (_, source, target) => source > target), [0])
     })
 
     it("finds undefined edge payloads", () => {
@@ -1214,8 +1213,8 @@ describe("Graph", () => {
         [1, 2, 42],
         [2, 0, undefined]
       ])
-      Assert.some(Graph.findEdge(graph, (edge) => edge === undefined), 0)
-      Assert.equals(Graph.findEdges(graph, (edge) => edge === undefined), [0, 2])
+      assert.deepStrictEqual(Graph.findEdge(graph, (edge) => edge === undefined), Option.some(0))
+      assert.deepStrictEqual(Graph.findEdges(graph, (edge) => edge === undefined), [0, 2])
     })
 
     it("reports kind and missing-node errors consistently", () => {
@@ -1252,9 +1251,9 @@ describe("Graph", () => {
         "  \"0\" -> \"1\" [label=\"1\"];",
         "}"
       ].join("\n")
-      Assert.strictEquals(Graph.toGraphViz(directedGraph), directedExpected)
-      Assert.strictEquals(Graph.toGraphViz()(directedGraph), directedExpected)
-      Assert.strictEquals(
+      assert.strictEqual(Graph.toGraphViz(directedGraph), directedExpected)
+      assert.strictEqual(Graph.toGraphViz()(directedGraph), directedExpected)
+      assert.strictEqual(
         Graph.toGraphViz(undirected(["A", "B"], [[1, 0, "edge"]])),
         [
           "graph \"G\" {",
@@ -1272,7 +1271,7 @@ describe("Graph", () => {
         1,
         { label: "edge\\path\n\"quoted\"" }
       ]])
-      Assert.strictEquals(
+      assert.strictEqual(
         Graph.toGraphViz(graph, {
           graphName: "My \"Graph\"",
           nodeLabel: (node) => `node:${node.label}`,
@@ -1296,9 +1295,9 @@ describe("Graph", () => {
         "  1[\"B\"]",
         "  0 -->|\"edge\"| 1"
       ].join("\n")
-      Assert.strictEquals(Graph.toMermaid(directedGraph), directedExpected)
-      Assert.strictEquals(Graph.toMermaid()(directedGraph), directedExpected)
-      Assert.strictEquals(
+      assert.strictEqual(Graph.toMermaid(directedGraph), directedExpected)
+      assert.strictEqual(Graph.toMermaid()(directedGraph), directedExpected)
+      assert.strictEqual(
         Graph.toMermaid(undirected(["A", "B"], [[1, 0, ""]])),
         [
           "graph TD",
@@ -1317,7 +1316,7 @@ describe("Graph", () => {
         nodeLabel: (node) => node.id,
         edgeLabel: (edge) => `w(${edge.weight})`
       })
-      Assert.strictEquals(
+      assert.strictEqual(
         serialized,
         [
           "graph LR",
@@ -1326,7 +1325,7 @@ describe("Graph", () => {
           "  0 ---|\"w#40;2#41;\"| 1"
         ].join("\n")
       )
-      Assert.isFalse(serialized.includes("\r"))
+      assert.strictEqual(serialized.includes("\r"), false)
     })
 
     it("supports every Mermaid node shape", () => {
@@ -1341,7 +1340,7 @@ describe("Graph", () => {
         ["cylindrical", "0[(\"A\")]"]
       ]
       for (const [shape, node] of expected) {
-        Assert.strictEquals(
+        assert.strictEqual(
           Graph.toMermaid(directed<string, never>(["A"], []), { nodeShape: () => shape }),
           `flowchart TD\n  ${node}`
         )
@@ -1360,32 +1359,35 @@ describe("Graph", () => {
           { index: 11, source: 9, target: 2, data: 1 }
         ]
       })
-      Assert.some(Graph.findCycle(directedCycle), { path: [2, 5, 9, 2], edges: [3, 7, 11] })
-      Assert.some(Graph.findCycle(undirected(["A"], [[0, 0, 1]])), { path: [0, 0], edges: [0] })
-      Assert.some(Graph.findCycle(undirected(["A", "B"], [[0, 1, 1], [1, 0, 2]])), {
-        path: [0, 1, 0],
-        edges: [0, 1]
-      })
+      assert.deepStrictEqual(Graph.findCycle(directedCycle), Option.some({ path: [2, 5, 9, 2], edges: [3, 7, 11] }))
+      assert.deepStrictEqual(Graph.findCycle(undirected(["A"], [[0, 0, 1]])), Option.some({ path: [0, 0], edges: [0] }))
+      assert.deepStrictEqual(
+        Graph.findCycle(undirected(["A", "B"], [[0, 1, 1], [1, 0, 2]])),
+        Option.some({
+          path: [0, 1, 0],
+          edges: [0, 1]
+        })
+      )
     })
 
     it("returns None for acyclic directed and reversed-storage undirected graphs", () => {
-      Assert.isNone(Graph.findCycle(directed([0, 1, 2], [[0, 1, 1], [1, 2, 1]])))
-      Assert.isNone(Graph.findCycle(undirected([0, 1, 2], [[0, 1, 1], [2, 1, 1]])))
+      assert.deepStrictEqual(Graph.findCycle(directed([0, 1, 2], [[0, 1, 1], [1, 2, 1]])), Option.none())
+      assert.deepStrictEqual(Graph.findCycle(undirected([0, 1, 2], [[0, 1, 1], [2, 1, 1]])), Option.none())
     })
 
     it("invalidates acyclic results after adding and removing a cycle edge", () => {
       const mutable = Graph.beginMutation(directed(["A", "B", "C"], [[0, 1, 1], [1, 2, 1]]))
-      Assert.isTrue(Graph.isAcyclic(mutable))
+      assert.strictEqual(Graph.isAcyclic(mutable), true)
       const cycle = Graph.addEdge(mutable, 2, 0, 1)
-      Assert.isFalse(Graph.isAcyclic(mutable))
+      assert.strictEqual(Graph.isAcyclic(mutable), false)
       Graph.removeEdge(mutable, cycle)
-      Assert.isTrue(Graph.isAcyclic(mutable))
+      assert.strictEqual(Graph.isAcyclic(mutable), true)
     })
 
     it("handles undirected reversed orientation, self-loops, and parallel cycles", () => {
-      Assert.isTrue(Graph.isAcyclic(undirected(["A", "B", "C"], [[0, 1, 1], [2, 1, 1]])))
-      Assert.isFalse(Graph.isAcyclic(undirected(["A"], [[0, 0, 1]])))
-      Assert.isFalse(Graph.isAcyclic(undirected(["A", "B"], [[0, 1, 1], [0, 1, 2]])))
+      assert.strictEqual(Graph.isAcyclic(undirected(["A", "B", "C"], [[0, 1, 1], [2, 1, 1]])), true)
+      assert.strictEqual(Graph.isAcyclic(undirected(["A"], [[0, 0, 1]])), false)
+      assert.strictEqual(Graph.isAcyclic(undirected(["A", "B"], [[0, 1, 1], [0, 1, 2]])), false)
     })
 
     it("returns complete connected, weak, and strong component partitions", () => {
@@ -1401,33 +1403,33 @@ describe("Graph", () => {
 
     it("computes reachability in outgoing, incoming, and undirected modes", () => {
       const graph = directed(["A", "B", "C", "D"], [[0, 1, 1], [1, 2, 1], [3, 1, 1]])
-      Assert.equals(Array.from(Graph.unweightedDistances(graph, 0)), [[0, 0], [1, 1], [2, 2]])
-      Assert.equals(Array.from(Graph.unweightedDistances(graph, 2, { direction: "incoming" })), [
+      assert.deepStrictEqual(Array.from(Graph.unweightedDistances(graph, 0)), [[0, 0], [1, 1], [2, 2]])
+      assert.deepStrictEqual(Array.from(Graph.unweightedDistances(graph, 2, { direction: "incoming" })), [
         [0, 2],
         [1, 1],
         [2, 0],
         [3, 2]
       ])
-      Assert.equals(Array.from(Graph.unweightedDistances(graph, 0, { direction: "undirected" })), [
+      assert.deepStrictEqual(Array.from(Graph.unweightedDistances(graph, 0, { direction: "undirected" })), [
         [0, 0],
         [1, 1],
         [2, 2],
         [3, 2]
       ])
-      Assert.isTrue(Graph.hasPath(graph, 0, 2))
-      Assert.isFalse(Graph.hasPath(graph, 2, 0))
-      Assert.isTrue(Graph.hasPath(2, 0, { direction: "incoming" })(graph))
-      Assert.isFalse(Graph.hasPath(graph, 2, 3))
-      Assert.isTrue(Graph.hasPath(graph, 2, 3, { direction: "undirected" }))
+      assert.strictEqual(Graph.hasPath(graph, 0, 2), true)
+      assert.strictEqual(Graph.hasPath(graph, 2, 0), false)
+      assert.strictEqual(Graph.hasPath(2, 0, { direction: "incoming" })(graph), true)
+      assert.strictEqual(Graph.hasPath(graph, 2, 3), false)
+      assert.strictEqual(Graph.hasPath(graph, 2, 3, { direction: "undirected" }), true)
     })
 
     it("updates connectivity results after mutable changes", () => {
       const mutable = Graph.beginMutation(directed(["A", "B", "C"], [[0, 1, 1]]))
       assertComponents(Graph.weaklyConnectedComponents(mutable), [[0, 1], [2]])
-      Assert.isFalse(Graph.hasPath(mutable, 0, 2))
+      assert.strictEqual(Graph.hasPath(mutable, 0, 2), false)
       Graph.addEdge(mutable, 1, 2, 1)
       assertComponents(Graph.weaklyConnectedComponents(mutable), [[0, 1, 2]])
-      Assert.isTrue(Graph.hasPath(mutable, 0, 2))
+      assert.strictEqual(Graph.hasPath(mutable, 0, 2), true)
     })
 
     it("checks connected, weak, strong, and tree predicates including empty graphs", () => {
@@ -1438,15 +1440,15 @@ describe("Graph", () => {
       const strong = Graph.mutate(weak, (mutable) => {
         Graph.addEdge(mutable, 2, 0, 1)
       })
-      Assert.isTrue(Graph.isConnected(tree))
-      Assert.isFalse(Graph.isConnected(disconnected))
-      Assert.isTrue(Graph.isTree(tree))
-      Assert.isTrue(Graph.isWeaklyConnected(weak))
-      Assert.isFalse(Graph.isWeaklyConnected(weaklyDisconnected))
-      Assert.isFalse(Graph.isStronglyConnected(weak))
-      Assert.isTrue(Graph.isStronglyConnected(strong))
-      Assert.isTrue(Graph.isConnected(Graph.undirected()))
-      Assert.isFalse(Graph.isTree(Graph.undirected()))
+      assert.strictEqual(Graph.isConnected(tree), true)
+      assert.strictEqual(Graph.isConnected(disconnected), false)
+      assert.strictEqual(Graph.isTree(tree), true)
+      assert.strictEqual(Graph.isWeaklyConnected(weak), true)
+      assert.strictEqual(Graph.isWeaklyConnected(weaklyDisconnected), false)
+      assert.strictEqual(Graph.isStronglyConnected(weak), false)
+      assert.strictEqual(Graph.isStronglyConnected(strong), true)
+      assert.strictEqual(Graph.isConnected(Graph.undirected()), true)
+      assert.strictEqual(Graph.isTree(Graph.undirected()), false)
     })
 
     it("rejects runtime connectivity kind mismatches and missing endpoints", () => {
@@ -1475,23 +1477,23 @@ describe("Graph", () => {
   describe("bipartite graphs", () => {
     it("recognizes even, odd, disconnected, and self-loop cases", () => {
       const even = undirected([0, 1, 2, 3], [[0, 1, 1], [1, 2, 1], [2, 3, 1], [3, 0, 1]])
-      Assert.isTrue(Graph.isBipartite(even))
-      Assert.isTrue(Graph.isBipartite(Graph.beginMutation(even)))
-      Assert.isFalse(Graph.isBipartite(undirected([0, 1, 2], [[0, 1, 1], [1, 2, 1], [2, 0, 1]])))
-      Assert.isTrue(Graph.isBipartite(undirected([0, 1, 2, 3], [[0, 1, 1], [2, 3, 1]])))
-      Assert.isFalse(Graph.isBipartite(undirected([0], [[0, 0, 1]])))
+      assert.strictEqual(Graph.isBipartite(even), true)
+      assert.strictEqual(Graph.isBipartite(Graph.beginMutation(even)), true)
+      assert.strictEqual(Graph.isBipartite(undirected([0, 1, 2], [[0, 1, 1], [1, 2, 1], [2, 0, 1]])), false)
+      assert.strictEqual(Graph.isBipartite(undirected([0, 1, 2, 3], [[0, 1, 1], [2, 3, 1]])), true)
+      assert.strictEqual(Graph.isBipartite(undirected([0], [[0, 0, 1]])), false)
     })
 
     it("reads fresh mutable structure after bipartite mutations", () => {
       const mutable = Graph.beginMutation(undirected([0, 1, 2], [[0, 1, 1], [1, 2, 1]]))
-      Assert.isTrue(Graph.isBipartite(mutable))
+      assert.strictEqual(Graph.isBipartite(mutable), true)
       Graph.addEdge(mutable, 2, 0, 1)
-      Assert.isFalse(Graph.isBipartite(mutable))
+      assert.strictEqual(Graph.isBipartite(mutable), false)
       Graph.removeEdge(mutable, 2)
       Graph.addEdge(mutable, 0, 1, 1)
-      Assert.isTrue(Graph.isBipartite(mutable))
+      assert.strictEqual(Graph.isBipartite(mutable), true)
       Graph.addEdge(mutable, 2, 2, 1)
-      Assert.isFalse(Graph.isBipartite(mutable))
+      assert.strictEqual(Graph.isBipartite(mutable), false)
     })
 
     it("returns deterministic maximum matches and the first parallel edge", () => {
@@ -1500,11 +1502,11 @@ describe("Graph", () => {
         3,
         "edge"
       ]])
-      Assert.equals(Graph.maximumBipartiteMatching(graph), [
+      assert.deepStrictEqual(Graph.maximumBipartiteMatching(graph), [
         { left: 0, right: 2, edge: 0 },
         { left: 1, right: 3, edge: 4 }
       ])
-      Assert.equals(Graph.maximumBipartiteMatching(Graph.beginMutation(graph)), [
+      assert.deepStrictEqual(Graph.maximumBipartiteMatching(Graph.beginMutation(graph)), [
         { left: 0, right: 2, edge: 0 },
         { left: 1, right: 3, edge: 4 }
       ])
@@ -1533,14 +1535,14 @@ describe("Graph", () => {
           }
         })
         const matching = Graph.maximumBipartiteMatching(graph)
-        Assert.strictEquals(matching.length, oracle(adjacency))
-        Assert.strictEquals(new Set(matching.map((match) => match.left)).size, matching.length)
-        Assert.strictEquals(new Set(matching.map((match) => match.right)).size, matching.length)
+        assert.strictEqual(matching.length, oracle(adjacency))
+        assert.strictEqual(new Set(matching.map((match) => match.left)).size, matching.length)
+        assert.strictEqual(new Set(matching.map((match) => match.right)).size, matching.length)
         for (const match of matching) {
-          Assert.ok(match.left >= 0 && match.left < 3)
-          Assert.ok(match.right >= 3 && match.right < 6)
+          assert.ok(match.left >= 0 && match.left < 3)
+          assert.ok(match.right >= 3 && match.right < 6)
           const edge = Option.getOrThrow(Graph.getEdge(graph, match.edge))
-          Assert.ok(
+          assert.ok(
             (edge.source === match.left && edge.target === match.right) ||
               (edge.source === match.right && edge.target === match.left)
           )
@@ -1587,8 +1589,8 @@ describe("Graph", () => {
         articulationPoints: [5],
         biconnectedComponents: [[2, 5], [5, 9], [9]]
       }
-      Assert.equals(analyze(graph), expected)
-      Assert.equals(analyze(Graph.beginMutation(graph)), expected)
+      assert.deepStrictEqual(analyze(graph), expected)
+      assert.deepStrictEqual(analyze(Graph.beginMutation(graph)), expected)
     })
 
     it("groups cycles sharing an articulation point across disconnected components", () => {
@@ -1601,7 +1603,7 @@ describe("Graph", () => {
         [4, 2, undefined],
         [5, 6, undefined]
       ])
-      Assert.equals(analyze(graph), {
+      assert.deepStrictEqual(analyze(graph), {
         bridges: [6],
         articulationPoints: [2],
         biconnectedComponents: [[0, 1, 2], [2, 3, 4], [5, 6]]
@@ -1609,12 +1611,12 @@ describe("Graph", () => {
     })
 
     it("returns empty results for empty and isolated graphs", () => {
-      Assert.equals(analyze(Graph.undirected()), {
+      assert.deepStrictEqual(analyze(Graph.undirected()), {
         bridges: [],
         articulationPoints: [],
         biconnectedComponents: []
       })
-      Assert.equals(analyze(undirected<void, never>([undefined], [])), {
+      assert.deepStrictEqual(analyze(undirected<void, never>([undefined], [])), {
         bridges: [],
         articulationPoints: [],
         biconnectedComponents: []
@@ -1635,10 +1637,10 @@ describe("Graph", () => {
       const config = { source: 0, target: 1, capacity: (edge: number) => edge }
       const flow = { value: 3, flows: new Map([[0, 3]]), cut: [0] }
       const cut = { value: 3, edges: [0], source: [0], target: [1] }
-      Assert.equals(Graph.maximumFlow(graph, config), flow)
-      Assert.equals(Graph.maximumFlow(config)(graph), flow)
-      Assert.equals(Graph.minimumCut(graph, config), cut)
-      Assert.equals(Graph.minimumCut(config)(Graph.beginMutation(graph)), cut)
+      assert.deepStrictEqual(Graph.maximumFlow(graph, config), flow)
+      assert.deepStrictEqual(Graph.maximumFlow(config)(graph), flow)
+      assert.deepStrictEqual(Graph.minimumCut(graph, config), cut)
+      assert.deepStrictEqual(Graph.minimumCut(config)(Graph.beginMutation(graph)), cut)
     })
 
     it("enforces capacities, conservation, and max-flow/min-cut equality", () => {
@@ -1655,15 +1657,15 @@ describe("Graph", () => {
         const balance = new Float64Array(6)
         for (let edge = 0; edge < endpoints.length; edge++) {
           const value = flow.flows.get(edge)!
-          Assert.ok(value >= 0 && value <= capacities[edge])
+          assert.ok(value >= 0 && value <= capacities[edge])
           balance[endpoints[edge][0]] -= value
           balance[endpoints[edge][1]] += value
         }
-        Assert.strictEquals(flow.value, 23)
-        Assert.strictEquals(cut.value, 23)
-        Assert.strictEquals(cut.edges.reduce((total, edge) => total + capacities[edge], 0), 23)
-        Assert.equals(Array.from(balance), [-23, 0, 0, 0, 0, 23])
-        Assert.equals([...cut.source, ...cut.target].sort((a, b) => a - b), [0, 1, 2, 3, 4, 5])
+        assert.strictEqual(flow.value, 23)
+        assert.strictEqual(cut.value, 23)
+        assert.strictEqual(cut.edges.reduce((total, edge) => total + capacities[edge], 0), 23)
+        assert.deepStrictEqual(Array.from(balance), [-23, 0, 0, 0, 0, 23])
+        assert.deepStrictEqual([...cut.source, ...cut.target].sort((a, b) => a - b), [0, 1, 2, 3, 4, 5])
       }
     })
 
@@ -1677,7 +1679,7 @@ describe("Graph", () => {
         [1, 4, 1],
         [4, 5, 1]
       ])
-      Assert.strictEquals(Graph.maximumFlow(graph, { source: 0, target: 5, capacity: (edge) => edge }).value, 2)
+      assert.strictEqual(Graph.maximumFlow(graph, { source: 0, target: 5, capacity: (edge) => edge }).value, 2)
     })
 
     it("handles parallel edges, self-loops, fractions, and disconnected targets", () => {
@@ -1688,12 +1690,12 @@ describe("Graph", () => {
         [2, 1, 1],
         [0, 2, 0.25]
       ])
-      Assert.equals(Graph.maximumFlow(graph, { source: 0, target: 1, capacity: (edge) => edge }), {
+      assert.deepStrictEqual(Graph.maximumFlow(graph, { source: 0, target: 1, capacity: (edge) => edge }), {
         value: 1,
         flows: new Map([[0, 0], [1, 0], [2, 0.75], [3, 1], [4, 0.25]]),
         cut: [1, 2, 4]
       })
-      Assert.equals(Graph.maximumFlow(graph, { source: 0, target: 3, capacity: (edge) => edge }), {
+      assert.deepStrictEqual(Graph.maximumFlow(graph, { source: 0, target: 3, capacity: (edge) => edge }), {
         value: 0,
         flows: new Map([[0, 0], [1, 0], [2, 0], [3, 0], [4, 0]]),
         cut: []
@@ -1768,7 +1770,7 @@ describe("Graph", () => {
 
     it("breaks equal spanning-forest weights by first edge order", () => {
       const graph = undirected([0, 1, 2], [[0, 1, 1], [1, 2, 1], [0, 2, 1]])
-      Assert.equals(
+      assert.deepStrictEqual(
         Graph.toSnapshot(Graph.minimumSpanningForest(graph, (edge) => edge)).edges.map((edge) => edge.index),
         [0, 1]
       )
@@ -1796,7 +1798,7 @@ describe("Graph", () => {
 
     it("keeps both branches of a diamond", () => {
       const graph = directed([0, 1, 2, 3], [[0, 1, 1], [0, 2, 1], [1, 3, 1], [2, 3, 1]])
-      Assert.equals(Array.from(Graph.indices(Graph.edges(Graph.transitiveReduction(graph)))), [0, 1, 2, 3])
+      assert.deepStrictEqual(Array.from(Graph.indices(Graph.edges(Graph.transitiveReduction(graph)))), [0, 1, 2, 3])
     })
 
     it("rejects invalid kinds, weights, and cyclic reductions", () => {
@@ -1842,10 +1844,10 @@ describe("Graph", () => {
       assertPath(Graph.astar(astar)(graph), expected)
       assertPath(Graph.bellmanFord(dijkstra)(graph), bellmanFord)
       const all = Graph.floydWarshall((edge: number) => edge)(graph)
-      Assert.strictEquals(all.distances.get(0)?.get(3), 2)
-      Assert.equals(all.paths.get(0)?.get(3), expected.path)
-      Assert.equals(all.edges.get(0)?.get(3), expected.edges)
-      Assert.equals(all.costs.get(0)?.get(3), expected.costs)
+      assert.strictEqual(all.distances.get(0)?.get(3), 2)
+      assert.deepStrictEqual(all.paths.get(0)?.get(3), expected.path)
+      assert.deepStrictEqual(all.edges.get(0)?.get(3), expected.edges)
+      assert.deepStrictEqual(all.costs.get(0)?.get(3), expected.costs)
     })
 
     it("preserves parallel edges for topological and weighted algorithms", () => {
@@ -1935,29 +1937,29 @@ describe("Graph", () => {
         assertPath(Graph.astar(candidate, { source: 2, target: 5, cost: (edge) => edge, heuristic: () => 0 }), expected)
         assertPath(Graph.bellmanFord(candidate, { source: 2, target: 5, cost: (edge) => edge }), expected)
         const all = Graph.floydWarshall(candidate, (edge) => edge)
-        Assert.strictEquals(all.distances.get(2)?.get(5), 1)
-        Assert.equals(all.paths.get(2)?.get(5), [2, 5])
-        Assert.equals(all.edges.get(2)?.get(5), [3])
-        Assert.equals(all.costs.get(2)?.get(5), [1])
+        assert.strictEqual(all.distances.get(2)?.get(5), 1)
+        assert.deepStrictEqual(all.paths.get(2)?.get(5), [2, 5])
+        assert.deepStrictEqual(all.edges.get(2)?.get(5), [3])
+        assert.deepStrictEqual(all.costs.get(2)?.get(5), [1])
       }
     })
 
     it("handles unreachable and same-node paths completely", () => {
       const graph = directed<string, number>(["A", "B"], [])
       const expected = { path: [0], edges: [], distance: 0, costs: [] }
-      Assert.isNone(Graph.dijkstra(graph, { source: 0, target: 1, cost: (edge) => edge }))
+      assert.deepStrictEqual(Graph.dijkstra(graph, { source: 0, target: 1, cost: (edge) => edge }), Option.none())
       assertPath(Graph.dijkstra(graph, { source: 0, target: 0, cost: (edge) => edge }), expected)
       assertPath(Graph.astar(graph, { source: 0, target: 0, cost: (edge) => edge, heuristic: () => 0 }), expected)
       assertPath(Graph.bellmanFord(graph, { source: 0, target: 0, cost: (edge) => edge }), expected)
       const all = Graph.floydWarshall(graph, (edge) => edge)
-      Assert.strictEquals(all.distances.get(0)?.get(1), Infinity)
-      Assert.isNull(all.paths.get(0)?.get(1))
-      Assert.equals(all.edges.get(0)?.get(1), [])
-      Assert.equals(all.costs.get(0)?.get(1), [])
-      Assert.strictEquals(all.distances.get(0)?.get(0), 0)
-      Assert.equals(all.paths.get(0)?.get(0), [0])
-      Assert.equals(all.edges.get(0)?.get(0), [])
-      Assert.equals(all.costs.get(0)?.get(0), [])
+      assert.strictEqual(all.distances.get(0)?.get(1), Infinity)
+      assert.strictEqual(all.paths.get(0)?.get(1), null)
+      assert.deepStrictEqual(all.edges.get(0)?.get(1), [])
+      assert.deepStrictEqual(all.costs.get(0)?.get(1), [])
+      assert.strictEqual(all.distances.get(0)?.get(0), 0)
+      assert.deepStrictEqual(all.paths.get(0)?.get(0), [0])
+      assert.deepStrictEqual(all.edges.get(0)?.get(0), [])
+      assert.deepStrictEqual(all.costs.get(0)?.get(0), [])
     })
 
     it("uses negative Bellman-Ford edges in shortest paths", () => {
@@ -1981,7 +1983,10 @@ describe("Graph", () => {
       )
 
       const unreachable = directed([0, 1, 2, 3], [[0, 1, 1], [1, 2, -2], [2, 1, 1], [2, 3, Infinity]])
-      Assert.isNone(Graph.bellmanFord(unreachable, { source: 0, target: 3, cost: (edge) => edge }))
+      assert.deepStrictEqual(
+        Graph.bellmanFord(unreachable, { source: 0, target: 3, cost: (edge) => edge }),
+        Option.none()
+      )
     })
 
     it("detects directed and undirected negative self-loops when source equals target", () => {
@@ -2002,10 +2007,10 @@ describe("Graph", () => {
           { Graph, graph },
           { timeout: 1000 }
         )
-        Assert.equals(result.paths.get(0)?.get(2), [0, 2])
-        Assert.equals(result.edges.get(0)?.get(2), [2])
-        Assert.equals(result.costs.get(0)?.get(2), [distance])
-        Assert.closeTo(result.distances.get(0)!.get(2)!, distance, 1e-15)
+        assert.deepStrictEqual(result.paths.get(0)?.get(2), [0, 2])
+        assert.deepStrictEqual(result.edges.get(0)?.get(2), [2])
+        assert.deepStrictEqual(result.costs.get(0)?.get(2), [distance])
+        assert.closeTo(result.distances.get(0)!.get(2)!, distance, 1e-15)
       })
     }
 
@@ -2040,16 +2045,16 @@ describe("Graph", () => {
           const path = result.paths.get(source)!.get(target)!
           const edges = result.edges.get(source)!.get(target)!
           const costs = result.costs.get(source)!.get(target)!
-          Assert.strictEquals(path[0], source)
-          Assert.strictEquals(path[path.length - 1], target)
-          Assert.strictEquals(new Set(path).size, path.length)
-          Assert.strictEquals(edges.length, path.length - 1)
-          Assert.strictEquals(costs.length, edges.length)
+          assert.strictEqual(path[0], source)
+          assert.strictEqual(path[path.length - 1], target)
+          assert.strictEqual(new Set(path).size, path.length)
+          assert.strictEqual(edges.length, path.length - 1)
+          assert.strictEqual(costs.length, edges.length)
           for (let i = 0; i < edges.length; i++) {
-            Assert.equals(connections[edges[i]], [path[i], path[i + 1], costs[i]])
+            assert.deepStrictEqual(connections[edges[i]], [path[i], path[i + 1], costs[i]])
           }
-          Assert.closeTo(result.distances.get(source)!.get(target)!, distances[source][target], 1e-15)
-          Assert.closeTo(costs.reduce((sum, cost) => sum + cost, 0), distances[source][target], 1e-15)
+          assert.closeTo(result.distances.get(source)!.get(target)!, distances[source][target], 1e-15)
+          assert.closeTo(costs.reduce((sum, cost) => sum + cost, 0), distances[source][target], 1e-15)
         }
       }
     })
@@ -2057,10 +2062,10 @@ describe("Graph", () => {
     it("preserves tiny Floyd-Warshall improvements", () => {
       const graph = directed([0, 1, 2], [[0, 2, 3e-20], [0, 1, 1e-20], [1, 2, 1e-20]])
       const result = Graph.floydWarshall(graph, (edge) => edge)
-      Assert.strictEquals(result.distances.get(0)?.get(2), 2e-20)
-      Assert.equals(result.paths.get(0)?.get(2), [0, 1, 2])
-      Assert.equals(result.edges.get(0)?.get(2), [1, 2])
-      Assert.equals(result.costs.get(0)?.get(2), [1e-20, 1e-20])
+      assert.strictEqual(result.distances.get(0)?.get(2), 2e-20)
+      assert.deepStrictEqual(result.paths.get(0)?.get(2), [0, 1, 2])
+      assert.deepStrictEqual(result.edges.get(0)?.get(2), [1, 2])
+      assert.deepStrictEqual(result.costs.get(0)?.get(2), [1e-20, 1e-20])
     })
 
     it("detects tiny Floyd-Warshall negative cycles", () => {
@@ -2076,22 +2081,25 @@ describe("Graph", () => {
         [0, 2, { weight: 10 }]
       ])
       const result = Graph.floydWarshall(graph, (edge) => edge === null ? 1 : edge.weight)
-      Assert.strictEquals(result.distances.get(0)?.get(2), 2)
-      Assert.equals(result.paths.get(0)?.get(2), [0, 1, 2])
-      Assert.equals(result.edges.get(0)?.get(2), [0, 1])
-      Assert.equals(result.costs.get(0)?.get(2), [null, null])
+      assert.strictEqual(result.distances.get(0)?.get(2), 2)
+      assert.deepStrictEqual(result.paths.get(0)?.get(2), [0, 1, 2])
+      assert.deepStrictEqual(result.edges.get(0)?.get(2), [0, 1])
+      assert.deepStrictEqual(result.costs.get(0)?.get(2), [null, null])
     })
 
     it("treats positive Infinity as unreachable in every shortest-path algorithm", () => {
       const graph = directed([0, 1], [[0, 1, Infinity]])
-      Assert.isNone(Graph.dijkstra(graph, { source: 0, target: 1, cost: (edge) => edge }))
-      Assert.isNone(Graph.astar(graph, { source: 0, target: 1, cost: (edge) => edge, heuristic: () => 0 }))
-      Assert.isNone(Graph.bellmanFord(graph, { source: 0, target: 1, cost: (edge) => edge }))
+      assert.deepStrictEqual(Graph.dijkstra(graph, { source: 0, target: 1, cost: (edge) => edge }), Option.none())
+      assert.deepStrictEqual(
+        Graph.astar(graph, { source: 0, target: 1, cost: (edge) => edge, heuristic: () => 0 }),
+        Option.none()
+      )
+      assert.deepStrictEqual(Graph.bellmanFord(graph, { source: 0, target: 1, cost: (edge) => edge }), Option.none())
       const all = Graph.floydWarshall(graph, (edge) => edge)
-      Assert.strictEquals(all.distances.get(0)?.get(1), Infinity)
-      Assert.isNull(all.paths.get(0)?.get(1))
-      Assert.equals(all.edges.get(0)?.get(1), [])
-      Assert.equals(all.costs.get(0)?.get(1), [])
+      assert.strictEqual(all.distances.get(0)?.get(1), Infinity)
+      assert.strictEqual(all.paths.get(0)?.get(1), null)
+      assert.deepStrictEqual(all.edges.get(0)?.get(1), [])
+      assert.deepStrictEqual(all.costs.get(0)?.get(1), [])
     })
 
     it("reports relevant Bellman-Ford and Floyd-Warshall negative cycles", () => {
@@ -2211,10 +2219,10 @@ describe("Graph", () => {
       assertPath(Graph.astar(graph, { source: 0, target: 2, cost: (edge) => edge, heuristic: () => 0 }), expected)
       assertPath(Graph.bellmanFord(graph, { source: 0, target: 2, cost: (edge) => edge }), expected)
       const all = Graph.floydWarshall(graph, (edge) => edge)
-      Assert.strictEquals(all.distances.get(0)?.get(2), 2)
-      Assert.equals(all.paths.get(0)?.get(2), [0, 1, 2])
-      Assert.equals(all.edges.get(0)?.get(2), [0, 1])
-      Assert.equals(all.costs.get(0)?.get(2), [1, 1])
+      assert.strictEqual(all.distances.get(0)?.get(2), 2)
+      assert.deepStrictEqual(all.paths.get(0)?.get(2), [0, 1, 2])
+      assert.deepStrictEqual(all.edges.get(0)?.get(2), [0, 1])
+      assert.deepStrictEqual(all.costs.get(0)?.get(2), [1, 1])
     })
   })
 
@@ -2234,9 +2242,9 @@ describe("Graph", () => {
         { path: [0, 1, 3], edges: [0, 3], distance: 2, costs: ["01", "13"] },
         { path: [0, 2, 3], edges: [1, 4], distance: 2, costs: ["02", "23"] }
       ]
-      Assert.equals(Array.from(paths), expected)
-      Assert.equals(Array.from(paths), expected)
-      Assert.equals(Array.from(Graph.simplePaths({ source: 0, target: 3, limit: 3 })(graph)), expected)
+      assert.deepStrictEqual(Array.from(paths), expected)
+      assert.deepStrictEqual(Array.from(paths), expected)
+      assert.deepStrictEqual(Array.from(Graph.simplePaths({ source: 0, target: 3, limit: 3 })(graph)), expected)
     })
 
     it("enumerates parallel and structurally tied shortest paths exactly", () => {
@@ -2246,15 +2254,15 @@ describe("Graph", () => {
         { path: [0, 1, 3], edges: [4, 2], distance: 2, costs: [1, 1] },
         { path: [0, 2, 3], edges: [1, 3], distance: 2, costs: [1, 1] }
       ]
-      Assert.equals(
+      assert.deepStrictEqual(
         Array.from(Graph.allShortestPaths(graph, { source: 0, target: 3, cost: (edge) => edge })),
         expected
       )
-      Assert.equals(
+      assert.deepStrictEqual(
         Array.from(Graph.allShortestPaths({ source: 0, target: 3, cost: (edge: number) => edge })(graph)),
         expected
       )
-      Assert.equals(
+      assert.deepStrictEqual(
         Array.from(Graph.allShortestPaths(Graph.beginMutation(graph), {
           source: 0,
           target: 3,
@@ -2267,7 +2275,7 @@ describe("Graph", () => {
 
     it("terminates zero-cost predecessor cycles and emits only simple shortest paths", () => {
       const graph = directed([0, 1, 2, 3], [[0, 1, 0], [1, 2, 0], [2, 1, 0], [1, 3, 1], [2, 3, 1]])
-      Assert.equals(
+      assert.deepStrictEqual(
         Array.from(Graph.allShortestPaths(graph, { source: 0, target: 3, cost: (edge) => edge })),
         [
           { path: [0, 1, 3], edges: [0, 3], distance: 1, costs: [0, 1] },
@@ -2286,9 +2294,9 @@ describe("Graph", () => {
           return edge
         }
       })
-      Assert.strictEquals(calls, 0)
-      Assert.equals(Array.from(paths), [{ path: [0, 1], edges: [0], distance: 1, costs: [1] }])
-      Assert.strictEquals(calls, 1)
+      assert.strictEqual(calls, 0)
+      assert.deepStrictEqual(Array.from(paths), [{ path: [0, 1], edges: [0], distance: 1, costs: [1] }])
+      assert.strictEqual(calls, 1)
     })
 
     it("revalidates mutable endpoints and isolates active snapshots", () => {
@@ -2309,20 +2317,20 @@ describe("Graph", () => {
       const mutable = Graph.beginMutation(directed([0, 1, 2, 3], [[0, 1, 1], [0, 2, 1], [1, 3, 1], [2, 3, 1]]))
       const paths = Graph.simplePaths(mutable, { source: 0, target: 3 })
       const iterator = paths[Symbol.iterator]()
-      Assert.equals(iterator.next().value, {
+      assert.deepStrictEqual(iterator.next().value, {
         path: [0, 1, 3],
         edges: [0, 2],
         distance: 2,
         costs: [1, 1]
       })
       Graph.removeEdge(mutable, 1)
-      Assert.equals(iterator.next().value, {
+      assert.deepStrictEqual(iterator.next().value, {
         path: [0, 2, 3],
         edges: [1, 3],
         distance: 2,
         costs: [1, 1]
       })
-      Assert.equals(Array.from(paths), [{ path: [0, 1, 3], edges: [0, 2], distance: 2, costs: [1, 1] }])
+      assert.deepStrictEqual(Array.from(paths), [{ path: [0, 1, 3], edges: [0, 2], distance: 2, costs: [1, 1] }])
 
       const shortestMutable = Graph.beginMutation(directed([0, 1, 2, 3], [
         [0, 1, 1],
@@ -2332,20 +2340,20 @@ describe("Graph", () => {
       ]))
       const shortest = Graph.allShortestPaths(shortestMutable, { source: 0, target: 3, cost: (edge) => edge })
       const shortestIterator = shortest[Symbol.iterator]()
-      Assert.equals(shortestIterator.next().value, {
+      assert.deepStrictEqual(shortestIterator.next().value, {
         path: [0, 1, 3],
         edges: [0, 2],
         distance: 2,
         costs: [1, 1]
       })
       Graph.removeEdge(shortestMutable, 1)
-      Assert.equals(shortestIterator.next().value, {
+      assert.deepStrictEqual(shortestIterator.next().value, {
         path: [0, 2, 3],
         edges: [1, 3],
         distance: 2,
         costs: [1, 1]
       })
-      Assert.equals(Array.from(shortest), [
+      assert.deepStrictEqual(Array.from(shortest), [
         { path: [0, 1, 3], edges: [0, 2], distance: 2, costs: [1, 1] }
       ])
     })
@@ -2354,12 +2362,12 @@ describe("Graph", () => {
       const graph = directed<string, number>(["A", "B"], [])
       const same = [{ path: [0], edges: [], distance: 0, costs: [] }]
 
-      Assert.equals(Array.from(Graph.simplePaths(graph, { source: 0, target: 0 })), same)
-      Assert.equals(
+      assert.deepStrictEqual(Array.from(Graph.simplePaths(graph, { source: 0, target: 0 })), same)
+      assert.deepStrictEqual(
         Array.from(Graph.allShortestPaths(graph, { source: 0, target: 0, cost: (edge) => edge })),
         same
       )
-      Assert.equals(
+      assert.deepStrictEqual(
         Array.from(Graph.allShortestPaths(graph, { source: 0, target: 1, cost: (edge) => edge })),
         []
       )
@@ -2385,7 +2393,7 @@ describe("Graph", () => {
         "Path enumeration limit must be a non-negative integer or Infinity"
       )
       assertGraphError(() => Graph.simplePaths(graph, { source: 0, target: 2 }), "Node 2 does not exist")
-      Assert.equals(Array.from(Graph.simplePaths(graph, { source: 0, target: 1, limit: 0 })), [])
+      assert.deepStrictEqual(Array.from(Graph.simplePaths(graph, { source: 0, target: 1, limit: 0 })), [])
     })
   })
 
@@ -2492,10 +2500,10 @@ describe("Graph", () => {
       ]
       const active = walkers.map((walker) => walker[Symbol.iterator]())
       Graph.removeNode(mutable, 1)
-      Assert.equals(Array.from({ [Symbol.iterator]: () => active[0] }), [0, 1, 2])
-      Assert.equals(Array.from({ [Symbol.iterator]: () => active[1] }), [0, 1, 2])
-      Assert.equals(Array.from({ [Symbol.iterator]: () => active[2] }), [2, 1, 0])
-      for (const walker of walkers) Assert.equals(Array.from(walker), [0])
+      assert.deepStrictEqual(Array.from({ [Symbol.iterator]: () => active[0] }), [0, 1, 2])
+      assert.deepStrictEqual(Array.from({ [Symbol.iterator]: () => active[1] }), [0, 1, 2])
+      assert.deepStrictEqual(Array.from({ [Symbol.iterator]: () => active[2] }), [2, 1, 0])
+      for (const walker of walkers) assert.deepStrictEqual(Array.from(walker), [0])
     })
 
     it("topologically sorts with prioritized initials and validates fresh mutable state", () => {
@@ -2516,8 +2524,8 @@ describe("Graph", () => {
       const active = walker[Symbol.iterator]()
       Graph.removeNode(mutable, 1)
 
-      Assert.equals(Array.from({ [Symbol.iterator]: () => active }), [0, 1, 2])
-      Assert.equals(Array.from(walker), [0, 2])
+      assert.deepStrictEqual(Array.from({ [Symbol.iterator]: () => active }), [0, 1, 2])
+      assert.deepStrictEqual(Array.from(walker), [0, 2])
     })
 
     it("rejects invalid topological graphs and initials", () => {
@@ -2539,15 +2547,15 @@ describe("Graph", () => {
       const nodes = Graph.indices(Graph.nodes(mutable))[Symbol.iterator]()
       const edges = Graph.indices(Graph.edges(mutable))[Symbol.iterator]()
       const externals = Graph.indices(Graph.externals(mutable))[Symbol.iterator]()
-      Assert.strictEquals(nodes.next().value, 0)
-      Assert.strictEquals(edges.next().value, 0)
-      Assert.strictEquals(externals.next().value, 1)
+      assert.strictEqual(nodes.next().value, 0)
+      assert.strictEqual(edges.next().value, 0)
+      assert.strictEqual(externals.next().value, 1)
 
       Graph.addNode(mutable, "C")
       Graph.addEdge(mutable, 1, 2, 2)
-      Assert.equals(Array.from({ [Symbol.iterator]: () => nodes }), [1, 2])
-      Assert.equals(Array.from({ [Symbol.iterator]: () => edges }), [1])
-      Assert.equals(Array.from({ [Symbol.iterator]: () => externals }), [2])
+      assert.deepStrictEqual(Array.from({ [Symbol.iterator]: () => nodes }), [1, 2])
+      assert.deepStrictEqual(Array.from({ [Symbol.iterator]: () => edges }), [1])
+      assert.deepStrictEqual(Array.from({ [Symbol.iterator]: () => externals }), [2])
     })
 
     it("selects outgoing sinks and incoming sources", () => {
@@ -2565,10 +2573,10 @@ describe("Graph", () => {
         yield visit(5, "B")
       })
 
-      Assert.equals(Array.from(Graph.indices(walker)), [2, 5])
-      Assert.equals(Array.from(Graph.values(walker)), ["A", "B"])
-      Assert.equals(Array.from(Graph.entries(walker)), [[2, "A"], [5, "B"]])
-      Assert.equals(Array.from(walker.visit((index, value) => `${index}:${value}`)), ["2:A", "5:B"])
+      assert.deepStrictEqual(Array.from(Graph.indices(walker)), [2, 5])
+      assert.deepStrictEqual(Array.from(Graph.values(walker)), ["A", "B"])
+      assert.deepStrictEqual(Array.from(Graph.entries(walker)), [[2, "A"], [5, "B"]])
+      assert.deepStrictEqual(Array.from(walker.visit((index, value) => `${index}:${value}`)), ["2:A", "5:B"])
     })
 
     it("is repeatable and gives independent iterators fresh state", () => {
@@ -2576,20 +2584,20 @@ describe("Graph", () => {
         yield visit(0, "A")
         yield visit(1, "B")
       })
-      Assert.equals(Array.from(walker), [[0, "A"], [1, "B"]])
-      Assert.equals(Array.from(walker), [[0, "A"], [1, "B"]])
+      assert.deepStrictEqual(Array.from(walker), [[0, "A"], [1, "B"]])
+      assert.deepStrictEqual(Array.from(walker), [[0, "A"], [1, "B"]])
 
       const left = walker[Symbol.iterator]()
       const right = walker[Symbol.iterator]()
-      Assert.equals(left.next(), { done: false, value: [0, "A"] })
-      Assert.equals(right.next(), { done: false, value: [0, "A"] })
-      Assert.equals(left.next(), { done: false, value: [1, "B"] })
-      Assert.equals(right.next(), { done: false, value: [1, "B"] })
+      assert.deepStrictEqual(left.next(), { done: false, value: [0, "A"] })
+      assert.deepStrictEqual(right.next(), { done: false, value: [0, "A"] })
+      assert.deepStrictEqual(left.next(), { done: false, value: [1, "B"] })
+      assert.deepStrictEqual(right.next(), { done: false, value: [1, "B"] })
     })
 
     it("preserves receivers supplied by iterable iterator methods", () => {
       const walker = new Graph.Walker<number, string>((visit) => new Set([visit(0, "A"), visit(1, "B")]))
-      Assert.equals(Array.from(walker), [[0, "A"], [1, "B"]])
+      assert.deepStrictEqual(Array.from(walker), [[0, "A"], [1, "B"]])
     })
   })
 })

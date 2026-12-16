@@ -1,6 +1,5 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
-import { Assert } from "effect/testing"
 import * as esbuild from "esbuild"
 import { Miniflare } from "miniflare"
 import { fileURLToPath } from "node:url"
@@ -77,16 +76,16 @@ describe("McpServer.layerHttpRequestScoped on workerd", () => {
           }).pipe(Effect.timeoutOrElse({ duration: "5 seconds", orElse: () => Effect.die("request stalled") }))
 
         const built = yield* fetch(first === "GET" ? { method: "GET" } : progressCall(0))
-        Assert.strictEquals(built.status, first === "GET" ? 405 : 200, built.body)
+        assert.strictEqual(built.status, first === "GET" ? 405 : 200, built.body)
 
         for (const id of [1, 2]) {
           const response = yield* fetch(progressCall(id))
           // workerd answers 500 when it detects that a request can never complete.
-          Assert.strictEquals(response.status, 200, response.body)
+          assert.strictEqual(response.status, 200, response.body)
           const messages = response.body.split("\n")
             .filter((line) => line.startsWith("data: "))
             .map((line) => JSON.parse(line.slice(6)))
-          Assert.equals(messages.map((message) => message.method ?? message.id), [
+          assert.deepStrictEqual(messages.map((message) => message.method ?? message.id), [
             "notifications/progress",
             id
           ])

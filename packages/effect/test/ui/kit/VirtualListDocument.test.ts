@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Assert } from "effect/testing"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import {
@@ -425,7 +424,7 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       for (const page of [false, true]) {
         yield* Effect.scoped(Steps([{}], { page }))
       }
-      Assert.equals(errors, [])
+      assert.deepStrictEqual(errors, [])
     }))
 
   it.effect("rebinds scrollContainer during resize delivery without a ResizeObserver loop error", () =>
@@ -450,12 +449,12 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       )
       notify(document.querySelector(".list")!)
       yield* tick
-      Assert.equals(indices(), span(0, 7))
+      assert.deepStrictEqual(indices(), span(0, 7))
       Object.defineProperty(viewport, "clientHeight", { configurable: true, value: 200 })
       notify(viewport)
       yield* tick
-      Assert.equals(errors, [])
-      Assert.equals(indices(), span(0, 12))
+      assert.deepStrictEqual(errors, [])
+      assert.deepStrictEqual(indices(), span(0, 12))
     }))
 
   it.effect("keeps the focused item rendered while the list scrolls away from it", () =>
@@ -467,13 +466,13 @@ describe("VirtualList in a document", { concurrent: false }, () => {
 
       scrollTo(1000)
       yield* tick
-      Assert.equals(indices(), [...span(1, 3), ...span(47, 57)])
-      Assert.strictEquals(document.activeElement, button)
-      Assert.strictEquals(item(47).style.marginBlockStart, "860px")
+      assert.deepStrictEqual(indices(), [...span(1, 3), ...span(47, 57)])
+      assert.strictEqual(document.activeElement, button)
+      assert.strictEqual(item(47).style.marginBlockStart, "860px")
 
       button.blur()
       yield* tick
-      Assert.equals(indices(), span(47, 57))
+      assert.deepStrictEqual(indices(), span(47, 57))
     }))
 
   for (const inline of ["ltr", "rtl"] as const) {
@@ -484,8 +483,8 @@ describe("VirtualList in a document", { concurrent: false }, () => {
         })
         scrollTo(1000)
         yield* tick
-        Assert.equals(indices(), span(47, 57))
-        Assert.strictEquals(
+        assert.deepStrictEqual(indices(), span(47, 57))
+        assert.strictEqual(
           document.querySelector<HTMLElement>(".list")!.style
             .paddingInlineStart,
           "940px"
@@ -497,9 +496,9 @@ describe("VirtualList in a document", { concurrent: false }, () => {
     Effect.gen(function*() {
       const { next } = yield* Steps([{}, { count: 2 }])
       const viewport = document.querySelector(".viewport")!
-      Assert.strictEquals(viewport.getAttribute("tabindex"), "0")
+      assert.strictEqual(viewport.getAttribute("tabindex"), "0")
       yield* next
-      Assert.strictEquals(viewport.getAttribute("tabindex"), "-1")
+      assert.strictEqual(viewport.getAttribute("tabindex"), "-1")
     }))
 
   it.effect("moves the focus from a removed item to the next one, the one before, then the viewport", () =>
@@ -521,12 +520,12 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       scrollTo(10000)
       yield* tick
       yield* next
-      Assert.strictEquals(focusedKey(), "k2")
+      assert.strictEqual(focusedKey(), "k2")
       yield* next
       yield* next
-      Assert.strictEquals(focusedKey(), "k0")
+      assert.strictEqual(focusedKey(), "k0")
       yield* next
-      Assert.strictEquals(
+      assert.strictEqual(
         document.activeElement,
         document.querySelector(".viewport")
       )
@@ -541,9 +540,9 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       yield* tick
       yield* next
       const list = document.querySelector<HTMLElement>(".list")!
-      Assert.strictEquals(document.activeElement, list)
+      assert.strictEqual(document.activeElement, list)
       list.blur()
-      Assert.isNull(list.getAttribute("tabindex"))
+      assert.strictEqual(list.getAttribute("tabindex"), null)
     }))
 
   it.effect("scrolls with the nearest element that scrolls, once it starts to after the list mounts", () =>
@@ -562,9 +561,9 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       yield* tick
       scrollTo(1000)
       yield* tick
-      Assert.equals(indices(), span(47, 57))
+      assert.deepStrictEqual(indices(), span(47, 57))
       yield* next
-      Assert.strictEquals(scrollTop(), 500 * itemSize)
+      assert.strictEqual(scrollTop(), 500 * itemSize)
     }))
 
   it.effect("scrolls to a request once its items load, after the parent drops it", () =>
@@ -580,7 +579,7 @@ describe("VirtualList in a document", { concurrent: false }, () => {
         {}
       ])
       yield* next
-      Assert.strictEquals(scrollTop(), 501 * itemSize - 100)
+      assert.strictEqual(scrollTop(), 501 * itemSize - 100)
     }))
 
   it.effect("scrolls to a newer request that replaced the first while the list was empty", () =>
@@ -598,7 +597,7 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       ])
       yield* next
       yield* next
-      Assert.strictEquals(scrollTop(), 100 * itemSize)
+      assert.strictEqual(scrollTop(), 100 * itemSize)
     }))
 
   it.effect("keeps waiting for a key when shrinking the list clamps the scroll position", () =>
@@ -609,14 +608,14 @@ describe("VirtualList in a document", { concurrent: false }, () => {
         { count: 500 },
         { count: 500, keys: keysWith(500, 100, "wanted") }
       ])
-      Assert.strictEquals(scrollTop(), 1000 * itemSize - 100)
+      assert.strictEqual(scrollTop(), 1000 * itemSize - 100)
       yield* next
       yield* next
-      Assert.strictEquals(scrollTop(), 500 * itemSize - 100)
+      assert.strictEqual(scrollTop(), 500 * itemSize - 100)
       relayout()
       yield* tick
       yield* next
-      Assert.strictEquals(scrollTop(), 100 * itemSize)
+      assert.strictEqual(scrollTop(), 100 * itemSize)
     }))
 
   it.effect("drops a waiting key when the user scrolls 1px up from a clamped position", () =>
@@ -631,11 +630,11 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       yield* next
       relayout()
       yield* tick
-      Assert.strictEquals(scrollTop(), 500 * itemSize - 100)
+      assert.strictEqual(scrollTop(), 500 * itemSize - 100)
       scrollTo(500 * itemSize - 101)
       yield* tick
       yield* next
-      Assert.strictEquals(scrollTop(), 500 * itemSize - 101)
+      assert.strictEqual(scrollTop(), 500 * itemSize - 101)
     }))
 
   it.effect("scrolls to a key requested again after another request replaced it", () =>
@@ -650,11 +649,11 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       ])
       yield* next
       yield* next
-      Assert.strictEquals(scrollTop(), 200 * itemSize)
+      assert.strictEqual(scrollTop(), 200 * itemSize)
       yield* next
       yield* next
       yield* next
-      Assert.strictEquals(scrollTop(), 100 * itemSize)
+      assert.strictEqual(scrollTop(), 100 * itemSize)
     }))
 
   it.effect("ignores a key passed again unchanged, and follows it again with a new id", () =>
@@ -666,14 +665,14 @@ describe("VirtualList in a document", { concurrent: false }, () => {
         { keys, scrollTo: toKey("wanted") },
         { keys, scrollTo: toKey("wanted", "again") }
       ])
-      Assert.strictEquals(scrollTop(), 100 * itemSize)
+      assert.strictEqual(scrollTop(), 100 * itemSize)
       scrollTo(6000)
       yield* tick
       yield* next
       yield* next
-      Assert.strictEquals(scrollTop(), 6000)
+      assert.strictEqual(scrollTop(), 6000)
       yield* next
-      Assert.strictEquals(scrollTop(), 100 * itemSize)
+      assert.strictEqual(scrollTop(), 100 * itemSize)
     }))
 
   it.effect("comes back to the place inside an item that Scrolled reported, in a list mounted again", () =>
@@ -693,7 +692,7 @@ describe("VirtualList in a document", { concurrent: false }, () => {
           return events.at(-1)!
         })
       )
-      Assert.equals(place(left), [100, 150])
+      assert.deepStrictEqual(place(left), [100, 150])
 
       const { events, item } = yield* Steps([{
         keys,
@@ -701,8 +700,8 @@ describe("VirtualList in a document", { concurrent: false }, () => {
           target: VirtualListScrollTarget.Key({ key: keys[left.first]!, offset: left.firstOffset })
         }
       }], { tall })
-      Assert.strictEquals(item(100).getBoundingClientRect().top, -150)
-      Assert.equals(place(events.at(-1)!), [100, 150])
+      assert.strictEqual(item(100).getBoundingClientRect().top, -150)
+      assert.deepStrictEqual(place(events.at(-1)!), [100, 150])
     }))
 
   it.effect("keeps the item in view in place when keyed items are added before it", () =>
@@ -718,14 +717,14 @@ describe("VirtualList in a document", { concurrent: false }, () => {
             { count: 1010, keys: added(10), scrollTo: toKey("k100") },
             { count: 1020, keys: added(20), scrollTo: toKey("k100") }
           ])
-          Assert.strictEquals(scrollTop(), 100 * itemSize)
+          assert.strictEqual(scrollTop(), 100 * itemSize)
           yield* next
-          Assert.strictEquals(scrollTop(), 110 * itemSize)
+          assert.strictEqual(scrollTop(), 110 * itemSize)
 
           scrollTo(4000)
           yield* tick
           yield* next
-          Assert.strictEquals(scrollTop(), 4200)
+          assert.strictEqual(scrollTop(), 4200)
         })
       )
 
@@ -734,7 +733,7 @@ describe("VirtualList in a document", { concurrent: false }, () => {
         { keys: added(10) }
       ], { listTop: 40 })
       yield* withHeader.next
-      Assert.strictEquals(withHeader.scrollTop(), 10 * itemSize)
+      assert.strictEqual(withHeader.scrollTop(), 10 * itemSize)
     }))
 
   it.effect("preserves page position above the list and anchors by key within it", () =>
@@ -752,21 +751,21 @@ describe("VirtualList in a document", { concurrent: false }, () => {
         { keys: [...prepended].reverse() }
       ], { page: true, listTop: 2 })
       yield* next
-      Assert.strictEquals(scrollTop(), 0)
-      Assert.strictEquals(indices()[0], 0)
+      assert.strictEqual(scrollTop(), 0)
+      assert.strictEqual(indices()[0], 0)
 
       scrollTo(2)
       yield* tick
       yield* next
-      Assert.strictEquals(scrollTop(), 2 + 50 * itemSize)
+      assert.strictEqual(scrollTop(), 2 + 50 * itemSize)
 
       scrollTo(2)
       yield* tick
       scrollTo(0)
       yield* tick
       yield* next
-      Assert.strictEquals(scrollTop(), 0)
-      Assert.strictEquals(indices()[0], 0)
+      assert.strictEqual(scrollTop(), 0)
+      assert.strictEqual(indices()[0], 0)
     }))
 
   it.effect("reports a list that grows without a scroll once with trackScroll, and not without it", () =>
@@ -777,14 +776,14 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       }])
       tracked.events.length = 0
       yield* tracked.next
-      Assert.equals(tracked.events.map((event) => event.length), [
+      assert.deepStrictEqual(tracked.events.map((event) => event.length), [
         1001 * itemSize
       ])
 
       const quiet = yield* Steps([{}, { count: 1001 }])
       quiet.events.length = 0
       yield* quiet.next
-      Assert.equals(quiet.events, [])
+      assert.deepStrictEqual(quiet.events, [])
     }))
 
   it.effect("follows the end as the list grows until the user scrolls away from it", () =>
@@ -797,12 +796,12 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       scrollTo(1000 * itemSize - 100)
       yield* tick
       yield* next
-      Assert.strictEquals(scrollTop(), 1010 * itemSize - 100)
+      assert.strictEqual(scrollTop(), 1010 * itemSize - 100)
 
       scrollTo(4000)
       yield* tick
       yield* next
-      Assert.strictEquals(scrollTop(), 4000)
+      assert.strictEqual(scrollTop(), 4000)
     }))
 
   it.effect("stays a little above the end through other updates until the end moves", () =>
@@ -817,9 +816,9 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       // Simulate ScrollArea updating its shared viewport on scroll.
       document.querySelector<HTMLElement>(".viewport")!.style.setProperty("--overflow-end", "5px")
       yield* tick
-      Assert.strictEquals(scrollTop(), end(1000) - 5)
+      assert.strictEqual(scrollTop(), end(1000) - 5)
       yield* next
-      Assert.strictEquals(scrollTop(), end(1010))
+      assert.strictEqual(scrollTop(), end(1010))
     }))
 
   it.effect("follows an end that comes within the threshold and moves away in steps under a pixel", () =>
@@ -841,7 +840,7 @@ describe("VirtualList in a document", { concurrent: false }, () => {
         window.dispatchEvent(new Event("resize"))
         yield* tick
       }
-      Assert.strictEquals(scrollTop(), end - 9.25)
+      assert.strictEqual(scrollTop(), end - 9.25)
     }))
 
   it.effect("keeps the page offset when a list that follows its end is revealed after a scroll while hidden", () =>
@@ -853,7 +852,7 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       hide(false)
       window.dispatchEvent(new Event("resize"))
       yield* tick
-      Assert.strictEquals(scrollTop(), 0)
+      assert.strictEqual(scrollTop(), 0)
     }))
 
   it.effect("uses the viewport scroll limit for atEnd, footer growth, followEnd and End()", () =>
@@ -874,29 +873,29 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       // Last row flush with the bottom, trailing footer out of view.
       scrollTo(limit(48) - 48)
       yield* tick
-      Assert.isFalse(atEnd())
+      assert.strictEqual(atEnd(), false)
 
       scrollTo(limit(48))
       yield* tick
-      Assert.isTrue(atEnd())
+      assert.strictEqual(atEnd(), true)
       growFooter(108)
       yield* tick
-      Assert.strictEquals(scrollTop(), limit(48))
-      Assert.isFalse(atEnd())
+      assert.strictEqual(scrollTop(), limit(48))
+      assert.strictEqual(atEnd(), false)
 
       yield* next
       scrollTo(limit(108))
       yield* tick
       growFooter(168)
       yield* tick
-      Assert.strictEquals(scrollTop(), limit(168))
-      Assert.isTrue(atEnd())
+      assert.strictEqual(scrollTop(), limit(168))
+      assert.strictEqual(atEnd(), true)
 
       scrollTo(0)
       yield* tick
       yield* next
-      Assert.strictEquals(scrollTop(), limit(168))
-      Assert.isTrue(atEnd())
+      assert.strictEqual(scrollTop(), limit(168))
+      assert.strictEqual(atEnd(), true)
     }))
 
   it.effect("reports the item the viewport starts in while it follows the end past a footer", () =>
@@ -905,7 +904,7 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       scrollTo(1000 * itemSize + 48 - 100)
       yield* tick
       const { atEnd, first, firstOffset } = events.at(-1)!
-      Assert.equals([first, firstOffset, atEnd], [997, 8, true])
+      assert.deepStrictEqual([first, firstOffset, atEnd], [997, 8, true])
     }))
 
   it.effect("follows the end of a list that starts shorter than a viewport with space after it", () =>
@@ -921,7 +920,7 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       yield* tick
       yield* next
       yield* next
-      Assert.strictEquals(scrollTop(), 9 * itemSize + 48 - 100)
+      assert.strictEqual(scrollTop(), 9 * itemSize + 48 - 100)
     }))
 
   it.effect("leaves the page scrolled past the end of a list that follows its end as it grows", () =>
@@ -935,7 +934,7 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       scrollTo(bottom)
       yield* tick
       yield* next
-      Assert.strictEquals(scrollTop(), bottom)
+      assert.strictEqual(scrollTop(), bottom)
     }))
 
   it.effect("glides to the end of a list that keeps growing with a smooth followEnd until anything else moves it", () =>
@@ -966,17 +965,17 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       yield* tick
 
       yield* next
-      Assert.lessThan(scrollTop(), end(1002))
+      assert.isBelow(scrollTop(), end(1002))
       yield* next
-      Assert.lessThan(scrollTop(), end(1004))
+      assert.isBelow(scrollTop(), end(1004))
       yield* settle
-      Assert.strictEquals(scrollTop(), end(1004))
+      assert.strictEqual(scrollTop(), end(1004))
 
       // A script scroll in an earlier frame callback, before its scroll event.
       window.requestAnimationFrame(() => viewport().scrollTo({ top: 4000 }))
       yield* next
       yield* settle
-      Assert.strictEquals(scrollTop(), 4000)
+      assert.strictEqual(scrollTop(), 4000)
 
       // A scroll mid-glide that a layout sync sees before its scroll event.
       scrollTo(end(1006))
@@ -987,7 +986,7 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       yield* tick
       yield* next
       yield* settle
-      Assert.strictEquals(scrollTop(), 4000)
+      assert.strictEqual(scrollTop(), 4000)
 
       // A wheel stops the glide where it is, and the next growth doesn't follow.
       scrollTo(end(1010))
@@ -996,7 +995,7 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       const wheeled = scrollTop()
       viewport().dispatchEvent(new Event("wheel"))
       yield* next
-      Assert.strictEquals(scrollTop(), wheeled)
+      assert.strictEqual(scrollTop(), wheeled)
 
       // Back at the end it follows again, until a request or the props take over.
       scrollTo(end(1014))
@@ -1004,15 +1003,15 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       yield* next
       yield* next
       yield* settle
-      Assert.strictEquals(scrollTop(), 4000)
+      assert.strictEqual(scrollTop(), 4000)
       scrollTo(end(1016))
       yield* tick
       yield* next
       const unfollowed = scrollTop()
       yield* next
       yield* settle
-      Assert.lessThan(unfollowed, end(1018))
-      Assert.strictEquals(scrollTop(), unfollowed)
+      assert.isBelow(unfollowed, end(1018))
+      assert.strictEqual(scrollTop(), unfollowed)
     }))
 
   it.effect("keeps a scroll that a layout sync sees before its scroll event, and a request made after it", () =>
@@ -1030,13 +1029,13 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       viewport().scrollTo({ top: 4000 })
       document.querySelector(".list")!.append(document.createComment(""))
       yield* next
-      Assert.strictEquals(scrollTop(), 4000)
+      assert.strictEqual(scrollTop(), 4000)
 
       // The new request must survive the pending scroll event.
       viewport().scrollTo({ top: end(1002) })
       yield* next
       yield* next
-      Assert.strictEquals(scrollTop(), end(1004))
+      assert.strictEqual(scrollTop(), end(1004))
     }))
 
   it.effect("applies a request made while the viewport is hidden once it shows, and holds it through another hide and growth", () =>
@@ -1058,13 +1057,13 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       yield* next
       hide(false)
       yield* sync
-      Assert.strictEquals(scrollTop(), end(1000))
+      assert.strictEqual(scrollTop(), end(1000))
 
       hide(true)
       yield* sync
       hide(false)
       yield* next
-      Assert.strictEquals(scrollTop(), end(1002))
+      assert.strictEqual(scrollTop(), end(1002))
     }))
 
   it.effect("holds a request at a fractional end through a clamping shrink, until a scroll of 0.5px", () =>
@@ -1087,7 +1086,7 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       relayout()
       yield* tick
       yield* next
-      Assert.strictEquals(scrollTop(), end(995))
+      assert.strictEqual(scrollTop(), end(995))
 
       // Scroll after sync records the clamp, before either scroll event.
       yield* next
@@ -1096,7 +1095,7 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       })
       list.append(document.createComment(""))
       yield* next
-      Assert.strictEquals(scrollTop(), end(990) - 0.5)
+      assert.strictEqual(scrollTop(), end(990) - 0.5)
     }))
 
   it.effect("jumps to the end when placed, after a dataset change, with reduced motion and on a plain request, and glides on a smooth one", () =>
@@ -1130,27 +1129,27 @@ describe("VirtualList in a document", { concurrent: false }, () => {
         },
         { scrollTo: { ...smooth, id: "send" }, count: 1008, dataset }
       ])
-      Assert.strictEquals(scrollTop(), end(1000))
+      assert.strictEqual(scrollTop(), end(1000))
       yield* next
-      Assert.strictEquals(scrollTop(), end(1004))
+      assert.strictEqual(scrollTop(), end(1004))
 
       reduced.matches = true
       yield* next
-      Assert.strictEquals(scrollTop(), end(1008))
+      assert.strictEqual(scrollTop(), end(1008))
 
       reduced.matches = false
       scrollTo(0)
       yield* tick
       yield* next
-      Assert.strictEquals(scrollTop(), end(1008))
+      assert.strictEqual(scrollTop(), end(1008))
 
       scrollTo(0)
       yield* tick
       yield* next
-      Assert.greaterThan(scrollTop(), 0)
-      Assert.lessThan(scrollTop(), end(1008))
+      assert.isAbove(scrollTop(), 0)
+      assert.isBelow(scrollTop(), end(1008))
       yield* settle
-      Assert.strictEquals(scrollTop(), end(1008))
+      assert.strictEqual(scrollTop(), end(1008))
     }))
 
   it.effect("keeps the first visible row in place as an offscreen row grows under whole-pixel scroll rounding", () =>
@@ -1174,9 +1173,9 @@ describe("VirtualList in a document", { concurrent: false }, () => {
             tall.size += grow
             notify(item(15))
             yield* tick
-            Assert.closeTo(item(8).getBoundingClientRect().top, initialTop, 1)
+            assert.closeTo(item(8).getBoundingClientRect().top, initialTop, 1)
           }
-          Assert.strictEquals(events.at(-1)?.atEnd, false)
+          assert.strictEqual(events.at(-1)?.atEnd, false)
           if (grow === 2) return
 
           scrollTo(scrollTop() - 20)
@@ -1185,7 +1184,7 @@ describe("VirtualList in a document", { concurrent: false }, () => {
           tall.size += 4
           notify(item(15))
           yield* tick
-          Assert.closeTo(item(7).getBoundingClientRect().top, movedTop, 1)
+          assert.closeTo(item(7).getBoundingClientRect().top, movedTop, 1)
 
           const viewport = document.querySelector<HTMLElement>(".viewport")!
           scrollTo(viewport.scrollHeight - viewport.clientHeight - 20)
@@ -1193,8 +1192,8 @@ describe("VirtualList in a document", { concurrent: false }, () => {
           tall.size += 40
           notify(item(15))
           yield* tick
-          Assert.closeTo(scrollTop(), viewport.scrollHeight - viewport.clientHeight, 1)
-          Assert.strictEquals(events.at(-1)?.atEnd, true)
+          assert.closeTo(scrollTop(), viewport.scrollHeight - viewport.clientHeight, 1)
+          assert.strictEqual(events.at(-1)?.atEnd, true)
         }))
       }
     }))
@@ -1213,7 +1212,7 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       tall.size = 30
       notify(item(5))
       yield* tick
-      Assert.closeTo(item(7).getBoundingClientRect().top, visibleTop, 1)
+      assert.closeTo(item(7).getBoundingClientRect().top, visibleTop, 1)
     }))
 
   it.effect("keeps repeated sub-0.5px scrolls when a layout sync runs before each scroll event", () =>
@@ -1228,7 +1227,7 @@ describe("VirtualList in a document", { concurrent: false }, () => {
         list.append(document.createComment(""))
         yield* tick
       }
-      Assert.closeTo(scrollTop(), 100 + 2 / 3, 0.01)
+      assert.closeTo(scrollTop(), 100 + 2 / 3, 0.01)
     }))
 
   it.effect("keeps following the end across delayed follow events and clamps in either callback order", () =>
@@ -1257,8 +1256,8 @@ describe("VirtualList in a document", { concurrent: false }, () => {
             yield* tick
             notify(footer)
             yield* tick
-            Assert.strictEquals(scrollTop(), limit(268))
-            Assert.equals(events.filter((event) => !event.atEnd), [])
+            assert.strictEqual(scrollTop(), limit(268))
+            assert.deepStrictEqual(events.filter((event) => !event.atEnd), [])
             setTrailing(48)
             scrollTo(limit(48))
             yield* tick
@@ -1276,17 +1275,17 @@ describe("VirtualList in a document", { concurrent: false }, () => {
             relayout()
           }
           yield* tick
-          Assert.strictEquals(scrollTop(), limit(208))
-          Assert.equals(events.filter((event) => !event.atEnd), [])
+          assert.strictEqual(scrollTop(), limit(208))
+          assert.deepStrictEqual(events.filter((event) => !event.atEnd), [])
 
           if (order === "scroll") return
           yield* next
-          Assert.strictEquals(scrollTop(), 500 * itemSize)
+          assert.strictEqual(scrollTop(), 500 * itemSize)
           viewport.dispatchEvent(new Event("pointerdown"))
           setTrailing(268)
           notify(footer)
           yield* tick
-          Assert.strictEquals(scrollTop(), 500 * itemSize)
+          assert.strictEqual(scrollTop(), 500 * itemSize)
         }))
       }
     }))
@@ -1330,7 +1329,7 @@ describe("VirtualList in a document", { concurrent: false }, () => {
           viewport.dispatchEvent(new Event("wheel"))
           scrollTo(limit(48) - 20)
           yield* finish
-          Assert.strictEquals(scrollTop(), limit(48) - 20)
+          assert.strictEqual(scrollTop(), limit(48) - 20)
 
           scrollTo(limit(48))
           yield* tick
@@ -1338,9 +1337,9 @@ describe("VirtualList in a document", { concurrent: false }, () => {
           scrollTo(limit(48) - 20)
           setTrailing(68)
           notify(footer)
-          Assert.strictEquals(scrollTop(), limit(48) - 20)
+          assert.strictEqual(scrollTop(), limit(48) - 20)
           yield* finish
-          Assert.strictEquals(scrollTop(), limit(68))
+          assert.strictEqual(scrollTop(), limit(68))
 
           viewport.dispatchEvent(new Event("wheel"))
           setTrailing(108)
@@ -1353,8 +1352,8 @@ describe("VirtualList in a document", { concurrent: false }, () => {
             relayout()
           }
           yield* tick
-          Assert.strictEquals(scrollTop(), limit(68) - 20)
-          Assert.strictEquals(events.at(-1)?.atEnd, false)
+          assert.strictEqual(scrollTop(), limit(68) - 20)
+          assert.strictEqual(events.at(-1)?.atEnd, false)
 
           if (!nativeScrollEnd) return
           scrollTo(limit(108))
@@ -1365,8 +1364,8 @@ describe("VirtualList in a document", { concurrent: false }, () => {
           notify(footer)
           relayout()
           yield* tick
-          Assert.strictEquals(scrollTop(), limit(108) - 20)
-          Assert.strictEquals(events.at(-1)?.atEnd, false)
+          assert.strictEqual(scrollTop(), limit(108) - 20)
+          assert.strictEqual(events.at(-1)?.atEnd, false)
         }))
       }
     }))

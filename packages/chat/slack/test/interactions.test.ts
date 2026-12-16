@@ -6,7 +6,7 @@
  */
 import * as SlackChat from "@effect/chat-slack/SlackChat"
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import * as Chat from "effect/chat/Chat"
 import type { ChatError } from "effect/chat/ChatError"
 import * as ChatInteraction from "effect/chat/ChatInteraction"
@@ -17,7 +17,6 @@ import * as HttpRouter from "effect/http/HttpRouter"
 import * as Layer from "effect/Layer"
 import * as Option from "effect/Option"
 import * as Redacted from "effect/Redacted"
-import { Assert } from "effect/testing"
 import { appId, authTest, channel, commandFields, makeFake, responseUrl, slackLayer, team } from "./utils.ts"
 
 const join = "\u241F"
@@ -52,17 +51,17 @@ describe("normalizeInteraction", () => {
   const normalize = (payload: unknown) => SlackChat.normalizeInteraction(payload, { teamId: team })
 
   it("ignores what the adapter did not build", () => {
-    Assert.isTrue(Option.isNone(normalize(click({ type: "button", action_id: join + "0", url: "https://x.test" }))))
-    Assert.isNone(normalize(click({ type: "button", action_id: "go", block_id: "theirs" })))
-    Assert.isNone(normalize(submit("theirs", {})))
+    assert.isTrue(Option.isNone(normalize(click({ type: "button", action_id: join + "0", url: "https://x.test" }))))
+    assert.isTrue(Option.isNone(normalize(click({ type: "button", action_id: "go", block_id: "theirs" }))))
+    assert.isTrue(Option.isNone(normalize(submit("theirs", {}))))
   })
 
   it("gives a click on a thread's root the channel, and a raw payload without the token", () => {
     const event = Option.getOrThrow(
       normalize(click({ type: "button", action_id: "go" }, { thread_ts: "1794600001.000100" }))
     )
-    Assert.strictEquals(event.thread.id, `${team}/${channel}`)
-    Assert.isFalse("token" in (event.raw as object))
+    assert.strictEqual(event.thread.id, `${team}/${channel}`)
+    assert.isFalse("token" in (event.raw as object))
   })
 
   it("gives a submit the consumer's metadata, which may hold the join, and own keys only", () => {
@@ -78,12 +77,12 @@ describe("normalizeInteraction", () => {
       }).replace(`"proto"`, `"__proto__"`)
     )
     const event = Option.getOrThrow(normalize(submit(packed, values)))
-    Assert.strictEquals(event._tag, "ModalSubmitted")
+    assert.strictEqual(event._tag, "ModalSubmitted")
     if (event._tag !== "ModalSubmitted") return
-    Assert.strictEquals(event.metadata, metadata)
-    Assert.isTrue(Object.hasOwn(event.values, "__proto__"))
-    Assert.strictEquals(event.values["__proto__"], "own")
-    Assert.equals(Object.keys(event.values).sort(), ["__proto__", "pick"])
+    assert.strictEqual(event.metadata, metadata)
+    assert.isTrue(Object.hasOwn(event.values, "__proto__"))
+    assert.strictEqual(event.values["__proto__"], "own")
+    assert.deepStrictEqual(Object.keys(event.values).sort(), ["__proto__", "pick"])
   })
 })
 
@@ -136,8 +135,8 @@ describe("SlackChat.interaction", () => {
       handler.submit = () => Effect.as(Effect.never, ChatInteraction.close)
       handler.click = () => Effect.as(Effect.never, ChatInteraction.ack)
       const late = yield* interact(fake, handler, submit(packed, {}))
-      Assert.equals(late, ChatInteraction.Late.make({}))
-      Assert.isUndefined(yield* interact(fake, handler, click({ type: "button", action_id: "go" })))
+      assert.deepStrictEqual(late, ChatInteraction.Late.make({}))
+      assert.isUndefined(yield* interact(fake, handler, click({ type: "button", action_id: "go" })))
     }))
 
   // Keep validation and API error mapping independent of the handler's wall-clock deadline.
@@ -146,8 +145,8 @@ describe("SlackChat.interaction", () => {
       const fake = makeFake({ "auth.test": authTest, "views.open": { ok: false, error: "expired_trigger_id" } })
       const handler = recording()
       handler.click = () => Effect.succeed(ChatInteraction.OpenModal.make({ modal }))
-      Assert.isUndefined(yield* interact(fake, handler, click({ type: "button", action_id: "go" })))
-      Assert.equals(
+      assert.isUndefined(yield* interact(fake, handler, click({ type: "button", action_id: "go" })))
+      assert.deepStrictEqual(
         handler.refused.map((error) => [error.op, error.reason._tag, error.reason.detail]),
         [["openModal", "NotFound", "interaction_expired"]]
       )
@@ -177,13 +176,13 @@ describe("followUp", () => {
         )
       for (const url of ["https://hooks.slack.com.evil.test/commands/1", responseUrl.replace("https:", "http:")]) {
         const error = yield* failure(url)
-        Assert.equals([error.op, error.reason._tag, error.reason.detail], [
+        assert.deepStrictEqual([error.op, error.reason._tag, error.reason.detail], [
           "followUp",
           "InvalidRequest",
           "invalid_response_url"
         ])
       }
-      Assert.strictEquals(fake.called("response_url").length, 0)
+      assert.strictEqual(fake.called("response_url").length, 0)
     }))
 })
 
@@ -247,12 +246,12 @@ describe("layerInteractivity", () => {
       const form = (text: string) =>
         [...Object.entries(commandFields("/deploy", text)), ["text", "second"]] as Array<[string, string]>
       const answered = yield* send(undefined, { form: form("first") })
-      Assert.strictEquals(answered.status, 200)
-      Assert.propertyEquals(yield* Effect.promise(() => answered.json()), "response_type", "in_channel")
-      Assert.equals(seen, ["first"])
+      assert.strictEqual(answered.status, 200)
+      assert.propertyVal(yield* Effect.promise(() => answered.json()), "response_type", "in_channel")
+      assert.deepStrictEqual(seen, ["first"])
 
       handler.command = () => Effect.as(Effect.never, ChatInteraction.ack)
-      Assert.strictEquals((yield* send(undefined, { form: form("late") })).status, 503)
+      assert.strictEqual((yield* send(undefined, { form: form("late") })).status, 503)
       yield* dispose
     }))
 
@@ -262,13 +261,13 @@ describe("layerInteractivity", () => {
       const { dispose, send } = serve(handler)
       handler.submit = () => Effect.succeed(ChatInteraction.errors({ field: "Too short" }))
       const errors = yield* send(submit(packed, {}))
-      Assert.strictEquals(errors.status, 200)
-      Assert.equals(yield* Effect.promise(() => errors.json()), {
+      assert.strictEqual(errors.status, 200)
+      assert.deepStrictEqual(yield* Effect.promise(() => errors.json()), {
         response_action: "errors",
         errors: { field: "Too short" }
       })
 
-      Assert.strictEquals((yield* send(submit(packed, {}), { signature: "v0=00" })).status, 401)
+      assert.strictEqual((yield* send(submit(packed, {}), { signature: "v0=00" })).status, 401)
       yield* dispose
     }))
 })

@@ -1,8 +1,7 @@
 // @vitest-environment happy-dom
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Context, Deferred, Effect, Layer, Schema, SchemaGetter } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import { Assert } from "effect/testing"
 import { Command, Component, Feature, Query, Route, Router, UiSchema } from "effect/ui"
 import { BrowserHost, Html, HtmlHydrate, HtmlServer } from "effect/ui/html"
 
@@ -639,19 +638,19 @@ describe("history restore of a page whose hydration hasn't settled", {
         const back = Effect.suspend(() => {
           history.go(-1)
           const entry = JSON.stringify(history.current().state)
-          Assert.notIncludes(entry, "secret-token")
+          assert.notInclude(entry, "secret-token")
           return Effect.as(tick, entry)
         })
-        Assert.equals(values(), ["secret-token", "secret-token"])
+        assert.deepStrictEqual(values(), ["secret-token", "secret-token"])
         yield* away
         yield* open
         yield* tick
         yield* back
-        Assert.equals(values(), ["client", "client"])
+        assert.deepStrictEqual(values(), ["client", "client"])
         yield* away
         const entry = yield* back
-        Assert.strictEquals(entry.includes("filtered"), saved === "filtered")
-        Assert.equals(values(), [saved, saved])
+        assert.strictEqual(entry.includes("filtered"), saved === "filtered")
+        assert.deepStrictEqual(values(), [saved, saved])
       }).pipe(
         Effect.scoped,
         Effect.provide(Router.make({ routes: Routes, history }))
@@ -697,13 +696,13 @@ describe("history restore of a page whose hydration hasn't settled", {
         yield* tick
         history.go(-1)
         const entry = JSON.stringify(history.current().state)
-        Assert.notIncludes(entry, "\"server\"")
-        if (saved === undefined) Assert.notIncludes(entry, `"${path}":"`)
-        else Assert.includes(entry, `"${path}":"${saved}"`)
+        assert.notInclude(entry, "\"server\"")
+        if (saved === undefined) assert.notInclude(entry, `"${path}":"`)
+        else assert.include(entry, `"${path}":"${saved}"`)
         yield* tick
         yield* open
         yield* tick
-        Assert.strictEquals(app.querySelector("input")!.value, shown)
+        assert.strictEqual(app.querySelector("input")!.value, shown)
       }).pipe(
         Effect.scoped,
         Effect.provide(Router.make({ routes: Routes, history }))
@@ -716,20 +715,20 @@ describe("history restore of a page whose hydration hasn't settled", {
     const settled: Array<[string, boolean]> = []
     return Effect.gen(function*() {
       const { open, root } = yield* visit("late form")
-      Assert.equals(settled, [])
+      assert.deepStrictEqual(settled, [])
       yield* open
       yield* tick
-      Assert.equals(settled, [["initial", true]])
+      assert.deepStrictEqual(settled, [["initial", true]])
       root.send(Msg.Go())
       yield* tick
       const latch = yield* Deferred.make<void>()
       gate = Deferred.await(latch)
       history.go(-1)
       yield* tick
-      Assert.equals(settled, [["initial", true], ["push", false]])
+      assert.deepStrictEqual(settled, [["initial", true], ["push", false]])
       yield* Deferred.succeed(latch, undefined)
       yield* tick
-      Assert.equals(settled, [["initial", true], ["push", false], [
+      assert.deepStrictEqual(settled, [["initial", true], ["push", false], [
         "pop",
         true
       ]])
@@ -752,12 +751,12 @@ describe("history restore of a page whose hydration hasn't settled", {
     return Effect.gen(function*() {
       ran.length = 0
       const { root } = yield* visit("init commands", true)
-      Assert.equals(ran, ["always", "once"])
+      assert.deepStrictEqual(ran, ["always", "once"])
       root.send(Msg.Go())
       yield* tick
       history.go(-1)
       yield* tick
-      Assert.equals(ran, ["always", "once", "always"])
+      assert.deepStrictEqual(ran, ["always", "once", "always"])
     }).pipe(
       Effect.scoped,
       Effect.provide(Router.make({ routes: Routes, history }))
@@ -768,12 +767,12 @@ describe("history restore of a page whose hydration hasn't settled", {
     const history = Router.memoryHistory("/")
     return Effect.gen(function*() {
       const { app, root } = yield* visit("excluded slow side")
-      Assert.strictEquals(app.querySelector("input")!.value, "server")
+      assert.strictEqual(app.querySelector("input")!.value, "server")
       root.send(Msg.Go())
       yield* tick
       history.go(-1)
       yield* tick
-      Assert.strictEquals(app.querySelector("input")!.value, "client")
+      assert.strictEqual(app.querySelector("input")!.value, "client")
     }).pipe(
       Effect.scoped,
       Effect.provide(Router.make({ routes: Routes, history }))
@@ -792,7 +791,7 @@ describe("history restore of a page whose hydration hasn't settled", {
         yield* tick
         yield* open
         yield* tick
-        Assert.strictEquals(app.querySelector("input")!.value, "server")
+        assert.strictEqual(app.querySelector("input")!.value, "server")
       }).pipe(
         Effect.scoped,
         Effect.provide(Router.make({ routes: Routes, history }))
@@ -812,7 +811,7 @@ describe("history restore of a page whose hydration hasn't settled", {
       yield* tick
       root.send(Msg.Go())
       yield* tick
-      Assert.isTrue(interrupted)
+      assert.isTrue(interrupted)
     }).pipe(
       Effect.scoped,
       Effect.provide(Router.make({ routes: Routes, history }))
@@ -827,7 +826,7 @@ describe("history restore of a page whose hydration hasn't settled", {
       yield* tick
       history.go(-1)
       yield* tick
-      Assert.strictEquals(app.querySelector("input")!.value, "server")
+      assert.strictEqual(app.querySelector("input")!.value, "server")
     }).pipe(
       Effect.scoped,
       Effect.provide(Router.make({ routes: Routes, history }))
@@ -848,7 +847,7 @@ describe("history restore of a page whose hydration hasn't settled", {
         yield* tick
         yield* open
         yield* tick
-        Assert.strictEquals(app.querySelector("input")!.value, "server")
+        assert.strictEqual(app.querySelector("input")!.value, "server")
       }).pipe(
         Effect.scoped,
         Effect.provide(Router.make({ routes: Routes, history }))
@@ -860,10 +859,10 @@ describe("history restore of a page whose hydration hasn't settled", {
     const history = Router.memoryHistory("/")
     return Effect.gen(function*() {
       const { app } = yield* visit("excluded late settings", true)
-      Assert.notIncludes(app.innerHTML, "input")
+      assert.notInclude(app.innerHTML, "input")
       app.querySelector("button")!.click()
       yield* tick
-      Assert.strictEquals(app.querySelector("input")!.value, "server")
+      assert.strictEqual(app.querySelector("input")!.value, "server")
     }).pipe(
       Effect.scoped,
       Effect.provide(Router.make({ routes: Routes, history }))
@@ -874,7 +873,7 @@ describe("history restore of a page whose hydration hasn't settled", {
     const history = Router.memoryHistory("/")
     return Effect.gen(function*() {
       const { app, open, root } = yield* visit("late settings", false)
-      Assert.notIncludes(app.innerHTML, "input")
+      assert.notInclude(app.innerHTML, "input")
       root.send(Msg.Go())
       yield* tick
       yield* open
@@ -882,7 +881,7 @@ describe("history restore of a page whose hydration hasn't settled", {
       yield* tick
       app.querySelector("button")!.click()
       yield* tick
-      Assert.strictEquals(app.querySelector("input")!.value, "client")
+      assert.strictEqual(app.querySelector("input")!.value, "client")
     }).pipe(
       Effect.scoped,
       Effect.provide(Router.make({ routes: Routes, history }))
@@ -907,7 +906,7 @@ describe("history restore of a page whose hydration hasn't settled", {
       app.querySelector("button")!.click()
       yield* tick
       // The first entry saved the bound child by path, and the push that closed its waiting parent carried it on.
-      Assert.strictEquals(app.querySelector("input")!.value, "server")
+      assert.strictEqual(app.querySelector("input")!.value, "server")
     }).pipe(
       Effect.scoped,
       Effect.provide(Router.make({ routes: Routes, history }))
@@ -935,13 +934,13 @@ describe("history restore of a page whose hydration hasn't settled", {
       yield* tick
       // The push settles without waiting for the superseded Back to decode.
       const pushed = ["initial 0", "push 1", "push 3"]
-      Assert.equals(settled, pushed)
+      assert.deepStrictEqual(settled, pushed)
       yield* Deferred.succeed(latch, undefined)
       yield* tick
-      Assert.equals(settled, pushed)
+      assert.deepStrictEqual(settled, pushed)
       history.go(-1)
       yield* tick
-      Assert.strictEquals(app.querySelector("input")!.value, "typed")
+      assert.strictEqual(app.querySelector("input")!.value, "typed")
     }).pipe(
       Effect.scoped,
       Effect.provide(Router.make({
@@ -984,7 +983,7 @@ describe("history restore of a page whose hydration hasn't settled", {
         yield* Deferred.succeed(latch, undefined)
         history.go(-1)
         yield* tick
-        Assert.equals(fields().map((field) => field.value), typed)
+        assert.deepStrictEqual(fields().map((field) => field.value), typed)
       }).pipe(
         Effect.scoped,
         Effect.provide(Router.make({ routes: Routes, history }))
@@ -1027,7 +1026,7 @@ describe("history restore of a page whose hydration hasn't settled", {
         yield* go(Msg.Go())
         yield* Deferred.succeed(latch, undefined)
         yield* back
-        Assert.equals(fields().map((field) => field.value), typed)
+        assert.deepStrictEqual(fields().map((field) => field.value), typed)
       }).pipe(
         Effect.scoped,
         Effect.provide(Router.make({ routes: Routes, history }))
@@ -1060,7 +1059,7 @@ describe("history restore of a page whose hydration hasn't settled", {
         yield* Deferred.succeed(latch, undefined)
         history.go(-1)
         yield* tick
-        Assert.strictEquals(app.querySelector("input")!.value, "subject")
+        assert.strictEqual(app.querySelector("input")!.value, "subject")
       }).pipe(
         Effect.scoped,
         Effect.provide(Router.make({ routes: Routes, history }))
@@ -1081,7 +1080,7 @@ describe("history restore of a page whose hydration hasn't settled", {
       yield* tick
       yield* open
       yield* tick
-      Assert.strictEquals(app.querySelector("input")!.value, "client")
+      assert.strictEqual(app.querySelector("input")!.value, "client")
     }).pipe(
       Effect.scoped,
       Effect.provide(Router.make({ routes: Routes, history }))
@@ -1095,23 +1094,23 @@ describe("history restore of a page whose hydration hasn't settled", {
       return Effect.gen(function*() {
         const { app, root } = yield* visit("late owner", true)
         const shown = () => app.querySelector("p")?.textContent
-        Assert.strictEquals(shown(), "collected 1")
+        assert.strictEqual(shown(), "collected 1")
         root.send(Msg.Go())
         yield* tick
         const latch = yield* Deferred.make<void>()
         gate = Deferred.await(latch)
         history.go(-1)
         yield* tick
-        Assert.strictEquals(shown(), "collected 1")
+        assert.strictEqual(shown(), "collected 1")
         app.querySelector("button")!.click()
         yield* tick
-        Assert.strictEquals(shown(), "collected 1")
+        assert.strictEqual(shown(), "collected 1")
         yield* Deferred.succeed(latch, undefined)
         yield* tick
         yield* tick
         // The hidden reader is reconciled once, when nothing waits.
-        Assert.isNull(app.querySelector("span"))
-        Assert.strictEquals(shown(), "collected 2")
+        assert.isNull(app.querySelector("span"))
+        assert.strictEqual(shown(), "collected 2")
       }).pipe(
         Effect.scoped,
         Effect.provide(Router.make({ routes: Routes, history }))
@@ -1130,14 +1129,14 @@ describe("history restore of a page whose hydration hasn't settled", {
       gate = Deferred.await(latch)
       history.go(-1)
       yield* tick
-      Assert.strictEquals(shown(), "collected 1")
+      assert.strictEqual(shown(), "collected 1")
       app.querySelector("button")!.click()
       yield* tick
-      Assert.isNull(app.querySelector("span"))
-      Assert.strictEquals(shown(), "collected 2")
+      assert.isNull(app.querySelector("span"))
+      assert.strictEqual(shown(), "collected 2")
       yield* Deferred.succeed(latch, undefined)
       yield* tick
-      Assert.strictEquals(shown(), "collected 2")
+      assert.strictEqual(shown(), "collected 2")
     }).pipe(
       Effect.scoped,
       Effect.provide(Router.make({ routes: Routes, history }))
@@ -1156,7 +1155,7 @@ describe("history restore of a page whose hydration hasn't settled", {
       yield* tick
       history.go(-1)
       yield* tick
-      Assert.strictEquals(app.querySelector("input")!.value, "typed")
+      assert.strictEqual(app.querySelector("input")!.value, "typed")
     }).pipe(
       Effect.scoped,
       Effect.provide(Router.make({ routes: Routes, history }))
@@ -1175,7 +1174,7 @@ describe("history restore of a page whose hydration hasn't settled", {
       yield* tick
       history.go(-1)
       yield* tick
-      Assert.strictEquals(app.querySelector("input")!.value, "")
+      assert.strictEqual(app.querySelector("input")!.value, "")
     }).pipe(
       Effect.scoped,
       Effect.provide(Router.make({ routes: Routes, history }))
@@ -1194,7 +1193,7 @@ describe("history restore of a page whose hydration hasn't settled", {
       yield* tick
       root.send(DeskMsg.Show({ editor: "open" }))
       yield* tick
-      Assert.strictEquals(draft(), "client")
+      assert.strictEqual(draft(), "client")
     }).pipe(
       Effect.scoped,
       Effect.provide(Router.make({ routes: Routes, history }))
@@ -1216,7 +1215,7 @@ describe("history restore of a page whose hydration hasn't settled", {
       yield* tick
       yield* open
       yield* tick
-      Assert.strictEquals(draft(), "client")
+      assert.strictEqual(draft(), "client")
     }).pipe(
       Effect.scoped,
       Effect.provide(Router.make({ routes: Routes, history }))
@@ -1235,7 +1234,7 @@ describe("history restore of a page whose hydration hasn't settled", {
       yield* tick
       root.send(DeskMsg.Show({ editor: "open" }))
       yield* tick
-      Assert.strictEquals(draft(), "server")
+      assert.strictEqual(draft(), "server")
     }).pipe(
       Effect.scoped,
       Effect.provide(Router.make({ routes: Routes, history }))
@@ -1253,7 +1252,7 @@ describe("history restore of a page whose hydration hasn't settled", {
       yield* tick
       root.send(true)
       yield* tick
-      Assert.strictEquals(draft(), "client")
+      assert.strictEqual(draft(), "client")
     }).pipe(
       Effect.scoped,
       Effect.provide(Router.make({ routes: Routes, history }))
@@ -1271,12 +1270,12 @@ describe("history restore of a page whose hydration hasn't settled", {
       yield* tick
       root.send(true)
       yield* tick
-      Assert.strictEquals(draft(), "server")
+      assert.strictEqual(draft(), "server")
       root.send(false)
       yield* tick
       root.send(true)
       yield* tick
-      Assert.strictEquals(draft(), "client")
+      assert.strictEqual(draft(), "client")
     }).pipe(
       Effect.scoped,
       Effect.provide(Router.make({ routes: Routes, history }))
@@ -1340,7 +1339,7 @@ describe("history restore of a page whose hydration hasn't settled", {
           HtmlServer.renderToHtml(App, props),
           false
         )
-        Assert.equals(
+        assert.deepStrictEqual(
           (state["/App/HeldQueryForm[f]"] as any).queries,
           { tab: ["{}", 2] }
         )
@@ -1353,7 +1352,7 @@ describe("history restore of a page whose hydration hasn't settled", {
         yield* tick
         history.go(-1)
         yield* tick
-        Assert.strictEquals(
+        assert.strictEqual(
           app.querySelector("p")!.textContent,
           "server:billing"
         )
@@ -1442,7 +1441,7 @@ describe("history restore of a page whose hydration hasn't settled", {
           yield* Effect.addFinalizer(() => Effect.sync(() => app.remove()))
           const root = yield* BrowserHost.mountEffect(App, Router.props(Routes), app)
           yield* tick
-          Assert.strictEquals(app.querySelector("p")!.textContent, "first")
+          assert.strictEqual(app.querySelector("p")!.textContent, "first")
           root.send(Msg.Go())
           yield* tick
           value = "second"
@@ -1451,18 +1450,18 @@ describe("history restore of a page whose hydration hasn't settled", {
           if (outcome === "succeeds") {
             yield* Deferred.succeed(layerGate, undefined)
             yield* tick
-            Assert.strictEquals(app.querySelector("p")!.textContent, "first")
+            assert.strictEqual(app.querySelector("p")!.textContent, "first")
           } else {
             yield* Deferred.fail(layerGate, "boom")
             yield* tick
           }
           root.send(Msg.Next())
           yield* tick
-          Assert.strictEquals(app.querySelector("span")!.textContent, "outer-loading")
+          assert.strictEqual(app.querySelector("span")!.textContent, "outer-loading")
           if (outcome === "succeeds") {
             yield* Deferred.succeed(fetchGate, undefined)
             yield* tick
-            Assert.strictEquals(app.querySelector("p")!.textContent, "second")
+            assert.strictEqual(app.querySelector("p")!.textContent, "second")
           }
         }).pipe(
           Effect.scoped,

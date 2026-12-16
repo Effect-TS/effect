@@ -2,7 +2,7 @@ import * as NodeSdk from "@effect/opentelemetry/NodeSdk"
 import * as OtelLogger from "@effect/opentelemetry/OtelLogger"
 import * as OtelTracer from "@effect/opentelemetry/OtelTracer"
 import * as Resource from "@effect/opentelemetry/Resource"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import * as OtelApi from "@opentelemetry/api"
 import { SeverityNumber } from "@opentelemetry/api"
 import { AsyncLocalStorageContextManager } from "@opentelemetry/context-async-hooks"
@@ -15,7 +15,7 @@ import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as References from "effect/References"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 import * as Tracer from "effect/Tracer"
 import * as Version from "effect/Version"
 
@@ -31,9 +31,9 @@ describe("Logger", () => {
     return Effect.gen(function*() {
       yield* Effect.log("test")
       const record = exporter.getFinishedLogRecords()[0]!
-      Assert.strictEquals(record.instrumentationScope.name, "effect")
-      Assert.strictEquals(record.instrumentationScope.version, Version.getCurrentVersion())
-      Assert.equals(record.resource.attributes, {
+      assert.strictEqual(record.instrumentationScope.name, "effect")
+      assert.strictEqual(record.instrumentationScope.version, Version.getCurrentVersion())
+      assert.deepStrictEqual(record.resource.attributes, {
         "service.name": "env-service",
         "telemetry.sdk.name": "@effect/opentelemetry",
         "telemetry.sdk.language": "nodejs",
@@ -70,12 +70,11 @@ describe("Logger", () => {
       )
 
       const attributes = exporter.getFinishedLogRecords()[0]!.attributes
-      Assert.strictEquals(attributes["effect.fiberId"], fiber.id)
-      Assert.strictEquals(attributes["effect.log_span.op"], 5)
-      Assert.strictEquals(attributes["exception.type"], "TypeError")
-      Assert.strictEquals(attributes["exception.message"], "cause message")
-      Assert.isString(attributes["exception.stacktrace"])
-      Assert.includes(attributes["exception.stacktrace"], "nested failure")
+      assert.strictEqual(attributes["effect.fiberId"], fiber.id)
+      assert.strictEqual(attributes["effect.log_span.op"], 5)
+      assert.strictEqual(attributes["exception.type"], "TypeError")
+      assert.strictEqual(attributes["exception.message"], "cause message")
+      assert.include(attributes["exception.stacktrace"], "nested failure")
     }).pipe(Effect.provide(makeTestLayer(exporter)))
   })
 
@@ -93,7 +92,7 @@ describe("Logger", () => {
       yield* Effect.exit(
         Effect.scoped(Layer.build(OtelLogger.layerLoggerProvider(processor)).pipe(Effect.provide(Resource.layerEmpty)))
       )
-      Assert.strictEquals(shutdowns, 1)
+      assert.strictEqual(shutdowns, 1)
     }))
 
   describe("provided", () => {
@@ -111,11 +110,11 @@ describe("Logger", () => {
         yield* Effect.log("test").pipe(
           Effect.repeat({ times: 9 })
         )
-        Assert.strictEquals((exporter.getFinishedLogRecords()).length, 10)
+        assert.lengthOf(exporter.getFinishedLogRecords(), 10)
         const log = exporter.getFinishedLogRecords()[0]!
-        Assert.isUndefined(log.spanContext)
-        Assert.isUndefined(log.attributes.traceId)
-        Assert.isUndefined(log.attributes.spanId)
+        assert.isUndefined(log.spanContext)
+        assert.isUndefined(log.attributes.traceId)
+        assert.isUndefined(log.attributes.spanId)
       }).pipe(Effect.provide(TracingLayer)))
 
     it.effect("maps Effect LogLevel to OTel SeverityNumber spec values", () => {
@@ -136,12 +135,12 @@ describe("Logger", () => {
         const records = severityExporter.getFinishedLogRecords()
         const byText = Object.fromEntries(records.map((r) => [r.severityText, r.severityNumber]))
 
-        Assert.strictEquals(byText.Trace, SeverityNumber.TRACE)
-        Assert.strictEquals(byText.Debug, SeverityNumber.DEBUG)
-        Assert.strictEquals(byText.Info, SeverityNumber.INFO)
-        Assert.strictEquals(byText.Warn, SeverityNumber.WARN)
-        Assert.strictEquals(byText.Error, SeverityNumber.ERROR)
-        Assert.strictEquals(byText.Fatal, SeverityNumber.FATAL)
+        assert.strictEqual(byText.Trace, SeverityNumber.TRACE)
+        assert.strictEqual(byText.Debug, SeverityNumber.DEBUG)
+        assert.strictEqual(byText.Info, SeverityNumber.INFO)
+        assert.strictEqual(byText.Warn, SeverityNumber.WARN)
+        assert.strictEqual(byText.Error, SeverityNumber.ERROR)
+        assert.strictEqual(byText.Fatal, SeverityNumber.FATAL)
       }).pipe(
         Effect.provide(SeverityLayer.pipe(Layer.provideMerge(Layer.succeed(References.MinimumLogLevel, "Trace"))))
       )
@@ -181,16 +180,16 @@ describe("Logger", () => {
 
         const logs = logExporter.getFinishedLogRecords()
         const spans = spanExporter.getFinishedSpans()
-        Assert.strictEquals(logs.length, 1)
-        Assert.strictEquals(spans.length, 1)
+        assert.lengthOf(logs, 1)
+        assert.lengthOf(spans, 1)
         const log = logs[0]!
         const span = spans[0]!
 
-        Assert.equals(log.hrTime, [0, 1_000_000])
-        Assert.equals(log.hrTimeObserved, expectedTime)
-        Assert.equals(log.hrTimeObserved, span.startTime)
-        Assert.strictEquals(log.attributes.spanId, span.spanContext().spanId)
-        Assert.strictEquals(log.attributes.traceId, span.spanContext().traceId)
+        assert.deepStrictEqual(log.hrTime, [0, 1_000_000])
+        assert.deepStrictEqual(log.hrTimeObserved, expectedTime)
+        assert.deepStrictEqual(log.hrTimeObserved, span.startTime)
+        assert.strictEqual(log.attributes.spanId, span.spanContext().spanId)
+        assert.strictEqual(log.attributes.traceId, span.spanContext().traceId)
       }).pipe(
         Effect.provide(TracingLayer),
         Effect.provideService(Clock.Clock, skewedClock)
@@ -214,9 +213,9 @@ describe("Logger", () => {
 
         const log = logExporter.getFinishedLogRecords()[0]!
         const span = spanExporter.getFinishedSpans()[0]!
-        Assert.strictEquals(log.attributes.traceId, span.spanContext().traceId)
-        Assert.strictEquals(log.attributes.spanId, span.spanContext().spanId)
-        Assert.equals(log.spanContext, span.spanContext())
+        assert.strictEqual(log.attributes.traceId, span.spanContext().traceId)
+        assert.strictEqual(log.attributes.spanId, span.spanContext().spanId)
+        assert.deepStrictEqual(log.spanContext, span.spanContext())
       }).pipe(Effect.provide(TracingLayer))
     })
 
@@ -237,11 +236,11 @@ describe("Logger", () => {
           }))
         )
         const log = logExporter.getFinishedLogRecords()[0]!
-        Assert.strictEquals(log.spanContext?.traceId, traceId)
-        Assert.strictEquals(log.spanContext?.spanId, spanId)
-        Assert.strictEquals(log.spanContext?.traceFlags, 0x02)
-        Assert.strictEquals(log.spanContext?.traceState?.serialize(), "vendor=value")
-        Assert.isTrue(log.spanContext?.isRemote)
+        assert.strictEqual(log.spanContext?.traceId, traceId)
+        assert.strictEqual(log.spanContext?.spanId, spanId)
+        assert.strictEqual(log.spanContext?.traceFlags, 0x02)
+        assert.strictEqual(log.spanContext?.traceState?.serialize(), "vendor=value")
+        assert.isTrue(log.spanContext?.isRemote)
       }).pipe(Effect.provide(makeTestLayer(logExporter)))
     })
 
@@ -263,12 +262,12 @@ describe("Logger", () => {
               yield* Effect.log("ambient")
               yield* Effect.log("effect").pipe(Effect.withParentSpan(effectSpan))
               const logs = logExporter.getFinishedLogRecords()
-              Assert.strictEquals(logs.length, 2)
-              Assert.equals(logs[0]!.spanContext, ambientSpan)
-              Assert.isUndefined(logs[0]!.attributes.traceId)
-              Assert.isUndefined(logs[0]!.attributes.spanId)
-              Assert.strictEquals(logs[1]!.spanContext?.traceId, effectSpan.traceId)
-              Assert.strictEquals(logs[1]!.spanContext?.spanId, effectSpan.spanId)
+              assert.lengthOf(logs, 2)
+              assert.deepStrictEqual(logs[0]!.spanContext, ambientSpan)
+              assert.isUndefined(logs[0]!.attributes.traceId)
+              assert.isUndefined(logs[0]!.attributes.spanId)
+              assert.strictEqual(logs[1]!.spanContext?.traceId, effectSpan.traceId)
+              assert.strictEqual(logs[1]!.spanContext?.spanId, effectSpan.spanId)
             }).pipe(Effect.provide(makeTestLayer(logExporter)))
           ))
       } finally {
@@ -290,7 +289,7 @@ describe("Logger", () => {
     it.effect("withSpan", () =>
       Effect.gen(function*() {
         yield* Effect.log("test")
-        Assert.strictEquals((exporter.getFinishedLogRecords()).length, 0)
+        assert.lengthOf(exporter.getFinishedLogRecords(), 0)
       }).pipe(Effect.provide(TracingLayer)))
   })
 })

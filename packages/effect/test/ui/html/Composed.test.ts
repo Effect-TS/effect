@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Cause, Effect, Schema } from "effect"
-import { Assert } from "effect/testing"
 import { UiSchema, type View } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { ssr } from "effect/ui/html/testing"
@@ -198,7 +197,7 @@ describe("p.child", () => {
       const root = yield* TestHost.mount(App, {})
       Locator.fire(element(root, "Copy"), "click")
       yield* TestHost.settle
-      Assert.equals(updates(root), [
+      assert.deepStrictEqual(updates(root), [
         "/App/Combo[combo]/WrappedDialog[]/Dialog[]/Menu[menu] DomEvent Pick",
         "/App/Combo[combo] Emit Picked",
         "/App Emit Picked",
@@ -207,30 +206,30 @@ describe("p.child", () => {
         "/App/Combo[combo] Emit Closed",
         "/App DomEvent Clicked"
       ])
-      Assert.strictEquals(
+      assert.strictEqual(
         element(root, "picked c, clicked c").attrs["data-count"],
         "2"
       )
       const replay = Story.fromLog(Combo, root.log())
-      Assert.strictEquals(replay.path, "/App/Combo[combo]")
-      Assert.strictEquals(replay.replayed, 2)
-      Assert.isUndefined(replay.divergence)
-      Assert.equals(replay.model, ["picked c", "closed"])
+      assert.strictEqual(replay.path, "/App/Combo[combo]")
+      assert.strictEqual(replay.replayed, 2)
+      assert.isUndefined(replay.divergence)
+      assert.deepStrictEqual(replay.model, ["picked c", "closed"])
     }).pipe(provideHost))
 
   it.effect("an event the child emits from init goes to the declaring component", () =>
     Effect.gen(function*() {
       const root = yield* TestHost.mount(owning(Hello), {})
       yield* TestHost.settle
-      Assert.strictEquals(root.text(), "heard said")
+      assert.strictEqual(root.text(), "heard said")
     }).pipe(provideHost))
 
   it.effect("a failed owned child stays blank, and the declaring component hears of it without failing", () =>
     Effect.gen(function*() {
       const root = yield* TestHost.mount(owning(Broken), {})
       yield* TestHost.settle
-      Assert.equals(failures(root), ["/App/Owner[]/Broken[] view"])
-      Assert.strictEquals(root.text(), "lost")
+      assert.deepStrictEqual(failures(root), ["/App/Owner[]/Broken[] view"])
+      assert.strictEqual(root.text(), "lost")
     }).pipe(provideHost))
 
   it.effect("a throw in p.child's parts, or a refused option, fails the declaring component with the source view", () =>
@@ -242,15 +241,15 @@ describe("p.child", () => {
         {}
       )
       yield* TestHost.settle
-      Assert.equals(failures(thrown), ["/App/Owner[] view"])
-      Assert.strictEquals(thrown.text(), "owner down")
+      assert.deepStrictEqual(failures(thrown), ["/App/Owner[] view"])
+      assert.strictEqual(thrown.text(), "owner down")
 
       const refused = yield* TestHost.mount(
         owning(Hello, undefined, { fallback: () => "x" }),
         {}
       )
-      Assert.equals(failures(refused), ["/App/Owner[] view"])
-      Assert.strictEquals(refused.text(), "owner down")
+      assert.deepStrictEqual(failures(refused), ["/App/Owner[] view"])
+      assert.strictEqual(refused.text(), "owner down")
     }).pipe(provideHost))
 })
 
@@ -293,15 +292,15 @@ describe("p.part over a base part", () => {
         }),
         {}
       )
-      Assert.strictEquals(element(root, "Open").attrs.class, "wide btn")
-      Assert.strictEquals(root.text(), "Open")
+      assert.strictEqual(element(root, "Open").attrs.class, "wide btn")
+      assert.strictEqual(root.text(), "Open")
       Locator.fire(element(root, "Open"), "click")
       yield* TestHost.settle
-      Assert.equals(updates(root), [
+      assert.deepStrictEqual(updates(root), [
         "/App/Styled[]/Dialog[] DomEvent Open",
         "/App/Styled[] DomEvent Clicked"
       ])
-      Assert.strictEquals(element(root, "Title").attrs.class, "title")
+      assert.strictEqual(element(root, "Title").attrs.class, "title")
     }).pipe(provideHost))
 })
 
@@ -309,7 +308,7 @@ describe("p.child on the server", () => {
   it.effect("the client adopts the server's render of every owned child", () =>
     Effect.gen(function*() {
       const result = yield* ssr(App, {})
-      Assert.containsAll([...result.adopted], [
+      assert.includeMembers([...result.adopted], [
         "/App/Combo[combo]",
         "/App/Combo[combo]/WrappedDialog[]",
         "/App/Combo[combo]/WrappedDialog[]/Dialog[]",
@@ -333,27 +332,27 @@ describe("p.child in a Scene", () => {
       .childEmit(WrappedDialog, { _tag: "Closed" })
       .givenChild(Dialog, { open: true })
       .parts((combo) => {
-        Assert.equals(combo.log, ["picked a", "closed"])
-        Assert.isTrue(combo.dialog.open)
+        assert.deepStrictEqual(combo.log, ["picked a", "closed"])
+        assert.isTrue(combo.dialog.open)
       })
-    Assert.isTrue(Story.parts(Combo, scene.current).dialog.open)
-    Assert.isFalse(
+    assert.isTrue(Story.parts(Combo, scene.current).dialog.open)
+    assert.isFalse(
       Story.parts(Combo, { model: [], props: { items } }).dialog.open
     )
   })
 
   it("a scene of a consumer refuses to run an owned child's events, and gives its Model only when it can tell which", () => {
     const scene = Scene.start(App, {})
-    Assert.match(
-      Assert.throws(() => scene.childEmit(Dialog, { _tag: "Closed" }), Error).message,
+    assert.throws(
+      () => scene.childEmit(Dialog, { _tag: "Closed" }),
       /^Scene\.childEmit: \/App\/Combo\[combo\]\/WrappedDialog\[\]\/Dialog\[\] is declared with p\.child by \/App\/Combo\[combo\]\/WrappedDialog\[\], whose update takes its events\. A scene doesn't run a child's update/
     )
-    Assert.match(
-      Assert.throws(() => scene.childFailure(Dialog, Cause.fail("x")), Error).message,
+    assert.throws(
+      () => scene.childFailure(Dialog, Cause.fail("x")),
       /^Scene\.childFailure: .* is declared with p\.child/
     )
-    Assert.match(
-      Assert.throws(() => scene.childPending(Dialog), Error).message,
+    assert.throws(
+      () => scene.childPending(Dialog),
       /^Scene\.childPending: .* is declared with p\.child/
     )
     scene.givenChild(Dialog, { open: true }).expect(Locator.tag("dialog"))
@@ -377,8 +376,8 @@ describe("p.child in a Scene", () => {
           )
         )
     })
-    Assert.match(
-      Assert.throws(() => Scene.start(Twice, {}).givenChild(Dialog, { open: true }), Error).message,
+    assert.throws(
+      () => Scene.start(Twice, {}).givenChild(Dialog, { open: true }),
       /^Scene\.givenChild: 2 children Dialog without a key, declared with p\.child by \/Twice\/Combo\[a\]\/WrappedDialog\[\] and \/Twice\/Combo\[b\]\/WrappedDialog\[\]\. A scene can't choose/
     )
   })

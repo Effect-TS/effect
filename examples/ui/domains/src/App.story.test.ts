@@ -1,6 +1,5 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Assert } from "effect/testing"
 import { Router } from "effect/ui"
 import { Story } from "effect/ui/testing"
 import { AppMessage, AppNoDeps } from "./App.ts"
@@ -37,7 +36,7 @@ describe("App", () => {
             })
           )
           .resolve(Router.PatchSearch, "navigated")
-        Assert.strictEquals(story.model.query, "")
+        assert.strictEqual(story.model.query, "")
       }))
   })
 
@@ -48,7 +47,7 @@ describe("App", () => {
         loadFirstPage(story, "effect")
           .send(AppMessage.ScrolledResults({ first: 300, last: 330 }))
           .keepPending("ranges")
-        Assert.equals(story.model.pages, [0, 4, 5])
+        assert.deepStrictEqual(story.model.pages, [0, 4, 5])
       }))
 
     it.effect("sorting by price asks for the whole catalog", () =>
@@ -57,8 +56,8 @@ describe("App", () => {
         loadFirstPage(story, "effect")
           .send(AppMessage.PickedSortOrder({ value: "PriceAscending" }))
           .keepPending("ranges")
-        Assert.isTrue(story.model.catalog)
-        Assert.equals(story.queryInfo[1]!.args, [{
+        assert.isTrue(story.model.catalog)
+        assert.deepStrictEqual(story.queryInfo[1]!.args, [{
           label: "effect",
           ...catalogRange
         }])
@@ -70,16 +69,16 @@ describe("App", () => {
       Effect.gen(function*() {
         const story = yield* Story.make(AppNoDeps, { route: search("effect") })
         const domain = top("effect")[0]!
-        Assert.strictEquals(domain._tag, "Available")
+        assert.strictEqual(domain._tag, "Available")
         if (domain._tag !== "Available") return
         story.keepPending("top")
           .send(AppMessage.ClickedAddDomain({ domain }))
           .send(AppMessage.ClickedAddDomain({ domain }))
-        Assert.equals(story.model.cart.map((item) => item.name), [
+        assert.deepStrictEqual(story.model.cart.map((item) => item.name), [
           "effect.com"
         ])
         story.send(AppMessage.ClickedRemoveDomain({ name: "effect.com" }))
-        Assert.equals(story.model.cart, [])
+        assert.deepStrictEqual(story.model.cart, [])
       }))
   })
 })

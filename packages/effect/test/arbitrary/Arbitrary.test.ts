@@ -21,7 +21,6 @@ import * as DateTime from "effect/DateTime"
 import * as HashMap from "effect/HashMap"
 import * as HashSet from "effect/HashSet"
 import * as Scheduler from "effect/Scheduler"
-import { Assert } from "effect/testing"
 import { withIgnoredProperties } from "../utils/structFields.ts"
 
 const makeSuspendChain = (count: number): Schema.Codec<unknown> => {
@@ -45,10 +44,10 @@ const verifySchemaCatalog = Effect.fnUntraced(function*(entries: ReadonlyArray<S
       maxDiscards: 200,
       seed: `schema-catalog:${entry.name}`
     })
-    Assert.strictEquals(result._tag, "Passed", entry.name)
+    assert.strictEqual(result._tag, "Passed", entry.name)
     if (result._tag === "Passed") {
-      Assert.strictEquals(result.runs, 100, entry.name)
-      Assert.lessThanOrEqualTo(result.discards, 200, entry.name)
+      assert.strictEqual(result.runs, 100, entry.name)
+      assert.isAtMost(result.discards, 200, entry.name)
     }
   }
 })
@@ -80,8 +79,8 @@ describe("Arbitrary", { concurrent: false }, () => {
               { runs: 1, seed: 47 }
             ))
 
-            Assert.equals(exit, Exit.failCause(unexpected))
-            Assert.strictEquals(evaluations, phase === "shrinking" ? 2 : 1)
+            assert.deepStrictEqual(exit, Exit.failCause(unexpected))
+            assert.strictEqual(evaluations, phase === "shrinking" ? 2 : 1)
           }))
       }
 
@@ -106,7 +105,7 @@ describe("Arbitrary", { concurrent: false }, () => {
             maxDiscards: 0
           }))
 
-          Assert.equals(exit, Exit.failCause(unexpected))
+          assert.deepStrictEqual(exit, Exit.failCause(unexpected))
         }))
 
       it.effect(`propagates ${name} without typed decode failures through composed shrinkers`, () =>
@@ -143,9 +142,9 @@ describe("Arbitrary", { concurrent: false }, () => {
               return false
             }, { runs: 1, maxDiscards: 0, seed: 47 }))
 
-            Assert.equals(exit, Exit.failCause(unexpected), wrapper)
-            Assert.strictEquals(evaluations, 1, wrapper)
-            Assert.strictEquals(decodes, 2, wrapper)
+            assert.deepStrictEqual(exit, Exit.failCause(unexpected), wrapper)
+            assert.strictEqual(evaluations, 1, wrapper)
+            assert.strictEqual(decodes, 2, wrapper)
           }
         }))
     }
@@ -153,9 +152,9 @@ describe("Arbitrary", { concurrent: false }, () => {
 
   describe("isArbitrary", () => {
     it("identifies Arbitrary values", () => {
-      Assert.isTrue(Arbitrary.isArbitrary(Arbitrary.schema(Schema.String)))
-      Assert.isFalse(Arbitrary.isArbitrary(Schema.String))
-      Assert.isFalse(Arbitrary.isArbitrary(null))
+      assert.isTrue(Arbitrary.isArbitrary(Arbitrary.schema(Schema.String)))
+      assert.isFalse(Arbitrary.isArbitrary(Schema.String))
+      assert.isFalse(Arbitrary.isArbitrary(null))
     })
   })
 
@@ -171,14 +170,14 @@ describe("Arbitrary", { concurrent: false }, () => {
           seed: 0
         })
 
-        Assert.strictEquals(result._tag, "Falsified")
+        assert.strictEqual(result._tag, "Falsified")
         if (result._tag === "Falsified") {
-          Assert.strictEquals(result.initialInput, "large")
-          Assert.strictEquals(result.shrunkInput, "small")
-          Assert.strictEquals(result.shrinks, 1)
+          assert.strictEqual(result.initialInput, "large")
+          assert.strictEqual(result.shrunkInput, "small")
+          assert.strictEqual(result.shrinks, 1)
 
           const replayed = yield* Arbitrary.checkEffect(arbitrary, () => false, { replay: result.replay })
-          Assert.equals(replayed, result)
+          assert.deepStrictEqual(replayed, result)
         }
       }))
 
@@ -198,11 +197,11 @@ describe("Arbitrary", { concurrent: false }, () => {
           seed: 0
         })
 
-        Assert.strictEquals(limited._tag, "Falsified")
+        assert.strictEqual(limited._tag, "Falsified")
         if (limited._tag === "Falsified") {
-          Assert.strictEquals(limited.shrunkInput, "large")
-          Assert.strictEquals(limited.shrinks, 0)
-          Assert.equals(limitedEvaluated, ["large"])
+          assert.strictEqual(limited.shrunkInput, "large")
+          assert.strictEqual(limited.shrinks, 0)
+          assert.deepStrictEqual(limitedEvaluated, ["large"])
         }
 
         const evaluated: Array<string> = []
@@ -216,11 +215,11 @@ describe("Arbitrary", { concurrent: false }, () => {
           seed: 0
         })
 
-        Assert.strictEquals(result._tag, "Falsified")
+        assert.strictEqual(result._tag, "Falsified")
         if (result._tag === "Falsified") {
-          Assert.strictEquals(result.shrunkInput, "small")
-          Assert.strictEquals(result.shrinks, 1)
-          Assert.equals(evaluated, ["large", "small"])
+          assert.strictEqual(result.shrunkInput, "small")
+          assert.strictEqual(result.shrinks, 1)
+          assert.deepStrictEqual(evaluated, ["large", "small"])
         }
       }))
 
@@ -236,10 +235,10 @@ describe("Arbitrary", { concurrent: false }, () => {
 
         yield* Arbitrary.sampleEffect(arbitrary, { count: 1, maxDiscards: 0, seed: 0 })
         yield* Arbitrary.checkEffect(arbitrary, () => true, { runs: 1, maxDiscards: 0, seed: 0 })
-        Assert.strictEquals(calls, 0)
+        assert.strictEqual(calls, 0)
 
         yield* Arbitrary.checkEffect(arbitrary, () => false, { runs: 1, maxDiscards: 0, seed: 0 })
-        Assert.strictEquals(calls, 1)
+        assert.strictEqual(calls, 1)
       }))
 
     it.effect("replaces Schema-derived shrinking with the custom shrinker", () =>
@@ -250,11 +249,11 @@ describe("Arbitrary", { concurrent: false }, () => {
           seed: 21
         })
 
-        Assert.strictEquals(result._tag, "Falsified")
+        assert.strictEqual(result._tag, "Falsified")
         if (result._tag === "Falsified") {
-          Assert.isTrue(result.initialInput > 100n)
-          Assert.strictEquals(result.shrunkInput, result.initialInput)
-          Assert.strictEquals(result.shrinks, 0)
+          assert.isTrue(result.initialInput > 100n)
+          assert.strictEqual(result.shrunkInput, result.initialInput)
+          assert.strictEqual(result.shrinks, 0)
         }
       }))
 
@@ -265,8 +264,8 @@ describe("Arbitrary", { concurrent: false }, () => {
         const first = yield* Arbitrary.sampleEffect(arbitrary, { count: 20, maxDiscards: 0, seed: "constraint" })
         const second = yield* Arbitrary.sampleEffect(arbitrary, { count: 20, maxDiscards: 0, seed: "constraint" })
 
-        Assert.equals(first, second)
-        Assert.isTrue(first.every((value) => value.length === 8))
+        assert.deepStrictEqual(first, second)
+        assert.isTrue(first.every((value) => value.length === 8))
       }))
 
     it.effect("constructs strings for the regular pattern subset", () =>
@@ -285,7 +284,7 @@ describe("Arbitrary", { concurrent: false }, () => {
             maxDiscards: 20,
             seed: `regular-pattern-${index}`
           })
-          Assert.isTrue(values.every(Schema.is(schemas[index])))
+          assert.isTrue(values.every(Schema.is(schemas[index])))
         }
       }))
 
@@ -309,7 +308,7 @@ describe("Arbitrary", { concurrent: false }, () => {
             size: 0,
             seed: `code-points-${index}`
           })
-          Assert.isTrue(values.every(Schema.is(schema)))
+          assert.isTrue(values.every(Schema.is(schema)))
         }
       }))
 
@@ -321,7 +320,7 @@ describe("Arbitrary", { concurrent: false }, () => {
           maxDiscards: 100,
           seed: 42
         })
-        Assert.isTrue(values.every(Schema.is(schema)))
+        assert.isTrue(values.every(Schema.is(schema)))
       }))
 
     it.effect("generates variable-length patterns with code point bounds at size zero", () =>
@@ -347,7 +346,7 @@ describe("Arbitrary", { concurrent: false }, () => {
             size: 0,
             seed: `code-point-pattern-${index}`
           })
-          Assert.isTrue(values.every(Schema.is(schema)))
+          assert.isTrue(values.every(Schema.is(schema)))
         }
       }))
 
@@ -364,7 +363,7 @@ describe("Arbitrary", { concurrent: false }, () => {
             seed: 42,
             ...(size === undefined ? {} : { size })
           })
-          Assert.equals(values, Array(10).fill("😀".repeat(128)))
+          assert.deepStrictEqual(values, Array(10).fill("😀".repeat(128)))
         }
       }))
 
@@ -385,7 +384,7 @@ describe("Arbitrary", { concurrent: false }, () => {
             seed: 42,
             size: 0
           })
-          Assert.isTrue(values.every(Schema.is(schema)))
+          assert.isTrue(values.every(Schema.is(schema)))
         }
       }))
 
@@ -398,17 +397,17 @@ describe("Arbitrary", { concurrent: false }, () => {
           maxDiscards: 0,
           seed: "supplementary-code-points"
         })
-        Assert.isTrue(values.some((value) => value.length === 2))
-        Assert.isTrue(values.every((value) => [...value].length === 1))
+        assert.isTrue(values.some((value) => value.length === 2))
+        assert.isTrue(values.every((value) => [...value].length === 1))
 
         const evaluated: Array<string> = []
         const result = yield* Arbitrary.checkEffect(arbitrary, (value) => {
           evaluated.push(value)
           return false
         }, { runs: 1, seed: "code-point-shrink" })
-        Assert.strictEquals(result._tag, "Falsified")
-        Assert.isTrue(evaluated.every((value) => [...value].length === 1))
-        if (result._tag === "Falsified") Assert.strictEquals(result.shrunkInput, "\0")
+        assert.strictEqual(result._tag, "Falsified")
+        assert.isTrue(evaluated.every((value) => [...value].length === 1))
+        if (result._tag === "Falsified") assert.strictEqual(result.shrunkInput, "\0")
       }))
 
     it("rejects contradictory code point and UTF-16 length constraints", () => {
@@ -419,10 +418,7 @@ describe("Arbitrary", { concurrent: false }, () => {
           Schema.String.check(Schema.isMinLength(3), Schema.isMaxCodePoints(1))
         ]
       ) {
-        Assert.match(
-          Assert.throws(() => Arbitrary.schema(schema), Error).message,
-          /Unable to derive an arbitrary for .*constraints/
-        )
+        assert.throws(() => Arbitrary.schema(schema), /Unable to derive an arbitrary for .*constraints/)
       }
     })
 
@@ -437,11 +433,11 @@ describe("Arbitrary", { concurrent: false }, () => {
           size: 32
         })
 
-        Assert.isTrue(values.every(Schema.is(schema)))
-        Assert.greaterThan(new Set(values.map((value) => value.length)).size, 1)
-        Assert.isTrue(values.some((value) => value.includes("a")))
-        Assert.isTrue(values.some((value) => /[B-D]{2}/.test(value)))
-        Assert.isTrue(values.some((value) => /[0-9]{3}/.test(value)))
+        assert.isTrue(values.every(Schema.is(schema)))
+        assert.isAbove(new Set(values.map((value) => value.length)).size, 1)
+        assert.isTrue(values.some((value) => value.includes("a")))
+        assert.isTrue(values.some((value) => /[B-D]{2}/.test(value)))
+        assert.isTrue(values.some((value) => /[0-9]{3}/.test(value)))
       }))
 
     it.effect("honors dot-all and sticky regular-expression flags", () =>
@@ -452,8 +448,8 @@ describe("Arbitrary", { concurrent: false }, () => {
           maxDiscards: 0,
           seed: 0
         })
-        Assert.isTrue(dotAllValues.every(Schema.is(dotAll)))
-        Assert.isTrue(dotAllValues.some((value) => /[\n\r\u2028\u2029]/.test(value)))
+        assert.isTrue(dotAllValues.every(Schema.is(dotAll)))
+        assert.isTrue(dotAllValues.some((value) => /[\n\r\u2028\u2029]/.test(value)))
 
         const sticky = Schema.String.check(Schema.isPattern(/a/y))
         const stickyValues = yield* Arbitrary.sampleEffect(Arbitrary.schema(sticky), {
@@ -461,8 +457,8 @@ describe("Arbitrary", { concurrent: false }, () => {
           maxDiscards: 0,
           seed: "sticky-pattern"
         })
-        Assert.isTrue(stickyValues.every(Schema.is(sticky)))
-        Assert.isTrue(stickyValues.some((value) => value.length > 1))
+        assert.isTrue(stickyValues.every(Schema.is(sticky)))
+        assert.isTrue(stickyValues.some((value) => value.length > 1))
       }))
 
     it.effect("biases broad character classes toward common characters while exploring their full domain", () =>
@@ -474,8 +470,8 @@ describe("Arbitrary", { concurrent: false }, () => {
           seed: "broad-character-class"
         })
 
-        Assert.isTrue(values.some((value) => /^[\x20-\x7e]$/u.test(value)))
-        Assert.isTrue(values.some((value) => value.codePointAt(0)! > 0x1f600))
+        assert.isTrue(values.some((value) => /^[\x20-\x7e]$/u.test(value)))
+        assert.isTrue(values.some((value) => value.codePointAt(0)! > 0x1f600))
       }))
 
     it.effect("constructs strings for built-in pattern checks", () =>
@@ -496,7 +492,7 @@ describe("Arbitrary", { concurrent: false }, () => {
             maxDiscards: 100,
             seed: `built-in-pattern-${index}`
           })
-          Assert.isTrue(values.every(Schema.is(schemas[index])))
+          assert.isTrue(values.every(Schema.is(schemas[index])))
         }
       }))
 
@@ -508,9 +504,9 @@ describe("Arbitrary", { concurrent: false }, () => {
           seed: "regexp-declaration"
         })
 
-        Assert.isTrue(values.every((value) => value instanceof globalThis.RegExp))
-        Assert.isTrue(new Set(values.map((value) => value.source)).size > 1)
-        Assert.isTrue(new Set(values.map((value) => value.flags)).size > 1)
+        assert.isTrue(values.every((value) => value instanceof globalThis.RegExp))
+        assert.isTrue(new Set(values.map((value) => value.source)).size > 1)
+        assert.isTrue(new Set(values.map((value) => value.flags)).size > 1)
       }))
 
     it.effect("generates and shrinks web URL declarations without codec filtering", () =>
@@ -523,9 +519,9 @@ describe("Arbitrary", { concurrent: false }, () => {
           size: 10
         })
 
-        Assert.isTrue(values.every((value) => value instanceof globalThis.URL))
-        Assert.equals(new Set(values.map((value) => value.protocol)), new Set(["http:", "https:"]))
-        Assert.isTrue(values.some((value) => value.pathname !== "/"))
+        assert.isTrue(values.every((value) => value instanceof globalThis.URL))
+        assert.deepStrictEqual(new Set(values.map((value) => value.protocol)), new Set(["http:", "https:"]))
+        assert.isTrue(values.some((value) => value.pathname !== "/"))
 
         const result = yield* Arbitrary.checkEffect(arbitrary, () => false, {
           runs: 1,
@@ -533,10 +529,10 @@ describe("Arbitrary", { concurrent: false }, () => {
           seed: "url-shrink",
           size: 10
         })
-        Assert.strictEquals(result._tag, "Falsified")
+        assert.strictEqual(result._tag, "Falsified")
         if (result._tag === "Falsified") {
-          Assert.greaterThan(result.shrinks, 0)
-          Assert.match(result.shrunkInput.protocol, /^https?:$/)
+          assert.isAbove(result.shrinks, 0)
+          assert.match(result.shrunkInput.protocol, /^https?:$/)
         }
       }))
 
@@ -549,10 +545,10 @@ describe("Arbitrary", { concurrent: false }, () => {
         })
         const timestamps = values.map((value) => value.getTime())
 
-        Assert.contains(timestamps, -8_640_000_000_000_000)
-        Assert.contains(timestamps, 0)
-        Assert.contains(timestamps, 8_640_000_000_000_000)
-        Assert.isTrue(values.every(Schema.is(Schema.Date)))
+        assert.include(timestamps, -8_640_000_000_000_000)
+        assert.include(timestamps, 0)
+        assert.include(timestamps, 8_640_000_000_000_000)
+        assert.isTrue(values.every(Schema.is(Schema.Date)))
 
         const constrained = Schema.Date.check(Schema.isBetweenDate({
           minimum: new globalThis.Date(0),
@@ -566,17 +562,17 @@ describe("Arbitrary", { concurrent: false }, () => {
           seed: "date-constraints"
         })
         const constrainedTimestamps = constrainedValues.map((value) => value.getTime())
-        Assert.contains(constrainedTimestamps, 1)
-        Assert.contains(constrainedTimestamps, 9)
-        Assert.isTrue(constrainedValues.every(Schema.is(constrained)))
+        assert.include(constrainedTimestamps, 1)
+        assert.include(constrainedTimestamps, 9)
+        assert.isTrue(constrainedValues.every(Schema.is(constrained)))
 
         const result = yield* Arbitrary.checkEffect(Arbitrary.schema(Schema.Date), () => false, {
           runs: 1,
           maxDiscards: 0,
           seed: "date-shrink"
         })
-        Assert.strictEquals(result._tag, "Falsified")
-        if (result._tag === "Falsified") Assert.strictEquals(result.shrunkInput.getTime(), 0)
+        assert.strictEqual(result._tag, "Falsified")
+        if (result._tag === "Falsified") assert.strictEqual(result.shrunkInput.getTime(), 0)
       }))
 
     it.effect("generates and shrinks BigDecimal declarations constructively", () =>
@@ -589,8 +585,8 @@ describe("Arbitrary", { concurrent: false }, () => {
           size: 10
         })
 
-        Assert.isTrue(values.every(Schema.is(Schema.BigDecimal)))
-        Assert.greaterThan(new Set(values.map((value) => value.scale)).size, 1)
+        assert.isTrue(values.every(Schema.is(Schema.BigDecimal)))
+        assert.isAbove(new Set(values.map((value) => value.scale)).size, 1)
 
         const constrained = Schema.BigDecimal.check(Schema.isBetweenBigDecimal({
           minimum: BigDecimal.make(1_234n, 3),
@@ -605,7 +601,7 @@ describe("Arbitrary", { concurrent: false }, () => {
           size: 10
         })
 
-        Assert.isTrue(constrainedValues.every(Schema.is(constrained)))
+        assert.isTrue(constrainedValues.every(Schema.is(constrained)))
 
         const highScale = Schema.BigDecimal.check(Schema.isBetweenBigDecimal({
           minimum: BigDecimal.make(-12_345n, 22),
@@ -618,7 +614,7 @@ describe("Arbitrary", { concurrent: false }, () => {
           size: 10
         })
 
-        Assert.isTrue(highScaleValues.every(Schema.is(highScale)))
+        assert.isTrue(highScaleValues.every(Schema.is(highScale)))
 
         const result = yield* Arbitrary.checkEffect(arbitrary, () => false, {
           runs: 1,
@@ -626,9 +622,9 @@ describe("Arbitrary", { concurrent: false }, () => {
           seed: "big-decimal-shrink",
           size: 10
         })
-        Assert.strictEquals(result._tag, "Falsified")
+        assert.strictEqual(result._tag, "Falsified")
         if (result._tag === "Falsified") {
-          Assert.isTrue(BigDecimal.Equivalence(result.shrunkInput, BigDecimal.make(0n, 0)))
+          assert.isTrue(BigDecimal.Equivalence(result.shrunkInput, BigDecimal.make(0n, 0)))
         }
       }))
 
@@ -641,8 +637,8 @@ describe("Arbitrary", { concurrent: false }, () => {
           size: 1
         })
 
-        Assert.isTrue(values.some((value) => Math.abs(value.scale) > 20))
-        Assert.isTrue(values.some((value) => {
+        assert.isTrue(values.some((value) => Math.abs(value.scale) > 20))
+        assert.isTrue(values.some((value) => {
           const magnitude = value.value < 0n ? -value.value : value.value
           return magnitude.toString().length > 20
         }))
@@ -661,7 +657,7 @@ describe("Arbitrary", { concurrent: false }, () => {
           maxDiscards: 0,
           seed: "big-decimal-narrow-extreme"
         })
-        Assert.isTrue(narrowValues.every(Schema.is(narrow)))
+        assert.isTrue(narrowValues.every(Schema.is(narrow)))
 
         const maximumScale = Schema.BigDecimal.check(Schema.isBetweenBigDecimal({
           minimum: BigDecimal.make(0n, Number.MAX_SAFE_INTEGER),
@@ -672,7 +668,7 @@ describe("Arbitrary", { concurrent: false }, () => {
           maxDiscards: 0,
           seed: "big-decimal-maximum-scale"
         })
-        Assert.isTrue(maximumScaleValues.every(Schema.is(maximumScale)))
+        assert.isTrue(maximumScaleValues.every(Schema.is(maximumScale)))
       }))
 
     it.effect("recognizes equivalent BigDecimal singleton bounds", () =>
@@ -692,7 +688,7 @@ describe("Arbitrary", { concurrent: false }, () => {
             seed: "big-decimal-singleton"
           })
 
-          Assert.isTrue(values.every((value) => BigDecimal.Equivalence(value, minimum)))
+          assert.isTrue(values.every((value) => BigDecimal.Equivalence(value, minimum)))
         }
       }))
 
@@ -714,8 +710,8 @@ describe("Arbitrary", { concurrent: false }, () => {
               seed: "big-decimal-large-scale-difference"
             })
 
-            Assert.isTrue(values.every(Schema.is(schema)))
-            Assert.isTrue(
+            assert.isTrue(values.every(Schema.is(schema)))
+            assert.isTrue(
               values.some((value) => BigDecimal.Order(value, minimum) > 0 && BigDecimal.Order(value, maximum) < 0)
             )
           }
@@ -730,10 +726,7 @@ describe("Arbitrary", { concurrent: false }, () => {
         exclusiveMaximum: true
       }))
 
-      Assert.match(
-        Assert.throws(() => Arbitrary.schema(schema), Error).message,
-        /Unable to derive an arbitrary for BigDecimal constraints/
-      )
+      assert.throws(() => Arbitrary.schema(schema), /Unable to derive an arbitrary for BigDecimal constraints/)
     })
 
     it.effect("shrinks BigDecimals by numeric value across representations", () =>
@@ -749,18 +742,18 @@ describe("Arbitrary", { concurrent: false }, () => {
           seed: "big-decimal-numeric-shrink"
         })
 
-        Assert.strictEquals(result._tag, "Falsified")
+        assert.strictEqual(result._tag, "Falsified")
         if (result._tag === "Falsified") {
-          Assert.isTrue(BigDecimal.Order(result.shrunkInput, one) > 0)
-          Assert.isTrue(BigDecimal.Order(result.shrunkInput, onePointOne) <= 0)
+          assert.isTrue(BigDecimal.Order(result.shrunkInput, one) > 0)
+          assert.isTrue(BigDecimal.Order(result.shrunkInput, onePointOne) <= 0)
           const replayed = yield* Arbitrary.checkEffect(arbitrary, (value) => BigDecimal.Order(value, one) <= 0, {
             replay: result.replay
           })
-          Assert.strictEquals(replayed._tag, "Falsified")
+          assert.strictEqual(replayed._tag, "Falsified")
           if (replayed._tag === "Falsified") {
-            Assert.isTrue(BigDecimal.Equivalence(replayed.initialInput, result.initialInput))
-            Assert.isTrue(BigDecimal.Equivalence(replayed.shrunkInput, result.shrunkInput))
-            Assert.strictEquals(replayed.shrinks, result.shrinks)
+            assert.isTrue(BigDecimal.Equivalence(replayed.initialInput, result.initialInput))
+            assert.isTrue(BigDecimal.Equivalence(replayed.shrunkInput, result.shrunkInput))
+            assert.strictEqual(replayed.shrinks, result.shrinks)
           }
         }
       }))
@@ -783,19 +776,19 @@ describe("Arbitrary", { concurrent: false }, () => {
               maxDiscards: 0
             })
 
-            Assert.strictEquals(result._tag, "Falsified")
+            assert.strictEqual(result._tag, "Falsified")
             if (result._tag === "Falsified") {
-              Assert.isTrue(sign * BigDecimal.Order(result.initialInput, tolerance) > 0)
-              Assert.isTrue(sign * BigDecimal.Order(result.shrunkInput, threshold) > 0)
-              Assert.isTrue(sign * BigDecimal.Order(result.shrunkInput, tolerance) <= 0)
-              Assert.isTrue(Schema.is(schema)(result.shrunkInput))
+              assert.isTrue(sign * BigDecimal.Order(result.initialInput, tolerance) > 0)
+              assert.isTrue(sign * BigDecimal.Order(result.shrunkInput, threshold) > 0)
+              assert.isTrue(sign * BigDecimal.Order(result.shrunkInput, tolerance) <= 0)
+              assert.isTrue(Schema.is(schema)(result.shrunkInput))
               const replayed = yield* Arbitrary.checkEffect(arbitrary, property, { replay: result.replay })
-              Assert.strictEquals(replayed._tag, "Falsified")
+              assert.strictEqual(replayed._tag, "Falsified")
               if (replayed._tag === "Falsified") {
-                Assert.isTrue(BigDecimal.Equivalence(replayed.initialInput, result.initialInput))
-                Assert.isTrue(BigDecimal.Equivalence(replayed.shrunkInput, result.shrunkInput))
-                Assert.strictEquals(replayed.shrinks, result.shrinks)
-                Assert.strictEquals(replayed.replay, result.replay)
+                assert.isTrue(BigDecimal.Equivalence(replayed.initialInput, result.initialInput))
+                assert.isTrue(BigDecimal.Equivalence(replayed.shrunkInput, result.shrunkInput))
+                assert.strictEqual(replayed.shrinks, result.shrinks)
+                assert.strictEqual(replayed.replay, result.replay)
               }
             }
           }
@@ -812,7 +805,7 @@ describe("Arbitrary", { concurrent: false }, () => {
           size: 10
         })
 
-        Assert.isTrue(values.every(Schema.is(Schema.DateTimeUtc)))
+        assert.isTrue(values.every(Schema.is(Schema.DateTimeUtc)))
 
         const isBetweenDateTime = Schema.makeIsBetween({ order: DateTime.Order })
         const constrained = Schema.DateTimeUtc.check(isBetweenDateTime({
@@ -828,8 +821,8 @@ describe("Arbitrary", { concurrent: false }, () => {
           size: 10
         })
 
-        Assert.isTrue(constrainedValues.every(Schema.is(constrained)))
-        Assert.isTrue(constrainedValues.every((value) => value.epochMilliseconds > 0 && value.epochMilliseconds < 10))
+        assert.isTrue(constrainedValues.every(Schema.is(constrained)))
+        assert.isTrue(constrainedValues.every((value) => value.epochMilliseconds > 0 && value.epochMilliseconds < 10))
 
         const result = yield* Arbitrary.checkEffect(arbitrary, () => false, {
           runs: 1,
@@ -837,8 +830,8 @@ describe("Arbitrary", { concurrent: false }, () => {
           seed: "date-time-utc-shrink",
           size: 10
         })
-        Assert.strictEquals(result._tag, "Falsified")
-        if (result._tag === "Falsified") Assert.strictEquals(result.shrunkInput.epochMilliseconds, 0)
+        assert.strictEqual(result._tag, "Falsified")
+        if (result._tag === "Falsified") assert.strictEqual(result.shrunkInput.epochMilliseconds, 0)
       }))
 
     it.effect("generates named and offset TimeZone declarations constructively", () =>
@@ -856,11 +849,11 @@ describe("Arbitrary", { concurrent: false }, () => {
           size: 10
         })
 
-        Assert.isTrue(named.every(Schema.is(Schema.TimeZoneNamed)))
-        Assert.greaterThan(new Set(named.map((value) => value.id)).size, 1)
-        Assert.isTrue(zones.every(Schema.is(Schema.TimeZone)))
-        Assert.isTrue(zones.some(DateTime.isTimeZoneNamed))
-        Assert.isTrue(zones.some(DateTime.isTimeZoneOffset))
+        assert.isTrue(named.every(Schema.is(Schema.TimeZoneNamed)))
+        assert.isAbove(new Set(named.map((value) => value.id)).size, 1)
+        assert.isTrue(zones.every(Schema.is(Schema.TimeZone)))
+        assert.isTrue(zones.some(DateTime.isTimeZoneNamed))
+        assert.isTrue(zones.some(DateTime.isTimeZoneOffset))
       }))
 
     it.effect("generates and shrinks DateTime.Zoned declarations constructively", () =>
@@ -873,9 +866,9 @@ describe("Arbitrary", { concurrent: false }, () => {
           size: 10
         })
 
-        Assert.isTrue(values.every(Schema.is(Schema.DateTimeZoned)))
-        Assert.isTrue(values.some((value) => DateTime.isTimeZoneNamed(value.zone)))
-        Assert.isTrue(values.some((value) => DateTime.isTimeZoneOffset(value.zone)))
+        assert.isTrue(values.every(Schema.is(Schema.DateTimeZoned)))
+        assert.isTrue(values.some((value) => DateTime.isTimeZoneNamed(value.zone)))
+        assert.isTrue(values.some((value) => DateTime.isTimeZoneOffset(value.zone)))
 
         const isBetweenDateTime = Schema.makeIsBetween({ order: DateTime.Order })
         const constrained = Schema.DateTimeZoned.check(isBetweenDateTime({
@@ -891,8 +884,8 @@ describe("Arbitrary", { concurrent: false }, () => {
           size: 10
         })
 
-        Assert.isTrue(constrainedValues.every(Schema.is(constrained)))
-        Assert.isTrue(constrainedValues.every((value) => value.epochMilliseconds > 0 && value.epochMilliseconds < 10))
+        assert.isTrue(constrainedValues.every(Schema.is(constrained)))
+        assert.isTrue(constrainedValues.every((value) => value.epochMilliseconds > 0 && value.epochMilliseconds < 10))
 
         const result = yield* Arbitrary.checkEffect(arbitrary, () => false, {
           runs: 1,
@@ -900,8 +893,8 @@ describe("Arbitrary", { concurrent: false }, () => {
           seed: "date-time-zoned-shrink",
           size: 10
         })
-        Assert.strictEquals(result._tag, "Falsified")
-        if (result._tag === "Falsified") Assert.strictEquals(result.shrunkInput.epochMilliseconds, 0)
+        assert.strictEqual(result._tag, "Falsified")
+        if (result._tag === "Falsified") assert.strictEqual(result.shrunkInput.epochMilliseconds, 0)
       }))
 
     it.effect("generates and shrinks Uint8Array declarations through Array semantics", () =>
@@ -917,12 +910,12 @@ describe("Arbitrary", { concurrent: false }, () => {
         const lengths = values.map((value) => value.length)
         const bytes = values.flatMap((value) => [...value])
 
-        Assert.isTrue(values.every((value) => value instanceof globalThis.Uint8Array))
-        Assert.isTrue(values.every(Schema.is(schema)))
-        Assert.contains(lengths, 2)
-        Assert.contains(lengths, 10)
-        Assert.contains(bytes, 0)
-        Assert.contains(bytes, 255)
+        assert.isTrue(values.every((value) => value instanceof globalThis.Uint8Array))
+        assert.isTrue(values.every(Schema.is(schema)))
+        assert.include(lengths, 2)
+        assert.include(lengths, 10)
+        assert.include(bytes, 0)
+        assert.include(bytes, 255)
 
         const result = yield* Arbitrary.checkEffect(arbitrary, () => false, {
           runs: 1,
@@ -930,10 +923,10 @@ describe("Arbitrary", { concurrent: false }, () => {
           seed: "uint8-array-shrink",
           size: 10
         })
-        Assert.strictEquals(result._tag, "Falsified")
+        assert.strictEqual(result._tag, "Falsified")
         if (result._tag === "Falsified") {
-          Assert.instanceOf(result.shrunkInput, globalThis.Uint8Array)
-          Assert.equals([...result.shrunkInput], [0, 0])
+          assert.instanceOf(result.shrunkInput, globalThis.Uint8Array)
+          assert.deepStrictEqual([...result.shrunkInput], [0, 0])
         }
       }))
 
@@ -946,10 +939,10 @@ describe("Arbitrary", { concurrent: false }, () => {
           seed: "unanchored-pattern"
         })
 
-        Assert.isTrue(values.every(Schema.is(schema)))
-        Assert.isTrue(values.some((value) => value !== "needle"))
-        Assert.isTrue(values.some((value) => value.startsWith("needle")))
-        Assert.isTrue(values.some((value) => value.endsWith("needle")))
+        assert.isTrue(values.every(Schema.is(schema)))
+        assert.isTrue(values.some((value) => value !== "needle"))
+        assert.isTrue(values.some((value) => value.startsWith("needle")))
+        assert.isTrue(values.some((value) => value.endsWith("needle")))
       }))
 
     it.effect("combines constructive pattern generation with string length constraints", () =>
@@ -965,8 +958,8 @@ describe("Arbitrary", { concurrent: false }, () => {
           seed: "pattern-length"
         })
 
-        Assert.isTrue(values.every(Schema.is(schema)))
-        Assert.isTrue(values.every((value) => value.length === 8 || value.length === 10 || value.length === 12))
+        assert.isTrue(values.every(Schema.is(schema)))
+        assert.isTrue(values.every((value) => value.length === 8 || value.length === 10 || value.length === 12))
       }))
 
     it.effect("uses every supported pattern as a candidate and validates against every pattern", () =>
@@ -981,7 +974,7 @@ describe("Arbitrary", { concurrent: false }, () => {
           seed: "multiple-patterns"
         })
 
-        Assert.isTrue(values.every(Schema.is(schema)))
+        assert.isTrue(values.every(Schema.is(schema)))
       }))
 
     it.effect("keeps unsupported patterns as residual filters", () =>
@@ -996,7 +989,7 @@ describe("Arbitrary", { concurrent: false }, () => {
           seed: "unsupported-pattern-candidate"
         })
 
-        Assert.equals(values, globalThis.Array.from({ length: 20 }, () => "a"))
+        assert.deepStrictEqual(values, globalThis.Array.from({ length: 20 }, () => "a"))
       }))
 
     it.effect("bounds fallback filtering for unsupported regular expression constructs", () =>
@@ -1008,9 +1001,9 @@ describe("Arbitrary", { concurrent: false }, () => {
           seed: "unsupported-pattern"
         }))
 
-        Assert.isFailure(result)
+        assert.isTrue(Result.isFailure(result))
         if (Result.isFailure(result)) {
-          Assert.equals(result.failure, {
+          assert.deepStrictEqual(result.failure, {
             _tag: "SampleError",
             diagnostics: [{ _tag: "UnsupportedPattern", path: [], source: "^(?=a)b$", flags: "" }],
             generated: 0,
@@ -1029,7 +1022,7 @@ describe("Arbitrary", { concurrent: false }, () => {
           seed: "unsupported-permissive-pattern"
         })
 
-        Assert.isTrue(values.every(Schema.is(schema)))
+        assert.isTrue(values.every(Schema.is(schema)))
       }))
 
     it.effect("bounds incompatible pattern and length constraints", () =>
@@ -1053,9 +1046,9 @@ describe("Arbitrary", { concurrent: false }, () => {
             seed: "incompatible-pattern-length"
           }))
 
-          Assert.isFailure(result)
+          assert.isTrue(Result.isFailure(result))
           if (Result.isFailure(result)) {
-            Assert.equals(result.failure, {
+            assert.deepStrictEqual(result.failure, {
               _tag: "SampleError",
               diagnostics: [],
               generated: 0,
@@ -1079,9 +1072,9 @@ describe("Arbitrary", { concurrent: false }, () => {
           { runs: 100, seed: "pattern-shrink" }
         )
 
-        Assert.strictEquals(result._tag, "Falsified")
-        Assert.isTrue(evaluated.every(Schema.is(schema)))
-        if (result._tag === "Falsified") Assert.strictEquals(result.shrunkInput.length, 4)
+        assert.strictEqual(result._tag, "Falsified")
+        assert.isTrue(evaluated.every(Schema.is(schema)))
+        if (result._tag === "Falsified") assert.strictEqual(result.shrunkInput.length, 4)
       }))
 
     it.effect("does not build String shrink candidates for passing properties", () =>
@@ -1098,10 +1091,10 @@ describe("Arbitrary", { concurrent: false }, () => {
           }, { seed: 119120, runs: 20, size: 64 })
           const constructedCharacters = fromCharCode.mock.calls.length + fromCodePoint.mock.calls.length
 
-          Assert.equals(result, { _tag: "Passed", runs: 20, discards: 0 })
-          Assert.greaterThan(generatedUnits, 0)
+          assert.deepStrictEqual(result, { _tag: "Passed", runs: 20, discards: 0 })
+          assert.isAbove(generatedUnits, 0)
           // Passing checks only need to construct the generated strings, not shrink candidates.
-          Assert.lessThanOrEqualTo(constructedCharacters, generatedUnits)
+          assert.isAtMost(constructedCharacters, generatedUnits)
         } finally {
           fromCharCode.mockRestore()
           fromCodePoint.mockRestore()
@@ -1117,10 +1110,10 @@ describe("Arbitrary", { concurrent: false }, () => {
           size: 3
         })
 
-        Assert.strictEquals(result._tag, "Falsified")
+        assert.strictEqual(result._tag, "Falsified")
         if (result._tag === "Falsified") {
-          Assert.notStrictEquals(result.initialInput, "\0\0\0")
-          Assert.strictEquals(result.shrunkInput, "\0\0\0")
+          assert.notStrictEqual(result.initialInput, "\0\0\0")
+          assert.strictEqual(result.shrunkInput, "\0\0\0")
         }
       }))
 
@@ -1148,12 +1141,12 @@ describe("Arbitrary", { concurrent: false }, () => {
               maxShrinks: 1
             })
 
-            Assert.strictEquals(result._tag, "Falsified")
-            if (result._tag === "Falsified") Assert.strictEquals(result.shrunkInput, expected)
+            assert.strictEqual(result._tag, "Falsified")
+            if (result._tag === "Falsified") assert.strictEqual(result.shrunkInput, expected)
           } finally {
             spy.mockRestore()
           }
-          Assert.strictEquals(shorterCandidates, 0)
+          assert.strictEqual(shorterCandidates, 0)
         }), { concurrent: false })
     }
 
@@ -1193,15 +1186,15 @@ describe("Arbitrary", { concurrent: false }, () => {
               return property(value)
             }, { seed: `string-deletion:${name}`, size: 100 })
 
-            Assert.strictEquals(result._tag, "Falsified")
-            Assert.isTrue(evaluated.every(Schema.is(schema)))
+            assert.strictEqual(result._tag, "Falsified")
+            assert.isTrue(evaluated.every(Schema.is(schema)))
             if (result._tag === "Falsified") {
               if (typeof expected === "string") {
-                Assert.isFalse(result.initialInput.startsWith(expected))
-                Assert.strictEquals(result.shrunkInput, expected)
+                assert.isFalse(result.initialInput.startsWith(expected))
+                assert.strictEqual(result.shrunkInput, expected)
               } else {
-                Assert.notMatch(result.initialInput, expected)
-                Assert.match(result.shrunkInput, expected)
+                assert.notMatch(result.initialInput, expected)
+                assert.match(result.shrunkInput, expected)
               }
             }
           }))
@@ -1216,10 +1209,10 @@ describe("Arbitrary", { concurrent: false }, () => {
           { runs: 1, seed: 135, size: 100, maxShrinks: 150 }
         )
 
-        Assert.strictEquals(result._tag, "Falsified")
+        assert.strictEqual(result._tag, "Falsified")
         if (result._tag === "Falsified") {
-          Assert.notStrictEquals(result.initialInput, "a")
-          Assert.strictEquals(result.shrunkInput, "a")
+          assert.notStrictEqual(result.initialInput, "a")
+          assert.strictEqual(result.shrunkInput, "a")
         }
       }))
 
@@ -1232,10 +1225,10 @@ describe("Arbitrary", { concurrent: false }, () => {
           size: 100
         })
 
-        Assert.strictEquals(result._tag, "Falsified")
+        assert.strictEqual(result._tag, "Falsified")
         if (result._tag === "Falsified") {
-          Assert.notStrictEquals(result.initialInput, "\u{10000}")
-          Assert.strictEquals(result.shrunkInput, "\u{10000}")
+          assert.notStrictEqual(result.initialInput, "\u{10000}")
+          assert.strictEqual(result.shrunkInput, "\u{10000}")
         }
       }))
 
@@ -1252,8 +1245,8 @@ describe("Arbitrary", { concurrent: false }, () => {
           maxShrinks: 1_000
         })
 
-        Assert.strictEquals(result._tag, "Falsified")
-        if (result._tag === "Falsified") Assert.strictEquals(result.shrunkInput, "\u{10000}")
+        assert.strictEqual(result._tag, "Falsified")
+        if (result._tag === "Falsified") assert.strictEqual(result.shrunkInput, "\u{10000}")
       }))
 
     it.effect("keeps shrinking after deletions join surrogate units", () =>
@@ -1268,11 +1261,11 @@ describe("Arbitrary", { concurrent: false }, () => {
         const property = (s: string) => !failures.includes(s)
         const result = yield* Arbitrary.checkEffect(arbitrary, property, { runs: 1, seed: 9, size: 4 })
 
-        Assert.strictEquals(result._tag, "Falsified")
+        assert.strictEqual(result._tag, "Falsified")
         if (result._tag === "Falsified") {
-          Assert.strictEquals(result.initialInput, failures[0])
-          Assert.strictEquals(result.shrunkInput, "x")
-          Assert.equals(yield* Arbitrary.checkEffect(arbitrary, property, { replay: result.replay }), result)
+          assert.strictEqual(result.initialInput, failures[0])
+          assert.strictEqual(result.shrunkInput, "x")
+          assert.deepStrictEqual(yield* Arbitrary.checkEffect(arbitrary, property, { replay: result.replay }), result)
         }
       }))
 
@@ -1285,10 +1278,10 @@ describe("Arbitrary", { concurrent: false }, () => {
           { runs: 1, seed: "structural-pattern-shrink", size: 8 }
         )
 
-        Assert.strictEquals(result._tag, "Falsified")
+        assert.strictEqual(result._tag, "Falsified")
         if (result._tag === "Falsified") {
-          Assert.notStrictEquals(result.initialInput, "b")
-          Assert.strictEquals(result.shrunkInput, "b")
+          assert.notStrictEqual(result.initialInput, "b")
+          assert.strictEqual(result.shrunkInput, "b")
         }
       }))
 
@@ -1301,10 +1294,10 @@ describe("Arbitrary", { concurrent: false }, () => {
           { runs: 1, seed: "structural-alternative-shrink" }
         )
 
-        Assert.strictEquals(result._tag, "Falsified")
+        assert.strictEqual(result._tag, "Falsified")
         if (result._tag === "Falsified") {
-          Assert.notStrictEquals(result.initialInput, "foo")
-          Assert.strictEquals(result.shrunkInput, "foo")
+          assert.notStrictEqual(result.initialInput, "foo")
+          assert.strictEqual(result.shrunkInput, "foo")
         }
       }))
 
@@ -1316,7 +1309,7 @@ describe("Arbitrary", { concurrent: false }, () => {
         )
 
         // Numeric bias deliberately repeats small values, but attempt-local streams must still explore broadly.
-        Assert.greaterThanOrEqualTo(new Set(values).size, 750)
+        assert.isAtLeast(new Set(values).size, 750)
       }))
 
     it.effect("reaches both integer parities across the complete safe range", () =>
@@ -1331,9 +1324,9 @@ describe("Arbitrary", { concurrent: false }, () => {
           seed: "complete-safe-integer-range"
         })
 
-        Assert.isTrue(values.every(Number.isSafeInteger))
-        Assert.isTrue(values.some((value) => Math.abs(value % 2) === 0))
-        Assert.isTrue(values.some((value) => Math.abs(value % 2) === 1))
+        assert.isTrue(values.every(Number.isSafeInteger))
+        assert.isTrue(values.some((value) => Math.abs(value % 2) === 0))
+        assert.isTrue(values.some((value) => Math.abs(value % 2) === 1))
       }))
 
     it.effect("spreads bounded integer samples across the complete domain", () =>
@@ -1349,8 +1342,8 @@ describe("Arbitrary", { concurrent: false }, () => {
         // specifying a public distribution.
         // https://github.com/dubzzz/fast-check/blob/v4.9.0/packages/fast-check/test/e2e/arbitraries/DoubleArbitrary.spec.ts
         for (const bucket of buckets) {
-          Assert.greaterThanOrEqualTo(bucket, values.length * 0.05)
-          Assert.lessThanOrEqualTo(bucket, values.length * 0.3)
+          assert.isAtLeast(bucket, values.length * 0.05)
+          assert.isAtMost(bucket, values.length * 0.3)
         }
       }))
 
@@ -1371,8 +1364,8 @@ describe("Arbitrary", { concurrent: false }, () => {
 
         // Edge weighting may change privately, but it must preserve broad coverage of the binade.
         for (const bucket of buckets) {
-          Assert.greaterThanOrEqualTo(bucket, values.length * 0.1)
-          Assert.lessThanOrEqualTo(bucket, values.length * 0.4)
+          assert.isAtLeast(bucket, values.length * 0.1)
+          assert.isAtMost(bucket, values.length * 0.4)
         }
       }))
 
@@ -1384,10 +1377,10 @@ describe("Arbitrary", { concurrent: false }, () => {
           Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum: minimumInt, maximum: maximumInt }))),
           { count: 25_000, maxDiscards: 0, seed: "numeric-edge-bias-int" }
         )
-        Assert.contains(ints, minimumInt)
-        Assert.contains(ints, 0)
-        Assert.contains(ints, maximumInt)
-        Assert.greaterThanOrEqualTo(new Set(ints).size, 15_000)
+        assert.include(ints, minimumInt)
+        assert.include(ints, 0)
+        assert.include(ints, maximumInt)
+        assert.isAtLeast(new Set(ints).size, 15_000)
 
         const minimumBigInt = -(BigInt(1) << BigInt(255))
         const maximumBigInt = (BigInt(1) << BigInt(255)) - BigInt(1)
@@ -1398,10 +1391,10 @@ describe("Arbitrary", { concurrent: false }, () => {
           }))),
           { count: 25_000, maxDiscards: 0, seed: "numeric-edge-bias-bigint" }
         )
-        Assert.contains(bigints, minimumBigInt)
-        Assert.contains(bigints, BigInt(0))
-        Assert.contains(bigints, maximumBigInt)
-        Assert.greaterThanOrEqualTo(new Set(bigints).size, 15_000)
+        assert.include(bigints, minimumBigInt)
+        assert.include(bigints, BigInt(0))
+        assert.include(bigints, maximumBigInt)
+        assert.isAtLeast(new Set(bigints).size, 15_000)
       }))
 
     it.effect("targets String, Array, and Record cardinality boundaries while preserving intermediate sizes", () =>
@@ -1420,9 +1413,9 @@ describe("Arbitrary", { concurrent: false }, () => {
           const buckets = Array.from({ length: 11 }, () => 0)
           for (const value of values) buckets[cardinality(value)]!++
 
-          Assert.greaterThanOrEqualTo(buckets[0], count * 0.12)
-          Assert.greaterThanOrEqualTo(buckets[10], count * 0.12)
-          for (const bucket of buckets.slice(1, -1)) Assert.greaterThanOrEqualTo(bucket, count * 0.04)
+          assert.isAtLeast(buckets[0], count * 0.12)
+          assert.isAtLeast(buckets[10], count * 0.12)
+          for (const bucket of buckets.slice(1, -1)) assert.isAtLeast(bucket, count * 0.04)
         })
 
         yield* assertBoundaryBias(Schema.String.check(Schema.isMaxLength(10)), (value) => value.length)
@@ -1442,7 +1435,7 @@ describe("Arbitrary", { concurrent: false }, () => {
           seed: "record-min-properties-progressive"
         })
 
-        Assert.strictEquals(result._tag, "Passed")
+        assert.strictEqual(result._tag, "Passed")
       }))
 
     it.effect("generates ordinary and null-prototype structural objects", () =>
@@ -1455,9 +1448,9 @@ describe("Arbitrary", { concurrent: false }, () => {
         })
         const prototypes = new Set(values.map(Object.getPrototypeOf))
 
-        Assert.isTrue(values.every(Schema.is(schema)))
-        Assert.isTrue(prototypes.has(Object.prototype))
-        Assert.isTrue(prototypes.has(null))
+        assert.isTrue(values.every(Schema.is(schema)))
+        assert.isTrue(prototypes.has(Object.prototype))
+        assert.isTrue(prototypes.has(null))
       }))
 
     describe("indexed objects", () => {
@@ -1474,18 +1467,18 @@ describe("Arbitrary", { concurrent: false }, () => {
             seed: "indexed-fixed-fields",
             size: 0
           })
-          Assert.isTrue(values.every(Schema.is(schema)))
-          Assert.isTrue(values.every((value) => value.fixed.length === 1))
+          assert.isTrue(values.every(Schema.is(schema)))
+          assert.isTrue(values.every((value) => value.fixed.length === 1))
           const prototypes = new Set(values.map(Object.getPrototypeOf))
-          Assert.isTrue(prototypes.has(null))
-          Assert.isTrue(prototypes.has(Object.prototype))
+          assert.isTrue(prototypes.has(null))
+          assert.isTrue(prototypes.has(Object.prototype))
 
           const result = yield* Arbitrary.checkEffect(arbitrary, Schema.is(schema), {
             runs: 100,
             maxDiscards: 128,
             seed: "indexed-fixed-fields"
           })
-          Assert.strictEquals(result._tag, "Passed")
+          assert.strictEqual(result._tag, "Passed")
         }))
 
       it.effect("does not generate omitted fixed property names from indexes", () =>
@@ -1505,8 +1498,8 @@ describe("Arbitrary", { concurrent: false }, () => {
               size: 1
             })
 
-            Assert.isTrue(values.every(Schema.is(schema)))
-            Assert.isTrue(values.every((value) => !(key in value)))
+            assert.isTrue(values.every(Schema.is(schema)))
+            assert.isTrue(values.every((value) => !(key in value)))
 
             const shrinkingSchema = Schema.StructWithRest(fields, [
               Schema.Record(Schema.String.check(Schema.isPattern(new RegExp(`^${key}+$`))), Schema.Boolean)
@@ -1519,10 +1512,10 @@ describe("Arbitrary", { concurrent: false }, () => {
               size: 4
             })
 
-            Assert.strictEquals(result._tag, "Falsified")
+            assert.strictEqual(result._tag, "Falsified")
             if (result._tag === "Falsified") {
-              Assert.equals(result.shrunkInput, { [`${key}${key}`]: false })
-              Assert.isTrue(Schema.is(shrinkingSchema)(result.shrunkInput))
+              assert.deepStrictEqual(result.shrunkInput, { [`${key}${key}`]: false })
+              assert.isTrue(Schema.is(shrinkingSchema)(result.shrunkInput))
             }
           }
         }))
@@ -1540,8 +1533,8 @@ describe("Arbitrary", { concurrent: false }, () => {
             size: 0
           })
 
-          Assert.isTrue(values.every(Schema.is(schema)))
-          Assert.isTrue(values.every((value) => "b" in value && !("a" in value)))
+          assert.isTrue(values.every(Schema.is(schema)))
+          assert.isTrue(values.every((value) => "b" in value && !("a" in value)))
         }))
 
       it.effect("shrinks and replays fixed fields within the combined constraints", () =>
@@ -1563,18 +1556,18 @@ describe("Arbitrary", { concurrent: false }, () => {
             seed: "indexed-object-shrinking",
             size: 8
           })
-          Assert.strictEquals(result._tag, "Falsified")
+          assert.strictEqual(result._tag, "Falsified")
           if (result._tag !== "Falsified") return
-          Assert.greaterThan(result.shrinks, 0)
-          Assert.strictEquals(result.shrunkInput.fixed.length, 1)
-          Assert.strictEquals(Object.getPrototypeOf(result.shrunkInput), Object.getPrototypeOf(result.initialInput))
+          assert.isAbove(result.shrinks, 0)
+          assert.strictEqual(result.shrunkInput.fixed.length, 1)
+          assert.strictEqual(Object.getPrototypeOf(result.shrunkInput), Object.getPrototypeOf(result.initialInput))
           const replayed = yield* Arbitrary.checkEffect(arbitrary, property, { replay: result.replay })
-          Assert.strictEquals(replayed._tag, "Falsified")
+          assert.strictEqual(replayed._tag, "Falsified")
           if (replayed._tag === "Falsified") {
-            Assert.equals(replayed.shrunkInput, result.shrunkInput)
-            Assert.strictEquals(replayed.shrinks, result.shrinks)
+            assert.deepStrictEqual(replayed.shrunkInput, result.shrunkInput)
+            assert.strictEqual(replayed.shrinks, result.shrinks)
           }
-          Assert.isTrue(seen.every(Schema.is(schema)))
+          assert.isTrue(seen.every(Schema.is(schema)))
         }))
 
       it.effect("combines numeric and bigint bounds with fixed field constraints", () =>
@@ -1596,7 +1589,7 @@ describe("Arbitrary", { concurrent: false }, () => {
               seed: "indexed-numeric-bounds",
               size: 0
             })
-            Assert.isTrue(values.every(Schema.is(schema)))
+            assert.isTrue(values.every(Schema.is(schema)))
           }
         }))
 
@@ -1612,7 +1605,7 @@ describe("Arbitrary", { concurrent: false }, () => {
             seed: "indexed-overlap",
             size: 0
           })
-          Assert.isTrue(values.every(Schema.is(schema)))
+          assert.isTrue(values.every(Schema.is(schema)))
         }))
 
       it.effect("discards empty scalar intersections without failing compilation", () =>
@@ -1638,8 +1631,8 @@ describe("Arbitrary", { concurrent: false }, () => {
               seed: "indexed-empty-intersection",
               size: 0
             }))
-            Assert.isFailure(result)
-            if (Result.isFailure(result)) Assert.strictEquals(result.failure._tag, "SampleError")
+            assert.isTrue(Result.isFailure(result))
+            if (Result.isFailure(result)) assert.strictEqual(result.failure._tag, "SampleError")
           }
         }))
 
@@ -1667,8 +1660,8 @@ describe("Arbitrary", { concurrent: false }, () => {
             seed: "indexed-key-matching",
             size: 0
           })
-          Assert.isTrue(values.every(Schema.is(schema)))
-          Assert.isTrue(values.every((value) => value.other === ""))
+          assert.isTrue(values.every(Schema.is(schema)))
+          assert.isTrue(values.every((value) => value.other === ""))
         }))
 
       it.effect("validates residual index filters without constructive constraints", () =>
@@ -1684,15 +1677,15 @@ describe("Arbitrary", { concurrent: false }, () => {
             seed: "indexed-residual-filter",
             size: 0
           }))
-          Assert.isFailure(result)
-          if (Result.isFailure(result)) Assert.strictEquals(result.failure._tag, "SampleError")
+          assert.isTrue(Result.isFailure(result))
+          if (Result.isFailure(result)) assert.strictEqual(result.failure._tag, "SampleError")
           const values = yield* Arbitrary.sampleEffect(arbitrary, {
             count: 32,
             maxDiscards: 128,
             seed: "indexed-residual-filter",
             size: 4
           })
-          Assert.isTrue(values.every(Schema.is(schema)))
+          assert.isTrue(values.every(Schema.is(schema)))
           const seen: Array<typeof schema.Type> = []
           const checked = yield* Arbitrary.checkEffect(arbitrary, (value) => {
             seen.push(value)
@@ -1704,9 +1697,9 @@ describe("Arbitrary", { concurrent: false }, () => {
             seed: "indexed-residual-filter",
             size: 4
           })
-          Assert.strictEquals(checked._tag, "Falsified")
-          if (checked._tag === "Falsified") Assert.greaterThan(checked.shrinks, 0)
-          Assert.isTrue(seen.every(Schema.is(schema)))
+          assert.strictEqual(checked._tag, "Falsified")
+          if (checked._tag === "Falsified") assert.isAbove(checked.shrinks, 0)
+          assert.isTrue(seen.every(Schema.is(schema)))
         }))
 
       it.effect("rejects key shrinks that enter an incompatible index", () =>
@@ -1726,10 +1719,10 @@ describe("Arbitrary", { concurrent: false }, () => {
             seed: "indexed-key-shrinking",
             size: 8
           })
-          Assert.strictEquals(result._tag, "Falsified")
-          if (result._tag === "Falsified") Assert.greaterThan(result.shrinks, 0)
-          Assert.isTrue(seen.every(Schema.is(schema)))
-          Assert.isTrue(seen.every((value) => Object.keys(value)[0].length > 1))
+          assert.strictEqual(result._tag, "Falsified")
+          if (result._tag === "Falsified") assert.isAbove(result.shrinks, 0)
+          assert.isTrue(seen.every(Schema.is(schema)))
+          assert.isTrue(seen.every((value) => Object.keys(value)[0].length > 1))
         }))
     })
 
@@ -1742,9 +1735,9 @@ describe("Arbitrary", { concurrent: false }, () => {
           seed: "record-object-prototypes"
         })
 
-        Assert.isTrue(values.every(Schema.is(schema)))
-        Assert.isTrue(values.some((value) => Object.getPrototypeOf(value) === null))
-        Assert.isTrue(values.every((value) => Object.hasOwn(value, "__proto__") && value.__proto__ === "value"))
+        assert.isTrue(values.every(Schema.is(schema)))
+        assert.isTrue(values.some((value) => Object.getPrototypeOf(value) === null))
+        assert.isTrue(values.every((value) => Object.hasOwn(value, "__proto__") && value.__proto__ === "value"))
       }))
 
     it.effect("preserves null prototypes while shrinking and replaying", () =>
@@ -1761,19 +1754,19 @@ describe("Arbitrary", { concurrent: false }, () => {
           size: 100
         })
 
-        Assert.strictEquals(result._tag, "Falsified")
+        assert.strictEqual(result._tag, "Falsified")
         if (result._tag === "Falsified") {
-          Assert.isNull(Object.getPrototypeOf(result.initialInput))
-          Assert.isNull(Object.getPrototypeOf(result.shrunkInput))
-          Assert.isTrue(Schema.is(schema)(result.shrunkInput))
+          assert.strictEqual(Object.getPrototypeOf(result.initialInput), null)
+          assert.strictEqual(Object.getPrototypeOf(result.shrunkInput), null)
+          assert.isTrue(Schema.is(schema)(result.shrunkInput))
           const replayed = yield* Arbitrary.checkEffect(arbitrary, property, { replay: result.replay })
-          Assert.strictEquals(replayed._tag, "Falsified")
+          assert.strictEqual(replayed._tag, "Falsified")
           if (replayed._tag === "Falsified") {
-            Assert.equals(replayed.initialInput, result.initialInput)
-            Assert.equals(replayed.shrunkInput, result.shrunkInput)
-            Assert.equals(replayed.failure, result.failure)
-            Assert.strictEquals(replayed.shrinks, result.shrinks)
-            Assert.strictEquals(replayed.replay, result.replay)
+            assert.deepStrictEqual(replayed.initialInput, result.initialInput)
+            assert.deepStrictEqual(replayed.shrunkInput, result.shrunkInput)
+            assert.deepStrictEqual(replayed.failure, result.failure)
+            assert.strictEqual(replayed.shrinks, result.shrinks)
+            assert.strictEqual(replayed.replay, result.replay)
           }
         }
       }))
@@ -1804,7 +1797,7 @@ describe("Arbitrary", { concurrent: false }, () => {
           size: 16
         })
 
-        for (const value of corpus) Assert.contains(values, value)
+        for (const value of corpus) assert.include(values, value)
       }))
 
     it.effect("scales unconstrained String, Array, and Record sizes without hidden ceilings", () =>
@@ -1829,9 +1822,9 @@ describe("Arbitrary", { concurrent: false }, () => {
           size
         })
 
-        Assert.isTrue(strings.some((value) => value.length > 16))
-        Assert.isTrue(arrays.some((value) => value.length > 8))
-        Assert.isTrue(records.some((value) => Object.keys(value).length > 8))
+        assert.isTrue(strings.some((value) => value.length > 16))
+        assert.isTrue(arrays.some((value) => value.length > 8))
+        assert.isTrue(records.some((value) => Object.keys(value).length > 8))
       }))
 
     it.effect("scales the specialized Json generator with size", () =>
@@ -1843,16 +1836,16 @@ describe("Arbitrary", { concurrent: false }, () => {
           size: 32
         })
 
-        Assert.isTrue(values.some((value) => typeof value === "string" && value.length > 8))
-        Assert.isTrue(values.some((value) => Array.isArray(value) && value.length > 3))
+        assert.isTrue(values.some((value) => typeof value === "string" && value.length > 8))
+        assert.isTrue(values.some((value) => Array.isArray(value) && value.length > 3))
         const objects = values.filter((value): value is Record<string, Schema.Json> => {
           return typeof value === "object" && value !== null && !Array.isArray(value)
         })
-        Assert.isTrue(objects.some((value) => Object.keys(value).length > 3))
-        Assert.isTrue(objects.flatMap((value) => Object.keys(value)).some((key) => !/^key\d+$/.test(key)))
+        assert.isTrue(objects.some((value) => Object.keys(value).length > 3))
+        assert.isTrue(objects.flatMap((value) => Object.keys(value)).some((key) => !/^key\d+$/.test(key)))
         const prototypes = new Set(objects.map(Object.getPrototypeOf))
-        Assert.isTrue(prototypes.has(Object.prototype))
-        Assert.isTrue(prototypes.has(null))
+        assert.isTrue(prototypes.has(Object.prototype))
+        assert.isTrue(prototypes.has(null))
       }))
 
     it.effect("targets IEEE-754 edge cases while preserving intermediate values", () =>
@@ -1876,13 +1869,13 @@ describe("Arbitrary", { concurrent: false }, () => {
           Number.NaN
         ]
         for (const value of expected) {
-          Assert.isTrue(values.some((candidate) => Object.is(candidate, value)))
+          assert.isTrue(values.some((candidate) => Object.is(candidate, value)))
         }
         const intermediate = values.filter((value) => {
           const absolute = Math.abs(value)
           return absolute >= 2 ** -1021 && absolute < 2 ** 1023
         })
-        Assert.greaterThanOrEqualTo(intermediate.length, values.length * 0.5)
+        assert.isAtLeast(intermediate.length, values.length * 0.5)
       }))
 
     it.effect("reaches NaN through a one-sided upper Number bound", () =>
@@ -1894,37 +1887,29 @@ describe("Arbitrary", { concurrent: false }, () => {
           seed: "upper-bounded-number-nan"
         })
 
-        Assert.isTrue(values.every(Schema.is(schema)))
-        Assert.isTrue(values.some(Number.isNaN))
+        assert.isTrue(values.every(Schema.is(schema)))
+        assert.isTrue(values.some(Number.isNaN))
       }))
 
     it("rejects integer bounds outside the safe range", () => {
-      Assert.match(
-        Assert.throws(() => Arbitrary.schema(Schema.Int.check(Schema.isGreaterThan(Number.MAX_SAFE_INTEGER))), Error)
-          .message,
+      assert.throws(
+        () => Arbitrary.schema(Schema.Int.check(Schema.isGreaterThan(Number.MAX_SAFE_INTEGER))),
         /Unable to derive an arbitrary for integer constraints/
       )
-      Assert.match(
-        Assert.throws(() => Arbitrary.schema(Schema.Int.check(Schema.isLessThan(Number.MIN_SAFE_INTEGER))), Error)
-          .message,
+      assert.throws(
+        () => Arbitrary.schema(Schema.Int.check(Schema.isLessThan(Number.MIN_SAFE_INTEGER))),
         /Unable to derive an arbitrary for integer constraints/
       )
     })
 
     it("rejects NaN numeric bounds", () => {
       const isBetweenNumber = Schema.makeIsBetween({ order: Order.Number })
-      Assert.match(
-        Assert.throws(
-          () => Arbitrary.schema(Schema.Number.check(isBetweenNumber({ minimum: Number.NaN, maximum: 1 }))),
-          Error
-        ).message,
+      assert.throws(
+        () => Arbitrary.schema(Schema.Number.check(isBetweenNumber({ minimum: Number.NaN, maximum: 1 }))),
         /Unable to derive an arbitrary for number constraints/
       )
-      Assert.match(
-        Assert.throws(
-          () => Arbitrary.schema(Schema.Int.check(isBetweenNumber({ minimum: 0, maximum: Number.NaN }))),
-          Error
-        ).message,
+      assert.throws(
+        () => Arbitrary.schema(Schema.Int.check(isBetweenNumber({ minimum: 0, maximum: Number.NaN }))),
         /Unable to derive an arbitrary for integer constraints/
       )
     })
@@ -1939,8 +1924,8 @@ describe("Arbitrary", { concurrent: false }, () => {
           seed: "arbitrary-width-bigint"
         })
 
-        Assert.isTrue(values.every((value) => value >= BigInt(0) && value <= maximum))
-        Assert.isTrue(values.some((value) => value > BigInt(Number.MAX_SAFE_INTEGER)))
+        assert.isTrue(values.every((value) => value >= BigInt(0) && value <= maximum))
+        assert.isTrue(values.some((value) => value > BigInt(Number.MAX_SAFE_INTEGER)))
       }))
 
     it.effect("generates unbounded BigInts across intermediate bit lengths", () =>
@@ -1956,10 +1941,10 @@ describe("Arbitrary", { concurrent: false }, () => {
           return magnitude === 0n ? 0 : magnitude.toString(2).length
         })
 
-        Assert.isTrue(values.some((value) => value < 0n))
-        Assert.isTrue(values.some((value) => value > 0n))
-        Assert.isTrue(bitLengths.some((length) => length > 512))
-        Assert.greaterThanOrEqualTo(new Set(bitLengths).size, 100)
+        assert.isTrue(values.some((value) => value < 0n))
+        assert.isTrue(values.some((value) => value > 0n))
+        assert.isTrue(bitLengths.some((length) => length > 512))
+        assert.isAtLeast(new Set(bitLengths).size, 100)
       }))
 
     it.effect("constructs one-sided BigInts beyond a large finite bound", () =>
@@ -1972,8 +1957,8 @@ describe("Arbitrary", { concurrent: false }, () => {
           seed: "one-sided-large-bigint"
         })
 
-        Assert.isTrue(values.every((value) => value >= minimum))
-        Assert.isTrue(values.some((value) => value > minimum))
+        assert.isTrue(values.every((value) => value >= minimum))
+        assert.isTrue(values.some((value) => value > minimum))
       }))
 
     it.effect("covers intermediate BigInt magnitudes on the finite side of one-sided bounds", () =>
@@ -1993,11 +1978,11 @@ describe("Arbitrary", { concurrent: false }, () => {
               size: 1
             })
 
-            Assert.isTrue(values.every(Schema.is(schema)))
-            Assert.isTrue(values.some((value) => sign * value > (1n << 2500n) && sign * value < (1n << 3500n)))
-            Assert.isTrue(values.some((value) => value < 0n))
-            Assert.isTrue(values.some((value) => value > 0n))
-            Assert.isTrue(values.some((value) => value !== 0n && value > -100n && value < 100n))
+            assert.isTrue(values.every(Schema.is(schema)))
+            assert.isTrue(values.some((value) => sign * value > (1n << 2500n) && sign * value < (1n << 3500n)))
+            assert.isTrue(values.some((value) => value < 0n))
+            assert.isTrue(values.some((value) => value > 0n))
+            assert.isTrue(values.some((value) => value !== 0n && value > -100n && value < 100n))
           }
         }
       }))
@@ -2013,17 +1998,17 @@ describe("Arbitrary", { concurrent: false }, () => {
           seed: "bigint-semantic-boundary"
         })
 
-        Assert.strictEquals(result._tag, "Falsified")
+        assert.strictEqual(result._tag, "Falsified")
         if (result._tag === "Falsified") {
-          Assert.strictEquals(result.shrunkInput, boundary + 1n)
+          assert.strictEqual(result.shrunkInput, boundary + 1n)
           const replayed = yield* Arbitrary.checkEffect(arbitrary, (value) => value <= boundary, {
             replay: result.replay
           })
-          Assert.strictEquals(replayed._tag, "Falsified")
+          assert.strictEqual(replayed._tag, "Falsified")
           if (replayed._tag === "Falsified") {
-            Assert.strictEquals(replayed.initialInput, result.initialInput)
-            Assert.strictEquals(replayed.shrunkInput, result.shrunkInput)
-            Assert.strictEquals(replayed.shrinks, result.shrinks)
+            assert.strictEqual(replayed.initialInput, result.initialInput)
+            assert.strictEqual(replayed.shrunkInput, result.shrunkInput)
+            assert.strictEqual(replayed.shrinks, result.shrinks)
           }
         }
       }))
@@ -2045,7 +2030,7 @@ describe("Arbitrary", { concurrent: false }, () => {
           seed: "adjacent-ieee-bounds"
         })
 
-        Assert.equals(values, Array.from({ length: 20 }, () => expected))
+        assert.deepStrictEqual(values, Array.from({ length: 20 }, () => expected))
       }))
 
     it.effect("preserves both signed zeros in an inclusive zero interval", () =>
@@ -2057,9 +2042,9 @@ describe("Arbitrary", { concurrent: false }, () => {
           seed: "signed-zero"
         })
 
-        Assert.isTrue(values.every((value) => value === 0))
-        Assert.isTrue(values.some((value) => Object.is(value, -0)))
-        Assert.isTrue(values.some((value) => Object.is(value, 0)))
+        assert.isTrue(values.every((value) => value === 0))
+        assert.isTrue(values.some((value) => Object.is(value, -0)))
+        assert.isTrue(values.some((value) => Object.is(value, 0)))
       }))
 
     it.effect("generates exact subnormal and infinite singleton intervals", () =>
@@ -2084,7 +2069,7 @@ describe("Arbitrary", { concurrent: false }, () => {
           values.push(sample)
         }
 
-        Assert.equals(values, expected)
+        assert.deepStrictEqual(values, expected)
       }))
 
     it.effect("generates infinity from one-sided inclusive bounds", () =>
@@ -2101,10 +2086,10 @@ describe("Arbitrary", { concurrent: false }, () => {
           { count: 20, maxDiscards: 0, seed: "negative-infinity" }
         )
 
-        Assert.strictEquals(positive, Number.POSITIVE_INFINITY)
-        Assert.isTrue(negatives.every(Schema.is(negativeSchema)))
-        Assert.contains(negatives, Number.NEGATIVE_INFINITY)
-        Assert.isTrue(negatives.some(Number.isNaN))
+        assert.strictEqual(positive, Number.POSITIVE_INFINITY)
+        assert.isTrue(negatives.every(Schema.is(negativeSchema)))
+        assert.include(negatives, Number.NEGATIVE_INFINITY)
+        assert.isTrue(negatives.some(Number.isNaN))
       }))
 
     it("rejects infinite intervals excluded by a finite constraint", () => {
@@ -2114,10 +2099,7 @@ describe("Arbitrary", { concurrent: false }, () => {
         greaterThanOrEqualTo(Number.POSITIVE_INFINITY)
       )
 
-      Assert.match(
-        Assert.throws(() => Arbitrary.schema(schema), Error).message,
-        /Unable to derive an arbitrary for number constraints/
-      )
+      assert.throws(() => Arbitrary.schema(schema), /Unable to derive an arbitrary for number constraints/)
     })
 
     it.effect("uses the same generated value for sampling and a single-run check", () =>
@@ -2133,7 +2115,7 @@ describe("Arbitrary", { concurrent: false }, () => {
           return true
         }, { runs: 1, seed: "sample-check", size: 10 })
 
-        Assert.equals(checked, sampled[0])
+        assert.deepStrictEqual(checked, sampled[0])
       }))
 
     it.effect("supports unique collections", () =>
@@ -2145,7 +2127,7 @@ describe("Arbitrary", { concurrent: false }, () => {
           seed: "unique"
         })
 
-        Assert.isTrue(values.every((value) => value.length === 4 && new Set(value).size === 4))
+        assert.isTrue(values.every((value) => value.length === 4 && new Set(value).size === 4))
       }))
 
     it.effect("uses Effect equality for constructive uniqueness", () =>
@@ -2160,9 +2142,9 @@ describe("Arbitrary", { concurrent: false }, () => {
           seed: "structural-unique"
         }))
 
-        Assert.isFailure(result)
+        assert.isTrue(Result.isFailure(result))
         if (Result.isFailure(result)) {
-          Assert.equals(result.failure, {
+          assert.deepStrictEqual(result.failure, {
             _tag: "SampleError",
             diagnostics: [],
             generated: 0,
@@ -2181,9 +2163,9 @@ describe("Arbitrary", { concurrent: false }, () => {
           size: 10
         })
 
-        Assert.strictEquals(result._tag, "Falsified")
+        assert.strictEqual(result._tag, "Falsified")
         if (result._tag === "Falsified") {
-          Assert.isTrue(Schema.is(schema)(result.shrunkInput))
+          assert.isTrue(Schema.is(schema)(result.shrunkInput))
         }
       }))
 
@@ -2204,7 +2186,7 @@ describe("Arbitrary", { concurrent: false }, () => {
           size: 5
         })
 
-        Assert.isTrue(values.every(Schema.is(schema)))
+        assert.isTrue(values.every(Schema.is(schema)))
       }))
 
     it.effect("omits optional Never properties", () =>
@@ -2216,7 +2198,7 @@ describe("Arbitrary", { concurrent: false }, () => {
           seed: "optional-never"
         })
 
-        Assert.equals(values, [{}])
+        assert.deepStrictEqual(values, [{}])
       }))
 
     it.effect("uses inhabited branches around Never", () =>
@@ -2231,8 +2213,8 @@ describe("Arbitrary", { concurrent: false }, () => {
           seed: "never-array"
         })
 
-        Assert.equals(union, ["value"])
-        Assert.equals(array, [[]])
+        assert.deepStrictEqual(union, ["value"])
+        assert.deepStrictEqual(array, [[]])
       }))
 
     it.effect("constructively selects optional properties affordable by the recursion budget", () =>
@@ -2254,7 +2236,7 @@ describe("Arbitrary", { concurrent: false }, () => {
           size: 0
         })
 
-        Assert.isTrue(values.every((value) => "cheap" in value && !("recursive" in value)))
+        assert.isTrue(values.every((value) => "cheap" in value && !("recursive" in value)))
       }))
 
     it.effect("shrinks Record values before keys while preserving key uniqueness", () =>
@@ -2269,9 +2251,9 @@ describe("Arbitrary", { concurrent: false }, () => {
           size: 1
         })
 
-        Assert.strictEquals(result._tag, "Falsified")
+        assert.strictEqual(result._tag, "Falsified")
         if (result._tag === "Falsified") {
-          Assert.equals(result.shrunkInput, { "\0": 0 })
+          assert.deepStrictEqual(result.shrunkInput, { "\0": 0 })
         }
 
         const uniqueSchema = Schema.Record(
@@ -2284,10 +2266,10 @@ describe("Arbitrary", { concurrent: false }, () => {
           size: 2
         })
 
-        Assert.strictEquals(uniqueResult._tag, "Falsified")
+        assert.strictEqual(uniqueResult._tag, "Falsified")
         if (uniqueResult._tag === "Falsified") {
           const keys = Object.keys(uniqueResult.shrunkInput).map((key) => key.charCodeAt(0)).sort((a, b) => a - b)
-          Assert.equals(keys, [0, 1])
+          assert.deepStrictEqual(keys, [0, 1])
         }
       }))
 
@@ -2300,7 +2282,7 @@ describe("Arbitrary", { concurrent: false }, () => {
           seed: "template-number"
         })
 
-        Assert.isTrue(values.every(Schema.is(schema)))
+        assert.isTrue(values.every(Schema.is(schema)))
       }))
 
     it.effect("generates bit templates and preserves checked numeric template shrinks", () =>
@@ -2311,7 +2293,7 @@ describe("Arbitrary", { concurrent: false }, () => {
           maxDiscards: 0,
           seed: 0
         })
-        Assert.equals(new Set(values), new Set(["0", "1"]))
+        assert.deepStrictEqual(new Set(values), new Set(["0", "1"]))
 
         const schema = Schema.TemplateLiteral(["a", Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))])
         const seen: Array<string> = []
@@ -2320,10 +2302,10 @@ describe("Arbitrary", { concurrent: false }, () => {
           return false
         }, { runs: 1, maxDiscards: 0, maxShrinks: 100, seed: 0, size: 10 })
 
-        Assert.strictEquals(result._tag, "Falsified")
-        Assert.greaterThan(seen.length, 1)
-        Assert.isTrue(seen.every(Schema.is(schema)))
-        if (result._tag === "Falsified") Assert.strictEquals(result.shrunkInput, "a1")
+        assert.strictEqual(result._tag, "Falsified")
+        assert.isAbove(seen.length, 1)
+        assert.isTrue(seen.every(Schema.is(schema)))
+        if (result._tag === "Falsified") assert.strictEqual(result.shrunkInput, "a1")
       }))
 
     it.effect("validates overlapping oneOf Union members", () =>
@@ -2335,8 +2317,8 @@ describe("Arbitrary", { concurrent: false }, () => {
           seed: "overlapping-one-of"
         })
 
-        Assert.isTrue(values.every(Schema.is(schema)))
-        Assert.notContains(values, "a")
+        assert.isTrue(values.every(Schema.is(schema)))
+        assert.notInclude(values, "a")
       }))
 
     it.effect("bounds exhaustion for an uninhabited oneOf Union", () =>
@@ -2348,9 +2330,9 @@ describe("Arbitrary", { concurrent: false }, () => {
           seed: "uninhabited-one-of"
         }))
 
-        Assert.isFailure(result)
+        assert.isTrue(Result.isFailure(result))
         if (Result.isFailure(result)) {
-          Assert.equals(result.failure, {
+          assert.deepStrictEqual(result.failure, {
             _tag: "SampleError",
             diagnostics: [],
             generated: 0,
@@ -2369,7 +2351,7 @@ describe("Arbitrary", { concurrent: false }, () => {
           seed: "template-number-union"
         })
 
-        Assert.isTrue(values.every(Schema.is(schema)))
+        assert.isTrue(values.every(Schema.is(schema)))
       }))
 
     it.effect("generates symbols", () =>
@@ -2380,7 +2362,7 @@ describe("Arbitrary", { concurrent: false }, () => {
           seed: "symbol"
         })
 
-        Assert.isTrue(values.every((value) => typeof value === "symbol"))
+        assert.isTrue(values.every((value) => typeof value === "symbol"))
       }))
 
     it.effect("generates Unknown and Any through Json", () =>
@@ -2393,7 +2375,7 @@ describe("Arbitrary", { concurrent: false }, () => {
             size: 5
           })
 
-          Assert.isTrue(values.every(Schema.is(Schema.Json)))
+          assert.isTrue(values.every(Schema.is(Schema.Json)))
         }
       }))
 
@@ -2405,7 +2387,7 @@ describe("Arbitrary", { concurrent: false }, () => {
           size: 5
         })
 
-        Assert.isTrue(values.every(Schema.is(Schema.Json)))
+        assert.isTrue(values.every(Schema.is(Schema.Json)))
       }))
 
     it.effect("prefers an explicit toCodecArbitrary over a built-in representation", () =>
@@ -2427,7 +2409,7 @@ describe("Arbitrary", { concurrent: false }, () => {
           seed: "built-in-explicit-arbitrary"
         })
 
-        Assert.equals(values.map((value) => value.href), globalThis.Array(10).fill(expected))
+        assert.deepStrictEqual(values.map((value) => value.href), globalThis.Array(10).fill(expected))
       }))
 
     it.effect("derives canonical declarations through their codec", () =>
@@ -2435,8 +2417,8 @@ describe("Arbitrary", { concurrent: false }, () => {
         const schema = Schema.Option(Schema.Int)
         const values = yield* Arbitrary.sampleEffect(Arbitrary.schema(schema), { count: 30, seed: "option", size: 5 })
 
-        Assert.isTrue(values.every(Option.isOption))
-        Assert.isTrue(values.every(Schema.is(schema)))
+        assert.isTrue(values.every(Option.isOption))
+        assert.isTrue(values.every(Schema.is(schema)))
       }))
 
     it.effect("prefers toCodecArbitrary and passes normalized constraints without Order", () =>
@@ -2468,8 +2450,8 @@ describe("Arbitrary", { concurrent: false }, () => {
           seed: "to-codec-arbitrary-constraint"
         })
 
-        Assert.equals(received, { minimum: 1, maximum: 4, exclusiveMinimum: true })
-        Assert.isTrue(values.every((value) => value > 1 && value <= 4))
+        assert.deepStrictEqual(received, { minimum: 1, maximum: 4, exclusiveMinimum: true })
+        assert.isTrue(values.every((value) => value > 1 && value <= 4))
       }))
 
     it("rejects contradictory generation constraints before invoking toCodecArbitrary", () => {
@@ -2484,11 +2466,8 @@ describe("Arbitrary", { concurrent: false }, () => {
         Schema.makeFilter(() => true, { arbitraryConstraint: { maxLength: 1 } })
       )
 
-      Assert.match(
-        Assert.throws(() => Arbitrary.schema(declaration), Error).message,
-        /Unable to derive an arbitrary for constraints/
-      )
-      Assert.isFalse(invoked)
+      assert.throws(() => Arbitrary.schema(declaration), /Unable to derive an arbitrary for constraints/)
+      assert.isFalse(invoked)
     })
 
     it.effect("derives mutually recursive declarations through toCodecArbitrary", () =>
@@ -2537,8 +2516,8 @@ describe("Arbitrary", { concurrent: false }, () => {
           size: 10
         })
 
-        Assert.isTrue(values.every(Schema.is(A)))
-        Assert.isTrue(values.some((value) => value.next?._tag === "B"))
+        assert.isTrue(values.every(Schema.is(A)))
+        assert.isTrue(values.some((value) => value.next?._tag === "B"))
       }))
 
     it.effect("promotes valid shrink descendants through a rejecting canonical codec", () =>
@@ -2567,11 +2546,11 @@ describe("Arbitrary", { concurrent: false }, () => {
           seed: 47
         })
 
-        Assert.strictEquals(result._tag, "Falsified")
+        assert.strictEqual(result._tag, "Falsified")
         if (result._tag === "Falsified") {
-          Assert.strictEquals(result.initialInput, 100)
-          Assert.strictEquals(result.shrunkInput, 25)
-          Assert.strictEquals(result.shrinks, 1)
+          assert.strictEqual(result.initialInput, 100)
+          assert.strictEqual(result.shrunkInput, 25)
+          assert.strictEqual(result.shrinks, 1)
         }
       }))
 
@@ -2600,7 +2579,7 @@ describe("Arbitrary", { concurrent: false }, () => {
         yield* Fiber.interrupt(fiber)
         const exit = yield* Fiber.await(fiber)
 
-        Assert.isTrue(Exit.hasInterrupts(exit))
+        assert.isTrue(Exit.hasInterrupts(exit))
       }))
 
     it.effect("derives JSON-canonical declarations through their codec", () =>
@@ -2610,7 +2589,7 @@ describe("Arbitrary", { concurrent: false }, () => {
           seed: "url-search-params"
         })
 
-        Assert.isTrue(values.every((value) => value instanceof URLSearchParams))
+        assert.isTrue(values.every((value) => value instanceof URLSearchParams))
       }))
 
     it.effect("derives productive structural declarations through canonical codecs", () =>
@@ -2635,7 +2614,7 @@ describe("Arbitrary", { concurrent: false }, () => {
             maxDiscards: 0,
             seed: "structural-declarations"
           })
-          Assert.equals(result, { _tag: "Passed", runs: 20, discards: 0 })
+          assert.deepStrictEqual(result, { _tag: "Passed", runs: 20, discards: 0 })
         }
       }))
 
@@ -2667,7 +2646,7 @@ describe("Arbitrary", { concurrent: false }, () => {
             seed: "collection-to-codec-arbitrary",
             size: 10
           })
-          Assert.isTrue(values.every((value) => size(value) === 3))
+          assert.isTrue(values.every((value) => size(value) === 3))
         }
       }))
 
@@ -2683,10 +2662,10 @@ describe("Arbitrary", { concurrent: false }, () => {
           size: 10
         })
 
-        Assert.strictEquals(result._tag, "Falsified")
+        assert.strictEqual(result._tag, "Falsified")
         if (result._tag === "Falsified") {
-          Assert.strictEquals(result.shrunkInput.size, 2)
-          Assert.strictEquals(new Set(result.shrunkInput.keys()).size, result.shrunkInput.size)
+          assert.strictEqual(result.shrunkInput.size, 2)
+          assert.strictEqual(new Set(result.shrunkInput.keys()).size, result.shrunkInput.size)
         }
       }))
 
@@ -2856,27 +2835,23 @@ describe("Arbitrary", { concurrent: false }, () => {
         ]))
 
       it("rejects uninhabited structural schemas", () => {
-        Assert.match(
-          Assert.throws(() => Arbitrary.schema(Schema.Never), Error).message,
+        assert.throws(
+          () => Arbitrary.schema(Schema.Never),
           /Unable to derive an arbitrary for a schema without a finite generation path/
         )
-        Assert.match(
-          Assert.throws(() => Arbitrary.schema(Schema.Struct({ value: Schema.Never })), Error).message,
+        assert.throws(
+          () => Arbitrary.schema(Schema.Struct({ value: Schema.Never })),
           /Unable to derive an arbitrary for a schema without a finite generation path/
         )
-        Assert.match(
-          Assert.throws(
-            () => Arbitrary.schema(Schema.Array(Schema.String).check(Schema.isMinLength(2), Schema.isMaxLength(1))),
-            Error
-          )
-            .message,
+        assert.throws(
+          () => Arbitrary.schema(Schema.Array(Schema.String).check(Schema.isMinLength(2), Schema.isMaxLength(1))),
           /Unable to derive an arbitrary for array constraints/
         )
-        Assert.match(
-          Assert.throws(() =>
+        assert.throws(
+          () =>
             Arbitrary.schema(
               Schema.Struct({ required: Schema.String }).check(Schema.isMaxProperties(0))
-            ), Error).message,
+            ),
           /Unable to derive an arbitrary for object property constraints/
         )
       })
@@ -2894,7 +2869,7 @@ describe("Arbitrary", { concurrent: false }, () => {
         })
         const values = yield* Arbitrary.sampleEffect(Arbitrary.schema(Node), { count: 30, seed: "recursive", size: 5 })
 
-        Assert.isTrue(values.every(Schema.is(Node)))
+        assert.isTrue(values.every(Schema.is(Node)))
       }))
 
     it.effect("generates the encoded form of a recursive schema with renamed keys", () =>
@@ -2915,26 +2890,26 @@ describe("Arbitrary", { concurrent: false }, () => {
         const input = { node_value: "1", kids: [{ node_value: "2", kids: [] }] }
         const decoded = { value: 1, kids: [{ value: 2, kids: [] }] }
 
-        Assert.equals(Schema.decodeUnknownSync(Node)(input), decoded)
-        Assert.equals(Schema.encodeSync(Node)(decoded), input)
+        assert.deepStrictEqual(Schema.decodeUnknownSync(Node)(input), decoded)
+        assert.deepStrictEqual(Schema.encodeSync(Node)(decoded), input)
 
         // Check that schema traversal terminates before starting generator derivation.
         const document = Schema.toJsonSchemaDocument(encoded)
-        Assert.match(JSON.stringify(document.definitions), /"\$ref"/)
+        assert.match(JSON.stringify(document.definitions), /"\$ref"/)
         const values = yield* Arbitrary.sampleEffect(Arbitrary.schema(encoded), {
           count: 30,
           seed: "recursive-encoded-keys",
           size: 5
         })
-        Assert.strictEquals(values.length, 30)
+        assert.lengthOf(values, 30)
         function assertEncodedNode(node: EncodedNode): void {
           assert.hasAllKeys(node, ["node_value", "kids"])
-          Assert.isString(node.node_value)
-          Assert.isArray(node.kids)
+          assert.isString(node.node_value)
+          assert.isArray(node.kids)
           node.kids.forEach(assertEncodedNode)
         }
         values.forEach(assertEncodedNode)
-        Assert.isTrue(values.some((node) => node.kids.length > 0))
+        assert.isTrue(values.some((node) => node.kids.length > 0))
       }))
 
     it.effect("uses the same recursive value for sampling and a single-run check", () =>
@@ -2959,10 +2934,10 @@ describe("Arbitrary", { concurrent: false }, () => {
           return true
         }, { runs: 1, seed: "recursive-parity", size: 8 })
 
-        Assert.equals(checked, sampled)
+        assert.deepStrictEqual(checked, sampled)
         const assertPropertyOrder = (node: Node | null): void => {
           if (node === null) return
-          Assert.equals(Object.keys(node), ["left", "right"])
+          assert.deepStrictEqual(Object.keys(node), ["left", "right"])
           for (const child of node.left) assertPropertyOrder(child)
           for (const child of node.right) assertPropertyOrder(child)
         }
@@ -2983,7 +2958,7 @@ describe("Arbitrary", { concurrent: false }, () => {
           size: 10
         })
 
-        Assert.equals(result, { _tag: "Passed", runs: 100, discards: 0 })
+        assert.deepStrictEqual(result, { _tag: "Passed", runs: 100, discards: 0 })
       }))
 
     it.effect("does not assign recursive depth according to sibling order", () =>
@@ -3004,7 +2979,7 @@ describe("Arbitrary", { concurrent: false }, () => {
         })
         const countNodes = (root: Node | null): number => {
           if (root === null) return 0
-          Assert.equals(Object.keys(root), ["left", "right"])
+          assert.deepStrictEqual(Object.keys(root), ["left", "right"])
           return 1 + countNodes(root.left) + countNodes(root.right)
         }
         let left = 0
@@ -3014,9 +2989,9 @@ describe("Arbitrary", { concurrent: false }, () => {
           right += countNodes(value.right)
         }
 
-        Assert.greaterThan(left, 0)
-        Assert.greaterThan(right, 0)
-        Assert.lessThanOrEqualTo(Math.abs(left - right), (left + right) * 0.1)
+        assert.isAbove(left, 0)
+        assert.isAbove(right, 0)
+        assert.isAtMost(Math.abs(left - right), (left + right) * 0.1)
       }))
 
     it.effect("reserves the shared recursion budget for record entries", () =>
@@ -3035,7 +3010,7 @@ describe("Arbitrary", { concurrent: false }, () => {
           size: 10
         })
 
-        Assert.equals(result, { _tag: "Passed", runs: 100, discards: 0 })
+        assert.deepStrictEqual(result, { _tag: "Passed", runs: 100, discards: 0 })
       }))
 
     it.effect("discovers a recursive finite path through a canonical declaration", () =>
@@ -3052,7 +3027,7 @@ describe("Arbitrary", { concurrent: false }, () => {
           size: 5
         })
 
-        Assert.isTrue(values.every(Schema.is(Node)))
+        assert.isTrue(values.every(Schema.is(Node)))
       }))
 
     it.effect("starts progressive checks from a finite recursive base", () =>
@@ -3072,7 +3047,7 @@ describe("Arbitrary", { concurrent: false }, () => {
           size: 5
         })
 
-        Assert.equals(result, { _tag: "Passed", runs: 2, discards: 0 })
+        assert.deepStrictEqual(result, { _tag: "Passed", runs: 2, discards: 0 })
       }))
 
     it.effect("generates mutually recursive schemas", () =>
@@ -3101,7 +3076,7 @@ describe("Arbitrary", { concurrent: false }, () => {
           size: 5
         })
 
-        Assert.isTrue(values.every(Schema.is(Operation)))
+        assert.isTrue(values.every(Schema.is(Operation)))
       }))
 
     it.effect("derives a five-thousand-node mutually recursive component without overflowing", () =>
@@ -3123,7 +3098,7 @@ describe("Arbitrary", { concurrent: false }, () => {
           size: 10
         })
 
-        Assert.strictEquals(values.length, 1)
+        assert.strictEqual(values.length, 1)
       }))
 
     it.effect("derives and samples a ten-thousand-node suspend chain without overflowing", () =>
@@ -3134,15 +3109,15 @@ describe("Arbitrary", { concurrent: false }, () => {
           seed: "deep-suspend-chain"
         })
 
-        Assert.equals(values, [null])
+        assert.deepStrictEqual(values, [null])
       }))
 
     it("fails immediately for recursion without a finite path", () => {
       const Recursive = Schema.suspend((): Schema.Codec<unknown> => schema)
       const schema: Schema.Codec<unknown> = Schema.Struct({ value: Recursive })
 
-      Assert.match(
-        Assert.throws(() => Arbitrary.schema(schema), Error).message,
+      assert.throws(
+        () => Arbitrary.schema(schema),
         /Unable to derive an arbitrary for a schema without a finite generation path/
       )
     })
@@ -3156,16 +3131,13 @@ describe("Arbitrary", { concurrent: false }, () => {
           seed: "empty-recursive-branch"
         })
 
-        Assert.equals(values, Array.from({ length: 10 }, () => null))
+        assert.deepStrictEqual(values, Array.from({ length: 10 }, () => null))
       }))
 
     it("fails immediately for unsupported declarations", () => {
       const declaration = Schema.declare((input): input is URL => input instanceof URL, { expected: "URL" })
 
-      Assert.match(
-        Assert.throws(() => Arbitrary.schema(declaration), Error).message,
-        /Unable to derive an arbitrary for an unsupported Declaration/
-      )
+      assert.throws(() => Arbitrary.schema(declaration), /Unable to derive an arbitrary for an unsupported Declaration/)
     })
 
     it.effect("bounds residual-filter exhaustion", () =>
@@ -3177,9 +3149,9 @@ describe("Arbitrary", { concurrent: false }, () => {
           seed: "exhaustion"
         }))
 
-        Assert.isFailure(result)
+        assert.isTrue(Result.isFailure(result))
         if (Result.isFailure(result)) {
-          Assert.equals(result.failure, {
+          assert.deepStrictEqual(result.failure, {
             _tag: "SampleError",
             diagnostics: [],
             generated: 0,
@@ -3201,8 +3173,8 @@ describe("Arbitrary", { concurrent: false }, () => {
           seed: "single-filter-evaluation"
         })
 
-        Assert.equals(result, { _tag: "Passed", runs: 1, discards: 0 })
-        Assert.strictEquals(evaluations, 1)
+        assert.deepStrictEqual(result, { _tag: "Passed", runs: 1, discards: 0 })
+        assert.strictEqual(evaluations, 1)
       }))
 
     it.effect("interrupts a synchronous residual-filter generation loop", () =>
@@ -3218,7 +3190,7 @@ describe("Arbitrary", { concurrent: false }, () => {
         yield* Fiber.interrupt(fiber)
         const exit = yield* Fiber.await(fiber)
 
-        Assert.isTrue(Exit.hasInterrupts(exit))
+        assert.isTrue(Exit.hasInterrupts(exit))
       }))
 
     it.effect("interrupts a synchronous successful generation loop", () =>
@@ -3241,11 +3213,11 @@ describe("Arbitrary", { concurrent: false }, () => {
         )
 
         yield* Deferred.await(started)
-        Assert.lessThan(generated, count)
+        assert.isBelow(generated, count)
         yield* Fiber.interrupt(fiber)
         const exit = yield* Fiber.await(fiber)
 
-        Assert.isTrue(Exit.hasInterrupts(exit))
+        assert.isTrue(Exit.hasInterrupts(exit))
       }))
 
     it.effect("interrupts deep suspended generation", () =>
@@ -3261,7 +3233,7 @@ describe("Arbitrary", { concurrent: false }, () => {
         yield* Fiber.interrupt(fiber)
         const exit = yield* Fiber.await(fiber)
 
-        Assert.isTrue(Exit.hasInterrupts(exit))
+        assert.isTrue(Exit.hasInterrupts(exit))
       }))
   })
 
@@ -3276,13 +3248,13 @@ describe("Arbitrary", { concurrent: false }, () => {
           seed: "constant"
         })
 
-        Assert.equals(values, [value, value, value])
-        Assert.isTrue(values.every((sample) => sample === value))
-        Assert.strictEquals(result._tag, "Falsified")
+        assert.deepStrictEqual(values, [value, value, value])
+        assert.isTrue(values.every((sample) => sample === value))
+        assert.strictEqual(result._tag, "Falsified")
         if (result._tag === "Falsified") {
-          Assert.strictEquals(result.initialInput, value)
-          Assert.strictEquals(result.shrunkInput, value)
-          Assert.strictEquals(result.shrinks, 0)
+          assert.strictEqual(result.initialInput, value)
+          assert.strictEqual(result.shrunkInput, value)
+          assert.strictEqual(result.shrinks, 0)
         }
       }))
 
@@ -3295,11 +3267,11 @@ describe("Arbitrary", { concurrent: false }, () => {
         )
         const result = yield* Arbitrary.checkEffect(arbitrary, () => false, { runs: 1, seed: 47, size: 10 })
 
-        Assert.strictEquals(result._tag, "Falsified")
+        assert.strictEqual(result._tag, "Falsified")
         if (result._tag === "Falsified") {
-          Assert.strictEquals(result.initialInput, 2_000)
-          Assert.strictEquals(result.shrunkInput, 2)
-          Assert.strictEquals(result.shrinks, 1)
+          assert.strictEqual(result.initialInput, 2_000)
+          assert.strictEqual(result.shrunkInput, 2)
+          assert.strictEqual(result.shrinks, 1)
         }
       }))
 
@@ -3315,12 +3287,12 @@ describe("Arbitrary", { concurrent: false }, () => {
           return false
         }, { runs: 1, seed: 47, size: 10 })
 
-        Assert.strictEquals(result._tag, "Falsified")
+        assert.strictEqual(result._tag, "Falsified")
         if (result._tag === "Falsified") {
-          Assert.strictEquals(result.initialInput, "same")
-          Assert.strictEquals(result.shrunkInput, "same")
-          Assert.strictEquals(result.shrinks, 1)
-          Assert.strictEquals(evaluations, 2)
+          assert.strictEqual(result.initialInput, "same")
+          assert.strictEqual(result.shrunkInput, "same")
+          assert.strictEqual(result.shrinks, 1)
+          assert.strictEqual(evaluations, 2)
         }
       }))
 
@@ -3338,9 +3310,9 @@ describe("Arbitrary", { concurrent: false }, () => {
           seed: "filter-exhaustion"
         })
 
-        Assert.isFailure(sampled)
+        assert.isTrue(Result.isFailure(sampled))
         if (Result.isFailure(sampled)) {
-          Assert.equals(sampled.failure, {
+          assert.deepStrictEqual(sampled.failure, {
             _tag: "SampleError",
             diagnostics: [],
             generated: 0,
@@ -3348,7 +3320,7 @@ describe("Arbitrary", { concurrent: false }, () => {
             seed: "filter-exhaustion"
           })
         }
-        Assert.equals(checked, {
+        assert.deepStrictEqual(checked, {
           _tag: "Exhausted",
           diagnostics: [],
           runs: 0,
@@ -3365,11 +3337,11 @@ describe("Arbitrary", { concurrent: false }, () => {
         )
         const result = yield* Arbitrary.checkEffect(arbitrary, () => false, { runs: 1, seed: 47, size: 10 })
 
-        Assert.strictEquals(result._tag, "Falsified")
+        assert.strictEqual(result._tag, "Falsified")
         if (result._tag === "Falsified") {
-          Assert.strictEquals(result.initialInput, 100)
-          Assert.strictEquals(result.shrunkInput, 26)
-          Assert.strictEquals(result.shrinks, 1)
+          assert.strictEqual(result.initialInput, 100)
+          assert.strictEqual(result.shrunkInput, 26)
+          assert.strictEqual(result.shrinks, 1)
         }
       }))
 
@@ -3385,8 +3357,8 @@ describe("Arbitrary", { concurrent: false }, () => {
           seed: "filter-map"
         })
 
-        Assert.strictEquals(values.length, 20)
-        Assert.isTrue(values.every((value) => /^even:\d+$/.test(value)))
+        assert.strictEqual(values.length, 20)
+        assert.isTrue(values.every((value) => /^even:\d+$/.test(value)))
       }))
 
     it.effect("promotes transformed shrink descendants through filterMap", () =>
@@ -3397,17 +3369,17 @@ describe("Arbitrary", { concurrent: false }, () => {
         )
         const result = yield* Arbitrary.checkEffect(arbitrary, () => false, { runs: 1, seed: 47, size: 10 })
 
-        Assert.strictEquals(result._tag, "Falsified")
+        assert.strictEqual(result._tag, "Falsified")
         if (result._tag === "Falsified") {
-          Assert.strictEquals(result.initialInput, "value:100")
-          Assert.strictEquals(result.shrunkInput, "value:26")
-          Assert.strictEquals(result.shrinks, 1)
+          assert.strictEqual(result.initialInput, "value:100")
+          assert.strictEqual(result.shrunkInput, "value:26")
+          assert.strictEqual(result.shrinks, 1)
           const replayed = yield* Arbitrary.checkEffect(arbitrary, () => false, { replay: result.replay })
-          Assert.strictEquals(replayed._tag, "Falsified")
+          assert.strictEqual(replayed._tag, "Falsified")
           if (replayed._tag === "Falsified") {
-            Assert.strictEquals(replayed.initialInput, result.initialInput)
-            Assert.strictEquals(replayed.shrunkInput, result.shrunkInput)
-            Assert.strictEquals(replayed.shrinks, result.shrinks)
+            assert.strictEqual(replayed.initialInput, result.initialInput)
+            assert.strictEqual(replayed.shrunkInput, result.shrunkInput)
+            assert.strictEqual(replayed.shrinks, result.shrinks)
           }
         }
       }))
@@ -3437,7 +3409,7 @@ describe("Arbitrary", { concurrent: false }, () => {
           checked = value
           return true
         }, { runs: 1, seed: 3, size: 8 })
-        Assert.equals(sampled[0], checked)
+        assert.deepStrictEqual(sampled[0], checked)
 
         let failures = 0
         for (let seed = 0; seed < 32; seed++) {
@@ -3448,10 +3420,10 @@ describe("Arbitrary", { concurrent: false }, () => {
           })
           if (result._tag === "Falsified") {
             failures++
-            Assert.strictEquals(result.shrunkInput.length, 1)
+            assert.strictEqual(result.shrunkInput.length, 1)
           }
         }
-        Assert.greaterThan(failures, 0)
+        assert.isAbove(failures, 0)
       }))
 
     it.effect("shrinks the source first and closes it after selecting a dependent shrink", () =>
@@ -3471,12 +3443,12 @@ describe("Arbitrary", { concurrent: false }, () => {
           return value.source !== initial.source || value.target === initial.target
         }, { runs: 1, seed: 0, size: 10 })
 
-        Assert.strictEquals(result._tag, "Falsified")
+        assert.strictEqual(result._tag, "Falsified")
         if (result._tag === "Falsified") {
-          Assert.equals(result.initialInput, { source: 2, target: 15 })
-          Assert.equals(result.shrunkInput, { source: 2, target: 1 })
-          Assert.strictEquals(result.shrinks, 1)
-          Assert.equals(sources, [2, 1])
+          assert.deepStrictEqual(result.initialInput, { source: 2, target: 15 })
+          assert.deepStrictEqual(result.shrunkInput, { source: 2, target: 1 })
+          assert.strictEqual(result.shrinks, 1)
+          assert.deepStrictEqual(sources, [2, 1])
         }
       }))
 
@@ -3514,18 +3486,18 @@ describe("Arbitrary", { concurrent: false }, () => {
             seed: 47,
             size: 10
           })
-          Assert.strictEquals(result._tag, "Falsified")
+          assert.strictEqual(result._tag, "Falsified")
           if (result._tag !== "Falsified") continue
-          Assert.strictEquals(result.initialInput, 100)
-          Assert.strictEquals(result.shrunkInput, test.shrunkInput)
+          assert.strictEqual(result.initialInput, 100)
+          assert.strictEqual(result.shrunkInput, test.shrunkInput)
 
           const replayed = yield* Arbitrary.checkEffect(test.arbitrary, test.property, { replay: result.replay })
-          Assert.strictEquals(replayed._tag, "Falsified")
+          assert.strictEqual(replayed._tag, "Falsified")
           if (replayed._tag === "Falsified") {
-            Assert.strictEquals(replayed.initialInput, result.initialInput)
-            Assert.strictEquals(replayed.shrunkInput, result.shrunkInput)
-            Assert.equals(replayed.failure, result.failure)
-            Assert.strictEquals(replayed.shrinks, result.shrinks)
+            assert.strictEqual(replayed.initialInput, result.initialInput)
+            assert.strictEqual(replayed.shrunkInput, result.shrunkInput)
+            assert.deepStrictEqual(replayed.failure, result.failure)
+            assert.strictEqual(replayed.shrinks, result.shrinks)
           }
         }
       }))
@@ -3548,9 +3520,9 @@ describe("Arbitrary", { concurrent: false }, () => {
             maxDiscards: 2,
             seed: "flat-map-discard"
           })
-          Assert.isFailure(sampled)
+          assert.isTrue(Result.isFailure(sampled))
           if (Result.isFailure(sampled)) {
-            Assert.equals(sampled.failure, {
+            assert.deepStrictEqual(sampled.failure, {
               _tag: "SampleError",
               diagnostics: [],
               generated: 0,
@@ -3558,7 +3530,7 @@ describe("Arbitrary", { concurrent: false }, () => {
               seed: "flat-map-discard"
             })
           }
-          Assert.equals(checked, {
+          assert.deepStrictEqual(checked, {
             _tag: "Exhausted",
             diagnostics: [],
             runs: 0,
@@ -3573,11 +3545,11 @@ describe("Arbitrary", { concurrent: false }, () => {
             ? Arbitrary.schema(Schema.Literal(value))
             : Arbitrary.filter(Arbitrary.schema(Schema.Literal(value)), () => false))
         const result = yield* Arbitrary.checkEffect(frontier, () => false, { runs: 1, seed: 47, size: 10 })
-        Assert.strictEquals(result._tag, "Falsified")
+        assert.strictEqual(result._tag, "Falsified")
         if (result._tag === "Falsified") {
-          Assert.strictEquals(result.initialInput, 10)
-          Assert.strictEquals(result.shrunkInput, 10)
-          Assert.strictEquals(result.shrinks, 0)
+          assert.strictEqual(result.initialInput, 10)
+          assert.strictEqual(result.shrunkInput, 10)
+          assert.strictEqual(result.shrinks, 0)
         }
       }))
 
@@ -3605,15 +3577,15 @@ describe("Arbitrary", { concurrent: false }, () => {
           seed: 42,
           size: 8
         })
-        Assert.isTrue(values.every((value) => value.reduce((total, item) => total + chainSize(item), 0) - 3 <= 8))
+        assert.isTrue(values.every((value) => value.reduce((total, item) => total + chainSize(item), 0) - 3 <= 8))
 
         let checked = 0
         const result = yield* Arbitrary.checkEffect(triple, (value) => {
           checked++
           return value.reduce((total, item) => total + chainSize(item), 0) - 3 <= 8
         }, { runs: 128, seed: 42, size: 8 })
-        Assert.equals(result, { _tag: "Passed", runs: 128, discards: 0 })
-        Assert.strictEquals(checked, 128)
+        assert.deepStrictEqual(result, { _tag: "Passed", runs: 128, discards: 0 })
+        assert.strictEqual(checked, 128)
 
         const minimum = yield* Arbitrary.sampleEffect(triple, {
           count: 64,
@@ -3621,7 +3593,7 @@ describe("Arbitrary", { concurrent: false }, () => {
           seed: 42,
           size: 0
         })
-        Assert.isTrue(minimum.every((value) => value.every((item) => chainSize(item) === 1)))
+        assert.isTrue(minimum.every((value) => value.every((item) => chainSize(item) === 1)))
       }))
 
     it.effect("supports mutually recursive Schema Arbitraries as source and dependent", () =>
@@ -3653,7 +3625,7 @@ describe("Arbitrary", { concurrent: false }, () => {
           size: 5
         })
 
-        Assert.isTrue(values.every(([left, right]) => Schema.is(A)(left) && Schema.is(B)(right)))
+        assert.isTrue(values.every(([left, right]) => Schema.is(A)(left) && Schema.is(B)(right)))
       }))
 
     it.effect("keeps dependent generation interruptible", () =>
@@ -3684,7 +3656,7 @@ describe("Arbitrary", { concurrent: false }, () => {
         yield* Deferred.await(started)
         yield* Fiber.interrupt(fiber)
         const exit = yield* Fiber.await(fiber)
-        Assert.isTrue(Exit.hasInterrupts(exit))
+        assert.isTrue(Exit.hasInterrupts(exit))
       }))
 
     it.effect("interrupts long discarded-source promotion", () =>
@@ -3710,7 +3682,7 @@ describe("Arbitrary", { concurrent: false }, () => {
         yield* Deferred.await(started)
         yield* Fiber.interrupt(fiber)
         const exit = yield* Fiber.await(fiber)
-        Assert.isTrue(Exit.hasInterrupts(exit))
+        assert.isTrue(Exit.hasInterrupts(exit))
       }))
 
     it.effect("keeps synchronous combinator exceptions as defects", () =>
@@ -3728,7 +3700,7 @@ describe("Arbitrary", { concurrent: false }, () => {
 
         for (const arbitrary of arbitraries) {
           const exit = yield* Effect.exit(Arbitrary.sampleEffect(arbitrary, { count: 1, seed: "combinator-defect" }))
-          Assert.isTrue(Exit.hasDies(exit))
+          assert.isTrue(Exit.hasDies(exit))
         }
       }))
 
@@ -3754,11 +3726,11 @@ describe("Arbitrary", { concurrent: false }, () => {
         const emptyTuple = yield* Arbitrary.sampleEffect(Arbitrary.all([]), { count: 1, seed: "all-empty-tuple" })
         const emptyRecord = yield* Arbitrary.sampleEffect(Arbitrary.all({}), { count: 1, seed: "all-empty-record" })
 
-        Assert.equals(tuple, [["value", 1]])
-        Assert.equals(iterable, [["value", 1]])
-        Assert.equals(record, [{ text: "value", count: 1 }])
-        Assert.equals(emptyTuple, [[]])
-        Assert.equals(emptyRecord, [{}])
+        assert.deepStrictEqual(tuple, [["value", 1]])
+        assert.deepStrictEqual(iterable, [["value", 1]])
+        assert.deepStrictEqual(record, [{ text: "value", count: 1 }])
+        assert.deepStrictEqual(emptyTuple, [[]])
+        assert.deepStrictEqual(emptyRecord, [{}])
       }))
 
     it.effect("all generates enumerable symbol fields and ignores hidden or inherited Arbitraries", () =>
@@ -3770,7 +3742,7 @@ describe("Arbitrary", { concurrent: false }, () => {
         }))
         const [sample] = yield* Arbitrary.sampleEffect(arbitrary, { count: 1, seed: "all-symbol" })
 
-        Assert.equals({ ...sample }, { name: "value", [key]: 1 })
+        assert.deepStrictEqual({ ...sample }, { name: "value", [key]: 1 })
       }))
 
     it.effect("shrinks all members independently and replays the product", () =>
@@ -3779,11 +3751,11 @@ describe("Arbitrary", { concurrent: false }, () => {
         const arbitrary = Arbitrary.all([member, member])
         const result = yield* Arbitrary.checkEffect(arbitrary, () => false, { runs: 1, seed: 47, size: 10 })
 
-        Assert.strictEquals(result._tag, "Falsified")
+        assert.strictEqual(result._tag, "Falsified")
         if (result._tag === "Falsified") {
-          Assert.equals(result.shrunkInput, [1, 1])
+          assert.deepStrictEqual(result.shrunkInput, [1, 1])
           const replayed = yield* Arbitrary.checkEffect(arbitrary, () => false, { replay: result.replay })
-          Assert.equals(replayed, result)
+          assert.deepStrictEqual(replayed, result)
         }
       }))
 
@@ -3810,7 +3782,7 @@ describe("Arbitrary", { concurrent: false }, () => {
         )
         const depth = (chain: Chain): number => chain.next === null ? 1 : 1 + depth(chain.next)
 
-        Assert.isTrue(values.every((value) => value.reduce((total, chain) => total + depth(chain) - 1, 0) <= 5))
+        assert.isTrue(values.every((value) => value.reduce((total, chain) => total + depth(chain) - 1, 0) <= 5))
       }))
 
     it.effect("preserves special record keys", () =>
@@ -3822,9 +3794,9 @@ describe("Arbitrary", { concurrent: false }, () => {
         const values = yield* Arbitrary.sampleEffect(arbitrary, { count: 512, seed: "all-proto" })
         const prototypes = new Set(values.map(Object.getPrototypeOf))
 
-        Assert.isTrue(values.every((value) => Object.hasOwn(value, "__proto__") && value.__proto__ === "value"))
-        Assert.isTrue(prototypes.has(Object.prototype))
-        Assert.isTrue(prototypes.has(null))
+        assert.isTrue(values.every((value) => Object.hasOwn(value, "__proto__") && value.__proto__ === "value"))
+        assert.isTrue(prototypes.has(Object.prototype))
+        assert.isTrue(prototypes.has(null))
       }))
   })
 
@@ -3843,9 +3815,9 @@ describe("Arbitrary", { concurrent: false }, () => {
         const sampled = yield* Effect.result(Arbitrary.sampleEffect(arbitrary, sampleOptions)).pipe(
           Effect.provideService(Random.Random, random)
         )
-        Assert.isFailure(sampled)
+        assert.isTrue(Result.isFailure(sampled))
         if (Result.isSuccess(sampled)) return
-        Assert.strictEquals(sampled.failure.seed, seed)
+        assert.strictEqual(sampled.failure.seed, seed)
         const resampled = yield* Effect.result(Arbitrary.sampleEffect(arbitrary, {
           ...sampleOptions,
           seed: sampled.failure.seed
@@ -3854,16 +3826,16 @@ describe("Arbitrary", { concurrent: false }, () => {
         const checked = yield* Arbitrary.checkEffect(arbitrary, () => true, checkOptions).pipe(
           Effect.provideService(Random.Random, random)
         )
-        Assert.strictEquals(checked._tag, "Exhausted")
+        assert.strictEqual(checked._tag, "Exhausted")
         if (checked._tag !== "Exhausted") return
-        Assert.strictEquals(checked.seed, seed)
+        assert.strictEqual(checked.seed, seed)
         const rechecked = yield* Arbitrary.checkEffect(arbitrary, () => true, {
           ...checkOptions,
           seed: checked.seed
         })
 
-        Assert.equals(resampled, sampled)
-        Assert.equals(rechecked, checked)
+        assert.deepStrictEqual(resampled, sampled)
+        assert.deepStrictEqual(rechecked, checked)
       }))
   })
 
@@ -3913,14 +3885,14 @@ describe("Arbitrary", { concurrent: false }, () => {
         replay: "replay"
       })
 
-      Assert.strictEquals(
+      assert.strictEqual(
         falsified,
         "Property falsified after 1 run(s) and 0 shrink(s)\nShrunk input: \"\\n\"\nFailure: \"boom\"\nReplay: replay"
       )
-      Assert.strictEquals(exhausted, "Property exhausted after 0 run(s) and 1 discard(s)\nSeed: \"seed\"")
-      Assert.match(map!, /Shrunk input: Map\(/)
-      Assert.match(throwing!, /Shrunk input: {"value":"\[property access threw\]"}/)
-      Assert.match(throwing!, /Replay: replay$/)
+      assert.strictEqual(exhausted, "Property exhausted after 0 run(s) and 1 discard(s)\nSeed: \"seed\"")
+      assert.match(map!, /Shrunk input: Map\(/)
+      assert.match(throwing!, /Shrunk input: {"value":"\[property access threw\]"}/)
+      assert.match(throwing!, /Replay: replay$/)
     })
   })
 
@@ -3943,7 +3915,7 @@ describe("Arbitrary", { concurrent: false }, () => {
             return true
           }), { runs: 20, seed: "random-isolation" })
 
-        Assert.equals(effectfulInputs, pureInputs)
+        assert.deepStrictEqual(effectfulInputs, pureInputs)
       }))
 
     it.effect("checks nonblank strings even though the first candidate is empty", () =>
@@ -3951,10 +3923,10 @@ describe("Arbitrary", { concurrent: false }, () => {
         const nonblank = Schema.String.check(Schema.makeFilter((s) => s.trim().length > 0))
         const arbitrary = Arbitrary.schema(nonblank)
         const result = yield* Arbitrary.checkEffect(arbitrary, () => true, { seed: 1 })
-        Assert.strictEquals(result._tag, "Passed")
+        assert.strictEqual(result._tag, "Passed")
 
         const capped = yield* Arbitrary.checkEffect(arbitrary, () => true, { size: 0, maxDiscards: 2, seed: 1 })
-        Assert.equals(capped, { _tag: "Exhausted", runs: 0, discards: 3, seed: 1, diagnostics: [] })
+        assert.deepStrictEqual(capped, { _tag: "Exhausted", runs: 0, discards: 3, seed: 1, diagnostics: [] })
       }))
 
     it.effect("finds and replays a null-prototype object with a nonempty string on a larger retry", () =>
@@ -3963,12 +3935,12 @@ describe("Arbitrary", { concurrent: false }, () => {
           Arbitrary.filter((record) => Object.getPrototypeOf(record) === null && record.name.length > 0)
         )
         const sequential = yield* Arbitrary.checkEffect(arbitrary, () => false, { seed: 1 })
-        Assert.strictEquals(sequential._tag, "Falsified")
+        assert.strictEqual(sequential._tag, "Falsified")
         if (sequential._tag === "Falsified") {
           const concurrent = yield* Arbitrary.checkEffect(arbitrary, () => false, { seed: 1, concurrency: 4 })
-          Assert.equals(concurrent, sequential)
+          assert.deepStrictEqual(concurrent, sequential)
           const replay = yield* Arbitrary.checkEffect(arbitrary, () => false, { size: 0, replay: sequential.replay })
-          Assert.equals(replay, { ...sequential, runs: 1, discards: 0 })
+          assert.deepStrictEqual(replay, { ...sequential, runs: 1, discards: 0 })
         }
       }))
 
@@ -3985,8 +3957,8 @@ describe("Arbitrary", { concurrent: false }, () => {
           Arbitrary.filter((r) => r.enabled && r.first === "" && r.last === "" && r.city === "" && r.phone === "")
         )
         const result = yield* Arbitrary.checkEffect(arbitrary, () => false, { seed: 2 })
-        Assert.strictEquals(result._tag, "Falsified")
-        if (result._tag === "Falsified") Assert.strictEquals(result.discards, 1)
+        assert.strictEqual(result._tag, "Falsified")
+        if (result._tag === "Falsified") assert.strictEqual(result.discards, 1)
       }))
 
     it.effect("uses each seeded candidate once when a larger retry is accepted", () =>
@@ -4000,8 +3972,8 @@ describe("Arbitrary", { concurrent: false }, () => {
         generate.mockClear()
         const rejectFirstFour = arbitrary.pipe(Arbitrary.filter(() => generate.mock.calls.length > 4))
         const result = yield* Arbitrary.checkEffect(rejectFirstFour, () => true, { seed: 0, runs: 4 })
-        Assert.equals(result, { _tag: "Passed", runs: 4, discards: 4 })
-        Assert.sameMembers(candidates(), expected)
+        assert.deepStrictEqual(result, { _tag: "Passed", runs: 4, discards: 4 })
+        assert.sameDeepMembers(candidates(), expected)
       }))
 
     it.effect("can interrupt a check while a synchronous filter keeps rejecting inputs", () =>
@@ -4015,7 +3987,7 @@ describe("Arbitrary", { concurrent: false }, () => {
         const fiber = yield* Effect.forkChild(Effect.provideService(check, Scheduler.MaxOpsBeforeYield, 16))
         yield* Deferred.await(started)
         yield* Fiber.interrupt(fiber)
-        Assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(fiber)))
+        assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(fiber)))
       }))
 
     it.effect("repeats larger retry sizes every fourth discard, including at the configured maximum", () =>
@@ -4024,11 +3996,11 @@ describe("Arbitrary", { concurrent: false }, () => {
         const generate = vi.spyOn(arbitrary.gen, "generate")
         const options = { runs: 2, size: 5, maxDiscards: 20, seed: 1 }
         const result = yield* Arbitrary.checkEffect(arbitrary, () => true, options)
-        Assert.equals(result, { _tag: "Exhausted", runs: 0, discards: 21, seed: 1, diagnostics: [] })
+        assert.deepStrictEqual(result, { _tag: "Exhausted", runs: 0, discards: 21, seed: 1, diagnostics: [] })
         const largerRetries = generate.mock.calls.flatMap(([state], discards) =>
           state.size > 0 ? [[discards, state.size]] : []
         )
-        Assert.equals(largerRetries, [
+        assert.deepStrictEqual(largerRetries, [
           [2, 1],
           [4, 2],
           [8, 4],
@@ -4043,7 +4015,7 @@ describe("Arbitrary", { concurrent: false }, () => {
         const arbitrary = Arbitrary.Constant(null).pipe(Arbitrary.filter(() => false))
         const generate = vi.spyOn(arbitrary.gen, "generate")
         yield* Arbitrary.checkEffect(arbitrary, () => true, { runs: 1, size: 3, maxDiscards: 4, seed: 1 })
-        Assert.equals(generate.mock.calls.map(([state]) => state.size), [3, 3, 3, 3, 3])
+        assert.deepStrictEqual(generate.mock.calls.map(([state]) => state.size), [3, 3, 3, 3, 3])
       }))
 
     it.effect("uses the exact configured size on the final run for large safe integers", () =>
@@ -4053,7 +4025,7 @@ describe("Arbitrary", { concurrent: false }, () => {
         for (const size of [Number.MAX_SAFE_INTEGER - 5, Number.MAX_SAFE_INTEGER - 1]) {
           generate.mockClear()
           yield* Arbitrary.checkEffect(arbitrary, () => true, { runs: 4, size, seed: 1 })
-          Assert.strictEquals(generate.mock.calls[3][0].size, size)
+          assert.strictEqual(generate.mock.calls[3][0].size, size)
         }
       }))
 
@@ -4067,7 +4039,7 @@ describe("Arbitrary", { concurrent: false }, () => {
             maxDiscards: 2_000,
             seed: 100
           })
-          Assert.strictEquals(result._tag, "Passed", `size ${size}`)
+          assert.strictEqual(result._tag, "Passed", `size ${size}`)
         }
       }))
 
@@ -4082,11 +4054,11 @@ describe("Arbitrary", { concurrent: false }, () => {
           return true
         }, { runs: 41, size: 4, seed: 1 })
 
-        Assert.strictEquals(result._tag, "Passed")
-        Assert.equals(attempts[1].slice(0, 2), [0, 4])
-        Assert.isTrue(attempts.some((sizes) => sizes[0] === 3 && sizes[1] === 3))
+        assert.strictEqual(result._tag, "Passed")
+        assert.deepStrictEqual(attempts[1].slice(0, 2), [0, 4])
+        assert.isTrue(attempts.some((sizes) => sizes[0] === 3 && sizes[1] === 3))
         for (const [run, sizes] of attempts.entries()) {
-          Assert.strictEquals(sizes[0], Math.round(run * 4 / 40))
+          assert.strictEqual(sizes[0], Math.round(run * 4 / 40))
         }
       }))
 
@@ -4108,10 +4080,10 @@ describe("Arbitrary", { concurrent: false }, () => {
           seed: "progressive-size"
         })
 
-        Assert.strictEquals(result._tag, "Passed")
-        if (result._tag === "Passed") Assert.greaterThan(result.discards, 0)
-        Assert.isTrue(inputs.slice(0, 50).every((input) => input === null))
-        Assert.isTrue(inputs.slice(50).some((input) => input !== null))
+        assert.strictEqual(result._tag, "Passed")
+        if (result._tag === "Passed") assert.isAbove(result.discards, 0)
+        assert.isTrue(inputs.slice(0, 50).every((input) => input === null))
+        assert.isTrue(inputs.slice(50).some((input) => input !== null))
       }))
 
     it.effect("shrinks integers to the local failure boundary", () =>
@@ -4122,9 +4094,9 @@ describe("Arbitrary", { concurrent: false }, () => {
           { runs: 100, seed: 0, size: 10 }
         )
 
-        Assert.strictEquals(result._tag, "Falsified")
+        assert.strictEqual(result._tag, "Falsified")
         if (result._tag === "Falsified") {
-          Assert.strictEquals(result.shrunkInput, 10)
+          assert.strictEqual(result.shrunkInput, 10)
         }
       }))
 
@@ -4136,10 +4108,10 @@ describe("Arbitrary", { concurrent: false }, () => {
           { runs: 1, seed: 21 }
         )
 
-        Assert.strictEquals(result._tag, "Falsified")
+        assert.strictEqual(result._tag, "Falsified")
         if (result._tag === "Falsified") {
-          Assert.isTrue(result.initialInput > 100n)
-          Assert.strictEquals(result.shrunkInput, 100n)
+          assert.isTrue(result.initialInput > 100n)
+          assert.strictEqual(result.shrunkInput, 100n)
         }
       }))
 
@@ -4151,10 +4123,10 @@ describe("Arbitrary", { concurrent: false }, () => {
           { runs: 1, seed: 839 }
         )
 
-        Assert.strictEquals(result._tag, "Falsified")
+        assert.strictEqual(result._tag, "Falsified")
         if (result._tag === "Falsified") {
-          Assert.strictEquals(result.initialInput, 775n)
-          Assert.strictEquals(result.shrunkInput, 700n)
+          assert.strictEqual(result.initialInput, 775n)
+          assert.strictEqual(result.shrunkInput, 700n)
         }
       }))
 
@@ -4171,10 +4143,10 @@ describe("Arbitrary", { concurrent: false }, () => {
             { runs: 1, seed: 21 }
           )
 
-          Assert.strictEquals(result._tag, "Falsified")
+          assert.strictEqual(result._tag, "Falsified")
           if (result._tag === "Falsified") {
-            Assert.notStrictEquals(result.initialInput, target)
-            Assert.strictEquals(result.shrunkInput, target)
+            assert.notStrictEqual(result.initialInput, target)
+            assert.strictEqual(result.shrunkInput, target)
           }
         }
       }))
@@ -4187,10 +4159,10 @@ describe("Arbitrary", { concurrent: false }, () => {
           { runs: 100, seed: 1, size: 10 }
         )
 
-        Assert.strictEquals(result._tag, "Falsified")
+        assert.strictEqual(result._tag, "Falsified")
         if (result._tag === "Falsified") {
-          Assert.greaterThanOrEqualTo(result.initialInput, 3)
-          Assert.strictEquals(result.shrunkInput, 3)
+          assert.isAtLeast(result.initialInput, 3)
+          assert.strictEqual(result.shrunkInput, 3)
         }
       }))
 
@@ -4202,10 +4174,10 @@ describe("Arbitrary", { concurrent: false }, () => {
           size: 10
         })
 
-        Assert.strictEquals(result._tag, "Falsified")
+        assert.strictEqual(result._tag, "Falsified")
         if (result._tag === "Falsified") {
-          Assert.isTrue(Number.isNaN(result.initialInput))
-          Assert.strictEquals(result.shrunkInput, 0)
+          assert.isTrue(Number.isNaN(result.initialInput))
+          assert.strictEqual(result.shrunkInput, 0)
         }
       }))
 
@@ -4222,16 +4194,16 @@ describe("Arbitrary", { concurrent: false }, () => {
           size: 5
         })
 
-        Assert.strictEquals(result._tag, "Falsified")
+        assert.strictEqual(result._tag, "Falsified")
         if (result._tag === "Falsified") {
-          Assert.notStrictEquals(result.initialInput, null)
-          Assert.strictEquals(result.shrunkInput, null)
+          assert.notStrictEqual(result.initialInput, null)
+          assert.strictEqual(result.shrunkInput, null)
 
           const replayed = yield* Arbitrary.checkEffect(Arbitrary.schema(Node), () => false, { replay: result.replay })
-          Assert.strictEquals(replayed._tag, "Falsified")
+          assert.strictEqual(replayed._tag, "Falsified")
           if (replayed._tag === "Falsified") {
-            Assert.equals(replayed.initialInput, result.initialInput)
-            Assert.strictEquals(replayed.shrunkInput, null)
+            assert.deepStrictEqual(replayed.initialInput, result.initialInput)
+            assert.strictEqual(replayed.shrunkInput, null)
           }
         }
       }))
@@ -4257,8 +4229,8 @@ describe("Arbitrary", { concurrent: false }, () => {
           Schema.String.check(Schema.isMinLength(8), Schema.isMaxLength(8))
         ]))
 
-        Assert.equals(withConstantSuffix[0][0], withRandomSuffix[0][0])
-        Assert.strictEquals(withConstantSuffix[1][0], withRandomSuffix[1][0])
+        assert.deepStrictEqual(withConstantSuffix[0][0], withRandomSuffix[0][0])
+        assert.strictEqual(withConstantSuffix[1][0], withRandomSuffix[1][0])
       }))
 
     it.effect("shrinks and replays the complete falsification", () =>
@@ -4271,21 +4243,21 @@ describe("Arbitrary", { concurrent: false }, () => {
           seed: "replay",
           size: 10
         })
-        Assert.strictEquals(first._tag, "Falsified")
+        assert.strictEqual(first._tag, "Falsified")
         if (first._tag !== "Falsified") return
-        Assert.strictEquals(first.runs, 1)
-        Assert.strictEquals(typeof first.replay, "string")
+        assert.strictEqual(first.runs, 1)
+        assert.strictEqual(typeof first.replay, "string")
 
         const replay = `${first.replay}`
         const replayed = yield* Arbitrary.checkEffect(arbitrary, (value) => value < 0, { replay })
-        Assert.strictEquals(replayed._tag, "Falsified")
+        assert.strictEqual(replayed._tag, "Falsified")
         if (replayed._tag !== "Falsified") return
-        Assert.strictEquals(replayed.runs, 1)
-        Assert.strictEquals(first.shrunkInput, 1)
-        Assert.strictEquals(replayed.initialInput, first.initialInput)
-        Assert.strictEquals(replayed.shrunkInput, first.shrunkInput)
-        Assert.equals(replayed.failure, first.failure)
-        Assert.strictEquals(replayed.shrinks, first.shrinks)
+        assert.strictEqual(replayed.runs, 1)
+        assert.strictEqual(first.shrunkInput, 1)
+        assert.strictEqual(replayed.initialInput, first.initialInput)
+        assert.strictEqual(replayed.shrunkInput, first.shrunkInput)
+        assert.deepStrictEqual(replayed.failure, first.failure)
+        assert.strictEqual(replayed.shrinks, first.shrinks)
       }))
 
     it.effect("preserves a returned-false failure while shrinking", () =>
@@ -4303,13 +4275,13 @@ describe("Arbitrary", { concurrent: false }, () => {
           seed: 0
         })
 
-        Assert.strictEquals(result._tag, "Falsified")
+        assert.strictEqual(result._tag, "Falsified")
         if (result._tag === "Falsified") {
-          Assert.strictEquals(result.initialInput, "root")
-          Assert.strictEquals(result.shrunkInput, "false")
-          Assert.equals(result.failure, { _tag: "ReturnedFalse" })
-          Assert.strictEquals(result.shrinks, 1)
-          Assert.equals(evaluated, ["root", "error", "false"])
+          assert.strictEqual(result.initialInput, "root")
+          assert.strictEqual(result.shrunkInput, "false")
+          assert.deepStrictEqual(result.failure, { _tag: "ReturnedFalse" })
+          assert.strictEqual(result.shrinks, 1)
+          assert.deepStrictEqual(evaluated, ["root", "error", "false"])
         }
       }))
 
@@ -4329,25 +4301,25 @@ describe("Arbitrary", { concurrent: false }, () => {
           seed: 0
         })
 
-        Assert.strictEquals(result._tag, "Falsified")
+        assert.strictEqual(result._tag, "Falsified")
         if (result._tag === "Falsified") {
-          Assert.strictEquals(result.initialInput, "root")
-          Assert.strictEquals(result.shrunkInput, "error")
-          Assert.equals(result.failure, { _tag: "PropertyError", error: "error" })
-          Assert.strictEquals(result.shrinks, 1)
-          Assert.equals(evaluated, ["root", "false", "error"])
+          assert.strictEqual(result.initialInput, "root")
+          assert.strictEqual(result.shrunkInput, "error")
+          assert.deepStrictEqual(result.failure, { _tag: "PropertyError", error: "error" })
+          assert.strictEqual(result.shrinks, 1)
+          assert.deepStrictEqual(evaluated, ["root", "false", "error"])
 
           evaluated.length = 0
           const replayed = yield* Arbitrary.checkEffect(arbitrary, property, { replay: result.replay })
-          Assert.equals(replayed, result)
-          Assert.equals(evaluated, ["root", "error"])
+          assert.deepStrictEqual(replayed, result)
+          assert.deepStrictEqual(evaluated, ["root", "error"])
 
           const mismatch = yield* Arbitrary.checkEffect(
             arbitrary,
             (value) => value === "root" ? Effect.fail(value) : false,
             { replay: result.replay }
           )
-          Assert.equals(mismatch, { _tag: "ReplayMismatch", reason: "ShrinkPassed" })
+          assert.deepStrictEqual(mismatch, { _tag: "ReplayMismatch", reason: "ShrinkPassed" })
         }
       }))
 
@@ -4360,8 +4332,8 @@ describe("Arbitrary", { concurrent: false }, () => {
           seed: 0
         })
 
-        Assert.strictEquals(returnedFalse._tag, "Falsified")
-        Assert.strictEquals(propertyError._tag, "Falsified")
+        assert.strictEqual(returnedFalse._tag, "Falsified")
+        assert.strictEqual(propertyError._tag, "Falsified")
         if (returnedFalse._tag === "Falsified" && propertyError._tag === "Falsified") {
           const replayedAsError = yield* Arbitrary.checkEffect(arbitrary, () => Effect.fail("error"), {
             replay: returnedFalse.replay
@@ -4370,8 +4342,8 @@ describe("Arbitrary", { concurrent: false }, () => {
             replay: propertyError.replay
           })
 
-          Assert.equals(replayedAsError, { _tag: "ReplayMismatch", reason: "ShrinkPassed" })
-          Assert.equals(replayedAsFalse, { _tag: "ReplayMismatch", reason: "ShrinkPassed" })
+          assert.deepStrictEqual(replayedAsError, { _tag: "ReplayMismatch", reason: "ShrinkPassed" })
+          assert.deepStrictEqual(replayedAsFalse, { _tag: "ReplayMismatch", reason: "ShrinkPassed" })
         }
       }))
 
@@ -4390,12 +4362,12 @@ describe("Arbitrary", { concurrent: false }, () => {
           seed: 0
         })
 
-        Assert.strictEquals(result._tag, "Falsified")
+        assert.strictEqual(result._tag, "Falsified")
         if (result._tag === "Falsified") {
-          Assert.strictEquals(result.shrunkInput, "root")
-          Assert.equals(result.failure, { _tag: "ReturnedFalse" })
-          Assert.strictEquals(result.shrinks, 0)
-          Assert.equals(evaluated, ["root", "error"])
+          assert.strictEqual(result.shrunkInput, "root")
+          assert.deepStrictEqual(result.failure, { _tag: "ReturnedFalse" })
+          assert.strictEqual(result.shrinks, 0)
+          assert.deepStrictEqual(evaluated, ["root", "error"])
         }
       }))
 
@@ -4411,10 +4383,10 @@ describe("Arbitrary", { concurrent: false }, () => {
           { runs: 1, seed: 0, size: 10, maxShrinks: 1 }
         )
 
-        Assert.strictEquals(result._tag, "Falsified")
-        Assert.strictEquals(evaluations, 2)
+        assert.strictEqual(result._tag, "Falsified")
+        assert.strictEqual(evaluations, 2)
         if (result._tag === "Falsified") {
-          Assert.strictEquals(result.shrinks, 0)
+          assert.strictEqual(result.shrinks, 0)
         }
       }))
 
@@ -4453,13 +4425,13 @@ describe("Arbitrary", { concurrent: false }, () => {
             return false
           }, { runs: 1, seed: 47, size: 10, maxShrinks: 3 })
 
-          Assert.strictEquals(result._tag, "Falsified", name)
-          Assert.equals(visited, [8, 1, 5, 3], name)
-          Assert.equals(propertyEvaluations, [8, 5], name)
+          assert.strictEqual(result._tag, "Falsified", name)
+          assert.deepStrictEqual(visited, [8, 1, 5, 3], name)
+          assert.deepStrictEqual(propertyEvaluations, [8, 5], name)
           if (result._tag !== "Falsified") continue
-          Assert.strictEquals(result.initialInput, 8, name)
-          Assert.strictEquals(result.shrunkInput, 5, name)
-          Assert.strictEquals(result.shrinks, 1, name)
+          assert.strictEqual(result.initialInput, 8, name)
+          assert.strictEqual(result.shrunkInput, 5, name)
+          assert.strictEqual(result.shrinks, 1, name)
 
           visited.length = 0
           propertyEvaluations.length = 0
@@ -4467,14 +4439,14 @@ describe("Arbitrary", { concurrent: false }, () => {
             propertyEvaluations.push(value)
             return false
           }, { replay: result.replay, maxShrinks: 0 })
-          Assert.strictEquals(replayed._tag, "Falsified", name)
-          Assert.equals(visited, [8, 1, 5], name)
-          Assert.equals(propertyEvaluations, [8, 5], name)
+          assert.strictEqual(replayed._tag, "Falsified", name)
+          assert.deepStrictEqual(visited, [8, 1, 5], name)
+          assert.deepStrictEqual(propertyEvaluations, [8, 5], name)
           if (replayed._tag === "Falsified") {
-            Assert.strictEquals(replayed.initialInput, result.initialInput, name)
-            Assert.strictEquals(replayed.shrunkInput, result.shrunkInput, name)
-            Assert.equals(replayed.failure, result.failure, name)
-            Assert.strictEquals(replayed.shrinks, result.shrinks, name)
+            assert.strictEqual(replayed.initialInput, result.initialInput, name)
+            assert.strictEqual(replayed.shrunkInput, result.shrunkInput, name)
+            assert.deepStrictEqual(replayed.failure, result.failure, name)
+            assert.strictEqual(replayed.shrinks, result.shrinks, name)
           }
         }
       }))
@@ -4501,13 +4473,13 @@ describe("Arbitrary", { concurrent: false }, () => {
           return false
         }, { runs: 1, seed: 47, size: 10, maxShrinks: 1 })
 
-        Assert.strictEquals(result._tag, "Falsified")
-        Assert.equals(innerEvaluations, [8, 1])
-        Assert.equals(outerEvaluations, [8])
-        Assert.equals(propertyEvaluations, [8])
+        assert.strictEqual(result._tag, "Falsified")
+        assert.deepStrictEqual(innerEvaluations, [8, 1])
+        assert.deepStrictEqual(outerEvaluations, [8])
+        assert.deepStrictEqual(propertyEvaluations, [8])
         if (result._tag === "Falsified") {
-          Assert.strictEquals(result.shrunkInput, 8)
-          Assert.strictEquals(result.shrinks, 0)
+          assert.strictEqual(result.shrunkInput, 8)
+          assert.strictEqual(result.shrinks, 0)
         }
       }))
 
@@ -4517,18 +4489,18 @@ describe("Arbitrary", { concurrent: false }, () => {
           Schema.Array(Schema.Literal("value")).check(Schema.isMaxLength(3))
         )
         const first = yield* Arbitrary.checkEffect(arbitrary, () => false, { runs: 1, seed: 1, size: 3 })
-        Assert.strictEquals(first._tag, "Falsified")
+        assert.strictEqual(first._tag, "Falsified")
         if (first._tag !== "Falsified") return
 
         const replayed = yield* Arbitrary.checkEffect(arbitrary, () => false, { replay: first.replay })
-        Assert.strictEquals(replayed._tag, "Falsified")
+        assert.strictEqual(replayed._tag, "Falsified")
         if (replayed._tag !== "Falsified") return
-        Assert.equals(first.initialInput, ["value"])
-        Assert.equals(first.shrunkInput, [])
-        Assert.strictEquals(first.shrinks, 1)
-        Assert.equals(replayed.initialInput, first.initialInput)
-        Assert.equals(replayed.shrunkInput, first.shrunkInput)
-        Assert.strictEquals(replayed.shrinks, first.shrinks)
+        assert.deepStrictEqual(first.initialInput, ["value"])
+        assert.deepStrictEqual(first.shrunkInput, [])
+        assert.strictEqual(first.shrinks, 1)
+        assert.deepStrictEqual(replayed.initialInput, first.initialInput)
+        assert.deepStrictEqual(replayed.shrunkInput, first.shrunkInput)
+        assert.strictEqual(replayed.shrinks, first.shrinks)
       }))
 
     it.effect("traverses a thousand lazy child shrinks without overflowing", () =>
@@ -4541,8 +4513,8 @@ describe("Arbitrary", { concurrent: false }, () => {
           return evaluations !== 1
         }, { runs: 1, seed: "wide-shrink", size: count, maxShrinks: count })
 
-        Assert.strictEquals(result._tag, "Falsified")
-        Assert.strictEquals(evaluations, count + 1)
+        assert.strictEqual(result._tag, "Falsified")
+        assert.strictEqual(evaluations, count + 1)
       }))
 
     it.effect("propagates interruption while shrinking", () =>
@@ -4564,8 +4536,8 @@ describe("Arbitrary", { concurrent: false }, () => {
         yield* Fiber.interrupt(fiber)
         const exit = yield* Fiber.await(fiber)
 
-        Assert.strictEquals(evaluations, 2)
-        Assert.isTrue(Exit.hasInterrupts(exit))
+        assert.strictEqual(evaluations, 2)
+        assert.isTrue(Exit.hasInterrupts(exit))
       }))
 
     it.effect("preserves typed property failures", () =>
@@ -4576,9 +4548,9 @@ describe("Arbitrary", { concurrent: false }, () => {
           { runs: 1, seed: "typed-failure" }
         )
 
-        Assert.strictEquals(result._tag, "Falsified")
+        assert.strictEqual(result._tag, "Falsified")
         if (result._tag === "Falsified") {
-          Assert.equals(result.failure, { _tag: "PropertyError", error: "property failure" })
+          assert.deepStrictEqual(result.failure, { _tag: "PropertyError", error: "property failure" })
         }
       }))
 
@@ -4594,10 +4566,10 @@ describe("Arbitrary", { concurrent: false }, () => {
           seed: "effectful-truthy"
         })
 
-        Assert.strictEquals(pure._tag, "Falsified")
-        Assert.strictEquals(effectful._tag, "Falsified")
-        if (pure._tag === "Falsified") Assert.equals(pure.failure, { _tag: "ReturnedFalse" })
-        if (effectful._tag === "Falsified") Assert.equals(effectful.failure, { _tag: "ReturnedFalse" })
+        assert.strictEqual(pure._tag, "Falsified")
+        assert.strictEqual(effectful._tag, "Falsified")
+        if (pure._tag === "Falsified") assert.deepStrictEqual(pure.failure, { _tag: "ReturnedFalse" })
+        if (effectful._tag === "Falsified") assert.deepStrictEqual(effectful.failure, { _tag: "ReturnedFalse" })
       }))
 
     it.effect("does not turn synchronous property defects into a property result", () =>
@@ -4608,7 +4580,7 @@ describe("Arbitrary", { concurrent: false }, () => {
           }, { runs: 1, seed: "property-defect" })
         )
 
-        Assert.isTrue(Exit.hasDies(exit))
+        assert.isTrue(Exit.hasDies(exit))
       }))
 
     it.effect("does not turn interruption into a property result", () =>
@@ -4620,7 +4592,7 @@ describe("Arbitrary", { concurrent: false }, () => {
           })
         )
 
-        Assert.isTrue(Exit.hasInterrupts(exit))
+        assert.isTrue(Exit.hasInterrupts(exit))
       }))
   })
 })

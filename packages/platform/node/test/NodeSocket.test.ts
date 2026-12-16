@@ -1,5 +1,5 @@
 import { NodeSocket, NodeSocketServer, NodeWS } from "@effect/platform-node"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Deferred, Effect, Option, Queue, Redacted } from "effect"
 import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
@@ -7,7 +7,7 @@ import type * as NetAddress from "effect/net/NetAddress"
 import * as Scope from "effect/Scope"
 import { Socket } from "effect/socket"
 import * as Stream from "effect/Stream"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 import * as Fs from "node:fs"
 import * as Http from "node:http"
 import * as Net from "node:net"
@@ -92,17 +92,17 @@ describe("Socket", { concurrent: false }, () => {
   it.live("preserves a native IPv6 listener address", () =>
     Effect.gen(function*() {
       const server = yield* NodeSocketServer.make({ host: "::1", port: 0 })
-      Assert.strictEquals(server.address._tag, "InetAddressV6")
+      assert.strictEqual(server.address._tag, "InetAddressV6")
       if (server.address._tag !== "InetAddressV6") return
-      Assert.strictEquals(server.address.address.toString(), "::1")
-      Assert.notStrictEquals(server.address.port, 0)
+      assert.strictEqual(server.address.address.toString(), "::1")
+      assert.notStrictEqual(server.address.port, 0)
     }))
 
   it.live("closes with a pending pre-run socket", () =>
     Effect.gen(function*() {
       const scope = yield* Scope.make()
       const server = yield* NodeSocketServer.make({ host: "127.0.0.1", port: 0 }).pipe(Scope.provide(scope))
-      Assert.strictEquals(server.address._tag, "InetAddressV4")
+      assert.strictEqual(server.address._tag, "InetAddressV4")
       if (server.address._tag !== "InetAddressV4") return
       const socket = Net.createConnection({ host: "127.0.0.1", port: server.address.port })
       yield* Effect.promise(() =>
@@ -116,14 +116,14 @@ describe("Socket", { concurrent: false }, () => {
         Effect.timeout("1 second"),
         Effect.ensuring(Effect.sync(() => socket.destroy()))
       )
-      Assert.isExitSuccess(exit)
+      assert.isTrue(Exit.isSuccess(exit))
     }))
 
   it.live("closes with a pending pre-run WebSocket", () =>
     Effect.gen(function*() {
       const scope = yield* Scope.make()
       const server = yield* NodeSocketServer.makeWebSocket({ host: "127.0.0.1", port: 0 }).pipe(Scope.provide(scope))
-      Assert.strictEquals(server.address._tag, "InetAddressV4")
+      assert.strictEqual(server.address._tag, "InetAddressV4")
       if (server.address._tag !== "InetAddressV4") return
       const socket = new NodeWS.WebSocket(`ws://127.0.0.1:${server.address.port}`)
       yield* Effect.promise(() =>
@@ -137,13 +137,13 @@ describe("Socket", { concurrent: false }, () => {
         Effect.timeout("1 second"),
         Effect.ensuring(Effect.sync(() => socket.terminate()))
       )
-      Assert.isExitSuccess(exit)
+      assert.isTrue(Exit.isSuccess(exit))
     }))
 
   it.live("releases a WebSocket that does not answer the close frame", () =>
     Effect.gen(function*() {
       const server = yield* NodeSocketServer.makeWebSocket({ host: "127.0.0.1", port: 0 })
-      Assert.strictEquals(server.address._tag, "InetAddressV4")
+      assert.strictEqual(server.address._tag, "InetAddressV4")
       if (server.address._tag !== "InetAddressV4") return
       const port = server.address.port
       const paused = yield* Deferred.make<void>()
@@ -186,7 +186,7 @@ describe("Socket", { concurrent: false }, () => {
       )
 
       const output = yield* outputEffect
-      Assert.strictEquals(output, "HelloWorld")
+      assert.strictEqual(output, "HelloWorld")
     }))
 
   it.effect("pull batches", () =>
@@ -218,7 +218,7 @@ describe("Socket", { concurrent: false }, () => {
           return next
         }, new Uint8Array(0))
       )
-      Assert.strictEquals(text, "HelloWorld")
+      assert.strictEqual(text, "HelloWorld")
     }))
 
   for (const chunkSize of [undefined, 2, Infinity]) {
@@ -246,20 +246,20 @@ describe("Socket", { concurrent: false }, () => {
         const { pull } = yield* socket.reader
         const limit = chunkSize === Infinity ? input.length : chunkSize ?? 4096
         const first = yield* pull
-        Assert.strictEquals(first.length, limit)
+        assert.strictEqual(first.length, limit)
         // Node may prefetch one object into its own buffer.
-        Assert.lessThanOrEqualTo(reads, limit + 1)
+        assert.isAtMost(reads, limit + 1)
         let received = decode(first)
         while (received.length < input.length) {
           const batch = yield* pull
-          Assert.lessThanOrEqualTo(batch.length, limit)
+          assert.isAtMost(batch.length, limit)
           received += decode(batch)
         }
-        Assert.strictEquals(received, input)
+        assert.strictEqual(received, input)
         const error = yield* Effect.flip(pull)
-        Assert.strictEquals(error.reason._tag, "SocketCloseError")
+        assert.strictEqual(error.reason._tag, "SocketCloseError")
         if (error.reason._tag === "SocketCloseError") {
-          Assert.strictEquals(error.reason.code, 1000)
+          assert.strictEqual(error.reason.code, 1000)
         }
       }))
   }
@@ -278,12 +278,12 @@ describe("Socket", { concurrent: false }, () => {
       duplex.push(first)
       duplex.push(second)
       const batch = yield* pull
-      Assert.strictEquals(Buffer.concat(batch.map((chunk) => chunk as Uint8Array)).toString(), "aabb")
+      assert.strictEqual(Buffer.concat(batch.map((chunk) => chunk as Uint8Array)).toString(), "aabb")
       // Node 26 returns one buffered chunk per `read()`, so the batch carries
       // the pushed buffers with no copy. Earlier Node concatenates them.
       if (batch.length === 2) {
-        Assert.strictEquals(batch[0], first)
-        Assert.strictEquals(batch[1], second)
+        assert.strictEqual(batch[0], first)
+        assert.strictEqual(batch[1], second)
       }
     }))
 
@@ -306,10 +306,10 @@ describe("Socket", { concurrent: false }, () => {
       duplex.write("hello")
       duplex.emit("readable")
       const error = yield* Fiber.join(parked).pipe(Effect.flip, Effect.timeout("1 second"))
-      Assert.strictEquals(observed, "hello")
-      Assert.strictEquals(error.reason._tag, "SocketCloseError")
+      assert.strictEqual(observed, "hello")
+      assert.strictEqual(error.reason._tag, "SocketCloseError")
       if (error.reason._tag === "SocketCloseError") {
-        Assert.strictEquals(error.reason.code, 1006)
+        assert.strictEqual(error.reason.code, 1006)
       }
     }))
 
@@ -319,9 +319,9 @@ describe("Socket", { concurrent: false }, () => {
       duplex.once("data", () => Effect.runSync(Fiber.interrupt(parked)))
       duplex.write("hello")
       duplex.emit("readable")
-      Assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(parked).pipe(Effect.timeout("1 second"))))
+      assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(parked).pipe(Effect.timeout("1 second"))))
       const next = yield* pull.pipe(Effect.timeout("1 second"))
-      Assert.strictEquals(decode(next), "hello")
+      assert.strictEqual(decode(next), "hello")
     }))
 
   it.live("drains a retained chunk when EOF follows parked pull interruption", () =>
@@ -332,13 +332,13 @@ describe("Socket", { concurrent: false }, () => {
       duplex.end("hello")
       duplex.emit("readable")
       yield* Effect.promise(() => ended).pipe(Effect.timeout("1 second"))
-      Assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(parked)))
+      assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(parked)))
       const next = yield* pull.pipe(Effect.timeout("1 second"))
-      Assert.strictEquals(decode(next), "hello")
+      assert.strictEqual(decode(next), "hello")
       const error = yield* Effect.flip(pull).pipe(Effect.timeout("1 second"))
-      Assert.strictEquals(error.reason._tag, "SocketCloseError")
+      assert.strictEqual(error.reason._tag, "SocketCloseError")
       if (error.reason._tag === "SocketCloseError") {
-        Assert.strictEquals(error.reason.code, 1000)
+        assert.strictEqual(error.reason.code, 1000)
       }
     }))
 
@@ -356,13 +356,13 @@ describe("Socket", { concurrent: false }, () => {
       })
       duplex.write("first")
       duplex.emit("readable")
-      Assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(parked)))
-      Assert.defined(replacement)
+      assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(parked)))
+      assert.isDefined(replacement)
       let received = decode(yield* Fiber.join(replacement).pipe(Effect.timeout("1 second")))
       while (received.length < "firstsecond".length) {
         received += decode(yield* pull.pipe(Effect.timeout("1 second")))
       }
-      Assert.strictEquals(received, "firstsecond")
+      assert.strictEqual(received, "firstsecond")
     }))
 
   it.live("respects a zero open timeout", () =>
@@ -372,9 +372,9 @@ describe("Socket", { concurrent: false }, () => {
         Effect.flip,
         Effect.timeout("1 second")
       )
-      Assert.strictEquals(error.reason._tag, "SocketOpenError")
+      assert.strictEqual(error.reason._tag, "SocketOpenError")
       if (error.reason._tag === "SocketOpenError") {
-        Assert.strictEquals(error.reason.kind, "Timeout")
+        assert.strictEqual(error.reason.kind, "Timeout")
       }
     }))
 
@@ -387,8 +387,8 @@ describe("Socket", { concurrent: false }, () => {
     return Effect.gen(function*() {
       const socket = yield* NodeSocket.makeNet({ host: "127.0.0.1", port: 1, openTimeout: 0 })
       yield* Effect.scoped(Effect.asVoid(socket.reader)).pipe(Effect.flip)
-      Assert.isTrue(destroy.mock.calls.length > 0)
-      Assert.strictEquals(destroySoon.mock.calls.length, 0)
+      assert.isTrue(destroy.mock.calls.length > 0)
+      assert.strictEqual(destroySoon.mock.calls.length, 0)
     }).pipe(
       Effect.ensuring(Effect.sync(() => {
         destroy.mockRestore()
@@ -410,8 +410,8 @@ describe("Socket", { concurrent: false }, () => {
     return Effect.gen(function*() {
       const socket = yield* NodeSocket.makeNet({ host: "127.0.0.1", port: 1 })
       yield* Effect.scoped(Effect.asVoid(socket.reader))
-      Assert.strictEquals(destroy.mock.calls.length, 0)
-      Assert.isTrue(destroySoon.mock.calls.length > 0)
+      assert.strictEqual(destroy.mock.calls.length, 0)
+      assert.isTrue(destroySoon.mock.calls.length > 0)
     }).pipe(
       Effect.ensuring(Effect.sync(() => {
         destroy.mockRestore()
@@ -462,7 +462,7 @@ describe("Socket", { concurrent: false }, () => {
           Stream.decodeText(),
           Stream.mkString
         )
-        Assert.strictEquals(output, "HelloWorld")
+        assert.strictEqual(output, "HelloWorld")
       }))
 
     it.effect("echoes over the reader and writer", () =>
@@ -476,7 +476,7 @@ describe("Socket", { concurrent: false }, () => {
 
         const received = yield* sendHelloWorld(socket)
 
-        Assert.strictEquals(received, "HelloWorld")
+        assert.strictEqual(received, "HelloWorld")
       }))
 
     it.effect("fails to open against an untrusted certificate", () =>
@@ -488,10 +488,10 @@ describe("Socket", { concurrent: false }, () => {
         })
 
         const error = yield* Effect.scoped(Effect.asVoid(socket.reader)).pipe(Effect.flip)
-        Assert.strictEquals(error.reason._tag, "SocketOpenError")
+        assert.strictEqual(error.reason._tag, "SocketOpenError")
         if (error.reason._tag === "SocketOpenError") {
-          Assert.strictEquals(error.reason.kind, "Unknown")
-          Assert.strictEquals((error.reason.cause as { code?: string }).code, "DEPTH_ZERO_SELF_SIGNED_CERT")
+          assert.strictEqual(error.reason.kind, "Unknown")
+          assert.strictEqual((error.reason.cause as { code?: string }).code, "DEPTH_ZERO_SELF_SIGNED_CERT")
         }
       }))
 
@@ -504,8 +504,8 @@ describe("Socket", { concurrent: false }, () => {
       return Effect.gen(function*() {
         const socket = yield* NodeSocket.makeTls({ host: "127.0.0.1", port: 1, openTimeout: 0 })
         yield* Effect.scoped(Effect.asVoid(socket.reader)).pipe(Effect.flip)
-        Assert.isTrue(destroy.mock.calls.length > 0)
-        Assert.strictEquals(destroySoon.mock.calls.length, 0)
+        assert.isTrue(destroy.mock.calls.length > 0)
+        assert.strictEqual(destroySoon.mock.calls.length, 0)
       }).pipe(
         Effect.ensuring(Effect.sync(() => {
           destroy.mockRestore()
@@ -534,7 +534,7 @@ describe("Socket", { concurrent: false }, () => {
 
         const received = yield* sendHelloWorld(socket)
 
-        Assert.strictEquals(received, "HelloWorld")
+        assert.strictEqual(received, "HelloWorld")
       }))
 
     it.effect("upgrades a plain NodeSocketServer connection to TLS", () =>
@@ -552,7 +552,7 @@ describe("Socket", { concurrent: false }, () => {
 
         const received = yield* sendHelloWorld(socket)
 
-        Assert.strictEquals(received, "HelloWorld")
+        assert.strictEqual(received, "HelloWorld")
       }))
 
     it.effect("upgrades a makeNet client connection to TLS", () =>
@@ -570,7 +570,7 @@ describe("Socket", { concurrent: false }, () => {
           rejectUnauthorized: true
         })
 
-        Assert.strictEquals(received, "HelloWorld")
+        assert.strictEqual(received, "HelloWorld")
       }))
 
     for (const servername of ["mail.example.test", undefined]) {
@@ -595,11 +595,11 @@ describe("Socket", { concurrent: false }, () => {
               : { rejectUnauthorized: true, servername }
             const error = yield* upgrade(options).pipe(Effect.flip)
 
-            Assert.strictEquals(error.reason._tag, "SocketUpgradeError")
-            if (error.reason._tag === "SocketUpgradeError") Assert.strictEquals(error.reason.cause, cause)
-            Assert.strictEquals(received?.socket, raw)
-            Assert.strictEquals(received?.rejectUnauthorized, true)
-            Assert.strictEquals(received?.servername, servername)
+            assert.strictEqual(error.reason._tag, "SocketUpgradeError")
+            if (error.reason._tag === "SocketUpgradeError") assert.strictEqual(error.reason.cause, cause)
+            assert.strictEqual(received?.socket, raw)
+            assert.strictEqual(received?.rejectUnauthorized, true)
+            assert.strictEqual(received?.servername, servername)
           })
       )
     }
@@ -619,9 +619,9 @@ describe("Socket", { concurrent: false }, () => {
           return yield* upgrade().pipe(Effect.flip)
         }).pipe(Effect.scoped)
 
-        Assert.strictEquals(error.reason._tag, "SocketUpgradeError")
+        assert.strictEqual(error.reason._tag, "SocketUpgradeError")
         if (error.reason._tag === "SocketUpgradeError") {
-          Assert.strictEquals((error.reason.cause as Error).message, "server TLS upgrade requires both key and cert")
+          assert.strictEqual((error.reason.cause as Error).message, "server TLS upgrade requires both key and cert")
         }
       }))
 
@@ -640,9 +640,9 @@ describe("Socket", { concurrent: false }, () => {
           return yield* upgrade({ cert }).pipe(Effect.flip)
         }).pipe(Effect.scoped)
 
-        Assert.strictEquals(error.reason._tag, "SocketUpgradeError")
+        assert.strictEqual(error.reason._tag, "SocketUpgradeError")
         if (error.reason._tag === "SocketUpgradeError") {
-          Assert.strictEquals(
+          assert.strictEqual(
             (error.reason.cause as Error).message,
             "TLS upgrade credentials must include both key and cert"
           )
@@ -673,7 +673,7 @@ describe("Socket", { concurrent: false }, () => {
           return yield* pull.pipe(Effect.flip, Effect.timeout("1 second"))
         }).pipe(Effect.scoped)
 
-        Assert.strictEquals(error.reason._tag, "SocketCloseError")
+        assert.strictEqual(error.reason._tag, "SocketCloseError")
       }))
 
     it.live("rejects a second TLS upgrade", () =>
@@ -705,7 +705,7 @@ describe("Socket", { concurrent: false }, () => {
           )
         }).pipe(Effect.scoped)
 
-        Assert.strictEquals(error.reason._tag, "SocketUpgradeError")
+        assert.strictEqual(error.reason._tag, "SocketUpgradeError")
       }))
 
     it.effect("reports TLS handshake failures as SocketUpgradeError", () =>
@@ -726,9 +726,9 @@ describe("Socket", { concurrent: false }, () => {
           }).pipe(Effect.flip)
         }).pipe(Effect.scoped)
 
-        Assert.strictEquals(error.reason._tag, "SocketUpgradeError")
+        assert.strictEqual(error.reason._tag, "SocketUpgradeError")
         if (error.reason._tag === "SocketUpgradeError") {
-          Assert.strictEquals((error.reason.cause as { code?: string }).code, "DEPTH_ZERO_SELF_SIGNED_CERT")
+          assert.strictEqual((error.reason.cause as { code?: string }).code, "DEPTH_ZERO_SELF_SIGNED_CERT")
         }
       }))
   })
@@ -762,7 +762,7 @@ describe("Socket", { concurrent: false }, () => {
             })
           )
           const address = server.address()
-          Assert.isTrue(typeof address === "object" && address !== null)
+          assert.isTrue(typeof address === "object" && address !== null)
           if (typeof address !== "object" || address === null) return
 
           const reader = yield* Effect.gen(function*() {
@@ -778,11 +778,11 @@ describe("Socket", { concurrent: false }, () => {
           if (mode === "timeout") {
             yield* TestClock.adjust(100)
             const error = Option.getOrThrow(Exit.findErrorOption(yield* Fiber.await(reader)))
-            Assert.strictEquals(error.reason._tag, "SocketOpenError")
-            if (error.reason._tag === "SocketOpenError") Assert.strictEquals(error.reason.kind, "Timeout")
+            assert.strictEqual(error.reason._tag, "SocketOpenError")
+            if (error.reason._tag === "SocketOpenError") assert.strictEqual(error.reason.kind, "Timeout")
           } else {
             yield* Fiber.interrupt(reader)
-            Assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(reader)))
+            assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(reader)))
           }
           // ws emits the handshake-abort error asynchronously after close().
           // Leave it unhandled by the test so Vitest detects a lifecycle regression.
@@ -813,7 +813,7 @@ describe("Socket", { concurrent: false }, () => {
         const server = yield* NodeSocketServer.makeWebSocket({ host: "127.0.0.1", port: 0 }).pipe(
           Scope.provide(serverScope)
         )
-        Assert.strictEquals(server.address._tag, "InetAddressV4")
+        assert.strictEqual(server.address._tag, "InetAddressV4")
         if (server.address._tag !== "InetAddressV4") return
 
         yield* server.run((socket) =>
@@ -838,10 +838,10 @@ describe("Socket", { concurrent: false }, () => {
         })
 
         yield* Effect.promise(() => open).pipe(Effect.timeout("1 second"))
-        Assert.strictEquals(yield* Effect.promise(() => ready).pipe(Effect.timeout("1 second")), "reader-ready")
+        assert.strictEqual(yield* Effect.promise(() => ready).pipe(Effect.timeout("1 second")), "reader-ready")
         client.send("after-ready")
 
-        Assert.equals(
+        assert.deepStrictEqual(
           yield* Deferred.await(received).pipe(Effect.timeout("1 second")),
           ["after-ready"]
         )
@@ -875,7 +875,7 @@ describe("Socket", { concurrent: false }, () => {
             })
         )
         const address = server.address()
-        Assert.isTrue(typeof address === "object" && address !== null)
+        assert.isTrue(typeof address === "object" && address !== null)
         if (typeof address !== "object" || address === null) return
         const options = {
           protocols: "graphql-transport-ws",
@@ -883,7 +883,7 @@ describe("Socket", { concurrent: false }, () => {
         }
         const socket = yield* Socket.makeWebSocket(`ws://127.0.0.1:${address.port}`, options)
         yield* socket.reader
-        Assert.equals(yield* Deferred.await(handshake).pipe(Effect.timeout("1 second")), {
+        assert.deepStrictEqual(yield* Deferred.await(handshake).pipe(Effect.timeout("1 second")), {
           authorization: "Bearer test",
           protocol: "graphql-transport-ws"
         })
@@ -901,7 +901,7 @@ describe("Socket", { concurrent: false }, () => {
         const { port } = server.address() as Net.AddressInfo
         const socket = yield* Socket.makeWebSocket(`ws://127.0.0.1:${port}`)
         const error = yield* Effect.flip(socket.reader)
-        Assert.strictEquals(error.reason._tag === "SocketOpenError" && error.reason.status, 401)
+        assert.strictEqual(error.reason._tag === "SocketOpenError" && error.reason.status, 401)
       }).pipe(Effect.provide(NodeWS.layerWebSocketConstructor)))
 
     it.effect("passes headers to the opening handshake", () =>
@@ -915,7 +915,7 @@ describe("Socket", { concurrent: false }, () => {
             return true
           }
         })
-        Assert.strictEquals(server.address._tag, "InetAddressV4")
+        assert.strictEqual(server.address._tag, "InetAddressV4")
         if (server.address._tag !== "InetAddressV4") return
         const port = server.address.port
 
@@ -930,7 +930,7 @@ describe("Socket", { concurrent: false }, () => {
         )
         client.addEventListener("error", () => {})
 
-        Assert.strictEquals(yield* Deferred.await(authorization).pipe(Effect.timeout("1 second")), "Bearer test")
+        assert.strictEqual(yield* Deferred.await(authorization).pipe(Effect.timeout("1 second")), "Bearer test")
       }).pipe(Effect.provide(NodeWS.layerWebSocketConstructor)))
 
     it.effect("fails TLS upgrade with SocketUpgradeError", () =>
@@ -939,7 +939,7 @@ describe("Socket", { concurrent: false }, () => {
         const socket = yield* Socket.makeWebSocket(Effect.succeed(url))
         const { upgrade } = yield* socket.reader
         const error = yield* upgrade({ cert, key: Redacted.make(key) }).pipe(Effect.flip)
-        Assert.strictEquals(error.reason._tag, "SocketUpgradeError")
+        assert.strictEqual(error.reason._tag, "SocketUpgradeError")
       }).pipe(
         Effect.provideService(Socket.WebSocketConstructor, (url) => new globalThis.WebSocket(url))
       ))
@@ -960,27 +960,27 @@ describe("Socket", { concurrent: false }, () => {
           yield* writer.write(new TextEncoder().encode("Hello"))
           yield* writer.write(new TextEncoder().encode("World"))
         }).pipe(Effect.scoped)
-        Assert.equals(yield* Effect.promise(() => server.nextMessage), new TextEncoder().encode("Hello"))
-        Assert.equals(yield* Effect.promise(() => server.nextMessage), new TextEncoder().encode("World"))
+        assert.deepStrictEqual(yield* Effect.promise(() => server.nextMessage), new TextEncoder().encode("Hello"))
+        assert.deepStrictEqual(yield* Effect.promise(() => server.nextMessage), new TextEncoder().encode("World"))
 
         server.send("Right back at you!")
         let message = yield* Queue.take(messages)
-        Assert.equals(message, new TextEncoder().encode("Right back at you!"))
+        assert.deepStrictEqual(message, new TextEncoder().encode("Right back at you!"))
 
         server.send(new Blob(["A Blob message"]))
         message = yield* Queue.take(messages)
-        Assert.equals(message, new TextEncoder().encode("A Blob message"))
+        assert.deepStrictEqual(message, new TextEncoder().encode("A Blob message"))
 
         server.close()
         const exit = yield* Fiber.await(fiber)
-        Assert.isExitFailure(exit)
+        assert.isTrue(Exit.isFailure(exit))
         if (Exit.isFailure(exit)) {
           const failure = exit.cause.reasons[0]
-          Assert.strictEquals(failure._tag, "Fail")
+          assert.strictEqual(failure._tag, "Fail")
           if (failure._tag === "Fail" && Socket.SocketError.is(failure.error)) {
-            Assert.strictEquals(failure.error.reason._tag, "SocketCloseError")
+            assert.strictEqual(failure.error.reason._tag, "SocketCloseError")
           } else {
-            Assert.fail("expected a SocketError")
+            assert.fail("expected a SocketError")
           }
         }
       }).pipe(
@@ -1002,17 +1002,17 @@ describe("Socket", { concurrent: false }, () => {
         server.close({ code: 1000, reason: "done", wasClean: true })
 
         const exit = yield* Effect.exit(Fiber.join(fiber))
-        Assert.isTrue(exit._tag === "Failure")
+        assert.isTrue(exit._tag === "Failure")
         if (exit._tag === "Failure") {
           const failure = exit.cause.reasons[0]
           if (failure._tag === "Fail" && failure.error instanceof Socket.SocketError) {
-            Assert.strictEquals(failure.error.reason._tag, "SocketCloseError")
+            assert.strictEqual(failure.error.reason._tag, "SocketCloseError")
             if (failure.error.reason._tag === "SocketCloseError") {
-              Assert.strictEquals(failure.error.reason.code, 1000)
-              Assert.strictEquals(failure.error.reason.closeReason, "done")
+              assert.strictEqual(failure.error.reason.code, 1000)
+              assert.strictEqual(failure.error.reason.closeReason, "done")
             }
           } else {
-            Assert.fail("expected a SocketError")
+            assert.fail("expected a SocketError")
           }
         }
       }).pipe(
@@ -1042,13 +1042,13 @@ describe("Socket", { concurrent: false }, () => {
           const writer = yield* socket.writer
           return yield* Effect.exit(writer.write(new Uint8Array([1])))
         }))
-        Assert.strictEquals(exit._tag, "Failure")
+        assert.strictEqual(exit._tag, "Failure")
         if (exit._tag === "Failure") {
-          Assert.strictEquals(exit.cause.reasons[0]?._tag, "Fail")
+          assert.strictEqual(exit.cause.reasons[0]?._tag, "Fail")
           const reason = exit.cause.reasons[0]
           if (reason?._tag === "Fail") {
-            Assert.isTrue(Socket.SocketError.is(reason.error))
-            Assert.strictEquals(reason.error.reason._tag, "SocketWriteError")
+            assert.isTrue(Socket.SocketError.is(reason.error))
+            assert.strictEqual(reason.error.reason._tag, "SocketWriteError")
           }
         }
       }))
@@ -1098,8 +1098,8 @@ describe("Socket", { concurrent: false }, () => {
           Effect.catchReason("SocketError", "SocketCloseError", () => Effect.void)
         )
 
-        Assert.equals(chunks, ["Hello", "World"])
-        Assert.equals(received, ["A", "B", "C"])
+        assert.deepStrictEqual(chunks, ["Hello", "World"])
+        assert.deepStrictEqual(received, ["A", "B", "C"])
       }))
 
     it.effect("reports writable stream rejection as SocketError", () =>
@@ -1115,13 +1115,13 @@ describe("Socket", { concurrent: false }, () => {
           const writer = yield* socket.writer
           return yield* Effect.exit(writer.write(new Uint8Array([1])))
         }))
-        Assert.strictEquals(exit._tag, "Failure")
+        assert.strictEqual(exit._tag, "Failure")
         if (exit._tag === "Failure") {
-          Assert.strictEquals(exit.cause.reasons[0]?._tag, "Fail")
+          assert.strictEqual(exit.cause.reasons[0]?._tag, "Fail")
           const reason = exit.cause.reasons[0]
           if (reason?._tag === "Fail") {
-            Assert.isTrue(Socket.SocketError.is(reason.error))
-            Assert.strictEquals(reason.error.reason._tag, "SocketWriteError")
+            assert.isTrue(Socket.SocketError.is(reason.error))
+            assert.strictEqual(reason.error.reason._tag, "SocketWriteError")
           }
         }
       }))

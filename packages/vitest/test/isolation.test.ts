@@ -1,6 +1,5 @@
-import { afterAll, describe, it } from "@effect/vitest"
+import { afterAll, assert, describe, it } from "@effect/vitest"
 import { Context, Effect, Layer, Ref } from "effect"
-import { Assert } from "effect/testing"
 
 interface StateShape {
   readonly id: number
@@ -64,8 +63,8 @@ describe("top-level it.layer isolation", () => {
         observedStateIds.push(stateId)
         yield* service.add("write tests")
 
-        Assert.isTrue(migrated)
-        Assert.equals(yield* service.list, ["write tests"])
+        assert.isTrue(migrated)
+        assert.deepStrictEqual(yield* service.list, ["write tests"])
       }))
   })
 
@@ -78,11 +77,11 @@ describe("top-level it.layer isolation", () => {
 
         observedStateIds.push(stateId)
 
-        Assert.isTrue(migrated)
-        Assert.equals(yield* service.list, [])
+        assert.isTrue(migrated)
+        assert.deepStrictEqual(yield* service.list, [])
 
         yield* service.add("ship feature")
-        Assert.equals(yield* service.list, ["ship feature"])
+        assert.deepStrictEqual(yield* service.list, ["ship feature"])
       }))
   })
 
@@ -95,12 +94,12 @@ describe("top-level it.layer isolation", () => {
 
         observedStateIds.push(stateId)
 
-        Assert.isTrue(migrated)
-        Assert.equals(yield* service.list, [])
+        assert.isTrue(migrated)
+        assert.deepStrictEqual(yield* service.list, [])
       }))
   })
 
   afterAll(() => {
-    Assert.equals(observedStateIds, [1, 2, 3])
+    assert.deepStrictEqual(observedStateIds, [1, 2, 3])
   })
 })

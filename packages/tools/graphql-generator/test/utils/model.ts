@@ -6,8 +6,8 @@
 import * as IntrospectionReader from "@effect/graphql-generator/internal/IntrospectionReader"
 import type * as Model from "@effect/graphql-generator/internal/SchemaModel"
 import * as SdlReader from "@effect/graphql-generator/internal/SdlReader"
+import { assert } from "@effect/vitest"
 import * as Result from "effect/Result"
-import { Assert } from "effect/testing"
 import { readFileSync } from "node:fs"
 import { formatDiagnostic, parseOrThrow, source } from "./ast.ts"
 
@@ -57,7 +57,7 @@ const sortedKeys = (a: ReadonlyMap<string, unknown>, b: ReadonlyMap<string, unkn
  */
 
 export const assertModelsEqual = (actual: Model.Schema, expected: Model.Schema): void => {
-  Assert.equals(
+  assert.deepStrictEqual(
     normalize({
       queryType: actual.queryType,
       mutationType: actual.mutationType,
@@ -71,7 +71,7 @@ export const assertModelsEqual = (actual: Model.Schema, expected: Model.Schema):
     "models differ in their root operation types"
   )
   for (const name of sortedKeys(actual.types, expected.types)) {
-    Assert.equals(
+    assert.deepStrictEqual(
       normalize(actual.types.get(name)),
       normalize(expected.types.get(name)),
       `models differ at type "${name}"`
@@ -81,7 +81,7 @@ export const assertModelsEqual = (actual: Model.Schema, expected: Model.Schema):
 
 /** Compares one named type of `model` with `expected`. */
 export const assertType = (model: Model.Schema, expected: Model.NamedType): void => {
-  Assert.equals(
+  assert.deepStrictEqual(
     normalize(model.types.get(expected.name)),
     normalize(expected),
     `type "${expected.name}" differs`

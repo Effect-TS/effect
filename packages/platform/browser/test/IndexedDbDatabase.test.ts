@@ -1,7 +1,6 @@
 import { IndexedDb, IndexedDbDatabase, IndexedDbTable, IndexedDbVersion } from "@effect/platform-browser"
-import { afterEach, describe, it } from "@effect/vitest"
-import { Effect, Layer, Schema } from "effect"
-import { Assert } from "effect/testing"
+import { afterEach, assert, describe, it } from "@effect/vitest"
+import { Effect, Layer, Result, Schema } from "effect"
 import { IDBKeyRange, indexedDB } from "fake-indexeddb"
 
 const databaseName = "db"
@@ -60,20 +59,20 @@ describe("IndexedDbDatabase", { concurrent: false }, () => {
       )
       const index = yield* api.use((database) => database.transaction("todo").objectStore("todo").index("titleIndex"))
 
-      Assert.strictEquals(name, "db")
-      Assert.strictEquals(version, 1)
-      Assert.equals(todo, [
+      assert.equal(name, "db")
+      assert.equal(version, 1)
+      assert.deepStrictEqual(todo, [
         { id: 1, title: "test", completed: false }
       ])
-      Assert.equals(Array.from(objectStoreNames), ["todo"])
-      Assert.equals(Array.from(indexNames), ["titleIndex"])
-      Assert.equals(index.keyPath, "title")
+      assert.deepStrictEqual(Array.from(objectStoreNames), ["todo"])
+      assert.deepStrictEqual(Array.from(indexNames), ["titleIndex"])
+      assert.deepStrictEqual(index.keyPath, "title")
 
       yield* api.from("todo").insert({ id: 2, title: "test2", completed: false })
 
       yield* db.rebuild
       todo = yield* api.from("todo").select()
-      Assert.equals(todo, [
+      assert.deepStrictEqual(todo, [
         { id: 1, title: "test", completed: false }
       ])
     }).pipe(provideMigration(Db))
@@ -119,7 +118,7 @@ describe("IndexedDbDatabase", { concurrent: false }, () => {
       )
 
       const todo = yield* api.from("todo").select()
-      Assert.equals(todo, [
+      assert.deepStrictEqual(todo, [
         { id: 1, title: "test", completed: false },
         {
           id: 2,
@@ -191,11 +190,11 @@ describe("IndexedDbDatabase", { concurrent: false }, () => {
         (database) => database.transaction("todo").objectStore("todo").indexNames
       )
 
-      Assert.strictEquals(name, "db")
-      Assert.strictEquals(version, 2)
-      Assert.equals(todo, [{ uuid, title: "test", completed: false }])
-      Assert.equals(Array.from(objectStoreNames), ["todo"])
-      Assert.equals(Array.from(indexNames), [])
+      assert.equal(name, "db")
+      assert.equal(version, 2)
+      assert.deepStrictEqual(todo, [{ uuid, title: "test", completed: false }])
+      assert.deepStrictEqual(Array.from(objectStoreNames), ["todo"])
+      assert.deepStrictEqual(Array.from(indexNames), [])
     }).pipe(provideMigration(Db))
   })
 
@@ -243,12 +242,12 @@ describe("IndexedDbDatabase", { concurrent: false }, () => {
       const name = yield* api.use((database) => database.name)
       const version = yield* api.use((database) => database.version)
       const objectStoreNames = yield* api.use((database) => database.objectStoreNames)
-      Assert.strictEquals(name, "db")
-      Assert.strictEquals(version, 2)
-      Assert.equals(user, [
+      assert.equal(name, "db")
+      assert.equal(version, 2)
+      assert.deepStrictEqual(user, [
         { userId: 1, name: "John Doe", email: "john.doe@example.com" }
       ])
-      Assert.equals(Array.from(objectStoreNames), ["user"])
+      assert.deepStrictEqual(Array.from(objectStoreNames), ["user"])
     }).pipe(provideMigration(Migration))
   })
 
@@ -276,10 +275,10 @@ describe("IndexedDbDatabase", { concurrent: false }, () => {
       const migration = yield* Effect.result(
         Effect.service(IndexedDbDatabase.IndexedDbDatabase).pipe(provideMigration(Database))
       )
-      Assert.isFailure(migration)
+      assert.isTrue(Result.isFailure(migration))
 
       const database = yield* open
-      Assert.equals(Array.from(database.objectStoreNames), [])
+      assert.deepStrictEqual(Array.from(database.objectStoreNames), [])
       database.close()
     })
   })
@@ -307,12 +306,12 @@ describe("IndexedDbDatabase", { concurrent: false }, () => {
         }
       })
       yield* build(V2)
-      Assert.isTrue(notified)
+      assert.isTrue(notified)
 
       const select = yield* Effect.flip(api.from("todo").select())
       const transaction = yield* Effect.flip(api.withTransaction({ tables: ["todo"], mode: "readonly" })(Effect.void))
-      Assert.strictEquals(select.reason, "TransactionError")
-      Assert.strictEquals(transaction.reason, "TransactionError")
+      assert.strictEqual(select.reason, "TransactionError")
+      assert.strictEqual(transaction.reason, "TransactionError")
     })
   })
 })

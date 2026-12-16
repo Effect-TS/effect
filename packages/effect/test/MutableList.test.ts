@@ -1,6 +1,6 @@
 import { describe, it } from "@effect/vitest"
+import { deepStrictEqual, strictEqual } from "@effect/vitest/utils"
 import { MutableList } from "effect"
-import { Assert } from "effect/testing"
 
 describe("MutableList", () => {
   it("appendAll and prependAll copy the input array", () => {
@@ -11,27 +11,27 @@ describe("MutableList", () => {
     MutableList.prependAll(list, prepended)
     appended[0] = 0
     prepended[0] = 0
-    Assert.equals(MutableList.takeAll(list), [1, 2, 3, 4])
+    deepStrictEqual(MutableList.takeAll(list), [1, 2, 3, 4])
   })
 
   it("prependAll with no values preserves existing elements", () => {
     const list = MutableList.make<number>()
     MutableList.appendAll(list, [1, 2])
     MutableList.prependAll(list, [])
-    Assert.strictEquals(list.length, 2)
-    Assert.strictEquals(MutableList.take(list), 1)
-    Assert.strictEquals(MutableList.take(list), 2)
-    Assert.strictEquals(list.length, 0)
+    strictEqual(list.length, 2)
+    strictEqual(MutableList.take(list), 1)
+    strictEqual(MutableList.take(list), 2)
+    strictEqual(list.length, 0)
   })
 
   it("prependAll with no values keeps an empty list appendable", () => {
     const list = MutableList.make<number>()
     MutableList.prependAll(list, [])
-    Assert.strictEquals(list.length, 0)
-    Assert.strictEquals(list.head, undefined)
-    Assert.strictEquals(list.tail, undefined)
+    strictEqual(list.length, 0)
+    strictEqual(list.head, undefined)
+    strictEqual(list.tail, undefined)
     MutableList.appendAll(list, [3])
-    Assert.strictEquals(MutableList.take(list), 3)
+    strictEqual(MutableList.take(list), 3)
   })
 
   it("bounds the retained slots of a list that never fully drains", () => {
@@ -48,8 +48,8 @@ describe("MutableList", () => {
         take(list)
       }
       const slots = list.head!.array.length
-      Assert.strictEquals(slots <= 2048, true, `retained ${slots} slots for one element`)
-      Assert.equals(MutableList.takeAll(list), [10_000 * batch - 1])
+      strictEqual(slots <= 2048, true, `retained ${slots} slots for one element`)
+      deepStrictEqual(MutableList.takeAll(list), [10_000 * batch - 1])
     }
   })
 
@@ -58,7 +58,7 @@ describe("MutableList", () => {
     for (let i = 0; i < 2048; i++) MutableList.append(list, i)
     MutableList.appendAll(list, [2048])
     MutableList.takeNVoid(list, 1920)
-    Assert.equals(MutableList.takeAll(list), Array.from({ length: 129 }, (_, i) => i + 1920))
+    deepStrictEqual(MutableList.takeAll(list), Array.from({ length: 129 }, (_, i) => i + 1920))
   })
 
   it("takeN advances past a drained appendAll bucket", () => {
@@ -66,14 +66,14 @@ describe("MutableList", () => {
     MutableList.appendAll(list, [1, 2])
     MutableList.appendAll(list, [3])
 
-    Assert.equals(MutableList.takeN(list, 2), [1, 2])
-    Assert.strictEquals(list.length, 1)
-    Assert.equals(MutableList.toArray(list), [3])
-    Assert.strictEquals(MutableList.take(list), 3)
-    Assert.strictEquals(list.length, 0)
-    Assert.strictEquals(MutableList.take(list), MutableList.Empty)
+    deepStrictEqual(MutableList.takeN(list, 2), [1, 2])
+    strictEqual(list.length, 1)
+    deepStrictEqual(MutableList.toArray(list), [3])
+    strictEqual(MutableList.take(list), 3)
+    strictEqual(list.length, 0)
+    strictEqual(MutableList.take(list), MutableList.Empty)
     MutableList.append(list, 4)
-    Assert.strictEquals(MutableList.take(list), 4)
+    strictEqual(MutableList.take(list), 4)
   })
 
   it("takeN advances past a drained append bucket but not a partially drained bucket", () => {
@@ -81,11 +81,11 @@ describe("MutableList", () => {
     MutableList.append(list, 1)
     MutableList.appendAll(list, [2, 3, 4])
 
-    Assert.equals(MutableList.takeN(list, 1), [1])
-    Assert.strictEquals(MutableList.take(list), 2)
-    Assert.equals(MutableList.takeN(list, 1), [3])
-    Assert.strictEquals(MutableList.take(list), 4)
-    Assert.strictEquals(list.length, 0)
+    deepStrictEqual(MutableList.takeN(list, 1), [1])
+    strictEqual(MutableList.take(list), 2)
+    deepStrictEqual(MutableList.takeN(list, 1), [3])
+    strictEqual(MutableList.take(list), 4)
+    strictEqual(list.length, 0)
   })
 
   it("preserves a prepended element when appending to the list", () => {
@@ -93,8 +93,8 @@ describe("MutableList", () => {
     MutableList.prepend(list, 1)
     MutableList.append(list, 2)
 
-    Assert.strictEquals(MutableList.toArray(list).join(","), "1,2")
-    Assert.strictEquals(list.length, 2)
+    strictEqual(MutableList.toArray(list).join(","), "1,2")
+    strictEqual(list.length, 2)
   })
 
   it("preserves bulk-prepended values when appending to the list", () => {
@@ -102,51 +102,51 @@ describe("MutableList", () => {
     MutableList.prependAll(list, [1, 2])
     MutableList.append(list, 3)
 
-    Assert.equals(MutableList.toArray(list), [1, 2, 3], "bulk-prepended values should be preserved")
+    deepStrictEqual(MutableList.toArray(list), [1, 2, 3], "bulk-prepended values should be preserved")
   })
 
   it("returns an empty snapshot for a negative bound", () => {
     const list = MutableList.make<number>()
     MutableList.append(list, 1)
 
-    Assert.equals(MutableList.toArrayN(list, -1), [])
+    deepStrictEqual(MutableList.toArrayN(list, -1), [])
   })
 
   it("normalizes bounded operation counts", () => {
     const takeNaN = MutableList.make<number>()
     MutableList.appendAll(takeNaN, [1, 2, 3])
-    Assert.equals(MutableList.takeN(takeNaN, Number.NaN), [])
-    Assert.equals(MutableList.toArray(takeNaN), [1, 2, 3])
+    deepStrictEqual(MutableList.takeN(takeNaN, Number.NaN), [])
+    deepStrictEqual(MutableList.toArray(takeNaN), [1, 2, 3])
 
     const takeFraction = MutableList.make<number>()
     MutableList.appendAll(takeFraction, [1, 2, 3])
-    Assert.equals(MutableList.takeN(takeFraction, 1.9), [1])
-    Assert.equals(MutableList.toArray(takeFraction), [2, 3])
+    deepStrictEqual(MutableList.takeN(takeFraction, 1.9), [1])
+    deepStrictEqual(MutableList.toArray(takeFraction), [2, 3])
 
     const discardNaN = MutableList.make<number>()
     MutableList.appendAll(discardNaN, [1, 2, 3])
     MutableList.takeNVoid(discardNaN, Number.NaN)
-    Assert.equals(MutableList.toArray(discardNaN), [1, 2, 3])
+    deepStrictEqual(MutableList.toArray(discardNaN), [1, 2, 3])
 
     const discardFraction = MutableList.make<number>()
     MutableList.appendAll(discardFraction, [1, 2, 3])
     MutableList.takeNVoid(discardFraction, 1.9)
-    Assert.equals(MutableList.toArray(discardFraction), [2, 3])
+    deepStrictEqual(MutableList.toArray(discardFraction), [2, 3])
 
     const snapshot = MutableList.make<number>()
     MutableList.appendAll(snapshot, [1, 2, 3])
-    Assert.equals(MutableList.toArrayN(snapshot, Number.NaN), [])
-    Assert.equals(MutableList.toArrayN(snapshot, 1.9), [1])
+    deepStrictEqual(MutableList.toArrayN(snapshot, Number.NaN), [])
+    deepStrictEqual(MutableList.toArrayN(snapshot, 1.9), [1])
   })
 
   it("appendAll returns 0 and leaves an empty list empty", () => {
     const list = MutableList.make<number>()
 
-    Assert.strictEquals(MutableList.appendAll(list, []), 0)
-    Assert.strictEquals(list.length, 0)
-    Assert.strictEquals(list.head, undefined)
-    Assert.strictEquals(list.tail, undefined)
-    Assert.strictEquals(MutableList.take(list), MutableList.Empty)
+    strictEqual(MutableList.appendAll(list, []), 0)
+    strictEqual(list.length, 0)
+    strictEqual(list.head, undefined)
+    strictEqual(list.tail, undefined)
+    strictEqual(MutableList.take(list), MutableList.Empty)
   })
 
   it("appendAll with empty iterables preserves later append order", () => {
@@ -157,19 +157,19 @@ describe("MutableList", () => {
     MutableList.appendAll(list, [])
     MutableList.append(list, 2)
 
-    Assert.equals(MutableList.takeAll(list), [1, 2])
-    Assert.strictEquals(MutableList.take(list), MutableList.Empty)
+    deepStrictEqual(MutableList.takeAll(list), [1, 2])
+    strictEqual(MutableList.take(list), MutableList.Empty)
   })
 
   it("appendAllUnsafe with an empty array is a no-op", () => {
     const list = MutableList.make<number>()
 
     MutableList.appendAll(list, [1])
-    Assert.strictEquals(MutableList.appendAllUnsafe(list, []), 0)
+    strictEqual(MutableList.appendAllUnsafe(list, []), 0)
     MutableList.append(list, 2)
 
-    Assert.equals(MutableList.takeAll(list), [1, 2])
-    Assert.strictEquals(MutableList.take(list), MutableList.Empty)
+    deepStrictEqual(MutableList.takeAll(list), [1, 2])
+    strictEqual(MutableList.take(list), MutableList.Empty)
   })
 
   it("filter keeps matching values in place and updates length", () => {
@@ -178,8 +178,8 @@ describe("MutableList", () => {
 
     MutableList.filter(list, (n) => n % 2 === 0)
 
-    Assert.equals(MutableList.toArrayN(list, 2), [2, 4])
-    Assert.strictEquals(list.length, 2)
+    deepStrictEqual(MutableList.toArrayN(list, 2), [2, 4])
+    strictEqual(list.length, 2)
   })
 
   it("filter passes list indices to the predicate across offsets and buckets", () => {
@@ -192,8 +192,8 @@ describe("MutableList", () => {
       indices.push(i)
       return i % 2 === 0
     })
-    Assert.equals(indices, [0, 1, 2, 3])
-    Assert.equals(MutableList.toArray(list), [1, 3])
+    deepStrictEqual(indices, [0, 1, 2, 3])
+    deepStrictEqual(MutableList.toArray(list), [1, 3])
   })
 
   it("filter restores the empty list state when no values match", () => {
@@ -202,10 +202,10 @@ describe("MutableList", () => {
 
     MutableList.filter(list, () => false)
 
-    Assert.strictEquals(list.length, 0)
-    Assert.strictEquals(list.head, undefined)
-    Assert.strictEquals(list.tail, undefined)
-    Assert.strictEquals(MutableList.take(list), MutableList.Empty)
+    strictEqual(list.length, 0)
+    strictEqual(list.head, undefined)
+    strictEqual(list.tail, undefined)
+    strictEqual(MutableList.take(list), MutableList.Empty)
   })
 
   it("remove deletes all strictly equal values and updates length", () => {
@@ -214,7 +214,7 @@ describe("MutableList", () => {
 
     MutableList.remove(list, "apple")
 
-    Assert.equals(MutableList.toArrayN(list, 2), ["banana", "cherry"])
-    Assert.strictEquals(list.length, 2)
+    deepStrictEqual(MutableList.toArrayN(list, 2), ["banana", "cherry"])
+    strictEqual(list.length, 2)
   })
 })

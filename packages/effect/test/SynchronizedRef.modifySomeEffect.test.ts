@@ -1,6 +1,5 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Option, SynchronizedRef } from "effect"
-import { Assert } from "effect/testing"
 
 describe("SynchronizedRef.modifySomeEffect", () => {
   it.effect("supports callback-only currying", () =>
@@ -10,8 +9,8 @@ describe("SynchronizedRef.modifySomeEffect", () => {
         Effect.succeed(["updated", Option.some(value + 1)] as const)
       )(ref)
 
-      Assert.strictEquals(result, "updated")
-      Assert.strictEquals(yield* SynchronizedRef.get(ref), 2)
+      assert.strictEqual(result, "updated")
+      assert.strictEqual(yield* SynchronizedRef.get(ref), 2)
     }))
 
   it.effect("preserves the value for Option.none", () =>
@@ -21,7 +20,7 @@ describe("SynchronizedRef.modifySomeEffect", () => {
         Effect.succeed(["unchanged", Option.none<number>()] as const)
       )(ref)
 
-      Assert.strictEquals(result, "unchanged")
-      Assert.strictEquals(yield* SynchronizedRef.get(ref), 1)
+      assert.strictEqual(result, "unchanged")
+      assert.strictEqual(yield* SynchronizedRef.get(ref), 1)
     }))
 })

@@ -1,7 +1,6 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Option } from "effect"
 import { Prompt, ResponseIdTracker } from "effect/ai"
-import { Assert } from "effect/testing"
 
 const systemMessage = (text: string) => Prompt.systemMessage({ content: text })
 
@@ -39,10 +38,10 @@ const assertPreparedSome = (
   previousResponseId: string,
   prompt: Prompt.Prompt
 ) => {
-  Assert.isSome(prepared)
+  assert.isTrue(Option.isSome(prepared))
   if (Option.isSome(prepared)) {
-    Assert.strictEquals(prepared.value.previousResponseId, previousResponseId)
-    Assert.equals(prepared.value.prompt, prompt)
+    assert.strictEqual(prepared.value.previousResponseId, previousResponseId)
+    assert.deepStrictEqual(prepared.value.prompt, prompt)
   }
 }
 
@@ -54,7 +53,7 @@ describe("ResponseIdTracker", () => {
 
       const prepared = tracker.prepareUnsafe(Prompt.fromMessages([msg1]))
 
-      Assert.isNone(prepared)
+      assert.isTrue(Option.isNone(prepared))
     }))
 
   it.effect("prepares only the new user message after a tracked first turn", () =>
@@ -95,7 +94,7 @@ describe("ResponseIdTracker", () => {
       tracker.clearUnsafe()
       const prepared = tracker.prepareUnsafe(Prompt.fromMessages([msg1, asst, msg2]))
 
-      Assert.isNone(prepared)
+      assert.isTrue(Option.isNone(prepared))
     }))
 
   it.effect("recovers after clear with new marks", () =>
@@ -158,7 +157,7 @@ describe("ResponseIdTracker", () => {
 
       const prepared = tracker.prepareUnsafe(Prompt.fromMessages([sys, user1]))
 
-      Assert.isNone(prepared)
+      assert.isTrue(Option.isNone(prepared))
     }))
 
   it.effect("returns None when tracked prompt has no assistant message", () =>
@@ -170,7 +169,7 @@ describe("ResponseIdTracker", () => {
       tracker.markParts([sys, user1], "resp_1")
       const prepared = tracker.prepareUnsafe(Prompt.fromMessages([sys, user1]))
 
-      Assert.isNone(prepared)
+      assert.isTrue(Option.isNone(prepared))
     }))
 
   it.effect("returns incremental user follow-up after assistant", () =>
@@ -226,7 +225,7 @@ describe("ResponseIdTracker", () => {
       tracker.markParts([sys, user1], "resp_1")
       const prepared = tracker.prepareUnsafe(Prompt.fromMessages([sys, user1, asst1]))
 
-      Assert.isNone(prepared)
+      assert.isTrue(Option.isNone(prepared))
     }))
 
   it.effect("returns None in multi-turn prompt with no messages after last assistant", () =>
@@ -241,7 +240,7 @@ describe("ResponseIdTracker", () => {
       tracker.markParts([sys, user1, asst1, user2], "resp_2")
       const prepared = tracker.prepareUnsafe(Prompt.fromMessages([sys, user1, asst1, user2, asst2]))
 
-      Assert.isNone(prepared)
+      assert.isTrue(Option.isNone(prepared))
     }))
 
   it.effect("returns None for empty prompt", () =>
@@ -250,7 +249,7 @@ describe("ResponseIdTracker", () => {
 
       const prepared = tracker.prepareUnsafe(Prompt.fromMessages([]))
 
-      Assert.isNone(prepared)
+      assert.isTrue(Option.isNone(prepared))
     }))
 
   it.effect("returns None when system prompt object changes", () =>
@@ -265,7 +264,7 @@ describe("ResponseIdTracker", () => {
       tracker.markParts([sys, user1], "resp_1")
       const prepared = tracker.prepareUnsafe(Prompt.fromMessages([sysNew, user1, asst1, user2]))
 
-      Assert.isNone(prepared)
+      assert.isTrue(Option.isNone(prepared))
     }))
 
   it.effect("returns None when user message object changes", () =>
@@ -280,7 +279,7 @@ describe("ResponseIdTracker", () => {
       tracker.markParts([sys, user1], "resp_1")
       const prepared = tracker.prepareUnsafe(Prompt.fromMessages([sys, user1Edited, asst1, user2]))
 
-      Assert.isNone(prepared)
+      assert.isTrue(Option.isNone(prepared))
     }))
 
   it.effect("returns None when multiple prefix messages diverge", () =>
@@ -296,7 +295,7 @@ describe("ResponseIdTracker", () => {
       tracker.markParts([sys, user1], "resp_1")
       const prepared = tracker.prepareUnsafe(Prompt.fromMessages([sysNew, user1Edited, asst1, user2]))
 
-      Assert.isNone(prepared)
+      assert.isTrue(Option.isNone(prepared))
     }))
 
   it.effect("clears stale state after divergence and recovers when the new prefix is re-marked", () =>
@@ -310,7 +309,7 @@ describe("ResponseIdTracker", () => {
 
       tracker.markParts([sys, user1], "resp_1")
       const diverged = tracker.prepareUnsafe(Prompt.fromMessages([sysNew, user1, asst1, user2]))
-      Assert.isNone(diverged)
+      assert.isTrue(Option.isNone(diverged))
 
       tracker.markParts([sysNew, user1], "resp_2")
       const recovered = tracker.prepareUnsafe(Prompt.fromMessages([sysNew, user1, asst1, user2]))
@@ -348,7 +347,7 @@ describe("ResponseIdTracker", () => {
       tracker.markParts([msg1], "resp_1")
       const prepared = tracker.prepareUnsafe(Prompt.fromMessages([msg1Copy, asst1, msg2]))
 
-      Assert.isNone(prepared)
+      assert.isTrue(Option.isNone(prepared))
     }))
 
   it.effect("returns None after explicit clear", () =>
@@ -363,7 +362,7 @@ describe("ResponseIdTracker", () => {
       tracker.clearUnsafe()
       const prepared = tracker.prepareUnsafe(Prompt.fromMessages([sys, user1, asst1, user2]))
 
-      Assert.isNone(prepared)
+      assert.isTrue(Option.isNone(prepared))
     }))
 
   it.effect("isolates two conversations on the same tracker", () =>
@@ -405,6 +404,6 @@ describe("ResponseIdTracker", () => {
       assertPreparedSome(preparedA, "resp_A1", Prompt.fromMessages([userA2]))
 
       const preparedB = tracker.prepareUnsafe(Prompt.fromMessages([sysB, userB1]))
-      Assert.isNone(preparedB)
+      assert.isTrue(Option.isNone(preparedB))
     }))
 })

@@ -1,7 +1,7 @@
 import { handleRequest, makeVerifier, type Options } from "@effect/chat-slack/internal/webhook"
 import * as SlackChat from "@effect/chat-slack/SlackChat"
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import * as ByteSize from "effect/ByteSize"
 import * as Chat from "effect/chat/Chat"
 import { ChatError, PlatformUnavailable } from "effect/chat/ChatError"
@@ -17,7 +17,7 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest"
 import * as HttpServerResponse from "effect/http/HttpServerResponse"
 import * as Layer from "effect/Layer"
 import * as Redacted from "effect/Redacted"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 import { appId, authTest, botUserId, makeFake, messageEnvelope, team } from "./utils.ts"
 
 const secret = "8f742231b10e8888abcd99yyyzzz85a5"
@@ -82,28 +82,28 @@ describe("webhook", () => {
     Effect.gen(function*() {
       const body = JSON.stringify(message)
       const wrongKey = yield* handle({}, yield* Effect.promise(() => request(body, { key: "other" })))
-      Assert.strictEquals(wrongKey.status, 401)
+      assert.strictEqual(wrongKey.status, 401)
       const stale = String(Math.floor(Date.now() / 1000) - 6 * 60)
       const old = yield* handle({}, yield* Effect.promise(() => request(body, { timestamp: stale })))
-      Assert.strictEquals(old.status, 401)
+      assert.strictEqual(old.status, 401)
       const unsigned = yield* handle({}, new Request("http://localhost/", { method: "POST", body }))
-      Assert.strictEquals(unsigned.status, 401)
+      assert.strictEqual(unsigned.status, 401)
       const malformed = yield* Effect.promise(() => request(body))
       malformed.headers.set("x-slack-signature", "v0=gg")
-      Assert.strictEquals((yield* handle({}, malformed)).status, 401)
-      Assert.strictEquals(wrongKey.events.length + old.events.length + unsigned.events.length, 0)
+      assert.strictEqual((yield* handle({}, malformed)).status, 401)
+      assert.strictEqual(wrongKey.events.length + old.events.length + unsigned.events.length, 0)
     }))
 
   it.live("413 past the body limit, also for a body read earlier under a larger limit", () =>
     Effect.gen(function*() {
       const limit = { maxBodySize: ByteSize.bytes(100) }
       const big = yield* handle(limit, yield* Effect.promise(() => request("x".repeat(101))))
-      Assert.strictEquals(big.status, 413)
+      assert.strictEqual(big.status, 413)
       // Middleware read this signed event first; the request caches what it read.
       const cached = HttpServerRequest.fromWeb(yield* Effect.promise(() => request(JSON.stringify(message))))
-      Assert.greaterThan((yield* cached.arrayBuffer).byteLength, 100)
+      assert.isAbove((yield* cached.arrayBuffer).byteLength, 100)
       const result = yield* handle(limit, cached)
-      Assert.equals([result.status, result.events.length], [413, 0])
+      assert.deepStrictEqual([result.status, result.events.length], [413, 0])
     }))
 
   it.live("answers url_verification with its challenge", () =>
@@ -114,9 +114,9 @@ describe("webhook", () => {
         type: "url_verification"
       })
       const result = yield* handle({}, yield* Effect.promise(() => request(body)))
-      Assert.strictEquals(result.status, 200)
+      assert.strictEqual(result.status, 200)
       const web = HttpServerResponse.toWeb(result.response)
-      Assert.strictEquals(
+      assert.strictEqual(
         yield* Effect.promise(() => web.text()),
         "3eZbrw1aBm2rZgRNFdxV2595E9CY3gmdALWMmHkvFXO7tYXAYM8P"
       )
@@ -128,8 +128,8 @@ describe("webhook", () => {
         {},
         yield* Effect.promise(() => request(JSON.stringify({ ...message, api_app_id: "A0OTHER" })))
       )
-      Assert.strictEquals(result.status, 200)
-      Assert.strictEquals(result.events.length, 0)
+      assert.strictEqual(result.status, 200)
+      assert.strictEqual(result.events.length, 0)
     }))
 
   it.live("503 so Slack retries: no bot user, NotAccepted, past the deadline", () =>
@@ -138,8 +138,8 @@ describe("webhook", () => {
       const noBot = yield* handle({ identity: Effect.fail(unavailable) }, yield* web)
       const refused = yield* handle({ handle: () => Effect.fail(new NotAccepted()) }, yield* web)
       const slow = yield* handle({ handle: () => Effect.never, deadline: Duration.millis(20) }, yield* web)
-      Assert.equals([noBot, refused, slow].map(({ status }) => status), [503, 503, 503])
-      Assert.strictEquals(noBot.events.length, 0)
+      assert.deepStrictEqual([noBot, refused, slow].map(({ status }) => status), [503, 503, 503])
+      assert.strictEqual(noBot.events.length, 0)
     }))
 
   it.live("the deadline covers the bot user lookup", () =>
@@ -148,8 +148,8 @@ describe("webhook", () => {
         { identity: Effect.never, deadline: Duration.millis(20) },
         yield* Effect.promise(() => request(JSON.stringify(message)))
       )
-      Assert.strictEquals(slowBot.status, 503)
-      Assert.strictEquals(slowBot.events.length, 0)
+      assert.strictEqual(slowBot.status, 503)
+      assert.strictEqual(slowBot.events.length, 0)
     }))
 
   it.effect("layerWebhook bounds a request whose body never finishes", () =>
@@ -186,9 +186,9 @@ describe("webhook", () => {
       )
       yield* TestClock.adjust(2000)
       const response = yield* Fiber.join(fiber)
-      Assert.strictEquals(response.status, 503)
-      Assert.strictEquals(events.length, 0)
-      Assert.isTrue(cancelled)
+      assert.strictEqual(response.status, 503)
+      assert.strictEqual(events.length, 0)
+      assert.isTrue(cancelled)
     }))
 
   it.live("layerWebhook uses the supplied Mac and fails closed on crypto errors", () =>
@@ -200,7 +200,7 @@ describe("webhook", () => {
         generateKey: () => Effect.die("unused"),
         sign: () => Effect.die("unused"),
         verify: (key) => {
-          Assert.strictEquals(key.algorithm, Mac.hmacSha256)
+          assert.strictEqual(key.algorithm, Mac.hmacSha256)
           return fail
             ? Effect.fail(
               new CryptoError.CryptoError({
@@ -227,9 +227,9 @@ describe("webhook", () => {
       })
       const response = yield* send
       fail = true
-      Assert.strictEquals((yield* send).status, 401)
+      assert.strictEqual((yield* send).status, 401)
       yield* Effect.promise(() => dispose())
-      Assert.strictEquals(response.status, 200)
-      Assert.strictEquals(events.length, 1)
+      assert.strictEqual(response.status, 200)
+      assert.strictEqual(events.length, 1)
     }))
 })

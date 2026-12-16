@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema, Stream } from "effect"
-import { Assert } from "effect/testing"
 import { Mount, UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { Dialog, Dismissal } from "effect/ui/kit"
@@ -179,7 +178,7 @@ describe("Dismissal in a document", { concurrent: false }, () => {
       yield* tick
       escape(byId("anchor"))
       yield* tick
-      Assert.equals(log(), [
+      assert.deepStrictEqual(log(), [
         "editor:escape-key:",
         "dialog:escape-key"
       ])
@@ -193,14 +192,14 @@ describe("Dismissal in a document", { concurrent: false }, () => {
       })
       click(byId("anchor"), "mouse")
       yield* tick
-      Assert.equals(log(), [])
+      assert.deepStrictEqual(log(), [])
       click(byId("backdrop"), "mouse")
       yield* tick
-      Assert.equals(log(), ["editor:outside-press:mouse"])
+      assert.deepStrictEqual(log(), ["editor:outside-press:mouse"])
       // A label forwards the tap's click to its field: still one press.
       click(byId("name-label"), "touch")
       yield* tick
-      Assert.equals(log(), [
+      assert.deepStrictEqual(log(), [
         "editor:outside-press:mouse",
         "editor:outside-press:touch"
       ])
@@ -210,10 +209,10 @@ describe("Dismissal in a document", { concurrent: false }, () => {
     Effect.gen(function*() {
       yield* mountPage({ refuse: true })
       byId("save").focus()
-      Assert.isTrue(tab())
-      Assert.strictEquals(document.activeElement?.id, "anchor")
-      Assert.isTrue(tab(true))
-      Assert.strictEquals(document.activeElement?.id, "save")
+      assert.isTrue(tab())
+      assert.strictEqual(document.activeElement?.id, "anchor")
+      assert.isTrue(tab(true))
+      assert.strictEqual(document.activeElement?.id, "save")
     }))
 
   it.effect("leaving escape-key out of reasons lets the underlying dialog hear Escape", () =>
@@ -225,7 +224,7 @@ describe("Dismissal in a document", { concurrent: false }, () => {
       byId("editor-input").focus()
       escape(byId("editor-input"))
       yield* tick
-      Assert.equals(log(), ["dialog:escape-key"])
+      assert.deepStrictEqual(log(), ["dialog:escape-key"])
     }))
 
   it.effect("focus leaving the layer asks with focus-out, also right after a cancelled tap", () =>
@@ -237,7 +236,7 @@ describe("Dismissal in a document", { concurrent: false }, () => {
       save.dispatchEvent(new PointerEvent("pointercancel", { bubbles: true }))
       save.focus()
       yield* tick
-      Assert.equals(log(), ["editor:focus-out:"])
+      assert.deepStrictEqual(log(), ["editor:focus-out:"])
     }))
 
   it.effect("a press the layer takes doesn't also close a non-modal dialog when it moves focus, after the layer closes", () =>
@@ -251,7 +250,7 @@ describe("Dismissal in a document", { concurrent: false }, () => {
         new PointerEvent("click", { bubbles: true, detail: 1 })
       )
       yield* tick
-      Assert.equals(log(), ["editor:outside-press:mouse"])
+      assert.deepStrictEqual(log(), ["editor:outside-press:mouse"])
     }))
 
   it.effect("a dialog above a layer takes the reasons it ignores, so the layer doesn't hear them", () =>
@@ -265,7 +264,7 @@ describe("Dismissal in a document", { concurrent: false }, () => {
       click(byId("backdrop"), "mouse")
       escape()
       yield* tick
-      Assert.equals(root.model()!.log, ["dialog:escape-key"])
+      assert.deepStrictEqual(root.model()!.log, ["dialog:escape-key"])
     }))
 
   it.effect("inside an open shadow root, the layer and its insideSelector stay inside, and another element there is outside", () =>
@@ -302,13 +301,13 @@ describe("Dismissal in a document", { concurrent: false }, () => {
       focus("field", true)
       tap("anchor")
       yield* tick
-      Assert.equals(log, [])
+      assert.deepStrictEqual(log, [])
       tap("other")
       yield* tick
       focus("other", false)
       // Heard by both the root and the document, and asks once.
       focus("other", true)
       yield* tick
-      Assert.equals(log, ["outside-press", "focus-out", "focus-out"])
+      assert.deepStrictEqual(log, ["outside-press", "focus-out", "focus-out"])
     }))
 })

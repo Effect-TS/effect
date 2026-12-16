@@ -1,8 +1,7 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Layer, Schema } from "effect"
 import { EmbeddingModel } from "effect/ai"
 import * as AiError from "effect/ai/AiError"
-import { Assert } from "effect/testing"
 
 const makeLayer = (
   embedMany: (
@@ -25,8 +24,8 @@ describe("EmbeddingModel", () => {
       const json = JSON.parse(JSON.stringify(encoded))
       const decoded = yield* Schema.decodeUnknownEffect(EmbeddingModel.EmbeddingUsage)(json)
 
-      Assert.equals(json, {}, "encoded JSON")
-      Assert.equals(decoded, new EmbeddingModel.EmbeddingUsage({}), "decoded usage")
+      assert.deepStrictEqual(json, {}, "encoded JSON")
+      assert.deepStrictEqual(decoded, new EmbeddingModel.EmbeddingUsage({}), "decoded usage")
     }))
 
   it.effect("embed returns a vector", () => {
@@ -36,8 +35,8 @@ describe("EmbeddingModel", () => {
       const model = yield* EmbeddingModel.EmbeddingModel
       const response = yield* model.embed("hello")
 
-      Assert.equals(response.vector, [1, 2, 3])
-      Assert.equals(calls, [["hello"]])
+      assert.deepStrictEqual(response.vector, [1, 2, 3])
+      assert.deepStrictEqual(calls, [["hello"]])
     }).pipe(
       Effect.provide(
         makeLayer(({ inputs }) =>
@@ -60,12 +59,12 @@ describe("EmbeddingModel", () => {
       const model = yield* EmbeddingModel.EmbeddingModel
       const response = yield* model.embedMany(["hello", "world"])
 
-      Assert.equals(
+      assert.deepStrictEqual(
         response.embeddings.map((embedding) => embedding.vector),
         [[1, 2], [3, 4]]
       )
-      Assert.strictEquals(response.usage.inputTokens, 9)
-      Assert.equals(calls, [["hello", "world"]])
+      assert.strictEqual(response.usage.inputTokens, 9)
+      assert.deepStrictEqual(calls, [["hello", "world"]])
     }).pipe(
       Effect.provide(
         makeLayer(({ inputs }) => {
@@ -91,9 +90,9 @@ describe("EmbeddingModel", () => {
         model.embed("c")
       ], { concurrency: "unbounded" })
 
-      Assert.strictEquals(calls, 1)
-      Assert.equals(batches, [["a", "b", "c"]])
-      Assert.equals(
+      assert.strictEqual(calls, 1)
+      assert.deepStrictEqual(batches, [["a", "b", "c"]])
+      assert.deepStrictEqual(
         responses.map((response) => response.vector),
         [[97], [98], [99]]
       )
@@ -124,7 +123,7 @@ describe("EmbeddingModel", () => {
         Effect.match({ onFailure: (error) => error, onSuccess: () => undefined })
       )
 
-      Assert.strictEquals(result, error)
+      assert.strictEqual(result, error)
     }).pipe(
       Effect.provide(
         makeLayer(() => Effect.fail(error))
@@ -139,9 +138,9 @@ describe("EmbeddingModel", () => {
         Effect.match({ onFailure: (error) => error, onSuccess: () => undefined })
       )
 
-      Assert.notStrictEquals(error, undefined)
+      assert.notStrictEqual(error, undefined)
       if (error !== undefined) {
-        Assert.strictEquals(error.reason._tag, "InvalidOutputError")
+        assert.strictEqual(error.reason._tag, "InvalidOutputError")
       }
     }).pipe(
       Effect.provide(
@@ -161,9 +160,9 @@ describe("EmbeddingModel", () => {
         Effect.match({ onFailure: (error) => error, onSuccess: () => undefined })
       )
 
-      Assert.notStrictEquals(error, undefined)
+      assert.notStrictEqual(error, undefined)
       if (error !== undefined) {
-        Assert.strictEquals(error.reason._tag, "InvalidOutputError")
+        assert.strictEqual(error.reason._tag, "InvalidOutputError")
       }
     }).pipe(
       Effect.provide(
@@ -183,9 +182,9 @@ describe("EmbeddingModel", () => {
       const model = yield* EmbeddingModel.EmbeddingModel
       const response = yield* model.embedMany([])
 
-      Assert.strictEquals(calls, 0)
-      Assert.equals(response.embeddings, [])
-      Assert.strictEquals(response.usage.inputTokens, undefined)
+      assert.strictEqual(calls, 0)
+      assert.deepStrictEqual(response.embeddings, [])
+      assert.strictEqual(response.usage.inputTokens, undefined)
     }).pipe(
       Effect.provide(
         makeLayer(() => {

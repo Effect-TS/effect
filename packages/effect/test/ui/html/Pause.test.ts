@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
 import { expect, it } from "@effect/vitest"
 import { Effect, Exit, Layer, Schema, Scope } from "effect"
-import { Assert } from "effect/testing"
 import { Component, Feature, MessageLog, Mount, UiSchema, View } from "effect/ui"
 import { BrowserHost, Canvas, Html } from "effect/ui/html"
 
@@ -68,10 +67,10 @@ it.effect("MessageLog.fanout offers each root once to every distinct Controllabl
       Scope.provide(scope)
     )
     yield* offered!.pause(() => undefined)
-    Assert.isTrue(Exit.isFailure(yield* Effect.exit(Scope.close(scope, Exit.void))))
-    Assert.equals(calls, ["register A", "register X", "register B", "unregister B", "unregister X", "unregister A"])
-    Assert.strictEquals(page.querySelectorAll(copies).length, 0)
-    Assert.strictEquals(app.style.getPropertyValue("display"), "")
+    expect(Exit.isFailure(yield* Effect.exit(Scope.close(scope, Exit.void)))).toBe(true)
+    expect(calls).toEqual(["register A", "register X", "register B", "unregister B", "unregister X", "unregister A"])
+    expect(page.querySelectorAll(copies).length).toBe(0)
+    expect(app.style.getPropertyValue("display")).toBe("")
 
     calls.length = 0
     const failed = yield* BrowserHost.mountEffect(Counter, {}, app).pipe(
@@ -79,15 +78,15 @@ it.effect("MessageLog.fanout offers each root once to every distinct Controllabl
       Effect.scoped,
       Effect.exit
     )
-    Assert.isTrue(Exit.isFailure(failed))
-    Assert.equals(calls, ["register A", "unregister A"])
+    expect(Exit.isFailure(failed)).toBe(true)
+    expect(calls).toEqual(["register A", "unregister A"])
 
     calls.length = 0
     yield* BrowserHost.mountEffect(Counter, {}, app).pipe(
       Effect.provide(MessageLog.fanout([Layer.succeed(MessageLog.MessageLog, MessageLog.makeMemory())])),
       Effect.provideService(BrowserHost.Controllables, a)
     )
-    Assert.equals(calls, ["register A"])
+    expect(calls).toEqual(["register A"])
   }).pipe(Effect.scoped))
 
 it.effect("an attached DevTools gets the roots and entries beside the app's own log and controls", () =>
@@ -109,9 +108,9 @@ it.effect("an attached DevTools gets the roots and entries beside the app's own 
       register(appRoots),
       Effect.provideService(MessageLog.MessageLog, appLog)
     )
-    Assert.equals([devRoots.length, appRoots.length], [1, 1])
-    Assert.greaterThan(appLog.entries().length, 0)
-    Assert.equals(devLog.entries(), appLog.entries())
+    expect([devRoots.length, appRoots.length]).toEqual([1, 1])
+    expect(appLog.entries().length).toBeGreaterThan(0)
+    expect(devLog.entries()).toEqual(appLog.entries())
   }).pipe(Effect.scoped))
 
 it.effect("pause paints a frozen copy beside the hidden container, and resume shows the live tree again", () =>
@@ -123,42 +122,40 @@ it.effect("pause paints a frozen copy beside the hidden container, and resume sh
     const root = yield* BrowserHost.mountEffect(Counter, {}, app).pipe(
       register(roots)
     )
-    Assert.equals(roots.map((root) => root.path), ["/Counter"])
+    expect(roots.map((root) => root.path)).toEqual(["/Counter"])
     const [pausable] = roots
     const mounted = mounts
 
     const painted = yield* pausable.pause((path) => path === "/Counter" ? { model: 7 } : undefined)
-    Assert.equals(painted, {
+    expect(painted).toEqual({
       fellBack: [],
       fallbacks: [],
       skipped: ["/Counter"],
       topLayer: false
     })
     const copy = app.nextElementSibling as HTMLElement
-    Assert.strictEquals(
-      copy.outerHTML,
+    expect(copy.outerHTML).toBe(
       "<main class=\"app\" style=\"display: grid; cursor: not-allowed !important;\"><button>clicked 7</button></main>"
     )
-    Assert.strictEquals(app.style.getPropertyValue("display"), "none")
-    Assert.strictEquals(mounts, mounted)
+    expect(app.style.getPropertyValue("display")).toBe("none")
+    expect(mounts).toBe(mounted)
 
     root.send(CounterMessage.Clicked())
     copy.querySelector("button")!.click()
     yield* tick
-    Assert.strictEquals(app.textContent, "clicked 1")
-    Assert.strictEquals(copy.textContent, "clicked 7")
+    expect(app.textContent).toBe("clicked 1")
+    expect(copy.textContent).toBe("clicked 7")
 
     yield* pausable.pause(() => undefined)
-    Assert.strictEquals(page.querySelectorAll(copies).length, 1)
-    Assert.strictEquals(
-      app.nextElementSibling!.outerHTML,
+    expect(page.querySelectorAll(copies).length).toBe(1)
+    expect(app.nextElementSibling!.outerHTML).toBe(
       "<main class=\"app\" style=\"display: grid; cursor: not-allowed !important;\"><button>clicked 0</button></main>"
     )
 
     yield* pausable.resume
-    Assert.strictEquals(page.querySelectorAll(copies).length, 0)
-    Assert.strictEquals(app.style.getPropertyValue("display"), "grid")
-    Assert.strictEquals(app.textContent, "clicked 1")
+    expect(page.querySelectorAll(copies).length).toBe(0)
+    expect(app.style.getPropertyValue("display")).toBe("grid")
+    expect(app.textContent).toBe("clicked 1")
   }).pipe(Effect.scoped))
 
 const Sketch = Html.component({
@@ -206,15 +203,15 @@ it.effect("the copy's canvas is painted from the paused state, or reported as sk
 
     const painted = yield* roots[0].pause(() => ({ model: 5 }))
     const canvas = app.nextElementSibling!.querySelector("canvas")!
-    Assert.equals([canvas.width, canvas.height], [60, 40])
+    expect([canvas.width, canvas.height]).toEqual([60, 40])
     expect(drawn.get(canvas)).toEqual(
       expect.arrayContaining(["setTransform(2,0,0,2,0,0)", "fillRect(0,0,5,1)"])
     )
-    Assert.equals(painted, { fellBack: [], fallbacks: [], skipped: [], topLayer: false })
+    expect(painted).toEqual({ fellBack: [], fallbacks: [], skipped: [], topLayer: false })
     yield* roots[0].resume
 
     HTMLCanvasElement.prototype.getContext = () => null
-    Assert.equals(yield* roots[0].pause(() => ({ model: 5 })), {
+    expect(yield* roots[0].pause(() => ({ model: 5 }))).toEqual({
       fellBack: [],
       fallbacks: [],
       skipped: ["/Sketch"],
@@ -250,7 +247,7 @@ it.effect("the copy's host listens only on the copy, so a live event while pause
     input.value = "live"
     input.dispatchEvent(new Event("input", { bubbles: true }))
     yield* tick
-    Assert.equals(root.model(), { value: "live", typed: 1 })
+    expect(root.model()).toEqual({ value: "live", typed: 1 })
     yield* roots[0].resume
   }).pipe(Effect.scoped))
 
@@ -315,11 +312,11 @@ it.effect("pause reports the instances whose feature slot shows its fallback in 
     const roots: Array<BrowserHost.Controllable> = []
     yield* BrowserHost.mountEffect(Page, {}, app).pipe(register(roots))
     yield* tick
-    Assert.strictEquals(app.textContent, "editornotenote")
+    expect(app.textContent).toBe("editornotenote")
 
     const painted = yield* roots[0].pause(() => ({ model: null }))
-    Assert.strictEquals(app.nextElementSibling!.textContent, "loadingnotenote")
-    Assert.equals(painted, {
+    expect(app.nextElementSibling!.textContent).toBe("loadingnotenote")
+    expect(painted).toEqual({
       fellBack: [],
       fallbacks: ["/Page/Pane[p]"],
       skipped: [],
@@ -338,16 +335,18 @@ it.effect("a paint that fails removes its copy and leaves the page as it was", (
       throw new Error("boom")
     }
 
-    Assert.isTrue(Exit.isFailure(yield* Effect.exit(roots[0].pause(boom))))
-    Assert.strictEquals(page.querySelectorAll(copies).length, 0)
-    Assert.strictEquals(app.style.getPropertyValue("display"), "grid")
+    expect(Exit.isFailure(yield* Effect.exit(roots[0].pause(boom)))).toBe(true)
+    expect(page.querySelectorAll(copies).length).toBe(0)
+    expect(app.style.getPropertyValue("display")).toBe("grid")
 
     yield* roots[0].pause(() => ({ model: 3 }))
-    Assert.isTrue(Exit.isFailure(yield* Effect.exit(roots[0].pause(boom))))
-    Assert.equals(Array.from(page.querySelectorAll(copies), (copy) => copy.textContent), ["clicked 3"])
-    Assert.strictEquals(app.style.getPropertyValue("display"), "none")
+    expect(Exit.isFailure(yield* Effect.exit(roots[0].pause(boom)))).toBe(true)
+    expect(
+      Array.from(page.querySelectorAll(copies), (copy) => copy.textContent)
+    ).toEqual(["clicked 3"])
+    expect(app.style.getPropertyValue("display")).toBe("none")
     yield* roots[0].resume
-    Assert.strictEquals(app.style.getPropertyValue("display"), "grid")
+    expect(app.style.getPropertyValue("display")).toBe("grid")
   }).pipe(Effect.scoped))
 
 const DialogMessage = UiSchema.TaggedEnum({ Opened: {}, Closed: {} })
@@ -374,22 +373,22 @@ it.effect("the live root's modal dialogs are closed while it's paused and shown 
     const dialog = app.querySelector("dialog")!
     root.send(DialogMessage.Opened())
     yield* tick
-    Assert.strictEquals(dialog.open, true)
+    expect(dialog.open).toBe(true)
 
     yield* roots[0].pause(() => ({ model: false }))
-    Assert.strictEquals(dialog.open, false)
+    expect(dialog.open).toBe(false)
     yield* roots[0].resume
-    Assert.strictEquals(dialog.open, true)
+    expect(dialog.open).toBe(true)
 
     root.send(DialogMessage.Closed())
     yield* tick
     yield* roots[0].pause(() => ({ model: false }))
     root.send(DialogMessage.Opened())
     yield* tick
-    Assert.strictEquals(dialog.open, false)
+    expect(dialog.open).toBe(false)
     yield* roots[0].resume
-    Assert.strictEquals(dialog.open, true)
-    Assert.isTrue(root.model())
+    expect(dialog.open).toBe(true)
+    expect(root.model()).toBe(true)
   }).pipe(Effect.scoped))
 
 const TallyMessage = UiSchema.TaggedEnum({
@@ -444,12 +443,12 @@ it.effect("a tool sends a message to an instance by its number, as a dispatch", 
       component: "Tally",
       message: TallyMessage
     })
-    Assert.isUndefined(root.instance(tally + 100))
+    expect(root.instance(tally + 100)).toBeUndefined()
 
     const outcome = yield* root.instance(tally)!.dispatch(
       TallyMessage.Added({ by: 2 })
     )
-    Assert.strictEquals(outcome._tag, "Updated")
+    expect(outcome._tag).toBe("Updated")
     expect(
       log.entries().find((entry) => entry.seq === (outcome as { readonly seq: number }).seq)
     ).toMatchObject({
@@ -460,7 +459,7 @@ it.effect("a tool sends a message to an instance by its number, as a dispatch", 
       model: 2
     })
     yield* tick
-    Assert.strictEquals(app.textContent, "total 2")
+    expect(app.textContent).toBe("total 2")
   }).pipe(Effect.scoped))
 
 it.effect("a dispatch whose update throws tells the Failed entry, and the failed instance is gone", () =>
@@ -468,7 +467,7 @@ it.effect("a dispatch whose update throws tells the Failed entry, and the failed
     const { log, root, tally } = yield* mountBoard()
 
     const outcome = yield* root.instance(tally)!.dispatch(TallyMessage.Broke())
-    Assert.strictEquals(outcome._tag, "Failed")
+    expect(outcome._tag).toBe("Failed")
     expect(
       log.entries().find((entry) => entry.seq === (outcome as { readonly seq: number }).seq)
     ).toMatchObject({
@@ -476,7 +475,7 @@ it.effect("a dispatch whose update throws tells the Failed entry, and the failed
       path: "/Board/Tally[t]",
       in: "update"
     })
-    Assert.isUndefined(root.instance(tally))
+    expect(root.instance(tally)).toBeUndefined()
   }).pipe(Effect.scoped))
 
 const Leaf = Html.component({
@@ -585,26 +584,23 @@ it.effect("instanceAt resolves the instance whose view wrote a node, within its 
       ) as MessageLog.Mounted).instance,
       component: "Card"
     })
-    Assert.equals(
-      paths([
-        span.firstChild!,
-        span.appendChild(document.createElement("i")),
-        section.querySelector("button[data-slot-btn]")!,
-        section.querySelector("em")!,
-        app.querySelector("button[data-outer][data-inner]")!,
-        app,
-        page.appendChild(document.createElement("div"))
-      ]),
-      [
-        "/LookupBoard/Card[42]",
-        "/LookupBoard/Card[42]",
-        "/LookupBoard",
-        "/LookupBoard/Card[42]/[body]/Leaf[l]",
-        "/LookupBoard/OuterPart[o]",
-        undefined,
-        undefined
-      ]
-    )
+    expect(paths([
+      span.firstChild!,
+      span.appendChild(document.createElement("i")),
+      section.querySelector("button[data-slot-btn]")!,
+      section.querySelector("em")!,
+      app.querySelector("button[data-outer][data-inner]")!,
+      app,
+      page.appendChild(document.createElement("div"))
+    ])).toEqual([
+      "/LookupBoard/Card[42]",
+      "/LookupBoard/Card[42]",
+      "/LookupBoard",
+      "/LookupBoard/Card[42]/[body]/Leaf[l]",
+      "/LookupBoard/OuterPart[o]",
+      undefined,
+      undefined
+    ])
 
     // A root mounted inside an element of this one owns what it renders,
     // and its painted copy belongs to neither.
@@ -614,13 +610,13 @@ it.effect("instanceAt resolves the instance whose view wrote a node, within its 
       Effect.provideService(MessageLog.MessageLog, MessageLog.makeMemory())
     )
     const inner = plain.querySelector("button")!
-    Assert.equals(paths([plain, plainText, inner]), [
+    expect(paths([plain, plainText, inner])).toEqual([
       "/LookupBoard",
       "/LookupBoard",
       undefined
     ])
-    Assert.strictEquals(BrowserHost.instanceAt(roots[1]!, inner)?.component, "Counter")
+    expect(BrowserHost.instanceAt(roots[1]!, inner)?.component).toBe("Counter")
     yield* roots[1]!.pause(() => ({ model: 0 }))
-    Assert.equals(paths([plain.nextElementSibling!.firstChild!]), [undefined])
+    expect(paths([plain.nextElementSibling!.firstChild!])).toEqual([undefined])
     yield* roots[1]!.resume
   }).pipe(Effect.scoped))

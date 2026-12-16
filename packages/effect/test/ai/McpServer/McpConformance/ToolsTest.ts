@@ -1,4 +1,5 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
+import { assertTrue } from "@effect/vitest/utils"
 import type * as McpProtocol from "effect/ai/McpProtocol"
 import * as McpSchema from "effect/ai/McpSchema"
 import * as McpServer from "effect/ai/McpServer"
@@ -6,7 +7,6 @@ import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as Schema from "effect/Schema"
-import { Assert } from "effect/testing"
 import { makeHttpHarness } from "../TestUtils/McpHttpHarness.ts"
 import { readMcpHttpResponse } from "../TestUtils/McpHttpResponse.ts"
 import { makeServerLayer } from "../TestUtils/McpServerLayer.ts"
@@ -67,7 +67,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
             const test = yield* McpConformance
             const initialized = yield* test.initialize({ server: "features" })
 
-            Assert.hasProperty(initialized.message.result.capabilities, "tools")
+            assert.property(initialized.message.result.capabilities, "tools")
           }))
 
         it.effect("MUST NOT advertise the tools capability when tools are not supported", () =>
@@ -75,7 +75,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
             const test = yield* McpConformance
             const initialized = yield* test.initialize()
 
-            Assert.notHasProperty(initialized.message.result.capabilities, "tools")
+            assert.notProperty(initialized.message.result.capabilities, "tools")
           }))
       })
 
@@ -98,8 +98,8 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
               )
 
               const tool = result.tools.find((tool) => tool.name === "TestTool")
-              Assert.defined(tool)
-              Assert.strictEquals(tool.description, "A test tool")
+              assert.isDefined(tool)
+              assert.strictEqual(tool.description, "A test tool")
             })
         )
 
@@ -120,7 +120,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
                 Effect.flatMap((message) => decodeTools(message.result))
               )
 
-              Assert.isTrue(result.tools.every((tool) => tool.inputSchema.type === "object"))
+              assert.isTrue(result.tools.every((tool) => tool.inputSchema.type === "object"))
             })
         )
 
@@ -140,10 +140,10 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
             )
             const names = new Set(result.tools.map((tool) => tool.name))
             for (const name of ["TestTool", "StructuredTool", "LogLevelTool", "RequestMetadataTool"]) {
-              Assert.isTrue(names.has(name))
+              assert.isTrue(names.has(name))
             }
             for (const name of ["JsonSchema2020Tool", "MrtrTool"]) {
-              Assert.strictEquals(names.has(name), protocol.runtime._tag === "Stateless")
+              assert.strictEqual(names.has(name), protocol.runtime._tag === "Stateless")
             }
           }))
       })
@@ -167,8 +167,8 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
               Effect.flatMap((message) => decodeCallTool(message.result))
             )
 
-            Assert.strictEquals(result.isError, false)
-            Assert.equals(result.content, [{ type: "text", text: "called" }])
+            assert.strictEqual(result.isError, false)
+            assert.deepStrictEqual(result.content, [{ type: "text", text: "called" }])
           }))
 
         it.effect("MUST reject an unknown tool name with a protocol error", () =>
@@ -188,8 +188,8 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
             })
             const error = yield* test.decodeError(response)
 
-            Assert.strictEquals(error.error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
-            Assert.strictEquals((yield* test.observations).toolInvocations, before)
+            assert.strictEqual(error.error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
+            assert.strictEqual((yield* test.observations).toolInvocations, before)
           }).pipe(withIsolatedObservations(layer)))
 
         it.effect("SCHEMA returns text content", () =>
@@ -210,12 +210,12 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
               Effect.flatMap((message) => decodeCallTool(message.result))
             )
 
-            Assert.equals(result.content, [{ type: "text", text: "text" }])
+            assert.deepStrictEqual(result.content, [{ type: "text", text: "text" }])
           }))
         it.effect("SCHEMA returns image content", () =>
           Effect.gen(function*() {
             const result = yield* callToolWire("ImageTool")
-            Assert.equals(result.result.content, [{
+            assert.deepStrictEqual(result.result.content, [{
               type: "image",
               data: "AQID",
               mimeType: "image/png"
@@ -224,7 +224,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
         it.effect("SCHEMA returns embedded resources", () =>
           Effect.gen(function*() {
             const result = yield* callTool("EmbeddedResourceTool")
-            Assert.equals(result.content, [{
+            assert.deepStrictEqual(result.content, [{
               type: "resource",
               resource: {
                 uri: "file:///embedded",
@@ -236,7 +236,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
         it.effect("MUST return multiple content items in order", () =>
           Effect.gen(function*() {
             const result = yield* callTool("MultipleContentTool")
-            Assert.equals(result.content, [
+            assert.deepStrictEqual(result.content, [
               { type: "text", text: "first" },
               { type: "text", text: "second" }
             ])
@@ -244,9 +244,9 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
         it.effect("MUST return tool execution failures with isError", () =>
           Effect.gen(function*() {
             const result = yield* callTool("ErrorTool")
-            Assert.strictEquals(result.isError, true)
-            Assert.equals(result.content, [{ type: "text", text: "expected failure" }])
-            Assert.isUndefined(result._meta?.["website.effect/toolError"])
+            assert.strictEqual(result.isError, true)
+            assert.deepStrictEqual(result.content, [{ type: "text", text: "expected failure" }])
+            assert.isUndefined(result._meta?.["website.effect/toolError"])
           }))
         it.effect("MUST keep tool execution errors distinct from protocol errors", () =>
           Effect.gen(function*() {
@@ -263,8 +263,8 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
             })
             const protocol = yield* test.decodeError(protocolResponse)
 
-            Assert.strictEquals(execution.isError, true)
-            Assert.strictEquals(protocol.error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
+            assert.strictEqual(execution.isError, true)
+            assert.strictEqual(protocol.error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
           }))
 
         it.effect("SHOULD not expose defects or internal error details", () =>
@@ -281,8 +281,8 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
             // Checked before schema decoding, which would accept extra members such as `_tag`.
             const message = (yield* readMcpHttpResponse(response)) as { readonly error: unknown }
 
-            Assert.equals(message.error, { code: McpSchema.INTERNAL_ERROR_CODE, message: "Internal error" })
-            Assert.notMatch(JSON.stringify(message), /private defect details/)
+            assert.deepStrictEqual(message.error, { code: McpSchema.INTERNAL_ERROR_CODE, message: "Internal error" })
+            assert.notMatch(JSON.stringify(message), /private defect details/)
           }))
 
         it.effect.skipIf(protocol.protocolVersion === "2024-11-05")(
@@ -290,7 +290,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
           () =>
             Effect.gen(function*() {
               const result = yield* callToolWire("AudioTool")
-              Assert.equals(result.result.content, [{
+              assert.deepStrictEqual(result.result.content, [{
                 type: "audio",
                 data: "BAUG",
                 mimeType: "audio/wav"
@@ -316,7 +316,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
                   Effect.flatMap((message) => decodeTools(message.result))
                 )
 
-                Assert.strictEquals(
+                assert.strictEqual(
                   result.tools.find((tool) => tool.name === "StructuredTool")?.outputSchema?.type,
                   "object"
                 )
@@ -325,7 +325,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
             it.effect("should return a resource link when a resource-link tool is called", () =>
               Effect.gen(function*() {
                 const result = yield* callTool("ResourceLinkTool")
-                Assert.equals(result.content, [{
+                assert.deepStrictEqual(result.content, [{
                   type: "resource_link",
                   uri: "file:///test",
                   name: "TestResource",
@@ -336,7 +336,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
             it.effect("should return structured content when a structured tool is called", () =>
               Effect.gen(function*() {
                 const result = yield* callTool("StructuredTool")
-                Assert.equals(result.structuredContent, { value: "structured" })
+                assert.deepStrictEqual(result.structuredContent, { value: "structured" })
               }))
 
             // Toolkit results are carried in their JSON-encoded form, which the advertised output schema describes.
@@ -363,15 +363,15 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
                     Effect.flatMap((message) => decodeTools(message.result))
                   )
                   const outputSchema = listed.tools.find((tool) => tool.name === name)?.outputSchema
-                  Assert.defined(outputSchema)
+                  assert.isDefined(outputSchema)
 
                   const { result } = yield* callToolWire(name)
 
-                  Assert.strictEquals(result.isError, false)
-                  Assert.equals(result.structuredContent, structuredContent)
-                  Assert.equals(result.content, [{ type: "text", text: JSON.stringify(structuredContent) }])
+                  assert.strictEqual(result.isError, false)
+                  assert.deepStrictEqual(result.structuredContent, structuredContent)
+                  assert.deepStrictEqual(result.content, [{ type: "text", text: JSON.stringify(structuredContent) }])
                   const validate = new Ajv2020.default({ strict: false }).compile(outputSchema)
-                  Assert.isTrue(validate(result.structuredContent))
+                  assertTrue(validate(result.structuredContent))
                 }))
             }
           }
@@ -391,33 +391,33 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
                 params: { name: "TestTool", arguments: arguments_ }
               })
             const malformed = yield* request("invalid").pipe(Effect.flatMap(test.decodeError))
-            Assert.strictEquals(malformed.error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
+            assert.strictEqual(malformed.error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
 
             const response = yield* request({ value: 123 })
             let text: string
             if (["2024-11-05", "2025-03-26", "2025-06-18"].includes(protocol.protocolVersion)) {
               const error = yield* test.decodeError(response)
-              Assert.strictEquals(error.error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
+              assert.strictEqual(error.error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
               text = error.error.message
             } else {
               const result = yield* test.decodeResult(response).pipe(
                 Effect.flatMap((message) => decodeCallTool(message.result))
               )
-              Assert.isTrue(result.isError)
-              Assert.isUndefined(result.structuredContent)
-              Assert.equals(result._meta?.["website.effect/toolError"], { kind: "invalidInput" })
+              assert.isTrue(result.isError)
+              assert.isUndefined(result.structuredContent)
+              assert.deepStrictEqual(result._meta?.["website.effect/toolError"], { kind: "invalidInput" })
               if (protocol.protocolVersion === "2026-07-28") {
-                Assert.defined(result._meta?.["io.modelcontextprotocol/serverInfo"])
+                assert.isDefined(result._meta?.["io.modelcontextprotocol/serverInfo"])
               }
-              Assert.strictEquals(result.content.length, 1)
+              assert.lengthOf(result.content, 1)
               const content = result.content[0]
-              Assert.isTrue(content.type === "text")
+              assertTrue(content.type === "text")
               text = content.text
             }
-            Assert.includes(text, "Invalid parameters for tool 'TestTool'")
-            Assert.includes(text, "Expected string")
-            Assert.notMatch(text, /AiError|ToolParameterValidationError|Toolkit|TestTool\.handle/)
-            Assert.strictEquals((yield* test.observations).toolInvocations, before)
+            assert.include(text, "Invalid parameters for tool 'TestTool'")
+            assert.include(text, "Expected string")
+            assert.notMatch(text, /AiError|ToolParameterValidationError|Toolkit|TestTool\.handle/)
+            assert.strictEqual((yield* test.observations).toolInvocations, before)
           }).pipe(withIsolatedObservations(layer)))
       })
     })
@@ -446,8 +446,8 @@ export const statelessModernSuite = (
           )
           const tool = result.tools.find((tool) => tool.name === "JsonSchema2020Tool")
 
-          Assert.defined(tool)
-          Assert.equals(tool.inputSchema, {
+          assert.isDefined(tool)
+          assert.deepStrictEqual(tool.inputSchema, {
             $schema: "https://json-schema.org/draft/2020-12/schema",
             type: "object",
             $defs: { identifier: { type: "string" } },
@@ -473,18 +473,18 @@ export const statelessModernSuite = (
           )
           const outputSchema = (name: string) => result.tools.find((tool) => tool.name === name)?.outputSchema
 
-          Assert.equals(outputSchema("BooleanTool"), { type: "boolean" })
-          Assert.isUndefined(outputSchema("TestTool"))
+          assert.deepStrictEqual(outputSchema("BooleanTool"), { type: "boolean" })
+          assert.isUndefined(outputSchema("TestTool"))
         }))
 
       // https://modelcontextprotocol.io/specification/2026-07-28/server/tools#structured-content
       it.effect("should return primitive structured content except for string results", () =>
         Effect.gen(function*() {
-          Assert.strictEquals((yield* callTool("BooleanTool")).structuredContent, true)
+          assert.strictEqual((yield* callTool("BooleanTool")).structuredContent, true)
 
           const result = yield* callTool("TestTool", { value: "# Report\n\n- item" })
-          Assert.isUndefined(result.structuredContent)
-          Assert.equals(result.content, [{ type: "text", text: "# Report\n\n- item" }])
+          assert.isUndefined(result.structuredContent)
+          assert.deepStrictEqual(result.content, [{ type: "text", text: "# Report\n\n- item" }])
         }))
     })
 
@@ -505,8 +505,8 @@ export const statelessModernSuite = (
           })
           const error = yield* test.decodeError(response)
 
-          Assert.strictEquals(error.error.code, McpSchema.HEADER_MISMATCH_ERROR_CODE)
-          Assert.strictEquals((yield* test.observations).toolInvocations, before)
+          assert.strictEqual(error.error.code, McpSchema.HEADER_MISMATCH_ERROR_CODE)
+          assert.strictEqual((yield* test.observations).toolInvocations, before)
         }).pipe(withIsolatedObservations(layer)))
 
       it.effect("should reject a tool call when a required parameter header is missing", () =>
@@ -524,11 +524,11 @@ export const statelessModernSuite = (
             }
           })
 
-          Assert.strictEquals(response.status, 400)
+          assert.strictEqual(response.status, 400)
           const error = yield* test.decodeError(response)
-          Assert.strictEquals(error.id, "missing-parameter-header")
-          Assert.strictEquals(error.error.code, McpSchema.HEADER_MISMATCH_ERROR_CODE)
-          Assert.strictEquals((yield* test.observations).toolInvocations, before)
+          assert.strictEqual(error.id, "missing-parameter-header")
+          assert.strictEqual(error.error.code, McpSchema.HEADER_MISMATCH_ERROR_CODE)
+          assert.strictEqual((yield* test.observations).toolInvocations, before)
         }).pipe(withIsolatedObservations(layer)))
 
       // Header extraction uses the exact JSON property path; absent parameters do not require headers.
@@ -580,11 +580,11 @@ export const statelessModernSuite = (
               "Mcp-Method": "tools/call",
               "Mcp-Name": "OptionalRouting"
             })
-            Assert.strictEquals(response.status, 200)
+            assert.strictEqual(response.status, 200)
             const message = Schema.decodeUnknownSync(Schema.Struct({ result: McpSchema.CallToolResult }))(
               yield* readMcpHttpResponse(response)
             )
-            Assert.equals(message.result.content, [{ type: "text", text: "called" }])
+            assert.deepStrictEqual(message.result.content, [{ type: "text", text: "called" }])
           }
         }))
 
@@ -677,15 +677,11 @@ export const statelessModernSuite = (
               }
             }, { headers: testCase.headers })
 
-            Assert.strictEquals(response.status, testCase.status, testCase.id)
-            Assert.strictEquals(
-              (yield* test.observations).toolInvocations,
-              testCase.status === 400 ? 0 : 1,
-              testCase.id
-            )
+            assert.strictEqual(response.status, testCase.status, testCase.id)
+            assert.strictEqual((yield* test.observations).toolInvocations, testCase.status === 400 ? 0 : 1, testCase.id)
             if (testCase.status === 400) {
               const error = yield* test.decodeError(response)
-              Assert.strictEquals(error.error.code, McpSchema.HEADER_MISMATCH_ERROR_CODE)
+              assert.strictEqual(error.error.code, McpSchema.HEADER_MISMATCH_ERROR_CODE)
             } else {
               yield* test.decodeResult(response)
             }
@@ -712,7 +708,7 @@ export const statelessModernSuite = (
             return result.tools.map((tool) => tool.name)
           })
 
-          Assert.equals(yield* list(), yield* list())
+          assert.deepStrictEqual(yield* list(), yield* list())
         }))
     })
   })
@@ -734,8 +730,8 @@ export const statefulLegacySuite = (protocol: McpProtocol.ProtocolAdapter, layer
           })
           const error = yield* test.decodeError(response)
 
-          Assert.strictEquals(error.error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
-          Assert.strictEquals((yield* test.observations).toolInvocations, before)
+          assert.strictEqual(error.error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
+          assert.strictEqual((yield* test.observations).toolInvocations, before)
         }))
     })
 
@@ -745,7 +741,7 @@ export const statefulLegacySuite = (protocol: McpProtocol.ProtocolAdapter, layer
         Effect.gen(function*() {
           const test = yield* McpConformance
           const discovered = yield* test.initialize({ server: "features" })
-          Assert.strictEquals(discovered.message.result.capabilities.tools?.listChanged, true)
+          assert.strictEqual(discovered.message.result.capabilities.tools?.listChanged, true)
         }))
 
       it.effect("should send a tool list-change notification when the advertised list changes", () =>
@@ -762,13 +758,13 @@ export const statefulLegacySuite = (protocol: McpProtocol.ProtocolAdapter, layer
           yield* fixture.flushListChanged
 
           const notification = yield* fixture.awaitOutboundMethod("notifications/tools/list_changed")
-          Assert.strictEquals(notification.jsonrpc, "2.0")
-          Assert.strictEquals(notification.method, "notifications/tools/list_changed")
-          Assert.notHasProperty(notification, "id")
+          assert.strictEqual(notification.jsonrpc, "2.0")
+          assert.strictEqual(notification.method, "notifications/tools/list_changed")
+          assert.notProperty(notification, "id")
 
           const response = yield* fixture.sendRequest("tools/list", {})
           const result = yield* decodeTools(response.result)
-          Assert.isTrue(result.tools.some((tool) => tool.name === "dynamic-list-changed-tool"))
+          assert.isTrue(result.tools.some((tool) => tool.name === "dynamic-list-changed-tool"))
         }))
     })
   })

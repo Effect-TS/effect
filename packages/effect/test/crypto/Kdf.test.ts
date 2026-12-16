@@ -1,10 +1,9 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import * as Digest from "effect/crypto/Digest"
 import * as Kdf from "effect/crypto/Kdf"
 import * as Effect from "effect/Effect"
 import * as Hex from "effect/encoding/Hex"
 import * as Layer from "effect/Layer"
-import { Assert } from "effect/testing"
 import { assertReason, bytes, encode, unreachable } from "../utils/crypto.ts"
 
 describe("Kdf", () => {
@@ -17,7 +16,7 @@ describe("Kdf", () => {
         info: bytes("f0f1f2f3f4f5f6f7f8f9"),
         length: 42
       })
-      Assert.strictEquals(
+      assert.strictEqual(
         Hex.encode(okm),
         "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865"
       )
@@ -26,7 +25,7 @@ describe("Kdf", () => {
         salt: encode("salt"),
         length: 32
       })
-      Assert.strictEquals(Hex.encode(derived), "ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43")
+      assert.strictEqual(Hex.encode(derived), "ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43")
     }).pipe(Effect.provide(Kdf.layerWebCrypto)))
 
   // Some backends wrap lengths of 2^32 bits or more, and Node.js aborts the
@@ -57,11 +56,11 @@ describe("Kdf", () => {
     Effect.gen(function*() {
       // Omitted costs default to RFC 9106's second recommended setting: 64 MiB,
       // 3 passes, 4 lanes.
-      Assert.equals(
+      assert.deepStrictEqual(
         Kdf.argon2id(),
         { _tag: "Argon2id", name: "argon2id", memory: 65_536, passes: 3, parallelism: 4 }
       )
-      Assert.equals(
+      assert.deepStrictEqual(
         Kdf.argon2id({ memory: 19_456 }),
         { _tag: "Argon2id", name: "argon2id", memory: 19_456, passes: 3, parallelism: 4 }
       )
@@ -69,7 +68,7 @@ describe("Kdf", () => {
       const error = yield* Effect.flip(
         kdf.derive(Kdf.argon2id(), encode("password"), { salt: encode("somesalt"), length: 32 })
       )
-      Assert.strictEquals(error.module, "Kdf")
+      assert.strictEqual(error.module, "Kdf")
       assertReason(error, "Unsupported", "derive")
     }).pipe(Effect.provide(Kdf.layerWebCrypto)))
 })

@@ -1,4 +1,4 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import type * as McpProtocol from "effect/ai/McpProtocol"
 import * as McpSchema from "effect/ai/McpSchema"
 import * as McpServer from "effect/ai/McpServer"
@@ -7,8 +7,9 @@ import * as Toolkit from "effect/ai/Toolkit"
 import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
 import * as Layer from "effect/Layer"
+import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 import { initializeHttpSession, makeHttpHarness } from "../TestUtils/McpHttpHarness.ts"
 import { readMcpHttpResponse } from "../TestUtils/McpHttpResponse.ts"
 import { makeServerLayer } from "../TestUtils/McpServerLayer.ts"
@@ -31,7 +32,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
             }
           })
 
-          Assert.equals(result._meta, {
+          assert.deepStrictEqual(result._meta, {
             "example/conformance": {
               enabled: true,
               labels: ["one", "two"]
@@ -49,11 +50,11 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
           let id = 2
           for (const method of ["tools/list", "resources/list", "resources/templates/list", "prompts/list"] as const) {
             const page = yield* test.send(initialized, { jsonrpc: "2.0", id: id++, method })
-            Assert.notHasProperty((yield* test.decodeResult(page)).result, "nextCursor", method)
+            assert.notProperty((yield* test.decodeResult(page)).result, "nextCursor", method)
             for (const cursor of ["unknown", ""]) {
               const response = yield* test.send(initialized, { jsonrpc: "2.0", id: id++, method, params: { cursor } })
               const error = yield* test.decodeError(response)
-              Assert.strictEquals(
+              assert.strictEqual(
                 error.error.code,
                 McpSchema.INVALID_PARAMS_ERROR_CODE,
                 `${method} ${JSON.stringify(cursor)}`
@@ -82,7 +83,7 @@ export const statelessModernSuite = (
           const fixture = yield* makeMcpStdioHarness(protocol)
           for (const id of ["discover-1", 42] as const) {
             const message = yield* fixture.sendRequest("server/discover", {}, id)
-            Assert.strictEquals(message.id, id)
+            assert.strictEqual(message.id, id)
           }
         }))
 
@@ -99,8 +100,8 @@ export const statelessModernSuite = (
           })
           const message = yield* test.decodeError(response)
 
-          Assert.strictEquals(message.id, 2)
-          Assert.strictEquals(message.error.code, McpSchema.INVALID_REQUEST_ERROR_CODE)
+          assert.strictEqual(message.id, 2)
+          assert.strictEqual(message.error.code, McpSchema.INVALID_REQUEST_ERROR_CODE)
         }))
 
       // https://modelcontextprotocol.io/specification/2026-07-28/basic#requests
@@ -116,8 +117,8 @@ export const statelessModernSuite = (
           })
           const message = yield* test.decodeError(response)
 
-          Assert.strictEquals(message.id, null)
-          Assert.strictEquals(message.error.code, McpSchema.INVALID_REQUEST_ERROR_CODE)
+          assert.strictEqual(message.id, null)
+          assert.strictEqual(message.error.code, McpSchema.INVALID_REQUEST_ERROR_CODE)
         }))
 
       // https://modelcontextprotocol.io/specification/2026-07-28/basic#requests
@@ -126,9 +127,9 @@ export const statelessModernSuite = (
           const fixture = yield* makeMcpStdioHarness(protocol)
           const message = yield* fixture.sendRequest("unknown/method", {}, 3)
 
-          Assert.strictEquals(message.id, 3)
+          assert.strictEqual(message.id, 3)
           const error = Schema.decodeUnknownSync(McpSchema.McpError)(message.error)
-          Assert.strictEquals(error.code, McpSchema.METHOD_NOT_FOUND_ERROR_CODE)
+          assert.strictEqual(error.code, McpSchema.METHOD_NOT_FOUND_ERROR_CODE)
         }))
 
       // https://modelcontextprotocol.io/specification/2026-07-28/basic#requests
@@ -137,9 +138,9 @@ export const statelessModernSuite = (
           const fixture = yield* makeMcpStdioHarness(protocol)
           const message = yield* fixture.sendRequest("tools/list", { cursor: 1 }, 7)
 
-          Assert.strictEquals(message.id, 7)
+          assert.strictEqual(message.id, 7)
           const error = Schema.decodeUnknownSync(McpSchema.McpError)(message.error)
-          Assert.strictEquals(error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
+          assert.strictEqual(error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
         }))
 
       // https://modelcontextprotocol.io/specification/2026-07-28/basic#notifications
@@ -150,7 +151,7 @@ export const statelessModernSuite = (
           const response = yield* fixture.takeMessage.pipe(Effect.timeoutOption("1 millis"), Effect.forkChild)
           yield* TestClock.adjust("1 millis")
 
-          Assert.isNone(yield* Fiber.join(response))
+          assert.isTrue(Option.isNone(yield* Fiber.join(response)))
         }))
 
       // https://modelcontextprotocol.io/specification/2026-07-28/basic#notifications
@@ -161,7 +162,7 @@ export const statelessModernSuite = (
           const response = yield* fixture.takeMessage.pipe(Effect.timeoutOption("1 millis"), Effect.forkChild)
           yield* TestClock.adjust("1 millis")
 
-          Assert.isNone(yield* Fiber.join(response))
+          assert.isTrue(Option.isNone(yield* Fiber.join(response)))
         }))
 
       // https://modelcontextprotocol.io/specification/2026-07-28/basic#responses
@@ -175,13 +176,13 @@ export const statelessModernSuite = (
             params: { _meta: requestMetadata }
           })
           const message = yield* fixture.takeMessage
-          Assert.strictEquals(message.id, 4)
-          Assert.hasProperty(message, "result")
-          Assert.notHasProperty(message, "error")
+          assert.strictEqual(message.id, 4)
+          assert.property(message, "result")
+          assert.notProperty(message, "error")
 
           const duplicate = yield* fixture.takeMessage.pipe(Effect.timeoutOption("1 millis"), Effect.forkChild)
           yield* TestClock.adjust("1 millis")
-          Assert.isNone(yield* Fiber.join(duplicate))
+          assert.isTrue(Option.isNone(yield* Fiber.join(duplicate)))
         }))
 
       // https://modelcontextprotocol.io/specification/2026-07-28/basic#responses
@@ -195,13 +196,13 @@ export const statelessModernSuite = (
             params: { _meta: requestMetadata }
           })
           const message = yield* fixture.takeMessage
-          Assert.strictEquals(message.id, 8)
-          Assert.hasProperty(message, "error")
-          Assert.notHasProperty(message, "result")
+          assert.strictEqual(message.id, 8)
+          assert.property(message, "error")
+          assert.notProperty(message, "result")
 
           const duplicate = yield* fixture.takeMessage.pipe(Effect.timeoutOption("1 millis"), Effect.forkChild)
           yield* TestClock.adjust("1 millis")
-          Assert.isNone(yield* Fiber.join(duplicate))
+          assert.isTrue(Option.isNone(yield* Fiber.join(duplicate)))
         }))
 
       // https://modelcontextprotocol.io/specification/2026-07-28/basic#messages
@@ -212,8 +213,8 @@ export const statelessModernSuite = (
           const response = yield* test.sendText(discovered, "{")
           const message = yield* test.decodeError(response)
 
-          Assert.strictEquals(message.id, null)
-          Assert.strictEquals(message.error.code, McpSchema.PARSE_ERROR_CODE)
+          assert.strictEqual(message.id, null)
+          assert.strictEqual(message.error.code, McpSchema.PARSE_ERROR_CODE)
         }))
 
       // https://modelcontextprotocol.io/specification/2026-07-28/basic#messages
@@ -224,8 +225,8 @@ export const statelessModernSuite = (
           const response = yield* test.send(discovered, { jsonrpc: "2.0", id: 10, params: {} })
           const message = yield* test.decodeError(response)
 
-          Assert.strictEquals(message.id, 10)
-          Assert.strictEquals(message.error.code, McpSchema.INVALID_REQUEST_ERROR_CODE)
+          assert.strictEqual(message.id, 10)
+          assert.strictEqual(message.error.code, McpSchema.INVALID_REQUEST_ERROR_CODE)
         }))
     })
   })
@@ -265,7 +266,7 @@ export const statefulLegacySuite = (
           const message = Schema.decodeUnknownSync(Schema.Struct({
             result: Schema.Struct({ content: Schema.Array(Schema.Struct({ text: Schema.String })) })
           }))(yield* readMcpHttpResponse(response))
-          Assert.equals(JSON.parse(message.result.content[0].text), { context: metadata, client: metadata })
+          assert.deepStrictEqual(JSON.parse(message.result.content[0].text), { context: metadata, client: metadata })
         }))
 
       // Request metadata is defined by https://modelcontextprotocol.io/specification/2025-11-25/basic#meta.
@@ -304,7 +305,7 @@ export const statefulLegacySuite = (
             result: Schema.Struct({ completion: Schema.Struct({ values: Schema.Array(Schema.String) }) })
           }))(yield* readMcpHttpResponse(response))
 
-          Assert.equals(JSON.parse(message.result.completion.values[0]), {
+          assert.deepStrictEqual(JSON.parse(message.result.completion.values[0]), {
             context: metadata,
             client: metadata
           })
@@ -326,7 +327,7 @@ export const statefulLegacySuite = (
               })
               const message = yield* test.decodeResult(response)
 
-              Assert.strictEquals(message.id, "ping-1")
+              assert.strictEqual(message.id, "ping-1")
             }))
 
           it.effect("SCHEMA accepts JSON-RPC 2.0 requests with numeric identifiers", () =>
@@ -338,7 +339,7 @@ export const statefulLegacySuite = (
               const response = yield* test.ping(initialized, { id: 42 })
               const message = yield* test.decodeResult(response)
 
-              Assert.strictEquals(message.id, 42)
+              assert.strictEqual(message.id, 42)
             }))
 
           it.effect("MUST reject requests with an invalid JSON-RPC version", () =>
@@ -354,8 +355,8 @@ export const statefulLegacySuite = (
               })
               const message = yield* test.decodeError(response)
 
-              Assert.strictEquals(message.id, 2)
-              Assert.strictEquals(message.error.code, McpSchema.INVALID_REQUEST_ERROR_CODE)
+              assert.strictEqual(message.id, 2)
+              assert.strictEqual(message.error.code, McpSchema.INVALID_REQUEST_ERROR_CODE)
             }))
 
           it.effect("MUST return method not found for unknown request methods", () =>
@@ -371,8 +372,8 @@ export const statefulLegacySuite = (
               })
               const message = yield* test.decodeError(response)
 
-              Assert.strictEquals(message.id, 3)
-              Assert.strictEquals(message.error.code, McpSchema.METHOD_NOT_FOUND_ERROR_CODE)
+              assert.strictEqual(message.id, 3)
+              assert.strictEqual(message.error.code, McpSchema.METHOD_NOT_FOUND_ERROR_CODE)
             }))
           it.effect("MUST return invalid params for request payloads that do not match the method schema", () =>
             Effect.gen(function*() {
@@ -388,8 +389,8 @@ export const statefulLegacySuite = (
               })
               const message = yield* test.decodeError(response)
 
-              Assert.strictEquals(message.id, 7)
-              Assert.strictEquals(message.error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
+              assert.strictEqual(message.id, 7)
+              assert.strictEqual(message.error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
             }))
 
           it.effect("MUST not reply to unknown notifications", () =>
@@ -403,8 +404,8 @@ export const statefulLegacySuite = (
                 method: "unknown/method"
               })
 
-              Assert.strictEquals(response.status, 202)
-              Assert.strictEquals(yield* Effect.promise(() => response.text()), "")
+              assert.strictEqual(response.status, 202)
+              assert.strictEqual(yield* Effect.promise(() => response.text()), "")
             }))
 
           it.effect("MUST not reply to notifications with invalid params", () =>
@@ -419,8 +420,8 @@ export const statefulLegacySuite = (
                 params: "invalid"
               })
 
-              Assert.strictEquals(response.status, 202)
-              Assert.strictEquals(yield* Effect.promise(() => response.text()), "")
+              assert.strictEqual(response.status, 202)
+              assert.strictEqual(yield* Effect.promise(() => response.text()), "")
             }))
 
           it.effect("MUST reject requests with invalid identifiers", () =>
@@ -436,8 +437,8 @@ export const statefulLegacySuite = (
               })
               const message = yield* test.decodeError(response)
 
-              Assert.strictEquals(message.id, null)
-              Assert.strictEquals(message.error.code, McpSchema.INVALID_REQUEST_ERROR_CODE)
+              assert.strictEqual(message.id, null)
+              assert.strictEqual(message.error.code, McpSchema.INVALID_REQUEST_ERROR_CODE)
             }))
         })
 
@@ -448,8 +449,8 @@ export const statefulLegacySuite = (
               yield* fixture.initialize()
               yield* fixture.sendRaw({ jsonrpc: "2.0", id: 4, method: "ping" })
               const message = yield* fixture.takeMessage
-              Assert.strictEquals(message.id, 4)
-              Assert.equals(message.result, {})
+              assert.strictEqual(message.id, 4)
+              assert.deepStrictEqual(message.result, {})
 
               const duplicate = yield* fixture.takeMessage.pipe(
                 Effect.timeoutOption("1 millis"),
@@ -457,7 +458,7 @@ export const statefulLegacySuite = (
               )
               yield* TestClock.adjust("1 millis")
 
-              Assert.isNone(yield* Fiber.join(duplicate))
+              assert.isTrue(Option.isNone(yield* Fiber.join(duplicate)))
             }))
 
           it.effect("MUST return exactly one error response for a failed request", () =>
@@ -470,9 +471,9 @@ export const statefulLegacySuite = (
                 method: "unknown/method"
               })
               const message = yield* fixture.takeMessage
-              Assert.strictEquals(message.id, 8)
-              Assert.hasProperty(message, "error")
-              Assert.notHasProperty(message, "result")
+              assert.strictEqual(message.id, 8)
+              assert.property(message, "error")
+              assert.notProperty(message, "result")
 
               const duplicate = yield* fixture.takeMessage.pipe(
                 Effect.timeoutOption("1 millis"),
@@ -480,7 +481,7 @@ export const statefulLegacySuite = (
               )
               yield* TestClock.adjust("1 millis")
 
-              Assert.isNone(yield* Fiber.join(duplicate))
+              assert.isTrue(Option.isNone(yield* Fiber.join(duplicate)))
             }))
           it.effect("SCHEMA preserves the request identifier in result responses", () =>
             Effect.gen(function*() {
@@ -492,7 +493,7 @@ export const statefulLegacySuite = (
                 Effect.flatMap(test.decodeResult)
               )
 
-              Assert.strictEquals(message.id, 5)
+              assert.strictEqual(message.id, 5)
             }))
 
           it.effect("SCHEMA preserves the request identifier in error responses", () =>
@@ -507,7 +508,7 @@ export const statefulLegacySuite = (
                 method: "unknown/method"
               }).pipe(Effect.flatMap(test.decodeError))
 
-              Assert.strictEquals(message.id, "unknown-1")
+              assert.strictEqual(message.id, "unknown-1")
             }))
           it.effect("MUST not include both result and error in a response", () =>
             Effect.gen(function*() {
@@ -524,8 +525,8 @@ export const statefulLegacySuite = (
                 Effect.map(Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Unknown)))
               )
 
-              Assert.hasProperty(raw, "error")
-              Assert.notHasProperty(raw, "result")
+              assert.property(raw, "error")
+              assert.notProperty(raw, "result")
             }))
         })
 
@@ -537,8 +538,8 @@ export const statefulLegacySuite = (
 
               const response = yield* test.send(initialized, test.initializedNotification)
 
-              Assert.strictEquals(response.status, 202)
-              Assert.strictEquals(yield* Effect.promise(() => response.text()), "")
+              assert.strictEqual(response.status, 202)
+              assert.strictEqual(yield* Effect.promise(() => response.text()), "")
             }))
         })
 
@@ -551,8 +552,8 @@ export const statefulLegacySuite = (
             const response = yield* test.sendText(initialized, "{")
             const message = yield* test.decodeError(response)
 
-            Assert.strictEquals(message.id, null)
-            Assert.strictEquals(message.error.code, McpSchema.PARSE_ERROR_CODE)
+            assert.strictEqual(message.id, null)
+            assert.strictEqual(message.error.code, McpSchema.PARSE_ERROR_CODE)
           }))
 
         it.effect("MUST return an invalid request error for malformed JSON-RPC messages", () =>
@@ -567,8 +568,8 @@ export const statefulLegacySuite = (
             })
             const message = yield* test.decodeError(response)
 
-            Assert.strictEquals(message.id, 10)
-            Assert.strictEquals(message.error.code, McpSchema.INVALID_REQUEST_ERROR_CODE)
+            assert.strictEqual(message.id, 10)
+            assert.strictEqual(message.error.code, McpSchema.INVALID_REQUEST_ERROR_CODE)
           }))
       })
     })

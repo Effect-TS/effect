@@ -1,8 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { type Cause, Effect, Exit, FileSystem, Path, Queue, Stream } from "effect"
 import * as Tar from "effect/encoding/Tar"
-import { Assert } from "effect/testing"
 import { gunzipSync } from "node:zlib"
 
 const textEncoder = new TextEncoder()
@@ -53,8 +52,8 @@ describe("Tar", () => {
           Tar.hardlink("dir/hard", "dir/a.txt")
         ]
         const output = yield* decode(yield* encode(input))
-        Assert.equals(output.map((entry) => entry.header), input.map((entry) => entry.header))
-        Assert.equals(output.map((entry) => Array.from(entry.body)), [
+        assert.deepStrictEqual(output.map((entry) => entry.header), input.map((entry) => entry.header))
+        assert.deepStrictEqual(output.map((entry) => Array.from(entry.body)), [
           [],
           Array.from(textEncoder.encode("hello\n")),
           [0, 1, 255],
@@ -71,16 +70,16 @@ describe("Tar", () => {
           Tar.file("ids", "", { uid: 3_000_000, gname: "grüppe", pax: { "SCHILY.xattr.user.k": "v" } })
         ]
         const output = yield* decode(yield* encode(input))
-        Assert.equals(output.map((entry) => entry.header), input.map((entry) => entry.header))
-        Assert.equals(output.map((entry) => text(entry.body)), ["x", "y", ""])
+        assert.deepStrictEqual(output.map((entry) => entry.header), input.map((entry) => entry.header))
+        assert.deepStrictEqual(output.map((entry) => text(entry.body)), ["x", "y", ""])
       }))
 
     it.effect("fails when a body does not match its declared size", () =>
       Effect.gen(function*() {
         const short = Tar.fileStream("f", 5, Stream.make(textEncoder.encode("abc")))
-        Assert.strictEquals(yield* failure(encode([short])), "SizeMismatch")
+        assert.strictEqual(yield* failure(encode([short])), "SizeMismatch")
         const long = Tar.fileStream("f", 2, Stream.make(textEncoder.encode("abc")))
-        Assert.strictEquals(yield* failure(encode([long])), "SizeMismatch")
+        assert.strictEqual(yield* failure(encode([long])), "SizeMismatch")
       }))
 
     it.effect("omits the end-of-archive marker when omitEndOfArchive is true", () =>
@@ -88,11 +87,11 @@ describe("Tar", () => {
         const first = yield* encode([Tar.file("a.txt", "a")], { omitEndOfArchive: true })
         const last = yield* encode([Tar.file("b.txt", "b")])
         const output = yield* decode(Buffer.concat([first, last]))
-        Assert.equals(output.map((entry) => entry.header.path), ["a.txt", "b.txt"])
-        Assert.equals(output.map((entry) => text(entry.body)), ["a", "b"])
-        Assert.strictEquals((yield* encode([], { omitEndOfArchive: true })).length, 0)
-        Assert.equals(yield* encode([]), new Uint8Array(1024))
-        Assert.equals(yield* encode([], { omitEndOfArchive: false }), new Uint8Array(1024))
+        assert.deepStrictEqual(output.map((entry) => entry.header.path), ["a.txt", "b.txt"])
+        assert.deepStrictEqual(output.map((entry) => text(entry.body)), ["a", "b"])
+        assert.strictEqual((yield* encode([], { omitEndOfArchive: true })).length, 0)
+        assert.deepStrictEqual(yield* encode([]), new Uint8Array(1024))
+        assert.deepStrictEqual(yield* encode([], { omitEndOfArchive: false }), new Uint8Array(1024))
       }))
   })
 
@@ -138,7 +137,7 @@ describe("Tar", () => {
           const bytes = yield* fixture(name)
           for (const chunkSize of [1, bytes.length]) {
             const output = yield* decode(bytes, chunkSize)
-            Assert.equals(
+            assert.deepStrictEqual(
               output.map(({ body, header }) => [header.path, header.type, header.uid, header.linkTarget ?? text(body)]),
               expected
             )
@@ -154,7 +153,7 @@ describe("Tar", () => {
         const pullEntry = yield* Stream.toPull(Stream.fromQueue(input).pipe(Stream.pipeThroughChannel(Tar.decode())))
         const [entry] = yield* pullEntry
         const pullBody = yield* Stream.toPull(entry.body)
-        Assert.strictEquals(text((yield* pullBody)[0]), "z".repeat(100))
+        assert.strictEqual(text((yield* pullBody)[0]), "z".repeat(100))
 
         yield* Queue.offer(input, bytes.subarray(512 + 100))
         yield* Queue.end(input)
@@ -164,7 +163,7 @@ describe("Tar", () => {
           if (Exit.isFailure(exit)) break
           for (const chunk of exit.value) rest += chunk.length
         }
-        Assert.strictEquals(rest, 1900)
+        assert.strictEqual(rest, 1900)
       }))
 
     it.effect("skips unread bodies when moving to the next entry", () =>
@@ -175,7 +174,7 @@ describe("Tar", () => {
             Stream.mapEffect((entry) => Effect.map(Stream.mkUint8Array(Stream.take(entry.body, 1)), (body) => body[0])),
             Stream.runCollect
           )
-          Assert.equals(output, ["a".charCodeAt(0), "b".charCodeAt(0)])
+          assert.deepStrictEqual(output, ["a".charCodeAt(0), "b".charCodeAt(0)])
         }
       }))
 
@@ -185,7 +184,7 @@ describe("Tar", () => {
         const pull = yield* Stream.toPull(entries(bytes, 512))
         const [a] = yield* pull
         yield* pull
-        Assert.strictEquals(yield* failure(Stream.runDrain(a.body)), "BodyConsumed")
+        assert.strictEqual(yield* failure(Stream.runDrain(a.body)), "BodyConsumed")
       }))
 
     it.effect("keeps leading byte order marks in PAX paths, link targets and keys", () =>
@@ -193,9 +192,9 @@ describe("Tar", () => {
         const name = "\uFEFF/etc/passwd"
         const pax = { "\uFEFFpath": "other" }
         const [{ header }] = yield* decode(yield* encode([Tar.symlink(name, name, { pax })]))
-        Assert.strictEquals(header.path, name)
-        Assert.strictEquals(header.linkTarget, name)
-        Assert.equals(header.pax, pax)
+        assert.strictEqual(header.path, name)
+        assert.strictEqual(header.linkTarget, name)
+        assert.deepStrictEqual(header.pax, pax)
       }))
 
     it.effect("keeps a leading byte order mark in a USTAR name", () =>
@@ -206,21 +205,21 @@ describe("Tar", () => {
         ustar.fill(0x20, 148, 156)
         const checksum = ustar.subarray(0, 512).reduce((sum, byte) => sum + byte, 0)
         ustar.set(textEncoder.encode(`${checksum.toString(8).padStart(6, "0")}\0 `), 148)
-        Assert.strictEquals((yield* decode(ustar))[0].header.path, "\uFEFF/etc/passwd")
+        assert.strictEqual((yield* decode(ustar))[0].header.path, "\uFEFF/etc/passwd")
       }))
 
     it.effect("fails on truncated or corrupt archives", () =>
       Effect.gen(function*() {
         const bytes = yield* encode([Tar.file("a", "a".repeat(600))])
-        Assert.strictEquals(yield* failure(decode(bytes.subarray(0, 512 + 300))), "Truncated")
+        assert.strictEqual(yield* failure(decode(bytes.subarray(0, 512 + 300))), "Truncated")
         bytes[0] = "b".charCodeAt(0)
-        Assert.strictEquals(yield* failure(decode(bytes)), "InvalidHeader")
+        assert.strictEqual(yield* failure(decode(bytes)), "InvalidHeader")
       }))
 
     it.effect("fails on GNU sparse files", () =>
       Effect.gen(function*() {
-        Assert.strictEquals(yield* failure(decode(yield* fixture("sparse-gnu"))), "Unsupported")
-        Assert.strictEquals(yield* failure(decode(yield* fixture("sparse-pax"))), "Unsupported")
+        assert.strictEqual(yield* failure(decode(yield* fixture("sparse-gnu"))), "Unsupported")
+        assert.strictEqual(yield* failure(decode(yield* fixture("sparse-pax"))), "Unsupported")
       }))
   })
 })

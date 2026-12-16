@@ -1,8 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Cause, Effect, Exit, FileSystem, Path, Queue, Stream } from "effect"
 import * as Zip from "effect/encoding/Zip"
-import { Assert } from "effect/testing"
 import { deflateRawSync } from "node:zlib"
 
 const textEncoder = new TextEncoder()
@@ -186,7 +185,7 @@ describe("Zip", () => {
         const bytes = yield* encode(input)
         for (const chunkSize of [7, bytes.length]) {
           const output = yield* decode(bytes, chunkSize)
-          Assert.equals(
+          assert.deepStrictEqual(
             output.map(({ header }) => [header.path, header.type, header.method, header.mtime.getTime(), header.size]),
             [
               ["dir/", "Directory", "Store", mtime.getTime(), 0],
@@ -199,7 +198,7 @@ describe("Zip", () => {
               ["stream-stored.bin", "File", "Store", Date.UTC(1980, 0, 1), big.length]
             ]
           )
-          Assert.equals(output.map(({ body }) => body), [
+          assert.deepStrictEqual(output.map(({ body }) => body), [
             new Uint8Array(0),
             textEncoder.encode("hello\n".repeat(100)),
             big,
@@ -218,7 +217,7 @@ describe("Zip", () => {
           Zip.file("dir/run.sh", "", { mode: 0o755 }),
           Zip.fileStream("文件", Stream.make(textEncoder.encode("x")))
         ])
-        Assert.equals(
+        assert.deepStrictEqual(
           centralDirectory(bytes).map((
             { external, flags, host, path }
           ) => [path, host, flags, external >>> 16, external & 0xffff]),
@@ -242,7 +241,7 @@ describe("Zip", () => {
           "1969-12-31T23:59:59Z"
         ]
         const output = yield* decode(yield* encode(times.map((time) => Zip.file(time, "", { mtime: new Date(time) }))))
-        Assert.equals(output.map(({ header }) => header.mtime.toISOString()), [
+        assert.deepStrictEqual(output.map(({ header }) => header.mtime.toISOString()), [
           "1970-01-01T00:00:05.000Z",
           "2001-02-03T04:05:06.000Z",
           "2050-06-07T08:09:10.000Z",
@@ -266,7 +265,7 @@ describe("Zip", () => {
           Zip.file("f", "x", { mode: 0o10000 }),
           Zip.file("f", "x", { mtime: new Date(Number.NaN) })
         ]
-        for (const entry of invalid) Assert.strictEquals(yield* failure(encode([entry])), "InvalidHeader")
+        for (const entry of invalid) assert.strictEqual(yield* failure(encode([entry])), "InvalidHeader")
       }))
 
     it.effect("dies when the runtime cannot deflate", () =>
@@ -284,20 +283,20 @@ describe("Zip", () => {
         const body = Stream.make(textEncoder.encode("a"))
         const dies = <A>(effect: Effect.Effect<A, unknown>) =>
           Effect.map(Effect.exit(effect), (exit) => Exit.isFailure(exit) && Cause.hasDies(exit.cause))
-        Assert.isTrue(yield* dies(encode([Zip.file("a", "a")])))
-        Assert.isTrue(yield* dies(encode([Zip.fileStream("a", body)])))
+        assert.isTrue(yield* dies(encode([Zip.file("a", "a")])))
+        assert.isTrue(yield* dies(encode([Zip.fileStream("a", body)])))
       }))
 
     it.effect("fails on body errors and bodies that do not match their size", () =>
       Effect.gen(function*() {
         const body = Stream.make(textEncoder.encode("abc"))
         for (const method of ["Store", "Deflate"] as const) {
-          Assert.strictEquals(yield* failure(encode([Zip.fileStream("f", body, { method, size: 5 })])), "SizeMismatch")
-          Assert.strictEquals(yield* failure(encode([Zip.fileStream("f", body, { method, size: 2 })])), "SizeMismatch")
+          assert.strictEqual(yield* failure(encode([Zip.fileStream("f", body, { method, size: 5 })])), "SizeMismatch")
+          assert.strictEqual(yield* failure(encode([Zip.fileStream("f", body, { method, size: 2 })])), "SizeMismatch")
           const failing = Stream.concat(body, Stream.fail("Boom"))
-          Assert.strictEquals(yield* failure(encode([Zip.fileStream("f", failing, { method, size: 4 })])), "Boom")
+          assert.strictEqual(yield* failure(encode([Zip.fileStream("f", failing, { method, size: 4 })])), "Boom")
         }
-        Assert.strictEquals(yield* failure(encode([{ header: Zip.directory("d").header, body }])), "SizeMismatch")
+        assert.strictEqual(yield* failure(encode([{ header: Zip.directory("d").header, body }])), "SizeMismatch")
       }))
 
     it.effect("declares ZIP64 in the local header of streamed entries without a size", () =>
@@ -320,7 +319,7 @@ describe("Zip", () => {
           // Version needed, ZIP64 field and data descriptor length
           return [view.getUint16(offset + 4, true), ids.includes(0x0001), ends[i] - extraEnd - compressedSize]
         })
-        Assert.equals(layouts, [[45, true, 24], [20, false, 16]])
+        assert.deepStrictEqual(layouts, [[45, true, 24], [20, false, 16]])
       }))
 
     it.effect("writes ZIP64 end records for 65535 entries or more", () =>
@@ -329,11 +328,11 @@ describe("Zip", () => {
         const bytes = yield* encode(Array.from({ length: count }, (_, i) => Zip.file(`${i}`, "", { method: "Store" })))
         const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length)
         const end = bytes.length - 22
-        Assert.strictEquals(view.getUint16(end + 10, true), 0xffff)
+        assert.strictEqual(view.getUint16(end + 10, true), 0xffff)
         const end64 = end - 20 - 56
-        Assert.strictEquals(view.getUint32(end64, true), 0x06064b50)
-        Assert.strictEquals(view.getUint32(end64 + 32, true), count)
-        Assert.strictEquals(view.getUint32(end - 20 + 8, true), end64)
+        assert.strictEqual(view.getUint32(end64, true), 0x06064b50)
+        assert.strictEqual(view.getUint32(end64 + 32, true), count)
+        assert.strictEqual(view.getUint32(end - 20 + 8, true), end64)
       }))
   })
 
@@ -366,7 +365,7 @@ describe("Zip", () => {
           const bytes = yield* fixture(name)
           for (const chunkSize of [1, bytes.length]) {
             const output = yield* decode(bytes, chunkSize)
-            Assert.equals(
+            assert.deepStrictEqual(
               output.map(({ body, header }) => [
                 header.path,
                 header.type,
@@ -410,7 +409,7 @@ describe("Zip", () => {
         ]
         for (const [header, ...descriptor] of variants) {
           const output = yield* decode(concat(header, data, ...descriptor, endRecord), 5)
-          Assert.equals(output.map(({ body }) => text(body)), [text(content)])
+          assert.deepStrictEqual(output.map(({ body }) => text(body)), [text(content)])
         }
       }))
 
@@ -440,7 +439,7 @@ describe("Zip", () => {
           Stream.catch((error) => Stream.succeed(Zip.isZipError(error) ? error.kind : "defect")),
           Stream.runCollect
         )
-        Assert.equals(output, ["ok", "Unsupported"])
+        assert.deepStrictEqual(output, ["ok", "Unsupported"])
       }))
 
     it.effect("decodes names as CP437 or from a Unicode path field", () =>
@@ -455,7 +454,7 @@ describe("Zip", () => {
           storedEntry(textEncoder.encode("y"), empty, { extra: unicodePath("ignored", 0) }),
           endRecord
         )
-        Assert.equals((yield* decode(archive)).map(({ header }) => header.path), ["üA", "ÿ.txt", "y"])
+        assert.deepStrictEqual((yield* decode(archive)).map(({ header }) => header.path), ["üA", "ÿ.txt", "y"])
       }))
 
     it.effect("inflates deflate streams as zlib does", () =>
@@ -485,7 +484,7 @@ describe("Zip", () => {
         ]
         const archive = concat(...contents.map((content) => deflatedEntry("f", content)), endRecord)
         for (const chunkSize of [7, archive.length]) {
-          Assert.equals((yield* decode(archive, chunkSize)).map(({ body }) => body), contents)
+          assert.deepStrictEqual((yield* decode(archive, chunkSize)).map(({ body }) => body), contents)
         }
       }))
 
@@ -498,7 +497,7 @@ describe("Zip", () => {
           textEncoder.encode("b" + "hello world ".repeat(100))
         )
         const archive = concat(deflatedEntry("f", content), endRecord)
-        Assert.equals((yield* decode(archive, archive.length)).map(({ body }) => body), [content])
+        assert.deepStrictEqual((yield* decode(archive, archive.length)).map(({ body }) => body), [content])
       }))
 
     it.effect("ends deflate streams that close with a stored block at their last byte", () =>
@@ -518,7 +517,7 @@ describe("Zip", () => {
           endRecord
         )
         for (const chunkSize of [1, archive.length]) {
-          Assert.equals((yield* decode(archive, chunkSize)).map(({ body }) => text(body)), ["abc", "next"])
+          assert.deepStrictEqual((yield* decode(archive, chunkSize)).map(({ body }) => text(body)), ["abc", "next"])
         }
       }))
 
@@ -532,7 +531,7 @@ describe("Zip", () => {
         const copy = bits([[1, 1], [1, 2], [0xc5, 8, true], [19, 5, true], [1000 - 769, 8], [0, 7, true]])
         const archive = concat(deflatedEntry("a", a), deflatedEntry("b", b, copy), endRecord)
         for (const chunkSize of [7, archive.length]) {
-          Assert.equals(yield* bodiesUntilFailure(archive, chunkSize), [text(a), "InvalidData"])
+          assert.deepStrictEqual(yield* bodiesUntilFailure(archive, chunkSize), [text(a), "InvalidData"])
         }
       }))
 
@@ -558,8 +557,8 @@ describe("Zip", () => {
           ),
           Stream.runCollect
         )
-        Assert.strictEquals(yield* failure(output), "SizeMismatch")
-        Assert.lessThanOrEqualTo(read, 10)
+        assert.strictEqual(yield* failure(output), "SizeMismatch")
+        assert.isAtMost(read, 10)
       }))
 
     it.effect("emits body bytes before the rest of the archive arrives", () =>
@@ -572,7 +571,7 @@ describe("Zip", () => {
         const pullEntry = yield* Stream.toPull(Stream.fromQueue(input).pipe(Stream.pipeThroughChannel(Zip.decode())))
         const [entry] = yield* pullEntry
         const pullBody = yield* Stream.toPull(entry.body)
-        Assert.strictEquals(text((yield* pullBody)[0]), "z".repeat(100))
+        assert.strictEqual(text((yield* pullBody)[0]), "z".repeat(100))
 
         yield* Queue.offer(input, bytes.subarray(header + 100))
         yield* Queue.end(input)
@@ -582,7 +581,7 @@ describe("Zip", () => {
           if (Exit.isFailure(exit)) break
           for (const chunk of exit.value) rest += chunk.length
         }
-        Assert.strictEquals(rest, 1900)
+        assert.strictEqual(rest, 1900)
       }))
 
     it.effect("skips unread bodies when moving to the next entry", () =>
@@ -598,7 +597,7 @@ describe("Zip", () => {
             Stream.mapEffect((entry) => Effect.map(Stream.mkUint8Array(Stream.take(entry.body, 1)), (body) => body[0])),
             Stream.runCollect
           )
-          Assert.equals(output, ["a", "b", "c", "d"].map((c) => c.charCodeAt(0)))
+          assert.deepStrictEqual(output, ["a", "b", "c", "d"].map((c) => c.charCodeAt(0)))
         }
       }))
 
@@ -608,16 +607,16 @@ describe("Zip", () => {
         const pull = yield* Stream.toPull(entries(bytes, 512))
         const [a] = yield* pull
         yield* pull
-        Assert.strictEquals(yield* failure(Stream.runDrain(a.body)), "BodyConsumed")
+        assert.strictEqual(yield* failure(Stream.runDrain(a.body)), "BodyConsumed")
         const [first] = yield* Stream.runCollect(Stream.take(entries(bytes, 512), 1))
-        Assert.strictEquals(yield* failure(Stream.runDrain(first.body)), "BodyConsumed")
+        assert.strictEqual(yield* failure(Stream.runDrain(first.body)), "BodyConsumed")
       }))
 
     it.effect("reads empty archives and ignores input after the central directory", () =>
       Effect.gen(function*() {
-        Assert.equals(yield* decode(endRecord), [])
+        assert.deepStrictEqual(yield* decode(endRecord), [])
         const bytes = concat(yield* encode([Zip.file("a", "a")]), textEncoder.encode("trailing comment"))
-        Assert.equals((yield* decode(bytes)).map(({ body }) => text(body)), ["a"])
+        assert.deepStrictEqual((yield* decode(bytes)).map(({ body }) => text(body)), ["a"])
       }))
 
     it.effect("fails on truncated or corrupt archives", () =>
@@ -628,13 +627,13 @@ describe("Zip", () => {
         ])
         const centralOffset = new DataView(streamed.buffer).getUint32(streamed.length - 6, true)
         for (let length = 0; length < centralOffset + 4; length++) {
-          Assert.strictEquals(yield* failure(decode(streamed.subarray(0, length), 16)), "Truncated")
+          assert.strictEqual(yield* failure(decode(streamed.subarray(0, length), 16)), "Truncated")
         }
         const bytes = yield* encode([Zip.file("a", "a".repeat(600), { method: "Store" })])
-        Assert.strictEquals(yield* failure(decode(concat([0], bytes))), "InvalidHeader")
+        assert.strictEqual(yield* failure(decode(concat([0], bytes))), "InvalidHeader")
         const corrupt = bytes.slice()
         corrupt[100] ^= 1
-        Assert.strictEquals(yield* failure(decode(corrupt)), "Checksum")
+        assert.strictEqual(yield* failure(decode(corrupt)), "Checksum")
 
         const content = textEncoder.encode("deflated")
         const data = deflateRawSync(content)
@@ -650,18 +649,18 @@ describe("Zip", () => {
             data,
             endRecord
           )
-        Assert.strictEquals(yield* failure(decode(deflated({ size: content.length + 1 }))), "SizeMismatch")
-        Assert.strictEquals(yield* failure(decode(deflated({ flags: 1 }))), "Unsupported")
-        Assert.strictEquals(yield* failure(decode(deflated({ method: 12 }))), "Unsupported")
+        assert.strictEqual(yield* failure(decode(deflated({ size: content.length + 1 }))), "SizeMismatch")
+        assert.strictEqual(yield* failure(decode(deflated({ flags: 1 }))), "Unsupported")
+        assert.strictEqual(yield* failure(decode(deflated({ method: 12 }))), "Unsupported")
         // Stored entries need equal sizes
-        Assert.strictEquals(yield* failure(decode(deflated({ method: 0 }))), "InvalidHeader")
-        Assert.strictEquals(
+        assert.strictEqual(yield* failure(decode(deflated({ method: 0 }))), "InvalidHeader")
+        assert.strictEqual(
           yield* failure(decode(concat(deflatedEntry("a", content, [0xff]), endRecord))),
           "InvalidData"
         )
         // Other tools end names at a NUL character, or reject them
         const nul = concat(storedEntry(textEncoder.encode("a.txt\0../b"), new Uint8Array(0)), endRecord)
-        Assert.strictEquals(yield* failure(decode(nul)), "InvalidHeader")
+        assert.strictEqual(yield* failure(decode(nul)), "InvalidHeader")
       }))
   })
 })

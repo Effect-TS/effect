@@ -1,8 +1,8 @@
 import { assert } from "@effect/vitest"
 import type { Options as AjvOptions } from "ajv"
 import { Effect, JsonSchema, Option, Predicate, Schema, SchemaGetter, SchemaTransformation } from "effect"
-import { Assert } from "effect/testing"
 import { describe, it } from "vitest"
+import { assertTrue, deepStrictEqual, throws } from "../utils/assert.ts"
 
 // oxlint-disable-next-line @typescript-eslint/no-require-imports
 const Ajv2020 = require("ajv/dist/2020")
@@ -21,7 +21,7 @@ function assertUnsupportedSchema(
   message: string,
   options?: Schema.ToJsonSchemaOptions
 ) {
-  Assert.strictEquals(Assert.throws(() => Schema.toJsonSchemaDocument(schema, options), Error).message, message)
+  throws(() => Schema.toJsonSchemaDocument(schema, options), message)
 }
 
 function assertJsonSchemaDocument<T, E, RD>(
@@ -33,7 +33,7 @@ function assertJsonSchemaDocument<T, E, RD>(
     onExcessProperty: "error",
     ...options
   })
-  Assert.equals(document, {
+  deepStrictEqual(document, {
     dialect: "draft-2020-12",
     schema: expected.schema,
     definitions: expected.definitions ?? {}
@@ -44,7 +44,7 @@ function assertJsonSchemaDocument<T, E, RD>(
     $defs: document.definitions
   }
   const valid = ajvDraft2020_12.validateSchema(jsonSchema)
-  Assert.isTrue(valid)
+  assertTrue(valid)
 }
 
 function assertJsonSchemaAcceptsEffectValues<T, E, RD>(
@@ -60,7 +60,7 @@ function assertJsonSchemaAcceptsEffectValues<T, E, RD>(
   const is = Schema.is(schema)
   for (const value of values) {
     if (is(value)) {
-      Assert.isTrue(validate(value), `JSON Schema rejected ${JSON.stringify(value)}`)
+      assertTrue(validate(value), `JSON Schema rejected ${JSON.stringify(value)}`)
     }
   }
 }
@@ -188,10 +188,10 @@ describe("toJsonSchemaDocument", () => {
 
     describe("onExcessProperty", () => {
       it("defaults to ignore", () => {
-        Assert.equals(Schema.toJsonSchemaDocument(Schema.Struct({})).schema, {
+        deepStrictEqual(Schema.toJsonSchemaDocument(Schema.Struct({})).schema, {
           not: { type: "null" }
         })
-        Assert.equals(Schema.toJsonSchemaDocument(Schema.Struct({ a: Schema.String })).schema, {
+        deepStrictEqual(Schema.toJsonSchemaDocument(Schema.Struct({ a: Schema.String })).schema, {
           type: "object",
           properties: { a: { type: "string" } },
           required: ["a"],
@@ -495,8 +495,8 @@ describe("toJsonSchemaDocument", () => {
         flippedType: Schema.toType(Schema.flip(Tree))
       }))
 
-      Assert.equals(Object.keys(document.definitions), ["Tree"])
-      Assert.equals(document.schema.properties, {
+      deepStrictEqual(Object.keys(document.definitions), ["Tree"])
+      deepStrictEqual(document.schema.properties, {
         encoded: { $ref: "#/$defs/Tree" },
         flippedType: { $ref: "#/$defs/Tree" }
       })
@@ -518,9 +518,9 @@ describe("toJsonSchemaDocument", () => {
       const document = Schema.toJsonSchemaDocument(Schema.toEncoded(Node))
       const ref = { $ref: "#/$defs/Node" }
 
-      Assert.equals(document.schema, ref)
-      Assert.equals(Object.keys(document.definitions), ["Node"])
-      Assert.equals(document.definitions.Node.properties, {
+      deepStrictEqual(document.schema, ref)
+      deepStrictEqual(Object.keys(document.definitions), ["Node"])
+      deepStrictEqual(document.definitions.Node.properties, {
         wire_value: { type: "string" },
         kids: { type: "array", items: ref }
       })
@@ -536,10 +536,10 @@ describe("toJsonSchemaDocument", () => {
       const document = Schema.toJsonSchemaDocument(Schema.toEncoded(Node))
       const ref = { $ref: "#/$defs/Node" }
 
-      Assert.equals(document.schema, ref)
-      Assert.equals(Object.keys(document.definitions), ["Node"])
-      Assert.strictEquals(document.definitions.Node.minProperties, 1)
-      Assert.equals(document.definitions.Node.properties, { kids: { type: "array", items: ref } })
+      deepStrictEqual(document.schema, ref)
+      deepStrictEqual(Object.keys(document.definitions), ["Node"])
+      assert.strictEqual(document.definitions.Node.minProperties, 1)
+      deepStrictEqual(document.definitions.Node.properties, { kids: { type: "array", items: ref } })
     })
 
     it("reuses the decoded definition referenced by children of an encoded schema", () => {
@@ -554,9 +554,9 @@ describe("toJsonSchemaDocument", () => {
       const document = Schema.toJsonSchemaDocument(Schema.toEncoded(Node))
       const kids = { type: "array", items: { $ref: "#/$defs/Node" } }
 
-      Assert.equals(document.schema.properties, { wire_value: { type: "string" }, kids })
-      Assert.equals(Object.keys(document.definitions), ["Node"])
-      Assert.equals(document.definitions.Node.properties, { value: { type: "string" }, kids })
+      deepStrictEqual(document.schema.properties, { wire_value: { type: "string" }, kids })
+      deepStrictEqual(Object.keys(document.definitions), ["Node"])
+      deepStrictEqual(document.definitions.Node.properties, { value: { type: "string" }, kids })
     })
 
     it("shares a definition for direct and suspended fields through nested key renames", () => {
@@ -573,7 +573,7 @@ describe("toJsonSchemaDocument", () => {
         direct: ref,
         lazy: ref
       })
-      Assert.equals(Object.keys(document.definitions), ["Value"])
+      deepStrictEqual(Object.keys(document.definitions), ["Value"])
     })
 
     it("suffixes duplicate identifiers on different schemas", () => {
@@ -1421,7 +1421,7 @@ describe("toJsonSchemaDocument", () => {
           assertJsonSchemaDocument(schema, { schema: jsonSchema })
           const validate = ajvDraft2020_12.compile(jsonSchema)
           for (const value of ["", "a", "😀", "😀a", "😀😀😀", "e\u0301", "\uD800", "\uDC00"]) {
-            Assert.strictEquals(validate(value), Schema.is(schema)(value))
+            assert.strictEqual(validate(value), Schema.is(schema)(value))
           }
         }
       })
@@ -1531,20 +1531,11 @@ describe("toJsonSchemaDocument", () => {
         ]
         for (const [value, formatted] of [[NaN, "NaN"], [Infinity, "Infinity"], [-Infinity, "-Infinity"]] as const) {
           for (const check of unaryChecks) {
-            Assert.strictEquals(
-              Assert.throws(() => check(value), RangeError).message,
-              `Expected a finite number, got ${formatted}`
-            )
+            throws(() => check(value), new RangeError(`Expected a finite number, got ${formatted}`))
           }
           for (const check of binaryChecks) {
-            Assert.strictEquals(
-              Assert.throws(() => check(value, 1), RangeError).message,
-              `Expected a finite number, got ${formatted}`
-            )
-            Assert.strictEquals(
-              Assert.throws(() => check(1, value), RangeError).message,
-              `Expected a finite number, got ${formatted}`
-            )
+            throws(() => check(value, 1), new RangeError(`Expected a finite number, got ${formatted}`))
+            throws(() => check(1, value), new RangeError(`Expected a finite number, got ${formatted}`))
           }
         }
       })
@@ -2663,7 +2654,7 @@ describe("toJsonSchemaDocument", () => {
       const schema = Schema.TemplateLiteral([choice, ".", named])
       const document = Schema.toJsonSchemaDocument(schema)
 
-      Assert.equals(document.schema, {
+      deepStrictEqual(document.schema, {
         type: "string",
         pattern: "^(?:item\\.[\\s\\S]*?|other)\\.[\\s\\S]*?$"
       })
@@ -2692,29 +2683,29 @@ describe("toJsonSchemaDocument", () => {
       ] as const
     )("approximates %s segment checks while preserving runtime validation", (_, part) => {
       const schema = Schema.TemplateLiteral(["item.", part])
-      Assert.isTrue(Schema.is(schema)("item.abc"))
-      Assert.isFalse(Schema.is(schema)("item.xyz"))
+      assert.strictEqual(Schema.is(schema)("item.abc"), true)
+      assert.strictEqual(Schema.is(schema)("item.xyz"), false)
 
       const document = Schema.toJsonSchemaDocument(schema)
       const validate = ajvDraft2020_12.compile({ ...document.schema, $defs: document.definitions })
-      Assert.isTrue(validate("item.abc"))
-      Assert.isTrue(validate("item.xyz"))
-      Assert.isFalse(validate("other.abc"))
-      Assert.equals(document.schema, { type: "string", pattern: "^item\\.[\\s\\S]*?$" })
+      assert.strictEqual(validate("item.abc"), true)
+      assert.strictEqual(validate("item.xyz"), true)
+      assert.strictEqual(validate("other.abc"), false)
+      deepStrictEqual(document.schema, { type: "string", pattern: "^item\\.[\\s\\S]*?$" })
     })
 
     it.each(templates)("uses anyOf when %s segment checks are omitted", (_, part) => {
       const schema = Schema.Union([part, Schema.Literal("item.xyz")], { mode: "oneOf" })
-      Assert.isTrue(Schema.is(schema)("item.abc"))
-      Assert.isTrue(Schema.is(schema)("item.xyz"))
+      assert.strictEqual(Schema.is(schema)("item.abc"), true)
+      assert.strictEqual(Schema.is(schema)("item.xyz"), true)
 
       const document = Schema.toJsonSchemaDocument(schema)
       const validate = ajvDraft2020_12.compile({ ...document.schema, $defs: document.definitions })
-      Assert.isTrue(validate("item.abc"))
-      Assert.isTrue(validate("item.xyz"))
-      Assert.isFalse(validate("other.abc"))
-      Assert.defined(document.schema.anyOf)
-      Assert.isUndefined(document.schema.oneOf)
+      assert.strictEqual(validate("item.abc"), true)
+      assert.strictEqual(validate("item.xyz"), true)
+      assert.strictEqual(validate("other.abc"), false)
+      assert.isDefined(document.schema.anyOf)
+      assert.isUndefined(document.schema.oneOf)
     })
 
     it("uses anyOf when numeric segment checks are omitted", () => {
@@ -2722,16 +2713,16 @@ describe("toJsonSchemaDocument", () => {
         Schema.TemplateLiteral(["item.", Schema.Int]),
         Schema.Literal("item.1.5")
       ], { mode: "oneOf" })
-      Assert.isTrue(Schema.is(schema)("item.1"))
-      Assert.isTrue(Schema.is(schema)("item.1.5"))
+      assert.strictEqual(Schema.is(schema)("item.1"), true)
+      assert.strictEqual(Schema.is(schema)("item.1.5"), true)
 
       const document = Schema.toJsonSchemaDocument(schema)
       const validate = ajvDraft2020_12.compile({ ...document.schema, $defs: document.definitions })
-      Assert.isTrue(validate("item.1"))
-      Assert.isTrue(validate("item.1.5"))
-      Assert.isFalse(validate("item.abc"))
-      Assert.defined(document.schema.anyOf)
-      Assert.isUndefined(document.schema.oneOf)
+      assert.strictEqual(validate("item.1"), true)
+      assert.strictEqual(validate("item.1.5"), true)
+      assert.strictEqual(validate("item.abc"), false)
+      assert.isDefined(document.schema.anyOf)
+      assert.isUndefined(document.schema.oneOf)
     })
 
     it.each(["unnamed", "named"] as const)("uses anyOf when %s segments lose oneOf exclusivity", (name) => {
@@ -2739,18 +2730,18 @@ describe("toJsonSchemaDocument", () => {
       const part = name === "named" ? segment.annotate({ identifier: "Segment" }) : segment
       const template = Schema.TemplateLiteral(["item.", part])
       const schema = Schema.Union([template, Schema.Literal("item.abc")], { mode: "oneOf" })
-      Assert.isFalse(Schema.is(template)("item.abc"))
-      Assert.isTrue(Schema.is(schema)("item.abc"))
-      Assert.isTrue(Schema.is(schema)("item.xyz"))
+      assert.strictEqual(Schema.is(template)("item.abc"), false)
+      assert.strictEqual(Schema.is(schema)("item.abc"), true)
+      assert.strictEqual(Schema.is(schema)("item.xyz"), true)
 
       const document = Schema.toJsonSchemaDocument(schema)
       const validate = ajvDraft2020_12.compile({ ...document.schema, $defs: document.definitions })
-      Assert.isTrue(validate("item.abc"))
-      Assert.isTrue(validate("item.xyz"))
-      Assert.isFalse(validate("other.abc"))
-      Assert.defined(document.schema.anyOf)
-      Assert.isUndefined(document.schema.oneOf)
-      if (name === "named") Assert.defined(document.definitions.Segment.oneOf)
+      assert.strictEqual(validate("item.abc"), true)
+      assert.strictEqual(validate("item.xyz"), true)
+      assert.strictEqual(validate("other.abc"), false)
+      assert.isDefined(document.schema.anyOf)
+      assert.isUndefined(document.schema.oneOf)
+      if (name === "named") assert.isDefined(document.definitions.Segment.oneOf)
     })
 
     describe("empty union segments", () => {
@@ -2766,32 +2757,32 @@ describe("toJsonSchemaDocument", () => {
       it.each(segments)("preserves surrounding oneOf for %s", (_, part) => {
         const template = Schema.TemplateLiteral(["item.", part])
         const schema = Schema.Union([template, Schema.Literal("item.")], { mode: "oneOf" })
-        Assert.isFalse(Schema.is(template)("item."))
-        Assert.isTrue(Schema.is(schema)("item."))
-        Assert.isFalse(Schema.is(schema)("item.abc"))
+        assert.strictEqual(Schema.is(template)("item."), false)
+        assert.strictEqual(Schema.is(schema)("item."), true)
+        assert.strictEqual(Schema.is(schema)("item.abc"), false)
 
         const document = Schema.toJsonSchemaDocument(schema)
         const validate = ajvDraft2020_12.compile({ ...document.schema, $defs: document.definitions })
-        Assert.isTrue(validate("item."))
-        Assert.isFalse(validate("item.abc"))
-        Assert.defined(document.schema.oneOf)
-        Assert.isUndefined(document.schema.anyOf)
+        assert.strictEqual(validate("item."), true)
+        assert.strictEqual(validate("item.abc"), false)
+        assert.isDefined(document.schema.oneOf)
+        assert.isUndefined(document.schema.anyOf)
       })
 
       it.each(segments)("does not select record keys for %s", (_, part) => {
         const schema = Schema.Record(Schema.TemplateLiteral(["item.", part]), Schema.Finite)
         const input = { "item.": "ignored" }
-        Assert.equals(Schema.decodeUnknownSync(schema)(input), {})
+        deepStrictEqual(Schema.decodeUnknownSync(schema)(input), {})
 
         const document = Schema.toJsonSchemaDocument(schema)
         const validate = ajvDraft2020_12.compile({ ...document.schema, $defs: document.definitions })
-        Assert.isTrue(validate(input))
-        Assert.defined(document.schema.patternProperties)
+        assert.strictEqual(validate(input), true)
+        assert.isDefined(document.schema.patternProperties)
 
         const strict = Schema.toJsonSchemaDocument(schema, { onExcessProperty: "error" })
         const validateStrict = ajvDraft2020_12.compile({ ...strict.schema, $defs: strict.definitions })
-        Assert.isTrue(validateStrict({}))
-        Assert.isFalse(validateStrict({ "item.": 1 }))
+        assert.strictEqual(validateStrict({}), true)
+        assert.strictEqual(validateStrict({ "item.": 1 }), false)
       })
     })
 
@@ -2805,14 +2796,14 @@ describe("toJsonSchemaDocument", () => {
         Schema.TemplateLiteral(["item.", part]),
         Schema.Literal("item.xyz")
       ], { mode: "oneOf" })
-      Assert.isTrue(Schema.is(schema)("item.abc"))
-      Assert.isFalse(Schema.is(schema)("item.xyz"))
+      assert.strictEqual(Schema.is(schema)("item.abc"), true)
+      assert.strictEqual(Schema.is(schema)("item.xyz"), false)
 
       const document = Schema.toJsonSchemaDocument(schema)
       const validate = ajvDraft2020_12.compile({ ...document.schema, $defs: document.definitions })
-      Assert.isTrue(validate("item.abc"))
-      Assert.isFalse(validate("item.xyz"))
-      Assert.defined(document.schema.oneOf)
+      assert.strictEqual(validate("item.abc"), true)
+      assert.strictEqual(validate("item.xyz"), false)
+      assert.isDefined(document.schema.oneOf)
     })
 
     it("keeps oneOf when a check on the whole template is exported exactly", () => {
@@ -2820,25 +2811,25 @@ describe("toJsonSchemaDocument", () => {
         Schema.TemplateLiteral(["item.", Schema.String]).check(Schema.isPattern(/^item\.abc$/u)),
         Schema.Literal("item.abc")
       ], { mode: "oneOf" })
-      Assert.isFalse(Schema.is(schema)("item.abc"))
-      Assert.isFalse(Schema.is(schema)("item.xyz"))
+      assert.strictEqual(Schema.is(schema)("item.abc"), false)
+      assert.strictEqual(Schema.is(schema)("item.xyz"), false)
 
       const document = Schema.toJsonSchemaDocument(schema)
       const validate = ajvDraft2020_12.compile({ ...document.schema, $defs: document.definitions })
-      Assert.isFalse(validate("item.abc"))
-      Assert.isFalse(validate("item.xyz"))
-      Assert.defined(document.schema.oneOf)
+      assert.strictEqual(validate("item.abc"), false)
+      assert.strictEqual(validate("item.xyz"), false)
+      assert.isDefined(document.schema.oneOf)
     })
 
     it.each(templates)("does not apply record value checks to keys outside the %s filtered template", (_, part) => {
       const schema = Schema.Record(part, Schema.Finite)
       const input = { "item.abc": 1, "item.xyz": "ignored" }
-      Assert.equals(Schema.decodeUnknownSync(schema)(input), { "item.abc": 1 })
+      deepStrictEqual(Schema.decodeUnknownSync(schema)(input), { "item.abc": 1 })
 
       const document = Schema.toJsonSchemaDocument(schema)
       const validate = ajvDraft2020_12.compile({ ...document.schema, $defs: document.definitions })
-      Assert.isTrue(validate(input))
-      Assert.equals(document.schema, { type: "object", additionalProperties: true })
+      assert.strictEqual(validate(input), true)
+      deepStrictEqual(document.schema, { type: "object", additionalProperties: true })
     })
 
     it.each(templates)(
@@ -2849,15 +2840,15 @@ describe("toJsonSchemaDocument", () => {
           [Schema.Record(part, Schema.Finite)]
         )
         const input = { "item.abc": 1, "item.xyz": "text" }
-        Assert.equals<unknown>(Schema.decodeUnknownSync(schema, { onExcessProperty: "error" })(input), input)
+        deepStrictEqual<unknown>(Schema.decodeUnknownSync(schema, { onExcessProperty: "error" })(input), input)
 
         const document = Schema.toJsonSchemaDocument(schema, { onExcessProperty: "error" })
         const validate = ajvDraft2020_12.compile({ ...document.schema, $defs: document.definitions })
-        Assert.isTrue(validate(input))
-        Assert.isFalse(validate({ "item.abc": "not a number", "item.xyz": "text" }))
-        Assert.isFalse(validate({ "item.abc": 1, "item.xyz": "text", other: 1 }))
-        Assert.isUndefined(document.schema.patternProperties)
-        Assert.defined(document.schema.propertyNames)
+        assert.strictEqual(validate(input), true)
+        assert.strictEqual(validate({ "item.abc": "not a number", "item.xyz": "text" }), false)
+        assert.strictEqual(validate({ "item.abc": 1, "item.xyz": "text", other: 1 }), false)
+        assert.isUndefined(document.schema.patternProperties)
+        assert.isDefined(document.schema.propertyNames)
       }
     )
   })

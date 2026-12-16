@@ -1,9 +1,8 @@
 import { OpenAiClient, OpenAiLanguageModel } from "@effect/ai-openai-compat"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Layer, Redacted, Ref, Schema, Stream } from "effect"
 import { type AiError, LanguageModel, Prompt, Tool, Toolkit } from "effect/ai"
 import { HttpClient, type HttpClientError, type HttpClientRequest, HttpClientResponse } from "effect/http"
-import { Assert } from "effect/testing"
 
 describe("OpenAiLanguageModel", () => {
   for (const mode of ["complete", "stream"] as const) {
@@ -39,8 +38,8 @@ describe("OpenAiLanguageModel", () => {
             makeHttpClient((request) =>
               Effect.gen(function*() {
                 const body = yield* getRequestBody(request)
-                Assert.equals(body.tools.map((tool: any) => tool.function.name), ["ReadEnv"])
-                Assert.strictEquals(body.tools[0].function.parameters.properties.env.type, "array")
+                assert.deepStrictEqual(body.tools.map((tool: any) => tool.function.name), ["ReadEnv"])
+                assert.strictEqual(body.tools[0].function.parameters.properties.env.type, "array")
                 return mode === "complete"
                   ? jsonResponse(
                     request,
@@ -88,14 +87,14 @@ describe("OpenAiLanguageModel", () => {
               Effect.provide(toolkitLayer),
               Effect.provide(layer)
             )
-          Assert.equals(
+          assert.deepStrictEqual(
             calls,
             [
               { id: "call_1", params: { env: { PATH: "/usr/bin" } } },
               { id: "call_2", params: { env: { PATH: "/usr/bin" } } }
             ]
           )
-          Assert.strictEquals(conversions, request)
+          assert.strictEqual(conversions, request)
         }
       }))
   }
@@ -111,8 +110,8 @@ describe("OpenAiLanguageModel", () => {
             makeHttpClient((request) =>
               Effect.gen(function*() {
                 const body = yield* getRequestBody(request)
-                Assert.strictEquals(body.tools[0].function.strict, false)
-                Assert.equals(body.tools[0].function.parameters, {
+                assert.strictEqual(body.tools[0].function.strict, false)
+                assert.deepStrictEqual(body.tools[0].function.parameters, {
                   type: "object",
                   additionalProperties: { type: "string" }
                 })
@@ -143,7 +142,7 @@ describe("OpenAiLanguageModel", () => {
           Effect.provide(toolkit.toLayer({ Search: (params) => Ref.set(received, params) })),
           Effect.provide(layer)
         )
-        Assert.equals(yield* Ref.get(received), { status: "open" })
+        assert.deepStrictEqual(yield* Ref.get(received), { status: "open" })
       }))
 
     it.effect("serializes text-only user messages and decodes text output", () =>
@@ -185,15 +184,15 @@ describe("OpenAiLanguageModel", () => {
           Effect.provide(layer)
         )
 
-        Assert.strictEquals(result.text, "Hello, compat!")
-        Assert.defined(capturedRequest)
+        assert.strictEqual(result.text, "Hello, compat!")
+        assert.isDefined(capturedRequest)
         if (capturedRequest === undefined) {
           return
         }
 
         const requestBody = yield* getRequestBody(capturedRequest)
-        Assert.strictEquals(requestBody.model, "gpt-4o-mini")
-        Assert.equals(requestBody.messages, [
+        assert.strictEqual(requestBody.model, "gpt-4o-mini")
+        assert.deepStrictEqual(requestBody.messages, [
           { role: "user", content: "hello" },
           { role: "user", content: "" },
           { role: "user", content: "  Hello, 世界!\nGoodbye.  " },
@@ -234,12 +233,12 @@ describe("OpenAiLanguageModel", () => {
             Effect.provide(layer)
           )
 
-          Assert.defined(capturedRequest)
+          assert.isDefined(capturedRequest)
           if (capturedRequest === undefined) {
             return
           }
           const requestBody = yield* getRequestBody(capturedRequest)
-          Assert.equals(requestBody.messages[0], { role, content: "Be brief." })
+          assert.deepStrictEqual(requestBody.messages[0], { role, content: "Be brief." })
         }))
     }
 
@@ -296,12 +295,12 @@ describe("OpenAiLanguageModel", () => {
           Effect.provide(layer)
         )
 
-        Assert.strictEquals(result.toolResults.length, 1)
+        assert.strictEqual(result.toolResults.length, 1)
         const toolResult = result.toolResults[0]!
-        Assert.strictEquals(toolResult.isFailure, true)
+        assert.strictEqual(toolResult.isFailure, true)
         const failure = toolResult.result as AiError.AiError
-        Assert.strictEquals(failure._tag, "AiError")
-        Assert.strictEquals(failure.reason._tag, "ToolParameterValidationError")
+        assert.strictEqual(failure._tag, "AiError")
+        assert.strictEqual(failure.reason._tag, "ToolParameterValidationError")
       }))
 
     it.effect("forwards reasoning config to chat completions request", () =>
@@ -340,13 +339,13 @@ describe("OpenAiLanguageModel", () => {
           Effect.provide(layer)
         )
 
-        Assert.defined(capturedRequest)
+        assert.isDefined(capturedRequest)
         if (capturedRequest === undefined) {
           return
         }
 
         const requestBody = yield* getRequestBody(capturedRequest)
-        Assert.equals(requestBody.reasoning, {
+        assert.deepStrictEqual(requestBody.reasoning, {
           effort: "medium",
           summary: "auto"
         })
@@ -387,13 +386,13 @@ describe("OpenAiLanguageModel", () => {
           Effect.provide(layer)
         )
 
-        Assert.defined(capturedRequest)
+        assert.isDefined(capturedRequest)
         if (capturedRequest === undefined) {
           return
         }
 
         const requestBody = yield* getRequestBody(capturedRequest)
-        Assert.equals(requestBody.vendor_setting, {
+        assert.deepStrictEqual(requestBody.vendor_setting, {
           mode: "strict"
         })
       }))
@@ -444,15 +443,15 @@ describe("OpenAiLanguageModel", () => {
           Effect.provide(layer)
         )
 
-        Assert.defined(capturedRequest)
+        assert.isDefined(capturedRequest)
         if (capturedRequest === undefined) {
           return
         }
 
         const requestBody = yield* getRequestBody(capturedRequest)
         const content = requestBody.messages[0]?.content
-        Assert.isTrue(Array.isArray(content))
-        Assert.equals(content, [
+        assert.isTrue(Array.isArray(content))
+        assert.deepStrictEqual(content, [
           {
             type: "text",
             text: "first text"
@@ -520,13 +519,13 @@ describe("OpenAiLanguageModel", () => {
           Effect.provide(layer)
         )
 
-        Assert.defined(capturedRequest)
+        assert.isDefined(capturedRequest)
         if (capturedRequest === undefined) {
           return
         }
 
         const requestBody = yield* getRequestBody(capturedRequest)
-        Assert.equals(requestBody.messages[0]?.content, [
+        assert.deepStrictEqual(requestBody.messages[0]?.content, [
           { type: "text", text: "Summarise" },
           { type: "file", file: { filename: "bytes.pdf", file_data: `data:application/pdf;base64,${base64}` } },
           { type: "file", file: { filename: "part-2.pdf", file_data: `data:application/pdf;base64,${base64}` } },
@@ -557,7 +556,7 @@ describe("OpenAiLanguageModel", () => {
             Effect.flip
           )
 
-          Assert.strictEquals(error.reason._tag, "InvalidUserInputError")
+          assert.strictEqual(error.reason._tag, "InvalidUserInputError")
         }))
     }
 
@@ -601,16 +600,16 @@ describe("OpenAiLanguageModel", () => {
           Effect.provide(layer)
         )
 
-        Assert.defined(capturedRequest)
+        assert.isDefined(capturedRequest)
         if (capturedRequest === undefined) {
           return
         }
 
         const requestBody = yield* getRequestBody(capturedRequest)
         const assistantMessage = requestBody.messages.find((message: any) => message.role === "assistant")
-        Assert.defined(assistantMessage)
-        Assert.strictEquals(assistantMessage.content, "")
-        Assert.isUndefined(assistantMessage.tool_calls)
+        assert.isDefined(assistantMessage)
+        assert.strictEqual(assistantMessage.content, "")
+        assert.isUndefined(assistantMessage.tool_calls)
       }))
 
     it.effect("maps function_call output to tool-call part and sends function tool schema", () =>
@@ -658,24 +657,24 @@ describe("OpenAiLanguageModel", () => {
         )
 
         const toolCall = result.content.find((part) => part.type === "tool-call")
-        Assert.defined(toolCall)
+        assert.isDefined(toolCall)
         if (toolCall?.type !== "tool-call") {
           return
         }
 
-        Assert.strictEquals(toolCall.name, "TestTool")
-        Assert.equals(toolCall.params, { input: "hello" })
+        assert.strictEqual(toolCall.name, "TestTool")
+        assert.deepStrictEqual(toolCall.params, { input: "hello" })
 
-        Assert.defined(capturedRequest)
+        assert.isDefined(capturedRequest)
         if (capturedRequest === undefined) {
           return
         }
 
         const requestBody = yield* getRequestBody(capturedRequest)
         const functionTool = requestBody.tools.find((tool: any) => tool.type === "function")
-        Assert.defined(functionTool)
-        Assert.strictEquals(functionTool.function.name, "TestTool")
-        Assert.strictEquals(functionTool.function.strict, true)
+        assert.isDefined(functionTool)
+        assert.strictEqual(functionTool.function.name, "TestTool")
+        assert.strictEqual(functionTool.function.strict, true)
       }))
 
     it.effect("decodes tool call params with the OpenAI codec", () =>
@@ -720,11 +719,11 @@ describe("OpenAiLanguageModel", () => {
         )
 
         const toolCall = result.content.find((part) => part.type === "tool-call")
-        Assert.defined(toolCall)
+        assert.isDefined(toolCall)
         if (toolCall?.type !== "tool-call") {
           return
         }
-        Assert.equals(toolCall.params, { env: { PATH: "/usr/bin" } })
+        assert.deepStrictEqual(toolCall.params, { env: { PATH: "/usr/bin" } })
       }))
 
     it.effect("preserves raw JSON Schema dynamic tool call params", () =>
@@ -768,7 +767,7 @@ describe("OpenAiLanguageModel", () => {
           Effect.provideService(HttpClient.HttpClient, client)
         )
 
-        Assert.equals(result.toolCalls[0]?.params, params)
+        assert.deepStrictEqual(result.toolCalls[0]?.params, params)
       }))
 
     it.effect("decodes Effect Schema dynamic tool call params with the OpenAI codec", () =>
@@ -811,7 +810,7 @@ describe("OpenAiLanguageModel", () => {
           Effect.provideService(HttpClient.HttpClient, client)
         )
 
-        Assert.equals(result.toolCalls[0]?.params, { env: { PATH: "/usr/bin" } })
+        assert.deepStrictEqual(result.toolCalls[0]?.params, { env: { PATH: "/usr/bin" } })
       }))
 
     it.effect("groups parallel tool calls into one assistant message", () =>
@@ -875,13 +874,13 @@ describe("OpenAiLanguageModel", () => {
           Effect.provide(layer)
         )
 
-        Assert.defined(capturedRequest)
+        assert.isDefined(capturedRequest)
         if (capturedRequest === undefined) {
           return
         }
 
         const requestBody = yield* getRequestBody(capturedRequest)
-        Assert.equals(requestBody.messages, [
+        assert.deepStrictEqual(requestBody.messages, [
           { role: "user", content: "use both tools" },
           {
             role: "assistant",
@@ -961,13 +960,13 @@ describe("OpenAiLanguageModel", () => {
             Effect.provide(layer)
           )
 
-          Assert.defined(capturedRequest)
+          assert.isDefined(capturedRequest)
           if (capturedRequest === undefined) {
             return
           }
 
           const requestBody = yield* getRequestBody(capturedRequest)
-          Assert.equals(requestBody.messages[1], {
+          assert.deepStrictEqual(requestBody.messages[1], {
             role: "tool",
             tool_call_id: "call_1",
             content
@@ -1019,7 +1018,7 @@ describe("OpenAiLanguageModel", () => {
         yield* generate(Prompt.concat(prompt, Prompt.fromResponseParts(first.content)))
 
         const followUpBody = yield* getRequestBody(requests[1])
-        Assert.equals(followUpBody.messages[1].tool_calls[0].extra_content, extraContent)
+        assert.deepStrictEqual(followUpBody.messages[1].tool_calls[0].extra_content, extraContent)
       }))
 
     it.effect("converts dynamic tools to function type", () =>
@@ -1072,7 +1071,7 @@ describe("OpenAiLanguageModel", () => {
           Effect.provide(layer)
         )
 
-        Assert.defined(capturedRequest)
+        assert.isDefined(capturedRequest)
         if (capturedRequest === undefined) {
           return
         }
@@ -1081,9 +1080,9 @@ describe("OpenAiLanguageModel", () => {
         const functionTool = requestBody.tools?.find((tool: any) =>
           tool.type === "function" && tool.function?.name === "DynamicTool"
         )
-        Assert.defined(functionTool)
-        Assert.strictEquals(functionTool.function.description, "A dynamic tool")
-        Assert.equals(functionTool.function.parameters, inputSchema)
+        assert.isDefined(functionTool)
+        assert.strictEqual(functionTool.function.description, "A dynamic tool")
+        assert.deepStrictEqual(functionTool.function.parameters, inputSchema)
       }))
 
     it.effect("names the tool when its parameters are not an object schema", () =>
@@ -1099,9 +1098,9 @@ describe("OpenAiLanguageModel", () => {
           Effect.flip
         )
 
-        Assert.strictEquals(error.reason._tag, "UnsupportedSchemaError")
-        Assert.includes(error.message, `"NoParams"`)
-        Assert.includes(error.message, "Tool.EmptyParams")
+        assert.strictEqual(error.reason._tag, "UnsupportedSchemaError")
+        assert.include(error.message, `"NoParams"`)
+        assert.include(error.message, "Tool.EmptyParams")
       }))
 
     it.effect("maps provider apply_patch function call back to custom provider-defined tool", () =>
@@ -1165,13 +1164,13 @@ describe("OpenAiLanguageModel", () => {
         )
 
         const toolCall = result.content.find((part) => part.type === "tool-call")
-        Assert.defined(toolCall)
+        assert.isDefined(toolCall)
         if (toolCall?.type !== "tool-call") {
           return
         }
 
-        Assert.strictEquals(toolCall.name, "CompatApplyPatch")
-        Assert.equals(toolCall.params, {
+        assert.strictEqual(toolCall.name, "CompatApplyPatch")
+        assert.deepStrictEqual(toolCall.params, {
           call_id: "call_1",
           operation: {
             type: "delete_file",
@@ -1179,7 +1178,7 @@ describe("OpenAiLanguageModel", () => {
           }
         })
 
-        Assert.defined(capturedRequest)
+        assert.isDefined(capturedRequest)
         if (capturedRequest === undefined) {
           return
         }
@@ -1187,9 +1186,9 @@ describe("OpenAiLanguageModel", () => {
         const requestBody = yield* getRequestBody(capturedRequest)
 
         const functionTool = requestBody.tools.find((tool: any) => tool.type === "function")
-        Assert.defined(functionTool)
-        Assert.strictEquals(functionTool.function.name, "apply_patch")
-        Assert.equals(requestBody.tool_choice, {
+        assert.isDefined(functionTool)
+        assert.strictEqual(functionTool.function.name, "apply_patch")
+        assert.deepStrictEqual(requestBody.tool_choice, {
           type: "function",
           function: {
             name: "apply_patch"
@@ -1232,18 +1231,18 @@ describe("OpenAiLanguageModel", () => {
         )
 
         const finish = result.content.find((part) => part.type === "finish")
-        Assert.defined(finish)
+        assert.isDefined(finish)
         if (finish?.type !== "finish") {
           return
         }
 
-        Assert.equals(finish.usage.inputTokens, {
+        assert.deepStrictEqual(finish.usage.inputTokens, {
           uncached: 4,
           total: 4,
           cacheRead: 0,
           cacheWrite: undefined
         })
-        Assert.equals(finish.usage.outputTokens, {
+        assert.deepStrictEqual(finish.usage.outputTokens, {
           total: 5,
           text: 5,
           reasoning: 0
@@ -1278,9 +1277,9 @@ describe("OpenAiLanguageModel", () => {
           )
 
           const finish = result.content.find((part) => part.type === "finish")
-          Assert.defined(finish)
+          assert.isDefined(finish)
           if (finish?.type === "finish") {
-            Assert.equals(finish.usage.inputTokens, {
+            assert.deepStrictEqual(finish.usage.inputTokens, {
               uncached: 50,
               total: 100,
               cacheRead: 20,
@@ -1335,11 +1334,11 @@ describe("OpenAiLanguageModel", () => {
           Effect.provide(layer)
         )
 
-        Assert.equals(
+        assert.deepStrictEqual(
           toolResult.toolCalls.map(({ id, name, params }) => ({ id, name, params })),
           [{ id: "chatcmpl_test_1_tool_0", name: "Ping", params: {} }]
         )
-        Assert.strictEquals(textResult.text, "Hello")
+        assert.strictEqual(textResult.text, "Hello")
       }))
 
     it.effect("reports a refusal through the finish part", () =>
@@ -1368,7 +1367,7 @@ describe("OpenAiLanguageModel", () => {
         )
 
         const finish = result.content.find((part) => part.type === "finish")
-        Assert.equals({
+        assert.deepStrictEqual({
           text: result.text,
           finishReason: result.finishReason,
           refusal: finish?.metadata["openai-compat"]?.refusal
@@ -1409,12 +1408,12 @@ describe("OpenAiLanguageModel", () => {
         )
 
         const reasoning = result.content.find((part) => part.type === "reasoning")
-        Assert.defined(reasoning)
+        assert.isDefined(reasoning)
         if (reasoning?.type !== "reasoning") {
           return
         }
-        Assert.strictEquals(reasoning.text, "I should greet the user.")
-        Assert.strictEquals(result.text, "Hello!")
+        assert.strictEqual(reasoning.text, "I should greet the user.")
+        assert.strictEqual(result.text, "Hello!")
       }))
 
     it.effect("surfaces reasoning_content from non-streaming responses", () =>
@@ -1447,12 +1446,12 @@ describe("OpenAiLanguageModel", () => {
         )
 
         const reasoning = result.content.find((part) => part.type === "reasoning")
-        Assert.defined(reasoning)
+        assert.isDefined(reasoning)
         if (reasoning?.type !== "reasoning") {
           return
         }
-        Assert.strictEquals(reasoning.text, "I should greet the user.")
-        Assert.strictEquals(result.text, "Hello!")
+        assert.strictEqual(reasoning.text, "I should greet the user.")
+        assert.strictEqual(result.text, "Hello!")
       }))
 
     it.effect("returns invalid and undeclared tool calls when tool call validation is deferred", () =>
@@ -1489,7 +1488,7 @@ describe("OpenAiLanguageModel", () => {
           Effect.provideService(HttpClient.HttpClient, client)
         )
 
-        Assert.equals(result.toolCalls.map(({ name, params }) => ({ name, params })), [
+        assert.deepStrictEqual(result.toolCalls.map(({ name, params }) => ({ name, params })), [
           { name: "TestTool", params: { input: 42 } },
           { name: "Write", params: { path: "a" } }
         ])
@@ -1530,13 +1529,13 @@ describe("OpenAiLanguageModel", () => {
           Effect.provide(layer)
         )
 
-        Assert.defined(capturedRequest)
+        assert.isDefined(capturedRequest)
         if (capturedRequest === undefined) {
           return
         }
 
         const requestBody = yield* getRequestBody(capturedRequest)
-        Assert.equals(requestBody.messages, [
+        assert.deepStrictEqual(requestBody.messages, [
           { role: "user", content: "What is in a.txt?" },
           {
             role: "assistant",
@@ -1601,7 +1600,7 @@ describe("OpenAiLanguageModel", () => {
         ))
 
         const followUpBody = yield* getRequestBody(requests[1])
-        Assert.equals(followUpBody.messages, [
+        assert.deepStrictEqual(followUpBody.messages, [
           { role: "user", content: "What is in a.txt?" },
           {
             role: "assistant",
@@ -1656,17 +1655,17 @@ describe("OpenAiLanguageModel", () => {
           Effect.provide(layer)
         )
 
-        Assert.strictEquals(person.value.name, "Ada")
-        Assert.strictEquals(person.value.age, 37)
+        assert.strictEqual(person.value.name, "Ada")
+        assert.strictEqual(person.value.age, 37)
 
-        Assert.defined(capturedRequest)
+        assert.isDefined(capturedRequest)
         if (capturedRequest === undefined) {
           return
         }
 
         const requestBody = yield* getRequestBody(capturedRequest)
-        Assert.strictEquals(requestBody.response_format.type, "json_schema")
-        Assert.strictEquals(requestBody.response_format.json_schema.strict, true)
+        assert.strictEqual(requestBody.response_format.type, "json_schema")
+        assert.strictEqual(requestBody.response_format.json_schema.strict, true)
       }))
 
     it.effect("uses OpenAI codec transformer for optional structured fields", () =>
@@ -1706,17 +1705,17 @@ describe("OpenAiLanguageModel", () => {
           Effect.provide(layer)
         )
 
-        Assert.strictEquals(person.value.name, "Ada")
-        Assert.isUndefined(person.value.nickname)
+        assert.strictEqual(person.value.name, "Ada")
+        assert.isUndefined(person.value.nickname)
 
-        Assert.defined(capturedRequest)
+        assert.isDefined(capturedRequest)
         if (capturedRequest === undefined) {
           return
         }
 
         const requestBody = yield* getRequestBody(capturedRequest)
-        Assert.equals(requestBody.response_format.json_schema.schema.required, ["name", "nickname"])
-        Assert.equals(requestBody.response_format.json_schema.schema.properties.nickname, {
+        assert.deepStrictEqual(requestBody.response_format.json_schema.schema.required, ["name", "nickname"])
+        assert.deepStrictEqual(requestBody.response_format.json_schema.schema.properties.nickname, {
           anyOf: [{ type: "string" }, { type: "null" }]
         })
       }))
@@ -1790,7 +1789,7 @@ describe("OpenAiLanguageModel", () => {
         )
 
         const followUpBody = yield* getRequestBody(requests[1])
-        Assert.equals(followUpBody.messages, [
+        assert.deepStrictEqual(followUpBody.messages, [
           { role: "user", content: "What is in a.txt?" },
           {
             role: "assistant",
@@ -1837,12 +1836,12 @@ describe("OpenAiLanguageModel", () => {
 
         const parts = Array.from(partsChunk)
 
-        Assert.isTrue(parts.some((part) => part.type === "response-metadata"))
+        assert.isTrue(parts.some((part) => part.type === "response-metadata"))
 
         const finish = parts.find((part) => part.type === "finish")
-        Assert.defined(finish)
+        assert.isDefined(finish)
         if (finish?.type === "finish") {
-          Assert.strictEquals(finish.reason, "stop")
+          assert.strictEqual(finish.reason, "stop")
         }
       }))
 
@@ -1878,7 +1877,7 @@ describe("OpenAiLanguageModel", () => {
         )
 
         const finish = parts.find((part) => part.type === "finish")
-        Assert.equals({
+        assert.deepStrictEqual({
           textParts: parts.filter((part) => part.type.startsWith("text-")).length,
           reason: finish?.reason,
           metadata: finish?.metadata["openai-compat"]
@@ -1928,7 +1927,7 @@ describe("OpenAiLanguageModel", () => {
           Effect.provideService(HttpClient.HttpClient, client)
         )
 
-        Assert.equals(
+        assert.deepStrictEqual(
           parts.filter((part) => part.type === "tool-call").map(({ name, params }) => ({ name, params })),
           [{ name: "Write", params: { path: "a" } }]
         )
@@ -1973,7 +1972,7 @@ describe("OpenAiLanguageModel", () => {
           .map((part) => part.delta)
           .join("")
 
-        Assert.strictEquals(text, "Hello")
+        assert.strictEqual(text, "Hello")
       }))
 
     it.effect("keeps streamed text and service tier when a chunk has null service_tier", () =>
@@ -2013,11 +2012,11 @@ describe("OpenAiLanguageModel", () => {
           .join("")
         const finish = parts.find((part) => part.type === "finish")
 
-        Assert.strictEquals(text, "Hello")
-        Assert.defined(finish)
+        assert.strictEqual(text, "Hello")
+        assert.isDefined(finish)
         if (finish?.type === "finish") {
-          Assert.strictEquals(finish.reason, "stop")
-          Assert.strictEquals(finish.metadata["openai-compat"]?.serviceTier, "default")
+          assert.strictEqual(finish.reason, "stop")
+          assert.strictEqual(finish.metadata["openai-compat"]?.serviceTier, "default")
         }
       }))
 
@@ -2099,15 +2098,15 @@ describe("OpenAiLanguageModel", () => {
         const toolCall = parts.find((part) => part.type === "tool-call")
         const finish = parts.find((part) => part.type === "finish")
 
-        Assert.equals(finish?.metadata["openai-compat"], { serviceTier: "priority" })
-        Assert.strictEquals(text, "Hello")
-        Assert.defined(toolCall)
+        assert.deepStrictEqual(finish?.metadata["openai-compat"], { serviceTier: "priority" })
+        assert.strictEqual(text, "Hello")
+        assert.isDefined(toolCall)
         if (toolCall?.type !== "tool-call") {
           return
         }
-        Assert.strictEquals(toolCall.id, "call_1")
-        Assert.equals(toolCall.params, { input: "hello" })
-        Assert.equals(toolCall.metadata["openai-compat"] as unknown, { itemId: "call_1", extraContent })
+        assert.strictEqual(toolCall.id, "call_1")
+        assert.deepStrictEqual(toolCall.params, { input: "hello" })
+        assert.deepStrictEqual(toolCall.metadata["openai-compat"] as unknown, { itemId: "call_1", extraContent })
       }))
 
     it.effect("decodes streamed tool call params with the OpenAI codec", () =>
@@ -2156,11 +2155,11 @@ describe("OpenAiLanguageModel", () => {
         )
 
         const toolCall = globalThis.Array.from(partsChunk).find((part) => part.type === "tool-call")
-        Assert.defined(toolCall)
+        assert.isDefined(toolCall)
         if (toolCall?.type !== "tool-call") {
           return
         }
-        Assert.equals(toolCall.params, { env: { PATH: "/usr/bin" } })
+        assert.deepStrictEqual(toolCall.params, { env: { PATH: "/usr/bin" } })
       }))
 
     it.effect("maps local shell stream tool calls to local_shell call outputs", () =>
@@ -2204,13 +2203,13 @@ describe("OpenAiLanguageModel", () => {
         )
 
         const toolCall = globalThis.Array.from(partsChunk).find((part) => part.type === "tool-call")
-        Assert.defined(toolCall)
+        assert.isDefined(toolCall)
         if (toolCall?.type !== "tool-call") {
           return
         }
 
-        Assert.strictEquals(toolCall.name, "CompatLocalShell")
-        Assert.equals(toolCall.params, { action: localShellAction })
+        assert.strictEqual(toolCall.name, "CompatLocalShell")
+        assert.deepStrictEqual(toolCall.params, { action: localShellAction })
 
         yield* LanguageModel.generateText({
           prompt: Prompt.make([
@@ -2249,7 +2248,7 @@ describe("OpenAiLanguageModel", () => {
 
         const requests = yield* Ref.get(capturedRequests)
         const followUpRequest = requests[1]
-        Assert.defined(followUpRequest)
+        assert.isDefined(followUpRequest)
         if (followUpRequest === undefined) {
           return
         }
@@ -2259,14 +2258,14 @@ describe("OpenAiLanguageModel", () => {
         const localShellCall = followUpBody.messages.find((item: any) =>
           item.role === "assistant" && item.tool_calls?.[0]?.function?.name === "local_shell"
         )
-        Assert.defined(localShellCall)
-        Assert.strictEquals(localShellCall.content, null)
-        Assert.strictEquals(localShellCall.tool_calls[0].id, toolCall.id)
+        assert.isDefined(localShellCall)
+        assert.strictEqual(localShellCall.content, null)
+        assert.strictEqual(localShellCall.tool_calls[0].id, toolCall.id)
 
         const localShellOutput = followUpBody.messages.find((item: any) => item.role === "tool")
-        Assert.defined(localShellOutput)
-        Assert.strictEquals(localShellOutput.tool_call_id, toolCall.id)
-        Assert.strictEquals(localShellOutput.content, "done")
+        assert.isDefined(localShellOutput)
+        assert.strictEqual(localShellOutput.tool_call_id, toolCall.id)
+        assert.strictEqual(localShellOutput.content, "done")
       }))
 
     it.effect("maps apply_patch stream tool calls to custom provider-defined tool", () =>
@@ -2330,13 +2329,13 @@ describe("OpenAiLanguageModel", () => {
         )
 
         const toolCall = globalThis.Array.from(partsChunk).find((part) => part.type === "tool-call")
-        Assert.defined(toolCall)
+        assert.isDefined(toolCall)
         if (toolCall?.type !== "tool-call") {
           return
         }
 
-        Assert.strictEquals(toolCall.name, "CompatApplyPatch")
-        Assert.equals(toolCall.params, {
+        assert.strictEqual(toolCall.name, "CompatApplyPatch")
+        assert.deepStrictEqual(toolCall.params, {
           call_id: "patch_call_1",
           operation: {
             type: "delete_file",
@@ -2447,23 +2446,23 @@ describe("OpenAiLanguageModel", () => {
         const parts = globalThis.Array.from(partsChunk)
 
         const start = parts.find((part) => part.type === "tool-params-start" && part.id === "patch_call_2")
-        Assert.defined(start)
+        assert.isDefined(start)
         if (start?.type !== "tool-params-start") {
           return
         }
-        Assert.strictEquals(start.name, "CompatApplyPatch")
+        assert.strictEqual(start.name, "CompatApplyPatch")
 
-        Assert.equals(decodeToolParamsFromStream(parts, "patch_call_2"), expectedParams)
+        assert.deepStrictEqual(decodeToolParamsFromStream(parts, "patch_call_2"), expectedParams)
 
         const toolCall = parts.find((part) => part.type === "tool-call")
-        Assert.defined(toolCall)
+        assert.isDefined(toolCall)
         if (toolCall?.type !== "tool-call") {
           return
         }
 
-        Assert.strictEquals(toolCall.id, "patch_call_2")
-        Assert.strictEquals(toolCall.name, "CompatApplyPatch")
-        Assert.equals(toolCall.params, expectedParams)
+        assert.strictEqual(toolCall.id, "patch_call_2")
+        assert.strictEqual(toolCall.name, "CompatApplyPatch")
+        assert.deepStrictEqual(toolCall.params, expectedParams)
       }))
 
     it.effect("continues after invalid JSON and schema-mismatched events", () =>
@@ -2534,33 +2533,33 @@ describe("OpenAiLanguageModel", () => {
         const finish = parts.find((part) => part.type === "finish")
         const deltas = parts.filter((part) => part.type === "text-delta")
 
-        Assert.defined(metadata)
-        Assert.defined(finish)
-        Assert.strictEquals(deltas.length, 1)
-        Assert.strictEquals(deltas[0]?.delta, "Hello")
+        assert.isDefined(metadata)
+        assert.isDefined(finish)
+        assert.strictEqual(deltas.length, 1)
+        assert.strictEqual(deltas[0]?.delta, "Hello")
         if (finish?.type === "finish") {
-          Assert.strictEquals(finish.reason, "stop")
-          Assert.equals(finish.usage.inputTokens, {
+          assert.strictEqual(finish.reason, "stop")
+          assert.deepStrictEqual(finish.usage.inputTokens, {
             uncached: 7,
             total: 10,
             cacheRead: 3,
             cacheWrite: undefined
           })
-          Assert.equals(finish.usage.outputTokens, {
+          assert.deepStrictEqual(finish.usage.outputTokens, {
             total: 7,
             text: 5,
             reasoning: 2
           })
         }
 
-        Assert.defined(capturedRequest)
+        assert.isDefined(capturedRequest)
         if (capturedRequest === undefined) {
           return
         }
 
         const requestBody = yield* getRequestBody(capturedRequest)
-        Assert.strictEquals(requestBody.stream, true)
-        Assert.isTrue(capturedRequest.url.endsWith("/chat/completions"))
+        assert.strictEqual(requestBody.stream, true)
+        assert.isTrue(capturedRequest.url.endsWith("/chat/completions"))
       }))
 
     it.effect("assembles streamed tool args when continuation fragments have function.name: null", () =>
@@ -2615,15 +2614,15 @@ describe("OpenAiLanguageModel", () => {
 
         const parts = globalThis.Array.from(partsChunk)
         const paramsDeltas = parts.filter((part) => part.type === "tool-params-delta")
-        Assert.greaterThan(paramsDeltas.length, 0)
+        assert.isAbove(paramsDeltas.length, 0)
 
         const toolCall = parts.find((part) => part.type === "tool-call")
-        Assert.defined(toolCall)
+        assert.isDefined(toolCall)
         if (toolCall?.type !== "tool-call") {
           return
         }
-        Assert.strictEquals(toolCall.name, "TestTool")
-        Assert.equals(toolCall.params, { input: "hello" })
+        assert.strictEqual(toolCall.name, "TestTool")
+        assert.deepStrictEqual(toolCall.params, { input: "hello" })
       }))
 
     it.effect("emits reasoning lifecycle parts for delta.reasoning", () =>
@@ -2659,7 +2658,7 @@ describe("OpenAiLanguageModel", () => {
         )
 
         const parts = globalThis.Array.from(partsChunk)
-        Assert.equals(parts.map((part) => part.type), [
+        assert.deepStrictEqual(parts.map((part) => part.type), [
           "response-metadata",
           "reasoning-start",
           "reasoning-delta",
@@ -2675,17 +2674,17 @@ describe("OpenAiLanguageModel", () => {
         const reasoningText = parts
           .flatMap((part) => part.type === "reasoning-delta" ? [part.delta] : [])
           .join("")
-        Assert.strictEquals(reasoningText, "Let me think about this.")
+        assert.strictEqual(reasoningText, "Let me think about this.")
 
         const reasoningIds = parts.flatMap((part) =>
           part.type === "reasoning-start" || part.type === "reasoning-delta" || part.type === "reasoning-end"
             ? [part.id]
             : []
         )
-        Assert.strictEquals(new Set(reasoningIds).size, 1)
+        assert.strictEqual(new Set(reasoningIds).size, 1)
 
         const textIds = parts.flatMap((part) => part.type === "text-start" ? [part.id] : [])
-        Assert.notStrictEquals(reasoningIds[0], textIds[0])
+        assert.notStrictEqual(reasoningIds[0], textIds[0])
       }))
 
     it.effect("emits reasoning lifecycle parts for delta.reasoning_content", () =>
@@ -2718,7 +2717,7 @@ describe("OpenAiLanguageModel", () => {
         )
 
         const parts = globalThis.Array.from(partsChunk)
-        Assert.equals(parts.map((part) => part.type), [
+        assert.deepStrictEqual(parts.map((part) => part.type), [
           "response-metadata",
           "reasoning-start",
           "reasoning-delta",
@@ -2732,7 +2731,7 @@ describe("OpenAiLanguageModel", () => {
         const reasoningText = parts
           .flatMap((part) => part.type === "reasoning-delta" ? [part.delta] : [])
           .join("")
-        Assert.strictEquals(reasoningText, "Thinking...")
+        assert.strictEqual(reasoningText, "Thinking...")
       }))
 
     it.effect("closes an open reasoning part at stream end", () =>
@@ -2762,7 +2761,7 @@ describe("OpenAiLanguageModel", () => {
         )
 
         const parts = globalThis.Array.from(partsChunk)
-        Assert.equals(parts.map((part) => part.type), [
+        assert.deepStrictEqual(parts.map((part) => part.type), [
           "response-metadata",
           "reasoning-start",
           "reasoning-delta",
@@ -2796,13 +2795,13 @@ describe("OpenAiLanguageModel", () => {
           Effect.provide(layer)
         )
 
-        Assert.defined(capturedRequest)
+        assert.isDefined(capturedRequest)
         if (capturedRequest === undefined) return
 
         const requestBody = yield* getRequestBody(capturedRequest)
-        Assert.strictEquals(requestBody.fileIdPrefixes, undefined)
-        Assert.strictEquals(requestBody.strictJsonSchema, undefined)
-        Assert.strictEquals(requestBody.temperature, 0.5)
+        assert.strictEqual(requestBody.fileIdPrefixes, undefined)
+        assert.strictEqual(requestBody.strictJsonSchema, undefined)
+        assert.strictEqual(requestBody.temperature, 0.5)
       }))
   })
 })
@@ -2958,8 +2957,8 @@ const decodeToolParamsFromStream = (
 ): Record<string, unknown> => {
   const start = parts.find((part) => part.type === "tool-params-start" && part.id === toolCallId)
   const end = parts.find((part) => part.type === "tool-params-end" && part.id === toolCallId)
-  Assert.defined(start)
-  Assert.defined(end)
+  assert.isDefined(start)
+  assert.isDefined(end)
 
   const deltas = parts
     .filter((part) => part.type === "tool-params-delta" && part.id === toolCallId)

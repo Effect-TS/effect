@@ -1,7 +1,6 @@
 import * as JsonSchemaGenerator from "@effect/openapi-generator/JsonSchemaGenerator"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, expect, it } from "@effect/vitest"
 import * as Schema from "effect/Schema"
-import { Assert } from "effect/testing"
 import { withGeneratedModule } from "../../../effect/test/utils/generatedModule.ts"
 
 describe("JsonSchemaGenerator", () => {
@@ -10,12 +9,9 @@ describe("JsonSchemaGenerator", () => {
     generator.addSchema("A", { type: "string" })
     const definitions = {}
     const result = generator.generate("openapi-3.1", definitions, false)
-    Assert.strictEquals(
-      result,
-      `export type A = string
+    expect(result).toBe(`export type A = string
 export const A = Schema.String
-`
-    )
+`)
   })
 
   it("schema & definitions", () => {
@@ -25,14 +21,11 @@ export const A = Schema.String
       B: { type: "string" }
     }
     const result = generator.generate("openapi-3.1", definitions, false)
-    Assert.strictEquals(
-      result,
-      `export type B = string
+    expect(result).toBe(`export type B = string
 export const B = Schema.String.annotate({ "identifier": "B" })
 export type A = B
 export const A = B
-`
-    )
+`)
   })
 
   it("onEnter strips specified keys", () => {
@@ -46,12 +39,9 @@ export const A = B
         return out
       }
     })
-    Assert.strictEquals(
-      result,
-      `export type A = string
+    expect(result).toBe(`export type A = string
 export const A = Schema.String.annotate({ "description": "desc" })
-`
-    )
+`)
   })
 
   it("default preserves all annotations", () => {
@@ -59,12 +49,9 @@ export const A = Schema.String.annotate({ "description": "desc" })
     generator.addSchema("A", { type: "string", description: "desc", examples: ["ex"] })
     const definitions = {}
     const result = generator.generate("openapi-3.1", definitions, false)
-    Assert.strictEquals(
-      result,
-      `export type A = string
+    expect(result).toBe(`export type A = string
 export const A = Schema.String.annotate({ "description": "desc", "examples": ["ex"] })
-`
-    )
+`)
   })
 
   it("omits examples with excess properties on closed objects while retaining valid examples", () => {
@@ -76,7 +63,7 @@ export const A = Schema.String.annotate({ "description": "desc", "examples": ["e
       examples: [{ value: "valid" }, { value: "invalid", extra: true }]
     })
 
-    Assert.strictEquals(
+    assert.strictEqual(
       generator.generate("openapi-3.1", {}, false),
       `export type A = { readonly "value"?: string }
 export const A = Schema.Struct({ "value": Schema.optionalKey(Schema.String) }).annotate({ "examples": [{ "value": "valid" }] })
@@ -124,7 +111,7 @@ export const A = Schema.Struct({ "value": Schema.optionalKey(Schema.String) }).a
 
       const result = generator.generate("openapi-3.1", definitions, false)
 
-      Assert.includes(result, expected)
+      expect(result).toContain(expected)
     })
   }
 
@@ -142,7 +129,7 @@ export const A = Schema.Struct({ "value": Schema.optionalKey(Schema.String) }).a
     const result = generator.generate("openapi-3.1", definitions, false)
 
     // The closed outer object forbids the properties required by both branches.
-    Assert.includes(result, "export const Choice = Schema.Never")
+    expect(result).toContain("export const Choice = Schema.Never")
   })
 
   it("generateHttpApi emits explicit type and const declarations", () => {
@@ -161,18 +148,12 @@ export const A = Schema.Struct({ "value": Schema.optionalKey(Schema.String) }).a
 
     const result = generator.generateHttpApi("openapi-3.1", {})
 
-    Assert.includes(
-      result,
-      `export type A = string
-export const A = Schema.String`
-    )
-    Assert.includes(
-      result,
-      `export type B = { readonly "id": string }
-export const B = Schema.Struct({ "id": Schema.String })`
-    )
-    Assert.notIncludes(result, "Schema.Class<")
-    Assert.notIncludes(result, "Schema.Opaque<")
+    expect(result).toContain(`export type A = string
+export const A = Schema.String`)
+    expect(result).toContain(`export type B = { readonly "id": string }
+export const B = Schema.Struct({ "id": Schema.String })`)
+    expect(result).not.toContain("Schema.Class<")
+    expect(result).not.toContain("Schema.Opaque<")
   })
 
   it("recursive schema", () => {
@@ -200,14 +181,11 @@ export const B = Schema.Struct({ "id": Schema.String })`
       }
     }
     const result = generator.generate("openapi-3.1", definitions, false)
-    Assert.strictEquals(
-      result,
-      `export type B = { readonly "name": string, readonly "children": globalThis.ReadonlyArray<B> }
+    expect(result).toBe(`export type B = { readonly "name": string, readonly "children": globalThis.ReadonlyArray<B> }
 export const B = Schema.Struct({ "name": Schema.String, "children": Schema.Array(Schema.suspend((): Schema.Codec<B> => B)) }).annotate({ "identifier": "B" })
 export type A = B
 export const A = B
-`
-    )
+`)
   })
 
   it("initializes mutually recursive definitions", async () => {
@@ -242,8 +220,8 @@ export const A = B
       "import * as Schema from \"effect/Schema\"\n" + result,
       ({ A }) => {
         const value = { sriov: { vfs: [{ sriov: { vfs: [] } }] } }
-        Assert.equals(Schema.decodeUnknownSync(A)(value), value)
-        Assert.isFalse(Schema.is(A)({ sriov: { vfs: [1] } }))
+        assert.deepStrictEqual(Schema.decodeUnknownSync(A)(value), value)
+        assert.isFalse(Schema.is(A)({ sriov: { vfs: [1] } }))
       }
     )
   })
@@ -296,8 +274,8 @@ export const A = B
         "import * as Schema from \"effect/Schema\"\n" + source,
         ({ A }) => {
           const value = { errors: { path: { field: "a" } } }
-          Assert.equals(Schema.decodeUnknownSync(A)(value), value)
-          Assert.isFalse(Schema.is(A)({ errors: { path: { field: 1 } } }))
+          assert.deepStrictEqual(Schema.decodeUnknownSync(A)(value), value)
+          assert.isFalse(Schema.is(A)({ errors: { path: { field: 1 } } }))
         }
       )
     }

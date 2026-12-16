@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Cause, Clock, Deferred, Effect, Exit, Fiber, Layer, Schema, type Scope } from "effect"
-import { Assert } from "effect/testing"
 import { type Component, Mount } from "effect/ui"
 import { BrowserHost, Html, HtmlCommand, HtmlSubscription } from "effect/ui/html"
 import { HtmlLocator, HtmlPlay, TestHtmlHost } from "effect/ui/html/testing"
@@ -214,12 +213,12 @@ const Keys = Html.component({
 })
 
 const assertCaller = (exit: Exit.Exit<unknown, unknown>, before: Error) => {
-  if (Exit.isSuccess(exit)) return Assert.fail("Expected a failure")
+  if (Exit.isSuccess(exit)) return assert.fail("Expected a failure")
   const error = Cause.squash(exit.cause)
-  Assert.instanceOf(error, Error)
+  assert.instanceOf(error, Error)
   const line = Number(before.stack?.match(/HtmlPlay\.test\.ts:(\d+)/)?.[1])
   const first = error.stack?.split("\n").find((frame) => frame.trimStart().startsWith("at "))
-  Assert.includes(first!, `HtmlPlay.test.ts:${line + 1}:`)
+  assert.include(first, `HtmlPlay.test.ts:${line + 1}:`)
 }
 
 describe("HtmlPlay", () => {
@@ -228,7 +227,7 @@ describe("HtmlPlay", () => {
       const before = new Error()
       const make = HtmlPlay.make(Fields, {})
       const exit = yield* Effect.exit(play(Effect.flatMap(make, (p) => p.click("Quiet"))))
-      Assert.match(Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "", /the last click produced no message/)
+      assert.match(Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "", /the last click produced no message/)
       assertCaller(exit, before)
     }))
 
@@ -253,17 +252,17 @@ describe("HtmlPlay", () => {
         yield* p.expect(log).toHaveText(browser!)
         yield* p.click("Tab 2")
         const stale = yield* Effect.exit(p.expect(tab("Tab 1")).toBeFocused())
-        Assert.match(
+        assert.match(
           Exit.isFailure(stale) ? Cause.pretty(stale.cause) : "",
           /Tab 2/
         )
         const unfocusable = yield* Effect.exit(p.focus(log))
-        Assert.match(
+        assert.match(
           Exit.isFailure(unfocusable) ? Cause.pretty(unfocusable.cause) : "",
           /focusable/
         )
       }))
-      Assert.strictEquals(
+      assert.strictEqual(
         browser,
         "focus:0|next|doc:ArrowRight|focus:1|found:true"
       )
@@ -275,7 +274,7 @@ describe("HtmlPlay", () => {
       const go = HtmlLocator.role("button", { name: "Go" })
       yield* p.click("Go")
       yield* p.click(HtmlLocator.role("textbox", { name: "Name" }))
-      Assert.equals(p.root.model()?.log, ["button:false", "name:true"])
+      assert.deepStrictEqual(p.root.model()?.log, ["button:false", "name:true"])
       yield* p.click("Quiet")
       yield* p.expectIgnored()
       for (
@@ -285,7 +284,7 @@ describe("HtmlPlay", () => {
         ]
       ) {
         const exit = yield* Effect.exit(p.focus(locator))
-        Assert.match(
+        assert.match(
           Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "",
           /focusable/
         )
@@ -299,7 +298,7 @@ describe("HtmlPlay", () => {
       p.root.send("on")
       yield* TestHost.settle
       const lost = yield* Effect.exit(p.expect(go).toBeFocused())
-      Assert.match(
+      assert.match(
         Exit.isFailure(lost) ? Cause.pretty(lost.cause) : "",
         /nothing has focus/
       )
@@ -313,7 +312,7 @@ describe("HtmlPlay", () => {
       yield* p.press("Enter")
       yield* p.focus(HtmlLocator.role("button", { name: "Inside" }))
       yield* p.press("b")
-      Assert.equals(p.root.model()?.log, [
+      assert.deepStrictEqual(p.root.model()?.log, [
         "cap:a",
         "el:a",
         "doc:a:400:false",
@@ -363,10 +362,10 @@ describe("HtmlPlay", () => {
       yield* p.click(rename)
       yield* p.expect(HtmlLocator.label("Name")).toBeFocused()
       yield* p.press("a")
-      Assert.equals(p.root.model()?.keys, ["a"])
+      assert.deepStrictEqual(p.root.model()?.keys, ["a"])
       yield* p.click(HtmlLocator.role("button", { name: "Done" }))
       yield* p.expect(rename).toBeFocused()
-      Assert.equals(p.root.model()?.events, [
+      assert.deepStrictEqual(p.root.model()?.events, [
         "rename:focus",
         "rename:blur",
         "name:focus",
@@ -465,16 +464,16 @@ describe("HtmlPlay", () => {
         const root = yield* TestHost.mount(Mounted, {})
         const host = yield* TestHtmlHost.TestHtmlHost
         yield* TestHost.settle
-        Assert.isUndefined(host.activeElement())
+        assert.isUndefined(host.activeElement())
         root.send("focus")
         yield* TestHost.settle
-        Assert.strictEquals(host.activeElement()?.tag, "button")
+        assert.strictEqual(host.activeElement()?.tag, "button")
         root.send("open")
         yield* TestHost.settle
-        Assert.strictEquals(host.activeElement()?.attrs["aria-label"], "Later")
+        assert.strictEqual(host.activeElement()?.attrs["aria-label"], "Later")
         root.send("close")
         yield* TestHost.settle
-        Assert.strictEquals(host.activeElement()?.tag, "button")
+        assert.strictEqual(host.activeElement()?.tag, "button")
       }).pipe(
         Effect.scoped,
         Effect.provide(Layer.merge(TestHost.layer(), TestHtmlHost.layer()))
@@ -518,7 +517,7 @@ describe("HtmlPlay", () => {
         ]
       ) {
         const exit = yield* Effect.exit(step)
-        Assert.match(
+        assert.match(
           Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "",
           /is inert/
         )
@@ -568,7 +567,7 @@ describe("HtmlPlay", () => {
           `${browser}|toggle:open|toggle:closed`
         )
       }))
-      Assert.strictEquals(
+      assert.strictEqual(
         browser,
         "zip:10001|key:Enter+shift|agree:true|submit:zip=10001&agree=on&via=go"
       )
@@ -586,7 +585,7 @@ describe("HtmlPlay", () => {
         }) as HTMLInputElement
         note.focus()
         await frame()
-        Assert.strictEquals(zip.value, "old")
+        assert.strictEqual(zip.value, "old")
         HtmlLocator.type(note, "hi")
         HtmlLocator.click(HtmlLocator.getByRole(app, "radio", { name: "M" }))
         HtmlLocator.click(
@@ -609,7 +608,7 @@ describe("HtmlPlay", () => {
         yield* checkout.click("Fill")
         yield* checkout.expect(log).toHaveText(browser!)
       }))
-      Assert.strictEquals(
+      assert.strictEqual(
         browser,
         "note:hi|size:m|stopped|fill|submit:zip=old&note=hi&size=m"
       )
@@ -641,7 +640,7 @@ describe("HtmlPlay", () => {
       yield* toolbar.click("Actions")
       yield* toolbar.expect(Locator.tag("p")).toHaveText("open")
       const exit = yield* Effect.exit(toolbar.expectIgnored())
-      Assert.match(
+      assert.match(
         Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "",
         /produced a message/
       )
@@ -752,7 +751,7 @@ describe("HtmlPlay", () => {
       const before = new Error()
       const exit = yield* Effect.exit(p.click("Unhandled"))
       assertCaller(exit, before)
-      Assert.match(
+      assert.match(
         Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "",
         /nothing handles "click"/
       )
@@ -840,11 +839,11 @@ describe("HtmlPlay", () => {
       const start = yield* Clock.currentTimeMillis
       const p = yield* HtmlPlay.make(Shortcuts, {})
       yield* p.press("ArrowUp")
-      Assert.strictEquals(p.root.text(), "ArrowUp")
-      Assert.strictEquals(yield* Clock.currentTimeMillis, start)
+      assert.strictEqual(p.root.text(), "ArrowUp")
+      assert.strictEqual(yield* Clock.currentTimeMillis, start)
       const quiet = yield* HtmlPlay.make(Checkout, {})
       const missing = yield* Effect.exit(quiet.press("a"))
-      Assert.match(
+      assert.match(
         Exit.isFailure(missing) ? Cause.pretty(missing.cause) : "",
         /nothing listens for "keydown"/
       )
@@ -863,8 +862,8 @@ describe("HtmlPlay", () => {
       yield* Deferred.succeed(props, {})
       const [first, second] = yield* Fiber.joinAll(runs)
       yield* first!.press("a")
-      Assert.strictEquals(first!.root.text(), "a")
-      Assert.strictEquals(second!.root.text(), "")
+      assert.strictEqual(first!.root.text(), "a")
+      assert.strictEqual(second!.root.text(), "")
     }).pipe(play))
 
   it.effect("keySequences keeps its prefix across updates, and drops it when the key switches to shortcuts", () =>
@@ -940,9 +939,9 @@ describe("HtmlPlay", () => {
       const p = yield* HtmlPlay.make(Pair, {})
       const exit = yield* Effect.exit(p.mounted(Focus, "BUTTON"))
       const failure = Exit.isFailure(exit) ? Cause.pretty(exit.cause) : ""
-      Assert.match(failure, /Counter\[a\].*Counter\[b\]/)
+      assert.match(failure, /Counter\[a\].*Counter\[b\]/)
       const expectExit = yield* Effect.exit(p.expectMount(Focus()))
-      Assert.isExitFailure(expectExit)
+      assert.isTrue(Exit.isFailure(expectExit))
       yield* p.expectMount(HtmlLocator.role("button", { name: "a" }), Focus())
       yield* p.mounted(
         HtmlLocator.role("button", { name: "b" }),

@@ -2,7 +2,7 @@ import { describe, it } from "@effect/vitest"
 import { ByteSize, Effect, ErrorReporter, FileSystem, identity, Path, Schema, Sink, Stream, Unify } from "effect"
 import { HttpClientRequest, HttpIncomingMessage, HttpServerRequest, Multipart, MultipartParser } from "effect/http"
 import * as HttpServerRespondable from "effect/http/HttpServerRespondable"
-import { Assert } from "effect/testing"
+import { deepStrictEqual, notStrictEqual, strictEqual } from "node:assert"
 
 describe("Multipart", () => {
   it.effect("schemaJson applies a JSON reviver", () =>
@@ -11,7 +11,7 @@ describe("Multipart", () => {
         reviver: (key, value) => key === "value" ? "revived" : value
       })({ json: "{\"value\":\"original\"}" }, "json")
 
-      Assert.equals(decoded, { value: "revived" })
+      deepStrictEqual(decoded, { value: "revived" })
     }))
 
   it.effect("parses fields and streams file content as stream parts", () =>
@@ -42,12 +42,12 @@ describe("Multipart", () => {
         Stream.runCollect
       )
 
-      Assert.equals(parts, [
+      deepStrictEqual(parts, [
         ["foo", "bar"],
         ["test", "ing"],
         ["foo.txt", "A".repeat(1024 * 1024)]
       ])
-      Assert.equals(
+      deepStrictEqual(
         streamed.map((part) => [Multipart.isPart(part), Multipart.isStreamPart(part)]),
         [[true, true], [true, true], [true, true]]
       )
@@ -78,7 +78,7 @@ describe("Multipart", () => {
         Stream.runCollect
       )
 
-      Assert.equals(contents, [encoder.encode("abcdef")])
+      deepStrictEqual(contents, [encoder.encode("abcdef")])
     }))
 
   it.live("emits a field buffered while reading a file without pulling more input", () =>
@@ -113,7 +113,7 @@ describe("Multipart", () => {
         Effect.timeout("2 seconds")
       )
 
-      Assert.equals(parts, [
+      deepStrictEqual(parts, [
         ["file", "file contents"],
         ["description", "test file"]
       ])
@@ -140,7 +140,7 @@ describe("Multipart", () => {
         Stream.runCollect
       )
 
-      Assert.equals(parts, [["file", "日本語.txt"]])
+      deepStrictEqual(parts, [["file", "日本語.txt"]])
     }))
 
   it.effect("fails when a limit is exceeded even if the whole body arrives in one chunk", () =>
@@ -161,8 +161,8 @@ describe("Multipart", () => {
         Effect.flip
       )
 
-      Assert.strictEquals(error._tag, "MultipartError")
-      Assert.strictEquals(error.reason._tag, "TooManyParts")
+      strictEqual(error._tag, "MultipartError")
+      strictEqual(error.reason._tag, "TooManyParts")
     }))
 
   it.effect("propagates FileTooLarge after a file exceeds the limit mid-stream", () =>
@@ -196,9 +196,9 @@ describe("Multipart", () => {
         Effect.flip
       )
 
-      Assert.strictEquals(fileParts, 1)
-      Assert.strictEquals(error._tag, "MultipartError")
-      Assert.strictEquals(error.reason._tag, "FileTooLarge")
+      strictEqual(fileParts, 1)
+      strictEqual(error._tag, "MultipartError")
+      strictEqual(error.reason._tag, "FileTooLarge")
     }))
 
   it.effect("propagates BodyTooLarge after the total size limit is exceeded mid-file", () =>
@@ -232,9 +232,9 @@ describe("Multipart", () => {
         Effect.flip
       )
 
-      Assert.strictEquals(fileParts, 1)
-      Assert.strictEquals(error._tag, "MultipartError")
-      Assert.strictEquals(error.reason._tag, "BodyTooLarge")
+      strictEqual(fileParts, 1)
+      strictEqual(error._tag, "MultipartError")
+      strictEqual(error.reason._tag, "BodyTooLarge")
     }))
 
   const activeFileParts = (error: Multipart.MultipartError) =>
@@ -265,8 +265,8 @@ describe("Multipart", () => {
         Effect.flip
       )
 
-      Assert.strictEquals(bytesRead, 5)
-      Assert.strictEquals(error, upstreamError)
+      strictEqual(bytesRead, 5)
+      strictEqual(error, upstreamError)
     }))
 
   it.live("preserves upstream failure when collecting an active file with contentEffect", () =>
@@ -283,7 +283,7 @@ describe("Multipart", () => {
         Effect.flip
       )
 
-      Assert.strictEquals(error, upstreamError)
+      strictEqual(error, upstreamError)
     }))
 
   it.live("preserves the upstream error cause when persisting an active file", () =>
@@ -311,8 +311,8 @@ describe("Multipart", () => {
         Effect.flip
       )
 
-      Assert.strictEquals(bytesWritten, 5)
-      Assert.strictEquals(error, upstreamError)
+      strictEqual(bytesWritten, 5)
+      strictEqual(error, upstreamError)
     }))
 
   it.effect("propagates Parse when the body ends mid-file", () =>
@@ -343,9 +343,9 @@ describe("Multipart", () => {
         Effect.flip
       )
 
-      Assert.strictEquals(fileParts, 1)
-      Assert.strictEquals(error._tag, "MultipartError")
-      Assert.strictEquals(error.reason._tag, "Parse")
+      strictEqual(fileParts, 1)
+      strictEqual(error._tag, "MultipartError")
+      strictEqual(error.reason._tag, "Parse")
     }))
 
   it.each<{
@@ -398,8 +398,8 @@ describe("Multipart", () => {
     parser.write(encoder.encode(part("a") + part("b") + part("c") + part("d") + `--${boundary}--\r\n`))
     parser.end()
 
-    Assert.equals(errors, [{ _tag: "ReachedLimit", limit }])
-    Assert.equals(fields, expectedFields)
+    deepStrictEqual(errors, [{ _tag: "ReachedLimit", limit }])
+    deepStrictEqual(fields, expectedFields)
   })
 
   it.each<{
@@ -464,7 +464,7 @@ describe("Multipart", () => {
     )
     parser.end()
 
-    Assert.equals(events, expected)
+    deepStrictEqual(events, expected)
   })
 
   it("parses tabs in quoted Content-Type parameters", () => {
@@ -491,7 +491,7 @@ describe("Multipart", () => {
     )
     parser.end()
 
-    Assert.equals(events, [["text/plain", "a\tb\tc"]])
+    deepStrictEqual(events, [["text/plain", "a\tb\tc"]])
   })
 
   it("handles the final boundary delimiter split between the trailing hyphens", () => {
@@ -521,11 +521,11 @@ describe("Multipart", () => {
 
     parser.write(encoder.encode(`${body}\r\n--${boundary}-`))
     parser.write(encoder.encode("-\r\n"))
-    Assert.strictEquals(done, true)
+    strictEqual(done, true)
     parser.end()
 
-    Assert.equals(fields, [["field", "value"]])
-    Assert.equals(errors, [])
+    deepStrictEqual(fields, [["field", "value"]])
+    deepStrictEqual(errors, [])
   })
 
   it.effect("returns distinct persisted file paths as non-stream parts", () =>
@@ -551,12 +551,12 @@ describe("Multipart", () => {
       )
       const first = (persisted.first as Array<Multipart.PersistedFile>)[0]
       const second = (persisted.second as Array<Multipart.PersistedFile>)[0]
-      Assert.isTrue(Multipart.isPersistedFile(first))
-      Assert.strictEquals(Multipart.isPart(first), true)
-      Assert.strictEquals(Multipart.isStreamPart(first), false)
-      Assert.strictEquals(first.path, "/tmp/audit/same.txt")
-      Assert.notStrictEquals(first.path, second.path)
-      Assert.equals(writes, [first.path, second.path])
+      strictEqual(Multipart.isPersistedFile(first), true)
+      strictEqual(Multipart.isPart(first), true)
+      strictEqual(Multipart.isStreamPart(first), false)
+      strictEqual(first.path, "/tmp/audit/same.txt")
+      notStrictEqual(first.path, second.path)
+      deepStrictEqual(writes, [first.path, second.path])
     }))
 
   it.effect("persists dot and long multi-byte file names inside the temporary directory", () =>
@@ -583,11 +583,11 @@ describe("Multipart", () => {
       )
       const files = persisted.file as Array<Multipart.PersistedFile>
       const path = yield* Path.Path.pipe(Effect.provide(Path.layer))
-      Assert.equals(files.map((file) => file.name), names)
-      Assert.isTrue(files[2].path.endsWith(".pdf"))
+      deepStrictEqual(files.map((file) => file.name), names)
+      strictEqual(files[2].path.endsWith(".pdf"), true)
       for (const file of files) {
-        Assert.strictEquals(path.dirname(file.path), "/tmp/audit")
-        Assert.strictEquals(new TextEncoder().encode(path.basename(file.path)).length <= 128, true)
+        strictEqual(path.dirname(file.path), "/tmp/audit")
+        strictEqual(new TextEncoder().encode(path.basename(file.path)).length <= 128, true)
       }
     }))
 
@@ -606,15 +606,15 @@ describe("Multipart", () => {
         const error = Multipart.MultipartError.fromReason(reason)
         const response = yield* HttpServerRespondable.toResponse(error)
 
-        Assert.strictEquals(response.status, status)
-        Assert.isTrue(ErrorReporter.isIgnored(error))
+        strictEqual(response.status, status)
+        strictEqual(ErrorReporter.isIgnored(error), true)
       }
     }))
 
   describe("FileSchema", () => {
     it("toJsonSchema", () => {
       const document = Schema.toJsonSchemaDocument(Multipart.PersistedFileSchema)
-      Assert.equals(document, {
+      deepStrictEqual(document, {
         dialect: "draft-2020-12",
         schema: {
           "type": "object",
@@ -642,8 +642,8 @@ describe("Multipart", () => {
   })
 
   it("identifies multipart errors", () => {
-    Assert.isTrue(Multipart.isMultipartError(Multipart.MultipartError.fromReason("Parse")))
-    Assert.isFalse(Multipart.isMultipartError({ _tag: "MultipartError" }))
-    Assert.isFalse(Multipart.isMultipartError(null))
+    strictEqual(Multipart.isMultipartError(Multipart.MultipartError.fromReason("Parse")), true)
+    strictEqual(Multipart.isMultipartError({ _tag: "MultipartError" }), false)
+    strictEqual(Multipart.isMultipartError(null), false)
   })
 })

@@ -1,7 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
-import { Assert } from "effect/testing"
 import {
   assertNoErrors,
   declaration,
@@ -37,14 +36,14 @@ describe("Generator mapping", () => {
         assertNoErrors(generated)
         const shared = generated.file("schema.graphql.ts")
         for (const name of ["GitObjectID", "datetime", "uri"]) {
-          Assert.strictEquals(declaration(shared, name), `export const ${name} = Schema.Json`)
+          assert.strictEqual(declaration(shared, name), `export const ${name} = Schema.Json`)
         }
       }
       const overrideShared = overridden.file("schema.graphql.ts")
-      Assert.match(declaration(overrideShared, "DateTime"), /^export const DateTime = \w+\.Timestamp$/)
-      Assert.match(declaration(overrideShared, "URI"), /^export const URI = \w+\.Url$/)
+      assert.match(declaration(overrideShared, "DateTime"), /^export const DateTime = \w+\.Timestamp$/)
+      assert.match(declaration(overrideShared, "URI"), /^export const URI = \w+\.Url$/)
       const shared = defaults.file("schema.graphql.ts")
-      Assert.equals({
+      assert.deepStrictEqual({
         DateTime: declaration(shared, "DateTime"),
         URI: declaration(shared, "URI"),
         warnings: [defaults, overridden].map((generated) => warnings(generated).map(({ message }) => message))
@@ -65,8 +64,8 @@ describe("Generator mapping", () => {
       })
       assertNoErrors(generated)
       const ops = generated.file("src/ops.graphql.ts")
-      Assert.strictEquals(member(ops, "first"), "Schema.optional(Shared.Int)")
-      Assert.equals(docOf(ops, "first"), ["@default 20"])
+      assert.strictEqual(member(ops, "first"), "Schema.optional(Shared.Int)")
+      assert.deepStrictEqual(docOf(ops, "first"), ["@default 20"])
     }).pipe(Effect.provide(NodeServices.layer)))
 
   it.effect("a recursive input object is a Codec, with an Encoded type when a field may transform", () =>
@@ -83,7 +82,7 @@ describe("Generator mapping", () => {
       }, { schema: "./schema.graphql", documents: ["src/*.graphql"], scalars: { Stamp: "./scalars.ts#Stamp" } })
       assertNoErrors(generated)
       const shared = generated.file("schema.graphql.ts")
-      Assert.equals({
+      assert.deepStrictEqual({
         Tree: declaration(shared, "Tree"),
         Dated: declaration(shared, "Dated"),
         unused: shared.includes("Unused")
@@ -92,10 +91,7 @@ describe("Generator mapping", () => {
         Dated: "export const Dated: Schema.Codec<Dated, DatedEncoded> = Schema.Struct({",
         unused: false
       })
-      Assert.includes(
-        shared,
-        "export interface DatedEncoded {\n  readonly at?: typeof Stamp.Encoded | null | undefined"
-      )
+      assert.include(shared, "export interface DatedEncoded {\n  readonly at?: typeof Stamp.Encoded | null | undefined")
     }).pipe(Effect.provide(NodeServices.layer)))
 
   it.effect("a scalars entry overrides a built-in", () =>
@@ -105,15 +101,15 @@ describe("Generator mapping", () => {
         { ...taskConfig, scalars: { ID: "./scalars.ts#NodeId" } }
       )
       assertNoErrors(generated)
-      Assert.match(declaration(generated.file("schema/app.graphql.ts"), "ID"), /^export const ID = \w+\.NodeId$/)
+      assert.match(declaration(generated.file("schema/app.graphql.ts"), "ID"), /^export const ID = \w+\.NodeId$/)
     }).pipe(Effect.provide(NodeServices.layer)))
 
   it.effect("the shared module defaults to the schema's name and directory", () =>
     Effect.gen(function*() {
       const generated = yield* generateTasks({ "src/ops.graphql": "query Tasks { tasks { id } }" })
       assertNoErrors(generated)
-      Assert.equals(generated.paths, ["schema/app.graphql.ts", "src/ops.graphql.ts"])
-      Assert.match(generated.file("src/ops.graphql.ts"), /^import \* as Shared from "\.\.\/schema\/app\.graphql\.ts"$/m)
+      assert.deepStrictEqual(generated.paths, ["schema/app.graphql.ts", "src/ops.graphql.ts"])
+      assert.match(generated.file("src/ops.graphql.ts"), /^import \* as Shared from "\.\.\/schema\/app\.graphql\.ts"$/m)
     }).pipe(Effect.provide(NodeServices.layer)))
 
   it.effect("a relative scalar module with an extension other than .ts or .js is imported as written", () =>
@@ -123,7 +119,7 @@ describe("Generator mapping", () => {
         { ...taskConfig, scalars: { Timestamp: "./scalars.mjs#Timestamp" } }
       )
       assertNoErrors(generated)
-      Assert.match(generated.file("schema/app.graphql.ts"), /^import \* as \w+ from "\.\.\/scalars\.mjs"$/m)
+      assert.match(generated.file("schema/app.graphql.ts"), /^import \* as \w+ from "\.\.\/scalars\.mjs"$/m)
     }).pipe(Effect.provide(NodeServices.layer)))
 
   it.effect("importExtension applies to generated and relative scalar modules, not bare specifiers", () =>
@@ -134,8 +130,8 @@ describe("Generator mapping", () => {
       )
       assertNoErrors(generated)
       const shared = generated.file("schema/app.graphql.ts")
-      Assert.match(generated.file("src/ops.graphql.ts"), /^import \* as Shared from "\.\.\/schema\/app\.graphql\.js"$/m)
-      Assert.match(shared, /^import \* as \w+ from "\.\.\/scalars\.js"$/m)
-      Assert.match(shared, /^import \* as \w+ from "@acme\/scalars"$/m)
+      assert.match(generated.file("src/ops.graphql.ts"), /^import \* as Shared from "\.\.\/schema\/app\.graphql\.js"$/m)
+      assert.match(shared, /^import \* as \w+ from "\.\.\/scalars\.js"$/m)
+      assert.match(shared, /^import \* as \w+ from "@acme\/scalars"$/m)
     }).pipe(Effect.provide(NodeServices.layer)))
 })

@@ -1,6 +1,5 @@
 import { DevToolsServer, DevToolsVite } from "@effect/ui-devtools/node"
-import { describe, it } from "@effect/vitest"
-import { Assert } from "effect/testing"
+import { assert, describe, it } from "@effect/vitest"
 import * as Fs from "node:fs/promises"
 import type * as Http from "node:http"
 import * as Net from "node:net"
@@ -23,18 +22,18 @@ export const C = B.pipe(Component.provide(layer))
 describe("DevToolsVite", () => {
   it("accepts updates to a module's exported components", () => {
     const plugin = DevToolsVite.plugin()
-    Assert.equals(plugin.config({}), {
+    assert.deepStrictEqual(plugin.config({}), {
       experimental: { hmrPartialAccept: true }
     })
-    Assert.isUndefined(
+    assert.isUndefined(
       plugin.config({ experimental: { hmrPartialAccept: false } })
     )
     plugin.configResolved({ experimental: { hmrPartialAccept: true } })
     const transform = (code: string, id: string) => plugin.transform.call({ parse: parseAst }, code, id)
     const footer = transform(source, "/src/a.ts")!.code.slice(source.length)
-    Assert.includes(footer, "acceptExports([\"A\",\"Bee\",\"C\"]")
-    Assert.isUndefined(transform(source, "/node_modules/a/a.js"))
-    Assert.isUndefined(transform("export const Model = 1", "/src/b.ts"))
+    assert.include(footer, "acceptExports([\"A\",\"Bee\",\"C\"]")
+    assert.isUndefined(transform(source, "/node_modules/a/a.js"))
+    assert.isUndefined(transform("export const Model = 1", "/src/b.ts"))
   })
 
   it("serves workbench pages under Vite's base when configured", async () => {
@@ -68,26 +67,26 @@ describe("DevToolsVite", () => {
       return { middlewares, transformed, get }
     }
 
-    Assert.strictEquals(serve(DevToolsVite.plugin()).middlewares.length, 0)
+    assert.lengthOf(serve(DevToolsVite.plugin()).middlewares, 0)
 
     const plugin = DevToolsVite.plugin({
       workbench: { cases: "/src/**/*.cases.ts", setup: "/src/styles.css" }
     })
     const server = serve(plugin)
     const page = await server.get("/app/__workbench/TodoItem/saved?bare")
-    Assert.equals(server.transformed, [
+    assert.deepStrictEqual(server.transformed, [
       "/__workbench/TodoItem/saved?bare"
     ])
     const src = page?.match(/<script type="module" src="([^"]+)"/)?.[1]
     const entry = plugin.load(plugin.resolveId(src!)!) ?? ""
-    Assert.includes(entry, "/src/styles.css")
-    Assert.includes(entry, "/src/**/*.cases.ts")
+    assert.include(entry, "/src/styles.css")
+    assert.include(entry, "/src/**/*.cases.ts")
 
-    Assert.isUndefined(await server.get("/__workbench/TodoItem/saved"))
-    Assert.isUndefined(await server.get("/app/about"))
+    assert.isUndefined(await server.get("/__workbench/TodoItem/saved"))
+    assert.isUndefined(await server.get("/app/about"))
 
     const tags = await plugin.transformIndexHtml()
-    Assert.equals(
+    assert.deepStrictEqual(
       tags.filter((tag) => tag.tag === "script").map((tag) => tag.attrs.src),
       ["/app/@effect-ui/devtools", "/app/@effect-ui/hot"]
     )
@@ -119,7 +118,7 @@ describe("DevToolsVite", () => {
           }
         })
       })
-      Assert.strictEquals(response.status, 200)
+      assert.strictEqual(response.status, 200)
       await response.body?.cancel()
     }
     const assertPortFree = (port: number) =>
@@ -161,7 +160,7 @@ describe("DevToolsVite", () => {
         let serverB: Awaited<ReturnType<typeof createServer>> | undefined
         try {
           if (!middlewareMode) await serverA.listen()
-          Assert.includes(
+          assert.include(
             await serverA.transformIndexHtml("/", "<html><head></head></html>"),
             DevToolsServer.url({ port })
           )
@@ -175,11 +174,11 @@ describe("DevToolsVite", () => {
             plugins: [{ ...DevToolsVite.plugin({ port }), apply: "serve" }]
           })
           if (!middlewareMode) await serverB.listen()
-          Assert.notIncludes(
+          assert.notInclude(
             await serverB.transformIndexHtml("/", "<html><head></head></html>"),
             DevToolsServer.url({ port })
           )
-          Assert.isTrue(
+          assert.isTrue(
             warningsB.some((message) => message.includes("could not start on " + DevToolsServer.url({ port }))),
             "second server should warn on port conflict"
           )
@@ -187,12 +186,12 @@ describe("DevToolsVite", () => {
           await serverA.environments.ssr.transformRequest("/@effect-ui/hot")
           await serverA.restart()
           await serverA.environments.ssr.transformRequest("/@effect-ui/hot")
-          Assert.strictEquals(instances, 2)
-          Assert.includes(
+          assert.strictEqual(instances, 2)
+          assert.include(
             await serverA.transformIndexHtml("/", "<html><head></head></html>"),
             DevToolsServer.url({ port })
           )
-          Assert.notIncludes(
+          assert.notInclude(
             await serverB.transformIndexHtml("/", "<html><head></head></html>"),
             DevToolsServer.url({ port })
           )

@@ -1,3 +1,4 @@
+import { assert as runtimeAssert } from "@effect/vitest"
 import * as Cause from "effect/Cause"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
@@ -7,7 +8,7 @@ import { pipe } from "effect/Function"
 import * as Hash from "effect/Hash"
 import * as Option from "effect/Option"
 import * as Result from "effect/Result"
-import { Assert } from "effect/testing"
+import assert from "node:assert/strict"
 import { inspect } from "node:util"
 import { describe, it } from "vitest"
 
@@ -18,124 +19,124 @@ describe("Cause", () => {
       _id: "Cause",
       reasons: [{ _tag: "Fail", error: "boom" }, { _tag: "Die", defect: "bad" }]
     }
-    Assert.equals(cause.toJSON(), json)
-    Assert.strictEquals(JSON.stringify(cause), JSON.stringify(json))
-    Assert.strictEquals(inspect(cause), inspect(json))
+    runtimeAssert.deepStrictEqual(cause.toJSON(), json)
+    runtimeAssert.strictEqual(JSON.stringify(cause), JSON.stringify(json))
+    runtimeAssert.strictEqual(inspect(cause), inspect(json))
   })
 
   describe("TypeId", () => {
     it("is a string constant", () => {
-      Assert.strictEquals(Cause.TypeId, "~effect/Cause")
+      assert.strictEqual(Cause.TypeId, "~effect/Cause")
     })
   })
 
   describe("ReasonTypeId", () => {
     it("is a string constant", () => {
-      Assert.strictEquals(Cause.ReasonTypeId, "~effect/Cause/Reason")
+      assert.strictEqual(Cause.ReasonTypeId, "~effect/Cause/Reason")
     })
   })
 
   describe("isCause", () => {
     it("returns true for Cause values", () => {
-      Assert.isTrue(Cause.isCause(Cause.empty))
-      Assert.isTrue(Cause.isCause(Cause.fail("error")))
-      Assert.isTrue(Cause.isCause(Cause.die("defect")))
-      Assert.isTrue(Cause.isCause(Cause.interrupt(1)))
+      assert.strictEqual(Cause.isCause(Cause.empty), true)
+      assert.strictEqual(Cause.isCause(Cause.fail("error")), true)
+      assert.strictEqual(Cause.isCause(Cause.die("defect")), true)
+      assert.strictEqual(Cause.isCause(Cause.interrupt(1)), true)
     })
 
     it("returns false for non-Cause values", () => {
-      Assert.isFalse(Cause.isCause(null))
-      Assert.isFalse(Cause.isCause(undefined))
-      Assert.isFalse(Cause.isCause("string"))
-      Assert.isFalse(Cause.isCause(42))
-      Assert.isFalse(Cause.isCause({}))
-      Assert.isFalse(Cause.isCause([]))
+      assert.strictEqual(Cause.isCause(null), false)
+      assert.strictEqual(Cause.isCause(undefined), false)
+      assert.strictEqual(Cause.isCause("string"), false)
+      assert.strictEqual(Cause.isCause(42), false)
+      assert.strictEqual(Cause.isCause({}), false)
+      assert.strictEqual(Cause.isCause([]), false)
     })
   })
 
   describe("isReason", () => {
     it("returns true for Reason values", () => {
-      Assert.isTrue(Cause.isReason(Cause.makeFailReason("error")))
-      Assert.isTrue(Cause.isReason(Cause.makeDieReason("defect")))
-      Assert.isTrue(Cause.isReason(Cause.makeInterruptReason(1)))
+      assert.strictEqual(Cause.isReason(Cause.makeFailReason("error")), true)
+      assert.strictEqual(Cause.isReason(Cause.makeDieReason("defect")), true)
+      assert.strictEqual(Cause.isReason(Cause.makeInterruptReason(1)), true)
     })
 
     it("returns true for reasons extracted from a cause", () => {
       const reason = Cause.fail("error").reasons[0]
-      Assert.isTrue(Cause.isReason(reason))
+      assert.strictEqual(Cause.isReason(reason), true)
     })
 
     it("returns false for non-Reason values", () => {
-      Assert.isFalse(Cause.isReason(null))
-      Assert.isFalse(Cause.isReason("string"))
-      Assert.isFalse(Cause.isReason(Cause.fail("error")))
+      assert.strictEqual(Cause.isReason(null), false)
+      assert.strictEqual(Cause.isReason("string"), false)
+      assert.strictEqual(Cause.isReason(Cause.fail("error")), false)
     })
   })
 
   describe("isFailReason", () => {
     it("narrows Fail reasons", () => {
       const reason = Cause.fail("error").reasons[0]
-      Assert.isTrue(Cause.isFailReason(reason))
+      assert.strictEqual(Cause.isFailReason(reason), true)
     })
 
     it("rejects Die and Interrupt reasons", () => {
       const die = Cause.die("defect").reasons[0]
       const interrupt = Cause.interrupt(1).reasons[0]
-      Assert.isFalse(Cause.isFailReason(die))
-      Assert.isFalse(Cause.isFailReason(interrupt))
+      assert.strictEqual(Cause.isFailReason(die), false)
+      assert.strictEqual(Cause.isFailReason(interrupt), false)
     })
   })
 
   describe("isDieReason", () => {
     it("narrows Die reasons", () => {
       const reason = Cause.die("defect").reasons[0]
-      Assert.isTrue(Cause.isDieReason(reason))
+      assert.strictEqual(Cause.isDieReason(reason), true)
     })
 
     it("rejects Fail and Interrupt reasons", () => {
       const fail = Cause.fail("error").reasons[0]
       const interrupt = Cause.interrupt(1).reasons[0]
-      Assert.isFalse(Cause.isDieReason(fail))
-      Assert.isFalse(Cause.isDieReason(interrupt))
+      assert.strictEqual(Cause.isDieReason(fail), false)
+      assert.strictEqual(Cause.isDieReason(interrupt), false)
     })
   })
 
   describe("isInterruptReason", () => {
     it("narrows Interrupt reasons", () => {
       const reason = Cause.interrupt(1).reasons[0]
-      Assert.isTrue(Cause.isInterruptReason(reason))
+      assert.strictEqual(Cause.isInterruptReason(reason), true)
     })
 
     it("rejects Fail and Die reasons", () => {
       const fail = Cause.fail("error").reasons[0]
       const die = Cause.die("defect").reasons[0]
-      Assert.isFalse(Cause.isInterruptReason(fail))
-      Assert.isFalse(Cause.isInterruptReason(die))
+      assert.strictEqual(Cause.isInterruptReason(fail), false)
+      assert.strictEqual(Cause.isInterruptReason(die), false)
     })
   })
 
   describe("empty", () => {
     it("has no reasons", () => {
-      Assert.strictEquals(Cause.empty.reasons.length, 0)
+      assert.strictEqual(Cause.empty.reasons.length, 0)
     })
 
     it("is a Cause", () => {
-      Assert.isTrue(Cause.isCause(Cause.empty))
+      assert.strictEqual(Cause.isCause(Cause.empty), true)
     })
   })
 
   describe("fail", () => {
     it("creates a cause with a single Fail reason", () => {
       const cause = Cause.fail("error")
-      Assert.strictEquals(cause.reasons.length, 1)
-      Assert.isTrue(Cause.isFailReason(cause.reasons[0]))
+      assert.strictEqual(cause.reasons.length, 1)
+      assert.strictEqual(Cause.isFailReason(cause.reasons[0]), true)
     })
 
     it("preserves the error value", () => {
       const cause = Cause.fail("error")
       const reason = cause.reasons[0]
       if (Cause.isFailReason(reason)) {
-        Assert.strictEquals(reason.error, "error")
+        assert.strictEqual(reason.error, "error")
       }
     })
 
@@ -144,7 +145,7 @@ describe("Cause", () => {
       const cause = Cause.fail(obj)
       const reason = cause.reasons[0]
       if (Cause.isFailReason(reason)) {
-        Assert.strictEquals(reason.error, obj)
+        assert.strictEqual(reason.error, obj)
       }
     })
   })
@@ -152,15 +153,15 @@ describe("Cause", () => {
   describe("die", () => {
     it("creates a cause with a single Die reason", () => {
       const cause = Cause.die("defect")
-      Assert.strictEquals(cause.reasons.length, 1)
-      Assert.isTrue(Cause.isDieReason(cause.reasons[0]))
+      assert.strictEqual(cause.reasons.length, 1)
+      assert.strictEqual(Cause.isDieReason(cause.reasons[0]), true)
     })
 
     it("preserves the defect value", () => {
       const cause = Cause.die("defect")
       const reason = cause.reasons[0]
       if (Cause.isDieReason(reason)) {
-        Assert.strictEquals(reason.defect, "defect")
+        assert.strictEqual(reason.defect, "defect")
       }
     })
 
@@ -169,7 +170,7 @@ describe("Cause", () => {
       const cause = Cause.die(err)
       const reason = cause.reasons[0]
       if (Cause.isDieReason(reason)) {
-        Assert.strictEquals(reason.defect, err)
+        assert.strictEqual(reason.defect, err)
       }
     })
   })
@@ -177,15 +178,15 @@ describe("Cause", () => {
   describe("interrupt", () => {
     it("creates a cause with a single Interrupt reason", () => {
       const cause = Cause.interrupt(123)
-      Assert.strictEquals(cause.reasons.length, 1)
-      Assert.isTrue(Cause.isInterruptReason(cause.reasons[0]))
+      assert.strictEqual(cause.reasons.length, 1)
+      assert.strictEqual(Cause.isInterruptReason(cause.reasons[0]), true)
     })
 
     it("preserves the fiber ID", () => {
       const cause = Cause.interrupt(42)
       const reason = cause.reasons[0]
       if (Cause.isInterruptReason(reason)) {
-        Assert.strictEquals(reason.fiberId, 42)
+        assert.strictEqual(reason.fiberId, 42)
       }
     })
 
@@ -193,7 +194,7 @@ describe("Cause", () => {
       const cause = Cause.interrupt()
       const reason = cause.reasons[0]
       if (Cause.isInterruptReason(reason)) {
-        Assert.strictEquals(reason.fiberId, undefined)
+        assert.strictEqual(reason.fiberId, undefined)
       }
     })
   })
@@ -205,12 +206,12 @@ describe("Cause", () => {
         Cause.makeFailReason("err2")
       ]
       const cause = Cause.fromReasons(reasons)
-      Assert.strictEquals(cause.reasons.length, 2)
+      assert.strictEqual(cause.reasons.length, 2)
     })
 
     it("creates empty cause from empty array", () => {
       const cause = Cause.fromReasons([])
-      Assert.strictEquals(cause.reasons.length, 0)
+      assert.strictEqual(cause.reasons.length, 0)
     })
 
     it("supports mixed reason types", () => {
@@ -220,95 +221,95 @@ describe("Cause", () => {
         Cause.makeInterruptReason(1)
       ]
       const cause = Cause.fromReasons(reasons)
-      Assert.strictEquals(cause.reasons.length, 3)
+      assert.strictEqual(cause.reasons.length, 3)
     })
   })
 
   describe("makeFailReason", () => {
     it("creates a Fail reason with _tag and error", () => {
       const reason = Cause.makeFailReason("error")
-      Assert.strictEquals(reason._tag, "Fail")
-      Assert.strictEquals(reason.error, "error")
+      assert.strictEqual(reason._tag, "Fail")
+      assert.strictEqual(reason.error, "error")
     })
   })
 
   describe("makeDieReason", () => {
     it("creates a Die reason with _tag and defect", () => {
       const reason = Cause.makeDieReason("defect")
-      Assert.strictEquals(reason._tag, "Die")
-      Assert.strictEquals(reason.defect, "defect")
+      assert.strictEqual(reason._tag, "Die")
+      assert.strictEqual(reason.defect, "defect")
     })
   })
 
   describe("makeInterruptReason", () => {
     it("creates an Interrupt reason with _tag and fiberId", () => {
       const reason = Cause.makeInterruptReason(42)
-      Assert.strictEquals(reason._tag, "Interrupt")
-      Assert.strictEquals(reason.fiberId, 42)
+      assert.strictEqual(reason._tag, "Interrupt")
+      assert.strictEqual(reason.fiberId, 42)
     })
 
     it("allows undefined fiberId", () => {
       const reason = Cause.makeInterruptReason()
-      Assert.strictEquals(reason._tag, "Interrupt")
-      Assert.strictEquals(reason.fiberId, undefined)
+      assert.strictEqual(reason._tag, "Interrupt")
+      assert.strictEqual(reason.fiberId, undefined)
     })
   })
 
   describe("hasFails", () => {
     it("returns true when cause has Fail reasons", () => {
-      Assert.isTrue(Cause.hasFails(Cause.fail("error")))
+      assert.strictEqual(Cause.hasFails(Cause.fail("error")), true)
     })
 
     it("returns false when cause has no Fail reasons", () => {
-      Assert.isFalse(Cause.hasFails(Cause.die("defect")))
-      Assert.isFalse(Cause.hasFails(Cause.interrupt(1)))
-      Assert.isFalse(Cause.hasFails(Cause.empty))
+      assert.strictEqual(Cause.hasFails(Cause.die("defect")), false)
+      assert.strictEqual(Cause.hasFails(Cause.interrupt(1)), false)
+      assert.strictEqual(Cause.hasFails(Cause.empty), false)
     })
 
     it("returns true for combined cause with at least one Fail", () => {
       const combined = Cause.combine(Cause.die("defect"), Cause.fail("error"))
-      Assert.isTrue(Cause.hasFails(combined))
+      assert.strictEqual(Cause.hasFails(combined), true)
     })
   })
 
   describe("hasDies", () => {
     it("returns true when cause has Die reasons", () => {
-      Assert.isTrue(Cause.hasDies(Cause.die("defect")))
+      assert.strictEqual(Cause.hasDies(Cause.die("defect")), true)
     })
 
     it("returns false when cause has no Die reasons", () => {
-      Assert.isFalse(Cause.hasDies(Cause.fail("error")))
-      Assert.isFalse(Cause.hasDies(Cause.interrupt(1)))
-      Assert.isFalse(Cause.hasDies(Cause.empty))
+      assert.strictEqual(Cause.hasDies(Cause.fail("error")), false)
+      assert.strictEqual(Cause.hasDies(Cause.interrupt(1)), false)
+      assert.strictEqual(Cause.hasDies(Cause.empty), false)
     })
   })
 
   describe("hasInterrupts", () => {
     it("returns true when cause has Interrupt reasons", () => {
-      Assert.isTrue(Cause.hasInterrupts(Cause.interrupt(1)))
+      assert.strictEqual(Cause.hasInterrupts(Cause.interrupt(1)), true)
     })
 
     it("returns false when cause has no Interrupt reasons", () => {
-      Assert.isFalse(Cause.hasInterrupts(Cause.fail("error")))
-      Assert.isFalse(Cause.hasInterrupts(Cause.die("defect")))
-      Assert.isFalse(Cause.hasInterrupts(Cause.empty))
+      assert.strictEqual(Cause.hasInterrupts(Cause.fail("error")), false)
+      assert.strictEqual(Cause.hasInterrupts(Cause.die("defect")), false)
+      assert.strictEqual(Cause.hasInterrupts(Cause.empty), false)
     })
   })
 
   describe("hasInterruptsOnly", () => {
     it("returns true when all reasons are Interrupts", () => {
-      Assert.isTrue(Cause.hasInterruptsOnly(Cause.interrupt(1)))
+      assert.strictEqual(Cause.hasInterruptsOnly(Cause.interrupt(1)), true)
       const combined = Cause.combine(Cause.interrupt(1), Cause.interrupt(2))
-      Assert.isTrue(Cause.hasInterruptsOnly(combined))
+      assert.strictEqual(Cause.hasInterruptsOnly(combined), true)
     })
 
     it("returns false for empty cause", () => {
-      Assert.isFalse(Cause.hasInterruptsOnly(Cause.empty))
+      assert.strictEqual(Cause.hasInterruptsOnly(Cause.empty), false)
     })
 
     it("returns false when mixed with other reason types", () => {
       const combined = Cause.combine(Cause.interrupt(1), Cause.fail("error"))
-      Assert.isFalse(Cause.hasInterruptsOnly(combined))
+      assert.strictEqual(Cause.hasInterruptsOnly(combined), false)
     })
   })
 
@@ -320,7 +321,7 @@ describe("Cause", () => {
         Cause.makeFailReason("first"),
         Cause.makeFailReason("second")
       ])
-      Assert.strictEquals(Cause.squash(cause), "first")
+      assert.strictEqual(Cause.squash(cause), "first")
     })
 
     it("returns the first Die when there are no Fails", () => {
@@ -329,117 +330,117 @@ describe("Cause", () => {
         Cause.makeDieReason("first"),
         Cause.makeDieReason("second")
       ])
-      Assert.strictEquals(Cause.squash(cause), "first")
+      assert.strictEqual(Cause.squash(cause), "first")
     })
 
     it("reports an interrupt-only cause", () => {
       const result = Cause.squash(Cause.interrupt(1))
-      Assert.ok(result instanceof Error)
-      Assert.strictEquals(result.message, "All fibers interrupted without error")
+      assert.ok(result instanceof Error)
+      assert.strictEqual(result.message, "All fibers interrupted without error")
     })
 
     it("reports an empty cause", () => {
       const result = Cause.squash(Cause.empty)
-      Assert.ok(result instanceof Error)
-      Assert.strictEquals(result.message, "Empty cause")
+      assert.ok(result instanceof Error)
+      assert.strictEqual(result.message, "Empty cause")
     })
   })
 
   describe("findFail", () => {
     it("returns success with the first Fail reason", () => {
       const result = Cause.findFail(Cause.fail("error"))
-      Assert.isTrue(Result.isSuccess(result))
+      assert.strictEqual(Result.isSuccess(result), true)
       if (Result.isSuccess(result)) {
-        Assert.strictEquals(result.success.error, "error")
-        Assert.strictEquals(result.success._tag, "Fail")
+        assert.strictEqual(result.success.error, "error")
+        assert.strictEqual(result.success._tag, "Fail")
       }
     })
 
     it("returns failure when no Fail reason exists", () => {
       const result = Cause.findFail(Cause.die("defect"))
-      Assert.isTrue(Result.isFailure(result))
+      assert.strictEqual(Result.isFailure(result), true)
     })
 
     it("returns failure for empty cause", () => {
       const result = Cause.findFail(Cause.empty)
-      Assert.isTrue(Result.isFailure(result))
+      assert.strictEqual(Result.isFailure(result), true)
     })
   })
 
   describe("findError", () => {
     it("returns success with the error value", () => {
       const result = Cause.findError(Cause.fail("error"))
-      Assert.isTrue(Result.isSuccess(result))
+      assert.strictEqual(Result.isSuccess(result), true)
       if (Result.isSuccess(result)) {
-        Assert.strictEquals(result.success, "error")
+        assert.strictEqual(result.success, "error")
       }
     })
 
     it("returns failure when no Fail reason exists", () => {
       const result = Cause.findError(Cause.die("defect"))
-      Assert.isTrue(Result.isFailure(result))
+      assert.strictEqual(Result.isFailure(result), true)
     })
   })
 
   describe("findErrorOption", () => {
     it("returns Some with the error value", () => {
       const result = Cause.findErrorOption(Cause.fail("error"))
-      Assert.isTrue(Option.isSome(result))
+      assert.strictEqual(Option.isSome(result), true)
       if (Option.isSome(result)) {
-        Assert.strictEquals(result.value, "error")
+        assert.strictEqual(result.value, "error")
       }
     })
 
     it("returns None when no Fail reason exists", () => {
-      Assert.isTrue(Option.isNone(Cause.findErrorOption(Cause.die("defect"))))
-      Assert.isTrue(Option.isNone(Cause.findErrorOption(Cause.empty)))
+      assert.strictEqual(Option.isNone(Cause.findErrorOption(Cause.die("defect"))), true)
+      assert.strictEqual(Option.isNone(Cause.findErrorOption(Cause.empty)), true)
     })
   })
 
   describe("findDie", () => {
     it("returns success with the first Die reason", () => {
       const result = Cause.findDie(Cause.die("defect"))
-      Assert.isTrue(Result.isSuccess(result))
+      assert.strictEqual(Result.isSuccess(result), true)
       if (Result.isSuccess(result)) {
-        Assert.strictEquals(result.success.defect, "defect")
-        Assert.strictEquals(result.success._tag, "Die")
+        assert.strictEqual(result.success.defect, "defect")
+        assert.strictEqual(result.success._tag, "Die")
       }
     })
 
     it("returns failure when no Die reason exists", () => {
       const result = Cause.findDie(Cause.fail("error"))
-      Assert.isTrue(Result.isFailure(result))
+      assert.strictEqual(Result.isFailure(result), true)
     })
   })
 
   describe("findDefect", () => {
     it("returns success with the defect value", () => {
       const result = Cause.findDefect(Cause.die("defect"))
-      Assert.isTrue(Result.isSuccess(result))
+      assert.strictEqual(Result.isSuccess(result), true)
       if (Result.isSuccess(result)) {
-        Assert.strictEquals(result.success, "defect")
+        assert.strictEqual(result.success, "defect")
       }
     })
 
     it("returns failure when no Die reason exists", () => {
       const result = Cause.findDefect(Cause.fail("error"))
-      Assert.isTrue(Result.isFailure(result))
+      assert.strictEqual(Result.isFailure(result), true)
     })
   })
 
   describe("findInterrupt", () => {
     it("returns success with the first Interrupt reason", () => {
       const result = Cause.findInterrupt(Cause.interrupt(42))
-      Assert.isTrue(Result.isSuccess(result))
+      assert.strictEqual(Result.isSuccess(result), true)
       if (Result.isSuccess(result)) {
-        Assert.strictEquals(result.success.fiberId, 42)
-        Assert.strictEquals(result.success._tag, "Interrupt")
+        assert.strictEqual(result.success.fiberId, 42)
+        assert.strictEqual(result.success._tag, "Interrupt")
       }
     })
 
     it("returns failure when no Interrupt reason exists", () => {
       const result = Cause.findInterrupt(Cause.fail("error"))
-      Assert.isTrue(Result.isFailure(result))
+      assert.strictEqual(Result.isFailure(result), true)
     })
   })
 
@@ -447,35 +448,35 @@ describe("Cause", () => {
     it("returns a set of fiber IDs", () => {
       const cause = Cause.combine(Cause.interrupt(1), Cause.interrupt(2))
       const ids = Cause.interruptors(cause)
-      Assert.isTrue(ids.has(1))
-      Assert.isTrue(ids.has(2))
-      Assert.strictEquals(ids.size, 2)
+      assert.strictEqual(ids.has(1), true)
+      assert.strictEqual(ids.has(2), true)
+      assert.strictEqual(ids.size, 2)
     })
 
     it("returns empty set for non-interrupt causes", () => {
-      Assert.strictEquals(Cause.interruptors(Cause.fail("error")).size, 0)
-      Assert.strictEquals(Cause.interruptors(Cause.empty).size, 0)
+      assert.strictEqual(Cause.interruptors(Cause.fail("error")).size, 0)
+      assert.strictEqual(Cause.interruptors(Cause.empty).size, 0)
     })
 
     it("excludes undefined fiber IDs from set", () => {
       const cause = Cause.interrupt()
       const ids = Cause.interruptors(cause)
-      Assert.isFalse(ids.has(undefined as any))
+      assert.strictEqual(ids.has(undefined as any), false)
     })
   })
 
   describe("filterInterruptors", () => {
     it("returns success with fiber ID set when interrupts exist", () => {
       const result = Cause.filterInterruptors(Cause.interrupt(1))
-      Assert.isTrue(Result.isSuccess(result))
+      assert.strictEqual(Result.isSuccess(result), true)
       if (Result.isSuccess(result)) {
-        Assert.isTrue(result.success.has(1))
+        assert.strictEqual(result.success.has(1), true)
       }
     })
 
     it("returns failure when no interrupts exist", () => {
       const result = Cause.filterInterruptors(Cause.fail("error"))
-      Assert.isTrue(Result.isFailure(result))
+      assert.strictEqual(Result.isFailure(result), true)
     })
   })
 
@@ -485,7 +486,7 @@ describe("Cause", () => {
       const mapped = Cause.map(cause, (e) => e.toUpperCase())
       const reason = mapped.reasons[0]
       if (Cause.isFailReason(reason)) {
-        Assert.strictEquals(reason.error, "ERROR")
+        assert.strictEqual(reason.error, "ERROR")
       }
     })
 
@@ -493,27 +494,27 @@ describe("Cause", () => {
       const mapped = pipe(Cause.fail(1), Cause.map((n) => n + 1))
       const reason = mapped.reasons[0]
       if (Cause.isFailReason(reason)) {
-        Assert.strictEquals(reason.error, 2)
+        assert.strictEqual(reason.error, 2)
       }
     })
 
     it("does not affect Die reasons", () => {
       const cause = Cause.die("defect")
       const mapped = Cause.map(cause, () => "should not appear")
-      Assert.strictEquals(mapped.reasons.length, 1)
-      Assert.isTrue(Cause.isDieReason(mapped.reasons[0]))
+      assert.strictEqual(mapped.reasons.length, 1)
+      assert.strictEqual(Cause.isDieReason(mapped.reasons[0]), true)
     })
 
     it("does not affect Interrupt reasons", () => {
       const cause = Cause.interrupt(1)
       const mapped = Cause.map(cause, () => "should not appear")
-      Assert.strictEquals(mapped.reasons.length, 1)
-      Assert.isTrue(Cause.isInterruptReason(mapped.reasons[0]))
+      assert.strictEqual(mapped.reasons.length, 1)
+      assert.strictEqual(Cause.isInterruptReason(mapped.reasons[0]), true)
     })
 
     it("maps empty cause to empty cause", () => {
       const mapped = Cause.map(Cause.empty, () => "x")
-      Assert.strictEquals(mapped.reasons.length, 0)
+      assert.strictEqual(mapped.reasons.length, 0)
     })
   })
 
@@ -532,18 +533,18 @@ describe("Cause", () => {
       const first = Cause.makeFailReason(new Collision("first"))
       const second = Cause.makeFailReason(new Collision("second"))
       const duplicate = Cause.makeFailReason(new Collision("first"))
-      Assert.strictEquals(Hash.hash(first), Hash.hash(second))
-      Assert.isFalse(Equal.equals(first, second))
+      assert.strictEqual(Hash.hash(first), Hash.hash(second))
+      assert.strictEqual(Equal.equals(first, second), false)
 
       const combined = Cause.combine(
         Cause.fromReasons([first, second, first]),
         Cause.fromReasons([duplicate, second])
       )
-      Assert.strictEquals(combined.reasons.length, 2)
-      Assert.strictEquals(combined.reasons[0], first)
-      Assert.strictEquals(combined.reasons[1], second)
-      Assert.strictEquals(Cause.combine(combined, Cause.fromReasons([duplicate])), combined)
-      Assert.equals(
+      assert.strictEqual(combined.reasons.length, 2)
+      assert.strictEqual(combined.reasons[0], first)
+      assert.strictEqual(combined.reasons[1], second)
+      assert.strictEqual(Cause.combine(combined, Cause.fromReasons([duplicate])), combined)
+      assert.deepStrictEqual(
         Cause.combine(Cause.fromReasons([first, duplicate]), Cause.fromReasons([second])).reasons,
         [first, second]
       )
@@ -551,20 +552,20 @@ describe("Cause", () => {
 
     it("merges two causes (data-first)", () => {
       const combined = Cause.combine(Cause.fail("a"), Cause.fail("b"))
-      Assert.strictEquals(combined.reasons.length, 2)
+      assert.strictEqual(combined.reasons.length, 2)
     })
 
     it("works in data-last (pipeable) form", () => {
       const combined = pipe(Cause.fail("a"), Cause.combine(Cause.fail("b")))
-      Assert.strictEquals(combined.reasons.length, 2)
+      assert.strictEqual(combined.reasons.length, 2)
     })
 
     it("combining with empty returns the other cause", () => {
       const cause = Cause.fail("error")
       const combined1 = Cause.combine(cause, Cause.empty)
       const combined2 = Cause.combine(Cause.empty, cause)
-      Assert.strictEquals(combined1.reasons.length, 1)
-      Assert.strictEquals(combined2.reasons.length, 1)
+      assert.strictEqual(combined1.reasons.length, 1)
+      assert.strictEqual(combined2.reasons.length, 1)
     })
 
     it("combines mixed reason types", () => {
@@ -572,7 +573,7 @@ describe("Cause", () => {
         Cause.fail("error"),
         Cause.combine(Cause.die("defect"), Cause.interrupt(1))
       )
-      Assert.strictEquals(combined.reasons.length, 3)
+      assert.strictEqual(combined.reasons.length, 3)
     })
   })
 
@@ -580,9 +581,9 @@ describe("Cause", () => {
     it("converts Fail with Error to array of Errors", () => {
       const cause = Cause.fail(new Error("boom"))
       const errors = Cause.prettyErrors(cause)
-      Assert.strictEquals(errors.length, 1)
-      Assert.ok(errors[0] instanceof Error)
-      Assert.ok(errors[0].message.includes("boom"))
+      assert.strictEqual(errors.length, 1)
+      assert.ok(errors[0] instanceof Error)
+      assert.ok(errors[0].message.includes("boom"))
     })
 
     it("preserves every frame of a headerless Safari stack", () => {
@@ -590,7 +591,7 @@ describe("Cause", () => {
       for (const stack of [first, `${first}\ncaller@https://example.com/app.js:20:3`]) {
         const error = new Error("boom")
         error.stack = stack
-        Assert.strictEquals(Cause.prettyErrors(Cause.fail(error))[0].stack, `Error: boom\n${stack}`)
+        assert.strictEqual(Cause.prettyErrors(Cause.fail(error))[0].stack, `Error: boom\n${stack}`)
       }
     })
 
@@ -598,62 +599,59 @@ describe("Cause", () => {
       const error = new Error("boom\n    at Generator.next")
       error.stack = "Error: boom     at Generator.next\n    at caller (app.js:10:5)"
       const [pretty] = Cause.prettyErrors(Cause.die(error))
-      Assert.strictEquals(pretty.message, error.message)
-      Assert.strictEquals(pretty.stack, error.stack)
+      assert.strictEqual(pretty.message, error.message)
+      assert.strictEqual(pretty.stack, error.stack)
     })
 
     it("strips a V8 header followed by CRLF", () => {
       const error = new Error("boom")
       error.stack = "Error: boom\r\n    at throwsHere (app.js:10:5)"
-      Assert.strictEquals(
-        Cause.prettyErrors(Cause.fail(error))[0].stack,
-        "Error: boom\n    at throwsHere (app.js:10:5)"
-      )
+      assert.strictEqual(Cause.prettyErrors(Cause.fail(error))[0].stack, "Error: boom\n    at throwsHere (app.js:10:5)")
     })
 
     it("strips a name-only V8 header when the message is empty", () => {
       const error = new Error()
       error.stack = "Error\n    at throwsHere (app.js:10:5)"
       const [pretty] = Cause.prettyErrors(Cause.fail(error))
-      Assert.strictEquals(pretty.stack, "Error: \n    at throwsHere (app.js:10:5)")
-      Assert.strictEquals(Cause.prettyErrors(Cause.fail(pretty))[0].stack, pretty.stack)
+      assert.strictEqual(pretty.stack, "Error: \n    at throwsHere (app.js:10:5)")
+      assert.strictEqual(Cause.prettyErrors(Cause.fail(pretty))[0].stack, pretty.stack)
     })
 
     it("converts Fail with string to Error", () => {
       const cause = Cause.fail("string error")
       const errors = Cause.prettyErrors(cause)
-      Assert.strictEquals(errors.length, 1)
-      Assert.ok(errors[0] instanceof Error)
+      assert.strictEqual(errors.length, 1)
+      assert.ok(errors[0] instanceof Error)
     })
 
     it("converts Die to Error", () => {
       const cause = Cause.die("defect")
       const errors = Cause.prettyErrors(cause)
-      Assert.strictEquals(errors.length, 1)
-      Assert.ok(errors[0] instanceof Error)
+      assert.strictEqual(errors.length, 1)
+      assert.ok(errors[0] instanceof Error)
     })
 
     it("returns InterruptError for interrupt-only cause", () => {
       const cause = Cause.interrupt(1)
       const errors = Cause.prettyErrors(cause)
-      Assert.strictEquals(errors.length, 1)
-      Assert.ok(errors[0] instanceof Error)
+      assert.strictEqual(errors.length, 1)
+      assert.ok(errors[0] instanceof Error)
     })
 
     it("handles empty cause", () => {
       const errors = Cause.prettyErrors(Cause.empty)
-      Assert.ok(Array.isArray(errors))
+      assert.ok(Array.isArray(errors))
     })
 
     it("preserves falsy Error causes", () => {
       for (const value of [0, false, "", null]) {
         const [error] = Cause.prettyErrors(Cause.fail(new Error("outer", { cause: value })))
-        Assert.ok(error.cause instanceof Error)
-        Assert.strictEquals(error.cause.message, `Unknown error: ${value}`)
+        assert.ok(error.cause instanceof Error)
+        assert.strictEqual(error.cause.message, `Unknown error: ${value}`)
       }
       for (const original of [new Error("outer"), new Error("outer", { cause: undefined })]) {
         const [error] = Cause.prettyErrors(Cause.fail(original))
-        Assert.strictEquals(error.cause, undefined)
+        assert.strictEqual(error.cause, undefined)
       }
     })
 
@@ -665,8 +663,8 @@ describe("Cause", () => {
           throw new Error("stack getter")
         }
       })
-      Assert.match(Assert.throws(() => Cause.prettyErrors(Cause.fail(error)), Error).message, /stack getter/)
-      Assert.strictEquals(Error.stackTraceLimit, limit)
+      assert.throws(() => Cause.prettyErrors(Cause.fail(error)), /stack getter/)
+      assert.strictEqual(Error.stackTraceLimit, limit)
     })
 
     it("stops at a cyclic Error cause", () => {
@@ -674,10 +672,10 @@ describe("Cause", () => {
       const b = new Error("b", { cause: a })
       a.cause = b
       const [error] = Cause.prettyErrors(Cause.fail(a))
-      Assert.strictEquals(error.message, "a")
-      Assert.ok(error.cause instanceof Error)
-      Assert.strictEquals(error.cause.message, "b")
-      Assert.strictEquals(error.cause.cause, undefined)
+      assert.strictEqual(error.message, "a")
+      assert.ok(error.cause instanceof Error)
+      assert.strictEqual(error.cause.message, "b")
+      assert.strictEqual(error.cause.cause, undefined)
     })
   })
 
@@ -685,26 +683,26 @@ describe("Cause", () => {
     it("renders a Fail cause as a string", () => {
       const cause = Cause.fail("something went wrong")
       const rendered = Cause.pretty(cause)
-      Assert.strictEquals(typeof rendered, "string")
-      Assert.ok(rendered.includes("something went wrong"))
+      assert.strictEqual(typeof rendered, "string")
+      assert.ok(rendered.includes("something went wrong"))
     })
 
     it("renders a Die cause as a string", () => {
       const cause = Cause.die(new Error("unexpected"))
       const rendered = Cause.pretty(cause)
-      Assert.strictEquals(typeof rendered, "string")
-      Assert.ok(rendered.includes("unexpected"))
+      assert.strictEqual(typeof rendered, "string")
+      assert.ok(rendered.includes("unexpected"))
     })
 
     it("returns a string for empty cause", () => {
       const rendered = Cause.pretty(Cause.empty)
-      Assert.strictEquals(typeof rendered, "string")
+      assert.strictEqual(typeof rendered, "string")
     })
 
     it("cuts the stack of a defect at the internal frame that called user code", async () => {
       const render = async (effect: Effect.Effect<unknown, unknown>): Promise<string> => {
         const exit = await Effect.runPromiseExit(effect)
-        Assert.ok(Exit.isFailure(exit))
+        assert.ok(Exit.isFailure(exit))
         return Cause.pretty(exit.cause)
       }
       for (
@@ -715,8 +713,8 @@ describe("Cause", () => {
         ]
       ) {
         const rendered = await render(effect)
-        Assert.match(rendered, /at userCode /)
-        Assert.notMatch(rendered, /~effect\/Utils\/internal/)
+        assert.match(rendered, /at userCode /)
+        assert.doesNotMatch(rendered, /~effect\/Utils\/internal/)
       }
     })
 
@@ -725,10 +723,10 @@ describe("Cause", () => {
     }
     const assertCleanStack = (effect: Effect.Effect<unknown, unknown>): void => {
       const exit = Effect.runSyncExit(effect)
-      Assert.ok(Exit.isFailure(exit))
+      assert.ok(Exit.isFailure(exit))
       const rendered = Cause.pretty(exit.cause)
-      Assert.match(rendered, /\buserCode \(/)
-      Assert.notMatch(rendered, /\/src\/internal\/|~effect\/Utils\/internal/)
+      assert.match(rendered, /\buserCode \(/)
+      assert.doesNotMatch(rendered, /\/src\/internal\/|~effect\/Utils\/internal/)
     }
 
     it("does not render internal frames from match and matchCause handlers", () => {
@@ -754,19 +752,19 @@ describe("Cause", () => {
     it("attaches annotations to a cause (data-first)", () => {
       const cause = Cause.fail("error")
       const annotated = Cause.annotate(cause, Context.empty())
-      Assert.isTrue(Cause.isCause(annotated))
-      Assert.strictEquals(annotated.reasons.length, 1)
+      assert.strictEqual(Cause.isCause(annotated), true)
+      assert.strictEqual(annotated.reasons.length, 1)
     })
 
     it("works in data-last (pipeable) form", () => {
       const annotated = pipe(Cause.fail("error"), Cause.annotate(Context.empty()))
-      Assert.isTrue(Cause.isCause(annotated))
+      assert.strictEqual(Cause.isCause(annotated), true)
     })
 
     it("does not mutate the original cause", () => {
       const original = Cause.fail("error")
       Cause.annotate(original, Context.empty())
-      Assert.strictEquals(original.reasons.length, 1)
+      assert.strictEqual(original.reasons.length, 1)
     })
 
     it("hashes a reason's error or defect before its annotations", () => {
@@ -781,7 +779,7 @@ describe("Cause", () => {
       for (const cause of [Cause.fail(value("payload")), Cause.die(value("payload"))]) {
         order.length = 0
         Hash.hash(Cause.annotate(cause, Context.make(Key, value("annotation"))).reasons[0])
-        Assert.equals(order, ["payload", "annotation"])
+        assert.deepStrictEqual(order, ["payload", "annotation"])
       }
     })
   })
@@ -790,7 +788,7 @@ describe("Cause", () => {
     it("returns annotations from a reason", () => {
       const reason = Cause.makeFailReason("error")
       const anns = Cause.reasonAnnotations(reason)
-      Assert.ok(anns !== undefined)
+      assert.ok(anns !== undefined)
     })
   })
 
@@ -798,225 +796,225 @@ describe("Cause", () => {
     it("returns merged annotations from a cause", () => {
       const cause = Cause.fail("error")
       const anns = Cause.annotations(cause)
-      Assert.ok(anns !== undefined)
+      assert.ok(anns !== undefined)
     })
   })
 
   describe("StackTrace", () => {
     it("is a Context.Service", () => {
-      Assert.ok(Cause.StackTrace !== undefined)
+      assert.ok(Cause.StackTrace !== undefined)
     })
   })
 
   describe("InterruptorStackTrace", () => {
     it("is a Context.Service", () => {
-      Assert.ok(Cause.InterruptorStackTrace !== undefined)
+      assert.ok(Cause.InterruptorStackTrace !== undefined)
     })
   })
 
   describe("NoSuchElementError", () => {
     it("creates an error with _tag and message", () => {
       const error = new Cause.NoSuchElementError("not found")
-      Assert.strictEquals(error._tag, "NoSuchElementError")
-      Assert.strictEquals(error.message, "not found")
+      assert.strictEqual(error._tag, "NoSuchElementError")
+      assert.strictEqual(error.message, "not found")
     })
 
     it("creates an error without message", () => {
       const error = new Cause.NoSuchElementError()
-      Assert.strictEquals(error._tag, "NoSuchElementError")
+      assert.strictEqual(error._tag, "NoSuchElementError")
     })
 
     it("is an instance of Error", () => {
       const error = new Cause.NoSuchElementError()
-      Assert.ok(error instanceof Error)
+      assert.ok(error instanceof Error)
     })
   })
 
   describe("isNoSuchElementError", () => {
     it("returns true for NoSuchElementError instances", () => {
-      Assert.isTrue(Cause.isNoSuchElementError(new Cause.NoSuchElementError()))
+      assert.strictEqual(Cause.isNoSuchElementError(new Cause.NoSuchElementError()), true)
     })
 
     it("returns false for other values", () => {
-      Assert.isFalse(Cause.isNoSuchElementError("nope"))
-      Assert.isFalse(Cause.isNoSuchElementError(new Error()))
-      Assert.isFalse(Cause.isNoSuchElementError(null))
+      assert.strictEqual(Cause.isNoSuchElementError("nope"), false)
+      assert.strictEqual(Cause.isNoSuchElementError(new Error()), false)
+      assert.strictEqual(Cause.isNoSuchElementError(null), false)
     })
   })
 
   describe("NoSuchElementErrorTypeId", () => {
     it("is a string constant", () => {
-      Assert.strictEquals(Cause.NoSuchElementErrorTypeId, "~effect/Cause/NoSuchElementError")
+      assert.strictEqual(Cause.NoSuchElementErrorTypeId, "~effect/Cause/NoSuchElementError")
     })
   })
 
   describe("Done", () => {
     it("creates a Done signal without value", () => {
       const d = Cause.Done()
-      Assert.strictEquals(d._tag, "Done")
-      Assert.strictEquals(d.value, undefined)
+      assert.strictEqual(d._tag, "Done")
+      assert.strictEqual(d.value, undefined)
     })
 
     it("creates a Done signal with a value", () => {
       const d = Cause.Done(42)
-      Assert.strictEquals(d._tag, "Done")
-      Assert.strictEquals(d.value, 42)
+      assert.strictEqual(d._tag, "Done")
+      assert.strictEqual(d.value, 42)
     })
   })
 
   describe("isDone", () => {
     it("returns true for Done values", () => {
-      Assert.isTrue(Cause.isDone(Cause.Done()))
-      Assert.isTrue(Cause.isDone(Cause.Done(42)))
+      assert.strictEqual(Cause.isDone(Cause.Done()), true)
+      assert.strictEqual(Cause.isDone(Cause.Done(42)), true)
     })
 
     it("returns false for other values", () => {
-      Assert.isFalse(Cause.isDone("not done"))
-      Assert.isFalse(Cause.isDone(null))
-      Assert.isFalse(Cause.isDone(new Cause.NoSuchElementError()))
+      assert.strictEqual(Cause.isDone("not done"), false)
+      assert.strictEqual(Cause.isDone(null), false)
+      assert.strictEqual(Cause.isDone(new Cause.NoSuchElementError()), false)
     })
   })
 
   describe("DoneTypeId", () => {
     it("is a string constant", () => {
-      Assert.strictEquals(Cause.DoneTypeId, "~effect/Cause/Done")
+      assert.strictEqual(Cause.DoneTypeId, "~effect/Cause/Done")
     })
   })
 
   describe("TimeoutError", () => {
     it("creates an error with _tag and message", () => {
       const error = new Cause.TimeoutError("timed out")
-      Assert.strictEquals(error._tag, "TimeoutError")
-      Assert.strictEquals(error.message, "timed out")
+      assert.strictEqual(error._tag, "TimeoutError")
+      assert.strictEqual(error.message, "timed out")
     })
 
     it("creates an error without message", () => {
       const error = new Cause.TimeoutError()
-      Assert.strictEquals(error._tag, "TimeoutError")
+      assert.strictEqual(error._tag, "TimeoutError")
     })
 
     it("is an instance of Error", () => {
-      Assert.ok(new Cause.TimeoutError() instanceof Error)
+      assert.ok(new Cause.TimeoutError() instanceof Error)
     })
   })
 
   describe("isTimeoutError", () => {
     it("returns true for TimeoutError instances", () => {
-      Assert.isTrue(Cause.isTimeoutError(new Cause.TimeoutError()))
+      assert.strictEqual(Cause.isTimeoutError(new Cause.TimeoutError()), true)
     })
 
     it("returns false for other values", () => {
-      Assert.isFalse(Cause.isTimeoutError("nope"))
-      Assert.isFalse(Cause.isTimeoutError(new Error()))
+      assert.strictEqual(Cause.isTimeoutError("nope"), false)
+      assert.strictEqual(Cause.isTimeoutError(new Error()), false)
     })
   })
 
   describe("TimeoutErrorTypeId", () => {
     it("is a string constant", () => {
-      Assert.strictEquals(Cause.TimeoutErrorTypeId, "~effect/Cause/TimeoutError")
+      assert.strictEqual(Cause.TimeoutErrorTypeId, "~effect/Cause/TimeoutError")
     })
   })
 
   describe("IllegalArgumentError", () => {
     it("creates an error with _tag and message", () => {
       const error = new Cause.IllegalArgumentError("bad arg")
-      Assert.strictEquals(error._tag, "IllegalArgumentError")
-      Assert.strictEquals(error.message, "bad arg")
+      assert.strictEqual(error._tag, "IllegalArgumentError")
+      assert.strictEqual(error.message, "bad arg")
     })
 
     it("creates an error without message", () => {
       const error = new Cause.IllegalArgumentError()
-      Assert.strictEquals(error._tag, "IllegalArgumentError")
+      assert.strictEqual(error._tag, "IllegalArgumentError")
     })
 
     it("is an instance of Error", () => {
-      Assert.ok(new Cause.IllegalArgumentError() instanceof Error)
+      assert.ok(new Cause.IllegalArgumentError() instanceof Error)
     })
   })
 
   describe("isIllegalArgumentError", () => {
     it("returns true for IllegalArgumentError instances", () => {
-      Assert.isTrue(Cause.isIllegalArgumentError(new Cause.IllegalArgumentError()))
+      assert.strictEqual(Cause.isIllegalArgumentError(new Cause.IllegalArgumentError()), true)
     })
 
     it("returns false for other values", () => {
-      Assert.isFalse(Cause.isIllegalArgumentError("nope"))
-      Assert.isFalse(Cause.isIllegalArgumentError(new Error()))
+      assert.strictEqual(Cause.isIllegalArgumentError("nope"), false)
+      assert.strictEqual(Cause.isIllegalArgumentError(new Error()), false)
     })
   })
 
   describe("IllegalArgumentErrorTypeId", () => {
     it("is a string constant", () => {
-      Assert.strictEquals(Cause.IllegalArgumentErrorTypeId, "~effect/Cause/IllegalArgumentError")
+      assert.strictEqual(Cause.IllegalArgumentErrorTypeId, "~effect/Cause/IllegalArgumentError")
     })
   })
 
   describe("ExceededCapacityError", () => {
     it("creates an error with _tag and message", () => {
       const error = new Cause.ExceededCapacityError("queue full")
-      Assert.strictEquals(error._tag, "ExceededCapacityError")
-      Assert.strictEquals(error.message, "queue full")
+      assert.strictEqual(error._tag, "ExceededCapacityError")
+      assert.strictEqual(error.message, "queue full")
     })
 
     it("creates an error without message", () => {
       const error = new Cause.ExceededCapacityError()
-      Assert.strictEquals(error._tag, "ExceededCapacityError")
+      assert.strictEqual(error._tag, "ExceededCapacityError")
     })
 
     it("is an instance of Error", () => {
-      Assert.ok(new Cause.ExceededCapacityError() instanceof Error)
+      assert.ok(new Cause.ExceededCapacityError() instanceof Error)
     })
   })
 
   describe("isExceededCapacityError", () => {
     it("returns true for ExceededCapacityError instances", () => {
-      Assert.isTrue(Cause.isExceededCapacityError(new Cause.ExceededCapacityError()))
+      assert.strictEqual(Cause.isExceededCapacityError(new Cause.ExceededCapacityError()), true)
     })
 
     it("returns false for other values", () => {
-      Assert.isFalse(Cause.isExceededCapacityError("nope"))
-      Assert.isFalse(Cause.isExceededCapacityError(new Error()))
+      assert.strictEqual(Cause.isExceededCapacityError("nope"), false)
+      assert.strictEqual(Cause.isExceededCapacityError(new Error()), false)
     })
   })
 
   describe("ExceededCapacityErrorTypeId", () => {
     it("is a string constant", () => {
-      Assert.strictEquals(Cause.ExceededCapacityErrorTypeId, "~effect/Cause/ExceededCapacityError")
+      assert.strictEqual(Cause.ExceededCapacityErrorTypeId, "~effect/Cause/ExceededCapacityError")
     })
   })
 
   describe("UnknownError", () => {
     it("creates an error with cause and message", () => {
       const error = new Cause.UnknownError("original", "wrapper message")
-      Assert.strictEquals(error._tag, "UnknownError")
-      Assert.strictEquals(error.message, "wrapper message")
+      assert.strictEqual(error._tag, "UnknownError")
+      assert.strictEqual(error.message, "wrapper message")
     })
 
     it("stores the original cause", () => {
       const original = { raw: true }
       const error = new Cause.UnknownError(original)
-      Assert.strictEquals(error._tag, "UnknownError")
+      assert.strictEqual(error._tag, "UnknownError")
     })
 
     it("is an instance of Error", () => {
-      Assert.ok(new Cause.UnknownError("x") instanceof Error)
+      assert.ok(new Cause.UnknownError("x") instanceof Error)
     })
   })
 
   describe("isUnknownError", () => {
     it("returns true for UnknownError instances", () => {
-      Assert.isTrue(Cause.isUnknownError(new Cause.UnknownError("x")))
+      assert.strictEqual(Cause.isUnknownError(new Cause.UnknownError("x")), true)
     })
 
     it("returns false for other values", () => {
-      Assert.isFalse(Cause.isUnknownError("nope"))
-      Assert.isFalse(Cause.isUnknownError(new Error()))
+      assert.strictEqual(Cause.isUnknownError("nope"), false)
+      assert.strictEqual(Cause.isUnknownError(new Error()), false)
     })
   })
 
   describe("UnknownErrorTypeId", () => {
     it("is a string constant", () => {
-      Assert.strictEquals(Cause.UnknownErrorTypeId, "~effect/Cause/UnknownError")
+      assert.strictEqual(Cause.UnknownErrorTypeId, "~effect/Cause/UnknownError")
     })
   })
 })

@@ -1,6 +1,5 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Assert } from "effect/testing"
 import { Component, Mount } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Scene, Story } from "effect/ui/testing"
@@ -40,7 +39,7 @@ describe("make's end check, in the scope it.effect provides", {
   // The frame under an error's message: where vitest points its report.
   const frame = (error: TestError) => {
     const header = `${error.name}: ${error.message}\n`
-    Assert.isTrue(error.stack!.startsWith(header))
+    assert.isTrue(error.stack!.startsWith(header))
     return error.stack!.slice(header.length).split("\n")[0]!
   }
 
@@ -72,29 +71,29 @@ describe("make's end check, in the scope it.effect provides", {
       record(ctx)
       const story = yield* Story.make(TodoItem, { todo })
       story.send(save)
-      Assert.fail("the body's own failure")
+      assert.fail("the body's own failure")
     }))
 
   it("reported the end check's failure at the make call, or only the body's when the body failed", () => {
-    Assert.strictEquals(reported.length, 3)
+    assert.lengthOf(reported, 3)
     const [command, mount, body] = reported.map((errors) => errors.map((error) => error.message))
-    Assert.strictEquals((command!).length, 1)
-    Assert.match(
+    assert.lengthOf(command!, 1)
+    assert.match(
       command![0]!,
       /^Story\.make: the test ends with work not settled or acknowledged:\n {2}- todos\/SaveTodo\(.*\) \[running\] is pending/
     )
-    Assert.strictEquals((mount!).length, 1)
-    Assert.match(
+    assert.lengthOf(mount!, 1)
+    assert.match(
       mount![0]!,
       /^Scene\.make: the test ends with work not settled or acknowledged:\n {2}- the mount Hello\(\{\}\) on <p> started/
     )
     // The Command the body left pending would fail the end check, but the body failed first.
-    Assert.equals(body, ["the body's own failure"])
+    assert.deepStrictEqual(body, ["the body's own failure"])
     // The end check ran after the test's code returned, and still points at the line that called make.
     // JavaScriptCore (Bun) stack traces don't keep that frame.
     if (process.versions.bun === undefined) {
-      Assert.match(frame(reported[0]![0]!), /ScopedMake\.test\.ts:\d+:\d+/)
-      Assert.match(frame(reported[1]![0]!), /ScopedMake\.test\.ts:\d+:\d+/)
+      assert.match(frame(reported[0]![0]!), /ScopedMake\.test\.ts:\d+:\d+/)
+      assert.match(frame(reported[1]![0]!), /ScopedMake\.test\.ts:\d+:\d+/)
     }
   })
 })

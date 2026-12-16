@@ -1,9 +1,8 @@
 /** Variable @skip/@include conditions produce optional fields; literal conditions are folded. */
 import * as NodeServices from "@effect/platform-node/NodeServices"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
-import { Assert } from "effect/testing"
 import { assertNoErrors, generateTasks, importGenerated, member, members } from "./utils/generator.ts"
 
 // In its own file, so the fields it declares don't repeat in `src/ops.graphql.ts`.
@@ -38,15 +37,15 @@ query One($show: Boolean!, $taskId: ID!) {
   }
 }
 `)
-      Assert.strictEquals(member(ops, "id"), "Shared.ID")
-      Assert.strictEquals(member(ops, "title"), "Schema.optionalKey(Schema.String)")
-      Assert.strictEquals(member(ops, "estimate"), "Schema.optionalKey(Schema.NullOr(Shared.Float))")
+      assert.strictEqual(member(ops, "id"), "Shared.ID")
+      assert.strictEqual(member(ops, "title"), "Schema.optionalKey(Schema.String)")
+      assert.strictEqual(member(ops, "estimate"), "Schema.optionalKey(Schema.NullOr(Shared.Float))")
       const module = yield* importGenerated(generated, "src/ops.graphql.ts")
-      Assert.strictEquals(
+      assert.strictEqual(
         module.One.document,
         "query One($show:Boolean!$taskId:ID!){task(id:$taskId){id title@include(if:$show)estimate@skip(if:$show)}}"
       )
-      Assert.equals(Schema.decodeUnknownSync(module.One.result)({ task: { id: "1" } }), { task: { id: "1" } })
+      assert.deepStrictEqual(Schema.decodeUnknownSync(module.One.result)({ task: { id: "1" } }), { task: { id: "1" } })
     }).pipe(Effect.provide(NodeServices.layer)))
 
   it.effect("a variable condition on a spread makes every field it contributes an optional key", () =>
@@ -59,9 +58,9 @@ query One($hide: Boolean!, $taskId: ID!) {
   }
 }
 `)
-      Assert.strictEquals(member(ops, "title"), "Schema.optionalKey(Schema.String)")
-      Assert.strictEquals(member(ops, "estimate"), "Schema.optionalKey(Schema.NullOr(Shared.Float))")
-      Assert.notIncludes(ops, "...TaskCore.fields")
+      assert.strictEqual(member(ops, "title"), "Schema.optionalKey(Schema.String)")
+      assert.strictEqual(member(ops, "estimate"), "Schema.optionalKey(Schema.NullOr(Shared.Float))")
+      assert.notInclude(ops, "...TaskCore.fields")
     }).pipe(Effect.provide(NodeServices.layer)))
 
   it.effect("literal conditions are folded: the field is dropped or the directive ignored", () =>
@@ -77,10 +76,10 @@ query One($taskId: ID!) {
   }
 }
 `)
-      Assert.equals(members(ops, "title"), [])
-      Assert.equals(members(ops, "due"), [])
-      Assert.strictEquals(member(ops, "done"), "Schema.Boolean")
-      Assert.strictEquals(member(ops, "estimate"), "Schema.NullOr(Shared.Float)")
+      assert.deepStrictEqual(members(ops, "title"), [])
+      assert.deepStrictEqual(members(ops, "due"), [])
+      assert.strictEqual(member(ops, "done"), "Schema.Boolean")
+      assert.strictEqual(member(ops, "estimate"), "Schema.NullOr(Shared.Float)")
     }).pipe(Effect.provide(NodeServices.layer)))
 
   it.effect("a conditional occurrence of a merged field keeps its condition on the children it adds", () =>
@@ -95,9 +94,9 @@ query One($show: Boolean!, $taskId: ID!) {
   }
 }
 `)
-      Assert.strictEquals(member(ops, "task"), "Schema.NullOr(Task)")
-      Assert.strictEquals(member(ops, "id"), "Shared.ID")
-      Assert.strictEquals(member(ops, "title"), "Schema.optionalKey(Schema.String)")
+      assert.strictEqual(member(ops, "task"), "Schema.NullOr(Task)")
+      assert.strictEqual(member(ops, "id"), "Shared.ID")
+      assert.strictEqual(member(ops, "title"), "Schema.optionalKey(Schema.String)")
     }).pipe(Effect.provide(NodeServices.layer)))
 
   it.effect("the children of a field whose only occurrence is conditional stay required", () =>
@@ -109,7 +108,7 @@ query One($show: Boolean!, $taskId: ID!) {
   }
 }
 `)
-      Assert.strictEquals(member(ops, "task"), "Schema.optionalKey(Schema.NullOr(Task))")
-      Assert.strictEquals(member(ops, "title"), "Schema.String")
+      assert.strictEqual(member(ops, "task"), "Schema.optionalKey(Schema.NullOr(Task))")
+      assert.strictEqual(member(ops, "title"), "Schema.String")
     }).pipe(Effect.provide(NodeServices.layer)))
 })

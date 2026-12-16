@@ -1,6 +1,6 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Cause, Effect, Exit, Fiber, Option } from "effect"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 import * as Http from "node:http"
 import { BoundPorts, getContainerRuntimeClient } from "testcontainers"
 import { afterAll, beforeAll, vi } from "vitest"
@@ -45,8 +45,8 @@ describe("PostgreSQL container lifecycle", () => {
       steps.push("exec")
     } else if (request.method === "DELETE" && match[2] === undefined) {
       steps.push("remove")
-      Assert.strictEquals(url.searchParams.get("force"), "true")
-      Assert.strictEquals(url.searchParams.get("v"), "true")
+      assert.strictEqual(url.searchParams.get("force"), "true")
+      assert.strictEqual(url.searchParams.get("v"), "true")
       if (id === "retry-succeeds") {
         if (steps.length === 1) {
           // Close mid-body to deterministically trigger docker-modem's aborted-response path.
@@ -89,7 +89,7 @@ describe("PostgreSQL container lifecycle", () => {
     // It is cached for this isolated test file; no real Docker is required.
     try {
       await getContainerRuntimeClient()
-      Assert.strictEquals(infoRequests, 1, "runtime client must use the mock daemon")
+      assert.strictEqual(infoRequests, 1, "runtime client must use the mock daemon")
     } finally {
       vi.unstubAllEnvs()
     }
@@ -113,9 +113,9 @@ describe("PostgreSQL container lifecycle", () => {
       const result = yield* Effect.promise(() =>
         pgWaitStrategy().waitUntilReady(client.container.getById("exec-hangs"), ports)
       ).pipe(Effect.timeoutOption("5 seconds"))
-      Assert.isSome(result, "readiness waited on a docker exec that never completed")
-      Assert.equals(requests.get("exec-hangs"), ["inspect"])
-      Assert.equals(unexpected, [])
+      assert.isTrue(Option.isSome(result), "readiness waited on a docker exec that never completed")
+      assert.deepStrictEqual(requests.get("exec-hangs"), ["inspect"])
+      assert.deepStrictEqual(unexpected, [])
     }), testTimeout)
 
   const container = (id: string) => {
@@ -129,18 +129,18 @@ describe("PostgreSQL container lifecycle", () => {
         Effect.exit,
         Effect.timeoutOption(cleanupBudget)
       )
-      Assert.strictEquals(interrupted, 1, "daemon did not interrupt the first remove")
-      Assert.isSome(result, "teardown exceeded the cleanup budget")
+      assert.strictEqual(interrupted, 1, "daemon did not interrupt the first remove")
+      assert.isTrue(Option.isSome(result), "teardown exceeded the cleanup budget")
       if (Option.isNone(result)) return
-      Assert.isExitSuccess(result.value, "teardown failed instead of retrying")
-      Assert.equals(requests.get("retry-succeeds"), ["remove", "remove"])
-      Assert.equals(unexpected, [])
+      assert.isTrue(Exit.isSuccess(result.value), "teardown failed instead of retrying")
+      assert.deepStrictEqual(requests.get("retry-succeeds"), ["remove", "remove"])
+      assert.deepStrictEqual(unexpected, [])
     }), testTimeout)
 
   it.live("treats a 409 removal already in progress after a timed-out remove as success", () =>
     Effect.gen(function*() {
       yield* releasePgContainer(container("removal-in-progress"), releaseOptions)
-      Assert.equals(requests.get("removal-in-progress"), ["remove", "remove"])
+      assert.deepStrictEqual(requests.get("removal-in-progress"), ["remove", "remove"])
     }), testTimeout)
 
   // it.layer runs fixture finalizers under TestClock.
@@ -150,12 +150,12 @@ describe("PostgreSQL container lifecycle", () => {
         releasePgContainer(container("remove-fails"), releaseOptions).pipe(Effect.exit)
       )
       const result = yield* Fiber.join(fiber).pipe(Effect.timeoutOption(cleanupBudget), TestClock.withLive)
-      Assert.isSome(result, "teardown hung instead of reporting exhausted retries")
+      assert.isTrue(Option.isSome(result), "teardown hung instead of reporting exhausted retries")
       if (Option.isNone(result)) return yield* Fiber.interrupt(fiber)
-      Assert.isExitFailure(result.value, "cleanup failure was suppressed")
+      assert.isTrue(Exit.isFailure(result.value), "cleanup failure was suppressed")
       if (Exit.isSuccess(result.value)) return
-      Assert.isFalse(Cause.hasInterruptsOnly(result.value.cause), "failure must be visible, not just interruption")
-      Assert.equals(requests.get("remove-fails"), ["remove", "remove", "remove"])
-      Assert.equals(unexpected, [])
+      assert.isFalse(Cause.hasInterruptsOnly(result.value.cause), "failure must be visible, not just interruption")
+      assert.deepStrictEqual(requests.get("remove-fails"), ["remove", "remove", "remove"])
+      assert.deepStrictEqual(unexpected, [])
     }), testTimeout)
 })

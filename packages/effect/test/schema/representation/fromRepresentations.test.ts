@@ -1,6 +1,5 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Schema, SchemaRepresentation } from "effect"
-import { Assert } from "effect/testing"
 
 function decode(schema: Schema.Top, input: unknown): unknown {
   return Schema.decodeUnknownSync(schema as Schema.Codec<unknown>)(input)
@@ -17,9 +16,9 @@ describe("SchemaRepresentation.fromRepresentations", () => {
       references: {}
     }, { revivers: [] })
 
-    Assert.strictEquals(decode(schemas[0], "value"), "value")
-    Assert.isTrue(decode(schemas[1], true))
-    Assert.strictEquals(decode(schemas[2], 1), 1)
+    assert.strictEqual(decode(schemas[0], "value"), "value")
+    assert.strictEqual(decode(schemas[1], true), true)
+    assert.strictEqual(decode(schemas[2], 1), 1)
   })
 
   it("does not revive unreachable references", () => {
@@ -35,7 +34,7 @@ describe("SchemaRepresentation.fromRepresentations", () => {
       }
     }, { revivers: [] })
 
-    Assert.strictEquals(decode(schemas[0], "value"), "value")
+    assert.strictEqual(decode(schemas[0], "value"), "value")
   })
 
   it("normalizes aliases while preserving the outer reference", () => {
@@ -47,9 +46,9 @@ describe("SchemaRepresentation.fromRepresentations", () => {
       }
     }, { revivers: [] })
 
-    Assert.strictEquals(schemas[0].ast._tag, "String")
-    Assert.strictEquals(decode(schemas[0], "value"), "value")
-    Assert.equals(SchemaRepresentation.toRepresentation(schemas[0].ast).representation, {
+    assert.strictEqual(schemas[0].ast._tag, "String")
+    assert.strictEqual(decode(schemas[0], "value"), "value")
+    assert.deepStrictEqual(SchemaRepresentation.toRepresentation(schemas[0].ast).representation, {
       _tag: "Reference",
       $ref: "Alias"
     })
@@ -66,8 +65,8 @@ describe("SchemaRepresentation.fromRepresentations", () => {
       }
     }, { revivers: [] })
 
-    Assert.strictEquals(schemas[0], schemas[1])
-    Assert.strictEquals(schemas[0].ast._tag, "Number")
+    assert.strictEqual(schemas[0], schemas[1])
+    assert.strictEqual(schemas[0].ast._tag, "Number")
   })
 
   it("resolves a reachable __proto__ reference", () => {
@@ -81,7 +80,7 @@ describe("SchemaRepresentation.fromRepresentations", () => {
       references
     }, { revivers: [] })
 
-    Assert.strictEquals(decode(schemas[0], "value"), "value")
+    assert.strictEqual(decode(schemas[0], "value"), "value")
   })
 
   it("revives recursive definitions", () => {
@@ -110,11 +109,11 @@ describe("SchemaRepresentation.fromRepresentations", () => {
       }
     }, { revivers: [] })
 
-    Assert.strictEquals(schemas[0].ast._tag, "Objects")
+    assert.strictEqual(schemas[0].ast._tag, "Objects")
     if (schemas[0].ast._tag === "Objects") {
-      Assert.strictEquals(schemas[0].ast.propertySignatures[1].type._tag, "Suspend")
+      assert.strictEqual(schemas[0].ast.propertySignatures[1].type._tag, "Suspend")
     }
-    Assert.equals(
+    assert.deepStrictEqual(
       decode(schemas[0], {
         value: 1,
         next: { value: 2 }
@@ -158,14 +157,14 @@ describe("SchemaRepresentation.fromRepresentations", () => {
       }
     }, { revivers: [] })
 
-    Assert.strictEquals(schemas[0].ast._tag, "Objects")
-    Assert.strictEquals(schemas[1].ast._tag, "Objects")
+    assert.strictEqual(schemas[0].ast._tag, "Objects")
+    assert.strictEqual(schemas[1].ast._tag, "Objects")
     if (schemas[0].ast._tag === "Objects" && schemas[1].ast._tag === "Objects") {
       const b = schemas[0].ast.propertySignatures[0].type
       const a = schemas[1].ast.propertySignatures[0].type
-      Assert.isTrue(b._tag === "Suspend" || a._tag === "Suspend")
+      assert.isTrue(b._tag === "Suspend" || a._tag === "Suspend")
     }
-    Assert.equals(decode(schemas[0], { b: { a: {} } }), { b: { a: {} } })
-    Assert.equals(decode(schemas[1], { a: { b: {} } }), { a: { b: {} } })
+    assert.deepStrictEqual(decode(schemas[0], { b: { a: {} } }), { b: { a: {} } })
+    assert.deepStrictEqual(decode(schemas[1], { a: { b: {} } }), { a: { b: {} } })
   })
 })

@@ -1,7 +1,7 @@
 import * as BunMultipart from "@effect/platform-bun/BunMultipart"
 import { describe, it } from "@effect/vitest"
+import { assertTrue, strictEqual } from "@effect/vitest/utils"
 import { Effect, Stream } from "effect"
-import { Assert } from "effect/testing"
 
 describe("BunMultipart", () => {
   it.live("propagates a request body read error while consuming an active file", () =>
@@ -40,9 +40,9 @@ describe("BunMultipart", () => {
         Effect.flip
       )
 
-      Assert.strictEquals(bytesRead, 5)
-      Assert.isTrue(error._tag === "MultipartError")
-      Assert.strictEquals(error.reason._tag, "InternalError")
-      Assert.strictEquals(error.reason.cause, cause)
+      strictEqual(bytesRead, 5)
+      assertTrue(error._tag === "MultipartError")
+      strictEqual(error.reason._tag, "InternalError")
+      strictEqual(error.reason.cause, cause)
     }))
 })

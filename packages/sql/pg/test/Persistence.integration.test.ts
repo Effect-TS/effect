@@ -1,5 +1,5 @@
 import { PgClient } from "@effect/sql-pg"
-import { it } from "@effect/vitest"
+import { assert, it } from "@effect/vitest"
 import { Duration, Effect, Fiber, Latch, Layer, Redacted, Schema } from "effect"
 import * as PersistedCacheTest from "effect-test/persistence/PersistedCacheTest"
 import * as PersistedQueueSqlTest from "effect-test/persistence/PersistedQueueSqlTest"
@@ -8,7 +8,7 @@ import * as SqlCleanupTest from "effect-test/persistence/SqlCleanupTest"
 import * as Arr from "effect/Array"
 import { PersistedQueue, Persistence } from "effect/persistence"
 import { SqlClient } from "effect/sql"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 import { PgContainer } from "./utils.ts"
 
 PersistedCacheTest.suite(
@@ -71,11 +71,11 @@ it.layer(PgContainer.layerClient, { timeout: "30 seconds" })("PersistedQueue SQL
       ).pipe(Effect.forkScoped)
 
       yield* Effect.sleep("1500 millis")
-      Assert.isUndefined(second.pollUnsafe())
+      assert.isUndefined(second.pollUnsafe())
 
       yield* Fiber.interrupt(first)
       const received = yield* Fiber.join(second)
-      Assert.equals(received.element, element)
+      assert.deepStrictEqual(received.element, element)
     }).pipe(TestClock.withLive))
 
   it.effect("dead-letters malformed JSON and continues", () =>
@@ -107,16 +107,16 @@ it.layer(PgContainer.layerClient, { timeout: "30 seconds" })("PersistedQueue SQL
 
       // the malformed element is skipped and the next one is delivered
       const value = yield* queue.take(Effect.succeed)
-      Assert.strictEquals(value, "valid")
+      assert.strictEqual(value, "valid")
 
       const rows = yield* sql<{
         readonly state: string
         readonly attempts: number
         readonly last_failure: string | null
       }>`SELECT state, attempts, last_failure FROM ${table} WHERE id = ${poisonId}`
-      Assert.strictEquals(rows[0].state, "failed")
-      Assert.strictEquals(Number(rows[0].attempts), 1)
-      Assert.notNull(rows[0].last_failure)
+      assert.strictEqual(rows[0].state, "failed")
+      assert.strictEqual(Number(rows[0].attempts), 1)
+      assert.isNotNull(rows[0].last_failure)
     }).pipe(TestClock.withLive))
 
   it.effect("processes elements exactly once across two workers", () =>
@@ -155,9 +155,9 @@ it.layer(PgContainer.layerClient, { timeout: "30 seconds" })("PersistedQueue SQL
 
       yield* waitFor(() => Effect.sync(() => seen.size === total))
 
-      Assert.strictEquals(seen.size, total)
+      assert.strictEqual(seen.size, total)
       for (const [n, count] of seen) {
-        Assert.strictEquals(count, 1, `deliveries for element ${n}`)
+        assert.strictEqual(count, 1, `deliveries for element ${n}`)
       }
     }).pipe(TestClock.withLive), { timeout: 30000 })
 
@@ -196,9 +196,9 @@ it.layer(PgContainer.layerClient, { timeout: "30 seconds" })("PersistedQueue SQL
       yield* waitFor(() => state().pipe(Effect.map((row) => row.state === "failed")))
 
       const row = yield* state()
-      Assert.strictEquals(row.state, "failed")
-      Assert.includes(row.last_failure ?? "", "Lock expired after final attempt")
-      Assert.isUndefined(fiber.pollUnsafe())
+      assert.strictEqual(row.state, "failed")
+      assert.include(row.last_failure ?? "", "Lock expired after final attempt")
+      assert.isUndefined(fiber.pollUnsafe())
     }).pipe(TestClock.withLive), { timeout: 20000 })
 })
 
@@ -238,7 +238,7 @@ it.layer(PgContainer.layerClient.pipe(Layer.provideMerge(PgContainer.layer)), { 
             Layer.provide(AppClient)
           ))
         )
-        Assert.strictEquals(value, "job")
+        assert.strictEqual(value, "job")
       }).pipe(TestClock.withLive))
   }
 )
@@ -275,7 +275,7 @@ it.layer(PgContainer.layerClient, { timeout: "30 seconds" })("Persistence SQL cl
         value: "{}",
         expires: SqlCleanupTest.expiredAtEpoch
       }))
-      Assert.ok(Arr.isArrayNonEmpty(entries))
+      assert(Arr.isArrayNonEmpty(entries))
       yield* sql`INSERT INTO ${table} ${sql.insert(entries)}`.unprepared
       yield* sql`
         INSERT INTO ${table} (store_id, id, value, expires)
@@ -285,17 +285,17 @@ it.layer(PgContainer.layerClient, { timeout: "30 seconds" })("Persistence SQL cl
       yield* Layer.build(Persistence.layerBackingSql).pipe(TestClock.withLive)
 
       const expired = yield* SqlCleanupTest.waitForCount(expiredCount, (count) => count === 0)
-      Assert.strictEquals(expired, 0)
+      assert.strictEqual(expired, 0)
       const live = yield* sql<{ readonly count: number }>`
         SELECT COUNT(*)::INT AS count FROM ${table} WHERE store_id = 'live'
       `
-      Assert.strictEquals(live[0].count, 2)
+      assert.strictEqual(live[0].count, 2)
 
       const indexes = yield* sql<{ readonly count: number }>`
         SELECT COUNT(*)::INT AS count FROM pg_indexes
         WHERE tablename = 'effect_persistence'
           AND indexname = 'effect_persistence_expires_idx'
       `
-      Assert.strictEquals(indexes[0].count, 1)
+      assert.strictEqual(indexes[0].count, 1)
     }), { timeout: SqlCleanupTest.testTimeout })
 })

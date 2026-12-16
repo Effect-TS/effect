@@ -1,5 +1,5 @@
 /** Generated GitHub modules drive an HTTP client against canned GitHub responses. */
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import * as DateTime from "effect/DateTime"
 import * as Effect from "effect/Effect"
 import { GraphQLClient, GraphQLProtocol } from "effect/graphql"
@@ -7,7 +7,6 @@ import * as HttpBody from "effect/http/HttpBody"
 import * as HttpClient from "effect/http/HttpClient"
 import * as HttpClientResponse from "effect/http/HttpClientResponse"
 import * as Layer from "effect/Layer"
-import { Assert } from "effect/testing"
 import { importGitHub, type UntypedClient } from "./utils/generator.ts"
 
 interface Sent {
@@ -25,7 +24,7 @@ const github = (data: unknown) => {
       HttpClient.make((request) =>
         Effect.sync(() => {
           const text = request.body instanceof HttpBody.Uint8Array ? request.body.text : undefined
-          Assert.ok(text !== undefined, "expected a JSON request body")
+          assert(text !== undefined, "expected a JSON request body")
           sent.push(JSON.parse(text))
           return HttpClientResponse.fromWeb(
             request,
@@ -80,7 +79,7 @@ describe("Generated GitHub client", () => {
         orderBy: { field: "CREATED_AT", direction: "DESC" }
       })
 
-      Assert.equals(sent, [{
+      assert.deepStrictEqual(sent, [{
         query: RepoIssues.document,
         operationName: "RepoIssues",
         variables: {
@@ -92,19 +91,19 @@ describe("Generated GitHub client", () => {
       }])
 
       const repository = result.repository
-      Assert.ok(repository !== null)
-      Assert.strictEquals(repository.nameWithOwner, "Effect-TS/effect")
-      Assert.equals(repository.issues.pageInfo, { hasNextPage: true, endCursor: "Y3Vyc29yOjI=" })
+      assert(repository !== null)
+      assert.strictEqual(repository.nameWithOwner, "Effect-TS/effect")
+      assert.deepStrictEqual(repository.issues.pageInfo, { hasNextPage: true, endCursor: "Y3Vyc29yOjI=" })
       const [open, closed] = repository.issues.nodes ?? []
-      Assert.ok(open != null && closed != null)
-      Assert.strictEquals(open.number, 4182)
-      Assert.strictEquals(open.isPinned, true)
-      Assert.isTrue(DateTime.isDateTime(open.createdAt))
-      Assert.strictEquals(DateTime.formatIso(open.createdAt), "2026-09-30T12:00:00.000Z")
-      Assert.instanceOf(open.url, URL)
-      Assert.strictEquals(open.url.pathname, "/Effect-TS/effect/issues/4182")
+      assert(open != null && closed != null)
+      assert.strictEqual(open.number, 4182)
+      assert.strictEqual(open.isPinned, true)
+      assert.isTrue(DateTime.isDateTime(open.createdAt))
+      assert.strictEqual(DateTime.formatIso(open.createdAt), "2026-09-30T12:00:00.000Z")
+      assert.instanceOf(open.url, URL)
+      assert.strictEqual(open.url.pathname, "/Effect-TS/effect/issues/4182")
       // A state reason added to the schema after generation still decodes.
-      Assert.strictEquals(closed.stateReason, "RESOLVED_BY_BOT")
-      Assert.isNull(closed.isPinned)
+      assert.strictEqual(closed.stateReason, "RESOLVED_BY_BOT")
+      assert.isNull(closed.isPinned)
     }))
 })

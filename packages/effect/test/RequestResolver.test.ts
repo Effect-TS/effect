@@ -1,7 +1,6 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Context, Data, Deferred, Effect, Exit, Fiber, Option, Request, RequestResolver } from "effect"
 import type { Tracer } from "effect"
-import { Assert } from "effect/testing"
 
 class Key extends Data.Class<{ id: number }> {}
 class GetValue extends Request.Class<{ key: Key }, number> {}
@@ -19,7 +18,7 @@ describe("RequestResolver.fromEffect", () => {
         Effect.request(new GetTenant({ id: 2 }), resolver).pipe(Effect.provideService(Tenant, "second"))
       ], { concurrency: "unbounded" })
 
-      Assert.equals(values, ["first", "second"])
+      assert.deepStrictEqual(values, ["first", "second"])
     }))
 
   it.effect("does not inherit a service absent from the caller context", () =>
@@ -30,7 +29,7 @@ describe("RequestResolver.fromEffect", () => {
         Effect.request(new GetTenant({ id: 2 }), resolver)
       ], { concurrency: "unbounded" })
 
-      Assert.equals(values, ["private-tenant", "missing"])
+      assert.deepStrictEqual(values, ["private-tenant", "missing"])
     }))
 })
 
@@ -53,7 +52,7 @@ for (const constructor of ["make", "makeGrouped"] as const) {
           Effect.request(new GetTenant({ id: 3 }), resolver).pipe(Effect.provideService(Tenant, "third"))
         ], { concurrency: "unbounded" })
 
-        Assert.equals(values, ["first:1,2", "first:1,2", "third:3"])
+        assert.deepStrictEqual(values, ["first:1,2", "first:1,2", "third:3"])
       }))
   })
 }
@@ -85,12 +84,12 @@ describe("RequestResolver.makeGrouped", () => {
       )
       yield* Deferred.succeed(gate, undefined)
       const values = yield* Effect.forEach([first, ...rest], Fiber.join)
-      Assert.equals(values, [1, 1, 2])
-      Assert.equals(batches.map(({ size }) => size), [1, 2, 1])
+      assert.deepStrictEqual(values, [1, 1, 2])
+      assert.deepStrictEqual(batches.map(({ size }) => size), [1, 2, 1])
 
       const next = new Key({ id: 1 })
       yield* Effect.request(new GetValue({ key: next }), resolver)
-      Assert.strictEquals(batches[3].key, next)
+      assert.strictEqual(batches[3].key, next)
     }))
 
   it.effect("releases the key when the last pending request is interrupted", () =>
@@ -111,8 +110,8 @@ describe("RequestResolver.makeGrouped", () => {
       const next = new Key({ id: 1 })
       yield* Effect.request(new GetValue({ key: next }), resolver)
 
-      Assert.strictEquals(keys.length, 1)
-      Assert.strictEquals(keys[0], next)
+      assert.strictEqual(keys.length, 1)
+      assert.strictEqual(keys[0], next)
     }))
 })
 
@@ -130,6 +129,6 @@ describe("RequestResolver.withSpan", () => {
       )
       const span = yield* Effect.request(new GetSpan({ kind: "client" }), resolver)
 
-      Assert.strictEquals(span.kind, "client")
+      assert.strictEqual(span.kind, "client")
     }))
 })

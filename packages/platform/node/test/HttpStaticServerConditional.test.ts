@@ -1,4 +1,4 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import * as ByteSize from "effect/ByteSize"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
@@ -15,7 +15,6 @@ import * as Layer from "effect/Layer"
 import * as Option from "effect/Option"
 import * as Path from "effect/Path"
 import * as PlatformError from "effect/PlatformError"
-import { Assert } from "effect/testing"
 
 const root = "/root"
 const filePath = `${root}/file.txt`
@@ -178,7 +177,7 @@ describe("HttpStaticServer", () => {
     const handler = await makeHandler()
     const warmupResponse = await handler(new Request("http://localhost/file.txt"))
     const etag = warmupResponse.headers.get("etag")
-    Assert.strictEquals(etag, "\"etag-value\"")
+    assert.strictEqual(etag, "\"etag-value\"")
     if (etag === null) {
       throw new Error("expected ETag header")
     }
@@ -190,16 +189,16 @@ describe("HttpStaticServer", () => {
     )
     const any = await handler(new Request("http://localhost/file.txt", { headers: { "If-None-Match": "*" } }))
 
-    Assert.equals([exact.status, weak.status, list.status, any.status], [304, 304, 304, 304])
-    Assert.strictEquals(exact.headers.get("etag"), "\"etag-value\"")
-    Assert.strictEquals(exact.headers.get("cache-control"), "public, max-age=60")
-    Assert.strictEquals(exact.headers.get("last-modified"), lastModified)
-    Assert.strictEquals(exact.headers.get("content-location"), "/file.txt")
-    Assert.strictEquals(exact.headers.get("date"), lastModified)
-    Assert.strictEquals(exact.headers.get("expires"), "Thu, 02 Jan 2025 00:00:00 GMT")
-    Assert.strictEquals(exact.headers.get("vary"), "Accept-Encoding")
-    Assert.isNull(exact.headers.get("content-type"))
-    Assert.isNull(exact.headers.get("content-length"))
+    assert.deepStrictEqual([exact.status, weak.status, list.status, any.status], [304, 304, 304, 304])
+    assert.strictEqual(exact.headers.get("etag"), "\"etag-value\"")
+    assert.strictEqual(exact.headers.get("cache-control"), "public, max-age=60")
+    assert.strictEqual(exact.headers.get("last-modified"), lastModified)
+    assert.strictEqual(exact.headers.get("content-location"), "/file.txt")
+    assert.strictEqual(exact.headers.get("date"), lastModified)
+    assert.strictEqual(exact.headers.get("expires"), "Thu, 02 Jan 2025 00:00:00 GMT")
+    assert.strictEqual(exact.headers.get("vary"), "Accept-Encoding")
+    assert.strictEqual(exact.headers.get("content-type"), null)
+    assert.strictEqual(exact.headers.get("content-length"), null)
   })
 
   it("304 with If-Modified-Since and no If-None-Match", async () => {
@@ -227,9 +226,9 @@ describe("HttpStaticServer", () => {
       })
     )
 
-    Assert.strictEquals(notModified.status, 304)
-    Assert.strictEquals(modified.status, 200)
-    Assert.strictEquals(invalidDate.status, 200)
+    assert.strictEqual(notModified.status, 304)
+    assert.strictEqual(modified.status, 200)
+    assert.strictEqual(invalidDate.status, 200)
   })
 
   it("If-None-Match takes precedence over If-Modified-Since", async () => {
@@ -244,7 +243,7 @@ describe("HttpStaticServer", () => {
       })
     )
 
-    Assert.strictEquals(response.status, 200)
+    assert.strictEqual(response.status, 200)
   })
 
   it("matched If-None-Match takes precedence over Range", async () => {
@@ -260,14 +259,14 @@ describe("HttpStaticServer", () => {
       })
     )
 
-    Assert.strictEquals(response.status, 304)
-    Assert.strictEquals(response.headers.get("etag"), "\"etag-value\"")
-    Assert.strictEquals(response.headers.get("cache-control"), "public, max-age=60")
-    Assert.strictEquals(response.headers.get("last-modified"), lastModified)
-    Assert.isNull(response.headers.get("content-range"))
-    Assert.isNull(response.headers.get("accept-ranges"))
-    Assert.isNull(response.headers.get("content-type"))
-    Assert.isNull(response.headers.get("content-length"))
+    assert.strictEqual(response.status, 304)
+    assert.strictEqual(response.headers.get("etag"), "\"etag-value\"")
+    assert.strictEqual(response.headers.get("cache-control"), "public, max-age=60")
+    assert.strictEqual(response.headers.get("last-modified"), lastModified)
+    assert.strictEqual(response.headers.get("content-range"), null)
+    assert.strictEqual(response.headers.get("accept-ranges"), null)
+    assert.strictEqual(response.headers.get("content-type"), null)
+    assert.strictEqual(response.headers.get("content-length"), null)
   })
 
   it("wraps missing routes as HttpServerError RouteNotFound", async () => {
@@ -282,8 +281,8 @@ describe("HttpStaticServer", () => {
       )
     )
 
-    Assert.instanceOf(error, HttpServerError.HttpServerError)
-    Assert.strictEquals(error.reason._tag, "RouteNotFound")
+    assert.instanceOf(error, HttpServerError.HttpServerError)
+    assert.strictEqual(error.reason._tag, "RouteNotFound")
   })
 
   it("maps non-NotFound platform failures to HttpServerError InternalError", async () => {
@@ -299,9 +298,9 @@ describe("HttpStaticServer", () => {
       )
     )
 
-    Assert.instanceOf(error, HttpServerError.HttpServerError)
-    Assert.strictEquals(error.reason._tag, "InternalError")
-    Assert.strictEquals(error.reason.cause, statError)
+    assert.instanceOf(error, HttpServerError.HttpServerError)
+    assert.strictEqual(error.reason._tag, "InternalError")
+    assert.strictEqual(error.reason.cause, statError)
   })
 
   it("layer renders InternalError responses as 500", async () => {
@@ -310,7 +309,7 @@ describe("HttpStaticServer", () => {
     })
     try {
       const response = await handler(new Request("http://localhost/file.txt"))
-      Assert.strictEquals(response.status, 500)
+      assert.strictEqual(response.status, 500)
     } finally {
       await dispose()
     }

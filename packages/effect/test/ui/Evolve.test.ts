@@ -1,6 +1,5 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Array as Arr, Effect, Schema } from "effect"
-import { Assert } from "effect/testing"
 import { Command, Component, UiSchema, UiStruct } from "effect/ui"
 import { Story } from "effect/ui/testing"
 
@@ -75,7 +74,7 @@ describe("evolve", () => {
   it("changes the given fields of the Model and of the structs in it, and chains with the step", () => {
     const story = Story.start(Checkout, {})
     story.send(Message.ClickedIncrement({ id: "a" }))
-    Assert.equals(story.model, {
+    assert.deepStrictEqual(story.model, {
       lines: [{ id: "a", quantity: 2 }, { id: "b", quantity: 2 }],
       coupon: { code: "TEN", status: "Idle" },
       submitting: false,
@@ -84,9 +83,9 @@ describe("evolve", () => {
     })
 
     story.send(Message.SubmittedOrder())
-    Assert.strictEquals(story.model.submitting, true)
-    Assert.strictEquals(story.model.attempts, 1)
-    Assert.equals(
+    assert.strictEqual(story.model.submitting, true)
+    assert.strictEqual(story.model.attempts, 1)
+    assert.deepStrictEqual(
       story.pending.map((entry) => [entry.command.name, entry.command.args]),
       [
         ["PlaceOrder", { lines: 2 }]
@@ -94,21 +93,21 @@ describe("evolve", () => {
     )
 
     story.resolve(PlaceOrder, Message.FailedPlaceOrder())
-    Assert.strictEquals(story.model.submitting, false)
+    assert.strictEqual(story.model.submitting, false)
     const after = story.model
     story.send(Message.FailedPlaceOrder())
-    Assert.strictEquals(story.model, after)
+    assert.strictEqual(story.model, after)
 
     story.send(Message.ClickedRemove({ id: "a" })).send(
       Message.ClickedRemove({ id: "b" })
     ).emitted(Events.Emptied())
-    Assert.equals(story.model.lines, [])
-    Assert.strictEquals(story.model.notice, "Your basket is empty")
+    assert.deepStrictEqual(story.model.lines, [])
+    assert.strictEqual(story.model.notice, "Your basket is empty")
   })
 
   it("changes a field under a symbol key", () => {
     const key = Symbol("key")
-    Assert.equals(
+    assert.deepStrictEqual(
       UiStruct.evolve({ [key]: 1, label: "a" }, { [key]: (n) => n + 1 }),
       {
         [key]: 2,
@@ -118,11 +117,11 @@ describe("evolve", () => {
   })
 
   it("keeps __proto__ as an own field, absent or built elsewhere", () => {
-    Assert.equals<object>(
+    assert.deepStrictEqual<object>(
       UiStruct.evolve({ name: "guest" }, JSON.parse(`{"nmae":"Ada","__proto__":{"admin":true}}`)),
       { name: "guest", nmae: "Ada", ["__proto__"]: { admin: true } }
     )
     const missing: { readonly ["__proto__"]?: number } = {}
-    Assert.equals(UiStruct.evolve(missing, { ["__proto__"]: (n) => n ?? 1 }), { ["__proto__"]: 1 })
+    assert.deepStrictEqual(UiStruct.evolve(missing, { ["__proto__"]: (n) => n ?? 1 }), { ["__proto__"]: 1 })
   })
 })

@@ -1,8 +1,7 @@
 // @vitest-environment happy-dom
 import { DevTools } from "@effect/ui-devtools"
-import { afterEach, describe, it } from "@effect/vitest"
+import { afterEach, assert, describe, it } from "@effect/vitest"
 import { Effect, Exit, Layer, Schema, Scope } from "effect"
-import { Assert } from "effect/testing"
 import { Command, Component, Feature, MessageLog, UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { HtmlLocator } from "effect/ui/html/testing"
@@ -101,7 +100,7 @@ const entry = (root: HTMLElement, name: RegExp) => {
   const found = HtmlLocator.queryAllByRole(root, "button", { name }).filter((
     node
   ) => node.classList.contains("row-button"))
-  Assert.greaterThan(found.length, 0, "no timeline entry named " + name)
+  assert.isAbove(found.length, 0, "no timeline entry named " + name)
   return found
 }
 
@@ -120,7 +119,7 @@ const steps = (root: HTMLElement) =>
 
 const step = (root: HTMLElement, kind: string, what?: RegExp) => {
   const found = steps(root).find((step) => step.kind === kind && (what === undefined || what.test(step.what)))
-  Assert.defined(
+  assert.isDefined(
     found,
     "no chain step " + kind + " in " +
       JSON.stringify(steps(root).map((step) => step.kind + ": " + step.what))
@@ -145,11 +144,11 @@ const selectClickedSave = Effect.fnUntraced(
 
 const commonChecks = Effect.fnUntraced(function*(root: HTMLElement) {
   const changed = root.querySelectorAll(".tree .tl[data-change=changed]")
-  Assert.strictEquals(changed.length, 1)
-  Assert.strictEquals(changed[0].querySelector(".k")?.textContent, "status")
-  Assert.strictEquals(changed[0].querySelector("del")?.textContent, "\"Dirty\"")
-  Assert.strictEquals(changed[0].querySelector("ins")?.textContent, "\"Saving\"")
-  Assert.includes(
+  assert.strictEqual(changed.length, 1)
+  assert.strictEqual(changed[0].querySelector(".k")?.textContent, "status")
+  assert.strictEqual(changed[0].querySelector("del")?.textContent, "\"Dirty\"")
+  assert.strictEqual(changed[0].querySelector("ins")?.textContent, "\"Saving\"")
+  assert.include(
     text(HtmlLocator.getByRole(root, "tab", { name: /Model/ })),
     "1 change"
   )
@@ -167,11 +166,11 @@ const commonChecks = Effect.fnUntraced(function*(root: HTMLElement) {
     }
   )
   yield* click(HtmlLocator.getByRole(root, "button", { name: "Copy frame" }))
-  Assert.strictEquals(copied.length, 1)
-  Assert.includes(copied[0], "\"~redacted\": true")
-  Assert.notIncludes(copied[0], token)
-  Assert.includes(text(root.querySelector(".raw")), "\"~redacted\": true")
-  Assert.notIncludes(root.textContent, token)
+  assert.strictEqual(copied.length, 1)
+  assert.include(copied[0], "\"~redacted\": true")
+  assert.notInclude(copied[0], token)
+  assert.include(text(root.querySelector(".raw")), "\"~redacted\": true")
+  assert.notInclude(root.textContent, token)
   yield* tab(root, /Model/)
 })
 
@@ -271,9 +270,9 @@ describe("DevTools overlay", { concurrent: false }, () => {
         const commit = HtmlLocator.getByRole(app, "button", { name: "Commit" })
         yield* click(move)
         yield* click(move)
-        Assert.strictEquals(root.querySelectorAll(".row").length, 1)
+        assert.strictEqual(root.querySelectorAll(".row").length, 1)
         yield* click(commit)
-        Assert.strictEquals(root.querySelectorAll(".row").length, 2)
+        assert.strictEqual(root.querySelectorAll(".row").length, 2)
         const clear = () =>
           HtmlLocator.getByRole(root, "button", {
             name: "Clear"
@@ -282,13 +281,13 @@ describe("DevTools overlay", { concurrent: false }, () => {
         yield* click(
           HtmlLocator.getByRole(root, "button", { name: "Time travel" })
         )
-        Assert.strictEquals(
+        assert.strictEqual(
           app.nextElementSibling?.querySelector("output")?.textContent,
           "0:0"
         )
-        Assert.isTrue(clear().disabled)
+        assert.isTrue(clear().disabled)
         yield* click(root.querySelector(".row-button")!)
-        Assert.strictEquals(
+        assert.strictEqual(
           app.nextElementSibling?.querySelector("output")?.textContent,
           "2:1"
         )
@@ -297,7 +296,7 @@ describe("DevTools overlay", { concurrent: false }, () => {
             name: "Resume the live page"
           })
         )
-        Assert.isFalse(clear().disabled)
+        assert.isFalse(clear().disabled)
 
         // Stop recording reads the raw message's tag, not the encoded "kind".
         yield* click(
@@ -308,7 +307,7 @@ describe("DevTools overlay", { concurrent: false }, () => {
         yield* click(move)
         yield* click(root.querySelector(".row-button")!)
         yield* stopRecording(root, "Move in Encoded")
-        Assert.defined(
+        assert.isDefined(
           HtmlLocator.getByRole(root, "button", {
             name: "Start recording Move in Encoded"
           })
@@ -376,19 +375,19 @@ describe("DevTools overlay", { concurrent: false }, () => {
         yield* click(moveA)
         yield* click(commitB)
         const prevLink = root.querySelector(".pane.model .note button.ref")!
-        Assert.notNull(prevLink)
+        assert.isNotNull(prevLink)
         yield* click(prevLink)
-        Assert.strictEquals(headline(root), "Move")
+        assert.strictEqual(headline(root), "Move")
         const travel = HtmlLocator.getByRole(root, "button", {
           name: "Time travel"
         }) as HTMLButtonElement
-        Assert.isTrue(travel.disabled)
+        assert.isTrue(travel.disabled)
         yield* click(
           HtmlLocator.getByRole(root, "button", {
             name: "Start recording Move"
           })
         )
-        Assert.strictEquals(headline(root), "Move")
+        assert.strictEqual(headline(root), "Move")
         yield* click(root.querySelector(".stop > summary")!)
         HtmlLocator.getByRole(root, "button", {
           name: "Stop recording Move in Peer"
@@ -397,25 +396,25 @@ describe("DevTools overlay", { concurrent: false }, () => {
         yield* click(commitB)
         yield* click(commitB)
         yield* click(HtmlLocator.getByRole(root, "button", { name: "Clear" }))
-        Assert.strictEquals(root.querySelectorAll(".row").length, 0)
+        assert.strictEqual(root.querySelectorAll(".row").length, 0)
         yield* find(root, "peer")
-        Assert.notNull(instance(root, "Peer[a]"))
-        Assert.notNull(instance(root, "Peer[b]"))
+        assert.isNotNull(instance(root, "Peer[a]"))
+        assert.isNotNull(instance(root, "Peer[b]"))
         yield* find(root, "")
         yield* click(commitA)
         const changed = root.querySelectorAll(".tree .tl[data-change=changed]")
-        Assert.strictEquals(changed.length, 1)
-        Assert.strictEquals(changed[0].querySelector(".k")?.textContent, "v")
-        Assert.strictEquals(changed[0].querySelector("del")?.textContent, "2")
-        Assert.strictEquals(changed[0].querySelector("ins")?.textContent, "12")
+        assert.strictEqual(changed.length, 1)
+        assert.strictEqual(changed[0].querySelector(".k")?.textContent, "v")
+        assert.strictEqual(changed[0].querySelector("del")?.textContent, "2")
+        assert.strictEqual(changed[0].querySelector("ins")?.textContent, "12")
         yield* click(
           HtmlLocator.getByRole(root, "button", { name: "Time travel" })
         )
-        Assert.strictEquals(
+        assert.strictEqual(
           app.nextElementSibling?.querySelector("[data-peer=A]")?.textContent,
           "12"
         )
-        Assert.strictEquals(
+        assert.strictEqual(
           app.nextElementSibling?.querySelector("[data-peer=B]")?.textContent,
           "31"
         )
@@ -514,48 +513,48 @@ describe("DevTools overlay", { concurrent: false }, () => {
         yield* press("Tick counter")
         yield* select(/TickedWall/)
         yield* stopRecording(root, "Ticked in Wall")
-        Assert.strictEquals((rows(/TickedWall/)).length, 0)
-        Assert.strictEquals((rows(/TickedCounter/)).length, 1)
+        assert.lengthOf(rows(/TickedWall/), 0)
+        assert.lengthOf(rows(/TickedCounter/), 1)
 
         // Stopped ticks and their caused PropsChanged must not evict the click.
         yield* press("Click")
         yield* press("Tick wall", 3)
-        Assert.strictEquals((rows(/ClickedCounter/)).length, 1)
-        Assert.strictEquals((rows(/TickedCounter/)).length, 1)
+        assert.lengthOf(rows(/ClickedCounter/), 1)
+        assert.lengthOf(rows(/TickedCounter/), 1)
         // The props rows the stopped tick caused stay hidden after it's evicted.
         yield* press("Click", 2)
         yield* click(
           HtmlLocator.getByRole(root, "button", { name: "Everything" })
         )
-        Assert.strictEquals((rows(/Tile/)).length, 0)
+        assert.lengthOf(rows(/Tile/), 0)
         yield* click(
           HtmlLocator.getByRole(root, "button", {
             name: "Start recording Ticked in Wall"
           })
         )
-        Assert.strictEquals((rows(/Tile/)).length, 2)
+        assert.lengthOf(rows(/Tile/), 2)
 
         yield* select(/Tile/)
         yield* stopRecording(root, "Wall[w] and below")
-        Assert.strictEquals((rows(/Wall|Tile/)).length, 0)
+        assert.lengthOf(rows(/Wall|Tile/), 0)
         yield* press("Tick wall", 2)
         yield* press("Click")
-        Assert.strictEquals((rows(/ClickedCounter/)).length, 4)
-        Assert.strictEquals((rows(/Wall|Tile/)).length, 0)
+        assert.lengthOf(rows(/ClickedCounter/), 4)
+        assert.lengthOf(rows(/Wall|Tile/), 0)
 
         // Time travel paints the wall as it was at an entry from before the stop.
         yield* select(/TickedCounter/)
         yield* click(
           HtmlLocator.getByRole(root, "button", { name: "Time travel" })
         )
-        Assert.equals(
+        assert.deepStrictEqual(
           Array.from(
             app.nextElementSibling!.querySelectorAll("[data-tile]"),
             (tile) => tile.textContent
           ),
           ["true", "false"]
         )
-        Assert.equals(
+        assert.deepStrictEqual(
           Array.from(
             app.querySelectorAll("[data-tile]"),
             (tile) => tile.textContent
@@ -574,8 +573,8 @@ describe("DevTools overlay", { concurrent: false }, () => {
         const { press, rows } = yield* session()
         yield* press("Tick wall")
         yield* press("Tick counter")
-        Assert.strictEquals((rows(/Wall|Tile/)).length, 0)
-        Assert.strictEquals((rows(/TickedCounter/)).length, 1)
+        assert.lengthOf(rows(/Wall|Tile/), 0)
+        assert.lengthOf(rows(/TickedCounter/), 1)
       }))
     }))
 
@@ -626,11 +625,11 @@ describe("DevTools overlay", { concurrent: false }, () => {
       yield* click(
         HtmlLocator.getByRole(root, "button", { name: "Time travel" })
       )
-      Assert.strictEquals(
+      assert.strictEqual(
         app.nextElementSibling?.querySelector("[data-item]")?.textContent,
         "0"
       )
-      Assert.isNull(root.querySelector(".pause-note"))
+      assert.isNull(root.querySelector(".pause-note"))
       const resume = HtmlLocator.getByRole(root, "button", {
         name: "Resume the live page"
       })
@@ -645,7 +644,7 @@ describe("DevTools overlay", { concurrent: false }, () => {
       yield* click(
         HtmlLocator.getByRole(root, "button", { name: "Time travel" })
       )
-      Assert.strictEquals(
+      assert.strictEqual(
         app.nextElementSibling?.querySelector("[data-item]")?.textContent,
         "0"
       )
@@ -665,38 +664,41 @@ describe("DevTools overlay", { concurrent: false }, () => {
 
       yield* selectClickedSave(root)
       yield* click(show())
-      Assert.strictEquals(show().getAttribute("aria-pressed"), "true")
-      Assert.match(
+      assert.strictEqual(show().getAttribute("aria-pressed"), "true")
+      assert.match(
         text(root.querySelector(".paused-label")),
         /^Paused at #\d+$/
       )
-      Assert.match(text(root.querySelector(".scrub")), /^Time travel\s*#\d+$/)
-      Assert.strictEquals(app.style.getPropertyValue("display"), "none")
-      Assert.strictEquals(
+      assert.match(text(root.querySelector(".scrub")), /^Time travel\s*#\d+$/)
+      assert.strictEqual(app.style.getPropertyValue("display"), "none")
+      assert.strictEqual(
         Array.from(copy()!.querySelectorAll("p")).map((status) => status.textContent).join(),
         "Saving,Saving"
       )
-      Assert.strictEquals(
-        (HtmlLocator.queryAllByRole(copy() as HTMLElement, "button", {
+      assert.lengthOf(
+        HtmlLocator.queryAllByRole(copy() as HTMLElement, "button", {
           name: "Close n2",
           hidden: true
-        })).length,
+        }),
         1
       )
-      Assert.strictEquals((HtmlLocator.queryAllByRole(app, "button", { name: "Close n2" })).length, 0)
+      assert.lengthOf(
+        HtmlLocator.queryAllByRole(app, "button", { name: "Close n2" }),
+        0
+      )
       const note = root.querySelector(".pause-note")!
-      Assert.includes(text(note.querySelector("summary")), "mount")
-      Assert.equals(
+      assert.include(text(note.querySelector("summary")), "mount")
+      assert.deepStrictEqual(
         Array.from(note.querySelectorAll("li"), (node) => text(node)),
         ["/Workspace/Editor[n1]", "/Workspace/Editor[n2]"]
       )
 
       yield* click(oldest(root, /Update UpdatedDraft$/))
-      Assert.strictEquals(
+      assert.strictEqual(
         document.querySelectorAll("[style*=not-allowed]").length,
         1
       )
-      Assert.strictEquals(
+      assert.strictEqual(
         Array.from(copy()!.querySelectorAll("p")).map((status) => status.textContent).join(),
         "Saving,Dirty"
       )
@@ -704,9 +706,9 @@ describe("DevTools overlay", { concurrent: false }, () => {
       yield* click(
         HtmlLocator.getByRole(root, "button", { name: "Resume the live page" })
       )
-      Assert.isNull(copy())
-      Assert.isNull(root.querySelector(".paused"))
-      Assert.strictEquals(app.style.getPropertyValue("display"), "")
+      assert.isNull(copy())
+      assert.isNull(root.querySelector(".paused"))
+      assert.strictEqual(app.style.getPropertyValue("display"), "")
     }))
 
   it.live("keeps the panel on the paused root, and drops the pause when that root unmounts", () =>
@@ -719,7 +721,7 @@ describe("DevTools overlay", { concurrent: false }, () => {
       yield* click(
         HtmlLocator.getByRole(root, "button", { name: "Time travel" })
       )
-      Assert.strictEquals(app.style.getPropertyValue("display"), "none")
+      assert.strictEqual(app.style.getPropertyValue("display"), "none")
 
       const scope = yield* Scope.make()
       const other = yield* play("closed").pipe(
@@ -728,27 +730,27 @@ describe("DevTools overlay", { concurrent: false }, () => {
       )
       yield* settle
       yield* click(oldest(root, /Update UpdatedDraft$/))
-      Assert.strictEquals(app.style.getPropertyValue("display"), "none")
-      Assert.strictEquals(other.style.getPropertyValue("display"), "")
-      Assert.strictEquals(copies(), 1)
+      assert.strictEqual(app.style.getPropertyValue("display"), "none")
+      assert.strictEqual(other.style.getPropertyValue("display"), "")
+      assert.strictEqual(copies(), 1)
 
       yield* click(
         HtmlLocator.getByRole(root, "button", { name: "Resume the live page" })
       )
-      Assert.strictEquals(app.style.getPropertyValue("display"), "")
-      Assert.strictEquals(copies(), 0)
+      assert.strictEqual(app.style.getPropertyValue("display"), "")
+      assert.strictEqual(copies(), 0)
 
       yield* click(oldest(root, /Update UpdatedDraft$/))
       yield* click(
         HtmlLocator.getByRole(root, "button", { name: "Time travel" })
       )
-      Assert.strictEquals(other.style.getPropertyValue("display"), "none")
-      Assert.strictEquals(app.style.getPropertyValue("display"), "")
-      Assert.strictEquals(copies(), 1)
+      assert.strictEqual(other.style.getPropertyValue("display"), "none")
+      assert.strictEqual(app.style.getPropertyValue("display"), "")
+      assert.strictEqual(copies(), 1)
       yield* Scope.close(scope, Exit.void)
       yield* settle
-      Assert.strictEquals(copies(), 0)
-      Assert.isNull(root.querySelector(".paused"))
+      assert.strictEqual(copies(), 0)
+      assert.isNull(root.querySelector(".paused"))
     }))
 
   it.live("paints each instance's props past the buffer and notes feature slot fallbacks", () =>
@@ -768,11 +770,11 @@ describe("DevTools overlay", { concurrent: false }, () => {
       yield* settle
       yield* click(HtmlLocator.getByRole(app, "button", { name: "Add" }))
       const changed = memory.entries().filter((entry) => entry._tag === "PropsChanged")
-      Assert.equals(changed.map((entry) => entry.path), [
+      assert.deepStrictEqual(changed.map((entry) => entry.path), [
         "/Pair/Shown[a]",
         "/Pair/Shown[b]"
       ])
-      Assert.strictEquals(memory.entries().at(-1), changed[1])
+      assert.strictEqual(memory.entries().at(-1), changed[1])
 
       const root = overlay()
       sized(root)
@@ -789,26 +791,26 @@ describe("DevTools overlay", { concurrent: false }, () => {
         HtmlLocator.getByRole(root, "button", { name: "Time travel" })
       )
       const copy = app.nextElementSibling!
-      Assert.notNull(copy.shadowRoot)
-      Assert.strictEquals(
+      assert.isNotNull(copy.shadowRoot)
+      assert.strictEqual(
         Array.from(copy.querySelectorAll("span"), (node) => node.textContent)
           .join(),
         "1,0"
       )
-      Assert.strictEquals(
+      assert.strictEqual(
         Array.from(app.querySelectorAll("span"), (node) => node.textContent)
           .join(),
         "1,1"
       )
-      Assert.strictEquals(copy.querySelector("em")?.textContent, "fallback")
-      Assert.strictEquals(app.querySelector("strong")?.textContent, "ready")
+      assert.strictEqual(copy.querySelector("em")?.textContent, "fallback")
+      assert.strictEqual(app.querySelector("strong")?.textContent, "ready")
       const notes = Array.from(
         root.querySelectorAll<HTMLDetailsElement>("details.pause-note")
       )
-      Assert.strictEquals(notes.length, 1)
-      Assert.isFalse(notes[0].open)
-      Assert.includes(text(notes[0].querySelector("summary")), "fallback")
-      Assert.equals(
+      assert.strictEqual(notes.length, 1)
+      assert.isFalse(notes[0].open)
+      assert.include(text(notes[0].querySelector("summary")), "fallback")
+      assert.deepStrictEqual(
         Array.from(notes[0].querySelectorAll("li"), (node) => text(node)),
         ["/Pair"]
       )
@@ -901,30 +903,30 @@ describe("DevTools overlay", { concurrent: false }, () => {
       yield* click(
         HtmlLocator.getByRole(root, "button", { name: "Time travel" })
       )
-      Assert.isNull(root.querySelector(".pause-note"))
-      Assert.equals(items(), ["0:1", "0:2"])
+      assert.isNull(root.querySelector(".pause-note"))
+      assert.deepStrictEqual(items(), ["0:1", "0:2"])
 
       yield* select(one.seq)
-      Assert.isNull(root.querySelector(".pause-note"))
-      Assert.equals(items(), ["0:1", "0:2", "1:3"])
+      assert.isNull(root.querySelector(".pause-note"))
+      assert.deepStrictEqual(items(), ["0:1", "0:2", "1:3"])
 
       yield* select(first.seq)
-      Assert.equals(items(), ["0:1", "0:2", "1:3", "2:5"])
+      assert.deepStrictEqual(items(), ["0:1", "0:2", "1:3", "2:5"])
       const note = root.querySelector<HTMLDetailsElement>("details.pause-note")!
-      Assert.notNull(note)
-      Assert.isFalse(note.open)
-      Assert.includes(
+      assert.isNotNull(note)
+      assert.isFalse(note.open)
+      assert.include(
         text(note.querySelector("summary")),
         "1 instance shown from init"
       )
-      Assert.equals(
+      assert.deepStrictEqual(
         Array.from(note.querySelectorAll("li"), (node) => text(node)),
         ["/List/Row[two]"]
       )
 
       yield* select(second.seq)
-      Assert.isNull(root.querySelector(".pause-note"))
-      Assert.equals(items(), ["0:1", "0:2", "1:3", "3:4"])
+      assert.isNull(root.querySelector(".pause-note"))
+      assert.deepStrictEqual(items(), ["0:1", "0:2", "1:3", "3:4"])
     }))
 
   it.live("finds Editor[n2]'s Save, follows it to its interruption and back", () =>
@@ -933,97 +935,97 @@ describe("DevTools overlay", { concurrent: false }, () => {
       yield* open(root)
       yield* showActive(root)
 
-      Assert.strictEquals(status(root, "Editor[n1]"), "1 ended")
-      Assert.strictEquals(status(root, "Editor[n2]"), "1 interrupted, unmounted")
-      Assert.notNull(
+      assert.strictEqual(status(root, "Editor[n1]"), "1 ended")
+      assert.strictEqual(status(root, "Editor[n2]"), "1 interrupted, unmounted")
+      assert.isNotNull(
         instance(root, "Editor[n2]").querySelector(".status .tone-bad")
       )
-      Assert.isNull(
+      assert.isNull(
         instance(root, "Editor[n1]").querySelector(".status .tone-bad")
       )
 
       const rows = () => Array.from(root.querySelectorAll(".row")).map((row) => row.getAttribute("data-tag"))
-      Assert.notContains(rows(), "SubscriptionStarted")
-      Assert.contains(rows(), "CommandStarted")
-      Assert.contains(rows(), "Update")
-      Assert.match(
+      assert.notInclude(rows(), "SubscriptionStarted")
+      assert.include(rows(), "CommandStarted")
+      assert.include(rows(), "Update")
+      assert.match(
         text(root.querySelector(".hidden-note")),
         /^\d+ lifecycle entries hidden\. Show them$/
       )
       yield* click(root.querySelector(".hidden-note button")!)
-      Assert.strictEquals(
+      assert.strictEqual(
         HtmlLocator.getByRole(root, "button", { name: "Everything" })
           .getAttribute("aria-pressed"),
         "true"
       )
-      Assert.contains(rows(), "SubscriptionStarted")
-      Assert.isNull(root.querySelector(".hidden-note"))
+      assert.include(rows(), "SubscriptionStarted")
+      assert.isNull(root.querySelector(".hidden-note"))
 
       yield* selectClickedSave(root)
       yield* click(instance(root, "Editor[n2]"))
-      Assert.strictEquals(
+      assert.strictEqual(
         instance(root, "Editor[n2]").getAttribute("aria-pressed"),
         "false"
       )
-      Assert.strictEquals(
+      assert.strictEqual(
         instance(root, "Editor[n2]").getAttribute("aria-current"),
         "true"
       )
-      Assert.isNull(instance(root, "Editor[n1]").getAttribute("aria-current"))
+      assert.isNull(instance(root, "Editor[n1]").getAttribute("aria-current"))
       yield* click(instance(root, "Editor[n2]"))
-      Assert.strictEquals(
+      assert.strictEqual(
         instance(root, "Editor[n2]").getAttribute("aria-pressed"),
         "true"
       )
 
-      Assert.strictEquals(headline(root), "ClickedSave")
-      Assert.match(subtitle(root), /^Update #\d+, \d+ ms after start$/)
-      Assert.strictEquals(
+      assert.strictEqual(headline(root), "ClickedSave")
+      assert.match(subtitle(root), /^Update #\d+, \d+ ms after start$/)
+      assert.strictEqual(
         text(root.querySelector(".crumbs")),
         "Workspace/Editor[n2]"
       )
       const chain = steps(root)
-      Assert.equals(chain.map((step) => step.kind), [
+      assert.deepStrictEqual(chain.map((step) => step.kind), [
         "Source",
         "Entry",
         "Command 0",
         "Started",
         "End"
       ])
-      Assert.strictEquals(chain[0].what, "\"click\" event")
-      Assert.strictEquals(chain[1].what, "ClickedSave this entry")
-      Assert.strictEquals(chain[2].what, "Issued notes/SaveNote")
-      Assert.strictEquals(
+      assert.strictEqual(chain[0].what, "\"click\" event")
+      assert.strictEqual(chain[1].what, "ClickedSave this entry")
+      assert.strictEqual(chain[2].what, "Issued notes/SaveNote")
+      assert.strictEqual(
         chain[2].args,
         "{ noteId: \"n2\", text: \"Follow the command\", token: redacted }"
       )
-      Assert.match(chain[3].what, /^Started #\d+$/)
-      Assert.match(
+      assert.match(chain[3].what, /^Started #\d+$/)
+      assert.match(
         chain[4].what,
         /^Interrupted after \d+ ms #\d+ by PressedEscape #\d+$/
       )
-      Assert.isTrue(chain[4].step.classList.contains("step-bad"))
+      assert.isTrue(chain[4].step.classList.contains("step-bad"))
       const clickedSave = subtitle(root)
       yield* commonChecks(root)
 
       yield* follow(root, "End", ".cause button.ref")
-      Assert.strictEquals(headline(root), "PressedEscape")
-      Assert.strictEquals(
+      assert.strictEqual(headline(root), "PressedEscape")
+      assert.strictEqual(
         text(root.querySelector(".crumbs")),
         "Workspace/Editor[n2]"
       )
-      Assert.match(
+      assert.match(
         step(root, "Command 0").what,
         /^Interrupt notes\/SaveNote \{"noteId":"n2"\}, stopped #\d+$/
       )
       const source = step(root, "Source")
-      Assert.match(
+      assert.match(
         source.what,
         /^Subscription effect\/ui\/html\/document \["keydown"\] #\d+$/
       )
       yield* click(source.step.querySelector("button.ref")!)
-      Assert.includes(headline(root), "SubscriptionStarted")
-      Assert.strictEquals(
+      assert.include(headline(root), "SubscriptionStarted")
+      assert.strictEqual(
         text(root.querySelector(".crumbs")),
         "Workspace/Editor[n2]"
       )
@@ -1031,20 +1033,20 @@ describe("DevTools overlay", { concurrent: false }, () => {
       yield* click(instance(root, "Editor[n2]"))
       yield* click(HtmlLocator.getByRole(root, "button", { name: "Commands" }))
       yield* click(oldest(root, /notes\/SaveNote interrupted$/))
-      Assert.isTrue(step(root, "End").step.classList.contains("step-bad"))
+      assert.isTrue(step(root, "End").step.classList.contains("step-bad"))
       yield* follow(root, "Entry")
-      Assert.strictEquals(subtitle(root), clickedSave)
+      assert.strictEqual(subtitle(root), clickedSave)
 
       yield* tab(root, /Lifecycle/)
       const [, path, mounted, unmounted] = lifecycle(root, "instance")
-      Assert.strictEquals(path, "/Workspace/Editor[n2]")
-      Assert.match(mounted, /^mounted #\d+$/)
-      Assert.match(unmounted, /^unmounted #\d+ by ClickedClose$/)
-      Assert.match(
+      assert.strictEqual(path, "/Workspace/Editor[n2]")
+      assert.match(mounted, /^mounted #\d+$/)
+      assert.match(unmounted, /^unmounted #\d+ by ClickedClose$/)
+      assert.match(
         lifecycle(root, "command")[3],
         /^interrupted after \d+ ms #\d+$/
       )
-      Assert.match(
+      assert.match(
         lifecycle(root, "subscription")[3],
         /^closed by unmount #\d+$/
       )
@@ -1053,13 +1055,13 @@ describe("DevTools overlay", { concurrent: false }, () => {
       const followLatest = HtmlLocator.getByRole(root, "button", {
         name: "Follow latest"
       })
-      Assert.strictEquals(followLatest.getAttribute("aria-pressed"), "false")
+      assert.strictEqual(followLatest.getAttribute("aria-pressed"), "false")
       yield* click(followLatest)
-      Assert.strictEquals(followLatest.getAttribute("aria-pressed"), "true")
-      Assert.strictEquals(headline(root), "Unmounted")
-      Assert.strictEquals(text(root.querySelector(".bar .count")), count)
-      Assert.notIncludes(root.textContent, "DevToolsOverlay")
-      Assert.isFalse(
+      assert.strictEqual(followLatest.getAttribute("aria-pressed"), "true")
+      assert.strictEqual(headline(root), "Unmounted")
+      assert.strictEqual(text(root.querySelector(".bar .count")), count)
+      assert.notInclude(root.textContent, "DevToolsOverlay")
+      assert.isFalse(
         memory.entries().some((entry) => "path" in entry && entry.path.includes("DevToolsOverlay"))
       )
     }))
@@ -1070,12 +1072,12 @@ describe("DevTools overlay", { concurrent: false }, () => {
         const { root } = yield* mount("closed")
         yield* open(root)
         yield* showActive(root)
-        Assert.strictEquals(
+        assert.strictEqual(
           status(root, "Editor[n2]"),
           "1 interrupted (unmount), unmounted"
         )
         yield* selectClickedSave(root)
-        Assert.match(
+        assert.match(
           step(root, "End").what,
           /^Interrupted \(unmount\) after \d+ ms #\d+ by ClickedClose #\d+$/
         )
@@ -1086,15 +1088,15 @@ describe("DevTools overlay", { concurrent: false }, () => {
         const { root } = yield* mount("switched")
         yield* open(root)
         yield* showActive(root)
-        Assert.strictEquals(
+        assert.strictEqual(
           status(root, "Editor[n2]"),
           "1 interrupted (switch), 1 running"
         )
-        Assert.notNull(
+        assert.isNotNull(
           instance(root, "Editor[n2]").querySelector(".status .tone-open")
         )
         yield* selectClickedSave(root)
-        Assert.match(
+        assert.match(
           step(root, "End").what,
           /^Interrupted \(switch\) after \d+ ms #\d+ by ClickedSave #\d+$/
         )
@@ -1105,27 +1107,27 @@ describe("DevTools overlay", { concurrent: false }, () => {
         const { root } = yield* mount("open")
         yield* open(root)
         yield* showActive(root)
-        Assert.strictEquals(status(root, "Editor[n1]"), "1 ended")
-        Assert.strictEquals(status(root, "Editor[n2]"), "1 running")
+        assert.strictEqual(status(root, "Editor[n1]"), "1 ended")
+        assert.strictEqual(status(root, "Editor[n2]"), "1 running")
         const running = Array.from(root.querySelectorAll(".row")).filter((
           row
         ) => text(row.querySelector(".label")) === "notes/SaveNote running")
-        Assert.strictEquals(running.length, 1)
-        Assert.isTrue(
+        assert.strictEqual(running.length, 1)
+        assert.isTrue(
           running[0].querySelector(".mark")!.matches(
             "[data-mark=start].tone-open"
           )
         )
         yield* selectClickedSave(root)
-        Assert.match(step(root, "Started").what, /^Started #\d+$/)
+        assert.match(step(root, "Started").what, /^Started #\d+$/)
         const end = step(root, "Running")
-        Assert.match(end.what, /^Still running since #\d+, no end logged yet$/)
-        Assert.isTrue(end.step.classList.contains("step-open"))
-        Assert.isFalse(steps(root).some((step) => step.kind === "End"))
+        assert.match(end.what, /^Still running since #\d+, no end logged yet$/)
+        assert.isTrue(end.step.classList.contains("step-open"))
+        assert.isFalse(steps(root).some((step) => step.kind === "End"))
         yield* commonChecks(root)
         yield* tab(root, /Lifecycle/)
-        Assert.strictEquals(lifecycle(root, "command")[3], "running")
-        Assert.notIncludes(text(root.querySelector(".life")), "interrupt")
+        assert.strictEqual(lifecycle(root, "command")[3], "running")
+        assert.notInclude(text(root.querySelector(".life")), "interrupt")
       }))
     }))
 
@@ -1193,14 +1195,14 @@ describe("DevTools overlay", { concurrent: false }, () => {
                 "-",
               text(item.querySelector(".status"))
             ].filter(Boolean).join(" "))
-        Assert.equals(rows(), [
+        assert.deepStrictEqual(rows(), [
           "Host true",
           "Pane[p] false",
           "Pane[p] true",
           "Leaf[l] -"
         ])
         yield* click(root.querySelectorAll(".iitem .chev")[1]!)
-        Assert.equals(rows().slice(-4), [
+        assert.deepStrictEqual(rows().slice(-4), [
           "Pane[p] true",
           "Leaf[l] - unmounted",
           "Pane[p] true",
@@ -1211,7 +1213,7 @@ describe("DevTools overlay", { concurrent: false }, () => {
         yield* click(
           HtmlLocator.getByRole(root, "button", { name: /^Browse all/ })
         )
-        Assert.equals(rows(), [
+        assert.deepStrictEqual(rows(), [
           "Host true",
           "Pane[p] false",
           "Pane[p] true",
@@ -1219,9 +1221,9 @@ describe("DevTools overlay", { concurrent: false }, () => {
         ])
 
         yield* click(root.querySelector(".crumbs .crumb")!)
-        Assert.strictEquals(entry(root, /Pinged/).length, 2)
+        assert.strictEqual(entry(root, /Pinged/).length, 2)
         yield* click(Array.from(root.querySelectorAll(".iitem .irow")).at(-1)!)
-        Assert.strictEquals(entry(root, /Pinged/).length, 1)
+        assert.strictEqual(entry(root, /Pinged/).length, 1)
       }))
     }))
 
@@ -1261,40 +1263,40 @@ describe("DevTools overlay", { concurrent: false }, () => {
       yield* click(oldest(root, /Update Typed$/))
 
       const toggle = (name: string) => HtmlLocator.getByRole(root, "button", { name })
-      Assert.isNull(root.querySelector(".tree .tl[data-change]"))
-      Assert.strictEquals(
+      assert.isNull(root.querySelector(".tree .tl[data-change]"))
+      assert.strictEqual(
         toggle("form, 1 change").getAttribute("aria-expanded"),
         "false"
       )
-      Assert.strictEquals(
+      assert.strictEqual(
         text(toggle("form, 1 change").closest(".tl")),
         "▸form{ name } 1 change"
       )
-      Assert.strictEquals(text(toggle("lists").closest(".tl")), "▸lists{ old }")
+      assert.strictEqual(text(toggle("lists").closest(".tl")), "▸lists{ old }")
 
       yield* click(toggle("form, 1 change"))
-      Assert.strictEquals(toggle("form").getAttribute("aria-expanded"), "true")
+      assert.strictEqual(toggle("form").getAttribute("aria-expanded"), "true")
       yield* click(toggle("name, 1 change"))
-      Assert.strictEquals(
+      assert.strictEqual(
         text(root.querySelector(".tree .tl[data-change=changed]")),
         "value\"\" → \"Ada\""
       )
 
       yield* click(HtmlLocator.getByRole(app, "button", { name: "Replace" }))
       yield* click(oldest(root, /Update Replaced$/))
-      Assert.strictEquals(toggle("name").getAttribute("aria-expanded"), "true")
+      assert.strictEqual(toggle("name").getAttribute("aria-expanded"), "true")
 
       yield* click(toggle("lists, 2 changes"))
       const rows = () => Array.from(root.querySelectorAll(".tree .tl"), (row) => text(row))
       const lists = () => rows().slice(rows().indexOf("▾lists{"))
-      Assert.equals(lists(), [
+      assert.deepStrictEqual(lists(), [
         "▾lists{",
         "▸fresh[ 2 items ] added",
         "▸old[ 1 item ] removed",
         "}"
       ])
       yield* click(toggle("fresh, added"))
-      Assert.equals(lists(), [
+      assert.deepStrictEqual(lists(), [
         "▾lists{",
         "▾fresh[ added",
         "02",
@@ -1305,7 +1307,7 @@ describe("DevTools overlay", { concurrent: false }, () => {
       ])
       yield* click(toggle("fresh, added"))
       yield* click(toggle("old, removed"))
-      Assert.equals(lists(), [
+      assert.deepStrictEqual(lists(), [
         "▾lists{",
         "▸fresh[ 2 items ] added",
         "▾old[ removed",
@@ -1355,41 +1357,41 @@ describe("DevTools overlay", { concurrent: false }, () => {
       )
       yield* wait(30)
       const root = overlay()
-      Assert.strictEquals(
+      assert.strictEqual(
         text(root.querySelector(".launch .alert")),
         "1 failure"
       )
       yield* open(root)
       yield* showActive(root)
 
-      Assert.strictEquals(
+      assert.strictEqual(
         status(root, "Uploader[uploader]"),
         "1 failed, unmounted"
       )
       yield* click(
         HtmlLocator.getByRole(root, "button", { name: "Close the inspector" })
       )
-      Assert.isNull(root.querySelector(".launch .alert"))
+      assert.isNull(root.querySelector(".launch .alert"))
       yield* open(root)
       yield* click(instance(root, "Uploader[uploader]"))
       yield* click(oldest(root, /Update ClickedUpload$/))
       const end = step(root, "End")
-      Assert.match(
+      assert.match(
         end.what,
         /^Failed in command( after \d+ ms)? #\d+, which failed its instance$/
       )
-      Assert.isTrue(end.step.classList.contains("step-bad"))
-      Assert.isFalse(steps(root).some((step) => step.kind === "Running"))
+      assert.isTrue(end.step.classList.contains("step-bad"))
+      assert.isFalse(steps(root).some((step) => step.kind === "Running"))
       yield* tab(root, /Lifecycle/)
       const run = lifecycle(root, "command")
-      Assert.strictEquals(run[1], "files/Upload")
-      Assert.match(run[2], /^issued #\d+, started #\d+$/)
-      Assert.match(run[3], /^failed( after \d+ ms)? #\d+$/)
+      assert.strictEqual(run[1], "files/Upload")
+      assert.match(run[2], /^issued #\d+, started #\d+$/)
+      assert.match(run[3], /^failed( after \d+ ms)? #\d+$/)
 
       yield* follow(root, "End")
-      Assert.strictEquals(headline(root), "Failed command files/Upload")
-      Assert.isFalse(step(root, "End").step.classList.contains("step-this"))
-      Assert.strictEquals(
+      assert.strictEqual(headline(root), "Failed command files/Upload")
+      assert.isFalse(step(root, "End").step.classList.contains("step-this"))
+      assert.strictEqual(
         step(root, "Entry").what.replace(/ #\d+$/, ""),
         "ClickedUpload"
       )
@@ -1432,16 +1434,16 @@ describe("DevTools overlay", { concurrent: false }, () => {
       const root = overlay()
       yield* open(root)
       yield* click(oldest(root, /Update Escaped$/))
-      Assert.strictEquals(step(root, "Entry").what, "Escaped this entry")
+      assert.strictEqual(step(root, "Entry").what, "Escaped this entry")
       const stopped = (kind: string) => step(root, kind).what.match(/stopped (#\d+)$/)?.[1]
-      Assert.defined(stopped("Command 0"))
-      Assert.defined(stopped("Command 1"))
-      Assert.notStrictEquals(stopped("Command 0"), stopped("Command 1"))
+      assert.isDefined(stopped("Command 0"))
+      assert.isDefined(stopped("Command 1"))
+      assert.notStrictEqual(stopped("Command 0"), stopped("Command 1"))
       yield* follow(root, "Command 0")
-      Assert.strictEquals(step(root, "Command 1").args, "{ id: \"b\" }")
+      assert.strictEqual(step(root, "Command 1").args, "{ id: \"b\" }")
       yield* click(oldest(root, /Update Escaped$/))
       yield* follow(root, "Command 1")
-      Assert.strictEquals(step(root, "Command 0").args, "{ id: \"a\" }")
+      assert.strictEqual(step(root, "Command 0").args, "{ id: \"a\" }")
     }))
 
   it.live("keeps a key pressed in the overlay from the app's document listeners", () =>
@@ -1465,12 +1467,12 @@ describe("DevTools overlay", { concurrent: false }, () => {
       const interrupted = () =>
         memory.entries().filter((entry) => entry._tag === "CommandInterrupted")
           .length
-      Assert.strictEquals(interrupted(), 0)
-      Assert.includes(text(instance(root, "Editor[n2]")), "1 running")
+      assert.strictEqual(interrupted(), 0)
+      assert.include(text(instance(root, "Editor[n2]")), "1 running")
 
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))
       yield* wait(30)
-      Assert.strictEquals(interrupted(), 1)
+      assert.strictEqual(interrupted(), 1)
     }))
 
   it.live("handles evicted entries in the causal chain and Model diff", () =>
@@ -1480,23 +1482,23 @@ describe("DevTools overlay", { concurrent: false }, () => {
       yield* click(HtmlLocator.getByRole(root, "button", { name: "Commands" }))
       yield* click(entry(root, /notes\/SaveNote interrupted$/)[0]!)
       const issuedBy = step(root, "Link", /^Issued by/)
-      Assert.notNull(issuedBy.step.querySelector(".ref.outside"))
-      Assert.isNull(issuedBy.step.querySelector("button.ref"))
+      assert.isNotNull(issuedBy.step.querySelector(".ref.outside"))
+      assert.isNull(issuedBy.step.querySelector("button.ref"))
       yield* click(
         step(root, "Link", /^Caused by/).step.querySelector("button.ref")!
       )
-      Assert.strictEquals(headline(root), "PressedEscape")
+      assert.strictEqual(headline(root), "PressedEscape")
       const saved = oldest(root, /Update SucceededSaveNote$/)
       yield* click(saved)
-      Assert.includes(
+      assert.include(
         text(HtmlLocator.getByRole(root, "tab", { name: /Model/ })),
         "no diff"
       )
-      Assert.match(
+      assert.match(
         text(root.querySelector(".pane.model .note")),
         /^Changed since #\d+, which is outside the buffer$/
       )
-      Assert.isNull(root.querySelector(".tree .tl[data-change]"))
+      assert.isNull(root.querySelector(".tree .tl[data-change]"))
     }))
 
   it.live("moves between corners with arrow keys and the corner picker, and remembers the corner", () =>
@@ -1520,21 +1522,21 @@ describe("DevTools overlay", { concurrent: false }, () => {
       yield* Effect.scoped(Effect.gen(function*() {
         const { root } = yield* mount("open")
         const doc = root.ownerDocument.documentElement
-        Assert.strictEquals(doc.getAttribute("data-position"), "BottomRight")
+        assert.strictEqual(doc.getAttribute("data-position"), "BottomRight")
 
         const launcher = HtmlLocator.getByRole(root, "button", {
           name: "Open the Effect UI inspector"
         })
         yield* press(launcher, "ArrowLeft")
-        Assert.strictEquals(doc.getAttribute("data-position"), "BottomLeft")
-        Assert.strictEquals(frame().style.left, "12px")
-        Assert.strictEquals(frame().style.bottom, "12px")
-        Assert.isNull(root.querySelector(".panel"))
+        assert.strictEqual(doc.getAttribute("data-position"), "BottomLeft")
+        assert.strictEqual(frame().style.left, "12px")
+        assert.strictEqual(frame().style.bottom, "12px")
+        assert.isNull(root.querySelector(".panel"))
 
         yield* press(launcher, "ArrowUp")
-        Assert.strictEquals(doc.getAttribute("data-position"), "TopLeft")
-        Assert.strictEquals(frame().style.top, "12px")
-        Assert.strictEquals(frame().style.left, "12px")
+        assert.strictEqual(doc.getAttribute("data-position"), "TopLeft")
+        assert.strictEqual(frame().style.top, "12px")
+        assert.strictEqual(frame().style.left, "12px")
 
         yield* open(root)
         yield* click(
@@ -1545,17 +1547,17 @@ describe("DevTools overlay", { concurrent: false }, () => {
         yield* click(
           HtmlLocator.getByRole(root, "button", { name: "Top right" })
         )
-        Assert.strictEquals(doc.getAttribute("data-position"), "TopRight")
-        Assert.strictEquals(frame().style.top, "12px")
-        Assert.strictEquals(frame().style.right, "12px")
-        Assert.isNull(root.querySelector(".corner-menu"))
+        assert.strictEqual(doc.getAttribute("data-position"), "TopRight")
+        assert.strictEqual(frame().style.top, "12px")
+        assert.strictEqual(frame().style.right, "12px")
+        assert.isNull(root.querySelector(".corner-menu"))
       }))
 
       yield* Effect.scoped(Effect.gen(function*() {
         const services = yield* Layer.build(DevTools.layer())
         yield* play("open").pipe(Effect.provide(services))
         yield* settle
-        Assert.strictEquals(
+        assert.strictEqual(
           overlay().ownerDocument.documentElement.getAttribute("data-position"),
           "TopRight"
         )
@@ -1598,9 +1600,9 @@ describe("DevTools overlay", { concurrent: false }, () => {
             )
           }
         }))
-        Assert.strictEquals(within.html, without.html)
-        Assert.equals(within.models, without.models)
-        Assert.isNull(document.querySelector("[data-effect-ui-devtools]"))
+        assert.strictEqual(within.html, without.html)
+        assert.deepStrictEqual(within.models, without.models)
+        assert.isNull(document.querySelector("[data-effect-ui-devtools]"))
       }
     }))
 
@@ -1616,29 +1618,29 @@ describe("DevTools overlay", { concurrent: false }, () => {
       yield* open(root)
       const cmd = (id: string) => HtmlLocator.queryAllByRole(root, "button", { name: new RegExp(id) })
 
-      Assert.notIncludes(root.textContent, secret)
-      Assert.strictEquals(cmd("cmd-1").length, 4)
+      assert.notInclude(root.textContent, secret)
+      assert.strictEqual(cmd("cmd-1").length, 4)
 
       yield* showActive(root)
       yield* click(instance(root, "Feed[a]"))
-      Assert.equals(
+      assert.deepStrictEqual(
         new Set(Array.from(root.querySelectorAll(".row .who"), text)),
         new Set(["Feed[a]"])
       )
       yield* click(cmd("cmd-1")[0]!)
 
       const rows = Array.from(root.querySelectorAll(".row"))
-      Assert.strictEquals(rows.length, 4)
-      Assert.equals(
+      assert.strictEqual(rows.length, 4)
+      assert.deepStrictEqual(
         new Set(rows.map((row) => text(row.querySelector(".who")))),
         new Set(["Board", "Feed[a]", "Feed[b]"])
       )
-      Assert.strictEquals(cmd("cmd-2").length, 0)
+      assert.strictEqual(cmd("cmd-2").length, 0)
 
       yield* click(
         cmd("commandId.*cmd-1").find((node) => !node.closest(".row"))!
       )
-      Assert.strictEquals(cmd("cmd-2").length, 4)
+      assert.strictEqual(cmd("cmd-2").length, 4)
     }))
 
   it.live("picks a page element to scope its instance without reaching the app, and cancels picking with Escape", () =>
@@ -1653,7 +1655,7 @@ describe("DevTools overlay", { concurrent: false }, () => {
 
       // Escape inside the overlay iframe cancels picking started from the launcher.
       yield* click(pickButton())
-      Assert.strictEquals(pickButton().getAttribute("aria-pressed"), "true")
+      assert.strictEqual(pickButton().getAttribute("aria-pressed"), "true")
       const view = root.ownerDocument.defaultView!
       pickButton().dispatchEvent(
         new view.KeyboardEvent("keydown", {
@@ -1664,8 +1666,8 @@ describe("DevTools overlay", { concurrent: false }, () => {
         })
       )
       yield* settle
-      Assert.strictEquals(pickButton().getAttribute("aria-pressed"), "false")
-      Assert.isNull(root.querySelector(".panel"))
+      assert.strictEqual(pickButton().getAttribute("aria-pressed"), "false")
+      assert.isNull(root.querySelector(".panel"))
 
       // An entry selected before picking gives way to the picked instance's.
       yield* click(
@@ -1674,27 +1676,27 @@ describe("DevTools overlay", { concurrent: false }, () => {
         })
       )
       yield* click(oldest(root, /Mounted/))
-      Assert.strictEquals(text(root.querySelector(".crumbs")), "Workspace")
+      assert.strictEqual(text(root.querySelector(".crumbs")), "Workspace")
 
       const before = updates()
       const saveN1 = HtmlLocator.getByRole(app, "button", { name: "Save n1" })
       yield* click(pickButton())
       yield* click(saveN1)
-      Assert.strictEquals(updates(), before)
-      Assert.notNull(root.querySelector(".panel"))
-      Assert.strictEquals(pickButton().getAttribute("aria-pressed"), "false")
-      Assert.strictEquals(
+      assert.strictEqual(updates(), before)
+      assert.isNotNull(root.querySelector(".panel"))
+      assert.strictEqual(pickButton().getAttribute("aria-pressed"), "false")
+      assert.strictEqual(
         instance(root, "Editor[n1]").getAttribute("aria-pressed"),
         "true"
       )
-      Assert.strictEquals(
+      assert.strictEqual(
         text(root.querySelector(".crumbs")),
         "Workspace/Editor[n1]"
       )
 
       // Escape on the host document also cancels picking without reaching the app.
       yield* click(pickButton())
-      Assert.strictEquals(pickButton().getAttribute("aria-pressed"), "true")
+      assert.strictEqual(pickButton().getAttribute("aria-pressed"), "true")
       document.dispatchEvent(
         new KeyboardEvent("keydown", {
           key: "Escape",
@@ -1703,14 +1705,14 @@ describe("DevTools overlay", { concurrent: false }, () => {
         })
       )
       yield* settle
-      Assert.strictEquals(pickButton().getAttribute("aria-pressed"), "false")
-      Assert.strictEquals(updates(), before)
+      assert.strictEqual(pickButton().getAttribute("aria-pressed"), "false")
+      assert.strictEqual(updates(), before)
 
       yield* click(oldest(root, /Mounted$/))
       yield* click(
         HtmlLocator.getByRole(root, "button", { name: "Time travel" })
       )
-      Assert.isTrue(pickButton().disabled)
+      assert.isTrue(pickButton().disabled)
     }))
 
   it.live("keeps the pick outline on the element under the pointer when the page scrolls", () =>
@@ -1745,19 +1747,19 @@ describe("DevTools overlay", { concurrent: false }, () => {
 
       yield* click(HtmlLocator.getByRole(root, "button", { name: /pick/i }))
       move(saveN1)
-      Assert.strictEquals(box()?.style.top, "100px")
-      Assert.strictEquals(text(box()), "/Workspace/Editor[n1]")
+      assert.strictEqual(box()?.style.top, "100px")
+      assert.strictEqual(text(box()), "/Workspace/Editor[n1]")
 
       // The row moves up under the pointer: still Save n1, at its new place.
       scrolled = 5
       move(saveN1)
-      Assert.strictEquals(box()?.style.top, "95px")
+      assert.strictEqual(box()?.style.top, "95px")
 
       // Scrolled further with the pointer still, Save n2 is now under it.
       scrolled = 40
       app.dispatchEvent(new Event("scroll"))
-      Assert.strictEquals(box()?.style.top, "100px")
-      Assert.strictEquals(text(box()), "/Workspace/Editor[n2]")
+      assert.strictEqual(box()?.style.top, "100px")
+      assert.strictEqual(text(box()), "/Workspace/Editor[n2]")
     }).pipe(Effect.scoped))
 
   it.live("follows the newest root again when the picked root unmounts", () =>
@@ -1774,7 +1776,7 @@ describe("DevTools overlay", { concurrent: false }, () => {
       sized(root)
       yield* click(HtmlLocator.getByRole(root, "button", { name: /pick/i }))
       yield* click(HtmlLocator.getByRole(a, "button", { name: "Save n1" }))
-      Assert.strictEquals(
+      assert.strictEqual(
         instance(root, "Editor[n1]").getAttribute("aria-pressed"),
         "true"
       )
@@ -1783,8 +1785,11 @@ describe("DevTools overlay", { concurrent: false }, () => {
       yield* play("open").pipe(Effect.provide(services))
       yield* settle
       // The timeline is the new root's, which has no Unmounted entry, and unscoped.
-      Assert.strictEquals((HtmlLocator.queryAllByRole(root, "button", { name: /Unmounted/ })).length, 0)
-      Assert.strictEquals(
+      assert.lengthOf(
+        HtmlLocator.queryAllByRole(root, "button", { name: /Unmounted/ }),
+        0
+      )
+      assert.strictEqual(
         instance(root, "Editor[n1]").getAttribute("aria-pressed"),
         "false"
       )

@@ -1,8 +1,8 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Cause, Effect, Exit, Fiber, Layer, Option, Schema, Scope, Stream } from "effect"
 import type { Context, Duration } from "effect"
 import { AsyncResult, Reactivity } from "effect/reactivity"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 import { Query } from "effect/ui"
 import { TestQuery } from "effect/ui/testing"
 
@@ -137,24 +137,24 @@ describe("Query lists", () => {
     return Effect.gen(function*() {
       const w = yield* watch(ListMessages.changes(room))
       yield* advance(10)
-      Assert.equals(w.seen, ["a0"])
-      Assert.strictEquals(yield* moreOf(ListMessages, room), "Available")
+      assert.deepStrictEqual(w.seen, ["a0"])
+      assert.strictEqual(yield* moreOf(ListMessages, room), "Available")
       const before = yield* ListMessages.peek(room)
 
       const append = yield* Effect.forkScoped(ListMessages.loadMore(room))
       yield* flush
       // An append doesn't make the pages waiting: `more` says it.
-      Assert.strictEquals(yield* moreOf(ListMessages, room), "Loading")
+      assert.strictEqual(yield* moreOf(ListMessages, room), "Loading")
       yield* advance(10)
       const appended = yield* Fiber.join(append)
-      Assert.equals([appended.pages.length, appended.hasMore], [
+      assert.deepStrictEqual([appended.pages.length, appended.hasMore], [
         2,
         true
       ])
-      Assert.equals(w.seen, ["a0", "a0,a1"])
+      assert.deepStrictEqual(w.seen, ["a0", "a0,a1"])
       // An append changes no timestamp.
       const after = yield* ListMessages.peek(room)
-      Assert.isTrue(
+      assert.isTrue(
         AsyncResult.isSuccess(before) && AsyncResult.isSuccess(after) &&
           before.timestamp === after.timestamp
       )
@@ -166,31 +166,31 @@ describe("Query lists", () => {
       const more = yield* Effect.forkScoped(ListMessages.loadMore(room))
       const get = yield* Effect.forkScoped(ListMessages.get(room))
       yield* flush
-      Assert.strictEquals(yield* moreOf(ListMessages, room), "Loading")
+      assert.strictEqual(yield* moreOf(ListMessages, room), "Loading")
       yield* advance(30)
-      Assert.equals(w.seen, [
+      assert.deepStrictEqual(w.seen, [
         "a0",
         "a0,a1",
         "a0,a1 waiting",
         "b0,b1,b2"
       ])
-      Assert.equals((yield* Fiber.join(get)).length, 3)
-      Assert.equals((yield* Fiber.join(more)).hasMore, false)
-      Assert.strictEquals(yield* moreOf(ListMessages, room), "End")
+      assert.deepStrictEqual((yield* Fiber.join(get)).length, 3)
+      assert.deepStrictEqual((yield* Fiber.join(more)).hasMore, false)
+      assert.strictEqual(yield* moreOf(ListMessages, room), "End")
 
       // At the end, a load more loads nothing.
-      Assert.equals(
+      assert.deepStrictEqual(
         (yield* ListMessages.loadMore(room)).pages.length,
         3
       )
-      Assert.equals(yield* pagesLog, [
+      assert.deepStrictEqual(yield* pagesLog, [
         "watch@0",
         "loadMore@1",
         "invalidation@0",
         "invalidation@1",
         "invalidation@2"
       ])
-      Assert.equals(
+      assert.deepStrictEqual(
         (yield* TestQuery.fetches).map((fetch) => fetch.cursor),
         [undefined, 1, undefined, 1, 2]
       )
@@ -211,7 +211,7 @@ describe("Query lists", () => {
       yield* advance(10)
       const get = yield* Effect.forkScoped(ListMessages.get(room))
       yield* advance(20)
-      Assert.strictEquals((yield* Fiber.join(get)).length, 2)
+      assert.strictEqual((yield* Fiber.join(get)).length, 2)
       yield* TestQuery.setOnline(false)
       yield* TestQuery.setOnline(true)
       yield* advance(20)
@@ -229,13 +229,13 @@ describe("Query lists", () => {
       })
       yield* advance(30)
       // Held while the patch is live.
-      Assert.strictEquals(
+      assert.strictEqual(
         (yield* TestQuery.entry(ListMessages, room))?.fetch,
         "held"
       )
       yield* Effect.forkScoped(handle.run(Effect.void, undefined))
       yield* advance(30)
-      Assert.equals((yield* pagesLog).slice(0, before), [
+      assert.deepStrictEqual((yield* pagesLog).slice(0, before), [
         "prefetch@0",
         "watch@0",
         "loadMore@1",
@@ -247,12 +247,12 @@ describe("Query lists", () => {
         "interval@1"
       ])
       // The walk under the patch stopped at its first page, and walks both from the first once the run exits.
-      Assert.equals((yield* pagesLog).slice(before), [
+      assert.deepStrictEqual((yield* pagesLog).slice(before), [
         "invalidation@0",
         "invalidation@0 restart",
         "invalidation@1"
       ])
-      Assert.strictEquals(w.seen.at(-1), "b0,b1")
+      assert.strictEqual(w.seen.at(-1), "b0,b1")
     }).pipe(provide)
   })
 
@@ -271,8 +271,8 @@ describe("Query lists", () => {
       yield* TestQuery.setVisible(false)
       yield* TestQuery.setVisible(true)
       yield* advance(20)
-      Assert.equals(w.seen, ["a0", "a0,a1 waiting", "b0,b1"])
-      Assert.equals(yield* pagesLog, [
+      assert.deepStrictEqual(w.seen, ["a0", "a0,a1 waiting", "b0,b1"])
+      assert.deepStrictEqual(yield* pagesLog, [
         "watch@0",
         "loadMore@1",
         "visibility@0",
@@ -315,9 +315,9 @@ describe("Query lists", () => {
       // The watcher's build closes: the walk moves to the get caller's.
       yield* Scope.close(scopeA, Exit.void)
       yield* advance(20)
-      Assert.equals(w.seen, ["a0", "a0,a1", "a0,a1 waiting", "b0,b1"])
-      Assert.equals((yield* Fiber.join(get)).length, 2)
-      Assert.equals(yield* pagesLog, [
+      assert.deepStrictEqual(w.seen, ["a0", "a0,a1", "a0,a1 waiting", "b0,b1"])
+      assert.deepStrictEqual((yield* Fiber.join(get)).length, 2)
+      assert.deepStrictEqual(yield* pagesLog, [
         "watch@0",
         "loadMore@1",
         "invalidation@0",
@@ -342,7 +342,7 @@ describe("Query lists", () => {
       db.fail.add(1)
       yield* ListMessages.invalidate(room)
       yield* advance(20)
-      Assert.strictEquals(w.seen.at(-1), "Failure(nope1) over a0,a1")
+      assert.strictEqual(w.seen.at(-1), "Failure(nope1) over a0,a1")
 
       db.fail = new Set([2])
       db.version = "b"
@@ -350,22 +350,22 @@ describe("Query lists", () => {
       yield* advance(5)
       const more = yield* Effect.forkScoped(ListMessages.loadMore(room))
       yield* advance(30)
-      Assert.strictEquals(w.seen.at(-1), "b0,b1")
-      Assert.equals(yield* Fiber.await(more), Exit.fail("nope2"))
-      Assert.strictEquals(yield* moreOf(ListMessages, room), "Failed(nope2)")
+      assert.strictEqual(w.seen.at(-1), "b0,b1")
+      assert.deepStrictEqual(yield* Fiber.await(more), Exit.fail("nope2"))
+      assert.strictEqual(yield* moreOf(ListMessages, room), "Failed(nope2)")
 
       // A failed append keeps the pages. The next load more clears the error.
       const again = yield* Effect.forkScoped(ListMessages.loadMore(room))
       yield* flush
-      Assert.strictEquals(yield* moreOf(ListMessages, room), "Loading")
+      assert.strictEqual(yield* moreOf(ListMessages, room), "Loading")
       yield* advance(10)
-      Assert.equals(yield* Fiber.await(again), Exit.fail("nope2"))
-      Assert.strictEquals(w.seen.at(-1), "b0,b1")
+      assert.deepStrictEqual(yield* Fiber.await(again), Exit.fail("nope2"))
+      assert.strictEqual(w.seen.at(-1), "b0,b1")
       db.fail.clear()
       yield* Effect.forkScoped(ListMessages.loadMore(room))
       yield* advance(10)
-      Assert.strictEquals(w.seen.at(-1), "b0,b1,b2")
-      Assert.strictEquals(yield* moreOf(ListMessages, room), "End")
+      assert.strictEqual(w.seen.at(-1), "b0,b1,b2")
+      assert.strictEqual(yield* moreOf(ListMessages, room), "End")
     }).pipe(provide)
   })
 
@@ -379,8 +379,8 @@ describe("Query lists", () => {
       db.version = "b"
       yield* ListMessages.reset(room)
       yield* advance(10)
-      Assert.equals(w.seen, ["a0", "a0,a1", "a0 waiting", "b0"])
-      Assert.equals(yield* pagesLog, [
+      assert.deepStrictEqual(w.seen, ["a0", "a0,a1", "a0 waiting", "b0"])
+      assert.deepStrictEqual(yield* pagesLog, [
         "watch@0",
         "loadMore@1",
         "reset@0"
@@ -407,7 +407,7 @@ describe("Query lists", () => {
           }))
         ]
       })
-      Assert.strictEquals(
+      assert.strictEqual(
         show((yield* TestQuery.entry(ListMessages, room))!.view),
         "a0!0"
       )
@@ -415,7 +415,7 @@ describe("Query lists", () => {
       const more = yield* Effect.forkScoped(ListMessages.loadMore(room))
       yield* advance(10)
       const held = yield* TestQuery.entry(ListMessages, room)
-      Assert.equals([held?.fetch, held?.more?._tag], [
+      assert.deepStrictEqual([held?.fetch, held?.more?._tag], [
         "held",
         "Loading"
       ])
@@ -423,8 +423,8 @@ describe("Query lists", () => {
       db.version = "b"
       yield* Effect.forkScoped(handle.run(Effect.void, undefined))
       yield* advance(20)
-      Assert.equals((yield* Fiber.join(more)).pages.length, 2)
-      Assert.equals(yield* pagesLog, [
+      assert.deepStrictEqual((yield* Fiber.join(more)).pages.length, 2)
+      assert.deepStrictEqual(yield* pagesLog, [
         "watch@0",
         "loadMore@0",
         "loadMore@1"
@@ -447,7 +447,7 @@ describe("Query lists", () => {
       cache.loadMore(def, room, fetcher, () => {})
       cache.loadMore(def, room, fetcher, () => {}, "/Chat")
       cache.closeWindow()
-      Assert.equals(fetches, [["loadMore", undefined]])
+      assert.deepStrictEqual(fetches, [["loadMore", undefined]])
     }).pipe(provide)
   })
 
@@ -455,9 +455,9 @@ describe("Query lists", () => {
     const { ListMessages, db } = makeList()
     db.delay = 0
     return Effect.gen(function*() {
-      Assert.equals((yield* ListMessages.get(room)).length, 1)
+      assert.deepStrictEqual((yield* ListMessages.get(room)).length, 1)
       const { hasMore, pages } = yield* ListMessages.loadMore(room)
-      Assert.equals([pages.length, hasMore], [1, true])
+      assert.deepStrictEqual([pages.length, hasMore], [1, true])
     }).pipe(Effect.provide(Layer.merge(ListMessages.layer, settleOnce)))
   })
 
@@ -475,7 +475,7 @@ describe("Query lists", () => {
       yield* ListMessages.get(room)
       // Across two pages: left out silently.
       const pages = (yield* ListMessages.loadMore(room)).pages
-      Assert.equals(
+      assert.deepStrictEqual(
         ListMessages.items(pages).map((message) => message.text),
         ["x0", "y0", "y1"]
       )
@@ -483,11 +483,11 @@ describe("Query lists", () => {
       db.page = () => [{ id: "m9", text: "first" }, { id: "m9", text: "second" }]
       yield* ListMessages.reset(room)
       const reset = yield* ListMessages.get(room)
-      Assert.equals(
+      assert.deepStrictEqual(
         ListMessages.items(reset).map((message) => message.text),
         ["first"]
       )
-      Assert.strictEquals(
+      assert.strictEqual(
         (yield* TestQuery.expectProblem("DuplicateKeyInPage")).length,
         1
       )
@@ -508,10 +508,10 @@ describe("Query lists", () => {
       yield* ListMessages.loadMore(room)
       yield* ListMessages.loadMore(room)
       // Each append is a walk of its own.
-      Assert.equals(yield* TestQuery.problems, [])
+      assert.deepStrictEqual(yield* TestQuery.problems, [])
       yield* ListMessages.invalidate(room)
-      Assert.strictEquals((yield* ListMessages.get(room)).length, 3)
-      Assert.strictEquals(
+      assert.strictEqual((yield* ListMessages.get(room)).length, 3)
+      assert.strictEqual(
         (yield* TestQuery.expectProblem("PageRepeated")).length,
         1
       )
@@ -519,10 +519,10 @@ describe("Query lists", () => {
       throws = true
       yield* ListMessages.invalidate(room)
       const exit = yield* Effect.exit(ListMessages.get(room))
-      Assert.isTrue(Exit.hasDies(exit))
+      assert.isTrue(Exit.hasDies(exit))
       // The pages stay, stale.
-      Assert.strictEquals(show(yield* ListMessages.peek(room)), "a0,a1,a1")
-      Assert.isTrue((yield* TestQuery.entry(ListMessages, room))?.stale)
+      assert.strictEqual(show(yield* ListMessages.peek(room)), "a0,a1,a1")
+      assert.isTrue((yield* TestQuery.entry(ListMessages, room))?.stale)
     }).pipe(provide)
   })
   it.effect("a restored snapshot seeds a cold list stale and walks its pages; a warm entry and a patched snapshot seed nothing", () => {
@@ -544,15 +544,15 @@ describe("Query lists", () => {
           { _tag: "Available" }
         )
       // Under a patch: never seeded.
-      Assert.isFalse(Query.internals(cache).seed(snapshot(true)))
-      Assert.isTrue(Query.internals(cache).seed(snapshot(false)))
+      assert.isFalse(Query.internals(cache).seed(snapshot(true)))
+      assert.isTrue(Query.internals(cache).seed(snapshot(false)))
       // Warm now: the entry keeps its own pages.
-      Assert.isFalse(Query.internals(cache).seed(snapshot(false)))
+      assert.isFalse(Query.internals(cache).seed(snapshot(false)))
       db.version = "b"
       const w = yield* watch(ListMessages.changes(room))
       yield* advance(20)
-      Assert.equals(w.seen, ["a0,a1 waiting", "b0,b1"])
-      Assert.equals(yield* pagesLog, ["watch@0", "watch@1"])
+      assert.deepStrictEqual(w.seen, ["a0,a1 waiting", "b0,b1"])
+      assert.deepStrictEqual(yield* pagesLog, ["watch@0", "watch@1"])
     }).pipe(provide)
   })
   it.effect("a patch that drops a walk counts as a restart: ten in a row report FetchRestarted", () => {
@@ -574,15 +574,15 @@ describe("Query lists", () => {
         yield* flush
       }
       const problem = yield* TestQuery.expectProblem("FetchRestarted")
-      Assert.strictEquals(problem.length, 1)
+      assert.strictEqual(problem.length, 1)
       const log = (yield* pagesLog).slice(1)
-      Assert.equals(log, [
+      assert.deepStrictEqual(log, [
         "invalidation@0",
         ...Array.from({ length: 10 }, () => "invalidation@0 restart")
       ])
       yield* advance(10)
       // The settle ends the streak.
-      Assert.equals(
+      assert.deepStrictEqual(
         (yield* TestQuery.entry(ListMessages, room))?.fetch,
         "none"
       )
@@ -607,11 +607,14 @@ describe("Query lists", () => {
       )
       yield* advance(30)
       const exit = yield* Fiber.join(fiber)
-      Assert.isExitFailure(exit)
+      assert.isTrue(Exit.isFailure(exit))
       if (Exit.isFailure(exit)) {
-        Assert.some(Cause.findErrorOption(exit.cause), "nope1")
+        assert.deepStrictEqual(
+          Cause.findErrorOption(exit.cause),
+          Option.some("nope1")
+        )
       }
-      Assert.equals((yield* pagesLog).slice(2, 4), [
+      assert.deepStrictEqual((yield* pagesLog).slice(2, 4), [
         "get@0 unstored",
         "get@1 unstored"
       ])
@@ -637,8 +640,8 @@ describe("Query lists", () => {
         yield* GetTags.prefetch({ id })
         yield* flush
       }
-      Assert.strictEquals(calls, 4)
-      Assert.equals(
+      assert.strictEqual(calls, 4)
+      assert.deepStrictEqual(
         (yield* TestQuery.fetches).map((fetch) => fetch.trigger),
         [
           "get",
@@ -651,7 +654,7 @@ describe("Query lists", () => {
   })
 
   it("exposes the page array Schema as success", () => {
-    Assert.strictEquals(makeList().ListMessages.success.value, Page)
+    assert.strictEqual(makeList().ListMessages.success.value, Page)
   })
 
   it.effect("reactivityKeys refetches held pages of matching lists without affecting other keys", () => {
@@ -669,9 +672,9 @@ describe("Query lists", () => {
       db.version = "b"
       yield* Reactivity.invalidate(["room:a"])
       yield* advance(20)
-      Assert.equals(a.seen, ["a0", "a0,a1", "a0,a1 waiting", "b0,b1"])
-      Assert.equals(b.seen, ["a0"])
-      Assert.equals(yield* pagesLog, [
+      assert.deepStrictEqual(a.seen, ["a0", "a0,a1", "a0,a1 waiting", "b0,b1"])
+      assert.deepStrictEqual(b.seen, ["a0"])
+      assert.deepStrictEqual(yield* pagesLog, [
         "watch@0",
         "watch@0",
         "loadMore@1",

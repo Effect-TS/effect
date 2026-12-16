@@ -5,7 +5,7 @@
  * keys, polling and deadlines.
  */
 import * as TelegramChat from "@effect/chat-telegram/TelegramChat"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import * as Chat from "effect/chat/Chat"
 import type { ChatError } from "effect/chat/ChatError"
 import type * as ChatEvent from "effect/chat/ChatEvent"
@@ -13,6 +13,7 @@ import { ChatHandler, NotAccepted } from "effect/chat/ChatHandler"
 import * as ChatInteraction from "effect/chat/ChatInteraction"
 import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
+import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
 import * as Headers from "effect/http/Headers"
 import * as HttpMiddleware from "effect/http/HttpMiddleware"
@@ -23,7 +24,6 @@ import * as Logger from "effect/Logger"
 import * as Option from "effect/Option"
 import * as Redacted from "effect/Redacted"
 import type * as Schema from "effect/Schema"
-import { Assert } from "effect/testing"
 import * as TestClock from "effect/testing/TestClock"
 import * as Tracer from "effect/Tracer"
 import {
@@ -132,14 +132,14 @@ it.effect("keeps the token out of errors, spans and logs", () =>
       Effect.provide(Logger.layer([logger])),
       Effect.provideService(Tracer.Tracer, tracer)
     )
-    Assert.isExitFailure(exit)
-    Assert.isTrue(spans.some((span) => span.name === "TelegramBotApi.sendRichMessage"))
+    assert.isTrue(Exit.isFailure(exit))
+    assert.isTrue(spans.some((span) => span.name === "TelegramBotApi.sendRichMessage"))
     const seen = [
       JSON.stringify(exit),
       ...logs,
       ...spans.map((span) => JSON.stringify([span.name, [...span.attributes], span.events]))
     ].join("\n")
-    Assert.isFalse(seen.includes(token.split(":")[1]))
+    assert.isFalse(seen.includes(token.split(":")[1]))
   }))
 
 it.effect("maps the rich message errors captured in live check 10", () =>
@@ -155,7 +155,7 @@ it.effect("maps the rich message errors captured in live check 10", () =>
         Effect.flip,
         Effect.provide(telegramLayer(api))
       )
-      Assert.equals([error.reason._tag, (error.reason as { readonly detail?: string }).detail], [tag, detail])
+      assert.deepStrictEqual([error.reason._tag, (error.reason as { readonly detail?: string }).detail], [tag, detail])
     }
   }))
 
@@ -189,14 +189,14 @@ describe("layerWebhook", () => {
     Effect.gen(function*() {
       const recorder = makeRecorder()
       const send = yield* webhook(recorder)
-      Assert.strictEquals(yield* send(update), 401)
-      Assert.strictEquals(yield* send(update, "t".repeat(32)), 401)
-      Assert.strictEquals(recorder.events.length, 0)
-      Assert.strictEquals(yield* send("x".repeat(5000), secret), 413)
-      Assert.strictEquals(yield* send("{", secret), 400)
-      Assert.strictEquals(yield* send(JSON.stringify({ message: {} }), secret), 400)
-      Assert.strictEquals(yield* send(update, secret), 200)
-      Assert.strictEquals(recorder.events.length, 1)
+      assert.strictEqual(yield* send(update), 401)
+      assert.strictEqual(yield* send(update, "t".repeat(32)), 401)
+      assert.strictEqual(recorder.events.length, 0)
+      assert.strictEqual(yield* send("x".repeat(5000), secret), 413)
+      assert.strictEqual(yield* send("{", secret), 400)
+      assert.strictEqual(yield* send(JSON.stringify({ message: {} }), secret), 400)
+      assert.strictEqual(yield* send(update, secret), 200)
+      assert.strictEqual(recorder.events.length, 1)
     }))
 
   it.effect("answers 413 for a body that middleware read first, past the limit", () =>
@@ -211,14 +211,14 @@ describe("layerWebhook", () => {
         { global: true }
       )
       const send = yield* webhook(recorder, readFirst)
-      Assert.strictEquals(yield* send(JSON.stringify(messageUpdate({ text: "x".repeat(5000) })), secret), 413)
-      Assert.strictEquals(recorder.events.length, 0)
+      assert.strictEqual(yield* send(JSON.stringify(messageUpdate({ text: "x".repeat(5000) })), secret), 413)
+      assert.strictEqual(recorder.events.length, 0)
     }))
 
   it.effect("answers 503 when the handler does not accept", () =>
     Effect.gen(function*() {
       const send = yield* webhook(makeRecorder({ handle: Effect.fail(new NotAccepted({})) }))
-      Assert.strictEquals(yield* send(update, secret), 503)
+      assert.strictEqual(yield* send(update, secret), 503)
     }))
 
   it.effect("keeps the secret out of server spans that capture every header, set up as the README says", () =>
@@ -236,10 +236,10 @@ describe("layerWebhook", () => {
           Layer.succeed(Tracer.Tracer, tracer)
         )
       )
-      Assert.strictEquals(yield* send(update, secret), 200)
+      assert.strictEqual(yield* send(update, secret), 200)
       const attributes = new Map(spans.find((span) => span.kind === "server")?.attributes)
-      Assert.strictEquals(attributes.get("http.request.header.x-telegram-bot-api-secret-token"), "<redacted>")
-      Assert.isFalse(JSON.stringify(spans.map((span) => [...span.attributes])).includes(secret))
+      assert.strictEqual(attributes.get("http.request.header.x-telegram-bot-api-secret-token"), "<redacted>")
+      assert.isFalse(JSON.stringify(spans.map((span) => [...span.attributes])).includes(secret))
     }))
 
   it.effect("refuses a short secret", () =>
@@ -249,7 +249,7 @@ describe("layerWebhook", () => {
         Layer.provide(Layer.succeed(ChatHandler, makeRecorder().handler)),
         Layer.provide(HttpRouter.layer)
       )
-      Assert.isExitFailure(yield* Layer.build(app).pipe(Effect.scoped, Effect.exit))
+      assert.isTrue(Exit.isFailure(yield* Layer.build(app).pipe(Effect.scoped, Effect.exit)))
     }))
 })
 
@@ -260,10 +260,10 @@ describe("private messages", () => {
     Effect.gen(function*() {
       const api = makeApi()
       const recorder = makeRecorder({ command: () => Effect.succeed(ChatInteraction.respond({ markdown: "secret" })) })
-      Assert.equals(yield* receive(api, recorder, command), ["accepted"])
-      Assert.equals(recorder.refused.map((error) => error.reason._tag), ["Unsupported"])
-      Assert.strictEquals(api.sent("sendRichMessage").length, 0)
-      Assert.strictEquals(recorder.events.length + recorder.unhandled.length, 0)
+      assert.deepStrictEqual(yield* receive(api, recorder, command), ["accepted"])
+      assert.deepStrictEqual(recorder.refused.map((error) => error.reason._tag), ["Unsupported"])
+      assert.strictEqual(api.sent("sendRichMessage").length, 0)
+      assert.strictEqual(recorder.events.length + recorder.unhandled.length, 0)
     }))
 
   it.effect("answers an ephemeral command in public without quoting it", () =>
@@ -274,15 +274,15 @@ describe("private messages", () => {
       })
       yield* receive(api, recorder, command)
       const [sent] = api.sent("sendRichMessage")
-      Assert.strictEquals(sent.chat_id, chatId)
-      Assert.isUndefined(sent.reply_parameters)
+      assert.strictEqual(sent.chat_id, chatId)
+      assert.isUndefined(sent.reply_parameters)
     }))
 
   it.effect("keeps an ephemeral message that is not a command from every handler", () =>
     Effect.gen(function*() {
       const recorder = makeRecorder()
       yield* receive(makeApi(), recorder, messageUpdate({ text: "psst", ...ephemeral }))
-      Assert.strictEquals(recorder.events.length + recorder.unhandled.length + recorder.commands.length, 0)
+      assert.strictEqual(recorder.events.length + recorder.unhandled.length + recorder.commands.length, 0)
     }))
 })
 
@@ -292,8 +292,8 @@ it.effect("dispatches only data from Telegram's copy of the keyboard, and answer
     const recorder = makeRecorder()
     // A message Telegram can no longer show the bot comes with date 0.
     yield* receive(api, recorder, click("approve"), click("forged"), click("approve", 0))
-    Assert.equals(recorder.clicks.map((click) => [click.id, click.messageId]), [["approve", "5"]])
-    Assert.strictEquals(api.sent("answerCallbackQuery").length, 3)
+    assert.deepStrictEqual(recorder.clicks.map((click) => [click.id, click.messageId]), [["approve", "5"]])
+    assert.strictEqual(api.sent("answerCallbackQuery").length, 3)
   }))
 
 it.effect("sends business and channel direct-message updates to onUnhandled, and answers their clicks", () =>
@@ -306,23 +306,23 @@ it.effect("sends business and channel direct-message updates to onUnhandled, and
       messageUpdate({ text: "hi", chat: { id: chatId, type: "supergroup", is_direct_messages: true } })
     ]
     // The pure normalizer leaves them out too, not only receive.
-    Assert.equals(excluded.map((update) => TelegramChat.normalize(update, context)), [[], []])
+    assert.deepStrictEqual(excluded.map((update) => TelegramChat.normalize(update, context)), [[], []])
     yield* receive(
       api,
       recorder,
       ...excluded,
       callbackUpdate({ ...business, reply_markup: { inline_keyboard: [[{ text: "a", callback_data: "a" }]] } }, "a")
     )
-    Assert.strictEquals(recorder.unhandled.length, 3)
-    Assert.strictEquals(recorder.events.length + recorder.clicks.length, 0)
-    Assert.strictEquals(api.sent("answerCallbackQuery").length, 1)
+    assert.strictEqual(recorder.unhandled.length, 3)
+    assert.strictEqual(recorder.events.length + recorder.clicks.length, 0)
+    assert.strictEqual(api.sent("answerCallbackQuery").length, 1)
   }))
 
 it("keys deliveries by bot, update and date, and by environment", () => {
   const update = messageUpdate({ text: "hi" })
   const key = (environment?: "test") => Option.getOrThrow(TelegramChat.deliveryKey(update, { botId, environment }))
-  Assert.strictEquals(key(), `${botId}.${update.update_id}.${update.message.date}`)
-  Assert.strictEquals(key("test"), `test.${key()}`)
+  assert.strictEqual(key(), `${botId}.${update.update_id}.${update.message.date}`)
+  assert.strictEqual(key("test"), `test.${key()}`)
 })
 
 it.effect("confirms a polled update only after it ran", () =>
@@ -339,9 +339,9 @@ it.effect("confirms a polled update only after it ran", () =>
     )
     yield* until(() => api.sent("getUpdates").length >= 2)
     const [start, next] = api.sent("getUpdates")
-    Assert.isUndefined(start.offset)
-    Assert.strictEquals(next.offset, last.update_id + 1)
-    Assert.strictEquals(recorder.events.length, 2)
+    assert.isUndefined(start.offset)
+    assert.strictEqual(next.offset, last.update_id + 1)
+    assert.strictEqual(recorder.events.length, 2)
   }))
 
 describe("deadlines", () => {
@@ -359,13 +359,13 @@ describe("deadlines", () => {
       const fiber = yield* Effect.forkChild(receive(api, recorder, click("approve")))
       yield* until(() => steps.length > 0)
       yield* TestClock.adjust("2499 millis")
-      Assert.strictEquals(api.sent("answerCallbackQuery").length, 0)
+      assert.strictEqual(api.sent("answerCallbackQuery").length, 0)
       yield* TestClock.adjust("1 millis")
-      Assert.equals(yield* Fiber.join(fiber), ["accepted"])
-      Assert.strictEquals(api.sent("answerCallbackQuery").length, 1)
+      assert.deepStrictEqual(yield* Fiber.join(fiber), ["accepted"])
+      assert.strictEqual(api.sent("answerCallbackQuery").length, 1)
       yield* Deferred.succeed(release, void 0)
       yield* until(() => steps.length > 1)
-      Assert.equals(steps, ["started", "committed"])
+      assert.deepStrictEqual(steps, ["started", "committed"])
     }))
 
   it.effect("refuses a message whose handler outlives its deadline, so Telegram redelivers it", () =>
@@ -375,9 +375,9 @@ describe("deadlines", () => {
       const fiber = yield* Effect.forkChild(receive(makeApi(), recorder, messageUpdate({ text: "hi" })))
       yield* until(() => started)
       yield* TestClock.adjust("9999 millis")
-      Assert.isUndefined(fiber.pollUnsafe())
+      assert.isUndefined(fiber.pollUnsafe())
       yield* TestClock.adjust("1 millis")
-      Assert.equals(yield* Fiber.join(fiber), ["notAccepted"])
+      assert.deepStrictEqual(yield* Fiber.join(fiber), ["notAccepted"])
     }))
 
   it.effect("interrupts a command at its deadline and still counts it answered, never as a message", () =>
@@ -389,11 +389,11 @@ describe("deadlines", () => {
       const fiber = yield* Effect.forkChild(receive(makeApi(), recorder, commandUpdate("deploy", "prod")))
       yield* until(() => recorder.commands.length > 0)
       yield* TestClock.adjust("9999 millis")
-      Assert.isUndefined(fiber.pollUnsafe())
+      assert.isUndefined(fiber.pollUnsafe())
       yield* TestClock.adjust("1 millis")
-      Assert.equals(yield* Fiber.join(fiber), ["accepted"])
+      assert.deepStrictEqual(yield* Fiber.join(fiber), ["accepted"])
       yield* until(() => steps.length > 0)
-      Assert.strictEquals(recorder.events.length + recorder.unhandled.length, 0)
+      assert.strictEqual(recorder.events.length + recorder.unhandled.length, 0)
     }))
 })
 
@@ -407,7 +407,7 @@ it.effect("gives an anonymous admin's command the group as its user", () =>
       recorder,
       commandUpdate("deploy", "", { from: anonymous, sender_chat: { id: -1001, type: "supergroup", title: "G" } })
     )
-    Assert.equals(recorder.commands.map((command) => command.userId), ["-1001"])
+    assert.deepStrictEqual(recorder.commands.map((command) => command.userId), ["-1001"])
   }))
 
 it("gives an animation one attachment, not its document copy too", () => {
@@ -416,15 +416,15 @@ it("gives an animation one attachment, not its document copy too", () => {
     messageUpdate({ animation: { ...file, width: 1, height: 1, duration: 1 }, document: file }),
     context
   )
-  Assert.equals(event._tag === "MessageCreated" ? event.message.attachments.map((a) => a.id) : [], ["anim"])
+  assert.deepStrictEqual(event._tag === "MessageCreated" ? event.message.attachments.map((a) => a.id) : [], ["anim"])
 })
 
 it.effect("commandRequests refuses ids Telegram can't register", () =>
   Effect.gen(function*() {
     const ok = ChatInteraction.group(ChatInteraction.command("deploy", { description: "Deploy" }))
     const bad = ChatInteraction.group(ChatInteraction.command("ship-it", { description: "Ship" }))
-    Assert.equals(yield* TelegramChat.commandRequests(ok), {
+    assert.deepStrictEqual(yield* TelegramChat.commandRequests(ok), {
       commands: [{ command: "deploy", description: "Deploy" }]
     })
-    Assert.isExitFailure(yield* Effect.exit(TelegramChat.commandRequests(bad)))
+    assert.isTrue(Exit.isFailure(yield* Effect.exit(TelegramChat.commandRequests(bad))))
   }))

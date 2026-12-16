@@ -1,11 +1,11 @@
 import * as Clickhouse from "@clickhouse/client"
 import { ClickhouseClient, ClickhouseMigrator } from "@effect/sql-clickhouse"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Fiber, Stream } from "effect"
 import * as Reactivity from "effect/reactivity/Reactivity"
 import * as SqlClient from "effect/sql/SqlClient"
 import * as Statement from "effect/sql/Statement"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 import { Readable } from "node:stream"
 import { vi } from "vitest"
 
@@ -44,7 +44,7 @@ describe("ClickhouseClient", { concurrent: false }, () => {
     const sql = Statement.make(Effect.void as any, ClickhouseClient.makeCompiler(), [], undefined)
     const date = new Date("2024-01-15T14:30:00Z")
 
-    Assert.equals(sql`SELECT ${date}`.compile(), ["SELECT {p1: DateTime}", [date]])
+    assert.deepStrictEqual(sql`SELECT ${date}`.compile(), ["SELECT {p1: DateTime}", [date]])
   })
 
   it.effect("preserves an explicit nullable parameter type and null value", () =>
@@ -52,7 +52,7 @@ describe("ClickhouseClient", { concurrent: false }, () => {
       connectImmediately = true
       const sql = yield* ClickhouseClient.make({ url: "http://localhost:8123" })
 
-      Assert.equals(sql`SELECT ${sql.param("Nullable(Int32)", null)}`.compile(), [
+      assert.deepStrictEqual(sql`SELECT ${sql.param("Nullable(Int32)", null)}`.compile(), [
         "SELECT {p1: Nullable(Int32)}",
         [null]
       ])
@@ -62,20 +62,20 @@ describe("ClickhouseClient", { concurrent: false }, () => {
     const sql = Statement.make(Effect.void as any, ClickhouseClient.makeCompiler(), [], undefined)
     const paramLike = { _tag: "Custom", kind: "ClickhouseParam", paramA: "Int32", paramB: 1 }
 
-    Assert.equals(sql`SELECT ${paramLike}`.compile(), ["SELECT {p1: String}", [paramLike]])
+    assert.deepStrictEqual(sql`SELECT ${paramLike}`.compile(), ["SELECT {p1: String}", [paramLike]])
   })
 
   it("preserves fractional JavaScript numbers in inferred parameters", () => {
     const sql = Statement.make(Effect.void as any, ClickhouseClient.makeCompiler(), [], undefined)
     const [query] = sql`SELECT ${1.5}`.compile()
 
-    Assert.strictEquals(query, "SELECT {p1: Float64}")
+    assert.strictEqual(query, "SELECT {p1: Float64}")
   })
 
   it("uses the ClickHouse dialect for dialect-specific fragments", () => {
     const sql = Statement.make(Effect.void as any, ClickhouseClient.makeCompiler(), [], undefined)
 
-    Assert.strictEquals(
+    assert.strictEqual(
       sql.onDialect({
         sqlite: () => "sqlite",
         pg: () => "pg",
@@ -94,8 +94,8 @@ describe("ClickhouseClient", { concurrent: false }, () => {
       createClient.mockClear()
       const sql = yield* ClickhouseClient.make({ url: "http://localhost:8123" })
 
-      Assert.strictEquals(createClient.mock.results.length, 1)
-      Assert.strictEquals(sql.client, createClient.mock.results[0].value)
+      assert.strictEqual(createClient.mock.results.length, 1)
+      assert.strictEqual(sql.client, createClient.mock.results[0].value)
     }).pipe(Effect.provide(Reactivity.layer)))
 
   it.effect("closes the client when the connection check times out", () =>
@@ -109,8 +109,8 @@ describe("ClickhouseClient", { concurrent: false }, () => {
       yield* TestClock.adjust("5 seconds")
       const result = fiber.pollUnsafe()
 
-      Assert.defined(result)
-      Assert.strictEquals(closeCalls, 1)
+      assert.isDefined(result)
+      assert.strictEqual(closeCalls, 1)
     }).pipe(Effect.provide(Reactivity.layer)))
 
   it.effect("skips the initial ping when disableInitialPing is true", () =>
@@ -119,7 +119,7 @@ describe("ClickhouseClient", { concurrent: false }, () => {
       pingCalls = 0
       yield* ClickhouseClient.make({ url: "http://localhost:8123", disableInitialPing: true })
 
-      Assert.strictEquals(pingCalls, 0)
+      assert.strictEqual(pingCalls, 0)
     }).pipe(Effect.provide(Reactivity.layer)))
 
   it.effect("parameterizes the query id when cancelling a query", () =>
@@ -133,7 +133,7 @@ describe("ClickhouseClient", { concurrent: false }, () => {
 
       yield* Fiber.interrupt(fiber)
 
-      Assert.equals(commandCalls, [{
+      assert.deepStrictEqual(commandCalls, [{
         query: "KILL QUERY WHERE query_id = {queryId:String}",
         query_params: { queryId }
       }])
@@ -156,7 +156,7 @@ describe("ClickhouseClient", { concurrent: false }, () => {
 
       yield* Fiber.interrupt(fiber)
 
-      Assert.equals(commandCalls, [{
+      assert.deepStrictEqual(commandCalls, [{
         query: "KILL QUERY WHERE query_id = {queryId:String}",
         query_params: { queryId }
       }])
@@ -175,11 +175,11 @@ describe("ClickhouseClient", { concurrent: false }, () => {
       yield* client.insertQuery({ table: "people", values: [{ name: "Alice" }], columns: ["name"] })
       yield* client.insertQuery({ table: "people", values: [{ name: "Bob" }], columns: { except: ["id"] } })
 
-      Assert.strictEquals(insertCalls.length, 2)
-      Assert.strictEquals(insertCalls[0].table, "people")
-      Assert.strictEquals(insertCalls[0].format, "JSONEachRow")
-      Assert.equals(insertCalls[0].columns, ["name"])
-      Assert.equals(insertCalls[1].columns, { except: ["id"] })
+      assert.strictEqual(insertCalls.length, 2)
+      assert.strictEqual(insertCalls[0].table, "people")
+      assert.strictEqual(insertCalls[0].format, "JSONEachRow")
+      assert.deepStrictEqual(insertCalls[0].columns, ["name"])
+      assert.deepStrictEqual(insertCalls[1].columns, { except: ["id"] })
     }).pipe(Effect.provide(Reactivity.layer)))
 
   it.effect("writes the ledger with commands and runs migrations as queries", () =>
@@ -199,11 +199,11 @@ describe("ClickhouseClient", { concurrent: false }, () => {
       }).pipe(Effect.provideService(SqlClient.SqlClient, client))
 
       const select = `SELECT migration_id, name, created_at FROM "effect_sql_migrations" ORDER BY migration_id DESC`
-      Assert.equals(applied, [[1, "init"]])
-      Assert.equals(queries, [select, "CREATE TABLE init", select])
-      Assert.strictEquals(commandCalls.length, 2)
-      Assert.match(String(commandCalls[0].query), /ENGINE = MergeTree/)
-      Assert.match(String(commandCalls[1].query), /^INSERT INTO "effect_sql_migrations"/)
+      assert.deepStrictEqual(applied, [[1, "init"]])
+      assert.deepStrictEqual(queries, [select, "CREATE TABLE init", select])
+      assert.strictEqual(commandCalls.length, 2)
+      assert.match(String(commandCalls[0].query), /ENGINE = MergeTree/)
+      assert.match(String(commandCalls[1].query), /^INSERT INTO "effect_sql_migrations"/)
     }).pipe(
       Effect.ensuring(Effect.sync(() => {
         queryImpl = undefined
@@ -239,8 +239,8 @@ describe("ClickhouseClient", { concurrent: false }, () => {
       }).pipe(Effect.provideService(SqlClient.SqlClient, client))
 
       const error = yield* Effect.flip(run)
-      Assert.strictEquals(error.message, `Migration "2_second" failed`)
-      Assert.equals(yield* run, [[2, "second"], [3, "third"]])
+      assert.strictEqual(error.message, `Migration "2_second" failed`)
+      assert.deepStrictEqual(yield* run, [[2, "second"], [3, "third"]])
     }).pipe(
       Effect.ensuring(Effect.sync(() => {
         queryImpl = undefined
@@ -268,9 +268,9 @@ describe("ClickhouseClient", { concurrent: false }, () => {
         client.withQueryId("take-id")
       )
 
-      Assert.equals(all, [{ a: 1 }, { a: 2 }])
-      Assert.equals(first, [{ a: 1 }])
-      Assert.equals(commandCalls, [{
+      assert.deepStrictEqual(all, [{ a: 1 }, { a: 2 }])
+      assert.deepStrictEqual(first, [{ a: 1 }])
+      assert.deepStrictEqual(commandCalls, [{
         query: "KILL QUERY WHERE query_id = {queryId:String}",
         query_params: { queryId: "take-id" }
       }])

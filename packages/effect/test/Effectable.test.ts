@@ -1,6 +1,5 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Context, Effect, Effectable, Exit } from "effect"
-import { Assert } from "effect/testing"
 
 describe("Effectable", () => {
   describe("Mixin", () => {
@@ -20,7 +19,7 @@ describe("Effectable", () => {
     it.effect("evaluates asEffect", () =>
       Effect.gen(function*() {
         const effectValue = yield* new EffectBox(1)
-        Assert.strictEquals(effectValue, 1)
+        assert.strictEqual(effectValue, 1)
       }))
 
     it.effect("propagates failures", () =>
@@ -31,7 +30,7 @@ describe("Effectable", () => {
           }
         }
 
-        Assert.equals(yield* Effect.exit(new FailingBox(1)), Exit.fail(1))
+        assert.deepStrictEqual(yield* Effect.exit(new FailingBox(1)), Exit.fail(1))
       }))
 
     it.effect("uses provided services", () =>
@@ -44,7 +43,7 @@ describe("Effectable", () => {
         }
 
         const value = yield* new ServiceBox(2).pipe(Effect.provideService(Multiplier, 3))
-        Assert.strictEquals(value, 6)
+        assert.strictEqual(value, 6)
       }))
 
     it("shadows base prototype methods without modifying them", () => {
@@ -63,10 +62,10 @@ describe("Effectable", () => {
       }
 
       const box = new PrintableEffectBox(1)
-      Assert.equals(box.toJSON(), { _id: "Effect", op: "Effectable" })
-      Assert.equals(JSON.parse(box.toString()), box.toJSON())
-      Assert.strictEquals(new PrintableBox(1).toString(), "Box")
-      Assert.equals(new PrintableBox(1).toJSON(), { _id: "Box" })
+      assert.deepStrictEqual(box.toJSON(), { _id: "Effect", op: "Effectable" })
+      assert.deepStrictEqual(JSON.parse(box.toString()), box.toJSON())
+      assert.strictEqual(new PrintableBox(1).toString(), "Box")
+      assert.deepStrictEqual(new PrintableBox(1).toJSON(), { _id: "Box" })
     })
 
     it("inserts the Effect prototype between the subclass and original class", () => {
@@ -77,28 +76,28 @@ describe("Effectable", () => {
         protos.push(current)
         current = Object.getPrototypeOf(current)
       }
-      Assert.strictEquals(current, Box.prototype)
-      Assert.isTrue(protos.some((proto) => Effect.TypeId in proto))
+      assert.strictEqual(current, Box.prototype)
+      assert.isTrue(protos.some((proto) => Effect.TypeId in proto))
     })
 
     it("preserves the original constructor and instance members", () => {
       const box = new EffectBox(2)
-      Assert.isTrue(box instanceof EffectBox)
-      Assert.isTrue(box instanceof Box)
-      Assert.strictEquals(box.constructor, EffectBox)
-      Assert.strictEquals(box.value, 2)
-      Assert.strictEquals(box.double(), 4)
+      assert.isTrue(box instanceof EffectBox)
+      assert.isTrue(box instanceof Box)
+      assert.strictEqual(box.constructor, EffectBox)
+      assert.strictEqual(box.value, 2)
+      assert.strictEqual(box.double(), 4)
     })
 
     it("makes instances behave as Effects", () => {
       const box = new EffectBox(3)
-      Assert.isTrue(Effect.isEffect(box))
-      Assert.strictEquals(box.pipe((b) => b.value), 3)
+      assert.isTrue(Effect.isEffect(box))
+      assert.strictEqual(box.pipe((b) => b.value), 3)
     })
 
     it("does not modify the original class prototype", () => {
-      Assert.isFalse(Effect.TypeId in Box.prototype)
-      Assert.isFalse(Effect.isEffect(new Box(1)))
+      assert.isFalse(Effect.TypeId in Box.prototype)
+      assert.isFalse(Effect.isEffect(new Box(1)))
     })
   })
 })

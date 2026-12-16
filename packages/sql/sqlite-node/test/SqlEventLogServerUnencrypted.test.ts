@@ -1,5 +1,5 @@
 import { SqliteClient } from "@effect/sql-sqlite-node"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Layer, Redacted } from "effect"
 import * as RegressionTest from "effect-test/eventlog/EventLogServerUnencryptedRegressionTest"
 import * as SqlEventLogServerUnencryptedStorageTest from "effect-test/eventlog/SqlEventLogServerUnencryptedStorageTest"
@@ -15,7 +15,6 @@ import { Reactivity } from "effect/reactivity"
 import * as RpcTest from "effect/rpc/RpcTest"
 import * as SqlClient from "effect/sql/SqlClient"
 import * as Statement from "effect/sql/Statement"
-import { Assert } from "effect/testing"
 
 SqlEventLogServerUnencryptedStorageTest.suite(
   "sql-sqlite-node",
@@ -107,10 +106,10 @@ describe("SqlEventLogServerUnencrypted (sql-sqlite-node)", () => {
 
       const error = yield* rpcClient["EventLog.WriteSingle"]({ data }).pipe(Effect.flip)
 
-      Assert.instanceOf(error, EventLogMessage.EventLogProtocolError)
-      Assert.strictEquals(error.code, "Forbidden")
+      assert.instanceOf(error, EventLogMessage.EventLogProtocolError)
+      assert.strictEqual(error.code, "Forbidden")
       const written = yield* storage.write(storeId, [makeEntry(2)])
-      Assert.equals(written.map((entry) => entry.remoteSequence), [1])
+      assert.deepStrictEqual(written.map((entry) => entry.remoteSequence), [1])
     }).pipe(Effect.provide([Reactivity.layer, EventLogEncryption.layerSubtle])))
 
   it.effect("rejects session-auth rebinding for an existing publicKey", () =>
@@ -151,7 +150,7 @@ describe("SqlEventLogServerUnencrypted (sql-sqlite-node)", () => {
       const sameSigningPublicKey =
         firstMaterial.signingPublicKey.byteLength === secondMaterial.signingPublicKey.byteLength &&
         firstMaterial.signingPublicKey.every((byte, index) => byte === secondMaterial.signingPublicKey[index])
-      Assert.strictEquals(sameSigningPublicKey, false)
+      assert.strictEqual(sameSigningPublicKey, false)
 
       const firstHello = yield* rpcClient["EventLog.Hello"]()
       yield* rpcClient["EventLog.Authenticate"](
@@ -171,9 +170,9 @@ describe("SqlEventLogServerUnencrypted (sql-sqlite-node)", () => {
         })
       ).pipe(Effect.flip)
 
-      Assert.instanceOf(error, EventLogMessage.EventLogProtocolError)
-      Assert.strictEquals(error.code, "Forbidden")
-      Assert.strictEquals(error.message, "Session auth signature verification failed")
+      assert.instanceOf(error, EventLogMessage.EventLogProtocolError)
+      assert.strictEqual(error.code, "Forbidden")
+      assert.strictEqual(error.message, "Session auth signature verification failed")
     }).pipe(Effect.provide([Reactivity.layer, EventLogEncryption.layerSubtle])))
 
   it.effect("reads batch history through id and primary key lookups", () => {
@@ -186,12 +185,12 @@ describe("SqlEventLogServerUnencrypted (sql-sqlite-node)", () => {
       yield* write([yield* RegressionTest.makeEntry(1_000, "a")])
 
       const reads = statements.filter(([text]) => /^\s*SELECT\b/i.test(text) && text.includes(`"effect_events"`))
-      Assert.greaterThan(reads.length, 0)
+      assert.isNotEmpty(reads)
       for (const [text, params] of reads) {
         const plan = yield* sql.unsafe<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${text}`, params)
         for (const { detail } of plan.filter(({ detail }) => detail.includes("effect_events"))) {
           // A range on entry_id alone reads every entry after the batch.
-          Assert.match(detail, /^SEARCH effect_events USING (COVERING )?INDEX \S+ \(.*\b(entry_id|primary_key)=\?/)
+          assert.match(detail, /^SEARCH effect_events USING (COVERING )?INDEX \S+ \(.*\b(entry_id|primary_key)=\?/)
         }
       }
     }).pipe(

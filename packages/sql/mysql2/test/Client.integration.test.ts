@@ -1,7 +1,6 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Layer, Logger } from "effect"
 import { SqlClient, Statement } from "effect/sql"
-import { Assert } from "effect/testing"
 import { MysqlDatabase } from "./utils.ts"
 
 const SqlLogger = Layer.succeed(Statement.CurrentTransformer)((statement) => {
@@ -25,10 +24,10 @@ describe("sql", () => {
             )
           ).pipe(Effect.ignore)
           const error = yield* sql`RELEASE SAVEPOINT effect_sql_1`.unprepared.pipe(Effect.flip)
-          Assert.strictEquals(error._tag, "SqlError")
+          assert.strictEqual(error._tag, "SqlError")
         }
       }))
-      Assert.equals(yield* sql`SELECT value FROM savepoint_release`, [{ value: 1 }])
+      assert.deepStrictEqual(yield* sql`SELECT value FROM savepoint_release`, [{ value: 1 }])
     }).pipe(Effect.provide(MysqlDatabase.layerClient)), { timeout: 60_000 })
 
   it.effect("in helper with an empty list", () =>
@@ -36,8 +35,8 @@ describe("sql", () => {
       const sql = yield* SqlClient.SqlClient
       yield* sql`CREATE TABLE empty_in (id INTEGER)`
       yield* sql`INSERT INTO empty_in VALUES (1)`
-      Assert.equals(yield* sql`SELECT id FROM empty_in WHERE id IN ${sql.in([])}`, [])
-      Assert.equals(yield* sql`SELECT id FROM empty_in WHERE id NOT IN ${sql.in([])}`, [{ id: 1 }])
+      assert.deepStrictEqual(yield* sql`SELECT id FROM empty_in WHERE id IN ${sql.in([])}`, [])
+      assert.deepStrictEqual(yield* sql`SELECT id FROM empty_in WHERE id NOT IN ${sql.in([])}`, [{ id: 1 }])
     }).pipe(Effect.provide(MysqlDatabase.layerClient)), { timeout: 60_000 })
 
   it.effect("tranformers", () =>
@@ -51,7 +50,7 @@ describe("sql", () => {
           })
         ]))
       )
-      Assert.equals(result, [{ result: 2 }])
-      Assert.equals(logs, [["executing sql"]])
+      assert.deepStrictEqual(result, [{ result: 2 }])
+      assert.deepStrictEqual(logs, [["executing sql"]])
     }).pipe(Effect.provide(MysqlDatabase.layerClient.pipe(Layer.provideMerge(SqlLogger)))), { timeout: 60_000 })
 })

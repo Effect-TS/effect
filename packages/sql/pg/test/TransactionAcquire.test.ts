@@ -1,8 +1,7 @@
 import { PgClient } from "@effect/sql-pg"
-import { it } from "@effect/vitest"
+import { assert, it } from "@effect/vitest"
 import { Effect } from "effect"
 import * as Reactivity from "effect/reactivity/Reactivity"
-import { Assert } from "effect/testing"
 import { Duplex } from "node:stream"
 
 it.effect("withTransaction surfaces stream factory failures instead of defecting", () =>
@@ -16,8 +15,8 @@ it.effect("withTransaction surfaces stream factory failures instead of defecting
 
     const error = yield* Effect.flip(sql.withTransaction(sql`SELECT 1`))
 
-    Assert.strictEquals(error.reason._tag, "ConnectionError")
-    Assert.strictEquals(error.reason.operation, "connect")
+    assert.strictEqual(error.reason._tag, "ConnectionError")
+    assert.strictEqual(error.reason.operation, "connect")
   }).pipe(
     Effect.scoped,
     Effect.provide(Reactivity.layer)
@@ -38,8 +37,8 @@ it.effect("withTransaction surfaces startup transport failures instead of defect
 
     const error = yield* Effect.flip(sql.withTransaction(sql`SELECT 1`))
 
-    Assert.strictEquals(error.reason._tag, "ConnectionError")
-    Assert.strictEquals(error.reason.operation, "connect")
+    assert.strictEqual(error.reason._tag, "ConnectionError")
+    assert.strictEqual(error.reason.operation, "connect")
   }).pipe(
     Effect.scoped,
     Effect.provide(Reactivity.layer)

@@ -3,8 +3,7 @@ import * as Native from "@effect/ui-native/Native"
 import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
 import * as Stream from "effect/Stream"
-import { Assert } from "effect/testing"
-import { describe, it } from "vitest"
+import { assert, describe, it } from "vitest"
 import * as FakeDevice from "../utils/FakeDevice.ts"
 
 const size = (width: number, height: number) => ({
@@ -23,14 +22,14 @@ const device = (os: string, constants: unknown) =>
 
 describe("Dimensions", () => {
   it("reads iOS points, converts Android pixels, rounds to pixels, and defaults off a device", async () => {
-    Assert.equals(
+    assert.deepStrictEqual(
       await FakeDevice.run(
         device("ios", { window: { ...size(390, 844), extra: 1 } }).device,
         Dimensions.get
       ),
       { window: size(390, 844), screen: size(390, 844) }
     )
-    Assert.equals(
+    assert.deepStrictEqual(
       await FakeDevice.run(
         device("android", {
           window: size(1, 1),
@@ -41,15 +40,15 @@ describe("Dimensions", () => {
       ),
       { window: size(390, 800), screen: size(390, 844) }
     )
-    Assert.equals(
+    assert.deepStrictEqual(
       await FakeDevice.run(FakeDevice.make("unknown").device, Dimensions.get),
       {
         window: { width: 0, height: 0, scale: 1, fontScale: 1 },
         screen: { width: 0, height: 0, scale: 1, fontScale: 1 }
       }
     )
-    Assert.strictEquals(Dimensions.roundToPixel(10.3, 3), 31 / 3)
-    Assert.strictEquals(Dimensions.toPixels(10.3, 3), 31)
+    assert.strictEqual(Dimensions.roundToPixel(10.3, 3), 31 / 3)
+    assert.strictEqual(Dimensions.toPixels(10.3, 3), 31)
   })
 
   it("delivers initial dimensions and updates via onChange and changes stream", async () => {
@@ -69,9 +68,9 @@ describe("Dimensions", () => {
     fake.emit("didUpdateDimensions", { window: size(844, 390) })
     await listener.settle()
     const [changed] = await Effect.runPromise(Fiber.join(fiber))
-    Assert.equals(listener.values(), [390, 844])
-    Assert.strictEquals(changed.window.height, 390)
-    Assert.equals(
+    assert.deepStrictEqual(listener.values(), [390, 844])
+    assert.strictEqual(changed.window.height, 390)
+    assert.deepStrictEqual(
       await FakeDevice.run(fake.device, Dimensions.get),
       { window: size(844, 390), screen: size(844, 390) }
     )

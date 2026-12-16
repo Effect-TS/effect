@@ -1,19 +1,18 @@
-import { it, vi } from "@effect/vitest"
+import { assert, it, vi } from "@effect/vitest"
 import { Result } from "effect"
 import * as Base64Url from "effect/encoding/Base64Url"
 import type * as EncodingError from "effect/encoding/EncodingError"
-import { Assert } from "effect/testing"
 import { describeWithFallback, describeWithoutNatives } from "../utils/encoding.ts"
 
 describeWithFallback("Base64Url", () => {
   it("encodes strings and bytes without padding", () => {
-    Assert.strictEquals(Base64Url.encode("hello?"), "aGVsbG8_")
-    Assert.strictEquals(Base64Url.encode(new Uint8Array([251, 255])), "-_8")
+    assert.strictEqual(Base64Url.encode("hello?"), "aGVsbG8_")
+    assert.strictEqual(Base64Url.encode(new Uint8Array([251, 255])), "-_8")
   })
 
   it("encodePadded keeps the padding", () => {
-    Assert.strictEquals(Base64Url.encodePadded("f"), "Zg==")
-    Assert.strictEquals(Base64Url.encodePadded(new Uint8Array([251, 255])), "-_8=")
+    assert.strictEqual(Base64Url.encodePadded("f"), "Zg==")
+    assert.strictEqual(Base64Url.encodePadded(new Uint8Array([251, 255])), "-_8=")
   })
 
   it("encodes long input exactly with every remainder", () => {
@@ -21,38 +20,38 @@ describeWithFallback("Base64Url", () => {
     for (const length of [255, 256, 257]) {
       const view = bytes.subarray(0, length)
       const padded = btoa(String.fromCharCode(...view)).replace(/\+/g, "-").replace(/\//g, "_")
-      Assert.strictEquals(Base64Url.encodePadded(view), padded, `${length}`)
-      Assert.strictEquals(Base64Url.encode(view), padded.replace(/=+$/, ""), `${length}`)
+      assert.strictEqual(Base64Url.encodePadded(view), padded, `${length}`)
+      assert.strictEqual(Base64Url.encode(view), padded.replace(/=+$/, ""), `${length}`)
     }
   })
 
   it("decodes padded and unpadded input", () => {
     const expected = new Uint8Array([72, 101, 108, 108, 111, 63])
-    Assert.equals(Result.getOrThrow(Base64Url.decode("SGVsbG8_")), expected)
-    Assert.equals(Result.getOrThrow(Base64Url.decode("-_8=")), new Uint8Array([251, 255]))
-    Assert.strictEquals(Result.getOrThrow(Base64Url.decodeString("8J-Riw")), "👋")
-    Assert.strictEquals(Result.getOrThrow(Base64Url.decodeString("8J-Riw==")), "👋")
+    assert.deepStrictEqual(Result.getOrThrow(Base64Url.decode("SGVsbG8_")), expected)
+    assert.deepStrictEqual(Result.getOrThrow(Base64Url.decode("-_8=")), new Uint8Array([251, 255]))
+    assert.strictEqual(Result.getOrThrow(Base64Url.decodeString("8J-Riw")), "👋")
+    assert.strictEqual(Result.getOrThrow(Base64Url.decodeString("8J-Riw==")), "👋")
   })
 
   it("preserves a leading U+FEFF when round-tripping strings", () => {
-    Assert.strictEquals(Result.getOrThrow(Base64Url.decodeString(Base64Url.encode("\uFEFFa"))), "\uFEFFa")
+    assert.strictEqual(Result.getOrThrow(Base64Url.decodeString(Base64Url.encode("\uFEFFa"))), "\uFEFFa")
   })
 
   it("rejects the standard Base64 alphabet and malformed lengths", () => {
     const invalidAlphabet = Base64Url.decode("+/8=")
-    Assert.isFailure(invalidAlphabet)
+    assert.isTrue(Result.isFailure(invalidAlphabet))
     if (Result.isFailure(invalidAlphabet)) {
-      Assert.strictEquals(invalidAlphabet.failure.kind, "Decode")
-      Assert.strictEquals(invalidAlphabet.failure.module, "Base64Url")
-      Assert.strictEquals(invalidAlphabet.failure.input, "+/8=")
+      assert.strictEqual(invalidAlphabet.failure.kind, "Decode")
+      assert.strictEqual(invalidAlphabet.failure.module, "Base64Url")
+      assert.strictEqual(invalidAlphabet.failure.input, "+/8=")
     }
 
-    Assert.isFailure(Base64Url.decode("a"))
+    assert.isTrue(Result.isFailure(Base64Url.decode("a")))
   })
 
   it("rejects malformed padding", () => {
     for (const input of ["SGVsbG8_=", "SGVsbG8_==", "AAAA=", "AAAA==", "AAA==", "Zg="]) {
-      Assert.isFailure(Base64Url.decode(input), input)
+      assert.isTrue(Result.isFailure(Base64Url.decode(input)), input)
     }
   })
 
@@ -61,14 +60,14 @@ describeWithFallback("Base64Url", () => {
     for (let length = 0; length <= 6; length++) {
       const view = bytes.subarray(250 - length, 250)
       for (const encoded of [Base64Url.encode(view), Base64Url.encodePadded(view)]) {
-        Assert.equals(Result.getOrThrow(Base64Url.decode(encoded)), view, encoded)
+        assert.deepStrictEqual(Result.getOrThrow(Base64Url.decode(encoded)), view, encoded)
       }
     }
     for (const encoded of [Base64Url.encode(bytes), Base64Url.encodePadded(bytes)]) {
-      Assert.equals(Result.getOrThrow(Base64Url.decode(encoded)), bytes)
+      assert.deepStrictEqual(Result.getOrThrow(Base64Url.decode(encoded)), bytes)
       // MIME-style 76-character lines
-      Assert.equals(Result.getOrThrow(Base64Url.decode(encoded.replace(/.{76}/g, "$&\r\n"))), bytes)
-      Assert.strictEquals(
+      assert.deepStrictEqual(Result.getOrThrow(Base64Url.decode(encoded.replace(/.{76}/g, "$&\r\n"))), bytes)
+      assert.strictEqual(
         Result.getOrThrow(Base64Url.decodeString(encoded)),
         new TextDecoder().decode(bytes)
       )
@@ -90,23 +89,23 @@ describeWithFallback("Base64Url", () => {
       ["Zg=\r\n=", "f"]
     ]
     for (const [input, expected] of vectors) {
-      Assert.equals(Result.getOrThrow(Base64Url.decode(input)), new TextEncoder().encode(expected), input)
-      Assert.strictEquals(Result.getOrThrow(Base64Url.decodeString(input)), expected, input)
+      assert.deepStrictEqual(Result.getOrThrow(Base64Url.decode(input)), new TextEncoder().encode(expected), input)
+      assert.strictEqual(Result.getOrThrow(Base64Url.decodeString(input)), expected, input)
     }
   })
 
   it("rejects partial padding but accepts unpadded and fully padded input", () => {
     assertFailure("Zg=", "Zg=", "Padded length should be a multiple of 4, but is 3")
-    Assert.equals(Result.getOrThrow(Base64Url.decode("Zg")), new Uint8Array([102]))
-    Assert.equals(Result.getOrThrow(Base64Url.decode("Zg==")), new Uint8Array([102]))
+    assert.deepStrictEqual(Result.getOrThrow(Base64Url.decode("Zg")), new Uint8Array([102]))
+    assert.deepStrictEqual(Result.getOrThrow(Base64Url.decode("Zg==")), new Uint8Array([102]))
   })
 
   it("ignores non-zero trailing bits", () => {
     for (const input of ["Zh", "Zh==", "Zv"]) {
-      Assert.equals(Result.getOrThrow(Base64Url.decode(input)), new Uint8Array([102]), input)
+      assert.deepStrictEqual(Result.getOrThrow(Base64Url.decode(input)), new Uint8Array([102]), input)
     }
     for (const input of ["Zm9", "Zm9=", "Zm-", "Zm_"]) {
-      Assert.equals(Result.getOrThrow(Base64Url.decode(input)), new Uint8Array([102, 111]), input)
+      assert.deepStrictEqual(Result.getOrThrow(Base64Url.decode(input)), new Uint8Array([102, 111]), input)
     }
   })
 
@@ -140,10 +139,10 @@ describeWithoutNatives("Base64Url Buffer fallback", () => {
     const padded = btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_")
     const from = vi.spyOn(Buffer, "from")
     try {
-      Assert.strictEquals(Base64Url.encodePadded(bytes), padded)
-      Assert.strictEquals(from.mock.calls.length, 1)
-      Assert.equals(Result.getOrThrow(Base64Url.decode(padded)), bytes)
-      Assert.strictEquals(from.mock.calls.length, 2)
+      assert.strictEqual(Base64Url.encodePadded(bytes), padded)
+      assert.strictEqual(from.mock.calls.length, 1)
+      assert.deepStrictEqual(Result.getOrThrow(Base64Url.decode(padded)), bytes)
+      assert.strictEqual(from.mock.calls.length, 2)
     } finally {
       from.mockRestore()
     }
@@ -156,10 +155,10 @@ const assertFailure = (raw: string, stripped: string, expected: string) => {
     Base64Url.decodeString(raw)
   ]
   for (const result of results) {
-    Assert.isFailure(result, raw)
+    assert.isTrue(Result.isFailure(result), raw)
     if (Result.isFailure(result)) {
       const { input, kind, message, module } = result.failure
-      Assert.equals(
+      assert.deepStrictEqual(
         { kind, module, input, message },
         { kind: "Decode", module: "Base64Url", input: stripped, message: expected }
       )

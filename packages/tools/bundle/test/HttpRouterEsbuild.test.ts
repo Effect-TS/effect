@@ -1,5 +1,4 @@
-import { describe, it } from "@effect/vitest"
-import { Assert } from "effect/testing"
+import { assert, describe, it } from "@effect/vitest"
 import * as esbuild from "esbuild"
 import * as path from "node:path"
 import { fileURLToPath } from "node:url"
@@ -37,11 +36,11 @@ describe("http-router fixture bundled with esbuild", () => {
   // Under full-suite Bun CI load this can exceed Vitest's 5s default.
   it("does not include any Schema module", { timeout: 20_000 }, async () => {
     const modules = await bundledEffectModules("http-router.ts")
-    Assert.contains(modules, "http/HttpRouter.ts")
-    Assert.contains(modules, "http/HttpServerRespondable.ts")
+    assert.include(modules, "http/HttpRouter.ts")
+    assert.include(modules, "http/HttpServerRespondable.ts")
     const schemaModules = modules.filter((module) =>
       /^(?:Schema[A-Za-z]*\.ts|schema\/|internal\/schema\/)/.test(module)
     )
-    Assert.equals(schemaModules, [], `Schema modules reached the router bundle: ${schemaModules.join(", ")}`)
+    assert.deepStrictEqual(schemaModules, [], `Schema modules reached the router bundle: ${schemaModules.join(", ")}`)
   })
 })

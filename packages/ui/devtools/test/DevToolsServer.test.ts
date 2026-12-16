@@ -14,7 +14,6 @@ import { McpClient, McpProtocol } from "effect/ai"
 import { HttpRouter } from "effect/http"
 import { AsyncResult } from "effect/reactivity"
 import * as Socket from "effect/socket/Socket"
-import { Assert } from "effect/testing"
 import { Command, MessageLog, Query, UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { HtmlLocator } from "effect/ui/html/testing"
@@ -97,7 +96,7 @@ const makeAgent = Effect.fnUntraced(function*(base: string) {
     ): Effect.Effect<string> =>
       invoke(name, args).pipe(
         Effect.map((result) => {
-          Assert.isTrue(result.isError, name + " should fail")
+          assert.isTrue(result.isError, name + " should fail")
           return JSON.stringify(result.content ?? result.structuredContent)
         })
       )
@@ -251,7 +250,7 @@ describe("DevToolsServer", { concurrent: false }, () => {
         const { agent, url } = yield* serve()
         yield* open(url, "interrupted")
 
-        Assert.equals(agent.tools.map((tool) => tool.name), [
+        assert.deepStrictEqual(agent.tools.map((tool) => tool.name), [
           "list_sessions",
           "list_instances",
           "list_entries",
@@ -269,27 +268,27 @@ describe("DevToolsServer", { concurrent: false }, () => {
           "dispatch",
           "wait"
         ])
-        Assert.isTrue(
+        assert.isTrue(
           agent.tools.find((tool) => tool.name === "dispatch")?.annotations
             ?.destructiveHint
         )
-        Assert.isTrue(
+        assert.isTrue(
           agent.tools.find((tool) => tool.name === "get_state")?.annotations
             ?.readOnlyHint
         )
 
         const [session] = yield* agent.call("list_sessions")
-        Assert.strictEquals(session.app, "Workspace")
-        Assert.strictEquals(session.host, "browser")
-        Assert.isTrue(session.connected)
-        Assert.isTrue(session.controllable)
+        assert.strictEqual(session.app, "Workspace")
+        assert.strictEqual(session.host, "browser")
+        assert.isTrue(session.connected)
+        assert.isTrue(session.controllable)
 
         const instances: ReadonlyArray<any> = yield* agent.call(
           "list_instances"
         )
         const n2 = instances.find((instance) => instance.path === "/Workspace/Editor[n2]")
-        Assert.match(n2.status, /interrupted/)
-        Assert.defined(n2.unmounted)
+        assert.match(n2.status, /interrupted/)
+        assert.isDefined(n2.unmounted)
 
         const { rows } = yield* agent.call("list_entries", {
           instance: n2.instance,
@@ -297,15 +296,15 @@ describe("DevToolsServer", { concurrent: false }, () => {
         })
         const interrupted = rows.find((row: any) => row.tag === "CommandInterrupted")
         const save = rows.find((row: any) => row.label === "ClickedSave")
-        Assert.defined(interrupted)
+        assert.isDefined(interrupted)
 
         const chain: ReadonlyArray<any> = yield* agent.call("get_chain", {
           seq: interrupted.seq
         })
         const steps = JSON.stringify(chain)
-        Assert.includes(steps, "ClickedSave")
-        Assert.includes(steps, "PressedEscape")
-        Assert.includes(steps, "notes/SaveNote")
+        assert.include(steps, "ClickedSave")
+        assert.include(steps, "PressedEscape")
+        assert.include(steps, "notes/SaveNote")
 
         const diff = yield* agent.call("diff_state", { seq: save.seq })
         assert.deepInclude(diff.changes, {
@@ -319,20 +318,20 @@ describe("DevToolsServer", { concurrent: false }, () => {
           instance: n2.instance,
           at: save.seq
         })
-        Assert.strictEquals(state.model.status, "Saving")
-        Assert.equals(state.props.token, { "~redacted": true })
+        assert.strictEqual(state.model.status, "Saving")
+        assert.deepStrictEqual(state.props.token, { "~redacted": true })
         const now = yield* agent.call("get_state", { instance: n2.instance })
-        Assert.match(now.unmounted, /^unmounted at #\d+$/)
+        assert.match(now.unmounted, /^unmounted at #\d+$/)
 
         const counts = yield* agent.call("count_entries")
-        Assert.strictEquals(counts.messages.ClickedSave, 2)
+        assert.strictEqual(counts.messages.ClickedSave, 2)
 
         const entry = yield* agent.call("get_entry", {
           seq: save.seq,
           path: ["message"]
         })
-        Assert.equals(entry, { _tag: "ClickedSave" })
-        Assert.notIncludes(agent.results.join("\n"), token)
+        assert.deepStrictEqual(entry, { _tag: "ClickedSave" })
+        assert.notInclude(agent.results.join("\n"), token)
       }).pipe(Effect.scoped),
     30_000
   )
@@ -355,11 +354,11 @@ describe("DevToolsServer", { concurrent: false }, () => {
           ({ rows }) => rows.map((row: any) => row.label) as Array<string>
         )
 
-        Assert.notContains(yield* labels, "UpdatedDraft")
+        assert.notInclude(yield* labels, "UpdatedDraft")
         const [session] = yield* agent.call("list_sessions")
-        Assert.equals(session.notRecording, [{ tag: "UpdatedDraft" }])
+        assert.deepStrictEqual(session.notRecording, [{ tag: "UpdatedDraft" }])
 
-        Assert.equals(
+        assert.deepStrictEqual(
           yield* agent.call("set_recording", {
             tag: "UpdatedDraft",
             recording: true
@@ -368,7 +367,7 @@ describe("DevToolsServer", { concurrent: false }, () => {
         )
         HtmlLocator.type(body, "draft")
         yield* wait(100)
-        Assert.contains(yield* labels, "UpdatedDraft")
+        assert.include(yield* labels, "UpdatedDraft")
       }).pipe(Effect.scoped),
     30_000
   )
@@ -391,16 +390,16 @@ describe("DevToolsServer", { concurrent: false }, () => {
           "list_instances"
         )
         const workspace = instances.find((instance) => instance.path === "/Workspace")
-        Assert.lessThan(workspace.mounted, session.first)
+        assert.isBelow(workspace.mounted, session.first)
         const state = yield* agent.call("get_state", {
           instance: workspace.instance
         })
-        Assert.equals(state.model, { open: ["n1", "n2"] })
+        assert.deepStrictEqual(state.model, { open: ["n1", "n2"] })
         const message = yield* agent.fails("get_state", {
           instance: workspace.instance,
           at: 0
         })
-        Assert.includes(message, "older than the last 12 entries")
+        assert.include(message, "older than the last 12 entries")
       }).pipe(Effect.scoped),
     30_000
   )
@@ -435,7 +434,7 @@ describe("DevToolsServer", { concurrent: false }, () => {
           Effect.timeout("5 seconds")
         )
         const state = yield* agent.call("get_state", { instance: 1 })
-        Assert.equals(state.model, { "~truncated": 2 })
+        assert.deepStrictEqual(state.model, { "~truncated": 2 })
       }).pipe(Effect.scoped),
     30_000
   )
@@ -453,7 +452,7 @@ describe("DevToolsServer", { concurrent: false }, () => {
           ))
       )
       yield* until(() => urls.length > 0)
-      Assert.equals(urls, ["ws://127.0.0.1:4774/log"])
+      assert.deepStrictEqual(urls, ["ws://127.0.0.1:4774/log"])
     }).pipe(Effect.scoped))
 
   it.live(
@@ -551,12 +550,12 @@ describe("DevToolsServer", { concurrent: false }, () => {
           Effect.retry(Schedule.spaced("10 millis")),
           Effect.timeout("5 seconds")
         )
-        Assert.strictEquals(session.app, "Note")
+        assert.strictEqual(session.app, "Note")
         const [instance] = yield* agent.call("list_instances")
-        Assert.strictEquals(instance.status, "1 ended, 1 running, 1 waiting")
+        assert.strictEqual(instance.status, "1 ended, 1 running, 1 waiting")
         const state = yield* agent.call("get_state", { instance: 1 })
-        Assert.equals(state.props, { id: "c" })
-        Assert.strictEquals(state.queries.note[2], "Note c")
+        assert.deepStrictEqual(state.props, { id: "c" })
+        assert.strictEqual(state.queries.note[2], "Note c")
       }).pipe(Effect.scoped),
     30_000
   )
@@ -585,7 +584,7 @@ describe("DevToolsServer", { concurrent: false }, () => {
           Effect.retry(Schedule.spaced("10 millis")),
           Effect.timeout("5 seconds")
         )
-        Assert.strictEquals(session.host, "native")
+        assert.strictEqual(session.host, "native")
       }).pipe(Effect.scoped),
     30_000
   )
@@ -700,9 +699,9 @@ describe("DevToolsServer", { concurrent: false }, () => {
           Effect.retry(Schedule.spaced("10 millis")),
           Effect.timeout("5 seconds")
         )
-        Assert.equals(state.queries, { a: 3, b: 4 })
+        assert.deepStrictEqual(state.queries, { a: 3, b: 4 })
         const before = yield* agent.call("get_state", { instance: 1, at: 5 })
-        Assert.equals(before.queries, { a: 3, b: 2 })
+        assert.deepStrictEqual(before.queries, { a: 3, b: 2 })
 
         const watch = yield* connectSocket(url.replace("http", "ws") + "/watch")
         yield* Effect.addFinalizer(() => Effect.sync(() => watch.close()))
@@ -714,9 +713,9 @@ describe("DevToolsServer", { concurrent: false }, () => {
         yield* until(() => frames.some((frame) => frame.seq === 13))
         const viewer = Inspector.make()
         viewer.ingest(frames)
-        Assert.strictEquals(viewer.sessions()[0]!.summary(1)?.unmounted, 8)
-        Assert.strictEquals(viewer.sessions()[0]!.summary(2)?.unmounted, 11)
-        Assert.strictEquals(viewer.sessions()[0]!.summary(3)?.running, 0)
+        assert.strictEqual(viewer.sessions()[0]!.summary(1)?.unmounted, 8)
+        assert.strictEqual(viewer.sessions()[0]!.summary(2)?.unmounted, 11)
+        assert.strictEqual(viewer.sessions()[0]!.summary(3)?.running, 0)
       }).pipe(Effect.scoped),
     30_000
   )
@@ -738,7 +737,7 @@ describe("DevToolsServer", { concurrent: false }, () => {
           },
           JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" })
         )
-        Assert.strictEquals(mcpStatus, 403)
+        assert.strictEqual(mcpStatus, 403)
         for (const path of ["/log", "/control"]) {
           const probe = (origin: string) =>
             probeStatus(url + path, {
@@ -750,11 +749,11 @@ describe("DevToolsServer", { concurrent: false }, () => {
                 origin
               }
             })
-          Assert.strictEquals(yield* probe("http://evil.example"), 403, path)
-          Assert.strictEquals(yield* probe("http://localhost:5173"), 101, path)
+          assert.strictEqual(yield* probe("http://evil.example"), 403, path)
+          assert.strictEqual(yield* probe("http://localhost:5173"), 101, path)
         }
         const message = yield* agent.fails("list_instances")
-        Assert.includes(message, "No session has connected yet")
+        assert.include(message, "No session has connected yet")
       }).pipe(Effect.scoped),
     30_000
   )
@@ -772,19 +771,19 @@ describe("DevToolsServer", { concurrent: false }, () => {
         const seq = rows[0].seq
 
         const shown = yield* agent.call("show_entry", { seq })
-        Assert.equals(shown, {
+        assert.deepStrictEqual(shown, {
           paused: seq,
           fellBack: [],
           fallbacks: [],
           skipped: ["/Workspace/Editor[n1]", "/Workspace/Editor[n2]"]
         })
-        Assert.strictEquals(app.style.display, "none")
+        assert.strictEqual(app.style.display, "none")
         yield* until(() => text(root.querySelector(".paused-label")) === "Paused at #" + seq)
         const [paused] = yield* agent.call("list_sessions")
-        Assert.strictEquals(paused.paused, seq)
+        assert.strictEqual(paused.paused, seq)
 
         yield* agent.call("resume")
-        Assert.notStrictEquals(app.style.display, "none")
+        assert.notStrictEqual(app.style.display, "none")
         yield* until(() => root.querySelector(".paused") === null)
 
         HtmlLocator.click(
@@ -804,7 +803,7 @@ describe("DevToolsServer", { concurrent: false }, () => {
         )
         yield* wait(50)
         const [human] = yield* agent.call("list_sessions")
-        Assert.strictEquals(
+        assert.strictEqual(
           "Paused at #" + human.paused,
           text(root.querySelector(".paused-label"))
         )
@@ -817,29 +816,29 @@ describe("DevToolsServer", { concurrent: false }, () => {
           { concurrency: "unbounded" }
         )
         const [raced] = yield* agent.call("list_sessions")
-        Assert.contains(both, raced.paused)
+        assert.include(both, raced.paused)
         yield* until(() =>
           text(root.querySelector(".paused-label")) ===
             "Paused at #" + raced.paused
         )
-        Assert.strictEquals(
+        assert.strictEqual(
           document.querySelectorAll("[style*=not-allowed]").length,
           1
         )
         yield* agent.call("resume")
         yield* until(() => root.querySelector(".paused") === null)
-        Assert.strictEquals(
+        assert.strictEqual(
           document.querySelectorAll("[style*=not-allowed]").length,
           0
         )
 
         const outside = yield* agent.fails("show_entry", { seq: 10_000 })
-        Assert.includes(outside, "not in the session's buffer")
+        assert.include(outside, "not in the session's buffer")
         const off = yield* agent.fails("dispatch", {
           instance: 1,
           messages: [{ _tag: "ClickedSave" }]
         })
-        Assert.includes(off, "Dispatch is off")
+        assert.include(off, "Dispatch is off")
       }).pipe(Effect.scoped),
     30_000
   )
@@ -859,11 +858,11 @@ describe("DevToolsServer", { concurrent: false }, () => {
           instance: n1,
           tag: "UpdatedDraft"
         })
-        Assert.includes(JSON.stringify(schema), "text")
+        assert.include(JSON.stringify(schema), "text")
         const allSchemas = yield* agent.call("get_message_schema", {
           instance: n1
         })
-        Assert.equals(
+        assert.deepStrictEqual(
           allSchemas.examples.map((entry: any) => entry.message._tag),
           Object.keys(EditorMessage.cases)
         )
@@ -871,16 +870,16 @@ describe("DevToolsServer", { concurrent: false }, () => {
           Schema.toCodecJson(EditorMessage)
         )
         for (const entry of allSchemas.examples) {
-          Assert.isUndefined(entry.redacted)
-          Assert.isUndefined(entry.invalid)
-          Assert.doesNotThrow(() => decodeEditor(entry.message))
+          assert.isUndefined(entry.redacted)
+          assert.isUndefined(entry.invalid)
+          assert.doesNotThrow(() => decodeEditor(entry.message))
         }
 
         const unknownTag = yield* agent.fails("get_message_schema", {
           instance: n1,
           tag: "Nope"
         })
-        Assert.includes(unknownTag, "ClickedSave")
+        assert.include(unknownTag, "ClickedSave")
 
         const bad = yield* agent.fails("dispatch", {
           instance: n1,
@@ -889,7 +888,7 @@ describe("DevToolsServer", { concurrent: false }, () => {
             text: 1
           }]
         })
-        Assert.includes(bad, "Message 1 does not decode")
+        assert.include(bad, "Message 1 does not decode")
         const { last } = yield* agent.call("wait", { timeout: 0, instance: n1 })
 
         const sent = yield* agent.call("dispatch", {
@@ -898,16 +897,16 @@ describe("DevToolsServer", { concurrent: false }, () => {
             _tag: "ClickedSave"
           }]
         })
-        Assert.strictEquals(sent.applied, 2)
-        Assert.equals(
+        assert.strictEqual(sent.applied, 2)
+        assert.deepStrictEqual(
           sent.outcomes.map((outcome: any) => outcome._tag),
           ["Updated", "Updated"]
         )
         const update = yield* agent.call("get_entry", {
           seq: sent.outcomes[0].seq
         })
-        Assert.equals(update.source, { _tag: "Dispatch" })
-        Assert.strictEquals(
+        assert.deepStrictEqual(update.source, { _tag: "Dispatch" })
+        assert.strictEqual(
           (HtmlLocator.getByRole(app, "textbox", {
             name: "Body n1"
           }) as HTMLTextAreaElement).value,
@@ -919,13 +918,13 @@ describe("DevToolsServer", { concurrent: false }, () => {
           instance: n1,
           timeout: 2_000
         })
-        Assert.isTrue(settled.settled)
+        assert.isTrue(settled.settled)
         const state = yield* agent.call("get_state", { instance: n1 })
-        Assert.strictEquals(state.model.status, "Saved")
+        assert.strictEqual(state.model.status, "Saved")
 
         const pending = yield* agent.call("wait", { timeout: 50 })
-        Assert.isFalse(pending.settled)
-        Assert.strictEquals(pending.open.length, 1)
+        assert.isFalse(pending.settled)
+        assert.strictEqual(pending.open.length, 1)
       }).pipe(Effect.scoped),
     30_000
   )
@@ -991,7 +990,7 @@ describe("DevToolsServer", { concurrent: false }, () => {
           "list_instances"
         )
         const all = yield* agent.call("get_message_schema", { instance })
-        Assert.strictEquals(all.examples.length, 7)
+        assert.strictEqual(all.examples.length, 7)
         const [
           selected,
           savedCredential,
@@ -1002,7 +1001,7 @@ describe("DevToolsServer", { concurrent: false }, () => {
           unencodable
         ] = all.examples
 
-        Assert.equals(selected, {
+        assert.deepStrictEqual(selected, {
           message: {
             _tag: "SelectedItem",
             index: 0,
@@ -1014,37 +1013,37 @@ describe("DevToolsServer", { concurrent: false }, () => {
           instance,
           tag: "SelectedItem"
         })
-        Assert.equals(filtered.examples, [selected])
+        assert.deepStrictEqual(filtered.examples, [selected])
 
-        Assert.equals(savedCredential.message, {
+        assert.deepStrictEqual(savedCredential.message, {
           _tag: "SavedCredential",
           token: { "~redacted": true },
           email: ""
         })
-        Assert.isTrue(savedCredential.redacted)
-        Assert.includes(savedCredential.invalid, "email")
+        assert.isTrue(savedCredential.redacted)
+        assert.include(savedCredential.invalid, "email")
 
-        Assert.strictEquals(impossible.tag, "Impossible")
-        Assert.isUndefined(impossible.message)
-        Assert.isString(impossible.invalid)
+        assert.strictEqual(impossible.tag, "Impossible")
+        assert.isUndefined(impossible.message)
+        assert.isString(impossible.invalid)
 
-        Assert.equals(sampledEntry, {
+        assert.deepStrictEqual(sampledEntry, {
           message: {
             _tag: "Sampled",
             payload: { token: { "~redacted": true } }
           },
           redacted: true
         })
-        Assert.strictEquals(unencodable.tag, "Unencodable")
-        Assert.isUndefined(unencodable.message)
-        Assert.notIncludes(unencodable.invalid, "sample")
-        Assert.equals(negativeZero.message, {
+        assert.strictEqual(unencodable.tag, "Unencodable")
+        assert.isUndefined(unencodable.message)
+        assert.notInclude(unencodable.invalid, "sample")
+        assert.deepStrictEqual(negativeZero.message, {
           _tag: "NegativeZero",
           point: { x: 0 }
         })
-        Assert.includes(negativeZero.invalid, "x")
+        assert.include(negativeZero.invalid, "x")
 
-        Assert.equals(truncated, {
+        assert.deepStrictEqual(truncated, {
           message: { _tag: "Truncated", data: { "~truncated": 0 } }
         })
       }).pipe(Effect.scoped),
@@ -1059,23 +1058,23 @@ describe("DevToolsServer", { concurrent: false }, () => {
         yield* open(url, "open").pipe(Effect.scoped)
         yield* wait(100)
         const [closed] = yield* agent.call("list_sessions")
-        Assert.isFalse(closed.connected)
-        Assert.isFalse(closed.controllable)
+        assert.isFalse(closed.connected)
+        assert.isFalse(closed.controllable)
         const instances: ReadonlyArray<any> = yield* agent.call(
           "list_instances"
         )
-        Assert.greaterThan(instances.length, 0)
+        assert.isAbove(instances.length, 0)
         const message = yield* agent.fails("show_entry", {
           seq: closed.last
         })
-        Assert.includes(message, "can't be controlled")
+        assert.include(message, "can't be controlled")
 
         yield* open(url, "open").pipe(Effect.scoped)
         yield* open(url, "open").pipe(Effect.scoped)
         yield* wait(100)
         const sessions: ReadonlyArray<any> = yield* agent.call("list_sessions")
-        Assert.strictEquals(sessions.length, 1)
-        Assert.notStrictEquals(sessions[0].session, closed.session)
+        assert.strictEqual(sessions.length, 1)
+        assert.notStrictEqual(sessions[0].session, closed.session)
       }).pipe(Effect.scoped),
     30_000
   )
@@ -1114,8 +1113,8 @@ describe("DevToolsServer", { concurrent: false }, () => {
           session: "s",
           instance: 1
         })
-        Assert.equals(state.queries, { "~truncated": 9000 })
-        Assert.equals(state.props, { a: 3 })
+        assert.deepStrictEqual(state.queries, { "~truncated": 9000 })
+        assert.deepStrictEqual(state.props, { a: 3 })
         socket.close()
       }).pipe(Effect.scoped),
     30_000
@@ -1140,7 +1139,7 @@ describe("DevToolsServer", { concurrent: false }, () => {
           session: first.session,
           seq: rows[0].seq
         })
-        Assert.strictEquals(older.style.display, "none")
+        assert.strictEqual(older.style.display, "none")
 
         const root = overlay()
         HtmlLocator.click(
@@ -1152,7 +1151,7 @@ describe("DevToolsServer", { concurrent: false }, () => {
         const slider = root.querySelector<HTMLInputElement>(
           "input[type=range]"
         )!
-        Assert.strictEquals(
+        assert.strictEqual(
           slider.getAttribute("aria-valuetext"),
           "#" + rows[0].seq
         )
@@ -1161,10 +1160,10 @@ describe("DevToolsServer", { concurrent: false }, () => {
         yield* wait(50)
         const sessions: ReadonlyArray<any> = yield* agent.call("list_sessions")
         const paused = sessions.find((session) => session.session === first.session).paused
-        Assert.lessThan(paused, rows[0].seq)
-        Assert.strictEquals(older.style.display, "none")
-        Assert.notStrictEquals(newer.style.display, "none")
-        Assert.strictEquals(
+        assert.isBelow(paused, rows[0].seq)
+        assert.strictEqual(older.style.display, "none")
+        assert.notStrictEqual(newer.style.display, "none")
+        assert.strictEqual(
           document.querySelectorAll("[style*=not-allowed]").length,
           1
         )
@@ -1203,7 +1202,7 @@ describe("DevToolsServer", { concurrent: false }, () => {
           JSON.stringify({ _tag: "SessionStarted", ...at, seq: 0, app: "App" })
         )
         yield* wait(100)
-        Assert.equals(
+        assert.deepStrictEqual(
           yield* agent.call("get_picked", { session: "s" }),
           pick
         )
@@ -1245,7 +1244,7 @@ describe("DevToolsServer", { concurrent: false }, () => {
         )
         const taken = yield* start({ port, overlay: { position: "TopLeft" } })
         const takenTags = yield* Effect.promise(() => taken.plugin.transformIndexHtml())
-        Assert.equals(takenTags, [
+        assert.deepStrictEqual(takenTags, [
           {
             tag: "script",
             attrs: { type: "module", src: "/@effect-ui/devtools" },
@@ -1258,38 +1257,38 @@ describe("DevToolsServer", { concurrent: false }, () => {
           }
         ])
         const resolvedHot = taken.plugin.resolveId("/@effect-ui/hot")
-        Assert.defined(resolvedHot)
-        Assert.includes(
+        assert.isDefined(resolvedHot)
+        assert.include(
           taken.plugin.load(resolvedHot!)!,
           "vite:beforeFullReload"
         )
         const resolvedDevTools = taken.plugin.resolveId("/@effect-ui/devtools")
-        Assert.defined(resolvedDevTools)
-        Assert.includes(
+        assert.isDefined(resolvedDevTools)
+        assert.include(
           taken.plugin.load(resolvedDevTools!)!,
           "DevTools.attach({\"position\":\"TopLeft\"})"
         )
-        Assert.includes(
+        assert.include(
           taken.warnings[0],
           "could not start on http://127.0.0.1:" + port
         )
         const off = yield* start({ port, hot: false, overlay: false })
-        Assert.equals(
+        assert.deepStrictEqual(
           yield* Effect.promise(() => off.plugin.transformIndexHtml()),
           []
         )
-        Assert.isUndefined(off.plugin.resolveId("/@effect-ui/hot"))
-        Assert.isUndefined(off.plugin.resolveId("/@effect-ui/devtools"))
+        assert.isUndefined(off.plugin.resolveId("/@effect-ui/hot"))
+        assert.isUndefined(off.plugin.resolveId("/@effect-ui/devtools"))
         const freed = yield* freePort
         const free = yield* start({ port: freed })
         const tags = yield* Effect.promise(() => free.plugin.transformIndexHtml())
-        Assert.equals(free.warnings, [])
-        Assert.strictEquals(
+        assert.deepStrictEqual(free.warnings, [])
+        assert.strictEqual(
           JSON.parse(tags[0]!.attrs.content!).url,
           "http://127.0.0.1:" + freed
         )
-        Assert.strictEquals(tags[1]!.attrs.src, "/@effect-ui/devtools")
-        Assert.strictEquals(tags[2]!.attrs.src, "/@effect-ui/hot")
+        assert.strictEqual(tags[1]!.attrs.src, "/@effect-ui/devtools")
+        assert.strictEqual(tags[2]!.attrs.src, "/@effect-ui/hot")
       }).pipe(Effect.scoped),
     30_000
   )
@@ -1314,13 +1313,13 @@ describe("DevToolsServer", { concurrent: false }, () => {
           })
         )
         yield* until(() => text(root).includes("Workspace"))
-        Assert.strictEquals(
+        assert.strictEqual(
           document.querySelectorAll("iframe[data-effect-ui-devtools]").length,
           1
         )
         yield* Layer.build(DevTools.layer())
         yield* wait(20)
-        Assert.strictEquals(
+        assert.strictEqual(
           document.querySelectorAll("iframe[data-effect-ui-devtools]").length,
           1
         )
@@ -1347,21 +1346,21 @@ describe("DevToolsServer", { concurrent: false }, () => {
           instance: 1,
           messages: go(5)
         })
-        Assert.equals(sent.outcomes, [
+        assert.deepStrictEqual(sent.outcomes, [
           { _tag: "Updated", seq: 2 },
           { _tag: "Updated", seq: 3 },
           { _tag: "Unknown" }
         ])
-        Assert.strictEquals(sent.applied, 2)
-        Assert.equals(sent.notSent, [3, 4])
-        Assert.includes(sent.note, "Message 2 was sent but did not finish")
-        Assert.includes(
+        assert.strictEqual(sent.applied, 2)
+        assert.deepStrictEqual(sent.notSent, [3, 4])
+        assert.include(sent.note, "Message 2 was sent but did not finish")
+        assert.include(
           sent.note,
           "Messages 3, 4 were not sent, because message 2's outcome is unknown."
         )
-        Assert.isUndefined(sent.unseen)
+        assert.isUndefined(sent.unseen)
         yield* wait(500)
-        Assert.equals(applied, [0, 1])
+        assert.deepStrictEqual(applied, [0, 1])
       }).pipe(Effect.scoped),
     30_000
   )
@@ -1395,12 +1394,12 @@ describe("DevToolsServer", { concurrent: false }, () => {
           instance: 1,
           messages: go(2)
         })
-        Assert.includes(message, "did not answer within 300ms")
-        Assert.includes(
+        assert.include(message, "did not answer within 300ms")
+        assert.include(
           message,
           "Any of the messages may have been applied, or none"
         )
-        Assert.includes(message, "after #1")
+        assert.include(message, "after #1")
         log.close()
         control.close()
       }).pipe(Effect.scoped),
@@ -1431,7 +1430,7 @@ describe("DevToolsServer", { concurrent: false }, () => {
         )
         yield* wait(100)
         const [session] = yield* agent.call("list_sessions")
-        Assert.strictEquals(session.paused, 0)
+        assert.strictEqual(session.paused, 0)
         log.close()
         control.close()
       }).pipe(Effect.scoped),
@@ -1454,8 +1453,8 @@ describe("DevToolsServer", { concurrent: false }, () => {
           instance: 1,
           messages: go(2)
         })
-        Assert.isUndefined(sent.unseen)
-        Assert.equals(sent.unavailable, [{
+        assert.isUndefined(sent.unseen)
+        assert.deepStrictEqual(sent.unavailable, [{
           seq: 2,
           reason: "excluded"
         }])
@@ -1474,7 +1473,7 @@ describe("DevToolsServer", { concurrent: false }, () => {
         yield* until(() => frames.some((frame) => frame.seq === 4))
         const viewer = Inspector.make()
         viewer.ingest(frames)
-        Assert.strictEquals(viewer.sessions()[0]!.previous(4)?.seq, 3)
+        assert.strictEqual(viewer.sessions()[0]!.previous(4)?.seq, 3)
       }).pipe(Effect.scoped),
     30_000
   )
@@ -1502,26 +1501,26 @@ describe("DevToolsServer", { concurrent: false }, () => {
           instance: 1,
           messages: go(1)
         })
-        Assert.equals(sent.outcomes, [{ _tag: "Updated", seq: 3 }])
-        Assert.equals(sent.unavailable, [{
+        assert.deepStrictEqual(sent.outcomes, [{ _tag: "Updated", seq: 3 }])
+        assert.deepStrictEqual(sent.unavailable, [{
           seq: 3,
           reason: "skipped"
         }])
-        Assert.isUndefined(sent.unseen)
-        Assert.includes(
+        assert.isUndefined(sent.unseen)
+        assert.include(
           sent.note,
           "#3 were logged by the page, but the server can't show them"
         )
         yield* agent.fails("get_entry", { session: "s", seq: 3 })
         const shown = yield* agent.call("get_entry", { session: "s", seq: 4 })
-        Assert.strictEquals(shown._tag, "PropsChanged")
+        assert.strictEqual(shown._tag, "PropsChanged")
 
         const old = yield* agent.call("dispatch", {
           session: "s",
           instance: 1,
           messages: go(1)
         })
-        Assert.equals(old.unavailable, [{
+        assert.deepStrictEqual(old.unavailable, [{
           seq: 5,
           reason: "evicted"
         }])
@@ -1543,7 +1542,7 @@ describe("DevToolsServer", { concurrent: false }, () => {
         const list = (name: string, value: unknown) => agent.call("list_entries", { field: { name, value } })
 
         const cmd1 = yield* list("commandId", "cmd-1")
-        Assert.equals(
+        assert.deepStrictEqual(
           cmd1.rows.map((row: any) => [row.tag, row.path, row.fields]).sort(),
           [
             ["CommandEnded", "/Board", { commandId: "cmd-1" }],
@@ -1554,19 +1553,19 @@ describe("DevToolsServer", { concurrent: false }, () => {
         )
 
         const byAttempt = yield* list("attempt", 1)
-        Assert.strictEquals(byAttempt.total, 4)
-        Assert.strictEquals(byAttempt.rows[0].fields.attempt, 1)
-        Assert.strictEquals((yield* list("attempt", "1")).total, 0)
+        assert.strictEqual(byAttempt.total, 4)
+        assert.strictEqual(byAttempt.rows[0].fields.attempt, 1)
+        assert.strictEqual((yield* list("attempt", "1")).total, 0)
 
-        Assert.strictEquals((yield* list("secret", secret)).total, 0)
-        Assert.notIncludes(agent.results.join("\n"), secret)
+        assert.strictEqual((yield* list("secret", secret)).total, 0)
+        assert.notInclude(agent.results.join("\n"), secret)
 
         const fields = ["owner's id", "a&b", "$&"]
         const page = new DOMParser().parseFromString(
           Control.metaTag({ fields }),
           "text/html"
         )
-        Assert.equals(
+        assert.deepStrictEqual(
           JSON.parse(page.querySelector("meta")!.content).fields,
           fields
         )
@@ -1580,7 +1579,7 @@ describe("DevToolsServer", { concurrent: false }, () => {
       Effect.gen(function*() {
         const { agent, url } = yield* serve()
         for (const name of ["find_instances", "get_picked"]) {
-          Assert.isTrue(
+          assert.isTrue(
             agent.tools.find((tool) => tool.name === name)?.annotations
               ?.readOnlyHint
           )
@@ -1605,16 +1604,16 @@ describe("DevToolsServer", { concurrent: false }, () => {
         const buttons = yield* agent.call("find_instances", {
           selector: "button"
         })
-        Assert.strictEquals(buttons.total, 4)
-        Assert.equals(buttons.matches[0], {
+        assert.strictEqual(buttons.total, 4)
+        assert.deepStrictEqual(buttons.matches[0], {
           tag: "button",
           instance: n1.instance,
           path: "/Workspace/Editor[n1]",
           component: "Editor",
           index: 1
         })
-        Assert.notIncludes(JSON.stringify(buttons), "Save n1")
-        Assert.notIncludes(JSON.stringify(buttons), token)
+        assert.notInclude(JSON.stringify(buttons), "Save n1")
+        assert.notInclude(JSON.stringify(buttons), token)
 
         yield* agent.fails("find_instances", { selector: "[invalid" })
 
@@ -1626,12 +1625,12 @@ describe("DevToolsServer", { concurrent: false }, () => {
         const capped = yield* agent.call("find_instances", {
           selector: ".many"
         })
-        Assert.strictEquals(capped.total, 25)
-        Assert.strictEquals(capped.matches.length, 20)
+        assert.strictEqual(capped.total, 25)
+        assert.lengthOf(capped.matches, 20)
 
         // get_picked returns null before picking, then the picked metadata,
         // and still answers after the tab closes.
-        Assert.isNull(yield* agent.call("get_picked"))
+        assert.isNull(yield* agent.call("get_picked"))
         const root = overlay()
         HtmlLocator.click(
           HtmlLocator.getByRole(root, "button", { name: /pick/i })
@@ -1648,14 +1647,14 @@ describe("DevToolsServer", { concurrent: false }, () => {
           path: "/Workspace/Editor[n1]",
           component: "Editor"
         })
-        Assert.notIncludes(JSON.stringify(picked), "Save n1")
+        assert.notInclude(JSON.stringify(picked), "Save n1")
 
         yield* Scope.close(scope, Exit.void)
         yield* wait(100)
         const afterClose = yield* agent.call("get_picked", {
           session: session.session
         })
-        Assert.equals(afterClose, picked)
+        assert.deepStrictEqual(afterClose, picked)
       }).pipe(Effect.scoped),
     30_000
   )
@@ -1695,8 +1694,8 @@ describe("DevToolsServer", { concurrent: false }, () => {
         Effect.provideService(Socket.WebSocketConstructor, () => socket),
         Effect.scoped
       )
-      Assert.equals(snapshots, [[], ["s"]])
+      assert.deepStrictEqual(snapshots, [[], ["s"]])
       PubSub.publishUnsafe(changes, undefined)
-      Assert.strictEquals(PubSub.sizeUnsafe(changes), 0)
+      assert.strictEqual(PubSub.sizeUnsafe(changes), 0)
     }))
 })

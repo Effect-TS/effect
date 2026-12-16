@@ -5,7 +5,7 @@ import * as OpenAiClient from "@effect/ai-openai/OpenAiClient"
 import * as OpenAiClientGenerated from "@effect/ai-openai/OpenAiClientGenerated"
 import * as OpenAiConfig from "@effect/ai-openai/OpenAiConfig"
 import * as OpenAiLanguageModel from "@effect/ai-openai/OpenAiLanguageModel"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Config, ConfigProvider, Context, Duration, Effect, Layer, Redacted, Schema, Stream } from "effect"
 import { Chat } from "effect/ai"
 import * as HttpClient from "effect/http/HttpClient"
@@ -13,7 +13,6 @@ import * as HttpClientError from "effect/http/HttpClientError"
 import * as HttpClientRequest from "effect/http/HttpClientRequest"
 import * as HttpClientResponse from "effect/http/HttpClientResponse"
 import * as Socket from "effect/socket/Socket"
-import { Assert } from "effect/testing"
 import { WS } from "vitest-websocket-mock"
 
 describe("OpenAiClient", () => {
@@ -24,7 +23,7 @@ describe("OpenAiClient", () => {
         yield* client.createResponse({ model: "gpt-4o", input: "test" })
 
         const requests = yield* MockHttpClient.requests
-        Assert.strictEquals(requests[0]?.headers["authorization"], "Bearer sk-test-12345")
+        assert.strictEqual(requests[0]?.headers["authorization"], "Bearer sk-test-12345")
       }).pipe(Effect.provide(makeTestLayer({
         apiKey: Redacted.make("sk-test-12345")
       }))))
@@ -35,7 +34,7 @@ describe("OpenAiClient", () => {
         yield* client.createResponse({ model: "gpt-4o", input: "test" })
 
         const requests = yield* MockHttpClient.requests
-        Assert.isTrue(requests[0]?.url.startsWith("https://api.openai.com/v1"))
+        assert.isTrue(requests[0]?.url.startsWith("https://api.openai.com/v1"))
       }).pipe(Effect.provide(makeTestLayer())))
 
     it.effect("uses custom apiUrl when provided", () =>
@@ -44,7 +43,7 @@ describe("OpenAiClient", () => {
         yield* client.createResponse({ model: "gpt-4o", input: "test" })
 
         const requests = yield* MockHttpClient.requests
-        Assert.isTrue(requests[0]?.url.startsWith("https://custom.api.com/v2"))
+        assert.isTrue(requests[0]?.url.startsWith("https://custom.api.com/v2"))
       }).pipe(Effect.provide(makeTestLayer({
         apiKey: Redacted.make("test-key"),
         apiUrl: "https://custom.api.com/v2"
@@ -56,7 +55,7 @@ describe("OpenAiClient", () => {
         yield* client.createResponse({ model: "gpt-4o", input: "test" })
 
         const requests = yield* MockHttpClient.requests
-        Assert.strictEquals(requests[0]?.headers["openai-organization"], "org-12345")
+        assert.strictEqual(requests[0]?.headers["openai-organization"], "org-12345")
       }).pipe(Effect.provide(makeTestLayer({
         apiKey: Redacted.make("test-key"),
         organizationId: Redacted.make("org-12345")
@@ -68,7 +67,7 @@ describe("OpenAiClient", () => {
         yield* client.createResponse({ model: "gpt-4o", input: "test" })
 
         const requests = yield* MockHttpClient.requests
-        Assert.strictEquals(requests[0]?.headers["openai-project"], "proj-67890")
+        assert.strictEqual(requests[0]?.headers["openai-project"], "proj-67890")
       }).pipe(Effect.provide(makeTestLayer({
         apiKey: Redacted.make("test-key"),
         projectId: Redacted.make("proj-67890")
@@ -79,7 +78,7 @@ describe("OpenAiClient", () => {
       return Effect.gen(function*() {
         const client = yield* OpenAiClient.OpenAiClient
         yield* client.createResponse({ model: "gpt-4o", input: "test" })
-        Assert.isTrue(transformApplied)
+        assert.isTrue(transformApplied)
       }).pipe(Effect.provide(makeTestLayer({
         apiKey: Redacted.make("test-key"),
         transformClient: (client) => {
@@ -96,9 +95,9 @@ describe("OpenAiClient", () => {
 
         const requests = yield* MockHttpClient.requests
         const request = requests[0]
-        Assert.isTrue(request?.url.startsWith("https://api.openai.com/v1"))
-        Assert.strictEquals(request?.headers["authorization"], "Bearer test-key")
-        Assert.strictEquals(request?.headers["x-client-field"], "enabled")
+        assert.isTrue(request?.url.startsWith("https://api.openai.com/v1"))
+        assert.strictEqual(request?.headers["authorization"], "Bearer test-key")
+        assert.strictEqual(request?.headers["x-client-field"], "enabled")
       }).pipe(Effect.provide(makeTestLayer({
         apiKey: Redacted.make("test-key"),
         transformClient: (client) =>
@@ -124,9 +123,9 @@ describe("OpenAiClient", () => {
         )
 
         const requests = yield* MockHttpClient.requests
-        Assert.isTrue(optionsTransformApplied)
-        Assert.isTrue(configTransformApplied)
-        Assert.strictEquals(requests[0]?.headers["x-openai-transform"], "config")
+        assert.isTrue(optionsTransformApplied)
+        assert.isTrue(configTransformApplied)
+        assert.strictEqual(requests[0]?.headers["x-openai-transform"], "config")
       }).pipe(Effect.provide(makeTestLayer({
         apiKey: Redacted.make("test-key"),
         transformClient: (client) => {
@@ -148,7 +147,7 @@ describe("OpenAiClient", () => {
         })
 
         const requests = yield* MockHttpClient.requests
-        Assert.strictEquals(requests[0]?.headers["authorization"], "Bearer sk-generated-test")
+        assert.strictEqual(requests[0]?.headers["authorization"], "Bearer sk-generated-test")
       }).pipe(Effect.provide(makeGeneratedTestLayer({
         apiKey: Redacted.make("sk-generated-test")
       }))))
@@ -161,7 +160,7 @@ describe("OpenAiClient", () => {
         })
 
         const requests = yield* MockHttpClient.requests
-        Assert.isTrue(requests[0]?.url.startsWith("https://generated.example.test/v2"))
+        assert.isTrue(requests[0]?.url.startsWith("https://generated.example.test/v2"))
       }).pipe(Effect.provide(makeGeneratedTestLayer({
         apiKey: Redacted.make("test-key"),
         apiUrl: "https://generated.example.test/v2"
@@ -185,9 +184,9 @@ describe("OpenAiClient", () => {
         )
 
         const requests = yield* MockHttpClient.requests
-        Assert.isTrue(optionsTransformApplied)
-        Assert.isTrue(configTransformApplied)
-        Assert.strictEquals(requests[0]?.headers["x-openai-transform"], "config")
+        assert.isTrue(optionsTransformApplied)
+        assert.isTrue(configTransformApplied)
+        assert.strictEqual(requests[0]?.headers["x-openai-transform"], "config")
       }).pipe(Effect.provide(makeGeneratedTestLayer({
         apiKey: Redacted.make("test-key"),
         transformClient: (client) => {
@@ -204,7 +203,7 @@ describe("OpenAiClient", () => {
     it.effect("creates working service", () =>
       Effect.gen(function*() {
         const client = yield* OpenAiClient.OpenAiClient
-        Assert.notNull(client.client)
+        assert.isNotNull(client.client)
       }).pipe(Effect.provide(makeTestLayer())))
 
     it.effect("layerConfig loads from Config", () => {
@@ -220,8 +219,8 @@ describe("OpenAiClient", () => {
         yield* client.createResponse({ model: "gpt-4o", input: "test" })
 
         const requests = yield* MockHttpClient.requests
-        Assert.strictEquals(requests[0]?.headers["authorization"], "Bearer sk-config-key")
-        Assert.isTrue(requests[0]?.url.startsWith("https://config.api.com/v1"))
+        assert.strictEqual(requests[0]?.headers["authorization"], "Bearer sk-config-key")
+        assert.isTrue(requests[0]?.url.startsWith("https://config.api.com/v1"))
       }).pipe(Effect.provide(makeConfigTestLayer(configProvider)))
     })
   })
@@ -235,11 +234,11 @@ describe("OpenAiClient", () => {
           input: "test"
         }).pipe(Effect.flip)
 
-        Assert.strictEquals(result.reason._tag, "InvalidRequestError")
+        assert.strictEqual(result.reason._tag, "InvalidRequestError")
         const output = JSON.stringify(result)
-        Assert.notIncludes(output, "test-key")
-        Assert.notIncludes(output, "org-secret")
-        Assert.notIncludes(output, "proj-secret")
+        assert.notInclude(output, "test-key")
+        assert.notInclude(output, "org-secret")
+        assert.notInclude(output, "proj-secret")
       }).pipe(Effect.provide(makeTestLayer({
         apiKey: Redacted.make("test-key"),
         organizationId: Redacted.make("org-secret"),
@@ -262,13 +261,13 @@ describe("OpenAiClient", () => {
           Effect.flip
         )
 
-        Assert.strictEquals(result._tag, "AiError")
-        Assert.strictEquals(result.module, "OpenAiClient")
-        Assert.strictEquals(result.method, "createResponse")
-        Assert.strictEquals(result.reason._tag, "NetworkError")
+        assert.strictEqual(result._tag, "AiError")
+        assert.strictEqual(result.module, "OpenAiClient")
+        assert.strictEqual(result.method, "createResponse")
+        assert.strictEqual(result.reason._tag, "NetworkError")
         if (result.reason._tag !== "NetworkError") return
-        Assert.strictEquals(result.reason.cause, failures[0])
-        Assert.isUndefined(result.reason.description)
+        assert.strictEqual(result.reason.cause, failures[0])
+        assert.isUndefined(result.reason.description)
       }).pipe(Effect.provide(Layer.succeed(HttpClient.HttpClient, makeTransportErrorHttpClient(failures))))
     })
 
@@ -282,8 +281,8 @@ describe("OpenAiClient", () => {
           Effect.flip
         )
 
-        Assert.isUndefined(failures[0].cause)
-        Assert.strictEquals(result.reason._tag === "NetworkError" && result.reason.cause, failures[0])
+        assert.isUndefined(failures[0].cause)
+        assert.strictEqual(result.reason._tag === "NetworkError" && result.reason.cause, failures[0])
       }).pipe(Effect.provide(Layer.succeed(HttpClient.HttpClient, makeTransportErrorHttpClient(failures, {}))))
     })
 
@@ -292,10 +291,10 @@ describe("OpenAiClient", () => {
         const client = yield* OpenAiClient.OpenAiClient
         const result = yield* client.createResponse({ model: "gpt-4o", input: "test" }).pipe(Effect.flip)
 
-        Assert.strictEquals(result._tag, "AiError")
-        Assert.strictEquals(result.module, "OpenAiClient")
-        Assert.strictEquals(result.method, "createResponse")
-        Assert.strictEquals(result.reason._tag, "InvalidRequestError")
+        assert.strictEqual(result._tag, "AiError")
+        assert.strictEqual(result.module, "OpenAiClient")
+        assert.strictEqual(result.method, "createResponse")
+        assert.strictEqual(result.reason._tag, "InvalidRequestError")
       }).pipe(Effect.provide(makeTestLayer(undefined, {
         _tag: "Json",
         status: 400,
@@ -307,15 +306,15 @@ describe("OpenAiClient", () => {
         const client = yield* OpenAiClient.OpenAiClient
         const result = yield* client.createResponse({ model: "gpt-4o", input: "test" }).pipe(Effect.flip)
 
-        Assert.strictEquals(result._tag, "AiError")
-        Assert.strictEquals(result.reason._tag, "AuthenticationError")
+        assert.strictEqual(result._tag, "AiError")
+        assert.strictEqual(result.reason._tag, "AuthenticationError")
         if (result.reason._tag === "AuthenticationError") {
-          Assert.strictEquals(result.reason.kind, "InvalidKey")
-          Assert.strictEquals(
+          assert.strictEqual(result.reason.kind, "InvalidKey")
+          assert.strictEqual(
             result.reason.description,
             "Invalid API key (POST https://api.openai.com/v1/responses) [code: invalid_api_key] [requestId: req_openai]"
           )
-          Assert.includes(result.reason.message, "Invalid API key")
+          assert.include(result.reason.message, "Invalid API key")
         }
       }).pipe(Effect.provide(makeTestLayer(undefined, {
         _tag: "Json",
@@ -337,11 +336,11 @@ describe("OpenAiClient", () => {
         http: { body }
       })
 
-      Assert.strictEquals(reason._tag, "InvalidRequestError")
+      assert.strictEqual(reason._tag, "InvalidRequestError")
       if (reason._tag !== "InvalidRequestError") {
         throw new Error("Expected InvalidRequestError")
       }
-      Assert.strictEquals(
+      assert.strictEqual(
         reason.description,
         `HTTP 400 (POST https://api.openai.com/v1/responses) Response: ${"a".repeat(200)}...`
       )
@@ -352,12 +351,12 @@ describe("OpenAiClient", () => {
         const client = yield* OpenAiClient.OpenAiClient
         const result = yield* client.createResponse({ model: "gpt-4o", input: "test" }).pipe(Effect.flip)
 
-        Assert.strictEquals(result._tag, "AiError")
-        Assert.strictEquals(result.reason._tag, "AuthenticationError")
+        assert.strictEqual(result._tag, "AiError")
+        assert.strictEqual(result.reason._tag, "AuthenticationError")
         if (result.reason._tag === "AuthenticationError") {
-          Assert.strictEquals(result.reason.kind, "InsufficientPermissions")
-          Assert.includes(result.reason.description ?? "", "Access denied")
-          Assert.includes(result.reason.message, "Access denied")
+          assert.strictEqual(result.reason.kind, "InsufficientPermissions")
+          assert.include(result.reason.description ?? "", "Access denied")
+          assert.include(result.reason.message, "Access denied")
         }
       }).pipe(Effect.provide(makeTestLayer(undefined, {
         _tag: "Json",
@@ -370,9 +369,9 @@ describe("OpenAiClient", () => {
         const client = yield* OpenAiClient.OpenAiClient
         const result = yield* client.createResponse({ model: "gpt-4o", input: "test" }).pipe(Effect.flip)
 
-        Assert.strictEquals(result._tag, "AiError")
-        Assert.strictEquals(result.reason._tag, "RateLimitError")
-        Assert.isTrue(result.isRetryable)
+        assert.strictEqual(result._tag, "AiError")
+        assert.strictEqual(result.reason._tag, "RateLimitError")
+        assert.isTrue(result.isRetryable)
       }).pipe(Effect.provide(makeTestLayer(undefined, {
         _tag: "Json",
         status: 429,
@@ -388,9 +387,9 @@ describe("OpenAiClient", () => {
         const client = yield* OpenAiClient.OpenAiClient
         const result = yield* client.createResponse({ model: "gpt-4o", input: "test" }).pipe(Effect.flip)
 
-        Assert.strictEquals(result.reason._tag, "RateLimitError")
+        assert.strictEqual(result.reason._tag, "RateLimitError")
         if (result.reason._tag !== "RateLimitError") return
-        Assert.strictEquals(
+        assert.strictEqual(
           result.reason.retryAfter === undefined ? undefined : Duration.toMillis(result.reason.retryAfter),
           expected
         )
@@ -406,9 +405,9 @@ describe("OpenAiClient", () => {
         const client = yield* OpenAiClient.OpenAiClient
         const result = yield* client.createResponse({ model: "gpt-4o", input: "test" }).pipe(Effect.flip)
 
-        Assert.strictEquals(result._tag, "AiError")
-        Assert.strictEquals(result.reason._tag, "QuotaExhaustedError")
-        Assert.isFalse(result.isRetryable)
+        assert.strictEqual(result._tag, "AiError")
+        assert.strictEqual(result.reason._tag, "QuotaExhaustedError")
+        assert.isFalse(result.isRetryable)
       }).pipe(Effect.provide(makeTestLayer(undefined, {
         _tag: "Json",
         status: 429,
@@ -426,9 +425,9 @@ describe("OpenAiClient", () => {
         const client = yield* OpenAiClient.OpenAiClient
         const result = yield* client.createResponse({ model: "grok-4", input: "test" }).pipe(Effect.flip)
 
-        Assert.strictEquals(result._tag, "AiError")
-        Assert.strictEquals(result.reason._tag, "QuotaExhaustedError")
-        Assert.isFalse(result.isRetryable)
+        assert.strictEqual(result._tag, "AiError")
+        assert.strictEqual(result.reason._tag, "QuotaExhaustedError")
+        assert.isFalse(result.isRetryable)
       }).pipe(Effect.provide(makeTestLayer(undefined, {
         _tag: "Json",
         status: 402,
@@ -440,9 +439,9 @@ describe("OpenAiClient", () => {
         const client = yield* OpenAiClient.OpenAiClient
         const result = yield* client.createResponse({ model: "grok-4", input: "test" }).pipe(Effect.flip)
 
-        Assert.strictEquals(result._tag, "AiError")
-        Assert.strictEquals(result.reason._tag, "QuotaExhaustedError")
-        Assert.isFalse(result.isRetryable)
+        assert.strictEqual(result._tag, "AiError")
+        assert.strictEqual(result.reason._tag, "QuotaExhaustedError")
+        assert.isFalse(result.isRetryable)
       }).pipe(Effect.provide(makeTestLayer(undefined, {
         _tag: "Json",
         status: 429,
@@ -464,7 +463,7 @@ describe("OpenAiClient", () => {
         },
         http: {}
       })
-      Assert.strictEquals(reason._tag, "QuotaExhaustedError")
+      assert.strictEqual(reason._tag, "QuotaExhaustedError")
     })
 
     it("OpenAiErrorBody decodes error with type and code", () => {
@@ -476,9 +475,9 @@ describe("OpenAiClient", () => {
         }
       }
       const decoded = Schema.decodeUnknownSync(Errors.OpenAiErrorBody)(json)
-      Assert.strictEquals(decoded.error.message, "You exceeded your current quota")
-      Assert.strictEquals(decoded.error.type, "insufficient_quota")
-      Assert.strictEquals(decoded.error.code, "insufficient_quota")
+      assert.strictEqual(decoded.error.message, "You exceeded your current quota")
+      assert.strictEqual(decoded.error.type, "insufficient_quota")
+      assert.strictEqual(decoded.error.code, "insufficient_quota")
     })
 
     it.effect("maps 5xx status to InternalProviderError reason", () =>
@@ -486,9 +485,9 @@ describe("OpenAiClient", () => {
         const client = yield* OpenAiClient.OpenAiClient
         const result = yield* client.createResponse({ model: "gpt-4o", input: "test" }).pipe(Effect.flip)
 
-        Assert.strictEquals(result._tag, "AiError")
-        Assert.strictEquals(result.reason._tag, "InternalProviderError")
-        Assert.isTrue(result.isRetryable)
+        assert.strictEqual(result._tag, "AiError")
+        assert.strictEqual(result.reason._tag, "InternalProviderError")
+        assert.isTrue(result.isRetryable)
       }).pipe(Effect.provide(makeTestLayer(undefined, {
         _tag: "Json",
         status: 500,
@@ -500,10 +499,10 @@ describe("OpenAiClient", () => {
         const client = yield* OpenAiClient.OpenAiClient
         const result = yield* client.createResponse({ model: "gpt-4o", input: "test" }).pipe(Effect.flip)
 
-        Assert.strictEquals(result._tag, "AiError")
-        Assert.strictEquals(result.method, "createResponse")
-        Assert.strictEquals(result.reason._tag, "InvalidResponseError")
-        Assert.isFalse(result.isRetryable)
+        assert.strictEqual(result._tag, "AiError")
+        assert.strictEqual(result.method, "createResponse")
+        assert.strictEqual(result.reason._tag, "InvalidResponseError")
+        assert.isFalse(result.isRetryable)
       }).pipe(Effect.provide(makeTestLayer(undefined, {
         _tag: "Json",
         body: { invalid: "response" } as any
@@ -519,9 +518,9 @@ describe("OpenAiClient", () => {
           input: "test"
         }).pipe(Effect.flip)
 
-        Assert.strictEquals(result._tag, "AiError")
-        Assert.strictEquals(result.method, "createEmbedding")
-        Assert.strictEquals(result.reason._tag, "InvalidRequestError")
+        assert.strictEqual(result._tag, "AiError")
+        assert.strictEqual(result.method, "createEmbedding")
+        assert.strictEqual(result.reason._tag, "InvalidRequestError")
       }).pipe(Effect.provide(makeTestLayer(undefined, {
         _tag: "Json",
         status: 400,
@@ -536,8 +535,8 @@ describe("OpenAiClient", () => {
           input: "test"
         }).pipe(Effect.flip)
 
-        Assert.strictEquals(result._tag, "AiError")
-        Assert.strictEquals(result.reason._tag, "RateLimitError")
+        assert.strictEqual(result._tag, "AiError")
+        assert.strictEqual(result.reason._tag, "RateLimitError")
       }).pipe(Effect.provide(makeTestLayer(undefined, {
         _tag: "Json",
         status: 429,
@@ -550,9 +549,9 @@ describe("OpenAiClient", () => {
       Effect.gen(function*() {
         const client = yield* OpenAiClient.OpenAiClient
         const result = yield* client.createResponseStream({ model: "gpt-4o", input: "test" }).pipe(Effect.flip)
-        Assert.strictEquals(result.reason._tag, "RateLimitError")
+        assert.strictEqual(result.reason._tag, "RateLimitError")
         if (result.reason._tag !== "RateLimitError") return
-        Assert.equals(JSON.parse(result.reason.http!.body!), { error: usageLimitError })
+        assert.deepStrictEqual(JSON.parse(result.reason.http!.body!), { error: usageLimitError })
       }).pipe(Effect.provide(makeTestLayer(undefined, {
         _tag: "Json",
         status: 429,
@@ -590,11 +589,11 @@ describe("OpenAiClient", () => {
                 Effect.tap(() => Effect.sync(() => server.send({ type: "error", ...frame })))
               )
             ], { concurrency: "unbounded" })
-            Assert.strictEquals(result._tag, "AiError")
-            Assert.strictEquals(result.reason._tag, frame.reason)
+            assert.strictEqual(result._tag, "AiError")
+            assert.strictEqual(result.reason._tag, frame.reason)
             if (result.reason._tag !== "RateLimitError" && result.reason._tag !== "InternalProviderError") return
-            Assert.equals(result.reason.metadata, frame.error)
-            Assert.equals(JSON.parse(result.reason.http!.body!), frame.error)
+            assert.deepStrictEqual(result.reason.metadata, frame.error)
+            assert.deepStrictEqual(JSON.parse(result.reason.http!.body!), frame.error)
           })
         ).pipe(
           Effect.provide(makeTestLayer({ apiUrl: `https://errors.test/${encodeURIComponent(frame.name)}` })),
@@ -609,7 +608,7 @@ describe("OpenAiClient", () => {
         const [, stream] = yield* client.createResponseStream({ model: "gpt-4o", input: "test" })
         const events = yield* Stream.runCollect(stream)
 
-        Assert.equals(events.map((event) => event.type), ["response.completed"])
+        assert.deepStrictEqual(events.map((event) => event.type), ["response.completed"])
       }).pipe(Effect.provide(makeTestLayer(undefined, {
         _tag: "Sse",
         events: [{
@@ -626,7 +625,7 @@ describe("OpenAiClient", () => {
         const [, stream] = yield* client.createResponseStream({ model: "gpt-4o", input: "test" })
         const result = yield* Stream.runCollect(stream).pipe(Effect.timeoutOption("100 millis"))
 
-        Assert.strictEquals(result._tag, "Some")
+        assert.strictEqual(result._tag, "Some")
       }).pipe(Effect.provide(makeTestLayer(undefined, {
         _tag: "Sse",
         events: [{
@@ -666,7 +665,7 @@ describe("OpenAiClient", () => {
           Effect.timeoutOption("1 second")
         )
 
-        Assert.strictEquals(result._tag, "Some")
+        assert.strictEqual(result._tag, "Some")
       }))
 
     it.live("replaces the WebSocket after non-retryable error events", () =>
@@ -730,7 +729,7 @@ describe("OpenAiClient", () => {
                 )
               )
             ], { concurrency: "unbounded" })
-            Assert.strictEquals(error.reason._tag, "InvalidRequestError")
+            assert.strictEqual(error.reason._tag, "InvalidRequestError")
 
             const [, nextStream] = yield* client.createResponseStream({ model: "gpt-4o", input: "fourth" })
             yield* Effect.all([
@@ -753,7 +752,7 @@ describe("OpenAiClient", () => {
           Effect.timeout("5 seconds")
         )
 
-        Assert.strictEquals(connections, 4)
+        assert.strictEqual(connections, 4)
       }))
 
     it.live("retries an untagged xAI response-not-found error with the full prompt", () =>
@@ -781,13 +780,13 @@ describe("OpenAiClient", () => {
 
         const respond = Effect.gen(function*() {
           const first = yield* nextWebSocketCreate(server)
-          Assert.isUndefined(first.previous_response_id)
-          Assert.equals(first.input, [webSocketUserInput("hello")])
+          assert.isUndefined(first.previous_response_id)
+          assert.deepStrictEqual(first.input, [webSocketUserInput("hello")])
           sendWebSocketCompleted(server, "resp_1", "msg_1", "ok")
 
           const incremental = yield* nextWebSocketCreate(server)
-          Assert.strictEquals(incremental.previous_response_id, "resp_1")
-          Assert.equals(incremental.input, [webSocketUserInput("again")])
+          assert.strictEqual(incremental.previous_response_id, "resp_1")
+          assert.deepStrictEqual(incremental.input, [webSocketUserInput("again")])
           server.send({
             error: {
               message: "gRPC error: Response with id=resp_1 not found",
@@ -796,8 +795,8 @@ describe("OpenAiClient", () => {
           })
 
           const retried = yield* nextWebSocketCreate(server)
-          Assert.isUndefined(retried.previous_response_id)
-          Assert.equals(retried.input, [
+          assert.isUndefined(retried.previous_response_id)
+          assert.deepStrictEqual(retried.input, [
             webSocketUserInput("hello"),
             webSocketAssistantInput("msg_1", "ok"),
             webSocketUserInput("again")
@@ -805,8 +804,8 @@ describe("OpenAiClient", () => {
           sendWebSocketCompleted(server, "resp_2", "msg_2", "retried")
 
           const later = yield* nextWebSocketCreate(server)
-          Assert.strictEquals(later.previous_response_id, "resp_2")
-          Assert.equals(later.input, [webSocketUserInput("later")])
+          assert.strictEqual(later.previous_response_id, "resp_2")
+          assert.deepStrictEqual(later.input, [webSocketUserInput("later")])
           sendWebSocketCompleted(server, "resp_3", "msg_3", "later")
         })
 
@@ -858,7 +857,7 @@ describe("OpenAiClient", () => {
           Effect.timeout("5 seconds")
         )
 
-        Assert.equals({
+        assert.deepStrictEqual({
           include: requests[0]?.include,
           reasoning: requests[2]?.input.find((item) => item.type === "reasoning")
         }, {
@@ -883,17 +882,17 @@ describe("OpenAiClient", () => {
         const events = yield* Stream.runCollect(stream)
         const parts = globalThis.Array.from(events)
 
-        Assert.strictEquals(parts.length, 3)
+        assert.strictEqual(parts.length, 3)
         const keepAlive = parts[1]
-        Assert.strictEquals(keepAlive.type, "keepalive")
+        assert.strictEqual(keepAlive.type, "keepalive")
         if (keepAlive.type === "keepalive" && "sequence_number" in keepAlive) {
-          Assert.strictEquals(keepAlive.sequence_number, 2)
+          assert.strictEqual(keepAlive.sequence_number, 2)
         }
 
         const completed = parts[2]
-        Assert.isTrue(typeof completed === "object" && completed !== null && "type" in completed)
+        assert.isTrue(typeof completed === "object" && completed !== null && "type" in completed)
         if (typeof completed === "object" && completed !== null && "type" in completed) {
-          Assert.strictEquals(completed.type, "response.completed")
+          assert.strictEqual(completed.type, "response.completed")
           if (
             completed.type === "response.completed" &&
             "response" in completed &&
@@ -901,7 +900,7 @@ describe("OpenAiClient", () => {
             completed.response !== null &&
             "id" in completed.response
           ) {
-            Assert.strictEquals(completed.response.id, "resp_stream")
+            assert.strictEqual(completed.response.id, "resp_stream")
           }
         }
       }).pipe(Effect.provide(makeTestLayer(undefined, {
@@ -935,7 +934,7 @@ describe("OpenAiClient", () => {
         const events = yield* Stream.runCollect(stream)
         const decoded = globalThis.Array.from(events)
 
-        Assert.equals(decoded.map((event) => event.type), [
+        assert.deepStrictEqual(decoded.map((event) => event.type), [
           "response.created",
           "response.output_item.added",
           "response.content_part.added",
@@ -945,7 +944,7 @@ describe("OpenAiClient", () => {
           "response.content_part.done",
           "response.completed"
         ])
-        Assert.equals(decoded[0], {
+        assert.deepStrictEqual(decoded[0], {
           type: "response.created",
           response: {
             id: "resp_test123",
@@ -957,7 +956,7 @@ describe("OpenAiClient", () => {
             incomplete_details: null
           }
         })
-        Assert.equals(decoded[3], {
+        assert.deepStrictEqual(decoded[3], {
           type: "response.output_text.delta",
           output_index: 0,
           item_id: "msg_123",
@@ -965,7 +964,7 @@ describe("OpenAiClient", () => {
           delta: "hello",
           sequence_number: 4
         })
-        Assert.equals([decoded[2], decoded[4], decoded[5], decoded[6]], [
+        assert.deepStrictEqual([decoded[2], decoded[4], decoded[5], decoded[6]], [
           {
             type: "response.content_part.added",
             output_index: 0,
@@ -1067,8 +1066,8 @@ describe("OpenAiClient", () => {
           Effect.flip
         )
 
-        Assert.strictEquals(result.reason._tag, "InvalidResponseError")
-        Assert.isFalse(result.isRetryable)
+        assert.strictEqual(result.reason._tag, "InvalidResponseError")
+        assert.isFalse(result.isRetryable)
       }).pipe(Effect.provide(makeTestLayer(undefined, {
         _tag: "Sse",
         events: [
@@ -1093,8 +1092,8 @@ describe("OpenAiClient", () => {
           Effect.flip
         )
 
-        Assert.strictEquals(result.reason._tag, "InvalidResponseError")
-        Assert.isFalse(result.isRetryable)
+        assert.strictEqual(result.reason._tag, "InvalidResponseError")
+        assert.isFalse(result.isRetryable)
       }).pipe(Effect.provide(makeTestLayer(undefined, {
         _tag: "Sse",
         events: [],
@@ -1113,8 +1112,8 @@ describe("OpenAiClient", () => {
           Effect.flip
         )
 
-        Assert.strictEquals(result._tag, "AiError")
-        Assert.strictEquals(result.reason._tag, "InternalProviderError")
+        assert.strictEqual(result._tag, "AiError")
+        assert.strictEqual(result.reason._tag, "InternalProviderError")
       }).pipe(Effect.provide(makeTestLayer(undefined, {
         _tag: "Json",
         status: 500,

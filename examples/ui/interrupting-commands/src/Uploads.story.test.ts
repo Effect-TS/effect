@@ -1,6 +1,5 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Assert } from "effect/testing"
 import { Story } from "effect/ui/testing"
 import {
   FAKE_FILES,
@@ -41,7 +40,7 @@ describe("Uploads", () => {
     Effect.gen(function*() {
       const story = yield* Story.make(Uploads, {})
       story.send(clickedStartUpload)
-      Assert.equals(story.model.uploads, [
+      assert.deepStrictEqual(story.model.uploads, [
         {
           id: 0,
           fileName: firstFile.name,
@@ -49,12 +48,12 @@ describe("Uploads", () => {
           status: "Uploading"
         }
       ])
-      Assert.strictEquals(story.model.uploadId, 1)
+      assert.strictEqual(story.model.uploadId, 1)
       story.expectExact(firstUploadCommand).resolve(
         firstUploadCommand,
         completedFirst
       )
-      Assert.equals(statuses(story.model), ["Done"])
+      assert.deepStrictEqual(statuses(story.model), ["Done"])
     }))
 
   it.effect("cancelling an upload interrupts it and marks it Cancelled", () =>
@@ -62,11 +61,11 @@ describe("Uploads", () => {
       const story = yield* Story.make(Uploads, {})
       story.send(clickedStartUpload)
         .send(clickedCancelFirstUpload)
-      Assert.equals(story.interrupted.map((command) => command.args), [
+      assert.deepStrictEqual(story.interrupted.map((command) => command.args), [
         firstUploadCommand.args
       ])
       story.expectNone()
-      Assert.equals(statuses(story.model), ["Cancelled"])
+      assert.deepStrictEqual(statuses(story.model), ["Cancelled"])
     }))
 
   it.effect("cancelling a finished upload changes nothing and interrupts nothing", () =>
@@ -75,9 +74,9 @@ describe("Uploads", () => {
       story.send(clickedStartUpload)
         .resolve(firstUploadCommand, completedFirst)
         .send(clickedCancelFirstUpload)
-      Assert.equals(story.interrupted, [])
+      assert.deepStrictEqual(story.interrupted, [])
       story.expectNone()
-      Assert.equals(statuses(story.model), ["Done"])
+      assert.deepStrictEqual(statuses(story.model), ["Done"])
     }))
 
   it.effect("cancelling one upload leaves the other running", () =>
@@ -86,14 +85,14 @@ describe("Uploads", () => {
       story.send(clickedStartUpload)
         .send(clickedStartUpload)
         .send(clickedCancelFirstUpload)
-      Assert.equals(story.interrupted.map((command) => command.args), [
+      assert.deepStrictEqual(story.interrupted.map((command) => command.args), [
         firstUploadCommand.args
       ])
       story.expectExact(secondUploadCommand).resolve(
         secondUploadCommand,
         completedSecond
       )
-      Assert.equals(statuses(story.model), ["Cancelled", "Done"])
+      assert.deepStrictEqual(statuses(story.model), ["Cancelled", "Done"])
     }))
 
   it.effect("a new upload can start right after another is cancelled", () =>
@@ -102,14 +101,14 @@ describe("Uploads", () => {
       story.send(clickedStartUpload)
         .send(clickedCancelFirstUpload)
         .send(clickedStartUpload)
-      Assert.equals(story.interrupted.map((command) => command.args), [
+      assert.deepStrictEqual(story.interrupted.map((command) => command.args), [
         firstUploadCommand.args
       ])
       story.expectExact(secondUploadCommand).resolve(
         secondUploadCommand,
         completedSecond
       )
-      Assert.equals(statuses(story.model), ["Cancelled", "Done"])
+      assert.deepStrictEqual(statuses(story.model), ["Cancelled", "Done"])
     }))
 
   it.effect("restarting a cancelled upload reuses its id and file", () =>
@@ -118,12 +117,12 @@ describe("Uploads", () => {
       story.send(clickedStartUpload)
         .send(clickedCancelFirstUpload)
         .send(UploadsMessage.ClickedRestartUpload({ uploadId: 0 }))
-      Assert.equals(statuses(story.model), ["Uploading"])
+      assert.deepStrictEqual(statuses(story.model), ["Uploading"])
       story.expectExact(firstUploadCommand).resolve(
         firstUploadCommand,
         completedFirst
       )
-      Assert.equals(statuses(story.model), ["Done"])
+      assert.deepStrictEqual(statuses(story.model), ["Done"])
     }))
 
   it.effect("cancel all interrupts every running upload and only those", () =>
@@ -134,12 +133,12 @@ describe("Uploads", () => {
         .send(clickedStartUpload)
         .resolve(secondUploadCommand, completedSecond)
         .send(UploadsMessage.ClickedCancelAllUploads())
-      Assert.equals(story.interrupted.map((command) => command.args), [
+      assert.deepStrictEqual(story.interrupted.map((command) => command.args), [
         firstUploadCommand.args,
         thirdUploadCommand.args
       ])
       story.expectNone()
-      Assert.equals(statuses(story.model), [
+      assert.deepStrictEqual(statuses(story.model), [
         "Cancelled",
         "Done",
         "Cancelled"

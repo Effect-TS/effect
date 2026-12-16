@@ -1,7 +1,6 @@
 import { PgConnection } from "@effect/sql-pg"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Cause, Effect, Exit, Fiber, Option, Redacted, Tracer } from "effect"
-import { Assert } from "effect/testing"
 import * as TestClock from "effect/testing/TestClock"
 import { Buffer } from "node:buffer"
 import { Duplex } from "node:stream"
@@ -49,8 +48,8 @@ describe("PgConnection config", () => {
           throw new Error("unexpected connection")
         }
       }))
-      Assert.isFalse(connected)
-      Assert.strictEquals(error.reason._tag, "ConnectionError")
+      assert.isFalse(connected)
+      assert.strictEqual(error.reason._tag, "ConnectionError")
     }))
 
   it.effect.each([
@@ -71,8 +70,8 @@ describe("PgConnection config", () => {
           throw new Error("unexpected connection")
         }
       }))
-      Assert.isFalse(connected)
-      Assert.strictEquals(error.reason._tag, "ConnectionError")
+      assert.isFalse(connected)
+      assert.strictEqual(error.reason._tag, "ConnectionError")
     }))
 
   it.effect("interrupts a stalled password provider when connectTimeout expires", () => {
@@ -100,21 +99,21 @@ describe("PgConnection config", () => {
       yield* TestClock.adjust("1 second")
       const error = yield* Fiber.join(fiber)
 
-      Assert.isFalse(connected)
-      Assert.isTrue(interrupted)
-      Assert.strictEquals(error.reason._tag, "ConnectionError")
-      Assert.strictEquals(error.reason.message, "PgConnection: Connection timed out")
-      Assert.isTrue(error.isRetryable)
+      assert.isFalse(connected)
+      assert.isTrue(interrupted)
+      assert.strictEqual(error.reason._tag, "ConnectionError")
+      assert.strictEqual(error.reason.message, "PgConnection: Connection timed out")
+      assert.isTrue(error.isRetryable)
 
       const [attempt] = named("sql.connect")
-      Assert.strictEquals(attempt.kind, "client")
-      Assert.strictEquals(Option.getOrThrow(attempt.parent).spanId, named("caller")[0].spanId)
-      Assert.strictEquals(Option.getOrThrow(named("resolve password")[0].parent).spanId, attempt.spanId)
-      Assert.isTrue(attempt.status._tag === "Ended" && Exit.isFailure(attempt.status.exit))
-      Assert.strictEquals(attempt.attributes.get("db.system.name"), "postgresql")
-      Assert.strictEquals(attempt.attributes.get("db.namespace"), "test")
-      Assert.strictEquals(attempt.attributes.get("error.type"), "timeout")
-      Assert.isFalse(attempt.attributes.has("server.address"))
+      assert.strictEqual(attempt.kind, "client")
+      assert.strictEqual(Option.getOrThrow(attempt.parent).spanId, named("caller")[0].spanId)
+      assert.strictEqual(Option.getOrThrow(named("resolve password")[0].parent).spanId, attempt.spanId)
+      assert.isTrue(attempt.status._tag === "Ended" && Exit.isFailure(attempt.status.exit))
+      assert.strictEqual(attempt.attributes.get("db.system.name"), "postgresql")
+      assert.strictEqual(attempt.attributes.get("db.namespace"), "test")
+      assert.strictEqual(attempt.attributes.get("error.type"), "timeout")
+      assert.isFalse(attempt.attributes.has("server.address"))
     }).pipe(Effect.withTracer(tracer))
   })
 
@@ -145,12 +144,12 @@ describe("PgConnection config", () => {
         stream
       }))
       const [attempt] = named("sql.connect")
-      Assert.strictEquals(attempt.attributes.get("error.type"), type)
-      Assert.strictEquals(attempt.attributes.get("db.response.status_code"), code)
-      Assert.isTrue(attempt.status._tag === "Ended" && Exit.isFailure(attempt.status.exit))
+      assert.strictEqual(attempt.attributes.get("error.type"), type)
+      assert.strictEqual(attempt.attributes.get("db.response.status_code"), code)
+      assert.isTrue(attempt.status._tag === "Ended" && Exit.isFailure(attempt.status.exit))
       if (attempt.status._tag === "Ended" && Exit.isFailure(attempt.status.exit)) {
         const exported = JSON.stringify([...attempt.attributes]) + Cause.pretty(attempt.status.exit.cause)
-        Assert.notIncludes(exported, "secret")
+        assert.notInclude(exported, "secret")
       }
     }).pipe(Effect.withTracer(tracer))
   })
@@ -162,11 +161,11 @@ describe("PgConnection config", () => {
       yield* Effect.yieldNow
       yield* Fiber.interrupt(fiber)
       const [attempt] = named("sql.connect")
-      Assert.isTrue(
+      assert.isTrue(
         attempt.status._tag === "Ended" && Exit.isFailure(attempt.status.exit) &&
           Cause.hasInterruptsOnly(attempt.status.exit.cause)
       )
-      Assert.isFalse(attempt.attributes.has("error.type"))
+      assert.isFalse(attempt.attributes.has("error.type"))
     }).pipe(Effect.withTracer(tracer))
   })
 
@@ -180,9 +179,9 @@ describe("PgConnection config", () => {
           throw new Error("test connection")
         }
       }))
-      Assert.isTrue(connected)
-      Assert.strictEquals(error.reason._tag, "ConnectionError")
-      Assert.strictEquals(error.reason.message, "PgConnection: Failed to connect")
+      assert.isTrue(connected)
+      assert.strictEqual(error.reason._tag, "ConnectionError")
+      assert.strictEqual(error.reason.message, "PgConnection: Failed to connect")
     }))
 
   it.effect("rejects an unrecognized sslmode before connecting", () =>
@@ -195,9 +194,9 @@ describe("PgConnection config", () => {
           throw new Error("test connection")
         }
       }))
-      Assert.isFalse(connected)
-      Assert.strictEquals(error.reason._tag, "ConnectionError")
-      Assert.strictEquals(error.reason.message, "PgConnection: Unrecognized sslmode in URL: \"invalid\"")
+      assert.isFalse(connected)
+      assert.strictEqual(error.reason._tag, "ConnectionError")
+      assert.strictEqual(error.reason.message, "PgConnection: Unrecognized sslmode in URL: \"invalid\"")
     }))
 
   it.effect("rejects a non-postgres URL protocol", () =>
@@ -205,6 +204,6 @@ describe("PgConnection config", () => {
       const error = yield* Effect.flip(PgConnection.make({
         url: Redacted.make("mysql://user@localhost/db")
       }))
-      Assert.strictEquals(error.reason._tag, "ConnectionError")
+      assert.strictEqual(error.reason._tag, "ConnectionError")
     }))
 })

@@ -1,9 +1,9 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Cause, Effect, Exit, Fiber, Layer, Option, Queue, Schema, Stream } from "effect"
 import type { Duration } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { AsyncResult, Reactivity } from "effect/reactivity"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 import { Query, QueryPersistence } from "effect/ui"
 import { TestQuery } from "effect/ui/testing"
 
@@ -158,41 +158,41 @@ describe("Stream queries", () => {
       Query.internals(yield* Query.Cache).onFetchEnd(() => fetchEnds++)
       const a = yield* watch(GetNote.changes({ id: "1" }))
       const b = yield* watch(GetNote.changes({ id: "1" }))
-      Assert.strictEquals(streams.length, 1)
-      Assert.equals(a.seen, [])
-      Assert.equals(
+      assert.strictEqual(streams.length, 1)
+      assert.deepStrictEqual(a.seen, [])
+      assert.deepStrictEqual(
         yield* GetNote.peek({ id: "1" }),
         AsyncResult.initial(true)
       )
 
       const first = yield* Effect.forkScoped(GetNote.get({ id: "1" }))
       yield* flush
-      Assert.isUndefined(first.pollUnsafe())
+      assert.isUndefined(first.pollUnsafe())
 
       streams[0].emit("v1")
       yield* flush
-      Assert.equals(a.seen, ["v1"])
-      Assert.equals(b.seen, ["v1"])
-      Assert.equals(yield* Fiber.join(first), {
+      assert.deepStrictEqual(a.seen, ["v1"])
+      assert.deepStrictEqual(b.seen, ["v1"])
+      assert.deepStrictEqual(yield* Fiber.join(first), {
         id: "1",
         title: "v1"
       })
       // Settled while the stream stays open.
-      Assert.strictEquals(fetchEnds, 1)
-      Assert.strictEquals(
+      assert.strictEqual(fetchEnds, 1)
+      assert.strictEqual(
         (yield* TestQuery.entry(GetNote, { id: "1" }))?.fetch,
         "none"
       )
 
       streams[0].emit("v2")
       yield* flush
-      Assert.equals(a.seen, ["v1", "v2"])
-      Assert.equals(b.seen, ["v1", "v2"])
-      Assert.equals(yield* GetNote.get({ id: "1" }), {
+      assert.deepStrictEqual(a.seen, ["v1", "v2"])
+      assert.deepStrictEqual(b.seen, ["v1", "v2"])
+      assert.deepStrictEqual(yield* GetNote.get({ id: "1" }), {
         id: "1",
         title: "v2"
       })
-      Assert.strictEquals(streams.length, 1)
+      assert.strictEqual(streams.length, 1)
     }).pipe(provide)
   })
 
@@ -207,12 +207,12 @@ describe("Stream queries", () => {
       streams[0].reconnect()
       const got = yield* Effect.forkScoped(GetNote.get({ id: "1" }))
       yield* flush
-      Assert.isUndefined(got.pollUnsafe())
+      assert.isUndefined(got.pollUnsafe())
       streams[0].emit("v2")
       yield* flush
-      Assert.equals(a.seen, ["v1", "v1 waiting", "v2"])
-      Assert.strictEquals((yield* Fiber.join(got)).title, "v2")
-      Assert.equals(
+      assert.deepStrictEqual(a.seen, ["v1", "v1 waiting", "v2"])
+      assert.strictEqual((yield* Fiber.join(got)).title, "v2")
+      assert.deepStrictEqual(
         (yield* TestQuery.fetches).map((fetch) => fetch.trigger),
         ["watch", "reconnect"]
       )
@@ -246,8 +246,8 @@ describe("Stream queries", () => {
       yield* flush
       streams[1].emit("v2")
       yield* flush
-      Assert.equals(a.seen, ["v1", "v1 waiting", "v1", "v1 waiting", "v2"])
-      Assert.equals(yield* Fiber.join(got), ["v1", "v2"])
+      assert.deepStrictEqual(a.seen, ["v1", "v1 waiting", "v1", "v1 waiting", "v2"])
+      assert.deepStrictEqual(yield* Fiber.join(got), ["v1", "v2"])
     }).pipe(provide)
   })
 
@@ -264,10 +264,10 @@ describe("Stream queries", () => {
       yield* flush
       yield* GetNote.invalidate({ id: "1" })
       yield* flush
-      Assert.isTrue(streams[0].closed)
+      assert.isTrue(streams[0].closed)
       streams[1].emit("v2")
       yield* flush
-      Assert.strictEquals((yield* Fiber.join(got)).title, "v2")
+      assert.strictEqual((yield* Fiber.join(got)).title, "v2")
 
       const context = yield* Effect.context<Query.Cache | typeof GetNote.Identifier>()
       const cache = Query.internals(yield* Query.Cache)
@@ -289,11 +289,11 @@ describe("Stream queries", () => {
       yield* flush
       streams[2].emit("v2")
       yield* flush
-      Assert.strictEquals((yield* Fiber.join(joined)).title, "v2")
-      Assert.isUndefined(refetched!.pollUnsafe())
+      assert.strictEqual((yield* Fiber.join(joined)).title, "v2")
+      assert.isUndefined(refetched!.pollUnsafe())
       streams[3].emit("v3")
       yield* flush
-      Assert.strictEquals((yield* Fiber.join(refetched!)).title, "v3")
+      assert.strictEqual((yield* Fiber.join(refetched!)).title, "v3")
     }).pipe(provide)
   })
 
@@ -308,26 +308,26 @@ describe("Stream queries", () => {
       yield* advance("9 seconds")
       yield* GetNote.prefetch({ id: "silent" })
       yield* advance("9 seconds")
-      Assert.isFalse(streams[0].closed)
+      assert.isFalse(streams[0].closed)
       yield* advance("1 second")
-      Assert.isTrue(streams[0].closed)
+      assert.isTrue(streams[0].closed)
       streams.shift()
 
       const a = yield* watch(GetNote.changes({ id: "1" }))
       streams[0].emit("v1")
       yield* advance("2 seconds")
-      Assert.equals(a.seen, ["v1"])
-      Assert.strictEquals(streams.length, 1)
+      assert.deepStrictEqual(a.seen, ["v1"])
+      assert.strictEqual(streams.length, 1)
 
       yield* a.stop
       yield* advance("5 seconds")
-      Assert.isFalse(streams[0].closed)
+      assert.isFalse(streams[0].closed)
       yield* advance("5 seconds")
-      Assert.isTrue(streams[0].closed)
-      Assert.isUndefined(yield* TestQuery.entry(GetNote, { id: "1" }))
+      assert.isTrue(streams[0].closed)
+      assert.isUndefined(yield* TestQuery.entry(GetNote, { id: "1" }))
 
       yield* watch(GetNote.changes({ id: "1" }))
-      Assert.strictEquals(streams.length, 2)
+      assert.strictEqual(streams.length, 2)
     }).pipe(provide)
   })
 
@@ -343,12 +343,12 @@ describe("Stream queries", () => {
       yield* flush
 
       const a = edit("!")
-      Assert.equals(seen, ["v1", "v1! patched"])
+      assert.deepStrictEqual(seen, ["v1", "v1! patched"])
       streams[0].emit("v2")
       yield* flush
-      Assert.equals(seen, ["v1", "v1! patched", "v2! patched"])
+      assert.deepStrictEqual(seen, ["v1", "v1! patched", "v2! patched"])
       const server = yield* GetNote.peek({ id: "1" })
-      Assert.isTrue(
+      assert.isTrue(
         AsyncResult.isSuccess(server) && server.value.title === "v2"
       )
 
@@ -357,27 +357,27 @@ describe("Stream queries", () => {
       yield* a.run(Effect.void)
       streams[0].emit("v3")
       yield* flush
-      Assert.strictEquals(seen.at(-1), "v3? patched")
+      assert.strictEqual(seen.at(-1), "v3? patched")
 
       // B ends: the quiet stream isn't restarted or awaited, and its next push confirms B's patch.
       yield* b.run(Effect.void)
       yield* flush
-      Assert.equals(b.awaited(), [])
-      Assert.strictEquals(streams.length, 1)
-      Assert.strictEquals(seen.at(-1), "v3? patched")
+      assert.deepStrictEqual(b.awaited(), [])
+      assert.strictEqual(streams.length, 1)
+      assert.strictEqual(seen.at(-1), "v3? patched")
       streams[0].emit("v4")
       yield* flush
-      Assert.strictEquals(seen.at(-1), "v4")
+      assert.strictEqual(seen.at(-1), "v4")
 
       // An invalidation under a span reopens the stream without it: a stream's span lasts as long as the stream.
       yield* Effect.withSpan(GetNote.invalidate({ id: "1" }), "edit")
       yield* flush
-      Assert.isTrue(streams[0].closed)
-      Assert.strictEquals(seen.at(-1), "v4 waiting")
+      assert.isTrue(streams[0].closed)
+      assert.strictEqual(seen.at(-1), "v4 waiting")
       streams[1].emit("v5")
       yield* flush
-      Assert.strictEquals(seen.at(-1), "v5")
-      Assert.equals(parents, [undefined, undefined])
+      assert.strictEqual(seen.at(-1), "v5")
+      assert.deepStrictEqual(parents, [undefined, undefined])
     }).pipe(provide)
   })
 
@@ -390,24 +390,24 @@ describe("Stream queries", () => {
 
       yield* Effect.exit(edit("#").run(Effect.fail("down")))
       yield* flush
-      Assert.strictEquals(seen.at(-1), "v1")
-      Assert.strictEquals(streams.length, 1)
+      assert.strictEqual(seen.at(-1), "v1")
+      assert.strictEqual(streams.length, 1)
 
       yield* edit("!").run(Effect.void)
       yield* flush
-      Assert.strictEquals(seen.at(-1), "v1! patched")
+      assert.strictEqual(seen.at(-1), "v1! patched")
       streams[0].end()
       yield* flush
-      Assert.strictEquals(streams.length, 2)
-      Assert.strictEquals(seen.at(-1), "v1! waiting patched")
+      assert.strictEqual(streams.length, 2)
+      assert.strictEqual(seen.at(-1), "v1! waiting patched")
       streams[1].emit("v2!")
       yield* flush
-      Assert.strictEquals(seen.at(-1), "v2!")
+      assert.strictEqual(seen.at(-1), "v2!")
 
       yield* edit("?", [GetNote.entry({ id: "1" })]).run(Effect.void)
       yield* flush
-      Assert.isTrue(streams[1].closed)
-      Assert.strictEquals(streams.length, 3)
+      assert.isTrue(streams[1].closed)
+      assert.strictEqual(streams.length, 3)
     }).pipe(provide)
   })
 
@@ -423,22 +423,22 @@ describe("Stream queries", () => {
       const defect = Exit.isFailure(getExit)
         ? Cause.squash(getExit.cause)
         : undefined
-      Assert.isTrue(
+      assert.isTrue(
         defect instanceof Error &&
           defect.message.includes("ended before its first element")
       )
       const watchExit = yield* Fiber.await(watcher.fiber)
-      Assert.isTrue(Exit.isFailure(watchExit) && Cause.hasDies(watchExit.cause))
-      Assert.strictEquals(streams.length, 1)
+      assert.isTrue(Exit.isFailure(watchExit) && Cause.hasDies(watchExit.cause))
+      assert.strictEqual(streams.length, 1)
 
       const failing = yield* watch(GetNote.changes({ id: "err" }))
       streams[1].emit("v1")
       yield* flush
       streams[1].fail("boom")
       yield* flush
-      Assert.equals(failing.seen, ["v1", "Failure(boom) previous"])
-      Assert.strictEquals(streams.length, 2)
-      Assert.isTrue((yield* TestQuery.entry(GetNote, { id: "err" }))?.stale)
+      assert.deepStrictEqual(failing.seen, ["v1", "Failure(boom) previous"])
+      assert.strictEqual(streams.length, 2)
+      assert.isTrue((yield* TestQuery.entry(GetNote, { id: "err" }))?.stale)
     }).pipe(provide)
   })
 
@@ -457,12 +457,12 @@ describe("Stream queries", () => {
       // Watched entry: closes the old stream, marks waiting, and opens a new one.
       yield* Reactivity.invalidate(["notes:1"])
       yield* flush
-      Assert.isTrue(streams[0].closed)
-      Assert.isFalse(streams[1].closed)
-      Assert.equals(watched.seen, ["v1", "v1 waiting"])
+      assert.isTrue(streams[0].closed)
+      assert.isFalse(streams[1].closed)
+      assert.deepStrictEqual(watched.seen, ["v1", "v1 waiting"])
       streams[2].emit("v2")
       yield* flush
-      Assert.equals(watched.seen, ["v1", "v1 waiting", "v2"])
+      assert.deepStrictEqual(watched.seen, ["v1", "v1 waiting", "v2"])
 
       // Unwatched entry: closes and stays closed until asked for again, after a live patch it waited for.
       const run = Query.internals(yield* Query.Cache).beginRun({
@@ -472,12 +472,12 @@ describe("Stream queries", () => {
       })
       yield* Reactivity.invalidate(["notes:2"])
       yield* flush
-      Assert.isFalse(streams[1].closed)
+      assert.isFalse(streams[1].closed)
       yield* run.run(Effect.void)
       yield* flush
-      Assert.isTrue(streams[1].closed)
-      Assert.strictEquals(streams.length, 3)
-      Assert.isTrue((yield* TestQuery.entry(GetNote, { id: "2" }))?.stale)
+      assert.isTrue(streams[1].closed)
+      assert.strictEqual(streams.length, 3)
+      assert.isTrue((yield* TestQuery.entry(GetNote, { id: "2" }))?.stale)
     }).pipe(provide, Effect.provide(Reactivity.layer))
   })
 
@@ -496,17 +496,17 @@ describe("Stream queries", () => {
         edit("!")
         streams[0].emit("v2")
         yield* flush
-        Assert.equals(seen, ["v1", "v1! patched", "v2! patched"])
+        assert.deepStrictEqual(seen, ["v1", "v1! patched", "v2! patched"])
       }).pipe(Effect.scoped, Effect.provide(session))
 
       yield* Effect.gen(function*() {
         const watched = yield* watch(GetNote.changes({ id: "1" }))
-        Assert.equals(watched.seen, ["v2 waiting"])
-        Assert.isTrue((yield* TestQuery.entry(GetNote, { id: "1" }))?.stale)
+        assert.deepStrictEqual(watched.seen, ["v2 waiting"])
+        assert.isTrue((yield* TestQuery.entry(GetNote, { id: "1" }))?.stale)
 
         streams[1].emit("v3")
         yield* flush
-        Assert.equals(watched.seen, ["v2 waiting", "v3"])
+        assert.deepStrictEqual(watched.seen, ["v2 waiting", "v3"])
       }).pipe(Effect.scoped, Effect.provide(session))
     }).pipe(Effect.provide(KeyValueStore.layerMemory))
   })

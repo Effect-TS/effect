@@ -1,21 +1,20 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Result } from "effect"
 import { Json5, Jsonc } from "effect/encoding"
-import { Assert } from "effect/testing"
 
 const parse = (input: string): unknown => Result.getOrThrow(Jsonc.parse(input))
 
 const failureMessage = (input: string): string => {
   const error = Result.getOrThrow(Result.flip(Jsonc.parse(input)))
-  Assert.strictEquals(error.kind, "Decode")
-  Assert.strictEquals(error.module, "Jsonc")
-  Assert.strictEquals(error.input, input)
+  assert.strictEqual(error.kind, "Decode")
+  assert.strictEqual(error.module, "Jsonc")
+  assert.strictEqual(error.input, input)
   return error.message
 }
 
 describe("Jsonc", () => {
   it("accepts comments wherever JSON accepts whitespace", () => {
-    Assert.equals(
+    assert.deepStrictEqual(
       parse(`/* before */ {
       // property
       "a" /* key */ : /* value */ [1, /* item */ true, null],
@@ -23,20 +22,20 @@ describe("Jsonc", () => {
     } // after`),
       { a: [1, true, null], nested: { value: "ok" } }
     )
-    Assert.strictEquals(parse("// comment\rtrue"), true)
-    Assert.strictEquals(parse("// comment  still comment\r\ntrue"), true)
+    assert.strictEqual(parse("// comment\rtrue"), true)
+    assert.strictEqual(parse("// comment  still comment\r\ntrue"), true)
   })
 
   it("accepts a single leading byte order mark", () => {
-    Assert.equals(parse("﻿{}"), {})
-    Assert.equals(parse("\uFEFF// comment\n[1, /* comment */ true]"), [1, true])
-    Assert.strictEquals(parse("\uFEFF\"\uFEFF\""), "\uFEFF")
-    Assert.strictEquals(failureMessage("﻿﻿{}"), "Invalid JSONC at line 1, column 2")
+    assert.deepStrictEqual(parse("﻿{}"), {})
+    assert.deepStrictEqual(parse("\uFEFF// comment\n[1, /* comment */ true]"), [1, true])
+    assert.strictEqual(parse("\uFEFF\"\uFEFF\""), "\uFEFF")
+    assert.strictEqual(failureMessage("﻿﻿{}"), "Invalid JSONC at line 1, column 2")
   })
 
   it("ends strings only at quotes after an even run of backslashes", () => {
-    Assert.equals(parse(String.raw`["\" /* in */" /* out */]`), ["\" /* in */"])
-    Assert.equals(parse(String.raw`["\\" /* out */]`), ["\\"])
+    assert.deepStrictEqual(parse(String.raw`["\" /* in */" /* out */]`), ["\" /* in */"])
+    assert.deepStrictEqual(parse(String.raw`["\\" /* out */]`), ["\\"])
   })
 
   it.each([
@@ -45,7 +44,7 @@ describe("Jsonc", () => {
     "\"  \"",
     "{\"__proto__\":{\"polluted\":true},\"constructor\":1,\"a\":1,\"a\":2}"
   ])("matches JSON.parse for %j", (input) => {
-    Assert.equals(parse(input), JSON.parse(input))
+    assert.deepStrictEqual(parse(input), JSON.parse(input))
   })
 
   it.each([
@@ -67,7 +66,7 @@ describe("Jsonc", () => {
     " {}"
   ])("rejects JSON5-only syntax %j", (input) => {
     Result.getOrThrow(Json5.parse(input))
-    Assert.match(failureMessage(input), /^Invalid JSONC at line \d+, column \d+$/)
+    assert.match(failureMessage(input), /^Invalid JSONC at line \d+, column \d+$/)
   })
 
   it.each(
@@ -95,7 +94,7 @@ describe("Jsonc", () => {
       ["UTF-16 columns after an astral character", "{\"emoji\":\"😀\",\"a\":?}", 1, 19]
     ] as const
   )("reports the original position for %s", (_, input, line, column) => {
-    Assert.strictEquals(failureMessage(input), `Invalid JSONC at line ${line}, column ${column}`)
+    assert.strictEqual(failureMessage(input), `Invalid JSONC at line ${line}, column ${column}`)
   })
 
   it("locates errors despite members and escapes inherited from Object.prototype", () => {
@@ -113,15 +112,15 @@ describe("Jsonc", () => {
       113: { get: () => (calls++, "changed"), configurable: true }
     })
     try {
-      Assert.strictEquals(failureMessage("{\"accessor\":1,\"readonly\":2,}"), "Invalid JSONC at line 1, column 28")
-      Assert.strictEquals(failureMessage(String.raw`"\q"`), "Invalid JSONC at line 1, column 3")
-      Assert.strictEquals(calls, 0)
+      assert.strictEqual(failureMessage("{\"accessor\":1,\"readonly\":2,}"), "Invalid JSONC at line 1, column 28")
+      assert.strictEqual(failureMessage(String.raw`"\q"`), "Invalid JSONC at line 1, column 3")
+      assert.strictEqual(calls, 0)
     } finally {
       for (const key of ["accessor", "readonly", "113"]) delete (Object.prototype as Record<string, unknown>)[key]
     }
   })
 
   it("locates errors beyond the JavaScript call-stack limit", () => {
-    Assert.strictEquals(failureMessage("[".repeat(10_000) + "?"), "Invalid JSONC at line 1, column 10001")
+    assert.strictEqual(failureMessage("[".repeat(10_000) + "?"), "Invalid JSONC at line 1, column 10001")
   })
 })

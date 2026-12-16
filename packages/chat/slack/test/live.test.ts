@@ -12,7 +12,7 @@
  */
 import * as SlackChat from "@effect/chat-slack/SlackChat"
 import * as SlackWebApi from "@effect/chat-slack/SlackWebApi"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import * as Chat from "effect/chat/Chat"
 import type * as ChatEvent from "effect/chat/ChatEvent"
 import { conformance } from "effect/chat/ChatTest"
@@ -22,7 +22,6 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient"
 import * as Layer from "effect/Layer"
 import * as Redacted from "effect/Redacted"
 import * as Semaphore from "effect/Semaphore"
-import { Assert } from "effect/testing"
 import { adapter } from "./utils.ts"
 
 const botToken = process.env.SLACK_LIVE_BOT_TOKEN
@@ -136,12 +135,12 @@ describe.skipIf(botToken === undefined || teamId === undefined || channel === un
         ]
         for (const markdown of inputs) {
           const { id } = yield* post(thread, markdown)
-          Assert.equals(tokens((yield* stored(id)).text), [], `post ${markdown}`)
+          assert.deepStrictEqual(tokens((yield* stored(id)).text), [], `post ${markdown}`)
         }
         const edited = yield* post(thread, "to be edited")
         for (const markdown of inputs) {
           yield* slack.edit(thread, edited.id, { markdown })
-          Assert.equals(tokens((yield* stored(edited.id)).text), [], `edit ${markdown}`)
+          assert.deepStrictEqual(tokens((yield* stored(edited.id)).text), [], `edit ${markdown}`)
         }
         const allowed = SlackChat.withPostOptions({ notify: { users: [self] } })
         const elements = (blocks: unknown): Array<any> =>
@@ -150,12 +149,12 @@ describe.skipIf(botToken === undefined || teamId === undefined || channel === un
           elements(message.blocks).some((element) => element.type === "user" && element.user_id === self)
         const kept = yield* post(thread, `allowed <@${self}> not <!channel>`).pipe(allowed)
         const afterPost = yield* stored(kept.id)
-        Assert.equals(tokens(afterPost.text), [`<@${self}>`])
-        Assert.isTrue(hasUser(afterPost))
+        assert.deepStrictEqual(tokens(afterPost.text), [`<@${self}>`])
+        assert.isTrue(hasUser(afterPost))
         yield* slack.edit(thread, kept.id, { markdown: `edited <@${self}> not <!here>` }).pipe(allowed)
         const afterEdit = yield* stored(kept.id)
-        Assert.equals(tokens(afterEdit.text), [`<@${self}>`])
-        Assert.isTrue(hasUser(afterEdit))
+        assert.deepStrictEqual(tokens(afterEdit.text), [`<@${self}>`])
+        assert.isTrue(hasUser(afterEdit))
       }).pipe(Effect.scoped, Effect.provide(layer), Effect.provide(FetchHttpClient.layer)),
     600_000
   )
@@ -189,11 +188,11 @@ describe.skipIf(botToken === undefined || teamId === undefined || channel === un
           allowed
         )
         // While open: the held text kept the allowed token whole, and nothing else is a token.
-        Assert.equals(tokens((yield* stored(id)).text), [`<@${self}>`])
+        assert.deepStrictEqual(tokens((yield* stored(id)).text), [`<@${self}>`])
         yield* native.stop(thread, id, { end: "done" }).pipe(allowed)
         const message = yield* stored(id)
-        Assert.equals(tokens(message.text), [`<@${self}>`])
-        Assert.notIncludes(JSON.stringify([message.text, message.blocks]), "\u200B")
+        assert.deepStrictEqual(tokens(message.text), [`<@${self}>`])
+        assert.notInclude(JSON.stringify([message.text, message.blocks]), "\u200B")
       }).pipe(Effect.scoped, Effect.provide(layer), Effect.provide(FetchHttpClient.layer)),
     600_000
   )

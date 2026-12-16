@@ -1,10 +1,9 @@
 import * as Refresh from "@effect/ui-native/internal/refresh"
 import * as Native from "@effect/ui-native/Native"
 import * as Schema from "effect/Schema"
-import { Assert } from "effect/testing"
 import * as Renderer from "effect/ui/Renderer"
 import * as UiSchema from "effect/ui/UiSchema"
-import { describe, it } from "vitest"
+import { assert, describe, it } from "vitest"
 import * as FakeFabric from "./utils/FakeFabric.ts"
 
 const Message = UiSchema.TaggedEnum({ Pressed: {} })
@@ -48,37 +47,37 @@ const setup = async () => {
 describe("Fast Refresh", () => {
   it("swaps an edited component in place and keeps its state", async () => {
     const { printed, refreshed, reloads, runtime, settle, close } = await setup()
-    Assert.strictEquals(printed(), "<RCTText>v1 1</>")
+    assert.strictEqual(printed(), "<RCTText>v1 1</>")
     // Nothing changed yet.
     runtime.performReactRefresh()
-    Assert.strictEquals(refreshed(), 0)
+    assert.strictEqual(refreshed(), 0)
     const next = counter("v2")
     runtime.register(next, "7 %exports% Counter")
     // An id from React's Babel plugin names the same value, and is ignored.
     runtime.register(next, "7 Counter")
     runtime.performReactRefresh()
     await settle()
-    Assert.strictEquals(printed(), "<RCTText>v2 1</>")
-    Assert.strictEquals(refreshed(), 1)
-    Assert.equals(reloads, [])
+    assert.strictEqual(printed(), "<RCTText>v2 1</>")
+    assert.strictEqual(refreshed(), 1)
+    assert.deepStrictEqual(reloads, [])
     // A second edit swaps into the same mounted component.
     runtime.register(counter("v3"), "7 %exports% Counter")
     runtime.performReactRefresh()
     await settle()
-    Assert.strictEquals(printed(), "<RCTText>v3 1</>")
+    assert.strictEqual(printed(), "<RCTText>v3 1</>")
     await close()
   })
 
   it("answers Metro's questions about components, with one family across edits", async () => {
     const { first, runtime, close } = await setup()
-    Assert.isTrue(runtime.isLikelyComponentType(first))
-    Assert.isFalse(runtime.isLikelyComponentType(() => null))
-    Assert.isFalse(runtime.isLikelyComponentType({}))
-    Assert.isUndefined(runtime.getFamilyByType(counter("unregistered")))
+    assert.isTrue(runtime.isLikelyComponentType(first))
+    assert.isFalse(runtime.isLikelyComponentType(() => null))
+    assert.isFalse(runtime.isLikelyComponentType({}))
+    assert.isUndefined(runtime.getFamilyByType(counter("unregistered")))
     const next = counter("v2")
     runtime.register(next, "7 %exports% Counter")
-    Assert.defined(runtime.getFamilyByType(next))
-    Assert.strictEquals(
+    assert.isDefined(runtime.getFamilyByType(next))
+    assert.strictEqual(
       runtime.getFamilyByType(next),
       runtime.getFamilyByType(first)
     )
@@ -93,9 +92,9 @@ describe("Fast Refresh", () => {
     )
     runtime.performReactRefresh()
     await settle()
-    Assert.strictEquals(printed(), "<RCTText>v1 1</>")
-    Assert.strictEquals(refreshed(), 0)
-    Assert.strictEquals(reloads.length, 1)
+    assert.strictEqual(printed(), "<RCTText>v1 1</>")
+    assert.strictEqual(refreshed(), 0)
+    assert.strictEqual(reloads.length, 1)
     await close()
   })
 
@@ -108,11 +107,11 @@ describe("Fast Refresh", () => {
       const define = (viewName: string) => Native.defineView(() => new Native.Element("refreshed"), { viewName })
       define("Before")
       runtime.performReactRefresh()
-      Assert.equals(reloads, [])
+      assert.deepStrictEqual(reloads, [])
       define("After")
       runtime.performReactRefresh()
-      Assert.strictEquals(refreshed(), 0)
-      Assert.strictEquals(reloads.length, 1)
+      assert.strictEqual(refreshed(), 0)
+      assert.strictEqual(reloads.length, 1)
       await close()
     }
   )

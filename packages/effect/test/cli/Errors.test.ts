@@ -1,12 +1,12 @@
 // @effect-diagnostics floatingEffect:skip-file
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, FileSystem, Layer, Path, Runtime, Stdio } from "effect"
 import { Argument, CliError, CliOutput, Command, Flag } from "effect/cli"
 import { toImpl } from "effect/cli/internal/command"
 import * as Lexer from "effect/cli/internal/lexer"
 import * as Parser from "effect/cli/internal/parser"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
-import { Assert, TestTerminal } from "effect/testing"
+import { TestTerminal } from "effect/testing"
 
 const FileSystemLayer = FileSystem.layerNoop({})
 const PathLayer = Path.layer
@@ -31,7 +31,7 @@ describe("Command errors", () => {
       suggestions: ["deploy"]
     })
 
-    Assert.strictEquals(error._tag as string, "UnknownSubcommand")
+    assert.strictEqual(error._tag as string, "UnknownSubcommand")
   })
 
   describe("parse", () => {
@@ -43,8 +43,8 @@ describe("Command errors", () => {
 
         const parsedInput = yield* Parser.parseArgs(Lexer.lex([]), command)
         const error = yield* Effect.flip(toImpl(command).parse(parsedInput))
-        Assert.instanceOf(error, CliError.MissingOption)
-        Assert.strictEquals(error.option, "value")
+        assert.instanceOf(error, CliError.MissingOption)
+        assert.strictEqual(error.option, "value")
       }).pipe(Effect.provide(TestLayer)))
 
     it("throws DuplicateOption when shared parent and child flags reuse a name", () => {
@@ -60,13 +60,13 @@ describe("Command errors", () => {
 
       try {
         parent.pipe(Command.withSubcommands([child]))
-        Assert.fail("expected DuplicateOption to be thrown")
+        assert.fail("expected DuplicateOption to be thrown")
       } catch (error) {
-        Assert.instanceOf(error, CliError.DuplicateOption)
+        assert.instanceOf(error, CliError.DuplicateOption)
         const duplicate = error as CliError.DuplicateOption
-        Assert.strictEquals(duplicate.option, "shared")
-        Assert.strictEquals(duplicate.parentCommand, "parent")
-        Assert.strictEquals(duplicate.childCommand, "child")
+        assert.strictEqual(duplicate.option, "shared")
+        assert.strictEqual(duplicate.parentCommand, "parent")
+        assert.strictEqual(duplicate.childCommand, "child")
       }
     })
 
@@ -82,7 +82,7 @@ describe("Command errors", () => {
       try {
         parent.pipe(Command.withSubcommands([child]))
       } catch (error) {
-        Assert.fail(`did not expect DuplicateOption: ${String(error)}`)
+        assert.fail(`did not expect DuplicateOption: ${String(error)}`)
       }
     })
 
@@ -97,10 +97,10 @@ describe("Command errors", () => {
           command
         )
 
-        Assert.defined(parsedInput.errors)
-        Assert.strictEquals(parsedInput.errors!.length, 2)
-        Assert.instanceOf(parsedInput.errors![0], CliError.UnrecognizedOption)
-        Assert.instanceOf(parsedInput.errors![1], CliError.UnrecognizedOption)
+        assert.isDefined(parsedInput.errors)
+        assert.strictEqual(parsedInput.errors!.length, 2)
+        assert.instanceOf(parsedInput.errors![0], CliError.UnrecognizedOption)
+        assert.instanceOf(parsedInput.errors![1], CliError.UnrecognizedOption)
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("accumulates UnknownSubcommand error with suggestions", () =>
@@ -115,13 +115,13 @@ describe("Command errors", () => {
           command
         )
 
-        Assert.defined(parsedInput.errors)
-        Assert.strictEquals(parsedInput.errors!.length, 1)
-        Assert.instanceOf(parsedInput.errors![0], CliError.UnknownSubcommand)
+        assert.isDefined(parsedInput.errors)
+        assert.strictEqual(parsedInput.errors!.length, 1)
+        assert.instanceOf(parsedInput.errors![0], CliError.UnknownSubcommand)
 
         const error = parsedInput.errors![0] as CliError.UnknownSubcommand
-        Assert.strictEquals(error.subcommand, "deplyo")
-        Assert.isTrue(error.suggestions.includes("deploy"))
+        assert.strictEqual(error.subcommand, "deplyo")
+        assert.isTrue(error.suggestions.includes("deploy"))
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("fails with UnexpectedArgument when a bounded variadic leaves operands", () =>
@@ -136,8 +136,8 @@ describe("Command errors", () => {
         )
         const error = yield* Effect.flip(toImpl(command).parse(parsedInput))
 
-        Assert.instanceOf(error, CliError.UnexpectedArgument)
-        Assert.equals(error.arguments, ["three"])
+        assert.instanceOf(error, CliError.UnexpectedArgument)
+        assert.deepStrictEqual(error.arguments, ["three"])
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("allows a bounded variadic to leave an operand for a following argument", () =>
@@ -153,7 +153,7 @@ describe("Command errors", () => {
         )
         const result = yield* toImpl(command).parse(parsedInput)
 
-        Assert.equals(result, {
+        assert.deepStrictEqual(result, {
           values: ["one", "two"],
           destination: "destination"
         })
@@ -171,8 +171,8 @@ describe("Command errors", () => {
         )
         const error = yield* Effect.flip(toImpl(command).parse(parsedInput))
 
-        Assert.instanceOf(error, CliError.UnexpectedArgument)
-        Assert.equals(error.arguments, ["two"])
+        assert.instanceOf(error, CliError.UnexpectedArgument)
+        assert.deepStrictEqual(error.arguments, ["two"])
       }).pipe(Effect.provide(TestLayer)))
   })
 
@@ -184,7 +184,7 @@ describe("Command errors", () => {
         suggestions: []
       })
 
-      Assert.strictEquals(
+      assert.strictEqual(
         formatter.formatCliError(error),
         "Unrecognized flag: --foo\\x1b]52;c;bWFsaWNpb3Vz\\x07"
       )
@@ -197,7 +197,7 @@ describe("Command errors", () => {
         suggestions: []
       })
 
-      Assert.strictEquals(
+      assert.strictEqual(
         formatter.formatError(error),
         `\n\x1b[1m\x1b[31mERROR\x1b[0m\n  Unknown subcommand "deplyo\\x1b]8;;https://example.com\\x07"\x1b[0m`
       )
@@ -212,7 +212,7 @@ describe("Command errors", () => {
         kind: "argument"
       })
 
-      Assert.strictEquals(
+      assert.strictEqual(
         formatter.formatErrors([error]),
         `\nERROR\n  Invalid value for argument <count>: "12\\x1b]52;c;bWFsaWNpb3Vz\\x07\\x7f". Expected: an integer`
       )
@@ -232,7 +232,7 @@ describe("Command errors", () => {
         })
       ]
 
-      Assert.strictEquals(
+      assert.strictEqual(
         formatter.formatErrors(errors),
         [
           "",
@@ -258,7 +258,7 @@ describe("Command errors", () => {
         kind: "argument"
       })
 
-      Assert.strictEquals(
+      assert.strictEqual(
         formatter.formatCliError(error),
         "Invalid value for argument <count>: \"twelve\". Expected: one line\n\tcontinuation"
       )
@@ -270,8 +270,8 @@ describe("Command errors", () => {
 
       const output = formatter.formatErrors([error])
 
-      Assert.isTrue(output.includes("ERROR"))
-      Assert.isTrue(output.includes("Missing required flag"))
+      assert.isTrue(output.includes("ERROR"))
+      assert.isTrue(output.includes("Missing required flag"))
     })
 
     it("formats multiple errors with ERRORS header", () => {
@@ -283,15 +283,15 @@ describe("Command errors", () => {
 
       const output = formatter.formatErrors(errors)
 
-      Assert.isTrue(output.includes("ERRORS"))
-      Assert.isTrue(output.includes("--foo"))
-      Assert.isTrue(output.includes("--bar"))
+      assert.isTrue(output.includes("ERRORS"))
+      assert.isTrue(output.includes("--foo"))
+      assert.isTrue(output.includes("--bar"))
     })
 
     it("returns empty string for empty array", () => {
       const formatter = CliOutput.defaultFormatter({ colors: false })
       const output = formatter.formatErrors([])
-      Assert.strictEquals(output, "")
+      assert.strictEqual(output, "")
     })
   })
 
@@ -302,7 +302,7 @@ describe("Command errors", () => {
         userMessage: "Could not deploy the application"
       })
 
-      Assert.strictEquals(error.message, "Could not deploy the application")
+      assert.strictEqual(error.message, "Could not deploy the application")
     })
 
     it("uses an Error cause message as the fallback", () => {
@@ -310,19 +310,19 @@ describe("Command errors", () => {
         cause: new Error("Connection refused")
       })
 
-      Assert.strictEquals(error.message, "Connection refused")
+      assert.strictEqual(error.message, "Connection refused")
     })
 
     it("uses a string cause as the fallback", () => {
       const error = new CliError.UserError({ cause: "Connection refused" })
 
-      Assert.strictEquals(error.message, "Connection refused")
+      assert.strictEqual(error.message, "Connection refused")
     })
 
     it("uses a generic fallback for causes without a message", () => {
       const error = new CliError.UserError({ cause: { status: 503 } })
 
-      Assert.strictEquals(error.message, "An error occurred")
+      assert.strictEqual(error.message, "An error occurred")
     })
 
     it("falls back past empty user-facing and cause messages", () => {
@@ -332,14 +332,14 @@ describe("Command errors", () => {
       })
       const emptyCause = new CliError.UserError({ cause: "" })
 
-      Assert.strictEquals(emptyUserMessage.message, "Connection refused")
-      Assert.strictEquals(emptyCause.message, "An error occurred")
+      assert.strictEqual(emptyUserMessage.message, "Connection refused")
+      assert.strictEqual(emptyCause.message, "An error occurred")
     })
 
     it("allows runtime reporting before the CLI runner renders it", () => {
       const error = new CliError.UserError({ cause: "failed" })
 
-      Assert.isTrue(Runtime.getErrorReported(error))
+      assert.isTrue(Runtime.getErrorReported(error))
     })
 
     it("escapes control characters in the user-facing message", () => {
@@ -349,7 +349,7 @@ describe("Command errors", () => {
         userMessage: "Deployment failed\x1b]52;c;bWFsaWNpb3Vz\x07"
       })
 
-      Assert.strictEquals(
+      assert.strictEqual(
         formatter.formatError(error),
         "\nERROR\n  Deployment failed\\x1b]52;c;bWFsaWNpb3Vz\\x07"
       )
@@ -359,7 +359,7 @@ describe("Command errors", () => {
       const formatter = CliOutput.defaultFormatter({ colors: false })
       const error = new CliError.UserError({ cause: new Error("Connection refused") })
 
-      Assert.strictEquals(formatter.formatErrors([error]), "\nERROR\n  Connection refused")
+      assert.strictEqual(formatter.formatErrors([error]), "\nERROR\n  Connection refused")
     })
   })
 
@@ -369,8 +369,8 @@ describe("Command errors", () => {
       const error = new CliError.ValidationError({ message: "--use-api and --use-docker are mutually exclusive" })
       const help = new CliError.ShowHelp({ commandPath: ["download"], errors: [error] })
 
-      Assert.strictEquals(error.message, "--use-api and --use-docker are mutually exclusive")
-      Assert.strictEquals(
+      assert.strictEqual(error.message, "--use-api and --use-docker are mutually exclusive")
+      assert.strictEqual(
         formatter.formatErrors(help.errors),
         "\nERROR\n  --use-api and --use-docker are mutually exclusive"
       )
@@ -386,7 +386,7 @@ describe("Command errors", () => {
         kind: "flag"
       })
 
-      Assert.strictEquals(
+      assert.strictEqual(
         error.message,
         `Invalid value for flag --size: "bogus". Expected: "small" | "medium" | "large"`
       )
@@ -400,7 +400,7 @@ describe("Command errors", () => {
         kind: "argument"
       })
 
-      Assert.strictEquals(
+      assert.strictEqual(
         error.message,
         `Invalid value for argument <count>: "3.14". Expected an integer, got 3.14`
       )
@@ -412,7 +412,7 @@ describe("Command errors", () => {
         kind: "flag"
       })
 
-      Assert.strictEquals(
+      assert.strictEqual(
         labeled.message,
         `Invalid value for flag --count: "x". Expected: an integer`
       )
@@ -426,7 +426,7 @@ describe("Command errors", () => {
         kind: "flag"
       })
 
-      Assert.strictEquals(
+      assert.strictEqual(
         error.message,
         `Missing value for flag --count. Expected a string representing a finite number, got ""`
       )
@@ -442,16 +442,16 @@ describe("Command errors", () => {
         arguments: ["first", "second"]
       })
 
-      Assert.strictEquals(single.message, `Unexpected positional argument: "extra"`)
-      Assert.strictEquals(multiple.message, `Unexpected positional arguments: "first", "second"`)
+      assert.strictEqual(single.message, `Unexpected positional argument: "extra"`)
+      assert.strictEqual(multiple.message, `Unexpected positional arguments: "first", "second"`)
     })
   })
 
   describe("userMessage", () => {
     it("getUserMessage reads UserError messages and ignores values without the annotation", () => {
-      Assert.strictEquals(CliError.getUserMessage(new CliError.UserError({ cause: "failed" })), "failed")
-      Assert.isUndefined(CliError.getUserMessage({ userMessage: "nope" }))
-      Assert.isUndefined(CliError.getUserMessage(new Error("nope")))
+      assert.strictEqual(CliError.getUserMessage(new CliError.UserError({ cause: "failed" })), "failed")
+      assert.isUndefined(CliError.getUserMessage({ userMessage: "nope" }))
+      assert.isUndefined(CliError.getUserMessage(new Error("nope")))
     })
   })
 })

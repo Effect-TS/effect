@@ -1,4 +1,4 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Cause, Context, Deferred, Effect, Exit, Fiber, Layer, Option, Queue, Schema, Stream } from "effect"
 import {
   ClusterError,
@@ -27,7 +27,7 @@ import { Rpc, RpcClient, RpcGroup, RpcMessage, RpcSerialization, RpcServer, RpcT
 import { RpcClientError } from "effect/rpc/RpcClientError"
 import type { FromClientEncoded, FromServerEncoded } from "effect/rpc/RpcMessage"
 import { Socket } from "effect/socket"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 
 // An entity whose replies cannot be serialized: the handlers return
 // non-integers for a `Schema.Int` success schema, so `Reply.serialize` fails
@@ -108,7 +108,7 @@ describe.concurrent("HttpRunner", () => {
 
       yield* client.Ping()
 
-      Assert.strictEquals(requestUrl, "http://localhost:8080/runner/")
+      assert.strictEqual(requestUrl, "http://localhost:8080/runner/")
     }).pipe(
       Effect.provide(HttpRunner.layerClientProtocolHttp({ path: "/runner" })),
       Effect.provide(RpcSerialization.layerJson),
@@ -137,7 +137,7 @@ describe.concurrent("HttpRunner", () => {
         yield* protocol.run(0, () => Effect.void).pipe(Effect.forkScoped)
         yield* Deferred.await(connected)
 
-        Assert.strictEquals(socketUrl, "ws://localhost:8080/runner")
+        assert.strictEqual(socketUrl, "ws://localhost:8080/runner")
       }).pipe(
         Effect.provide(HttpRunner.layerClientProtocolWebsocket({ path: "/runner" })),
         Effect.provide(RpcSerialization.layerJson),
@@ -182,16 +182,16 @@ describe.concurrent("RunnerServer", () => {
 
       const exit = yield* Effect.exit(client.Effect({ request, persisted: false }))
       if (!Exit.isSuccess(exit)) {
-        return Assert.fail("Effect rpc must not defect on a reply serialization failure")
+        return assert.fail("Effect rpc must not defect on a reply serialization failure")
       }
       const reply = exit.value
       if (reply._tag !== "WithExit" || reply.exit._tag !== "Failure") {
-        return Assert.fail("expected a WithExit reply with a failure exit")
+        return assert.fail("expected a WithExit reply with a failure exit")
       }
-      Assert.strictEquals(reply.requestId, String(request.requestId))
+      assert.strictEqual(reply.requestId, String(request.requestId))
       const die = reply.exit.cause.find((entry) => entry._tag === "Die")
-      Assert.defined(die, "the reply exit must carry the encode failure as a defect")
-      Assert.includes(
+      assert.isDefined(die, "the reply exit must carry the encode failure as a defect")
+      assert.include(
         JSON.stringify(die),
         "MalformedMessage",
         "the defect must identify the encode failure"
@@ -216,13 +216,13 @@ describe.concurrent("RunnerServer", () => {
         Effect.catchTag("Done", () => Effect.void)
       )
 
-      Assert.strictEquals(replies.length, 1)
+      assert.strictEqual(replies.length, 1)
       const last = replies[0]
       if (last._tag !== "WithExit" || last.exit._tag !== "Failure") {
-        return Assert.fail("expected a terminal WithExit reply with a failure exit")
+        return assert.fail("expected a terminal WithExit reply with a failure exit")
       }
-      Assert.strictEquals(last.requestId, String(request.requestId))
-      Assert.includes(
+      assert.strictEqual(last.requestId, String(request.requestId))
+      assert.include(
         JSON.stringify(last.exit.cause),
         "MalformedMessage",
         "the defect must identify the encode failure"
@@ -354,8 +354,8 @@ describe.concurrent("Runners.makeRpc", () => {
         Effect.forkScoped
       )
       yield* TestClock.adjust("1 second")
-      Assert.isSome(yield* Fiber.join(pending), "the caller must complete")
-      Assert.equals(replies, [Exit.succeed(42)])
+      assert.isTrue(Option.isSome(yield* Fiber.join(pending)), "the caller must complete")
+      assert.deepStrictEqual(replies, [Exit.succeed(42)])
     }).pipe(Effect.provide(layerLocalRunners((storage) => ({
       ...storage,
       saveRequest: (message) => storage.saveRequest(message).pipe(Effect.tap(() => complete))
@@ -378,9 +378,9 @@ describe.concurrent("Runners.makeRpc", () => {
       })
       yield* storage.withTransaction(Effect.gen(function*() {
         yield* notifyLocal
-        Assert.strictEquals(notified, 0)
+        assert.strictEqual(notified, 0)
       }))
-      Assert.strictEquals(notified, 1)
+      assert.strictEqual(notified, 1)
     }).pipe(Effect.provide(layerLocalRunners())))
 
   it.effect("a custom runner's failed send notification fails the caller only outside a transaction", () =>
@@ -406,12 +406,12 @@ describe.concurrent("Runners.makeRpc", () => {
           discard: true
         })
       const error = yield* Effect.flip(notify())
-      Assert.strictEquals(error._tag, "RunnerUnavailable")
+      assert.strictEqual(error._tag, "RunnerUnavailable")
       yield* storage.withTransaction(Effect.gen(function*() {
         yield* notify()
-        Assert.strictEquals(notified, 1)
+        assert.strictEqual(notified, 1)
       }))
-      Assert.strictEquals(notified, 2)
+      assert.strictEqual(notified, 2)
     }).pipe(
       Effect.provide(layerLocalRunners()),
       Effect.provide(ShardingConfig.layer({ entityReplyPollInterval: "1 hour" }))
@@ -434,12 +434,12 @@ describe.concurrent("Runners.makeRpc", () => {
       )
       // Pass three one-hour poll intervals while the request waits.
       yield* TestClock.adjust("3 hours")
-      Assert.strictEquals(reads, 0, "a parked fresh local request must not be read from storage")
+      assert.strictEqual(reads, 0, "a parked fresh local request must not be read from storage")
       yield* saveReply(storage, message, snowflake.nextUnsafe())
       yield* TestClock.adjust(0)
-      Assert.isSome(yield* Fiber.join(pending), "the caller must complete")
-      Assert.equals(replies, [Exit.succeed(42)])
-      Assert.strictEquals(reads, 0, "reply delivery must not read storage")
+      assert.isTrue(Option.isSome(yield* Fiber.join(pending)), "the caller must complete")
+      assert.deepStrictEqual(replies, [Exit.succeed(42)])
+      assert.strictEqual(reads, 0, "reply delivery must not read storage")
     }).pipe(Effect.provide(layerLocalRunners((storage) => ({
       ...storage,
       repliesFor: (messages) =>
@@ -476,9 +476,9 @@ describe.concurrent("Runners.makeRpc", () => {
       yield* saveReply(storage, first, snowflake.nextUnsafe())
       // Drain runnable work without reaching the one-hour polling deadline.
       yield* TestClock.adjust(0)
-      Assert.equals(firstReplies, [])
-      Assert.equals(duplicateReplies, [Exit.succeed(42)])
-      Assert.isSome(yield* Fiber.join(b), "the surviving caller must complete without polling")
+      assert.deepStrictEqual(firstReplies, [])
+      assert.deepStrictEqual(duplicateReplies, [Exit.succeed(42)])
+      assert.isTrue(Option.isSome(yield* Fiber.join(b)), "the surviving caller must complete without polling")
     }).pipe(Effect.provide(layerLocalRunners())))
 
   it.effect("uses the client protocol codec for simulated remote serialization", () => {
@@ -498,21 +498,21 @@ describe.concurrent("Runners.makeRpc", () => {
         simulateRemoteSerialization: true,
         send: (incoming) =>
           Effect.sync(() => {
-            Assert.strictEquals(incoming._tag, "IncomingRequestLocal")
+            assert.strictEqual(incoming._tag, "IncomingRequestLocal")
             if (incoming._tag === "IncomingRequestLocal") {
-              Assert.strictEquals((incoming.envelope.payload as { readonly id: number }).id, 1)
+              assert.strictEqual((incoming.envelope.payload as { readonly id: number }).id, 1)
             }
           })
       })
 
-      Assert.strictEquals(codecCalls, 2)
-      Assert.strictEquals(message.encodedCache?.codecFor, codecFor)
+      assert.strictEqual(codecCalls, 2)
+      assert.strictEqual(message.encodedCache?.codecFor, codecFor)
       const encodedJson = yield* Message.serialize(message, codecForJson)
-      Assert.strictEquals(encodedJson._tag, "Request")
+      assert.strictEqual(encodedJson._tag, "Request")
       if (encodedJson._tag === "Request") {
-        Assert.equals(encodedJson.payload, { id: 1 })
+        assert.deepStrictEqual(encodedJson.payload, { id: 1 })
       }
-      Assert.strictEquals(message.encodedCache?.codecFor, codecForJson)
+      assert.strictEqual(message.encodedCache?.codecFor, codecForJson)
     }).pipe(
       Effect.provide(layerRunners(layerFakeProtocol(() => Effect.void, codecFor)))
     )
@@ -539,13 +539,13 @@ describe.concurrent("Runners.makeRpc", () => {
         }))
 
       const exit = yield* Effect.exit(runners.send({ address: runnerAddress, message }))
-      Assert.isExitSuccess(exit, "send must not fail with RunnerUnavailable for a delivered defect")
-      Assert.strictEquals(replies.length, 1)
+      assert.isTrue(Exit.isSuccess(exit), "send must not fail with RunnerUnavailable for a delivered defect")
+      assert.strictEqual(replies.length, 1)
       const reply = replies[0]
       if (reply._tag !== "WithExit" || !Exit.isFailure(reply.exit)) {
-        return Assert.fail("expected a WithExit reply with a failure exit")
+        return assert.fail("expected a WithExit reply with a failure exit")
       }
-      Assert.includes(
+      assert.include(
         String(Cause.squash(reply.exit.cause)),
         "boom",
         "the reply must carry the server defect"
@@ -560,9 +560,9 @@ describe.concurrent("Runners.makeRpc", () => {
 
       const exit = yield* Effect.exit(runners.send({ address: runnerAddress, message }))
       if (!Exit.isFailure(exit)) {
-        return Assert.fail("send must fail for a transport failure")
+        return assert.fail("send must fail for a transport failure")
       }
-      Assert.instanceOf(Cause.squash(exit.cause), ClusterError.RunnerUnavailable)
+      assert.instanceOf(Cause.squash(exit.cause), ClusterError.RunnerUnavailable)
     }).pipe(Effect.provide(layerRunners(layerFakeProtocol(failTransport)))))
 
   it.effect("volatile notification transport failures map to RunnerUnavailable", () =>
@@ -577,9 +577,9 @@ describe.concurrent("Runners.makeRpc", () => {
         discard: true
       }))
       if (!Exit.isFailure(exit)) {
-        return Assert.fail("volatile notification must fail when delivery fails")
+        return assert.fail("volatile notification must fail when delivery fails")
       }
-      Assert.instanceOf(Cause.squash(exit.cause), ClusterError.RunnerUnavailable)
+      assert.instanceOf(Cause.squash(exit.cause), ClusterError.RunnerUnavailable)
     }).pipe(Effect.provide(layerRunners(layerFakeProtocol(failTransport)))))
 
   it.effect("persisted notification transport failures are ignored", () =>
@@ -603,9 +603,9 @@ describe.concurrent("Runners.makeRpc", () => {
 
       const exit = yield* Effect.exit(runners.send({ address: runnerAddress, message }))
       if (!Exit.isFailure(exit)) {
-        return Assert.fail("send must fail for a delivered defect on a persisted request")
+        return assert.fail("send must fail for a delivered defect on a persisted request")
       }
-      Assert.instanceOf(Cause.squash(exit.cause), ClusterError.RunnerUnavailable)
+      assert.instanceOf(Cause.squash(exit.cause), ClusterError.RunnerUnavailable)
     }).pipe(Effect.provide(layerRunners(layerFakeProtocol(respondWithDefect)))))
 
   it.effect("encodes the entity payload with the protocol codec and leaves the hole untouched", () => {
@@ -627,17 +627,17 @@ describe.concurrent("Runners.makeRpc", () => {
 
       yield* runners.send({ address: runnerAddress, message })
 
-      Assert.strictEquals(sent.length, 1)
+      assert.strictEqual(sent.length, 1)
       const request = sent[0]
       if (request._tag !== "Request") {
-        return Assert.fail("expected a runner Request")
+        return assert.fail("expected a runner Request")
       }
       // the outer runner payload is filled by the protocol codec
-      Assert.strictEquals(typeof request.payload, "string")
+      assert.strictEqual(typeof request.payload, "string")
       const outer = JSON.parse(request.payload as string)
       // the entity payload was encoded with the same codec and carried through
       // the opaque hole without being re-encoded
-      Assert.strictEquals(outer.request.payload, JSON.stringify({ id: 1 }))
+      assert.strictEqual(outer.request.payload, JSON.stringify({ id: 1 }))
     }).pipe(Effect.provide(layerRunners(protocol)))
   })
 })

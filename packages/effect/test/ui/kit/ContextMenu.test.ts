@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Fiber } from "effect"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 import type { Component, Mount, View } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { HtmlScene } from "effect/ui/html/testing"
@@ -97,7 +97,7 @@ const elapse = Effect.fnUntraced(
       command.effect as Effect.Effect<unknown>
     )
     yield* TestClock.adjust(`${millis - 1} millis`)
-    Assert.isUndefined(fiber.pollUnsafe())
+    assert.isUndefined(fiber.pollUnsafe())
     yield* TestClock.adjust("1 millis")
     return scene.resolve(command, yield* Fiber.join(fiber))
   }
@@ -108,8 +108,8 @@ describe("Menu contextTrigger", () => {
     Effect.gen(function*() {
       const scene = yield* HtmlScene.make(Menu, { open: false, items }, standIn)
       scene.expectMount(longPress(scene))
-      Assert.includes(scene.get(area).attrs?.style ?? "", "-webkit-touch-callout:none")
-      Assert.isUndefined(scene.get(area).attrs?.["aria-haspopup"])
+      assert.include(scene.get(area).attrs?.style, "-webkit-touch-callout:none")
+      assert.isUndefined(scene.get(area).attrs?.["aria-haspopup"])
       scene.fire(area, "contextmenu", rightClick(100, 50))
         .expectDefaultPrevented()
         .emitted(opened("row"))
@@ -122,7 +122,7 @@ describe("Menu contextTrigger", () => {
         "data-pressed": ""
       })
       assert.deepInclude(scene.get(button).attrs, { "aria-expanded": "false" })
-      Assert.isUndefined(scene.get(popup).attrs?.["aria-labelledby"])
+      assert.isUndefined(scene.get(popup).attrs?.["aria-labelledby"])
       const args = trackedArgs(scene)
       assert.deepInclude(args, { lock: true, context: true, release: true })
       assert.deepInclude(args.position, {
@@ -149,7 +149,7 @@ describe("Menu contextTrigger", () => {
         tracked(scene),
         sent("ShowedPopup")
       )
-      Assert.isUndefined(scene.get(area).attrs?.["data-popup-open"])
+      assert.isUndefined(scene.get(area).attrs?.["data-popup-open"])
       assert.deepInclude(trackedArgs(scene), { context: false, release: false })
       assert.deepInclude(trackedArgs(scene).position, {
         anchorRect: null,
@@ -167,7 +167,7 @@ describe("Menu contextTrigger", () => {
     Effect.gen(function*() {
       const scene = yield* HtmlScene.make(Menu, { open: false, items }, standIn)
       scene.expectMount(longPress(scene))
-      Assert.strictEquals(scene.get(area).attrs?.tabindex, "0")
+      assert.strictEqual(scene.get(area).attrs?.tabindex, "0")
       scene.fire(area, "keydown", keyPress("ContextMenu"))
         .expectDefaultPrevented()
         .emitted(
@@ -184,7 +184,7 @@ describe("Menu contextTrigger", () => {
         tracked(scene),
         sent("ShowedPopup")
       )
-      Assert.isNull(trackedArgs(scene).position.anchorRect)
+      assert.isNull(trackedArgs(scene).position.anchorRect)
       assert.deepInclude(trackedArgs(scene).position.options, {
         sideOffset: 0,
         alignOffset: 0
@@ -193,7 +193,7 @@ describe("Menu contextTrigger", () => {
         { _tag: "Highlighted", value: null, reason: "none" },
         opened("row")
       )
-      Assert.equals(trackedArgs(scene).position.anchorRect, {
+      assert.deepStrictEqual(trackedArgs(scene).position.anchorRect, {
         x: 200,
         y: 80,
         width: 0,
@@ -212,7 +212,7 @@ describe("Menu contextTrigger", () => {
       ) {
         yield* elapse(scene, "WaitBeforeLongPress", 500)
       }
-      Assert.strictEquals(scene.current.emitted.length, 0)
+      assert.isEmpty(scene.current.emitted)
       scene.mounted(longPress(scene), touch("Started", { x: 30, y: 40 }))
       yield* elapse(scene, "WaitBeforeLongPress", 500)
       scene.emitted(opened("row"))
@@ -221,7 +221,7 @@ describe("Menu contextTrigger", () => {
         sent("ShowedPopup")
       )
       assert.deepInclude(trackedArgs(scene), { openMethod: "touch", release: false })
-      Assert.equals(trackedArgs(scene).position.anchorRect, {
+      assert.deepStrictEqual(trackedArgs(scene).position.anchorRect, {
         x: 30,
         y: 40,
         width: 10,
@@ -254,7 +254,7 @@ describe("Menu contextTrigger", () => {
         tracked(scene),
         sent("ReleasedContextPointer", { outside: true })
       )
-      Assert.isFalse(trackedArgs(scene).release)
+      assert.isFalse(trackedArgs(scene).release)
       scene.fire(area, "contextmenu", rightClick(100, 50)).emitted(
         opened("row")
       )

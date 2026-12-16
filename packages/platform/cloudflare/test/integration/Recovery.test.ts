@@ -1,6 +1,5 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Assert } from "effect/testing"
 import { makeCluster } from "./harness.ts"
 
 // After a restart nothing in these tests messages the entity before the
@@ -32,7 +31,7 @@ describe("Cloudflare cluster integration | Recovery", () => {
           Effect.map(cluster.fetchJson("/state"), (state) => (state.completed["cold-replay/first"] ?? 0) === 1)
         )
         const read = yield* cluster.fetchJson("/blocker/get?id=cold-replay")
-        Assert.strictEquals(read.value, 1, "The replayed request did not update entity state exactly once")
+        assert.strictEqual(read.value, 1, "The replayed request did not update entity state exactly once")
       }),
     60_000
   )

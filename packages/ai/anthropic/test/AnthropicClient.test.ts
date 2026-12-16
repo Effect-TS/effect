@@ -1,9 +1,8 @@
 import { AnthropicClient } from "@effect/ai-anthropic"
 import * as Errors from "@effect/ai-anthropic/internal/errors"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Context, Duration, Effect, Layer, Redacted, type Schema, Stream } from "effect"
 import { HttpClient, type HttpClientError, type HttpClientRequest, HttpClientResponse } from "effect/http"
-import { Assert } from "effect/testing"
 
 describe("AnthropicClient", () => {
   it.effect("maps a gateway 400 without an Anthropic error envelope", () =>
@@ -17,11 +16,11 @@ describe("AnthropicClient", () => {
         }
       }).pipe(Effect.flip)
 
-      Assert.strictEquals(error.reason._tag, "InvalidRequestError")
+      assert.strictEqual(error.reason._tag, "InvalidRequestError")
       if (error.reason._tag !== "InvalidRequestError") return
-      Assert.includes(error.reason.description ?? "", "HTTP 400")
-      Assert.includes(error.reason.description ?? "", "gateway rejected request")
-      Assert.strictEquals(error.reason.http?.response?.status, 400)
+      assert.include(error.reason.description ?? "", "HTTP 400")
+      assert.include(error.reason.description ?? "", "gateway rejected request")
+      assert.strictEqual(error.reason.http?.response?.status, 400)
     }).pipe(Effect.provide(makeTestLayer({
       _tag: "Json",
       status: 400,
@@ -39,10 +38,10 @@ describe("AnthropicClient", () => {
         }
       }).pipe(Effect.flip)
 
-      Assert.strictEquals(error.reason._tag, "RateLimitError")
+      assert.strictEqual(error.reason._tag, "RateLimitError")
       if (error.reason._tag !== "RateLimitError") return
-      Assert.strictEquals(Duration.toMillis(error.reason.retryAfter!), 3000)
-      Assert.strictEquals(error.reason.http?.response?.status, 429)
+      assert.strictEqual(Duration.toMillis(error.reason.retryAfter!), 3000)
+      assert.strictEqual(error.reason.http?.response?.status, 429)
     }).pipe(Effect.provide(makeTestLayer({
       _tag: "Json",
       status: 429,
@@ -65,9 +64,9 @@ describe("AnthropicClient", () => {
         }
       }).pipe(Effect.flip)
 
-      Assert.strictEquals(error.reason._tag, "RateLimitError")
+      assert.strictEqual(error.reason._tag, "RateLimitError")
       if (error.reason._tag !== "RateLimitError") return
-      Assert.strictEquals(
+      assert.strictEqual(
         error.reason.retryAfter === undefined ? undefined : Duration.toMillis(error.reason.retryAfter),
         expected
       )
@@ -89,10 +88,10 @@ describe("AnthropicClient", () => {
         }
       }).pipe(Effect.flip)
 
-      Assert.strictEquals(error.reason._tag, "RateLimitError")
+      assert.strictEqual(error.reason._tag, "RateLimitError")
       if (error.reason._tag !== "RateLimitError") return
-      Assert.strictEquals(Duration.toMillis(error.reason.retryAfter!), 3000)
-      Assert.strictEquals(error.reason.http?.response?.status, 429)
+      assert.strictEqual(Duration.toMillis(error.reason.retryAfter!), 3000)
+      assert.strictEqual(error.reason.http?.response?.status, 429)
     }).pipe(Effect.provide(makeTestLayer({
       _tag: "Json",
       status: 429,
@@ -112,10 +111,10 @@ describe("AnthropicClient", () => {
         }
       }).pipe(Effect.flip)
 
-      Assert.strictEquals(result.reason._tag, "InvalidRequestError")
+      assert.strictEqual(result.reason._tag, "InvalidRequestError")
       const requests = yield* MockHttpClient.requests
-      Assert.includes(requests[0]?.url, "/v1/messages")
-      Assert.notIncludes(JSON.stringify(result), "sk-test-key")
+      assert.include(requests[0]?.url, "/v1/messages")
+      assert.notInclude(JSON.stringify(result), "sk-test-key")
     }).pipe(Effect.provide(makeTestLayer({
       _tag: "Json",
       status: 400,
@@ -141,21 +140,21 @@ describe("AnthropicClient", () => {
         }
       }).pipe(Effect.flip)
 
-      Assert.strictEquals(result.reason._tag, "AuthenticationError")
+      assert.strictEqual(result.reason._tag, "AuthenticationError")
       if (result.reason._tag !== "AuthenticationError") {
         return yield* Effect.die(new Error("Expected AuthenticationError"))
       }
-      Assert.strictEquals(result.reason.kind, "InvalidKey")
-      Assert.equals(result.reason.metadata?.anthropic, {
+      assert.strictEqual(result.reason.kind, "InvalidKey")
+      assert.deepStrictEqual(result.reason.metadata?.anthropic, {
         errorType: "authentication_error",
         requestId: "req_anthropic"
       })
-      Assert.strictEquals(
+      assert.strictEqual(
         result.reason.description,
         "invalid x-api-key (POST https://api.anthropic.com/v1/messages?beta=true) [type: authentication_error] [requestId: req_anthropic]"
       )
-      Assert.includes(result.reason.message, "invalid x-api-key")
-      Assert.strictEquals(
+      assert.include(result.reason.message, "invalid x-api-key")
+      assert.strictEqual(
         result.reason.message,
         "InvalidKey: Verify your API key is correct. invalid x-api-key (POST https://api.anthropic.com/v1/messages?beta=true) [type: authentication_error] [requestId: req_anthropic]"
       )
@@ -182,11 +181,11 @@ describe("AnthropicClient", () => {
       http: { body }
     })
 
-    Assert.strictEquals(reason._tag, "InvalidRequestError")
+    assert.strictEqual(reason._tag, "InvalidRequestError")
     if (reason._tag !== "InvalidRequestError") {
       throw new Error("Expected InvalidRequestError")
     }
-    Assert.strictEquals(
+    assert.strictEqual(
       reason.description,
       `HTTP 400 (POST https://api.anthropic.com/v1/messages?beta=true) Response: ${"a".repeat(200)}...`
     )
@@ -204,13 +203,13 @@ describe("AnthropicClient", () => {
         }
       }).pipe(Effect.flip)
 
-      Assert.strictEquals(result.reason._tag, "AuthenticationError")
+      assert.strictEqual(result.reason._tag, "AuthenticationError")
       if (result.reason._tag !== "AuthenticationError") {
         return yield* Effect.die(new Error("Expected AuthenticationError"))
       }
-      Assert.strictEquals(result.reason.kind, "InsufficientPermissions")
-      Assert.includes(result.reason.description ?? "", "not available for this account")
-      Assert.includes(result.reason.message, "not available for this account")
+      assert.strictEqual(result.reason.kind, "InsufficientPermissions")
+      assert.include(result.reason.description ?? "", "not available for this account")
+      assert.include(result.reason.message, "not available for this account")
     }).pipe(Effect.provide(makeTestLayer({
       _tag: "Json",
       status: 403,
@@ -237,7 +236,7 @@ describe("AnthropicClient", () => {
       })
       const events = yield* Stream.runCollect(stream)
 
-      Assert.equals(
+      assert.deepStrictEqual(
         events.flatMap((event) => event.type === "message_delta" ? [event.delta.stop_details] : []),
         [stopDetails]
       )

@@ -3,11 +3,10 @@ import type { ApiDiff, ApiEntity, ApiSnapshot, DeclarationModel } from "@effect/
 import { renderMarkdownReport } from "@effect/api-diff/Report"
 import { Snapshotter } from "@effect/api-diff/Snapshot"
 import * as NodeServices from "@effect/platform-node/NodeServices"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Layer from "effect/Layer"
-import { Assert } from "effect/testing"
 import { writeFixturePackage } from "./utils.ts"
 
 const MainLayer = Snapshotter.layer.pipe(Layer.provideMerge(NodeServices.layer))
@@ -66,10 +65,10 @@ describe("snapshot diff", () => {
         const id = `@fixture/sample/Api#Client#${bucket}`
         const baseEntity = base.entities.find((entity) => entity.id === id)
         const headEntity = head.entities.find((entity) => entity.id === id)
-        Assert.ok(baseEntity !== undefined)
-        Assert.ok(headEntity !== undefined)
-        Assert.notStrictEquals(baseEntity.fingerprint, headEntity.fingerprint)
-        Assert.ok(diff.changes.some((change) =>
+        assert(baseEntity !== undefined)
+        assert(headEntity !== undefined)
+        assert.notStrictEqual(baseEntity.fingerprint, headEntity.fingerprint)
+        assert(diff.changes.some((change) =>
           change.classification === "member-changed" &&
           change.baseApiId === id &&
           change.headApiId === id
@@ -93,7 +92,7 @@ describe("snapshot diff", () => {
       yield* writeFixturePackage(baseRoot, { "Value.d.ts": "export type Value = 1\n" })
       yield* writeFixturePackage(headRoot, { "Value.d.ts": "export type Value = \"1\"\n" })
 
-      Assert.equals(
+      assert.deepStrictEqual(
         diffSnapshots(yield* extract(baseRoot, "a"), yield* extract(headRoot, "b")).changes.map((change) =>
           change.classification
         ),
@@ -139,21 +138,21 @@ describe("snapshot diff", () => {
       entity("old/A", "added", { kind: "variable", name: "added", type: { kind: "primitive", name: "string" } }, "a")
     ])
     const diff = diffSnapshots(base, head)
-    Assert.ok(diff.changes.some((change) => change.classification === "parameter-added"))
-    Assert.ok(diff.changes.some((change) => change.classification === "return-type-changed"))
-    Assert.ok(diff.changes.some((change) => change.baseApiId?.includes("similarName") && !change.authoritative))
-    Assert.ok(
+    assert(diff.changes.some((change) => change.classification === "parameter-added"))
+    assert(diff.changes.some((change) => change.classification === "return-type-changed"))
+    assert(diff.changes.some((change) => change.baseApiId?.includes("similarName") && !change.authoritative))
+    assert(
       diff.changes.some((change) =>
         change.classification === "api-removed" && change.baseApiId?.includes("similarName")
       )
     )
-    Assert.ok(
+    assert(
       diff.changes.some((change) => change.classification === "api-added" && change.headApiId?.includes("similarNames"))
     )
     const report = renderMarkdownReport(diff)
-    Assert.ok(report.includes("Suggested replacements for removed APIs"))
-    Assert.ok(report.includes(base.sha))
-    Assert.equals(diff, diffSnapshots(base, head))
+    assert(report.includes("Suggested replacements for removed APIs"))
+    assert(report.includes(base.sha))
+    assert.deepStrictEqual(diff, diffSnapshots(base, head))
   })
 
   it("suggests replacements across modules and preserves class facets", () => {
@@ -216,21 +215,21 @@ describe("snapshot diff", () => {
       snapshot("b", [contextServiceType, contextServiceValue, layerMapService])
     )
     const suggestions = diff.changes.filter((change) => !change.authoritative)
-    Assert.ok(suggestions.some((change) =>
+    assert(suggestions.some((change) =>
       change.baseApiId === "effect/Effect#Service#value" &&
       change.headApiId === "effect/Context#Service#value"
     ))
-    Assert.ok(suggestions.some((change) =>
+    assert(suggestions.some((change) =>
       change.baseApiId === "effect/Context#Tag#type" &&
       change.headApiId === "effect/Context#Service#type"
     ))
-    Assert.ok(suggestions.some((change) =>
+    assert(suggestions.some((change) =>
       change.baseApiId === "effect/Context#Tag#value" &&
       change.headApiId === "effect/Context#Service#value"
     ))
-    Assert.ok(!suggestions.some((change) => change.headApiId === "effect/LayerMap#Service#value"))
-    Assert.strictEquals(diff.changes.filter((change) => change.classification === "api-removed").length, 3)
-    Assert.strictEquals(diff.changes.filter((change) => change.classification === "api-added").length, 3)
+    assert(!suggestions.some((change) => change.headApiId === "effect/LayerMap#Service#value"))
+    assert.strictEqual(diff.changes.filter((change) => change.classification === "api-removed").length, 3)
+    assert.strictEqual(diff.changes.filter((change) => change.classification === "api-added").length, 3)
   })
 
   it("classifies overload and parameter reordering", () => {
@@ -251,7 +250,7 @@ describe("snapshot diff", () => {
       snapshot("a", [before]),
       snapshot("b", [after])
     )
-    Assert.ok(diff.changes.some((change) => change.classification === "parameter-reordered"))
+    assert(diff.changes.some((change) => change.classification === "parameter-reordered"))
   })
 
   it("groups package and module changes by their delta names", () => {
@@ -278,8 +277,8 @@ describe("snapshot diff", () => {
         ]
       } satisfies ApiDiff
     )
-    Assert.ok(report.includes("| @effect/old | @effect/old | 1 |"))
-    Assert.ok(report.includes("| stable | effect/New | 1 |"))
-    Assert.ok(!report.includes("<package>"))
+    assert(report.includes("| @effect/old | @effect/old | 1 |"))
+    assert(report.includes("| stable | effect/New | 1 |"))
+    assert(!report.includes("<package>"))
   })
 })

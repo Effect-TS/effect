@@ -1,4 +1,4 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import * as McpProtocol from "effect/ai/McpProtocol"
 import * as McpSchema from "effect/ai/McpSchema"
 import * as McpServer from "effect/ai/McpServer"
@@ -9,7 +9,6 @@ import * as Base64 from "effect/encoding/Base64"
 import * as HttpRouter from "effect/http/HttpRouter"
 import * as Layer from "effect/Layer"
 import * as Schema from "effect/Schema"
-import { Assert } from "effect/testing"
 import * as BaseProtocolTest from "./McpConformance/BaseProtocolTest.ts"
 import * as CompletionTest from "./McpConformance/CompletionTest.ts"
 import * as LoggingTest from "./McpConformance/LoggingTest.ts"
@@ -88,10 +87,10 @@ it.layer(testLayer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
         const test = yield* McpConformance
         const discovered = yield* test.initialize({ server: "features" })
 
-        Assert.strictEquals(discovered.response.status, 200)
-        Assert.isNull(discovered.sessionId)
-        Assert.strictEquals(discovered.message.result.protocolVersion, protocol.protocolVersion)
-        Assert.strictEquals(discovered.message.result.instructions, "Follow the test server instructions.")
+        assert.strictEqual(discovered.response.status, 200)
+        assert.isNull(discovered.sessionId)
+        assert.strictEqual(discovered.message.result.protocolVersion, protocol.protocolVersion)
+        assert.strictEqual(discovered.message.result.instructions, "Follow the test server instructions.")
       }))
 
     // Modern extension settings are JSON objects; legacy-only scalar settings must not break discovery.
@@ -113,11 +112,11 @@ it.layer(testLayer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
           }
         }))
         const response = yield* harness.post(request("discovery", "server/discover"), headers("server/discover"))
-        Assert.strictEquals(response.status, 200)
+        assert.strictEqual(response.status, 200)
         const message = Schema.decodeUnknownSync(Schema.Struct({ result: Schema.JsonObject }))(
           yield* readMcpHttpResponse(response)
         )
-        Assert.equals(message.result.capabilities, { completions: {}, logging: {}, extensions })
+        assert.deepStrictEqual(message.result.capabilities, { completions: {}, logging: {}, extensions })
       }))
 
     it.effect("should serve independent requests when no discovery or session exists", () =>
@@ -129,9 +128,9 @@ it.layer(testLayer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
           "Mcp-Session-Id": "ignored-modern-session"
         })
 
-        Assert.strictEquals(first.status, 200)
-        Assert.strictEquals(second.status, 200)
-        Assert.isNull(first.headers.get("Mcp-Session-Id"))
+        assert.strictEqual(first.status, 200)
+        assert.strictEqual(second.status, 200)
+        assert.isNull(first.headers.get("Mcp-Session-Id"))
       }))
 
     it.effect("should return method not found when the removed initialize method is requested", () =>
@@ -140,8 +139,8 @@ it.layer(testLayer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
         const response = yield* test.post(request(10, "initialize"), headers("initialize"))
         const message = yield* decodeError(response)
 
-        Assert.strictEquals(response.status, 404)
-        Assert.strictEquals(message.error.code, McpSchema.METHOD_NOT_FOUND_ERROR_CODE)
+        assert.strictEqual(response.status, 404)
+        assert.strictEqual(message.error.code, McpSchema.METHOD_NOT_FOUND_ERROR_CODE)
       }))
 
     it.effect("should accept cancellation notifications without request metadata", () =>
@@ -153,8 +152,8 @@ it.layer(testLayer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
           params: { requestId: "already-complete" }
         }, headers("notifications/cancelled"))
 
-        Assert.strictEquals(response.status, 202)
-        Assert.strictEquals(yield* Effect.promise(() => response.text()), "")
+        assert.strictEqual(response.status, 202)
+        assert.strictEqual(yield* Effect.promise(() => response.text()), "")
       }))
   })
 
@@ -179,10 +178,10 @@ it.layer(testLayer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
         ]
         for (const body of cases) {
           const response = yield* test.post(body)
-          Assert.strictEquals(response.status, 400, body.id)
+          assert.strictEqual(response.status, 400, body.id)
           const error = yield* decodeError(response)
-          Assert.strictEquals(error.id, body.id)
-          Assert.strictEquals(error.error.code, McpSchema.HEADER_MISMATCH_ERROR_CODE)
+          assert.strictEqual(error.id, body.id)
+          assert.strictEqual(error.error.code, McpSchema.HEADER_MISMATCH_ERROR_CODE)
         }
       }))
 
@@ -206,13 +205,13 @@ it.layer(testLayer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
             }
           })
           if (header === undefined || header === "us") {
-            Assert.strictEquals((yield* test.observations).toolInvocations, 0)
-            Assert.strictEquals(response.status, 400)
+            assert.strictEqual((yield* test.observations).toolInvocations, 0)
+            assert.strictEqual(response.status, 400)
             const error = yield* decodeError(response)
-            Assert.strictEquals(error.error.code, McpSchema.HEADER_MISMATCH_ERROR_CODE)
+            assert.strictEqual(error.error.code, McpSchema.HEADER_MISMATCH_ERROR_CODE)
           } else {
-            Assert.strictEquals((yield* test.observations).toolInvocations, 1)
-            Assert.strictEquals(response.status, 200)
+            assert.strictEqual((yield* test.observations).toolInvocations, 1)
+            assert.strictEqual(response.status, 200)
           }
         }
       }))
@@ -262,28 +261,28 @@ it.layer(testLayer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
 
         for (const header of [undefined, "us"]) {
           const response = yield* send(header)
-          Assert.strictEquals(response.status, 200)
+          assert.strictEqual(response.status, 200)
           const error = yield* decodeError(response)
-          Assert.strictEquals(error.id, "visibility")
-          Assert.strictEquals(error.error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
-          Assert.strictEquals(error.error.message, "Tool 'SecretTool' not found")
-          Assert.strictEquals(state.invocations, 0)
+          assert.strictEqual(error.id, "visibility")
+          assert.strictEqual(error.error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
+          assert.strictEqual(error.error.message, "Tool 'SecretTool' not found")
+          assert.strictEqual(state.invocations, 0)
         }
 
         state.visible = true
         const mismatched = yield* send("us")
-        Assert.strictEquals(mismatched.status, 400)
+        assert.strictEqual(mismatched.status, 400)
         const error = yield* decodeError(mismatched)
-        Assert.strictEquals(error.error.code, McpSchema.HEADER_MISMATCH_ERROR_CODE)
-        Assert.strictEquals(state.invocations, 0)
+        assert.strictEqual(error.error.code, McpSchema.HEADER_MISMATCH_ERROR_CODE)
+        assert.strictEqual(state.invocations, 0)
 
         const allowed = yield* send("eu")
-        Assert.strictEquals(allowed.status, 200)
+        assert.strictEqual(allowed.status, 200)
         const result = Schema.decodeUnknownSync(Schema.Struct({ result: McpSchema.CallToolResult }))(
           yield* readMcpHttpResponse(allowed)
         )
-        Assert.equals(result.result.content, [{ type: "text", text: "allowed" }])
-        Assert.strictEquals(state.invocations, 1)
+        assert.deepStrictEqual(result.result.content, [{ type: "text", text: "allowed" }])
+        assert.strictEqual(state.invocations, 1)
       }))
 
     // SEP-2567: https://modelcontextprotocol.io/seps/2567-remove-sessions
@@ -305,10 +304,10 @@ it.layer(testLayer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
           })
         }))(response.result)
 
-        Assert.equals(result.supportedVersions, ["2026-07-28"])
-        Assert.equals(result.capabilities, { completions: {}, logging: {} })
-        Assert.strictEquals(result.ttlMs, 0)
-        Assert.equals(result._meta["io.modelcontextprotocol/serverInfo"], {
+        assert.deepStrictEqual(result.supportedVersions, ["2026-07-28"])
+        assert.deepStrictEqual(result.capabilities, { completions: {}, logging: {} })
+        assert.strictEqual(result.ttlMs, 0)
+        assert.deepStrictEqual(result._meta["io.modelcontextprotocol/serverInfo"], {
           name: "McpConformance",
           version: "1.0.0"
         })
@@ -325,7 +324,7 @@ it.layer(testLayer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
 
         for (const [index, [method, params, name]] of cases.entries()) {
           const response = yield* test.post(request(index + 1, method, params), headers(method, name))
-          Assert.strictEquals(response.status, 200)
+          assert.strictEqual(response.status, 200)
         }
 
         const encodedName = `=?base64?${Base64.encode("file:///conformance.txt")}?=`
@@ -333,7 +332,7 @@ it.layer(testLayer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
           request(4, "resources/read", { uri: "file:///conformance.txt" }),
           headers("resources/read", encodedName)
         )
-        Assert.strictEquals(encoded.status, 200)
+        assert.strictEqual(encoded.status, 200)
       }))
 
     // Conformance: http-header-validation
@@ -346,7 +345,7 @@ it.layer(testLayer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
           { ...headers("tools/call", "HeaderTool"), "Mcp-Param-region": value }
         )
 
-        Assert.strictEquals(response.status, 200)
+        assert.strictEqual(response.status, 200)
       }))
 
     it.effect("should reject routing headers when they are missing, malformed, or mismatched", () =>
@@ -371,9 +370,9 @@ it.layer(testLayer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
         for (const [body, requestHeaders] of cases) {
           const response = yield* test.post(body, requestHeaders)
           const error = yield* decodeError(response)
-          Assert.strictEquals(response.status, 400)
-          Assert.strictEquals(error.id, body.id)
-          Assert.strictEquals(error.error.code, McpSchema.HEADER_MISMATCH_ERROR_CODE)
+          assert.strictEqual(response.status, 400)
+          assert.strictEqual(error.id, body.id)
+          assert.strictEqual(error.error.code, McpSchema.HEADER_MISMATCH_ERROR_CODE)
         }
       }))
 
@@ -395,10 +394,10 @@ it.layer(testLayer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
         })
         const error = yield* decodeError(response)
 
-        Assert.strictEquals(response.status, 400)
-        Assert.strictEquals(error.id, 5)
-        Assert.strictEquals(error.error.code, -32022)
-        Assert.equals(error.error.data, {
+        assert.strictEqual(response.status, 400)
+        assert.strictEqual(error.id, 5)
+        assert.strictEqual(error.error.code, -32022)
+        assert.deepStrictEqual(error.error.data, {
           supported: ["2026-07-28"],
           requested: "2099-01-01"
         })
@@ -421,9 +420,9 @@ it.layer(testLayer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
           const id = index + 6
           const response = yield* test.post(request(id, method), headers(method))
           const error = yield* decodeError(response)
-          Assert.strictEquals(response.status, 404, method)
-          Assert.strictEquals(error.id, id, method)
-          Assert.strictEquals(error.error.code, McpSchema.METHOD_NOT_FOUND_ERROR_CODE, method)
+          assert.strictEqual(response.status, 404, method)
+          assert.strictEqual(error.id, id, method)
+          assert.strictEqual(error.error.code, McpSchema.METHOD_NOT_FOUND_ERROR_CODE, method)
         }
       }))
   })
@@ -455,9 +454,9 @@ it.layer(testLayer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
         for (const requestBody of cases) {
           const response = yield* test.post(requestBody, headers("tools/list"))
           const error = yield* decodeError(response)
-          Assert.strictEquals(response.status, 400)
-          Assert.strictEquals(error.id, body.id)
-          Assert.strictEquals(error.error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
+          assert.strictEqual(response.status, 400)
+          assert.strictEqual(error.id, body.id)
+          assert.strictEqual(error.error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
         }
       }))
 
@@ -475,7 +474,7 @@ it.layer(testLayer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
           }
         }, headers("tools/list"))
 
-        Assert.strictEquals(response.status, 200)
+        assert.strictEqual(response.status, 200)
       }))
 
     it.effect("should preserve caller metadata alongside authoritative protocol facts", () =>
@@ -500,14 +499,14 @@ it.layer(testLayer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
           JSON.parse(result.content[0].text)
         )
 
-        Assert.strictEquals(observed.sentinel, "preserved")
-        Assert.strictEquals(observed["io.modelcontextprotocol/protocolVersion"], protocol.protocolVersion)
-        Assert.equals(observed["io.modelcontextprotocol/clientCapabilities"], {
+        assert.strictEqual(observed.sentinel, "preserved")
+        assert.strictEqual(observed["io.modelcontextprotocol/protocolVersion"], protocol.protocolVersion)
+        assert.deepStrictEqual(observed["io.modelcontextprotocol/clientCapabilities"], {
           elicitation: { form: {} },
           roots: {},
           sampling: {}
         })
-        Assert.equals(observed["io.modelcontextprotocol/clientInfo"], {
+        assert.deepStrictEqual(observed["io.modelcontextprotocol/clientInfo"], {
           name: "McpConformanceClient",
           version: "1.0.0"
         })
@@ -526,8 +525,8 @@ it.layer(testLayer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
         )
         const error = yield* decodeError(response)
 
-        Assert.strictEquals(error.error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
-        Assert.equals(error.error.data, { uri })
+        assert.strictEqual(error.error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
+        assert.deepStrictEqual(error.error.data, { uri })
       }))
 
     // SEP-2322 requires every successful result to declare its result type.
@@ -552,10 +551,10 @@ it.layer(testLayer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
             method,
             params
           })
-          Assert.strictEquals(response.status, 200, method)
+          assert.strictEqual(response.status, 200, method)
           const body = yield* Effect.promise<unknown>(() => response.json())
-          Assert.isObject(body, method)
-          Assert.hasProperty(body, "result", method)
+          assert.isObject(body, method)
+          assert.property(body, "result", method)
           const result = Schema.decodeUnknownSync(Schema.Struct({
             resultType: Schema.Literal("complete"),
             ttlMs: Schema.Int,
@@ -568,11 +567,11 @@ it.layer(testLayer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
             })
           }))((body as { result: unknown }).result)
 
-          Assert.equals({ ttlMs: result.ttlMs, cacheScope: result.cacheScope }, {
+          assert.deepStrictEqual({ ttlMs: result.ttlMs, cacheScope: result.cacheScope }, {
             ttlMs: 0,
             cacheScope: "private"
           }, method)
-          Assert.equals(result._meta["io.modelcontextprotocol/serverInfo"], {
+          assert.deepStrictEqual(result._meta["io.modelcontextprotocol/serverInfo"], {
             name: "McpConformance",
             version: "1.0.0"
           })
@@ -610,9 +609,9 @@ it.layer(testLayer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
         })
 
         const resources = yield* list("resources/list")
-        Assert.equals(resources.resources, [{ uri: "file:///readme", name: "Readme", annotations: {} }])
+        assert.deepStrictEqual(resources.resources, [{ uri: "file:///readme", name: "Readme", annotations: {} }])
         const templates = yield* list("resources/templates/list")
-        Assert.equals(templates.resourceTemplates, [
+        assert.deepStrictEqual(templates.resourceTemplates, [
           { uriTemplate: "file:///notes/{param0}", name: "Notes", annotations: {} }
         ])
       }))
@@ -653,15 +652,15 @@ it.layer(testLayer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
         })
 
         const resources = yield* list("resources/list")
-        Assert.equals(resources.resources, [{ uri: "file:///plain", name: "Plain", icons: [icon] }])
+        assert.deepStrictEqual(resources.resources, [{ uri: "file:///plain", name: "Plain", icons: [icon] }])
         const templates = yield* list("resources/templates/list")
-        Assert.equals(templates.resourceTemplates, [{
+        assert.deepStrictEqual(templates.resourceTemplates, [{
           uriTemplate: "file:///plain/{id}",
           name: "PlainTemplate",
           icons: [icon]
         }])
         const prompts = yield* list("prompts/list")
-        Assert.equals(prompts.prompts, [{ name: "PlainPrompt", icons: [icon] }])
+        assert.deepStrictEqual(prompts.prompts, [{ name: "PlainPrompt", icons: [icon] }])
       }))
 
     // SEP-2549 cache hints are server-advertised freshness; omitted families and resource reads keep the stale default.
@@ -717,9 +716,9 @@ it.layer(testLayer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
                 result: Schema.Struct({ ttlMs: Schema.Int, cacheScope: Schema.String })
               }))(body)
               for (const property of ["ttl", "internalOnly"]) {
-                Assert.notHasProperty((body as { readonly result: object }).result, property, `${mode} ${method}`)
+                assert.notProperty((body as { readonly result: object }).result, property, `${mode} ${method}`)
               }
-              Assert.equals(
+              assert.deepStrictEqual(
                 message.result,
                 { ttlMs: ttls[method] ?? 0, cacheScope: "private" },
                 `${mode} ${method}`
@@ -747,8 +746,8 @@ it.layer(testLayer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
               cacheHints: { tools: tools as unknown as McpServer.CacheHint }
             }).pipe(Layer.provide(HttpRouter.layer), Layer.build, Effect.scoped, Effect.flip)
 
-            Assert.strictEquals(error._tag, "IllegalArgumentError", `${mode} ${JSON.stringify(tools)}`)
-            Assert.match(error.message, /cacheHints\.tools/)
+            assert.strictEqual(error._tag, "IllegalArgumentError", `${mode} ${JSON.stringify(tools)}`)
+            assert.match(error.message, /cacheHints\.tools/)
           }
         }
       }))
@@ -788,7 +787,7 @@ it.layer(testLayer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
             })
           }))(message.result)
 
-          Assert.equals(result._meta["io.modelcontextprotocol/serverInfo"], {
+          assert.deepStrictEqual(result._meta["io.modelcontextprotocol/serverInfo"], {
             name: "McpConformance",
             version: "1.0.0"
           })
@@ -815,8 +814,8 @@ it.layer(testLayer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
         })
         const error = yield* decodeError(response)
 
-        Assert.strictEquals(response.status, 200)
-        Assert.strictEquals(error.error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
+        assert.strictEqual(response.status, 200)
+        assert.strictEqual(error.error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
       }))
 
     // https://modelcontextprotocol.io/specification/2026-07-28/client/sampling#tools-in-sampling
@@ -834,9 +833,9 @@ it.layer(testLayer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
           }, { clientCapabilities: { sampling: {} } })
           const error = yield* decodeError(response)
 
-          Assert.strictEquals(response.status, 400)
-          Assert.strictEquals(error.error.code, -32021)
-          Assert.equals(error.error.data, {
+          assert.strictEqual(response.status, 400)
+          assert.strictEqual(error.error.code, -32021)
+          assert.deepStrictEqual(error.error.data, {
             requiredCapabilities: { sampling: { tools: {} } }
           })
         }
@@ -865,7 +864,7 @@ it.layer(testLayer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
           inputRequests: Schema.Record(Schema.String, Schema.Unknown)
         }))(message.result)
 
-        Assert.equals(result.inputRequests.approval, {
+        assert.deepStrictEqual(result.inputRequests.approval, {
           method: "elicitation/create",
           params: {
             message: "Approve the operation",
@@ -896,12 +895,12 @@ it.layer(testLayer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
         }, { clientCapabilities: {} })
         const error = yield* decodeError(response)
 
-        Assert.strictEquals(response.status, 400)
-        Assert.strictEquals(error.error.code, -32021)
+        assert.strictEqual(response.status, 400)
+        assert.strictEqual(error.error.code, -32021)
         const data = Schema.decodeUnknownSync(Schema.Struct({
           requiredCapabilities: Schema.JsonObject
         }))(error.error.data)
-        Assert.equals(data, {
+        assert.deepStrictEqual(data, {
           requiredCapabilities: {
             elicitation: { form: {} },
             sampling: {},
@@ -980,14 +979,14 @@ it.layer(testLayer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
           }, headers("tools/call", "ElicitTool"))
 
         const validResponse = yield* call("valid")
-        Assert.strictEquals(validResponse.status, 200)
+        assert.strictEqual(validResponse.status, 200)
         const validMessage = Schema.decodeUnknownSync(Schema.Struct({
           result: Schema.Struct({
             resultType: Schema.Literal("input_required"),
             inputRequests: Schema.Record(Schema.String, Schema.Unknown)
           })
         }))(yield* readMcpHttpResponse(validResponse))
-        Assert.equals(validMessage.result.inputRequests.choice, {
+        assert.deepStrictEqual(validMessage.result.inputRequests.choice, {
           method: "elicitation/create",
           params: { message: "Pick one", requestedSchema: validRequestedSchema }
         })
@@ -996,7 +995,7 @@ it.layer(testLayer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
           requestedSchema = malformed
           const errorResponse = yield* call(`malformed-${index}`)
           const error = yield* decodeError(errorResponse)
-          Assert.strictEquals(error.error.code, McpSchema.INTERNAL_ERROR_CODE, JSON.stringify(malformed))
+          assert.strictEqual(error.error.code, McpSchema.INTERNAL_ERROR_CODE, JSON.stringify(malformed))
         }
       }))
   })

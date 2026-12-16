@@ -1,6 +1,6 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Arbitrary, Cause, Deferred, Effect, Exit, Fiber, Queue, Random, Schema, SchemaTransformation } from "effect"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 
 const sequence = () => {
   let next = 0
@@ -43,20 +43,20 @@ describe("Arbitrary concurrency", () => {
           yield* Queue.offer(finished, value)
         }))), { runs: 6, concurrency: 3 }))
 
-      Assert.equals(yield* Queue.takeN(started, 3), [0, 1, 2])
+      assert.deepStrictEqual(yield* Queue.takeN(started, 3), [0, 1, 2])
       yield* Deferred.succeed(gates[2], undefined)
-      Assert.strictEquals(yield* Queue.take(finished), 2)
-      Assert.strictEquals(generated, 3)
-      Assert.strictEquals(active, 2)
+      assert.strictEqual(yield* Queue.take(finished), 2)
+      assert.strictEqual(generated, 3)
+      assert.strictEqual(active, 2)
 
       yield* Deferred.succeed(gates[0], undefined)
-      Assert.strictEquals(yield* Queue.take(started), 3)
-      Assert.strictEquals(generated, 4)
+      assert.strictEqual(yield* Queue.take(started), 3)
+      assert.strictEqual(generated, 4)
       yield* Effect.forEach(gates, (gate) => Deferred.succeed(gate, undefined))
-      Assert.equals(yield* Fiber.join(fiber), { _tag: "Passed", runs: 6, discards: 0 })
-      Assert.strictEquals(maximum, 3)
-      Assert.strictEquals(active, 0)
-      Assert.strictEquals(generated, 6)
+      assert.deepStrictEqual(yield* Fiber.join(fiber), { _tag: "Passed", runs: 6, discards: 0 })
+      assert.strictEqual(maximum, 3)
+      assert.strictEqual(active, 0)
+      assert.strictEqual(generated, 6)
     }))
 
   for (const mode of ["pass", "false", "error", "exhaust"] as const) {
@@ -81,13 +81,13 @@ describe("Arbitrary concurrency", () => {
           const sequential = yield* Arbitrary.checkEffect(arbitrary, property, options)
           for (const concurrency of [2, 5, 32]) {
             const concurrent = yield* Arbitrary.checkEffect(arbitrary, property, { ...options, concurrency })
-            Assert.equals(concurrent, sequential, `seed ${seed}, concurrency ${concurrency}`)
+            assert.deepStrictEqual(concurrent, sequential, `seed ${seed}, concurrency ${concurrency}`)
             if (concurrent._tag === "Falsified") {
               const replayed = yield* Arbitrary.checkEffect(arbitrary, property, {
                 replay: concurrent.replay,
                 concurrency: 0
               })
-              Assert.equals(replayed, { ...concurrent, runs: 1, discards: 0 })
+              assert.deepStrictEqual(replayed, { ...concurrent, runs: 1, discards: 0 })
             }
           }
         }
@@ -116,8 +116,8 @@ describe("Arbitrary concurrency", () => {
             yield* Random.next
             return true
           }), { ...options, concurrency })
-        Assert.equals(actual, expected)
-        Assert.equals(result, sequential)
+        assert.deepStrictEqual(actual, expected)
+        assert.deepStrictEqual(result, sequential)
       }
     }))
 
@@ -129,10 +129,10 @@ describe("Arbitrary concurrency", () => {
         if (value === 1) return Deferred.succeed(later, undefined).pipe(Effect.as(false))
         throw new Error("speculative property defect")
       }, { runs: 3, concurrency: 3 })
-      Assert.strictEquals(result._tag, "Falsified")
+      assert.strictEqual(result._tag, "Falsified")
       if (result._tag === "Falsified") {
-        Assert.strictEquals(result.initialInput, 0)
-        Assert.strictEquals(result.runs, 1)
+        assert.strictEqual(result.initialInput, 0)
+        assert.strictEqual(result.runs, 1)
       }
     }))
 
@@ -156,8 +156,8 @@ describe("Arbitrary concurrency", () => {
         concurrency: 3,
         maxShrinks: 0
       })
-      Assert.strictEquals(result._tag, "Falsified")
-      Assert.isTrue(finalized)
+      assert.strictEqual(result._tag, "Falsified")
+      assert.isTrue(finalized)
     }))
 
   it.effect("completes mutually coordinated generator and evaluation cleanup", () =>
@@ -203,13 +203,13 @@ describe("Arbitrary concurrency", () => {
         yield* Deferred.await(evaluating)
         yield* TestClock.adjust("1 second")
         const result = yield* Fiber.join(completion)
-        Assert.strictEquals(result._tag, "Some", "check must finish after interrupting both cleanup participants")
+        assert.strictEqual(result._tag, "Some", "check must finish after interrupting both cleanup participants")
         if (result._tag === "Some") {
-          Assert.strictEquals(result.value._tag, "Falsified")
-          if (result.value._tag === "Falsified") Assert.strictEquals(result.value.initialInput, 0)
+          assert.strictEqual(result.value._tag, "Falsified")
+          if (result.value._tag === "Falsified") assert.strictEqual(result.value.initialInput, 0)
         }
-        Assert.isTrue(generationFinalized)
-        Assert.isTrue(evaluationFinalized)
+        assert.isTrue(generationFinalized)
+        assert.isTrue(evaluationFinalized)
       }).pipe(Effect.ensuring(Effect.gen(function*() {
         // Unblock both finalizers if the regression assertion fails, so the test itself can terminate.
         yield* Deferred.succeed(generationFinalizing, undefined)
@@ -231,10 +231,10 @@ describe("Arbitrary concurrency", () => {
           { runs: 3, concurrency: 3 }
         ))
         if (passes) {
-          Assert.equals(exit, Exit.die(defect))
+          assert.deepStrictEqual(exit, Exit.die(defect))
         } else {
-          Assert.isExitSuccess(exit)
-          if (Exit.isSuccess(exit)) Assert.strictEquals(exit.value._tag, "Falsified")
+          assert.isTrue(Exit.isSuccess(exit))
+          if (Exit.isSuccess(exit)) assert.strictEqual(exit.value._tag, "Falsified")
         }
       }))
 
@@ -246,10 +246,10 @@ describe("Arbitrary concurrency", () => {
           { runs: 3, concurrency: 3, maxDiscards: 0, seed: 0 }
         )
         if (passes) {
-          Assert.equals(result, { _tag: "Exhausted", diagnostics: [], runs: 1, discards: 1, seed: 0 })
+          assert.deepStrictEqual(result, { _tag: "Exhausted", diagnostics: [], runs: 1, discards: 1, seed: 0 })
         } else {
-          Assert.strictEquals(result._tag, "Falsified")
-          if (result._tag === "Falsified") Assert.strictEquals(result.discards, 0)
+          assert.strictEqual(result._tag, "Falsified")
+          if (result._tag === "Falsified") assert.strictEqual(result.discards, 0)
         }
       }))
   }
@@ -265,8 +265,8 @@ describe("Arbitrary concurrency", () => {
       const result = yield* Arbitrary.checkEffect(arbitrary, (value) =>
         Effect.gen(function*() {
           if (value === 0) {
-            Assert.strictEquals(active, 0)
-            Assert.strictEquals(finalized, 3)
+            assert.strictEqual(active, 0)
+            assert.strictEqual(finalized, 3)
             shrinks++
             return false
           }
@@ -283,10 +283,10 @@ describe("Arbitrary concurrency", () => {
             finalized++
           })))
         }), { runs: 10, concurrency: 3 })
-      Assert.strictEquals(result._tag, "Falsified")
-      if (result._tag === "Falsified") Assert.strictEquals(result.shrunkInput, 0)
-      Assert.strictEquals(evaluations, 3)
-      Assert.strictEquals(shrinks, 1)
+      assert.strictEqual(result._tag, "Falsified")
+      if (result._tag === "Falsified") assert.strictEqual(result.shrunkInput, 0)
+      assert.strictEqual(evaluations, 3)
+      assert.strictEqual(shrinks, 1)
     }))
 
   it.effect("interrupts and awaits every evaluation when the caller is interrupted", () =>
@@ -303,8 +303,8 @@ describe("Arbitrary concurrency", () => {
         ), { runs: 10, concurrency: 3 }))
       yield* Queue.takeN(started, 3)
       yield* Fiber.interrupt(fiber)
-      Assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(fiber)))
-      Assert.strictEquals(finalized, 3)
+      assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(fiber)))
+      assert.strictEqual(finalized, 3)
     }))
 
   for (const cause of [Cause.die("property defect"), Cause.interrupt(123)]) {
@@ -321,8 +321,8 @@ describe("Arbitrary concurrency", () => {
                 finalized = true
               }))
             ), { runs: 2, concurrency: 2 }))
-        Assert.equals(exit, Exit.failCause(cause))
-        Assert.isTrue(finalized)
+        assert.deepStrictEqual(exit, Exit.failCause(cause))
+        assert.isTrue(finalized)
       }))
   }
 
@@ -334,7 +334,7 @@ describe("Arbitrary concurrency", () => {
         () => Effect.map(Effect.scope, (current) => current === scope),
         { runs: 5, concurrency: 3 }
       )
-      Assert.equals(result, { _tag: "Passed", runs: 5, discards: 0 })
+      assert.deepStrictEqual(result, { _tag: "Passed", runs: 5, discards: 0 })
     }))
 
   it.effect("rejects invalid concurrency before generation", () =>
@@ -346,8 +346,8 @@ describe("Arbitrary concurrency", () => {
       })
       for (const concurrency of [0, -1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
         const exit = yield* Effect.exit(Arbitrary.checkEffect(arbitrary, () => true, { concurrency }))
-        Assert.isTrue(Exit.hasDies(exit))
+        assert.isTrue(Exit.hasDies(exit))
       }
-      Assert.isFalse(generated)
+      assert.isFalse(generated)
     }))
 })

@@ -2,9 +2,8 @@ import * as AppState from "@effect/ui-native/kit/AppState"
 import * as Native from "@effect/ui-native/Native"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
-import { Assert } from "effect/testing"
 import * as Query from "effect/ui/Query"
-import { describe, it } from "vitest"
+import { assert, describe, it } from "vitest"
 import * as FakeDevice from "../utils/FakeDevice.ts"
 
 const setup = (os = "ios") => {
@@ -26,7 +25,7 @@ describe("AppState", () => {
     fake.emit("appStateDidChange", { app_state: "background" })
     fake.emit("appStateDidChange", { app_state: "background" })
     await listener.settle()
-    Assert.equals(listener.values(), ["active", "background"])
+    assert.deepStrictEqual(listener.values(), ["active", "background"])
     await listener.close()
 
     let answer: (e: unknown) => void = () => {}
@@ -36,17 +35,17 @@ describe("AppState", () => {
         getCurrentAppState: (success) => (answer = success)
       }).module
     })
-    Assert.strictEquals(
+    assert.strictEqual(
       await FakeDevice.run(raced.device, AppState.get),
       "active"
     )
     raced.emit("appStateDidChange", { app_state: "background" })
     answer({ app_state: "active" })
-    Assert.strictEquals(
+    assert.strictEqual(
       await FakeDevice.run(raced.device, AppState.get),
       "background"
     )
-    Assert.strictEquals(
+    assert.strictEqual(
       await FakeDevice.run(FakeDevice.make("unknown").device, AppState.get),
       "active"
     )
@@ -66,11 +65,11 @@ describe("AppState", () => {
     fake.emit("appStateFocusChange", false)
     await warnings.settle()
     await focus.settle()
-    Assert.equals(warnings.values(), ["low"])
-    Assert.equals(focus.values(), [false])
+    assert.deepStrictEqual(warnings.values(), ["low"])
+    assert.deepStrictEqual(focus.values(), [false])
     await warnings.close()
     await focus.close()
-    Assert.strictEquals(fake.listening("memoryWarning"), 0)
+    assert.strictEqual(fake.listening("memoryWarning"), 0)
   })
 
   it("feeds Query.Visibility from app state", async () => {
@@ -83,12 +82,12 @@ describe("AppState", () => {
     )
     const seen: Array<boolean> = []
     signal.subscribe((visible) => seen.push(visible))
-    Assert.isTrue(signal.get())
+    assert.isTrue(signal.get())
     fake.emit("appStateDidChange", { app_state: "background" })
-    Assert.isFalse(signal.get())
-    Assert.equals(seen, [false])
+    assert.isFalse(signal.get())
+    assert.deepStrictEqual(seen, [false])
 
-    Assert.isTrue(
+    assert.isTrue(
       await Effect.runPromise(
         Effect.provide(
           Query.Visibility.useSync((s) => s.get()),

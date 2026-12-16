@@ -1,4 +1,4 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import type * as McpProtocol from "effect/ai/McpProtocol"
 import * as McpSchema from "effect/ai/McpSchema"
 import * as McpServer from "effect/ai/McpServer"
@@ -6,7 +6,6 @@ import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as Schema from "effect/Schema"
-import { Assert } from "effect/testing"
 import { makeHttpHarness } from "../TestUtils/McpHttpHarness.ts"
 import { readMcpHttpResponse } from "../TestUtils/McpHttpResponse.ts"
 import { makeServerLayer } from "../TestUtils/McpServerLayer.ts"
@@ -86,19 +85,19 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
               })
               const message = yield* readMcpHttpResponse(response)
               if (supported) {
-                Assert.strictEquals(response.status, 200)
+                assert.strictEqual(response.status, 200)
                 const result = Schema.decodeUnknownSync(Schema.Struct({
                   result: Schema.Struct({ resultType: Schema.String, inputRequests: Schema.JsonObject })
                 }))(message).result
-                Assert.strictEquals(result.resultType, "input_required")
-                Assert.equals(result.inputRequests, { sample })
+                assert.strictEqual(result.resultType, "input_required")
+                assert.deepStrictEqual(result.inputRequests, { sample })
               } else {
-                Assert.strictEquals(response.status, 400)
+                assert.strictEqual(response.status, 400)
                 const error = Schema.decodeUnknownSync(Schema.Struct({
                   error: Schema.Struct({ code: Schema.Number, data: Schema.JsonObject })
                 }))(message).error
-                Assert.strictEquals(error.code, -32021)
-                Assert.equals(error.data, { requiredCapabilities: { sampling: { context: {} } } })
+                assert.strictEqual(error.code, -32021)
+                assert.deepStrictEqual(error.data, { requiredCapabilities: { sampling: { context: {} } } })
               }
             }
           }
@@ -123,7 +122,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
               }))(message.result)
             )
           )
-          Assert.equals(first.inputRequests.userContext, {
+          assert.deepStrictEqual(first.inputRequests.userContext, {
             method: "elicitation/create",
             params: {
               message: "What context should the prompt use?",
@@ -161,7 +160,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
               }))(message.result)
             )
           )
-          Assert.equals(completed.messages, [{
+          assert.deepStrictEqual(completed.messages, [{
             role: "user",
             content: { type: "text", text: "Prompt completed" }
           }])
@@ -180,9 +179,9 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
           }, { clientCapabilities: {} })
           const error = yield* test.decodeError(response)
 
-          Assert.strictEquals(response.status, 400)
-          Assert.strictEquals(error.error.code, -32021)
-          Assert.equals(error.error.data, {
+          assert.strictEqual(response.status, 400)
+          assert.strictEqual(error.error.code, -32021)
+          assert.deepStrictEqual(error.error.data, {
             requiredCapabilities: { elicitation: { form: {} } }
           })
         }))
@@ -203,8 +202,8 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
             Effect.flatMap((message) => decodeInputRequired(message.result))
           )
 
-          Assert.strictEquals(first.requestState, mrtrRequestState)
-          Assert.equals(first.inputRequests, {
+          assert.strictEqual(first.requestState, mrtrRequestState)
+          assert.deepStrictEqual(first.inputRequests, {
             approval: {
               method: "elicitation/create",
               params: {
@@ -252,8 +251,8 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
           )
 
           const content = completed.content[0]
-          Assert.defined(content)
-          Assert.equals(JSON.parse(content.text), {
+          assert.isDefined(content)
+          assert.deepStrictEqual(JSON.parse(content.text), {
             approval: { approved: true },
             sample: {
               role: "assistant",
@@ -285,8 +284,8 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
             )
           )
 
-          Assert.strictEquals(result.requestState, mrtrRequestState)
-          Assert.isUndefined(result.inputRequests)
+          assert.strictEqual(result.requestState, mrtrRequestState)
+          assert.isUndefined(result.inputRequests)
         }))
 
       it.effect("should remain input-required when continuation keys or request state do not match", () =>
@@ -318,7 +317,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
             const result = yield* test.decodeResult(response).pipe(
               Effect.flatMap((message) => decodeInputRequired(message.result))
             )
-            Assert.strictEquals(result.requestState, mrtrRequestState)
+            assert.strictEqual(result.requestState, mrtrRequestState)
           }
         }))
 
@@ -344,7 +343,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
               }
             })
             const error = yield* test.decodeError(response)
-            Assert.strictEquals(error.error.code, -32602)
+            assert.strictEqual(error.error.code, -32602)
           }
         }))
     })

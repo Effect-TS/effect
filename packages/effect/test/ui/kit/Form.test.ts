@@ -1,6 +1,5 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Assert } from "effect/testing"
 import { Component, View } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Form } from "effect/ui/kit"
@@ -44,13 +43,16 @@ describe("Form", () => {
 
   it("the root is a form with the browser's checks off, whatever the consumer set, and takes no other tag", () => {
     const form = Story.parts(Form, { model: {}, props: {} })
-    Assert.equals(
+    assert.deepStrictEqual(
       View.build(
         form.root(h.form.class("signup").attr("novalidate", "stale")),
         []
       ).attrs,
       { class: "signup", novalidate: "" }
     )
-    Assert.match(Assert.throws(() => form.root(h.div as any), Error).message, /a part for <form> was given <div>/)
+    assert.throws(
+      () => form.root(h.div as any),
+      /a part for <form> was given <div>/
+    )
   })
 })

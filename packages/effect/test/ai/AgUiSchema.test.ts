@@ -1,7 +1,6 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Schema } from "effect"
 import { AgUiSchema } from "effect/ai"
-import { Assert } from "effect/testing"
 
 const decodeInput = Schema.decodeUnknownExit(AgUiSchema.RunAgentInput)
 
@@ -25,8 +24,8 @@ describe("AgUiSchema", () => {
         }
       ]))
 
-      Assert.strictEquals(exit._tag, "Success")
-      Assert.equals(
+      assert.strictEqual(exit._tag, "Success")
+      assert.deepStrictEqual(
         exit._tag === "Success" ? exit.value.messages : undefined,
         [{ id: "2", role: "user", content: [{ type: "text", text: "Hi" }] }]
       )
@@ -48,16 +47,16 @@ describe("AgUiSchema", () => {
         ]
       })
 
-      Assert.strictEquals(exit._tag, "Success")
+      assert.strictEqual(exit._tag, "Success")
       if (exit._tag !== "Success") return
-      Assert.equals(exit.value.messages, [{
+      assert.deepStrictEqual(exit.value.messages, [{
         id: "1",
         role: "assistant",
         toolCalls: [{ id: "call-1", type: "function", function: { name: "GetWeather", arguments: "{}" } }]
       }])
-      Assert.equals(exit.value.resume, [{ interruptId: "interrupt-2", status: "resolved" }])
+      assert.deepStrictEqual(exit.value.resume, [{ interruptId: "interrupt-2", status: "resolved" }])
 
-      Assert.strictEquals(decodeInput({ ...input([]), resume: [{ status: "resolved" }] })._tag, "Failure")
+      assert.strictEqual(decodeInput({ ...input([]), resume: [{ status: "resolved" }] })._tag, "Failure")
     })
 
     it("rejects a malformed recognised union member", () => {
@@ -71,7 +70,7 @@ describe("AgUiSchema", () => {
       for (const content of malformedContents) {
         const exit = decodeInput(input([{ id: "1", role: "user", content }]))
 
-        Assert.strictEquals(exit._tag, "Failure", JSON.stringify(content))
+        assert.strictEqual(exit._tag, "Failure", JSON.stringify(content))
       }
     })
   })

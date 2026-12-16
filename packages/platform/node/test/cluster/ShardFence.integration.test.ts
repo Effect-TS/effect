@@ -1,5 +1,5 @@
 import { NodeCrypto } from "@effect/platform-node"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Clock, Context, Deferred, Effect, Fiber, Latch, Layer, Option, Schema } from "effect"
 import {
   ClusterError,
@@ -19,7 +19,7 @@ import {
 } from "effect/cluster"
 import { Rpc } from "effect/rpc"
 import { SqlClient } from "effect/sql"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 import { PgContainer } from "../fixtures/pg-utils.ts"
 
 const Hold = Entity.make("Hold", [
@@ -157,14 +157,14 @@ const staleOwnerTest = Effect.fnUntraced(
     )
     // An unfenced write lands within milliseconds of the handler returning.
     const stale = yield* waitFor(storedExit).pipe(Effect.timeoutOption(2000))
-    Assert.isNone(stale, "the stale owner stored its reply")
+    assert.isTrue(Option.isNone(stale), "the stale owner stored its reply")
 
     yield* probeB.gate.open
     const reply = yield* waitFor(storedExit).pipe(
       Effect.timeoutOrElse({ duration: 10_000, orElse: () => Effect.die("runner B never stored its reply") })
     )
-    Assert.ok(reply._tag === "WithExit")
-    Assert.equals(reply.exit, { _tag: "Success", value: "5678" })
+    assert(reply._tag === "WithExit")
+    assert.deepStrictEqual(reply.exit, { _tag: "Success", value: "5678" })
 
     // Resume A so it can shut down. It may legitimately own the shard again
     // from here, so nothing about it is asserted.
@@ -227,7 +227,7 @@ const resetOverlap = Effect.fnUntraced(
     yield* probe.gate.open
     yield* readerAdvanced.await
     const reply = yield* Fiber.join(caller).pipe(Effect.timeoutOption(3000))
-    Assert.equals(reply, Option.some("1234"))
+    assert.deepStrictEqual(reply, Option.some("1234"))
   },
   Effect.scoped,
   Effect.provide(PgContainer.layerClientDatabase),

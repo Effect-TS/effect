@@ -1,7 +1,7 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Cause, Effect, Exit, Layer, Option, Schema } from "effect"
 import { PersistedQueue } from "effect/persistence"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 import { DurableQueue, Workflow, WorkflowEngine } from "effect/workflow"
 
 const PersistedQueueLayer = PersistedQueue.layer.pipe(
@@ -58,8 +58,8 @@ describe("DurableQueue", () => {
       const executionId = yield* SuccessWorkflow.execute({ id: "success", value: 41 }, { discard: true })
       const polled = yield* pollUntilComplete(SuccessWorkflow.poll(executionId))
 
-      Assert.ok(Option.isSome(polled) && polled.value._tag === "Complete" && Exit.isSuccess(polled.value.exit))
-      Assert.strictEquals(polled.value.exit.value, 42)
+      assert(Option.isSome(polled) && polled.value._tag === "Complete" && Exit.isSuccess(polled.value.exit))
+      assert.strictEqual(polled.value.exit.value, 42)
     }).pipe(Effect.provide(SuccessLayer)))
 
   const FailureQueue = DurableQueue.make({
@@ -97,8 +97,8 @@ describe("DurableQueue", () => {
       const executionId = yield* FailureWorkflow.execute({ id: "failure" }, { discard: true })
       const polled = yield* pollUntilComplete(FailureWorkflow.poll(executionId))
 
-      Assert.ok(Option.isSome(polled) && polled.value._tag === "Complete" && Exit.isFailure(polled.value.exit))
+      assert(Option.isSome(polled) && polled.value._tag === "Complete" && Exit.isFailure(polled.value.exit))
       const failure = polled.value.exit.cause.reasons.find(Cause.isFailReason)
-      Assert.strictEquals(failure?.error, "boom")
+      assert.strictEqual(failure?.error, "boom")
     }).pipe(Effect.provide(FailureLayer)))
 })

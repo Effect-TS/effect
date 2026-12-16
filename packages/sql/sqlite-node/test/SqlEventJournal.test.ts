@@ -1,6 +1,6 @@
 import { NodeFileSystem } from "@effect/platform-node"
 import { SqliteClient } from "@effect/sql-sqlite-node"
-import { describe, it, vi } from "@effect/vitest"
+import { assert, describe, it, vi } from "@effect/vitest"
 import { Array as Arr, Effect, Exit, FileSystem, Layer, Option, PubSub, Queue, Schema } from "effect"
 import * as ConflictsTest from "effect-test/eventlog/EventJournalConflictsTest"
 import * as EventGroup from "effect/eventlog/EventGroup"
@@ -13,7 +13,7 @@ import { Reactivity } from "effect/reactivity"
 import * as SqlClient from "effect/sql/SqlClient"
 import * as SqlError from "effect/sql/SqlError"
 import * as Statement from "effect/sql/Statement"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 
 const makeJournal = Effect.gen(function*() {
   const sql = yield* SqliteClient.make({ filename: ":memory:" })
@@ -121,7 +121,7 @@ describe("SqlEventJournal", { concurrent: false }, () => {
           })
       })
 
-      Assert.equals({
+      assert.deepStrictEqual({
         handled,
         stored: (yield* journal.entries).map((entry) => entry.idString),
         nextSequence: yield* journal.nextRemoteSequence(remoteId)
@@ -157,7 +157,7 @@ describe("SqlEventJournal", { concurrent: false }, () => {
         effect
       })
 
-      Assert.equals({
+      assert.deepStrictEqual({
         handled,
         stored: (yield* journal.entries).map((entry) => entry.idString),
         nextSequence: yield* journal.nextRemoteSequence(remoteId)
@@ -190,8 +190,8 @@ describe("SqlEventJournal", { concurrent: false }, () => {
         first.id.slice() as EventJournal.EntryId,
         second.id.slice() as EventJournal.EntryId
       ])
-      Assert.equals(found, [second, undefined, first, second])
-      Assert.equals(yield* journal.entriesById([]), [])
+      assert.deepStrictEqual(found, [second, undefined, first, second])
+      assert.deepStrictEqual(yield* journal.entriesById([]), [])
     }))
 
   it.effect("replay invalidation observes committed entries from another connection", () =>
@@ -223,7 +223,7 @@ describe("SqlEventJournal", { concurrent: false }, () => {
       )
       const reactivity = yield* Reactivity.Reactivity
       const results = yield* reactivity.query(["users"], readJournal.entries)
-      Assert.equals(yield* Queue.take(results), [])
+      assert.deepStrictEqual(yield* Queue.take(results), [])
       const entry = new EventJournal.Entry({
         id: EventJournal.makeEntryIdUnsafe(),
         event: "UserCreated",
@@ -240,7 +240,7 @@ describe("SqlEventJournal", { concurrent: false }, () => {
           write: () => Effect.void,
           whenAuthenticated: (effect) => effect
         }))
-        Assert.equals((yield* Queue.take(results)).map((entry) => entry.idString), [entry.idString])
+        assert.deepStrictEqual((yield* Queue.take(results)).map((entry) => entry.idString), [entry.idString])
       }).pipe(Effect.provide(layer))
     }).pipe(Effect.provide([NodeFileSystem.layer, Reactivity.layer])))
 
@@ -254,7 +254,7 @@ describe("SqlEventJournal", { concurrent: false }, () => {
       const millis = EventJournal.entryIdMillis(EventJournal.makeEntryIdUnsafe()) + 60_000
       const imported = yield* Effect.promise(() => importFromOtherProcess(filename, millis))
       const [local] = yield* journal.writeMany({ entries: [localEntry("key")], effect: Effect.succeed })
-      Assert.strictEquals(EventJournal.EntryIdOrder(imported, local.id), -1)
+      assert.strictEqual(EventJournal.EntryIdOrder(imported, local.id), -1)
     }).pipe(Effect.provide([NodeFileSystem.layer, Reactivity.layer])))
 
   it("keeps local writes working after an enclosing transaction rolls back an import at the maximum timestamp and a write after it", async () => {
@@ -285,9 +285,9 @@ describe("SqlEventJournal", { concurrent: false }, () => {
         return { rolledBack, written, entries: (yield* journal.entries).map((entry) => entry.idString) }
       }).pipe(Effect.scoped, Effect.provide(Reactivity.layer))
     )
-    Assert.strictEquals(rolledBack._tag, "Failure")
-    if (written._tag === "Failure") return Assert.fail("the local write failed after the import was rolled back")
-    Assert.equals(entries, [written.value.idString])
+    assert.strictEqual(rolledBack._tag, "Failure")
+    if (written._tag === "Failure") return assert.fail("the local write failed after the import was rolled back")
+    assert.deepStrictEqual(entries, [written.value.idString])
   })
 
   it.effect("orders a local write after an import earlier in the same transaction", () =>
@@ -311,7 +311,7 @@ describe("SqlEventJournal", { concurrent: false }, () => {
         Effect.andThen(journal.write({ ...localEntry("key"), effect: Effect.succeed })),
         sql.withTransaction
       )
-      Assert.strictEquals(EventJournal.EntryIdOrder(remote.id, local.id), -1)
+      assert.strictEqual(EventJournal.EntryIdOrder(remote.id, local.id), -1)
     }).pipe(Effect.provide(Reactivity.layer)))
 
   it.effect("rolls back a failed same-client handler transaction with the journal and redelivers the batch", () =>
@@ -356,7 +356,7 @@ describe("SqlEventJournal", { concurrent: false }, () => {
           journal: Effect.map(journal.entries, (entries) => entries.map((entry) => entry.primaryKey))
         })
       )
-      Assert.equals(yield* Queue.take(results), { projection: [], journal: [] })
+      assert.deepStrictEqual(yield* Queue.take(results), { projection: [], journal: [] })
       const encode = Schema.encodeUnknownEffect(group.events.UserCreated.payloadSchemaBinary)
       const entries: Array<EventJournal.RemoteEntry> = []
       for (const id of ["user-1", "user-2"]) {
@@ -388,7 +388,7 @@ describe("SqlEventJournal", { concurrent: false }, () => {
         const afterFailure = yield* Queue.take(results)
         yield* TestClock.adjust("200 millis")
         const afterRedelivery = yield* Queue.take(results)
-        Assert.equals({ afterFailure, afterRedelivery, attempts }, {
+        assert.deepStrictEqual({ afterFailure, afterRedelivery, attempts }, {
           afterFailure: { projection: [], journal: [] },
           afterRedelivery: { projection: ["user-1", "user-2"], journal: ["user-1", "user-2"] },
           attempts: 2
@@ -420,10 +420,10 @@ describe("SqlEventJournal", { concurrent: false }, () => {
       yield* writeBatch([newer, otherEvent, otherKey])
       yield* writeBatch([older, sameBatch, sameMillis])
 
-      Assert.strictEquals(batches.length, 2)
+      assert.strictEqual(batches.length, 2)
       // Conflicts exclude the incoming batch and other event/key pairs. A
       // stored entry in the same millisecond with a greater id conflicts.
-      Assert.equals(
+      assert.deepStrictEqual(
         batches.map((batch) => batch.map(({ conflicts, entry }) => [entry.idString, conflicts.map((c) => c.idString)])),
         [
           [[newer.idString, []], [otherEvent.idString, []], [otherKey.idString, []]],
@@ -444,7 +444,7 @@ describe("SqlEventJournal", { concurrent: false }, () => {
         sql.unsafe<{ detail: string }>(`EXPLAIN QUERY PLAN ${query}`).pipe(
           Effect.map((rows) => rows.map((row) => row.detail.replace(/INDEX \S+/, "INDEX <index>")))
         )
-      Assert.equals({
+      assert.deepStrictEqual({
         conflicts: yield* plan(
           "SELECT * FROM effect_event_journal WHERE event IN ('a', 'b') AND primary_key IN ('a', 'b') AND timestamp > 0"
         ),
@@ -491,7 +491,7 @@ describe("SqlEventJournal", { concurrent: false }, () => {
       const journal = yield* SqlEventJournal.make().pipe(Effect.provideService(SqlClient.SqlClient, sql))
       const upload = (remoteId: EventJournal.RemoteId) =>
         journal.withRemoteUncommited(remoteId, (entries) => Effect.succeed(entries.map((entry) => entry.idString)))
-      Assert.equals({
+      assert.deepStrictEqual({
         remote: yield* upload(remoteId),
         otherRemote: yield* upload(EventJournal.makeRemoteIdUnsafe())
       }, {
@@ -591,7 +591,7 @@ describe("SqlEventJournal", { concurrent: false }, () => {
         nextA: 2,
         nextB: 4
       }
-      Assert.equals({
+      assert.deepStrictEqual({
         interrupted: Exit.isFailure(interrupted),
         migrated,
         reopened,
@@ -643,7 +643,7 @@ describe("SqlEventJournal", { concurrent: false }, () => {
           })
           const forwarded = yield* upload
           const idle = yield* upload
-          Assert.equals({ failed: Exit.isFailure(failed), retried, next, forwarded, idle }, {
+          assert.deepStrictEqual({ failed: Exit.isFailure(failed), retried, next, forwarded, idle }, {
             failed: true,
             retried: Option.some([a.idString]),
             next: Option.some([b.idString]),
@@ -668,7 +668,7 @@ describe("SqlEventJournal", { concurrent: false }, () => {
             remoteId,
             (entries) => Effect.succeed(entries.map((entry) => entry.idString))
           )
-          Assert.equals(next, Option.some([older.idString]))
+          assert.deepStrictEqual(next, Option.some([older.idString]))
         }))
 
       it.effect("writeMany commits and publishes a batch in order only when its callback succeeds", () =>
@@ -686,7 +686,7 @@ describe("SqlEventJournal", { concurrent: false }, () => {
           }
           const written = yield* journal.writeMany({ entries, effect: Effect.succeed })
           const ids = written.map((entry) => entry.idString)
-          Assert.equals({
+          assert.deepStrictEqual({
             afterFailure,
             keys: written.map((entry) => entry.primaryKey),
             ascending: written.every((entry, i) =>
@@ -732,7 +732,7 @@ describe("SqlEventJournal", { concurrent: false }, () => {
                 })
               )
           }))
-          Assert.isExitFailure(exit)
+          assert.isTrue(Exit.isFailure(exit))
           const afterFailure = {
             entries: (yield* journal.entries).map((entry) => entry.idString),
             sequence: yield* journal.nextRemoteSequence(remoteId)
@@ -746,15 +746,15 @@ describe("SqlEventJournal", { concurrent: false }, () => {
                 for (const { entry } of batch) retried.push(entry.idString)
               })
           })
-          Assert.equals({ afterFailure, retried }, {
+          assert.deepStrictEqual({ afterFailure, retried }, {
             afterFailure: { entries: [stored.idString], sequence: 0 },
             retried: [added.idString]
           })
-          Assert.equals((yield* journal.entries).map((entry) => entry.idString), [
+          assert.deepStrictEqual((yield* journal.entries).map((entry) => entry.idString), [
             stored.idString,
             added.idString
           ])
-          Assert.strictEquals(yield* journal.nextRemoteSequence(remoteId), 2)
+          assert.strictEqual(yield* journal.nextRemoteSequence(remoteId), 2)
         }))
     })
   }
@@ -769,7 +769,7 @@ describe("SqlEventJournal", { concurrent: false }, () => {
         payload: new Uint8Array([1]),
         effect: () => Effect.fail(error)
       }))
-      Assert.strictEquals(actual, error)
+      assert.strictEqual(actual, error)
     }))
 
   it.effect("preserves remote callback error identity", () =>
@@ -785,7 +785,7 @@ describe("SqlEventJournal", { concurrent: false }, () => {
       const actual = yield* Effect.flip(
         journal.withRemoteUncommited(EventJournal.makeRemoteIdUnsafe(), () => Effect.fail(error))
       )
-      Assert.strictEquals(actual, error)
+      assert.strictEqual(actual, error)
     }))
 
   it.effect("commits only after the write callback succeeds", () =>
@@ -798,7 +798,7 @@ describe("SqlEventJournal", { concurrent: false }, () => {
         payload: new Uint8Array([1]),
         effect: () => Effect.fail("callback failed")
       }))
-      Assert.equals(yield* journal.entries, [])
+      assert.deepStrictEqual(yield* journal.entries, [])
     }).pipe(Effect.provide(Reactivity.layer)))
 
   it.effect("writeMany commits a batch over the statement parameter limit", () =>
@@ -808,7 +808,7 @@ describe("SqlEventJournal", { concurrent: false }, () => {
         entries: Arr.makeBy(101, (i) => localEntry(String(i))),
         effect: Effect.succeed
       })
-      Assert.equals(
+      assert.deepStrictEqual(
         (yield* journal.entries).map((entry) => entry.idString),
         written.map((entry) => entry.idString)
       )
@@ -840,7 +840,7 @@ describe("SqlEventJournal", { concurrent: false }, () => {
             )
           })
       })
-      Assert.equals({ batches, nextSequence: yield* journal.nextRemoteSequence(remoteId) }, {
+      assert.deepStrictEqual({ batches, nextSequence: yield* journal.nextRemoteSequence(remoteId) }, {
         batches: [incoming.map((entry, i) => [entry.idString, [newer[i].idString]] as const)],
         nextSequence: 202
       })
@@ -860,9 +860,9 @@ describe("SqlEventJournal", { concurrent: false }, () => {
           })
       })
       const entries = yield* journal.entries
-      Assert.strictEquals(entries.length, 1)
-      Assert.strictEquals(entries[0].event, "UserCreated")
-      Assert.strictEquals(entries[0].createdAtMillis, createdAt)
+      assert.strictEqual(entries.length, 1)
+      assert.strictEqual(entries[0].event, "UserCreated")
+      assert.strictEqual(entries[0].createdAtMillis, createdAt)
     }))
 
   it.effect("writes remote entries and sequences", () =>
@@ -870,7 +870,7 @@ describe("SqlEventJournal", { concurrent: false }, () => {
       const journal = yield* makeJournal
       const remoteId = EventJournal.makeRemoteIdUnsafe()
       const initial = yield* journal.nextRemoteSequence(remoteId)
-      Assert.strictEquals(initial, 0)
+      assert.strictEqual(initial, 0)
 
       const entryA = new EventJournal.Entry({
         id: EventJournal.makeEntryIdUnsafe(),
@@ -898,7 +898,7 @@ describe("SqlEventJournal", { concurrent: false }, () => {
           })
       })
       const next = yield* journal.nextRemoteSequence(remoteId)
-      Assert.strictEquals(next, 2)
+      assert.strictEqual(next, 2)
 
       let emptyCalls = 0
       const emptyResult = yield* journal.withRemoteUncommited(remoteId, () =>
@@ -906,8 +906,8 @@ describe("SqlEventJournal", { concurrent: false }, () => {
           emptyCalls++
           return "called"
         }))
-      Assert.isNone(emptyResult)
-      Assert.strictEquals(emptyCalls, 0)
+      assert.isTrue(Option.isNone(emptyResult))
+      assert.strictEqual(emptyCalls, 0)
 
       yield* journal.write({
         event: "LocalCreated",
@@ -921,11 +921,11 @@ describe("SqlEventJournal", { concurrent: false }, () => {
           uncommittedCalls++
           return entries
         }))
-      if (Option.isNone(uncommitted)) Assert.fail("Expected the callback result")
-      Assert.strictEquals(uncommitted.value.length, 1)
-      Assert.strictEquals(uncommitted.value[0].event, "LocalCreated")
-      Assert.strictEquals(uncommittedCalls, 1)
-      Assert.equals(seenConflicts, [[], []])
+      if (Option.isNone(uncommitted)) assert.fail("Expected the callback result")
+      assert.strictEqual(uncommitted.value.length, 1)
+      assert.strictEqual(uncommitted.value[0].event, "LocalCreated")
+      assert.strictEqual(uncommittedCalls, 1)
+      assert.deepStrictEqual(seenConflicts, [[], []])
     }))
 
   it.effect("advances the remote sequence only across acknowledgements that follow it", () =>
@@ -945,25 +945,25 @@ describe("SqlEventJournal", { concurrent: false }, () => {
         sql.insert({ remote_id: remoteId, entry_id: EventJournal.makeEntryIdUnsafe(), sequence: 4 })
       }`
       const journal = yield* open
-      Assert.strictEquals(yield* journal.nextRemoteSequence(remoteId), 5)
+      assert.strictEqual(yield* journal.nextRemoteSequence(remoteId), 5)
 
       // Sequence 5, written by another replica, has not been downloaded.
       const local = yield* journal.write({ ...localEntry("local-1"), effect: Effect.succeed })
       yield* journal.writeRemoteAcks({ remoteId, acks: [ack(6, local.id)] })
-      Assert.strictEquals(yield* journal.nextRemoteSequence(remoteId), 5)
+      assert.strictEqual(yield* journal.nextRemoteSequence(remoteId), 5)
       yield* journal.writeFromRemote({
         remoteId,
         entries: [new EventJournal.RemoteEntry({ remoteSequence: 5, entry: entry(1_000) })],
         effect: () => Effect.void
       })
-      Assert.strictEquals(yield* journal.nextRemoteSequence(remoteId), 6)
+      assert.strictEqual(yield* journal.nextRemoteSequence(remoteId), 6)
       yield* journal.writeRemoteAcks({ remoteId, acks: [ack(7), ack(6, local.id), ack(3)] })
-      Assert.strictEquals(yield* journal.nextRemoteSequence(remoteId), 8)
-      Assert.strictEquals(yield* (yield* open).nextRemoteSequence(remoteId), 8)
+      assert.strictEqual(yield* journal.nextRemoteSequence(remoteId), 8)
+      assert.strictEqual(yield* (yield* open).nextRemoteSequence(remoteId), 8)
 
       // A remote that numbers from 1 can be acknowledged before any download.
       const otherRemoteId = EventJournal.makeRemoteIdUnsafe()
       yield* journal.writeRemoteAcks({ remoteId: otherRemoteId, acks: [ack(2), ack(1)], firstSequence: 1 })
-      Assert.strictEquals(yield* journal.nextRemoteSequence(otherRemoteId), 3)
+      assert.strictEqual(yield* journal.nextRemoteSequence(otherRemoteId), 3)
     }).pipe(Effect.provide(Reactivity.layer)))
 })

@@ -1,5 +1,4 @@
-import { describe, it } from "@effect/vitest"
-import { Assert } from "effect/testing"
+import { assert, describe, it } from "@effect/vitest"
 import {
   type CollisionAvoidance,
   place,
@@ -38,31 +37,31 @@ const at = (
 describe("place", () => {
   it("puts the popup on the requested side, lined up as asked, with logical sides following the direction", () => {
     const placed = place(input({}))
-    Assert.equals(
+    assert.deepStrictEqual(
       { side: placed.side, align: placed.align, x: placed.x, y: placed.y },
       { side: "bottom", align: "center", x: 350, y: 440 }
     )
-    Assert.strictEquals(placed.availableHeight, 355)
-    Assert.strictEquals(placed.availableWidth, 990)
-    Assert.equals(at({ side: "top", align: "start" }), {
+    assert.strictEqual(placed.availableHeight, 355)
+    assert.strictEqual(placed.availableWidth, 990)
+    assert.deepStrictEqual(at({ side: "top", align: "start" }), {
       side: "top",
       align: "start",
       x: 400,
       y: 300
     })
-    Assert.equals(at({ side: "right", align: "end" }), {
+    assert.deepStrictEqual(at({ side: "right", align: "end" }), {
       side: "right",
       align: "end",
       x: 500,
       y: 340
     })
-    Assert.equals(at({ side: "inline-end" }, { rtl: true }), {
+    assert.deepStrictEqual(at({ side: "inline-end" }, { rtl: true }), {
       side: "inline-end",
       align: "center",
       x: 200,
       y: 370
     })
-    Assert.equals(at({ side: "top", align: "end" }, { rtl: true }), {
+    assert.deepStrictEqual(at({ side: "top", align: "end" }, { rtl: true }), {
       side: "top",
       align: "end",
       x: 400,
@@ -71,23 +70,23 @@ describe("place", () => {
   })
 
   it("moves the popup away by the side offset and along by the align offset, which an end alignment reverses", () => {
-    Assert.equals(at({ sideOffset: 8, alignOffset: 10 }), {
+    assert.deepStrictEqual(at({ sideOffset: 8, alignOffset: 10 }), {
       side: "bottom",
       align: "center",
       x: 360,
       y: 448
     })
-    Assert.equals(at({ align: "end", alignOffset: 10 }), {
+    assert.deepStrictEqual(at({ align: "end", alignOffset: 10 }), {
       side: "bottom",
       align: "end",
       x: 290,
       y: 440
     })
-    Assert.strictEquals(
+    assert.strictEqual(
       place(input({ sideOffset: 8 })).transformOrigin,
       "100px -8px"
     )
-    Assert.strictEquals(
+    assert.strictEqual(
       place(input({ side: "top", sideOffset: 8 })).transformOrigin,
       "100px calc(100% + 8px)"
     )
@@ -95,19 +94,19 @@ describe("place", () => {
 
   it("flips, shifts or keeps the side when the popup doesn't fit below the anchor", () => {
     const low = { anchor: { x: 400, y: 700, width: 100, height: 40 } }
-    Assert.equals(at({}, low), {
+    assert.deepStrictEqual(at({}, low), {
       side: "top",
       align: "center",
       x: 350,
       y: 600
     })
-    Assert.equals(at({ collisionAvoidance: { side: "shift" } }, low), {
+    assert.deepStrictEqual(at({ collisionAvoidance: { side: "shift" } }, low), {
       side: "bottom",
       align: "center",
       x: 350,
       y: 695
     })
-    Assert.equals(at({ collisionAvoidance: { side: "none" } }, low), {
+    assert.deepStrictEqual(at({ collisionAvoidance: { side: "none" } }, low), {
       side: "bottom",
       align: "center",
       x: 350,
@@ -117,19 +116,19 @@ describe("place", () => {
 
   it("shifts, flips or keeps the alignment when the popup passes the edge along the anchor", () => {
     const right = { anchor: { x: 900, y: 400, width: 100, height: 40 } }
-    Assert.equals(at({}, right), {
+    assert.deepStrictEqual(at({}, right), {
       side: "bottom",
       align: "center",
       x: 795,
       y: 440
     })
-    Assert.equals(at({ collisionPadding: { right: 20 } }, right), {
+    assert.deepStrictEqual(at({ collisionPadding: { right: 20 } }, right), {
       side: "bottom",
       align: "center",
       x: 780,
       y: 440
     })
-    Assert.equals(
+    assert.deepStrictEqual(
       at({ collisionAvoidance: { align: "none" } }, right),
       {
         side: "bottom",
@@ -138,7 +137,7 @@ describe("place", () => {
         y: 440
       }
     )
-    Assert.equals(
+    assert.deepStrictEqual(
       at({ align: "start" }, {
         anchor: { x: 850, y: 400, width: 100, height: 40 }
       }),
@@ -156,16 +155,16 @@ describe("place", () => {
       popup: { width: 200, height: 500 },
       anchor: { x: 400, y: 380, width: 100, height: 40 }
     }
-    Assert.strictEquals(at({}, tall).side, "right")
-    Assert.strictEquals(
+    assert.strictEqual(at({}, tall).side, "right")
+    assert.strictEqual(
       at({ collisionAvoidance: { fallbackAxisSide: "start" } }, tall).side,
       "left"
     )
-    Assert.strictEquals(
+    assert.strictEqual(
       at({ collisionAvoidance: { fallbackAxisSide: "none" } }, tall).side,
       "bottom"
     )
-    Assert.strictEquals(
+    assert.strictEqual(
       at({}, { boundary: { x: 0, y: 0, width: 1000, height: 500 } }).side,
       "top"
     )
@@ -173,21 +172,21 @@ describe("place", () => {
 
   it("follows an anchor scrolled out of view only when sticky, and reports it hidden", () => {
     const above = { anchor: { x: 400, y: -100, width: 100, height: 40 } }
-    Assert.equals(at({}, above), {
+    assert.deepStrictEqual(at({}, above), {
       side: "bottom",
       align: "center",
       x: 350,
       y: -60
     })
-    Assert.equals(at({ sticky: true }, above), {
+    assert.deepStrictEqual(at({ sticky: true }, above), {
       side: "bottom",
       align: "center",
       x: 350,
       y: 5
     })
-    Assert.isTrue(place(input({}, above)).anchorHidden)
-    Assert.isFalse(place(input({})).anchorHidden)
-    Assert.isTrue(
+    assert.isTrue(place(input({}, above)).anchorHidden)
+    assert.isFalse(place(input({})).anchorHidden)
+    assert.isTrue(
       place(input({}, { anchorClip: { x: 0, y: 0, width: 1000, height: 300 } }))
         .anchorHidden
     )
@@ -197,10 +196,10 @@ describe("place", () => {
     const point = (x: number, y: number) => ({
       anchor: { x, y, width: 0, height: 0 }
     })
-    Assert.isFalse(place(input({}, point(0, 400))).anchorHidden)
-    Assert.isTrue(place(input({}, point(-1, 400))).anchorHidden)
+    assert.isFalse(place(input({}, point(0, 400))).anchorHidden)
+    assert.isTrue(place(input({}, point(-1, 400))).anchorHidden)
     const low = point(400, 750)
-    Assert.equals(at({ align: "start" }, low), {
+    assert.deepStrictEqual(at({ align: "start" }, low), {
       side: "top",
       align: "start",
       x: 400,
@@ -212,7 +211,7 @@ describe("place", () => {
       shiftCrossAxis: true
     })
     const { align, side, x, y } = place({ ...input({}, low), options: sliding })
-    Assert.equals({ side, align, x, y }, {
+    assert.deepStrictEqual({ side, align, x, y }, {
       side: "bottom",
       align: "start",
       x: 400,
@@ -222,18 +221,18 @@ describe("place", () => {
 
   it("points the arrow at the anchor, keeping it the arrow padding from the popup's corners", () => {
     const arrow = { width: 10, height: 10 }
-    Assert.equals(place(input({}, { arrow })).arrow, {
+    assert.deepStrictEqual(place(input({}, { arrow })).arrow, {
       x: 95,
       y: null,
       uncentered: false
     })
     const corner = { arrow, anchor: { x: 985, y: 400, width: 10, height: 40 } }
-    Assert.equals(place(input({}, corner)).arrow, {
+    assert.deepStrictEqual(place(input({}, corner)).arrow, {
       x: 185,
       y: null,
       uncentered: true
     })
-    Assert.equals(place(input({ arrowPadding: 0 }, corner)).arrow, {
+    assert.deepStrictEqual(place(input({ arrowPadding: 0 }, corner)).arrow, {
       x: 190,
       y: null,
       uncentered: false
@@ -295,7 +294,7 @@ describe("place", () => {
 
 describe("trackArgs", () => {
   it("fills in what the props and the component leave out, and places against the anchor prop when it's set", () => {
-    Assert.equals(
+    assert.deepStrictEqual(
       trackArgs({}, { side: "bottom", anchorSelector: "#save" }),
       {
         options: {
@@ -326,14 +325,14 @@ describe("trackArgs", () => {
         topLayer: true
       }
     )
-    Assert.isTrue(
+    assert.isTrue(
       trackArgs({}, {
         side: "bottom",
         anchorSelector: "#save",
         leaveCoordinates: true
       }).leaveCoordinates
     )
-    Assert.strictEquals(
+    assert.strictEqual(
       trackArgs({ anchor: "save\"as" }, {
         side: "bottom",
         anchorSelector: "#save"
@@ -341,7 +340,7 @@ describe("trackArgs", () => {
       "[id=\"save\\\"as\"]"
     )
     const point = { x: 10, y: 20, width: 0, height: 0 }
-    Assert.equals(
+    assert.deepStrictEqual(
       trackArgs({ anchor: point }, { side: "bottom", anchorSelector: "#save" })
         .anchorRect,
       point
@@ -351,7 +350,7 @@ describe("trackArgs", () => {
       anchorSelector: "#save",
       anchorRect: point
     } as const
-    Assert.equals(trackArgs({}, own).anchorRect, point)
-    Assert.isNull(trackArgs({ anchor: "save" }, own).anchorRect)
+    assert.deepStrictEqual(trackArgs({}, own).anchorRect, point)
+    assert.isNull(trackArgs({ anchor: "save" }, own).anchorRect)
   })
 })

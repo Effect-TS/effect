@@ -1,6 +1,5 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Schema, SchemaGetter } from "effect"
-import { Assert } from "effect/testing"
 
 function makeValueCodec<Type extends string, Value>(type: Type, value: Schema.Codec<Value>) {
   return value.pipe(
@@ -37,8 +36,8 @@ function assertRoundtrips<A>(
   const encode = Schema.encodeSync(codec)
   const decode = Schema.decodeSync(codec)
   for (const [value, encoded] of cases) {
-    Assert.equals(encode(value), encoded)
-    Assert.equals(decode(encoded), value)
+    assert.deepStrictEqual(encode(value), encoded)
+    assert.deepStrictEqual(decode(encoded), value)
   }
 }
 

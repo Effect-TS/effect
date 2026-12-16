@@ -1,8 +1,7 @@
 import { OpenRouterClient, OpenRouterWorkloadIdentity } from "@effect/ai-openrouter"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Layer, Redacted } from "effect"
 import { HttpClient, type HttpClientRequest, HttpClientResponse } from "effect/http"
-import { Assert } from "effect/testing"
 
 const IDENTITY_TOKEN = "identity.token.signature"
 // A trailing slash, which OpenRouterClient also accepts.
@@ -39,17 +38,17 @@ describe("OpenRouterWorkloadIdentity", () => {
       yield* Effect.ignore(client.createDecisions({ model: "openai/gpt-4o-mini", state: {}, questions: {} }))
 
       const [exchange, ...apiRequests] = requests
-      Assert.strictEquals(exchange.url, TOKEN_URL)
-      Assert.isUndefined(exchange.headers.authorization)
-      Assert.strictEquals(exchange.headers["content-type"], "application/x-www-form-urlencoded")
-      Assert.equals(bodyParams(exchange), {
+      assert.strictEqual(exchange.url, TOKEN_URL)
+      assert.isUndefined(exchange.headers.authorization)
+      assert.strictEqual(exchange.headers["content-type"], "application/x-www-form-urlencoded")
+      assert.deepStrictEqual(bodyParams(exchange), {
         grant_type: "urn:ietf:params:oauth:grant-type:token-exchange",
         subject_token: IDENTITY_TOKEN,
         subject_token_type: "urn:ietf:params:oauth:token-type:jwt",
         federation_policy_id: "policy_1",
         scope: "inference"
       })
-      Assert.equals(
+      assert.deepStrictEqual(
         apiRequests.map((request) => [request.url, request.headers.authorization]),
         [
           ["https://openrouter.ai/api/v1/chat/completions", "Bearer access-1"],

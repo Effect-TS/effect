@@ -1,7 +1,6 @@
 import type { Snippet } from "#domain/Snippet"
-import { it } from "@effect/vitest"
+import { assert, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Assert } from "effect/testing"
 import { Html } from "effect/ui/html"
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
 import { Locator } from "effect/ui/testing"
@@ -55,7 +54,7 @@ it.layer(TestLayer, { buildPerTest: true, concurrent: false })(
         yield* play.click(inside("first", hide))
         yield* play.expect(show).toHaveCount(2)
         // Closing brings the top of the file back into view.
-        Assert.equals(scrolls, [{ block: "nearest" }])
+        assert.deepStrictEqual(scrolls, [{ block: "nearest" }])
       }))
   }
 )

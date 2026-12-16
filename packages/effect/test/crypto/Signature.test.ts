@@ -1,11 +1,10 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import * as Digest from "effect/crypto/Digest"
 import * as SecureRandom from "effect/crypto/SecureRandom"
 import * as Signature from "effect/crypto/Signature"
 import * as Effect from "effect/Effect"
 import * as Hex from "effect/encoding/Hex"
 import * as Layer from "effect/Layer"
-import { Assert } from "effect/testing"
 import { Buffer } from "node:buffer"
 import * as NodeCrypto from "node:crypto"
 import { inspect } from "node:util"
@@ -69,32 +68,32 @@ describe("Signature", () => {
         )
       )
       const key = yield* Signature.privateKeyFromCryptoKey(Signature.rsaPssSha256, pair.privateKey)
-      Assert.strictEquals(key.algorithm.modulusLength, 2048)
+      assert.strictEqual(key.algorithm.modulusLength, 2048)
     }))
 
   it.effect("signs and verifies the RFC 8032 Ed25519 vector, deriving the public key from the seed", () =>
     Effect.gen(function*() {
       const signature = yield* Signature.Signature
       const privateKey = yield* Signature.privateKey(Signature.ed25519, bytes(ed25519Vector.seed))
-      Assert.strictEquals(privateKey.algorithm, Signature.ed25519)
+      assert.strictEqual(privateKey.algorithm, Signature.ed25519)
       const publicKey = yield* signature.publicKeyOf(privateKey)
-      Assert.strictEquals(Hex.encode(yield* Signature.toBytes(publicKey)), ed25519Vector.publicKey)
-      Assert.strictEquals(Hex.encode(yield* Signature.toBytes(privateKey)), ed25519Vector.seed)
+      assert.strictEqual(Hex.encode(yield* Signature.toBytes(publicKey)), ed25519Vector.publicKey)
+      assert.strictEqual(Hex.encode(yield* Signature.toBytes(privateKey)), ed25519Vector.seed)
 
       const message = bytes(ed25519Vector.message)
       const signed = yield* signature.sign(privateKey, message)
-      Assert.strictEquals(Hex.encode(signed), ed25519Vector.signature)
+      assert.strictEqual(Hex.encode(signed), ed25519Vector.signature)
       const imported = yield* Signature.publicKey(Signature.ed25519, bytes(ed25519Vector.publicKey))
-      Assert.isTrue(yield* signature.verify(imported, signed, message))
-      Assert.isFalse(yield* signature.verify(imported, signed, encode("other")))
+      assert.isTrue(yield* signature.verify(imported, signed, message))
+      assert.isFalse(yield* signature.verify(imported, signed, encode("other")))
     }).pipe(Effect.provide(layer)))
 
   it.effect("builds Ed25519 keys from SecureRandom bytes and rejects other raw lengths", () =>
     Effect.gen(function*() {
       const signature = yield* Signature.Signature
       const { privateKey, publicKey } = yield* signature.generateKeyPair(Signature.ed25519)
-      Assert.equals(yield* Signature.toBytes(privateKey), new Uint8Array(32).fill(7))
-      Assert.isTrue(yield* signature.verify(publicKey, yield* signature.sign(privateKey, data), data))
+      assert.deepStrictEqual(yield* Signature.toBytes(privateKey), new Uint8Array(32).fill(7))
+      assert.isTrue(yield* signature.verify(publicKey, yield* signature.sign(privateKey, data), data))
 
       // The 64-byte libsodium `seed‖pk` form must be sliced by the caller.
       for (const length of [0, 31, 33, 64]) {
@@ -118,18 +117,18 @@ describe("Signature", () => {
       const signature = yield* Signature.Signature
       for (const [algorithm, namedCurve, hash, length] of ecdsa) {
         const { privateKey, publicKey } = yield* signature.generateKeyPair(algorithm)
-        Assert.strictEquals(privateKey.algorithm, algorithm)
+        assert.strictEqual(privateKey.algorithm, algorithm)
         const signed = yield* signature.sign(privateKey, data)
-        Assert.strictEquals(signed.length, length)
-        Assert.isTrue(yield* signature.verify(publicKey, signed, data))
+        assert.strictEqual(signed.length, length)
+        assert.isTrue(yield* signature.verify(publicKey, signed, data))
 
         // The public key is an uncompressed SEC1 point.
         const point = yield* Signature.toBytes(publicKey)
-        Assert.strictEquals(point.length, length + 1)
-        Assert.strictEquals(point[0], 4)
+        assert.strictEqual(point.length, length + 1)
+        assert.strictEqual(point[0], 4)
         const params = { name: "ECDSA", namedCurve }
-        Assert.isTrue(nodeVerify(hash, yield* spki(point, params), signed, { dsaEncoding: "ieee-p1363" }))
-        Assert.equals(yield* Signature.toBytes(yield* signature.publicKeyOf(privateKey)), point)
+        assert.isTrue(nodeVerify(hash, yield* spki(point, params), signed, { dsaEncoding: "ieee-p1363" }))
+        assert.deepStrictEqual(yield* Signature.toBytes(yield* signature.publicKeyOf(privateKey)), point)
       }
     }).pipe(Effect.provide(layer)))
 
@@ -137,23 +136,23 @@ describe("Signature", () => {
     Effect.gen(function*() {
       const signature = yield* Signature.Signature
       // Pre-made RSA values follow current NIST guidance.
-      Assert.strictEquals(Signature.rsaPssSha256.modulusLength, 3072)
+      assert.strictEqual(Signature.rsaPssSha256.modulusLength, 3072)
 
       const pss = yield* signature.generateKeyPair(rsaPss2048)
-      Assert.strictEquals(pss.privateKey.algorithm, rsaPss2048)
+      assert.strictEqual(pss.privateKey.algorithm, rsaPss2048)
       const pssSigned = yield* signature.sign(pss.privateKey, data)
-      Assert.isTrue(yield* signature.verify(pss.publicKey, pssSigned, data))
+      assert.isTrue(yield* signature.verify(pss.publicKey, pssSigned, data))
       // RSA keys hold SPKI and PKCS#8 DER.
       const pssSpki = yield* Signature.toBytes(pss.publicKey)
       const padding = NodeCrypto.constants.RSA_PKCS1_PSS_PADDING
-      Assert.isTrue(nodeVerify("sha256", pssSpki, pssSigned, { padding, saltLength: 32 }))
-      Assert.equals(yield* Signature.toBytes(yield* signature.publicKeyOf(pss.privateKey)), pssSpki)
+      assert.isTrue(nodeVerify("sha256", pssSpki, pssSigned, { padding, saltLength: 32 }))
+      assert.deepStrictEqual(yield* Signature.toBytes(yield* signature.publicKeyOf(pss.privateKey)), pssSpki)
 
       const pkcs1 = yield* signature.generateKeyPair(rsaPkcs1v15_2048)
       const pkcs1Signed = yield* signature.sign(pkcs1.privateKey, data)
-      Assert.equals(yield* signature.sign(pkcs1.privateKey, data), pkcs1Signed)
-      Assert.isTrue(yield* signature.verify(pkcs1.publicKey, pkcs1Signed, data))
-      Assert.isTrue(nodeVerify("sha256", yield* Signature.toBytes(pkcs1.publicKey), pkcs1Signed))
+      assert.deepStrictEqual(yield* signature.sign(pkcs1.privateKey, data), pkcs1Signed)
+      assert.isTrue(yield* signature.verify(pkcs1.publicKey, pkcs1Signed, data))
+      assert.isTrue(nodeVerify("sha256", yield* Signature.toBytes(pkcs1.publicKey), pkcs1Signed))
     }).pipe(Effect.provide(layer)))
 
   it.effect("signs ML-DSA with keys from a SecureRandom seed", () =>
@@ -162,16 +161,16 @@ describe("Signature", () => {
       const seed = new Uint8Array(32).fill(7)
       for (const [algorithm, publicDigest] of mlDsa) {
         const { privateKey, publicKey } = yield* signature.generateKeyPair(algorithm)
-        Assert.strictEquals(privateKey.algorithm, algorithm)
-        Assert.equals(yield* Signature.toBytes(privateKey), seed)
+        assert.strictEqual(privateKey.algorithm, algorithm)
+        assert.deepStrictEqual(yield* Signature.toBytes(privateKey), seed)
 
         // Public keys hold the raw FIPS 204 encoding.
         const raw = yield* Signature.toBytes(publicKey)
-        Assert.strictEquals(NodeCrypto.createHash("sha256").update(raw).digest("hex"), publicDigest)
+        assert.strictEqual(NodeCrypto.createHash("sha256").update(raw).digest("hex"), publicDigest)
 
         const signed = yield* signature.sign(privateKey, data)
         const imported = yield* Signature.publicKey(algorithm, raw)
-        Assert.isTrue(yield* signature.verify(imported, signed, data))
+        assert.isTrue(yield* signature.verify(imported, signed, data))
 
         assertReason(
           yield* Effect.flip(Signature.publicKey(algorithm, raw.subarray(1))),
@@ -206,7 +205,7 @@ describe("Signature", () => {
 
       const unsalted = yield* keys(0)
       const signed = yield* signature.sign(unsalted.privateKey, data)
-      Assert.isTrue(yield* signature.verify(unsalted.publicKey, signed, data))
+      assert.isTrue(yield* signature.verify(unsalted.publicKey, signed, data))
 
       // A 2048-bit key with SHA-256 fits at most 256 - 32 - 2 = 222 bytes of salt.
       for (const saltLength of [-1, -0.5, 1.5, 223]) {
@@ -236,7 +235,7 @@ describe("Signature", () => {
           new Uint8Array(signed.length)
         ]
         for (const bad of cases) {
-          Assert.isFalse(yield* signature.verify(publicKey, bad, data), `${algorithm.name}: ${Hex.encode(bad)}`)
+          assert.isFalse(yield* signature.verify(publicKey, bad, data), `${algorithm.name}: ${Hex.encode(bad)}`)
         }
       }
     }).pipe(Effect.provide(layer)))
@@ -279,7 +278,7 @@ describe("Signature", () => {
       const ec = yield* generate({ name: "ECDSA", namedCurve: "P-256" })
       const privateKey = yield* Signature.privateKeyFromCryptoKey(Signature.ecdsaP256, ec.privateKey)
       const publicKey = yield* Signature.publicKeyFromCryptoKey(Signature.ecdsaP256, ec.publicKey)
-      Assert.isTrue(yield* signature.verify(publicKey, yield* signature.sign(privateKey, data), data))
+      assert.isTrue(yield* signature.verify(publicKey, yield* signature.sign(privateKey, data), data))
       assertReason(yield* Effect.flip(Signature.toBytes(privateKey)), "NotExtractable", "toBytes")
 
       // Import ignores the modulus length: a 2048-bit key backs rsaPssSha256.
@@ -291,7 +290,7 @@ describe("Signature", () => {
       })
       const rsaPrivate = yield* Signature.privateKeyFromCryptoKey(Signature.rsaPssSha256, rsa.privateKey)
       const rsaPublic = yield* Signature.publicKeyFromCryptoKey(Signature.rsaPssSha256, rsa.publicKey)
-      Assert.isTrue(yield* signature.verify(rsaPublic, yield* signature.sign(rsaPrivate, data), data))
+      assert.isTrue(yield* signature.verify(rsaPublic, yield* signature.sign(rsaPrivate, data), data))
 
       const p384 = yield* generate({ name: "ECDSA", namedCurve: "P-384" })
       const ecdh = yield* generate({ name: "ECDH", namedCurve: "P-256" }, ["deriveBits"])
@@ -328,15 +327,15 @@ describe("Signature", () => {
     Effect.gen(function*() {
       const signature = yield* Signature.Signature
       const { privateKey, publicKey } = yield* signature.generateKeyPair(Signature.ed25519)
-      Assert.isTrue(Signature.isPrivateKey(privateKey))
-      Assert.isFalse(Signature.isPrivateKey(publicKey))
-      Assert.isTrue(Signature.isPublicKey(publicKey))
-      Assert.isFalse(Signature.isPublicKey(privateKey))
-      Assert.isFalse(Signature.isPublicKey(new Uint8Array(32)))
+      assert.isTrue(Signature.isPrivateKey(privateKey))
+      assert.isFalse(Signature.isPrivateKey(publicKey))
+      assert.isTrue(Signature.isPublicKey(publicKey))
+      assert.isFalse(Signature.isPublicKey(privateKey))
+      assert.isFalse(Signature.isPublicKey(new Uint8Array(32)))
 
       const other = yield* Signature.privateKey(Signature.ed25519, new Uint8Array(32).fill(1))
-      Assert.strictEquals(String(privateKey), String(other))
-      Assert.strictEquals(JSON.stringify(privateKey), JSON.stringify(other))
-      Assert.strictEquals(inspect(privateKey), inspect(other))
+      assert.strictEqual(String(privateKey), String(other))
+      assert.strictEqual(JSON.stringify(privateKey), JSON.stringify(other))
+      assert.strictEqual(inspect(privateKey), inspect(other))
     }).pipe(Effect.provide(layer)))
 })

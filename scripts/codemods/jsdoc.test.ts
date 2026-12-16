@@ -1,4 +1,4 @@
-import { Assert } from "effect/testing"
+import { assert } from "@effect/vitest"
 import { applyTransform } from "jscodeshift/src/testUtils.js"
 import { describe, it } from "vitest"
 import transformer from "./jsdoc.ts"
@@ -18,8 +18,8 @@ export const repeat: {
   <A>(self: A, n: number): Array<A>
 } = dual(2, <A>(self: A, n: number): Array<A> => make<A, number>(self, n))
 `)
-    Assert.includes(output, "make<A, number>(self, n)")
-    Assert.strictEquals(countDocs(output), 3)
+    assert.include(output, "make<A, number>(self, n)")
+    assert.strictEqual(countDocs(output), 3)
   })
 
   it("leaves generic calls inside a dual implementation with type arguments unchanged", () => {
@@ -29,8 +29,8 @@ export const repeat = dual<
   <A>(self: A, n: number) => Array<A>
 >(2, <A>(self: A, n: number) => make<A, number>(self, n))
 `)
-    Assert.includes(output, "make<A, number>(self, n)")
-    Assert.strictEquals(countDocs(output), 3)
+    assert.include(output, "make<A, number>(self, n)")
+    assert.strictEqual(countDocs(output), 3)
   })
 
   it.each(["dual", "Dual.dual"])(
@@ -45,7 +45,7 @@ export const repeat: {
   { (self: string, n: number): string }
 >(2, (self: string, n: number): string => self.repeat(n))
 `)
-      Assert.strictEquals(countDocs(output), 3)
+      assert.strictEqual(countDocs(output), 3)
     }
   )
 })

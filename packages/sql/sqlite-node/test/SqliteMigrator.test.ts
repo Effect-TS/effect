@@ -1,11 +1,10 @@
 import { NodeFileSystem } from "@effect/platform-node"
 import { SqliteClient, SqliteMigrator } from "@effect/sql-sqlite-node"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, FileSystem } from "effect"
 import { Reactivity } from "effect/reactivity"
 import * as SqlClient from "effect/sql/SqlClient"
 import * as SqlError from "effect/sql/SqlError"
-import { Assert } from "effect/testing"
 
 const makeClients = Effect.gen(function*() {
   const fs = yield* FileSystem.FileSystem
@@ -34,10 +33,10 @@ describe("SqliteMigrator", () => {
         }).pipe(Effect.provideService(SqlClient.SqlClient, migratorClient))
       )
 
-      Assert.ok(error._tag === "MigrationError")
-      Assert.strictEquals(error.kind, "Failed")
-      Assert.ok(SqlError.isSqlError(error.cause))
-      Assert.equals(yield* migratorClient`SELECT migration_id FROM effect_sql_migrations`, [])
+      assert(error._tag === "MigrationError")
+      assert.strictEqual(error.kind, "Failed")
+      assert(SqlError.isSqlError(error.cause))
+      assert.deepStrictEqual(yield* migratorClient`SELECT migration_id FROM effect_sql_migrations`, [])
     }))
 
   it.effect("runs migration id 0 on a fresh database", () =>
@@ -52,14 +51,14 @@ describe("SqliteMigrator", () => {
         })
       }).pipe(Effect.provideService(SqlClient.SqlClient, migratorClient))
 
-      Assert.equals(yield* run, [[0, "init"]])
-      Assert.equals(yield* migratorClient`SELECT id FROM items`, [])
-      Assert.equals(
+      assert.deepStrictEqual(yield* run, [[0, "init"]])
+      assert.deepStrictEqual(yield* migratorClient`SELECT id FROM items`, [])
+      assert.deepStrictEqual(
         yield* migratorClient`SELECT migration_id, name FROM effect_sql_migrations`,
         [{ migration_id: 0, name: "init" }]
       )
 
-      Assert.equals(yield* run, [])
+      assert.deepStrictEqual(yield* run, [])
     }))
 
   it.effect("fails on lock errors", () =>
@@ -85,8 +84,8 @@ describe("SqliteMigrator", () => {
         }).pipe(Effect.provideService(SqlClient.SqlClient, migratorClient))
       )
 
-      Assert.strictEquals(error._tag, "SqlError")
-      Assert.ok(SqlError.isSqlError(error))
-      Assert.strictEquals(error.reason._tag, "LockTimeoutError")
+      assert.strictEqual(error._tag, "SqlError")
+      assert(SqlError.isSqlError(error))
+      assert.strictEqual(error.reason._tag, "LockTimeoutError")
     }))
 })

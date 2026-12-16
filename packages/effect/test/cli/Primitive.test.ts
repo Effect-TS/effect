@@ -1,8 +1,8 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, FileSystem, Layer, Path, PlatformError, Redacted, Schema, Stdio } from "effect"
 import { Primitive } from "effect/cli"
 import { ChildProcessSpawner } from "effect/process"
-import { Assert, TestConsole, TestTerminal } from "effect/testing"
+import { TestConsole, TestTerminal } from "effect/testing"
 
 const ConsoleLayer = TestConsole.layer
 const FileSystemLayer = FileSystem.layerNoop({})
@@ -30,7 +30,7 @@ const expectValidValues = Effect.fnUntraced(function*<A>(
 ) {
   for (const [input, expected] of cases) {
     const result = yield* primitive.parse(input)
-    Assert.strictEquals(result, expected)
+    assert.strictEqual(result, expected)
   }
 })
 
@@ -41,7 +41,7 @@ const expectInvalidValues = Effect.fnUntraced(function*<A>(
 ) {
   for (let i = 0; i < inputs.length; i++) {
     const error = yield* Effect.flip(primitive.parse(inputs[i]))
-    Assert.strictEquals(error, messages[i])
+    assert.strictEqual(error, messages[i])
   }
 })
 
@@ -52,7 +52,7 @@ const expectValidDates = (
   Effect.gen(function*() {
     for (const [input, validator] of cases) {
       const result = yield* primitive.parse(input)
-      Assert.isTrue(result instanceof Date)
+      assert.isTrue(result instanceof Date)
       validator(result)
     }
   }) as Effect.Effect<void, string, never>
@@ -86,7 +86,7 @@ describe("Primitive", () => {
         ))
 
       it("should have correct _tag", () => {
-        Assert.strictEquals(Primitive.Boolean._tag, "Boolean")
+        assert.strictEqual(Primitive.Boolean._tag, "Boolean")
       })
     })
   })
@@ -111,12 +111,12 @@ describe("Primitive", () => {
         Effect.gen(function*() {
           for (const input of ["NaN", "Infinity", "-Infinity", "1e309"]) {
             const error = yield* Effect.flip(Primitive.Finite.parse(input))
-            Assert.includes(error, "finite number")
+            assert.include(error, "finite number")
           }
         }))
 
       it("should have correct _tag", () => {
-        Assert.strictEquals(Primitive.Finite._tag, "Finite")
+        assert.strictEqual(Primitive.Finite._tag, "Finite")
       })
     })
   })
@@ -129,22 +129,22 @@ describe("Primitive", () => {
           [
             "2024-01-15",
             (date) => {
-              Assert.strictEquals(date.toISOString().slice(0, 10), "2024-01-15")
+              assert.strictEqual(date.toISOString().slice(0, 10), "2024-01-15")
             }
           ],
           // Full ISO datetime
           [
             "2024-01-15T12:30:45.123Z",
             (date) => {
-              Assert.strictEquals(date.toISOString(), "2024-01-15T12:30:45.123Z")
+              assert.strictEqual(date.toISOString(), "2024-01-15T12:30:45.123Z")
             }
           ],
           // With timezone offset
           [
             "2024-01-15T12:30:45+02:00",
             (date) => {
-              Assert.strictEquals(date.getUTCHours(), 10)
-              Assert.strictEquals(date.getUTCMinutes(), 30)
+              assert.strictEqual(date.getUTCHours(), 10)
+              assert.strictEqual(date.getUTCMinutes(), 30)
             }
           ]
         ]))
@@ -153,7 +153,7 @@ describe("Primitive", () => {
         expectInvalidValues(Primitive.Date, ["not-a-date"], [`Expected a valid Date`]))
 
       it("should have correct _tag", () => {
-        Assert.strictEquals(Primitive.Date._tag, "Date")
+        assert.strictEqual(Primitive.Date._tag, "Date")
       })
     })
   })
@@ -177,7 +177,7 @@ describe("Primitive", () => {
         ))
 
       it("should have correct _tag", () => {
-        Assert.strictEquals(Primitive.Int._tag, "Int")
+        assert.strictEqual(Primitive.Int._tag, "Int")
       })
     })
   })
@@ -194,7 +194,7 @@ describe("Primitive", () => {
         ]))
 
       it("should have correct _tag", () => {
-        Assert.strictEquals(Primitive.String._tag, "String")
+        assert.strictEqual(Primitive.String._tag, "String")
       })
     })
   })
@@ -226,7 +226,7 @@ describe("Primitive", () => {
         ))
 
       it("should have correct _tag", () => {
-        Assert.strictEquals(colorChoice._tag, "Choice")
+        assert.strictEqual(colorChoice._tag, "Choice")
       })
 
       const numberChoice = Primitive.Choice([
@@ -254,13 +254,13 @@ describe("Primitive", () => {
           const result3 = yield* pathPrimitive.parse("relative/path")
 
           // Results should be absolute paths
-          Assert.isTrue(result1.includes("test.txt"))
-          Assert.isTrue(result2 === "/absolute/path")
-          Assert.isTrue(result3.includes("relative/path"))
+          assert.isTrue(result1.includes("test.txt"))
+          assert.isTrue(result2 === "/absolute/path")
+          assert.isTrue(result3.includes("relative/path"))
         }))
 
       it("should have correct _tag", () => {
-        Assert.strictEquals(Primitive.Path("either")._tag, "Path")
+        assert.strictEqual(Primitive.Path("either")._tag, "Path")
       })
 
       it.effect("should fail when a required file path does not exist", () =>
@@ -272,7 +272,7 @@ describe("Primitive", () => {
             filePath.parse("/non/existent/file.txt")
           )
 
-          Assert.strictEquals(error, "Path does not exist: /non/existent/file.txt")
+          assert.strictEqual(error, "Path does not exist: /non/existent/file.txt")
         }).pipe(
           Effect.provide(
             FileSystem.layerNoop({
@@ -297,7 +297,7 @@ describe("Primitive", () => {
             dirPath.parse("/non/existent/directory")
           )
 
-          Assert.strictEquals(error, "Path does not exist: /non/existent/directory")
+          assert.strictEqual(error, "Path does not exist: /non/existent/directory")
         }).pipe(
           Effect.provide(
             FileSystem.layerNoop({
@@ -321,19 +321,19 @@ describe("Primitive", () => {
         Effect.gen(function*() {
           const result = yield* Primitive.Redacted.parse("secret123")
           // Check if it's a Redacted value
-          Assert.isTrue(Redacted.isRedacted(result))
+          assert.isTrue(Redacted.isRedacted(result))
           // The toString method should return a redacted representation
-          Assert.strictEquals(String(result), "<redacted>")
+          assert.strictEqual(String(result), "<redacted>")
         }))
 
       it("should have correct _tag", () => {
-        Assert.strictEquals(Primitive.Redacted._tag, "Redacted")
+        assert.strictEqual(Primitive.Redacted._tag, "Redacted")
       })
 
       it.effect("should handle empty strings", () =>
         Effect.gen(function*() {
           const result = yield* Primitive.Redacted.parse("")
-          Assert.isTrue(Redacted.isRedacted(result))
+          assert.isTrue(Redacted.isRedacted(result))
         }))
     })
   })
@@ -345,7 +345,7 @@ describe("Primitive", () => {
           const url = yield* Primitive.KeyValuePair.parse(
             "DATABASE_URL=postgres://user:pass@host:5432/db?sslmode=require"
           )
-          Assert.equals(url, {
+          assert.deepStrictEqual(url, {
             DATABASE_URL: "postgres://user:pass@host:5432/db?sslmode=require"
           })
         }))
@@ -353,7 +353,7 @@ describe("Primitive", () => {
       it.effect("should preserve trailing '=' in padded values", () =>
         Effect.gen(function*() {
           const padded = yield* Primitive.KeyValuePair.parse("TOKEN=YWJjZA==")
-          Assert.equals(padded, { TOKEN: "YWJjZA==" })
+          assert.deepStrictEqual(padded, { TOKEN: "YWJjZA==" })
         }))
 
       it.effect("should fail when the input is malformed", () =>
@@ -371,14 +371,14 @@ describe("Primitive", () => {
 
   it.effect("file constructors preserve text, parsed content, and schema decoding", () =>
     Effect.gen(function*() {
-      Assert.strictEquals(yield* Primitive.FileText.parse("/config.json"), "{\"enabled\":true}")
-      Assert.equals(yield* Primitive.FileParse().parse("/config.json"), { enabled: true })
-      Assert.equals(
+      assert.strictEqual(yield* Primitive.FileText.parse("/config.json"), "{\"enabled\":true}")
+      assert.deepStrictEqual(yield* Primitive.FileParse().parse("/config.json"), { enabled: true })
+      assert.deepStrictEqual(
         yield* Primitive.FileSchema(Schema.Struct({ enabled: Schema.Boolean })).parse("/config.json"),
         { enabled: true }
       )
       const error = yield* Effect.flip(Primitive.FileSchema(Schema.String).parse("/config.json"))
-      Assert.includes(error, "string")
+      assert.include(error, "string")
     }).pipe(
       Effect.provide(FileSystem.layerNoop({
         exists: () => Effect.succeed(true),
@@ -389,7 +389,7 @@ describe("Primitive", () => {
     ))
 
   it("Never has the matching primitive tag", () => {
-    Assert.strictEquals(Primitive.Never._tag, "Never")
+    assert.strictEqual(Primitive.Never._tag, "Never")
   })
 
   it.effect("Never remains an always-failing sentinel", () =>

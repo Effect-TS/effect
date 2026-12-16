@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Assert } from "effect/testing"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { Checkbox, CheckboxGroup, Field } from "effect/ui/kit"
@@ -212,9 +211,9 @@ describe("CheckboxGroup", { concurrent: false }, () => {
       const [apple, pear] = Array.from(app.querySelectorAll("label")).map(
         (label) => label.control
       )
-      Assert.strictEquals(apple?.id, "apple")
-      Assert.strictEquals(pear?.getAttribute("role"), "checkbox")
-      Assert.contains(
+      assert.strictEqual(apple?.id, "apple")
+      assert.strictEqual(pear?.getAttribute("role"), "checkbox")
+      assert.include(
         app.querySelector(".all")!.getAttribute("aria-controls")!.split(" "),
         "apple"
       )
@@ -225,66 +224,66 @@ describe("CheckboxGroup", { concurrent: false }, () => {
       const { app, button, click, submitted, ticked } = yield* mount
       const parent = button("parent")
       const group = app.querySelector(".group")!
-      Assert.strictEquals(group.getAttribute("role"), "group")
-      Assert.isFalse(group.hasAttribute("data-disabled"))
-      Assert.strictEquals(
+      assert.strictEqual(group.getAttribute("role"), "group")
+      assert.isFalse(group.hasAttribute("data-disabled"))
+      assert.strictEqual(
         group.getAttribute("aria-labelledby"),
         app.querySelector(".legend")!.id
       )
-      Assert.strictEquals(parent.id, "all-fruit")
-      Assert.strictEquals(parent.getAttribute("aria-checked"), "mixed")
-      Assert.isTrue(parent.hasAttribute("data-parent"))
-      Assert.isFalse(button("pear").hasAttribute("data-parent"))
+      assert.strictEqual(parent.id, "all-fruit")
+      assert.strictEqual(parent.getAttribute("aria-checked"), "mixed")
+      assert.isTrue(parent.hasAttribute("data-parent"))
+      assert.isFalse(button("pear").hasAttribute("data-parent"))
       const ids = fruits.map((fruit) => button(fruit).id)
-      Assert.strictEquals(ids[0], "apple-id")
-      Assert.strictEquals(
+      assert.strictEqual(ids[0], "apple-id")
+      assert.strictEqual(
         new Set(ids.filter((id) => id !== "")).size,
         fruits.length
       )
-      Assert.strictEquals(
+      assert.strictEqual(
         parent.getAttribute("aria-controls"),
         `panel ${ids.join(" ")}`
       )
-      Assert.equals(submitted(), ["apple"])
-      Assert.equals(submitted("extra"), [])
+      assert.deepStrictEqual(submitted(), ["apple"])
+      assert.deepStrictEqual(submitted("extra"), [])
 
       yield* click("pear")
-      Assert.equals(ticked(), ["apple", "pear", "fig"])
-      Assert.strictEquals(
+      assert.deepStrictEqual(ticked(), ["apple", "pear", "fig"])
+      assert.strictEqual(
         app.querySelector("form")!.getAttribute("data-pear-toggled"),
         "true"
       )
       yield* click("parent")
-      Assert.equals(ticked(), fruits)
-      Assert.strictEquals(parent.getAttribute("aria-checked"), "true")
-      Assert.equals(submitted(), ["apple", "pear", "plum"])
-      Assert.equals(submitted("all"), [])
+      assert.deepStrictEqual(ticked(), fruits)
+      assert.strictEqual(parent.getAttribute("aria-checked"), "true")
+      assert.deepStrictEqual(submitted(), ["apple", "pear", "plum"])
+      assert.deepStrictEqual(submitted("all"), [])
       yield* click("parent")
-      Assert.equals(ticked(), ["fig"])
+      assert.deepStrictEqual(ticked(), ["fig"])
       yield* click("parent")
-      Assert.equals(ticked(), ["apple", "pear", "fig"])
+      assert.deepStrictEqual(ticked(), ["apple", "pear", "fig"])
 
       yield* click("apple")
       yield* click("pear")
-      Assert.equals(ticked(), ["fig"])
+      assert.deepStrictEqual(ticked(), ["fig"])
       yield* click("freeze")
       yield* click("parent")
-      Assert.equals(ticked(), ["apple", "pear", "fig"])
-      Assert.strictEquals(parent.getAttribute("aria-checked"), "mixed")
+      assert.deepStrictEqual(ticked(), ["apple", "pear", "fig"])
+      assert.strictEqual(parent.getAttribute("aria-checked"), "mixed")
       yield* click("pear")
       yield* click("parent")
-      Assert.equals(ticked(), ["apple", "pear", "fig"])
+      assert.deepStrictEqual(ticked(), ["apple", "pear", "fig"])
     }).pipe(Effect.scoped))
 
   it.effect("a disabled group disables every checkbox, submits nothing and ignores clicks", () =>
     Effect.gen(function*() {
       const { app, button, click, submitted, ticked } = yield* mount
       yield* click("lock")
-      Assert.isTrue(app.querySelector(".group")!.hasAttribute("data-disabled"))
+      assert.isTrue(app.querySelector(".group")!.hasAttribute("data-disabled"))
       for (const name of ["parent", ...fruits]) {
-        Assert.isTrue(button(name).disabled)
+        assert.isTrue(button(name).disabled)
       }
-      Assert.equals(submitted(), [])
+      assert.deepStrictEqual(submitted(), [])
       yield* Effect.sync(() => {
         button("parent").dispatchEvent(
           new MouseEvent("click", { bubbles: true })
@@ -292,7 +291,7 @@ describe("CheckboxGroup", { concurrent: false }, () => {
         button("pear").dispatchEvent(new MouseEvent("click", { bubbles: true }))
       })
       yield* tick
-      Assert.equals(ticked(), ["apple", "fig"])
+      assert.deepStrictEqual(ticked(), ["apple", "fig"])
     }).pipe(Effect.scoped))
 
   it.effect("a disabled group ignores a toggle sent to it", () =>
@@ -300,6 +299,6 @@ describe("CheckboxGroup", { concurrent: false }, () => {
       const { click, ticked } = yield* mount
       yield* click("lock")
       yield* click("sender")
-      Assert.equals(ticked(), ["apple", "fig"])
+      assert.deepStrictEqual(ticked(), ["apple", "fig"])
     }).pipe(Effect.scoped))
 })

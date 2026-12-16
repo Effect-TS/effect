@@ -1,4 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
+import { assertTrue, strictEqual } from "@effect/vitest/utils"
 import * as AiError from "effect/ai/AiError"
 import * as McpCore from "effect/ai/internal/mcpCore"
 import type * as McpProtocolInternal from "effect/ai/internal/mcpProtocol"
@@ -42,7 +43,6 @@ import * as SchemaGetter from "effect/SchemaGetter"
 import * as Sink from "effect/Sink"
 import * as Stdio from "effect/Stdio"
 import * as Stream from "effect/Stream"
-import { Assert } from "effect/testing"
 import * as TestClock from "effect/testing/TestClock"
 import * as Tracer from "effect/Tracer"
 import { collectGarbage } from "../../utils/gc.ts"
@@ -65,15 +65,15 @@ const assertHttpRejection = Effect.fnUntraced(function*(
   status: number,
   ...patterns: ReadonlyArray<RegExp>
 ) {
-  Assert.strictEquals(response.status, status)
+  assert.strictEqual(response.status, status)
   const body = (yield* Effect.promise(() => response.json())) as {
     readonly id: unknown
     readonly error: { readonly code: number; readonly message: string }
   }
-  Assert.isNull(body.id)
-  Assert.strictEquals(body.error.code, McpSchema.INVALID_REQUEST_ERROR_CODE)
+  assert.isNull(body.id)
+  assert.strictEqual(body.error.code, McpSchema.INVALID_REQUEST_ERROR_CODE)
   for (const pattern of patterns) {
-    Assert.match(body.error.message, pattern)
+    assert.match(body.error.message, pattern)
   }
 })
 
@@ -281,7 +281,7 @@ const toolErrorMeta = (result: McpSchema.CallToolResult): unknown => result._met
 
 const toolResultText = (result: McpSchema.CallToolResult): string => {
   const content = result.content[0]
-  Assert.isTrue(content?.type === "text", "Expected text tool-result content")
+  assertTrue(content?.type === "text", "Expected text tool-result content")
   return content.text
 }
 
@@ -306,26 +306,26 @@ describe("McpServer", () => {
       it.effect(`answers stdio pings throughout initialization with ${protocols.map((p) => p.protocolVersion)}`, () =>
         Effect.gen(function*() {
           const fixture = yield* makeMcpStdioHarness(protocol, protocols)
-          Assert.equals(yield* fixture.sendRequest("ping", undefined, 0), {
+          assert.deepStrictEqual(yield* fixture.sendRequest("ping", undefined, 0), {
             jsonrpc: "2.0",
             id: 0,
             result: {}
           })
           // A ping must not create a session or enable ordinary requests.
-          Assert.hasProperty(yield* fixture.sendRequest("tools/list"), "error")
+          assert.property(yield* fixture.sendRequest("tools/list"), "error")
           const initialized = yield* fixture.sendRequest("initialize", {
             protocolVersion: protocol.protocolVersion,
             capabilities: {},
             clientInfo: { name: "ping-client", version: "1.0.0" }
           })
           assert.deepInclude(initialized.result, { protocolVersion: protocol.protocolVersion })
-          Assert.equals(yield* fixture.sendRequest("ping", {}, "before-initialized"), {
+          assert.deepStrictEqual(yield* fixture.sendRequest("ping", {}, "before-initialized"), {
             jsonrpc: "2.0",
             id: "before-initialized",
             result: {}
           })
           yield* fixture.sendNotification("notifications/initialized")
-          Assert.equals(yield* fixture.sendRequest("ping", undefined, "after-initialized"), {
+          assert.deepStrictEqual(yield* fixture.sendRequest("ping", undefined, "after-initialized"), {
             jsonrpc: "2.0",
             id: "after-initialized",
             result: {}
@@ -355,7 +355,7 @@ describe("McpServer", () => {
       assert.deepInclude(response, { id: "after-control", result: {} })
       // Only the initialize and ping responses reach stdout; no `@effect/rpc/Pong`.
       assert.deepInclude(yield* fixture.takeFrame, { id: 1 })
-      Assert.equals(yield* fixture.takeFrame, response)
+      assert.deepStrictEqual(yield* fixture.takeFrame, response)
     }))
 
   // Effect delivery contract: an unavailable destination must not leave the caller waiting.
@@ -425,7 +425,7 @@ describe("McpServer", () => {
       })
       yield* readMcpHttpResponse(initialized)
       const sessionId = initialized.headers.get("Mcp-Session-Id")
-      Assert.notNull(sessionId)
+      assert.isNotNull(sessionId)
       const headers = { "Mcp-Session-Id": sessionId, "Mcp-Protocol-Version": "2025-11-25" }
       yield* harness.post({ jsonrpc: "2.0", method: "notifications/initialized" }, headers)
       const response = yield* harness.post({
@@ -437,23 +437,23 @@ describe("McpServer", () => {
       const stream = makeMcpSseReader(response)
       yield* Effect.addFinalizer(() => stream.cancel)
       const elicitation = yield* stream.take()
-      Assert.strictEquals(elicitation.method, "elicitation/create")
-      Assert.defined(elicitation.id)
+      assert.strictEqual(elicitation.method, "elicitation/create")
+      assert.isDefined(elicitation.id)
       const accepted = yield* harness.post({
         jsonrpc: "2.0",
         id: elicitation.id,
         result: { action: "accept" }
       }, headers)
-      Assert.strictEquals(accepted.status, 202)
+      assert.strictEqual(accepted.status, 202)
       yield* Deferred.succeed(authorizationCompleted, undefined)
 
       const completed = yield* stream.take()
-      Assert.strictEquals(completed.method, "notifications/elicitation/complete")
-      Assert.equals(completed.params, { elicitationId: "authorization-1" })
+      assert.strictEqual(completed.method, "notifications/elicitation/complete")
+      assert.deepStrictEqual(completed.params, { elicitationId: "authorization-1" })
       const result = yield* stream.take()
-      Assert.strictEquals(result.id, "authorize-tool")
-      Assert.equals(result.result, { content: [{ type: "text", text: "Authorized" }] })
-      Assert.equals(yield* stream.drain(), [])
+      assert.strictEqual(result.id, "authorize-tool")
+      assert.deepStrictEqual(result.result, { content: [{ type: "text", text: "Authorized" }] })
+      assert.deepStrictEqual(yield* stream.drain(), [])
     }))
 
   // Request metadata retention is a server lifecycle concern, not an MCP wire requirement.
@@ -497,13 +497,13 @@ describe("McpServer", () => {
               }
             }
           }, { "mcp-protocol-version": "2026-07-28", "mcp-method": "tools/call", "mcp-name": "Capture" })
-          Assert.strictEquals(response.status, 200)
+          assert.strictEqual(response.status, 200)
           yield* Effect.promise(() => response.text())
         }
-        Assert.strictEquals(references.length, 4)
+        assert.strictEqual(references.length, 4)
         yield* collectGarbage
-        Assert.isTrue(controls.every((ref) => ref.deref() === undefined), "GC must collect unreachable controls")
-        Assert.isTrue(
+        assert.isTrue(controls.every((ref) => ref.deref() === undefined), "GC must collect unreachable controls")
+        assert.isTrue(
           references.every((ref) => ref.deref() === undefined),
           "completed request metadata must be collectable"
         )
@@ -580,7 +580,7 @@ describe("McpServer", () => {
             },
             headers: []
           })
-          Assert.strictEquals((yield* Queue.take(outbound))._tag, "Exit")
+          assert.strictEqual((yield* Queue.take(outbound))._tag, "Exit")
           yield* send(clientId, {
             _tag: "Request",
             id: 10 + clientId,
@@ -589,10 +589,10 @@ describe("McpServer", () => {
             headers: []
           })
           const outboundMessage = yield* Queue.take(outbound)
-          Assert.strictEquals(outboundMessage._tag, clientId === 1 ? "Request" : "Exit")
+          assert.strictEqual(outboundMessage._tag, clientId === 1 ? "Request" : "Exit")
           if (clientId === 1) {
-            Assert.ok(outboundMessage._tag === "Request")
-            Assert.strictEquals(outboundMessage.tag, "elicitation/create")
+            assert(outboundMessage._tag === "Request")
+            assert.strictEqual(outboundMessage.tag, "elicitation/create")
             yield* send(clientId, {
               _tag: "Request",
               id: "",
@@ -604,10 +604,10 @@ describe("McpServer", () => {
             yield* Deferred.await(cancelled)
             // Consume the MCP cancellation before the next connection.
             const cancellation = yield* Queue.take(outbound)
-            Assert.ok(cancellation._tag === "Request")
-            Assert.strictEquals(cancellation.tag, "notifications/cancelled")
-            Assert.strictEquals(cancellation.isNotification, true)
-            Assert.equals(cancellation.payload, { requestId: outboundMessage.id })
+            assert(cancellation._tag === "Request")
+            assert.strictEqual(cancellation.tag, "notifications/cancelled")
+            assert.strictEqual(cancellation.isNotification, true)
+            assert.deepStrictEqual(cancellation.payload, { requestId: outboundMessage.id })
           }
           yield* send(clientId, { _tag: "Eof" })
           connected.delete(clientId)
@@ -616,8 +616,8 @@ describe("McpServer", () => {
         // Allow the reverse-client cache to expire its 10-second idle entries.
         yield* TestClock.adjust("11 seconds")
         yield* collectGarbage
-        Assert.isUndefined(refs.get(2)!.deref(), "control client must be collectible")
-        Assert.isUndefined(refs.get(1)!.deref(), "cancelled reverse client must be collectible")
+        assert.strictEqual(refs.get(2)!.deref(), undefined, "control client must be collectible")
+        assert.strictEqual(refs.get(1)!.deref(), undefined, "cancelled reverse client must be collectible")
       })
   )
 
@@ -649,7 +649,7 @@ describe("McpServer", () => {
       }, headers)
       const stream = makeMcpSseReader(response)
       yield* Effect.addFinalizer(() => stream.cancel)
-      Assert.strictEquals((yield* stream.take()).method, "notifications/message")
+      assert.strictEqual((yield* stream.take()).method, "notifications/message")
       yield* stream.cancel
       yield* Deferred.await(interrupted)
     }))
@@ -682,18 +682,18 @@ describe("McpServer", () => {
         }
       })
       const sessionId = initialized.headers.get("mcp-session-id")
-      Assert.notNull(sessionId)
+      assert.isNotNull(sessionId)
       const response = yield* harness.post([{
         jsonrpc: "2.0",
         id: 2,
         method: "tools/call",
         params: { name: "Emit" }
       }], { "mcp-session-id": sessionId, "mcp-protocol-version": "2025-03-26" })
-      Assert.strictEquals(response.status, 200)
+      assert.strictEqual(response.status, 200)
       const reader = makeMcpSseReader(response)
       yield* Effect.addFinalizer(() => reader.cancel)
       const messages: ReadonlyArray<unknown> = yield* reader.drain()
-      Assert.equals(messages, [
+      assert.deepStrictEqual(messages, [
         { jsonrpc: "2.0", method: "notifications/message", params: { level: "error", data: "batch-log" } },
         [{ jsonrpc: "2.0", id: 2, result: { content: [] } }]
       ])
@@ -728,7 +728,7 @@ describe("McpServer", () => {
         }
       })
       const sessionId = initialized.headers.get("mcp-session-id")
-      Assert.notNull(sessionId)
+      assert.isNotNull(sessionId)
       const headers = { "mcp-session-id": sessionId, "mcp-protocol-version": "2025-11-25" }
       const configured = yield* harness.post({
         jsonrpc: "2.0",
@@ -736,7 +736,7 @@ describe("McpServer", () => {
         method: "logging/setLevel",
         params: { level: "error" }
       }, headers)
-      Assert.strictEquals(configured.status, 200)
+      assert.strictEqual(configured.status, 200)
       const response = makeMcpSseReader(
         yield* harness.post({
           jsonrpc: "2.0",
@@ -747,7 +747,7 @@ describe("McpServer", () => {
       )
       yield* Effect.addFinalizer(() => response.cancel)
       const messages = yield* response.drain()
-      Assert.equals(
+      assert.deepStrictEqual(
         messages.filter((message) => message.method === "notifications/message").map(
           (message) => message.params
         ),
@@ -808,7 +808,7 @@ describe("McpServer", () => {
             }
           })
           const sessionId = initialized.headers.get("mcp-session-id")
-          Assert.notNull(sessionId)
+          assert.isNotNull(sessionId)
           const response = yield* harness.post(batch, {
             "mcp-session-id": sessionId,
             "mcp-protocol-version": "2025-03-26"
@@ -826,9 +826,9 @@ describe("McpServer", () => {
             "mcp-session-id": sessionId,
             "mcp-protocol-version": "2025-03-26"
           })
-          Assert.strictEquals(legacyVersionBatch.status, 200)
+          assert.strictEqual(legacyVersionBatch.status, 200)
         }
-        Assert.strictEquals(yield* Ref.get(calls), 0)
+        assert.strictEqual(yield* Ref.get(calls), 0)
       }))
   }
 
@@ -871,7 +871,7 @@ describe("McpServer", () => {
         }
       })
       const sessionId = initialized.headers.get("mcp-session-id")
-      Assert.notNull(sessionId)
+      assert.isNotNull(sessionId)
       const held = yield* harness.post({
         jsonrpc: "2.0",
         id: 2,
@@ -900,21 +900,21 @@ describe("McpServer", () => {
         })
       )
       yield* Effect.addFinalizer(() => subscription.cancel)
-      Assert.strictEquals((yield* subscription.take()).method, "notifications/subscriptions/acknowledged")
+      assert.strictEqual((yield* subscription.take()).method, "notifications/subscriptions/acknowledged")
       const response = makeMcpSseReader(yield* postModern(4, "tools/call", { name: "Emit" }))
       yield* Effect.addFinalizer(() => response.cancel)
       const messages = yield* response.drain()
-      Assert.equals(messages.map((message) => message.method ?? message.id), [
+      assert.deepStrictEqual(messages.map((message) => message.method ?? message.id), [
         "notifications/message",
         "notifications/progress",
         4
       ])
       yield* Deferred.succeed(release, undefined)
       const unrelated = yield* Fiber.join(held)
-      Assert.match(unrelated.headers.get("content-type") ?? "", /^application\/json/)
+      assert.match(unrelated.headers.get("content-type") ?? "", /^application\/json/)
       assert.deepInclude(yield* Effect.promise(() => unrelated.json()), { id: 2, result: { content: [] } })
       yield* server.notifications["notifications/tools/list_changed"]({})
-      Assert.strictEquals((yield* subscription.take()).method, "notifications/tools/list_changed")
+      assert.strictEqual((yield* subscription.take()).method, "notifications/tools/list_changed")
     }))
 
   it.effect("should deliver list changes to every initialized HTTP session", () =>
@@ -956,10 +956,10 @@ describe("McpServer", () => {
           Effect.tap((stream) => Effect.addFinalizer(() => stream.cancel))
         ))
       for (const stream of streams) {
-        Assert.strictEquals((yield* stream.take()).method, "notifications/tools/list_changed")
+        assert.strictEqual((yield* stream.take()).method, "notifications/tools/list_changed")
       }
       yield* Deferred.succeed(release, undefined)
-      Assert.equals(
+      assert.deepStrictEqual(
         yield* Effect.forEach(streams, (stream) => Effect.map(stream.drain(), (messages) => messages.map((m) => m.id))),
         [["first"], ["second"]]
       )
@@ -1019,7 +1019,7 @@ describe("McpServer", () => {
       yield* Effect.addFinalizer(() => stream.cancel)
       step = "drain response stream"
       const messages = yield* stream.drain()
-      Assert.equals(messages.map((message) => message.method ?? message.id), [
+      assert.deepStrictEqual(messages.map((message) => message.method ?? message.id), [
         "notifications/tools/list_changed",
         "hold"
       ])
@@ -1090,7 +1090,7 @@ describe("McpServer", () => {
       })
       const take = Effect.fnUntraced(function*(clientId: number) {
         const event = yield* Queue.take(outbound)
-        Assert.strictEquals(event.clientId, clientId)
+        assert.strictEqual(event.clientId, clientId)
         return event.message
       })
       const send = yield* Deferred.await(ready)
@@ -1134,7 +1134,7 @@ describe("McpServer", () => {
         })
       }
       const remaining = yield* Effect.all([take(1), take(1)])
-      Assert.strictEquals(remaining.filter((message) => message._tag === "Exit").length, 1)
+      assert.strictEqual(remaining.filter((message) => message._tag === "Exit").length, 1)
       assert.deepInclude(remaining.find((message) => message._tag === "Exit"), { requestId: "log" })
       assert.deepInclude(remaining.find((message) => message._tag === "Request"), {
         tag: "notifications/tools/list_changed"
@@ -1235,7 +1235,7 @@ describe("McpServer", () => {
         tag: "notifications/progress",
         payload: { progressToken: "background", progress: 1 }
       })
-      Assert.strictEquals(yield* Queue.size(outbound), 0)
+      assert.strictEqual(yield* Queue.size(outbound), 0)
     }))
 
   it.effect("drops progress when the transport disconnects during projection", () =>
@@ -1325,7 +1325,7 @@ describe("McpServer", () => {
       yield* Deferred.await(cancelled)
       yield* Deferred.succeed(release, undefined)
       yield* Deferred.await(delivered)
-      Assert.strictEquals(yield* Queue.size(outbound), 0)
+      assert.strictEqual(yield* Queue.size(outbound), 0)
     }))
 
   it.effect("should suppress cancelled responses when a custom transport handles MCP messages", () =>
@@ -1457,13 +1457,13 @@ describe("McpServer", () => {
           },
           headers: []
         })
-        Assert.strictEquals((yield* Queue.take(outbound)).message._tag, "Exit")
+        assert.strictEqual((yield* Queue.take(outbound)).message._tag, "Exit")
       }
       yield* send(1, { _tag: "Request", id: 10, tag: "tools/call", payload: { name: "Approve" }, headers: [] })
       const reverse = yield* Queue.take(outbound)
-      Assert.strictEquals(reverse.clientId, 1)
-      if (reverse.message._tag !== "Request") return Assert.fail("Expected an elicitation request")
-      Assert.strictEquals(reverse.message.tag, "elicitation/create")
+      assert.strictEqual(reverse.clientId, 1)
+      if (reverse.message._tag !== "Request") return assert.fail("Expected an elicitation request")
+      assert.strictEqual(reverse.message.tag, "elicitation/create")
       const requestId = reverse.message.id
       for (const clientId of [2, 1]) {
         yield* send(clientId, {
@@ -1473,13 +1473,13 @@ describe("McpServer", () => {
         })
       }
       const result = yield* Queue.take(outbound)
-      Assert.strictEquals(result.clientId, 1)
+      assert.strictEqual(result.clientId, 1)
       assert.deepInclude(result.message, { _tag: "Exit", requestId: 10 })
       if (result.message._tag !== "Exit" || result.message.exit._tag !== "Success") {
-        return Assert.fail("Expected the tool to complete")
+        return assert.fail("Expected the tool to complete")
       }
       const decoded = yield* Schema.decodeUnknownEffect(McpSchema.CallToolResult)(result.message.exit.value)
-      Assert.equals(decoded.structuredContent, { approved: true })
+      assert.deepStrictEqual(decoded.structuredContent, { approved: true })
     }))
 
   describe("direct service", () => {
@@ -1518,10 +1518,10 @@ describe("McpServer", () => {
           schema: Schema.Struct({ name: Schema.String }).annotate({ identifier: "Profile" })
         }).pipe(Effect.provideService(McpSchema.McpServerClient, client))
 
-        Assert.equals(result, { name: "Ada" })
-        Assert.defined(observed)
-        if (observed.mode !== "form") return Assert.fail("Expected a form elicitation request")
-        Assert.equals(JSON.parse(JSON.stringify(observed.requestedSchema)), {
+        assert.deepStrictEqual(result, { name: "Ada" })
+        assert.isDefined(observed)
+        if (observed.mode !== "form") return assert.fail("Expected a form elicitation request")
+        assert.deepStrictEqual(JSON.parse(JSON.stringify(observed.requestedSchema)), {
           type: "object",
           properties: { name: { type: "string" } },
           required: ["name"]
@@ -1607,7 +1607,7 @@ describe("McpServer", () => {
             Effect.provideService(McpSchema.McpServerClient, bob),
             Effect.provideService(RegistrationLabel, "invocation")
           )
-          Assert.equals(result.contents, [{ uri: "file:///owner", text: expectedOwner }])
+          assert.deepStrictEqual(result.contents, [{ uri: "file:///owner", text: expectedOwner }])
         }))
 
       it.effect("should use the current request when a resource template was registered by another client", () =>
@@ -1617,7 +1617,7 @@ describe("McpServer", () => {
             Effect.provideService(McpSchema.McpServerClient, bob),
             Effect.provideService(RegistrationLabel, "invocation")
           )
-          Assert.equals(result.contents, [{ uri: "file:///owners/bob", text: expectedOwner }])
+          assert.deepStrictEqual(result.contents, [{ uri: "file:///owners/bob", text: expectedOwner }])
         }))
 
       it.effect("should use the current request when a prompt was registered by another client", () =>
@@ -1627,7 +1627,7 @@ describe("McpServer", () => {
             Effect.provideService(McpSchema.McpServerClient, bob),
             Effect.provideService(RegistrationLabel, "invocation")
           )
-          Assert.equals(result.messages, [{ role: "user", content: { type: "text", text: expectedOwner } }])
+          assert.deepStrictEqual(result.messages, [{ role: "user", content: { type: "text", text: expectedOwner } }])
         }))
 
       it.effect("should use the current request when a resource completion was registered by another client", () =>
@@ -1640,7 +1640,7 @@ describe("McpServer", () => {
             Effect.provideService(McpSchema.McpServerClient, bob),
             Effect.provideService(RegistrationLabel, "invocation")
           )
-          Assert.equals(result.completion.values, [expectedOwner])
+          assert.deepStrictEqual(result.completion.values, [expectedOwner])
         }))
 
       it.effect("should use the current request when a prompt completion was registered by another client", () =>
@@ -1653,7 +1653,7 @@ describe("McpServer", () => {
             Effect.provideService(McpSchema.McpServerClient, bob),
             Effect.provideService(RegistrationLabel, "invocation")
           )
-          Assert.equals(result.completion.values, [expectedOwner])
+          assert.deepStrictEqual(result.completion.values, [expectedOwner])
         }))
 
       it.effect("should use the current request when a toolkit was registered by another client", () =>
@@ -1663,8 +1663,8 @@ describe("McpServer", () => {
             Effect.provideService(McpSchema.McpServerClient, bob),
             Effect.provideService(RegistrationLabel, "invocation")
           )
-          Assert.strictEquals(result.isError, false)
-          Assert.equals(result.content, [{ type: "text", text: expectedOwner }])
+          assert.strictEqual(result.isError, false)
+          assert.deepStrictEqual(result.content, [{ type: "text", text: expectedOwner }])
         }))
     })
 
@@ -1682,7 +1682,7 @@ describe("McpServer", () => {
         const result = yield* server.callTool({ name: "Emit" }).pipe(
           Effect.provideService(McpSchema.McpServerClient, directClient)
         )
-        Assert.equals(result.content, [])
+        assert.deepStrictEqual(result.content, [])
       }))
 
     it.effect("should fail when a resource URI is unknown", () =>
@@ -1694,8 +1694,8 @@ describe("McpServer", () => {
           Effect.flip
         )
 
-        Assert.isTrue(error instanceof McpSchema.InvalidParams)
-        Assert.strictEquals(error.message, "Resource 'file:///unknown' not found")
+        assertTrue(error instanceof McpSchema.InvalidParams)
+        assert.strictEqual(error.message, "Resource 'file:///unknown' not found")
       }))
 
     it.effect("should resolve an HTTP resource template", () =>
@@ -1711,7 +1711,7 @@ describe("McpServer", () => {
           Effect.provideService(McpSchema.McpServerClient, directClient)
         )
 
-        Assert.equals(result.contents, [{ uri, text: "alice" }])
+        assert.deepStrictEqual(result.contents, [{ uri, text: "alice" }])
       }))
 
     it.effect("should preserve a registered resource handler's typed failure", () =>
@@ -1732,7 +1732,7 @@ describe("McpServer", () => {
           Effect.flip
         )
 
-        Assert.strictEquals(error, failure)
+        assert.strictEqual(error, failure)
       }))
 
     it.effect("should pass decoded values to prompt handlers", () =>
@@ -1753,8 +1753,8 @@ describe("McpServer", () => {
           argument: { name: "count", value: "1" }
         }).pipe(Effect.provideService(McpSchema.McpServerClient, directClient))
 
-        Assert.equals(result.messages, [{ role: "user", content: { type: "text", text: "12" } }])
-        Assert.equals(completion.completion.values, ["13"])
+        assert.deepStrictEqual(result.messages, [{ role: "user", content: { type: "text", text: "12" } }])
+        assert.deepStrictEqual(completion.completion.values, ["13"])
       }))
 
     it.effect("should pass undefined to a low-level tool handler when arguments are omitted", () =>
@@ -1780,7 +1780,7 @@ describe("McpServer", () => {
           Effect.provideService(McpSchema.McpServerClient, directClient)
         )
 
-        Assert.isUndefined(received)
+        assert.isUndefined(received)
       }))
 
     it.effect("should provide the neutral request service to handlers", () =>
@@ -1804,7 +1804,7 @@ describe("McpServer", () => {
           Effect.provideService(McpSchema.McpServerClient, directClient)
         )
 
-        Assert.strictEquals(received, "2025-06-18")
+        assert.strictEqual(received, "2025-06-18")
       }))
 
     it.effect("replaces a re-registered tool in place", () =>
@@ -1823,21 +1823,21 @@ describe("McpServer", () => {
         yield* add("a", "second a")
         yield* add("c", "first c")
 
-        Assert.equals(
+        assert.deepStrictEqual(
           server.tools.map(({ tool }) => [tool.name, tool.description]),
           [["a", "second a"], ["b", "first b"], ["c", "first c"]]
         )
         const result = yield* server.callTool({ name: "a" }).pipe(
           Effect.provideService(McpSchema.McpServerClient, directClient)
         )
-        Assert.equals(result.content, [{ type: "text", text: "second a" }])
+        assert.deepStrictEqual(result.content, [{ type: "text", text: "second a" }])
       }))
   })
 
   it.effect("should reject browser Origins by default while accepting Origin-less clients", () =>
     Effect.gen(function*() {
       const harness = yield* makeHttpHarness(TestServerLayer)
-      Assert.strictEquals(
+      assert.strictEqual(
         (yield* harness.post({
           jsonrpc: "2.0",
           id: 1,
@@ -1846,7 +1846,7 @@ describe("McpServer", () => {
         })).status,
         200
       )
-      Assert.strictEquals(
+      assert.strictEqual(
         (yield* harness.post({
           jsonrpc: "2.0",
           id: 2,
@@ -1872,9 +1872,9 @@ describe("McpServer", () => {
 
       yield* client.ping({})
 
-      Assert.strictEquals(responses.length, 2)
-      Assert.strictEquals(responses[0].headers.get("Mcp-Protocol-Version"), "2025-06-18")
-      Assert.strictEquals(responses[1].headers.get("Mcp-Protocol-Version"), "2025-06-18")
+      strictEqual(responses.length, 2)
+      strictEqual(responses[0].headers.get("Mcp-Protocol-Version"), "2025-06-18")
+      strictEqual(responses[1].headers.get("Mcp-Protocol-Version"), "2025-06-18")
     }))
 
   it.effect("should return 400 when a non-initialize request omits the MCP session id", () =>
@@ -1887,7 +1887,7 @@ describe("McpServer", () => {
         httpClient.execute
       )
 
-      Assert.strictEquals(response.status, 400)
+      strictEqual(response.status, 400)
     }))
   it.effect("negotiates an initialize request from a client on an unsupported protocol version", () =>
     Effect.gen(function*() {
@@ -1900,9 +1900,9 @@ describe("McpServer", () => {
         httpClient.execute
       )
 
-      Assert.strictEquals(response.status, 200)
-      Assert.strictEquals(response.headers["mcp-protocol-version"], "2025-11-25")
-      Assert.isTrue(response.headers["mcp-session-id"] !== undefined)
+      strictEqual(response.status, 200)
+      strictEqual(response.headers["mcp-protocol-version"], "2025-11-25")
+      assertTrue(response.headers["mcp-session-id"] !== undefined)
     }))
 
   describe("registerToolkit", () => {
@@ -1931,7 +1931,7 @@ describe("McpServer", () => {
           return iterations
         })
 
-        Assert.strictEquals(yield* scans(first, second), yield* scans(first))
+        assert.strictEqual(yield* scans(first, second), yield* scans(first))
       }))
 
     it.effect("registers non-strict tools with identified input schemas", () =>
@@ -1948,16 +1948,16 @@ describe("McpServer", () => {
         )
 
         const { inputSchema } = server.tools[0].tool
-        Assert.strictEquals(inputSchema.type, "object")
-        Assert.equals(inputSchema.properties, { value: { type: "string" } })
-        Assert.strictEquals(inputSchema.additionalProperties, true)
+        assert.strictEqual(inputSchema.type, "object")
+        assert.deepStrictEqual(inputSchema.properties, { value: { type: "string" } })
+        assert.strictEqual(inputSchema.additionalProperties, true)
 
         const result = yield* server.callTool({
           name: "IdentifiedTool",
           arguments: { value: "ok", typo: true }
         }).pipe(Effect.provideService(McpSchema.McpServerClient, directClient))
 
-        Assert.equals(result.content, [{ type: "text", text: "ok" }])
+        assert.deepStrictEqual(result.content, [{ type: "text", text: "ok" }])
       }))
 
     it.effect("reports all non-strict parameter errors while ignoring unknown keys", () =>
@@ -1983,11 +1983,11 @@ describe("McpServer", () => {
         for (const args of [{ first: 1, second: "invalid", extra: true }, { extra: true }]) {
           const error = yield* client.callTool({ name: "NonStrictTool", arguments: args }).pipe(Effect.flip)
 
-          Assert.strictEquals(error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
-          Assert.includes(error.message, "[\"first\"]")
-          Assert.includes(error.message, "[\"second\"]")
-          Assert.notIncludes(error.message, "[\"extra\"]")
-          Assert.isFalse(handlerInvoked)
+          assert.strictEqual(error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
+          assert.include(error.message, "[\"first\"]")
+          assert.include(error.message, "[\"second\"]")
+          assert.notInclude(error.message, "[\"extra\"]")
+          assert.isFalse(handlerInvoked)
         }
       }))
 
@@ -2016,7 +2016,7 @@ describe("McpServer", () => {
           }))
         )
 
-        Assert.equals(server.tools.map(({ tool }) => tool.outputSchema), [
+        assert.deepStrictEqual(server.tools.map(({ tool }) => tool.outputSchema), [
           {
             type: "object",
             properties: { value: { type: "string" } },
@@ -2068,7 +2068,7 @@ describe("McpServer", () => {
         )
 
         const validate = new Ajv2020.default({ strict: false }).compile(server.tools[0].tool.outputSchema)
-        Assert.isTrue(validate({ alias: "a" }))
+        assertTrue(validate({ alias: "a" }))
       }))
 
     it.effect("advertises closed strict input schemas with escaped identifiers", () =>
@@ -2077,9 +2077,9 @@ describe("McpServer", () => {
 
         const listed = yield* client.listTools({})
         const tool = listed.tools.find((tool) => tool.name === "StrictObjectTool")
-        Assert.defined(tool)
-        Assert.strictEquals(tool.inputSchema.type, "object")
-        Assert.strictEquals(tool.inputSchema.additionalProperties, false)
+        assert.isDefined(tool)
+        assert.strictEqual(tool.inputSchema.type, "object")
+        assert.strictEqual(tool.inputSchema.additionalProperties, false)
         assert.deepInclude(tool.inputSchema.properties, {
           config: {
             type: "object",
@@ -2113,18 +2113,18 @@ describe("McpServer", () => {
             arguments: args
           }).pipe(Effect.flip)
 
-          Assert.isFalse(handlerInvoked)
-          Assert.isTrue("code" in error)
-          Assert.strictEquals(error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
-          Assert.includes(error.message, "Invalid parameters for tool 'StrictObjectTool'")
-          Assert.notMatch(error.message, /AiError|ToolParameterValidationError|Toolkit/)
+          assert.isFalse(handlerInvoked)
+          assertTrue("code" in error)
+          assert.strictEqual(error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
+          assert.include(error.message, "Invalid parameters for tool 'StrictObjectTool'")
+          assert.notMatch(error.message, /AiError|ToolParameterValidationError|Toolkit/)
         }
         const result = yield* client.callTool({
           name: "StrictObjectTool",
           arguments: { config: { value: "1" } }
         })
-        Assert.isTrue(handlerInvoked)
-        Assert.strictEquals(toolResultText(result), "1")
+        assert.isTrue(handlerInvoked)
+        assert.strictEqual(toolResultText(result), "1")
       }))
 
     it.effect("reports all strict parameter errors without invoking the handler", () =>
@@ -2144,16 +2144,16 @@ describe("McpServer", () => {
             arguments: { first: true, second: true, config: { ...config, third: true, fourth: true } }
           }).pipe(Effect.flip)
 
-          Assert.isTrue("code" in error)
-          Assert.strictEquals(error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
-          Assert.includes(error.message, "Invalid parameters for tool 'StrictObjectTool'")
+          assertTrue("code" in error)
+          assert.strictEqual(error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
+          assert.include(error.message, "Invalid parameters for tool 'StrictObjectTool'")
           for (const path of ["[\"first\"]", "[\"second\"]", "[\"config\"][\"third\"]", "[\"config\"][\"fourth\"]"]) {
-            Assert.includes(error.message, path)
+            assert.include(error.message, path)
           }
           if (config.value !== "1") {
-            Assert.includes(error.message, "[\"config\"][\"value\"]")
+            assert.include(error.message, "[\"config\"][\"value\"]")
           }
-          Assert.isFalse(handlerInvoked)
+          assert.isFalse(handlerInvoked)
         }
       }))
 
@@ -2176,13 +2176,13 @@ describe("McpServer", () => {
           Effect.exit
         )
 
-        Assert.isTrue(exit._tag === "Failure")
-        Assert.isTrue(Cause.hasDies(exit.cause))
-        Assert.match(
+        assertTrue(exit._tag === "Failure")
+        assert.isTrue(Cause.hasDies(exit.cause))
+        assert.match(
           String(Cause.squash(exit.cause)),
           /cannot strictly validate the raw JSON Schema for tool 'DynamicTool'/
         )
-        Assert.equals(server.tools, [])
+        assert.deepStrictEqual(server.tools, [])
       }))
 
     it.effect("preserves existing tools when a later toolkit schema is invalid for MCP", () =>
@@ -2217,9 +2217,9 @@ describe("McpServer", () => {
           Effect.provideService(McpSchema.McpServerClient, directClient)
         )
 
-        Assert.isTrue(exit._tag === "Failure")
-        Assert.equals(server.tools.map(({ tool }) => tool.name), ["ValidTool"])
-        Assert.equals(existing.content, [{ type: "text", text: "existing" }])
+        assertTrue(exit._tag === "Failure")
+        assert.deepStrictEqual(server.tools.map(({ tool }) => tool.name), ["ValidTool"])
+        assert.deepStrictEqual(existing.content, [{ type: "text", text: "existing" }])
       }))
 
     describe("dies with a message naming the tool when parameters are not object-rooted", () => {
@@ -2238,9 +2238,9 @@ describe("McpServer", () => {
           } as any)),
           Effect.exit
         )
-        Assert.isTrue(exit._tag === "Failure")
-        Assert.isTrue(Cause.hasDies(exit.cause))
-        Assert.equals(server.tools, [])
+        assertTrue(exit._tag === "Failure")
+        assert.isTrue(Cause.hasDies(exit.cause))
+        assert.deepStrictEqual(server.tools, [])
         return String(Cause.squash(exit.cause))
       })
 
@@ -2253,11 +2253,11 @@ describe("McpServer", () => {
             ]),
             success: Schema.String
           }))
-          Assert.match(
+          assert.match(
             message,
             /cannot register tool 'act': its parameters must encode to a JSON Schema with an object root/
           )
-          Assert.includes(message, "Tool.EmptyParams")
+          assert.include(message, "Tool.EmptyParams")
         }))
 
       it.effect("empty struct", () =>
@@ -2266,8 +2266,8 @@ describe("McpServer", () => {
             parameters: Schema.Struct({}),
             success: Schema.String
           }))
-          Assert.match(message, /cannot register tool 'empty'/)
-          Assert.includes(message, "Tool.EmptyParams")
+          assert.match(message, /cannot register tool 'empty'/)
+          assert.include(message, "Tool.EmptyParams")
         }))
 
       it.effect("raw JSON Schema", () =>
@@ -2276,7 +2276,7 @@ describe("McpServer", () => {
             parameters: { anyOf: [{ type: "object" }, { type: "string" }] },
             success: Schema.String
           }))
-          Assert.match(message, /cannot register tool 'raw': its raw JSON Schema must have an object root/)
+          assert.match(message, /cannot register tool 'raw': its raw JSON Schema must have an object root/)
         }))
 
       it.effect("invalid custom JSON Schema fragment or title annotation", () =>
@@ -2287,13 +2287,13 @@ describe("McpServer", () => {
             })),
             success: Schema.String
           }))
-          Assert.match(requiredMessage, /cannot register tool 'bad-required'/)
-          Assert.includes(requiredMessage, "Expected string")
+          assert.match(requiredMessage, /cannot register tool 'bad-required'/)
+          assert.include(requiredMessage, "Expected string")
 
           const titleMessage = yield* register(
             Tool.make("bad-title", { success: Schema.String }).annotate(Tool.Title, 123 as any)
           )
-          Assert.includes(titleMessage, "Schema validation failed")
+          assert.include(titleMessage, "Schema validation failed")
         }))
     })
 
@@ -2321,18 +2321,18 @@ describe("McpServer", () => {
         const untypedTool = result.tools.find((tool) => tool.name === "UntypedTool")
         const annotatedVoidTool = result.tools.find((tool) => tool.name === "AnnotatedVoidTool")
 
-        Assert.equals(structuredTool?.outputSchema, {
+        assert.deepStrictEqual(structuredTool?.outputSchema, {
           type: "object",
           properties: { answer: { type: "string" } },
           required: ["answer"],
           additionalProperties: true
         })
-        Assert.isTrue(scalarTool !== undefined)
-        Assert.isFalse("outputSchema" in scalarTool)
-        Assert.isTrue(untypedTool !== undefined)
-        Assert.isFalse("outputSchema" in untypedTool)
-        Assert.isTrue(annotatedVoidTool !== undefined)
-        Assert.isFalse("outputSchema" in annotatedVoidTool)
+        assertTrue(scalarTool !== undefined)
+        assert.isFalse("outputSchema" in scalarTool)
+        assertTrue(untypedTool !== undefined)
+        assert.isFalse("outputSchema" in untypedTool)
+        assertTrue(annotatedVoidTool !== undefined)
+        assert.isFalse("outputSchema" in annotatedVoidTool)
       }))
 
     it.effect("omits outputSchema on 2026-07-28 for absent results while preserving null and structured schemas", () =>
@@ -2362,21 +2362,21 @@ describe("McpServer", () => {
         const listed = yield* client.listTools({})
         for (const name of ["VoidTool", "UndefinedTool", "SuspendedVoidTool", "AbsentUnionTool"]) {
           const tool = listed.tools.find((tool) => tool.name === name)
-          Assert.isTrue(tool !== undefined)
-          Assert.isFalse("outputSchema" in tool, name)
+          assertTrue(tool !== undefined)
+          assert.isFalse("outputSchema" in tool, name)
           const result = yield* client.callTool({ name, arguments: {} })
-          Assert.notStrictEquals(result.isError, true)
-          Assert.equals(result.content, [])
-          Assert.isUndefined(result.structuredContent)
+          assert.isNotTrue(result.isError)
+          assert.deepStrictEqual(result.content, [])
+          assert.isUndefined(result.structuredContent)
         }
-        Assert.equals(listed.tools.find((tool) => tool.name === "NullTool")?.outputSchema, { type: "null" })
-        Assert.isNull((yield* client.callTool({ name: "NullTool", arguments: {} })).structuredContent)
-        Assert.equals(listed.tools.find((tool) => tool.name === "UndefinedOrTool")?.outputSchema, {
+        assert.deepStrictEqual(listed.tools.find((tool) => tool.name === "NullTool")?.outputSchema, { type: "null" })
+        assert.isNull((yield* client.callTool({ name: "NullTool", arguments: {} })).structuredContent)
+        assert.deepStrictEqual(listed.tools.find((tool) => tool.name === "UndefinedOrTool")?.outputSchema, {
           anyOf: [{ type: "string" }, { type: "null" }]
         })
-        Assert.isNull((yield* client.callTool({ name: "UndefinedOrTool", arguments: {} })).structuredContent)
-        Assert.strictEquals(listed.tools.find((tool) => tool.name === "ObjectTool")?.outputSchema?.type, "object")
-        Assert.equals(
+        assert.isNull((yield* client.callTool({ name: "UndefinedOrTool", arguments: {} })).structuredContent)
+        assert.strictEqual(listed.tools.find((tool) => tool.name === "ObjectTool")?.outputSchema?.type, "object")
+        assert.deepStrictEqual(
           (yield* client.callTool({ name: "ObjectTool", arguments: {} })).structuredContent,
           { ok: true }
         )
@@ -2396,8 +2396,8 @@ describe("McpServer", () => {
         parameters.properties.id.type = "number"
         meta.owner = "b"
         const [tool] = (yield* client.listTools()).tools
-        Assert.equals(tool.inputSchema.properties, { id: { type: "string" } })
-        Assert.equals(tool._meta, { owner: "a" })
+        assert.deepStrictEqual(tool.inputSchema.properties, { id: { type: "string" } })
+        assert.deepStrictEqual(tool._meta, { owner: "a" })
       }))
 
     it.effect("lists the replacement after a listed tool is re-registered", () =>
@@ -2413,12 +2413,12 @@ describe("McpServer", () => {
           { protocols: [McpProtocol.v2025_11_25] }
         )
 
-        Assert.strictEquals((yield* client.listTools()).tools[0].description, "initial")
+        assert.strictEqual((yield* client.listTools()).tools[0].description, "initial")
         yield* McpServer.registerToolkit(replacement.toolkit).pipe(
           Effect.provideService(McpServer.McpServer, client.server),
           Effect.provide(replacement.layer)
         )
-        Assert.equals((yield* client.listTools()).tools.map((tool) => tool.description), ["updated"])
+        assert.deepStrictEqual((yield* client.listTools()).tools.map((tool) => tool.description), ["updated"])
       }))
 
     it.effect("returns concise parameter-validation errors without invoking the handler", () =>
@@ -2437,14 +2437,14 @@ describe("McpServer", () => {
           arguments: { signature: false }
         }).pipe(Effect.flip)
 
-        Assert.isFalse(handlerInvoked)
-        Assert.isTrue("code" in error)
-        if ("code" in error) Assert.strictEquals(error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
-        Assert.match(error.message, /Invalid parameters for tool 'OptionalStringTool'/)
-        Assert.match(error.message, /Expected string \| null/)
-        Assert.match(error.message, /at \["signature"\]/)
-        Assert.strictEquals(reported.length, 1)
-        Assert.isTrue(Cause.hasFails(reported[0]))
+        assert.isFalse(handlerInvoked)
+        assert.isTrue("code" in error)
+        if ("code" in error) assert.strictEqual(error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
+        assert.match(error.message, /Invalid parameters for tool 'OptionalStringTool'/)
+        assert.match(error.message, /Expected string \| null/)
+        assert.match(error.message, /at \["signature"\]/)
+        assert.lengthOf(reported, 1)
+        assert.isTrue(Cause.hasFails(reported[0]))
         assert.deepInclude(Cause.squash(reported[0]), {
           _tag: "ProtocolError",
           code: McpSchema.INVALID_PARAMS_ERROR_CODE,
@@ -2468,8 +2468,8 @@ describe("McpServer", () => {
           arguments: {}
         })
 
-        Assert.isTrue(handlerInvoked)
-        Assert.equals(
+        assert.isTrue(handlerInvoked)
+        assert.deepStrictEqual(
           result,
           new McpSchema.CallToolResult({
             isError: false,
@@ -2487,14 +2487,14 @@ describe("McpServer", () => {
           arguments: {}
         })
 
-        Assert.equals(
+        assert.deepStrictEqual(
           result,
           new McpSchema.CallToolResult({
             isError: false,
             content: []
           })
         )
-        Assert.equals(reported, [])
+        assert.deepStrictEqual(reported, [])
       }))
 
     it.effect("carries object tool results as structured content", () =>
@@ -2506,8 +2506,8 @@ describe("McpServer", () => {
           arguments: {}
         })
 
-        Assert.equals(result.structuredContent, { answer: "result" })
-        Assert.equals(result.content, [{
+        assert.deepStrictEqual(result.structuredContent, { answer: "result" })
+        assert.deepStrictEqual(result.content, [{
           type: "text",
           text: JSON.stringify({ answer: "result" })
         }])
@@ -2522,9 +2522,9 @@ describe("McpServer", () => {
           arguments: {}
         })
 
-        Assert.isFalse(result.isError)
-        Assert.equals(result.structuredContent, { body: "hello" })
-        Assert.equals(result.content, [{ type: "text", text: JSON.stringify({ body: "hello" }) }])
+        assert.isFalse(result.isError)
+        assert.deepStrictEqual(result.structuredContent, { body: "hello" })
+        assert.deepStrictEqual(result.content, [{ type: "text", text: JSON.stringify({ body: "hello" }) }])
       }))
 
     it.effect("omits structured content for null and array tool results", () =>
@@ -2536,16 +2536,16 @@ describe("McpServer", () => {
           arguments: {}
         })
 
-        Assert.isUndefined(nullResult.structuredContent)
-        Assert.equals(nullResult.content, [{ type: "text", text: "null" }])
+        assert.isUndefined(nullResult.structuredContent)
+        assert.deepStrictEqual(nullResult.content, [{ type: "text", text: "null" }])
 
         const arrayResult = yield* client.callTool({
           name: "ArrayResultTool",
           arguments: {}
         })
 
-        Assert.isUndefined(arrayResult.structuredContent)
-        Assert.equals(arrayResult.content, [{
+        assert.isUndefined(arrayResult.structuredContent)
+        assert.deepStrictEqual(arrayResult.content, [{
           type: "text",
           text: JSON.stringify(["first", "second"])
         }])
@@ -2560,12 +2560,12 @@ describe("McpServer", () => {
           arguments: {}
         })
 
-        Assert.strictEquals(result.isError, true)
+        assert.strictEqual(result.isError, true)
         const text = toolResultText(result)
-        Assert.strictEquals(text, "Public failure")
-        Assert.isUndefined(result.structuredContent)
-        Assert.equals(reported, [])
-        Assert.equals(logged, [])
+        assert.strictEqual(text, "Public failure")
+        assert.isUndefined(result.structuredContent)
+        assert.deepStrictEqual(reported, [])
+        assert.deepStrictEqual(logged, [])
       }))
 
     it.effect("encodes declared non-Error failures without structured content or internal diagnostics", () =>
@@ -2573,14 +2573,14 @@ describe("McpServer", () => {
         const { client, logged, reported } = yield* makeToolkitTestClient()
         const result = yield* client.callTool({ name: "StructuredFailureTool" })
 
-        Assert.isTrue(result.isError)
-        Assert.isUndefined(result.structuredContent)
-        Assert.equals(result.content, [{
+        assert.isTrue(result.isError)
+        assert.isUndefined(result.structuredContent)
+        assert.deepStrictEqual(result.content, [{
           type: "text",
           text: JSON.stringify({ reason: "busy", retryAfter: "5" })
         }])
-        Assert.equals(reported, [])
-        Assert.equals(logged, [])
+        assert.deepStrictEqual(reported, [])
+        assert.deepStrictEqual(logged, [])
       }))
 
     it.effect("encodes declared Error failures without a message", () =>
@@ -2600,9 +2600,9 @@ describe("McpServer", () => {
         )
         const result = yield* client.callTool({ name: "GetNote", arguments: { id: "n1" } })
 
-        Assert.isTrue(result.isError)
-        Assert.isUndefined(result.structuredContent)
-        Assert.strictEquals(toolResultText(result), JSON.stringify({ _tag: "NoteNotFound", id: "n1" }))
+        assert.isTrue(result.isError)
+        assert.isUndefined(result.structuredContent)
+        assert.strictEqual(toolResultText(result), JSON.stringify({ _tag: "NoteNotFound", id: "n1" }))
       }))
 
     it.effect("scrubs and records serialization failures in declared non-Error failures", () =>
@@ -2613,15 +2613,15 @@ describe("McpServer", () => {
         }))
         const result = yield* client.callTool({ name: "StructuredFailureTool" })
 
-        Assert.isTrue(result.isError)
-        Assert.isUndefined(result.structuredContent)
-        Assert.equals(result.content, [{ type: "text", text: INTERNAL_TOOL_ERROR_MESSAGE }])
-        Assert.strictEquals(reported.length, 1)
+        assert.isTrue(result.isError)
+        assert.isUndefined(result.structuredContent)
+        assert.deepStrictEqual(result.content, [{ type: "text", text: INTERNAL_TOOL_ERROR_MESSAGE }])
+        assert.lengthOf(reported, 1)
         const error = Cause.squash(reported[0])
-        Assert.isTrue(AiError.isAiError(error))
-        Assert.strictEquals(error.reason._tag, "ToolResultEncodingError")
-        Assert.strictEquals(logged.length, 1)
-        Assert.strictEquals(Cause.squash(logged[0]), Cause.squash(reported[0]))
+        assertTrue(AiError.isAiError(error))
+        assert.strictEqual(error.reason._tag, "ToolResultEncodingError")
+        assert.lengthOf(logged, 1)
+        assert.strictEqual(Cause.squash(logged[0]), Cause.squash(reported[0]))
       }))
 
     for (const failureMode of ["error", "return"] as const) {
@@ -2639,9 +2639,9 @@ describe("McpServer", () => {
           )
           const result = yield* client.callTool({ name: "Charge" })
 
-          Assert.isTrue(result.isError)
-          Assert.strictEquals(toolResultText(result), JSON.stringify({ missingCents: "250", retryAfter: "5" }))
-          Assert.equals(toolErrorMeta(result), { kind: "failure" })
+          assert.isTrue(result.isError)
+          assert.strictEqual(toolResultText(result), JSON.stringify({ missingCents: "250", retryAfter: "5" }))
+          assert.deepStrictEqual(toolErrorMeta(result), { kind: "failure" })
         }))
     }
 
@@ -2694,26 +2694,26 @@ describe("McpServer", () => {
           const client = yield* McpTest.makeClient(registrations, { protocols: [McpProtocol.v2025_06_18] })
           const result = yield* client.callTool({ name: "OriginTool", arguments: { value: "valid" } })
 
-          Assert.strictEquals(receivedValue, "valid")
-          Assert.isTrue(result.isError)
-          Assert.isUndefined(result.structuredContent)
+          assert.strictEqual(receivedValue, "valid")
+          assert.isTrue(result.isError)
+          assert.isUndefined(result.structuredContent)
           if (origin === "handler") {
-            Assert.strictEquals(
+            assert.strictEqual(
               toolResultText(result),
               failureMode === "error"
                 ? failure.message
                 : JSON.stringify(yield* Schema.encodeEffect(AiError.AiError)(failure))
             )
-            Assert.equals(toolErrorMeta(result), { kind: "failure", tag: "AiError" })
-            Assert.equals(reported, [])
-            Assert.equals(logged, [])
+            assert.deepStrictEqual(toolErrorMeta(result), { kind: "failure", tag: "AiError" })
+            assert.deepStrictEqual(reported, [])
+            assert.deepStrictEqual(logged, [])
           } else {
-            Assert.strictEquals(toolResultText(result), INTERNAL_TOOL_ERROR_MESSAGE)
-            Assert.strictEquals(reported.length, 1)
+            assert.strictEqual(toolResultText(result), INTERNAL_TOOL_ERROR_MESSAGE)
+            assert.lengthOf(reported, 1)
             const error = Cause.squash(reported[0])
-            Assert.isTrue(AiError.isAiError(error))
-            Assert.strictEquals(error.reason._tag, origin)
-            Assert.strictEquals(logged.length, 1)
+            assertTrue(AiError.isAiError(error))
+            assert.strictEqual(error.reason._tag, origin)
+            assert.lengthOf(logged, 1)
           }
         }))
     }
@@ -2725,14 +2725,14 @@ describe("McpServer", () => {
 
           const result = yield* client.callTool({ name, arguments: {} })
 
-          Assert.strictEquals(result.isError, true)
-          Assert.strictEquals(toolResultText(result), INTERNAL_TOOL_ERROR_MESSAGE)
-          Assert.equals(toolErrorMeta(result), { kind: "internal" })
-          Assert.strictEquals(reported.length, 1)
-          Assert.isTrue(Cause.hasFails(reported[0]))
-          Assert.strictEquals(Cause.squash(reported[0]), internalAiError)
-          Assert.strictEquals(logged.length, 1)
-          Assert.strictEquals(Cause.squash(logged[0]), internalAiError)
+          assert.strictEqual(result.isError, true)
+          assert.strictEqual(toolResultText(result), INTERNAL_TOOL_ERROR_MESSAGE)
+          assert.deepStrictEqual(toolErrorMeta(result), { kind: "internal" })
+          assert.lengthOf(reported, 1)
+          assert.isTrue(Cause.hasFails(reported[0]))
+          assert.strictEqual(Cause.squash(reported[0]), internalAiError)
+          assert.lengthOf(logged, 1)
+          assert.strictEqual(Cause.squash(logged[0]), internalAiError)
         }))
     }
 
@@ -2746,18 +2746,18 @@ describe("McpServer", () => {
             arguments: {}
           })
 
-          Assert.strictEquals(result.isError, true)
+          assert.strictEqual(result.isError, true)
           const text = toolResultText(result)
-          Assert.strictEquals(text, INTERNAL_TOOL_ERROR_MESSAGE)
-          Assert.isUndefined(result.structuredContent)
-          Assert.strictEquals(reported.length, reportErrors ? 1 : 0)
+          assert.strictEqual(text, INTERNAL_TOOL_ERROR_MESSAGE)
+          assert.isUndefined(result.structuredContent)
+          assert.lengthOf(reported, reportErrors ? 1 : 0)
           if (reportErrors) {
-            Assert.isTrue(Cause.hasDies(reported[0]))
-            Assert.strictEquals(Cause.squash(reported[0]), privateDefect)
+            assert.isTrue(Cause.hasDies(reported[0]))
+            assert.strictEqual(Cause.squash(reported[0]), privateDefect)
           }
-          Assert.strictEquals(logged.length, 1)
-          Assert.isTrue(Cause.hasDies(logged[0]))
-          Assert.strictEquals(Cause.squash(logged[0]), privateDefect)
+          assert.lengthOf(logged, 1)
+          assert.isTrue(Cause.hasDies(logged[0]))
+          assert.strictEqual(Cause.squash(logged[0]), privateDefect)
         }))
     }
 
@@ -2770,12 +2770,12 @@ describe("McpServer", () => {
           arguments: {}
         })
 
-        Assert.strictEquals(result.isError, true)
-        Assert.strictEquals(toolResultText(result), INTERNAL_TOOL_ERROR_MESSAGE)
-        Assert.strictEquals(reported.length, 1)
+        assert.strictEqual(result.isError, true)
+        assert.strictEqual(toolResultText(result), INTERNAL_TOOL_ERROR_MESSAGE)
+        assert.lengthOf(reported, 1)
         const error = Cause.squash(reported[0])
-        Assert.isTrue(AiError.isAiError(error))
-        Assert.strictEquals(error.reason._tag, "ToolResultEncodingError")
+        assertTrue(AiError.isAiError(error))
+        assert.strictEqual(error.reason._tag, "ToolResultEncodingError")
       }))
 
     it.effect("keeps unknown tools as protocol errors", () =>
@@ -2787,10 +2787,10 @@ describe("McpServer", () => {
           arguments: {}
         }).pipe(Effect.flip)
 
-        Assert.isTrue("code" in error)
+        assert.isTrue("code" in error)
         if ("code" in error) {
-          Assert.strictEquals(error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
-          Assert.strictEquals(error.message, "Tool 'UnknownTool' not found")
+          assert.strictEqual(error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
+          assert.strictEqual(error.message, "Tool 'UnknownTool' not found")
         }
       }))
 
@@ -2822,16 +2822,16 @@ describe("McpServer", () => {
 
         for (const name of ["Undeclared", "Declared"] as const) {
           const error = yield* client.callTool({ name, arguments: { id: "x" } }).pipe(Effect.flip)
-          Assert.isTrue("code" in error)
-          Assert.strictEquals(error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
-          Assert.strictEquals(error.message, "id must be numeric")
+          assertTrue("code" in error)
+          assert.strictEqual(error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
+          assert.strictEqual(error.message, "id must be numeric")
         }
 
         const returned = yield* client.callTool({ name: "ReturnMode", arguments: { id: "x" } })
-        Assert.isTrue(returned.isError)
-        Assert.equals(toolErrorMeta(returned), { kind: "failure", tag: "InvalidParams" })
-        Assert.isUndefined(returned.structuredContent)
-        Assert.equals(JSON.parse(toolResultText(returned)), {
+        assert.isTrue(returned.isError)
+        assert.deepStrictEqual(toolErrorMeta(returned), { kind: "failure", tag: "InvalidParams" })
+        assert.isUndefined(returned.structuredContent)
+        assert.deepStrictEqual(JSON.parse(toolResultText(returned)), {
           _tag: "InvalidParams",
           code: McpSchema.INVALID_PARAMS_ERROR_CODE,
           message: "id must be numeric"
@@ -2846,9 +2846,9 @@ describe("McpServer", () => {
 
         for (const name of ["Undeclared", "Declared"] as const) {
           const result = yield* client.callTool({ name, arguments: { id: "x" } })
-          Assert.isTrue(result.isError)
-          Assert.isUndefined(result.structuredContent)
-          Assert.equals(result.content, [{ type: "text", text: "id must be numeric" }])
+          assert.isTrue(result.isError)
+          assert.isUndefined(result.structuredContent)
+          assert.deepStrictEqual(result.content, [{ type: "text", text: "id must be numeric" }])
         }
       }))
 
@@ -2885,9 +2885,9 @@ describe("McpServer", () => {
 
         const result = yield* client.callTool({ name: "ModelOutputTool", arguments: {} })
 
-        Assert.isFalse(result.isError)
-        Assert.equals(result.structuredContent, { ok: true })
-        Assert.equals(result.content, [
+        assert.isFalse(result.isError)
+        assert.deepStrictEqual(result.structuredContent, { ok: true })
+        assert.deepStrictEqual(result.content, [
           { type: "text", text: "Captured" },
           { type: "image", data: modelOutputImage, mimeType: "image/png" },
           { type: "audio", data: new Uint8Array([4, 5, 6]), mimeType: "audio/wav" },
@@ -2901,8 +2901,8 @@ describe("McpServer", () => {
         ])
 
         const quoted = yield* client.callTool({ name: "QuotedModelOutputTool", arguments: {} })
-        Assert.isUndefined(quoted.structuredContent)
-        Assert.equals(quoted.content, [{ type: "text", text: "\"hello\"" }])
+        assert.isUndefined(quoted.structuredContent)
+        assert.deepStrictEqual(quoted.content, [{ type: "text", text: "\"hello\"" }])
       }))
 
     it.effect("downgrades unsupported toModelOutput blocks to text on 2024-11-05", () =>
@@ -2913,9 +2913,9 @@ describe("McpServer", () => {
 
         const result = yield* client.callTool({ name: "ModelOutputTool", arguments: {} })
 
-        Assert.isFalse(result.isError)
-        Assert.isUndefined(result.structuredContent)
-        Assert.equals(result.content, [
+        assert.isFalse(result.isError)
+        assert.isUndefined(result.structuredContent)
+        assert.deepStrictEqual(result.content, [
           { type: "text", text: "Captured" },
           { type: "image", data: modelOutputImage, mimeType: "image/png" },
           { type: "text", text: "[audio/wav clip.wav omitted]" },
@@ -2981,11 +2981,11 @@ describe("McpServer", () => {
           const reader = makeMcpSseReader(response)
           yield* Effect.addFinalizer(() => reader.cancel)
           const message = yield* reader.take()
-          Assert.strictEquals(message.id, 1)
+          assert.strictEqual(message.id, 1)
           assert.deepInclude(message.error, { code: -32601 })
         } else {
           const message = yield* readMcpHttpResponse(response)
-          Assert.propertyEquals(message, "id", 1)
+          assert.propertyVal(message, "id", 1)
           assert.nestedPropertyVal(message, "error.code", -32601)
         }
       }))
@@ -3001,8 +3001,8 @@ describe("McpServer", () => {
         const response = yield* HttpClientRequest.make(method)("http://localhost/mcp").pipe(
           httpClient.execute
         )
-        Assert.strictEquals(response.status, 405)
-        Assert.strictEquals(response.headers["allow"], "POST")
+        strictEqual(response.status, 405)
+        strictEqual(response.headers["allow"], "POST")
       }
 
       yield* client.ping({})
@@ -3017,10 +3017,10 @@ describe("McpServer", () => {
       }))
       const headers = yield* initializeHttpSession(harness, McpProtocol.v2025_11_25)
       const response = yield* harness.delete({ "Mcp-Session-Id": headers["Mcp-Session-Id"] })
-      Assert.strictEquals(response.status, 204)
-      Assert.strictEquals(yield* Effect.promise(() => response.text()), "")
-      Assert.strictEquals((yield* harness.post({ jsonrpc: "2.0", id: 3, method: "ping" }, headers)).status, 404)
-      Assert.strictEquals((yield* harness.delete(headers)).status, 404)
+      strictEqual(response.status, 204)
+      strictEqual(yield* Effect.promise(() => response.text()), "")
+      strictEqual((yield* harness.post({ jsonrpc: "2.0", id: 3, method: "ping" }, headers)).status, 404)
+      strictEqual((yield* harness.delete(headers)).status, 404)
     }))
 
   it.effect("rejects DELETE with a missing or unknown session id when termination is enabled", () =>
@@ -3029,7 +3029,7 @@ describe("McpServer", () => {
         name: "SessionDelete",
         allowSessionTermination: true
       }))
-      Assert.strictEquals((yield* harness.delete()).status, 400)
+      strictEqual((yield* harness.delete()).status, 400)
       const unknown = yield* harness.delete({ "Mcp-Session-Id": "unknown" })
       yield* assertHttpRejection(unknown, 404, /initialize/i, /MCP-Session-Id/i)
     }))
@@ -3042,9 +3042,9 @@ describe("McpServer", () => {
         allowSessionTermination: true
       }))
       const headers = yield* initializeHttpSession(harness, McpProtocol.v2025_11_25)
-      Assert.strictEquals((yield* harness.delete({ ...headers, origin: "https://blocked.example" })).status, 403)
-      Assert.strictEquals((yield* harness.post({ jsonrpc: "2.0", id: 2, method: "ping" }, headers)).status, 200)
-      Assert.strictEquals((yield* harness.delete({ ...headers, origin: "https://allowed.example" })).status, 204)
+      strictEqual((yield* harness.delete({ ...headers, origin: "https://blocked.example" })).status, 403)
+      strictEqual((yield* harness.post({ jsonrpc: "2.0", id: 2, method: "ping" }, headers)).status, 200)
+      strictEqual((yield* harness.delete({ ...headers, origin: "https://allowed.example" })).status, 204)
     }))
 
   it.effect("rejects unsupported or mismatched DELETE protocol versions without terminating the session", () =>
@@ -3056,12 +3056,12 @@ describe("McpServer", () => {
       }))
       const headers = yield* initializeHttpSession(harness, McpProtocol.v2025_11_25)
       for (const version of ["9999-01-01", "2025-06-18"]) {
-        Assert.strictEquals((yield* harness.delete({ ...headers, "Mcp-Protocol-Version": version })).status, 400)
+        strictEqual((yield* harness.delete({ ...headers, "Mcp-Protocol-Version": version })).status, 400)
         const ping = yield* harness.post({ jsonrpc: "2.0", id: 2, method: "ping" }, headers)
-        Assert.strictEquals(ping.status, 200)
-        Assert.equals(yield* readMcpHttpResponse(ping), { jsonrpc: "2.0", id: 2, result: {} })
+        strictEqual(ping.status, 200)
+        assert.deepStrictEqual(yield* readMcpHttpResponse(ping), { jsonrpc: "2.0", id: 2, result: {} })
       }
-      Assert.strictEquals((yield* harness.delete(headers)).status, 204)
+      strictEqual((yield* harness.delete(headers)).status, 204)
     }))
 
   it.effect("refuses DELETE for a stateless-only server even when termination is enabled", () =>
@@ -3078,8 +3078,8 @@ describe("McpServer", () => {
           ...options
         }))
         const response = yield* harness.delete()
-        Assert.strictEquals(response.status, 405)
-        Assert.strictEquals(response.headers.get("Allow"), "POST")
+        strictEqual(response.status, 405)
+        strictEqual(response.headers.get("Allow"), "POST")
       }
     }))
 
@@ -3092,8 +3092,8 @@ describe("McpServer", () => {
       }))
       for (const method of ["GET", "PUT", "PATCH", "HEAD"] as const) {
         const response = yield* Effect.promise(() => harness.handler(new Request("http://localhost/mcp", { method })))
-        Assert.strictEquals(response.status, 405)
-        Assert.strictEquals(response.headers.get("Allow"), "POST, DELETE")
+        strictEqual(response.status, 405)
+        strictEqual(response.headers.get("Allow"), "POST, DELETE")
       }
     }))
 
@@ -3128,9 +3128,9 @@ describe("McpServer", () => {
         params: { name: "Blocked", arguments: {} }
       }, headers).pipe(Effect.forkScoped)
       yield* Deferred.await(started)
-      Assert.strictEquals((yield* harness.delete(headers)).status, 204)
+      strictEqual((yield* harness.delete(headers)).status, 204)
       yield* Deferred.await(interrupted)
-      Assert.strictEquals((yield* Fiber.join(pending)).status, 404)
+      strictEqual((yield* Fiber.join(pending)).status, 404)
     }))
 
   it.effect("closes an already-started elicitation stream on DELETE", () =>
@@ -3180,12 +3180,12 @@ describe("McpServer", () => {
       const stream = makeMcpSseReader(response)
       yield* Effect.addFinalizer(() => stream.cancel)
       const elicitation = yield* stream.take()
-      Assert.strictEquals(elicitation.method, "elicitation/create")
-      Assert.defined(elicitation.id)
-      Assert.strictEquals((yield* harness.delete(headers)).status, 204)
+      strictEqual(elicitation.method, "elicitation/create")
+      assert.isDefined(elicitation.id)
+      strictEqual((yield* harness.delete(headers)).status, 204)
       yield* Deferred.await(interrupted)
       const remaining = yield* stream.drain()
-      Assert.isFalse(remaining.some((message) => message.id === "authorize-tool"))
+      assert.isFalse(remaining.some((message) => message.id === "authorize-tool"))
     }))
 
   it.effect("evicts the least recently used idle HTTP session when maxSessions is reached", () =>
@@ -3197,11 +3197,11 @@ describe("McpServer", () => {
       }))
       const first = yield* initializeHttpSession(harness, McpProtocol.v2025_11_25)
       const second = yield* initializeHttpSession(harness, McpProtocol.v2025_11_25)
-      Assert.strictEquals((yield* harness.post({ jsonrpc: "2.0", id: 1, method: "ping" }, first)).status, 200)
+      strictEqual((yield* harness.post({ jsonrpc: "2.0", id: 1, method: "ping" }, first)).status, 200)
       const third = yield* initializeHttpSession(harness, McpProtocol.v2025_11_25)
-      Assert.strictEquals((yield* harness.post({ jsonrpc: "2.0", id: 2, method: "ping" }, second)).status, 404)
-      Assert.strictEquals((yield* harness.post({ jsonrpc: "2.0", id: 3, method: "ping" }, first)).status, 200)
-      Assert.strictEquals((yield* harness.post({ jsonrpc: "2.0", id: 4, method: "ping" }, third)).status, 200)
+      strictEqual((yield* harness.post({ jsonrpc: "2.0", id: 2, method: "ping" }, second)).status, 404)
+      strictEqual((yield* harness.post({ jsonrpc: "2.0", id: 3, method: "ping" }, first)).status, 200)
+      strictEqual((yield* harness.post({ jsonrpc: "2.0", id: 4, method: "ping" }, third)).status, 200)
     }))
 
   it.effect("keeps an HTTP session with an in-flight stream alive past maxSessions until the stream completes", () =>
@@ -3249,8 +3249,8 @@ describe("McpServer", () => {
       const stream = makeMcpSseReader(response)
       yield* Effect.addFinalizer(() => stream.cancel)
       const elicitation = yield* stream.take()
-      Assert.strictEquals(elicitation.method, "elicitation/create")
-      Assert.defined(elicitation.id)
+      strictEqual(elicitation.method, "elicitation/create")
+      assert.isDefined(elicitation.id)
 
       const other = yield* initializeHttpSession(harness, McpProtocol.v2025_11_25)
       const reply = yield* harness.post({
@@ -3258,14 +3258,14 @@ describe("McpServer", () => {
         id: elicitation.id,
         result: { action: "accept" }
       }, active)
-      Assert.strictEquals(reply.status, 202)
+      strictEqual(reply.status, 202)
       const remaining = yield* stream.drain()
       const completion = remaining.find((message) => message.id === "authorize-tool")
-      Assert.equals(completion?.result, { content: [{ type: "text", text: "authorized" }] })
+      assert.deepStrictEqual(completion?.result, { content: [{ type: "text", text: "authorized" }] })
 
       yield* initializeHttpSession(harness, McpProtocol.v2025_11_25)
-      Assert.strictEquals((yield* harness.post({ jsonrpc: "2.0", id: 2, method: "ping" }, active)).status, 404)
-      Assert.strictEquals((yield* harness.post({ jsonrpc: "2.0", id: 3, method: "ping" }, other)).status, 404)
+      strictEqual((yield* harness.post({ jsonrpc: "2.0", id: 2, method: "ping" }, active)).status, 404)
+      strictEqual((yield* harness.post({ jsonrpc: "2.0", id: 3, method: "ping" }, other)).status, 404)
     }))
 
   it.effect("validates maxSessions and accepts unbounded", () =>
@@ -3278,7 +3278,7 @@ describe("McpServer", () => {
             maxSessions
           }).pipe(Layer.provide(HttpRouter.layer))
         ).pipe(Effect.scoped, Effect.flip)
-        Assert.strictEquals(error._tag, "IllegalArgumentError")
+        strictEqual(error._tag, "IllegalArgumentError")
       }
       const harness = yield* makeHttpHarness(makeServerLayer({
         name: "SessionLimit",
@@ -3286,7 +3286,7 @@ describe("McpServer", () => {
         maxSessions: "unbounded"
       }))
       const first = yield* initializeHttpSession(harness, McpProtocol.v2025_11_25)
-      Assert.strictEquals((yield* harness.post({ jsonrpc: "2.0", id: 1, method: "ping" }, first)).status, 200)
+      strictEqual((yield* harness.post({ jsonrpc: "2.0", id: 1, method: "ping" }, first)).status, 200)
     }))
 
   it.effect("protects a newly initialized HTTP session until its initialize response completes", () =>
@@ -3332,12 +3332,12 @@ describe("McpServer", () => {
       yield* Deferred.succeed(release, undefined)
 
       const firstId = (yield* Fiber.join(pending)).headers.get("Mcp-Session-Id")
-      Assert.notNull(firstId)
+      assert.isNotNull(firstId)
       const firstHeaders = { "Mcp-Session-Id": firstId }
-      Assert.strictEquals((yield* harness.post({ jsonrpc: "2.0", id: 1, method: "ping" }, firstHeaders)).status, 200)
+      strictEqual((yield* harness.post({ jsonrpc: "2.0", id: 1, method: "ping" }, firstHeaders)).status, 200)
 
       yield* initializeHttpSession(harness, McpProtocol.v2025_11_25)
-      Assert.strictEquals((yield* harness.post({ jsonrpc: "2.0", id: 2, method: "ping" }, firstHeaders)).status, 404)
+      strictEqual((yield* harness.post({ jsonrpc: "2.0", id: 2, method: "ping" }, firstHeaders)).status, 404)
     }))
 
   it.effect("does not pin a legacy HTTP session from a stateless subscription carrying its session header", () =>
@@ -3367,10 +3367,10 @@ describe("McpServer", () => {
         })
       )
       yield* Effect.addFinalizer(() => subscription.cancel)
-      Assert.strictEquals((yield* subscription.take()).method, "notifications/subscriptions/acknowledged")
+      strictEqual((yield* subscription.take()).method, "notifications/subscriptions/acknowledged")
 
       yield* initializeHttpSession(harness, McpProtocol.v2025_11_25)
-      Assert.strictEquals((yield* harness.post({ jsonrpc: "2.0", id: 1, method: "ping" }, legacy)).status, 404)
+      strictEqual((yield* harness.post({ jsonrpc: "2.0", id: 1, method: "ping" }, legacy)).status, 404)
     }))
 
   it.effect("returns an empty 202 for notifications and responses and remains successful for request POSTs", () =>
@@ -3388,28 +3388,28 @@ describe("McpServer", () => {
         }),
         httpClient.execute
       )
-      Assert.strictEquals(notificationResponse.status, 202)
-      Assert.strictEquals(yield* notificationResponse.text, "")
-      Assert.strictEquals(notificationResponse.headers["content-type"], undefined)
-      Assert.strictEquals(notificationResponse.headers["access-control-allow-origin"], "*")
-      Assert.strictEquals(notificationResponse.headers["mcp-protocol-version"], "2025-06-18")
+      strictEqual(notificationResponse.status, 202)
+      strictEqual(yield* notificationResponse.text, "")
+      strictEqual(notificationResponse.headers["content-type"], undefined)
+      strictEqual(notificationResponse.headers["access-control-allow-origin"], "*")
+      strictEqual(notificationResponse.headers["mcp-protocol-version"], "2025-06-18")
 
       const responseOnly = yield* HttpClientRequest.post("http://localhost/mcp").pipe(
         HttpClientRequest.setHeader("accept", "application/json, text/event-stream"),
         HttpClientRequest.bodyJsonUnsafe({ jsonrpc: "2.0", id: 1, result: {} }),
         httpClient.execute
       )
-      Assert.strictEquals(responseOnly.status, 202)
-      Assert.strictEquals(yield* responseOnly.text, "")
+      strictEqual(responseOnly.status, 202)
+      strictEqual(yield* responseOnly.text, "")
 
       const pingResponse = yield* HttpClientRequest.post("http://localhost/mcp").pipe(
         HttpClientRequest.setHeader("accept", "application/json, text/event-stream"),
         HttpClientRequest.bodyJsonUnsafe(pingBody),
         httpClient.execute
       )
-      Assert.strictEquals(pingResponse.status, 200)
+      strictEqual(pingResponse.status, 200)
       const pingResponseBody = yield* pingResponse.text
-      Assert.strictEquals(pingResponseBody.length > 0, true)
+      strictEqual(pingResponseBody.length > 0, true)
     }))
 
   it.effect("drops server notifications from buffered JSON-RPC responses", () =>
@@ -3452,8 +3452,8 @@ describe("McpServer", () => {
         id: 1
       })
 
-      Assert.strictEquals(response.status, 200)
-      Assert.equals(yield* Effect.promise(() => response.json()), {
+      assert.strictEqual(response.status, 200)
+      assert.deepStrictEqual(yield* Effect.promise(() => response.json()), {
         jsonrpc: "2.0",
         id: 1,
         result: { ok: true }
@@ -3472,14 +3472,14 @@ describe("McpServer", () => {
         HttpClientRequest.setHeader("Mcp-Protocol-Version", "9999-01-01"),
         httpClient.execute
       )
-      Assert.strictEquals(unsupportedResponse.status, 400)
+      strictEqual(unsupportedResponse.status, 400)
       const unsupportedBody = (yield* unsupportedResponse.json) as {
         readonly error: { readonly code: number; readonly message: string; readonly data: unknown }
       }
-      Assert.strictEquals(unsupportedBody.error.code, -32022)
-      Assert.includes(unsupportedBody.error.message, "9999-01-01")
-      Assert.includes(unsupportedBody.error.message, "2025-06-18")
-      Assert.equals(unsupportedBody.error.data, { supported: ["2025-06-18"], requested: "9999-01-01" })
+      strictEqual(unsupportedBody.error.code, -32022)
+      assert.include(unsupportedBody.error.message, "9999-01-01")
+      assert.include(unsupportedBody.error.message, "2025-06-18")
+      assert.deepStrictEqual(unsupportedBody.error.data, { supported: ["2025-06-18"], requested: "9999-01-01" })
 
       const batchUnsupportedResponse = yield* HttpClientRequest.post("http://localhost/mcp").pipe(
         HttpClientRequest.setHeader("accept", "application/json, text/event-stream"),
@@ -3487,11 +3487,11 @@ describe("McpServer", () => {
         HttpClientRequest.bodyJsonUnsafe([pingBody]),
         httpClient.execute
       )
-      Assert.strictEquals(batchUnsupportedResponse.status, 400)
+      strictEqual(batchUnsupportedResponse.status, 400)
       const batchUnsupportedBody = JSON.parse(yield* batchUnsupportedResponse.text)
-      Assert.strictEquals(batchUnsupportedBody.id, null)
-      Assert.strictEquals(batchUnsupportedBody.error.code, -32022)
-      Assert.strictEquals(unsupportedResponse.headers["access-control-allow-origin"], "*")
+      strictEqual(batchUnsupportedBody.id, null)
+      strictEqual(batchUnsupportedBody.error.code, -32022)
+      strictEqual(unsupportedResponse.headers["access-control-allow-origin"], "*")
 
       const malformedResponse = yield* HttpClientRequest.post("http://localhost/mcp").pipe(
         HttpClientRequest.setHeader("accept", "application/json, text/event-stream"),
@@ -3500,8 +3500,8 @@ describe("McpServer", () => {
         HttpClientRequest.setHeader("content-type", "application/json"),
         httpClient.execute
       )
-      Assert.strictEquals(malformedResponse.status, 400)
-      Assert.strictEquals(JSON.parse(yield* malformedResponse.text).error.code, -32022)
+      strictEqual(malformedResponse.status, 400)
+      strictEqual(JSON.parse(yield* malformedResponse.text).error.code, -32022)
 
       const malformedNoVersionResponse = yield* HttpClientRequest.post("http://localhost/mcp").pipe(
         HttpClientRequest.setHeader("accept", "application/json, text/event-stream"),
@@ -3509,10 +3509,10 @@ describe("McpServer", () => {
         HttpClientRequest.setHeader("content-type", "application/json"),
         httpClient.execute
       )
-      Assert.strictEquals(malformedNoVersionResponse.status, 200)
+      strictEqual(malformedNoVersionResponse.status, 200)
       const malformedNoVersionBody = JSON.parse(yield* malformedNoVersionResponse.text)
-      Assert.strictEquals(malformedNoVersionBody.id, null)
-      Assert.strictEquals(malformedNoVersionBody.error.code, McpSchema.PARSE_ERROR_CODE)
+      strictEqual(malformedNoVersionBody.id, null)
+      strictEqual(malformedNoVersionBody.error.code, McpSchema.PARSE_ERROR_CODE)
 
       const invalidRequestResponse = yield* HttpClientRequest.post("http://localhost/mcp").pipe(
         HttpClientRequest.setHeader("accept", "application/json, text/event-stream"),
@@ -3520,18 +3520,18 @@ describe("McpServer", () => {
         HttpClientRequest.bodyJsonUnsafe({ hello: "world" }),
         httpClient.execute
       )
-      Assert.strictEquals(invalidRequestResponse.status, 400)
-      Assert.strictEquals(JSON.parse(yield* invalidRequestResponse.text).error.code, -32022)
+      strictEqual(invalidRequestResponse.status, 400)
+      strictEqual(JSON.parse(yield* invalidRequestResponse.text).error.code, -32022)
 
       const invalidRequestNoVersionResponse = yield* HttpClientRequest.post("http://localhost/mcp").pipe(
         HttpClientRequest.setHeader("accept", "application/json, text/event-stream"),
         HttpClientRequest.bodyJsonUnsafe({ hello: "world" }),
         httpClient.execute
       )
-      Assert.strictEquals(invalidRequestNoVersionResponse.status, 200)
+      strictEqual(invalidRequestNoVersionResponse.status, 200)
       const invalidRequestNoVersionBody = JSON.parse(yield* invalidRequestNoVersionResponse.text)
-      Assert.strictEquals(invalidRequestNoVersionBody.id, null)
-      Assert.strictEquals(invalidRequestNoVersionBody.error.code, McpSchema.INVALID_REQUEST_ERROR_CODE)
+      strictEqual(invalidRequestNoVersionBody.id, null)
+      strictEqual(invalidRequestNoVersionBody.error.code, McpSchema.INVALID_REQUEST_ERROR_CODE)
 
       const invalidInitializeResponse = yield* HttpClientRequest.post("http://localhost/mcp").pipe(
         HttpClientRequest.setHeader("accept", "application/json, text/event-stream"),
@@ -3539,8 +3539,8 @@ describe("McpServer", () => {
         HttpClientRequest.bodyJsonUnsafe({ method: "initialize", id: 7 }),
         httpClient.execute
       )
-      Assert.strictEquals(invalidInitializeResponse.status, 400)
-      Assert.strictEquals(JSON.parse(yield* invalidInitializeResponse.text).error.code, -32022)
+      strictEqual(invalidInitializeResponse.status, 400)
+      strictEqual(JSON.parse(yield* invalidInitializeResponse.text).error.code, -32022)
 
       const responseOnly = yield* HttpClientRequest.post("http://localhost/mcp").pipe(
         HttpClientRequest.setHeader("accept", "application/json, text/event-stream"),
@@ -3548,15 +3548,15 @@ describe("McpServer", () => {
         HttpClientRequest.setHeader("Mcp-Protocol-Version", "9999-01-01"),
         httpClient.execute
       )
-      Assert.strictEquals(responseOnly.status, 400)
-      Assert.strictEquals(JSON.parse(yield* responseOnly.text).error.code, -32022)
+      strictEqual(responseOnly.status, 400)
+      strictEqual(JSON.parse(yield* responseOnly.text).error.code, -32022)
 
       const absentVersionResponse = yield* HttpClientRequest.post("http://localhost/mcp").pipe(
         HttpClientRequest.setHeader("accept", "application/json, text/event-stream"),
         HttpClientRequest.bodyJsonUnsafe(pingBody),
         httpClient.execute
       )
-      Assert.strictEquals(absentVersionResponse.status, 200)
+      strictEqual(absentVersionResponse.status, 200)
 
       for (const protocolVersion of ["2025-03-26", "2024-11-05", "2024-10-07"]) {
         const response = yield* HttpClientRequest.post("http://localhost/mcp").pipe(
@@ -3565,7 +3565,7 @@ describe("McpServer", () => {
           HttpClientRequest.setHeader("Mcp-Protocol-Version", protocolVersion),
           httpClient.execute
         )
-        Assert.strictEquals(response.status, 400)
+        strictEqual(response.status, 400)
       }
 
       const declaredVersionResponse = yield* HttpClientRequest.post("http://localhost/mcp").pipe(
@@ -3574,7 +3574,7 @@ describe("McpServer", () => {
         HttpClientRequest.setHeader("Mcp-Protocol-Version", "2025-06-18"),
         httpClient.execute
       )
-      Assert.strictEquals(declaredVersionResponse.status, 200)
+      strictEqual(declaredVersionResponse.status, 200)
     }))
   describe("protocol selection", () => {
     it.effect("should select June when an unsupported version is offered", () =>
@@ -3590,8 +3590,8 @@ describe("McpServer", () => {
           }
         })
 
-        Assert.strictEquals(result.protocolVersion, "2025-06-18")
-        Assert.strictEquals(responses[0].headers.get("Mcp-Protocol-Version"), "2025-06-18")
+        strictEqual(result.protocolVersion, "2025-06-18")
+        strictEqual(responses[0].headers.get("Mcp-Protocol-Version"), "2025-06-18")
       }))
   })
 
@@ -3628,7 +3628,7 @@ describe("McpServer", () => {
             _meta: { "io.modelcontextprotocol/subscriptionId": 2 }
           }
         })
-        Assert.equals(yield* subscription.take().pipe(Effect.timeoutOption("100 millis")), Option.none())
+        assert.deepStrictEqual(yield* subscription.take().pipe(Effect.timeoutOption("100 millis")), Option.none())
       }))
 
     it.effect("should coalesce notifications when one registration kind changes repeatedly in a scheduling window", () =>
@@ -3658,19 +3658,19 @@ describe("McpServer", () => {
         const subscription = yield* fixture.startRequest("subscriptions/listen", {
           notifications: { toolsListChanged: true, promptsListChanged: true }
         }, "coalesced-list-change")
-        Assert.strictEquals((yield* fixture.takeMessage).method, "notifications/subscriptions/acknowledged")
+        assert.strictEqual((yield* fixture.takeMessage).method, "notifications/subscriptions/acknowledged")
 
         yield* fixture.server.addTool(makeTool("coalesced-tool-first"))
         yield* fixture.server.addTool(makeTool("coalesced-tool-second"))
         yield* fixture.server.addPrompt(makePrompt("coalescing-sentinel"))
         yield* fixture.flushListChanged
 
-        Assert.strictEquals((yield* fixture.takeMessage).method, "notifications/tools/list_changed")
-        Assert.strictEquals((yield* fixture.takeMessage).method, "notifications/prompts/list_changed")
+        assert.strictEqual((yield* fixture.takeMessage).method, "notifications/tools/list_changed")
+        assert.strictEqual((yield* fixture.takeMessage).method, "notifications/prompts/list_changed")
 
         yield* fixture.server.addTool(makeTool("next-window-tool"))
         yield* fixture.flushListChanged
-        Assert.strictEquals((yield* fixture.takeMessage).method, "notifications/tools/list_changed")
+        assert.strictEqual((yield* fixture.takeMessage).method, "notifications/tools/list_changed")
 
         yield* subscription.cancel()
       }))
@@ -3710,15 +3710,15 @@ describe("McpServer", () => {
         const client = yield* McpTest.makeClient(registrations, { protocols: [McpProtocol.v2025_11_25] })
         const read = (uri: string) => client.readResource({ uri }).pipe(Effect.map((result) => result.contents))
 
-        Assert.equals(yield* read("test://app"), [
+        assert.deepStrictEqual(yield* read("test://app"), [
           { uri: "test://app", mimeType: "text/html;profile=mcp-app", text: "<p>app</p>" }
         ])
-        Assert.equals(yield* read("test://bytes/data"), [
+        assert.deepStrictEqual(yield* read("test://bytes/data"), [
           { uri: "test://bytes/data", mimeType: "application/octet-stream", blob: bytes }
         ])
-        Assert.equals(yield* read("test://plain"), [{ uri: "test://plain", text: "plain" }])
+        assert.deepStrictEqual(yield* read("test://plain"), [{ uri: "test://plain", text: "plain" }])
         // A full result is the handler's own answer and is returned as is.
-        Assert.equals(yield* read("test://result"), [{ uri: "test://result#part", text: "part" }])
+        assert.deepStrictEqual(yield* read("test://result"), [{ uri: "test://result#part", text: "part" }])
       }))
   })
 
@@ -3777,11 +3777,11 @@ describe("McpServer", () => {
             yield* Effect.yieldNow
           }
           yield* Deferred.await(overflowed)
-          Assert.isTrue(yield* Deferred.isDone(subscriptionReleased))
+          assert.isTrue(yield* Deferred.isDone(subscriptionReleased))
           yield* Deferred.succeed(releaseWrite, undefined)
 
-          Assert.strictEquals(yield* Queue.take(sent), "acknowledged")
-          Assert.strictEquals(yield* Queue.take(sent), "cancelled")
+          assert.strictEqual(yield* Queue.take(sent), "acknowledged")
+          assert.strictEqual(yield* Queue.take(sent), "cancelled")
         }))
     }
 
@@ -3866,30 +3866,30 @@ describe("McpServer", () => {
           })
           yield* Queue.take(fastDeliveryCompleted)
         }
-        Assert.isNone(yield* Deferred.poll(slowSubscriptionReleased))
-        Assert.isNone(yield* Deferred.poll(slowTerminated))
+        assert.isTrue(Option.isNone(yield* Deferred.poll(slowSubscriptionReleased)))
+        assert.isTrue(Option.isNone(yield* Deferred.poll(slowTerminated)))
 
         yield* PubSub.publish(events, {
           notification: McpCore.ServerNotification.ToolsChanged({})
         })
         yield* Queue.take(fastDeliveryCompleted)
 
-        Assert.equals(yield* Deferred.await(slowTerminated), [
+        assert.deepStrictEqual(yield* Deferred.await(slowTerminated), [
           McpSchema2026.protocolVersion,
           1,
           RequestId("slow-subscription"),
           "Pending notification limit exceeded"
         ])
         yield* Effect.yieldNow
-        Assert.isTrue(yield* Deferred.isDone(slowSubscriptionReleased))
-        Assert.isNone(yield* Deferred.poll(fastSubscriptionReleased))
+        assert.isTrue(yield* Deferred.isDone(slowSubscriptionReleased))
+        assert.isTrue(Option.isNone(yield* Deferred.poll(fastSubscriptionReleased)))
 
         yield* PubSub.publish(events, {
           notification: McpCore.ServerNotification.ToolsChanged({})
         })
         yield* Queue.take(fastDeliveryCompleted)
-        Assert.strictEquals(yield* Ref.get(fastDeliveries), pendingNotificationLimit + 3)
-        Assert.isNone(yield* Deferred.poll(fastSubscriptionReleased))
+        assert.strictEqual(yield* Ref.get(fastDeliveries), pendingNotificationLimit + 3)
+        assert.isTrue(Option.isNone(yield* Deferred.poll(fastSubscriptionReleased)))
       }))
 
     it.effect("should isolate resource subscriptions and clear disconnected sessions", () =>
@@ -3990,14 +3990,14 @@ describe("McpServer", () => {
         yield* server.notifications["notifications/resources/updated"]({ uri: "file:///target" })
         yield* server.notifications["notifications/resources/updated"]({ uri: "file:///sentinel" })
 
-        Assert.strictEquals((yield* nextResourceUpdate(1)).uri, "file:///target")
-        Assert.strictEquals((yield* nextResourceUpdate(2)).uri, "file:///sentinel")
-        Assert.isNone(yield* Queue.poll(client1Outbound))
-        Assert.isNone(yield* Queue.poll(client2Outbound))
+        assert.strictEqual((yield* nextResourceUpdate(1)).uri, "file:///target")
+        assert.strictEqual((yield* nextResourceUpdate(2)).uri, "file:///sentinel")
+        assert.isTrue(Option.isNone(yield* Queue.poll(client1Outbound)))
+        assert.isTrue(Option.isNone(yield* Queue.poll(client2Outbound)))
 
         clientIds.delete(1)
         yield* server.notifications["notifications/resources/updated"]({ uri: "file:///sentinel" })
-        Assert.strictEquals((yield* nextResourceUpdate(2)).uri, "file:///sentinel")
+        assert.strictEqual((yield* nextResourceUpdate(2)).uri, "file:///sentinel")
         clientIds.add(1)
         yield* send(1, {
           _tag: "Request",
@@ -4007,7 +4007,7 @@ describe("McpServer", () => {
           headers: []
         })
         const afterSweep = yield* nextResponse(1, 30)
-        Assert.strictEquals(afterSweep.exit._tag, "Failure")
+        assert.strictEqual(afterSweep.exit._tag, "Failure")
 
         yield* initialize(1)
         yield* send(1, { _tag: "Eof" })
@@ -4019,7 +4019,7 @@ describe("McpServer", () => {
           headers: []
         })
         const afterReconnect = yield* nextResponse(1, 31)
-        Assert.strictEquals(afterReconnect.exit._tag, "Failure")
+        assert.strictEqual(afterReconnect.exit._tag, "Failure")
       }))
   })
 
@@ -4090,10 +4090,10 @@ describe("McpServer", () => {
             clientInfo: { name: "client", version: "1.0.0" }
           }
         })
-        Assert.isNull(initialized.headers.get("Mcp-Session-Id"))
+        assert.isNull(initialized.headers.get("Mcp-Session-Id"))
         const capabilities = ((yield* readMcpHttpResponse(initialized)) as any).result.capabilities
-        Assert.notHasProperty(capabilities, "logging")
-        Assert.equals(capabilities.tools, { listChanged: false })
+        assert.notProperty(capabilities, "logging")
+        assert.deepStrictEqual(capabilities.tools, { listChanged: false })
 
         const inspect = (headers?: Record<string, string>) =>
           harness.post({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "Inspect" } }, headers).pipe(
@@ -4102,8 +4102,8 @@ describe("McpServer", () => {
               message.result.content[0].text
             )
           )
-        Assert.strictEquals(yield* inspect(), "2025-03-26 unknown no-sampling")
-        Assert.strictEquals(yield* inspect({ "Mcp-Protocol-Version": "2025-11-25" }), "2025-11-25 unknown no-sampling")
+        strictEqual(yield* inspect(), "2025-03-26 unknown no-sampling")
+        strictEqual(yield* inspect({ "Mcp-Protocol-Version": "2025-11-25" }), "2025-11-25 unknown no-sampling")
       }))
 
     it.effect("rejects headerless POSTs when 2025-03-26 is not configured", () =>
@@ -4116,8 +4116,8 @@ describe("McpServer", () => {
         const ping = { jsonrpc: "2.0", id: 1, method: "ping" }
         for (const payload of [ping, [ping]]) {
           const response = yield* harness.post(payload)
-          Assert.strictEquals(response.status, 400)
-          Assert.strictEquals(
+          strictEqual(response.status, 400)
+          strictEqual(
             ((yield* readMcpHttpResponse(response)) as any).error.code,
             McpSchema.UNSUPPORTED_PROTOCOL_VERSION_ERROR_CODE
           )
@@ -4134,10 +4134,7 @@ describe("McpServer", () => {
           method: "logging/setLevel",
           params: { level: "debug" }
         }, headers)
-        Assert.strictEquals(
-          ((yield* readMcpHttpResponse(setLevel)) as any).error.code,
-          McpSchema.METHOD_NOT_FOUND_ERROR_CODE
-        )
+        strictEqual(((yield* readMcpHttpResponse(setLevel)) as any).error.code, McpSchema.METHOD_NOT_FOUND_ERROR_CODE)
 
         const pending = yield* harness.post(
           { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "Block" } },
@@ -4148,8 +4145,8 @@ describe("McpServer", () => {
         yield* Deferred.succeed(harness.release, undefined)
         const response = yield* Fiber.join(pending)
         const body = yield* Effect.promise(() => response.text())
-        Assert.notIncludes(body, "notifications/message")
-        Assert.includes(body, "released")
+        assert.notInclude(body, "notifications/message")
+        assert.include(body, "released")
       }))
 
     it.effect("ignores cancellation of a request in another POST", () =>
@@ -4182,7 +4179,7 @@ describe("McpServer", () => {
         yield* fixture.initialize()
         yield* fixture.close
         const exit = yield* Fiber.await(fixture.serverFiber)
-        Runtime.defaultTeardown(exit, (code) => Assert.strictEquals(code, 0))
+        Runtime.defaultTeardown(exit, (code) => assert.strictEqual(code, 0))
       }))
 
     it.effect("should skip blank lines, answer malformed and invalid lines with errors and initialize from the same chunk", () =>
@@ -4190,19 +4187,19 @@ describe("McpServer", () => {
         const fixture = yield* makeMcpStdioHarness(McpProtocol.v2025_06_18)
         const initialize = { jsonrpc: "2.0", id: 1, method: "initialize", params: initializePayload }
         yield* fixture.sendChunk(` \t\n{\n{"id":5}\n${JSON.stringify(initialize)}\n`)
-        Assert.equals(yield* fixture.takeMessage, {
+        assert.deepStrictEqual(yield* fixture.takeMessage, {
           jsonrpc: "2.0",
           id: null,
           error: { code: -32700, message: "Parse error" }
         })
-        Assert.equals(yield* fixture.takeMessage, {
+        assert.deepStrictEqual(yield* fixture.takeMessage, {
           jsonrpc: "2.0",
           id: null,
           error: { code: -32600, message: "Invalid Request" }
         })
         const response = yield* fixture.takeMessage
-        Assert.strictEquals(response.id, 1)
-        Assert.isTrue(response.result !== undefined)
+        strictEqual(response.id, 1)
+        assertTrue(response.result !== undefined)
       }))
 
     it.effect("should route a client's elicitation result to the pending tool call", () =>
@@ -4228,7 +4225,7 @@ describe("McpServer", () => {
         const call = yield* fixture.startRequest("tools/call", { name: "approve", arguments: {} })
         const elicitation = yield* fixture.awaitOutboundMethod("elicitation/create")
         yield* fixture.respond(elicitation.id as number, { action: "accept", content: { approved: true } })
-        Assert.equals((yield* call.response).result, {
+        assert.deepStrictEqual((yield* call.response).result, {
           content: [{ type: "text", text: "true" }],
           isError: false
         })
@@ -4272,10 +4269,10 @@ describe("McpServer", () => {
 
         const responseA = yield* read(stdoutA)
         const responseB = yield* read(stdoutB)
-        Assert.strictEquals(responseA.id, 1)
-        Assert.strictEquals(responseA.result.serverInfo.name, "A")
-        Assert.strictEquals(responseB.id, 2)
-        Assert.strictEquals(responseB.result.serverInfo.name, "B")
+        strictEqual(responseA.id, 1)
+        strictEqual(responseA.result.serverInfo.name, "A")
+        strictEqual(responseB.id, 2)
+        strictEqual(responseB.result.serverInfo.name, "B")
       }))
 
     it.effect("should interrupt active tool handlers and exit without remote cancellation when stdin ends with onStdinEnd interrupt", () =>
@@ -4337,9 +4334,9 @@ describe("McpServer", () => {
         yield* Queue.end(stdin)
 
         yield* Fiber.await(server)
-        Assert.isTrue(interrupted)
+        assertTrue(interrupted)
         // the initialize reply and the pending elicitation, with no notifications/cancelled
-        Assert.equals(
+        assert.deepStrictEqual(
           output.join("").trim().split("\n").map((line) => JSON.parse(line)).map(({ id, method }) => method ?? id),
           [1, "elicitation/create"]
         )
@@ -4387,9 +4384,9 @@ describe("McpServer", () => {
         yield* Deferred.await(started)
 
         yield* Fiber.interrupt(server)
-        Assert.isTrue(finalized)
+        assertTrue(finalized)
         // only the initialize reply; the interrupted call is abandoned
-        Assert.equals(
+        assert.deepStrictEqual(
           output.join("").trim().split("\n").map((line) => JSON.parse(line).id),
           [1]
         )
@@ -4444,8 +4441,8 @@ describe("McpServer", () => {
           { jsonrpc: "2.0", id: 3, method: "ping" }
         ])
         const batch = yield* fixture.takeFrame
-        Assert.ok(Array.isArray(batch))
-        Assert.sameMembers(batch, [
+        assert(Array.isArray(batch))
+        assert.sameDeepMembers(batch, [
           { jsonrpc: "2.0", id: 2, result: {} },
           { jsonrpc: "2.0", id: 3, result: {} }
         ])
@@ -4483,7 +4480,7 @@ describe("McpServer", () => {
         const read = Effect.fnUntraced(function*() {
           const chunk = yield* Queue.take(stdout)
           const frame = typeof chunk === "string" ? chunk : decoder.decode(chunk)
-          Assert.isTrue(frame.endsWith("\n"))
+          assert.strictEqual(frame.endsWith("\n"), true)
           return JSON.parse(frame)
         })
 
@@ -4501,7 +4498,7 @@ describe("McpServer", () => {
           }
         })
 
-        Assert.equals(yield* read(), {
+        assert.deepStrictEqual(yield* read(), {
           jsonrpc: "2.0",
           id: 0,
           result: {
@@ -4524,7 +4521,7 @@ describe("McpServer", () => {
           params: {}
         })
 
-        Assert.equals(yield* read(), {
+        assert.deepStrictEqual(yield* read(), {
           jsonrpc: "2.0",
           id: 1,
           result: {}
@@ -4608,7 +4605,7 @@ describe("McpServer", () => {
             _meta: metadata
           }
         })
-        Assert.strictEquals((yield* read()).method, "notifications/subscriptions/acknowledged")
+        assert.strictEqual((yield* read()).method, "notifications/subscriptions/acknowledged")
 
         yield* server.notifications["notifications/tools/list_changed"]({})
         yield* Deferred.await(blockedWriteStarted)
@@ -4623,8 +4620,8 @@ describe("McpServer", () => {
         while (cancellation.method !== "notifications/cancelled") {
           cancellation = yield* read()
         }
-        Assert.strictEquals(cancellation.method, "notifications/cancelled")
-        Assert.strictEquals(cancellation.params.requestId, "slow-subscription")
+        assert.strictEqual(cancellation.method, "notifications/cancelled")
+        assert.strictEqual(cancellation.params.requestId, "slow-subscription")
 
         yield* write({
           jsonrpc: "2.0",
@@ -4633,8 +4630,8 @@ describe("McpServer", () => {
           params: { _meta: metadata }
         })
         const tools = yield* read()
-        Assert.strictEquals(tools.id, 1)
-        Assert.isArray(tools.result.tools)
+        assert.strictEqual(tools.id, 1)
+        assert.isArray(tools.result.tools)
       }))
   })
 
@@ -4718,15 +4715,15 @@ describe("McpServer", () => {
         const { callTool, headers } = yield* makeTracedServer()
 
         const span = yield* callTool({ name: "get_weather", arguments: { location: "London" } })
-        Assert.strictEquals(span.name, "tools/call get_weather")
+        assert.strictEqual(span.name, "tools/call get_weather")
         assert.deepInclude(Object.fromEntries(span.attributes), {
           "jsonrpc.request.id": "1",
           "mcp.session.id": headers["Mcp-Session-Id"],
           "gen_ai.operation.name": "execute_tool",
           "gen_ai.tool.name": "get_weather"
         })
-        Assert.isFalse(span.attributes.has("parameters"))
-        Assert.isFalse(span.attributes.has("gen_ai.tool.call.arguments"))
+        assert.isFalse(span.attributes.has("parameters"))
+        assert.isFalse(span.attributes.has("gen_ai.tool.call.arguments"))
       }))
 
     it.effect("records tool arguments when Toolkit.RecordToolArguments is enabled", () =>
@@ -4735,7 +4732,7 @@ describe("McpServer", () => {
 
         // `echo` is registered with `addTool`, so `Toolkit.handle` cannot record the arguments for McpServer.
         const span = yield* callTool({ name: "echo", arguments: { text: "hi" } })
-        Assert.strictEquals(span.attributes.get("gen_ai.tool.call.arguments"), "{\"text\":\"hi\"}")
+        assert.strictEqual(span.attributes.get("gen_ai.tool.call.arguments"), "{\"text\":\"hi\"}")
       }))
 
     it.effect("records target telemetry only for registered tools, prompts, and static resources", () =>
@@ -4743,26 +4740,26 @@ describe("McpServer", () => {
         const { callTool, send } = yield* makeTracedServer(true)
 
         const missingTool = yield* callTool({ name: "not_registered", arguments: { secret: "value" } })
-        Assert.strictEquals(missingTool.name, "tools/call")
-        Assert.strictEquals(missingTool.attributes.get("gen_ai.operation.name"), "execute_tool")
-        Assert.isFalse(missingTool.attributes.has("gen_ai.tool.name"))
-        Assert.isFalse(missingTool.attributes.has("gen_ai.tool.call.arguments"))
+        assert.strictEqual(missingTool.name, "tools/call")
+        assert.strictEqual(missingTool.attributes.get("gen_ai.operation.name"), "execute_tool")
+        assert.isFalse(missingTool.attributes.has("gen_ai.tool.name"))
+        assert.isFalse(missingTool.attributes.has("gen_ai.tool.call.arguments"))
 
         const registeredPrompt = yield* send("prompts/get", { name: "greet" })
-        Assert.strictEquals(registeredPrompt.name, "prompts/get greet")
-        Assert.strictEquals(registeredPrompt.attributes.get("gen_ai.prompt.name"), "greet")
+        assert.strictEqual(registeredPrompt.name, "prompts/get greet")
+        assert.strictEqual(registeredPrompt.attributes.get("gen_ai.prompt.name"), "greet")
 
         const missingPrompt = yield* send("prompts/get", { name: "missing_prompt" })
-        Assert.strictEquals(missingPrompt.name, "prompts/get")
-        Assert.isFalse(missingPrompt.attributes.has("gen_ai.prompt.name"))
+        assert.strictEqual(missingPrompt.name, "prompts/get")
+        assert.isFalse(missingPrompt.attributes.has("gen_ai.prompt.name"))
 
         const staticResource = yield* send("resources/read", { uri: "test://static" })
-        Assert.strictEquals(staticResource.name, "resources/read")
-        Assert.strictEquals(staticResource.attributes.get("mcp.resource.uri"), "test://static")
+        assert.strictEqual(staticResource.name, "resources/read")
+        assert.strictEqual(staticResource.attributes.get("mcp.resource.uri"), "test://static")
 
         const templateResource = yield* send("resources/read", { uri: "test://items/secret-id" })
-        Assert.strictEquals(templateResource.name, "resources/read")
-        Assert.isFalse(templateResource.attributes.has("mcp.resource.uri"))
+        assert.strictEqual(templateResource.name, "resources/read")
+        assert.isFalse(templateResource.attributes.has("mcp.resource.uri"))
       }))
 
     // https://github.com/modelcontextprotocol/modelcontextprotocol/pull/414
@@ -4775,8 +4772,8 @@ describe("McpServer", () => {
           arguments: { location: "London" },
           _meta: { traceparent: "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01" }
         })
-        Assert.strictEquals(span.traceId, "0af7651916cd43dd8448eb211c80319c")
-        Assert.strictEquals(Option.getOrUndefined(span.parent)?.spanId, "b7ad6b7169203331")
+        assert.strictEqual(span.traceId, "0af7651916cd43dd8448eb211c80319c")
+        assert.strictEqual(Option.getOrUndefined(span.parent)?.spanId, "b7ad6b7169203331")
       }))
 
     it.effect("marks a tool result with isError as a tool_error", () =>
@@ -4784,7 +4781,7 @@ describe("McpServer", () => {
         const { callTool } = yield* makeTracedServer()
 
         const span = yield* callTool({ name: "get_weather", arguments: { location: "Atlantis" } })
-        Assert.strictEquals(span.attributes.get("error.type"), "tool_error")
+        assert.strictEqual(span.attributes.get("error.type"), "tool_error")
       }))
 
     // When writing an error response fails, RpcServer sends -32603 instead, and the span must report that response.
@@ -4833,15 +4830,15 @@ describe("McpServer", () => {
         // An unknown tool fails with the request error -32602, whose write then fails.
         yield* send({ _tag: "Request", id: "1", tag: "tools/call", payload: { name: "missing_tool" }, headers: [] })
 
-        Assert.equals(yield* Queue.take(outbound), {
+        assert.deepStrictEqual(yield* Queue.take(outbound), {
           _tag: "Exit",
           requestId: "1",
           exit: { _tag: "Failure", cause: [{ _tag: "Fail", error: { code: -32603, message: "Internal error" } }] }
         })
         const span = yield* Queue.take(ended)
-        Assert.strictEquals(span.status._tag === "Ended" && span.status.exit._tag, "Failure")
-        Assert.strictEquals(span.attributes.get("rpc.status_code"), "-32603")
-        Assert.strictEquals(span.attributes.get("error.type"), "-32603")
+        assert.strictEqual(span.status._tag === "Ended" && span.status.exit._tag, "Failure")
+        assert.strictEqual(span.attributes.get("rpc.status_code"), "-32603")
+        assert.strictEqual(span.attributes.get("error.type"), "-32603")
       }))
   })
 
@@ -4893,38 +4890,38 @@ describe("McpServer", () => {
         yield* harness.initialize()
 
         // Direct calls work without a prior list; static and hidden static never fall through.
-        Assert.strictEquals(
+        assert.strictEqual(
           callText(yield* harness.sendRequest("tools/call", { name: "Search", arguments: {} })),
           "static"
         )
-        Assert.equals(
+        assert.deepStrictEqual(
           (yield* harness.sendRequest("tools/call", { name: "HiddenStatic", arguments: {} })).error,
           { code: -32602, message: "Tool 'HiddenStatic' not found" }
         )
-        Assert.strictEquals(
+        assert.strictEqual(
           callText(yield* harness.sendRequest("tools/call", { name: "Status", arguments: { id: 1 } })),
           "first:Status:{\"id\":1}"
         )
-        Assert.strictEquals(
+        assert.strictEqual(
           callText(yield* harness.sendRequest("tools/call", { name: "Logs", arguments: { id: 2 } })),
           "second:Logs:{\"id\":2}"
         )
         // NoSuchElementError maps to ToolNotFound without falling through to later sources,
         // and reaches middleware as an MCP error.
-        Assert.equals(
+        assert.deepStrictEqual(
           (yield* harness.sendRequest("tools/call", { name: "Unknown", arguments: {} })).error,
           { code: -32602, message: "Tool 'Unknown' not found" }
         )
-        Assert.equals(failureCodes, [-32602])
+        assert.deepStrictEqual(failureCodes, [-32602])
 
-        Assert.equals(listedNames(yield* harness.sendRequest("tools/list")), [
+        assert.deepStrictEqual(listedNames(yield* harness.sendRequest("tools/list")), [
           "Search",
           "Deploy",
           "Status",
           "Logs"
         ])
         dynamicNames = ["Deploy", "Extra"]
-        Assert.equals(listedNames(yield* harness.sendRequest("tools/list")), [
+        assert.deepStrictEqual(listedNames(yield* harness.sendRequest("tools/list")), [
           "Search",
           "Deploy",
           "Extra",
@@ -4936,7 +4933,7 @@ describe("McpServer", () => {
           annotations: Context.empty(),
           handle: () => Effect.succeed(textResult("static"))
         })
-        Assert.equals(listedNames(yield* harness.sendRequest("tools/list")), [
+        assert.deepStrictEqual(listedNames(yield* harness.sendRequest("tools/list")), [
           "Search",
           "Deploy",
           "Extra",
@@ -4972,21 +4969,21 @@ describe("McpServer", () => {
 
         const harness = yield* makeMcpStdioHarness(McpProtocol.v2025_11_25, [McpProtocol.v2025_11_25], registrations)
         const initialized = yield* harness.initialize()
-        Assert.equals((initialized.result as any).capabilities.tools, { listChanged: true })
+        assert.deepStrictEqual((initialized.result as any).capabilities.tools, { listChanged: true })
 
-        Assert.equals(listedNames(yield* harness.sendRequest("tools/list")), ["Deploy"])
-        Assert.equals(
+        assert.deepStrictEqual(listedNames(yield* harness.sendRequest("tools/list")), ["Deploy"])
+        assert.deepStrictEqual(
           (yield* harness.sendRequest("tools/call", { name: "AdminReset", arguments: {} })).error,
           { code: -32602, message: "Tool 'AdminReset' not found" }
         )
 
         state.user = "admin"
-        Assert.equals(listedNames(yield* harness.sendRequest("tools/list")), ["Deploy", "AdminReset"])
-        Assert.strictEquals(
+        assert.deepStrictEqual(listedNames(yield* harness.sendRequest("tools/list")), ["Deploy", "AdminReset"])
+        assert.strictEqual(
           callText(yield* harness.sendRequest("tools/call", { name: "AdminReset", arguments: {} })),
           "admin:AdminReset"
         )
-        Assert.equals(
+        assert.deepStrictEqual(
           (yield* harness.sendRequest("tools/call", { name: "Invalid", arguments: {} })).result,
           {
             content: [{ type: "text", text: "Missing id" }],
@@ -4994,7 +4991,7 @@ describe("McpServer", () => {
             _meta: { "website.effect/toolError": { kind: "invalidInput" } }
           }
         )
-        Assert.equals(
+        assert.deepStrictEqual(
           (yield* harness.sendRequest("tools/call", { name: "Broken", arguments: {} })).result,
           {
             content: [{ type: "text", text: "Upstream failed" }],
@@ -5031,6 +5028,6 @@ describe("McpServer", () => {
       ) {
         yield* Layer.build(registrations).pipe(Effect.provideService(McpServer.McpServer, wrapped))
       }
-      Assert.strictEquals(intercepted, 2)
+      assert.strictEqual(intercepted, 2)
     }))
 })

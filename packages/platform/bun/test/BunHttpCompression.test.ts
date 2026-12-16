@@ -1,5 +1,5 @@
 import * as BunHttpPlatform from "@effect/platform-bun/BunHttpPlatform"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
 import * as HttpEffect from "effect/http/HttpEffect"
 import * as HttpMiddleware from "effect/http/HttpMiddleware"
@@ -7,7 +7,6 @@ import * as HttpPlatform from "effect/http/HttpPlatform"
 import type { HttpServerRequest } from "effect/http/HttpServerRequest"
 import * as HttpServerResponse from "effect/http/HttpServerResponse"
 import * as Stream from "effect/Stream"
-import { Assert } from "effect/testing"
 import * as Fs from "node:fs"
 import { fileURLToPath } from "node:url"
 import * as Zlib from "node:zlib"
@@ -63,18 +62,18 @@ describe("BunHttpCompression", () => {
   it.effect("advertises Bun's supported algorithms", () =>
     Effect.gen(function*() {
       const platform = yield* HttpPlatform.HttpPlatform
-      Assert.equals([...platform.compression.algorithms], algorithms)
+      assert.deepStrictEqual([...platform.compression.algorithms], algorithms)
     }).pipe(Effect.provide(BunHttpPlatform.layer)))
 
   for (const algorithm of algorithms) {
     it(`compresses one-shot bodies with ${algorithm}`, () =>
       withHandler(bigJsonApp, { algorithms }, async (handler) => {
         const response = await get(handler, algorithm)
-        Assert.strictEquals(response.headers.get("content-encoding"), algorithm)
-        Assert.strictEquals(response.headers.get("vary"), "Accept-Encoding")
+        assert.strictEqual(response.headers.get("content-encoding"), algorithm)
+        assert.strictEqual(response.headers.get("vary"), "Accept-Encoding")
         const compressed = new Uint8Array(await response.arrayBuffer())
-        Assert.strictEquals(response.headers.get("content-length"), compressed.byteLength.toString())
-        Assert.strictEquals(decompress(algorithm, compressed), bigJson)
+        assert.strictEqual(response.headers.get("content-length"), compressed.byteLength.toString())
+        assert.strictEqual(decompress(algorithm, compressed), bigJson)
       }))
 
     it(`compresses stream bodies with ${algorithm}`, () =>
@@ -86,9 +85,9 @@ describe("BunHttpCompression", () => {
         { algorithms },
         async (handler) => {
           const response = await get(handler, algorithm)
-          Assert.strictEquals(response.headers.get("content-encoding"), algorithm)
-          Assert.isNull(response.headers.get("content-length"))
-          Assert.strictEquals(decompress(algorithm, new Uint8Array(await response.arrayBuffer())), bigJson)
+          assert.strictEqual(response.headers.get("content-encoding"), algorithm)
+          assert.strictEqual(response.headers.get("content-length"), null)
+          assert.strictEqual(decompress(algorithm, new Uint8Array(await response.arrayBuffer())), bigJson)
         }
       ))
   }
@@ -101,10 +100,10 @@ describe("BunHttpCompression", () => {
       { algorithms, minSize: 0 },
       async (handler) => {
         const response = await get(handler, "gzip")
-        Assert.strictEquals(response.headers.get("content-encoding"), "gzip")
-        Assert.isNull(response.headers.get("content-length"))
-        Assert.isTrue(response.headers.get("etag")!.startsWith("W/"))
-        Assert.strictEquals(decompress("gzip", new Uint8Array(await response.arrayBuffer())), contents)
+        assert.strictEqual(response.headers.get("content-encoding"), "gzip")
+        assert.strictEqual(response.headers.get("content-length"), null)
+        assert.isTrue(response.headers.get("etag")!.startsWith("W/"))
+        assert.strictEqual(decompress("gzip", new Uint8Array(await response.arrayBuffer())), contents)
       }
     )
   })

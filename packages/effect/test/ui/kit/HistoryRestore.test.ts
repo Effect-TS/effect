@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Layer, Redacted, Schema } from "effect"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 import { Command, Route, Router, UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { TestHtmlHost } from "effect/ui/html/testing"
@@ -234,7 +234,7 @@ describe("History restore", { concurrent: false }, () => {
       yield* TestHost.settle
       yield* TestClock.adjust("100 millis")
       yield* TestHost.settle
-      Assert.strictEquals(at("popover-trigger").attrs?.["aria-expanded"], "true")
+      assert.strictEqual(at("popover-trigger").attrs?.["aria-expanded"], "true")
 
       Locator.fire(at("ac-input"), "input", { value: "b" })
       yield* TestHost.settle
@@ -247,38 +247,38 @@ describe("History restore", { concurrent: false }, () => {
       Locator.fire(at("otp-slot-0"), "focus")
       yield* TestHost.settle
 
-      Assert.strictEquals(at("ac-input").props?.value, "b")
-      Assert.strictEquals(at("ac-item-banana").attrs?.["data-highlighted"], "")
-      Assert.strictEquals(at("cb-input").props?.value, "b")
-      Assert.strictEquals(at("cb-item-banana").attrs?.["data-highlighted"], "")
-      Assert.strictEquals(Locator.textOf(at("select-trigger")), "banana")
-      Assert.strictEquals(at("nf-input").props?.value, "12.")
-      Assert.strictEquals(at("otp-slot-0").attrs?.["data-focused"], "")
+      assert.strictEqual(at("ac-input").props?.value, "b")
+      assert.strictEqual(at("ac-item-banana").attrs?.["data-highlighted"], "")
+      assert.strictEqual(at("cb-input").props?.value, "b")
+      assert.strictEqual(at("cb-item-banana").attrs?.["data-highlighted"], "")
+      assert.strictEqual(Locator.textOf(at("select-trigger")), "banana")
+      assert.strictEqual(at("nf-input").props?.value, "12.")
+      assert.strictEqual(at("otp-slot-0").attrs?.["data-focused"], "")
 
       Locator.fire(at("away"), "click")
       yield* TestHost.settle
       history.go(-1)
       yield* TestHost.settle
 
-      Assert.strictEquals(at("popover-trigger").attrs?.["aria-expanded"], "true")
-      Assert.strictEquals(at("ac-input").props?.value, "b")
-      Assert.isUndefined(at("ac-item-banana").attrs?.["data-highlighted"])
-      Assert.strictEquals(at("cb-input").props?.value, "b")
-      Assert.isUndefined(at("cb-item-banana").attrs?.["data-highlighted"])
-      Assert.strictEquals(Locator.textOf(at("select-trigger")), "banana")
-      Assert.strictEquals(at("nf-input").props?.value, "12")
-      Assert.isUndefined(at("otp-slot-0").attrs?.["data-focused"])
+      assert.strictEqual(at("popover-trigger").attrs?.["aria-expanded"], "true")
+      assert.strictEqual(at("ac-input").props?.value, "b")
+      assert.isUndefined(at("ac-item-banana").attrs?.["data-highlighted"])
+      assert.strictEqual(at("cb-input").props?.value, "b")
+      assert.isUndefined(at("cb-item-banana").attrs?.["data-highlighted"])
+      assert.strictEqual(Locator.textOf(at("select-trigger")), "banana")
+      assert.strictEqual(at("nf-input").props?.value, "12")
+      assert.isUndefined(at("otp-slot-0").attrs?.["data-focused"])
 
       Locator.fire(at("popover-trigger"), "click")
       yield* TestHost.settle
-      Assert.strictEquals(
+      assert.strictEqual(
         at("popover-trigger").attrs?.["aria-expanded"],
         "false"
       )
 
       Locator.fire(at("select-trigger"), "keydown", { key: "a" })
       yield* TestHost.settle
-      Assert.strictEquals(Locator.textOf(at("select-trigger")), "apple")
+      assert.strictEqual(Locator.textOf(at("select-trigger")), "apple")
     }).pipe(
       Effect.provide(Router.make({ routes: PageRoute, history })),
       Effect.provide(
@@ -330,20 +330,20 @@ describe("History restore", { concurrent: false }, () => {
       viewport.dispatchEvent(new Event("scroll"))
       yield* tick
 
-      Assert.isTrue(at("slider-root").hasAttribute("data-dragging"))
-      Assert.strictEquals(at<HTMLInputElement>("slider-input").value, "60")
-      Assert.isTrue(at("sa-root").hasAttribute("data-scrolling"))
+      assert.isTrue(at("slider-root").hasAttribute("data-dragging"))
+      assert.strictEqual(at<HTMLInputElement>("slider-input").value, "60")
+      assert.isTrue(at("sa-root").hasAttribute("data-scrolling"))
 
       at("away").click()
       yield* tick
-      Assert.isNull(app.querySelector("[data-testid=\"slider-root\"]"))
+      assert.isNull(app.querySelector("[data-testid=\"slider-root\"]"))
 
       history.go(-1)
       yield* tick
 
-      Assert.isFalse(at("slider-root").hasAttribute("data-dragging"))
-      Assert.strictEquals(at<HTMLInputElement>("slider-input").value, "60")
-      Assert.isFalse(at("sa-root").hasAttribute("data-scrolling"))
+      assert.isFalse(at("slider-root").hasAttribute("data-dragging"))
+      assert.strictEqual(at<HTMLInputElement>("slider-input").value, "60")
+      assert.isFalse(at("sa-root").hasAttribute("data-scrolling"))
     }).pipe(Effect.provide(Router.make({ routes: PageRoute, history })))
   })
 })

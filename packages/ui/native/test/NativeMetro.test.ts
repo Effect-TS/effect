@@ -1,9 +1,8 @@
 import { NativeMetro } from "@effect/ui-native/node"
-import { Assert } from "effect/testing"
 import * as Fs from "node:fs"
 import * as Os from "node:os"
 import * as Path from "node:path"
-import { afterAll, beforeAll, describe, it, vi } from "vitest"
+import { afterAll, assert, beforeAll, describe, it, vi } from "vitest"
 
 // Both cases build into one fixture as a release, so they run in turn.
 describe("NativeMetro.withEffectUi", { concurrent: false }, () => {
@@ -91,14 +90,14 @@ export default [Platform, title, flavor, topping]
       }, { entry: "main.ts", platforms: [] })
       const android = await readBundle(config, "src/main.ts", "android")
       const ios = await readBundle(config, "src/main.ts", "ios")
-      Assert.includes(android, "android title")
-      Assert.includes(ios, "native title")
-      Assert.notIncludes(ios, "plain title")
-      Assert.includes(android, "custom flavor")
-      Assert.notIncludes(android, "plain flavor")
-      Assert.includes(android, "sauce topping")
-      Assert.notIncludes(android, "plain topping")
-      Assert.match(android, /from "react-native"/)
+      assert.include(android, "android title")
+      assert.include(ios, "native title")
+      assert.notInclude(ios, "plain title")
+      assert.include(android, "custom flavor")
+      assert.notInclude(android, "plain flavor")
+      assert.include(android, "sauce topping")
+      assert.notInclude(android, "plain topping")
+      assert.match(android, /from "react-native"/)
     },
     30_000
   )
@@ -180,22 +179,22 @@ NativeApp.register(NativeApp.mount(App, {}))
         return await readBundle(config, entry, "android")
       }
       const plain = await bundle("src/plain.ts")
-      Assert.strictEquals(await bundle("src/unused.ts"), plain)
-      Assert.notIncludes(plain, "setSelection")
-      Assert.notIncludes(plain, "reserved by the host")
-      Assert.notIncludes(plain, "react-native/Libraries/Core/setUpXHR")
-      Assert.includes(await bundle("src/used.ts"), "FixtureToggleView")
+      assert.strictEqual(await bundle("src/unused.ts"), plain)
+      assert.notInclude(plain, "setSelection")
+      assert.notInclude(plain, "reserved by the host")
+      assert.notInclude(plain, "react-native/Libraries/Core/setUpXHR")
+      assert.include(await bundle("src/used.ts"), "FixtureToggleView")
       // Each Css helper brings only its parser and drops unused kit controls.
       const css = await bundle("src/css.ts")
-      Assert.includes(css, "processTransform")
-      Assert.notIncludes(css, "processBoxShadow")
-      Assert.notIncludes(css, "AndroidSwitch")
-      Assert.notIncludes(css, "activityIndicator")
+      assert.include(css, "processTransform")
+      assert.notInclude(css, "processBoxShadow")
+      assert.notInclude(css, "AndroidSwitch")
+      assert.notInclude(css, "activityIndicator")
       const networking = await bundle("src/networking.ts")
-      Assert.includes(networking, "react-native/Libraries/Core/setUpXHR")
+      assert.include(networking, "react-native/Libraries/Core/setUpXHR")
       const http = await bundle("src/http.ts")
-      Assert.includes(http, "react-native/Libraries/Blob/URL")
-      Assert.notIncludes(http, "react-native/Libraries/Core/setUpXHR")
+      assert.include(http, "react-native/Libraries/Blob/URL")
+      assert.notInclude(http, "react-native/Libraries/Core/setUpXHR")
     },
     30_000
   )
@@ -225,7 +224,7 @@ export default ["cli entry", title]
           transformer,
           resolver: { sourceExts: ["ts", "js"] }
         }, { platforms: ["ios"] })
-        Assert.includes(
+        assert.include(
           await readBundle(config, "src/cli.ts", "ios"),
           "cli entry"
         )
@@ -238,10 +237,10 @@ export default ["cli entry", title]
           src: "source",
           options: { dev: false, platform: "ios", projectRoot: root }
         })
-        Assert.strictEquals(src, "source")
+        assert.strictEqual(src, "source")
         const key = getCacheKey()
         write("transformer.cjs", `module.exports = { transform: (a) => a }\n`)
-        Assert.notStrictEquals(getCacheKey(), key)
+        assert.notStrictEqual(getCacheKey(), key)
       } finally {
         process.argv = argv
         vi.stubEnv("NODE_ENV", "production")
@@ -267,7 +266,7 @@ export default ["cli entry", title]
       "react-native/asset-registry",
       "ios"
     )
-    Assert.strictEquals(
+    assert.strictEqual(
       found.filePath,
       "react-native/Libraries/Image/AssetRegistry"
     )
@@ -290,7 +289,7 @@ export default ["cli entry", title]
       () => undefined,
       (error: Error) => error
     )
-    Assert.includes(error?.message ?? "", "./title on platform null")
+    assert.include(error?.message, "./title on platform null")
   }, 30_000)
 
   it(
@@ -357,10 +356,10 @@ export default [mark, badge, nestedIcons]
         }
       )
       const bundle = await readBundle(config, "src/assets-entry.ts", "android")
-      Assert.notIncludes(bundle, "data:image")
+      assert.notInclude(bundle, "data:image")
       const imports = [...bundle.matchAll(/from "([^"]+)"/g)].map((m) => m[1]!)
-      Assert.contains(imports, Path.join(root, "src/mark.png"))
-      Assert.contains(imports, Path.join(root, "src/badge.png"))
+      assert.include(imports, Path.join(root, "src/mark.png"))
+      assert.include(imports, Path.join(root, "src/badge.png"))
 
       // Non-path asset imports resolve through Metro with their original importer.
       const seen: Array<readonly [string, string]> = []
@@ -389,7 +388,7 @@ export default [mark, badge, nestedIcons]
         root,
         "node_modules/nested-consumer/index.js"
       )
-      Assert.equals(seen, [
+      assert.deepStrictEqual(seen, [
         [consumerPath, "exported-images/icon.png"],
         [consumerPath, "private-images/icon.png"]
       ])
@@ -409,7 +408,7 @@ export default require("${target}")
           () => undefined,
           (err: Error) => err
         )
-        Assert.includes(error?.message ?? "", "static `import`")
+        assert.include(error?.message, "static `import`")
       }
     },
     30_000

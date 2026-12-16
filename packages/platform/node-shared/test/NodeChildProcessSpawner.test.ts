@@ -4,7 +4,7 @@ import { source as proxyProcessSource } from "@effect/platform-node-shared/inter
 import * as NodeChildProcessSpawner from "@effect/platform-node-shared/NodeChildProcessSpawner"
 import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem"
 import * as NodePath from "@effect/platform-node-shared/NodePath"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import * as ChildProcessSpawnerTest from "effect-test/process/ChildProcessSpawnerTest"
 import * as ByteSize from "effect/ByteSize"
 import * as Context from "effect/Context"
@@ -19,7 +19,6 @@ import * as ChildProcess from "effect/process/ChildProcess"
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner"
 import * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
-import { Assert } from "effect/testing"
 import NodeChildProcess, { spawnSync } from "node:child_process"
 import NodeFs from "node:fs"
 import { syncBuiltinESMExports } from "node:module"
@@ -122,15 +121,15 @@ ${proxyProcessSource}`
     Effect.gen(function*() {
       const [pid, proxy, spawner] = yield* Effect.gen(function*() {
         const pid = yield* proxyPid
-        Assert.equals(yield* currentPid, Option.some(pid))
+        assert.deepStrictEqual(yield* currentPid, Option.some(pid))
         return [pid, yield* NodeChildProcessSpawner.ProxyProcess, yield* ChildProcessSpawner] as const
       }).pipe(Effect.provide(ProxyServices))
-      Assert.notStrictEquals(pid, process.pid)
-      Assert.isFalse(isAlive(pid))
-      Assert.equals(yield* proxy.currentPid, Option.none())
+      assert.notStrictEqual(pid, process.pid)
+      assert.isFalse(isAlive(pid))
+      assert.deepStrictEqual(yield* proxy.currentPid, Option.none())
       // A retained spawner does not start a proxy process the layer no longer owns
       const error = yield* Effect.flip(spawner.string(ChildProcess.make("true")))
-      Assert.strictEquals(error.reason._tag, "BadResource")
+      assert.strictEqual(error.reason._tag, "BadResource")
     }))
 
   it.live("never sends a spawn that is interrupted while a replacement proxy process starts", () =>
@@ -146,14 +145,14 @@ ${proxyProcessSource}`
         const survivor = yield* Effect.forkChild(tagged("survivor"))
         yield* Effect.sleep("100 millis")
         // The replacement is starting
-        Assert.equals(yield* currentPid, Option.none())
+        assert.deepStrictEqual(yield* currentPid, Option.none())
         yield* Fiber.interrupt(interrupted)
         yield* fs.remove(hold)
 
         const pid = yield* Fiber.join(survivor)
-        Assert.notStrictEquals(pid, first)
-        Assert.equals(yield* currentPid, Option.some(pid))
-        Assert.strictEquals(yield* fs.readFileString(requests), "survivor\n")
+        assert.notStrictEqual(pid, first)
+        assert.deepStrictEqual(yield* currentPid, Option.some(pid))
+        assert.strictEqual(yield* fs.readFileString(requests), "survivor\n")
       }).pipe(Effect.provide(layer))
     }).pipe(Effect.provide(NodeFileSystem.layer), Effect.scoped))
 
@@ -174,9 +173,9 @@ ${proxyProcessSource}`
         yield* fs.remove(hold)
 
         const pid = yield* Fiber.join(latest)
-        Assert.strictEquals(yield* Fiber.join(waiting), pid)
-        Assert.equals(yield* currentPid, Option.some(pid))
-        Assert.equals((yield* fs.readFileString(requests)).split("\n").sort(), ["", "latest", "waiting"])
+        assert.strictEqual(yield* Fiber.join(waiting), pid)
+        assert.deepStrictEqual(yield* currentPid, Option.some(pid))
+        assert.deepStrictEqual((yield* fs.readFileString(requests)).split("\n").sort(), ["", "latest", "waiting"])
       }).pipe(Effect.provide(layer))
     }).pipe(Effect.provide(NodeFileSystem.layer), Effect.scoped))
 
@@ -185,7 +184,7 @@ ${proxyProcessSource}`
       const build = (options: Parameters<typeof proxyServices>[0]) =>
         Effect.flip(Effect.scoped(Layer.build(proxyServices(options))))
       const missing = yield* build({ executable: "/nonexistent/node" })
-      Assert.strictEquals(missing.reason._tag, "NotFound")
+      assert.strictEqual(missing.reason._tag, "NotFound")
 
       const pidFile = join(yield* FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped()), "pid")
       const silent = yield* build({
@@ -197,7 +196,7 @@ ${proxyProcessSource}`
         ],
         responseTimeout: "1 second"
       })
-      Assert.strictEquals(silent.reason._tag, "TimedOut")
+      assert.strictEqual(silent.reason._tag, "TimedOut")
       const pid = Number(NodeFs.readFileSync(pidFile, "utf8"))
       while (isAlive(pid)) yield* Effect.sleep("10 millis")
     }).pipe(Effect.provide(NodeFileSystem.layer), Effect.scoped))
@@ -219,9 +218,9 @@ ${proxyProcessSource}`
           Atomics.wait(wait, 0, 0, 10)
         }
         Atomics.wait(wait, 0, 0, Math.max(1_100 - (performance.now() - start), 20))
-        Assert.isTrue(NodeFs.existsSync(started))
-        Assert.strictEquals(Number((yield* Fiber.join(spawned)).trim()), first)
-        Assert.strictEquals(yield* proxyPid, first)
+        assert.isTrue(NodeFs.existsSync(started))
+        assert.strictEqual(Number((yield* Fiber.join(spawned)).trim()), first)
+        assert.strictEqual(yield* proxyPid, first)
       }).pipe(Effect.provide(proxyServices({ responseTimeout: "1 second" })))
     }).pipe(Effect.provide(NodeFileSystem.layer), Effect.scoped))
 
@@ -229,7 +228,7 @@ ${proxyProcessSource}`
     const script = join(__dirname, "..", "scripts", "generateProxyProcessSource.ts")
     const result = spawnSync(process.execPath, [script, "--check"], { encoding: "utf8" })
     // Run `pnpm codegen` after changing the worker
-    Assert.strictEquals(result.status, 0, result.stderr)
+    assert.strictEqual(result.status, 0, result.stderr)
   })
 
   it.live("runs the proxy process from a packaged application's subcommand", () =>
@@ -239,12 +238,12 @@ ${proxyProcessSource}`
       const pid = yield* proxyPid.pipe(
         Effect.provide(proxyServices({ args: ["--disallow-code-generation-from-strings", fixture, "__proxy-process"] }))
       )
-      Assert.notStrictEquals(pid, process.pid)
+      assert.notStrictEqual(pid, process.pid)
 
       const { NODE_OPTIONS: _, ...env } = process.env
       const result = spawnSync(process.execPath, [fixture, "__proxy-process"], { encoding: "utf8", env })
-      Assert.strictEquals(result.status, 1)
-      Assert.includes(result.stderr, "must be started by NodeChildProcessSpawner.layerProxyProcess")
+      assert.strictEqual(result.status, 1)
+      assert.include(result.stderr, "must be started by NodeChildProcessSpawner.layerProxyProcess")
     }))
 
   it.live("does not send a command again when its acknowledgement is lost", () =>
@@ -285,16 +284,16 @@ ${proxyProcessSource}`
           ),
           Effect.timeout("4 seconds")
         )
-        Assert.greaterThan(replies, 0)
-        Assert.includes(String((error.reason.cause as Error).message), "may have started")
-        Assert.equals(yield* currentPid, Option.none())
+        assert.isAbove(replies, 0)
+        assert.include(String((error.reason.cause as Error).message), "may have started")
+        assert.deepStrictEqual(yield* currentPid, Option.none())
         // The command ran once
         while (!(yield* fs.exists(runs))) yield* Effect.sleep("10 millis")
 
         const next = yield* proxyPid
-        Assert.notStrictEquals(next, first)
-        Assert.equals(yield* currentPid, Option.some(next))
-        Assert.strictEquals(yield* fs.readFileString(runs), "run\n")
+        assert.notStrictEqual(next, first)
+        assert.deepStrictEqual(yield* currentPid, Option.some(next))
+        assert.strictEqual(yield* fs.readFileString(runs), "run\n")
         while (isAlive(first)) yield* Effect.sleep("10 millis")
       }).pipe(
         Effect.provide(proxyServices({ args: ["--input-type=module", "-e", program], responseTimeout: "1 second" }))
@@ -309,22 +308,22 @@ ${proxyProcessSource}`
       process.kill(pid, "SIGKILL")
 
       const exitCodeError = yield* Effect.flip(echo.exitCode)
-      Assert.strictEquals(exitCodeError._tag, "PlatformError")
-      Assert.equals(yield* currentPid, Option.none())
-      Assert.strictEquals((yield* Effect.flip(echo.isRunning))._tag, "PlatformError")
+      assert.strictEqual(exitCodeError._tag, "PlatformError")
+      assert.deepStrictEqual(yield* currentPid, Option.none())
+      assert.strictEqual((yield* Effect.flip(echo.isRunning))._tag, "PlatformError")
 
       yield* Stream.run(Stream.make(new TextEncoder().encode("hello\n")), echo.stdin)
       const output = yield* Stream.mkString(Stream.decodeText(echo.stdout))
-      Assert.strictEquals(output, "got hello\n")
+      assert.strictEqual(output, "got hello\n")
 
       // The signal is delivered, but the exit can no longer be observed
-      Assert.strictEquals((yield* Effect.flip(sleep.kill()))._tag, "PlatformError")
+      assert.strictEqual((yield* Effect.flip(sleep.kill()))._tag, "PlatformError")
       // stdout closes once the signalled command has exited
       yield* Stream.runDrain(sleep.stdout).pipe(Effect.timeout("2 seconds"))
 
       const nextPid = yield* proxyPid
-      Assert.notStrictEquals(nextPid, pid)
-      Assert.equals(yield* currentPid, Option.some(nextPid))
+      assert.notStrictEqual(nextPid, pid)
+      assert.deepStrictEqual(yield* currentPid, Option.some(nextPid))
     }).pipe(Effect.provide(ProxyServices)))
 
   // Simulates an application that can no longer remove the socket directory,
@@ -376,13 +375,13 @@ ${proxyProcessSource}`
         while (signalsTo(stubborn.pid).length === 0) yield* Effect.sleep("5 millis")
         process.kill(pid, "SIGKILL")
         const error = yield* Fiber.join(killing).pipe(Effect.timeout("5 seconds"))
-        Assert.strictEquals(error._tag, "PlatformError")
+        assert.strictEqual(error._tag, "PlatformError")
         yield* Scope.close(scope, Exit.void)
 
-        Assert.greaterThan(denied.length, 0)
-        Assert.equals(signalsTo(stubborn.pid), ["SIGTERM"])
-        Assert.equals(signalsTo(idle.pid), [])
-        Assert.notStrictEquals(yield* proxyPid, pid)
+        assert.isAbove(denied.length, 0)
+        assert.deepStrictEqual(signalsTo(stubborn.pid), ["SIGTERM"])
+        assert.deepStrictEqual(signalsTo(idle.pid), [])
+        assert.notStrictEqual(yield* proxyPid, pid)
       }).pipe(Effect.provide(ProxyServices), Effect.scoped)
   )
 
@@ -396,15 +395,15 @@ ${proxyProcessSource}`
       const running = yield* ChildProcess.make("sh", ["-c", "read line; exit 3"])
       changeCredentials()
       const second = yield* proxyPid
-      Assert.notStrictEquals(second, first)
+      assert.notStrictEqual(second, first)
       yield* Stream.run(Stream.make(new TextEncoder().encode("\n")), running.stdin)
-      Assert.strictEquals(yield* running.exitCode, 3)
+      assert.strictEqual(yield* running.exitCode, 3)
 
       // An idle retired proxy process exits without waiting for commands
       changeCredentials()
-      Assert.notStrictEquals(yield* proxyPid, second)
+      assert.notStrictEqual(yield* proxyPid, second)
       while (isAlive(first) || isAlive(second)) yield* Effect.sleep("10 millis")
-      Assert.greaterThan(denied.length, 0)
+      assert.isAbove(denied.length, 0)
     }).pipe(Effect.provide(ProxyServices), Effect.scoped, Effect.timeout("5 seconds")))
 
   it.live("reports a duplex write failure to a later reader when EOF arrives before Spawned", () =>
@@ -453,8 +452,8 @@ ${proxyProcessSource}`
         )
         const readError = yield* Effect.flip(Stream.runDrain(handle.getOutputFd(3)).pipe(Effect.timeout("2 seconds")))
 
-        Assert.strictEquals(writeError._tag, "PlatformError")
-        Assert.strictEquals(readError._tag, "PlatformError")
+        assert.strictEqual(writeError._tag, "PlatformError")
+        assert.strictEqual(readError._tag, "PlatformError")
       }).pipe(Effect.scoped, Effect.provide(proxyServices({ args: ["--input-type=module", "-e", program] })))
     }).pipe(Effect.provide(NodeFileSystem.layer), Effect.scoped))
 
@@ -467,23 +466,23 @@ ${proxyProcessSource}`
     child.on("error", (error: Error) => events.push(`error: ${error.message}`))
 
     const stdin = new Net.Socket()
-    Assert.isTrue(child.attach(0, stdin))
+    assert.isTrue(child.attach(0, stdin))
     child.onSpawned(1234)
     child.onLost(new Error("proxy exited"))()
 
     const lateStdout = new Net.Socket()
-    Assert.isFalse(child.attach(1, lateStdout))
+    assert.isFalse(child.attach(1, lateStdout))
     lateStdout.destroy()
-    Assert.equals(events, ["error: proxy exited"])
-    Assert.isTrue(stdin.destroyed)
-    Assert.equals(released, [7])
+    assert.deepStrictEqual(events, ["error: proxy exited"])
+    assert.isTrue(stdin.destroyed)
+    assert.deepStrictEqual(released, [7])
   })
 
   it.effect("rejects numeric file descriptors with BadArgument", () =>
     Effect.gen(function*() {
       for (const options of [{ stdin: 0 }, { stdout: 1 }, { stderr: 2 }, { additionalFds: { fd3: 3 } }] as const) {
         const error = yield* Effect.flip(Effect.scoped(ChildProcess.make("echo", ["test"], options)))
-        Assert.strictEquals(error.reason._tag, "BadArgument")
+        assert.strictEqual(error.reason._tag, "BadArgument")
       }
     }).pipe(Effect.provide(ProxyServices)))
 })
@@ -493,8 +492,8 @@ describe.skipIf(process.platform === "win32")("error descriptions", () => {
     Effect.gen(function*() {
       const error = yield* Effect.flip(ChildProcess.make("nonexistent-command-12345", ["a b", "it's", "\u001b[2J"]))
 
-      Assert.strictEquals(error.reason._tag, "NotFound")
-      Assert.strictEquals(
+      assert.strictEqual(error.reason._tag, "NotFound")
+      assert.strictEqual(
         error.reason._tag === "NotFound" ? error.reason.pathOrDescriptor : undefined,
         "nonexistent-command-12345 'a b' 'it'\\''s' '\\u001b[2J'"
       )
@@ -511,12 +510,12 @@ describe("Windows cleanup", { concurrent: false }, () => {
         () => Effect.sync(() => Object.defineProperty(process, "platform", platform))
       )
       const error = yield* Effect.flip(Layer.build(NodeChildProcessSpawner.layerProxyProcess()))
-      Assert.includes(error.message, "not supported on Windows")
+      assert.include(error.message, "not supported on Windows")
       const context = yield* Layer.build(
         NodeChildProcessSpawner.layerProxyProcess().pipe(Layer.catch(() => NodeChildProcessSpawner.layer))
       )
-      Assert.isSome(Context.getOption(context, ChildProcessSpawner))
-      Assert.isNone(Context.getOption(context, NodeChildProcessSpawner.ProxyProcess))
+      assert.isTrue(Option.isSome(Context.getOption(context, ChildProcessSpawner)))
+      assert.isTrue(Option.isNone(Context.getOption(context, NodeChildProcessSpawner.ProxyProcess)))
     }).pipe(Effect.provide(Layer.mergeAll(NodeFileSystem.layer, NodePath.layer)), Effect.scoped))
 
   for (const signal of [false, true]) {
@@ -540,14 +539,14 @@ describe("Windows cleanup", { concurrent: false }, () => {
               // Spawn natively, then exercise the Windows exit and cleanup paths.
               Object.defineProperty(process, "platform", { value: "win32" })
               if (signal) {
-                Assert.isExitFailure(yield* Effect.exit(handle.exitCode))
+                assert.isTrue(Exit.isFailure(yield* Effect.exit(handle.exitCode)))
               } else {
-                Assert.strictEquals(yield* handle.exitCode, 1)
+                assert.strictEqual(yield* handle.exitCode, 1)
               }
               yield* handle.kill()
             })).pipe(Effect.provide(NodeServices))
           )
-          Assert.strictEquals(taskkill.mock.calls.length, 0)
+          assert.strictEqual(taskkill.mock.calls.length, 0)
         } finally {
           Object.defineProperty(process, "platform", platform)
           taskkill.mockRestore()
@@ -563,7 +562,7 @@ const assertNoProcessGroupSignals = Effect.fnUntraced(
     const kill = vi.spyOn(process, "kill")
     yield* Effect.addFinalizer(() => Effect.sync(() => kill.mockRestore()))
     const { pid } = yield* Effect.scoped(spawn)
-    Assert.equals(kill.mock.calls.filter(([target]) => target === -pid), [])
+    assert.deepStrictEqual(kill.mock.calls.filter(([target]) => target === -pid), [])
   },
   Effect.scoped,
   Effect.provide(NodeServices)
@@ -582,9 +581,9 @@ describe.skipIf(process.platform === "win32")("non-detached exit cleanup", { con
             signal ? "process.kill(process.pid, 'SIGTERM')" : "process.exit(1)"
           ], { detached: false, forceKillAfter: "100 millis" })
           if (signal) {
-            Assert.isExitFailure(yield* Effect.exit(handle.exitCode))
+            assert.isTrue(Exit.isFailure(yield* Effect.exit(handle.exitCode)))
           } else {
-            Assert.strictEquals(yield* handle.exitCode, 1)
+            assert.strictEqual(yield* handle.exitCode, 1)
           }
           // The exited child's PID may now lead an unrelated process group.
           yield* Effect.ignore(handle.kill())
@@ -634,7 +633,7 @@ describe.skipIf(process.platform === "win32")("detached exit cleanup", { concurr
 
       yield* handle.kill()
 
-      Assert.strictEquals(group.probes, zombieProbes + 1)
+      assert.strictEqual(group.probes, zombieProbes + 1)
     }).pipe(Effect.scoped, Effect.provide(NodeServices)))
 
   it.live("kill escalates and waits for a process group whose exited leader left only zombies", () =>
@@ -642,12 +641,12 @@ describe.skipIf(process.platform === "win32")("detached exit cleanup", { concurr
       const group = yield* stubZombieProcessGroup()
       const handle = yield* ChildProcess.make(process.execPath, ["-e", ""])
       group.pid = handle.pid
-      Assert.strictEquals(yield* handle.exitCode, 0)
+      assert.strictEqual(yield* handle.exitCode, 0)
 
       yield* handle.kill({ forceKillAfter: "0 millis" })
 
-      Assert.equals(group.signals, ["SIGTERM", "SIGKILL"])
-      Assert.strictEquals(group.probes, zombieProbes + 1)
+      assert.deepStrictEqual(group.signals, ["SIGTERM", "SIGKILL"])
+      assert.strictEqual(group.probes, zombieProbes + 1)
     }).pipe(Effect.scoped, Effect.provide(NodeServices)))
 })
 
@@ -661,9 +660,9 @@ describe("interrupted buffered input", { concurrent: false, timeout: 15_000 }, (
         encoding: "utf8",
         timeout: 10_000
       })
-      Assert.strictEquals(result.error, undefined)
-      Assert.strictEquals(result.status, 0, result.stderr)
-      Assert.strictEquals(result.stdout, "program finished: Failure\nstill alive after 500ms\n")
+      assert.strictEqual(result.error, undefined)
+      assert.strictEqual(result.status, 0, result.stderr)
+      assert.strictEqual(result.stdout, "program finished: Failure\nstill alive after 500ms\n")
     })
   }
 })
@@ -672,19 +671,19 @@ describe("buildSpawnOptions", () => {
   const base = { stdio: "pipe" } as const
 
   it("defaults to hiding non-detached Windows children", () => {
-    Assert.equals(buildSpawnOptions({}, base, "win32"), {
+    assert.deepStrictEqual(buildSpawnOptions({}, base, "win32"), {
       stdio: "pipe",
       detached: false,
       shell: undefined,
       windowsHide: true
     })
-    Assert.equals(buildSpawnOptions({ detached: true }, base, "win32"), {
+    assert.deepStrictEqual(buildSpawnOptions({ detached: true }, base, "win32"), {
       stdio: "pipe",
       detached: true,
       shell: undefined,
       windowsHide: false
     })
-    Assert.equals(buildSpawnOptions({ detached: false }, base, "win32"), {
+    assert.deepStrictEqual(buildSpawnOptions({ detached: false }, base, "win32"), {
       stdio: "pipe",
       detached: false,
       shell: undefined,
@@ -693,7 +692,7 @@ describe("buildSpawnOptions", () => {
   })
 
   it("allows windowsHide to be configured independently of detached", () => {
-    Assert.equals(
+    assert.deepStrictEqual(
       buildSpawnOptions({ detached: false, windowsHide: false }, base, "win32"),
       {
         stdio: "pipe",
@@ -702,7 +701,7 @@ describe("buildSpawnOptions", () => {
         windowsHide: false
       }
     )
-    Assert.equals(
+    assert.deepStrictEqual(
       buildSpawnOptions({ detached: true, windowsHide: true }, base, "win32"),
       {
         stdio: "pipe",
@@ -743,7 +742,7 @@ it.live("kills every process in a pipeline", () =>
       Stream.take(2),
       Stream.runCollect
     )
-    Assert.equals(readyLines, ["CHILD_READY", "ROOT_READY"])
+    assert.deepStrictEqual(readyLines, ["CHILD_READY", "ROOT_READY"])
     yield* handle.kill({ killSignal: "SIGKILL" })
     const rootSizeAfterKill = (yield* fs.stat(rootHeartbeat)).size
     const childSizeAfterKill = (yield* fs.stat(childHeartbeat)).size
@@ -751,8 +750,8 @@ it.live("kills every process in a pipeline", () =>
     const rootFinalSize = (yield* fs.stat(rootHeartbeat)).size
     const childFinalSize = (yield* fs.stat(childHeartbeat)).size
 
-    Assert.strictEquals(ByteSize.toBigInt(rootFinalSize), ByteSize.toBigInt(rootSizeAfterKill))
-    Assert.strictEquals(ByteSize.toBigInt(childFinalSize), ByteSize.toBigInt(childSizeAfterKill))
+    assert.strictEqual(ByteSize.toBigInt(rootFinalSize), ByteSize.toBigInt(rootSizeAfterKill))
+    assert.strictEqual(ByteSize.toBigInt(childFinalSize), ByteSize.toBigInt(childSizeAfterKill))
   }).pipe(Effect.scoped, Effect.provide(NodeServices)))
 
 const processGroupFixture = join(__dirname, "fixtures", "process-group.ts")
@@ -806,7 +805,7 @@ const assertHeartbeatStopped = Effect.fnUntraced(function*(marker: string) {
   const sizeAfterKill = (yield* fs.stat(marker)).size
   yield* liveSleep(100)
   const finalSize = (yield* fs.stat(marker)).size
-  Assert.strictEquals(finalSize, sizeAfterKill)
+  assert.strictEqual(finalSize, sizeAfterKill)
 })
 
 const timed = Effect.fnUntraced(function*<A, E, R>(effect: Effect.Effect<A, E, R>) {
@@ -823,13 +822,13 @@ describe.skipIf(process.platform === "win32")("process group cleanup", () => {
       yield* Effect.addFinalizer(() => killDescendant(descendantPid))
 
       yield* Stream.run(Stream.make(new TextEncoder().encode("exit\n")), handle.stdin)
-      Assert.strictEquals(yield* handle.exitCode, 0)
-      Assert.doesNotThrow(() => process.kill(descendantPid, 0), "descendant must still be alive after the leader exits")
-      Assert.isFalse(yield* fs.exists(marker))
+      assert.strictEqual(yield* handle.exitCode, 0)
+      assert.doesNotThrow(() => process.kill(descendantPid, 0), "descendant must still be alive after the leader exits")
+      assert.isFalse(yield* fs.exists(marker))
 
       yield* Scope.close(scope, Exit.void)
 
-      Assert.strictEquals(yield* fs.readFileString(marker), "exited")
+      assert.strictEqual(yield* fs.readFileString(marker), "exited")
     }).pipe(Effect.scoped, Effect.provide(NodeServices)))
 
   it.live("scope release force kills descendants after the leader exits with a non-zero code", () =>
@@ -841,7 +840,7 @@ describe.skipIf(process.platform === "win32")("process group cleanup", () => {
       yield* Effect.addFinalizer(() => killDescendant(descendantPid))
 
       yield* Stream.run(Stream.make(new TextEncoder().encode("exit 1\n")), handle.stdin)
-      Assert.strictEquals(yield* handle.exitCode, 1)
+      assert.strictEqual(yield* handle.exitCode, 1)
 
       yield* Scope.close(scope, Exit.void).pipe(liveTimeout(2_000))
 
@@ -855,14 +854,14 @@ describe.skipIf(process.platform === "win32")("process group cleanup", () => {
       yield* Effect.addFinalizer(() => killDescendant(descendantPid))
 
       process.kill(handle.pid, "SIGKILL")
-      Assert.isExitFailure(yield* Effect.exit(handle.exitCode))
-      Assert.doesNotThrow(() => process.kill(descendantPid, 0), "descendant must survive the leader's SIGKILL")
-      Assert.isFalse(yield* fs.exists(marker))
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(handle.exitCode)))
+      assert.doesNotThrow(() => process.kill(descendantPid, 0), "descendant must survive the leader's SIGKILL")
+      assert.isFalse(yield* fs.exists(marker))
 
       yield* Scope.close(scope, Exit.void)
 
-      Assert.isTrue(yield* fs.exists(marker), "scope release must wait for the descendant's exit marker")
-      Assert.strictEquals(yield* fs.readFileString(marker), "exited")
+      assert.isTrue(yield* fs.exists(marker), "scope release must wait for the descendant's exit marker")
+      assert.strictEqual(yield* fs.readFileString(marker), "exited")
     }).pipe(Effect.scoped, Effect.provide(NodeServices)))
 
   it.live("scope release waits for descendants that outlive the leader", () =>
@@ -872,8 +871,8 @@ describe.skipIf(process.platform === "win32")("process group cleanup", () => {
 
       yield* Scope.close(scope, Exit.void)
 
-      Assert.isFalse(yield* handle.isRunning)
-      Assert.isTrue(yield* fs.exists(marker))
+      assert.isFalse(yield* handle.isRunning)
+      assert.isTrue(yield* fs.exists(marker))
     }).pipe(Effect.scoped, Effect.provide(NodeServices)))
 
   it.live("scope release drains descendants after a slow leader exits", () =>
@@ -887,10 +886,10 @@ describe.skipIf(process.platform === "win32")("process group cleanup", () => {
 
       const releaseMillis = yield* timed(Scope.close(scope, Exit.void))
 
-      Assert.greaterThanOrEqualTo(releaseMillis, 1_500)
-      Assert.isFalse(yield* handle.isRunning)
-      Assert.isTrue(yield* fs.exists(marker), "scope release must wait for the descendant's exit marker")
-      Assert.strictEquals(yield* fs.readFileString(marker), "exited")
+      assert.isAtLeast(releaseMillis, 1_500)
+      assert.isFalse(yield* handle.isRunning)
+      assert.isTrue(yield* fs.exists(marker), "scope release must wait for the descendant's exit marker")
+      assert.strictEqual(yield* fs.readFileString(marker), "exited")
     }).pipe(Effect.provide(NodeServices)))
 
   it.live("scope release force kills descendants that ignore the kill signal", () =>
@@ -908,7 +907,7 @@ describe.skipIf(process.platform === "win32")("process group cleanup", () => {
 
       yield* handle.kill({ forceKillAfter: "200 millis" })
 
-      Assert.isFalse(yield* handle.isRunning)
+      assert.isFalse(yield* handle.isRunning)
       yield* assertHeartbeatStopped(marker)
       yield* Scope.close(scope, Exit.void)
     }).pipe(Effect.scoped, Effect.provide(NodeServices)))
@@ -919,7 +918,7 @@ describe.skipIf(process.platform === "win32")("process group cleanup", () => {
 
       const releaseMillis = yield* timed(Scope.close(scope, Exit.void))
 
-      Assert.lessThan(releaseMillis, 2_000)
+      assert.isBelow(releaseMillis, 2_000)
       yield* assertHeartbeatStopped(marker)
     }).pipe(Effect.scoped, Effect.provide(NodeServices)))
 
@@ -930,9 +929,9 @@ describe.skipIf(process.platform === "win32")("process group cleanup", () => {
       yield* Effect.gen(function*() {
         const releaseMillis = yield* timed(Scope.close(scope, Exit.void))
 
-        Assert.isFalse(yield* handle.isRunning)
-        Assert.greaterThanOrEqualTo(releaseMillis, 1_000)
-        Assert.lessThan(releaseMillis, 3_000)
+        assert.isFalse(yield* handle.isRunning)
+        assert.isAtLeast(releaseMillis, 1_000)
+        assert.isBelow(releaseMillis, 3_000)
       }).pipe(Effect.ensuring(killDescendant(descendantPid)))
     }).pipe(Effect.scoped, Effect.provide(NodeServices)))
 })
@@ -947,7 +946,7 @@ it.live("scope release returns when stdout is unread and backpressured", () =>
       yield* Effect.sleep("100 millis")
     })))
 
-    Assert.lessThan(releaseMillis, 2_000)
+    assert.isBelow(releaseMillis, 2_000)
   }).pipe(Effect.provide(NodeServices)))
 
 it.live("scope release closes stdin for a child that drains it on the kill signal", () =>
@@ -961,7 +960,7 @@ it.live("scope release closes stdin for a child that drains it on the kill signa
       yield* Stream.runHead(handle.stdout)
     })))
 
-    Assert.lessThan(releaseMillis, 2_000)
+    assert.isBelow(releaseMillis, 2_000)
   }).pipe(Effect.provide(NodeServices)))
 
 it.effect.skipIf(process.platform === "win32" || "SIGEMT" in osConstants.signals)(
@@ -971,7 +970,7 @@ it.effect.skipIf(process.platform === "win32" || "SIGEMT" in osConstants.signals
       const handle = yield* ChildProcess.make("sleep", ["10"], { detached: false })
       const error = yield* Effect.flip(handle.kill({ killSignal: "SIGEMT" }))
 
-      Assert.strictEquals(error._tag, "PlatformError")
-      Assert.strictEquals(error.reason.method, "kill")
+      assert.strictEqual(error._tag, "PlatformError")
+      assert.strictEqual(error.reason.method, "kill")
     }).pipe(Effect.provide(NodeServices))
 )

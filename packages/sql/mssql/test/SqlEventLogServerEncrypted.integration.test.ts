@@ -1,4 +1,4 @@
-import { it } from "@effect/vitest"
+import { assert, it } from "@effect/vitest"
 import { Deferred, Effect, Layer } from "effect"
 import * as CompactionTest from "effect-test/eventlog/EventLogServerEncryptedCompactionTest"
 import * as EncryptedTest from "effect-test/eventlog/EventLogServerEncryptedTest"
@@ -8,7 +8,6 @@ import * as EventLogEncryption from "effect/eventlog/EventLogEncryption"
 import * as SqlEventLogServerEncrypted from "effect/eventlog/SqlEventLogServerEncrypted"
 import { Reactivity } from "effect/reactivity"
 import { SqlClient } from "effect/sql"
-import { Assert } from "effect/testing"
 import { MssqlContainer } from "./utils.ts"
 
 EncryptedTest.suite(
@@ -70,7 +69,7 @@ it.layer(Layer.mergeAll(Digest.layerWebCrypto, MssqlContainer.layerClient), {
           blockedBy(spid)
         )
 
-        Assert.strictEquals(outcome, "opened")
+        assert.strictEqual(outcome, "opened")
       }))
   }
 )

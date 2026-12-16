@@ -1,7 +1,7 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, type Layer, Schema, Stream } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 import { Command, Component, type MessageLog, Query, Subscription, UiSchema } from "effect/ui"
 import * as runtime from "effect/ui/internal/runtime"
 import { Locator, TestHost } from "effect/ui/testing"
@@ -133,7 +133,7 @@ describe("paint", () => {
         click(root.container, "a:A=1;")
         root.send(ListMessage.Added({ id: "c" }))
         yield* load
-        Assert.strictEquals(root.text(), "a:A=2;b:B=0;c:C=0;")
+        assert.strictEqual(root.text(), "a:A=2;b:B=0;c:C=0;")
 
         const before = { ...ran }
         const logged = testHost.log.entries().length
@@ -144,15 +144,18 @@ describe("paint", () => {
           container,
           (path) => then.get(path)
         )
-        Assert.equals(painted.fellBack, [])
-        Assert.strictEquals(Locator.textOf(container), "a:A=1;b:B=0;")
+        assert.deepStrictEqual(painted.fellBack, [])
+        assert.strictEqual(Locator.textOf(container), "a:A=1;b:B=0;")
 
-        Assert.match(Assert.throws(() => click(container, "a:A=1;"), Error).message, /nothing handles "click"/)
+        assert.throws(
+          () => click(container, "a:A=1;"),
+          /nothing handles "click"/
+        )
         yield* load
-        Assert.strictEquals(Locator.textOf(container), "a:A=1;b:B=0;")
-        Assert.strictEquals(root.text(), "a:A=2;b:B=0;c:C=0;")
-        Assert.equals(ran, before)
-        Assert.strictEquals(testHost.log.entries().length, logged)
+        assert.strictEqual(Locator.textOf(container), "a:A=1;b:B=0;")
+        assert.strictEqual(root.text(), "a:A=2;b:B=0;c:C=0;")
+        assert.deepStrictEqual(ran, before)
+        assert.strictEqual(testHost.log.entries().length, logged)
       })
     )
   })
@@ -171,12 +174,12 @@ describe("paint", () => {
           (path) => path === "/List" ? { model: ["a", "b"] } : undefined
         )
         yield* load
-        Assert.equals(painted.fellBack, [
+        assert.deepStrictEqual(painted.fellBack, [
           "/List/Row[a]",
           "/List/Row[b]"
         ])
-        Assert.strictEquals(Locator.textOf(container), "a:?=0;b:?=0;")
-        Assert.equals(ran, {
+        assert.strictEqual(Locator.textOf(container), "a:?=0;b:?=0;")
+        assert.deepStrictEqual(ran, {
           inits: 2,
           commands: 0,
           subscriptions: 0,
@@ -199,7 +202,7 @@ describe("paint", () => {
           "/List/Row[b]": { model: 2 }
         }
         yield* runtime.paint(List, {}, container, (path) => recorded[path])
-        Assert.strictEquals(Locator.textOf(container), "before:?=1;b:?=2;")
+        assert.strictEqual(Locator.textOf(container), "before:?=1;b:?=2;")
       })
     )
   })
@@ -239,7 +242,7 @@ describe("paint", () => {
       const container = testHost.host.createElement("div", {})
       yield* runtime.paint(App, {}, container, () => ({ model: null }))
       yield* TestHost.settle
-      Assert.strictEquals(Locator.textOf(container), "loading")
-      Assert.strictEquals(loads, 0)
+      assert.strictEqual(Locator.textOf(container), "loading")
+      assert.strictEqual(loads, 0)
     }).pipe(Effect.scoped, Effect.provide(TestHost.layer())))
 })

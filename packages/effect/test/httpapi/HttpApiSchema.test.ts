@@ -1,7 +1,6 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Schema, SchemaTransformation } from "effect"
 import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api"
-import { Assert } from "effect/testing"
 
 const getStreamMetadata = (self: HttpApiSchema.StreamSchema) =>
   self._tag === "StreamSse" ?
@@ -27,23 +26,23 @@ describe("HttpApiSchema", () => {
       const error = Schema.Struct({ reason: Schema.String })
       const stream = HttpApiSchema.StreamSse({ events, error })
 
-      Assert.isTrue(Schema.isSchema(stream))
-      Assert.isTrue(HttpApiSchema.isStreamSchema(stream))
-      Assert.isTrue(HttpApiSchema.isStreamSse(stream))
-      Assert.isFalse(HttpApiSchema.isStreamUint8Array(stream))
-      Assert.strictEquals(stream.mode, "sse")
-      Assert.strictEquals(stream.sseMode, "events")
-      Assert.strictEquals(stream.contentType, "text/event-stream")
-      Assert.strictEquals(stream.events, events)
-      Assert.strictEquals(stream.error, error)
+      assert.isTrue(Schema.isSchema(stream))
+      assert.isTrue(HttpApiSchema.isStreamSchema(stream))
+      assert.isTrue(HttpApiSchema.isStreamSse(stream))
+      assert.isFalse(HttpApiSchema.isStreamUint8Array(stream))
+      assert.strictEqual(stream.mode, "sse")
+      assert.strictEqual(stream.sseMode, "events")
+      assert.strictEqual(stream.contentType, "text/event-stream")
+      assert.strictEqual(stream.events, events)
+      assert.strictEqual(stream.error, error)
 
       const metadata = getStreamMetadata(stream)
-      Assert.strictEquals(metadata.mode, "sse")
-      Assert.strictEquals(metadata.contentType, "text/event-stream")
+      assert.strictEqual(metadata.mode, "sse")
+      assert.strictEqual(metadata.contentType, "text/event-stream")
       if (metadata.mode === "sse") {
-        Assert.strictEquals(metadata.sseMode, "events")
-        Assert.strictEquals(metadata.events, events)
-        Assert.strictEquals(metadata.error, error)
+        assert.strictEqual(metadata.sseMode, "events")
+        assert.strictEqual(metadata.events, events)
+        assert.strictEqual(metadata.error, error)
       }
     })
 
@@ -59,7 +58,7 @@ describe("HttpApiSchema", () => {
         error
       })
 
-      Assert.strictEquals(stream.contentType, "text/event-stream; charset=utf-8")
+      assert.strictEqual(stream.contentType, "text/event-stream; charset=utf-8")
     })
 
     it("defaults the stream error schema to Never", () => {
@@ -69,7 +68,7 @@ describe("HttpApiSchema", () => {
       })
       const stream = HttpApiSchema.StreamSse({ events })
 
-      Assert.strictEquals(stream.error, Schema.Never)
+      assert.strictEqual(stream.error, Schema.Never)
     })
 
     it("creates an event schema from a JSON data schema", () => {
@@ -79,12 +78,12 @@ describe("HttpApiSchema", () => {
       const encode = Schema.encodeUnknownSync(stream.events)
       const decode = Schema.decodeUnknownSync(stream.events)
 
-      Assert.strictEquals(stream.sseMode, "data")
-      Assert.equals(
+      assert.strictEqual(stream.sseMode, "data")
+      assert.deepStrictEqual(
         encode({ id: undefined, event: "user.created", data: { id: "123" } }),
         { id: undefined, event: "user.created", data: "{\"id\":\"123\"}" }
       )
-      Assert.equals(
+      assert.deepStrictEqual(
         decode({ id: undefined, event: "user.created", data: "{\"id\":\"123\"}" }),
         { id: undefined, event: "user.created", data: { id: "123" } }
       )
@@ -97,11 +96,11 @@ describe("HttpApiSchema", () => {
       const decode = Schema.decodeUnknownSync(stream.events)
       const data = "{\"at\":\"1970-01-01T00:00:00.000Z\",\"total\":\"1\"}"
 
-      Assert.equals(
+      assert.deepStrictEqual(
         encode({ event: "tick", data: { at: new Date(0), total: 1n } }),
         { event: "tick", data }
       )
-      Assert.equals(
+      assert.deepStrictEqual(
         decode({ event: "tick", data }),
         { event: "tick", data: { at: new Date(0), total: 1n } }
       )
@@ -112,13 +111,13 @@ describe("HttpApiSchema", () => {
     it("stores default metadata", () => {
       const stream = HttpApiSchema.StreamUint8Array()
 
-      Assert.isTrue(Schema.isSchema(stream))
-      Assert.isTrue(HttpApiSchema.isStreamSchema(stream))
-      Assert.isFalse(HttpApiSchema.isStreamSse(stream))
-      Assert.isTrue(HttpApiSchema.isStreamUint8Array(stream))
-      Assert.strictEquals(stream.mode, "uint8array")
-      Assert.strictEquals(stream.contentType, "application/octet-stream")
-      Assert.equals(getStreamMetadata(stream), {
+      assert.isTrue(Schema.isSchema(stream))
+      assert.isTrue(HttpApiSchema.isStreamSchema(stream))
+      assert.isFalse(HttpApiSchema.isStreamSse(stream))
+      assert.isTrue(HttpApiSchema.isStreamUint8Array(stream))
+      assert.strictEqual(stream.mode, "uint8array")
+      assert.strictEqual(stream.contentType, "application/octet-stream")
+      assert.deepStrictEqual(getStreamMetadata(stream), {
         mode: "uint8array",
         contentType: "application/octet-stream"
       })
@@ -129,7 +128,7 @@ describe("HttpApiSchema", () => {
         contentType: "application/custom-binary"
       })
 
-      Assert.strictEquals(stream.contentType, "application/custom-binary")
+      assert.strictEqual(stream.contentType, "application/custom-binary")
     })
 
     it("stores a list of content types with the first as the default", () => {
@@ -137,25 +136,22 @@ describe("HttpApiSchema", () => {
         contentType: ["application/vnd.docker.raw-stream", "application/vnd.docker.multiplexed-stream"]
       })
 
-      Assert.strictEquals(stream.contentType, "application/vnd.docker.raw-stream")
-      Assert.equals(stream.contentTypes, [
+      assert.strictEqual(stream.contentType, "application/vnd.docker.raw-stream")
+      assert.deepStrictEqual(stream.contentTypes, [
         "application/vnd.docker.raw-stream",
         "application/vnd.docker.multiplexed-stream"
       ])
-      Assert.equals(HttpApiSchema.StreamUint8Array().contentTypes, ["application/octet-stream"])
+      assert.deepStrictEqual(HttpApiSchema.StreamUint8Array().contentTypes, ["application/octet-stream"])
     })
 
     it("rejects empty and duplicate content type lists", () => {
-      Assert.match(
-        Assert.throws(() => HttpApiSchema.StreamUint8Array({ contentType: [] }), Error).message,
-        /content type/i
-      )
-      Assert.match(
-        Assert.throws(() =>
+      assert.throws(() => HttpApiSchema.StreamUint8Array({ contentType: [] }), /content type/i)
+      assert.throws(
+        () =>
           HttpApiSchema.StreamNdjson({
             schema: Schema.Number,
             contentType: ["application/json", "Application/JSON; charset=utf-8"]
-          }), Error).message,
+          }),
         /content type/i
       )
     })
@@ -166,15 +162,15 @@ describe("HttpApiSchema", () => {
       const headers = Schema.Struct({ "x-total-count": Schema.FiniteFromString })
       const schema = HttpApiSchema.WithHeaders(Schema.String, headers)
 
-      Assert.isTrue(Schema.isSchema(schema))
-      Assert.isTrue(HttpApiSchema.isWithHeaders(schema))
-      Assert.strictEquals(schema.schema, Schema.String)
-      Assert.strictEquals(schema.headers, headers)
+      assert.isTrue(Schema.isSchema(schema))
+      assert.isTrue(HttpApiSchema.isWithHeaders(schema))
+      assert.strictEqual(schema.schema, Schema.String)
+      assert.strictEqual(schema.headers, headers)
     })
 
     it("does not identify other schemas as WithHeaders", () => {
-      Assert.isFalse(HttpApiSchema.isWithHeaders(Schema.String))
-      Assert.isFalse(HttpApiSchema.isWithHeaders(HttpApiSchema.StreamUint8Array()))
+      assert.isFalse(HttpApiSchema.isWithHeaders(Schema.String))
+      assert.isFalse(HttpApiSchema.isWithHeaders(HttpApiSchema.StreamUint8Array()))
     })
 
     it("supports a fields shorthand for headers", () => {
@@ -182,15 +178,15 @@ describe("HttpApiSchema", () => {
         "x-total-count": Schema.FiniteFromString
       })
 
-      Assert.isTrue(Schema.isSchema(schema.headers))
-      Assert.equals(Object.keys(schema.headers.fields), ["x-total-count"])
+      assert.isTrue(Schema.isSchema(schema.headers))
+      assert.deepStrictEqual(Object.keys(schema.headers.fields), ["x-total-count"])
     })
 
     it("rejects nested WithHeaders schemas", () => {
       const inner = HttpApiSchema.WithHeaders(Schema.String, { "x-a": Schema.String })
 
-      Assert.includes(
-        Assert.throws(() => HttpApiSchema.WithHeaders(inner, { "x-b": Schema.String }), Error).message,
+      assert.throws(
+        () => HttpApiSchema.WithHeaders(inner, { "x-b": Schema.String }),
         "WithHeaders schemas cannot be nested"
       )
     })
@@ -199,56 +195,56 @@ describe("HttpApiSchema", () => {
       const schema = HttpApiSchema.WithHeaders(Schema.String, { "x-a": Schema.String })
       const value = HttpApiSchema.withHeaders({ body: "a", headers: { "x-a": "1" } })
 
-      Assert.strictEquals(Schema.decodeUnknownSync(schema)(value), value)
-      Assert.throws(() => Schema.decodeUnknownSync(schema)({ body: "a", headers: { "x-a": "1" } }))
+      assert.strictEqual(Schema.decodeUnknownSync(schema)(value), value)
+      assert.throws(() => Schema.decodeUnknownSync(schema)({ body: "a", headers: { "x-a": "1" } }))
     })
 
     it("keeps the wrapper intact through annotate", () => {
       const headers = Schema.Struct({ "x-a": Schema.String })
       const schema = HttpApiSchema.WithHeaders(Schema.String, headers).annotate({ description: "described" })
 
-      Assert.isTrue(HttpApiSchema.isWithHeaders(schema))
-      Assert.strictEquals(schema.schema, Schema.String)
-      Assert.strictEquals(schema.headers, headers)
+      assert.isTrue(HttpApiSchema.isWithHeaders(schema))
+      assert.strictEqual(schema.schema, Schema.String)
+      assert.strictEqual(schema.headers, headers)
     })
 
     it("resolves the status from the wrapper first, falling through to the inner schema", () => {
       const headers = Schema.Struct({ "x-a": Schema.String })
 
       const onInner = HttpApiSchema.WithHeaders(Schema.String.pipe(HttpApiSchema.status(201)), headers)
-      Assert.strictEquals(HttpApiSchema.getStatusSuccessSchema(onInner), 201)
+      assert.strictEqual(HttpApiSchema.getStatusSuccessSchema(onInner), 201)
 
       const onWrapper = HttpApiSchema.WithHeaders(Schema.String, headers).pipe(HttpApiSchema.status(202))
-      Assert.isTrue(HttpApiSchema.isWithHeaders(onWrapper))
-      Assert.strictEquals(HttpApiSchema.getStatusSuccessSchema(onWrapper), 202)
+      assert.isTrue(HttpApiSchema.isWithHeaders(onWrapper))
+      assert.strictEqual(HttpApiSchema.getStatusSuccessSchema(onWrapper), 202)
 
       const onBoth = HttpApiSchema.WithHeaders(Schema.String.pipe(HttpApiSchema.status(201)), headers)
         .pipe(HttpApiSchema.status(202))
-      Assert.strictEquals(HttpApiSchema.getStatusSuccessSchema(onBoth), 202)
+      assert.strictEqual(HttpApiSchema.getStatusSuccessSchema(onBoth), 202)
 
       const onNeither = HttpApiSchema.WithHeaders(Schema.String, headers)
-      Assert.strictEquals(HttpApiSchema.getStatusSuccessSchema(onNeither), 200)
+      assert.strictEqual(HttpApiSchema.getStatusSuccessSchema(onNeither), 200)
 
-      Assert.strictEquals(HttpApiSchema.getStatusSuccessSchema(Schema.String.pipe(HttpApiSchema.status(201))), 201)
+      assert.strictEqual(HttpApiSchema.getStatusSuccessSchema(Schema.String.pipe(HttpApiSchema.status(201))), 201)
     })
 
     it("resolves the response encoding from the wrapper first, falling through to the inner schema", () => {
       const headers = Schema.Struct({ "x-a": Schema.String })
 
       const onInner = HttpApiSchema.WithHeaders(Schema.String.pipe(HttpApiSchema.asText()), headers)
-      Assert.strictEquals(HttpApiSchema.getResponseEncodingSchema(onInner)._tag, "Text")
+      assert.strictEqual(HttpApiSchema.getResponseEncodingSchema(onInner)._tag, "Text")
 
       const onWrapper = HttpApiSchema.WithHeaders(Schema.String, headers).pipe(
         HttpApiSchema.asJson({ contentType: "application/vnd.custom+json" })
       )
-      Assert.isTrue(HttpApiSchema.isWithHeaders(onWrapper))
-      Assert.strictEquals(
+      assert.isTrue(HttpApiSchema.isWithHeaders(onWrapper))
+      assert.strictEqual(
         HttpApiSchema.getResponseEncodingSchema(onWrapper).contentType,
         "application/vnd.custom+json"
       )
 
       const onNeither = HttpApiSchema.WithHeaders(Schema.String, headers)
-      Assert.strictEquals(HttpApiSchema.getResponseEncodingSchema(onNeither)._tag, "Json")
+      assert.strictEqual(HttpApiSchema.getResponseEncodingSchema(onNeither)._tag, "Json")
     })
   })
 
@@ -256,8 +252,8 @@ describe("HttpApiSchema", () => {
     it("constructs a branded response value", () => {
       const value = HttpApiSchema.withHeaders({ body: "a", headers: { "x-a": "1" } })
 
-      Assert.strictEquals(value.body, "a")
-      Assert.equals(value.headers, { "x-a": "1" })
+      assert.strictEqual(value.body, "a")
+      assert.deepStrictEqual(value.headers, { "x-a": "1" })
     })
   })
 
@@ -280,21 +276,21 @@ describe("HttpApiSchema", () => {
     )
 
     it("encodes to a body and headers pair", () => {
-      Assert.equals(
+      assert.deepStrictEqual(
         Schema.encodeSync(WrappedUserNotFound)(new UserNotFound({ userId: 1 })),
         { body: undefined, headers: { "x-user-id": 1 } }
       )
     })
 
     it("decodes a pair back to the source type", () => {
-      Assert.equals(
+      assert.deepStrictEqual(
         Schema.decodeUnknownSync(WrappedUserNotFound)({ body: undefined, headers: { "x-user-id": 1 } }),
         new UserNotFound({ userId: 1 })
       )
     })
 
     it("resolves the status from the body schema", () => {
-      Assert.strictEquals(HttpApiSchema.getStatusError(WrappedUserNotFound.ast), 404)
+      assert.strictEqual(HttpApiSchema.getStatusError(WrappedUserNotFound.ast), 404)
     })
 
     it("resolves the response encoding from the body schema", () => {
@@ -308,11 +304,11 @@ describe("HttpApiSchema", () => {
         })
       )
 
-      Assert.strictEquals(HttpApiSchema.getResponseEncoding(schema.ast)._tag, "Text")
+      assert.strictEqual(HttpApiSchema.getResponseEncoding(schema.ast)._tag, "Text")
     })
 
     it("defaults the response encoding to Json", () => {
-      Assert.strictEquals(HttpApiSchema.getResponseEncoding(WrappedUserNotFound.ast)._tag, "Json")
+      assert.strictEqual(HttpApiSchema.getResponseEncoding(WrappedUserNotFound.ast)._tag, "Json")
     })
 
     it("uses the body defaults instead of source response metadata", () => {
@@ -328,7 +324,7 @@ describe("HttpApiSchema", () => {
         })
       )
 
-      Assert.equals({
+      assert.deepStrictEqual({
         status: HttpApiSchema.getStatusError(schema.ast),
         encoding: HttpApiSchema.getResponseEncoding(schema.ast)
       }, {
@@ -366,46 +362,46 @@ describe("HttpApiSchema", () => {
           reflected[endpoint.identifier] = HttpApiSchema.getEncodeToWithHeadersParts(successes.get(200)![0])
         }
       })
-      Assert.strictEquals(reflected.split?.body, Body)
-      Assert.strictEquals(reflected.split?.headers.fields["x-total"], headers["x-total"])
-      Assert.isUndefined(reflected.pair)
+      assert.strictEqual(reflected.split?.body, Body)
+      assert.strictEqual(reflected.split?.headers.fields["x-total"], headers["x-total"])
+      assert.isUndefined(reflected.pair)
     })
   })
 
   it("does not identify buffered schemas as stream schemas", () => {
-    Assert.isFalse(HttpApiSchema.isStreamSchema(Schema.String))
-    Assert.isFalse(HttpApiSchema.isStreamSchema(Schema.Uint8Array.pipe(HttpApiSchema.asUint8Array())))
+    assert.isFalse(HttpApiSchema.isStreamSchema(Schema.String))
+    assert.isFalse(HttpApiSchema.isStreamSchema(Schema.Uint8Array.pipe(HttpApiSchema.asUint8Array())))
   })
 
   describe("status", () => {
     it("accepts status literals", () => {
-      Assert.strictEquals(HttpApiSchema.getStatusSuccess(Schema.String.pipe(HttpApiSchema.status("Created")).ast), 201)
-      Assert.strictEquals(HttpApiSchema.getStatusError(Schema.String.pipe(HttpApiSchema.status("Conflict")).ast), 409)
+      assert.strictEqual(HttpApiSchema.getStatusSuccess(Schema.String.pipe(HttpApiSchema.status("Created")).ast), 201)
+      assert.strictEqual(HttpApiSchema.getStatusError(Schema.String.pipe(HttpApiSchema.status("Conflict")).ast), 409)
     })
 
     it("uses the last of status and the httpApiStatus annotation", () => {
       const created = Schema.String.pipe(HttpApiSchema.status(201))
-      Assert.strictEquals(HttpApiSchema.getStatusSuccess(created.annotate({ httpApiStatus: 202 }).ast), 202)
-      Assert.strictEquals(HttpApiSchema.getStatusSuccess(created.annotate({ httpApiStatus: undefined }).ast), 200)
+      assert.strictEqual(HttpApiSchema.getStatusSuccess(created.annotate({ httpApiStatus: 202 }).ast), 202)
+      assert.strictEqual(HttpApiSchema.getStatusSuccess(created.annotate({ httpApiStatus: undefined }).ast), 200)
       const annotated = Schema.String.annotate({ httpApiStatus: 404 }).check(Schema.isMinLength(1))
-      Assert.strictEquals(HttpApiSchema.getStatusError(annotated.ast), 404)
-      Assert.strictEquals(HttpApiSchema.getStatusError(annotated.pipe(HttpApiSchema.status(409)).ast), 409)
+      assert.strictEqual(HttpApiSchema.getStatusError(annotated.ast), 404)
+      assert.strictEqual(HttpApiSchema.getStatusError(annotated.pipe(HttpApiSchema.status(409)).ast), 409)
     })
 
     it("preserves the status when adding checks", () => {
       const check = Schema.isMinLength(1)
       const created = Schema.String.check(check).pipe(HttpApiSchema.status(201)).check(check)
-      Assert.strictEquals(HttpApiSchema.getStatusSuccess(created.ast), 201)
+      assert.strictEqual(HttpApiSchema.getStatusSuccess(created.ast), 201)
 
       const annotated = created.annotate({ httpApiStatus: 202 }).check(check)
-      Assert.strictEquals(HttpApiSchema.getStatusSuccess(annotated.ast), 202)
+      assert.strictEqual(HttpApiSchema.getStatusSuccess(annotated.ast), 202)
 
       const updated = annotated.pipe(HttpApiSchema.status(203)).check(check)
-      Assert.strictEquals(HttpApiSchema.getStatusSuccess(updated.ast), 203)
+      assert.strictEqual(HttpApiSchema.getStatusSuccess(updated.ast), 203)
 
       const cleared = updated.annotate({ httpApiStatus: undefined }).check(check)
-      Assert.strictEquals(HttpApiSchema.getStatusSuccess(cleared.ast), 200)
-      Assert.strictEquals(HttpApiSchema.getStatusSuccess(cleared.pipe(HttpApiSchema.status(201)).ast), 201)
+      assert.strictEqual(HttpApiSchema.getStatusSuccess(cleared.ast), 200)
+      assert.strictEqual(HttpApiSchema.getStatusSuccess(cleared.pipe(HttpApiSchema.status(201)).ast), 201)
     })
 
     it("resolves status annotations inside check groups", () => {
@@ -415,11 +411,11 @@ describe("HttpApiSchema", () => {
       ])
       const schema = Schema.String.check(group).check(Schema.isTrimmed())
 
-      Assert.strictEquals(HttpApiSchema.getStatusSuccess(schema.ast), 202)
-      Assert.strictEquals(HttpApiSchema.getStatusSuccess(schema.pipe(HttpApiSchema.status(203)).ast), 203)
+      assert.strictEqual(HttpApiSchema.getStatusSuccess(schema.ast), 202)
+      assert.strictEqual(HttpApiSchema.getStatusSuccess(schema.pipe(HttpApiSchema.status(203)).ast), 203)
 
       const cleared = Schema.String.check(group.annotate({ httpApiStatus: undefined }))
-      Assert.strictEquals(HttpApiSchema.getStatusSuccess(cleared.ast), 200)
+      assert.strictEqual(HttpApiSchema.getStatusSuccess(cleared.ast), 200)
     })
   })
 })

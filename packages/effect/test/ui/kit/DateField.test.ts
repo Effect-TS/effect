@@ -1,6 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
 import { DateTime, Effect } from "effect"
-import { Assert } from "effect/testing"
 import type { Component, View } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { HtmlScene } from "effect/ui/html/testing"
@@ -32,7 +31,7 @@ const committed = (date: DateTime.Utc | null): DateFieldEvents => ({
 })
 const quiet = (
   scene: { readonly current: { readonly emitted: ReadonlyArray<unknown> } }
-) => Assert.equals(scene.current.emitted, [])
+) => assert.deepStrictEqual(scene.current.emitted, [])
 const text = (
   scene: { readonly get: (locator: Locator.Locator) => Locator.Node }
 ) => scene.get(input).props?.value
@@ -45,13 +44,13 @@ describe("DateField", () => {
         { value: null, locale: "en-GB" },
         standIn
       )
-      Assert.strictEquals(scene.get(input).attrs?.placeholder, "dd/mm/yyyy")
+      assert.strictEqual(scene.get(input).attrs?.placeholder, "dd/mm/yyyy")
       scene.type(input, "26/11/2026")
       quiet(scene)
       scene.blur(input).emitted(committed(utc("2026-11-26")))
 
       scene.props({ value: utc("2026-11-26"), locale: "en-US" })
-      Assert.strictEquals(text(scene), "11/26/2026")
+      assert.strictEqual(text(scene), "11/26/2026")
       scene.type(input, "3/5/2026")
       scene.keydown(input, "Enter").emitted(committed(utc("2026-03-05")))
       scene.props({ value: utc("2026-03-05"), locale: "en-US" })
@@ -67,7 +66,7 @@ describe("DateField", () => {
         scene.keydown(input, "Enter")
         scene.blur(input)
         quiet(scene)
-        Assert.strictEquals(text(scene), "26/11/2026")
+        assert.strictEqual(text(scene), "26/11/2026")
       }
       // DateField leaves validation attributes to the consumer or Field.
       assert.deepInclude(scene.get(input).attrs, {
@@ -87,7 +86,7 @@ describe("DateField", () => {
         standIn
       )
       // ICU prints U+0020 or U+202F before "г." depending on its version.
-      Assert.match(text(scene) as string, /^26\.11\.2026[ \u202f]г\.$/)
+      assert.match(text(scene) as string, /^26\.11\.2026[ \u202f]г\.$/)
       scene.type(input, "27.11.2026 г.")
       scene.blur(input).emitted(committed(utc("2026-11-27")))
       scene.type(input, "28.11.2026\u202fг.")
@@ -98,8 +97,8 @@ describe("DateField", () => {
       const ky = new Intl.DateTimeFormat("ky", { timeZone: "UTC" }).format(new Date(Date.UTC(2026, 2, 5)))
       if (ky.startsWith("2026")) {
         scene.props({ value: utc("2026-03-05"), locale: "ky" })
-        Assert.strictEquals(text(scene), "2026/05/03")
-        Assert.strictEquals(scene.get(input).attrs?.placeholder, "yyyy/dd/mm")
+        assert.strictEqual(text(scene), "2026/05/03")
+        assert.strictEqual(scene.get(input).attrs?.placeholder, "yyyy/dd/mm")
         scene.type(input, "2026/06/03")
         scene.blur(input).emitted(committed(utc("2026-03-06")))
         scene.type(input, "2026-03-07")
@@ -107,7 +106,7 @@ describe("DateField", () => {
 
         scene.props({ value: utc("2026-03-05"), locale: "ky-u-nu-arab" })
         const displayed = text(scene) as string
-        Assert.notMatch(displayed, /\d/)
+        assert.notMatch(displayed, /\d/)
         scene.props({ value: null, locale: "ky-u-nu-arab" })
         scene.type(input, displayed)
         scene.blur(input).emitted(committed(utc("2026-03-05")))
@@ -116,12 +115,12 @@ describe("DateField", () => {
       }
 
       scene.props({ value: utc("0007-11-26"), locale: "en-GB" })
-      Assert.strictEquals(text(scene), "26/11/0007")
+      assert.strictEqual(text(scene), "26/11/0007")
       scene.type(input, "27/11/0007")
       scene.blur(input).emitted(committed(utc("0007-11-27")))
 
       scene.props({ value: utc("0000-11-26"), locale: "en-GB" })
-      Assert.strictEquals(text(scene), "26/11/0000")
+      assert.strictEqual(text(scene), "26/11/0000")
     }))
 
   it.effect("displays a Zoned value's local day as a normalized Utc and renders the hidden ISO input", () =>
@@ -135,8 +134,8 @@ describe("DateField", () => {
         { value: tokyo, locale: "en-GB", name: "due" },
         standIn
       )
-      Assert.strictEquals(text(scene), "27/11/2026")
-      Assert.isUndefined(scene.get(input).attrs?.name)
+      assert.strictEqual(text(scene), "27/11/2026")
+      assert.isUndefined(scene.get(input).attrs?.name)
       assert.deepInclude(scene.get(hiddenInput).attrs, {
         name: "due",
         value: "2026-11-27"
@@ -146,14 +145,14 @@ describe("DateField", () => {
         model: { draft: null },
         props: { value: tokyo, locale: "en-GB" }
       })
-      Assert.isTrue(
+      assert.isTrue(
         parts.value !== null &&
           DateTime.isUtc(parts.value) &&
           DateTime.formatIsoDateUtc(parts.value) === "2026-11-27"
       )
 
       scene.props({ value: tokyo, locale: "en-GB" })
-      Assert.isUndefined(scene.query(hiddenInput))
+      assert.isUndefined(scene.query(hiddenInput))
     }))
 
   it.effect("suppresses interaction and form submission when disabled", () =>
@@ -168,14 +167,14 @@ describe("DateField", () => {
         },
         standIn
       )
-      Assert.strictEquals(scene.get(input).attrs?.disabled, "")
-      Assert.strictEquals(scene.get(hiddenInput).attrs?.disabled, "")
+      assert.strictEqual(scene.get(input).attrs?.disabled, "")
+      assert.strictEqual(scene.get(hiddenInput).attrs?.disabled, "")
 
       scene.type(input, "01/01/2027")
       scene.keydown(input, "Enter").expectIgnored()
       scene.blur(input)
       quiet(scene)
-      Assert.strictEquals(text(scene), "26/11/2026")
+      assert.strictEqual(text(scene), "26/11/2026")
 
       // Disabling while editing drops the draft, so re-enabling starts clean
       scene.props({ value: utc("2026-11-26"), locale: "en-GB" })
@@ -186,7 +185,7 @@ describe("DateField", () => {
         disabled: true
       })
       scene.props({ value: utc("2026-11-26"), locale: "en-GB" })
-      Assert.strictEquals(text(scene), "26/11/2026")
+      assert.strictEqual(text(scene), "26/11/2026")
     }))
 
   it.effect("keeps input focusable while read-only and suppresses commits", () =>
@@ -200,13 +199,13 @@ describe("DateField", () => {
         },
         standIn
       )
-      Assert.strictEquals(scene.get(input).attrs?.readonly, "")
-      Assert.isUndefined(scene.get(input).attrs?.disabled)
+      assert.strictEqual(scene.get(input).attrs?.readonly, "")
+      assert.isUndefined(scene.get(input).attrs?.disabled)
 
       scene.type(input, "01/01/2027")
       scene.keydown(input, "Enter").expectIgnored()
       scene.blur(input)
       quiet(scene)
-      Assert.strictEquals(text(scene), "26/11/2026")
+      assert.strictEqual(text(scene), "26/11/2026")
     }))
 })

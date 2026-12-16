@@ -1,5 +1,5 @@
+import { assert } from "@effect/vitest"
 import { Codegen, type SchemaRepresentation } from "effect"
-import { Assert } from "effect/testing"
 
 export function makeModule(document: SchemaRepresentation.MultiDocument): Codegen.Module {
   const module = new Codegen.Module()
@@ -18,7 +18,7 @@ export function declarationNames(module: Codegen.Module): ReadonlyArray<string> 
 export function declaration(module: Codegen.Module, name: string): ReadonlyArray<string> {
   const output = module.finalize()
   const entry = output.declarations.find(({ binding }) => output.names.get(binding) === name)
-  Assert.defined(entry, "Missing declaration: " + name)
+  assert.isDefined(entry, "Missing declaration: " + name)
   return entry!.fragments
 }
 
@@ -28,8 +28,8 @@ export function assertSchemas(
   imports: ReadonlyArray<string> = ["import * as Schema from \"effect/Schema\""]
 ): void {
   const output = module.finalize()
-  Assert.sameMembers([...output.imports], [...imports])
-  Assert.equals(
+  assert.sameMembers([...output.imports], [...imports])
+  assert.deepStrictEqual(
     Object.fromEntries(output.declarations.map(({ binding, fragments }) => [output.names.get(binding)!, fragments])),
     Object.fromEntries(
       Object.entries(expected).map(([name, code]) => [name, [

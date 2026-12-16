@@ -1,6 +1,5 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Schema } from "effect"
-import { Assert } from "effect/testing"
 
 describe.each(
   [
@@ -12,15 +11,15 @@ describe.each(
     const schema = Schema.Array(Schema.String)
     const adapted = adapt(schema)
 
-    Assert.strictEquals(adapted.value, schema.value)
+    assert.strictEqual(adapted.value, schema.value)
   })
 
   it("preserves Record.key and Record.value", () => {
     const schema = Schema.Record(Schema.String, Schema.Number)
     const adapted = adapt(schema)
 
-    Assert.strictEquals(adapted.key, schema.key)
-    Assert.strictEquals(adapted.value, schema.value)
+    assert.strictEqual(adapted.key, schema.key)
+    assert.strictEqual(adapted.value, schema.value)
   })
 
   it("preserves properties of class- and function-valued statics", () => {
@@ -33,9 +32,9 @@ describe.each(
     }
     const adapted = adapt(Parent)
 
-    Assert.strictEquals(adapted.Item.custom, "item")
-    Assert.strictEquals(adapted.increment.description, "increment")
-    Assert.strictEquals(adapted.increment(1), 2)
+    assert.strictEqual(adapted.Item.custom, "item")
+    assert.strictEqual(adapted.increment.description, "increment")
+    assert.strictEqual(adapted.increment(1), 2)
   })
 
   it("keeps static writes, accessors, and method reads local to the copy", () => {
@@ -58,14 +57,14 @@ describe.each(
 
     adapted.count = 1
 
-    Assert.strictEquals(adapted.count, 1)
-    Assert.strictEquals(adapted.getCount(), 1)
-    Assert.strictEquals(Parent.count, 0)
+    assert.strictEqual(adapted.count, 1)
+    assert.strictEqual(adapted.getCount(), 1)
+    assert.strictEqual(Parent.count, 0)
 
     adapted.currentCount = 2
 
-    Assert.strictEquals(adapted.currentCount, 2)
-    Assert.strictEquals(Parent.currentCount, 0)
+    assert.strictEqual(adapted.currentCount, 2)
+    assert.strictEqual(Parent.currentCount, 0)
   })
 
   it("preserves class construction and decoding", () => {
@@ -74,11 +73,11 @@ describe.each(
     const constructed = new adapted({ a: "a" })
     const decoded = Schema.decodeUnknownSync(adapted)({ a: "a" })
 
-    Assert.strictEquals(constructed.constructor, Parent)
-    Assert.strictEquals(decoded.constructor, Parent)
-    Assert.instanceOf(constructed, adapted)
-    Assert.instanceOf(decoded, adapted)
-    Assert.instanceOf(new Parent({ a: "a" }), adapted)
+    assert.strictEqual(constructed.constructor, Parent)
+    assert.strictEqual(decoded.constructor, Parent)
+    assert.instanceOf(constructed, adapted)
+    assert.instanceOf(decoded, adapted)
+    assert.instanceOf(new Parent({ a: "a" }), adapted)
   })
 
   it("supports extending an adapted class", () => {
@@ -87,8 +86,8 @@ describe.each(
     class Child extends adapted.extend<Child>("Child")({ b: Schema.Number }) {}
     const decoded = Schema.decodeUnknownSync(Child)({ a: "a", b: 1 })
 
-    Assert.strictEquals(decoded.constructor, Child)
-    Assert.strictEquals(decoded.b, 1)
-    Assert.instanceOf(decoded, Parent)
+    assert.strictEqual(decoded.constructor, Child)
+    assert.strictEqual(decoded.b, 1)
+    assert.instanceOf(decoded, Parent)
   })
 })

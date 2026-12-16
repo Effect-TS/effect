@@ -1,7 +1,6 @@
 import { OpenTuiTest } from "@effect/ui-opentui/testing"
-import { describe, it } from "@effect/vitest"
+import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Assert } from "effect/testing"
 import { RouterStack } from "effect/ui"
 import { App } from "./App.ts"
 import { AppRoute } from "./routes.ts"
@@ -13,18 +12,18 @@ describe("routing TUI", () => {
         width: 70,
         height: 12
       })
-      Assert.strictEquals(app.titles.at(-1), "Issues")
+      expect(app.titles.at(-1)).toBe("Issues")
 
       yield* app.pressArrow("down")
       yield* app.pressEnter
-      Assert.includes(app.captureFrame(), "Searching 10k rows")
-      Assert.strictEquals(app.titles.at(-1), "Issue #2")
+      expect(app.captureFrame()).toContain("Searching 10k rows")
+      expect(app.titles.at(-1)).toBe("Issue #2")
 
       yield* app.pressEscape
-      Assert.includes(app.captureFrame(), "#1 Crash on start")
-      Assert.strictEquals(app.titles.at(-1), "Issues")
+      expect(app.captureFrame()).toContain("#1 Crash on start")
+      expect(app.titles.at(-1)).toBe("Issues")
 
       yield* app.pressEscape
-      Assert.strictEquals(app.setup.renderer.isDestroyed, true)
+      expect(app.setup.renderer.isDestroyed).toBe(true)
     }).pipe(Effect.provide(RouterStack.layer({ routes: AppRoute }))))
 })

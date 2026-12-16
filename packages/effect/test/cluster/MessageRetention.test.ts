@@ -1,4 +1,4 @@
-import { describe, it } from "@effect/vitest"
+import { describe, expect, it } from "@effect/vitest"
 import { Effect, Layer, Schema } from "effect"
 import {
   ClusterSchema,
@@ -12,7 +12,7 @@ import {
   ShardingConfig
 } from "effect/cluster"
 import { Rpc } from "effect/rpc"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 
 const Hit = Rpc.make("Hit", {
   payload: { id: Schema.String },
@@ -53,11 +53,11 @@ describe("MessageRetention", { concurrent: false }, () => {
         // the reply is younger than the retention, so the duplicate is still answered from storage
         yield* TestClock.adjust("5 minutes")
         yield* hitBoth
-        Assert.equals(runs, { retained: 1, unretained: 1 })
+        expect(runs).toEqual({ retained: 1, unretained: 1 })
 
         yield* TestClock.adjust("6 minutes")
         yield* hitBoth
-        Assert.equals(runs, { retained: 2, unretained: 1 })
+        expect(runs).toEqual({ retained: 2, unretained: 1 })
       }).pipe(Effect.provide(layer))
     }))
 })

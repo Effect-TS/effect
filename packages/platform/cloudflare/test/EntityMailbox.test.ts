@@ -9,9 +9,8 @@ import {
   saveReply
 } from "@effect/platform-cloudflare/internal/entityMailbox"
 import { ensureEntityStorage } from "@effect/platform-cloudflare/internal/entityStorage"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Assert } from "effect/testing"
 import { DatabaseSync } from "node:sqlite"
 import { SqliteStorage } from "./fixtures/sqliteStorage.ts"
 
@@ -55,7 +54,7 @@ describe("EntityMailbox", () => {
       const sql = yield* makeMailbox
       fillUnprocessed(sql, 4096)
 
-      Assert.instanceOf(yield* Effect.flip(persistRequest(sql, envelope, null)), MailboxFullError)
+      assert.instanceOf(yield* Effect.flip(persistRequest(sql, envelope, null)), MailboxFullError)
     }))
 
   it.effect("counts a completed stream with an unacknowledged chunk against capacity", () =>
@@ -70,7 +69,7 @@ describe("EntityMailbox", () => {
       )
 
       const error = yield* Effect.flip(persistRequest(sql, withRequestId("0198bd72-6a83-72f1-8d87-5e9b5cf1e003"), null))
-      Assert.instanceOf(error, MailboxFullError)
+      assert.instanceOf(error, MailboxFullError)
     }))
 
   it.effect("rejects an encoded reply chunk over 2 MB", () =>
@@ -79,7 +78,7 @@ describe("EntityMailbox", () => {
       yield* persistRequest(sql, envelope, null)
 
       const error = yield* Effect.flip(saveReply(sql, chunk("large", ["x".repeat(maximumEncodedSize)])))
-      Assert.instanceOf(error, EncodedMessageTooLargeError)
+      assert.instanceOf(error, EncodedMessageTooLargeError)
     }))
 
   it.effect("replays an unprocessed row with its last acknowledged chunk", () =>
@@ -89,7 +88,7 @@ describe("EntityMailbox", () => {
       yield* saveReply(sql, chunk("chunk-1"))
       yield* ackChunk(sql, requestId, "chunk-1")
       const [row] = yield* loadUnprocessed(sql)
-      Assert.strictEquals(row.lastSentChunk, chunk("chunk-1"))
+      assert.strictEqual(row.lastSentChunk, chunk("chunk-1"))
     }))
 
   it.effect("replays a tell whose stream chunks are never acknowledged", () =>
@@ -99,7 +98,7 @@ describe("EntityMailbox", () => {
       yield* saveReply(sql, chunk("chunk-1"))
 
       const [row] = yield* loadUnprocessed(sql)
-      Assert.strictEquals(row.lastSentChunk, chunk("chunk-1"))
+      assert.strictEqual(row.lastSentChunk, chunk("chunk-1"))
     }))
 
   it.effect("clearReplies returns a request to the unprocessed queue without its replies", () =>
@@ -110,11 +109,11 @@ describe("EntityMailbox", () => {
         sql,
         JSON.stringify({ _tag: "WithExit", requestId, id: "terminal", exit: { _tag: "Success", value: null } })
       )
-      Assert.equals(yield* loadUnprocessed(sql), [])
+      assert.deepStrictEqual(yield* loadUnprocessed(sql), [])
 
       yield* clearReplies(sql, requestId)
       const [row] = yield* loadUnprocessed(sql)
-      Assert.strictEquals(row.requestId, requestId)
-      Assert.isUndefined(row.lastSentChunk)
+      assert.strictEqual(row.requestId, requestId)
+      assert.isUndefined(row.lastSentChunk)
     }))
 })

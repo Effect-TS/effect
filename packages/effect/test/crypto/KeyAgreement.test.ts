@@ -1,10 +1,9 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import * as KeyAgreement from "effect/crypto/KeyAgreement"
 import * as SecureRandom from "effect/crypto/SecureRandom"
 import * as Effect from "effect/Effect"
 import * as Hex from "effect/encoding/Hex"
 import * as Layer from "effect/Layer"
-import { Assert } from "effect/testing"
 import { Buffer } from "node:buffer"
 import * as NodeCrypto from "node:crypto"
 import { inspect } from "node:util"
@@ -35,24 +34,24 @@ describe("KeyAgreement", () => {
       const keyAgreement = yield* KeyAgreement.KeyAgreement
       const alice = yield* KeyAgreement.privateKey(KeyAgreement.x25519, bytes(rfc7748.alice))
       const bob = yield* KeyAgreement.privateKey(KeyAgreement.x25519, bytes(rfc7748.bob))
-      Assert.strictEquals(alice.algorithm, KeyAgreement.x25519)
-      Assert.strictEquals(Hex.encode(yield* KeyAgreement.toBytes(alice)), rfc7748.alice)
-      Assert.strictEquals(
+      assert.strictEqual(alice.algorithm, KeyAgreement.x25519)
+      assert.strictEqual(Hex.encode(yield* KeyAgreement.toBytes(alice)), rfc7748.alice)
+      assert.strictEqual(
         Hex.encode(yield* KeyAgreement.toBytes(yield* keyAgreement.publicKeyOf(alice))),
         rfc7748.alicePublic
       )
       const bobPublic = yield* KeyAgreement.publicKey(KeyAgreement.x25519, bytes(rfc7748.bobPublic))
       const alicePublic = yield* KeyAgreement.publicKey(KeyAgreement.x25519, bytes(rfc7748.alicePublic))
-      Assert.strictEquals(Hex.encode(yield* keyAgreement.deriveSharedSecret(alice, bobPublic)), rfc7748.shared)
-      Assert.strictEquals(Hex.encode(yield* keyAgreement.deriveSharedSecret(bob, alicePublic)), rfc7748.shared)
+      assert.strictEqual(Hex.encode(yield* keyAgreement.deriveSharedSecret(alice, bobPublic)), rfc7748.shared)
+      assert.strictEqual(Hex.encode(yield* keyAgreement.deriveSharedSecret(bob, alicePublic)), rfc7748.shared)
     }).pipe(Effect.provide(layer)))
 
   it.effect("builds X25519 keys from SecureRandom bytes and rejects other raw lengths", () =>
     Effect.gen(function*() {
       const keyAgreement = yield* KeyAgreement.KeyAgreement
       const { privateKey, publicKey } = yield* keyAgreement.generateKeyPair(KeyAgreement.x25519)
-      Assert.equals(yield* KeyAgreement.toBytes(privateKey), new Uint8Array(32).fill(7))
-      Assert.equals(
+      assert.deepStrictEqual(yield* KeyAgreement.toBytes(privateKey), new Uint8Array(32).fill(7))
+      assert.deepStrictEqual(
         yield* KeyAgreement.toBytes(yield* keyAgreement.publicKeyOf(privateKey)),
         yield* KeyAgreement.toBytes(publicKey)
       )
@@ -80,15 +79,15 @@ describe("KeyAgreement", () => {
       for (const [algorithm, namedCurve, size] of ecdh) {
         const first = yield* keyAgreement.generateKeyPair(algorithm)
         const second = yield* keyAgreement.generateKeyPair(algorithm)
-        Assert.strictEquals(first.privateKey.algorithm, algorithm)
+        assert.strictEqual(first.privateKey.algorithm, algorithm)
         const shared = yield* keyAgreement.deriveSharedSecret(first.privateKey, second.publicKey)
-        Assert.strictEquals(shared.length, size)
-        Assert.equals(yield* keyAgreement.deriveSharedSecret(second.privateKey, first.publicKey), shared)
+        assert.strictEqual(shared.length, size)
+        assert.deepStrictEqual(yield* keyAgreement.deriveSharedSecret(second.privateKey, first.publicKey), shared)
 
         const point = yield* KeyAgreement.toBytes(second.publicKey)
-        Assert.strictEquals(point.length, 2 * size + 1)
-        Assert.strictEquals(point[0], 4)
-        Assert.equals(yield* KeyAgreement.toBytes(yield* keyAgreement.publicKeyOf(second.privateKey)), point)
+        assert.strictEqual(point.length, 2 * size + 1)
+        assert.strictEqual(point[0], 4)
+        assert.deepStrictEqual(yield* KeyAgreement.toBytes(yield* keyAgreement.publicKeyOf(second.privateKey)), point)
         // node:crypto reads the stored forms and agrees on the secret.
         const expected = NodeCrypto.diffieHellman({
           privateKey: NodeCrypto.createPrivateKey({
@@ -102,7 +101,7 @@ describe("KeyAgreement", () => {
             type: "spki"
           })
         })
-        Assert.equals(shared, new Uint8Array(expected))
+        assert.deepStrictEqual(shared, new Uint8Array(expected))
       }
     }).pipe(Effect.provide(layer)))
 
@@ -169,7 +168,7 @@ describe("KeyAgreement", () => {
       const privateKey = yield* KeyAgreement.privateKeyFromCryptoKey(KeyAgreement.ecdhP256, ec.privateKey)
       const publicKey = yield* KeyAgreement.publicKeyFromCryptoKey(KeyAgreement.ecdhP256, ec.publicKey)
       const peer = yield* keyAgreement.generateKeyPair(KeyAgreement.ecdhP256)
-      Assert.equals(
+      assert.deepStrictEqual(
         yield* keyAgreement.deriveSharedSecret(privateKey, peer.publicKey),
         yield* keyAgreement.deriveSharedSecret(peer.privateKey, publicKey)
       )
@@ -207,15 +206,15 @@ describe("KeyAgreement", () => {
     Effect.gen(function*() {
       const keyAgreement = yield* KeyAgreement.KeyAgreement
       const { privateKey, publicKey } = yield* keyAgreement.generateKeyPair(KeyAgreement.x25519)
-      Assert.isTrue(KeyAgreement.isPrivateKey(privateKey))
-      Assert.isFalse(KeyAgreement.isPrivateKey(publicKey))
-      Assert.isTrue(KeyAgreement.isPublicKey(publicKey))
-      Assert.isFalse(KeyAgreement.isPublicKey(privateKey))
-      Assert.isFalse(KeyAgreement.isPublicKey(new Uint8Array(32)))
+      assert.isTrue(KeyAgreement.isPrivateKey(privateKey))
+      assert.isFalse(KeyAgreement.isPrivateKey(publicKey))
+      assert.isTrue(KeyAgreement.isPublicKey(publicKey))
+      assert.isFalse(KeyAgreement.isPublicKey(privateKey))
+      assert.isFalse(KeyAgreement.isPublicKey(new Uint8Array(32)))
 
       const other = yield* KeyAgreement.privateKey(KeyAgreement.x25519, new Uint8Array(32).fill(1))
-      Assert.strictEquals(String(privateKey), String(other))
-      Assert.strictEquals(JSON.stringify(privateKey), JSON.stringify(other))
-      Assert.strictEquals(inspect(privateKey), inspect(other))
+      assert.strictEqual(String(privateKey), String(other))
+      assert.strictEqual(JSON.stringify(privateKey), JSON.stringify(other))
+      assert.strictEqual(inspect(privateKey), inspect(other))
     }).pipe(Effect.provide(layer)))
 })

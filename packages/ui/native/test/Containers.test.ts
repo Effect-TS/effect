@@ -7,10 +7,9 @@ import type * as NativeHost from "@effect/ui-native/NativeHost"
 import type * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
-import { Assert } from "effect/testing"
 import * as Renderer from "effect/ui/Renderer"
 import * as UiSchema from "effect/ui/UiSchema"
-import { describe, it } from "vitest"
+import { assert, describe, it } from "vitest"
 import * as FakeFabric from "./utils/FakeFabric.ts"
 
 const mountOn = <A>(
@@ -62,16 +61,16 @@ describe("Modal and SafeArea", () => {
       "android",
       (container) => Renderer.mount(Screen, {}, container)
     )
-    Assert.strictEquals(printed(), "<RCTView><RCTText>0</></>")
+    assert.strictEqual(printed(), "<RCTView><RCTText>0</></>")
 
     root.send(Message.Opened())
     await settle()
-    Assert.strictEquals(
+    assert.strictEqual(
       printed(),
       "<RCTView><RCTText>0</><RCTModalHostView><RCTSafeAreaView><RCTText>Dialog</></></></>"
     )
     const modal = find(FakeFabric.byName("RCTModalHostView"))
-    Assert.equals(modal.props, {
+    assert.deepStrictEqual(modal.props, {
       visible: true,
       position: "absolute",
       animationType: "slide",
@@ -82,11 +81,11 @@ describe("Modal and SafeArea", () => {
 
     fabric.emit(modal, "topShow", {})
     await settle()
-    Assert.includes(printed(), "<RCTText>1</>")
+    assert.include(printed(), "<RCTText>1</>")
 
     fabric.emit(modal, "topRequestClose", {})
     await settle()
-    Assert.strictEquals(printed(), "<RCTView><RCTText>1</></>")
+    assert.strictEqual(printed(), "<RCTView><RCTText>1</></>")
     await close()
   })
 })
@@ -132,12 +131,12 @@ describe("Drawer", () => {
       "android",
       (container) => Renderer.mount(Screen, {}, container)
     )
-    Assert.strictEquals(
+    assert.strictEqual(
       android.printed(),
       "<AndroidDrawerLayout><RCTView><RCTText></></><RCTView><RCTText>Menu</></></>"
     )
     const host = android.find(FakeFabric.byName("AndroidDrawerLayout"))
-    Assert.equals(host.props, {
+    assert.deepStrictEqual(host.props, {
       flex: 1,
       elevation: 16,
       drawerWidth: 240,
@@ -145,7 +144,7 @@ describe("Drawer", () => {
       drawerBackgroundColor: "processed #eee",
       onDrawerStateChanged: true
     })
-    Assert.equals(host.children[0]!.props, {
+    assert.deepStrictEqual(host.children[0]!.props, {
       collapsable: false,
       position: "absolute",
       top: 0,
@@ -153,7 +152,7 @@ describe("Drawer", () => {
       right: 0,
       bottom: 0
     })
-    Assert.equals(host.children[1]!.props, {
+    assert.deepStrictEqual(host.children[1]!.props, {
       collapsable: false,
       position: "absolute",
       top: 0,
@@ -165,25 +164,25 @@ describe("Drawer", () => {
 
     android.fabric.emit(host, "topDrawerStateChanged", { drawerState: 1 })
     await android.settle()
-    Assert.includes(android.printed(), "<RCTText>dragging</>")
+    assert.include(android.printed(), "<RCTText>dragging</>")
 
     android.root.send(Message.Flipped())
     await android.settle()
     const flipped = android.find(FakeFabric.byName("AndroidDrawerLayout"))
-    Assert.strictEquals(flipped.props.drawerPosition, "right")
-    Assert.isUndefined(flipped.children[1]!.props.start)
-    Assert.strictEquals(flipped.children[1]!.props.end, 0)
+    assert.strictEqual(flipped.props.drawerPosition, "right")
+    assert.isUndefined(flipped.children[1]!.props.start)
+    assert.strictEqual(flipped.children[1]!.props.end, 0)
     await android.close()
 
     const ios = await mountOn(
       "ios",
       (container) => Renderer.mount(Screen, {}, container)
     )
-    Assert.strictEquals(
+    assert.strictEqual(
       ios.printed(),
       "<RCTView><RCTView><RCTText></></><RCTView><RCTText>Menu</></></>"
     )
-    Assert.strictEquals(
+    assert.strictEqual(
       ios.fabric.committed()[0]!.children[1]!.props.display,
       "none"
     )
@@ -210,28 +209,28 @@ describe("InputAccessory", () => {
       "ios",
       (container) => Renderer.mount(Screen, {}, container)
     )
-    Assert.strictEquals(
+    assert.strictEqual(
       ios.printed(),
       "<RCTInputAccessoryView><RCTSafeAreaView><RCTText>Done</></></>"
     )
     const accessory = ios.find(FakeFabric.byName("RCTInputAccessoryView"))
-    Assert.equals(accessory.props, {
+    assert.deepStrictEqual(accessory.props, {
       position: "absolute",
       nativeID: "bar",
       backgroundColor: "processed #fff"
     })
-    Assert.equals(accessory.children[0]!.props, { flex: 1 })
+    assert.deepStrictEqual(accessory.children[0]!.props, { flex: 1 })
     await ios.close()
 
     const android = await mountOn(
       "android",
       (container) => Renderer.mount(Screen, {}, container)
     )
-    Assert.strictEquals(
+    assert.strictEqual(
       android.printed(),
       "<RCTView><RCTView><RCTText>Done</></></>"
     )
-    Assert.strictEquals(
+    assert.strictEqual(
       android.fabric.committed()[0]!.props.display,
       "none"
     )

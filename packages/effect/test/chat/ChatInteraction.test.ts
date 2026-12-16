@@ -1,7 +1,7 @@
-import { describe, it } from "@effect/vitest"
-import { Deferred, Duration, Effect, Exit, Fiber, Layer, Scheduler, Schema } from "effect"
+import { assert, describe, it } from "@effect/vitest"
+import { Deferred, Duration, Effect, Exit, Fiber, Layer, Option, Scheduler, Schema } from "effect"
 import { Chat, ChatError, ChatInteraction, ChatTest, ChatThread } from "effect/chat"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 
 const Deploy = Schema.Struct({ version: Schema.String })
 const thread = ChatThread.make("test", "c1")
@@ -29,10 +29,10 @@ const handlerWith = (options: {
 describe("ChatInteraction", () => {
   it("encodes a value by its schema: a string-only schema as it is, anything else as JSON", () => {
     const StringOrNumber = Schema.Union([Schema.String, Schema.Number])
-    Assert.strictEquals(ChatInteraction.encodeValue(Schema.String, "v1.4.2"), "v1.4.2")
-    Assert.some(ChatInteraction.decodeValue(Schema.String, "\"quoted\""), "\"quoted\"")
-    Assert.strictEquals(ChatInteraction.encodeValue(StringOrNumber, "123"), "\"123\"")
-    Assert.some(ChatInteraction.decodeValue(StringOrNumber, "123"), 123)
+    assert.strictEqual(ChatInteraction.encodeValue(Schema.String, "v1.4.2"), "v1.4.2")
+    assert.deepStrictEqual(ChatInteraction.decodeValue(Schema.String, "\"quoted\""), Option.some("\"quoted\""))
+    assert.strictEqual(ChatInteraction.encodeValue(StringOrNumber, "123"), "\"123\"")
+    assert.deepStrictEqual(ChatInteraction.decodeValue(StringOrNumber, "123"), Option.some(123))
   })
 
   it("modal.open builds the elements in field order, with encoded metadata and options", () => {
@@ -50,7 +50,7 @@ describe("ChatInteraction", () => {
       options: { env: [{ label: "Prod", value: 1 }] },
       initial: { env: 1 }
     })
-    Assert.equals(opened.modal, {
+    assert.deepStrictEqual(opened.modal, {
       _tag: "Modal",
       id: "reason",
       title: "Why",
@@ -105,15 +105,15 @@ describe("ChatInteraction", () => {
         seen.length = 0
         const handler = yield* ChatInteraction.Handler
         const reply = yield* handler.click(clicked("approve", Approve.of({ version: "v1" }).value))
-        Assert.strictEquals(reply._tag, "OpenModal")
+        assert.strictEqual(reply._tag, "OpenModal")
         const submitted = ChatInteraction.ModalSubmitted.make({
           id: "reason",
           metadata: (reply as ChatInteraction.OpenModal).modal.metadata!,
           values: { reason: "ok", severity: "low" },
           ...origin
         })
-        Assert.equals(yield* handler.submit(submitted), ChatInteraction.errors({ reason: "Longer." }))
-        Assert.equals(seen, [
+        assert.deepStrictEqual(yield* handler.submit(submitted), ChatInteraction.errors({ reason: "Longer." }))
+        assert.deepStrictEqual(seen, [
           { version: "v1" },
           { metadata: { version: "v1" }, values: { reason: "ok", severity: "low", note: undefined } }
         ])
@@ -123,15 +123,15 @@ describe("ChatInteraction", () => {
       Effect.gen(function*() {
         unhandled.length = 0
         const handler = yield* ChatInteraction.Handler
-        Assert.equals(yield* handler.command(invoked("ship", "v1")), {
+        assert.deepStrictEqual(yield* handler.command(invoked("ship", "v1")), {
           _tag: "Respond",
           markdown: "Shipping v1",
           visibility: "ephemeral"
         })
-        Assert.equals(yield* handler.command(invoked("nope")), ChatInteraction.ack)
+        assert.deepStrictEqual(yield* handler.command(invoked("nope")), ChatInteraction.ack)
         // A command and a button share one id space: a command named like a button is not routed to it.
-        Assert.equals(yield* handler.command(invoked("approve")), ChatInteraction.ack)
-        Assert.equals(unhandled, ["nope:UnknownId", "approve:UnknownId"])
+        assert.deepStrictEqual(yield* handler.command(invoked("approve")), ChatInteraction.ack)
+        assert.deepStrictEqual(unhandled, ["nope:UnknownId", "approve:UnknownId"])
       }).pipe(Effect.provide(Interactions)))
 
     it.effect("answers an unknown id or a value that no longer decodes without a handler", () =>
@@ -139,18 +139,18 @@ describe("ChatInteraction", () => {
         seen.length = 0
         unhandled.length = 0
         const handler = yield* ChatInteraction.Handler
-        Assert.equals(yield* handler.click(clicked("nope")), ChatInteraction.ack)
-        Assert.equals(yield* handler.click(clicked("approve", "{")), ChatInteraction.ack)
-        Assert.equals(yield* handler.click(clicked("reason")), ChatInteraction.ack)
+        assert.deepStrictEqual(yield* handler.click(clicked("nope")), ChatInteraction.ack)
+        assert.deepStrictEqual(yield* handler.click(clicked("approve", "{")), ChatInteraction.ack)
+        assert.deepStrictEqual(yield* handler.click(clicked("reason")), ChatInteraction.ack)
         const badChoice = ChatInteraction.ModalSubmitted.make({
           id: "reason",
           metadata: "{\"version\":\"v1\"}",
           values: { reason: "long enough", severity: "high" },
           ...origin
         })
-        Assert.equals(yield* handler.submit(badChoice), ChatInteraction.close)
-        Assert.equals(seen, [])
-        Assert.equals(unhandled, [
+        assert.deepStrictEqual(yield* handler.submit(badChoice), ChatInteraction.close)
+        assert.deepStrictEqual(seen, [])
+        assert.deepStrictEqual(unhandled, [
           "nope:UnknownId",
           "approve:InvalidValue",
           "reason:UnknownId",
@@ -162,7 +162,7 @@ describe("ChatInteraction", () => {
       Effect.gen(function*() {
         const twice = ChatInteraction.group(Approve).toLayer({ approve: () => Effect.succeed(ChatInteraction.ack) })
         const exit = yield* Effect.exit(Layer.build(twice.pipe(Layer.provideMerge(Interactions))))
-        Assert.isTrue(exit._tag === "Failure")
+        assert.isTrue(exit._tag === "Failure")
       }).pipe(Effect.scoped))
   })
 
@@ -196,7 +196,7 @@ describe("ChatInteraction", () => {
             )
             yield* Fiber.interrupt(fiber)
             yield* TestClock.adjust("1 millis")
-            Assert.isFalse(started && !stopped, `MaxOpsBeforeYield ${budget}`)
+            assert.isFalse(started && !stopped, `MaxOpsBeforeYield ${budget}`)
           }
         }).pipe(Effect.ensuring(Deferred.succeed(release, ChatInteraction.ack)))
       }))
@@ -215,14 +215,14 @@ describe("ChatInteraction", () => {
         )
         yield* TestClock.adjust("3 seconds")
         const reply = yield* Fiber.join(fiber)
-        Assert.strictEquals(reply._tag, "Late")
+        assert.strictEqual(reply._tag, "Late")
         // The click's handler is still running, and its modal can no longer open.
         yield* TestClock.adjust("2 seconds")
         const error = yield* Deferred.await(refused)
-        Assert.strictEquals(error.op, "openModal")
-        Assert.strictEquals(error.platform, "test")
-        Assert.strictEquals(error.reason._tag, "NotFound")
-        Assert.strictEquals(error.reason.detail, ChatError.interactionExpired)
+        assert.strictEqual(error.op, "openModal")
+        assert.strictEqual(error.platform, "test")
+        assert.strictEqual(error.reason._tag, "NotFound")
+        assert.strictEqual(error.reason.detail, ChatError.interactionExpired)
       }))
 
     it.effect("gives Late at the deadline without waiting for a late submit's cleanup", () =>
@@ -240,10 +240,10 @@ describe("ChatInteraction", () => {
         )
         yield* TestClock.adjust("3 seconds")
         const exit = fiber.pollUnsafe()
-        Assert.defined(exit)
-        Assert.isTrue(Exit.isSuccess(exit!) && exit.value._tag === "Late")
+        assert.isDefined(exit)
+        assert.isTrue(Exit.isSuccess(exit!) && exit.value._tag === "Late")
         // The interrupt was requested, and the cleanup still runs to its end.
-        Assert.isFalse(yield* Deferred.isDone(cleaned))
+        assert.isFalse(yield* Deferred.isDone(cleaned))
         yield* TestClock.adjust("5 seconds")
         yield* Deferred.await(cleaned)
       }))
@@ -261,12 +261,12 @@ describe("ChatInteraction", () => {
         const first = yield* interact(yield* test.command(channel, "summarize"))
         yield* chat.followUp(first as ChatInteraction.Defer, { markdown: "Done" })
         const twice = yield* Effect.flip(chat.followUp(first as ChatInteraction.Defer, { markdown: "Again" }))
-        Assert.strictEquals(twice.reason.detail, ChatError.interactionExpired)
+        assert.strictEqual(twice.reason.detail, ChatError.interactionExpired)
         const second = yield* interact(yield* test.command(channel, "summarize"))
         yield* TestClock.adjust("15 minutes")
         const expired = yield* Effect.flip(chat.followUp(second as ChatInteraction.Defer, { markdown: "Late" }))
-        Assert.strictEquals(expired.reason._tag, "NotFound")
-        Assert.strictEquals(expired.reason.detail, ChatError.interactionExpired)
+        assert.strictEqual(expired.reason._tag, "NotFound")
+        assert.strictEqual(expired.reason.detail, ChatError.interactionExpired)
       }).pipe(Effect.provide(ChatTest.layer())))
 
     it.effect("refuses a private answer without ephemeral, and sends nothing", () =>
@@ -286,11 +286,11 @@ describe("ChatInteraction", () => {
             handler
           )
         }
-        Assert.equals(
+        assert.deepStrictEqual(
           refused.map((error) => error.reason._tag === "Unsupported" && error.reason.capability),
           ["ephemeral", "ephemeral"]
         )
-        Assert.equals((yield* test.calls).map((call) => [call.op, call.outcome]), [["respond", "Unsupported"]])
+        assert.deepStrictEqual((yield* test.calls).map((call) => [call.op, call.outcome]), [["respond", "Unsupported"]])
       }).pipe(Effect.provide(ChatTest.layer({
         capabilities: ChatError.Capability.literals.filter((capability) => capability !== "ephemeral")
       }))))

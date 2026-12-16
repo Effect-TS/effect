@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
-import { expect, it } from "@effect/vitest"
+import { assert, expect, it } from "@effect/vitest"
 import { Cause, Context, Deferred, Effect, Exit, Layer, Option, Scheduler, Schema, Scope, Stream } from "effect"
-import { Assert } from "effect/testing"
 import {
   Command,
   Component,
@@ -90,7 +89,7 @@ describe("BrowserHost", { concurrent: false }, () => {
       })
       const offVisibility = visibility.subscribe((visible) => seen.push(`visible ${visible}`))
       const offConnectivity = connectivity.subscribe((online) => seen.push(`online ${online}`))
-      Assert.equals([visibility.get(), connectivity.get()], [
+      assert.deepStrictEqual([visibility.get(), connectivity.get()], [
         true,
         true
       ])
@@ -117,14 +116,14 @@ describe("BrowserHost", { concurrent: false }, () => {
       window.dispatchEvent(new Event("offline"))
       // Back offline while `online` is delivered, so the later subscriber hears both, in order.
       window.dispatchEvent(new Event("online"))
-      Assert.isFalse(connectivity.get())
+      assert.isFalse(connectivity.get())
       offFailing()
       window.dispatchEvent(new Event("online"))
       // The window's focus is not visibility.
       window.dispatchEvent(new Event("blur"))
       yield* tick
       vi.unstubAllGlobals()
-      Assert.equals(seen, [
+      assert.deepStrictEqual(seen, [
         "visible false",
         "visible true",
         "online false",
@@ -132,7 +131,7 @@ describe("BrowserHost", { concurrent: false }, () => {
         "online false",
         "online true"
       ])
-      Assert.equals(reported, [failure, failure])
+      assert.deepStrictEqual(reported, [failure, failure])
       offVisibility()
       offConnectivity()
       yield* Scope.close(scope, Exit.void)
@@ -182,7 +181,7 @@ describe("BrowserHost", { concurrent: false }, () => {
       })
       yield* Effect.gen(function*() {
         yield* BrowserHost.mountEffect(Label, {}, yield* container)
-        Assert.strictEquals(listening, 0)
+        assert.strictEqual(listening, 0)
         const first = yield* Scope.make()
         yield* BrowserHost.mountEffect(Online, {}, yield* container).pipe(
           Effect.provideService(Scope.Scope, first)
@@ -190,13 +189,13 @@ describe("BrowserHost", { concurrent: false }, () => {
         const second = yield* container
         yield* BrowserHost.mountEffect(Online, {}, second)
         yield* tick
-        Assert.strictEquals(listening, 2)
+        assert.strictEqual(listening, 2)
         yield* Scope.close(first, Exit.void)
         window.dispatchEvent(new Event("offline"))
         yield* tick
-        Assert.strictEquals(second.textContent, "offline")
+        assert.strictEqual(second.textContent, "offline")
       }).pipe(Effect.scoped)
-      Assert.strictEquals(listening, 0)
+      assert.strictEqual(listening, 0)
     }).pipe(
       Effect.ensuring(Effect.sync(() => vi.restoreAllMocks()))
     ))
@@ -219,7 +218,7 @@ describe("BrowserHost", { concurrent: false }, () => {
         Effect.succeed(Effect.fail("ran inner")),
         app
       )
-      Assert.strictEquals(app.textContent, "mounted")
+      expect(app.textContent).toBe("mounted")
     }).pipe(Effect.scoped))
 
   it.live("runs Commands on HtmlScheduler unless the caller provides a Scheduler", () =>
@@ -252,19 +251,18 @@ describe("BrowserHost", { concurrent: false }, () => {
         yield* tick
         return app.textContent
       })
-      Assert.strictEquals(yield* mounted(yield* container), "pong")
-      Assert.contains(posted, "background")
+      expect(yield* mounted(yield* container)).toBe("pong")
+      expect(posted).toContain("background")
       posted.length = 0
-      Assert.strictEquals(
+      expect(
         yield* mounted(yield* container).pipe(
           Effect.provideService(
             Scheduler.Scheduler,
             new Scheduler.MixedScheduler()
           )
-        ),
-        "pong"
-      )
-      Assert.equals(posted, [])
+        )
+      ).toBe("pong")
+      expect(posted).toEqual([])
     }).pipe(
       Effect.scoped,
       Effect.ensuring(Effect.sync(() => vi.unstubAllGlobals()))
@@ -286,17 +284,19 @@ describe("BrowserHost", { concurrent: false }, () => {
           HtmlLocator.click(add)
           yield* tick
         }
-        Assert.strictEquals(field.value, "")
+        expect(field.value).toBe("")
         const list = HtmlLocator.getByRole(app, "list", { name: "Todos" })
-        Assert.equals(HtmlLocator.queryAllByRole(list, "listitem").map((item) => item.textContent), [
+        expect(
+          HtmlLocator.queryAllByRole(list, "listitem").map((item) => item.textContent)
+        ).toEqual([
           "Buy milk×",
           "Walk the dog×",
           "Write docs×"
         ])
-        Assert.isTrue(
+        expect(
           HtmlLocator.getByRole(app, "button", { name: "Clear done" })
             .hasAttribute("disabled")
-        )
+        ).toBe(true)
 
         // Toggling a row keeps every row's nodes.
         const before = HtmlLocator.queryAllByRole(list, "listitem")
@@ -305,22 +305,23 @@ describe("BrowserHost", { concurrent: false }, () => {
         }) as HTMLInputElement
         HtmlLocator.click(walk)
         yield* tick
-        Assert.strictEquals(walk.checked, true)
-        Assert.equals(root.model()!.todos.map((todo) => todo.done), [
+        expect(walk.checked).toBe(true)
+        expect(root.model()!.todos.map((todo) => todo.done)).toEqual([
           false,
           true,
           false
         ])
-        Assert.equals(HtmlLocator.queryAllByRole(list, "listitem"), before)
-        Assert.strictEquals(before[1]!.className, "done")
-        Assert.equals(HtmlLocator.queryAllByRole(app, "checkbox", { checked: true }), [walk])
-        Assert.includes(app.textContent, "2 items left")
+        expect(HtmlLocator.queryAllByRole(list, "listitem")).toEqual(before)
+        expect(before[1]!.className).toBe("done")
+        expect(HtmlLocator.queryAllByRole(app, "checkbox", { checked: true }))
+          .toEqual([walk])
+        expect(app.textContent).toContain("2 items left")
 
         HtmlLocator.click(
           HtmlLocator.getByRole(app, "button", { name: "Delete Buy milk" })
         )
         yield* tick
-        Assert.equals(HtmlLocator.queryAllByRole(list, "listitem"), [
+        expect(HtmlLocator.queryAllByRole(list, "listitem")).toEqual([
           before[1],
           before[2]
         ])
@@ -329,10 +330,10 @@ describe("BrowserHost", { concurrent: false }, () => {
           HtmlLocator.getByRole(app, "button", { name: "Clear done" })
         )
         yield* tick
-        Assert.equals(HtmlLocator.queryAllByRole(list, "listitem"), [
+        expect(HtmlLocator.queryAllByRole(list, "listitem")).toEqual([
           before[2]
         ])
-        Assert.includes(app.textContent, "1 item left")
+        expect(app.textContent).toContain("1 item left")
       }).pipe(Effect.scoped))
 
     it.effect("submits with Enter in the field", () =>
@@ -346,10 +347,11 @@ describe("BrowserHost", { concurrent: false }, () => {
         yield* tick
         HtmlLocator.submit(field)
         yield* tick
-        Assert.equals(root.model()!.todos.map((todo) => todo.title), [
+        expect(root.model()!.todos.map((todo) => todo.title)).toEqual([
           "Ship it"
         ])
-        Assert.defined(HtmlLocator.getByRole(app, "checkbox", { name: "Ship it" }))
+        expect(HtmlLocator.getByRole(app, "checkbox", { name: "Ship it" }))
+          .toBeDefined()
       }).pipe(Effect.scoped))
   })
 
@@ -363,14 +365,14 @@ describe("BrowserHost", { concurrent: false }, () => {
         }) as HTMLInputElement
         HtmlLocator.type(field, "Short title")
         yield* tick
-        Assert.strictEquals(field.value, "Short title")
+        expect(field.value).toBe("Short title")
 
         const tooLong = "x".repeat(maxTitle + 1)
         HtmlLocator.type(field, tooLong)
-        Assert.strictEquals(field.value, tooLong)
+        expect(field.value).toBe(tooLong)
         yield* tick
-        Assert.strictEquals(root.model()!.draft, "Short title")
-        Assert.strictEquals(field.value, "Short title")
+        expect(root.model()!.draft).toBe("Short title")
+        expect(field.value).toBe("Short title")
       }).pipe(Effect.scoped))
 
     const Message = UiSchema.TaggedEnum({
@@ -425,16 +427,16 @@ describe("BrowserHost", { concurrent: false }, () => {
         const select = HtmlLocator.getByRole(app, "combobox", {
           name: "Pick"
         }) as HTMLSelectElement
-        Assert.strictEquals(select.value, "b")
+        expect(select.value).toBe("b")
 
         HtmlLocator.type(ignored, "typed")
         HtmlLocator.type(unhandled, "typed")
         select.value = "a"
         select.dispatchEvent(new Event("change", { bubbles: true }))
         yield* tick
-        Assert.strictEquals(ignored.value, "fixed")
-        Assert.strictEquals(unhandled.value, "fixed")
-        Assert.strictEquals(select.value, "b")
+        expect(ignored.value).toBe("fixed")
+        expect(unhandled.value).toBe("fixed")
+        expect(select.value).toBe("b")
       }).pipe(Effect.scoped))
 
     it.effect("a checkbox keeps the Model's state when update rejects the click", () =>
@@ -446,7 +448,7 @@ describe("BrowserHost", { concurrent: false }, () => {
         }) as HTMLInputElement
         HtmlLocator.click(box)
         yield* tick
-        Assert.strictEquals(box.checked, false)
+        expect(box.checked).toBe(false)
       }).pipe(Effect.scoped))
 
     it.effect("a details the browser toggled keeps its state until its toggle is sent", () =>
@@ -474,7 +476,7 @@ describe("BrowserHost", { concurrent: false }, () => {
         holdToggle()
         details.open = false
         yield* tick
-        Assert.strictEquals(details.open, false)
+        expect(details.open).toBe(false)
       }).pipe(Effect.scoped))
 
     it.effect("a details the browser toggled is reset when the Model stops controlling it, and set when it takes it back", () =>
@@ -500,12 +502,12 @@ describe("BrowserHost", { concurrent: false }, () => {
         details.open = true
         root.send(Controlled.Controlled({ controlled: false }))
         yield* tick
-        Assert.strictEquals(details.open, false)
+        expect(details.open).toBe(false)
         holdToggle()
         details.open = true
         root.send(Controlled.Controlled({ controlled: true }))
         yield* tick
-        Assert.strictEquals(details.open, false)
+        expect(details.open).toBe(false)
       }).pipe(Effect.scoped))
 
     it.effect("a form reset is put back to what the Model says", () =>
@@ -541,13 +543,13 @@ describe("BrowserHost", { concurrent: false }, () => {
           name: "Pick"
         }) as HTMLSelectElement
         app.querySelector("form")!.reset()
-        Assert.equals([name.value, agree.checked, pick.value], [
+        expect([name.value, agree.checked, pick.value]).toEqual([
           "",
           false,
           "a"
         ])
         yield* tick
-        Assert.equals([name.value, agree.checked, pick.value], [
+        expect([name.value, agree.checked, pick.value]).toEqual([
           "fixed",
           true,
           "b"
@@ -567,8 +569,8 @@ describe("BrowserHost", { concurrent: false }, () => {
         HtmlLocator.type(field, "abXcdef")
         field.setSelectionRange(3, 3)
         yield* tick
-        Assert.strictEquals(field.value, "abXcdef")
-        Assert.strictEquals(field.selectionStart, 3)
+        expect(field.value).toBe("abXcdef")
+        expect(field.selectionStart).toBe(3)
       }).pipe(Effect.scoped))
 
     describe("the selection of a focused field the host writes", () => {
@@ -673,11 +675,11 @@ describe("BrowserHost", { concurrent: false }, () => {
           field.setSelectionRange(3, 3)
           edit(field, "123a456", 4)
           yield* tick
-          Assert.equals(selection(field), ["123456", 3, 3])
+          expect(selection(field)).toEqual(["123456", 3, 3])
           field.setSelectionRange(3, 6)
           edit(field, "123a", 4)
           yield* tick
-          Assert.equals(selection(field), ["123456", 3, 6])
+          expect(selection(field)).toEqual(["123456", 3, 6])
           field.setSelectionRange(1, 1)
           beforeInput(field, true)
           field.value = "123x456"
@@ -686,7 +688,7 @@ describe("BrowserHost", { concurrent: false }, () => {
             new InputEvent("input", { bubbles: true, inputType: "insertText" })
           )
           yield* tick
-          Assert.equals(selection(field), ["123456", 3, 3])
+          expect(selection(field)).toEqual(["123456", 3, 3])
         }).pipe(Effect.scoped))
 
       it.effect("a normalized value keeps the caret with the text around it, and at the end", () =>
@@ -700,21 +702,21 @@ describe("BrowserHost", { concurrent: false }, () => {
           upper.setSelectionRange(5, 5)
           press("Reset")
           yield* tick
-          Assert.equals(selection(upper), ["ABCDEF", 4, 4])
+          expect(selection(upper)).toEqual(["ABCDEF", 4, 4])
           upper.setSelectionRange(3, 3)
           edit(upper, "ABCxDEF", 4)
           yield* tick
-          Assert.equals(selection(upper), ["ABCXDEF", 4, 4])
+          expect(selection(upper)).toEqual(["ABCXDEF", 4, 4])
 
           const card = field("Card")
           card.focus()
           edit(card, "12345", 5)
           yield* tick
-          Assert.equals(selection(card), ["1234 5", 6, 6])
+          expect(selection(card)).toEqual(["1234 5", 6, 6])
           card.setSelectionRange(2, 2)
           edit(card, "12934 5", 3)
           yield* tick
-          Assert.equals(selection(card), ["1293 45", 3, 3])
+          expect(selection(card)).toEqual(["1293 45", 3, 3])
         }).pipe(Effect.scoped))
 
       it.effect("a value the Model pushes keeps a focused field's selection, clamped", () =>
@@ -726,12 +728,12 @@ describe("BrowserHost", { concurrent: false }, () => {
           pushed.focus()
           press("Push")
           yield* tick
-          Assert.equals(selection(pushed), ["hello", 2, 5])
-          Assert.equals(selection(other), ["hello", 5, 5])
+          expect(selection(pushed)).toEqual(["hello", 2, 5])
+          expect(selection(other)).toEqual(["hello", 5, 5])
           field("Email").focus()
           press("Push")
           yield* tick
-          Assert.strictEquals(field("Email").value, "hello world")
+          expect(field("Email").value).toBe("hello world")
         }).pipe(Effect.scoped))
 
       it.effect("an edit the Model takes after it was put back gets its caret back", () =>
@@ -742,10 +744,10 @@ describe("BrowserHost", { concurrent: false }, () => {
           pushed.setSelectionRange(6, 6)
           edit(pushed, "hello Xworld", 7)
           yield* tick
-          Assert.equals(selection(pushed), ["hello world", 6, 6])
+          expect(selection(pushed)).toEqual(["hello world", 6, 6])
           press("Accept")
           yield* tick
-          Assert.equals(selection(pushed), ["hello Xworld", 7, 7])
+          expect(selection(pushed)).toEqual(["hello Xworld", 7, 7])
         }).pipe(Effect.scoped))
 
       it.effect("a rejected composition puts back the selection it started from after compositionend", () =>
@@ -765,12 +767,12 @@ describe("BrowserHost", { concurrent: false }, () => {
             new InputEvent("input", { bubbles: true, isComposing: true })
           )
           yield* tick
-          Assert.equals(selection(field), ["1か56", 2, 2])
+          expect(selection(field)).toEqual(["1か56", 2, 2])
           field.dispatchEvent(
             new CompositionEvent("compositionend", { bubbles: true })
           )
           yield* tick
-          Assert.equals(selection(field), ["123456", 1, 4])
+          expect(selection(field)).toEqual(["123456", 1, 4])
         }).pipe(Effect.scoped))
     })
   })
@@ -904,10 +906,10 @@ describe("BrowserHost", { concurrent: false }, () => {
           type("abXcdef")
           field.setSelectionRange(3, 3)
           yield* tick
-          Assert.strictEquals(field.value, "abXcdef")
-          Assert.strictEquals(field.selectionStart, 3)
-          Assert.equals(history.entries(), ["/search?q=abXcdef"])
-          Assert.equals(writes, [])
+          expect(field.value).toBe("abXcdef")
+          expect(field.selectionStart).toBe(3)
+          expect(history.entries()).toEqual(["/search?q=abXcdef"])
+          expect(writes).toEqual([])
         })
       ))
 
@@ -917,9 +919,9 @@ describe("BrowserHost", { concurrent: false }, () => {
           type("a")
           type("ab")
           yield* tick
-          Assert.strictEquals(field.value, "ab")
-          Assert.equals(history.entries(), ["/search?q=ab"])
-          Assert.equals(writes, [])
+          expect(field.value).toBe("ab")
+          expect(history.entries()).toEqual(["/search?q=ab"])
+          expect(writes).toEqual([])
         })
       ))
 
@@ -939,12 +941,12 @@ describe("BrowserHost", { concurrent: false }, () => {
           type("eXYffect")
           field.setSelectionRange(3, 3)
           yield* tick
-          Assert.strictEquals(field.value, "eXYffect")
-          Assert.strictEquals(field.selectionStart, 3)
-          Assert.equals(history.entries(), [
+          expect(field.value).toBe("eXYffect")
+          expect(field.selectionStart).toBe(3)
+          expect(history.entries()).toEqual([
             "/search?q=eXYffect&utm_source=news"
           ])
-          Assert.equals(writes, [])
+          expect(writes).toEqual([])
         }), "/search?utm_source=news"))
 
     it.effect("keeps typed text when HtmlScheduler has no budget left", () =>
@@ -957,15 +959,15 @@ describe("BrowserHost", { concurrent: false }, () => {
               type(text)
               field.setSelectionRange(text.length, text.length)
               await Promise.resolve()
-              Assert.strictEquals(field.value, text)
-              Assert.equals(history.entries(), [`/search?q=${text}`])
+              expect(field.value).toBe(text)
+              expect(history.entries()).toEqual([`/search?q=${text}`])
             }
           })
           yield* tick
-          Assert.strictEquals(field.value, "effect")
-          Assert.strictEquals(field.selectionStart, 6)
-          Assert.equals(history.entries(), ["/search?q=effect"])
-          Assert.equals(writes, [])
+          expect(field.value).toBe("effect")
+          expect(field.selectionStart).toBe(6)
+          expect(history.entries()).toEqual(["/search?q=effect"])
+          expect(writes).toEqual([])
         })
       ).pipe(
         Effect.provideService(Scheduler.MaxOpsBeforeYield, 8),
@@ -979,8 +981,8 @@ describe("BrowserHost", { concurrent: false }, () => {
           yield* tick
           type("ab1")
           yield* tick
-          Assert.strictEquals(field.value, "ab")
-          Assert.equals(history.entries(), ["/search?q=ab"])
+          expect(field.value).toBe("ab")
+          expect(history.entries()).toEqual(["/search?q=ab"])
         })
       ))
   })
@@ -1030,19 +1032,19 @@ describe("BrowserHost", { concurrent: false }, () => {
             : `<em>${rows.join("")}</em>`
           return `<div><ul>${items}</ul><ol><li>first</li>${items}last</ol><p>before${shown}after</p></div>`
         }
-        Assert.strictEquals(app.innerHTML, html(["a", "b", "c"]))
+        expect(app.innerHTML).toBe(html(["a", "b", "c"]))
         root.send(ListMessage.Set({ rows: [] }))
         yield* tick
-        Assert.strictEquals(app.innerHTML, html([]))
+        expect(app.innerHTML).toBe(html([]))
         root.send(ListMessage.Set({ rows: ["d", "e"] }))
         yield* tick
-        Assert.strictEquals(app.innerHTML, html(["d", "e"]))
+        expect(app.innerHTML).toBe(html(["d", "e"]))
         const kept = app.querySelector("ul li")
         // Every row is new: the old ones go before the new ones are placed.
         root.send(ListMessage.Set({ rows: ["f", "g", "h"] }))
         yield* tick
-        Assert.strictEquals(app.innerHTML, html(["f", "g", "h"]))
-        Assert.strictEquals(kept?.isConnected, false)
+        expect(app.innerHTML).toBe(html(["f", "g", "h"]))
+        expect(kept?.isConnected).toBe(false)
       }).pipe(Effect.scoped))
 
     it.effect("an element's only child keeps its node until its key or its tag changes", () =>
@@ -1067,15 +1069,15 @@ describe("BrowserHost", { concurrent: false }, () => {
         const first = app.querySelector("p")
         root.send(ListMessage.Set({ rows: ["p", "a", "two"] }))
         yield* tick
-        Assert.strictEquals(app.innerHTML, "<div><p>two</p></div>")
-        Assert.strictEquals(app.querySelector("p"), first)
+        expect(app.innerHTML).toBe("<div><p>two</p></div>")
+        expect(app.querySelector("p")).toBe(first)
         root.send(ListMessage.Set({ rows: ["p", "b", "two"] }))
         yield* tick
-        Assert.strictEquals(app.innerHTML, "<div><p>two</p></div>")
-        Assert.notStrictEquals(app.querySelector("p"), first)
+        expect(app.innerHTML).toBe("<div><p>two</p></div>")
+        expect(app.querySelector("p")).not.toBe(first)
         root.send(ListMessage.Set({ rows: ["span", "b", "two"] }))
         yield* tick
-        Assert.strictEquals(app.innerHTML, "<div><span>two</span></div>")
+        expect(app.innerHTML).toBe("<div><span>two</span></div>")
       }).pipe(Effect.scoped))
 
     it.effect("a focused row keeps focus when a keyed reorder moves it", () =>
@@ -1088,9 +1090,10 @@ describe("BrowserHost", { concurrent: false }, () => {
         a.focus()
         root.send(ListMessage.Set({ rows: ["b", "c", "a"] }))
         yield* tick
-        Assert.equals(Array.from(ul.children, (li) => li.textContent), ["b", "c", "a"])
-        Assert.strictEquals(ul.lastElementChild, a)
-        Assert.strictEquals(document.activeElement, a)
+        expect(Array.from(ul.children, (li) => li.textContent))
+          .toEqual(["b", "c", "a"])
+        expect(ul.lastElementChild).toBe(a)
+        expect(document.activeElement).toBe(a)
         // Code that runs during the move, like a blur handler, keeps the focus it gives.
         const other = yield* container
         other.tabIndex = 0
@@ -1105,7 +1108,7 @@ describe("BrowserHost", { concurrent: false }, () => {
         a.append(document.createElement("focus-other"))
         root.send(ListMessage.Set({ rows: ["a", "b", "c"] }))
         yield* tick
-        Assert.strictEquals(document.activeElement, other)
+        expect(document.activeElement).toBe(other)
       }).pipe(Effect.scoped))
 
     it.effect("a new element that moves itself into the document and takes focus while it is built keeps the focus", () =>
@@ -1136,8 +1139,8 @@ describe("BrowserHost", { concurrent: false }, () => {
         const app = yield* container
         yield* BrowserHost.mountEffect(Page, {}, app)
         const element = app.querySelector("x-takes-focus")
-        Assert.strictEquals(element?.parentElement?.parentElement, app)
-        Assert.strictEquals(document.activeElement, element)
+        expect(element?.parentElement?.parentElement).toBe(app)
+        expect(document.activeElement).toBe(element)
       }).pipe(Effect.scoped))
 
     it.effect("a keyed reorder uses moveBefore when the parent supports it", () =>
@@ -1153,16 +1156,16 @@ describe("BrowserHost", { concurrent: false }, () => {
         }
         root.send(ListMessage.Set({ rows: ["b", "c", "a"] }))
         yield* tick
-        Assert.equals(moved, [[a, null]])
+        expect(moved).toEqual([[a, null]])
         moved.length = 0
         root.send(ListMessage.Set({ rows: ["b", "c", "a", "d"] }))
         yield* tick
-        Assert.equals(moved, [])
+        expect(moved).toEqual([])
         // A form control named `moveBefore` shadows the method.
         Object.assign(ul, { moveBefore: document.createElement("input") })
         root.send(ListMessage.Set({ rows: ["a", "b", "c", "d"] }))
         yield* tick
-        Assert.strictEquals(ul.firstElementChild, a)
+        expect(ul.firstElementChild).toBe(a)
       }).pipe(Effect.scoped))
 
     it.effect("a custom element's class is set as an attribute, whatever its className does", () =>
@@ -1194,11 +1197,15 @@ describe("BrowserHost", { concurrent: false }, () => {
         })
         const app = yield* container
         const root = yield* BrowserHost.mountEffect(Page, {}, app)
-        Assert.strictEquals(app.innerHTML, "<div><x-classed class=\"a\"></x-classed></div>")
+        expect(app.innerHTML).toBe(
+          "<div><x-classed class=\"a\"></x-classed></div>"
+        )
         root.send(ListMessage.Set({ rows: ["b"] }))
         yield* tick
-        Assert.strictEquals(app.innerHTML, "<div><x-classed class=\"b\"></x-classed></div>")
-        Assert.equals(seen, ["a", "b"])
+        expect(app.innerHTML).toBe(
+          "<div><x-classed class=\"b\"></x-classed></div>"
+        )
+        expect(seen).toEqual(["a", "b"])
       }).pipe(Effect.scoped))
   })
 
@@ -1272,34 +1279,34 @@ describe("BrowserHost", { concurrent: false }, () => {
             return [...built]
           }
         )
-        Assert.equals(built, ["a", "b", "c"])
+        assert.deepStrictEqual(built, ["a", "b", "c"])
         const items = () => [...app.querySelectorAll("li")]
         const [a, b, c] = items()
-        Assert.equals(yield* step(LazyMessage.Tick()), [])
-        Assert.strictEquals(
+        assert.deepStrictEqual(yield* step(LazyMessage.Tick()), [])
+        assert.strictEqual(
           app.innerHTML,
           "<div><p>1</p><ul><li>a</li><li>b</li><li>c</li></ul></div>"
         )
-        Assert.equals(yield* step(LazyMessage.Select({ id: 2 })), [
+        assert.deepStrictEqual(yield* step(LazyMessage.Select({ id: 2 })), [
           "b"
         ])
-        Assert.equals(yield* step(LazyMessage.Select({ id: 3 })), [
+        assert.deepStrictEqual(yield* step(LazyMessage.Select({ id: 3 })), [
           "b",
           "c"
         ])
-        Assert.equals(
+        assert.deepStrictEqual(
           yield* step(LazyMessage.Rename({ id: 1, label: "A" })),
           ["A"]
         )
-        Assert.strictEquals(
+        assert.strictEqual(
           app.innerHTML,
           "<div><p>1</p><ul><li>A</li><li>b</li><li class=\"on\">c</li></ul></div>"
         )
-        Assert.equals(yield* step(LazyMessage.Remove({ id: 2 })), [])
-        Assert.equals(items(), [a, c])
-        Assert.strictEquals(b!.isConnected, false)
-        Assert.equals(yield* step(LazyMessage.Tick()), [])
-        Assert.strictEquals(
+        assert.deepStrictEqual(yield* step(LazyMessage.Remove({ id: 2 })), [])
+        assert.deepStrictEqual(items(), [a, c])
+        assert.strictEqual(b!.isConnected, false)
+        assert.deepStrictEqual(yield* step(LazyMessage.Tick()), [])
+        assert.strictEqual(
           app.innerHTML,
           "<div><p>2</p><ul><li>A</li><li class=\"on\">c</li></ul></div>"
         )
@@ -1353,13 +1360,13 @@ describe("BrowserHost", { concurrent: false }, () => {
           yield* BrowserHost.mountEffect(Frame, {}, app)
           yield* tick
           const heading = alone ? "" : "<h2>Title</h2>"
-          Assert.strictEquals(
+          assert.strictEqual(
             app.innerHTML,
             `<section>${heading}<p>loading</p></section>`
           )
           yield* Deferred.succeed(ready, undefined)
           yield* tick
-          Assert.strictEquals(
+          assert.strictEqual(
             app.innerHTML,
             `<section>${heading}<p>ready</p></section>`
           )
@@ -1398,7 +1405,7 @@ describe("BrowserHost", { concurrent: false }, () => {
         const root = yield* BrowserHost.mountEffect(Fields, {}, app)
         const inputs = [...app.querySelectorAll("input")]
         const selects = [...app.querySelectorAll("select")]
-        Assert.equals(selects.map((select) => select.value), [
+        assert.deepStrictEqual(selects.map((select) => select.value), [
           "b",
           "b",
           "b"
@@ -1407,13 +1414,13 @@ describe("BrowserHost", { concurrent: false }, () => {
         for (const input of inputs) input.value = "edited"
         root.send(LazyMessage.Tick())
         yield* tick
-        Assert.strictEquals(app.querySelector("p")!.textContent, "1")
-        Assert.equals(inputs.map((input) => input.value), [
+        assert.strictEqual(app.querySelector("p")!.textContent, "1")
+        assert.deepStrictEqual(inputs.map((input) => input.value), [
           "fixed",
           "fixed",
           "fixed"
         ])
-        Assert.equals(selects.map((select) => select.value), [
+        assert.deepStrictEqual(selects.map((select) => select.value), [
           "b",
           "b",
           "b"
@@ -1458,15 +1465,15 @@ describe("BrowserHost", { concurrent: false }, () => {
           reads = 0
           yield* next
           yield* next
-          Assert.strictEquals(app.querySelector("p")!.textContent, "2")
-          Assert.strictEquals(reads, 0)
+          assert.strictEqual(app.querySelector("p")!.textContent, "2")
+          assert.strictEqual(reads, 0)
           yield* next
           const input = app.querySelector("input")!
           for (let index = 0; index < 2; index++) {
             // Changed by a script, with no event for the host to restore after.
             input.value = "edited"
             yield* next
-            Assert.strictEquals(input.value, "fixed")
+            assert.strictEqual(input.value, "fixed")
           }
           // collectGarbage uses Node's V8 flags, unavailable on Bun and Deno.
           if (
@@ -1474,7 +1481,7 @@ describe("BrowserHost", { concurrent: false }, () => {
             process.versions.deno === undefined
           ) {
             yield* collectGarbage
-            Assert.isUndefined(plain!.deref())
+            assert.strictEqual(plain!.deref(), undefined)
           }
         }).pipe(Effect.scoped)
     )
@@ -1493,8 +1500,8 @@ describe("BrowserHost", { concurrent: false }, () => {
       const store: View.LazyStore = { lazy: undefined }
       const model = { items: [{ id: 1, label: "a" }], selected: 0, ticks: 0 }
       built.length = 0
-      Assert.match(
-        Assert.throws(() =>
+      assert.throws(
+        () =>
           Failing.view(
             model,
             {},
@@ -1503,12 +1510,12 @@ describe("BrowserHost", { concurrent: false }, () => {
             undefined,
             undefined,
             store
-          ), Error).message,
+          ),
         /boom/
       )
       fails = false
       Failing.view(model, {}, undefined, undefined, undefined, undefined, store)
-      Assert.equals(built, ["a", "a"])
+      assert.deepStrictEqual(built, ["a", "a"])
     })
 
     it("caches each call by its function and all of its arguments", () => {
@@ -1551,7 +1558,7 @@ describe("BrowserHost", { concurrent: false }, () => {
         Args.view(labels, {}, undefined, undefined, undefined, undefined, store)
         return [...calls]
       }
-      Assert.equals(render("A"), [
+      assert.deepStrictEqual(render("A"), [
         "",
         "fn",
         "other shared",
@@ -1561,11 +1568,11 @@ describe("BrowserHost", { concurrent: false }, () => {
         "shared inner",
         "shared A"
       ])
-      Assert.equals(render("B", "A"), ["nested 2", "shared B"])
-      Assert.equals(render("A", "C"), ["shared C"])
-      Assert.equals(render("C", "A"), [])
+      assert.deepStrictEqual(render("B", "A"), ["nested 2", "shared B"])
+      assert.deepStrictEqual(render("A", "C"), ["shared C"])
+      assert.deepStrictEqual(render("C", "A"), [])
       // "B" was dropped when a render didn't use it.
-      Assert.equals(render("B", "C"), ["shared B"])
+      assert.deepStrictEqual(render("B", "C"), ["shared B"])
     })
   })
 
@@ -1681,7 +1688,7 @@ describe("BrowserHost", { concurrent: false }, () => {
           HtmlLocator.getByRole(app, "button", { name: "Plain" })
         )
         yield* tick
-        Assert.equals(root.model(), ["click inner", "click outer"])
+        expect(root.model()).toEqual(["click inner", "click outer"])
       }).pipe(Effect.scoped))
 
     it.effect("two mounts on one host each get their own events, and one that ends leaves the other's", () =>
@@ -1706,7 +1713,7 @@ describe("BrowserHost", { concurrent: false }, () => {
           HtmlLocator.getByRole(second, "button", { name: "Inner" })
         )
         yield* tick
-        Assert.equals([a.model(), b.model()], [["click inner"], [
+        expect([a.model(), b.model()]).toEqual([["click inner"], [
           "click outer",
           "click inner"
         ]])
@@ -1734,8 +1741,8 @@ describe("BrowserHost", { concurrent: false }, () => {
         })
         const firstButton = first.querySelector("button")!
         const secondButton = second.querySelector("button")!
-        Assert.strictEquals(document.getElementById(firstButton.id), firstButton)
-        Assert.strictEquals(document.getElementById(secondButton.id), secondButton)
+        expect(document.getElementById(firstButton.id)).toBe(firstButton)
+        expect(document.getElementById(secondButton.id)).toBe(secondButton)
       }).pipe(Effect.scoped))
 
     clicksWhenConnected("x-clicks-on-connect")
@@ -1775,7 +1782,7 @@ describe("BrowserHost", { concurrent: false }, () => {
         const root = yield* BrowserHost.mountEffect(Page, {}, app)
         root.send("start")
         yield* tick
-        Assert.equals(root.model(), ["start", "inserted", "new"])
+        expect(root.model()).toEqual(["start", "inserted", "new"])
       }).pipe(Effect.scoped))
 
     it.effect("an unplaced bound child gets the events it fires as it is placed again", () =>
@@ -1818,16 +1825,16 @@ describe("BrowserHost", { concurrent: false }, () => {
         const app = yield* container
         const root = yield* BrowserHost.mountEffect(Shell, {}, app)
         yield* tick
-        Assert.strictEquals(
+        assert.strictEqual(
           HtmlLocator.getByRole(app, "button").textContent,
           "Hit 1"
         )
         root.send(false)
         yield* tick
-        Assert.isNull(app.querySelector("button"))
+        assert.strictEqual(app.querySelector("button"), null)
         root.send(true)
         yield* tick
-        Assert.strictEquals(
+        assert.strictEqual(
           HtmlLocator.getByRole(app, "button").textContent,
           "Hit 2"
         )
@@ -1861,8 +1868,8 @@ describe("BrowserHost", { concurrent: false }, () => {
           Effect.provide(Router.memory({ routes: LoginRoute, history }))
         )
         yield* tick
-        Assert.equals(root.model(), { email: "server" })
-        Assert.strictEquals(app.textContent, "server")
+        assert.deepStrictEqual(root.model(), { email: "server" })
+        assert.strictEqual(app.textContent, "server")
       }).pipe(Effect.scoped))
 
     it.effect("an element hydration rebuilds gets the events it fires as it goes in", () =>
@@ -1890,7 +1897,7 @@ describe("BrowserHost", { concurrent: false }, () => {
           rendered.state
         )
         yield* tick
-        Assert.equals(root.model(), ["hit"])
+        expect(root.model()).toEqual(["hit"])
       }).pipe(Effect.scoped))
 
     it.effect("a constant message is sent without reading the event", () =>
@@ -1904,7 +1911,7 @@ describe("BrowserHost", { concurrent: false }, () => {
           new Event("submit", { bubbles: true, cancelable: true })
         )
         yield* tick
-        Assert.equals(root.model(), ["sent"])
+        expect(root.model()).toEqual(["sent"])
         expect(read).not.toHaveBeenCalled()
       }).pipe(Effect.scoped))
 
@@ -1947,7 +1954,7 @@ describe("BrowserHost", { concurrent: false }, () => {
           const root = yield* BrowserHost.mountEffect(Page, {}, app)
           root.send("insert")
           yield* tick
-          Assert.equals(prevented, [true])
+          expect(prevented).toEqual([true])
         }).pipe(Effect.scoped))
     }
 
@@ -1998,8 +2005,8 @@ describe("BrowserHost", { concurrent: false }, () => {
         // Page renders now, ahead of the message to Rows, and inserts the custom element.
         HtmlLocator.click(more)
         testHost.drain(testHost.budget)
-        Assert.equals(root.model(), ["append", "appended"])
-        Assert.strictEquals(app.querySelectorAll("p").length, 2)
+        expect(root.model()).toEqual(["append", "appended"])
+        assert.strictEqual(app.querySelectorAll("p").length, 2)
       }).pipe(Effect.scoped, Effect.provide(TestHost.layer())))
 
     it.effect("a pointerdown reports its button, pointer and id, and a click the pointer of the pointerdown before it, or none from the keyboard, and no id", () =>
@@ -2034,7 +2041,7 @@ describe("BrowserHost", { concurrent: false }, () => {
         )
         click(1)
         yield* tick
-        Assert.equals(root.model(), [
+        expect(root.model()).toEqual([
           "mouse -1",
           "down 0 touch 2",
           "touch -1",
@@ -2069,11 +2076,11 @@ describe("BrowserHost", { concurrent: false }, () => {
         yield* tick
         HtmlLocator.click(HtmlLocator.getByRole(app, "button", { name: "Go" }))
         yield* tick
-        Assert.strictEquals(
+        assert.strictEqual(
           HtmlLocator.getByRole(app, "button", { name: "Go" }),
           button
         )
-        Assert.equals(root.model(), ["inner", "outer"])
+        expect(root.model()).toEqual(["inner", "outer"])
       }).pipe(Effect.scoped))
 
     it.effect("focus doesn't bubble", () =>
@@ -2087,7 +2094,7 @@ describe("BrowserHost", { concurrent: false }, () => {
           name: "Keys"
         }) as HTMLInputElement).focus()
         yield* tick
-        Assert.equals(root.model(), ["focus keys"])
+        expect(root.model()).toEqual(["focus keys"])
       }).pipe(Effect.scoped))
 
     it.effect("focusin and focusout say whether focus moved within the element", () =>
@@ -2103,7 +2110,7 @@ describe("BrowserHost", { concurrent: false }, () => {
           new FocusEvent("focusout", { bubbles: true, relatedTarget: window })
         )
         yield* tick
-        Assert.equals(root.model(), [
+        expect(root.model()).toEqual([
           "focusin",
           "focusout within",
           "focusin within",
@@ -2157,7 +2164,7 @@ describe("BrowserHost", { concurrent: false }, () => {
         })
         leave(form)
         yield* tick
-        Assert.equals(root.model(), [
+        expect(root.model()).toEqual([
           "blur",
           "focusout",
           "blur disabled",
@@ -2201,7 +2208,7 @@ describe("BrowserHost", { concurrent: false }, () => {
           throw new SyntaxError(":focus-visible")
         })
         yield* tick
-        Assert.equals(root.model(), [true, false, true])
+        expect(root.model()).toEqual([true, false, true])
       }).pipe(Effect.scoped))
 
     it.effect("payloads are plain data", () =>
@@ -2218,7 +2225,7 @@ describe("BrowserHost", { concurrent: false }, () => {
           })
         )
         yield* tick
-        Assert.equals(root.model(), ["key Enter shift", "hover 3,4 touch"])
+        expect(root.model()).toEqual(["key Enter shift", "hover 3,4 touch"])
       }).pipe(Effect.scoped))
 
     describe("input methods and selections", () => {
@@ -2289,7 +2296,7 @@ describe("BrowserHost", { concurrent: false }, () => {
             new CompositionEvent("compositionend", { bubbles: true })
           )
           yield* tick
-          Assert.equals(root.model(), [
+          expect(root.model()).toEqual([
             `input {"value":"ka","checked":false,"files":[],"composing":true,"inputType":"insertCompositionText","selectionStart":2,"selectionEnd":2}`,
             `compositionend {"value":"ka"}`,
             `change {"value":"ka","checked":false,"files":[],"composing":false,"inputType":"","selectionStart":2,"selectionEnd":2}`,
@@ -2360,13 +2367,13 @@ describe("BrowserHost", { concurrent: false }, () => {
               return [selectionStart, selectionEnd]
             })
           const selections = selectionOf(root.model()!)
-          Assert.equals(selections, [
+          expect(selections).toEqual([
             [1, 4],
             [null, null],
             [null, null],
             [3, 5]
           ])
-          Assert.equals(selectionOf(shadowRoot.model()!), [[0, 0]])
+          expect(selectionOf(shadowRoot.model()!)).toEqual([[0, 0]])
         }).pipe(Effect.scoped))
 
       it.effect("keydown and keyup report editable targets and auto-repeat on elements and the document", () =>
@@ -2484,7 +2491,7 @@ describe("BrowserHost", { concurrent: false }, () => {
           app.appendChild(svgInput)
           fire(svgInput, "keydown", "svg")
           yield* tick
-          Assert.equals(root.model(), [
+          expect(root.model()).toEqual([
             "el:down:g:true:true",
             "doc:down:g:true:true",
             "el:up:g:true:false",
@@ -2541,7 +2548,7 @@ describe("BrowserHost", { concurrent: false }, () => {
           }
           HtmlLocator.keydown(button, "w")
           yield* tick
-          Assert.equals(root.model(), [
+          expect(root.model()).toEqual([
             "el:down:∑:KeyW",
             "doc:down:∑:KeyW",
             "el:up:∑:KeyW",
@@ -2579,7 +2586,7 @@ describe("BrowserHost", { concurrent: false }, () => {
           })
           document.body.dispatchEvent(event)
           yield* tick
-          Assert.equals(root.model(), [event.timeStamp])
+          expect(root.model()).toEqual([event.timeStamp])
         }).pipe(Effect.scoped))
 
       it.effect("a keyup reports composing when the keydown of the same key composed, until that keyup or the window losing focus, with only keyup handled", () =>
@@ -2649,7 +2656,7 @@ describe("BrowserHost", { concurrent: false }, () => {
             },
             Effect.scoped
           )
-          Assert.equals(
+          expect(
             yield* released(true, (text) => {
               // The commit key held while focus moves and another key is pressed.
               commit(text)
@@ -2660,13 +2667,12 @@ describe("BrowserHost", { concurrent: false }, () => {
               fire(sibling, "keydown", { key: "Enter", repeat: true })
               text.focus()
               fire(text, "keyup", { key: "Enter" })
-            }),
-            ["doc:Shift:false", "el:Enter:true", "doc:Enter:true"]
-          )
+            })
+          ).toEqual(["doc:Shift:false", "el:Enter:true", "doc:Enter:true"])
           const outside = (yield* container).appendChild(
             document.createElement("button")
           )
-          Assert.equals(
+          expect(
             yield* released(false, (text) => {
               // The commit key released outside the host, then pressed again
               // there before focus comes back.
@@ -2680,9 +2686,8 @@ describe("BrowserHost", { concurrent: false }, () => {
               commit(text)
               window.dispatchEvent(new FocusEvent("blur"))
               fire(text, "keyup", { key: "Enter" })
-            }),
-            ["el:Enter:false", "el:Enter:false"]
-          )
+            })
+          ).toEqual(["el:Enter:false", "el:Enter:false"])
         }).pipe(Effect.scoped))
 
       it.effect("a composing field's value isn't written until compositionend, including inside shadow DOM", () =>
@@ -2763,7 +2768,7 @@ describe("BrowserHost", { concurrent: false }, () => {
             })
           )
           yield* tick
-          Assert.equals([upper.value, fixed.value, shadowUpper.value], [
+          expect([upper.value, fixed.value, shadowUpper.value]).toEqual([
             "ka",
             "x",
             "ka"
@@ -2782,7 +2787,7 @@ describe("BrowserHost", { concurrent: false }, () => {
             })
           )
           yield* tick
-          Assert.equals([upper.value, fixed.value, shadowUpper.value], [
+          expect([upper.value, fixed.value, shadowUpper.value]).toEqual([
             "KA",
             "fixed",
             "KA"
@@ -2798,8 +2803,8 @@ describe("BrowserHost", { concurrent: false }, () => {
         const event = new Event("submit", { bubbles: true, cancelable: true })
         form.dispatchEvent(event)
         yield* tick
-        Assert.strictEquals(event.defaultPrevented, true)
-        Assert.equals(root.model(), ["submit Hello [a,b]"])
+        expect(event.defaultPrevented).toBe(true)
+        expect(root.model()).toEqual(["submit Hello [a,b]"])
       }).pipe(Effect.scoped))
 
     it.effect("an unhandled form is prevented only for dialog; handled forms always are; forms outside the app aren't", () =>
@@ -2849,14 +2854,16 @@ describe("BrowserHost", { concurrent: false }, () => {
         }
         const form = (name: string) => HtmlLocator.getByRole(mounted, "form", { name }) as HTMLFormElement
         const get = form("Get")
-        Assert.isFalse(submitted(get))
-        Assert.isTrue(submitted(
-          get,
-          HtmlLocator.getByRole(get, "button", { name: "Close" })
-        ))
-        Assert.isTrue(submitted(form("Dialog")))
-        Assert.isTrue(submitted(form("Handled post")))
-        Assert.isFalse(submitted(outside.querySelector("form")!))
+        expect(submitted(get)).toBe(false)
+        expect(
+          submitted(
+            get,
+            HtmlLocator.getByRole(get, "button", { name: "Close" })
+          )
+        ).toBe(true)
+        expect(submitted(form("Dialog"))).toBe(true)
+        expect(submitted(form("Handled post"))).toBe(true)
+        expect(submitted(outside.querySelector("form")!)).toBe(false)
       }).pipe(Effect.scoped))
 
     it.effect("preventDefault cancels the default only when the handler sends, before the message is sent", () =>
@@ -2898,15 +2905,17 @@ describe("BrowserHost", { concurrent: false }, () => {
               ...init
             })
           )
-        Assert.isTrue(key({ key: "Enter" }))
-        Assert.isFalse(key({ key: "Enter", shiftKey: true }))
+        expect(key({ key: "Enter" })).toBe(true)
+        expect(key({ key: "Enter", shiftKey: true })).toBe(false)
         // The Enter that ends an IME composition is the input method's.
-        Assert.isFalse(key({ key: "Enter", isComposing: true }))
-        Assert.isTrue(fire(
-          new MouseEvent("contextmenu", { bubbles: true, cancelable: true })
-        ))
+        expect(key({ key: "Enter", isComposing: true })).toBe(false)
+        expect(
+          fire(
+            new MouseEvent("contextmenu", { bubbles: true, cancelable: true })
+          )
+        ).toBe(true)
         // `update` ran after the default was cancelled.
-        Assert.equals(seen, ["Send prevented=true", "Menu prevented=true"])
+        expect(seen).toEqual(["Send prevented=true", "Menu prevented=true"])
       }).pipe(Effect.scoped))
 
     it.effect("fields named like Object.prototype members are kept", () =>
@@ -2934,13 +2943,14 @@ describe("BrowserHost", { concurrent: false }, () => {
         yield* BrowserHost.mountEffect(Prototype, {}, app)
         HtmlLocator.submit(app.querySelector("form")!)
         const { entries, fields } = seen[0]!
-        Assert.equals(Object.keys(fields), [
+        expect(Object.keys(fields)).toEqual([
           "constructor",
           "__proto__",
           "toString"
         ])
-        Assert.equals([fields.constructor, fields["__proto__"], fields.toString], ["a", "b", "c"])
-        Assert.equals(entries, [["constructor", "a"], ["__proto__", "b"], [
+        expect([fields.constructor, fields["__proto__"], fields.toString])
+          .toEqual(["a", "b", "c"])
+        expect(entries).toEqual([["constructor", "a"], ["__proto__", "b"], [
           "toString",
           "c"
         ], ["toString", "d"]])
@@ -3026,7 +3036,7 @@ describe("BrowserHost", { concurrent: false }, () => {
           drag(card, "dragstart", transfer)
           return transfer.getData("text/plain")
         })
-        Assert.equals(dragged, ["first", "second"])
+        assert.deepStrictEqual(dragged, ["first", "second"])
       }).pipe(Effect.scoped))
 
     const Board = Html.component({
@@ -3085,18 +3095,20 @@ describe("BrowserHost", { concurrent: false }, () => {
         for (const name of ["Milk", "Eggs"]) {
           const transfer = new Transfer()
           drag(byLabel(app, name), "dragstart", transfer)
-          Assert.strictEquals(transfer.getData("application/x-todo"), name.toLowerCase())
-          if (name === "Milk") Assert.strictEquals(transfer.effectAllowed, "move")
+          expect(transfer.getData("application/x-todo")).toBe(
+            name.toLowerCase()
+          )
+          if (name === "Milk") expect(transfer.effectAllowed).toBe("move")
         }
         const transfer = new Transfer()
         drag(byLabel(app, "Milk"), "dragstart", transfer)
-        Assert.isTrue(drag(done, "dragenter", transfer))
-        Assert.strictEquals(transfer.dropEffect, "move")
-        Assert.isTrue(drag(done, "drop", transfer, { x: 60, y: 45 }))
+        expect(drag(done, "dragenter", transfer)).toBe(true)
+        expect(transfer.dropEffect).toBe("move")
+        expect(drag(done, "drop", transfer, { x: 60, y: 45 })).toBe(true)
         // The browser reports no effect on `dragend` here; the host saw the drop.
         drag(byLabel(app, "Milk"), "dragend", transfer)
         yield* tick
-        Assert.equals(root.model(), [
+        expect(root.model()).toEqual([
           "start milk",
           "start eggs",
           "start milk",
@@ -3114,14 +3126,15 @@ describe("BrowserHost", { concurrent: false }, () => {
         const transfer = new Transfer()
         transfer.setData("text/plain", "hello")
         const done = byLabel(app, "Done")
-        Assert.equals([
+        expect([
           drag(done, "dragenter", transfer),
           drag(done, "dragover", transfer),
           drag(done, "drop", transfer)
-        ], [false, false, false])
+        ])
+          .toEqual([false, false, false])
         drag(byLabel(app, "Milk"), "dragend", transfer)
         yield* tick
-        Assert.equals(root.model(), ["end milk dropped=false"])
+        expect(root.model()).toEqual(["end milk dropped=false"])
       }).pipe(Effect.scoped))
 
     it.effect("a file drop sends the files, and the log's wire encoding replaces a message it can't encode", () =>
@@ -3155,19 +3168,21 @@ describe("BrowserHost", { concurrent: false }, () => {
         )
         const transfer = new Transfer([new File(["hello"], "notes.txt")])
         const upload = byLabel(app, "Upload")
-        Assert.isTrue(drag(upload, "dragover", transfer))
-        Assert.isTrue(drag(upload, "drop", transfer))
+        expect(drag(upload, "dragover", transfer)).toBe(true)
+        expect(drag(upload, "drop", transfer)).toBe(true)
         yield* tick
-        Assert.equals(root.model(), ["notes.txt 5"])
+        expect(root.model()).toEqual(["notes.txt 5"])
         const update = log.entries().find((entry) => entry._tag === "Update")!
         const warnings: Array<string> = []
         const wire = MessageLog.makeEncoder({
           onWarning: (warning) => warnings.push(warning)
         }).encode(update)
-        Assert.equals((wire as MessageLog.WireEntry & { readonly message: unknown }).message, {
+        expect(
+          (wire as MessageLog.WireEntry & { readonly message: unknown }).message
+        ).toEqual({
           "~unserialisable": "encode"
         })
-        Assert.strictEquals(warnings.length, 1)
+        expect(warnings).toHaveLength(1)
       }).pipe(Effect.scoped))
 
     it.effect("enter and leave follow the active target, not its children, and a window exit leaves", () =>
@@ -3186,12 +3201,12 @@ describe("BrowserHost", { concurrent: false }, () => {
         drag(body, "dragleave", todo)
         drag(header, "dragenter", todo)
         yield* tick
-        Assert.equals(root.model(), ["enter"])
+        expect(root.model()).toEqual(["enter"])
         // Leaving the document: a leave with no enter after it.
         drag(header, "dragleave", todo)
-        Assert.equals(root.model(), ["enter"])
+        expect(root.model()).toEqual(["enter"])
         yield* tick
-        Assert.equals(root.model(), ["enter", "leave"])
+        expect(root.model()).toEqual(["enter", "leave"])
 
         // A nested target that accepts the drag takes over from the outer one, and hands back.
         const link = new Transfer()
@@ -3203,7 +3218,7 @@ describe("BrowserHost", { concurrent: false }, () => {
         drag(body, "dragenter", link)
         drag(byLabel(app, "Inner child"), "dragleave", link)
         yield* tick
-        Assert.equals(root.model()?.slice(2), [
+        expect(root.model()?.slice(2)).toEqual([
           "enter",
           "leave",
           "inner enter",
@@ -3264,7 +3279,7 @@ describe("BrowserHost", { concurrent: false }, () => {
             accepting("text/uri-list")
           )
           yield* tick
-          Assert.equals(seen, [])
+          expect(seen).toEqual([])
         }
       }).pipe(Effect.scoped))
 
@@ -3300,7 +3315,7 @@ describe("BrowserHost", { concurrent: false }, () => {
         second.setData("text/uri-list", "https://example.com")
         drag(link, "dragstart", second)
         drag(link, "dragend", second)
-        Assert.equals(seen, ["dropped=true", "dropped=false"])
+        expect(seen).toEqual(["dropped=true", "dropped=false"])
       }).pipe(Effect.scoped))
 
     it.effect("dragover is sent once per frame when the position changed, and a queued one is dropped", () =>
@@ -3324,7 +3339,7 @@ describe("BrowserHost", { concurrent: false }, () => {
         drag(done, "dragover", todo, { x: 5, y: 7 })
         drag(done, "drop", todo, { x: 5, y: 7 })
         yield* tick
-        Assert.equals(root.model(), [
+        expect(root.model()).toEqual([
           "enter",
           "over 5,3",
           "leave",
@@ -3433,7 +3448,7 @@ describe("BrowserHost", { concurrent: false }, () => {
           pointer(divider, "pointerdown", { pointerId: 8, button: 2 })
           pointer(handle, "pointerdown", { pointerId: 9 })
           pointer(divider, "contextmenu", { pointerId: 10, button: 2 })
-          Assert.equals(calls, [[divider, 7], [handle, 9], "grab"])
+          assert.deepStrictEqual(calls, [[divider, 7], [handle, 9], "grab"])
         }).pipe(Effect.scoped)
     )
 
@@ -3458,7 +3473,7 @@ describe("BrowserHost", { concurrent: false }, () => {
         pointer(divider, "pointermove", { pointerId: 1, x: 6 })
         pointer(divider, "pointercancel", { pointerId: 1 })
         yield* tick
-        Assert.equals(root.model(), [
+        expect(root.model()).toEqual([
           "down 1",
           "move 1 3",
           "move 2 9",
@@ -3501,7 +3516,7 @@ describe("BrowserHost", { concurrent: false }, () => {
         pointer(pane, "pointermove", { pointerId: 3 })
         yield* tick
         yield* tick
-        Assert.equals(root.model(), [
+        expect(root.model()).toEqual([
           "cancel 2",
           "move 3 9",
           "up 3",
@@ -3575,8 +3590,8 @@ describe("BrowserHost", { concurrent: false }, () => {
           state: "modal",
           acceptEscape: false
         })
-        Assert.equals(calls, ["showModal Delete note?"])
-        Assert.strictEquals(dialog()!.open, true)
+        expect(calls).toEqual(["showModal Delete note?"])
+        expect(dialog()!.open).toBe(true)
         // `method="dialog"` doesn't close it: the submission is the app's, and the Model closes it.
         const form = app.querySelector("form")!
         form.requestSubmit(
@@ -3585,11 +3600,11 @@ describe("BrowserHost", { concurrent: false }, () => {
           }) as HTMLButtonElement
         )
         yield* tick
-        Assert.equals(calls, ["showModal Delete note?", "close Delete note?"])
-        Assert.strictEquals(dialog()!.open, false)
-        Assert.strictEquals(dialog()!.returnValue, "")
-        Assert.equals(root.model()!.log, ["delete", "closed"])
-        Assert.strictEquals(HtmlLocator.dialogState(dialog()), "closed")
+        expect(calls).toEqual(["showModal Delete note?", "close Delete note?"])
+        expect(dialog()!.open).toBe(false)
+        expect(dialog()!.returnValue).toBe("")
+        expect(root.model()!.log).toEqual(["delete", "closed"])
+        expect(HtmlLocator.dialogState(dialog())).toBe("closed")
       }).pipe(Effect.scoped))
 
     it.effect("Escape is the Model's: rejected stays open, a forced close reopens, accepted closes", () =>
@@ -3599,21 +3614,21 @@ describe("BrowserHost", { concurrent: false }, () => {
           state: "modal",
           acceptEscape: false
         })
-        Assert.isTrue(cancel(rejecting.dialog()!))
+        expect(cancel(rejecting.dialog()!)).toBe(true)
         yield* tick
-        Assert.strictEquals(rejecting.dialog()!.open, true)
+        expect(rejecting.dialog()!.open).toBe(true)
         // A browser that won't let the close request be cancelled closes the dialog itself.
-        Assert.isFalse(cancel(rejecting.dialog()!, false))
+        expect(cancel(rejecting.dialog()!, false)).toBe(false)
         close.call(rejecting.dialog()!)
         yield* tick
-        Assert.strictEquals(rejecting.dialog()!.open, true)
+        expect(rejecting.dialog()!.open).toBe(true)
         // The cancel says so, so the app can tell the close that follows is the same request.
-        Assert.equals(rejecting.root.model()!.log, [
+        expect(rejecting.root.model()!.log).toEqual([
           "escape rejected",
           "escape rejected, forced",
           "closed"
         ])
-        Assert.equals(calls, [
+        expect(calls).toEqual([
           "showModal Delete note?",
           "showModal Delete note?"
         ])
@@ -3623,12 +3638,12 @@ describe("BrowserHost", { concurrent: false }, () => {
           state: "modal",
           acceptEscape: true
         })
-        Assert.isTrue(cancel(accepting.dialog()!))
+        expect(cancel(accepting.dialog()!)).toBe(true)
         yield* tick
         yield* tick
-        Assert.strictEquals(accepting.dialog()!.open, false)
-        Assert.equals(accepting.root.model()!.log, ["escape", "closed"])
-        Assert.equals(calls, ["showModal Delete note?", "close Delete note?"])
+        expect(accepting.dialog()!.open).toBe(false)
+        expect(accepting.root.model()!.log).toEqual(["escape", "closed"])
+        expect(calls).toEqual(["showModal Delete note?", "close Delete note?"])
       }).pipe(Effect.scoped))
 
     it.effect("a file input in a modal keeps its cancel to itself, and is never given a non-empty value", () =>
@@ -3661,12 +3676,13 @@ describe("BrowserHost", { concurrent: false }, () => {
         })
         input.dispatchEvent(dismissed)
         yield* tick
-        Assert.equals([
+        expect([
           dismissed.defaultPrevented,
           root.model(),
           app.querySelector("dialog")!.open,
           input.value
-        ], [false, 0, true, ""])
+        ])
+          .toEqual([false, 0, true, ""])
       }).pipe(Effect.scoped))
 
     it.effect("closing a mounted root closes its modal dialog", () =>
@@ -3686,7 +3702,7 @@ describe("BrowserHost", { concurrent: false }, () => {
           yield* tick
           return app.querySelector("dialog")!
         }).pipe(Effect.scoped)
-        Assert.strictEquals(dialog.open, false)
+        expect(dialog.open).toBe(false)
       }))
 
     it.effect("document shortcuts don't fire while a modal dialog is open", () =>
@@ -3729,12 +3745,12 @@ describe("BrowserHost", { concurrent: false }, () => {
           )
         help(app.querySelector("button")!)
         yield* tick
-        Assert.equals(root.model()!.log, [])
+        expect(root.model()!.log).toEqual([])
         root.send(Message.Closed())
         yield* tick
         help(document.body)
         yield* tick
-        Assert.equals(root.model()!.log, ["help"])
+        expect(root.model()!.log).toEqual(["help"])
       }).pipe(Effect.scoped))
 
     it.effect("a modal removed while open is forgotten, and switching mode closes without telling the app", () =>
@@ -3744,15 +3760,15 @@ describe("BrowserHost", { concurrent: false }, () => {
           state: "open",
           acceptEscape: false
         })
-        Assert.strictEquals(dialog()!.open, true)
+        expect(dialog()!.open).toBe(true)
         root.send(ConfirmMessage.Mode({ state: "modal" }))
         yield* tick
-        Assert.equals(calls, ["close Delete note?", "showModal Delete note?"])
+        expect(calls).toEqual(["close Delete note?", "showModal Delete note?"])
         root.send(ConfirmMessage.Mode({ state: "open" }))
         yield* tick
-        Assert.equals(calls.slice(2), ["close Delete note?"])
-        Assert.strictEquals(dialog()!.open, true)
-        Assert.equals(root.model()!.log, [])
+        expect(calls.slice(2)).toEqual(["close Delete note?"])
+        expect(dialog()!.open).toBe(true)
+        expect(root.model()!.log).toEqual([])
 
         root.send(ConfirmMessage.Mode({ state: "modal" }))
         yield* tick
@@ -3760,11 +3776,12 @@ describe("BrowserHost", { concurrent: false }, () => {
           HtmlLocator.getByRole(app, "button", { name: "Remove" })
         )
         yield* tick
-        Assert.isNull(dialog())
+        expect(dialog()).toBeNull()
         // Later commits have nothing to show; showModal on the detached dialog would throw.
         root.send(ConfirmMessage.Ask())
         yield* tick
-        Assert.strictEquals((calls.filter((call) => call.startsWith("showModal"))).length, 2)
+        expect(calls.filter((call) => call.startsWith("showModal")))
+          .toHaveLength(2)
       }).pipe(Effect.scoped))
 
     it.each(
@@ -3811,7 +3828,7 @@ describe("BrowserHost", { concurrent: false }, () => {
           for (const task of tasks) {
             task()
           }
-          Assert.equals<ReadonlyArray<unknown>>(seen, closes)
+          expect(seen).toEqual(closes)
         } finally {
           close.mockRestore()
           host.dispose()
@@ -3856,14 +3873,14 @@ describe("BrowserHost", { concurrent: false }, () => {
           // A forced close reported before the reconciliation shows it again.
           dialog.open = false
           dialog.dispatchEvent(new Event("close"))
-          Assert.equals(seen, ["closed"])
+          expect(seen).toEqual(["closed"])
           host.commit?.()
-          Assert.strictEquals(dialog.open, true)
+          expect(dialog.open).toBe(true)
           // A forced close the reconciliation got to first: its report is stale.
           dialog.open = false
           host.commit?.()
           dialog.dispatchEvent(new Event("close"))
-          Assert.equals(seen, ["closed"])
+          expect(seen).toEqual(["closed"])
           // Disposed with it reopened, the host holds the page's shortcuts
           // past the stale `close`, until the dialog really closes.
           dialog.open = false
@@ -3875,7 +3892,7 @@ describe("BrowserHost", { concurrent: false }, () => {
           dialog.close()
           yield* tick
           press()
-          Assert.equals(heard, [undefined, "help"])
+          expect(heard).toEqual([undefined, "help"])
         } finally {
           host.dispose()
           dialog.remove()
@@ -3901,7 +3918,7 @@ describe("BrowserHost", { concurrent: false }, () => {
         // One record: the browser's close of that showing is the app's. A second would make it stale.
         dialog.open = false
         dialog.dispatchEvent(new Event("close"))
-        Assert.equals(seen, ["closed"])
+        expect(seen).toEqual(["closed"])
       } finally {
         host.dispose()
         dialog.remove()
@@ -3912,7 +3929,7 @@ describe("BrowserHost", { concurrent: false }, () => {
       Effect.gen(function*() {
         const { calls } = yield* dialogCalls
         yield* BrowserHost.mountEffect(Nested, {}, yield* container)
-        Assert.equals(calls, ["showModal Outer", "showModal Inner"])
+        expect(calls).toEqual(["showModal Outer", "showModal Inner"])
       }).pipe(Effect.scoped))
 
     it.effect("a shown dialog is closed before it's removed, latest shown first, without telling the app", () =>
@@ -3926,8 +3943,8 @@ describe("BrowserHost", { concurrent: false }, () => {
           HtmlLocator.getByRole(app, "button", { name: "Remove" })
         )
         yield* tick
-        Assert.equals(calls, ["showModal Delete note?", "close Delete note?"])
-        Assert.equals(root.model()!.log, [])
+        expect(calls).toEqual(["showModal Delete note?", "close Delete note?"])
+        expect(root.model()!.log).toEqual([])
 
         // A drawer: a child component mounted only while it's open.
         calls.length = 0
@@ -3951,7 +3968,7 @@ describe("BrowserHost", { concurrent: false }, () => {
           HtmlLocator.getByRole(drawer, "button", { name: "Close" })
         )
         yield* tick
-        Assert.equals(calls, [
+        expect(calls).toEqual([
           "showModal Outer",
           "showModal Inner",
           "close Inner",
@@ -3987,7 +4004,7 @@ describe("BrowserHost", { concurrent: false }, () => {
         yield* tick
         stack.send(2)
         yield* tick
-        Assert.equals(calls, [
+        expect(calls).toEqual([
           "showModal Second",
           "showModal First",
           "close First",
@@ -4025,17 +4042,17 @@ describe("BrowserHost", { concurrent: false }, () => {
           open: true,
           follow: false
         })
-        Assert.equals(stub.calls, ["showPopover Menu"])
+        expect(stub.calls).toEqual(["showPopover Menu"])
         yield* settle
         // Something else hides it, such as a `popovertarget` button: it's shown again.
         stub.dismiss(menu()!)
         yield* settle
-        Assert.isTrue(stub.showing.has(menu()!))
-        Assert.strictEquals(shows(stub.calls), 2)
+        expect(stub.showing.has(menu()!)).toBe(true)
+        expect(shows(stub.calls)).toBe(2)
         // Its own show's toggle changes nothing more: no loop.
         yield* settle
-        Assert.strictEquals(shows(stub.calls), 2)
-        Assert.equals(root.model()!.log, [
+        expect(shows(stub.calls)).toBe(2)
+        expect(root.model()!.log).toEqual([
           "closed->open",
           "open->closed",
           "closed->open"
@@ -4045,13 +4062,13 @@ describe("BrowserHost", { concurrent: false }, () => {
         yield* send(MenuMessage.Set({ open: false }))
         yield* send(MenuMessage.Set({ open: true }))
         yield* settle
-        Assert.strictEquals(root.model()!.log.at(-1), "open->open")
-        Assert.isTrue(stub.showing.has(menu()!))
-        Assert.strictEquals(shows(stub.calls), 3)
+        expect(root.model()!.log.at(-1)).toBe("open->open")
+        expect(stub.showing.has(menu()!)).toBe(true)
+        expect(shows(stub.calls)).toBe(3)
         yield* send(MenuMessage.Set({ open: false }))
         yield* settle
-        Assert.isFalse(stub.showing.has(menu()!))
-        Assert.strictEquals(stub.calls.at(-1), "hidePopover Menu")
+        expect(stub.showing.has(menu()!)).toBe(false)
+        expect(stub.calls.at(-1)).toBe("hidePopover Menu")
       }).pipe(Effect.scoped))
 
     it.effect("a manual popover with no toggle handler is put back by the host alone", () =>
@@ -4070,10 +4087,10 @@ describe("BrowserHost", { concurrent: false }, () => {
         stub.dismiss(element)
         stub.run()
         yield* tick
-        Assert.isTrue(stub.showing.has(element))
+        expect(stub.showing.has(element)).toBe(true)
         stub.run()
         yield* tick
-        Assert.strictEquals(shows(stub.calls), 2)
+        expect(shows(stub.calls)).toBe(2)
       }).pipe(Effect.scoped))
 
     // happy-dom has neither method, so each case adds one.
@@ -4098,15 +4115,15 @@ describe("BrowserHost", { concurrent: false }, () => {
           yield* tick
           const menu = app.querySelector<HTMLElement>("[aria-label=Menu]")!
           // Drawn in place: a browser that knows the attribute would hide it.
-          Assert.isFalse(menu.hasAttribute("popover"))
-          Assert.strictEquals(menu.hidden, true)
+          expect(menu.hasAttribute("popover")).toBe(false)
+          expect(menu.hidden).toBe(true)
           root.send(MenuMessage.Set({ open: true }))
           yield* tick
-          Assert.strictEquals(menu.hidden, false)
+          expect(menu.hidden).toBe(false)
           root.send(MenuMessage.Set({ open: false }))
           yield* tick
-          Assert.strictEquals(menu.hidden, true)
-          Assert.equals(calls, [])
+          expect(menu.hidden).toBe(true)
+          expect(calls).toEqual([])
         }).pipe(Effect.scoped)
     )
 
@@ -4132,11 +4149,11 @@ describe("BrowserHost", { concurrent: false }, () => {
           const root = yield* BrowserHost.mountEffect(Swap, {}, app)
           yield* tick
           const menu = app.querySelector<HTMLElement>("[aria-label=Menu]")!
-          Assert.strictEquals(menu.hidden, true)
+          expect(menu.hidden).toBe(true)
           root.send(false)
           yield* tick
-          Assert.strictEquals(app.querySelector("[aria-label=Menu]"), menu)
-          Assert.strictEquals(menu.getAttribute("hidden"), hidden ?? null)
+          expect(app.querySelector("[aria-label=Menu]")).toBe(menu)
+          expect(menu.getAttribute("hidden")).toBe(hidden ?? null)
         }).pipe(Effect.scoped)
     )
 
@@ -4150,8 +4167,8 @@ describe("BrowserHost", { concurrent: false }, () => {
         yield* following.settle
         following.stub.dismiss(following.menu()!)
         yield* following.settle
-        Assert.strictEquals(following.root.model()!.open, false)
-        Assert.strictEquals(shows(following.stub.calls), 1)
+        expect(following.root.model()!.open).toBe(false)
+        expect(shows(following.stub.calls)).toBe(1)
 
         // A Model that ignores the toggle still says open, and the popover stays closed across renders.
         const ignoring = yield* mountMenu({
@@ -4162,12 +4179,12 @@ describe("BrowserHost", { concurrent: false }, () => {
         yield* ignoring.settle
         ignoring.stub.dismiss(ignoring.menu()!)
         yield* ignoring.settle
-        Assert.strictEquals(ignoring.root.model()!.open, true)
-        Assert.isFalse(ignoring.stub.showing.has(ignoring.menu()!))
+        expect(ignoring.root.model()!.open).toBe(true)
+        expect(ignoring.stub.showing.has(ignoring.menu()!)).toBe(false)
         // It shows again only once the Model's value goes to false and back.
         yield* ignoring.send(MenuMessage.Set({ open: false }))
         yield* ignoring.send(MenuMessage.Set({ open: true }))
-        Assert.isTrue(ignoring.stub.showing.has(ignoring.menu()!))
+        expect(ignoring.stub.showing.has(ignoring.menu()!)).toBe(true)
       }).pipe(Effect.scoped))
 
     it.effect("a coalesced toggle with equal states still reaches the Model, which converges on the latest", () =>
@@ -4181,11 +4198,11 @@ describe("BrowserHost", { concurrent: false }, () => {
         yield* send(MenuMessage.Set({ open: true }))
         stub.dismiss(menu()!)
         yield* settle
-        Assert.equals(root.model()!.log, ["closed->closed"])
-        Assert.strictEquals(root.model()!.open, false)
+        expect(root.model()!.log).toEqual(["closed->closed"])
+        expect(root.model()!.open).toBe(false)
         yield* settle
-        Assert.isFalse(stub.showing.has(menu()!))
-        Assert.strictEquals(shows(stub.calls), 1)
+        expect(stub.showing.has(menu()!)).toBe(false)
+        expect(shows(stub.calls)).toBe(1)
       }).pipe(Effect.scoped))
 
     it.effect("a keyed move closes the popover in it: a manual one is shown again, an auto one isn't", () =>
@@ -4204,11 +4221,11 @@ describe("BrowserHost", { concurrent: false }, () => {
               app.querySelectorAll("[popover]"),
               (node) => stub.showing.has(node)
             )
-          Assert.equals(showing(), [true, true])
+          expect(showing()).toEqual([true, true])
           root.send(true)
           yield* tick
           // A manual popover is reconciled at every commit; an auto one only when its Model's value changes.
-          Assert.strictEquals((showing().filter(Boolean)).length, expected)
+          expect(showing().filter(Boolean)).toHaveLength(expected)
         }
       }).pipe(Effect.scoped))
 
@@ -4221,14 +4238,14 @@ describe("BrowserHost", { concurrent: false }, () => {
         })
         // Changing the attribute hides it; the new mode shows it again from the Model.
         yield* send(MenuMessage.Mode({ mode: "auto" }))
-        Assert.isTrue(stub.showing.has(menu()!))
+        expect(stub.showing.has(menu()!)).toBe(true)
         yield* settle
         stub.dismiss(menu()!)
         yield* settle
-        Assert.isFalse(stub.showing.has(menu()!))
+        expect(stub.showing.has(menu()!)).toBe(false)
         yield* send(MenuMessage.Mode({ mode: "manual" }))
-        Assert.isTrue(stub.showing.has(menu()!))
-        Assert.strictEquals(shows(stub.calls), 3)
+        expect(stub.showing.has(menu()!)).toBe(true)
+        expect(shows(stub.calls)).toBe(3)
       }).pipe(Effect.scoped))
 
     it.effect("a detached or removed popover is never shown, and a popover in a modal opens after it", () =>
@@ -4245,21 +4262,22 @@ describe("BrowserHost", { concurrent: false }, () => {
         host.setProp(detached, "popoverOpen", true)
         // showPopover would throw on it.
         host.commit?.()
-        Assert.equals(stub.calls, ["showPopover Menu"])
+        expect(stub.calls).toEqual(["showPopover Menu"])
 
         const shown = menu()!
         yield* send(MenuMessage.Remove())
-        Assert.isNull(menu())
+        expect(menu()).toBeNull()
         yield* send(MenuMessage.Set({ open: false }))
         yield* send(MenuMessage.Set({ open: true }))
-        Assert.strictEquals((stub.calls.filter((call) => call.startsWith("showPopover"))).length, 1)
-        Assert.equals(root.model()!.log, [])
-        Assert.strictEquals(shown.isConnected, false)
+        expect(stub.calls.filter((call) => call.startsWith("showPopover")))
+          .toHaveLength(1)
+        expect(root.model()!.log).toEqual([])
+        expect(shown.isConnected).toBe(false)
 
         stub.calls.length = 0
         yield* BrowserHost.mountEffect(ModalMenu, {}, yield* container)
         // A modal opening closes the auto popovers showing, so the popover in it opens after it.
-        Assert.equals(stub.calls, ["showModal Settings", "showPopover Menu"])
+        expect(stub.calls).toEqual(["showModal Settings", "showPopover Menu"])
       }).pipe(Effect.scoped))
 
     it.effect("showing a modal dialog or a popover that takes focus leaves the page's scroll where it was", () =>
@@ -4286,8 +4304,8 @@ describe("BrowserHost", { concurrent: false }, () => {
         window.scrollTo(0, 600)
         yield* Effect.addFinalizer(() => Effect.sync(() => window.scrollTo(0, 0)))
         yield* BrowserHost.mountEffect(ModalMenu, {}, yield* container)
-        Assert.equals(jumps, ["showModal", "showPopover"])
-        Assert.strictEquals(window.scrollY, 600)
+        expect(jumps).toEqual(["showModal", "showPopover"])
+        expect(window.scrollY).toBe(600)
       }).pipe(Effect.scoped))
   })
 
@@ -4332,7 +4350,7 @@ describe("BrowserHost", { concurrent: false }, () => {
         yield* tick
         root.send({ _tag: "Add" })
         yield* tick
-        Assert.equals(root.model()?.seen, [1, 2])
+        assert.deepStrictEqual(root.model()?.seen, [1, 2])
       }).pipe(Effect.scoped))
 
     it.effect("preserves Mount-owned DOM children when replacing or clearing rendered children", () =>
@@ -4368,15 +4386,15 @@ describe("BrowserHost", { concurrent: false }, () => {
         const root = yield* BrowserHost.mountEffect(Box, {}, app)
         yield* tick
         const host = app.querySelector("div")!
-        Assert.strictEquals(mounted.parentNode, host)
+        assert.strictEqual(mounted.parentNode, host)
 
         root.send("replaced")
         yield* tick
-        Assert.equals(Array.from(host.children, (el) => el.localName), ["aside", "p", "p"])
+        assert.deepStrictEqual(Array.from(host.children, (el) => el.localName), ["aside", "p", "p"])
 
         root.send("empty")
         yield* tick
-        Assert.equals(Array.from(host.childNodes), [mounted])
+        assert.deepStrictEqual(Array.from(host.childNodes), [mounted])
       }).pipe(Effect.scoped))
 
     it.effect("preserves a node a Mount adds while clearing closes a rendered dialog", () =>
@@ -4404,11 +4422,11 @@ describe("BrowserHost", { concurrent: false }, () => {
         const root = yield* BrowserHost.mountEffect(Box, {}, app)
         yield* tick
         const host = app.querySelector("div")!
-        Assert.isTrue(host.querySelector("dialog")!.open)
+        assert.isTrue(host.querySelector("dialog")!.open)
 
         root.send(false)
         yield* tick
-        Assert.equals(Array.from(host.childNodes), [added])
+        assert.deepStrictEqual(Array.from(host.childNodes), [added])
       }).pipe(Effect.scoped))
 
     const Field = Html.ref("Field", "input")
@@ -4482,8 +4500,10 @@ describe("BrowserHost", { concurrent: false }, () => {
           root.send(Message.FocusMissing())
           root.send(Message.Measure())
           yield* tick
-          Assert.strictEquals(document.activeElement, HtmlLocator.getByRole(app, "textbox", { name: "Field" }))
-          Assert.equals(root.model(), [
+          expect(document.activeElement).toBe(
+            HtmlLocator.getByRole(app, "textbox", { name: "Field" })
+          )
+          expect(root.model()).toEqual([
             "mounted input",
             "found true",
             "found false",
@@ -4501,8 +4521,10 @@ describe("BrowserHost", { concurrent: false }, () => {
           root.send(Message.Focus())
           await Promise.resolve()
         })
-        Assert.strictEquals(document.activeElement, HtmlLocator.getByRole(app, "textbox", { name: "Field" }))
-        Assert.equals(root.model(), ["mounted input", "found true"])
+        expect(document.activeElement).toBe(
+          HtmlLocator.getByRole(app, "textbox", { name: "Field" })
+        )
+        expect(root.model()).toEqual(["mounted input", "found true"])
       }).pipe(
         Effect.scoped,
         Effect.provide(HtmlScheduler.layer({ budget: 0 }))
@@ -4569,13 +4591,13 @@ describe("BrowserHost", { concurrent: false }, () => {
           }
         )
         code.dispatchEvent(pasted)
-        Assert.strictEquals(pasted.defaultPrevented, true)
+        expect(pasted.defaultPrevented).toBe(true)
         yield* tick
 
         code.value = "rejected"
         root.send(EntryMessage.Select())
         yield* tick
-        Assert.equals([code.value, code.selectionStart, code.selectionEnd], [
+        expect([code.value, code.selectionStart, code.selectionEnd]).toEqual([
           "7",
           0,
           1
@@ -4584,7 +4606,7 @@ describe("BrowserHost", { concurrent: false }, () => {
         root.send(EntryMessage.Submit({ loose: false }))
         root.send(EntryMessage.Submit({ loose: true }))
         yield* tick
-        Assert.equals(root.model(), [
+        expect(root.model()).toEqual([
           "pasted 12 34",
           "selected true",
           "sent 7",
@@ -4627,7 +4649,7 @@ describe("BrowserHost", { concurrent: false }, () => {
         }
         paste(false)
         paste(true)
-        Assert.equals(pastes, [
+        expect(pastes).toEqual([
           { text: "hello", files: [image] },
           { text: "", files: [image] }
         ])
@@ -4685,12 +4707,12 @@ describe("BrowserHost", { concurrent: false }, () => {
         area.setSelectionRange(5, 5)
         root.send(CaretMessage.Completed())
         yield* tick
-        Assert.equals([area.value, area.selectionStart, area.selectionEnd], [
+        expect([area.value, area.selectionStart, area.selectionEnd]).toEqual([
           "a service.name b",
           14,
           14
         ])
-        Assert.equals(root.model()!.found, [true, true])
+        expect(root.model()!.found).toEqual([true, true])
       }).pipe(Effect.scoped))
 
     it.effect("HtmlCommand.waitForPaint waits two animation frames", () =>
@@ -4719,15 +4741,15 @@ describe("BrowserHost", { concurrent: false }, () => {
         yield* TestHost.settle
         root.send(PaintMessage.Start())
         yield* TestHost.settle
-        Assert.strictEquals(root.model(), "starting")
+        assert.strictEqual(root.model(), "starting")
 
         yield* TestAnimationFrames.fire(16)
         yield* TestHost.settle
-        Assert.strictEquals(root.model(), "starting")
+        assert.strictEqual(root.model(), "starting")
 
         yield* TestAnimationFrames.fire(16)
         yield* TestHost.settle
-        Assert.strictEquals(root.model(), "shown")
+        assert.strictEqual(root.model(), "shown")
 
         // A frame source may call back while `listen` registers.
         const eager = yield* TestHost.mount(Enter, {}).pipe(
@@ -4742,7 +4764,7 @@ describe("BrowserHost", { concurrent: false }, () => {
         yield* TestHost.settle
         eager.send(PaintMessage.Start())
         yield* TestHost.settle
-        Assert.strictEquals(eager.model(), "shown")
+        assert.strictEqual(eager.model(), "shown")
       }).pipe(
         Effect.provide(
           Layer.merge(TestHost.layer(), TestAnimationFrames.layer)
@@ -4783,7 +4805,7 @@ describe("BrowserHost", { concurrent: false }, () => {
 
         root.send(AnimMessage.Wait({ missing: true }))
         yield* tick
-        Assert.equals(root.model(), ["settled false"])
+        assert.deepStrictEqual(root.model(), ["settled false"])
 
         const panel = app.querySelector("#anim-panel")!
         const original = panel.getAnimations
@@ -4822,11 +4844,11 @@ describe("BrowserHost", { concurrent: false }, () => {
         active = [looping, second]
         rejectFirst()
         yield* tick
-        Assert.equals(root.model(), ["settled false"])
+        assert.deepStrictEqual(root.model(), ["settled false"])
 
         resolveSecond()
         yield* tick
-        Assert.equals(root.model(), ["settled false", "settled true"])
+        assert.deepStrictEqual(root.model(), ["settled false", "settled true"])
 
         // Detaching the element cancels its animation: it settles without a frame.
         const raf = window.requestAnimationFrame
@@ -4848,7 +4870,7 @@ describe("BrowserHost", { concurrent: false }, () => {
         app.remove()
         rejectRemoved()
         yield* tick
-        Assert.strictEquals(root.model()?.length, 3)
+        assert.strictEqual(root.model()?.length, 3)
       }).pipe(Effect.scoped))
   })
 
@@ -4870,16 +4892,16 @@ describe("BrowserHost", { concurrent: false }, () => {
         })
         const app = yield* container
         yield* BrowserHost.mountEffect(Shapes, {}, app)
-        Assert.equals(
+        assert.deepStrictEqual(
           Array.from(app.querySelector("div")!.attributes, (attr) => attr.name),
           ["data-kind"]
         )
         const rect = app.querySelector("rect")!
-        Assert.strictEquals(rect.namespaceURI, "http://www.w3.org/2000/svg")
-        Assert.strictEquals(rect.getAttribute("viewBox"), "0 0 1 1")
+        assert.strictEqual(rect.namespaceURI, "http://www.w3.org/2000/svg")
+        assert.strictEqual(rect.getAttribute("viewBox"), "0 0 1 1")
         const submit = new Event("submit", { bubbles: true, cancelable: true })
         app.querySelector("form")!.dispatchEvent(submit)
-        Assert.isTrue(submit.defaultPrevented)
+        assert.isTrue(submit.defaultPrevented)
       }).pipe(Effect.scoped))
 
     it.effect("preserves SVG namespaces across descendants, HTML integration points, updates, and bound children", () =>
@@ -4929,25 +4951,25 @@ describe("BrowserHost", { concurrent: false }, () => {
         const app = yield* container
         const root = yield* BrowserHost.mountEffect(Chart, {}, app)
         const svg = app.querySelector("svg")!
-        Assert.strictEquals(svg.querySelector(":scope > title")!.namespaceURI, SVG)
-        Assert.strictEquals(svg.querySelector(":scope > desc")!.namespaceURI, SVG)
-        Assert.strictEquals(svg.querySelector(":scope > desc > a")!.namespaceURI, HTML)
+        assert.strictEqual(svg.querySelector(":scope > title")!.namespaceURI, SVG)
+        assert.strictEqual(svg.querySelector(":scope > desc")!.namespaceURI, SVG)
+        assert.strictEqual(svg.querySelector(":scope > desc > a")!.namespaceURI, HTML)
         const shadow = svg.querySelector("feDropShadow")!
-        Assert.strictEquals(shadow.namespaceURI, SVG)
-        Assert.strictEquals(shadow.getAttribute("stdDeviation"), "2")
-        Assert.strictEquals(svg.querySelector("title[data-kept='1']")!.namespaceURI, SVG)
+        assert.strictEqual(shadow.namespaceURI, SVG)
+        assert.strictEqual(shadow.getAttribute("stdDeviation"), "2")
+        assert.strictEqual(svg.querySelector("title[data-kept='1']")!.namespaceURI, SVG)
         const foreign = svg.querySelector("foreignObject")!
-        Assert.strictEquals(foreign.namespaceURI, SVG)
-        Assert.strictEquals(foreign.querySelector("div")!.namespaceURI, HTML)
-        Assert.strictEquals(foreign.querySelector("svg > title")!.namespaceURI, SVG)
+        assert.strictEqual(foreign.namespaceURI, SVG)
+        assert.strictEqual(foreign.querySelector("div")!.namespaceURI, HTML)
+        assert.strictEqual(foreign.querySelector("svg > title")!.namespaceURI, SVG)
         root.send(false)
         yield* tick
-        Assert.strictEquals(svg.querySelector("a[data-dynamic='1']")!.namespaceURI, SVG)
+        assert.strictEqual(svg.querySelector("a[data-dynamic='1']")!.namespaceURI, SVG)
         yield* Deferred.succeed(switchToPath, true)
         yield* tick
         root.send(true)
         yield* tick
-        Assert.strictEquals(svg.querySelector("path[data-kept='1']")!.namespaceURI, SVG)
+        assert.strictEqual(svg.querySelector("path[data-kept='1']")!.namespaceURI, SVG)
       }).pipe(Effect.scoped))
 
     const Native: View.Vocabulary<Native> = {
@@ -4987,7 +5009,7 @@ describe("BrowserHost", { concurrent: false }, () => {
         const app = yield* container
         yield* BrowserHost.mountEffect(Page, {}, app)
         yield* tick
-        Assert.strictEquals(app.textContent, "beforewrong hostafter")
+        expect(app.textContent).toBe("beforewrong hostafter")
       }).pipe(Effect.scoped))
 
     it.effect("closing the Scope removes the nodes and stops their events", () =>
@@ -5001,12 +5023,12 @@ describe("BrowserHost", { concurrent: false }, () => {
           name: "New todo"
         })
         yield* Scope.close(scope, Exit.void)
-        Assert.strictEquals(app.childNodes.length, 0)
+        expect(app.childNodes.length).toBe(0)
         // A detached node from the old tree no longer reaches it.
         app.appendChild(field)
         HtmlLocator.type(field, "late")
         yield* tick
-        Assert.strictEquals(root.model()?.draft ?? "", "")
+        expect(root.model()?.draft ?? "").toBe("")
       }).pipe(Effect.scoped))
 
     // collectGarbage uses Node's V8 flags, unavailable on Bun and Deno.
@@ -5027,8 +5049,8 @@ describe("BrowserHost", { concurrent: false }, () => {
           })
           yield* Scope.close(scope, Exit.void)
           yield* collectGarbage
-          Assert.isUndefined(model.deref())
-          Assert.strictEquals(field.isConnected, false)
+          expect(model.deref()).toBeUndefined()
+          expect(field.isConnected).toBe(false)
         }).pipe(Effect.scoped)
     )
 
@@ -5077,9 +5099,9 @@ describe("BrowserHost", { concurrent: false }, () => {
           // Removed by a message, with no event after the one inside it.
           root.send(null)
           yield* tick
-          Assert.strictEquals(app.textContent, "Remove")
+          expect(app.textContent).toBe("Remove")
           yield* collectGarbage
-          Assert.isUndefined(model!.deref())
+          expect(model!.deref()).toBeUndefined()
         }).pipe(Effect.scoped)
     )
 
@@ -5126,9 +5148,9 @@ describe("BrowserHost", { concurrent: false }, () => {
             fallback: (_, h) => h.text("failed")
           })
           yield* tick
-          Assert.strictEquals(app.textContent, "failed")
+          expect(app.textContent).toBe("failed")
           yield* collectGarbage
-          Assert.isUndefined(props!.deref())
+          expect(props!.deref()).toBeUndefined()
         }).pipe(Effect.scoped)
     )
 
@@ -5180,11 +5202,13 @@ describe("BrowserHost", { concurrent: false }, () => {
             HtmlLocator.click(button)
             yield* tick
           }
-          Assert.strictEquals(root.model(), 3)
-          Assert.strictEquals(mounted.length, 1)
-          Assert.strictEquals(updated.length, 3)
+          expect(root.model()).toBe(3)
+          expect(mounted.length).toBe(1)
+          expect(updated.length).toBe(3)
           yield* collectGarbage
-          Assert.equals([...mounted, ...updated].filter((ref) => ref.deref() !== undefined), [])
+          expect(
+            [...mounted, ...updated].filter((ref) => ref.deref() !== undefined)
+          ).toEqual([])
         }).pipe(Effect.scoped)
     )
 
@@ -5201,9 +5225,11 @@ describe("BrowserHost", { concurrent: false }, () => {
         HtmlLocator.click(HtmlLocator.getByRole(app, "button", { name: "Add" }))
         yield* tick
         const list = HtmlLocator.getByRole(app, "list", { name: "Todos" })
-        Assert.equals(HtmlLocator.queryAllByRole(list, "listitem").map((item) => item.textContent), ["Buy milk×"])
+        expect(
+          HtmlLocator.queryAllByRole(list, "listitem").map((item) => item.textContent)
+        ).toEqual(["Buy milk×"])
         yield* Scope.close(scope, Exit.void)
-        Assert.strictEquals(app.childNodes.length, 0)
+        expect(app.childNodes.length).toBe(0)
       }).pipe(Effect.scoped))
   })
 
@@ -5239,7 +5265,7 @@ describe("BrowserHost", { concurrent: false }, () => {
       yield* tick
       yield* Scope.close(scope, Exit.void)
       const closer = yield* Effect.fiberId
-      Assert.equals(interruptors, [[closer], [closer]])
+      expect(interruptors).toEqual([[closer], [closer]])
     }).pipe(Effect.scoped))
 
   it.effect("runs a mount's start, new args and release in the task that commits them, with that commit's DOM", () =>
@@ -5281,7 +5307,7 @@ describe("BrowserHost", { concurrent: false }, () => {
           await Promise.resolve()
         }
       })
-      Assert.equals(log, ["args 1, sibling 1", "args 2, sibling 2", "release"])
+      expect(log).toEqual(["args 1, sibling 1", "args 2, sibling 2", "release"])
     }).pipe(Effect.scoped, Effect.provide(HtmlScheduler.layer({ budget: 0 }))))
 
   it.effect(
@@ -5332,15 +5358,15 @@ describe("BrowserHost", { concurrent: false }, () => {
         yield* BrowserHost.mountEffect(Page, {}, app)
         app.querySelector("button")!.click()
         seen.push("returned")
-        Assert.equals(seen, [
+        assert.deepStrictEqual(seen, [
           "update ClickedCopy",
           "writeText hello",
           "update Counted",
           "returned"
         ])
         yield* tick
-        Assert.equals(seen.slice(4), ["update Copied"])
-        Assert.strictEquals(app.textContent, "Copied")
+        assert.deepStrictEqual(seen.slice(4), ["update Copied"])
+        expect(app.textContent).toBe("Copied")
       }).pipe(Effect.scoped)
   )
 
@@ -5376,8 +5402,8 @@ describe("BrowserHost", { concurrent: false }, () => {
         const app = yield* container
         yield* BrowserHost.mountEffect(Page, {}, app)
         yield* tick
-        Assert.strictEquals(app.textContent, "3 loaded")
-        Assert.strictEquals(renders, 2)
+        expect(app.textContent).toBe("3 loaded")
+        expect(renders).toBe(2)
       }).pipe(Effect.scoped)
   )
 
@@ -5439,7 +5465,7 @@ describe("BrowserHost", { concurrent: false }, () => {
 
           root.send(1)
           yield* tick
-          Assert.equals(read(), {
+          expect(read()).toEqual({
             color: "red",
             left: "10px",
             availableWidth: "500px",
@@ -5449,7 +5475,7 @@ describe("BrowserHost", { concurrent: false }, () => {
 
           root.send(2)
           yield* tick
-          Assert.equals(read(), {
+          expect(read()).toEqual({
             color: "blue",
             left: "10px",
             availableWidth: "500px",
@@ -5459,7 +5485,7 @@ describe("BrowserHost", { concurrent: false }, () => {
 
           root.send(3)
           yield* tick
-          Assert.equals(read(), {
+          expect(read()).toEqual({
             color: "",
             left: "10px",
             availableWidth: "500px",
@@ -5490,10 +5516,10 @@ describe("BrowserHost", { concurrent: false }, () => {
         const root = yield* BrowserHost.mountEffect(Page, {}, app)
         yield* tick
         const box = app.firstElementChild as HTMLElement
-        Assert.strictEquals(box.getAttribute("style"), "color: red; margin-top: 4px")
+        expect(box.getAttribute("style")).toBe("color: red; margin-top: 4px")
         root.send(true)
         yield* tick
-        Assert.strictEquals(box.getAttribute("style"), "color: blue; margin-top: 8px")
+        expect(box.getAttribute("style")).toBe("color: blue; margin-top: 8px")
       }).pipe(Effect.scoped))
 
     it.effect("a hydration style mismatch replaces the server's style text", () =>
@@ -5514,8 +5540,8 @@ describe("BrowserHost", { concurrent: false }, () => {
         box.setAttribute("style", "color: red; font-weight: bold")
         yield* HtmlHydrate.hydrateEffect(Page, {}, app, rendered.state)
         yield* tick
-        Assert.strictEquals(box.getAttribute("style"), "color: blue")
-        Assert.strictEquals(box.style.getPropertyValue("font-weight"), "")
+        expect(box.getAttribute("style")).toBe("color: blue")
+        expect(box.style.getPropertyValue("font-weight")).toBe("")
       }).pipe(Effect.scoped))
   })
 
@@ -5564,7 +5590,7 @@ describe("BrowserHost", { concurrent: false }, () => {
         }),
         app
       ).pipe(Effect.provideService(Renderer.Renderer, { host: outer }))
-      Assert.equals(root.model(), { hasBrowserRenderer: true, heard: true })
+      expect(root.model()).toEqual({ hasBrowserRenderer: true, heard: true })
     }).pipe(Effect.scoped))
 
   it.effect("renders a native slot in a shadow root and delivers slotchange", () =>
@@ -5587,10 +5613,10 @@ describe("BrowserHost", { concurrent: false }, () => {
         shadow as unknown as Element
       )
       const slot = shadow.querySelector<HTMLSlotElement>("slot")!
-      Assert.equals(slot.assignedElements(), [host.querySelector("span")!])
+      expect(slot.assignedElements()).toEqual([host.querySelector("span")])
       slot.dispatchEvent(new Event("slotchange", { bubbles: true }))
       yield* tick
-      Assert.strictEquals(root.model(), 1)
+      expect(root.model()).toBe(1)
     }).pipe(Effect.scoped))
 
   describe("defineElement", () => {
@@ -5630,25 +5656,25 @@ describe("BrowserHost", { concurrent: false }, () => {
           })
         )
 
-        Assert.strictEquals(element.querySelector("span")!.textContent, "u1:true:0")
-        Assert.notIncludes(element.textContent, "Loading")
+        expect(element.querySelector("span")!.textContent).toBe("u1:true:0")
+        expect(element.textContent).not.toContain("Loading")
 
         element.querySelector("button")!.click()
         yield* tick
-        Assert.strictEquals(element.querySelector("span")!.textContent, "u1:true:1")
+        expect(element.querySelector("span")!.textContent).toBe("u1:true:1")
 
         element.setAttribute("unit-id", "u2")
         yield* tick
-        Assert.strictEquals(element.querySelector("span")!.textContent, "u2:true:1")
+        expect(element.querySelector("span")!.textContent).toBe("u2:true:1")
 
         element.compact = false
         yield* tick
-        Assert.strictEquals(element.querySelector("span")!.textContent, "u2:false:1")
+        expect(element.querySelector("span")!.textContent).toBe("u2:false:1")
 
         element.removeAttribute("unit-id")
         yield* tick
-        Assert.strictEquals(element.querySelector("span")!.textContent, ":false:1")
-        Assert.strictEquals(document.title, titleBefore)
+        expect(element.querySelector("span")!.textContent).toBe(":false:1")
+        expect(document.title).toBe(titleBefore)
       }).pipe(Effect.scoped))
 
     it.effect("dispatches tagged emissions as bubbling composed CustomEvents from a shadow root with styles", () =>
@@ -5685,12 +5711,12 @@ describe("BrowserHost", { concurrent: false }, () => {
         element.setAttribute("unit-id", "u9")
         app.appendChild(element)
 
-        Assert.strictEquals(element.shadowRoot!.adoptedStyleSheets.length, 1)
+        expect(element.shadowRoot!.adoptedStyleSheets).toHaveLength(1)
 
         element.shadowRoot!.querySelector("button")!.click()
-        Assert.strictEquals(received.length, 1)
-        Assert.strictEquals(received[0]!.composed, true)
-        Assert.equals(received[0]!.detail, Events.TourBooked({ unitId: "u9" }))
+        expect(received).toHaveLength(1)
+        expect(received[0]!.composed).toBe(true)
+        expect(received[0]!.detail).toEqual(Events.TourBooked({ unitId: "u9" }))
       }).pipe(Effect.scoped))
 
     it.effect("a click in an element nested in another root reaches each root's handler once", () =>
@@ -5722,8 +5748,8 @@ describe("BrowserHost", { concurrent: false }, () => {
         const inner = app.querySelector("button")!
         inner.click()
         yield* tick
-        Assert.strictEquals(inner.textContent, "1")
-        Assert.strictEquals(root.model(), 1)
+        expect(inner.textContent).toBe("1")
+        expect(root.model()).toBe(1)
       }).pipe(Effect.scoped))
 
     it.effect("keeps Model across a synchronous move and closes its scope on removal or layer release", () =>
@@ -5771,24 +5797,24 @@ describe("BrowserHost", { concurrent: false }, () => {
         firstParent.appendChild(first)
         yield* tick
 
-        Assert.strictEquals(prefix, "ok")
+        expect(prefix).toBe("ok")
         first.querySelector("button")!.click()
         yield* tick
 
         secondParent.appendChild(first)
         yield* tick
-        Assert.strictEquals(first.querySelector("span")!.textContent, "1")
-        Assert.strictEquals(closed, 0)
+        expect(first.querySelector("span")!.textContent).toBe("1")
+        expect(closed).toBe(0)
 
         first.remove()
         yield* tick
-        Assert.strictEquals(closed, 1)
+        expect(closed).toBe(1)
 
         const second = document.createElement("ce-counter")
         secondParent.appendChild(second)
         yield* tick
         yield* Scope.close(layerScope, Exit.void)
-        Assert.strictEquals(closed, 2)
+        expect(closed).toBe(2)
       }).pipe(Effect.scoped))
 
     it.effect.skipIf(
@@ -5839,14 +5865,14 @@ describe("BrowserHost", { concurrent: false }, () => {
           const app = yield* container
           app.innerHTML = "<ce-label-a></ce-label-a><ce-label-b></ce-label-b>"
           const [a, b] = app.querySelectorAll("label")
-          Assert.notStrictEquals(a!.id, b!.id)
+          expect(a!.id).not.toBe(b!.id)
 
           yield* Scope.close(layerScope, Exit.void)
           app.firstElementChild!.setAttribute("text", "x")
-          Assert.strictEquals(decoded, 0)
+          expect(decoded).toBe(0)
           yield* collectGarbage
-          Assert.isUndefined(model!.deref())
-          Assert.isUndefined(api!.deref())
+          expect(model!.deref()).toBeUndefined()
+          expect(api!.deref()).toBeUndefined()
         }).pipe(Effect.scoped)
     )
   })
@@ -5881,11 +5907,11 @@ describe("BrowserCase", { concurrent: false }, () => {
 
       const app = yield* container
       yield* BrowserCase.mount(cases.saved, app)
-      Assert.strictEquals(app.textContent, "saved")
+      expect(app.textContent).toBe("saved")
 
       const app2 = yield* container
       yield* BrowserCase.mount(cases.replayed, app2)
       yield* tick
-      Assert.strictEquals(app2.textContent, "saved")
+      expect(app2.textContent).toBe("saved")
     }).pipe(Effect.scoped))
 })

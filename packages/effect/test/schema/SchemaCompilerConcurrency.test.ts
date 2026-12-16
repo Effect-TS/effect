@@ -1,7 +1,6 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Deferred, Effect, Fiber, Schema, SchemaGetter, SchemaParser } from "effect"
 import { SchemaJITCompiler } from "effect/schema"
-import { Assert } from "effect/testing"
 
 type Step = (index: number) => Effect.Effect<number>
 
@@ -84,16 +83,16 @@ describe("compiled concurrency", () => {
           return "prefix"
         }
       })
-      Assert.strictEquals(prefixReads, 1)
+      assert.strictEqual(prefixReads, 1)
       const results = yield* Effect.all([program, program], { concurrency: "unbounded" })
-      Assert.equals(results, [
+      assert.deepStrictEqual(results, [
         { prefix: "prefix", id: 1, tail: "tail" },
         { prefix: "prefix", id: 2, tail: "tail" }
       ])
-      Assert.notStrictEquals(results[0], results[1])
-      Assert.strictEquals(prefixReads, 1)
-      Assert.strictEquals(ids, 2)
-      Assert.strictEquals(tails, 2)
+      assert.notStrictEqual(results[0], results[1])
+      assert.strictEqual(prefixReads, 1)
+      assert.strictEqual(ids, 2)
+      assert.strictEqual(tails, 2)
     }))
 
   for (const { expected, input, name, operation, schema: makeSchema } of boundedCases) {
@@ -118,13 +117,13 @@ describe("compiled concurrency", () => {
         yield* Deferred.await(started[0])
         yield* Deferred.await(started[1])
         yield* Effect.yieldNow
-        Assert.strictEquals(yield* Deferred.isDone(started[2]), false)
+        assert.strictEqual(yield* Deferred.isDone(started[2]), false)
         yield* Deferred.succeed(releases[0], undefined)
         yield* Deferred.await(started[2])
         yield* Deferred.succeed(releases[1], undefined)
         yield* Deferred.succeed(releases[2], undefined)
-        Assert.equals(yield* Fiber.join(fiber), expected)
-        Assert.equals(calls, [1, 1, 1])
+        assert.deepStrictEqual(yield* Fiber.join(fiber), expected)
+        assert.deepStrictEqual(calls, [1, 1, 1])
       }))
   }
 })

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
+import { deepStrictEqual } from "@effect/vitest/utils"
 import { DateTime, Effect, Option, Result, Schema } from "effect"
-import { Assert } from "effect/testing"
 import { Markdown, MarkdownParser } from "effect/ui/html"
 
 const { parseMarkdownLenient } = MarkdownParser
@@ -27,7 +27,7 @@ describe("parseMarkdown", { concurrent: false }, () => {
       }))
     })
 
-    Assert.equals<unknown>(
+    expect(
       parseMarkdown(
         lines(
           "Some ~~loss~~.",
@@ -37,24 +37,23 @@ describe("parseMarkdown", { concurrent: false }, () => {
           "| Portra | 400 |",
           "| Ektar | 100 |"
         )
-      ).blocks,
-      [
-        {
-          _tag: "Paragraph",
-          content: [
-            { _tag: "Text", value: "Some " },
-            { _tag: "Strikethrough", content: [{ _tag: "Text", value: "loss" }] },
-            { _tag: "Text", value: "." }
-          ]
-        },
-        {
-          _tag: "Table",
-          alignments: ["Left", "Right"],
-          headerRow: row("Stock", "Speed"),
-          bodyRows: [row("Portra", "400"), row("Ektar", "100")]
-        }
-      ]
-    )
+      ).blocks
+    ).toStrictEqual([
+      {
+        _tag: "Paragraph",
+        content: [
+          { _tag: "Text", value: "Some " },
+          { _tag: "Strikethrough", content: [{ _tag: "Text", value: "loss" }] },
+          { _tag: "Text", value: "." }
+        ]
+      },
+      {
+        _tag: "Table",
+        alignments: ["Left", "Right"],
+        headerRow: row("Stock", "Speed"),
+        bodyRows: [row("Portra", "400"), row("Ektar", "100")]
+      }
+    ])
   })
 
   it("parses leaf and container islands and validates declared island attributes", () => {
@@ -74,7 +73,7 @@ describe("parseMarkdown", { concurrent: false }, () => {
       }
     )
 
-    Assert.equals(document.blocks, [
+    expect(document.blocks).toStrictEqual([
       {
         _tag: "Island",
         name: "Counter",
@@ -109,7 +108,7 @@ describe("parseMarkdown", { concurrent: false }, () => {
     const cell = (...content: ReadonlyArray<object>) => ({ _tag: "TableCell", content })
     const url = (value: string) => ({ _tag: "Link", url: value, title: Option.none(), content: [text(value)] })
 
-    Assert.equals<unknown>(
+    expect(
       parseMarkdown(
         lines(
           "Kill the :ZombieTooltip{zombie=\"mangler\"} first, hold :Kbd[**Shift**], [see :Kbd[F1]](/help) ![press :Kbd[Esc]](/esc.png).",
@@ -126,52 +125,51 @@ describe("parseMarkdown", { concurrent: false }, () => {
             Kbd: Schema.Struct({})
           }
         }
-      ).blocks,
-      [
-        {
-          _tag: "Paragraph",
-          content: [
-            text("Kill the "),
-            island("ZombieTooltip", { zombie: "mangler" }),
-            text(" first, hold "),
-            island("Kbd", {}, { _tag: "Strong", content: [text("Shift")] }),
-            text(", "),
-            {
-              _tag: "Link",
-              url: "/help",
-              title: Option.none(),
-              content: [text("see "), island("Kbd", {}, text("F1"))]
-            },
-            text(" "),
-            { _tag: "Image", url: "/esc.png", alt: "press Esc", title: Option.none() },
-            text(".")
+      ).blocks
+    ).toStrictEqual([
+      {
+        _tag: "Paragraph",
+        content: [
+          text("Kill the "),
+          island("ZombieTooltip", { zombie: "mangler" }),
+          text(" first, hold "),
+          island("Kbd", {}, { _tag: "Strong", content: [text("Shift")] }),
+          text(", "),
+          {
+            _tag: "Link",
+            url: "/help",
+            title: Option.none(),
+            content: [text("see "), island("Kbd", {}, text("F1"))]
+          },
+          text(" "),
+          { _tag: "Image", url: "/esc.png", alt: "press Esc", title: Option.none() },
+          text(".")
+        ]
+      },
+      {
+        _tag: "Table",
+        alignments: ["None", "None"],
+        headerRow: { _tag: "TableRow", cells: [cell(text("Enemy")), cell(text("Weakness"))] },
+        bodyRows: [{
+          _tag: "TableRow",
+          cells: [
+            cell(
+              island(
+                "ZombieTooltip",
+                { zombie: "mangler" },
+                text("the "),
+                { _tag: "Emphasis", content: [text("mangler")] }
+              )
+            ),
+            cell(text("Fire"))
           ]
-        },
-        {
-          _tag: "Table",
-          alignments: ["None", "None"],
-          headerRow: { _tag: "TableRow", cells: [cell(text("Enemy")), cell(text("Weakness"))] },
-          bodyRows: [{
-            _tag: "TableRow",
-            cells: [
-              cell(
-                island(
-                  "ZombieTooltip",
-                  { zombie: "mangler" },
-                  text("the "),
-                  { _tag: "Emphasis", content: [text("mangler")] }
-                )
-              ),
-              cell(text("Fire"))
-            ]
-          }]
-        },
-        {
-          _tag: "Paragraph",
-          content: [island("Kbd", {}, url("https://example.com/?f[a[b]]=1"))]
-        }
-      ]
-    )
+        }]
+      },
+      {
+        _tag: "Paragraph",
+        content: [island("Kbd", {}, url("https://example.com/?f[a[b]]=1"))]
+      }
+    ])
   })
 
   it("reads island attributes with spaces around =, merged classes, and literal backslashes", () => {
@@ -181,61 +179,63 @@ describe("parseMarkdown", { concurrent: false }, () => {
       class: Schema.optionalKey(Schema.String)
     })
 
-    Assert.equals(
+    expect(
       parseMarkdown(
         "::Counter{label = \"C:\\dir &amp; more\" step= '2' .wide class=tall}",
         { islands: { Counter } }
       )
-        .blocks,
-      [
-        {
-          _tag: "Island",
-          name: "Counter",
-          attributes: { label: "C:\\dir & more", step: "2", class: "wide tall" },
-          blocks: []
-        }
-      ]
-    )
-  })
-
-  it("rejects malformed island attribute blocks", () => {
-    Assert.includes(
-      Assert.throws(() => parseMarkdown("::Counter{label=}"), Error).message,
-      "Malformed attributes {label=} on island \"Counter\" (line 1). Write each attribute as name=\"value\", separated by spaces."
-    )
-    Assert.match(Assert.throws(() => parseMarkdown("::Counter{a=\"x\"b=\"y\"}"), Error).message, /Malformed attributes/)
-  })
-
-  it("accepts island names with repeated - or _ and an empty leaf label", () => {
-    Assert.equals(parseMarkdown(lines("::film--strip[]", "", "::film__strip")).blocks, [
-      { _tag: "Island", name: "film--strip", attributes: {}, blocks: [] },
-      { _tag: "Island", name: "film__strip", attributes: {}, blocks: [] }
-    ])
-  })
-
-  it("ends a bare URL before a trailing entity-like reference", () => {
-    Assert.equals(parseMarkdown("www.google.com/search?q=commonmark&hl;").blocks, [
+        .blocks
+    ).toStrictEqual([
       {
-        _tag: "Paragraph",
-        content: [
-          {
-            _tag: "Link",
-            url: "http://www.google.com/search?q=commonmark",
-            title: Option.none(),
-            content: [{
-              _tag: "Text",
-              value: "www.google.com/search?q=commonmark"
-            }]
-          },
-          { _tag: "Text", value: "&hl;" }
-        ]
+        _tag: "Island",
+        name: "Counter",
+        attributes: { label: "C:\\dir & more", step: "2", class: "wide tall" },
+        blocks: []
       }
     ])
   })
 
+  it("rejects malformed island attribute blocks", () => {
+    expect(() => parseMarkdown("::Counter{label=}")).toThrowError(
+      "Malformed attributes {label=} on island \"Counter\" (line 1). Write each attribute as name=\"value\", separated by spaces."
+    )
+    expect(() => parseMarkdown("::Counter{a=\"x\"b=\"y\"}")).toThrowError(
+      /Malformed attributes/
+    )
+  })
+
+  it("accepts island names with repeated - or _ and an empty leaf label", () => {
+    expect(parseMarkdown(lines("::film--strip[]", "", "::film__strip")).blocks)
+      .toStrictEqual([
+        { _tag: "Island", name: "film--strip", attributes: {}, blocks: [] },
+        { _tag: "Island", name: "film__strip", attributes: {}, blocks: [] }
+      ])
+  })
+
+  it("ends a bare URL before a trailing entity-like reference", () => {
+    expect(parseMarkdown("www.google.com/search?q=commonmark&hl;").blocks)
+      .toStrictEqual([
+        {
+          _tag: "Paragraph",
+          content: [
+            {
+              _tag: "Link",
+              url: "http://www.google.com/search?q=commonmark",
+              title: Option.none(),
+              content: [{
+                _tag: "Text",
+                value: "www.google.com/search?q=commonmark"
+              }]
+            },
+            { _tag: "Text", value: "&hl;" }
+          ]
+        }
+      ])
+  })
+
   it("links a bare email unless its @ is escaped", () => {
     const paragraph = (source: string) => parseMarkdown(source).blocks[0]
-    Assert.equals(paragraph("x@b.co"), {
+    expect(paragraph("x@b.co")).toStrictEqual({
       _tag: "Paragraph",
       content: [{
         _tag: "Link",
@@ -245,7 +245,7 @@ describe("parseMarkdown", { concurrent: false }, () => {
       }]
     })
     for (const source of ["x\\@b.co", "x&#64;b.co"]) {
-      Assert.equals(paragraph(source), {
+      expect(paragraph(source)).toStrictEqual({
         _tag: "Paragraph",
         content: [{ _tag: "Text", value: "x@b.co" }]
       })
@@ -253,42 +253,41 @@ describe("parseMarkdown", { concurrent: false }, () => {
   })
 
   it("splits a table cell after an escaped backslash and ends the table at an indented line", () => {
-    Assert.equals(
+    expect(
       parseMarkdown(lines("| a | b |", "| - | - |", "| x\\\\| y |", "    code"))
-        .blocks,
-      [
-        {
-          _tag: "Table",
-          alignments: ["None", "None"],
-          headerRow: {
-            _tag: "TableRow",
-            cells: [{
-              _tag: "TableCell",
-              content: [{ _tag: "Text", value: "a" }]
-            }, {
-              _tag: "TableCell",
-              content: [{ _tag: "Text", value: "b" }]
-            }]
-          },
-          bodyRows: [{
-            _tag: "TableRow",
-            cells: [{
-              _tag: "TableCell",
-              content: [{ _tag: "Text", value: "x\\" }]
-            }, {
-              _tag: "TableCell",
-              content: [{ _tag: "Text", value: "y" }]
-            }]
+        .blocks
+    ).toStrictEqual([
+      {
+        _tag: "Table",
+        alignments: ["None", "None"],
+        headerRow: {
+          _tag: "TableRow",
+          cells: [{
+            _tag: "TableCell",
+            content: [{ _tag: "Text", value: "a" }]
+          }, {
+            _tag: "TableCell",
+            content: [{ _tag: "Text", value: "b" }]
           }]
         },
-        {
-          _tag: "CodeBlock",
-          language: Option.none(),
-          meta: Option.none(),
-          value: "code"
-        }
-      ]
-    )
+        bodyRows: [{
+          _tag: "TableRow",
+          cells: [{
+            _tag: "TableCell",
+            content: [{ _tag: "Text", value: "x\\" }]
+          }, {
+            _tag: "TableCell",
+            content: [{ _tag: "Text", value: "y" }]
+          }]
+        }]
+      },
+      {
+        _tag: "CodeBlock",
+        language: Option.none(),
+        meta: Option.none(),
+        value: "code"
+      }
+    ])
   })
 
   it("round-trips through the JSON wire form", () => {
@@ -307,104 +306,88 @@ describe("parseMarkdown", { concurrent: false }, () => {
       JSON.stringify(Markdown.encodeDocument(document))
     )
 
-    Assert.equals(Markdown.decodeDocument(wire), document)
+    expect(Markdown.decodeDocument(wire)).toStrictEqual(document)
   })
 
   it("rejects non-Struct island definitions", () => {
     const message = "Island \"Counter\" in the Markdown options must map to a Schema struct describing its attributes."
 
-    Assert.includes(
-      Assert.throws(() =>
-        parseMarkdown(
-          "::Counter",
-          { islands: { Counter: ["label"] } } as unknown as MarkdownParser.Options
-        ), Error).message,
-      message
+    expect(() =>
+      parseMarkdown(
+        "::Counter",
+        { islands: { Counter: ["label"] } } as unknown as MarkdownParser.Options
+      )
     )
-    Assert.includes(
-      Assert.throws(() =>
-        parseMarkdown(
-          "::Counter",
-          {
-            islands: { Counter: Schema.String }
-          } as unknown as MarkdownParser.Options
-        ), Error).message,
-      message
-    )
+      .toThrowError(message)
+    expect(() =>
+      parseMarkdown(
+        "::Counter",
+        {
+          islands: { Counter: Schema.String }
+        } as unknown as MarkdownParser.Options
+      )
+    ).toThrowError(message)
   })
 
   it("rejects island names missing from the declared islands", () => {
-    Assert.includes(
-      Assert.throws(() =>
-        parseMarkdown("::Conuter", {
-          islands: { Counter: Schema.Struct({}), Note: Schema.Struct({}) }
-        }), Error).message,
-      "Unknown island \"Conuter\" (line 1). Allowed islands: Counter, Note."
+    expect(() =>
+      parseMarkdown("::Conuter", {
+        islands: { Counter: Schema.Struct({}), Note: Schema.Struct({}) }
+      })
     )
+      .toThrowError(
+        "Unknown island \"Conuter\" (line 1). Allowed islands: Counter, Note."
+      )
   })
 
   it("rejects unknown island attributes", () => {
-    Assert.includes(
-      Assert.throws(() =>
-        parseMarkdown("::Counter{labl=\"Clicks\"}", {
-          islands: {
-            Counter: Schema.Struct({ label: Schema.optionalKey(Schema.String) })
-          }
-        }), Error).message,
+    expect(() =>
+      parseMarkdown("::Counter{labl=\"Clicks\"}", {
+        islands: {
+          Counter: Schema.Struct({ label: Schema.optionalKey(Schema.String) })
+        }
+      })
+    ).toThrowError(
       "Unknown attribute \"labl\" for island \"Counter\" (line 1). Allowed attributes: label."
     )
-    Assert.includes(
-      Assert.throws(() =>
-        parseMarkdown(lines(":::Note{tone=\"calm\"}", "Prose.", ":::"), {
-          islands: { Note: Schema.Struct({}) }
-        }), Error).message,
+    expect(() =>
+      parseMarkdown(lines(":::Note{tone=\"calm\"}", "Prose.", ":::"), {
+        islands: { Note: Schema.Struct({}) }
+      })
+    ).toThrowError(
       "Unknown attribute \"tone\" for island \"Note\" (line 1). It takes no attributes."
     )
   })
 
   it("rejects attribute values outside the island schema", () => {
-    Assert.match(
-      Assert.throws(() =>
-        parseMarkdown("::Counter", {
-          islands: { Counter: Schema.Struct({ label: Schema.String }) }
-        }), Error).message,
-      /Invalid attributes for island "Counter" \(line 1\)/
+    expect(() =>
+      parseMarkdown("::Counter", {
+        islands: { Counter: Schema.Struct({ label: Schema.String }) }
+      })
     )
+      .toThrowError(/Invalid attributes for island "Counter" \(line 1\)/)
   })
 
   it("validates inline islands against the inline islands only", () => {
     const islands = { Callout: Schema.Struct({}) }
     const inlineIslands = { ZombieTooltip: Schema.Struct({ zombie: Schema.String }) }
 
-    Assert.includes(
-      Assert.throws(() => parseMarkdown("Kill the :Zombie{} first.", { islands, inlineIslands }), Error).message,
-      "Unknown inline island \"Zombie\" (line 1). Allowed inline islands: ZombieTooltip."
-    )
-    Assert.match(
-      Assert.throws(() => parseMarkdown("A :Callout[note] here.", { islands, inlineIslands }), Error).message,
-      /Unknown inline island "Callout" \(line 1\).*`::Callout`/
-    )
+    expect(() => parseMarkdown("Kill the :Zombie{} first.", { islands, inlineIslands }))
+      .toThrowError("Unknown inline island \"Zombie\" (line 1). Allowed inline islands: ZombieTooltip.")
+    expect(() => parseMarkdown("A :Callout[note] here.", { islands, inlineIslands }))
+      .toThrowError(/Unknown inline island "Callout" \(line 1\).*`::Callout`/)
     for (const source of ["A :ZombieTooltip{zombie=\"x}.", "A :ZombieTooltip[a]{zombie=\"x}."]) {
-      Assert.match(Assert.throws(() => parseMarkdown(source, { inlineIslands }), Error).message, /Malformed attributes/)
+      expect(() => parseMarkdown(source, { inlineIslands })).toThrowError(/Malformed attributes/)
     }
-    Assert.match(
-      Assert.throws(() => parseMarkdown("Press :Kbd{} now.", { islands }), Error).message,
-      /Unknown inline island "Kbd"/
-    )
+    expect(() => parseMarkdown("Press :Kbd{} now.", { islands }))
+      .toThrowError(/Unknown inline island "Kbd"/)
   })
 
   it("rejects a block island written in inline position", () => {
-    Assert.match(
-      Assert.throws(
-        () =>
-          parseMarkdown(
-            lines("| Enemy | Weakness |", "| --- | --- |", "| ::ZombieTooltip{zombie=\"mangler\"} | Fire |")
-          ),
-        Error
-      ).message,
-      /"ZombieTooltip".*\(line 3\).*own line.*`:ZombieTooltip\{/
-    )
-    Assert.equals(parseMarkdown("Style ::before and call std::vector{1}.").blocks, [
+    expect(() =>
+      parseMarkdown(lines("| Enemy | Weakness |", "| --- | --- |", "| ::ZombieTooltip{zombie=\"mangler\"} | Fire |"))
+    ).toThrowError(/"ZombieTooltip".*\(line 3\).*own line.*`:ZombieTooltip\{/)
+    expect(parseMarkdown("Style ::before and call std::vector{1}.").blocks).toStrictEqual([
       {
         _tag: "Paragraph",
         content: [{ _tag: "Text", value: "Style ::before and call std::vector{1}." }]
@@ -413,7 +396,7 @@ describe("parseMarkdown", { concurrent: false }, () => {
   })
 
   it("keeps a bare :name in prose as text", () => {
-    Assert.equals(parseMarkdown("Meet at 10:30, see :Counter.").blocks, [
+    expect(parseMarkdown("Meet at 10:30, see :Counter.").blocks).toStrictEqual([
       {
         _tag: "Paragraph",
         content: [{ _tag: "Text", value: "Meet at 10:30, see :Counter." }]
@@ -423,30 +406,30 @@ describe("parseMarkdown", { concurrent: false }, () => {
 
   it("rejects a line holding only :Name as a mistyped island", () => {
     for (const line of [":Counter", "  :Counter", "\t:Counter"]) {
-      Assert.match(
-        Assert.throws(() => parseMarkdown(lines("Prose.", line)), Error).message,
+      expect(() => parseMarkdown(lines("Prose.", line))).toThrowError(
         /\(line 2\).*`::Counter`.*`:Counter\{\}`/
       )
     }
   })
 
   it("keeps a :name line inside a multiline code span", () => {
-    Assert.equals(parseMarkdown(lines("Try `SELECT", ":name", "FROM users`.")).blocks, [
-      {
-        _tag: "Paragraph",
-        content: [
-          { _tag: "Text", value: "Try " },
-          { _tag: "InlineCode", value: "SELECT :name FROM users" },
-          { _tag: "Text", value: "." }
-        ]
-      }
-    ])
+    expect(parseMarkdown(lines("Try `SELECT", ":name", "FROM users`.")).blocks)
+      .toStrictEqual([
+        {
+          _tag: "Paragraph",
+          content: [
+            { _tag: "Text", value: "Try " },
+            { _tag: "InlineCode", value: "SELECT :name FROM users" },
+            { _tag: "Text", value: "." }
+          ]
+        }
+      ])
   })
 
   it("keeps a literal :name heading or table cell as text", () => {
     const text = (value: string) => [{ _tag: "Text", value }]
 
-    Assert.equals<unknown>(
+    expect(
       parseMarkdown(
         lines(
           "# :name",
@@ -455,8 +438,9 @@ describe("parseMarkdown", { concurrent: false }, () => {
           "| - | - |",
           "| :name | string |"
         )
-      ).blocks,
-      [
+      ).blocks
+    )
+      .toStrictEqual([
         { _tag: "Heading", level: 1, content: text(":name") },
         {
           _tag: "Table",
@@ -476,34 +460,26 @@ describe("parseMarkdown", { concurrent: false }, () => {
             }]
           }]
         }
-      ]
-    )
+      ])
   })
 
   it("rejects leaf directive labels", () => {
-    Assert.match(
-      Assert.throws(() => parseMarkdown("::Counter[Clicks while reading]"), Error).message,
+    expect(() => parseMarkdown("::Counter[Clicks while reading]")).toThrowError(
       /Leaf directive labels \(`::Name\[label\]`\) are not supported/
     )
   })
 
   it("rejects executable URL schemes in links and images", () => {
-    Assert.match(
-      Assert.throws(() => parseMarkdown("[click](javascript:alert(1))"), Error).message,
+    expect(() => parseMarkdown("[click](javascript:alert(1))")).toThrowError(
       /Unsupported URL scheme in "javascript:alert\(1\)" \(line 1\)/
     )
-    Assert.match(
-      Assert.throws(() => parseMarkdown("[click](JaVaScRiPt:alert(1))"), Error).message,
+    expect(() => parseMarkdown("[click](JaVaScRiPt:alert(1))")).toThrowError(
       /Unsupported URL scheme/
     )
-    Assert.match(
-      Assert.throws(() => parseMarkdown("[click](java&#9;script:alert(1))"), Error).message,
-      /Unsupported URL scheme/
-    )
-    Assert.match(
-      Assert.throws(() => parseMarkdown("![x](data:image/svg+xml,payload)"), Error).message,
-      /Unsupported URL scheme/
-    )
+    expect(() => parseMarkdown("[click](java&#9;script:alert(1))"))
+      .toThrowError(/Unsupported URL scheme/)
+    expect(() => parseMarkdown("![x](data:image/svg+xml,payload)"))
+      .toThrowError(/Unsupported URL scheme/)
   })
 
   it("accepts relative, fragment, and allowlisted absolute URLs", () => {
@@ -516,12 +492,11 @@ describe("parseMarkdown", { concurrent: false }, () => {
       )
     )
 
-    Assert.strictEquals(document.blocks.length, 1)
+    expect(document.blocks).toHaveLength(1)
   })
 
   it("rejects YAML frontmatter when no frontmatter schema is configured", () => {
-    Assert.match(
-      Assert.throws(() => parseMarkdown(lines("---", "title: My Post", "---", "", "Prose.")), Error).message,
+    expect(() => parseMarkdown(lines("---", "title: My Post", "---", "", "Prose."))).toThrowError(
       /Frontmatter is not supported/
     )
   })
@@ -541,8 +516,8 @@ describe("parseMarkdown", { concurrent: false }, () => {
     )
     const expected = parseMarkdown(lines(":::Note", "-", ":::", ":::Note", ":::", "Before after."), options)
 
-    Assert.equals(parseMarkdown(source, options), expected)
-    Assert.equals(parseMarkdownLenient(source, options), {
+    expect(parseMarkdown(source, options)).toStrictEqual(expected)
+    expect(parseMarkdownLenient(source, options)).toStrictEqual({
       document: expected,
       frontmatter: Option.none(),
       problems: []
@@ -553,12 +528,12 @@ describe("parseMarkdown", { concurrent: false }, () => {
     const { document, problems } = parseMarkdownLenient(
       lines("`<!-- span -->`", "```", "<!-- fenced -->", "```", "<!--", "note", "--><div>raw</div>")
     )
-    Assert.equals(document.blocks, [
+    expect(document.blocks).toStrictEqual([
       { _tag: "Paragraph", content: [{ _tag: "InlineCode", value: "<!-- span -->" }] },
       { _tag: "CodeBlock", language: Option.none(), meta: Option.none(), value: "<!-- fenced -->" },
       { _tag: "Paragraph", content: [{ _tag: "Text", value: "<div>raw</div>" }] }
     ])
-    Assert.equals(problems.map((problem) => problem.line), [7])
+    expect(problems.map((problem) => problem.line)).toStrictEqual([7])
   })
 
   it("reports the earliest problem with its line as a ParseError", () => {
@@ -574,7 +549,7 @@ describe("parseMarkdown", { concurrent: false }, () => {
       )
       expect.unreachable()
     } catch (error) {
-      Assert.instanceOf(error, MarkdownParser.ParseError)
+      expect(error).toBeInstanceOf(MarkdownParser.ParseError)
       expect(error).toMatchObject({ _tag: "ParseError", line: 3 })
     }
   })
@@ -583,15 +558,15 @@ describe("parseMarkdown", { concurrent: false }, () => {
     const emphasis = (depth: number) => "*a ".repeat(depth) + "x" + " a*".repeat(depth)
     const tooDeep = { _tag: "ParseError", line: 3, message: expect.stringContaining("more than 100 levels") }
 
-    Assert.doesNotThrow(() => parseMarkdown(">".repeat(100) + " :Badge{}"))
-    Assert.doesNotThrow(() => parseMarkdown("- ".repeat(60) + emphasis(40)))
+    expect(() => parseMarkdown(">".repeat(100) + " :Badge{}")).not.toThrow()
+    expect(() => parseMarkdown("- ".repeat(60) + emphasis(40))).not.toThrow()
     for (const deep of [">".repeat(101) + " x", ">".repeat(100) + " :Badge[x]", "- ".repeat(60) + emphasis(41)]) {
       expect(() => parseMarkdown(lines("Fine.", "", deep))).toThrowError(expect.objectContaining(tooDeep))
     }
   })
 
   it("normalizes line endings in text to \\n", () => {
-    Assert.equals(parseMarkdown("one\r\ntwo\rthree").blocks, [
+    expect(parseMarkdown("one\r\ntwo\rthree").blocks).toStrictEqual([
       {
         _tag: "Paragraph",
         content: [{ _tag: "Text", value: "one\ntwo\nthree" }]
@@ -602,9 +577,8 @@ describe("parseMarkdown", { concurrent: false }, () => {
   it("keeps Unicode spaces in paragraphs and table cells", () => {
     const text = (value: string) => [{ _tag: "Text", value }]
     for (const space of ["\u00a0", "\u3000"]) {
-      Assert.equals<unknown>(
-        parseMarkdown(lines(space, "", ` ${space}a${space} `, "", "| a |", "| - |", `| ${space} |`)).blocks,
-        [
+      expect(parseMarkdown(lines(space, "", ` ${space}a${space} `, "", "| a |", "| - |", `| ${space} |`)).blocks)
+        .toStrictEqual([
           { _tag: "Paragraph", content: text(space) },
           { _tag: "Paragraph", content: text(`${space}a${space}`) },
           {
@@ -613,8 +587,7 @@ describe("parseMarkdown", { concurrent: false }, () => {
             headerRow: { _tag: "TableRow", cells: [{ _tag: "TableCell", content: text("a") }] },
             bodyRows: [{ _tag: "TableRow", cells: [{ _tag: "TableCell", content: text(space) }] }]
           }
-        ]
-      )
+        ])
     }
   })
 })
@@ -640,11 +613,14 @@ describe("parseMarkdownWithFrontmatter", { concurrent: false }, () => {
       options
     )
 
-    Assert.equals(frontmatter, Option.some({ title: "Colons: allowed", date: "2026-08-01" }))
-    Assert.equals(document.blocks.map((block) => block._tag), [
+    expect(frontmatter).toStrictEqual(
+      Option.some({ title: "Colons: allowed", date: "2026-08-01" })
+    )
+    expect(document.blocks.map((block) => block._tag)).toStrictEqual([
       "Paragraph"
     ])
-    Assert.equals(parseMarkdownWithFrontmatter("# Title", options).frontmatter, Option.none())
+    expect(parseMarkdownWithFrontmatter("# Title", options).frontmatter)
+      .toStrictEqual(Option.none())
   })
 
   it("strips a leading byte order mark before reading frontmatter and the first block", () => {
@@ -653,22 +629,22 @@ describe("parseMarkdownWithFrontmatter", { concurrent: false }, () => {
       options
     )
 
-    Assert.equals(frontmatter, Option.some({ title: "Notes" }))
-    Assert.equals(document.blocks.map((block) => block._tag), [
+    expect(frontmatter).toStrictEqual(Option.some({ title: "Notes" }))
+    expect(document.blocks.map((block) => block._tag)).toStrictEqual([
       "Heading"
     ])
-    Assert.equals(parseMarkdown("\uFEFF::Counter").blocks, [
+    expect(parseMarkdown("\uFEFF::Counter").blocks).toStrictEqual([
       { _tag: "Island", name: "Counter", attributes: {}, blocks: [] }
     ])
   })
 
   it("rejects entries that are not flat key: value pairs", () => {
-    Assert.match(
-      Assert.throws(() =>
-        parseMarkdownWithFrontmatter(
-          lines("---", "tags:", "  - one", "---"),
-          options
-        ), Error).message,
+    expect(() =>
+      parseMarkdownWithFrontmatter(
+        lines("---", "tags:", "  - one", "---"),
+        options
+      )
+    ).toThrowError(
       /flat `key: value` pairs/
     )
   })
@@ -681,29 +657,30 @@ describe("parseMarkdownWithFrontmatter", { concurrent: false }, () => {
       }
     )
 
-    Assert.equals(frontmatter, Option.some({ toString: "yes" }))
+    expect(frontmatter).toStrictEqual(Option.some({ toString: "yes" }))
   })
 
   it("rejects duplicate fields", () => {
-    Assert.match(
-      Assert.throws(() =>
-        parseMarkdownWithFrontmatter(
-          lines("---", "title: One", "title: Two", "---"),
-          options
-        ), Error).message,
+    expect(() =>
+      parseMarkdownWithFrontmatter(
+        lines("---", "title: One", "title: Two", "---"),
+        options
+      )
+    ).toThrowError(
       /Duplicate frontmatter field "title"/
     )
   })
 
   it("rejects fields outside the schema, naming the offending line", () => {
-    Assert.match(
-      Assert.throws(() =>
-        parseMarkdownWithFrontmatter(
-          lines("---", "title: My Post", "author: Devin", "---"),
-          options
-        ), Error).message,
-      /Unknown frontmatter field "author" \(line 3\)\. Allowed fields: title, date\./
+    expect(() =>
+      parseMarkdownWithFrontmatter(
+        lines("---", "title: My Post", "author: Devin", "---"),
+        options
+      )
     )
+      .toThrowError(
+        /Unknown frontmatter field "author" \(line 3\)\. Allowed fields: title, date\./
+      )
 
     const NonEnumerable = Schema.Struct(
       Object.defineProperty({ title: Schema.String }, "draft", {
@@ -718,7 +695,7 @@ describe("parseMarkdownWithFrontmatter", { concurrent: false }, () => {
     for (const result of results) {
       const error = Option.getOrThrow(Result.getFailure(result))
       expect(error).toMatchObject({ _tag: "ParseError", line: 3 })
-      Assert.strictEquals(error.message, "Unknown frontmatter field \"draft\" (line 3). Allowed fields: title.")
+      expect(error.message).toBe("Unknown frontmatter field \"draft\" (line 3). Allowed fields: title.")
     }
   })
 
@@ -730,20 +707,19 @@ describe("parseMarkdownWithFrontmatter", { concurrent: false }, () => {
       })
     }
 
-    Assert.match(
-      Assert.throws(() =>
-        parseMarkdownWithFrontmatter(
-          lines("---", "title: My Post", "count: not-a-number", "---"),
-          strict
-        ), Error).message,
-      /Invalid frontmatter \(line 3\)/
+    expect(() =>
+      parseMarkdownWithFrontmatter(
+        lines("---", "title: My Post", "count: not-a-number", "---"),
+        strict
+      )
     )
-    Assert.match(
-      Assert.throws(() =>
-        parseMarkdownWithFrontmatter(
-          lines("---", "date: 2026-08-01", "---"),
-          options
-        ), Error).message,
+      .toThrowError(/Invalid frontmatter \(line 3\)/)
+    expect(() =>
+      parseMarkdownWithFrontmatter(
+        lines("---", "date: 2026-08-01", "---"),
+        options
+      )
+    ).toThrowError(
       /Invalid frontmatter/
     )
   })
@@ -763,23 +739,21 @@ describe("parseMarkdownWithFrontmatter", { concurrent: false }, () => {
       published: DateTime.makeUnsafe("2026-08-01")
     })
 
-    Assert.equals(parseMarkdownWithFrontmatter(source, { frontmatter: Post }).frontmatter, expected)
+    expect(parseMarkdownWithFrontmatter(source, { frontmatter: Post }).frontmatter).toStrictEqual(expected)
     expect(parseMarkdownLenient(source, { frontmatter: Post })).toMatchObject({
       frontmatter: expected,
       problems: []
     })
-    Assert.equals(
-      parseMarkdownWithFrontmatter(lines("---", "---"), { frontmatter: Post }).frontmatter,
-      Option.some({ title: "Untitled", order: 0 })
-    )
+    expect(parseMarkdownWithFrontmatter(lines("---", "---"), { frontmatter: Post }).frontmatter)
+      .toStrictEqual(Option.some({ title: "Untitled", order: 0 }))
 
     const invalid = parseMarkdownLenient(
       lines("---", "title: Hello", "order: bad", "---", "", "# Heading"),
       { frontmatter: Post }
     )
-    Assert.equals(invalid.frontmatter, Option.none())
-    Assert.equals(invalid.document.blocks.map((block) => block._tag), ["Heading"])
-    Assert.equals(invalid.problems.map((problem) => problem.line), [3])
+    expect(invalid.frontmatter).toStrictEqual(Option.none())
+    expect(invalid.document.blocks.map((block) => block._tag)).toStrictEqual(["Heading"])
+    expect(invalid.problems.map((problem) => problem.line)).toStrictEqual([3])
   })
 
   it("returns the parse as a success and the first problem as a ParseError failure", () => {
@@ -788,9 +762,8 @@ describe("parseMarkdownWithFrontmatter", { concurrent: false }, () => {
     const invalid = lines("---", "order: bad", "---", "", "<br>")
     const document = { blocks: [{ _tag: "Paragraph", content: [{ _tag: "Text", value: "Body." }] }] }
 
-    Assert.equals<unknown>(MarkdownParser.parseMarkdown(valid, Post), Result.succeed(document))
-    Assert.equals<unknown>(
-      MarkdownParser.parseMarkdownWithFrontmatter(valid, Post),
+    expect(MarkdownParser.parseMarkdown(valid, Post)).toStrictEqual(Result.succeed(document))
+    expect(MarkdownParser.parseMarkdownWithFrontmatter(valid, Post)).toStrictEqual(
       Result.succeed({ document, frontmatter: Option.some({ order: 3 }) })
     )
     const failures: ReadonlyArray<Result.Result<unknown, MarkdownParser.ParseError>> = [
@@ -799,9 +772,9 @@ describe("parseMarkdownWithFrontmatter", { concurrent: false }, () => {
     ]
     for (const result of failures) {
       const error = Option.getOrThrow(Result.getFailure(result))
-      Assert.instanceOf(error, MarkdownParser.ParseError)
+      expect(error).toBeInstanceOf(MarkdownParser.ParseError)
       expect(error).toMatchObject({ _tag: "ParseError", line: 2 })
-      Assert.match(error.message, /^Invalid frontmatter \(line 2\)/)
+      expect(error.message).toMatch(/^Invalid frontmatter \(line 2\)/)
     }
   })
 
@@ -810,19 +783,19 @@ describe("parseMarkdownWithFrontmatter", { concurrent: false }, () => {
       frontmatter: Schema.String
     } as unknown as MarkdownParser.Options
 
-    Assert.includes(
-      Assert.throws(() => parseMarkdownWithFrontmatter("# Title", malformed), Error).message,
-      "The `frontmatter` Markdown option must be a Schema struct describing the frontmatter fields."
-    )
+    expect(() => parseMarkdownWithFrontmatter("# Title", malformed))
+      .toThrowError(
+        "The `frontmatter` Markdown option must be a Schema struct describing the frontmatter fields."
+      )
   })
 
   it("keeps body line numbers after the frontmatter block", () => {
-    Assert.match(
-      Assert.throws(() =>
-        parseMarkdownWithFrontmatter(
-          lines("---", "title: Post", "---", "", "<br>"),
-          options
-        ), Error).message,
+    expect(() =>
+      parseMarkdownWithFrontmatter(
+        lines("---", "title: Post", "---", "", "<br>"),
+        options
+      )
+    ).toThrowError(
       /\(line 5\)/
     )
   })
@@ -866,7 +839,7 @@ describe("parseMarkdownLenient", { concurrent: false }, () => {
 
     const { document, frontmatter, problems } = parseMarkdownLenient(source, options)
 
-    Assert.equals<unknown>(document.blocks, [
+    expect(document.blocks).toStrictEqual([
       { _tag: "ThematicBreak" },
       { _tag: "Heading", level: 2, content: [text("title: Notes")] },
       {
@@ -894,10 +867,10 @@ describe("parseMarkdownLenient", { concurrent: false }, () => {
       paragraph(text("Stay "), emphasis("calm"), text(".")),
       paragraph(text(":::"))
     ])
-    Assert.equals(frontmatter, Option.none())
-    Assert.equals(problems.map((problem) => problem.line), [1, 7, 9, 10, 14, 15, 15, 17, 17, 19, 19, 21])
-    Assert.includes(Assert.throws(() => parseMarkdown(source, options), Error).message, problems[0].message)
-    Assert.doesNotThrow(() => Markdown.encodeDocument(document))
+    expect(frontmatter).toStrictEqual(Option.none())
+    expect(problems.map((problem) => problem.line)).toStrictEqual([1, 7, 9, 10, 14, 15, 15, 17, 17, 19, 19, 21])
+    expect(() => parseMarkdown(source, options)).toThrowError(problems[0].message)
+    expect(() => Markdown.encodeDocument(document)).not.toThrow()
   })
 
   // A quadratic regression exceeds the default timeout. Each family gets its own
@@ -916,7 +889,7 @@ describe("parseMarkdownLenient", { concurrent: false }, () => {
     const spaces = " ".repeat(n)
     // expect(...).toStrictEqual costs more than parsing documents this large.
     const expectBlocks = (source: string, blocks: ReadonlyArray<object>) =>
-      Assert.equals<ReadonlyArray<object>>(parseMarkdownLenient(source).document.blocks, blocks)
+      deepStrictEqual<ReadonlyArray<object>>(parseMarkdownLenient(source).document.blocks, blocks)
     const expectProse = (source: string) => expectBlocks(source, paragraph([text(source)]))
     // Catch repeated scans of open brackets and emphasis delimiters for each link.
     const open = "[".repeat(2 * n)
@@ -990,12 +963,14 @@ describe("parseMarkdownLenient", { concurrent: false }, () => {
       )
     )
 
-    Assert.equals<unknown>(document.blocks, [
+    expect(document.blocks).toStrictEqual([
       paragraph(text("Fine.")),
       quotes,
       paragraph(text("*a ".repeat(1900)), emphasis, text(" a*".repeat(1900)))
     ])
-    Assert.equals(problems.map((problem) => problem.line), [3, 5])
-    Assert.equals(Markdown.decodeDocument(JSON.parse(JSON.stringify(Markdown.encodeDocument(document)))), document)
+    expect(problems.map((problem) => problem.line)).toStrictEqual([3, 5])
+    expect(Markdown.decodeDocument(JSON.parse(JSON.stringify(Markdown.encodeDocument(document))))).toStrictEqual(
+      document
+    )
   })
 })

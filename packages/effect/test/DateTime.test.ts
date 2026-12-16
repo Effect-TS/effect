@@ -1,12 +1,13 @@
 import { describe, it } from "@effect/vitest"
+import { assertNone, assertSome, assertTrue, deepStrictEqual, strictEqual, throws } from "@effect/vitest/utils"
 import { DateTime, Duration, Effect, Equal, Hash, Option } from "effect"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 import { vi } from "vitest"
 
 const setTo2024NZ = TestClock.setTime(new Date("2023-12-31T11:00:00.000Z").getTime())
 const assertSomeIso = (value: Option.Option<DateTime.DateTime>, expected: string) => {
   const iso = Option.map(value, (value) => DateTime.formatIso(DateTime.toUtc(value)))
-  Assert.some(iso, expected)
+  assertSome(iso, expected)
 }
 const isDeno = "Deno" in globalThis
 
@@ -23,8 +24,8 @@ describe("DateTime", () => {
       const dt = DateTime.makeZonedUnsafe("1969-12-31T23:59:59.999Z", {
         timeZone: "Australia/Brisbane"
       })
-      Assert.strictEquals(DateTime.toDate(dt).toISOString(), "1970-01-01T09:59:59.999Z")
-      Assert.strictEquals(DateTime.formatIsoDate(dt), "1970-01-01")
+      strictEqual(DateTime.toDate(dt).toISOString(), "1970-01-01T09:59:59.999Z")
+      strictEqual(DateTime.formatIsoDate(dt), "1970-01-01")
     } finally {
       mock.mockRestore()
     }
@@ -38,7 +39,7 @@ describe("DateTime", () => {
           date.setUTCDate(date.getUTCDate() + 1)
         })
         const diff = DateTime.distance(now, tomorrow)
-        Assert.equals(diff, Duration.fromInputUnsafe("1 day"))
+        deepStrictEqual(diff, Duration.fromInputUnsafe("1 day"))
       }))
 
     it.effect("preserves the named zone when mutating across DST", () =>
@@ -50,13 +51,13 @@ describe("DateTime", () => {
         const future = DateTime.mutate(now, (date) => {
           date.setUTCMonth(date.getUTCMonth() + 6)
         })
-        Assert.strictEquals(DateTime.toDateUtc(future).toISOString(), "2024-06-30T12:00:00.000Z")
-        Assert.strictEquals(DateTime.toDate(future).toISOString(), "2024-07-01T00:00:00.000Z")
+        strictEqual(DateTime.toDateUtc(future).toISOString(), "2024-06-30T12:00:00.000Z")
+        strictEqual(DateTime.toDate(future).toISOString(), "2024-07-01T00:00:00.000Z")
         const plusOne = DateTime.mutate(future, (date) => {
           date.setUTCDate(date.getUTCDate() + 1)
         })
-        Assert.strictEquals(DateTime.toDateUtc(plusOne).toISOString(), "2024-07-01T12:00:00.000Z")
-        Assert.strictEquals(DateTime.toDate(plusOne).toISOString(), "2024-07-02T00:00:00.000Z")
+        strictEqual(DateTime.toDateUtc(plusOne).toISOString(), "2024-07-01T12:00:00.000Z")
+        strictEqual(DateTime.toDate(plusOne).toISOString(), "2024-07-02T00:00:00.000Z")
       }))
   })
 
@@ -66,17 +67,17 @@ describe("DateTime", () => {
         const now = yield* DateTime.now
         const tomorrow = DateTime.add(now, { days: 1 })
         const diff = DateTime.distance(now, tomorrow)
-        Assert.equals(diff, Duration.fromInputUnsafe("1 day"))
+        deepStrictEqual(diff, Duration.fromInputUnsafe("1 day"))
       }))
 
     it("clamps to the last valid day when changing months", () => {
       const jan = DateTime.makeUnsafe({ year: 2023, month: 1, day: 31 })
       let feb = DateTime.add(jan, { months: 1 })
-      Assert.strictEquals(feb.toJSON(), "2023-02-28T00:00:00.000Z")
+      strictEqual(feb.toJSON(), "2023-02-28T00:00:00.000Z")
 
       const mar = DateTime.makeUnsafe({ year: 2023, month: 3, day: 31 })
       feb = DateTime.subtract(mar, { months: 1 })
-      Assert.strictEquals(feb.toJSON(), "2023-02-28T00:00:00.000Z")
+      strictEqual(feb.toJSON(), "2023-02-28T00:00:00.000Z")
     })
 
     it.effect("preserves the named zone when adding calendar units across DST", () =>
@@ -86,14 +87,14 @@ describe("DateTime", () => {
           DateTime.withCurrentZoneNamed("Pacific/Auckland")
         )
         const future = DateTime.add(now, { months: 6 })
-        Assert.strictEquals(DateTime.toDateUtc(future).toISOString(), "2024-06-30T12:00:00.000Z")
-        Assert.strictEquals(DateTime.toDate(future).toISOString(), "2024-07-01T00:00:00.000Z")
+        strictEqual(DateTime.toDateUtc(future).toISOString(), "2024-06-30T12:00:00.000Z")
+        strictEqual(DateTime.toDate(future).toISOString(), "2024-07-01T00:00:00.000Z")
         const plusOne = DateTime.add(future, { days: 1 })
-        Assert.strictEquals(DateTime.toDateUtc(plusOne).toISOString(), "2024-07-01T12:00:00.000Z")
-        Assert.strictEquals(DateTime.toDate(plusOne).toISOString(), "2024-07-02T00:00:00.000Z")
+        strictEqual(DateTime.toDateUtc(plusOne).toISOString(), "2024-07-01T12:00:00.000Z")
+        strictEqual(DateTime.toDate(plusOne).toISOString(), "2024-07-02T00:00:00.000Z")
         const minusOne = DateTime.subtract(plusOne, { days: 1 })
-        Assert.strictEquals(DateTime.toDateUtc(minusOne).toISOString(), "2024-06-30T12:00:00.000Z")
-        Assert.strictEquals(DateTime.toDate(minusOne).toISOString(), "2024-07-01T00:00:00.000Z")
+        strictEqual(DateTime.toDateUtc(minusOne).toISOString(), "2024-06-30T12:00:00.000Z")
+        strictEqual(DateTime.toDate(minusOne).toISOString(), "2024-07-01T00:00:00.000Z")
       }))
 
     it.effect("leap years", () =>
@@ -102,11 +103,11 @@ describe("DateTime", () => {
         const now = DateTime.make({ year: 2024, month: 2, day: 29 })
         assertSomeIso(now, "2024-02-29T00:00:00.000Z")
         const future = Option.map(now, (value) => DateTime.add(value, { years: 1 }))
-        Assert.some(Option.map(future, DateTime.formatIso), "2025-02-28T00:00:00.000Z")
+        assertSome(Option.map(future, DateTime.formatIso), "2025-02-28T00:00:00.000Z")
       }))
 
     it("clips fractional time units separately", () => {
-      Assert.strictEquals(
+      strictEqual(
         DateTime.toEpochMillis(DateTime.add(DateTime.makeUnsafe(1000), { milliseconds: 0.5, seconds: 0.0005 })),
         1000
       )
@@ -116,26 +117,20 @@ describe("DateTime", () => {
       const secondOneThirty = DateTime.makeZonedUnsafe("2025-11-02T06:30:00.000Z", {
         timeZone: "America/New_York"
       })
-      Assert.strictEquals(
+      strictEqual(
         DateTime.formatIso(DateTime.add(secondOneThirty, { minutes: 1, seconds: 1, milliseconds: 1 })),
         "2025-11-02T06:31:01.001Z"
       )
-      Assert.strictEquals(
-        DateTime.formatIso(DateTime.subtract(secondOneThirty, { hours: 1 })),
-        "2025-11-02T05:30:00.000Z"
-      )
+      strictEqual(DateTime.formatIso(DateTime.subtract(secondOneThirty, { hours: 1 })), "2025-11-02T05:30:00.000Z")
     })
 
     it("adds elapsed hours before calendar days across DST", () => {
       const beforeGap = DateTime.makeZonedUnsafe("2025-03-08T17:00:00.000Z", {
         timeZone: "America/New_York"
       })
-      Assert.strictEquals(DateTime.formatIso(DateTime.add(beforeGap, { hours: 24 })), "2025-03-09T17:00:00.000Z")
-      Assert.strictEquals(DateTime.formatIso(DateTime.add(beforeGap, { days: 1 })), "2025-03-09T16:00:00.000Z")
-      Assert.strictEquals(
-        DateTime.formatIso(DateTime.add(beforeGap, { days: 1, hours: 24 })),
-        "2025-03-10T17:00:00.000Z"
-      )
+      strictEqual(DateTime.formatIso(DateTime.add(beforeGap, { hours: 24 })), "2025-03-09T17:00:00.000Z")
+      strictEqual(DateTime.formatIso(DateTime.add(beforeGap, { days: 1 })), "2025-03-09T16:00:00.000Z")
+      strictEqual(DateTime.formatIso(DateTime.add(beforeGap, { days: 1, hours: 24 })), "2025-03-10T17:00:00.000Z")
     })
   })
 
@@ -143,48 +138,48 @@ describe("DateTime", () => {
     const secondOneThirty = DateTime.makeZonedUnsafe("2025-11-02T06:30:15.250Z", {
       timeZone: "America/New_York"
     })
-    Assert.strictEquals(DateTime.formatIso(DateTime.startOf(secondOneThirty, "hour")), "2025-11-02T06:00:00.000Z")
-    Assert.strictEquals(DateTime.formatIso(DateTime.endOf(secondOneThirty, "second")), "2025-11-02T06:30:15.999Z")
-    Assert.strictEquals(DateTime.formatIso(DateTime.nearest(secondOneThirty, "minute")), "2025-11-02T06:30:00.000Z")
+    strictEqual(DateTime.formatIso(DateTime.startOf(secondOneThirty, "hour")), "2025-11-02T06:00:00.000Z")
+    strictEqual(DateTime.formatIso(DateTime.endOf(secondOneThirty, "second")), "2025-11-02T06:30:15.999Z")
+    strictEqual(DateTime.formatIso(DateTime.nearest(secondOneThirty, "minute")), "2025-11-02T06:30:00.000Z")
   })
 
   it("rounds calendar units to the whole day across DST", () => {
     const havanaNoon = DateTime.makeZonedUnsafe("2025-11-02T17:00:00.000Z", { timeZone: "America/Havana" })
-    Assert.strictEquals(DateTime.formatIso(DateTime.startOf(havanaNoon, "day")), "2025-11-02T04:00:00.000Z")
+    strictEqual(DateTime.formatIso(DateTime.startOf(havanaNoon, "day")), "2025-11-02T04:00:00.000Z")
     const santiagoNoon = DateTime.makeZonedUnsafe("2025-04-05T15:00:00.000Z", { timeZone: "America/Santiago" })
-    Assert.strictEquals(DateTime.formatIso(DateTime.endOf(santiagoNoon, "day")), "2025-04-06T03:59:59.999Z")
+    strictEqual(DateTime.formatIso(DateTime.endOf(santiagoNoon, "day")), "2025-04-06T03:59:59.999Z")
     const torontoNoon = DateTime.makeZonedUnsafe("1919-03-30T17:00:00.000Z", { timeZone: "America/Toronto" })
-    Assert.strictEquals(DateTime.formatIso(DateTime.endOf(torontoNoon, "day")), "1919-03-31T04:29:59.999Z")
+    strictEqual(DateTime.formatIso(DateTime.endOf(torontoNoon, "day")), "1919-03-31T04:29:59.999Z")
     const torontoLastHour = DateTime.makeZonedUnsafe("1919-03-31T04:15:00.000Z", { timeZone: "America/Toronto" })
-    Assert.strictEquals(DateTime.formatIso(DateTime.endOf(torontoLastHour, "hour")), "1919-03-31T04:29:59.999Z")
+    strictEqual(DateTime.formatIso(DateTime.endOf(torontoLastHour, "hour")), "1919-03-31T04:29:59.999Z")
     const stJohnsNoon = DateTime.makeZonedUnsafe("1919-05-05T17:00:00.000Z", { timeZone: "America/St_Johns" })
-    Assert.strictEquals(DateTime.formatIso(DateTime.endOf(stJohnsNoon, "day")), "1919-05-06T02:30:51.999Z")
+    strictEqual(DateTime.formatIso(DateTime.endOf(stJohnsNoon, "day")), "1919-05-06T02:30:51.999Z")
   })
 
   describe("endOf", () => {
     it("month", () => {
       const mar = DateTime.makeUnsafe("2024-03-15T12:00:00.000Z")
       const end = DateTime.endOf(mar, "month")
-      Assert.strictEquals(end.toJSON(), "2024-03-31T23:59:59.999Z")
+      strictEqual(end.toJSON(), "2024-03-31T23:59:59.999Z")
     })
 
     it("feb leap year", () => {
       const feb = DateTime.makeUnsafe("2024-02-15T12:00:00.000Z")
       const end = DateTime.endOf(feb, "month")
-      Assert.strictEquals(end.toJSON(), "2024-02-29T23:59:59.999Z")
+      strictEqual(end.toJSON(), "2024-02-29T23:59:59.999Z")
     })
 
     it("week", () => {
       const start = DateTime.makeUnsafe("2024-03-15T12:00:00.000Z")
       const end = DateTime.endOf(start, "week")
-      Assert.strictEquals(end.toJSON(), "2024-03-16T23:59:59.999Z")
-      Assert.strictEquals(DateTime.getPartUtc(end, "weekDay"), 6)
+      strictEqual(end.toJSON(), "2024-03-16T23:59:59.999Z")
+      strictEqual(DateTime.getPartUtc(end, "weekDay"), 6)
     })
 
     it("week last day", () => {
       const start = DateTime.makeUnsafe("2024-03-16T12:00:00.000Z")
       const end = DateTime.endOf(start, "week")
-      Assert.strictEquals(end.toJSON(), "2024-03-16T23:59:59.999Z")
+      strictEqual(end.toJSON(), "2024-03-16T23:59:59.999Z")
     })
 
     it("week with options", () => {
@@ -192,7 +187,7 @@ describe("DateTime", () => {
       const end = DateTime.endOf(start, "week", {
         weekStartsOn: 1
       })
-      Assert.strictEquals(end.toJSON(), "2024-03-17T23:59:59.999Z")
+      strictEqual(end.toJSON(), "2024-03-17T23:59:59.999Z")
     })
 
     it.effect("returns the zoned end of the month", () =>
@@ -202,8 +197,8 @@ describe("DateTime", () => {
           DateTime.withCurrentZoneNamed("Pacific/Auckland")
         )
         const future = DateTime.endOf(now, "month")
-        Assert.strictEquals(DateTime.toDateUtc(future).toISOString(), "2024-01-31T10:59:59.999Z")
-        Assert.strictEquals(DateTime.toDate(future).toISOString(), "2024-01-31T23:59:59.999Z")
+        strictEqual(DateTime.toDateUtc(future).toISOString(), "2024-01-31T10:59:59.999Z")
+        strictEqual(DateTime.toDate(future).toISOString(), "2024-01-31T23:59:59.999Z")
       }))
   })
 
@@ -211,7 +206,7 @@ describe("DateTime", () => {
     it("month", () => {
       const mar = DateTime.makeUnsafe("2024-03-15T12:00:00.000Z")
       const end = DateTime.startOf(mar, "month")
-      Assert.strictEquals(end.toJSON(), "2024-03-01T00:00:00.000Z")
+      strictEqual(end.toJSON(), "2024-03-01T00:00:00.000Z")
     })
 
     it("month duplicated", () => {
@@ -219,26 +214,26 @@ describe("DateTime", () => {
       const end = DateTime.startOf(mar, "month").pipe(
         DateTime.startOf("month")
       )
-      Assert.strictEquals(end.toJSON(), "2024-03-01T00:00:00.000Z")
+      strictEqual(end.toJSON(), "2024-03-01T00:00:00.000Z")
     })
 
     it("feb leap year", () => {
       const feb = DateTime.makeUnsafe("2024-02-15T12:00:00.000Z")
       const end = DateTime.startOf(feb, "month")
-      Assert.strictEquals(end.toJSON(), "2024-02-01T00:00:00.000Z")
+      strictEqual(end.toJSON(), "2024-02-01T00:00:00.000Z")
     })
 
     it("week", () => {
       const start = DateTime.makeUnsafe("2024-03-15T12:00:00.000Z")
       const end = DateTime.startOf(start, "week")
-      Assert.strictEquals(end.toJSON(), "2024-03-10T00:00:00.000Z")
-      Assert.strictEquals(DateTime.getPartUtc(end, "weekDay"), 0)
+      strictEqual(end.toJSON(), "2024-03-10T00:00:00.000Z")
+      strictEqual(DateTime.getPartUtc(end, "weekDay"), 0)
     })
 
     it("week first day", () => {
       const start = DateTime.makeUnsafe("2024-03-10T12:00:00.000Z")
       const end = DateTime.startOf(start, "week")
-      Assert.strictEquals(end.toJSON(), "2024-03-10T00:00:00.000Z")
+      strictEqual(end.toJSON(), "2024-03-10T00:00:00.000Z")
     })
 
     it("week with options", () => {
@@ -246,7 +241,7 @@ describe("DateTime", () => {
       const end = DateTime.startOf(start, "week", {
         weekStartsOn: 1
       })
-      Assert.strictEquals(end.toJSON(), "2024-03-11T00:00:00.000Z")
+      strictEqual(end.toJSON(), "2024-03-11T00:00:00.000Z")
     })
   })
 
@@ -254,25 +249,25 @@ describe("DateTime", () => {
     it("month up", () => {
       const mar = DateTime.makeUnsafe("2024-03-16T12:00:00.000Z")
       const end = DateTime.nearest(mar, "month")
-      Assert.strictEquals(end.toJSON(), "2024-04-01T00:00:00.000Z")
+      strictEqual(end.toJSON(), "2024-04-01T00:00:00.000Z")
     })
 
     it("month down", () => {
       const mar = DateTime.makeUnsafe("2024-03-16T11:00:00.000Z")
       const end = DateTime.nearest(mar, "month")
-      Assert.strictEquals(end.toJSON(), "2024-03-01T00:00:00.000Z")
+      strictEqual(end.toJSON(), "2024-03-01T00:00:00.000Z")
     })
 
     it("second up", () => {
       const mar = DateTime.makeUnsafe("2024-03-20T12:00:00.500Z")
       const end = DateTime.nearest(mar, "second")
-      Assert.strictEquals(end.toJSON(), "2024-03-20T12:00:01.000Z")
+      strictEqual(end.toJSON(), "2024-03-20T12:00:01.000Z")
     })
 
     it("second down", () => {
       const mar = DateTime.makeUnsafe("2024-03-20T12:00:00.400Z")
       const end = DateTime.nearest(mar, "second")
-      Assert.strictEquals(end.toJSON(), "2024-03-20T12:00:00.000Z")
+      strictEqual(end.toJSON(), "2024-03-20T12:00:00.000Z")
     })
   })
 
@@ -280,7 +275,7 @@ describe("DateTime", () => {
     it.effect("full", () =>
       Effect.gen(function*() {
         const now = yield* DateTime.now
-        Assert.strictEquals(
+        strictEqual(
           DateTime.format(now, {
             locale: "en-US",
             dateStyle: "full",
@@ -301,15 +296,17 @@ describe("DateTime", () => {
       const expected = ["12:34", "21:34", "18:19"]
       vi.stubEnv("TZ", "America/Los_Angeles")
       try {
-        Assert.equals(values.map(DateTime.format(options)), expected)
-        Assert.throws(() => DateTime.format(utc, { timeZone: null as any }), RangeError)
+        deepStrictEqual(values.map(DateTime.format(options)), expected)
+        throws(() => DateTime.format(utc, { timeZone: null as any }), (err) => {
+          assertTrue(err instanceof RangeError)
+        })
         // runtimes that reject fixed-offset time zones
         const DateTimeFormat = Intl.DateTimeFormat
         vi.spyOn(Intl, "DateTimeFormat").mockImplementation(function(locales, opts) {
           if (opts?.timeZone?.startsWith("+")) throw new RangeError("Invalid time zone")
           return new DateTimeFormat(locales, opts)
         })
-        Assert.equals(values.map(DateTime.format(options)), expected)
+        deepStrictEqual(values.map(DateTime.format(options)), expected)
       } finally {
         vi.restoreAllMocks()
         vi.unstubAllEnvs()
@@ -321,7 +318,7 @@ describe("DateTime", () => {
     it.effect("full", () =>
       Effect.gen(function*() {
         const now = yield* DateTime.now
-        Assert.strictEquals(
+        strictEqual(
           DateTime.formatUtc(now, {
             locale: "en-US",
             dateStyle: "full",
@@ -338,7 +335,7 @@ describe("DateTime", () => {
         const now = yield* DateTime.nowInCurrentZone.pipe(
           DateTime.withCurrentZoneNamed("Pacific/Auckland")
         )
-        Assert.strictEquals(
+        strictEqual(
           DateTime.format(now, {
             locale: "en-US",
             dateStyle: "full",
@@ -359,7 +356,7 @@ describe("DateTime", () => {
             timeStyle: "short"
           })
         )
-        Assert.strictEquals(formatted, "January 1, 1970 at 10:00 AM")
+        strictEqual(formatted, "January 1, 1970 at 10:00 AM")
       }))
   })
 
@@ -370,12 +367,12 @@ describe("DateTime", () => {
         month: 12,
         day: 25
       })
-      Assert.strictEquals(date.toJSON(), "2024-12-25T00:00:00.000Z")
+      strictEqual(date.toJSON(), "2024-12-25T00:00:00.000Z")
     })
 
     it("month is set correctly", () => {
       const date = DateTime.makeUnsafe({ year: 2024 })
-      Assert.strictEquals(date.toJSON(), "2024-01-01T00:00:00.000Z")
+      strictEqual(date.toJSON(), "2024-01-01T00:00:00.000Z")
     })
   })
 
@@ -383,7 +380,7 @@ describe("DateTime", () => {
     it("applies calendar parts without intermediate overflow", () => {
       const date = DateTime.makeUnsafe("2024-01-31T12:34:56.789Z")
       const updated = DateTime.setPartsUtc(date, { month: 2, day: 1 })
-      Assert.strictEquals(DateTime.formatIso(updated), "2024-02-01T12:34:56.789Z")
+      strictEqual(DateTime.formatIso(updated), "2024-02-01T12:34:56.789Z")
     })
 
     it("partial", () => {
@@ -392,13 +389,13 @@ describe("DateTime", () => {
         month: 12,
         day: 25
       })
-      Assert.strictEquals(date.toJSON(), "2024-12-25T00:00:00.000Z")
+      strictEqual(date.toJSON(), "2024-12-25T00:00:00.000Z")
 
       const updated = DateTime.setPartsUtc(date, {
         year: 2023,
         month: 1
       })
-      Assert.strictEquals(updated.toJSON(), "2023-01-25T00:00:00.000Z")
+      strictEqual(updated.toJSON(), "2023-01-25T00:00:00.000Z")
     })
 
     it("ignores time zones", () => {
@@ -407,13 +404,13 @@ describe("DateTime", () => {
         month: 12,
         day: 25
       }).pipe(DateTime.setZoneNamedUnsafe("Pacific/Auckland"))
-      Assert.strictEquals(date.toJSON(), "2024-12-25T00:00:00.000Z")
+      strictEqual(date.toJSON(), "2024-12-25T00:00:00.000Z")
 
       const updated = DateTime.setPartsUtc(date, {
         year: 2023,
         month: 1
       })
-      Assert.strictEquals(updated.toJSON(), "2023-01-25T00:00:00.000Z")
+      strictEqual(updated.toJSON(), "2023-01-25T00:00:00.000Z")
     })
   })
 
@@ -424,13 +421,13 @@ describe("DateTime", () => {
         month: 12,
         day: 25
       })
-      Assert.strictEquals(date.toJSON(), "2024-12-25T00:00:00.000Z")
+      strictEqual(date.toJSON(), "2024-12-25T00:00:00.000Z")
 
       const updated = DateTime.setParts(date, {
         year: 2023,
         month: 1
       })
-      Assert.strictEquals(updated.toJSON(), "2023-01-25T00:00:00.000Z")
+      strictEqual(updated.toJSON(), "2023-01-25T00:00:00.000Z")
     })
 
     it("accounts for time zone", () => {
@@ -439,56 +436,50 @@ describe("DateTime", () => {
         month: 12,
         day: 25
       }).pipe(DateTime.setZoneNamedUnsafe("Pacific/Auckland"))
-      Assert.strictEquals(date.toJSON(), "2024-12-25T00:00:00.000Z")
+      strictEqual(date.toJSON(), "2024-12-25T00:00:00.000Z")
 
       const updated = DateTime.setParts(date, {
         year: 2023,
         month: 6,
         hour: 12
       })
-      Assert.strictEquals(updated.toJSON(), "2023-06-25T00:00:00.000Z")
+      strictEqual(updated.toJSON(), "2023-06-25T00:00:00.000Z")
     })
 
     it("preserves valid offset across DST transitions", () => {
       const secondOneThirty = DateTime.makeZonedUnsafe("2025-11-02T06:30:15.250Z", {
         timeZone: "America/New_York"
       })
-      Assert.strictEquals(
+      strictEqual(
         DateTime.formatIso(DateTime.setParts(secondOneThirty, { second: 0, millisecond: 0 })),
         "2025-11-02T06:30:00.000Z"
       )
       const afterRepeated = DateTime.makeZonedUnsafe("2025-11-02T08:30:15.250Z", {
         timeZone: "America/New_York"
       })
-      Assert.strictEquals(DateTime.formatIso(DateTime.setParts(afterRepeated, { hour: 1 })), "2025-11-02T06:30:15.250Z")
-      Assert.strictEquals(
-        DateTime.formatIso(DateTime.setParts(secondOneThirty, { day: 1 })),
-        "2025-11-01T05:30:15.250Z"
-      )
+      strictEqual(DateTime.formatIso(DateTime.setParts(afterRepeated, { hour: 1 })), "2025-11-02T06:30:15.250Z")
+      strictEqual(DateTime.formatIso(DateTime.setParts(secondOneThirty, { day: 1 })), "2025-11-01T05:30:15.250Z")
       const afterGap = DateTime.makeZonedUnsafe("2025-03-10T06:30:15.250Z", {
         timeZone: "America/New_York"
       })
-      Assert.strictEquals(DateTime.formatIso(DateTime.setParts(afterGap, { day: 9 })), "2025-03-09T07:30:15.250Z")
+      strictEqual(DateTime.formatIso(DateTime.setParts(afterGap, { day: 9 })), "2025-03-09T07:30:15.250Z")
     })
   })
 
   describe("formatIso", () => {
     it("full", () => {
       const now = DateTime.makeUnsafe("2024-03-15T12:00:00.000Z")
-      Assert.strictEquals(DateTime.formatIso(now), "2024-03-15T12:00:00.000Z")
+      strictEqual(DateTime.formatIso(now), "2024-03-15T12:00:00.000Z")
     })
   })
 
   describe("formatIsoDate", () => {
     it("keeps the day for extended years", () => {
-      Assert.strictEquals(
-        DateTime.formatIsoDateUtc(DateTime.makeUnsafe("-000001-12-31T00:00:00.000Z")),
-        "-000001-12-31"
-      )
+      strictEqual(DateTime.formatIsoDateUtc(DateTime.makeUnsafe("-000001-12-31T00:00:00.000Z")), "-000001-12-31")
       const zoned = DateTime.makeZonedUnsafe("9999-12-31T23:30:00.000Z", {
         timeZone: DateTime.zoneMakeOffset(60 * 60 * 1000)
       })
-      Assert.strictEquals(DateTime.formatIsoDate(zoned), "+010000-01-01")
+      strictEqual(DateTime.formatIsoDate(zoned), "+010000-01-01")
     })
   })
 
@@ -498,7 +489,7 @@ describe("DateTime", () => {
         const now = yield* DateTime.nowInCurrentZone.pipe(
           DateTime.withCurrentZoneNamed("Pacific/Auckland")
         )
-        Assert.strictEquals(DateTime.formatIsoOffset(now), "1970-01-01T12:00:00.000+12:00")
+        strictEqual(DateTime.formatIsoOffset(now), "1970-01-01T12:00:00.000+12:00")
       }))
   })
 
@@ -506,7 +497,7 @@ describe("DateTime", () => {
     it.effect("correctly adds offset", () =>
       Effect.gen(function*() {
         const now = yield* DateTime.nowInCurrentZone
-        Assert.strictEquals(DateTime.formatIsoOffset(now), "1970-01-01T12:00:00.000+12:00")
+        strictEqual(DateTime.formatIsoOffset(now), "1970-01-01T12:00:00.000+12:00")
       }).pipe(
         Effect.provide(DateTime.layerCurrentZoneNamed("Pacific/Auckland"))
       ))
@@ -518,33 +509,33 @@ describe("DateTime", () => {
         timeZone: "Pacific/Auckland",
         adjustForTimeZone: true
       }).pipe(DateTime.removeTime)
-      Assert.strictEquals(dt.toJSON(), "2024-01-01T00:00:00.000Z")
+      strictEqual(dt.toJSON(), "2024-01-01T00:00:00.000Z")
     })
   })
 
   describe("toEpochSeconds", () => {
     it("returns epoch seconds", () => {
       const dt = DateTime.makeUnsafe("2024-01-01T00:00:00Z")
-      Assert.strictEquals(DateTime.toEpochSeconds(dt), 1704067200)
+      strictEqual(DateTime.toEpochSeconds(dt), 1704067200)
     })
 
     it("floors to nearest second", () => {
       const dt = DateTime.makeUnsafe("2024-01-01T00:00:00.999Z")
-      Assert.strictEquals(DateTime.toEpochSeconds(dt), 1704067200)
+      strictEqual(DateTime.toEpochSeconds(dt), 1704067200)
     })
   })
 
   describe("fromEpochSeconds", () => {
     it("creates DateTime from epoch seconds", () => {
       const dt = DateTime.fromEpochSeconds(1704067200)
-      Assert.strictEquals(dt.toJSON(), "2024-01-01T00:00:00.000Z")
+      strictEqual(dt.toJSON(), "2024-01-01T00:00:00.000Z")
     })
 
     it("roundtrips with toEpochSeconds", () => {
       const original = DateTime.makeUnsafe("2024-06-15T12:30:00Z")
       const seconds = DateTime.toEpochSeconds(original)
       const restored = DateTime.fromEpochSeconds(seconds)
-      Assert.strictEquals(DateTime.toEpochSeconds(restored), seconds)
+      strictEqual(DateTime.toEpochSeconds(restored), seconds)
     })
   })
 
@@ -552,21 +543,21 @@ describe("DateTime", () => {
     it.effect("parses an instant with an offset and IANA zone", () =>
       Effect.gen(function*() {
         const dt = DateTime.makeZonedFromString("2024-07-21T20:12:34.112546348+12:00[Pacific/Auckland]")
-        Assert.some(Option.map(dt, (value) => value.toJSON()), "2024-07-21T08:12:34.112Z")
+        assertSome(Option.map(dt, (value) => value.toJSON()), "2024-07-21T08:12:34.112Z")
       }))
 
     it.effect("parses an offset-only string as an Offset zone", () =>
       Effect.gen(function*() {
         const dt = DateTime.makeZonedFromString("2024-07-21T20:12:34.112546348+12:00")
-        Assert.some(Option.map(dt, (value) => value.zone._tag), "Offset")
-        Assert.some(Option.map(dt, (value) => value.toJSON()), "2024-07-21T08:12:34.112Z")
+        assertSome(Option.map(dt, (value) => value.zone._tag), "Offset")
+        assertSome(Option.map(dt, (value) => value.toJSON()), "2024-07-21T08:12:34.112Z")
       }))
 
     it.effect("parses a UTC offset-only string as an Offset zone", () =>
       Effect.gen(function*() {
         const dt = DateTime.makeZonedFromString("2024-07-21T20:12:34.112546348+00:00")
-        Assert.some(Option.map(dt, (value) => value.zone._tag), "Offset")
-        Assert.some(Option.map(dt, (value) => value.toJSON()), "2024-07-21T20:12:34.112Z")
+        assertSome(Option.map(dt, (value) => value.zone._tag), "Offset")
+        assertSome(Option.map(dt, (value) => value.toJSON()), "2024-07-21T20:12:34.112Z")
       }))
 
     it.effect("roundtrips a bracketed IANA zone string", () =>
@@ -575,34 +566,34 @@ describe("DateTime", () => {
           DateTime.makeZonedFromString("2024-07-21T20:12:34.112546348+12:00[Pacific/Auckland]"),
           (d) => DateTime.makeZonedFromString(DateTime.formatIsoZoned(d))
         )
-        Assert.some(Option.map(dt, (value) => DateTime.zoneToString(value.zone)), "Pacific/Auckland")
-        Assert.some(Option.map(dt, (value) => value.toJSON()), "2024-07-21T08:12:34.112Z")
+        assertSome(Option.map(dt, (value) => DateTime.zoneToString(value.zone)), "Pacific/Auckland")
+        assertSome(Option.map(dt, (value) => value.toJSON()), "2024-07-21T08:12:34.112Z")
       }))
 
     it.effect("parses a compact offset without colon", () =>
       Effect.gen(function*() {
         const dt = DateTime.makeZonedFromString("2024-07-21T20:12:34.112+0530")
-        Assert.some(Option.map(dt, (value) => value.zone._tag), "Offset")
-        Assert.some(Option.map(dt, (value) => value.toJSON()), "2024-07-21T14:42:34.112Z")
+        assertSome(Option.map(dt, (value) => value.zone._tag), "Offset")
+        assertSome(Option.map(dt, (value) => value.toJSON()), "2024-07-21T14:42:34.112Z")
       }))
   })
 
   it("parts equality", () => {
     const d1 = DateTime.makeUnsafe("2025-01-01")
     const d2 = DateTime.makeUnsafe("2025-01-01")
-    Assert.equals(d1, d2)
+    deepStrictEqual(d1, d2)
     DateTime.toPartsUtc(d2)
-    Assert.equals(d1, d2)
+    deepStrictEqual(d1, d2)
   })
 
   it("makeZonedUnsafe uses the host offset when no options are given", { concurrent: false }, () => {
     vi.stubEnv("TZ", "America/New_York")
     try {
-      Assert.equals(
+      deepStrictEqual(
         DateTime.makeZonedUnsafe(new Date("2026-01-27T17:14:06.000Z")).zone,
         DateTime.zoneMakeOffset(-5 * 60 * 60 * 1000)
       )
-      Assert.equals(
+      deepStrictEqual(
         DateTime.makeZonedUnsafe(new Date("2026-07-27T17:14:06.000Z")).zone,
         DateTime.zoneMakeOffset(-4 * 60 * 60 * 1000)
       )
@@ -613,25 +604,25 @@ describe("DateTime", () => {
 
   it("accepts GMT as a named timezone", () => {
     const dt = DateTime.makeZonedUnsafe("2024-01-01T00:00:00Z", { timeZone: "GMT" })
-    Assert.strictEquals(dt.toJSON(), "2024-01-01T00:00:00.000Z")
-    Assert.strictEquals(dt.zone._tag, "Named")
+    strictEqual(dt.toJSON(), "2024-01-01T00:00:00.000Z")
+    strictEqual(dt.zone._tag, "Named")
   })
 
   describe("zoneFromString", () => {
     it("parses GMT as a Named zone", () => {
-      Assert.some(Option.map(DateTime.zoneFromString("GMT"), (zone) => zone._tag), "Named")
-      Assert.some(DateTime.zoneFromString("GMT+05:30"), DateTime.zoneMakeOffset(5.5 * 60 * 60 * 1000))
+      assertSome(Option.map(DateTime.zoneFromString("GMT"), (zone) => zone._tag), "Named")
+      assertSome(DateTime.zoneFromString("GMT+05:30"), DateTime.zoneMakeOffset(5.5 * 60 * 60 * 1000))
     })
 
     it("parses a compact offset without colon", () => {
-      Assert.some(DateTime.zoneFromString("+0530"), DateTime.zoneMakeOffset(5.5 * 60 * 60 * 1000))
-      Assert.some(DateTime.zoneFromString("-0530"), DateTime.zoneMakeOffset(-5.5 * 60 * 60 * 1000))
+      assertSome(DateTime.zoneFromString("+0530"), DateTime.zoneMakeOffset(5.5 * 60 * 60 * 1000))
+      assertSome(DateTime.zoneFromString("-0530"), DateTime.zoneMakeOffset(-5.5 * 60 * 60 * 1000))
     })
 
     it("rejects out-of-range and malformed numeric offsets", () => {
-      Assert.some(DateTime.zoneFromString("+23:59"), DateTime.zoneMakeOffset((23 * 60 + 59) * 60 * 1000))
+      assertSome(DateTime.zoneFromString("+23:59"), DateTime.zoneMakeOffset((23 * 60 + 59) * 60 * 1000))
       for (const zone of ["+24:00", "+05:60", "+foo+03:00", "+05", "GMT+0"]) {
-        Assert.isNone(DateTime.zoneFromString(zone))
+        assertNone(DateTime.zoneFromString(zone))
       }
     })
   })
@@ -639,13 +630,13 @@ describe("DateTime", () => {
   describe("zoneMakeNamed", () => {
     it("keeps the name of a renamed zone", () => {
       for (const name of ["Europe/Kiev", "Europe/Kyiv", "Europe/Kiev", "Europe/Kyiv"]) {
-        Assert.strictEquals(DateTime.zoneToString(DateTime.zoneMakeNamedUnsafe(name)), name)
+        strictEqual(DateTime.zoneToString(DateTime.zoneMakeNamedUnsafe(name)), name)
       }
-      Assert.strictEquals(
+      strictEqual(
         DateTime.formatIsoZoned(DateTime.makeZonedUnsafe("2024-01-01T00:00:00Z", { timeZone: "Europe/Kyiv" })),
         "2024-01-01T02:00:00.000+02:00[Europe/Kyiv]"
       )
-      Assert.strictEquals(DateTime.zoneToString(DateTime.zoneMakeNamedUnsafe("europe/london")), "Europe/London")
+      strictEqual(DateTime.zoneToString(DateTime.zoneMakeNamedUnsafe("europe/london")), "Europe/London")
     })
 
     const mapsRenamedZones =
@@ -655,8 +646,8 @@ describe("DateTime", () => {
     it.runIf(mapsRenamedZones)("treats a renamed zone and its old name as equal", () => {
       const kyiv = DateTime.zoneMakeNamedUnsafe("Europe/Kyiv")
       const kiev = DateTime.zoneMakeNamedUnsafe("Europe/Kiev")
-      Assert.isTrue(Equal.equals(kyiv, kiev))
-      Assert.strictEquals(Hash.hash(kyiv), Hash.hash(kiev))
+      assertTrue(Equal.equals(kyiv, kiev))
+      strictEqual(Hash.hash(kyiv), Hash.hash(kiev))
     })
 
     it("treats a zone from an older copy of effect as equal", () => {
@@ -674,9 +665,9 @@ describe("DateTime", () => {
           return DateTime.isTimeZoneNamed(that) && this.id === that.id
         }
       }
-      Assert.isTrue(Equal.equals(older, zone))
-      Assert.isTrue(Equal.equals(zone, older))
-      Assert.strictEquals(Hash.hash(zone), Hash.hash(older))
+      assertTrue(Equal.equals(older, zone))
+      assertTrue(Equal.equals(zone, older))
+      strictEqual(Hash.hash(zone), Hash.hash(older))
     })
   })
 
@@ -684,7 +675,7 @@ describe("DateTime", () => {
     it.effect("with a Utc", () =>
       Effect.gen(function*() {
         const dt = DateTime.makeUnsafe("2024-01-01T01:00:00Z")
-        Assert.strictEquals(dt.toJSON(), "2024-01-01T01:00:00.000Z")
+        strictEqual(dt.toJSON(), "2024-01-01T01:00:00.000Z")
       }))
 
     it.effect("with a Zoned", () =>
@@ -693,7 +684,7 @@ describe("DateTime", () => {
           timeZone: "Pacific/Auckland",
           adjustForTimeZone: true
         })
-        Assert.strictEquals(dt.toJSON(), "2023-12-31T12:00:00.000Z")
+        strictEqual(dt.toJSON(), "2023-12-31T12:00:00.000Z")
       }))
   })
 
@@ -703,14 +694,14 @@ describe("DateTime", () => {
         timeZone: "Europe/London"
       })
 
-      Assert.strictEquals(DateTime.toDate(zoned).toISOString(), "2024-07-01T13:00:00.000Z")
-      Assert.strictEquals(DateTime.toDateUtc(zoned).toISOString(), "2024-07-01T12:00:00.000Z")
+      strictEqual(DateTime.toDate(zoned).toISOString(), "2024-07-01T13:00:00.000Z")
+      strictEqual(DateTime.toDateUtc(zoned).toISOString(), "2024-07-01T12:00:00.000Z")
     })
 
     it("preserves year zero and BCE years in a named zone", () => {
       for (const iso of ["0000-01-01T12:34:56.789Z", "-000001-01-01T12:34:56.789Z"]) {
         const zoned = DateTime.makeZonedUnsafe(iso, { timeZone: "UTC" })
-        Assert.strictEquals(DateTime.toDate(zoned).toISOString(), iso)
+        strictEqual(DateTime.toDate(zoned).toISOString(), iso)
       }
     })
   })
@@ -727,8 +718,8 @@ describe("DateTime", () => {
       const zoned = DateTime.makeZonedUnsafe(utc, { timeZone: "Europe/London" })
       populate(utc)
       populate(zoned)
-      Assert.equals(Object.keys(utc), ["epochMilliseconds"])
-      Assert.equals(Object.keys(zoned), ["epochMilliseconds", "zone"])
+      deepStrictEqual(Object.keys(utc), ["epochMilliseconds"])
+      deepStrictEqual(Object.keys(zoned), ["epochMilliseconds", "zone"])
     })
 
     it("stay out of the enumerable shape when written through the public fields", () => {
@@ -740,9 +731,9 @@ describe("DateTime", () => {
       zoned.partsUtc = parts
       populate(utc)
       populate(zoned)
-      Assert.strictEquals(DateTime.toPartsUtc(zoned), parts)
-      Assert.equals(Object.keys(utc), ["epochMilliseconds"])
-      Assert.equals(Object.keys(zoned), ["epochMilliseconds", "zone"])
+      strictEqual(DateTime.toPartsUtc(zoned), parts)
+      deepStrictEqual(Object.keys(utc), ["epochMilliseconds"])
+      deepStrictEqual(Object.keys(zoned), ["epochMilliseconds", "zone"])
     })
 
     it("work on non-extensible instances", () => {
@@ -753,29 +744,26 @@ describe("DateTime", () => {
       utc.partsUtc = undefined
       zoned.partsUtc = written
       const parts = { millisecond: 0, second: 0, minute: 0, day: 1, weekDay: 1, month: 7, year: 2024 }
-      Assert.equals(DateTime.toPartsUtc(utc), { ...parts, hour: 12 })
-      Assert.equals(DateTime.toPartsUtc(frozen), { ...parts, hour: 12 })
-      Assert.equals(DateTime.toParts(zoned), { ...parts, hour: 13 })
-      Assert.strictEquals(DateTime.toParts(zoned), DateTime.toParts(zoned))
-      Assert.strictEquals(DateTime.toPartsUtc(zoned), written)
+      deepStrictEqual(DateTime.toPartsUtc(utc), { ...parts, hour: 12 })
+      deepStrictEqual(DateTime.toPartsUtc(frozen), { ...parts, hour: 12 })
+      deepStrictEqual(DateTime.toParts(zoned), { ...parts, hour: 13 })
+      strictEqual(DateTime.toParts(zoned), DateTime.toParts(zoned))
+      strictEqual(DateTime.toPartsUtc(zoned), written)
     })
 
     it("carry populated UTC parts over when zoned", () => {
       const utc = DateTime.makeUnsafe("2024-07-01T12:00:00Z")
       const parts = DateTime.toPartsUtc(utc)
-      Assert.strictEquals(
-        DateTime.toPartsUtc(DateTime.setZone(utc, DateTime.zoneMakeNamedUnsafe("Europe/London"))),
-        parts
-      )
+      strictEqual(DateTime.toPartsUtc(DateTime.setZone(utc, DateTime.zoneMakeNamedUnsafe("Europe/London"))), parts)
     })
 
     it("do not affect equality with a fresh instance", () => {
       const make = () => DateTime.makeZonedUnsafe("2024-07-01T12:00:00Z", { timeZone: "Europe/London" })
       const populated = make()
       populate(populated)
-      Assert.isTrue(Equal.equals(populated, make()))
-      Assert.strictEquals(Hash.hash(populated), Hash.hash(make()))
-      Assert.equals(populated, make())
+      assertTrue(Equal.equals(populated, make()))
+      strictEqual(Hash.hash(populated), Hash.hash(make()))
+      deepStrictEqual(populated, make())
     })
   })
 
@@ -784,26 +772,26 @@ describe("DateTime", () => {
       Effect.gen(function*() {
         yield* setTo2024NZ
         const now = yield* DateTime.nowAsDate
-        Assert.equals(now, new Date("2023-12-31T11:00:00.000Z"))
+        deepStrictEqual(now, new Date("2023-12-31T11:00:00.000Z"))
       }))
   })
 
   describe("make", () => {
     it("rejects invalid object instants", () => {
-      Assert.isNone(DateTime.make({ epochMilliseconds: NaN }))
-      Assert.isNone(DateTime.make({ epochMilliseconds: 8_640_000_000_000_001 }))
+      assertNone(DateTime.make({ epochMilliseconds: NaN }))
+      assertNone(DateTime.make({ epochMilliseconds: 8_640_000_000_000_001 }))
     })
   })
 
   describe("makeUnsafe", () => {
     it("throws for invalid object instants", () => {
-      Assert.throws(() => DateTime.makeUnsafe({ epochMilliseconds: NaN }))
-      Assert.throws(() => DateTime.makeUnsafe({ epochMilliseconds: 8_640_000_000_000_001 }))
+      throws(() => DateTime.makeUnsafe({ epochMilliseconds: NaN }))
+      throws(() => DateTime.makeUnsafe({ epochMilliseconds: 8_640_000_000_000_001 }))
     })
 
     it("treats strings without zone info as UTC", () => {
       const dt = DateTime.makeUnsafe("2024-01-01 01:00:00")
-      Assert.strictEquals(dt.toJSON(), "2024-01-01T01:00:00.000Z")
+      strictEqual(dt.toJSON(), "2024-01-01T01:00:00.000Z")
     })
 
     it.each([
@@ -813,8 +801,8 @@ describe("DateTime", () => {
     ])("reads zoneless %s as UTC", { concurrent: false }, (input, expected) => {
       vi.stubEnv("TZ", "America/New_York")
       try {
-        Assert.strictEquals(new Date("2026-01-27T17:14:06.000Z").getTimezoneOffset(), 300)
-        Assert.equals(
+        strictEqual(new Date("2026-01-27T17:14:06.000Z").getTimezoneOffset(), 300)
+        deepStrictEqual(
           [DateTime.makeUnsafe(input).toJSON(), Option.map(DateTime.make(input), DateTime.formatIso)],
           [expected, Option.some(expected)]
         )
@@ -825,22 +813,22 @@ describe("DateTime", () => {
 
     it("does not append Z to strings ending with Z", () => {
       const dt = DateTime.makeUnsafe("2026-01-27T17:14:06.000Z")
-      Assert.strictEquals(dt.toJSON(), "2026-01-27T17:14:06.000Z")
+      strictEqual(dt.toJSON(), "2026-01-27T17:14:06.000Z")
     })
 
     it("does not append Z to strings with explicit offset", () => {
       const dt = DateTime.makeUnsafe("2020-02-01T11:17:00+1100")
-      Assert.strictEquals(dt.toJSON(), "2020-02-01T00:17:00.000Z")
+      strictEqual(dt.toJSON(), "2020-02-01T00:17:00.000Z")
     })
 
     it("preserves a GMT offset before the year", () => {
       const dt = DateTime.makeUnsafe("Jan 15 12:00 GMT-0500 2024")
-      Assert.strictEquals(dt.toJSON(), "2024-01-15T17:00:00.000Z")
+      strictEqual(dt.toJSON(), "2024-01-15T17:00:00.000Z")
     })
 
     it("does not append Z to strings containing GMT", () => {
       const dt = DateTime.makeUnsafe("Tue, 27 Jan 2026 17:14:06 GMT")
-      Assert.strictEquals(dt.toJSON(), "2026-01-27T17:14:06.000Z")
+      strictEqual(dt.toJSON(), "2026-01-27T17:14:06.000Z")
     })
 
     it.each([
@@ -850,7 +838,7 @@ describe("DateTime", () => {
       ["Sat, 01 Jun 2024 10:00:00 UT", "2024-06-01T10:00:00.000Z"],
       ["June 1, 2024 10:00 est", "2024-06-01T15:00:00.000Z"]
     ])("accepts trailing zone designators in any case: %s", (input, expected) => {
-      Assert.strictEquals(DateTime.makeUnsafe(input).toJSON(), expected)
+      strictEqual(DateTime.makeUnsafe(input).toJSON(), expected)
       assertSomeIso(DateTime.make(input), expected)
     })
 
@@ -865,7 +853,7 @@ describe("DateTime", () => {
       ["2024-01-01 ", "2024-01-01T00:00:00.000Z"],
       ["01-01-2024 (note)", "2024-01-01T00:00:00.000Z"]
     ])("preserves zone interpretation before comments or whitespace: %s", (input, expected) => {
-      Assert.strictEquals(DateTime.makeUnsafe(input).toJSON(), expected)
+      strictEqual(DateTime.makeUnsafe(input).toJSON(), expected)
     })
   })
 
@@ -1335,7 +1323,7 @@ describe("DateTime", () => {
         })
 
         if (expectedResults.reject === "REJECT") {
-          Assert.isNone(rejectResult)
+          assertNone(rejectResult)
         } else {
           assertSomeIso(rejectResult, expectedResults.reject)
         }

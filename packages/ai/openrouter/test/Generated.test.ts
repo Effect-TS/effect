@@ -1,15 +1,15 @@
 import { Generated, OpenRouterClient, OpenRouterLanguageModel } from "@effect/ai-openrouter"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
+import { deepStrictEqual } from "@effect/vitest/utils"
 import { Effect, Schema, Stream } from "effect"
 import { type AiError, LanguageModel, type Response, Tool, Toolkit } from "effect/ai"
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
-import { Assert } from "effect/testing"
 
 describe("Generated", () => {
   it("preserves composed reasoning options", () => {
     const reasoning = { effort: "high", enabled: true } as const
 
-    Assert.equals(Schema.decodeUnknownSync(Generated.ReasoningConfig)(reasoning), reasoning)
+    deepStrictEqual(Schema.decodeUnknownSync(Generated.ReasoningConfig)(reasoning), reasoning)
   })
 
   it("preserves alignment calls in response error metadata", () => {
@@ -17,7 +17,7 @@ describe("Generated", () => {
       alignment: { calls: [{ call: 1, outcome: "unavailable", reason: "evaluator_error" }] }
     } as const
 
-    Assert.equals(Schema.decodeUnknownSync(Generated.OpenResponsesErrorMetadata)(metadata), metadata)
+    deepStrictEqual(Schema.decodeUnknownSync(Generated.OpenResponsesErrorMetadata)(metadata), metadata)
   })
 
   it.effect("sends audio transcriptions as JSON with structured provider options", () =>
@@ -35,12 +35,12 @@ describe("Generated", () => {
       const client = Generated.make(
         HttpClient.make((request) => {
           requests++
-          Assert.strictEquals(request.method, "POST")
-          Assert.strictEquals(request.url, "https://openrouter.ai/api/v1/audio/transcriptions")
-          Assert.strictEquals(request.headers["content-type"], "application/json")
-          Assert.strictEquals(request.body._tag, "Uint8Array")
+          assert.strictEqual(request.method, "POST")
+          assert.strictEqual(request.url, "https://openrouter.ai/api/v1/audio/transcriptions")
+          assert.strictEqual(request.headers["content-type"], "application/json")
+          assert.strictEqual(request.body._tag, "Uint8Array")
           if (request.body._tag === "Uint8Array") {
-            Assert.equals(JSON.parse(new TextDecoder().decode(request.body.body)), payload)
+            deepStrictEqual(JSON.parse(new TextDecoder().decode(request.body.body)), payload)
           }
           return Effect.succeed(HttpClientResponse.fromWeb(
             request,
@@ -48,8 +48,8 @@ describe("Generated", () => {
           ))
         }).pipe(HttpClient.mapRequest(HttpClientRequest.prependUrl("https://openrouter.ai/api/v1")))
       )
-      Assert.equals(yield* client.createAudioTranscriptions({ payload }), response)
-      Assert.strictEquals(requests, 1)
+      deepStrictEqual(yield* client.createAudioTranscriptions({ payload }), response)
+      assert.strictEqual(requests, 1)
     }))
 
   it("decodes nullable generation statistics", () => {
@@ -103,7 +103,7 @@ describe("Generated", () => {
       }
     }
 
-    Assert.equals(Schema.decodeUnknownSync(Generated.GetGeneration200)(response), response)
+    deepStrictEqual(Schema.decodeUnknownSync(Generated.GetGeneration200)(response), response)
   })
 
   it("preserves streamed usage cost fields", () => {
@@ -119,7 +119,7 @@ describe("Generated", () => {
       }
     }
 
-    Assert.equals(Schema.decodeUnknownSync(Generated.ChatUsage)(usage), usage)
+    deepStrictEqual(Schema.decodeUnknownSync(Generated.ChatUsage)(usage), usage)
   })
 
   for (
@@ -197,11 +197,11 @@ describe("Generated", () => {
           )
         )
 
-        Assert.equals(
+        deepStrictEqual(
           parts.filter((part) => part.type === "tool-call").map((part) => part.name),
           tool ? ["ProbeTool"] : []
         )
-        Assert.equals(parts.filter((part) => part.type === "finish").map((part) => part.reason), [reason])
+        deepStrictEqual(parts.filter((part) => part.type === "finish").map((part) => part.reason), [reason])
       }))
   }
 })

@@ -1,12 +1,11 @@
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem"
 import * as NodePath from "@effect/platform-node/NodePath"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { clearPrefixSuite } from "effect-test/persistence/KeyValueStoreTest"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Layer from "effect/Layer"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
-import { Assert } from "effect/testing"
 
 const platformLayer = Layer.merge(NodeFileSystem.layer, NodePath.layer)
 
@@ -43,18 +42,18 @@ describe("KeyValueStore / layerFileSystem", () => {
 
           for (const [method, operation] of operations) {
             const error = yield* Effect.flip(operation)
-            Assert.instanceOf(error, KeyValueStore.KeyValueStoreError)
-            Assert.strictEquals(error.method, method)
-            Assert.strictEquals(error.key, key)
+            assert.instanceOf(error, KeyValueStore.KeyValueStoreError)
+            assert.strictEqual(error.method, method)
+            assert.strictEqual(error.key, key)
           }
         }
       }).pipe(
         Effect.provide(KeyValueStore.layerFileSystem(directory).pipe(Layer.provide(platformLayer)))
       )
 
-      Assert.isTrue(yield* fs.exists(directory))
-      Assert.equals(yield* fs.readDirectory(directory), [])
-      Assert.strictEquals(yield* fs.readFileString(sibling), "sibling")
+      assert.isTrue(yield* fs.exists(directory))
+      assert.deepStrictEqual(yield* fs.readDirectory(directory), [])
+      assert.strictEqual(yield* fs.readFileString(sibling), "sibling")
     }).pipe(
       Effect.provide(NodeFileSystem.layer)
     ))
@@ -69,7 +68,7 @@ describe("KeyValueStore / layerFileSystem", () => {
         yield* store.set("/foo/bar", "1")
         yield* store.set("a b%", "2")
 
-        Assert.equals([...(yield* store.keys)].sort(), ["/foo/bar", "a b%"])
+        assert.deepStrictEqual([...(yield* store.keys)].sort(), ["/foo/bar", "a b%"])
       }).pipe(
         Effect.provide(KeyValueStore.layerFileSystem(directory).pipe(Layer.provide(platformLayer)))
       )
@@ -98,7 +97,7 @@ describe("KeyValueStore / layerFileSystem", () => {
       yield* Effect.gen(function*() {
         const store = yield* KeyValueStore.KeyValueStore
         yield* store.set("bom", value)
-        Assert.strictEquals(yield* store.get("bom"), value)
+        assert.strictEqual(yield* store.get("bom"), value)
       }).pipe(
         Effect.provide(KeyValueStore.layerFileSystem(directory).pipe(Layer.provide(platformLayer)))
       )

@@ -1,4 +1,5 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
+import { assertExitFailure, assertFailure, assertTrue } from "@effect/vitest/utils"
 import { Cause, Data, Deferred, pipe, Ref } from "effect"
 import * as Arr from "effect/Array"
 import * as Channel from "effect/Channel"
@@ -13,7 +14,6 @@ import * as Result from "effect/Result"
 import * as Schedule from "effect/Schedule"
 import * as Scheduler from "effect/Scheduler"
 import * as Stream from "effect/Stream"
-import { Assert } from "effect/testing"
 
 describe("Channel", () => {
   describe("repetition", () => {
@@ -31,7 +31,7 @@ describe("Channel", () => {
           const ops = (n: number) => countOps(stream.pipe(Stream.take(n), Stream.runDrain))
           const small = yield* ops(1_000)
           const large = yield* ops(2_000)
-          Assert.lessThan(large / small, 2.5)
+          assert.isBelow(large / small, 2.5)
         }))
     }
 
@@ -50,8 +50,8 @@ describe("Channel", () => {
         )
         const result = yield* Channel.runCollect(Channel.retry(flaky, schedule))
         events.push("run completed")
-        Assert.equals(result, [1])
-        Assert.equals(events, ["second attempt", "schedule finalizer", "run completed"])
+        assert.deepStrictEqual(result, [1])
+        assert.deepStrictEqual(events, ["second attempt", "schedule finalizer", "run completed"])
       }))
   })
 
@@ -73,7 +73,7 @@ describe("Channel", () => {
           Stream.take(1),
           Stream.runDrain
         )
-        Assert.strictEquals(finalized, true)
+        assert.strictEqual(finalized, true)
       }))
 
     for (
@@ -86,7 +86,7 @@ describe("Channel", () => {
             Effect.timeout("500 millis"),
             Effect.exit
           )
-          Assert.equals(exit, Exit.fail("setup failed"))
+          assert.deepStrictEqual(exit, Exit.fail("setup failed"))
         }))
     }
 
@@ -95,7 +95,7 @@ describe("Channel", () => {
         const result = yield* Channel.empty.pipe(
           Channel.runCollect
         )
-        Assert.equals(result, [])
+        assert.deepStrictEqual(result, [])
       }))
 
     it.effect("succeed", () =>
@@ -103,7 +103,7 @@ describe("Channel", () => {
         const result = yield* Channel.succeed(1).pipe(
           Channel.runCollect
         )
-        Assert.equals(result, [1])
+        assert.deepStrictEqual(result, [1])
       }))
 
     it.effect("sync", () =>
@@ -111,7 +111,7 @@ describe("Channel", () => {
         const result = yield* Channel.sync(() => 1).pipe(
           Channel.runCollect
         )
-        Assert.equals(result, [1])
+        assert.deepStrictEqual(result, [1])
       }))
 
     it.effect("end", () =>
@@ -123,7 +123,7 @@ describe("Channel", () => {
           }),
           Channel.runDrain
         )
-        Assert.strictEquals(result, 42)
+        assert.strictEqual(result, 42)
       }))
 
     it.effect("endSync", () =>
@@ -135,21 +135,21 @@ describe("Channel", () => {
           }),
           Channel.runDrain
         )
-        Assert.strictEquals(result, 42)
+        assert.strictEqual(result, 42)
       }))
 
     it.effect("fromArray", () =>
       Effect.gen(function*() {
         const array = [0, 1, 2, 3, 4]
         const result = yield* Channel.runCollect(Channel.fromArray(array))
-        Assert.equals(result, array)
+        assert.deepStrictEqual(result, array)
       }))
 
     it.effect("fromChunk", () =>
       Effect.gen(function*() {
         const chunk = Chunk.fromArrayUnsafe([0, 1, 2, 3, 4])
         const result = yield* Channel.runCollect(Channel.fromChunk(chunk))
-        Assert.equals(result, Chunk.toArray(chunk))
+        assert.deepStrictEqual(result, Chunk.toArray(chunk))
       }))
 
     it.effect("fromIterator", () =>
@@ -162,7 +162,7 @@ describe("Channel", () => {
               : { done: false, value: this.n++ }
           }
         })).pipe(Channel.runCollect)
-        Assert.equals(result, [0, 1, 2, 3, 4])
+        assert.deepStrictEqual(result, [0, 1, 2, 3, 4])
       }))
 
     it.effect("fromIteratorArray", () =>
@@ -177,7 +177,7 @@ describe("Channel", () => {
         const result = yield* Channel.runCollect(
           Channel.fromIteratorArray(() => fibonacci(), 3)
         )
-        Assert.equals(result, [[0, 1, 1], [2, 3]])
+        assert.deepStrictEqual(result, [[0, 1, 1], [2, 3]])
       }))
 
     it.effect("fromIteratorArray - normalizes the chunk size", () =>
@@ -187,7 +187,7 @@ describe("Channel", () => {
             [1, 2, 3][Symbol.iterator](), chunkSize).pipe(
               Channel.runCollect
             ))
-        Assert.equals(results, [
+        assert.deepStrictEqual(results, [
           [[1], [2], [3]],
           [[1], [2], [3]],
           [[1], [2], [3]],
@@ -199,7 +199,7 @@ describe("Channel", () => {
       Effect.gen(function*() {
         const set = new Set([1, 1, 2, 3])
         const result = yield* Channel.runCollect(Channel.fromIterable(set))
-        Assert.equals(result, [1, 2, 3])
+        assert.deepStrictEqual(result, [1, 2, 3])
       }))
 
     it.effect("fromIterableArray", () =>
@@ -207,15 +207,15 @@ describe("Channel", () => {
         const numbers = [1, 2, 3, 4, 5]
         const result = yield* Channel.runCollect(Channel.fromIterableArray(numbers))
         const resultChunked = yield* Channel.runCollect(Channel.fromIterableArray(numbers, 4))
-        Assert.equals(result, [[1, 2, 3, 4, 5]])
-        Assert.equals(resultChunked, [[1, 2, 3, 4], [5]])
+        assert.deepStrictEqual(result, [[1, 2, 3, 4, 5]])
+        assert.deepStrictEqual(resultChunked, [[1, 2, 3, 4], [5]])
       }))
 
     it.effect("fromIterableArray - normalizes the chunk size", () =>
       Effect.gen(function*() {
         const results = yield* Effect.forEach([Number.NaN, 0, 2.9], (chunkSize) =>
           Channel.runCollect(Channel.fromIterableArray([1, 2, 3], chunkSize)))
-        Assert.equals(results, [
+        assert.deepStrictEqual(results, [
           [[1], [2], [3]],
           [[1], [2], [3]],
           [[1, 2], [3]]
@@ -236,7 +236,7 @@ describe("Channel", () => {
           onError: (error) => error
         }).pipe(Channel.runCollect)
 
-        Assert.equals(result, [[1], [2]])
+        assert.deepStrictEqual(result, [[1], [2]])
       }))
 
     it.effect("fromReadableStream - surfaces cancellation failures and releases the lock", () =>
@@ -259,8 +259,8 @@ describe("Channel", () => {
           Effect.exit
         )
 
-        Assert.exitFailure(exit, Cause.combine(Cause.die("downstream failed"), Cause.die(error)))
-        Assert.isFalse(readable.locked)
+        assertExitFailure(exit, Cause.combine(Cause.die("downstream failed"), Cause.die(error)))
+        assert.isFalse(readable.locked)
       }))
 
     it.effect("fromTransformStream - surfaces write-side errors through the read side", () =>
@@ -281,7 +281,7 @@ describe("Channel", () => {
           Effect.exit
         )
 
-        Assert.exitFailure(exit, Cause.fail(error))
+        assertExitFailure(exit, Cause.fail(error))
       }))
 
     it.effect("fromTransformStream - preserves upstream errors while a read is pending", () =>
@@ -296,7 +296,7 @@ describe("Channel", () => {
           Effect.exit
         )
 
-        Assert.exitFailure(exit, Cause.fail("upstream failed"))
+        assertExitFailure(exit, Cause.fail("upstream failed"))
       }))
 
     it.effect("acquireRelease", () =>
@@ -307,8 +307,8 @@ describe("Channel", () => {
           Ref.set(acquired, true),
           () => Ref.set(released, true)
         ).pipe(Channel.runDrain)
-        Assert.isTrue(yield* Ref.get(acquired))
-        Assert.isTrue(yield* Ref.get(released))
+        assert.isTrue(yield* Ref.get(acquired))
+        assert.isTrue(yield* Ref.get(released))
       }))
 
     it.effect("acquireUseRelease releases resource when interrupted during acquisition", () =>
@@ -333,8 +333,8 @@ describe("Channel", () => {
         yield* Effect.forkChild(Fiber.interrupt(fiber), { startImmediately: true })
         yield* Deferred.succeed(gate, undefined)
         const exit = yield* Fiber.await(fiber)
-        Assert.isTrue(Exit.hasInterrupts(exit))
-        Assert.equals(released, [1])
+        assert.isTrue(Exit.hasInterrupts(exit))
+        assert.deepStrictEqual(released, [1])
       }))
 
     it.effect("acquireUseRelease combines usage and release failures", () =>
@@ -344,7 +344,7 @@ describe("Channel", () => {
           () => Channel.fail("usage failure"),
           () => Effect.die("release failure")
         ).pipe(Channel.runDrain, Effect.exit)
-        Assert.equals(
+        assert.deepStrictEqual(
           result,
           Exit.failCause(Cause.combine(Cause.die("usage failure"), Cause.die("release failure")))
         )
@@ -357,7 +357,7 @@ describe("Channel", () => {
           () => Channel.succeed(1),
           () => Effect.die("release failure")
         ).pipe(Channel.runDrain, Effect.exit)
-        Assert.equals(result, Exit.die("release failure"))
+        assert.deepStrictEqual(result, Exit.die("release failure"))
       }))
 
     it.effect("acquireUseRelease releases before Done under toPullScoped when ending on its own", () =>
@@ -377,9 +377,9 @@ describe("Channel", () => {
           ),
           yield* Effect.scope
         )
-        Assert.strictEquals(yield* pull, 1)
-        Assert.equals(yield* Effect.exit(pull), Exit.fail(Cause.Done()))
-        Assert.equals(log, ["acquire", "release"])
+        assert.strictEqual(yield* pull, 1)
+        assert.deepStrictEqual(yield* Effect.exit(pull), Exit.fail(Cause.Done()))
+        assert.deepStrictEqual(log, ["acquire", "release"])
       }))
   })
 
@@ -391,7 +391,7 @@ describe("Channel", () => {
           Channel.runDrain
         )
 
-        Assert.strictEquals(result, "done")
+        assert.strictEqual(result, "done")
       }))
 
     it.effect("mkUint8Array", () =>
@@ -403,7 +403,7 @@ describe("Channel", () => {
           ] as const
         ).pipe(Channel.mkUint8Array)
 
-        Assert.equals(bytes, new Uint8Array([1, 2, 3, 4, 5]))
+        assert.deepStrictEqual(bytes, new Uint8Array([1, 2, 3, 4, 5]))
       }))
   })
 
@@ -414,7 +414,7 @@ describe("Channel", () => {
           Channel.map((n) => n + 1),
           Channel.runCollect
         )
-        Assert.equals(result, [2, 3, 4])
+        assert.deepStrictEqual(result, [2, 3, 4])
       }))
 
     it.effect("mapEffect interrupts the running effect when the channel is interrupted", () =>
@@ -435,7 +435,7 @@ describe("Channel", () => {
           Effect.forkChild
         )
         yield* Fiber.interrupt(fiber).pipe(latch.whenOpen)
-        Assert.isTrue(interrupted)
+        assert.isTrue(interrupted)
       }))
 
     it.effect("mapEffect - interrupts pending tasks on failure", () =>
@@ -473,8 +473,8 @@ describe("Channel", () => {
           Channel.runDrain,
           Effect.exit
         )
-        Assert.strictEquals(interrupts, 2)
-        Assert.equals(result, Exit.fail("boom"))
+        assert.strictEqual(interrupts, 2)
+        assert.deepStrictEqual(result, Exit.fail("boom"))
       }))
   })
 
@@ -486,7 +486,7 @@ describe("Channel", () => {
           Channel.filterMap(filter),
           Channel.runCollect
         )
-        Assert.equals(result, [4, 8])
+        assert.deepStrictEqual(result, [4, 8])
       }))
 
     it.effect("filterMapEffect with FilterEffect", () =>
@@ -496,7 +496,7 @@ describe("Channel", () => {
           Channel.filterMapEffect(filter),
           Channel.runCollect
         )
-        Assert.equals(result, [4, 5])
+        assert.deepStrictEqual(result, [4, 5])
       }))
   })
 
@@ -512,7 +512,7 @@ describe("Channel", () => {
           Channel.pipeTo(Channel.decodeText()),
           Channel.runCollect
         )
-        Assert.strictEquals(result.flat().join(""), "a🌍b")
+        assert.strictEqual(result.flat().join(""), "a🌍b")
       }))
 
     it.effect("decodeText decodes a truncated character at the end of the input", () =>
@@ -521,7 +521,7 @@ describe("Channel", () => {
           Channel.pipeTo(Channel.decodeText()),
           Channel.runCollect
         )
-        Assert.strictEquals(result.flat().join(""), "\uFFFD")
+        assert.strictEqual(result.flat().join(""), "\uFFFD")
       }))
 
     it.effect("decodeText dies on a truncated final character with fatal enabled", () =>
@@ -531,7 +531,7 @@ describe("Channel", () => {
           Channel.runCollect,
           Effect.exit
         )
-        Assert.isTrue(Exit.hasDies(exit))
+        assert.isTrue(Exit.hasDies(exit))
       }))
   })
 
@@ -546,7 +546,7 @@ describe("Channel", () => {
         Effect.gen(function*() {
           const inner = Channel.acquireRelease(Effect.succeed(1), () => Effect.die("release failure"))
           const result = yield* flatten(inner).pipe(Channel.runCollect, Effect.exit)
-          Assert.equals(result, Exit.die("release failure"))
+          assert.deepStrictEqual(result, Exit.die("release failure"))
         }))
 
       it.effect(`${kind} combines inner usage and release failures`, () =>
@@ -555,7 +555,7 @@ describe("Channel", () => {
             Channel.mapEffect(() => Effect.fail("usage failure"))
           )
           const result = yield* flatten(inner).pipe(Channel.runCollect, Effect.exit)
-          Assert.equals(
+          assert.deepStrictEqual(
             result,
             Exit.failCause(Cause.combine(Cause.fail("usage failure"), Cause.die("release failure")))
           )
@@ -579,7 +579,7 @@ describe("Channel", () => {
         yield* latch.await
         yield* Queue.offerAll(rightQueue, [3, 4])
         const result = yield* Fiber.join(fiber)
-        Assert.equals(result, [1, 2])
+        assert.deepStrictEqual(result, [1, 2])
       }))
 
     it.effect("merge - interrupts right side if halt strategy is set to 'left'", () =>
@@ -599,7 +599,7 @@ describe("Channel", () => {
         yield* latch.await
         yield* Queue.offerAll(rightQueue, [3, 4])
         const result = yield* Fiber.join(fiber)
-        Assert.equals(result, [1, 2])
+        assert.deepStrictEqual(result, [1, 2])
       }))
 
     it.effect("merge - interrupts losing side if halt strategy is set to 'either'", () =>
@@ -609,7 +609,7 @@ describe("Channel", () => {
         const result = yield* Channel.merge(left, right, {
           haltStrategy: "either"
         }).pipe(Channel.runCollect)
-        Assert.equals(result, [1])
+        assert.deepStrictEqual(result, [1])
       }))
 
     it.effect("merge - waits for both sides if halt strategy is set to 'both'", () =>
@@ -619,7 +619,7 @@ describe("Channel", () => {
         const result = yield* Channel.merge(left, right, {
           haltStrategy: "both"
         }).pipe(Channel.runCollect)
-        Assert.equals(result, [1, 2])
+        assert.deepStrictEqual(result, [1, 2])
       }))
 
     it.live("merge - propagates a finalizer defect after the other side completes", () =>
@@ -630,7 +630,7 @@ describe("Channel", () => {
           Effect.timeout("500 millis"),
           Effect.exit
         )
-        Assert.equals(result, Exit.die("release defect"))
+        assert.deepStrictEqual(result, Exit.die("release defect"))
       }))
 
     it.effect("merge - prioritizes failure", () =>
@@ -641,7 +641,7 @@ describe("Channel", () => {
           Channel.runCollect,
           Effect.exit
         )
-        Assert.equals(result, Exit.fail("boom"))
+        assert.deepStrictEqual(result, Exit.fail("boom"))
       }))
   })
 
@@ -652,7 +652,7 @@ describe("Channel", () => {
           Channel.switchMap((n) => n === 3 ? Channel.empty : Channel.never),
           Channel.runDrain
         )
-        Assert.isUndefined(result)
+        assert.isUndefined(result)
       }))
   })
 
@@ -676,7 +676,7 @@ describe("Channel", () => {
         )
         yield* Fiber.await(fiber)
         const result = yield* Ref.get(interrupted)
-        Assert.isTrue(result)
+        assertTrue(result)
       }))
 
     it.effect("interruptWhen - propagates errors", () =>
@@ -687,7 +687,7 @@ describe("Channel", () => {
         )
         yield* Deferred.fail(deferred, "fail")
         const result = yield* Effect.result(Channel.runDrain(channel))
-        Assert.failure(result, "fail")
+        assertFailure(result, "fail")
       }))
   })
 
@@ -728,8 +728,8 @@ describe("Channel", () => {
           Channel.runCollect,
           Effect.exit
         )
-        Assert.equals(recovered, [defect])
-        Assert.exitFailure(failed, Cause.fail("failure"))
+        assert.deepStrictEqual(recovered, [defect])
+        assertExitFailure(failed, Cause.fail("failure"))
       }))
 
     it.effect("catchIf with refinement", () =>
@@ -746,7 +746,7 @@ describe("Channel", () => {
           Channel.runCollect,
           Effect.exit
         )
-        Assert.exitFailure(exit, Cause.fail(new ValidationError({ field: "email" })))
+        assertExitFailure(exit, Cause.fail(new ValidationError({ field: "email" })))
       }))
 
     it.effect("catchIf with predicate", () =>
@@ -755,7 +755,7 @@ describe("Channel", () => {
           Channel.catchIf((error) => error === "boom", (error) => Channel.succeed(`recovered: ${error}`)),
           Channel.runCollect
         )
-        Assert.equals(result, ["recovered: boom"])
+        assert.deepStrictEqual(result, ["recovered: boom"])
       }))
 
     it.effect("catchFilter with Filter", () =>
@@ -769,7 +769,7 @@ describe("Channel", () => {
           Channel.catchFilter(filter, (error) => Channel.succeed(`recovered: ${error}`)),
           Channel.runCollect
         )
-        Assert.equals(result, ["recovered: boom"])
+        assert.deepStrictEqual(result, ["recovered: boom"])
       }))
 
     it.effect("catchCauseFilter with Filter", () =>
@@ -781,7 +781,7 @@ describe("Channel", () => {
           ),
           Channel.runCollect
         )
-        Assert.equals(result, ["recovered: boom"])
+        assert.deepStrictEqual(result, ["recovered: boom"])
       }))
 
     it.effect("catchTag orElse", () =>
@@ -797,7 +797,7 @@ describe("Channel", () => {
           () => Channel.succeed("fallback")
         )
           .pipe(Channel.runCollect)
-        Assert.equals(result, ["fallback"])
+        assert.deepStrictEqual(result, ["fallback"])
       }))
 
     it.effect("catchReason orElse", () =>
@@ -813,7 +813,7 @@ describe("Channel", () => {
           ),
           Channel.runCollect
         )
-        Assert.equals(result, ["quota: 100"])
+        assert.deepStrictEqual(result, ["quota: 100"])
       }))
 
     it.effect("catchReason ignores non-matching parent tag", () =>
@@ -829,7 +829,7 @@ describe("Channel", () => {
           Channel.runCollect,
           Effect.exit
         )
-        Assert.exitFailure(exit, Cause.fail(error))
+        assertExitFailure(exit, Cause.fail(error))
       }))
 
     it.effect("catchReasons orElse", () =>
@@ -846,7 +846,7 @@ describe("Channel", () => {
           ),
           Channel.runCollect
         )
-        Assert.equals(result, ["fallback: RateLimitError"])
+        assert.deepStrictEqual(result, ["fallback: RateLimitError"])
       }))
   })
 
@@ -887,14 +887,14 @@ describe("Channel", () => {
             Channel.runDrain,
             Effect.exit
           )
-          Assert.equals(reasonsOf(failAndDie), [["Die", error], ["Die", defect]], name)
+          assert.deepStrictEqual(reasonsOf(failAndDie), [["Die", error], ["Die", defect]], name)
 
           const failInterruptAndDie = yield* recover(failWith(
             Cause.makeFailReason(error),
             Cause.makeInterruptReason(1),
             Cause.makeDieReason(defect)
           )).pipe(Channel.runDrain, Effect.exit)
-          Assert.equals(
+          assert.deepStrictEqual(
             reasonsOf(failInterruptAndDie),
             [["Die", error], ["Interrupt", 1], ["Die", defect]],
             name
@@ -909,7 +909,7 @@ describe("Channel", () => {
             Channel.runDrain,
             Effect.exit
           )
-          Assert.isExitSuccess(exit, name)
+          assert.isTrue(Exit.isSuccess(exit), name)
         }
       }))
 
@@ -920,7 +920,7 @@ describe("Channel", () => {
           Cause.makeInterruptReason(1),
           Cause.makeDieReason(defect)
         ).pipe(Channel.mapError(() => "mapped"), Channel.runDrain, Effect.exit)
-        Assert.equals(reasonsOf(exit), [["Fail", "mapped"], ["Interrupt", 1], ["Die", defect]])
+        assert.deepStrictEqual(reasonsOf(exit), [["Fail", "mapped"], ["Interrupt", 1], ["Die", defect]])
       }))
   })
 
@@ -949,7 +949,7 @@ describe("Channel", () => {
           Channel.runDrain,
           Effect.exit
         )
-        Assert.exitFailure(exit, Cause.fail(reason))
+        assertExitFailure(exit, Cause.fail(reason))
       }))
 
     it.effect("extracts second reason type", () =>
@@ -960,7 +960,7 @@ describe("Channel", () => {
           Channel.runDrain,
           Effect.exit
         )
-        Assert.exitFailure(exit, Cause.fail(reason))
+        assertExitFailure(exit, Cause.fail(reason))
       }))
 
     it.effect("preserves other errors", () =>
@@ -971,7 +971,7 @@ describe("Channel", () => {
           Channel.runDrain,
           Effect.exit
         )
-        Assert.exitFailure(exit, Cause.fail(error))
+        assertExitFailure(exit, Cause.fail(error))
       }))
   })
 })

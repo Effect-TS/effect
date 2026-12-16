@@ -2,11 +2,10 @@
 import type * as Ast from "@effect/graphql-generator/internal/Ast"
 import * as Validate from "@effect/graphql-generator/internal/Validate"
 import * as NodeServices from "@effect/platform-node/NodeServices"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
 import type { GraphQL } from "effect/graphql"
 import { renderSlices } from "effect/internal/graphql"
-import { Assert } from "effect/testing"
 import { parseOrThrow, source } from "./utils/ast.ts"
 import { assertNoErrors, generateTasks, importGenerated, taskSchemaSdl } from "./utils/generator.ts"
 import { readSdl } from "./utils/model.ts"
@@ -46,8 +45,8 @@ describe("Generator document templates", () => {
   it.effect("joining the template gives the printed document", () =>
     Effect.gen(function*() {
       const Board = yield* importBoard
-      Assert.defined(Board.template)
-      Assert.strictEquals(
+      assert.isDefined(Board.template)
+      assert.strictEqual(
         Board.document,
         "query Board($first:Int!=5$taskId:ID!$withDue:Boolean!=false$withTasks:Boolean!){tasks(first:$first)@include(if:$withTasks){...TaskCore...TaskDue}current:task(id:$taskId){...TaskDue}}fragment TaskCore on Task{id title}fragment TaskDue on Task{estimate@include(if:$withDue)...TaskCore}"
       )
@@ -56,17 +55,17 @@ describe("Generator document templates", () => {
   it.effect("two slices render a valid document with renamed variables and per-slice fragments", () =>
     Effect.gen(function*() {
       const Board = yield* importBoard
-      Assert.ok(Board.template !== undefined)
+      assert(Board.template !== undefined)
       const text = renderSlices("query", "Board", Board.template, ["_0_", "_1_"])
       const document = parseOrThrow(text)
-      Assert.equals(
+      assert.deepStrictEqual(
         Validate.validate(readSdl(taskSchemaSdl), [{ source: source(text), document }]).map(({ message }) => message),
         []
       )
 
       const [operation, ...fragments] = document.definitions
-      Assert.ok(operation?._tag === "OperationDefinition")
-      Assert.equals(operation.variableDefinitions.map((v) => v.variable.name.value), [
+      assert(operation?._tag === "OperationDefinition")
+      assert.deepStrictEqual(operation.variableDefinitions.map((v) => v.variable.name.value), [
         "_0_first",
         "_0_taskId",
         "_0_withDue",
@@ -76,11 +75,11 @@ describe("Generator document templates", () => {
         "_1_withDue",
         "_1_withTasks"
       ])
-      Assert.equals(
+      assert.deepStrictEqual(
         operation.selectionSet.selections.map((s) => s._tag === "Field" ? s.alias?.value : s._tag),
         ["_0_tasks", "_0_current", "_1_tasks", "_1_current"]
       )
-      Assert.equals(
+      assert.deepStrictEqual(
         fragments.map((f) => (f as Ast.FragmentDefinition).name.value),
         ["TaskCore", "_0_TaskDue", "_1_TaskDue"]
       )
@@ -94,10 +93,10 @@ describe("Generator document templates", () => {
       })
       assertNoErrors(generated)
       const { Cached } = yield* importGenerated(generated, "src/cached.graphql.ts")
-      Assert.ok(Cached.template !== undefined)
-      Assert.strictEquals(Cached.document, "query Cached($ttl:Int!)@cached(ttl:$ttl){tasks{id}}")
-      Assert.includes(
-        Assert.throws(() => renderSlices("query", "Cached", Cached.template, ["_0_", "_1_"]), Error).message,
+      assert(Cached.template !== undefined)
+      assert.strictEqual(Cached.document, "query Cached($ttl:Int!)@cached(ttl:$ttl){tasks{id}}")
+      assert.throws(
+        () => renderSlices("query", "Cached", Cached.template, ["_0_", "_1_"]),
         "Cannot render slices of operation Cached: its operation directives reference variables"
       )
     }).pipe(Effect.provide(NodeServices.layer)))
@@ -121,10 +120,10 @@ describe("Generator document templates", () => {
       ) {
         const operation = module[name] as GraphQL.Any
         const template = operation.template
-        Assert.ok(template !== undefined)
-        Assert.strictEquals(operation.document, expected)
-        Assert.includes(
-          Assert.throws(() => renderSlices("query", name, template, ["_0_", "_1_"]), Error).message,
+        assert(template !== undefined)
+        assert.strictEqual(operation.document, expected)
+        assert.throws(
+          () => renderSlices("query", name, template, ["_0_", "_1_"]),
           `Cannot render slices of operation ${name}: it has a fragment spread or inline fragment at the root`
         )
       }
@@ -141,11 +140,8 @@ describe("Generator document templates", () => {
       })
       assertNoErrors(generated)
       const { Collide } = yield* importGenerated(generated, "src/collide.graphql.ts")
-      Assert.ok(Collide.template !== undefined)
-      Assert.match(
-        Assert.throws(() => renderSlices("query", "Collide", Collide.template, ["_0_", "_1_"]), Error).message,
-        /fragment _0_F/
-      )
+      assert(Collide.template !== undefined)
+      assert.throws(() => renderSlices("query", "Collide", Collide.template, ["_0_", "_1_"]), /fragment _0_F/)
     }).pipe(Effect.provide(NodeServices.layer)))
 
   it.effect("slicing preserves dollar-name literals and renames fragments with transitive variable references", () =>
@@ -162,17 +158,17 @@ describe("Generator document templates", () => {
       })
       assertNoErrors(generated)
       const { Literal } = yield* importGenerated(generated, "src/literal.graphql.ts")
-      Assert.ok(Literal.template !== undefined)
-      Assert.strictEquals(
+      assert(Literal.template !== undefined)
+      assert.strictEqual(
         Literal.document,
         "query Literal($taskId:ID!=\"$taskId\"$show:Boolean!){task(id:$taskId){...Wrapper}literal:task(id:\"$taskId\"){id}}fragment Wrapper on Task{...Details}fragment Details on Task{title@include(if:$show)}"
       )
       const text = renderSlices("query", "Literal", Literal.template, ["_0_", "_1_"])
-      Assert.strictEquals(
+      assert.strictEqual(
         text,
         "query Literal($_0_taskId:ID!=\"$taskId\"$_0_show:Boolean!$_1_taskId:ID!=\"$taskId\"$_1_show:Boolean!){_0_task:task(id:$_0_taskId){..._0_Wrapper}_0_literal:task(id:\"$taskId\"){id}_1_task:task(id:$_1_taskId){..._1_Wrapper}_1_literal:task(id:\"$taskId\"){id}}fragment _0_Wrapper on Task{..._0_Details}fragment _1_Wrapper on Task{..._1_Details}fragment _0_Details on Task{title@include(if:$_0_show)}fragment _1_Details on Task{title@include(if:$_1_show)}"
       )
-      Assert.equals(
+      assert.deepStrictEqual(
         Validate.validate(readSdl(taskSchemaSdl), [{ source: source(text), document: parseOrThrow(text) }])
           .map(({ message }) => message),
         []

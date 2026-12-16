@@ -8,9 +8,8 @@ import {
   loadSingletonState,
   rememberSingletonName
 } from "@effect/platform-cloudflare/internal/singletonStorage"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Deferred, Effect } from "effect"
-import { Assert } from "effect/testing"
 
 class FakeSql {
   readonly statements: Array<string> = []
@@ -83,11 +82,11 @@ describe("Singleton", () => {
     const alarm = new FakeAlarm()
     ensureSingletonStorage(sql.sql)
     rememberSingletonName(sql.sql, "Singleton/recovery")
-    Assert.isTrue(beginSingletonWake(sql.sql, 50))
+    assert.isTrue(beginSingletonWake(sql.sql, 50))
 
     return Effect.gen(function*() {
       const pending = loadSingletonState(sql.sql)
-      Assert.equals(pending, { name: "Singleton/recovery", wakeAt: 50 })
+      assert.deepStrictEqual(pending, { name: "Singleton/recovery", wakeAt: 50 })
       yield* armAlarm(alarm as unknown as EntityAlarm, pending.wakeAt!)
 
       let runs = 0
@@ -99,10 +98,10 @@ describe("Singleton", () => {
       })
       yield* Effect.promise(() => runtime.runAlarm())
 
-      Assert.strictEquals(runs, 1)
-      Assert.equals(alarm.setCalls, [50])
-      Assert.strictEquals(alarm.current, null)
-      Assert.equals(loadSingletonState(sql.sql), { name: "Singleton/recovery", wakeAt: undefined })
+      assert.strictEqual(runs, 1)
+      assert.deepStrictEqual(alarm.setCalls, [50])
+      assert.strictEqual(alarm.current, null)
+      assert.deepStrictEqual(loadSingletonState(sql.sql), { name: "Singleton/recovery", wakeAt: undefined })
     })
   })
 
@@ -114,7 +113,7 @@ describe("Singleton", () => {
       // Cloudflare consumes an alarm when it fires, then runs the handler.
       const fireAlarm = (runtime: ReturnType<typeof makeSingletonRuntime>) =>
         Effect.promise(() => {
-          Assert.notNull(alarm.current, "No alarm is armed to wake the singleton")
+          assert.isNotNull(alarm.current, "No alarm is armed to wake the singleton")
           now = Math.max(now, alarm.current!)
           alarm.current = null
           return runtime.runAlarm()
@@ -129,12 +128,12 @@ describe("Singleton", () => {
       })
       void gated.wake()
       yield* Deferred.await(started)
-      Assert.notNull(alarm.current, "The wake armed no watchdog")
-      Assert.greaterThan(alarm.current!, now)
+      assert.isNotNull(alarm.current, "The wake armed no watchdog")
+      assert.isAbove(alarm.current!, now)
 
       yield* fireAlarm(gated)
-      Assert.notNull(alarm.current, "The alarm fired during the run left no watchdog armed")
-      Assert.greaterThan(alarm.current!, now)
+      assert.isNotNull(alarm.current, "The alarm fired during the run left no watchdog armed")
+      assert.isAbove(alarm.current!, now)
 
       // Isolate loss: the gated run is gone and a fresh runtime handles the alarm.
       let runs = 0
@@ -148,7 +147,7 @@ describe("Singleton", () => {
       })
       yield* fireAlarm(recovered)
 
-      Assert.strictEquals(runs, 1)
-      Assert.strictEquals(loadSingletonState(sql.sql).wakeAt, undefined)
+      assert.strictEqual(runs, 1)
+      assert.strictEqual(loadSingletonState(sql.sql).wakeAt, undefined)
     }))
 })

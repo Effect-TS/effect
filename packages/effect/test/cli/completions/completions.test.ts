@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest"
+import { assert, describe, expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Layer, Path, Stdio } from "effect"
 import { Argument, CliConfig, Command, Flag, GlobalFlag } from "effect/cli"
 import * as Completions from "effect/cli/Completions"
@@ -8,7 +8,7 @@ import * as Fish from "effect/cli/internal/completions/fish"
 import * as PowerShell from "effect/cli/internal/completions/powershell"
 import * as Zsh from "effect/cli/internal/completions/zsh"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
-import { Assert, TestConsole, TestTerminal } from "effect/testing"
+import { TestConsole, TestTerminal } from "effect/testing"
 import { execFileSync, spawnSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -244,33 +244,33 @@ describe("Bash completions", () => {
     }
     const script = Bash.generate("tool", descriptor)
 
-    Assert.includes(script, `for ((i = _command_index + 1; i < cword; i++)); do`)
-    Assert.includes(script, `--verbose|-v|--no-verbose) ;;`)
-    Assert.includes(script, `--format|-f) _skip_next=1 ;;`)
-    Assert.includes(script, `--format=*|-f=*) ;;`)
-    Assert.includes(script, `0)\n      _tool--choices "$cur" "$_comp_word" 'one'`)
-    Assert.includes(script, `1)\n      _tool--choices "$cur" "$_comp_word" 'two'`)
+    assert.include(script, `for ((i = _command_index + 1; i < cword; i++)); do`)
+    assert.include(script, `--verbose|-v|--no-verbose) ;;`)
+    assert.include(script, `--format|-f) _skip_next=1 ;;`)
+    assert.include(script, `--format=*|-f=*) ;;`)
+    assert.include(script, `0)\n      _tool--choices "$cur" "$_comp_word" 'one'`)
+    assert.include(script, `1)\n      _tool--choices "$cur" "$_comp_word" 'two'`)
   })
 
   it("generates completion function for root command", () => {
     const desc = fromCommand(simpleCmd)
     const script = Bash.generate("greet", desc)
-    Assert.includes(script, "_greet()")
-    Assert.includes(script, "complete -F _greet greet")
-    Assert.includes(script, `_init_completion -n "$COMP_WORDBREAKS" || return`)
+    assert.include(script, "_greet()")
+    assert.include(script, "complete -F _greet greet")
+    assert.include(script, `_init_completion -n "$COMP_WORDBREAKS" || return`)
   })
 
   it("includes subcommand names in word list", () => {
     const desc = fromCommand(withSubcommands)
     const script = Bash.generate("server", desc)
-    Assert.includes(script, "start)")
-    Assert.includes(script, "stop)")
+    assert.include(script, "start)")
+    assert.include(script, "stop)")
   })
 
   it("does not dispatch subcommands from flag values", () => {
     const desc = fromCommand(withSubcommands)
     const script = Bash.generate("server", desc)
-    Assert.includes(
+    assert.include(
       script,
       `for ((i = _command_index + 1; i < cword; i++)); do
     if (( _skip_next )); then
@@ -287,40 +287,40 @@ describe("Bash completions", () => {
   it("includes long flag names with -- prefix", () => {
     const desc = fromCommand(simpleCmd)
     const script = Bash.generate("greet", desc)
-    Assert.includes(script, "--loud")
-    Assert.includes(script, "--times")
+    assert.include(script, "--loud")
+    assert.include(script, "--times")
   })
 
   it("includes short flag aliases", () => {
     const desc = fromCommand(simpleCmd)
     const script = Bash.generate("greet", desc)
-    Assert.includes(script, "-l")
+    assert.include(script, "-l")
   })
 
   it("generates --no-<flag> for boolean flags", () => {
     const desc = fromCommand(simpleCmd)
     const script = Bash.generate("greet", desc)
-    Assert.includes(script, "--no-loud")
+    assert.include(script, "--no-loud")
   })
 
   it.skipIf(!hasReadline)("completes paths containing spaces as one argument", () => {
-    Assert.equals(replayBashCompletion("process --input report\\ d"), ["--input", "report data.txt"])
-    Assert.equals(replayBashCompletion("process --output-dir pro"), ["--output-dir", "project files"])
+    assert.deepStrictEqual(replayBashCompletion("process --input report\\ d"), ["--input", "report data.txt"])
+    assert.deepStrictEqual(replayBashCompletion("process --output-dir pro"), ["--output-dir", "project files"])
   })
 
   it.skipIf(!hasReadline)("keeps an expandable or quoted directory as typed", () => {
-    Assert.equals(replayBashCompletion("process --input $HOME/report\\ d"), ["--input", "~/report data.txt"])
-    Assert.equals(replayBashCompletion(`process --input "./"rep`), ["--input", "./report"])
+    assert.deepStrictEqual(replayBashCompletion("process --input $HOME/report\\ d"), ["--input", "~/report data.txt"])
+    assert.deepStrictEqual(replayBashCompletion(`process --input "./"rep`), ["--input", "./report"])
   })
 
   it.skipIf(!hasReadline)("completes subcommand names containing a colon", () => {
-    Assert.equals(replayBashCompletion("tool test:u", fromCommand(withColonSubcommand)), ["test:unit"])
+    assert.deepStrictEqual(replayBashCompletion("tool test:u", fromCommand(withColonSubcommand)), ["test:unit"])
   })
 
   it("inlines choice values for choice flags", () => {
     const desc = fromCommand(withChoices)
     const script = Bash.generate("deploy", desc)
-    Assert.includes(script, `_deploy--choices "$cur" "$_comp_word" 'dev' 'staging' 'prod'`)
+    assert.include(script, `_deploy--choices "$cur" "$_comp_word" 'dev' 'staging' 'prod'`)
   })
 
   it("quotes choice values instead of exposing them to compgen -W re-expansion", () => {
@@ -329,12 +329,12 @@ describe("Bash completions", () => {
       "_deploy--choices "$cur" "$_comp_word" 'it'\\''s-fine' 'node:20' 'with space' '(whoami)' '#tag' '$HOME' 'back\\slash' 'say"hi"' 'a*b' 'a;b' '~x' 'foo'\\''' 'a!b' '🚀'
       _deploy--choices "$cur" "$_comp_word" 'o'\\''clock' 'a:b' '{x,y}' 'a😀b'"
     `)
-    Assert.notIncludes(script, `compgen -W 'it`)
+    assert.notInclude(script, `compgen -W 'it`)
   })
 
   it("splits words on whitespace only, so a value holding a word-break character stays one word", () => {
     const script = Bash.generate("deploy", fromCommand(withTrickyChoices))
-    Assert.includes(script, `_init_completion -n "$COMP_WORDBREAKS" || return`)
+    assert.include(script, `_init_completion -n "$COMP_WORDBREAKS" || return`)
   })
 
   it("emits the choice helper", () => {
@@ -390,66 +390,66 @@ describe("Bash completions", () => {
   it("generates separate functions for nested subcommands", () => {
     const desc = fromCommand(withSubcommands)
     const script = Bash.generate("server", desc)
-    Assert.includes(script, "_server()")
-    Assert.includes(script, "_server_start()")
-    Assert.includes(script, "_server_stop()")
-    Assert.includes(script, `_server_start "$i"`)
+    assert.include(script, "_server()")
+    assert.include(script, "_server_start()")
+    assert.include(script, "_server_stop()")
+    assert.include(script, `_server_start "$i"`)
   })
 
   it("handles commands with no subcommands", () => {
     const desc = fromCommand(emptyCmd)
     const script = Bash.generate("noop", desc)
-    Assert.includes(script, "_noop()")
-    Assert.includes(script, "complete -F _noop noop")
+    assert.include(script, "_noop()")
+    assert.include(script, "complete -F _noop noop")
   })
 
   it("generates deeply nested functions", () => {
     const desc = fromCommand(nested3Levels)
     const script = Bash.generate("top", desc)
-    Assert.includes(script, "_top()")
-    Assert.includes(script, "_top_sub()")
-    Assert.includes(script, "_top_sub_action()")
+    assert.include(script, "_top()")
+    assert.include(script, "_top_sub()")
+    assert.include(script, "_top_sub_action()")
   })
 
   it("wraps script in begin/end markers", () => {
     const desc = fromCommand(simpleCmd)
     const script = Bash.generate("greet", desc)
-    Assert.includes(script, "###-begin-greet-completions-###")
-    Assert.includes(script, "###-end-greet-completions-###")
+    assert.include(script, "###-begin-greet-completions-###")
+    assert.include(script, "###-end-greet-completions-###")
   })
 
   it("groups flag aliases for used-flag filtering", () => {
     const desc = fromCommand(simpleCmd)
     const script = Bash.generate("greet", desc)
-    Assert.includes(script, "--loud|-l|--no-loud) _used_0=1 ;;")
-    Assert.includes(script, "--times) _used_1=1 ;;")
-    Assert.includes(script, `[[ -n "$_used_0" ]] || _filtered_flags+=" --loud -l --no-loud"`)
-    Assert.includes(script, `[[ -n "$_used_1" ]] || _filtered_flags+=" --times"`)
+    assert.include(script, "--loud|-l|--no-loud) _used_0=1 ;;")
+    assert.include(script, "--times) _used_1=1 ;;")
+    assert.include(script, `[[ -n "$_used_0" ]] || _filtered_flags+=" --loud -l --no-loud"`)
+    assert.include(script, `[[ -n "$_used_1" ]] || _filtered_flags+=" --times"`)
     // Uses _filtered_flags instead of a static word list
-    Assert.includes(script, "compgen -W \"$_filtered_flags\"")
+    assert.include(script, "compgen -W \"$_filtered_flags\"")
   })
 
   it("does not generate flag groups for commands with no flags", () => {
     const desc = fromCommand(emptyCmd)
     const script = Bash.generate("noop", desc)
-    Assert.notIncludes(script, "_used_0")
-    Assert.notIncludes(script, "_filtered_flags")
+    assert.notInclude(script, "_used_0")
+    assert.notInclude(script, "_filtered_flags")
   })
 
   it("uses no bash 4 syntax, so the script runs on the bash macOS ships", () => {
     const script = Bash.generate("comprehensive", fromCommand(ComprehensiveCli))
-    Assert.notIncludes(script, "local -A")
-    Assert.notIncludes(script, "declare -A")
+    assert.notInclude(script, "local -A")
+    assert.notInclude(script, "declare -A")
   })
 
   it("includes inline _init_completion fallback", () => {
     const desc = fromCommand(simpleCmd)
     const script = Bash.generate("greet", desc)
-    Assert.includes(script, "if ! type _init_completion &>/dev/null; then")
-    Assert.includes(script, "COMPREPLY=()")
-    Assert.includes(script, `if [[ "$_line" == [[:blank:]]* ]]; then`)
-    Assert.includes(script, "((_i == COMP_CWORD)) && cword=$_j")
-    Assert.includes(script, `cur="\${words[cword]}"`)
+    assert.include(script, "if ! type _init_completion &>/dev/null; then")
+    assert.include(script, "COMPREPLY=()")
+    assert.include(script, `if [[ "$_line" == [[:blank:]]* ]]; then`)
+    assert.include(script, "((_i == COMP_CWORD)) && cword=$_j")
+    assert.include(script, `cur="\${words[cword]}"`)
   })
 })
 
@@ -461,73 +461,73 @@ describe("Zsh completions", () => {
   it("generates _arguments specs for flags", () => {
     const desc = fromCommand(simpleCmd)
     const script = Zsh.generate("greet", desc)
-    Assert.includes(script, "_arguments")
-    Assert.includes(script, "--loud")
-    Assert.includes(script, "--times")
+    assert.include(script, "_arguments")
+    assert.include(script, "--loud")
+    assert.include(script, "--times")
   })
 
   it("includes flag descriptions in specs", () => {
     const desc = fromCommand(simpleCmd)
     const script = Zsh.generate("greet", desc)
-    Assert.includes(script, "Shout the greeting")
-    Assert.includes(script, "Repeat count")
+    assert.include(script, "Shout the greeting")
+    assert.include(script, "Repeat count")
   })
 
   it("includes subcommand descriptions with _describe", () => {
     const desc = fromCommand(withSubcommands)
     const script = Zsh.generate("server", desc)
-    Assert.includes(script, "_describe")
-    Assert.includes(script, "Start the server")
-    Assert.includes(script, "Stop the server")
+    assert.include(script, "_describe")
+    assert.include(script, "Start the server")
+    assert.include(script, "Stop the server")
   })
 
   it("escapes colons in subcommand names for _describe", () => {
     const script = Zsh.generate("tool", fromCommand(withColonSubcommand))
-    Assert.includes(script, `'test\\:unit:Run unit tests'`)
+    assert.include(script, `'test\\:unit:Run unit tests'`)
   })
 
   it("generates --no-<flag> for boolean flags", () => {
     const desc = fromCommand(simpleCmd)
     const script = Zsh.generate("greet", desc)
-    Assert.includes(script, "--no-loud")
+    assert.include(script, "--no-loud")
   })
 
   it("uses _files for file-type flags", () => {
     const desc = fromCommand(withPaths)
     const script = Zsh.generate("process", desc)
-    Assert.includes(script, "_files")
+    assert.include(script, "_files")
   })
 
   it("uses _directories for directory-type flags", () => {
     const desc = fromCommand(withPaths)
     const script = Zsh.generate("process", desc)
-    Assert.includes(script, "_directories")
+    assert.include(script, "_directories")
   })
 
   it("inlines choice values with (val1 val2) syntax", () => {
     const desc = fromCommand(withChoices)
     const script = Zsh.generate("deploy", desc)
-    Assert.includes(script, "(dev staging prod)")
+    assert.include(script, "(dev staging prod)")
   })
 
   it("generates handler functions for nested subcommands", () => {
     const desc = fromCommand(withSubcommands)
     const script = Zsh.generate("server", desc)
-    Assert.includes(script, "_server()")
-    Assert.includes(script, "_server_start()")
-    Assert.includes(script, "_server_stop()")
+    assert.include(script, "_server()")
+    assert.include(script, "_server_start()")
+    assert.include(script, "_server_stop()")
   })
 
   it("generates argument specs for positional arguments", () => {
     const desc = fromCommand(simpleCmd)
     const script = Zsh.generate("greet", desc)
-    Assert.includes(script, "Name to greet")
+    assert.include(script, "Name to greet")
   })
 
   it("generates choice argument completions", () => {
     const desc = fromCommand(withChoices)
     const script = Zsh.generate("deploy", desc)
-    Assert.includes(script, "(us-east eu-west ap-south)")
+    assert.include(script, "(us-east eu-west ap-south)")
   })
 
   it("escapes choice values for both the spec quoting and the action list re-parse", () => {
@@ -545,14 +545,14 @@ describe("Zsh completions", () => {
       level: Flag.Literals("level", ["debug", "info"]).pipe(Flag.withDescription("Log level [info]"))
     })
     const script = Zsh.generate("deploy", fromCommand(cmd))
-    Assert.includes(script, `'(--level)--level[Log level [info\\]]:value:(debug info)'`)
+    assert.include(script, `'(--level)--level[Log level [info\\]]:value:(debug info)'`)
   })
 
   it("uses alternative argument sets for positional arguments and subcommands", () => {
     const desc = fromCommand(withOptionalDirectoryAndSubcommands)
     const script = Zsh.generate("example", desc)
 
-    Assert.includes(
+    assert.include(
       script,
       `    -
     parent-arguments
@@ -562,7 +562,7 @@ describe("Zsh completions", () => {
     '1:command:->command'
     '*::arg:->args'`
     )
-    Assert.notIncludes(
+    assert.notInclude(
       script,
       `    ':Directory to start in:_directories'
     '1:command:->command'`
@@ -572,58 +572,58 @@ describe("Zsh completions", () => {
   it("starts with #compdef directive", () => {
     const desc = fromCommand(simpleCmd)
     const script = Zsh.generate("greet", desc)
-    Assert.isTrue(script.startsWith("#compdef greet"))
+    assert.isTrue(script.startsWith("#compdef greet"))
   })
 
   it("wraps script in begin/end markers", () => {
     const desc = fromCommand(simpleCmd)
     const script = Zsh.generate("greet", desc)
-    Assert.includes(script, "###-begin-greet-completions-###")
-    Assert.includes(script, "###-end-greet-completions-###")
+    assert.include(script, "###-begin-greet-completions-###")
+    assert.include(script, "###-end-greet-completions-###")
   })
 
   it("declares state machine locals for commands with subcommands", () => {
     const desc = fromCommand(withSubcommands)
     const script = Zsh.generate("server", desc)
-    Assert.includes(script, "local context state state_descr line")
-    Assert.includes(script, "typeset -A opt_args")
+    assert.include(script, "local context state state_descr line")
+    assert.include(script, "typeset -A opt_args")
   })
 
   it("does not declare state machine locals for leaf commands", () => {
     const desc = fromCommand(simpleCmd)
     const script = Zsh.generate("greet", desc)
-    Assert.notIncludes(script, "local context state state_descr line")
-    Assert.notIncludes(script, "typeset -A opt_args")
+    assert.notInclude(script, "local context state state_descr line")
+    assert.notInclude(script, "typeset -A opt_args")
   })
 
   it("uses specs array instead of line continuations", () => {
     const desc = fromCommand(simpleCmd)
     const script = Zsh.generate("greet", desc)
-    Assert.includes(script, "local -a specs")
-    Assert.includes(script, "specs=(")
-    Assert.includes(script, "_arguments \"${specs[@]}\"")
+    assert.include(script, "local -a specs")
+    assert.include(script, "specs=(")
+    assert.include(script, "_arguments \"${specs[@]}\"")
   })
 
   it("generates exclusion groups for flag aliases", () => {
     const desc = fromCommand(simpleCmd)
     const script = Zsh.generate("greet", desc)
     // --loud, -l, and --no-loud should share an exclusion group
-    Assert.includes(script, "'(--loud -l --no-loud)--loud[Shout the greeting]'")
-    Assert.includes(script, "'(--loud -l --no-loud)-l[Shout the greeting]'")
-    Assert.includes(script, "'(--loud -l --no-loud)--no-loud[Disable loud]'")
+    assert.include(script, "'(--loud -l --no-loud)--loud[Shout the greeting]'")
+    assert.include(script, "'(--loud -l --no-loud)-l[Shout the greeting]'")
+    assert.include(script, "'(--loud -l --no-loud)--no-loud[Disable loud]'")
   })
 
   it("generates exclusion group for flags without aliases", () => {
     const desc = fromCommand(simpleCmd)
     const script = Zsh.generate("greet", desc)
     // --times has no alias, exclusion group is just (--times)
-    Assert.includes(script, "'(--times)--times[Repeat count]:integer:'")
+    assert.include(script, "'(--times)--times[Repeat count]:integer:'")
   })
 
   it("uses Disable description for boolean negation", () => {
     const desc = fromCommand(simpleCmd)
     const script = Zsh.generate("greet", desc)
-    Assert.includes(script, "--no-loud[Disable loud]")
+    assert.include(script, "--no-loud[Disable loud]")
   })
 })
 
@@ -653,42 +653,42 @@ describe("Fish completions", () => {
     const alphaOnly = lines.find((line) => line.includes("-l alpha-only"))!
     const betaOnly = lines.find((line) => line.includes("-l beta-only"))!
 
-    Assert.includes(alphaOnly, "__fish_seen_subcommand_from alpha; and __fish_seen_subcommand_from common")
-    Assert.includes(betaOnly, "__fish_seen_subcommand_from beta; and __fish_seen_subcommand_from common")
+    assert.include(alphaOnly, "__fish_seen_subcommand_from alpha; and __fish_seen_subcommand_from common")
+    assert.include(betaOnly, "__fish_seen_subcommand_from beta; and __fish_seen_subcommand_from common")
   })
 
   it("generates complete commands for root subcommands", () => {
     const desc = fromCommand(withSubcommands)
     const script = Fish.generate("server", desc)
-    Assert.includes(script, "complete -c server")
-    Assert.includes(script, "-a 'start'")
-    Assert.includes(script, "-a 'stop'")
+    assert.include(script, "complete -c server")
+    assert.include(script, "-a 'start'")
+    assert.include(script, "-a 'stop'")
   })
 
   it("generates complete commands for flags with -l and -s", () => {
     const desc = fromCommand(simpleCmd)
     const script = Fish.generate("greet", desc)
-    Assert.includes(script, "-l loud")
-    Assert.includes(script, "-s l")
-    Assert.includes(script, "-l times")
+    assert.include(script, "-l loud")
+    assert.include(script, "-s l")
+    assert.include(script, "-l times")
   })
 
   it("generates --no-<flag> for boolean flags", () => {
     const desc = fromCommand(simpleCmd)
     const script = Fish.generate("greet", desc)
-    Assert.includes(script, "-l no-loud")
+    assert.include(script, "-l no-loud")
   })
 
   it("uses -r -F for file-type flags", () => {
     const desc = fromCommand(withPaths)
     const script = Fish.generate("process", desc)
-    Assert.includes(script, "-r -F")
+    assert.include(script, "-r -F")
   })
 
   it("uses -r -f -a for choice flags", () => {
     const desc = fromCommand(withChoices)
     const script = Fish.generate("deploy", desc)
-    Assert.includes(script, "-r -f -a 'dev staging prod'")
+    assert.include(script, "-r -f -a 'dev staging prod'")
   })
 
   it("escapes choice values for both the string quoting and the expansion of the -a list", () => {
@@ -704,78 +704,78 @@ describe("Fish completions", () => {
       mode: Flag.Literals("mode", ["a"]).pipe(Flag.withDescription("Path like C:\\"))
     })
     const script = Fish.generate("deploy", fromCommand(trailingBackslash))
-    Assert.includes(script, `-d 'Path like C:\\\\'`)
+    assert.include(script, `-d 'Path like C:\\\\'`)
   })
 
   it("uses -n conditions for nested subcommand flags", () => {
     const desc = fromCommand(withSubcommands)
     const script = Fish.generate("server", desc)
-    Assert.includes(script, "__fish_seen_subcommand_from start")
-    Assert.includes(script, "__fish_seen_subcommand_from stop")
+    assert.include(script, "__fish_seen_subcommand_from start")
+    assert.include(script, "__fish_seen_subcommand_from stop")
   })
 
   it("includes descriptions with -d flag", () => {
     const desc = fromCommand(withSubcommands)
     const script = Fish.generate("server", desc)
-    Assert.includes(script, "-d 'Start the server'")
-    Assert.includes(script, "-d 'Stop the server'")
+    assert.include(script, "-d 'Start the server'")
+    assert.include(script, "-d 'Stop the server'")
   })
 
   it("handles deeply nested command paths", () => {
     const desc = fromCommand(nested3Levels)
     const script = Fish.generate("top", desc)
-    Assert.includes(script, "__fish_seen_subcommand_from action")
-    Assert.includes(script, "-l dry-run")
+    assert.include(script, "__fish_seen_subcommand_from action")
+    assert.include(script, "-l dry-run")
   })
 
   it("handles commands with no flags", () => {
     const desc = fromCommand(emptyCmd)
     const script = Fish.generate("noop", desc)
-    Assert.includes(script, "###-begin-noop-completions-###")
-    Assert.includes(script, "###-end-noop-completions-###")
+    assert.include(script, "###-begin-noop-completions-###")
+    assert.include(script, "###-end-noop-completions-###")
   })
 
   it("uses __fish_use_subcommand for root level", () => {
     const desc = fromCommand(withSubcommands)
     const script = Fish.generate("server", desc)
-    Assert.includes(script, "__fish_use_subcommand")
+    assert.include(script, "__fish_use_subcommand")
   })
 
   it("wraps script in begin/end markers", () => {
     const desc = fromCommand(simpleCmd)
     const script = Fish.generate("greet", desc)
-    Assert.includes(script, "###-begin-greet-completions-###")
-    Assert.includes(script, "###-end-greet-completions-###")
+    assert.include(script, "###-begin-greet-completions-###")
+    assert.include(script, "###-end-greet-completions-###")
   })
 
   it("generates used-flag dedup conditions", () => {
     const desc = fromCommand(simpleCmd)
     const script = Fish.generate("greet", desc)
     // --loud is boolean with alias -l — gets dedup condition on the -l entry
-    Assert.includes(script, "not __fish_contains_opt -s l loud no-loud")
+    assert.include(script, "not __fish_contains_opt -s l loud no-loud")
     const lines = script.split("\n")
     const timesLongEntry = lines.find((l) => l.includes("-l times"))!
-    Assert.includes(
+    assert.include(
       timesLongEntry,
       "-n 'begin; not __fish_contains_opt times; or contains -- (commandline -poc)[-1] --times; end'"
     )
     const timesArgEntry = lines.find((l) => l.includes("-a '--times'"))!
-    Assert.includes(timesArgEntry, "not __fish_contains_opt times")
+    assert.include(timesArgEntry, "not __fish_contains_opt times")
   })
 
   it("combines subcommand and dedup conditions", () => {
     const desc = fromCommand(withSubcommands)
     const script = Fish.generate("server", desc)
     // daemon is boolean — gets subcommand + dedup condition on -l entry
-    Assert.includes(script, "__fish_seen_subcommand_from start; and not __fish_contains_opt daemon no-daemon")
+    assert.include(script, "__fish_seen_subcommand_from start; and not __fish_contains_opt daemon no-daemon")
     const lines = script.split("\n")
     const portLongEntry = lines.find((l) => l.includes("-l port"))!
-    Assert.includes(
+    assert.include(
       portLongEntry,
       "-n '__fish_seen_subcommand_from start; and begin; not __fish_contains_opt -s p port; or contains -- (commandline -poc)[-1] --port -p; end'"
     )
     const portArgEntry = lines.find((l) => l.includes("-a '--port'"))!
-    Assert.includes(portArgEntry, "not __fish_contains_opt -s p port")
+    assert.include(portArgEntry, "not __fish_contains_opt -s p port")
   })
 
   it("root-level subcommands use __fish_use_subcommand without child guard", () => {
@@ -783,15 +783,15 @@ describe("Fish completions", () => {
     const script = Fish.generate("server", desc)
     // Root-level subcommands only need __fish_use_subcommand (it already
     // returns false once any subcommand is entered)
-    Assert.includes(script, "-n '__fish_use_subcommand' -f -a 'start'")
-    Assert.includes(script, "-n '__fish_use_subcommand' -f -a 'stop'")
+    assert.include(script, "-n '__fish_use_subcommand' -f -a 'start'")
+    assert.include(script, "-n '__fish_use_subcommand' -f -a 'stop'")
   })
 
   it("guards nested child subcommands against re-offering", () => {
     const desc = fromCommand(nested3Levels)
     const script = Fish.generate("top", desc)
     // sub's child "action" should be guarded
-    Assert.includes(
+    assert.include(
       script,
       "__fish_seen_subcommand_from sub; and not __fish_seen_subcommand_from action"
     )
@@ -800,17 +800,17 @@ describe("Fish completions", () => {
   it("uses Disable description for boolean negation", () => {
     const desc = fromCommand(simpleCmd)
     const script = Fish.generate("greet", desc)
-    Assert.includes(script, "-l no-loud")
-    Assert.includes(script, "-d 'Disable loud'")
+    assert.include(script, "-l no-loud")
+    assert.include(script, "-d 'Disable loud'")
   })
 
   it("suppresses default file completion for commands without path arguments", () => {
     const desc = fromCommand(withSubcommands)
     const script = Fish.generate("server", desc)
     // Root level: bare -f entry to suppress file listing
-    Assert.includes(script, "complete -c server -n '__fish_use_subcommand' -f")
+    assert.include(script, "complete -c server -n '__fish_use_subcommand' -f")
     // Leaf subcommand "start" has no path-type args — gets a bare -f entry
-    Assert.includes(script, "complete -c server -n '__fish_seen_subcommand_from start' -f")
+    assert.include(script, "complete -c server -n '__fish_seen_subcommand_from start' -f")
   })
 
   it("adds -a entries for flags so they appear on bare TAB", () => {
@@ -819,16 +819,16 @@ describe("Fish completions", () => {
     const lines = script.split("\n")
     // --loud appears as an -a entry guarded by "not string match" and dedup
     const loudArg = lines.find((l) => l.includes("-a '--loud'"))
-    Assert.defined(loudArg)
-    Assert.includes(loudArg!, "not string match -q -- \"-*\" (commandline -ct)")
-    Assert.includes(loudArg!, "not __fish_contains_opt")
+    assert.isDefined(loudArg)
+    assert.include(loudArg!, "not string match -q -- \"-*\" (commandline -ct)")
+    assert.include(loudArg!, "not __fish_contains_opt")
     // --times also appears as an -a entry
     const timesArg = lines.find((l) => l.includes("-a '--times'"))
-    Assert.defined(timesArg)
-    Assert.includes(timesArg!, "not string match -q -- \"-*\" (commandline -ct)")
+    assert.isDefined(timesArg)
+    assert.include(timesArg!, "not string match -q -- \"-*\" (commandline -ct)")
     // Boolean negation also gets an -a entry
     const noLoudArg = lines.find((l) => l.includes("-a '--no-loud'"))
-    Assert.defined(noLoudArg)
+    assert.isDefined(noLoudArg)
   })
 
   it("bare-TAB -a entries use double quotes around glob pattern to avoid nested single-quote errors", () => {
@@ -836,12 +836,12 @@ describe("Fish completions", () => {
     const script = Fish.generate("greet", desc)
     const lines = script.split("\n")
     const argEntries = lines.filter((l) => /\s-a\s+'--/.test(l))
-    Assert.greaterThan(argEntries.length, 0)
+    assert.isAbove(argEntries.length, 0)
     for (const line of argEntries) {
       // The -n condition must use double quotes around -* so it doesn't
       // break the outer single-quoted string (Fish glob parse error).
-      Assert.includes(line, "\"-*\"", `bare-TAB entry should use double-quoted glob pattern: ${line}`)
-      Assert.notIncludes(line, "'-*'", `bare-TAB entry must NOT use single-quoted glob pattern: ${line}`)
+      assert.include(line, "\"-*\"", `bare-TAB entry should use double-quoted glob pattern: ${line}`)
+      assert.notInclude(line, "'-*'", `bare-TAB entry must NOT use single-quoted glob pattern: ${line}`)
     }
   })
 
@@ -854,7 +854,7 @@ describe("Fish completions", () => {
       // Match bare -f (file suppression) lines that don't have -l, -a, -r, -F
       /^complete -c process( -n '[^']*')? -f$/.test(line)
     )
-    Assert.isFalse(bareSuppression, "Commands with path arguments should not suppress file completion")
+    assert.isFalse(bareSuppression, "Commands with path arguments should not suppress file completion")
   })
 })
 
@@ -865,79 +865,79 @@ describe("Fish completions", () => {
 describe("PowerShell completions", () => {
   it("registers a native completer with a context per subcommand path", () => {
     const script = PowerShell.generate("top", fromCommand(nested3Levels))
-    Assert.includes(script, `Register-ArgumentCompleter -Native -CommandName 'top'`)
-    Assert.includes(script, `['sub'] = @{`)
-    Assert.includes(script, `['sub action'] = @{`)
-    Assert.includes(script, `@{ name = 'action'; description = 'Perform action' }`)
+    assert.include(script, `Register-ArgumentCompleter -Native -CommandName 'top'`)
+    assert.include(script, `['sub'] = @{`)
+    assert.include(script, `['sub action'] = @{`)
+    assert.include(script, `@{ name = 'action'; description = 'Perform action' }`)
   })
 
   it("emits flag forms, choice values and path types", () => {
     const simple = PowerShell.generate("greet", fromCommand(simpleCmd))
-    Assert.includes(
+    assert.include(
       linesWith(simple, "name = 'loud'"),
       `forms = @('--loud', '-l'); takesValue = $false`
     )
-    Assert.includes(linesWith(simple, "name = 'times'"), `forms = @('--times'); takesValue = $true`)
+    assert.include(linesWith(simple, "name = 'times'"), `forms = @('--times'); takesValue = $true`)
 
     const choices = PowerShell.generate("deploy", fromCommand(withChoices))
-    Assert.includes(choices, `values = @('dev', 'staging', 'prod')`)
-    Assert.includes(choices, `values = @('us-east', 'eu-west', 'ap-south')`)
+    assert.include(choices, `values = @('dev', 'staging', 'prod')`)
+    assert.include(choices, `values = @('us-east', 'eu-west', 'ap-south')`)
 
     const paths = PowerShell.generate("process", fromCommand(withPaths))
-    Assert.includes(paths, `pathType = 'file'`)
-    Assert.includes(paths, `pathType = 'directory'`)
-    Assert.includes(paths, `[System.Management.Automation.CompletionCompleters]::CompleteFilename($typed)`)
-    Assert.includes(paths, `$entry.pathType -eq 'directory' -and $file.ResultType -ne 'ProviderContainer'`)
+    assert.include(paths, `pathType = 'file'`)
+    assert.include(paths, `pathType = 'directory'`)
+    assert.include(paths, `[System.Management.Automation.CompletionCompleters]::CompleteFilename($typed)`)
+    assert.include(paths, `$entry.pathType -eq 'directory' -and $file.ResultType -ne 'ProviderContainer'`)
   })
 
   it("offers only positional values after --", () => {
     const script = PowerShell.generate("server", fromCommand(withSubcommands))
-    Assert.includes(script, `if ($endOfOptions) { $position++; continue }`)
-    Assert.includes(script, `if ($word -ceq '--') { $endOfOptions = $true; continue }`)
-    Assert.includes(script, `if (-not $endOfOptions) {`)
+    assert.include(script, `if ($endOfOptions) { $position++; continue }`)
+    assert.include(script, `if ($word -ceq '--') { $endOfOptions = $true; continue }`)
+    assert.include(script, `if (-not $endOfOptions) {`)
   })
 
   it("does not treat an option as a pending flag value", () => {
     const script = PowerShell.generate("server", fromCommand(withSubcommands))
-    Assert.match(script, /if \(\$flag\.takesValue\) \{\s+if \(-not \$isOption\) \{ continue \}/)
-    Assert.includes(script, "if ($null -ne $pending -and $pending.takesValue -and -not $typedIsOption) {")
+    assert.match(script, /if \(\$flag\.takesValue\) \{\s+if \(-not \$isOption\) \{ continue \}/)
+    assert.include(script, "if ($null -ne $pending -and $pending.takesValue -and -not $typedIsOption) {")
   })
 
   it("completes a negative number as a value, not a flag", () => {
     const script = PowerShell.generate("server", fromCommand(withSubcommands))
-    Assert.notIncludes(script, "$typed.StartsWith('-')")
-    Assert.includes(script, "if ($typedIsOption) {")
+    assert.notInclude(script, "$typed.StartsWith('-')")
+    assert.include(script, "if ($typedIsOption) {")
   })
 
   it("offers option-shaped choices only where the CLI reads them as values", () => {
     const script = PowerShell.generate("server", fromCommand(withSubcommands))
-    Assert.includes(script, "& $optionLike $value")
+    assert.include(script, "& $optionLike $value")
   })
 
   it("tracks used flags case-sensitively", () => {
     const script = PowerShell.generate("server", fromCommand(withSubcommands))
-    Assert.notIncludes(script, "$used = @{}")
-    Assert.includes(script, "$used = [hashtable]::new([System.StringComparer]::Ordinal)")
+    assert.notInclude(script, "$used = @{}")
+    assert.include(script, "$used = [hashtable]::new([System.StringComparer]::Ordinal)")
   })
 
   it("emits non-ASCII text as [char] code units", () => {
     const script = PowerShell.generate("deploy", fromCommand(withTrickyChoices))
-    Assert.notMatch(script, /[^\n\x20-\x7e]/)
-    Assert.includes(script, `('a' + [char]0xD83D + [char]0xDE00 + 'b')`)
+    assert.notMatch(script, /[^\n\x20-\x7e]/)
+    assert.include(script, `('a' + [char]0xD83D + [char]0xDE00 + 'b')`)
   })
 
   it("preserves line breaks in choice values", () => {
     const cmd = Command.make("tool", { mode: Flag.Literals("mode", ["line\nbreak"]) })
     const script = PowerShell.generate("tool", fromCommand(cmd))
-    Assert.includes(script, `values = @(('line' + [char]0x000A + 'break'))`)
+    assert.include(script, `values = @(('line' + [char]0x000A + 'break'))`)
   })
 
   it("escapes values for single-quoted PowerShell literals", () => {
     const script = PowerShell.generate("deploy", fromCommand(withTrickyChoices))
-    Assert.includes(script, `'it''s-fine'`)
-    Assert.includes(script, `'foo'''`)
-    Assert.includes(script, `'o''clock'`)
-    Assert.includes(script, `'$HOME'`)
+    assert.include(script, `'it''s-fine'`)
+    assert.include(script, `'foo'''`)
+    assert.include(script, `'o''clock'`)
+    assert.include(script, `'$HOME'`)
   })
 
   it("keeps case-distinct subcommand contexts and emits a repeated path once", () => {
@@ -948,10 +948,10 @@ describe("PowerShell completions", () => {
       arguments: [],
       subcommands: [leaf("config", "lower"), leaf("config", "lower"), leaf("Config", "upper")]
     })
-    Assert.strictEquals((script.match(/\['config'\] = @\{/g) ?? []).length, 1)
-    Assert.strictEquals((script.match(/\['Config'\] = @\{/g) ?? []).length, 1)
-    Assert.strictEquals((script.match(/forms = @\('--lower'\)/g) ?? []).length, 1)
-    Assert.strictEquals((script.match(/forms = @\('--upper'\)/g) ?? []).length, 1)
+    assert.lengthOf(script.match(/\['config'\] = @\{/g) ?? [], 1)
+    assert.lengthOf(script.match(/\['Config'\] = @\{/g) ?? [], 1)
+    assert.lengthOf(script.match(/forms = @\('--lower'\)/g) ?? [], 1)
+    assert.lengthOf(script.match(/forms = @\('--upper'\)/g) ?? [], 1)
   })
 })
 
@@ -963,25 +963,25 @@ describe("Completions", () => {
   it("dispatches to bash generator", () => {
     const desc = fromCommand(simpleCmd)
     const script = Completions.generate("greet", "bash", desc)
-    Assert.includes(script, "complete -F _greet greet")
+    assert.include(script, "complete -F _greet greet")
   })
 
   it("dispatches to zsh generator", () => {
     const desc = fromCommand(simpleCmd)
     const script = Completions.generate("greet", "zsh", desc)
-    Assert.includes(script, "#compdef greet")
+    assert.include(script, "#compdef greet")
   })
 
   it("dispatches to fish generator", () => {
     const desc = fromCommand(simpleCmd)
     const script = Completions.generate("greet", "fish", desc)
-    Assert.includes(script, "complete -c greet")
+    assert.include(script, "complete -c greet")
   })
 
   it("dispatches to powershell generator", () => {
     const desc = fromCommand(simpleCmd)
     const script = Completions.generate("greet", "powershell", desc)
-    Assert.includes(script, `Register-ArgumentCompleter -Native -CommandName 'greet'`)
+    assert.include(script, `Register-ArgumentCompleter -Native -CommandName 'greet'`)
   })
 
   it("derives a zsh script from a Command tree without running its handlers", () => {
@@ -995,12 +995,12 @@ describe("Completions", () => {
     )
 
     const descriptor = Completions.fromCommand(cli)
-    Assert.equals(descriptor.subcommands.map((subcommand) => subcommand.name), ["start"])
+    assert.deepStrictEqual(descriptor.subcommands.map((subcommand) => subcommand.name), ["start"])
 
     const script = Completions.generate("server", "zsh", descriptor)
-    Assert.includes(script, "#compdef server")
-    Assert.includes(script, "_server_start()")
-    Assert.includes(script, "--port")
+    assert.include(script, "#compdef server")
+    assert.include(script, "_server_start()")
+    assert.include(script, "--port")
   })
 })
 
@@ -1014,36 +1014,36 @@ describe("Completions integration", () => {
     const script = Bash.generate("mycli", desc)
 
     // Root command
-    Assert.includes(script, "_mycli()")
-    Assert.includes(script, "complete -F _mycli mycli")
+    assert.include(script, "_mycli()")
+    assert.include(script, "complete -F _mycli mycli")
 
     // Global flags
-    Assert.includes(script, "--debug")
-    Assert.includes(script, "-d")
-    Assert.includes(script, "--quiet")
-    Assert.includes(script, "-q")
-    Assert.includes(script, "--config")
-    Assert.includes(script, "--no-debug")
-    Assert.includes(script, "--no-quiet")
+    assert.include(script, "--debug")
+    assert.include(script, "-d")
+    assert.include(script, "--quiet")
+    assert.include(script, "-q")
+    assert.include(script, "--config")
+    assert.include(script, "--no-debug")
+    assert.include(script, "--no-quiet")
 
     // Subcommands
-    Assert.includes(script, "_mycli_admin()")
-    Assert.includes(script, "_mycli_copy()")
-    Assert.includes(script, "_mycli_build()")
-    Assert.includes(script, "_mycli_git()")
+    assert.include(script, "_mycli_admin()")
+    assert.include(script, "_mycli_copy()")
+    assert.include(script, "_mycli_build()")
+    assert.include(script, "_mycli_git()")
 
     // Nested subcommands
-    Assert.includes(script, "_mycli_admin_users()")
-    Assert.includes(script, "_mycli_admin_config()")
-    Assert.includes(script, "_mycli_git_clone()")
-    Assert.includes(script, "_mycli_git_add()")
-    Assert.includes(script, "_mycli_git_status()")
+    assert.include(script, "_mycli_admin_users()")
+    assert.include(script, "_mycli_admin_config()")
+    assert.include(script, "_mycli_git_clone()")
+    assert.include(script, "_mycli_git_add()")
+    assert.include(script, "_mycli_git_status()")
 
     // Deeply nested
-    Assert.includes(script, "_mycli_admin_users_list()")
-    Assert.includes(script, "_mycli_admin_users_create()")
-    Assert.includes(script, "_mycli_admin_config_set()")
-    Assert.includes(script, "_mycli_admin_config_get()")
+    assert.include(script, "_mycli_admin_users_list()")
+    assert.include(script, "_mycli_admin_users_create()")
+    assert.include(script, "_mycli_admin_config_set()")
+    assert.include(script, "_mycli_admin_config_get()")
   })
 
   it("generates valid zsh script for ComprehensiveCli", () => {
@@ -1051,30 +1051,30 @@ describe("Completions integration", () => {
     const script = Zsh.generate("mycli", desc)
 
     // Zsh directives
-    Assert.includes(script, "#compdef mycli")
-    Assert.includes(script, "_arguments")
-    Assert.includes(script, "_describe")
+    assert.include(script, "#compdef mycli")
+    assert.include(script, "_arguments")
+    assert.include(script, "_describe")
 
     // Root function
-    Assert.includes(script, "_mycli()")
+    assert.include(script, "_mycli()")
 
     // Global flags with descriptions
-    Assert.includes(script, "--debug")
-    Assert.includes(script, "Enable debug logging")
-    Assert.includes(script, "--quiet")
+    assert.include(script, "--debug")
+    assert.include(script, "Enable debug logging")
+    assert.include(script, "--quiet")
 
     // Subcommand functions
-    Assert.includes(script, "_mycli_admin()")
-    Assert.includes(script, "_mycli_copy()")
-    Assert.includes(script, "_mycli_build()")
-    Assert.includes(script, "_mycli_git()")
+    assert.include(script, "_mycli_admin()")
+    assert.include(script, "_mycli_copy()")
+    assert.include(script, "_mycli_build()")
+    assert.include(script, "_mycli_git()")
 
     // Nested subcommand functions
-    Assert.includes(script, "_mycli_admin_users()")
-    Assert.includes(script, "_mycli_git_clone()")
+    assert.include(script, "_mycli_admin_users()")
+    assert.include(script, "_mycli_git_clone()")
 
     // File/directory completions
-    Assert.includes(script, "_files")
+    assert.include(script, "_files")
   })
 
   it("generates valid fish script for ComprehensiveCli", () => {
@@ -1082,30 +1082,30 @@ describe("Completions integration", () => {
     const script = Fish.generate("mycli", desc)
 
     // Fish complete commands
-    Assert.includes(script, "complete -c mycli")
+    assert.include(script, "complete -c mycli")
 
     // Root subcommands
-    Assert.includes(script, "-a 'admin'")
-    Assert.includes(script, "-a 'copy'")
-    Assert.includes(script, "-a 'build'")
-    Assert.includes(script, "-a 'git'")
+    assert.include(script, "-a 'admin'")
+    assert.include(script, "-a 'copy'")
+    assert.include(script, "-a 'build'")
+    assert.include(script, "-a 'git'")
 
     // Root flags
-    Assert.includes(script, "-l debug")
-    Assert.includes(script, "-s d")
-    Assert.includes(script, "-l quiet")
-    Assert.includes(script, "-s q")
-    Assert.includes(script, "-l no-debug")
-    Assert.includes(script, "-l no-quiet")
+    assert.include(script, "-l debug")
+    assert.include(script, "-s d")
+    assert.include(script, "-l quiet")
+    assert.include(script, "-s q")
+    assert.include(script, "-l no-debug")
+    assert.include(script, "-l no-quiet")
 
     // Descriptions
-    Assert.includes(script, "-d 'Administrative commands'")
-    Assert.includes(script, "-d 'Build the project'")
+    assert.include(script, "-d 'Administrative commands'")
+    assert.include(script, "-d 'Build the project'")
 
     // Nested subcommand conditions
-    Assert.includes(script, "__fish_use_subcommand")
-    Assert.includes(script, "__fish_seen_subcommand_from admin")
-    Assert.includes(script, "__fish_seen_subcommand_from git")
+    assert.include(script, "__fish_use_subcommand")
+    assert.include(script, "__fish_seen_subcommand_from admin")
+    assert.include(script, "__fish_seen_subcommand_from git")
   })
 })
 
@@ -1121,14 +1121,14 @@ describe("Flags with an optional value", () => {
     }))
 
     const bash = Bash.generate("app", descriptor)
-    Assert.notIncludes(bash, "--watch|-w)\n")
-    Assert.includes(bash, "--watch|-w) ;;")
-    Assert.includes(
+    assert.notInclude(bash, "--watch|-w)\n")
+    assert.include(bash, "--watch|-w) ;;")
+    assert.include(
       Zsh.generate("app", descriptor),
       `'(--watch -w)--watch=-[Watch mode]::value:(first-failure until-done)'`
     )
-    Assert.notIncludes(Fish.generate("app", descriptor), "-a 'first-failure until-done'")
-    Assert.includes(PowerShell.generate("app", descriptor), "optionalValue = $true;")
+    assert.notInclude(Fish.generate("app", descriptor), "-a 'first-failure until-done'")
+    assert.include(PowerShell.generate("app", descriptor), "optionalValue = $true;")
   })
 })
 
@@ -1170,10 +1170,10 @@ describe("Boolean flags with a custom or disabled negation", () => {
 
     for (const shell of ["bash", "zsh", "fish", "powershell"] as const) {
       const script = Completions.generate("app", shell, descriptor)
-      Assert.includes(script, "--unsafe", shell)
-      Assert.notIncludes(script, "no-unsafe", shell)
-      Assert.includes(script, "skip-validate", shell)
-      Assert.notIncludes(script, "no-validate", shell)
+      assert.include(script, "--unsafe", shell)
+      assert.notInclude(script, "no-unsafe", shell)
+      assert.include(script, "skip-validate", shell)
+      assert.notInclude(script, "no-validate", shell)
     }
   })
 
@@ -1186,8 +1186,8 @@ describe("Boolean flags with a custom or disabled negation", () => {
     // The parser reads --skip as validate=false, so validate is used and
     // --skip does not wait for a value for force.
     const completions = replayPowerShell(descriptor, "app --skip ")
-    Assert.contains(completions, "--force")
-    Assert.notContains(completions, "--validate")
+    assert.include(completions, "--force")
+    assert.notInclude(completions, "--validate")
   }, 20_000)
 })
 
@@ -1203,7 +1203,7 @@ describe("Repeatable flags", () => {
   }))
 
   it("are flags that accept more than one occurrence", () => {
-    Assert.equals(descriptor.flags.map((flag) => [flag.name, flag.repeatable === true]), [
+    assert.deepStrictEqual(descriptor.flags.map((flag) => [flag.name, flag.repeatable === true]), [
       ["tag", true],
       ["pair", true],
       ["label", false],
@@ -1218,31 +1218,31 @@ describe("Repeatable flags", () => {
 
   it("stay offered after they are used", () => {
     const zsh = Completions.generate("app", "zsh", descriptor)
-    Assert.includes(zsh, "'*--tag:value:'")
-    Assert.includes(zsh, "'*-t:value:'")
-    Assert.includes(zsh, "'(--label)--label:value:'")
+    assert.include(zsh, "'*--tag:value:'")
+    assert.include(zsh, "'*-t:value:'")
+    assert.include(zsh, "'(--label)--label:value:'")
 
     const bash = Completions.generate("app", "bash", descriptor)
-    Assert.strictEquals(linesWith(bash, `_filtered_flags+=" --tag -t"`), `_filtered_flags+=" --tag -t"`)
-    Assert.match(linesWith(bash, `_filtered_flags+=" --label"`), /^\[\[ -n "\$_used_\d+" \]\] \|\| /)
+    assert.strictEqual(linesWith(bash, `_filtered_flags+=" --tag -t"`), `_filtered_flags+=" --tag -t"`)
+    assert.match(linesWith(bash, `_filtered_flags+=" --label"`), /^\[\[ -n "\$_used_\d+" \]\] \|\| /)
 
     const fish = Completions.generate("app", "fish", descriptor).split("\n")
     const tagEntries = fish.filter((line) => line.includes("-l tag") || line.includes("-a '--tag'"))
-    Assert.strictEquals(tagEntries.length, 2)
-    for (const entry of tagEntries) Assert.notIncludes(entry, "__fish_contains_opt")
+    assert.strictEqual(tagEntries.length, 2)
+    for (const entry of tagEntries) assert.notInclude(entry, "__fish_contains_opt")
     const labelEntries = fish.filter((line) => line.includes("-l label") || line.includes("-a '--label'"))
-    Assert.strictEquals(labelEntries.length, 2)
-    for (const entry of labelEntries) Assert.includes(entry, "__fish_contains_opt")
+    assert.strictEqual(labelEntries.length, 2)
+    for (const entry of labelEntries) assert.include(entry, "__fish_contains_opt")
 
     const powershell = Completions.generate("app", "powershell", descriptor)
-    Assert.includes(linesWith(powershell, "name = 'tag'"), "repeatable = $true;")
-    Assert.notIncludes(linesWith(powershell, "name = 'label'"), "repeatable")
+    assert.include(linesWith(powershell, "name = 'tag'"), "repeatable = $true;")
+    assert.notInclude(linesWith(powershell, "name = 'label'"), "repeatable")
   })
 
   it.skipIf(!hasPwsh)("PowerShell replay offers a repeatable flag again", () => {
     const completions = replayPowerShell(descriptor, "app --tag x --label y -")
-    Assert.contains(completions, "--tag")
-    Assert.notContains(completions, "--label")
+    assert.include(completions, "--tag")
+    assert.notInclude(completions, "--label")
   }, 20_000)
 })
 
@@ -1269,9 +1269,9 @@ describe("Built-in global flags", () => {
       const root = script.indexOf("_demo()")
       const sub = script.indexOf("_demo_sub()")
       for (const section of [script.slice(root, sub), script.slice(sub)]) {
-        Assert.includes(section, "--help")
-        Assert.includes(section, "--completions")
-        Assert.notIncludes(section, "--version")
+        assert.include(section, "--help")
+        assert.include(section, "--completions")
+        assert.notInclude(section, "--version")
       }
     }).pipe(Effect.provide(CliTestLayer)))
 
@@ -1300,7 +1300,7 @@ describe("Built-in global flags", () => {
       descriptor.flags.map((flag) => [flag.name, flag.aliases, flag.negation, flag.short] as const)
 
     // --verbose takes -v from the built-in --version flag at the root.
-    Assert.equals(forms(root), [
+    assert.deepStrictEqual(forms(root), [
       ["verbose", ["v"], undefined, undefined],
       ["help", ["h"], undefined, undefined],
       ["version", [], undefined, undefined]
@@ -1309,7 +1309,7 @@ describe("Built-in global flags", () => {
     // Local --version leaves the built-in -v and --no-version available.
     // Local --cache leaves only the global flag's negation, --x.
     const releaseDesc = root.subcommands[0]
-    Assert.equals(forms(releaseDesc), [
+    assert.deepStrictEqual(forms(releaseDesc), [
       ["version", [], undefined, undefined],
       ["cache", [], undefined, undefined],
       ["tag", [], undefined, undefined],
@@ -1322,8 +1322,8 @@ describe("Built-in global flags", () => {
 
     for (const shell of ["bash", "zsh", "fish", "powershell"] as const) {
       const script = Completions.generate("release", shell, releaseDesc)
-      Assert.match(script, shell === "fish" ? /-s v\b/ : /(?<![-\w])-v\b/, shell)
-      Assert.notMatch(script, shell === "fish" ? /-l v\b/ : /--v\b/, shell)
+      assert.match(script, shell === "fish" ? /-s v\b/ : /(?<![-\w])-v\b/, shell)
+      assert.notMatch(script, shell === "fish" ? /-l v\b/ : /--v\b/, shell)
     }
   })
 })
@@ -1367,9 +1367,9 @@ describe("Renamed executables", () => {
     ], { encoding: "utf8" })
 
     const sections = output.split("---\n").slice(1)
-    Assert.strictEquals(sections.length, 2)
-    Assert.includes(sections[0], "--root-only")
-    Assert.includes(sections[1], "--leaf-only")
+    assert.strictEqual(sections.length, 2)
+    assert.include(sections[0], "--root-only")
+    assert.include(sections[1], "--leaf-only")
   })
 
   it.skipIf(!hasZsh)("Zsh offers root and nested subcommand candidates across repeated autoloaded requests", () => {
@@ -1401,10 +1401,10 @@ describe("Renamed executables", () => {
       ], { encoding: "utf8" })
 
       const sections = output.split("---\n").slice(1)
-      Assert.strictEquals(sections.length, 3)
-      Assert.includes(sections[0], "--root-only")
-      Assert.includes(sections[1], "--root-only")
-      Assert.includes(sections[2], "--leaf-only")
+      assert.strictEqual(sections.length, 3)
+      assert.include(sections[0], "--root-only")
+      assert.include(sections[1], "--root-only")
+      assert.include(sections[2], "--leaf-only")
     } finally {
       rmSync(directory, { recursive: true, force: true })
     }

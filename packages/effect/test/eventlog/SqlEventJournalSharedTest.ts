@@ -1,10 +1,9 @@
-import { it } from "@effect/vitest"
+import { assert, it } from "@effect/vitest"
 import { Deferred, Effect, Fiber, Layer } from "effect"
 import * as EventJournal from "effect/eventlog/EventJournal"
 import * as SqlEventJournal from "effect/eventlog/SqlEventJournal"
 import { Reactivity } from "effect/reactivity"
 import * as SqlClient from "effect/sql/SqlClient"
-import { Assert } from "effect/testing"
 
 let nextNamespace = 0
 
@@ -72,8 +71,8 @@ export const suite = (name: string, layer: Layer.Layer<SqlClient.SqlClient, unkn
           yield* Fiber.join(writeB)
           yield* Fiber.join(importA)
 
-          Assert.isTrue(waited, "the import committed while an older local write was in flight")
-          Assert.equals((yield* journalA.entries).map((entry) => entry.idString), [
+          assert.isTrue(waited, "the import committed while an older local write was in flight")
+          assert.deepStrictEqual((yield* journalA.entries).map((entry) => entry.idString), [
             local.idString,
             newer.idString
           ])

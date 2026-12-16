@@ -1,6 +1,6 @@
 import { describe, it } from "@effect/vitest"
+import { assertTrue } from "@effect/vitest/utils"
 import { Deferred, Effect, Fiber, FiberSet } from "effect"
-import { Assert } from "effect/testing"
 
 describe("FiberSet.runtime interruption propagation", () => {
   it.effect("records external interruption when enabled", () =>
@@ -11,6 +11,6 @@ describe("FiberSet.runtime interruption propagation", () => {
 
       yield* Fiber.interrupt(fiber)
 
-      Assert.isTrue(yield* Deferred.isDone(set.deferred), "external interruption should be recorded")
+      assertTrue(yield* Deferred.isDone(set.deferred), "external interruption should be recorded")
     }))
 })

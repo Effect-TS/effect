@@ -3,11 +3,10 @@ import type { DiscoveredProvider } from "@effect/ai-codegen/Discovery"
 import * as Generator from "@effect/ai-codegen/Generator"
 import * as OpenApiGenerator from "@effect/openapi-generator/OpenApiGenerator"
 import * as NodeServices from "@effect/platform-node/NodeServices"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as Path from "effect/Path"
-import { Assert } from "effect/testing"
 import * as TestConsole from "effect/testing/TestConsole"
 
 const TestLayer = Generator.layer.pipe(
@@ -43,7 +42,7 @@ describe("CodeGenerator patch inputs", () => {
       const result = yield* generateWithPatch(
         " \n[{\"op\":\"replace\",\"path\":\"/info/title\",\"value\":\"After\"}]"
       )
-      Assert.equals(result, {
+      assert.deepStrictEqual(result, {
         openapi: "3.1.0",
         info: { title: "After", version: "1.0.0" },
         paths: {}
@@ -58,7 +57,7 @@ describe("CodeGenerator patch inputs", () => {
         "../../openapi-generator/test/fixtures/patches/valid-replace.json"
       )
       const result = yield* generateWithPatch(` ${patch}`)
-      Assert.equals(result, {
+      assert.deepStrictEqual(result, {
         openapi: "3.1.0",
         info: { title: "Updated API Title", version: "1.0.0" },
         paths: {}
@@ -75,8 +74,8 @@ describe("CodeGenerator warnings", () => {
         info: { title: "Test", version: "1.0.0" },
         paths: {}
       })
-      Assert.strictEquals(output, "export const Generated = 1")
-      Assert.equals(yield* TestConsole.errorLines, [
+      assert.strictEqual(output, "export const Generated = 1")
+      assert.deepStrictEqual(yield* TestConsole.errorLines, [
         "WARNING [cookie-parameter-dropped] GET /items (listItems): Cookie parameter \"session\" was dropped."
       ])
     }).pipe(Effect.provide(
@@ -113,7 +112,7 @@ describe("CodeGenerator includePaths", () => {
           "/v1/models": { get: { operationId: "models" } }
         }
       })
-      Assert.equals(JSON.parse(output).paths, {
+      assert.deepStrictEqual(JSON.parse(output).paths, {
         "/v1/messages?beta=true": { post: {} },
         "/v1/messages/batches/{id}": { get: {} }
       })
@@ -150,7 +149,7 @@ describe("CodeGenerator collapseErrorResponses", () => {
         }
       })
       const { responses } = JSON.parse(output).paths["/v1/messages"].post
-      Assert.equals(Object.keys(responses), ["200", "4XX"])
-      Assert.equals(responses["4XX"].content, envelope)
+      assert.deepStrictEqual(Object.keys(responses), ["200", "4XX"])
+      assert.deepStrictEqual(responses["4XX"].content, envelope)
     }).pipe(Effect.provide(TestLayer)))
 })

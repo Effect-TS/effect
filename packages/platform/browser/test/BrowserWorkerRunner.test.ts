@@ -1,9 +1,8 @@
 import * as BrowserWorkerRunner from "@effect/platform-browser/BrowserWorkerRunner"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
 import * as Queue from "effect/Queue"
-import { Assert } from "effect/testing"
 
 type Listener = EventListenerOrEventListenerObject
 
@@ -73,7 +72,7 @@ describe("BrowserWorkerRunner", () => {
       fake.emit("error", cause)
       const error = yield* Effect.flip(Fiber.join(fiber))
 
-      Assert.strictEquals(error.reason.cause, cause)
+      assert.strictEqual(error.reason.cause, cause)
     }))
 
   it.effect("removes the registered messageerror listener", () =>
@@ -88,9 +87,9 @@ describe("BrowserWorkerRunner", () => {
 
       const added = fake.added.find(([type]) => type === "messageerror")
       const removed = fake.removed.find(([type]) => type === "messageerror")
-      Assert.defined(added)
-      Assert.defined(removed)
-      Assert.strictEquals(removed[1], added[1])
+      assert.isDefined(added)
+      assert.isDefined(removed)
+      assert.strictEqual(removed[1], added[1])
     }))
 
   it.effect("emits disconnects for closed SharedWorker ports", () =>
@@ -107,8 +106,8 @@ describe("BrowserWorkerRunner", () => {
       first.emit("message", [1])
 
       const disconnects = runner.disconnects
-      Assert.defined(disconnects)
-      Assert.strictEquals(yield* Queue.take(disconnects), 0)
+      assert.isDefined(disconnects)
+      assert.strictEqual(yield* Queue.take(disconnects), 0)
 
       second.emit("message", [1])
       yield* Fiber.join(fiber)

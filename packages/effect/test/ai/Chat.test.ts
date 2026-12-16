@@ -1,8 +1,8 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Layer, Option, Predicate, Ref, Schema, Stream } from "effect"
 import { Chat, IdGenerator, type LanguageModel, Prompt, type Response, Tool, Toolkit } from "effect/ai"
 import { KeyValueStore, Persistence } from "effect/persistence"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 import * as TestUtils from "./utils.ts"
 
 const withConstantIdGenerator = (id: string) =>
@@ -71,8 +71,8 @@ describe("Chat", () => {
         })
       )
 
-      Assert.equals(response.value, Option.none())
-      Assert.equals(
+      assert.deepStrictEqual(response.value, Option.none())
+      assert.deepStrictEqual(
         yield* Ref.get(chat.history),
         Prompt.make([
           { role: "user", content: "Look it up" },
@@ -107,7 +107,7 @@ describe("Chat", () => {
         const chat = yield* Chat.fromPrompt(prompt)
         const restored = yield* Chat.fromJson(yield* chat.exportJson)
 
-        Assert.equals(yield* Ref.get(restored.history), prompt)
+        assert.deepStrictEqual(yield* Ref.get(restored.history), prompt)
       }))
 
     it.effect(`round-trips file ${name} through JSON-serialized export/fromExport`, () =>
@@ -116,7 +116,7 @@ describe("Chat", () => {
         const chat = yield* Chat.fromPrompt(prompt)
         const restored = yield* Chat.fromExport(JSON.parse(JSON.stringify(yield* chat.export)))
 
-        Assert.equals(yield* Ref.get(restored.history), prompt)
+        assert.deepStrictEqual(yield* Ref.get(restored.history), prompt)
       }))
 
     it.effect(`round-trips file ${name} through JSON-backed persistence`, () =>
@@ -132,8 +132,8 @@ describe("Chat", () => {
         const restored = yield* persistence.get("1")
         const reopened = yield* persistence.getOrCreate("1")
 
-        Assert.equals(yield* Ref.get(restored.history), expected)
-        Assert.equals(yield* Ref.get(reopened.history), expected)
+        assert.deepStrictEqual(yield* Ref.get(restored.history), expected)
+        assert.deepStrictEqual(yield* Ref.get(reopened.history), expected)
       }).pipe(
         Effect.provide(
           Chat.layerPersisted({ storeId: "chat" }).pipe(
@@ -163,7 +163,7 @@ describe("Chat", () => {
         })
       )
 
-      Assert.equals(
+      assert.deepStrictEqual(
         yield* Ref.get(chat.history),
         Prompt.make([
           { role: "user", content: "hi" },
@@ -191,18 +191,18 @@ describe("Chat", () => {
           provide
         )
 
-        Assert.strictEquals(prompts.length, 2)
-        Assert.equals(parts.flatMap((part) => part.type === "finish" ? [part.reason] : []), [
+        assert.strictEqual(prompts.length, 2)
+        assert.deepStrictEqual(parts.flatMap((part) => part.type === "finish" ? [part.reason] : []), [
           "tool-calls",
           "stop"
         ])
         // The second round sees the first round's tool result
-        Assert.isTrue(prompts[1].content.some((message) =>
+        assert.isTrue(prompts[1].content.some((message) =>
           message.role === "tool" &&
           message.content.some((part) => part.type === "tool-result" && part.id === "call-1")
         ))
         // History keeps each round as its own assistant and tool messages
-        Assert.equals(
+        assert.deepStrictEqual(
           (yield* Ref.get(chat.history)).content.map((message) => message.role),
           ["user", "assistant", "tool", "assistant"]
         )
@@ -215,7 +215,7 @@ describe("Chat", () => {
         const single = withRounds(rounds)
         yield* Effect.flatMap(Chat.empty, (chat) =>
           chat.streamText({ prompt: "Look it up", toolkit: LoopToolkit }).pipe(Stream.runDrain, single.provide))
-        Assert.strictEquals(single.prompts.length, 1)
+        assert.strictEqual(single.prompts.length, 1)
 
         const limited = withRounds(rounds)
         yield* Effect.flatMap(Chat.empty, (chat) =>
@@ -223,7 +223,7 @@ describe("Chat", () => {
             Stream.runDrain,
             limited.provide
           ))
-        Assert.strictEquals(limited.prompts.length, 2)
+        assert.strictEqual(limited.prompts.length, 2)
       }).pipe(Effect.provide(LoopToolkitLayer)))
 
     it.effect("stops when a client-executed tool call is left for the application", () =>
@@ -240,8 +240,8 @@ describe("Chat", () => {
           provide
         )
 
-        Assert.strictEquals(prompts.length, 1)
-        Assert.equals(parts.flatMap((part) => part.type === "tool-result" ? [part.id] : []), ["call-1"])
+        assert.strictEqual(prompts.length, 1)
+        assert.deepStrictEqual(parts.flatMap((part) => part.type === "tool-result" ? [part.id] : []), ["call-1"])
       }).pipe(Effect.provide(LoopToolkitLayer)))
   })
 
@@ -260,7 +260,7 @@ describe("Chat", () => {
       const restored = yield* Chat.fromJson(yield* chat.exportJson)
       const toolMessage = (yield* Ref.get(restored.history)).content.find((message) => message.role === "tool")
 
-      Assert.equals(
+      assert.deepStrictEqual(
         toolMessage?.content[0],
         Prompt.toolResultPart({
           id: "count-call",
@@ -290,7 +290,7 @@ describe("Chat", () => {
         })
       )
       const approval = initial.content.find((part) => part.type === "tool-approval-request")
-      Assert.defined(approval)
+      assert.isDefined(approval)
 
       yield* chat.generateText({
         toolkit,
@@ -305,7 +305,7 @@ describe("Chat", () => {
         TestUtils.withLanguageModel({ generateText: [{ type: "text", text: "Continued" }] })
       )
 
-      Assert.strictEquals(executions, 1)
+      assert.strictEqual(executions, 1)
     }).pipe(
       Effect.provide(toolkit.toLayer({ Counter: () => Effect.sync(() => ++executions) }))
     )
@@ -322,7 +322,7 @@ describe("Chat", () => {
         })
       )
       const approval = initial.content.find((part) => part.type === "tool-approval-request")
-      Assert.defined(approval)
+      assert.isDefined(approval)
 
       yield* chat.generateText({
         toolkit,
@@ -343,7 +343,7 @@ describe("Chat", () => {
         })
       )
 
-      Assert.equals(
+      assert.deepStrictEqual(
         prompt.content.map((message) =>
           `${message.role}(${
             typeof message.content === "string" ? "" : message.content.map((part) => part.type).join(",")
@@ -384,16 +384,16 @@ describe("Chat", () => {
         })]
       }).pipe(Stream.runCollect)
 
-      Assert.equals(parts.map((part) => part.type === "tool-result" ? part.id : part.type), [
+      assert.deepStrictEqual(parts.map((part) => part.type === "tool-result" ? part.id : part.type), [
         "approved",
         "denied",
         "finish"
       ])
-      Assert.strictEquals(executions, 1)
+      assert.strictEqual(executions, 1)
 
       yield* chat.streamText({ prompt: "Continue", toolkit, disableToolCallResolution: true }).pipe(Stream.runDrain)
 
-      Assert.strictEquals(executions, 1)
+      assert.strictEqual(executions, 1)
     }).pipe(
       withRounds([]).provide,
       Effect.provide(toolkit.toLayer({ Counter: () => Effect.sync(() => ++executions) }))
@@ -432,8 +432,8 @@ describe("Chat", () => {
         { role: "assistant", content: [{ type: "text", text: "test assistant message" }], options }
       ])
 
-      Assert.equals(chatHistory, expectedHistory)
-      Assert.equals(chatHistory, storedHistory)
+      assert.deepStrictEqual(chatHistory, expectedHistory)
+      assert.deepStrictEqual(chatHistory, storedHistory)
     }).pipe(withConstantIdGenerator("msg_abc123"), Effect.provide(PersistenceLayer)))
 
   it.effect("should respect the specified time to live", () =>
@@ -469,14 +469,14 @@ describe("Chat", () => {
         { role: "assistant", content: [{ type: "text", text: "test assistant message" }], options }
       ])
 
-      Assert.equals(storedHistory, expectedHistory)
+      assert.deepStrictEqual(storedHistory, expectedHistory)
 
       // Simulate chat expiration
       yield* TestClock.adjust("30 days")
 
       const afterExpiration = yield* store.get(chatId)
 
-      Assert.isUndefined(afterExpiration)
+      assert.isUndefined(afterExpiration)
     }).pipe(withConstantIdGenerator("msg_abc123"), Effect.provide(PersistenceLayer)))
 
   it.effect("should prefer the message identifier of the most recent assistant message", () =>
@@ -516,7 +516,7 @@ describe("Chat", () => {
         { role: "assistant", content: "second assistant message", options }
       ])
 
-      Assert.equals(storedHistory, expectedHistory)
+      assert.deepStrictEqual(storedHistory, expectedHistory)
     }).pipe(withConstantIdGenerator("msg_abc123"), Effect.provide(PersistenceLayer)))
 
   it.effect("should raise an error when retrieving a chat that does not exist", () =>
@@ -525,8 +525,8 @@ describe("Chat", () => {
 
       const result = yield* Effect.flip(persistence.get("chat-321"))
 
-      Assert.instanceOf(result, Chat.ChatNotFoundError)
-      Assert.strictEquals(result.chatId, "chat-321")
+      assert.instanceOf(result, Chat.ChatNotFoundError)
+      assert.strictEqual(result.chatId, "chat-321")
     }).pipe(Effect.provide(PersistenceLayer)))
 
   it.effect("should raise an error when retrieving a chat with invalid history", () =>
@@ -539,6 +539,6 @@ describe("Chat", () => {
 
       const result = yield* Effect.flip(persistence.get("1"))
 
-      Assert.instanceOf(result, Persistence.PersistenceError)
+      assert.instanceOf(result, Persistence.PersistenceError)
     }).pipe(Effect.provide(PersistenceLayer)))
 })

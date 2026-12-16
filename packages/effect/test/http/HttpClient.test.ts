@@ -1,4 +1,5 @@
-import { describe, it, vi } from "@effect/vitest"
+import { assert, describe, it, vi } from "@effect/vitest"
+import { strictEqual } from "@effect/vitest/utils"
 import {
   Cause,
   Clock,
@@ -28,7 +29,7 @@ import {
   UrlParams
 } from "effect/http"
 import { CircuitBreaker, RateLimiter } from "effect/persistence"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 import * as Tracer from "effect/Tracer"
 import { inspect } from "node:util"
 import { collectGarbage } from "../utils/gc.ts"
@@ -163,7 +164,7 @@ describe("HttpClient", () => {
     it("falls back to the kind when the cause message is missing or empty", () => {
       for (const props of [{}, { cause: {} }, { cause: { message: "" } }]) {
         const error = new HttpClientError.HttpClientErrorSchema({ kind: "TransportError", ...props })
-        Assert.strictEquals(error.message, "TransportError")
+        assert.strictEqual(error.message, "TransportError")
       }
     })
 
@@ -172,15 +173,15 @@ describe("HttpClient", () => {
         kind: "TransportError",
         cause: { message: "connection refused" }
       })
-      Assert.strictEquals(error.message, "connection refused")
+      assert.strictEqual(error.message, "connection refused")
       const encoded = Schema.encodeSync(HttpClientError.HttpClientErrorSchema)(error)
 
-      Assert.equals(encoded, {
+      assert.deepStrictEqual(encoded, {
         _tag: "HttpError",
         kind: "TransportError",
         cause: { message: "connection refused" }
       })
-      Assert.strictEquals(
+      assert.strictEqual(
         Schema.decodeSync(HttpClientError.HttpClientErrorSchema)(encoded).message,
         "connection refused"
       )
@@ -199,7 +200,7 @@ describe("HttpClient", () => {
       const bytes = yield* Stream.runFold(response.stream, () =>
         Array<number>(), (bytes, chunk) =>
         bytes.concat(Array.from(chunk)))
-      Assert.equals(bytes, Array.from(new TextEncoder().encode("data: hello\n\n")))
+      assert.deepStrictEqual(bytes, Array.from(new TextEncoder().encode("data: hello\n\n")))
     }))
 
   it("HttpClientResponse.link resolves the first matching link against the request URL", () => {
@@ -214,11 +215,13 @@ describe("HttpClient", () => {
       })
     )
 
-    Assert.equals(
+    assert.deepStrictEqual(
       Option.map(HttpClientResponse.link(response, "next"), (url) => url.href),
       Option.some("https://example.com/items?page=2")
     )
-    Assert.isNone(HttpClientResponse.link(HttpClientResponse.fromWeb(request, new Response(null)), "next"))
+    assert.isTrue(
+      Option.isNone(HttpClientResponse.link(HttpClientResponse.fromWeb(request, new Response(null)), "next"))
+    )
   })
 
   it.skipIf(process.versions.bun !== undefined || process.versions.deno !== undefined)(
@@ -242,8 +245,8 @@ describe("HttpClient", () => {
         await Effect.runPromise(Effect.asVoid(client.get("https://example.test/")))
         await Effect.runPromise(collectGarbage)
 
-        Assert.defined(reference)
-        Assert.isUndefined(reference!.deref())
+        assert.isDefined(reference)
+        assert.isUndefined(reference!.deref())
       } finally {
         vi.unstubAllGlobals()
         vi.resetModules()
@@ -282,13 +285,13 @@ describe("HttpClient", () => {
           )
         )
       )
-      Assert.strictEquals(status, 200)
+      assert.strictEqual(status, 200)
 
       // workerd disallows aborting request I/O from a finalizer outside its request.
       abort = vi.spyOn(AbortController.prototype, "abort").mockImplementation(() => {
         throw new Error("Disallowed operation called within global scope")
       })
-      Assert.doesNotThrow(() => {
+      assert.doesNotThrow(() => {
         for (const cleanup of cleanups) cleanup()
       })
     } finally {
@@ -317,7 +320,7 @@ describe("HttpClient", () => {
       try {
         // Select the runtime registry on import, then drive GC cleanup deterministically.
         vi.resetModules()
-        const { Effect } = await import("effect")
+        const { Effect, Option } = await import("effect")
         const { HttpClient, HttpClientResponse, HttpServerResponse } = await import("effect/http")
         let signal: AbortSignal | undefined
         const client = HttpClient.make((request, _url, requestSignal) =>
@@ -328,9 +331,9 @@ describe("HttpClient", () => {
         )
         const response = await Effect.runPromise(client.get("https://example.test/"))
 
-        Assert.isNone(HttpClientResponse.toWeb(response))
+        assert.isTrue(Option.isNone(HttpClientResponse.toWeb(response)))
         for (const cleanup of cleanups.values()) cleanup()
-        Assert.isTrue(signal!.aborted)
+        assert.isTrue(signal!.aborted)
       } finally {
         vi.unstubAllGlobals()
         vi.resetModules()
@@ -349,11 +352,11 @@ describe("HttpClient", () => {
         reviver: (key: string, value: unknown) => key === "value" ? "revived" : value
       }
 
-      Assert.equals(
+      assert.deepStrictEqual(
         yield* HttpClientResponse.schemaBodyJson(Schema.Struct({ value: Schema.String }), options)(makeResponse()),
         { value: "revived" }
       )
-      Assert.equals(
+      assert.deepStrictEqual(
         yield* HttpClientResponse.schemaJson(
           Schema.Struct({ body: Schema.Struct({ value: Schema.String }) }),
           options
@@ -378,7 +381,7 @@ describe("HttpClient", () => {
         { errors: "all" }
       )(response).pipe(Effect.flip)
 
-      Assert.strictEquals(
+      assert.strictEqual(
         error.message,
         `Missing key
   at ["body"]["a"]
@@ -403,7 +406,7 @@ Missing key
         { errors: "all" }
       )(response).pipe(Effect.flip)
 
-      Assert.strictEquals(
+      assert.strictEqual(
         error.message,
         `Missing key
   at ["headers"]["a"]
@@ -426,7 +429,7 @@ Missing key
         { reviver }
       )(response)
 
-      Assert.strictEquals(decoded.value, "9223372036854775807")
+      assert.strictEqual(decoded.value, "9223372036854775807")
     }))
 
   it.effect("preserves source bytes after reading response text", () =>
@@ -437,7 +440,7 @@ Missing key
       )
       yield* response.text
       const bytes = new Uint8Array(yield* response.arrayBuffer)
-      Assert.equals(Array.from(bytes), [0xef, 0xbb, 0xbf, 0x61])
+      assert.deepStrictEqual(Array.from(bytes), [0xef, 0xbb, 0xbf, 0x61])
     }))
 
   describe("tracer", () => {
@@ -465,9 +468,9 @@ Missing key
           headers: { "x-request-default": "request" }
         }).pipe(Effect.provideService(Tracer.Tracer, tracer))
 
-        Assert.ok(clientSpan !== undefined)
-        Assert.isUndefined(clientSpan.attributes.get("http.request.header.x-request-default"))
-        Assert.isUndefined(clientSpan.attributes.get("http.response.header.x-response-default"))
+        assert(clientSpan !== undefined)
+        assert.strictEqual(clientSpan.attributes.get("http.request.header.x-request-default"), undefined)
+        assert.strictEqual(clientSpan.attributes.get("http.response.header.x-response-default"), undefined)
       }))
 
     it.effect("filters request and response header span attributes", () =>
@@ -503,11 +506,11 @@ Missing key
           Effect.provideService(Tracer.Tracer, tracer)
         )
 
-        Assert.ok(clientSpan !== undefined)
-        Assert.isUndefined(clientSpan.attributes.get("http.request.header.x-request-drop"))
-        Assert.strictEquals(clientSpan.attributes.get("http.request.header.x-request-keep"), "keep")
-        Assert.isUndefined(clientSpan.attributes.get("http.response.header.x-response-drop"))
-        Assert.strictEquals(clientSpan.attributes.get("http.response.header.x-response-keep"), "keep")
+        assert(clientSpan !== undefined)
+        assert.strictEqual(clientSpan.attributes.get("http.request.header.x-request-drop"), undefined)
+        assert.strictEqual(clientSpan.attributes.get("http.request.header.x-request-keep"), "keep")
+        assert.strictEqual(clientSpan.attributes.get("http.response.header.x-response-drop"), undefined)
+        assert.strictEqual(clientSpan.attributes.get("http.response.header.x-response-keep"), "keep")
       }))
 
     it.effect("filters the same header name independently by phase", () =>
@@ -537,9 +540,9 @@ Missing key
           Effect.provideService(Tracer.Tracer, tracer)
         )
 
-        Assert.ok(clientSpan !== undefined)
-        Assert.isUndefined(clientSpan.attributes.get("http.request.header.x-phase-filter"))
-        Assert.strictEquals(clientSpan.attributes.get("http.response.header.x-phase-filter"), "response")
+        assert(clientSpan !== undefined)
+        assert.strictEqual(clientSpan.attributes.get("http.request.header.x-phase-filter"), undefined)
+        assert.strictEqual(clientSpan.attributes.get("http.response.header.x-phase-filter"), "response")
       }))
 
     it.effect("redacts sensitive query params in url attributes", () =>
@@ -561,16 +564,16 @@ Missing key
           urlParams: { "X-Goog-Signature": "goog-secret" }
         }).pipe(Effect.provideService(Tracer.Tracer, tracer))
 
-        Assert.ok(clientSpan !== undefined)
-        Assert.strictEquals(
+        assert(clientSpan !== undefined)
+        assert.strictEqual(
           clientSpan.attributes.get("url.full"),
           "http://test/path?Signature=REDACTED&page=1&X-Goog-Signature=REDACTED"
         )
-        Assert.strictEquals(
+        assert.strictEqual(
           clientSpan.attributes.get("url.query"),
           "Signature=REDACTED&page=1&X-Goog-Signature=REDACTED"
         )
-        Assert.strictEquals(sentUrl, "http://test/path?Signature=sig-secret&page=1&X-Goog-Signature=goog-secret")
+        assert.strictEqual(sentUrl, "http://test/path?Signature=sig-secret&page=1&X-Goog-Signature=goog-secret")
       }))
 
     it.effect("redacts userinfo in url.full", () =>
@@ -588,8 +591,8 @@ Missing key
 
         yield* client.get("http://user:password@test/path").pipe(Effect.provideService(Tracer.Tracer, tracer))
 
-        Assert.ok(clientSpan !== undefined)
-        Assert.strictEquals(clientSpan.attributes.get("url.full"), "http://REDACTED:REDACTED@test/path")
+        assert(clientSpan !== undefined)
+        assert.strictEqual(clientSpan.attributes.get("url.full"), "http://REDACTED:REDACTED@test/path")
       }))
 
     it.effect("redacts Redacted query params in url attributes", () =>
@@ -615,16 +618,16 @@ Missing key
           Effect.provideService(Tracer.Tracer, tracer)
         )
 
-        Assert.ok(clientSpan !== undefined)
-        Assert.strictEquals(
+        assert(clientSpan !== undefined)
+        assert.strictEqual(
           clientSpan.attributes.get("url.full"),
           "http://test/path?page=1&remote=REDACTED&%EF%BF%BD=REDACTED&q=visible#frag"
         )
-        Assert.strictEquals(
+        assert.strictEqual(
           clientSpan.attributes.get("url.query"),
           "page=1&remote=REDACTED&%EF%BF%BD=REDACTED&q=visible"
         )
-        Assert.strictEquals(
+        assert.strictEqual(
           sentUrl,
           "http://test/path?page=1&remote=param-secret&%EF%BF%BD=surrogate-secret&q=visible#frag"
         )
@@ -646,9 +649,9 @@ Missing key
         yield* client.get("http://test/")
 
         const request = sent()
-        Assert.ok(request !== undefined)
-        Assert.strictEquals(typeof request.headers.b3, "string")
-        Assert.strictEquals(typeof request.headers.traceparent, "string")
+        assert(request !== undefined)
+        assert.strictEqual(typeof request.headers.b3, "string")
+        assert.strictEqual(typeof request.headers.traceparent, "string")
       }))
 
     it.effect("omits trace headers when tracing is disabled", () =>
@@ -658,9 +661,9 @@ Missing key
         yield* client.get("http://test/").pipe(Effect.withTracerEnabled(false))
 
         const request = sent()
-        Assert.ok(request !== undefined)
-        Assert.isUndefined(request.headers.b3)
-        Assert.isUndefined(request.headers.traceparent)
+        assert(request !== undefined)
+        assert.isUndefined(request.headers.b3)
+        assert.isUndefined(request.headers.traceparent)
       }))
 
     it.effect("omits trace headers when propagation is disabled and keeps the client span", () =>
@@ -680,10 +683,10 @@ Missing key
         )
 
         const request = sent()
-        Assert.ok(request !== undefined)
-        Assert.isUndefined(request.headers.b3)
-        Assert.isUndefined(request.headers.traceparent)
-        Assert.ok(clientSpan !== undefined)
+        assert(request !== undefined)
+        assert.isUndefined(request.headers.b3)
+        assert.isUndefined(request.headers.traceparent)
+        assert(clientSpan !== undefined)
       }))
   })
 
@@ -696,13 +699,13 @@ Missing key
           return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null)))
         }).pipe(HttpClient.withBaggage).get("http://test/", { headers }).pipe(Effect.map(() => baggage))
       }
-      Assert.isUndefined(yield* sent())
+      assert.isUndefined(yield* sent())
       const withTenant = Effect.provideService(
         HttpTraceContext.CurrentBaggage,
         HttpTraceContext.baggageFromHeader("tenant=acme;ttl=30")
       )
-      Assert.strictEquals(yield* withTenant(sent()), "tenant=acme;ttl=30")
-      Assert.strictEquals(yield* withTenant(sent({ baggage: "explicit=1" })), "explicit=1")
+      assert.strictEqual(yield* withTenant(sent()), "tenant=acme;ttl=30")
+      assert.strictEqual(yield* withTenant(sent({ baggage: "explicit=1" })), "explicit=1")
     }))
 
   describe("HttpClientError", () => {
@@ -717,9 +720,9 @@ Missing key
         }).pipe(Effect.flip)
 
         for (const output of [JSON.stringify(error), String(error), inspect(error, { depth: 10 })]) {
-          Assert.notIncludes(output, "param-secret")
+          assert.notInclude(output, "param-secret")
         }
-        Assert.includes(JSON.stringify(error), "http://test/path")
+        assert.include(JSON.stringify(error), "http://test/path")
       }))
 
     it.effect("does not expose request headers, query params or body in toJSON", () =>
@@ -737,9 +740,9 @@ Missing key
 
         const json = JSON.stringify(error.toJSON())
         for (const secret of ["header-secret", "query-secret", "body-secret"]) {
-          Assert.notIncludes(json, secret)
+          assert.notInclude(json, secret)
         }
-        Assert.strictEquals(error.message, "Transport error (POST http://test/join)")
+        strictEqual(error.message, "Transport error (POST http://test/join)")
       }))
 
     it.effect("redacts query params in messages using the current redacted names", () =>
@@ -749,7 +752,7 @@ Missing key
           reason: new HttpClientError.TransportError({ request })
         })
 
-        Assert.strictEquals(error.message, "Transport error (GET http://test/path?token=REDACTED&sig=sig-visible)")
+        strictEqual(error.message, "Transport error (GET http://test/path?token=REDACTED&sig=sig-visible)")
       }).pipe(Effect.provideService(UrlParams.CurrentRedactedNames, ["token"])))
 
     it.effect("redacts query params using the redacted names active when the error is created", () =>
@@ -761,8 +764,8 @@ Missing key
           })
         ).pipe(Effect.provideService(UrlParams.CurrentRedactedNames, ["token"]))
 
-        Assert.strictEquals(error.message, "Transport error (GET http://test/path?token=REDACTED)")
-        Assert.notIncludes(JSON.stringify(error), "token-secret")
+        strictEqual(error.message, "Transport error (GET http://test/path?token=REDACTED)")
+        assert.notInclude(JSON.stringify(error), "token-secret")
       }))
     it.live("keeps the redaction of an earlier execution when the request is reused", () =>
       Effect.gen(function*() {
@@ -785,12 +788,12 @@ Missing key
           Effect.flip,
           Effect.provideService(UrlParams.CurrentRedactedNames, ["token"])
         )
-        Assert.strictEquals(error.message, message)
+        strictEqual(error.message, message)
 
         yield* client.execute(request).pipe(Effect.flip)
 
-        Assert.strictEquals(error.message, message)
-        Assert.notIncludes(JSON.stringify(error), "token-secret")
+        strictEqual(error.message, message)
+        assert.notInclude(JSON.stringify(error), "token-secret")
       }).pipe(Effect.provideService(HttpClient.TracerPropagationEnabled, false)))
 
     it.live("adds the redacted names of the fiber that renders the error", () =>
@@ -813,9 +816,9 @@ Missing key
         const [message, json] = yield* Effect.sync(() => [error.message, JSON.stringify(error)]).pipe(
           Effect.provideService(UrlParams.CurrentRedactedNames, ["key"])
         )
-        Assert.strictEquals(message, "Transport error (GET http://test/path?token=REDACTED&key=REDACTED)")
-        Assert.notIncludes(json, "token-secret")
-        Assert.notIncludes(json, "key-secret")
+        strictEqual(message, "Transport error (GET http://test/path?token=REDACTED&key=REDACTED)")
+        assert.notInclude(json, "token-secret")
+        assert.notInclude(json, "key-secret")
       }))
 
     it.effect("compares errors equal when only the redacted names of their executions differ", () =>
@@ -834,9 +837,9 @@ Missing key
           Effect.provideService(UrlParams.CurrentRedactedNames, ["bar"])
         )
 
-        Assert.strictEquals(a.message, b.message)
-        Assert.isTrue(Equal.equals(a, b))
-        Assert.strictEquals(Hash.hash(a), Hash.hash(b))
+        strictEqual(a.message, b.message)
+        assert.isTrue(Equal.equals(a, b))
+        strictEqual(Hash.hash(a), Hash.hash(b))
       }).pipe(Effect.provideService(HttpClient.TracerPropagationEnabled, false)))
 
     it.effect("compares errors equal when the names of the fiber that renders them redact them the same", () =>
@@ -856,9 +859,9 @@ Missing key
         )
 
         yield* Effect.sync(() => {
-          Assert.strictEquals(a.message, b.message)
-          Assert.isTrue(Equal.equals(a, b))
-          Assert.strictEquals(Hash.hash(a), Hash.hash(b))
+          strictEqual(a.message, b.message)
+          assert.isTrue(Equal.equals(a, b))
+          strictEqual(Hash.hash(a), Hash.hash(b))
         }).pipe(Effect.provideService(UrlParams.CurrentRedactedNames, ["token"]))
       }).pipe(Effect.provideService(HttpClient.TracerPropagationEnabled, false)))
 
@@ -876,9 +879,9 @@ Missing key
         )
         const error = yield* Effect.flip(first.json)
 
-        Assert.strictEquals(error.reason._tag, "DecodeError")
-        Assert.notIncludes(error.message, "token-secret")
-        Assert.notIncludes(JSON.stringify(error), "token-secret")
+        strictEqual(error.reason._tag, "DecodeError")
+        assert.notInclude(error.message, "token-secret")
+        assert.notInclude(JSON.stringify(error), "token-secret")
       }))
   })
 
@@ -897,7 +900,7 @@ Missing key
 
         const response = yield* client.execute(request)
 
-        Assert.strictEquals(response, recovered)
+        assert.strictEqual(response, recovered)
       }))
 
     it.effect("preserves credential and baggage headers on same-origin redirects", () =>
@@ -912,9 +915,9 @@ Missing key
         })
 
         const redirected = (yield* Ref.get(requests))[1]
-        Assert.strictEquals(redirected.headers.authorization, "Bearer secret")
-        Assert.strictEquals(redirected.headers.baggage, "tenant=acme")
-        Assert.strictEquals(redirected.headers.cookie, "session=secret")
+        assert.strictEqual(redirected.headers.authorization, "Bearer secret")
+        assert.strictEqual(redirected.headers.baggage, "tenant=acme")
+        assert.strictEqual(redirected.headers.cookie, "session=secret")
       }))
 
     it.effect("strips credential and baggage headers on cross-origin redirects", () =>
@@ -931,11 +934,11 @@ Missing key
         })
 
         const redirected = (yield* Ref.get(requests))[1]
-        Assert.isUndefined(redirected.headers.authorization)
-        Assert.isUndefined(redirected.headers.baggage)
-        Assert.isUndefined(redirected.headers.cookie)
-        Assert.isUndefined(redirected.headers["proxy-authorization"])
-        Assert.strictEquals(redirected.headers["x-test"], "retained")
+        assert.isUndefined(redirected.headers.authorization)
+        assert.isUndefined(redirected.headers.baggage)
+        assert.isUndefined(redirected.headers.cookie)
+        assert.isUndefined(redirected.headers["proxy-authorization"])
+        assert.strictEqual(redirected.headers["x-test"], "retained")
       }))
 
     it.effect("strips credential headers on scheme downgrade redirects", () =>
@@ -950,9 +953,9 @@ Missing key
         })
 
         const redirected = (yield* Ref.get(requests))[1]
-        Assert.isUndefined(redirected.headers.authorization)
-        Assert.isUndefined(redirected.headers.cookie)
-        Assert.isUndefined(redirected.headers["proxy-authorization"])
+        assert.isUndefined(redirected.headers.authorization)
+        assert.isUndefined(redirected.headers.cookie)
+        assert.isUndefined(redirected.headers["proxy-authorization"])
       }))
 
     it.effect("resolves relative locations against the current hop", () =>
@@ -963,8 +966,8 @@ Missing key
         })
 
         const redirected = (yield* Ref.get(requests))[2]
-        Assert.strictEquals(redirected.url, "https://origin.test/next/destination")
-        Assert.strictEquals(redirected.headers.authorization, "Bearer secret")
+        assert.strictEqual(redirected.url, "https://origin.test/next/destination")
+        assert.strictEqual(redirected.headers.authorization, "Bearer secret")
       }))
 
     it.effect("follows the location without re-encoding its query", () =>
@@ -976,9 +979,9 @@ Missing key
         yield* client.get("https://origin.test/start", { urlParams: { old: "1" }, hash: "old" })
 
         const redirected = (yield* Ref.get(requests))[1]
-        Assert.strictEquals(redirected.url, "https://origin.test/dest?q=caf%E9&sig=a%20b&flag")
-        Assert.strictEquals(UrlParams.toString(redirected.urlParams), "")
-        Assert.equals(redirected.hash, Option.some("new"))
+        assert.strictEqual(redirected.url, "https://origin.test/dest?q=caf%E9&sig=a%20b&flag")
+        assert.strictEqual(UrlParams.toString(redirected.urlParams), "")
+        assert.deepStrictEqual(redirected.hash, Option.some("new"))
       }))
 
     it.effect("returns the redirect response when the location is invalid", () =>
@@ -986,9 +989,9 @@ Missing key
         const { client, requests } = yield* makeRedirectClient(302, "http://exa mple.com/")
         const response = yield* client.get("https://origin.test/start")
 
-        Assert.strictEquals(response.status, 302)
-        Assert.strictEquals(response.headers.location, "http://exa mple.com/")
-        Assert.strictEquals((yield* Ref.get(requests)).length, 1)
+        assert.strictEqual(response.status, 302)
+        assert.strictEqual(response.headers.location, "http://exa mple.com/")
+        assert.strictEqual((yield* Ref.get(requests)).length, 1)
       }))
 
     it.effect("switches 303 requests to GET and drops the body", () =>
@@ -1005,13 +1008,13 @@ Missing key
         )
 
         const redirected = (yield* Ref.get(requests))[1]
-        Assert.strictEquals(redirected.method, "GET")
-        Assert.strictEquals(redirected.body._tag, "Empty")
-        Assert.isUndefined(redirected.headers["content-type"])
-        Assert.isUndefined(redirected.headers["content-length"])
-        Assert.isUndefined(redirected.headers["content-encoding"])
-        Assert.isUndefined(redirected.headers["content-language"])
-        Assert.isUndefined(redirected.headers["content-location"])
+        assert.strictEqual(redirected.method, "GET")
+        assert.strictEqual(redirected.body._tag, "Empty")
+        assert.isUndefined(redirected.headers["content-type"])
+        assert.isUndefined(redirected.headers["content-length"])
+        assert.isUndefined(redirected.headers["content-encoding"])
+        assert.isUndefined(redirected.headers["content-language"])
+        assert.isUndefined(redirected.headers["content-location"])
       }))
 
     it.effect.each([301, 302])("switches POST to GET on %s redirects", (status) =>
@@ -1023,8 +1026,8 @@ Missing key
         )
 
         const redirected = (yield* Ref.get(requests))[1]
-        Assert.strictEquals(redirected.method, "GET")
-        Assert.strictEquals(redirected.body._tag, "Empty")
+        assert.strictEqual(redirected.method, "GET")
+        assert.strictEqual(redirected.body._tag, "Empty")
       }))
 
     it.effect.each([301, 302])("preserves non-POST methods on %s redirects", (status) =>
@@ -1036,8 +1039,8 @@ Missing key
         )
 
         const redirected = (yield* Ref.get(requests))[1]
-        Assert.strictEquals(redirected.method, "PUT")
-        Assert.strictEquals(redirected.body._tag, "Uint8Array")
+        assert.strictEqual(redirected.method, "PUT")
+        assert.strictEqual(redirected.body._tag, "Uint8Array")
       }))
   })
 
@@ -1050,9 +1053,9 @@ Missing key
       new HttpClientError.HttpClientError({ reason: new HttpClientError.StatusCodeError({ request, response }) })
     )
     const expected = [false, false, true, true, true, false, true, true, true]
-    Assert.equals(responses.map(HttpClient.isTransientResponse), expected)
-    Assert.equals(statusErrors.map(HttpClient.isTransientError), expected)
-    Assert.equals(
+    assert.deepStrictEqual(responses.map(HttpClient.isTransientResponse), expected)
+    assert.deepStrictEqual(statusErrors.map(HttpClient.isTransientError), expected)
+    assert.deepStrictEqual(
       [
         new Cause.TimeoutError(),
         new HttpClientError.HttpClientError({ reason: new HttpClientError.TransportError({ request }) }),
@@ -1069,7 +1072,7 @@ Missing key
         const { attempts, client } = yield* makeStatusClient(503)
         const retryClient = client.pipe(HttpClient.retryTransient({ retryOn: "errors-and-responses", times: 2 }))
         yield* retryClient.get("http://test/").pipe(Effect.ignore)
-        Assert.strictEquals(yield* Ref.get(attempts), 3)
+        strictEqual(yield* Ref.get(attempts), 3)
       }))
 
     it.effect("does not retry transient responses with retryOn errors-only", () =>
@@ -1077,7 +1080,7 @@ Missing key
         const { attempts, client } = yield* makeStatusClient(503)
         const retryClient = client.pipe(HttpClient.retryTransient({ retryOn: "errors-only", times: 2 }))
         yield* retryClient.get("http://test/").pipe(Effect.ignore)
-        Assert.strictEquals(yield* Ref.get(attempts), 1)
+        strictEqual(yield* Ref.get(attempts), 1)
       }))
 
     it.effect.each([
@@ -1113,10 +1116,10 @@ Missing key
 
           if (delay > 0) {
             yield* TestClock.adjust(Duration.millis(delay - 1))
-            Assert.strictEquals(yield* Ref.get(attempts), 1)
+            strictEqual(yield* Ref.get(attempts), 1)
             yield* TestClock.adjust("1 millis")
           }
-          Assert.strictEquals((yield* Fiber.join(fiber)).status, 200)
+          strictEqual((yield* Fiber.join(fiber)).status, 200)
         })
     )
 
@@ -1141,12 +1144,12 @@ Missing key
             const request = retryClient.get("http://test/")
             if (retryOn === "errors-only") {
               const error = yield* Effect.flip(request)
-              Assert.strictEquals(error.reason._tag, "StatusCodeError")
-              Assert.strictEquals(error.response?.status, 503)
+              strictEqual(error.reason._tag, "StatusCodeError")
+              strictEqual(error.response?.status, 503)
             } else {
-              Assert.strictEquals((yield* request).status, 503)
+              strictEqual((yield* request).status, 503)
             }
-            Assert.strictEquals(yield* Ref.get(attempts), 1)
+            strictEqual(yield* Ref.get(attempts), 1)
           })
       )
 
@@ -1159,7 +1162,7 @@ Missing key
           atMostZero({ input, now, attempt: 1, start: 0, elapsed: 0, elapsedSincePrevious: 0 })
         const dated = response({ "retry-after": "Thu, 01 Jan 1970 00:00:01 GMT" })
 
-        Assert.equals([check(dated, 999), check(dated, 1000), check(response({}), 0)], [false, true, true])
+        assert.deepStrictEqual([check(dated, 999), check(dated, 1000), check(response({}), 0)], [false, true, true])
       })
     })
   })
@@ -1177,14 +1180,14 @@ Missing key
         yield* TestClock.adjust("5 seconds")
         const exit = yield* Fiber.await(fiber)
 
-        Assert.isExitFailure(exit)
+        assert.isTrue(Exit.isFailure(exit))
         const error = Cause.squash((exit as Exit.Failure<unknown, unknown>).cause)
-        Assert.instanceOf(error, HttpClientError.HttpClientError)
-        Assert.strictEquals(error.reason._tag, "TransportError")
-        Assert.strictEquals(error.request.url, "http://test/")
-        Assert.isTrue(Cause.isTimeoutError(error.cause))
-        Assert.includes(error.message, "timed out")
-        Assert.isTrue(signal!.aborted)
+        assert.instanceOf(error, HttpClientError.HttpClientError)
+        strictEqual(error.reason._tag, "TransportError")
+        strictEqual(error.request.url, "http://test/")
+        assert.isTrue(Cause.isTimeoutError(error.cause))
+        assert.include(error.message, "timed out")
+        assert.isTrue(signal!.aborted)
       }))
 
     it.effect("gives each retryTransient attempt a fresh budget", () =>
@@ -1199,9 +1202,9 @@ Missing key
 
         const fiber = yield* client.get("http://test/").pipe(Effect.forkChild({ startImmediately: true }))
         yield* TestClock.adjust("1 second")
-        Assert.strictEquals(yield* Ref.get(attempts), 2)
+        strictEqual(yield* Ref.get(attempts), 2)
         yield* TestClock.adjust("900 millis")
-        Assert.strictEquals((yield* Fiber.join(fiber)).status, 200)
+        strictEqual((yield* Fiber.join(fiber)).status, 200)
       }))
 
     it.effect("bounds the whole retry loop when applied after retryTransient", () =>
@@ -1223,11 +1226,11 @@ Missing key
         yield* TestClock.adjust("1 second")
         const exit = fiber.pollUnsafe()
 
-        Assert.strictEquals(yield* Ref.get(attempts), 2)
-        Assert.isTrue(exit !== undefined && Exit.isFailure(exit))
+        strictEqual(yield* Ref.get(attempts), 2)
+        assert.isTrue(exit !== undefined && Exit.isFailure(exit))
         const error = Cause.squash((exit as Exit.Failure<unknown, unknown>).cause)
-        Assert.instanceOf(error, HttpClientError.HttpClientError)
-        Assert.isTrue(Cause.isTimeoutError(error.cause))
+        assert.instanceOf(error, HttpClientError.HttpClientError)
+        assert.isTrue(Cause.isTimeoutError(error.cause))
       }))
   })
 
@@ -1258,8 +1261,8 @@ Missing key
           Stream.runCollect
         )
 
-        Assert.strictEquals(Array.from(chunks).length, 5)
-        Assert.isTrue(signal!.aborted)
+        assert.strictEqual(Array.from(chunks).length, 5)
+        assert.isTrue(signal!.aborted)
       }))
   })
 
@@ -1285,10 +1288,10 @@ Missing key
         }))
         const request = HttpClientRequest.get("http://test/")
         const error = yield* Effect.flip(limited.execute(request))
-        Assert.isTrue(HttpClientError.isHttpClientError(error))
-        Assert.instanceOf(error.reason, HttpClientError.TransportError)
-        Assert.strictEquals(error.reason.request, request)
-        Assert.strictEquals(error.reason.cause, cause)
+        assert.isTrue(HttpClientError.isHttpClientError(error))
+        assert.instanceOf(error.reason, HttpClientError.TransportError)
+        assert.strictEqual(error.reason.request, request)
+        assert.strictEqual(error.reason.cause, cause)
       }))
 
     it.effect("delays requests above the configured limit", () =>
@@ -1314,12 +1317,12 @@ Missing key
         )
 
         yield* TestClock.adjust("59 seconds")
-        Assert.strictEquals(yield* Ref.get(attempts), 1)
+        strictEqual(yield* Ref.get(attempts), 1)
 
         yield* TestClock.adjust("1 second")
         yield* Fiber.join(fiber)
 
-        Assert.strictEquals(yield* Ref.get(attempts), 2)
+        strictEqual(yield* Ref.get(attempts), 2)
       }).pipe(Effect.provide(RateLimiterTestLayer)))
 
     it.effect("updates limits from response headers by default", () =>
@@ -1359,11 +1362,11 @@ Missing key
         )
 
         yield* TestClock.adjust("5 seconds")
-        Assert.strictEquals(yield* Ref.get(attempts), 1)
+        strictEqual(yield* Ref.get(attempts), 1)
 
         yield* TestClock.adjust("1 minute")
         yield* Fiber.join(fiber)
-        Assert.strictEquals(yield* Ref.get(attempts), 2)
+        strictEqual(yield* Ref.get(attempts), 2)
       }).pipe(Effect.provide(RateLimiterTestLayer)))
 
     it.effect("updates limits from custom response headers", () =>
@@ -1405,11 +1408,11 @@ Missing key
         )
 
         yield* TestClock.adjust("5 seconds")
-        Assert.strictEquals(yield* Ref.get(attempts), 1)
+        strictEqual(yield* Ref.get(attempts), 1)
 
         yield* TestClock.adjust("1 minute")
         yield* Fiber.join(fiber)
-        Assert.strictEquals(yield* Ref.get(attempts), 2)
+        strictEqual(yield* Ref.get(attempts), 2)
       }).pipe(Effect.provide(RateLimiterTestLayer)))
 
     it.effect("inspects remaining headers to infer updated limits", () =>
@@ -1447,14 +1450,14 @@ Missing key
           Effect.forkChild({ startImmediately: true })
         )
 
-        Assert.strictEquals(yield* Ref.get(attempts), 1)
+        strictEqual(yield* Ref.get(attempts), 1)
 
         yield* TestClock.adjust("59 seconds")
-        Assert.strictEquals(yield* Ref.get(attempts), 1)
+        strictEqual(yield* Ref.get(attempts), 1)
 
         yield* TestClock.adjust("1 second")
         yield* Fiber.join(fiber)
-        Assert.strictEquals(yield* Ref.get(attempts), 2)
+        strictEqual(yield* Ref.get(attempts), 2)
       }).pipe(Effect.provide(RateLimiterTestLayer)))
 
     it.effect("tracks remaining headers when the limit header is also present", () =>
@@ -1492,11 +1495,11 @@ Missing key
         const fiber = yield* client.get("http://test/").pipe(Effect.forkChild({ startImmediately: true }))
 
         yield* TestClock.adjust("59 seconds")
-        Assert.strictEquals(yield* Ref.get(attempts), 2)
+        strictEqual(yield* Ref.get(attempts), 2)
 
         yield* TestClock.adjust("1 second")
         yield* Fiber.join(fiber)
-        Assert.strictEquals(yield* Ref.get(attempts), 3)
+        strictEqual(yield* Ref.get(attempts), 3)
       }).pipe(Effect.provide(RateLimiterTestLayer)))
 
     it.effect("retries a 429 at the reported reset when remaining is exhausted", () =>
@@ -1534,12 +1537,12 @@ Missing key
         const fiber = yield* client.get("http://test/").pipe(Effect.forkChild({ startImmediately: true }))
 
         yield* TestClock.adjust("59 seconds")
-        Assert.strictEquals(yield* Ref.get(attempts), 1)
+        strictEqual(yield* Ref.get(attempts), 1)
 
         yield* TestClock.adjust("1 second")
         const response = yield* Fiber.join(fiber)
-        Assert.strictEquals(response.status, 200)
-        Assert.strictEquals(yield* Ref.get(attempts), 2)
+        strictEqual(response.status, 200)
+        strictEqual(yield* Ref.get(attempts), 2)
       }).pipe(Effect.provide(RateLimiterTestLayer)))
 
     it.effect("ignores stale remaining headers from out-of-order responses", () =>
@@ -1582,11 +1585,11 @@ Missing key
         const fiber = yield* client.get("http://test/").pipe(Effect.forkChild({ startImmediately: true }))
 
         yield* TestClock.adjust("59 seconds")
-        Assert.strictEquals(yield* Ref.get(attempts), 2)
+        strictEqual(yield* Ref.get(attempts), 2)
 
         yield* TestClock.adjust("1 second")
         yield* Fiber.join(fiber)
-        Assert.strictEquals(yield* Ref.get(attempts), 3)
+        strictEqual(yield* Ref.get(attempts), 3)
       }).pipe(Effect.provide(RateLimiterTestLayer)))
 
     it.effect("counts requests sent after the reporting request against its remaining", () =>
@@ -1627,11 +1630,11 @@ Missing key
         const fiber = yield* client.get("http://test/").pipe(Effect.forkChild({ startImmediately: true }))
 
         yield* TestClock.adjust("59 seconds")
-        Assert.strictEquals(yield* Ref.get(attempts), 2)
+        strictEqual(yield* Ref.get(attempts), 2)
 
         yield* TestClock.adjust("1 second")
         yield* Fiber.join(fiber)
-        Assert.strictEquals(yield* Ref.get(attempts), 3)
+        strictEqual(yield* Ref.get(attempts), 3)
       }).pipe(Effect.provide(RateLimiterTestLayer)))
 
     it.effect("paces requests started while remaining is exhausted with the limiter after reset", () =>
@@ -1672,11 +1675,11 @@ Missing key
         )
 
         yield* TestClock.adjust("60 seconds")
-        Assert.strictEquals(yield* Ref.get(attempts), 3)
+        strictEqual(yield* Ref.get(attempts), 3)
 
         yield* TestClock.adjust("60 seconds")
         yield* Fiber.joinAll(fibers)
-        Assert.strictEquals(yield* Ref.get(attempts), 4)
+        strictEqual(yield* Ref.get(attempts), 4)
       }).pipe(Effect.provide(RateLimiterTestLayer)))
 
     it.effect("inspects custom remaining and reset-after headers", () =>
@@ -1718,11 +1721,11 @@ Missing key
           Effect.forkChild({ startImmediately: true })
         )
 
-        Assert.strictEquals(yield* Ref.get(attempts), 1)
+        strictEqual(yield* Ref.get(attempts), 1)
 
         yield* TestClock.adjust("1 minute")
         yield* Fiber.join(fiber)
-        Assert.strictEquals(yield* Ref.get(attempts), 2)
+        strictEqual(yield* Ref.get(attempts), 2)
       }).pipe(Effect.provide(RateLimiterTestLayer)))
 
     it.effect("uses custom header overrides without falling back to built-in names", () =>
@@ -1760,7 +1763,7 @@ Missing key
         yield* client.get("http://test/")
         yield* client.get("http://test/")
 
-        Assert.strictEquals(yield* Ref.get(attempts), 2)
+        strictEqual(yield* Ref.get(attempts), 2)
       }).pipe(Effect.provide(RateLimiterTestLayer)))
 
     it.effect("can disable response header inspection", () =>
@@ -1797,7 +1800,7 @@ Missing key
         yield* client.get("http://test/")
         yield* client.get("http://test/")
 
-        Assert.strictEquals(yield* Ref.get(attempts), 2)
+        strictEqual(yield* Ref.get(attempts), 2)
       }).pipe(Effect.provide(RateLimiterTestLayer)))
 
     it.effect("retries 429 responses through the limiter", () =>
@@ -1830,13 +1833,13 @@ Missing key
         const fiber = yield* client.get("http://test/").pipe(Effect.forkChild)
 
         yield* TestClock.adjust("59 seconds")
-        Assert.strictEquals(yield* Ref.get(attempts), 1)
+        strictEqual(yield* Ref.get(attempts), 1)
 
         yield* TestClock.adjust("1 second")
         const response = yield* Fiber.join(fiber)
 
-        Assert.strictEquals(response.status, 200)
-        Assert.strictEquals(yield* Ref.get(attempts), 2)
+        strictEqual(response.status, 200)
+        strictEqual(yield* Ref.get(attempts), 2)
       }).pipe(Effect.provide(RateLimiterTestLayer)))
 
     it.effect("retries HttpClientError 429 failures through the limiter", () =>
@@ -1870,13 +1873,13 @@ Missing key
         const fiber = yield* client.get("http://test/").pipe(Effect.forkChild)
 
         yield* TestClock.adjust("59 seconds")
-        Assert.strictEquals(yield* Ref.get(attempts), 1)
+        strictEqual(yield* Ref.get(attempts), 1)
 
         yield* TestClock.adjust("1 second")
         const response = yield* Fiber.join(fiber)
 
-        Assert.strictEquals(response.status, 200)
-        Assert.strictEquals(yield* Ref.get(attempts), 2)
+        strictEqual(response.status, 200)
+        strictEqual(yield* Ref.get(attempts), 2)
       }).pipe(Effect.provide(RateLimiterTestLayer)))
 
     it.effect("bounds automatic 429 response retries", () =>
@@ -1895,8 +1898,8 @@ Missing key
 
         const response = yield* limitedClient.get("http://test/")
 
-        Assert.strictEquals(response.status, 429)
-        Assert.strictEquals(yield* Ref.get(attempts), 3)
+        strictEqual(response.status, 429)
+        strictEqual(yield* Ref.get(attempts), 3)
       }).pipe(Effect.provide(RateLimiterTestLayer)))
 
     it.effect("bounds automatic HttpClientError 429 retries", () =>
@@ -1916,12 +1919,12 @@ Missing key
 
         const error = yield* limitedClient.get("http://test/").pipe(Effect.flip)
 
-        Assert.strictEquals(error._tag, "HttpClientError")
-        Assert.strictEquals(error.reason._tag, "StatusCodeError")
+        strictEqual(error._tag, "HttpClientError")
+        strictEqual(error.reason._tag, "StatusCodeError")
         if (error.reason._tag === "StatusCodeError") {
-          Assert.strictEquals(error.reason.response.status, 429)
+          strictEqual(error.reason.response.status, 429)
         }
-        Assert.strictEquals(yield* Ref.get(attempts), 3)
+        strictEqual(yield* Ref.get(attempts), 3)
       }).pipe(Effect.provide(RateLimiterTestLayer)))
 
     it.effect("waits until a Retry-After HTTP date", () =>
@@ -1954,13 +1957,13 @@ Missing key
         const fiber = yield* client.get("http://test/").pipe(Effect.forkChild)
 
         yield* TestClock.adjust("29 seconds")
-        Assert.strictEquals(yield* Ref.get(attempts), 1)
+        strictEqual(yield* Ref.get(attempts), 1)
 
         yield* TestClock.adjust("1 second")
         const response = yield* Fiber.join(fiber)
 
-        Assert.strictEquals(response.status, 200)
-        Assert.strictEquals(yield* Ref.get(attempts), 2)
+        strictEqual(response.status, 200)
+        strictEqual(yield* Ref.get(attempts), 2)
       }).pipe(Effect.provide(RateLimiterTestLayer)))
 
     it.effect("uses a custom Retry-After header", () =>
@@ -1995,16 +1998,16 @@ Missing key
         )
 
         const fiber = yield* client.get("http://test/").pipe(Effect.forkChild({ startImmediately: true }))
-        Assert.strictEquals(yield* Ref.get(attempts), 1)
+        strictEqual(yield* Ref.get(attempts), 1)
 
         yield* TestClock.adjust("9 seconds")
-        Assert.strictEquals(yield* Ref.get(attempts), 1)
+        strictEqual(yield* Ref.get(attempts), 1)
 
         yield* TestClock.adjust("1 second")
         const response = yield* Fiber.join(fiber)
 
-        Assert.strictEquals(response.status, 200)
-        Assert.strictEquals(yield* Ref.get(attempts), 2)
+        strictEqual(response.status, 200)
+        strictEqual(yield* Ref.get(attempts), 2)
       }).pipe(Effect.provide(RateLimiterTestLayer)))
 
     it.effect("applies adaptive cooldown to requests delayed by the configured limiter", () =>
@@ -2042,22 +2045,22 @@ Missing key
           client.get("http://test/5")
         ], { concurrency: "unbounded" }).pipe(Effect.forkChild({ startImmediately: true }))
 
-        Assert.strictEquals((yield* Ref.get(attempts)).length, 1)
+        strictEqual((yield* Ref.get(attempts)).length, 1)
 
         yield* TestClock.adjust("1 second")
-        Assert.strictEquals((yield* Ref.get(attempts)).length, 2)
+        strictEqual((yield* Ref.get(attempts)).length, 2)
 
         yield* TestClock.adjust("1 second")
-        Assert.strictEquals((yield* Ref.get(attempts)).length, 2)
+        strictEqual((yield* Ref.get(attempts)).length, 2)
 
         yield* TestClock.adjust("1 second")
-        Assert.equals(yield* Ref.get(attempts), [200, 429, 200, 429])
+        assert.deepStrictEqual(yield* Ref.get(attempts), [200, 429, 200, 429])
 
         yield* TestClock.adjust("6 seconds")
         yield* Fiber.join(fiber)
 
         const statuses = yield* Ref.get(attempts)
-        Assert.strictEquals(statuses.filter((status) => status === 429).length, 2)
+        assert.strictEqual(statuses.filter((status) => status === 429).length, 2)
       }).pipe(Effect.provide(RateLimiterTestLayer)))
 
     it.effect("coordinates Retry-After cooldown across clients sharing a memory store", () =>
@@ -2103,18 +2106,18 @@ Missing key
         )
 
         const fiberA = yield* clientA.get("http://test/a").pipe(Effect.forkChild({ startImmediately: true }))
-        Assert.strictEquals(yield* Ref.get(attemptsA), 1)
+        strictEqual(yield* Ref.get(attemptsA), 1)
 
         const fiberB = yield* clientB.get("http://test/b").pipe(Effect.forkChild({ startImmediately: true }))
         yield* TestClock.adjust("9 seconds")
-        Assert.strictEquals(yield* Ref.get(attemptsB), 0)
+        strictEqual(yield* Ref.get(attemptsB), 0)
 
         yield* TestClock.adjust("1 second")
         yield* Fiber.join(fiberA)
         yield* Fiber.join(fiberB)
 
-        Assert.strictEquals(yield* Ref.get(attemptsA), 2)
-        Assert.strictEquals(yield* Ref.get(attemptsB), 1)
+        strictEqual(yield* Ref.get(attemptsA), 2)
+        strictEqual(yield* Ref.get(attemptsB), 1)
       }).pipe(Effect.provide(RateLimiter.layerStoreMemory)))
 
     it.effect("applies Retry-After feedback when automatic retries are disabled", () =>
@@ -2156,15 +2159,15 @@ Missing key
         )
 
         const response = yield* clientA.get("http://test/a")
-        Assert.strictEquals(response.status, 429)
+        strictEqual(response.status, 429)
 
         const fiberB = yield* clientB.get("http://test/b").pipe(Effect.forkChild({ startImmediately: true }))
         yield* TestClock.adjust("9 seconds")
-        Assert.strictEquals(yield* Ref.get(attemptsB), 0)
+        strictEqual(yield* Ref.get(attemptsB), 0)
 
         yield* TestClock.adjust("1 second")
         yield* Fiber.join(fiberB)
-        Assert.strictEquals(yield* Ref.get(attemptsB), 1)
+        strictEqual(yield* Ref.get(attemptsB), 1)
       }).pipe(Effect.provide(RateLimiter.layerStoreMemory)))
 
     it.effect("learns adaptive pacing from Retry-After feedback", () =>
@@ -2195,32 +2198,32 @@ Missing key
         )
 
         const first = yield* client.get("http://test/").pipe(Effect.forkChild({ startImmediately: true }))
-        Assert.strictEquals(yield* Ref.get(attempts), 1)
+        strictEqual(yield* Ref.get(attempts), 1)
         yield* TestClock.adjust("10 seconds")
         yield* Fiber.join(first)
-        Assert.strictEquals(yield* Ref.get(attempts), 2)
+        strictEqual(yield* Ref.get(attempts), 2)
 
         yield* client.get("http://test/")
-        Assert.strictEquals(yield* Ref.get(attempts), 3)
+        strictEqual(yield* Ref.get(attempts), 3)
 
         const learning = yield* client.get("http://test/").pipe(Effect.forkChild({ startImmediately: true }))
-        Assert.strictEquals(yield* Ref.get(attempts), 4)
+        strictEqual(yield* Ref.get(attempts), 4)
         yield* TestClock.adjust("10 seconds")
         yield* Fiber.join(learning)
-        Assert.strictEquals(yield* Ref.get(attempts), 5)
+        strictEqual(yield* Ref.get(attempts), 5)
 
         const paced = yield* client.get("http://test/").pipe(
           Effect.andThen(client.get("http://test/")),
           Effect.forkChild({ startImmediately: true })
         )
-        Assert.strictEquals(yield* Ref.get(attempts), 6)
+        strictEqual(yield* Ref.get(attempts), 6)
 
         yield* TestClock.adjust("9 seconds")
-        Assert.strictEquals(yield* Ref.get(attempts), 6)
+        strictEqual(yield* Ref.get(attempts), 6)
 
         yield* TestClock.adjust("1 second")
         yield* Fiber.join(paced)
-        Assert.strictEquals(yield* Ref.get(attempts), 7)
+        strictEqual(yield* Ref.get(attempts), 7)
       }).pipe(Effect.provide(RateLimiter.layerStoreMemory)))
 
     it.effect("applies Retry-After feedback from HttpClientError response failures", () =>
@@ -2267,18 +2270,18 @@ Missing key
         )
 
         const fiberA = yield* clientA.get("http://test/a").pipe(Effect.forkChild({ startImmediately: true }))
-        Assert.strictEquals(yield* Ref.get(attemptsA), 1)
+        strictEqual(yield* Ref.get(attemptsA), 1)
 
         const fiberB = yield* clientB.get("http://test/b").pipe(Effect.forkChild({ startImmediately: true }))
         yield* TestClock.adjust("9 seconds")
-        Assert.strictEquals(yield* Ref.get(attemptsB), 0)
+        strictEqual(yield* Ref.get(attemptsB), 0)
 
         yield* TestClock.adjust("1 second")
         yield* Fiber.join(fiberA)
         yield* Fiber.join(fiberB)
 
-        Assert.strictEquals(yield* Ref.get(attemptsA), 2)
-        Assert.strictEquals(yield* Ref.get(attemptsB), 1)
+        strictEqual(yield* Ref.get(attemptsA), 2)
+        strictEqual(yield* Ref.get(attemptsB), 1)
       }).pipe(Effect.provide(RateLimiter.layerStoreMemory)))
 
     it.effect("does not send adaptive feedback when response inspection is disabled", () =>
@@ -2325,11 +2328,11 @@ Missing key
         )
 
         const disabledResponse = yield* disabledClient.get("http://test/disabled")
-        Assert.strictEquals(disabledResponse.status, 200)
-        Assert.strictEquals(yield* Ref.get(disabledAttempts), 2)
+        strictEqual(disabledResponse.status, 200)
+        strictEqual(yield* Ref.get(disabledAttempts), 2)
 
         const fiber = yield* enabledClient.get("http://test/enabled").pipe(Effect.forkChild({ startImmediately: true }))
-        Assert.strictEquals(yield* Ref.get(enabledAttempts), 1)
+        strictEqual(yield* Ref.get(enabledAttempts), 1)
         yield* Fiber.join(fiber)
       }).pipe(Effect.provide(RateLimiter.layerStoreMemory)))
 
@@ -2379,20 +2382,20 @@ Missing key
         const disabled = yield* disabledClient.get("http://test/disabled").pipe(
           Effect.forkChild({ startImmediately: true })
         )
-        Assert.strictEquals(yield* Ref.get(disabledAttempts), 1)
+        strictEqual(yield* Ref.get(disabledAttempts), 1)
 
         const enabled = yield* enabledClient.get("http://test/enabled").pipe(
           Effect.forkChild({ startImmediately: true })
         )
-        Assert.strictEquals(yield* Ref.get(enabledAttempts), 1)
+        strictEqual(yield* Ref.get(enabledAttempts), 1)
         yield* Fiber.join(enabled)
 
         yield* TestClock.adjust("9 seconds")
-        Assert.strictEquals(yield* Ref.get(disabledAttempts), 1)
+        strictEqual(yield* Ref.get(disabledAttempts), 1)
 
         yield* TestClock.adjust("1 second")
         yield* Fiber.join(disabled)
-        Assert.strictEquals(yield* Ref.get(disabledAttempts), 2)
+        strictEqual(yield* Ref.get(disabledAttempts), 2)
       }).pipe(Effect.provide(RateLimiter.layerStoreMemory)))
 
     it.effect("keeps adaptive Retry-After state isolated by resolved key", () =>
@@ -2437,15 +2440,15 @@ Missing key
         )
 
         const fiberA = yield* clientA.get("http://test/a").pipe(Effect.forkChild({ startImmediately: true }))
-        Assert.strictEquals(yield* Ref.get(attemptsA), 1)
+        strictEqual(yield* Ref.get(attemptsA), 1)
 
         const fiberB = yield* clientB.get("http://test/b").pipe(Effect.forkChild({ startImmediately: true }))
-        Assert.strictEquals(yield* Ref.get(attemptsB), 1)
+        strictEqual(yield* Ref.get(attemptsB), 1)
         yield* Fiber.join(fiberB)
 
         yield* TestClock.adjust("10 seconds")
         yield* Fiber.join(fiberA)
-        Assert.strictEquals(yield* Ref.get(attemptsA), 2)
+        strictEqual(yield* Ref.get(attemptsA), 2)
       }).pipe(Effect.provide(RateLimiter.layerStoreMemory)))
 
     it.effect("prefers explicit RateLimit reset headers over adaptive Retry-After feedback", () =>
@@ -2480,22 +2483,22 @@ Missing key
         )
 
         const retry = yield* client.get("http://test/").pipe(Effect.forkChild({ startImmediately: true }))
-        Assert.strictEquals(yield* Ref.get(attempts), 1)
+        strictEqual(yield* Ref.get(attempts), 1)
 
         yield* TestClock.adjust(Duration.millis(999))
-        Assert.strictEquals(yield* Ref.get(attempts), 1)
+        strictEqual(yield* Ref.get(attempts), 1)
 
         yield* TestClock.adjust(Duration.millis(1))
         yield* Fiber.join(retry)
-        Assert.strictEquals(yield* Ref.get(attempts), 2)
+        strictEqual(yield* Ref.get(attempts), 2)
 
         const next = yield* client.get("http://test/").pipe(Effect.forkChild({ startImmediately: true }))
         yield* TestClock.adjust(Duration.millis(999))
-        Assert.strictEquals(yield* Ref.get(attempts), 2)
+        strictEqual(yield* Ref.get(attempts), 2)
 
         yield* TestClock.adjust(Duration.millis(1))
         yield* Fiber.join(next)
-        Assert.strictEquals(yield* Ref.get(attempts), 3)
+        strictEqual(yield* Ref.get(attempts), 3)
       }).pipe(Effect.provide(RateLimiter.layerStoreMemory)))
   })
 
@@ -2505,7 +2508,7 @@ Missing key
       ({ exit, outcome, retryAfterMillis }) =>
         Effect.gen(function*() {
           const classified = yield* HttpClient.circuitBreakerClassifier(exit(yield* Clock.currentTimeMillis))
-          Assert.equals(
+          assert.deepStrictEqual(
             {
               _tag: classified._tag,
               retryAfterMillis: classified._tag === "Failure" && classified.retryAfter !== undefined
@@ -2535,8 +2538,8 @@ Missing key
             HttpClient.retryTransient({ times: 2 })
           )
           const error = yield* Effect.flip(client.get("http://test/"))
-          Assert.strictEquals(error._tag, "CircuitBreakerError")
-          Assert.strictEquals(yield* Ref.get(attempts), 1)
+          strictEqual(error._tag, "CircuitBreakerError")
+          strictEqual(yield* Ref.get(attempts), 1)
         }
       }))
 
@@ -2560,11 +2563,11 @@ Missing key
           })
         )
 
-        Assert.strictEquals((yield* client.get("http://down.test:8080/a")).status, 503)
+        strictEqual((yield* client.get("http://down.test:8080/a")).status, 503)
         const error = yield* Effect.flip(client.get("http://down.test:8080/b?q=1"))
-        Assert.strictEquals(circuitOpenKey(error), "http://down.test:8080")
-        Assert.strictEquals((yield* client.get("http://up.test/")).status, 200)
-        Assert.equals(yield* Ref.get(hosts), ["down.test:8080", "up.test"])
+        strictEqual(circuitOpenKey(error), "http://down.test:8080")
+        strictEqual((yield* client.get("http://up.test/")).status, 200)
+        assert.deepStrictEqual(yield* Ref.get(hosts), ["down.test:8080", "up.test"])
       }).pipe(Effect.provide(CircuitBreaker.layerStoreMemory())))
   })
 
@@ -2592,7 +2595,7 @@ Missing key
       yield* client.get("https://api.example.com/account")
       yield* client.get("https://evil.example/hook")
 
-      Assert.equals(seen, [undefined, undefined, "session=secret", "session=attacker"])
+      assert.deepStrictEqual(seen, [undefined, undefined, "session=secret", "session=attacker"])
     }))
 
   it.effect("stores cookies using the final response host and default path", () =>
@@ -2611,12 +2614,12 @@ Missing key
 
       const stored = yield* Ref.get(jar)
       const now = yield* Clock.currentTimeMillis
-      Assert.strictEquals(
+      assert.strictEqual(
         Cookies.toRequestCookieHeader(stored, "https://login.example.com/auth/next", now),
         "session=final"
       )
-      Assert.strictEquals(Cookies.toRequestCookieHeader(stored, "https://api.example.com/start", now), undefined)
-      Assert.strictEquals(Cookies.toRequestCookieHeader(stored, "https://login.example.com/other", now), undefined)
+      assert.strictEqual(Cookies.toRequestCookieHeader(stored, "https://api.example.com/start", now), undefined)
+      assert.strictEqual(Cookies.toRequestCookieHeader(stored, "https://login.example.com/other", now), undefined)
     }))
 
   it.effect("sends stored cookies when the URL is prepended after withCookiesRef", () =>
@@ -2637,7 +2640,7 @@ Missing key
       yield* client.post("/login")
       yield* client.get("/me")
 
-      Assert.equals(seen, [undefined, "session=abc"])
+      assert.deepStrictEqual(seen, [undefined, "session=abc"])
     }))
 
   it.effect("selects stored cookies for each redirect hop", () =>
@@ -2662,7 +2665,7 @@ Missing key
 
       yield* client.get("https://a.test/start")
 
-      Assert.equals(seen, [undefined, "a=1", "b=1"])
+      assert.deepStrictEqual(seen, [undefined, "a=1", "b=1"])
     }))
 
   it.effect("keeps withScope aborting a request that withCookiesRef adds cookies to", () =>
@@ -2686,9 +2689,9 @@ Missing key
       const scope = yield* Scope.make()
       yield* client.get("https://api.example.com/slow").pipe(Scope.provide(scope), Effect.forkChild)
       const signal = yield* Deferred.await(started)
-      Assert.isFalse(signal.aborted)
+      assert.isFalse(signal.aborted)
       yield* Scope.close(scope, Exit.void)
-      Assert.isTrue(signal.aborted)
+      assert.isTrue(signal.aborted)
     }))
 
   it.effect("keeps a redirect scoped when withScope is applied outside followRedirects", () =>
@@ -2708,9 +2711,9 @@ Missing key
       const scope = yield* Scope.make()
       yield* client.get("https://origin.test/start").pipe(Scope.provide(scope), Effect.forkChild)
       const signal = yield* Deferred.await(final)
-      Assert.isFalse(signal.aborted)
+      assert.isFalse(signal.aborted)
       yield* Scope.close(scope, Exit.void)
-      Assert.isTrue(signal.aborted)
+      assert.isTrue(signal.aborted)
     }))
 
   it.effect("keeps separate withScope owners for concurrent runs of one response effect", () =>
@@ -2741,8 +2744,8 @@ Missing key
       const fiberB = yield* effect.pipe(Scope.provide(scopeB), Effect.forkChild)
       yield* Deferred.await(dispatched)
       yield* Scope.close(scopeA, Exit.void)
-      Assert.isTrue(signals.get(fiberA.id)!.aborted)
-      Assert.isFalse(signals.get(fiberB.id)!.aborted)
+      assert.isTrue(signals.get(fiberA.id)!.aborted)
+      assert.isFalse(signals.get(fiberB.id)!.aborted)
     }))
 
   it.effect("aborts a withScope request interrupted before its response", () =>
@@ -2756,7 +2759,7 @@ Missing key
       const fiber = yield* client.get("https://origin.test/slow").pipe(Scope.provide(scope), Effect.forkChild)
       const signal = yield* Deferred.await(started)
       yield* Fiber.interrupt(fiber)
-      Assert.isTrue(signal.aborted)
+      assert.isTrue(signal.aborted)
     }))
 
   it.effect("withCookiesRef stores same-name cookies set for different paths in one response", () =>
@@ -2778,7 +2781,7 @@ Missing key
       yield* client.get("https://example.com/api/users")
       yield* client.get("https://example.com/")
 
-      Assert.equals(seen, [undefined, "token=api; token=root", "token=root"])
+      assert.deepStrictEqual(seen, [undefined, "token=api; token=root", "token=root"])
     }))
 
   it("reads cookies when Headers has no getSetCookie", () => {
@@ -2786,6 +2789,6 @@ Missing key
     const source = new Response(null, { headers: { "content-type": "text/plain" } })
     Object.defineProperty(source.headers, "getSetCookie", { value: undefined })
     const response = HttpClientResponse.fromWeb(HttpClientRequest.get("http://localhost"), source)
-    Assert.isTrue(Cookies.isEmpty(response.cookies))
+    assert.isTrue(Cookies.isEmpty(response.cookies))
   })
 })

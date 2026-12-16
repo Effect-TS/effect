@@ -1,4 +1,4 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, expect, it } from "@effect/vitest"
 import { Array, Context, Data, Deferred, Equal, Fiber, Hash, Schema } from "effect"
 import * as Cause from "effect/Cause"
 import * as Effect from "effect/Effect"
@@ -7,7 +7,7 @@ import { flow, pipe } from "effect/Function"
 import { Persistable, Persistence } from "effect/persistence"
 import * as Request from "effect/Request"
 import * as Resolver from "effect/RequestResolver"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 import { collectGarbage } from "./utils/gc.ts"
 import { withIgnoredProperties } from "./utils/structFields.ts"
 
@@ -145,16 +145,16 @@ describe("Request", { concurrent: false }, () => {
     const value = { polluted: true }
     const request = make({ ["__proto__"]: value })
 
-    Assert.isTrue(Request.isRequest(request))
-    Assert.isTrue(Object.hasOwn(request, "__proto__"))
-    Assert.strictEquals(request["__proto__"], value)
+    assert.isTrue(Request.isRequest(request))
+    assert.isTrue(Object.hasOwn(request, "__proto__"))
+    assert.strictEqual(request["__proto__"], value)
   })
 
   it("copies enumerable symbol properties in Class", () => {
     const key = Symbol()
     class SymbolRequest extends Request.Class<{ readonly [key]: string }, void> {}
 
-    Assert.strictEquals(new SymbolRequest({ [key]: "value" })[key], "value")
+    assert.strictEqual(new SymbolRequest({ [key]: "value" })[key], "value")
   })
 
   it("equality and hashing use only enumerable own string and symbol fields", () => {
@@ -164,10 +164,10 @@ describe("Request", { concurrent: false }, () => {
     const same = new Lookup({ id: 1, [key]: 2 })
     const different = new Lookup({ id: 1, [key]: 3 })
 
-    Assert.isTrue(Equal.equals(first, same))
-    Assert.strictEquals(Hash.hash(first), Hash.hash(same))
-    Assert.isFalse(Equal.equals(first, different))
-    Assert.notStrictEquals(Hash.hash(first), Hash.hash(different))
+    assert.isTrue(Equal.equals(first, same))
+    assert.strictEqual(Hash.hash(first), Hash.hash(same))
+    assert.isFalse(Equal.equals(first, different))
+    assert.notStrictEqual(Hash.hash(first), Hash.hash(different))
   })
 
   it("compares StructuralProto values when hashes collide", () => {
@@ -176,8 +176,8 @@ describe("Request", { concurrent: false }, () => {
     const a = new Req({ id: "id-8", account: "acct-1975" })
     const b = new Req({ id: "id-18", account: "acct-433" })
 
-    Assert.strictEquals(Hash.hash(a), Hash.hash(b))
-    Assert.isFalse(Equal.equals(a, b))
+    assert.strictEqual(Hash.hash(a), Hash.hash(b))
+    assert.strictEqual(Equal.equals(a, b), false)
   })
 
   it("compares StructuralProto values regardless of key order", () => {
@@ -185,8 +185,8 @@ describe("Request", { concurrent: false }, () => {
     const a = make({ a: 1, b: 2 })
     const b = make({ b: 2, a: 1 })
 
-    Assert.strictEquals(Hash.hash(a), Hash.hash(b))
-    Assert.isTrue(Equal.equals(a, b))
+    assert.strictEqual(Hash.hash(a), Hash.hash(b))
+    assert.isTrue(Equal.equals(a, b))
   })
 
   it.effect(
@@ -196,9 +196,9 @@ describe("Request", { concurrent: false }, () => {
       const names = yield* getNames
       const counter = yield* Counter
       const requests = yield* Requests
-      Assert.strictEquals(counter.count, 3)
-      Assert.strictEquals(requests.count, userIds.length + 1)
-      Assert.equals(names, userIds.map((id) => userNames.get(id)))
+      assert.strictEqual(counter.count, 3)
+      assert.strictEqual(requests.count, userIds.length + 1)
+      assert.deepStrictEqual(names, userIds.map((id) => userNames.get(id)))
     }, provideEnv)
   )
 
@@ -208,9 +208,9 @@ describe("Request", { concurrent: false }, () => {
       const names = yield* (yield* makeUserResolver).getNames
       const counter = yield* Counter
       const requests = yield* Requests
-      Assert.strictEquals(counter.count, 3)
-      Assert.strictEquals(requests.count, userIds.length + 1)
-      Assert.equals(names, userIds.map((id) => userNames.get(id)))
+      assert.strictEqual(counter.count, 3)
+      assert.strictEqual(requests.count, userIds.length + 1)
+      assert.deepStrictEqual(names, userIds.map((id) => userNames.get(id)))
     }, provideEnv)
   )
 
@@ -220,9 +220,9 @@ describe("Request", { concurrent: false }, () => {
       const { allNames } = yield* makeUserResolverTagged
       const names = yield* allNames
       const count = yield* Counter
-      Assert.equals(count.count, 3)
-      Assert.greaterThan(names.length, 2)
-      Assert.equals(names, userIds.map((id) => userNames.get(id)))
+      expect(count.count).toEqual(3)
+      expect(names.length).toBeGreaterThan(2)
+      expect(names).toEqual(userIds.map((id) => userNames.get(id)))
     }, provideEnv)
   )
 
@@ -233,7 +233,7 @@ describe("Request", { concurrent: false }, () => {
       })
       const error = yield* Effect.flip(Effect.request(new GetNameById({ id: 1 }), resolver))
 
-      Assert.strictEquals(error, "missing")
+      assert.strictEqual(error, "missing")
     }))
 
   it.effect("fromEffectTagged preserves defects", () =>
@@ -244,13 +244,13 @@ describe("Request", { concurrent: false }, () => {
       })
       const exit = yield* Effect.exit(Effect.request(new GetNameById({ id: 1 }), resolver))
 
-      Assert.isExitFailure(exit)
+      assert.isTrue(Exit.isFailure(exit))
       if (Exit.isFailure(exit)) {
-        Assert.strictEquals(exit.cause.reasons.length, 1)
+        assert.strictEqual(exit.cause.reasons.length, 1)
         const reason = exit.cause.reasons[0]
-        Assert.isTrue(Cause.isDieReason(reason))
+        assert.isTrue(Cause.isDieReason(reason))
         if (Cause.isDieReason(reason)) {
-          Assert.strictEquals(reason.defect, defect)
+          assert.strictEqual(reason.defect, defect)
         }
       }
     }))
@@ -262,7 +262,7 @@ describe("Request", { concurrent: false }, () => {
       })
       const exit = yield* Effect.exit(Effect.request(new GetNameById({ id: 1 }), resolver))
 
-      Assert.isTrue(Exit.hasInterrupts(exit))
+      assert.isTrue(Exit.hasInterrupts(exit))
     }))
 
   it.effect.each([
@@ -286,7 +286,7 @@ describe("Request", { concurrent: false }, () => {
         { concurrency: "unbounded" }
       )
 
-      Assert.equals(names, ["1", "2", "3"])
+      assert.deepStrictEqual(names, ["1", "2", "3"])
     }))
 
   it.effect(
@@ -298,12 +298,12 @@ describe("Request", { concurrent: false }, () => {
         yield* Effect.yieldNow
         yield* Fiber.interrupt(fiber)
         const exit = yield* Fiber.await(fiber)
-        Assert.equals(exit._tag, "Failure")
+        expect(exit._tag).toEqual("Failure")
         if (exit._tag === "Failure") {
-          Assert.isTrue(Cause.hasInterruptsOnly(exit.cause))
+          expect(Cause.hasInterruptsOnly(exit.cause)).toEqual(true)
         }
-        Assert.equals(yield* Counter, { count: 0 })
-        Assert.equals(yield* Interrupts, { interrupts: 1 })
+        expect(yield* Counter).toEqual({ count: 0 })
+        expect(yield* Interrupts).toEqual({ interrupts: 1 })
       },
       provideEnv,
       Effect.provideService(Interrupts, { interrupts: 0 })
@@ -319,12 +319,12 @@ describe("Request", { concurrent: false }, () => {
         yield* Effect.yieldNow
         yield* Fiber.interrupt(fiber)
         const exit = yield* Fiber.await(fiber)
-        Assert.equals(exit._tag, "Failure")
+        expect(exit._tag).toEqual("Failure")
         if (exit._tag === "Failure") {
-          Assert.isTrue(Cause.hasInterruptsOnly(exit.cause))
+          expect(Cause.hasInterruptsOnly(exit.cause)).toEqual(true)
         }
-        Assert.equals(yield* Counter, { count: 3 })
-        Assert.equals(yield* Interrupts, { interrupts: 0 })
+        expect(yield* Counter).toEqual({ count: 3 })
+        expect(yield* Interrupts).toEqual({ interrupts: 0 })
       },
       provideEnv,
       Effect.provideService(Interrupts, { interrupts: 0 })
@@ -351,11 +351,11 @@ describe("Request", { concurrent: false }, () => {
       yield* Fiber.interrupt(fiber)
       const exit = yield* Fiber.await(fiber)
 
-      Assert.strictEquals(exit._tag, "Failure")
+      assert.strictEqual(exit._tag, "Failure")
       if (exit._tag === "Failure") {
-        Assert.isTrue(Cause.hasInterruptsOnly(exit.cause))
+        assert.strictEqual(Cause.hasInterruptsOnly(exit.cause), true)
       }
-      Assert.strictEquals(resolverExecuted, false)
+      assert.strictEqual(resolverExecuted, false)
     })
   )
 
@@ -381,7 +381,7 @@ describe("Request", { concurrent: false }, () => {
         const exit = next.pollUnsafe()
         yield* Fiber.interrupt(next)
 
-        Assert.equals(exit, Exit.succeed("Alice"))
+        assert.deepStrictEqual(exit, Exit.succeed("Alice"))
       }))
   }
 
@@ -407,15 +407,15 @@ describe("Request", { concurrent: false }, () => {
       yield* Fiber.interrupt(first)
       yield* Deferred.succeed(gate, undefined)
       yield* Effect.yieldNow
-      Assert.exitSuccess(other.pollUnsafe(), "2")
-      Assert.equals(batches, [[2]])
+      assert.deepStrictEqual(other.pollUnsafe(), Exit.succeed("2"))
+      assert.deepStrictEqual(batches, [[2]])
 
       const retry = yield* Effect.request(new GetNameById({ id: 1 }), resolver).pipe(
         Effect.forkChild({ startImmediately: true })
       )
       yield* Effect.yieldNow
-      Assert.exitSuccess(retry.pollUnsafe(), "1")
-      Assert.equals(batches, [[2], [1]])
+      assert.deepStrictEqual(retry.pollUnsafe(), Exit.succeed("1"))
+      assert.deepStrictEqual(batches, [[2], [1]])
     }))
 
   for (const cancelFirst of [false, true]) {
@@ -438,14 +438,14 @@ describe("Request", { concurrent: false }, () => {
         const cancelled = cancelFirst ? first : second
         const remaining = cancelFirst ? second : first
         yield* Fiber.interrupt(cancelled)
-        Assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(cancelled)))
-        Assert.equals(batches, [])
+        assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(cancelled)))
+        assert.deepStrictEqual(batches, [])
         yield* Deferred.succeed(gate, undefined)
         yield* Effect.yieldNow
 
-        Assert.exitSuccess(remaining.pollUnsafe(), "Alice")
-        Assert.strictEquals(yield* Effect.request(new GetNameById({ id: 1 }), resolver), "Alice")
-        Assert.equals(batches, [1])
+        assert.deepStrictEqual(remaining.pollUnsafe(), Exit.succeed("Alice"))
+        assert.strictEqual(yield* Effect.request(new GetNameById({ id: 1 }), resolver), "Alice")
+        assert.deepStrictEqual(batches, [1])
       }))
   }
 
@@ -466,9 +466,9 @@ describe("Request", { concurrent: false }, () => {
       yield* Deferred.succeed(gate, undefined)
       yield* Effect.yieldNow
 
-      Assert.equals(batches, [1])
+      assert.deepStrictEqual(batches, [1])
       for (const fiber of fibers) {
-        Assert.exitSuccess(fiber.pollUnsafe(), "Alice")
+        assert.deepStrictEqual(fiber.pollUnsafe(), Exit.succeed("Alice"))
       }
     }))
 
@@ -483,12 +483,12 @@ describe("Request", { concurrent: false }, () => {
       ).pipe(Resolver.withCache({ capacity: 10 }))
 
       for (let i = 0; i < 2; i++) {
-        Assert.equals(
+        assert.deepStrictEqual(
           yield* Effect.exit(Effect.request(new GetNameById({ id: 1 }), resolver)),
           Exit.fail("Not Found")
         )
       }
-      Assert.strictEquals(calls, 1)
+      assert.strictEqual(calls, 1)
     }))
 
   it.effect("withCache keeps the wrapped resolver's preCheck", () =>
@@ -513,12 +513,12 @@ describe("Request", { concurrent: false }, () => {
           })
       }).pipe(Resolver.withCache({ capacity: 10 }))
 
-      Assert.strictEquals(yield* Effect.request(new GetNameById({ id: 1 }), resolver), "Alice")
+      assert.strictEqual(yield* Effect.request(new GetNameById({ id: 1 }), resolver), "Alice")
       prechecked = "Carol"
-      Assert.strictEquals(yield* Effect.request(new GetNameById({ id: 1 }), resolver), "Carol")
-      Assert.strictEquals(yield* Effect.request(new GetNameById({ id: 2 }), resolver), "Bob")
-      Assert.strictEquals(yield* Effect.request(new GetNameById({ id: 2 }), resolver), "Bob")
-      Assert.equals(batched, [2])
+      assert.strictEqual(yield* Effect.request(new GetNameById({ id: 1 }), resolver), "Carol")
+      assert.strictEqual(yield* Effect.request(new GetNameById({ id: 2 }), resolver), "Bob")
+      assert.strictEqual(yield* Effect.request(new GetNameById({ id: 2 }), resolver), "Bob")
+      assert.deepStrictEqual(batched, [2])
     }))
 
   it.effect("withCache delegates pending and completed requests to the inner cache", () =>
@@ -537,10 +537,10 @@ describe("Request", { concurrent: false }, () => {
       const second = yield* Effect.request(request, outer).pipe(Effect.forkChild({ startImmediately: true }))
 
       yield* Deferred.succeed(gate, undefined)
-      Assert.strictEquals(yield* Fiber.join(first), "Alice")
-      Assert.strictEquals(yield* Fiber.join(second), "Alice")
-      Assert.strictEquals(yield* Effect.request(request, outer), "Alice")
-      Assert.strictEquals(calls, 1)
+      assert.strictEqual(yield* Fiber.join(first), "Alice")
+      assert.strictEqual(yield* Fiber.join(second), "Alice")
+      assert.strictEqual(yield* Effect.request(request, outer), "Alice")
+      assert.strictEqual(calls, 1)
     }))
 
   it.effect("withCache does not cache interrupted resolver results", () =>
@@ -555,9 +555,9 @@ describe("Request", { concurrent: false }, () => {
         })
       ).pipe(Resolver.withCache({ capacity: 10 }))
 
-      Assert.isTrue(Exit.hasInterrupts(yield* Effect.exit(Effect.request(new GetNameById({ id: 1 }), resolver))))
-      Assert.strictEquals(yield* Effect.request(new GetNameById({ id: 1 }), resolver), "Alice")
-      Assert.strictEquals(calls, 2)
+      assert.isTrue(Exit.hasInterrupts(yield* Effect.exit(Effect.request(new GetNameById({ id: 1 }), resolver))))
+      assert.strictEqual(yield* Effect.request(new GetNameById({ id: 1 }), resolver), "Alice")
+      assert.strictEqual(calls, 2)
     }))
 
   it.effect("withCache cancellation does not evict a replacement entry", () =>
@@ -592,9 +592,9 @@ describe("Request", { concurrent: false }, () => {
       yield* Deferred.succeed(gate, undefined)
       yield* Effect.yieldNow
 
-      Assert.exitSuccess(replacement.pollUnsafe(), "Alice")
-      Assert.exitSuccess(coalesced.pollUnsafe(), "Alice")
-      Assert.equals(batches, [[2], [1]])
+      assert.deepStrictEqual(replacement.pollUnsafe(), Exit.succeed("Alice"))
+      assert.deepStrictEqual(coalesced.pollUnsafe(), Exit.succeed("Alice"))
+      assert.deepStrictEqual(batches, [[2], [1]])
     }))
 
   it.effect("withCache allows an equal retry from the cancelled delay's finalizer", () =>
@@ -633,16 +633,16 @@ describe("Request", { concurrent: false }, () => {
         onExit: () => cancelledCallbacks++
       })
       cancel()
-      Assert.strictEquals(finalizers, 1)
-      Assert.equals(results, [])
+      assert.strictEqual(finalizers, 1)
+      assert.deepStrictEqual(results, [])
       cancel()
       yield* Deferred.succeed(gate, undefined)
       yield* Effect.yieldNow
 
-      Assert.strictEquals(cancelledCallbacks, 0)
-      Assert.strictEquals(finalizers, 1)
-      Assert.equals(results, [Exit.succeed("Alice")])
-      Assert.equals(batches, [1])
+      assert.strictEqual(cancelledCallbacks, 0)
+      assert.strictEqual(finalizers, 1)
+      assert.deepStrictEqual(results, [Exit.succeed("Alice")])
+      assert.deepStrictEqual(batches, [1])
     }))
 
   it.effect("withCache preserves the race winner when the losing resolver is interrupted", () =>
@@ -671,15 +671,15 @@ describe("Request", { concurrent: false }, () => {
         Resolver.withCache({ capacity: 10 })
       )
 
-      Assert.strictEquals(yield* Effect.request(new GetNameById({ id: 1 }), resolver), "Alice")
+      assert.strictEqual(yield* Effect.request(new GetNameById({ id: 1 }), resolver), "Alice")
       // Wait for the losing resolver's interruption before reading the cache again.
       yield* Deferred.await(finished)
-      Assert.strictEquals(interruptions, 1)
-      Assert.equals(
+      assert.strictEqual(interruptions, 1)
+      assert.deepStrictEqual(
         yield* Effect.exit(Effect.request(new GetNameById({ id: 1 }), resolver)),
         Exit.succeed("Alice")
       )
-      Assert.strictEquals(calls, 1)
+      assert.strictEqual(calls, 1)
     }))
 
   it.effect("withCache accepts refreshed results from stale-while-revalidate", () =>
@@ -701,10 +701,10 @@ describe("Request", { concurrent: false }, () => {
         Resolver.withCache({ capacity: 10 })
       )
 
-      Assert.strictEquals(yield* Effect.request(new GetName(), resolver), "Alice")
+      assert.strictEqual(yield* Effect.request(new GetName(), resolver), "Alice")
       yield* Deferred.await(finished)
-      Assert.strictEquals(yield* Effect.request(new GetName(), resolver), "Bob")
-      Assert.strictEquals(calls, 1)
+      assert.strictEqual(yield* Effect.request(new GetName(), resolver), "Bob")
+      assert.strictEqual(calls, 1)
     }).pipe(Effect.provide(Persistence.layerMemory)))
 
   for (const refresh of ["per-entry failure", "whole-batch failure", "no completions"] as const) {
@@ -738,11 +738,11 @@ describe("Request", { concurrent: false }, () => {
         )
 
         yield* TestClock.adjust("500 millis")
-        Assert.strictEquals(yield* Effect.request(request, persisted), "Alice")
+        assert.strictEqual(yield* Effect.request(request, persisted), "Alice")
         yield* Deferred.await(finished)
         // Past the original expiry, but within the TTL of any refreshed result.
         yield* TestClock.adjust("600 millis")
-        Assert.equals(yield* store.get(request), refresh === "no completions" ? undefined : Exit.fail(error))
+        assert.deepStrictEqual(yield* store.get(request), refresh === "no completions" ? undefined : Exit.fail(error))
       }).pipe(Effect.provide(Persistence.layerMemory)))
   }
 
@@ -761,7 +761,7 @@ describe("Request", { concurrent: false }, () => {
       })
       const persisted = yield* Resolver.persisted(resolver, { storeId: "resolver-failure" })
 
-      Assert.equals(
+      assert.deepStrictEqual(
         yield* Effect.forEach(
           [request, request, new GetValue({ id: 2 })],
           (request) => Effect.exit(Effect.request(request, persisted)),
@@ -785,9 +785,9 @@ describe("Request", { concurrent: false }, () => {
       const persisted = yield* Resolver.persisted(resolver, { storeId: "resolver-throw" })
       const request = new GetValue()
 
-      Assert.equals(yield* Effect.exit(Effect.request(request, persisted)), Exit.die("backend defect"))
-      Assert.equals(yield* Effect.exit(Effect.request(request, persisted)), Exit.die("backend defect"))
-      Assert.strictEquals(calls, 1)
+      assert.deepStrictEqual(yield* Effect.exit(Effect.request(request, persisted)), Exit.die("backend defect"))
+      assert.deepStrictEqual(yield* Effect.exit(Effect.request(request, persisted)), Exit.die("backend defect"))
+      assert.strictEqual(calls, 1)
     }).pipe(Effect.provide(Persistence.layerMemory)))
 
   it.effect(
@@ -800,8 +800,8 @@ describe("Request", { concurrent: false }, () => {
       })
       const requests = yield* Requests
       const invocations = yield* Counter
-      Assert.equals(requests.count, 2)
-      Assert.equals(invocations.count, 1)
+      expect(requests.count).toEqual(2)
+      expect(invocations.count).toEqual(1)
     }, provideEnv)
   )
 
@@ -828,8 +828,8 @@ describe("Request", { concurrent: false }, () => {
         concurrency: "unbounded"
       })
 
-      Assert.equals(count, 6)
-      Assert.equals(requestsCount, 26)
+      expect(count).toEqual(6)
+      expect(requestsCount).toEqual(26)
     })
   )
 
@@ -853,7 +853,7 @@ describe("Request", { concurrent: false }, () => {
           return batchSizes
         }))
 
-      Assert.equals(sizes, [
+      assert.deepStrictEqual(sizes, [
         [1, 1, 1],
         [1, 1, 1],
         [1, 1, 1],
@@ -877,7 +877,7 @@ describe("Request", { concurrent: false }, () => {
         Effect.provideService(RequestService, { value: "provided" })
       )
 
-      Assert.strictEquals(value, "provided")
+      assert.strictEqual(value, "provided")
     })
   )
 
@@ -907,7 +907,7 @@ describe("Request", { concurrent: false }, () => {
         Effect.provideService(RequestService, { value: "provided" })
       )
 
-      Assert.strictEquals(delayServiceValue, "provided")
+      assert.strictEqual(delayServiceValue, "provided")
     })
   )
 
@@ -924,8 +924,8 @@ describe("Request", { concurrent: false }, () => {
       }).pipe(Resolver.setDelay(0), Resolver.batchN(2))
 
       yield* Effect.promise(() => Promise.resolve())
-      Assert.strictEquals(yield* Effect.request(new GetNameById({ id: 1 }), resolver), "1")
-      Assert.equals(batches, [[1]])
+      assert.strictEqual(yield* Effect.request(new GetNameById({ id: 1 }), resolver), "1")
+      assert.deepStrictEqual(batches, [[1]])
     }))
 
   // Bun does not expose `gc` through V8 flags.
@@ -944,7 +944,7 @@ describe("Request", { concurrent: false }, () => {
           )
         )
         yield* collectGarbage
-        Assert.isUndefined(reference.deref())
+        assert.isUndefined(reference.deref())
       })
   )
 })

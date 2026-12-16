@@ -1,8 +1,7 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import * as Reactivity from "effect/reactivity/Reactivity"
 import type * as SqlError from "effect/sql/SqlError"
-import { Assert } from "effect/testing"
 import { vi } from "vitest"
 
 const state: {
@@ -108,9 +107,9 @@ const queryFailureReason = Effect.fnUntraced(
 const queryFailureReasonTag = (number: number) => Effect.map(queryFailureReason({ number }), (reason) => reason._tag)
 
 const assertUniqueViolation = (reason: SqlError.SqlErrorReason, constraint: string) => {
-  Assert.strictEquals(reason._tag, "UniqueViolation")
+  assert.strictEqual(reason._tag, "UniqueViolation")
   if (reason._tag === "UniqueViolation") {
-    Assert.strictEquals(reason.constraint, constraint)
+    assert.strictEqual(reason.constraint, constraint)
   }
 }
 
@@ -132,14 +131,14 @@ describe("MssqlClient SqlError classification", { concurrent: false }, () => {
 
       for (const [number, expectedTag] of cases) {
         const tag = yield* queryFailureReasonTag(number)
-        Assert.strictEquals(tag, expectedTag)
+        assert.strictEqual(tag, expectedTag)
       }
     }))
 
   it.effect("falls back to UnknownError for unmapped error numbers", () =>
     Effect.gen(function*() {
       const tag = yield* queryFailureReasonTag(99999)
-      Assert.strictEquals(tag, "UnknownError")
+      assert.strictEqual(tag, "UnknownError")
     }))
 
   it.effect("classifies duplicate-key number 2601 as UniqueViolation and extracts the unique index", () =>
@@ -202,6 +201,6 @@ describe("MssqlClient SqlError classification", { concurrent: false }, () => {
   it.effect("keeps non-unique constraint number 547 classified as ConstraintError", () =>
     Effect.gen(function*() {
       const tag = yield* queryFailureReasonTag(547)
-      Assert.strictEquals(tag, "ConstraintError")
+      assert.strictEqual(tag, "ConstraintError")
     }))
 })

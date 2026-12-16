@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Context, Effect, Layer, Schema } from "effect"
-import { Assert } from "effect/testing"
 import { vi } from "vitest"
 
 const timeout = Effect.promise(() => new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), 50)))
@@ -79,19 +78,19 @@ describe("BrowserHost document services", { concurrent: false }, () => {
       )
       const layeredFiles = Context.get(layered, HtmlFiles.Files)
 
-      Assert.strictEquals(
+      assert.strictEqual(
         yield* Effect.race(mountedImages.load(pixel), timeout),
         "loaded"
       )
-      Assert.strictEquals(
+      assert.strictEqual(
         yield* Effect.race(layeredImages.load(pixel), timeout),
         "loaded"
       )
-      Assert.equals(
+      assert.deepStrictEqual(
         yield* Effect.race(mountedFiles.pick({}), timeout),
         { opened: false, files: [] }
       )
-      Assert.equals(
+      assert.deepStrictEqual(
         yield* Effect.race(layeredFiles.pick({}), timeout),
         { opened: false, files: [] }
       )
@@ -116,6 +115,6 @@ describe("BrowserHost document services", { concurrent: false }, () => {
         ),
         app
       )
-      Assert.strictEquals(custom.model(), "error:true")
+      assert.strictEqual(custom.model(), "error:true")
     }).pipe(Effect.scoped))
 })

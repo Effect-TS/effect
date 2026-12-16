@@ -1,4 +1,4 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import type * as McpProtocol from "effect/ai/McpProtocol"
 import * as McpSchema from "effect/ai/McpSchema"
 import * as McpServer from "effect/ai/McpServer"
@@ -9,7 +9,6 @@ import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
 import * as Layer from "effect/Layer"
 import * as Queue from "effect/Queue"
-import { Assert } from "effect/testing"
 import { initializeHttpSession, makeHttpHarness } from "../TestUtils/McpHttpHarness.ts"
 import { makeMcpSseReader } from "../TestUtils/McpHttpResponse.ts"
 import { makeServerLayer } from "../TestUtils/McpServerLayer.ts"
@@ -30,9 +29,9 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
             const response = yield* test.ping(initialized, { id: 42 })
             const message = yield* test.decodeResult(response)
 
-            Assert.strictEquals(response.status, 200)
-            Assert.strictEquals(message.id, 42)
-            Assert.equals(message.result, {})
+            assert.strictEqual(response.status, 200)
+            assert.strictEqual(message.id, 42)
+            assert.deepStrictEqual(message.result, {})
           }))
       })
 
@@ -53,8 +52,8 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
               }
             })
 
-            Assert.strictEquals(response.status, 202)
-            Assert.strictEquals(yield* Effect.promise(() => response.text()), "")
+            assert.strictEqual(response.status, 202)
+            assert.strictEqual(yield* Effect.promise(() => response.text()), "")
           }))
         it.effect("SHOULD stop work and suppress the response after cancellation", () =>
           Effect.gen(function*() {
@@ -105,9 +104,9 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
 
             while (true) {
               const message = yield* fixture.takeMessage
-              Assert.notStrictEquals(message.id, cancelledRequestId)
+              assert.notStrictEqual(message.id, cancelledRequestId)
               if (message.id === pingRequestId) {
-                Assert.equals(message.result, {})
+                assert.deepStrictEqual(message.result, {})
                 break
               }
             }
@@ -124,8 +123,8 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
               params: { requestId: 999 }
             })
 
-            Assert.strictEquals(response.status, 202)
-            Assert.strictEquals(yield* Effect.promise(() => response.text()), "")
+            assert.strictEqual(response.status, 202)
+            assert.strictEqual(yield* Effect.promise(() => response.text()), "")
           }))
         it.effect("SHOULD allow a later request to reuse an unknown cancelled identifier", () =>
           Effect.gen(function*() {
@@ -138,12 +137,12 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
             const reused = yield* fixture.sendRequest("ping", undefined, "reused-id").pipe(Effect.forkChild)
             yield* Effect.yieldNow
             const control = yield* fixture.sendRequest("ping", undefined, "control-id")
-            Assert.equals(control.result, {})
+            assert.deepStrictEqual(control.result, {})
             yield* Effect.yieldNow
 
             const reusedExit = reused.pollUnsafe()
-            Assert.ok(reusedExit !== undefined && Exit.isSuccess(reusedExit))
-            Assert.equals(reusedExit.value.result, {})
+            assert(reusedExit !== undefined && Exit.isSuccess(reusedExit))
+            assert.deepStrictEqual(reusedExit.value.result, {})
           }))
         it.effect("SHOULD ignore cancellation for an already completed request identifier", () =>
           Effect.gen(function*() {
@@ -158,8 +157,8 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
               params: { requestId: 11 }
             })
 
-            Assert.strictEquals(response.status, 202)
-            Assert.strictEquals(yield* Effect.promise(() => response.text()), "")
+            assert.strictEqual(response.status, 202)
+            assert.strictEqual(yield* Effect.promise(() => response.text()), "")
           }))
       })
 
@@ -182,8 +181,8 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
               }
             })
 
-            Assert.strictEquals(response.status, 202)
-            Assert.strictEquals(yield* Effect.promise(() => response.text()), "")
+            assert.strictEqual(response.status, 202)
+            assert.strictEqual(yield* Effect.promise(() => response.text()), "")
           }))
         // NOTE: Smoke test only. The client capability accepts this one-way notification,
         // but McpServer does not expose an observer for its decoded payload.
@@ -202,8 +201,8 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
               }
             })
 
-            Assert.strictEquals(response.status, 202)
-            Assert.strictEquals(yield* Effect.promise(() => response.text()), "")
+            assert.strictEqual(response.status, 202)
+            assert.strictEqual(yield* Effect.promise(() => response.text()), "")
           }))
         // NOTE: Smoke test only. The client capability accepts this one-way notification,
         // but McpServer does not expose an observer for its decoded payload.
@@ -223,8 +222,8 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
               }
             })
 
-            Assert.strictEquals(response.status, 202)
-            Assert.strictEquals(yield* Effect.promise(() => response.text()), "")
+            assert.strictEqual(response.status, 202)
+            assert.strictEqual(yield* Effect.promise(() => response.text()), "")
           }))
       })
     })
@@ -248,8 +247,8 @@ export const statelessModernSuite = (
               params: { requestId: "unknown-request", reason: "No longer needed" }
             })
 
-            Assert.strictEquals(response.status, 202)
-            Assert.strictEquals(yield* Effect.promise(() => response.text()), "")
+            assert.strictEqual(response.status, 202)
+            assert.strictEqual(yield* Effect.promise(() => response.text()), "")
           }))
 
         // https://modelcontextprotocol.io/specification/2026-07-28/basic/utilities/cancellation
@@ -289,7 +288,7 @@ export const statelessModernSuite = (
             yield* Deferred.await(interrupted)
 
             const control = yield* fixture.sendRequest("server/discover", {}, "post-cancellation-discover")
-            Assert.strictEquals(control.id, "post-cancellation-discover")
+            assert.strictEqual(control.id, "post-cancellation-discover")
           }))
 
         // https://modelcontextprotocol.io/specification/2026-07-28/basic/utilities/cancellation
@@ -300,8 +299,8 @@ export const statelessModernSuite = (
             yield* fixture.sendNotification("notifications/cancelled", { requestId: "reused-id" })
 
             const reused = yield* fixture.sendRequest("server/discover", {}, "reused-id")
-            Assert.strictEquals(reused.id, "reused-id")
-            Assert.hasProperty(reused, "result")
+            assert.strictEqual(reused.id, "reused-id")
+            assert.property(reused, "result")
           }))
       })
     })
@@ -339,7 +338,7 @@ export const statefulLegacySuite = (protocol: McpProtocol.ProtocolAdapter, layer
             yield* fixture.sendNotification("notifications/cancelled", { requestId: 1 })
             yield* Deferred.await(interrupted)
             const response = yield* fixture.takeFrame.pipe(Effect.timeout("1 second"))
-            Assert.equals([response].flat(), [{ jsonrpc: "2.0", id: "1", result: {} }])
+            assert.deepStrictEqual([response].flat(), [{ jsonrpc: "2.0", id: "1", result: {} }])
           }))
       })
     }
@@ -378,7 +377,7 @@ export const statefulLegacySuite = (protocol: McpProtocol.ProtocolAdapter, layer
           }, otherHeaders)
           const otherStream = makeMcpSseReader(otherResponse)
           yield* Effect.addFinalizer(() => otherStream.cancel)
-          Assert.strictEquals((yield* otherStream.take()).method, "notifications/message")
+          assert.strictEqual((yield* otherStream.take()).method, "notifications/message")
           const headers = yield* initializeHttpSession(harness, protocol)
           const response = yield* harness.post({
             jsonrpc: "2.0",
@@ -388,22 +387,22 @@ export const statefulLegacySuite = (protocol: McpProtocol.ProtocolAdapter, layer
           }, headers)
           const stream = makeMcpSseReader(response)
           yield* Effect.addFinalizer(() => stream.cancel)
-          Assert.strictEquals((yield* stream.take()).method, "notifications/message")
+          assert.strictEqual((yield* stream.take()).method, "notifications/message")
           const cancelled = yield* harness.post({
             jsonrpc: "2.0",
             method: "notifications/cancelled",
             params: { requestId: "wait" }
           }, headers)
-          Assert.strictEquals(cancelled.status, 202)
+          assert.strictEqual(cancelled.status, 202)
           yield* Deferred.await(interrupted).pipe(Effect.timeout("1 second"))
-          Assert.equals(yield* stream.drain().pipe(Effect.timeout("1 second")), [])
+          assert.deepStrictEqual(yield* stream.drain().pipe(Effect.timeout("1 second")), [])
           yield* Deferred.succeed(releaseOther, void 0)
-          Assert.equals(yield* otherStream.drain().pipe(Effect.timeout("1 second")), [{
+          assert.deepStrictEqual(yield* otherStream.drain().pipe(Effect.timeout("1 second")), [{
             jsonrpc: "2.0",
             id: "wait",
             result: { content: [{ type: "text", text: "kept" }] }
           }])
-          Assert.isFalse(yield* Deferred.isDone(otherInterrupted))
+          assert.isFalse(yield* Deferred.isDone(otherInterrupted))
         }))
 
       // https://modelcontextprotocol.io/specification/2025-11-25/basic/transports#sending-messages-to-the-server
@@ -436,12 +435,12 @@ export const statefulLegacySuite = (protocol: McpProtocol.ProtocolAdapter, layer
             method: "notifications/cancelled",
             params: { requestId: "wait" }
           }, headers)
-          Assert.strictEquals(cancelled.status, 202)
+          assert.strictEqual(cancelled.status, 202)
           yield* Deferred.await(interrupted).pipe(Effect.timeout("1 second"))
           const response = yield* Fiber.join(pending).pipe(Effect.timeout("1 second"))
-          Assert.strictEquals(response.status, 200)
-          Assert.strictEquals(response.headers.get("content-type"), "text/event-stream")
-          Assert.strictEquals(yield* Effect.promise(() => response.text()), "")
+          assert.strictEqual(response.status, 200)
+          assert.strictEqual(response.headers.get("content-type"), "text/event-stream")
+          assert.strictEqual(yield* Effect.promise(() => response.text()), "")
         }))
 
       if (protocol.runtime.transport.jsonRpc.acceptsBatches) {
@@ -485,14 +484,14 @@ export const statefulLegacySuite = (protocol: McpProtocol.ProtocolAdapter, layer
               )
               const stream = makeMcpSseReader(response)
               yield* Effect.addFinalizer(() => stream.cancel)
-              Assert.strictEquals((yield* stream.take()).method, "notifications/message")
-              Assert.strictEquals((yield* stream.take()).method, "notifications/message")
+              assert.strictEqual((yield* stream.take()).method, "notifications/message")
+              assert.strictEqual((yield* stream.take()).method, "notifications/message")
               yield* harness.post(
                 { jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 1 } },
                 headers
               )
               yield* Deferred.await(interrupted).pipe(Effect.timeout("1 second"))
-              Assert.isFalse(yield* Deferred.isDone(otherInterrupted))
+              assert.isFalse(yield* Deferred.isDone(otherInterrupted))
               if (cancelled === "all") {
                 yield* harness.post(
                   { jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: "1" } },
@@ -503,7 +502,7 @@ export const statefulLegacySuite = (protocol: McpProtocol.ProtocolAdapter, layer
                 yield* Deferred.succeed(release, void 0)
               }
               const messages = yield* stream.drain().pipe(Effect.timeout("1 second"))
-              Assert.equals(
+              assert.deepStrictEqual(
                 messages.flat(),
                 cancelled === "all" ? [] : [{
                   jsonrpc: "2.0",
@@ -511,7 +510,7 @@ export const statefulLegacySuite = (protocol: McpProtocol.ProtocolAdapter, layer
                   result: { content: [{ type: "text", text: "Keep" }] }
                 }]
               )
-              Assert.strictEquals(yield* Deferred.isDone(otherInterrupted), cancelled === "all")
+              assert.strictEqual(yield* Deferred.isDone(otherInterrupted), cancelled === "all")
             }))
         }
 
@@ -542,9 +541,9 @@ export const statefulLegacySuite = (protocol: McpProtocol.ProtocolAdapter, layer
               headers
             )
             const response = yield* Fiber.join(pending).pipe(Effect.timeout("1 second"))
-            Assert.strictEquals(response.status, 200)
-            Assert.strictEquals(response.headers.get("content-type"), "text/event-stream")
-            Assert.strictEquals(yield* Effect.promise(() => response.text()), "")
+            assert.strictEqual(response.status, 200)
+            assert.strictEqual(response.headers.get("content-type"), "text/event-stream")
+            assert.strictEqual(yield* Effect.promise(() => response.text()), "")
           }))
       }
     })

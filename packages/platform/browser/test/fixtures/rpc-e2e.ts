@@ -1,4 +1,4 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Cause, Context, Effect, Fiber, Option, Stream } from "effect"
 // @ts-ignore
 // oxlint-disable-next-line @typescript-eslint/no-unused-vars
@@ -9,7 +9,6 @@ import type { RpcClientError } from "effect/rpc/RpcClientError"
 import type * as RpcGroup from "effect/rpc/RpcGroup"
 import * as RpcServer from "effect/rpc/RpcServer"
 import * as RpcTest from "effect/rpc/RpcTest"
-import { Assert } from "effect/testing"
 import { AuthClient, AuthLayer, TimingLayer, User, UserRpcs, UsersLayer } from "./rpc-schemas.ts"
 
 export class UsersClient extends Context.Service<
@@ -34,8 +33,8 @@ export const e2eSuite = <E>(
       Effect.gen(function*() {
         const client = yield* UsersClient
         const user = yield* client.GetUser({ id: "1" })
-        Assert.instanceOf(user, User)
-        Assert.equals(user, new User({ id: "1", name: "Logged in user" }))
+        assert.instanceOf(user, User)
+        assert.deepStrictEqual(user, new User({ id: "1", name: "Logged in user" }))
       }).pipe(Effect.provide(layer)))
 
     it.effect("nested method", () =>
@@ -48,15 +47,15 @@ export const e2eSuite = <E>(
       Effect.gen(function*() {
         const client = yield* UsersClient
         const user = yield* client.GetUserOption({ id: "1" })
-        Assert.equals(user, Option.some(new User({ id: "1", name: "John" })))
+        assert.deepStrictEqual(user, Option.some(new User({ id: "1", name: "John" })))
       }).pipe(Effect.provide(layer)))
 
     it.effect("headers", () =>
       Effect.gen(function*() {
         const client = yield* UsersClient
         const user = yield* client.GetUser({ id: "1" })
-        Assert.instanceOf(user, User)
-        Assert.equals(user, new User({ id: "123", name: "Logged in user" }))
+        assert.instanceOf(user, User)
+        assert.deepStrictEqual(user, new User({ id: "123", name: "Logged in user" }))
       }).pipe(
         RpcClient.withHeaders({ userId: "123" }),
         Effect.provide(layer)
@@ -77,18 +76,18 @@ export const e2eSuite = <E>(
         )
 
         yield* Fiber.join(fiber)
-        Assert.strictEquals(users.length, 5)
+        assert.lengthOf(users, 5)
 
         // test interrupts
         const interrupts = yield* client.GetInterrupts()
-        Assert.strictEquals(interrupts, 1)
+        assert.equal(interrupts, 1)
 
         const { supportsAck } = yield* RpcServer.Protocol
 
         // test backpressure
         if (supportsAck) {
           const emits = yield* client.GetEmits()
-          Assert.strictEquals(emits, 5)
+          assert.equal(emits, 5)
         }
       }).pipe(Effect.provide(layer)), { timeout: 20000 })
 
@@ -99,7 +98,7 @@ export const e2eSuite = <E>(
           Effect.sandbox,
           Effect.flip
         )
-        Assert.equals(cause, Cause.die("boom"))
+        assert.deepStrictEqual(cause, Cause.die("boom"))
       }).pipe(
         RpcClient.withHeaders({ userId: "123" }),
         Effect.provide(layer)
@@ -112,7 +111,7 @@ export const e2eSuite = <E>(
           Effect.forkChild
         )
         yield* Effect.sleep(500)
-        Assert.isUndefined(fiber.pollUnsafe())
+        assert.isUndefined(fiber.pollUnsafe())
 
         yield* Fiber.interrupt(fiber)
         yield* Effect.sleep(100)
@@ -120,7 +119,7 @@ export const e2eSuite = <E>(
         const { supportsAck } = yield* RpcServer.Protocol
         if (supportsAck) {
           const interrupts = yield* client.GetInterrupts()
-          Assert.strictEquals(interrupts, 1)
+          assert.equal(interrupts, 1)
         }
       }).pipe(
         RpcClient.withHeaders({ userId: "123" }),
@@ -131,12 +130,12 @@ export const e2eSuite = <E>(
       Effect.gen(function*() {
         const client = yield* UsersClient
         const result = yield* client.TimedMethod({ shouldFail: false })
-        Assert.strictEquals(result, 1)
+        assert.equal(result, 1)
         yield* client.TimedMethod({ shouldFail: true }).pipe(Effect.exit)
         const { count, defect, success } = yield* client.GetTimingMiddlewareMetrics()
-        Assert.notStrictEquals(count, 0)
-        Assert.notStrictEquals(defect, 0)
-        Assert.notStrictEquals(success, 0)
+        assert.notEqual(count, 0)
+        assert.notEqual(defect, 0)
+        assert.notEqual(success, 0)
       }).pipe(Effect.provide(layer)))
   })
 }

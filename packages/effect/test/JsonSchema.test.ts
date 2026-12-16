@@ -1,7 +1,7 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
+import { deepStrictEqual } from "@effect/vitest/utils"
 import * as JsonSchema from "effect/JsonSchema"
 import * as Schema from "effect/Schema"
-import { Assert } from "effect/testing"
 
 // oxlint-disable-next-line @typescript-eslint/no-require-imports
 const AjvDraft07 = require("ajv")
@@ -35,15 +35,15 @@ function makeCanonicalSchema(document: JsonSchema.Document<"draft-2020-12">): Js
 function assertDoesNotMutate<A>(input: A, f: (input: A) => unknown): void {
   const before = structuredClone(input)
   f(input)
-  Assert.equals(input, before)
+  deepStrictEqual(input, before)
 }
 
 describe("JsonSchema", () => {
   describe("meta-schema URIs", () => {
     it("exports the URI for every supported dialect", () => {
-      Assert.equals(JsonSchema.META_SCHEMA_URI_DRAFT_04, "http://json-schema.org/draft-04/schema#")
-      Assert.equals(JsonSchema.META_SCHEMA_URI_DRAFT_07, "http://json-schema.org/draft-07/schema#")
-      Assert.equals(JsonSchema.META_SCHEMA_URI_DRAFT_2020_12, "https://json-schema.org/draft/2020-12/schema")
+      deepStrictEqual(JsonSchema.META_SCHEMA_URI_DRAFT_04, "http://json-schema.org/draft-04/schema#")
+      deepStrictEqual(JsonSchema.META_SCHEMA_URI_DRAFT_07, "http://json-schema.org/draft-07/schema#")
+      deepStrictEqual(JsonSchema.META_SCHEMA_URI_DRAFT_2020_12, "https://json-schema.org/draft/2020-12/schema")
     })
   })
 
@@ -51,15 +51,15 @@ describe("JsonSchema", () => {
     const sanitizeOpenApiComponentsKey = JsonSchema.sanitizeOpenApiComponentsSchemasKey
 
     it("returns '_' for empty input", () => {
-      Assert.equals(sanitizeOpenApiComponentsKey(""), "_")
+      deepStrictEqual(sanitizeOpenApiComponentsKey(""), "_")
     })
 
     it("returns input when already valid", () => {
-      Assert.equals(sanitizeOpenApiComponentsKey("Simple"), "Simple")
-      Assert.equals(sanitizeOpenApiComponentsKey("with-dash"), "with-dash")
-      Assert.equals(sanitizeOpenApiComponentsKey("with_underscore"), "with_underscore")
-      Assert.equals(sanitizeOpenApiComponentsKey("with.dot"), "with.dot")
-      Assert.equals(sanitizeOpenApiComponentsKey("A1.B2-_"), "A1.B2-_")
+      deepStrictEqual(sanitizeOpenApiComponentsKey("Simple"), "Simple")
+      deepStrictEqual(sanitizeOpenApiComponentsKey("with-dash"), "with-dash")
+      deepStrictEqual(sanitizeOpenApiComponentsKey("with_underscore"), "with_underscore")
+      deepStrictEqual(sanitizeOpenApiComponentsKey("with.dot"), "with.dot")
+      deepStrictEqual(sanitizeOpenApiComponentsKey("A1.B2-_"), "A1.B2-_")
     })
 
     it("replaces invalid characters with '_'", () => {
@@ -78,21 +78,21 @@ describe("JsonSchema", () => {
         ["a=b", "a_b"]
       ]
       for (const [input, expected] of cases) {
-        Assert.equals(sanitizeOpenApiComponentsKey(input), expected)
+        deepStrictEqual(sanitizeOpenApiComponentsKey(input), expected)
       }
     })
 
     it("preserves length when only replacements are needed", () => {
-      Assert.equals(sanitizeOpenApiComponentsKey("a b").length, "a b".length)
-      Assert.equals(sanitizeOpenApiComponentsKey("..").length, "..".length)
-      Assert.equals(sanitizeOpenApiComponentsKey("a--b").length, "a--b".length)
+      deepStrictEqual(sanitizeOpenApiComponentsKey("a b").length, "a b".length)
+      deepStrictEqual(sanitizeOpenApiComponentsKey("..").length, "..".length)
+      deepStrictEqual(sanitizeOpenApiComponentsKey("a--b").length, "a--b".length)
     })
 
     it("replaces non-ascii characters with '_'", () => {
-      Assert.equals(sanitizeOpenApiComponentsKey("café"), "caf_")
-      Assert.equals(sanitizeOpenApiComponentsKey("你好"), "__")
-      Assert.equals(sanitizeOpenApiComponentsKey("🤖"), "_")
-      Assert.equals(sanitizeOpenApiComponentsKey("a🤖b"), "a_b")
+      deepStrictEqual(sanitizeOpenApiComponentsKey("café"), "caf_")
+      deepStrictEqual(sanitizeOpenApiComponentsKey("你好"), "__")
+      deepStrictEqual(sanitizeOpenApiComponentsKey("🤖"), "_")
+      deepStrictEqual(sanitizeOpenApiComponentsKey("a🤖b"), "a_b")
     })
 
     it("is idempotent", () => {
@@ -109,14 +109,14 @@ describe("JsonSchema", () => {
       for (const input of inputs) {
         const once = sanitizeOpenApiComponentsKey(input)
         const twice = sanitizeOpenApiComponentsKey(once)
-        Assert.equals(twice, once)
+        deepStrictEqual(twice, once)
       }
     })
   })
 
   describe("fromSchemaDraft07", () => {
     it("rewrites the Draft-07 meta-schema URI without an empty fragment", () => {
-      Assert.equals(
+      deepStrictEqual(
         JsonSchema.fromSchemaDraft07({ $schema: "http://json-schema.org/draft-07/schema" }).schema,
         { $schema: JsonSchema.META_SCHEMA_URI_DRAFT_2020_12 }
       )
@@ -137,7 +137,7 @@ describe("JsonSchema", () => {
         "x-custom": custom
       }
 
-      Assert.equals(JsonSchema.fromSchemaDraft07(input), {
+      deepStrictEqual(JsonSchema.fromSchemaDraft07(input), {
         dialect: "draft-2020-12",
         schema: {
           if: { properties: { kind: { const: "full" } } },
@@ -170,8 +170,8 @@ describe("JsonSchema", () => {
         else: { not: { required: ["value"] } }
       }
       const canonical = makeCanonicalSchema(JsonSchema.fromSchemaDraft07(source))
-      Assert.isTrue(ajvDraft07.validateSchema(source))
-      Assert.isTrue(ajvDraft2020.validateSchema(canonical))
+      deepStrictEqual(ajvDraft07.validateSchema(source), true)
+      deepStrictEqual(ajvDraft2020.validateSchema(canonical), true)
 
       const validateSource = ajvDraft07.compile(source)
       const validateCanonical = ajvDraft2020.compile(canonical)
@@ -185,7 +185,7 @@ describe("JsonSchema", () => {
           { kind: "full", value: "ok", extra: true, values: ["no"] }
         ]
       ) {
-        Assert.equals(validateCanonical(value), validateSource(value))
+        deepStrictEqual(validateCanonical(value), validateSource(value))
       }
     })
 
@@ -195,7 +195,7 @@ describe("JsonSchema", () => {
         type: "string"
       })
 
-      Assert.equals(document.schema, {
+      deepStrictEqual(document.schema, {
         $id: "https://example.com/node",
         $anchor: "entry",
         type: "string"
@@ -209,10 +209,10 @@ describe("JsonSchema", () => {
         definitions: {}
       }
 
-      Assert.equals(JsonSchema.toDocumentDraft07(document).schema, {
+      deepStrictEqual(JsonSchema.toDocumentDraft07(document).schema, {
         $id: "#entry"
       })
-      Assert.equals(JsonSchema.toDocumentDraft04(document).schema, {
+      deepStrictEqual(JsonSchema.toDocumentDraft04(document).schema, {
         id: "#entry"
       })
     })
@@ -225,12 +225,12 @@ describe("JsonSchema", () => {
           definitions: {}
         }
 
-        Assert.match(
-          Assert.throws(() => JsonSchema.toDocumentDraft07(document), Error).message,
+        assert.throws(
+          () => JsonSchema.toDocumentDraft07(document),
           /Cannot convert JSON Schema keyword "\$anchor" to Draft-07/
         )
-        Assert.match(
-          Assert.throws(() => JsonSchema.toDocumentDraft04(document), Error).message,
+        assert.throws(
+          () => JsonSchema.toDocumentDraft04(document),
           /Cannot convert JSON Schema keyword "\$anchor" to Draft-04/
         )
       }
@@ -243,20 +243,19 @@ describe("JsonSchema", () => {
         definitions: {}
       }
 
-      Assert.match(
-        Assert.throws(() => JsonSchema.toDocumentDraft07(document), Error).message,
+      assert.throws(
+        () => JsonSchema.toDocumentDraft07(document),
         /Cannot convert JSON Schema keyword "\$anchor" to Draft-07/
       )
-      Assert.match(
-        Assert.throws(() => JsonSchema.toDocumentDraft04(document), Error).message,
+      assert.throws(
+        () => JsonSchema.toDocumentDraft04(document),
         /Cannot convert JSON Schema keyword "\$anchor" to Draft-04/
       )
     })
 
     it("rejects Draft-07 identifiers with fragments that cannot become anchors", () => {
-      Assert.match(
-        Assert.throws(() => JsonSchema.fromSchemaDraft07({ $id: "https://example.com/node#not/a/plain-name" }), Error)
-          .message,
+      assert.throws(
+        () => JsonSchema.fromSchemaDraft07({ $id: "https://example.com/node#not/a/plain-name" }),
         /Cannot convert JSON Schema keyword "\$id" to Draft 2020-12/
       )
     })
@@ -270,8 +269,8 @@ describe("JsonSchema", () => {
           { deprecated: true }
         ]
       ) {
-        Assert.match(
-          Assert.throws(() => JsonSchema.fromSchemaDraft07(schema), Error).message,
+        assert.throws(
+          () => JsonSchema.fromSchemaDraft07(schema),
           /Cannot convert JSON Schema keyword .* to Draft 2020-12/
         )
       }
@@ -280,7 +279,7 @@ describe("JsonSchema", () => {
     it("preserves not", () => {
       const input: JsonSchema.JsonSchema = { not: { type: "string" } }
       const result = JsonSchema.fromSchemaDraft07(input)
-      Assert.equals(result, {
+      deepStrictEqual(result, {
         dialect: "draft-2020-12",
         schema: { not: { type: "string" } },
         definitions: {}
@@ -292,7 +291,7 @@ describe("JsonSchema", () => {
         type: "string"
       }
       const result = JsonSchema.fromSchemaDraft07(input)
-      Assert.equals(result, {
+      deepStrictEqual(result, {
         dialect: "draft-2020-12",
         schema: {
           type: "string"
@@ -319,7 +318,7 @@ describe("JsonSchema", () => {
         }
       }
       const result = JsonSchema.fromSchemaDraft07(input)
-      Assert.equals(result, {
+      deepStrictEqual(result, {
         dialect: "draft-2020-12",
         schema: {
           type: "object",
@@ -344,7 +343,7 @@ describe("JsonSchema", () => {
         { a: "not a number", b: 2 },
         { a: 1, b: "not a number" }
       ]
-      Assert.equals(values.map(validateCanonical), [true, false, false])
+      deepStrictEqual(values.map(validateCanonical), [true, false, false])
     })
 
     it("ignores $id next to Draft-07 refs when tracking resources", () => {
@@ -358,7 +357,7 @@ describe("JsonSchema", () => {
         }
       })
 
-      Assert.equals(result.definitions.Reference, { $ref: "#/$defs/Target" })
+      deepStrictEqual(result.definitions.Reference, { $ref: "#/$defs/Target" })
     })
 
     it("converts Draft-07 tuple items to prefixItems", () => {
@@ -371,7 +370,7 @@ describe("JsonSchema", () => {
         additionalItems: { type: "boolean" }
       }
       const result = JsonSchema.fromSchemaDraft07(input)
-      Assert.equals(result, {
+      deepStrictEqual(result, {
         dialect: "draft-2020-12",
         schema: {
           type: "array",
@@ -397,7 +396,7 @@ describe("JsonSchema", () => {
         }
       })
 
-      Assert.equals(result.schema, {
+      deepStrictEqual(result.schema, {
         properties: {
           container: {
             prefixItems: [{ type: "string" }],
@@ -415,7 +414,7 @@ describe("JsonSchema", () => {
         items: { type: "string" }
       }
       const result = JsonSchema.fromSchemaDraft07(input)
-      Assert.equals(result, {
+      deepStrictEqual(result, {
         dialect: "draft-2020-12",
         schema: {
           type: "array",
@@ -437,7 +436,7 @@ describe("JsonSchema", () => {
         writeOnly: true
       }
       const result = JsonSchema.fromSchemaDraft07(input)
-      Assert.equals(result, {
+      deepStrictEqual(result, {
         dialect: "draft-2020-12",
         schema: {
           type: "string",
@@ -461,7 +460,7 @@ describe("JsonSchema", () => {
         maxLength: 100
       }
       const result = JsonSchema.fromSchemaDraft07(input)
-      Assert.equals(result, {
+      deepStrictEqual(result, {
         dialect: "draft-2020-12",
         schema: {
           type: "string",
@@ -483,7 +482,7 @@ describe("JsonSchema", () => {
         multipleOf: 2
       }
       const result = JsonSchema.fromSchemaDraft07(input)
-      Assert.equals(result, {
+      deepStrictEqual(result, {
         dialect: "draft-2020-12",
         schema: {
           type: "number",
@@ -506,7 +505,7 @@ describe("JsonSchema", () => {
         uniqueItems: true
       }
       const result = JsonSchema.fromSchemaDraft07(input)
-      Assert.equals(result, {
+      deepStrictEqual(result, {
         dialect: "draft-2020-12",
         schema: {
           type: "array",
@@ -536,7 +535,7 @@ describe("JsonSchema", () => {
         maxProperties: 10
       }
       const result = JsonSchema.fromSchemaDraft07(input)
-      Assert.equals(result, {
+      deepStrictEqual(result, {
         dialect: "draft-2020-12",
         schema: {
           type: "object",
@@ -575,7 +574,7 @@ describe("JsonSchema", () => {
         ]
       }
       const result = JsonSchema.fromSchemaDraft07(input)
-      Assert.equals(result, {
+      deepStrictEqual(result, {
         dialect: "draft-2020-12",
         schema: {
           enum: ["a", "b", "c"],
@@ -612,7 +611,7 @@ describe("JsonSchema", () => {
         }
       }
       const result = JsonSchema.fromSchemaDraft07(input)
-      Assert.equals(result, {
+      deepStrictEqual(result, {
         dialect: "draft-2020-12",
         schema: {
           type: "object",
@@ -642,7 +641,7 @@ describe("JsonSchema", () => {
         }
       })
 
-      Assert.equals(result.schema, {
+      deepStrictEqual(result.schema, {
         properties: {
           nested: {
             $id: "nested.json",
@@ -667,7 +666,7 @@ describe("JsonSchema", () => {
         }
       })
 
-      Assert.equals(result, {
+      deepStrictEqual(result, {
         dialect: "draft-2020-12",
         schema: {
           $id: "https://example.com/root.json",
@@ -705,7 +704,7 @@ describe("JsonSchema", () => {
         }
       })
 
-      Assert.equals(result, {
+      deepStrictEqual(result, {
         dialect: "draft-2020-12",
         schema: {
           properties: {
@@ -735,7 +734,7 @@ describe("JsonSchema", () => {
         "x-custom": "value"
       }
       const result = JsonSchema.fromSchemaDraft07(input)
-      Assert.equals(result, {
+      deepStrictEqual(result, {
         dialect: "draft-2020-12",
         schema: {
           type: "string",
@@ -761,7 +760,7 @@ describe("JsonSchema", () => {
         allOf: "invalid"
       }
 
-      Assert.equals(JsonSchema.fromSchemaDraft07(input), {
+      deepStrictEqual(JsonSchema.fromSchemaDraft07(input), {
         dialect: "draft-2020-12",
         schema: {
           $ref: 1,
@@ -781,7 +780,7 @@ describe("JsonSchema", () => {
     })
 
     it("ignores additionalItems when items is not a tuple", () => {
-      Assert.equals(
+      deepStrictEqual(
         JsonSchema.fromSchemaDraft07({
           type: "array",
           items: { type: "string" },
@@ -801,7 +800,7 @@ describe("JsonSchema", () => {
         type: "string"
       }
       const result = JsonSchema.fromSchemaDraft2020_12(input)
-      Assert.equals(result, {
+      deepStrictEqual(result, {
         dialect: "draft-2020-12",
         schema: {
           type: "string"
@@ -828,7 +827,7 @@ describe("JsonSchema", () => {
         }
       }
       const result = JsonSchema.fromSchemaDraft2020_12(input)
-      Assert.equals(result, {
+      deepStrictEqual(result, {
         dialect: "draft-2020-12",
         schema: {
           type: "object",
@@ -864,7 +863,7 @@ describe("JsonSchema", () => {
         }
       }
       const result = JsonSchema.fromSchemaDraft2020_12(input)
-      Assert.equals(result, {
+      deepStrictEqual(result, {
         dialect: "draft-2020-12",
         schema: {
           type: "object",
@@ -889,7 +888,7 @@ describe("JsonSchema", () => {
         "x-custom": "value"
       }
       const result = JsonSchema.fromSchemaDraft2020_12(input)
-      Assert.equals(result, {
+      deepStrictEqual(result, {
         dialect: "draft-2020-12",
         schema: {
           type: "string",
@@ -902,7 +901,7 @@ describe("JsonSchema", () => {
 
   describe("fromSchemaOpenApi3_1", () => {
     it("normalizes the OpenAPI 3.1 base dialect URI", () => {
-      Assert.equals(
+      deepStrictEqual(
         JsonSchema.fromSchemaOpenApi3_1({ $schema: "https://spec.openapis.org/oas/3.1/dialect/base" }).schema,
         { $schema: JsonSchema.META_SCHEMA_URI_DRAFT_2020_12 }
       )
@@ -915,7 +914,7 @@ describe("JsonSchema", () => {
         properties: [{ $ref: "#/components/schemas/Literal" }]
       }
 
-      Assert.equals(JsonSchema.fromSchemaOpenApi3_1(input), {
+      deepStrictEqual(JsonSchema.fromSchemaOpenApi3_1(input), {
         dialect: "draft-2020-12",
         schema: input,
         definitions: {}
@@ -932,7 +931,7 @@ describe("JsonSchema", () => {
         }
       }
       const result = JsonSchema.fromSchemaOpenApi3_1(input)
-      Assert.equals(result, {
+      deepStrictEqual(result, {
         dialect: "draft-2020-12",
         schema: {
           type: "object",
@@ -947,7 +946,7 @@ describe("JsonSchema", () => {
     })
 
     it("rewrites percent-encoded OpenAPI component refs", () => {
-      Assert.equals(
+      deepStrictEqual(
         JsonSchema.fromSchemaOpenApi3_1({ $ref: "#%2Fcomponents%2Fschemas%2FA%20B" }),
         {
           dialect: "draft-2020-12",
@@ -958,7 +957,7 @@ describe("JsonSchema", () => {
     })
 
     it("normalizes singular examples throughout OpenAPI 3.1 schemas", () => {
-      Assert.equals(
+      deepStrictEqual(
         JsonSchema.fromSchemaOpenApi3_1({
           example: "root",
           properties: {
@@ -979,7 +978,7 @@ describe("JsonSchema", () => {
     })
 
     it("merges singular and array examples in OpenAPI 3.1 schemas", () => {
-      Assert.equals(
+      deepStrictEqual(
         JsonSchema.fromSchemaOpenApi3_1({ example: "singular", examples: ["first", "second"] }).schema,
         { examples: ["singular", "first", "second"] }
       )
@@ -995,7 +994,7 @@ describe("JsonSchema", () => {
         examples: [literal]
       }
 
-      Assert.equals(JsonSchema.fromSchemaOpenApi3_1(input), {
+      deepStrictEqual(JsonSchema.fromSchemaOpenApi3_1(input), {
         dialect: "draft-2020-12",
         schema: {
           properties: { value: { $ref: "#/$defs/Value" } },
@@ -1032,7 +1031,7 @@ describe("JsonSchema", () => {
         contentSchema: { $ref: "#/components/schemas/Value" }
       }
 
-      Assert.equals(JsonSchema.fromSchemaOpenApi3_1(input), {
+      deepStrictEqual(JsonSchema.fromSchemaOpenApi3_1(input), {
         dialect: "draft-2020-12",
         schema: {
           properties: { value: { $ref: "#/$defs/Value" } },
@@ -1068,7 +1067,7 @@ describe("JsonSchema", () => {
         ]
       }
 
-      Assert.equals(JsonSchema.fromSchemaOpenApi3_1(input), {
+      deepStrictEqual(JsonSchema.fromSchemaOpenApi3_1(input), {
         dialect: "draft-2020-12",
         schema: input,
         definitions: {}
@@ -1090,7 +1089,7 @@ describe("JsonSchema", () => {
         }
       }
       const result = JsonSchema.fromSchemaOpenApi3_1(input)
-      Assert.equals(result, {
+      deepStrictEqual(result, {
         dialect: "draft-2020-12",
         schema: {
           type: "object",
@@ -1123,7 +1122,7 @@ describe("JsonSchema", () => {
         }
       }
       const result = JsonSchema.fromSchemaOpenApi3_1(input)
-      Assert.equals(result, {
+      deepStrictEqual(result, {
         dialect: "draft-2020-12",
         schema: {
           type: "object",
@@ -1148,7 +1147,7 @@ describe("JsonSchema", () => {
         "x-custom": "value"
       }
       const result = JsonSchema.fromSchemaOpenApi3_1(input)
-      Assert.equals(result, {
+      deepStrictEqual(result, {
         dialect: "draft-2020-12",
         schema: {
           type: "string",
@@ -1175,21 +1174,21 @@ describe("JsonSchema", () => {
       const result = JsonSchema.fromSchemaOpenApi3_1(input, {
         onReference: (reference, { keyword }) => references.push([reference, keyword])
       })
-      Assert.sameMembers(references, [
+      assert.sameDeepMembers(references, [
         ["#/components/schemas/A", "$ref"],
         ["https://example.com/B.json", "$ref"],
         ["#/components/schemas/C", "$dynamicRef"],
         ["customer.json", "$ref"],
         ["customer.json", "$ref"]
       ])
-      Assert.equals(result, JsonSchema.fromSchemaOpenApi3_1(input))
-      Assert.match(
-        Assert.throws(() =>
+      deepStrictEqual(result, JsonSchema.fromSchemaOpenApi3_1(input))
+      assert.throws(
+        () =>
           JsonSchema.fromSchemaOpenApi3_1(input, {
             onReference: () => {
               throw new Error("refused")
             }
-          }), Error).message,
+          }),
         /refused/
       )
     })
@@ -1201,7 +1200,7 @@ describe("JsonSchema", () => {
       readonly definitions?: JsonSchema.Definitions
     }) {
       const result = JsonSchema.fromSchemaOpenApi3_0(input)
-      Assert.equals(result, {
+      deepStrictEqual(result, {
         dialect: "draft-2020-12",
         schema: expected.schema,
         definitions: expected.definitions ?? {}
@@ -1217,7 +1216,7 @@ describe("JsonSchema", () => {
         }
       }
       const result = JsonSchema.fromSchemaOpenApi3_0(input)
-      Assert.equals(result, {
+      deepStrictEqual(result, {
         dialect: "draft-2020-12",
         schema: {
           type: "object",
@@ -1231,7 +1230,7 @@ describe("JsonSchema", () => {
     })
 
     it("rewrites percent-encoded OpenAPI 3.0 component refs", () => {
-      Assert.equals(
+      deepStrictEqual(
         JsonSchema.fromSchemaOpenApi3_0({ $ref: "#%2Fcomponents%2Fschemas%2FA%20B" }),
         {
           dialect: "draft-2020-12",
@@ -1243,7 +1242,7 @@ describe("JsonSchema", () => {
 
     it("preserves definitions as an opaque OpenAPI 3.0 extension", () => {
       const definitions = { Value: { type: "string" } }
-      Assert.equals(JsonSchema.fromSchemaOpenApi3_0({ definitions }), {
+      deepStrictEqual(JsonSchema.fromSchemaOpenApi3_0({ definitions }), {
         dialect: "draft-2020-12",
         schema: { definitions },
         definitions: {}
@@ -1256,7 +1255,7 @@ describe("JsonSchema", () => {
         example: "a"
       }
       const result = JsonSchema.fromSchemaOpenApi3_0(input)
-      Assert.equals(result, {
+      deepStrictEqual(result, {
         dialect: "draft-2020-12",
         schema: {
           type: "string",
@@ -1274,15 +1273,15 @@ describe("JsonSchema", () => {
     })
 
     it("rejects examples because it is not active in OpenAPI 3.0", () => {
-      Assert.match(
-        Assert.throws(() => JsonSchema.fromSchemaOpenApi3_0({ examples: ["value"] }), Error).message,
+      assert.throws(
+        () => JsonSchema.fromSchemaOpenApi3_0({ examples: ["value"] }),
         /Cannot convert JSON Schema keyword "examples" to Draft 2020-12/
       )
     })
 
     it("rejects Draft 2020-12 keywords that are not supported by OpenAPI 3.0", () => {
-      Assert.match(
-        Assert.throws(() => JsonSchema.fromSchemaOpenApi3_0({ unevaluatedProperties: false }), Error).message,
+      assert.throws(
+        () => JsonSchema.fromSchemaOpenApi3_0({ unevaluatedProperties: false }),
         /Cannot convert JSON Schema keyword "unevaluatedProperties" to Draft 2020-12/
       )
     })
@@ -1324,19 +1323,19 @@ describe("JsonSchema", () => {
       const result = JsonSchema.fromSchemaOpenApi3_0(input, {
         onReference: (reference, { keyword }) => references.push([reference, keyword])
       })
-      Assert.sameMembers(references, [
+      assert.sameDeepMembers(references, [
         ["#/components/schemas/A", "$ref"],
         ["https://example.com/B.json", "$ref"],
         ["#/components/schemas/C", "$ref"]
       ])
-      Assert.equals(result, JsonSchema.fromSchemaOpenApi3_0(input))
-      Assert.match(
-        Assert.throws(() =>
+      deepStrictEqual(result, JsonSchema.fromSchemaOpenApi3_0(input))
+      assert.throws(
+        () =>
           JsonSchema.fromSchemaOpenApi3_0(input, {
             onReference: () => {
               throw new Error("refused")
             }
-          }), Error).message,
+          }),
         /refused/
       )
     })
@@ -1468,7 +1467,7 @@ describe("JsonSchema", () => {
 
   describe("toDocumentDraft07", () => {
     it("rewrites the canonical meta-schema URI with an empty fragment", () => {
-      Assert.equals(
+      deepStrictEqual(
         JsonSchema.toDocumentDraft07({
           dialect: "draft-2020-12",
           schema: { $schema: `${JsonSchema.META_SCHEMA_URI_DRAFT_2020_12}#` },
@@ -1491,15 +1490,15 @@ describe("JsonSchema", () => {
         }
       }
 
-      Assert.equals(JsonSchema.toDocumentDraft07(input).definitions.Embedded, {
+      deepStrictEqual(JsonSchema.toDocumentDraft07(input).definitions.Embedded, {
         $id: "embedded.json",
         type: "string"
       })
     })
 
     it("rejects custom dialects in embedded resources", () => {
-      Assert.match(
-        Assert.throws(() =>
+      assert.throws(
+        () =>
           JsonSchema.toDocumentDraft07({
             dialect: "draft-2020-12",
             schema: {},
@@ -1510,7 +1509,7 @@ describe("JsonSchema", () => {
                 type: "string"
               }
             }
-          }), Error).message,
+          }),
         /Cannot convert JSON Schema keyword "\$schema" to Draft-07/
       )
     })
@@ -1538,7 +1537,7 @@ describe("JsonSchema", () => {
         definitions: {}
       })
 
-      Assert.equals(result.schema, {
+      deepStrictEqual(result.schema, {
         if: { properties: { kind: { const: "full" } } },
         // oxlint-disable-next-line unicorn/no-thenable -- JSON Schema keyword
         then: { required: ["value"] },
@@ -1567,7 +1566,7 @@ describe("JsonSchema", () => {
         definitions: {}
       })
 
-      Assert.equals(result.schema, {
+      deepStrictEqual(result.schema, {
         properties: {
           nested: {
             definitions: { Value: { type: "string" } },
@@ -1595,7 +1594,7 @@ describe("JsonSchema", () => {
         }
       }
 
-      Assert.equals(JsonSchema.toDocumentDraft07(input), {
+      deepStrictEqual(JsonSchema.toDocumentDraft07(input), {
         dialect: "draft-07",
         schema: {
           allOf: [
@@ -1611,7 +1610,7 @@ describe("JsonSchema", () => {
           }
         }
       })
-      Assert.equals(JsonSchema.toDocumentDraft04(input), {
+      deepStrictEqual(JsonSchema.toDocumentDraft04(input), {
         dialect: "draft-04",
         schema: {
           allOf: [
@@ -1639,11 +1638,11 @@ describe("JsonSchema", () => {
         definitions: {}
       }
 
-      Assert.equals(JsonSchema.toDocumentDraft07(input).schema, {
+      deepStrictEqual(JsonSchema.toDocumentDraft07(input).schema, {
         contentSchema: { definitions: { Value: { const: "value" } } },
         allOf: [{ $ref: "#/contentSchema/definitions/Value" }]
       })
-      Assert.equals(JsonSchema.toDocumentDraft04(input).schema, {
+      deepStrictEqual(JsonSchema.toDocumentDraft04(input).schema, {
         contentSchema: { definitions: { Value: { enum: ["value"] } } },
         allOf: [{ $ref: "#/contentSchema/definitions/Value" }]
       })
@@ -1661,11 +1660,8 @@ describe("JsonSchema", () => {
           { dependencies: { value: ["other"] } }
         ]
       ) {
-        Assert.match(
-          Assert.throws(
-            () => JsonSchema.toDocumentDraft07({ dialect: "draft-2020-12", schema, definitions: {} }),
-            Error
-          ).message,
+        assert.throws(
+          () => JsonSchema.toDocumentDraft07({ dialect: "draft-2020-12", schema, definitions: {} }),
           /Cannot convert JSON Schema keyword .* to Draft-07/
         )
       }
@@ -1673,7 +1669,7 @@ describe("JsonSchema", () => {
 
     it("preserves Schema.Never", () => {
       const result = JsonSchema.toDocumentDraft07(Schema.toJsonSchemaDocument(Schema.Never))
-      Assert.equals(result, {
+      deepStrictEqual(result, {
         dialect: "draft-07",
         schema: { not: {} },
         definitions: {}
@@ -1687,7 +1683,7 @@ describe("JsonSchema", () => {
         definitions: {}
       })
 
-      Assert.equals(document.schema, { type: "object" })
+      deepStrictEqual(document.schema, { type: "object" })
     })
 
     it("preserves every supported annotation and validation keyword", () => {
@@ -1727,7 +1723,7 @@ describe("JsonSchema", () => {
         items: { type: "string" }
       }
 
-      Assert.equals(
+      deepStrictEqual(
         JsonSchema.toDocumentDraft07({
           dialect: "draft-2020-12",
           schema,
@@ -1754,14 +1750,14 @@ describe("JsonSchema", () => {
         definitions: { Anything: {} }
       })
       const schema = makeSchema(document)
-      Assert.isTrue(ajvDraft07.validateSchema(schema))
+      deepStrictEqual(ajvDraft07.validateSchema(schema), true)
 
       const validate = ajvDraft07.compile(schema)
-      Assert.isTrue(validate({ mode: "on", value: 1, tuple: ["a"] }))
-      Assert.isFalse(validate({ mode: "off", value: 1, tuple: ["a"] }))
-      Assert.isFalse(validate({ mode: "on", value: 0, tuple: ["a"] }))
-      Assert.isFalse(validate({ mode: "on", value: 1, tuple: ["a", "b"] }))
-      Assert.isFalse(validate({ mode: "on", value: 1, tuple: ["a"], empty: null }))
+      deepStrictEqual(validate({ mode: "on", value: 1, tuple: ["a"] }), true)
+      deepStrictEqual(validate({ mode: "off", value: 1, tuple: ["a"] }), false)
+      deepStrictEqual(validate({ mode: "on", value: 0, tuple: ["a"] }), false)
+      deepStrictEqual(validate({ mode: "on", value: 1, tuple: ["a", "b"] }), false)
+      deepStrictEqual(validate({ mode: "on", value: 1, tuple: ["a"], empty: null }), false)
     })
 
     it("rewrites $defs refs to Draft-07 definitions refs", () => {
@@ -1785,7 +1781,7 @@ describe("JsonSchema", () => {
         }
       }
       const result = JsonSchema.toDocumentDraft07(input)
-      Assert.equals(result, {
+      deepStrictEqual(result, {
         dialect: "draft-07",
         schema: {
           type: "object",
@@ -1820,7 +1816,7 @@ describe("JsonSchema", () => {
         definitions: { Value: { type: "string" } }
       })
 
-      Assert.equals(result, {
+      deepStrictEqual(result, {
         dialect: "draft-07",
         schema: {
           properties: { value: { $ref: "#/definitions/Value" } },
@@ -1844,7 +1840,7 @@ describe("JsonSchema", () => {
         definitions: { S: { type: "string" } }
       })
 
-      Assert.equals(document.schema, {
+      deepStrictEqual(document.schema, {
         minLength: 3,
         allOf: [
           { maxLength: 5 },
@@ -1853,11 +1849,11 @@ describe("JsonSchema", () => {
       })
 
       const schema = makeSchema(document)
-      Assert.isTrue(ajvDraft07.validateSchema(schema))
+      deepStrictEqual(ajvDraft07.validateSchema(schema), true)
       const validate = ajvDraft07.compile(schema)
-      Assert.isTrue(validate("abc"))
-      Assert.isFalse(validate("a"))
-      Assert.isFalse(validate("abcdef"))
+      deepStrictEqual(validate("abc"), true)
+      deepStrictEqual(validate("a"), false)
+      deepStrictEqual(validate("abcdef"), false)
     })
 
     it("keeps existing allOf locations stable when wrapping ref siblings", () => {
@@ -1871,7 +1867,7 @@ describe("JsonSchema", () => {
         definitions: { Base: { type: "object" } }
       })
 
-      Assert.equals(document.schema, {
+      deepStrictEqual(document.schema, {
         allOf: [
           { type: "string" },
           { $ref: "#/definitions/Base" }
@@ -1894,7 +1890,7 @@ describe("JsonSchema", () => {
         definitions: {}
       }
       const result = JsonSchema.toDocumentDraft07(input)
-      Assert.equals(result, {
+      deepStrictEqual(result, {
         dialect: "draft-07",
         schema: {
           type: "array",
@@ -1918,7 +1914,7 @@ describe("JsonSchema", () => {
         definitions: {}
       }
       const result = JsonSchema.toDocumentDraft07(input)
-      Assert.equals(result, {
+      deepStrictEqual(result, {
         dialect: "draft-07",
         schema: {
           type: "array",
@@ -1938,7 +1934,7 @@ describe("JsonSchema", () => {
         definitions: {}
       }
       const result = JsonSchema.toDocumentDraft07(input)
-      Assert.equals(result, {
+      deepStrictEqual(result, {
         dialect: "draft-07",
         schema: {
           type: "string",
@@ -1961,7 +1957,7 @@ describe("JsonSchema", () => {
         definitions: {}
       }
 
-      Assert.equals(JsonSchema.toDocumentDraft07(input), {
+      deepStrictEqual(JsonSchema.toDocumentDraft07(input), {
         dialect: "draft-07",
         schema: {
           $ref: 1,
@@ -1977,7 +1973,7 @@ describe("JsonSchema", () => {
 
   describe("toDocumentDraft04", () => {
     it("rewrites the canonical meta-schema URI with an empty fragment", () => {
-      Assert.equals(
+      deepStrictEqual(
         JsonSchema.toDocumentDraft04({
           dialect: "draft-2020-12",
           schema: { $schema: `${JsonSchema.META_SCHEMA_URI_DRAFT_2020_12}#` },
@@ -2000,15 +1996,15 @@ describe("JsonSchema", () => {
         }
       }
 
-      Assert.equals(JsonSchema.toDocumentDraft04(input).definitions.Embedded, {
+      deepStrictEqual(JsonSchema.toDocumentDraft04(input).definitions.Embedded, {
         id: "embedded.json",
         type: "string"
       })
     })
 
     it("rejects custom dialects in embedded resources", () => {
-      Assert.match(
-        Assert.throws(() =>
+      assert.throws(
+        () =>
           JsonSchema.toDocumentDraft04({
             dialect: "draft-2020-12",
             schema: {},
@@ -2019,7 +2015,7 @@ describe("JsonSchema", () => {
                 type: "string"
               }
             }
-          }), Error).message,
+          }),
         /Cannot convert JSON Schema keyword "\$schema" to Draft-04/
       )
     })
@@ -2035,7 +2031,7 @@ describe("JsonSchema", () => {
         definitions: {}
       })
 
-      Assert.equals(result.schema, {
+      deepStrictEqual(result.schema, {
         dependencies: {
           enabled: ["value"],
           mode: { required: ["value"] }
@@ -2058,7 +2054,7 @@ describe("JsonSchema", () => {
         }
       }
       const result = JsonSchema.toDocumentDraft04(input)
-      Assert.equals(result, {
+      deepStrictEqual(result, {
         dialect: "draft-04",
         schema: {
           type: "object",
@@ -2136,7 +2132,7 @@ describe("JsonSchema", () => {
         writeOnly: true
       }
 
-      Assert.equals(
+      deepStrictEqual(
         JsonSchema.toDocumentDraft04({
           dialect: "draft-2020-12",
           schema: input,
@@ -2164,11 +2160,8 @@ describe("JsonSchema", () => {
           { id: "legacy-id" }
         ]
       ) {
-        Assert.match(
-          Assert.throws(
-            () => JsonSchema.toDocumentDraft04({ dialect: "draft-2020-12", schema, definitions: {} }),
-            Error
-          ).message,
+        assert.throws(
+          () => JsonSchema.toDocumentDraft04({ dialect: "draft-2020-12", schema, definitions: {} }),
           /Cannot convert JSON Schema keyword .* to Draft-04/
         )
       }
@@ -2185,7 +2178,7 @@ describe("JsonSchema", () => {
           definitions: {}
         })
 
-        Assert.equals(result.schema, {
+        deepStrictEqual(result.schema, {
           [key]: { definitions: { Value: { enum: ["value"] } } },
           allOf: [{ $ref: `#/${key}/definitions/Value` }]
         })
@@ -2211,15 +2204,15 @@ describe("JsonSchema", () => {
         definitions: {}
       })
       const schema = makeSchema(document)
-      Assert.isTrue(ajvDraft04.validateSchema(schema))
+      deepStrictEqual(ajvDraft04.validateSchema(schema), true)
 
       const validate = ajvDraft04.compile(schema)
-      Assert.isTrue(validate({ mode: "full", value: "ok", values: [1] }))
-      Assert.isFalse(validate({ mode: "full", values: [1] }))
-      Assert.isTrue(validate({ mode: "compact", values: [1] }))
-      Assert.isFalse(validate({ mode: "compact", value: "unexpected", values: [1] }))
-      Assert.isFalse(validate({ mode: "full", value: "ok", values: ["no"] }))
-      Assert.isTrue(validate({ mode: "full", value: "ok", values: 1 }))
+      deepStrictEqual(validate({ mode: "full", value: "ok", values: [1] }), true)
+      deepStrictEqual(validate({ mode: "full", values: [1] }), false)
+      deepStrictEqual(validate({ mode: "compact", values: [1] }), true)
+      deepStrictEqual(validate({ mode: "compact", value: "unexpected", values: [1] }), false)
+      deepStrictEqual(validate({ mode: "full", value: "ok", values: ["no"] }), false)
+      deepStrictEqual(validate({ mode: "full", value: "ok", values: 1 }), true)
     })
 
     it("omits an empty required array", () => {
@@ -2229,8 +2222,8 @@ describe("JsonSchema", () => {
         definitions: {}
       })
 
-      Assert.equals(document.schema, { type: "object" })
-      Assert.isTrue(ajvDraft04.validateSchema(makeSchema(document)))
+      deepStrictEqual(document.schema, { type: "object" })
+      deepStrictEqual(ajvDraft04.validateSchema(makeSchema(document)), true)
     })
 
     it("omits empty dependentRequired arrays", () => {
@@ -2239,8 +2232,8 @@ describe("JsonSchema", () => {
         schema: { dependentRequired: { value: [] } },
         definitions: {}
       })
-      Assert.equals(empty.schema, {})
-      Assert.isTrue(ajvDraft04.validateSchema(makeSchema(empty)))
+      deepStrictEqual(empty.schema, {})
+      deepStrictEqual(ajvDraft04.validateSchema(makeSchema(empty)), true)
 
       const combined = JsonSchema.toDocumentDraft04({
         dialect: "draft-2020-12",
@@ -2250,8 +2243,8 @@ describe("JsonSchema", () => {
         },
         definitions: {}
       })
-      Assert.equals(combined.schema, { dependencies: { value: { type: "string" } } })
-      Assert.isTrue(ajvDraft04.validateSchema(makeSchema(combined)))
+      deepStrictEqual(combined.schema, { dependencies: { value: { type: "string" } } })
+      deepStrictEqual(ajvDraft04.validateSchema(makeSchema(combined)), true)
     })
 
     it("converts const to enum", () => {
@@ -2265,12 +2258,12 @@ describe("JsonSchema", () => {
         definitions: {}
       }
       const result = JsonSchema.toDocumentDraft04(input)
-      Assert.equals(result.schema, {
+      deepStrictEqual(result.schema, {
         enum: ["a", "b"],
         allOf: [{ type: "string" }, { enum: ["b"] }]
       })
 
-      Assert.equals(
+      deepStrictEqual(
         JsonSchema.toDocumentDraft04({
           dialect: "draft-2020-12",
           schema: { const: "a" },
@@ -2279,7 +2272,7 @@ describe("JsonSchema", () => {
         { enum: ["a"] }
       )
 
-      Assert.equals(
+      deepStrictEqual(
         JsonSchema.toDocumentDraft04({
           dialect: "draft-2020-12",
           schema: { enum: ["a", "b"], const: "b" },
@@ -2292,7 +2285,7 @@ describe("JsonSchema", () => {
     it("preserves refs in literal values", () => {
       const literal = { $ref: "#/$defs/Literal" }
 
-      Assert.equals(
+      deepStrictEqual(
         JsonSchema.toDocumentDraft04({
           dialect: "draft-2020-12",
           schema: { const: literal },
@@ -2300,7 +2293,7 @@ describe("JsonSchema", () => {
         }).schema,
         { enum: [literal] }
       )
-      Assert.equals(
+      deepStrictEqual(
         JsonSchema.toDocumentDraft04({
           dialect: "draft-2020-12",
           schema: { enum: [literal], default: literal },
@@ -2324,7 +2317,7 @@ describe("JsonSchema", () => {
         [{ maximum: 2, exclusiveMaximum: 1 }, { maximum: 1, exclusiveMaximum: true }]
       ]
       for (const [schema, expected] of cases) {
-        Assert.equals(
+        deepStrictEqual(
           JsonSchema.toDocumentDraft04({
             dialect: "draft-2020-12",
             schema,
@@ -2352,7 +2345,7 @@ describe("JsonSchema", () => {
         definitions: {}
       }
       const result = JsonSchema.toDocumentDraft04(input)
-      Assert.equals(result.schema, {
+      deepStrictEqual(result.schema, {
         type: "object",
         properties: {
           allowed: {},
@@ -2376,13 +2369,13 @@ describe("JsonSchema", () => {
         definitions: {}
       }
       const result = JsonSchema.toDocumentDraft04(input)
-      Assert.equals(result.schema, {
+      deepStrictEqual(result.schema, {
         type: "array",
         items: [{}, { not: {} }],
         additionalItems: { not: {} }
       })
 
-      Assert.equals(
+      deepStrictEqual(
         JsonSchema.toDocumentDraft04({
           dialect: "draft-2020-12",
           schema: { type: "array", items: false },
@@ -2409,7 +2402,7 @@ describe("JsonSchema", () => {
         definitions: {}
       })
 
-      Assert.equals(result.schema, {
+      deepStrictEqual(result.schema, {
         type: "object",
         additionalProperties: { enum: ["value"] },
         properties: {
@@ -2433,7 +2426,7 @@ describe("JsonSchema", () => {
         definitions: {}
       })
 
-      Assert.equals(result.schema, {
+      deepStrictEqual(result.schema, {
         properties: "invalid",
         not: [1],
         allOf: "invalid"
@@ -2452,7 +2445,7 @@ describe("JsonSchema", () => {
         definitions: {}
       }
       const result = JsonSchema.toDocumentDraft04(input)
-      Assert.equals(result.schema, input.schema)
+      deepStrictEqual(result.schema, input.schema)
     })
 
     it("preserves newer annotations as Draft-04 extensions", () => {
@@ -2465,7 +2458,7 @@ describe("JsonSchema", () => {
         definitions: {}
       }
       const result = JsonSchema.toDocumentDraft04(input)
-      Assert.equals(result.schema, { type: "object", examples: [{ value: 1 }] })
+      deepStrictEqual(result.schema, { type: "object", examples: [{ value: 1 }] })
     })
 
     it("preserves constraints next to refs", () => {
@@ -2475,16 +2468,16 @@ describe("JsonSchema", () => {
         definitions: { S: { type: "string" } }
       })
 
-      Assert.equals(document.schema, {
+      deepStrictEqual(document.schema, {
         allOf: [{ $ref: "#/definitions/S" }],
         minLength: 3
       })
 
       const schema = makeSchema(document)
-      Assert.isTrue(ajvDraft04.validateSchema(schema))
+      deepStrictEqual(ajvDraft04.validateSchema(schema), true)
       const validate = ajvDraft04.compile(schema)
-      Assert.isTrue(validate("abc"))
-      Assert.isFalse(validate("a"))
+      deepStrictEqual(validate("abc"), true)
+      deepStrictEqual(validate("a"), false)
     })
 
     it("preserves validation semantics for converted constraints", () => {
@@ -2503,13 +2496,13 @@ describe("JsonSchema", () => {
         definitions: {}
       })
       const schema = makeSchema(document)
-      Assert.isTrue(ajvDraft04.validateSchema(schema))
+      deepStrictEqual(ajvDraft04.validateSchema(schema), true)
 
       const validate = ajvDraft04.compile(schema)
-      Assert.isTrue(validate({ mode: "on", value: 1, tuple: ["a"] }))
-      Assert.isFalse(validate({ mode: "off", value: 1, tuple: ["a"] }))
-      Assert.isFalse(validate({ mode: "on", value: 0, tuple: ["a"] }))
-      Assert.isFalse(validate({ mode: "on", value: 1, tuple: ["a", "b"] }))
+      deepStrictEqual(validate({ mode: "on", value: 1, tuple: ["a"] }), true)
+      deepStrictEqual(validate({ mode: "off", value: 1, tuple: ["a"] }), false)
+      deepStrictEqual(validate({ mode: "on", value: 0, tuple: ["a"] }), false)
+      deepStrictEqual(validate({ mode: "on", value: 1, tuple: ["a", "b"] }), false)
     })
 
     it("converts documents generated from Effect schemas", () => {
@@ -2523,7 +2516,7 @@ describe("JsonSchema", () => {
       })
       const document = JsonSchema.toDocumentDraft04(Schema.toJsonSchemaDocument(schema))
       const draft04 = makeSchema(document)
-      Assert.isTrue(ajvDraft04.validateSchema(draft04))
+      deepStrictEqual(ajvDraft04.validateSchema(draft04), true)
 
       const validate = ajvDraft04.compile(draft04)
       const valid = {
@@ -2533,9 +2526,9 @@ describe("JsonSchema", () => {
         left: { value: "left" },
         right: { value: "right" }
       }
-      Assert.isTrue(validate(valid))
-      Assert.isFalse(validate({ ...valid, threshold: 0 }))
-      Assert.isFalse(validate({ ...valid, tuple: ["a", true, false] }))
+      deepStrictEqual(validate(valid), true)
+      deepStrictEqual(validate({ ...valid, threshold: 0 }), false)
+      deepStrictEqual(validate({ ...valid, tuple: ["a", true, false] }), false)
     })
   })
 
@@ -2549,9 +2542,8 @@ describe("JsonSchema", () => {
           { schemas: [{ externalDocs: {} }], definitions: {} }
         ] as const
       ) {
-        Assert.match(
-          Assert.throws(() => JsonSchema.toMultiDocumentOpenApi3_1({ dialect: "draft-2020-12", ...input }), Error)
-            .message,
+        assert.throws(
+          () => JsonSchema.toMultiDocumentOpenApi3_1({ dialect: "draft-2020-12", ...input }),
           /Cannot convert JSON Schema keyword .* to OpenAPI 3.1/
         )
       }
@@ -2559,7 +2551,7 @@ describe("JsonSchema", () => {
 
     it("does not inspect opaque values for OpenAPI 3.1 keyword collisions", () => {
       const literal = { example: "value", discriminator: {}, xml: {}, externalDocs: {} }
-      Assert.equals(
+      deepStrictEqual(
         JsonSchema.toMultiDocumentOpenApi3_1({
           dialect: "draft-2020-12",
           schemas: [{ const: literal }],
@@ -2592,7 +2584,7 @@ describe("JsonSchema", () => {
         }
       }
       const result = JsonSchema.toMultiDocumentOpenApi3_1(input)
-      Assert.equals(result, {
+      deepStrictEqual(result, {
         dialect: "openapi-3.1",
         schemas: [
           {
@@ -2629,7 +2621,7 @@ describe("JsonSchema", () => {
         definitions: { Value: { type: "string" } }
       })
 
-      Assert.equals(result, {
+      deepStrictEqual(result, {
         dialect: "openapi-3.1",
         schemas: [{
           properties: { value: { $ref: "#/components/schemas/Value" } },
@@ -2659,7 +2651,7 @@ describe("JsonSchema", () => {
         }
       }
       const result = JsonSchema.toMultiDocumentOpenApi3_1(input)
-      Assert.equals(result, {
+      deepStrictEqual(result, {
         dialect: "openapi-3.1",
         schemas: [
           {
@@ -2685,7 +2677,7 @@ describe("JsonSchema", () => {
         }
       })
 
-      Assert.equals(result, {
+      deepStrictEqual(result, {
         dialect: "openapi-3.1",
         schemas: [{ $ref: "#/components/schemas/A_B" }],
         definitions: {
@@ -2708,7 +2700,7 @@ describe("JsonSchema", () => {
         }
       })
 
-      Assert.equals(result, {
+      deepStrictEqual(result, {
         dialect: "openapi-3.1",
         schemas: [{
           allOf: [
@@ -2747,7 +2739,7 @@ describe("JsonSchema", () => {
         }
       })
 
-      Assert.equals(result, {
+      deepStrictEqual(result, {
         dialect: "openapi-3.1",
         schemas: [{
           allOf: [
@@ -2782,7 +2774,7 @@ describe("JsonSchema", () => {
         ]
       }
 
-      Assert.equals(
+      deepStrictEqual(
         JsonSchema.toMultiDocumentOpenApi3_1({
           dialect: "draft-2020-12",
           schemas: [schema],
@@ -2798,13 +2790,13 @@ describe("JsonSchema", () => {
 
     it("rejects shared definition refs from root schema resources", () => {
       for (const keyword of ["$ref", "$dynamicRef"] as const) {
-        Assert.match(
-          Assert.throws(() =>
+        assert.throws(
+          () =>
             JsonSchema.toMultiDocumentOpenApi3_1({
               dialect: "draft-2020-12",
               schemas: [{ $id: "inline.json", [keyword]: "#/$defs/Value" }],
               definitions: { Value: { type: "string" } }
-            }), Error).message,
+            }),
           new RegExp(`Cannot convert JSON Schema keyword "\\${keyword}" to OpenAPI 3\\.1`)
         )
       }
@@ -2827,7 +2819,7 @@ describe("JsonSchema", () => {
         }
       })
 
-      Assert.equals(result, {
+      deepStrictEqual(result, {
         dialect: "openapi-3.1",
         schemas: [
           {
@@ -2880,7 +2872,7 @@ describe("JsonSchema", () => {
         }
       }
 
-      Assert.equals(
+      deepStrictEqual(
         convert({
           "A?B": { type: "null" },
           A_B_1: { type: "boolean" },
@@ -2889,7 +2881,7 @@ describe("JsonSchema", () => {
         }),
         expected
       )
-      Assert.equals(
+      deepStrictEqual(
         convert({
           A_B: { type: "string" },
           "A/B": { type: "number" },
@@ -2919,7 +2911,7 @@ describe("JsonSchema", () => {
         }
       })
 
-      Assert.equals(result, {
+      deepStrictEqual(result, {
         dialect: "openapi-3.1",
         schemas: [
           {
@@ -2958,7 +2950,7 @@ describe("JsonSchema", () => {
         }
       })
 
-      Assert.equals(result, {
+      deepStrictEqual(result, {
         dialect: "openapi-3.1",
         schemas: [
           {
@@ -3078,7 +3070,7 @@ describe("JsonSchema", () => {
       const to2020_12 = JsonSchema.fromSchemaDraft07(original)
       const backTo07 = JsonSchema.toDocumentDraft07(to2020_12)
 
-      Assert.equals(backTo07.schema, {
+      deepStrictEqual(backTo07.schema, {
         type: "object",
         readOnly: true,
         writeOnly: true,
@@ -3098,7 +3090,7 @@ describe("JsonSchema", () => {
           }
         }
       })
-      Assert.equals(backTo07.definitions, {
+      deepStrictEqual(backTo07.definitions, {
         MyType: {
           type: "string"
         }

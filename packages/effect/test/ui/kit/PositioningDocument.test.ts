@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Stream } from "effect"
-import { Assert } from "effect/testing"
 import { Positioning } from "effect/ui/kit"
 import { notWebKit, tick, visualViewport } from "./utils/document.ts"
 
@@ -158,37 +157,37 @@ describe("trackPosition in a document", { concurrent: false }, () => {
         Effect.forkScoped
       )
       yield* tick
-      Assert.strictEquals(placements.at(-1)?.side, "bottom")
+      assert.strictEqual(placements.at(-1)?.side, "bottom")
       // Viewport edges snap to whole pixels: 50.5 + 29.75 * 2 = 110, 20 + 110.5 * 2 = 241.
-      Assert.strictEquals(node.style.left, "29.75px")
-      Assert.strictEquals(node.style.top, "110.5px")
-      Assert.strictEquals(node.style.getPropertyValue("--anchor-width"), "80px")
+      assert.strictEqual(node.style.left, "29.75px")
+      assert.strictEqual(node.style.top, "110.5px")
+      assert.strictEqual(node.style.getPropertyValue("--anchor-width"), "80px")
       // Shrunk, the card leaves no room below, so the popup flips above.
       resize(130)
       resized.get(card)!()
       yield* tick
-      Assert.strictEquals(placements.at(-1)?.side, "top")
-      Assert.strictEquals(node.style.top, "30.5px")
+      assert.strictEqual(placements.at(-1)?.side, "top")
+      assert.strictEqual(node.style.top, "30.5px")
     }).pipe(Effect.scoped))
 
   it.effect("with leaveCoordinates, it leaves left and top to the caller and still writes the variables", () =>
     Effect.gen(function*() {
       const { node, placements } = yield* track(true)
-      Assert.strictEquals(node.style.left, "7px")
-      Assert.strictEquals(node.style.top, "9px")
-      Assert.strictEquals(node.style.getPropertyValue("--anchor-width"), "80px")
-      Assert.notStrictEquals(
+      assert.strictEqual(node.style.left, "7px")
+      assert.strictEqual(node.style.top, "9px")
+      assert.strictEqual(node.style.getPropertyValue("--anchor-width"), "80px")
+      assert.notStrictEqual(
         node.style.getPropertyValue("--available-height"),
         ""
       )
-      Assert.strictEquals(placements[0]?.side, "bottom")
+      assert.strictEqual(placements[0]?.side, "bottom")
     }).pipe(Effect.scoped))
 
   it.effect("without it, it writes left and top", () =>
     Effect.gen(function*() {
       const { node } = yield* track(false)
-      Assert.strictEquals(node.style.left, "140px")
-      Assert.strictEquals(node.style.top, "120px")
+      assert.strictEqual(node.style.left, "140px")
+      assert.strictEqual(node.style.top, "120px")
     }).pipe(Effect.scoped))
 
   it.effect("flips a height-capped popup on its own resize without a ResizeObserver loop", () =>
@@ -203,8 +202,8 @@ describe("trackPosition in a document", { concurrent: false }, () => {
       sized(node, 120, 40)
       resized.get(anchor)!()
       yield* tick
-      Assert.strictEquals(placements.at(-1)?.side, "bottom")
-      Assert.strictEquals(node.style.top, "220px")
+      assert.strictEqual(placements.at(-1)?.side, "bottom")
+      assert.strictEqual(node.style.top, "220px")
 
       // Simulate CSS capping the height and text wrapping during the second positioning pass.
       const setProperty = node.style.setProperty.bind(node.style)
@@ -240,7 +239,7 @@ describe("trackPosition in a document", { concurrent: false }, () => {
         })
       )
       const flush = () => {
-        Assert.notNull(frame)
+        assert.isNotNull(frame)
         const callback = frame!
         frame = null
         callback(0)
@@ -249,21 +248,21 @@ describe("trackPosition in a document", { concurrent: false }, () => {
       // Flipping raises the height from 155px to 180px; wrapping then reduces it to 155px.
       sized(node, 120, 155)
       resized.get(node)!()
-      Assert.strictEquals(node.style.top, "20px")
+      assert.strictEqual(node.style.top, "20px")
       yield* tick
-      Assert.strictEquals(placements.at(-1)?.side, "top")
+      assert.strictEqual(placements.at(-1)?.side, "top")
 
       // The next resize notification must account for wrapping during the previous update.
       flush()
       resized.get(node)!()
-      Assert.strictEquals(node.style.top, "45px")
+      assert.strictEqual(node.style.top, "45px")
       flush()
       resized.get(node)!()
-      Assert.isNull(frame)
+      assert.isNull(frame)
 
       rects.set("anchor", { x: 100, y: 210, width: 80, height: 20 })
       resized.get(anchor)!()
-      Assert.strictEquals(node.style.top, "55px")
+      assert.strictEqual(node.style.top, "55px")
     }).pipe(Effect.scoped))
 
   it.effect("a rectangle given as the anchor takes the element's place", () =>
@@ -271,10 +270,10 @@ describe("trackPosition in a document", { concurrent: false }, () => {
       const { node, placements } = yield* track(false, {
         anchor: { x: 300, y: 200, width: 0, height: 0 }
       })
-      Assert.strictEquals(node.style.left, "300px")
-      Assert.strictEquals(node.style.top, "200px")
-      Assert.strictEquals(node.style.getPropertyValue("--anchor-width"), "0px")
-      Assert.isFalse(placements[0]?.anchorHidden)
+      assert.strictEqual(node.style.left, "300px")
+      assert.strictEqual(node.style.top, "200px")
+      assert.strictEqual(node.style.getPropertyValue("--anchor-width"), "0px")
+      assert.isFalse(placements[0]?.anchorHidden)
     }).pipe(Effect.scoped))
 
   it.effect("snaps left and top to whole device pixels", () =>
@@ -286,8 +285,8 @@ describe("trackPosition in a document", { concurrent: false }, () => {
       for (const [dpr, left, top] of [[1, "300px", "201px"], [2, "300.5px", "200.5px"]] as const) {
         view.devicePixelRatio = dpr
         const { node } = yield* Effect.scoped(track(false, at))
-        Assert.strictEquals(node.style.left, left)
-        Assert.strictEquals(node.style.top, top)
+        assert.strictEqual(node.style.left, left)
+        assert.strictEqual(node.style.top, top)
       }
     }).pipe(Effect.scoped))
 
@@ -297,10 +296,10 @@ describe("trackPosition in a document", { concurrent: false }, () => {
       rects.set("anchor", { x: 300, y: 100, width: 80, height: 20 })
       node.firstElementChild!.dispatchEvent(new Event("scroll"))
       yield* tick
-      Assert.strictEquals(node.style.left, "140px")
+      assert.strictEqual(node.style.left, "140px")
       document.dispatchEvent(new Event("scroll"))
       yield* tick
-      Assert.notStrictEquals(node.style.left, "140px")
+      assert.notStrictEqual(node.style.left, "140px")
     }).pipe(Effect.scoped))
 
   it.effect("keeps the popup inside the visual viewport as it resizes and scrolls", () =>
@@ -308,13 +307,13 @@ describe("trackPosition in a document", { concurrent: false }, () => {
       const { visual } = yield* visualViewport
       yield* notWebKit
       const { node } = yield* track(false)
-      Assert.strictEquals(node.style.top, "120px")
+      assert.strictEqual(node.style.top, "120px")
       visual.move({ height: 150 }, "resize")
       yield* tick
-      Assert.strictEquals(node.style.top, "40px")
+      assert.strictEqual(node.style.top, "40px")
       visual.move({ offsetTop: 90 }, "scroll")
       yield* tick
-      Assert.strictEquals(node.style.top, "120px")
+      assert.strictEqual(node.style.top, "120px")
     }).pipe(Effect.scoped))
 })
 
@@ -429,10 +428,10 @@ describe(
         ]
         for (const c of cases) {
           const { node } = yield* Effect.scoped(trackInline(c.options))
-          Assert.strictEquals(node.style.left, c.left)
-          Assert.strictEquals(node.style.top, c.top)
+          assert.strictEqual(node.style.left, c.left)
+          assert.strictEqual(node.style.top, c.top)
           if (c.width !== undefined) {
-            Assert.strictEquals(
+            assert.strictEqual(
               node.style.getPropertyValue("--anchor-width"),
               c.width
             )
@@ -478,9 +477,9 @@ describe(
           const { node, placements } = yield* Effect.scoped(
             trackInline(c.options)
           )
-          Assert.strictEquals(placements[0]?.side, c.side)
-          Assert.strictEquals(node.style.left, c.left)
-          Assert.strictEquals(node.style.top, c.top)
+          assert.strictEqual(placements[0]?.side, c.side)
+          assert.strictEqual(node.style.left, c.left)
+          assert.strictEqual(node.style.top, c.top)
         }
       }))
   }

@@ -1,8 +1,7 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Stream } from "effect"
 import * as Sse from "effect/encoding/Sse"
 import * as Schema from "effect/Schema"
-import { Assert } from "effect/testing"
 
 describe("Sse", () => {
   it("parses mixed CRLF and LF line endings", () => {
@@ -11,7 +10,7 @@ describe("Sse", () => {
 
     parser.feed("data: first\r\ndata: second\n\n")
 
-    Assert.equals(events, [{
+    assert.deepStrictEqual(events, [{
       _tag: "Event",
       event: "message",
       id: undefined,
@@ -27,7 +26,7 @@ describe("Sse", () => {
     parser.feed("st\r")
     parser.feed("\ndata: second\n\n")
 
-    Assert.equals(events, [{
+    assert.deepStrictEqual(events, [{
       _tag: "Event",
       event: "message",
       id: undefined,
@@ -41,7 +40,7 @@ describe("Sse", () => {
 
     parser.feed("id: 1\ndata: first\n\ndata: second\n\n")
 
-    Assert.equals(events, [
+    assert.deepStrictEqual(events, [
       {
         _tag: "Event",
         id: "1",
@@ -64,7 +63,7 @@ describe("Sse", () => {
 
     parser.feed(Sse.encoder.write(input))
 
-    Assert.equals(events, [input])
+    assert.deepStrictEqual(events, [input])
   })
 
   it("roundtrips CR, CRLF and LF data lines, preserving a trailing empty line", () => {
@@ -74,7 +73,7 @@ describe("Sse", () => {
 
     parser.feed(Sse.encoder.write(input))
 
-    Assert.equals(events, [{ ...input, data: "10%\n50%\ndone\n" }])
+    assert.deepStrictEqual(events, [{ ...input, data: "10%\n50%\ndone\n" }])
   })
 
   it("strips CR and LF from id and event so they cannot inject fields or events", () => {
@@ -88,7 +87,7 @@ describe("Sse", () => {
       data: "real"
     }))
 
-    Assert.equals(events, [{
+    assert.deepStrictEqual(events, [{
       _tag: "Event",
       id: "1retry: 1000",
       event: "updatedata: forgedid: 2",
@@ -103,7 +102,7 @@ describe("Sse", () => {
     parser.feed(Sse.encoder.write({ _tag: "Event", id: "1", event: "message", data: "first" }))
     parser.feed(Sse.encoder.write({ _tag: "Event", id: "2\u00003", event: "message", data: "second" }))
 
-    Assert.equals(events.map((event) => (event as Sse.Event).id), ["1", "23"])
+    assert.deepStrictEqual(events.map((event) => (event as Sse.Event).id), ["1", "23"])
   })
 
   it("strips a UTF-8 BOM from the start of an SSE stream", () => {
@@ -113,7 +112,7 @@ describe("Sse", () => {
     parser.feed("")
     parser.feed("\uFEFFdata: ok\n\n")
 
-    Assert.equals(events, [{
+    assert.deepStrictEqual(events, [{
       _tag: "Event",
       event: "message",
       id: undefined,
@@ -127,8 +126,8 @@ describe("Sse", () => {
 
     parser.feed("event:\ndata: ok\n\n")
 
-    Assert.strictEquals(events.length, 1)
-    Assert.strictEquals((events[0] as Sse.Event).event, "message")
+    assert.strictEqual(events.length, 1)
+    assert.strictEqual((events[0] as Sse.Event).event, "message")
   })
 
   it("parses a long line split across many chunks", () => {
@@ -141,7 +140,7 @@ describe("Sse", () => {
       parser.feed(input.slice(i, i + 7))
     }
 
-    Assert.equals(events, [{
+    assert.deepStrictEqual(events, [{
       _tag: "Event",
       event: "big",
       id: undefined,
@@ -161,7 +160,7 @@ describe("Sse", () => {
     parser.feed("data: a\n\ndata: b\n\n")
     parser.feed("data: fresh\n\n")
 
-    Assert.equals(events, ["a", "fresh"])
+    assert.deepStrictEqual(events, ["a", "fresh"])
   })
 
   it("discards the current event and remaining chunk when onParse throws", () => {
@@ -172,13 +171,10 @@ describe("Sse", () => {
       events.push(event)
     })
 
-    Assert.includes(
-      Assert.throws(() => parser.feed("event: custom\ndata: a\n\ndata: b\n\n"), Error).message,
-      "onParse failed"
-    )
+    assert.throws(() => parser.feed("event: custom\ndata: a\n\ndata: b\n\n"), Error, "onParse failed")
     parser.feed("data: c\n\n")
 
-    Assert.equals(events, [{ _tag: "Event", event: "message", id: undefined, data: "c" }])
+    assert.deepStrictEqual(events, [{ _tag: "Event", event: "message", id: undefined, data: "c" }])
   })
 
   it("ignores retry values that are not ASCII digits", () => {
@@ -187,7 +183,7 @@ describe("Sse", () => {
       Sse.makeParser((event) => events.push(event)).feed(`retry: ${value}\n`)
     }
 
-    Assert.equals(events, [])
+    assert.deepStrictEqual(events, [])
   })
 
   it("Event preserves string payloads", () => {
@@ -201,8 +197,8 @@ describe("Sse", () => {
       data: "{\"type\":\"ok\"}"
     })
 
-    Assert.strictEquals(event.data, "{\"type\":\"ok\"}")
-    Assert.equals(encode(event), {
+    assert.strictEqual(event.data, "{\"type\":\"ok\"}")
+    assert.deepStrictEqual(encode(event), {
       _tag: "Event",
       event: "message",
       id: undefined,
@@ -225,7 +221,7 @@ describe("Sse", () => {
       data: "{\"type\":\"ok\"}"
     })
 
-    Assert.equals(event.data, { type: "ok" })
+    assert.deepStrictEqual(event.data, { type: "ok" })
   })
 
   it.effect("decodeDataSchema decodes json payload from SSE stream", () =>
@@ -237,7 +233,7 @@ describe("Sse", () => {
         Stream.runCollect
       )
 
-      Assert.equals([...events], [{
+      assert.deepStrictEqual([...events], [{
         event: "message",
         id: undefined,
         data: {
@@ -254,25 +250,25 @@ describe("Sse", () => {
         Effect.flip
       )
 
-      Assert.instanceOf(error, Sse.SseError)
-      Assert.instanceOf(error.reason, Sse.EventTooLarge)
-      Assert.strictEquals(error.reason.maxEventSize, 4)
+      assert.instanceOf(error, Sse.SseError)
+      assert.instanceOf(error.reason, Sse.EventTooLarge)
+      assert.strictEqual(error.reason.maxEventSize, 4)
     }))
 
   it("counts buffered data and fragmented pending lines toward maxEventSize and recovers", () => {
     const events: Array<Sse.AnyEvent> = []
     const parser = Sse.makeParser((event) => events.push(event), { maxEventSize: 10 })
 
-    Assert.isUndefined(parser.feed("data: a\n"))
-    Assert.isUndefined(parser.feed("data:"))
-    Assert.isUndefined(parser.feed(" bc"))
+    assert.isUndefined(parser.feed("data: a\n"))
+    assert.isUndefined(parser.feed("data:"))
+    assert.isUndefined(parser.feed(" bc"))
     const error = parser.feed("d")
-    Assert.instanceOf(error, Sse.SseError)
-    Assert.instanceOf(error.reason, Sse.EventTooLarge)
-    Assert.strictEquals(error.reason.maxEventSize, 10)
+    assert.instanceOf(error, Sse.SseError)
+    assert.instanceOf(error.reason, Sse.EventTooLarge)
+    assert.strictEqual(error.reason.maxEventSize, 10)
 
-    Assert.isUndefined(parser.feed("\uFEFFdata: x\n\n"))
-    Assert.equals(events, [{ _tag: "Event", event: "message", id: undefined, data: "x" }])
+    assert.isUndefined(parser.feed("\uFEFFdata: x\n\n"))
+    assert.deepStrictEqual(events, [{ _tag: "Event", event: "message", id: undefined, data: "x" }])
   })
 
   it.effect("fails when pending data exceeds maxEventSize", () =>
@@ -283,9 +279,9 @@ describe("Sse", () => {
         Effect.flip
       )
 
-      Assert.instanceOf(error, Sse.SseError)
-      Assert.instanceOf(error.reason, Sse.EventTooLarge)
-      Assert.strictEquals(error.reason.maxEventSize, 3)
+      assert.instanceOf(error, Sse.SseError)
+      assert.instanceOf(error.reason, Sse.EventTooLarge)
+      assert.strictEqual(error.reason.maxEventSize, 3)
     }))
 
   it.effect("emits completed events before a later size error", () =>
@@ -303,10 +299,10 @@ describe("Sse", () => {
           ),
           Effect.flip
         )
-        Assert.equals(data, ["ready"])
-        Assert.instanceOf(error, Sse.SseError)
-        Assert.instanceOf(error.reason, Sse.EventTooLarge)
-        Assert.strictEquals(error.reason.maxEventSize, 16)
+        assert.deepStrictEqual(data, ["ready"])
+        assert.instanceOf(error, Sse.SseError)
+        assert.instanceOf(error.reason, Sse.EventTooLarge)
+        assert.strictEqual(error.reason.maxEventSize, 16)
       }
     }))
 
@@ -317,7 +313,7 @@ describe("Sse", () => {
         Stream.runCollect
       )
 
-      Assert.equals([...events], [{
+      assert.deepStrictEqual([...events], [{
         _tag: "Event",
         event: "message",
         id: undefined,
@@ -337,7 +333,7 @@ describe("Sse", () => {
         Stream.runCollect
       )
 
-      Assert.equals([...events], [{
+      assert.deepStrictEqual([...events], [{
         _tag: "Event",
         event: "update",
         id: "1",

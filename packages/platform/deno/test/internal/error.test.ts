@@ -1,6 +1,5 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { SystemError, type SystemErrorTag } from "effect/PlatformError"
-import { Assert } from "effect/testing"
 import { handleError } from "../../src/internal/error.ts"
 
 const withCode = (error: Error, code: string): Error & { readonly code: string } => Object.assign(error, { code })
@@ -30,12 +29,12 @@ describe("handleError", () => {
       const platformError = mapError(error)
       const reason = platformError.reason
 
-      Assert.ok(reason instanceof SystemError)
-      Assert.strictEquals(reason._tag, tag)
-      Assert.strictEquals(reason.module, "FileSystem")
-      Assert.strictEquals(reason.method, "test")
-      Assert.strictEquals(reason.pathOrDescriptor, "/tmp/test")
-      Assert.strictEquals(reason.cause, error)
+      assert(reason instanceof SystemError)
+      assert.strictEqual(reason._tag, tag)
+      assert.strictEqual(reason.module, "FileSystem")
+      assert.strictEqual(reason.method, "test")
+      assert.strictEqual(reason.pathOrDescriptor, "/tmp/test")
+      assert.strictEqual(reason.cause, error)
     })
   }
 })

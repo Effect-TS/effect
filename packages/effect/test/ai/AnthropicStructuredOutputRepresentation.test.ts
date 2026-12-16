@@ -1,11 +1,11 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Schema } from "effect"
 import { toCodecAnthropic } from "effect/ai/AnthropicStructuredOutput"
-import { Assert, TestSchema } from "effect/testing"
+import { TestSchema } from "effect/testing"
 
 describe("AnthropicStructuredOutput representation v2", () => {
   it("projects the encoded side before JSON Schema generation", () => {
-    Assert.strictEquals(toCodecAnthropic(Schema.FiniteFromString).jsonSchema.type, "string")
+    assert.strictEqual(toCodecAnthropic(Schema.FiniteFromString).jsonSchema.type, "string")
   })
 
   it("keeps supported custom JSON Schema filters with a description", () => {
@@ -18,7 +18,7 @@ describe("AnthropicStructuredOutput representation v2", () => {
       toJsonSchema: () => ({ pattern: "^a" })
     }))
 
-    Assert.equals(toCodecAnthropic(schema).jsonSchema, {
+    assert.deepStrictEqual(toCodecAnthropic(schema).jsonSchema, {
       type: "string",
       description: "starts with a",
       pattern: "^a"
@@ -36,7 +36,7 @@ describe("AnthropicStructuredOutput representation v2", () => {
     }))
 
     const result = toCodecAnthropic(schema)
-    Assert.equals(result.jsonSchema, {
+    assert.deepStrictEqual(result.jsonSchema, {
       type: "string",
       description: "at least two characters"
     })
@@ -55,7 +55,7 @@ describe("AnthropicStructuredOutput representation v2", () => {
       toJsonSchema: () => ({ pattern: "^a" })
     }))
 
-    Assert.equals(toCodecAnthropic(schema).jsonSchema, {
+    assert.deepStrictEqual(toCodecAnthropic(schema).jsonSchema, {
       type: "string",
       pattern: "^a"
     })
@@ -70,7 +70,7 @@ describe("AnthropicStructuredOutput representation v2", () => {
       toJsonSchema: () => ({ minLength: 2 })
     }))
 
-    Assert.equals(toCodecAnthropic(schema).jsonSchema, {
+    assert.deepStrictEqual(toCodecAnthropic(schema).jsonSchema, {
       type: "string"
     })
   })
@@ -85,18 +85,18 @@ describe("AnthropicStructuredOutput representation v2", () => {
       },
       toJsonSchema: ({ type, schemas }) => {
         invocations++
-        Assert.strictEquals(type, "string")
-        Assert.strictEquals(schemas.length, 1)
-        Assert.strictEquals(schemas[0].type, "number")
+        assert.strictEqual(type, "string")
+        assert.strictEqual(schemas.length, 1)
+        assert.strictEqual(schemas[0].type, "number")
         return { pattern: "^a" }
       }
     }))
 
-    Assert.equals(toCodecAnthropic(schema).jsonSchema, {
+    assert.deepStrictEqual(toCodecAnthropic(schema).jsonSchema, {
       type: "string",
       pattern: "^a"
     })
-    Assert.strictEquals(invocations, 1)
+    assert.strictEqual(invocations, 1)
   })
 
   it("compiles custom callbacks after structural transformations", () => {
@@ -109,19 +109,19 @@ describe("AnthropicStructuredOutput representation v2", () => {
         },
         toJsonSchema: ({ type }) => {
           invocations++
-          Assert.strictEquals(type, "array")
+          assert.strictEqual(type, "array")
           return { description: "compiled from the provider shape" }
         }
       })
     )
 
     const jsonSchema = toCodecAnthropic(schema).jsonSchema
-    Assert.strictEquals(jsonSchema.type, "array")
-    Assert.strictEquals(
+    assert.strictEqual(jsonSchema.type, "array")
+    assert.strictEqual(
       jsonSchema.description,
       "Object encoded as array of [key, value] pairs. Apply object constraints to the decoded object and compiled from the provider shape"
     )
-    Assert.strictEquals(invocations, 1)
+    assert.strictEqual(invocations, 1)
   })
 
   it("keeps property names that match unsupported keywords", () => {
@@ -133,7 +133,7 @@ describe("AnthropicStructuredOutput representation v2", () => {
       toJsonSchema: () => ({ minLength: 2 })
     }))
 
-    Assert.equals(toCodecAnthropic(Schema.Struct({ minLength: unsupported })).jsonSchema, {
+    assert.deepStrictEqual(toCodecAnthropic(Schema.Struct({ minLength: unsupported })).jsonSchema, {
       type: "object",
       properties: { minLength: {} },
       required: ["minLength"],
@@ -142,6 +142,6 @@ describe("AnthropicStructuredOutput representation v2", () => {
   })
 
   it("keeps the original codec on the unchanged fast path", () => {
-    Assert.strictEquals(toCodecAnthropic(Schema.String).codec, Schema.String)
+    assert.strictEqual(toCodecAnthropic(Schema.String).codec, Schema.String)
   })
 })

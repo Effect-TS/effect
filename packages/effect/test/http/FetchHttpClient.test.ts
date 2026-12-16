@@ -1,7 +1,6 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Option, Stream } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
-import { Assert } from "effect/testing"
 import { afterEach, vi } from "vitest"
 
 const NativeRequest = globalThis.Request
@@ -48,8 +47,8 @@ describe("FetchHttpClient", { concurrent: false }, () => {
       ).pipe(HttpClientRequest.setUrlParam("value", "a#b"))
       const client = yield* HttpClient.HttpClient
       const response = yield* client.execute(request)
-      Assert.strictEquals(response.url, "https://example.test/?existing=1&value=a%23b")
-      Assert.strictEquals(yield* response.text, "hello")
+      assert.strictEqual(response.url, "https://example.test/?existing=1&value=a%23b")
+      assert.strictEqual(yield* response.text, "hello")
     }).pipe(
       Effect.provide(FetchHttpClient.layer),
       Effect.provideService(
@@ -64,8 +63,8 @@ describe("FetchHttpClient", { concurrent: false }, () => {
       const response = yield* HttpClient.get("https://example.test/archive.tgz")
       const web = Option.getOrThrow(HttpClientResponse.toWeb(response))
       // Runtimes like workerd only accept the original body for known-length writes.
-      Assert.strictEquals(web.body, source.body)
-      Assert.equals(new Uint8Array(yield* Effect.promise(() => web.arrayBuffer())), new Uint8Array([1, 2, 3]))
+      assert.strictEqual(web.body, source.body)
+      assert.deepStrictEqual(new Uint8Array(yield* Effect.promise(() => web.arrayBuffer())), new Uint8Array([1, 2, 3]))
     }).pipe(
       Effect.provide(FetchHttpClient.layer),
       Effect.provideService(
@@ -84,8 +83,8 @@ describe("FetchHttpClient", { concurrent: false }, () => {
         )
       )
       const web = Option.getOrThrow(HttpClientResponse.toWeb(response))
-      Assert.strictEquals(web.body, source.body)
-      Assert.strictEquals(yield* Effect.promise(() => web.text()), "done")
+      assert.strictEqual(web.body, source.body)
+      assert.strictEqual(yield* Effect.promise(() => web.text()), "done")
     }).pipe(
       Effect.provide(FetchHttpClient.layer),
       Effect.provideService(
@@ -121,7 +120,7 @@ describe("FetchHttpClient", { concurrent: false }, () => {
           })
         )
       )
-      Assert.equals(calls, ["first", "second", "override"])
+      assert.deepStrictEqual(calls, ["first", "second", "override"])
     }).pipe(Effect.provide(FetchHttpClient.layer)))
 
   describe("streaming request bodies", () => {
@@ -130,12 +129,12 @@ describe("FetchHttpClient", { concurrent: false }, () => {
         const FetchHttpClient = yield* loadUnsupportedRuntime()
         const error = yield* HttpClient.execute(streamRequest()).pipe(
           Effect.provide(FetchHttpClient.layer),
-          Effect.provideService(FetchHttpClient.Fetch, makeFetch(() => Assert.fail("fetch must not be called"))),
+          Effect.provideService(FetchHttpClient.Fetch, makeFetch(() => assert.fail("fetch must not be called"))),
           Effect.flip
         )
 
-        Assert.strictEquals(error.reason._tag, "EncodeError")
-        Assert.strictEquals(error.reason.description, "Streaming request bodies are not supported in this runtime")
+        assert.strictEqual(error.reason._tag, "EncodeError")
+        assert.strictEqual(error.reason.description, "Streaming request bodies are not supported in this runtime")
       }))
 
     it.effect("buffers unsupported streaming only when explicitly opted in", () =>
@@ -146,16 +145,16 @@ describe("FetchHttpClient", { concurrent: false }, () => {
           Effect.provideService(
             FetchHttpClient.Fetch,
             makeFetch(async (_input, init) => {
-              Assert.instanceOf(init?.body, ArrayBuffer)
-              Assert.equals(new Uint8Array(init.body), new Uint8Array([104, 101, 108, 108, 111]))
-              Assert.strictEquals(new Headers(init.headers).get("content-type"), "application/octet-stream")
+              assert.instanceOf(init?.body, ArrayBuffer)
+              assert.deepStrictEqual(new Uint8Array(init.body), new Uint8Array([104, 101, 108, 108, 111]))
+              assert.strictEqual(new Headers(init.headers).get("content-type"), "application/octet-stream")
               return new Response(init.body)
             })
           ),
           Effect.provideService(FetchHttpClient.StreamBodyFallback, "buffer")
         )
 
-        Assert.strictEquals(yield* response.text, "hello")
+        assert.strictEqual(yield* response.text, "hello")
       }))
 
     it.effect("keeps supported request bodies streaming with duplex half", () =>
@@ -165,14 +164,14 @@ describe("FetchHttpClient", { concurrent: false }, () => {
           Effect.provideService(
             FetchHttpClient.Fetch,
             makeFetch(async (input, init) => {
-              Assert.instanceOf(init?.body, ReadableStream)
-              Assert.strictEquals((init as RequestInit & { duplex?: string }).duplex, "half")
+              assert.instanceOf(init?.body, ReadableStream)
+              assert.strictEqual((init as RequestInit & { duplex?: string }).duplex, "half")
               return new Response(await new NativeRequest(input, init).text())
             })
           )
         )
 
-        Assert.strictEquals(yield* response.text, "hello")
+        assert.strictEqual(yield* response.text, "hello")
       }))
   })
 })

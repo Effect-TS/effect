@@ -1,10 +1,10 @@
 import { describe, it, vi } from "@effect/vitest"
+import { assertFalse, assertTrue, deepStrictEqual, strictEqual, throws } from "@effect/vitest/utils"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Equal from "effect/Equal"
 import * as Option from "effect/Option"
 import * as Redactable from "effect/Redactable"
-import { Assert } from "effect/testing"
 import { collectGarbage } from "./utils/gc.ts"
 
 interface ContextInternals {
@@ -21,14 +21,14 @@ describe("Context", () => {
     const source = Context.make(A, 1)
     const result = Context.add(source, B, 2)
 
-    Assert.equals([...source.mapUnsafe], [[A.key, 1]])
-    Assert.equals([...result.mapUnsafe], [[A.key, 1], [B.key, 2]])
+    deepStrictEqual([...source.mapUnsafe], [[A.key, 1]])
+    deepStrictEqual([...result.mapUnsafe], [[A.key, 1], [B.key, 2]])
   })
 
   it("removes a service with addOrOmit", () => {
     const context = Context.make(A, 1).pipe(Context.addOrOmit(A, Option.none()))
 
-    Assert.isTrue(Context.getOption(context, A)._tag === "None")
+    assertTrue(Context.getOption(context, A)._tag === "None")
   })
 
   it("preserves Map insertion order for replacements and appends", () => {
@@ -41,7 +41,7 @@ describe("Context", () => {
       Context.add(C, 5)
     )
 
-    Assert.equals([...context.mapUnsafe], [
+    deepStrictEqual([...context.mapUnsafe], [
       [A.key, 4],
       [Ref.key, 2],
       [B.key, 3],
@@ -61,28 +61,28 @@ describe("Context", () => {
     })
 
     const source = Context.make(A, 1)
-    Assert.isTrue(Context.hasSameCache(source, Context.add(source, B, 1)))
-    Assert.isTrue(Context.hasSameCache(source, Context.add(source, Ref, 1)))
-    Assert.isFalse(Context.hasSameCache(source, Context.add(source, CachedRef, 1)))
+    assertTrue(Context.hasSameCache(source, Context.add(source, B, 1)))
+    assertTrue(Context.hasSameCache(source, Context.add(source, Ref, 1)))
+    assertFalse(Context.hasSameCache(source, Context.add(source, CachedRef, 1)))
     const context = source.pipe(
       Context.add(Cached, 2),
       Context.add(CachedClass, 3)
     )
 
-    Assert.strictEquals(Context.get(context, Cached), 2)
-    Assert.strictEquals(Context.get(context, CachedClass), 3)
-    Assert.isTrue(Context.getOption(source, Cached)._tag === "None")
+    strictEqual(Context.get(context, Cached), 2)
+    strictEqual(Context.get(context, CachedClass), 3)
+    assertTrue(Context.getOption(source, Cached)._tag === "None")
 
     const replaced = Context.add(context, Cached, 4)
-    Assert.strictEquals(Context.get(replaced, Cached), 4)
-    Assert.strictEquals(Context.get(context, Cached), 2)
+    strictEqual(Context.get(replaced, Cached), 4)
+    strictEqual(Context.get(context, Cached), 2)
 
-    Assert.equals([...replaced.mapUnsafe], [
+    deepStrictEqual([...replaced.mapUnsafe], [
       [A.key, 1],
       [Cached.key, 4],
       [CachedClass.key, 3]
     ])
-    Assert.equals([...Context.omit(Cached)(replaced).mapUnsafe], [
+    deepStrictEqual([...Context.omit(Cached)(replaced).mapUnsafe], [
       [A.key, 1],
       [CachedClass.key, 3]
     ])
@@ -96,12 +96,12 @@ describe("Context", () => {
       }
     }) as Context.Context<never>
 
-    Assert.strictEquals(context.mapUnsafe.size, 0)
-    Assert.isTrue(Context.getOption(context, Cached)._tag === "None")
+    strictEqual(context.mapUnsafe.size, 0)
+    assertTrue(Context.getOption(context, Cached)._tag === "None")
 
     const added = Context.add(context, Cached, 1)
-    Assert.strictEquals(Context.get(added, Cached), 1)
-    Assert.strictEquals(context.mapUnsafe.size, 0)
+    strictEqual(Context.get(added, Cached), 1)
+    strictEqual(context.mapUnsafe.size, 0)
   })
 
   it("distinguishes an undefined service from an absent service", () => {
@@ -113,24 +113,25 @@ describe("Context", () => {
     })
     const context = Context.make(Undefined, 1).pipe(Context.add(Undefined, undefined), Context.add(Ref, undefined))
 
-    Assert.isTrue(Context.getOption(context, Undefined)._tag === "Some")
-    Assert.isTrue(Context.getOption(context, Missing)._tag === "None")
-    Assert.isUndefined(Context.getUnsafe(context, Undefined))
-    Assert.isUndefined(Context.getOrElse(context, Undefined, () => 1))
-    Assert.some(Context.getOption(context, Ref), undefined)
-    Assert.equals([...Context.pick(Undefined)(context).mapUnsafe], [[Undefined.key, undefined]])
-    Assert.equals([...Context.pick(Missing)(context).mapUnsafe], [])
-    Assert.isUndefined(Context.get(context, Ref))
+    assertTrue(Context.getOption(context, Undefined)._tag === "Some")
+    assertTrue(Context.getOption(context, Missing)._tag === "None")
+    strictEqual(Context.getUnsafe(context, Undefined), undefined)
+    strictEqual(Context.getOrElse(context, Undefined, () => 1), undefined)
+    deepStrictEqual(Context.getOption(context, Ref), Option.some(undefined))
+    deepStrictEqual([...Context.pick(Undefined)(context).mapUnsafe], [[Undefined.key, undefined]])
+    deepStrictEqual([...Context.pick(Missing)(context).mapUnsafe], [])
+    strictEqual(Context.get(context, Ref), undefined)
   })
 
   it("exposes the key of a missing service on the thrown defect", () => {
     const Database = Context.Service<{ query: (sql: string) => string }>("Database")
 
-    const error = Assert.throws(() => Context.getUnsafe(Context.empty(), Database))
-    Assert.isTrue(Context.isServiceNotFoundError(error))
-    Assert.strictEquals(error.key, "Database")
-    Assert.strictEquals(error.message, "Service not found: Database")
-    Assert.isFalse(Context.isServiceNotFoundError(new Error("Service not found: Database")))
+    throws(() => Context.getUnsafe(Context.empty(), Database), (error) => {
+      assertTrue(Context.isServiceNotFoundError(error))
+      strictEqual(error.key, "Database")
+      strictEqual(error.message, "Service not found: Database")
+    })
+    assertFalse(Context.isServiceNotFoundError(new Error("Service not found: Database")))
   })
 
   it("reads services and reference defaults from contexts built by another copy of effect", async () => {
@@ -139,8 +140,8 @@ describe("Context", () => {
     const Ref = Context.Reference<string>("ContextTest/OtherCopyRef", { defaultValue: () => "default" })
     const context = OtherContext.add(OtherContext.empty(), A, 1)
 
-    Assert.strictEquals(Context.get(context, A), 1)
-    Assert.strictEquals(Context.get(context, Ref), "default")
+    strictEqual(Context.get(context, A), 1)
+    strictEqual(Context.get(context, Ref), "default")
   })
 
   it("bounds deep overlay chains without changing values or order", () => {
@@ -150,13 +151,13 @@ describe("Context", () => {
       context = Context.add(context, keys[i], i)
     }
 
-    Assert.strictEquals(context.mapUnsafe.size, 20)
-    Assert.equals([...context.mapUnsafe.keys()], keys.map((key) => key.key))
+    strictEqual(context.mapUnsafe.size, 20)
+    deepStrictEqual([...context.mapUnsafe.keys()], keys.map((key) => key.key))
     for (let i = 0; i < keys.length; i++) {
-      Assert.strictEquals(Context.getUnsafe(context, keys[i]), i)
+      strictEqual(Context.getUnsafe(context, keys[i]), i)
     }
     // Rebasing on ordinary keys must not invalidate fiber caches
-    Assert.isTrue(Context.hasSameCache(Context.empty(), context))
+    assertTrue(Context.hasSameCache(Context.empty(), context))
   })
 
   it("rebases a shadowing overlay chain from a cold or warm parent", () => {
@@ -171,13 +172,13 @@ describe("Context", () => {
     const expected = [[A.key, 10], [B.key, 2], ...keys.slice(0, 7).map((key, i) => [key.key, i]), [C.key, 3]]
 
     const cold = Context.add(parent, C, 3)
-    Assert.equals([...cold.mapUnsafe], expected)
+    deepStrictEqual([...cold.mapUnsafe], expected)
 
     const parentEntries = [...parent.mapUnsafe]
     const warm = Context.add(parent, C, 3)
-    Assert.equals([...warm.mapUnsafe], expected)
-    Assert.equals([...parent.mapUnsafe], parentEntries)
-    Assert.strictEquals(Context.getOption(parent, C)._tag, "None")
+    deepStrictEqual([...warm.mapUnsafe], expected)
+    deepStrictEqual([...parent.mapUnsafe], parentEntries)
+    strictEqual(Context.getOption(parent, C)._tag, "None")
   })
 
   it("rebases a large base without warming the pre-rebase context's flat cache", () => {
@@ -192,14 +193,14 @@ describe("Context", () => {
     }
     const context = Context.add(preRebase, pushKeys[pushKeys.length - 1], pushKeys.length - 1)
 
-    Assert.strictEquals((preRebase as any as ContextInternals)._flat, undefined)
+    strictEqual((preRebase as any as ContextInternals)._flat, undefined)
 
-    Assert.strictEquals(context.mapUnsafe.size, baseSize + pushKeys.length)
+    strictEqual(context.mapUnsafe.size, baseSize + pushKeys.length)
     for (let i = 0; i < baseKeys.length; i++) {
-      Assert.strictEquals(Context.getUnsafe(context, baseKeys[i]), i)
+      strictEqual(Context.getUnsafe(context, baseKeys[i]), i)
     }
     for (let i = 0; i < pushKeys.length; i++) {
-      Assert.strictEquals(Context.getUnsafe(context, pushKeys[i]), i)
+      strictEqual(Context.getUnsafe(context, pushKeys[i]), i)
     }
   })
 
@@ -208,9 +209,9 @@ describe("Context", () => {
     let context = Context.makeUnsafe(new Map(), { maxDepth: 2 })
     for (let cycle = 0; cycle < 2; cycle++) {
       context = Context.add(context, A, 1).pipe(Context.add(B, 2))
-      Assert.strictEquals((context as unknown as { depth: number }).depth, 2)
+      strictEqual((context as unknown as { depth: number }).depth, 2)
       context = Context.add(context, C, 3)
-      Assert.strictEquals((context as unknown as { depth: number }).depth, 0)
+      strictEqual((context as unknown as { depth: number }).depth, 0)
     }
 
     context = Context.merge(context, Context.make(A, 4)).pipe(
@@ -218,7 +219,7 @@ describe("Context", () => {
       Context.add(C, 6),
       Context.add(A, 7)
     )
-    Assert.strictEquals((context as unknown as { depth: number }).depth, 0)
+    strictEqual((context as unknown as { depth: number }).depth, 0)
   })
 
   it("merges a small context without copying the left-hand map", () => {
@@ -226,17 +227,17 @@ describe("Context", () => {
     const base = new Map([[A.key, 1]])
     const left = Context.makeUnsafe<never>(base)
 
-    Assert.strictEquals((Context.merge(left, Context.make(B, 2)) as unknown as ContextInternals).base, base)
+    strictEqual((Context.merge(left, Context.make(B, 2)) as unknown as ContextInternals).base, base)
     const replaced = Context.merge(Context.add(left, B, 2), Context.make(B, 3))
-    Assert.strictEquals((replaced as unknown as ContextInternals).base, base)
-    Assert.equals([...replaced.mapUnsafe], [[A.key, 1], [B.key, 3]])
-    Assert.isTrue(Context.hasSameCache(left, replaced))
-    Assert.isFalse(Context.hasSameCache(left, Context.merge(left, Context.make(Cached, 1))))
+    strictEqual((replaced as unknown as ContextInternals).base, base)
+    deepStrictEqual([...replaced.mapUnsafe], [[A.key, 1], [B.key, 3]])
+    assertTrue(Context.hasSameCache(left, replaced))
+    assertFalse(Context.hasSameCache(left, Context.merge(left, Context.make(Cached, 1))))
     const shallow = Context.makeUnsafe<never>(base, { maxDepth: 1 })
     const overflow = Context.merge(shallow, Context.make(B, 2).pipe(Context.add(Cached, 1)))
-    Assert.isFalse(Context.hasSameCache(shallow, overflow))
+    assertFalse(Context.hasSameCache(shallow, overflow))
     const baseHit = Context.merge(left, Context.make(A, 2).pipe(Context.add(Cached, 1)))
-    Assert.isFalse(Context.hasSameCache(left, baseHit))
+    assertFalse(Context.hasSameCache(left, baseHit))
   })
 
   it.effect.skipIf(process.versions.bun !== undefined || process.versions.deno !== undefined)(
@@ -250,8 +251,8 @@ describe("Context", () => {
           return [new WeakRef(old), Context.merge(Context.make(S, old), Context.make(S, next))] as const
         })()
         yield* collectGarbage
-        Assert.isUndefined(ref.deref())
-        Assert.strictEquals(Context.getUnsafe(merged, S), next)
+        strictEqual(ref.deref(), undefined)
+        strictEqual(Context.getUnsafe(merged, S), next)
       })
   )
 
@@ -259,9 +260,9 @@ describe("Context", () => {
     const source = Context.makeUnsafe(new Map([[A.key, 1]]), { maxDepth: 2 })
     for (let context of [Context.pick()(source), Context.pick(A)(source)]) {
       context = Context.add(context, B, 2).pipe(Context.add(C, 3))
-      Assert.strictEquals((context as unknown as { depth: number }).depth, 2)
+      strictEqual((context as unknown as { depth: number }).depth, 2)
       context = Context.add(context, A, 4)
-      Assert.strictEquals((context as unknown as { depth: number }).depth, 0)
+      strictEqual((context as unknown as { depth: number }).depth, 0)
     }
   })
 
@@ -278,9 +279,9 @@ describe("Context", () => {
       for (let i = 0; i < 8; i++) {
         context = Context.add(context, Context.Service<number>(`ContextTest/Depth${i}`), i)
       }
-      Assert.strictEquals((context as unknown as { depth: number }).depth, 8)
+      strictEqual((context as unknown as { depth: number }).depth, 8)
       context = Context.add(context, B, 8)
-      Assert.strictEquals((context as unknown as { depth: number }).depth, 0)
+      strictEqual((context as unknown as { depth: number }).depth, 0)
     }
   })
 
@@ -289,7 +290,7 @@ describe("Context", () => {
       Context.add(A, 1),
       Context.add(A, 2)
     )
-    Assert.strictEquals((context as unknown as { depth: number }).depth, 1)
+    strictEqual((context as unknown as { depth: number }).depth, 1)
   })
 
   it("flattens after repeated base fall-throughs", () => {
@@ -297,21 +298,21 @@ describe("Context", () => {
     const impl = context as any
 
     for (let i = 0; i < 7; i++) {
-      Assert.strictEquals(Context.getUnsafe(context, A), 1)
+      strictEqual(Context.getUnsafe(context, A), 1)
     }
-    Assert.strictEquals(impl._flat, undefined)
+    strictEqual(impl._flat, undefined)
 
-    Assert.strictEquals(Context.getUnsafe(context, A), 1)
-    Assert.isTrue(impl._flat instanceof Map)
-    Assert.strictEquals(impl.overlay, undefined)
-    Assert.strictEquals(impl.depth, 0)
+    strictEqual(Context.getUnsafe(context, A), 1)
+    assertTrue(impl._flat instanceof Map)
+    strictEqual(impl.overlay, undefined)
+    strictEqual(impl.depth, 0)
     // The flattened context reads the former overlay entries from its base
-    Assert.strictEquals(Context.getUnsafe(context, B), 2)
-    Assert.isNone(Context.getOption(context, C))
+    strictEqual(Context.getUnsafe(context, B), 2)
+    assertTrue(Option.isNone(Context.getOption(context, C)))
 
     const added = Context.add(context, C, 3) as any
-    Assert.strictEquals(added._flat, undefined)
-    Assert.strictEquals(added.baseHits, 0)
+    strictEqual(added._flat, undefined)
+    strictEqual(added.baseHits, 0)
   })
 
   it("defers flattening a large base until enough base hits", () => {
@@ -321,26 +322,26 @@ describe("Context", () => {
     const impl = context as any
 
     for (let i = 0; i < 8; i++) {
-      Assert.strictEquals(Context.getUnsafe(context, keys[0]), 0)
+      strictEqual(Context.getUnsafe(context, keys[0]), 0)
     }
-    Assert.strictEquals(impl._flat, undefined)
-    Assert.strictEquals(impl.base, base.mapUnsafe)
-    Assert.strictEquals(Context.getUnsafe(context, A), -1)
-    Assert.isNone(Context.getOption(context, B))
-    Assert.strictEquals(impl.baseHits, 8)
+    strictEqual(impl._flat, undefined)
+    strictEqual(impl.base, base.mapUnsafe)
+    strictEqual(Context.getUnsafe(context, A), -1)
+    assertTrue(Option.isNone(Context.getOption(context, B)))
+    strictEqual(impl.baseHits, 8)
 
     for (let i = 8; i < 31; i++) {
-      Assert.strictEquals(Context.getUnsafe(context, keys[i]), i)
+      strictEqual(Context.getUnsafe(context, keys[i]), i)
     }
-    Assert.strictEquals(impl._flat, undefined)
-    Assert.strictEquals(impl.base, base.mapUnsafe)
+    strictEqual(impl._flat, undefined)
+    strictEqual(impl.base, base.mapUnsafe)
 
-    Assert.strictEquals(Context.getUnsafe(context, keys[31]), 31)
-    Assert.isTrue(impl._flat instanceof Map)
-    Assert.strictEquals(impl.overlay, undefined)
-    Assert.strictEquals(impl.baseHits, 32)
-    Assert.strictEquals(Context.getUnsafe(context, A), -1)
-    Assert.strictEquals(Context.getUnsafe(context, keys[0]), 0)
+    strictEqual(Context.getUnsafe(context, keys[31]), 31)
+    assertTrue(impl._flat instanceof Map)
+    strictEqual(impl.overlay, undefined)
+    strictEqual(impl.baseHits, 32)
+    strictEqual(Context.getUnsafe(context, A), -1)
+    strictEqual(Context.getUnsafe(context, keys[0]), 0)
   })
 
   it("supports the ReadonlyMap surface through mapUnsafe", () => {
@@ -348,22 +349,22 @@ describe("Context", () => {
     const visited: Array<[string, number]> = []
     context.mapUnsafe.forEach((value, key) => visited.push([key, value]))
 
-    Assert.strictEquals(context.mapUnsafe.size, 2)
-    Assert.isTrue(context.mapUnsafe.has(A.key))
-    Assert.strictEquals(context.mapUnsafe.get(B.key), 2)
-    Assert.equals([...context.mapUnsafe.keys()], [A.key, B.key])
-    Assert.equals([...context.mapUnsafe.values()], [1, 2])
-    Assert.equals([...context.mapUnsafe.entries()], [[A.key, 1], [B.key, 2]])
-    Assert.equals(visited, [[A.key, 1], [B.key, 2]])
+    strictEqual(context.mapUnsafe.size, 2)
+    assertTrue(context.mapUnsafe.has(A.key))
+    strictEqual(context.mapUnsafe.get(B.key), 2)
+    deepStrictEqual([...context.mapUnsafe.keys()], [A.key, B.key])
+    deepStrictEqual([...context.mapUnsafe.values()], [1, 2])
+    deepStrictEqual([...context.mapUnsafe.entries()], [[A.key, 1], [B.key, 2]])
+    deepStrictEqual(visited, [[A.key, 1], [B.key, 2]])
   })
 
   it("supports equality and JSON materialization", () => {
     const left = Context.make(A, 1).pipe(Context.add(B, 2))
     const right = Context.makeUnsafe(new Map([[A.key, 1], [B.key, 2]]))
 
-    Assert.isTrue(Equal.equals(left, right))
-    Assert.isFalse(Equal.equals(left, Context.make(A, 2)))
-    Assert.equals(left.toJSON(), {
+    assertTrue(Equal.equals(left, right))
+    assertFalse(Equal.equals(left, Context.make(A, 2)))
+    deepStrictEqual(left.toJSON(), {
       _id: "Context",
       services: [{ key: A.key, value: 1 }, { key: B.key, value: 2 }]
     })
@@ -374,27 +375,27 @@ describe("Context", () => {
     const right = Context.make(A, 3).pipe(Context.add(C, 4))
     const merged = Context.merge(left, right)
 
-    Assert.strictEquals(Context.merge(Context.empty(), left), left)
-    Assert.strictEquals(Context.merge(left, Context.empty()), left)
-    Assert.equals([...merged.mapUnsafe], [[A.key, 3], [B.key, 2], [C.key, 4]])
+    strictEqual(Context.merge(Context.empty(), left), left)
+    strictEqual(Context.merge(left, Context.empty()), left)
+    deepStrictEqual([...merged.mapUnsafe], [[A.key, 3], [B.key, 2], [C.key, 4]])
   })
 
   it("pick and omit preserve services and source ordering", () => {
     const source = Context.make(A, 1).pipe(Context.add(B, 2), Context.add(C, 0), Context.add(C, 3))
 
     const impl = source as any as ContextInternals
-    Assert.strictEquals(impl._flat, undefined)
+    strictEqual(impl._flat, undefined)
     const empty = Context.pick()(source)
-    Assert.strictEquals(impl._flat, undefined)
+    strictEqual(impl._flat, undefined)
     const picked = Context.pick(C)(source)
-    Assert.strictEquals(impl._flat, undefined)
-    Assert.equals([...picked.mapUnsafe], [[C.key, 3]])
-    Assert.equals([...empty.mapUnsafe], [])
-    Assert.isFalse(Context.hasSameCache(source, picked))
-    Assert.isFalse(Context.hasSameCache(source, empty))
-    Assert.equals([...source.mapUnsafe], [[A.key, 1], [B.key, 2], [C.key, 3]])
-    Assert.equals([...Context.pick(C, A)(source).mapUnsafe], [[A.key, 1], [C.key, 3]])
-    Assert.equals([...Context.omit(B)(source).mapUnsafe], [[A.key, 1], [C.key, 3]])
+    strictEqual(impl._flat, undefined)
+    deepStrictEqual([...picked.mapUnsafe], [[C.key, 3]])
+    deepStrictEqual([...empty.mapUnsafe], [])
+    assertFalse(Context.hasSameCache(source, picked))
+    assertFalse(Context.hasSameCache(source, empty))
+    deepStrictEqual([...source.mapUnsafe], [[A.key, 1], [B.key, 2], [C.key, 3]])
+    deepStrictEqual([...Context.pick(C, A)(source).mapUnsafe], [[A.key, 1], [C.key, 3]])
+    deepStrictEqual([...Context.omit(B)(source).mapUnsafe], [[A.key, 1], [C.key, 3]])
   })
 
   it("resolves reference defaults lazily and caches them", () => {
@@ -406,19 +407,19 @@ describe("Context", () => {
       }
     })
     const context = Context.empty()
-    Assert.equals([...Context.pick(Ref)(context).mapUnsafe], [])
+    deepStrictEqual([...Context.pick(Ref)(context).mapUnsafe], [])
 
-    Assert.strictEquals(calls, 0)
+    strictEqual(calls, 0)
     const first = Context.get(context, Ref)
-    Assert.strictEquals(calls, 1)
-    Assert.strictEquals(Context.get(context, Ref), first)
-    Assert.strictEquals(calls, 1)
+    strictEqual(calls, 1)
+    strictEqual(Context.get(context, Ref), first)
+    strictEqual(calls, 1)
   })
 
   it("retains the makeUnsafe input map", () => {
     const map = new Map([[A.key, 1]])
     const context = Context.makeUnsafe(map)
 
-    Assert.strictEquals(context.mapUnsafe, map)
+    strictEqual(context.mapUnsafe, map)
   })
 })

@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Assert } from "effect/testing"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { RadioGroup } from "effect/ui/kit"
@@ -139,32 +138,32 @@ describe("RadioGroup in a document", { concurrent: false }, () => {
       const dot = (value: string) => app.querySelector(`[data-dot="${value}"]`)
       const set = (value: string) => app.querySelector<HTMLButtonElement>(`[data-set="${value}"]`)!.click()
 
-      Assert.notNull(dot("ssd"))
-      Assert.isNull(dot("ssd")!.getAttribute("data-starting-style"))
-      Assert.isNull(dot("nvme"))
+      assert.isNotNull(dot("ssd"))
+      assert.isNull(dot("ssd")!.getAttribute("data-starting-style"))
+      assert.isNull(dot("nvme"))
 
       set("nvme")
       yield* tick
-      Assert.strictEquals(dot("nvme")?.getAttribute("data-starting-style"), "")
-      Assert.strictEquals(dot("ssd")?.getAttribute("data-ending-style"), "")
+      assert.strictEqual(dot("nvme")?.getAttribute("data-starting-style"), "")
+      assert.strictEqual(dot("ssd")?.getAttribute("data-ending-style"), "")
 
       set("tape")
       yield* tick
-      Assert.strictEquals(dot("tape")?.getAttribute("data-starting-style"), "")
-      Assert.strictEquals(dot("nvme")?.getAttribute("data-ending-style"), "")
-      Assert.strictEquals(dot("ssd")?.getAttribute("data-ending-style"), "")
+      assert.strictEqual(dot("tape")?.getAttribute("data-starting-style"), "")
+      assert.strictEqual(dot("nvme")?.getAttribute("data-ending-style"), "")
+      assert.strictEqual(dot("ssd")?.getAttribute("data-ending-style"), "")
 
       frames.flush()
       yield* tick
-      Assert.isNull(dot("tape")?.getAttribute("data-starting-style"))
-      Assert.strictEquals(dot("nvme")?.getAttribute("data-ending-style"), "")
-      Assert.strictEquals(dot("ssd")?.getAttribute("data-ending-style"), "")
+      assert.isNull(dot("tape")?.getAttribute("data-starting-style"))
+      assert.strictEqual(dot("nvme")?.getAttribute("data-ending-style"), "")
+      assert.strictEqual(dot("ssd")?.getAttribute("data-ending-style"), "")
 
       exits.finishAll()
       yield* tick
-      Assert.isNull(dot("ssd"))
-      Assert.isNull(dot("nvme"))
-      Assert.notNull(dot("tape"))
+      assert.isNull(dot("ssd"))
+      assert.isNull(dot("nvme"))
+      assert.isNotNull(dot("tape"))
     }).pipe(Effect.scoped))
 
   it.effect("moves the tab stop to a new controlled value after focus moved away", () =>
@@ -185,13 +184,13 @@ describe("RadioGroup in a document", { concurrent: false }, () => {
         })
       )
       yield* tick
-      Assert.strictEquals(btn("nvme").getAttribute("tabindex"), "0")
-      Assert.strictEquals(btn("ssd").getAttribute("tabindex"), "-1")
+      assert.strictEqual(btn("nvme").getAttribute("tabindex"), "0")
+      assert.strictEqual(btn("ssd").getAttribute("tabindex"), "-1")
 
       app.querySelector<HTMLButtonElement>("[data-set=\"tape\"]")!.click()
       yield* tick
-      Assert.strictEquals(btn("tape").getAttribute("tabindex"), "0")
-      Assert.strictEquals(btn("nvme").getAttribute("tabindex"), "-1")
+      assert.strictEqual(btn("tape").getAttribute("tabindex"), "0")
+      assert.strictEqual(btn("nvme").getAttribute("tabindex"), "-1")
     }).pipe(Effect.scoped))
 
   it.effect("does not animate an exit for an indicator that was unmounted when the value changed", () =>
@@ -205,29 +204,29 @@ describe("RadioGroup in a document", { concurrent: false }, () => {
       const toggle = () =>
         app.querySelector<HTMLButtonElement>("[data-indicators-toggle]")!
           .click()
-      Assert.isNull(dot("ssd"))
+      assert.isNull(dot("ssd"))
 
       app.querySelector<HTMLButtonElement>("[data-set=\"nvme\"]")!.click()
       yield* tick
-      Assert.isNull(dot("ssd"))
-      Assert.isNull(dot("nvme"))
+      assert.isNull(dot("ssd"))
+      assert.isNull(dot("nvme"))
 
       toggle()
       yield* tick
-      Assert.isNull(dot("ssd"))
-      Assert.notNull(dot("nvme"))
-      Assert.isNull(dot("nvme")!.getAttribute("data-ending-style"))
+      assert.isNull(dot("ssd"))
+      assert.isNotNull(dot("nvme"))
+      assert.isNull(dot("nvme")!.getAttribute("data-ending-style"))
 
       toggle()
       yield* tick
-      Assert.isNull(dot("nvme"))
+      assert.isNull(dot("nvme"))
 
       app.querySelector<HTMLButtonElement>("[data-set=\"tape\"]")!.click()
       yield* tick
       toggle()
       yield* tick
-      Assert.isNull(dot("nvme"))
-      Assert.notNull(dot("tape"))
+      assert.isNull(dot("nvme"))
+      assert.isNotNull(dot("tape"))
     }).pipe(Effect.scoped))
 
   it.effect("animates repeated exits when keepMounted keeps indicators in the document", () =>
@@ -242,23 +241,23 @@ describe("RadioGroup in a document", { concurrent: false }, () => {
 
       set("nvme")
       yield* tick
-      Assert.strictEquals(dot("ssd").getAttribute("data-ending-style"), "")
+      assert.strictEqual(dot("ssd").getAttribute("data-ending-style"), "")
       exits.finishAll()
       yield* tick
-      Assert.isNull(dot("ssd").getAttribute("data-ending-style"))
+      assert.isNull(dot("ssd").getAttribute("data-ending-style"))
 
       set("ssd")
       yield* tick
-      Assert.strictEquals(dot("nvme").getAttribute("data-ending-style"), "")
+      assert.strictEqual(dot("nvme").getAttribute("data-ending-style"), "")
       exits.finishAll()
       yield* tick
-      Assert.isNull(dot("nvme").getAttribute("data-ending-style"))
+      assert.isNull(dot("nvme").getAttribute("data-ending-style"))
 
       set("nvme")
       yield* tick
-      Assert.strictEquals(dot("ssd").getAttribute("data-ending-style"), "")
+      assert.strictEqual(dot("ssd").getAttribute("data-ending-style"), "")
       exits.finishAll()
       yield* tick
-      Assert.isNull(dot("ssd").getAttribute("data-ending-style"))
+      assert.isNull(dot("ssd").getAttribute("data-ending-style"))
     }).pipe(Effect.scoped))
 })

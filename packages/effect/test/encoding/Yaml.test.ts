@@ -1,7 +1,6 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Result } from "effect"
 import * as Yaml from "effect/encoding/Yaml"
-import { Assert } from "effect/testing"
 import * as YAML from "yaml"
 
 const parse = (input: string): unknown => Result.getOrThrow(Yaml.parse(input))
@@ -10,15 +9,15 @@ const parseAll = (input: string): unknown => Result.getOrThrow(Yaml.parseAll(inp
 
 const failureMessage = (input: string, decode: typeof Yaml.parse | typeof Yaml.parseAll = Yaml.parse): string => {
   const error = Result.getOrThrow(Result.flip(decode(input)))
-  Assert.strictEquals(error.kind, "Decode")
-  Assert.strictEquals(error.module, "Yaml")
-  Assert.strictEquals(error.input, input)
+  assert.strictEqual(error.kind, "Decode")
+  assert.strictEqual(error.module, "Yaml")
+  assert.strictEqual(error.input, input)
   return error.message
 }
 
 describe("Yaml", () => {
   it("parses nested block and flow collections", () => {
-    Assert.equals(
+    assert.deepStrictEqual(
       parse(`
 name: effect
 enabled: true
@@ -47,7 +46,7 @@ database:
   })
 
   it("parses quoted and block scalars", () => {
-    Assert.equals(
+    assert.deepStrictEqual(
       parse(`
 quoted: "line\\nvalue"
 literal: |
@@ -66,7 +65,7 @@ folded: >-
   })
 
   it("preserves paragraph and indentation breaks in folded block scalars", () => {
-    Assert.equals(
+    assert.deepStrictEqual(
       parse(`
 paragraph: >-
   first
@@ -105,7 +104,7 @@ indented: >-
     ["whitespace-only content", "message: |\n  a\n    \n  b\n", "a\n  \nb\n"],
     ["explicit-indicator leading whitespace", "message: |1\n   \n  x\n", "  \n x\n"]
   ])("preserves %s", (_, source, expected) => {
-    Assert.equals(parse(source), { message: expected })
+    assert.deepStrictEqual(parse(source), { message: expected })
   })
 
   describe.each(["|", ">"])("block scalar chomping (%s)", (style) => {
@@ -118,7 +117,7 @@ indented: >-
       ["empty keep", "+", "", ""],
       ["keep with only empty lines", "+", "\n\n", "\n\n"]
     ])("applies %s before a sibling key", (_, chomp, content, expected) => {
-      Assert.equals(parse(`message: ${style}${chomp}\n${content}next: 1\n`), {
+      assert.deepStrictEqual(parse(`message: ${style}${chomp}\n${content}next: 1\n`), {
         message: expected,
         next: 1
       })
@@ -130,12 +129,12 @@ indented: >-
       ["keep without a final line break", "+", "  text", "text"],
       ["keep with trailing empty lines", "+", "  text\n\n\n", "text\n\n\n"]
     ])("applies %s at end-of-input", (_, chomp, content, expected) => {
-      Assert.equals(parse(`message: ${style}${chomp}\n${content}`), { message: expected })
+      assert.deepStrictEqual(parse(`message: ${style}${chomp}\n${content}`), { message: expected })
     })
   })
 
   it("parses YAML 1.2.2 example 8.6 (empty scalar chomping)", () => {
-    Assert.equals(parse("strip: >-\n\nclip: >\n\nkeep: |+\n\n"), {
+    assert.deepStrictEqual(parse("strip: >-\n\nclip: >\n\nkeep: |+\n\n"), {
       strip: "",
       clip: "",
       keep: "\n"
@@ -143,7 +142,7 @@ indented: >-
   })
 
   it("preserves kept trailing lines in block sequence entries", () => {
-    Assert.equals(parse("- |+\n  first\n\n- second\n"), ["first\n\n", "second"])
+    assert.deepStrictEqual(parse("- |+\n  first\n\n- second\n"), ["first\n\n", "second"])
   })
 
   it.each([
@@ -151,7 +150,7 @@ indented: >-
     [">-", "\n    first\n    second\n\n", "\nfirst second"],
     ["|2+", "    # text\n\n", "  # text\n\n"]
   ])("ends %s scalars before less-indented comments", (indicator, content, expected) => {
-    Assert.equals(parse(`message: ${indicator}\n${content} # outside\nnext: 1\n`), {
+    assert.deepStrictEqual(parse(`message: ${indicator}\n${content} # outside\nnext: 1\n`), {
       message: expected,
       next: 1
     })
@@ -162,7 +161,7 @@ indented: >-
   })
 
   it("resolves aliases", () => {
-    Assert.equals(
+    assert.deepStrictEqual(
       parse(`
 defaults: &defaults
   host: localhost
@@ -196,11 +195,11 @@ development:
       failureMessage(source)
       failureMessage(source, Yaml.parseAll)
     }
-    Assert.equals(parse("\"a\" : 1\n'b''c' : 2\n"), { a: 1, "b'c": 2 })
+    assert.deepStrictEqual(parse("\"a\" : 1\n'b''c' : 2\n"), { a: 1, "b'c": 2 })
   })
 
   it("allows tabs on comment and blank lines outside scalars", () => {
-    Assert.equals(parse("a: 1\n\t# comment\n\t\nb: 2\n"), { a: 1, b: 2 })
+    assert.deepStrictEqual(parse("a: 1\n\t# comment\n\t\nb: 2\n"), { a: 1, b: 2 })
   })
 
   it.each([
@@ -210,7 +209,7 @@ development:
     ["single-quoted continuation", "text: 'a\n\tb'\n"],
     ["double-quoted continuation", "text: \"a\n\tb\"\n"]
   ])("rejects tabs in %s", (_, source) => {
-    Assert.match(failureMessage(source), /Tabs cannot be used for YAML indentation/)
+    assert.match(failureMessage(source), /Tabs cannot be used for YAML indentation/)
   })
 
   it("rejects leading empty lines more indented than the first block content line", () => {
@@ -261,7 +260,7 @@ development:
         }
       }
     ])("parses $name", ({ source, expected }) => {
-      Assert.equals(parse(source), expected)
+      assert.deepStrictEqual(parse(source), expected)
     })
   })
 
@@ -280,7 +279,7 @@ development:
         expected: { items: [{ name: "a", age: 1 }, { name: "b", age: 2 }] }
       }
     ])("parses $name", ({ source, expected }) => {
-      Assert.equals(parse(source), expected)
+      assert.deepStrictEqual(parse(source), expected)
     })
 
     it.each([
@@ -291,7 +290,7 @@ development:
     })
 
     it("rejects a tab before the first key", () => {
-      Assert.match(failureMessage("- \tname: a\n   age: 1\n"), /Tabs cannot be used for YAML indentation/)
+      assert.match(failureMessage("- \tname: a\n   age: 1\n"), /Tabs cannot be used for YAML indentation/)
     })
   })
 
@@ -352,20 +351,20 @@ development:
       ["double quote starting a plain continuation", "description: Deploy\n  \"it # end\n", "Deploy \"it"],
       ["bracket and quote inside plain text", "description: plain [ a 'quote # comment\n", "plain [ a 'quote"]
     ])("folds %s", (_, source, expected) => {
-      Assert.equals(parse(source), { description: expected })
+      assert.deepStrictEqual(parse(source), { description: expected })
       const nested = source.split(/\r?\n/).map((line) => `  ${line}`).join("\n")
-      Assert.equals(parse(`metadata:\n${nested}`), { metadata: { description: expected } })
+      assert.deepStrictEqual(parse(`metadata:\n${nested}`), { metadata: { description: expected } })
     })
 
     it("ends plain scalars at sibling keys after terminating comments", () => {
-      Assert.equals(
+      assert.deepStrictEqual(
         parse("description: Deploy\n  and verify. # end\n# between keys\nenabled: true\n"),
         { description: "Deploy and verify.", enabled: true }
       )
     })
 
     it("folds plain sequence items", () => {
-      Assert.equals(parse("- Deploy\n  and verify.\n- Finish\n"), ["Deploy and verify.", "Finish"])
+      assert.deepStrictEqual(parse("- Deploy\n  and verify.\n- Finish\n"), ["Deploy and verify.", "Finish"])
     })
   })
 
@@ -403,7 +402,7 @@ development:
         ["quoted value on the line after its key", "a: {k:\n  'v # x'}\n", { a: { k: "v # x" } }]
       ] as const
     )("parses %s", (_, source, expected) => {
-      Assert.equals(parse(source), expected)
+      assert.deepStrictEqual(parse(source), expected)
     })
 
     it.each([
@@ -426,8 +425,8 @@ development:
     // comment outside quotes ends a plain scalar.
     it("keeps a quoted hash and continues a plain scalar after a document start marker", () => {
       const source = "--- ['q # z', b\n  c]\n"
-      Assert.equals(parse(source), ["q # z", "b c"])
-      Assert.equals(parseAll(source), [["q # z", "b c"]])
+      assert.deepStrictEqual(parse(source), ["q # z", "b c"])
+      assert.deepStrictEqual(parseAll(source), [["q # z", "b c"]])
     })
 
     it("rejects a plain scalar continuing after a comment on a document start line", () => {
@@ -454,7 +453,7 @@ development:
         ["a key without a value before a continuation line", "x: {a: 1, b\n  , c: 2}\n", { x: { a: 1, b: null, c: 2 } }]
       ] as const
     )("parses %s", (_, source, expected) => {
-      Assert.equals(parse(source), expected)
+      assert.deepStrictEqual(parse(source), expected)
     })
 
     it.each([
@@ -487,8 +486,8 @@ development:
         y: [{ "a[": 1 }],
         z: ["a[", { b: "c{" }]
       }
-      Assert.equals(parse(source), expected)
-      Assert.equals(parseAll(source), [expected])
+      assert.deepStrictEqual(parse(source), expected)
+      assert.deepStrictEqual(parseAll(source), [expected])
     })
 
     // A `:` inside a plain scalar does not start a token, so a quote after it is text and a comment
@@ -517,8 +516,8 @@ development:
         ]
       ] as const
     )("reads %s with parse and parseAll", (_, source, expected) => {
-      Assert.equals(parse(source), expected)
-      Assert.equals(parseAll(source), [expected])
+      assert.deepStrictEqual(parse(source), expected)
+      assert.deepStrictEqual(parseAll(source), [expected])
     })
 
     it("rejects an empty key without a value", () => {
@@ -532,7 +531,7 @@ development:
   // Expected values and rejection fixtures were checked with yaml 2.9.1 and js-yaml 4.3.2.
   describe("flow plain scalars starting with a dash", () => {
     it("parses a dash followed by content or a key's colon", () => {
-      Assert.equals(parse("a: {-: [-1, -x, b - c]}\n"), { a: { "-": [-1, "-x", "b - c"] } })
+      assert.deepStrictEqual(parse("a: {-: [-1, -x, b - c]}\n"), { a: { "-": [-1, "-x", "b - c"] } })
     })
 
     it.each([
@@ -568,7 +567,7 @@ development:
     })
 
     it("preserves numeric decoding and quoted colon content", () => {
-      Assert.equals(
+      assert.deepStrictEqual(
         parse("description: 123\nquoted: 'Use when: deploy'\ntrailing: \"Deploy:\"\n"),
         { description: 123, quoted: "Use when: deploy", trailing: "Deploy:" }
       )
@@ -576,7 +575,7 @@ development:
     // YAML 1.2.2 §10.3.2: plain scalars resolve with the core schema, the same patterns the core
     // tags use. Expected values were checked with yaml 2.9.1 and js-yaml 4.3.2.
     it("resolves plain scalars with the core schema", () => {
-      Assert.equals(
+      assert.deepStrictEqual(
         parse("a: tRuE\nb: nULL\nc: .iNf\nd: 0X1F\ne: 0O17\nf: 1_000\ng: _1\nh: 012\ni: -012\nj: 5.\nk: .5e3\nl: 0.\n"),
         {
           a: "tRuE",
@@ -641,11 +640,11 @@ development:
         ]
       ] as const
     )("parses %s", (_, source, expected) => {
-      Assert.equals(parse(source), expected)
+      assert.deepStrictEqual(parse(source), expected)
     })
 
     it("parses YAML 1.2.2 example 8.15 (block sequence entry types)", () => {
-      Assert.equals(
+      assert.deepStrictEqual(
         parse("- # Empty\n- |\n block node\n- - one # Compact\n  - two # sequence\n- one: two # Compact mapping\n"),
         [null, "block node\n", ["one", "two"], { one: "two" }]
       )
@@ -666,7 +665,7 @@ development:
         ["nested sequence item", "- - 1\n   - 2\n", [["1 - 2"]]]
       ] as const
     )("preserves a dash in a plain continuation of a %s", (_, source, expected) => {
-      Assert.equals(parse(source), expected)
+      assert.deepStrictEqual(parse(source), expected)
     })
   })
 
@@ -683,14 +682,14 @@ development:
         ["a compact nested entry", "- -\t1\n", [[1]]]
       ] as const
     )("parses %s", (_, source, expected) => {
-      Assert.equals(parse(source), expected)
+      assert.deepStrictEqual(parse(source), expected)
     })
 
     it.each([
       ["compact nested sequence", "-\t- 1\n"],
       ["compact mapping", "-\tk: v\n"]
     ])("rejects a tab before a %s", (_, source) => {
-      Assert.match(failureMessage(source), /Tabs cannot be used for YAML indentation/)
+      assert.match(failureMessage(source), /Tabs cannot be used for YAML indentation/)
     })
 
     it.each([
@@ -709,8 +708,8 @@ development:
       ["...", ""],
       ["...", " # comment"]
     ])("preserves indented %s%s as a mapping value", (marker, suffix) => {
-      Assert.equals(parse(`a:\n  ${marker}${suffix}\n`), { a: marker })
-      Assert.equals(parse(`metadata:\n  a:\n    ${marker}${suffix}\n`), { metadata: { a: marker } })
+      assert.deepStrictEqual(parse(`a:\n  ${marker}${suffix}\n`), { a: marker })
+      assert.deepStrictEqual(parse(`metadata:\n  a:\n    ${marker}${suffix}\n`), { metadata: { a: marker } })
     })
 
     // YAML 1.2.2 §9.2: a stream holds any number of documents. Expected values were checked with yaml 2.9.1.
@@ -740,15 +739,15 @@ development:
         ["byte order marks in document prefixes", "1\n...\n\uFEFF---\n2\n...\n\uFEFF%YAML 1.2\n---\n3\n", [1, 2, 3]]
       ] as const
     )("parses a stream of %s with parseAll and rejects it in parse", (_, source, expected) => {
-      Assert.equals(parseAll(source), expected)
-      Assert.match(failureMessage(source), /parseAll/)
+      assert.deepStrictEqual(parseAll(source), expected)
+      assert.match(failureMessage(source), /parseAll/)
     })
 
     it.each([
       ["empty input", ""],
       ["comment-only input", "# comment\n\n"]
     ])("parses %s as an empty stream", (_, source) => {
-      Assert.equals(parseAll(source), [])
+      assert.deepStrictEqual(parseAll(source), [])
     })
 
     // yaml 2.9.1 reports an extra empty document for example 9.3; the expected values follow the spec.
@@ -778,12 +777,12 @@ development:
         ["9.6", "Document\n---\n# Empty\n...\n%YAML 1.2\n---\nmatches %: 20\n", ["Document", null, { "matches %": 20 }]]
       ] as const
     )("parses YAML 1.2.2 example %s with parseAll", (_, source, expected) => {
-      Assert.equals(parseAll(source), expected)
+      assert.deepStrictEqual(parseAll(source), expected)
     })
 
     it("scopes anchors to their document", () => {
-      Assert.equals(parseAll("a: &x 1\nb: *x\n---\nc: &x 2\nd: *x\n"), [{ a: 1, b: 1 }, { c: 2, d: 2 }])
-      Assert.match(failureMessage("a: &x 1\n---\nb: *x\n", Yaml.parseAll), /alias/)
+      assert.deepStrictEqual(parseAll("a: &x 1\nb: *x\n---\nc: &x 2\nd: *x\n"), [{ a: 1, b: 1 }, { c: 2, d: 2 }])
+      assert.match(failureMessage("a: &x 1\n---\nb: *x\n", Yaml.parseAll), /alias/)
     })
 
     // YAML 1.2.2 §§6.8 and 9.2: only %YAML 1.2 is processed, and directives must precede a start marker.
@@ -813,7 +812,7 @@ development:
         ["%YAML 1.2 directive", "%YAML 1.2\n---\nDocument\n... # Suffix\n", "Document"]
       ] as const
     )("preserves single-document markers around a %s", (_, source, expected) => {
-      Assert.equals(parse(source), expected)
+      assert.deepStrictEqual(parse(source), expected)
     })
   })
 
@@ -830,25 +829,25 @@ items:
     a: 5
 `
       const result = parse(source)
-      Assert.equals(result, {
+      assert.deepStrictEqual(result, {
         base: { a: 1, b: 2 },
         other: { b: 3, c: 4 },
         block: { a: 1, b: 2, c: 5 },
         flow: { b: 3, c: 5 },
         items: [{ a: 5, b: 2 }]
       })
-      Assert.equals(Object.keys((result as { readonly flow: object }).flow), ["b", "c"])
+      assert.deepStrictEqual(Object.keys((result as { readonly flow: object }).flow), ["b", "c"])
     })
 
     it("treats quoted merge keys as ordinary keys", () => {
-      Assert.equals(parse("\"<<\": 1\nflow: {'<<': 2}\n"), { "<<": 1, flow: { "<<": 2 } })
+      assert.deepStrictEqual(parse("\"<<\": 1\nflow: {'<<': 2}\n"), { "<<": 1, flow: { "<<": 2 } })
     })
 
     // Each merge copies its source's keys, so a chain of merges grows the output quadratically.
     it("rejects a document whose merges copy more than 100,000 keys", () => {
       const lines = ["a0: &a0 {k0: 0}"]
       for (let i = 1; i < 600; i++) lines.push(`a${i}: &a${i} {<<: *a${i - 1}, k${i}: ${i}}`)
-      Assert.match(failureMessage(`${lines.join("\n")}\n`), /merge/i)
+      assert.match(failureMessage(`${lines.join("\n")}\n`), /merge/i)
     })
 
     it("merges within the budget", () => {
@@ -856,7 +855,7 @@ items:
       const lines = [`base: &base {${keys}}`]
       for (let i = 0; i < 500; i++) lines.push(`m${i}: {<<: *base}`)
       const result = parse(`${lines.join("\n")}\n`) as Record<string, Record<string, number>>
-      Assert.strictEquals(Object.keys(result.m499).length, 50)
+      assert.strictEqual(Object.keys(result.m499).length, 50)
     })
 
     it.each(["<<: 1\n", "{<<: [{a: 1}, 2]}", "<<: {a: 1}\n<<: {b: 2}\n"])(
@@ -881,18 +880,18 @@ items:
         "Deploy # first # second"
       ]
     ])("resolves anchored multiline %s scalars", (_, source, expected) => {
-      Assert.equals(parse(source), { description: expected, alias: expected })
+      assert.deepStrictEqual(parse(source), { description: expected, alias: expected })
     })
 
     it("resolves anchored nested indentless sequences", () => {
-      Assert.equals(
+      assert.deepStrictEqual(
         parse("metadata:\n  tools: &tools\n  - Read\n  - Bash\n  alias: *tools\n"),
         { metadata: { tools: ["Read", "Bash"], alias: ["Read", "Bash"] } }
       )
     })
 
     it("resolves anchors defined inside flow collections", () => {
-      Assert.equals(
+      assert.deepStrictEqual(
         parse("mapping: {a: &value 1, b: *value}\nsequence: [&item one, *item, &empty, *empty]\nalias: *value\n"),
         { mapping: { a: 1, b: 1 }, sequence: ["one", "one", null, null], alias: 1 }
       )
@@ -903,11 +902,11 @@ items:
     })
 
     it("preserves hashes in JSON-style flow strings without colon spacing", () => {
-      Assert.equals(parse("{\"description\":\"Deploy # now\"} # end\n"), { description: "Deploy # now" })
+      assert.deepStrictEqual(parse("{\"description\":\"Deploy # now\"} # end\n"), { description: "Deploy # now" })
     })
 
     it("preserves hashes in single- and double-quoted flow sequence items", () => {
-      Assert.equals(
+      assert.deepStrictEqual(
         parse("descriptions: [\"Deploy # now\", 'Verify # later'] # end\n"),
         { descriptions: ["Deploy # now", "Verify # later"] }
       )
@@ -967,7 +966,7 @@ items:
         ]
       ] as const
     )("resolves %s", (_, source, expected) => {
-      Assert.equals(parse(source), expected)
+      assert.deepStrictEqual(parse(source), expected)
     })
 
     it.each([
@@ -978,7 +977,7 @@ items:
       ["YAML 1.1 !!timestamp tag", "a: !!timestamp 2001-12-14\n"],
       ["unknown !! tag", "a: !!foo x\n"]
     ])("rejects a %s", (_, source) => {
-      Assert.match(failureMessage(source), /tag/i)
+      assert.match(failureMessage(source), /tag/i)
     })
 
     it.each([
@@ -994,7 +993,7 @@ items:
       ["!!map", "a: !!map [1]\n"],
       ["!!map", "a: !!map\n"]
     ])("rejects content that does not match %s in %j", (_, source) => {
-      Assert.match(failureMessage(source), /tag/i)
+      assert.match(failureMessage(source), /tag/i)
     })
 
     // YAML 1.2.2 §§6.9 and 7.1: a node has at most one tag and one anchor, an alias has none,
@@ -1021,11 +1020,11 @@ items:
     })
 
     it("keeps ampersands inside plain scalars", () => {
-      Assert.equals(parse("a: x &\nb: [y &]\n"), { a: "x &", b: ["y &"] })
+      assert.deepStrictEqual(parse("a: x &\nb: [y &]\n"), { a: "x &", b: ["y &"] })
     })
 
     it("keeps exclamation marks inside plain scalars", () => {
-      Assert.equals(parse("a: x!y\nb: hello!\n"), { a: "x!y", b: "hello!" })
+      assert.deepStrictEqual(parse("a: x!y\nb: hello!\n"), { a: "x!y", b: "hello!" })
     })
   })
 
@@ -1051,17 +1050,17 @@ items:
       ["a tagged empty flow key without a value", "x: {!!str , a: 1}\n"],
       ["an anchored empty flow key without a value", "x: {&m , c: 1}\n"]
     ])("rejects %s with parse and parseAll", (_, source) => {
-      Assert.match(failureMessage(source), /cannot carry an anchor, tag or alias/)
-      Assert.match(failureMessage(source, Yaml.parseAll), /cannot carry an anchor, tag or alias/)
+      assert.match(failureMessage(source), /cannot carry an anchor, tag or alias/)
+      assert.match(failureMessage(source, Yaml.parseAll), /cannot carry an anchor, tag or alias/)
     })
 
     it("reads quoted keys that start with a property indicator as text", () => {
       const source = "\"&a\": 1\n'*k': 2\n\"!x\": 3\nflow: {\"&b\": 4, '*c': 5, \"!!str\": 6}\npair: [\"&d\": 7]\n"
       const expected = { "&a": 1, "*k": 2, "!x": 3, flow: { "&b": 4, "*c": 5, "!!str": 6 }, pair: [{ "&d": 7 }] }
-      Assert.equals(parse(source), expected)
-      Assert.equals(parseAll(source), [expected])
+      assert.deepStrictEqual(parse(source), expected)
+      assert.deepStrictEqual(parseAll(source), [expected])
       const printed = { "&a": 1, "*k": 2, "!x": 3, "!!str": { "&b": 4 } }
-      Assert.equals(parse(Result.getOrThrow(Yaml.stringify(printed))), printed)
+      assert.deepStrictEqual(parse(Result.getOrThrow(Yaml.stringify(printed))), printed)
     })
 
     // Expected values were checked with yaml 2.9.1.
@@ -1071,7 +1070,7 @@ items:
         ["null", "{null: 1}\n", { "": 1 }]
       ] as const
     )("converts %s flow keys like block keys", (_, source, expected) => {
-      Assert.equals(parse(source), expected)
+      assert.deepStrictEqual(parse(source), expected)
     })
   })
 
@@ -1082,7 +1081,7 @@ items:
       ["flow mapping key", "{? a : 1}\n"],
       ["empty block key", "? : 1\n"]
     ])("rejects a %s", (_, source) => {
-      Assert.match(failureMessage(source), /explicit key/i)
+      assert.match(failureMessage(source), /explicit key/i)
     })
 
     // YAML 1.2.2 §7.3.3: `?` starts a plain scalar before a plain-safe character such as `:`.
@@ -1092,8 +1091,8 @@ items:
       ["x: {?: 1}\n", { x: { "?": 1 } }],
       ["x: [?: 1]\n", { x: [{ "?": 1 }] }]
     ])("reads ? before an adjacent colon as a plain key in %j", (source, expected) => {
-      Assert.equals(parse(source), expected)
-      Assert.equals(parseAll(source), [expected])
+      assert.deepStrictEqual(parse(source), expected)
+      assert.deepStrictEqual(parseAll(source), [expected])
     })
   })
 
@@ -1102,20 +1101,20 @@ items:
     const block = (depth: number) => Array.from({ length: depth }, (_, i) => `${" ".repeat(i)}k:`).join("\n")
 
     it.each([["flow", flow], ["block", block]] as const)("allows 1000 nested %s collections", (_, nested) => {
-      Assert.isSuccess(Yaml.parse(nested(1000)))
+      assert.isTrue(Result.isSuccess(Yaml.parse(nested(1000))))
     })
 
     it("counts a sequence item's mapping before its first value", () => {
-      Assert.isSuccess(Yaml.parse(`- k: ${flow(998)}\n`))
-      Assert.match(failureMessage(`- k: ${flow(999)}\n`), /depth/i)
+      assert.isTrue(Result.isSuccess(Yaml.parse(`- k: ${flow(998)}\n`)))
+      assert.match(failureMessage(`- k: ${flow(999)}\n`), /depth/i)
     })
 
     // Block input grows quadratically with depth, so its deep case stays at 5000 levels.
     it.each([["flow", flow, 100_000], ["block", block, 5000]] as const)(
       "rejects deeper %s nesting",
       (_, nested, deep) => {
-        Assert.match(failureMessage(nested(1001)), /depth/i)
-        Assert.match(failureMessage(nested(deep)), /depth/i)
+        assert.match(failureMessage(nested(1001)), /depth/i)
+        assert.match(failureMessage(nested(deep)), /depth/i)
       }
     )
   })
@@ -1141,7 +1140,7 @@ items:
         ]
       ] as const
     )("keeps NBSP and U+2028 %s", (_, source, expected) => {
-      Assert.equals(parse(source), expected)
+      assert.deepStrictEqual(parse(source), expected)
     })
   })
 
@@ -1151,7 +1150,7 @@ items:
     // and `parse` must then read the output back the same way.
     const oracle = (output: string): unknown => {
       const value = YAML.parse(output)
-      Assert.equals(parse(output), value)
+      assert.deepStrictEqual(parse(output), value)
       return value
     }
 
@@ -1167,7 +1166,7 @@ items:
         nested: { list: [{ id: 1 }, { id: 2, roles: ["admin"] }] }
       }
       const output = Result.getOrThrow(Yaml.stringify(value))
-      Assert.strictEquals(
+      assert.strictEqual(
         output,
         `name: effect
 enabled: true
@@ -1186,12 +1185,12 @@ nested:
         - admin
 `
       )
-      Assert.equals(oracle(output), value)
+      assert.deepStrictEqual(oracle(output), value)
     })
 
     it("round-trips nested sequences and root scalars through the reference parser", () => {
       for (const value of [[[1, 2], [], [[null]]], "text", 42, null, true]) {
-        Assert.equals(oracle(Result.getOrThrow(Yaml.stringify(value))), value)
+        assert.deepStrictEqual(oracle(Result.getOrThrow(Yaml.stringify(value))), value)
       }
     })
 
@@ -1212,22 +1211,22 @@ nested:
       ["---", "\"---\""]
     ])("prints %j as %s so it re-parses as the same string", (value, expected) => {
       const output = Result.getOrThrow(Yaml.stringify(value))
-      Assert.strictEquals(output, `${expected}\n`)
-      Assert.strictEquals(oracle(output), value)
+      assert.strictEqual(output, `${expected}\n`)
+      assert.strictEqual(oracle(output), value)
     })
 
     // js-yaml 4.3.2 reads `---x` at the start of a line as a document marker followed by `x`.
     it("quotes strings and keys that start with a document marker", () => {
-      Assert.strictEquals(Result.getOrThrow(Yaml.stringify("---x")), "\"---x\"\n")
-      Assert.strictEquals(Result.getOrThrow(Yaml.stringify("...x")), "\"...x\"\n")
-      Assert.strictEquals(Result.getOrThrow(Yaml.stringify({ "---a": 1 })), "\"---a\": 1\n")
+      assert.strictEqual(Result.getOrThrow(Yaml.stringify("---x")), "\"---x\"\n")
+      assert.strictEqual(Result.getOrThrow(Yaml.stringify("...x")), "\"...x\"\n")
+      assert.strictEqual(Result.getOrThrow(Yaml.stringify({ "---a": 1 })), "\"---a\": 1\n")
     })
 
     it("quotes mapping keys that would re-parse as other types", () => {
       const value = { "true": 1, "1": 2, "a: b": 3, "": 4 }
       const output = Result.getOrThrow(Yaml.stringify(value))
-      Assert.strictEquals(output, "\"1\": 2\n\"true\": 1\n\"a: b\": 3\n\"\": 4\n")
-      Assert.equals(oracle(output), value)
+      assert.strictEqual(output, "\"1\": 2\n\"true\": 1\n\"a: b\": 3\n\"\": 4\n")
+      assert.deepStrictEqual(oracle(output), value)
     })
 
     // A fixed list of common YAML 1.1 spellings: yaml 2.9.1 with version "1.1" reads these plain
@@ -1236,9 +1235,9 @@ nested:
       const values = ["no", "Yes", "ON", "off", "y", "N", "2024-01-01", "2001-12-14t21:59:43.10-05:00"]
       for (const value of values) {
         const output = Result.getOrThrow(Yaml.stringify({ [value]: value }))
-        Assert.strictEquals(output, `"${value}": "${value}"\n`)
-        Assert.equals(YAML.parse(output, { version: "1.1" }), { [value]: value })
-        Assert.equals(parse(output), { [value]: value })
+        assert.strictEqual(output, `"${value}": "${value}"\n`)
+        assert.deepStrictEqual(YAML.parse(output, { version: "1.1" }), { [value]: value })
+        assert.deepStrictEqual(parse(output), { [value]: value })
       }
     })
 
@@ -1257,35 +1256,35 @@ nested:
           }
         }
       }
-      Assert.strictEquals(JSON.stringify({ a: value() }), "{\"a\":\"first-a\"}")
-      Assert.strictEquals(Result.getOrThrow(Yaml.stringify({ a: value() })), "a: first-a\n")
+      assert.strictEqual(JSON.stringify({ a: value() }), "{\"a\":\"first-a\"}")
+      assert.strictEqual(Result.getOrThrow(Yaml.stringify({ a: value() })), "a: first-a\n")
       // The method's own `call` property is not used to invoke it.
       const shadowed = { toJSON: Object.assign(() => "text", { call: () => "wrong" }) }
-      Assert.strictEquals(JSON.stringify({ a: shadowed }), "{\"a\":\"text\"}")
-      Assert.strictEquals(Result.getOrThrow(Yaml.stringify({ a: shadowed })), "a: text\n")
+      assert.strictEqual(JSON.stringify({ a: shadowed }), "{\"a\":\"text\"}")
+      assert.strictEqual(Result.getOrThrow(Yaml.stringify({ a: shadowed })), "a: text\n")
     })
 
     it("quotes the merge key so it stays a literal key", () => {
       const value = { "<<": { a: 1 }, b: 2 }
       const output = Result.getOrThrow(Yaml.stringify(value))
-      Assert.strictEquals(output, "\"<<\":\n  a: 1\nb: 2\n")
-      Assert.equals(YAML.parse(output, { merge: true }), value)
-      Assert.equals(parse(output), value)
+      assert.strictEqual(output, "\"<<\":\n  a: 1\nb: 2\n")
+      assert.deepStrictEqual(YAML.parse(output, { merge: true }), value)
+      assert.deepStrictEqual(parse(output), value)
     })
 
     it("fails for keys that do not fit an implicit key once printed", () => {
       // YAML 1.2.2 §7.4.2: an implicit key fits on one line within 1024 characters.
       const longest = "k".repeat(1024)
       const output = Result.getOrThrow(Yaml.stringify({ [longest]: 1 }))
-      Assert.equals(oracle(output), { [longest]: 1 })
+      assert.deepStrictEqual(oracle(output), { [longest]: 1 })
 
       for (const key of ["k".repeat(1025), `${"k".repeat(1022)}: x`]) {
         const result = Yaml.stringify({ nested: { [key]: 1 } })
-        Assert.isFailure(result)
+        assert.isTrue(Result.isFailure(result))
         if (Result.isFailure(result)) {
-          Assert.strictEquals(result.failure.kind, "Encode")
-          Assert.includes(result.failure.message, "1024")
-          Assert.includes(result.failure.message, "value.nested")
+          assert.strictEqual(result.failure.kind, "Encode")
+          assert.include(result.failure.message, "1024")
+          assert.include(result.failure.message, "value.nested")
         }
       }
     })
@@ -1298,8 +1297,8 @@ nested:
       ["with trailing spaces", "first \nsecond", "\"first \\nsecond\"\n"]
     ])("prints a multiline string %s as a literal block scalar when it is representable", (_, value, expected) => {
       const output = Result.getOrThrow(Yaml.stringify({ text: value }))
-      Assert.strictEquals(output, `text: ${expected}`)
-      Assert.equals(oracle(output), { text: value })
+      assert.strictEqual(output, `text: ${expected}`)
+      assert.deepStrictEqual(oracle(output), { text: value })
     })
 
     it.each([
@@ -1315,19 +1314,19 @@ nested:
       // YAML 1.2.2 §5.1: non-printable characters must be escaped on output.
       // §5.4: a byte order mark is not a content character outside quotes.
       const output = Result.getOrThrow(Yaml.stringify(value))
-      Assert.strictEquals(output, `${expected}\n`)
-      Assert.strictEquals(oracle(output), value)
+      assert.strictEqual(output, `${expected}\n`)
+      assert.strictEqual(oracle(output), value)
     })
 
     it("escapes an interior byte order mark in a mapping key", () => {
-      Assert.strictEquals(Result.getOrThrow(Yaml.stringify({ "a\uFEFFb": 1 })), "\"a\\ufeffb\": 1\n")
+      assert.strictEqual(Result.getOrThrow(Yaml.stringify({ "a\uFEFFb": 1 })), "\"a\\ufeffb\": 1\n")
     })
 
     it("prints non-finite numbers and negative zero so they round-trip", () => {
       const value = [Infinity, -Infinity, NaN, -0, 1e21]
       const output = Result.getOrThrow(Yaml.stringify(value))
-      Assert.strictEquals(output, "- .inf\n- -.inf\n- .nan\n- -0.0\n- 1e+21\n")
-      Assert.equals(oracle(output), value)
+      assert.strictEqual(output, "- .inf\n- -.inf\n- .nan\n- -0.0\n- 1e+21\n")
+      assert.deepStrictEqual(oracle(output), value)
     })
 
     it("omits undefined properties, prints undefined items as null, and applies toJSON", () => {
@@ -1340,14 +1339,14 @@ nested:
       }
       // `toJSON` replaces the Date with a string, which is quoted like any other string that
       // yaml 2.9.1 with version "1.1" and js-yaml 4.3.2 read as a timestamp.
-      Assert.strictEquals(
+      assert.strictEqual(
         Result.getOrThrow(Yaml.stringify(value)),
         "items:\n  - null\n  - 1\ndate: \"2024-01-02T03:04:05.000Z\"\ncustom:\n  replaced: true\n"
       )
       const sparse: Array<number> = []
       sparse[1] = 1
-      Assert.strictEquals(Result.getOrThrow(Yaml.stringify(sparse)), "- null\n- 1\n")
-      Assert.strictEquals(Result.getOrThrow(Yaml.stringify(new Array(2))), "- null\n- null\n")
+      assert.strictEqual(Result.getOrThrow(Yaml.stringify(sparse)), "- null\n- 1\n")
+      assert.strictEqual(Result.getOrThrow(Yaml.stringify(new Array(2))), "- null\n- null\n")
     })
 
     it("does not inspect a value after its toJSON has replaced it", () => {
@@ -1361,8 +1360,8 @@ nested:
         }, {})
         return proxy
       }
-      Assert.strictEquals(Result.getOrThrow(Yaml.stringify(replaced())), "text\n")
-      Assert.strictEquals(
+      assert.strictEqual(Result.getOrThrow(Yaml.stringify(replaced())), "text\n")
+      assert.strictEqual(
         Result.getOrThrow(Yaml.stringify({ a: replaced(), b: [replaced()] })),
         "a: text\nb:\n  - text\n"
       )
@@ -1373,11 +1372,11 @@ nested:
       // keep extending the output.
       const items: Array<unknown> = []
       items.push({ toJSON: () => (items.push(2), 1) })
-      Assert.isSuccess(Yaml.stringify(items))
+      assert.isTrue(Result.isSuccess(Yaml.stringify(items)))
     })
 
     it("indents nested collections by the indent option", () => {
-      Assert.strictEquals(
+      assert.strictEqual(
         Result.getOrThrow(Yaml.stringify({ a: { b: [1, { c: 2 }] } }, { indent: 4 })),
         "a:\n    b:\n        - 1\n        - c: 2\n"
       )
@@ -1399,12 +1398,12 @@ nested:
       }, "value.d"]
     ])("fails with the path of %s", (_, value, path) => {
       const result = Yaml.stringify(value)
-      Assert.isFailure(result)
+      assert.isTrue(Result.isFailure(result))
       if (Result.isFailure(result)) {
-        Assert.strictEquals(result.failure.module, "Yaml")
-        Assert.strictEquals(result.failure.kind, "Encode")
-        Assert.strictEquals(result.failure.input, value)
-        Assert.includes(result.failure.message, path)
+        assert.strictEqual(result.failure.module, "Yaml")
+        assert.strictEqual(result.failure.kind, "Encode")
+        assert.strictEqual(result.failure.input, value)
+        assert.include(result.failure.message, path)
       }
     })
 
@@ -1412,13 +1411,13 @@ nested:
       const cyclic: { items: Array<unknown> } = { items: [] }
       cyclic.items.push(cyclic)
       const result = Yaml.stringify(cyclic)
-      Assert.isFailure(result)
+      assert.isTrue(Result.isFailure(result))
       if (Result.isFailure(result)) {
-        Assert.includes(result.failure.message, "value.items[0]")
+        assert.include(result.failure.message, "value.items[0]")
       }
 
       const shared = { port: 1 }
-      Assert.strictEquals(
+      assert.strictEqual(
         Result.getOrThrow(Yaml.stringify([shared, shared])),
         "- port: 1\n- port: 1\n"
       )
@@ -1432,7 +1431,7 @@ nested:
       }
       // 1000 collections, counting the empty innermost one, as `parse` does.
       const deepest = nest(999, [], (value) => [value])
-      Assert.equals(parse(Result.getOrThrow(Yaml.stringify(deepest))), deepest)
+      assert.deepStrictEqual(parse(Result.getOrThrow(Yaml.stringify(deepest))), deepest)
       for (
         const [value, path] of [
           [nest(1000, [], (value) => [value]), `value${"[0]".repeat(1000)}`],
@@ -1442,10 +1441,10 @@ nested:
         ] as const
       ) {
         const result = Yaml.stringify(value)
-        Assert.isFailure(result)
+        assert.isTrue(Result.isFailure(result))
         const message = Result.isFailure(result) ? result.failure.message : ""
-        Assert.match(message, /depth/i)
-        Assert.isTrue(message.endsWith(` at ${path}`), message.slice(-60))
+        assert.match(message, /depth/i)
+        assert.isTrue(message.endsWith(` at ${path}`), message.slice(-60))
       }
     })
   })
@@ -1454,17 +1453,17 @@ nested:
     it("prints a document stream the reference parser reads back", () => {
       const documents = [{ a: 1 }, null, ["x"], "---"]
       const output = Result.getOrThrow(Yaml.stringifyAll(documents))
-      Assert.strictEquals(output, "a: 1\n---\nnull\n---\n- x\n---\n\"---\"\n")
-      Assert.equals(
+      assert.strictEqual(output, "a: 1\n---\nnull\n---\n- x\n---\n\"---\"\n")
+      assert.deepStrictEqual(
         YAML.parseAllDocuments(output).map((document) => document.toJS()),
         documents
       )
-      Assert.equals(parseAll(output), documents)
+      assert.deepStrictEqual(parseAll(output), documents)
     })
 
     it("prints an empty stream as an empty string and forwards the indent option", () => {
-      Assert.strictEquals(Result.getOrThrow(Yaml.stringifyAll([])), "")
-      Assert.strictEquals(
+      assert.strictEqual(Result.getOrThrow(Yaml.stringifyAll([])), "")
+      assert.strictEqual(
         Result.getOrThrow(Yaml.stringifyAll(new Set([{ a: [1] }]), { indent: 4 })),
         "a:\n    - 1\n"
       )
@@ -1472,21 +1471,21 @@ nested:
 
     it("fails with the document index of an unsupported value", () => {
       const result = Yaml.stringifyAll([1, { n: 2n }])
-      Assert.isFailure(result)
+      assert.isTrue(Result.isFailure(result))
       if (Result.isFailure(result)) {
-        Assert.strictEquals(result.failure.module, "Yaml")
-        Assert.strictEquals(result.failure.kind, "Encode")
-        Assert.includes(result.failure.message, "value[1].n")
+        assert.strictEqual(result.failure.module, "Yaml")
+        assert.strictEqual(result.failure.kind, "Encode")
+        assert.include(result.failure.message, "value[1].n")
       }
     })
 
     it("fails for a stream that is not iterable", () => {
       for (const values of [42, { 0: "a", length: 1 }]) {
         const result = Yaml.stringifyAll(values as any)
-        Assert.isFailure(result)
+        assert.isTrue(Result.isFailure(result))
         if (Result.isFailure(result)) {
-          Assert.strictEquals(result.failure.module, "Yaml")
-          Assert.strictEquals(result.failure.kind, "Encode")
+          assert.strictEqual(result.failure.module, "Yaml")
+          assert.strictEqual(result.failure.kind, "Encode")
         }
       }
     })

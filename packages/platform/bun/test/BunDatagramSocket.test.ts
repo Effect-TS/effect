@@ -1,10 +1,9 @@
 import * as BunDatagramSocket from "@effect/platform-bun/BunDatagramSocket"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
 import * as NetAddress from "effect/net/NetAddress"
 import * as DatagramSocket from "effect/socket/DatagramSocket"
-import { Assert } from "effect/testing"
 
 const host = "127.0.0.1"
 const text = (packet: DatagramSocket.Datagram) => new TextDecoder().decode(packet.payload)
@@ -14,13 +13,13 @@ const bounded = <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.
 const collect = Effect.fnUntraced(function*(reader: DatagramSocket.Reader, count: number) {
   const packets: Array<DatagramSocket.Datagram> = []
   while (packets.length < count) packets.push(...(yield* reader.pull))
-  Assert.strictEquals(packets.length, count)
+  assert.strictEqual(packets.length, count)
   return packets
 })
 
 const assertReason = (error: DatagramSocket.DatagramSocketError, tag: string) => {
-  Assert.instanceOf(error, DatagramSocket.DatagramSocketError)
-  Assert.strictEquals(error.reason._tag, tag)
+  assert.instanceOf(error, DatagramSocket.DatagramSocketError)
+  assert.strictEqual(error.reason._tag, tag)
 }
 
 describe("BunDatagramSocket", () => {
@@ -37,9 +36,9 @@ describe("BunDatagramSocket", () => {
         { payload: "two", address: serverReader.address }
       ])
       const received = yield* collect(serverReader, 2)
-      Assert.equals(received.map(text), ["one", "two"])
+      assert.deepStrictEqual(received.map(text), ["one", "two"])
       for (const packet of received) yield* serverWriter.write({ payload: packet.payload, address: packet })
-      Assert.equals((yield* collect(clientReader, 2)).map(text), ["one", "two"])
+      assert.deepStrictEqual((yield* collect(clientReader, 2)).map(text), ["one", "two"])
     }))))
 
   it.effect("maps a thrown send once without retrying it", () =>
@@ -63,12 +62,12 @@ describe("BunDatagramSocket", () => {
       const error = yield* Effect.flip(writer.write({ payload: "first", address }))
       assertReason(error, "DatagramSocketWriteError")
       if (error.reason._tag === "DatagramSocketWriteError") {
-        Assert.strictEquals(error.reason.kind, "MessageTooLarge")
-        Assert.equals(error.reason.address, address)
+        assert.strictEqual(error.reason.kind, "MessageTooLarge")
+        assert.deepStrictEqual(error.reason.address, address)
       }
-      Assert.strictEquals(sends, 1, "a thrown send must not be retried")
+      assert.strictEqual(sends, 1, "a thrown send must not be retried")
       yield* writer.write({ payload: "second", address })
-      Assert.strictEquals(sends, 2)
+      assert.strictEqual(sends, 2)
     }))))
 
   it.effect("stops draining when the socket closes and completes queued writes once", () =>
@@ -113,14 +112,14 @@ describe("BunDatagramSocket", () => {
           )
         )
       )
-      Assert.strictEquals(sends, 1)
-      Assert.strictEquals(typeof handlers?.drain, "function")
+      assert.strictEqual(sends, 1)
+      assert.isFunction(handlers?.drain)
       handlers!.drain!(native)
       for (const write of writes) {
         assertReason(yield* Fiber.join(write), "DatagramSocketClosedError")
       }
-      Assert.strictEquals(sends, 2, "drain must not retry entries already failed by closure")
-      Assert.strictEquals(completions, writes.length)
+      assert.strictEqual(sends, 2, "drain must not retry entries already failed by closure")
+      assert.strictEqual(completions, writes.length)
     }))))
 
   it.effect("adopts a real socket, installs receive handlers, and detects a silent close on write", () =>
@@ -140,7 +139,7 @@ describe("BunDatagramSocket", () => {
       yield* sender.reader
       const senderWriter = yield* sender.writer
       yield* senderWriter.write({ payload: "adopted", address: reader.address })
-      Assert.equals((yield* collect(reader, 1)).map(text), ["adopted"])
+      assert.deepStrictEqual((yield* collect(reader, 1)).map(text), ["adopted"])
       native.close() // no native error or drain callback
       const error = yield* Effect.flip(writer.write({ payload: "after-close", address: reader.address }))
       assertReason(error, "DatagramSocketClosedError")

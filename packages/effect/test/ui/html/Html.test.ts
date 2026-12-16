@@ -1,6 +1,5 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Assert } from "effect/testing"
 import { UiSchema, View } from "effect/ui"
 import { Html, HtmlServer } from "effect/ui/html"
 
@@ -58,7 +57,7 @@ describe("Html", () => {
         h.span("Todos"),
         todos.map((title) => Item(h, { key: title, props: { title } }))
       ])
-      Assert.equals(
+      assert.deepStrictEqual(
         tree,
         element("form", { handlers: { submit: add } }, [
           element("input", {
@@ -93,7 +92,7 @@ describe("Html", () => {
         })
         const rendered = yield* HtmlServer.renderToHtml(Todos, {})
         // The markup the children-first form, h.form(...children).on("submit", add), rendered.
-        Assert.strictEquals(
+        assert.strictEqual(
           rendered.html,
           "<!--[/Todos--><form><input value=\"draft\"><button type=\"submit\">Add</button><span>Todos</span>" +
             "<li>Milk</li><li>Eggs</li></form><!--]/Todos-->"
@@ -102,16 +101,16 @@ describe("Html", () => {
 
     it("the shorthand call is children, and a builder alone is an element with no children", () => {
       const h = helper()
-      Assert.equals(
+      assert.deepStrictEqual(
         h.li("a", ["b", false], null, h.br),
         h.li.children("a", ["b", false], null, h.br)
       )
-      Assert.equals(
+      assert.deepStrictEqual(
         h.ul(h.li, h.li.key("k")),
         h.ul(h.li(), h.li.key("k").children())
       )
-      Assert.equals(h.el("x-foo", "a"), h.el("x-foo").children("a"))
-      Assert.equals<unknown>(
+      assert.deepStrictEqual(h.el("x-foo", "a"), h.el("x-foo").children("a"))
+      assert.deepStrictEqual<unknown>(
         View.toNode(h.input.value("a")),
         element("input", { props: { value: "a" } }, [])
       )
@@ -120,14 +119,14 @@ describe("Html", () => {
     it("a tag on h is one builder per vocabulary, shared by every render", () => {
       const first = helper()
       const second = helper()
-      Assert.strictEquals(first.form, second.form)
-      Assert.strictEquals(first.br, second.br)
-      Assert.strictEquals<unknown>(first.form, Html.tags.form)
+      assert.strictEqual(first.form, second.form)
+      assert.strictEqual(first.br, second.br)
+      assert.strictEqual<unknown>(first.form, Html.tags.form)
       // A chain call copies the fields into a plain builder: no function is made.
       const chained = first.form.attr("method", "post")
-      Assert.strictEquals(typeof chained, "object")
-      Assert.instanceOf(chained, Html.Element)
-      Assert.strictEquals(typeof first.input.value("a"), "object")
+      assert.strictEqual(typeof chained, "object")
+      assert.instanceOf(chained, Html.Element)
+      assert.strictEqual(typeof first.input.value("a"), "object")
     })
 
     it("the root's own name and length never reach a builder or a node", () => {
@@ -151,12 +150,12 @@ describe("Html", () => {
         "hooks",
         "removals"
       ].sort()
-      Assert.equals(
+      assert.deepStrictEqual(
         Object.keys(h.form.attr("method", "post")).sort(),
         builder
       )
-      Assert.equals(Object.keys(h.form("a")).sort(), builder)
-      Assert.equals(
+      assert.deepStrictEqual(Object.keys(h.form("a")).sort(), builder)
+      assert.deepStrictEqual(
         Object.keys(View.toNode(h.form)).sort(),
         ["_tag", "children", ...node].sort()
       )
@@ -166,18 +165,18 @@ describe("Html", () => {
       const h = helper()
       const base = h.button.attr("type", "button")
       const primary = base.class("primary")
-      Assert.equals(base.elementAttrs, { type: "button" })
-      Assert.equals(primary.elementAttrs, {
+      assert.deepStrictEqual(base.elementAttrs, { type: "button" })
+      assert.deepStrictEqual(primary.elementAttrs, {
         type: "button",
         class: "primary"
       })
-      Assert.equals(h.button.elementAttrs, {})
+      assert.deepStrictEqual(h.button.elementAttrs, {})
     })
 
     it("setting an attribute again moves it last, and removing one keeps the others in order", () => {
       const h = helper()
       const base = h.button.attrs({ type: "button", title: "Go", name: "go" })
-      Assert.equals(
+      assert.deepStrictEqual(
         Object.entries(base.attr("type", "submit").elementAttrs),
         [
           ["title", "Go"],
@@ -185,18 +184,18 @@ describe("Html", () => {
           ["type", "submit"]
         ]
       )
-      Assert.equals(
+      assert.deepStrictEqual(
         Object.entries(base.attr("title", undefined).elementAttrs),
         [
           ["type", "button"],
           ["name", "go"]
         ]
       )
-      Assert.strictEquals(
+      assert.strictEqual(
         base.attr("hidden", undefined).elementAttrs,
         base.elementAttrs
       )
-      Assert.equals(Object.keys(base.elementAttrs), [
+      assert.deepStrictEqual(Object.keys(base.elementAttrs), [
         "type",
         "title",
         "name"
@@ -210,7 +209,7 @@ describe("Html", () => {
         role: "navigation",
         title: "Main"
       })
-      Assert.equals(h.div.elementAttrs, {})
+      assert.deepStrictEqual(h.div.elementAttrs, {})
       const updated = base.attrs(
         Object.assign(Object.create({ inherited: "skip" }), {
           id: "nav",
@@ -218,20 +217,20 @@ describe("Html", () => {
           lang: "en"
         })
       )
-      Assert.equals(Object.entries(updated.elementAttrs), [
+      assert.deepStrictEqual(Object.entries(updated.elementAttrs), [
         ["title", "Main"],
         ["id", "nav"],
         ["lang", "en"]
       ])
-      Assert.equals(View.build(updated, []).attrs, {
+      assert.deepStrictEqual(View.build(updated, []).attrs, {
         title: "Main",
         id: "nav",
         lang: "en"
       })
       const empty = base.attrs({})
-      Assert.notStrictEquals(empty, base)
-      Assert.strictEquals(empty.elementAttrs, base.elementAttrs)
-      Assert.strictEquals(
+      assert.notStrictEqual(empty, base)
+      assert.strictEqual(empty.elementAttrs, base.elementAttrs)
+      assert.strictEqual(
         base.attrs({ hidden: undefined }).elementAttrs,
         base.elementAttrs
       )
@@ -243,12 +242,12 @@ describe("Html", () => {
         title: "part",
         "data-removed": undefined
       })
-      Assert.equals(tracked.removals, [])
-      Assert.equals(afterTracked.removals, [
+      assert.deepStrictEqual(tracked.removals, [])
+      assert.deepStrictEqual(afterTracked.removals, [
         "aria-readonly",
         "data-removed"
       ])
-      Assert.equals(afterTracked.elementAttrs, { title: "part" })
+      assert.deepStrictEqual(afterTracked.elementAttrs, { title: "part" })
       class TrimmedId extends View.ElementBuilder<TodoMessage> {
         override attr(name: string, value: string | undefined): this {
           return super.attr(
@@ -257,7 +256,7 @@ describe("Html", () => {
           )
         }
       }
-      Assert.equals(
+      assert.deepStrictEqual(
         new TrimmedId("nav").attrs({ id: " menu ", role: "navigation" })
           .elementAttrs,
         {
@@ -275,7 +274,7 @@ describe("Html", () => {
           hidden: undefined
         })
       )
-      Assert.equals(Object.entries(View.build(updated, []).props), [
+      assert.deepStrictEqual(Object.entries(View.build(updated, []).props), [
         ["value", "a"],
         ["checked", true],
         ["hidden", undefined]
@@ -285,7 +284,7 @@ describe("Html", () => {
           return super.prop(name, typeof value === "number" ? value * 2 : value)
         }
       }
-      Assert.equals(
+      assert.deepStrictEqual(
         new Doubled("input").props({ min: 1, max: 2 }).elementProps,
         { min: 2, max: 4 }
       )
@@ -298,24 +297,24 @@ describe("Html", () => {
         add,
         { preventDefault: "always" }
       )
-      Assert.equals(once.eventOptions, {
+      assert.deepStrictEqual(once.eventOptions, {
         click: { preventDefault: true },
         focus: { preventDefault: "always" }
       })
       const again = once.on("click", add)
-      Assert.equals(again.handlers, { click: add, focus: add })
-      Assert.equals(again.eventOptions, {
+      assert.deepStrictEqual(again.handlers, { click: add, focus: add })
+      assert.deepStrictEqual(again.eventOptions, {
         focus: { preventDefault: "always" }
       })
-      Assert.equals(once.eventOptions, {
+      assert.deepStrictEqual(once.eventOptions, {
         click: { preventDefault: true },
         focus: { preventDefault: "always" }
       })
-      Assert.strictEquals(
+      assert.strictEqual(
         h.button.on("click", add).eventOptions,
         h.button.eventOptions
       )
-      Assert.isUndefined(
+      assert.isUndefined(
         h.img.on("dragstart", add, { preventDefault: "always" })
           .on("dragstart", add).eventOptions.dragstart
       )
@@ -333,14 +332,14 @@ describe("Html", () => {
       }
       const plain = new Tagged("p").attr("id", "a")
       const toned = new Tagged("p").toned("warm").attr("id", "b").key("k")
-      Assert.isFalse("tone" in plain.attr("id", "c"))
-      Assert.instanceOf(toned, Tagged)
-      Assert.strictEquals(toned.tone, "warm")
-      Assert.equals(toned.elementAttrs, {
+      assert.isFalse("tone" in plain.attr("id", "c"))
+      assert.instanceOf(toned, Tagged)
+      assert.strictEqual(toned.tone, "warm")
+      assert.deepStrictEqual(toned.elementAttrs, {
         "data-tone": "warm",
         id: "b"
       })
-      Assert.strictEquals(toned.elementKey, "k")
+      assert.strictEqual(toned.elementKey, "k")
     })
 
     it.effect("style sets, replaces and removes inline CSS without changing the original builder", () =>
@@ -355,17 +354,17 @@ describe("Html", () => {
           height: undefined,
           display: ""
         })
-        Assert.equals(h.div.elementAttrs, {})
-        Assert.equals(styled.elementAttrs, {
+        assert.deepStrictEqual(h.div.elementAttrs, {})
+        assert.deepStrictEqual(styled.elementAttrs, {
           id: "styled",
           style: "color:red;margin-top:1rem;--spacing:2px"
         })
-        Assert.equals(styled.style({ color: "blue" }).elementAttrs, {
+        assert.deepStrictEqual(styled.style({ color: "blue" }).elementAttrs, {
           id: "styled",
           style: "color:blue"
         })
-        Assert.equals(styled.style({}).elementAttrs, { id: "styled" })
-        Assert.equals(
+        assert.deepStrictEqual(styled.style({}).elementAttrs, { id: "styled" })
+        assert.deepStrictEqual(
           styled.style({
             color: false,
             width: null,
@@ -376,7 +375,7 @@ describe("Html", () => {
             id: "styled"
           }
         )
-        Assert.strictEquals(
+        assert.strictEqual(
           h.div.style({
             webkitLineClamp: "2",
             float: "left",
@@ -384,7 +383,7 @@ describe("Html", () => {
           }).elementAttrs.style,
           "-webkit-line-clamp:2;float:left;--Accent:red"
         )
-        Assert.strictEquals(
+        assert.strictEqual(
           h.div.style({
             "--theme token": "red",
             ["color:red;background" as "color"]: "blue",
@@ -407,7 +406,7 @@ describe("Html", () => {
             )
         })
         const rendered = yield* HtmlServer.renderToHtml(Page, {})
-        Assert.strictEquals(
+        assert.strictEqual(
           rendered.html,
           "<!--[/Styled--><div style=\"color:red\"><input style=\"width:2px\"></div><!--]/Styled-->"
         )
@@ -418,7 +417,7 @@ describe("Html", () => {
         new View.ElementBuilder<TodoMessage>("button"),
         { tone: "warm" }
       )
-      Assert.strictEquals(decorated.attr("id", "save").key("k").tone, "warm")
+      assert.strictEqual(decorated.attr("id", "save").key("k").tone, "warm")
     })
 
     it("children are the same nodes however they are passed", () => {
@@ -451,12 +450,12 @@ describe("Html", () => {
         const built = (
           builder: View.ElementBuilder<TodoMessage, any, any, any>
         ) => View.build(builder, []).children
-        Assert.equals(built(h.div.children(...inputs)), expected)
-        Assert.equals(
+        assert.deepStrictEqual(built(h.div.children(...inputs)), expected)
+        assert.deepStrictEqual(
           built(h.div(...inputs as [View.Input<TodoMessage, any>])),
           expected
         )
-        Assert.equals(
+        assert.deepStrictEqual(
           built(
             new View.ContainerBuilder<TodoMessage>("div").children(...inputs)
           ),
@@ -475,9 +474,9 @@ describe("Html", () => {
       ]
       const copy = [...inputs]
       const built = View.build(h.div, inputs)
-      Assert.equals(inputs, copy)
-      Assert.strictEquals(inputs[1], copy[1])
-      Assert.equals(built.children.map((child) => child._tag), [
+      assert.deepStrictEqual(inputs, copy)
+      assert.strictEqual(inputs[1], copy[1])
+      assert.deepStrictEqual(built.children.map((child) => child._tag), [
         "Text",
         "Element",
         "Text"
@@ -487,17 +486,17 @@ describe("Html", () => {
     it("builders that set nothing share their empty records, and a chain call never writes to them", () => {
       const h = helper()
       const empty = h.div.elementAttrs
-      Assert.strictEquals(h.span.elementAttrs, empty)
-      Assert.isTrue(Object.isFrozen(empty))
+      assert.strictEqual(h.span.elementAttrs, empty)
+      assert.isTrue(Object.isFrozen(empty))
       const set = h.div.attr("id", "a").prop("hidden", true).on("click", add)
-      Assert.equals(set.elementAttrs, { id: "a" })
-      Assert.equals(Object.keys(set.handlers), ["click"])
-      Assert.equals(Object.keys(empty), [])
-      Assert.equals(h.div.elementAttrs, {})
-      Assert.equals(h.div.elementProps, {})
-      Assert.equals(h.div.handlers, {})
+      assert.deepStrictEqual(set.elementAttrs, { id: "a" })
+      assert.deepStrictEqual(Object.keys(set.handlers), ["click"])
+      assert.deepStrictEqual(Object.keys(empty), [])
+      assert.deepStrictEqual(h.div.elementAttrs, {})
+      assert.deepStrictEqual(h.div.elementProps, {})
+      assert.deepStrictEqual(h.div.handlers, {})
       // Removing the only attribute leaves a record with none.
-      Assert.equals(set.attr("id", undefined).elementAttrs, {})
+      assert.deepStrictEqual(set.attr("id", undefined).elementAttrs, {})
     })
 
     it("__proto__ is an attribute or property like any other name", () => {
@@ -506,19 +505,19 @@ describe("Html", () => {
         "__proto__",
         { hidden: true }
       )
-      Assert.equals(Object.entries(set.elementAttrs), [[
+      assert.deepStrictEqual(Object.entries(set.elementAttrs), [[
         "__proto__",
         "a"
       ], ["id", "x"]])
-      Assert.equals(Object.entries(set.elementProps), [["__proto__", {
+      assert.deepStrictEqual(Object.entries(set.elementProps), [["__proto__", {
         hidden: true
       }]])
-      Assert.strictEquals(
+      assert.strictEqual(
         Object.getPrototypeOf(set.elementProps),
         Object.prototype
       )
       // Setting another attribute again copies `__proto__` across.
-      Assert.equals(Object.entries(set.attr("id", "y").elementAttrs), [
+      assert.deepStrictEqual(Object.entries(set.attr("id", "y").elementAttrs), [
         ["__proto__", "a"],
         ["id", "y"]
       ])
@@ -527,28 +526,28 @@ describe("Html", () => {
 
   describe("classNames", () => {
     it("joins tokens with one space", () => {
-      Assert.strictEquals(
+      assert.strictEqual(
         Html.classNames("rounded px-3", "py-1"),
         "rounded px-3 py-1"
       )
     })
 
     it("skips false, null, undefined and empty tokens", () => {
-      Assert.strictEquals(
+      assert.strictEqual(
         Html.classNames(false, "a", null, "", undefined, "b"),
         "a b"
       )
     })
 
     it("returns an empty string when no token is left", () => {
-      Assert.strictEquals(Html.classNames(), "")
-      Assert.strictEquals(Html.classNames(false, null, undefined, ""), "")
+      assert.strictEqual(Html.classNames(), "")
+      assert.strictEqual(Html.classNames(false, null, undefined, ""), "")
     })
   })
 
   describe("Element.class", () => {
     it("still takes a single string", () => {
-      Assert.equals(button().class("primary").elementAttrs, {
+      assert.deepStrictEqual(button().class("primary").elementAttrs, {
         class: "primary"
       })
     })
@@ -561,20 +560,20 @@ describe("Html", () => {
         saving && "opacity-50",
         error !== undefined && "ring-2"
       )
-      Assert.equals(element.elementAttrs, {
+      assert.deepStrictEqual(element.elementAttrs, {
         class: "rounded px-3 py-1 opacity-50"
       })
     })
 
     it("removes the attribute when every token is falsy", () => {
-      Assert.equals(
+      assert.deepStrictEqual(
         button().class(false, null, undefined, "").elementAttrs,
         {}
       )
     })
 
     it("appends to the classes already on the builder", () => {
-      Assert.equals(
+      assert.deepStrictEqual(
         button().class("btn btn-primary").class("w-full").elementAttrs,
         { class: "btn btn-primary w-full" }
       )
@@ -582,8 +581,8 @@ describe("Html", () => {
 
     it("keeps classes on falsy tokens and returns a plain builder from a shorthand root", () => {
       const out = View.shorthand(button().class("btn")).class(false)
-      Assert.strictEquals(typeof out, "object")
-      Assert.equals(out.elementAttrs, { class: "btn" })
+      assert.strictEqual(typeof out, "object")
+      assert.deepStrictEqual(out.elementAttrs, { class: "btn" })
     })
 
     it.effect("renders the same classes on the server", () =>
@@ -603,11 +602,11 @@ describe("Html", () => {
             )
         })
         const rendered = yield* HtmlServer.renderToHtml(Classes, {})
-        Assert.includes(
+        assert.include(
           rendered.html,
           `<button class="rounded px-3">Save</button>`
         )
-        Assert.includes(rendered.html, "<p>Idle</p>")
+        assert.include(rendered.html, "<p>Idle</p>")
       }))
   })
 })

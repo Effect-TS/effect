@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Logger, Redacted, Schema, SchemaGetter } from "effect"
-import { Assert } from "effect/testing"
 import { Command, Component, MessageLog, Route, Router, UiSchema } from "effect/ui"
 import { BrowserHost, Html, HtmlHydrate, HtmlServer } from "effect/ui/html"
 import { ssr } from "effect/ui/html/testing"
@@ -85,19 +84,19 @@ describe("hydrating under other props", () => {
       const first = app.textContent
       yield* root.adopted
       yield* tick
-      Assert.equals(rendered.state["/Parent/Reader[r]"], { model: "order-1", props: { order: "order-1" } })
-      Assert.isNull(rendered.state["/Parent"])
-      Assert.strictEquals(first, "reader order-2/order-2")
-      Assert.strictEquals(app.textContent, "reader order-2/order-2")
+      assert.deepStrictEqual(rendered.state["/Parent/Reader[r]"], { model: "order-1", props: { order: "order-1" } })
+      assert.isNull(rendered.state["/Parent"])
+      assert.strictEqual(first, "reader order-2/order-2")
+      assert.strictEqual(app.textContent, "reader order-2/order-2")
       // `init`'s Command is interrupted before it starts, and `onEmit` runs after the first paint.
-      Assert.equals(calls, ["order-2"])
-      Assert.equals(emitted, ["switched"])
+      assert.deepStrictEqual(calls, ["order-2"])
+      assert.deepStrictEqual(emitted, ["switched"])
       const entries = log.entries()
-      Assert.equals(propsUpdates(entries), ["/Parent/Reader[r]"])
+      assert.deepStrictEqual(propsUpdates(entries), ["/Parent/Reader[r]"])
       const replay = Story.fromLog(Reader, entries)
-      Assert.isUndefined(replay.divergence)
-      Assert.strictEquals(replay.model, "order-2")
-      Assert.strictEquals(replay.replayed, 1)
+      assert.isUndefined(replay.divergence)
+      assert.strictEqual(replay.model, "order-2")
+      assert.strictEqual(replay.replayed, 1)
     }).pipe(Effect.scoped))
 
   it.effect("compares props by value after the round trip", () =>
@@ -119,7 +118,7 @@ describe("hydrating under other props", () => {
       const app = yield* container(rendered.html)
       const root = yield* HtmlHydrate.hydrateEffect(Stamp, props(), app, rendered.state)
       yield* root.adopted
-      Assert.strictEquals(app.textContent, "changes 0")
+      assert.strictEqual(app.textContent, "changes 0")
     }).pipe(Effect.scoped))
 
   it.effect("adopts without comparing props that hold a secret", () => {
@@ -138,13 +137,13 @@ describe("hydrating under other props", () => {
       })
       const token = Redacted.make("top-secret")
       const rendered = yield* HtmlServer.renderToHtml(Secret, { order: "order-1", token })
-      Assert.notIncludes(HtmlServer.serializeState(rendered.state), "top-secret")
-      Assert.strictEquals(rendered.state["/Secret"], "order-1")
+      assert.notInclude(HtmlServer.serializeState(rendered.state), "top-secret")
+      assert.strictEqual(rendered.state["/Secret"], "order-1")
       const app = yield* container(rendered.html)
       const root = yield* HtmlHydrate.hydrateEffect(Secret, { order: "order-2", token }, app, rendered.state)
       yield* root.adopted
-      Assert.strictEquals(app.textContent, "order-2/order-1")
-      Assert.equals(messages, [])
+      assert.strictEqual(app.textContent, "order-2/order-1")
+      assert.deepStrictEqual(messages, [])
     }).pipe(Effect.provide(layer), Effect.scoped)
   })
 
@@ -165,7 +164,7 @@ describe("hydrating under other props", () => {
       const props = { order: "order-1", onPick: () => {} }
       const rendered = yield* HtmlServer.renderToHtml(Callback, props)
       yield* HtmlServer.renderToHtml(Callback, props)
-      Assert.equals(JSON.parse(HtmlServer.serializeState(rendered.state))["/Callback"], { model: "order-1" })
+      assert.deepStrictEqual(JSON.parse(HtmlServer.serializeState(rendered.state))["/Callback"], { model: "order-1" })
       const app = yield* container(rendered.html)
       const root = yield* HtmlHydrate.hydrateEffect(
         Callback,
@@ -174,10 +173,10 @@ describe("hydrating under other props", () => {
         rendered.state
       )
       yield* root.adopted
-      Assert.strictEquals(app.textContent, "order-2/order-1")
-      Assert.strictEquals(messages.length, 1)
-      Assert.includes(messages[0], "Callback: its props")
-      Assert.includes(messages[0], "gets no onPropsChange message")
+      assert.strictEqual(app.textContent, "order-2/order-1")
+      assert.lengthOf(messages, 1)
+      assert.include(messages[0], "Callback: its props")
+      assert.include(messages[0], "gets no onPropsChange message")
     }).pipe(Effect.provide(layer), Effect.scoped)
   })
 
@@ -239,9 +238,9 @@ describe("restoring under other props", () => {
       const from = root.log().length
       history.go(-1)
       yield* TestHost.settle
-      Assert.strictEquals(root.text(), "Homenextreader order-1/order-1")
-      Assert.equals(propsUpdates(root.log().slice(from)), ["/App/Page[page]/Reader[r]"])
-      Assert.equals(calls.slice(-1), ["order-1"])
+      assert.strictEqual(root.text(), "Homenextreader order-1/order-1")
+      assert.deepStrictEqual(propsUpdates(root.log().slice(from)), ["/App/Page[page]/Reader[r]"])
+      assert.deepStrictEqual(calls.slice(-1), ["order-1"])
     }).pipe(Effect.scoped, Effect.provide(Router.make({ routes: AppRoute, history })), Effect.provide(TestHost.layer()))
   })
 })
@@ -260,8 +259,8 @@ describe("hot reload under other props", { concurrent: false }, () => {
         ;(window as any)[Symbol.for("effect/ui/hot")]()
         return element.textContent
       }, Effect.scoped)
-      Assert.strictEquals(yield* mount("order-1"), "reader order-1/order-1")
-      Assert.strictEquals(yield* mount("order-2"), "reader order-2/order-2")
+      assert.strictEqual(yield* mount("order-1"), "reader order-1/order-1")
+      assert.strictEqual(yield* mount("order-2"), "reader order-2/order-2")
     }).pipe(Effect.ensuring(Effect.sync(() => sessionStorage.clear()))))
 
   it.live("keeps the Model when its props only encode asynchronously", () => {
@@ -294,10 +293,10 @@ describe("hot reload under other props", { concurrent: false }, () => {
         ;(window as any)[Symbol.for("effect/ui/hot")]()
         return element.textContent
       }, Effect.scoped)
-      Assert.strictEquals(yield* mount("a", 2), "a 2")
-      Assert.strictEquals(yield* mount("b", 0), "b 2")
-      Assert.strictEquals(messages.length, 1)
-      Assert.includes(messages[0], "Counter: its props")
+      assert.strictEqual(yield* mount("a", 2), "a 2")
+      assert.strictEqual(yield* mount("b", 0), "b 2")
+      assert.lengthOf(messages, 1)
+      assert.include(messages[0], "Counter: its props")
     }).pipe(Effect.provide(layer), Effect.ensuring(Effect.sync(() => sessionStorage.clear())))
   })
 })

@@ -1,9 +1,8 @@
 import { PgliteClient } from "@effect/sql-pglite"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Layer } from "effect"
 import { Runner, RunnerAddress, RunnerStorage, ShardId, ShardingConfig, SqlRunnerStorage } from "effect/cluster"
 import { SqlClient } from "effect/sql"
-import { Assert } from "effect/testing"
 
 describe("SqlRunnerStorage", () => {
   for (const shardLockDisableAdvisory of [false, true]) {
@@ -17,12 +16,12 @@ describe("SqlRunnerStorage", () => {
           const runner = Runner.make({ address, groups: ["default"], weight: 1 })
           const shards = [ShardId.make("default", 1)]
 
-          Assert.equals(yield* storage.getRunners, [])
+          assert.deepStrictEqual(yield* storage.getRunners, [])
           yield* storage.register(runner, true)
-          Assert.equals(yield* storage.getRunners, [[runner, true]])
-          Assert.equals(yield* storage.acquire(address, shards), shards)
-          Assert.equals(yield* storage.refresh(address, shards), shards)
-          Assert.equals(yield* sql`SELECT 2 AS n`, [{ n: 2 }])
+          assert.deepStrictEqual(yield* storage.getRunners, [[runner, true]])
+          assert.deepStrictEqual(yield* storage.acquire(address, shards), shards)
+          assert.deepStrictEqual(yield* storage.refresh(address, shards), shards)
+          assert.deepStrictEqual(yield* sql`SELECT 2 AS n`, [{ n: 2 }])
         }).pipe(
           Effect.timeout("5 seconds"),
           Effect.provide(SqlRunnerStorage.layer.pipe(

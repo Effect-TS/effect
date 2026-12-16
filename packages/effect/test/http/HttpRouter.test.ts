@@ -1,9 +1,8 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Context, Effect, Exit, Layer, Logger, Option, References, Tracer } from "effect"
 import type { FindMyWay } from "effect/http"
 import { HttpRouter, HttpServer, HttpServerError, HttpServerRequest, HttpServerResponse, UrlParams } from "effect/http"
 import * as NetAddress from "effect/net/NetAddress"
-import { Assert } from "effect/testing"
 
 const echoUrl = (request: HttpServerRequest.HttpServerRequest) => Effect.succeed(HttpServerResponse.text(request.url))
 
@@ -40,8 +39,8 @@ describe("HttpRouter", () => {
           }
         }))
 
-        Assert.strictEquals(yield* fetchText(routes, "/test"), "static")
-        Assert.strictEquals(yield* fetchText(routes, "/test/anything"), "wildcard")
+        assert.strictEqual(yield* fetchText(routes, "/test"), "static")
+        assert.strictEqual(yield* fetchText(routes, "/test/anything"), "wildcard")
       }))
   }
 
@@ -54,7 +53,7 @@ describe("HttpRouter", () => {
         const result = yield* Effect.exit(
           router.addAll(first === "explicit" ? [explicit, wildcard] : [wildcard, explicit])
         )
-        Assert.equals(result, Exit.die(new Error("Method 'GET' already declared for route '/files/:()'")))
+        assert.deepStrictEqual(result, Exit.die(new Error("Method 'GET' already declared for route '/files/:()'")))
       }))
   }
 
@@ -127,10 +126,10 @@ describe("HttpRouter", () => {
         "/vault/REDACTED",
         "/mounted/1/REDACTED"
       ]
-      Assert.strictEquals(bodies[0], "/hooks/123/s3cret?key=q")
-      Assert.equals(urls, expectedPaths)
-      Assert.equals(spans.map((span) => span.attributes.get("url.path")), expectedPaths)
-      Assert.strictEquals(spans[0].attributes.get("url.full"), "http://localhost/hooks/123/REDACTED?key=REDACTED")
+      assert.strictEqual(bodies[0], "/hooks/123/s3cret?key=q")
+      assert.deepStrictEqual(urls, expectedPaths)
+      assert.deepStrictEqual(spans.map((span) => span.attributes.get("url.path")), expectedPaths)
+      assert.strictEqual(spans[0].attributes.get("url.full"), "http://localhost/hooks/123/REDACTED?key=REDACTED")
     }))
 
   it("normalizes the prefix stored by prefixRoute", () => {
@@ -139,7 +138,7 @@ describe("HttpRouter", () => {
       "/api/"
     )
 
-    Assert.equals(route.prefix, Option.some("/api"))
+    assert.deepStrictEqual(route.prefix, Option.some("/api"))
   })
 
   it("handles prefixed routes with toWebHandler", async () => {
@@ -152,8 +151,8 @@ describe("HttpRouter", () => {
 
     try {
       const response = await handler(new Request("http://localhost/api/hello"))
-      Assert.strictEquals(response.status, 200)
-      Assert.strictEquals(await response.text(), "hi")
+      assert.strictEqual(response.status, 200)
+      assert.strictEqual(await response.text(), "hi")
     } finally {
       await dispose()
     }
@@ -178,7 +177,7 @@ describe("HttpRouter", () => {
     const second = dispose()
     release.resolve()
     await Promise.all([first, second])
-    Assert.strictEquals(second, first)
+    assert.strictEqual(second, first)
   })
 
   for (
@@ -193,7 +192,7 @@ describe("HttpRouter", () => {
 
         const body = yield* fetchText(routes, requestUrl)
 
-        Assert.strictEquals(body, "/users")
+        assert.strictEqual(body, "/users")
       }))
   }
 
@@ -210,7 +209,7 @@ describe("HttpRouter", () => {
 
         const body = yield* fetchText(routes, requestUrl)
 
-        Assert.strictEquals(body, expected)
+        assert.strictEqual(body, expected)
       }))
   }
 
@@ -221,7 +220,7 @@ describe("HttpRouter", () => {
 
       const body = yield* fetchText(routes, "/admin?tab=1")
 
-      Assert.strictEquals(body, "/?tab=1")
+      assert.strictEqual(body, "/?tab=1")
     }))
 
   describe("toHttpEffect sub-apps", () => {
@@ -262,8 +261,8 @@ describe("HttpRouter", () => {
           )
         }))
 
-        Assert.equals(await request(app), { status: 401, body: "unauthorized" })
-        Assert.equals(await request(app, { headers: { authorization: "Bearer admin" } }), {
+        assert.deepStrictEqual(await request(app), { status: 401, body: "unauthorized" })
+        assert.deepStrictEqual(await request(app, { headers: { authorization: "Bearer admin" } }), {
           status: 200,
           body: "admin stats"
         })
@@ -276,7 +275,7 @@ describe("HttpRouter", () => {
         yield* router.add("GET", "/admin/stats", Effect.orDie(admin))
       }))
 
-      Assert.equals(await request(app), { status: 200, body: "admin stats" })
+      assert.deepStrictEqual(await request(app), { status: 200, body: "admin stats" })
     })
   })
 
@@ -308,8 +307,8 @@ describe("HttpRouter", () => {
           )
         )
 
-      Assert.strictEquals(yield* status("/inside"), 200)
-      Assert.strictEquals(yield* status("/outside"), 404)
+      assert.strictEqual(yield* status("/inside"), 200)
+      assert.strictEqual(yield* status("/outside"), 404)
     }))
 
   for (const ignoreDuplicateSlashes of [true, false]) {
@@ -323,7 +322,7 @@ describe("HttpRouter", () => {
           { ignoreDuplicateSlashes }
         )
 
-        Assert.strictEquals(body, "/users?x=1")
+        assert.strictEqual(body, "/users?x=1")
       }))
   }
 
@@ -333,7 +332,7 @@ describe("HttpRouter", () => {
 
       const body = yield* fetchText(routes, "/tenants/acme;v=1/users?x=1", { useSemicolonDelimiter: false })
 
-      Assert.strictEquals(body, "/users?x=1")
+      assert.strictEqual(body, "/users?x=1")
     }))
 
   it.effect("nests a prefixed sub-router beneath a prefixed parent router", () =>
@@ -344,7 +343,7 @@ describe("HttpRouter", () => {
 
       const body = yield* fetchText(routes, "/api/app/users")
 
-      Assert.strictEquals(body, "/users")
+      assert.strictEqual(body, "/users")
     }))
 
   it.effect("nests a prefixRoute prefix beneath a prefixed parent router", () =>
@@ -356,7 +355,7 @@ describe("HttpRouter", () => {
 
       const body = yield* fetchText(routes, "/api/app/users")
 
-      Assert.strictEquals(body, "/users")
+      assert.strictEqual(body, "/users")
     }))
 
   it.effect("describes route misses caused by maxParamLength", () =>
@@ -379,22 +378,22 @@ describe("HttpRouter", () => {
         lookup(method, path).pipe(
           Effect.flip,
           Effect.map((error) => {
-            Assert.instanceOf(error, HttpServerError.HttpServerError)
-            Assert.instanceOf(error.reason, HttpServerError.RouteNotFound)
+            assert.instanceOf(error, HttpServerError.HttpServerError)
+            assert.instanceOf(error.reason, HttpServerError.RouteNotFound)
             return error.reason.description
           })
         )
 
       const response = yield* lookup("GET", "/addresses/abcde")
-      Assert.strictEquals(response.status, 200)
-      Assert.strictEquals(
+      assert.strictEqual(response.status, 200)
+      assert.strictEqual(
         yield* notFound("GET", "/addresses/abcdef"),
         "path parameter is longer than maxParamLength (5)"
       )
-      Assert.strictEquals(
+      assert.strictEqual(
         yield* notFound("HEAD", "/addresses/abcdef"),
         "path parameter is longer than maxParamLength (5)"
       )
-      Assert.isUndefined(yield* notFound("GET", "/missing"))
+      assert.isUndefined(yield* notFound("GET", "/missing"))
     }))
 })

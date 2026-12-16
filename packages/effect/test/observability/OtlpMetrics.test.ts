@@ -1,8 +1,8 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Array, Context, Deferred, Duration, Effect, Fiber, Layer, Metric, Predicate, Ref } from "effect"
 import { HttpClient, type HttpClientError, HttpClientResponse } from "effect/http"
 import { OtlpExporter, OtlpMetrics, OtlpSerialization } from "effect/observability"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 
 describe("OtlpMetrics", () => {
   it.effect("retains delta checkpoints after a failed export", () =>
@@ -45,17 +45,17 @@ describe("OtlpMetrics", () => {
         yield* flusher.flush
       }).pipe(Effect.provide(layer), Effect.provideService(Metric.MetricRegistry, new Map()))
       const [first, second] = yield* Ref.get(bodies)
-      Assert.strictEquals(findMetric(first, "repro_counter")?.sum?.dataPoints[0].asDouble, 5)
-      Assert.strictEquals(findMetric(second, "repro_counter")?.sum?.dataPoints[0].asDouble, 5)
-      Assert.strictEquals(findMetric(first, "repro_histogram")?.histogram?.dataPoints[0].count, 2)
-      Assert.strictEquals(findMetric(second, "repro_histogram")?.histogram?.dataPoints[0].count, 2)
-      Assert.strictEquals(findMetric(first, "repro_histogram")?.histogram?.dataPoints[0].sum, 100)
-      Assert.strictEquals(findMetric(second, "repro_histogram")?.histogram?.dataPoints[0].sum, 100)
-      Assert.strictEquals(findFrequencyValue(first, "repro_frequency", "a"), 2)
-      Assert.strictEquals(findFrequencyValue(second, "repro_frequency", "a"), 2)
-      Assert.strictEquals(findFrequencyValue(first, "repro_frequency", "b"), 1)
-      Assert.strictEquals(findFrequencyValue(second, "repro_frequency", "b"), 1)
-      Assert.strictEquals(
+      assert.strictEqual(findMetric(first, "repro_counter")?.sum?.dataPoints[0].asDouble, 5)
+      assert.strictEqual(findMetric(second, "repro_counter")?.sum?.dataPoints[0].asDouble, 5)
+      assert.strictEqual(findMetric(first, "repro_histogram")?.histogram?.dataPoints[0].count, 2)
+      assert.strictEqual(findMetric(second, "repro_histogram")?.histogram?.dataPoints[0].count, 2)
+      assert.strictEqual(findMetric(first, "repro_histogram")?.histogram?.dataPoints[0].sum, 100)
+      assert.strictEqual(findMetric(second, "repro_histogram")?.histogram?.dataPoints[0].sum, 100)
+      assert.strictEqual(findFrequencyValue(first, "repro_frequency", "a"), 2)
+      assert.strictEqual(findFrequencyValue(second, "repro_frequency", "a"), 2)
+      assert.strictEqual(findFrequencyValue(first, "repro_frequency", "b"), 1)
+      assert.strictEqual(findFrequencyValue(second, "repro_frequency", "b"), 1)
+      assert.strictEqual(
         findMetric(second, "repro_counter")?.sum?.dataPoints[0].startTimeUnixNano,
         findMetric(first, "repro_counter")?.sum?.dataPoints[0].startTimeUnixNano
       )
@@ -103,7 +103,7 @@ describe("OtlpMetrics", () => {
         yield* Metric.update(counter, 1)
         const second = yield* Effect.forkChild(flusher.flush)
         yield* Effect.yieldNow
-        Assert.isFalse(yield* Deferred.isDone(started[1]))
+        assert.isFalse(yield* Deferred.isDone(started[1]))
 
         yield* Deferred.succeed(releases[0], undefined)
         yield* Fiber.join(first)
@@ -116,9 +116,9 @@ describe("OtlpMetrics", () => {
       }).pipe(Effect.provide(layer), Effect.provideService(Metric.MetricRegistry, new Map()))
 
       const requests = yield* Ref.get(bodies)
-      Assert.strictEquals(findMetric(requests[0], "concurrent_delta")?.sum?.dataPoints[0].asDouble, 1)
-      Assert.strictEquals(findMetric(requests[1], "concurrent_delta")?.sum?.dataPoints[0].asDouble, 1)
-      Assert.strictEquals(findMetric(requests[2], "concurrent_delta")?.sum?.dataPoints[0].asDouble, 0)
+      assert.strictEqual(findMetric(requests[0], "concurrent_delta")?.sum?.dataPoints[0].asDouble, 1)
+      assert.strictEqual(findMetric(requests[1], "concurrent_delta")?.sum?.dataPoints[0].asDouble, 1)
+      assert.strictEqual(findMetric(requests[2], "concurrent_delta")?.sum?.dataPoints[0].asDouble, 0)
     })))
 
   describe("cumulative temporality", () => {
@@ -138,14 +138,14 @@ describe("OtlpMetrics", () => {
         yield* triggerExport
 
         const requests = yield* MockHttpClient.requests
-        Assert.greaterThanOrEqualTo(requests.length, 2)
+        assert.isAtLeast(requests.length, 2)
 
         const firstMetric = findMetric(requests[0], metricName)
-        Assert.strictEquals(firstMetric?.sum?.dataPoints[0].asDouble, 5)
+        assert.strictEqual(firstMetric?.sum?.dataPoints[0].asDouble, 5)
 
         // Second export should report cumulative 8
         const secondMetric = findMetric(requests[1], metricName)
-        Assert.strictEquals(secondMetric?.sum?.dataPoints[0].asDouble, 8)
+        assert.strictEqual(secondMetric?.sum?.dataPoints[0].asDouble, 8)
       }).pipe(Effect.provide(TestLayerCumulative)))
 
     it.effect("reports histogram count and sum across export intervals", () =>
@@ -167,20 +167,20 @@ describe("OtlpMetrics", () => {
         yield* triggerExport
 
         const requests = yield* MockHttpClient.requests
-        Assert.greaterThanOrEqualTo(requests.length, 2)
+        assert.isAtLeast(requests.length, 2)
 
         const firstMetric = findMetric(requests[0], metricName)
-        Assert.strictEquals(firstMetric?.histogram?.dataPoints[0].count, 2)
-        Assert.strictEquals(firstMetric?.histogram?.dataPoints[0].sum, 100)
-        Assert.strictEquals(firstMetric?.histogram?.dataPoints[0].min, 25)
-        Assert.strictEquals(firstMetric?.histogram?.dataPoints[0].max, 75)
+        assert.strictEqual(firstMetric?.histogram?.dataPoints[0].count, 2)
+        assert.strictEqual(firstMetric?.histogram?.dataPoints[0].sum, 100)
+        assert.strictEqual(firstMetric?.histogram?.dataPoints[0].min, 25)
+        assert.strictEqual(firstMetric?.histogram?.dataPoints[0].max, 75)
 
         const secondMetric = findMetric(requests[1], metricName)
-        Assert.defined(secondMetric)
-        Assert.strictEquals(secondMetric?.histogram?.dataPoints[0].count, 3)
-        Assert.strictEquals(secondMetric?.histogram?.dataPoints[0].sum, 130)
-        Assert.strictEquals(secondMetric?.histogram?.dataPoints[0].min, 25)
-        Assert.strictEquals(secondMetric?.histogram?.dataPoints[0].max, 75)
+        assert.isDefined(secondMetric)
+        assert.strictEqual(secondMetric?.histogram?.dataPoints[0].count, 3)
+        assert.strictEqual(secondMetric?.histogram?.dataPoints[0].sum, 130)
+        assert.strictEqual(secondMetric?.histogram?.dataPoints[0].min, 25)
+        assert.strictEqual(secondMetric?.histogram?.dataPoints[0].max, 75)
       }).pipe(Effect.provide(TestLayerCumulative)))
 
     it.effect("reports histogram buckets above the last boundary", () =>
@@ -198,12 +198,12 @@ describe("OtlpMetrics", () => {
 
         const requests = yield* MockHttpClient.requests
         const customPoint = findMetric(requests[0], "custom_boundaries_histogram")?.histogram?.dataPoints[0]
-        Assert.equals(customPoint?.explicitBounds, [10, 50, 100])
-        Assert.equals(customPoint?.bucketCounts, [0, 1, 1, 1])
+        assert.deepStrictEqual(customPoint?.explicitBounds, [10, 50, 100])
+        assert.deepStrictEqual(customPoint?.bucketCounts, [0, 1, 1, 1])
 
         const linearPoint = findMetric(requests[0], "linear_boundaries_histogram")?.histogram?.dataPoints[0]
-        Assert.equals(linearPoint?.explicitBounds, [50])
-        Assert.equals(linearPoint?.bucketCounts, [1, 2])
+        assert.deepStrictEqual(linearPoint?.explicitBounds, [50])
+        assert.deepStrictEqual(linearPoint?.bucketCounts, [1, 2])
       }).pipe(Effect.provide(TestLayerCumulative)))
 
     it.effect("reports frequency counts across export intervals", () =>
@@ -226,7 +226,7 @@ describe("OtlpMetrics", () => {
         yield* triggerExport
 
         const requests = yield* MockHttpClient.requests
-        Assert.greaterThanOrEqualTo(requests.length, 2)
+        assert.isAtLeast(requests.length, 2)
 
         const firstMetric = findMetric(requests[0], metricName)
         const firstDataPoints = firstMetric?.sum?.dataPoints
@@ -244,12 +244,12 @@ describe("OtlpMetrics", () => {
             attr.value.stringValue === "b"
           )
         )
-        Assert.strictEquals(firstA?.asInt, 2)
-        Assert.strictEquals(firstB?.asInt, 1)
+        assert.strictEqual(firstA?.asInt, 2)
+        assert.strictEqual(firstB?.asInt, 1)
 
         // Second export should report cumulative values
         const secondMetric = findMetric(requests[1], metricName)
-        Assert.defined(secondMetric)
+        assert.isDefined(secondMetric)
         const secondDataPoints = secondMetric?.sum?.dataPoints
         const secondA = secondDataPoints?.find((dp) =>
           dp.attributes.some((attr) =>
@@ -265,8 +265,8 @@ describe("OtlpMetrics", () => {
             attr.value.stringValue === "b"
           )
         )
-        Assert.strictEquals(secondA?.asInt, 3) // Cumulative: 2+1=3
-        Assert.strictEquals(secondB?.asInt, 3) // Cumulative: 1+2=3
+        assert.strictEqual(secondA?.asInt, 3) // Cumulative: 2+1=3
+        assert.strictEqual(secondB?.asInt, 3) // Cumulative: 1+2=3
       }).pipe(Effect.provide(TestLayerCumulative)))
   })
 
@@ -287,13 +287,13 @@ describe("OtlpMetrics", () => {
         yield* triggerExport
 
         const requests = yield* MockHttpClient.requests
-        Assert.greaterThanOrEqualTo(requests.length, 2)
+        assert.isAtLeast(requests.length, 2)
 
         const firstMetric = findMetric(requests[0], metricName)
-        Assert.strictEquals(firstMetric?.sum?.dataPoints[0].asDouble, 5)
+        assert.strictEqual(firstMetric?.sum?.dataPoints[0].asDouble, 5)
 
         const secondMetric = findMetric(requests[1], metricName)
-        Assert.strictEquals(secondMetric?.sum?.dataPoints[0].asDouble, 3)
+        assert.strictEqual(secondMetric?.sum?.dataPoints[0].asDouble, 3)
       }).pipe(Effect.provide(TestLayerDelta)))
 
     it.effect("reports a removed and recreated series from zero", () =>
@@ -313,9 +313,9 @@ describe("OtlpMetrics", () => {
 
         const requests = yield* MockHttpClient.requests
         const last = requests[requests.length - 1]
-        Assert.strictEquals(findMetric(last, "delta_removed_counter_test")?.sum?.dataPoints[0].asDouble, 7)
+        assert.strictEqual(findMetric(last, "delta_removed_counter_test")?.sum?.dataPoints[0].asDouble, 7)
         const histogramPoint = findMetric(last, "delta_removed_histogram_test")?.histogram?.dataPoints[0]
-        Assert.equals([histogramPoint?.count, histogramPoint?.sum], [1, 7])
+        assert.deepStrictEqual([histogramPoint?.count, histogramPoint?.sum], [1, 7])
       }).pipe(Effect.provide(TestLayerDelta), Effect.provideService(Metric.MetricRegistry, new Map())))
 
     it.effect("reports histogram count and sum deltas across export intervals", () =>
@@ -336,19 +336,19 @@ describe("OtlpMetrics", () => {
         yield* triggerExport
 
         const requests = yield* MockHttpClient.requests
-        Assert.greaterThanOrEqualTo(requests.length, 2)
+        assert.isAtLeast(requests.length, 2)
 
         const firstMetric = findMetric(requests[0], metricName)
-        Assert.strictEquals(firstMetric?.histogram?.dataPoints[0].count, 2)
-        Assert.strictEquals(firstMetric!.histogram!.dataPoints[0].sum, 100)
-        Assert.strictEquals(firstMetric?.histogram?.dataPoints[0].min, 25)
-        Assert.strictEquals(firstMetric?.histogram?.dataPoints[0].max, 75)
+        assert.strictEqual(firstMetric?.histogram?.dataPoints[0].count, 2)
+        assert.strictEqual(firstMetric!.histogram!.dataPoints[0].sum, 100)
+        assert.strictEqual(firstMetric?.histogram?.dataPoints[0].min, 25)
+        assert.strictEqual(firstMetric?.histogram?.dataPoints[0].max, 75)
 
         const secondMetric = findMetric(requests[1], metricName)
-        Assert.strictEquals(secondMetric?.histogram?.dataPoints[0].count, 1)
-        Assert.strictEquals(secondMetric?.histogram?.dataPoints[0].sum, 30)
-        Assert.notHasProperty(secondMetric!.histogram!.dataPoints[0], "min")
-        Assert.notHasProperty(secondMetric!.histogram!.dataPoints[0], "max")
+        assert.strictEqual(secondMetric?.histogram?.dataPoints[0].count, 1)
+        assert.strictEqual(secondMetric?.histogram?.dataPoints[0].sum, 30)
+        assert.notProperty(secondMetric!.histogram!.dataPoints[0], "min")
+        assert.notProperty(secondMetric!.histogram!.dataPoints[0], "max")
       }).pipe(Effect.provide(TestLayerDelta)))
 
     it.effect("reports frequency count deltas across export intervals", () =>
@@ -371,7 +371,7 @@ describe("OtlpMetrics", () => {
         yield* triggerExport
 
         const requests = yield* MockHttpClient.requests
-        Assert.greaterThanOrEqualTo(requests.length, 2)
+        assert.isAtLeast(requests.length, 2)
 
         const firstMetric = findMetric(requests[0], metricName)
         const firstDataPoints = firstMetric?.sum?.dataPoints
@@ -389,11 +389,11 @@ describe("OtlpMetrics", () => {
             attr.value.stringValue === "b"
           )
         )
-        Assert.strictEquals(firstA?.asInt, 2)
-        Assert.strictEquals(firstB?.asInt, 1)
+        assert.strictEqual(firstA?.asInt, 2)
+        assert.strictEqual(firstB?.asInt, 1)
 
         const secondMetric = findMetric(requests[1], metricName)
-        Assert.defined(secondMetric)
+        assert.isDefined(secondMetric)
         const secondDataPoints = secondMetric?.sum?.dataPoints
         const secondA = secondDataPoints?.find((dp) =>
           dp.attributes.some((attr) =>
@@ -409,8 +409,8 @@ describe("OtlpMetrics", () => {
             attr.value.stringValue === "b"
           )
         )
-        Assert.strictEquals(secondA?.asInt, 1) // Delta: 3-2=1
-        Assert.strictEquals(secondB?.asInt, 2) // Delta: 3-1=2
+        assert.strictEqual(secondA?.asInt, 1) // Delta: 3-2=1
+        assert.strictEqual(secondB?.asInt, 2) // Delta: 3-1=2
       }).pipe(Effect.provide(TestLayerDelta)))
   })
 
@@ -429,9 +429,9 @@ describe("OtlpMetrics", () => {
 
         const requests = yield* MockHttpClient.requests
         const metrics = requests[0].resourceMetrics.flatMap((r) => r.scopeMetrics.flatMap((s) => s.metrics))
-        Assert.equals(metrics.map((metric) => metric.name), ["summary_test"])
+        assert.deepStrictEqual(metrics.map((metric) => metric.name), ["summary_test"])
         const points = requests.map((request) => findMetric(request, "summary_test")?.summary?.dataPoints[0])
-        Assert.equals(
+        assert.deepStrictEqual(
           points.map((point) => ({ count: point?.count, sum: point?.sum, quantileValues: point?.quantileValues })),
           [
             { count: 3, sum: 60, quantileValues: [{ quantile: 0.5, value: 20 }] },
@@ -439,7 +439,7 @@ describe("OtlpMetrics", () => {
             { count: 4, sum: 100, quantileValues: [] }
           ]
         )
-        Assert.strictEquals(points[2]?.startTimeUnixNano, points[0]?.startTimeUnixNano)
+        assert.strictEqual(points[2]?.startTimeUnixNano, points[0]?.startTimeUnixNano)
       }).pipe(Effect.provide(TestLayerDelta), Effect.provideService(Metric.MetricRegistry, new Map())))
   })
 
@@ -452,10 +452,10 @@ describe("OtlpMetrics", () => {
       yield* triggerExport
 
       const [request] = yield* MockHttpClient.requests
-      Assert.strictEquals(findMetric(request, "unit_timer_test")?.unit, "ms")
-      Assert.strictEquals(findMetric(request, "unit_custom_test")?.unit, "{request}")
-      Assert.strictEquals(findMetric(request, "unit_dimensionless_test")?.unit, "1")
-      Assert.strictEquals(findMetric(request, "unit_unspecified_test")?.unit, "")
+      assert.strictEqual(findMetric(request, "unit_timer_test")?.unit, "ms")
+      assert.strictEqual(findMetric(request, "unit_custom_test")?.unit, "{request}")
+      assert.strictEqual(findMetric(request, "unit_dimensionless_test")?.unit, "1")
+      assert.strictEqual(findMetric(request, "unit_unspecified_test")?.unit, "")
     }).pipe(Effect.provide(TestLayerCumulative), Effect.provideService(Metric.MetricRegistry, new Map())))
 
   it.effect("keeps bigint precision beyond 2^53", () =>
@@ -468,9 +468,9 @@ describe("OtlpMetrics", () => {
       yield* triggerExport
 
       const [first, second] = yield* MockHttpClient.requests
-      Assert.strictEquals(findMetric(first, "bigint_counter_test")?.sum?.dataPoints[0].asInt, "9007199254740993")
-      Assert.strictEquals(findMetric(second, "bigint_counter_test")?.sum?.dataPoints[0].asInt, "9007199254740993")
-      Assert.strictEquals(findMetric(first, "bigint_gauge_test")?.gauge?.dataPoints[0].asInt, "-9007199254740993")
+      assert.strictEqual(findMetric(first, "bigint_counter_test")?.sum?.dataPoints[0].asInt, "9007199254740993")
+      assert.strictEqual(findMetric(second, "bigint_counter_test")?.sum?.dataPoints[0].asInt, "9007199254740993")
+      assert.strictEqual(findMetric(first, "bigint_gauge_test")?.gauge?.dataPoints[0].asInt, "-9007199254740993")
     }).pipe(Effect.provide(TestLayerDelta), Effect.provideService(Metric.MetricRegistry, new Map())))
 
   describe("Gauge (no temporality)", () => {
@@ -492,15 +492,15 @@ describe("OtlpMetrics", () => {
         yield* triggerExport
 
         const requests = yield* MockHttpClient.requests
-        Assert.greaterThanOrEqualTo(requests.length, 2)
+        assert.isAtLeast(requests.length, 2)
 
         // First export should report current value 100
         const firstMetric = findMetric(requests[0], metricName)
-        Assert.strictEquals(firstMetric?.gauge?.dataPoints[0].asDouble, 100)
+        assert.strictEqual(firstMetric?.gauge?.dataPoints[0].asDouble, 100)
 
         // Second export should report current value 50 (not delta -50)
         const secondMetric = findMetric(requests[1], metricName)
-        Assert.strictEquals(secondMetric?.gauge?.dataPoints[0].asDouble, 50)
+        assert.strictEqual(secondMetric?.gauge?.dataPoints[0].asDouble, 50)
       }).pipe(
         Effect.provide(layer),
         Effect.provideService(Metric.MetricRegistry, new Map())

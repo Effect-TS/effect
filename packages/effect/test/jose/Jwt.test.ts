@@ -5,7 +5,7 @@ import { Jwe, Jwk, Jwks, Jwt } from "effect/jose"
 import type * as JoseError from "effect/jose/JoseError"
 import * as Redacted from "effect/Redacted"
 import * as Schema from "effect/Schema"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 import * as jose from "jose"
 import { assertReason, layer, rfc7515, secret, secretJwk, utf8 } from "./utils.ts"
 
@@ -20,9 +20,9 @@ it.effect("verifies the RFC 7515 A.1 token as a JWT against the clock", () =>
 
     yield* TestClock.setTime(1300819379_000)
     const verified = yield* Jwt.verify(RootClaims, rfc7515.hs256.token, key, { issuer: "joe", typ: "JWT" })
-    Assert.equals(verified.claims, { iss: "joe", "http://example.com/is_root": true })
-    Assert.equals(verified.registeredClaims, { iss: "joe", exp: 1300819380 })
-    Assert.strictEquals(verified.protectedHeader.alg, "HS256")
+    assert.deepStrictEqual(verified.claims, { iss: "joe", "http://example.com/is_root": true })
+    assert.deepStrictEqual(verified.registeredClaims, { iss: "joe", exp: 1300819380 })
+    assert.strictEqual(verified.protectedHeader.alg, "HS256")
 
     // `exp` is exclusive: the token is invalid from the expiry second on.
     yield* TestClock.setTime(1300819380_000)
@@ -49,22 +49,22 @@ it.effect("encodes claims through the schema before signing and decodes them aft
     const token = yield* Jwt.sign(Claims, { sub: "user_1", role: "member", quota: 3 }, key, { typ: "JWT" })
 
     const theirs = yield* Effect.promise(() => jose.jwtVerify(Redacted.value(token), secret))
-    Assert.equals(theirs.payload, { sub: "user_1", role: "member", quota: "3" })
-    Assert.equals(theirs.protectedHeader, { alg: "HS256", kid: "k1", typ: "JWT" })
+    assert.deepStrictEqual(theirs.payload, { sub: "user_1", role: "member", quota: "3" })
+    assert.deepStrictEqual(theirs.protectedHeader, { alg: "HS256", kid: "k1", typ: "JWT" })
 
     const verified = yield* Jwt.verify(Claims, token, key, { subject: "user_1", typ: "JWT" })
-    Assert.equals(verified.claims, { sub: "user_1", role: "member", quota: 3 })
-    Assert.equals(verified.registeredClaims, { sub: "user_1" })
+    assert.deepStrictEqual(verified.claims, { sub: "user_1", role: "member", quota: 3 })
+    assert.deepStrictEqual(verified.registeredClaims, { sub: "user_1" })
 
     const unverified = yield* Jwt.decodeUnverified(token)
-    Assert.equals(unverified.claims, { sub: "user_1", role: "member", quota: "3" })
-    Assert.strictEquals(unverified.protectedHeader.kid, "k1")
+    assert.deepStrictEqual(unverified.claims, { sub: "user_1", role: "member", quota: "3" })
+    assert.strictEqual(unverified.protectedHeader.kid, "k1")
 
     // Application schema failures surface as SchemaError, after authentication.
     const guest = yield* Effect.promise(() =>
       new jose.SignJWT({ sub: "user_2", role: "guest", quota: "1" }).setProtectedHeader({ alg: "HS256" }).sign(secret)
     )
-    Assert.strictEquals((yield* Jwt.verify(Claims, guest, key).pipe(Effect.flip))._tag, "SchemaError")
+    assert.strictEqual((yield* Jwt.verify(Claims, guest, key).pipe(Effect.flip))._tag, "SchemaError")
   }).pipe(Effect.provide(layer)))
 
 it.effect("encrypts schema-encoded claims and decrypts encrypted JWTs interoperably", () =>
@@ -73,8 +73,8 @@ it.effect("encrypts schema-encoded claims and decrypts encrypted JWTs interopera
     const token = yield* Jwt.encrypt(Claims, { sub: "user_1", role: "member", quota: 3 }, key, { typ: "JWT" })
 
     const theirs = yield* Effect.promise(() => jose.jwtDecrypt(Redacted.value(token), secret))
-    Assert.equals(theirs.payload, { sub: "user_1", role: "member", quota: "3" })
-    Assert.equals(theirs.protectedHeader, { alg: "dir", enc: "A256GCM", kid: "enc-1", typ: "JWT" })
+    assert.deepStrictEqual(theirs.payload, { sub: "user_1", role: "member", quota: "3" })
+    assert.deepStrictEqual(theirs.protectedHeader, { alg: "dir", enc: "A256GCM", kid: "enc-1", typ: "JWT" })
 
     const encrypted = yield* Effect.promise(() =>
       new jose.EncryptJWT({ sub: "user_2", role: "admin", quota: "4" })
@@ -82,12 +82,12 @@ it.effect("encrypts schema-encoded claims and decrypts encrypted JWTs interopera
         .encrypt(secret)
     )
     const decrypted = yield* Jwt.decrypt(Claims, encrypted, (header) => {
-      Assert.strictEquals(header.kid, "enc-1")
+      assert.strictEqual(header.kid, "enc-1")
       return Effect.succeed(key)
     }, { subject: "user_2", typ: "JWT" })
-    Assert.equals(decrypted.claims, { sub: "user_2", role: "admin", quota: 4 })
-    Assert.equals(decrypted.protectedHeader, { alg: "dir", enc: "A256GCM", kid: "enc-1", typ: "JWT" })
-    Assert.strictEquals(decrypted.key, key)
+    assert.deepStrictEqual(decrypted.claims, { sub: "user_2", role: "admin", quota: 4 })
+    assert.deepStrictEqual(decrypted.protectedHeader, { alg: "dir", enc: "A256GCM", kid: "enc-1", typ: "JWT" })
+    assert.strictEqual(decrypted.key, key)
   }).pipe(Effect.provide(layer)))
 
 const now = 1604416038
@@ -114,7 +114,7 @@ it.effect("validates registered claims against the verification policy", () =>
       maxTokenAge: "30 seconds",
       requiredClaims: ["iss", "aud", "exp", "iat"]
     })
-    Assert.equals(accepted.registeredClaims, registered)
+    assert.deepStrictEqual(accepted.registeredClaims, registered)
 
     const failures: Array<[Jwt.VerifyOptions, Pick<JoseError.ClaimValidationFailed, "claim" | "reason">]> = [
       [{ issuer: "https://other.example" }, { claim: "iss", reason: "mismatch" }],
@@ -182,11 +182,11 @@ it.effect("authenticates and checks encrypted JWT claims before decoding the app
     const expired = yield* Jwt.decrypt(ApplicationClaims, token, key).pipe(Effect.flip)
     assertReason(expired, "ClaimValidationFailed")
     assert.deepInclude(expired.reason, { claim: "exp", reason: "expired" })
-    Assert.isFalse(decoded)
+    assert.isFalse(decoded)
 
     const member = yield* Jwe.encrypt(utf8("{\"role\":\"member\"}"), key)
-    Assert.strictEquals((yield* Jwt.decrypt(ApplicationClaims, member, key).pipe(Effect.flip))._tag, "SchemaError")
-    Assert.isTrue(decoded)
+    assert.strictEqual((yield* Jwt.decrypt(ApplicationClaims, member, key).pipe(Effect.flip))._tag, "SchemaError")
+    assert.isTrue(decoded)
   }).pipe(Effect.provide(layer)))
 
 it.effect("verifies with a key resolved from the Jwks service", () =>
@@ -198,6 +198,6 @@ it.effect("verifies with a key resolved from the Jwks service", () =>
     const verified = yield* Jwt.verifyWithKeySet(Claims, token, { algorithms: ["EdDSA"], subject: "user_1" }).pipe(
       Effect.provide(Jwks.layerLocal({ keys: [pair.publicKey] }))
     )
-    Assert.equals(verified.claims, { sub: "user_1", role: "admin", quota: 1 })
-    Assert.strictEquals(verified.key.kid, "ed")
+    assert.deepStrictEqual(verified.claims, { sub: "user_1", role: "admin", quota: 1 })
+    assert.strictEqual(verified.key.kid, "ed")
   }).pipe(Effect.provide(layer)))

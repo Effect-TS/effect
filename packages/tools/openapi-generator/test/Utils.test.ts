@@ -1,6 +1,6 @@
 import * as OpenApiGenerator from "@effect/openapi-generator/OpenApiGenerator"
 import * as Utils from "@effect/openapi-generator/Utils"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, expect, it } from "@effect/vitest"
 import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import * as Sse from "effect/encoding/Sse"
@@ -11,7 +11,6 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest"
 import * as HttpClientResponse from "effect/http/HttpClientResponse"
 import * as Schema from "effect/Schema"
 import * as Stream from "effect/Stream"
-import { Assert } from "effect/testing"
 import { rolldown } from "rolldown"
 
 const modules = {
@@ -39,7 +38,7 @@ async function loadClient(source: string, httpClient: HttpClient.HttpClient) {
   const { output } = await bundle.generate({ format: "cjs" })
   await bundle.close()
   const compiled = output[0]
-  Assert.strictEquals(compiled.type, "chunk")
+  assert.strictEqual(compiled.type, "chunk")
   const exports = {} as {
     make: (httpClient: HttpClient.HttpClient) => {
       submit: (options: { payload: { name: string } }) => Effect.Effect<unknown, unknown>
@@ -49,7 +48,7 @@ async function loadClient(source: string, httpClient: HttpClient.HttpClient) {
   }
   new Function("require", "exports", compiled.code)(
     (id: keyof typeof modules) => {
-      Assert.hasProperty(modules, id)
+      assert.property(modules, id)
       return modules[id]
     },
     exports
@@ -60,30 +59,30 @@ async function loadClient(source: string, httpClient: HttpClient.HttpClient) {
 describe("Utils", () => {
   describe("camelize", () => {
     it("removes hyphens and capitalizes following letters", () => {
-      Assert.strictEquals(Utils.camelize("my-operation-id"), "myOperationId")
+      expect(Utils.camelize("my-operation-id")).toBe("myOperationId")
     })
 
     it("removes slashes and capitalizes following letters", () => {
-      Assert.strictEquals(Utils.camelize("my/operation/id"), "myOperationId")
+      expect(Utils.camelize("my/operation/id")).toBe("myOperationId")
     })
 
     it("handles numbers", () => {
-      Assert.strictEquals(Utils.camelize("operation-2"), "operation2")
+      expect(Utils.camelize("operation-2")).toBe("operation2")
     })
 
     it("removes leading numbers", () => {
-      Assert.strictEquals(Utils.camelize("2operation"), "operation")
+      expect(Utils.camelize("2operation")).toBe("operation")
     })
 
     it("handles empty string", () => {
-      Assert.strictEquals(Utils.camelize(""), "")
+      expect(Utils.camelize("")).toBe("")
     })
   })
 
   describe("identifier", () => {
     it("capitalizes camelized string", () => {
-      Assert.strictEquals(Utils.identifier("my-operation"), "MyOperation")
-      Assert.strictEquals(Utils.identifier("operation-2"), "Operation2")
+      expect(Utils.identifier("my-operation")).toBe("MyOperation")
+      expect(Utils.identifier("operation-2")).toBe("Operation2")
     })
   })
 
@@ -151,9 +150,9 @@ describe("Utils", () => {
             } else {
               yield* Stream.runDrain(client[method](options))
             }
-            Assert.strictEquals(requests.length, 1)
+            assert.strictEqual(requests.length, 1)
             const request = yield* HttpClientRequest.toWeb(requests[0])
-            Assert.equals({
+            assert.deepStrictEqual({
               contentType: request.headers.get("content-type"),
               body: yield* Effect.promise(() => request.text())
             }, {
@@ -218,11 +217,11 @@ describe("Utils", () => {
 
       yield* client.submit({ payload: { name: "Ada Lovelace" } })
 
-      Assert.strictEquals(requests.length, 1)
+      assert.strictEqual(requests.length, 1)
       const request = yield* HttpClientRequest.toWeb(requests[0])
       const body = yield* Effect.promise(() => request.clone().text())
-      Assert.notStrictEquals(body, "[object Object]")
+      assert.notStrictEqual(body, "[object Object]")
       const formData = yield* Effect.promise(() => request.formData())
-      Assert.equals(Array.from(formData.entries()), [["name", "Ada Lovelace"]])
+      assert.deepStrictEqual(Array.from(formData.entries()), [["name", "Ada Lovelace"]])
     }).pipe(Effect.provide(OpenApiGenerator.layerTransformerSchema)))
 })

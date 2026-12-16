@@ -1,5 +1,5 @@
 import { MssqlClient } from "@effect/sql-mssql"
-import { it } from "@effect/vitest"
+import { assert, it } from "@effect/vitest"
 import { Effect } from "effect"
 import * as Digest from "effect/crypto/Digest"
 import type * as EventJournal from "effect/eventlog/EventJournal"
@@ -8,7 +8,6 @@ import type { StoreId } from "effect/eventlog/EventLogMessage"
 import * as SqlEventLogServer from "effect/eventlog/SqlEventLogServerEncrypted"
 import * as Reactivity from "effect/reactivity/Reactivity"
 import * as SqlClient from "effect/sql/SqlClient"
-import { Assert } from "effect/testing"
 import { Buffer } from "node:buffer"
 import type * as Tedious from "tedious"
 import { vi } from "vitest"
@@ -98,7 +97,7 @@ it.effect("binds an interpolated Uint8Array as VarBinary", () =>
     })
     const rows = yield* client<{ value: Uint8Array }>`SELECT ${new Uint8Array([0, 128, 255])} AS value`
 
-    Assert.equals(Array.from(rows[0].value), [0, 128, 255])
+    assert.deepStrictEqual(Array.from(rows[0].value), [0, 128, 255])
   }).pipe(Effect.provide(Reactivity.layer)))
 
 for (
@@ -131,7 +130,7 @@ for (
         }))
       )
 
-      Assert.equals(
+      assert.deepStrictEqual(
         written.flatMap((batch) => batch.entryIds.map((id) => Array.from(id))),
         expected.map((byte) => Array(16).fill(byte))
       )

@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Assert } from "effect/testing"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { Tooltip } from "effect/ui/kit"
@@ -263,13 +262,13 @@ describe("Tooltip in a document", { concurrent: false }, () => {
       mouse(trigger, "mouseleave", 440.5, 315)
       mouse(document.body, "mousemove", 450, 318)
       yield* tick
-      Assert.isTrue(open())
+      assert.isTrue(open())
       mouse(byId("popup"), "mousemove", 480, 360)
       yield* tick
-      Assert.isTrue(open())
+      assert.isTrue(open())
       mouse(document.body, "mousemove", 800, 100)
       yield* tick
-      Assert.isFalse(open())
+      assert.isFalse(open())
 
       // A fast move reports the leave where the pointer already is: the
       // triangle still starts on the trigger.
@@ -279,7 +278,7 @@ describe("Tooltip in a document", { concurrent: false }, () => {
       mouse(trigger, "mouseleave", 430, 100)
       mouse(document.body, "mousemove", 430, 100)
       yield* tick
-      Assert.isFalse(open())
+      assert.isFalse(open())
     }).pipe(Effect.scoped))
 
   it.effect("entering an iframe closes the tooltip only when the iframe is outside the hover area", () =>
@@ -318,20 +317,20 @@ describe("Tooltip in a document", { concurrent: false }, () => {
 
       enter(outside, document.body)
       yield* tick
-      Assert.isTrue(open())
+      assert.isTrue(open())
       enter(outside, popup)
       yield* tick
-      Assert.isFalse(open())
+      assert.isFalse(open())
 
       root.send(Message.RequestedOpen())
       yield* tick
       mouse(popup, "mousemove", 480, 360)
       enter(inside, popup)
       yield* tick
-      Assert.isTrue(open())
+      assert.isTrue(open())
       enter(shadowed, inside)
       yield* tick
-      Assert.isFalse(open())
+      assert.isFalse(open())
 
       root.send(Message.RequestedOpen())
       yield* tick
@@ -339,23 +338,23 @@ describe("Tooltip in a document", { concurrent: false }, () => {
       mouse(trigger, "mouseleave", 440.5, 315)
       mouse(document.body, "mousemove", 450, 318)
       yield* tick
-      Assert.isTrue(open())
+      assert.isTrue(open())
       enter(outside, document.body)
       yield* tick
-      Assert.isFalse(open())
+      assert.isFalse(open())
 
       root.send(Message.RequestedOpen())
       yield* tick
       mouse(trigger, "mouseenter", 430, 310)
       enter(outside, trigger, () => mouse(trigger, "mouseleave", 430, 310))
       yield* tick
-      Assert.isFalse(open())
+      assert.isFalse(open())
 
       const shadow = (yield* container).attachShadow({ mode: "open" })
       const shadowRoot = yield* mountPage(8, false, undefined, shadow)
       enter(outside, shadow.getElementById("popup")!)
       yield* tick
-      Assert.isFalse(shadowRoot.model()!.open)
+      assert.isFalse(shadowRoot.model()!.open)
     }).pipe(Effect.scoped))
 
   it.effect("a tooltip the consumer opened stays open as the pointer moves elsewhere, until a press, whatever an earlier visit's pointer did", () =>
@@ -366,7 +365,7 @@ describe("Tooltip in a document", { concurrent: false }, () => {
       rects.set("positioner", { x: 320, y: 320, width: 200, height: 108 })
       mouse(document.body, "mousemove", 10, 10)
       yield* tick
-      Assert.isTrue(open())
+      assert.isTrue(open())
 
       // Escape with the pointer in the triangle, which no leave follows.
       const trigger = byId("trigger")
@@ -377,18 +376,18 @@ describe("Tooltip in a document", { concurrent: false }, () => {
         new KeyboardEvent("keydown", { key: "Escape", bubbles: true })
       )
       yield* tick
-      Assert.isFalse(open())
+      assert.isFalse(open())
       mouse(document.body, "mousemove", 10, 10)
       root.send(Message.RequestedOpen())
       yield* tick
       mouse(document.body, "mousemove", 11, 10)
       yield* tick
-      Assert.isTrue(open())
+      assert.isTrue(open())
       document.body.dispatchEvent(
         new MouseEvent("mousedown", { clientX: 10, clientY: 10, bubbles: true })
       )
       yield* tick
-      Assert.isFalse(open())
+      assert.isFalse(open())
     }).pipe(Effect.scoped))
 
   it.effect("in an open shadow root, the triangle keeps it open, and a move away after one over the trigger closes it", () =>
@@ -418,17 +417,17 @@ describe("Tooltip in a document", { concurrent: false }, () => {
       send("pointerleave", 440.5, 315)
       mouse(document.body, "mousemove", 450, 318)
       yield* tick
-      Assert.isTrue(open())
+      assert.isTrue(open())
       mouse(document.body, "mousemove", 800, 100)
       yield* tick
-      Assert.isFalse(open())
+      assert.isFalse(open())
 
       root.send(Message.RequestedOpen())
       yield* tick
       send("pointermove", 430, 310)
       mouse(document.body, "mousemove", 800, 100)
       yield* tick
-      Assert.isFalse(open())
+      assert.isFalse(open())
     }).pipe(Effect.scoped))
 
   it.effect("a press in the triangle closes it", () =>
@@ -448,7 +447,7 @@ describe("Tooltip in a document", { concurrent: false }, () => {
         })
       )
       yield* tick
-      Assert.isFalse(root.model()!.open)
+      assert.isFalse(root.model()!.open)
     }).pipe(Effect.scoped))
 
   it.effect("a tap is no hover: it closes it outside the trigger and popup, and never holds it open, whatever the mouse does", () =>
@@ -472,31 +471,31 @@ describe("Tooltip in a document", { concurrent: false }, () => {
       tap(byId("popup"))
       tap(trigger)
       yield* tick
-      Assert.isTrue(open())
+      assert.isTrue(open())
       trigger.blur()
       yield* tick
-      Assert.isFalse(open())
+      assert.isFalse(open())
       root.send(Message.RequestedOpen())
       yield* tick
       mouse(trigger, "mouseenter", 410, 710)
       tap(document.body)
       yield* tick
-      Assert.isFalse(open())
+      assert.isFalse(open())
     }).pipe(Effect.scoped))
 
   it.effect("places the positioner itself, flipped above a trigger near the bottom, and reports the side", () =>
     Effect.gen(function*() {
       yield* mountPage()
-      Assert.strictEquals(style("left"), "350px")
-      Assert.strictEquals(style("top"), "592px")
-      Assert.strictEquals(style("padding-bottom"), "8px")
-      Assert.strictEquals(style("--anchor-width"), "100px")
-      Assert.strictEquals(style("--anchor-height"), "40px")
-      Assert.strictEquals(style("--transform-origin"), "100px calc(100% + 8px)")
-      Assert.strictEquals(style("--available-height"), "687px")
-      Assert.strictEquals(byId("positioner").getAttribute("data-side"), "top")
-      Assert.strictEquals(byId("popup").getAttribute("data-side"), "top")
-      Assert.isNull(byId("positioner").getAttribute("data-anchor-hidden"))
+      assert.strictEqual(style("left"), "350px")
+      assert.strictEqual(style("top"), "592px")
+      assert.strictEqual(style("padding-bottom"), "8px")
+      assert.strictEqual(style("--anchor-width"), "100px")
+      assert.strictEqual(style("--anchor-height"), "40px")
+      assert.strictEqual(style("--transform-origin"), "100px calc(100% + 8px)")
+      assert.strictEqual(style("--available-height"), "687px")
+      assert.strictEqual(byId("positioner").getAttribute("data-side"), "top")
+      assert.strictEqual(byId("popup").getAttribute("data-side"), "top")
+      assert.isNull(byId("positioner").getAttribute("data-anchor-hidden"))
     }).pipe(Effect.scoped))
 
   it.effect("keeps the position when a render changes the positioner's style", () =>
@@ -504,9 +503,9 @@ describe("Tooltip in a document", { concurrent: false }, () => {
       const root = yield* mountPage()
       root.send(Message.Restyled())
       yield* tick
-      Assert.strictEquals(style("z-index"), "10")
-      Assert.strictEquals(style("left"), "350px")
-      Assert.strictEquals(style("top"), "592px")
+      assert.strictEqual(style("z-index"), "10")
+      assert.strictEqual(style("left"), "350px")
+      assert.strictEqual(style("top"), "592px")
     }).pipe(Effect.scoped))
 
   it.effect("measures once a size settles, and again when the positioner resizes", () =>
@@ -515,12 +514,12 @@ describe("Tooltip in a document", { concurrent: false }, () => {
       const settled = deliveries
       yield* tick
       yield* tick
-      Assert.strictEquals(deliveries, settled)
+      assert.strictEqual(deliveries, settled)
 
       content.height = 150
       resize(byId("positioner"))
       yield* tick
-      Assert.strictEquals(style("top"), "542px")
+      assert.strictEqual(style("top"), "542px")
     }).pipe(Effect.scoped))
 
   it.effect("reports the trigger hidden only when a containing ancestor clips it", () =>
@@ -538,39 +537,39 @@ describe("Tooltip in a document", { concurrent: false }, () => {
         return byId("positioner").getAttribute("data-anchor-hidden") === ""
       })
 
-      Assert.isFalse(yield* hidden)
+      assert.isFalse(yield* hidden)
       rects.set("trigger", { x: 320, y: 300, width: 20, height: 20 })
-      Assert.isTrue(yield* hidden)
+      assert.isTrue(yield* hidden)
 
       trigger.style.position = "fixed"
-      Assert.isFalse(yield* hidden)
+      assert.isFalse(yield* hidden)
       clip.style.transform = "translateX(0)"
-      Assert.isTrue(yield* hidden)
+      assert.isTrue(yield* hidden)
       clip.style.transform = ""
       clip.style.willChange = "transform-origin"
-      Assert.isFalse(yield* hidden)
+      assert.isFalse(yield* hidden)
       clip.style.willChange = "left, Offset-Path"
-      Assert.isTrue(yield* hidden)
+      assert.isTrue(yield* hidden)
       clip.style.willChange = ""
 
       trigger.style.position = "absolute"
-      Assert.isFalse(yield* hidden)
+      assert.isFalse(yield* hidden)
       clip.style.position = "relative"
-      Assert.isTrue(yield* hidden)
+      assert.isTrue(yield* hidden)
 
       clip.style.position = ""
       trigger.style.position = "fixed"
       clip.style.transform = "translateX(0)"
       byId("layer").showPopover()
-      Assert.isFalse(yield* hidden)
+      assert.isFalse(yield* hidden)
     }).pipe(Effect.scoped))
 
   it.effect("overlaps the trigger by a negative side offset, with no gap to bridge", () =>
     Effect.gen(function*() {
       rects.set("trigger", { x: 400, y: 300, width: 100, height: 40 })
       yield* mountPage(-8)
-      Assert.strictEquals(style("top"), "332px")
-      Assert.strictEquals(style("padding-top"), "")
+      assert.strictEqual(style("top"), "332px")
+      assert.strictEqual(style("padding-top"), "")
     }).pipe(Effect.scoped))
 
   it.effect("re-measures when a flip changes the popup's size, with anchor tracking disabled", () =>
@@ -578,8 +577,8 @@ describe("Tooltip in a document", { concurrent: false }, () => {
       rects.set("trigger", { x: 400, y: 300, width: 100, height: 40 })
       heightFor = (node) => node.getAttribute("data-side") === "top" ? 100 : 40
       yield* mountPage(8, true)
-      Assert.strictEquals(style("top"), "340px")
-      Assert.equals(
+      assert.strictEqual(style("top"), "340px")
+      assert.deepStrictEqual(
         [...resizeObservers].flatMap((observer) => [...observer.observed]),
         [byId("positioner")]
       )
@@ -587,10 +586,10 @@ describe("Tooltip in a document", { concurrent: false }, () => {
       rects.set("trigger", { x: 400, y: 760, width: 100, height: 40 })
       window.dispatchEvent(new Event("resize"))
       yield* tick
-      Assert.strictEquals(byId("positioner").getAttribute("data-side"), "top")
+      assert.strictEqual(byId("positioner").getAttribute("data-side"), "top")
       resize(byId("positioner"), true)
       yield* tick
-      Assert.strictEquals(style("top"), "652px")
+      assert.strictEqual(style("top"), "652px")
     }).pipe(Effect.scoped))
 
   it.effect("places against the element that matches the anchor now, and reports it hidden once none does", () =>
@@ -602,20 +601,20 @@ describe("Tooltip in a document", { concurrent: false }, () => {
       first.id = "spot"
       rects.set("spot", left)
       yield* mountPage(8, false, "spot")
-      Assert.strictEquals(style("left"), "50px")
+      assert.strictEqual(style("left"), "50px")
 
       first.id = "first"
       rects.set("first", left)
       second.id = "spot"
       rects.set("spot", right)
       window.dispatchEvent(new Event("resize"))
-      Assert.strictEquals(style("left"), "450px")
+      assert.strictEqual(style("left"), "450px")
 
       second.id = "second"
       rects.set("second", right)
       window.dispatchEvent(new Event("resize"))
       yield* tick
-      Assert.strictEquals(
+      assert.strictEqual(
         byId("positioner").getAttribute("data-anchor-hidden"),
         ""
       )
@@ -626,24 +625,24 @@ describe("Tooltip in a document", { concurrent: false }, () => {
       const root = yield* mountPage()
       rects.set("trigger", { x: 400, y: 300, width: 100, height: 40 })
       document.dispatchEvent(new Event("scroll"))
-      Assert.strictEquals(style("top"), "340px")
-      Assert.strictEquals(style("padding-top"), "8px")
-      Assert.strictEquals(style("padding-bottom"), "")
+      assert.strictEqual(style("top"), "340px")
+      assert.strictEqual(style("padding-top"), "8px")
+      assert.strictEqual(style("padding-bottom"), "")
       yield* tick
-      Assert.strictEquals(byId("positioner").getAttribute("data-side"), "bottom")
+      assert.strictEqual(byId("positioner").getAttribute("data-side"), "bottom")
 
       root.send(Message.Closed())
       yield* tick
       rects.set("trigger", { x: 0, y: 0, width: 100, height: 40 })
       document.dispatchEvent(new Event("scroll"))
-      Assert.strictEquals(style("top"), "340px")
+      assert.strictEqual(style("top"), "340px")
 
       rects.set("trigger", { x: 400, y: 700, width: 100, height: 40 })
       root.send(Message.RequestedOpen())
       yield* tick
-      Assert.strictEquals(style("padding-top"), "")
-      Assert.strictEquals(style("padding-bottom"), "8px")
-      Assert.strictEquals(style("top"), "592px")
+      assert.strictEqual(style("padding-top"), "")
+      assert.strictEqual(style("padding-bottom"), "8px")
+      assert.strictEqual(style("top"), "592px")
     }).pipe(Effect.scoped))
 
   it.effect("a click on the trigger reaches a clickable ancestor only when closeOnClick is false", () =>
@@ -653,18 +652,18 @@ describe("Tooltip in a document", { concurrent: false }, () => {
       root.setProps({ sideOffset: 8, disableAnchorTracking: false, closeOnClick: false })
       click(byId("trigger"))
       yield* tick
-      Assert.isTrue(root.model()!.open)
+      assert.isTrue(root.model()!.open)
 
       click(byId("trigger"))
       yield* tick
-      Assert.isTrue(root.model()!.open)
-      Assert.strictEquals(root.model()!.rowClicks, 1)
+      assert.isTrue(root.model()!.open)
+      assert.strictEqual(root.model()!.rowClicks, 1)
 
       root.setProps({ sideOffset: 8, disableAnchorTracking: false })
       yield* tick
       click(byId("trigger"))
       yield* tick
-      Assert.isFalse(root.model()!.open)
-      Assert.strictEquals(root.model()!.rowClicks, 1)
+      assert.isFalse(root.model()!.open)
+      assert.strictEqual(root.model()!.rowClicks, 1)
     }).pipe(Effect.scoped))
 })

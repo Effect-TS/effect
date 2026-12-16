@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { DateTime, Effect, Schema } from "effect"
-import { Assert } from "effect/testing"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html, HtmlScheduler } from "effect/ui/html"
 import { DatePicker, DatePickerChangeReason, Field } from "effect/ui/kit"
@@ -138,12 +137,12 @@ const focusOn = (id: string) =>
     for (let i = 0; i < 50 && document.activeElement?.id !== id; i++) {
       await new Promise((resolve) => setTimeout(resolve, 20))
     }
-    Assert.strictEquals(document.activeElement?.id, id)
+    assert.strictEqual(document.activeElement?.id, id)
   })
 const open = Effect.fnUntraced(function*(day: string) {
   click(byId("trigger"))
   yield* focusOn(day)
-  Assert.isTrue(shown())
+  assert.isTrue(shown())
 })
 const escape = (target: Element, init: KeyboardEventInit = {}) =>
   target.dispatchEvent(
@@ -169,18 +168,18 @@ describe("DatePicker in a document", { concurrent: false }, () => {
       byId("trigger").focus()
       escape(byId("trigger"))
       yield* tick
-      Assert.isFalse(shown())
+      assert.isFalse(shown())
 
       yield* open("2026-11-15")
       click(byId("2026-11-20"))
       yield* tick
-      Assert.isFalse(shown())
-      Assert.strictEquals(document.activeElement?.id, "trigger")
-      Assert.strictEquals(
+      assert.isFalse(shown())
+      assert.strictEqual(document.activeElement?.id, "trigger")
+      assert.strictEqual(
         (byId("input") as HTMLInputElement).value,
         "20/11/2026"
       )
-      Assert.isFalse(touched())
+      assert.isFalse(touched())
 
       // A press in the input keeps the popup open, and so does an Escape that
       // ends an input method's composition there
@@ -194,23 +193,23 @@ describe("DatePicker in a document", { concurrent: false }, () => {
       )
       escape(byId("input"))
       yield* tick
-      Assert.isTrue(shown())
-      Assert.isFalse(touched())
+      assert.isTrue(shown())
+      assert.isFalse(touched())
 
       press(byId("outside"))
       byId("outside").focus()
       yield* tick
-      Assert.isFalse(shown())
-      Assert.strictEquals(document.activeElement?.id, "outside")
-      Assert.isTrue(touched())
+      assert.isFalse(shown())
+      assert.strictEqual(document.activeElement?.id, "outside")
+      assert.isTrue(touched())
 
       // Focus leaving for the page, as Tab out of the popup does, closes it
       yield* open("2026-11-20")
       byId("outside").focus()
       yield* tick
-      Assert.isFalse(shown())
-      Assert.strictEquals(document.activeElement?.id, "outside")
-      Assert.equals(log(), [
+      assert.isFalse(shown())
+      assert.strictEqual(document.activeElement?.id, "outside")
+      assert.deepStrictEqual(log(), [
         "RequestedOpen trigger-press",
         "RequestedClose escape-key",
         "RequestedOpen trigger-press",
@@ -234,7 +233,7 @@ describe("DatePicker in a document", { concurrent: false }, () => {
       yield* tick
       press(byId("input", doc))
       yield* tick
-      Assert.strictEquals(
+      assert.strictEqual(
         byId("log", doc).textContent,
         "RequestedOpen trigger-press"
       )
@@ -252,17 +251,17 @@ describe("DatePicker in a document", { concurrent: false }, () => {
         // The consumer keeps it open, so focus stays on the day
         escape(document.activeElement!)
         yield* tick
-        Assert.isTrue(shown())
-        Assert.strictEquals(document.activeElement?.id, "2026-11-15")
+        assert.isTrue(shown())
+        assert.strictEqual(document.activeElement?.id, "2026-11-15")
         // Check focus after the close commit, before the browser can render.
         yield* Effect.promise(async () => {
           send("close")
           await Promise.resolve()
         })
-        Assert.isFalse(shown())
-        Assert.strictEquals(document.activeElement?.id, "trigger")
-        Assert.isFalse(touched())
-        Assert.equals(log(), [
+        assert.isFalse(shown())
+        assert.strictEqual(document.activeElement?.id, "trigger")
+        assert.isFalse(touched())
+        assert.deepStrictEqual(log(), [
           "RequestedOpen trigger-press",
           "RequestedClose escape-key"
         ])

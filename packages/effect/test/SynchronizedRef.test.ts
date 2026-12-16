@@ -1,6 +1,6 @@
 import { describe, it } from "@effect/vitest"
+import { deepStrictEqual, strictEqual } from "@effect/vitest/utils"
 import { Deferred, Effect, Exit, Fiber, Option, pipe, SynchronizedRef } from "effect"
-import { Assert } from "effect/testing"
 
 const current = "value"
 const update = "new value"
@@ -32,21 +32,21 @@ describe("SynchronizedRef", () => {
   it.effect("get", () =>
     Effect.gen(function*() {
       const result = yield* pipe(SynchronizedRef.make(current), Effect.flatMap(SynchronizedRef.get))
-      Assert.strictEquals(result, current)
+      strictEqual(result, current)
     }))
   it.effect("getAndUpdateEffect - happy path", () =>
     Effect.gen(function*() {
       const ref = yield* SynchronizedRef.make(current)
       const result1 = yield* SynchronizedRef.getAndUpdateEffect(ref, () => Effect.succeed(update))
       const result2 = yield* SynchronizedRef.get(ref)
-      Assert.strictEquals(result1, current)
-      Assert.strictEquals(result2, update)
+      strictEqual(result1, current)
+      strictEqual(result2, update)
     }))
   it.effect("getAndUpdateEffect - with failure", () =>
     Effect.gen(function*() {
       const ref = yield* SynchronizedRef.make(current)
       const result = yield* pipe(SynchronizedRef.getAndUpdateEffect(ref, (_) => Effect.fail(failure)), Effect.exit)
-      Assert.equals(result, Exit.fail(failure))
+      deepStrictEqual(result, Exit.fail(failure))
     }))
   it.effect("getAndUpdateSomeEffect - happy path", () =>
     Effect.gen(function*() {
@@ -56,8 +56,8 @@ describe("SynchronizedRef", () => {
           Effect.succeedSome(Changed) :
           Effect.succeedNone))
       const result2 = yield* SynchronizedRef.get(ref)
-      Assert.equals(result1, Active)
-      Assert.equals(result2, Active)
+      deepStrictEqual(result1, Active)
+      deepStrictEqual(result2, Active)
     }))
   it.effect("getAndUpdateSomeEffect - twice", () =>
     Effect.gen(function*() {
@@ -73,9 +73,9 @@ describe("SynchronizedRef", () => {
           ? Effect.succeedSome(Closed)
           : Effect.succeedNone)
       const result3 = yield* SynchronizedRef.get(ref)
-      Assert.equals(result1, Active)
-      Assert.equals(result2, Changed)
-      Assert.equals(result3, Closed)
+      deepStrictEqual(result1, Active)
+      deepStrictEqual(result2, Changed)
+      deepStrictEqual(result3, Closed)
     }))
   it.effect("getAndUpdateSomeEffect - with failure", () =>
     Effect.gen(function*() {
@@ -87,7 +87,7 @@ describe("SynchronizedRef", () => {
             Effect.succeedNone),
         Effect.exit
       )
-      Assert.equals(result, Exit.fail(failure))
+      deepStrictEqual(result, Exit.fail(failure))
     }))
   it.effect("getAndUpdateSomeEffect - interrupt parent fiber and update", () =>
     Effect.gen(function*() {
@@ -100,13 +100,13 @@ describe("SynchronizedRef", () => {
       const ref = yield* Deferred.await(deferred)
       yield* Fiber.interrupt(fiber)
       const result = yield* SynchronizedRef.updateAndGetEffect(ref, (_) => Effect.succeed(Closed))
-      Assert.equals(result, Closed)
+      deepStrictEqual(result, Closed)
     }))
   it.effect("getAndUpdateSome updates the backing ref", () =>
     Effect.gen(function*() {
       const ref = yield* SynchronizedRef.make(1)
       const previous = yield* SynchronizedRef.getAndUpdateSome(ref, (n) => Option.some(n + 1))
-      Assert.strictEquals(previous, 1)
-      Assert.strictEquals(yield* SynchronizedRef.get(ref), 2)
+      strictEqual(previous, 1)
+      strictEqual(yield* SynchronizedRef.get(ref), 2)
     }))
 })

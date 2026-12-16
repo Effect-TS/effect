@@ -1,7 +1,6 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Cause, ConfigProvider, Effect, Exit } from "effect"
 import { OtlpResource } from "effect/observability"
-import { Assert } from "effect/testing"
 import * as Version from "effect/Version"
 
 const attributesRecord = (resource: OtlpResource.Resource): Record<string, string | null | undefined> =>
@@ -22,8 +21,8 @@ describe("OtlpResource", () => {
           resource.attributes.map((attribute) => [attribute.key, attribute.value.stringValue])
         )
 
-        Assert.strictEquals(attributes.message, "hello world")
-        Assert.strictEquals(attributes.comma, "comma,value")
+        assert.strictEqual(attributes.message, "hello world")
+        assert.strictEqual(attributes.comma, "comma,value")
       }).pipe(
         Effect.provideService(
           ConfigProvider.ConfigProvider,
@@ -40,7 +39,7 @@ describe("OtlpResource", () => {
       Effect.gen(function*() {
         const resource = yield* OtlpResource.fromConfig()
 
-        Assert.equals(attributesRecord(resource), {
+        assert.deepStrictEqual(attributesRecord(resource), {
           ...sdk,
           "service.name": "env-service",
           message: "hello world",
@@ -71,7 +70,7 @@ describe("OtlpResource", () => {
           }
         })
 
-        Assert.equals(attributesRecord(resource), {
+        assert.deepStrictEqual(attributesRecord(resource), {
           ...sdk,
           "custom.attribute": "explicit",
           "service.name": "explicit-service",
@@ -100,7 +99,7 @@ describe("OtlpResource", () => {
           }
         })
 
-        Assert.equals(attributesRecord(resource), {
+        assert.deepStrictEqual(attributesRecord(resource), {
           ...sdk,
           "custom.attribute": "explicit",
           "service.name": "explicit-attribute-service",
@@ -124,7 +123,7 @@ describe("OtlpResource", () => {
       Effect.gen(function*() {
         const resource = yield* OtlpResource.fromConfig()
 
-        Assert.equals(attributesRecord(resource), {
+        assert.deepStrictEqual(attributesRecord(resource), {
           ...sdk,
           "service.name": "env-service",
           "service.version": "env-version"
@@ -148,7 +147,7 @@ describe("OtlpResource", () => {
           serviceName: "explicit-service"
         })
 
-        Assert.equals(attributesRecord(resource), {
+        assert.deepStrictEqual(attributesRecord(resource), {
           ...sdk,
           "service.name": "explicit-service"
         })
@@ -164,8 +163,8 @@ describe("OtlpResource", () => {
     it.effect("dies when no service name is configured", () =>
       Effect.gen(function*() {
         const exit = yield* Effect.exit(OtlpResource.fromConfig())
-        Assert.ok(Exit.isFailure(exit) && Cause.hasDies(exit.cause))
-        Assert.includes(Cause.pretty(exit.cause), "OTEL_SERVICE_NAME")
+        assert(Exit.isFailure(exit) && Cause.hasDies(exit.cause))
+        assert.include(Cause.pretty(exit.cause), "OTEL_SERVICE_NAME")
       }).pipe(
         Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env: {} }))
       ))
@@ -183,7 +182,7 @@ describe("OtlpResource", () => {
         "service.version": "attribute-version"
       }
     })
-    Assert.equals(resource.attributes, [
+    assert.deepStrictEqual(resource.attributes, [
       { key: "telemetry.sdk.name", value: { stringValue: "custom" } },
       { key: "telemetry.sdk.language", value: { stringValue: "webjs" } },
       { key: "telemetry.sdk.version", value: { stringValue: "custom-version" } },
@@ -197,19 +196,19 @@ describe("OtlpResource", () => {
       const input = 9_007_199_254_740_993n
       const output = OtlpResource.unknownToAttributeValue(input)
 
-      Assert.strictEquals(String(output.intValue), input.toString())
+      assert.strictEqual(String(output.intValue), input.toString())
     })
 
     it("keeps integers outside the int64 range out of intValue", () => {
-      Assert.equals(OtlpResource.unknownToAttributeValue(2 ** 63), { doubleValue: 2 ** 63 })
-      Assert.equals(OtlpResource.unknownToAttributeValue(-9_223_372_036_854_778_000), {
+      assert.deepStrictEqual(OtlpResource.unknownToAttributeValue(2 ** 63), { doubleValue: 2 ** 63 })
+      assert.deepStrictEqual(OtlpResource.unknownToAttributeValue(-9_223_372_036_854_778_000), {
         doubleValue: -9_223_372_036_854_778_000
       })
-      Assert.equals(
+      assert.deepStrictEqual(
         OtlpResource.unknownToAttributeValue(9_223_372_036_854_775_808n),
         { stringValue: "9223372036854775808" }
       )
-      Assert.equals(
+      assert.deepStrictEqual(
         OtlpResource.unknownToAttributeValue(-9_223_372_036_854_775_809n),
         { stringValue: "-9223372036854775809" }
       )

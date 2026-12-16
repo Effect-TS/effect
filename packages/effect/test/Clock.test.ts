@@ -1,6 +1,5 @@
-import { describe, it, vi } from "@effect/vitest"
+import { assert, describe, it, vi } from "@effect/vitest"
 import { Clock, Effect } from "effect"
-import { Assert } from "effect/testing"
 
 describe("Clock", { concurrent: false }, () => {
   it.live("keeps wall time aligned while exposing the monotonic source", () => {
@@ -12,22 +11,22 @@ describe("Clock", { concurrent: false }, () => {
       const clock = yield* Clock.Clock
       const nanosPerMilli = 1_000_000n
 
-      Assert.strictEquals(clock.currentTimeNanosUnsafe(), BigInt(wallMillis) * nanosPerMilli)
-      Assert.strictEquals(clock.monotonicTimeNanosUnsafe(), monotonicNanos)
+      assert.strictEqual(clock.currentTimeNanosUnsafe(), BigInt(wallMillis) * nanosPerMilli)
+      assert.strictEqual(clock.monotonicTimeNanosUnsafe(), monotonicNanos)
 
       wallMillis += 250
       monotonicNanos += 250_000_000n
-      Assert.strictEquals(clock.currentTimeNanosUnsafe(), BigInt(wallMillis) * nanosPerMilli)
+      assert.strictEqual(clock.currentTimeNanosUnsafe(), BigInt(wallMillis) * nanosPerMilli)
 
       wallMillis += 5_000
       const beforeSuspend = clock.monotonicTimeNanosUnsafe()
-      Assert.strictEquals(clock.currentTimeNanosUnsafe(), BigInt(wallMillis) * nanosPerMilli)
-      Assert.strictEquals(clock.monotonicTimeNanosUnsafe(), beforeSuspend)
+      assert.strictEqual(clock.currentTimeNanosUnsafe(), BigInt(wallMillis) * nanosPerMilli)
+      assert.strictEqual(clock.monotonicTimeNanosUnsafe(), beforeSuspend)
 
       wallMillis -= 3_000
       monotonicNanos += 100_000_000n
-      Assert.strictEquals(clock.currentTimeNanosUnsafe(), BigInt(wallMillis) * nanosPerMilli)
-      Assert.isTrue(clock.monotonicTimeNanosUnsafe() > beforeSuspend)
+      assert.strictEqual(clock.currentTimeNanosUnsafe(), BigInt(wallMillis) * nanosPerMilli)
+      assert.isTrue(clock.monotonicTimeNanosUnsafe() > beforeSuspend)
     }).pipe(
       Effect.ensuring(Effect.sync(() => {
         dateNow.mockRestore()

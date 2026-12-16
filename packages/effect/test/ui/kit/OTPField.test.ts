@@ -1,6 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Redacted, Schema } from "effect"
-import { Assert } from "effect/testing"
 import { type Component, type Mount, View } from "effect/ui"
 import { Html, HtmlCommand, HtmlServer } from "effect/ui/html"
 import { HtmlScene } from "effect/ui/html/testing"
@@ -105,7 +104,7 @@ const rejected = (
   value: string,
   reason: OTPFieldEntryReason = "input-change"
 ) => OTPFieldEvents.Rejected({ value: Redacted.make(value), reason })
-const quiet = (scene: Scene) => Assert.equals(scene.current.emitted, [])
+const quiet = (scene: Scene) => assert.deepStrictEqual(scene.current.emitted, [])
 
 describe("OTPField", () => {
   it.effect("the slots show the code one character each, and a hidden input holds all of it", () =>
@@ -117,7 +116,7 @@ describe("OTPField", () => {
         name: "otp",
         required: true
       })
-      Assert.equals(
+      assert.deepStrictEqual(
         [0, 1, 2, 3].map((index) => scene.get(slot(index)).props?.value),
         ["1", "2", "3", "4"]
       )
@@ -148,7 +147,7 @@ describe("OTPField", () => {
         enterkeyhint: "done",
         tabindex: "0"
       })
-      Assert.isUndefined(scene.get(slot(3)).attrs?.maxlength)
+      assert.isUndefined(scene.get(slot(3)).attrs?.maxlength)
       assert.deepInclude(scene.get(hidden).attrs, {
         type: "text",
         name: "otp",
@@ -160,8 +159,8 @@ describe("OTPField", () => {
         required: "",
         tabindex: "-1"
       })
-      Assert.strictEquals(scene.get(hidden).props?.value, "1234")
-      Assert.strictEquals(scene.get(root).children?.at(-1), scene.get(hidden))
+      assert.strictEqual(scene.get(hidden).props?.value, "1234")
+      assert.strictEqual(scene.get(root).children?.at(-1), scene.get(hidden))
 
       scene.props(
         redact({
@@ -173,7 +172,7 @@ describe("OTPField", () => {
           form: "login"
         })
       )
-      Assert.equals(
+      assert.deepStrictEqual(
         [0, 1, 2].map((index) => scene.get(slot(index)).props?.value),
         ["a", "1", ""]
       )
@@ -182,7 +181,7 @@ describe("OTPField", () => {
           "data-disabled": "",
           "data-readonly": ""
         })
-        Assert.isUndefined(scene.get(part).attrs?.["data-complete"])
+        assert.isUndefined(scene.get(part).attrs?.["data-complete"])
       }
       assert.deepInclude(scene.get(slot(2)).attrs, {
         disabled: "",
@@ -191,16 +190,16 @@ describe("OTPField", () => {
         tabindex: "0"
       })
       for (const name of ["pattern", "inputmode", "data-filled", "required"]) {
-        Assert.isUndefined(scene.get(slot(2)).attrs?.[name])
+        assert.isUndefined(scene.get(slot(2)).attrs?.[name])
       }
       assert.deepInclude(scene.get(hidden).attrs, {
         disabled: "",
         readonly: "",
         form: "login"
       })
-      Assert.isUndefined(scene.get(hidden).attrs?.pattern)
+      assert.isUndefined(scene.get(hidden).attrs?.pattern)
       scene.parts((otpField) => {
-        Assert.strictEquals(Redacted.value(otpField.value), "a1")
+        assert.strictEqual(Redacted.value(otpField.value), "a1")
         assert.deepInclude(otpField, {
           length: 4,
           complete: false,
@@ -217,20 +216,20 @@ describe("OTPField", () => {
     Effect.gen(function*() {
       const scene = yield* makeScene({ value: "", length: 4 })
       scene.type(slot(0), "1").emitted(updated("1"))
-      Assert.equals(commands(scene), focusOn(1))
-      Assert.equals(commands(store(scene, "1")), [])
+      assert.deepStrictEqual(commands(scene), focusOn(1))
+      assert.deepStrictEqual(commands(store(scene, "1")), [])
       scene.type(slot(0), "1")
       quiet(scene)
-      Assert.equals(commands(scene), focusOn(1))
+      assert.deepStrictEqual(commands(scene), focusOn(1))
       scene.type(slot(1), "x").emitted(rejected("x"))
-      Assert.equals(commands(scene), [
+      assert.deepStrictEqual(commands(scene), [
         "HtmlCommand.select OTPFieldSlot[1]"
       ])
       scene.type(slot(1), "23").emitted(updated("123"))
-      Assert.equals(commands(scene), focusOn(3))
+      assert.deepStrictEqual(commands(scene), focusOn(3))
       store(scene, "123")
       scene.type(slot(3), "45678").emitted(rejected("45678"), updated("1234"))
-      Assert.equals(commands(scene), focusOn(3))
+      assert.deepStrictEqual(commands(scene), focusOn(3))
       quiet(scene)
       store(scene, "1234").emitted(completed("1234"))
       scene.type(slot(3), "5").emitted(updated("1235"))
@@ -238,7 +237,7 @@ describe("OTPField", () => {
       store(scene, "1235")
       quiet(scene)
       scene.type(slot(1), "").emitted(updated("135", "input-clear"))
-      Assert.equals(commands(scene), [])
+      assert.deepStrictEqual(commands(scene), [])
     }))
 
   it.effect("edits made before focus moves or the consumer stores the last one follow the pending slot and code", () =>
@@ -260,9 +259,9 @@ describe("OTPField", () => {
         )
       )
       store(scene, "1345").emitted(completed("1345", "input-paste"))
-      Assert.equals(commands(scene), [1, 2, 1, 2, 3].flatMap(focusOn))
+      assert.deepStrictEqual(commands(scene), [1, 2, 1, 2, 3].flatMap(focusOn))
       scene.type(slot(0), "56").emitted(updated("5645"))
-      Assert.equals(commands(scene), focusOn(2))
+      assert.deepStrictEqual(commands(scene), focusOn(2))
     }))
 
   it.effect("only the consumer's answer to an edit completes the code, whatever it stores", () =>
@@ -273,12 +272,12 @@ describe("OTPField", () => {
           updated("1234", "input-paste")
         )
       )
-      Assert.equals(commands(settle(scene)), [
+      assert.deepStrictEqual(commands(settle(scene)), [
         ...focusOn(3),
         ...focusOn(0)
       ])
       quiet(scene)
-      Assert.equals(commands(store(scene, "9876")), [])
+      assert.deepStrictEqual(commands(store(scene, "9876")), [])
       quiet(scene)
 
       const upper = yield* makeScene({
@@ -307,16 +306,16 @@ describe("OTPField", () => {
         commands(
           scene.keydown(slot(index), key, modifiers).expectDefaultPrevented()
         )
-      Assert.equals(press(2, "ArrowLeft"), focusOn(1))
-      Assert.equals(press(2, "ArrowRight"), focusOn(3))
-      Assert.equals(press(3, "ArrowRight"), focusOn(3))
-      Assert.equals(press(0, "ArrowLeft"), focusOn(0))
-      Assert.equals(press(2, "ArrowLeft", { ctrl: true }), focusOn(0))
-      Assert.equals(press(0, "ArrowRight", { meta: true }), focusOn(3))
-      Assert.equals(press(2, "Home"), focusOn(0))
-      Assert.equals(press(2, "ArrowUp"), focusOn(0))
-      Assert.equals(press(0, "End"), focusOn(3))
-      Assert.equals(press(0, "ArrowDown"), focusOn(3))
+      assert.deepStrictEqual(press(2, "ArrowLeft"), focusOn(1))
+      assert.deepStrictEqual(press(2, "ArrowRight"), focusOn(3))
+      assert.deepStrictEqual(press(3, "ArrowRight"), focusOn(3))
+      assert.deepStrictEqual(press(0, "ArrowLeft"), focusOn(0))
+      assert.deepStrictEqual(press(2, "ArrowLeft", { ctrl: true }), focusOn(0))
+      assert.deepStrictEqual(press(0, "ArrowRight", { meta: true }), focusOn(3))
+      assert.deepStrictEqual(press(2, "Home"), focusOn(0))
+      assert.deepStrictEqual(press(2, "ArrowUp"), focusOn(0))
+      assert.deepStrictEqual(press(0, "End"), focusOn(3))
+      assert.deepStrictEqual(press(0, "ArrowDown"), focusOn(3))
       scene.keydown(slot(0), "Tab").expectIgnored().expectDefaultPrevented(
         false
       )
@@ -336,40 +335,40 @@ describe("OTPField", () => {
       scene.keydown(slot(1), "Backspace").expectDefaultPrevented().emitted(
         updated("13", "keyboard")
       )
-      Assert.equals(commands(scene), focusOn(0))
+      assert.deepStrictEqual(commands(scene), focusOn(0))
       store(scene, "13")
       scene.keydown(slot(2), "Backspace").emitted(updated("1", "keyboard"))
-      Assert.equals(commands(scene), focusOn(1))
+      assert.deepStrictEqual(commands(scene), focusOn(1))
       store(scene, "123")
       scene.keydown(slot(0), "Delete").expectDefaultPrevented().emitted(
         updated("23", "keyboard")
       )
-      Assert.equals(commands(scene), focusOn(0))
+      assert.deepStrictEqual(commands(scene), focusOn(0))
       store(scene, "23")
       scene.keydown(slot(1), "Backspace", { ctrl: true }).emitted(
         updated("", "keyboard")
       )
-      Assert.equals(commands(scene), focusOn(0))
+      assert.deepStrictEqual(commands(scene), focusOn(0))
       store(scene, "")
-      Assert.equals(
+      assert.deepStrictEqual(
         commands(scene.keydown(slot(0), "Backspace").expectDefaultPrevented()),
         []
       )
       quiet(scene)
 
       store(scene, "123").shared(DirectionProvider, { direction: "rtl" })
-      Assert.equals(press(1, "ArrowLeft"), focusOn(2))
-      Assert.equals(press(1, "ArrowRight"), focusOn(0))
+      assert.deepStrictEqual(press(1, "ArrowLeft"), focusOn(2))
+      assert.deepStrictEqual(press(1, "ArrowRight"), focusOn(0))
 
       // Without a provider, the root's CSS direction decides.
       const css = yield* makeScene({ value: "123", length: 5 })
       css.mounted(mountOf(css, root), true as never)
-      Assert.equals(
+      assert.deepStrictEqual(
         commands(css.keydown(slot(1), "ArrowLeft").expectDefaultPrevented()),
         focusOn(2)
       )
       css.shared(DirectionProvider, { direction: "ltr" })
-      Assert.equals(
+      assert.deepStrictEqual(
         commands(css.keydown(slot(1), "ArrowLeft")),
         focusOn(0)
       )
@@ -387,21 +386,21 @@ describe("OTPField", () => {
           rejected(" 3-4 9", "input-paste"),
           updated("1234", "input-paste")
         )
-      Assert.equals(commands(scene), focusOn(3))
+      assert.deepStrictEqual(commands(scene), focusOn(3))
       store(scene, "1234").emitted(completed("1234", "input-paste"))
-      Assert.equals(commands(scene), [submitted])
+      assert.deepStrictEqual(commands(scene), [submitted])
       scene.fire(slot(0), "paste", { text: "1234" }).emitted(
         completed("1234", "input-paste")
       )
-      Assert.equals(commands(scene), [...focusOn(3), submitted])
+      assert.deepStrictEqual(commands(scene), [...focusOn(3), submitted])
       scene.fire(slot(0), "paste", { text: "ab" }).expectDefaultPrevented()
         .emitted(rejected("ab", "input-paste"))
-      Assert.equals(commands(scene), [])
+      assert.deepStrictEqual(commands(scene), [])
 
       store(scene, "12")
       scene.type(hidden, "98 76x").emitted(rejected("98 76x"), updated("9876"))
-      Assert.equals(commands(scene), focusOn(3))
-      Assert.equals(
+      assert.deepStrictEqual(commands(scene), focusOn(3))
+      assert.deepStrictEqual(
         commands(store(scene, "9876").emitted(completed("9876"))),
         [submitted]
       )
@@ -429,7 +428,7 @@ describe("OTPField", () => {
             ...lock
           }))
         ).emitted(completed("5555"))
-        Assert.equals(commands(scene), [])
+        assert.deepStrictEqual(commands(scene), [])
       }
     }))
 
@@ -449,11 +448,11 @@ describe("OTPField", () => {
       scene.fire(slot(0), "compositionend", { value: "か" }).emitted(
         updated("か")
       )
-      Assert.equals(commands(scene), focusOn(1))
+      assert.deepStrictEqual(commands(scene), focusOn(1))
       // Some browsers send the last `input` after the composition ended.
       scene.type(slot(0), "か")
       quiet(scene)
-      Assert.equals(commands(store(scene, "か")), [])
+      assert.deepStrictEqual(commands(store(scene, "か")), [])
       scene.type(slot(0), "き").emitted(updated("き"))
       commands(scene)
 
@@ -472,17 +471,17 @@ describe("OTPField", () => {
   it.effect("focus shows on every part, selects the slot's text, and never rests past the first empty slot", () =>
     Effect.gen(function*() {
       const scene = yield* makeScene({ value: "12", length: 4 })
-      Assert.equals(commands(scene.focus(slot(0))), [
+      assert.deepStrictEqual(commands(scene.focus(slot(0))), [
         "HtmlCommand.select OTPFieldSlot[0]"
       ])
       for (const part of [root, slot(0), slot(3)]) {
-        Assert.strictEquals(scene.get(part).attrs?.["data-focused"], "")
+        assert.strictEqual(scene.get(part).attrs?.["data-focused"], "")
       }
-      Assert.equals(
+      assert.deepStrictEqual(
         [0, 2].map((index) => scene.get(slot(index)).attrs?.tabindex),
         ["0", "-1"]
       )
-      Assert.equals(
+      assert.deepStrictEqual(
         commands(scene.fire(slot(0), "mousedown", {}).expectDefaultPrevented()),
         [
           "HtmlCommand.select OTPFieldSlot[0]"
@@ -491,19 +490,19 @@ describe("OTPField", () => {
       scene.fire(slot(1), "mousedown", {}).expectIgnored()
         .expectDefaultPrevented(false)
       scene.blur(slot(0))
-      Assert.isUndefined(scene.get(root).attrs?.["data-focused"])
-      Assert.equals(
+      assert.isUndefined(scene.get(root).attrs?.["data-focused"])
+      assert.deepStrictEqual(
         [0, 2].map((index) => scene.get(slot(index)).attrs?.tabindex),
         ["-1", "0"]
       )
-      Assert.equals(commands(scene.focus(slot(3))), focusOn(2))
-      Assert.equals(commands(scene.focus(hidden)), focusOn(0))
+      assert.deepStrictEqual(commands(scene.focus(slot(3))), focusOn(2))
+      assert.deepStrictEqual(commands(scene.focus(hidden)), focusOn(0))
       scene.focus(slot(2))
       commands(scene)
-      Assert.equals(commands(store(scene, "")), focusOn(0))
+      assert.deepStrictEqual(commands(store(scene, "")), focusOn(0))
       scene.props((props) => ({ ...props, disabled: true }))
-      Assert.isUndefined(scene.get(root).attrs?.["data-focused"])
-      Assert.contains(scene.subscriptions, "disabledWhileFocused")
+      assert.isUndefined(scene.get(root).attrs?.["data-focused"])
+      assert.include(scene.subscriptions, "disabledWhileFocused")
       scene.subscription("disabledWhileFocused", {
         _tag: "DisabledWhileFocused"
       })
@@ -511,7 +510,7 @@ describe("OTPField", () => {
           ...props,
           disabled: false
         }))
-      Assert.isUndefined(scene.get(root).attrs?.["data-focused"])
+      assert.isUndefined(scene.get(root).attrs?.["data-focused"])
     }))
 
   it.effect("a disabled field reports nothing, and a read-only one keeps only the navigation keys", () =>
@@ -523,7 +522,7 @@ describe("OTPField", () => {
         scene.fire(slot(0), "compositionend", { value: "5" })
         scene.type(hidden, "5678")
         quiet(scene)
-        Assert.equals(commands(scene), [])
+        assert.deepStrictEqual(commands(scene), [])
       }
       edits()
       for (
@@ -533,7 +532,7 @@ describe("OTPField", () => {
           () => scene.focus(hidden)
         ]
       ) {
-        Assert.equals(commands(step()), [])
+        assert.deepStrictEqual(commands(step()), [])
       }
       scene.keydown(slot(1), "Backspace")
       quiet(scene)
@@ -545,7 +544,7 @@ describe("OTPField", () => {
       scene.keydown(slot(1), "Delete").expectIgnored().expectDefaultPrevented(
         false
       )
-      Assert.equals(
+      assert.deepStrictEqual(
         commands(scene.keydown(slot(1), "ArrowLeft")),
         focusOn(0)
       )
@@ -576,7 +575,7 @@ describe("OTPField", () => {
       }),
       []
     )
-    Assert.equals(built.attrs, {
+    assert.deepStrictEqual(built.attrs, {
       class: "slot",
       "aria-label": "Second",
       type: "tel",
@@ -595,12 +594,12 @@ describe("OTPField", () => {
         }),
         []
       ).attrs.type
-    Assert.strictEquals(typeOf({ mask: true }), "password")
-    Assert.strictEquals(
+    assert.strictEqual(typeOf({ mask: true }), "password")
+    assert.strictEqual(
       typeOf({ mask: true }, h.input.attr("type", "tel") as never),
       "tel"
     )
-    Assert.strictEquals(
+    assert.strictEqual(
       View.build(
         parts({ value: "", length: 2, id: "code" }).input({
           element,
@@ -621,30 +620,39 @@ describe("OTPField", () => {
       ),
       []
     )
-    Assert.equals(group.attrs, { class: "otp", role: "group" })
+    assert.deepStrictEqual(group.attrs, { class: "otp", role: "group" })
   })
 
   it("a slot is an input at an index of its own inside the length, which is a positive whole number", () => {
     const otpField = parts({ value: "", length: 2 })
-    Assert.match(
-      Assert.throws(() => otpField.input({ element: h.input, index: 2 }), Error).message,
+    assert.throws(
+      () => otpField.input({ element: h.input, index: 2 }),
       /no slot at index 2 in a field of 2 slots/
     )
-    Assert.match(
-      Assert.throws(() => otpField.input({ element: h.input, index: 0.5 }), Error).message,
+    assert.throws(
+      () => otpField.input({ element: h.input, index: 0.5 }),
       /no slot at index 0.5/
     )
     const twice = otpField.root(h.div).children(
       otpField.input({ element: h.input, index: 1 }),
       h.div(otpField.input({ element: h.input, index: 1 }))
     )
-    Assert.match(Assert.throws(() => View.build(twice, []), Error).message, /the slot at index 1 was drawn twice/)
-    Assert.match(
-      Assert.throws(() => otpField.input({ element: h.div as never, index: 0 }), Error).message,
+    assert.throws(
+      () => View.build(twice, []),
+      /the slot at index 1 was drawn twice/
+    )
+    assert.throws(
+      () => otpField.input({ element: h.div as never, index: 0 }),
       /a part for <input> was given <div>/
     )
-    Assert.match(Assert.throws(() => parts({ value: "", length: 0 }), Error).message, /length is the number of slots/)
-    Assert.match(Assert.throws(() => parts({ value: "", length: 2.5 }), Error).message, /length is the number of slots/)
+    assert.throws(
+      () => parts({ value: "", length: 0 }),
+      /length is the number of slots/
+    )
+    assert.throws(
+      () => parts({ value: "", length: 2.5 }),
+      /length is the number of slots/
+    )
   })
 
   it.effect("server-rendered page state and non-input markup do not leak the verification code", () =>
@@ -671,14 +679,14 @@ describe("OTPField", () => {
           })
       })
       const { html, state } = yield* HtmlServer.renderToHtml(Page, {})
-      Assert.equals(state["/VerifyPage"], {})
-      Assert.equals(state["~deferred"], ["/VerifyPage/OTPField[otp]"])
-      Assert.notIncludes(JSON.stringify(state), secret)
-      Assert.includes(html, `value="${secret}"`)
+      assert.deepStrictEqual(state["/VerifyPage"], {})
+      assert.deepStrictEqual(state["~deferred"], ["/VerifyPage/OTPField[otp]"])
+      assert.notInclude(JSON.stringify(state), secret)
+      assert.include(html, `value="${secret}"`)
       const withoutInputValues = html.replace(
         /<input\b[^>]*>/g,
         (tag) => tag.replace(/\svalue="[^"]*"/g, "")
       )
-      Assert.notIncludes(withoutInputValues, secret)
+      assert.notInclude(withoutInputValues, secret)
     }))
 })

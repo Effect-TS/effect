@@ -1,7 +1,6 @@
 import { PgConnection } from "@effect/sql-pg"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Exit, Fiber, Option, Redacted, Scheduler, Scope, Stream } from "effect"
-import { Assert } from "effect/testing"
 import * as TestClock from "effect/testing/TestClock"
 import { mkdtemp, rm } from "node:fs/promises"
 import * as Net from "node:net"
@@ -277,7 +276,7 @@ describe("PgConnection in-process server", () => {
         const { config, connections } = yield* withKeepAliveServer()
         const connection = yield* PgConnection.make(config)
         yield* connection.interrupt
-        Assert.equals(connections.map(({ options }) => options.keepAlive), [undefined, undefined])
+        assert.deepStrictEqual(connections.map(({ options }) => options.keepAlive), [undefined, undefined])
       })))
 
     it.live("enables keepalive at TCP connect time but not for cancellation", () =>
@@ -285,7 +284,7 @@ describe("PgConnection in-process server", () => {
         const { config, connections } = yield* withKeepAliveServer()
         const connection = yield* PgConnection.make({ ...config, keepAlive: "30 seconds" })
         yield* connection.interrupt
-        Assert.equals(connections.map(({ options }) => [options.keepAlive, options.keepAliveInitialDelay]), [
+        assert.deepStrictEqual(connections.map(({ options }) => [options.keepAlive, options.keepAliveInitialDelay]), [
           [true, 30_000],
           [undefined, undefined]
         ])
@@ -299,10 +298,10 @@ describe("PgConnection in-process server", () => {
           keepAlive: "15 seconds",
           ssl: { rejectUnauthorized: false }
         })
-        Assert.equals(connections.map(({ options }) => [options.keepAlive, options.keepAliveInitialDelay]), [
+        assert.deepStrictEqual(connections.map(({ options }) => [options.keepAlive, options.keepAliveInitialDelay]), [
           [true, 15_000]
         ])
-        Assert.strictEquals(tlsOptions.get(connections[0]!.socket)?.rejectUnauthorized, false)
+        assert.strictEqual(tlsOptions.get(connections[0]!.socket)?.rejectUnauthorized, false)
       })))
 
     it.effect("leaves caller-supplied streams unconfigured", () =>
@@ -316,7 +315,7 @@ describe("PgConnection in-process server", () => {
           keepAlive: "30 seconds",
           stream: () => stream.socket
         })
-        Assert.strictEquals(setKeepAlive.mock.calls.length, 0)
+        assert.strictEqual(setKeepAlive.mock.calls.length, 0)
       }))
 
     it.live("leaves Unix sockets unconfigured", () =>
@@ -331,7 +330,7 @@ describe("PgConnection in-process server", () => {
           (spy) => Effect.sync(() => spy.mockRestore())
         )
         yield* PgConnection.make({ host: directory, username: "test", keepAlive: "30 seconds" })
-        Assert.equals(spy.mock.calls, [])
+        assert.deepStrictEqual(spy.mock.calls, [])
       })))
   })
 
@@ -355,7 +354,7 @@ describe("PgConnection in-process server", () => {
         startupParameters: { SEARCH_PATH: "public", CLIENT_ENCODING: "uTf-8", application_name: "named-app" }
       }
       yield* PgConnection.make(config)
-      Assert.equals(Object.fromEntries(parameters!), {
+      assert.deepStrictEqual(Object.fromEntries(parameters!), {
         user: "test",
         database: "db",
         application_name: "named-app",
@@ -365,8 +364,8 @@ describe("PgConnection in-process server", () => {
       })
 
       yield* PgConnection.make({ ...config, applicationName: "explicit-app", startupOptions: "-c lock_timeout=2345" })
-      Assert.strictEquals(parameters!.get("application_name"), "explicit-app")
-      Assert.strictEquals(parameters!.get("options"), "-c lock_timeout=2345")
+      assert.strictEqual(parameters!.get("application_name"), "explicit-app")
+      assert.strictEqual(parameters!.get("options"), "-c lock_timeout=2345")
     })))
 
   it.effect("accepts backend messages over the default limit when configured", () =>
@@ -397,9 +396,9 @@ describe("PgConnection in-process server", () => {
       })
 
       const oversized = yield* connection.query("SELECT repeat('x', 16777216) AS big")
-      Assert.strictEquals(typeof oversized.rows[0].big, "string")
-      Assert.strictEquals((oversized.rows[0].big as string).length, fieldSize)
-      Assert.equals((yield* connection.query("SELECT 1")).rows, [])
+      assert.strictEqual(typeof oversized.rows[0].big, "string")
+      assert.strictEqual((oversized.rows[0].big as string).length, fieldSize)
+      assert.deepStrictEqual((yield* connection.query("SELECT 1")).rows, [])
     }))
 
   it.effect("flushes concurrently submitted multiplexed queries in one write", () =>
@@ -431,8 +430,8 @@ describe("PgConnection in-process server", () => {
       ], { concurrency: "unbounded" })
 
       // Both cycles left in one write, each keeping its own Sync.
-      Assert.strictEquals(writes.length, 2)
-      Assert.equals(frontendTags(writes[1]), ["P", "B", "D", "E", "S", "P", "B", "D", "E", "S"])
+      assert.strictEqual(writes.length, 2)
+      assert.deepStrictEqual(frontendTags(writes[1]), ["P", "B", "D", "E", "S", "P", "B", "D", "E", "S"])
     }))
 
   describe("batch", () => {
@@ -493,10 +492,10 @@ describe("PgConnection in-process server", () => {
           { sql: "SELECT 7::int4 AS n" }
         ])
 
-        Assert.strictEquals(writes.length, 2)
-        Assert.equals(frontendTags(writes[1]), ["P", "B", "D", "E", "P", "B", "D", "E", "S"])
-        Assert.equals(frontendPreparedNames(writes[1]), ["", ""])
-        Assert.equals(results.map((result) => result.rows), [[{ org: "acme" }], [{ n: 7 }]])
+        assert.strictEqual(writes.length, 2)
+        assert.deepStrictEqual(frontendTags(writes[1]), ["P", "B", "D", "E", "P", "B", "D", "E", "S"])
+        assert.deepStrictEqual(frontendPreparedNames(writes[1]), ["", ""])
+        assert.deepStrictEqual(results.map((result) => result.rows), [[{ org: "acme" }], [{ n: 7 }]])
       }))
 
     it.effect("is never retried", () =>
@@ -513,8 +512,8 @@ describe("PgConnection in-process server", () => {
 
         const error = yield* Effect.flip(connection.batch([{ sql: "SELECT 1" }, { sql: "SELECT 1" }]))
 
-        Assert.propertyEquals(error.reason.cause, "code", "0A000")
-        Assert.strictEquals(writes.length, 3)
+        assert.propertyVal(error.reason.cause, "code", "0A000")
+        assert.strictEqual(writes.length, 3)
       }))
 
     it.effect("returns no results without writing for an empty batch", () =>
@@ -522,8 +521,8 @@ describe("PgConnection in-process server", () => {
         const { socket, writes } = makeScripted(() => emptyQueryResult)
         const connection = yield* PgConnection.make({ username: "test", stream: () => socket })
 
-        Assert.equals(yield* connection.batch([]), [])
-        Assert.strictEquals(writes.length, 1)
+        assert.deepStrictEqual(yield* connection.batch([]), [])
+        assert.strictEqual(writes.length, 1)
       }))
 
     it.live("drains an interrupted batch whose statements return different column types", () =>
@@ -550,7 +549,7 @@ describe("PgConnection in-process server", () => {
         socket.push(Buffer.concat([statementResult(column("t", 25), Buffer.from("x")), readyForQuery]))
         yield* Fiber.join(interrupting)
 
-        Assert.equals((yield* connection.query("SELECT 1")).rows, [])
+        assert.deepStrictEqual((yield* connection.query("SELECT 1")).rows, [])
       }))
 
     it.effect("drains subsequent statements after a row decode failure", () =>
@@ -571,8 +570,8 @@ describe("PgConnection in-process server", () => {
           connection.query("SELECT 7::int4 AS m")
         ], { concurrency: "unbounded" })
 
-        Assert.strictEquals(error.reason._tag, "UnknownError")
-        Assert.equals(following.rows, [{ m: 7 }])
+        assert.strictEqual(error.reason._tag, "UnknownError")
+        assert.deepStrictEqual(following.rows, [{ m: 7 }])
       }))
 
     it.effect("returns no results when a statement list is cleared before execution", () =>
@@ -583,8 +582,8 @@ describe("PgConnection in-process server", () => {
         const batch = connection.batch(statements)
         statements.length = 0
 
-        Assert.equals(yield* batch, [])
-        Assert.strictEquals(writes.length, 1)
+        assert.deepStrictEqual(yield* batch, [])
+        assert.strictEqual(writes.length, 1)
       }))
   })
 
@@ -618,9 +617,9 @@ describe("PgConnection in-process server", () => {
 
       const firstName = frontendPreparedNames(writes[0][1])
       const secondName = frontendPreparedNames(writes[1][1])
-      Assert.strictEquals(firstName.length, 1)
-      Assert.strictEquals(secondName.length, 1)
-      Assert.notStrictEquals(firstName[0], secondName[0])
+      assert.strictEqual(firstName.length, 1)
+      assert.strictEqual(secondName.length, 1)
+      assert.notStrictEqual(firstName[0], secondName[0])
     }))
 
   it.effect("does not collide text and binary prepared cache keys on embedded NUL", () =>
@@ -647,9 +646,9 @@ describe("PgConnection in-process server", () => {
 
       const textNames = frontendPreparedNames(writes[1])
       const binaryNames = frontendPreparedNames(writes[2])
-      Assert.strictEquals(textNames.length, 1)
-      Assert.strictEquals(binaryNames.length, 1)
-      Assert.notStrictEquals(textNames[0], binaryNames[0])
+      assert.strictEqual(textNames.length, 1)
+      assert.strictEqual(binaryNames.length, 1)
+      assert.notStrictEqual(textNames[0], binaryNames[0])
     }))
 
   it.effect("reuses a prepared name after a pending pipeline query is interrupted", () =>
@@ -679,10 +678,10 @@ describe("PgConnection in-process server", () => {
       yield* Effect.promise(() => new Promise<void>((resolve) => queueMicrotask(resolve)))
       yield* connection.query("SELECT 1")
 
-      Assert.strictEquals(writes.length, 2)
+      assert.strictEqual(writes.length, 2)
       const names = frontendPreparedNames(writes[1])
-      Assert.strictEquals(names.length, 1)
-      Assert.match(names[0], /^effect_[0-9a-f]{16}_1$/)
+      assert.strictEqual(names.length, 1)
+      assert.match(names[0], /^effect_[0-9a-f]{16}_1$/)
     }))
 
   it.effect("bounds pipelineInFlight while multiplexed queries keep the pipeline nonempty", () =>
@@ -724,16 +723,16 @@ describe("PgConnection in-process server", () => {
       for (let i = 1; i < total; i++) {
         const next = yield* Effect.forkChild(connection.query("SELECT 1"), { startImmediately: true })
         const result = yield* Fiber.join(pending)
-        Assert.equals(result.rows, [{ id: String(i - 1) }])
+        assert.deepStrictEqual(result.rows, [{ id: String(i - 1) }])
         maxPipelineInFlight = Math.max(maxPipelineInFlight, internals.pipelineInFlight.length)
         pending = next
       }
 
       socket.push(queryResult(replied++))
       const last = yield* Fiber.join(pending)
-      Assert.equals(last.rows, [{ id: String(total - 1) }])
-      Assert.strictEquals(internals.pipelineInFlight.length, 0)
-      Assert.lessThanOrEqualTo(maxPipelineInFlight, 256)
+      assert.deepStrictEqual(last.rows, [{ id: String(total - 1) }])
+      assert.strictEqual(internals.pipelineInFlight.length, 0)
+      assert.isAtMost(maxPipelineInFlight, 256)
     }))
 
   it.live("ends and destroys a custom stream after writing Terminate", () =>
@@ -755,10 +754,10 @@ describe("PgConnection in-process server", () => {
       yield* Effect.scoped(PgConnection.make({ username: "test", stream: () => socket }))
       const close = yield* Effect.promise(() => closed).pipe(Effect.timeoutOption("500 millis"))
 
-      Assert.strictEquals(writes.at(-1)?.toString("hex"), "5800000004")
-      Assert.isTrue(socket.writableEnded)
-      Assert.isTrue(socket.destroyed)
-      Assert.isSome(close)
+      assert.strictEqual(writes.at(-1)?.toString("hex"), "5800000004")
+      assert.isTrue(socket.writableEnded)
+      assert.isTrue(socket.destroyed)
+      assert.isTrue(Option.isSome(close))
     }))
 
   it.live.each(["statement", "stream"] as const)(
@@ -790,9 +789,9 @@ describe("PgConnection in-process server", () => {
             const closing = yield* Effect.forkDetach(Scope.close(scope, Exit.void))
             const closed = yield* Fiber.await(closing).pipe(Effect.timeoutOption("2 seconds"))
             if (Option.isNone(closed)) socket.destroy()
-            Assert.isSome(closed, `pin release waited on a ${kind} at budget ${budget}`)
+            assert.isTrue(Option.isSome(closed), `pin release waited on a ${kind} at budget ${budget}`)
             const exit = yield* Fiber.await(fiber).pipe(Effect.timeoutOption("2 seconds"))
-            Assert.isTrue(Option.isSome(exit) && Exit.isFailure(exit.value), `${kind} did not end at budget ${budget}`)
+            assert.isTrue(Option.isSome(exit) && Exit.isFailure(exit.value), `${kind} did not end at budget ${budget}`)
           }))
         }
       })
@@ -867,22 +866,22 @@ describe("PgConnection in-process server", () => {
               yield* connection.interrupt
             }
 
-            Assert.strictEquals(streams.length, path === "cancel" ? 2 : 1)
+            assert.strictEqual(streams.length, path === "cancel" ? 2 : 1)
             const stream = streams[path === "cancel" ? 1 : 0]
-            Assert.equals(stream.writes[0], sslRequest)
+            assert.deepStrictEqual(stream.writes[0], sslRequest)
             if (path === "cancel") {
-              Assert.equals(stream.writes[1], cancelRequest)
+              assert.deepStrictEqual(stream.writes[1], cancelRequest)
             } else {
-              Assert.strictEquals(stream.writes[1].readInt32BE(4), 196608)
-              Assert.strictEquals(startupParameters(stream.writes[1]).get("user"), "test")
+              assert.strictEqual(stream.writes[1].readInt32BE(4), 196608)
+              assert.strictEqual(startupParameters(stream.writes[1]).get("user"), "test")
             }
             const options = tlsOptions.get(stream.socket)
-            Assert.defined(options)
-            Assert.strictEquals(options!.servername, servername)
+            assert.isDefined(options)
+            assert.strictEqual(options!.servername, servername)
             if (typeof config.ssl === "object") {
-              Assert.strictEquals(options!.rejectUnauthorized, config.ssl.rejectUnauthorized)
+              assert.strictEqual(options!.rejectUnauthorized, config.ssl.rejectUnauthorized)
             } else {
-              Assert.notStrictEquals(options!.rejectUnauthorized, false)
+              assert.notStrictEqual(options!.rejectUnauthorized, false)
             }
           }))
       })
@@ -912,10 +911,10 @@ describe("PgConnection in-process server", () => {
           stream: () => socket
         })
 
-        Assert.strictEquals(writes.length, 1)
-        Assert.strictEquals(writes[0].readInt32BE(4), 196608)
-        Assert.strictEquals(startupParameters(writes[0]).get("user"), "test")
-        Assert.isUndefined(tlsOptions.get(socket))
+        assert.strictEqual(writes.length, 1)
+        assert.strictEqual(writes[0].readInt32BE(4), 196608)
+        assert.strictEqual(startupParameters(writes[0]).get("user"), "test")
+        assert.isUndefined(tlsOptions.get(socket))
       })
   )
 
@@ -937,10 +936,10 @@ describe("PgConnection in-process server", () => {
           stream: () => socket
         }))
 
-        Assert.equals(writes, [Buffer.concat([int32(8), int32(80877103)])])
-        Assert.strictEquals(error.reason._tag, "ConnectionError")
-        Assert.strictEquals(error.reason.message, "PgConnection: Server refused TLS")
-        Assert.isTrue(socket.destroyed)
+        assert.deepStrictEqual(writes, [Buffer.concat([int32(8), int32(80877103)])])
+        assert.strictEqual(error.reason._tag, "ConnectionError")
+        assert.strictEqual(error.reason.message, "PgConnection: Server refused TLS")
+        assert.isTrue(socket.destroyed)
       })
   )
 
@@ -957,12 +956,12 @@ describe("PgConnection in-process server", () => {
           }
         })
 
-        Assert.strictEquals(connections, 1)
-        Assert.strictEquals(stream.writes.length, 2)
-        Assert.equals(stream.writes[0], sslRequest)
-        Assert.strictEquals(stream.writes[1].readInt32BE(4), 196608)
-        Assert.strictEquals(startupParameters(stream.writes[1]).get("user"), "test")
-        Assert.isUndefined(tlsOptions.get(stream.socket))
+        assert.strictEqual(connections, 1)
+        assert.strictEqual(stream.writes.length, 2)
+        assert.deepStrictEqual(stream.writes[0], sslRequest)
+        assert.strictEqual(stream.writes[1].readInt32BE(4), 196608)
+        assert.strictEqual(startupParameters(stream.writes[1]).get("user"), "test")
+        assert.isUndefined(tlsOptions.get(stream.socket))
       }))
 
     it.effect.each(["prefer", "allow"])(
@@ -980,13 +979,13 @@ describe("PgConnection in-process server", () => {
           })
           yield* connection.interrupt
 
-          Assert.strictEquals(streams.length, 2)
-          Assert.isUndefined(tlsOptions.get(streams[0].socket))
-          Assert.equals(streams[0].writes[0], sslRequest)
-          Assert.strictEquals(streams[0].writes[1].readInt32BE(4), 196608)
-          Assert.equals(streams[1].writes, [sslRequest, cancelRequest])
-          Assert.isUndefined(tlsOptions.get(streams[1].socket))
-          Assert.isTrue(streams[1].socket.destroyed)
+          assert.strictEqual(streams.length, 2)
+          assert.isUndefined(tlsOptions.get(streams[0].socket))
+          assert.deepStrictEqual(streams[0].writes[0], sslRequest)
+          assert.strictEqual(streams[0].writes[1].readInt32BE(4), 196608)
+          assert.deepStrictEqual(streams[1].writes, [sslRequest, cancelRequest])
+          assert.isUndefined(tlsOptions.get(streams[1].socket))
+          assert.isTrue(streams[1].socket.destroyed)
         })
     )
 
@@ -1006,11 +1005,11 @@ describe("PgConnection in-process server", () => {
           })
           yield* connection.interrupt
 
-          Assert.strictEquals(streams.length, 2)
-          Assert.defined(tlsOptions.get(streams[0].socket))
-          Assert.equals(streams[1].writes, [sslRequest])
-          Assert.isUndefined(tlsOptions.get(streams[1].socket))
-          Assert.isTrue(streams[1].socket.destroyed)
+          assert.strictEqual(streams.length, 2)
+          assert.isDefined(tlsOptions.get(streams[0].socket))
+          assert.deepStrictEqual(streams[1].writes, [sslRequest])
+          assert.isUndefined(tlsOptions.get(streams[1].socket))
+          assert.isTrue(streams[1].socket.destroyed)
         })
     )
 
@@ -1026,11 +1025,11 @@ describe("PgConnection in-process server", () => {
               stream: () => stream.socket
             }))
 
-            Assert.equals(stream.writes, [sslRequest])
-            Assert.strictEquals(error.reason._tag, "ConnectionError")
-            Assert.strictEquals(error.reason.message, "PgConnection: Server refused TLS")
-            Assert.isUndefined(tlsOptions.get(stream.socket))
-            Assert.isTrue(stream.socket.destroyed)
+            assert.deepStrictEqual(stream.writes, [sslRequest])
+            assert.strictEqual(error.reason._tag, "ConnectionError")
+            assert.strictEqual(error.reason.message, "PgConnection: Server refused TLS")
+            assert.isUndefined(tlsOptions.get(stream.socket))
+            assert.isTrue(stream.socket.destroyed)
           })
       )
     }
@@ -1055,10 +1054,10 @@ describe("PgConnection in-process server", () => {
         ssl: true
       }))
 
-      Assert.strictEquals(error.reason._tag, "ConnectionError")
-      Assert.strictEquals(error.reason.message, "PgConnection: Failed to negotiate TLS")
-      Assert.instanceOf(error.reason.cause, Error)
-      Assert.strictEquals(error.reason.cause.message, "TLS is disabled by the proxy")
+      assert.strictEqual(error.reason._tag, "ConnectionError")
+      assert.strictEqual(error.reason.message, "PgConnection: Failed to negotiate TLS")
+      assert.instanceOf(error.reason.cause, Error)
+      assert.strictEqual(error.reason.cause.message, "TLS is disabled by the proxy")
     })))
 
   it.live("rejects SCRAM authentication without server verification", () =>
@@ -1080,8 +1079,8 @@ describe("PgConnection in-process server", () => {
         password: Redacted.make("secret")
       }))
 
-      Assert.strictEquals(error.reason._tag, "AuthenticationError")
-      Assert.strictEquals(error.reason.message, "PgConnection: SCRAM exchange did not complete")
+      assert.strictEqual(error.reason._tag, "AuthenticationError")
+      assert.strictEqual(error.reason.message, "PgConnection: SCRAM exchange did not complete")
     })))
 
   it.live("rejects incomplete SCRAM when AuthenticationOk is omitted", () =>
@@ -1103,8 +1102,8 @@ describe("PgConnection in-process server", () => {
         password: Redacted.make("secret")
       }))
 
-      Assert.strictEquals(error.reason._tag, "AuthenticationError")
-      Assert.strictEquals(error.reason.message, "PgConnection: SCRAM exchange did not complete")
+      assert.strictEqual(error.reason._tag, "AuthenticationError")
+      assert.strictEqual(error.reason.message, "PgConnection: SCRAM exchange did not complete")
     })))
 
   it.live("lets URL query host and port override the authority", () =>
@@ -1121,7 +1120,7 @@ describe("PgConnection in-process server", () => {
         url: Redacted.make(`postgres://test@invalid.invalid:1/db?host=127.0.0.1&port=${port}`)
       })
 
-      Assert.strictEquals(connection.processId, 1234)
+      assert.strictEqual(connection.processId, 1234)
     })))
 
   it.effect("treats URL connect_timeout=0 as no timeout", () =>
@@ -1148,7 +1147,7 @@ describe("PgConnection in-process server", () => {
       sendReady!()
 
       const connection = yield* Fiber.join(fiber)
-      Assert.strictEquals(connection.processId, 1234)
+      assert.strictEqual(connection.processId, 1234)
     })))
 
   it.live("classifies startup SQLSTATE errors with the shared table", () =>
@@ -1172,9 +1171,9 @@ describe("PgConnection in-process server", () => {
         username: "test"
       }))
 
-      Assert.strictEquals(error.reason._tag, "UniqueViolation")
+      assert.strictEqual(error.reason._tag, "UniqueViolation")
       if (error.reason._tag === "UniqueViolation") {
-        Assert.strictEquals(error.reason.constraint, "users_email_key")
+        assert.strictEqual(error.reason.constraint, "users_email_key")
       }
     })))
 
@@ -1205,11 +1204,11 @@ describe("PgConnection in-process server", () => {
 
         const error = yield* Effect.flip(connection.query("SELECT pg_sleep(1)"))
 
-        Assert.strictEquals(error.reason._tag, "UnknownError")
-        Assert.strictEquals(error.reason.message, "PgConnection: Query failed")
-        Assert.instanceOf(error.reason.cause, Error)
-        Assert.strictEquals(error.reason.cause.message, "terminating connection due to transaction timeout")
-        Assert.strictEquals((error.reason.cause as { readonly code?: string }).code, "25P04")
+        assert.strictEqual(error.reason._tag, "UnknownError")
+        assert.strictEqual(error.reason.message, "PgConnection: Query failed")
+        assert.instanceOf(error.reason.cause, Error)
+        assert.strictEqual(error.reason.cause.message, "terminating connection due to transaction timeout")
+        assert.strictEqual((error.reason.cause as { readonly code?: string }).code, "25P04")
         yield* Effect.promise(() => closed)
       }))
   }
@@ -1233,7 +1232,7 @@ describe("PgConnection in-process server", () => {
       yield* Effect.scoped(PgConnection.make({ host: "127.0.0.1", port, username: "test" }))
       const message = yield* Effect.promise(() => terminated)
 
-      Assert.strictEquals(message.toString("hex"), "5800000004")
+      assert.strictEqual(message.toString("hex"), "5800000004")
     })))
 
   it.live("destroys the socket after Terminate when the peer withholds FIN", () =>
@@ -1282,11 +1281,11 @@ describe("PgConnection in-process server", () => {
 
       yield* Effect.scoped(PgConnection.make({ host: "127.0.0.1", port, username: "test" }))
       const message = yield* Effect.promise(() => terminated).pipe(Effect.timeout("2 seconds"))
-      Assert.strictEquals(message.toString("hex"), "5800000004")
+      assert.strictEqual(message.toString("hex"), "5800000004")
       // Stay below the backstop: a successful flush must retire the socket promptly.
       const close = yield* Effect.promise(() => closed).pipe(Effect.timeoutOption("500 millis"))
-      Assert.isSome(close, "client socket did not close after flushing Terminate")
-      Assert.isTrue(client.destroyed)
+      assert.isTrue(Option.isSome(close), "client socket did not close after flushing Terminate")
+      assert.isTrue(client.destroyed)
     }), { concurrent: false })
 
   it.live("authenticates with a cleartext password request", () =>
@@ -1310,8 +1309,8 @@ describe("PgConnection in-process server", () => {
         password: Redacted.make("secret")
       })
 
-      Assert.strictEquals(connection.processId, 1234)
-      Assert.strictEquals(password, "secret")
+      assert.strictEqual(connection.processId, 1234)
+      assert.strictEqual(password, "secret")
     })))
 
   it.live("resolves a password Effect for each connection", () =>
@@ -1338,8 +1337,8 @@ describe("PgConnection in-process server", () => {
       yield* Effect.scoped(acquire)
       yield* acquire
 
-      Assert.strictEquals(calls, 2)
-      Assert.equals(passwords, ["secret-1", "secret-2"])
+      assert.strictEqual(calls, 2)
+      assert.deepStrictEqual(passwords, ["secret-1", "secret-2"])
     }))
 
   it.live("authenticates with an MD5 password request", () =>
@@ -1363,8 +1362,8 @@ describe("PgConnection in-process server", () => {
         password: Redacted.make("secret")
       })
 
-      Assert.strictEquals(connection.processId, 1234)
-      Assert.strictEquals(password, "md5594f15006e55e17dff918116ee00778f")
+      assert.strictEqual(connection.processId, 1234)
+      assert.strictEqual(password, "md5594f15006e55e17dff918116ee00778f")
     })))
 
   it.live("uses a caller-supplied stream factory", () =>
@@ -1388,8 +1387,8 @@ describe("PgConnection in-process server", () => {
         }
       })
 
-      Assert.strictEquals(connection.processId, 1234)
-      Assert.strictEquals(streamCalls, 1)
+      assert.strictEqual(connection.processId, 1234)
+      assert.strictEqual(streamCalls, 1)
     })))
 
   it.live("derives a unix socket path from a slash-prefixed host", () =>
@@ -1404,7 +1403,7 @@ describe("PgConnection in-process server", () => {
 
       const connection = yield* PgConnection.make({ host: directory, username: "test" })
 
-      Assert.strictEquals(connection.processId, 1234)
+      assert.strictEqual(connection.processId, 1234)
     })))
 
   it.live("lets explicit fields override URL connection and startup values", () =>
@@ -1428,10 +1427,10 @@ describe("PgConnection in-process server", () => {
         applicationName: "explicit-app"
       })
 
-      Assert.strictEquals(connection.processId, 1234)
-      Assert.strictEquals(parameters!.get("user"), "explicit-user")
-      Assert.strictEquals(parameters!.get("database"), "explicit-db")
-      Assert.strictEquals(parameters!.get("application_name"), "explicit-app")
-      Assert.strictEquals(parameters!.get("client_encoding"), "UTF8")
+      assert.strictEqual(connection.processId, 1234)
+      assert.strictEqual(parameters!.get("user"), "explicit-user")
+      assert.strictEqual(parameters!.get("database"), "explicit-db")
+      assert.strictEqual(parameters!.get("application_name"), "explicit-app")
+      assert.strictEqual(parameters!.get("client_encoding"), "UTF8")
     })))
 })

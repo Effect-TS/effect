@@ -1,10 +1,9 @@
 import { render, upsert } from "@effect/npm-promote/TrackingIssue"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
 import * as HttpClient from "effect/http/HttpClient"
 import * as HttpClientResponse from "effect/http/HttpClientResponse"
 import * as Redacted from "effect/Redacted"
-import { Assert } from "effect/testing"
 
 interface Issue {
   readonly number: number
@@ -59,8 +58,8 @@ describe("TrackingIssue", () => {
         Effect.provideService(HttpClient.HttpClient, githubClient(issues))
       )
 
-      Assert.strictEquals(result.number, 9774)
-      Assert.equals(
+      assert.strictEqual(result.number, 9774)
+      assert.deepStrictEqual(
         issues.filter((issue) => issue.state === "open").map((issue) => issue.number),
         [9774]
       )

@@ -1,4 +1,4 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import * as Cause from "effect/Cause"
 import * as Context from "effect/Context"
 import * as Duration from "effect/Duration"
@@ -19,7 +19,7 @@ import * as Option from "effect/Option"
 import * as RateLimiter from "effect/persistence/RateLimiter"
 import * as References from "effect/References"
 import * as Scheduler from "effect/Scheduler"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 import * as Tracer from "effect/Tracer"
 
 describe("HttpMiddleware", () => {
@@ -61,8 +61,8 @@ describe("HttpMiddleware", () => {
             })
           )
         )
-        Assert.strictEquals(response.headers.get("access-control-allow-origin"), "https://client.example")
-        Assert.strictEquals(response.headers.get("vary"), expected)
+        assert.strictEqual(response.headers.get("access-control-allow-origin"), "https://client.example")
+        assert.strictEqual(response.headers.get("vary"), expected)
       }))
 
     it.effect("preserves both Vary dimensions for preflight requests", () =>
@@ -84,7 +84,7 @@ describe("HttpMiddleware", () => {
           )
         )
         const vary = response.headers.get("vary")?.split(",").map((member) => member.trim().toLowerCase()).sort()
-        Assert.equals(vary, ["access-control-request-headers", "origin"])
+        assert.deepStrictEqual(vary, ["access-control-request-headers", "origin"])
       }))
 
     it.effect("varies by Origin when the request origin is rejected", () =>
@@ -101,7 +101,7 @@ describe("HttpMiddleware", () => {
             })
           )
         )
-        Assert.strictEquals(response.headers.get("vary"), "Origin")
+        assert.strictEqual(response.headers.get("vary"), "Origin")
       }))
 
     it.effect("preserves Vary when allowing all origins", () =>
@@ -118,8 +118,8 @@ describe("HttpMiddleware", () => {
             })
           )
         )
-        Assert.strictEquals(response.headers.get("access-control-allow-origin"), "*")
-        Assert.strictEquals(response.headers.get("vary"), "Accept-Language")
+        assert.strictEqual(response.headers.get("access-control-allow-origin"), "*")
+        assert.strictEqual(response.headers.get("vary"), "Accept-Language")
       }))
 
     it.effect.each(["GET", "OPTIONS"])(
@@ -132,9 +132,9 @@ describe("HttpMiddleware", () => {
             }))
           )
           const response = yield* Effect.promise(() => handler(new Request("http://localhost/", { method })))
-          Assert.isTrue(response.ok)
-          Assert.isNull(response.headers.get("access-control-allow-origin"))
-          Assert.strictEquals(response.headers.get("vary"), "Origin")
+          assert.isTrue(response.ok)
+          assert.isNull(response.headers.get("access-control-allow-origin"))
+          assert.strictEqual(response.headers.get("vary"), "Origin")
         })
     )
 
@@ -151,7 +151,7 @@ describe("HttpMiddleware", () => {
             })
           )
         )
-        Assert.strictEquals(response.headers.get("access-control-max-age"), "0")
+        assert.strictEqual(response.headers.get("access-control-max-age"), "0")
       }))
   })
 
@@ -181,8 +181,8 @@ describe("HttpMiddleware", () => {
           Effect.exit
         )
 
-        Assert.equals(exit, Exit.failCause(handlerCause))
-        Assert.equals(logs, [{ message: [], cause, status: 499 }])
+        assert.deepStrictEqual(exit, Exit.failCause(handlerCause))
+        assert.deepStrictEqual(logs, [{ message: [], cause, status: 499 }])
       }))
 
     it.effect("logs client aborts as sent responses with status 499", () =>
@@ -212,16 +212,16 @@ describe("HttpMiddleware", () => {
         controller.abort()
         const response = yield* Effect.promise(() => pending)
 
-        Assert.strictEquals(response.status, 499)
-        Assert.strictEquals(logs.length, 1)
-        Assert.equals(logs[0].annotations, {
+        assert.strictEqual(response.status, 499)
+        assert.strictEqual(logs.length, 1)
+        assert.deepStrictEqual(logs[0].annotations, {
           "http.method": "GET",
           "http.url": "/slow",
           "http.status": 499
         })
-        Assert.strictEquals(logs[0].level, "Info")
-        Assert.equals(logs[0].message, ["Sent HTTP response"])
-        Assert.equals(logs[0].cause, Cause.empty)
+        assert.strictEqual(logs[0].level, "Info")
+        assert.deepStrictEqual(logs[0].message, ["Sent HTTP response"])
+        assert.deepStrictEqual(logs[0].cause, Cause.empty)
       }))
 
     it.effect("annotates method, path, and status without query or hash", () =>
@@ -244,10 +244,10 @@ describe("HttpMiddleware", () => {
           Effect.provide(Logger.layer([logger]))
         )
 
-        Assert.strictEquals(annotations.length, 1)
-        Assert.strictEquals(annotations[0]?.["http.method"], "GET")
-        Assert.strictEquals(annotations[0]?.["http.url"], "/todos/1")
-        Assert.strictEquals(annotations[0]?.["http.status"], 204)
+        assert.strictEqual(annotations.length, 1)
+        assert.strictEqual(annotations[0]?.["http.method"], "GET")
+        assert.strictEqual(annotations[0]?.["http.url"], "/todos/1")
+        assert.strictEqual(annotations[0]?.["http.status"], 204)
       }))
 
     it.effect("uses a stable http.span log span name", () =>
@@ -267,26 +267,11 @@ describe("HttpMiddleware", () => {
         yield* loggedApp.pipe(Effect.provideService(HttpServerRequest.HttpServerRequest, request1))
         yield* loggedApp.pipe(Effect.provideService(HttpServerRequest.HttpServerRequest, request2))
 
-        Assert.equals(spans, [["http.span"], ["http.span"]])
+        assert.deepStrictEqual(spans, [["http.span"], ["http.span"]])
       }))
   })
 
   describe("tracer", () => {
-    const assertResponseFailure = Assert.helper((
-      exit: Exit.Exit<unknown, unknown>,
-      request: HttpServerRequest.HttpServerRequest,
-      response: HttpServerResponse.HttpServerResponse
-    ) => {
-      Assert.isExitFailure(exit)
-      Assert.strictEquals(exit.cause.reasons.length, 1)
-      const failure = Cause.findErrorOption(exit.cause)
-      Assert.isSome(failure)
-      Assert.instanceOf(failure.value, HttpServerError.HttpServerError)
-      Assert.instanceOf(failure.value.reason, HttpServerError.ResponseError)
-      Assert.strictEquals(failure.value.reason.request, request)
-      Assert.strictEquals(failure.value.reason.response, response)
-    })
-
     it.effect("restores ParentSpan and ends the span if interrupted before handler registration", () =>
       Effect.gen(function*() {
         const request = HttpServerRequest.fromWeb(new Request("http://localhost:3000/"))
@@ -336,12 +321,12 @@ describe("HttpMiddleware", () => {
           Effect.provideService(Scheduler.Scheduler, scheduler),
           Effect.forkChild({ startImmediately: true })
         )
-        Assert.isTrue(yielded)
+        assert.isTrue(yielded)
         child.interruptUnsafe()
         while (tasks.length > 0) tasks.shift()!()
         yield* Fiber.await(child)
-        Assert.strictEquals(observed, original)
-        Assert.strictEquals(span?.status._tag, "Ended")
+        assert.strictEqual(observed, original)
+        assert.strictEqual(span?.status._tag, "Ended")
       }))
 
     it.effect("restores the ParentSpan context identity", () => {
@@ -353,14 +338,14 @@ describe("HttpMiddleware", () => {
         yield* HttpMiddleware.tracer(
           Effect.withFiber((fiber) => {
             during = fiber.context
-            Assert.strictEquals(Context.getOrUndefined(fiber.context, Tracer.ParentSpan) !== undefined, true)
+            assert.strictEqual(Context.getOrUndefined(fiber.context, Tracer.ParentSpan) !== undefined, true)
             return Effect.succeed(HttpServerResponse.empty())
           })
         )
 
         const after = yield* Effect.withFiber((fiber) => Effect.succeed(fiber.context))
-        Assert.notStrictEquals(during, before)
-        Assert.strictEquals(after, before)
+        assert.notStrictEqual(during, before)
+        assert.strictEqual(after, before)
       }).pipe(Effect.provideService(HttpServerRequest.HttpServerRequest, request))
     })
 
@@ -398,17 +383,17 @@ describe("HttpMiddleware", () => {
         )
         yield* Effect.yieldNow
 
-        Assert.ok(serverSpan !== undefined)
-        Assert.strictEquals(serverSpan.sampled, true)
-        Assert.strictEquals(serverSpan.attributes.get("http.request.method"), "POST")
-        Assert.strictEquals(serverSpan.attributes.get("url.path"), "/todos/1")
-        Assert.strictEquals(serverSpan.attributes.get("url.query"), "foo=bar")
-        Assert.strictEquals(serverSpan.attributes.get("user_agent.original"), "test-agent")
-        Assert.isUndefined(serverSpan.attributes.get("http.request.header.x-request"))
-        Assert.isUndefined(serverSpan.attributes.get("http.request.header.x-request-secret"))
-        Assert.strictEquals(serverSpan.attributes.get("http.response.status_code"), 201)
-        Assert.isUndefined(serverSpan.attributes.get("http.response.header.x-response"))
-        Assert.isUndefined(serverSpan.attributes.get("http.response.header.x-response-secret"))
+        assert(serverSpan !== undefined)
+        assert.strictEqual(serverSpan.sampled, true)
+        assert.strictEqual(serverSpan.attributes.get("http.request.method"), "POST")
+        assert.strictEqual(serverSpan.attributes.get("url.path"), "/todos/1")
+        assert.strictEqual(serverSpan.attributes.get("url.query"), "foo=bar")
+        assert.strictEqual(serverSpan.attributes.get("user_agent.original"), "test-agent")
+        assert.strictEqual(serverSpan.attributes.get("http.request.header.x-request"), undefined)
+        assert.strictEqual(serverSpan.attributes.get("http.request.header.x-request-secret"), undefined)
+        assert.strictEqual(serverSpan.attributes.get("http.response.status_code"), 201)
+        assert.strictEqual(serverSpan.attributes.get("http.response.header.x-response"), undefined)
+        assert.strictEqual(serverSpan.attributes.get("http.response.header.x-response-secret"), undefined)
       }))
 
     it.effect("redacts sensitive query params in url attributes", () =>
@@ -434,10 +419,10 @@ describe("HttpMiddleware", () => {
         )
         yield* Effect.yieldNow
 
-        Assert.ok(serverSpan !== undefined)
-        Assert.strictEquals(serverSpan.attributes.get("url.full"), "http://localhost/todos?sig=REDACTED&foo=bar")
-        Assert.strictEquals(serverSpan.attributes.get("url.query"), "sig=REDACTED&foo=bar")
-        Assert.strictEquals(handlerUrl, "/todos?sig=sig-secret&foo=bar")
+        assert(serverSpan !== undefined)
+        assert.strictEqual(serverSpan.attributes.get("url.full"), "http://localhost/todos?sig=REDACTED&foo=bar")
+        assert.strictEqual(serverSpan.attributes.get("url.query"), "sig=REDACTED&foo=bar")
+        assert.strictEqual(handlerUrl, "/todos?sig=sig-secret&foo=bar")
       }))
 
     it.effect("skips attributes for unsampled spans", () =>
@@ -458,10 +443,10 @@ describe("HttpMiddleware", () => {
         )
         yield* Effect.yieldNow
 
-        Assert.ok(serverSpan !== undefined)
-        Assert.strictEquals(serverSpan.sampled, false)
-        Assert.strictEquals(serverSpan.attributes.size, 0)
-        Assert.strictEquals(serverSpan.status._tag, "Ended")
+        assert(serverSpan !== undefined)
+        assert.strictEqual(serverSpan.sampled, false)
+        assert.strictEqual(serverSpan.attributes.size, 0)
+        assert.strictEqual(serverSpan.status._tag, "Ended")
       }))
 
     it.effect("ends the span and restores the context when the app is interrupted", () =>
@@ -492,9 +477,9 @@ describe("HttpMiddleware", () => {
         yield* Fiber.interrupt(fiber)
         yield* Effect.yieldNow
 
-        Assert.strictEquals(spans.length, 1)
-        Assert.strictEquals(spans[0].status._tag, "Ended")
-        Assert.strictEquals(parentInFinalizer, undefined)
+        assert.strictEqual(spans.length, 1)
+        assert.strictEqual(spans[0].status._tag, "Ended")
+        assert.strictEqual(parentInFinalizer, undefined)
       }))
 
     it.effect("fails the span for a rendered 599 without changing the response", () =>
@@ -513,9 +498,16 @@ describe("HttpMiddleware", () => {
         )
         yield* Effect.yieldNow
 
-        Assert.strictEquals(result, response)
-        Assert.ok(serverSpan !== undefined && serverSpan.status._tag === "Ended")
-        assertResponseFailure(serverSpan.status.exit, request, response)
+        assert.strictEqual(result, response)
+        assert(serverSpan !== undefined && serverSpan.status._tag === "Ended")
+        assert.deepStrictEqual(
+          serverSpan.status.exit,
+          Exit.fail(
+            new HttpServerError.HttpServerError({
+              reason: new HttpServerError.ResponseError({ request, response })
+            })
+          )
+        )
       }))
 
     it("fails a native span without changing a returned 500 response", async () => {
@@ -533,12 +525,19 @@ describe("HttpMiddleware", () => {
               return response
             })).pipe(Effect.provideService(HttpServerRequest.HttpServerRequest, request))
           )
-          Assert.equals(exit, Exit.succeed(response))
-          Assert.ok(serverSpan !== undefined)
-          Assert.ok(serverSpan.status._tag === "Ended")
-          assertResponseFailure(serverSpan.status.exit, request, response)
+          assert.deepStrictEqual(exit, Exit.succeed(response))
+          assert(serverSpan !== undefined)
+          assert(serverSpan.status._tag === "Ended")
+          assert.deepStrictEqual(
+            serverSpan.status.exit,
+            Exit.fail(
+              new HttpServerError.HttpServerError({
+                reason: new HttpServerError.ResponseError({ request, response })
+              })
+            )
+          )
         }))
-        Assert.strictEquals(Error.stackTraceLimit, 37)
+        assert.strictEqual(Error.stackTraceLimit, 37)
       } finally {
         Error.stackTraceLimit = stackTraceLimit
       }
@@ -562,15 +561,15 @@ describe("HttpMiddleware", () => {
         )
         yield* Effect.yieldNow
 
-        Assert.ok(serverSpan !== undefined && serverSpan.status._tag === "Ended")
-        Assert.strictEquals(serverSpan.attributes.get("url.full"), "http://localhost/failure?token=REDACTED")
+        assert(serverSpan !== undefined && serverSpan.status._tag === "Ended")
+        assert.strictEqual(serverSpan.attributes.get("url.full"), "http://localhost/failure?token=REDACTED")
         const exit = serverSpan.status.exit
-        Assert.ok(Exit.isFailure(exit))
+        assert(Exit.isFailure(exit))
         const error = Cause.squash(exit.cause)
-        Assert.ok(error instanceof HttpServerError.HttpServerError)
+        assert(error instanceof HttpServerError.HttpServerError)
         // The message is path-only, so query values never reach exporters through it.
-        Assert.strictEquals(error.message, "ResponseError (500 GET /failure)")
-        Assert.strictEquals(error.request.url, "/failure?token=REDACTED")
+        assert.strictEqual(error.message, "ResponseError (500 GET /failure)")
+        assert.strictEqual(error.request.url, "/failure?token=REDACTED")
       }))
 
     it.effect("preserves the stream failure when the sent response is 500", () =>
@@ -601,12 +600,12 @@ describe("HttpMiddleware", () => {
         )
         yield* Effect.yieldNow
 
-        Assert.equals(exit, Exit.failCause(Cause.combine(Cause.fail(streamError), Cause.die(response))))
-        Assert.ok(serverSpan !== undefined)
-        Assert.strictEquals(serverSpan.attributes.get("http.response.status_code"), 500)
-        Assert.strictEquals(serverSpan.status._tag, "Ended")
+        assert.deepStrictEqual(exit, Exit.failCause(Cause.combine(Cause.fail(streamError), Cause.die(response))))
+        assert(serverSpan !== undefined)
+        assert.strictEqual(serverSpan.attributes.get("http.response.status_code"), 500)
+        assert.strictEqual(serverSpan.status._tag, "Ended")
         if (serverSpan.status._tag === "Ended") {
-          Assert.equals(serverSpan.status.exit, Exit.fail(streamError))
+          assert.deepStrictEqual(serverSpan.status.exit, Exit.fail(streamError))
         }
       }))
   })
@@ -663,7 +662,7 @@ describe("HttpMiddleware", () => {
       }
     ])("xForwardedHeaders $name", ({ expected, headers, peer }) =>
       Effect.gen(function*() {
-        Assert.equals(
+        assert.deepStrictEqual(
           yield* observe(HttpMiddleware.xForwardedHeaders({ trustedProxies }), peer, headers),
           expected
         )
@@ -675,7 +674,7 @@ describe("HttpMiddleware", () => {
         const inner = HttpMiddleware.xForwardedHeaders({
           trustedProxies: [IpNetwork.fromStringUnsafe("198.51.100.0/24")]
         })
-        Assert.equals(
+        assert.deepStrictEqual(
           yield* observe((app) => outer(inner(app)), "10.0.0.1", {
             "x-forwarded-for": "6.6.6.6, 198.51.100.7",
             "x-forwarded-host": "evil.test, b.test",
@@ -730,12 +729,12 @@ describe("HttpMiddleware", () => {
         yield* TestClock.adjust("600 millis")
         const rejected = yield* serve(app, "203.0.113.9", middleware)
 
-        Assert.equals([allowed, rejected].map(quotaHeaders), [
+        assert.deepStrictEqual([allowed, rejected].map(quotaHeaders), [
           [200, "1", "0", "60", undefined],
           [429, "1", "0", "60", "60"]
         ])
-        Assert.strictEquals(handled, 1)
-        Assert.strictEquals(yield* Effect.promise(() => HttpServerResponse.toWeb(rejected).text()), "slow down")
+        assert.strictEqual(handled, 1)
+        assert.strictEqual(yield* Effect.promise(() => HttpServerResponse.toWeb(rejected).text()), "slow down")
       }).pipe(Effect.provide(RateLimiter.layerStoreMemory)))
 
     it.effect("omits time headers when the window never resets", () =>
@@ -752,7 +751,7 @@ describe("HttpMiddleware", () => {
 
         const responses = [yield* serve(app, "203.0.113.9"), yield* serve(app, "203.0.113.9")]
 
-        Assert.equals(responses.map(quotaHeaders), [
+        assert.deepStrictEqual(responses.map(quotaHeaders), [
           [503, "1", "0", undefined, "120"],
           [429, "1", "0", undefined, undefined]
         ])
@@ -779,7 +778,7 @@ describe("HttpMiddleware", () => {
           Effect.flip
         )
 
-        Assert.strictEquals(error, storeError)
+        assert.strictEqual(error, storeError)
       }))
   })
 
@@ -799,8 +798,8 @@ describe("HttpMiddleware", () => {
 
     it.effect("exposes the request baggage to the handler", () =>
       Effect.gen(function*() {
-        Assert.strictEquals(yield* tenant({ baggage: "tenant=acme" }), "acme")
-        Assert.strictEquals(yield* tenant({}), "outer")
+        assert.strictEqual(yield* tenant({ baggage: "tenant=acme" }), "acme")
+        assert.strictEqual(yield* tenant({}), "outer")
       }))
   })
 })

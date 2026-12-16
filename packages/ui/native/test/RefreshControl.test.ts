@@ -1,10 +1,9 @@
 import { RefreshControl } from "@effect/ui-native/kit/RefreshControl"
 import * as Native from "@effect/ui-native/Native"
 import * as Schema from "effect/Schema"
-import { Assert } from "effect/testing"
 import * as Renderer from "effect/ui/Renderer"
 import * as UiSchema from "effect/ui/UiSchema"
-import { describe, it } from "vitest"
+import { assert, describe, it } from "vitest"
 import * as FakeFabric from "./utils/FakeFabric.ts"
 
 const Message = UiSchema.TaggedEnum({
@@ -60,20 +59,20 @@ const setup = (os: string) =>
 describe("RefreshControl", () => {
   it("wraps the scroll view on Android, taking its outer layout, and keeps refreshing controlled", async () => {
     const { fabric, find, printed, root, settle } = await setup("android")
-    Assert.strictEquals(
+    assert.strictEqual(
       printed(),
       "<RCTView><AndroidSwipeRefreshLayout><RCTScrollView><RCTScrollContentView></></></></>"
     )
     const control = () => find(FakeFabric.byName("AndroidSwipeRefreshLayout"))
     const scroll = find(FakeFabric.byName("RCTScrollView"))
-    Assert.equals(control().props, {
+    assert.deepStrictEqual(control().props, {
       flex: 1,
       margin: 4,
       refreshing: false,
       colors: ["processed red"],
       onRefresh: true
     })
-    Assert.equals(scroll.props, {
+    assert.deepStrictEqual(scroll.props, {
       overflow: "scroll",
       backgroundColor: "processed white",
       nestedScrollEnabled: false,
@@ -86,13 +85,13 @@ describe("RefreshControl", () => {
     const tag = control().tag
     fabric.emit(control(), "topRefresh", {})
     await settle()
-    Assert.strictEquals(control().props.position, "relative")
+    assert.strictEqual(control().props.position, "relative")
     root.send(Message.Loaded())
     await settle()
-    Assert.isFalse("position" in control().props)
+    assert.isFalse("position" in control().props)
     fabric.emit(control(), "topRefresh", {})
     await new Promise((resolve) => setTimeout(resolve, 10))
-    Assert.equals(fabric.commands, [
+    assert.deepStrictEqual(fabric.commands, [
       [tag, "setNativeRefreshing", [false]],
       [tag, "setNativeRefreshing", [false]]
     ])
@@ -100,12 +99,12 @@ describe("RefreshControl", () => {
     // A sole child with a new key is inserted before the old one is removed.
     root.send(Message.Rekeyed())
     await settle()
-    Assert.strictEquals(
+    assert.strictEqual(
       printed(),
       "<RCTView><AndroidSwipeRefreshLayout><RCTScrollView><RCTScrollContentView></></></></>"
     )
-    Assert.notStrictEquals(control().tag, tag)
-    Assert.equals(control().props, {
+    assert.notStrictEqual(control().tag, tag)
+    assert.deepStrictEqual(control().props, {
       flex: 1,
       margin: 4,
       refreshing: false,
@@ -115,13 +114,13 @@ describe("RefreshControl", () => {
 
     root.send(Message.Toggled())
     await settle()
-    Assert.strictEquals(
+    assert.strictEqual(
       printed(),
       "<RCTView><RCTScrollView><RCTScrollContentView></></></>"
     )
     const unwrapped = find(FakeFabric.byName("RCTScrollView"))
-    Assert.notStrictEquals(unwrapped.tag, scroll.tag)
-    Assert.equals(unwrapped.props, {
+    assert.notStrictEqual(unwrapped.tag, scroll.tag)
+    assert.deepStrictEqual(unwrapped.props, {
       overflow: "scroll",
       backgroundColor: "processed white",
       nestedScrollEnabled: false,
@@ -132,14 +131,14 @@ describe("RefreshControl", () => {
 
   it("puts a hidden view in the scroll view, before its content, on iOS", async () => {
     const { find, printed } = await setup("ios")
-    Assert.strictEquals(
+    assert.strictEqual(
       printed(),
       "<RCTView><RCTScrollView><PullToRefreshView></><RCTScrollContentView></></></>"
     )
-    Assert.strictEquals(
+    assert.strictEqual(
       find(FakeFabric.byName("PullToRefreshView")).props.position,
       "absolute"
     )
-    Assert.strictEquals(find(FakeFabric.byName("RCTScrollView")).props.margin, 4)
+    assert.strictEqual(find(FakeFabric.byName("RCTScrollView")).props.margin, 4)
   })
 })

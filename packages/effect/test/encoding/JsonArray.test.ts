@@ -1,7 +1,6 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Array as Arr, Channel, Effect, Schema, Stream } from "effect"
 import * as JsonArray from "effect/encoding/JsonArray"
-import { Assert } from "effect/testing"
 
 const decodeChunks = (chunks: ReadonlyArray<string>, options?: JsonArray.DecodeOptions) =>
   Stream.fromArrays(...chunks.map((chunk) => [chunk])).pipe(
@@ -34,13 +33,13 @@ describe("JsonArray", () => {
       const invalid = ["", "[1,]", "[1 2]", "[1true]", "[1", "[1]]", "[1]x", "[ 1]", "[\f1]"]
       for (const input of valid) {
         for (const chunks of splits(input)) {
-          Assert.equals(yield* decodeChunks(chunks), JSON.parse(input), JSON.stringify(chunks))
+          assert.deepStrictEqual(yield* decodeChunks(chunks), JSON.parse(input), JSON.stringify(chunks))
         }
       }
       for (const input of invalid) {
-        Assert.throws(() => JSON.parse(input))
+        assert.throws(() => JSON.parse(input))
         for (const chunks of splits(input)) {
-          Assert.strictEquals((yield* decodeError(chunks)).kind, "Syntax", JSON.stringify(chunks))
+          assert.strictEqual((yield* decodeError(chunks)).kind, "Syntax", JSON.stringify(chunks))
         }
       }
     }))
@@ -54,21 +53,21 @@ describe("JsonArray", () => {
           Stream.chunks,
           Stream.runCollect
         )
-        Assert.equals(chunks, [[1, 2], [3, 4]])
+        assert.deepStrictEqual(chunks, [[1, 2], [3, 4]])
       }))
 
     it.effect("strips a leading BOM", () =>
       Effect.gen(function*() {
-        Assert.equals(yield* decodeChunks(["\uFEFF", "[1]"]), [1])
+        assert.deepStrictEqual(yield* decodeChunks(["\uFEFF", "[1]"]), [1])
         const error = yield* decodeError(["[1,\uFEFF2]"])
-        Assert.strictEquals(error.kind, "Syntax")
+        assert.strictEqual(error.kind, "Syntax")
       }))
 
     it.effect("reports a UTF-16 offset across a chunk boundary", () =>
       Effect.gen(function*() {
         const error = yield* decodeError(["[\"😀\",", " {\"a\": x}]"])
-        Assert.equals([error.kind, error.offset], ["Syntax", 7])
-        Assert.instanceOf(error.cause, SyntaxError)
+        assert.deepStrictEqual([error.kind, error.offset], ["Syntax", 7])
+        assert.instanceOf(error.cause, SyntaxError)
       }))
 
     it.effect("selects an array through an RFC 6901 pointer", () =>
@@ -81,7 +80,7 @@ describe("JsonArray", () => {
           ["{\"x\": 1, \"x\": 2, \"a\": [1]}", "/a", [1]]
         ]
         for (const [text, pointer, expected] of cases) {
-          Assert.equals(yield* decodeChunks(text.split(""), { pointer }), expected)
+          assert.deepStrictEqual(yield* decodeChunks(text.split(""), { pointer }), expected)
         }
       }))
 
@@ -97,13 +96,13 @@ describe("JsonArray", () => {
             ["{\"a\": [1], \"x\": tru}", "/a", "Syntax"]
           ]
         ) {
-          Assert.strictEquals((yield* decodeError(text.split(""), { pointer })).kind, kind)
+          assert.strictEqual((yield* decodeError(text.split(""), { pointer })).kind, kind)
         }
       }))
 
     it.effect("bounds elements and off-path values without overflowing the stack", () =>
       Effect.gen(function*() {
-        Assert.equals(
+        assert.deepStrictEqual(
           yield* decodeChunks(["[[1], \"abc\"]"], {
             maxDepth: 1,
             maxElementSize: 5
@@ -119,19 +118,19 @@ describe("JsonArray", () => {
         ]
         for (const [text, options] of cases) {
           const error = yield* decodeError([text], options)
-          Assert.strictEquals(error.kind, "Limit")
+          assert.strictEqual(error.kind, "Limit")
           if (options.pointer) {
-            Assert.includes(error.message, "Value outside the selected array at \"/x\"")
+            assert.include(error.message, "Value outside the selected array at \"/x\"")
           }
         }
       }))
 
     it("rejects invalid options", () => {
-      Assert.throws(() => JsonArray.decodeString({ pointer: "a" }))
-      Assert.throws(() => JsonArray.decodeString({ pointer: "/a~2" }))
-      Assert.throws(() => JsonArray.decodeString({ maxDepth: -1 }))
-      Assert.throws(() => JsonArray.decodeString({ maxDepth: 1.5 }))
-      Assert.throws(() => JsonArray.decodeString({ maxElementSize: 0.5 }))
+      assert.throws(() => JsonArray.decodeString({ pointer: "a" }))
+      assert.throws(() => JsonArray.decodeString({ pointer: "/a~2" }))
+      assert.throws(() => JsonArray.decodeString({ maxDepth: -1 }))
+      assert.throws(() => JsonArray.decodeString({ maxDepth: 1.5 }))
+      assert.throws(() => JsonArray.decodeString({ maxElementSize: 0.5 }))
     })
 
     it.effect("passes through upstream failures and the done value", () =>
@@ -142,13 +141,13 @@ describe("JsonArray", () => {
           Stream.runCollect,
           Effect.flip
         )
-        Assert.strictEquals(error, "upstream")
+        assert.strictEqual(error, "upstream")
         const upstream = Channel.fromIterable((function*() {
           yield Arr.of("[1]")
           return "done"
         })())
         const done = yield* Channel.runDrain(Channel.pipeTo(upstream, JsonArray.decodeString()))
-        Assert.strictEquals(done, "done")
+        assert.strictEqual(done, "done")
       }))
   })
 
@@ -160,7 +159,7 @@ describe("JsonArray", () => {
           Stream.runCollect,
           Effect.flip
         )
-        Assert.strictEquals(error.kind, "Syntax")
+        assert.strictEqual(error.kind, "Syntax")
       }))
 
     it.effect("decodes UTF-8 split at every byte", () =>
@@ -171,7 +170,7 @@ describe("JsonArray", () => {
             Stream.pipeThroughChannel(JsonArray.decode()),
             Stream.runCollect
           )
-          Assert.equals(values, ["é", "😀", { "ключ": "値" }])
+          assert.deepStrictEqual(values, ["é", "😀", { "ключ": "値" }])
         }
       }))
   })
@@ -179,7 +178,7 @@ describe("JsonArray", () => {
   describe("encodeString", () => {
     it.effect("writes one JSON array", () =>
       Effect.gen(function*() {
-        Assert.strictEquals(
+        assert.strictEqual(
           yield* Stream.empty.pipe(Stream.pipeThroughChannel(JsonArray.encodeString()), Stream.mkString),
           "[]"
         )
@@ -188,7 +187,7 @@ describe("JsonArray", () => {
           Stream.pipeThroughChannel(JsonArray.encodeString()),
           Stream.runCollect
         )
-        Assert.equals(JSON.parse(chunks.join("")), [1, 2, 3])
+        assert.deepStrictEqual(JSON.parse(chunks.join("")), [1, 2, 3])
       }))
 
     it.effect("fails for values without a JSON representation", () =>
@@ -199,13 +198,13 @@ describe("JsonArray", () => {
             Stream.runCollect,
             Effect.flip
           )
-          Assert.isTrue(JsonArray.isJsonArrayError(error))
-          Assert.strictEquals(error.kind, "Encode")
-          Assert.isUndefined(error.offset)
+          assert.isTrue(JsonArray.isJsonArrayError(error))
+          assert.strictEqual(error.kind, "Encode")
+          assert.isUndefined(error.offset)
           if (typeof input === "bigint") {
-            Assert.instanceOf(error.cause, TypeError)
+            assert.instanceOf(error.cause, TypeError)
           } else {
-            Assert.isUndefined(error.cause)
+            assert.isUndefined(error.cause)
           }
         }
       }))
@@ -220,8 +219,8 @@ describe("JsonArray", () => {
           Stream.pipeThroughChannel(JsonArray.decodeSchema(Item)({ pointer: "/items" })),
           Stream.runCollect
         )
-        Assert.strictEquals(values[0].id, 1)
-        Assert.strictEquals(values[0].at.epochMilliseconds, Date.UTC(2024, 0, 1))
+        assert.strictEqual(values[0].id, 1)
+        assert.strictEqual(values[0].at.epochMilliseconds, Date.UTC(2024, 0, 1))
       }))
 
     it.effect("decodeSchemaString fails with a SchemaError", () =>
@@ -231,7 +230,7 @@ describe("JsonArray", () => {
           Stream.runCollect,
           Effect.flip
         )
-        Assert.isTrue(Schema.isSchemaError(error))
+        assert.isTrue(Schema.isSchemaError(error))
       }))
 
     it.effect("encodeSchema round trips through decodeSchema", () =>
@@ -241,13 +240,13 @@ describe("JsonArray", () => {
           Stream.pipeThroughChannel(JsonArray.encodeSchemaString(Item)()),
           Stream.mkString
         )
-        Assert.strictEquals(text, "[{\"id\":1,\"at\":\"2024-01-01T00:00:00.000Z\"}]")
+        assert.strictEqual(text, "[{\"id\":1,\"at\":\"2024-01-01T00:00:00.000Z\"}]")
         const values = yield* Stream.make(value).pipe(
           Stream.pipeThroughChannel(JsonArray.encodeSchema(Item)()),
           Stream.pipeThroughChannel(JsonArray.decodeSchema(Item)()),
           Stream.runCollect
         )
-        Assert.equals(values, [value])
+        assert.deepStrictEqual(values, [value])
       }))
   })
 })

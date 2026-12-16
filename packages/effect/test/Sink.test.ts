@@ -1,7 +1,15 @@
 import { describe, it } from "@effect/vitest"
+import {
+  assertExitFailure,
+  assertExitSuccess,
+  assertNone,
+  assertSome,
+  deepStrictEqual,
+  strictEqual
+} from "@effect/vitest/utils"
 import { Array, Cause, Deferred, Duration, Effect, Fiber, Option, Ref, Result, Sink, Stream } from "effect"
 import { constTrue, pipe } from "effect/Function"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 
 describe("Sink", () => {
   describe("constructors", () => {
@@ -9,7 +17,7 @@ describe("Sink", () => {
       Effect.gen(function*() {
         const sink = Sink.make<number>()(Stream.runSum)
         const exit = yield* Effect.exit(Stream.run(Stream.make(1, 2, 3), sink))
-        Assert.exitSuccess(exit, 6)
+        assertExitSuccess(exit, 6)
       }))
 
     it.effect("fromWritableStream - aborts instead of closing on upstream failure", () =>
@@ -34,9 +42,9 @@ describe("Sink", () => {
           Effect.exit
         )
 
-        Assert.exitFailure(exit, Cause.fail(error))
-        Assert.strictEquals(closes, 0)
-        Assert.equals(Cause.squash(abortReason as Cause.Cause<Error>), error)
+        assertExitFailure(exit, Cause.fail(error))
+        strictEqual(closes, 0)
+        deepStrictEqual(Cause.squash(abortReason as Cause.Cause<Error>), error)
       }))
 
     it.effect("fromWritableStream - pipeThrough aborts with the upstream failure", () =>
@@ -62,9 +70,9 @@ describe("Sink", () => {
           Effect.exit
         )
 
-        Assert.exitFailure(exit, Cause.fail(error))
-        Assert.strictEquals(closes, 0)
-        Assert.equals(abortReason, Cause.fail(error))
+        assertExitFailure(exit, Cause.fail(error))
+        strictEqual(closes, 0)
+        deepStrictEqual(abortReason, Cause.fail(error))
       }))
 
     it.effect("fromWritableStream - aborts instead of closing on interruption", () =>
@@ -94,8 +102,8 @@ describe("Sink", () => {
         yield* Deferred.await(started)
         yield* Fiber.interrupt(fiber)
 
-        Assert.strictEquals(closes, 0)
-        Assert.strictEquals(abortReason === undefined, false)
+        strictEqual(closes, 0)
+        strictEqual(abortReason === undefined, false)
       }))
 
     it.effect("fromWritableStream - fails when the destination errors during an upstream read", () =>
@@ -126,10 +134,10 @@ describe("Sink", () => {
         controller.error(error)
         const exit = yield* Fiber.await(fiber)
 
-        Assert.exitFailure(exit, Cause.fail({ cause: error }))
-        Assert.strictEquals(cancels, 1)
-        Assert.strictEquals(readable.locked, false)
-        Assert.strictEquals(writable.locked, false)
+        assertExitFailure(exit, Cause.fail({ cause: error }))
+        strictEqual(cancels, 1)
+        strictEqual(readable.locked, false)
+        strictEqual(writable.locked, false)
       }))
   })
 
@@ -140,7 +148,7 @@ describe("Sink", () => {
           Stream.transduce(Sink.reduceWhile<number, number>(() => 0, constTrue, (x, y) => x + y)),
           Stream.runCollect
         )
-        Assert.equals(result, [0])
+        deepStrictEqual(result, [0])
       }))
 
     it.effect("termination in the middle", () =>
@@ -148,7 +156,7 @@ describe("Sink", () => {
         const result = yield* Stream.range(1, 9).pipe(
           Stream.run(Sink.reduceWhile<number, number>(() => 0, (n) => n <= 5, (x, y) => x + y))
         )
-        Assert.strictEquals(result, 6)
+        strictEqual(result, 6)
       }))
 
     it.effect("immediate termination", () =>
@@ -156,7 +164,7 @@ describe("Sink", () => {
         const result = yield* Stream.range(1, 9).pipe(
           Stream.run(Sink.reduceWhile<number, number>(() => 0, (n) => n <= -1, (x, y) => x + y))
         )
-        Assert.strictEquals(result, 0)
+        strictEqual(result, 0)
       }))
 
     it.effect("no termination", () =>
@@ -164,7 +172,7 @@ describe("Sink", () => {
         const result = yield* Stream.range(1, 9).pipe(
           Stream.run(Sink.reduceWhile<number, number>(() => 0, (n) => n <= 500, (x, y) => x + y))
         )
-        Assert.strictEquals(result, 45)
+        strictEqual(result, 45)
       }))
   })
 
@@ -175,7 +183,7 @@ describe("Sink", () => {
           Stream.run(Sink.reduceWhileArray(() => 0, constTrue, (count) => count + 1))
         )
 
-        Assert.strictEquals(result, 1, "the reducer must run once for each input array")
+        strictEqual(result, 1, "the reducer must run once for each input array")
       }))
   })
 
@@ -209,10 +217,10 @@ describe("Sink", () => {
         const result2 = yield* run(single)
         const result3 = yield* run(double)
         const result4 = yield* run(failed)
-        Assert.exitSuccess(result1, [[0], []])
-        Assert.exitSuccess(result2, [[30], [1]])
-        Assert.exitSuccess(result3, [[30], [1, 2]])
-        Assert.exitFailure(result4, Cause.fail("Ouch"))
+        assertExitSuccess(result1, [[0], []])
+        assertExitSuccess(result2, [[30], [1]])
+        assertExitSuccess(result3, [[30], [1, 2]])
+        assertExitFailure(result4, Cause.fail("Ouch"))
       }))
   })
 
@@ -225,7 +233,7 @@ describe("Sink", () => {
           Stream.runCollect,
           Effect.map(Array.reduce("", (s, n) => s + `${n}`))
         )
-        Assert.strictEquals(result1, result2)
+        strictEqual(result1, result2)
       }))
   })
 
@@ -236,7 +244,7 @@ describe("Sink", () => {
           Stream.make(1, 2, 3).pipe(
             Stream.run(Sink.foldUntil(() => 0, max, (count) => Effect.succeed(count + 1)))
           ))
-        Assert.equals(results, [0, 0, 0, 0, 1, 2])
+        deepStrictEqual(results, [0, 0, 0, 0, 1, 2])
       }))
 
     it.effect("zero normalized counts do not evaluate the upstream", () =>
@@ -251,10 +259,10 @@ describe("Sink", () => {
           (state: number) => Effect.succeed(state + 1)
         )
 
-        Assert.strictEquals(initializations, 0)
+        strictEqual(initializations, 0)
         const result = yield* Stream.fromEffect(Effect.die("upstream evaluated")).pipe(Stream.run(sink))
-        Assert.strictEquals(result, 42)
-        Assert.strictEquals(initializations, 1)
+        strictEqual(result, 42)
+        strictEqual(initializations, 1)
       }))
   })
 
@@ -263,7 +271,7 @@ describe("Sink", () => {
       Effect.gen(function*() {
         const values = Array.makeBy(200000, (i) => i)
         const result = yield* Stream.fromArray(values).pipe(Stream.run(Sink.collect<number>()))
-        Assert.equals(result, values)
+        deepStrictEqual(result, values)
       }))
   })
 
@@ -272,7 +280,7 @@ describe("Sink", () => {
       Effect.gen(function*() {
         const values = Array.makeBy(200000, (i) => i)
         const result = yield* Stream.fromArray(values).pipe(Stream.run(Sink.take<number>(values.length)))
-        Assert.equals(result, values)
+        deepStrictEqual(result, values)
       }))
 
     it.effect("normalizes the element count", () =>
@@ -282,7 +290,7 @@ describe("Sink", () => {
           Stream.make(1, 2, 3).pipe(Stream.run(Sink.take(-1))),
           Stream.make(1, 2, 3).pipe(Stream.run(Sink.take(1.9)))
         ])
-        Assert.equals(results, [[], [], [1]])
+        deepStrictEqual(results, [[], [], [1]])
       }))
 
     it.effect("respects the given limit", () =>
@@ -291,7 +299,7 @@ describe("Sink", () => {
           Stream.transduce(Sink.take<number>(3))
         )
         const result = yield* Stream.runCollect(stream)
-        Assert.equals(
+        deepStrictEqual(
           result,
           [[1, 2, 3], [4]]
         )
@@ -303,7 +311,7 @@ describe("Sink", () => {
           Stream.transduce(Sink.take<number>(4))
         )
         const result = yield* Stream.runCollect(stream)
-        Assert.equals(
+        deepStrictEqual(
           result,
           [[1, 2, 3, 4], []]
         )
@@ -315,7 +323,7 @@ describe("Sink", () => {
           Stream.transduce(Sink.take<number>(3))
         )
         const result = yield* Stream.runCollect(stream)
-        Assert.equals(result, [[]])
+        deepStrictEqual(result, [[]])
       }))
   })
 
@@ -325,7 +333,7 @@ describe("Sink", () => {
         const result = yield* Stream.make(1, 2, 3, 4).pipe(
           Stream.run(Sink.takeWhile((n) => n < 3))
         )
-        Assert.equals(result, [1, 2])
+        deepStrictEqual(result, [1, 2])
       }))
 
     it.effect("takeWhileFilter", () =>
@@ -333,7 +341,7 @@ describe("Sink", () => {
         const result = yield* Stream.make(1, 2, 3, 4).pipe(
           Stream.run(Sink.takeWhileFilter((n) => n < 3 ? Result.succeed(n * 2) : Result.failVoid))
         )
-        Assert.equals(result, [2, 4])
+        deepStrictEqual(result, [2, 4])
       }))
 
     it.effect("takeWhileFilter consumes the first failing input", () =>
@@ -342,7 +350,7 @@ describe("Sink", () => {
           Stream.transduce(Sink.takeWhileFilter((n) => n < 3 ? Result.succeed(n) : Result.failVoid)),
           Stream.runCollect
         )
-        Assert.equals(result, [[1, 2], [], []])
+        deepStrictEqual(result, [[1, 2], [], []])
       }))
 
     it.effect("takeWhileEffect", () =>
@@ -350,7 +358,7 @@ describe("Sink", () => {
         const result = yield* Stream.make(1, 2, 3, 4).pipe(
           Stream.run(Sink.takeWhileEffect((n) => Effect.succeed(n < 3)))
         )
-        Assert.equals(result, [1, 2])
+        deepStrictEqual(result, [1, 2])
       }))
 
     it.effect("takeWhileFilterEffect", () =>
@@ -358,7 +366,7 @@ describe("Sink", () => {
         const result = yield* Stream.make(1, 2, 3, 4).pipe(
           Stream.run(Sink.takeWhileFilterEffect((n) => Effect.succeed(n < 3 ? Result.succeed(n + 1) : Result.failVoid)))
         )
-        Assert.equals(result, [2, 3])
+        deepStrictEqual(result, [2, 3])
       }))
 
     it.effect("takeWhileFilterEffect consumes the first failing input", () =>
@@ -369,7 +377,7 @@ describe("Sink", () => {
           ),
           Stream.runCollect
         )
-        Assert.equals(result, [[1, 2], [], []])
+        deepStrictEqual(result, [[1, 2], [], []])
       }))
   })
 
@@ -382,7 +390,7 @@ describe("Sink", () => {
           Stream.take(2),
           Stream.runCollect
         )
-        Assert.equals(result, [[1, 2], [3, 4]])
+        deepStrictEqual(result, [[1, 2], [3, 4]])
       }))
 
     it.effect("takeUntilEffect preserves leftovers and stops at the match", () =>
@@ -401,8 +409,8 @@ describe("Sink", () => {
             Stream.take(2),
             Stream.runCollect
           )
-          Assert.equals(result, [[1, 2], [3, 4]])
-          Assert.equals(inputs, [1, 2, 3, 4])
+          deepStrictEqual(result, [[1, 2], [3, 4]])
+          deepStrictEqual(inputs, [1, 2, 3, 4])
         }
       }))
   })
@@ -420,7 +428,7 @@ describe("Sink", () => {
           )
         )
 
-        Assert.strictEquals(Duration.toMillis(duration), 100)
+        strictEqual(Duration.toMillis(duration), 100)
       }))
   })
 
@@ -432,21 +440,21 @@ describe("Sink", () => {
           Sink.flatMap(() => Sink.collect<number>())
         )
         const result = yield* Stream.fromArrays([1, 2, 3], [4, 5]).pipe(Stream.run(sink))
-        Assert.equals(result, [2, 3, 4, 5], "pending leftovers should be preserved")
+        deepStrictEqual(result, [2, 3, 4, 5], "pending leftovers should be preserved")
       }))
 
     it.effect("flatMap - empty input", () =>
       Effect.gen(function*() {
         const sink = pipe(Sink.head<number>(), Sink.flatMap(Sink.succeed))
         const result = yield* pipe(Stream.empty, Stream.run(sink))
-        Assert.isNone(result)
+        assertNone(result)
       }))
 
     it.effect("flatMap - non-empty input", () =>
       Effect.gen(function*() {
         const sink = pipe(Sink.head<number>(), Sink.flatMap(Sink.succeed))
         const result = yield* pipe(Stream.make(1, 2, 3), Stream.run(sink))
-        Assert.some(result, 1)
+        assertSome(result, 1)
       }))
 
     it.effect("flatMap - with leftovers", () =>
@@ -467,8 +475,8 @@ describe("Sink", () => {
           )
         )
         const [option, count] = yield* pipe(Stream.fromArrays(...chunks), Stream.run(sink))
-        Assert.equals(option, Array.head(Array.flatten(chunks)))
-        Assert.strictEquals(
+        deepStrictEqual(option, Array.head(Array.flatten(chunks)))
+        strictEqual(
           count + Option.match(option, {
             onNone: () => 0,
             onSome: () => 1

@@ -1,14 +1,17 @@
 import { describe, it } from "@effect/vitest"
+import { deepStrictEqual, strictEqual, throws } from "@effect/vitest/utils"
 import * as JsonPatch from "effect/JsonPatch"
 import type * as Schema from "effect/Schema"
-import { Assert } from "effect/testing"
 
 const expectMessage = (f: () => unknown, includes: string) => {
-  Assert.includes(Assert.throws(f, Error).message, includes)
+  throws(f, (e) => {
+    if (e instanceof Error && e.message.includes(includes)) return undefined
+    throw e
+  })
 }
 
 const expectAppliesTo = (patch: JsonPatch.JsonPatch, oldValue: Schema.Json, newValue: Schema.Json) => {
-  Assert.equals(JsonPatch.apply(patch, oldValue), newValue)
+  deepStrictEqual(JsonPatch.apply(patch, oldValue), newValue)
 }
 
 describe("JsonPatch", () => {
@@ -24,7 +27,7 @@ describe("JsonPatch", () => {
           { a: 1 }
         ]
         for (const v of cases) {
-          Assert.equals(JsonPatch.get(v, v), [])
+          deepStrictEqual(JsonPatch.get(v, v), [])
         }
       })
 
@@ -36,21 +39,21 @@ describe("JsonPatch", () => {
           [null, 42]
         ]
         for (const [from, to] of cases) {
-          Assert.equals(JsonPatch.get(from, to), [{ op: "replace", path: "", value: to }])
+          deepStrictEqual(JsonPatch.get(from, to), [{ op: "replace", path: "", value: to }])
         }
       })
 
       it("emits a root replace for type changes", () => {
-        Assert.equals(JsonPatch.get(1, "string"), [{ op: "replace", path: "", value: "string" }])
-        Assert.equals(JsonPatch.get([1, 2], { a: 1 }), [{ op: "replace", path: "", value: { a: 1 } }])
-        Assert.equals(JsonPatch.get({ a: 1 }, [1, 2]), [{ op: "replace", path: "", value: [1, 2] }])
+        deepStrictEqual(JsonPatch.get(1, "string"), [{ op: "replace", path: "", value: "string" }])
+        deepStrictEqual(JsonPatch.get([1, 2], { a: 1 }), [{ op: "replace", path: "", value: { a: 1 } }])
+        deepStrictEqual(JsonPatch.get({ a: 1 }, [1, 2]), [{ op: "replace", path: "", value: [1, 2] }])
       })
     })
 
     describe("arrays", () => {
       it("adds new elements (append semantics)", () => {
-        Assert.equals(JsonPatch.get([1, 2], [1, 2, 3]), [{ op: "add", path: "/2", value: 3 }])
-        Assert.equals(JsonPatch.get([], [1, 2, 3]), [
+        deepStrictEqual(JsonPatch.get([1, 2], [1, 2, 3]), [{ op: "add", path: "/2", value: 3 }])
+        deepStrictEqual(JsonPatch.get([], [1, 2, 3]), [
           { op: "add", path: "/0", value: 1 },
           { op: "add", path: "/1", value: 2 },
           { op: "add", path: "/2", value: 3 }
@@ -58,29 +61,29 @@ describe("JsonPatch", () => {
       })
 
       it("removes elements in descending index order (no index shifting)", () => {
-        Assert.equals(JsonPatch.get([1, 2, 3], [1, 2]), [{ op: "remove", path: "/2" }])
+        deepStrictEqual(JsonPatch.get([1, 2, 3], [1, 2]), [{ op: "remove", path: "/2" }])
 
         const patch = JsonPatch.get([0, 1, 2, 3, 4, 5], [0, 1, 3])
         const removeIdx = patch
           .filter((op) => op.op === "remove")
           .map((op) => Number(op.path.slice(1)))
 
-        Assert.equals(removeIdx, [...removeIdx].sort((a, b) => b - a))
+        deepStrictEqual(removeIdx, [...removeIdx].sort((a, b) => b - a))
         expectAppliesTo(patch, [0, 1, 2, 3, 4, 5], [0, 1, 3])
       })
 
       it("replaces modified elements", () => {
-        Assert.equals(JsonPatch.get([1, 2, 3], [1, 4, 3]), [{ op: "replace", path: "/1", value: 4 }])
+        deepStrictEqual(JsonPatch.get([1, 2, 3], [1, 4, 3]), [{ op: "replace", path: "/1", value: 4 }])
       })
 
       it("handles mixed operations", () => {
-        Assert.equals(JsonPatch.get([1, 2, 3], [1, 4, 5, 6]), [
+        deepStrictEqual(JsonPatch.get([1, 2, 3], [1, 4, 5, 6]), [
           { op: "replace", path: "/1", value: 4 },
           { op: "replace", path: "/2", value: 5 },
           { op: "add", path: "/3", value: 6 }
         ])
 
-        Assert.equals(JsonPatch.get([1, 2, 3, 4], [1, 5]), [
+        deepStrictEqual(JsonPatch.get([1, 2, 3, 4], [1, 5]), [
           { op: "replace", path: "/1", value: 5 },
           { op: "remove", path: "/3" },
           { op: "remove", path: "/2" }
@@ -88,11 +91,11 @@ describe("JsonPatch", () => {
       })
 
       it("supports nested arrays", () => {
-        Assert.equals(JsonPatch.get([[1, 2], [3, 4]], [[1, 2], [3, 5]]), [
+        deepStrictEqual(JsonPatch.get([[1, 2], [3, 4]], [[1, 2], [3, 5]]), [
           { op: "replace", path: "/1/1", value: 5 }
         ])
 
-        Assert.equals(JsonPatch.get([[1, 2]], [[1, 2], [3, 4]]), [
+        deepStrictEqual(JsonPatch.get([[1, 2]], [[1, 2], [3, 4]]), [
           { op: "add", path: "/1", value: [3, 4] }
         ])
       })
@@ -101,7 +104,7 @@ describe("JsonPatch", () => {
     describe("objects", () => {
       it("uses stable key order for deterministic patches", () => {
         const patch = JsonPatch.get({ b: 1, a: 1 }, { a: 2, b: 2 })
-        Assert.equals(
+        deepStrictEqual(
           patch.filter((op) => op.op === "replace").map((op) => op.path),
           ["/a", "/b"]
         )
@@ -109,13 +112,13 @@ describe("JsonPatch", () => {
       })
 
       it("adds / removes / replaces properties", () => {
-        Assert.equals(JsonPatch.get({ a: 1 }, { a: 1, b: 2 }), [{ op: "add", path: "/b", value: 2 }])
-        Assert.equals(JsonPatch.get({ a: 1, b: 2 }, { a: 1 }), [{ op: "remove", path: "/b" }])
-        Assert.equals(JsonPatch.get({ a: 1, b: 2 }, { a: 1, b: 3 }), [{ op: "replace", path: "/b", value: 3 }])
+        deepStrictEqual(JsonPatch.get({ a: 1 }, { a: 1, b: 2 }), [{ op: "add", path: "/b", value: 2 }])
+        deepStrictEqual(JsonPatch.get({ a: 1, b: 2 }, { a: 1 }), [{ op: "remove", path: "/b" }])
+        deepStrictEqual(JsonPatch.get({ a: 1, b: 2 }, { a: 1, b: 3 }), [{ op: "replace", path: "/b", value: 3 }])
       })
 
       it("removes properties in sorted key order", () => {
-        Assert.equals(JsonPatch.get({ a: 1, b: 2, c: 3 }, {}), [
+        deepStrictEqual(JsonPatch.get({ a: 1, b: 2, c: 3 }, {}), [
           { op: "remove", path: "/a" },
           { op: "remove", path: "/b" },
           { op: "remove", path: "/c" }
@@ -123,7 +126,7 @@ describe("JsonPatch", () => {
       })
 
       it("handles mixed object operations", () => {
-        Assert.equals(JsonPatch.get({ a: 1, b: 2 }, { a: 1, c: 3, d: 4 }), [
+        deepStrictEqual(JsonPatch.get({ a: 1, b: 2 }, { a: 1, c: 3, d: 4 }), [
           { op: "remove", path: "/b" },
           { op: "add", path: "/c", value: 3 },
           { op: "add", path: "/d", value: 4 }
@@ -131,35 +134,35 @@ describe("JsonPatch", () => {
       })
 
       it("supports nested objects", () => {
-        Assert.equals(JsonPatch.get({ a: { b: 1 } }, { a: { b: 2 } }), [
+        deepStrictEqual(JsonPatch.get({ a: { b: 1 } }, { a: { b: 2 } }), [
           { op: "replace", path: "/a/b", value: 2 }
         ])
-        Assert.equals(JsonPatch.get({ a: { b: 1 } }, { a: { b: 1, c: 2 } }), [
+        deepStrictEqual(JsonPatch.get({ a: { b: 1 } }, { a: { b: 1, c: 2 } }), [
           { op: "add", path: "/a/c", value: 2 }
         ])
-        Assert.equals(JsonPatch.get({ a: { b: 1, c: 2 } }, { a: { b: 1 } }), [
+        deepStrictEqual(JsonPatch.get({ a: { b: 1, c: 2 } }, { a: { b: 1 } }), [
           { op: "remove", path: "/a/c" }
         ])
       })
 
       describe("JSON Pointer escaping in keys", () => {
         it("escapes '/' as '~1' and '~' as '~0'", () => {
-          Assert.equals(JsonPatch.get({ "a/b": 1 }, { "a/b": 2 }), [
+          deepStrictEqual(JsonPatch.get({ "a/b": 1 }, { "a/b": 2 }), [
             { op: "replace", path: "/a~1b", value: 2 }
           ])
-          Assert.equals(JsonPatch.get({ "a~b": 1 }, { "a~b": 2 }), [
+          deepStrictEqual(JsonPatch.get({ "a~b": 1 }, { "a~b": 2 }), [
             { op: "replace", path: "/a~0b", value: 2 }
           ])
         })
 
         it("represents a literal key '~1' as token '~01'", () => {
-          Assert.equals(JsonPatch.get({}, { "~1": 0 }), [
+          deepStrictEqual(JsonPatch.get({}, { "~1": 0 }), [
             { op: "add", path: "/~01", value: 0 }
           ])
         })
 
         it("does not confuse '~01' with '/' (unescape order)", () => {
-          Assert.equals(JsonPatch.get({ "a~1b": 1 }, { "a~1b": 2 }), [
+          deepStrictEqual(JsonPatch.get({ "a~1b": 1 }, { "a~1b": 2 }), [
             { op: "replace", path: "/a~01b", value: 2 }
           ])
         })
@@ -168,7 +171,7 @@ describe("JsonPatch", () => {
           const oldValue = JSON.parse(`{"__proto__":{"value":1}}`)
           const newValue = JSON.parse(`{"__proto__":{"value":2}}`)
 
-          Assert.equals(JsonPatch.get(oldValue, newValue), [
+          deepStrictEqual(JsonPatch.get(oldValue, newValue), [
             { op: "replace", path: "/__proto__/value", value: 2 }
           ])
         })
@@ -195,7 +198,7 @@ describe("JsonPatch", () => {
         }
 
         const patch = JsonPatch.get(oldValue, newValue)
-        Assert.equals(patch, [
+        deepStrictEqual(patch, [
           { op: "replace", path: "/metadata/version", value: 2 },
           { op: "add", path: "/users/0/tags/1", value: "moderator" },
           { op: "add", path: "/users/2", value: { id: 3, name: "Charlie", tags: [] } }
@@ -212,34 +215,34 @@ describe("JsonPatch", () => {
         const originalArray = [...oldArray]
 
         JsonPatch.get(oldArray, newArray)
-        Assert.equals(oldArray, originalArray)
+        deepStrictEqual(oldArray, originalArray)
 
         const oldObject = { a: 1, b: 2 }
         const newObject = { a: 1, b: 3, c: 4 }
         const originalObject = { ...oldObject }
 
         JsonPatch.get(oldObject, newObject)
-        Assert.equals(oldObject, originalObject)
+        deepStrictEqual(oldObject, originalObject)
       })
 
       it("returns empty array for identical references", () => {
         const value = { a: 1, b: [2, 3] }
         const patch = JsonPatch.get(value, value)
-        Assert.equals(patch, [])
+        deepStrictEqual(patch, [])
       })
     })
 
     describe("empty structures", () => {
       it("handles empty array to empty array", () => {
-        Assert.equals(JsonPatch.get([], []), [])
+        deepStrictEqual(JsonPatch.get([], []), [])
       })
 
       it("handles empty object to empty object", () => {
-        Assert.equals(JsonPatch.get({}, {}), [])
+        deepStrictEqual(JsonPatch.get({}, {}), [])
       })
 
       it("handles empty array to non-empty array", () => {
-        Assert.equals(JsonPatch.get([], [1, 2]), [
+        deepStrictEqual(JsonPatch.get([], [1, 2]), [
           { op: "add", path: "/0", value: 1 },
           { op: "add", path: "/1", value: 2 }
         ])
@@ -247,12 +250,12 @@ describe("JsonPatch", () => {
 
       it("handles non-empty array to empty array", () => {
         const patch = JsonPatch.get([1, 2], [])
-        Assert.equals(patch, [{ op: "remove", path: "/1" }, { op: "remove", path: "/0" }])
+        deepStrictEqual(patch, [{ op: "remove", path: "/1" }, { op: "remove", path: "/0" }])
         expectAppliesTo(patch, [1, 2], [])
       })
 
       it("handles empty object to non-empty object", () => {
-        Assert.equals(JsonPatch.get({}, { a: 1, b: 2 }), [
+        deepStrictEqual(JsonPatch.get({}, { a: 1, b: 2 }), [
           { op: "add", path: "/a", value: 1 },
           { op: "add", path: "/b", value: 2 }
         ])
@@ -260,7 +263,7 @@ describe("JsonPatch", () => {
 
       it("handles non-empty object to empty object", () => {
         const patch = JsonPatch.get({ a: 1, b: 2 }, {})
-        Assert.equals(patch, [
+        deepStrictEqual(patch, [
           { op: "remove", path: "/a" },
           { op: "remove", path: "/b" }
         ])
@@ -275,55 +278,55 @@ describe("JsonPatch", () => {
         const value3 = value1
 
         const patch1 = JsonPatch.get(value1, value2)
-        Assert.equals(patch1, [])
+        deepStrictEqual(patch1, [])
         expectAppliesTo(patch1, value1, value2)
 
-        Assert.equals(JsonPatch.get(value1, value3), [])
+        deepStrictEqual(JsonPatch.get(value1, value3), [])
       })
 
       it("returns empty patch for structurally equal but different objects", () => {
         const value1 = { a: 1, b: { c: 2 } }
         const value2 = { a: 1, b: { c: 2 } }
-        Assert.equals(JsonPatch.get(value1, value2), [])
+        deepStrictEqual(JsonPatch.get(value1, value2), [])
       })
 
       it("emits the property replace for structurally different objects", () => {
         const value1 = { a: 1 }
         const value2 = { a: 2 }
         const patch = JsonPatch.get(value1, value2)
-        Assert.equals(patch.length > 0, true)
+        deepStrictEqual(patch.length > 0, true)
         expectAppliesTo(patch, value1, value2)
       })
 
       it("returns empty patch for same array reference", () => {
         const arr = [1, 2, 3]
-        Assert.equals(JsonPatch.get(arr, arr), [])
+        deepStrictEqual(JsonPatch.get(arr, arr), [])
       })
 
       it("returns empty patch for same object reference", () => {
         const obj = { a: 1, b: 2 }
-        Assert.equals(JsonPatch.get(obj, obj), [])
+        deepStrictEqual(JsonPatch.get(obj, obj), [])
       })
     })
 
     describe("edge cases", () => {
       it("handles single-element arrays", () => {
-        Assert.equals(JsonPatch.get([1], [2]), [{ op: "replace", path: "/0", value: 2 }])
-        Assert.equals(JsonPatch.get([1], []), [{ op: "remove", path: "/0" }])
-        Assert.equals(JsonPatch.get([], [1]), [{ op: "add", path: "/0", value: 1 }])
+        deepStrictEqual(JsonPatch.get([1], [2]), [{ op: "replace", path: "/0", value: 2 }])
+        deepStrictEqual(JsonPatch.get([1], []), [{ op: "remove", path: "/0" }])
+        deepStrictEqual(JsonPatch.get([], [1]), [{ op: "add", path: "/0", value: 1 }])
       })
 
       it("handles single-property objects", () => {
-        Assert.equals(JsonPatch.get({ a: 1 }, { a: 2 }), [{ op: "replace", path: "/a", value: 2 }])
-        Assert.equals(JsonPatch.get({ a: 1 }, {}), [{ op: "remove", path: "/a" }])
-        Assert.equals(JsonPatch.get({}, { a: 1 }), [{ op: "add", path: "/a", value: 1 }])
+        deepStrictEqual(JsonPatch.get({ a: 1 }, { a: 2 }), [{ op: "replace", path: "/a", value: 2 }])
+        deepStrictEqual(JsonPatch.get({ a: 1 }, {}), [{ op: "remove", path: "/a" }])
+        deepStrictEqual(JsonPatch.get({}, { a: 1 }), [{ op: "add", path: "/a", value: 1 }])
       })
 
       it("handles array index 0 operations", () => {
-        Assert.equals(JsonPatch.get([1, 2, 3], [0, 2, 3]), [{ op: "replace", path: "/0", value: 0 }])
+        deepStrictEqual(JsonPatch.get([1, 2, 3], [0, 2, 3]), [{ op: "replace", path: "/0", value: 0 }])
         const patch = JsonPatch.get([1, 2, 3], [2, 3])
         expectAppliesTo(patch, [1, 2, 3], [2, 3])
-        Assert.equals(patch, [
+        deepStrictEqual(patch, [
           { op: "replace", path: "/0", value: 2 },
           { op: "replace", path: "/1", value: 3 },
           { op: "remove", path: "/2" }
@@ -331,8 +334,8 @@ describe("JsonPatch", () => {
       })
 
       it("handles operations at last array index", () => {
-        Assert.equals(JsonPatch.get([1, 2, 3], [1, 2, 4]), [{ op: "replace", path: "/2", value: 4 }])
-        Assert.equals(JsonPatch.get([1, 2, 3], [1, 2]), [{ op: "remove", path: "/2" }])
+        deepStrictEqual(JsonPatch.get([1, 2, 3], [1, 2, 4]), [{ op: "replace", path: "/2", value: 4 }])
+        deepStrictEqual(JsonPatch.get([1, 2, 3], [1, 2]), [{ op: "remove", path: "/2" }])
       })
     })
 
@@ -391,7 +394,7 @@ describe("JsonPatch", () => {
   describe("apply", () => {
     describe("happy paths", () => {
       it("applies operations after a root replace", () => {
-        Assert.equals(
+        deepStrictEqual(
           JsonPatch.apply(
             [
               { op: "replace", path: "", value: {} },
@@ -404,41 +407,41 @@ describe("JsonPatch", () => {
       })
 
       it("replace", () => {
-        Assert.equals(JsonPatch.apply([{ op: "replace", path: "", value: 42 }], 1), 42)
+        deepStrictEqual(JsonPatch.apply([{ op: "replace", path: "", value: 42 }], 1), 42)
 
-        Assert.equals(
+        deepStrictEqual(
           JsonPatch.apply([{ op: "replace", path: "/a", value: 2 }], { a: 1 }),
           { a: 2 }
         )
 
-        Assert.equals(
+        deepStrictEqual(
           JsonPatch.apply([{ op: "replace", path: "/1", value: 20 }], [1, 2, 3]),
           [1, 20, 3]
         )
 
-        Assert.equals(
+        deepStrictEqual(
           JsonPatch.apply([{ op: "replace", path: "/a/b", value: 2 }], { a: { b: 1 } }),
           { a: { b: 2 } }
         )
       })
 
       it("add", () => {
-        Assert.equals(
+        deepStrictEqual(
           JsonPatch.apply([{ op: "add", path: "/b", value: 2 }], { a: 1 }),
           { a: 1, b: 2 }
         )
 
-        Assert.equals(
+        deepStrictEqual(
           JsonPatch.apply([{ op: "add", path: "/1", value: 10 }], [1, 2, 3]),
           [1, 10, 2, 3]
         )
 
-        Assert.equals(
+        deepStrictEqual(
           JsonPatch.apply([{ op: "add", path: "/-", value: 4 }], [1, 2, 3]),
           [1, 2, 3, 4]
         )
 
-        Assert.equals(
+        deepStrictEqual(
           JsonPatch.apply([{ op: "add", path: "/users/0/tags/-", value: "admin" }], {
             users: [{ id: 1, tags: [] }]
           }),
@@ -447,24 +450,24 @@ describe("JsonPatch", () => {
       })
 
       it("remove", () => {
-        Assert.equals(
+        deepStrictEqual(
           JsonPatch.apply([{ op: "remove", path: "/a" }], { a: 1, b: 2 }),
           { b: 2 }
         )
 
-        Assert.equals(
+        deepStrictEqual(
           JsonPatch.apply([{ op: "remove", path: "/1" }], [1, 2, 3]),
           [1, 3]
         )
 
-        Assert.equals(
+        deepStrictEqual(
           JsonPatch.apply([{ op: "remove", path: "/a/b" }], { a: { b: 1, c: 2 } }),
           { a: { c: 2 } }
         )
       })
 
       it("applies multiple operations in sequence", () => {
-        Assert.equals(
+        deepStrictEqual(
           JsonPatch.apply(
             [
               { op: "add", path: "/c", value: 3 },
@@ -480,31 +483,31 @@ describe("JsonPatch", () => {
 
     describe("JSON Pointer decoding", () => {
       it("decodes '~1' as '/' and '~0' as '~'", () => {
-        Assert.equals(
+        deepStrictEqual(
           JsonPatch.apply([{ op: "replace", path: "/a~1b", value: 2 }], { "a/b": 1 }),
           { "a/b": 2 }
         )
 
-        Assert.equals(
+        deepStrictEqual(
           JsonPatch.apply([{ op: "add", path: "/a~0b", value: 1 }], {}),
           { "a~b": 1 }
         )
 
-        Assert.equals(
+        deepStrictEqual(
           JsonPatch.apply([{ op: "add", path: "/path~1to~0key", value: "value" }], {}),
           { "path/to~key": "value" }
         )
       })
 
       it("decodes '~01' as a literal '~1' (unescape order)", () => {
-        Assert.equals(
+        deepStrictEqual(
           JsonPatch.apply([{ op: "add", path: "/a~01b", value: 1 }], {}),
           { "a~1b": 1 }
         )
       })
 
       it("addresses a literal key '~1' via token '~01'", () => {
-        Assert.equals(
+        deepStrictEqual(
           JsonPatch.apply([{ op: "add", path: "/~01", value: 0 }], {}),
           { "~1": 0 }
         )
@@ -649,13 +652,13 @@ describe("JsonPatch", () => {
         const originalCopy = { a: 1, b: [2, 3] }
 
         JsonPatch.apply([{ op: "replace", path: "/a", value: 10 }], original)
-        Assert.equals(original, originalCopy)
+        deepStrictEqual(original, originalCopy)
 
         const originalArray = [1, 2, 3]
         const originalArrayCopy = [1, 2, 3]
 
         JsonPatch.apply([{ op: "add", path: "/1", value: 99 }], originalArray)
-        Assert.equals(originalArray, originalArrayCopy)
+        deepStrictEqual(originalArray, originalArrayCopy)
       })
 
       it("does not mutate patch array", () => {
@@ -663,7 +666,7 @@ describe("JsonPatch", () => {
         const patchCopy = JSON.parse(JSON.stringify(patch))
 
         JsonPatch.apply(patch, { a: 1 })
-        Assert.equals(patch, patchCopy)
+        deepStrictEqual(patch, patchCopy)
       })
 
       it("preserves references outside the modified path", () => {
@@ -671,8 +674,8 @@ describe("JsonPatch", () => {
         const original = { changed: { value: 1 }, unchanged }
         const result = JsonPatch.apply([{ op: "replace", path: "/changed/value", value: 2 }], original)
 
-        Assert.strictEquals((result as any).unchanged, unchanged)
-        Assert.equals(original, { changed: { value: 1 }, unchanged: { value: 1 } })
+        strictEqual((result as any).unchanged, unchanged)
+        deepStrictEqual(original, { changed: { value: 1 }, unchanged: { value: 1 } })
       })
 
       it("handles '__proto__' as an own data property", () => {
@@ -685,13 +688,13 @@ describe("JsonPatch", () => {
           original
         ) as any
 
-        Assert.strictEquals(Object.getPrototypeOf(result), Object.prototype)
-        Assert.strictEquals(Object.getPrototypeOf(result.nested), Object.prototype)
-        Assert.isTrue(Object.hasOwn(result, "__proto__"))
-        Assert.isTrue(Object.hasOwn(result.nested, "__proto__"))
-        Assert.equals(result.__proto__, { value: 3 })
-        Assert.equals(result.nested.__proto__, { value: 2 })
-        Assert.equals(original, JSON.parse(`{"nested":{"__proto__":{"value":1}}}`))
+        strictEqual(Object.getPrototypeOf(result), Object.prototype)
+        strictEqual(Object.getPrototypeOf(result.nested), Object.prototype)
+        strictEqual(Object.hasOwn(result, "__proto__"), true)
+        strictEqual(Object.hasOwn(result.nested, "__proto__"), true)
+        deepStrictEqual(result.__proto__, { value: 3 })
+        deepStrictEqual(result.nested.__proto__, { value: 2 })
+        deepStrictEqual(original, JSON.parse(`{"nested":{"__proto__":{"value":1}}}`))
       })
     })
 
@@ -699,20 +702,20 @@ describe("JsonPatch", () => {
       it("returns original reference for empty patch", () => {
         const doc = { a: 1, b: 2 }
         const result = JsonPatch.apply([], doc)
-        Assert.strictEquals(result, doc)
+        strictEqual(result, doc)
       })
 
       it("returns original reference for empty patch with arrays", () => {
         const arr = [1, 2, 3]
         const result = JsonPatch.apply([], arr)
-        Assert.strictEquals(result, arr)
+        strictEqual(result, arr)
       })
 
       it("returns original reference for empty patch with primitives", () => {
         const primitives: ReadonlyArray<Schema.Json> = [1, "hello", true, null]
         for (const value of primitives) {
           const result = JsonPatch.apply([], value)
-          Assert.strictEquals(result, value)
+          strictEqual(result, value)
         }
       })
     })
@@ -727,7 +730,7 @@ describe("JsonPatch", () => {
           ],
           {}
         )
-        Assert.equals(result, { new: { nested: { value: 2 } } })
+        deepStrictEqual(result, { new: { nested: { value: 2 } } })
       })
 
       it("applies operations on array paths created by earlier operations", () => {
@@ -740,7 +743,7 @@ describe("JsonPatch", () => {
           ],
           {}
         )
-        Assert.equals(result, { items: [10, 2] })
+        deepStrictEqual(result, { items: [10, 2] })
       })
 
       it("applies multiple operations on same path", () => {
@@ -752,7 +755,7 @@ describe("JsonPatch", () => {
           ],
           {}
         )
-        Assert.equals(result, { counter: 2 })
+        deepStrictEqual(result, { counter: 2 })
       })
 
       it("applies remove then add on same path", () => {
@@ -763,39 +766,39 @@ describe("JsonPatch", () => {
           ],
           { a: "old", b: 2 }
         )
-        Assert.equals(result, { a: "new", b: 2 })
+        deepStrictEqual(result, { a: "new", b: 2 })
       })
     })
 
     describe("edge cases", () => {
       it("handles operations on empty arrays", () => {
-        Assert.equals(
+        deepStrictEqual(
           JsonPatch.apply([{ op: "add", path: "/-", value: 1 }], []),
           [1]
         )
-        Assert.equals(
+        deepStrictEqual(
           JsonPatch.apply([{ op: "add", path: "/0", value: 1 }], []),
           [1]
         )
       })
 
       it("handles operations on empty objects", () => {
-        Assert.equals(
+        deepStrictEqual(
           JsonPatch.apply([{ op: "add", path: "/key", value: "value" }], {}),
           { key: "value" }
         )
       })
 
       it("handles array operations at index 0", () => {
-        Assert.equals(
+        deepStrictEqual(
           JsonPatch.apply([{ op: "replace", path: "/0", value: 10 }], [1, 2, 3]),
           [10, 2, 3]
         )
-        Assert.equals(
+        deepStrictEqual(
           JsonPatch.apply([{ op: "remove", path: "/0" }], [1, 2, 3]),
           [2, 3]
         )
-        Assert.equals(
+        deepStrictEqual(
           JsonPatch.apply([{ op: "add", path: "/0", value: 0 }], [1, 2, 3]),
           [0, 1, 2, 3]
         )
@@ -803,37 +806,37 @@ describe("JsonPatch", () => {
 
       it("handles array operations at last index", () => {
         const arr = [1, 2, 3]
-        Assert.equals(
+        deepStrictEqual(
           JsonPatch.apply([{ op: "replace", path: "/2", value: 30 }], arr),
           [1, 2, 30]
         )
-        Assert.equals(
+        deepStrictEqual(
           JsonPatch.apply([{ op: "remove", path: "/2" }], arr),
           [1, 2]
         )
       })
 
       it("handles single-element array operations", () => {
-        Assert.equals(
+        deepStrictEqual(
           JsonPatch.apply([{ op: "replace", path: "/0", value: 2 }], [1]),
           [2]
         )
-        Assert.equals(
+        deepStrictEqual(
           JsonPatch.apply([{ op: "remove", path: "/0" }], [1]),
           []
         )
-        Assert.equals(
+        deepStrictEqual(
           JsonPatch.apply([{ op: "add", path: "/0", value: 0 }], [1]),
           [0, 1]
         )
       })
 
       it("handles single-property object operations", () => {
-        Assert.equals(
+        deepStrictEqual(
           JsonPatch.apply([{ op: "replace", path: "/a", value: 2 }], { a: 1 }),
           { a: 2 }
         )
-        Assert.equals(
+        deepStrictEqual(
           JsonPatch.apply([{ op: "remove", path: "/a" }], { a: 1 }),
           {}
         )
@@ -842,7 +845,7 @@ describe("JsonPatch", () => {
 
     describe("root operations", () => {
       it("applies root add", () => {
-        Assert.equals(
+        deepStrictEqual(
           JsonPatch.apply([{ op: "add", path: "", value: { replacement: true } }], { old: true }),
           { replacement: true }
         )
@@ -857,19 +860,22 @@ describe("JsonPatch", () => {
           ],
           { old: "data" }
         )
-        Assert.equals(result, { a: 1, b: 2 })
+        deepStrictEqual(result, { a: 1, b: 2 })
       })
 
       it("applies root replace to different types", () => {
-        Assert.equals(
+        deepStrictEqual(
           JsonPatch.apply([{ op: "replace", path: "", value: [] }], { a: 1 }),
           []
         )
-        Assert.equals(
+        deepStrictEqual(
           JsonPatch.apply([{ op: "replace", path: "", value: "string" }], 42),
           "string"
         )
-        Assert.isNull(JsonPatch.apply([{ op: "replace", path: "", value: null }], true))
+        deepStrictEqual(
+          JsonPatch.apply([{ op: "replace", path: "", value: null }], true),
+          null
+        )
       })
     })
   })
@@ -1019,9 +1025,9 @@ describe("JsonPatch", () => {
 
       for (const value of identicalCases) {
         const patch = JsonPatch.get(value, value)
-        Assert.equals(patch, [])
+        deepStrictEqual(patch, [])
         const result = JsonPatch.apply(patch, value)
-        Assert.equals(result, value)
+        deepStrictEqual(result, value)
       }
     })
   })

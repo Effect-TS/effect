@@ -1,6 +1,6 @@
 import { describe, it } from "@effect/vitest"
-import type * as Result from "effect/Result"
-import { Assert } from "effect/testing"
+import { assertSuccess, assertTrue, deepStrictEqual, strictEqual } from "@effect/vitest/utils"
+import * as Result from "effect/Result"
 import * as TextDiff from "effect/TextDiff"
 import * as fc from "fast-check"
 
@@ -26,8 +26,8 @@ const isCanonical = (edits: ReadonlyArray<TextDiff.Edit<unknown>>): boolean =>
   )
 
 const assertTextDiffFailure = <A>(result: Result.Result<A, TextDiff.TextDiffError>) => {
-  Assert.isFailure(result)
-  Assert.isTrue(TextDiff.isTextDiffError(result.failure))
+  assertTrue(Result.isFailure(result))
+  assertTrue(TextDiff.isTextDiffError(result.failure))
 }
 
 const loneSurrogate = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
@@ -44,14 +44,14 @@ describe("TextDiff", () => {
     it("produces a canonical script that applies and inverts, minimal within maxEdits", () => {
       fc.assert(fc.property(smallArray, smallArray, fc.option(fc.nat(6)), (before, after, maxEdits) => {
         const edits = TextDiff.diff(before, after, maxEdits === null ? undefined : { maxEdits })
-        Assert.success(TextDiff.apply(before, edits), after)
-        Assert.success(TextDiff.apply(after, TextDiff.invert(edits)), before)
-        Assert.equals(TextDiff.invert(TextDiff.invert(edits)), edits)
-        Assert.isTrue(isCanonical(edits))
-        Assert.isTrue(isCanonical(TextDiff.invert(edits)))
+        assertSuccess(TextDiff.apply(before, edits), after)
+        assertSuccess(TextDiff.apply(after, TextDiff.invert(edits)), before)
+        deepStrictEqual(TextDiff.invert(TextDiff.invert(edits)), edits)
+        assertTrue(isCanonical(edits))
+        assertTrue(isCanonical(TextDiff.invert(edits)))
         const distance = before.length + after.length - 2 * lcsLength(before, after)
         if (maxEdits === null || distance <= maxEdits) {
-          Assert.strictEquals(cost(edits), distance)
+          strictEqual(cost(edits), distance)
         }
       }))
     })
@@ -72,11 +72,11 @@ describe("TextDiff", () => {
       for (const [before, after] of cases) {
         calls = 0
         const edits = diffCounted(before, after, { maxEdits })
-        Assert.isTrue(calls <= 2 * (before.length + after.length) * (maxEdits + 1))
-        Assert.success(TextDiff.apply(before, edits), after)
-        Assert.isTrue(isCanonical(edits))
+        assertTrue(calls <= 2 * (before.length + after.length) * (maxEdits + 1))
+        assertSuccess(TextDiff.apply(before, edits), after)
+        assertTrue(isCanonical(edits))
       }
-      Assert.equals(diffCounted(cases[0][0], cases[0][1], { maxEdits }), [
+      deepStrictEqual(diffCounted(cases[0][0], cases[0][1], { maxEdits }), [
         { _tag: "Delete", items: [0] },
         { _tag: "Insert", items: [2] },
         { _tag: "Equal", items: middle },
@@ -89,7 +89,7 @@ describe("TextDiff", () => {
       const heavyBefore = Array.from({ length: 100 }, (_, i) => `a${i}\n`)
       const heavyAfter = Array.from({ length: 100 }, (_, i) => `b${i}\n`)
       const shared = Array.from({ length: 50 }, (_, i) => `s${i}\n`)
-      Assert.equals(
+      deepStrictEqual(
         TextDiff.lines([...heavyBefore, ...shared, "x\n"].join(""), [...heavyAfter, ...shared, "y\n"].join(""), {
           maxEdits: 10
         }),
@@ -107,7 +107,7 @@ describe("TextDiff", () => {
   describe("diffWith", () => {
     it("matches with the equivalence and keeps items from before", () => {
       const diffById = TextDiff.diffWith<{ readonly id: number; readonly v: string }>((a, b) => a.id === b.id)
-      Assert.equals(diffById([{ id: 1, v: "old" }, { id: 2, v: "x" }], [{ id: 1, v: "new" }]), [
+      deepStrictEqual(diffById([{ id: 1, v: "old" }, { id: 2, v: "x" }], [{ id: 1, v: "new" }]), [
         { _tag: "Equal", items: [{ id: 1, v: "old" }] },
         { _tag: "Delete", items: [{ id: 2, v: "x" }] }
       ])
@@ -136,18 +136,18 @@ describe("TextDiff", () => {
     it("round-trips arbitrary text", () => {
       fc.assert(fc.property(text, text, (before, after) => {
         const edits = TextDiff.lines(before, after)
-        Assert.success(TextDiff.applyText(before, edits), after)
-        Assert.success(TextDiff.applyText(after, TextDiff.invert(edits)), before)
+        assertSuccess(TextDiff.applyText(before, edits), after)
+        assertSuccess(TextDiff.applyText(after, TextDiff.invert(edits)), before)
       }))
     })
 
     it("treats line terminators as content", () => {
-      Assert.equals(TextDiff.lines("a\nb\n", "a\r\nb\n"), [
+      deepStrictEqual(TextDiff.lines("a\nb\n", "a\r\nb\n"), [
         { _tag: "Delete", items: ["a\n"] },
         { _tag: "Insert", items: ["a\r\n"] },
         { _tag: "Equal", items: ["b\n"] }
       ])
-      Assert.equals(TextDiff.lines("a\nb", "a\nb\n"), [
+      deepStrictEqual(TextDiff.lines("a\nb", "a\nb\n"), [
         { _tag: "Equal", items: ["a\n"] },
         { _tag: "Delete", items: ["b"] },
         { _tag: "Insert", items: ["b\n"] }
@@ -159,15 +159,15 @@ describe("TextDiff", () => {
     it("round-trips arbitrary text without splitting surrogate pairs", () => {
       fc.assert(fc.property(text, text, (before, after) => {
         const edits = TextDiff.codePoints(before, after)
-        Assert.success(TextDiff.applyText(before, edits), after)
+        assertSuccess(TextDiff.applyText(before, edits), after)
         for (const edit of edits) {
-          Assert.isTrue(!loneSurrogate.test(edit.items.join("")))
+          assertTrue(!loneSurrogate.test(edit.items.join("")))
         }
       }))
     })
 
     it("splits combining marks from their base letter", () => {
-      Assert.equals(TextDiff.codePoints("e\u0301", "e"), [
+      deepStrictEqual(TextDiff.codePoints("e\u0301", "e"), [
         { _tag: "Equal", items: ["e"] },
         { _tag: "Delete", items: ["\u0301"] }
       ])
@@ -176,7 +176,7 @@ describe("TextDiff", () => {
 
   describe("hunks", () => {
     it("groups changes as diff -u does, with zero-based positions", () => {
-      Assert.equals(TextDiff.hunks(TextDiff.lines(base, replace({ 2: "two\n", 11: undefined })), { context: 1 }), [
+      deepStrictEqual(TextDiff.hunks(TextDiff.lines(base, replace({ 2: "two\n", 11: undefined })), { context: 1 }), [
         {
           beforeStart: 0,
           beforeLines: 3,
@@ -201,7 +201,7 @@ describe("TextDiff", () => {
           ]
         }
       ])
-      Assert.equals(TextDiff.hunks(TextDiff.lines(base, base)), [])
+      deepStrictEqual(TextDiff.hunks(TextDiff.lines(base, base)), [])
     })
 
     it("marks the differing ranges of lines changed one for one, with inline", () => {
@@ -215,7 +215,7 @@ describe("TextDiff", () => {
       ]
       for (const [before, after, expected] of cases) {
         const hunks = TextDiff.hunks(TextDiff.lines(before, after), { context: 0, inline: true })
-        Assert.equals(hunks.flatMap((hunk) => hunk.lines.map((line) => [line._tag, line.ranges])), expected)
+        deepStrictEqual(hunks.flatMap((hunk) => hunk.lines.map((line) => [line._tag, line.ranges])), expected)
       }
     })
   })
@@ -251,12 +251,12 @@ describe("TextDiff", () => {
         [base, base, ""]
       ]
       for (const [before, after, expected] of cases) {
-        Assert.strictEquals(TextDiff.unified(TextDiff.lines(before, after)), expected)
+        strictEqual(TextDiff.unified(TextDiff.lines(before, after)), expected)
       }
     })
 
     it("applies context and file names", () => {
-      Assert.strictEquals(
+      strictEqual(
         TextDiff.unified(TextDiff.lines("a\nb\nc\n", "a\nx\nc\n"), {
           context: 0,
           fromFile: "a/f.txt",

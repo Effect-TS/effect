@@ -1,10 +1,10 @@
+import { assert } from "@effect/vitest"
 import * as Equal from "effect/Equal"
 import * as Hash from "effect/Hash"
 import * as HashMap from "effect/HashMap"
 import * as Option from "effect/Option"
-import { Assert } from "effect/testing"
 import { Window } from "happy-dom"
-import { describe, it, vi } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 class Key implements Equal.Equal, Hash.Hash {
   constructor(readonly group: string) {}
@@ -39,8 +39,8 @@ describe("Equal.equals", () => {
     p.parent = a
     q.parent = b
 
-    Assert.isFalse(Equal.equals(a, b))
-    Assert.isFalse(Equal.equals(p, q))
+    expect(Equal.equals(a, b)).toBe(false)
+    expect(Equal.equals(p, q)).toBe(false)
   })
 
   describe("cyclic values", () => {
@@ -71,16 +71,16 @@ describe("Equal.equals", () => {
       const [, n2] = graph([{ v: 1, a: 1, b: 0 }, { v: 1, a: 0, b: 0 }])
       const [m0, m1] = graph([{ v: 1, a: 1, b: 1 }, { v: 1, a: 1, b: 0 }])
       Equal.equals(n2, m1)
-      Assert.isTrue(Equal.equals({ w: n2, k: 1 }, { w: m0, k: 1 }))
+      assert.isTrue(Equal.equals({ w: n2, k: 1 }, { w: m0, k: 1 }))
     })
 
     it("assumes cycles equal pair by pair", () => {
       const [loop] = graph([{ v: 0, a: 0, b: 0 }])
       const [, entry] = graph([{ v: 0, a: 0, b: 0 }, { v: 0, a: 0, b: 0 }])
-      Assert.isTrue(Equal.equals(loop, entry))
+      assert.isTrue(Equal.equals(loop, entry))
       const [, p1] = graph([{ v: 1, a: 0, b: 0 }, { v: 0, a: 0, b: 0 }])
       const [, q1] = graph([{ v: 1, a: 1, b: 0 }, { v: 0, a: 0, b: 0 }])
-      Assert.isFalse(Equal.equals(p1, q1))
+      assert.isFalse(Equal.equals(p1, q1))
     })
 
     it("keeps differently unrolled plain cycles consistent with Hash and HashMap", () => {
@@ -118,9 +118,9 @@ describe("Equal.equals", () => {
           const [a, b] = make()
           if (prehash === "left" || prehash === "both") Hash.hash(a)
           if (prehash === "right" || prehash === "both") Hash.hash(b)
-          Assert.isFalse(Equal.equals(a, b), prehash)
-          Assert.isFalse(Equal.equals(b, a), prehash)
-          Assert.isFalse(HashMap.has(HashMap.make([a, 1]), b), prehash)
+          assert.isFalse(Equal.equals(a, b), prehash)
+          assert.isFalse(Equal.equals(b, a), prehash)
+          assert.isFalse(HashMap.has(HashMap.make([a, 1]), b), prehash)
         }
       }
     })
@@ -165,7 +165,7 @@ describe("Equal.equals", () => {
           }
         }
       }
-      Assert.equals(disagreements, [])
+      assert.deepStrictEqual(disagreements, [])
     })
   })
 
@@ -173,28 +173,28 @@ describe("Equal.equals", () => {
     it("should return true for structurally identical objects (structural equality)", () => {
       const obj1 = { a: 1, b: 2 }
       const obj2 = { a: 1, b: 2 }
-      Assert.isTrue(Equal.equals(obj1, obj2))
+      expect(Equal.equals(obj1, obj2)).toBe(true)
     })
 
     it("should return true for same reference", () => {
       const obj = { a: 1, b: 2 }
-      Assert.isTrue(Equal.equals(obj, obj))
+      expect(Equal.equals(obj, obj)).toBe(true)
     })
 
     it("should return true for empty objects", () => {
-      Assert.isTrue(Equal.equals({}, {}))
+      expect(Equal.equals({}, {})).toBe(true)
     })
 
     it("should return false for objects with different values", () => {
       const obj1 = { a: 1, b: 2 }
       const obj2 = { a: 1, b: 3 }
-      Assert.isFalse(Equal.equals(obj1, obj2))
+      expect(Equal.equals(obj1, obj2)).toBe(false)
     })
 
     it("should return false for objects with different keys", () => {
       const obj1 = { a: 1, b: 2 }
       const obj2 = { a: 1, c: 2 }
-      Assert.isFalse(Equal.equals(obj1, obj2))
+      expect(Equal.equals(obj1, obj2)).toBe(false)
     })
 
     it("reads fresh plain objects once and avoids exponential traversal on shared acyclic graphs", () => {
@@ -211,16 +211,16 @@ describe("Equal.equals", () => {
         return { dag: node, tag }
       }
 
-      Assert.isTrue(Equal.equals(leaf(), leaf()))
-      Assert.strictEquals(reads, 2)
+      assert.isTrue(Equal.equals(leaf(), leaf()))
+      assert.strictEqual(reads, 2)
 
       reads = 0
-      Assert.isFalse(Equal.equals(dag(0), dag(1)))
-      Assert.strictEquals(reads, 2)
+      assert.isFalse(Equal.equals(dag(0), dag(1)))
+      assert.strictEqual(reads, 2)
 
       reads = 0
-      Assert.isTrue(Equal.equals(dag(0), dag(0)))
-      Assert.strictEquals(reads, 2)
+      assert.isTrue(Equal.equals(dag(0), dag(0)))
+      assert.strictEqual(reads, 2)
 
       reads = 0
       let a: unknown = leaf(), b1: unknown = leaf(), b2: unknown = leaf()
@@ -228,35 +228,35 @@ describe("Equal.equals", () => {
         a = { l: a, r: a }
         ;[b1, b2] = [{ l: b1, r: b2 }, { l: b2, r: b1 }]
       }
-      Assert.isTrue(Equal.equals(a, b1))
-      Assert.strictEquals(reads, 4)
+      assert.isTrue(Equal.equals(a, b1))
+      assert.strictEqual(reads, 4)
     })
 
     it("does not equate plain objects with built-ins that override constructor", () => {
       const record = { constructor: Object }
       const set = Object.assign(new Set(), record)
-      Assert.isFalse(Equal.equals(record, set))
-      Assert.isFalse(Equal.equals(set, record))
+      assert.isFalse(Equal.equals(record, set))
+      assert.isFalse(Equal.equals(set, record))
     })
 
     it("includes inherited properties on objects with custom plain prototypes", () => {
       const p1 = Object.create({ type: "p" })
       const p2 = Object.create({ type: "p" })
       const q = Object.create({ type: "q" })
-      Assert.isTrue(Equal.equals(p1, p2))
-      Assert.strictEquals(Hash.hash(p1), Hash.hash(p2))
-      Assert.isFalse(Equal.equals(p1, q))
-      Assert.isFalse(Equal.equals(p1, {}))
+      assert.isTrue(Equal.equals(p1, p2))
+      assert.strictEqual(Hash.hash(p1), Hash.hash(p2))
+      assert.isFalse(Equal.equals(p1, q))
+      assert.isFalse(Equal.equals(p1, {}))
     })
 
     // The protocol keys are strings, so data can carry them without implementing the protocols.
     it("should compare non-callable protocol keys as data", () => {
       for (const key of [Equal.symbol, Hash.symbol]) {
-        Assert.isTrue(Equal.equals({ [key]: "v1" }, { [key]: "v1" }), key)
-        Assert.isFalse(Equal.equals({ [key]: "v1" }, { [key]: "v2" }), key)
+        assert.isTrue(Equal.equals({ [key]: "v1" }, { [key]: "v1" }), key)
+        assert.isFalse(Equal.equals({ [key]: "v1" }, { [key]: "v2" }), key)
       }
-      Assert.isFalse(Equal.isEqual({ [Equal.symbol]: "v1" }))
-      Assert.isTrue(Equal.isEqual(new Key("a")))
+      assert.isFalse(Equal.isEqual({ [Equal.symbol]: "v1" }))
+      assert.isTrue(Equal.isEqual(new Key("a")))
     })
 
     describe("symbol properties", () => {
@@ -265,7 +265,7 @@ describe("Equal.equals", () => {
         const sym2 = Symbol("other")
         const obj1 = { [sym1]: 1, [sym2]: 2 }
         const obj2 = { [sym1]: 1, [sym2]: 2 }
-        Assert.isTrue(Equal.equals(obj1, obj2))
+        expect(Equal.equals(obj1, obj2)).toBe(true)
       })
 
       it("should return false for objects with different symbol keys", () => {
@@ -273,28 +273,28 @@ describe("Equal.equals", () => {
         const sym2 = Symbol("test") // Different symbol with same description
         const obj1 = { [sym1]: 1 }
         const obj2 = { [sym2]: 1 }
-        Assert.isFalse(Equal.equals(obj1, obj2))
+        expect(Equal.equals(obj1, obj2)).toBe(false)
       })
 
       it("should return false for objects with different symbol values", () => {
         const sym = Symbol("test")
         const obj1 = { [sym]: 1 }
         const obj2 = { [sym]: 2 }
-        Assert.isFalse(Equal.equals(obj1, obj2))
+        expect(Equal.equals(obj1, obj2)).toBe(false)
       })
 
       it("should return true for objects with mixed string and symbol keys", () => {
         const sym = Symbol("test")
         const obj1 = { a: 1, [sym]: 2 }
         const obj2 = { a: 1, [sym]: 2 }
-        Assert.isTrue(Equal.equals(obj1, obj2))
+        expect(Equal.equals(obj1, obj2)).toBe(true)
       })
 
       it("should return false when one object has symbol keys and the other doesn't", () => {
         const sym = Symbol("test")
         const obj1 = { a: 1, [sym]: 2 }
         const obj2 = { a: 1 }
-        Assert.isFalse(Equal.equals(obj1, obj2))
+        expect(Equal.equals(obj1, obj2)).toBe(false)
       })
 
       it("should consider non-enumerable symbol properties", () => {
@@ -311,7 +311,7 @@ describe("Equal.equals", () => {
         Object.defineProperty(obj1, sym2, { value: "hidden", enumerable: false })
         Object.defineProperty(obj2, sym2, { value: "hidden", enumerable: false })
 
-        Assert.isTrue(Equal.equals(obj1, obj2))
+        expect(Equal.equals(obj1, obj2)).toBe(true)
       })
 
       it("should consider non-enumerable symbol properties even when they differ", () => {
@@ -328,7 +328,7 @@ describe("Equal.equals", () => {
         Object.defineProperty(obj1, sym2, { value: "hidden1", enumerable: false })
         Object.defineProperty(obj2, sym2, { value: "hidden2", enumerable: false })
 
-        Assert.isFalse(Equal.equals(obj1, obj2))
+        expect(Equal.equals(obj1, obj2)).toBe(false)
       })
 
       it("should consider enumerable symbol properties even when string properties are the same", () => {
@@ -339,7 +339,7 @@ describe("Equal.equals", () => {
         obj1[sym] = "different"
         obj2[sym] = "values"
 
-        Assert.isFalse(Equal.equals(obj1, obj2))
+        expect(Equal.equals(obj1, obj2)).toBe(false)
       })
     })
 
@@ -351,7 +351,7 @@ describe("Equal.equals", () => {
         Object.defineProperty(obj1, "hidden", { value: "secret", enumerable: false })
         Object.defineProperty(obj2, "hidden", { value: "secret", enumerable: false })
 
-        Assert.isTrue(Equal.equals(obj1, obj2))
+        expect(Equal.equals(obj1, obj2)).toBe(true)
       })
 
       it("should consider non-enumerable string properties even when they differ", () => {
@@ -361,7 +361,7 @@ describe("Equal.equals", () => {
         Object.defineProperty(obj1, "hidden", { value: "secret1", enumerable: false })
         Object.defineProperty(obj2, "hidden", { value: "secret2", enumerable: false })
 
-        Assert.isFalse(Equal.equals(obj1, obj2))
+        expect(Equal.equals(obj1, obj2)).toBe(false)
       })
 
       it("should consider enumerable properties and non-enumerable ones", () => {
@@ -376,7 +376,7 @@ describe("Equal.equals", () => {
         Object.defineProperty(obj1, "hidden", { value: "secret1", enumerable: false })
         Object.defineProperty(obj2, "hidden", { value: "secret2", enumerable: false })
 
-        Assert.isFalse(Equal.equals(obj1, obj2))
+        expect(Equal.equals(obj1, obj2)).toBe(false)
       })
     })
 
@@ -387,8 +387,8 @@ describe("Equal.equals", () => {
         const obj1 = { [sym1]: 1, [sym2]: 2 }
         const obj2 = { [sym1]: 1, [sym2]: 2 }
 
-        Assert.strictEquals(Hash.hash(obj1), Hash.hash(obj2))
-        Assert.isTrue(Equal.equals(obj1, obj2))
+        expect(Hash.hash(obj1)).toBe(Hash.hash(obj2))
+        expect(Equal.equals(obj1, obj2)).toBe(true)
       })
 
       it("should produce different hash for symbols with different descriptions", () => {
@@ -397,8 +397,8 @@ describe("Equal.equals", () => {
         const obj1 = { [sym1]: 1 }
         const obj2 = { [sym2]: 1 }
 
-        Assert.notStrictEquals(Hash.hash(obj1), Hash.hash(obj2))
-        Assert.isFalse(Equal.equals(obj1, obj2))
+        expect(Hash.hash(obj1)).not.toBe(Hash.hash(obj2))
+        expect(Equal.equals(obj1, obj2)).toBe(false)
       })
 
       it("should produce different hash for objects with different symbol values", () => {
@@ -406,8 +406,8 @@ describe("Equal.equals", () => {
         const obj1 = { [sym]: 1 }
         const obj2 = { [sym]: 2 }
 
-        Assert.notStrictEquals(Hash.hash(obj1), Hash.hash(obj2))
-        Assert.isFalse(Equal.equals(obj1, obj2))
+        expect(Hash.hash(obj1)).not.toBe(Hash.hash(obj2))
+        expect(Equal.equals(obj1, obj2)).toBe(false)
       })
 
       it("should produce same hash for objects with mixed string and symbol keys", () => {
@@ -415,8 +415,8 @@ describe("Equal.equals", () => {
         const obj1 = { a: 1, [sym]: 2 }
         const obj2 = { a: 1, [sym]: 2 }
 
-        Assert.strictEquals(Hash.hash(obj1), Hash.hash(obj2))
-        Assert.isTrue(Equal.equals(obj1, obj2))
+        expect(Hash.hash(obj1)).toBe(Hash.hash(obj2))
+        expect(Equal.equals(obj1, obj2)).toBe(true)
       })
 
       it("should consider non-enumerable symbol properties in hash calculation", () => {
@@ -433,8 +433,8 @@ describe("Equal.equals", () => {
         Object.defineProperty(obj1, sym2, { value: "hidden1", enumerable: false })
         Object.defineProperty(obj2, sym2, { value: "hidden2", enumerable: false })
 
-        Assert.notStrictEquals(Hash.hash(obj1), Hash.hash(obj2))
-        Assert.isFalse(Equal.equals(obj1, obj2))
+        expect(Hash.hash(obj1)).not.toBe(Hash.hash(obj2))
+        expect(Equal.equals(obj1, obj2)).toBe(false)
       })
     })
   })
@@ -443,28 +443,28 @@ describe("Equal.equals", () => {
     it("should return true for structurally identical arrays (structural equality)", () => {
       const arr1 = [1, 2, 3]
       const arr2 = [1, 2, 3]
-      Assert.isTrue(Equal.equals(arr1, arr2))
+      expect(Equal.equals(arr1, arr2)).toBe(true)
     })
 
     it("should return true for same reference", () => {
       const arr = [1, 2, 3]
-      Assert.isTrue(Equal.equals(arr, arr))
+      expect(Equal.equals(arr, arr)).toBe(true)
     })
 
     it("should return true for empty arrays", () => {
-      Assert.isTrue(Equal.equals([], []))
+      expect(Equal.equals([], [])).toBe(true)
     })
 
     it("should return false for arrays with different elements", () => {
       const arr1 = [1, 2, 3]
       const arr2 = [1, 2, 4]
-      Assert.isFalse(Equal.equals(arr1, arr2))
+      expect(Equal.equals(arr1, arr2)).toBe(false)
     })
 
     it("should return false for arrays with different lengths", () => {
       const arr1 = [1, 2, 3]
       const arr2 = [1, 2]
-      Assert.isFalse(Equal.equals(arr1, arr2))
+      expect(Equal.equals(arr1, arr2)).toBe(false)
     })
 
     it("compares arrays by index consistently while keeping Hash.array iterable-based", () => {
@@ -473,10 +473,10 @@ describe("Equal.equals", () => {
           yield 2
         }
       })
-      Assert.isTrue(Equal.equals(a, [1]))
-      Assert.strictEquals(Hash.hash(a), Hash.hash([1]))
-      Assert.isTrue(Equal.equals(a, [1]))
-      Assert.strictEquals(Hash.array(a), Hash.array([...a]))
+      assert.isTrue(Equal.equals(a, [1]))
+      assert.strictEqual(Hash.hash(a), Hash.hash([1]))
+      assert.isTrue(Equal.equals(a, [1]))
+      assert.strictEqual(Hash.array(a), Hash.array([...a]))
     })
 
     it("distinguishes sparse array holes from explicit undefined elements", () => {
@@ -485,33 +485,33 @@ describe("Equal.equals", () => {
         delete arr[1]
         return arr
       }
-      Assert.isFalse(Equal.equals(sparse(), [1, undefined, 3]))
-      Assert.isTrue(Equal.equals(sparse(), sparse()))
-      Assert.strictEquals(Hash.hash(sparse()), Hash.hash(sparse()))
+      assert.isFalse(Equal.equals(sparse(), [1, undefined, 3]))
+      assert.isTrue(Equal.equals(sparse(), sparse()))
+      assert.strictEqual(Hash.hash(sparse()), Hash.hash(sparse()))
     })
   })
 
   describe("primitives", () => {
     it("should work correctly for numbers", () => {
-      Assert.isTrue(Equal.equals(42, 42))
-      Assert.isFalse(Equal.equals(42, 43))
+      expect(Equal.equals(42, 42)).toBe(true)
+      expect(Equal.equals(42, 43)).toBe(false)
     })
 
     it("should work correctly for strings", () => {
-      Assert.isTrue(Equal.equals("hello", "hello"))
-      Assert.isFalse(Equal.equals("hello", "world"))
+      expect(Equal.equals("hello", "hello")).toBe(true)
+      expect(Equal.equals("hello", "world")).toBe(false)
     })
 
     it("should work correctly for booleans", () => {
-      Assert.isTrue(Equal.equals(true, true))
-      Assert.isTrue(Equal.equals(false, false))
-      Assert.isFalse(Equal.equals(true, false))
+      expect(Equal.equals(true, true)).toBe(true)
+      expect(Equal.equals(false, false)).toBe(true)
+      expect(Equal.equals(true, false)).toBe(false)
     })
 
     it("should work correctly for null and undefined", () => {
-      Assert.isTrue(Equal.equals(null, null))
-      Assert.isTrue(Equal.equals(undefined, undefined))
-      Assert.isFalse(Equal.equals(null, undefined))
+      expect(Equal.equals(null, null)).toBe(true)
+      expect(Equal.equals(undefined, undefined)).toBe(true)
+      expect(Equal.equals(null, undefined)).toBe(false)
     })
   })
 
@@ -519,31 +519,31 @@ describe("Equal.equals", () => {
     it("should compare dates by ISO string", () => {
       const date1 = new Date("2023-01-01T00:00:00.000Z")
       const date2 = new Date("2023-01-01T00:00:00.000Z")
-      Assert.isTrue(Equal.equals(date1, date2))
+      expect(Equal.equals(date1, date2)).toBe(true)
     })
 
     it("should return false for different dates", () => {
       const date1 = new Date("2023-01-01T00:00:00.000Z")
       const date2 = new Date("2023-01-02T00:00:00.000Z")
-      Assert.isFalse(Equal.equals(date1, date2))
+      expect(Equal.equals(date1, date2)).toBe(false)
     })
 
     it("should compare invalid dates without throwing", () => {
-      Assert.isTrue(Equal.equals(new Date(NaN), new Date(NaN)))
+      expect(Equal.equals(new Date(NaN), new Date(NaN))).toBe(true)
     })
 
     it("keeps dates with custom methods consistent with Hash", () => {
       const customIso = Object.assign(new Date(0), { toISOString: () => "custom" })
       const plain = new Date(0)
-      Assert.isFalse(Equal.equals(customIso, plain))
-      Assert.isFalse(Equal.equals(plain, customIso))
-      Assert.notStrictEquals(Hash.hash(customIso), Hash.hash(plain))
+      assert.isFalse(Equal.equals(customIso, plain))
+      assert.isFalse(Equal.equals(plain, customIso))
+      assert.notStrictEqual(Hash.hash(customIso), Hash.hash(plain))
 
       const customTime = Object.assign(new Date(0), { getTime: () => 1000 })
       const later = new Date(1000)
-      Assert.isFalse(Equal.equals(customTime, later))
-      Assert.isFalse(Equal.equals(later, customTime))
-      Assert.notStrictEquals(Hash.hash(customTime), Hash.hash(later))
+      assert.isFalse(Equal.equals(customTime, later))
+      assert.isFalse(Equal.equals(later, customTime))
+      assert.notStrictEqual(Hash.hash(customTime), Hash.hash(later))
     })
   })
 
@@ -556,16 +556,16 @@ describe("Equal.equals", () => {
 
     it("should compare bytes", () => {
       for (const Buffer of [ArrayBuffer, SharedArrayBuffer]) {
-        Assert.isTrue(Equal.equals(make(Buffer, [1, 2]), make(Buffer, [1, 2])))
-        Assert.isFalse(Equal.equals(make(Buffer, [1, 2]), make(Buffer, [9, 9])))
+        expect(Equal.equals(make(Buffer, [1, 2]), make(Buffer, [1, 2]))).toBe(true)
+        expect(Equal.equals(make(Buffer, [1, 2]), make(Buffer, [9, 9]))).toBe(false)
       }
     })
 
     it("should not equal views or other buffer kinds with the same bytes", () => {
       const buffer = make(ArrayBuffer, [1, 2])
       for (const other of [new Uint8Array(buffer), make(SharedArrayBuffer, [1, 2])]) {
-        Assert.isFalse(Equal.equals(buffer, other))
-        Assert.isFalse(Equal.equals(other, buffer))
+        expect(Equal.equals(buffer, other)).toBe(false)
+        expect(Equal.equals(other, buffer)).toBe(false)
       }
     })
 
@@ -574,7 +574,7 @@ describe("Equal.equals", () => {
       const that = new ArrayBuffer(2)
       structuredClone(self, { transfer: [self] })
       structuredClone(that, { transfer: [that] })
-      Assert.isFalse(Equal.equals(self, that))
+      expect(Equal.equals(self, that)).toBe(false)
     })
   })
 
@@ -582,7 +582,7 @@ describe("Equal.equals", () => {
     it("should compare viewed bytes", () => {
       const self = new DataView(Uint8Array.of(1).buffer)
       const that = new DataView(Uint8Array.of(2).buffer)
-      Assert.isFalse(Equal.equals(self, that))
+      expect(Equal.equals(self, that)).toBe(false)
     })
   })
 
@@ -590,19 +590,19 @@ describe("Equal.equals", () => {
     it("should work with HashMap (implements Equal interface)", () => {
       const map1 = HashMap.make(["a", 1], ["b", 2])
       const map2 = HashMap.make(["a", 1], ["b", 2])
-      Assert.isTrue(Equal.equals(map1, map2))
+      expect(Equal.equals(map1, map2)).toBe(true)
     })
 
     it("should work with Option (implements Equal interface)", () => {
       const opt1 = Option.some(42)
       const opt2 = Option.some(42)
-      Assert.isTrue(Equal.equals(opt1, opt2))
+      expect(Equal.equals(opt1, opt2)).toBe(true)
     })
 
     it("HashMap should not equal plain objects", () => {
       const map = HashMap.make(["a", 1], ["b", 2])
       const obj = { a: 1, b: 2 }
-      Assert.isFalse(Equal.equals(map, obj))
+      expect(Equal.equals(map, obj)).toBe(false)
     })
   })
 
@@ -624,7 +624,7 @@ describe("Equal.equals", () => {
     it("should work with custom Equal implementation", () => {
       const point1 = new CustomPoint(1, 2)
       const point2 = new CustomPoint(1, 2)
-      Assert.isTrue(Equal.equals(point1, point2))
+      expect(Equal.equals(point1, point2)).toBe(true)
     })
 
     it("respects Hash-only implementations using reference hashing", () => {
@@ -637,10 +637,10 @@ describe("Equal.equals", () => {
 
       const a = new RefHashed(1)
       const b = new RefHashed(1)
-      Assert.isTrue(Equal.equals(a, a))
-      Assert.isFalse(Equal.equals(a, b))
-      Assert.isFalse(Equal.equals(a, { x: 1 }))
-      Assert.isFalse(Equal.equals({ x: 1 }, a))
+      assert.isTrue(Equal.equals(a, a))
+      assert.isFalse(Equal.equals(a, b))
+      assert.isFalse(Equal.equals(a, { x: 1 }))
+      assert.isFalse(Equal.equals({ x: 1 }, a))
     })
 
     it("clears visited state when a custom Equal throws", () => {
@@ -660,10 +660,10 @@ describe("Equal.equals", () => {
 
       const x = { k: new Flaky(1) }
       const y = { k: new Flaky(2) }
-      Assert.throws(() => Equal.equals(x, y))
+      assert.throws(() => Equal.equals(x, y))
       throws = false
-      Assert.isFalse(Equal.equals(x, y))
-      Assert.isTrue(Equal.equals(x, { k: new Flaky(1) }))
+      assert.isFalse(Equal.equals(x, y))
+      assert.isTrue(Equal.equals(x, { k: new Flaky(1) }))
     })
   })
 
@@ -671,158 +671,158 @@ describe("Equal.equals", () => {
     it("should return true for nested objects (deep structural equality)", () => {
       const obj1 = { a: { b: 1 }, c: [1, 2] }
       const obj2 = { a: { b: 1 }, c: [1, 2] }
-      Assert.isTrue(Equal.equals(obj1, obj2))
+      expect(Equal.equals(obj1, obj2)).toBe(true)
     })
 
     it("should return true for nested arrays (deep structural equality)", () => {
       const arr1 = [[1, 2], [3, 4]]
       const arr2 = [[1, 2], [3, 4]]
-      Assert.isTrue(Equal.equals(arr1, arr2))
+      expect(Equal.equals(arr1, arr2)).toBe(true)
     })
 
     it("should return false for nested objects with different values", () => {
       const obj1 = { a: { b: 1 }, c: [1, 2] }
       const obj2 = { a: { b: 2 }, c: [1, 2] }
-      Assert.isFalse(Equal.equals(obj1, obj2))
+      expect(Equal.equals(obj1, obj2)).toBe(false)
     })
 
     it("should return false for nested arrays with different values", () => {
       const arr1 = [[1, 2], [3, 4]]
       const arr2 = [[1, 3], [3, 4]]
-      Assert.isFalse(Equal.equals(arr1, arr2))
+      expect(Equal.equals(arr1, arr2)).toBe(false)
     })
   })
 
   describe("special values", () => {
     describe("NaN", () => {
       it("should handle NaN correctly (structural equality - NaN equals NaN)", () => {
-        Assert.isTrue(Equal.equals(NaN, NaN))
+        expect(Equal.equals(NaN, NaN)).toBe(true)
       })
 
       it("should return false when comparing NaN with regular numbers", () => {
-        Assert.isFalse(Equal.equals(NaN, 0))
-        Assert.isFalse(Equal.equals(NaN, 42))
-        Assert.isFalse(Equal.equals(42, NaN))
+        expect(Equal.equals(NaN, 0)).toBe(false)
+        expect(Equal.equals(NaN, 42)).toBe(false)
+        expect(Equal.equals(42, NaN)).toBe(false)
       })
 
       it("should return false when comparing NaN with Infinity", () => {
-        Assert.isFalse(Equal.equals(NaN, Infinity))
-        Assert.isFalse(Equal.equals(NaN, -Infinity))
-        Assert.isFalse(Equal.equals(Infinity, NaN))
-        Assert.isFalse(Equal.equals(-Infinity, NaN))
+        expect(Equal.equals(NaN, Infinity)).toBe(false)
+        expect(Equal.equals(NaN, -Infinity)).toBe(false)
+        expect(Equal.equals(Infinity, NaN)).toBe(false)
+        expect(Equal.equals(-Infinity, NaN)).toBe(false)
       })
 
       it("should handle NaN in arrays", () => {
-        Assert.isTrue(Equal.equals([NaN], [NaN]))
-        Assert.isTrue(Equal.equals([NaN, 1], [NaN, 1]))
-        Assert.isFalse(Equal.equals([NaN, 1], [NaN, 2]))
-        Assert.isFalse(Equal.equals([NaN], [Infinity]))
+        expect(Equal.equals([NaN], [NaN])).toBe(true)
+        expect(Equal.equals([NaN, 1], [NaN, 1])).toBe(true)
+        expect(Equal.equals([NaN, 1], [NaN, 2])).toBe(false)
+        expect(Equal.equals([NaN], [Infinity])).toBe(false)
       })
 
       it("should handle NaN in objects", () => {
-        Assert.isTrue(Equal.equals({ a: NaN }, { a: NaN }))
-        Assert.isTrue(Equal.equals({ a: NaN, b: 1 }, { a: NaN, b: 1 }))
-        Assert.isFalse(Equal.equals({ a: NaN }, { a: Infinity }))
-        Assert.isFalse(Equal.equals({ a: NaN }, { a: 42 }))
+        expect(Equal.equals({ a: NaN }, { a: NaN })).toBe(true)
+        expect(Equal.equals({ a: NaN, b: 1 }, { a: NaN, b: 1 })).toBe(true)
+        expect(Equal.equals({ a: NaN }, { a: Infinity })).toBe(false)
+        expect(Equal.equals({ a: NaN }, { a: 42 })).toBe(false)
       })
 
       it("should handle NaN in nested structures", () => {
-        Assert.isTrue(Equal.equals({ arr: [NaN] }, { arr: [NaN] }))
-        Assert.isTrue(Equal.equals([{ val: NaN }], [{ val: NaN }]))
-        Assert.isTrue(Equal.equals({ nested: { deep: NaN } }, { nested: { deep: NaN } }))
-        Assert.isFalse(Equal.equals({ arr: [NaN] }, { arr: [Infinity] }))
+        expect(Equal.equals({ arr: [NaN] }, { arr: [NaN] })).toBe(true)
+        expect(Equal.equals([{ val: NaN }], [{ val: NaN }])).toBe(true)
+        expect(Equal.equals({ nested: { deep: NaN } }, { nested: { deep: NaN } })).toBe(true)
+        expect(Equal.equals({ arr: [NaN] }, { arr: [Infinity] })).toBe(false)
       })
     })
 
     describe("Infinity", () => {
       it("should handle Infinity correctly (structural equality)", () => {
-        Assert.isTrue(Equal.equals(Infinity, Infinity))
+        expect(Equal.equals(Infinity, Infinity)).toBe(true)
       })
 
       it("should return false when comparing Infinity with regular numbers", () => {
-        Assert.isFalse(Equal.equals(Infinity, 0))
-        Assert.isFalse(Equal.equals(Infinity, 42))
-        Assert.isFalse(Equal.equals(42, Infinity))
-        Assert.isFalse(Equal.equals(Infinity, Number.MAX_VALUE))
+        expect(Equal.equals(Infinity, 0)).toBe(false)
+        expect(Equal.equals(Infinity, 42)).toBe(false)
+        expect(Equal.equals(42, Infinity)).toBe(false)
+        expect(Equal.equals(Infinity, Number.MAX_VALUE)).toBe(false)
       })
 
       it("should return false when comparing Infinity with -Infinity", () => {
-        Assert.isFalse(Equal.equals(Infinity, -Infinity))
-        Assert.isFalse(Equal.equals(-Infinity, Infinity))
+        expect(Equal.equals(Infinity, -Infinity)).toBe(false)
+        expect(Equal.equals(-Infinity, Infinity)).toBe(false)
       })
 
       it("should handle Infinity in arrays", () => {
-        Assert.isTrue(Equal.equals([Infinity], [Infinity]))
-        Assert.isTrue(Equal.equals([Infinity, 1], [Infinity, 1]))
-        Assert.isFalse(Equal.equals([Infinity, 1], [Infinity, 2]))
-        Assert.isFalse(Equal.equals([Infinity], [-Infinity]))
+        expect(Equal.equals([Infinity], [Infinity])).toBe(true)
+        expect(Equal.equals([Infinity, 1], [Infinity, 1])).toBe(true)
+        expect(Equal.equals([Infinity, 1], [Infinity, 2])).toBe(false)
+        expect(Equal.equals([Infinity], [-Infinity])).toBe(false)
       })
 
       it("should handle Infinity in objects", () => {
-        Assert.isTrue(Equal.equals({ a: Infinity }, { a: Infinity }))
-        Assert.isTrue(Equal.equals({ a: Infinity, b: 1 }, { a: Infinity, b: 1 }))
-        Assert.isFalse(Equal.equals({ a: Infinity }, { a: -Infinity }))
-        Assert.isFalse(Equal.equals({ a: Infinity }, { a: 42 }))
+        expect(Equal.equals({ a: Infinity }, { a: Infinity })).toBe(true)
+        expect(Equal.equals({ a: Infinity, b: 1 }, { a: Infinity, b: 1 })).toBe(true)
+        expect(Equal.equals({ a: Infinity }, { a: -Infinity })).toBe(false)
+        expect(Equal.equals({ a: Infinity }, { a: 42 })).toBe(false)
       })
 
       it("should handle Infinity in nested structures", () => {
-        Assert.isTrue(Equal.equals({ arr: [Infinity] }, { arr: [Infinity] }))
-        Assert.isTrue(Equal.equals([{ val: Infinity }], [{ val: Infinity }]))
-        Assert.isTrue(Equal.equals({ nested: { deep: Infinity } }, { nested: { deep: Infinity } }))
-        Assert.isFalse(Equal.equals({ arr: [Infinity] }, { arr: [-Infinity] }))
+        expect(Equal.equals({ arr: [Infinity] }, { arr: [Infinity] })).toBe(true)
+        expect(Equal.equals([{ val: Infinity }], [{ val: Infinity }])).toBe(true)
+        expect(Equal.equals({ nested: { deep: Infinity } }, { nested: { deep: Infinity } })).toBe(true)
+        expect(Equal.equals({ arr: [Infinity] }, { arr: [-Infinity] })).toBe(false)
       })
     })
 
     describe("-Infinity", () => {
       it("should handle -Infinity correctly (structural equality)", () => {
-        Assert.isTrue(Equal.equals(-Infinity, -Infinity))
+        expect(Equal.equals(-Infinity, -Infinity)).toBe(true)
       })
 
       it("should return false when comparing -Infinity with regular numbers", () => {
-        Assert.isFalse(Equal.equals(-Infinity, 0))
-        Assert.isFalse(Equal.equals(-Infinity, -42))
-        Assert.isFalse(Equal.equals(-42, -Infinity))
-        Assert.isFalse(Equal.equals(-Infinity, Number.MIN_VALUE))
+        expect(Equal.equals(-Infinity, 0)).toBe(false)
+        expect(Equal.equals(-Infinity, -42)).toBe(false)
+        expect(Equal.equals(-42, -Infinity)).toBe(false)
+        expect(Equal.equals(-Infinity, Number.MIN_VALUE)).toBe(false)
       })
 
       it("should handle -Infinity in arrays", () => {
-        Assert.isTrue(Equal.equals([-Infinity], [-Infinity]))
-        Assert.isTrue(Equal.equals([-Infinity, 1], [-Infinity, 1]))
-        Assert.isFalse(Equal.equals([-Infinity, 1], [-Infinity, 2]))
-        Assert.isFalse(Equal.equals([-Infinity], [Infinity]))
+        expect(Equal.equals([-Infinity], [-Infinity])).toBe(true)
+        expect(Equal.equals([-Infinity, 1], [-Infinity, 1])).toBe(true)
+        expect(Equal.equals([-Infinity, 1], [-Infinity, 2])).toBe(false)
+        expect(Equal.equals([-Infinity], [Infinity])).toBe(false)
       })
 
       it("should handle -Infinity in objects", () => {
-        Assert.isTrue(Equal.equals({ a: -Infinity }, { a: -Infinity }))
-        Assert.isTrue(Equal.equals({ a: -Infinity, b: 1 }, { a: -Infinity, b: 1 }))
-        Assert.isFalse(Equal.equals({ a: -Infinity }, { a: Infinity }))
-        Assert.isFalse(Equal.equals({ a: -Infinity }, { a: -42 }))
+        expect(Equal.equals({ a: -Infinity }, { a: -Infinity })).toBe(true)
+        expect(Equal.equals({ a: -Infinity, b: 1 }, { a: -Infinity, b: 1 })).toBe(true)
+        expect(Equal.equals({ a: -Infinity }, { a: Infinity })).toBe(false)
+        expect(Equal.equals({ a: -Infinity }, { a: -42 })).toBe(false)
       })
 
       it("should handle -Infinity in nested structures", () => {
-        Assert.isTrue(Equal.equals({ arr: [-Infinity] }, { arr: [-Infinity] }))
-        Assert.isTrue(Equal.equals([{ val: -Infinity }], [{ val: -Infinity }]))
-        Assert.isTrue(Equal.equals({ nested: { deep: -Infinity } }, { nested: { deep: -Infinity } }))
-        Assert.isFalse(Equal.equals({ arr: [-Infinity] }, { arr: [Infinity] }))
+        expect(Equal.equals({ arr: [-Infinity] }, { arr: [-Infinity] })).toBe(true)
+        expect(Equal.equals([{ val: -Infinity }], [{ val: -Infinity }])).toBe(true)
+        expect(Equal.equals({ nested: { deep: -Infinity } }, { nested: { deep: -Infinity } })).toBe(true)
+        expect(Equal.equals({ arr: [-Infinity] }, { arr: [Infinity] })).toBe(false)
       })
     })
 
     describe("mixed special values", () => {
       it("should handle arrays with multiple special values", () => {
-        Assert.isTrue(Equal.equals([NaN, Infinity, -Infinity], [NaN, Infinity, -Infinity]))
-        Assert.isFalse(Equal.equals([NaN, Infinity], [Infinity, NaN])) // order matters
-        Assert.isTrue(Equal.equals([NaN, Infinity, 0], [NaN, Infinity, 0]))
+        expect(Equal.equals([NaN, Infinity, -Infinity], [NaN, Infinity, -Infinity])).toBe(true)
+        expect(Equal.equals([NaN, Infinity], [Infinity, NaN])).toBe(false) // order matters
+        expect(Equal.equals([NaN, Infinity, 0], [NaN, Infinity, 0])).toBe(true)
       })
 
       it("should handle objects with multiple special values", () => {
-        Assert.isTrue(Equal.equals(
+        expect(Equal.equals(
           { nan: NaN, inf: Infinity, negInf: -Infinity },
           { nan: NaN, inf: Infinity, negInf: -Infinity }
-        ))
-        Assert.isFalse(Equal.equals(
+        )).toBe(true)
+        expect(Equal.equals(
           { nan: NaN, inf: Infinity },
           { nan: NaN, inf: -Infinity }
-        ))
+        )).toBe(false)
       })
 
       it("should handle complex nested structures with special values", () => {
@@ -848,27 +848,27 @@ describe("Equal.equals", () => {
           ]
         }
 
-        Assert.isTrue(Equal.equals(obj1, obj2))
-        Assert.isFalse(Equal.equals(obj1, obj3))
+        expect(Equal.equals(obj1, obj2)).toBe(true)
+        expect(Equal.equals(obj1, obj3)).toBe(false)
       })
     })
 
     describe("zero values", () => {
       it("should handle -0 and +0 correctly", () => {
-        Assert.isTrue(Equal.equals(-0, +0))
-        Assert.isTrue(Equal.equals(0, -0))
-        Assert.isTrue(Equal.equals(+0, -0))
+        expect(Equal.equals(-0, +0)).toBe(true)
+        expect(Equal.equals(0, -0)).toBe(true)
+        expect(Equal.equals(+0, -0)).toBe(true)
       })
 
       it("should handle zero values in arrays", () => {
-        Assert.isTrue(Equal.equals([-0], [+0]))
-        Assert.isTrue(Equal.equals([0], [-0]))
-        Assert.isTrue(Equal.equals([-0, 1], [+0, 1]))
+        expect(Equal.equals([-0], [+0])).toBe(true)
+        expect(Equal.equals([0], [-0])).toBe(true)
+        expect(Equal.equals([-0, 1], [+0, 1])).toBe(true)
       })
 
       it("should handle zero values in objects", () => {
-        Assert.isTrue(Equal.equals({ a: -0 }, { a: +0 }))
-        Assert.isTrue(Equal.equals({ a: 0 }, { a: -0 }))
+        expect(Equal.equals({ a: -0 }, { a: +0 })).toBe(true)
+        expect(Equal.equals({ a: 0 }, { a: -0 })).toBe(true)
       })
     })
   })
@@ -878,35 +878,35 @@ describe("Equal.equals", () => {
       const map1 = new Map([["a", 1], ["b", 2]])
       const map2 = new Map([["a", 1], ["b", 2]])
       const map3 = new Map([["b", 2], ["a", 1]])
-      Assert.isTrue(Equal.equals(map1, map2))
-      Assert.isTrue(Equal.equals(map1, map3))
+      expect(Equal.equals(map1, map2)).toBe(true)
+      expect(Equal.equals(map1, map3)).toBe(true)
     })
 
     it("should return true for same reference", () => {
       const map = new Map([["a", 1]])
-      Assert.isTrue(Equal.equals(map, map))
+      expect(Equal.equals(map, map)).toBe(true)
     })
 
     it("should return true for empty maps", () => {
-      Assert.isTrue(Equal.equals(new Map(), new Map()))
+      expect(Equal.equals(new Map(), new Map())).toBe(true)
     })
 
     it("should return false for maps with different values", () => {
       const map1 = new Map([["a", 1], ["b", 2]])
       const map2 = new Map([["a", 1], ["b", 3]])
-      Assert.isFalse(Equal.equals(map1, map2))
+      expect(Equal.equals(map1, map2)).toBe(false)
     })
 
     it("should return false for maps with different keys", () => {
       const map1 = new Map([["a", 1], ["b", 2]])
       const map2 = new Map([["a", 1], ["c", 2]])
-      Assert.isFalse(Equal.equals(map1, map2))
+      expect(Equal.equals(map1, map2)).toBe(false)
     })
 
     it("should return false for maps with different sizes", () => {
       const map1 = new Map([["a", 1], ["b", 2]])
       const map2 = new Map([["a", 1]])
-      Assert.isFalse(Equal.equals(map1, map2))
+      expect(Equal.equals(map1, map2)).toBe(false)
     })
 
     it("should handle maps with object keys", () => {
@@ -920,13 +920,13 @@ describe("Equal.equals", () => {
       map2.set(key2, "value1")
       map2.set({ nested: { x: 1 } }, "value2")
 
-      Assert.isTrue(Equal.equals(map1, map2))
+      expect(Equal.equals(map1, map2)).toBe(true)
     })
 
     it("should handle maps with object values", () => {
       const map1 = new Map([["a", { x: 1 }], ["b", { y: [1, 2] }]])
       const map2 = new Map([["a", { x: 1 }], ["b", { y: [1, 2] }]])
-      Assert.isTrue(Equal.equals(map1, map2))
+      expect(Equal.equals(map1, map2)).toBe(true)
     })
 
     it("should handle nested maps", () => {
@@ -934,13 +934,13 @@ describe("Equal.equals", () => {
       const inner2 = new Map([["x", 1]])
       const map1 = new Map([["nested", inner1]])
       const map2 = new Map([["nested", inner2]])
-      Assert.isTrue(Equal.equals(map1, map2))
+      expect(Equal.equals(map1, map2)).toBe(true)
     })
 
     it("should handle maps with special values", () => {
       const map1 = new Map([[NaN, "nan"], [Infinity, "inf"], [-Infinity, "neginf"]])
       const map2 = new Map([[NaN, "nan"], [Infinity, "inf"], [-Infinity, "neginf"]])
-      Assert.isTrue(Equal.equals(map1, map2))
+      expect(Equal.equals(map1, map2)).toBe(true)
     })
   })
 
@@ -948,40 +948,40 @@ describe("Equal.equals", () => {
     it("should return true for structurally identical sets", () => {
       const set1 = new Set([1, 2, 3])
       const set2 = new Set([1, 2, 3])
-      Assert.isTrue(Equal.equals(set1, set2))
+      expect(Equal.equals(set1, set2)).toBe(true)
     })
 
     it("should return true for same reference", () => {
       const set = new Set([1, 2, 3])
-      Assert.isTrue(Equal.equals(set, set))
+      expect(Equal.equals(set, set)).toBe(true)
     })
 
     it("should return true for empty sets", () => {
-      Assert.isTrue(Equal.equals(new Set(), new Set()))
+      expect(Equal.equals(new Set(), new Set())).toBe(true)
     })
 
     it("should return false for sets with different elements", () => {
       const set1 = new Set([1, 2, 3])
       const set2 = new Set([1, 2, 4])
-      Assert.isFalse(Equal.equals(set1, set2))
+      expect(Equal.equals(set1, set2)).toBe(false)
     })
 
     it("should return false for sets with different sizes", () => {
       const set1 = new Set([1, 2, 3])
       const set2 = new Set([1, 2])
-      Assert.isFalse(Equal.equals(set1, set2))
+      expect(Equal.equals(set1, set2)).toBe(false)
     })
 
     it("should return true for sets with same elements in different insertion order", () => {
       const set1 = new Set([1, 2, 3])
       const set2 = new Set([3, 1, 2])
-      Assert.isTrue(Equal.equals(set1, set2))
+      expect(Equal.equals(set1, set2)).toBe(true)
     })
 
     it("should handle sets with object elements", () => {
       const set1 = new Set([{ x: 1 }, { y: 2 }])
       const set2 = new Set([{ x: 1 }, { y: 2 }])
-      Assert.isTrue(Equal.equals(set1, set2))
+      expect(Equal.equals(set1, set2)).toBe(true)
     })
 
     it("should handle nested sets", () => {
@@ -989,19 +989,19 @@ describe("Equal.equals", () => {
       const inner2 = new Set([1, 2])
       const set1 = new Set([inner1, "other"])
       const set2 = new Set([inner2, "other"])
-      Assert.isTrue(Equal.equals(set1, set2))
+      expect(Equal.equals(set1, set2)).toBe(true)
     })
 
     it("should handle sets with special values", () => {
       const set1 = new Set([NaN, Infinity, -Infinity])
       const set2 = new Set([NaN, Infinity, -Infinity])
-      Assert.isTrue(Equal.equals(set1, set2))
+      expect(Equal.equals(set1, set2)).toBe(true)
     })
 
     it("should handle sets with array elements", () => {
       const set1 = new Set([[1, 2], [3, 4]])
       const set2 = new Set([[1, 2], [3, 4]])
-      Assert.isTrue(Equal.equals(set1, set2))
+      expect(Equal.equals(set1, set2)).toBe(true)
     })
   })
 
@@ -1016,18 +1016,18 @@ describe("Equal.equals", () => {
         new Map([[new Key("x"), 1], [new Key("y"), 1]])
       )
 
-      Assert.equals([setResult, mapResult], [false, false])
+      assert.deepStrictEqual([setResult, mapResult], [false, false])
     })
 
     it("matches colliding Map and Set entries independent of insertion order", () => {
-      Assert.isTrue(Equal.equals(
+      expect(Equal.equals(
         new Set([new Key("x"), new Key("y")]),
         new Set([new Key("y"), new Key("x")])
-      ))
-      Assert.isTrue(Equal.equals(
+      )).toBe(true)
+      expect(Equal.equals(
         new Map([[new Key("x"), 1], [new Key("y"), 2]]),
         new Map([[new Key("y"), 2], [new Key("x"), 1]])
-      ))
+      )).toBe(true)
     })
 
     it("matches cyclic values in colliding Map entries", () => {
@@ -1036,10 +1036,10 @@ describe("Equal.equals", () => {
       left.self = left
       right.self = right
 
-      Assert.isTrue(Equal.equals(
+      expect(Equal.equals(
         new Map<Key, unknown>([[new Key("x"), left], [new Key("y"), 1]]),
         new Map<Key, unknown>([[new Key("y"), 1], [new Key("x"), right]])
-      ))
+      )).toBe(true)
     })
 
     it("should handle objects containing maps and sets", () => {
@@ -1053,7 +1053,7 @@ describe("Equal.equals", () => {
         set: new Set([1, 2, 3]),
         array: [new Map([["x", 1]]), new Set([4, 5])]
       }
-      Assert.isTrue(Equal.equals(obj1, obj2))
+      expect(Equal.equals(obj1, obj2)).toBe(true)
     })
 
     it("should return false when Map/Set differ in nested structures", () => {
@@ -1065,7 +1065,7 @@ describe("Equal.equals", () => {
         map: new Map([["a", 1], ["b", 3]]), // different value
         set: new Set([1, 2, 3])
       }
-      Assert.isFalse(Equal.equals(obj1, obj2))
+      expect(Equal.equals(obj1, obj2)).toBe(false)
     })
   })
 
@@ -1075,12 +1075,12 @@ describe("Equal.equals", () => {
       const obj2 = { a: 1, b: 2 }
 
       // Normal structural equality
-      Assert.isTrue(Equal.equals(obj1, obj2))
+      expect(Equal.equals(obj1, obj2)).toBe(true)
 
       // Create instance equality version of obj1
       const obj1Instance = Equal.byReference(obj1)
-      Assert.isFalse(Equal.equals(obj1Instance, obj2))
-      Assert.isTrue(Equal.equals(obj1Instance, obj1Instance))
+      expect(Equal.equals(obj1Instance, obj2)).toBe(false)
+      expect(Equal.equals(obj1Instance, obj1Instance)).toBe(true)
     })
 
     it("should work with arrays", () => {
@@ -1088,12 +1088,12 @@ describe("Equal.equals", () => {
       const arr2 = [1, 2, 3]
 
       // Normal structural equality
-      Assert.isTrue(Equal.equals(arr1, arr2))
+      expect(Equal.equals(arr1, arr2)).toBe(true)
 
       // Create instance equality version of arr1
       const arr1Instance = Equal.byReference(arr1)
-      Assert.isFalse(Equal.equals(arr1Instance, arr2))
-      Assert.isTrue(Equal.equals(arr1Instance, arr1Instance))
+      expect(Equal.equals(arr1Instance, arr2)).toBe(false)
+      expect(Equal.equals(arr1Instance, arr1Instance)).toBe(true)
     })
 
     it("should work with Maps", () => {
@@ -1101,12 +1101,12 @@ describe("Equal.equals", () => {
       const map2 = new Map([["a", 1]])
 
       // Normal structural equality
-      Assert.isTrue(Equal.equals(map1, map2))
+      expect(Equal.equals(map1, map2)).toBe(true)
 
       // Create instance equality version of map1
       const map1Instance = Equal.byReference(map1)
-      Assert.isFalse(Equal.equals(map1Instance, map2))
-      Assert.isTrue(Equal.equals(map1Instance, map1Instance))
+      expect(Equal.equals(map1Instance, map2)).toBe(false)
+      expect(Equal.equals(map1Instance, map1Instance)).toBe(true)
     })
 
     it("should work with Sets", () => {
@@ -1114,12 +1114,12 @@ describe("Equal.equals", () => {
       const set2 = new Set([1, 2])
 
       // Normal structural equality
-      Assert.isTrue(Equal.equals(set1, set2))
+      expect(Equal.equals(set1, set2)).toBe(true)
 
       // Create instance equality version of set1
       const set1Instance = Equal.byReference(set1)
-      Assert.isFalse(Equal.equals(set1Instance, set2))
-      Assert.isTrue(Equal.equals(set1Instance, set1Instance))
+      expect(Equal.equals(set1Instance, set2)).toBe(false)
+      expect(Equal.equals(set1Instance, set1Instance)).toBe(true)
     })
 
     it("should return a proxy that behaves like the original object", () => {
@@ -1127,13 +1127,13 @@ describe("Equal.equals", () => {
       const result = Equal.byReference(obj)
 
       // The result should not be the same reference (it's a proxy)
-      Assert.notStrictEquals(result, obj)
+      expect(result).not.toBe(obj)
 
       // But it should behave the same way
-      Assert.strictEquals(result.a, 1)
+      expect(result.a).toBe(1)
 
       // And should support property access
-      Assert.strictEquals(result.a, obj.a)
+      expect(result.a).toBe(obj.a)
     })
 
     it("should work when either object is marked for instance equality", () => {
@@ -1142,8 +1142,8 @@ describe("Equal.equals", () => {
 
       // Create instance equality version of obj2
       const obj2Instance = Equal.byReference(obj2)
-      Assert.isFalse(Equal.equals(obj1, obj2Instance))
-      Assert.isFalse(Equal.equals(obj2Instance, obj1))
+      expect(Equal.equals(obj1, obj2Instance)).toBe(false)
+      expect(Equal.equals(obj2Instance, obj1)).toBe(false)
     })
 
     it("should work with nested structures", () => {
@@ -1151,11 +1151,11 @@ describe("Equal.equals", () => {
       const obj2 = { a: { b: 1 }, c: [1, 2] }
 
       // Normal structural equality
-      Assert.isTrue(Equal.equals(obj1, obj2))
+      expect(Equal.equals(obj1, obj2)).toBe(true)
 
       // Create instance equality version of obj1
       const obj1Instance = Equal.byReference(obj1)
-      Assert.isFalse(Equal.equals(obj1Instance, obj2))
+      expect(Equal.equals(obj1Instance, obj2)).toBe(false)
     })
   })
 
@@ -1163,13 +1163,13 @@ describe("Equal.equals", () => {
     it("uses reference hashing after a structural hash was cached", () => {
       const obj = { value: 1 }
       const structuralHash = Hash.structure(obj)
-      Assert.notStrictEquals(structuralHash, 0)
-      Assert.strictEquals(Hash.hash(obj), structuralHash)
+      assert.notStrictEqual(structuralHash, 0)
+      assert.strictEqual(Hash.hash(obj), structuralHash)
 
       const random = vi.spyOn(Math, "random").mockReturnValue(0)
       try {
         Equal.byReferenceUnsafe(obj)
-        Assert.strictEquals(Hash.hash(obj), 0)
+        assert.strictEqual(Hash.hash(obj), 0)
       } finally {
         random.mockRestore()
       }
@@ -1181,12 +1181,12 @@ describe("Equal.equals", () => {
 
       // Mark obj1 for reference equality (modifies obj1 directly)
       const obj1ByRef = Equal.byReferenceUnsafe(obj1)
-      Assert.strictEquals(obj1ByRef, obj1) // Same object, no proxy created
-      Assert.isFalse(Equal.equals(obj1ByRef, obj2)) // uses reference equality
-      Assert.isTrue(Equal.equals(obj1ByRef, obj1ByRef)) // same reference
+      expect(obj1ByRef).toBe(obj1) // Same object, no proxy created
+      expect(Equal.equals(obj1ByRef, obj2)).toBe(false) // uses reference equality
+      expect(Equal.equals(obj1ByRef, obj1ByRef)).toBe(true) // same reference
 
       // The original obj1 now uses reference equality
-      Assert.isFalse(Equal.equals(obj1, obj2)) // obj1 uses reference equality
+      expect(Equal.equals(obj1, obj2)).toBe(false) // obj1 uses reference equality
     })
 
     it("should work with arrays", () => {
@@ -1195,9 +1195,9 @@ describe("Equal.equals", () => {
 
       // Mark arr1 for reference equality
       const arr1ByRef = Equal.byReferenceUnsafe(arr1)
-      Assert.strictEquals(arr1ByRef, arr1) // Same array, no proxy
-      Assert.isFalse(Equal.equals(arr1ByRef, arr2))
-      Assert.isTrue(Equal.equals(arr1ByRef, arr1ByRef))
+      expect(arr1ByRef).toBe(arr1) // Same array, no proxy
+      expect(Equal.equals(arr1ByRef, arr2)).toBe(false)
+      expect(Equal.equals(arr1ByRef, arr1ByRef)).toBe(true)
     })
 
     it("should work with Maps", () => {
@@ -1206,9 +1206,9 @@ describe("Equal.equals", () => {
 
       // Mark map1 for reference equality
       const map1ByRef = Equal.byReferenceUnsafe(map1)
-      Assert.strictEquals(map1ByRef, map1) // Same map, no proxy
-      Assert.isFalse(Equal.equals(map1ByRef, map2))
-      Assert.isTrue(Equal.equals(map1ByRef, map1ByRef))
+      expect(map1ByRef).toBe(map1) // Same map, no proxy
+      expect(Equal.equals(map1ByRef, map2)).toBe(false)
+      expect(Equal.equals(map1ByRef, map1ByRef)).toBe(true)
     })
 
     it("should work with Sets", () => {
@@ -1217,9 +1217,9 @@ describe("Equal.equals", () => {
 
       // Mark set1 for reference equality
       const set1ByRef = Equal.byReferenceUnsafe(set1)
-      Assert.strictEquals(set1ByRef, set1) // Same set, no proxy
-      Assert.isFalse(Equal.equals(set1ByRef, set2))
-      Assert.isTrue(Equal.equals(set1ByRef, set1ByRef))
+      expect(set1ByRef).toBe(set1) // Same set, no proxy
+      expect(Equal.equals(set1ByRef, set2)).toBe(false)
+      expect(Equal.equals(set1ByRef, set1ByRef)).toBe(true)
     })
 
     it("should permanently change object equality behavior", () => {
@@ -1230,8 +1230,8 @@ describe("Equal.equals", () => {
       Equal.byReferenceUnsafe(obj1)
 
       // Now obj1 permanently uses reference equality
-      Assert.isFalse(Equal.equals(obj1, obj2))
-      Assert.isTrue(Equal.equals(obj1, obj1))
+      expect(Equal.equals(obj1, obj2)).toBe(false)
+      expect(Equal.equals(obj1, obj1)).toBe(true)
     })
 
     it("should work when either object is marked for reference equality", () => {
@@ -1240,8 +1240,8 @@ describe("Equal.equals", () => {
 
       // Mark obj2 for reference equality
       Equal.byReferenceUnsafe(obj2)
-      Assert.isFalse(Equal.equals(obj1, obj2))
-      Assert.isFalse(Equal.equals(obj2, obj1))
+      expect(Equal.equals(obj1, obj2)).toBe(false)
+      expect(Equal.equals(obj2, obj1)).toBe(false)
     })
 
     it("should work with nested structures", () => {
@@ -1250,7 +1250,7 @@ describe("Equal.equals", () => {
 
       // Mark obj1 for reference equality
       Equal.byReferenceUnsafe(obj1)
-      Assert.isFalse(Equal.equals(obj1, obj2))
+      expect(Equal.equals(obj1, obj2)).toBe(false)
     })
   })
 
@@ -1265,7 +1265,7 @@ describe("Equal.equals", () => {
       ;(error2 as any).details = { info: "additional details" }
 
       // Error objects are now structurally comparable (stack is excluded)
-      Assert.isTrue(Equal.equals(error1, error2))
+      expect(Equal.equals(error1, error2)).toBe(true)
     })
 
     it("should return false for Error objects with different messages", () => {
@@ -1275,7 +1275,7 @@ describe("Equal.equals", () => {
       const error2 = new Error("message 2")
       ;(error2 as any).code = "TEST_CODE"
 
-      Assert.isFalse(Equal.equals(error1, error2))
+      expect(Equal.equals(error1, error2)).toBe(false)
     })
 
     it("should work with custom Error classes", () => {
@@ -1292,7 +1292,7 @@ describe("Equal.equals", () => {
       const error2 = new CustomError("test", "CUSTOM")
 
       // Custom Error objects are now structurally comparable (stack is excluded)
-      Assert.isTrue(Equal.equals(error1, error2))
+      expect(Equal.equals(error1, error2)).toBe(true)
     })
 
     it("should ignore stack traces when comparing Error objects", () => {
@@ -1308,8 +1308,8 @@ describe("Equal.equals", () => {
       const error2 = createErrorAtDifferentLocation2()
 
       // Even though stack traces are different, errors should be equal
-      Assert.notStrictEquals(error1.stack, error2.stack)
-      Assert.isTrue(Equal.equals(error1, error2))
+      expect(error1.stack).not.toBe(error2.stack)
+      expect(Equal.equals(error1, error2)).toBe(true)
     })
 
     const withSiteMetadata = (line: number, enumerable: boolean): Error => {
@@ -1322,11 +1322,11 @@ describe("Equal.equals", () => {
     }
 
     it("should ignore non-enumerable construction-site metadata (JavaScriptCore)", () => {
-      Assert.isTrue(Equal.equals(withSiteMetadata(1, false), withSiteMetadata(2, false)))
+      assert.isTrue(Equal.equals(withSiteMetadata(1, false), withSiteMetadata(2, false)))
     })
 
     it("should compare enumerable fields named like construction-site metadata", () => {
-      Assert.isFalse(Equal.equals(withSiteMetadata(1, true), withSiteMetadata(2, true)))
+      assert.isFalse(Equal.equals(withSiteMetadata(1, true), withSiteMetadata(2, true)))
     })
   })
 
@@ -1343,7 +1343,7 @@ describe("Equal.equals", () => {
 
       const plainObject = { a: 1, b: 2 }
       const customObject = new CustomClass()
-      Assert.isTrue(Equal.equals(plainObject, customObject))
+      expect(Equal.equals(plainObject, customObject)).toBe(true)
     })
 
     it("should return true for objects with null prototype", () => {
@@ -1352,7 +1352,7 @@ describe("Equal.equals", () => {
       nullProtoObject.b = 2
 
       const plainObject = { a: 1, b: 2 }
-      Assert.isTrue(Equal.equals(nullProtoObject, plainObject))
+      expect(Equal.equals(nullProtoObject, plainObject)).toBe(true)
     })
 
     it("should return true for objects with different function constructors", () => {
@@ -1368,7 +1368,7 @@ describe("Equal.equals", () => {
 
       const obj1 = new (Constructor1 as any)()
       const obj2 = new (Constructor2 as any)()
-      Assert.isTrue(Equal.equals(obj1, obj2))
+      expect(Equal.equals(obj1, obj2)).toBe(true)
     })
 
     it("should return false when properties differ regardless of constructor", () => {
@@ -1392,7 +1392,7 @@ describe("Equal.equals", () => {
 
       const obj1 = new CustomClass1()
       const obj2 = new CustomClass2()
-      Assert.isFalse(Equal.equals(obj1, obj2))
+      expect(Equal.equals(obj1, obj2)).toBe(false)
     })
 
     it("should handle mixed constructor types in nested structures", () => {
@@ -1405,7 +1405,7 @@ describe("Equal.equals", () => {
 
       const obj1 = { data: new CustomClass() }
       const obj2 = { data: { inner: { x: 1 } } }
-      Assert.isTrue(Equal.equals(obj1, obj2))
+      expect(Equal.equals(obj1, obj2)).toBe(true)
     })
 
     it("should include constructor property when it has a meaningful user-defined value", () => {
@@ -1414,11 +1414,11 @@ describe("Equal.equals", () => {
       const obj3 = { constructor: 20, a: 1 }
 
       // Objects with same constructor value should be equal
-      Assert.isTrue(Equal.equals(obj1, obj2))
+      expect(Equal.equals(obj1, obj2)).toBe(true)
 
       // Objects with different constructor values should not be equal
-      Assert.isFalse(Equal.equals(obj1, obj3))
-      Assert.isFalse(Equal.equals(obj2, obj3))
+      expect(Equal.equals(obj1, obj3)).toBe(false)
+      expect(Equal.equals(obj2, obj3)).toBe(false)
     })
 
     it("should include constructor property when it has a meaningful user-defined value from a prototype", () => {
@@ -1427,11 +1427,11 @@ describe("Equal.equals", () => {
       const obj3 = Object.setPrototypeOf({ a: 1 }, { constructor: 20 })
 
       // Objects with same constructor value should be equal
-      Assert.isTrue(Equal.equals(obj1, obj2))
+      expect(Equal.equals(obj1, obj2)).toBe(true)
 
       // Objects with different constructor values should not be equal
-      Assert.isFalse(Equal.equals(obj1, obj3))
-      Assert.isFalse(Equal.equals(obj2, obj3))
+      expect(Equal.equals(obj1, obj3)).toBe(false)
+      expect(Equal.equals(obj2, obj3)).toBe(false)
     })
 
     it("should include constructor property when it has a meaningful user-defined value from a prototype when it is a function", () => {
@@ -1442,11 +1442,11 @@ describe("Equal.equals", () => {
       const obj3 = Object.setPrototypeOf({ a: 1 }, { constructor: g })
 
       // Objects with same constructor value should be equal
-      Assert.isTrue(Equal.equals(obj1, obj2))
+      expect(Equal.equals(obj1, obj2)).toBe(true)
 
       // Objects with different constructor values should not be equal
-      Assert.isFalse(Equal.equals(obj1, obj3))
-      Assert.isFalse(Equal.equals(obj2, obj3))
+      expect(Equal.equals(obj1, obj3)).toBe(false)
+      expect(Equal.equals(obj2, obj3)).toBe(false)
     })
 
     it("should still ignore default constructor property", () => {
@@ -1454,11 +1454,11 @@ describe("Equal.equals", () => {
       const obj2 = { a: 1, b: 2 }
 
       // Normal objects should still be equal (constructor property ignored when it's the default)
-      Assert.isTrue(Equal.equals(obj1, obj2))
+      expect(Equal.equals(obj1, obj2)).toBe(true)
 
       // Verify that obj1.constructor and obj2.constructor are the default Object constructor
-      Assert.strictEquals(obj1.constructor, Object)
-      Assert.strictEquals(obj2.constructor, Object)
+      expect(obj1.constructor).toBe(Object)
+      expect(obj2.constructor).toBe(Object)
     })
   })
 
@@ -1490,13 +1490,13 @@ describe("Equal.equals", () => {
       obj2.child = obj2
 
       // This should not cause infinite recursion
-      Assert.isTrue(Equal.equals(obj1, obj2))
+      expect(Equal.equals(obj1, obj2)).toBe(true)
 
       // Test case 2: Different values should not be equal even with same structure
       const obj3 = new CircularEqualTest("different")
       obj3.child = obj3
 
-      Assert.isFalse(Equal.equals(obj1, obj3))
+      expect(Equal.equals(obj1, obj3)).toBe(false)
     })
 
     it("should handle complex circular references in Equal implementations", () => {
@@ -1530,8 +1530,8 @@ describe("Equal.equals", () => {
       obj4.ref = obj3
 
       // Should not cause infinite recursion and should be equal
-      Assert.isTrue(Equal.equals(obj1, obj3))
-      Assert.isTrue(Equal.equals(obj2, obj4))
+      expect(Equal.equals(obj1, obj3)).toBe(true)
+      expect(Equal.equals(obj2, obj4)).toBe(true)
     })
 
     it("should expose visited sets for advanced use cases", () => {
@@ -1571,7 +1571,7 @@ describe("Equal.equals", () => {
       container2.items.push(container2) // Self-reference
 
       // Should not cause infinite recursion due to automatic tracking
-      Assert.isTrue(Equal.equals(container1, container2))
+      expect(Equal.equals(container1, container2)).toBe(true)
     })
 
     it("should handle objects with circular references without infinite recursion", () => {
@@ -1583,8 +1583,8 @@ describe("Equal.equals", () => {
       obj2.self = obj2
 
       // This should not throw due to stack overflow
-      Assert.doesNotThrow(() => Equal.equals(obj1, obj2))
-      Assert.isTrue(Equal.equals(obj1, obj2))
+      expect(() => Equal.equals(obj1, obj2)).not.toThrow()
+      expect(Equal.equals(obj1, obj2)).toBe(true)
     })
 
     it("should handle arrays with circular references without infinite recursion", () => {
@@ -1596,14 +1596,14 @@ describe("Equal.equals", () => {
       arr2.push(arr2)
 
       // This should not throw due to stack overflow
-      Assert.doesNotThrow(() => Equal.equals(arr1, arr2))
-      Assert.isTrue(Equal.equals(arr1, arr2))
+      expect(() => Equal.equals(arr1, arr2)).not.toThrow()
+      expect(Equal.equals(arr1, arr2)).toBe(true)
     })
 
     it("should handle Uint8Array", () => {
       const arr1: Uint8Array = new Uint8Array([1, 2, 3])
       const arr2: Uint8Array = new Uint8Array([1, 2, 3])
-      Assert.isTrue(Equal.equals(arr1, arr2))
+      expect(Equal.equals(arr1, arr2)).toBe(true)
     })
 
     it("should handle mixed circular references between objects and arrays", () => {
@@ -1617,8 +1617,8 @@ describe("Equal.equals", () => {
       obj2.items = arr2
 
       // This should not throw due to stack overflow
-      Assert.doesNotThrow(() => Equal.equals(obj1, obj2))
-      Assert.isTrue(Equal.equals(obj1, obj2))
+      expect(() => Equal.equals(obj1, obj2)).not.toThrow()
+      expect(Equal.equals(obj1, obj2)).toBe(true)
     })
 
     it("should handle hashing objects with circular references without infinite recursion", () => {
@@ -1627,12 +1627,12 @@ describe("Equal.equals", () => {
       obj.self = obj
 
       // This should not throw due to stack overflow
-      Assert.doesNotThrow(() => Hash.hash(obj))
+      expect(() => Hash.hash(obj)).not.toThrow()
 
       // Hash should be consistent
       const hash1 = Hash.hash(obj)
       const hash2 = Hash.hash(obj)
-      Assert.strictEquals(hash1, hash2)
+      expect(hash1).toBe(hash2)
     })
 
     it("should handle hashing arrays with circular references without infinite recursion", () => {
@@ -1641,12 +1641,12 @@ describe("Equal.equals", () => {
       arr.push(arr)
 
       // This should not throw due to stack overflow
-      Assert.doesNotThrow(() => Hash.hash(arr))
+      expect(() => Hash.hash(arr)).not.toThrow()
 
       // Hash should be consistent
       const hash1 = Hash.hash(arr)
       const hash2 = Hash.hash(arr)
-      Assert.strictEquals(hash1, hash2)
+      expect(hash1).toBe(hash2)
     })
 
     it("should produce different hashes for objects with different circular structures", () => {
@@ -1657,9 +1657,9 @@ describe("Equal.equals", () => {
       obj2.self = obj2
 
       // Should not throw and should produce different hashes
-      Assert.doesNotThrow(() => Hash.hash(obj1))
-      Assert.doesNotThrow(() => Hash.hash(obj2))
-      Assert.notStrictEquals(Hash.hash(obj1), Hash.hash(obj2))
+      expect(() => Hash.hash(obj1)).not.toThrow()
+      expect(() => Hash.hash(obj2)).not.toThrow()
+      expect(Hash.hash(obj1)).not.toBe(Hash.hash(obj2))
     })
 
     it("should return false for objects with different circular reference patterns", () => {
@@ -1673,8 +1673,8 @@ describe("Equal.equals", () => {
       obj2.self = obj3
 
       // These should be considered different
-      Assert.doesNotThrow(() => Equal.equals(obj1, obj2))
-      Assert.isFalse(Equal.equals(obj1, obj2))
+      expect(() => Equal.equals(obj1, obj2)).not.toThrow()
+      expect(Equal.equals(obj1, obj2)).toBe(false)
     })
   })
 
@@ -1744,18 +1744,18 @@ describe("Equal.equals", () => {
         [detached.createRange(), detached.createRange()]
       ]
       for (const [a, b] of pairs) {
-        Assert.isTrue(Equal.equals({ a }, { a }))
-        Assert.isFalse(Equal.equals({ a }, { a: b }))
+        assert.isTrue(Equal.equals({ a }, { a }))
+        assert.isFalse(Equal.equals({ a }, { a: b }))
       }
-      Assert.isTrue(Equal.equals(new Bookmark(div, 0), new Bookmark(div, 0)))
-      Assert.isFalse(Equal.equals(new Bookmark(div, 0), new Bookmark(div, 1)))
-      Assert.isTrue(Equal.equals(new FakeNode(1, document), new FakeNode(1, document)))
-      Assert.isTrue(Equal.equals(new SelectionSnapshot(div, div, true), new SelectionSnapshot(div, div, true)))
-      Assert.isTrue(Equal.equals(new GuardedNode(document), new GuardedNode(document)))
-      Assert.isTrue(Equal.equals(makeForeignRecord(div, document), makeForeignRecord(div, document)))
-      Assert.isTrue(Equal.equals(new Interval(0), new Interval(0)))
-      Assert.isTrue(Equal.equals(new NodeKinds(1), new NodeKinds(1)))
-      Assert.isTrue(Equal.equals(new SourceSpan(8, 3), new SourceSpan(8, 3)))
+      assert.isTrue(Equal.equals(new Bookmark(div, 0), new Bookmark(div, 0)))
+      assert.isFalse(Equal.equals(new Bookmark(div, 0), new Bookmark(div, 1)))
+      assert.isTrue(Equal.equals(new FakeNode(1, document), new FakeNode(1, document)))
+      assert.isTrue(Equal.equals(new SelectionSnapshot(div, div, true), new SelectionSnapshot(div, div, true)))
+      assert.isTrue(Equal.equals(new GuardedNode(document), new GuardedNode(document)))
+      assert.isTrue(Equal.equals(makeForeignRecord(div, document), makeForeignRecord(div, document)))
+      assert.isTrue(Equal.equals(new Interval(0), new Interval(0)))
+      assert.isTrue(Equal.equals(new NodeKinds(1), new NodeKinds(1)))
+      assert.isTrue(Equal.equals(new SourceSpan(8, 3), new SourceSpan(8, 3)))
 
       const custom = (tag: number) =>
         Object.assign(document.createElement("div"), {
@@ -1767,8 +1767,8 @@ describe("Equal.equals", () => {
             return tag
           }
         })
-      Assert.isTrue(Equal.equals(custom(1), custom(1)))
-      Assert.isFalse(Equal.equals(custom(1), custom(2)))
+      assert.isTrue(Equal.equals(custom(1), custom(1)))
+      assert.isFalse(Equal.equals(custom(1), custom(2)))
     } finally {
       await window.happyDOM.close()
       await other.happyDOM.close()
@@ -1788,21 +1788,21 @@ describe("Equal.equals", () => {
         [new Headers({ a: "1" }), new Headers({ b: "2" })]
       ]
     ) {
-      Assert.isFalse(Equal.equals(a, b))
-      Assert.isFalse(Equal.equals({ value: a }, { value: b }))
+      assert.isFalse(Equal.equals(a, b))
+      assert.isFalse(Equal.equals({ value: a }, { value: b }))
     }
-    Assert.isFalse(Equal.equals(form("a", "1"), form("a", "1")))
+    assert.isFalse(Equal.equals(form("a", "1"), form("a", "1")))
 
     const params = new URLSearchParams("x=1")
-    Assert.isTrue(Equal.equals(params, new URLSearchParams("x=1")))
-    Assert.strictEquals(Hash.hash(params), Hash.hash(new URLSearchParams("x=1")))
-    Assert.isTrue(Equal.equals(new URL("https://example.com/?a=1"), new URL("https://example.com/?a=1")))
+    assert.isTrue(Equal.equals(params, new URLSearchParams("x=1")))
+    assert.strictEqual(Hash.hash(params), Hash.hash(new URLSearchParams("x=1")))
+    assert.isTrue(Equal.equals(new URL("https://example.com/?a=1"), new URL("https://example.com/?a=1")))
 
     // Only the prototype's own serializer counts: not RegExp's, an instance override, or an accessor.
     const regex = Object.assign(/x/, { toString: () => "x=1" })
-    Assert.strictEquals(HashMap.size(HashMap.make([regex, 1], [params, 2])), 2)
+    assert.strictEqual(HashMap.size(HashMap.make([regex, 1], [params, 2])), 2)
     const headers = new Headers()
-    Assert.isFalse(Equal.equals(Object.assign(new URLSearchParams("x=1"), { toString: () => headers }), headers))
+    assert.isFalse(Equal.equals(Object.assign(new URLSearchParams("x=1"), { toString: () => headers }), headers))
     class AccessorParams extends URLSearchParams {
       // @ts-expect-error an accessor in place of the method
       get toString() {
@@ -1810,21 +1810,21 @@ describe("Equal.equals", () => {
       }
     }
     Object.defineProperty(AccessorParams.prototype, Symbol.toStringTag, { value: "URLSearchParams" })
-    Assert.isTrue(Equal.equals(new AccessorParams("x=1"), new AccessorParams("x=1")))
-    Assert.strictEquals(Hash.hash(new AccessorParams("x=1")), Hash.hash(params))
+    assert.isTrue(Equal.equals(new AccessorParams("x=1"), new AccessorParams("x=1")))
+    assert.strictEqual(Hash.hash(new AccessorParams("x=1")), Hash.hash(params))
 
     // byReference and custom Equal / Hash take precedence.
     const ref = Equal.byReference(new URLSearchParams("x=1"))
-    Assert.strictEquals(Hash.hash(ref), Hash.hash(ref))
+    assert.strictEqual(Hash.hash(ref), Hash.hash(ref))
     const custom = (query: string) =>
       Object.assign(new URLSearchParams(query), { [Equal.symbol]: () => true, [Hash.symbol]: () => 0 })
-    Assert.isTrue(Equal.equals(custom("a=1"), custom("b=2")))
+    assert.isTrue(Equal.equals(custom("a=1"), custom("b=2")))
   })
 
   it("compares Maps without a global URLSearchParams", () => {
     vi.stubGlobal("URLSearchParams", undefined)
     try {
-      Assert.isTrue(Equal.equals(new Map(), new Map()))
+      assert.isTrue(Equal.equals(new Map(), new Map()))
     } finally {
       vi.unstubAllGlobals()
     }

@@ -1,9 +1,8 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import type * as McpProtocol from "effect/ai/McpProtocol"
 import * as McpSchema from "effect/ai/McpSchema"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
-import { Assert } from "effect/testing"
 import { McpConformance, type McpConformanceLayer } from "./McpConformance.ts"
 
 const decodeCompletion = Schema.decodeUnknownEffect(McpSchema.CompleteResult)
@@ -53,7 +52,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
             const test = yield* McpConformance
             const initialized = yield* test.initialize({ server: "features" })
 
-            Assert.hasProperty(initialized.message.result.capabilities, "completions")
+            assert.property(initialized.message.result.capabilities, "completions")
           }))
       })
 
@@ -65,7 +64,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
               { name: "required", value: "f" }
             )
 
-            Assert.equals(result.completion.values, ["first", "second"])
+            assert.deepStrictEqual(result.completion.values, ["first", "second"])
           }))
 
         it.effect("MUST complete a resource template argument", () =>
@@ -75,7 +74,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
               { name: "path", value: "a" }
             )
 
-            Assert.equals(result.completion.values, ["alpha", "beta"])
+            assert.deepStrictEqual(result.completion.values, ["alpha", "beta"])
           }))
         it.effect("SHOULD reject an unknown prompt reference with Invalid Params", () =>
           Effect.gen(function*() {
@@ -93,7 +92,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
             })
             const error = yield* test.decodeError(response)
 
-            Assert.strictEquals(error.error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
+            assert.strictEqual(error.error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
           }))
 
         it.effect("MUST reject an unknown argument name", () =>
@@ -112,7 +111,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
             })
             const error = yield* test.decodeError(response)
 
-            Assert.strictEquals(error.error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
+            assert.strictEqual(error.error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
           }))
 
         it.effect("MUST return completion values in order", () =>
@@ -122,7 +121,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
               { name: "path", value: "" }
             )
 
-            Assert.equals(result.completion.values, ["beta", "alpha"])
+            assert.deepStrictEqual(result.completion.values, ["beta", "alpha"])
           }))
 
         it.effect("SCHEMA returns the total and additional-results indicator", () =>
@@ -132,8 +131,8 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
               { name: "path", value: "" }
             )
 
-            Assert.strictEquals(result.completion.total, 2)
-            Assert.strictEquals(result.completion.hasMore, false)
+            assert.strictEqual(result.completion.total, 2)
+            assert.strictEqual(result.completion.hasMore, false)
           }))
 
         it.effect("MUST return at most one hundred completion values", () =>
@@ -143,9 +142,9 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
               { name: "required", value: "limit" }
             )
 
-            Assert.strictEquals(result.completion.values.length, 100)
-            Assert.strictEquals(result.completion.total, 101)
-            Assert.strictEquals(result.completion.hasMore, true)
+            assert.strictEqual(result.completion.values.length, 100)
+            assert.strictEqual(result.completion.total, 101)
+            assert.strictEqual(result.completion.hasMore, true)
           }))
 
         // https://modelcontextprotocol.io/specification/2025-06-18/server/utilities/completion#completioncontext
@@ -159,7 +158,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
                 { arguments: { locale: "en" } }
               )
 
-              Assert.equals(result.completion.values, ["context received"])
+              assert.deepStrictEqual(result.completion.values, ["context received"])
             })
         )
       })

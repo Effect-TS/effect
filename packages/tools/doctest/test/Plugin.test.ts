@@ -1,7 +1,6 @@
 import * as Doctest from "@effect/doctest/Plugin"
 import * as Protocol from "@effect/doctest/Protocol"
 import { assert, describe, it } from "@effect/vitest"
-import { Assert } from "effect/testing"
 import { rejects } from "node:assert/strict"
 import { spawnSync } from "node:child_process"
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
@@ -30,9 +29,9 @@ describe("Plugin", () => {
         encoding: "utf8",
         timeout: 30_000
       })
-      Assert.strictEquals(result.status, 0, `${result.error ?? ""}\n${result.stdout}\n${result.stderr}`)
+      assert.strictEqual(result.status, 0, `${result.error ?? ""}\n${result.stdout}\n${result.stderr}`)
       const report: JsonTestResults = JSON.parse(readFileSync(reportFile, "utf8"))
-      Assert.equals(
+      assert.deepStrictEqual(
         report.testResults.flatMap((file) => file.assertionResults.map((test) => [test.fullName, test.status])).sort(),
         [
           ["assertion-comments", "passed"],
@@ -50,18 +49,18 @@ describe("Plugin", () => {
 
   it("configures the doctest runner by default", () => {
     const config = Doctest.plugin().config
-    if (typeof config !== "function") return Assert.fail("expected config hook")
+    if (typeof config !== "function") return assert.fail("expected config hook")
 
-    Assert.equals(config.call({} as never, {}, {} as never), {
+    assert.deepStrictEqual(config.call({} as never, {}, {} as never), {
       test: { runner: "@effect/doctest/Runner" }
     })
   })
 
   it("preserves a configured runner", () => {
     const config = Doctest.plugin().config
-    if (typeof config !== "function") return Assert.fail("expected config hook")
+    if (typeof config !== "function") return assert.fail("expected config hook")
 
-    Assert.isUndefined(config.call({} as never, { test: { runner: "./custom-runner.ts" } }, {} as never))
+    assert.isUndefined(config.call({} as never, { test: { runner: "./custom-runner.ts" } }, {} as never))
   })
 
   it("preserves statement boundaries after inline assertions", async () => {
@@ -84,32 +83,32 @@ describe("Plugin", () => {
       const resolveId = plugin.resolveId
       const load = plugin.load
       if (typeof resolveId !== "function" || typeof load !== "function") {
-        return Assert.fail("expected function plugin hooks")
+        return assert.fail("expected function plugin hooks")
       }
       const context = { addWatchFile() {} } as never
       const id = Protocol.collectorId(file, "test")
       const resolved = await resolveId.call(context, id, undefined, {} as never)
-      if (typeof resolved !== "string") return Assert.fail("expected resolved collector ID")
+      if (typeof resolved !== "string") return assert.fail("expected resolved collector ID")
       const source = await load.call(context, resolved, {} as never)
-      if (typeof source !== "string") return Assert.fail("expected collector source")
+      if (typeof source !== "string") return assert.fail("expected collector source")
 
-      Assert.match(source, /import \{ test \} from "@effect\/doctest\/Runtime"/)
-      Assert.match(source, /test\("asserted", \(\) => import\([^)]*\)\)/)
+      assert.match(source, /import \{ test \} from "@effect\/doctest\/Runtime"/)
+      assert.match(source, /test\("asserted", \(\) => import\([^)]*\)\)/)
 
       const snippetId = Protocol.snippetId(file, 0, "test")
       const resolvedSnippet = await resolveId.call(context, snippetId, undefined, {} as never)
-      if (typeof resolvedSnippet !== "string") return Assert.fail("expected resolved snippet ID")
+      if (typeof resolvedSnippet !== "string") return assert.fail("expected resolved snippet ID")
       const snippet = await load.call(context, resolvedSnippet, {} as never)
-      if (typeof snippet !== "string") return Assert.fail("expected snippet source")
-      Assert.match(snippet, /const result = 1;\n__effect_doctest_assert_0\(result, 1\)/)
-      Assert.match(snippet, /assertEquals as __effect_doctest_assert_0/)
+      if (typeof snippet !== "string") return assert.fail("expected snippet source")
+      assert.match(snippet, /const result = 1;\n__effect_doctest_assert_0\(result, 1\)/)
+      assert.match(snippet, /assertEquals as __effect_doctest_assert_0/)
 
       const values: Array<number> = []
       compileFunction(snippet.slice(0, snippet.lastIndexOf("\n\nimport ")), ["__effect_doctest_assert_0", "record"])(
-        (actual: unknown, expected: unknown) => Assert.equals(actual, expected),
+        (actual: unknown, expected: unknown) => assert.deepStrictEqual(actual, expected),
         (value: number) => values.push(value)
       )
-      Assert.equals(values, [1, 2])
+      assert.deepStrictEqual(values, [1, 2])
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
@@ -124,23 +123,23 @@ describe("Plugin", () => {
       const resolveId = plugin.resolveId
       const load = plugin.load
       if (typeof resolveId !== "function" || typeof load !== "function") {
-        return Assert.fail("expected function plugin hooks")
+        return assert.fail("expected function plugin hooks")
       }
       const context = { addWatchFile() {} } as never
       const collector = Protocol.resolvedId("collector", { file, version: "test" })
       await load.call(context, collector, {} as never)
       const resolved = await resolveId.call(context, Protocol.snippetId(file, 0, "test"), undefined, {} as never)
-      Assert.strictEquals(resolved, Protocol.resolvedId("snippet", { file, index: 0, version: "test" }))
-      if (typeof resolved !== "string") return Assert.fail("expected string ID")
+      assert.strictEqual(resolved, Protocol.resolvedId("snippet", { file, index: 0, version: "test" }))
+      if (typeof resolved !== "string") return assert.fail("expected string ID")
       const output = await load.call(context, resolved, {} as never)
-      if (output === null || typeof output !== "object") return Assert.fail("expected compiled snippet")
+      if (output === null || typeof output !== "object") return assert.fail("expected compiled snippet")
       const values: Array<unknown> = []
       compileFunction(output.code, ["record"])((value: unknown) => values.push(value))
-      Assert.equals(values, [42])
+      assert.deepStrictEqual(values, [42])
       if (output.map === null || output.map === undefined || typeof output.map === "string") {
-        return Assert.fail("expected source map")
+        return assert.fail("expected source map")
       }
-      Assert.equals(output.map.sources, [file])
+      assert.deepStrictEqual(output.map.sources, [file])
       const line = output.code.split("\n").findIndex((line) => line.includes("record(local)"))
       const mapping = new SourceMap({
         version: 3,
@@ -163,13 +162,13 @@ describe("Plugin", () => {
       const file = join(root, "example.ts")
       writeFileSync(file, "/**\n * ```ts import.meta.vitest\n * const local: number = 42\n * ```\n */\n")
       const load = Doctest.plugin().load
-      if (typeof load !== "function") return Assert.fail("expected load hook")
+      if (typeof load !== "function") return assert.fail("expected load hook")
       const output = await load.call(
         { addWatchFile() {} } as never,
         Protocol.resolvedId("snippet", { file, index: 0, version: "test" }),
         {} as never
       )
-      Assert.strictEquals(output, "const local: number = 42")
+      assert.strictEqual(output, "const local: number = 42")
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
@@ -181,7 +180,7 @@ describe("Plugin", () => {
       const file = join(root, "example.md")
       writeFileSync(file, "# Example\n\n```ts import.meta.vitest\nconst local: = 42\n```\n")
       const load = Doctest.plugin().load
-      if (typeof load !== "function") return Assert.fail("expected load hook")
+      if (typeof load !== "function") return assert.fail("expected load hook")
       await rejects(
         Promise.resolve(load.call(
           { addWatchFile() {} } as never,
@@ -189,7 +188,7 @@ describe("Plugin", () => {
           {} as never
         )),
         (error: unknown) => {
-          Assert.includes(String(error), `${relative(process.cwd(), file)}:4:14`)
+          assert.include(String(error), `${relative(process.cwd(), file)}:4:14`)
           return true
         }
       )

@@ -1,8 +1,7 @@
 import { OpenTui, OpenTuiCommand, OpenTuiSubscription } from "@effect/ui-opentui"
 import { OpenTuiPlay, OpenTuiTest, TestOpenTuiEvents } from "@effect/ui-opentui/testing"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, expect, it } from "@effect/vitest"
 import { Cause, Effect, Exit, Layer, Schema } from "effect"
-import { Assert } from "effect/testing"
 import { UiSchema } from "effect/ui"
 import { Case, Locator, TestHost } from "effect/ui/testing"
 
@@ -260,7 +259,7 @@ describe("OpenTuiPlay", () => {
       play(Effect.gen(function*() {
         const clicks = yield* OpenTuiPlay.make(Clicks, {})
         yield* clicks.click("A", { button: 2 })
-        Assert.equals(clicks.root.model()?.log, ["down A", "up A"])
+        assert.deepStrictEqual(clicks.root.model()?.log, ["down A", "up A"])
       })))
 
     it.effect("moves focus for OpenTuiCommand.focus and blur, and records them beside TestOpenTuiEvents", () =>
@@ -294,9 +293,9 @@ describe("OpenTuiPlay", () => {
         yield* app.expect(Locator.tag("textarea")).toBeFocused()
         app.root.send(Message.Blur())
         yield* app.expect(Locator.tag("textarea")).toBeFocused(false)
-        Assert.equals(app.root.model()?.log, ["focus", "blur"])
+        assert.deepStrictEqual(app.root.model()?.log, ["focus", "blur"])
         const recorder = yield* TestOpenTuiEvents.TestOpenTuiHost
-        Assert.equals(recorder.actions.map((action) => action._tag), [
+        assert.deepStrictEqual(recorder.actions.map((action) => action._tag), [
           "Focus",
           "Blur"
         ])
@@ -334,7 +333,7 @@ describe("OpenTuiPlay", () => {
         })
         const app = yield* OpenTuiPlay.fromCase(cases.layered)
         yield* app.resize(100, 30)
-        Assert.strictEquals(app.root.model(), 1)
+        assert.strictEqual(app.root.model(), 1)
         app.root.send(Message.Focus())
         yield* app.expect(Locator.tag("textarea")).toBeFocused()
       })))
@@ -367,7 +366,7 @@ describe("OpenTuiPlay", () => {
         yield* app.paste("hi")
         yield* app.resize(100, 30)
         yield* app.scroll(Locator.tag("input"), "down", 3)
-        Assert.equals(app.root.model()?.log, [
+        assert.deepStrictEqual(app.root.model()?.log, [
           "paste hi",
           "value hi",
           "resize 100x30",
@@ -393,7 +392,7 @@ describe("OpenTuiPlay", () => {
         yield* app.pressKey("w")
         yield* app.expectIgnored()
         yield* app.pressKey("q")
-        Assert.equals(app.root.model()?.log, ["quit"])
+        assert.deepStrictEqual(app.root.model()?.log, ["quit"])
       }))
     })
 
@@ -419,13 +418,13 @@ describe("OpenTuiPlay", () => {
           model: Log,
           message: Logged
         }).make({ init, update: logged, view: (h) => h.input })
-        Assert.strictEquals(
+        assert.strictEqual(
           yield* failure(
             Effect.flatMap(OpenTuiPlay.make(Blank, {}), (app) => app.type("a"))
           ),
           "OpenTuiPlay.type: nothing has focus: click it, or render it with focused(true)"
         )
-        Assert.strictEquals(
+        assert.strictEqual(
           yield* failure(
             Effect.flatMap(
               OpenTuiPlay.make(App, {}),
@@ -434,7 +433,7 @@ describe("OpenTuiPlay", () => {
           ),
           "OpenTuiPlay.pressKey: nothing listens for \"down\": no key listener heard it, and the focused <select> has no keydown handler; select(locator, index) picks an option"
         )
-        Assert.strictEquals(
+        assert.strictEqual(
           yield* failure(
             Effect.flatMap(
               OpenTuiPlay.make(App, {}),
@@ -463,13 +462,15 @@ describe("OpenTuiPlay", () => {
           const app = yield* OpenTuiPlay.make(App, {})
           yield* app.pressKey("a")
         }))
-        Assert.match(message, /the focused <textarea> has no keydown handler; type\(text\) types into it$/)
+        expect(message).toMatch(
+          /the focused <textarea> has no keydown handler; type\(text\) types into it$/
+        )
         // `fire` doesn't bubble a key either.
         const fired = yield* failure(Effect.gen(function*() {
           const app = yield* OpenTuiPlay.make(App, {})
           yield* app.fire(Locator.tag("textarea"), "keydown", {})
         }))
-        Assert.match(fired, /nothing handles "keydown"/)
+        expect(fired).toMatch(/nothing handles "keydown"/)
       }))
   })
 
@@ -489,8 +490,8 @@ describe("OpenTuiPlay", () => {
           yield* app.type("axzb")
           return app.root.model()
         }))
-        Assert.equals(simulated, real)
-        Assert.strictEquals(real?.value, "ab")
+        assert.deepStrictEqual(simulated, real)
+        assert.strictEqual(real?.value, "ab")
       }))
 
     it.effect("pressing, releasing and focusing", () =>
@@ -512,7 +513,7 @@ describe("OpenTuiPlay", () => {
           yield* app.click("D")
           return app.root.model()?.log
         }))
-        Assert.equals(simulated, real)
+        assert.deepStrictEqual(simulated, real)
       }))
 
     it.effect("settling a focus handler's message before the release", () =>
@@ -534,7 +535,7 @@ describe("OpenTuiPlay", () => {
           yield* app.click(Locator.tag("input"))
           return app.root.model()?.log
         }))
-        Assert.equals(simulated, real)
+        assert.deepStrictEqual(simulated, real)
       }))
 
     it.effect("which elements a press focuses", () =>
@@ -560,7 +561,7 @@ describe("OpenTuiPlay", () => {
             )
             return app.root.model()?.log
           }))
-          Assert.equals([tag, simulated], [tag, real])
+          assert.deepStrictEqual([tag, simulated], [tag, real])
         }), { discard: true }))
 
     it.effect("focus at commit, and edits the Model refused", () =>
@@ -587,7 +588,7 @@ describe("OpenTuiPlay", () => {
           yield* TestHost.settle
           return app.root.model()
         }))
-        Assert.equals(simulated, real)
+        assert.deepStrictEqual(simulated, real)
       }))
   })
 })

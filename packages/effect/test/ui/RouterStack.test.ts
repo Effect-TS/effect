@@ -1,10 +1,9 @@
 import { it as effectIt } from "@effect/vitest"
 import { Array as Arr, Effect, Schema } from "effect"
-import { Assert } from "effect/testing"
 import { Component, Head, Route, Router, RouterStack } from "effect/ui"
 import { Html, HtmlHead, HtmlServer } from "effect/ui/html"
 import { TestHost } from "effect/ui/testing"
-import { describe, it } from "vitest"
+import { assert, describe, it } from "vitest"
 
 const AppRoute = Route.union({
   Home: Route.make("/"),
@@ -24,20 +23,20 @@ describe("RouterStack.follow", () => {
       id: 2,
       route: person(2)
     })
-    Assert.equals(ids(stack), [0, 2])
+    assert.deepStrictEqual(ids(stack), [0, 2])
     stack = RouterStack.follow(AppRoute, stack, {
       index: 1,
       id: 3,
       route: person(2)
     })
-    Assert.equals(ids(stack), [0, 2])
+    assert.deepStrictEqual(ids(stack), [0, 2])
     // A new entry's id is never one the stack holds.
     stack = RouterStack.follow(AppRoute, stack, {
       index: 2,
       id: 2,
       route: person(2)
     })
-    Assert.equals(ids(stack), [0, 2, 3])
+    assert.deepStrictEqual(ids(stack), [0, 2, 3])
   })
 
   effectIt.effect(
@@ -72,13 +71,13 @@ describe("RouterStack.follow", () => {
           const router = yield* Router.Router
           const root = yield* TestHost.mount(App, RouterStack.props(AppRoute))
           yield* TestHost.settle
-          Assert.strictEquals(root.text(), "Person 3")
+          assert.strictEqual(root.text(), "Person 3")
           yield* router.back
           yield* TestHost.settle
-          Assert.strictEquals(root.text(), "Person 2")
+          assert.strictEqual(root.text(), "Person 2")
           yield* router.replace(AppRoute.Home())
           yield* TestHost.settle
-          Assert.strictEquals(root.text(), "Home")
+          assert.strictEqual(root.text(), "Home")
         }).pipe(Effect.provide(Router.memory({ routes: AppRoute, history })))
       }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
   )
@@ -97,8 +96,8 @@ describe("RouterStack.layer", () => {
       return start
     }).pipe(Effect.provide(layer), Effect.scoped)
     const start = AppRoute.Person({ params: { id: 2 } })
-    Assert.equals(await Effect.runPromise(visit), start)
-    Assert.equals(await Effect.runPromise(visit), start)
+    assert.deepStrictEqual(await Effect.runPromise(visit), start)
+    assert.deepStrictEqual(await Effect.runPromise(visit), start)
   })
 })
 
@@ -153,16 +152,16 @@ describe("RouterStack.Screens", () => {
         })
         const root = yield* TestHost.mount(App, {})
         yield* TestHost.settle
-        Assert.strictEquals(root.head().title, "Home")
+        assert.strictEqual(root.head().title, "Home")
         root.send([0, 1])
         yield* TestHost.settle
-        Assert.strictEquals(root.text(), "HomePerson 1")
-        Assert.strictEquals(root.head().title, "Person 1")
+        assert.strictEqual(root.text(), "HomePerson 1")
+        assert.strictEqual(root.head().title, "Person 1")
         root.send([0])
         yield* TestHost.settle
-        Assert.strictEquals(root.text(), "Home")
-        Assert.strictEquals(root.head().title, "Home")
-        Assert.strictEquals(inits, 2)
+        assert.strictEqual(root.text(), "Home")
+        assert.strictEqual(root.head().title, "Home")
+        assert.strictEqual(inits, 2)
       }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
   )
 
@@ -199,9 +198,9 @@ describe("RouterStack.Screens", () => {
         }))
     })
     const rendered = await Effect.runPromise(HtmlServer.renderToHtml(App, {}))
-    Assert.includes(rendered.head, "<title data-eui>Person 1</title>")
-    Assert.includes(rendered.head, "content=\"Person 1\"")
-    Assert.notIncludes(rendered.head, "Home")
-    Assert.includes(rendered.html, "Home")
+    assert.include(rendered.head, "<title data-eui>Person 1</title>")
+    assert.include(rendered.head, "content=\"Person 1\"")
+    assert.notInclude(rendered.head, "Home")
+    assert.include(rendered.html, "Home")
   })
 })

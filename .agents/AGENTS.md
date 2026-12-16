@@ -12,13 +12,6 @@ This is the Effect TypeScript monorepo. The git base branch is `main`; use `pnpm
 - Migration sources (v3-to-v4) are in `migration/annotations`.
 - Inspect nearby code before editing.
 
-## Test assertions
-
-Use `Assert` from `effect/testing` for runtime assertions in repository tests.
-Keep Vitest for test execution, mocks, snapshots, and assertions that need
-framework-specific behavior. See the test-development skill
-for comparison semantics and exceptions.
-
 ## Validation
 
 Use the narrowest validation that covers the change:

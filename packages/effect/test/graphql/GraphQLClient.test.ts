@@ -1,8 +1,7 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Context, DateTime, Effect, Layer, Ref, Schema } from "effect"
 import { GraphQL, GraphQLClient, GraphQLGroup, GraphQLMiddleware } from "effect/graphql"
 import * as Headers from "effect/http/Headers"
-import { Assert } from "effect/testing"
 import { executeLayer, expectReason, IssuesGroup, RepoIssues, Viewer, ViewerGroup } from "./fixtures.ts"
 
 class CurrentUser extends Context.Service<CurrentUser, { readonly id: string }>()("test/CurrentUser") {}
@@ -17,8 +16,8 @@ class GroupB extends GraphQLMiddleware.Service<GroupB>()("test/GroupB") {}
 const AuthLive = Layer.succeed(
   Auth,
   GraphQLMiddleware.mapRequest(Effect.fnUntraced(function*(request) {
-    Assert.isTrue(Headers.isHeaders(request.headers))
-    Assert.notHasProperty(request.headers, "X-Request-Id")
+    assert.isTrue(Headers.isHeaders(request.headers))
+    assert.notProperty(request.headers, "X-Request-Id")
     const user = yield* CurrentUser
     if (user.id === "expired") return yield* new TokenExpired({ user: user.id })
     return { ...request, headers: Headers.set(request.headers, "authorization", `Bearer ${user.id}`) }
@@ -69,7 +68,7 @@ describe("GraphQLClient", () => {
             Layer.succeed(GroupB, record("GroupB"))
           ])
         )
-        Assert.equals(yield* Ref.get(log), ["GroupA", "GroupB", "OpA", "OpB"])
+        assert.deepStrictEqual(yield* Ref.get(log), ["GroupA", "GroupB", "OpA", "OpB"])
       }))
 
     it.effect("mapRequest transforms the request and its errors reach the caller", () =>
@@ -78,11 +77,11 @@ describe("GraphQLClient", () => {
         const client = yield* GraphQLClient.make(ViewerGroup.middleware(Auth)).pipe(Effect.provide([layer, AuthLive]))
 
         yield* client.Viewer().pipe(Effect.provideService(CurrentUser, { id: "tim" }))
-        Assert.strictEquals((yield* Ref.get(requests))[0].headers["authorization"], "Bearer tim")
+        assert.strictEqual((yield* Ref.get(requests))[0].headers["authorization"], "Bearer tim")
 
         const error = yield* client.Viewer().pipe(Effect.provideService(CurrentUser, { id: "expired" }), Effect.flip)
-        Assert.instanceOf(error, TokenExpired)
-        Assert.strictEquals((yield* Ref.get(requests)).length, 1)
+        assert.instanceOf(error, TokenExpired)
+        assert.strictEqual((yield* Ref.get(requests)).length, 1)
       }))
 
     it.effect("per-call context provides services and headers are normalized before middleware", () =>
@@ -93,7 +92,7 @@ describe("GraphQLClient", () => {
           context: Context.make(CurrentUser, { id: "ctx" }),
           headers: [["X-Request-Id", "abc"]]
         })
-        Assert.equals(
+        assert.deepStrictEqual(
           (yield* Ref.get(requests))[0].headers,
           Headers.fromInput({
             authorization: "Bearer ctx",
@@ -116,7 +115,7 @@ describe("GraphQLClient", () => {
           Effect.provide([layer, StatusLive]),
           expectReason("ResponseError")
         )
-        Assert.strictEquals(reason.status, 403)
+        assert.strictEqual(reason.status, 403)
       }))
   })
 
@@ -130,9 +129,9 @@ describe("GraphQLClient", () => {
         Effect.provide(layer)
       )
       const [request] = yield* Ref.get(requests)
-      Assert.strictEquals(request.operationName, "RepoIssues")
-      Assert.strictEquals(request.query, RepoIssues.document)
-      Assert.equals(request.variables, { ...variables, since: "2026-01-01T00:00:00.000Z" })
+      assert.strictEqual(request.operationName, "RepoIssues")
+      assert.strictEqual(request.query, RepoIssues.document)
+      assert.deepStrictEqual(request.variables, { ...variables, since: "2026-01-01T00:00:00.000Z" })
     }))
 
   it.effect("a rejected input is an EncodeError and nothing is sent", () =>
@@ -148,15 +147,15 @@ describe("GraphQLClient", () => {
         Effect.provide(layer),
         expectReason("EncodeError")
       )
-      Assert.equals(yield* Ref.get(requests), [])
+      assert.deepStrictEqual(yield* Ref.get(requests), [])
     }))
 
   it.effect("a response with errors fails with ResponseError carrying the raw data and errors", () =>
     Effect.gen(function*() {
       const client = yield* repoIssuesClient(partialIssues)
       const reason = yield* expectReason("ResponseError")(client.RepoIssues(variables))
-      Assert.equals(reason.data, partialIssues.data)
-      Assert.equals<unknown>(reason.errors, partialIssues.errors)
+      assert.deepStrictEqual(reason.data, partialIssues.data)
+      assert.deepStrictEqual<unknown>(reason.errors, partialIssues.errors)
     }))
 
   it.effect("data that does not match the result schema is a DecodeError", () =>
@@ -174,8 +173,8 @@ describe("GraphQLClient", () => {
       Effect.gen(function*() {
         const client = yield* repoIssuesClient(partialIssues)
         const { data, errors } = yield* client.RepoIssues(variables, { partial: true })
-        Assert.strictEquals(data.repository!.issues!.nodes![0]!.title, "Hi")
-        Assert.equals(errors, partialIssues.errors)
+        assert.strictEqual(data.repository!.issues!.nodes![0]!.title, "Hi")
+        assert.deepStrictEqual(errors, partialIssues.errors)
       }))
 
     it.effect("data: null plus errors is a ResponseError", () =>

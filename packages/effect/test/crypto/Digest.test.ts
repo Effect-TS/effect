@@ -1,8 +1,7 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import * as Digest from "effect/crypto/Digest"
 import * as Effect from "effect/Effect"
 import * as Hex from "effect/encoding/Hex"
-import { Assert } from "effect/testing"
 import * as NodeCrypto from "node:crypto"
 import { encode } from "../utils/crypto.ts"
 
@@ -44,8 +43,8 @@ describe("Digest", () => {
       const service = yield* Digest.Digest
       for (const [algorithm, input, hex] of vectors) {
         const data = encode(input)
-        Assert.strictEquals(yield* service.digestHex(algorithm, data), hex)
-        Assert.strictEquals(Hex.encode(yield* service.digest(algorithm, data)), hex)
+        assert.strictEqual(yield* service.digestHex(algorithm, data), hex)
+        assert.strictEqual(Hex.encode(yield* service.digest(algorithm, data)), hex)
       }
     }).pipe(Effect.provide(Digest.layerWebCrypto)))
 
@@ -56,7 +55,7 @@ describe("Digest", () => {
       for (let length = 0; length <= 200; length++) {
         const data = new Uint8Array(NodeCrypto.randomBytes(length))
         const expected = NodeCrypto.createHash("md5").update(data).digest("hex")
-        Assert.strictEquals(yield* digest.digestHex(Digest.md5, data), expected, `length ${length}`)
+        assert.strictEqual(yield* digest.digestHex(Digest.md5, data), expected, `length ${length}`)
       }
     }).pipe(Effect.provide(Digest.layerWebCrypto)))
 })

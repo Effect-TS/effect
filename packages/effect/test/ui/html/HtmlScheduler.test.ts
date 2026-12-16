@@ -1,6 +1,5 @@
-import { afterEach, describe, it, vi } from "@effect/vitest"
+import { afterEach, describe, expect, it, vi } from "@effect/vitest"
 import { Deferred, Effect } from "effect"
-import { Assert } from "effect/testing"
 import { HtmlScheduler } from "effect/ui/html"
 
 type Lane = "user-blocking" | "user-visible" | "background"
@@ -103,11 +102,11 @@ describe("HtmlScheduler", { concurrent: false }, () => {
           Effect.andThen(Effect.sync(() => log.push("normal")))
         )
       )
-      Assert.strictEquals(posted.length, 1)
+      expect(posted.length).toBe(1)
       const slices = [elapsed()]
       while (posted.length > 0) slices.push(next())
-      Assert.equals(log, ["normal", "background"])
-      Assert.lessThanOrEqualTo(Math.max(...slices), 6)
+      expect(log).toEqual(["normal", "background"])
+      expect(Math.max(...slices)).toBeLessThanOrEqual(6)
     }
   )
 
@@ -130,7 +129,7 @@ describe("HtmlScheduler", { concurrent: false }, () => {
         Effect.andThen(Effect.sync(() => log.push("normal")))
       )
     )
-    Assert.equals(posted.map((task) => task.priority), [
+    expect(posted.map((task) => task.priority)).toEqual([
       "background",
       "user-blocking",
       "user-visible",
@@ -140,16 +139,16 @@ describe("HtmlScheduler", { concurrent: false }, () => {
     next()
     next()
     next()
-    Assert.equals(log, ["urgent", "page", "normal"])
+    expect(log).toEqual(["urgent", "page", "normal"])
     fork(
       Effect.yieldNow.pipe(Effect.andThen(Effect.sync(() => log.push("later"))))
     )
-    Assert.equals(posted.map((task) => task.priority), [
+    expect(posted.map((task) => task.priority)).toEqual([
       "background",
       "user-visible"
     ])
     while (posted.length > 0) next()
-    Assert.equals(log, ["urgent", "page", "normal", "later", "background"])
+    expect(log).toEqual(["urgent", "page", "normal", "later", "background"])
   })
 
   it("runs work forked or woken by background work at priority 0", () => {
@@ -180,9 +179,9 @@ describe("HtmlScheduler", { concurrent: false }, () => {
     )
     background("second", Deferred.succeed(woken, undefined))
     background("third")
-    Assert.strictEquals(next(), 0)
+    expect(next()).toBe(0)
     while (posted.length > 0) next()
-    Assert.equals(log, ["first", "forked", "woken", "third", "second"])
+    expect(log).toEqual(["first", "forked", "woken", "third", "second"])
   })
 
   it("gives a fiber resumed outside its tasks a budget of its own unless work is already queued", () => {
@@ -197,14 +196,14 @@ describe("HtmlScheduler", { concurrent: false }, () => {
     const idle = callback()
     advance(10)
     idle.resume(Effect.forEach(Array.from({ length: 3 }), () => work(1)))
-    Assert.strictEquals(idle.fiber.pollUnsafe()?._tag, "Success")
-    Assert.equals(posted, [])
+    expect(idle.fiber.pollUnsafe()?._tag).toBe("Success")
+    expect(posted).toEqual([])
 
     const busy = callback()
     fork(Effect.yieldNow)
     advance(10)
     busy.resume(Effect.forEach(Array.from({ length: 3 }), () => work(1)))
-    Assert.isUndefined(busy.fiber.pollUnsafe())
+    expect(busy.fiber.pollUnsafe()).toBeUndefined()
   })
 
   it("flush drains queued work without yielding on time, and leaves an outer task's budget and lane intact", () => {
@@ -230,13 +229,13 @@ describe("HtmlScheduler", { concurrent: false }, () => {
       log.push("background")
     }))
     next()
-    Assert.equals(log, ["flushed-1", "flushed-2"])
+    expect(log).toEqual(["flushed-1", "flushed-2"])
     fork(
       Effect.yieldNow.pipe(
         Effect.andThen(Effect.sync(() => log.push("normal")))
       )
     )
     while (posted.length > 0) next()
-    Assert.equals(log, ["flushed-1", "flushed-2", "normal", "background"])
+    expect(log).toEqual(["flushed-1", "flushed-2", "normal", "background"])
   })
 })

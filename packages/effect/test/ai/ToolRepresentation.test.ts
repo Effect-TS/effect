@@ -1,11 +1,10 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Schema } from "effect"
 import { Tool } from "effect/ai"
-import { Assert } from "effect/testing"
 
 describe("Tool representation v2", () => {
   it("projects the encoded side before JSON Schema generation", () => {
-    Assert.strictEquals(Tool.getJsonSchemaFromSchema(Schema.FiniteFromString).type, "string")
+    assert.strictEqual(Tool.getJsonSchemaFromSchema(Schema.FiniteFromString).type, "string")
   })
 
   it("uses custom JSON Schema compiler annotations for schema parameters", () => {
@@ -20,8 +19,8 @@ describe("Tool representation v2", () => {
     })
     const tool = Tool.make("CustomCheck", { parameters: schema })
 
-    Assert.equals(Tool.getJsonSchema(tool), Tool.getJsonSchemaFromSchema(schema))
-    Assert.equals(Tool.getJsonSchema(tool), {
+    assert.deepStrictEqual(Tool.getJsonSchema(tool), Tool.getJsonSchemaFromSchema(schema))
+    assert.deepStrictEqual(Tool.getJsonSchema(tool), {
       type: "object",
       properties: {
         value: {

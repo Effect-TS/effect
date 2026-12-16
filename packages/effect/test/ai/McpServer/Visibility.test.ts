@@ -1,4 +1,4 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import * as McpProtocol from "effect/ai/McpProtocol"
 import * as McpSchema from "effect/ai/McpSchema"
 import * as McpServer from "effect/ai/McpServer"
@@ -11,7 +11,6 @@ import * as HttpRouter from "effect/http/HttpRouter"
 import * as HttpServerRequest from "effect/http/HttpServerRequest"
 import * as Layer from "effect/Layer"
 import * as Schema from "effect/Schema"
-import { Assert } from "effect/testing"
 import { initializeHttpSession, makeHttpHarness } from "./TestUtils/McpHttpHarness.ts"
 import { readMcpHttpResponse } from "./TestUtils/McpHttpResponse.ts"
 import { type JsonRpcMessage, makeMcpStdioHarness } from "./TestUtils/McpStdioHarness.ts"
@@ -83,26 +82,26 @@ describe("McpServer visibility", () => {
     Effect.gen(function*() {
       const { harness, state } = yield* makeServer()
 
-      Assert.equals(names(yield* harness.sendRequest("tools/list", {}), "tools"), ["Search"])
-      Assert.equals(state.calls.splice(0), ["auth tools/list DeleteUser", "auth tools/list ResetPassword"])
-      Assert.equals(names(yield* harness.sendRequest("resources/list", {}), "resources"), [])
-      Assert.equals(
+      assert.deepStrictEqual(names(yield* harness.sendRequest("tools/list", {}), "tools"), ["Search"])
+      assert.deepStrictEqual(state.calls.splice(0), ["auth tools/list DeleteUser", "auth tools/list ResetPassword"])
+      assert.deepStrictEqual(names(yield* harness.sendRequest("resources/list", {}), "resources"), [])
+      assert.deepStrictEqual(
         names(yield* harness.sendRequest("resources/templates/list", {}), "resourceTemplates"),
         ["public-docs"]
       )
-      Assert.equals(names(yield* harness.sendRequest("prompts/list", {}), "prompts"), [])
+      assert.deepStrictEqual(names(yield* harness.sendRequest("prompts/list", {}), "prompts"), [])
 
       state.user = "admin"
-      Assert.equals(
+      assert.deepStrictEqual(
         names(yield* harness.sendRequest("tools/list", {}), "tools"),
         ["DeleteUser", "ResetPassword", "Search"]
       )
-      Assert.equals(names(yield* harness.sendRequest("resources/list", {}), "resources"), ["secret"])
-      Assert.equals(
+      assert.deepStrictEqual(names(yield* harness.sendRequest("resources/list", {}), "resources"), ["secret"])
+      assert.deepStrictEqual(
         names(yield* harness.sendRequest("resources/templates/list", {}), "resourceTemplates"),
         ["public-docs", "secret-docs"]
       )
-      Assert.equals(names(yield* harness.sendRequest("prompts/list", {}), "prompts"), ["secret"])
+      assert.deepStrictEqual(names(yield* harness.sendRequest("prompts/list", {}), "prompts"), ["secret"])
     }))
 
   it.effect("rejects requests for hidden entries as not found", () =>
@@ -110,26 +109,26 @@ describe("McpServer visibility", () => {
       const { harness, state } = yield* makeServer()
 
       const call = yield* harness.sendRequest("tools/call", { name: "DeleteUser", arguments: {} })
-      Assert.equals(call.error, { code: -32602, message: "Tool 'DeleteUser' not found" })
-      Assert.equals(state.invoked, [])
+      assert.deepStrictEqual(call.error, { code: -32602, message: "Tool 'DeleteUser' not found" })
+      assert.deepStrictEqual(state.invoked, [])
       // The visible `test://{param}` template also matches, but a hidden resource must not fall through to it.
       const read = yield* harness.sendRequest("resources/read", { uri: "test://secret" })
-      Assert.equals(read.error, { code: -32002, message: "Resource 'test://secret' not found" })
+      assert.deepStrictEqual(read.error, { code: -32002, message: "Resource 'test://secret' not found" })
       const prompt = yield* harness.sendRequest("prompts/get", { name: "secret", arguments: { topic: "a" } })
-      Assert.equals(prompt.error, { code: -32602, message: "Prompt 'secret' not found" })
+      assert.deepStrictEqual(prompt.error, { code: -32602, message: "Prompt 'secret' not found" })
       const completion = yield* harness.sendRequest("completion/complete", {
         ref: { type: "ref/prompt", name: "secret" },
         argument: { name: "topic", value: "" }
       })
-      Assert.equals(completion.error, { code: -32602, message: "Unknown completion reference or argument" })
+      assert.deepStrictEqual(completion.error, { code: -32602, message: "Unknown completion reference or argument" })
 
       state.user = "admin"
       state.calls.length = 0
       const allowed = yield* harness.sendRequest("tools/call", { name: "DeleteUser", arguments: {} })
-      Assert.equals((allowed.result as { readonly content: unknown }).content, [
+      assert.deepStrictEqual((allowed.result as { readonly content: unknown }).content, [
         { type: "text", text: "deleted" }
       ])
-      Assert.equals(state.calls, ["auth tools/call DeleteUser", "audit tools/call"])
+      assert.deepStrictEqual(state.calls, ["auth tools/call DeleteUser", "audit tools/call"])
     }))
 
   it.effect("fails the whole list when middleware outside a visibility fails", () =>
@@ -154,7 +153,7 @@ describe("McpServer visibility", () => {
 
       const response = yield* harness.sendRequest("tools/list", {})
 
-      Assert.equals(response.error, { code: -32001, message: "Unauthorized" })
+      assert.deepStrictEqual(response.error, { code: -32001, message: "Unauthorized" })
     }))
 
   it.effect("reads services provided by HttpRouter middleware under layerHttp", () =>
@@ -186,13 +185,13 @@ describe("McpServer visibility", () => {
           Effect.map((message) => message as JsonRpcMessage)
         )
 
-      Assert.equals(names(yield* send("guest", "tools/list", {}), "tools"), [])
+      assert.deepStrictEqual(names(yield* send("guest", "tools/list", {}), "tools"), [])
       const hidden = yield* send("guest", "tools/call", { name: "WhoAmI", arguments: {} })
-      Assert.equals(hidden.error, { code: -32602, message: "Tool 'WhoAmI' not found" })
+      assert.deepStrictEqual(hidden.error, { code: -32602, message: "Tool 'WhoAmI' not found" })
 
-      Assert.equals(names(yield* send("admin", "tools/list", {}), "tools"), ["WhoAmI"])
+      assert.deepStrictEqual(names(yield* send("admin", "tools/list", {}), "tools"), ["WhoAmI"])
       const visible = yield* send("admin", "tools/call", { name: "WhoAmI", arguments: {} })
-      Assert.equals((visible.result as { readonly content: unknown }).content, [
+      assert.deepStrictEqual((visible.result as { readonly content: unknown }).content, [
         { type: "text", text: "admin" }
       ])
     }))
@@ -207,9 +206,9 @@ describe("McpServer visibility", () => {
       const harness = yield* makeMcpStdioHarness(McpProtocol.v2025_11_25, [McpProtocol.v2025_11_25], registrations)
       yield* harness.initialize()
 
-      Assert.equals(names(yield* harness.sendRequest("resources/list", {}), "resources"), ["shown"])
+      assert.deepStrictEqual(names(yield* harness.sendRequest("resources/list", {}), "resources"), ["shown"])
       const read = yield* harness.sendRequest("resources/read", { uri: "test://hidden" })
-      Assert.equals(read.error, { code: -32002, message: "Resource 'test://hidden' not found" })
+      assert.deepStrictEqual(read.error, { code: -32002, message: "Resource 'test://hidden' not found" })
     }))
 
   it.effect("re-checks visibility on input_required continuations", () =>
@@ -236,7 +235,7 @@ describe("McpServer visibility", () => {
 
       state.user = "admin"
       const first = yield* harness.sendRequest("tools/call", { name: "Approve", arguments: {}, _meta })
-      Assert.strictEquals((first.result as { readonly resultType: string }).resultType, "input_required")
+      assert.strictEqual((first.result as { readonly resultType: string }).resultType, "input_required")
 
       state.user = "guest"
       const second = yield* harness.sendRequest("tools/call", {
@@ -246,7 +245,7 @@ describe("McpServer visibility", () => {
         inputResponses: { roots: { roots: [] } },
         _meta
       })
-      Assert.equals(second.error, { code: -32602, message: "Tool 'Approve' not found" })
+      assert.deepStrictEqual(second.error, { code: -32602, message: "Tool 'Approve' not found" })
     }))
 
   it.effect("keeps middleware provided locally and globally outside a visibility that reads it", () =>
@@ -265,14 +264,14 @@ describe("McpServer visibility", () => {
       const harness = yield* makeMcpStdioHarness(McpProtocol.v2025_11_25, [McpProtocol.v2025_11_25], registrations)
       yield* harness.initialize()
 
-      Assert.equals(names(yield* harness.sendRequest("tools/list", {}), "tools"), [])
+      assert.deepStrictEqual(names(yield* harness.sendRequest("tools/list", {}), "tools"), [])
       state.user = "admin"
-      Assert.equals(
+      assert.deepStrictEqual(
         names(yield* harness.sendRequest("tools/list", {}), "tools"),
         ["DeleteUser", "ResetPassword"]
       )
       const call = yield* harness.sendRequest("tools/call", { name: "DeleteUser", arguments: {} })
-      Assert.equals((call.result as { readonly content: unknown }).content, [
+      assert.deepStrictEqual((call.result as { readonly content: unknown }).content, [
         { type: "text", text: "deleted" }
       ])
     }))
@@ -317,16 +316,16 @@ describe("McpServer visibility", () => {
       const harness = yield* makeMcpStdioHarness(McpProtocol.v2025_11_25, [McpProtocol.v2025_11_25], registrations)
       yield* harness.initialize()
 
-      Assert.equals(names(yield* harness.sendRequest("tools/list", {}), "tools"), [])
-      Assert.equals(state.calls.splice(0), ["auth", "signed-in guest"])
+      assert.deepStrictEqual(names(yield* harness.sendRequest("tools/list", {}), "tools"), [])
+      assert.deepStrictEqual(state.calls.splice(0), ["auth", "signed-in guest"])
 
       state.user = "alice"
-      Assert.equals(names(yield* harness.sendRequest("tools/list", {}), "tools"), [])
-      Assert.equals(state.calls.splice(0), ["auth", "signed-in alice", "tenant", "paid alice free"])
+      assert.deepStrictEqual(names(yield* harness.sendRequest("tools/list", {}), "tools"), [])
+      assert.deepStrictEqual(state.calls.splice(0), ["auth", "signed-in alice", "tenant", "paid alice free"])
 
       state.plan = "paid"
-      Assert.equals(names(yield* harness.sendRequest("tools/list", {}), "tools"), ["Invoice"])
-      Assert.equals(state.calls.splice(0), ["auth", "signed-in alice", "tenant", "paid alice paid"])
+      assert.deepStrictEqual(names(yield* harness.sendRequest("tools/list", {}), "tools"), ["Invoice"])
+      assert.deepStrictEqual(state.calls.splice(0), ["auth", "signed-in alice", "tenant", "paid alice paid"])
     }))
 
   it.effect("passes middleware outside a visibility an MCP error for hidden requests", () =>
@@ -346,7 +345,7 @@ describe("McpServer visibility", () => {
 
       const call = yield* harness.sendRequest("tools/call", { name: "DeleteUser", arguments: {} })
 
-      Assert.equals(call.error, { code: -32602, message: "Tool 'DeleteUser' not found" })
+      assert.deepStrictEqual(call.error, { code: -32602, message: "Tool 'DeleteUser' not found" })
     }))
 
   it.effect("propagates interruption from middleware outside a visibility on lists", () =>
@@ -370,7 +369,7 @@ describe("McpServer visibility", () => {
 
       const response = yield* harness.sendRequest("tools/list", {})
 
-      Assert.isUndefined(response.result)
-      Assert.equals(targets, ["DeleteUser"])
+      assert.isUndefined(response.result)
+      assert.deepStrictEqual(targets, ["DeleteUser"])
     }))
 })

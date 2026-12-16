@@ -8,7 +8,6 @@ import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
 import * as Option from "effect/Option"
 import * as Stream from "effect/Stream"
-import { Assert } from "effect/testing"
 import * as TestClock from "effect/testing/TestClock"
 import {
   adapter,
@@ -47,7 +46,7 @@ describe("post", () => {
       Effect.gen(function*() {
         const slack = yield* adapter
         yield* slack.post(replyThread, { markdown: "hi <@U1> `<@U1>` & >" })
-        Assert.equals(fake.called("chat.postMessage")[0].params, {
+        assert.deepStrictEqual(fake.called("chat.postMessage")[0].params, {
           channel,
           thread_ts: root,
           blocks: JSON.stringify([{ type: "markdown", text: "hi &lt;@U1> `<@U1>` & >" }]),
@@ -70,9 +69,9 @@ describe("post", () => {
           SlackChat.withPostOptions({ unfurl: true })
         )
         const params = fake.called("chat.postMessage")[0].params
-        Assert.equals(JSON.parse(params.blocks), [{ type: "markdown", text: "hi <@U1> &lt;@U2>" }])
-        Assert.strictEquals(params.text, "hi <@U1> &lt;@U2&gt;")
-        Assert.strictEquals(params.unfurl_links, "true")
+        assert.deepStrictEqual(JSON.parse(params.blocks), [{ type: "markdown", text: "hi <@U1> &lt;@U2>" }])
+        assert.strictEqual(params.text, "hi <@U1> &lt;@U2&gt;")
+        assert.strictEqual(params.unfurl_links, "true")
       })
     )
   })
@@ -83,14 +82,14 @@ describe("post", () => {
       fake,
       Effect.gen(function*() {
         const slack = yield* adapter
-        Assert.equals(yield* reason(slack.post(channelThread, { markdown: "" })), {
+        assert.deepStrictEqual(yield* reason(slack.post(channelThread, { markdown: "" })), {
           op: "post",
           tag: "InvalidRequest",
           detail: "no_text",
           retry: "denied"
         })
-        Assert.strictEquals((yield* reason(slack.edit(channelThread, "1.2", { markdown: "" }))).detail, "no_text")
-        Assert.strictEquals(fake.calls.length, 0)
+        assert.strictEqual((yield* reason(slack.edit(channelThread, "1.2", { markdown: "" }))).detail, "no_text")
+        assert.strictEqual(fake.calls.length, 0)
       })
     )
   })
@@ -107,7 +106,7 @@ describe("post", () => {
         yield* slack.post(channelThread, { markdown: "😀".repeat(1_000) + "<".repeat(1_000) })
         // 1,400 😀 are 14,000 with shortcodes: Slack refuses, nothing is posted.
         const failure = yield* reason(slack.post(channelThread, { markdown: "😀".repeat(1_400) }))
-        Assert.equals(failure, { op: "post", tag: "TooLarge", detail: "msg_blocks_too_long", retry: "denied" })
+        assert.deepStrictEqual(failure, { op: "post", tag: "TooLarge", detail: "msg_blocks_too_long", retry: "denied" })
       })
     )
   })
@@ -127,29 +126,29 @@ describe("post", () => {
         const slack = yield* adapter
         yield* slack.post(channelThread, { markdown: "Answer", actions: [button] }).pipe(options)
         const post = fake.called("chat.postMessage")[0].params
-        Assert.equals(JSON.parse(post.metadata), {
+        assert.deepStrictEqual(JSON.parse(post.metadata), {
           event_type: "answer_posted",
           event_payload: { id: "42" }
         })
-        Assert.strictEquals(post.username, "Relay")
-        Assert.strictEquals(post.icon_url, "https://example.com/avatar.png")
+        assert.strictEqual(post.username, "Relay")
+        assert.strictEqual(post.icon_url, "https://example.com/avatar.png")
         const postBlocks = JSON.parse(post.blocks)
-        Assert.equals(postBlocks.map((block: { readonly type: string }) => block.type), [
+        assert.deepStrictEqual(postBlocks.map((block: { readonly type: string }) => block.type), [
           "markdown",
           "actions",
           "context"
         ])
-        Assert.equals(postBlocks[2], footer)
+        assert.deepStrictEqual(postBlocks[2], footer)
 
         yield* slack.edit(channelThread, "1794509200.000102", { markdown: "Updated" }).pipe(options)
         const edit = fake.called("chat.update")[0].params
-        Assert.equals(JSON.parse(edit.metadata), {
+        assert.deepStrictEqual(JSON.parse(edit.metadata), {
           event_type: "answer_posted",
           event_payload: { id: "42" }
         })
-        Assert.equals(JSON.parse(edit.blocks), [{ type: "markdown", text: "Updated" }, footer])
-        Assert.isUndefined(edit.username)
-        Assert.isUndefined(edit.icon_url)
+        assert.deepStrictEqual(JSON.parse(edit.blocks), [{ type: "markdown", text: "Updated" }, footer])
+        assert.isUndefined(edit.username)
+        assert.isUndefined(edit.icon_url)
       })
     )
   })
@@ -166,13 +165,13 @@ describe("post", () => {
             SlackChat.withPostOptions({ blocks: extra })
           )
         )
-        Assert.equals(failure, {
+        assert.deepStrictEqual(failure, {
           op: "post",
           tag: "TooLarge",
           detail: "msg_blocks_too_many",
           retry: "denied"
         })
-        Assert.strictEquals(fake.calls.length, 0)
+        assert.strictEqual(fake.calls.length, 0)
       })
     )
   })
@@ -188,7 +187,7 @@ describe("buttons and selects", () => {
       Effect.gen(function*() {
         const slack = yield* adapter
         yield* slack.post(channelThread, { markdown: "", actions: [button] })
-        Assert.strictEquals(fake.called("chat.postMessage")[0].params.text, "Go &lt;!channel&gt;")
+        assert.strictEqual(fake.called("chat.postMessage")[0].params.text, "Go &lt;!channel&gt;")
       })
     )
   })
@@ -202,8 +201,8 @@ describe("buttons and selects", () => {
         const failure = yield* reason(
           slack.post(channelThread, { markdown: "x", actions: [{ ...button, id: "a\u241Fb" }] })
         )
-        Assert.equals([failure.tag, failure.detail], ["InvalidRequest", "invalid_action_id"])
-        Assert.equals(fake.calls, [])
+        assert.deepStrictEqual([failure.tag, failure.detail], ["InvalidRequest", "invalid_action_id"])
+        assert.deepStrictEqual(fake.calls, [])
       })
     )
   })
@@ -230,7 +229,7 @@ describe("files", () => {
       Effect.gen(function*() {
         const slack = yield* adapter
         yield* slack.post(replyThread, { markdown: "a".repeat(5_000), files: [file("a.txt"), file("b.txt")] })
-        Assert.equals(
+        assert.deepStrictEqual(
           fake.calls.map((call) => call.method).filter((method) => !method.startsWith("/upload/")),
           [
             "files.getUploadURLExternal",
@@ -240,11 +239,11 @@ describe("files", () => {
             "chat.update"
           ]
         )
-        Assert.equals(fake.called("files.completeUploadExternal")[0].params, {
+        assert.deepStrictEqual(fake.called("files.completeUploadExternal")[0].params, {
           files: JSON.stringify([{ id: "F1", title: "a.txt" }, { id: "F2", title: "b.txt" }])
         })
         const post = fake.called("chat.postMessage")[0].params
-        Assert.equals(fake.called("chat.update")[0].params, {
+        assert.deepStrictEqual(fake.called("chat.update")[0].params, {
           channel,
           ts,
           blocks: post.blocks,
@@ -252,7 +251,7 @@ describe("files", () => {
           file_ids: JSON.stringify(["F1", "F2"])
         })
         // The text is cut to the update budget from the post on.
-        Assert.lessThanOrEqualTo(new TextEncoder().encode(post.text).length, 3_800)
+        assert.isAtMost(new TextEncoder().encode(post.text).length, 3_800)
       })
     )
   })
@@ -265,8 +264,8 @@ describe("files", () => {
         const slack = yield* adapter
         yield* slack.post(channelThread, { markdown: "", files: [file("*a*.txt"), file("<@U1>.csv")] })
         const post = fake.called("chat.postMessage")[0].params
-        Assert.equals(JSON.parse(post.blocks), [{ type: "markdown", text: "\\*a\\*.txt, &lt;@U1>.csv" }])
-        Assert.strictEquals(post.text, "*a*.txt, &lt;@U1&gt;.csv")
+        assert.deepStrictEqual(JSON.parse(post.blocks), [{ type: "markdown", text: "\\*a\\*.txt, &lt;@U1>.csv" }])
+        assert.strictEqual(post.text, "*a*.txt, &lt;@U1&gt;.csv")
       })
     )
   })
@@ -286,9 +285,9 @@ describe("files", () => {
         const interrupting = yield* Effect.forkChild(Fiber.interrupt(fiber))
         yield* TestClock.adjust("61 seconds")
         yield* Fiber.join(interrupting)
-        Assert.strictEquals(fake.called("chat.update").length, 1)
-        Assert.equals(fake.called("chat.delete")[0].params, { channel, ts })
-        Assert.equals(fake.called("files.delete").map((call) => call.params.file), ["F1"])
+        assert.strictEqual(fake.called("chat.update").length, 1)
+        assert.deepStrictEqual(fake.called("chat.delete")[0].params, { channel, ts })
+        assert.deepStrictEqual(fake.called("files.delete").map((call) => call.params.file), ["F1"])
       })
     )
   })
@@ -305,17 +304,17 @@ describe("files", () => {
       Effect.gen(function*() {
         const slack = yield* adapter
         const error = yield* Effect.flip(slack.post(replyThread, { markdown: "x", files: [file("a"), file("b")] }))
-        Assert.equals(
+        assert.deepStrictEqual(
           [error.reason._tag, error.reason.detail, error.retry],
           ["Unknown", "attach_failed_message_left", "uncertain"]
         )
         const cause = error.reason.cause
-        Assert.instanceOf(cause, SlackChat.SlackAttachFailed)
-        Assert.equals(cause.thread, replyThread)
-        Assert.strictEquals(cause.messageId, ts)
-        Assert.equals(cause.fileIds, ["F1", "F2"])
+        assert.instanceOf(cause, SlackChat.SlackAttachFailed)
+        assert.deepStrictEqual(cause.thread, replyThread)
+        assert.strictEqual(cause.messageId, ts)
+        assert.deepStrictEqual(cause.fileIds, ["F1", "F2"])
         // The files are kept, so the ids it carries still mean something.
-        Assert.strictEquals(fake.called("files.delete").length, 0)
+        assert.strictEqual(fake.called("files.delete").length, 0)
       })
     )
   })
@@ -332,23 +331,23 @@ describe("errors", () => {
       fake,
       Effect.gen(function*() {
         const slack = yield* adapter
-        Assert.equals(yield* reason(slack.edit(channelThread, "1.2", { markdown: "x" })), {
+        assert.deepStrictEqual(yield* reason(slack.edit(channelThread, "1.2", { markdown: "x" })), {
           op: "edit",
           tag: "Unauthenticated",
           detail: "invalid_auth",
           retry: "denied"
         })
-        Assert.equals(yield* reason(slack.post(channelThread, { markdown: "x" })), {
+        assert.deepStrictEqual(yield* reason(slack.post(channelThread, { markdown: "x" })), {
           op: "post",
           tag: "PlatformUnavailable",
           detail: "http_500",
           retry: "uncertain"
         })
-        Assert.strictEquals(fake.called("chat.postMessage").length, 1)
+        assert.strictEqual(fake.called("chat.postMessage").length, 1)
         const api = yield* SlackWebApi
         const limited = yield* Effect.flip(api.call("conversations.info", { channel }, { retry: false }))
-        Assert.strictEquals(limited.reason._tag, "RateLimited")
-        Assert.equals(limited.retryAfter, Duration.seconds(7))
+        assert.strictEqual(limited.reason._tag, "RateLimited")
+        assert.deepStrictEqual(limited.retryAfter, Duration.seconds(7))
       })
     )
   })
@@ -365,10 +364,10 @@ describe("reads", () => {
         const slack = yield* adapter
         const message = yield* slack.fetchMessage(channelThread, "1794509003.143939")
         yield* checkMessage(message, checkOptions)
-        Assert.strictEquals(message.mentions.length, 2)
+        assert.strictEqual(message.mentions.length, 2)
         // The thread's channel, with both bounds at the message, inclusive, or Slack leaves the message out.
         const { channel: requested, inclusive, latest, oldest } = fake.called("conversations.replies")[0].params
-        Assert.equals({ channel: requested, latest, oldest, inclusive }, {
+        assert.deepStrictEqual({ channel: requested, latest, oldest, inclusive }, {
           channel,
           latest: "1794509003.143939",
           oldest: "1794509003.143939",
@@ -404,10 +403,10 @@ describe("reads", () => {
         const slack = yield* adapter
         const fetched = yield* slack.fetchMessage(channelThread, ts)
         const history = yield* Stream.runCollect(slack.history(channelThread, { direction: "backward" }))
-        Assert.some(SlackChat.metadata(fetched), expected)
-        Assert.equals(history.map(SlackChat.metadata), [Option.some(expected), Option.none()])
+        assert.deepStrictEqual(SlackChat.metadata(fetched), Option.some(expected))
+        assert.deepStrictEqual(history.map(SlackChat.metadata), [Option.some(expected), Option.none()])
         for (const call of fake.calls.filter((call) => call.method.startsWith("conversations."))) {
-          Assert.strictEquals(call.params.include_all_metadata, "true")
+          assert.strictEqual(call.params.include_all_metadata, "true")
         }
       })
     )
@@ -449,13 +448,13 @@ describe("reads", () => {
         const slack = yield* SlackChat.SlackChat
         const inThread = yield* slack.findPosts(replyThread, stamp, { after: root })
         const inChannel = yield* slack.findPosts(channelThread, stamp)
-        Assert.equals(inThread.map((m) => m.id), ["1794509111.000001"])
-        Assert.equals(inChannel.map((m) => m.id), ["1794509110.000005", "1794509116.000001"])
-        Assert.strictEquals(fake.called("conversations.replies").length, 1)
-        Assert.strictEquals(fake.called("conversations.replies")[0].params.oldest, root)
-        Assert.strictEquals(fake.called("conversations.history").length, 1)
-        Assert.strictEquals((yield* reason(slack.findPosts(channelThread, stamp))).tag, "RateLimited")
-        Assert.strictEquals(fake.called("conversations.history").length, 2)
+        assert.deepStrictEqual(inThread.map((m) => m.id), ["1794509111.000001"])
+        assert.deepStrictEqual(inChannel.map((m) => m.id), ["1794509110.000005", "1794509116.000001"])
+        assert.strictEqual(fake.called("conversations.replies").length, 1)
+        assert.strictEqual(fake.called("conversations.replies")[0].params.oldest, root)
+        assert.strictEqual(fake.called("conversations.history").length, 1)
+        assert.strictEqual((yield* reason(slack.findPosts(channelThread, stamp))).tag, "RateLimited")
+        assert.strictEqual(fake.called("conversations.history").length, 2)
       })
     )
   })
@@ -478,7 +477,7 @@ describe("reads", () => {
       Effect.gen(function*() {
         const slack = yield* adapter
         const forward = yield* Stream.runCollect(slack.history(replyThread, { direction: "forward" }))
-        Assert.equals(forward.map((m) => m.id), [
+        assert.deepStrictEqual(forward.map((m) => m.id), [
           root,
           "1794509111.000001",
           "1794509112.000001",
@@ -487,7 +486,7 @@ describe("reads", () => {
         const backward = yield* Stream.runCollect(
           slack.history(replyThread, { direction: "backward", from: "1794509113.000001" })
         )
-        Assert.equals(backward.map((m) => m.id), ["1794509112.000001", root])
+        assert.deepStrictEqual(backward.map((m) => m.id), ["1794509112.000001", root])
       })
     )
   })
@@ -504,10 +503,10 @@ describe("reads", () => {
       Effect.gen(function*() {
         const slack = yield* adapter
         const info = yield* slack.getThread(channelThread)
-        Assert.equals([info.kind, info.name, info.topic], ["channel", "chat-testing-123", "tests"])
+        assert.deepStrictEqual([info.kind, info.name, info.topic], ["channel", "chat-testing-123", "tests"])
         const thread = yield* slack.getThread(replyThread)
-        Assert.strictEquals(thread.kind, "thread")
-        Assert.equals(thread.parent, channelThread)
+        assert.strictEqual(thread.kind, "thread")
+        assert.deepStrictEqual(thread.parent, channelThread)
       })
     )
   })
@@ -524,7 +523,7 @@ describe("delete", () => {
       Effect.gen(function*() {
         const slack = yield* adapter
         yield* slack.delete(replyThread, "1794509111.134189")
-        Assert.equals(fake.calls.map((call) => call.method), ["chat.delete", "chat.stopStream", "chat.delete"])
+        assert.deepStrictEqual(fake.calls.map((call) => call.method), ["chat.delete", "chat.stopStream", "chat.delete"])
       })
     )
   })
@@ -545,7 +544,7 @@ describe("nativeStream", () => {
             SlackChat.withPostOptions({ nativeStream: false })
           )
         ]
-        for (const start of cases) Assert.strictEquals((yield* reason(start)).tag, "Unsupported")
+        for (const start of cases) assert.strictEqual((yield* reason(start)).tag, "Unsupported")
       })
     ))
 
@@ -565,9 +564,9 @@ describe("nativeStream", () => {
             metadata: { eventType: "answer_posted", payload: { id: "42" } }
           })
         )
-        Assert.strictEquals(fake.called("chat.startStream").length, 0)
-        Assert.strictEquals(withMetadata.parts[0].transport, "edit")
-        Assert.equals(JSON.parse(fake.called("chat.postMessage")[0].params.metadata), {
+        assert.strictEqual(fake.called("chat.startStream").length, 0)
+        assert.strictEqual(withMetadata.parts[0].transport, "edit")
+        assert.deepStrictEqual(JSON.parse(fake.called("chat.postMessage")[0].params.metadata), {
           event_type: "answer_posted",
           event_payload: { id: "42" }
         })
@@ -581,10 +580,10 @@ describe("nativeStream", () => {
             blocks: []
           })
         )
-        Assert.strictEquals(withAuthor.parts[0].transport, "native")
+        assert.strictEqual(withAuthor.parts[0].transport, "native")
         const start = fake.called("chat.startStream")[0].params
-        Assert.strictEquals(start.username, "Relay")
-        Assert.strictEquals(start.icon_url, "https://example.com/avatar.png")
+        assert.strictEqual(start.username, "Relay")
+        assert.strictEqual(start.icon_url, "https://example.com/avatar.png")
       })
     )
   })
@@ -603,22 +602,22 @@ describe("nativeStream", () => {
       Effect.gen(function*() {
         const native = (yield* adapter).nativeStream!
         yield* native.start(replyThread, { markdown: "a".repeat(11_990), recipient: "U1" })
-        Assert.strictEquals(
+        assert.strictEqual(
           (yield* reason(native.append(replyThread, ts, "b".repeat(11), { flush: true }))).tag,
           "TooLarge"
         )
-        Assert.strictEquals(fake.called("chat.appendStream").length, 0)
-        Assert.equals(yield* native.append(replyThread, ts, "c", { flush: true }), {
+        assert.strictEqual(fake.called("chat.appendStream").length, 0)
+        assert.deepStrictEqual(yield* native.append(replyThread, ts, "c", { flush: true }), {
           state: "closed",
           held: 0
         })
         const suspended = SlackChat.withPostOptions({ sessionStatusAtEnd: "suspended" })
-        Assert.equals(yield* native.append(replyThread, ts, "d", { flush: true }).pipe(suspended), {
+        assert.deepStrictEqual(yield* native.append(replyThread, ts, "d", { flush: true }).pipe(suspended), {
           state: "stopped",
           held: 0
         })
         // The layer sends no stop after a stopped append, so the append moves the session off processing.
-        Assert.equals(fake.called("agents.sessions.setStatus").map((call) => call.params), [{
+        assert.deepStrictEqual(fake.called("agents.sessions.setStatus").map((call) => call.params), [{
           channel_id: channel,
           thread_ts: root,
           status: "suspended"
@@ -639,16 +638,16 @@ describe("nativeStream", () => {
       fake,
       Effect.gen(function*() {
         const native = (yield* adapter).nativeStream!
-        Assert.equals(yield* native.stop(replyThread, ts, { end: "rotating" }), { stopped: true })
-        Assert.equals(
+        assert.deepStrictEqual(yield* native.stop(replyThread, ts, { end: "rotating" }), { stopped: true })
+        assert.deepStrictEqual(
           fake.called("chat.stopStream").map((call) => call.params.session_status),
           ["processing", undefined]
         )
         // Not a declared agent: no more session status, and a reply never fails over it.
-        Assert.equals(yield* native.stop(replyThread, ts, { end: "done" }), { stopped: true })
-        Assert.strictEquals(fake.called("chat.stopStream").length, 3)
-        Assert.isUndefined(fake.called("chat.stopStream")[2].params.session_status)
-        Assert.strictEquals(fake.called("agents.sessions.setStatus").length, 0)
+        assert.deepStrictEqual(yield* native.stop(replyThread, ts, { end: "done" }), { stopped: true })
+        assert.strictEqual(fake.called("chat.stopStream").length, 3)
+        assert.isUndefined(fake.called("chat.stopStream")[2].params.session_status)
+        assert.strictEqual(fake.called("agents.sessions.setStatus").length, 0)
       })
     )
   })
@@ -666,11 +665,11 @@ describe("nativeStream", () => {
       Effect.gen(function*() {
         const native = (yield* adapter).nativeStream!
         const recipient = "U080YLYB277"
-        Assert.strictEquals((yield* reason(native.append(replyThread, ts, "a", { flush: true }))).tag, "RateLimited")
+        assert.strictEqual((yield* reason(native.append(replyThread, ts, "a", { flush: true }))).tag, "RateLimited")
         yield* native.stop(replyThread, ts, { end: "rotating" })
         // Another reply in the thread starts and appends at once.
         yield* native.start(replyThread, { markdown: "x", recipient })
-        Assert.equals(fake.called("chat.startStream")[0].params, {
+        assert.deepStrictEqual(fake.called("chat.startStream")[0].params, {
           channel,
           thread_ts: root,
           recipient_user_id: recipient,
@@ -678,20 +677,20 @@ describe("nativeStream", () => {
           markdown_text: "x"
         })
         yield* native.append(replyThread, other, "y", { flush: true })
-        Assert.strictEquals(fake.called("chat.appendStream").length, 2)
+        assert.strictEqual(fake.called("chat.appendStream").length, 2)
         // The reply's next part waits for the retry-after.
         const start = yield* Effect.forkChild(native.start(replyThread, { markdown: "b", recipient, continues: ts }))
         yield* TestClock.adjust("2999 millis")
-        Assert.strictEquals(fake.called("chat.startStream").length, 1)
+        assert.strictEqual(fake.called("chat.startStream").length, 1)
         yield* TestClock.adjust("1 millis")
-        Assert.strictEquals((yield* Fiber.join(start)).id, next)
+        assert.strictEqual((yield* Fiber.join(start)).id, next)
         // Its appends keep the doubled interval, two seconds.
         const append = yield* Effect.forkChild(native.append(replyThread, next, "c", { flush: true }))
         yield* TestClock.adjust("1999 millis")
-        Assert.strictEquals(fake.called("chat.appendStream").length, 2)
+        assert.strictEqual(fake.called("chat.appendStream").length, 2)
         yield* TestClock.adjust("1 millis")
         yield* Fiber.join(append)
-        Assert.strictEquals(fake.called("chat.appendStream").length, 3)
+        assert.strictEqual(fake.called("chat.appendStream").length, 3)
       })
     )
   })
@@ -707,14 +706,14 @@ describe("nativeStream", () => {
         const first = yield* Effect.forkChild(slack.edit(replyThread, ts, { markdown: "a" }))
         yield* TestClock.adjust("1 second")
         yield* Fiber.join(first)
-        Assert.strictEquals(fake.called("chat.update").length, 2)
+        assert.strictEqual(fake.called("chat.update").length, 2)
         // Six seconds, twice the three second floor.
         const second = yield* Effect.forkChild(slack.edit(replyThread, ts, { markdown: "ab" }))
         yield* TestClock.adjust("5999 millis")
-        Assert.strictEquals(fake.called("chat.update").length, 2)
+        assert.strictEqual(fake.called("chat.update").length, 2)
         yield* TestClock.adjust("1 millis")
         yield* Fiber.join(second)
-        Assert.strictEquals(fake.called("chat.update").length, 3)
+        assert.strictEqual(fake.called("chat.update").length, 3)
       })
     )
   })
@@ -731,10 +730,10 @@ describe("nativeStream", () => {
         // Another message is not held back.
         yield* slack.edit(replyThread, other, { markdown: "x" })
         yield* TestClock.adjust("2999 millis")
-        Assert.strictEquals(fake.called("chat.update").length, 2)
+        assert.strictEqual(fake.called("chat.update").length, 2)
         yield* TestClock.adjust("1 millis")
         yield* Fiber.join(second)
-        Assert.strictEquals(fake.called("chat.update").length, 3)
+        assert.strictEqual(fake.called("chat.update").length, 3)
       })
     )
   })
@@ -751,11 +750,11 @@ describe("nativeStream", () => {
           const native = (yield* adapter).nativeStream!
           yield* native.start(replyThread, { markdown: "Hi <@U2> ", recipient })
           yield* native.append(replyThread, ts, "and `<@U3>` a < b", { flush: true })
-          Assert.strictEquals(fake.called("chat.startStream")[0].params.markdown_text, `Hi <${z}@U2> `)
-          Assert.strictEquals(fake.called("chat.appendStream")[0].params.markdown_text, `and \`<${z}@U3>\` a &lt; b`)
+          assert.strictEqual(fake.called("chat.startStream")[0].params.markdown_text, `Hi <${z}@U2> `)
+          assert.strictEqual(fake.called("chat.appendStream")[0].params.markdown_text, `and \`<${z}@U3>\` a &lt; b`)
           yield* native.stop(replyThread, ts, { end: "done" })
-          Assert.equals(fake.calls.map((call) => call.method).slice(-2), ["chat.stopStream", "chat.update"])
-          Assert.equals(
+          assert.deepStrictEqual(fake.calls.map((call) => call.method).slice(-2), ["chat.stopStream", "chat.update"])
+          assert.deepStrictEqual(
             fake.called("chat.update").map((call): Record<string, unknown> => ({
               ...call.params,
               blocks: JSON.parse(call.params.blocks)
@@ -788,12 +787,12 @@ describe("nativeStream", () => {
           yield* native.start(replyThread, { markdown: "<@U2>", recipient })
           const first = yield* Effect.forkChild(native.stop(replyThread, ts, { end: "done" }))
           yield* TestClock.adjust("1 millis")
-          Assert.strictEquals(fake.called("chat.update").length, 1)
+          assert.strictEqual(fake.called("chat.update").length, 1)
           yield* Fiber.interrupt(first)
           // Slack answers this one as not streaming, so the user's stop is known from the first.
-          Assert.equals(yield* native.stop(replyThread, ts, { end: "done" }), { stopped: true })
-          Assert.strictEquals(fake.called("chat.update").length, 2)
-          Assert.strictEquals(fake.called("agents.sessions.setStatus").length, 1)
+          assert.deepStrictEqual(yield* native.stop(replyThread, ts, { end: "done" }), { stopped: true })
+          assert.strictEqual(fake.called("chat.update").length, 2)
+          assert.strictEqual(fake.called("agents.sessions.setStatus").length, 1)
         })
       )
     })
@@ -810,11 +809,11 @@ describe("nativeStream", () => {
           const native = (yield* adapter).nativeStream!
           yield* native.start(replyThread, { markdown: "a <@U2>", recipient })
           yield* native.append(replyThread, ts, " b", { flush: true })
-          Assert.equals(fake.called("chat.update").map((call) => JSON.parse(call.params.blocks)), [
+          assert.deepStrictEqual(fake.called("chat.update").map((call) => JSON.parse(call.params.blocks)), [
             [{ type: "markdown", text: "a &lt;@U2>" }]
           ])
-          Assert.equals(yield* native.stop(replyThread, ts, { end: "done" }), { stopped: true })
-          Assert.strictEquals(fake.called("chat.update").length, 1)
+          assert.deepStrictEqual(yield* native.stop(replyThread, ts, { end: "done" }), { stopped: true })
+          assert.strictEqual(fake.called("chat.update").length, 1)
         })
       )
     })
@@ -836,23 +835,23 @@ describe("nativeStream", () => {
           const appended = yield* Effect.forkChild(native.append(replyThread, ts, " b", { flush: true }))
           yield* TestClock.adjust("1 millis")
           yield* Fiber.interrupt(appended)
-          Assert.strictEquals(fake.called("chat.update").length, 1)
-          Assert.strictEquals(fake.called("agents.sessions.setStatus").length, 0)
+          assert.strictEqual(fake.called("chat.update").length, 1)
+          assert.strictEqual(fake.called("agents.sessions.setStatus").length, 0)
           // The finaliser's stop, cut off during the session status.
           const stopping = yield* Effect.forkChild(native.stop(replyThread, ts, { end: "done" }))
           yield* TestClock.adjust("1 millis")
           yield* Fiber.interrupt(stopping)
-          Assert.strictEquals(fake.called("chat.update").length, 2)
-          Assert.strictEquals(fake.called("agents.sessions.setStatus").length, 1)
-          Assert.equals(yield* native.stop(replyThread, ts, { end: "done" }), { stopped: true })
-          Assert.equals(fake.called("agents.sessions.setStatus").map((call) => call.params), [
+          assert.strictEqual(fake.called("chat.update").length, 2)
+          assert.strictEqual(fake.called("agents.sessions.setStatus").length, 1)
+          assert.deepStrictEqual(yield* native.stop(replyThread, ts, { end: "done" }), { stopped: true })
+          assert.deepStrictEqual(fake.called("agents.sessions.setStatus").map((call) => call.params), [
             { channel_id: channel, thread_ts: root, status: "active" },
             { channel_id: channel, thread_ts: root, status: "active" }
           ])
           // A stop sent again sets it no third time.
           yield* native.stop(replyThread, ts, { end: "done" })
-          Assert.strictEquals(fake.called("agents.sessions.setStatus").length, 2)
-          Assert.strictEquals(fake.called("chat.update").length, 2)
+          assert.strictEqual(fake.called("agents.sessions.setStatus").length, 2)
+          assert.strictEqual(fake.called("chat.update").length, 2)
         })
       )
     })
@@ -865,19 +864,19 @@ describe("nativeStream", () => {
       Effect.gen(function*() {
         const native = (yield* adapter).nativeStream!
         yield* native.start(replyThread, { markdown: "x\udc00", recipient: "U1" })
-        Assert.equals(yield* native.append(replyThread, ts, "a\ud83d", undefined), { state: "open", held: 1 })
-        Assert.equals(yield* native.append(replyThread, ts, "\ud83d", undefined), { state: "open", held: 1 })
+        assert.deepStrictEqual(yield* native.append(replyThread, ts, "a\ud83d", undefined), { state: "open", held: 1 })
+        assert.deepStrictEqual(yield* native.append(replyThread, ts, "\ud83d", undefined), { state: "open", held: 1 })
         // With an unclosed < as well, the longer tail.
-        Assert.equals(yield* native.append(replyThread, ts, "\ud83d\ude00 <\ud83d", undefined), {
+        assert.deepStrictEqual(yield* native.append(replyThread, ts, "\ud83d\ude00 <\ud83d", undefined), {
           state: "open",
           held: 2
         })
-        Assert.equals(yield* native.append(replyThread, ts, "<\ud83d", { flush: true }), {
+        assert.deepStrictEqual(yield* native.append(replyThread, ts, "<\ud83d", { flush: true }), {
           state: "open",
           held: 0
         })
-        Assert.strictEquals(fake.called("chat.startStream")[0].params.markdown_text, "x\ufffd")
-        Assert.equals(
+        assert.strictEqual(fake.called("chat.startStream")[0].params.markdown_text, "x\ufffd")
+        assert.deepStrictEqual(
           fake.called("chat.appendStream").map((call) => call.params.markdown_text),
           ["a", "😀 ", "&lt;\ufffd"]
         )
@@ -906,7 +905,7 @@ describe("SlackChat", () => {
       fake,
       Effect.gen(function*() {
         const slack = yield* SlackChat.SlackChat
-        Assert.strictEquals(yield* slack.botUserId, botUserId)
+        assert.strictEqual(yield* slack.botUserId, botUserId)
         const user = yield* slack.user("U0EXT")
         assert.include(user, { id: "U0EXT", teamId: "T0OTHER", name: "Ext", isRestricted: true, isStranger: true })
       })
@@ -914,9 +913,9 @@ describe("SlackChat", () => {
   })
 
   it("emoji in both directions", () => {
-    Assert.some(SlackChat.emojiFromName(":+1::skin-tone-3:"), "👍🏼")
-    Assert.some(SlackChat.emojiToName("👍"), "+1")
-    Assert.some(SlackChat.emojiToName("❤"), "heart")
-    Assert.isNone(SlackChat.emojiFromName("party-parrot"))
+    assert.deepStrictEqual(SlackChat.emojiFromName(":+1::skin-tone-3:"), Option.some("👍🏼"))
+    assert.deepStrictEqual(SlackChat.emojiToName("👍"), Option.some("+1"))
+    assert.deepStrictEqual(SlackChat.emojiToName("❤"), Option.some("heart"))
+    assert.isTrue(Option.isNone(SlackChat.emojiFromName("party-parrot")))
   })
 })

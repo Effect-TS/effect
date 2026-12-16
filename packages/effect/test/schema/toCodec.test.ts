@@ -1,3 +1,4 @@
+import { assert } from "@effect/vitest"
 import {
   Cause,
   DateTime,
@@ -14,8 +15,9 @@ import {
   SchemaParser,
   SchemaTransformation
 } from "effect"
-import { Assert, TestSchema } from "effect/testing"
+import { TestSchema } from "effect/testing"
 import { describe, it } from "vitest"
+import { assertTrue, deepStrictEqual, strictEqual, throws } from "../utils/assert.ts"
 
 const isDeno = "Deno" in globalThis
 const formatIssue = SchemaIssue.makeFormatterDefault()
@@ -46,8 +48,8 @@ describe("Serializers", () => {
       const codec = toCodec(schema)
       const input = { a: "a", b: "b" }
 
-      Assert.equals(Schema.decodeUnknownSync(codec)(input), First.make({ a: "a" }))
-      Assert.equals(Schema.encodeUnknownSync(codec)(input), { a: "a" })
+      assert.deepStrictEqual(Schema.decodeUnknownSync(codec)(input), First.make({ a: "a" }))
+      assert.deepStrictEqual(Schema.encodeUnknownSync(codec)(input), { a: "a" })
     })
   }
 
@@ -55,17 +57,17 @@ describe("Serializers", () => {
     it("exposes the source schema", () => {
       const schema = Schema.FiniteFromString
       const serializer = Schema.toCodecJson(schema)
-      Assert.strictEquals(serializer.schema, schema)
+      strictEqual(serializer.schema, schema)
     })
 
     it("treats Json as canonical", () => {
-      Assert.strictEquals(Schema.toCodecJson(Schema.Json).ast, Schema.Json.ast)
-      Assert.strictEquals(Schema.toCodecJson(Schema.MutableJson).ast, Schema.MutableJson.ast)
+      strictEqual(Schema.toCodecJson(Schema.Json).ast, Schema.Json.ast)
+      strictEqual(Schema.toCodecJson(Schema.MutableJson).ast, Schema.MutableJson.ast)
     })
 
     it("is idempotent", () => {
       const once = Schema.toCodecJson(Schema.suspend(() => Schema.Struct({ value: Schema.Number })))
-      Assert.strictEquals(Schema.toCodecJson(once).ast, once.ast)
+      strictEqual(Schema.toCodecJson(once).ast, once.ast)
     })
 
     it("should reorder the types in the Union based on the encoded side", async () => {
@@ -90,8 +92,8 @@ describe("Serializers", () => {
           const schema = Schema.Struct({
             [a]: Schema.String
           })
-          Assert.strictEquals(
-            Assert.throws(() => Schema.toCodecJson(schema), Error).message,
+          throws(
+            () => Schema.toCodecJson(schema),
             "Objects property names must be strings"
           )
         })
@@ -196,31 +198,31 @@ describe("Serializers", () => {
             b: Schema.Boolean
           })
           const serializer = Schema.toCodecJson(schema)
-          Assert.strictEquals(serializer.ast, schema.ast)
+          strictEqual(serializer.ast, schema.ast)
         })
 
         it("Record", async () => {
           const schema = Schema.Record(Schema.String, Schema.Boolean)
           const serializer = Schema.toCodecJson(schema)
-          Assert.strictEquals(serializer.ast, schema.ast)
+          strictEqual(serializer.ast, schema.ast)
         })
 
         it("Tuple", async () => {
           const schema = Schema.Tuple([Schema.String, Schema.Boolean])
           const serializer = Schema.toCodecJson(schema)
-          Assert.strictEquals(serializer.ast, schema.ast)
+          strictEqual(serializer.ast, schema.ast)
         })
 
         it("Array", async () => {
           const schema = Schema.Array(Schema.String)
           const serializer = Schema.toCodecJson(schema)
-          Assert.strictEquals(serializer.ast, schema.ast)
+          strictEqual(serializer.ast, schema.ast)
         })
 
         it("Union", async () => {
           const schema = Schema.Union([Schema.String, Schema.Boolean])
           const serializer = Schema.toCodecJson(schema)
-          Assert.strictEquals(serializer.ast, schema.ast)
+          strictEqual(serializer.ast, schema.ast)
         })
       })
 
@@ -341,10 +343,10 @@ describe("Serializers", () => {
       describe("Number", () => {
         it("reuses the Finite AST in the canonical encoding", () => {
           const encoded = SchemaAST.getLastEncoding(Schema.toCodecJson(Schema.Number).ast)
-          Assert.strictEquals(encoded._tag, "Union")
+          strictEqual(encoded._tag, "Union")
           if (encoded._tag === "Union") {
-            Assert.strictEquals(encoded.types[0], SchemaAST.finite)
-            Assert.strictEquals(encoded.types[0], Schema.Finite.ast)
+            strictEqual(encoded.types[0], SchemaAST.finite)
+            strictEqual(encoded.types[0], Schema.Finite.ast)
           }
         })
 
@@ -358,15 +360,15 @@ describe("Serializers", () => {
             )
           })
           const ast = Schema.toCodecJson(schema).ast
-          Assert.strictEquals(ast._tag, "Objects")
+          strictEqual(ast._tag, "Objects")
           if (ast._tag === "Objects") {
             const type = ast.propertySignatures[0].type
-            Assert.isTrue(type.context?.constructorDefault !== undefined)
+            assertTrue(type.context?.constructorDefault !== undefined)
             const encoded = SchemaAST.getLastEncoding(type)
-            Assert.strictEquals(encoded.context?.isOptional, true)
-            Assert.strictEquals(encoded.context?.isMutable, true)
-            Assert.strictEquals(encoded.context?.constructorDefault, undefined)
-            Assert.equals(encoded.context?.annotations, { description: "a" })
+            strictEqual(encoded.context?.isOptional, true)
+            strictEqual(encoded.context?.isMutable, true)
+            strictEqual(encoded.context?.constructorDefault, undefined)
+            deepStrictEqual(encoded.context?.annotations, { description: "a" })
           }
         })
 
@@ -405,11 +407,11 @@ describe("Serializers", () => {
             })))
 
             Schema.decodeUnknownSync(codec)(1)
-            Assert.strictEquals(executions, 1)
+            strictEqual(executions, 1)
 
             executions = 0
             Schema.encodeUnknownSync(codec)(1)
-            Assert.strictEquals(executions, 1)
+            strictEqual(executions, 1)
           })
 
           it("Finite", async () => {
@@ -1675,10 +1677,10 @@ describe("Serializers", () => {
 
       const r = SchemaParser.decodeUnknownExit(schema)({ a: "", c: [] }, { errors: "all" })
 
-      Assert.isTrue(r._tag === "Failure")
-      Assert.isTrue(r.cause.reasons.length === 1)
+      assertTrue(r._tag === "Failure")
+      assertTrue(r.cause.reasons.length === 1)
       const failure = r.cause.reasons[0]
-      Assert.isTrue(failure._tag === "Fail")
+      assertTrue(failure._tag === "Fail")
 
       const failureResult = SchemaIssue.makeFormatterStandardSchemaV1({
         leafHook: SchemaIssue.defaultLeafHook
@@ -1718,15 +1720,15 @@ describe("Serializers", () => {
         )
       })
       const ast = Schema.toCodecIso(schema).ast
-      Assert.strictEquals(ast._tag, "Objects")
+      strictEqual(ast._tag, "Objects")
       if (ast._tag === "Objects") {
         const type = ast.propertySignatures[0].type
-        Assert.isTrue(type.context?.constructorDefault !== undefined)
+        assertTrue(type.context?.constructorDefault !== undefined)
         const encoded = SchemaAST.getLastEncoding(type)
-        Assert.strictEquals(encoded.context?.isOptional, true)
-        Assert.strictEquals(encoded.context?.isMutable, true)
-        Assert.strictEquals(encoded.context?.constructorDefault, undefined)
-        Assert.equals(encoded.context?.annotations, { description: "a" })
+        strictEqual(encoded.context?.isOptional, true)
+        strictEqual(encoded.context?.isMutable, true)
+        strictEqual(encoded.context?.constructorDefault, undefined)
+        deepStrictEqual(encoded.context?.annotations, { description: "a" })
       }
     })
   })
@@ -1737,8 +1739,8 @@ describe("Serializers", () => {
       const schema = Schema.Struct({ required: Value, optional: Schema.optionalKey(Value) })
       const document = Schema.toRepresentation(Schema.toCodecStringTree(schema))
 
-      Assert.equals(Object.keys(document.references), ["Value"])
-      Assert.equals(document.representation, {
+      assert.deepStrictEqual(Object.keys(document.references), ["Value"])
+      assert.deepStrictEqual(document.representation, {
         _tag: "Objects",
         propertySignatures: [
           { name: "required", type: { _tag: "Reference", $ref: "Value" }, isOptional: false, isMutable: false },
@@ -1752,7 +1754,7 @@ describe("Serializers", () => {
     it("exposes the source schema", () => {
       const schema = Schema.FiniteFromString
       const serializer = Schema.toCodecStringTree(schema)
-      Assert.strictEquals(serializer.schema, schema)
+      strictEqual(serializer.schema, schema)
     })
 
     it("does not propagate constructor defaults to the canonical encoding", () => {
@@ -1765,15 +1767,15 @@ describe("Serializers", () => {
         )
       })
       const ast = Schema.toCodecStringTree(schema).ast
-      Assert.strictEquals(ast._tag, "Objects")
+      strictEqual(ast._tag, "Objects")
       if (ast._tag === "Objects") {
         const type = ast.propertySignatures[0].type
-        Assert.isTrue(type.context?.constructorDefault !== undefined)
+        assertTrue(type.context?.constructorDefault !== undefined)
         const encoded = SchemaAST.getLastEncoding(type)
-        Assert.strictEquals(encoded.context?.isOptional, true)
-        Assert.strictEquals(encoded.context?.isMutable, true)
-        Assert.strictEquals(encoded.context?.constructorDefault, undefined)
-        Assert.equals(encoded.context?.annotations, { description: "a" })
+        strictEqual(encoded.context?.isOptional, true)
+        strictEqual(encoded.context?.isMutable, true)
+        strictEqual(encoded.context?.constructorDefault, undefined)
+        deepStrictEqual(encoded.context?.annotations, { description: "a" })
       }
     })
 
@@ -1796,7 +1798,7 @@ describe("Serializers", () => {
       it("String", async () => {
         const schema = Schema.String
         const serializer = Schema.toCodecStringTree(schema)
-        Assert.strictEquals(serializer.ast, schema.ast)
+        strictEqual(serializer.ast, schema.ast)
       })
 
       it("Struct({ a: String })", async () => {
@@ -1804,7 +1806,7 @@ describe("Serializers", () => {
           a: Schema.String
         })
         const serializer = Schema.toCodecStringTree(schema)
-        Assert.strictEquals(serializer.ast, schema.ast)
+        strictEqual(serializer.ast, schema.ast)
       })
     })
 
@@ -1814,23 +1816,23 @@ describe("Serializers", () => {
           a: Schema.Finite
         })
         const serializer = Schema.toCodecStringTree(schema)
-        Assert.strictEquals(serializer.ast, Schema.toCodecStringTree(serializer).ast)
+        strictEqual(serializer.ast, Schema.toCodecStringTree(serializer).ast)
       })
 
       it("Array", async () => {
         const schema = Schema.Array(Schema.Finite)
         const serializer = Schema.toCodecStringTree(schema)
-        Assert.strictEquals(serializer.ast, Schema.toCodecStringTree(serializer).ast)
+        strictEqual(serializer.ast, Schema.toCodecStringTree(serializer).ast)
       })
 
       it("Unknown", () => {
         const serializer = Schema.toCodecStringTree(Schema.Unknown)
-        Assert.strictEquals(serializer.ast, Schema.toCodecStringTree(serializer).ast)
+        strictEqual(serializer.ast, Schema.toCodecStringTree(serializer).ast)
       })
 
       it("Suspend", () => {
         const serializer = Schema.toCodecStringTree(Schema.suspend(() => Schema.Array(Schema.Finite)))
-        Assert.strictEquals(serializer.ast, Schema.toCodecStringTree(serializer).ast)
+        strictEqual(serializer.ast, Schema.toCodecStringTree(serializer).ast)
       })
     })
 
@@ -1841,8 +1843,8 @@ describe("Serializers", () => {
           const schema = Schema.Struct({
             [a]: Schema.String
           })
-          Assert.strictEquals(
-            Assert.throws(() => Schema.toCodecStringTree(schema), Error).message,
+          throws(
+            () => Schema.toCodecStringTree(schema),
             "Objects property names must be strings"
           )
         })
@@ -1850,8 +1852,8 @@ describe("Serializers", () => {
 
       it("Declaration", () => {
         const schema = Schema.instanceOf(URL)
-        Assert.strictEquals(
-          Assert.throws(() => Schema.toCodecStringTree(schema), Error).message,
+        throws(
+          () => Schema.toCodecStringTree(schema),
           "Missing structural codec for StringTree"
         )
       })
@@ -2498,7 +2500,7 @@ Expected "Infinity" | "-Infinity" | "NaN"`
 
       it("Array(Finite) preserves the top-level AST", async () => {
         const serializer = Schema.toCodecStringTree(Schema.Array(Schema.Finite))
-        Assert.strictEquals(serializer.ast._tag, "Arrays")
+        strictEqual(serializer.ast._tag, "Arrays")
 
         const asserts = new TestSchema.Asserts(serializer)
 
@@ -2859,7 +2861,7 @@ Expected "Infinity" | "-Infinity" | "NaN"`
 
     it("accepts string and array inputs for a top-level array", async () => {
       const serializer = Schema.toCodecArrayFromSingle(Schema.toCodecStringTree(Schema.Array(Schema.Finite)))
-      Assert.strictEquals(serializer.ast._tag, "Arrays")
+      strictEqual(serializer.ast._tag, "Arrays")
 
       const asserts = new TestSchema.Asserts(serializer)
 
@@ -2920,14 +2922,14 @@ Expected "Infinity" | "-Infinity" | "NaN"`
 
     it("preserves array-from-single encoding when converting to StringTree again", () => {
       const schema = Schema.toCodecArrayFromSingle(Schema.toCodecStringTree(Schema.Array(Schema.Finite)))
-      Assert.strictEquals(Schema.toCodecStringTree(schema).ast, schema.ast)
+      strictEqual(Schema.toCodecStringTree(schema).ast, schema.ast)
     })
 
     it("is idempotent", () => {
       const schema = Schema.toCodecArrayFromSingle(
         Schema.toCodecStringTree(Schema.suspend(() => Schema.Array(Schema.Finite)))
       )
-      Assert.strictEquals(schema.ast, Schema.toCodecArrayFromSingle(schema).ast)
+      strictEqual(schema.ast, Schema.toCodecArrayFromSingle(schema).ast)
     })
   })
 
@@ -3018,7 +3020,7 @@ Expected array
 
     it("is idempotent and keeps its rules through toCodecJson", async () => {
       const schema = Schema.toCodecGoJson(Container)
-      Assert.strictEquals(Schema.toCodecGoJson(schema).ast, schema.ast)
+      strictEqual(Schema.toCodecGoJson(schema).ast, schema.ast)
       await new TestSchema.Asserts(Schema.toCodecJson(schema)).decoding().succeed(goOutput, decoded)
     })
   })
@@ -3026,7 +3028,7 @@ Expected array
   describe("toEncoderXml", () => {
     async function assertXml<T, E, RD>(schema: Schema.Codec<T, E, RD>, value: T, expected: string) {
       const serializer = Schema.toEncoderXml(Schema.toCodecStringTree(schema))
-      Assert.strictEquals(await Effect.runPromise(serializer(value)), expected)
+      strictEqual(await Effect.runPromise(serializer(value)), expected)
     }
 
     async function assertXmlFailure<T, E, RD>(schema: Schema.Codec<T, E, RD>, value: T, message: string) {
@@ -3036,13 +3038,13 @@ Expected array
         Effect.result,
         Effect.runPromise
       )
-      Assert.equals(r, Result.fail(message))
+      deepStrictEqual(r, Result.fail(message))
     }
 
     describe("Schemas without annotations", () => {
       it("Declaration", () => {
-        Assert.strictEquals(
-          Assert.throws(() => Schema.toEncoderXml(Schema.instanceOf(URL)), Error).message,
+        throws(
+          () => Schema.toEncoderXml(Schema.instanceOf(URL)),
           "Missing structural codec for StringTree"
         )
       })
@@ -3170,7 +3172,7 @@ Expected array
       const serializer = Schema.toEncoderXml(Schema.toCodecStringTree(Schema.Array(Schema.Number)), {
         arrayItemName: "number"
       })
-      Assert.strictEquals(
+      strictEqual(
         await Effect.runPromise(serializer([1, 2, 3])),
         `<root>
   <number>1</number>
@@ -3374,7 +3376,7 @@ line2</root>`
       const serializer = Schema.toEncoderXml(Schema.toCodecStringTree(Schema.String), {
         rootName: "custom"
       })
-      Assert.strictEquals(await Effect.runPromise(serializer("test")), "<custom>test</custom>")
+      strictEqual(await Effect.runPromise(serializer("test")), "<custom>test</custom>")
     })
 
     it("XML Encoder Options - pretty: false", async () => {
@@ -3387,7 +3389,7 @@ line2</root>`
           pretty: false
         }
       )
-      Assert.strictEquals(await Effect.runPromise(serializer({ a: 1, b: "test" })), "<root><a>1</a><b>test</b></root>")
+      strictEqual(await Effect.runPromise(serializer({ a: 1, b: "test" })), "<root><a>1</a><b>test</b></root>")
     })
 
     it("XML Encoder Options - custom indent", async () => {
@@ -3399,7 +3401,7 @@ line2</root>`
           indent: "    "
         }
       )
-      Assert.strictEquals(
+      strictEqual(
         await Effect.runPromise(serializer({ a: 1 })),
         `<root>
     <a>1</a>
@@ -3418,7 +3420,7 @@ line2</root>`
           sortKeys: false
         }
       )
-      Assert.strictEquals(
+      strictEqual(
         await Effect.runPromise(serializer({ z: 3, a: 1, m: 2 })),
         `<root>
   <z>3</z>
@@ -3437,7 +3439,7 @@ line2</root>`
         await Effect.runPromise(serializer(obj))
         throw new Error("Expected error")
       } catch (error: any) {
-        Assert.strictEquals(error.message, "Cycle detected while serializing to XML.")
+        strictEqual(error.message, "Cycle detected while serializing to XML.")
       }
     })
 

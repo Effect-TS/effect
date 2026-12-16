@@ -4,8 +4,7 @@
  * cap charged for it, found by bisecting the text beside it.
  */
 import { cost, type Element, option } from "@effect/chat-slack/internal/actions"
-import { describe, it } from "@effect/vitest"
-import { Assert } from "effect/testing"
+import { assert, describe, it } from "@effect/vitest"
 
 const opts = (n: number, label = (i: number) => "Option " + i, value = (i: number) => "o" + i) =>
   Array.from({ length: n }, (_, i) => option(label(i + 1), value(i + 1)))
@@ -60,8 +59,8 @@ describe("actionsCost", () => {
   it("is never below what Slack charged, and at most 5 over on ASCII, for the measured rows", () => {
     for (const [name, elements, charged, ascii] of rows) {
       const charge = cost(elements)
-      Assert.greaterThanOrEqualTo(charge, charged, name)
-      if (ascii) Assert.lessThanOrEqualTo(charge, charged + 5, name)
+      assert.isAtLeast(charge, charged, name)
+      if (ascii) assert.isAtMost(charge, charged + 5, name)
     }
   })
 })

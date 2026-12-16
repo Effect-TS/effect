@@ -2,7 +2,7 @@ import * as CLI from "@effect/docgen/CLI"
 import * as Configuration from "@effect/docgen/Configuration"
 import * as Domain from "@effect/docgen/Domain"
 import * as NodeServices from "@effect/platform-node/NodeServices"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import * as ByteSize from "effect/ByteSize"
 import * as CliOutput from "effect/cli/CliOutput"
 import * as Command from "effect/cli/Command"
@@ -15,7 +15,6 @@ import * as Option from "effect/Option"
 import * as Path from "effect/Path"
 import * as Result from "effect/Result"
 import * as Stdio from "effect/Stdio"
-import { Assert } from "effect/testing"
 
 type DocgenJson = typeof Configuration.ConfigurationSchema.Type
 
@@ -108,7 +107,7 @@ describe("Configuration", () => {
   it.effect("should use the default configuration if no configuration is provided", () => {
     const program = Effect.gen(function*() {
       const config = yield* Configuration.Configuration
-      Assert.equals(config, {
+      assert.deepStrictEqual(config, {
         projectName: "name",
         projectHomepage: "homepage",
         srcLink: "homepage/blob/main/src/",
@@ -141,7 +140,7 @@ describe("Configuration", () => {
     }
     const program = Effect.gen(function*() {
       const config = yield* Configuration.Configuration
-      Assert.equals(config, {
+      assert.deepStrictEqual(config, {
         projectName: "name",
         projectHomepage: "myproject",
         srcLink: "mygithub",
@@ -178,17 +177,17 @@ describe("Configuration", () => {
         )
       )
       if (Exit.isSuccess(result)) {
-        return Assert.fail("expected configuration validation to fail")
+        return assert.fail("expected configuration validation to fail")
       }
-      Assert.includes(globalThis.String(result.cause), "Configuration.validateJsonFile")
-      Assert.includes(globalThis.String(result.cause), "projectHomepage")
+      assert.include(globalThis.String(result.cause), "Configuration.validateJsonFile")
+      assert.include(globalThis.String(result.cause), "projectHomepage")
     }))
 
   it.effect("accepts inverse search and version flags", () => {
     const program = Effect.gen(function*() {
       const config = yield* Configuration.Configuration
-      Assert.isTrue(config.enableSearch)
-      Assert.isTrue(config.enforceVersion)
+      assert.isTrue(config.enableSearch)
+      assert.isTrue(config.enforceVersion)
     })
     return testCliFor(program)(["--enable-search", "--enforce-version"]).pipe(
       Effect.provide(
@@ -203,8 +202,8 @@ describe("Configuration", () => {
   it.effect("retains boolean values from docgen.json", () => {
     const program = Effect.gen(function*() {
       const config = yield* Configuration.Configuration
-      Assert.isFalse(config.enableSearch)
-      Assert.isFalse(config.enforceVersion)
+      assert.isFalse(config.enableSearch)
+      assert.isFalse(config.enforceVersion)
     })
     return testCliFor(program)([]).pipe(
       Effect.provide(
@@ -219,8 +218,8 @@ describe("Configuration", () => {
   it.effect("retains primary search and version flags", () => {
     const program = Effect.gen(function*() {
       const config = yield* Configuration.Configuration
-      Assert.isFalse(config.enableSearch)
-      Assert.isFalse(config.enforceVersion)
+      assert.isFalse(config.enableSearch)
+      assert.isFalse(config.enforceVersion)
     })
     return testCliFor(program)(["--disable-search", "--no-enforce-version"]).pipe(
       Effect.provide(makeTestLayer())
@@ -230,9 +229,9 @@ describe("Configuration", () => {
   it.effect("automatic negative flags override true environment configuration", () => {
     const program = Effect.gen(function*() {
       const config = yield* Configuration.Configuration
-      Assert.isFalse(config.enforceDescriptions)
-      Assert.isFalse(config.enforceExamples)
-      Assert.isFalse(config.runExamples)
+      assert.isFalse(config.enforceDescriptions)
+      assert.isFalse(config.enforceExamples)
+      assert.isFalse(config.runExamples)
     })
     return testCliFor(program)([
       "--no-enforce-descriptions",
@@ -248,7 +247,7 @@ describe("Configuration", () => {
   it.effect("docgen.json retains its later runExamples precedence", () => {
     const program = Effect.gen(function*() {
       const config = yield* Configuration.Configuration
-      Assert.isTrue(config.runExamples)
+      assert.isTrue(config.runExamples)
     })
     return testCliFor(program)(["--no-run-examples"]).pipe(
       Effect.provide(
@@ -262,9 +261,9 @@ describe("Configuration", () => {
   it.effect("loads comma-delimited environment arrays before docgen.json", () => {
     const program = Effect.gen(function*() {
       const process = yield* Domain.Process
-      Assert.equals(yield* process.env, { DOCGEN_EXCLUDE: "a,b" })
+      assert.deepStrictEqual(yield* process.env, { DOCGEN_EXCLUDE: "a,b" })
       const config = yield* Configuration.Configuration
-      Assert.equals(config.exclude, ["a", "b"])
+      assert.deepStrictEqual(config.exclude, ["a", "b"])
     })
     return testCliFor(program)([]).pipe(
       Effect.provide(
@@ -278,8 +277,8 @@ describe("Configuration", () => {
   it.effect("parses inline compiler options as JSON records", () => {
     const program = Effect.gen(function*() {
       const config = yield* Configuration.Configuration
-      Assert.equals(config.parseCompilerOptions, { strict: false })
-      Assert.equals(config.examplesCompilerOptions, { module: "ESNext" })
+      assert.deepStrictEqual(config.parseCompilerOptions, { strict: false })
+      assert.deepStrictEqual(config.examplesCompilerOptions, { module: "ESNext" })
     })
     return testCliFor(program)([
       "--parse-compiler-options",
@@ -302,11 +301,11 @@ describe("Configuration", () => {
           )
         )
         if (Result.isSuccess(result)) {
-          return Assert.fail(`${fileFlag} and ${inlineFlag} should be mutually exclusive`)
+          return assert.fail(`${fileFlag} and ${inlineFlag} should be mutually exclusive`)
         }
-        Assert.strictEquals(result.failure._tag, "InvalidValue")
+        assert.strictEqual(result.failure._tag, "InvalidValue")
         if (result.failure._tag === "InvalidValue") {
-          Assert.includes(result.failure.expected, `only one of ${fileFlag} or ${inlineFlag}`)
+          assert.include(result.failure.expected, `only one of ${fileFlag} or ${inlineFlag}`)
         }
       }
     }))
@@ -319,11 +318,11 @@ describe("Configuration", () => {
             testCliFor(Effect.void)([flag, value]).pipe(Effect.provide(makeTestLayer()))
           )
           if (Result.isSuccess(result)) {
-            return Assert.fail(`${flag} should reject ${value}`)
+            return assert.fail(`${flag} should reject ${value}`)
           }
-          Assert.strictEquals(result.failure._tag, "ShowHelp")
+          assert.strictEqual(result.failure._tag, "ShowHelp")
           if (result.failure._tag === "ShowHelp") {
-            Assert.isTrue(
+            assert.isTrue(
               result.failure.errors.some((error) =>
                 error._tag === "InvalidValue" && error.expected.includes("JSON record")
               )

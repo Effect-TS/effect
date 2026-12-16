@@ -1,8 +1,8 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Context, Effect, FileSystem, Layer, Logger, Option, Path, Stdio } from "effect"
 import { CliOutput, Command, Flag, GlobalFlag } from "effect/cli"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
-import { Assert, TestTerminal } from "effect/testing"
+import { TestTerminal } from "effect/testing"
 
 interface Log {
   readonly message: unknown
@@ -123,7 +123,7 @@ describe("LogLevel", () => {
   it.effect.each(testCases)("level=%s", (level) =>
     Effect.gen(function*() {
       const logs = yield* testLogLevels(level)
-      Assert.equals(logs, filterLogs(level))
+      assert.deepStrictEqual(logs, filterLogs(level))
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("uses Info as the default minimum when --log-level is omitted", () =>
@@ -131,7 +131,7 @@ describe("LogLevel", () => {
       const logs = yield* testLogLevels()
       // Default minimum log level filters out Debug but keeps Info and above
       const expected = allLogs.filter((log) => log.message !== "debug").reverse()
-      Assert.equals(logs, expected)
+      assert.deepStrictEqual(logs, expected)
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("exposes the built-in log-level setting value", () =>
@@ -148,7 +148,7 @@ describe("LogLevel", () => {
       yield* runCommand([])
       yield* runCommand(["--log-level", "warn"])
 
-      Assert.equals(seen, [Option.none(), Option.some("warn")])
+      assert.deepStrictEqual(seen, [Option.none(), Option.some("warn")])
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("applies the selected log level to subcommands", () =>
@@ -171,7 +171,7 @@ describe("LogLevel", () => {
 
       const logs = yield* MockLogger.logs
 
-      Assert.equals(
+      assert.deepStrictEqual(
         logs.map((l) => ({ level: l.level, message: l.message })),
         [
           { level: "Info", message: "info from child" },
@@ -190,17 +190,17 @@ describe("LogLevel", () => {
         runCommand(["--log-level", "invalid"]).pipe(Effect.provide(TestLayer))
       )
 
-      Assert.strictEquals(result._tag, "ShowHelp")
+      assert.strictEqual(result._tag, "ShowHelp")
       if (result._tag === "ShowHelp") {
         const [error] = result.errors
-        Assert.strictEquals(error._tag, "InvalidValue")
+        assert.strictEqual(error._tag, "InvalidValue")
         if (error._tag === "InvalidValue") {
-          Assert.strictEquals(error.option, "log-level")
-          Assert.strictEquals(error.value, "invalid")
+          assert.strictEqual(error.option, "log-level")
+          assert.strictEqual(error.value, "invalid")
         }
       }
 
       const logs = yield* MockLogger.logs
-      Assert.strictEquals(logs.length, 0)
+      assert.strictEqual(logs.length, 0)
     }).pipe(Effect.provide(TestLayer)))
 })

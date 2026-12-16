@@ -1,6 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Assert } from "effect/testing"
 import type { Component, Mount, View } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { HtmlScene } from "effect/ui/html/testing"
@@ -125,7 +124,7 @@ describe("PreviewCard", () => {
   it.effect("opens once the mouse rests on a link that announces nothing, with a popup that takes no Tab", () =>
     Effect.gen(function*() {
       const scene = yield* makeScene({ open: false, sideOffset: 8 })
-      Assert.isUndefined(scene.query(portal))
+      assert.isUndefined(scene.query(portal))
       const link = scene.get(typography).attrs ?? {}
       assert.deepInclude(link, { id: "typography", href: "/typography" })
       for (
@@ -136,13 +135,13 @@ describe("PreviewCard", () => {
           "data-popup-open"
         ]
       ) {
-        Assert.isUndefined(link[name], name)
+        assert.isUndefined(link[name], name)
       }
-      Assert.isString(scene.get(kerning).attrs?.id)
+      assert.isString(scene.get(kerning).attrs?.id)
 
       scene.fire(typography, "pointerenter", { x: 10, y: 5 })
       const [opening] = scene.current.pending
-      Assert.equals(opening?.command.args, { delay: 600 })
+      assert.deepStrictEqual(opening?.command.args, { delay: 600 })
       scene.resolve(opening!.command, sent("CompletedWaitBeforeOpening"))
         .emitted(opened("typography", "trigger-hover"))
       running(
@@ -150,8 +149,8 @@ describe("PreviewCard", () => {
       )
 
       const cardId = scene.get(portal).attrs?.id
-      Assert.isString(cardId)
-      Assert.isTrue(scene.get(portal).props?.popoverOpen)
+      assert.isString(cardId)
+      assert.isTrue(scene.get(portal).props?.popoverOpen)
       assert.deepInclude(declared(scene.get(portal).attrs?.style), {
         "z-index": "2",
         width: "100%",
@@ -163,7 +162,7 @@ describe("PreviewCard", () => {
         "data-popup-open": "",
         "data-preview-card-trigger": cardId
       })
-      Assert.isUndefined(scene.get(kerning).attrs?.["data-popup-open"])
+      assert.isUndefined(scene.get(kerning).attrs?.["data-popup-open"])
       assert.deepInclude(scene.get(positioner).attrs, {
         role: "presentation",
         "data-open": "",
@@ -176,13 +175,13 @@ describe("PreviewCard", () => {
         "data-open": "",
         "data-side": "bottom"
       })
-      Assert.isUndefined(card.role)
-      Assert.isUndefined(card["data-instant"])
+      assert.isUndefined(card.role)
+      assert.isUndefined(card["data-instant"])
       assert.deepInclude(scene.get(backdrop).attrs, {
         role: "presentation",
         "data-open": ""
       })
-      Assert.includes(scene.get(backdrop).attrs?.style ?? "", "pointer-events:none")
+      assert.include(scene.get(backdrop).attrs?.style, "pointer-events:none")
 
       scene.mounted(
         mountOn(scene, positioner),
@@ -210,13 +209,13 @@ describe("PreviewCard", () => {
     Effect.gen(function*() {
       const scene = yield* hovered()
       scene.fire(typography, "pointerleave", { x: 10, y: 15 })
-      Assert.equals(scene.current.pending, [])
+      assert.deepStrictEqual(scene.current.pending, [])
       scene.mounted(mountOn(scene, positioner), sent("LeftHoverArea"))
       const [closing] = scene.current.pending
-      Assert.strictEquals(closing?.command.name, "WaitBeforeClosing")
-      Assert.equals(closing?.command.args, { delay: 300 })
+      assert.strictEqual(closing?.command.name, "WaitBeforeClosing")
+      assert.deepStrictEqual(closing?.command.args, { delay: 300 })
       scene.mounted(mountOn(scene, positioner), sent("ReturnedToHoverArea"))
-      Assert.equals(scene.current.interrupted.map((c) => c.name), [
+      assert.deepStrictEqual(scene.current.interrupted.map((c) => c.name), [
         "WaitBeforeClosing"
       ])
       scene.mounted(mountOn(scene, positioner), sent("LeftHoverArea"))
@@ -230,7 +229,7 @@ describe("PreviewCard", () => {
     Effect.gen(function*() {
       const scene = yield* makeScene({ open: false })
       scene.fire(typography, "focus", { focusVisible: true })
-      Assert.equals(scene.current.pending[0]?.command.args, {
+      assert.deepStrictEqual(scene.current.pending[0]?.command.args, {
         delay: 600
       })
       scene.resolve(
@@ -240,14 +239,14 @@ describe("PreviewCard", () => {
         .emitted(opened("typography", "trigger-focus"))
       running(scene.props({ open: true, triggerId: "typography" }))
       for (const part of [positioner, popup, viewport]) {
-        Assert.strictEquals(scene.get(part).attrs?.["data-instant"], "focus")
+        assert.strictEqual(scene.get(part).attrs?.["data-instant"], "focus")
       }
       scene.mounted(mountOn(scene, positioner), sent("LeftHoverArea"))
-      Assert.equals(scene.current.pending, [])
+      assert.deepStrictEqual(scene.current.pending, [])
       scene.fire(typography, "blur", { disabled: false })
         .mounted(mountOn(scene, positioner), sent("FocusedPopup"))
         .mounted(mountOn(scene, positioner), sent("LeftHoverArea"))
-      Assert.equals(scene.current.pending, [])
+      assert.deepStrictEqual(scene.current.pending, [])
       scene.mounted(mountOn(scene, positioner), sent("BlurredPopup"))
         .mounted(mountOn(scene, positioner), sent("FocusedOutside"))
         .emitted(dismissed("trigger-focus"))
@@ -259,7 +258,7 @@ describe("PreviewCard", () => {
       scene.fire(typography, "pointerenter", { x: 3, y: 4 })
         .fire(typography, "pointerleave", { x: 3, y: 4 })
         .fire(typography, "pointerenter", { x: 3, y: 4 })
-      Assert.equals(scene.current.pending, [])
+      assert.deepStrictEqual(scene.current.pending, [])
       scene.fire(typography, "pointerleave", { x: 3, y: 4 }).fire(
         typography,
         "pointerenter",
@@ -287,8 +286,8 @@ describe("PreviewCard", () => {
         "data-ending-style": "",
         "data-instant": "dismiss"
       })
-      Assert.isFalse(partsOf(scene).open)
-      Assert.isTrue(partsOf(scene).mounted)
+      assert.isFalse(partsOf(scene).open)
+      assert.isTrue(partsOf(scene).mounted)
     }))
 
   it.effect("another link moves an open card to it at once", () =>
@@ -302,13 +301,13 @@ describe("PreviewCard", () => {
       )
         .emitted(opened(other, "trigger-hover"))
       scene.props({ open: true, triggerId: other })
-      Assert.strictEquals(scene.get(kerning).attrs?.["data-popup-open"], "")
-      Assert.isUndefined(scene.get(typography).attrs?.["data-popup-open"])
+      assert.strictEqual(scene.get(kerning).attrs?.["data-popup-open"], "")
+      assert.isUndefined(scene.get(typography).attrs?.["data-popup-open"])
       scene.fire(kerning, "pointerleave", { x: 50, y: 15 }).mounted(
         mountOn(scene, positioner),
         sent("LeftHoverArea")
       )
-      Assert.equals(scene.current.pending[0]?.command.args, {
+      assert.deepStrictEqual(scene.current.pending[0]?.command.args, {
         delay: 50
       })
       scene.resolve(
@@ -320,22 +319,22 @@ describe("PreviewCard", () => {
   it.effect("shows the starting style for one frame, reports Settled, and stays drawn through its exit", () =>
     Effect.gen(function*() {
       const scene = yield* hovered({ keepMounted: true })
-      Assert.strictEquals(partsOf(scene).transitionStatus, "starting")
-      Assert.strictEquals(scene.get(popup).attrs?.["data-starting-style"], "")
+      assert.strictEqual(partsOf(scene).transitionStatus, "starting")
+      assert.strictEqual(scene.get(popup).attrs?.["data-starting-style"], "")
       scene.mounted(mountOn(scene, portal), sent("RenderedFirstFrame"))
-      Assert.isUndefined(scene.get(popup).attrs?.["data-starting-style"])
+      assert.isUndefined(scene.get(popup).attrs?.["data-starting-style"])
       scene.mounted(
         mountOn(scene, portal),
         sent("FinishedTransition", { open: true })
       )
         .emitted({ _tag: "Settled", open: true })
       scene.props({ open: false, keepMounted: true, holdExit: true })
-      Assert.strictEquals(partsOf(scene).transitionStatus, "ending")
+      assert.strictEqual(partsOf(scene).transitionStatus, "ending")
       scene.mounted(
         mountOn(scene, portal),
         sent("FinishedTransition", { open: false })
       )
-      Assert.isTrue(scene.get(portal).props?.popoverOpen)
+      assert.isTrue(scene.get(portal).props?.popoverOpen)
       scene.props({ open: false, keepMounted: true })
       scene.mounted(
         mountOn(scene, portal),
@@ -345,7 +344,7 @@ describe("PreviewCard", () => {
           _tag: "Settled",
           open: false
         })
-      Assert.isFalse(scene.get(portal).props?.popoverOpen)
-      Assert.strictEquals(scene.get(popup).attrs?.["data-closed"], "")
+      assert.isFalse(scene.get(portal).props?.popoverOpen)
+      assert.strictEqual(scene.get(popup).attrs?.["data-closed"], "")
     }))
 })

@@ -1,6 +1,5 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Option, Schema } from "effect"
-import { Assert } from "effect/testing"
 import { Command, Component, Feature, type MessageLog, Renderer, Route, Router, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Locator, TestHost } from "effect/ui/testing"
@@ -130,14 +129,14 @@ describe("slots", { concurrent: false }, () => {
       yield* TestHost.settle
       click(root, "break")
       yield* TestHost.settle
-      Assert.includes(root.text(), "changed 1failed")
-      Assert.includes(root.text(), "editor down")
-      Assert.equals(updates(root), [
+      assert.include(root.text(), "changed 1failed")
+      assert.include(root.text(), "editor down")
+      assert.deepStrictEqual(updates(root), [
         editorPath + " DomEvent Typed",
         "/Page Emit Changed",
         "/Page Failure Failed"
       ])
-      Assert.equals(failures(root), [editorPath + " update"])
+      assert.deepStrictEqual(failures(root), [editorPath + " update"])
     })))
 
   it.effect("a parent render patches the outlet without running the receiver's view", () =>
@@ -146,8 +145,8 @@ describe("slots", { concurrent: false }, () => {
       frameViews = 0
       click(root, "type 0")
       yield* TestHost.settle
-      Assert.includes(root.text(), "changed 1")
-      Assert.strictEquals(frameViews, 0)
+      assert.include(root.text(), "changed 1")
+      assert.strictEqual(frameViews, 0)
     })))
 
   it.effect("unplacing a slot unmounts its content, which starts over when placed again", () =>
@@ -156,10 +155,10 @@ describe("slots", { concurrent: false }, () => {
       click(root, "type 0")
       click(root, "toggle")
       yield* TestHost.settle
-      Assert.contains(unmounted(root), editorPath)
+      assert.include(unmounted(root), editorPath)
       click(root, "toggle")
       yield* TestHost.settle
-      Assert.includes(root.text(), "type 0")
+      assert.include(root.text(), "type 0")
     })))
 
   it.effect("content resolves services where the parent declared the child, not from the child's Layer", () =>
@@ -183,8 +182,8 @@ describe("slots", { concurrent: false }, () => {
       )
       const root = yield* TestHost.mount(Parent, {})
       yield* TestHost.settle
-      Assert.includes(root.text(), "parent's")
-      Assert.notIncludes(root.text(), "frame's")
+      assert.include(root.text(), "parent's")
+      assert.notInclude(root.text(), "frame's")
     })))
 
   it.effect("content passed after the child mounted belongs to the parent too", () =>
@@ -227,8 +226,8 @@ describe("slots", { concurrent: false }, () => {
       yield* TestHost.settle
       click(root, "hit")
       yield* TestHost.settle
-      Assert.includes(root.text(), "late's")
-      Assert.equals(updates(root), [
+      assert.include(root.text(), "late's")
+      assert.deepStrictEqual(updates(root), [
         "/Late DomEvent Fill",
         "/Late DomEvent Hit"
       ])
@@ -257,7 +256,7 @@ describe("slots", { concurrent: false }, () => {
       })
       const root = yield* TestHost.mount(Form, {})
       yield* TestHost.settle
-      Assert.isTrue(root.model())
+      assert.strictEqual(root.model(), true)
     })))
 
   it.effect("forwarded content keeps its path under the first receiver, and closes with the one that places it", () =>
@@ -289,13 +288,13 @@ describe("slots", { concurrent: false }, () => {
       const root = yield* TestHost.mount(Top, {})
       click(root, "type 0")
       yield* TestHost.settle
-      Assert.equals(updates(root), [
+      assert.deepStrictEqual(updates(root), [
         "/Top/Outer[o]/[body]/Editor[e] DomEvent Typed",
         "/Top Emit Changed"
       ])
       click(root, "toggle")
       yield* TestHost.settle
-      Assert.contains(unmounted(root), "/Top/Outer[o]/[body]/Editor[e]")
+      assert.include(unmounted(root), "/Top/Outer[o]/[body]/Editor[e]")
     })))
 
   it.effect("navigating away from a view with a placed slot succeeds", () =>
@@ -303,7 +302,7 @@ describe("slots", { concurrent: false }, () => {
       yield* TestHost.mount(Page, {})
       yield* TestHost.settle
       const router = yield* Router.Router
-      Assert.strictEquals(yield* router.navigate("/next"), "navigated")
+      assert.strictEqual(yield* router.navigate("/next"), "navigated")
     }).pipe(
       Effect.provide(
         Router.memory({
@@ -359,8 +358,8 @@ describe("placing a slot twice fails the receiver", () => {
         })
         const root = yield* TestHost.mount(Holder, {})
         yield* TestHost.settle
-        Assert.strictEquals(root.text(), "child down")
-        Assert.equals(failures(root), ["/Holder/Twice[c] view"])
+        assert.strictEqual(root.text(), "child down")
+        assert.deepStrictEqual(failures(root), ["/Holder/Twice[c] view"])
       })))
   }
 
@@ -382,8 +381,8 @@ describe("placing a slot twice fails the receiver", () => {
       })
       const root = yield* TestHost.mount(Holder, {})
       yield* TestHost.settle
-      Assert.includes(root.text(), "x")
-      Assert.equals(failures(root), [])
+      assert.include(root.text(), "x")
+      assert.deepStrictEqual(failures(root), [])
     })))
 })
 
@@ -426,8 +425,8 @@ describe("a mistake in content fails the parent that wrote it", () => {
         })
         const root = yield* TestHost.mount(Top, {})
         yield* TestHost.settle
-        Assert.strictEquals(root.text(), "writer down")
-        Assert.contains(failures(root), "/Top/Writer[w] view")
+        assert.strictEqual(root.text(), "writer down")
+        assert.include(failures(root), "/Top/Writer[w] view")
       })))
   }
 
@@ -474,7 +473,7 @@ describe("a mistake in content fails the parent that wrote it", () => {
       })
       const root = yield* TestHost.mount(Top, {})
       yield* TestHost.settle
-      Assert.strictEquals(root.text(), "writer down")
-      Assert.equals(failures(root), ["/Top/Writer[w] view"])
+      assert.strictEqual(root.text(), "writer down")
+      assert.deepStrictEqual(failures(root), ["/Top/Writer[w] view"])
     })))
 })

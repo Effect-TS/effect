@@ -1,7 +1,6 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Layer, Tracer } from "effect"
 import { Chat, ChatTest, ChatThread } from "effect/chat"
-import { Assert } from "effect/testing"
 
 const recordSpans = () => {
   const spans: Array<Tracer.NativeSpan> = []
@@ -23,8 +22,8 @@ describe("Chat", () => {
       const b = yield* test.makeThread()
       yield* chat.post(b, { markdown: "to b" })
       const missing = yield* Effect.flip(chat.post(ChatThread.make("c", "x"), { markdown: "nowhere" }))
-      Assert.strictEquals(missing.reason._tag, "NoAdapter")
-      Assert.equals((yield* test.messages(b)).map((message) => message.text), ["to b"])
+      assert.strictEqual(missing.reason._tag, "NoAdapter")
+      assert.deepStrictEqual((yield* test.messages(b)).map((message) => message.text), ["to b"])
     }).pipe(Effect.provide(Layer.mergeAll(ChatTest.layer({ platform: "a" }), ChatTest.layer({ platform: "b" })))))
 
   it.effect("sets only platform, op, error reason and retry value on its spans", () =>
@@ -37,7 +36,7 @@ describe("Chat", () => {
         const posted = yield* chat.post(thread, { markdown: "hello" })
         yield* Effect.exit(chat.fetchMessage(thread, posted.id + "0"))
       }).pipe(Effect.withTracer(tracer))
-      Assert.equals(
+      assert.deepStrictEqual(
         spans.map((span) => [span.name, Object.fromEntries(span.attributes)]),
         [
           ["Chat.post", { "chat.platform": "test", "chat.op": "post" }],

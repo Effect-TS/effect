@@ -1,6 +1,5 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Assert } from "effect/testing"
 import { Command, Component, UiSchema } from "effect/ui"
 import { Story } from "effect/ui/testing"
 
@@ -69,7 +68,7 @@ describe("Component.define", () => {
     Effect.gen(function*() {
       const story = yield* Story.make(Counter, { by: 2 })
       story.send(Message.Step())
-      Assert.equals(story.model, { n: 4, seen: ["Step", "Step"] })
+      assert.deepStrictEqual(story.model, { n: 4, seen: ["Step", "Step"] })
       story.expectExact(Log.make({ n: 2 }), Log.make({ n: 4 }))
         .emitted(Events.Stepped({ n: 2 }), Events.Stepped({ n: 4 }))
         .resolve(Log.make({ n: 2 }), Message.Logged({ n: 2 }))
@@ -83,7 +82,7 @@ describe("Component.define", () => {
         .emitted(Events.Stepped({ n: 1 }), Events.Stepped({ n: 2 }))
         .resolve(Log.make({ n: 1 }), Message.Logged({ n: 1 }))
         .resolve(Log.make({ n: 2 }), Message.Logged({ n: 2 }))
-      Assert.equals(story.model.seen, [
+      assert.deepStrictEqual(story.model.seen, [
         "Step",
         "Step",
         "logged 1",
@@ -95,7 +94,7 @@ describe("Component.define", () => {
     Effect.gen(function*() {
       const story = yield* Story.make(ByHand, { by: 1 })
       story.send(Message.Step())
-      Assert.equals(story.model.seen, ["Logged"])
+      assert.deepStrictEqual(story.model.seen, ["Logged"])
       story.emitted(Events.Stepped({ n: 1 }))
         .resolve(Log.make({ n: 1 }), Message.Logged({ n: 1 }))
     }))
@@ -110,7 +109,7 @@ describe("Component.define", () => {
           .emitted(Events.Stepped({ n: 2 }), Events.Stepped({ n: 4 }))
           .resolve(Log.make({ n: 2 }), Message.Logged({ n: 2 }))
           .resolve(Log.make({ n: 4 }), Message.Logged({ n: 4 }))
-        Assert.equals(story.model, {
+        assert.deepStrictEqual(story.model, {
           n: 4,
           seen: ["Step", "Step", "logged 2", "logged 4"]
         })

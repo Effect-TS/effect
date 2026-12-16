@@ -1,9 +1,8 @@
 import * as NodeMultipart from "@effect/platform-node/NodeMultipart"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
 import * as Stream from "effect/Stream"
-import { Assert } from "effect/testing"
 import { Readable } from "node:stream"
 import { setImmediate as nextTurn } from "node:timers/promises"
 
@@ -23,7 +22,7 @@ describe("NodeMultipart", () => {
       yield* NodeMultipart.stream(source, headers).pipe(Stream.runDrain)
       yield* Effect.promise(() => nextTurn())
 
-      Assert.equals(source.eventNames(), [])
+      assert.deepStrictEqual(source.eventNames(), [])
     }))
 
   it.effect("fails with a typed parse error when the source terminates early", () =>
@@ -32,8 +31,8 @@ describe("NodeMultipart", () => {
       const destroyed = new Readable({ read() {} }).on("error", () => {})
       yield* destroy(destroyed, cause)
       const error = yield* NodeMultipart.stream(destroyed, headers).pipe(Stream.runDrain, Effect.flip)
-      Assert.strictEquals(error.reason._tag, "Parse")
-      Assert.strictEquals(error.reason.cause, cause)
+      assert.strictEqual(error.reason._tag, "Parse")
+      assert.strictEqual(error.reason.cause, cause)
 
       const closed = new Readable({ read() {} })
       closed.push("--x\r\nContent-Disposition: form-data; name=\"a\"; filename=\"a.txt\"\r\n\r\nb")
@@ -47,7 +46,7 @@ describe("NodeMultipart", () => {
         }),
         Effect.flip
       )
-      Assert.strictEquals(closedError._tag, "MultipartError")
+      assert.strictEqual(closedError._tag, "MultipartError")
     }))
 
   it.effect("leaves the source open on interruption and handles its later error", () =>
@@ -57,10 +56,10 @@ describe("NodeMultipart", () => {
       const fiber = yield* NodeMultipart.stream(source, headers).pipe(Stream.runDrain, Effect.forkChild)
       yield* Effect.promise(() => nextTurn())
       yield* Fiber.interrupt(fiber)
-      Assert.isFalse(source.destroyed)
+      assert.isFalse(source.destroyed)
 
       yield* destroy(source, new Error("late"))
-      Assert.equals(source.eventNames(), [])
+      assert.deepStrictEqual(source.eventNames(), [])
     }))
 
   it.effect("fails with a typed parse error when the boundary is missing", () =>
@@ -73,7 +72,7 @@ describe("NodeMultipart", () => {
         Effect.flip
       )
 
-      Assert.strictEquals(error._tag, "MultipartError")
-      Assert.strictEquals(error.reason._tag, "Parse")
+      assert.strictEqual(error._tag, "MultipartError")
+      assert.strictEqual(error.reason._tag, "Parse")
     }))
 })

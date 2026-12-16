@@ -1,9 +1,8 @@
 import * as SlackChat from "@effect/chat-slack/SlackChat"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import type * as ChatEvent from "effect/chat/ChatEvent"
 import { checkMessage } from "effect/chat/ChatTest"
 import * as Effect from "effect/Effect"
-import { Assert } from "effect/testing"
 import * as fs from "node:fs"
 import { botUserId, checkOptions, fixture, messageEnvelope, team } from "./utils.ts"
 
@@ -11,9 +10,9 @@ const context = { teamId: team, botUserId }
 
 const read = Effect.fnUntraced(function*(message: Record<string, unknown>) {
   const events = SlackChat.normalize(messageEnvelope(message), context)
-  Assert.strictEquals(events.length, 1)
+  assert.strictEqual(events.length, 1)
   const event = events[0] as ChatEvent.MessageCreated
-  Assert.strictEquals(event._tag, "MessageCreated")
+  assert.strictEqual(event._tag, "MessageCreated")
   // Includes that each mention's span parses as its token.
   yield* checkMessage(event.message, checkOptions)
   return event.message
@@ -41,18 +40,18 @@ describe("the bot's own messages read back", () => {
       for (const [name, ts, markdown] of cases) {
         const message = recorded(name, ts)
         const read_ = yield* read(message)
-        Assert.strictEquals(read_.text, markdown, name)
+        assert.strictEqual(read_.text, markdown, name)
         // Slack's own field stays on raw.
-        Assert.strictEquals((read_.raw as any).text, message.text, name)
+        assert.strictEqual((read_.raw as any).text, message.text, name)
       }
       // Slack stored the markdown-mentions text with its fence on one line.
-      Assert.notStrictEquals(recorded("markdown-mentions", "1794509003.143939").text, mentionsPost)
+      assert.notStrictEqual(recorded("markdown-mentions", "1794509003.143939").text, mentionsPost)
     }))
 
   it.effect("give the Markdown they were posted with, from synthetic messages", () =>
     Effect.gen(function*() {
       for (const { markdown, message, name } of synthetic.cases) {
-        Assert.strictEquals((yield* read(message)).text, markdown, name)
+        assert.strictEqual((yield* read(message)).text, markdown, name)
       }
     }))
 
@@ -70,7 +69,7 @@ describe("the bot's own messages read back", () => {
           }]
         }]
       })
-      Assert.strictEquals(message.text, "[draft](https://example.test/drafts/closing\\))")
+      assert.strictEqual(message.text, "[draft](https://example.test/drafts/closing\\))")
     }))
 
   it.effect("someone else's message keeps Slack's text", () =>
@@ -78,6 +77,6 @@ describe("the bot's own messages read back", () => {
       const { message } = synthetic.cases.find(({ name }) => name.startsWith("Markdown characters"))!
       const { app_id: _app, bot_id: _bot, ...rest } = message
       const read_ = yield* read({ ...rest, user: "U080YLYB277" })
-      Assert.strictEquals(read_.text, message.text)
+      assert.strictEqual(read_.text, message.text)
     }))
 })

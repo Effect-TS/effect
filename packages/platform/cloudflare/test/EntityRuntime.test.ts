@@ -1,6 +1,6 @@
 import type { EntityRegistration } from "@effect/platform-cloudflare/internal/entityRegistry"
 import { makeEntityRuntime } from "@effect/platform-cloudflare/internal/entityRuntime"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import {
   type Cause,
   Context,
@@ -19,7 +19,6 @@ import {
 } from "effect"
 import { ClusterMetrics, Entity, EntityAddress, EntityId, EntityType, ShardId } from "effect/cluster"
 import { Rpc, RpcMiddleware, RpcSchema } from "effect/rpc"
-import { Assert } from "effect/testing"
 
 const address = new EntityAddress.EntityAddress({
   shardId: ShardId.make("default", 1),
@@ -80,13 +79,13 @@ describe("EntityRuntime", () => {
       const runtime = yield* makeEntityRuntime(registration, telemetryAddress, () => "reply")
       yield* runtime.run({ ...request, address: telemetryAddress } as any, Option.none(), false, () => Effect.void)
 
-      Assert.strictEquals(activeDuringHandler, BigInt(1))
-      Assert.strictEquals(ClusterMetrics.entities.valueUnsafe(metricContext).value, BigInt(1))
-      Assert.strictEquals(spans[0].attributes.get("entityType"), "Telemetry")
-      Assert.strictEquals(spans[0].attributes.get("entityId"), "observed")
-      Assert.strictEquals(spans[0].attributes.get("rpc"), "Ping")
-      Assert.ok(spans[0].status._tag === "Ended")
-      Assert.isExitSuccess(spans[0].status.exit)
+      assert.strictEqual(activeDuringHandler, BigInt(1))
+      assert.strictEqual(ClusterMetrics.entities.valueUnsafe(metricContext).value, BigInt(1))
+      assert.strictEqual(spans[0].attributes.get("entityType"), "Telemetry")
+      assert.strictEqual(spans[0].attributes.get("entityId"), "observed")
+      assert.strictEqual(spans[0].attributes.get("rpc"), "Ping")
+      assert(spans[0].status._tag === "Ended")
+      assert.isTrue(Exit.isSuccess(spans[0].status.exit))
 
       yield* runtime.run(
         { ...request, address: telemetryAddress, tag: "Fail" } as any,
@@ -95,16 +94,16 @@ describe("EntityRuntime", () => {
         () => Effect.void
       )
 
-      Assert.equals(spans.map((span) => span.name), [
+      assert.deepStrictEqual(spans.map((span) => span.name), [
         "CloudflareCluster.handler",
         "CloudflareCluster.handler"
       ])
-      Assert.ok(spans[1].status._tag === "Ended")
-      Assert.isExitFailure(spans[1].status.exit)
-      Assert.strictEquals(ClusterMetrics.entities.valueUnsafe(metricContext).value, BigInt(1))
+      assert(spans[1].status._tag === "Ended")
+      assert.isTrue(Exit.isFailure(spans[1].status.exit))
+      assert.strictEqual(ClusterMetrics.entities.valueUnsafe(metricContext).value, BigInt(1))
 
       yield* runtime.invalidate()
-      Assert.strictEquals(ClusterMetrics.entities.valueUnsafe(metricContext).value, BigInt(0))
+      assert.strictEqual(ClusterMetrics.entities.valueUnsafe(metricContext).value, BigInt(0))
     })
   })
 
@@ -166,13 +165,13 @@ describe("EntityRuntime", () => {
       yield* Fiber.join(first)
       yield* Fiber.join(second)
 
-      Assert.strictEquals(builds, 1)
-      Assert.strictEquals(ClusterMetrics.entities.valueUnsafe(metricContext).value, BigInt(1))
-      Assert.strictEquals(finalizers, 0)
+      assert.strictEqual(builds, 1)
+      assert.strictEqual(ClusterMetrics.entities.valueUnsafe(metricContext).value, BigInt(1))
+      assert.strictEqual(finalizers, 0)
 
       yield* runtime.invalidate()
-      Assert.strictEquals(ClusterMetrics.entities.valueUnsafe(metricContext).value, BigInt(0))
-      Assert.strictEquals(finalizers, 1)
+      assert.strictEqual(ClusterMetrics.entities.valueUnsafe(metricContext).value, BigInt(0))
+      assert.strictEqual(finalizers, 1)
     }))
 
   it.effect("retries a defective stream from the last emitted chunk", () =>
@@ -207,12 +206,12 @@ describe("EntityRuntime", () => {
         (reply) => Effect.sync(() => replies.push(reply))
       )
 
-      Assert.equals(seenLastChunks, [undefined, 1])
-      Assert.equals(
+      assert.deepStrictEqual(seenLastChunks, [undefined, 1])
+      assert.deepStrictEqual(
         replies.filter((reply) => reply._tag === "Chunk").map((reply) => [reply.sequence, reply.values]),
         [[0, [1]], [1, [2]]]
       )
-      Assert.isExitSuccess(replies.at(-1).exit)
+      assert.isTrue(Exit.isSuccess(replies.at(-1).exit))
     }))
 
   it.effect("runs server middleware before the handler", () =>
@@ -240,9 +239,9 @@ describe("EntityRuntime", () => {
 
       yield* runtime.run(request as any, Option.none(), false, (reply) => Effect.sync(() => replies.push(reply)))
 
-      Assert.strictEquals(runs, 0)
-      Assert.strictEquals(replies.length, 1)
-      Assert.some(Exit.findErrorOption(replies[0].exit), "denied")
+      assert.strictEqual(runs, 0)
+      assert.strictEqual(replies.length, 1)
+      assert.deepStrictEqual(Exit.findErrorOption(replies[0].exit), Option.some("denied"))
     }))
 
   it.effect("closes the request scope before the request finishes", () =>
@@ -271,7 +270,7 @@ describe("EntityRuntime", () => {
 
       yield* runtime.run(request as any, Option.none(), false, () => Effect.void)
 
-      Assert.strictEquals(released, 1)
+      assert.strictEqual(released, 1)
     }))
 
   it.effect("resolves Deferred and Queue handler results", () =>
@@ -305,14 +304,14 @@ describe("EntityRuntime", () => {
       const respond = (reply: any) => Effect.sync(() => replies.push(reply))
 
       yield* runtime.run(request as any, Option.none(), false, respond)
-      Assert.equals(replies.map((reply) => reply.exit), [Exit.succeed("later")])
+      assert.deepStrictEqual(replies.map((reply) => reply.exit), [Exit.succeed("later")])
 
       replies.length = 0
       yield* runtime.run({ ...request, tag: "Values" } as any, Option.none(), false, respond)
-      Assert.equals(
+      assert.deepStrictEqual(
         replies.flatMap((reply) => reply._tag === "Chunk" ? reply.values : []),
         [1, 2]
       )
-      Assert.isExitSuccess(replies.at(-1).exit)
+      assert.isTrue(Exit.isSuccess(replies.at(-1).exit))
     }))
 })

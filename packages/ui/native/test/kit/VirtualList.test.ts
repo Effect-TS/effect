@@ -2,11 +2,10 @@ import { VirtualList, type VirtualListEvents, type VirtualListProps } from "@eff
 import * as Native from "@effect/ui-native/Native"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
-import { Assert } from "effect/testing"
 import * as Renderer from "effect/ui/Renderer"
 import * as UiSchema from "effect/ui/UiSchema"
 import * as Virtualizer from "effect/ui/Virtualizer"
-import { describe, it, onTestFinished } from "vitest"
+import { assert, describe, it, onTestFinished } from "vitest"
 import * as FakeDevice from "../utils/FakeDevice.ts"
 import * as FakeFabric from "../utils/FakeFabric.ts"
 
@@ -124,11 +123,11 @@ const span = (start: number, end: number) => Array.from({ length: end - start + 
 describe("VirtualList", () => {
   it("renders the first rows, then the window around the viewport, and nothing for a scroll that keeps it", async () => {
     const list = await setup({ count: 1000, itemSize: 40 })
-    Assert.strictEquals(list.children(), "header s0 " + span(0, 9) + " s39600")
+    assert.strictEqual(list.children(), "header s0 " + span(0, 9) + " s39600")
 
     await list.layOut()
     await list.scrollTo(2020)
-    Assert.strictEquals(
+    assert.strictEqual(
       list.children(),
       "header s1880 " + span(47, 62) + " s37480"
     )
@@ -136,7 +135,7 @@ describe("VirtualList", () => {
     const commits = list.fabric.calls.completeRoot
     // A scroll that leaves the same rows visible renders nothing.
     await list.scrollTo(2040)
-    Assert.strictEquals(list.fabric.calls.completeRoot, commits)
+    assert.strictEqual(list.fabric.calls.completeRoot, commits)
     await list.close()
   })
 
@@ -153,7 +152,7 @@ describe("VirtualList", () => {
       scrollTo: { target: Virtualizer.ScrollTarget.Index({ index: 30 }) }
     })
     await list.scrollTo(1220, 4020)
-    Assert.equals(
+    assert.deepStrictEqual(
       list.events.map((
         { atEnd, atStart, first, last }
       ) => [first, last, atStart, atEnd]),
@@ -166,7 +165,7 @@ describe("VirtualList", () => {
       ]
     )
     await list.scrollTo(2420, 4020)
-    Assert.includes(list.children(), " 60 ")
+    assert.include(list.children(), " 60 ")
     await list.close()
   })
 
@@ -177,8 +176,8 @@ describe("VirtualList", () => {
       scrollTo: { target: Virtualizer.ScrollTarget.Index({ index: 500, offset: 400 }) }
     })
     await list.layOut()
-    Assert.strictEquals(list.scrolls().at(-1), 20 + 500 * 40 + 400)
-    Assert.includes(list.children(), " 500 ")
+    assert.strictEqual(list.scrolls().at(-1), 20 + 500 * 40 + 400)
+    assert.include(list.children(), " 500 ")
     await list.close()
   })
 
@@ -188,27 +187,27 @@ describe("VirtualList", () => {
       target: Virtualizer.ScrollTarget.Key({ key: "target" })
     }
     const list = await setup({ keys, itemSize: 40, scrollTo })
-    Assert.equals(list.scroll().props.maintainVisibleContentPosition, {
+    assert.deepStrictEqual(list.scroll().props.maintainVisibleContentPosition, {
       minIndexForVisible: 0
     })
     await list.layOut()
     await list.scrollTo(0)
-    Assert.equals(list.scrolls(), [])
+    assert.deepStrictEqual(list.scrolls(), [])
 
     const withTarget = keys.map((key, i) => i === 500 ? "target" : key)
     await list.setProps({ keys: withTarget, itemSize: 40, scrollTo })
-    Assert.equals(list.scrolls(), [20 + 500 * 40])
-    Assert.includes(list.children(), " 500 ")
+    assert.deepStrictEqual(list.scrolls(), [20 + 500 * 40])
+    assert.include(list.children(), " 500 ")
 
     // Every item measured so far is 80 tall, so the rest are taken to be too.
     await list.measure(500, 20 + 500 * 40, 80)
     const target = 20 + 500 * 80
-    Assert.equals(list.scrolls(), [20 + 500 * 40, target])
+    assert.deepStrictEqual(list.scrolls(), [20 + 500 * 40, target])
 
     // Native can land elsewhere, as Android does when it runs the scroll
     // before the mount and then anchors the mount's shift on top of it.
     await list.scrollTo(target - 3000, 40020)
-    Assert.equals(list.scrolls(), [20 + 500 * 40, target, target])
+    assert.deepStrictEqual(list.scrolls(), [20 + 500 * 40, target, target])
 
     // Native's layout drifts from the plan, also between rows, so the list
     // aims from where the target is, not the window's first row.
@@ -216,14 +215,14 @@ describe("VirtualList", () => {
     await list.measure(first, 20 + first * 80 + 0.3, 80)
     await list.measure(500, target + 0.6, 80)
     await list.scrollTo(target, 40020)
-    Assert.equals(list.scrolls().at(-1), target + 0.6)
+    assert.deepStrictEqual(list.scrolls().at(-1), target + 0.6)
     const aimed = list.scrolls().length
 
     // Once there, a drag drops the request.
     await list.scrollTo(target + 0.6, 20 + 1000 * 80)
     await list.emit(list.scroll(), "topScrollBeginDrag", {})
     await list.measure(501, 20 + 501 * 80, 60)
-    Assert.strictEquals(list.scrolls().length, aimed)
+    assert.strictEqual(list.scrolls().length, aimed)
     await list.close()
   })
 
@@ -243,15 +242,15 @@ describe("VirtualList", () => {
     const list = await setup({ count: 7000, itemSize: 40, scrollTo }, { device })
     await list.layOut()
     const target = 20 + 240059.43
-    Assert.strictEquals(list.scrolls().at(-1), target)
+    assert.strictEqual(list.scrolls().at(-1), target)
     const sent = list.scrolls().length
     // Pixel 630208 is a miss, so it aims again.
     await list.scrollTo(Math.fround(630208 / 2.625), 280020)
-    Assert.equals(list.scrolls().slice(sent), [target])
+    assert.deepStrictEqual(list.scrolls().slice(sent), [target])
     // Pixel 630209 is the target, so a wheel after it drops the request.
     await list.scrollTo(Math.fround(630209 / 2.625), 280020)
     await list.scrollTo(Math.fround(630209 / 2.625) + 40, 280020)
-    Assert.strictEquals(list.scrolls().length, sent + 1)
+    assert.strictEqual(list.scrolls().length, sent + 1)
     await list.close()
   })
 
@@ -270,7 +269,7 @@ describe("VirtualList", () => {
       ...props,
       scrollTo: { target: Virtualizer.ScrollTarget.Index({ index: 3 }) }
     })
-    Assert.equals(list.scrolls(), [140])
+    assert.deepStrictEqual(list.scrolls(), [140])
     await list.close()
   })
 
@@ -294,23 +293,23 @@ describe("VirtualList", () => {
       // The window starts at header 100, so the one before stays mounted for
       // the handover on the way back up.
       await list.scrollTo(20 + 101 * 40)
-      Assert.strictEquals(
+      assert.strictEqual(
         list.children(),
         "header s0 0 s3880 " + span(98, 113) + " s35440"
       )
       await list.scrollTo(20 + 400 * 40 - 16)
       const header = nativeDock ? "EffectUIStickyHeader" : "RCTView"
-      Assert.strictEquals(list.row(100).viewName, header)
-      Assert.strictEquals(list.row(400).viewName, header)
-      Assert.strictEquals(list.row(399).viewName, "RCTView")
+      assert.strictEqual(list.row(100).viewName, header)
+      assert.strictEqual(list.row(400).viewName, header)
+      assert.strictEqual(list.row(399).viewName, "RCTView")
       // Headers mount after the rows, so native anchoring never picks one.
-      Assert.equals(list.scroll().props.maintainVisibleContentPosition, { minIndexForVisible: 0 })
+      assert.deepStrictEqual(list.scroll().props.maintainVisibleContentPosition, { minIndexForVisible: 0 })
       await list.setProps({
         keys: ["prepended", ...keys],
         itemSize: 40,
         sticky: [1, 101, 401]
       })
-      Assert.equals(list.scrolls(), [])
+      assert.deepStrictEqual(list.scrolls(), [])
       await list.close()
     }
   )
@@ -323,7 +322,7 @@ describe("VirtualList", () => {
     await list.scrollTo(20 + 150)
     // From 190 down, header 20 pushes header 0 up.
     await list.scrollTo(20 + 201)
-    Assert.includes(list.children(), " 20 ")
+    assert.include(list.children(), " 20 ")
     await list.close()
   })
 
@@ -334,12 +333,12 @@ describe("VirtualList", () => {
     // Row 47 is 10 points lower than estimated, so 2025 starts in row 49.
     await list.measure(47, 1910, 40)
     await list.scrollTo(2025)
-    Assert.strictEquals(list.events[list.events.length - 1]!.first, 49)
+    assert.strictEqual(list.events[list.events.length - 1]!.first, 49)
 
     await list.setProps({ count: 10, itemSize: 40 })
     await list.scrollTo(20, 420)
     const last = list.events[list.events.length - 1]!
-    Assert.equals([last.first, last.offset], [0, 0])
+    assert.deepStrictEqual([last.first, last.offset], [0, 0])
     await list.close()
   })
 
@@ -356,7 +355,7 @@ describe("VirtualList", () => {
       layout: { x: 0, y: 2700, width: 300, height: 40 }
     })
     await list.scrollTo(2820, 40820)
-    Assert.strictEquals(list.events[list.events.length - 1]!.first, 70)
+    assert.strictEqual(list.events[list.events.length - 1]!.first, 70)
 
     // The old dataset's layout of a reused key arrives after the change.
     list.root.send(Message.Set({ props: { keys: prepended, itemSize: 40, dataset: "b" } }))
@@ -365,7 +364,7 @@ describe("VirtualList", () => {
     })
     await list.settle()
     await list.scrollTo(2821, 40820)
-    Assert.strictEquals(list.events[list.events.length - 1]!.first, 70)
+    assert.strictEqual(list.events[list.events.length - 1]!.first, 70)
     await list.close()
   })
 
@@ -409,11 +408,11 @@ describe("VirtualList", () => {
     // One scroll from row 50 to row 498, past every rendered row: the new
     // window has one more 90-point row, which moves the footer down 50.
     const offset = 20 + 498 * 40
-    Assert.strictEquals(await anchored(offset, () => list.scrollTo(offset, 40620)), 0)
-    Assert.includes(list.children(), " 498 ")
+    assert.strictEqual(await anchored(offset, () => list.scrollTo(offset, 40620)), 0)
+    assert.include(list.children(), " 498 ")
     await list.scrollTo(40120, 40620)
     const footer = frames().get(list.content().children.at(-1)!.tag)![0]
-    Assert.strictEquals(
+    assert.strictEqual(
       await anchored(footer + 100, async () => {
         grown = 998
       }),
@@ -439,7 +438,7 @@ describe("VirtualList", () => {
     })
     await list.setProps({ count: 1000, itemSize: 40, sizes: swapped })
     await list.scrollTo(2060, 40100)
-    Assert.strictEquals(list.events[list.events.length - 1]!.first, 49)
+    assert.strictEqual(list.events[list.events.length - 1]!.first, 49)
     await list.close()
   })
 
@@ -453,20 +452,20 @@ describe("VirtualList", () => {
       await list.settle()
     }
     await list.emit(list.scroll(), "topScrollBeginDrag", {})
-    Assert.isTrue(scrolling())
+    assert.isTrue(scrolling())
     // Native sends the momentum's start as the drag ends.
     list.fabric.emit(list.scroll(), "topScrollEndDrag", {})
     list.fabric.emit(list.scroll(), "topMomentumScrollBegin", {})
     await wait()
-    Assert.isTrue(scrolling())
+    assert.isTrue(scrolling())
     await list.emit(list.scroll(), "topMomentumScrollEnd", {})
-    Assert.isFalse(scrolling())
+    assert.isFalse(scrolling())
 
     await list.emit(list.scroll(), "topScrollBeginDrag", {})
     list.fabric.emit(list.scroll(), "topScrollEndDrag", {})
-    Assert.isTrue(scrolling())
+    assert.isTrue(scrolling())
     await wait()
-    Assert.isFalse(scrolling())
+    assert.isFalse(scrolling())
     await list.close()
   })
 
@@ -477,7 +476,7 @@ describe("VirtualList", () => {
     await list.emit(list.content(), "topLayout", {
       layout: { x: 0, y: 0, width: 300, height: 4100 }
     })
-    Assert.equals(list.scrolls(), ["end"])
+    assert.deepStrictEqual(list.scrolls(), ["end"])
     await list.close()
   })
 
@@ -488,13 +487,13 @@ describe("VirtualList", () => {
       measure: false,
       horizontal: true
     })
-    Assert.strictEquals(
+    assert.strictEqual(
       list.scroll().props.maintainVisibleContentPosition,
       undefined
     )
-    Assert.strictEquals(list.scroll().props.horizontal, true)
-    Assert.strictEquals(list.content().children[2]!.props.width, 40)
-    Assert.strictEquals(list.children(), "header s0 " + span(0, 9) + " s3600")
+    assert.strictEqual(list.scroll().props.horizontal, true)
+    assert.strictEqual(list.content().children[2]!.props.width, 40)
+    assert.strictEqual(list.children(), "header s0 " + span(0, 9) + " s3600")
     await list.close()
   })
 })

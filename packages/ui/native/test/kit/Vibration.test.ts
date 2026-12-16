@@ -2,8 +2,7 @@ import * as Vibration from "@effect/ui-native/kit/Vibration"
 import * as Native from "@effect/ui-native/Native"
 import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
-import { Assert } from "effect/testing"
-import { describe, it } from "vitest"
+import { assert, describe, it } from "vitest"
 import * as FakeDevice from "../utils/FakeDevice.ts"
 
 const setup = (os: string) => {
@@ -22,7 +21,7 @@ describe("Vibration", () => {
       fake.device,
       Vibration.Vibrate.make({ duration: 50 }).effect
     )
-    Assert.equals(fake.calls, [["vibrate", 400], ["vibrate", 50]])
+    assert.deepStrictEqual(fake.calls, [["vibrate", 400], ["vibrate", 50]])
     await FakeDevice.run(
       FakeDevice.make("unknown").device,
       Vibration.pattern([0, 5])
@@ -32,7 +31,7 @@ describe("Vibration", () => {
   it("runs Android patterns and stops repeating ones on interrupt, cancel, or replacement", async () => {
     const fake = setup("android")
     await FakeDevice.run(fake.device, Vibration.pattern([0, 5, 5, 5]))
-    Assert.equals(fake.calls, [["vibrateByPattern", [0, 5, 5, 5], -1]])
+    assert.deepStrictEqual(fake.calls, [["vibrateByPattern", [0, 5, 5, 5], -1]])
 
     const start = () =>
       Effect.runFork(
@@ -52,7 +51,7 @@ describe("Vibration", () => {
     const next = start()
     await Effect.runPromise(Fiber.join(replaced))
     await Effect.runPromise(Fiber.interrupt(next))
-    Assert.equals(fake.calls.slice(1).map(([m]) => m), [
+    assert.deepStrictEqual(fake.calls.slice(1).map(([m]) => m), [
       "vibrateByPattern",
       "cancel",
       "vibrateByPattern",
@@ -64,7 +63,7 @@ describe("Vibration", () => {
   it("times iOS pattern pauses and stops repeating on cancel", async () => {
     const fake = setup("ios")
     await FakeDevice.run(fake.device, Vibration.pattern([0, 5, 5]))
-    Assert.equals(fake.calls, [
+    assert.deepStrictEqual(fake.calls, [
       ["vibrate", 400],
       ["vibrate", 400],
       ["vibrate", 400]
@@ -78,8 +77,8 @@ describe("Vibration", () => {
     await FakeDevice.run(fake.device, Vibration.cancel)
     await done
     const count = fake.calls.length
-    Assert.greaterThan(count, 4)
+    assert.isAbove(count, 4)
     await sleep(10)
-    Assert.strictEquals(fake.calls.length, count)
+    assert.strictEqual(fake.calls.length, count)
   })
 })

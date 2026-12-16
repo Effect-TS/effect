@@ -1,8 +1,7 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import * as Reactivity from "effect/reactivity/Reactivity"
 import { SqlError } from "effect/sql/SqlError"
-import { Assert } from "effect/testing"
 import { vi } from "vitest"
 
 const state: {
@@ -72,14 +71,14 @@ describe("ClickhouseClient SqlError classification", { concurrent: false }, () =
 
       for (const [code, expectedTag] of cases) {
         const tag = yield* connectFailureReasonTag(code)
-        Assert.strictEquals(tag, expectedTag)
+        assert.strictEqual(tag, expectedTag)
       }
     }))
 
   it.effect("falls back to UnknownError for unmapped codes during execution", () =>
     Effect.gen(function*() {
       const tag = yield* queryFailureReasonTag(999)
-      Assert.strictEquals(tag, "UnknownError")
+      assert.strictEqual(tag, "UnknownError")
     }))
 
   it.effect("maps result decoding failures to SqlError", () =>
@@ -91,9 +90,9 @@ describe("ClickhouseClient SqlError classification", { concurrent: false }, () =
       const client = yield* ClickhouseClient.make({ url: "http://localhost:8123" })
       const error = yield* Effect.flip(client`SELECT 1`)
 
-      Assert.ok(error instanceof SqlError)
-      Assert.strictEquals(error.reason._tag, "UnknownError")
-      Assert.strictEquals(error.reason.cause, state.resultJsonCause)
+      assert(error instanceof SqlError)
+      assert.strictEqual(error.reason._tag, "UnknownError")
+      assert.strictEqual(error.reason.cause, state.resultJsonCause)
     }).pipe(
       Effect.scoped,
       Effect.provide(Reactivity.layer)

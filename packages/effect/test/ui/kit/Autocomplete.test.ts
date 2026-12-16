@@ -1,6 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Assert } from "effect/testing"
 import type { Component, Mount, View } from "effect/ui"
 import { Html, HtmlCommand } from "effect/ui/html"
 import { HtmlScene } from "effect/ui/html/testing"
@@ -152,12 +151,12 @@ describe("Autocomplete", () => {
         "data-required": "",
         value: "Ban"
       })
-      Assert.strictEquals(scene.all(Locator.attr("name", "q")).length, 1)
-      Assert.isUndefined(scene.get(group).attrs?.["data-placeholder"])
-      Assert.isUndefined(scene.get(trigger).attrs?.["data-placeholder"])
-      Assert.isUndefined(scene.get(item("banana")).attrs?.["aria-selected"])
-      Assert.isUndefined(scene.get(item("banana")).attrs?.["data-selected"])
-      Assert.strictEquals(
+      assert.strictEqual(scene.all(Locator.attr("name", "q")).length, 1)
+      assert.isUndefined(scene.get(group).attrs?.["data-placeholder"])
+      assert.isUndefined(scene.get(trigger).attrs?.["data-placeholder"])
+      assert.isUndefined(scene.get(item("banana")).attrs?.["aria-selected"])
+      assert.isUndefined(scene.get(item("banana")).attrs?.["data-selected"])
+      assert.strictEqual(
         Locator.textOf(scene.get(Locator.attr("class", "value"))),
         "Ban"
       )
@@ -167,7 +166,7 @@ describe("Autocomplete", () => {
       )
       scene.resolve(HtmlCommand.Focus, { found: true })
       scene.props({ ...base, name: "q" })
-      Assert.isUndefined(scene.query(clearButton))
+      assert.isUndefined(scene.query(clearButton))
     }))
 
   it.effect("typing opens and filters, emptying the input closes it, and a press opens it with openOnInputClick", () =>
@@ -179,7 +178,7 @@ describe("Autocomplete", () => {
         opened("input-change")
       )
       show(scene.props({ ...base, open: true, value: "ap" }))
-      Assert.equals(values(scene), ["apple", "apricot", "grape"])
+      assert.deepStrictEqual(values(scene), ["apple", "apricot", "grape"])
       scene.fire(input, "input", typed("")).emitted(
         updated(""),
         dismissed("input-clear")
@@ -197,7 +196,7 @@ describe("Autocomplete", () => {
         opened("list-navigation")
       ).expectDefaultPrevented()
       show(scene.props({ ...base, open: true }))
-      Assert.isNull(partsOf(scene).highlighted)
+      assert.isNull(partsOf(scene).highlighted)
       scene.fire(input, "keydown", key("ArrowDown")).emitted(
         highlighted("apple", 0)
       )
@@ -213,7 +212,7 @@ describe("Autocomplete", () => {
           highlighted(null, -1, "none"),
           settled(false)
         )
-      Assert.strictEquals(shownText(scene), "Apple")
+      assert.strictEqual(shownText(scene), "Apple")
       scene.props({ ...base, autoHighlight: true })
       scene.fire(input, "keydown", key("ArrowUp")).emitted(
         opened("list-navigation"),
@@ -235,16 +234,16 @@ describe("Autocomplete", () => {
     Effect.gen(function*() {
       const always = { ...base, open: true, autoHighlight: "always" as const }
       const scene = yield* shown(always)
-      Assert.strictEquals(partsOf(scene).highlighted, "apple")
-      Assert.strictEquals(
+      assert.strictEqual(partsOf(scene).highlighted, "apple")
+      assert.strictEqual(
         scene.get(input).attrs?.["aria-activedescendant"],
         scene.get(item("apple")).attrs?.id
       )
       scene.fire(input, "input", typed("gr")).emitted(updated("gr"))
       scene.props({ ...always, value: "gr" })
-      Assert.strictEquals(partsOf(scene).highlighted, "grape")
+      assert.strictEqual(partsOf(scene).highlighted, "grape")
       scene.fire(input, "keydown", key("ArrowDown")).expectDefaultPrevented()
-      Assert.strictEquals(partsOf(scene).highlighted, "grape")
+      assert.strictEqual(partsOf(scene).highlighted, "grape")
       const both = { ...always, open: false, mode: "both" as const }
       scene.props(both)
       scene.fire(input, "input", typed("ap")).emitted(
@@ -255,14 +254,14 @@ describe("Autocomplete", () => {
       scene.props({ ...both, open: true, value: "ap" }).expectMount(
         listTracked(scene)
       )
-      Assert.strictEquals(partsOf(scene).highlighted, "apple")
-      Assert.strictEquals(shownText(scene), "ap")
+      assert.strictEqual(partsOf(scene).highlighted, "apple")
+      assert.strictEqual(shownText(scene), "ap")
       scene.fire(input, "keydown", key("ArrowDown")).emitted(
         highlighted("apricot", 1)
       )
-      Assert.strictEquals(shownText(scene), "Apricot")
+      assert.strictEqual(shownText(scene), "Apricot")
       scene.props({ ...both, value: "ap" })
-      Assert.strictEquals(shownText(scene), "ap")
+      assert.strictEqual(shownText(scene), "ap")
       scene.props({ ...base, open: true }).expectMount(listTracked(scene))
       scene.mounted(listTracked(scene), sent("MovedPointer", { value: null }))
       scene.fire(item("banana"), "pointerenter").emitted(
@@ -276,63 +275,63 @@ describe("Autocomplete", () => {
         highlighted("grape", 4, "pointer")
       )
       scene.fire(item("grape"), "pointerleave")
-      Assert.strictEquals(partsOf(scene).highlighted, "grape")
+      assert.strictEqual(partsOf(scene).highlighted, "grape")
     }))
 
   it.effect("mode controls filtering and keyboard inline preview, and readOnly disables preview", () =>
     Effect.gen(function*() {
       const props = { ...base, open: true, value: "ap", mode: "both" as const }
       const scene = yield* shown(props)
-      Assert.strictEquals(scene.get(input).attrs?.["aria-autocomplete"], "both")
+      assert.strictEqual(scene.get(input).attrs?.["aria-autocomplete"], "both")
       scene.fire(input, "keydown", key("ArrowDown")).emitted(
         highlighted("apple", 0)
       )
-      Assert.strictEquals(shownText(scene), "Apple")
+      assert.strictEqual(shownText(scene), "Apple")
       scene.fire(input, "keydown", key("ArrowDown")).emitted(
         highlighted("apricot", 1)
       )
-      Assert.strictEquals(shownText(scene), "Apricot")
-      Assert.equals(values(scene), ["apple", "apricot", "grape"])
+      assert.strictEqual(shownText(scene), "Apricot")
+      assert.deepStrictEqual(values(scene), ["apple", "apricot", "grape"])
       scene.mounted(listTracked(scene), sent("MovedPointer", { value: null }))
       scene.fire(item("grape"), "pointerenter").emitted(
         highlighted("grape", 2, "pointer")
       )
-      Assert.strictEquals(shownText(scene), "Apricot")
+      assert.strictEqual(shownText(scene), "Apricot")
       scene.fire(input, "input", typed("Apricots")).emitted(
         updated("Apricots"),
         highlighted(null, -1, "none")
       )
       scene.props({ ...props, value: "Apricots" })
-      Assert.strictEquals(shownText(scene), "Apricots")
+      assert.strictEqual(shownText(scene), "Apricots")
       scene.props(props)
       scene.fire(input, "keydown", key("ArrowDown")).emitted(
         highlighted("apple", 0)
       )
-      Assert.strictEquals(shownText(scene), "Apple")
+      assert.strictEqual(shownText(scene), "Apple")
       scene.fire(input, "keydown", key("Escape")).emitted(
         dismissed("escape-key")
       )
-      Assert.strictEquals(shownText(scene), "ap")
+      assert.strictEqual(shownText(scene), "ap")
       const inline = { ...props, mode: "inline" as const }
       scene.props(inline)
-      Assert.strictEquals(
+      assert.strictEqual(
         scene.get(input).attrs?.["aria-autocomplete"],
         "inline"
       )
-      Assert.strictEquals(values(scene).length, 5)
+      assert.strictEqual(values(scene).length, 5)
       scene.fire(input, "keydown", key("ArrowDown")).emitted(
         highlighted("apricot", 1)
       )
-      Assert.strictEquals(shownText(scene), "Apricot")
+      assert.strictEqual(shownText(scene), "Apricot")
       scene.props({ ...inline, readOnly: true })
-      Assert.strictEquals(scene.get(input).attrs?.["aria-autocomplete"], "none")
-      Assert.strictEquals(shownText(scene), "ap")
+      assert.strictEqual(scene.get(input).attrs?.["aria-autocomplete"], "none")
+      assert.strictEqual(shownText(scene), "ap")
       scene.props({ ...inline, mode: "none" })
-      Assert.strictEquals(values(scene).length, 5)
+      assert.strictEqual(values(scene).length, 5)
       scene.fire(input, "keydown", key("ArrowDown")).emitted(
         highlighted("banana", 2)
       )
-      Assert.strictEquals(shownText(scene), "ap")
+      assert.strictEqual(shownText(scene), "ap")
     }))
 
   it.effect("with inputInPopup, the trigger shows the picked label and one hidden input holds the form value", () =>
@@ -348,7 +347,7 @@ describe("Autocomplete", () => {
       }
       const scene = yield* shown(props)
       const labelId = scene.get(Locator.attr("class", "label")).attrs?.id
-      Assert.isString(labelId)
+      assert.isString(labelId)
       assert.deepInclude(scene.get(trigger).attrs, {
         "aria-labelledby": labelId
       })
@@ -364,26 +363,26 @@ describe("Autocomplete", () => {
         dismissed("item-press")
       )
       scene.props({ ...props, open: false, value: "Banana" })
-      Assert.strictEquals(
+      assert.strictEqual(
         Locator.textOf(scene.get(Locator.attr("class", "value"))),
         "Banana"
       )
       const named = scene.all(Locator.attr("name", "q"))
-      Assert.strictEquals(named.length, 1)
+      assert.strictEqual(named.length, 1)
       assert.deepInclude(named[0].attrs, {
         value: "Banana",
         form: "search",
         required: "",
         "aria-hidden": "true"
       })
-      Assert.strictEquals(scene.get(trigger).attrs?.form, "search")
-      Assert.isUndefined(scene.get(input).attrs?.name)
-      Assert.isUndefined(scene.get(input).attrs?.required)
+      assert.strictEqual(scene.get(trigger).attrs?.form, "search")
+      assert.isUndefined(scene.get(input).attrs?.name)
+      assert.isUndefined(scene.get(input).attrs?.required)
     }))
 
   it("makeAutocompleteFilter matches as the autocomplete does", () => {
     const filter = makeAutocompleteFilter()
-    Assert.isTrue(filter.startsWith("Apricot", "apr"))
-    Assert.isFalse(filter.endsWith("Apricot", "apr"))
+    assert.isTrue(filter.startsWith("Apricot", "apr"))
+    assert.isFalse(filter.endsWith("Apricot", "apr"))
   })
 })

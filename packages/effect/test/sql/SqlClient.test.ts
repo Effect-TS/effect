@@ -1,4 +1,4 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import {
   Cause,
   Context,
@@ -18,7 +18,6 @@ import {
 import { Reactivity } from "effect/reactivity"
 import { SqlClient, SqlError, Statement } from "effect/sql"
 import type { SqlConnection } from "effect/sql"
-import { Assert } from "effect/testing"
 import * as TestClock from "effect/testing/TestClock"
 
 interface StubConnection {
@@ -204,21 +203,21 @@ const makeClient = (options: {
 }
 
 const assertEnded = (error: SqlError.SqlError) =>
-  Assert.equals(
+  assert.deepStrictEqual(
     [error.reason._tag, error.reason.message],
     ["UnknownError", "SqlClient: the transaction has already ended"]
   )
 
 const assertTypedFailure = <A, E>(exit: Exit.Exit<A, E>, error: E) => {
-  Assert.isExitFailure(exit)
+  assert.isTrue(Exit.isFailure(exit))
   if (!Exit.isFailure(exit)) {
     return
   }
-  Assert.isFalse(
+  assert.isFalse(
     Cause.hasDies(exit.cause),
     `expected a typed failure but the cause contains a defect:\n${Cause.pretty(exit.cause)}`
   )
-  Assert.some(Cause.findErrorOption(exit.cause), error)
+  assert.deepStrictEqual(Cause.findErrorOption(exit.cause), Option.some(error))
 }
 
 /** Collects every span a traced effect creates, in the order they start. */
@@ -268,13 +267,13 @@ describe("SqlClient", () => {
       yield* Fiber.join(holder)
       yield* Fiber.join(interrupting)
       const exit = yield* Fiber.await(queued)
-      Assert.isTrue(Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause))
-      Assert.isFalse(calls.includes("queued body"))
+      assert.isTrue(Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause))
+      assert.isFalse(calls.includes("queued body"))
 
       // A cancelled waiter must not retain the connection or its permit.
       yield* sql.withTransaction(record("reused"))
-      Assert.isTrue(interruptedBeforeRelease, "interruption must complete while the holder still owns the connection")
-      Assert.equals(calls, ["BEGIN", "COMMIT", "release", "BEGIN", "reused", "COMMIT", "release"])
+      assert.isTrue(interruptedBeforeRelease, "interruption must complete while the holder still owns the connection")
+      assert.deepStrictEqual(calls, ["BEGIN", "COMMIT", "release", "BEGIN", "reused", "COMMIT", "release"])
     }))
 
   it.effect.each([false, true])(
@@ -307,7 +306,7 @@ describe("SqlClient", () => {
         }))
         assertEnded(staleSavepoint)
 
-        Assert.equals(calls, [
+        assert.deepStrictEqual(calls, [
           "BEGIN",
           "COMMIT",
           "release",
@@ -324,9 +323,9 @@ describe("SqlClient", () => {
       const { sql } = yield* makeClient()
       const transaction = yield* sql.withTransaction(Effect.gen(function*() {
         const current = yield* Effect.serviceOption(sql.transactionService)
-        Assert.isSome(current)
+        assert.isTrue(Option.isSome(current))
         const transaction = Option.getOrThrow(current)
-        Assert.strictEquals(yield* SqlClient.activeTransactionConnection(transaction), transaction[0])
+        assert.strictEqual(yield* SqlClient.activeTransactionConnection(transaction), transaction[0])
         return transaction
       }))
       assertEnded(yield* Effect.flip(SqlClient.activeTransactionConnection(transaction)))
@@ -345,7 +344,7 @@ describe("SqlClient", () => {
         stale = yield* Effect.forkDetach(Effect.andThen(Deferred.await(go), Effect.flip(sql`SELECT 'stale'`)))
       }))
       assertEnded(yield* Fiber.join(stale!))
-      Assert.equals(calls, ["BEGIN", "COMMIT", "release"])
+      assert.deepStrictEqual(calls, ["BEGIN", "COMMIT", "release"])
     }))
 
   it.effect.each([false, true])(
@@ -372,12 +371,12 @@ describe("SqlClient", () => {
         yield* Deferred.succeed(go, undefined)
         const error = yield* Effect.flip(Fiber.join(holder))
         if (fails) {
-          Assert.strictEquals(error, boom)
+          assert.strictEqual(error, boom)
         } else {
           assertEnded(error)
         }
         assertEnded(yield* Effect.flip(Fiber.join(waiter)))
-        Assert.equals(calls, ["BEGIN", "SAVEPOINT effect_sql_1", "COMMIT", "release"])
+        assert.deepStrictEqual(calls, ["BEGIN", "SAVEPOINT effect_sql_1", "COMMIT", "release"])
       })
   )
 
@@ -390,7 +389,7 @@ describe("SqlClient", () => {
       ).pipe(Effect.provideService(SqlClient.BeginTransaction, "BEGIN ISOLATION LEVEL SERIALIZABLE"))
       yield* sql.withTransaction(Effect.void)
 
-      Assert.equals(calls, [
+      assert.deepStrictEqual(calls, [
         "BEGIN ISOLATION LEVEL SERIALIZABLE",
         "prepared(SAVEPOINT effect_sql_1)",
         "prepared(COMMIT)",
@@ -428,8 +427,8 @@ describe("SqlClient", () => {
         })
       )
 
-      Assert.strictEquals(result, "body")
-      Assert.equals(calls, [
+      assert.strictEqual(result, "body")
+      assert.deepStrictEqual(calls, [
         "BEGIN ISOLATION LEVEL SERIALIZABLE",
         "body",
         "COMMIT",
@@ -453,7 +452,7 @@ describe("SqlClient", () => {
       )
       yield* sql.withTransaction(Effect.void)
 
-      Assert.equals(calls, [
+      assert.deepStrictEqual(calls, [
         "begin(SET TRANSACTION READ ONLY)",
         "SAVEPOINT effect_sql_1",
         "COMMIT",
@@ -488,13 +487,13 @@ describe("SqlClient", () => {
         // Interrupt the holder before asserting, so the regression fails rather than hanging.
         yield* Fiber.interrupt(holder)
         yield* Fiber.join(interrupting)
-        Assert.isTrue(interruptedWhileWaiting, "interruption must complete while the savepoint is still held")
+        assert.isTrue(interruptedWhileWaiting, "interruption must complete while the savepoint is still held")
 
         // Neither interrupted transaction may keep the savepoint permit.
         yield* sql.withTransaction(record("reused"))
       }))
 
-      Assert.equals(calls, [
+      assert.deepStrictEqual(calls, [
         "BEGIN",
         "SAVEPOINT effect_sql_1",
         "ROLLBACK TO SAVEPOINT effect_sql_1",
@@ -520,8 +519,8 @@ describe("SqlClient", () => {
           )
         )
 
-        Assert.equals(exit, Exit.succeed(commitError))
-        Assert.equals(harness.calls, [
+        assert.deepStrictEqual(exit, Exit.succeed(commitError))
+        assert.deepStrictEqual(harness.calls, [
           "acquireConnection",
           "begin",
           "commit",
@@ -543,8 +542,8 @@ describe("SqlClient", () => {
           harness.withTransaction(Effect.void).pipe(Effect.catchTag("SqlError", () => Effect.void))
         )
 
-        Assert.equals(exit, Exit.failCause(Cause.combine(Cause.die(commitError), Cause.die(cleanupError))))
-        Assert.equals(harness.calls, [
+        assert.deepStrictEqual(exit, Exit.failCause(Cause.combine(Cause.die(commitError), Cause.die(cleanupError))))
+        assert.deepStrictEqual(harness.calls, [
           "acquireConnection",
           "begin",
           "commit",
@@ -564,8 +563,8 @@ describe("SqlClient", () => {
         })))
 
         assertTypedFailure(exit, beginError)
-        Assert.isFalse(executed)
-        Assert.equals(harness.calls, ["acquireConnection", "begin", "closeConnection"])
+        assert.isFalse(executed)
+        assert.deepStrictEqual(harness.calls, ["acquireConnection", "begin", "closeConnection"])
       }))
 
     it.effect("rolls back when the wrapped effect fails after a successful begin", () =>
@@ -575,7 +574,7 @@ describe("SqlClient", () => {
         const exit = yield* Effect.exit(harness.withTransaction(Effect.fail("boom" as const)))
 
         assertTypedFailure(exit, "boom" as const)
-        Assert.equals(harness.calls, ["acquireConnection", "begin", "rollback", "closeConnection"])
+        assert.deepStrictEqual(harness.calls, ["acquireConnection", "begin", "rollback", "closeConnection"])
       }))
 
     it.effect("propagates a failed savepoint as a typed error without rolling back", () =>
@@ -591,8 +590,8 @@ describe("SqlClient", () => {
         ))
 
         assertTypedFailure(exit, savepointError)
-        Assert.isFalse(executed)
-        Assert.equals(harness.calls, [
+        assert.isFalse(executed)
+        assert.deepStrictEqual(harness.calls, [
           "acquireConnection",
           "begin",
           "savepoint(1)",
@@ -611,7 +610,7 @@ describe("SqlClient", () => {
         }))
 
         assertTypedFailure(exit, "boom" as const)
-        Assert.equals(harness.calls, [
+        assert.deepStrictEqual(harness.calls, [
           "acquireConnection",
           "begin",
           "savepoint(1)",
@@ -644,7 +643,7 @@ describe("SqlClient", () => {
         }))
         yield* Deferred.succeed(finishRollback, undefined)
         assertTypedFailure(yield* Fiber.await(nested), "boom" as const)
-        Assert.equals(harness.calls, [
+        assert.deepStrictEqual(harness.calls, [
           "acquireConnection",
           "begin",
           "savepoint(1)",
@@ -660,8 +659,8 @@ describe("SqlClient", () => {
 
         const result = yield* harness.withTransaction(harness.withTransaction(Effect.succeed(1)))
 
-        Assert.strictEquals(result, 1)
-        Assert.equals(harness.calls, [
+        assert.strictEqual(result, 1)
+        assert.deepStrictEqual(harness.calls, [
           "acquireConnection",
           "begin",
           "savepoint(1)",
@@ -677,8 +676,8 @@ describe("SqlClient", () => {
 
         const exit = yield* Effect.exit(harness.withTransaction(harness.withTransaction(Effect.fail("boom"))))
 
-        Assert.equals(exit, Exit.failCause(Cause.combine(Cause.die("boom"), Cause.die(rollbackError))))
-        Assert.equals(harness.calls, [
+        assert.deepStrictEqual(exit, Exit.failCause(Cause.combine(Cause.die("boom"), Cause.die(rollbackError))))
+        assert.deepStrictEqual(harness.calls, [
           "acquireConnection",
           "begin",
           "savepoint(1)",
@@ -695,8 +694,8 @@ describe("SqlClient", () => {
 
         const exit = yield* Effect.exit(harness.withTransaction(harness.withTransaction(Effect.void)))
 
-        Assert.equals(exit, Exit.die(releaseError))
-        Assert.equals(harness.calls, [
+        assert.deepStrictEqual(exit, Exit.die(releaseError))
+        assert.deepStrictEqual(harness.calls, [
           "acquireConnection",
           "begin",
           "savepoint(1)",
@@ -715,7 +714,7 @@ describe("SqlClient", () => {
           Effect.provideService(SqlClient.BeginTransaction, "BEGIN READ ONLY")
         )
 
-        Assert.equals(harness.calls.filter((call) => call.startsWith("begin")), [
+        assert.deepStrictEqual(harness.calls.filter((call) => call.startsWith("begin")), [
           "begin",
           "begin(BEGIN READ ONLY)"
         ])
@@ -727,8 +726,8 @@ describe("SqlClient", () => {
 
         const result = yield* harness.withTransaction(Effect.succeed(1))
 
-        Assert.strictEquals(result, 1)
-        Assert.equals(harness.calls, ["acquireConnection", "begin", "commit", "closeConnection"])
+        assert.strictEqual(result, 1)
+        assert.deepStrictEqual(harness.calls, ["acquireConnection", "begin", "commit", "closeConnection"])
       }))
 
     it.effect("provides transaction context and restores caller context on success and failure", () => {
@@ -738,20 +737,20 @@ describe("SqlClient", () => {
         const callerSpan = yield* Effect.currentSpan
 
         yield* withTransaction(Effect.gen(function*() {
-          Assert.equals(
+          assert.deepStrictEqual(
             [yield* Caller, yield* level, (yield* Effect.currentSpan).name],
             ["caller", Option.some(0), "sql.transaction"]
           )
           yield* withTransaction(Effect.gen(function*() {
-            Assert.equals([yield* Caller, yield* level], ["caller", Option.some(1)])
+            assert.deepStrictEqual([yield* Caller, yield* level], ["caller", Option.some(1)])
           }))
         }))
-        Assert.equals(yield* level, Option.none())
-        Assert.strictEquals(yield* Effect.currentSpan, callerSpan)
+        assert.deepStrictEqual(yield* level, Option.none())
+        assert.strictEqual(yield* Effect.currentSpan, callerSpan)
 
         assertTypedFailure(yield* Effect.exit(withTransaction(Effect.fail("boom" as const))), "boom" as const)
-        Assert.equals(yield* level, Option.none())
-        Assert.strictEquals(yield* Effect.currentSpan, callerSpan)
+        assert.deepStrictEqual(yield* level, Option.none())
+        assert.strictEqual(yield* Effect.currentSpan, callerSpan)
       }).pipe(
         Effect.withSpan("caller"),
         Effect.provideService(Caller, "caller")
@@ -771,17 +770,17 @@ describe("SqlClient", () => {
         function*<A, E>(body: Effect.Effect<A, E, string>) {
           const callerSpan = yield* Effect.currentSpan
           const exit = yield* Effect.exit(withTransaction(body))
-          Assert.equals([yield* Shared, yield* Added, yield* level], ["begin", "from-begin", Option.none()])
-          Assert.strictEquals(yield* Effect.currentSpan, callerSpan)
+          assert.deepStrictEqual([yield* Shared, yield* Added, yield* level], ["begin", "from-begin", Option.none()])
+          assert.strictEqual(yield* Effect.currentSpan, callerSpan)
           return exit
         },
         Effect.withSpan("caller"),
         Effect.provideService(Shared, "caller")
       )
       return Effect.gen(function*() {
-        Assert.equals(
+        assert.deepStrictEqual(
           yield* run(Effect.gen(function*() {
-            Assert.equals(
+            assert.deepStrictEqual(
               [yield* Shared, yield* Added, yield* level, (yield* Effect.currentSpan).name],
               ["caller", "from-begin", Option.some(0), "sql.transaction"]
             )
@@ -810,10 +809,10 @@ describe("SqlClient", () => {
           )
 
           // BEGIN has ended before the body runs, and COMMIT only starts after it.
-          Assert.equals(duringBody, [["sql.transaction", "Started"], ["BEGIN app", "Ended"]])
+          assert.deepStrictEqual(duringBody, [["sql.transaction", "Started"], ["BEGIN app", "Ended"]])
           const level = { "db.namespace": "app" }
           const control = (operation: string) => ({ ...level, "db.operation.name": operation })
-          Assert.equals(
+          assert.deepStrictEqual(
             spans.map((span) => [
               span.name,
               Option.match(span.parent, { onNone: () => -1, onSome: (parent) => spans.indexOf(parent as any) }),
@@ -842,7 +841,7 @@ describe("SqlClient", () => {
 
           const rolledBack = recording()
           yield* Effect.exit(traced(makeHarness().withTransaction(Effect.fail("boom")), rolledBack.tracer, true))
-          Assert.equals(exits(rolledBack.spans), [
+          assert.deepStrictEqual(exits(rolledBack.spans), [
             ["sql.transaction", Exit.fail("boom")],
             ["BEGIN", Exit.void],
             ["ROLLBACK", Exit.void]
@@ -857,7 +856,7 @@ describe("SqlClient", () => {
             true
           ))
           assertTypedFailure(exit, commitError)
-          Assert.equals(exits(failedCommit.spans), [
+          assert.deepStrictEqual(exits(failedCommit.spans), [
             ["sql.transaction", Exit.fail(commitError)],
             ["BEGIN", Exit.void],
             ["COMMIT", Exit.fail(commitError)],
@@ -876,7 +875,7 @@ describe("SqlClient", () => {
             Effect.provideService(References.TracerEnabled, false)
           )
 
-          Assert.equals(
+          assert.deepStrictEqual(
             unpropagated.spans.map((span) => [span.name, Object.fromEntries(span.attributes), span.events]),
             [
               ["sql.transaction", {}, []],
@@ -884,7 +883,7 @@ describe("SqlClient", () => {
               ["COMMIT", { "db.operation.name": "COMMIT" }, []]
             ]
           )
-          Assert.equals(disabled.spans, [])
+          assert.deepStrictEqual(disabled.spans, [])
         }))
 
       it.effect("acquires under the transaction span and records the wait for the connection, not BEGIN", () =>
@@ -918,7 +917,7 @@ describe("SqlClient", () => {
           })
           const nested = harness.withTransaction(harness.withTransaction(Effect.void))
 
-          Assert.equals(
+          assert.deepStrictEqual(
             [
               yield* run(harness.withTransaction(Effect.void), { propagate: true, timing: true }),
               yield* run(Effect.withSpan(nested, "outer"), { propagate: true, timing: true }),
@@ -955,20 +954,20 @@ describe("SqlClient", () => {
           }).pipe(Effect.provideService(Caller, "body"))
         ).pipe(Effect.provideService(Caller, "caller"))
 
-        Assert.strictEquals(result, "body")
-        Assert.equals(seen, [Option.none(), "body"])
-        Assert.equals(calls, ["BEGIN", "COMMIT", "release", "after(1)", "after(2)"])
+        assert.strictEqual(result, "body")
+        assert.deepStrictEqual(seen, [Option.none(), "body"])
+        assert.deepStrictEqual(calls, ["BEGIN", "COMMIT", "release", "after(1)", "after(2)"])
       }))
 
     it.effect("runs nothing when the transaction rolls back or COMMIT fails", () =>
       Effect.gen(function*() {
         const rolledBack = yield* makeClient()
         yield* Effect.exit(rolledBack.sql.withTransaction(Effect.andThen(rolledBack.after("1"), Effect.fail("boom"))))
-        Assert.equals(rolledBack.calls, ["BEGIN", "ROLLBACK", "release"])
+        assert.deepStrictEqual(rolledBack.calls, ["BEGIN", "ROLLBACK", "release"])
 
         const failedCommit = yield* makeClient({ commit: Effect.fail(sqlError("commit rejected")) })
         yield* Effect.exit(failedCommit.sql.withTransaction(failedCommit.after("1")))
-        Assert.equals(failedCommit.calls, ["BEGIN", "COMMIT", "release"])
+        assert.deepStrictEqual(failedCommit.calls, ["BEGIN", "COMMIT", "release"])
       }))
 
     it.effect("drops a rolled-back savepoint's callbacks and keeps a committed savepoint's until the outer level ends", () =>
@@ -984,21 +983,21 @@ describe("SqlClient", () => {
           })))
           yield* after("3")
         }))
-        Assert.equals(calls.filter((call) => call.startsWith("after")), ["after(1)", "after(2)", "after(3)"])
+        assert.deepStrictEqual(calls.filter((call) => call.startsWith("after")), ["after(1)", "after(2)", "after(3)"])
 
         const rolledBack = yield* makeClient()
         yield* Effect.exit(rolledBack.sql.withTransaction(Effect.gen(function*() {
           yield* rolledBack.sql.withTransaction(rolledBack.after("inner"))
           return yield* Effect.fail("boom")
         })))
-        Assert.isFalse(rolledBack.calls.includes("after(inner)"))
+        assert.isFalse(rolledBack.calls.includes("after(inner)"))
       }))
 
     it.effect("runs immediately outside a transaction and after the transaction service is omitted", () =>
       Effect.gen(function*() {
         const { after, calls, sql } = yield* makeClient()
         yield* after("outside")
-        Assert.equals(calls, ["after(outside)"])
+        assert.deepStrictEqual(calls, ["after(outside)"])
 
         yield* Effect.exit(sql.withTransaction(Effect.gen(function*() {
           yield* after("omitted").pipe(
@@ -1006,7 +1005,7 @@ describe("SqlClient", () => {
           )
           return yield* Effect.fail("boom")
         })))
-        Assert.equals(calls, ["after(outside)", "BEGIN", "after(omitted)", "ROLLBACK", "release"])
+        assert.deepStrictEqual(calls, ["after(outside)", "BEGIN", "after(omitted)", "ROLLBACK", "release"])
       }))
 
     it.effect("runs callbacks when the fiber is interrupted during COMMIT or the release fails", () =>
@@ -1022,11 +1021,11 @@ describe("SqlClient", () => {
         yield* Effect.yieldNow
         yield* Deferred.succeed(resume, undefined)
         yield* Fiber.join(interrupting)
-        Assert.equals(interrupted.calls, ["BEGIN", "COMMIT", "release", "after(1)"])
+        assert.deepStrictEqual(interrupted.calls, ["BEGIN", "COMMIT", "release", "after(1)"])
 
         const failedRelease = yield* makeClient({ release: Effect.die("release defect") })
         yield* Effect.exit(failedRelease.sql.withTransaction(failedRelease.after("1")))
-        Assert.equals(failedRelease.calls, ["BEGIN", "COMMIT", "release", "after(1)"])
+        assert.deepStrictEqual(failedRelease.calls, ["BEGIN", "COMMIT", "release", "after(1)"])
       }))
 
     it.effect("logs a callback that dies and runs the rest", () =>
@@ -1043,10 +1042,10 @@ describe("SqlClient", () => {
           return "body"
         })).pipe(Effect.provide(Logger.layer([logger])))
 
-        Assert.strictEquals(result, "body")
-        Assert.isTrue(calls.includes("after(3)"))
-        Assert.strictEquals(logged.length, 1)
-        Assert.includes(logged[0], "callback defect")
+        assert.strictEqual(result, "body")
+        assert.isTrue(calls.includes("after(3)"))
+        assert.strictEqual(logged.length, 1)
+        assert.include(logged[0], "callback defect")
       }))
 
     it.effect("dies when a detached fiber registers after the transaction has ended", () =>
@@ -1058,7 +1057,7 @@ describe("SqlClient", () => {
         )
         yield* Deferred.succeed(register, undefined)
         const exit = yield* Fiber.await(late)
-        Assert.isTrue(Exit.isFailure(exit) && Cause.pretty(exit.cause).includes("the transaction has already ended"))
+        assert.isTrue(Exit.isFailure(exit) && Cause.pretty(exit.cause).includes("the transaction has already ended"))
 
         const entered = yield* Deferred.make<void>()
         const registerNested = yield* Deferred.make<void>()
@@ -1073,10 +1072,10 @@ describe("SqlClient", () => {
         }))
         yield* Deferred.succeed(registerNested, undefined)
         const nestedExit = yield* Fiber.await(nested)
-        Assert.isTrue(
+        assert.isTrue(
           Exit.isFailure(nestedExit) && Cause.pretty(nestedExit.cause).includes("the transaction has already ended")
         )
-        Assert.isFalse(calls.some((call) => call.startsWith("after")))
+        assert.isFalse(calls.some((call) => call.startsWith("after")))
       }))
   })
 
@@ -1104,19 +1103,19 @@ describe("SqlClient", () => {
           yield* Effect.exit(sql.withTransaction(
             Effect.andThen(Reactivity.mutation(sql`UPDATE users`, ["users"]), Effect.fail("boom"))
           ))
-          Assert.isFalse(calls.includes("invalidate(users)"))
+          assert.isFalse(calls.includes("invalidate(users)"))
 
           yield* sql.withTransaction(Effect.gen(function*() {
             yield* sql.withTransaction(Reactivity.mutation(sql`UPDATE users`, ["users"]))
             yield* Effect.exit(sql.withTransaction(
               Effect.andThen(Reactivity.mutation(sql`UPDATE dropped`, ["dropped"]), Effect.fail("boom"))
             ))
-            Assert.isFalse(calls.includes("invalidate(users)"))
+            assert.isFalse(calls.includes("invalidate(users)"))
           }))
         }).pipe(Effect.provideService(Reactivity.Reactivity, client.reactivity))
 
-        Assert.equals(calls.slice(-3), ["COMMIT", "release", "invalidate(users)"])
-        Assert.isFalse(calls.includes("invalidate(dropped)"))
+        assert.deepStrictEqual(calls.slice(-3), ["COMMIT", "release", "invalidate(users)"])
+        assert.isFalse(calls.includes("invalidate(dropped)"))
       }))
   })
 
@@ -1173,9 +1172,9 @@ describe("SqlClient", () => {
 
         const results = yield* sql.batch([sql`SELECT ${1}`, raw`SELECT ${2}`])
 
-        Assert.equals(results, [[{ userId: 1 }], [{ user_id: 2 }]])
-        Assert.equals(calls, [["execute", "SELECT ?", [1]], ["execute", "SELECT ?", [2]]])
-        Assert.strictEquals(acquired(), 1)
+        assert.deepStrictEqual(results, [[{ userId: 1 }], [{ user_id: 2 }]])
+        assert.deepStrictEqual(calls, [["execute", "SELECT ?", [1]], ["execute", "SELECT ?", [2]]])
+        assert.strictEqual(acquired(), 1)
       }))
 
     it.effect("prefers executeBatch and transforms each statement's rows", () =>
@@ -1184,10 +1183,10 @@ describe("SqlClient", () => {
         const raw = sql.withoutTransforms()
 
         const results = yield* sql.batch([sql`SELECT ${1}`, raw`SELECT ${2}`])
-        Assert.equals(yield* sql.batch([]), [])
+        assert.deepStrictEqual(yield* sql.batch([]), [])
 
-        Assert.equals(results, [[{ userId: 1 }], [{ user_id: 2 }]])
-        Assert.equals(calls, [["executeBatch", [["SELECT ?", [1]], ["SELECT ?", [2]]]]])
+        assert.deepStrictEqual(results, [[{ userId: 1 }], [{ user_id: 2 }]])
+        assert.deepStrictEqual(calls, [["executeBatch", [["SELECT ?", [1]], ["SELECT ?", [2]]]]])
       }))
   })
 })

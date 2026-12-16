@@ -1,4 +1,5 @@
 // <reference types="@testing-library/jest-dom" />
+import { assert } from "@effect/vitest"
 import { act, render, screen, waitFor } from "@testing-library/react"
 import { Cause, Context, Effect, Latch, Layer } from "effect"
 import * as AsyncResult from "effect/reactivity/AsyncResult"
@@ -7,7 +8,6 @@ import * as AtomRef from "effect/reactivity/AtomRef"
 import * as AtomRegistry from "effect/reactivity/AtomRegistry"
 import * as Hydration from "effect/reactivity/Hydration"
 import * as Schema from "effect/Schema"
-import { Assert } from "effect/testing"
 import * as React from "react"
 import { Suspense } from "react"
 import * as ReactDOMClient from "react-dom/client"
@@ -155,7 +155,7 @@ describe("atom-react", { concurrent: false }, () => {
             <Observer />
           </RegistryContext.Provider>
         )
-        Assert.strictEquals(screen.getByTestId("count").textContent, "0")
+        assert.strictEqual(screen.getByTestId("count").textContent, "0")
 
         rerender(
           <RegistryContext.Provider value={registry}>
@@ -164,9 +164,9 @@ describe("atom-react", { concurrent: false }, () => {
           </RegistryContext.Provider>
         )
 
-        Assert.strictEquals(screen.getByTestId("count").textContent, "1")
-        Assert.strictEquals(screen.getByTestId("resource").textContent, "ready")
-        Assert.equals(errors.mock.calls, [])
+        assert.strictEqual(screen.getByTestId("count").textContent, "1")
+        assert.strictEqual(screen.getByTestId("resource").textContent, "ready")
+        assert.deepStrictEqual(errors.mock.calls, [])
       } finally {
         errors.mockRestore()
       }
@@ -260,10 +260,7 @@ describe("atom-react", { concurrent: false }, () => {
         return <div>ok</div>
       }
 
-      Assert.includes(
-        Assert.throws(() => render(<TestComponent />), Error).message,
-        "ScopedAtom used outside of its Provider"
-      )
+      expect(() => render(<TestComponent />)).toThrow("ScopedAtom used outside of its Provider")
     })
 
     test("scopes atom instances per Provider", async () => {
@@ -397,12 +394,12 @@ describe("atom-react", { concurrent: false }, () => {
         rerender(<App mode="hidden" />)
         act(() => vi.advanceTimersByTime(600))
         rerender(<App mode="visible" />)
-        Assert.equals(errors, [])
-        Assert.strictEquals(container.textContent, "count:1")
+        assert.deepStrictEqual(errors, [])
+        assert.strictEqual(container.textContent, "count:1")
 
         unmount()
         act(() => vi.advanceTimersByTime(600))
-        Assert.match(Assert.throws(() => provided!.get(count), Error).message, /registry is disposed/)
+        assert.throws(() => provided!.get(count), /registry is disposed/)
       } finally {
         vi.useRealTimers()
       }
@@ -550,8 +547,8 @@ describe("atom-react", { concurrent: false }, () => {
 
       registry.mount(atom)
 
-      Assert.strictEquals(start, 1)
-      Assert.strictEquals(stop, 0)
+      expect(start).toBe(1)
+      expect(stop).toBe(0)
 
       const dehydratedState = Hydration.dehydrate(registry, {
         encodeInitialAs: "promise"
@@ -573,8 +570,8 @@ describe("atom-react", { concurrent: false }, () => {
 
       expect(screen.getByTestId("value")).toHaveTextContent("Initial")
       // Hydration starts a client effect while the server effect is still pending.
-      Assert.strictEquals(start, 2)
-      Assert.strictEquals(stop, 0)
+      expect(start).toBe(2)
+      expect(stop).toBe(0)
 
       act(() => {
         Effect.runSync(latch.open)
@@ -582,14 +579,14 @@ describe("atom-react", { concurrent: false }, () => {
       await Effect.runPromise(latch.await)
 
       const result = registry.get(atom)
-      Assert.strictEquals(result._tag, "Success")
+      expect(result._tag).toBe("Success")
       if (result._tag === "Success") {
-        Assert.strictEquals(result.value, 1)
+        expect(result.value).toBe(1)
       }
 
       expect(screen.getByTestId("value")).toHaveTextContent("Success")
-      Assert.strictEquals(start, 2)
-      Assert.strictEquals(stop, 2)
+      expect(start).toBe(2)
+      expect(stop).toBe(2)
     })
 
     test("HydrationBoundary updates existing readers after commit", () => {
@@ -610,7 +607,7 @@ describe("atom-react", { concurrent: false }, () => {
             <Count id="header" />
           </RegistryContext.Provider>
         )
-        Assert.strictEquals(screen.getByTestId("header").textContent, "0")
+        assert.strictEqual(screen.getByTestId("header").textContent, "0")
 
         rerender(
           <RegistryContext.Provider value={registry}>
@@ -621,8 +618,8 @@ describe("atom-react", { concurrent: false }, () => {
           </RegistryContext.Provider>
         )
 
-        Assert.strictEquals(screen.getByTestId("header").textContent, "5")
-        Assert.strictEquals(screen.getByTestId("page").textContent, "5")
+        assert.strictEqual(screen.getByTestId("header").textContent, "5")
+        assert.strictEqual(screen.getByTestId("page").textContent, "5")
       } finally {
         server.dispose()
       }
@@ -671,7 +668,7 @@ describe("atom-react", { concurrent: false }, () => {
       const state = Hydration.dehydrate(registry)
       const values = Hydration.toValues(state)
 
-      Assert.strictEquals(values.length, 0)
+      expect(values.length).toBe(0)
     })
 
     test("dehydrate with encodeInitialAs value-only", () => {
@@ -690,9 +687,9 @@ describe("atom-react", { concurrent: false }, () => {
       })
       const values = Hydration.toValues(state)
 
-      Assert.strictEquals(values.length, 1)
-      Assert.strictEquals(values[0].key, "initial-atom")
-      Assert.isUndefined(values[0].resultPromise)
+      expect(values.length).toBe(1)
+      expect(values[0].key).toBe("initial-atom")
+      expect(values[0].resultPromise).toBeUndefined()
     })
 
     test("serializable encode/decode survives JSON roundtrip (wire transfer)", () => {
@@ -718,10 +715,10 @@ describe("atom-react", { concurrent: false }, () => {
       // because the encoded value lost its AsyncResult prototype
       const decoded = atom[Atom.SerializableTypeId].decode(wireTransferred)
 
-      Assert.isTrue(AsyncResult.isAsyncResult(decoded))
-      Assert.strictEquals(decoded._tag, "Success")
+      expect(AsyncResult.isAsyncResult(decoded)).toBe(true)
+      expect(decoded._tag).toBe("Success")
       if (AsyncResult.isSuccess(decoded)) {
-        Assert.equals(decoded.value, { name: "hello" })
+        expect(decoded.value).toEqual({ name: "hello" })
       }
     })
 
@@ -811,7 +808,7 @@ describe("atom-react", { concurrent: false }, () => {
       const ssrHtml = renderToString(<App />)
 
       expect(getCount).toHaveBeenCalled()
-      Assert.includes(ssrHtml, "0")
+      expect(ssrHtml).toContain("0")
 
       render(<App />)
 
@@ -878,9 +875,8 @@ describe("atom-react", { concurrent: false }, () => {
         loadPanel({ default: Passthrough })
       })
 
-      Assert.equals(recoverableErrors, [])
-      Assert.strictEquals(
-        container.innerHTML,
+      expect(recoverableErrors).toEqual([])
+      expect(container.innerHTML).toBe(
         `<div><span id="header">ALICE</span><!--$--><span id="panel">ALICE</span><!--/$--></div>`
       )
 
@@ -930,8 +926,8 @@ describe("atom-react", { concurrent: false }, () => {
         third = hydrate(containers[2])
       })
 
-      Assert.equals(recoverableErrors, [])
-      Assert.strictEquals(containers[2].innerHTML, "<span>Alice</span>")
+      expect(recoverableErrors).toEqual([])
+      expect(containers[2].innerHTML).toBe("<span>Alice</span>")
 
       // Once no reader is subscribed, server renders read the registry again.
       act(() => {
@@ -940,7 +936,7 @@ describe("atom-react", { concurrent: false }, () => {
       })
       containers.forEach((container) => container.remove())
 
-      Assert.strictEquals(renderToString(app), "<span>Alice</span>")
+      expect(renderToString(app)).toBe("<span>Alice</span>")
     })
   })
 
@@ -964,7 +960,7 @@ describe("atom-react", { concurrent: false }, () => {
     const ssrHtml = renderToString(<App />)
 
     expect(mockFetchData).not.toHaveBeenCalled()
-    Assert.includes(ssrHtml, "Initial")
+    expect(ssrHtml).toContain("Initial")
 
     render(<App />)
 

@@ -1,4 +1,4 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import * as Aead from "effect/crypto/Aead"
 import * as Mac from "effect/crypto/Mac"
 import * as SecureRandom from "effect/crypto/SecureRandom"
@@ -6,7 +6,6 @@ import * as Effect from "effect/Effect"
 import * as Hex from "effect/encoding/Hex"
 import * as Equal from "effect/Equal"
 import * as Layer from "effect/Layer"
-import { Assert } from "effect/testing"
 import { Buffer } from "node:buffer"
 import { inspect } from "node:util"
 import { assertReason, bytes, encode } from "../utils/crypto.ts"
@@ -38,8 +37,8 @@ describe("Mac", () => {
   it.effect("isKey accepts Mac keys and rejects Aead keys", () =>
     Effect.gen(function*() {
       const bytes = new Uint8Array(32)
-      Assert.isTrue(Mac.isKey(yield* Mac.key(Mac.hmacSha256, bytes)))
-      Assert.isFalse(Mac.isKey(yield* Aead.key(Aead.aes256Gcm, bytes)))
+      assert.isTrue(Mac.isKey(yield* Mac.key(Mac.hmacSha256, bytes)))
+      assert.isFalse(Mac.isKey(yield* Aead.key(Aead.aes256Gcm, bytes)))
     }))
 
   it.effect("signs and verifies the published vectors", () =>
@@ -47,14 +46,14 @@ describe("Mac", () => {
       const mac = yield* Mac.Mac
       for (const [algorithm, hex] of vectors) {
         const key = yield* Mac.key(algorithm, jefe)
-        Assert.strictEquals(key.algorithm, algorithm)
+        assert.strictEqual(key.algorithm, algorithm)
         const tag = yield* mac.sign(key, message)
-        Assert.strictEquals(Hex.encode(tag), hex)
-        Assert.isTrue(yield* mac.verify(key, tag, message))
+        assert.strictEqual(Hex.encode(tag), hex)
+        assert.isTrue(yield* mac.verify(key, tag, message))
         const tampered = tag.slice()
         tampered[0] ^= 1
-        Assert.isFalse(yield* mac.verify(key, tampered, message))
-        Assert.isFalse(yield* mac.verify(key, tag.subarray(1), message))
+        assert.isFalse(yield* mac.verify(key, tampered, message))
+        assert.isFalse(yield* mac.verify(key, tag.subarray(1), message))
       }
       assertReason(yield* Effect.flip(Mac.key(Mac.hmacSha256, new Uint8Array())), "InvalidKey", "key")
     }).pipe(Effect.provide(layer)))
@@ -63,9 +62,9 @@ describe("Mac", () => {
     Effect.gen(function*() {
       const mac = yield* Mac.Mac
       const key = yield* mac.generateKey(Mac.hmacSha256)
-      Assert.strictEquals(key.algorithm, Mac.hmacSha256)
+      assert.strictEqual(key.algorithm, Mac.hmacSha256)
       // The hash's block size, as Web Crypto generates.
-      Assert.equals(yield* Mac.toBytes(key), new Uint8Array(64).fill(7))
+      assert.deepStrictEqual(yield* Mac.toBytes(key), new Uint8Array(64).fill(7))
     }).pipe(
       Effect.provide(Mac.layerWebCrypto),
       Effect.provide(
@@ -81,19 +80,19 @@ describe("Mac", () => {
         const key = yield* Mac.key(Mac.hmacSha256, input)
         input.fill(0)
         const exported = yield* Mac.toBytes(key)
-        Assert.equals(exported, jefe)
+        assert.deepStrictEqual(exported, jefe)
         exported.fill(0)
-        Assert.equals(yield* Mac.toBytes(key), jefe)
-        Assert.strictEquals(Hex.encode(yield* mac.sign(key, message)), vectors[1][1])
+        assert.deepStrictEqual(yield* Mac.toBytes(key), jefe)
+        assert.strictEqual(Hex.encode(yield* mac.sign(key, message)), vectors[1][1])
       }
       const key = yield* Mac.key(Mac.hmacSha256, jefe)
 
       // Display shows only the algorithm, so keys with different bytes look the same.
       const other = yield* Mac.key(Mac.hmacSha256, encode("other"))
-      Assert.strictEquals(String(key), String(other))
-      Assert.strictEquals(JSON.stringify(key), JSON.stringify(other))
-      Assert.strictEquals(inspect(key), inspect(other))
-      Assert.isFalse(Equal.equals(key, yield* Mac.key(Mac.hmacSha256, jefe)))
+      assert.strictEqual(String(key), String(other))
+      assert.strictEqual(JSON.stringify(key), JSON.stringify(other))
+      assert.strictEqual(inspect(key), inspect(other))
+      assert.isFalse(Equal.equals(key, yield* Mac.key(Mac.hmacSha256, jefe)))
     }).pipe(Effect.provide(layer)))
 
   it.effect("uses CryptoKeys that match the algorithm, without exporting non-extractable ones", () =>
@@ -101,12 +100,12 @@ describe("Mac", () => {
       const mac = yield* Mac.Mac
       const key = yield* Mac.fromCryptoKey(Mac.hmacSha256, yield* importHmac("SHA-256", false))
       const tag = yield* mac.sign(key, message)
-      Assert.strictEquals(Hex.encode(tag), vectors[1][1])
-      Assert.isTrue(yield* mac.verify(key, tag, message))
+      assert.strictEqual(Hex.encode(tag), vectors[1][1])
+      assert.isTrue(yield* mac.verify(key, tag, message))
       assertReason(yield* Effect.flip(Mac.toBytes(key)), "NotExtractable", "toBytes")
 
       const extractable = yield* Mac.fromCryptoKey(Mac.hmacSha256, yield* importHmac("SHA-256", true))
-      Assert.equals(yield* Mac.toBytes(extractable), jefe)
+      assert.deepStrictEqual(yield* Mac.toBytes(extractable), jefe)
 
       const wrongHash = yield* importHmac("SHA-512", false)
       // A Mac.Key both signs and verifies, so it needs both usages.
@@ -127,18 +126,18 @@ describe("Mac", () => {
     return Effect.gen(function*() {
       const mac = yield* Mac.Mac
       const key = yield* Mac.key(Mac.hmacSha256, jefe)
-      Assert.equals(yield* mac.sign(key, message), marker)
-      Assert.isTrue(yield* mac.verify(key, marker, message))
-      Assert.isFalse(yield* mac.verify(key, bytes(vectors[1][1]), message))
-      Assert.isFalse(yield* mac.verify(key, marker.subarray(1), message))
-      Assert.equals(calls[0], ["SHA-256", jefe, message])
+      assert.deepStrictEqual(yield* mac.sign(key, message), marker)
+      assert.isTrue(yield* mac.verify(key, marker, message))
+      assert.isFalse(yield* mac.verify(key, bytes(vectors[1][1]), message))
+      assert.isFalse(yield* mac.verify(key, marker.subarray(1), message))
+      assert.deepStrictEqual(calls[0], ["SHA-256", jefe, message])
 
       const count = calls.length
       const cryptoKey = yield* Mac.fromCryptoKey(Mac.hmacSha256, yield* importHmac("SHA-256", false))
       const tag = yield* mac.sign(cryptoKey, message)
-      Assert.strictEquals(Hex.encode(tag), vectors[1][1])
-      Assert.isTrue(yield* mac.verify(cryptoKey, tag, message))
-      Assert.strictEquals(calls.length, count)
+      assert.strictEqual(Hex.encode(tag), vectors[1][1])
+      assert.isTrue(yield* mac.verify(cryptoKey, tag, message))
+      assert.strictEqual(calls.length, count)
     }).pipe(
       Effect.provide(
         Mac.layerWebCryptoWith({
@@ -152,8 +151,8 @@ describe("Mac", () => {
   })
 
   it("compares bytes synchronously, returning false for unequal lengths", () => {
-    Assert.isTrue(Mac.timingSafeEqual(encode("tag"), encode("tag")))
-    Assert.isFalse(Mac.timingSafeEqual(encode("tag"), encode("tab")))
-    Assert.isFalse(Mac.timingSafeEqual(encode("tag"), encode("tags")))
+    assert.isTrue(Mac.timingSafeEqual(encode("tag"), encode("tag")))
+    assert.isFalse(Mac.timingSafeEqual(encode("tag"), encode("tab")))
+    assert.isFalse(Mac.timingSafeEqual(encode("tag"), encode("tags")))
   })
 })

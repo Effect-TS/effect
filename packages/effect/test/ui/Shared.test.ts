@@ -1,6 +1,5 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Cause, Effect, Schema } from "effect"
-import { Assert } from "effect/testing"
 import { Component, MessageLog, UiSchema, type View } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Locator, Scene, Story, TestHost } from "effect/ui/testing"
@@ -94,14 +93,14 @@ describe("shared state", () => {
       yield* TestHost.settle
       click(root, "a:closed")
       yield* TestHost.settle
-      Assert.strictEquals(root.text(), "a:opena")
+      assert.strictEqual(root.text(), "a:opena")
       const [sent] = updatesAt(root.log(), "/App/TipsProvider[tips]/Tip[a]")
-      Assert.equals(MessageLog.encodeSend(sent.sends![0]), {
+      assert.deepStrictEqual(MessageLog.encodeSend(sent.sends![0]), {
         owner: "TipsProvider",
         message: { _tag: "Enter", id: "a" }
       })
       const [received] = updatesAt(root.log(), "/App/TipsProvider[tips]")
-      Assert.equals(received.source, {
+      assert.deepStrictEqual(received.source, {
         _tag: "Send",
         path: "/App/TipsProvider[tips]/Tip[a]",
         seq: sent.seq
@@ -114,7 +113,7 @@ describe("shared state", () => {
       yield* TestHost.settle
       root.send({ _tag: "Label", label: "!" })
       yield* TestHost.settle
-      Assert.strictEquals(root.text(), "a:closed!")
+      assert.strictEqual(root.text(), "a:closed!")
     })))
 
   // A Date has no keys: it must be compared by value, not as a record.
@@ -175,10 +174,10 @@ describe("shared state", () => {
       yield* TestHost.settle
       click(root, "tick")
       yield* TestHost.settle
-      Assert.strictEquals(renders, 1)
+      assert.strictEqual(renders, 1)
       click(root, "tick")
       yield* TestHost.settle
-      Assert.strictEquals(root.text(), "1tick")
+      assert.strictEqual(root.text(), "1tick")
     })))
 
   it.effect("fails a provider whose shares throws, with source shares", () =>
@@ -207,9 +206,9 @@ describe("shared state", () => {
       })
       const root = yield* TestHost.mount(Host, {})
       yield* TestHost.settle
-      Assert.strictEquals(root.text(), "broken")
+      assert.strictEqual(root.text(), "broken")
       const failed = root.log().filter((entry): entry is MessageLog.Failed => entry._tag === "Failed")
-      Assert.equals(failed.map((entry) => entry.in), ["shares"])
+      assert.deepStrictEqual(failed.map((entry) => entry.in), ["shares"])
     })))
 
   it.effect("passes an empty parts object to the view closure of a provider without parts", () =>
@@ -232,7 +231,7 @@ describe("shared state", () => {
       })
       yield* TestHost.mount(Host, {})
       yield* TestHost.settle
-      Assert.equals(received, {})
+      assert.deepStrictEqual(received, {})
     })))
 
   it.effect("finishes a definition without parts when its shares is conditionally absent", () =>
@@ -264,7 +263,7 @@ describe("shared state", () => {
       })
       yield* TestHost.mount(Host, {})
       yield* TestHost.settle
-      Assert.equals(received, {})
+      assert.deepStrictEqual(received, {})
     })))
 })
 
@@ -273,7 +272,7 @@ describe("shared state in a Scene", () => {
     Effect.gen(function*() {
       const scene = yield* Scene.make(Tip, { id: "a" })
       scene.click("a:closed")
-      Assert.equals(
+      assert.deepStrictEqual(
         scene.current.sent.map((send) => [send.owner, send.message]),
         [
           [TipsProvider, { _tag: "Enter", id: "a" }]
@@ -281,7 +280,7 @@ describe("shared state in a Scene", () => {
       )
       scene.sent(TipsProvider, { _tag: "Enter", id: "a" })
       // The scene never runs the provider's update.
-      Assert.strictEquals(Locator.textOf(scene.root), "a:closed")
+      assert.strictEqual(Locator.textOf(scene.root), "a:closed")
     }))
 
   it.effect("reads the expanded Model of a provider in the scene's own view", () =>
@@ -289,7 +288,7 @@ describe("shared state in a Scene", () => {
       const scene = yield* Scene.make(App, {})
       scene.givenChild(TipsProvider, "tips", "a")
       // Trigger is expanded; Tip is a normal child, so a slot with no text.
-      Assert.strictEquals(Locator.textOf(scene.root), "a")
+      assert.strictEqual(Locator.textOf(scene.root), "a")
     }))
 
   it.effect("gives slot content the providers above its slot, not one the receiver's view wraps it in", () =>
@@ -342,7 +341,7 @@ describe("shared state in a Scene", () => {
         yield* TestHost.settle
         return root.text()
       }))
-      Assert.strictEquals(root, "none")
+      assert.strictEqual(root, "none")
       const scene = yield* Scene.make(Frame, {}, {
         slots: (h) => ({
           body: Label(h, {
@@ -351,11 +350,11 @@ describe("shared state in a Scene", () => {
           })
         })
       })
-      Assert.strictEquals(Locator.textOf(scene.root), "none")
+      assert.strictEqual(Locator.textOf(scene.root), "none")
     }))
 
   it("gives the parts of a headless reader the shared value, from a provider declared with p.child too", () => {
-    Assert.equals(Story.parts(Trigger, { model: null, props: {} }), {
+    assert.deepStrictEqual(Story.parts(Trigger, { model: null, props: {} }), {
       open: null,
       label: ""
     })
@@ -372,7 +371,7 @@ describe("shared state in a Scene", () => {
           parts: () => p.child(Trigger, { parts: (trigger) => trigger })
         })
     })
-    Assert.strictEquals(
+    assert.strictEqual(
       Story.parts(Tagged, { model: null, props: {} }).label,
       "inside"
     )
@@ -408,12 +407,12 @@ describe("shared state in a Scene", () => {
             view: (h) => h.el("p", String(h.reads.a + h.reads.b))
           })
         const shared = yield* Scene.make(Sum, {})
-        Assert.strictEquals(
+        assert.strictEqual(
           Locator.textOf(shared.shared(AProvider, 1).shared(BProvider, 2).root),
           "3"
         )
         const given = yield* Scene.make(Sum, {})
-        Assert.strictEquals(
+        assert.strictEqual(
           Locator.textOf(
             given.given(null, {}, [[AProvider, 1], [BProvider, 2]]).root
           ),
@@ -423,7 +422,7 @@ describe("shared state in a Scene", () => {
           const scene = yield* Scene.make(Sum, {})
           scene.shared(AProvider, 1)
         }))
-        Assert.match(message, /\.shared\(BProvider, value\)/)
+        assert.match(message, /\.shared\(BProvider, value\)/)
       })
   )
 })
@@ -613,7 +612,7 @@ describe("optional providers, reports and onChange", () => {
       const dropped = root.log().filter((
         entry
       ): entry is MessageLog.SendDropped => entry._tag === "SendDropped")
-      Assert.equals(dropped.map((entry) => entry.owner), [
+      assert.deepStrictEqual(dropped.map((entry) => entry.owner), [
         "TipsProvider"
       ])
     })))
@@ -659,7 +658,7 @@ describe("optional providers, reports and onChange", () => {
       root.send(Show.Show({ opens: [] }))
       yield* TestHost.settle
       const updates = updatesAt(root.log(), "/Bar/Group[g]")
-      Assert.equals(
+      assert.deepStrictEqual(
         updates.map((entry) => [entry.message, entry.source]),
         [
           [{ _tag: "ChangedOn", on: true }, { _tag: "Collected" }],
@@ -673,17 +672,17 @@ describe("optional providers, reports and onChange", () => {
     provideHost(Effect.gen(function*() {
       const root = yield* TestHost.mount(Form, {})
       yield* TestHost.settle
-      Assert.strictEquals(root.text(), "clean []changepingreads clean")
+      assert.strictEqual(root.text(), "clean []changepingreads clean")
       click(root, "change")
       yield* TestHost.settle
-      Assert.strictEquals(root.text(), "dirty []changepingreads dirty")
+      assert.strictEqual(root.text(), "dirty []changepingreads dirty")
       // A provider-only update sees the reports, and can't leave a stale copy of them.
       click(root, "ping")
       yield* TestHost.settle
-      Assert.strictEquals(root.text(), "dirty [true]changepingreads dirty")
+      assert.strictEqual(root.text(), "dirty [true]changepingreads dirty")
       click(root, "change")
       yield* TestHost.settle
-      Assert.strictEquals(root.text(), "clean [true]changepingreads clean")
+      assert.strictEqual(root.text(), "clean [true]changepingreads clean")
       const log = root.log()
       for (
         const replay of [
@@ -691,8 +690,8 @@ describe("optional providers, reports and onChange", () => {
           Story.fromLog(Dirty, log.map(MessageLog.makeEncoder().encode))
         ]
       ) {
-        Assert.isUndefined(replay.divergence)
-        Assert.equals(replay.model, [true])
+        assert.isUndefined(replay.divergence)
+        assert.deepStrictEqual(replay.model, [true])
       }
     })))
 
@@ -751,15 +750,15 @@ describe("optional providers, reports and onChange", () => {
       const root = yield* TestHost.mount(Page, {})
       yield* TestHost.settle
       const rendered = root.all(Locator.tag("span")).map((span) => span.attrs?.id).sort()
-      Assert.strictEquals(rendered.length, 2)
-      Assert.strictEquals(
+      assert.lengthOf(rendered, 2)
+      assert.strictEqual(
         Locator.textOf(root.get(Locator.tag("p"))),
         rendered.join(" ")
       )
 
       const box = yield* Scene.make(Box, {})
       box.shared(Controls, null)
-      Assert.equals(box.current.reports, {
+      assert.deepStrictEqual(box.current.reports, {
         controls: box.get(Locator.tag("span")).attrs?.id
       })
     })))
@@ -775,7 +774,7 @@ describe("optional providers, reports and onChange", () => {
       yield* TestHost.settle
       // The first is the reader's report as it mounted.
       const [, changed] = updatesAt(root.log(), group)
-      Assert.equals(
+      assert.deepStrictEqual(
         updatesAt(root.log(), reader).map((
           entry
         ) => [entry.message, entry.source]),
@@ -789,7 +788,7 @@ describe("optional providers, reports and onChange", () => {
           }]
         ]
       )
-      Assert.equals(
+      assert.deepStrictEqual(
         updatesAt(root.log(), group).map((entry) => entry.message),
         [
           { _tag: "ChangedOn", on: false },
@@ -797,9 +796,9 @@ describe("optional providers, reports and onChange", () => {
         ]
       )
       const [clicked, told] = updatesAt(root.log(), reader)
-      Assert.strictEquals(clicked.causedBy, undefined)
-      Assert.strictEquals(changed.causedBy, clicked.seq)
-      Assert.strictEquals(told.causedBy, clicked.seq)
+      assert.strictEqual(clicked.causedBy, undefined)
+      assert.strictEqual(changed.causedBy, clicked.seq)
+      assert.strictEqual(told.causedBy, clicked.seq)
     })))
 
   it.effect("a report and a shared value that answer each other fail the provider", () =>
@@ -812,13 +811,13 @@ describe("optional providers, reports and onChange", () => {
       yield* TestHost.settle
       click(root, "reader")
       yield* TestHost.settle
-      Assert.strictEquals(root.text(), "looped")
+      assert.strictEqual(root.text(), "looped")
       const failed = root.log().filter((entry): entry is MessageLog.Failed => entry._tag === "Failed")
-      Assert.equals(failed.map((entry) => [entry.path, entry.in]), [[
+      assert.deepStrictEqual(failed.map((entry) => [entry.path, entry.in]), [[
         group,
         "shares"
       ]])
-      Assert.includes(Cause.pretty(failed[0].cause), "100 times in one flush")
+      assert.include(Cause.pretty(failed[0].cause), "100 times in one flush")
     })))
 
   it.effect("150 changes before a render are one onChange message with the last value", () =>
@@ -831,8 +830,8 @@ describe("optional providers, reports and onChange", () => {
       click(root, "bump")
       yield* TestHost.settle
       // The bumps, after the reader's report as it mounted.
-      Assert.strictEquals((updatesAt(root.log(), group)).length, 151)
-      Assert.equals(
+      assert.lengthOf(updatesAt(root.log(), group), 151)
+      assert.deepStrictEqual(
         updatesAt(root.log(), reader).map((entry) => entry.message),
         [
           { _tag: "ChangedGroup", on: false, bumps: 150 }
@@ -910,9 +909,9 @@ describe("shared state in update", () => {
       click(root, "tick")
       click(root, "saw [0]")
       yield* TestHost.settle
-      Assert.strictEquals(root.text(), "saw [0,2]tick")
+      assert.strictEqual(root.text(), "saw [0,2]tick")
       const log = root.log()
-      Assert.equals(
+      assert.deepStrictEqual(
         updatesAt(log, "/Face/Clock[clock]/Watch[w]").map((entry) => entry.shared),
         [
           { clock: { at: new Date(0), "~redacted": false }, tips: undefined },
@@ -925,25 +924,25 @@ describe("shared state in update", () => {
           Story.fromLog(Watch, log.map(MessageLog.makeEncoder().encode))
         ]
       ) {
-        Assert.isUndefined(replay.divergence)
-        Assert.equals(replay.model, [0, 2])
+        assert.isUndefined(replay.divergence)
+        assert.deepStrictEqual(replay.model, [0, 2])
       }
-      Assert.match(
-        Assert.throws(() =>
+      assert.throws(
+        () =>
           Story.fromLog(
             Watch,
             log.map(MessageLog.makeEncoder({ maxEntryBytes: 30 }).encode)
-          ), Error).message,
+          ),
         /entry #\d+ \(\/Face\/Clock\[clock\]\/Watch\[w\]\) has a shared value .* ~truncated placeholder/
       )
     })))
 
   it("throws for an update called with no shared values only when it reads one", () => {
-    Assert.isTrue(
+    assert.isTrue(
       makeReader(() => false).update(false, ReaderMessage.Clicked(), {}).model
     )
-    Assert.match(
-      Assert.throws(() => Watch.update([], WatchMessage.Clicked(), {}), Error).message,
+    assert.throws(
+      () => Watch.update([], WatchMessage.Clicked(), {}),
       /render it below a Clock/
     )
   })
@@ -997,7 +996,7 @@ describe("onChange rounds and declarations", () => {
       yield* TestHost.settle
       // The first is the reader's report as it mounted.
       const [, first, second] = updatesAt(root.log(), group)
-      Assert.equals(
+      assert.deepStrictEqual(
         updatesAt(root.log(), reader).map((
           entry
         ) => [entry.message, entry.source]),
@@ -1020,8 +1019,8 @@ describe("onChange rounds and declarations", () => {
 
   it("rejects two onChange for one provider, and takes aliases with one", () => {
     const onChange = (value: { on: boolean; bumps: number }) => ReaderMessage.ChangedGroup({ ...value })
-    Assert.includes(
-      Assert.throws(() =>
+    assert.throws(
+      () =>
         Component.define({
           name: "Twice",
           model: Schema.Null,
@@ -1030,7 +1029,7 @@ describe("onChange rounds and declarations", () => {
             a: { provider: Group, onChange },
             b: { provider: Group, optional: true, onChange }
           }
-        }), Error).message,
+        }),
       "Twice lists Group under a and b, each with an onChange"
     )
     Component.define({
@@ -1075,10 +1074,10 @@ describe("optional providers, reports and onChange in a Story", () => {
   it.effect("an optional provider is absent until given: no report, and a send to it is dropped", () =>
     Effect.gen(function*() {
       const scene = yield* Scene.make(OptionalReader, {})
-      Assert.strictEquals(Locator.textOf(scene.root), "alone")
+      assert.strictEqual(Locator.textOf(scene.root), "alone")
       scene.click("alone")
-      Assert.equals(scene.current.sent, [])
-      Assert.equals(scene.current.reports, {})
+      assert.deepStrictEqual(scene.current.sent, [])
+      assert.deepStrictEqual(scene.current.reports, {})
     }))
 
   it.effect("a shared step sends onChange when it changes a value the story had, and not for the first one", () =>
@@ -1086,17 +1085,17 @@ describe("optional providers, reports and onChange in a Story", () => {
       const story = yield* Story.make(OptionalReader, {})
       // The first value of an optional provider: the reader mounted with it, so nothing is sent.
       story.shared(Group, { on: true, bumps: 0 })
-      Assert.strictEquals(story.model, false)
-      Assert.equals(story.current.reports, { group: false })
+      assert.strictEqual(story.model, false)
+      assert.deepStrictEqual(story.current.reports, { group: false })
       story.shared(Group, { on: true, bumps: 1 })
-      Assert.strictEquals(story.model, true)
+      assert.strictEqual(story.model, true)
       // An equal value sends nothing.
       story.send(ReaderMessage.ChangedGroup({ on: false, bumps: 1 }))
       story.shared(Group, { on: true, bumps: 1 })
-      Assert.strictEquals(story.model, false)
+      assert.strictEqual(story.model, false)
       // `given` supplies a value without sending.
       story.given(false, {}, [[Group, { on: true, bumps: 2 }]])
-      Assert.strictEquals(story.model, false)
+      assert.strictEqual(story.model, false)
     }))
 
   it.effect("collected gives the provider its reports, and sends its collects.onChange when they change", () =>
@@ -1105,12 +1104,12 @@ describe("optional providers, reports and onChange in a Story", () => {
         view: (dirty, h) => h.el("p", dirty.any ? "dirty" : "clean")
       })
       dirty.collected([false, true])
-      Assert.strictEquals(Locator.textOf(dirty.root), "dirty")
+      assert.strictEqual(Locator.textOf(dirty.root), "dirty")
       const scene = yield* Scene.make(Group, {}, {
         view: (group, h) => h.el("p", group.on ? "on" : "off")
       })
       scene.collected([false, true])
-      Assert.strictEquals(Locator.textOf(scene.root), "on")
+      assert.strictEqual(Locator.textOf(scene.root), "on")
     }))
 })
 
@@ -1183,14 +1182,14 @@ describe("a component that reads its own kind", () => {
       const root = yield* TestHost.mount(Nests, {})
       yield* TestHost.settle
       const labels = () => root.all(Locator.tag("span")).map(Locator.textOf)
-      Assert.equals(labels(), [
+      assert.deepStrictEqual(labels(), [
         "a outer 2",
         "b nested 1",
         "c nested 0"
       ])
       root.send(Toggle.Toggled())
       yield* TestHost.settle
-      Assert.equals(labels(), [
+      assert.deepStrictEqual(labels(), [
         "a outer 1",
         "b nested 0",
         "c nested 0"
@@ -1222,7 +1221,7 @@ describe("a component that reads its own kind", () => {
       yield* TestHost.settle
       root.send(Toggle.Toggled())
       yield* TestHost.settle
-      Assert.equals(root.all(Locator.tag("span")).map(Locator.textOf), [
+      assert.deepStrictEqual(root.all(Locator.tag("span")).map(Locator.textOf), [
         "a outer 2",
         "b nested 1",
         "c nested 0"
@@ -1231,7 +1230,7 @@ describe("a component that reads its own kind", () => {
 
   it.effect("in a scene and a story, reads only what was given: never its own value", () =>
     Effect.gen(function*() {
-      Assert.equals(
+      assert.deepStrictEqual(
         Story.parts(Nest, { model: 0, props: { open: true } }),
         { nested: false, below: 0 }
       )
@@ -1289,15 +1288,15 @@ describe("a component that reads its own kind", () => {
       yield* TestHost.settle
       Locator.fire(root.get(Locator.text("inner 0", { exact: true })), "click")
       yield* TestHost.settle
-      Assert.strictEquals(root.text(), "outer 1inner 0")
+      assert.strictEqual(root.text(), "outer 1inner 0")
       const dropped = root.log().filter((
         entry
       ): entry is MessageLog.SendDropped => entry._tag === "SendDropped")
-      Assert.equals(dropped.map((entry) => entry.owner), ["Menu"])
+      assert.deepStrictEqual(dropped.map((entry) => entry.owner), ["Menu"])
       const [sent] = updatesAt(root.log(), "/Menus/Menu[outer]/Menu[inner]")
-      Assert.strictEquals(sent.sends[0].owner, Menu)
+      assert.strictEqual(sent.sends[0].owner, Menu)
       const [received] = updatesAt(root.log(), "/Menus/Menu[outer]")
-      Assert.equals(received.source, {
+      assert.deepStrictEqual(received.source, {
         _tag: "Send",
         path: "/Menus/Menu[outer]/Menu[inner]",
         seq: sent.seq
@@ -1312,10 +1311,10 @@ describe("a component that reads its own kind", () => {
       })
     const alone = scene()
     alone.click("pick")
-    Assert.equals(alone.current.sent, [])
+    assert.deepStrictEqual(alone.current.sent, [])
     const nested = scene().shared(Menu, 0)
     nested.click("pick")
-    Assert.strictEquals(nested.sent(Menu, MenuMessage.Picked()).current.sent.length, 0)
+    assert.lengthOf(nested.sent(Menu, MenuMessage.Picked()).current.sent, 0)
   })
 
   const Renamed = UiSchema.TaggedEnum({ Renamed: {} })
@@ -1392,11 +1391,11 @@ describe("a component that reads its own kind", () => {
           const root = yield* TestHost.mount(Paths, { follow })
           yield* TestHost.settle
           const path = () => Locator.textOf(root.get(Locator.tag("span")))
-          Assert.strictEquals(path(), "/a/b")
+          assert.strictEqual(path(), "/a/b")
           click(root, "rename")
           yield* TestHost.settle
-          Assert.strictEquals(path(), renamed)
-          Assert.equals(
+          assert.strictEqual(path(), renamed)
+          assert.deepStrictEqual(
             updatesAt(root.log(), "/Paths/Path[outer]/Path[inner]/Where[]").map(
               (
                 entry
@@ -1439,25 +1438,25 @@ describe("a component that reads its own kind", () => {
 
   it("rejects a read of its own kind that isn't optional, or in a component that shares nothing", () => {
     const self = { provider: "self", optional: true } as const
-    Assert.match(
-      Assert.throws(() =>
+    assert.throws(
+      () =>
         Component.define({
           name: "Bare",
           model: Schema.Null,
           message: Schema.Never,
           reads: { parent: self } as any
-        }), Error).message,
+        }),
       /Bare reads its own kind under parent, so it must share state: add shares/
     )
-    Assert.match(
-      Assert.throws(() =>
+    assert.throws(
+      () =>
         Component.define({
           name: "Required",
           model: Schema.Null,
           message: Schema.Never,
           shares: () => null,
           reads: { parent: { provider: "self" } } as any
-        }), Error).message,
+        }),
       /Required reads its own kind under parent, and the outermost one has none above it: add optional: true/
     )
   })
@@ -1510,7 +1509,7 @@ describe("shared keys", () => {
       })
       const root = yield* TestHost.mount(Page, {})
       yield* TestHost.settle
-      Assert.equals(
+      assert.deepStrictEqual(
         root.all(Locator.tag("span")).map(Locator.textOf),
         ["alone", "live"]
       )

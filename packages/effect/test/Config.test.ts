@@ -1,4 +1,4 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import {
   ByteSize,
   Cause,
@@ -15,7 +15,6 @@ import {
   SchemaIssue,
   SchemaTransformation
 } from "effect"
-import { Assert } from "effect/testing"
 import { vi } from "vitest"
 import type * as ConfigProviderModule from "../src/ConfigProvider.ts"
 import { withIgnoredProperties } from "./utils/structFields.ts"
@@ -25,7 +24,7 @@ async function assertSuccess<T>(config: Config.Config<T>, provider: ConfigProvid
     Effect.result,
     Effect.runPromise
   )
-  Assert.equals(r, Result.succeed(expected))
+  assert.deepStrictEqual(r, Result.succeed(expected))
 }
 
 async function assertFailure<T>(config: Config.Config<T>, provider: ConfigProvider.ConfigProvider, message: string) {
@@ -34,7 +33,7 @@ async function assertFailure<T>(config: Config.Config<T>, provider: ConfigProvid
     Effect.result,
     Effect.runPromise
   )
-  Assert.equals(r, Result.fail(message))
+  assert.deepStrictEqual(r, Result.fail(message))
 }
 
 describe("Config", () => {
@@ -44,9 +43,9 @@ describe("Config", () => {
       Object.assign(error, { cause: Object.create(null) })
 
       const expected = `SchemaError(Expected string\n  at ["PORT"])`
-      Assert.strictEquals(error.message, expected)
-      Assert.strictEquals(error.toString(), `ConfigError(${expected})`)
-      Assert.notContains(Object.keys(error), "message")
+      assert.strictEqual(error.message, expected)
+      assert.strictEqual(error.toString(), `ConfigError(${expected})`)
+      assert.notInclude(Object.keys(error), "message")
     }))
 
   it("recognizes SourceError defects from a reloaded module copy", async () => {
@@ -55,7 +54,7 @@ describe("Config", () => {
       "../src/ConfigProvider.ts"
     )
     const sourceError = new ForeignConfigProvider.SourceError({ message: "source unavailable" })
-    Assert.isFalse(sourceError instanceof ConfigProvider.SourceError)
+    assert.isFalse(sourceError instanceof ConfigProvider.SourceError)
 
     const provider = ConfigProvider.make(() => Effect.die(sourceError))
     const error = await Config.String("value").parse(provider).pipe(
@@ -63,7 +62,7 @@ describe("Config", () => {
       Effect.runPromise
     )
 
-    Assert.strictEquals(error.cause, sourceError)
+    assert.strictEqual(error.cause, sourceError)
   })
 
   it.effect("uses the current ConfigProvider when yielded as an Effect", () =>
@@ -74,7 +73,7 @@ describe("Config", () => {
         ConfigProvider.layer(provider)
       )
 
-      Assert.equals(result, { STRING: "value" })
+      assert.deepStrictEqual(result, { STRING: "value" })
     }))
 
   it.effect("preserves provider defects at the root and in nested fields", () =>
@@ -98,8 +97,8 @@ describe("Config", () => {
         )
         const result = yield* config.parse(provider).pipe(Effect.catchDefect(Effect.succeed))
 
-        Assert.strictEquals(result, defect)
-        Assert.strictEquals(recovered, false)
+        assert.strictEqual(result, defect)
+        assert.strictEqual(recovered, false)
       }
     }))
 
@@ -112,7 +111,7 @@ describe("Config", () => {
         Config.String("value").pipe(Config.orElse(() => Config.succeed("fallback"))).parse(provider)
       )
 
-      Assert.equals(
+      assert.deepStrictEqual(
         exit,
         Exit.failCause(Cause.combine(Cause.fail(new Config.ConfigError(sourceError)), Cause.die(cleanup)))
       )
@@ -123,7 +122,7 @@ describe("Config", () => {
     const provider = ConfigProvider.make(() => Effect.failCause(cause))
     const exit = await Effect.runPromiseExit(Config.String("value").parse(provider))
 
-    Assert.equals(exit, Exit.failCause(cause))
+    assert.deepStrictEqual(exit, Exit.failCause(cause))
   })
 
   describe("constructors", () => {
@@ -487,7 +486,7 @@ describe("Config", () => {
               config.parse(provider).pipe(Effect.mapError((error) => error.cause.message), Effect.result)
 
             for (const wrap of wrappers) {
-              Assert.equals(yield* parse(wrap(chained)), yield* parse(wrap(mapped)))
+              assert.deepStrictEqual(yield* parse(wrap(chained)), yield* parse(wrap(mapped)))
             }
           }
         }))
@@ -510,12 +509,12 @@ describe("Config", () => {
               hosts: { prodHost: "service-prod", devHost: "service-dev" }
             }
           })
-          Assert.strictEquals(yield* config.parse(provider), "service-prod")
+          assert.strictEqual(yield* config.parse(provider), "service-prod")
 
           const missing = ConfigProvider.fromUnknown({ ...root, service: { port: 80 } })
           const error = yield* config.parse(missing).pipe(Effect.flip)
-          Assert.strictEquals(error.cause.message, `Expected string\n  at ["service"]["hosts"]["prodHost"]`)
-          Assert.equals(yield* config.pipe(Config.option).parse(missing), Option.none())
+          assert.strictEqual(error.cause.message, `Expected string\n  at ["service"]["hosts"]["prodHost"]`)
+          assert.deepStrictEqual(yield* config.pipe(Config.option).parse(missing), Option.none())
         }))
     })
 
@@ -546,17 +545,17 @@ describe("Config", () => {
           })
         ).parse(provider)
 
-        Assert.strictEquals(mapCalls, 0)
-        Assert.strictEquals(mapOrFailCalls, 0)
-        Assert.strictEquals(orElseCalls, 0)
+        assert.strictEqual(mapCalls, 0)
+        assert.strictEqual(mapOrFailCalls, 0)
+        assert.strictEqual(orElseCalls, 0)
 
         yield* mapped
         yield* mappedOrFailed
         yield* recovered
 
-        Assert.strictEquals(mapCalls, 1)
-        Assert.strictEquals(mapOrFailCalls, 1)
-        Assert.strictEquals(orElseCalls, 1)
+        assert.strictEqual(mapCalls, 1)
+        assert.strictEqual(mapOrFailCalls, 1)
+        assert.strictEqual(orElseCalls, 1)
       }))
 
     describe("all", () => {
@@ -569,21 +568,21 @@ describe("Config", () => {
             [key]: Config.Number("count")
           }))
 
-          Assert.equals(yield* config.parse(provider), { name: "value", [key]: 1 })
-          Assert.equals(
+          assert.deepStrictEqual(yield* config.parse(provider), { name: "value", [key]: 1 })
+          assert.deepStrictEqual(
             yield* Config.all({ [key]: Config.String("missing") }).pipe(Config.option).parse(provider),
             Option.none()
           )
           const failure = yield* Config.all({ [key]: Config.Number("name") }).parse(provider).pipe(Effect.result)
-          Assert.isFailure(failure)
+          assert.isTrue(Result.isFailure(failure))
         }))
 
       it.effect("resolves empty groups without using a default", () =>
         Effect.gen(function*() {
           const provider = ConfigProvider.fromUnknown({})
-          Assert.equals(yield* Config.all([]).pipe(Config.withDefault("fallback")).parse(provider), [])
-          Assert.equals(yield* Config.all({}).pipe(Config.withDefault("fallback")).parse(provider), {})
-          Assert.equals(
+          assert.deepStrictEqual(yield* Config.all([]).pipe(Config.withDefault("fallback")).parse(provider), [])
+          assert.deepStrictEqual(yield* Config.all({}).pipe(Config.withDefault("fallback")).parse(provider), {})
+          assert.deepStrictEqual(
             yield* Config.all(new Set<Config.Config<string>>()).pipe(Config.withDefault("fallback")).parse(provider),
             []
           )
@@ -598,7 +597,7 @@ describe("Config", () => {
             Config.succeed(value).pipe(Config.mapEffect(Effect.succeed))
           ]).pipe(Config.option)
 
-          Assert.equals(
+          assert.deepStrictEqual(
             yield* config.parse(ConfigProvider.fromUnknown({})),
             Option.some([value, value, value])
           )
@@ -611,8 +610,8 @@ describe("Config", () => {
             constructor: Config.succeed(undefined)
           }).parse(ConfigProvider.fromUnknown({}))
 
-          Assert.equals(result, { ["__proto__"]: "value", constructor: undefined })
-          Assert.strictEquals(Object.getPrototypeOf(result), Object.prototype)
+          assert.deepStrictEqual(result, { ["__proto__"]: "value", constructor: undefined })
+          assert.strictEqual(Object.getPrototypeOf(result), Object.prototype)
         }))
 
       it("combines tuple inputs and preserves positions", async () => {
@@ -902,7 +901,7 @@ Expected "Infinity" | "-Infinity" | "NaN"
         Effect.gen(function*() {
           const config = Config.schema(Schema.UndefinedOr(Schema.String), "a").pipe(Config.option)
 
-          Assert.equals(
+          assert.deepStrictEqual(
             yield* config.parse(ConfigProvider.fromUnknown({})),
             Option.some(undefined)
           )
@@ -972,11 +971,11 @@ Expected "Infinity" | "-Infinity" | "NaN"
             const fallback = { optional: "fallback", required: "fallback" }
             const provider = ConfigProvider.fromUnknown({})
 
-            Assert.equals(
+            assert.deepStrictEqual(
               yield* config.pipe(Config.withDefault(fallback)).parse(provider),
               fallback
             )
-            Assert.equals(
+            assert.deepStrictEqual(
               yield* config.pipe(Config.option).parse(provider),
               Option.none()
             )
@@ -1017,7 +1016,7 @@ Expected "Infinity" | "-Infinity" | "NaN"
               (config) => config.parse(provider),
               Effect.flip
             )
-            Assert.ok(error instanceof Config.ConfigError)
+            assert.ok(error instanceof Config.ConfigError)
           }
         }))
 
@@ -1029,15 +1028,15 @@ Expected "Infinity" | "-Infinity" | "NaN"
             defaulted: Config.Int("defaulted").pipe(Config.withDefault(1))
           }).pipe(Config.withDefault(fallback))
 
-          Assert.equals(
+          assert.deepStrictEqual(
             yield* config.parse(ConfigProvider.fromUnknown({})),
             fallback
           )
-          Assert.equals(
+          assert.deepStrictEqual(
             yield* config.parse(ConfigProvider.fromUnknown({ required: "value" })),
             { required: "value", defaulted: 1 }
           )
-          Assert.equals(
+          assert.deepStrictEqual(
             yield* config.parse(ConfigProvider.fromUnknown({ defaulted: "2" })),
             fallback
           )
@@ -1054,12 +1053,12 @@ Expected "Infinity" | "-Infinity" | "NaN"
             for (const config of [Config.all(children), Config.all(new Set(children))]) {
               for (const input of [{}, { port: "80" }, { host: "localhost" }]) {
                 const provider = ConfigProvider.fromUnknown(input)
-                Assert.strictEquals(yield* config.pipe(Config.withDefault("default")).parse(provider), "default")
-                Assert.equals(yield* config.pipe(Config.option).parse(provider), Option.none())
+                assert.strictEqual(yield* config.pipe(Config.withDefault("default")).parse(provider), "default")
+                assert.deepStrictEqual(yield* config.pipe(Config.option).parse(provider), Option.none())
               }
 
               const missing = yield* config.parse(ConfigProvider.fromUnknown({ port: "80" })).pipe(Effect.flip)
-              Assert.strictEquals(missing.cause.message, `Expected string\n  at ["host"]`)
+              assert.strictEqual(missing.cause.message, `Expected string\n  at ["host"]`)
 
               const invalid = ConfigProvider.fromUnknown({ port: "invalid" })
               const wrappers: Array<Config.Config<unknown>> = [
@@ -1068,10 +1067,7 @@ Expected "Infinity" | "-Infinity" | "NaN"
               ]
               for (const wrapped of wrappers) {
                 const error = yield* wrapped.parse(invalid).pipe(Effect.flip)
-                Assert.strictEquals(
-                  error.cause.message,
-                  `Expected a string representing a finite number\n  at ["port"]`
-                )
+                assert.strictEqual(error.cause.message, `Expected a string representing a finite number\n  at ["port"]`)
               }
             }
           }
@@ -1093,7 +1089,7 @@ Expected "Infinity" | "-Infinity" | "NaN"
           for (const config of configs) {
             for (const wrapped of [config.pipe(Config.withDefault("default")), config.pipe(Config.option)]) {
               const error = yield* wrapped.parse(provider).pipe(Effect.flip)
-              Assert.strictEquals(error.cause, sourceError)
+              assert.strictEqual(error.cause, sourceError)
             }
           }
         }))
@@ -1109,11 +1105,11 @@ Expected "Infinity" | "-Infinity" | "NaN"
           const provider = ConfigProvider.fromUnknown({ name: "app", database: { host: "db.internal" } })
           const fallback = { name: "default", database: { host: "localhost", port: 5432 } }
 
-          Assert.equals(yield* config.pipe(Config.withDefault(fallback)).parse(provider), fallback)
-          Assert.equals(yield* config.pipe(Config.option).parse(provider), Option.none())
+          assert.deepStrictEqual(yield* config.pipe(Config.withDefault(fallback)).parse(provider), fallback)
+          assert.deepStrictEqual(yield* config.pipe(Config.option).parse(provider), Option.none())
 
           const error = yield* config.parse(provider).pipe(Effect.flip)
-          Assert.strictEquals(error.cause.message, `Expected string\n  at ["database"]["port"]`)
+          assert.strictEqual(error.cause.message, `Expected string\n  at ["database"]["port"]`)
         }))
 
       it.effect("treats mapped, effectfully mapped, and constant siblings alike", () =>
@@ -1128,8 +1124,8 @@ Expected "Infinity" | "-Infinity" | "NaN"
             ]
           ) {
             const config = Config.all({ port, host: Config.String("host") })
-            Assert.equals(yield* config.pipe(Config.withDefault(fallback)).parse(provider), fallback)
-            Assert.equals(yield* config.pipe(Config.option).parse(provider), Option.none())
+            assert.deepStrictEqual(yield* config.pipe(Config.withDefault(fallback)).parse(provider), fallback)
+            assert.deepStrictEqual(yield* config.pipe(Config.option).parse(provider), Option.none())
           }
         }))
 
@@ -1141,11 +1137,11 @@ Expected "Infinity" | "-Infinity" | "NaN"
             required: Config.String("required")
           }).pipe(Config.withDefault(fallback))
 
-          Assert.equals(
+          assert.deepStrictEqual(
             yield* config.parse(ConfigProvider.fromUnknown({ recovered: "invalid" })),
             fallback
           )
-          Assert.equals(
+          assert.deepStrictEqual(
             yield* config.parse(ConfigProvider.fromUnknown({ recovered: "invalid", required: "value" })),
             { recovered: 1, required: "value" }
           )
@@ -1159,7 +1155,7 @@ Expected "Infinity" | "-Infinity" | "NaN"
             required: Config.String("required")
           }).pipe(Config.withDefault(fallback))
 
-          Assert.equals(
+          assert.deepStrictEqual(
             yield* config.parse(ConfigProvider.fromUnknown({})),
             fallback
           )
@@ -1172,11 +1168,11 @@ Expected "Infinity" | "-Infinity" | "NaN"
           )
           const provider = ConfigProvider.fromUnknown({ primary: "invalid" })
 
-          Assert.strictEquals(
+          assert.strictEqual(
             yield* config.pipe(Config.withDefault("default")).parse(provider),
             "default"
           )
-          Assert.equals(
+          assert.deepStrictEqual(
             yield* config.pipe(Config.option).parse(provider),
             Option.none()
           )
@@ -1188,11 +1184,11 @@ Expected "Infinity" | "-Infinity" | "NaN"
             Config.orElse(() => Config.Int("fallback")),
             Config.nested("service")
           )
-          Assert.strictEquals(
+          assert.strictEqual(
             yield* config.parse(ConfigProvider.fromUnknown({ service: { primary: "invalid", fallback: "80" } })),
             80
           )
-          Assert.strictEquals(
+          assert.strictEqual(
             yield* config.pipe(Config.withDefault(3000)).parse(
               ConfigProvider.fromUnknown({ service: { primary: "invalid" }, fallback: "80" })
             ),
@@ -1206,7 +1202,7 @@ Expected "Infinity" | "-Infinity" | "NaN"
           ]
           for (const wrapped of wrappers) {
             const error = yield* wrapped.parse(invalid).pipe(Effect.flip)
-            Assert.strictEquals(error.cause.message, `Expected an integer\n  at ["service"]["fallback"]`)
+            assert.strictEqual(error.cause.message, `Expected an integer\n  at ["service"]["fallback"]`)
           }
         }))
 
@@ -1225,7 +1221,7 @@ Expected "Infinity" | "-Infinity" | "NaN"
           ]
           for (const wrapped of wrappers) {
             const error = yield* wrapped.parse(provider).pipe(Effect.flip)
-            Assert.strictEquals(error.cause, sourceError)
+            assert.strictEqual(error.cause, sourceError)
           }
         }))
 
@@ -1243,7 +1239,7 @@ Expected "Infinity" | "-Infinity" | "NaN"
             required: Config.String("required")
           }).pipe(Config.withDefault(fallback))
 
-          Assert.equals(
+          assert.deepStrictEqual(
             yield* config.parse(ConfigProvider.fromUnknown({ recovered: "value" })),
             fallback
           )
@@ -1268,7 +1264,7 @@ Expected "Infinity" | "-Infinity" | "NaN"
             required: Config.String("required")
           }).pipe(Config.withDefault(fallback))
 
-          Assert.equals(
+          assert.deepStrictEqual(
             yield* config.parse(provider),
             fallback
           )
@@ -1295,7 +1291,7 @@ Expected "Infinity" | "-Infinity" | "NaN"
             required: Config.String("required")
           }).pipe(Config.withDefault(fallback))
 
-          Assert.equals(
+          assert.deepStrictEqual(
             yield* config.parse(provider),
             fallback
           )
@@ -1315,7 +1311,7 @@ Expected "Infinity" | "-Infinity" | "NaN"
             required: Config.String("required")
           }).pipe(Config.withDefault(fallback))
 
-          Assert.equals(
+          assert.deepStrictEqual(
             yield* config.parse(provider),
             fallback
           )
@@ -1332,11 +1328,11 @@ Expected "Infinity" | "-Infinity" | "NaN"
           )
           const config = Config.String("value")
 
-          Assert.strictEquals(
+          assert.strictEqual(
             yield* config.pipe(Config.withDefault("default")).parse(provider),
             "default"
           )
-          Assert.equals(
+          assert.deepStrictEqual(
             yield* config.pipe(Config.option).parse(provider),
             Option.none()
           )
@@ -1350,13 +1346,13 @@ Expected "Infinity" | "-Infinity" | "NaN"
           )
           const array = Config.schema(Schema.Array(Schema.String), "value")
 
-          Assert.equals(
+          assert.deepStrictEqual(
             yield* struct.pipe(Config.withDefault({ value: "default" })).parse(
               ConfigProvider.fromUnknown({ value: [] })
             ),
             { value: "default" }
           )
-          Assert.equals(
+          assert.deepStrictEqual(
             yield* array.pipe(Config.option).parse(
               ConfigProvider.fromUnknown({ value: {} })
             ),
@@ -1374,7 +1370,7 @@ Expected "Infinity" | "-Infinity" | "NaN"
             Effect.flip
           )
 
-          Assert.strictEquals(error.cause, cause)
+          assert.strictEqual(error.cause, cause)
         }))
 
       it.effect("rejects present containers with incompatible shapes", () =>
@@ -1383,13 +1379,13 @@ Expected "Infinity" | "-Infinity" | "NaN"
             Schema.Struct({ value: Schema.optionalKey(Schema.String) }),
             "value"
           ).parse(ConfigProvider.fromUnknown({ value: [] })).pipe(Effect.flip)
-          Assert.ok(wrongStruct instanceof Config.ConfigError)
+          assert.ok(wrongStruct instanceof Config.ConfigError)
 
           const wrongArray = yield* Config.schema(
             Schema.Array(Schema.String),
             "value"
           ).parse(ConfigProvider.fromUnknown({ value: {} })).pipe(Effect.flip)
-          Assert.ok(wrongArray instanceof Config.ConfigError)
+          assert.ok(wrongArray instanceof Config.ConfigError)
         }))
     })
 
@@ -1849,13 +1845,13 @@ Expected "Infinity" | "-Infinity" | "NaN"
 
         it.effect("loads the encoded shape when it differs from the decoded shape", () =>
           Effect.gen(function*() {
-            Assert.equals(
+            assert.deepStrictEqual(
               yield* Config.schema(scalarToStruct, "config").parse(
                 ConfigProvider.fromUnknown({ config: "value" })
               ),
               { value: "value" }
             )
-            Assert.strictEquals(
+            assert.strictEqual(
               yield* Config.schema(structToScalar, "config").parse(
                 ConfigProvider.fromUnknown({ config: { value: "value" } })
               ),
@@ -1873,7 +1869,7 @@ Expected "Infinity" | "-Infinity" | "NaN"
               })
             )
 
-            Assert.equals(
+            assert.deepStrictEqual(
               yield* config.parse(
                 ConfigProvider.fromUnknown({
                   fromScalar: "one",
@@ -1896,11 +1892,11 @@ Expected "Infinity" | "-Infinity" | "NaN"
               "config"
             )
 
-            Assert.equals(
+            assert.deepStrictEqual(
               yield* config.parse(ConfigProvider.fromUnknown({ config: "scalar" })),
               { value: "scalar" }
             )
-            Assert.strictEquals(
+            assert.strictEqual(
               yield* config.parse(
                 ConfigProvider.fromUnknown({ config: { value: "struct" } })
               ),
@@ -1928,7 +1924,7 @@ Expected "Infinity" | "-Infinity" | "NaN"
             )
             const provider = ConfigProvider.orElse(primary, fallback)
 
-            Assert.equals(
+            assert.deepStrictEqual(
               yield* Config.schema(Schema.Struct({ host: Schema.String })).parse(provider),
               { host: "localhost" }
             )
@@ -1947,7 +1943,7 @@ Expected "Infinity" | "-Infinity" | "NaN"
               return Effect.fail(sourceError)
             })
 
-            Assert.equals(
+            assert.deepStrictEqual(
               yield* Config.schema(Schema.Struct({ wanted: Schema.String })).parse(provider),
               { wanted: "value" }
             )
@@ -1966,7 +1962,7 @@ Expected "Infinity" | "-Infinity" | "NaN"
               return Effect.fail(sourceError)
             })
 
-            Assert.equals(
+            assert.deepStrictEqual(
               yield* Config.schema(Schema.Record(Schema.Literal("wanted"), Schema.String)).parse(provider),
               { wanted: "value" }
             )
@@ -1980,7 +1976,7 @@ Expected "Infinity" | "-Infinity" | "NaN"
               }
             })
 
-            Assert.equals(
+            assert.deepStrictEqual(
               yield* Config.Record(Schema.String, Schema.Finite, "values").parse(provider),
               { first: 1, second: 2 }
             )
@@ -2001,7 +1997,7 @@ Expected "Infinity" | "-Infinity" | "NaN"
               )
             })
 
-            Assert.equals(
+            assert.deepStrictEqual(
               yield* Config.schema(Schema.Array(Schema.UndefinedOr(Schema.String))).parse(provider),
               ["value", undefined]
             )
@@ -2016,11 +2012,11 @@ Expected "Infinity" | "-Infinity" | "NaN"
               }
             })
 
-            Assert.equals(
+            assert.deepStrictEqual(
               yield* Config.Array(Schema.Finite, "values").parse(provider),
               [1, 2]
             )
-            Assert.equals(
+            assert.deepStrictEqual(
               yield* Config.schema(Schema.Array(Schema.Finite), "values").parse(provider),
               [3]
             )
@@ -2028,11 +2024,11 @@ Expected "Infinity" | "-Infinity" | "NaN"
 
         it.effect("supports options with and without a path", () =>
           Effect.gen(function*() {
-            Assert.equals(
+            assert.deepStrictEqual(
               yield* Config.Array(Schema.Finite, { separator: ";" }).parse(ConfigProvider.fromUnknown("1;2")),
               [1, 2]
             )
-            Assert.equals(
+            assert.deepStrictEqual(
               yield* Config.Array(Schema.Finite, "values", { separator: ";" }).parse(
                 ConfigProvider.fromUnknown({ values: "1;2" })
               ),
@@ -2052,30 +2048,30 @@ Expected "Infinity" | "-Infinity" | "NaN"
 
         for (const [name, schema] of unsupported) {
           it(`rejects Schema.${name}`, () => {
-            Assert.match(
-              Assert.throws(() => Config.schema(schema), Error).message,
+            assert.throws(
+              () => Config.schema(schema),
               /Config\.schema does not support opaque StringTree encodings/
             )
           })
         }
 
         it("rejects opaque shapes nested in objects", () => {
-          Assert.match(
-            Assert.throws(() => Config.schema(Schema.Struct({ value: Schema.Unknown })), Error).message,
+          assert.throws(
+            () => Config.schema(Schema.Struct({ value: Schema.Unknown })),
             /Config\.schema does not support opaque StringTree encodings/
           )
         })
 
         it("rejects opaque union members", () => {
-          Assert.match(
-            Assert.throws(() => Config.schema(Schema.Union([Schema.String, Schema.Unknown])), Error).message,
+          assert.throws(
+            () => Config.schema(Schema.Union([Schema.String, Schema.Unknown])),
             /Config\.schema does not support opaque StringTree encodings/
           )
         })
 
         it("rejects opaque shapes behind suspensions", () => {
-          Assert.match(
-            Assert.throws(() => Config.schema(Schema.suspend(() => Schema.Unknown)), Error).message,
+          assert.throws(
+            () => Config.schema(Schema.suspend(() => Schema.Unknown)),
             /Config\.schema does not support opaque StringTree encodings/
           )
         })
@@ -2085,7 +2081,7 @@ Expected "Infinity" | "-Infinity" | "NaN"
             const provider = ConfigProvider.fromUnknown({ value: "https://example.com" })
             const value = yield* Config.schema(Schema.URL, "value").parse(provider)
 
-            Assert.strictEquals(value.href, "https://example.com/")
+            assert.strictEqual(value.href, "https://example.com/")
           }))
 
         it.effect("supports arbitrary JSON encoded in a scalar string", () =>
@@ -2093,7 +2089,7 @@ Expected "Infinity" | "-Infinity" | "NaN"
             const provider = ConfigProvider.fromUnknown({ value: `{"nested":[1,true]}` })
             const value = yield* Config.schema(Schema.fromJsonString(Schema.Json), "value").parse(provider)
 
-            Assert.equals(value, { nested: [1, true] })
+            assert.deepStrictEqual(value, { nested: [1, true] })
           }))
       })
 
@@ -2180,7 +2176,7 @@ Expected "Infinity" | "-Infinity" | "NaN"
               }
             })
 
-            Assert.equals(
+            assert.deepStrictEqual(
               yield* config.parse(provider),
               { selected: undefined, required: "default" }
             )
@@ -2202,7 +2198,7 @@ Expected "Infinity" | "-Infinity" | "NaN"
               ConfigProvider.fromUnknown({ value: "scalar" })
             ).pipe(Effect.flip)
 
-            Assert.strictEquals(
+            assert.strictEqual(
               error.cause.message,
               `union check failed
   at ["value"]`
@@ -2227,7 +2223,7 @@ Expected "Infinity" | "-Infinity" | "NaN"
             )
 
             const error = yield* config.parse(provider).pipe(Effect.flip)
-            Assert.strictEquals(error.cause, sourceError)
+            assert.strictEqual(error.cause, sourceError)
           }))
       })
     })

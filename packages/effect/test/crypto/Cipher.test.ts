@@ -1,11 +1,10 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import * as Cipher from "effect/crypto/Cipher"
 import * as Mac from "effect/crypto/Mac"
 import * as SecureRandom from "effect/crypto/SecureRandom"
 import * as Effect from "effect/Effect"
 import * as Hex from "effect/encoding/Hex"
 import * as Layer from "effect/Layer"
-import { Assert } from "effect/testing"
 import * as NodeCrypto from "node:crypto"
 import { assertReason, bytes, unreachable, view } from "../utils/crypto.ts"
 
@@ -59,8 +58,8 @@ describe("Cipher", () => {
   it.effect("isKey accepts Cipher keys and rejects Mac keys", () =>
     Effect.gen(function*() {
       const bytes = new Uint8Array(32)
-      Assert.isTrue(Cipher.isKey(yield* Cipher.key(Cipher.aes256Ctr, bytes)))
-      Assert.isFalse(Cipher.isKey(yield* Mac.key(Mac.hmacSha256, bytes)))
+      assert.isTrue(Cipher.isKey(yield* Cipher.key(Cipher.aes256Ctr, bytes)))
+      assert.isFalse(Cipher.isKey(yield* Mac.key(Mac.hmacSha256, bytes)))
     }))
 
   it.effect("encrypts and decrypts the published vectors", () =>
@@ -68,10 +67,10 @@ describe("Cipher", () => {
       const cipher = yield* Cipher.Cipher
       for (const [algorithm, keyHex, iv, expected] of vectors) {
         const key = yield* Cipher.key(algorithm, bytes(keyHex))
-        Assert.strictEquals(key.algorithm, algorithm)
+        assert.strictEqual(key.algorithm, algorithm)
         const options = { iv: view(bytes(iv)) }
-        Assert.strictEquals(Hex.encode(yield* cipher.encrypt(key, view(plaintext), options)), expected)
-        Assert.equals(yield* cipher.decrypt(key, view(bytes(expected)), options), plaintext)
+        assert.strictEqual(Hex.encode(yield* cipher.encrypt(key, view(plaintext), options)), expected)
+        assert.deepStrictEqual(yield* cipher.decrypt(key, view(bytes(expected)), options), plaintext)
       }
     }).pipe(Effect.provide(layer)))
 
@@ -85,7 +84,7 @@ describe("Cipher", () => {
       const data = new Uint8Array(48)
       const expected = NodeCrypto.createCipheriv("aes-128-ctr", keyBytes, iv).update(data)
       const key = yield* Cipher.key(Cipher.aes128Ctr, keyBytes)
-      Assert.strictEquals(Hex.encode(yield* cipher.encrypt(key, data, { iv })), Hex.encode(expected))
+      assert.strictEqual(Hex.encode(yield* cipher.encrypt(key, data, { iv })), Hex.encode(expected))
     }).pipe(Effect.provide(layer)))
 
   // Distinguishable padding and length failures would be a padding oracle.
@@ -104,17 +103,17 @@ describe("Cipher", () => {
         const cases = [badPadding, ciphertext.subarray(0, 79), ciphertext.subarray(0, 15), new Uint8Array()]
         for (const data of cases) {
           const error = yield* Effect.flip(cipher.decrypt(key, data, { iv }))
-          Assert.strictEquals(error.module, "Cipher")
+          assert.strictEqual(error.module, "Cipher")
           assertReason(error, "DecryptionFailed", "decrypt")
-          Assert.isUndefined(error.cause)
+          assert.isUndefined(error.cause)
           messages.add(error.message)
         }
       }
-      Assert.strictEquals(messages.size, 1)
+      assert.strictEqual(messages.size, 1)
 
       const ctr = yield* Cipher.key(Cipher.aes128Ctr, bytes(key128))
       for (const data of [bytes(vectors[2][3]), new Uint8Array(15)]) {
-        Assert.strictEquals((yield* cipher.decrypt(ctr, data, { iv })).length, data.length)
+        assert.strictEqual((yield* cipher.decrypt(ctr, data, { iv })).length, data.length)
       }
     }).pipe(Effect.provide(layer)))
 
@@ -150,8 +149,8 @@ describe("Cipher", () => {
       ]
       for (const [algorithm, length, wrongLengths] of cases) {
         const key = yield* cipher.generateKey(algorithm)
-        Assert.strictEquals(key.algorithm, algorithm)
-        Assert.equals(yield* Cipher.toBytes(key), new Uint8Array(length).fill(7))
+        assert.strictEqual(key.algorithm, algorithm)
+        assert.deepStrictEqual(yield* Cipher.toBytes(key), new Uint8Array(length).fill(7))
         for (const wrong of wrongLengths) {
           assertReason(yield* Effect.flip(Cipher.key(algorithm, new Uint8Array(wrong))), "InvalidKey", "key")
         }
@@ -161,7 +160,7 @@ describe("Cipher", () => {
       const byteKey = yield* Cipher.key(Cipher.aes256Cbc, new Uint8Array(32).fill(1))
       const iv = bytes(cbcIv)
       const encrypted = yield* cipher.encrypt(key, plaintext, { iv })
-      Assert.equals(yield* cipher.decrypt(byteKey, encrypted, { iv }), plaintext)
+      assert.deepStrictEqual(yield* cipher.decrypt(byteKey, encrypted, { iv }), plaintext)
       assertReason(yield* Effect.flip(Cipher.toBytes(key)), "NotExtractable", "toBytes")
 
       const mismatched = [

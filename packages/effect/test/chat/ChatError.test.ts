@@ -1,7 +1,6 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Duration, Effect, Schema } from "effect"
 import { ChatError } from "effect/chat"
-import { Assert } from "effect/testing"
 
 const cause = new Error("https://example.com/files/secret.txt")
 
@@ -22,7 +21,7 @@ const reasons: ReadonlyArray<ChatError.ChatErrorReason> = [
 
 describe("ChatError", () => {
   it("fixes the retry value per reason", () => {
-    Assert.equals(
+    assert.deepStrictEqual(
       reasons.map((reason) => reason.retry),
       [
         "retry",
@@ -47,25 +46,25 @@ describe("ChatError", () => {
       for (const reason of reasons) {
         const error = new ChatError.ChatError({ platform: "slack", op: "post", reason })
         const decoded = yield* Schema.decodeEffect(codec)(yield* Schema.encodeEffect(codec)(error))
-        Assert.strictEquals(decoded.reason._tag, reason._tag)
-        Assert.strictEquals(decoded.reason.detail, reason.detail)
-        Assert.strictEquals(decoded.retry, error.retry)
-        Assert.instanceOf(decoded.reason.cause, Error)
-        Assert.strictEquals((decoded.reason.cause as Error).message, cause.message)
+        assert.strictEqual(decoded.reason._tag, reason._tag)
+        assert.strictEqual(decoded.reason.detail, reason.detail)
+        assert.strictEqual(decoded.retry, error.retry)
+        assert.instanceOf(decoded.reason.cause, Error)
+        assert.strictEqual((decoded.reason.cause as Error).message, cause.message)
       }
     }))
 
   it("leaves cause out of toJSON and message", () => {
     for (const reason of reasons) {
       const error = new ChatError.ChatError({ platform: "slack", op: "post", reason })
-      Assert.notIncludes(JSON.stringify(error), "secret")
-      Assert.notIncludes(JSON.stringify(reason), "secret")
-      Assert.notIncludes(error.message, "secret")
+      assert.notInclude(JSON.stringify(error), "secret")
+      assert.notInclude(JSON.stringify(reason), "secret")
+      assert.notInclude(error.message, "secret")
     }
   })
 
   it("delegates retryAfter to the reason", () => {
     const error = new ChatError.ChatError({ platform: "slack", op: "post", reason: reasons[0] })
-    Assert.equals(error.retryAfter, Duration.seconds(3))
+    assert.deepStrictEqual(error.retryAfter, Duration.seconds(3))
   })
 })

@@ -1,6 +1,8 @@
+import { assert } from "@effect/vitest"
 import { type Schema, type SchemaAST, SchemaRepresentation } from "effect"
-import { Assert, TestSchema } from "effect/testing"
+import { TestSchema } from "effect/testing"
 import { describe, it } from "vitest"
+import { throws } from "../../utils/assert.ts"
 import { assertSchemas, makeModule } from "../../utils/schemaCodegen.ts"
 
 const makeCode = (runtime: string, Type: string): SchemaRepresentation.Code => ({ runtime, Type })
@@ -23,22 +25,22 @@ function assertCode(schemas: readonly [Schema.Top, ...Array<Schema.Top>], expect
 describe("SchemaRepresentation.fromJsonSchemaMultiDocument", () => {
   it("rejects open pattern scopes in roots and shared definitions", () => {
     const open = { type: "object", patternProperties: { "^a": { type: "number" } } } as const
-    Assert.strictEquals(
-      Assert.throws(() =>
+    throws(
+      () =>
         SchemaRepresentation.fromJsonSchemaMultiDocument({
           dialect: "draft-2020-12",
           schemas: [{ type: "string" }, { type: "array", items: open }],
           definitions: {}
-        }, { patterns: "apply" }), Error).message,
+        }, { patterns: "apply" }),
       `Cannot import open "patternProperties": unmatched keys cannot be typed correctly.\n  at ["schemas"][1]["items"]`
     )
-    Assert.strictEquals(
-      Assert.throws(() =>
+    throws(
+      () =>
         SchemaRepresentation.fromJsonSchemaMultiDocument({
           dialect: "draft-2020-12",
           schemas: [{ $ref: "#/$defs/Values" }, { type: "array", items: { $ref: "#/$defs/Values" } }],
           definitions: { Values: open }
-        }, { patterns: "apply" }), Error).message,
+        }, { patterns: "apply" }),
       `Cannot import open "patternProperties": unmatched keys cannot be typed correctly.\n  at ["definitions"]["Values"]`
     )
   })
@@ -111,8 +113,8 @@ describe("SchemaRepresentation.fromJsonSchemaMultiDocument", () => {
   })
 
   it("rejects a reference in a nested resource with its multi-root path", () => {
-    Assert.strictEquals(
-      Assert.throws(() =>
+    throws(
+      () =>
         SchemaRepresentation.fromJsonSchemaMultiDocument({
           dialect: "draft-2020-12",
           schemas: [
@@ -120,7 +122,7 @@ describe("SchemaRepresentation.fromJsonSchemaMultiDocument", () => {
             { type: "array", items: { $id: "child", $ref: "#/$defs/X" } }
           ],
           definitions: { X: { type: "string" } }
-        }), Error).message,
+        }),
       `Cannot resolve $ref under a nested "$id". Resolve or flatten it first.\n  at ["schemas"][1]["items"]["$ref"]`
     )
   })
@@ -134,8 +136,8 @@ describe("SchemaRepresentation.fromJsonSchemaMultiDocument", () => {
       }
     }
 
-    Assert.strictEquals(
-      Assert.throws(() => SchemaRepresentation.fromJsonSchemaMultiDocument(document), Error).message,
+    throws(
+      () => SchemaRepresentation.fromJsonSchemaMultiDocument(document),
       `Patterns may block validation and are disabled. Use patterns: "apply" for trusted schemas or "ignore" to discard them.\n  at ["definitions"]["A"]["pattern"]`
     )
 
@@ -154,18 +156,22 @@ describe("SchemaRepresentation.fromJsonSchemaMultiDocument", () => {
   it("preserves an onEnter exception by identity", () => {
     const cause = new Error("boom")
 
-    const error = Assert.throws(() =>
-      SchemaRepresentation.fromJsonSchemaMultiDocument({
-        dialect: "draft-2020-12",
-        schemas: [{ type: "string" }],
-        definitions: {}
-      }, {
-        onEnter: () => {
-          throw cause
-        }
-      })
+    throws(
+      () =>
+        SchemaRepresentation.fromJsonSchemaMultiDocument({
+          dialect: "draft-2020-12",
+          schemas: [{ type: "string" }],
+          definitions: {}
+        }, {
+          onEnter: () => {
+            throw cause
+          }
+        }),
+      (error: unknown) => {
+        assert.strictEqual(error, cause)
+        return undefined
+      }
     )
-    Assert.strictEquals(error, cause)
   })
 
   it("omits contentSchema when it contains a reference", () => {
@@ -283,20 +289,20 @@ describe("SchemaRepresentation.fromJsonSchemaMultiDocument", () => {
   })
 
   it("throws when a reference that must be resolved is missing", () => {
-    Assert.strictEquals(
-      Assert.throws(() =>
+    throws(
+      () =>
         SchemaRepresentation.fromJsonSchemaMultiDocument({
           dialect: "draft-2020-12",
           schemas: [{ $ref: "#/$defs/Missing", description: "resolve" }],
           definitions: {}
-        }), Error).message,
+        }),
       `Missing definition "Missing" for $ref "#/$defs/Missing".\n  at ["schemas"][0]["$ref"]`
     )
   })
 
   it("throws when resolving a circular alias chain", () => {
-    Assert.strictEquals(
-      Assert.throws(() =>
+    throws(
+      () =>
         SchemaRepresentation.fromJsonSchemaMultiDocument({
           dialect: "draft-2020-12",
           schemas: [{ $ref: "#/$defs/A", description: "resolve" }],
@@ -304,14 +310,14 @@ describe("SchemaRepresentation.fromJsonSchemaMultiDocument", () => {
             A: { $ref: "#/$defs/B" },
             B: { $ref: "#/$defs/A" }
           }
-        }), Error).message,
+        }),
       `Definition "A" is a circular alias.\n  at ["schemas"][0]["$ref"]`
     )
   })
 
   it("also validates circular aliases annotated through allOf", () => {
-    Assert.strictEquals(
-      Assert.throws(() =>
+    throws(
+      () =>
         SchemaRepresentation.fromJsonSchemaMultiDocument({
           dialect: "draft-2020-12",
           schemas: [{ allOf: [{ $ref: "#/$defs/A" }, { description: "resolve" }] }],
@@ -319,7 +325,7 @@ describe("SchemaRepresentation.fromJsonSchemaMultiDocument", () => {
             A: { $ref: "#/$defs/B" },
             B: { $ref: "#/$defs/A" }
           }
-        }), Error).message,
+        }),
       `Definition "A" is a circular alias.\n  at ["schemas"][0]["allOf"][0]["$ref"]`
     )
   })

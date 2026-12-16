@@ -1,10 +1,9 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import * as Ini from "effect/encoding/Ini"
-import { Assert } from "effect/testing"
 
 describe("Ini", () => {
   it("parses sections, arrays, and scalar values", () => {
-    Assert.equals(
+    assert.deepStrictEqual(
       Ini.parse(`
 enabled=true
 missing=null
@@ -30,7 +29,7 @@ size=10
   })
 
   it("supports quoted values, comments, and escaped section dots", () => {
-    Assert.equals(
+    assert.deepStrictEqual(
       Ini.parse(`
 plain=value ; comment
 quoted="value # retained"
@@ -48,14 +47,14 @@ key=yes
   })
 
   it("preserves a trailing backslash in unquoted values and section names", () => {
-    Assert.equals(
+    assert.deepStrictEqual(
       Ini.parse("only = \\\n[C:\\]\nkey = yes"),
       { only: "\\", "C:\\": { key: "yes" } }
     )
   })
 
   it("replaces scalar and array values with matching sections and merges repeated sections", () => {
-    Assert.equals(
+    assert.deepStrictEqual(
       Ini.parse(`
 a=1
 empty=1

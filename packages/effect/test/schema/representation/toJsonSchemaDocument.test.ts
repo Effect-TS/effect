@@ -1,12 +1,15 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { JsonSchema, Schema, SchemaAST, SchemaRepresentation } from "effect"
-import { Assert } from "effect/testing"
+import { throws } from "../../utils/assert.ts"
 
 function expectError(thunk: () => void, expected: string | Error): void {
   if (typeof expected === "string") {
-    Assert.strictEquals(Assert.throws(thunk, Error).message, expected)
+    throws(thunk, expected)
   } else {
-    Assert.strictEquals(Assert.throws(thunk), expected)
+    throws(thunk, (error: unknown) => {
+      assert.strictEqual(error, expected)
+      return undefined
+    })
   }
 }
 
@@ -52,24 +55,24 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
           $defs: { [key]: { type: "string" } }
         })
         const imported = SchemaRepresentation.fromJsonSchemaDocument(input)
-        Assert.isTrue(Schema.is(imported)("value"))
-        Assert.isFalse(Schema.is(imported)(1))
+        assert.strictEqual(Schema.is(imported)("value"), true)
+        assert.strictEqual(Schema.is(imported)(1), false)
 
         const output = SchemaRepresentation.toJsonSchemaDocument(
           SchemaRepresentation.toRepresentation(imported.ast)
         )
-        Assert.equals(Object.keys(output.definitions), [key])
+        assert.deepStrictEqual(Object.keys(output.definitions), [key])
         const restored = SchemaRepresentation.fromJsonSchemaDocument(output)
-        Assert.isTrue(Schema.is(restored)("value"))
-        Assert.isFalse(Schema.is(restored)(1))
-        Assert.strictEquals(output.schema.$ref, input.schema.$ref)
+        assert.strictEqual(Schema.is(restored)("value"), true)
+        assert.strictEqual(Schema.is(restored)(1), false)
+        assert.strictEqual(output.schema.$ref, input.schema.$ref)
       })
     }
   })
 
   describe("representation nodes", () => {
     it("compiles string content with another media type", () => {
-      Assert.equals(
+      assert.deepStrictEqual(
         compile({
           _tag: "String",
           checks: [],
@@ -114,19 +117,19 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
 
     for (const [tag, representation, expected] of keywords) {
       it(tag, () => {
-        Assert.equals(compile(representation), expected)
+        assert.deepStrictEqual(compile(representation), expected)
       })
     }
 
     it("local UniqueSymbol", () => {
-      Assert.equals(
+      assert.deepStrictEqual(
         compile({ _tag: "UniqueSymbol", symbol: Symbol("value"), checks: [] }),
         { not: {} }
       )
     })
 
     it("compiles Suspend", () => {
-      Assert.equals(
+      assert.deepStrictEqual(
         compile({
           _tag: "Suspend",
           thunk: StringRepresentation,
@@ -137,7 +140,7 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
     })
 
     it("compiles a bigint Literal", () => {
-      Assert.equals(
+      assert.deepStrictEqual(
         compile({
           _tag: "Literal",
           literal: 1n,
@@ -151,7 +154,7 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
     })
 
     it("compiles a string Literal", () => {
-      Assert.equals(
+      assert.deepStrictEqual(
         compile({
           _tag: "Literal",
           literal: "a",
@@ -165,11 +168,11 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
     })
 
     it("compiles an empty Enum", () => {
-      Assert.equals(compile({ _tag: "Enum", enums: [], checks: [] }), { not: {} })
+      assert.deepStrictEqual(compile({ _tag: "Enum", enums: [], checks: [] }), { not: {} })
     })
 
     it("compiles an Enum", () => {
-      Assert.equals(
+      assert.deepStrictEqual(
         compile({
           _tag: "Enum",
           enums: [
@@ -188,7 +191,7 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
     })
 
     it("compiles a TemplateLiteral", () => {
-      Assert.equals(
+      assert.deepStrictEqual(
         compile({
           _tag: "TemplateLiteral",
           parts: [
@@ -204,7 +207,7 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
 
   describe("arrays and objects", () => {
     it("compiles an empty Objects node as any non-null JSON value", () => {
-      Assert.equals(
+      assert.deepStrictEqual(
         compile({
           _tag: "Objects",
           propertySignatures: [],
@@ -216,7 +219,7 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
     })
 
     it("compiles optional tuple elements", () => {
-      Assert.equals(
+      assert.deepStrictEqual(
         compile({
           _tag: "Arrays",
           elements: [
@@ -241,7 +244,7 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
     })
 
     it("approximates multiple tuple rest elements", () => {
-      Assert.equals(
+      assert.deepStrictEqual(
         compile({
           _tag: "Arrays",
           elements: [],
@@ -271,7 +274,7 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
     })
 
     it("compiles a Never index-signature value as false", () => {
-      Assert.equals(
+      assert.deepStrictEqual(
         compile({
           _tag: "Objects",
           propertySignatures: [],
@@ -283,7 +286,7 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
     })
 
     it("removes an unconstrained index-signature value", () => {
-      Assert.equals(
+      assert.deepStrictEqual(
         compile({
           _tag: "Objects",
           propertySignatures: [],
@@ -297,7 +300,7 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
 
   describe("unions", () => {
     it("compacts a union of same-type literals", () => {
-      Assert.equals(
+      assert.deepStrictEqual(
         compile({
           _tag: "Union",
           types: [
@@ -312,7 +315,7 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
     })
 
     it("does not compact a union of mixed-type literals", () => {
-      Assert.equals(
+      assert.deepStrictEqual(
         compile({
           _tag: "Union",
           types: [
@@ -331,7 +334,7 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
 
   describe("annotations and checks", () => {
     it("emits every supported standard annotation", () => {
-      Assert.equals(
+      assert.deepStrictEqual(
         compile({
           _tag: "String",
           annotations: {
@@ -357,7 +360,7 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
     })
 
     it("uses a check fragment when the base JSON Schema is empty", () => {
-      Assert.equals(
+      assert.deepStrictEqual(
         compile({
           _tag: "Unknown",
           checks: [{
@@ -371,7 +374,7 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
     })
 
     it("appends a check to an existing allOf", () => {
-      Assert.equals(
+      assert.deepStrictEqual(
         compile({
           _tag: "BigInt",
           checks: [{
@@ -388,7 +391,7 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
     })
 
     it("lets a check refine number to integer", () => {
-      Assert.equals(
+      assert.deepStrictEqual(
         compile({
           _tag: "Number",
           checks: [{
@@ -402,7 +405,7 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
     })
 
     it("compiles a callback-free FilterGroup without ordinary annotations", () => {
-      Assert.equals(
+      assert.deepStrictEqual(
         compile({
           _tag: "String",
           checks: [{
@@ -421,7 +424,7 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
 
   describe("collection and union edge cases", () => {
     it("compiles tuple element annotations", () => {
-      Assert.equals(
+      assert.deepStrictEqual(
         compile({
           _tag: "Arrays",
           elements: [{
@@ -442,7 +445,7 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
     })
 
     it("omits minItems when every tuple element is optional", () => {
-      Assert.equals(
+      assert.deepStrictEqual(
         compile({
           _tag: "Arrays",
           elements: [{ type: StringRepresentation, isOptional: true }],
@@ -458,7 +461,7 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
     })
 
     it("compiles a constrained tuple rest", () => {
-      Assert.equals(
+      assert.deepStrictEqual(
         compile({
           _tag: "Arrays",
           elements: [],
@@ -470,7 +473,7 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
     })
 
     it("compiles property annotations", () => {
-      Assert.equals(
+      assert.deepStrictEqual(
         compile({
           _tag: "Objects",
           propertySignatures: [{
@@ -492,7 +495,7 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
     })
 
     it("compiles a single-member Union without compacting it", () => {
-      Assert.equals(
+      assert.deepStrictEqual(
         compile({
           _tag: "Union",
           types: [StringRepresentation],
@@ -512,7 +515,7 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
           annotations: { toJsonSchema: () => [{ minLength: 1 }, true] }
         }]
       }
-      Assert.equals(
+      assert.deepStrictEqual(
         compile({
           _tag: "Union",
           types: [approximate, { _tag: "Boolean", checks: [] }],
@@ -532,7 +535,7 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
         _tag: "String",
         checks: [{ _tag: "Filter", aborted: false }]
       }
-      Assert.equals(
+      assert.deepStrictEqual(
         compile({
           _tag: "Union",
           types: [{ _tag: "Arrays", elements: [], rest: [approximate], checks: [] }, NumberRepresentation],
@@ -562,7 +565,7 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
           annotations: { toJsonSchema: () => [{ minLength: 1 }, true] }
         }]
       }
-      Assert.equals(
+      assert.deepStrictEqual(
         compile({
           _tag: "Arrays",
           elements: [{
@@ -591,7 +594,7 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
     })
 
     it("keeps oneOf when every branch is exact", () => {
-      Assert.equals(
+      assert.deepStrictEqual(
         compile({
           _tag: "Union",
           types: [StringRepresentation, { _tag: "Boolean", checks: [] }],
@@ -603,7 +606,7 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
     })
 
     it("compiles a Number index-signature parameter", () => {
-      Assert.equals(
+      assert.deepStrictEqual(
         compile({
           _tag: "Objects",
           propertySignatures: [],
@@ -636,7 +639,7 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
     })
 
     it("compiles an empty union as Never", () => {
-      Assert.equals(
+      assert.deepStrictEqual(
         SchemaRepresentation.toJsonSchemaDocument({
           representation: EmptyUnionRepresentation,
           references: {}
@@ -646,7 +649,7 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
     })
 
     it("removes items when an empty tuple has an open rest", () => {
-      Assert.equals(
+      assert.deepStrictEqual(
         SchemaRepresentation.toJsonSchemaDocument({
           representation: {
             _tag: "Arrays",
@@ -674,19 +677,19 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
         Schema.Number.check(Schema.isInt(), dependent).ast
       )
 
-      Assert.equals(SchemaRepresentation.toJsonSchemaDocument(document).schema, {
+      assert.deepStrictEqual(SchemaRepresentation.toJsonSchemaDocument(document).schema, {
         type: "integer",
         minimum: 0,
         maximum: globalThis.Number.MAX_SAFE_INTEGER
       })
-      Assert.strictEquals(receivedType, "integer")
+      assert.strictEqual(receivedType, "integer")
     })
 
     it("omits isPattern flags that JSON Schema cannot represent", () => {
       const pattern = SchemaRepresentation.toJsonSchemaDocument(
         SchemaRepresentation.toRepresentation(Schema.String.check(Schema.isPattern(/^[a-z]+$/i)).ast)
       )
-      Assert.equals(pattern, {
+      assert.deepStrictEqual(pattern, {
         dialect: "draft-2020-12",
         schema: { type: "string" },
         definitions: {}
@@ -721,8 +724,8 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
         references: {}
       }
 
-      Assert.equals(SchemaRepresentation.toJsonSchemaDocument(document).schema, { type: "string" })
-      Assert.strictEquals(visits, 0)
+      assert.deepStrictEqual(SchemaRepresentation.toJsonSchemaDocument(document).schema, { type: "string" })
+      assert.strictEqual(visits, 0)
     })
 
     it("compiles representation.schemas before invoking a callback", () => {
@@ -749,7 +752,7 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
         references: {}
       }
 
-      Assert.equals(SchemaRepresentation.toJsonSchemaDocument(document).schema, {
+      assert.deepStrictEqual(SchemaRepresentation.toJsonSchemaDocument(document).schema, {
         not: { type: "null" },
         propertyNames: { type: "string" }
       })
@@ -778,7 +781,7 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
         }]
       }
 
-      Assert.equals(
+      assert.deepStrictEqual(
         compile({
           _tag: "Union",
           types: [dependent, { _tag: "Boolean", checks: [] }],
@@ -805,7 +808,7 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
         references: {}
       }
 
-      Assert.equals(SchemaRepresentation.toJsonSchemaDocument(document).schema, {})
+      assert.deepStrictEqual(SchemaRepresentation.toJsonSchemaDocument(document).schema, {})
     })
 
     it("compiles every member of a union index-signature parameter", () => {
@@ -834,7 +837,7 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
       }
 
       const schema = SchemaRepresentation.toJsonSchemaDocument(document).schema
-      Assert.equals(Object.keys(schema.patternProperties ?? {}), ["^a[\\s\\S]*?$", "^b"])
+      assert.deepStrictEqual(Object.keys(schema.patternProperties ?? {}), ["^a[\\s\\S]*?$", "^b"])
     })
 
     it("does not extract a partial pattern from boolean applicator members", () => {
@@ -860,7 +863,7 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
         references: {}
       }
 
-      Assert.equals(SchemaRepresentation.toJsonSchemaDocument(document).schema, {
+      assert.deepStrictEqual(SchemaRepresentation.toJsonSchemaDocument(document).schema, {
         type: "object",
         additionalProperties: true
       })
@@ -887,7 +890,7 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
         references: {}
       }
 
-      Assert.equals(compile(document.representation), {
+      assert.deepStrictEqual(compile(document.representation), {
         type: "object",
         propertyNames: { type: "string", pattern: "^a" },
         additionalProperties: {
@@ -897,7 +900,7 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
           ]
         }
       })
-      Assert.equals(
+      assert.deepStrictEqual(
         compile({
           _tag: "Union",
           types: [document.representation, { _tag: "Boolean", checks: [] }],
@@ -936,7 +939,7 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
           annotations: { toJsonSchema: () => [{ minLength: 1 }, true] }
         }]
       }
-      Assert.equals(
+      assert.deepStrictEqual(
         compile({
           _tag: "Union",
           types: [{
@@ -985,7 +988,7 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
         checks: []
       }
 
-      Assert.equals(
+      assert.deepStrictEqual(
         SchemaRepresentation.toJsonSchemaDocument({ representation, references: {} }).schema,
         {
           type: "string",
@@ -1060,7 +1063,7 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
       }
 
       it("tightens colliding bounds in place", () => {
-        Assert.equals(
+        assert.deepStrictEqual(
           compile({
             _tag: "String",
             checks: [check({ minLength: 1 }), check({ minLength: 2 }), check({ maxLength: 5 }), check({ maxLength: 9 })]
@@ -1074,7 +1077,7 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
       })
 
       it("keeps other colliding keywords in separate schema objects", () => {
-        Assert.equals(
+        assert.deepStrictEqual(
           compile({
             _tag: "String",
             checks: [check({ pattern: "a" }), check({ pattern: "b" })]
@@ -1088,7 +1091,7 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
       })
 
       it("inlines pure annotations on a check", () => {
-        Assert.equals(
+        assert.deepStrictEqual(
           compile({
             _tag: "String",
             checks: [check({ minLength: 1 }, {
@@ -1114,7 +1117,7 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
       })
 
       it("inlines callback metadata with pure check annotations", () => {
-        Assert.equals(
+        assert.deepStrictEqual(
           compile({
             _tag: "String",
             checks: [check({ minLength: 1, title: "callback" }, { description: "annotation" })]
@@ -1129,7 +1132,7 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
       })
 
       it("keeps colliding annotations in a separate schema object", () => {
-        Assert.equals(
+        assert.deepStrictEqual(
           compile({
             _tag: "String",
             annotations: { description: "string" },
@@ -1144,7 +1147,7 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
       })
 
       it("keeps format annotations in a separate schema object", () => {
-        Assert.equals(
+        assert.deepStrictEqual(
           compile({
             _tag: "String",
             checks: [check({ minLength: 1 }, { format: "annotated-check" })]
@@ -1157,7 +1160,7 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
       })
 
       it("inlines propertyNames without a collision", () => {
-        Assert.equals(
+        assert.deepStrictEqual(
           compile({
             _tag: "Objects",
             propertySignatures: [],
@@ -1172,7 +1175,7 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
       })
 
       it("keeps colliding propertyNames in separate schema objects", () => {
-        Assert.equals(
+        assert.deepStrictEqual(
           compile({
             _tag: "Objects",
             propertySignatures: [],
@@ -1207,7 +1210,7 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
           references: { Value: StringRepresentation }
         })
 
-        Assert.equals(document.schema, {
+        assert.deepStrictEqual(document.schema, {
           type: "object",
           properties: {
             value: {
@@ -1248,7 +1251,7 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
       for (const [name, first, second] of coupledKeywords) {
         it(`keeps ${name} in separate schema objects`, () => {
           for (const [left, right] of [[first, second], [second, first]]) {
-            Assert.equals(compileChecks(left, right), {
+            assert.deepStrictEqual(compileChecks(left, right), {
               ...left,
               allOf: [right]
             })
@@ -1257,7 +1260,7 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
       }
 
       it("keeps a fragment containing a custom keyword intact", () => {
-        Assert.equals(
+        assert.deepStrictEqual(
           compile({
             _tag: "String",
             checks: [check({ minLength: 1, "x-check": true })]
@@ -1270,7 +1273,7 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
       })
 
       it("keeps format scoped after absorbing a number type", () => {
-        Assert.equals(
+        assert.deepStrictEqual(
           compile({
             _tag: "Number",
             checks: [check({ type: "number" }, { format: "finite" })]
@@ -1283,7 +1286,7 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
       })
 
       it("inlines callback metadata after absorbing a number type", () => {
-        Assert.equals(
+        assert.deepStrictEqual(
           compile({
             _tag: "Number",
             checks: [check({ type: "integer", description: "integer" })]
@@ -1296,7 +1299,7 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
       })
 
       it("does not overwrite an annotation after absorbing a number type", () => {
-        Assert.equals(
+        assert.deepStrictEqual(
           compile({
             _tag: "Number",
             annotations: { description: "number" },
@@ -1335,7 +1338,7 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
         references: {}
       })
 
-      Assert.equals(output.schema, {
+      assert.deepStrictEqual(output.schema, {
         type: "integer",
         allOf: [
           { description: "nested", allOf: [{ minimum: 1 }] },
@@ -1344,7 +1347,7 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
         ]
       })
 
-      Assert.equals(
+      assert.deepStrictEqual(
         SchemaRepresentation.toJsonSchemaDocument({
           representation: {
             _tag: "Number",
@@ -1382,7 +1385,7 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
         references: {}
       }
 
-      Assert.equals(
+      assert.deepStrictEqual(
         SchemaRepresentation.toJsonSchemaDocument(document, {
           includeAnnotationKey: () => true
         }).schema,
@@ -1425,11 +1428,11 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
         )
       )
 
-      Assert.equals(document.schema, {
+      assert.deepStrictEqual(document.schema, {
         $ref: "#/$defs/__proto__"
       })
-      Assert.equals(Object.keys(document.definitions), ["__proto__"])
-      Assert.equals(document.definitions["__proto__"], {
+      assert.deepStrictEqual(Object.keys(document.definitions), ["__proto__"])
+      assert.deepStrictEqual(document.definitions["__proto__"], {
         type: "string"
       })
     })

@@ -1,10 +1,9 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Cause, Effect, Exit } from "effect"
 import * as HttpClient from "effect/http/HttpClient"
 import * as HttpClientResponse from "effect/http/HttpClientResponse"
 import * as HttpServer from "effect/http/HttpServer"
 import * as NetAddress from "effect/net/NetAddress"
-import { Assert } from "effect/testing"
 
 describe("HttpServer", () => {
   it("accepts a canonical socket address", () => {
@@ -14,7 +13,7 @@ describe("HttpServer", () => {
       serve: () => Effect.void
     })
 
-    Assert.strictEquals(server.address, address)
+    assert.strictEqual(server.address, address)
   })
 
   it.effect("passes formatted server addresses to the callback", () =>
@@ -35,8 +34,8 @@ describe("HttpServer", () => {
         const formatted = yield* HttpServer.addressFormattedWith(Effect.succeed).pipe(
           Effect.provideService(HttpServer.HttpServer, server)
         )
-        Assert.strictEquals(formatted, expected)
-        Assert.doesNotThrow(() => new URL(formatted))
+        assert.strictEqual(formatted, expected)
+        assert.doesNotThrow(() => new URL(formatted))
       }
       for (
         const [path, expected] of [
@@ -49,7 +48,7 @@ describe("HttpServer", () => {
         const formatted = yield* HttpServer.addressFormattedWith(Effect.succeed).pipe(
           Effect.provideService(HttpServer.HttpServer, server)
         )
-        Assert.strictEquals(formatted, expected)
+        assert.strictEqual(formatted, expected)
       }
     }))
 
@@ -64,10 +63,10 @@ describe("HttpServer", () => {
           Effect.provideService(HttpClient.HttpClient, client),
           Effect.exit
         )
-        if (Exit.isSuccess(exit)) Assert.fail("expected Failure")
+        if (Exit.isSuccess(exit)) assert.fail("expected Failure")
         const error = Cause.squash(exit.cause)
-        Assert.instanceOf(error, NetAddress.NetAddressError)
-        Assert.strictEquals((error as NetAddress.NetAddressError).input, address)
+        assert.instanceOf(error, NetAddress.NetAddressError)
+        assert.strictEqual((error as NetAddress.NetAddressError).input, address)
       }
     }))
 
@@ -87,7 +86,7 @@ describe("HttpServer", () => {
           serve: () => Effect.void
         })
         const client = HttpClient.make((request, url) => {
-          Assert.strictEquals(url.origin, origin)
+          assert.strictEqual(url.origin, origin)
           return Effect.succeed(HttpClientResponse.fromWeb(request, new Response()))
         })
         const testClient = yield* HttpServer.makeTestClient.pipe(

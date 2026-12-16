@@ -1,11 +1,10 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Deferred, Exit, Fiber, Scope } from "effect"
 import * as Cause from "effect/Cause"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as Logger from "effect/Logger"
 import * as References from "effect/References"
-import { Assert } from "effect/testing"
 import * as TestClock from "effect/testing/TestClock"
 import * as TestConsole from "effect/testing/TestConsole"
 
@@ -19,13 +18,13 @@ describe("Logger", () => {
 
       const result = yield* TestConsole.logLines
 
-      Assert.match(
+      assert.match(
         result[0] as string,
         /\[\d{2}:\d{2}:\d{2}\.\d{3}\]\sINFO\s\(#\d+\)\sspan=\dms:/
       )
-      Assert.strictEquals(result[1], "info")
-      Assert.strictEquals(result[2], "message")
-      Assert.equals(result[3], { key: "value" })
+      assert.strictEqual(result[1], "info")
+      assert.strictEqual(result[2], "message")
+      assert.deepStrictEqual(result[3], { key: "value" })
     }))
 
   it.effect(
@@ -38,7 +37,7 @@ describe("Logger", () => {
         })
       )]))
       yield* Effect.logInfo("info", "message").pipe(Effect.provideContext(context))
-      Assert.strictEquals(result.length, 1)
+      assert.strictEqual(result.length, 1)
     })
   )
 
@@ -60,14 +59,14 @@ describe("Logger", () => {
         Effect.provide(Logger.layer([logger]))
       )
 
-      Assert.strictEquals(result.length, 1)
+      assert.strictEqual(result.length, 1)
       const output = result[0] as string
-      Assert.match(output, /message="Welcome to the Effect Playground!"/)
-      Assert.match(output, /annotation1=first/)
-      Assert.match(output, /annotation2=second/)
-      Assert.match(output, /annotation3="\\"omg\\""/)
-      Assert.ok(!output.includes("message=\"\\\"Welcome to the Effect Playground!\\\"\""))
-      Assert.ok(!output.includes("annotation1=\"\\\"first\\\"\""))
+      assert.match(output, /message="Welcome to the Effect Playground!"/)
+      assert.match(output, /annotation1=first/)
+      assert.match(output, /annotation2=second/)
+      assert.match(output, /annotation3="\\"omg\\""/)
+      assert.ok(!output.includes("message=\"\\\"Welcome to the Effect Playground!\\\"\""))
+      assert.ok(!output.includes("annotation1=\"\\\"first\\\"\""))
     }))
 
   it.effect("formatSimple does not double quote string messages or annotations", () =>
@@ -84,12 +83,12 @@ describe("Logger", () => {
         Effect.provide(Logger.layer([logger]))
       )
 
-      Assert.strictEquals(result.length, 1)
+      assert.strictEqual(result.length, 1)
       const output = result[0] as string
-      Assert.match(output, /message="hello world"/)
-      Assert.match(output, /annotation="value with spaces"/)
-      Assert.ok(!output.includes("message=\"\\\"hello world\\\"\""))
-      Assert.ok(!output.includes("annotation=\"\\\"value with spaces\\\"\""))
+      assert.match(output, /message="hello world"/)
+      assert.match(output, /annotation="value with spaces"/)
+      assert.ok(!output.includes("message=\"\\\"hello world\\\"\""))
+      assert.ok(!output.includes("annotation=\"\\\"value with spaces\\\"\""))
     }))
 
   it.effect("formats BigInt messages consistently", () =>
@@ -107,14 +106,14 @@ describe("Logger", () => {
 
       yield* Effect.logInfo(123n, { value: 123n }).pipe(Effect.provide(Logger.layer(loggers)))
 
-      Assert.includes(simple[0], ` level=INFO fiber=`)
-      Assert.includes(simple[0], `message=123n message="{\\"value\\":123n}"`)
-      Assert.includes(logFmt[0], ` level=INFO fiber=`)
-      Assert.includes(logFmt[0], `message=123n message="{\\"value\\":123n}"`)
-      Assert.equals(structured[0].message, [123n, { value: 123n }])
-      Assert.strictEquals(structured[0].level, "INFO")
-      Assert.equals(json[0].message, ["123n", { value: "123n" }])
-      Assert.strictEquals(json[0].level, "INFO")
+      assert.include(simple[0], ` level=INFO fiber=`)
+      assert.include(simple[0], `message=123n message="{\\"value\\":123n}"`)
+      assert.include(logFmt[0], ` level=INFO fiber=`)
+      assert.include(logFmt[0], `message=123n message="{\\"value\\":123n}"`)
+      assert.deepStrictEqual(structured[0].message, [123n, { value: 123n }])
+      assert.strictEqual(structured[0].level, "INFO")
+      assert.deepStrictEqual(json[0].message, ["123n", { value: "123n" }])
+      assert.strictEqual(json[0].level, "INFO")
     }))
 
   it.effect("formatJson includes the message of plain Errors", () =>
@@ -128,9 +127,9 @@ describe("Logger", () => {
         Effect.provide(Logger.layer([logger]))
       )
 
-      Assert.strictEquals(json.length, 1)
-      Assert.equals(json[0].message, { name: "Error", message: "boom" })
-      Assert.strictEquals(json[0].level, "ERROR")
+      assert.strictEqual(json.length, 1)
+      assert.deepStrictEqual(json[0].message, { name: "Error", message: "boom" })
+      assert.strictEqual(json[0].level, "ERROR")
     }))
 
   it.effect("annotateLogsScoped applies annotations only while scoped", () =>
@@ -151,7 +150,7 @@ describe("Logger", () => {
         yield* Effect.log("after")
       }).pipe(Effect.provide(Logger.layer([logger])))
 
-      Assert.equals(annotations, [{}, { requestId: "req-123" }, {}])
+      assert.deepStrictEqual(annotations, [{}, { requestId: "req-123" }, {}])
     }))
 
   it.effect("annotateLogsScoped restores previous annotations", () =>
@@ -174,7 +173,7 @@ describe("Logger", () => {
         Effect.provide(Logger.layer([logger]))
       )
 
-      Assert.equals(
+      assert.deepStrictEqual(
         annotations,
         [{ outer: "program" }, { outer: "program", inner: "scope" }, {}]
       )
@@ -201,7 +200,7 @@ describe("Logger", () => {
           Effect.ensuring(Scope.close(scope, Exit.void))
         )
 
-        Assert.equals(annotations, [{ measurement: NaN }, initial])
+        assert.deepStrictEqual(annotations, [{ measurement: NaN }, initial])
       }))
   }
 
@@ -211,13 +210,13 @@ describe("Logger", () => {
 
       const result = yield* TestConsole.logLines
 
-      Assert.match(
+      assert.match(
         result[0] as string,
         /\[\d{2}:\d{2}:\d{2}\.\d{3}\]\sINFO\s\(#\d+\):/
       )
-      Assert.strictEquals(result[1], "first")
-      Assert.strictEquals(result[2], "second")
-      Assert.match(result[3] as string, /boom/)
+      assert.strictEqual(result[1], "first")
+      assert.strictEqual(result[2], "second")
+      assert.match(result[3] as string, /boom/)
     }))
 
   it.effect("batched final flush uses the construction context", () =>
@@ -238,7 +237,7 @@ describe("Logger", () => {
       yield* Effect.log("buffered").pipe(Effect.provide(Logger.layer([logger])))
       yield* Scope.close(scope, Exit.void).pipe(Effect.provide(Logger.layer([closingLogger])))
 
-      Assert.equals(output, ["construction:buffered"])
+      assert.deepStrictEqual(output, ["construction:buffered"])
     }))
 
   it.effect("batched finishes an in-flight flush before flushing remaining entries on scope close", () =>
@@ -267,7 +266,7 @@ describe("Logger", () => {
       yield* TestClock.adjust(50)
       yield* Fiber.join(closing)
 
-      Assert.equals(events, ["start:first", "end:first", "start:second", "end:second"])
+      assert.deepStrictEqual(events, ["start:first", "end:first", "start:second", "end:second"])
     }))
 
   it.effect("runs Logger.make synchronously in the logging fiber and defects on throw", () =>
@@ -288,8 +287,8 @@ describe("Logger", () => {
         events.push("after-ok")
         const exit = yield* Effect.exit(Effect.log("boom"))
 
-        Assert.equals(events, [`log:${id}:ok`, "after-ok", `log:${id}:boom`])
-        Assert.equals(exit, Exit.die(sentinel))
+        assert.deepStrictEqual(events, [`log:${id}:ok`, "after-ok", `log:${id}:boom`])
+        assert.deepStrictEqual(exit, Exit.die(sentinel))
       }).pipe(Effect.provide(Logger.layer([logger])))
     }))
 })

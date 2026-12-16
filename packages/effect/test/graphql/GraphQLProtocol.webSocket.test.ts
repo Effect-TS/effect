@@ -1,10 +1,11 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Deferred, type Duration, Effect, Exit, Fiber, Layer, Queue, Ref, Scope, Stream } from "effect"
+
 import { GraphQLClient, GraphQLMiddleware, GraphQLProtocol } from "effect/graphql"
 import { TransportError } from "effect/graphql/GraphQLClientError"
 import * as Headers from "effect/http/Headers"
 import * as UrlParams from "effect/http/UrlParams"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 import { expectReason, IssuesGroup, IssueUpdated, Viewer, type WsMessage, wsServer } from "./fixtures.ts"
 
 const url = "ws://localhost/graphql"
@@ -48,18 +49,18 @@ describe("GraphQLProtocol.makeWebSocket", () => {
       const b = yield* protocol.subscribe(subscription("B")).pipe(Stream.runCollect, Effect.forkChild)
 
       const connection = yield* Queue.take(server.connections)
-      Assert.equals(connection.options, "graphql-transport-ws")
-      Assert.equals(yield* Queue.take(connection.received), {
+      assert.deepStrictEqual(connection.options, "graphql-transport-ws")
+      assert.deepStrictEqual(yield* Queue.take(connection.received), {
         type: "connection_init",
         payload: { token: "t1" }
       })
       yield* TestClock.adjust("1 second")
-      Assert.strictEquals(yield* Queue.size(connection.received), 0)
+      assert.strictEqual(yield* Queue.size(connection.received), 0)
 
       yield* connection.send({ type: "connection_ack" })
       const ids: Record<string, string> = {}
       for (const message of [yield* Queue.take(connection.received), yield* Queue.take(connection.received)]) {
-        Assert.strictEquals(message.type, "subscribe")
+        assert.strictEqual(message.type, "subscribe")
         ids[(message.payload as { variables: { id: string } }).variables.id] = message.id!
       }
 
@@ -67,8 +68,8 @@ describe("GraphQLProtocol.makeWebSocket", () => {
       yield* connection.send({ id: ids.A, type: "next", payload: event("a") })
       yield* connection.send({ id: ids.A, type: "complete" })
       yield* connection.send({ id: ids.B, type: "complete" })
-      Assert.equals(yield* Fiber.join(a), [{ body: event("a") }])
-      Assert.equals(yield* Fiber.join(b), [{ body: event("b") }])
+      assert.deepStrictEqual(yield* Fiber.join(a), [{ body: event("a") }])
+      assert.deepStrictEqual(yield* Fiber.join(b), [{ body: event("b") }])
     }))
 
   it.effect("a missing connection_ack is a TransportError", () =>
@@ -78,7 +79,7 @@ describe("GraphQLProtocol.makeWebSocket", () => {
       const fiber = yield* protocol.subscribe(subscription("A")).pipe(Stream.runDrain, Effect.flip, Effect.forkChild)
       yield* Queue.take(server.connections)
       yield* TestClock.adjust("5 seconds")
-      Assert.instanceOf(yield* Fiber.join(fiber), TransportError)
+      assert.instanceOf(yield* Fiber.join(fiber), TransportError)
     }))
 
   it.effect("a close while connectionParams is pending fails the waiting operation", () =>
@@ -89,8 +90,8 @@ describe("GraphQLProtocol.makeWebSocket", () => {
       const connection = yield* Queue.take(server.connections)
       yield* connection.close(1006)
       yield* TestClock.adjust("1 minute")
-      Assert.defined(fiber.pollUnsafe())
-      Assert.strictEquals((yield* Fiber.join(fiber)).closeCode, 1006)
+      assert.isDefined(fiber.pollUnsafe())
+      assert.strictEqual((yield* Fiber.join(fiber)).closeCode, 1006)
     }))
 
   // Shape is checked before the id lookup, so an unknown id does not excuse it.
@@ -105,9 +106,9 @@ describe("GraphQLProtocol.makeWebSocket", () => {
         const { connection, fiber } = yield* acceptedSubscription(server)
         yield* connection.send(invalid)
         const error = yield* Fiber.join(fiber)
-        Assert.strictEquals(error.closeCode, 4400)
-        Assert.isFalse(error.isRetryable)
-        Assert.strictEquals(yield* Deferred.await(connection.closed), 4400)
+        assert.strictEqual(error.closeCode, 4400)
+        assert.isFalse(error.isRetryable)
+        assert.strictEqual(yield* Deferred.await(connection.closed), 4400)
       }))
   }
 
@@ -117,8 +118,8 @@ describe("GraphQLProtocol.makeWebSocket", () => {
       const { connection, fiber } = yield* acceptedSubscription(server)
       yield* connection.close(1002)
       const error = yield* Fiber.join(fiber)
-      Assert.strictEquals(error.closeCode, 1002)
-      Assert.isFalse(error.isRetryable)
+      assert.strictEqual(error.closeCode, 1002)
+      assert.isFalse(error.isRetryable)
     }))
 
   it.effect("answers ping with pong, pings every keepAlive and treats a missed frame as a retryable close", () =>
@@ -126,12 +127,12 @@ describe("GraphQLProtocol.makeWebSocket", () => {
       const server = yield* wsServer
       const { connection, fiber } = yield* acceptedSubscription(server, { keepAlive: "10 seconds" })
       yield* connection.send({ type: "ping" })
-      Assert.equals(yield* Queue.take(connection.received), { type: "pong" })
+      assert.deepStrictEqual(yield* Queue.take(connection.received), { type: "pong" })
 
       yield* TestClock.adjust("10 seconds")
-      Assert.equals(yield* Queue.take(connection.received), { type: "ping" })
+      assert.deepStrictEqual(yield* Queue.take(connection.received), { type: "ping" })
       yield* TestClock.adjust("10 seconds")
-      Assert.isTrue((yield* Fiber.join(fiber)).isRetryable)
+      assert.isTrue((yield* Fiber.join(fiber)).isRetryable)
     }))
 
   it.effect("interrupting a subscription sends a client complete", () =>
@@ -139,7 +140,7 @@ describe("GraphQLProtocol.makeWebSocket", () => {
       const server = yield* wsServer
       const { connection, fiber, subscribe } = yield* acceptedSubscription(server)
       yield* Fiber.interrupt(fiber)
-      Assert.equals(yield* Queue.take(connection.received), { id: subscribe.id, type: "complete" })
+      assert.deepStrictEqual(yield* Queue.take(connection.received), { id: subscribe.id, type: "complete" })
     }))
 
   it.effect("a lost connection fails in-flight queries, and the next operation reconnects with fresh connectionParams", () =>
@@ -160,18 +161,18 @@ describe("GraphQLProtocol.makeWebSocket", () => {
 
       const inFlight = yield* protocol.execute(query).pipe(Effect.flip, Effect.forkChild)
       const first = yield* server.accept
-      Assert.equals(first.init.payload, { token: 1 })
+      assert.deepStrictEqual(first.init.payload, { token: 1 })
       yield* Queue.take(first.connection.received)
       yield* first.connection.close(1006)
-      Assert.isTrue((yield* Fiber.join(inFlight)).isRetryable)
+      assert.isTrue((yield* Fiber.join(inFlight)).isRetryable)
 
       const retried = yield* protocol.execute(query).pipe(Effect.forkChild)
       const second = yield* server.accept
-      Assert.equals(second.init.payload, { token: 2 })
+      assert.deepStrictEqual(second.init.payload, { token: 2 })
       const subscribe = yield* Queue.take(second.connection.received)
       yield* second.connection.send({ id: subscribe.id, type: "next", payload: { data: { viewer: { login: "tim" } } } })
       yield* second.connection.send({ id: subscribe.id, type: "complete" })
-      Assert.equals(yield* Fiber.join(retried), { body: { data: { viewer: { login: "tim" } } } })
+      assert.deepStrictEqual(yield* Fiber.join(retried), { body: { data: { viewer: { login: "tim" } } } })
     }))
 
   it.effect("an operation started after the scope closed fails with a non-retryable TransportError", () =>
@@ -188,8 +189,8 @@ describe("GraphQLProtocol.makeWebSocket", () => {
       )
       yield* TestClock.adjust("5 seconds")
       const error = yield* Fiber.join(fiber)
-      Assert.instanceOf(error, TransportError)
-      Assert.isFalse(error.isRetryable)
+      assert.instanceOf(error, TransportError)
+      assert.isFalse(error.isRetryable)
     }))
 
   it.effect("connects on the first operation and closes idleTimeout after the last one", () =>
@@ -197,7 +198,7 @@ describe("GraphQLProtocol.makeWebSocket", () => {
       const server = yield* wsServer
       const protocol = yield* makeProtocol(server, { idleTimeout: "30 seconds", keepAlive: false })
       yield* TestClock.adjust("1 minute")
-      Assert.strictEquals(yield* Queue.size(server.connections), 0)
+      assert.strictEqual(yield* Queue.size(server.connections), 0)
 
       const fiber = yield* protocol.subscribe(subscription("A")).pipe(Stream.runCollect, Effect.forkChild)
       const { connection } = yield* server.accept
@@ -206,9 +207,9 @@ describe("GraphQLProtocol.makeWebSocket", () => {
       yield* Fiber.join(fiber)
 
       yield* TestClock.adjust("29 seconds")
-      Assert.isFalse(yield* Deferred.isDone(connection.closed))
+      assert.isFalse(yield* Deferred.isDone(connection.closed))
       yield* TestClock.adjust("1 second")
-      Assert.strictEquals(yield* Deferred.await(connection.closed), 1000)
+      assert.strictEqual(yield* Deferred.await(connection.closed), 1000)
     }))
 })
 
@@ -242,7 +243,7 @@ describe("GraphQLProtocol.layerWebSocket with GraphQLClient", () => {
       const subscribe = yield* Queue.take(second.connection.received)
       yield* second.connection.send({ id: subscribe.id, type: "error", payload: [{ message: "denied" }] })
       const reason = yield* Fiber.join(fiber)
-      Assert.equals(reason.errors, [{ message: "denied" }])
-      Assert.strictEquals(yield* Ref.get(subscribes), 2)
+      assert.deepStrictEqual(reason.errors, [{ message: "denied" }])
+      assert.strictEqual(yield* Ref.get(subscribes), 2)
     }))
 })

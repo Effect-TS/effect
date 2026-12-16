@@ -1,5 +1,5 @@
 import { IndexedDb, IndexedDbDatabase, IndexedDbTable, IndexedDbVersion } from "@effect/platform-browser"
-import { afterEach, describe, it } from "@effect/vitest"
+import { afterEach, assert, describe, it } from "@effect/vitest"
 import {
   Array,
   Cause,
@@ -13,7 +13,6 @@ import {
   SchemaIssue,
   Stream
 } from "effect"
-import { Assert } from "effect/testing"
 import { IDBKeyRange, indexedDB } from "fake-indexeddb"
 
 const databaseName = "db"
@@ -156,12 +155,12 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
         const select = from.select()
         const data = yield* select
 
-        Assert.strictEquals(from.table.tableName, "todo")
-        Assert.strictEquals(select.index, undefined)
-        Assert.equals(select.from, from)
-        Assert.equals(select.from.IDBKeyRange, IDBKeyRange)
-        Assert.strictEquals(data.length, 1)
-        Assert.equals(data, [
+        assert.equal(from.table.tableName, "todo")
+        assert.equal(select.index, undefined)
+        assert.deepStrictEqual(select.from, from)
+        assert.deepStrictEqual(select.from.IDBKeyRange, IDBKeyRange)
+        assert.equal(data.length, 1)
+        assert.deepStrictEqual(data, [
           { id: 1, title: "test", count: 1, completed: false }
         ])
       }).pipe(provideDb(Db))
@@ -186,12 +185,12 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
         const select = from.select("titleIndex")
         const data = yield* select
 
-        Assert.strictEquals(from.table.tableName, "todo")
-        Assert.strictEquals(select.index, "titleIndex")
-        Assert.equals(select.from, from)
-        Assert.equals(select.from.IDBKeyRange, IDBKeyRange)
-        Assert.strictEquals(data.length, 1)
-        Assert.equals(data, [
+        assert.equal(from.table.tableName, "todo")
+        assert.equal(select.index, "titleIndex")
+        assert.deepStrictEqual(select.from, from)
+        assert.deepStrictEqual(select.from.IDBKeyRange, IDBKeyRange)
+        assert.equal(data.length, 1)
+        assert.deepStrictEqual(data, [
           { id: 2, title: "test2", count: 2, completed: false }
         ])
       }).pipe(provideDb(Db))
@@ -220,13 +219,13 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
           const equals = select.equals(2)
           const data = yield* equals
 
-          Assert.strictEquals(from.table.tableName, "todo")
-          Assert.strictEquals(equals.index, undefined)
-          Assert.equals(equals.from, from)
-          Assert.equals(equals.from.IDBKeyRange, IDBKeyRange)
-          Assert.strictEquals(equals.only, 2)
-          Assert.strictEquals(data.length, 1)
-          Assert.equals(data, [
+          assert.equal(from.table.tableName, "todo")
+          assert.equal(equals.index, undefined)
+          assert.deepStrictEqual(equals.from, from)
+          assert.deepStrictEqual(equals.from.IDBKeyRange, IDBKeyRange)
+          assert.equal(equals.only, 2)
+          assert.equal(data.length, 1)
+          assert.deepStrictEqual(data, [
             { id: 2, title: "test2", count: 2, completed: false }
           ])
         }
@@ -248,7 +247,7 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
         const api = yield* Db
         const data = yield* api.from("no-keypath").select().equals(5)
 
-        Assert.equals(data, [
+        assert.deepStrictEqual(data, [
           { username: "user", index: 1, key: 5 }
         ])
       }).pipe(provideDb(Db))
@@ -271,7 +270,7 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
         const api = yield* Db
         const data = yield* api.from("no-keypath").select("usernameIndex").equals("user").first()
 
-        Assert.equals(data, { key: 7, username: "user", index: 1 })
+        assert.deepStrictEqual(data, { key: 7, username: "user", index: 1 })
       }).pipe(provideDb(Db))
     })
 
@@ -292,7 +291,7 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
         const api = yield* Db
         const data = yield* api.from("no-keypath").select("usernameIndex").equals("user")
 
-        Assert.equals(data, [
+        assert.deepStrictEqual(data, [
           { key: 7, username: "user", index: 1 },
           { key: 9, username: "user", index: 2 }
         ])
@@ -322,13 +321,13 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
           const equals = select.equals("test3")
           const data = yield* equals
 
-          Assert.strictEquals(from.table.tableName, "todo")
-          Assert.strictEquals(equals.index, "titleIndex")
-          Assert.equals(equals.from, from)
-          Assert.equals(equals.from.IDBKeyRange, IDBKeyRange)
-          Assert.strictEquals(equals.only, "test3")
-          Assert.strictEquals(data.length, 1)
-          Assert.equals(data, [
+          assert.equal(from.table.tableName, "todo")
+          assert.equal(equals.index, "titleIndex")
+          assert.deepStrictEqual(equals.from, from)
+          assert.deepStrictEqual(equals.from.IDBKeyRange, IDBKeyRange)
+          assert.equal(equals.only, "test3")
+          assert.equal(data.length, 1)
+          assert.deepStrictEqual(data, [
             { id: 3, title: "test3", count: 3, completed: false }
           ])
         }
@@ -354,8 +353,8 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
         const api = yield* Db.getQueryBuilder
         const data = yield* api.from("todo").select().gte(2)
 
-        Assert.strictEquals(data.length, 2)
-        Assert.equals(data, [
+        assert.equal(data.length, 2)
+        assert.deepStrictEqual(data, [
           { id: 2, title: "test2", count: 2, completed: false },
           { id: 3, title: "test3", count: 3, completed: false }
         ])
@@ -381,8 +380,8 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
         const api = yield* Db.getQueryBuilder
         const data = yield* api.from("todo").select("countIndex").gte(3)
 
-        Assert.strictEquals(data.length, 1)
-        Assert.equals(data, [
+        assert.equal(data.length, 1)
+        assert.deepStrictEqual(data, [
           { id: 3, title: "test3", count: 3, completed: false }
         ])
       }).pipe(provideDb(Db))
@@ -408,8 +407,8 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
           const api = yield* Db.getQueryBuilder
           const data = yield* api.from("todo").select().lte(2)
 
-          Assert.strictEquals(data.length, 2)
-          Assert.equals(data, [
+          assert.equal(data.length, 2)
+          assert.deepStrictEqual(data, [
             { id: 1, title: "test1", count: 1, completed: false },
             { id: 2, title: "test2", count: 2, completed: false }
           ])
@@ -436,8 +435,8 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
         const api = yield* Db.getQueryBuilder
         const data = yield* api.from("todo").select().gt(2)
 
-        Assert.strictEquals(data.length, 1)
-        Assert.equals(data, [
+        assert.equal(data.length, 1)
+        assert.deepStrictEqual(data, [
           { id: 3, title: "test3", count: 3, completed: false }
         ])
       }).pipe(provideDb(Db))
@@ -462,8 +461,8 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
         const api = yield* Db.getQueryBuilder
         const data = yield* api.from("todo").select().lt(2)
 
-        Assert.strictEquals(data.length, 1)
-        Assert.equals(data, [
+        assert.equal(data.length, 1)
+        assert.deepStrictEqual(data, [
           { id: 1, title: "test1", count: 1, completed: false }
         ])
       }).pipe(provideDb(Db))
@@ -490,8 +489,8 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
         const api = yield* Db.getQueryBuilder
         const data = yield* api.from("todo").select().between(2, 3)
 
-        Assert.strictEquals(data.length, 2)
-        Assert.equals(data, [
+        assert.equal(data.length, 2)
+        assert.deepStrictEqual(data, [
           { id: 2, title: "test2", count: 2, completed: false },
           { id: 3, title: "test3", count: 3, completed: false }
         ])
@@ -522,8 +521,8 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
           excludeUpperBound: true
         })
 
-        Assert.strictEquals(data.length, 1)
-        Assert.equals(data, [
+        assert.equal(data.length, 1)
+        assert.deepStrictEqual(data, [
           { id: 3, title: "test3", count: 3, completed: false }
         ])
       }).pipe(provideDb(Db))
@@ -550,8 +549,8 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
         const api = yield* Db.getQueryBuilder
         const data = yield* api.from("todo").select().limit(2)
 
-        Assert.strictEquals(data.length, 2)
-        Assert.equals(data, [
+        assert.equal(data.length, 2)
+        assert.deepStrictEqual(data, [
           { id: 1, title: "test1", count: 1, completed: false },
           { id: 2, title: "test2", count: 2, completed: false }
         ])
@@ -579,8 +578,8 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
         const api = yield* Db.getQueryBuilder
         const data = yield* api.from("todo").select().limit(2).offset(2)
 
-        Assert.strictEquals(data.length, 2)
-        Assert.equals(data, [
+        assert.equal(data.length, 2)
+        assert.deepStrictEqual(data, [
           { id: 3, title: "test3", count: 3, completed: false },
           { id: 4, title: "test4", count: 4, completed: false }
         ])
@@ -612,8 +611,8 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
           .gte(2)
           .limit(2)
 
-        Assert.strictEquals(data.length, 2)
-        Assert.equals(data, [
+        assert.equal(data.length, 2)
+        assert.deepStrictEqual(data, [
           { id: 2, title: "test2", count: 2, completed: false },
           { id: 3, title: "test3", count: 3, completed: false }
         ])
@@ -639,7 +638,7 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
         const api = yield* Db.getQueryBuilder
         const data = yield* api.from("todo").select().first()
 
-        Assert.equals(data, {
+        assert.deepStrictEqual(data, {
           id: 1,
           title: "test1",
           count: 1,
@@ -671,7 +670,7 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
           .equals("test2")
           .first()
 
-        Assert.equals(data, {
+        assert.deepStrictEqual(data, {
           id: 2,
           title: "test2",
           count: 2,
@@ -699,9 +698,9 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
           .insert({ id: 10, title: "insert1", count: 10, completed: true })
         const data = yield* api.from("todo").select()
 
-        Assert.strictEquals(addedKey, 10)
-        Assert.strictEquals(data.length, 1)
-        Assert.equals(data, [
+        assert.equal(addedKey, 10)
+        assert.equal(data.length, 1)
+        assert.deepStrictEqual(data, [
           { id: 10, title: "insert1", count: 10, completed: true }
         ])
       }).pipe(provideDb(Db))
@@ -720,9 +719,9 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
         const addedKey = yield* api.from("user-verify").insert({ id: "abc" })
         const data = yield* api.from("user-verify").select()
 
-        Assert.strictEquals(addedKey, "abc")
-        Assert.strictEquals(data.length, 1)
-        Assert.equals(data, [{ id: "abc" }])
+        assert.equal(addedKey, "abc")
+        assert.equal(data.length, 1)
+        assert.deepStrictEqual(data, [{ id: "abc" }])
       }).pipe(
         provideDb(Db),
         Effect.provideService(
@@ -768,10 +767,10 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
         ])
         const data = yield* api.from("user").select()
 
-        Assert.strictEquals(addedKey, 10)
-        Assert.equals(addedAllKeys, [11, 12])
-        Assert.strictEquals(data.length, 3)
-        Assert.equals(data, [
+        assert.equal(addedKey, 10)
+        assert.deepStrictEqual(addedAllKeys, [11, 12])
+        assert.equal(data.length, 3)
+        assert.deepStrictEqual(data, [
           new User({
             id: 10,
             name: "insert1",
@@ -815,9 +814,9 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
         })
         const data = yield* api.from("person").select()
 
-        Assert.equals(addedKey, ["John", "Doe"])
-        Assert.strictEquals(data.length, 1)
-        Assert.equals(data, [
+        assert.deepStrictEqual(addedKey, ["John", "Doe"])
+        assert.equal(data.length, 1)
+        assert.deepStrictEqual(data, [
           { firstName: "John", lastName: "Doe", age: 30 }
         ])
       }).pipe(provideDb(Db))
@@ -844,9 +843,9 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
         })
         const data = yield* api.from("product").select()
 
-        Assert.strictEquals(addedKey, 10)
-        Assert.strictEquals(data.length, 1)
-        Assert.equals(data, [new ProductSchema({ key: 10, name: "insert1", price: 10 })])
+        assert.equal(addedKey, 10)
+        assert.equal(data.length, 1)
+        assert.deepStrictEqual(data, [new ProductSchema({ key: 10, name: "insert1", price: 10 })])
       }).pipe(provideDb(Db))
     })
 
@@ -870,9 +869,9 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
           .insertAll([{ amount: 10 }, { amount: 20, id: 10 }, { amount: 30 }])
         const data = yield* api.from("price").select()
 
-        Assert.equals(addedKey, [1, 10, 11])
-        Assert.strictEquals(data.length, 3)
-        Assert.equals(data, [
+        assert.deepStrictEqual(addedKey, [1, 10, 11])
+        assert.equal(data.length, 3)
+        assert.deepStrictEqual(data, [
           { id: 1, amount: 10 },
           { id: 10, amount: 20 },
           { id: 11, amount: 30 }
@@ -898,8 +897,8 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
         const addedKey = yield* api.from("price").insert({ amount: 10 })
         const data = yield* api.from("price").select().first()
 
-        Assert.strictEquals(addedKey, 1)
-        Assert.equals(data, { id: 1, amount: 10 })
+        assert.equal(addedKey, 1)
+        assert.deepStrictEqual(data, { id: 1, amount: 10 })
       }).pipe(provideDb(Db))
     })
 
@@ -920,9 +919,9 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
             .insert({ name: "insert1", price: 12, key: 10 })
           const data = yield* api.from("product").select()
 
-          Assert.strictEquals(addedKey, 12)
-          Assert.strictEquals(data.length, 1)
-          Assert.equals(data, [
+          assert.equal(addedKey, 12)
+          assert.equal(data.length, 1)
+          assert.deepStrictEqual(data, [
             new ProductSchema({ key: 10, name: "insert1", price: 12 })
           ])
         }).pipe(provideDb(Db))
@@ -944,9 +943,9 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
           .insert({ username: "insert1", index: 12, key: "key" })
         const data = yield* api.from("no-keypath").select()
 
-        Assert.strictEquals(addedKey, "key")
-        Assert.strictEquals(data.length, 1)
-        Assert.equals(data, [
+        assert.equal(addedKey, "key")
+        assert.equal(data.length, 1)
+        assert.deepStrictEqual(data, [
           { username: "insert1", index: 12, key: "key" }
         ])
       }).pipe(provideDb(Db))
@@ -972,9 +971,9 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
         ])
         const data = yield* api.from("no-keypath").select()
 
-        Assert.equals(addedKey, ["key", "key2"])
-        Assert.strictEquals(data.length, 2)
-        Assert.equals(data, [
+        assert.deepStrictEqual(addedKey, ["key", "key2"])
+        assert.equal(data.length, 2)
+        assert.deepStrictEqual(data, [
           { username: "insert1", index: 12, key: "key" },
           {
             username: "insert2",
@@ -1005,8 +1004,8 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
         ])
         const data = yield* api.from("no-keypath").select().first()
 
-        Assert.equals(addedKey, ["key", "key2"])
-        Assert.equals(data, {
+        assert.deepStrictEqual(addedKey, ["key", "key2"])
+        assert.deepStrictEqual(data, {
           username: "insert1",
           index: 12,
           key: "key"
@@ -1034,8 +1033,8 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
         ])
         const data = yield* api.from("no-keypath").select().limit(1)
 
-        Assert.equals(addedKey, ["key", "key2"])
-        Assert.equals(data, [
+        assert.deepStrictEqual(addedKey, ["key", "key2"])
+        assert.deepStrictEqual(data, [
           { username: "insert1", index: 12, key: "key" }
         ])
       }).pipe(provideDb(Db))
@@ -1083,14 +1082,14 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
           // Returned data order not guaranteed
           data.sort((a, b) => a.index - b.index)
 
-          Assert.equals(addedKey, [
+          assert.deepStrictEqual(addedKey, [
             "key",
             14,
             date,
             arrayBuffer,
             [1, "key", date, arrayBuffer]
           ])
-          Assert.equals(data, [
+          assert.deepStrictEqual(data, [
             { username: "insert1", index: 12, key: "key" },
             {
               username: "insert2",
@@ -1129,9 +1128,9 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
           .upsert({ id: 10, title: "update1", count: -10, completed: false })
         const data = yield* api.from("todo").select()
 
-        Assert.strictEquals(addedKey, 10)
-        Assert.strictEquals(data.length, 1)
-        Assert.equals(data, [
+        assert.equal(addedKey, 10)
+        assert.equal(data.length, 1)
+        assert.deepStrictEqual(data, [
           { id: 10, title: "update1", count: -10, completed: false }
         ])
       }).pipe(provideDb(Db))
@@ -1156,8 +1155,8 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
         yield* api.from("todo").delete().equals(10)
         const data = yield* api.from("todo").select()
 
-        Assert.strictEquals(data.length, 1)
-        Assert.equals(data, [
+        assert.equal(data.length, 1)
+        assert.deepStrictEqual(data, [
           { id: 11, title: "insert2", count: 11, completed: true }
         ])
       }).pipe(provideDb(Db))
@@ -1183,8 +1182,8 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
         yield* api.from("todo").delete().limit(2)
         const data = yield* api.from("todo").select()
 
-        Assert.strictEquals(data.length, 1)
-        Assert.equals(data, [
+        assert.equal(data.length, 1)
+        assert.deepStrictEqual(data, [
           { id: 12, title: "insert3", count: 12, completed: true }
         ])
       }).pipe(provideDb(Db))
@@ -1209,7 +1208,7 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
         yield* api.from("todo").clear
         const data = yield* api.from("todo").select()
 
-        Assert.strictEquals(data.length, 0)
+        assert.equal(data.length, 0)
       }).pipe(provideDb(Db))
     })
   })
@@ -1233,9 +1232,9 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
         ])
         const data = yield* api.from("todo").select()
 
-        Assert.equals(addedKeys, [10, 11])
-        Assert.strictEquals(data.length, 2)
-        Assert.equals(data, [
+        assert.deepStrictEqual(addedKeys, [10, 11])
+        assert.equal(data.length, 2)
+        assert.deepStrictEqual(data, [
           { id: 10, title: "insert1", count: 10, completed: true },
           { id: 11, title: "insert2", count: 11, completed: true }
         ])
@@ -1264,9 +1263,9 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
         ])
         const data = yield* api.from("todo").select()
 
-        Assert.equals(addedKeys, [10, 11])
-        Assert.strictEquals(data.length, 2)
-        Assert.equals(data, [
+        assert.deepStrictEqual(addedKeys, [10, 11])
+        assert.equal(data.length, 2)
+        assert.deepStrictEqual(data, [
           { id: 10, title: "update1", count: -10, completed: false },
           { id: 11, title: "update2", count: -11, completed: false }
         ])
@@ -1299,9 +1298,9 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
         )
         const data = yield* api.from("todo").select()
 
-        Assert.equals(addedKeys, [10, 11])
-        Assert.strictEquals(data.length, 2)
-        Assert.equals(data, [
+        assert.deepStrictEqual(addedKeys, [10, 11])
+        assert.equal(data.length, 2)
+        assert.deepStrictEqual(data, [
           { id: 10, title: "update1", count: -10, completed: false },
           { id: 11, title: "update2", count: -11, completed: false }
         ])
@@ -1329,9 +1328,9 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
         ])
         const data = yield* api.from("todo").select()
 
-        Assert.equals(addedKeys, [10, 10])
-        Assert.strictEquals(data.length, 1)
-        Assert.equals(data, [
+        assert.deepStrictEqual(addedKeys, [10, 10])
+        assert.equal(data.length, 1)
+        assert.deepStrictEqual(data, [
           { id: 10, title: "update2", count: -11, completed: false }
         ])
       }).pipe(provideDb(Db))
@@ -1355,7 +1354,7 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
         yield* api.clearAll
         const data = yield* api.from("todo").select()
 
-        Assert.strictEquals(data.length, 0)
+        assert.equal(data.length, 0)
       }).pipe(provideDb(Db))
     })
   })
@@ -1379,7 +1378,7 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
       const api = yield* Db.getQueryBuilder
       const data = yield* api.from("todo").count()
 
-      Assert.strictEquals(data, 3)
+      assert.equal(data, 3)
     }).pipe(provideDb(Db))
   })
 
@@ -1402,7 +1401,7 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
       const api = yield* Db
       const data = yield* api.from("todo").count("titleIndex").equals("test2")
 
-      Assert.strictEquals(data, 1)
+      assert.equal(data, 1)
     }).pipe(provideDb(Db))
   })
 
@@ -1425,7 +1424,7 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
       const api = yield* Db
       const data = yield* api.from("todo").select().filter((v) => v.count === 2)
 
-      Assert.equals(data, [{
+      assert.deepStrictEqual(data, [{
         id: 2,
         title: "test2",
         count: 2,
@@ -1452,24 +1451,24 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
       const data = yield* api.from("todo").select().stream().pipe(
         Stream.runCollect
       )
-      Assert.strictEquals(data.length, 1000)
+      assert.equal(data.length, 1000)
 
       const data2 = yield* api.from("todo").select().limit(10).stream().pipe(
         Stream.runCollect
       )
-      Assert.strictEquals(data2.length, 10)
-      Assert.strictEquals(data2[0].id, 1)
+      assert.equal(data2.length, 10)
+      assert.equal(data2[0].id, 1)
 
       const data3 = yield* api.from("todo").select().limit(10).offset(50).stream().pipe(
         Stream.runCollect
       )
-      Assert.strictEquals(data3.length, 10)
-      Assert.strictEquals(data3[0].id, 51)
+      assert.equal(data3.length, 10)
+      assert.equal(data3[0].id, 51)
 
       const data4 = yield* api.from("todo").select().limit(3).stream({ chunkSize: 2 }).pipe(
         Stream.runCollect
       )
-      Assert.equals(data4.map((row) => row.id), [1, 2, 3])
+      assert.deepStrictEqual(data4.map((row) => row.id), [1, 2, 3])
     }).pipe(provideDb(Db))
   })
 
@@ -1520,13 +1519,13 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
     return Effect.gen(function*() {
       const api = yield* Db
       const data = yield* api.from("todo").select("titleCount").between(["test2"], ["test2", []])
-      Assert.equals(data, [
+      assert.deepStrictEqual(data, [
         { id: 2, title: "test2", count: 2, completed: false },
         { id: 3, title: "test2", count: 3, completed: false }
       ])
 
       const data2 = yield* api.from("todo").select("titleCount").equals(["test2", 3]).first()
-      Assert.equals(data2, { id: 3, title: "test2", count: 3, completed: false })
+      assert.deepStrictEqual(data2, { id: 3, title: "test2", count: 3, completed: false })
     }).pipe(provideDb(Db))
   })
 
@@ -1544,7 +1543,7 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
         )
       )
 
-      Assert.equals(yield* api.from("todo").select(), [])
+      assert.deepStrictEqual(yield* api.from("todo").select(), [])
     }).pipe(provideDb(Db))
   })
 
@@ -1564,7 +1563,7 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
     return Effect.gen(function*() {
       const api = yield* Db
       const rows = yield* api.from("todo").select().reverse().limit(2)
-      Assert.equals(rows.map((row) => row.id), [3, 2])
+      assert.deepStrictEqual(rows.map((row) => row.id), [3, 2])
     }).pipe(provideDb(Db))
   })
 
@@ -1585,7 +1584,7 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
       const api = yield* Db
       yield* api.from("todo").delete("titleIndex").equals("delete").limit(1)
       const rows = yield* api.from("todo").select()
-      Assert.equals(rows.map((row) => row.id), [1])
+      assert.deepStrictEqual(rows.map((row) => row.id), [1])
     }).pipe(provideDb(Db))
   })
 
@@ -1607,7 +1606,7 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
       const stream = api.from("todo").select().stream({ chunkSize: 2 })
       const first = yield* Stream.runCollect(stream)
       const second = yield* Stream.runCollect(stream)
-      Assert.equals(second.map((row) => row.id), first.map((row) => row.id))
+      assert.deepStrictEqual(second.map((row) => row.id), first.map((row) => row.id))
     }).pipe(provideDb(Db))
   })
 
@@ -1617,7 +1616,7 @@ describe("IndexedDbQueryBuilder", { concurrent: false }, () => {
     return Effect.gen(function*() {
       const api = yield* Db
       const error = yield* Effect.flip(api.from("todo").select().equals(1).first())
-      Assert.instanceOf(error, Cause.NoSuchElementError)
+      assert.instanceOf(error, Cause.NoSuchElementError)
     }).pipe(provideDb(Db))
   })
 })

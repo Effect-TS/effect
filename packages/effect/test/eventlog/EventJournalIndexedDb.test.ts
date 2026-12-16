@@ -1,9 +1,8 @@
 // oxlint-disable-next-line no-unassigned-import
 import "fake-indexeddb/auto"
-import { describe, it, vi } from "@effect/vitest"
+import { assert, describe, it, vi } from "@effect/vitest"
 import { Effect, Exit, Fiber, Option, PubSub } from "effect"
 import * as EventJournal from "effect/eventlog/EventJournal"
-import { Assert } from "effect/testing"
 import * as ConflictsTest from "./EventJournalConflictsTest.ts"
 
 let databaseId = 0
@@ -195,7 +194,7 @@ describe("EventJournal.makeIndexedDb", () => {
           })
       })
 
-      Assert.equals({
+      assert.deepStrictEqual({
         handled,
         stored: (yield* journal.entries).map((entry) => entry.idString),
         nextSequence: yield* journal.nextRemoteSequence(remoteId)
@@ -231,7 +230,7 @@ describe("EventJournal.makeIndexedDb", () => {
         effect
       })
 
-      Assert.equals({
+      assert.deepStrictEqual({
         handled,
         stored: (yield* journal.entries).map((entry) => entry.idString),
         nextSequence: yield* journal.nextRemoteSequence(remoteId)
@@ -264,8 +263,8 @@ describe("EventJournal.makeIndexedDb", () => {
         first.id.slice() as EventJournal.EntryId,
         second.id.slice() as EventJournal.EntryId
       ])
-      Assert.equals(found, [second, undefined, first, second])
-      Assert.equals(yield* journal.entriesById([]), [])
+      assert.deepStrictEqual(found, [second, undefined, first, second])
+      assert.deepStrictEqual(yield* journal.entriesById([]), [])
     }))
 
   it.effect("withRemoteUncommited does not resend entries after a successful callback without a remote echo", () =>
@@ -290,7 +289,7 @@ describe("EventJournal.makeIndexedDb", () => {
         remoteId,
         (entries) => Effect.succeed(entries.map((entry) => entry.idString))
       )
-      Assert.equals(second, Option.some([b.idString]))
+      assert.deepStrictEqual(second, Option.some([b.idString]))
     }))
 
   it.effect("withRemoteUncommited forwards older entries imported after a successful upload", () =>
@@ -315,7 +314,7 @@ describe("EventJournal.makeIndexedDb", () => {
         remoteId,
         (entries) => Effect.succeed(entries.map((entry) => entry.idString))
       )
-      Assert.equals(forwarded, Option.some([older.idString]))
+      assert.deepStrictEqual(forwarded, Option.some([older.idString]))
     }))
 
   it.effect("writeMany commits and publishes a batch in one transaction only when its callback succeeds", () =>
@@ -335,7 +334,7 @@ describe("EventJournal.makeIndexedDb", () => {
       }
       const written = yield* journal.writeMany({ entries, effect: Effect.succeed })
       const ids = written.map((entry) => entry.idString)
-      Assert.equals({
+      assert.deepStrictEqual({
         afterFailure,
         transactions: transactions.opened,
         committed: (yield* journal.entries).map((entry) => entry.idString),
@@ -377,7 +376,7 @@ describe("EventJournal.makeIndexedDb", () => {
       yield* importCompacted
       const last = yield* write("last")
       const received = yield* PubSub.takeBetween(readerExternal, 4, 4)
-      Assert.equals({
+      assert.deepStrictEqual({
         received: received.map(describeEntry),
         readerChanges: yield* PubSub.remaining(readerChanges)
       }, {
@@ -397,7 +396,7 @@ describe("EventJournal.makeIndexedDb", () => {
         entries: [{ event: "Repro", primaryKey: "key", payload: new Uint8Array() }],
         effect: Effect.succeed
       })
-      Assert.strictEquals(EventJournal.EntryIdOrder(imported, local.id), -1)
+      assert.strictEqual(EventJournal.EntryIdOrder(imported, local.id), -1)
     }))
 
   it("keeps local writes working after a failed import of an id at the maximum timestamp", async () => {
@@ -423,9 +422,9 @@ describe("EventJournal.makeIndexedDb", () => {
       }))
       return { failed, written, entries: (yield* journal.entries).map((entry) => entry.idString) }
     })))
-    Assert.strictEquals(failed._tag, "Failure")
-    if (written._tag === "Failure") return Assert.fail("the local write failed after the import was rejected")
-    Assert.equals(entries, [written.value.idString])
+    assert.strictEqual(failed._tag, "Failure")
+    if (written._tag === "Failure") return assert.fail("the local write failed after the import was rejected")
+    assert.deepStrictEqual(entries, [written.value.idString])
   })
 
   it.live("writeMany fails when its transaction aborts after the puts succeed", () =>
@@ -459,7 +458,7 @@ describe("EventJournal.makeIndexedDb", () => {
       }).pipe(Effect.flip, Effect.forkDetach)
       // The commit is uninterruptible, so bound the wait without interrupting it.
       const error = yield* Fiber.join(write).pipe(Effect.timeoutOption("2 seconds"))
-      Assert.equals({
+      assert.deepStrictEqual({
         failed: Option.map(error, (error) => (error as EventJournal.EventJournalError)._tag),
         committed: (yield* journal.entries).length,
         published: yield* PubSub.remaining(changes)
@@ -499,10 +498,10 @@ describe("EventJournal.makeIndexedDb", () => {
           batches.push(batch)
           // Give pending journal requests a turn, as a projection transaction would.
           yield* Effect.yieldNow
-          Assert.strictEquals(transactions.opened, before)
+          assert.strictEqual(transactions.opened, before)
         })
       })
-      Assert.equals(
+      assert.deepStrictEqual(
         batches.map((batch) => batch.map(({ conflicts, entry }) => [entry.idString, conflicts.map((c) => c.idString)])),
         [[
           [older.idString, [newer.idString]],
@@ -511,7 +510,7 @@ describe("EventJournal.makeIndexedDb", () => {
         ]]
       )
       // Duplicate check, conflicts, commit.
-      Assert.strictEquals(transactions.opened, 3)
+      assert.strictEqual(transactions.opened, 3)
     }))
 
   it.effect("failed remote callbacks persist nothing and allow redelivery", () =>
@@ -546,7 +545,7 @@ describe("EventJournal.makeIndexedDb", () => {
             for (const { entry } of batch) retried.push(entry.idString)
           })
       })
-      Assert.equals({
+      assert.deepStrictEqual({
         afterFailure,
         retried,
         entries: (yield* journal.entries).map((entry) => entry.idString),
@@ -582,7 +581,7 @@ describe("EventJournal.makeIndexedDb", () => {
         entries: remoteEntries([newest, older, equalMillis, crossed, otherEventOlder]),
         effect: (batch) => Effect.sync(() => batches.push(batch))
       })
-      Assert.equals({
+      assert.deepStrictEqual({
         duplicates: duplicateEntries.map((entry) => entry.idString),
         batches: batches.map(describeBatch)
       }, {
@@ -616,7 +615,7 @@ describe("EventJournal.makeIndexedDb", () => {
         entries: remoteEntries([incoming]),
         effect: (batch) => Effect.sync(() => batches.push(batch))
       })
-      Assert.equals({
+      assert.deepStrictEqual({
         reads: reads.count,
         batches: batches.map(describeBatch)
       }, {
@@ -672,7 +671,7 @@ describe("EventJournal.makeIndexedDb", () => {
       )
       const store = upgraded.transaction("entries", "readonly").objectStore("entries")
       const keyPaths = Array.from(store.indexNames, (name) => store.index(name).keyPath)
-      Assert.equals({
+      assert.deepStrictEqual({
         version: upgraded.version,
         conflictIndex: keyPaths.some((keyPath) => Array.isArray(keyPath) && keyPath.join() === "event,primaryKey,id"),
         entries,
@@ -757,7 +756,7 @@ describe("EventJournal.makeIndexedDb", () => {
       )
 
       const expected = { entries: ids(uploaded, fromA, acked, fromB, pending), nextA: 2, nextB: 4 }
-      Assert.equals({
+      assert.deepStrictEqual({
         interrupted: Exit.isFailure(interrupted),
         migrated,
         reopened,
@@ -791,18 +790,18 @@ describe("EventJournal.makeIndexedDb", () => {
         const journal = yield* open
         // Sequence 0, written by another replica, has not been downloaded.
         yield* journal.writeRemoteAcks({ remoteId, acks: [ack(2), ack(1)] })
-        Assert.strictEquals(yield* journal.nextRemoteSequence(remoteId), 0)
+        assert.strictEqual(yield* journal.nextRemoteSequence(remoteId), 0)
         yield* journal.writeFromRemote({ remoteId, entries: remoteEntries([entry(1_000)]), effect: () => Effect.void })
-        Assert.strictEquals(yield* journal.nextRemoteSequence(remoteId), 1)
+        assert.strictEqual(yield* journal.nextRemoteSequence(remoteId), 1)
         yield* journal.writeRemoteAcks({ remoteId, acks: [ack(2), ack(1), ack(0)] })
-        Assert.strictEquals(yield* journal.nextRemoteSequence(remoteId), 3)
+        assert.strictEqual(yield* journal.nextRemoteSequence(remoteId), 3)
       }).pipe(Effect.scoped)
 
       const journal = yield* open
-      Assert.strictEquals(yield* journal.nextRemoteSequence(remoteId), 3)
+      assert.strictEqual(yield* journal.nextRemoteSequence(remoteId), 3)
       // A remote that numbers from 1 can be acknowledged before any download.
       const otherRemoteId = EventJournal.makeRemoteIdUnsafe()
       yield* journal.writeRemoteAcks({ remoteId: otherRemoteId, acks: [ack(1), ack(2)], firstSequence: 1 })
-      Assert.strictEquals(yield* journal.nextRemoteSequence(otherRemoteId), 3)
+      assert.strictEqual(yield* journal.nextRemoteSequence(otherRemoteId), 3)
     }))
 })

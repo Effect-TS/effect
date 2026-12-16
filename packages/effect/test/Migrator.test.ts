@@ -1,8 +1,7 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, FileSystem, Layer, Path, PlatformError } from "effect"
 import * as Migrator from "effect/sql/Migrator"
 import * as MigratorFileSystem from "effect/sql/MigratorFileSystem"
-import { Assert } from "effect/testing"
 
 const migrationNames = (
   migrations: ReadonlyArray<Migrator.ResolvedMigration>
@@ -17,7 +16,7 @@ describe("Migrator", () => {
           "0001_first": Effect.void
         })
 
-        Assert.equals(migrationNames(migrations), [
+        assert.deepStrictEqual(migrationNames(migrations), [
           [1, "first"],
           [2, "second"]
         ])
@@ -33,7 +32,7 @@ describe("Migrator", () => {
           "./migrations/0005_ignored.cjs": () => Promise.resolve(Effect.void)
         })
 
-        Assert.equals(migrationNames(migrations), [
+        assert.deepStrictEqual(migrationNames(migrations), [
           [1, "first"],
           [2, "second"],
           [3, "third"],
@@ -50,7 +49,7 @@ describe("Migrator", () => {
           _0001_firstJs: Effect.void
         })
 
-        Assert.equals(migrationNames(migrations), [
+        assert.deepStrictEqual(migrationNames(migrations), [
           [1, "first"],
           [2, "second"],
           [3, "third"],
@@ -74,7 +73,7 @@ describe("Migrator", () => {
           Effect.provide(Path.layer)
         )
 
-        Assert.equals(migrationNames(migrations), [
+        assert.deepStrictEqual(migrationNames(migrations), [
           [1, "first"],
           [2, "second"],
           [3, "third"],
@@ -109,8 +108,8 @@ describe("Migrator", () => {
         const load = migrations[0]![2] as Effect.Effect<unknown, unknown>
         const imported = yield* load
 
-        Assert.strictEquals(resolvedPath, "C:\\migrations\\0001_first.js")
-        Assert.strictEquals((imported as { readonly marker: string }).marker, "loaded")
+        assert.strictEqual(resolvedPath, "C:\\migrations\\0001_first.js")
+        assert.strictEqual((imported as { readonly marker: string }).marker, "loaded")
       }))
 
     it.effect("fromFileSystem surfaces file URL failures as import errors", () =>
@@ -135,8 +134,7 @@ describe("Migrator", () => {
         )
 
         // a typed failure here would escape `make`'s MigrationError | SqlError channel
-        Assert.isString(outcome)
-        Assert.includes(outcome, "defect:")
+        assert.include(outcome, "defect:")
       }))
   })
 })

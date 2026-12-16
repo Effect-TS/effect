@@ -1,5 +1,6 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
+import * as Exit from "effect/Exit"
 import { constVoid } from "effect/Function"
 import * as HttpClient from "effect/http/HttpClient"
 import * as HttpClientError from "effect/http/HttpClientError"
@@ -13,7 +14,6 @@ import * as Layer from "effect/Layer"
 import type * as NetAddress from "effect/net/NetAddress"
 import * as Option from "effect/Option"
 import * as Stream from "effect/Stream"
-import { Assert } from "effect/testing"
 import * as Http2 from "node:http2"
 import { Readable } from "node:stream"
 
@@ -37,7 +37,7 @@ export const describeHttpServerProtocol = (
           )
         )
         const response = yield* HttpClient.get("/path")
-        Assert.strictEquals(yield* response.text, `${response.request.url} ${response.request.url}`)
+        assert.strictEqual(yield* response.text, `${response.request.url} ${response.request.url}`)
       }).pipe(Effect.provide(layer)))
 
     it.effect("answers a response that carries connection-specific headers", () =>
@@ -46,8 +46,8 @@ export const describeHttpServerProtocol = (
           Effect.succeed(HttpServerResponse.text("ok", { headers: { "keep-alive": "timeout=5" } }))
         )
         const response = yield* HttpClient.get("/")
-        Assert.strictEquals(response.status, 200)
-        Assert.strictEquals(yield* response.text, "ok")
+        assert.strictEqual(response.status, 200)
+        assert.strictEqual(yield* response.text, "ok")
       }).pipe(Effect.provide(layer)))
 
     it.effect("fails the response body when the body stream fails after the first chunk", () =>
@@ -61,7 +61,7 @@ export const describeHttpServerProtocol = (
         )
         const response = yield* HttpClient.get("/")
         headersReceived.openUnsafe()
-        Assert.isExitFailure(yield* Effect.exit(response.text))
+        assert.isTrue(Exit.isFailure(yield* Effect.exit(response.text)))
       }).pipe(Effect.provide(layer)))
   })
 

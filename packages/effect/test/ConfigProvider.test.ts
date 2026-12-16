@@ -1,6 +1,6 @@
 import { describe, it, vi } from "@effect/vitest"
+import { deepStrictEqual } from "@effect/vitest/utils"
 import { ConfigProvider, Effect, FileSystem, Layer, Path, PlatformError, Result } from "effect"
-import { Assert } from "effect/testing"
 
 const notFound = (method: string): PlatformError.PlatformError =>
   PlatformError.systemError({
@@ -15,7 +15,7 @@ async function assertSuccess(
   expected: ConfigProvider.Node
 ) {
   const r = Effect.result(provider.load(path))
-  Assert.equals(await Effect.runPromise(r), Result.succeed(expected))
+  deepStrictEqual(await Effect.runPromise(r), Result.succeed(expected))
 }
 
 async function assertMissing(
@@ -23,7 +23,7 @@ async function assertMissing(
   path: ConfigProvider.Path
 ) {
   const r = Effect.result(provider.load(path))
-  Assert.equals(await Effect.runPromise(r), Result.succeed(undefined))
+  deepStrictEqual(await Effect.runPromise(r), Result.succeed(undefined))
 }
 
 async function assertFailure(
@@ -32,7 +32,7 @@ async function assertFailure(
   expected: ConfigProvider.SourceError
 ) {
   const r = Effect.result(provider.load(path))
-  Assert.equals(await Effect.runPromise(r), Result.fail(expected))
+  deepStrictEqual(await Effect.runPromise(r), Result.fail(expected))
 }
 
 describe("ConfigProvider", () => {
@@ -46,11 +46,11 @@ describe("ConfigProvider", () => {
         })
         const nested = provider.mapInput((path) => ["APP", ...path])
 
-        Assert.equals(
+        deepStrictEqual(
           yield* nested.load(["PORT"]),
           ConfigProvider.makeValue("3000")
         )
-        Assert.equals(yield* nested.load(["MISSING"]), undefined)
+        deepStrictEqual(yield* nested.load(["MISSING"]), undefined)
       }))
 
     it("creates a provider from a lookup function", async () => {
@@ -330,16 +330,16 @@ describe("ConfigProvider", () => {
           const independent = ConfigProvider.fromEnv()
 
           vi.stubEnv(key, "first")
-          Assert.equals(yield* lookup, ConfigProvider.makeValue("first"))
+          deepStrictEqual(yield* lookup, ConfigProvider.makeValue("first"))
 
           vi.stubEnv(key, "second")
-          Assert.equals(yield* lookup, ConfigProvider.makeValue("first"))
-          Assert.equals(yield* provider.load(path), ConfigProvider.makeValue("first"))
-          Assert.equals(yield* provider.load([prefix]), ConfigProvider.makeRecord(new Set(["VALUE"])))
-          Assert.equals(yield* independent.load(path), ConfigProvider.makeValue("second"))
+          deepStrictEqual(yield* lookup, ConfigProvider.makeValue("first"))
+          deepStrictEqual(yield* provider.load(path), ConfigProvider.makeValue("first"))
+          deepStrictEqual(yield* provider.load([prefix]), ConfigProvider.makeRecord(new Set(["VALUE"])))
+          deepStrictEqual(yield* independent.load(path), ConfigProvider.makeValue("second"))
 
           vi.stubEnv(key, "third")
-          Assert.equals(
+          deepStrictEqual(
             yield* independent.pipe(ConfigProvider.constantCase).load(derivedPath),
             ConfigProvider.makeValue("second")
           )
@@ -355,12 +355,12 @@ describe("ConfigProvider", () => {
         env.A = "before lookup"
         env.B = "added"
 
-        Assert.equals(yield* provider.load([]), ConfigProvider.makeRecord(new Set(["A"])))
-        Assert.equals(yield* provider.load(["A"]), ConfigProvider.makeValue("before lookup"))
+        deepStrictEqual(yield* provider.load([]), ConfigProvider.makeRecord(new Set(["A"])))
+        deepStrictEqual(yield* provider.load(["A"]), ConfigProvider.makeValue("before lookup"))
 
         env.A = "after lookup"
-        Assert.equals(yield* provider.load(["A"]), ConfigProvider.makeValue("after lookup"))
-        Assert.equals(yield* provider.load([]), ConfigProvider.makeRecord(new Set(["A"])))
+        deepStrictEqual(yield* provider.load(["A"]), ConfigProvider.makeValue("after lookup"))
+        deepStrictEqual(yield* provider.load([]), ConfigProvider.makeRecord(new Set(["A"])))
       }))
 
     it("env without an underscore", async () => {
@@ -386,7 +386,7 @@ describe("ConfigProvider", () => {
       const polluted = Object.hasOwn(Object, "children")
       delete (Object as any).children
 
-      Assert.equals(polluted, false)
+      deepStrictEqual(polluted, false)
       await assertSuccess(provider, ["constructor", "X"], ConfigProvider.makeValue("value"))
     })
 
@@ -1085,7 +1085,7 @@ DB_PASS=$PASSWORD`)
         )
       )
 
-      Assert.equals(result, Result.fail(error))
+      deepStrictEqual(result, Result.fail(error))
     })
   })
 
@@ -1223,7 +1223,7 @@ DB_PASS=$PASSWORD`)
         )
       )
 
-      Assert.equals(result, ConfigProvider.makeValue("value"))
+      deepStrictEqual(result, ConfigProvider.makeValue("value"))
     })
 
     it("layer accepts an Effect that produces a provider", async () => {
@@ -1233,7 +1233,7 @@ DB_PASS=$PASSWORD`)
         )
       )
 
-      Assert.equals(result, ConfigProvider.makeValue("value"))
+      deepStrictEqual(result, ConfigProvider.makeValue("value"))
     })
 
     it("layerAdd adds an Effect-produced provider as fallback", async () => {
@@ -1257,7 +1257,7 @@ DB_PASS=$PASSWORD`)
         }).pipe(Effect.provide(Added))
       )
 
-      Assert.equals(result, {
+      deepStrictEqual(result, {
         current: ConfigProvider.makeValue("current"),
         fallback: ConfigProvider.makeValue("fallback"),
         shared: ConfigProvider.makeValue("current")
@@ -1285,7 +1285,7 @@ DB_PASS=$PASSWORD`)
         }).pipe(Effect.provide(Added))
       )
 
-      Assert.equals(result, {
+      deepStrictEqual(result, {
         current: ConfigProvider.makeValue("current"),
         primary: ConfigProvider.makeValue("primary"),
         shared: ConfigProvider.makeValue("primary")

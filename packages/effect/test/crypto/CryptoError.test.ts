@@ -1,6 +1,5 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import * as CryptoError from "effect/crypto/CryptoError"
-import { Assert } from "effect/testing"
 
 describe("CryptoError", () => {
   it("prefixes the reason message with the module and method and copies the reason's cause", () => {
@@ -10,18 +9,18 @@ describe("CryptoError", () => {
       method: "key",
       reason: new CryptoError.InvalidKey({ description: "HMAC keys must not be empty", cause })
     })
-    Assert.strictEquals(error.module, "Mac")
-    Assert.strictEquals(error.method, "key")
-    Assert.strictEquals(error.message, "Mac.key: HMAC keys must not be empty")
-    Assert.strictEquals(error.cause, cause)
+    assert.strictEqual(error.module, "Mac")
+    assert.strictEqual(error.method, "key")
+    assert.strictEqual(error.message, "Mac.key: HMAC keys must not be empty")
+    assert.strictEqual(error.cause, cause)
   })
 
   it("carries no detail for a failed decryption", () => {
     const reason = new CryptoError.DecryptionFailed()
     const error = new CryptoError.CryptoError({ module: "Aead", method: "decrypt", reason })
-    Assert.strictEquals(error.message, `Aead.decrypt: ${reason.message}`)
-    Assert.isUndefined(error.cause)
-    Assert.isUndefined(reason.cause)
+    assert.strictEqual(error.message, `Aead.decrypt: ${reason.message}`)
+    assert.isUndefined(error.cause)
+    assert.isUndefined(reason.cause)
   })
 
   it("recognizes the error and each of its reasons", () => {
@@ -34,12 +33,12 @@ describe("CryptoError", () => {
     ]
     for (const reason of reasons) {
       const error = new CryptoError.CryptoError({ module: "Aead", method: "encrypt", reason })
-      Assert.isTrue(CryptoError.isCryptoError(error))
-      Assert.isFalse(CryptoError.isCryptoErrorReason(error))
-      Assert.isTrue(CryptoError.isCryptoErrorReason(reason))
-      Assert.isFalse(CryptoError.isCryptoError(reason))
+      assert.isTrue(CryptoError.isCryptoError(error))
+      assert.isFalse(CryptoError.isCryptoErrorReason(error))
+      assert.isTrue(CryptoError.isCryptoErrorReason(reason))
+      assert.isFalse(CryptoError.isCryptoError(reason))
     }
-    Assert.isFalse(CryptoError.isCryptoError(new Error("Aead.encrypt: failed")))
-    Assert.isFalse(CryptoError.isCryptoErrorReason(new Error("failed")))
+    assert.isFalse(CryptoError.isCryptoError(new Error("Aead.encrypt: failed")))
+    assert.isFalse(CryptoError.isCryptoErrorReason(new Error("failed")))
   })
 })

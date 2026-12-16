@@ -6,7 +6,7 @@
 import * as Adapter from "@effect/chat-teams/internal/adapter"
 import * as Length from "@effect/chat-teams/internal/length"
 import * as TeamsChat from "@effect/chat-teams/TeamsChat"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import * as Chat from "effect/chat/Chat"
 import { conformance } from "effect/chat/ChatTest"
 import * as Digest from "effect/crypto/Digest"
@@ -17,7 +17,6 @@ import * as HttpClient from "effect/http/HttpClient"
 import * as HttpClientResponse from "effect/http/HttpClientResponse"
 import * as Layer from "effect/Layer"
 import * as Redacted from "effect/Redacted"
-import { Assert } from "effect/testing"
 
 const appId = "00000000-0000-0000-0000-0000000000a1"
 const tenantId = "00000000-0000-0000-0000-0000000000b2"
@@ -109,7 +108,7 @@ describe("reads over the stubbed Connector", () => {
     Effect.gen(function*() {
       const chat = yield* Chat.Chat
       const info = yield* chat.getThread(thread)
-      Assert.strictEquals(info.kind, "channel")
+      assert.strictEqual(info.kind, "channel")
     }).pipe(Effect.provide(layer())))
 })
 
@@ -125,9 +124,9 @@ describe("buttons over the stubbed Connector", () => {
       // The raw id and value fit the cap; with the envelope they do not.
       const over = { _tag: "Button", id: "b", label: "B", value: "v".repeat(Adapter.actionDataLength - 1) } as const
       const error = yield* Effect.flip(chat.post(thread, { markdown: "x", actions: [over] }))
-      Assert.strictEquals(error.reason._tag, "TooLarge")
+      assert.strictEqual(error.reason._tag, "TooLarge")
       const posted = yield* chat.post(thread, { markdown: "x", actions: [{ ...over, value: "v".repeat(400) }] })
-      Assert.isString(posted.id)
+      assert.isString(posted.id)
     }).pipe(Effect.provide(buttons)))
 })
 
@@ -150,8 +149,8 @@ describe("command answers over the stubbed Connector", () => {
         "ephemeral"
       )
       const answer = sent.find(({ url }) => url.searchParams.get("isTargetedActivity") === "true")!
-      Assert.equals(JSON.parse(answer.body).recipient, { id: "29:user" })
-      Assert.lessThanOrEqualTo(answer.body.length, Length.Edge)
+      assert.deepStrictEqual(JSON.parse(answer.body).recipient, { id: "29:user" })
+      assert.isAtMost(answer.body.length, Length.Edge)
     }).pipe(Effect.provide(layer({}, sent)))
   })
 })

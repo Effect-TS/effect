@@ -6,8 +6,7 @@ import {
   renderMissingAnnotations
 } from "@effect/api-diff/MigrationDoc"
 import type { ApiChange, ApiDiff } from "@effect/api-diff/Model"
-import { describe, it } from "@effect/vitest"
-import { Assert } from "effect/testing"
+import { assert, describe, it } from "@effect/vitest"
 
 const change = (change: Partial<ApiChange> & Pick<ApiChange, "classification">): ApiChange => ({
   id: `change-${change.classification}-${change.baseApiId ?? change.headApiId}`,
@@ -74,7 +73,7 @@ describe("migration document", () => {
       "## Import Map\n\n```text\neffect/Alpha -> effect/Alpha\n```\n"
     )
 
-    Assert.strictEquals(
+    assert.strictEqual(
       document,
       [
         "<!-- dprint-ignore-file -->",
@@ -113,14 +112,14 @@ describe("migration document", () => {
         ""
       ].join("\n")
     )
-    Assert.ok(!document.includes("keptName"))
-    Assert.ok(!document.includes("documented"))
-    Assert.ok(!document.includes("optional"))
-    Assert.ok(!document.includes("added"))
+    assert(!document.includes("keptName"))
+    assert(!document.includes("documented"))
+    assert(!document.includes("optional"))
+    assert(!document.includes("added"))
   })
 
   it("lists unannotated ids grouped by module", () => {
-    Assert.strictEquals(
+    assert.strictEqual(
       renderMissingAnnotations(diff, annotations),
       "effect/Beta:\n  - effect/Beta#removed\neffect/Zeta:\n  - effect/Zeta#changed\n"
     )
@@ -137,11 +136,11 @@ describe("migration document", () => {
       "## Import Map\n"
     )
 
-    Assert.ok(document.includes("**Replacement:** `Zeta.changed()`"))
-    Assert.ok(document.includes("Call the zero-argument form."))
-    Assert.ok(document.includes("**Example**\n\n```ts\nZeta.changed()\n```"))
-    Assert.ok(!document.includes("**Before**"))
-    Assert.ok(!document.includes("**After**"))
+    assert(document.includes("**Replacement:** `Zeta.changed()`"))
+    assert(document.includes("Call the zero-argument form."))
+    assert(document.includes("**Example**\n\n```ts\nZeta.changed()\n```"))
+    assert(!document.includes("**Before**"))
+    assert(!document.includes("**After**"))
   })
 
   it.each([
@@ -165,8 +164,8 @@ describe("migration document", () => {
       "## Import Map\n"
     )
 
-    Assert.strictEquals(document.split("**Example**\n\n")[1], `${fence}ts\n${example}\n${fence}\n`)
-    Assert.equals(markdownSafetyIssues(document), [])
+    assert.strictEqual(document.split("**Example**\n\n")[1], `${fence}ts\n${example}\n${fence}\n`)
+    assert.deepStrictEqual(markdownSafetyIssues(document), [])
   })
 
   it.each([
@@ -184,8 +183,8 @@ describe("migration document", () => {
       "## Import Map\n"
     )
 
-    Assert.ok(document.includes("``" + replacement + "``"))
-    Assert.equals(markdownSafetyIssues(document), [])
+    assert(document.includes("``" + replacement + "``"))
+    assert.deepStrictEqual(markdownSafetyIssues(document), [])
   })
 
   it("escapes annotation prose while preserving inline code and fenced examples", () => {
@@ -199,12 +198,12 @@ describe("migration document", () => {
       "## Import Map\n"
     )
 
-    Assert.ok(document.includes(
+    assert(document.includes(
       "Use \\~effect/Zeta with Effect\\<A, E\\>, \\*literal\\*, snake\\_case, `Context.Context<R>`, and a bare \\` marker."
     ))
-    Assert.ok(document.includes("```ts\nconst marker = `~effect/Zeta<*>`\n```"))
-    Assert.equals(markdownSafetyIssues(document), [])
-    Assert.equals(markdownSafetyIssues("Unsafe ~~note and Effect<A>"), [
+    assert(document.includes("```ts\nconst marker = `~effect/Zeta<*>`\n```"))
+    assert.deepStrictEqual(markdownSafetyIssues(document), [])
+    assert.deepStrictEqual(markdownSafetyIssues("Unsafe ~~note and Effect<A>"), [
       "line 1: unescaped \"~\"",
       "line 1: unescaped \"~\"",
       "line 1: unescaped \"<\""
@@ -237,7 +236,7 @@ describe("migration document", () => {
       "## Import Map\n"
     )
 
-    Assert.ok(document.includes("- `Effect.Service` -> `Context.Service`: Use the v4 service constructor."))
+    assert(document.includes("- `Effect.Service` -> `Context.Service`: Use the v4 service constructor."))
   })
 
   it("renders removed modules and omits unchanged APIs moved with them", () => {
@@ -276,10 +275,10 @@ describe("migration document", () => {
       "## Import Map\n\neffect/Legacy -> effect/Current\n"
     )
 
-    Assert.ok(document.includes("## Removed Modules\n\n- `effect/Legacy` -> `effect/Current`"))
-    Assert.ok(!document.includes("Legacy.unchanged"))
-    Assert.ok(document.includes("- `Legacy.changed` -> `Current.changed`: Use the changed API."))
-    Assert.strictEquals(
+    assert(document.includes("## Removed Modules\n\n- `effect/Legacy` -> `effect/Current`"))
+    assert(!document.includes("Legacy.unchanged"))
+    assert(document.includes("- `Legacy.changed` -> `Current.changed`: Use the changed API."))
+    assert.strictEqual(
       extractImportMapSections(document),
       "## Import Map\n\neffect/Legacy -> effect/Current\n"
     )
@@ -323,11 +322,11 @@ describe("migration document", () => {
     const moduleAnnotations = new Map<string, MigrationAnnotation>()
     const document = renderMigrationDocument(moduleDiff, moduleAnnotations, importMap)
 
-    Assert.strictEquals(importMap, `${section}\n`)
-    Assert.strictEquals(extractImportMapSections(document), importMap)
-    Assert.ok(document.includes("## Removed Modules\n\n- `effect/Legacy` -> `effect/Other`, `effect/Current`\n"))
-    Assert.ok(!document.includes("Legacy.unchanged"))
-    Assert.strictEquals(
+    assert.strictEqual(importMap, `${section}\n`)
+    assert.strictEqual(extractImportMapSections(document), importMap)
+    assert(document.includes("## Removed Modules\n\n- `effect/Legacy` -> `effect/Other`, `effect/Current`\n"))
+    assert(!document.includes("Legacy.unchanged"))
+    assert.strictEqual(
       renderMissingAnnotations(moduleDiff, moduleAnnotations, importMap),
       "All migration APIs and removed modules have guidance.\n"
     )
@@ -380,12 +379,12 @@ describe("migration document", () => {
     ])
     const document = renderMigrationDocument(moduleDiff, moduleAnnotations, "## Import Map\n")
 
-    Assert.ok(document.includes("- `effect/Legacy` -> `none`: The module was removed."))
-    Assert.ok(!document.includes("Legacy.removed"))
-    Assert.ok(document.includes("- `Legacy.replaced` -> `Current.replaced`: Use the replacement."))
-    Assert.ok(document.includes("- `LegacyExtra.removed` -> `none`: This similarly prefixed module still exists."))
-    Assert.ok(document.includes("- `Current.removed` -> `none`: This module still exists."))
-    Assert.strictEquals(
+    assert(document.includes("- `effect/Legacy` -> `none`: The module was removed."))
+    assert(!document.includes("Legacy.removed"))
+    assert(document.includes("- `Legacy.replaced` -> `Current.replaced`: Use the replacement."))
+    assert(document.includes("- `LegacyExtra.removed` -> `none`: This similarly prefixed module still exists."))
+    assert(document.includes("- `Current.removed` -> `none`: This module still exists."))
+    assert.strictEqual(
       renderMissingAnnotations(moduleDiff, moduleAnnotations),
       "All migration APIs and removed modules have guidance.\n"
     )
@@ -417,10 +416,10 @@ describe("migration document", () => {
     ])
     const document = renderMigrationDocument(moduleDiff, moduleAnnotations, "## Import Map\n")
 
-    Assert.ok(document.includes("- `effect/Relocated` -> `effect/Current`: The module moved."))
-    Assert.ok(document.includes("- `Relocated.removed` -> `none`: This API was not moved."))
-    Assert.ok(document.includes("- `Unguided.removed` -> `none`: This API was removed."))
-    Assert.strictEquals(
+    assert(document.includes("- `effect/Relocated` -> `effect/Current`: The module moved."))
+    assert(document.includes("- `Relocated.removed` -> `none`: This API was not moved."))
+    assert(document.includes("- `Unguided.removed` -> `none`: This API was removed."))
+    assert.strictEqual(
       renderMissingAnnotations(moduleDiff, moduleAnnotations),
       "All migration APIs and removed modules have guidance.\n"
     )
@@ -445,11 +444,11 @@ describe("migration document", () => {
     }]])
     const document = renderMigrationDocument(moduleDiff, splitAnnotations, "## Import Map\n")
 
-    Assert.ok(
+    assert(
       document.includes("- `effect/Split`: No single module replacement; follow the curated per-API guidance below.")
     )
-    Assert.ok(document.includes("- `effect/Unknown`: TODO: needs module guidance"))
-    Assert.strictEquals(
+    assert(document.includes("- `effect/Unknown`: TODO: needs module guidance"))
+    assert.strictEqual(
       renderMissingAnnotations(moduleDiff, splitAnnotations),
       "Removed modules:\n  - effect/Unknown\n"
     )

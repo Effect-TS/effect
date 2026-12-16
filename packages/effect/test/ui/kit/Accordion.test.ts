@@ -1,6 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Assert } from "effect/testing"
 import { type Component, View } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Accordion, AccordionItem, type AccordionItemProps, type AccordionProps, Collapsible } from "effect/ui/kit"
@@ -48,7 +47,7 @@ describe("Accordion", () => {
   it.effect("opens from the accordion's value, names its panel by its trigger, and forwards Settled", () =>
     Effect.gen(function*() {
       const scene = yield* itemScene({ value: "a", index: 2 })
-      Assert.isUndefined(scene.query(panel))
+      assert.isUndefined(scene.query(panel))
       assert.deepInclude(scene.get(trigger).attrs, {
         type: "button",
         "aria-expanded": "false",
@@ -69,7 +68,7 @@ describe("Accordion", () => {
       )
       const triggerId = scene.get(trigger).attrs?.id
       const panelId = scene.get(panel).attrs?.id
-      Assert.isString(triggerId)
+      assert.isString(triggerId)
       assert.deepInclude(scene.get(trigger).attrs, {
         "aria-expanded": "true",
         "aria-controls": panelId,
@@ -84,7 +83,7 @@ describe("Accordion", () => {
         "data-orientation": "horizontal"
       })
       assert.deepInclude(scene.get(header).attrs, { "data-open": "" })
-      Assert.match(
+      assert.match(
         scene.get(panel).attrs?.style ?? "",
         /--accordion-panel-height:var\(--collapsible-panel-height\);--accordion-panel-width:var\(--collapsible-panel-width\)/
       )
@@ -102,12 +101,12 @@ describe("Accordion", () => {
         instant: false,
         openOnLoad: false
       })
-      Assert.isUndefined(scene.get(panel).attrs?.inert)
+      assert.isUndefined(scene.get(panel).attrs?.inert)
       scene.shared(Accordion, shared({ value: [] }))
-      Assert.strictEquals(scene.get(panel).attrs?.inert, "")
-      Assert.isUndefined(scene.get(panel).attrs?.hidden)
+      assert.strictEqual(scene.get(panel).attrs?.inert, "")
+      assert.isUndefined(scene.get(panel).attrs?.hidden)
       scene.shared(Accordion, shared({ value: ["a"] }))
-      Assert.isUndefined(scene.get(panel).attrs?.inert)
+      assert.isUndefined(scene.get(panel).attrs?.inert)
     }))
 
   it.effect("a disabled item or accordion asks for nothing, and the accordion's mount options reach the panel", () =>
@@ -130,7 +129,7 @@ describe("Accordion", () => {
         open: true,
         reason: "trigger-press"
       })
-      Assert.equals(own.current.emitted, [])
+      assert.deepStrictEqual(own.current.emitted, [])
 
       const whole = yield* itemScene({ value: "a" }, {
         disabled: true,
@@ -143,7 +142,7 @@ describe("Accordion", () => {
         open: true,
         reason: "find-in-page"
       })
-      Assert.equals(whole.current.emitted, [])
+      assert.deepStrictEqual(whole.current.emitted, [])
 
       const overridden = yield* itemScene({
         value: "a",
@@ -153,7 +152,7 @@ describe("Accordion", () => {
         keepMounted: true,
         hiddenUntilFound: true
       })
-      Assert.isUndefined(overridden.query(panel))
+      assert.isUndefined(overridden.query(panel))
     }))
 
   it.effect("the root names the panel by its rendered trigger regardless of build order, and leaves it unlabelled without one", () =>
@@ -184,16 +183,16 @@ describe("Accordion", () => {
           .children[0] as View.Element<never>).attrs
         const wrapper = (node.children[1] as View.Element<never>)
           .children[0] as View.Element<never>
-        Assert.strictEquals(wrapper.attrs.class, "wrapper")
-        Assert.isUndefined(wrapper.attrs["aria-labelledby"])
-        Assert.strictEquals(
+        assert.strictEqual(wrapper.attrs.class, "wrapper")
+        assert.isUndefined(wrapper.attrs["aria-labelledby"])
+        assert.strictEqual(
           (wrapper.children[0] as View.Element<never>).attrs["aria-labelledby"],
           "elsewhere trigger-a"
         )
-        Assert.strictEquals(triggerAttrs["aria-controls"], "panel-a")
+        assert.strictEqual(triggerAttrs["aria-controls"], "panel-a")
       })
       scene.parts((item) => {
-        Assert.isUndefined(
+        assert.isUndefined(
           View.build(item.panel(h.div)!, []).attrs["aria-labelledby"]
         )
       })
@@ -208,10 +207,10 @@ describe("Accordion", () => {
           ),
           []
         )
-        Assert.isUndefined(
+        assert.isUndefined(
           (node.children[0] as View.Element<never>).attrs["aria-labelledby"]
         )
-        Assert.strictEquals(
+        assert.strictEqual(
           (node.children[1] as View.Element<never>).attrs["aria-labelledby"],
           "elsewhere"
         )
@@ -230,11 +229,11 @@ describe("Accordion", () => {
           ),
           []
         ).attrs
-      Assert.equals(accordionAttrs({ value: [] }), {
+      assert.deepStrictEqual(accordionAttrs({ value: [] }), {
         class: "mine",
         "data-orientation": "vertical"
       })
-      Assert.equals(
+      assert.deepStrictEqual(
         accordionAttrs({
           value: [],
           disabled: true,
@@ -246,11 +245,11 @@ describe("Accordion", () => {
           "data-disabled": ""
         }
       )
-      Assert.match(
-        Assert.throws(() =>
+      assert.throws(
+        () =>
           Story.parts(Accordion, { model: {}, props: { value: [] } }).root(
             h.span as any
-          ), Error).message,
+          ),
         /a part for <div> was given <span>/
       )
 
@@ -269,12 +268,12 @@ describe("Accordion", () => {
           "data-open": "",
           "data-orientation": "vertical"
         })
-        Assert.isUndefined(rootAttrs["data-closed"])
-        Assert.isUndefined(rootAttrs["data-disabled"])
-        Assert.isUndefined(rootAttrs["data-index"])
+        assert.isUndefined(rootAttrs["data-closed"])
+        assert.isUndefined(rootAttrs["data-disabled"])
+        assert.isUndefined(rootAttrs["data-index"])
 
         const headerAttrs = View.build(item.header(h.h3.class("mine").attrs(stale)), []).attrs
-        Assert.equals(headerAttrs, {
+        assert.deepStrictEqual(headerAttrs, {
           class: "mine",
           "data-open": "",
           "data-orientation": "vertical"
@@ -295,7 +294,7 @@ describe("Accordion", () => {
           id: "question",
           "aria-expanded": "true"
         })
-        Assert.isUndefined(triggerNode.attrs["data-index"])
+        assert.isUndefined(triggerNode.attrs["data-index"])
 
         const panelNode = View.build(
           item.panel(
@@ -315,22 +314,25 @@ describe("Accordion", () => {
           role: "region",
           "aria-labelledby": "elsewhere question"
         })
-        Assert.isUndefined(panelNode.attrs["data-index"])
-        Assert.match(
+        assert.isUndefined(panelNode.attrs["data-index"])
+        assert.match(
           panelNode.attrs.style ?? "",
           /^color:red;--accordion-panel-height:1px;--accordion-panel-height:var/
         )
 
-        Assert.strictEquals(View.build(item.header(h.h2), []).tag, "h2")
-        Assert.strictEquals(View.build(item.header(h.h6), []).tag, "h6")
-        Assert.match(Assert.throws(() => item.root(h.span as any), Error).message, /a part for <div> was given <span>/)
-        Assert.match(Assert.throws(() => item.header(h.div as any), Error).message, /a part for <h1>/)
-        Assert.match(
-          Assert.throws(() => item.trigger(h.div as any), Error).message,
+        assert.strictEqual(View.build(item.header(h.h2), []).tag, "h2")
+        assert.strictEqual(View.build(item.header(h.h6), []).tag, "h6")
+        assert.throws(
+          () => item.root(h.span as any),
+          /a part for <div> was given <span>/
+        )
+        assert.throws(() => item.header(h.div as any), /a part for <h1>/)
+        assert.throws(
+          () => item.trigger(h.div as any),
           /a part for <button> was given <div>/
         )
-        Assert.match(
-          Assert.throws(() => item.panel(h.section as any), Error).message,
+        assert.throws(
+          () => item.panel(h.section as any),
           /a part for <div> was given <section>/
         )
       })

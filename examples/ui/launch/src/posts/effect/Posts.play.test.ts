@@ -1,6 +1,6 @@
-import { it } from "@effect/vitest"
+import { assert, it } from "@effect/vitest"
 import { Effect, Layer, Schema } from "effect"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 import { Component } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
@@ -57,7 +57,7 @@ it.layer(TestHost.layer(), { buildPerTest: true })(
         yield* play.expect(joins).toExist()
         yield* play.expect(becomes).toExist()
         yield* play.expect(refetching).toBeAbsent()
-        Assert.equals(fetched(play), [all])
+        assert.deepStrictEqual(fetched(play), [all])
       }))
 
     it.effect("fetches 300 ms after the last keystroke", () =>
@@ -71,9 +71,9 @@ it.layer(TestHost.layer(), { buildPerTest: true })(
         yield* TestClock.adjust("200 millis")
         yield* play.type(search, "ui")
         yield* TestClock.adjust("299 millis")
-        Assert.equals(fetched(play), [all])
+        assert.deepStrictEqual(fetched(play), [all])
         yield* TestClock.adjust("1 millis")
-        Assert.equals(fetched(play), [all, ui])
+        assert.deepStrictEqual(fetched(play), [all, ui])
         yield* TestClock.adjust("300 millis")
         yield* play.expect(becomes).toExist()
         yield* play.expect(joins).toBeAbsent()
@@ -89,7 +89,7 @@ it.layer(TestHost.layer(), { buildPerTest: true })(
         yield* play.type(search, "")
         yield* play.expect(joins).toExist()
         yield* TestClock.adjust("1 second")
-        Assert.equals(fetched(play), [all, ui])
+        assert.deepStrictEqual(fetched(play), [all, ui])
       }))
 
     it.effect("shows a stale result while it refetches it", () =>
@@ -108,7 +108,7 @@ it.layer(TestHost.layer(), { buildPerTest: true })(
         yield* TestClock.adjust("300 millis")
         yield* play.expect(joins).toExist()
         yield* play.expect(refetching).toBeAbsent()
-        Assert.equals(fetched(play), [all, ui, all])
+        assert.deepStrictEqual(fetched(play), [all, ui, all])
       }))
 
     it.effect("shows Could not load posts when the fetch fails", () =>
@@ -128,7 +128,7 @@ it.layer(TestHost.layer(), { buildPerTest: true })(
         yield* TestClock.adjust("300 millis")
         yield* play.expect(joins).toHaveCount(2)
         yield* play.expect(becomes).toHaveCount(2)
-        Assert.equals(fetched(play), [all])
+        assert.deepStrictEqual(fetched(play), [all])
       }))
   }
 )

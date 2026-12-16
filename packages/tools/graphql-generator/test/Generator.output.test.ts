@@ -1,10 +1,9 @@
 import * as Generator from "@effect/graphql-generator/Generator"
 import * as NodeServices from "@effect/platform-node/NodeServices"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Path from "effect/Path"
-import { Assert } from "effect/testing"
 import {
   assertDeclaredInOrder,
   assertNoErrors,
@@ -74,9 +73,9 @@ describe("Generator per-file output", () => {
       })
       assertNoErrors(generated)
       const path = yield* Path.Path
-      Assert.equals(generated.result.deletes.map((file) => path.basename(file)), ["orphan.graphql.ts"])
+      assert.deepStrictEqual(generated.result.deletes.map((file) => path.basename(file)), ["orphan.graphql.ts"])
       const fs = yield* FileSystem.FileSystem
-      Assert.strictEquals(yield* fs.readFileString(generated.result.deletes[0]!), orphan)
+      assert.strictEqual(yield* fs.readFileString(generated.result.deletes[0]!), orphan)
     }).pipe(Effect.provide(NodeServices.layer)))
 
   it.effect("a shared module, which names no source, is never listed as stale", () =>
@@ -89,7 +88,7 @@ describe("Generator per-file output", () => {
       }, { schema: "./schema.graphql", documents: ["src/**/*.graphql"] })
       assertNoErrors(generated)
       const path = yield* Path.Path
-      Assert.equals(generated.result.deletes.map((file) => path.basename(file)), ["orphan.graphql.ts"])
+      assert.deepStrictEqual(generated.result.deletes.map((file) => path.basename(file)), ["orphan.graphql.ts"])
     }).pipe(Effect.provide(NodeServices.layer)))
 
   it.effect("an interface without implementations has the possible typenames never", () =>
@@ -99,7 +98,7 @@ describe("Generator per-file output", () => {
         "src/a.graphql": "query A { lonely { id } }"
       }, { schema: "./schema.graphql", documents: ["src/*.graphql"] })
       assertNoErrors(generated)
-      Assert.includes(generated.file("schema.graphql.ts"), "export type Lonely = never")
+      assert.include(generated.file("schema.graphql.ts"), "export type Lonely = never")
     }).pipe(Effect.provide(NodeServices.layer)))
 
   it.effect("schema names that TypeScript reserves for types never become type or class names", () =>
@@ -117,7 +116,7 @@ describe("Generator per-file output", () => {
       assertNoErrors(generated)
       const reserved = /\b(?:type|class) (?:any|bigint|boolean|never|number|object|string|symbol|undefined|unknown)\b/
       for (const file of generated.paths) {
-        Assert.equals(generated.file(file).split("\n").filter((line) => reserved.test(line)), [], file)
+        assert.deepStrictEqual(generated.file(file).split("\n").filter((line) => reserved.test(line)), [], file)
       }
     }).pipe(Effect.provide(NodeServices.layer)))
 
@@ -138,13 +137,13 @@ describe("Generator per-file output", () => {
         generated.file("schema.graphql.ts").matchAll(/export type (\w+) = "([AB])"/g),
         (match) => [match[1], match[2]]
       )
-      Assert.equals(aliases.map((alias) => alias[1]), ["A", "B"])
+      assert.deepStrictEqual(aliases.map((alias) => alias[1]), ["A", "B"])
       const references = Array.from(
         generated.file("src/a.graphql.ts").matchAll(/GraphQL.otherTypename<Shared\.Typename\.(\w+)>/g),
         (match) => match[1]
       )
-      Assert.equals(references, aliases.map((alias) => alias[0]))
-      Assert.notStrictEquals(aliases[0]![0], aliases[1]![0])
+      assert.deepStrictEqual(references, aliases.map((alias) => alias[0]))
+      assert.notStrictEqual(aliases[0]![0], aliases[1]![0])
     }).pipe(Effect.provide(NodeServices.layer)))
 
   it.effect("a shared path equal to the schema or a document is an error, and nothing is generated", () =>
@@ -154,8 +153,8 @@ describe("Generator per-file output", () => {
           "schema.graphql": "type Query { hello: String! }",
           "src/a.graphql": "query A { hello }"
         }, { schema: "./schema.graphql", documents: ["src/*.graphql"], shared })
-        Assert.strictEquals(generated.result.diagnostics.filter((d) => d.severity === "error").length, 1, shared)
-        Assert.equals(generated.result.files, [], shared)
+        assert.strictEqual(generated.result.diagnostics.filter((d) => d.severity === "error").length, 1, shared)
+        assert.deepStrictEqual(generated.result.files, [], shared)
       }
     }).pipe(Effect.provide(NodeServices.layer)))
 
@@ -169,8 +168,8 @@ describe("Generator per-file output", () => {
       yield* fs.writeFileString(path.join(cwd, "src", "a.graphql"), "query A { hello }")
       yield* fs.symlink(path.join(cwd, "missing"), path.join(cwd, "src", "dangling"))
       const result = yield* Generator.generate({ schema: "./schema.graphql", documents: ["src/**/*.graphql"] }, { cwd })
-      Assert.equals(result.diagnostics, [])
-      Assert.contains(result.files.map((file) => path.basename(file.path)), "a.graphql.ts")
+      assert.deepStrictEqual(result.diagnostics, [])
+      assert.include(result.files.map((file) => path.basename(file.path)), "a.graphql.ts")
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)))
 
   it.effect("an absolute documents pattern is a ConfigError", () =>
@@ -179,7 +178,7 @@ describe("Generator per-file output", () => {
         "schema.graphql": "type Query { hello: String! }",
         "src/a.graphql": "query A { hello }"
       }, { schema: "./schema.graphql", documents: ["/abs/src/*.graphql"] }).pipe(Effect.flip)
-      Assert.strictEquals(error._tag, "ConfigError")
+      assert.strictEqual(error._tag, "ConfigError")
     }).pipe(Effect.provide(NodeServices.layer)))
 
   it.effect(".gql documents name their group without the extension and are cleaned up as stale", () =>
@@ -190,9 +189,9 @@ describe("Generator per-file output", () => {
         "src/gone.gql.ts": "// Generated by @effect/graphql-generator from gone.gql. Do not edit.\n"
       }, { schema: "./schema.graphql", documents: ["src/*.gql"] })
       assertNoErrors(generated)
-      Assert.match(generated.file("src/other.gql.ts"), /^export const OtherGraphQLGroup\b/m)
+      assert.match(generated.file("src/other.gql.ts"), /^export const OtherGraphQLGroup\b/m)
       const path = yield* Path.Path
-      Assert.equals(generated.result.deletes.map((file) => path.basename(file)), ["gone.gql.ts"])
+      assert.deepStrictEqual(generated.result.deletes.map((file) => path.basename(file)), ["gone.gql.ts"])
     }).pipe(Effect.provide(NodeServices.layer)))
 
   it.effect("fragments are declared after the fragments they spread", () =>
@@ -204,16 +203,16 @@ describe("Generator per-file output", () => {
   it.effect("a fragment whose keys overlap its siblings is written out inline", () =>
     Effect.gen(function*() {
       const { tasks } = yield* generate
-      Assert.notIncludes(tasks, "...TaskCore.fields")
-      Assert.strictEquals(member(tasks, "id"), "Shared.ID")
-      Assert.strictEquals(member(tasks, "title"), "Schema.String")
+      assert.notInclude(tasks, "...TaskCore.fields")
+      assert.strictEqual(member(tasks, "id"), "Shared.ID")
+      assert.strictEqual(member(tasks, "title"), "Schema.String")
     }).pipe(Effect.provide(NodeServices.layer)))
 
   it.effect("documents append every fragment they use, including through other fragments, in order of first use", () =>
     Effect.gen(function*() {
       const { generated } = yield* generate
       const module = yield* importGenerated(generated, "src/tasks.graphql.ts")
-      Assert.strictEquals(
+      assert.strictEqual(
         module.Scheduled.document,
         "query Scheduled{tasks{...TaskSchedule}}fragment TaskSchedule on Task{estimate...TaskCore}fragment TaskCore on Task{id title}"
       )

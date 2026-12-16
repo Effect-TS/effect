@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { DirectionProvider, Menu, type MenuItem, MenuTrigger } from "effect/ui/kit"
@@ -345,25 +345,25 @@ describe("Menu in a document", { concurrent: false }, () => {
       const microtask = Effect.promise(() => Promise.resolve())
       keydown(trigger, "ArrowDown")
       yield* microtask
-      Assert.isTrue(shown("positioner"))
-      Assert.strictEquals(document.activeElement, item("copy"))
+      assert.isTrue(shown("positioner"))
+      assert.strictEqual(document.activeElement, item("copy"))
       keydown(item("copy"), "ArrowDown")
       yield* microtask
-      Assert.strictEquals(document.activeElement, item("cut"))
-      Assert.strictEquals(item("cut").getAttribute("aria-disabled"), "true")
+      assert.strictEqual(document.activeElement, item("cut"))
+      assert.strictEqual(item("cut").getAttribute("aria-disabled"), "true")
       keydown(item("cut"), "Enter")
       yield* tick
-      Assert.isTrue(shown("positioner"))
+      assert.isTrue(shown("positioner"))
       keydown(item("cut"), "ArrowDown")
       yield* tick
       keydown(item("paste"), "Enter")
       yield* tick
-      Assert.equals(log(), [
+      assert.deepStrictEqual(log(), [
         "root RequestedOpen list-navigation",
         "root Picked paste",
         "root RequestedClose item-press"
       ])
-      Assert.strictEquals(document.activeElement, trigger)
+      assert.strictEqual(document.activeElement, trigger)
     }))
 
   it.effect("typing focuses a disabled item without letting Enter pick it", () =>
@@ -375,12 +375,12 @@ describe("Menu in a document", { concurrent: false }, () => {
       yield* tick
       keydown(item("copy"), "c")
       yield* tick
-      Assert.strictEquals(document.activeElement, item("cut"))
-      Assert.strictEquals(item("cut").getAttribute("aria-disabled"), "true")
+      assert.strictEqual(document.activeElement, item("cut"))
+      assert.strictEqual(item("cut").getAttribute("aria-disabled"), "true")
       keydown(item("cut"), "Enter")
       yield* tick
-      Assert.isTrue(shown("positioner"))
-      Assert.equals(log(), ["root RequestedOpen list-navigation"])
+      assert.isTrue(shown("positioner"))
+      assert.deepStrictEqual(log(), ["root RequestedOpen list-navigation"])
     }))
 
   it.effect("Escape gives focus back to the trigger as the close starts, and the popup is inert through its exit", () =>
@@ -389,12 +389,12 @@ describe("Menu in a document", { concurrent: false }, () => {
       yield* mountPage()
       keydown(byId("trigger"), "ArrowDown")
       yield* tick
-      Assert.isNull(popupOf("positioner").closest("[inert]"))
+      assert.isNull(popupOf("positioner").closest("[inert]"))
       keydown(item("copy"), "Escape")
       yield* tick
-      Assert.isTrue(shown("positioner"))
-      Assert.notNull(popupOf("positioner").closest("[inert]"))
-      Assert.strictEquals(document.activeElement, byId("trigger"))
+      assert.isTrue(shown("positioner"))
+      assert.isNotNull(popupOf("positioner").closest("[inert]"))
+      assert.strictEqual(document.activeElement, byId("trigger"))
     }))
 
   it.effect("Escape, outside press and Tab close it, and mouse open focuses the popup", () =>
@@ -404,20 +404,20 @@ describe("Menu in a document", { concurrent: false }, () => {
       yield* tick
       keydown(item("copy"), "Escape")
       yield* tick
-      Assert.isFalse(shown("positioner"))
-      Assert.strictEquals(document.activeElement, byId("trigger"))
+      assert.isFalse(shown("positioner"))
+      assert.strictEqual(document.activeElement, byId("trigger"))
       mousedown(byId("trigger"))
       yield* tick
-      Assert.strictEquals(document.activeElement, popupOf("positioner"))
-      Assert.isNull(document.querySelector("[data-highlighted]"))
+      assert.strictEqual(document.activeElement, popupOf("positioner"))
+      assert.isNull(document.querySelector("[data-highlighted]"))
       mousedown(byId("after"))
       yield* tick
-      Assert.isFalse(shown("positioner"))
+      assert.isFalse(shown("positioner"))
       keydown(byId("trigger"), "ArrowDown")
       yield* tick
       keydown(item("copy"), "Tab")
       yield* tick
-      Assert.equals(log(), [
+      assert.deepStrictEqual(log(), [
         "root RequestedOpen list-navigation",
         "root RequestedClose escape-key",
         "root RequestedOpen trigger-press",
@@ -432,22 +432,22 @@ describe("Menu in a document", { concurrent: false }, () => {
       const { log } = yield* mountPage({ refuseClose: true, filter: true })
       keydown(byId("trigger"), "ArrowDown")
       yield* tick
-      Assert.isTrue(keydown(item("input"), "Escape").defaultPrevented)
+      assert.isTrue(keydown(item("input"), "Escape").defaultPrevented)
       yield* tick
       keydown(item("input"), "Tab")
       yield* tick
-      Assert.equals(log(), [
+      assert.deepStrictEqual(log(), [
         "root RequestedOpen list-navigation",
         "root RequestedClose escape-key",
         "root RequestedClose focus-out"
       ])
-      Assert.isTrue(shown("positioner"))
-      Assert.isNull(popupOf("positioner").closest("[inert]"))
+      assert.isTrue(shown("positioner"))
+      assert.isNull(popupOf("positioner").closest("[inert]"))
       item("copy").focus()
       keydown(item("copy"), "Enter")
       yield* tick
-      Assert.isTrue(shown("positioner"))
-      Assert.equals(log().slice(-2), [
+      assert.isTrue(shown("positioner"))
+      assert.deepStrictEqual(log().slice(-2), [
         "root Picked copy",
         "root RequestedClose item-press"
       ])
@@ -459,8 +459,8 @@ describe("Menu in a document", { concurrent: false }, () => {
       mouse(byId("trigger-2"), "mouseenter")
       yield* TestClock.adjust("1 millis")
       yield* tick
-      Assert.isTrue(shown("positioner"))
-      Assert.strictEquals(document.activeElement, document.body)
+      assert.isTrue(shown("positioner"))
+      assert.strictEqual(document.activeElement, document.body)
       const handled = new KeyboardEvent("keydown", {
         key: "Escape",
         bubbles: true,
@@ -473,11 +473,11 @@ describe("Menu in a document", { concurrent: false }, () => {
       )
       document.body.dispatchEvent(handled)
       yield* tick
-      Assert.isTrue(shown("positioner"))
-      Assert.isTrue(keydown(document.body, "Escape").defaultPrevented)
+      assert.isTrue(shown("positioner"))
+      assert.isTrue(keydown(document.body, "Escape").defaultPrevented)
       yield* tick
-      Assert.isFalse(shown("positioner"))
-      Assert.equals(log(), [
+      assert.isFalse(shown("positioner"))
+      assert.deepStrictEqual(log(), [
         "root RequestedOpen trigger-hover from trigger-2",
         "root RequestedClose escape-key"
       ])
@@ -491,49 +491,49 @@ describe("Menu in a document", { concurrent: false }, () => {
       keydown(item("copy"), "End")
       yield* tick
       const share = item("share")
-      Assert.strictEquals(document.activeElement, share)
-      Assert.strictEquals(share.getAttribute("aria-haspopup"), "menu")
-      Assert.strictEquals(share.getAttribute("aria-expanded"), "false")
+      assert.strictEqual(document.activeElement, share)
+      assert.strictEqual(share.getAttribute("aria-haspopup"), "menu")
+      assert.strictEqual(share.getAttribute("aria-expanded"), "false")
       keydown(share, "ArrowRight")
       yield* tick
-      Assert.isTrue(shown("share-positioner"))
-      Assert.strictEquals(share.getAttribute("aria-expanded"), "true")
-      Assert.strictEquals(document.activeElement, item("email"))
-      Assert.strictEquals(
+      assert.isTrue(shown("share-positioner"))
+      assert.strictEqual(share.getAttribute("aria-expanded"), "true")
+      assert.strictEqual(document.activeElement, item("email"))
+      assert.strictEqual(
         popupOf("share-positioner").getAttribute("aria-labelledby"),
         share.id
       )
       keydown(item("email"), "ArrowLeft")
       yield* tick
-      Assert.isFalse(shown("share-positioner"))
-      Assert.isTrue(shown("positioner"))
-      Assert.strictEquals(document.activeElement, share)
+      assert.isFalse(shown("share-positioner"))
+      assert.isTrue(shown("positioner"))
+      assert.strictEqual(document.activeElement, share)
       keydown(share, "ArrowRight")
       yield* tick
       mouse(item("paste"), "mouseenter")
       yield* tick
-      Assert.isFalse(shown("share-positioner"))
+      assert.isFalse(shown("share-positioner"))
       keydown(share, "Enter")
       yield* tick
-      Assert.strictEquals(document.activeElement, item("email"))
-      Assert.isFalse(
+      assert.strictEqual(document.activeElement, item("email"))
+      assert.isFalse(
         keydown(item("email"), "Escape", { ctrlKey: true }).defaultPrevented
       )
       yield* tick
-      Assert.isTrue(shown("share-positioner"))
-      Assert.isTrue(shown("positioner"))
-      Assert.strictEquals(document.activeElement, item("email"))
+      assert.isTrue(shown("share-positioner"))
+      assert.isTrue(shown("positioner"))
+      assert.strictEqual(document.activeElement, item("email"))
       keydown(item("email"), "Escape")
       yield* tick
-      Assert.isFalse(shown("share-positioner"))
-      Assert.isTrue(shown("positioner"))
+      assert.isFalse(shown("share-positioner"))
+      assert.isTrue(shown("positioner"))
       keydown(share, "Enter")
       yield* tick
       keydown(item("email"), "Enter")
       yield* tick
-      Assert.isFalse(shown("share-positioner"))
-      Assert.isFalse(shown("positioner"))
-      Assert.equals(log(), [
+      assert.isFalse(shown("share-positioner"))
+      assert.isFalse(shown("positioner"))
+      assert.deepStrictEqual(log(), [
         "root RequestedOpen list-navigation",
         "share RequestedOpen list-navigation",
         "share RequestedClose list-navigation",
@@ -556,15 +556,15 @@ describe("Menu in a document", { concurrent: false }, () => {
       keydown(item("copy"), "End")
       yield* tick
       const share = item("share")
-      Assert.strictEquals(document.activeElement, share)
+      assert.strictEqual(document.activeElement, share)
       for (const key of ["ArrowRight", "Enter", " "]) keydown(share, key)
       mousedown(share)
       share.click()
       mouse(share, "mouseenter")
       yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 150)))
       yield* tick
-      Assert.isFalse(shown("share-positioner"))
-      Assert.equals(log(), ["root RequestedOpen list-navigation"])
+      assert.isFalse(shown("share-positioner"))
+      assert.deepStrictEqual(log(), ["root RequestedOpen list-navigation"])
     }))
 
   it.effect("Escape in a submenu with closeParentOnEsc closes the whole menu and returns focus to the trigger", () =>
@@ -578,10 +578,10 @@ describe("Menu in a document", { concurrent: false }, () => {
       yield* tick
       keydown(item("email"), "Escape")
       yield* tick
-      Assert.isFalse(shown("share-positioner"))
-      Assert.isFalse(shown("positioner"))
-      Assert.strictEquals(document.activeElement, byId("trigger"))
-      Assert.equals(log().slice(-2), [
+      assert.isFalse(shown("share-positioner"))
+      assert.isFalse(shown("positioner"))
+      assert.strictEqual(document.activeElement, byId("trigger"))
+      assert.deepStrictEqual(log().slice(-2), [
         "root RequestedClose escape-key",
         "share RequestedClose escape-key"
       ])
@@ -593,38 +593,38 @@ describe("Menu in a document", { concurrent: false }, () => {
       mousedown(byId("trigger"))
       yield* tick
       const input = item("input") as HTMLInputElement
-      Assert.strictEquals(document.activeElement, input)
-      Assert.strictEquals(
+      assert.strictEqual(document.activeElement, input)
+      assert.strictEqual(
         popupOf("positioner").getAttribute("role"),
         "presentation"
       )
       input.value = "pa"
       input.dispatchEvent(new Event("input", { bubbles: true }))
       yield* tick
-      Assert.isTrue(item("copy").hidden)
-      Assert.isFalse(item("paste").hidden)
-      Assert.isTrue(keydown(input, "ArrowDown").defaultPrevented)
+      assert.isTrue(item("copy").hidden)
+      assert.isFalse(item("paste").hidden)
+      assert.isTrue(keydown(input, "ArrowDown").defaultPrevented)
       yield* tick
-      Assert.strictEquals(document.activeElement, input)
-      Assert.strictEquals(
+      assert.strictEqual(document.activeElement, input)
+      assert.strictEqual(
         input.getAttribute("aria-activedescendant"),
         item("paste").id
       )
       input.value = "zz"
       input.dispatchEvent(new Event("input", { bubbles: true }))
       yield* tick
-      Assert.notNull(document.querySelector("[data-testid=empty]"))
+      assert.isNotNull(document.querySelector("[data-testid=empty]"))
       input.value = "pas"
       input.dispatchEvent(new Event("input", { bubbles: true }))
       yield* tick
       keydown(input, "ArrowDown")
       yield* tick
-      Assert.isFalse(keydown(input, "Enter", { ctrlKey: true }).defaultPrevented)
-      Assert.isFalse(keydown(input, "Escape", { ctrlKey: true }).defaultPrevented)
+      assert.isFalse(keydown(input, "Enter", { ctrlKey: true }).defaultPrevented)
+      assert.isFalse(keydown(input, "Escape", { ctrlKey: true }).defaultPrevented)
       yield* tick
       keydown(input, "Enter")
       yield* tick
-      Assert.equals(log(), [
+      assert.deepStrictEqual(log(), [
         "root RequestedOpen trigger-press",
         "root Picked paste",
         "root RequestedClose item-press"
@@ -650,21 +650,21 @@ describe("Menu in a document", { concurrent: false }, () => {
         yield* tick
         keydown(input, "ArrowDown")
         yield* tick
-        Assert.strictEquals(
+        assert.strictEqual(
           input.getAttribute("aria-activedescendant"),
           item("share").id
         )
         input.setSelectionRange(2, 2)
         // The parent's direction opens it.
-        Assert.isTrue(keydown(input, key).defaultPrevented)
+        assert.isTrue(keydown(input, key).defaultPrevented)
         yield* tick
-        Assert.isTrue(shown("share-positioner"))
-        Assert.strictEquals(document.activeElement, item("email"))
+        assert.isTrue(shown("share-positioner"))
+        assert.strictEqual(document.activeElement, item("email"))
         // The submenu's direction closes it.
         keydown(item("email"), key)
         yield* tick
-        Assert.isFalse(shown("share-positioner"))
-        Assert.equals(log(), [
+        assert.isFalse(shown("share-positioner"))
+        assert.deepStrictEqual(log(), [
           "root RequestedOpen trigger-press",
           "share RequestedOpen list-navigation",
           "share RequestedClose list-navigation"
@@ -685,14 +685,14 @@ describe("Menu in a document", { concurrent: false }, () => {
         })
       )
       yield* tick
-      Assert.isFalse(shown("positioner"))
+      assert.isFalse(shown("positioner"))
       mousedown(byId("trigger"))
       yield* tick
       item("copy").dispatchEvent(
         new MouseEvent("mouseup", { bubbles: true, button: 0 })
       )
       yield* tick
-      Assert.isTrue(shown("positioner"))
+      assert.isTrue(shown("positioner"))
       mousedown(byId("trigger"))
       yield* tick
       mousedown(byId("trigger"))
@@ -701,8 +701,8 @@ describe("Menu in a document", { concurrent: false }, () => {
         new MouseEvent("mouseup", { bubbles: true, button: 0 })
       )
       yield* tick
-      Assert.isFalse(shown("positioner"))
-      Assert.equals(log(), [
+      assert.isFalse(shown("positioner"))
+      assert.deepStrictEqual(log(), [
         "root RequestedOpen trigger-press",
         "root RequestedClose cancel-open",
         "root RequestedOpen trigger-press",
@@ -721,18 +721,18 @@ describe("Menu in a document", { concurrent: false }, () => {
       const blocker = byId("positioner").querySelector<HTMLElement>(
         "[data-menu-blocker]"
       )!
-      Assert.notNull(blocker)
-      Assert.includes(blocker.style.getPropertyValue("clip-path"), "100px 100px")
-      Assert.isFalse(blocker.inert)
-      Assert.strictEquals(document.body.style.overflowY, "hidden")
-      Assert.strictEquals(byId("before").getAttribute("aria-hidden"), "true")
-      Assert.isNull(byId("trigger").closest("[aria-hidden]"))
-      Assert.isNull(byId("positioner").closest("[aria-hidden]"))
+      assert.isNotNull(blocker)
+      assert.include(blocker.style.getPropertyValue("clip-path"), "100px 100px")
+      assert.isFalse(blocker.inert)
+      assert.strictEqual(document.body.style.overflowY, "hidden")
+      assert.strictEqual(byId("before").getAttribute("aria-hidden"), "true")
+      assert.isNull(byId("trigger").closest("[aria-hidden]"))
+      assert.isNull(byId("positioner").closest("[aria-hidden]"))
       keydown(item("copy"), "Escape")
       yield* tick
-      Assert.strictEquals(document.body.style.overflowY, "")
-      Assert.isTrue(blocker.inert)
-      Assert.isNull(byId("before").getAttribute("aria-hidden"))
+      assert.strictEqual(document.body.style.overflowY, "")
+      assert.isTrue(blocker.inert)
+      assert.isNull(byId("before").getAttribute("aria-hidden"))
     }))
 
   it.effect("driven from the parent window in an iframe, a modal menu stays open as its trigger takes focus, and a backdrop press closes it", () =>
@@ -746,10 +746,10 @@ describe("Menu in a document", { concurrent: false }, () => {
       const blocker = byId("positioner", doc).querySelector<HTMLElement>(
         "[data-menu-blocker]"
       )!
-      Assert.isFalse(blocker.inert)
-      Assert.isFalse(mousedown(blocker))
+      assert.isFalse(blocker.inert)
+      assert.isFalse(mousedown(blocker))
       yield* tick
-      Assert.equals(log(), [
+      assert.deepStrictEqual(log(), [
         "root RequestedOpen trigger-press",
         "root RequestedClose outside-press"
       ])
@@ -759,13 +759,13 @@ describe("Menu in a document", { concurrent: false }, () => {
     Effect.gen(function*() {
       yield* mountPage({ topLayer: false })
       const positioner = byId("positioner")
-      Assert.isTrue(positioner.hidden)
+      assert.isTrue(positioner.hidden)
       mousedown(byId("trigger"))
       yield* tick
-      Assert.isFalse(positioner.hidden)
-      Assert.isFalse(positioner.hasAttribute("popover"))
-      Assert.strictEquals(document.body.style.overflowY, "")
-      Assert.isFalse(byId("share-positioner").hasAttribute("popover"))
+      assert.isFalse(positioner.hidden)
+      assert.isFalse(positioner.hasAttribute("popover"))
+      assert.strictEqual(document.body.style.overflowY, "")
+      assert.isFalse(byId("share-positioner").hasAttribute("popover"))
     }))
 
   it.effect("the positioner lets the pointer through until its first frames, before it may be placed", () =>
@@ -780,8 +780,8 @@ describe("Menu in a document", { concurrent: false }, () => {
       mousedown(byId("trigger"))
       yield* tick
       observer.disconnect()
-      Assert.contains(styles, "none")
-      Assert.strictEquals(byId("positioner").style.pointerEvents, "")
+      assert.include(styles, "none")
+      assert.strictEqual(byId("positioner").style.pointerEvents, "")
     }))
 
   it.effect("a menu that becomes modal while open keeps its popup and blocks the page but for the trigger", () =>
@@ -790,16 +790,16 @@ describe("Menu in a document", { concurrent: false }, () => {
       root.send(Message.ChangedModal({ modal: false }))
       mousedown(byId("trigger"))
       yield* tick
-      Assert.isNull(byId("positioner").querySelector("[data-menu-blocker]"))
+      assert.isNull(byId("positioner").querySelector("[data-menu-blocker]"))
       const popup = popupOf("positioner")
       root.send(Message.ChangedModal({ modal: true }))
       yield* tick
-      Assert.strictEquals(popupOf("positioner"), popup)
+      assert.strictEqual(popupOf("positioner"), popup)
       const blocker = byId("positioner").querySelector<HTMLElement>(
         "[data-menu-blocker]"
       )!
-      Assert.isFalse(blocker.inert)
-      Assert.includes(blocker.style.getPropertyValue("clip-path"), "100px 100px")
+      assert.isFalse(blocker.inert)
+      assert.include(blocker.style.getPropertyValue("clip-path"), "100px 100px")
     }))
 
   it.effect("the viewport keeps the previous content while the popup moves to another trigger", () =>
@@ -809,34 +809,34 @@ describe("Menu in a document", { concurrent: false }, () => {
       mousedown(byId("trigger"))
       yield* tick
       const viewport = byId("viewport")
-      Assert.strictEquals(viewport.children.length, 1)
-      Assert.isTrue(viewport.children[0]!.hasAttribute("data-current"))
+      assert.strictEqual(viewport.children.length, 1)
+      assert.isTrue(viewport.children[0]!.hasAttribute("data-current"))
       mousedown(byId("trigger-2"))
       yield* tick
-      Assert.equals(log(), [
+      assert.deepStrictEqual(log(), [
         "root RequestedOpen trigger-press",
         "root RequestedOpen trigger-press from trigger-2"
       ])
-      Assert.strictEquals(
+      assert.strictEqual(
         byId("trigger-2").getAttribute("aria-expanded"),
         "true"
       )
-      Assert.strictEquals(byId("trigger").getAttribute("aria-expanded"), "false")
-      Assert.strictEquals(
+      assert.strictEqual(byId("trigger").getAttribute("aria-expanded"), "false")
+      assert.strictEqual(
         viewport.getAttribute("data-activation-direction"),
         "right "
       )
-      Assert.strictEquals(
+      assert.strictEqual(
         byId("positioner").getAttribute("data-instant"),
         "trigger-change"
       )
-      Assert.isNull(viewport.querySelector("[data-previous]"))
-      Assert.isFalse(viewport.hasAttribute("data-transitioning"))
-      Assert.strictEquals(viewport.querySelectorAll("[data-current]").length, 1)
-      Assert.strictEquals(viewport.textContent, "Content")
+      assert.isNull(viewport.querySelector("[data-previous]"))
+      assert.isFalse(viewport.hasAttribute("data-transitioning"))
+      assert.strictEqual(viewport.querySelectorAll("[data-current]").length, 1)
+      assert.strictEqual(viewport.textContent, "Content")
       keydown(popupOf("positioner"), "ArrowDown")
       yield* tick
-      Assert.strictEquals(viewport.textContent, "Content")
+      assert.strictEqual(viewport.textContent, "Content")
     }))
 
   it.effect("each trigger has its own hover settings, and hovering another trigger moves an open menu to it", () =>
@@ -847,13 +847,13 @@ describe("Menu in a document", { concurrent: false }, () => {
       yield* tick
       mousedown(byId("trigger-3"))
       yield* tick
-      Assert.isFalse(shown("positioner"))
-      Assert.isTrue(byId("trigger-3").hasAttribute("disabled"))
+      assert.isFalse(shown("positioner"))
+      assert.isTrue(byId("trigger-3").hasAttribute("disabled"))
       mousedown(byId("trigger"))
       yield* tick
       mouse(byId("trigger-2"), "mouseenter")
       yield* tick
-      Assert.strictEquals(
+      assert.strictEqual(
         byId("trigger-2").getAttribute("aria-expanded"),
         "true"
       )
@@ -866,11 +866,11 @@ describe("Menu in a document", { concurrent: false }, () => {
       )
       yield* TestClock.adjust("200 millis")
       yield* tick
-      Assert.isTrue(shown("positioner"))
+      assert.isTrue(shown("positioner"))
       yield* TestClock.adjust("100 millis")
       yield* tick
-      Assert.isFalse(shown("positioner"))
-      Assert.equals(log(), [
+      assert.isFalse(shown("positioner"))
+      assert.deepStrictEqual(log(), [
         "root RequestedOpen trigger-press",
         "root RequestedOpen trigger-hover from trigger-2",
         "root RequestedClose trigger-hover"
@@ -888,8 +888,8 @@ describe("Menu in a document", { concurrent: false }, () => {
       mouse(share, "mouseenter")
       yield* TestClock.adjust("100 millis")
       yield* tick
-      Assert.isTrue(shown("share-positioner"))
-      Assert.strictEquals(document.activeElement, share)
+      assert.isTrue(shown("share-positioner"))
+      assert.strictEqual(document.activeElement, share)
       share.dispatchEvent(
         new MouseEvent("mouseout", {
           bubbles: true,
@@ -906,12 +906,12 @@ describe("Menu in a document", { concurrent: false }, () => {
       )
       yield* TestClock.adjust("10 millis")
       yield* tick
-      Assert.isTrue(shown("share-positioner"))
-      Assert.strictEquals(popupOf("positioner").style.pointerEvents, "none")
+      assert.isTrue(shown("share-positioner"))
+      assert.strictEqual(popupOf("positioner").style.pointerEvents, "none")
       mouse(item("paste"), "mouseenter", 250, 120)
       yield* tick
-      Assert.isFalse(item("paste").hasAttribute("data-highlighted"))
-      Assert.isTrue(shown("share-positioner"))
+      assert.isFalse(item("paste").hasAttribute("data-highlighted"))
+      assert.isTrue(shown("share-positioner"))
       item("email").dispatchEvent(
         new MouseEvent("mousemove", {
           bubbles: true,
@@ -920,7 +920,7 @@ describe("Menu in a document", { concurrent: false }, () => {
         })
       )
       yield* tick
-      Assert.strictEquals(popupOf("positioner").style.pointerEvents, "")
+      assert.strictEqual(popupOf("positioner").style.pointerEvents, "")
       document.body.dispatchEvent(
         new MouseEvent("mousemove", {
           bubbles: true,
@@ -930,9 +930,9 @@ describe("Menu in a document", { concurrent: false }, () => {
       )
       yield* TestClock.adjust("10 millis")
       yield* tick
-      Assert.isFalse(shown("share-positioner"))
-      Assert.isTrue(shown("positioner"))
-      Assert.equals(log(), [
+      assert.isFalse(shown("share-positioner"))
+      assert.isTrue(shown("positioner"))
+      assert.deepStrictEqual(log(), [
         "root RequestedOpen trigger-press",
         "share RequestedOpen trigger-hover",
         "share RequestedClose trigger-hover"
@@ -949,7 +949,7 @@ describe("Menu in a document", { concurrent: false }, () => {
         mouse(share, "mouseenter")
         yield* TestClock.adjust("100 millis")
         yield* tick
-        Assert.strictEquals(document.activeElement, share)
+        assert.strictEqual(document.activeElement, share)
         if (index > 0) {
           mouse(document.body, "mousemove", 900, 700)
           yield* tick
@@ -965,17 +965,17 @@ describe("Menu in a document", { concurrent: false }, () => {
         mouse(document.body, "mousemove", 910, 710)
         yield* TestClock.adjust("50 millis")
         yield* tick
-        Assert.isTrue(shown("share-positioner"))
-        Assert.strictEquals(document.activeElement, item("email"))
+        assert.isTrue(shown("share-positioner"))
+        assert.strictEqual(document.activeElement, item("email"))
         share.focus()
         keydown(share, key)
         yield* tick
-        Assert.isTrue(shown("share-positioner"))
-        Assert.strictEquals(document.activeElement, item("email"))
+        assert.isTrue(shown("share-positioner"))
+        assert.strictEqual(document.activeElement, item("email"))
         keydown(item("email"), "ArrowLeft")
         yield* tick
       }
-      Assert.equals(log(), [
+      assert.deepStrictEqual(log(), [
         "root RequestedOpen trigger-press",
         "share RequestedOpen trigger-hover",
         "share RequestedClose list-navigation",
@@ -1015,6 +1015,6 @@ describe("Menu in a document", { concurrent: false }, () => {
         trigger.dispatchEvent(new PointerEvent(type, { pointerType: "touch" }))
       }
       yield* tick
-      Assert.strictEquals(root.model(), 1)
+      assert.strictEqual(root.model(), 1)
     }).pipe(Effect.scoped))
 })

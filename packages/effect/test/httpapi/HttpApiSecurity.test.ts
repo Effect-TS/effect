@@ -1,9 +1,8 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Redacted } from "effect"
 import * as Base64 from "effect/encoding/Base64"
 import { Cookies, HttpClientRequest, HttpServerRequest } from "effect/http"
 import { HttpApiBuilder, HttpApiClient, HttpApiSecurity } from "effect/http-api"
-import { Assert } from "effect/testing"
 
 const decode = <Security extends HttpApiSecurity.HttpApiSecurity>(authorization: string, security: Security) =>
   HttpApiBuilder.securityDecode(security).pipe(
@@ -30,28 +29,28 @@ describe("HttpApiSecurity", () => {
           Effect.provideService(HttpServerRequest.ParsedSearchParams, {})
         )
 
-        Assert.strictEquals(Redacted.value(credential), token)
+        assert.strictEqual(Redacted.value(credential), token)
       }))
 
     it.effect("decodes a custom http scheme without a leading space", () =>
       Effect.gen(function*() {
         const credential = yield* decode("Token abc123", HttpApiSecurity.http({ scheme: "Token" }))
 
-        Assert.strictEquals(Redacted.value(credential), "abc123")
+        assert.strictEqual(Redacted.value(credential), "abc123")
       }))
 
     it.effect("matches HTTP schemes case-insensitively", () =>
       Effect.gen(function*() {
         const credential = yield* decode("bEaReR abc123", HttpApiSecurity.bearer)
 
-        Assert.strictEquals(Redacted.value(credential), "abc123")
+        assert.strictEqual(Redacted.value(credential), "abc123")
       }))
 
     it.effect("accepts multiple spaces before HTTP credentials", () =>
       Effect.gen(function*() {
         const credential = yield* decode("Bearer   abc123", HttpApiSecurity.bearer)
 
-        Assert.strictEquals(Redacted.value(credential), "abc123")
+        assert.strictEqual(Redacted.value(credential), "abc123")
       }))
 
     it.effect("rejects mismatched and malformed HTTP schemes", () =>
@@ -59,8 +58,8 @@ describe("HttpApiSecurity", () => {
         const mismatched = yield* decode("Basic abc123", HttpApiSecurity.bearer)
         const malformed = yield* decode("Bearerabc123", HttpApiSecurity.bearer)
 
-        Assert.strictEquals(Redacted.value(mismatched), "")
-        Assert.strictEquals(Redacted.value(malformed), "")
+        assert.strictEqual(Redacted.value(mismatched), "")
+        assert.strictEqual(Redacted.value(malformed), "")
       }))
 
     it.effect("decodes Basic credentials using the first colon separator", () =>
@@ -68,8 +67,8 @@ describe("HttpApiSecurity", () => {
         const encoded = Base64.encode("alice:secret:with:colons")
         const credential = yield* decode(`Basic ${encoded}`, HttpApiSecurity.basic)
 
-        Assert.strictEquals(credential.username, "alice")
-        Assert.strictEquals(Redacted.value(credential.password), "secret:with:colons")
+        assert.strictEqual(credential.username, "alice")
+        assert.strictEqual(Redacted.value(credential.password), "secret:with:colons")
       }))
 
     it.effect("rejects Basic credentials from a different scheme", () =>
@@ -77,8 +76,8 @@ describe("HttpApiSecurity", () => {
         const encoded = Base64.encode("alice:secret")
         const credential = yield* decode(`Bearer ${encoded}`, HttpApiSecurity.basic)
 
-        Assert.strictEquals(credential.username, "")
-        Assert.strictEquals(Redacted.value(credential.password), "")
+        assert.strictEqual(credential.username, "")
+        assert.strictEqual(Redacted.value(credential.password), "")
       }))
   })
 
@@ -89,7 +88,7 @@ describe("HttpApiSecurity", () => {
         HttpApiClient.securityEncode(HttpApiSecurity.apiKey({ key: "session", in: "cookie" }), Redacted.make("new"))
       )
 
-      Assert.equals(Cookies.parseHeader(request.headers.cookie), { theme: "dark", session: "new" })
+      assert.deepStrictEqual(Cookies.parseHeader(request.headers.cookie), { theme: "dark", session: "new" })
     })
   })
 })

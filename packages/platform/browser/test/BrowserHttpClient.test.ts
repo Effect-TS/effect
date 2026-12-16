@@ -1,5 +1,5 @@
 import * as BrowserHttpClient from "@effect/platform-browser/BrowserHttpClient"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Cookies from "effect/http/Cookies"
@@ -9,7 +9,6 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest"
 import * as Layer from "effect/Layer"
 import * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
-import { Assert } from "effect/testing"
 import * as MXHR from "mock-xmlhttprequest"
 
 const layer = (routes: Parameters<typeof MXHR.newServer>[0], responseURL = "") =>
@@ -28,8 +27,8 @@ describe("BrowserHttpClient", () => {
   it.effect("json", () =>
     Effect.gen(function*() {
       const response = yield* HttpClient.get("http://localhost:8080/my/url")
-      Assert.strictEquals(response.url, "http://localhost:8080/final?value=1")
-      Assert.equals(yield* response.json, { message: "Success!" })
+      assert.strictEqual(response.url, "http://localhost:8080/final?value=1")
+      assert.deepStrictEqual(yield* response.json, { message: "Success!" })
     }).pipe(Effect.provide(layer({
       get: ["http://localhost:8080/my/url", {
         headers: { "Content-Type": "application/json" },
@@ -43,9 +42,9 @@ describe("BrowserHttpClient", () => {
         urlParams: { value: "a#b" },
         hash: "fragment"
       })
-      Assert.strictEquals(response.url, "http://localhost:8080/my/url?existing=1&value=a%23b")
+      assert.strictEqual(response.url, "http://localhost:8080/my/url?existing=1&value=a%23b")
       const body = yield* response.stream.pipe(Stream.decodeText(), Stream.mkString)
-      Assert.equals(body, "{ \"message\": \"Success!\" }")
+      assert.deepStrictEqual(body, "{ \"message\": \"Success!\" }")
     }).pipe(Effect.provide(layer({
       get: ["http://localhost:8080/my/url?existing=1&value=a%23b#fragment", {
         headers: { "Content-Type": "application/json" },
@@ -58,7 +57,7 @@ describe("BrowserHttpClient", () => {
       const response = yield* HttpClient.post("http://localhost:8080/upload", {
         body: HttpBody.stream(Stream.make(new Uint8Array([1, 2]), new Uint8Array([3])))
       })
-      Assert.equals(yield* response.json, [1, 2, 3])
+      assert.deepStrictEqual(yield* response.json, [1, 2, 3])
     }).pipe(Effect.provide(layer({
       post: ["http://localhost:8080/upload", (request) => {
         request.respond(200, { "Content-Type": "application/json" }, JSON.stringify(Array.from(request.body)))
@@ -70,7 +69,7 @@ describe("BrowserHttpClient", () => {
       const cookies = yield* HttpClient.get("http://localhost:8080/my/url").pipe(
         Effect.map((response) => response.cookies)
       )
-      Assert.equals(Cookies.toRecord(cookies), {
+      assert.deepStrictEqual(Cookies.toRecord(cookies), {
         foo: "bar"
       })
     }).pipe(Effect.provide(layer({
@@ -86,7 +85,7 @@ describe("BrowserHttpClient", () => {
         Effect.flatMap((response) => response.arrayBuffer),
         BrowserHttpClient.withXHRArrayBuffer
       )
-      Assert.strictEquals(new TextDecoder().decode(body), "{ \"message\": \"Success!\" }")
+      assert.strictEqual(new TextDecoder().decode(body), "{ \"message\": \"Success!\" }")
     }).pipe(Effect.provide(layer({
       get: ["http://localhost:8080/my/url", {
         headers: { "Content-Type": "application/json" },
@@ -99,7 +98,7 @@ describe("BrowserHttpClient", () => {
       const body = yield* HttpClient.get("http://localhost:8080/my/url").pipe(
         Effect.flatMap((response) => response.arrayBuffer)
       )
-      Assert.strictEquals(new TextDecoder().decode(body), "{ \"message\": \"Success!\" }")
+      assert.strictEqual(new TextDecoder().decode(body), "{ \"message\": \"Success!\" }")
     }).pipe(Effect.provide(layer({
       get: ["http://localhost:8080/my/url", {
         headers: { "Content-Type": "application/json" },
@@ -112,9 +111,9 @@ describe("BrowserHttpClient", () => {
       const response = yield* HttpClient.get("http://localhost:8080/my/url").pipe(
         BrowserHttpClient.withXHRArrayBuffer
       )
-      Assert.strictEquals(yield* response.text, "{ \"message\": \"café\" }")
-      Assert.equals(yield* response.json, { message: "café" })
-      Assert.strictEquals(
+      assert.strictEqual(yield* response.text, "{ \"message\": \"café\" }")
+      assert.deepStrictEqual(yield* response.json, { message: "café" })
+      assert.strictEqual(
         yield* response.stream.pipe(Stream.decodeText(), Stream.mkString),
         "{ \"message\": \"café\" }"
       )
@@ -128,7 +127,7 @@ describe("BrowserHttpClient", () => {
   it.effect("urlParamsBody preserves leading question marks", () =>
     Effect.gen(function*() {
       const response = yield* HttpClient.get("http://localhost/form")
-      Assert.equals([...yield* response.urlParamsBody], [["??name", "value"], ["next", "ok"]])
+      assert.deepStrictEqual([...yield* response.urlParamsBody], [["??name", "value"], ["next", "ok"]])
     }).pipe(Effect.provide(layer({
       get: ["http://localhost/form", {
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -141,7 +140,7 @@ describe("BrowserHttpClient", () => {
       const formData = yield* HttpClient.get("http://localhost/form").pipe(
         Effect.flatMap((response) => response.formData)
       )
-      Assert.strictEquals(formData.get("value"), "test")
+      assert.strictEqual(formData.get("value"), "test")
     }).pipe(Effect.provide(layer({
       get: ["http://localhost/form", {
         headers: { "content-type": "multipart/form-data; boundary=x" },
@@ -155,8 +154,8 @@ describe("BrowserHttpClient", () => {
       const error = yield* HttpClient.execute(
         HttpClientRequest.post("http://localhost:8080/attach").pipe(HttpClientRequest.upgrade("tcp"))
       ).pipe(Effect.flip)
-      Assert.strictEquals(error.reason._tag, "TransportError")
-      Assert.strictEquals(hits, 0)
+      assert.strictEqual(error.reason._tag, "TransportError")
+      assert.strictEqual(hits, 0)
     }).pipe(Effect.provide(layer({
       post: ["http://localhost:8080/attach", (request) => {
         hits++
@@ -172,8 +171,8 @@ describe("BrowserHttpClient", () => {
       yield* Scope.close(scope, Exit.void)
       const client = HttpClient.withScope(yield* HttpClient.HttpClient)
       const error = yield* client.get("http://localhost:8080/my/url").pipe(Scope.provide(scope), Effect.flip)
-      Assert.strictEquals(error.reason._tag, "TransportError")
-      Assert.strictEquals(hits, 0)
+      assert.strictEqual(error.reason._tag, "TransportError")
+      assert.strictEqual(hits, 0)
     }).pipe(Effect.provide(layer({
       get: ["http://localhost:8080/my/url", (request) => {
         hits++

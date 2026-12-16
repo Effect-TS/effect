@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Assert } from "effect/testing"
 import { type Component, View } from "effect/ui"
 import { Html, HtmlServer } from "effect/ui/html"
 import { Checkbox, Field, type FieldProps, fieldValidationProps, Input, Switch } from "effect/ui/kit"
@@ -41,27 +40,27 @@ describe("Field", () => {
         standIn
       )
       const id = scene.get(control).attrs?.id
-      Assert.isString(id)
-      Assert.strictEquals(scene.get(label).attrs?.for, id)
+      assert.isString(id)
+      assert.strictEqual(scene.get(label).attrs?.for, id)
       const ids = [scene.get(description).attrs?.id, scene.get(error).attrs?.id]
-      Assert.strictEquals(new Set([id, ...ids]).size, 3)
-      Assert.strictEquals(scene.get(error).attrs?.role, "alert")
+      assert.strictEqual(new Set([id, ...ids]).size, 3)
+      assert.strictEqual(scene.get(error).attrs?.role, "alert")
       // Next to the consumer's own hint, which stays.
-      Assert.strictEquals(
+      assert.strictEqual(
         scene.get(control).attrs?.["aria-describedby"],
         `hint ${ids[0]} ${ids[1]}`
       )
-      Assert.strictEquals(scene.get(control).attrs?.["aria-invalid"], "true")
+      assert.strictEqual(scene.get(control).attrs?.["aria-invalid"], "true")
 
       scene.props({ id: "name", described: true, invalid: false })
         .expect(error).toBeAbsent()
-      Assert.strictEquals(scene.get(control).attrs?.id, "name")
-      Assert.strictEquals(scene.get(label).attrs?.for, "name")
-      Assert.strictEquals(
+      assert.strictEqual(scene.get(control).attrs?.id, "name")
+      assert.strictEqual(scene.get(label).attrs?.for, "name")
+      assert.strictEqual(
         scene.get(control).attrs?.["aria-describedby"],
         `hint ${ids[0]}`
       )
-      Assert.isUndefined(scene.get(control).attrs?.["aria-invalid"])
+      assert.isUndefined(scene.get(control).attrs?.["aria-invalid"])
     }))
 
   it.effect("re-enabling a field restores neither focus nor a visit until the user focuses and leaves it", () =>
@@ -72,37 +71,37 @@ describe("Field", () => {
         scene.get(control).attrs?.["data-touched"]
       ]
       scene.fire(control, "focus").props({ described: true, disabled: true })
-      Assert.equals(state(), [undefined, undefined])
+      assert.deepStrictEqual(state(), [undefined, undefined])
       scene.subscription("lostFocus", {
         _tag: "BlurredControl",
         disabled: true
       })
         .props({ described: true })
-      Assert.equals(state(), [undefined, undefined])
+      assert.deepStrictEqual(state(), [undefined, undefined])
       scene.fire(control, "focus")
-      Assert.equals(state(), ["", undefined])
+      assert.deepStrictEqual(state(), ["", undefined])
       scene.fire(control, "blur")
-      Assert.equals(state(), [undefined, ""])
+      assert.deepStrictEqual(state(), [undefined, ""])
     }))
 
   it("a group is a group unless its element says otherwise, and a disabled field disables its members", () => {
     const field = parts({})
-    Assert.strictEquals(attrsOf(field.group(h.div)).role, "group")
-    Assert.strictEquals(
+    assert.strictEqual(attrsOf(field.group(h.div)).role, "group")
+    assert.strictEqual(
       attrsOf(field.group(h.div).attr("role", "radiogroup")).role,
       "radiogroup"
     )
-    Assert.isUndefined(attrsOf(field.group(h.fieldset)).role)
+    assert.isUndefined(attrsOf(field.group(h.fieldset)).role)
     const member = attrsOf(
       parts({ disabled: true }).member(h.input).disabled(false)
     )
-    Assert.strictEquals(member.disabled, "")
-    Assert.strictEquals(member["data-disabled"], "")
+    assert.strictEqual(member.disabled, "")
+    assert.strictEqual(member["data-disabled"], "")
 
     const scope = attrsOf(field.focusWithin(h.div))
-    Assert.isUndefined(scope.role)
-    Assert.isUndefined(scope["aria-labelledby"])
-    Assert.strictEquals(
+    assert.isUndefined(scope.role)
+    assert.isUndefined(scope["aria-labelledby"])
+    assert.strictEqual(
       attrsOf(
         field.focusWithin(h.div.attr("aria-labelledby", "own"))
       )["aria-labelledby"],
@@ -125,24 +124,24 @@ describe("Field", () => {
         scene.get(wrapper).attrs?.["data-touched"]
       ]
       scene.fire(wrapper, "focusin")
-      Assert.equals(state(), [undefined, undefined])
+      assert.deepStrictEqual(state(), [undefined, undefined])
       scene.fire(wrapper, "focusout", { within: false })
-      Assert.equals(state(), [undefined, undefined])
+      assert.deepStrictEqual(state(), [undefined, undefined])
 
       scene.props({}).fire(wrapper, "focusin")
-      Assert.equals(state(), ["", undefined])
+      assert.deepStrictEqual(state(), ["", undefined])
       scene.fire(wrapper, "focusout", { within: true }).expectIgnored()
-      Assert.equals(state(), ["", undefined])
+      assert.deepStrictEqual(state(), ["", undefined])
       scene.fire(wrapper, "focusout", { within: false, disabled: true })
-      Assert.equals(state(), [undefined, undefined])
+      assert.deepStrictEqual(state(), [undefined, undefined])
       scene.fire(wrapper, "focusin")
       scene.fire(wrapper, "focusout", { within: false })
-      Assert.equals(state(), [undefined, ""])
+      assert.deepStrictEqual(state(), [undefined, ""])
     }))
 
   it("field state overrides stale attributes without replacing consumer attributes", () => {
     const field = parts({ invalid: false, dirty: true, filled: true })
-    Assert.equals(
+    assert.deepStrictEqual(
       attrsOf(field.root(h.div.class("mine").attr("data-invalid", "stale"))),
       {
         class: "mine",
@@ -154,16 +153,16 @@ describe("Field", () => {
     const own = attrsOf(
       field.control(h.input.disabled(true).attr("data-disabled", ""))
     )
-    Assert.strictEquals(own.disabled, "")
-    Assert.strictEquals(own["data-disabled"], "")
+    assert.strictEqual(own.disabled, "")
+    assert.strictEqual(own["data-disabled"], "")
     const disabled = parts({ disabled: true, invalid: true })
-    Assert.isUndefined(disabled.error(h.span))
+    assert.isUndefined(disabled.error(h.span))
     const forced = attrsOf(
       disabled.control(h.input).disabled(false).attr("data-disabled", undefined)
     )
-    Assert.strictEquals(forced.disabled, "")
-    Assert.strictEquals(forced["data-disabled"], "")
-    Assert.isUndefined(forced["aria-invalid"])
+    assert.strictEqual(forced.disabled, "")
+    assert.strictEqual(forced["data-disabled"], "")
+    assert.isUndefined(forced["aria-invalid"])
   })
 
   it.effect("a disabled field submits nothing for its control, and an enabled one submits each value", () =>
@@ -234,14 +233,14 @@ describe("Field", () => {
             return [...new FormData(form.querySelector("form")!).entries()]
           })
         )
-      Assert.equals(yield* submitted(false), [
+      assert.deepStrictEqual(yield* submitted(false), [
         ["name", "Ada"],
         ["terms", "on"],
         ["extra", "kept"],
         ["news", "on"],
         ["other", "also-kept"]
       ])
-      Assert.equals(yield* submitted(true), [["extra", "kept"], [
+      assert.deepStrictEqual(yield* submitted(true), [["extra", "kept"], [
         "other",
         "also-kept"
       ]])
@@ -249,25 +248,28 @@ describe("Field", () => {
 
   it("the label and the control take only their own tags, and a description needs the described prop", () => {
     const field = parts({})
-    Assert.match(Assert.throws(() => field.label(h.span as any), Error).message, /a part for <label> was given <span>/)
-    Assert.match(
-      Assert.throws(() => field.control(h.div as any), Error).message,
+    assert.throws(
+      () => field.label(h.span as any),
+      /a part for <label> was given <span>/
+    )
+    assert.throws(
+      () => field.control(h.div as any),
       /a part for <input> or <textarea> or <select> or <button> was given <div>/
     )
-    Assert.match(
-      Assert.throws(() => field.member(h.div as any), Error).message,
+    assert.throws(
+      () => field.member(h.div as any),
       /a part for <input> or <textarea> or <select> or <button> was given <div>/
     )
-    Assert.match(
-      Assert.throws(() => field.description(h.p), Error).message,
+    assert.throws(
+      () => field.description(h.p),
       /Field: the description was drawn without the described prop/
     )
-    Assert.isUndefined(attrsOf(field.control(h.select))["aria-describedby"])
+    assert.isUndefined(attrsOf(field.control(h.select))["aria-describedby"])
   })
 
   it("fieldValidationProps maps each Validation.Field state to invalid and filled", () => {
     const filled = { value: "ada", empty: false, required: true }
-    Assert.equals(
+    assert.deepStrictEqual(
       fieldValidationProps({
         _tag: "NotValidated",
         value: " ",
@@ -276,18 +278,18 @@ describe("Field", () => {
       }),
       { invalid: undefined, filled: false }
     )
-    Assert.equals(
+    assert.deepStrictEqual(
       fieldValidationProps({ _tag: "Validating", ...filled }),
       {
         invalid: undefined,
         filled: true
       }
     )
-    Assert.equals(fieldValidationProps({ _tag: "Valid", ...filled }), {
+    assert.deepStrictEqual(fieldValidationProps({ _tag: "Valid", ...filled }), {
       invalid: false,
       filled: true
     })
-    Assert.equals(
+    assert.deepStrictEqual(
       fieldValidationProps({
         _tag: "Invalid",
         ...filled,

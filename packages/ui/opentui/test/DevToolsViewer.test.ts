@@ -3,9 +3,8 @@ import * as DevToolsHeadless from "@effect/ui-devtools/DevToolsHeadless"
 import * as Viewer from "@effect/ui-devtools/internal/viewer"
 import { DevToolsServer } from "@effect/ui-devtools/node"
 import { OpenTuiTest } from "@effect/ui-opentui/testing"
-import { describe, it } from "@effect/vitest"
+import { describe, expect, it } from "@effect/vitest"
 import { Effect, Exit, Layer, Scope } from "effect"
-import { Assert } from "effect/testing"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { Greeter } from "./fixtures/Greeter.ts"
@@ -57,7 +56,7 @@ describe("DevToolsViewer", () => {
       )
 
       yield* app.typeText("c")
-      Assert.includes(app.captureFrame(), "Hello abc")
+      expect(app.captureFrame()).toContain("Hello abc")
       yield* until(() => page.textContent.includes("\"abc\""))
 
       yield* Scope.close(scope, Exit.void)

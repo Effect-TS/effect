@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Option, Schema } from "effect"
-import { Assert } from "effect/testing"
 import { Command, UiSchema, Validation } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { Field, Form, FormFocusInvalid, RadioGroup } from "effect/ui/kit"
@@ -186,35 +185,35 @@ describe("Form in a document", { concurrent: false }, () => {
 
       type(email, "nope")
       yield* submitForm
-      Assert.strictEquals(
+      assert.strictEqual(
         document.activeElement,
         app.querySelector("input[value=yearly]")
       )
 
       app.querySelector<HTMLInputElement>("input[value=monthly]")!.click()
       yield* submitForm
-      Assert.strictEquals(document.activeElement, team)
+      assert.strictEqual(document.activeElement, team)
 
       team.click()
       yield* submitForm
-      Assert.strictEquals(document.activeElement, email)
-      Assert.equals([email.selectionStart, email.selectionEnd], [0, 4])
+      assert.strictEqual(document.activeElement, email)
+      assert.deepStrictEqual([email.selectionStart, email.selectionEnd], [0, 4])
 
       type(email, "ada@example.com")
       yield* submitForm
-      Assert.strictEquals(document.activeElement, name)
+      assert.strictEqual(document.activeElement, name)
 
       type(name, "Ada")
       yield* submitForm
-      Assert.strictEquals(document.activeElement, submit)
+      assert.strictEqual(document.activeElement, submit)
 
       type(email, "nope")
       yield* tick
-      Assert.strictEquals(email.getAttribute("aria-invalid"), "true")
-      Assert.strictEquals(document.activeElement, submit)
+      assert.strictEqual(email.getAttribute("aria-invalid"), "true")
+      assert.strictEqual(document.activeElement, submit)
 
       type(email, "taken@example.com")
       yield* submitForm
-      Assert.strictEquals(document.activeElement, email)
+      assert.strictEqual(document.activeElement, email)
     }).pipe(Effect.scoped))
 })

@@ -1,7 +1,6 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, flow, Schema, Stream } from "effect"
 import { LanguageModel, Prompt, type Response, ResponseIdTracker, Tool, Toolkit } from "effect/ai"
-import { Assert } from "effect/testing"
 
 const finishPart: Response.FinishPartEncoded = {
   type: "finish",
@@ -103,16 +102,16 @@ describe("LanguageModel tracker lifecycle integration", () => {
         prompt: Prompt.fromMessages([...thirdSentPrompt.content, assistant3, user4])
       }).pipe(provideModel, Effect.provideService(ResponseIdTracker.ResponseIdTracker, tracker))
 
-      Assert.strictEquals(providerOptions.length, 4)
-      Assert.strictEquals(providerOptions[0]!.previousResponseId, undefined)
-      Assert.strictEquals(providerOptions[0]!.incrementalPrompt, undefined)
-      Assert.strictEquals(providerOptions[1]!.previousResponseId, "resp_1")
-      Assert.equals(providerOptions[1]!.incrementalPrompt, Prompt.fromMessages([user2]))
-      Assert.strictEquals(providerOptions[2]!.previousResponseId, undefined)
-      Assert.strictEquals(providerOptions[2]!.incrementalPrompt, undefined)
-      Assert.equals(providerOptions[2]!.prompt, expectedPostDropFullPrompt)
-      Assert.strictEquals(providerOptions[3]!.previousResponseId, "resp_3")
-      Assert.equals(providerOptions[3]!.incrementalPrompt, Prompt.fromMessages([user4]))
+      assert.strictEqual(providerOptions.length, 4)
+      assert.strictEqual(providerOptions[0]!.previousResponseId, undefined)
+      assert.strictEqual(providerOptions[0]!.incrementalPrompt, undefined)
+      assert.strictEqual(providerOptions[1]!.previousResponseId, "resp_1")
+      assert.deepStrictEqual(providerOptions[1]!.incrementalPrompt, Prompt.fromMessages([user2]))
+      assert.strictEqual(providerOptions[2]!.previousResponseId, undefined)
+      assert.strictEqual(providerOptions[2]!.incrementalPrompt, undefined)
+      assert.deepStrictEqual(providerOptions[2]!.prompt, expectedPostDropFullPrompt)
+      assert.strictEqual(providerOptions[3]!.previousResponseId, "resp_3")
+      assert.deepStrictEqual(providerOptions[3]!.incrementalPrompt, Prompt.fromMessages([user4]))
     }))
 
   it.effect("falls back to full prompt after stale previous response id and keeps tracking", () =>
@@ -160,11 +159,11 @@ describe("LanguageModel tracker lifecycle integration", () => {
         schema
       }).pipe(provideModel)
 
-      Assert.strictEquals(providerOptions.length, 2)
-      Assert.strictEquals(providerOptions[0]!.previousResponseId, undefined)
-      Assert.strictEquals(providerOptions[0]!.incrementalPrompt, undefined)
-      Assert.strictEquals(providerOptions[1]!.previousResponseId, "resp_object_1")
-      Assert.equals(providerOptions[1]!.incrementalPrompt, Prompt.fromMessages([user2]))
+      assert.strictEqual(providerOptions.length, 2)
+      assert.strictEqual(providerOptions[0]!.previousResponseId, undefined)
+      assert.strictEqual(providerOptions[0]!.incrementalPrompt, undefined)
+      assert.strictEqual(providerOptions[1]!.previousResponseId, "resp_object_1")
+      assert.deepStrictEqual(providerOptions[1]!.incrementalPrompt, Prompt.fromMessages([user2]))
     }))
 
   it.effect("tracks streamText with metadata parts across turns", () =>
@@ -213,11 +212,11 @@ describe("LanguageModel tracker lifecycle integration", () => {
         provideModel
       )
 
-      Assert.strictEquals(providerOptions.length, 2)
-      Assert.strictEquals(providerOptions[0]!.previousResponseId, undefined)
-      Assert.strictEquals(providerOptions[0]!.incrementalPrompt, undefined)
-      Assert.strictEquals(providerOptions[1]!.previousResponseId, "resp_stream_1")
-      Assert.equals(providerOptions[1]!.incrementalPrompt, Prompt.fromMessages([user2]))
+      assert.strictEqual(providerOptions.length, 2)
+      assert.strictEqual(providerOptions[0]!.previousResponseId, undefined)
+      assert.strictEqual(providerOptions[0]!.incrementalPrompt, undefined)
+      assert.strictEqual(providerOptions[1]!.previousResponseId, "resp_stream_1")
+      assert.deepStrictEqual(providerOptions[1]!.incrementalPrompt, Prompt.fromMessages([user2]))
     }))
 
   it.effect("emits finish parts in streamText when toolkit is provided and no tool calls are returned", () =>
@@ -237,8 +236,8 @@ describe("LanguageModel tracker lifecycle integration", () => {
         Effect.provide(ApprovalToolkitLayer)
       )
 
-      Assert.strictEquals(parts.length, 1)
-      Assert.strictEquals(parts[0]?.type, "finish")
+      assert.strictEqual(parts.length, 1)
+      assert.strictEqual(parts[0]?.type, "finish")
     }))
 
   it.effect("keeps incremental provider fields undefined when tracker is omitted", () =>
@@ -306,8 +305,8 @@ describe("LanguageModel tracker lifecycle integration", () => {
       )
 
       for (const options of [...generateTextOptions, ...streamTextOptions]) {
-        Assert.strictEquals(options.previousResponseId, undefined)
-        Assert.strictEquals(options.incrementalPrompt, undefined)
+        assert.strictEqual(options.previousResponseId, undefined)
+        assert.strictEqual(options.incrementalPrompt, undefined)
       }
     }))
 
@@ -382,9 +381,9 @@ describe("LanguageModel tracker lifecycle integration", () => {
         Effect.provide(ApprovalToolkitLayer)
       )
 
-      Assert.strictEquals(providerOptions.length, 2)
+      assert.strictEqual(providerOptions.length, 2)
       const secondCall = providerOptions[1]!
-      Assert.strictEquals(secondCall.previousResponseId, "resp_tool_1")
+      assert.strictEqual(secondCall.previousResponseId, "resp_tool_1")
 
       const expectedIncremental = Prompt.fromMessages([
         Prompt.toolMessage({
@@ -400,14 +399,14 @@ describe("LanguageModel tracker lifecycle integration", () => {
         })
       ])
 
-      Assert.equals(secondCall.incrementalPrompt, expectedIncremental)
+      assert.deepStrictEqual(secondCall.incrementalPrompt, expectedIncremental)
 
       for (const message of secondCall.prompt.content) {
         if (message.role === "assistant") {
-          Assert.strictEquals(message.content.filter((part) => part.type === "tool-approval-request").length, 0)
+          assert.strictEqual(message.content.filter((part) => part.type === "tool-approval-request").length, 0)
         }
         if (message.role === "tool") {
-          Assert.strictEquals(message.content.filter((part) => part.type === "tool-approval-response").length, 0)
+          assert.strictEqual(message.content.filter((part) => part.type === "tool-approval-response").length, 0)
         }
       }
     }))

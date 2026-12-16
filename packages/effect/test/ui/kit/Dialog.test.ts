@@ -1,6 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Assert } from "effect/testing"
 import { type Component, type Mount, UiSchema, View } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
@@ -87,24 +86,24 @@ describe("Dialog", () => {
     Effect.gen(function*() {
       const scene = yield* Scene.make(Dialog, { open: false }, standIn)
       const other = Locator.text("Other", { exact: true })
-      Assert.isUndefined(scene.query(portal))
+      assert.isUndefined(scene.query(portal))
       assert.deepInclude(scene.get(trigger).attrs, {
         type: "button",
         "aria-haspopup": "dialog",
         "aria-expanded": "false",
         class: "open"
       })
-      Assert.isUndefined(scene.get(trigger).attrs?.["aria-controls"])
-      Assert.isUndefined(scene.get(trigger).attrs?.["data-popup-open"])
-      Assert.isString(scene.get(trigger).attrs?.id)
-      Assert.strictEquals(scene.get(other).attrs?.id, "other")
+      assert.isUndefined(scene.get(trigger).attrs?.["aria-controls"])
+      assert.isUndefined(scene.get(trigger).attrs?.["data-popup-open"])
+      assert.isString(scene.get(trigger).attrs?.id)
+      assert.strictEqual(scene.get(other).attrs?.id, "other")
       scene.click(trigger).emitted({ _tag: "RequestedOpen", triggerId: null })
-      Assert.isNull(partsOf(scene).openMethod)
+      assert.isNull(partsOf(scene).openMethod)
       scene.props({ open: true })
       scene.expectMount(tracked(scene))
-      Assert.strictEquals(partsOf(scene).openMethod, "mouse")
+      assert.strictEqual(partsOf(scene).openMethod, "mouse")
       const id = scene.get(popup).attrs?.id
-      Assert.isString(id)
+      assert.isString(id)
       assert.deepInclude(scene.get(trigger).attrs, {
         "aria-expanded": "true",
         "aria-controls": id,
@@ -116,21 +115,21 @@ describe("Dialog", () => {
         "aria-expanded": "true",
         "aria-controls": id
       })
-      Assert.strictEquals(partsOf(scene).triggerId, "other")
-      Assert.strictEquals(scene.get(trigger).attrs?.["aria-expanded"], "false")
+      assert.strictEqual(partsOf(scene).triggerId, "other")
+      assert.strictEqual(scene.get(trigger).attrs?.["aria-expanded"], "false")
       // Enter or Space on the trigger is a click with no pointer.
       scene.fire(other, "click", { button: 0, x: 0, y: 0, pointerType: "" })
         .emitted(dismissed("trigger-press"))
-      Assert.strictEquals(partsOf(scene).closeMethod, "keyboard")
+      assert.strictEqual(partsOf(scene).closeMethod, "keyboard")
       scene.props({
         open: true,
         triggerId: scene.get(trigger).attrs?.id ?? null
       })
       scene.expectMount(tracked(scene))
-      Assert.strictEquals(scene.get(trigger).attrs?.["aria-expanded"], "true")
-      Assert.strictEquals(scene.get(other).attrs?.["aria-expanded"], "false")
+      assert.strictEqual(scene.get(trigger).attrs?.["aria-expanded"], "true")
+      assert.strictEqual(scene.get(other).attrs?.["aria-expanded"], "false")
       scene.props({ open: false })
-      Assert.isNull(partsOf(scene).openMethod)
+      assert.isNull(partsOf(scene).openMethod)
     }))
 
   it.effect("labels the popup with the drawn title and description, and draws a layer for a modal", () =>
@@ -141,21 +140,21 @@ describe("Dialog", () => {
         standIn
       )
       scene.expectMount(tracked(scene))
-      Assert.strictEquals(partsOf(scene).openMethod, "touch")
+      assert.strictEqual(partsOf(scene).openMethod, "touch")
       assert.deepInclude(scene.get(portal).props, { popoverOpen: true })
       scene.mounted(tracked(scene), sent("ShowedPortal"))
       const dialog = scene.get(portal)
       assert.deepInclude(dialog.props, { popoverOpen: true })
-      Assert.strictEquals(dialog.attrs?.popover, "manual")
+      assert.strictEqual(dialog.attrs?.popover, "manual")
       const labelled = scene.get(popup).attrs
       assert.deepInclude(labelled, {
         role: "dialog",
         "aria-modal": "true",
         "aria-labelledby": "heading"
       })
-      Assert.strictEquals(scene.get(Locator.tag("h2")).attrs?.id, "heading")
+      assert.strictEqual(scene.get(Locator.tag("h2")).attrs?.id, "heading")
       // A token list keeps the consumer's tokens.
-      Assert.strictEquals(
+      assert.strictEqual(
         labelled?.["aria-describedby"],
         "extra " + scene.get(Locator.tag("p")).attrs?.id
       )
@@ -167,8 +166,8 @@ describe("Dialog", () => {
         inset: "0"
       })
       assert.deepInclude(scene.get(layer).attrs, { role: "presentation" })
-      Assert.isUndefined(scene.get(layer).attrs?.inert)
-      Assert.match(
+      assert.isUndefined(scene.get(layer).attrs?.inert)
+      assert.match(
         scene.get(layer).attrs?.style ?? "",
         /^position:fixed;inset:0;z-index:-2;user-select:none/
       )
@@ -178,18 +177,18 @@ describe("Dialog", () => {
         "data-starting-style": "",
         style: "user-select:none;-webkit-user-select:none"
       })
-      Assert.isUndefined(scene.get(backdrop).attrs?.["data-closed"])
-      Assert.isUndefined(scene.get(backdrop).attrs?.["data-ending-style"])
+      assert.isUndefined(scene.get(backdrop).attrs?.["data-closed"])
+      assert.isUndefined(scene.get(backdrop).attrs?.["data-ending-style"])
       assert.deepInclude(scene.get(viewport).attrs, { role: "presentation" })
-      Assert.isUndefined(scene.get(viewport).attrs?.style)
+      assert.isUndefined(scene.get(viewport).attrs?.style)
       assert.deepInclude(scene.get(popup).attrs, {
         tabindex: "-1",
         style: "--nested-dialogs:0"
       })
-      Assert.isUndefined(scene.get(viewport).attrs?.["data-nested"])
-      Assert.strictEquals(scene.get(close).attrs?.type, "button")
-      Assert.strictEquals(scene.get(Locator.tag("input")).attrs?.autofocus, "")
-      Assert.strictEquals(
+      assert.isUndefined(scene.get(viewport).attrs?.["data-nested"])
+      assert.strictEqual(scene.get(close).attrs?.type, "button")
+      assert.strictEqual(scene.get(Locator.tag("input")).attrs?.autofocus, "")
+      assert.strictEqual(
         scene.get(Locator.text("Next", { exact: true })).attrs
           ?.["data-final-focus"],
         labelled?.id
@@ -210,11 +209,11 @@ describe("Dialog", () => {
           )
       })
       scene.expectMount(tracked(scene))
-      Assert.strictEquals(
+      assert.strictEqual(
         scene.get(popup).attrs?.["aria-labelledby"],
         "outside"
       )
-      Assert.isUndefined(scene.get(popup).attrs?.["aria-describedby"])
+      assert.isUndefined(scene.get(popup).attrs?.["aria-describedby"])
     }))
 
   it.effect("reports close methods and ignores outside dismissal when disabled", () =>
@@ -231,13 +230,13 @@ describe("Dialog", () => {
         pointerType: "touch"
       })
         .emitted(dismissed("close-press"))
-      Assert.strictEquals(partsOf(scene).closeMethod, "touch")
+      assert.strictEqual(partsOf(scene).closeMethod, "touch")
       scene.mounted(
         tracked(scene),
         sent("PressedOutside", { pointerType: "pen" })
       )
         .emitted(dismissed("outside-press"))
-      Assert.strictEquals(partsOf(scene).closeMethod, "pen")
+      assert.strictEqual(partsOf(scene).closeMethod, "pen")
       // With pointer dismissal off, neither a press outside nor focus leaving does.
       scene.props({ open: true, modal: false, disablePointerDismissal: true })
       scene.expectMount(tracked(scene))
@@ -246,7 +245,7 @@ describe("Dialog", () => {
           sent("PressedOutside", { pointerType: "mouse" })
         )
         .mounted(tracked(scene), sent("FocusedOutside"))
-      Assert.equals(scene.current.emitted, [])
+      assert.deepStrictEqual(scene.current.emitted, [])
     }))
 
   for (const topLayer of [true, false]) {
@@ -312,15 +311,15 @@ describe("Dialog", () => {
     Effect.gen(function*() {
       const scene = yield* Scene.make(Dialog, { open: true }, standIn)
       scene.expectMount(tracked(scene))
-      Assert.strictEquals(partsOf(scene).transitionStatus, "starting")
+      assert.strictEqual(partsOf(scene).transitionStatus, "starting")
       scene.mounted(tracked(scene), sent("ShowedPortal")).mounted(
         tracked(scene),
         sent("RenderedFirstFrame")
       )
-      Assert.isNull(partsOf(scene).transitionStatus)
+      assert.isNull(partsOf(scene).transitionStatus)
       for (const part of [backdrop, viewport, popup]) {
-        Assert.strictEquals(scene.get(part).attrs?.["data-open"], "")
-        Assert.isUndefined(scene.get(part).attrs?.["data-starting-style"])
+        assert.strictEqual(scene.get(part).attrs?.["data-open"], "")
+        assert.isUndefined(scene.get(part).attrs?.["data-starting-style"])
       }
       scene.expectMount(tracked(scene))
         .mounted(tracked(scene), sent("FinishedTransition", { open: true }))
@@ -328,37 +327,37 @@ describe("Dialog", () => {
 
       scene.props({ open: false, holdExit: true })
       scene.expectMount(tracked(scene))
-      Assert.strictEquals(scene.get(portal).props?.popoverOpen, true)
-      Assert.strictEquals(partsOf(scene).transitionStatus, "ending")
-      Assert.isTrue(partsOf(scene).mounted)
+      assert.strictEqual(scene.get(portal).props?.popoverOpen, true)
+      assert.strictEqual(partsOf(scene).transitionStatus, "ending")
+      assert.isTrue(partsOf(scene).mounted)
       for (const part of [backdrop, viewport, popup]) {
         assert.deepInclude(scene.get(part).attrs, {
           "data-closed": "",
           "data-ending-style": ""
         })
-        Assert.isUndefined(scene.get(part).attrs?.["data-open"])
+        assert.isUndefined(scene.get(part).attrs?.["data-open"])
       }
-      Assert.strictEquals(scene.get(layer).attrs?.inert, "")
-      Assert.match(
+      assert.strictEqual(scene.get(layer).attrs?.inert, "")
+      assert.match(
         scene.get(backdrop).attrs?.style ?? "",
         /pointer-events:none$/
       )
-      Assert.strictEquals(
+      assert.strictEqual(
         scene.get(viewport).attrs?.style,
         "pointer-events:none"
       )
       // Its animations ending doesn't end the exit.
       scene.mounted(tracked(scene), sent("FinishedTransition", { open: false }))
-      Assert.equals(scene.current.emitted, [])
+      assert.deepStrictEqual(scene.current.emitted, [])
       // Let go, the mount waits for them again, and then it ends.
       scene.props({ open: false, holdExit: false })
       scene.expectMount(tracked(scene))
       // An opening animation that finishes late must not settle this exit.
       scene.mounted(tracked(scene), sent("FinishedTransition", { open: true }))
-      Assert.equals(scene.current.emitted, [])
+      assert.deepStrictEqual(scene.current.emitted, [])
       scene.mounted(tracked(scene), sent("FinishedTransition", { open: false }))
         .emitted({ _tag: "Settled", open: false })
-      Assert.isUndefined(scene.query(portal))
+      assert.isUndefined(scene.query(portal))
     }))
 
   it.effect("keepMounted leaves a hidden portal with an inert layer", () =>
@@ -370,7 +369,7 @@ describe("Dialog", () => {
       )
       assert.deepInclude(scene.get(portal).props, { popoverOpen: false })
       assert.deepInclude(scene.get(popup).attrs, { "data-closed": "" })
-      Assert.strictEquals(scene.get(layer).attrs?.inert, "")
+      assert.strictEqual(scene.get(layer).attrs?.inert, "")
     }))
 
   it.effect("the other modes draw no layer, and a non-modal popup has no aria-modal", () =>
@@ -385,14 +384,14 @@ describe("Dialog", () => {
         sent("ShowedPortal")
       )
       assert.deepInclude(scene.get(portal).attrs, { popover: "manual" })
-      Assert.strictEquals(scene.get(popup).attrs?.["aria-modal"], "true")
+      assert.strictEqual(scene.get(popup).attrs?.["aria-modal"], "true")
       assert.deepInclude(scene.get(portal).props, { popoverOpen: true })
-      Assert.isUndefined(scene.query(layer))
+      assert.isUndefined(scene.query(layer))
       scene.props({ open: true, modal: false, initialFocus: false })
-      Assert.isUndefined(scene.get(Locator.tag("input")).attrs?.autofocus)
+      assert.isUndefined(scene.get(Locator.tag("input")).attrs?.autofocus)
       scene.expectMount(tracked(scene))
-      Assert.strictEquals(scene.get(portal).props?.popoverOpen, true)
-      Assert.isUndefined(scene.get(popup).attrs?.["aria-modal"])
+      assert.strictEqual(scene.get(portal).props?.popoverOpen, true)
+      assert.isUndefined(scene.get(popup).attrs?.["aria-modal"])
     }))
 
   it.effect("a nested dialog can force a backdrop, and a parent ignores Escape", () =>
@@ -400,22 +399,22 @@ describe("Dialog", () => {
       const scene = yield* Scene.make(Dialog, { open: true }, standIn)
       scene.expectMount(tracked(scene))
       scene.shared(Dialog, { open: true })
-      Assert.isTrue(partsOf(scene).nested)
-      Assert.isUndefined(scene.query(backdrop))
+      assert.isTrue(partsOf(scene).nested)
+      assert.isUndefined(scene.query(backdrop))
       scene.props({ open: true, nested: false })
-      Assert.isFalse(partsOf(scene).nested)
-      Assert.defined(scene.query(backdrop))
+      assert.isFalse(partsOf(scene).nested)
+      assert.isDefined(scene.query(backdrop))
       scene.props({ open: true, forceRenderBackdrop: true })
-      Assert.isTrue(partsOf(scene).nested)
-      Assert.defined(scene.query(backdrop))
+      assert.isTrue(partsOf(scene).nested)
+      assert.isDefined(scene.query(backdrop))
       // One dialog open inside this one, and one inside that.
       scene.collected([2, 0])
-      Assert.strictEquals(partsOf(scene).nestedDialogs, 2)
+      assert.strictEqual(partsOf(scene).nestedDialogs, 2)
       scene.expectMount(tracked(scene)).mounted(
         tracked(scene),
         sent("PressedEscape")
       )
-      Assert.equals(scene.current.emitted, [])
+      assert.deepStrictEqual(scene.current.emitted, [])
     }))
 })
 
@@ -474,17 +473,17 @@ describe("nested dialogs", () => {
         "data-nested-dialog-open": "",
         style: "--nested-dialogs:1"
       })
-      Assert.isUndefined(outer.attrs?.["data-nested"])
-      Assert.strictEquals(
+      assert.isUndefined(outer.attrs?.["data-nested"])
+      assert.strictEqual(
         root.get(Locator.attr("class", "inner")).attrs?.["data-nested"],
         ""
       )
-      Assert.defined(root.query(Locator.attr("class", "outer-backdrop")))
-      Assert.isUndefined(root.query(Locator.attr("class", "inner-backdrop")))
+      assert.isDefined(root.query(Locator.attr("class", "outer-backdrop")))
+      assert.isUndefined(root.query(Locator.attr("class", "inner-backdrop")))
       Locator.fire(root.get(Locator.text("Keep", { exact: true })), "click")
       yield* TestHost.settle
-      Assert.isUndefined(root.query(Locator.attr("class", "inner")))
-      Assert.isUndefined(
+      assert.isUndefined(root.query(Locator.attr("class", "inner")))
+      assert.isUndefined(
         root.get(Locator.attr("class", "outer")).attrs
           ?.["data-nested-dialog-open"]
       )
@@ -539,20 +538,20 @@ describe("nested dialogs", () => {
       yield* TestHost.settle
       const attrs = (name: string) => root.get(Locator.attr("class", name)).attrs
       // Beside closed popups, as with the closed navigation drawer of #11328.
-      Assert.isUndefined(attrs("inner")?.["data-nested"])
-      Assert.defined(root.query(Locator.attr("class", "inner-backdrop")))
+      assert.isUndefined(attrs("inner")?.["data-nested"])
+      assert.isDefined(root.query(Locator.attr("class", "inner-backdrop")))
       // The closed middle dialog passes the open outer one through, though it reads as closed.
       root.setProps({ outer: true, middle: false })
       yield* TestHost.settle
-      Assert.strictEquals(Locator.textOf(root.get(Locator.attr("class", "status"))), "false")
-      Assert.strictEquals(attrs("inner")?.["data-nested"], "")
-      Assert.isUndefined(root.query(Locator.attr("class", "inner-backdrop")))
-      Assert.includes(attrs("outer")?.style ?? "", "--nested-dialogs:1")
+      assert.strictEqual(Locator.textOf(root.get(Locator.attr("class", "status"))), "false")
+      assert.strictEqual(attrs("inner")?.["data-nested"], "")
+      assert.isUndefined(root.query(Locator.attr("class", "inner-backdrop")))
+      assert.include(attrs("outer")?.style, "--nested-dialogs:1")
       root.setProps({ outer: true, middle: true })
       yield* TestHost.settle
-      Assert.strictEquals(attrs("middle")?.["data-nested"], "")
-      Assert.includes(attrs("middle")?.style ?? "", "--nested-dialogs:1")
-      Assert.includes(attrs("outer")?.style ?? "", "--nested-dialogs:2")
+      assert.strictEqual(attrs("middle")?.["data-nested"], "")
+      assert.include(attrs("middle")?.style, "--nested-dialogs:1")
+      assert.include(attrs("outer")?.style, "--nested-dialogs:2")
     }).pipe(Effect.scoped, Effect.provide(TestHost.layer())))
 })
 
@@ -575,9 +574,9 @@ describe("DialogTrigger", () => {
       "aria-haspopup": "dialog",
       "aria-expanded": "false"
     })
-    Assert.isUndefined(closed.attrs["data-popup-open"])
-    Assert.strictEquals(closed.handlers.click, "open")
-    Assert.isUndefined(closed.attrs["aria-controls"])
+    assert.isUndefined(closed.attrs["data-popup-open"])
+    assert.strictEqual(closed.handlers.click, "open")
+    assert.isUndefined(closed.attrs["aria-controls"])
     const open = View.build(
       DialogTrigger(h, { props: { open: true } }),
       []
@@ -586,7 +585,7 @@ describe("DialogTrigger", () => {
       "aria-expanded": "true",
       "data-popup-open": ""
     })
-    Assert.isUndefined(open.attrs["aria-controls"])
+    assert.isUndefined(open.attrs["aria-controls"])
   })
 
   it("an anonymous detached keyboard press has no trigger id", () => {
@@ -597,7 +596,7 @@ describe("DialogTrigger", () => {
       }),
       []
     ) as View.Element<string>
-    Assert.strictEquals(
+    assert.strictEqual(
       (anonymous.handlers.click as (payload: object) => string)({
         pointerType: ""
       }),
@@ -610,28 +609,28 @@ describe("DialogTrigger", () => {
     const clash = /DialogTrigger: the element already handles click/
     for (const open of [false, true]) {
       const props = { open }
-      Assert.match(
-        Assert.throws(() =>
+      assert.throws(
+        () =>
           View.build(
             DialogTrigger(h, { props, element: own, onPress: "open" }),
             []
-          ), Error).message,
+          ),
         clash
       )
-      Assert.match(
-        Assert.throws(() =>
+      assert.throws(
+        () =>
           View.build(
             DialogTrigger(h, { props, onPress: "open" }).on("click", "mine"),
             []
-          ), Error).message,
+          ),
         clash
       )
-      Assert.strictEquals(
+      assert.strictEqual(
         View.build(DialogTrigger(h, { props, element: own }), []).handlers
           .click,
         "mine"
       )
-      Assert.strictEquals(
+      assert.strictEqual(
         View.build(DialogTrigger(h, { props }).on("click", "mine"), []).handlers
           .click,
         "mine"

@@ -1,6 +1,6 @@
+import { assertTrue, deepStrictEqual, strictEqual } from "@effect/vitest/utils"
 import { Schema } from "effect"
 import type { StandardJSONSchemaV1 } from "effect/StandardSchema"
-import { Assert } from "effect/testing"
 import { describe, it } from "vitest"
 
 function standardConvertToJSONSchemaInput(
@@ -28,8 +28,8 @@ describe("toStandardJSONSchemaV1", () => {
     class Child extends parent.extend<Child>("Child")({ b: Schema.FiniteFromString }) {}
     const child = Schema.toStandardJSONSchemaV1(Child)
 
-    Assert.strictEquals("validate" in child["~standard"], false)
-    Assert.equals(standardConvertToJSONSchemaInput(child), {
+    strictEqual("validate" in child["~standard"], false)
+    deepStrictEqual(standardConvertToJSONSchemaInput(child), {
       $schema: "https://json-schema.org/draft/2020-12/schema",
       $ref: "#/$defs/Child",
       $defs: {
@@ -41,7 +41,7 @@ describe("toStandardJSONSchemaV1", () => {
         }
       }
     })
-    Assert.equals(standardConvertToJSONSchemaOutput(child), {
+    deepStrictEqual(standardConvertToJSONSchemaOutput(child), {
       $schema: "https://json-schema.org/draft/2020-12/schema",
       $ref: "#/$defs/Child",
       $defs: {
@@ -58,13 +58,13 @@ describe("toStandardJSONSchemaV1", () => {
   it("should return a schema with Standard JSON Schema metadata", () => {
     const schema = Schema.FiniteFromString
     const standardSchema = Schema.toStandardJSONSchemaV1(schema)
-    Assert.isTrue(Schema.isSchema(standardSchema))
+    assertTrue(Schema.isSchema(standardSchema))
   })
 
   it("should support both standards", () => {
     const schema = Schema.String
     const both = Schema.toStandardSchemaV1(Schema.toStandardJSONSchemaV1(schema))
-    Assert.equals(standardConvertToJSONSchemaInput(both), {
+    deepStrictEqual(standardConvertToJSONSchemaInput(both), {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "string"
     })
@@ -74,7 +74,7 @@ describe("toStandardJSONSchemaV1", () => {
     it("should return the input JSON Schema", () => {
       const schema = Schema.Tuple([Schema.FiniteFromString])
       const standardJSONSchema = Schema.toStandardJSONSchemaV1(schema)
-      Assert.equals(standardConvertToJSONSchemaInput(standardJSONSchema), {
+      deepStrictEqual(standardConvertToJSONSchemaInput(standardJSONSchema), {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "array",
         "prefixItems": [{ "type": "string" }],
@@ -86,7 +86,7 @@ describe("toStandardJSONSchemaV1", () => {
     it("should return the output JSON Schema", () => {
       const schema = Schema.Tuple([Schema.FiniteFromString])
       const standardJSONSchema = Schema.toStandardJSONSchemaV1(schema)
-      Assert.equals(standardConvertToJSONSchemaOutput(standardJSONSchema), {
+      deepStrictEqual(standardConvertToJSONSchemaOutput(standardJSONSchema), {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "array",
         "prefixItems": [{ "type": "number" }],
@@ -99,7 +99,7 @@ describe("toStandardJSONSchemaV1", () => {
       const S = Schema.String.annotate({ identifier: "id" })
       const schema = Schema.Tuple([S, S])
       const standardJSONSchema = Schema.toStandardJSONSchemaV1(schema)
-      Assert.equals(standardConvertToJSONSchemaInput(standardJSONSchema), {
+      deepStrictEqual(standardConvertToJSONSchemaInput(standardJSONSchema), {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "array",
         "prefixItems": [
@@ -121,7 +121,7 @@ describe("toStandardJSONSchemaV1", () => {
     it("should return the input JSON Schema", () => {
       const schema = Schema.Tuple([Schema.FiniteFromString])
       const standardJSONSchema = Schema.toStandardJSONSchemaV1(schema)
-      Assert.equals(standardConvertToJSONSchemaInput(standardJSONSchema, "draft-07"), {
+      deepStrictEqual(standardConvertToJSONSchemaInput(standardJSONSchema, "draft-07"), {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "type": "array",
         "items": [{ "type": "string" }],
@@ -133,7 +133,7 @@ describe("toStandardJSONSchemaV1", () => {
     it("should return the output JSON Schema", () => {
       const schema = Schema.Tuple([Schema.FiniteFromString])
       const standardJSONSchema = Schema.toStandardJSONSchemaV1(schema)
-      Assert.equals(standardConvertToJSONSchemaOutput(standardJSONSchema, "draft-07"), {
+      deepStrictEqual(standardConvertToJSONSchemaOutput(standardJSONSchema, "draft-07"), {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "type": "array",
         "items": [{ "type": "number" }],
@@ -146,7 +146,7 @@ describe("toStandardJSONSchemaV1", () => {
       const S = Schema.String.annotate({ identifier: "id" })
       const schema = Schema.Tuple([S, S])
       const standardJSONSchema = Schema.toStandardJSONSchemaV1(schema)
-      Assert.equals(standardConvertToJSONSchemaInput(standardJSONSchema, "draft-07"), {
+      deepStrictEqual(standardConvertToJSONSchemaInput(standardJSONSchema, "draft-07"), {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "type": "array",
         "items": [

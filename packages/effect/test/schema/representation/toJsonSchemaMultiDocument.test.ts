@@ -1,15 +1,18 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { JsonSchema, Schema, SchemaRepresentation, SchemaTransformation } from "effect"
-import { Assert } from "effect/testing"
+import { throws } from "../../utils/assert.ts"
 
 // oxlint-disable-next-line @typescript-eslint/no-require-imports
 const AjvDraft07 = require("ajv")
 
 function expectError(thunk: () => void, expected: string | Error): void {
   if (typeof expected === "string") {
-    Assert.strictEquals(Assert.throws(thunk, Error).message, expected)
+    throws(thunk, expected)
   } else {
-    Assert.strictEquals(Assert.throws(thunk), expected)
+    throws(thunk, (error: unknown) => {
+      assert.strictEqual(error, expected)
+      return undefined
+    })
   }
 }
 
@@ -31,7 +34,7 @@ describe("SchemaRepresentation.toJsonSchemaMultiDocument", () => {
       const second = Schema.toCodecJson(Schema.fromJsonString(Content))
       const document = SchemaRepresentation.toRepresentations([first.ast, second.ast])
 
-      Assert.equals(SchemaRepresentation.toJsonSchemaMultiDocument(document), {
+      assert.deepStrictEqual(SchemaRepresentation.toJsonSchemaMultiDocument(document), {
         dialect: "draft-2020-12",
         schemas: [
           { $ref: "#/$defs/Tool.ContentEncoded" },
@@ -75,11 +78,11 @@ describe("SchemaRepresentation.toJsonSchemaMultiDocument", () => {
         SchemaRepresentation.toRepresentations([string.ast, boolean.ast])
       )
 
-      Assert.equals(output.schemas, [
+      assert.deepStrictEqual(output.schemas, [
         { $ref: "#/$defs/FallbackEncoded" },
         { $ref: "#/$defs/FallbackEncoded_1" }
       ])
-      Assert.equals(output.definitions, {
+      assert.deepStrictEqual(output.definitions, {
         FallbackEncoded: { type: "string" },
         FallbackEncoded_1: { type: "boolean" }
       })
@@ -92,11 +95,11 @@ describe("SchemaRepresentation.toJsonSchemaMultiDocument", () => {
         SchemaRepresentation.toRepresentations([ExplicitA.ast, ExplicitB.ast])
       )
 
-      Assert.equals(output.schemas, [
+      assert.deepStrictEqual(output.schemas, [
         { $ref: "#/$defs/ExplicitA" },
         { $ref: "#/$defs/ExplicitB" }
       ])
-      Assert.equals(output.definitions, {
+      assert.deepStrictEqual(output.definitions, {
         ExplicitA: { type: "string" },
         ExplicitB: { type: "string" }
       })
@@ -127,11 +130,11 @@ describe("SchemaRepresentation.toJsonSchemaMultiDocument", () => {
         SchemaRepresentation.toRepresentations([first.ast, second.ast])
       )
 
-      Assert.equals(output.schemas, [
+      assert.deepStrictEqual(output.schemas, [
         { $ref: "#/$defs/ParentEncoded" },
         { $ref: "#/$defs/ParentEncoded" }
       ])
-      Assert.equals(output.definitions, {
+      assert.deepStrictEqual(output.definitions, {
         Child: { type: "string" },
         ChildEncoded: {
           type: "string",
@@ -157,11 +160,11 @@ describe("SchemaRepresentation.toJsonSchemaMultiDocument", () => {
         SchemaRepresentation.toRepresentations([first.ast, second.ast])
       )
 
-      Assert.equals(output.schemas, [
+      assert.deepStrictEqual(output.schemas, [
         { $ref: "#/$defs/Child~1~0Encoded" },
         { $ref: "#/$defs/Child~1~0Encoded" }
       ])
-      Assert.equals(output.definitions, {
+      assert.deepStrictEqual(output.definitions, {
         "Child/~": { type: "string" },
         "Child/~Encoded": {
           type: "string",
@@ -194,14 +197,14 @@ describe("SchemaRepresentation.toJsonSchemaMultiDocument", () => {
           toJsonSchema: () => ({ $ref: `#/$defs/${token}Encoded_1` })
         }))
         const document = SchemaRepresentation.toRepresentations([first.ast, second.ast, callback.ast])
-        Assert.equals(Object.keys(document.references), [`${identifier}Encoded`, `${identifier}Encoded_1`])
+        assert.deepStrictEqual(Object.keys(document.references), [`${identifier}Encoded`, `${identifier}Encoded_1`])
         const output = SchemaRepresentation.toJsonSchemaMultiDocument(document)
 
-        Assert.equals(Object.keys(output.definitions), [`${identifier}Encoded`])
-        Assert.equals(output.schemas[2], { $ref: `#/$defs/${token}Encoded` })
+        assert.deepStrictEqual(Object.keys(output.definitions), [`${identifier}Encoded`])
+        assert.deepStrictEqual(output.schemas[2], { $ref: `#/$defs/${token}Encoded` })
         for (const restored of SchemaRepresentation.fromJsonSchemaMultiDocument(output)) {
-          Assert.isTrue(Schema.is(restored)("value"))
-          Assert.isFalse(Schema.is(restored)(1))
+          assert.strictEqual(Schema.is(restored)("value"), true)
+          assert.strictEqual(Schema.is(restored)(1), false)
         }
       })
     }
@@ -221,9 +224,9 @@ describe("SchemaRepresentation.toJsonSchemaMultiDocument", () => {
         SchemaRepresentation.toRepresentations([make().ast, make().ast, callback.ast])
       )
 
-      Assert.equals(Object.keys(output.definitions), ["Rate%Encoded"])
-      Assert.equals(output.schemas[2], { $ref: "#/$defs/Rate%25Encoded" })
-      Assert.doesNotThrow(() => SchemaRepresentation.fromJsonSchemaMultiDocument(output))
+      assert.deepStrictEqual(Object.keys(output.definitions), ["Rate%Encoded"])
+      assert.deepStrictEqual(output.schemas[2], { $ref: "#/$defs/Rate%25Encoded" })
+      assert.doesNotThrow(() => SchemaRepresentation.fromJsonSchemaMultiDocument(output))
     })
 
     for (
@@ -275,9 +278,9 @@ describe("SchemaRepresentation.toJsonSchemaMultiDocument", () => {
           definitions: document.definitions
         })
         const isName = separator === "~1" || separator === "%7E1"
-        Assert.strictEquals(validate(true), !isName)
-        Assert.strictEquals(validate("value"), isName)
-        Assert.strictEquals(output.schemas[3].$ref, isName ? "#/$defs/Box~1properties~1valueEncoded" : $ref)
+        assert.strictEqual(validate(true), !isName)
+        assert.strictEqual(validate("value"), isName)
+        assert.strictEqual(output.schemas[3].$ref, isName ? "#/$defs/Box~1properties~1valueEncoded" : $ref)
       })
     }
 
@@ -304,9 +307,9 @@ describe("SchemaRepresentation.toJsonSchemaMultiDocument", () => {
         references: { "Box%": definition, "Box%_1": definition }
       })
 
-      Assert.strictEquals(output.schemas[0].$ref, "#/$defs/Box%25%2Fproperties%2Fvalue%252F")
-      Assert.equals(output.schemas[0].default, { $ref })
-      Assert.strictEquals(reference.$ref, $ref)
+      assert.strictEqual(output.schemas[0].$ref, "#/$defs/Box%25%2Fproperties%2Fvalue%252F")
+      assert.deepStrictEqual(output.schemas[0].default, { $ref })
+      assert.strictEqual(reference.$ref, $ref)
       const document = JsonSchema.toDocumentDraft07({
         dialect: output.dialect,
         schema: output.schemas[0],
@@ -316,8 +319,8 @@ describe("SchemaRepresentation.toJsonSchemaMultiDocument", () => {
         ...document.schema,
         definitions: document.definitions
       })
-      Assert.isTrue(validate(true))
-      Assert.isFalse(validate("value"))
+      assert.strictEqual(validate(true), true)
+      assert.strictEqual(validate("value"), false)
     })
 
     // JSON Schema callbacks are user-provided and may have effects, so invocation count is observable.
@@ -343,12 +346,12 @@ describe("SchemaRepresentation.toJsonSchemaMultiDocument", () => {
         SchemaRepresentation.toRepresentations([first.ast, second.ast])
       )
 
-      Assert.strictEquals(visits, 2)
-      Assert.equals(output.schemas, [
+      assert.strictEqual(visits, 2)
+      assert.deepStrictEqual(output.schemas, [
         { $ref: "#/$defs/CallbackEncoded" },
         { $ref: "#/$defs/CallbackEncoded" }
       ])
-      Assert.equals(output.definitions, {
+      assert.deepStrictEqual(output.definitions, {
         CallbackEncoded: {
           type: "string",
           minLength: 1,
@@ -373,8 +376,8 @@ describe("SchemaRepresentation.toJsonSchemaMultiDocument", () => {
         SchemaRepresentation.toRepresentations([Root.ast])
       )
 
-      Assert.strictEquals(visits, 1)
-      Assert.equals(output.schemas, [{
+      assert.strictEqual(visits, 1)
+      assert.deepStrictEqual(output.schemas, [{
         type: "object",
         patternProperties: {
           "^key$": { type: "string" }
@@ -411,11 +414,11 @@ describe("SchemaRepresentation.toJsonSchemaMultiDocument", () => {
         SchemaRepresentation.toRepresentations([first.ast, second.ast])
       )
 
-      Assert.equals(output.schemas, [
+      assert.deepStrictEqual(output.schemas, [
         { $ref: "#/$defs/NodeEncoded" },
         { $ref: "#/$defs/NodeEncoded" }
       ])
-      Assert.equals(output.definitions, {
+      assert.deepStrictEqual(output.definitions, {
         Objects_: {
           type: "object",
           properties: {
@@ -461,11 +464,11 @@ describe("SchemaRepresentation.toJsonSchemaMultiDocument", () => {
         SchemaRepresentation.toRepresentations([first.ast, second.ast])
       )
 
-      Assert.equals(output.schemas, [
+      assert.deepStrictEqual(output.schemas, [
         { $ref: "#/$defs/NodeEncoded" },
         { $ref: "#/$defs/NodeEncoded_1" }
       ])
-      Assert.equals(output.definitions, {
+      assert.deepStrictEqual(output.definitions, {
         Suspend_: {
           type: "object",
           properties: {
@@ -509,7 +512,7 @@ describe("SchemaRepresentation.toJsonSchemaMultiDocument", () => {
       const C = Schema.Tuple([A, B])
       const multiDocument = SchemaRepresentation.toRepresentations([A.ast, B.ast, C.ast])
       const jsonMultiDocument = SchemaRepresentation.toJsonSchemaMultiDocument(multiDocument)
-      Assert.equals(jsonMultiDocument, {
+      assert.deepStrictEqual(jsonMultiDocument, {
         dialect: "draft-2020-12",
         schemas: [
           { "$ref": "#/$defs/A" },
@@ -559,7 +562,7 @@ describe("SchemaRepresentation.toJsonSchemaMultiDocument", () => {
         references: {}
       })
 
-      Assert.equals(output.schemas, [
+      assert.deepStrictEqual(output.schemas, [
         {
           type: "string",
           format: "email",
@@ -601,7 +604,7 @@ describe("SchemaRepresentation.toJsonSchemaMultiDocument", () => {
         }
       })
 
-      Assert.equals(output, {
+      assert.deepStrictEqual(output, {
         dialect: "draft-2020-12",
         schemas: [
           { $ref: "#/$defs/Exact" },
@@ -652,8 +655,8 @@ describe("SchemaRepresentation.toJsonSchemaMultiDocument", () => {
       }
 
       const output = SchemaRepresentation.toJsonSchemaMultiDocument(document)
-      Assert.strictEquals(visits, 1)
-      Assert.equals(output.schemas, [
+      assert.strictEqual(visits, 1)
+      assert.deepStrictEqual(output.schemas, [
         {
           type: "string",
           allOf: [{ format: "custom", description: "override" }]
@@ -679,7 +682,7 @@ describe("SchemaRepresentation.toJsonSchemaMultiDocument", () => {
         references: {}
       })
 
-      Assert.equals(output.schemas, [{
+      assert.deepStrictEqual(output.schemas, [{
         type: "string",
         allOf: [reference]
       }])
@@ -706,9 +709,9 @@ describe("SchemaRepresentation.toJsonSchemaMultiDocument", () => {
         references: { A: definition(), "": definition() }
       })
 
-      Assert.equals(reference, { $ref: "#/$defs//properties/value", default: defaultValue })
-      Assert.isTrue(Object.is(output.schemas[0].default, -0))
-      Assert.equals(output, {
+      assert.deepStrictEqual(reference, { $ref: "#/$defs//properties/value", default: defaultValue })
+      assert.strictEqual(Object.is(output.schemas[0].default, -0), true)
+      assert.deepStrictEqual(output, {
         dialect: "draft-2020-12",
         schemas: [{
           type: "string",
@@ -730,7 +733,7 @@ describe("SchemaRepresentation.toJsonSchemaMultiDocument", () => {
         references: {}
       })
 
-      Assert.equals(output.schemas, [{
+      assert.deepStrictEqual(output.schemas, [{
         type: "string",
         default: reference
       }])
@@ -759,7 +762,7 @@ describe("SchemaRepresentation.toJsonSchemaMultiDocument", () => {
         }
       })
 
-      Assert.equals(output.schemas, [
+      assert.deepStrictEqual(output.schemas, [
         {
           type: "object",
           patternProperties: { "^a": { type: "string" } },

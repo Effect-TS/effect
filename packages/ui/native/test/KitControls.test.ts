@@ -9,7 +9,6 @@ import { WindowDragArea } from "@effect/ui-native/kit/WindowDragArea"
 import * as Native from "@effect/ui-native/Native"
 import { pipe } from "effect/Function"
 import * as Schema from "effect/Schema"
-import { Assert } from "effect/testing"
 import * as Renderer from "effect/ui/Renderer"
 import * as UiSchema from "effect/ui/UiSchema"
 import { assert, describe, it } from "vitest"
@@ -91,38 +90,38 @@ const mount = async (os: "ios" | "android" | "macos") => {
 describe("@effect/ui-native/kit controls", () => {
   it("maps props, dispatches events, and restores rejected changes on macOS", async () => {
     const { animated, close, fabric, find, printed, root, settle } = await mount("macos")
-    Assert.strictEquals(
+    assert.strictEqual(
       printed(),
       "<RCTView><EffectUIWindowDrag><EffectUIGlass><EffectUISymbol></></></>" +
         "<EffectUISegmented></><EffectUISegmented></><EffectUIButton></>" +
         "<EffectUIProgress></><EffectUICheckbox></><RCTText></></>"
     )
-    Assert.strictEquals(animated.nodes(), 0)
-    Assert.equals(find(FakeFabric.byName("EffectUIGlass")).props, {
+    assert.strictEqual(animated.nodes(), 0)
+    assert.deepStrictEqual(find(FakeFabric.byName("EffectUIGlass")).props, {
       cornerRadius: 12,
       tintColor: "processed black",
       material: "hudWindow"
     })
-    Assert.equals(find(FakeFabric.byName("EffectUISymbol")).props, {
+    assert.deepStrictEqual(find(FakeFabric.byName("EffectUISymbol")).props, {
       name: "tray",
       size: 17,
       weight: "medium",
       accessibilityLabel: "Inbox"
     })
     const [tabs, buttons] = fabric.committed()[0]!.children.filter(FakeFabric.byName("EffectUISegmented"))
-    Assert.equals(tabs!.props, {
+    assert.deepStrictEqual(tabs!.props, {
       segments: ["All", { label: "Done", symbol: "checkmark" }],
       selected: 0,
       onChange: true
     })
-    Assert.equals(buttons!.props, {
+    assert.deepStrictEqual(buttons!.props, {
       segments: ["Back", "Forward"],
       momentary: true,
       size: "small",
       onActivate: true
     })
     const button = () => find(FakeFabric.byName("EffectUIButton"))
-    Assert.equals(button().props, {
+    assert.deepStrictEqual(button().props, {
       symbol: "plus",
       bezel: "plain",
       tintColor: "processed red",
@@ -130,13 +129,13 @@ describe("@effect/ui-native/kit controls", () => {
       accessibilityLabel: "Add",
       onActivate: true
     })
-    Assert.equals(find(FakeFabric.byName("EffectUIProgress")).props, {
+    assert.deepStrictEqual(find(FakeFabric.byName("EffectUIProgress")).props, {
       value: 1,
       shape: "circle",
       tintColor: "processed blue"
     })
     const box = () => find(FakeFabric.byName("EffectUICheckbox"))
-    Assert.equals(box().props, {
+    assert.deepStrictEqual(box().props, {
       accessibilityRole: "checkbox",
       alignSelf: "flex-start",
       value: false,
@@ -150,20 +149,20 @@ describe("@effect/ui-native/kit controls", () => {
     fabric.emit(box(), "topHostedEvent", { name: "change", payload: { value: true } })
     await settle()
     await tick()
-    Assert.strictEquals(fabric.committed()[0]!.children[1]!.props.selected, 1)
-    Assert.strictEquals(box().props.value, true)
-    Assert.includes(printed(), "pressed 1;activated;")
-    Assert.equals(fabric.commands, [])
+    assert.strictEqual(fabric.committed()[0]!.children[1]!.props.selected, 1)
+    assert.strictEqual(box().props.value, true)
+    assert.include(printed(), "pressed 1;activated;")
+    assert.deepStrictEqual(fabric.commands, [])
 
     root.send(Message.Configured({ accept: false, disabled: true }))
     await settle()
-    Assert.strictEquals(button().props.disabled, true)
-    Assert.isUndefined(button().props.onActivate)
+    assert.strictEqual(button().props.disabled, true)
+    assert.isUndefined(button().props.onActivate)
 
     fabric.emit(tabs!, "topHostedEvent", { name: "change", payload: { index: 0 } })
     fabric.emit(box(), "topHostedEvent", { name: "change", payload: { value: false } })
     await tick()
-    Assert.equals(fabric.commands, [
+    assert.deepStrictEqual(fabric.commands, [
       [tabs!.tag, "setValue", [1]],
       [box().tag, "setValue", [true]]
     ])
@@ -172,7 +171,7 @@ describe("@effect/ui-native/kit controls", () => {
 
   it("uses platform fallbacks on Android and iOS", async () => {
     const android = await mount("android")
-    Assert.strictEquals(
+    assert.strictEqual(
       android.printed(),
       "<RCTView><RCTView><RCTView><RCTView><RCTText>tray</></></></>" +
         "<RCTView></><RCTView></><RCTView><RCTText>+</></>" +
@@ -186,17 +185,17 @@ describe("@effect/ui-native/kit controls", () => {
       progress: 1,
       color: "processed blue"
     })
-    Assert.equals(android.animated.view(rootChildren[3]!.children[0]!.tag), { opacity: 0.5 })
+    assert.deepStrictEqual(android.animated.view(rootChildren[3]!.children[0]!.tag), { opacity: 0.5 })
     await android.close()
 
     const ios = await mount("ios")
-    Assert.strictEquals(
+    assert.strictEqual(
       ios.printed(),
       "<RCTView><RCTView><EffectUIGlass><EffectUISymbol></></></>" +
         "<EffectUISegmented></><EffectUISegmented></><EffectUIButton></>" +
         "<EffectUIProgress></><RCTSwitch></><RCTText></></>"
     )
-    Assert.strictEquals(ios.animated.nodes(), 0)
+    assert.strictEqual(ios.animated.nodes(), 0)
     await ios.close()
   })
 })

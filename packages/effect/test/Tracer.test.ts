@@ -1,8 +1,9 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
+import { assertNone, deepStrictEqual, strictEqual } from "@effect/vitest/utils"
 import { Cause, Context, Duration, Effect, Exit, Fiber, Layer, Logger, References, Scheduler, Tracer } from "effect"
 import { HttpBody, HttpClient, HttpClientResponse } from "effect/http"
 import { OtlpSerialization, OtlpTracer } from "effect/observability"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 import type { Span } from "effect/Tracer"
 import { collectGarbage } from "./utils/gc.ts"
 
@@ -36,10 +37,10 @@ const makeRootAndChildSpans = Effect.gen(function*() {
 })
 
 const assertSpanIdentifiers = (root: Tracer.Span, child: Tracer.Span) => {
-  Assert.match(root.traceId, /^[0-9a-f]{32}$/)
-  Assert.match(root.spanId, /^[0-9a-f]{16}$/)
-  Assert.strictEquals(child.traceId, root.traceId)
-  Assert.match(child.spanId, /^[0-9a-f]{16}$/)
+  assert.match(root.traceId, /^[0-9a-f]{32}$/)
+  assert.match(root.spanId, /^[0-9a-f]{16}$/)
+  strictEqual(child.traceId, root.traceId)
+  assert.match(child.spanId, /^[0-9a-f]{16}$/)
 }
 
 describe("Tracer", () => {
@@ -53,8 +54,8 @@ describe("Tracer", () => {
     it.effect("generates OTLP span identifiers", () =>
       Effect.gen(function*() {
         const [root, child] = yield* makeRootAndChildSpans
-        Assert.notInstanceOf(root, Tracer.NativeSpan)
-        Assert.notInstanceOf(child, Tracer.NativeSpan)
+        assert.notInstanceOf(root, Tracer.NativeSpan)
+        assert.notInstanceOf(child, Tracer.NativeSpan)
         assertSpanIdentifiers(root, child)
       }).pipe(Effect.provide(otlpTracerLayer)))
   })
@@ -69,15 +70,15 @@ describe("Tracer", () => {
         )
 
         const errors = Cause.prettyErrors(cause)
-        Assert.strictEquals(errors.length, 1)
-        Assert.match(errors[0].stack!, /^Error: boom\n    at test \(.*Tracer\.test\.ts:\d+:\d+\)$/)
+        assert.lengthOf(errors, 1)
+        assert.match(errors[0].stack!, /^Error: boom\n    at test \(.*Tracer\.test\.ts:\d+:\d+\)$/)
       }))
 
     it.effect("should capture the stack trace", () =>
       Effect.gen(function*() {
         const error = new Error("boom")
         const errorSite = error.stack?.split("\n")[1]?.trim()
-        Assert.defined(errorSite)
+        assert.isDefined(errorSite)
         const cause = yield* Effect.die(error).pipe(
           Effect.withSpan("C", {
             annotations: Tracer.DisablePropagation.context(true)
@@ -86,7 +87,7 @@ describe("Tracer", () => {
           Effect.flip
         )
 
-        Assert.includes(Cause.pretty(cause), errorSite)
+        assert.include(Cause.pretty(cause), errorSite)
       }))
 
     it.effect("should set the parent span", () =>
@@ -96,8 +97,8 @@ describe("Tracer", () => {
           Effect.withSpan("B")
         )
 
-        Assert.strictEquals(span.name, "A")
-        Assert.strictEquals((getParent(span) as Span).name, "B")
+        strictEqual(span.name, "A")
+        strictEqual((getParent(span) as Span).name, "B")
       }))
 
     it.effect("should override the parent span when root is set to true", () =>
@@ -107,8 +108,8 @@ describe("Tracer", () => {
           Effect.withSpan("B")
         )
 
-        Assert.strictEquals(span.name, "A")
-        Assert.isNone(span.parent)
+        strictEqual(span.name, "A")
+        assertNone(span.parent)
       }))
 
     it.effect("should set an external parent span", () =>
@@ -125,8 +126,8 @@ describe("Tracer", () => {
           })
         )
 
-        Assert.strictEquals(span.name, "A")
-        Assert.strictEquals(getParent(span).spanId, "000")
+        strictEqual(span.name, "A")
+        strictEqual(getParent(span).spanId, "000")
       }))
 
     it.effect("should still apply minimum trace level with sampled parent spans", () =>
@@ -143,16 +144,16 @@ describe("Tracer", () => {
           Effect.provideService(Tracer.MinimumTraceLevel, "Error")
         )
 
-        Assert.strictEquals(span.sampled, false)
+        strictEqual(span.sampled, false)
       }))
 
     it.effect("should not set the parent span when none exists", () =>
       Effect.gen(function*() {
         const span = yield* Effect.withSpan(Effect.currentSpan, "A")
 
-        Assert.strictEquals(span.name, "A")
-        Assert.isNone(span.parent)
-        Assert.isUndefined(span.attributes.get("code.stacktrace"))
+        strictEqual(span.name, "A")
+        assertNone(span.parent)
+        strictEqual(span.attributes.get("code.stacktrace"), undefined)
       }))
 
     it.effect("should preserve nested span context with OtlpTracer", () =>
@@ -173,7 +174,7 @@ describe("Tracer", () => {
           })
         )
 
-        Assert.strictEquals(result, 42)
+        strictEqual(result, 42)
       }).pipe(
         Effect.provide(otlpTracerLayer)
       ))
@@ -190,10 +191,10 @@ describe("Tracer", () => {
 
         const span = yield* Fiber.join(spanFiber)
 
-        Assert.strictEquals(span.name, "A")
-        Assert.strictEquals(span.status.startTime, 0n)
-        Assert.strictEquals((span.status as any)["endTime"], 1000000000n)
-        Assert.strictEquals(span.status._tag, "Ended")
+        strictEqual(span.name, "A")
+        strictEqual(span.status.startTime, 0n)
+        strictEqual((span.status as any)["endTime"], 1000000000n)
+        strictEqual(span.status._tag, "Ended")
       }))
 
     it.effect("should capture logs as span events", () =>
@@ -205,9 +206,9 @@ describe("Tracer", () => {
           Effect.withSpan("A")
         )
 
-        Assert.strictEquals(span.name, "A")
-        Assert.isNone(span.parent)
-        Assert.equals((span as Tracer.NativeSpan).events, [
+        strictEqual(span.name, "A")
+        assertNone(span.parent)
+        deepStrictEqual((span as Tracer.NativeSpan).events, [
           ["event", 10_000n, {
             "effect.fiberId": fiberId,
             "effect.logLevel": "INFO"
@@ -226,7 +227,7 @@ describe("Tracer", () => {
           })
         )
 
-        Assert.strictEquals(result, 42)
+        strictEqual(result, 42)
       }))
   })
 
@@ -258,12 +259,12 @@ describe("Tracer", () => {
       return Effect.gen(function*() {
         const outerFrame = yield* References.CurrentStackFrame
         const frame = yield* inner()
-        Assert.strictEquals(frame?.parent?.parent, outerFrame)
-        Assert.strictEquals(yield* References.CurrentStackFrame, outerFrame)
+        strictEqual(frame?.parent?.parent, outerFrame)
+        strictEqual(yield* References.CurrentStackFrame, outerFrame)
       }).pipe(
         Effect.withSpan("outer"),
         Effect.withTracer(tracer),
-        Effect.map(() => Assert.equals(endedUnder, [["inner", "outer"], ["outer", undefined]]))
+        Effect.map(() => deepStrictEqual(endedUnder, [["inner", "outer"], ["outer", undefined]]))
       )
     })
   })
@@ -279,9 +280,9 @@ describe("Tracer", () => {
         span.event("late", 2n)
         span.end(3n, Exit.fail("late"))
 
-        Assert.strictEquals(span.status, ended)
-        Assert.isFalse(span.attributes.has("late"))
-        Assert.equals(span.events, [])
+        strictEqual(span.status, ended)
+        strictEqual(span.attributes.has("late"), false)
+        deepStrictEqual(span.events, [])
       }))
 
     it.effect.skipIf(process.versions.bun !== undefined || process.versions.deno !== undefined)(
@@ -298,8 +299,8 @@ describe("Tracer", () => {
             return value
           }).pipe(Effect.withSpan("parent"), Effect.asVoid)
           yield* collectGarbage
-          Assert.defined(fiber)
-          Assert.isUndefined(reference!.deref())
+          assert.isDefined(fiber)
+          assert.isUndefined(reference!.deref())
         })
     )
   })
@@ -312,9 +313,9 @@ describe("Tracer", () => {
           Effect.annotateSpans("key", "value")
         )
 
-        Assert.strictEquals(span.name, "A")
-        Assert.isNone(span.parent)
-        Assert.strictEquals(span.attributes.get("key"), "value")
+        strictEqual(span.name, "A")
+        assertNone(span.parent)
+        strictEqual(span.attributes.get("key"), "value")
       }))
 
     it.effect("should allow adding span attributes as a record", () =>
@@ -327,8 +328,8 @@ describe("Tracer", () => {
           })
         )
 
-        Assert.strictEquals(span.attributes.get("key"), "value")
-        Assert.strictEquals(span.attributes.get("key2"), "value2")
+        strictEqual(span.attributes.get("key"), "value")
+        strictEqual(span.attributes.get("key2"), "value2")
       }))
   })
 
@@ -349,12 +350,12 @@ describe("Tracer", () => {
           throw defect
         }).pipe(Effect.withTracer(tracer), Effect.exit)
 
-        Assert.equals(exit, Exit.die(defect))
-        Assert.strictEquals(spans.length, 1)
+        deepStrictEqual(exit, Exit.die(defect))
+        strictEqual(spans.length, 1)
         const span = spans[0]!
-        Assert.strictEquals(span.status._tag, "Ended")
+        strictEqual(span.status._tag, "Ended")
         if (span.status._tag === "Ended") {
-          Assert.equals(span.status.exit, Exit.die(defect))
+          deepStrictEqual(span.status.exit, Exit.die(defect))
         }
       }))
   })
@@ -388,7 +389,7 @@ describe("Tracer", () => {
           }
         }
       }
-      Assert.greaterThan(started, 0, "the child never started a span")
+      assert.isAbove(started, 0, "the child never started a span")
     })
 
     it.effect("ends interrupted spans and restores the parent for outer finalizers", () => {
@@ -403,13 +404,13 @@ describe("Tracer", () => {
         return Effect.withSpan(Effect.ensuring(Effect.withSpan(Effect.never, "inner"), finalizer), "outer")
       }, (spans, label) => {
         for (const span of spans) {
-          Assert.strictEquals(span.status._tag, "Ended", span.name + ": " + label)
+          strictEqual(span.status._tag, "Ended", span.name + ": " + label)
         }
         if (seen !== undefined) {
           checked++
-          Assert.strictEquals(seen, "outer", label)
+          strictEqual(seen, "outer", label)
         }
-      }).pipe(Effect.tap(() => Effect.sync(() => Assert.greaterThan(checked, 0, "the outer finalizer never ran"))))
+      }).pipe(Effect.tap(() => Effect.sync(() => assert.isAbove(checked, 0, "the outer finalizer never ran"))))
     })
   })
 
@@ -434,7 +435,7 @@ describe("Tracer", () => {
           const spans = exported.flatMap((data) =>
             data.resourceSpans.flatMap((resource) => resource.scopeSpans.flatMap((scope) => scope.spans))
           )
-          Assert.strictEquals(spans.length, 1)
+          assert.lengthOf(spans, 1)
           return spans[0]
         })
       )
@@ -443,23 +444,23 @@ describe("Tracer", () => {
     it.effect("leaves an empty cause Unset without a description", () =>
       Effect.gen(function*() {
         const span = yield* exportSpan(Exit.failCause(Cause.empty))
-        Assert.equals(span.status, { code: 0 })
-        Assert.equals(span.events, [])
-        Assert.equals(span.attributes, [])
+        deepStrictEqual(span.status, { code: 0 })
+        deepStrictEqual(span.events, [])
+        deepStrictEqual(span.attributes, [])
       }))
 
     it.effect("leaves interruption Unset with effect.fiber.interrupted", () =>
       Effect.gen(function*() {
         const span = yield* exportSpan(Exit.interrupt())
-        Assert.equals(span.status, { code: 0 })
-        Assert.equals(span.events, [])
-        Assert.equals(span.attributes, [{ key: "effect.fiber.interrupted", value: { boolValue: true } }])
+        deepStrictEqual(span.status, { code: 0 })
+        deepStrictEqual(span.events, [])
+        deepStrictEqual(span.attributes, [{ key: "effect.fiber.interrupted", value: { boolValue: true } }])
       }))
 
     it.effect("exports a span once when end is called again", () =>
       Effect.gen(function*() {
         const span = yield* exportSpan(Exit.void, (span) => span.end(span.status.startTime + 2n, Exit.fail("late")))
-        Assert.equals(span.status, { code: 0 })
+        deepStrictEqual(span.status, { code: 0 })
       }))
   })
 
@@ -467,8 +468,8 @@ describe("Tracer", () => {
     it.effect("should control span lifetimes with a scope", () =>
       Effect.gen(function*() {
         const span = yield* Effect.scoped(Effect.makeSpanScoped("A"))
-        Assert.strictEquals(span.status._tag, "Ended")
-        Assert.isUndefined(span.attributes.get("code.stacktrace"))
+        strictEqual(span.status._tag, "Ended")
+        strictEqual(span.attributes.get("code.stacktrace"), undefined)
       }))
   })
 
@@ -477,7 +478,7 @@ describe("Tracer", () => {
       Effect.gen(function*() {
         yield* Effect.annotateCurrentSpan("key", "value")
         const span = yield* Effect.currentSpan
-        Assert.strictEquals(span.attributes.get("key"), "value")
+        strictEqual(span.attributes.get("key"), "value")
       }).pipe(Effect.withSpan("A")))
   })
 
@@ -509,13 +510,13 @@ describe("Tracer", () => {
           Effect.withTracer(tracer)
         )
       )
-      Assert.equals(seen, ["child", "parent"])
+      deepStrictEqual(seen, ["child", "parent"])
     })
 
     it.effect("should allow setting the parent span for the current span", () =>
       Effect.gen(function*() {
         const span = yield* Effect.currentSpan
-        Assert.strictEquals(getParent(span).spanId, "456")
+        strictEqual(getParent(span).spanId, "456")
       }).pipe(
         Effect.withSpan("A"),
         Effect.withParentSpan({
@@ -535,22 +536,22 @@ describe("Tracer", () => {
           yield* Effect.gen(function*() {
             yield* Effect.log("under external")
             yield* Effect.annotateCurrentSpan("key", "value")
-            Assert.isTrue(Cause.isNoSuchElementError(yield* Effect.flip(Effect.currentSpan)))
-            Assert.strictEquals(yield* Effect.currentParentSpan, external)
+            assert.isTrue(Cause.isNoSuchElementError(yield* Effect.flip(Effect.currentSpan)))
+            strictEqual(yield* Effect.currentParentSpan, external)
             const child = (yield* Effect.log("under child").pipe(
               Effect.andThen(Effect.currentSpan),
               Effect.withSpan("child")
             )) as Tracer.NativeSpan
-            Assert.strictEquals(getParent(child), external)
-            Assert.equals(child.events.map(([name]) => name), ["under child"])
+            strictEqual(getParent(child), external)
+            deepStrictEqual(child.events.map(([name]) => name), ["under child"])
           }).pipe(Effect.withParentSpan(external))
-          Assert.isFalse(outer.attributes.has("key"))
-          Assert.equals(outer.events, [])
+          strictEqual(outer.attributes.has("key"), false)
+          deepStrictEqual(outer.events, [])
         }).pipe(
           Effect.withSpan("outer"),
           Effect.provide(Logger.layer([Logger.tracerLogger]))
         )
-        Assert.equals(external, Tracer.externalSpan({ traceId: "trace", spanId: "span" }))
+        deepStrictEqual(external, Tracer.externalSpan({ traceId: "trace", spanId: "span" }))
       }))
   })
 
@@ -566,9 +567,9 @@ describe("Tracer", () => {
           Effect.withTracerEnabled(true)
         )
 
-        Assert.strictEquals(span.name, "A")
-        Assert.strictEquals(span.spanId, "noop")
-        Assert.strictEquals(spanB.name, "B")
+        strictEqual(span.name, "A")
+        strictEqual(span.spanId, "noop")
+        strictEqual(spanB.name, "B")
       }))
   })
 
@@ -582,7 +583,7 @@ describe("Tracer", () => {
           Effect.withTracerTiming(true) // default
         )
 
-        Assert.strictEquals(span.status.startTime, 1_000_000n)
+        strictEqual(span.status.startTime, 1_000_000n)
       }))
 
     it.effect("should not include timing information in spans when false", () =>
@@ -594,7 +595,7 @@ describe("Tracer", () => {
           Effect.withTracerTiming(false)
         )
 
-        Assert.strictEquals(span.status.startTime, 0n)
+        strictEqual(span.status.startTime, 0n)
       }))
 
     it.effect("should set start and end times to zero when timing is disabled", () =>
@@ -604,9 +605,9 @@ describe("Tracer", () => {
         const useSpan = yield* Effect.useSpan("useSpan", (span) => Effect.succeed(span))
         const withSpan = yield* Effect.currentSpan.pipe(Effect.withSpan("withSpan"))
 
-        Assert.equals(
+        deepStrictEqual(
           [useSpan.status, withSpan.status].map((status) => {
-            Assert.strictEquals(status._tag, "Ended")
+            strictEqual(status._tag, "Ended")
             return status._tag === "Ended" ? [status.startTime, status.endTime] : undefined
           }),
           [[0n, 0n], [0n, 0n]],
@@ -626,7 +627,7 @@ describe("Tracer", () => {
           }),
           Effect.linkSpans(childA)
         )
-        Assert.equals(
+        deepStrictEqual(
           currentSpan.links.map((_) => _.span),
           [childA, childB]
         )
@@ -638,9 +639,9 @@ describe("Tracer", () => {
       Effect.gen(function*() {
         const span = yield* Effect.makeSpan("child")
         const parent = getParent(span) as Tracer.Span
-        Assert.strictEquals(parent.name, "parent")
-        Assert.isUndefined(span.attributes.get("code.stacktrace"))
-        Assert.isUndefined(parent.attributes.get("code.stacktrace"))
+        strictEqual(parent.name, "parent")
+        strictEqual(span.attributes.get("code.stacktrace"), undefined)
+        strictEqual(parent.attributes.get("code.stacktrace"), undefined)
       }).pipe(Effect.provide(Layer.unwrap(
         Effect.map(
           Effect.makeSpanScoped("parent"),
@@ -654,8 +655,8 @@ describe("Tracer", () => {
       Effect.gen(function*() {
         const span = yield* Effect.makeSpan("child")
         const parent = getParent(span) as Tracer.Span
-        Assert.strictEquals(parent.name, "parent")
-        Assert.isUndefined(parent.attributes.get("code.stacktrace"))
+        strictEqual(parent.name, "parent")
+        strictEqual(parent.attributes.get("code.stacktrace"), undefined)
       }).pipe(Effect.provide(Layer.span("parent"))))
 
     it.effect("should call onEnd when the span is ending", () =>
@@ -665,13 +666,13 @@ describe("Tracer", () => {
           Effect.provide(Layer.span("span", {
             onEnd: (span, _exit) =>
               Effect.sync(() => {
-                Assert.strictEquals(span.name, "span")
+                strictEqual(span.name, "span")
                 onEndCalled = true
               })
           }))
         )
-        Assert.strictEquals(span.name, "span")
-        Assert.strictEquals(onEndCalled, true)
+        strictEqual(span.name, "span")
+        strictEqual(onEndCalled, true)
       }))
   })
 
@@ -681,12 +682,12 @@ describe("Tracer", () => {
         let onEndCalled = false
         const layer = Layer.effectDiscard(Effect.gen(function*() {
           const span = yield* Effect.currentSpan
-          Assert.strictEquals(span.name, "span")
-          Assert.isUndefined(span.attributes.get("code.stacktrace"))
+          strictEqual(span.name, "span")
+          strictEqual(span.attributes.get("code.stacktrace"), undefined)
         })).pipe(Layer.withSpan("span", {
           onEnd: (span, _exit) =>
             Effect.sync(() => {
-              Assert.strictEquals(span.name, "span")
+              strictEqual(span.name, "span")
               onEndCalled = true
             })
         }))
@@ -696,8 +697,8 @@ describe("Tracer", () => {
           Effect.option
         )
 
-        Assert.isNone(span)
-        Assert.strictEquals(onEndCalled, true)
+        assertNone(span)
+        strictEqual(onEndCalled, true)
       }))
   })
 
@@ -713,9 +714,9 @@ describe("Tracer", () => {
           Effect.withSpan("B")
         )
 
-        Assert.strictEquals(span.name, "A")
-        Assert.strictEquals(span.spanId, "noop")
-        Assert.strictEquals(spanB.name, "B")
+        strictEqual(span.name, "A")
+        strictEqual(span.spanId, "noop")
+        strictEqual(spanB.name, "B")
       }))
 
     it.effect("should prevent a span from being used as a parent span", () =>
@@ -727,10 +728,10 @@ describe("Tracer", () => {
           }),
           Effect.withSpan("parent")
         )
-        Assert.strictEquals(span.name, "child")
+        strictEqual(span.name, "child")
         const parent = getParent(span)
-        Assert.strictEquals(parent._tag, "Span")
-        Assert.strictEquals((parent as Span).name, "parent")
+        strictEqual(parent._tag, "Span")
+        strictEqual((parent as Span).name, "parent")
       }))
   })
 })

@@ -1,10 +1,9 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import type * as McpProtocol from "effect/ai/McpProtocol"
 import * as McpSchema from "effect/ai/McpSchema"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
-import { Assert } from "effect/testing"
 import { makeMcpStdioHarness } from "../TestUtils/McpStdioHarness.ts"
 import { McpConformance, type McpConformanceLayer } from "./McpConformance.ts"
 
@@ -43,7 +42,7 @@ export const suite = (
             const test = yield* McpConformance
             const initialized = yield* test.initialize({ server: "features" })
 
-            Assert.hasProperty(initialized.message.result.capabilities, "prompts")
+            assert.property(initialized.message.result.capabilities, "prompts")
           }))
 
         it.effect("MUST NOT advertise prompts when prompts are not supported", () =>
@@ -51,7 +50,7 @@ export const suite = (
             const test = yield* McpConformance
             const initialized = yield* test.initialize()
 
-            Assert.notHasProperty(initialized.message.result.capabilities, "prompts")
+            assert.notProperty(initialized.message.result.capabilities, "prompts")
           }))
       })
 
@@ -82,7 +81,7 @@ export const suite = (
                 "TestPrompt",
                 ...(options?.additionalPromptNames ?? [])
               ].sort()
-              Assert.equals(result.prompts.map((prompt) => prompt.name).sort(), expected)
+              assert.deepStrictEqual(result.prompts.map((prompt) => prompt.name).sort(), expected)
             })
         )
 
@@ -104,13 +103,13 @@ export const suite = (
               )
 
               const prompt = result.prompts.find((prompt) => prompt.name === "TestPrompt")
-              Assert.defined(prompt)
-              Assert.strictEquals(
+              assert.isDefined(prompt)
+              assert.strictEqual(
                 prompt.title,
                 ["2024-11-05", "2025-03-26"].includes(protocol.protocolVersion) ? undefined : "Test prompt"
               )
-              Assert.strictEquals(prompt.description, "A test prompt")
-              Assert.equals(prompt.arguments?.map((argument) => argument.name), [
+              assert.strictEqual(prompt.description, "A test prompt")
+              assert.deepStrictEqual(prompt.arguments?.map((argument) => argument.name), [
                 "required",
                 "optional"
               ])
@@ -135,8 +134,8 @@ export const suite = (
               )
 
               const prompt = result.prompts.find((prompt) => prompt.name === "TestPrompt")
-              Assert.defined(prompt)
-              Assert.equals(prompt.arguments, [
+              assert.isDefined(prompt)
+              assert.deepStrictEqual(prompt.arguments, [
                 { name: "required", required: true },
                 { name: "optional", required: false }
               ])
@@ -160,7 +159,7 @@ export const suite = (
               Effect.flatMap((message) => decodeGetPrompt(message.result))
             )
 
-            Assert.equals(result.messages, [{
+            assert.deepStrictEqual(result.messages, [{
               role: "user",
               content: { type: "text", text: "no arguments" }
             }])
@@ -186,7 +185,7 @@ export const suite = (
               Effect.flatMap((message) => decodeGetPrompt(message.result))
             )
 
-            Assert.equals(result.messages, [{
+            assert.deepStrictEqual(result.messages, [{
               role: "user",
               content: { type: "text", text: "required:optional" }
             }])
@@ -208,7 +207,7 @@ export const suite = (
             })
             const error = yield* test.decodeError(response)
 
-            Assert.strictEquals(error.error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
+            assert.strictEqual(error.error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
           }))
 
         it.effect("SHOULD reject missing required prompt arguments with Invalid Params", () =>
@@ -227,7 +226,7 @@ export const suite = (
             })
             const error = yield* test.decodeError(response)
 
-            Assert.strictEquals(error.error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
+            assert.strictEqual(error.error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
           }))
 
         it.effect("SHOULD reject prompt arguments with invalid values", () =>
@@ -248,7 +247,7 @@ export const suite = (
             })
             const error = yield* test.decodeError(response)
 
-            Assert.strictEquals(error.error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
+            assert.strictEqual(error.error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
           }))
         it.effect("MUST not invoke the prompt handler when argument validation fails", () =>
           Effect.gen(function*() {
@@ -267,8 +266,8 @@ export const suite = (
             })
             const error = yield* test.decodeError(response)
 
-            Assert.strictEquals(error.error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
-            Assert.strictEquals((yield* test.observations).promptInvocations, 0)
+            assert.strictEqual(error.error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
+            assert.strictEqual((yield* test.observations).promptInvocations, 0)
           }))
         it.effect("SCHEMA preserves the prompt description and message order", () =>
           Effect.gen(function*() {
@@ -288,8 +287,8 @@ export const suite = (
               Effect.flatMap((message) => decodeGetPrompt(message.result))
             )
 
-            Assert.strictEquals(result.description, "A test prompt")
-            Assert.equals(result.messages.map((message) => message.role), ["user"])
+            assert.strictEqual(result.description, "A test prompt")
+            assert.deepStrictEqual(result.messages.map((message) => message.role), ["user"])
           }))
 
         it.effect("MUST return text message content", () =>
@@ -310,7 +309,7 @@ export const suite = (
               Effect.flatMap((message) => decodeGetPrompt(message.result))
             )
 
-            Assert.equals(result.messages[0]?.content, {
+            assert.deepStrictEqual(result.messages[0]?.content, {
               type: "text",
               text: "text:omitted"
             })
@@ -318,7 +317,7 @@ export const suite = (
         it.effect("MUST return image message content", () =>
           Effect.gen(function*() {
             const result = yield* getPromptWire("ImagePrompt")
-            Assert.equals(result.result.messages, [{
+            assert.deepStrictEqual(result.result.messages, [{
               role: "user",
               content: {
                 type: "image",
@@ -330,7 +329,7 @@ export const suite = (
         it.effect("MUST return embedded resource message content", () =>
           Effect.gen(function*() {
             const result = yield* getPrompt("EmbeddedResourcePrompt")
-            Assert.equals(result.messages, [{
+            assert.deepStrictEqual(result.messages, [{
               role: "user",
               content: {
                 type: "resource",
@@ -348,7 +347,7 @@ export const suite = (
           () =>
             Effect.gen(function*() {
               const result = yield* getPromptWire("AudioPrompt")
-              Assert.equals(result.result.messages, [{
+              assert.deepStrictEqual(result.result.messages, [{
                 role: "user",
                 content: {
                   type: "audio",
@@ -374,7 +373,7 @@ export const statefulLegacySuite = (
           const test = yield* McpConformance
           const initialized = yield* test.initialize({ server: "features" })
 
-          Assert.strictEquals(initialized.message.result.capabilities.prompts?.listChanged, true)
+          assert.strictEqual(initialized.message.result.capabilities.prompts?.listChanged, true)
         }))
 
       it.effect("should send a prompt list-change notification when the advertised list changes", () =>
@@ -397,13 +396,13 @@ export const statefulLegacySuite = (
           yield* fixture.flushListChanged
 
           const notification = yield* fixture.awaitOutboundMethod("notifications/prompts/list_changed")
-          Assert.strictEquals(notification.jsonrpc, "2.0")
-          Assert.strictEquals(notification.method, "notifications/prompts/list_changed")
-          Assert.notHasProperty(notification, "id")
+          assert.strictEqual(notification.jsonrpc, "2.0")
+          assert.strictEqual(notification.method, "notifications/prompts/list_changed")
+          assert.notProperty(notification, "id")
 
           const response = yield* fixture.sendRequest("prompts/list", {})
           const result = yield* decodePrompts(response.result)
-          Assert.isTrue(result.prompts.some((prompt) => prompt.name === "dynamic-list-changed-prompt"))
+          assert.isTrue(result.prompts.some((prompt) => prompt.name === "dynamic-list-changed-prompt"))
         }))
     })
   })

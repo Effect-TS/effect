@@ -1,9 +1,8 @@
-import { it } from "@effect/vitest"
+import { assert, it } from "@effect/vitest"
 import { Effect, Layer } from "effect"
 import * as KeyValueStoreTest from "effect-test/persistence/KeyValueStoreTest"
 import { KeyValueStore, Persistence } from "effect/persistence"
 import { SqlClient } from "effect/sql"
-import { Assert } from "effect/testing"
 import { MssqlContainer } from "./utils.ts"
 
 // Pin a case-insensitive key collation even when the server default is binary.
@@ -36,7 +35,7 @@ it.layer(
 
       yield* lower.clear
 
-      Assert.strictEquals(yield* lower.get("one"), undefined)
-      Assert.equals(yield* upper.get("two"), { value: "unrelated" })
+      assert.strictEqual(yield* lower.get("one"), undefined)
+      assert.deepStrictEqual(yield* upper.get("two"), { value: "unrelated" })
     }))
 })

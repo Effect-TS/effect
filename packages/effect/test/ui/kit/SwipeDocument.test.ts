@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Assert } from "effect/testing"
 import { Mount, UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { Swipe } from "effect/ui/kit"
@@ -104,39 +103,39 @@ describe("Swipe in a document", { concurrent: false }, () => {
       const log = () => root.model()!.log
       const row = byId("row")
       const style = (name: string) => row.style.getPropertyValue(name)
-      Assert.strictEquals(style("touch-action"), "pan-y")
+      assert.strictEqual(style("touch-action"), "pan-y")
 
       // 60px, slowly: short of the 100px distance, so it goes back.
       drag(-60, 0)
       yield* tick
-      Assert.equals(log(), ["Started"])
-      Assert.strictEquals(style("--swipe-movement-x"), "-60px")
-      Assert.strictEquals(style("transition"), "none")
+      assert.deepStrictEqual(log(), ["Started"])
+      assert.strictEqual(style("--swipe-movement-x"), "-60px")
+      assert.strictEqual(style("transition"), "none")
       release(-60, 0)
       yield* tick
-      Assert.equals(log(), ["Started", "Cancelled"])
-      Assert.strictEquals(style("--swipe-movement-x"), "")
-      Assert.strictEquals(style("transition"), "")
+      assert.deepStrictEqual(log(), ["Started", "Cancelled"])
+      assert.strictEqual(style("--swipe-movement-x"), "")
+      assert.strictEqual(style("transition"), "")
 
       // Past the distance: the movement stays for the exit.
       drag(-120, 0)
       release(-120, 0)
       yield* tick
-      Assert.equals(log().slice(2), ["Started", "Dismissed:left"])
-      Assert.strictEquals(style("--swipe-movement-x"), "-120px")
-      Assert.strictEquals(row.getAttribute("data-swipe-direction"), "left")
+      assert.deepStrictEqual(log().slice(2), ["Started", "Dismissed:left"])
+      assert.strictEqual(style("--swipe-movement-x"), "-120px")
+      assert.strictEqual(row.getAttribute("data-swipe-direction"), "left")
 
       // The next swipe clears what the dismissal left. New args cut it off.
       drag(20, 0)
       yield* tick
-      Assert.isNull(row.getAttribute("data-swipe-direction"))
+      assert.isNull(row.getAttribute("data-swipe-direction"))
       root.send(Message.Changed({ directions: ["up"], distance: 8 }))
       yield* tick
       release(20, 0)
       yield* tick
-      Assert.equals(log().slice(4), ["Started", "Cancelled"])
-      Assert.strictEquals(style("--swipe-movement-x"), "")
-      Assert.strictEquals(style("touch-action"), "pan-x")
+      assert.deepStrictEqual(log().slice(4), ["Started", "Cancelled"])
+      assert.strictEqual(style("--swipe-movement-x"), "")
+      assert.strictEqual(style("touch-action"), "pan-x")
 
       // A slow 8px reaches a distance of 8, under the 10px a fast release
       // needs. Dropping the mount after it puts back touch-action only.
@@ -145,9 +144,9 @@ describe("Swipe in a document", { concurrent: false }, () => {
       yield* tick
       root.send(Message.Dropped())
       yield* tick
-      Assert.equals(log().slice(6), ["Started", "Dismissed:up"])
-      Assert.strictEquals(style("touch-action"), "manipulation")
-      Assert.strictEquals(style("--swipe-movement-y"), "-8px")
-      Assert.strictEquals(row.getAttribute("data-swipe-direction"), "up")
+      assert.deepStrictEqual(log().slice(6), ["Started", "Dismissed:up"])
+      assert.strictEqual(style("touch-action"), "manipulation")
+      assert.strictEqual(style("--swipe-movement-y"), "-8px")
+      assert.strictEqual(row.getAttribute("data-swipe-direction"), "up")
     }))
 })

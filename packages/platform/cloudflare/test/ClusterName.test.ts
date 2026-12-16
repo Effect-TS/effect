@@ -1,10 +1,9 @@
 import * as CloudflareCluster from "@effect/platform-cloudflare/CloudflareCluster"
-import { describe, it } from "@effect/vitest"
-import { Assert } from "effect/testing"
+import { assert, describe, it } from "@effect/vitest"
 
 describe("ClusterName", () => {
   it("length-prefixes the entity type", () => {
-    Assert.strictEquals(CloudflareCluster.encodeName("User", "42"), "4:User42")
+    assert.strictEqual(CloudflareCluster.encodeName("User", "42"), "4:User42")
   })
 
   it("round-trips encoded names", () => {
@@ -16,7 +15,7 @@ describe("ClusterName", () => {
       ["Workflow123", "9:already-prefixed"]
     ]
     for (const [type, id] of cases) {
-      Assert.equals(
+      assert.deepStrictEqual(
         CloudflareCluster.decodeName(CloudflareCluster.encodeName(type, id)),
         { type, id }
       )
@@ -26,7 +25,7 @@ describe("ClusterName", () => {
   it("rejects names encodeName cannot produce", () => {
     const names = ["", "User42", ":User", "4User42", "10:User42", "5:User", "04:User42", "0:whatever"]
     for (const name of names) {
-      Assert.isUndefined(CloudflareCluster.decodeName(name), name)
+      assert.isUndefined(CloudflareCluster.decodeName(name), name)
     }
   })
 })

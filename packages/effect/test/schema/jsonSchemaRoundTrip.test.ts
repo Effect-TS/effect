@@ -1,7 +1,6 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import type { Options as AjvOptions } from "ajv"
 import { Exit, JsonSchema, Schema, SchemaRepresentation } from "effect"
-import { Assert } from "effect/testing"
 
 // oxlint-disable-next-line @typescript-eslint/no-require-imports
 const Ajv2020 = require("ajv/dist/2020")
@@ -29,7 +28,7 @@ function assertSameAcceptedValues(
   inputs: ReadonlyArray<unknown>
 ): void {
   for (const input of inputs) {
-    Assert.strictEquals(
+    assert.strictEqual(
       left(input) === true,
       right(input) === true,
       `Validation differs for ${JSON.stringify(input)}`
@@ -94,7 +93,7 @@ function assertLooseRepresentationRoundTrip(
   })
   for (const input of inputs) {
     if (Exit.isSuccess(decodeSource(input))) {
-      Assert.isExitSuccess(decodeImported(input), `Import rejects ${JSON.stringify(input)}`)
+      assert.isTrue(Exit.isSuccess(decodeImported(input)), `Import rejects ${JSON.stringify(input)}`)
     }
   }
   assertJsonSchemaEquivalent(emitted, Schema.toJsonSchemaDocument(imported, options), inputs)
@@ -269,10 +268,10 @@ describe("JSON Schema round-trip laws", () => {
         inputs
       )
       const emitted = Schema.toJsonSchemaDocument(schema)
-      Assert.equals(emitted.schema, { type: "object", additionalProperties: true })
+      assert.deepStrictEqual(emitted.schema, { type: "object", additionalProperties: true })
       const imported = assertLooseRepresentationRoundTrip(schema, inputs)
-      Assert.isFalse(Schema.is(schema)({ A: "a" }))
-      Assert.isTrue(Schema.is(imported)({ A: "a" }))
+      assert.isFalse(Schema.is(schema)({ A: "a" }))
+      assert.isTrue(Schema.is(imported)({ A: "a" }))
     })
 
     it("handles conjunctive key patterns permissively", () => {
@@ -281,21 +280,21 @@ describe("JSON Schema round-trip laws", () => {
         Schema.Finite
       )
       const document = Schema.toJsonSchemaDocument(schema)
-      Assert.equals(document.schema, {
+      assert.deepStrictEqual(document.schema, {
         type: "object",
         additionalProperties: true
       })
       const validate = compile(document)
 
-      Assert.isTrue(validate({ abc: "not a number" }))
-      Assert.equals(Schema.decodeUnknownSync(schema)({ abc: "not a number" }), {})
-      Assert.isTrue(validate({ abz: "not a number" }))
-      Assert.isExitFailure(Schema.decodeUnknownExit(schema)({ abz: "not a number" }))
-      Assert.isTrue(validate({ abz: 1 }))
-      Assert.equals(Schema.decodeUnknownSync(schema)({ abz: 1 }), { abz: 1 })
+      assert.strictEqual(validate({ abc: "not a number" }), true)
+      assert.deepStrictEqual(Schema.decodeUnknownSync(schema)({ abc: "not a number" }), {})
+      assert.strictEqual(validate({ abz: "not a number" }), true)
+      assert.isTrue(Exit.isFailure(Schema.decodeUnknownExit(schema)({ abz: "not a number" })))
+      assert.strictEqual(validate({ abz: 1 }), true)
+      assert.deepStrictEqual(Schema.decodeUnknownSync(schema)({ abz: 1 }), { abz: 1 })
 
       const strictDocument = Schema.toJsonSchemaDocument(schema, { onExcessProperty: "error" })
-      Assert.equals(strictDocument.schema, {
+      assert.deepStrictEqual(strictDocument.schema, {
         type: "object",
         propertyNames: {
           type: "string",
@@ -305,10 +304,14 @@ describe("JSON Schema round-trip laws", () => {
         additionalProperties: { type: "number" }
       })
       const validateStrict = compile(strictDocument)
-      Assert.isFalse(validateStrict({ abc: "not a number" }))
-      Assert.isExitFailure(Schema.decodeUnknownExit(schema, { onExcessProperty: "error" })({ abc: "not a number" }))
-      Assert.isFalse(validateStrict({ abz: "not a number" }))
-      Assert.isTrue(validateStrict({ abz: 1 }))
+      assert.strictEqual(validateStrict({ abc: "not a number" }), false)
+      assert.isTrue(
+        Exit.isFailure(
+          Schema.decodeUnknownExit(schema, { onExcessProperty: "error" })({ abc: "not a number" })
+        )
+      )
+      assert.strictEqual(validateStrict({ abz: "not a number" }), false)
+      assert.strictEqual(validateStrict({ abz: 1 }), true)
     })
 
     it("uses permissive value alternatives with strict conjunctive indexes", () => {
@@ -323,7 +326,7 @@ describe("JSON Schema round-trip laws", () => {
         )
       ])
       const document = Schema.toJsonSchemaDocument(schema, { onExcessProperty: "error" })
-      Assert.equals(document.schema, {
+      assert.deepStrictEqual(document.schema, {
         type: "object",
         propertyNames: {
           anyOf: [
@@ -345,20 +348,24 @@ describe("JSON Schema round-trip laws", () => {
       })
       const validate = compile(document)
 
-      Assert.isTrue(validate({ az: 1 }))
-      Assert.equals(
+      assert.strictEqual(validate({ az: 1 }), true)
+      assert.deepStrictEqual(
         Schema.decodeUnknownSync(schema, { onExcessProperty: "error" })({ az: 1 }) as unknown,
         { az: 1 }
       )
-      Assert.isTrue(validate({ bz: true }))
-      Assert.equals(
+      assert.strictEqual(validate({ bz: true }), true)
+      assert.deepStrictEqual(
         Schema.decodeUnknownSync(schema, { onExcessProperty: "error" })({ bz: true }) as unknown,
         { bz: true }
       )
-      Assert.isTrue(validate({ az: true }))
-      Assert.isExitFailure(Schema.decodeUnknownExit(schema, { onExcessProperty: "error" })({ az: true }))
-      Assert.isFalse(validate({ cz: 1 }))
-      Assert.isExitFailure(Schema.decodeUnknownExit(schema, { onExcessProperty: "error" })({ cz: 1 }))
+      assert.strictEqual(validate({ az: true }), true)
+      assert.isTrue(
+        Exit.isFailure(Schema.decodeUnknownExit(schema, { onExcessProperty: "error" })({ az: true }))
+      )
+      assert.strictEqual(validate({ cz: 1 }), false)
+      assert.isTrue(
+        Exit.isFailure(Schema.decodeUnknownExit(schema, { onExcessProperty: "error" })({ cz: 1 }))
+      )
     })
 
     it("imports the loose export of approximate pattern and string indexes", () => {
@@ -368,8 +375,8 @@ describe("JSON Schema round-trip laws", () => {
       ])
       const inputs = [{}, { A: true }, { A: 1 }, { a: true }, { a: 1 }, []]
       const imported = assertLooseRepresentationRoundTrip(schema, inputs, { onExcessProperty: "error" })
-      Assert.isFalse(Schema.is(schema)({ A: true }))
-      Assert.isTrue(Schema.is(imported)({ A: true }))
+      assert.isFalse(Schema.is(schema)({ A: true }))
+      assert.isTrue(Schema.is(imported)({ A: true }))
     })
 
     it("preserves multiple string indexes", () => {

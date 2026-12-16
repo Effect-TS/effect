@@ -1,4 +1,4 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, expect, it } from "@effect/vitest"
 import { Cause, Context, Effect, Exit, Fiber, Latch, Layer, Option, Schema } from "effect"
 import {
   ClusterError,
@@ -17,7 +17,7 @@ import {
 } from "effect/cluster"
 import { Headers } from "effect/http"
 import { Rpc, RpcSchema } from "effect/rpc"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 
 const MemoryLayer = MessageStorage.layerMemory.pipe(
   Layer.provideMerge(Snowflake.layerGenerator),
@@ -49,7 +49,7 @@ describe("MessageStorage", () => {
           primaryKey: "dedup-key",
           deliverAt: null
         })
-        Assert.equals(result._tag, "Success")
+        expect(result._tag).toEqual("Success")
       }).pipe(Effect.provide(MessageStorage.MemoryDriver.layer)))
 
     it.effect("removes a queued Interrupt when clearing an address", () =>
@@ -67,7 +67,7 @@ describe("MessageStorage", () => {
         yield* storage.clearAddress(request.envelope.address)
 
         const messages = yield* storage.unprocessedMessages([request.envelope.address.shardId])
-        Assert.equals(messages.map(({ envelope }) => envelope._tag), [])
+        expect(messages.map(({ envelope }) => envelope._tag)).toEqual([])
       }).pipe(Effect.provide(MemoryLayer)))
 
     it.effect("encoded unprocessedMessages fails closed for an empty address filter", () =>
@@ -83,7 +83,7 @@ describe("MessageStorage", () => {
         }
         yield* driver.encoded.saveEnvelope({ envelope, primaryKey: null, deliverAt: null })
         const messages = yield* driver.encoded.unprocessedMessages(["default:1"], 0, { addresses: [] })
-        Assert.strictEquals(messages.length, 0)
+        expect(messages).toHaveLength(0)
       }).pipe(Effect.provide(MessageStorage.MemoryDriver.layer)))
 
     it.effect("encoded resetAddresses fails closed for an empty address list", () =>
@@ -99,10 +99,10 @@ describe("MessageStorage", () => {
         }
         yield* driver.encoded.saveEnvelope({ envelope, primaryKey: null, deliverAt: null })
         const claimed = yield* driver.encoded.unprocessedMessages(["default:1"], 0)
-        Assert.strictEquals(claimed.length, 1)
+        expect(claimed).toHaveLength(1)
         yield* driver.encoded.resetAddresses([])
         const messages = yield* driver.encoded.unprocessedMessages(["default:1"], 1)
-        Assert.strictEquals(messages.length, 0)
+        expect(messages).toHaveLength(0)
       }).pipe(Effect.provide(MessageStorage.MemoryDriver.layer)))
 
     it.effect("resetRequests with no IDs leaves existing claims untouched", () =>
@@ -110,11 +110,11 @@ describe("MessageStorage", () => {
         const storage = yield* MessageStorage.MessageStorage
         const request = yield* makeRequest()
         yield* storage.saveRequest(request)
-        Assert.strictEquals((yield* storage.unprocessedMessages([request.envelope.address.shardId])).length, 1)
+        expect(yield* storage.unprocessedMessages([request.envelope.address.shardId])).toHaveLength(1)
         yield* storage.resetRequests([])
         const driver = yield* MessageStorage.MemoryDriver
         yield* driver.encoded.resetRequests([])
-        Assert.strictEquals((yield* storage.unprocessedMessages([request.envelope.address.shardId])).length, 0)
+        expect(yield* storage.unprocessedMessages([request.envelope.address.shardId])).toHaveLength(0)
       }).pipe(Effect.provide(MemoryLayer)))
 
     it.effect("resetRequests releases only the selected request at a shared address", () =>
@@ -125,11 +125,11 @@ describe("MessageStorage", () => {
         yield* storage.saveRequest(selected)
         yield* storage.saveRequest(unrelated)
         const shards = [selected.envelope.address.shardId]
-        Assert.strictEquals((yield* storage.unprocessedMessages(shards)).length, 2)
+        expect(yield* storage.unprocessedMessages(shards)).toHaveLength(2)
         yield* storage.resetRequests([selected.envelope.requestId])
         const messages = yield* storage.unprocessedMessages(shards)
-        Assert.equals(messages.map((message) => message.envelope.requestId), [selected.envelope.requestId])
-        Assert.strictEquals((yield* storage.unprocessedMessages(shards)).length, 0)
+        expect(messages.map((message) => message.envelope.requestId)).toEqual([selected.envelope.requestId])
+        expect(yield* storage.unprocessedMessages(shards)).toHaveLength(0)
       }).pipe(Effect.provide(MemoryLayer)))
 
     it.effect("resetRequests preserves chunk replies, exit replies, and completed state", () =>
@@ -142,13 +142,13 @@ describe("MessageStorage", () => {
         yield* storage.saveReply(yield* makeChunkReply(streaming))
         yield* storage.saveReply(yield* makeReply(completed))
         const replies = yield* storage.repliesFor([streaming, completed])
-        Assert.strictEquals(replies.length, 2)
+        expect(replies).toHaveLength(2)
         const shards = [streaming.envelope.address.shardId]
-        Assert.strictEquals((yield* storage.unprocessedMessages(shards)).length, 1)
+        expect(yield* storage.unprocessedMessages(shards)).toHaveLength(1)
         yield* storage.resetRequests([streaming.envelope.requestId, completed.envelope.requestId])
         const messages = yield* storage.unprocessedMessages(shards)
-        Assert.equals(messages.map((message) => message.envelope.requestId), [streaming.envelope.requestId])
-        Assert.equals(yield* storage.repliesFor([streaming, completed]), replies)
+        expect(messages.map((message) => message.envelope.requestId)).toEqual([streaming.envelope.requestId])
+        expect(yield* storage.repliesFor([streaming, completed])).toEqual(replies)
       }).pipe(Effect.provide(MemoryLayer)))
 
     it.effect("saves a request", () =>
@@ -156,9 +156,9 @@ describe("MessageStorage", () => {
         const storage = yield* MessageStorage.MessageStorage
         const request = yield* makeRequest()
         const result = yield* storage.saveRequest(request)
-        Assert.equals(result._tag, "Success")
+        expect(result._tag).toEqual("Success")
         const messages = yield* storage.unprocessedMessages([request.envelope.address.shardId])
-        Assert.strictEquals(messages.length, 1)
+        expect(messages).toHaveLength(1)
       }).pipe(Effect.provide(MemoryLayer)))
 
     it.effect("detects duplicates", () =>
@@ -176,7 +176,7 @@ describe("MessageStorage", () => {
             payload: PrimaryKeyTest.payloadSchema.make({ id: 123 })
           })
         )
-        Assert.equals(result._tag, "Duplicate")
+        expect(result._tag).toEqual("Duplicate")
       }).pipe(Effect.provide(MemoryLayer)))
 
     it.effect("unprocessedMessages excludes complete requests", () =>
@@ -186,7 +186,7 @@ describe("MessageStorage", () => {
         yield* storage.saveRequest(request)
         yield* storage.saveReply(yield* makeReply(request))
         const messages = yield* storage.unprocessedMessages([request.envelope.address.shardId])
-        Assert.strictEquals(messages.length, 0)
+        expect(messages).toHaveLength(0)
       }).pipe(Effect.provide(MemoryLayer)))
     it.effect("deleteProcessed forgets requests of the entity type completed before the cutoff", () =>
       Effect.gen(function*() {
@@ -208,18 +208,16 @@ describe("MessageStorage", () => {
         yield* storage.saveReply(yield* makeReply(otherType, cutoff - 3))
 
         const deleted = yield* storage.deleteProcessed({ entityType: "test", completedBefore: cutoff, limit: 100 })
-        Assert.equals(deleted, 1)
+        expect(deleted).toEqual(1)
 
-        Assert.equals(yield* storage.repliesForUnfiltered([expired.envelope.requestId]), [])
-        Assert.equals((yield* storage.saveRequest(yield* request(1)))._tag, "Success")
+        expect(yield* storage.repliesForUnfiltered([expired.envelope.requestId])).toEqual([])
+        expect((yield* storage.saveRequest(yield* request(1)))._tag).toEqual("Success")
         for (const [id, kept] of [[2, recent], [3, reset], [4, otherType]] as const) {
           const result = yield* storage.saveRequest(yield* request(id, kept.envelope.address.entityType))
-          Assert.equals(result._tag, "Duplicate")
+          expect(result._tag).toEqual("Duplicate")
         }
-        Assert.strictEquals(
-          (yield* storage.repliesForUnfiltered([recent.envelope.requestId, otherType.envelope.requestId])).length,
-          2
-        )
+        expect(yield* storage.repliesForUnfiltered([recent.envelope.requestId, otherType.envelope.requestId]))
+          .toHaveLength(2)
       }).pipe(Effect.provide(MemoryLayer)))
 
     it.effect("does not store an AckChunk or Interrupt for a request deleteProcessed removed", () =>
@@ -232,7 +230,7 @@ describe("MessageStorage", () => {
         yield* storage.saveRequest(request)
         yield* storage.saveReply(chunk)
         yield* storage.saveReply(yield* makeReply(request, cutoff - 1))
-        Assert.equals(yield* storage.deleteProcessed({ entityType: "test", completedBefore: cutoff, limit: 100 }), 1)
+        expect(yield* storage.deleteProcessed({ entityType: "test", completedBefore: cutoff, limit: 100 })).toEqual(1)
 
         // a late acknowledgement and cancellation for the deleted request
         yield* storage.saveEnvelope(yield* makeAckChunk(request, chunk))
@@ -241,7 +239,7 @@ describe("MessageStorage", () => {
           requestId: request.envelope.requestId,
           address: request.envelope.address
         }))
-        Assert.equals(yield* storage.unprocessedMessages([request.envelope.address.shardId]), [])
+        expect(yield* storage.unprocessedMessages([request.envelope.address.shardId])).toEqual([])
       }).pipe(Effect.provide(MemoryLayer)))
 
     it.effect("unprocessedMessages honors the limit option", () =>
@@ -252,10 +250,10 @@ describe("MessageStorage", () => {
         }
         const shardId = ShardId.make("default", 1)
         const messages = yield* storage.unprocessedMessages([shardId], { limit: 3 })
-        Assert.strictEquals(messages.length, 3)
-        Assert.equals(messages.map((m: any) => m.envelope.payload.id), [1, 2, 3])
+        expect(messages).toHaveLength(3)
+        expect(messages.map((m: any) => m.envelope.payload.id)).toEqual([1, 2, 3])
         const remaining = yield* storage.unprocessedMessages([shardId])
-        Assert.equals(remaining.map((m: any) => m.envelope.payload.id), [4, 5])
+        expect(remaining.map((m: any) => m.envelope.payload.id)).toEqual([4, 5])
       }).pipe(Effect.provide(MemoryLayer)))
 
     it.effect("unprocessedMessages filters by address", () =>
@@ -274,10 +272,10 @@ describe("MessageStorage", () => {
         const messages = yield* storage.unprocessedMessages([shardId], {
           addresses: [address("2"), address("4")]
         })
-        Assert.equals(messages.map((m: any) => m.envelope.payload.id), [2, 4])
+        expect(messages.map((m: any) => m.envelope.payload.id)).toEqual([2, 4])
         // an empty address filter returns nothing
         const none = yield* storage.unprocessedMessages([shardId], { addresses: [] })
-        Assert.strictEquals(none.length, 0)
+        expect(none).toHaveLength(0)
       }).pipe(Effect.provide(MemoryLayer)))
 
     it.effect("resetAddresses makes claimed messages eligible again", () =>
@@ -297,7 +295,7 @@ describe("MessageStorage", () => {
         ))
 
         const messages = yield* storage.unprocessedMessages([shardId])
-        Assert.equals(messages.map((m: any) => m.envelope.payload.id), [1, 3, 4])
+        expect(messages.map((m: any) => m.envelope.payload.id)).toEqual([1, 3, 4])
       }).pipe(Effect.provide(MemoryLayer)))
 
     it.effect("repliesFor", () =>
@@ -306,11 +304,11 @@ describe("MessageStorage", () => {
         const request = yield* makeRequest()
         yield* storage.saveRequest(request)
         let replies = yield* storage.repliesFor([request])
-        Assert.strictEquals(replies.length, 0)
+        expect(replies).toHaveLength(0)
         yield* storage.saveReply(yield* makeReply(request))
         replies = yield* storage.repliesFor([request])
-        Assert.strictEquals(replies.length, 1)
-        Assert.equals(replies[0].requestId, request.envelope.requestId)
+        expect(replies).toHaveLength(1)
+        expect(replies[0].requestId).toEqual(request.envelope.requestId)
       }).pipe(Effect.provide(MemoryLayer)))
 
     it.effect("registerReplyHandler", () =>
@@ -369,10 +367,10 @@ describe("MessageStorage", () => {
         yield* storage.unregisterShardReplyHandlers(request.envelope.address.shardId)
         const exit = yield* Fiber.await(fiber)
 
-        Assert.ok(Exit.isFailure(exit))
+        assert(Exit.isFailure(exit))
         const error = Cause.findErrorOption(exit.cause)
-        Assert.ok(Option.isSome(error))
-        Assert.ok(error.value instanceof ClusterError.EntityNotAssignedToRunner)
+        assert(Option.isSome(error))
+        assert(error.value instanceof ClusterError.EntityNotAssignedToRunner)
       }).pipe(Effect.provide(MemoryLayer)))
 
     it.effect("unregisterShardReplyHandlers annotates parked waiters during shutdown", () =>
@@ -390,9 +388,9 @@ describe("MessageStorage", () => {
         yield* storage.unregisterShardReplyHandlers(request.envelope.address.shardId, { interrupt: true })
         const exit = yield* Fiber.await(fiber)
 
-        Assert.ok(Exit.isFailure(exit))
-        Assert.ok(Cause.hasInterruptsOnly(exit.cause))
-        Assert.ok(exit.cause.reasons.some((reason) =>
+        assert(Exit.isFailure(exit))
+        assert(Cause.hasInterruptsOnly(exit.cause))
+        assert(exit.cause.reasons.some((reason) =>
           reason._tag === "Interrupt" && reason.annotations.has(ClusterSchema.Abandon.key)
         ))
       }).pipe(Effect.provide(MemoryLayer)))
@@ -428,12 +426,12 @@ describe("MessageStorage", () => {
         )
         yield* latch.await
         yield* Fiber.await(fiber)
-        Assert.equals(received?._tag, "WithExit")
+        expect(received?._tag).toEqual("WithExit")
         const exit = (received as Reply.WithExit<any>).exit
-        Assert.isTrue(Exit.isFailure(exit))
-        Assert.includes(JSON.stringify(exit), "MalformedMessage")
+        expect(Exit.isFailure(exit)).toBe(true)
+        expect(JSON.stringify(exit)).toContain("MalformedMessage")
         const stored = yield* storage.repliesForUnfiltered([request.envelope.requestId])
-        Assert.includes(JSON.stringify(stored), "MalformedMessage")
+        expect(JSON.stringify(stored)).toContain("MalformedMessage")
       }).pipe(Effect.provide(MemoryLayer)))
 
     it.effect("requestsForAddress returns requests matching type, id and tag exactly across shards", () =>
@@ -464,14 +462,13 @@ describe("MessageStorage", () => {
           address: unprocessed.envelope.address,
           tag: PrimaryKeyTest._tag
         })
-        Assert.equals(found.map((r) => (r.payload as { readonly id: number }).id).sort(), [1, 2, 4])
-        Assert.equals(
+        expect(found.map((r) => (r.payload as { readonly id: number }).id).sort()).toEqual([1, 2, 4])
+        expect(
           yield* MessageStorage.noop.requestsForAddress({
             address: unprocessed.envelope.address,
             tag: PrimaryKeyTest._tag
-          }),
-          []
-        )
+          })
+        ).toEqual([])
       }).pipe(Effect.provide(MemoryLayer)))
   })
 })

@@ -1,5 +1,5 @@
+import { assert } from "@effect/vitest"
 import { Deferred, Effect, Exit, Fiber, Scope } from "effect"
-import { Assert } from "effect/testing"
 
 /**
  * Checks that interrupting the forker during startup preserves scope ownership
@@ -24,13 +24,13 @@ export const assertRegistersDuringStartup = <R>(
       return fork(work, scope)
     }).pipe(Effect.forkChild)
     const child = yield* Deferred.await(started)
-    Assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(forker)))
-    Assert.isUndefined(child.pollUnsafe())
+    assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(forker)))
+    assert.isUndefined(child.pollUnsafe())
     const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void))
     yield* Deferred.await(cleaning)
     yield* Effect.yieldNow
-    Assert.isUndefined(closing.pollUnsafe())
+    assert.isUndefined(closing.pollUnsafe())
     yield* Deferred.succeed(release, undefined)
     yield* Fiber.join(closing)
-    Assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(child)))
+    assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(child)))
   })

@@ -8,13 +8,12 @@
  * here it is written to a scratch directory and typechecked with `tsc`.
  */
 import * as NodeServices from "@effect/platform-node/NodeServices"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Path from "effect/Path"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import * as Stream from "effect/Stream"
-import { Assert } from "effect/testing"
 import { fileURLToPath } from "node:url"
 import { generateSubscriptions, writeGitHub } from "./utils/generator.ts"
 
@@ -25,8 +24,8 @@ describe("Generator snapshots", () => {
     Effect.gen(function*() {
       const files = ["messages.graphql.ts", "rooms.graphql.ts", "shared.graphql.ts"]
       const generated = yield* generateSubscriptions
-      Assert.equals(generated.result.diagnostics, [])
-      Assert.equals(generated.paths, files.map((name) => `subscriptions/${name}`))
+      assert.deepStrictEqual(generated.result.diagnostics, [])
+      assert.deepStrictEqual(generated.paths, files.map((name) => `subscriptions/${name}`))
       for (const name of files) {
         yield* Effect.promise(() =>
           ctx.expect(generated.file(`subscriptions/${name}`)).toMatchFileSnapshot(`./generated/subscriptions/${name}`)
@@ -67,7 +66,7 @@ describe("Generator snapshots", () => {
           concurrency: "unbounded"
         }
       )
-      Assert.strictEquals(output, "")
-      Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(0))
+      assert.strictEqual(output, "")
+      assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)), 60_000)
 })

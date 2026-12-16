@@ -1,7 +1,6 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { ByteSize, Effect, Stream } from "effect"
 import { HttpClientRequest, HttpEffect, HttpIncomingMessage, HttpServerRequest, HttpServerResponse } from "effect/http"
-import { Assert } from "effect/testing"
 
 const payload = "hello"
 const fromClient = () =>
@@ -39,18 +38,18 @@ describe("request body", () => {
   it.effect("fromWeb stream is empty when the request has no body", () =>
     Effect.gen(function*() {
       const web = new Request("http://localhost/upload", { method: "PUT", headers: { "content-length": "0" } })
-      Assert.equals(yield* Stream.runCollect(HttpServerRequest.fromWeb(web).stream), [])
+      assert.deepStrictEqual(yield* Stream.runCollect(HttpServerRequest.fromWeb(web).stream), [])
     }))
 
   it.effect("fromWebHandler can inspect headers without reading the body", () =>
     Effect.gen(function*() {
       const request = fromClient()
       const response = yield* HttpEffect.fromWebHandler(async (web) => {
-        Assert.strictEquals(web.headers.get("x-test"), "headers-only")
+        assert.strictEqual(web.headers.get("x-test"), "headers-only")
         return new Response(null, { status: 204 })
       }).pipe(Effect.provideService(HttpServerRequest.HttpServerRequest, request))
-      Assert.strictEquals(response.status, 204)
-      Assert.strictEquals(yield* request.text, payload)
+      assert.strictEqual(response.status, 204)
+      assert.strictEqual(yield* request.text, payload)
     }))
 
   it.effect("fromClientRequest fails buffered reads over MaxBodySize", () =>
@@ -59,8 +58,8 @@ describe("request body", () => {
         Effect.flip,
         Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(4))
       )
-      Assert.ok(error.reason._tag === "RequestParseError")
-      Assert.strictEquals(error.reason.reason, "BodyTooLarge")
+      assert(error.reason._tag === "RequestParseError")
+      assert.strictEqual(error.reason.reason, "BodyTooLarge")
     }))
 
   for (const accessor of ["arrayBuffer", "text"] as const) {
@@ -77,23 +76,23 @@ describe("request body", () => {
 
       it("reads a body at the limit", async () => {
         const response = await post(handler, "1234", { "content-length": "4" })
-        Assert.strictEquals(response.status, 204)
+        assert.strictEqual(response.status, 204)
       })
 
       it("returns 413 for a content-length over the limit without reading the body", async () => {
         // the body never ends, so only the declared length can reject it
         const response = await post(handler, chunked([], false), { "content-length": "5" })
-        Assert.strictEquals(response.status, 413)
+        assert.strictEqual(response.status, 413)
       })
 
       it("returns 413 for a chunked body over the limit", async () => {
         const response = await post(handler, stalled(["123", "45"]))
-        Assert.strictEquals(response.status, 413)
+        assert.strictEqual(response.status, 413)
       })
 
       it("returns 413 when the body is longer than its content-length", async () => {
         const response = await post(handler, stalled(["12345"]), { "content-length": "4" })
-        Assert.strictEquals(response.status, 413)
+        assert.strictEqual(response.status, 413)
       })
     })
   }

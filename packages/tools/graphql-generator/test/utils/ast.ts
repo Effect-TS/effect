@@ -7,8 +7,8 @@
 import type * as Ast from "@effect/graphql-generator/internal/Ast"
 import type { Diagnostic, Source } from "@effect/graphql-generator/internal/Diagnostic"
 import { parse } from "@effect/graphql-generator/internal/Parser"
+import { assert } from "@effect/vitest"
 import * as Result from "effect/Result"
-import { Assert } from "effect/testing"
 
 type OptionalKeys<T> = { [K in keyof T]-?: undefined extends T[K] ? K : never }[keyof T]
 
@@ -47,7 +47,7 @@ export const parseOrThrow = (body: string, path?: string): Ast.Document => {
 }
 
 export const assertDefinitions = (body: string, expected: ReadonlyArray<Plain<Ast.Definition>>): void => {
-  Assert.equals(stripLoc(parseOrThrow(body)).definitions, expected)
+  assert.deepStrictEqual(stripLoc(parseOrThrow(body)).definitions, expected)
 }
 
 interface ExpectedDiagnostic {
@@ -63,28 +63,28 @@ export const assertDiagnostic = (
 ): void => {
   const result = parser(source(body))
   if (Result.isSuccess(result)) {
-    Assert.fail(`expected a diagnostic for ${JSON.stringify(body)} but it parsed`)
+    assert.fail(`expected a diagnostic for ${JSON.stringify(body)} but it parsed`)
   }
   const { column, line, message } = result.failure
-  Assert.equals({ line, column, message }, expected)
+  assert.deepStrictEqual({ line, column, message }, expected)
 }
 
 /** Parses `{ f(s: <literal>) }` and returns the argument's value node. */
 export const argumentValue = (literal: string): Plain<Ast.Value> => {
   const document = parseOrThrow(`{ f(s: ${literal}) }`)
   const operation = document.definitions[0]
-  Assert.ok(operation !== undefined && operation._tag === "OperationDefinition")
+  assert(operation !== undefined && operation._tag === "OperationDefinition")
   const field = operation.selectionSet.selections[0]
-  Assert.ok(field !== undefined && field._tag === "Field")
+  assert(field !== undefined && field._tag === "Field")
   const argument = field.arguments[0]
-  Assert.ok(argument !== undefined)
+  assert(argument !== undefined)
   return stripLoc(argument.value)
 }
 
 /** The decoded value of a string literal placed in argument position. */
 export const stringValue = (literal: string): string => {
   const value = argumentValue(literal)
-  Assert.strictEquals(value._tag, "StringValue")
+  assert.strictEqual(value._tag, "StringValue")
   return (value as Plain<Ast.StringValue>).value
 }
 

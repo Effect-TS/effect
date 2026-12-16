@@ -1,6 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Assert } from "effect/testing"
 import type { Component, Mount } from "effect/ui"
 import { Component as C, View } from "effect/ui"
 import { Html } from "effect/ui/html"
@@ -90,7 +89,7 @@ const expectFocus = (
     return command.name + " " +
       (command.args as { readonly ref: { readonly key: string } }).ref.key
   })
-  Assert.equals(targets, [
+  assert.deepStrictEqual(targets, [
     "HtmlCommand.focus RadioGroupRadio[" + value + "]"
   ])
 }
@@ -113,25 +112,25 @@ describe("RadioGroup", () => {
         disabled: "",
         "data-disabled": ""
       })
-      Assert.strictEquals(scene.get(radio("tape")).attrs?.["data-readonly"], "")
+      assert.strictEqual(scene.get(radio("tape")).attrs?.["data-readonly"], "")
 
       scene.fire(radio("ssd"), "click")
       scene.fire(radio("hdd"), "click")
-      Assert.equals(scene.current.emitted, [])
+      assert.deepStrictEqual(scene.current.emitted, [])
 
       scene.fire(radio("nvme"), "focus")
-      Assert.strictEquals(scene.get(radio("nvme")).attrs?.tabindex, "0")
-      Assert.strictEquals(scene.get(radio("ssd")).attrs?.tabindex, "-1")
+      assert.strictEqual(scene.get(radio("nvme")).attrs?.tabindex, "0")
+      assert.strictEqual(scene.get(radio("ssd")).attrs?.tabindex, "-1")
 
       scene.fire(radio("tape"), "click")
-      Assert.equals(scene.current.emitted, [])
-      Assert.strictEquals(scene.get(radio("tape")).attrs?.tabindex, "0")
+      assert.deepStrictEqual(scene.current.emitted, [])
+      assert.strictEqual(scene.get(radio("tape")).attrs?.tabindex, "0")
 
       scene.fire(radio("nvme"), "click").emitted({
         _tag: "Picked",
         value: "nvme"
       })
-      Assert.strictEquals(
+      assert.strictEqual(
         scene.get(radio("nvme")).attrs?.["aria-checked"],
         "false"
       )
@@ -157,7 +156,7 @@ describe("RadioGroup", () => {
         tabindex: "-1"
       })
       scene.fire(radio("ssd"), "click")
-      Assert.equals(scene.current.emitted, [])
+      assert.deepStrictEqual(scene.current.emitted, [])
     }))
 
   it.effect("arrow keys navigate wrapping around disabled items, pick nothing from or onto a read-only radio, follow RTL, and cancel Enter", () =>
@@ -172,13 +171,13 @@ describe("RadioGroup", () => {
       scene.fire(radio("nvme"), "keydown", { key: "ArrowRight" })
         .expectDefaultPrevented()
       expectFocus(scene, "tape")
-      Assert.equals(scene.current.emitted, [])
-      Assert.strictEquals(scene.get(radio("tape")).attrs?.tabindex, "0")
+      assert.deepStrictEqual(scene.current.emitted, [])
+      assert.strictEqual(scene.get(radio("tape")).attrs?.tabindex, "0")
 
       scene.fire(radio("tape"), "keydown", { key: "ArrowDown" })
         .expectDefaultPrevented()
       expectFocus(scene, "ssd")
-      Assert.equals(scene.current.emitted, [])
+      assert.deepStrictEqual(scene.current.emitted, [])
 
       scene.fire(radio("ssd"), "keydown", { key: "ArrowUp" })
         .expectDefaultPrevented()
@@ -186,7 +185,7 @@ describe("RadioGroup", () => {
 
       scene.fire(radio("ssd"), "keydown", { key: "Enter" })
         .expectDefaultPrevented()
-      Assert.equals(scene.current.emitted, [])
+      assert.deepStrictEqual(scene.current.emitted, [])
 
       for (
         const init of [{ key: " " }, { key: "Home" }, { key: "End" }, {
@@ -202,15 +201,15 @@ describe("RadioGroup", () => {
       scene.fire(radio("ssd"), "keydown", { key: "ArrowDown" })
         .expectDefaultPrevented()
       expectFocus(scene, "nvme")
-      Assert.equals(scene.current.emitted, [])
-      Assert.strictEquals(scene.get(radio("nvme")).attrs?.tabindex, "0")
+      assert.deepStrictEqual(scene.current.emitted, [])
+      assert.strictEqual(scene.get(radio("nvme")).attrs?.tabindex, "0")
 
       scene.props({ value: "nvme", items })
       scene.expectMount(mountOf(scene, indicator("nvme")))
       scene.fire(radio("tape"), "keydown", { key: "ArrowDown" })
         .expectDefaultPrevented()
       expectFocus(scene, "ssd")
-      Assert.equals(scene.current.emitted, [])
+      assert.deepStrictEqual(scene.current.emitted, [])
 
       scene.props({ value: "ssd", items })
       scene.expectMount(mountOf(scene, indicator("ssd")))
@@ -236,9 +235,9 @@ describe("RadioGroup", () => {
       ),
       []
     ).children[0]
-    Assert.strictEquals(inputNode?._tag, "Element")
+    assert.strictEqual(inputNode?._tag, "Element")
     if (inputNode?._tag === "Element") {
-      Assert.equals(inputNode.attrs, {
+      assert.deepStrictEqual(inputNode.attrs, {
         type: "hidden",
         name: "storage",
         value: "ssd",
@@ -254,7 +253,7 @@ describe("RadioGroup", () => {
         { value: "hdd", items, name: "storage" }
       ] satisfies ReadonlyArray<RadioGroupProps>
     ) {
-      Assert.strictEquals(
+      assert.strictEqual(
         View.build(parts(props).root(h.div), []).children.length,
         0
       )
@@ -263,7 +262,7 @@ describe("RadioGroup", () => {
 
   it("kit attributes win over consumer attributes, keepMounted keeps unchecked indicators, and wrong tags or unknown values throw", () => {
     const group = parts({ value: null, items: [{ value: "ssd" }] })
-    Assert.equals(
+    assert.deepStrictEqual(
       View.build(
         group.root(
           h.div
@@ -285,7 +284,7 @@ describe("RadioGroup", () => {
       { class: "group", "aria-label": "Storage", role: "radiogroup" }
     )
 
-    Assert.equals(
+    assert.deepStrictEqual(
       View.build(
         group.radio({
           element: h.button
@@ -317,29 +316,32 @@ describe("RadioGroup", () => {
       }
     )
 
-    Assert.isUndefined(group.indicator({ element: h.span, value: "ssd" }))
+    assert.isUndefined(group.indicator({ element: h.span, value: "ssd" }))
     const kept = View.build(
       group.indicator({ element: h.span, value: "ssd", keepMounted: true })!,
       []
     ).attrs
-    Assert.strictEquals(kept?.["data-unchecked"], "")
-    Assert.strictEquals(kept?.["aria-hidden"], "true")
+    assert.strictEqual(kept?.["data-unchecked"], "")
+    assert.strictEqual(kept?.["aria-hidden"], "true")
 
-    Assert.match(Assert.throws(() => group.root(h.span as any), Error).message, /a part for <div> was given <span>/)
-    Assert.match(
-      Assert.throws(() => group.radio({ element: h.div as any, value: "ssd" }), Error).message,
+    assert.throws(
+      () => group.root(h.span as any),
+      /a part for <div> was given <span>/
+    )
+    assert.throws(
+      () => group.radio({ element: h.div as any, value: "ssd" }),
       /a part for <button> was given <div>/
     )
-    Assert.match(
-      Assert.throws(() => group.indicator({ element: h.div as any, value: "ssd" }), Error).message,
+    assert.throws(
+      () => group.indicator({ element: h.div as any, value: "ssd" }),
       /a part for <span> was given <div>/
     )
-    Assert.match(
-      Assert.throws(() => group.radio({ element: h.button, value: "missing" }), Error).message,
+    assert.throws(
+      () => group.radio({ element: h.button, value: "missing" }),
       /no item with value/
     )
-    Assert.match(
-      Assert.throws(() => group.indicator({ element: h.span, value: "missing" }), Error).message,
+    assert.throws(
+      () => group.indicator({ element: h.span, value: "missing" }),
       /no item with value/
     )
   })
@@ -387,6 +389,6 @@ describe("RadioGroup", () => {
         role: "radiogroup",
         "aria-invalid": "true"
       })
-      Assert.isUndefined(scene.get(radio("ssd")).attrs?.["aria-invalid"])
+      assert.isUndefined(scene.get(radio("ssd")).attrs?.["aria-invalid"])
     }))
 })

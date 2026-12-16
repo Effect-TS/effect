@@ -1,6 +1,6 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Schema, SchemaAST, SchemaRepresentation } from "effect"
-import { Assert } from "effect/testing"
+import { throws } from "../../utils/assert.ts"
 
 function makeStringProperty<const Name>(name: Name) {
   return {
@@ -15,7 +15,7 @@ function assertToJson(
   representation: SchemaRepresentation.Representation,
   jsonRepresentation: Schema.Json
 ): void {
-  Assert.equals(
+  assert.deepStrictEqual(
     SchemaRepresentation.toJson({ representation, references: {} }),
     { representation: jsonRepresentation, references: {} }
   )
@@ -28,7 +28,7 @@ function assertRoundtrip(
   const document: SchemaRepresentation.Document = { representation, references: {} }
   const json: Schema.Json = { representation: jsonRepresentation, references: {} }
   assertToJson(representation, jsonRepresentation)
-  Assert.equals(SchemaRepresentation.fromJson(json), document)
+  assert.deepStrictEqual(SchemaRepresentation.fromJson(json), document)
 }
 
 describe("SchemaRepresentation.toJson", () => {
@@ -48,8 +48,8 @@ describe("SchemaRepresentation.toJson", () => {
     } satisfies SchemaRepresentation.Document
     const json = SchemaRepresentation.toJson(document)
 
-    Assert.equals(json, document)
-    Assert.equals(SchemaRepresentation.fromJson(json), document)
+    assert.deepStrictEqual(json, document)
+    assert.deepStrictEqual(SchemaRepresentation.fromJson(json), document)
   })
 
   it("round trips a content media type without a schema", () => {
@@ -60,19 +60,19 @@ describe("SchemaRepresentation.toJson", () => {
   })
 
   it("rejects invalid documents", () => {
-    Assert.strictEquals(
-      Assert.throws(() =>
+    throws(
+      () =>
         SchemaRepresentation.toJson({
           representation: { _tag: "Reference", $ref: "" },
           references: {}
-        }), Error).message,
+        }),
       `Expected a value with a length of at least 1\n  at ["representation"]["$ref"]`
     )
   })
 
   it("rejects checks on Suspend representations", () => {
-    Assert.strictEquals(
-      Assert.throws(() =>
+    throws(
+      () =>
         SchemaRepresentation.toJson({
           representation: {
             _tag: "Suspend",
@@ -80,18 +80,18 @@ describe("SchemaRepresentation.toJson", () => {
             thunk: { _tag: "String", checks: [] }
           } as never,
           references: {}
-        }), Error).message,
+        }),
       `Expected no excess property\n  at ["representation"]["checks"][0]`
     )
   })
 
   it("requires representation when persisting a Filter", () => {
-    Assert.strictEquals(
-      Assert.throws(() =>
+    throws(
+      () =>
         SchemaRepresentation.toJson({
           representation: { _tag: "String", checks: [{ _tag: "Filter", aborted: false }] },
           references: {}
-        }), Error).message,
+        }),
       `Missing key\n  at ["representation"]["checks"][0]["representation"]`
     )
   })
@@ -110,7 +110,7 @@ describe("SchemaRepresentation.toJson", () => {
       arbitraryConstraint: { minLength: 1 }
     }).abort()
 
-    Assert.equals(
+    assert.deepStrictEqual(
       SchemaRepresentation.toJson(SchemaRepresentation.toRepresentation(Schema.String.check(filter).ast)),
       {
         representation: {
@@ -142,7 +142,7 @@ describe("SchemaRepresentation.toJson", () => {
       toJsonSchema: () => ({ type: "string" })
     })
 
-    Assert.equals(
+    assert.deepStrictEqual(
       SchemaRepresentation.toJson(SchemaRepresentation.toRepresentation(schema.ast)),
       {
         representation: {
@@ -164,7 +164,7 @@ describe("SchemaRepresentation.toJson", () => {
       Schema.String.annotate({ values: ["1", "Symbol(a)", "NaN"] }).ast
     )
 
-    Assert.equals(SchemaRepresentation.toJson(document), {
+    assert.deepStrictEqual(SchemaRepresentation.toJson(document), {
       representation: {
         _tag: "String",
         annotations: { values: ["1", "Symbol(a)", "NaN"] },
@@ -291,7 +291,7 @@ describe("SchemaRepresentation.toJson", () => {
       Schema.String.annotate({ value: { left: shared, right: shared } }).ast
     )
 
-    Assert.equals(SchemaRepresentation.toJson(document), {
+    assert.deepStrictEqual(SchemaRepresentation.toJson(document), {
       representation: {
         _tag: "String",
         annotations: {
@@ -313,7 +313,7 @@ describe("SchemaRepresentation.toJson", () => {
       Schema.String.annotate({ cyclic, title: "kept" }).ast
     )
 
-    Assert.equals(SchemaRepresentation.toJson(document), {
+    assert.deepStrictEqual(SchemaRepresentation.toJson(document), {
       representation: {
         _tag: "String",
         annotations: { title: "kept" },
@@ -329,7 +329,7 @@ describe("SchemaRepresentation.toJson", () => {
       Schema.String.annotate({ sparse, title: "kept" }).ast
     )
 
-    Assert.equals(SchemaRepresentation.toJson(document), {
+    assert.deepStrictEqual(SchemaRepresentation.toJson(document), {
       representation: {
         _tag: "String",
         annotations: { title: "kept" },
@@ -344,7 +344,7 @@ describe("SchemaRepresentation.toJson", () => {
       Schema.String.annotate({ invalid: { value: 1n }, title: "kept" }).ast
     )
 
-    Assert.equals(SchemaRepresentation.toJson(document), {
+    assert.deepStrictEqual(SchemaRepresentation.toJson(document), {
       representation: {
         _tag: "String",
         annotations: { title: "kept" },
@@ -359,7 +359,7 @@ describe("SchemaRepresentation.toJson", () => {
       Schema.String.annotate({ invalid: { value: undefined }, title: "kept" }).ast
     )
 
-    Assert.equals(SchemaRepresentation.toJson(document), {
+    assert.deepStrictEqual(SchemaRepresentation.toJson(document), {
       representation: {
         _tag: "String",
         annotations: { title: "kept" },
@@ -379,7 +379,7 @@ describe("SchemaRepresentation.toJson", () => {
     })
     const document = SchemaRepresentation.toRepresentation(Schema.String.annotate({ accessor }).ast)
 
-    Assert.equals(SchemaRepresentation.toJson(document), {
+    assert.deepStrictEqual(SchemaRepresentation.toJson(document), {
       representation: {
         _tag: "String",
         annotations: { accessor: { value: "value" } },
@@ -398,7 +398,7 @@ describe("SchemaRepresentation.toJson", () => {
     }).abort()
     const group = Schema.makeFilterGroup([first, second], { description: "both" })
 
-    Assert.equals(
+    assert.deepStrictEqual(
       SchemaRepresentation.toJson(SchemaRepresentation.toRepresentation(Schema.String.check(group).ast)),
       {
         representation: {
@@ -430,7 +430,7 @@ describe("SchemaRepresentation.toJson", () => {
       Schema.String.annotateKey({ description: "element", callback: () => "live" })
     ])
 
-    Assert.equals(
+    assert.deepStrictEqual(
       SchemaRepresentation.toJson(SchemaRepresentation.toRepresentation(schema.ast)),
       {
         representation: {
@@ -453,7 +453,7 @@ describe("SchemaRepresentation.toJson", () => {
       value: Schema.String.annotateKey({ description: "property", callback: () => "live" })
     })
 
-    Assert.equals(
+    assert.deepStrictEqual(
       SchemaRepresentation.toJson(SchemaRepresentation.toRepresentation(schema.ast)),
       {
         representation: {
@@ -474,7 +474,7 @@ describe("SchemaRepresentation.toJson", () => {
   })
 
   it("encodes bigint structural values", () => {
-    Assert.equals(
+    assert.deepStrictEqual(
       SchemaRepresentation.toJson(SchemaRepresentation.toRepresentation(Schema.Literal(1n).ast)),
       {
         representation: {
@@ -542,7 +542,7 @@ describe("SchemaRepresentation.toJson", () => {
 
   it("preserves string literals resembling non-finite numbers", () => {
     for (const literal of ["NaN", "Infinity", "-Infinity"]) {
-      Assert.equals(
+      assert.deepStrictEqual(
         SchemaRepresentation.toJson(SchemaRepresentation.toRepresentation(Schema.Literal(literal).ast)),
         {
           representation: { _tag: "Literal", literal: { type: "string", value: literal }, checks: [] },
@@ -553,7 +553,7 @@ describe("SchemaRepresentation.toJson", () => {
   })
 
   it("encodes global symbols", () => {
-    Assert.equals(
+    assert.deepStrictEqual(
       SchemaRepresentation.toJson(
         SchemaRepresentation.toRepresentation(Schema.UniqueSymbol(Symbol.for("acme/schema/key")).ast)
       ),
@@ -569,18 +569,18 @@ describe("SchemaRepresentation.toJson", () => {
   })
 
   it("rejects local symbols", () => {
-    Assert.strictEquals(
-      Assert.throws(() =>
+    throws(
+      () =>
         SchemaRepresentation.toJson(
           SchemaRepresentation.toRepresentation(Schema.UniqueSymbol(Symbol("local")).ast)
-        ), Error).message,
+        ),
       `cannot serialize to string, Symbol is not registered\n  at ["representation"]["symbol"]`
     )
   })
 
   it("rejects local symbols used as property names", () => {
-    Assert.strictEquals(
-      Assert.throws(() =>
+    throws(
+      () =>
         SchemaRepresentation.toJson({
           representation: {
             _tag: "Objects",
@@ -591,7 +591,7 @@ describe("SchemaRepresentation.toJson", () => {
             checks: []
           },
           references: {}
-        }), Error).message,
+        }),
       `cannot serialize to string, Symbol is not registered\n  at ["representation"]["propertySignatures"][0]["name"]["value"]`
     )
   })
@@ -600,7 +600,7 @@ describe("SchemaRepresentation.toJson", () => {
     let schema: Schema.Codec<unknown>
     schema = Schema.suspend((): Schema.Codec<unknown> => schema)
 
-    Assert.equals(
+    assert.deepStrictEqual(
       SchemaRepresentation.toJson(SchemaRepresentation.toRepresentation(schema.ast)),
       {
         representation: { _tag: "Reference", $ref: "Suspend_" },
@@ -619,7 +619,7 @@ describe("SchemaRepresentation.toJson", () => {
     const schema = SchemaAST.toEncoded(Schema.fromJsonString(Schema.Struct({ value: Schema.Number })).ast)
     const document = SchemaRepresentation.toRepresentation(schema)
 
-    Assert.equals(SchemaRepresentation.toJson(document), {
+    assert.deepStrictEqual(SchemaRepresentation.toJson(document), {
       representation: {
         _tag: "String",
         annotations: {

@@ -1,4 +1,4 @@
-import { afterAll, describe, it } from "@effect/vitest"
+import { afterAll, assert, describe, it } from "@effect/vitest"
 import {
   Array as Arr,
   Brand,
@@ -16,7 +16,6 @@ import {
   type SchemaAST,
   SchemaRepresentation
 } from "effect"
-import { Assert } from "effect/testing"
 import { checkGeneratedModules, withGeneratedModule } from "../../utils/generatedModule.ts"
 import { declaration, declarationNames, makeModule } from "../../utils/schemaCodegen.ts"
 
@@ -41,8 +40,8 @@ function generate(...schemas: Arr.NonEmptyReadonlyArray<Schema.Constraint>) {
 }
 
 function symbolValue(schema: Schema.Codec<unknown>): symbol {
-  Assert.strictEquals(schema.ast._tag, "UniqueSymbol")
-  if (schema.ast._tag !== "UniqueSymbol") return Assert.fail("Expected a symbol schema")
+  assert.strictEqual(schema.ast._tag, "UniqueSymbol")
+  if (schema.ast._tag !== "UniqueSymbol") return assert.fail("Expected a symbol schema")
   return schema.ast.symbol
 }
 
@@ -65,11 +64,11 @@ function assertSamples(schema: Schema.Codec<unknown>, { accepts, rejects }: Samp
   const encode = Schema.encodeSync(schema)
   for (const value of accepts) {
     const decoded = decode(value)
-    Assert.equals(decoded, value)
-    Assert.equals(encode(decoded), value)
+    assert.deepStrictEqual(decoded, value)
+    assert.deepStrictEqual(encode(decoded), value)
   }
   for (const value of rejects) {
-    Assert.isFailure(Schema.decodeUnknownResult(schema)(value), "Expected a schema validation failure")
+    assert.isTrue(Result.isFailure(Schema.decodeUnknownResult(schema)(value)), "Expected a schema validation failure")
   }
 }
 
@@ -139,7 +138,7 @@ describe("Codegen.Module.addSchemas", () => {
     example("Null", Schema.Null, "null", { accepts: [null], rejects: [undefined, 0] }),
     example("Undefined", Schema.Undefined, "undefined", { accepts: [undefined], rejects: [null, 0] }),
     example("Void", Schema.Void, "void", { accepts: [undefined], rejects: [] }, (schema) => {
-      for (const input of [null, 1, "a"]) Assert.isUndefined(Schema.decodeUnknownSync(schema)(input))
+      for (const input of [null, 1, "a"]) assert.strictEqual(Schema.decodeUnknownSync(schema)(input), undefined)
     }),
     example("Never", Schema.Never, "never", { accepts: [], rejects: [undefined, null, {}, 0] }),
     example("Unknown", Schema.Unknown, "unknown", { accepts: [null, undefined, {}, 1], rejects: [] }),
@@ -344,7 +343,7 @@ describe("Codegen.Module.addSchemas", () => {
       Schema.Number.annotate({ description: "a" }).check(Schema.isFinite()),
       "number",
       { accepts: [1], rejects: [Infinity] },
-      (schema) => Assert.strictEquals(schema.ast.annotations?.description, "a")
+      (schema) => assert.strictEqual(schema.ast.annotations?.description, "a")
     ),
     example(
       "filter group",
@@ -464,8 +463,8 @@ describe("Codegen.Module.addSchemas", () => {
       rejects: [Chunk.make(1)]
     }, (schema) => {
       const decoded = Schema.decodeUnknownSync(schema)(Chunk.make("a"))
-      if (!Chunk.isChunk(decoded)) return Assert.fail("Expected a Chunk")
-      Assert.equals(Chunk.toArray(decoded), ["a"])
+      if (!Chunk.isChunk(decoded)) return assert.fail("Expected a Chunk")
+      assert.deepStrictEqual(Chunk.toArray(decoded), ["a"])
     })
   ])
 
@@ -523,11 +522,11 @@ describe("Codegen.Module.addSchemas", () => {
       const part = Schema.Literals(["a", "b"])
       const document = generate(Schema.TemplateLiteral(Array.from({ length: 20 }, () => part)))
       // Deliberately avoid asking tsc to expand a million-member union.
-      Assert.strictEquals(
+      assert.strictEqual(
         declaration(document, "TestRoot0")[0],
         "export type TestRoot0 = " + template(Array.from({ length: 20 }, () => "\"a\" | \"b\""))
       )
-      Assert.lessThan(declaration(document, "TestRoot0")[0].length, 500)
+      assert.isBelow(declaration(document, "TestRoot0")[0].length, 500)
     })
   })
 
@@ -556,7 +555,7 @@ describe("Codegen.Module.addSchemas", () => {
         )
         await withGeneratedModule<Generated>(source, ({ TestRoot0 }) => {
           assertSamples(TestRoot0, { accepts, rejects })
-          Assert.strictEquals(Schema.resolveAnnotations(TestRoot0)?.description, "enum")
+          assert.strictEqual(Schema.resolveAnnotations(TestRoot0)?.description, "enum")
         })
       })
     }
@@ -572,17 +571,17 @@ describe("Codegen.Module.addSchemas", () => {
           const source = document.print()
           register("symbol " + (Symbol.keyFor(symbol) ?? "local " + symbol.description), source)
           await withGeneratedModule<Record<string, unknown>>(source, (module) => {
-            Assert.strictEquals(
+            assert.strictEqual(
               Schema.resolveAnnotations(module.TestRoot0 as Schema.Codec<unknown>)?.description,
               "symbol"
             )
             const value = symbolValue(module.TestRoot0 as Schema.Codec<unknown>)
             const propertySchema = module.TestRoot1 as Schema.Codec<unknown>
-            Assert.strictEquals(propertySchema.ast._tag, "Objects")
-            if (propertySchema.ast._tag !== "Objects") return Assert.fail("Expected an object schema")
+            assert.strictEqual(propertySchema.ast._tag, "Objects")
+            if (propertySchema.ast._tag !== "Objects") return assert.fail("Expected an object schema")
             const key = propertySchema.ast.propertySignatures[0].name
-            Assert.strictEquals(value.description, symbol.description)
-            Assert.strictEquals(Symbol.keyFor(value), Symbol.keyFor(symbol))
+            assert.strictEqual(value.description, symbol.description)
+            assert.strictEqual(Symbol.keyFor(value), Symbol.keyFor(symbol))
             assertSamples(module.TestRoot0 as Schema.Codec<unknown>, {
               accepts: [value],
               rejects: [Symbol(symbol.description)]
@@ -592,7 +591,7 @@ describe("Codegen.Module.addSchemas", () => {
               rejects: [{}, { [key]: 1 }]
             })
             // The same source symbol denotes the same key and literal in both roots.
-            Assert.strictEquals(key, value)
+            assert.strictEqual(key, value)
           })
         }
       )
@@ -608,7 +607,7 @@ describe("Codegen.Module.addSchemas", () => {
       await withGeneratedModule<Record<string, unknown>>(source, (module) => {
         const first = symbolValue(module.TestRoot0 as Schema.Codec<unknown>)
         const second = symbolValue(module.TestRoot1 as Schema.Codec<unknown>)
-        Assert.notStrictEquals(first, second)
+        assert.notStrictEqual(first, second)
         assertSamples(module.TestRoot0 as Schema.Codec<unknown>, { accepts: [first], rejects: [second] })
         assertSamples(module.TestRoot1 as Schema.Codec<unknown>, { accepts: [second], rejects: [first] })
       })
@@ -618,7 +617,7 @@ describe("Codegen.Module.addSchemas", () => {
       const names = ["a-b", "a_b", "A_b", "Schema", ""]
       const schemas = names.map((identifier, i) => Schema.Literal(i).annotate({ identifier }))
       const document = generate(schemas[0], ...schemas.slice(1))
-      Assert.strictEquals((referenceNames(document)).length, schemas.length)
+      assert.lengthOf(referenceNames(document), schemas.length)
       const source = document.print()
       register("colliding identifiers", source, ["0", "1", "2", "3", "4"])
       await withGeneratedModule<Generated>(source, (module) => {
@@ -687,7 +686,7 @@ describe("Codegen.Module.addSchemas", () => {
         }
       })
       const source = generate(schema).print()
-      Assert.strictEquals(calls, 1)
+      assert.strictEqual(calls, 1)
       register("predefined Schema import", source, ["Option.Option<string>"])
       await withGeneratedModule<Generated>(source, ({ TestRoot0 }) => {
         assertSamples(TestRoot0, { accepts: [Option.some("a")], rejects: [Option.some(1)] })
@@ -735,15 +734,15 @@ describe("Codegen.Module.addSchemas", () => {
           }
         }]
       })
-      Assert.strictEquals(calls.length, 1)
+      assert.lengthOf(calls, 1)
       const name = referenceNames(document)[0]
-      Assert.strictEquals(name, "Box")
-      Assert.strictEquals(unaffectedCalls, 1)
+      assert.strictEqual(name, "Box")
+      assert.strictEqual(unaffectedCalls, 1)
       const source = document.print()
       register("named import collision", source, ["import(\"effect/Option\").Option<string>", "string"])
       await withGeneratedModule<Generated>(source, ({ TestRoot0, TestRoot1 }) => {
         assertSamples(TestRoot0, { accepts: [Option.some("a")], rejects: [Option.some(1)] })
-        Assert.strictEquals(Schema.resolveAnnotations(TestRoot0)?.description, "Box")
+        assert.strictEqual(Schema.resolveAnnotations(TestRoot0)?.description, "Box")
         assertSamples(TestRoot1, { accepts: ["a"], rejects: [1] })
       })
     })
@@ -837,13 +836,13 @@ describe("Codegen.Module.addSchemas", () => {
           }
         }]
       })
-      Assert.strictEquals(referenceNames(document)[0], "Library")
+      assert.strictEqual(referenceNames(document)[0], "Library")
       const source = document.print()
       register("callback-local imports", source, ["import(\"effect/Option\").Option<string>", "number"])
       await withGeneratedModule<Generated>(source, ({ TestRoot0, TestRoot1 }) => {
         assertSamples(TestRoot0, { accepts: [Option.some("a")], rejects: [Option.some(1)] })
         assertSamples(TestRoot1, { accepts: [1], rejects: ["a"] })
-        Assert.strictEquals(Schema.resolveAnnotations(TestRoot0)?.description, "Library.Option")
+        assert.strictEqual(Schema.resolveAnnotations(TestRoot0)?.description, "Library.Option")
       })
     })
 
@@ -858,7 +857,7 @@ describe("Codegen.Module.addSchemas", () => {
       register("global name collisions", source, ["globalThis.ReadonlyArray<number>"])
       await withGeneratedModule<Generated>(source, ({ TestRoot0 }) => {
         assertSamples(TestRoot0, { accepts: [[1, 2]], rejects: [["a"]] })
-        Assert.equals(Schema.resolveAnnotations(TestRoot0)?.examples, [[NaN, Infinity]])
+        assert.deepStrictEqual(Schema.resolveAnnotations(TestRoot0)?.examples, [[NaN, Infinity]])
       })
     })
 
@@ -898,7 +897,7 @@ describe("Codegen.Module.addSchemas", () => {
       const Named = Schema.Option(Schema.String).annotate({ identifier: "Named" })
       const document = generate(Named, Schema.Array(Named), Schema.Option(Schema.Number))
       const imports = document.finalize().imports
-      Assert.sameMembers([...imports], [
+      assert.sameMembers([...imports], [
         "import * as Schema from \"effect/Schema\"",
         "import * as Option from \"effect/Option\""
       ])
@@ -942,11 +941,7 @@ describe("Codegen.Module.addSchemas", () => {
       it("self recursion with " + name, async () => {
         const document = generate(schema)
         const source = document.print()
-        Assert.strictEquals(
-          (source.match(/Schema\.suspend\(/g) ?? []).length,
-          1,
-          "Only the original suspension is emitted"
-        )
+        assert.lengthOf(source.match(/Schema\.suspend\(/g) ?? [], 1, "Only the original suspension is emitted")
         register(name, source + "\ntype Expected = { readonly a?: Expected }", ["Expected"])
         await withGeneratedModule<Generated>(source, ({ TestRoot0 }) => {
           assertSamples(TestRoot0, { accepts: [{}, { a: { a: {} } }], rejects: [{ a: { a: 1 } }] })
@@ -966,15 +961,11 @@ describe("Codegen.Module.addSchemas", () => {
       for (const references of [input.references, Object.fromEntries(Object.entries(input.references).reverse())]) {
         const document = makeModule({ ...input, references })
         const names = referenceNames(document)
-        Assert.sameMembers([...names], ["Meta", "Tree", "Forest", "A", "__proto__"])
-        Assert.lessThan(names.indexOf("Meta"), names.indexOf("Tree"))
-        Assert.lessThan(names.indexOf("Tree"), names.indexOf("Forest"))
+        assert.sameMembers([...names], ["Meta", "Tree", "Forest", "A", "__proto__"])
+        assert.isBelow(names.indexOf("Meta"), names.indexOf("Tree"))
+        assert.isBelow(names.indexOf("Tree"), names.indexOf("Forest"))
         const source = document.print()
-        Assert.strictEquals(
-          (source.match(/Schema\.suspend\(/g) ?? []).length,
-          3,
-          "Only the original suspensions are emitted"
-        )
+        assert.lengthOf(source.match(/Schema\.suspend\(/g) ?? [], 3, "Only the original suspensions are emitted")
         register(
           "mixed dependencies " + (references === input.references),
           source +
@@ -994,8 +985,8 @@ describe("Codegen.Module.addSchemas", () => {
           for (const root of [module.TestRoot2, module.TestRoot3]) {
             assertSamples(root, { accepts: [{ a: {} }], rejects: [{ a: 1 }] })
           }
-          Assert.strictEquals(module.TestRoot0, module.TestRoot4, "Repeated roots reuse the definition")
-          Assert.strictEquals(module.TestRoot1, module.Tree)
+          assert.strictEqual(module.TestRoot0, module.TestRoot4, "Repeated roots reuse the definition")
+          assert.strictEqual(module.TestRoot1, module.Tree)
         })
       }
     })
@@ -1008,13 +999,9 @@ describe("Codegen.Module.addSchemas", () => {
       const B = Schema.Struct({ a: A }).annotate({ identifier: "B" })
       for (const schemas of [[A, B], [B, A]] as const) {
         const document = generate(schemas[0], ...schemas.slice(1))
-        Assert.equals(referenceNames(document), ["A", "B"])
+        assert.deepStrictEqual(referenceNames(document), ["A", "B"])
         const source = document.print()
-        Assert.strictEquals(
-          (source.match(/Schema\.suspend\(/g) ?? []).length,
-          1,
-          "Only the original suspension is emitted"
-        )
+        assert.lengthOf(source.match(/Schema\.suspend\(/g) ?? [], 1, "Only the original suspension is emitted")
         register("mutual cycle " + (schemas[0] === A), source)
         await withGeneratedModule<Generated>(source, (module) => {
           assertSamples(module.A, {
@@ -1038,7 +1025,7 @@ describe("Codegen.Module.addSchemas", () => {
             reverse ? Object.entries(input.references).reverse() : Object.entries(input.references)
           )
         })
-        Assert.sameMembers([...referenceNames(document)], ["_0", "_1", "A", "__proto__"])
+        assert.sameMembers([...referenceNames(document)], ["_0", "_1", "A", "__proto__"])
         const source = document.print()
         register("numeric references " + reverse, source + "\ntype Nested = ReadonlyArray<Nested>", ["Nested"])
         await withGeneratedModule<Generated>(source, (module) => {
@@ -1060,12 +1047,12 @@ describe("Codegen.Module.addSchemas", () => {
         ...input,
         references: Object.fromEntries(Object.entries(input.references).reverse())
       })
-      Assert.strictEquals((referenceNames(document)).length, 4)
+      assert.lengthOf(referenceNames(document), 4)
       const order = referenceNames(document)
       for (
         const [dependency, dependent] of [["Leaf", "Left"], ["Leaf", "Right"], ["Left", "Root"], ["Right", "Root"]]
       ) {
-        Assert.lessThan(order.indexOf(dependency), order.indexOf(dependent))
+        assert.isBelow(order.indexOf(dependency), order.indexOf(dependent))
       }
       const source = document.print()
       register("diamond dependencies", source, [
@@ -1149,12 +1136,12 @@ describe("Codegen.Module.addSchemas", () => {
       ])
       const document = makeModule({ ...input, references })
       const order = referenceNames(document)
-      Assert.sameMembers(
+      assert.sameMembers(
         [...order],
         cases.flatMap((_, i) => [`Child${i}`, `Parent${i}`])
       )
       for (let i = 0; i < cases.length; i++) {
-        Assert.lessThan(
+        assert.isBelow(
           order.indexOf(`Child${i}`),
           order.indexOf(`Parent${i}`),
           `Expected Child${i} before Parent${i} (${cases[i][0]})`
@@ -1177,7 +1164,7 @@ describe("Codegen.Module.addSchemas", () => {
           representation: { id: "test/check", payload: null, schemas: [{ _tag: "Reference", $ref: "Child" }] },
           annotations: {
             toCode: ({ schemas }: SchemaRepresentation.Generation.CheckInput) => {
-              Assert.strictEquals(schemas.length, 1)
+              assert.lengthOf(schemas, 1)
               return { runtime: "Schema.makeFilter(Schema.is(" + schemas[0].runtime + "))" }
             }
           }
@@ -1189,7 +1176,7 @@ describe("Codegen.Module.addSchemas", () => {
             Child: { _tag: "String", checks: [] }
           }
         })
-        Assert.equals(referenceNames(document), ["Child", "Parent"])
+        assert.deepStrictEqual(referenceNames(document), ["Child", "Parent"])
         const source = document.print()
         register("check dependency " + group, source)
         await withGeneratedModule<Generated>(
@@ -1263,7 +1250,7 @@ describe("Codegen.Module.addSchemas", () => {
         // The live AST exposes placement and all serializable annotations; this
         // catches dropped "expected" metadata without depending on printed syntax.
         for (let i = 0; i < schemas.length; i++) {
-          Assert.equals(
+          assert.deepStrictEqual(
             SchemaRepresentation.toJson(Schema.toRepresentation(module["TestRoot" + i])),
             SchemaRepresentation.toJson(Schema.toRepresentation(schemas[i]))
           )
@@ -1282,7 +1269,7 @@ describe("Codegen.Module.addSchemas", () => {
       ] as const
     ) {
       it("reports missing callback for " + name, () => {
-        Assert.includes(Assert.throws(() => generate(schema), Error).message, "Missing toCode callback\n  at " + path)
+        assert.throws(() => generate(schema), "Missing toCode callback\n  at " + path)
       })
     }
   })

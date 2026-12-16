@@ -1,6 +1,5 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Cause, Effect, Schema } from "effect"
-import { Assert } from "effect/testing"
 import { Component, UiSchema } from "effect/ui"
 import { Locator, Scene, Story } from "effect/ui/testing"
 
@@ -102,7 +101,7 @@ const Settings = Component.define({
 describe("Story with bound children", () => {
   it("records what children binds and checks entries, keys and props with expectBound", () => {
     const s = Story.start(Settings, {})
-    Assert.equals(s.bound, [
+    assert.deepStrictEqual(s.bound, [
       { name: "profile", child: "Profile", key: "form", path: "/Settings/Profile[form]", props: { label: "profile" } },
       { name: "rows", child: "Row", key: "a", path: "/Settings/Row[a]", props: { id: "a" } }
     ])
@@ -110,18 +109,18 @@ describe("Story with bound children", () => {
       .send(Msg.Preview({ on: true }))
       .send(Msg.Open({ id: "b" }))
       .expectBound({ profile: {}, preview: { key: "" }, rows: ["a", { key: "b", props: { id: "b" } }] })
-    Assert.equals(s.current.bound().map(({ path }) => path), [
+    assert.deepStrictEqual(s.current.bound().map(({ path }) => path), [
       "/Settings/Profile[form]",
       "/Settings/Preview[]",
       "/Settings/Row[a]",
       "/Settings/Row[b]"
     ])
-    Assert.includes(
-      Assert.throws(() => s.expectBound({ profile: { props: { label: "billing" } }, rows: ["b", "a"] }), Error).message,
+    assert.throws(
+      () => s.expectBound({ profile: { props: { label: "billing" } }, rows: ["b", "a"] }),
       `Story.expectBound: profile has other props, preview is bound, rows is bound at keys ["a","b"], not ["b","a"]; bound: profile: Profile[form] {"label":"profile"}, preview: Preview[] {}, rows: Row[a] {"id":"a"}, rows: Row[b] {"id":"b"}`
     )
-    Assert.match(
-      Assert.throws(() => s.expectBound({ profile: ["form"], preview: {}, rows: {}, gone: {} }), Error).message,
+    assert.throws(
+      () => s.expectBound({ profile: ["form"], preview: {}, rows: {}, gone: {} }),
       /profile is a child entry, not a childMany one, rows is a childMany entry: list its keys, gone isn't bound/
     )
   })
@@ -133,14 +132,14 @@ describe("Story with bound children", () => {
       .childFailure(Profile, "form", Cause.fail("boom"))
       .childFailure(Row, "a", Cause.fail("boom"))
       .childEmit(Row, "a", RowEvents.Removed())
-    Assert.equals(s.model.log, ["saved x@billing", "failed"])
-    Assert.equals(s.model.ids, [])
-    Assert.includes(
-      Assert.throws(() => s.childEmit(Row, "a", RowEvents.Removed()), Error).message,
+    assert.deepStrictEqual(s.model.log, ["saved x@billing", "failed"])
+    assert.deepStrictEqual(s.model.ids, [])
+    assert.throws(
+      () => s.childEmit(Row, "a", RowEvents.Removed()),
       `Story.childEmit: /Settings binds no child Row with key "a"; bound: Profile[form]`
     )
-    Assert.match(
-      Assert.throws(() => s.childEmit(Profile, ProfileEvents.Saved({ text: "x" })), Error).message,
+    assert.throws(
+      () => s.childEmit(Profile, ProfileEvents.Saved({ text: "x" })),
       /binds no child Profile without a key/
     )
   })
@@ -152,7 +151,7 @@ describe("Story with bound children", () => {
       message: Schema.Never,
       children: () => ({ one: Component.child(Preview, {}), two: Component.child(Preview, {}) })
     }).make({ init: () => null, update: ($) => $.model, view: (h) => h.children.one() })
-    Assert.includes(Assert.throws(() => Story.start(Twice, {}).bound, Error).message, "/Twice binds Preview[] twice")
+    assert.throws(() => Story.start(Twice, {}).bound, "/Twice binds Preview[] twice")
   })
 })
 
@@ -167,8 +166,8 @@ describe("Scene with bound children", () => {
         .expect(Locator.text("profile:profile")).toBeAbsent()
         .childEmit(Profile, "form", ProfileEvents.Saved({ text: "y" }))
         .expect(Locator.text("log:saved x@profile|saved y@billing")).toExist()
-      Assert.match(
-        Assert.throws(() => s.childEmit(Row, "a", RowEvents.Removed()), Error).message,
+      assert.throws(
+        () => s.childEmit(Row, "a", RowEvents.Removed()),
         /Scene\.childEmit: no child Row with key "a"; children: Profile\[form\]/
       )
     }))
@@ -180,6 +179,6 @@ describe("Scene with bound children", () => {
       .expect(Locator.text("log:failed")).toExist()
       .click("toggle")
     s.expect(Locator.text("profile failed")).toExist()
-    Assert.isUndefined(s.query(Locator.text("profile:profile")))
+    assert.isUndefined(s.query(Locator.text("profile:profile")))
   })
 })

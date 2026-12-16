@@ -1,9 +1,9 @@
 import { OpenAiClient, OpenAiWorkloadIdentity } from "@effect/ai-openai"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Layer, Redacted, Stream } from "effect"
 import { HttpClient, type HttpClientRequest, HttpClientResponse } from "effect/http"
 import * as Socket from "effect/socket/Socket"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 import { WS } from "vitest-websocket-mock"
 
 const IDENTITY_TOKEN = "identity.token.signature"
@@ -23,16 +23,16 @@ describe("OpenAiWorkloadIdentity", () => {
       yield* client.get(API_URL)
 
       const [exchange, request] = http.requests
-      Assert.strictEquals(exchange.url, TOKEN_URL)
-      Assert.isUndefined(exchange.headers.authorization)
-      Assert.equals(bodyJson(exchange), {
+      assert.strictEqual(exchange.url, TOKEN_URL)
+      assert.isUndefined(exchange.headers.authorization)
+      assert.deepStrictEqual(bodyJson(exchange), {
         grant_type: "urn:ietf:params:oauth:grant-type:token-exchange",
         subject_token: IDENTITY_TOKEN,
         subject_token_type: "urn:ietf:params:oauth:token-type:id_token",
         identity_provider_id: "idp_1",
         service_account_id: "sa_1"
       })
-      Assert.strictEquals(request.headers.authorization, "Bearer access-1")
+      assert.strictEqual(request.headers.authorization, "Bearer access-1")
     }))
 
   it.effect("maps a rejected exchange to an AiError without the identity token", () =>
@@ -49,8 +49,8 @@ describe("OpenAiWorkloadIdentity", () => {
 
       const error = yield* Effect.flip(client.createResponse({ model: "gpt-4o", input: "test" }))
 
-      Assert.strictEquals(error.reason._tag, "AuthenticationError")
-      Assert.includes(error.message, "Authentication failed for <redacted>")
+      assert.strictEqual(error.reason._tag, "AuthenticationError")
+      assert.include(error.message, "Authentication failed for <redacted>")
     }))
 
   describe("WebSocket mode", () => {
@@ -77,7 +77,7 @@ describe("OpenAiWorkloadIdentity", () => {
           yield* failedTurn
         }).pipe(OpenAiClient.withWebSocketMode, provideClient(http, apiUrl), recordConnections(connections))
 
-        Assert.equals(connections, ["Bearer access-1", "Bearer access-2"])
+        assert.deepStrictEqual(connections, ["Bearer access-1", "Bearer access-2"])
       }))
 
     it.effect("fails the stream with an AiError when the exchange fails, and connects once it succeeds", () =>
@@ -93,14 +93,14 @@ describe("OpenAiWorkloadIdentity", () => {
         yield* Effect.gen(function*() {
           const client = yield* OpenAiClient.OpenAiClient
           const error = yield* Effect.flip(client.createResponseStream({ model: "gpt-4o", input: "test" }))
-          Assert.strictEquals(error.reason._tag, "AuthenticationError")
+          assert.strictEqual(error.reason._tag, "AuthenticationError")
 
           rejected = false
           const [, stream] = yield* client.createResponseStream({ model: "gpt-4o", input: "test" })
           yield* Effect.all([Stream.runDrain(stream), reply(server, completedEvent)], { concurrency: "unbounded" })
         }).pipe(OpenAiClient.withWebSocketMode, provideClient(http, apiUrl), recordConnections(connections))
 
-        Assert.equals(connections, ["Bearer access-3"])
+        assert.deepStrictEqual(connections, ["Bearer access-3"])
       }))
 
     it.effect("keeps using a connected socket after the access token expires", () =>
@@ -123,8 +123,8 @@ describe("OpenAiWorkloadIdentity", () => {
           yield* turn
         }).pipe(OpenAiClient.withWebSocketMode, provideClient(http, apiUrl), recordConnections(connections))
 
-        Assert.equals(connections, ["Bearer access-1"])
-        Assert.strictEquals(http.requests.length, 1)
+        assert.deepStrictEqual(connections, ["Bearer access-1"])
+        assert.lengthOf(http.requests, 1)
       }))
   })
 })

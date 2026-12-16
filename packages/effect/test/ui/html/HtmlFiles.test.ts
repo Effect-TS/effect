@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
-import { describe, expect, it } from "@effect/vitest"
+import { assert, describe, expect, it } from "@effect/vitest"
 import { Effect, Fiber, Layer, Schema } from "effect"
-import { Assert } from "effect/testing"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html, HtmlCommand, HtmlFiles } from "effect/ui/html"
 import { TestFiles } from "effect/ui/html/testing"
@@ -56,26 +55,26 @@ describe("HtmlFiles", { concurrent: false }, () => {
         new Uint8Array([0x68, 0xc3]),
         new Uint8Array([0xa9, 0x21])
       ]
-      Assert.equals(
+      assert.deepStrictEqual(
         yield* HtmlFiles.readAsBytes(new Chunked(chunks)),
         new Uint8Array([0x68, 0xc3, 0xa9, 0x21])
       )
-      Assert.strictEquals(
+      assert.strictEqual(
         yield* HtmlFiles.readAsText(new Chunked(chunks)),
         "hé!"
       )
-      Assert.strictEquals(
+      assert.strictEqual(
         yield* HtmlFiles.readAsText(
           new Blob([new Uint8Array([0xe9])]),
           "latin1"
         ),
         "é"
       )
-      Assert.strictEquals(
+      assert.strictEqual(
         yield* HtmlFiles.readAsDataUrl(new Blob(["hi"])),
         "data:application/octet-stream;base64,aGk="
       )
-      Assert.strictEquals(
+      assert.strictEqual(
         yield* HtmlFiles.readAsDataUrl(
           new Blob(["hi"], { type: "text/plain" })
         ),
@@ -91,8 +90,8 @@ describe("HtmlFiles", { concurrent: false }, () => {
         }
       }
       const error = yield* Effect.flip(HtmlFiles.readAsText(new Changed()))
-      Assert.strictEquals(error._tag, "FileReadError")
-      Assert.strictEquals(error.cause, cause)
+      assert.strictEqual(error._tag, "FileReadError")
+      assert.strictEqual(error.cause, cause)
     }))
 
   it.effect("BrowserHost's pick opens a detached file input and reports a choice, a dismissal and a refusal", () =>
@@ -113,15 +112,16 @@ describe("HtmlFiles", { concurrent: false }, () => {
       })
       yield* tick
       const [input] = picker.opened
-      Assert.equals([
+      expect([
         input.type,
         input.accept,
         input.multiple,
         input.getAttribute("capture"),
         input.isConnected
-      ], ["file", "image/*,.pdf", true, "environment", false])
+      ])
+        .toEqual(["file", "image/*,.pdf", true, "environment", false])
       choose(input, [file])
-      Assert.equals(yield* Fiber.join(chosen), {
+      assert.deepStrictEqual(yield* Fiber.join(chosen), {
         opened: true,
         files: [file]
       })
@@ -129,13 +129,13 @@ describe("HtmlFiles", { concurrent: false }, () => {
       const dismissed = yield* pick({})
       yield* tick
       picker.opened[1].dispatchEvent(new Event("cancel"))
-      Assert.equals(yield* Fiber.join(dismissed), {
+      assert.deepStrictEqual(yield* Fiber.join(dismissed), {
         opened: true,
         files: []
       })
 
       picker.refuse = true
-      Assert.equals(yield* Fiber.join(yield* pick({})), {
+      assert.deepStrictEqual(yield* Fiber.join(yield* pick({})), {
         opened: false,
         files: []
       })
@@ -179,17 +179,17 @@ describe("HtmlFiles", { concurrent: false }, () => {
       root.send(Message.PressedOpen())
       yield* tick
       const input = app.querySelector("input")!
-      Assert.equals(picker.opened, [input])
+      expect(picker.opened).toEqual([input])
       choose(input, [new File(["hi"], "notes.txt")])
       picker.refuse = true
       root.send(Message.PressedOpen())
       yield* tick
-      Assert.equals(root.model(), [
+      expect(root.model()).toEqual([
         "found true, opened true",
         "chose notes.txt",
         "found true, opened false"
       ])
-      Assert.strictEquals(input.files!.length, 0)
+      expect(input.files!.length).toBe(0)
     }).pipe(Effect.scoped))
 
   it.effect("without showPicker, HtmlCommand.showPicker falls back to click only on an enabled file input and never submits a form", () =>
@@ -240,12 +240,12 @@ describe("HtmlFiles", { concurrent: false }, () => {
       root.send(Message.OpenFile())
       root.send(Message.OpenLocked())
       yield* tick
-      Assert.equals(root.model(), [
+      expect(root.model()).toEqual([
         "found true, opened false",
         "found true, opened true",
         "found true, opened false"
       ])
-      Assert.strictEquals(fileClicks, 1)
+      expect(fileClicks).toBe(1)
     }).pipe(Effect.scoped))
 
   it.effect("BrowserHost's download clicks a detached anchor named after the file and revokes its URL later", () =>
@@ -265,13 +265,14 @@ describe("HtmlFiles", { concurrent: false }, () => {
       yield* HtmlFiles.download(new File(["{}"], "backup.json")).pipe(
         Effect.provide(context)
       )
-      Assert.strictEquals(click.mock.calls.length, 1)
+      assert.strictEqual(click.mock.calls.length, 1)
       const anchor = click.mock.contexts[0] as HTMLAnchorElement
-      Assert.equals([
+      expect([
         anchor.isConnected,
         anchor.download,
         anchor.href.startsWith("blob:")
-      ], [false, "backup.json", true])
+      ])
+        .toEqual([false, "backup.json", true])
       expect(revoke).not.toHaveBeenCalled()
       vi.runAllTimers()
       expect(revoke).toHaveBeenCalledWith(anchor.href)
@@ -283,6 +284,6 @@ describe("HtmlFiles", { concurrent: false }, () => {
         type: "application/json"
       })
       yield* HtmlFiles.download(file)
-      Assert.equals(yield* TestFiles.downloads, [file])
+      assert.deepStrictEqual(yield* TestFiles.downloads, [file])
     }).pipe(Effect.provide(TestFiles.layer)))
 })

@@ -1,9 +1,8 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { type Cause, Deferred, Effect, Exit, Fiber, Option, Queue, Schema, Scope, Stream, Tracer } from "effect"
 import { Entity, ShardingConfig } from "effect/cluster"
 import { CurrentActivationScope } from "effect/cluster/internal/entityActivation"
 import { Rpc } from "effect/rpc"
-import { Assert } from "effect/testing"
 import { CallerId, ContextBleedEntity, ContextBleedLayer, TestEntity, TestEntityLayer, User } from "./TestEntity.ts"
 
 const StreamEntity = Entity.make("StreamEntity", [
@@ -34,7 +33,7 @@ const withCapturedSpans = <A, E, R>(f: (spans: ReadonlyArray<Tracer.NativeSpan>)
 
 const findSpan = (spans: ReadonlyArray<Tracer.NativeSpan>, name: string, kind?: Tracer.SpanKind) => {
   const span = spans.find((s) => s.name === name && (kind === undefined || s.kind === kind))
-  Assert.defined(span)
+  assert.isDefined(span)
   return span
 }
 
@@ -94,7 +93,7 @@ describe.concurrent("Entity", () => {
         const layer = entity.toLayer(Effect.gen(function*() {
           const address = yield* Entity.CurrentAddress
           const activation = yield* Effect.serviceOption(CurrentActivationScope)
-          Assert.ok(Option.isSome(activation), "makeTestClient must provide the entity activation scope")
+          assert(Option.isSome(activation), "makeTestClient must provide the entity activation scope")
           activations.push(activation.value)
           yield* Scope.addFinalizer(activation.value, Effect.sync(() => closed.push(address.entityId)))
           return { Read: () => Effect.succeed(address.entityId) }
@@ -103,13 +102,13 @@ describe.concurrent("Entity", () => {
           const makeClient = yield* Entity.makeTestClient(entity, layer)
           const first = yield* makeClient("one")
           const second = yield* makeClient("two")
-          Assert.strictEquals(yield* first.Read(), "one")
-          Assert.strictEquals(yield* second.Read(), "two")
-          Assert.strictEquals(activations.length, 2)
-          Assert.notStrictEquals(activations[0], activations[1])
-          Assert.equals(closed, [])
+          assert.strictEqual(yield* first.Read(), "one")
+          assert.strictEqual(yield* second.Read(), "two")
+          assert.strictEqual(activations.length, 2)
+          assert.notStrictEqual(activations[0], activations[1])
+          assert.deepStrictEqual(closed, [])
         }))
-        Assert.equals(closed.sort(), ["one", "two"])
+        assert.deepStrictEqual(closed.sort(), ["one", "two"])
       }).pipe(Effect.provide(TestShardingConfig)))
 
     it.effect("creates an in-memory client for an entity layer", () =>
@@ -117,7 +116,7 @@ describe.concurrent("Entity", () => {
         const makeClient = yield* Entity.makeTestClient(TestEntity, TestEntityLayer)
         const client = yield* makeClient("123")
         const user = yield* client.GetUser({ id: 1 })
-        Assert.equals(user, new User({ id: 1, name: "User 1" }))
+        assert.deepEqual(user, new User({ id: 1, name: "User 1" }))
       }).pipe(Effect.provide(TestShardingConfig)))
 
     it.effect("does not freeze the acquiring fiber's context into the entity server", () =>
@@ -127,7 +126,7 @@ describe.concurrent("Entity", () => {
         const client = yield* makeClient("1").pipe(Effect.provideService(CallerId, "A"))
 
         const observed = yield* client.ReadCaller()
-        Assert.strictEquals(observed, "none")
+        assert.strictEqual(observed, "none")
       }).pipe(Effect.provide(TestShardingConfig)))
 
     for (const flag of [true, false, undefined]) {
@@ -135,8 +134,8 @@ describe.concurrent("Entity", () => {
       it.live(`isolates defects when disableFatalDefects is ${label}`, () =>
         Effect.gen(function*() {
           const actual = yield* observeFatalDefect(flag, true)
-          Assert.equals(actual.badExit, snapshot(Exit.die("fixture defect")), "Bad preserves the original defect")
-          Assert.equals(
+          assert.deepEqual(actual.badExit, snapshot(Exit.die("fixture defect")), "Bad preserves the original defect")
+          assert.deepEqual(
             actual.goodExit,
             snapshot(flag === true ? Exit.succeed(42) : Exit.die("fixture defect")),
             "Hold isolation follows the registered flag"
@@ -146,16 +145,16 @@ describe.concurrent("Entity", () => {
       it.live(`keeps typed failures request-local when disableFatalDefects is ${label}`, () =>
         Effect.gen(function*() {
           const actual = yield* observeFatalDefect(flag, false)
-          Assert.equals(actual.badExit, snapshot(Exit.fail("typed failure")))
-          Assert.equals(actual.goodExit, snapshot(Exit.succeed(42)))
+          assert.deepEqual(actual.badExit, snapshot(Exit.fail("typed failure")))
+          assert.deepEqual(actual.goodExit, snapshot(Exit.succeed(42)))
         }))
     }
 
     it.live("does not send fatal defects across entity IDs", () =>
       Effect.gen(function*() {
         const actual = yield* observeFatalDefect(false, true, true)
-        Assert.equals(actual.badExit, snapshot(Exit.die("fixture defect")))
-        Assert.equals(actual.goodExit, snapshot(Exit.succeed(42)))
+        assert.deepEqual(actual.badExit, snapshot(Exit.die("fixture defect")))
+        assert.deepEqual(actual.goodExit, snapshot(Exit.succeed(42)))
       }))
   })
 
@@ -178,7 +177,7 @@ describe.concurrent("Entity", () => {
           Stream.take(3),
           Stream.runForEach((n) => Effect.sync(() => results.push(n)))
         )
-        Assert.equals(results, [1, 2, 3])
+        assert.deepEqual(results, [1, 2, 3])
       }).pipe(Effect.provide(TestShardingConfig)))
 
     it.effect("replies to a streaming RPC with a Dequeue", () =>
@@ -204,7 +203,7 @@ describe.concurrent("Entity", () => {
           Stream.take(3),
           Stream.runForEach((n) => Effect.sync(() => results.push(n)))
         )
-        Assert.equals(results, [1, 2, 3])
+        assert.deepEqual(results, [1, 2, 3])
       }).pipe(Effect.provide(TestShardingConfig)))
 
     it.effect("runs mailbox work under the request server span via replier.withParentSpan", () =>
@@ -233,15 +232,15 @@ describe.concurrent("Entity", () => {
           )
 
           const unaryClient = yield* (yield* Entity.makeTestClient(UnaryEntity, unaryLayer))("cart-1")
-          Assert.strictEquals(yield* unaryClient.AddItem(), "ok")
+          assert.strictEqual(yield* unaryClient.AddItem(), "ok")
           const streamClient = yield* (yield* Entity.makeTestClient(StreamEntity, streamLayer))("cart-1")
-          Assert.equals(yield* Stream.runCollect(streamClient.Watch()), [1])
+          assert.deepEqual(yield* Stream.runCollect(streamClient.Watch()), [1])
 
-          Assert.strictEquals(
+          assert.strictEqual(
             parentSpanId(findSpan(spans, "check stock")),
             findSpan(spans, "UnaryEntity/AddItem", "server").spanId
           )
-          Assert.strictEquals(
+          assert.strictEqual(
             parentSpanId(findSpan(spans, "emit chunk")),
             findSpan(spans, "StreamEntity/Watch", "server").spanId
           )
@@ -268,10 +267,10 @@ describe.concurrent("Entity", () => {
           )
 
           const client = yield* (yield* Entity.makeTestClient(UntracedEntity, layer))("entity-1")
-          Assert.strictEquals(yield* client.Untraced(), "done")
+          assert.strictEqual(yield* client.Untraced(), "done")
 
-          Assert.isUndefined(spans.find((s) => s.kind === "server"))
-          Assert.strictEquals(parentSpanId(findSpan(spans, "untraced work")), findSpan(spans, "mailbox").spanId)
+          assert.isUndefined(spans.find((s) => s.kind === "server"))
+          assert.strictEqual(parentSpanId(findSpan(spans, "untraced work")), findSpan(spans, "mailbox").spanId)
         })
       ).pipe(Effect.provide(TestShardingConfig)))
   })

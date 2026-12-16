@@ -1,6 +1,5 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Exit, Fiber, Scope, TxReentrantLock } from "effect"
-import { Assert } from "effect/testing"
 
 describe("TxReentrantLock", () => {
   describe("interruption while waiting", () => {
@@ -26,11 +25,11 @@ describe("TxReentrantLock", () => {
           yield* TxReentrantLock.releaseWrite(lock)
           yield* Fiber.join(interruptor)
 
-          Assert.isTrue(interrupted, "interruption must complete before the holder releases")
-          Assert.strictEquals(writeLocks, 1)
-          Assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(waiter)))
-          Assert.strictEquals(yield* TxReentrantLock.readLocks(lock), 0)
-          Assert.strictEquals(yield* TxReentrantLock.writeLocks(lock), 0)
+          assert.isTrue(interrupted, "interruption must complete before the holder releases")
+          assert.strictEqual(writeLocks, 1)
+          assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(waiter)))
+          assert.strictEqual(yield* TxReentrantLock.readLocks(lock), 0)
+          assert.strictEqual(yield* TxReentrantLock.writeLocks(lock), 0)
         }))
     }
   })
@@ -39,11 +38,11 @@ describe("TxReentrantLock", () => {
     it.effect("make creates an unlocked lock", () =>
       Effect.tx(Effect.gen(function*() {
         const lock = yield* TxReentrantLock.make()
-        Assert.strictEquals(yield* TxReentrantLock.locked(lock), false)
-        Assert.strictEquals(yield* TxReentrantLock.readLocked(lock), false)
-        Assert.strictEquals(yield* TxReentrantLock.writeLocked(lock), false)
-        Assert.strictEquals(yield* TxReentrantLock.readLocks(lock), 0)
-        Assert.strictEquals(yield* TxReentrantLock.writeLocks(lock), 0)
+        assert.strictEqual(yield* TxReentrantLock.locked(lock), false)
+        assert.strictEqual(yield* TxReentrantLock.readLocked(lock), false)
+        assert.strictEqual(yield* TxReentrantLock.writeLocked(lock), false)
+        assert.strictEqual(yield* TxReentrantLock.readLocks(lock), 0)
+        assert.strictEqual(yield* TxReentrantLock.writeLocks(lock), 0)
       })))
   })
 
@@ -52,28 +51,28 @@ describe("TxReentrantLock", () => {
       Effect.tx(Effect.gen(function*() {
         const lock = yield* TxReentrantLock.make()
         const count = yield* TxReentrantLock.acquireRead(lock)
-        Assert.strictEquals(count, 1)
-        Assert.strictEquals(yield* TxReentrantLock.readLocked(lock), true)
-        Assert.strictEquals(yield* TxReentrantLock.readLocks(lock), 1)
+        assert.strictEqual(count, 1)
+        assert.strictEqual(yield* TxReentrantLock.readLocked(lock), true)
+        assert.strictEqual(yield* TxReentrantLock.readLocks(lock), 1)
 
         const remaining = yield* TxReentrantLock.releaseRead(lock)
-        Assert.strictEquals(remaining, 0)
-        Assert.strictEquals(yield* TxReentrantLock.readLocked(lock), false)
+        assert.strictEqual(remaining, 0)
+        assert.strictEqual(yield* TxReentrantLock.readLocked(lock), false)
       })))
 
     it.effect("multiple read acquires from same fiber are reentrant", () =>
       Effect.tx(Effect.gen(function*() {
         const lock = yield* TxReentrantLock.make()
         const c1 = yield* TxReentrantLock.acquireRead(lock)
-        Assert.strictEquals(c1, 1)
+        assert.strictEqual(c1, 1)
         const c2 = yield* TxReentrantLock.acquireRead(lock)
-        Assert.strictEquals(c2, 2)
-        Assert.strictEquals(yield* TxReentrantLock.readLocks(lock), 2)
+        assert.strictEqual(c2, 2)
+        assert.strictEqual(yield* TxReentrantLock.readLocks(lock), 2)
 
         yield* TxReentrantLock.releaseRead(lock)
-        Assert.strictEquals(yield* TxReentrantLock.readLocks(lock), 1)
+        assert.strictEqual(yield* TxReentrantLock.readLocks(lock), 1)
         yield* TxReentrantLock.releaseRead(lock)
-        Assert.strictEquals(yield* TxReentrantLock.readLocks(lock), 0)
+        assert.strictEqual(yield* TxReentrantLock.readLocks(lock), 0)
       })))
   })
 
@@ -82,28 +81,28 @@ describe("TxReentrantLock", () => {
       Effect.tx(Effect.gen(function*() {
         const lock = yield* TxReentrantLock.make()
         const count = yield* TxReentrantLock.acquireWrite(lock)
-        Assert.strictEquals(count, 1)
-        Assert.strictEquals(yield* TxReentrantLock.writeLocked(lock), true)
-        Assert.strictEquals(yield* TxReentrantLock.writeLocks(lock), 1)
+        assert.strictEqual(count, 1)
+        assert.strictEqual(yield* TxReentrantLock.writeLocked(lock), true)
+        assert.strictEqual(yield* TxReentrantLock.writeLocks(lock), 1)
 
         const remaining = yield* TxReentrantLock.releaseWrite(lock)
-        Assert.strictEquals(remaining, 0)
-        Assert.strictEquals(yield* TxReentrantLock.writeLocked(lock), false)
+        assert.strictEqual(remaining, 0)
+        assert.strictEqual(yield* TxReentrantLock.writeLocked(lock), false)
       })))
 
     it.effect("multiple write acquires from same fiber are reentrant", () =>
       Effect.tx(Effect.gen(function*() {
         const lock = yield* TxReentrantLock.make()
         const c1 = yield* TxReentrantLock.acquireWrite(lock)
-        Assert.strictEquals(c1, 1)
+        assert.strictEqual(c1, 1)
         const c2 = yield* TxReentrantLock.acquireWrite(lock)
-        Assert.strictEquals(c2, 2)
-        Assert.strictEquals(yield* TxReentrantLock.writeLocks(lock), 2)
+        assert.strictEqual(c2, 2)
+        assert.strictEqual(yield* TxReentrantLock.writeLocks(lock), 2)
 
         yield* TxReentrantLock.releaseWrite(lock)
-        Assert.strictEquals(yield* TxReentrantLock.writeLocks(lock), 1)
+        assert.strictEqual(yield* TxReentrantLock.writeLocks(lock), 1)
         yield* TxReentrantLock.releaseWrite(lock)
-        Assert.strictEquals(yield* TxReentrantLock.writeLocks(lock), 0)
+        assert.strictEqual(yield* TxReentrantLock.writeLocks(lock), 0)
       })))
 
     it.effect("write lock holder can acquire read lock (reentrancy)", () =>
@@ -111,12 +110,12 @@ describe("TxReentrantLock", () => {
         const lock = yield* TxReentrantLock.make()
         yield* TxReentrantLock.acquireWrite(lock)
         const readCount = yield* TxReentrantLock.acquireRead(lock)
-        Assert.strictEquals(readCount, 1)
-        Assert.strictEquals(yield* TxReentrantLock.locked(lock), true)
+        assert.strictEqual(readCount, 1)
+        assert.strictEqual(yield* TxReentrantLock.locked(lock), true)
 
         yield* TxReentrantLock.releaseRead(lock)
         yield* TxReentrantLock.releaseWrite(lock)
-        Assert.strictEquals(yield* TxReentrantLock.locked(lock), false)
+        assert.strictEqual(yield* TxReentrantLock.locked(lock), false)
       })))
   })
 
@@ -128,11 +127,11 @@ describe("TxReentrantLock", () => {
         yield* Effect.scoped(
           Effect.gen(function*() {
             yield* TxReentrantLock.readLock(lock)
-            Assert.strictEquals(yield* Effect.tx(TxReentrantLock.readLocked(lock)), true)
+            assert.strictEqual(yield* Effect.tx(TxReentrantLock.readLocked(lock)), true)
           })
         )
 
-        Assert.strictEquals(yield* Effect.tx(TxReentrantLock.readLocked(lock)), false)
+        assert.strictEqual(yield* Effect.tx(TxReentrantLock.readLocked(lock)), false)
       }))
 
     it.effect("writeLock scoped acquires and releases", () =>
@@ -142,11 +141,11 @@ describe("TxReentrantLock", () => {
         yield* Effect.scoped(
           Effect.gen(function*() {
             yield* TxReentrantLock.writeLock(lock)
-            Assert.strictEquals(yield* Effect.tx(TxReentrantLock.writeLocked(lock)), true)
+            assert.strictEqual(yield* Effect.tx(TxReentrantLock.writeLocked(lock)), true)
           })
         )
 
-        Assert.strictEquals(yield* Effect.tx(TxReentrantLock.writeLocked(lock)), false)
+        assert.strictEqual(yield* Effect.tx(TxReentrantLock.writeLocked(lock)), false)
       }))
 
     it.effect("writeLock can be acquired reentrantly in the same scope", () =>
@@ -157,11 +156,11 @@ describe("TxReentrantLock", () => {
           Effect.gen(function*() {
             yield* TxReentrantLock.writeLock(lock)
             yield* TxReentrantLock.writeLock(lock)
-            Assert.strictEquals(yield* Effect.tx(TxReentrantLock.writeLocks(lock)), 2)
+            assert.strictEqual(yield* Effect.tx(TxReentrantLock.writeLocks(lock)), 2)
           })
         )
 
-        Assert.strictEquals(yield* Effect.tx(TxReentrantLock.writeLocked(lock)), false)
+        assert.strictEqual(yield* Effect.tx(TxReentrantLock.writeLocked(lock)), false)
       }))
   })
 
@@ -173,13 +172,13 @@ describe("TxReentrantLock", () => {
         const result = yield* TxReentrantLock.withReadLock(
           lock,
           Effect.gen(function*() {
-            Assert.strictEquals(yield* Effect.tx(TxReentrantLock.readLocked(lock)), true)
+            assert.strictEqual(yield* Effect.tx(TxReentrantLock.readLocked(lock)), true)
             return "read-result"
           })
         )
 
-        Assert.strictEquals(result, "read-result")
-        Assert.strictEquals(yield* Effect.tx(TxReentrantLock.readLocked(lock)), false)
+        assert.strictEqual(result, "read-result")
+        assert.strictEqual(yield* Effect.tx(TxReentrantLock.readLocked(lock)), false)
       }))
 
     it.effect("withWriteLock runs effect and releases", () =>
@@ -189,13 +188,13 @@ describe("TxReentrantLock", () => {
         const result = yield* TxReentrantLock.withWriteLock(
           lock,
           Effect.gen(function*() {
-            Assert.strictEquals(yield* Effect.tx(TxReentrantLock.writeLocked(lock)), true)
+            assert.strictEqual(yield* Effect.tx(TxReentrantLock.writeLocked(lock)), true)
             return "write-result"
           })
         )
 
-        Assert.strictEquals(result, "write-result")
-        Assert.strictEquals(yield* Effect.tx(TxReentrantLock.writeLocked(lock)), false)
+        assert.strictEqual(result, "write-result")
+        assert.strictEqual(yield* Effect.tx(TxReentrantLock.writeLocked(lock)), false)
       }))
 
     it.effect("withLock is alias for withWriteLock", () =>
@@ -205,13 +204,13 @@ describe("TxReentrantLock", () => {
         const result = yield* TxReentrantLock.withLock(
           lock,
           Effect.gen(function*() {
-            Assert.strictEquals(yield* Effect.tx(TxReentrantLock.writeLocked(lock)), true)
+            assert.strictEqual(yield* Effect.tx(TxReentrantLock.writeLocked(lock)), true)
             return "exclusive"
           })
         )
 
-        Assert.strictEquals(result, "exclusive")
-        Assert.strictEquals(yield* Effect.tx(TxReentrantLock.locked(lock)), false)
+        assert.strictEqual(result, "exclusive")
+        assert.strictEqual(yield* Effect.tx(TxReentrantLock.locked(lock)), false)
       }))
 
     it.effect("withReadLock releases on failure", () =>
@@ -225,8 +224,8 @@ describe("TxReentrantLock", () => {
           )
         )
 
-        Assert.isExitFailure(result)
-        Assert.strictEquals(yield* Effect.tx(TxReentrantLock.readLocked(lock)), false)
+        assert.isTrue(Exit.isFailure(result))
+        assert.strictEqual(yield* Effect.tx(TxReentrantLock.readLocked(lock)), false)
       }))
 
     it.effect("withWriteLock releases on failure", () =>
@@ -240,8 +239,8 @@ describe("TxReentrantLock", () => {
           )
         )
 
-        Assert.isExitFailure(result)
-        Assert.strictEquals(yield* Effect.tx(TxReentrantLock.writeLocked(lock)), false)
+        assert.isTrue(Exit.isFailure(result))
+        assert.strictEqual(yield* Effect.tx(TxReentrantLock.writeLocked(lock)), false)
       }))
 
     it.effect("withReadLock data-last (pipe) style", () =>
@@ -252,8 +251,8 @@ describe("TxReentrantLock", () => {
           TxReentrantLock.withReadLock(Effect.succeed("piped"))
         )
 
-        Assert.strictEquals(result, "piped")
-        Assert.strictEquals(yield* Effect.tx(TxReentrantLock.readLocked(lock)), false)
+        assert.strictEqual(result, "piped")
+        assert.strictEqual(yield* Effect.tx(TxReentrantLock.readLocked(lock)), false)
       }))
 
     it.effect("withWriteLock data-last (pipe) style", () =>
@@ -264,8 +263,8 @@ describe("TxReentrantLock", () => {
           TxReentrantLock.withWriteLock(Effect.succeed("piped-write"))
         )
 
-        Assert.strictEquals(result, "piped-write")
-        Assert.strictEquals(yield* Effect.tx(TxReentrantLock.writeLocked(lock)), false)
+        assert.strictEqual(result, "piped-write")
+        assert.strictEqual(yield* Effect.tx(TxReentrantLock.writeLocked(lock)), false)
       }))
   })
 
@@ -290,10 +289,10 @@ describe("TxReentrantLock", () => {
           Fiber.join(fiber3)
         ])
 
-        Assert.strictEquals(r1, 1)
-        Assert.strictEquals(r2, 2)
-        Assert.strictEquals(r3, 3)
-        Assert.strictEquals(yield* Effect.tx(TxReentrantLock.locked(lock)), false)
+        assert.strictEqual(r1, 1)
+        assert.strictEqual(r2, 2)
+        assert.strictEqual(r3, 3)
+        assert.strictEqual(yield* Effect.tx(TxReentrantLock.locked(lock)), false)
       }))
 
     it.effect("writer blocks other writers", () =>
@@ -317,8 +316,8 @@ describe("TxReentrantLock", () => {
         yield* Effect.tx(TxReentrantLock.releaseWrite(lock))
 
         yield* Fiber.join(fiber)
-        Assert.equals(order, ["parent-releasing", "child-wrote"])
-        Assert.strictEquals(yield* Effect.tx(TxReentrantLock.locked(lock)), false)
+        assert.deepStrictEqual(order, ["parent-releasing", "child-wrote"])
+        assert.strictEqual(yield* Effect.tx(TxReentrantLock.locked(lock)), false)
       }))
 
     it.effect("writer blocks readers from other fibers", () =>
@@ -341,8 +340,8 @@ describe("TxReentrantLock", () => {
         yield* Effect.tx(TxReentrantLock.releaseWrite(lock))
 
         yield* Fiber.join(fiber)
-        Assert.equals(order, ["parent-releasing", "child-read"])
-        Assert.strictEquals(yield* Effect.tx(TxReentrantLock.locked(lock)), false)
+        assert.deepStrictEqual(order, ["parent-releasing", "child-read"])
+        assert.strictEqual(yield* Effect.tx(TxReentrantLock.locked(lock)), false)
       }))
 
     it.effect("reader blocks writer from another fiber", () =>
@@ -365,8 +364,8 @@ describe("TxReentrantLock", () => {
         yield* Effect.tx(TxReentrantLock.releaseRead(lock))
 
         yield* Fiber.join(fiber)
-        Assert.equals(order, ["parent-releasing", "child-wrote"])
-        Assert.strictEquals(yield* Effect.tx(TxReentrantLock.locked(lock)), false)
+        assert.deepStrictEqual(order, ["parent-releasing", "child-wrote"])
+        assert.strictEqual(yield* Effect.tx(TxReentrantLock.locked(lock)), false)
       }))
   })
 
@@ -376,45 +375,45 @@ describe("TxReentrantLock", () => {
         const lock = yield* TxReentrantLock.make()
         yield* TxReentrantLock.acquireRead(lock)
         yield* TxReentrantLock.acquireRead(lock)
-        Assert.strictEquals(yield* TxReentrantLock.readLocks(lock), 2)
+        assert.strictEqual(yield* TxReentrantLock.readLocks(lock), 2)
 
         yield* TxReentrantLock.releaseRead(lock)
-        Assert.strictEquals(yield* TxReentrantLock.readLocks(lock), 1)
+        assert.strictEqual(yield* TxReentrantLock.readLocks(lock), 1)
 
         yield* TxReentrantLock.releaseRead(lock)
-        Assert.strictEquals(yield* TxReentrantLock.readLocks(lock), 0)
+        assert.strictEqual(yield* TxReentrantLock.readLocks(lock), 0)
       })))
 
     it.effect("writeLocks counts write lock depth", () =>
       Effect.tx(Effect.gen(function*() {
         const lock = yield* TxReentrantLock.make()
-        Assert.strictEquals(yield* TxReentrantLock.writeLocks(lock), 0)
+        assert.strictEqual(yield* TxReentrantLock.writeLocks(lock), 0)
 
         yield* TxReentrantLock.acquireWrite(lock)
-        Assert.strictEquals(yield* TxReentrantLock.writeLocks(lock), 1)
+        assert.strictEqual(yield* TxReentrantLock.writeLocks(lock), 1)
 
         yield* TxReentrantLock.acquireWrite(lock)
-        Assert.strictEquals(yield* TxReentrantLock.writeLocks(lock), 2)
+        assert.strictEqual(yield* TxReentrantLock.writeLocks(lock), 2)
 
         yield* TxReentrantLock.releaseWrite(lock)
         yield* TxReentrantLock.releaseWrite(lock)
-        Assert.strictEquals(yield* TxReentrantLock.writeLocks(lock), 0)
+        assert.strictEqual(yield* TxReentrantLock.writeLocks(lock), 0)
       })))
 
     it.effect("locked returns true when any lock is held", () =>
       Effect.tx(Effect.gen(function*() {
         const lock = yield* TxReentrantLock.make()
-        Assert.strictEquals(yield* TxReentrantLock.locked(lock), false)
+        assert.strictEqual(yield* TxReentrantLock.locked(lock), false)
 
         yield* TxReentrantLock.acquireRead(lock)
-        Assert.strictEquals(yield* TxReentrantLock.locked(lock), true)
+        assert.strictEqual(yield* TxReentrantLock.locked(lock), true)
         yield* TxReentrantLock.releaseRead(lock)
-        Assert.strictEquals(yield* TxReentrantLock.locked(lock), false)
+        assert.strictEqual(yield* TxReentrantLock.locked(lock), false)
 
         yield* TxReentrantLock.acquireWrite(lock)
-        Assert.strictEquals(yield* TxReentrantLock.locked(lock), true)
+        assert.strictEqual(yield* TxReentrantLock.locked(lock), true)
         yield* TxReentrantLock.releaseWrite(lock)
-        Assert.strictEquals(yield* TxReentrantLock.locked(lock), false)
+        assert.strictEqual(yield* TxReentrantLock.locked(lock), false)
       })))
   })
 
@@ -422,10 +421,10 @@ describe("TxReentrantLock", () => {
     it.effect("isTxReentrantLock identifies TxReentrantLock instances", () =>
       Effect.tx(Effect.gen(function*() {
         const lock = yield* TxReentrantLock.make()
-        Assert.isTrue(TxReentrantLock.isTxReentrantLock(lock))
-        Assert.isFalse(TxReentrantLock.isTxReentrantLock({}))
-        Assert.isFalse(TxReentrantLock.isTxReentrantLock(null))
-        Assert.isFalse(TxReentrantLock.isTxReentrantLock(undefined))
+        assert.isTrue(TxReentrantLock.isTxReentrantLock(lock))
+        assert.isFalse(TxReentrantLock.isTxReentrantLock({}))
+        assert.isFalse(TxReentrantLock.isTxReentrantLock(null))
+        assert.isFalse(TxReentrantLock.isTxReentrantLock(undefined))
       })))
   })
 
@@ -434,14 +433,14 @@ describe("TxReentrantLock", () => {
       Effect.tx(Effect.gen(function*() {
         const lock = yield* TxReentrantLock.make()
         const result = yield* TxReentrantLock.releaseRead(lock)
-        Assert.strictEquals(result, 0)
+        assert.strictEqual(result, 0)
       })))
 
     it.effect("releaseWrite without acquire returns 0", () =>
       Effect.tx(Effect.gen(function*() {
         const lock = yield* TxReentrantLock.make()
         const result = yield* TxReentrantLock.releaseWrite(lock)
-        Assert.strictEquals(result, 0)
+        assert.strictEqual(result, 0)
       })))
   })
 
@@ -455,7 +454,7 @@ describe("TxReentrantLock", () => {
       )
       yield* Fiber.join(fiber)
       yield* Scope.close(scope, Exit.void)
-      Assert.isFalse(yield* TxReentrantLock.readLocked(lock))
+      assert.isFalse(yield* TxReentrantLock.readLocked(lock))
     }))
 
   it.effect("releases a scoped write lock when another fiber closes the scope", () =>
@@ -468,6 +467,6 @@ describe("TxReentrantLock", () => {
       )
       yield* Fiber.join(fiber)
       yield* Scope.close(scope, Exit.void)
-      Assert.isFalse(yield* TxReentrantLock.writeLocked(lock))
+      assert.isFalse(yield* TxReentrantLock.writeLocked(lock))
     }))
 })

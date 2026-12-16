@@ -1,12 +1,11 @@
 import { NodeHttpServer, NodeSocket, NodeSocketServer, NodeWorker } from "@effect/platform-node"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Cause, Deferred, Effect, ErrorReporter, Exit, Fiber, Layer, Ref, Schedule, Schema, Stream } from "effect"
 import { Entity, EntityProxy, EntityProxyServer, Sharding } from "effect/cluster"
 import { HttpClient, HttpClientRequest, HttpRouter, HttpServer } from "effect/http"
 import type * as NetAddress from "effect/net/NetAddress"
 import { Rpc, RpcClient, RpcClientError, RpcGroup, RpcSerialization, RpcServer, RpcTest } from "effect/rpc"
 import { SocketServer } from "effect/socket"
-import { Assert } from "effect/testing"
 import { SharedMemory } from "effect/workers"
 import * as ChildProcess from "node:child_process"
 import { fileURLToPath } from "node:url"
@@ -63,12 +62,12 @@ describe("RpcServer", () => {
     ]
 
     const assertDie = (exit: Exit.Exit<unknown, unknown>, diagnostics: ReadonlyArray<string>) => {
-      Assert.ok(Exit.isFailure(exit))
-      Assert.strictEquals(exit.cause.reasons.length, 1)
-      Assert.strictEquals(exit.cause.reasons[0]._tag, "Die")
+      assert(Exit.isFailure(exit))
+      assert.strictEqual(exit.cause.reasons.length, 1)
+      assert.strictEqual(exit.cause.reasons[0]._tag, "Die")
       const diagnostic = String(Cause.squash(exit.cause))
       for (const expected of diagnostics) {
-        Assert.includes(diagnostic, expected)
+        assert.include(diagnostic, expected)
       }
     }
 
@@ -85,11 +84,11 @@ describe("RpcServer", () => {
         it.effect(`${name}: unknown tag ${tag} fails only its request and the client remains reusable`, () =>
           Effect.gen(function*() {
             const client = yield* RpcClient.make(clientGroup)
-            Assert.strictEquals(yield* client.Ok(), "ok")
+            assert.strictEqual(yield* client.Ok(), "ok")
             const missing = yield* Effect.exit(client[tag]())
-            Assert.strictEquals(yield* client.Ok(), "ok")
+            assert.strictEqual(yield* client.Ok(), "ok")
             if (unknownTag === undefined) {
-              Assert.equals(missing, Exit.die(`Unknown request tag: ${tag}`))
+              assert.deepStrictEqual(missing, Exit.die(`Unknown request tag: ${tag}`))
             } else {
               assertDie(missing, [unknownTag])
             }
@@ -99,9 +98,9 @@ describe("RpcServer", () => {
       it.effect(`${name}: an invalid payload fails only its request and the client remains reusable`, () =>
         Effect.gen(function*() {
           const client = yield* RpcClient.make(clientGroup)
-          Assert.strictEquals(yield* client.Ok(), "ok")
+          assert.strictEqual(yield* client.Ok(), "ok")
           const invalid = yield* Effect.exit(client.Invalid({ value: 42 }))
-          Assert.strictEquals(yield* client.Ok(), "ok")
+          assert.strictEqual(yield* client.Ok(), "ok")
           assertDie(invalid, invalidPayload)
         }).pipe(Effect.provide(ClientProtocol)))
     }
@@ -250,7 +249,7 @@ describe("RpcServer", () => {
       Effect.gen(function*() {
         const client = yield* UsersClient
         const user = yield* client.GetUser({ id: "1" })
-        Assert.equals(user, new User({ id: "1", name: "Logged in user" }))
+        assert.deepStrictEqual(user, new User({ id: "1", name: "Logged in user" }))
       }).pipe(Effect.provide(UsersClient.layerTest)))
   })
 
@@ -263,10 +262,10 @@ describe("RpcServer", () => {
           Effect.flip
         )
         const defect = Cause.squash(cause)
-        Assert.instanceOf(defect, Error)
-        Assert.strictEquals(defect.name, "CustomDefect")
-        Assert.strictEquals(defect.message, "detailed error")
-        Assert.strictEquals(defect.stack, "Error: detailed error\n  at handler.ts:1")
+        assert.instanceOf(defect, Error)
+        assert.strictEqual(defect.name, "CustomDefect")
+        assert.strictEqual(defect.message, "detailed error")
+        assert.strictEqual(defect.stack, "Error: detailed error\n  at handler.ts:1")
       }).pipe(Effect.provide(CustomDefectLayer)))
   })
 
@@ -278,9 +277,9 @@ describe("RpcServer", () => {
         const called = yield* Deferred.make<void>()
         const testClient = (entityId: string) => ({
           NoPayload: Effect.fnUntraced(function*(payload: void, options?: { readonly discard?: boolean }) {
-            Assert.strictEquals(entityId, "id")
-            Assert.strictEquals(payload, undefined)
-            Assert.strictEquals(options?.discard, true)
+            assert.strictEqual(entityId, "id")
+            assert.strictEqual(payload, undefined)
+            assert.strictEqual(options?.discard, true)
             yield* Deferred.succeed(called, undefined)
           })
         })
@@ -350,7 +349,7 @@ describe("RpcServer", () => {
     )
 
     const ticksBefore = (yield* Ref.get(received)).length
-    Assert.greaterThanOrEqualTo(ticksBefore, 2)
+    assert.isAtLeast(ticksBefore, 2)
 
     yield* failingCall
 
@@ -361,8 +360,8 @@ describe("RpcServer", () => {
 
     yield* Fiber.interrupt(tickerFiber)
 
-    Assert.isUndefined(tickerStatus, `Ticker stream must still be running after ${label}`)
-    Assert.greaterThan(ticksAfter, ticksBefore, `Ticker stream must keep emitting after ${label}`)
+    assert.isUndefined(tickerStatus, `Ticker stream must still be running after ${label}`)
+    assert.isAbove(ticksAfter, ticksBefore, `Ticker stream must keep emitting after ${label}`)
   })
 
   describe("unknown-tag isolation", () => {
@@ -393,7 +392,7 @@ describe("RpcServer", () => {
             ticker: client.Ticker(),
             failingCall: Effect.gen(function*() {
               const ghostExit = yield* client.Ghost({ value: "boo" }).pipe(Effect.exit)
-              Assert.isExitFailure(ghostExit, "Ghost call should fail with the routing miss")
+              assert.isTrue(Exit.isFailure(ghostExit), "Ghost call should fail with the routing miss")
             })
           })),
           "the unknown-tag failure"
@@ -430,9 +429,9 @@ describe("RpcServer", () => {
             failingCall: Effect.gen(function*() {
               const boomExit = yield* client.Boom().pipe(Effect.exit)
               if (!Exit.isFailure(boomExit)) {
-                return Assert.fail("Boom call must fail with the handler defect")
+                return assert.fail("Boom call must fail with the handler defect")
               }
-              Assert.includes(
+              assert.include(
                 String(Cause.squash(boomExit.cause)),
                 "boom",
                 "the caller must receive the handler defect"
@@ -490,13 +489,13 @@ describe("RpcServer", () => {
         Effect.timeoutOrElse({ duration: "2 seconds", orElse: () => Effect.die("the call stalled") }),
         Effect.exit
       )
-      Assert.ok(Exit.isFailure(exit))
+      assert(Exit.isFailure(exit))
       const error = Cause.squash(exit.cause)
       // A frame the client rejects fails as an RpcClientError carrying the serialization error.
       const reason = error instanceof RpcClientError.RpcClientError && error.reason._tag === "SocketReadError"
         ? error.reason.cause
         : error
-      Assert.includes(String(reason), "maximum size of 1024")
+      assert.include(String(reason), "maximum size of 1024")
     })
 
     it.live("a frame over the limit fails only its own call", () =>
@@ -523,7 +522,7 @@ describe("RpcServer", () => {
           Effect.provide(ErrorReporter.layer([ErrorReporter.make(({ error }) => reports.push(String(error)))]))
         )
         // The server reports the replies it could not send.
-        Assert.isTrue(reports.some((report) => report.includes("maximum size of 1024")))
+        assert.isTrue(reports.some((report) => report.includes("maximum size of 1024")))
       }), { timeout: 30_000 })
 
     it.live(
@@ -540,7 +539,7 @@ describe("RpcServer", () => {
               const echo = client.Echo({ text: "ok" }).pipe(
                 Effect.retry({ schedule: Schedule.spaced("50 millis"), times: 40 })
               )
-              Assert.strictEquals(yield* echo, "ok")
+              assert.strictEqual(yield* echo, "ok")
             }).pipe(Effect.provide(makeLayer(limits)), Effect.scoped)
           }
         }),
@@ -565,7 +564,7 @@ describe("shared memory over worker RPC", () => {
       yield* Effect.forEach([[0, 2], [2, 4]], ([from, to]) => client.Fill({ data, from, to }), {
         concurrency: "unbounded"
       })
-      Assert.equals(Array.from(data), [0, 2, 4, 6])
+      assert.deepStrictEqual(Array.from(data), [0, 2, 4, 6])
     }).pipe(Effect.provide(threads)), { timeout: 30_000 })
 
   it.live("a child process rejects a shared array instead of copying it", () =>
@@ -573,7 +572,7 @@ describe("shared memory over worker RPC", () => {
       const client = yield* RpcClient.make(Compute)
       const data = SharedMemory.make(Int32Array, 4)
       const exit = yield* Effect.exit(client.Fill({ data, from: 0, to: 4 }))
-      Assert.isTrue(Exit.isFailure(exit) && String(exit.cause).includes("Expected Int32Array in shared memory"))
-      Assert.equals(Array.from(data), [0, 0, 0, 0])
+      assert.isTrue(Exit.isFailure(exit) && String(exit.cause).includes("Expected Int32Array in shared memory"))
+      assert.deepStrictEqual(Array.from(data), [0, 0, 0, 0])
     }).pipe(Effect.provide(childProcess)), { timeout: 30_000 })
 })

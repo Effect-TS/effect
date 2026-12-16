@@ -1,5 +1,5 @@
-import { it } from "@effect/vitest"
-import { Clock, Context, Effect, Layer, Redacted, Ref, Schema } from "effect"
+import { assert, it } from "@effect/vitest"
+import { Clock, Context, Effect, Exit, Layer, Redacted, Ref, Schema } from "effect"
 import * as WebCrypto from "effect/crypto/WebCrypto"
 import * as EventGroup from "effect/eventlog/EventGroup"
 import * as EventJournal from "effect/eventlog/EventJournal"
@@ -13,7 +13,7 @@ import * as RpcClient from "effect/rpc/RpcClient"
 import type * as RpcMessage from "effect/rpc/RpcMessage"
 import * as RpcServer from "effect/rpc/RpcServer"
 import * as RpcTest from "effect/rpc/RpcTest"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 import * as RegressionTest from "./EventLogServerUnencryptedRegressionTest.ts"
 
 RegressionTest.suite("memory", EventLogServerUnencrypted.layerStorageMemory)
@@ -122,11 +122,11 @@ it.effect("indexes conflicts from the sliced history", () =>
     }).encoded
     yield* client["EventLog.WriteSingle"]({ data })
     const originAConflicts = yield* Ref.get(seenOriginA)
-    Assert.defined(originAConflicts)
-    Assert.equals(originAConflicts.map((entry) => entry.idString), [])
+    assert.isDefined(originAConflicts)
+    assert.deepStrictEqual(originAConflicts.map((entry) => entry.idString), [])
     const originBConflicts = yield* Ref.get(seenOriginB)
-    Assert.defined(originBConflicts)
-    Assert.equals(originBConflicts.map((entry) => entry.idString), [newerSameKey.idString])
+    assert.isDefined(originBConflicts)
+    assert.deepStrictEqual(originBConflicts.map((entry) => entry.idString), [newerSameKey.idString])
   }).pipe(Effect.provide(EventLogEncryption.layerSubtle)))
 
 it.effect("compactBacklog keeps forwarded entries in batch order", () =>
@@ -164,7 +164,7 @@ it.effect("compactBacklog keeps forwarded entries in batch order", () =>
 
     const fields = (remoteEntry: EventJournal.RemoteEntry) =>
       [remoteEntry.remoteSequence, remoteEntry.entry.idString, remoteEntry.entry.payload] as const
-    Assert.equals(compacted.map(fields), remoteEntries.map(fields))
+    assert.deepStrictEqual(compacted.map(fields), remoteEntries.map(fields))
   }))
 
 for (const fallback of [false, true]) {
@@ -202,7 +202,7 @@ for (const fallback of [false, true]) {
           compactors: registry.compactors
         })
 
-        Assert.strictEquals(compacted.length, fallback ? count : count - 1)
+        assert.strictEqual(compacted.length, fallback ? count : count - 1)
         let mismatches = 0
         for (let index = 0; index < compacted.length; index++) {
           if (
@@ -212,7 +212,7 @@ for (const fallback of [false, true]) {
             mismatches++
           }
         }
-        Assert.strictEquals(mismatches, 0)
+        assert.strictEqual(mismatches, 0)
       }).pipe(Effect.provide(EventLog.layerRegistry)),
     { timeout: 30_000, concurrent: false }
   )
@@ -274,16 +274,16 @@ it.effect("Authenticate retries a failed binding lookup for the same identity", 
     const error = yield* client["EventLog.Authenticate"](
       yield* authenticate({ identity, challenge: hello.challenge, remoteId: hello.remoteId })
     ).pipe(Effect.flip)
-    Assert.strictEquals(error.code, "Forbidden")
-    Assert.strictEquals(error.message, "Session auth binding lookup failed")
-    Assert.strictEquals(yield* Ref.get(bindingCalls), 1)
+    assert.strictEqual(error.code, "Forbidden")
+    assert.strictEqual(error.message, "Session auth binding lookup failed")
+    assert.strictEqual(yield* Ref.get(bindingCalls), 1)
 
     const retryHello = yield* client["EventLog.Hello"]()
     const retry = yield* client["EventLog.Authenticate"](
       yield* authenticate({ identity, challenge: retryHello.challenge, remoteId: retryHello.remoteId })
     ).pipe(Effect.exit)
-    Assert.strictEquals(yield* Ref.get(bindingCalls), 2)
-    Assert.isExitSuccess(retry)
+    assert.strictEqual(yield* Ref.get(bindingCalls), 2)
+    assert.isTrue(Exit.isSuccess(retry))
   }).pipe(Effect.provide(EventLogEncryption.layerSubtle)))
 
 it.effect("Authenticate caches successful binding lookups for the same identity", () =>
@@ -303,7 +303,7 @@ it.effect("Authenticate caches successful binding lookups for the same identity"
       yield* client["EventLog.Authenticate"](
         yield* authenticate({ identity, challenge: hello.challenge, remoteId: hello.remoteId })
       )
-      Assert.strictEquals(yield* Ref.get(bindingCalls), 1)
+      assert.strictEqual(yield* Ref.get(bindingCalls), 1)
     }
   }).pipe(Effect.provide(EventLogEncryption.layerSubtle)))
 
@@ -336,13 +336,13 @@ it.effect("Authenticate denies a first-use identity without creating a binding",
       onFailure: (error) => ({ tag: "Failed" as const, error }),
       onSuccess: () => ({ tag: "Succeeded" as const })
     }))
-    Assert.strictEquals(result.tag, "Failed")
+    assert.strictEqual(result.tag, "Failed")
     if (result.tag === "Failed") {
-      Assert.strictEquals(result.error._tag, "EventLogProtocolError")
-      Assert.strictEquals(result.error.code, "Forbidden")
+      assert.strictEqual(result.error._tag, "EventLogProtocolError")
+      assert.strictEqual(result.error.code, "Forbidden")
     }
-    Assert.equals(yield* Ref.get(policyCalls), [identity.publicKey])
-    Assert.strictEquals(yield* Ref.get(bindingCalls), 0)
+    assert.deepStrictEqual(yield* Ref.get(policyCalls), [identity.publicKey])
+    assert.strictEqual(yield* Ref.get(bindingCalls), 0)
   }).pipe(Effect.provide(EventLogEncryption.layerSubtle)))
 
 it.effect("Authenticate re-checks identity authorization on a cached binding", () =>
@@ -375,7 +375,7 @@ it.effect("Authenticate re-checks identity authorization on a cached binding", (
     yield* client["EventLog.Authenticate"](
       yield* authenticate({ identity, challenge: hello.challenge, remoteId: hello.remoteId })
     )
-    Assert.strictEquals(yield* Ref.get(bindingCalls), 1)
+    assert.strictEqual(yield* Ref.get(bindingCalls), 1)
 
     yield* Ref.set(allowed, false)
     const retryHello = yield* client["EventLog.Hello"]()
@@ -385,13 +385,13 @@ it.effect("Authenticate re-checks identity authorization on a cached binding", (
       onFailure: (error) => ({ tag: "Failed" as const, error }),
       onSuccess: () => ({ tag: "Succeeded" as const })
     }))
-    Assert.strictEquals(result.tag, "Failed")
+    assert.strictEqual(result.tag, "Failed")
     if (result.tag === "Failed") {
-      Assert.strictEquals(result.error._tag, "EventLogProtocolError")
-      Assert.strictEquals(result.error.code, "Forbidden")
+      assert.strictEqual(result.error._tag, "EventLogProtocolError")
+      assert.strictEqual(result.error.code, "Forbidden")
     }
-    Assert.equals(yield* Ref.get(policyCalls), [identity.publicKey, identity.publicKey])
-    Assert.strictEquals(yield* Ref.get(bindingCalls), 1)
+    assert.deepStrictEqual(yield* Ref.get(policyCalls), [identity.publicKey, identity.publicKey])
+    assert.strictEqual(yield* Ref.get(bindingCalls), 1)
   }).pipe(Effect.provide(EventLogEncryption.layerSubtle)))
 
 const allowAll: EventLogServerUnencrypted.EventLogServerAuthorization["Service"] = {
@@ -415,14 +415,14 @@ it.effect("Authenticate does not bind a signing key whose signature fails verifi
     const error = yield* client["EventLog.Authenticate"](
       new EventLogMessage.Authenticate({ ...request, signature: new Uint8Array(64) })
     ).pipe(Effect.flip)
-    Assert.strictEquals(error.code, "Forbidden")
-    Assert.strictEquals(yield* Ref.get(bindingCalls), 0)
+    assert.strictEqual(error.code, "Forbidden")
+    assert.strictEqual(yield* Ref.get(bindingCalls), 0)
 
     const ownerHello = yield* client["EventLog.Hello"]()
     yield* client["EventLog.Authenticate"](
       yield* authenticate({ identity: owner, challenge: ownerHello.challenge, remoteId: ownerHello.remoteId })
     )
-    Assert.strictEquals(yield* Ref.get(bindingCalls), 1)
+    assert.strictEqual(yield* Ref.get(bindingCalls), 1)
   }).pipe(Effect.provide(EventLogEncryption.layerSubtle)))
 
 it.effect("Authenticate rejects a validly signed key that differs from the identity's binding", () =>
@@ -444,7 +444,7 @@ it.effect("Authenticate rejects a validly signed key that differs from the ident
         remoteId: otherHello.remoteId
       })
     ).pipe(Effect.flip)
-    Assert.strictEquals(error.code, "Forbidden")
+    assert.strictEqual(error.code, "Forbidden")
 
     const ownerHello = yield* client["EventLog.Hello"]()
     yield* client["EventLog.Authenticate"](
@@ -489,15 +489,15 @@ it.effect("Authenticate passes the presented signing key to identity authorizati
         remoteId: hello.remoteId
       })
     ).pipe(Effect.flip)
-    Assert.strictEquals(error.code, "Forbidden")
-    Assert.strictEquals(yield* Ref.get(bindingCalls), 0)
+    assert.strictEqual(error.code, "Forbidden")
+    assert.strictEqual(yield* Ref.get(bindingCalls), 0)
 
     const ownerHello = yield* client["EventLog.Hello"]()
     yield* client["EventLog.Authenticate"](
       yield* authenticate({ identity: owner, challenge: ownerHello.challenge, remoteId: ownerHello.remoteId })
     )
-    Assert.equals(yield* Ref.get(policyCalls), [otherSigningPublicKey, ownerSigningPublicKey])
-    Assert.strictEquals(yield* Ref.get(bindingCalls), 1)
+    assert.deepStrictEqual(yield* Ref.get(policyCalls), [otherSigningPublicKey, ownerSigningPublicKey])
+    assert.strictEqual(yield* Ref.get(bindingCalls), 1)
   }).pipe(Effect.provide(EventLogEncryption.layerSubtle)))
 
 const makeConnections = Effect.gen(function*() {
@@ -535,7 +535,7 @@ it.effect("Authenticate rejects a challenge issued to a disconnected client", ()
     const result = yield* (yield* connect(1))["EventLog.Authenticate"](
       yield* authenticate({ identity, challenge: hello.challenge, remoteId: hello.remoteId })
     ).pipe(Effect.catch((error) => Effect.succeed(error.message)))
-    Assert.strictEquals(result, "Session auth challenge has expired")
+    assert.strictEqual(result, "Session auth challenge has expired")
   }).pipe(Effect.provide(EventLogEncryption.layerSubtle)))
 
 it.effect("Authenticate rejects a challenge older than its time to live", () =>
@@ -549,7 +549,7 @@ it.effect("Authenticate rejects a challenge older than its time to live", () =>
     const result = yield* client["EventLog.Authenticate"](
       yield* authenticate({ identity, challenge: hello.challenge, remoteId: hello.remoteId })
     ).pipe(Effect.catch((error) => Effect.succeed(error.message)))
-    Assert.strictEquals(result, "Session auth challenge has expired")
+    assert.strictEqual(result, "Session auth challenge has expired")
   }).pipe(Effect.provide(EventLogEncryption.layerSubtle)))
 
 it.effect("Authenticate accepts the challenge from an earlier overlapping Hello", () =>
@@ -598,7 +598,7 @@ it.effect("Hello measures a challenge's time to live from after it was generated
       const identity = yield* EventLog.makeIdentity
       advanceOnNextDraw = true
       const hello = yield* client["EventLog.Hello"]()
-      Assert.isFalse(advanceOnNextDraw)
+      assert.isFalse(advanceOnNextDraw)
 
       yield* client["EventLog.Authenticate"](
         yield* authenticate({ identity, challenge: hello.challenge, remoteId: hello.remoteId })

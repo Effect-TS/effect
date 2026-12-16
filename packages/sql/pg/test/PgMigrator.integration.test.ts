@@ -1,9 +1,9 @@
 import { NodeServices } from "@effect/platform-node"
 import { PgMigrator } from "@effect/sql-pg"
-import { it } from "@effect/vitest"
+import { assert, it } from "@effect/vitest"
 import { Deferred, Effect, Fiber } from "effect"
 import { SqlClient } from "effect/sql"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 import { PgContainer } from "./utils.ts"
 
 it.layer(PgContainer.layerClient, { timeout: "30 seconds" })("PgMigrator", (it) => {
@@ -50,9 +50,9 @@ it.layer(PgContainer.layerClient, { timeout: "30 seconds" })("PgMigrator", (it) 
 
         yield* Deferred.succeed(commit, undefined)
         yield* Fiber.join(creator)
-        Assert.equals(yield* Fiber.join(migrator), [])
-        Assert.strictEquals(migrationRuns, 0)
-        Assert.equals(
+        assert.deepStrictEqual(yield* Fiber.join(migrator), [])
+        assert.strictEqual(migrationRuns, 0)
+        assert.deepStrictEqual(
           yield* sql`SELECT migration_id, name FROM race_migrations`,
           [{ migration_id: 1, name: "init" }]
         )

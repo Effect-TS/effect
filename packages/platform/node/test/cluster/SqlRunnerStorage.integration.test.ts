@@ -1,7 +1,7 @@
 import { NodeCrypto, NodeFileSystem } from "@effect/platform-node"
 import { PgClient } from "@effect/sql-pg"
 import { SqliteClient } from "@effect/sql-sqlite-node"
-import { describe, it, type Vitest } from "@effect/vitest"
+import { assert, describe, expect, it, type Vitest } from "@effect/vitest"
 import {
   Cause,
   Clock,
@@ -30,7 +30,7 @@ import {
   SqlRunnerStorage
 } from "effect/cluster"
 import { Migrator, SqlClient, type SqlConnection, SqlError } from "effect/sql"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 import { MysqlContainer } from "../fixtures/mysql2-utils.ts"
 import { PgContainer } from "../fixtures/pg-utils.ts"
 
@@ -53,19 +53,19 @@ const asApp = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.provide(effect, [AppClient, ShardingConfig.layerDefaults, NodeCrypto.layerDigest, Snowflake.layerGenerator])
 
 const assertMigrationDefect = (exit: Exit.Exit<unknown, unknown>) => {
-  Assert.ok(Exit.isFailure(exit))
-  Assert.isFalse(Cause.hasFails(exit.cause))
-  Assert.isFalse(Cause.hasInterrupts(exit.cause))
+  assert(Exit.isFailure(exit))
+  assert.isFalse(Cause.hasFails(exit.cause))
+  assert.isFalse(Cause.hasInterrupts(exit.cause))
   const error = Cause.findDefect(exit.cause)
-  Assert.ok(Result.isSuccess(error))
-  Assert.ok(error.success instanceof Migrator.MigrationError)
-  Assert.strictEquals(error.success.kind, "Failed")
+  assert(Result.isSuccess(error))
+  assert(error.success instanceof Migrator.MigrationError)
+  assert.strictEqual(error.success.kind, "Failed")
   assertAuthorizationError(error.success.cause)
 }
 
 const assertAuthorizationError = (error: unknown) => {
-  Assert.ok(SqlError.isSqlError(error), `expected a SqlError, got ${error}`)
-  Assert.strictEquals(error.reason._tag, "AuthorizationError")
+  assert(SqlError.isSqlError(error), `expected a SqlError, got ${error}`)
+  assert.strictEqual(error.reason._tag, "AuthorizationError")
 }
 
 const TestLayer = Layer.effectDiscard(Effect.gen(function*() {
@@ -97,10 +97,10 @@ describe("cluster SQL storage with a DML-only role", () => {
               weight: 1
             })
             yield* runners.register(runner, true)
-            Assert.equals(yield* runners.getRunners, [[runner, true]])
+            expect(yield* runners.getRunners).toEqual([[runner, true]])
 
             const messages = yield* MessageStorage.MessageStorage
-            Assert.equals(yield* messages.unprocessedMessages([ShardId.make("default", 1)]), [])
+            expect(yield* messages.unprocessedMessages([ShardId.make("default", 1)])).toEqual([])
           }).pipe(
             Effect.provide(Layer.mergeAll(SqlMessageStorage.layerStorage({}), SqlRunnerStorage.layerStorage({})))
           )
@@ -167,30 +167,29 @@ describe("SqlRunnerStorage", () => {
             Effect.exit,
             Effect.timed
           )
-          Assert.ok(Exit.isFailure(exit))
+          assert(Exit.isFailure(exit))
           const error = Cause.squash(exit.cause)
-          Assert.ok(error instanceof ClusterError.PersistenceError)
-          Assert.lessThan(Duration.toMillis(elapsed), lockOperationInterval * 5)
+          assert(error instanceof ClusterError.PersistenceError)
+          assert.isBelow(Duration.toMillis(elapsed), lockOperationInterval * 5)
           yield* Effect.sleep(20)
         })
 
         const expectRecovery = Effect.fnUntraced(function*() {
           restoreConnection(partitioned)
           // the replacement session lost the previous session's lock, so recovery reacquires it
-          Assert.equals(
+          expect(
             yield* storage.acquire(runnerAddress1, shards).pipe(
               Effect.retry({ times: 5, schedule: Schedule.spaced(20) })
-            ),
-            shards
-          )
+            )
+          ).toEqual(shards)
         })
 
         yield* expectDeadline(storage.refresh(runnerAddress1, shards))
         yield* expectDeadline(storage.refresh(runnerAddress1, shards))
         yield* expectDeadline(storage.refresh(runnerAddress1, shards))
 
-        Assert.greaterThanOrEqualTo(partitioned.interruptedQueries, 1)
-        Assert.lessThanOrEqualTo(partitioned.maxActiveQueries, 1)
+        assert.isAtLeast(partitioned.interruptedQueries, 1)
+        assert.isAtMost(partitioned.maxActiveQueries, 1)
 
         yield* expectRecovery()
 
@@ -203,7 +202,7 @@ describe("SqlRunnerStorage", () => {
         yield* expectRecovery()
         yield* storage.release(runnerAddress1, shards[0])
 
-        Assert.strictEquals(partitioned.activeQueries, 0)
+        assert.strictEqual(partitioned.activeQueries, 0)
       }).pipe(
         Effect.timeoutOrElse({
           duration: 30_000,
@@ -243,25 +242,23 @@ describe("SqlRunnerStorage", () => {
         partitionConnection(partitioned)
 
         // shard lock operations are stuck behind the wedged reserved connection
-        Assert.ok(Exit.isFailure(yield* storage.refresh(runnerAddress1, shards).pipe(Effect.exit)))
+        assert(Exit.isFailure(yield* storage.refresh(runnerAddress1, shards).pipe(Effect.exit)))
         // and so is the liveness probe that follows a failed one
-        Assert.ok(Exit.isFailure(yield* storage.refresh(runnerAddress1, []).pipe(Effect.exit)))
+        assert(Exit.isFailure(yield* storage.refresh(runnerAddress1, []).pipe(Effect.exit)))
 
         restoreConnection(partitioned)
-        Assert.equals(
+        expect(
           yield* storage.refresh(runnerAddress1, []).pipe(
             Effect.retry({ times: 20, schedule: Schedule.spaced(20) })
-          ),
-          []
-        )
-        Assert.greaterThan(partitioned.reservedConnections, reserved)
+          )
+        ).toEqual([])
+        assert.isAbove(partitioned.reservedConnections, reserved)
         // the replacement session lost the previous session's lock, so recovery reacquires it
-        Assert.equals(
+        expect(
           yield* storage.acquire(runnerAddress1, shards).pipe(
             Effect.retry({ times: 20, schedule: Schedule.spaced(20) })
-          ),
-          shards
-        )
+          )
+        ).toEqual(shards)
       }).pipe(
         Effect.ensuring(Effect.sync(() => {
           restoreConnection(partitioned)
@@ -282,7 +279,7 @@ describe("SqlRunnerStorage", () => {
         const storage = yield* RunnerStorage.RunnerStorage
         const held = Array.from({ length: 8 }, (_, i) => ShardId.make("default", i + 1))
         const notHeld = ShardId.make("default", 9)
-        Assert.equals(yield* storage.acquire(runnerAddress1, held), held)
+        expect(yield* storage.acquire(runnerAddress1, held)).toEqual(held)
 
         // checked one at a time, these would take 9 queries: the first runs
         // alone and the rest share the one queued behind it
@@ -298,8 +295,8 @@ describe("SqlRunnerStorage", () => {
           { concurrency: "unbounded" }
         )
 
-        Assert.equals(confirmed, [...held.map(() => true), false])
-        Assert.equals(partitioned.startedQueries - started, 2)
+        expect(confirmed).toEqual([...held.map(() => true), false])
+        expect(partitioned.startedQueries - started).toEqual(2)
       }).pipe(
         Effect.provide(layer),
         TestClock.withLive
@@ -332,14 +329,13 @@ describe("SqlRunnerStorage", () => {
         yield* waitUntil(() => partitioned.activeQueries === 0)
 
         restoreConnection(partitioned)
-        Assert.equals(
+        expect(
           yield* storage.refresh(runnerAddress1, shards).pipe(
             Effect.retry({ times: 20, schedule: Schedule.spaced(20) })
-          ),
-          shards
-        )
-        Assert.greaterThanOrEqualTo(partitioned.interruptedQueries, 1)
-        Assert.lessThanOrEqualTo(partitioned.maxActiveQueries, 1)
+          )
+        ).toEqual(shards)
+        assert.isAtLeast(partitioned.interruptedQueries, 1)
+        assert.isAtMost(partitioned.maxActiveQueries, 1)
       }).pipe(
         Effect.ensuring(Effect.sync(() => {
           restoreConnection(partitioned)
@@ -383,12 +379,11 @@ describe("SqlRunnerStorage", () => {
         yield* waitUntil(() => partitioned.reservedConnections > reserved)
 
         // the replacement session lost the previous session's lock, so recovery reacquires it
-        Assert.equals(
+        expect(
           yield* storage.acquire(runnerAddress1, shards).pipe(
             Effect.retry({ times: 5, schedule: Schedule.spaced(20) })
-          ),
-          shards
-        )
+          )
+        ).toEqual(shards)
       }).pipe(
         Effect.ensuring(Effect.sync(() => {
           restoreConnection(partitioned)
@@ -411,12 +406,11 @@ describe("SqlRunnerStorage", () => {
             yield* storage.refresh(runnerAddress1, shards).pipe(Effect.exit)
             yield* waitUntil(() => partitioned.reservedConnections > reserved)
 
-            Assert.equals(
+            expect(
               yield* storage.refresh(runnerAddress1, shards).pipe(
                 Effect.retry({ times: 20, schedule: Schedule.spaced(20) })
-              ),
-              shards
-            )
+              )
+            ).toEqual(shards)
           })
         ),
       60_000
@@ -436,9 +430,9 @@ describe("SqlRunnerStorage", () => {
               storage.refresh(runnerAddress1, shards).pipe(Effect.exit),
               storage.refresh(runnerAddress1, shards).pipe(Effect.exit)
             ], { concurrency: "unbounded" })
-            Assert.ok(Exit.isFailure(first))
-            Assert.equals<unknown>(second, Exit.succeed(shards))
-            Assert.strictEquals(partitioned.reservedConnections, reserved + 1, partitionDiagnostics(partitioned))
+            assert(Exit.isFailure(first))
+            expect(second).toEqual(Exit.succeed(shards))
+            expect(partitioned.reservedConnections, partitionDiagnostics(partitioned)).toEqual(reserved + 1)
           })
         ),
       60_000
@@ -458,16 +452,15 @@ describe("SqlRunnerStorage", () => {
             partitioned.failNextQueries = 1
             partitioned.blockRelease = false
             yield* waitUntil(() => partitioned.reservedConnections > reserved)
-            Assert.ok(Exit.isFailure(yield* Fiber.join(waiting)))
+            assert(Exit.isFailure(yield* Fiber.join(waiting)))
 
             // the failing replacement is replaced without another operation failing on it
             yield* waitUntil(() => partitioned.reservedConnections > reserved + 1)
-            Assert.equals(
+            expect(
               yield* storage.refresh(runnerAddress1, shards).pipe(
                 Effect.retry({ times: 20, schedule: Schedule.spaced(20) })
-              ),
-              shards
-            )
+              )
+            ).toEqual(shards)
           })
         ),
       60_000
@@ -479,8 +472,8 @@ describe("SqlRunnerStorage", () => {
         const storageB = yield* SqlRunnerStorage.make({ prefix: "other" })
         const shard = ShardId.make("default", 1)
 
-        Assert.equals(yield* storageA.acquire(runnerAddress1, [shard]), [shard])
-        Assert.equals(yield* storageB.acquire(runnerAddress2, [shard]), [shard])
+        expect(yield* storageA.acquire(runnerAddress1, [shard])).toEqual([shard])
+        expect(yield* storageB.acquire(runnerAddress2, [shard])).toEqual([shard])
       }).pipe(
         // Release the advisory-lock connections before the PostgreSQL layer.
         Effect.scoped,
@@ -494,8 +487,8 @@ describe("SqlRunnerStorage", () => {
         const storageB = yield* SqlRunnerStorage.make({ prefix: "cluster" })
         const shard = ShardId.make("default", 1)
 
-        Assert.equals(yield* storageA.acquire(runnerAddress1, [shard]), [shard])
-        Assert.equals(yield* storageB.acquire(runnerAddress2, [shard]), [])
+        expect(yield* storageA.acquire(runnerAddress1, [shard])).toEqual([shard])
+        expect(yield* storageB.acquire(runnerAddress2, [shard])).toEqual([])
       }).pipe(
         // Release the advisory-lock connections before the PostgreSQL layer.
         Effect.scoped,
@@ -510,10 +503,10 @@ describe("SqlRunnerStorage", () => {
         const storageB = yield* SqlRunnerStorage.make({ prefix: "cluster" })
         const shard = ShardId.make("default", 1)
 
-        Assert.equals(yield* storageA.acquire(runnerAddress1, [shard]), [shard])
+        expect(yield* storageA.acquire(runnerAddress1, [shard])).toEqual([shard])
         // storageA freezes: it stops refreshing, but its lock session stays open
         const frozenAt = yield* Clock.currentTimeMillis
-        Assert.equals(yield* storageB.acquire(runnerAddress2, [shard]), [])
+        expect(yield* storageB.acquire(runnerAddress2, [shard])).toEqual([])
 
         yield* storageB.acquire(runnerAddress2, [shard]).pipe(
           Effect.repeat({
@@ -526,8 +519,8 @@ describe("SqlRunnerStorage", () => {
           })
         )
         const elapsed = (yield* Clock.currentTimeMillis) - frozenAt
-        Assert.greaterThanOrEqualTo(elapsed, shardLockExpiration * 0.9)
-        Assert.lessThan(elapsed, shardLockExpiration * 2)
+        assert.isAtLeast(elapsed, shardLockExpiration * 0.9)
+        assert.isBelow(elapsed, shardLockExpiration * 2)
       }).pipe(
         // Release the advisory-lock connections before the PostgreSQL layer.
         Effect.scoped,
@@ -563,12 +556,12 @@ describe("SqlRunnerStorage", () => {
         // Every other session on this database is the lock session.
         const terminated = yield* sql`SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity
           WHERE datname = current_database() AND pid <> pg_backend_pid()`.values
-        Assert.equals(terminated, [[true]])
+        expect(terminated).toEqual([[true]])
 
-        Assert.equals(yield* storage.acquire(runnerAddress1, [shard]), [shard])
-        Assert.equals(yield* storage.refresh(runnerAddress1, [shard]), [shard])
+        expect(yield* storage.acquire(runnerAddress1, [shard])).toEqual([shard])
+        expect(yield* storage.refresh(runnerAddress1, [shard])).toEqual([shard])
         yield* storage.release(runnerAddress1, shard)
-        Assert.equals(logs, [])
+        expect(logs).toEqual([])
       }).pipe(
         // Release the advisory-lock connections before the PostgreSQL layer.
         Effect.scoped,
@@ -588,11 +581,11 @@ describe("SqlRunnerStorage", () => {
           const lockPid = yield* Effect.gen(function*() {
             const storage = yield* SqlRunnerStorage.make({ prefix: "cluster" })
             const shard = ShardId.make("default", 1)
-            Assert.equals(yield* storage.acquire(runnerAddress1, [shard]), [shard])
+            expect(yield* storage.acquire(runnerAddress1, [shard])).toEqual([shard])
             const holders = yield* sql`SELECT DISTINCT pid FROM pg_locks
             WHERE locktype = 'advisory' AND granted
             AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`.values
-            Assert.strictEquals(holders.length, 1)
+            expect(holders).toHaveLength(1)
             return Number(holders[0][0])
           }).pipe(Effect.scoped)
 
@@ -608,7 +601,7 @@ describe("SqlRunnerStorage", () => {
             }
             return yield* Effect.die("the pool did not hand out the former lock connection")
           }).pipe(Effect.scoped)
-          Assert.equals(timeout, resetTimeout)
+          expect(timeout).toEqual(resetTimeout)
         }).pipe(
           Effect.provide(PgContainer.layerClientDatabase),
           Effect.provide(ShardingConfig.layer())
@@ -626,14 +619,14 @@ describe("SqlRunnerStorage", () => {
         const held = ShardId.make("default", 1)
         const other = ShardId.make("default", 2)
 
-        Assert.equals(yield* storageA.acquire(runnerAddress1, [held]), [held])
+        expect(yield* storageA.acquire(runnerAddress1, [held])).toEqual([held])
         // the connection is lost while acquiring another shard, taking the
         // session's lock on the held shard with it
         partitioned.failNextQueries = 1
         yield* storageA.acquire(runnerAddress1, [other]).pipe(Effect.exit)
 
         yield* acquireHandoff(storageB, held, lockOperationInterval * 10)
-        Assert.equals(yield* refreshLikeSharding(storageA, held), [])
+        expect(yield* refreshLikeSharding(storageA, held)).toEqual([])
       }).pipe(
         // Release the advisory-lock connections before the PostgreSQL layer.
         Effect.scoped,
@@ -656,14 +649,14 @@ describe("SqlRunnerStorage", () => {
             const held = ShardId.make("default", 1)
             const other = ShardId.make("default", 2)
 
-            Assert.equals(yield* storageA.acquire(runnerAddress1, [held]), [held])
+            expect(yield* storageA.acquire(runnerAddress1, [held])).toEqual([held])
             // storageA freezes until the shard has passed through storageB
             yield* acquireHandoff(storageB, held, shardLockExpiration * 3)
 
             if (acquireFirst) {
               yield* storageA.acquire(runnerAddress1, [other]).pipe(Effect.exit)
             }
-            Assert.equals(yield* refreshLikeSharding(storageA, held), [])
+            expect(yield* refreshLikeSharding(storageA, held)).toEqual([])
           }).pipe(
             // Release the advisory-lock connections before the PostgreSQL layer.
             Effect.scoped,
@@ -743,8 +736,8 @@ describe("SqlRunnerStorage", () => {
 
         yield* Effect.scoped(Layer.build(SqlRunnerStorage.layerMigrations({ prefix: "legacy" })))
 
-        Assert.equals(yield* sql`SELECT machine_id, address, runner, healthy FROM legacy_runners`, rows)
-        Assert.equals(yield* sql`SELECT * FROM legacy_locks`, [])
+        expect(yield* sql`SELECT machine_id, address, runner, healthy FROM legacy_runners`).toEqual(rows)
+        expect(yield* sql`SELECT * FROM legacy_locks`).toEqual([])
       }).pipe(Effect.provide(PgContainer.layerClientDatabase)), 60_000)
 
     registerAdvisorySuites(it, PgContainer.layerClientDatabase)
@@ -762,10 +755,10 @@ describe("SqlRunnerStorage", () => {
           const storageB = yield* SqlRunnerStorage.make({ prefix: "frozen" })
           const shard = ShardId.make("default", 1)
 
-          Assert.equals(yield* storageA.acquire(runnerAddress1, [shard]), [shard])
+          expect(yield* storageA.acquire(runnerAddress1, [shard])).toEqual([shard])
           // storageA freezes: it stops refreshing, but its lock connection stays open
           const frozenAt = yield* Clock.currentTimeMillis
-          Assert.equals(yield* storageB.acquire(runnerAddress2, [shard]), [])
+          expect(yield* storageB.acquire(runnerAddress2, [shard])).toEqual([])
 
           yield* storageB.acquire(runnerAddress2, [shard]).pipe(
             Effect.repeat({
@@ -778,8 +771,8 @@ describe("SqlRunnerStorage", () => {
             })
           )
           const elapsed = (yield* Clock.currentTimeMillis) - frozenAt
-          Assert.greaterThanOrEqualTo(elapsed, shardLockExpiration * 0.9)
-          Assert.lessThan(elapsed, shardLockExpiration * 2)
+          assert.isAtLeast(elapsed, shardLockExpiration * 0.9)
+          assert.isBelow(elapsed, shardLockExpiration * 2)
         }).pipe(
           // Close storage before the client.
           Effect.scoped,
@@ -800,7 +793,7 @@ describe("SqlRunnerStorage", () => {
           const lockConnectionId = yield* Effect.gen(function*() {
             const storage = yield* SqlRunnerStorage.make({ prefix: "pooled" })
             const shard = ShardId.make("default", 1)
-            Assert.equals(yield* storage.acquire(runnerAddress1, [shard]), [shard])
+            expect(yield* storage.acquire(runnerAddress1, [shard])).toEqual([shard])
             const [[id]] = yield* sql`SELECT IS_USED_LOCK(${`pooled.${shard.toString()}`})`.values
             return Number(id)
           }).pipe(Effect.scoped)
@@ -810,8 +803,8 @@ describe("SqlRunnerStorage", () => {
             Effect.flatMap((conn) => conn.executeValues("SELECT CONNECTION_ID(), @@SESSION.wait_timeout", [])),
             Effect.scoped
           )
-          Assert.equals(Number(id), lockConnectionId)
-          Assert.equals(Number(timeout), Number(defaultTimeout))
+          expect(Number(id)).toEqual(lockConnectionId)
+          expect(Number(timeout)).toEqual(Number(defaultTimeout))
         }).pipe(
           Effect.provide(MysqlContainer.layerClientDatabase),
           Effect.provide(ShardingConfig.layer({ shardLockExpiration })),
@@ -835,25 +828,25 @@ describe("SqlRunnerStorage", () => {
           const shard = ShardId.make("default", 1)
           yield* Effect.gen(function*() {
             const storage = yield* SqlRunnerStorage.make({ prefix: "vitess_lock" })
-            Assert.equals(yield* storage.acquire(runnerAddress1, [shard]), [shard])
+            assert.deepStrictEqual(yield* storage.acquire(runnerAddress1, [shard]), [shard])
             // Cross one vtgate lock-heartbeat interval.
             yield* Effect.sleep(5100)
-            Assert.equals(yield* storage.refresh(runnerAddress1, [shard]), [shard])
+            assert.deepStrictEqual(yield* storage.refresh(runnerAddress1, [shard]), [shard])
             yield* storage.release(runnerAddress1, shard)
             yield* storage.releaseAll(runnerAddress1)
           }).pipe(Effect.scoped)
 
           const lockQueries = queries.filter((query) => !query.sql.includes("wait_timeout"))
           for (const op of ["GET_LOCK(", "IS_USED_LOCK(", "RELEASE_LOCK(", "RELEASE_ALL_LOCKS()"]) {
-            Assert.isTrue(lockQueries.some((query) => query.sql.includes(op)), `expected ${op} on lock connection`)
+            assert.isTrue(lockQueries.some((query) => query.sql.includes(op)), `expected ${op} on lock connection`)
           }
           for (const query of lockQueries) {
-            Assert.contains(
+            assert.include(
               ["executeUnprepared", "executeValuesUnprepared"],
               query.method,
               `expected unprepared execution on advisory lock connection for: ${query.sql}`
             )
-            Assert.notIncludes(
+            assert.notInclude(
               query.sql,
               "vitess_lock_runners",
               `expected runner heartbeat to stay off the advisory lock connection: ${query.sql}`
@@ -916,14 +909,14 @@ const registerCoreTests = (
       })
       const machineId = yield* storage.register(runner, true)
       yield* storage.register(runner, true)
-      Assert.equals(machineId, 1)
-      Assert.equals(yield* storage.getRunners, [[runner, true]])
+      expect(machineId).toEqual(1)
+      expect(yield* storage.getRunners).toEqual([[runner, true]])
 
       yield* storage.setRunnerHealth(runnerAddress1, false)
-      Assert.equals(yield* storage.getRunners, [[runner, false]])
+      expect(yield* storage.getRunners).toEqual([[runner, false]])
 
       yield* storage.unregister(runnerAddress1)
-      Assert.equals(yield* storage.getRunners, [])
+      expect(yield* storage.getRunners).toEqual([])
     }), { concurrent: false, timeout: 30_000 })
 
   it.effect("acquireShards", () =>
@@ -935,22 +928,22 @@ const registerCoreTests = (
         ShardId.make("default", 2),
         ShardId.make("default", 3)
       ])
-      Assert.equals(acquired.map((_) => _.id), [1, 2, 3])
+      expect(acquired.map((_) => _.id)).toEqual([1, 2, 3])
       acquired = yield* storage.acquire(runnerAddress1, [
         ShardId.make("default", 1),
         ShardId.make("default", 2),
         ShardId.make("default", 3)
       ])
-      Assert.equals(acquired.map((_) => _.id), [1, 2, 3])
+      expect(acquired.map((_) => _.id)).toEqual([1, 2, 3])
       acquired = yield* storage.acquire(runnerAddress1, [ShardId.make("default", 4)])
-      Assert.equals(acquired.map((_) => _.id), [4])
+      expect(acquired.map((_) => _.id)).toEqual([4])
 
       const refreshed = yield* storage.refresh(runnerAddress1, [
         ShardId.make("default", 1),
         ShardId.make("default", 2),
         ShardId.make("default", 3)
       ])
-      Assert.equals(refreshed.map((_) => _.id).sort((a, b) => a - b), [1, 2, 3])
+      expect(refreshed.map((_) => _.id).sort((a, b) => a - b)).toEqual([1, 2, 3])
 
       yield* storage.release(runnerAddress1, ShardId.make("default", 2))
     }), { concurrent: false })
@@ -961,13 +954,13 @@ const registerCoreTests = (
       const shards = [ShardId.make("default", 12)]
 
       yield* storage.releaseAll(runnerAddress1)
-      Assert.equals(yield* storage.acquire(runnerAddress1, shards), shards)
+      expect(yield* storage.acquire(runnerAddress1, shards)).toEqual(shards)
       // Refreshing must not take the lock a second time.
-      Assert.equals(yield* storage.refresh(runnerAddress1, shards), shards)
+      expect(yield* storage.refresh(runnerAddress1, shards)).toEqual(shards)
       yield* storage.release(runnerAddress1, shards[0])
 
       const other = yield* SqlRunnerStorage.make({})
-      Assert.equals(yield* other.acquire(runnerAddress2, shards), shards)
+      expect(yield* other.acquire(runnerAddress2, shards)).toEqual(shards)
     }).pipe(Effect.scoped), { concurrent: false })
 
   it.effect("refresh reports a shard lost after it was handed off", () =>
@@ -976,14 +969,14 @@ const registerCoreTests = (
       const other = yield* SqlRunnerStorage.make({})
       const shards = [ShardId.make("default", 11)]
 
-      Assert.equals(yield* storage.acquire(runnerAddress1, shards), shards)
+      expect(yield* storage.acquire(runnerAddress1, shards)).toEqual(shards)
       yield* storage.release(runnerAddress1, shards[0])
-      Assert.equals(yield* other.acquire(runnerAddress2, shards), shards)
+      expect(yield* other.acquire(runnerAddress2, shards)).toEqual(shards)
       yield* other.release(runnerAddress2, shards[0])
 
       // Refreshing must not take back a lock that is no longer held.
-      Assert.equals(yield* storage.refresh(runnerAddress1, shards), [])
-      Assert.equals(yield* storage.acquire(runnerAddress1, shards), shards)
+      expect(yield* storage.refresh(runnerAddress1, shards)).toEqual([])
+      expect(yield* storage.acquire(runnerAddress1, shards)).toEqual(shards)
     }).pipe(Effect.scoped), { concurrent: false })
 }
 
@@ -1008,7 +1001,7 @@ const registerUnrefreshedLockTest = <E, R>(
       yield* storageA.register(runner, true)
       // storageA takes the lock, but Sharding never learns of it and the shard
       // moves to another runner, so the runner refreshes no shards
-      Assert.equals(yield* storageA.acquire(runnerAddress1, [shard]), [shard])
+      expect(yield* storageA.acquire(runnerAddress1, [shard])).toEqual([shard])
       yield* storageA.refresh(runnerAddress1, []).pipe(
         Effect.repeat(Schedule.spaced(lockOperationInterval)),
         Effect.forkScoped
@@ -1024,7 +1017,7 @@ const registerUnrefreshedLockTest = <E, R>(
           orElse: () => Effect.die("the heartbeating runner still holds its shard lock")
         })
       )
-      Assert.equals(yield* storageA.getRunners, [[runner, true]])
+      expect(yield* storageA.getRunners).toEqual([[runner, true]])
     }).pipe(
       // Close storage before the client.
       Effect.scoped,
@@ -1058,27 +1051,26 @@ const registerPoolFailureTest = <E, R>(
       const shards = [ShardId.make("default", 1)]
 
       yield* storage.register(runner, true)
-      Assert.equals(yield* storage.acquire(runnerAddress1, shards), shards)
+      expect(yield* storage.acquire(runnerAddress1, shards)).toEqual(shards)
       const reserved = partitioned.reservedConnections
 
       yield* sql`ALTER TABLE cluster_runners RENAME TO cluster_runners_moved`
-      Assert.ok(Exit.isFailure(yield* storage.refresh(runnerAddress1, withShards ? shards : []).pipe(Effect.exit)))
+      assert(Exit.isFailure(yield* storage.refresh(runnerAddress1, withShards ? shards : []).pipe(Effect.exit)))
       yield* sql`ALTER TABLE cluster_runners_moved RENAME TO cluster_runners`
       // the pool's failure leaves the lock session and its locks alone
-      Assert.equals(partitioned.reservedConnections, reserved)
-      Assert.equals(yield* storage.refresh(runnerAddress1, shards, { heartbeat: false }), shards)
+      expect(partitioned.reservedConnections).toEqual(reserved)
+      expect(yield* storage.refresh(runnerAddress1, shards, { heartbeat: false })).toEqual(shards)
 
       // with the pool back, the liveness probe still has to reach the lock connection
       partitionConnection(partitioned)
-      Assert.ok(Exit.isFailure(yield* storage.refresh(runnerAddress1, []).pipe(Effect.exit)))
+      assert(Exit.isFailure(yield* storage.refresh(runnerAddress1, []).pipe(Effect.exit)))
 
       restoreConnection(partitioned)
-      Assert.equals(
+      expect(
         yield* storage.refresh(runnerAddress1, []).pipe(
           Effect.retry({ times: 20, schedule: Schedule.spaced(20) })
-        ),
-        []
-      )
+        )
+      ).toEqual([])
     }).pipe(
       Effect.ensuring(Effect.sync(() => {
         restoreConnection(partitioned)
@@ -1115,14 +1107,14 @@ const registerIdleLockConnectionTest = <E, R>(
       // Liveness probes use the shared pool, leaving the lock connection idle past expiration.
       const idleUntil = (yield* Clock.currentTimeMillis) + shardLockExpiration * 1.5
       while ((yield* Clock.currentTimeMillis) < idleUntil) {
-        Assert.equals(yield* storage.refresh(runnerAddress1, []), [])
+        expect(yield* storage.refresh(runnerAddress1, [])).toEqual([])
         yield* Effect.sleep(lockOperationInterval)
       }
 
-      Assert.equals(yield* storage.acquire(runnerAddress1, [shard]), [shard])
-      Assert.equals(yield* storage.refresh(runnerAddress1, [shard]), [shard])
+      expect(yield* storage.acquire(runnerAddress1, [shard])).toEqual([shard])
+      expect(yield* storage.refresh(runnerAddress1, [shard])).toEqual([shard])
       yield* storage.release(runnerAddress1, shard)
-      Assert.equals(logs, [])
+      expect(logs).toEqual([])
     }).pipe(
       // Close storage before the client.
       Effect.scoped,

@@ -1,8 +1,7 @@
 // @vitest-environment happy-dom
-import { it } from "@effect/vitest"
+import { assert, it } from "@effect/vitest"
 import { Context, Effect, Layer, Schema, SchemaGetter } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import { Assert } from "effect/testing"
 import * as Command from "effect/ui/Command"
 import * as Component from "effect/ui/Component"
 import * as BrowserHost from "effect/ui/html/BrowserHost"
@@ -141,10 +140,10 @@ const lateSave = Effect.gen(function*() {
     release,
     problems,
     /** Waits until Save's work has loaded Query. */
-    loaded: eventually(() => Assert.defined(write)),
-    noteIs: (text: string) => eventually(() => Assert.strictEquals(app.querySelector("p")?.textContent, text)),
+    loaded: eventually(() => assert.isDefined(write)),
+    noteIs: (text: string) => eventually(() => assert.strictEqual(app.querySelector("p")?.textContent, text)),
     /** Checks the cache through the reader remounted after Save succeeds. */
-    rereadIs: (text: string) => eventually(() => Assert.strictEquals(app.querySelector("section p")?.textContent, text))
+    rereadIs: (text: string) => eventually(() => assert.strictEqual(app.querySelector("section p")?.textContent, text))
   }
 })
 
@@ -154,7 +153,7 @@ const lateSave = Effect.gen(function*() {
  */
 const savedWith = Effect.fnUntraced(
   function*(writes: (saved: string) => ReadonlyArray<never>) {
-    Assert.isUndefined(queryCore.loaded)
+    assert.isUndefined(queryCore.loaded)
     class Save extends Command.Service<Save>()(
       "lazy/PlainSave",
       { args: {}, success: Schema.String, writes }
@@ -187,7 +186,7 @@ const savedWith = Effect.fnUntraced(
     const app = yield* container
     yield* BrowserHost.mountEffect(App, {}, app)
     app.querySelector("button")!.click()
-    yield* eventually(() => Assert.notStrictEquals(app.textContent, "idle in app"))
+    yield* eventually(() => assert.notStrictEqual(app.textContent, "idle in app"))
     return app.textContent
   }
 )
@@ -206,7 +205,7 @@ describe("Query loaded after the mount", { concurrent: false, shuffle: false }, 
       }).pipe(Component.provide(Layer.effectDiscard(Cache.useSync((captured) => (cache = captured)))))
       yield* BrowserHost.mountEffect(App, {}, yield* container)
       yield* cache!.invalidate({ _tag: "Tag", name: "users" })
-      Assert.isUndefined(queryCore.loaded)
+      assert.isUndefined(queryCore.loaded)
     }))
 
   it.effect("a Command's writes run when nothing has loaded Query", () =>
@@ -216,7 +215,7 @@ describe("Query loaded after the mount", { concurrent: false, shuffle: false }, 
         calls++
         return []
       })
-      Assert.equals({ calls, text }, {
+      assert.deepStrictEqual({ calls, text }, {
         calls: 1,
         text: "saved in app"
       })
@@ -227,7 +226,7 @@ describe("Query loaded after the mount", { concurrent: false, shuffle: false }, 
       const text = yield* savedWith(() => {
         throw new Error("writes broke")
       })
-      Assert.strictEquals(text, " in app")
+      assert.strictEqual(text, " in app")
     }))
 
   it.effect("a root mounted before the app imports Query runs the queries of a child that loads later", () =>
@@ -249,13 +248,13 @@ describe("Query loaded after the mount", { concurrent: false, shuffle: false }, 
       })
       const app = yield* container
       yield* BrowserHost.mountEffect(App, {}, app)
-      Assert.strictEquals(app.querySelector("p")?.textContent, "closed")
-      Assert.isUndefined(loadedQuery)
-      Assert.isUndefined(queryCore.loaded)
+      assert.strictEqual(app.querySelector("p")?.textContent, "closed")
+      assert.isUndefined(loadedQuery)
+      assert.isUndefined(queryCore.loaded)
 
       // The lazy chunk: it imports Query, and defines a query and the component that reads it.
       const Query = yield* Effect.promise(loadQuery)
-      Assert.defined(queryCore.loaded)
+      assert.isDefined(queryCore.loaded)
       class GetNote extends Query.Service<GetNote>()(
         "lazy/GetNote",
         {
@@ -285,7 +284,7 @@ describe("Query loaded after the mount", { concurrent: false, shuffle: false }, 
       child = (h) => Note(h, {})
 
       app.querySelector("button")!.click()
-      yield* eventually(() => Assert.strictEquals(app.querySelector("p")?.textContent, "Note 1"))
+      yield* eventually(() => assert.strictEqual(app.querySelector("p")?.textContent, "Note 1"))
     }))
 
   it.effect("an unread async ~query decode is interrupted when Query loads after adoption", () =>
@@ -319,7 +318,7 @@ describe("Query loaded after the mount", { concurrent: false, shuffle: false }, 
         }
       })
       yield* root.adopted
-      Assert.isUndefined(queryCore.loaded)
+      assert.isUndefined(queryCore.loaded)
 
       const Query = yield* Effect.promise(loadQuery)
       let orphanCancelled = false
@@ -361,8 +360,8 @@ describe("Query loaded after the mount", { concurrent: false, shuffle: false }, 
 
       app.querySelector("button")!.click()
       yield* eventually(() => {
-        Assert.strictEquals(app.querySelector("p")?.textContent, "Note 1")
-        Assert.isTrue(orphanCancelled)
+        assert.strictEqual(app.querySelector("p")?.textContent, "Note 1")
+        assert.isTrue(orphanCancelled)
       })
     }).pipe(Effect.scoped))
 
@@ -446,8 +445,8 @@ describe("Query loaded after the mount", { concurrent: false, shuffle: false }, 
       yield* BrowserHost.mountEffect(App, {}, app)
 
       app.querySelector("button")!.click()
-      yield* eventually(() => Assert.strictEquals(app.querySelector("p")?.textContent, "saved"))
-      Assert.equals(calls, { writes: 1, fetches: 0 })
+      yield* eventually(() => assert.strictEqual(app.querySelector("p")?.textContent, "saved"))
+      assert.deepStrictEqual(calls, { writes: 1, fetches: 0 })
     }))
 
   it.effect("a Command issued after one that is still loading Query keeps its newer write", () =>
@@ -470,6 +469,6 @@ describe("Query loaded after the mount", { concurrent: false, shuffle: false }, 
       yield* noteIs("loading")
       release()
       yield* noteIs("old")
-      Assert.equals(problems, [])
+      assert.deepStrictEqual(problems, [])
     }))
 })

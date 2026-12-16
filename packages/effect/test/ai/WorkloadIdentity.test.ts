@@ -1,8 +1,8 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Deferred, Effect, Fiber, Redacted } from "effect"
 import { WorkloadIdentity } from "effect/ai"
 import { FetchHttpClient, HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http"
-import { Assert, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
 
 const IDENTITY_TOKEN = "identity.token.signature"
 const TOKEN_URL = "https://auth.example.com/oauth/token"
@@ -23,14 +23,14 @@ describe("WorkloadIdentity", () => {
       yield* TestClock.adjust("1 second")
       yield* client.get(API_URL)
 
-      Assert.equals(authorizations(http), [
+      assert.deepStrictEqual(authorizations(http), [
         undefined,
         "Bearer access-1",
         "Bearer access-1",
         undefined,
         "Bearer access-2"
       ])
-      Assert.equals(bodyJson(http.requests[3]), { subject_token: "identity-2" })
+      assert.deepStrictEqual(bodyJson(http.requests[3]), { subject_token: "identity-2" })
     }))
 
   it.effect("discards only the access token a 401 rejected, without replaying the request", () =>
@@ -47,14 +47,14 @@ describe("WorkloadIdentity", () => {
       const status = (url: string) => Effect.map(client.get(url), (response) => response.status)
 
       const slow = yield* Effect.forkChild(status(`${API_URL}/slow`), { startImmediately: true })
-      Assert.strictEquals(yield* status(API_URL), 401)
-      Assert.strictEquals(yield* status(API_URL), 200)
+      assert.strictEqual(yield* status(API_URL), 401)
+      assert.strictEqual(yield* status(API_URL), 200)
       // The late rejection of the first token must not discard the second one.
       yield* Deferred.succeed(latch, void 0)
-      Assert.strictEquals(yield* Fiber.join(slow), 401)
-      Assert.strictEquals(yield* status(API_URL), 200)
+      assert.strictEqual(yield* Fiber.join(slow), 401)
+      assert.strictEqual(yield* status(API_URL), 200)
 
-      Assert.equals(authorizations(http), [
+      assert.deepStrictEqual(authorizations(http), [
         undefined,
         "Bearer access-1",
         "Bearer access-1",
@@ -78,7 +78,7 @@ describe("WorkloadIdentity", () => {
       yield* Effect.flip(client.get(API_URL))
       yield* client.get(API_URL)
 
-      Assert.equals(authorizations(http), [undefined, "Bearer access-1", undefined, "Bearer access-2"])
+      assert.deepStrictEqual(authorizations(http), [undefined, "Bearer access-1", undefined, "Bearer access-2"])
     }))
 
   it.effect("redacts the identity token from a rejected exchange", () =>
@@ -100,14 +100,14 @@ describe("WorkloadIdentity", () => {
       const error = yield* Effect.flip((yield* makeClient(http)).get(API_URL))
 
       const response = error.response
-      if (response === undefined) return Assert.fail("Expected a response")
-      Assert.strictEquals(response.status, 401)
-      Assert.strictEquals(response.headers["www-authenticate"], "Bearer error_description=\"<redacted>\"")
-      Assert.strictEquals(
+      if (response === undefined) return assert.fail("Expected a response")
+      assert.strictEqual(response.status, 401)
+      assert.strictEqual(response.headers["www-authenticate"], "Bearer error_description=\"<redacted>\"")
+      assert.strictEqual(
         yield* response.text,
         "{\"message\":\"Authentication failed for <redacted>\",\"<redacted>\":true}"
       )
-      Assert.isFalse(contains(error, IDENTITY_TOKEN))
+      assert.isFalse(contains(error, IDENTITY_TOKEN))
     }))
 
   it.effect("keeps only the redacted messages of a transport failure", () =>
@@ -127,9 +127,9 @@ describe("WorkloadIdentity", () => {
 
       const error = yield* Effect.flip((yield* makeClient(http)).get(API_URL))
 
-      Assert.strictEquals(error.reason._tag, "TransportError")
-      Assert.includes(error.message, "failed to send <redacted>: socket hang up")
-      Assert.isFalse(contains(error, IDENTITY_TOKEN))
+      assert.strictEqual(error.reason._tag, "TransportError")
+      assert.include(error.message, "failed to send <redacted>: socket hang up")
+      assert.isFalse(contains(error, IDENTITY_TOKEN))
     }))
 
   it.effect("fails with the identity token source failure as the cause, without an exchange", () =>
@@ -139,9 +139,9 @@ describe("WorkloadIdentity", () => {
 
       const error = yield* Effect.flip((yield* makeClient(http, { identityToken: Effect.fail(cause) })).get(API_URL))
 
-      Assert.strictEquals(error.reason._tag, "EncodeError")
-      Assert.strictEquals(error.reason.cause, cause)
-      Assert.strictEquals(http.requests.length, 0)
+      assert.strictEqual(error.reason._tag, "EncodeError")
+      assert.strictEqual(error.reason.cause, cause)
+      assert.lengthOf(http.requests, 0)
     }))
 
   it.effect("does not follow a redirect of the exchange", () =>
@@ -164,9 +164,9 @@ describe("WorkloadIdentity", () => {
         )
       )
 
-      Assert.equals(redirects, ["manual"])
-      Assert.strictEquals(error.reason._tag, "TransportError")
-      Assert.isFalse(contains(error, IDENTITY_TOKEN))
+      assert.deepStrictEqual(redirects, ["manual"])
+      assert.strictEqual(error.reason._tag, "TransportError")
+      assert.isFalse(contains(error, IDENTITY_TOKEN))
     }).pipe(Effect.provide(FetchHttpClient.layer)))
 })
 

@@ -2,9 +2,9 @@ import * as Linking from "@effect/ui-native/kit/Linking"
 import * as Native from "@effect/ui-native/Native"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
+import * as Result from "effect/Result"
 import * as Stream from "effect/Stream"
-import { Assert } from "effect/testing"
-import { describe, it } from "vitest"
+import { assert, describe, it } from "vitest"
 import * as FakeDevice from "../utils/FakeDevice.ts"
 
 const answers = {
@@ -25,10 +25,10 @@ describe("Linking", () => {
     const androidDevice = FakeDevice.make("android", { IntentAndroid: android.module }).device
 
     await FakeDevice.run(iosDevice, Linking.openURL("https://a.test"))
-    Assert.isTrue(
+    assert.isTrue(
       await FakeDevice.run(androidDevice, Linking.canOpenURL("https://b.test"))
     )
-    Assert.equals(
+    assert.deepStrictEqual(
       await FakeDevice.run(androidDevice, Linking.initialURL),
       Option.none()
     )
@@ -37,8 +37,8 @@ describe("Linking", () => {
       androidDevice,
       Linking.sendIntent("action.VIEW", extras)
     )
-    Assert.equals(ios.calls, [["openURL", "https://a.test"]])
-    Assert.equals(android.calls, [
+    assert.deepStrictEqual(ios.calls, [["openURL", "https://a.test"]])
+    assert.deepStrictEqual(android.calls, [
       ["canOpenURL", "https://b.test"],
       ["getInitialURL"],
       ["sendIntent", "action.VIEW", extras]
@@ -48,30 +48,32 @@ describe("Linking", () => {
       iosDevice,
       Effect.flip(Linking.openURL("mailto:a"))
     )
-    Assert.instanceOf(rejected, Native.DeviceError)
-    Assert.strictEquals(rejected.method, "openURL")
-    Assert.strictEquals(
+    assert.instanceOf(rejected, Native.DeviceError)
+    assert.strictEqual(rejected.method, "openURL")
+    assert.strictEqual(
       (await FakeDevice.run(
         iosDevice,
         Effect.flip(Linking.sendIntent("action.VIEW"))
       )).method,
       "sendIntent"
     )
-    Assert.strictEquals(
+    assert.strictEqual(
       (await FakeDevice.run(
         FakeDevice.make("unknown").device,
         Effect.flip(Linking.openSettings)
       )).module,
       "LinkingManager"
     )
-    Assert.equals(
+    assert.deepStrictEqual(
       Linking.CanOpen.make({ url: "https://a.test" }).args,
       { url: "https://a.test" }
     )
-    Assert.isFailure(
-      await FakeDevice.run(
-        iosDevice,
-        Linking.Open.make({ url: "mailto:a" }).effect
+    assert.isTrue(
+      Result.isFailure(
+        await FakeDevice.run(
+          iosDevice,
+          Linking.Open.make({ url: "mailto:a" }).effect
+        )
       )
     )
   })
@@ -86,11 +88,11 @@ describe("Linking", () => {
     await listener.settle()
     ios.emit("url", { url: "app://a" })
     await listener.settle()
-    Assert.equals(listener.values(), ["app://a"])
-    Assert.equals(linking.calls, [["addListener", "url"]])
+    assert.deepStrictEqual(listener.values(), ["app://a"])
+    assert.deepStrictEqual(linking.calls, [["addListener", "url"]])
     await listener.close()
-    Assert.equals(linking.calls.at(-1), ["removeListeners", 1])
-    Assert.strictEquals(ios.listening("url"), 0)
+    assert.deepStrictEqual(linking.calls.at(-1), ["removeListeners", 1])
+    assert.strictEqual(ios.listening("url"), 0)
 
     const android = FakeDevice.make("android", {
       IntentAndroid: FakeDevice.module(answers).module
@@ -107,6 +109,6 @@ describe("Linking", () => {
     }
     android.emit("url", { url: "app://a" })
     android.emit("url", { url: "app://b" })
-    Assert.equals(await urls, ["app://a", "app://b"])
+    assert.deepStrictEqual(await urls, ["app://a", "app://b"])
   })
 })

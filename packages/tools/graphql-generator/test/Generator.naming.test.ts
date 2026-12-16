@@ -1,7 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
-import { Assert } from "effect/testing"
 import { assertNoErrors, declaration, fileLines, generateIn, member, members } from "./utils/generator.ts"
 
 const schema = `
@@ -42,16 +41,16 @@ query Board {
 
 fragment IssueSummary on Issue { title assignee { login } }
 `)
-      Assert.equals(selectionNames(board), ["Issue", "IssueSummary", "User"])
-      Assert.strictEquals(
+      assert.deepStrictEqual(selectionNames(board), ["Issue", "IssueSummary", "User"])
+      assert.strictEqual(
         declaration(board, "Issue"),
         "export const Issue = Schema.Struct({"
       )
-      Assert.contains(fileLines(board), "export interface Issue extends Schema.Struct.Type<typeof Issue.fields> {}")
-      Assert.strictEquals(member(board, "issues"), "Schema.Array(Issue)")
-      Assert.strictEquals(member(board, "author"), "Schema.NullOr(User)")
-      Assert.strictEquals(member(board, "pulls"), "Schema.Array(IssueSummary)")
-      Assert.strictEquals(member(board, "assignee"), "Schema.NullOr(User)")
+      assert.include(fileLines(board), "export interface Issue extends Schema.Struct.Type<typeof Issue.fields> {}")
+      assert.strictEqual(member(board, "issues"), "Schema.Array(Issue)")
+      assert.strictEqual(member(board, "author"), "Schema.NullOr(User)")
+      assert.strictEqual(member(board, "pulls"), "Schema.Array(IssueSummary)")
+      assert.strictEqual(member(board, "assignee"), "Schema.NullOr(User)")
     }).pipe(Effect.provide(NodeServices.layer)))
 
   it.effect("identical selections share one schema across operations, whatever their field order", () =>
@@ -59,13 +58,13 @@ fragment IssueSummary on Issue { title assignee { login } }
       const reordered = yield* generateBoard(
         "query Board { issues { author { login name } } } query Feed { pulls { id author { name login } } }"
       )
-      Assert.equals(selectionNames(reordered), ["IssuesIssue", "PullsIssue", "User"])
-      Assert.equals(members(reordered, "author"), ["Schema.NullOr(User)", "Schema.NullOr(User)"])
+      assert.deepStrictEqual(selectionNames(reordered), ["IssuesIssue", "PullsIssue", "User"])
+      assert.deepStrictEqual(members(reordered, "author"), ["Schema.NullOr(User)", "Schema.NullOr(User)"])
 
       const board = yield* generateBoard("query Board { issues { author { login } assignee { login } } }")
-      Assert.equals(selectionNames(board), ["Issue", "User"])
-      Assert.strictEquals(member(board, "author"), "Schema.NullOr(User)")
-      Assert.strictEquals(member(board, "assignee"), "Schema.NullOr(User)")
+      assert.deepStrictEqual(selectionNames(board), ["Issue", "User"])
+      assert.strictEqual(member(board, "author"), "Schema.NullOr(User)")
+      assert.strictEqual(member(board, "assignee"), "Schema.NullOr(User)")
 
       const reorderedMembers = yield* generateBoard(`
 query Board {
@@ -73,7 +72,7 @@ query Board {
   b { item { ... on Pull { id } ... on Issue { id } } }
 }
 `)
-      Assert.equals(selectionNames(reorderedMembers), [
+      assert.deepStrictEqual(selectionNames(reorderedMembers), [
         "Issue",
         "ItemOther",
         "Pull",
@@ -84,21 +83,21 @@ query Board {
       const aliased = yield* generateBoard(
         "query Board { issues { author { value: login } assignee { value: name } } }"
       )
-      Assert.equals(selectionNames(aliased), ["AssigneeUser", "AuthorUser", "Issue"])
+      assert.deepStrictEqual(selectionNames(aliased), ["AssigneeUser", "AuthorUser", "Issue"])
     }).pipe(Effect.provide(NodeServices.layer)))
 
   it.effect("clashing shapes fall back to field keys, then parents, and only then the operation", () =>
     Effect.gen(function*() {
       const board = yield* generateBoard("query Board { issues { author { login } } pulls { author { id login } } }")
-      Assert.equals(selectionNames(board), [
+      assert.deepStrictEqual(selectionNames(board), [
         "IssuesAuthorUser",
         "IssuesIssue",
         "PullsAuthorUser",
         "PullsIssue"
       ])
-      Assert.strictEquals(member(board, "issues"), "Schema.Array(IssuesIssue)")
-      Assert.strictEquals(member(board, "pulls"), "Schema.Array(PullsIssue)")
-      Assert.equals(members(board, "author").slice().sort(), [
+      assert.strictEqual(member(board, "issues"), "Schema.Array(IssuesIssue)")
+      assert.strictEqual(member(board, "pulls"), "Schema.Array(PullsIssue)")
+      assert.deepStrictEqual(members(board, "author").slice().sort(), [
         "Schema.NullOr(IssuesAuthorUser)",
         "Schema.NullOr(PullsAuthorUser)"
       ])
@@ -113,25 +112,25 @@ query Feed {
   }
 }
 `)
-      Assert.equals(selectionNames(feed), [
+      assert.deepStrictEqual(selectionNames(feed), [
         "AssigneeUser",
         "AuthorUser",
         "Issue",
         "ItemOther",
         "Pull"
       ])
-      Assert.strictEquals(member(feed, "later"), "Schema.NullOr(AssigneeUser)")
+      assert.strictEqual(member(feed, "later"), "Schema.NullOr(AssigneeUser)")
 
       const operations = yield* generateBoard(
         "query Board { issues { author { login } } } query Feed { issues { author { id } } }"
       )
-      Assert.equals(selectionNames(operations), [
+      assert.deepStrictEqual(selectionNames(operations), [
         "BoardIssuesAuthorUser",
         "BoardIssuesIssue",
         "FeedIssuesAuthorUser",
         "FeedIssuesIssue"
       ])
-      Assert.equals(members(operations, "author"), [
+      assert.deepStrictEqual(members(operations, "author"), [
         "Schema.NullOr(BoardIssuesAuthorUser)",
         "Schema.NullOr(FeedIssuesAuthorUser)"
       ])
@@ -145,10 +144,10 @@ query Feed {
       })
       assertNoErrors(generated)
       const board = generated.file("src/board.graphql.ts")
-      Assert.includes(board, "import { User } from \"./user.graphql.ts\"")
-      Assert.equals(selectionNames(board), ["AuthorUser", "IssuesIssue"])
-      Assert.strictEquals(member(board, "issues"), "Schema.Array(IssuesIssue)")
-      Assert.strictEquals(member(board, "author"), "Schema.NullOr(AuthorUser)")
-      Assert.strictEquals(member(board, "assignee"), "Schema.NullOr(User)")
+      assert.include(board, "import { User } from \"./user.graphql.ts\"")
+      assert.deepStrictEqual(selectionNames(board), ["AuthorUser", "IssuesIssue"])
+      assert.strictEqual(member(board, "issues"), "Schema.Array(IssuesIssue)")
+      assert.strictEqual(member(board, "author"), "Schema.NullOr(AuthorUser)")
+      assert.strictEqual(member(board, "assignee"), "Schema.NullOr(User)")
     }).pipe(Effect.provide(NodeServices.layer)))
 })

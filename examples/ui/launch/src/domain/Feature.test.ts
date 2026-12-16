@@ -1,6 +1,5 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Array, Order, Result } from "effect"
-import { Assert } from "effect/testing"
 import { type Markdown, MarkdownParser } from "effect/ui/html"
 import { readFileSync } from "node:fs"
 import { fromItem, labels } from "./Feature.ts"
@@ -33,7 +32,7 @@ describe("Feature", () => {
       new Set(list.items.map((item) => fromItem(item)?.layout)).size >
         1
     )
-    Assert.equals(mixed, [])
+    assert.deepStrictEqual(mixed, [])
   })
 
   it("draws a list with icons only when every bullet has one", () => {
@@ -41,14 +40,14 @@ describe("Feature", () => {
       const cards = list.items.filter((item) => fromItem(item) !== undefined)
       return cards.length > 0 && cards.length < list.items.length
     })
-    Assert.equals(mixed, [])
+    assert.deepStrictEqual(mixed, [])
   })
 
   it("has a bullet in the article for every icon it lists", () => {
     const titles = lists.flatMap((list) =>
       list.items.flatMap((item) => fromItem(item)?.title ?? [])
     )
-    Assert.equals(
+    assert.deepStrictEqual(
       Array.sort(titles, Order.String),
       Array.sort(labels, Order.String)
     )
@@ -58,9 +57,9 @@ describe("Feature", () => {
     const feature = lists.flatMap((list) =>
       list.items.flatMap((item) => fromItem(item) ?? [])
     ).find(({ title }) => title === "Code splitting")
-    Assert.strictEquals(feature?.icon, "split")
+    assert.strictEqual(feature?.icon, "split")
     const first = feature?.description[0]
-    Assert.isTrue(
+    assert.isTrue(
       first?._tag === "Text" &&
         first.value.startsWith("Load a Component")
     )

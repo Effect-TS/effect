@@ -1,12 +1,11 @@
 import { PgClient, PgConnection, PgPool } from "@effect/sql-pg"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Cause, Clock, Effect, Fiber, Latch, Option, Queue, Redacted, References, Schedule, Tracer } from "effect"
 import type * as Duration from "effect/Duration"
 import * as Reactivity from "effect/reactivity/Reactivity"
 import type * as Scope from "effect/Scope"
 import type { SqlError } from "effect/sql/SqlError"
 import * as Statement from "effect/sql/Statement"
-import { Assert } from "effect/testing"
 import * as TestClock from "effect/testing/TestClock"
 import { createHash, createHmac, pbkdf2Sync } from "node:crypto"
 import { Duplex, type DuplexOptions } from "node:stream"
@@ -45,7 +44,7 @@ const waitFor = (predicate: () => boolean) =>
     for (let i = 0; i < 100 && !predicate(); i++) {
       await new Promise((resolve) => setTimeout(resolve, 10))
     }
-    Assert.ok(predicate(), "background acquisition did not start")
+    assert.ok(predicate(), "background acquisition did not start")
   })
 
 describe("PgPool failed startup", () => {
@@ -85,8 +84,8 @@ describe("PgPool failed startup", () => {
         yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 400)))
 
         const replacement = yield* pool.get
-        Assert.notStrictEquals(replacement, healthy)
-        Assert.strictEquals(attempts, 3)
+        assert.notStrictEqual(replacement, healthy)
+        assert.strictEqual(attempts, 3)
       })),
     10_000
   )
@@ -107,12 +106,12 @@ describe("PgPool failed startup", () => {
           }
         })
         const result = yield* Effect.result(pool.get)
-        Assert.strictEquals(result._tag, "Failure")
+        assert.strictEqual(result._tag, "Failure")
         if (result._tag === "Failure") {
-          Assert.strictEquals(result.failure.reason._tag, "ConnectionError")
-          Assert.strictEquals(result.failure.reason.operation, "connect")
+          assert.strictEqual(result.failure.reason._tag, "ConnectionError")
+          assert.strictEqual(result.failure.reason.operation, "connect")
         }
-        Assert.strictEquals(attempts, 1)
+        assert.strictEqual(attempts, 1)
       })),
     10_000
   )
@@ -137,8 +136,8 @@ describe("PgPool failed startup", () => {
         }
       })
       const error = yield* Effect.flip(pool.get)
-      Assert.strictEquals(error.reason._tag, "AuthenticationError")
-      Assert.strictEquals(attempts, 2)
+      assert.strictEqual(error.reason._tag, "AuthenticationError")
+      assert.strictEqual(attempts, 2)
     })))
 })
 
@@ -168,8 +167,8 @@ describe("PgPool acquireTimeout", () => {
       const transaction = yield* Effect.forkChild(Effect.flip(sql.withTransaction(sql`SELECT 1`)))
       yield* TestClock.adjust("100 millis")
       for (const error of [yield* Fiber.join(statement), yield* Fiber.join(transaction)]) {
-        Assert.strictEquals(error.reason._tag, "ConnectionError")
-        Assert.strictEquals(error.reason.operation, "acquireConnection")
+        assert.strictEqual(error.reason._tag, "ConnectionError")
+        assert.strictEqual(error.reason.operation, "acquireConnection")
       }
     }).pipe(
       Effect.scoped,
@@ -208,8 +207,8 @@ describe("PgPool acquireTimeout", () => {
         const reservation = yield* Effect.forkChild(Effect.flip(sql.reserve))
         yield* TestClock.adjust("100 millis")
         const error = yield* Fiber.join(reservation)
-        Assert.strictEquals(error.reason._tag, "ConnectionError")
-        Assert.strictEquals(error.reason.operation, "acquireConnection")
+        assert.strictEqual(error.reason._tag, "ConnectionError")
+        assert.strictEqual(error.reason.operation, "acquireConnection")
 
         socket.push(emptyQueryResult)
         yield* Fiber.join(busy)
@@ -339,14 +338,14 @@ describe("PgPool connection spans", () => {
       })
       yield* sql`SELECT 1`
       const span = spans.find((span) => span.attributes.has("db.query.text"))!
-      Assert.ok(span)
-      Assert.equals([
+      assert.ok(span)
+      assert.deepStrictEqual([
         span.name,
         span.attributes.get("db.namespace"),
         span.attributes.get("server.address"),
         span.attributes.get("server.port")
       ], expected)
-      Assert.strictEquals(span.attributes.get("db.query.text"), "SELECT 1")
+      assert.strictEqual(span.attributes.get("db.query.text"), "SELECT 1")
     }).pipe(Effect.withTracer(tracer), Effect.provide(Reactivity.layer))
   })
 
@@ -370,10 +369,10 @@ describe("PgPool connection spans", () => {
         const [provider] = named("resolve password")
         const attempts = named("sql.connect")
         const inner = attempts[attempts.length - 1]
-        Assert.strictEquals(attempts.length, poolTraced ? 2 : 1)
-        if (poolTraced) Assert.isTrue(isRoot(attempts[0]))
-        Assert.isFalse(isRoot(inner))
-        Assert.strictEquals(Option.getOrThrow(inner.parent).spanId, provider.spanId)
+        assert.strictEqual(attempts.length, poolTraced ? 2 : 1)
+        if (poolTraced) assert.isTrue(isRoot(attempts[0]))
+        assert.isFalse(isRoot(inner))
+        assert.strictEqual(Option.getOrThrow(inner.parent).spanId, provider.spanId)
       })).pipe(Effect.withTracer(tracer))
     }
   )
@@ -406,7 +405,7 @@ describe("PgPool connection spans", () => {
       yield* retire.open
       yield* Fiber.join(holder)
       yield* Fiber.join(borrowers)
-      Assert.strictEquals(named("sql.connect").length, 1)
+      assert.strictEqual(named("sql.connect").length, 1)
 
       // A refill nobody waits for keeps its span while an untraced callback holds a session.
       const warm = yield* PgPool.make({ username: "test", minConnections: 2, stream: emptyQueryStream })
@@ -421,7 +420,7 @@ describe("PgPool connection spans", () => {
       const refilled = named("sql.connect").length - opened
       yield* done.open
       yield* Fiber.join(user)
-      Assert.strictEquals(refilled, 1)
+      assert.strictEqual(refilled, 1)
     }).pipe(Effect.withTracer(tracer))
   })
 
@@ -437,7 +436,7 @@ describe("PgPool connection spans", () => {
       yield* sql.queryTextValues("SELECT 1").pipe(
         Effect.provideService(Statement.SpanNameGenerator, () => "sql.execute")
       )
-      Assert.equals(
+      assert.deepStrictEqual(
         spans
           .filter((span) => span.attributes.has("db.query.text"))
           .map((span) => [
@@ -505,19 +504,19 @@ describe("PgPool connection spans", () => {
         ] as const
       ) {
         const { attempts, connects, first, isRoot } = yield* firstCheckout(checkout, { acquireTimeout })
-        Assert.strictEquals(attempts.length, 1)
-        Assert.isTrue(isRoot(attempts[0]))
-        Assert.strictEquals(connects.length, 1)
+        assert.strictEqual(attempts.length, 1)
+        assert.isTrue(isRoot(attempts[0]))
+        assert.strictEqual(connects.length, 1)
         const [connect] = connects
-        Assert.strictEquals(Option.getOrThrow(connect.parent).spanId, first.spanId)
-        Assert.strictEquals(connect.status.startTime, first.status.startTime)
-        Assert.strictEquals(connect.attributes.get("db.client.connection.connect_time_ms"), 40)
-        Assert.strictEquals(connect.links[0].span.spanId, attempts[0].spanId)
+        assert.strictEqual(Option.getOrThrow(connect.parent).spanId, first.spanId)
+        assert.strictEqual(connect.status.startTime, first.status.startTime)
+        assert.strictEqual(connect.attributes.get("db.client.connection.connect_time_ms"), 40)
+        assert.strictEqual(connect.links[0].span.spanId, attempts[0].spanId)
       }
       const noPropagate = yield* firstCheckout(use, { propagate: false })
-      Assert.strictEquals(noPropagate.connects.length, 0)
-      Assert.strictEquals(noPropagate.attempts.length, 1)
-      Assert.strictEquals((yield* firstCheckout(use, { timing: false })).connects.length, 0)
+      assert.strictEqual(noPropagate.connects.length, 0)
+      assert.strictEqual(noPropagate.attempts.length, 1)
+      assert.strictEqual((yield* firstCheckout(use, { timing: false })).connects.length, 0)
     }))
 
   it.live("reports no connect for a session that was ready before the statement", () => {
@@ -543,8 +542,8 @@ describe("PgPool connection spans", () => {
         }))
 
         const connects = named("db.connect")
-        Assert.strictEquals(connects.length, 1)
-        Assert.strictEquals(Option.getOrThrow(connects[0].parent).spanId, named("waiting statement")[0].spanId)
+        assert.strictEqual(connects.length, 1)
+        assert.strictEqual(Option.getOrThrow(connects[0].parent).spanId, named("waiting statement")[0].spanId)
       })),
       tracer,
       true
@@ -583,7 +582,7 @@ describe("PgPool connection spans", () => {
         yield* sql.withTransaction(Effect.void).pipe(Effect.withSpan("outer"))
 
         const [transaction] = named("sql.transaction")
-        Assert.equals(
+        assert.deepStrictEqual(
           ["db.connect", "BEGIN app", "COMMIT app"].map((name) =>
             named(name).map((span) => Option.getOrThrow(span.parent).spanId)
           ),
@@ -643,8 +642,8 @@ describe("PgClient failed transaction cleanup", () => {
       const sql = yield* PgClient.make({ username: "test", maxConnections: 1, prepare: false, stream: abortingBackend })
 
       const commit = yield* sql.withTransaction(Effect.void).pipe(Effect.sandbox, Effect.flip)
-      Assert.isFalse(Cause.hasDies(commit))
-      Assert.propertyEquals(Cause.squash(commit), "_tag", "SqlError")
+      assert.isFalse(Cause.hasDies(commit))
+      assert.propertyVal(Cause.squash(commit), "_tag", "SqlError")
       yield* sql`SELECT 1`
 
       yield* Effect.exit(sql.withTransaction(Effect.fail("body")))
@@ -692,15 +691,15 @@ describe("PgClient failed transaction cleanup", () => {
         const conn = yield* pool.get
         yield* conn.query("BEGIN")
         yield* Effect.scoped(conn.pin)
-        Assert.strictEquals(status, "T")
+        assert.strictEqual(status, "T")
         yield* conn.query("COMMIT")
       }))
-      Assert.strictEquals(opened, 1)
+      assert.strictEqual(opened, 1)
 
       yield* Effect.scoped(Effect.flatMap(pool.reserve, (conn) => conn.query("BEGIN")))
       yield* Effect.scoped(pool.get)
-      Assert.strictEquals(opened, 2)
-      Assert.strictEquals(status, "I")
+      assert.strictEqual(opened, 2)
+      assert.strictEqual(status, "I")
     })))
 })
 
@@ -722,18 +721,18 @@ describe("pool stats", () => {
       yield* pool.get
       yield* pool.get
       yield* pool.get
-      Assert.equals(yield* pool.stats, { idle: 0, used: 1, acquiring: 0, pending: 0, min: 0, max: 2 })
+      assert.deepStrictEqual(yield* pool.stats, { idle: 0, used: 1, acquiring: 0, pending: 0, min: 0, max: 2 })
     })))
 
   it.effect("PgClient.make reports the occupancy of its pool", () =>
     Effect.scoped(Effect.gen(function*() {
       const sql = yield* PgClient.make({ username: "test", maxConnections: 3, stream: readyStream })
-      Assert.equals(yield* sql.poolStats, { idle: 0, used: 0, acquiring: 0, pending: 0, min: 0, max: 3 })
+      assert.deepStrictEqual(yield* sql.poolStats, { idle: 0, used: 0, acquiring: 0, pending: 0, min: 0, max: 3 })
       yield* Effect.scoped(Effect.gen(function*() {
         yield* sql.reserve
-        Assert.equals(yield* sql.poolStats, { idle: 0, used: 1, acquiring: 0, pending: 0, min: 0, max: 3 })
+        assert.deepStrictEqual(yield* sql.poolStats, { idle: 0, used: 1, acquiring: 0, pending: 0, min: 0, max: 3 })
       }))
-      Assert.equals(yield* sql.poolStats, { idle: 1, used: 0, acquiring: 0, pending: 0, min: 0, max: 3 })
+      assert.deepStrictEqual(yield* sql.poolStats, { idle: 1, used: 0, acquiring: 0, pending: 0, min: 0, max: 3 })
     })).pipe(Effect.provide(Reactivity.layer)))
 
   it.effect("PgClient.makeClient reports its one session as permanently leased", () =>
@@ -742,10 +741,10 @@ describe("pool stats", () => {
       // The snapshot describes the session, not statement activity, so it does
       // not change while work runs on it.
       const leased = { idle: 0, used: 1, acquiring: 0, pending: 0, min: 1, max: 1 }
-      Assert.equals(yield* sql.poolStats, leased)
+      assert.deepStrictEqual(yield* sql.poolStats, leased)
       yield* Effect.scoped(Effect.gen(function*() {
         yield* sql.reserve
-        Assert.equals(yield* sql.poolStats, leased)
+        assert.deepStrictEqual(yield* sql.poolStats, leased)
       }))
     })).pipe(Effect.provide(Reactivity.layer)))
 })
@@ -805,18 +804,18 @@ describe("PgPool transport capacity", () => {
       })
 
       const failed = yield* Effect.flip(runFirst(pool))
-      Assert.strictEquals(failed.reason._tag, "ConnectionError")
+      assert.strictEqual(failed.reason._tag, "ConnectionError")
 
       const successor = yield* Effect.forkChild(pool.use((conn) => conn.query("SELECT 2", [], false)))
       yield* Effect.sleep("20 millis").pipe(TestClock.withLive)
 
-      Assert.isTrue(firstSocket?.destroyed)
-      Assert.isFalse(firstSocket?.closed)
-      Assert.strictEquals(opened, 1)
+      assert.isTrue(firstSocket?.destroyed)
+      assert.isFalse(firstSocket?.closed)
+      assert.strictEqual(opened, 1)
 
       releaseClose()
       yield* Fiber.join(successor)
-      Assert.strictEquals(opened, 2)
+      assert.strictEqual(opened, 2)
     }).pipe(Effect.ensuring(Effect.sync(releaseClose)))
   })
 
@@ -859,10 +858,10 @@ describe("PgPool transport capacity", () => {
         }
         checkout = yield* Effect.forkChild(checkOut(pool))
         yield* Fiber.await(checkout)
-        Assert.isTrue(interruptedAtExpiry)
+        assert.isTrue(interruptedAtExpiry)
 
         yield* pool.use((conn) => conn.query("SELECT 2", [], false)).pipe(Effect.timeout("250 millis"))
-        Assert.strictEquals(opened, 2)
+        assert.strictEqual(opened, 2)
       })
   )
 
@@ -969,9 +968,9 @@ describe("PgPool unconfirmed cancellation", () => {
       const queuedError = yield* Fiber.join(queued)
       const followUpError = yield* Effect.flip(held.query("SELECT 3"))
 
-      Assert.strictEquals(postStartupWrites(), 1)
-      Assert.strictEquals(queuedError.reason._tag, "ConnectionError")
-      Assert.strictEquals(followUpError.reason._tag, "ConnectionError")
+      assert.strictEqual(postStartupWrites(), 1)
+      assert.strictEqual(queuedError.reason._tag, "ConnectionError")
+      assert.strictEqual(followUpError.reason._tag, "ConnectionError")
     })))
 
   it.live("preserves a completed query result and blocks an immediate follow-up after connection.interrupt", () =>
@@ -995,9 +994,9 @@ describe("PgPool unconfirmed cancellation", () => {
       yield* Fiber.join(interrupting)
 
       const { first, second } = yield* Fiber.join(sequence)
-      Assert.strictEquals(first.command, "SELECT")
-      Assert.strictEquals(postStartupWrites(), 1)
-      Assert.strictEquals(second.reason._tag, "ConnectionError")
+      assert.strictEqual(first.command, "SELECT")
+      assert.strictEqual(postStartupWrites(), 1)
+      assert.strictEqual(second.reason._tag, "ConnectionError")
     })))
 })
 
@@ -1061,7 +1060,7 @@ describe("PgPool SCRAM credential isolation", () => {
       const secret = Redacted.make("secret")
       const authFails = Effect.fnUntraced(function*(pool: PgPool.PgPool) {
         const error = yield* Effect.flip(pool.get)
-        Assert.strictEquals(error.reason._tag, "AuthenticationError")
+        assert.strictEqual(error.reason._tag, "AuthenticationError")
       })
 
       const config: { username: string; password: Redacted.Redacted; maxConnections: number; stream: () => Duplex } = {

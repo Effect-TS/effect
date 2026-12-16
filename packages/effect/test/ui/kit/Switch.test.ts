@@ -1,6 +1,5 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Assert } from "effect/testing"
 import { UiSchema, View } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Switch, type SwitchButton, type SwitchProps, type SwitchSpan } from "effect/ui/kit"
@@ -71,48 +70,48 @@ describe("Switch", () => {
     Effect.gen(function*() {
       const scene = yield* Scene.make(Settings, {})
       const attrs = scene.get(root).attrs
-      Assert.strictEquals(attrs?.type, "button")
-      Assert.strictEquals(attrs?.["aria-checked"], "false")
-      Assert.strictEquals(attrs?.["data-unchecked"], "")
-      Assert.isUndefined(attrs?.["data-checked"])
-      Assert.strictEquals(scene.get(thumb).attrs?.class, "thumb")
-      Assert.strictEquals(scene.get(thumb).attrs?.["data-unchecked"], "")
+      assert.strictEqual(attrs?.type, "button")
+      assert.strictEqual(attrs?.["aria-checked"], "false")
+      assert.strictEqual(attrs?.["data-unchecked"], "")
+      assert.isUndefined(attrs?.["data-checked"])
+      assert.strictEqual(scene.get(thumb).attrs?.class, "thumb")
+      assert.strictEqual(scene.get(thumb).attrs?.["data-unchecked"], "")
       scene.fire(root, "click")
-      Assert.strictEquals(scene.get(root).attrs?.["aria-checked"], "true")
-      Assert.strictEquals(scene.get(root).attrs?.["data-checked"], "")
-      Assert.strictEquals(scene.get(thumb).attrs?.["data-checked"], "")
-      Assert.isUndefined(scene.get(thumb).attrs?.["data-unchecked"])
+      assert.strictEqual(scene.get(root).attrs?.["aria-checked"], "true")
+      assert.strictEqual(scene.get(root).attrs?.["data-checked"], "")
+      assert.strictEqual(scene.get(thumb).attrs?.["data-checked"], "")
+      assert.isUndefined(scene.get(thumb).attrs?.["data-unchecked"])
       scene.fire(root, "click")
-      Assert.strictEquals(scene.get(root).attrs?.["aria-checked"], "false")
+      assert.strictEqual(scene.get(root).attrs?.["aria-checked"], "false")
       // The switch handled both clicks, so the row heard neither.
-      Assert.strictEquals(rowClicks(scene), "0")
+      assert.strictEqual(rowClicks(scene), "0")
     }))
 
   it.effect("a read-only switch leaves its click to the row around it, and only a disabled one leaves the tab order", () =>
     Effect.gen(function*() {
       const scene = yield* Scene.make(Settings, { disabled: true })
       const disabled = scene.get(root).attrs
-      Assert.strictEquals(disabled?.disabled, "")
-      Assert.strictEquals(disabled?.["data-disabled"], "")
-      Assert.strictEquals(scene.get(thumb).attrs?.["data-disabled"], "")
+      assert.strictEqual(disabled?.disabled, "")
+      assert.strictEqual(disabled?.["data-disabled"], "")
+      assert.strictEqual(scene.get(thumb).attrs?.["data-disabled"], "")
       scene.props({ readOnly: true, required: true })
       // A required switch's native checkbox passes the browser's focus on with a mount.
       scene.expectMount(
         (scene.get(Locator.attr("type", "checkbox")) as unknown as View.Element<unknown>).mount!
       )
       const attrs = scene.get(root).attrs
-      Assert.isUndefined(attrs?.disabled)
-      Assert.strictEquals(attrs?.["aria-readonly"], "true")
-      Assert.strictEquals(attrs?.["data-readonly"], "")
-      Assert.strictEquals(attrs?.["aria-required"], "true")
-      Assert.strictEquals(attrs?.["data-required"], "")
+      assert.isUndefined(attrs?.disabled)
+      assert.strictEqual(attrs?.["aria-readonly"], "true")
+      assert.strictEqual(attrs?.["data-readonly"], "")
+      assert.strictEqual(attrs?.["aria-required"], "true")
+      assert.strictEqual(attrs?.["data-required"], "")
       const thumbAttrs = scene.get(thumb).attrs
-      Assert.isUndefined(thumbAttrs?.["data-disabled"])
-      Assert.strictEquals(thumbAttrs?.["data-readonly"], "")
-      Assert.strictEquals(thumbAttrs?.["data-required"], "")
+      assert.isUndefined(thumbAttrs?.["data-disabled"])
+      assert.strictEqual(thumbAttrs?.["data-readonly"], "")
+      assert.strictEqual(thumbAttrs?.["data-required"], "")
       scene.fire(root, "click")
-      Assert.strictEquals(rowClicks(scene), "1")
-      Assert.strictEquals(scene.get(root).attrs?.["aria-checked"], "false")
+      assert.strictEqual(rowClicks(scene), "1")
+      assert.strictEqual(scene.get(root).attrs?.["aria-checked"], "false")
     }))
 
   it("the root keeps the consumer's attributes, but the switch's own win, present or absent", () => {
@@ -134,7 +133,7 @@ describe("Switch", () => {
 
     // An enabled, optional, unchecked switch removes every state attribute
     // the consumer set, as it doesn't report those states.
-    Assert.equals(
+    assert.deepStrictEqual(
       rootOf({ checked: false }, element.disabled(true)).attrs,
       {
         class: "switch",
@@ -153,7 +152,7 @@ describe("Switch", () => {
       element.attr("data-unchecked", ""),
       (root) => root.disabled(false).attr("role", "checkbox")
     )
-    Assert.equals(disabled.attrs, {
+    assert.deepStrictEqual(disabled.attrs, {
       class: "switch",
       "aria-label": "Mute",
       type: "button",
@@ -182,19 +181,19 @@ describe("Switch", () => {
         []
       )
     const finished = thumbOf(false, element)
-    Assert.equals(finished.attrs, {
+    assert.deepStrictEqual(finished.attrs, {
       class: "thumb",
       "aria-hidden": "true",
       "data-unchecked": ""
     })
-    Assert.strictEquals(finished.children.length, 1)
+    assert.strictEqual(finished.children.length, 1)
     // The part returns the builder, so a second call takes it as its
     // element. Both write when the span is built, the inner call last.
     const builder = Switch(h, {
       props: { checked: false, required: true },
       view: (parts) => parts.thumb(element)
     })
-    Assert.equals(thumbOf(true, builder).attrs, {
+    assert.deepStrictEqual(thumbOf(true, builder).attrs, {
       class: "thumb",
       "aria-hidden": "true",
       "data-unchecked": "",
@@ -204,7 +203,7 @@ describe("Switch", () => {
 
   it("the root keeps a consumer's click handler without onToggle, and refuses it with one in every state", () => {
     const handler = () => undefined
-    Assert.strictEquals(
+    assert.strictEqual(
       rootOf({ checked: false }, h.button.on("click", handler)).handlers.click,
       handler
     )
@@ -221,17 +220,17 @@ describe("Switch", () => {
         []
       )
     // Set on the builder before the part, or chained after it.
-    Assert.match(
-      Assert.throws(toggling({ checked: false }, "before"), Error).message,
+    assert.throws(
+      toggling({ checked: false }, "before"),
       /Switch: the root already handles click/
     )
-    Assert.match(
-      Assert.throws(toggling({ checked: false }, "after"), Error).message,
+    assert.throws(
+      toggling({ checked: false }, "after"),
       /Switch: the root already handles click/
     )
     // A read-only switch sets no handler, but it would once it's editable.
-    Assert.match(
-      Assert.throws(toggling({ checked: false, readOnly: true }, "after"), Error).message,
+    assert.throws(
+      toggling({ checked: false, readOnly: true }, "after"),
       /Switch: the root already handles click/
     )
   })
@@ -240,24 +239,24 @@ describe("Switch", () => {
     const field = (props: SwitchProps) => {
       const first = rootOf(props).children[0]!
       if (first._tag !== "Element") return null
-      Assert.strictEquals(first.tag, "input")
-      Assert.strictEquals(first.attrs.type, "hidden")
-      Assert.strictEquals(first.attrs.name, "notify")
+      assert.strictEqual(first.tag, "input")
+      assert.strictEqual(first.attrs.type, "hidden")
+      assert.strictEqual(first.attrs.name, "notify")
       return first.attrs.value
     }
-    Assert.strictEquals(field({ checked: true, name: "notify" }), "on")
-    Assert.strictEquals(
+    assert.strictEqual(field({ checked: true, name: "notify" }), "on")
+    assert.strictEqual(
       field({ checked: true, name: "notify", value: "yes" }),
       "yes"
     )
-    Assert.isNull(field({ checked: false, name: "notify" }))
-    Assert.strictEquals(
+    assert.isNull(field({ checked: false, name: "notify" }))
+    assert.strictEqual(
       field({ checked: false, name: "notify", uncheckedValue: "no" }),
       "no"
     )
     // A disabled field submits nothing, as a disabled checkbox doesn't, and
     // a switch without a name has no field.
-    Assert.isNull(field({ checked: true, name: "notify", disabled: true }))
-    Assert.isNull(field({ checked: true }))
+    assert.isNull(field({ checked: true, name: "notify", disabled: true }))
+    assert.isNull(field({ checked: true }))
   })
 })

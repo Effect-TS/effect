@@ -11,7 +11,6 @@ import * as Layer from "effect/Layer"
 import * as Queue from "effect/Queue"
 import * as Scheduler from "effect/Scheduler"
 import * as Schema from "effect/Schema"
-import { Assert } from "effect/testing"
 import { makeHeldServerScheduler } from "./TestUtils/McpHeldScheduler.ts"
 
 class CurrentUser extends Context.Service<CurrentUser, string>()("test/CurrentUser") {}
@@ -47,11 +46,11 @@ describe("McpTest", () => {
       )
       const client = yield* McpTest.makeClient(registrations, { protocols: [McpProtocol.v2025_11_25] })
 
-      Assert.strictEquals(client.protocolVersion, "2025-11-25")
+      assert.strictEqual(client.protocolVersion, "2025-11-25")
       const tools = yield* client.listTools()
-      Assert.equals(tools.tools.map((tool) => tool.name), ["WhoAmI"])
+      assert.deepStrictEqual(tools.tools.map((tool) => tool.name), ["WhoAmI"])
       const result = yield* client.callTool({ name: "WhoAmI" })
-      Assert.equals(result.content, [{ type: "text", text: "alice@2025-11-25" }])
+      assert.deepStrictEqual(result.content, [{ type: "text", text: "alice@2025-11-25" }])
     }))
 
   it.effect("fails with the MCP error a middleware returns", () =>
@@ -81,7 +80,7 @@ describe("McpTest", () => {
       yield* client.subscribe({ uri: "test://greeting" })
       yield* client.server.notifications["notifications/resources/updated"]({ uri: "test://greeting" })
       const notification = yield* Queue.take(client.notifications)
-      Assert.strictEquals(notification.method, "notifications/resources/updated")
+      assert.strictEqual(notification.method, "notifications/resources/updated")
       assert.deepInclude(notification.payload, { uri: "test://greeting" })
     }))
 
@@ -102,7 +101,7 @@ describe("McpTest", () => {
       yield* client.subscribe({ uri: "test://greeting" })
       yield* client.server.notifications["notifications/resources/updated"]({ uri: "test://greeting" })
       const notification = yield* Queue.take(client.notifications)
-      Assert.strictEquals(notification.method, "notifications/resources/updated")
+      assert.strictEqual(notification.method, "notifications/resources/updated")
     }))
 
   it.effect("rejects server-to-client requests with method not found", () =>
@@ -135,7 +134,7 @@ describe("McpTest", () => {
       })
 
       const result = yield* client.callTool({ name: "Roots" })
-      Assert.equals(result.content, [{
+      assert.deepStrictEqual(result.content, [{
         type: "text",
         text: "McpReverseOperationError -32601 Method not found: roots/list"
       }])
@@ -176,14 +175,14 @@ describe("McpTest", () => {
         clientCapabilities: new McpSchema.ClientCapabilities({ roots: {} })
       })
 
-      Assert.strictEquals(client.protocolVersion, "2026-07-28")
+      assert.strictEqual(client.protocolVersion, "2026-07-28")
       const completed = yield* client.callTool({ name: "Confirm", arguments: { pause: false } })
-      Assert.equals(completed.content, [{ type: "text", text: "ok" }])
+      assert.deepStrictEqual(completed.content, [{ type: "text", text: "ok" }])
 
       const paused = yield* Effect.flip(client.callTool({ name: "Confirm", arguments: { pause: true } }))
-      Assert.ok(paused instanceof McpSchema.InputRequired)
-      Assert.strictEquals(paused.requestState, "step-1")
-      Assert.equals(paused.inputRequests, { roots: { method: "roots/list" } })
+      assert(paused instanceof McpSchema.InputRequired)
+      assert.strictEqual(paused.requestState, "step-1")
+      assert.deepStrictEqual(paused.inputRequests, { roots: { method: "roots/list" } })
 
       const resumed = yield* client.callTool({
         name: "Confirm",
@@ -191,7 +190,7 @@ describe("McpTest", () => {
         requestState: paused.requestState,
         inputResponses: { roots: { roots: [{ uri: "file:///workspace" }] } }
       })
-      Assert.equals(resumed.content, [{
+      assert.deepStrictEqual(resumed.content, [{
         type: "text",
         text: "resumed:step-1:{\"roots\":[{\"uri\":\"file:///workspace\"}]}"
       }])
@@ -227,16 +226,16 @@ describe("McpTest", () => {
       })
 
       const paused = yield* Effect.flip(client.getPrompt({ name: "ConfirmPrompt" }))
-      Assert.ok(paused instanceof McpSchema.InputRequired)
-      Assert.strictEquals(paused.requestState, "prompt-step-1")
-      Assert.equals(paused.inputRequests, { roots: { method: "roots/list" } })
+      assert(paused instanceof McpSchema.InputRequired)
+      assert.strictEqual(paused.requestState, "prompt-step-1")
+      assert.deepStrictEqual(paused.inputRequests, { roots: { method: "roots/list" } })
 
       const resumed = yield* client.getPrompt({
         name: "ConfirmPrompt",
         requestState: paused.requestState,
         inputResponses: { roots: { roots: [{ uri: "file:///workspace" }] } }
       })
-      Assert.equals(resumed.messages, [{
+      assert.deepStrictEqual(resumed.messages, [{
         role: "user",
         content: {
           type: "text",

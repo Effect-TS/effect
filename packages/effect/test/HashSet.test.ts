@@ -1,38 +1,37 @@
 import { Equal, Hash, HashSet } from "effect"
-import { Assert } from "effect/testing"
-import { describe, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
 describe("HashSet", () => {
   describe("constructors", () => {
     it("empty creates an empty set", () => {
       const set = HashSet.empty<string>()
-      Assert.strictEquals(HashSet.size(set), 0)
-      Assert.isTrue(HashSet.isEmpty(set))
+      expect(HashSet.size(set)).toBe(0)
+      expect(HashSet.isEmpty(set)).toBe(true)
     })
 
     it("make creates a set from distinct values", () => {
       const set = HashSet.make("a", "b", "c")
-      Assert.strictEquals(HashSet.size(set), 3)
-      Assert.isTrue(HashSet.has(set, "a"))
-      Assert.isTrue(HashSet.has(set, "b"))
-      Assert.isTrue(HashSet.has(set, "c"))
-      Assert.isFalse(HashSet.has(set, "d"))
+      expect(HashSet.size(set)).toBe(3)
+      expect(HashSet.has(set, "a")).toBe(true)
+      expect(HashSet.has(set, "b")).toBe(true)
+      expect(HashSet.has(set, "c")).toBe(true)
+      expect(HashSet.has(set, "d")).toBe(false)
     })
 
     it("make removes duplicate values", () => {
       const set = HashSet.make("a", "b", "a", "c", "b")
-      Assert.strictEquals(HashSet.size(set), 3)
-      Assert.isTrue(HashSet.has(set, "a"))
-      Assert.isTrue(HashSet.has(set, "b"))
-      Assert.isTrue(HashSet.has(set, "c"))
+      expect(HashSet.size(set)).toBe(3)
+      expect(HashSet.has(set, "a")).toBe(true)
+      expect(HashSet.has(set, "b")).toBe(true)
+      expect(HashSet.has(set, "c")).toBe(true)
     })
 
     it("fromIterable removes duplicate values from an iterable", () => {
       const set = HashSet.fromIterable(["a", "b", "c", "b", "a"])
-      Assert.strictEquals(HashSet.size(set), 3)
-      Assert.isTrue(HashSet.has(set, "a"))
-      Assert.isTrue(HashSet.has(set, "b"))
-      Assert.isTrue(HashSet.has(set, "c"))
+      expect(HashSet.size(set)).toBe(3)
+      expect(HashSet.has(set, "a")).toBe(true)
+      expect(HashSet.has(set, "b")).toBe(true)
+      expect(HashSet.has(set, "c")).toBe(true)
     })
   })
 
@@ -42,22 +41,22 @@ describe("HashSet", () => {
       const updated = HashSet.add(original, "c")
 
       // Original unchanged
-      Assert.strictEquals(HashSet.size(original), 2)
-      Assert.isFalse(HashSet.has(original, "c"))
+      expect(HashSet.size(original)).toBe(2)
+      expect(HashSet.has(original, "c")).toBe(false)
 
       // Updated has new element
-      Assert.strictEquals(HashSet.size(updated), 3)
-      Assert.isTrue(HashSet.has(updated, "c"))
-      Assert.isTrue(HashSet.has(updated, "a"))
-      Assert.isTrue(HashSet.has(updated, "b"))
+      expect(HashSet.size(updated)).toBe(3)
+      expect(HashSet.has(updated, "c")).toBe(true)
+      expect(HashSet.has(updated, "a")).toBe(true)
+      expect(HashSet.has(updated, "b")).toBe(true)
     })
 
     it("add returns the same set when the value already exists", () => {
       const original = HashSet.make("a", "b")
       const same = HashSet.add(original, "a")
 
-      Assert.strictEquals(HashSet.size(same), 2)
-      Assert.strictEquals(same, original) // Should return same reference
+      expect(HashSet.size(same)).toBe(2)
+      expect(same).toBe(original) // Should return same reference
     })
 
     it("remove returns a new set without mutating the original", () => {
@@ -65,45 +64,45 @@ describe("HashSet", () => {
       const updated = HashSet.remove(original, "b")
 
       // Original unchanged
-      Assert.strictEquals(HashSet.size(original), 3)
-      Assert.isTrue(HashSet.has(original, "b"))
+      expect(HashSet.size(original)).toBe(3)
+      expect(HashSet.has(original, "b")).toBe(true)
 
       // Updated has element removed
-      Assert.strictEquals(HashSet.size(updated), 2)
-      Assert.isFalse(HashSet.has(updated, "b"))
-      Assert.isTrue(HashSet.has(updated, "a"))
-      Assert.isTrue(HashSet.has(updated, "c"))
+      expect(HashSet.size(updated)).toBe(2)
+      expect(HashSet.has(updated, "b")).toBe(false)
+      expect(HashSet.has(updated, "a")).toBe(true)
+      expect(HashSet.has(updated, "c")).toBe(true)
     })
 
     it("remove returns the same set when the value is absent", () => {
       const original = HashSet.make("a", "b")
       const same = HashSet.remove(original, "c")
 
-      Assert.strictEquals(HashSet.size(same), 2)
-      Assert.strictEquals(same, original) // Should return same reference
+      expect(HashSet.size(same)).toBe(2)
+      expect(same).toBe(original) // Should return same reference
     })
 
     it("has checks membership for present and absent values", () => {
       const set = HashSet.make("a", "b", "c")
 
-      Assert.isTrue(HashSet.has(set, "a"))
-      Assert.isTrue(HashSet.has(set, "b"))
-      Assert.isTrue(HashSet.has(set, "c"))
-      Assert.isFalse(HashSet.has(set, "d"))
+      expect(HashSet.has(set, "a")).toBe(true)
+      expect(HashSet.has(set, "b")).toBe(true)
+      expect(HashSet.has(set, "c")).toBe(true)
+      expect(HashSet.has(set, "d")).toBe(false)
     })
 
     it("size and isEmpty reflect set cardinality", () => {
       const empty = HashSet.empty<string>()
-      Assert.strictEquals(HashSet.size(empty), 0)
-      Assert.isTrue(HashSet.isEmpty(empty))
+      expect(HashSet.size(empty)).toBe(0)
+      expect(HashSet.isEmpty(empty)).toBe(true)
 
       const single = HashSet.make("a")
-      Assert.strictEquals(HashSet.size(single), 1)
-      Assert.isFalse(HashSet.isEmpty(single))
+      expect(HashSet.size(single)).toBe(1)
+      expect(HashSet.isEmpty(single)).toBe(false)
 
       const multiple = HashSet.make("a", "b", "c")
-      Assert.strictEquals(HashSet.size(multiple), 3)
-      Assert.isFalse(HashSet.isEmpty(multiple))
+      expect(HashSet.size(multiple)).toBe(3)
+      expect(HashSet.isEmpty(multiple)).toBe(false)
     })
   })
 
@@ -113,10 +112,10 @@ describe("HashSet", () => {
       const set2 = HashSet.make("b", "c")
       const result = HashSet.union(set1, set2)
 
-      Assert.strictEquals(HashSet.size(result), 3)
-      Assert.isTrue(HashSet.has(result, "a"))
-      Assert.isTrue(HashSet.has(result, "b"))
-      Assert.isTrue(HashSet.has(result, "c"))
+      expect(HashSet.size(result)).toBe(3)
+      expect(HashSet.has(result, "a")).toBe(true)
+      expect(HashSet.has(result, "b")).toBe(true)
+      expect(HashSet.has(result, "c")).toBe(true)
     })
 
     it("intersection keeps only values present in both sets", () => {
@@ -124,11 +123,11 @@ describe("HashSet", () => {
       const set2 = HashSet.make("b", "c", "d")
       const result = HashSet.intersection(set1, set2)
 
-      Assert.strictEquals(HashSet.size(result), 2)
-      Assert.isTrue(HashSet.has(result, "b"))
-      Assert.isTrue(HashSet.has(result, "c"))
-      Assert.isFalse(HashSet.has(result, "a"))
-      Assert.isFalse(HashSet.has(result, "d"))
+      expect(HashSet.size(result)).toBe(2)
+      expect(HashSet.has(result, "b")).toBe(true)
+      expect(HashSet.has(result, "c")).toBe(true)
+      expect(HashSet.has(result, "a")).toBe(false)
+      expect(HashSet.has(result, "d")).toBe(false)
     })
 
     it("difference removes values found in the second set", () => {
@@ -136,10 +135,10 @@ describe("HashSet", () => {
       const set2 = HashSet.make("b", "d")
       const result = HashSet.difference(set1, set2)
 
-      Assert.strictEquals(HashSet.size(result), 2)
-      Assert.isTrue(HashSet.has(result, "a"))
-      Assert.isTrue(HashSet.has(result, "c"))
-      Assert.isFalse(HashSet.has(result, "b"))
+      expect(HashSet.size(result)).toBe(2)
+      expect(HashSet.has(result, "a")).toBe(true)
+      expect(HashSet.has(result, "c")).toBe(true)
+      expect(HashSet.has(result, "b")).toBe(false)
     })
 
     it("isSubset checks whether all values exist in another set", () => {
@@ -147,10 +146,10 @@ describe("HashSet", () => {
       const large = HashSet.make("a", "b", "c", "d")
       const other = HashSet.make("x", "y")
 
-      Assert.isTrue(HashSet.isSubset(small, large))
-      Assert.isFalse(HashSet.isSubset(large, small))
-      Assert.isFalse(HashSet.isSubset(small, other))
-      Assert.isTrue(HashSet.isSubset(small, small))
+      expect(HashSet.isSubset(small, large)).toBe(true)
+      expect(HashSet.isSubset(large, small)).toBe(false)
+      expect(HashSet.isSubset(small, other)).toBe(false)
+      expect(HashSet.isSubset(small, small)).toBe(true)
     })
   })
 
@@ -159,61 +158,61 @@ describe("HashSet", () => {
       const numbers = HashSet.make(1, 2, 3)
       const doubled = HashSet.map(numbers, (n) => n * 2)
 
-      Assert.strictEquals(HashSet.size(doubled), 3)
-      Assert.isTrue(HashSet.has(doubled, 2))
-      Assert.isTrue(HashSet.has(doubled, 4))
-      Assert.isTrue(HashSet.has(doubled, 6))
+      expect(HashSet.size(doubled)).toBe(3)
+      expect(HashSet.has(doubled, 2)).toBe(true)
+      expect(HashSet.has(doubled, 4)).toBe(true)
+      expect(HashSet.has(doubled, 6)).toBe(true)
     })
 
     it("map removes duplicate transformed values", () => {
       const strings = HashSet.make("apple", "banana", "cherry")
       const lengths = HashSet.map(strings, (s) => s.length)
 
-      Assert.strictEquals(HashSet.size(lengths), 2) // 5 and 6 (apple=5, banana=6, cherry=6)
-      Assert.isTrue(HashSet.has(lengths, 5))
-      Assert.isTrue(HashSet.has(lengths, 6))
+      expect(HashSet.size(lengths)).toBe(2) // 5 and 6 (apple=5, banana=6, cherry=6)
+      expect(HashSet.has(lengths, 5)).toBe(true)
+      expect(HashSet.has(lengths, 6)).toBe(true)
     })
 
     it("filter keeps values that satisfy the predicate", () => {
       const numbers = HashSet.make(1, 2, 3, 4, 5, 6)
       const evens = HashSet.filter(numbers, (n) => n % 2 === 0)
 
-      Assert.strictEquals(HashSet.size(evens), 3)
-      Assert.isTrue(HashSet.has(evens, 2))
-      Assert.isTrue(HashSet.has(evens, 4))
-      Assert.isTrue(HashSet.has(evens, 6))
-      Assert.isFalse(HashSet.has(evens, 1))
+      expect(HashSet.size(evens)).toBe(3)
+      expect(HashSet.has(evens, 2)).toBe(true)
+      expect(HashSet.has(evens, 4)).toBe(true)
+      expect(HashSet.has(evens, 6)).toBe(true)
+      expect(HashSet.has(evens, 1)).toBe(false)
     })
 
     it("some returns true when any value satisfies the predicate", () => {
       const numbers = HashSet.make(1, 2, 3, 4, 5)
 
-      Assert.isTrue(HashSet.some(numbers, (n) => n > 3))
-      Assert.isFalse(HashSet.some(numbers, (n) => n > 10))
+      expect(HashSet.some(numbers, (n) => n > 3)).toBe(true)
+      expect(HashSet.some(numbers, (n) => n > 10)).toBe(false)
 
       const empty = HashSet.empty<number>()
-      Assert.isFalse(HashSet.some(empty, (n) => n > 0))
+      expect(HashSet.some(empty, (n) => n > 0)).toBe(false)
     })
 
     it("every returns true when all values satisfy the predicate", () => {
       const evens = HashSet.make(2, 4, 6, 8)
 
-      Assert.isTrue(HashSet.every(evens, (n) => n % 2 === 0))
-      Assert.isFalse(HashSet.every(evens, (n) => n > 5))
+      expect(HashSet.every(evens, (n) => n % 2 === 0)).toBe(true)
+      expect(HashSet.every(evens, (n) => n > 5)).toBe(false)
 
       const empty = HashSet.empty<number>()
-      Assert.isTrue(HashSet.every(empty, (n) => n > 0)) // vacuously true
+      expect(HashSet.every(empty, (n) => n > 0)).toBe(true) // vacuously true
     })
 
     it("reduce folds every value into an accumulator", () => {
       const numbers = HashSet.make(1, 2, 3, 4, 5)
       const sum = HashSet.reduce(numbers, 0, (acc, n) => acc + n)
 
-      Assert.strictEquals(sum, 15)
+      expect(sum).toBe(15)
 
       const empty = HashSet.empty<number>()
       const zeroSum = HashSet.reduce(empty, 0, (acc, n) => acc + n)
-      Assert.strictEquals(zeroSum, 0)
+      expect(zeroSum).toBe(0)
     })
   })
 
@@ -222,7 +221,7 @@ describe("HashSet", () => {
       const set = HashSet.make("a", "b", "c")
       const values = Array.from(set).sort()
 
-      Assert.equals(values, ["a", "b", "c"])
+      expect(values).toEqual(["a", "b", "c"])
     })
 
     it("supports for...of iteration", () => {
@@ -233,7 +232,7 @@ describe("HashSet", () => {
         collected.push(value)
       }
 
-      Assert.equals(collected.sort(), ["x", "y", "z"])
+      expect(collected.sort()).toEqual(["x", "y", "z"])
     })
   })
 
@@ -243,15 +242,15 @@ describe("HashSet", () => {
       const set2 = HashSet.make("c", "b", "a") // Different order
       const set3 = HashSet.make("a", "b", "d") // Different content
 
-      Assert.isTrue(Equal.equals(set1, set2))
-      Assert.isFalse(Equal.equals(set1, set3))
+      expect(Equal.equals(set1, set2)).toBe(true)
+      expect(Equal.equals(set1, set3)).toBe(false)
     })
 
     it("hash is consistent for sets with the same values", () => {
       const set1 = HashSet.make("a", "b", "c")
       const set2 = HashSet.make("c", "b", "a") // Same content, different order
 
-      Assert.strictEquals(Hash.hash(set1), Hash.hash(set2))
+      expect(Hash.hash(set1)).toBe(Hash.hash(set2))
     })
   })
 
@@ -275,11 +274,11 @@ describe("HashSet", () => {
 
       const people = HashSet.make(alice1, bob)
 
-      Assert.isTrue(HashSet.has(people, alice2)) // Should find by ID
-      Assert.strictEquals(HashSet.size(people), 2)
+      expect(HashSet.has(people, alice2)).toBe(true) // Should find by ID
+      expect(HashSet.size(people)).toBe(2)
 
       const withDuplicate = HashSet.add(people, alice2)
-      Assert.strictEquals(HashSet.size(withDuplicate), 2) // Should not add duplicate
+      expect(HashSet.size(withDuplicate)).toBe(2) // Should not add duplicate
     })
   })
 
@@ -289,11 +288,11 @@ describe("HashSet", () => {
       const array = ["a", "b", "c"]
       const object = { a: 1, b: 2 }
 
-      Assert.isTrue(HashSet.isHashSet(set))
-      Assert.isFalse(HashSet.isHashSet(array))
-      Assert.isFalse(HashSet.isHashSet(object))
-      Assert.isFalse(HashSet.isHashSet(null))
-      Assert.isFalse(HashSet.isHashSet(undefined))
+      expect(HashSet.isHashSet(set)).toBe(true)
+      expect(HashSet.isHashSet(array)).toBe(false)
+      expect(HashSet.isHashSet(object)).toBe(false)
+      expect(HashSet.isHashSet(null)).toBe(false)
+      expect(HashSet.isHashSet(undefined)).toBe(false)
     })
   })
 })

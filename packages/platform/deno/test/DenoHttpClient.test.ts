@@ -1,11 +1,10 @@
 import * as DenoHttpClient from "@effect/platform-deno/DenoHttpClient"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as HttpClient from "effect/http/HttpClient"
 import * as Layer from "effect/Layer"
 import * as Scope from "effect/Scope"
-import { Assert } from "effect/testing"
 
 const unixServer = Effect.acquireRelease(
   Effect.sync(() => {
@@ -39,7 +38,7 @@ describe("DenoHttpClient", () => {
           )
         )
       )
-      Assert.equals(responses, ["layer", "request"])
+      assert.deepStrictEqual(responses, ["layer", "request"])
     }))
 
   it.effect("layerOptions closes the native client when the layer scope closes", () =>
@@ -50,8 +49,8 @@ describe("DenoHttpClient", () => {
         DenoHttpClient.layerOptions({ proxy: { transport: "unix", path } }),
         scope
       )
-      Assert.isExitSuccess(yield* Effect.exit(Effect.provide(get, context)))
+      assert.isTrue(Exit.isSuccess(yield* Effect.exit(Effect.provide(get, context))))
       yield* Scope.close(scope, Exit.void)
-      Assert.isExitFailure(yield* Effect.exit(Effect.provide(get, context)))
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(Effect.provide(get, context))))
     }))
 })

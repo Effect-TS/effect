@@ -1,9 +1,8 @@
-import { describe, it, vi } from "@effect/vitest"
-import { Effect, Schema, SchemaAST, SchemaParser } from "effect"
+import { assert, describe, it, vi } from "@effect/vitest"
+import { Effect, Option, Schema, SchemaAST, SchemaParser } from "effect"
 import * as Codegen from "effect/internal/schema/codegen"
 import * as Registry from "effect/internal/schema/compilerRegistry"
 import { SchemaCompiler, SchemaJITCompiler } from "effect/schema"
-import { Assert } from "effect/testing"
 import { constructionCases, constructionEvents, constructionOptions } from "./fixtures/construction.ts"
 
 describe("Schema compiler construction", { concurrent: false }, () => {
@@ -19,9 +18,9 @@ describe("Schema compiler construction", { concurrent: false }, () => {
       }
     })
 
-    Assert.strictEquals(C.make({ value: "input" }), instance)
-    Assert.strictEquals(C.make({ value: "another input" }), instance)
-    Assert.strictEquals(reads, 1)
+    assert.strictEqual(C.make({ value: "input" }), instance)
+    assert.strictEqual(C.make({ value: "another input" }), instance)
+    assert.strictEqual(reads, 1)
   })
 
   it("uses an installed synchronous constructor for Class.make without resolving makeEffect", () => {
@@ -35,15 +34,15 @@ describe("Schema compiler construction", { concurrent: false }, () => {
       }
     })
 
-    Assert.strictEquals(C.make({ value: "input" }), instance)
+    assert.strictEqual(C.make({ value: "input" }), instance)
   })
 
   it("constructs and validates class fields with selective compilation", () => {
     class C extends Schema.Class<C>("C")({ value: Schema.String }) {}
     SchemaJITCompiler.enable(SchemaAST.toType(C.ast))
 
-    Assert.equals(C.make({ value: "input" }), new C({ value: "input" }))
-    Assert.throws(() => C.make({ value: 1 } as never))
+    assert.deepStrictEqual(C.make({ value: "input" }), new C({ value: "input" }))
+    assert.throws(() => C.make({ value: 1 } as never))
   })
 
   it("keeps the caller and honors a custom child constructor for an interpreted class", () => {
@@ -61,8 +60,8 @@ describe("Schema compiler construction", { concurrent: false }, () => {
         return error
       }
       const error = makeErrorAtCallsite()
-      Assert.includes(error.stack!, "makeErrorAtCallsite")
-      Assert.strictEquals(error.message, "custom child constructor")
+      assert.include(error.stack, "makeErrorAtCallsite")
+      assert.strictEqual(error.message, "custom child constructor")
     } finally {
       Error.stackTraceLimit = limit
     }
@@ -77,7 +76,7 @@ describe("Schema compiler construction", { concurrent: false }, () => {
         const decoder: SchemaCompiler.CompiledDecoder = Object.freeze({
           decodeEffect: Effect.succeed,
           get makeEffect(): SchemaCompiler.MakeEffect | undefined {
-            Assert.strictEquals<unknown>(this, decoder)
+            assert.strictEqual<unknown>(this, decoder)
             reads++
             return undefined
           }
@@ -87,7 +86,7 @@ describe("Schema compiler construction", { concurrent: false }, () => {
         } else {
           Registry.setCompiler(ast, (_ast, _resolve, operation) => decoder[operation])
         }
-        Assert.strictEquals(reads, 0)
+        assert.strictEqual(reads, 0)
         const limit = Error.stackTraceLimit
         Error.stackTraceLimit = 10
         try {
@@ -96,30 +95,30 @@ describe("Schema compiler construction", { concurrent: false }, () => {
             const error = E.make({ message: "failure" })
             return error
           }
-          Assert.includes(makeErrorAtCallsite().stack!, "makeErrorAtCallsite")
-          Assert.includes(makeErrorAtCallsite().stack!, "makeErrorAtCallsite")
+          assert.include(makeErrorAtCallsite().stack, "makeErrorAtCallsite")
+          assert.include(makeErrorAtCallsite().stack, "makeErrorAtCallsite")
         } finally {
           Error.stackTraceLimit = limit
         }
-        Assert.strictEquals((yield* E.makeEffect({ message: "failure" })).message, "failure")
-        Assert.strictEquals(reads, 1)
+        assert.strictEqual((yield* E.makeEffect({ message: "failure" })).message, "failure")
+        assert.strictEqual(reads, 1)
       }))
   }
 
   it.effect("initializes and caches makers on first access", () =>
     Effect.gen(function*() {
       const schema = Schema.Struct({ value: Schema.NumberFromString })
-      Assert.isFalse(Object.hasOwn(schema, "make"))
-      Assert.isFalse(Object.hasOwn(schema, "makeEffect"))
-      Assert.isFalse(Object.hasOwn(schema, "makeOption"))
+      assert.isFalse(Object.hasOwn(schema, "make"))
+      assert.isFalse(Object.hasOwn(schema, "makeEffect"))
+      assert.isFalse(Object.hasOwn(schema, "makeOption"))
 
       const { make, makeEffect, makeOption } = schema
-      Assert.strictEquals(schema.make, make)
-      Assert.strictEquals(schema.makeEffect, makeEffect)
-      Assert.strictEquals(schema.makeOption, makeOption)
-      Assert.equals(make({ value: 0 }), { value: 0 })
-      Assert.equals(yield* makeEffect({ value: 1 }), { value: 1 })
-      Assert.some(makeOption({ value: 2 }), { value: 2 })
+      assert.strictEqual(schema.make, make)
+      assert.strictEqual(schema.makeEffect, makeEffect)
+      assert.strictEqual(schema.makeOption, makeOption)
+      assert.deepStrictEqual(make({ value: 0 }), { value: 0 })
+      assert.deepStrictEqual(yield* makeEffect({ value: 1 }), { value: 1 })
+      assert.deepStrictEqual(makeOption({ value: 2 }), Option.some({ value: 2 }))
     }))
 
   it.effect("matches interpreted construction, effects and options", () =>
@@ -141,7 +140,7 @@ describe("Schema compiler construction", { concurrent: false }, () => {
       const interpreted = yield* Effect.forEach(fixtures, ([, fixture]) => snapshot(fixture))
       for (const [index, [name, fixture]] of fixtures.entries()) {
         SchemaJITCompiler.enable(SchemaAST.toType(fixture.schema.ast))
-        Assert.equals(yield* snapshot(fixture), interpreted[index], name)
+        assert.deepStrictEqual(yield* snapshot(fixture), interpreted[index], name)
       }
     }))
 
@@ -153,9 +152,9 @@ describe("Schema compiler construction", { concurrent: false }, () => {
       return child
     })
     SchemaJITCompiler.enable(SchemaAST.toType(schema.ast))
-    Assert.strictEquals(forced, 0)
-    Assert.equals(SchemaParser.make(schema)({ value: "a" }), { value: "a" })
-    Assert.strictEquals(forced, 1)
+    assert.strictEqual(forced, 0)
+    assert.deepStrictEqual(SchemaParser.make(schema)({ value: "a" }), { value: "a" })
+    assert.strictEqual(forced, 1)
   })
 
   it("compiles only the raw constructor when construction succeeds", () => {
@@ -163,13 +162,13 @@ describe("Schema compiler construction", { concurrent: false }, () => {
     const emit = vi.spyOn(Codegen, "generate")
     try {
       SchemaJITCompiler.enable(schema.ast)
-      Assert.equals(SchemaParser.make(schema)({ a: "a" }), { a: "a" })
-      Assert.strictEquals(
+      assert.deepStrictEqual(SchemaParser.make(schema)({ a: "a" }), { a: "a" })
+      assert.strictEqual(
         emit.mock.calls.filter(([, operation]) => operation === "decode" || operation === "is").length,
         0
       )
-      Assert.strictEquals(emit.mock.calls.filter(([, operation]) => operation === "make").length, 1)
-      Assert.strictEquals(emit.mock.calls.filter(([, operation]) => operation === "makeEffect").length, 0)
+      assert.strictEqual(emit.mock.calls.filter(([, operation]) => operation === "make").length, 1)
+      assert.strictEqual(emit.mock.calls.filter(([, operation]) => operation === "makeEffect").length, 0)
     } finally {
       emit.mockRestore()
     }
@@ -180,11 +179,11 @@ describe("Schema compiler construction", { concurrent: false }, () => {
     const emit = vi.spyOn(Codegen, "generate")
     try {
       SchemaJITCompiler.enable(schema.ast)
-      Assert.equals(SchemaParser.decodeUnknownSync(schema)({ a: "a" }), { a: "a" })
-      Assert.strictEquals(emit.mock.calls.filter(([, operation]) => operation === "makeEffect").length, 0)
-      Assert.equals(SchemaParser.make(schema)({ a: "a" }), { a: "a" })
-      Assert.strictEquals(emit.mock.calls.filter(([, operation]) => operation === "make").length, 1)
-      Assert.strictEquals(emit.mock.calls.filter(([, operation]) => operation === "makeEffect").length, 0)
+      assert.deepStrictEqual(SchemaParser.decodeUnknownSync(schema)({ a: "a" }), { a: "a" })
+      assert.strictEqual(emit.mock.calls.filter(([, operation]) => operation === "makeEffect").length, 0)
+      assert.deepStrictEqual(SchemaParser.make(schema)({ a: "a" }), { a: "a" })
+      assert.strictEqual(emit.mock.calls.filter(([, operation]) => operation === "make").length, 1)
+      assert.strictEqual(emit.mock.calls.filter(([, operation]) => operation === "makeEffect").length, 0)
     } finally {
       emit.mockRestore()
     }
@@ -197,7 +196,7 @@ describe("Schema compiler construction", { concurrent: false }, () => {
       const decoder: SchemaCompiler.CompiledDecoder = Object.freeze({
         decodeEffect: Effect.succeed,
         get makeEffect() {
-          Assert.strictEquals<unknown>(this, decoder)
+          assert.strictEqual<unknown>(this, decoder)
           reads++
           return Effect.succeed
         }
@@ -206,11 +205,11 @@ describe("Schema compiler construction", { concurrent: false }, () => {
       const schema = Schema.Struct({ first: Schema.Number, child })
       if (compiled) SchemaJITCompiler.enable(schema.ast)
       const make = SchemaParser.make(schema)
-      Assert.throws(() => make({ first: "invalid", child: "unreached" } as never))
-      Assert.strictEquals(reads, 0)
-      Assert.equals(make({ first: 1, child: "a" }), { first: 1, child: "a" })
-      Assert.equals(make({ first: 2, child: "b" }), { first: 2, child: "b" })
-      Assert.strictEquals(reads, 1)
+      assert.throws(() => make({ first: "invalid", child: "unreached" } as never))
+      assert.strictEqual(reads, 0)
+      assert.deepStrictEqual(make({ first: 1, child: "a" }), { first: 1, child: "a" })
+      assert.deepStrictEqual(make({ first: 2, child: "b" }), { first: 2, child: "b" })
+      assert.strictEqual(reads, 1)
     })
   }
 
@@ -218,8 +217,8 @@ describe("Schema compiler construction", { concurrent: false }, () => {
     const child = Schema.Struct({ value: Schema.String })
     const schema = Schema.ReadonlySet(child)
     SchemaJITCompiler.enable(SchemaAST.toType(schema.ast))
-    Assert.equals(SchemaParser.make(schema)(new Set([{ value: "a" }])), new Set([{ value: "a" }]))
-    Assert.strictEquals(Registry.resolve(child.ast).compiled !== undefined, true)
+    assert.deepStrictEqual(SchemaParser.make(schema)(new Set([{ value: "a" }])), new Set([{ value: "a" }]))
+    assert.strictEqual(Registry.resolve(child.ast).compiled !== undefined, true)
   })
 
   it("does not restart a parent if compilation fails after a default", () => {
@@ -235,15 +234,15 @@ describe("Schema compiler construction", { concurrent: false }, () => {
     const emit = Codegen.generate
     const failure = vi.spyOn(Codegen, "generate").mockImplementation((ast, operation) => {
       if (ast === childAST && operation === "makeEffect") {
-        Assert.strictEquals(defaults, 1)
+        assert.strictEqual(defaults, 1)
         throw new Error("child compile failed")
       }
       return emit(ast, operation)
     })
     try {
       SchemaJITCompiler.enable(schema.ast)
-      Assert.equals(SchemaParser.make(schema)({}), { child: { value: "default" } })
-      Assert.strictEquals(defaults, 1)
+      assert.deepStrictEqual(SchemaParser.make(schema)({}), { child: { value: "default" } })
+      assert.strictEqual(defaults, 1)
     } finally {
       failure.mockRestore()
     }
@@ -262,10 +261,10 @@ describe("Schema compiler construction", { concurrent: false }, () => {
       })
       try {
         const first = operation === "make" ? SchemaParser.make(schema) : SchemaParser.decodeUnknownSync(schema)
-        Assert.equals(first({ a: "a" }), { a: "a" })
+        assert.deepStrictEqual(first({ a: "a" }), { a: "a" })
         const second = operation === "make" ? SchemaParser.decodeUnknownSync(schema) : SchemaParser.make(schema)
-        Assert.equals(second({ a: "a" }), { a: "a" })
-        Assert.ok(
+        assert.deepStrictEqual(second({ a: "a" }), { a: "a" })
+        assert(
           failed.mock.calls.some(([ast, key]) =>
             ast === schema.ast && key === (operation === "make" ? "decode" : "make")
           )
@@ -298,11 +297,11 @@ describe("Schema compiler construction", { concurrent: false }, () => {
       }
     })
     const make = SchemaParser.make(schema)
-    Assert.strictEquals(reads, 0)
-    Assert.equals(make({ a: "a" }), { a: "a" })
-    Assert.equals(SchemaParser.make(schema)({ a: "b" }), { a: "b" })
-    Assert.strictEquals(reads, 1)
-    Assert.strictEquals(calls, 2)
+    assert.strictEqual(reads, 0)
+    assert.deepStrictEqual(make({ a: "a" }), { a: "a" })
+    assert.deepStrictEqual(SchemaParser.make(schema)({ a: "b" }), { a: "b" })
+    assert.strictEqual(reads, 1)
+    assert.strictEqual(calls, 2)
   })
 
   it("uses an installed synchronous constructor without resolving makeEffect", () => {
@@ -312,15 +311,15 @@ describe("Schema compiler construction", { concurrent: false }, () => {
       decodeEffect: Effect.succeed,
       make: (input, options) => {
         calls++
-        Assert.strictEquals(options, SchemaAST.defaultParseOptions)
+        assert.strictEqual(options, SchemaAST.defaultParseOptions)
         return { a: `${(input as { readonly a: string }).a}!` }
       },
       get makeEffect(): SchemaCompiler.MakeEffect {
         throw new Error("unused detailed constructor")
       }
     })
-    Assert.equals(SchemaParser.make(schema)({ a: "a" }), { a: "a!" })
-    Assert.strictEquals(calls, 1)
+    assert.deepStrictEqual(SchemaParser.make(schema)({ a: "a" }), { a: "a!" })
+    assert.strictEqual(calls, 1)
   })
 
   it("falls back to makeEffect after an installed synchronous constructor fails", () => {
@@ -338,9 +337,9 @@ describe("Schema compiler construction", { concurrent: false }, () => {
         return Effect.succeed(input)
       }
     })
-    Assert.equals(SchemaParser.make(schema)({ a: "a" }), { a: "a" })
-    Assert.strictEquals(fast, 1)
-    Assert.strictEquals(detailed, 1)
+    assert.deepStrictEqual(SchemaParser.make(schema)({ a: "a" }), { a: "a" })
+    assert.strictEqual(fast, 1)
+    assert.strictEqual(detailed, 1)
   })
 
   it("does not return a missing result from an installed synchronous constructor", () => {
@@ -350,7 +349,7 @@ describe("Schema compiler construction", { concurrent: false }, () => {
       make: () => SchemaCompiler.missing,
       makeEffect: () => Effect.succeed(SchemaCompiler.missing)
     })
-    Assert.match(Assert.throws(() => SchemaParser.make(schema)({ a: "a" }), Error).message, /Schema validation failed/)
+    assert.throws(() => SchemaParser.make(schema)({ a: "a" }), /Schema validation failed/)
   })
 
   it("composes an installed synchronous child constructor in a compiled Array", () => {
@@ -364,7 +363,7 @@ describe("Schema compiler construction", { concurrent: false }, () => {
     })
     const schema = Schema.Array(child)
     SchemaJITCompiler.enable(schema.ast)
-    Assert.equals(SchemaParser.make(schema)([{ a: "a" }, { a: "b" }]), [{ a: "a!" }, { a: "b!" }])
+    assert.deepStrictEqual(SchemaParser.make(schema)([{ a: "a" }, { a: "b" }]), [{ a: "a!" }, { a: "b!" }])
   })
 
   it("composes a compiled synchronous child constructor in a compiled Array", () => {
@@ -373,16 +372,16 @@ describe("Schema compiler construction", { concurrent: false }, () => {
     const childEntry = Registry.resolve(child.ast)
     const schema = Schema.Array(child)
     SchemaJITCompiler.enable(schema.ast)
-    Assert.equals(SchemaParser.make(schema)([{ a: "a" }]), [{ a: "a" }])
-    Assert.isTrue(Object.hasOwn(childEntry, "make"))
+    assert.deepStrictEqual(SchemaParser.make(schema)([{ a: "a" }]), [{ a: "a" }])
+    assert.isTrue(Object.hasOwn(childEntry, "make"))
   })
 
   it("falls back to detailed construction for an invalid compiled Array", () => {
     const schema = Schema.Array(Schema.Struct({ a: Schema.String }))
     SchemaJITCompiler.enable(schema.ast)
     const make = SchemaParser.make(schema)
-    Assert.equals(make([{ a: "a" }]), [{ a: "a" }])
-    Assert.match(Assert.throws(() => make([{ a: 1 } as never]), Error).message, /Schema validation failed/)
+    assert.deepStrictEqual(make([{ a: "a" }]), [{ a: "a" }])
+    assert.throws(() => make([{ a: 1 } as never]), /Schema validation failed/)
   })
 
   it("caches interpreted construction when an installed bundle omits it", () => {
@@ -394,33 +393,33 @@ describe("Schema compiler construction", { concurrent: false }, () => {
     })
     const entry = Registry.resolve(schema.ast)
     const make = entry.makeEffect
-    Assert.strictEquals(entry.makeEffect, make)
-    Assert.equals(SchemaParser.make(schema)({}), { a: 1 })
+    assert.strictEqual(entry.makeEffect, make)
+    assert.deepStrictEqual(SchemaParser.make(schema)({}), { a: 1 })
   })
 
   it("keeps previously captured constructors after whole-entry replacement", () => {
     const schema = Schema.Struct({ a: Schema.String })
     const make = SchemaParser.make(schema)
-    Assert.equals(make({ a: "a" }), { a: "a" })
+    assert.deepStrictEqual(make({ a: "a" }), { a: "a" })
     SchemaCompiler.set(schema.ast, {
       decodeEffect: Effect.succeed,
       makeEffect: () => Effect.succeed({ a: "installed" })
     })
-    Assert.equals(make({ a: "a" }), { a: "a" })
-    Assert.equals(SchemaParser.make(schema)({ a: "a" }), { a: "installed" })
+    assert.deepStrictEqual(make({ a: "a" }), { a: "a" })
+    assert.deepStrictEqual(SchemaParser.make(schema)({ a: "a" }), { a: "installed" })
     SchemaCompiler.set(schema.ast, { decodeEffect: Effect.succeed })
-    Assert.equals(SchemaParser.make(schema)({ a: "a" }), { a: "a" })
+    assert.deepStrictEqual(SchemaParser.make(schema)({ a: "a" }), { a: "a" })
   })
 
   it("uses type-side identity without applying root defaults", () => {
     const schema = Schema.FiniteFromString.pipe(Schema.withConstructorDefault(Effect.succeed(1)))
     const ast = SchemaAST.toType(schema.ast)
     SchemaCompiler.set(ast, { decodeEffect: Effect.succeed, makeEffect: Effect.succeed })
-    Assert.strictEquals(SchemaParser.make(schema)(2), 2)
+    assert.strictEqual(SchemaParser.make(schema)(2), 2)
     const number = Schema.Number.pipe(Schema.withConstructorDefault(Effect.succeed(1)))
     SchemaJITCompiler.enable(number.ast)
-    Assert.throws(() => SchemaParser.make(number)(undefined as never))
-    Assert.equals(SchemaParser.make(Schema.Struct({ number }))({}), { number: 1 })
+    assert.throws(() => SchemaParser.make(number)(undefined as never))
+    assert.deepStrictEqual(SchemaParser.make(Schema.Struct({ number }))({}), { number: 1 })
   })
 
   it("preserves missing separately from undefined for installed children", () => {
@@ -434,9 +433,9 @@ describe("Schema compiler construction", { concurrent: false }, () => {
       }
     })
     const schema = Schema.Struct({ child })
-    Assert.equals(SchemaParser.make(schema)({}), {})
-    Assert.equals(SchemaParser.make(schema)({ child: undefined }), { child: undefined })
-    Assert.equals(inputs, [SchemaCompiler.missing, undefined])
+    assert.deepStrictEqual(SchemaParser.make(schema)({}), {})
+    assert.deepStrictEqual(SchemaParser.make(schema)({ child: undefined }), { child: undefined })
+    assert.deepStrictEqual(inputs, [SchemaCompiler.missing, undefined])
   })
 
   it("lets parents and public roots handle missing constructor outputs", () => {
@@ -450,20 +449,17 @@ describe("Schema compiler construction", { concurrent: false }, () => {
     }
     const schema = Schema.Struct({ required, optional })
     SchemaJITCompiler.enable(schema.ast)
-    Assert.match(
-      Assert.throws(() => SchemaParser.make(schema)({ required: "a" }), Error).message,
-      /Schema validation failed/
-    )
-    Assert.equals(SchemaParser.make(Schema.Struct({ optional }))({ optional: "a" }), {})
-    Assert.match(Assert.throws(() => SchemaParser.make(required)("a"), Error).message, /Schema validation failed/)
+    assert.throws(() => SchemaParser.make(schema)({ required: "a" }), /Schema validation failed/)
+    assert.deepStrictEqual(SchemaParser.make(Schema.Struct({ optional }))({ optional: "a" }), {})
+    assert.throws(() => SchemaParser.make(required)("a"), /Schema validation failed/)
   })
 
   it("compiles construction only without nested records, unions or constructor defaults", () => {
     const compilesMake = (schema: Schema.Top) => Codegen.generate(schema.ast, "make") !== undefined
-    Assert.isTrue(compilesMake(Schema.Struct({ a: Schema.Struct({ b: Schema.String }) })))
-    Assert.isFalse(compilesMake(Schema.Struct({ a: Schema.Record(Schema.String, Schema.Number) })))
-    Assert.isFalse(compilesMake(Schema.Struct({ a: Schema.Union([Schema.String, Schema.Number]) })))
-    Assert.isFalse(compilesMake(Schema.Struct({
+    assert.isTrue(compilesMake(Schema.Struct({ a: Schema.Struct({ b: Schema.String }) })))
+    assert.isFalse(compilesMake(Schema.Struct({ a: Schema.Record(Schema.String, Schema.Number) })))
+    assert.isFalse(compilesMake(Schema.Struct({ a: Schema.Union([Schema.String, Schema.Number]) })))
+    assert.isFalse(compilesMake(Schema.Struct({
       a: Schema.Struct({ b: Schema.String.pipe(Schema.withConstructorDefault(Effect.succeed("b"))) })
     })))
   })
@@ -481,8 +477,8 @@ describe("Schema compiler construction", { concurrent: false }, () => {
       })
       SchemaJITCompiler.enable(schema.ast)
       const make = SchemaParser.makeEffect(schema)
-      Assert.equals(yield* make({ b: 1 }), { a: "default", b: 1 })
-      Assert.strictEquals((yield* Effect.exit(make({ b: "bad" } as never)))._tag, "Failure")
-      Assert.strictEquals(defaults, 2)
+      assert.deepStrictEqual(yield* make({ b: 1 }), { a: "default", b: 1 })
+      assert.strictEqual((yield* Effect.exit(make({ b: "bad" } as never)))._tag, "Failure")
+      assert.strictEqual(defaults, 2)
     }))
 })

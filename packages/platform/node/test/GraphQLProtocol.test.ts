@@ -1,10 +1,9 @@
 import { NodeHttpServer, NodeSocket } from "@effect/platform-node"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Layer, Schema, Stream } from "effect"
 import { GraphQL, GraphQLClient, GraphQLGroup, GraphQLProtocol } from "effect/graphql"
 import { FetchHttpClient, HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http"
 import type * as NetAddress from "effect/net/NetAddress"
-import { Assert } from "effect/testing"
 
 const Viewer = GraphQL.query("Viewer", {
   document: "query Viewer{viewer{login}}",
@@ -98,15 +97,15 @@ describe("GraphQLProtocol over a real server", () => {
           }
         }))
         const split = yield* GraphQLClient.make(Group).pipe(Effect.provide(splitProtocol))
-        Assert.equals(yield* split.Viewer(), viewer.data)
-        Assert.equals(
+        assert.deepStrictEqual(yield* split.Viewer(), viewer.data)
+        assert.deepStrictEqual(
           yield* Stream.runCollect(split.IssueUpdated({ id: "I_1" })),
           [issue("over ws").data]
         )
 
         const sseProtocol = yield* Layer.build(GraphQLProtocol.layerHttp({ url }))
         const sse = yield* GraphQLClient.make(Group).pipe(Effect.provide(sseProtocol))
-        Assert.equals(
+        assert.deepStrictEqual(
           yield* Stream.runCollect(sse.IssueUpdated({ id: "I_1" })),
           [issue("over sse").data]
         )

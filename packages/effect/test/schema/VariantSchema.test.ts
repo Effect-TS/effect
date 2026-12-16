@@ -1,7 +1,6 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { DateTime, Effect, Schema } from "effect"
 import { Model, VariantSchema } from "effect/schema"
-import { Assert } from "effect/testing"
 import { withIgnoredProperties } from "../utils/structFields.ts"
 
 describe("VariantSchema", () => {
@@ -17,10 +16,10 @@ describe("VariantSchema", () => {
     const first = { name: "value", [shared]: 1, [variant]: 2 }
     const second = { name: "value", [shared]: 1, [variant]: "two" }
 
-    Assert.equals(Schema.decodeUnknownSync(Test.extract(fields, "a"))(first), first)
-    Assert.equals(Schema.decodeUnknownSync(Test.extract(fields, "b"))(second), second)
-    Assert.isFalse(Schema.is(Test.extract(fields, "a"))(second))
-    Assert.isFalse(Schema.is(Test.extract(fields, "b"))(first))
+    assert.deepStrictEqual(Schema.decodeUnknownSync(Test.extract(fields, "a"))(first), first)
+    assert.deepStrictEqual(Schema.decodeUnknownSync(Test.extract(fields, "b"))(second), second)
+    assert.isFalse(Schema.is(Test.extract(fields, "a"))(second))
+    assert.isFalse(Schema.is(Test.extract(fields, "b"))(first))
   })
 
   it("FieldOnly and FieldExcept select fields from key arrays", () => {
@@ -34,9 +33,9 @@ describe("VariantSchema", () => {
       exceptC: Test.FieldExcept(["c"])(Schema.Boolean)
     })
 
-    Assert.equals(Object.keys(Test.extract(struct, "a").fields), ["common", "exceptC"])
-    Assert.equals(Object.keys(Test.extract(struct, "b").fields), ["common", "onlyB", "exceptC"])
-    Assert.equals(Object.keys(Test.extract(struct, "c").fields), ["common"])
+    assert.deepStrictEqual(Object.keys(Test.extract(struct, "a").fields), ["common", "exceptC"])
+    assert.deepStrictEqual(Object.keys(Test.extract(struct, "b").fields), ["common", "onlyB", "exceptC"])
+    assert.deepStrictEqual(Object.keys(Test.extract(struct, "c").fields), ["common"])
   })
 
   it("Class preserves class and variant schema behavior", () => {
@@ -51,11 +50,11 @@ describe("VariantSchema", () => {
 
     const user = User.make({ id: 1, name: "Alice" })
 
-    Assert.isTrue(user instanceof User)
-    Assert.equals(user, new User({ id: 1, name: "Alice" }))
-    Assert.equals(Schema.decodeSync(User)({ id: 1, name: "Alice" }), user)
-    Assert.equals(Schema.decodeSync(User.b)({ name: "Alice" }), { name: "Alice" })
-    Assert.equals(Object.keys(User.fields), ["id", "name"])
+    assert.isTrue(user instanceof User)
+    assert.deepStrictEqual(user, new User({ id: 1, name: "Alice" }))
+    assert.deepStrictEqual(Schema.decodeSync(User)({ id: 1, name: "Alice" }), user)
+    assert.deepStrictEqual(Schema.decodeSync(User.b)({ name: "Alice" }), { name: "Alice" })
+    assert.deepStrictEqual(Object.keys(User.fields), ["id", "name"])
   })
 
   it("includes plain variant structs in the default union", () => {
@@ -64,23 +63,23 @@ describe("VariantSchema", () => {
     const second = Test.Struct({ value: Schema.Number })
     const union = Test.Union([first, second])
 
-    Assert.strictEquals(union.members.length, 2)
-    Assert.equals(Schema.decodeUnknownSync(union)({ value: "foo" }), { value: "foo" })
-    Assert.equals(Schema.decodeUnknownSync(union)({ value: 42 }), { value: 42 })
+    assert.strictEqual(union.members.length, 2)
+    assert.deepStrictEqual(Schema.decodeUnknownSync(union)({ value: "foo" }), { value: "foo" })
+    assert.deepStrictEqual(Schema.decodeUnknownSync(union)({ value: 42 }), { value: 42 })
   })
 
   it("omits undefined fields accepted by VariantSchema.Struct", () => {
     const Test = VariantSchema.make({ variants: ["a"], defaultVariant: "a" })
     const struct = Test.Struct({ value: Schema.String, skipped: undefined })
 
-    Assert.equals(Object.keys(Test.extract(struct, "a").fields), ["value"])
+    assert.deepStrictEqual(Object.keys(Test.extract(struct, "a").fields), ["value"])
   })
 
   it("omits undefined fields selected by VariantSchema.Field", () => {
     const Test = VariantSchema.make({ variants: ["a"], defaultVariant: "a" })
     const struct = Test.Struct({ value: Schema.String, skipped: Test.Field({ a: undefined }) })
 
-    Assert.equals(Object.keys(Test.extract(struct, "a").fields), ["value"])
+    assert.deepStrictEqual(Object.keys(Test.extract(struct, "a").fields), ["value"])
   })
 
   it("does not collide the __default variant with the default-schema cache entry", () => {
@@ -91,7 +90,7 @@ describe("VariantSchema", () => {
 
     Test.extract(defaultFirst, "a")
 
-    Assert.strictEquals(Test.extract(defaultFirst, "__default").fields.value, Schema.Number)
+    assert.strictEqual(Test.extract(defaultFirst, "__default").fields.value, Schema.Number)
 
     const namedFirst = Test.Struct({
       value: Test.Field({ a: Schema.String, __default: Schema.Number })
@@ -99,7 +98,7 @@ describe("VariantSchema", () => {
 
     Test.extract(namedFirst, "__default")
 
-    Assert.strictEquals(Test.extract(namedFirst, "a").fields.value, Schema.String)
+    assert.strictEqual(Test.extract(namedFirst, "a").fields.value, Schema.String)
   })
 })
 
@@ -111,7 +110,7 @@ describe("Model", () => {
 
     const person = Schema.decodeSync(Model.extract(Person, "select"))({ name: "Alex" })
 
-    Assert.isTrue(person instanceof Person)
+    assert.isTrue(person instanceof Person)
   })
 
   it("Class.extend preserves inherited members and variants", () => {
@@ -128,7 +127,7 @@ describe("Model", () => {
       Schema.Struct<{ readonly id: Schema.Number; readonly name: Schema.String }>,
       {}
     > = Person
-    Assert.isTrue(Schema.isSchema(base))
+    assert.isTrue(Schema.isSchema(base))
     Model.extract(Person, "json")
     class PersonWithPosts extends Person.extend<PersonWithPosts>("PersonWithPosts")({
       posts: Model.FieldOnly(["select", "json"])(Schema.Array(Schema.String))
@@ -136,14 +135,14 @@ describe("Model", () => {
 
     const person = Schema.decodeSync(PersonWithPosts)({ id: 1, name: "Alex", posts: ["Hello"] })
 
-    Assert.isTrue(person instanceof PersonWithPosts)
-    Assert.isTrue(person instanceof Person)
-    Assert.strictEquals(person.upperName, "ALEX")
-    Assert.equals(person.posts, ["Hello"])
-    Assert.equals(Object.keys(PersonWithPosts.select.fields), ["id", "name", "posts"])
-    Assert.equals(Object.keys(PersonWithPosts.insert.fields), ["name"])
-    Assert.equals(Object.keys(Model.extract(PersonWithPosts, "json").fields), ["id", "name", "posts"])
-    Assert.equals(Schema.decodeSync(PersonWithPosts.json)({ id: 1, name: "Alex", posts: [] }), {
+    assert.isTrue(person instanceof PersonWithPosts)
+    assert.isTrue(person instanceof Person)
+    assert.strictEqual(person.upperName, "ALEX")
+    assert.deepStrictEqual(person.posts, ["Hello"])
+    assert.deepStrictEqual(Object.keys(PersonWithPosts.select.fields), ["id", "name", "posts"])
+    assert.deepStrictEqual(Object.keys(PersonWithPosts.insert.fields), ["name"])
+    assert.deepStrictEqual(Object.keys(Model.extract(PersonWithPosts, "json").fields), ["id", "name", "posts"])
+    assert.deepStrictEqual(Schema.decodeSync(PersonWithPosts.json)({ id: 1, name: "Alex", posts: [] }), {
       id: 1,
       name: "Alex",
       posts: []
@@ -152,7 +151,7 @@ describe("Model", () => {
 
   it("FieldOption preserves omitted variants", () => {
     const field = Model.FieldOption(Model.Field({ select: Schema.String, json: undefined }))
-    Assert.strictEquals(field.schemas.json, undefined)
+    assert.strictEqual(field.schemas.json, undefined)
   })
 
   it("FieldOnly includes fields only in listed variants", () => {
@@ -160,8 +159,8 @@ describe("Model", () => {
       value: Model.FieldOnly(["insert"])(Schema.String)
     })
 
-    Assert.equals(Object.keys(Model.extract(InsertOnly, "insert").fields), ["value"])
-    Assert.equals(Object.keys(Model.extract(InsertOnly, "select").fields), [])
+    assert.deepStrictEqual(Object.keys(Model.extract(InsertOnly, "insert").fields), ["value"])
+    assert.deepStrictEqual(Object.keys(Model.extract(InsertOnly, "select").fields), [])
   })
 
   it("BooleanSqlite encodes database bits and JSON booleans across variants", () => {
@@ -176,10 +175,10 @@ describe("Model", () => {
     const encodeJson = Schema.encodeSync(json)
     const decodeJson = Schema.decodeSync(json)
 
-    Assert.equals(encodeSelect({ active: true }), { active: 1 })
-    Assert.equals(decodeSelect({ active: 0 }), { active: false })
-    Assert.equals(encodeJson({ active: true }), { active: true })
-    Assert.equals(decodeJson({ active: false }), { active: false })
+    assert.deepStrictEqual(encodeSelect({ active: true }), { active: 1 })
+    assert.deepStrictEqual(decodeSelect({ active: 0 }), { active: false })
+    assert.deepStrictEqual(encodeJson({ active: true }), { active: true })
+    assert.deepStrictEqual(decodeJson({ active: false }), { active: false })
   })
 
   it.effect("UuidV7Insert generates strictly increasing ids", () =>
@@ -190,7 +189,7 @@ describe("Model", () => {
       )
       const ids: Array<string> = []
       for (let i = 0; i < 2000; i++) ids.push((yield* insert.makeEffect({})).id)
-      Assert.isTrue(ids.every((id, i) => i === 0 || ids[i - 1] < id))
+      assert.isTrue(ids.every((id, i) => i === 0 || ids[i - 1] < id))
     }))
 
   it.effect("Overrideable defaults are constructor-only and accept explicit overrides", () =>
@@ -203,7 +202,7 @@ describe("Model", () => {
 
       const now = yield* DateTime.now
       const user = yield* insert.makeEffect({})
-      Assert.equals(user.createdAt, now)
+      assert.deepStrictEqual(user.createdAt, now)
 
       yield* Schema.encodeEffect(insert)({
         createdAt: Model.Override(now)
@@ -212,6 +211,6 @@ describe("Model", () => {
       const error = yield* Schema.decodeUnknownEffect(insert)({}).pipe(
         Effect.flip
       )
-      Assert.includes(error.message, "createdAt")
+      assert.include(error.message, "createdAt")
     }))
 })

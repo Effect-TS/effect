@@ -1,6 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Assert } from "effect/testing"
 import type { Component } from "effect/ui"
 import { View } from "effect/ui"
 import { Html } from "effect/ui/html"
@@ -64,7 +63,7 @@ const expectState = (
   active: keyof typeof stale
 ) => {
   for (const name of Object.keys(stale)) {
-    Assert.strictEquals(attrs?.[name], name === active ? "" : undefined, name)
+    assert.strictEqual(attrs?.[name], name === active ? "" : undefined, name)
   }
 }
 const everyPart = [root, label, value, track, indicator]
@@ -74,8 +73,8 @@ describe("Progress", () => {
     Effect.gen(function*() {
       const scene = yield* Scene.make(Progress, { value: 1, max: 3 }, standIn)
       const id = scene.get(label).attrs?.id
-      Assert.isString(id)
-      Assert.notStrictEquals(id, "custom-label")
+      assert.isString(id)
+      assert.notStrictEqual(id, "custom-label")
       assert.deepInclude(scene.get(root).attrs, {
         "aria-valuemin": "0",
         "aria-valuemax": "3",
@@ -84,10 +83,10 @@ describe("Progress", () => {
         // Next to the consumer's own, which stays.
         "aria-labelledby": `heading ${id}`
       })
-      Assert.strictEquals(scene.get(label).attrs?.role, "presentation")
-      Assert.strictEquals(scene.get(value).attrs?.["aria-hidden"], "true")
-      Assert.strictEquals(Locator.textOf(scene.get(value)), "33%")
-      Assert.strictEquals(
+      assert.strictEqual(scene.get(label).attrs?.role, "presentation")
+      assert.strictEqual(scene.get(value).attrs?.["aria-hidden"], "true")
+      assert.strictEqual(Locator.textOf(scene.get(value)), "33%")
+      assert.strictEqual(
         scene.get(indicator).attrs?.style,
         "inset-inline-start:0;height:inherit;width:33.333%"
       )
@@ -96,11 +95,11 @@ describe("Progress", () => {
       }
 
       scene.props({ value: 1, valueText: "One file uploaded" })
-      Assert.strictEquals(
+      assert.strictEqual(
         scene.get(root).attrs?.["aria-valuetext"],
         "One file uploaded"
       )
-      Assert.strictEquals(Locator.textOf(scene.get(value)), "One file uploaded")
+      assert.strictEqual(Locator.textOf(scene.get(value)), "One file uploaded")
 
       // Above the range: clamped to it, and complete.
       scene.props({
@@ -108,43 +107,43 @@ describe("Progress", () => {
         max: undefined,
         valueText: "All files uploaded"
       })
-      Assert.strictEquals(scene.get(root).attrs?.["aria-valuenow"], "100")
-      Assert.strictEquals(
+      assert.strictEqual(scene.get(root).attrs?.["aria-valuenow"], "100")
+      assert.strictEqual(
         scene.get(root).attrs?.["aria-valuetext"],
         "All files uploaded"
       )
-      Assert.strictEquals(Locator.textOf(scene.get(value)), "All files uploaded")
+      assert.strictEqual(Locator.textOf(scene.get(value)), "All files uploaded")
       for (const part of everyPart) {
         expectState(scene.get(part).attrs, "data-complete")
       }
 
       scene.props({ value: null, valueText: undefined })
       const attrs = scene.get(root).attrs
-      Assert.isUndefined(scene.get(indicator).attrs?.style)
-      Assert.isUndefined(attrs?.["aria-valuenow"])
-      Assert.isUndefined(attrs?.["aria-valuetext"])
-      Assert.strictEquals(Locator.textOf(scene.get(value)), "")
+      assert.isUndefined(scene.get(indicator).attrs?.style)
+      assert.isUndefined(attrs?.["aria-valuenow"])
+      assert.isUndefined(attrs?.["aria-valuetext"])
+      assert.strictEqual(Locator.textOf(scene.get(value)), "")
       for (const part of everyPart) {
         expectState(scene.get(part).attrs, "data-indeterminate")
       }
 
       scene.props({ value: null, valueText: "Preparing" })
-      Assert.strictEquals(scene.get(root).attrs?.["aria-valuetext"], "Preparing")
-      Assert.strictEquals(Locator.textOf(scene.get(value)), "Preparing")
+      assert.strictEqual(scene.get(root).attrs?.["aria-valuetext"], "Preparing")
+      assert.strictEqual(Locator.textOf(scene.get(value)), "Preparing")
     }))
 
   it("custom value children remain visible before the root's hidden label helper", () => {
     const progress = parts({ value: 1, max: 3 })
-    Assert.strictEquals(progress.valueText, "33%")
+    assert.strictEqual(progress.valueText, "33%")
     const custom = progress.value(h.span).children("Almost there")
     const before = progress.value(h.span.children("Starting"))
     const bar = build(
       progress.root(h.div.attr("aria-label", "Upload").children(before))
         .children(custom)
     )
-    Assert.strictEquals(bar.attrs["aria-label"], "Upload")
+    assert.strictEqual(bar.attrs["aria-label"], "Upload")
     const children = bar.children
-    Assert.equals(
+    assert.deepStrictEqual(
       children.map((child) => child._tag === "Element" ? child.tag : child._tag),
       [
         "span",
@@ -156,48 +155,48 @@ describe("Progress", () => {
       node._tag === "Element" &&
       node.children.map((child) => child._tag === "Text" && child.text)
     )
-    Assert.equals(texts, [["Starting"], ["Almost there"]])
+    assert.deepStrictEqual(texts, [["Starting"], ["Almost there"]])
     const last = children[2]
     if (last?._tag !== "Element") {
-      return Assert.fail("the root has no hidden span")
+      return assert.fail("the root has no hidden span")
     }
-    Assert.strictEquals(last.attrs.role, "presentation")
-    Assert.match(
+    assert.strictEqual(last.attrs.role, "presentation")
+    assert.match(
       last.attrs.style ?? "",
       /position:absolute;width:1px;height:1px/
     )
-    Assert.match(last.attrs.style ?? "", /user-select:none/)
+    assert.match(last.attrs.style ?? "", /user-select:none/)
   })
 
   it("the indicator's width wins over the consumer's inline style, whose other declarations stay", () => {
     const progress = parts({ value: 15, min: 10, max: 20 })
-    Assert.strictEquals(build(progress.root(h.div)).attrs["aria-valuemin"], "10")
-    Assert.strictEquals(progress.status, "progressing")
-    Assert.strictEquals(progress.percentage, 50)
+    assert.strictEqual(build(progress.root(h.div)).attrs["aria-valuemin"], "10")
+    assert.strictEqual(progress.status, "progressing")
+    assert.strictEqual(progress.percentage, 50)
     const own = "inset-inline-start:0;height:inherit;width:50%"
-    Assert.strictEquals(
+    assert.strictEqual(
       build(
         progress.indicator(h.div).style({ background: "red", width: "10%" })
       ).attrs.style,
       `background:red;width:10%;${own}`
     )
-    Assert.strictEquals(
+    assert.strictEqual(
       build(progress.indicator(h.div.style({ color: "red" }))).attrs.style,
       `color:red;${own}`
     )
     // While indeterminate, the consumer's style is all there is.
     const unknown = parts({ value: Number.NaN })
-    Assert.strictEquals(unknown.status, "indeterminate")
-    Assert.isNull(unknown.percentage)
-    Assert.strictEquals(
+    assert.strictEqual(unknown.status, "indeterminate")
+    assert.isNull(unknown.percentage)
+    assert.strictEqual(
       build(unknown.indicator(h.div.style({ width: "30%" }))).attrs.style,
       "width:30%"
     )
 
     const empty = parts({ value: 10, min: 5, max: 5 })
-    Assert.strictEquals(empty.percentage, 0)
-    Assert.strictEquals(empty.valueText, "0%")
-    Assert.strictEquals(
+    assert.strictEqual(empty.percentage, 0)
+    assert.strictEqual(empty.valueText, "0%")
+    assert.strictEqual(
       build(empty.indicator(h.div)).attrs.style,
       "inset-inline-start:0;height:inherit;width:0%"
     )
