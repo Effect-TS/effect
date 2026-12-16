@@ -35,6 +35,7 @@ import * as HashMap from "../HashMap.ts"
 import * as HashSet from "../HashSet.ts"
 import { ownEnumerableKeys } from "../internal/record.ts"
 import { type CallSite, captureSite, frames, setStack } from "../internal/tracer.ts"
+import * as Iterable from "../Iterable.ts"
 import * as Option from "../Option.ts"
 import * as Order from "../Order.ts"
 import * as Predicate from "../Predicate.ts"
@@ -1814,33 +1815,6 @@ const requireCollection = (
   requireIterable(boundary, assertion, value, message)
 }
 
-const iterableHas = <A>(self: Iterable<A>, element: A): boolean => {
-  for (const item of self) {
-    if (Equal.equals(item, element)) return true
-  }
-  return false
-}
-
-const bucketByHash = <A>(items: ReadonlyArray<A>): Map<number, Array<number>> => {
-  const buckets = new Map<number, Array<number>>()
-  for (let i = 0; i < items.length; i++) {
-    const h = Hash.hash(items[i])
-    const bucket = buckets.get(h)
-    if (bucket !== undefined) bucket.push(i)
-    else buckets.set(h, [i])
-  }
-  return buckets
-}
-
-const collectRemaining = <A>(items: ReadonlyArray<A>, buckets: Map<number, Array<number>>): Array<A> => {
-  const indices: Array<number> = []
-  for (const bucket of buckets.values()) {
-    for (const index of bucket) indices.push(index)
-  }
-  indices.sort((a, b) => a - b)
-  return indices.map((index) => items[index])
-}
-
 /**
  * Asserts that a collection contains an element equal to `element` by
  * `Equal.equals`. Use {@link includes} for strings.
@@ -1851,7 +1825,7 @@ const collectRemaining = <A>(items: ReadonlyArray<A>, buckets: Map<number, Array
  */
 export function contains<A>(self: Iterable<A> & object, element: A, message?: string): void {
   requireCollection(contains, "contains", self, message)
-  if (!iterableHas(self, element)) {
+  if (!Iterable.contains(self, element)) {
     fatal(contains, {
       assertion: "contains",
       label: message,
@@ -1879,27 +1853,17 @@ export function containsAll<A>(actual: Iterable<A> & object, expected: Iterable<
   const required = Array.from(expected)
   if (Predicate.isIterator(expected)) expected = required
   if (required.length === 0) return
-  const buckets = bucketByHash(required)
-  let remaining = required.length
+  let missing = HashSet.fromIterable(required)
   for (const element of actual) {
-    const h = Hash.hash(element)
-    const bucket = buckets.get(h)
-    if (bucket === undefined) continue
-    for (let i = bucket.length - 1; i >= 0; i--) {
-      if (Equal.equals(element, required[bucket[i]])) {
-        bucket.splice(i, 1)
-        remaining--
-      }
-    }
-    if (bucket.length === 0) buckets.delete(h)
-    if (remaining === 0) return
+    missing = HashSet.remove(missing, element)
+    if (HashSet.isEmpty(missing)) return
   }
   fatal(containsAll, {
     assertion: "containsAll",
     label: message,
     actual,
     expected,
-    reason: `missing ${format(collectRemaining(required, buckets))}`
+    reason: `missing ${format(required.filter((item) => HashSet.has(missing, item)))}`
   })
 }
 
@@ -1913,7 +1877,7 @@ export function containsAll<A>(actual: Iterable<A> & object, expected: Iterable<
  */
 export function notContains<A>(self: Iterable<A> & object, element: A, message?: string): void {
   requireCollection(notContains, "notContains", self, message)
-  if (iterableHas(self, element)) {
+  if (Iterable.contains(self, element)) {
     fatal(notContains, {
       assertion: "notContains",
       label: message,
@@ -2023,26 +1987,30 @@ export function sameMembers<A>(actual: Iterable<A>, expected: Iterable<A>, messa
   const actualItems = Array.from(actual)
   if (Predicate.isIterator(actual)) actual = actualItems
   if (Predicate.isIterator(expected)) expected = Array.from(expected)
-  const buckets = bucketByHash(actualItems)
-  const missing: Array<unknown> = []
-  for (const element of expected) {
-    const h = Hash.hash(element)
-    const bucket = buckets.get(h)
-    let matched = false
-    if (bucket !== undefined) {
-      for (let i = 0; i < bucket.length; i++) {
-        if (Equal.equals(actualItems[bucket[i]], element)) {
-          bucket.splice(i, 1)
-          if (bucket.length === 0) buckets.delete(h)
-          matched = true
-          break
-        }
-      }
+  // Pop the earliest matching index so excess items stay in input order.
+  const indices = HashMap.mutate(HashMap.empty<A, Array<number>>(), (map) => {
+    for (let i = actualItems.length - 1; i >= 0; i--) {
+      const item = actualItems[i]
+      const group = HashMap.get(map, item)
+      if (Option.isSome(group)) group.value.push(i)
+      else HashMap.set(map, item, [i])
     }
-    if (!matched) missing.push(element)
+  })
+  const matched = new Uint8Array(actualItems.length)
+  const missing: Array<A> = []
+  let remaining = actualItems.length
+  for (const element of expected) {
+    const group = HashMap.get(indices, element)
+    const index = Option.isSome(group) ? group.value.pop() : undefined
+    if (index === undefined) {
+      missing.push(element)
+    } else {
+      matched[index] = 1
+      remaining--
+    }
   }
-  const excess = collectRemaining(actualItems, buckets)
-  if (missing.length > 0 || excess.length > 0) {
+  if (missing.length > 0 || remaining > 0) {
+    const excess = actualItems.filter((_, i) => !matched[i])
     fatal(sameMembers, {
       assertion: "sameMembers",
       label: message,
