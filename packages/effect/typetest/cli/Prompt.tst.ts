@@ -1,4 +1,4 @@
-import { Context, Effect, Match, Path, type Queue, type Terminal } from "effect"
+import { Context, Effect, Match, Path, type Queue, type Redacted, type Terminal } from "effect"
 import { Prompt } from "effect/cli"
 import { describe, expect, it } from "tstyche"
 
@@ -65,6 +65,24 @@ describe("Prompt", () => {
     expect(Prompt.Select).type.toBeCallableWith(options)
     expect(Prompt.MultiSelect).type.toBeCallableWith(options)
     expect(Prompt.AutoComplete).type.not.toBeCallableWith(options)
+  })
+
+  it("preserves service-free constructor parameters and return types", () => {
+    const wrap = (opts: Parameters<typeof Prompt.String>[0]): Prompt.Prompt<string> => Prompt.String(opts)
+    expect(wrap({ message: "Name" })).type.toBe<Prompt.Prompt<string>>()
+
+    expect<Parameters<typeof Prompt.String>[0]>().type.toBe<Prompt.TextOptions>()
+    expect<ReturnType<typeof Prompt.String>>().type.toBe<Prompt.Prompt<string>>()
+    expect<Parameters<typeof Prompt.Hidden>[0]>().type.toBe<Prompt.TextOptions>()
+    expect<ReturnType<typeof Prompt.Hidden>>().type.toBe<Prompt.Prompt<Redacted.Redacted>>()
+    expect<Parameters<typeof Prompt.Password>[0]>().type.toBe<Prompt.TextOptions>()
+    expect<ReturnType<typeof Prompt.Password>>().type.toBe<Prompt.Prompt<Redacted.Redacted>>()
+    expect<Parameters<typeof Prompt.File>[0]>().type.toBe<Prompt.FileOptions | undefined>()
+    expect<ReturnType<typeof Prompt.File>>().type.toBe<Prompt.Prompt<string>>()
+    expect<Parameters<typeof Prompt.List>[0]>().type.toBe<Prompt.ListOptions>()
+    expect<ReturnType<typeof Prompt.List>>().type.toBe<Prompt.Prompt<Array<string>>>()
+    expect<Parameters<typeof Prompt.Date>[0]>().type.toBe<Prompt.DateOptions>()
+    expect<ReturnType<typeof Prompt.Date>>().type.toBe<Prompt.Prompt<Date>>()
   })
 
   it("numeric option types match their constructors", () => {
