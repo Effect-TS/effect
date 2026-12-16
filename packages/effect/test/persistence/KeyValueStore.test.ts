@@ -1,6 +1,7 @@
 import { afterEach, describe, it } from "@effect/vitest"
 import { assertTrue, deepStrictEqual, strictEqual } from "@effect/vitest/utils"
 import { Effect, type Layer, Option, Schema } from "effect"
+import { pipe } from "effect/Function"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import * as Persistence from "effect/persistence/Persistence"
 import { clearPrefixSuite } from "./KeyValueStoreTest.ts"
@@ -200,6 +201,19 @@ describe("toSchemaStore", () => {
       strictEqual(value.value.name, "foo")
       strictEqual(value.value.age, 43)
       deepStrictEqual(yield* schemaStore.keys, ["foo"])
+    }).pipe(
+      Effect.provide(KeyValueStore.layerMemory)
+    ))
+
+  it.effect("data-last", () =>
+    Effect.gen(function*() {
+      const schemaStore = pipe(yield* KeyValueStore.KeyValueStore, KeyValueStore.toSchemaStore(User))
+      yield* (schemaStore.set("foo", new User({ name: "foo", age: 42 })))
+      const value = yield* schemaStore.get("foo")
+
+      assertTrue(Option.isSome(value))
+      strictEqual(value.value.name, "foo")
+      strictEqual(value.value.age, 42)
     }).pipe(
       Effect.provide(KeyValueStore.layerMemory)
     ))
