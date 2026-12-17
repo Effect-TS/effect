@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { assert, describe, it } from "@effect/vitest"
-import { Effect, Layer, Scheduler, Schema } from "effect"
+import { Clock, Effect, Layer, Scheduler, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import { Mount, UiSchema } from "effect/ui"
 import { BrowserHost, Html, HtmlSubscription } from "effect/ui/html"
@@ -204,16 +204,17 @@ const pageState = Effect.acquireRelease(
 )
 
 describe("ToastProvider", { concurrent: false }, () => {
+  const wait = (millis: number) =>
+    TestHost.settle.pipe(
+      Effect.andThen(TestClock.adjust(millis)),
+      Effect.andThen(TestHost.settle)
+    )
+
   it.effect("a loading toast stays until completed, and each hover preserves the remaining time unless the timeout is updated", () =>
     Effect.gen(function*() {
       const root = yield* TestHost.mount(Page, { timeout: 1000 })
       const fire = (id: string) => Locator.fire(root.get(Locator.attr("id", id)), "click")
       const dismissed = () => Locator.textOf(root.get(Locator.tag("output")))
-      const wait = (millis: number) =>
-        TestHost.settle.pipe(
-          Effect.andThen(TestClock.adjust(`${millis} millis`)),
-          Effect.andThen(TestHost.settle)
-        )
 
       // The urgent region is there before the toast whose text it announces.
       const urgent = Locator.attr("aria-live", "assertive")
@@ -247,6 +248,33 @@ describe("ToastProvider", { concurrent: false }, () => {
       assert.strictEqual(dismissed(), "t2")
     }).pipe(Effect.provide(TestHost.layer())))
 
+  it.effect("updating a timeout cancels the old deadline before the clock read finishes", () =>
+    Effect.gen(function*() {
+      const clock = yield* Clock.Clock
+      let slowClock = false
+      const root = yield* TestHost.mount(Page, { timeout: 4000 }).pipe(
+        Effect.provideService(Clock.Clock, {
+          ...clock,
+          monotonicTimeNanos: Effect.suspend(() =>
+            slowClock ? Effect.delay(clock.monotonicTimeNanos, 2) : clock.monotonicTimeNanos
+          )
+        })
+      )
+      const fire = (id: string) => Locator.fire(root.get(Locator.attr("id", id)), "click")
+      const dismissed = () => Locator.textOf(root.get(Locator.tag("output")))
+      fire("post")
+      fire("complete")
+      yield* wait(3999)
+
+      slowClock = true
+      fire("extend")
+      yield* wait(1)
+      assert.strictEqual(dismissed(), "")
+      yield* wait(1) // Let the delayed clock read finish.
+      yield* wait(1500)
+      assert.strictEqual(dismissed(), "t1")
+    }).pipe(Effect.provide(TestHost.layer())))
+
   it.effect("a pointer entering and leaving in the same turn preserves the remaining time", () =>
     Effect.gen(function*() {
       const { byId, host, region } = yield* mountPage(4000)
@@ -273,11 +301,6 @@ describe("ToastProvider", { concurrent: false }, () => {
       const root = yield* TestHost.mount(Page, { timeout: 1000 })
       const fire = (id: string) => Locator.fire(root.get(Locator.attr("id", id)), "click")
       const dismissed = () => Locator.textOf(root.get(Locator.tag("output")))
-      const wait = (millis: number) =>
-        TestHost.settle.pipe(
-          Effect.andThen(TestClock.adjust(`${millis} millis`)),
-          Effect.andThen(TestHost.settle)
-        )
 
       fire("post")
       fire("complete")

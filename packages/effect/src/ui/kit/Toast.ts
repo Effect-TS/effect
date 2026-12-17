@@ -895,10 +895,10 @@ const shown = (model: ToastProviderModel, id: string) =>
 const replace = (model: ToastProviderModel, entry: Entry) =>
   model.toasts.map((toast) => (toast.id === entry.id ? entry : toast))
 
-// Start a toast's timer, unless the timers are paused, or stop it.
+// Cancel the old wait before it can expire during the clock read.
 const resetTimer = ($: ProviderUpdate, entry: Entry) =>
-  timed(entry, $.props)
-    ? (pausedBy($.model) ? [] : [ReadTimerClock.make({ paused: false })])
+  timed(entry, $.props) && !pausedBy($.model)
+    ? [stop(entry.id), ReadTimerClock.make({ paused: false })]
     : [stop(entry.id)]
 
 // End tap expansion once no toast shows, then pause or resume the timers
