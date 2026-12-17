@@ -549,8 +549,15 @@ describe("DateTime", () => {
     it("roundtrips a named zone offset with seconds", () => {
       // Kolkata used +05:21:10 until 1905-12-31T18:38:50Z, which formatIsoZoned writes as +05:21.
       // The second instant lands after the switch to +05:30 when +05:21 is parsed literally.
-      for (const instant of ["1900-01-01T00:00:00.000Z", "1905-12-31T18:38:49.000Z"]) {
-        const dt = DateTime.makeZonedUnsafe(instant, { timeZone: "Asia/Kolkata" })
+      // Monrovia used -00:44:30 until 1972-01-07T00:44:30Z, the last offset with seconds in any zone.
+      for (
+        const [timeZone, instant] of [
+          ["Asia/Kolkata", "1900-01-01T00:00:00.000Z"],
+          ["Asia/Kolkata", "1905-12-31T18:38:49.000Z"],
+          ["Africa/Monrovia", "1972-01-07T00:44:29.000Z"]
+        ]
+      ) {
+        const dt = DateTime.makeZonedUnsafe(instant, { timeZone })
         const parsed = DateTime.makeZonedFromString(DateTime.formatIsoZoned(dt))
         assertSome(Option.map(parsed, (value) => value.toJSON()), instant)
       }
