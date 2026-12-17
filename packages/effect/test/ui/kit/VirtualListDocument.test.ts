@@ -25,7 +25,7 @@ const rect = (top: number, height: number, width = 300) => DOMRect.fromRect({ x:
 
 /**
  * Places the list at `listTop` with `trailing` pixels after it in the
- * scroller. The row pitches `itemSize` and `tall.size` include the gap.
+ * scroller. The item at `tall.index` is `tall.size` tall.
  */
 const layout = (
   page = false,
@@ -49,10 +49,11 @@ const layout = (
           : document.querySelector<HTMLElement>(".viewport")!
       const target = () => page ? window : scroller()
       const list = () => document.querySelector<HTMLElement>(".list")!
+      const rowHeight = itemSize - gap
       const extra = (index: number) =>
         tall !== undefined && tall.index < index &&
           list().querySelector(`.item[data-index="${tall.index}"]`) !== null
-          ? tall.size - itemSize
+          ? tall.size - rowHeight
           : 0
       const listHeight = () =>
         padding(list(), "start") +
@@ -77,7 +78,7 @@ const layout = (
           const index = Number(this.getAttribute("data-index"))
           return rect(
             listTop - top() + fill() + index * itemSize + extra(index),
-            (index === tall?.index ? tall.size : itemSize) - gap
+            index === tall?.index ? tall.size : rowHeight
           )
         }
         return original.call(this)
@@ -1202,13 +1203,24 @@ describe("VirtualList in a document", { concurrent: false }, () => {
 
   it.effect("keeps the first visible item when scrolling into a gap before a resize is measured", () =>
     Effect.gen(function*() {
-      const tall = { index: 1, size: itemSize }
-      const { events, item, scrollTo } = yield* Steps([{ count: 40 }], { gap: 8, tall })
-      tall.size += 200
-      scrollTo(5 * itemSize + 200 - 4)
+      const tall = { index: 1, size: 12 }
+      const props = { count: 40, itemSize: 12 }
+      const steps: Array<Partial<VirtualListProps>> = [props]
+      const { events, item, next, scrollTo } = yield* Steps(steps, { gap: 8, tall })
+      tall.size = 212
+      scrollTo(296)
       yield* tick
-      assert.strictEqual(events.at(-1)?.first, 5)
-      assert.strictEqual(events.at(-1)?.firstOffset, -4)
+      const { first, firstOffset } = events.at(-1)!
+      assert.deepStrictEqual([first, firstOffset], [5, -4])
+      assert.strictEqual(item(5).getBoundingClientRect().top, 4)
+
+      scrollTo(0)
+      yield* tick
+      steps.push({
+        ...props,
+        scrollTo: { target: VirtualListScrollTarget.Index({ index: first, offset: firstOffset }) }
+      })
+      yield* next
       assert.strictEqual(item(5).getBoundingClientRect().top, 4)
     }))
 
