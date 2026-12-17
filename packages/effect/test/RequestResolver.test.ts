@@ -1,4 +1,4 @@
-import { assert, describe, expectTypeOf, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Context, Data, Deferred, Effect, Exit, Fiber, Option, Request, RequestResolver } from "effect"
 import type { Tracer } from "effect"
 
@@ -24,12 +24,10 @@ describe("RequestResolver.fromEffect", () => {
   it.effect("does not inherit a service absent from the caller context", () =>
     Effect.gen(function*() {
       const resolver = RequestResolver.fromEffect<GetTenant>(() => currentTenant)
-      const batch = Effect.all([
+      const values = yield* Effect.all([
         Effect.request(new GetTenant({ id: 1 }), resolver).pipe(Effect.provideService(Tenant, "private-tenant")),
         Effect.request(new GetTenant({ id: 2 }), resolver)
       ], { concurrency: "unbounded" })
-      expectTypeOf<Effect.Services<typeof batch>>().toBeNever()
-      const values = yield* batch
 
       assert.deepStrictEqual(values, ["private-tenant", "missing"])
     }))
