@@ -6,7 +6,8 @@ import * as Redacted from "effect/Redacted"
 import * as Schema from "effect/Schema"
 import * as jose from "jose"
 import * as NodeCrypto from "node:crypto"
-import { assertReason, es256PublicJwk, layer, rfc7515, rs256PublicJwk, secretJwk, utf8 } from "./utils.ts"
+import { fakeSubtle } from "../utils/crypto.ts"
+import { assertReason, base64url, es256PublicJwk, layer, rfc7515, rs256PublicJwk, secretJwk, utf8 } from "./utils.ts"
 
 it.effect("generates algorithm-bound key pairs that import for signing and verification", () =>
   Effect.gen(function*() {
@@ -29,6 +30,22 @@ it.effect("generates algorithm-bound key pairs that import for signing and verif
       assert.deepStrictEqual(yield* Jwk.exportPublic(publicKey), pair.publicKey)
     }
   }).pipe(Effect.provide(layer)))
+
+it.effect("reports unsupported Ed25519 public-key imports as crypto failures", () =>
+  Effect.gen(function*() {
+    // RFC 8037, Appendix A.2, in JWK and SPKI form.
+    const jwk = { kty: "OKP", crv: "Ed25519", x: "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo" } as const
+    const spki = base64url("MCowBQYDK2VwAyEA11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo")
+    const resolver = yield* Jwks.makeLocal({ keys: [jwk] })
+    const errors = yield* Effect.all([
+      Effect.flip(Jwk.importPublic(jwk, "EdDSA")),
+      Effect.flip(Jwk.importSpki(spki, "EdDSA")),
+      Effect.flip(resolver.resolve({ algorithm: "EdDSA" }))
+    ])
+    assert.deepStrictEqual(errors.map((error) => error.reason._tag), ["CryptoFailed", "CryptoFailed", "CryptoFailed"])
+  }).pipe(
+    Effect.provide(fakeSubtle({ importKey: () => Promise.reject(new DOMException("Ed25519", "NotSupportedError")) }))
+  ))
 
 it.effect("rejects non-canonical base64url key members without exposing private input", () =>
   Effect.gen(function*() {
