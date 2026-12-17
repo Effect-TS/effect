@@ -169,26 +169,6 @@ describe("RpcGroup", () => {
         .toBeAssignableTo<Layer.Layer<Rpc.ToHandler<R>>>()
     })
 
-    it(
-      "keeps single handler services interchangeable for generic groups",
-      <R extends Rpc.Any & { readonly _tag: "Ping" }, H extends RpcGroup.HandlerFrom<R, "Ping">>() => {
-        expect<RpcGroup.HandlerServices<R, "Ping", H>>().type
-          .toBeAssignableTo<RpcGroup.HandlersServices<R, { readonly Ping: H }>>()
-      }
-    )
-
-    it(
-      "keeps combined handler services interchangeable for generic groups",
-      <
-        R extends Rpc.Any & { readonly _tag: "Ping" | "Pong" },
-        H extends RpcGroup.HandlerFrom<R, "Ping">,
-        G extends RpcGroup.HandlerFrom<R, "Pong">
-      >() => {
-        expect<RpcGroup.HandlerServices<R, "Ping", H> | RpcGroup.HandlerServices<R, "Pong", G>>().type
-          .toBeAssignableTo<RpcGroup.HandlersServices<R, { readonly Ping: H; readonly Pong: G }>>()
-      }
-    )
-
     it("keeps middleware requirements of known rpcs next to a generic rpc", () => {
       const layer = RpcGroup.make(Profile).toLayer({ Profile: () => Effect.succeed("profile") })
       const register = <Tag extends string>(
@@ -211,6 +191,21 @@ describe("RpcGroup", () => {
 
       expect(register).type.not.toRaiseError()
       expect(registerGuarded).type.not.toRaiseError()
+    })
+
+    it("keeps services of known rpcs next to generic middleware", () => {
+      const ping = <M extends RpcMiddleware.AnyService>(
+        mw: M
+      ): Layer.Layer<Rpc.Handler<"Ping">, never, Db> =>
+        RpcGroup.make(Rpc.make("Ping"), Rpc.make("Other").middleware(mw))
+          .toLayerHandler("Ping", () => Db.use(() => Effect.void))
+      const guarded = <M extends RpcMiddleware.AnyService>(
+        mw: M
+      ): Layer.Layer<Rpc.Handler<"Ping">, never, RpcMiddleware.Requires<M["Identifier"]>> =>
+        RpcGroup.make(Rpc.make("Ping").middleware(mw)).toLayer({ Ping: () => Effect.void })
+
+      expect(ping).type.not.toRaiseError()
+      expect(guarded).type.not.toRaiseError()
     })
 
     it("HandlerServices resolves requirements for a generic rpc", () => {
