@@ -1266,6 +1266,42 @@ describe("Router", { concurrent: false }, () => {
     )
   })
 
+  it.effect("keeps the scroll position for navigate, push, replace and Retry given scroll: false", () => {
+    const { layer, settled } = setup()
+    return run(
+      layer,
+      Effect.gen(function*() {
+        const router = yield* Router.Router
+        yield* mount
+        yield* TestHost.settle
+        yield* router.navigate("/people/1", { scroll: false })
+        yield* TestHost.settle
+        const attempts: Array<Router.Attempt> = []
+        const scope = yield* Scope.make()
+        yield* router.block("draft", (attempt) => attempts.push(attempt)).pipe(Scope.provide(scope))
+        yield* router.navigate("/people/2", { scroll: false })
+        yield* Scope.close(scope, Exit.void)
+        assert.deepStrictEqual(attempts, [{ _tag: "Navigate", href: "/people/2", replace: false, scroll: false }])
+        yield* router.retry(attempts[0]!)
+        yield* TestHost.settle
+        yield* Router.push(AppRoute, AppRoute.Card({ params: { id: 1 } }), { scroll: false }).effect
+        yield* TestHost.settle
+        yield* Router.navigable(AppRoute).Card.push({ params: { id: 2 } }, { scroll: false }).effect
+        yield* TestHost.settle
+        yield* Router.replace(AppRoute, AppRoute.Home(), { scroll: false }).effect
+        yield* TestHost.settle
+        assert.deepStrictEqual(settled.map((done) => [done.location.url, done.quiet, done.scroll]), [
+          ["/", true, false],
+          ["/people/1", false, false],
+          ["/people/2", false, false],
+          ["/cards/1", false, false],
+          ["/cards/2", false, false],
+          ["/", false, false]
+        ])
+      })
+    )
+  })
+
   it.effect("canonicalises redirects and trailing slashes, and loads what the routes don't parse", () => {
     const { history, layer, settled } = setup("/old/2/")
     return run(
@@ -1927,6 +1963,168 @@ describe("Router.patchSearch", { concurrent: false }, () => {
       Effect.provide(Router.memory({ routes: Routes, history })),
       Effect.ensuring(Effect.sync(() => Routes.setBase("")))
     )
+  })
+})
+
+describe("Router masks", { concurrent: false }, () => {
+  const Routes = Route.union({
+    Posts: Route.make("/posts", {
+      search: { open: Schema.optional(Schema.String), tab: Schema.optional(Schema.String) }
+    }),
+    Post: Route.make("/posts/:id", { params: { id: Schema.String } }),
+    Home: Route.make("/"),
+    NotFound: Route.make("/*")
+  })
+  const PostsOnly = Routes.subset(["Posts"])
+  const post = (id: string) => Routes.Post({ params: { id } })
+  const opened = (id: string) => Routes.Posts({ search: { open: id } })
+  /** The Router's URL, and the mask the address bar shows in its place. */
+  const at = (router: Router.Router) => {
+    const { mask, url } = router.location()
+    return mask === undefined ? url : `${url} as ${mask}`
+  }
+
+  const PageMessage = UiSchema.TaggedEnum({
+    Open: { id: Schema.String },
+    Swap: { id: Schema.String },
+    Tab: { tab: Schema.String }
+  })
+  /** Opens a post over the list, with the post's page as the mask. */
+  const PostsPage = Component.define({
+    name: "PostsPage",
+    props: Schema.Struct({ route: PostsOnly }),
+    model: Schema.Struct({}),
+    message: PageMessage
+  }).make({
+    init: () => ({}),
+    update: ($, message) =>
+      PageMessage.match(message, {
+        Open: ({ id }) => $.run(Router.push(Routes, opened(id), { mask: post(id) }).pipe(Command.asNoop)),
+        Swap: ({ id }) => $.run(Router.replace(Routes, opened(id), { mask: post(id) }).pipe(Command.asNoop)),
+        Tab: ({ tab }) =>
+          $.run(
+            Router.patchSearch(Routes, $.props.route, { tab }, { mask: post($.props.route.search.open!) }).pipe(
+              Command.asNoop
+            )
+          )
+      }),
+    view: (h) =>
+      h.el(
+        "div",
+        h.el("button").on("click", PageMessage.Open({ id: "1" })).children("open 1"),
+        h.el("button").on("click", PageMessage.Swap({ id: "2" })).children("swap 2"),
+        h.el("button").on("click", PageMessage.Tab({ tab: "b" })).children("tab b")
+      )
+  })
+  const AppMessage = UiSchema.TaggedEnum({ ChangedRoute: { route: Routes } })
+  const App = Component.define({
+    name: "App",
+    props: Schema.Struct({ route: Routes }),
+    model: Schema.Struct({ route: Routes }),
+    message: AppMessage
+  }).make({
+    init: ($) => ({ route: $.props.route }),
+    update: (_, { route }) => ({ route }),
+    subscriptions: ({ model }) => [
+      Router.subscription(Routes, model.route, (route) => AppMessage.ChangedRoute({ route }))
+    ],
+    view: (h, model) =>
+      Routes.match(model.route, {
+        Posts: (route) => PostsPage(h, { key: PostsOnly.printPath(route), props: { route } }),
+        Post: () => h.el("h1", "Post"),
+        Home: () => h.el("h1", "Home"),
+        NotFound: () => h.el("h1", "Not found")
+      })
+  })
+
+  it.effect("writes the mask's URL into the history while the Router is at the route, and back and forward keep it", () => {
+    const history = Router.memoryHistory("/posts")
+    return run(
+      Router.make({ routes: Routes, history }),
+      Effect.gen(function*() {
+        const router = yield* Router.Router
+        const root = yield* TestHost.mount(App, Router.props(Routes))
+        yield* TestHost.settle
+        click(root, "open 1")
+        yield* TestHost.settle
+        click(root, "tab b")
+        yield* TestHost.settle
+        assert.deepStrictEqual(history.entries(), ["/posts", "/posts/1"])
+        assert.strictEqual(at(router), "/posts?open=1&tab=b as /posts/1")
+        assert.deepStrictEqual(root.model()?.route, Routes.Posts({ search: { open: "1", tab: "b" } }))
+        click(root, "swap 2")
+        yield* TestHost.settle
+        assert.deepStrictEqual(history.entries(), ["/posts", "/posts/2"])
+        assert.strictEqual(at(router), "/posts?open=2 as /posts/2")
+        // Leaving the entry by a push writes its saved state without losing the mask.
+        yield* router.push(Routes.Home())
+        history.go(-1)
+        assert.strictEqual(at(router), "/posts?open=2 as /posts/2")
+        history.go(-1)
+        assert.strictEqual(at(router), "/posts")
+        history.go(1)
+        assert.strictEqual(at(router), "/posts?open=2 as /posts/2")
+      })
+    )
+  })
+
+  it.effect("writes an unmasked entry without a mask, and only the address for another mask of the current route", () => {
+    const history = Router.memoryHistory("/posts?open=1")
+    return Effect.gen(function*() {
+      const router = yield* Router.Router
+      yield* router.replace(opened("1"), { mask: post("1") })
+      yield* router.push(opened("1"), { mask: post("2") })
+      assert.deepStrictEqual(history.entries(), ["/posts/1", "/posts/2"])
+      assert.strictEqual(at(router), "/posts?open=1 as /posts/2")
+      assert.strictEqual(router.location().seq, 0)
+      // A link carries no mask, so it keeps the current one.
+      yield* router.navigate("/posts?open=1")
+      assert.strictEqual(at(router), "/posts?open=1 as /posts/2")
+      yield* router.patchSearch(opened("1"), { tab: "b" })
+      assert.deepStrictEqual(history.entries(), ["/posts/1", "/posts?open=1&tab=b"])
+      assert.strictEqual(at(router), "/posts?open=1&tab=b")
+    }).pipe(Effect.provide(Router.memory({ routes: Routes, history })))
+  })
+
+  it.effect("starts a fresh load of a masked entry at its URL, without the mask or the entry's saved state", () => {
+    const history = Router.memoryHistory("/posts")
+    const layer = Router.memory({ routes: Routes, history })
+    return Effect.gen(function*() {
+      yield* Effect.gen(function*() {
+        const router = yield* Router.Router
+        yield* router.push(opened("1"), { mask: post("1") })
+        yield* router.push(Routes.Home())
+        history.go(-1)
+      }).pipe(Effect.provide(layer))
+      assert.deepStrictEqual(history.current().state, {
+        "effect/ui": { index: 1, snapshot: {}, url: "/posts?open=1" }
+      })
+      const router = yield* Router.Router.pipe(Effect.provide(layer))
+      assert.strictEqual(at(router), "/posts/1")
+      assert.deepStrictEqual(router.location().route, post("1"))
+      assert.deepStrictEqual(history.current().state, { "effect/ui": { index: 1 } })
+    })
+  })
+
+  it.effect("takes a mask in the navigable shortcuts and keeps it for Retry", () => {
+    const Navigation = Router.navigable(Routes)
+    const history = Router.memoryHistory("/posts")
+    return Effect.gen(function*() {
+      const router = yield* Router.Router
+      const attempts: Array<Router.Attempt> = []
+      const scope = yield* Scope.make()
+      yield* router.block("draft", (attempt) => attempts.push(attempt)).pipe(Scope.provide(scope))
+      yield* Navigation.Posts.push({ search: { open: "1" } }, { mask: post("1"), scroll: false }).effect
+      yield* Scope.close(scope, Exit.void)
+      assert.deepStrictEqual(attempts, [
+        { _tag: "Navigate", href: "/posts?open=1", replace: false, scroll: false, mask: "/posts/1" }
+      ])
+      yield* router.retry(attempts[0]!)
+      assert.strictEqual(at(router), "/posts?open=1 as /posts/1")
+      yield* Navigation.Posts.replace({ search: { open: "2" } }, { mask: post("2") }).effect
+      assert.deepStrictEqual(history.entries(), ["/posts", "/posts/2"])
+      assert.strictEqual(at(router), "/posts?open=2 as /posts/2")
+    }).pipe(Effect.provide(Router.make({ routes: Routes, history })))
   })
 })
 

@@ -17,6 +17,8 @@
  * submissions alone; the host still cancels handled and `dialog` forms.
  * Add `rel="external"` to an anchor or GET form for a full page load even
  * when the routes parse its URL. These anchors also skip route intent.
+ * Add `data-scroll="false"` to an anchor or GET form, or an ancestor, to
+ * keep the scroll position. The nearest `data-scroll` wins.
  * Following a link or form to the current route sends a
  * message without scrolling to the top, announcing or moving focus. A `#hash`
  * link still scrolls to its target, even when it's the current hash, and a
@@ -29,7 +31,8 @@
  * finish, and all `Router.unsettled` holds to release. A push goes to the top
  * or to its `#hash` element, and back and forward restore the saved position,
  * also from another document or after a reload, unless the reader interacts
- * first. Positions are kept in `sessionStorage`, under a key the router adds
+ * first. A masked entry (see `Router.push`) starts at the top there instead,
+ * since it then shows the mask's route. Positions are kept in `sessionStorage`, under a key the router adds
  * to each entry's `history.state`. If loading web fonts leave the page too
  * short to reach a saved position, it is restored again once they load,
  * unless the reader, the page or a navigation moves on.
@@ -120,6 +123,7 @@ import * as Layer from "../../Layer.ts"
 import * as Option from "../../Option.ts"
 import * as Predicate from "../../Predicate.ts"
 import * as base from "../internal/base.ts"
+import { maskedUrl } from "../internal/historyState.ts"
 import * as services from "../internal/services.ts"
 import { decodeComponent } from "../internal/url.ts"
 import type * as Route from "../Route.ts"
@@ -319,7 +323,7 @@ const make = (
     // The Router's start-up replace keeps the key.
     if (scroll) track()
     /** The position a reloaded entry goes back to once it settles, unless the reader interacts first. */
-    let reloaded = savedPosition()
+    let reloaded = maskedUrl(history.state) === undefined ? savedPosition() : undefined
     const reloading = new view.AbortController()
     const dropReloaded = () => {
       reloaded = undefined
@@ -486,7 +490,7 @@ const make = (
       const hashTarget = focus && action === "push" && !inFragment
         ? target(hash)
         : null
-      if (scroll) {
+      if (scroll && settled.scroll) {
         if (action === "pop") restoreScroll(savedPosition())
         else scrollTo(inFragment ? "" : hash)
       }
@@ -663,7 +667,7 @@ const make = (
     }
     const parsed = (href: string | undefined) =>
       href !== undefined && Option.isSome(routes.parse(href)) ? href : undefined
-    const follow = (event: Event, url: URL | undefined, external: boolean) => {
+    const follow = (event: Event, url: URL | undefined, external: boolean, scrolls: boolean) => {
       if (url === undefined) return
       const href = (!external && parsed(local(url))) ||
         // Report native navigation attempts as absolute URLs.
@@ -673,7 +677,15 @@ const make = (
           : undefined)
       if (href === undefined) return
       event.preventDefault()
-      Effect.runSync(router.navigate(href))
+      Effect.runSync(router.navigate(href, { scroll: scrolls }))
+    }
+    const scrollsFrom = (event: Event, element: Element) => {
+      const path = event.composedPath()
+      for (const node of path.slice(path.indexOf(element))) {
+        const value = "localName" in node ? submit.attribute(node as Element, "data-scroll") : null
+        if (value !== null) return value !== "false"
+      }
+      return true
     }
     /** The nearest anchor with an `href` on the event's path. */
     const anchorOf = (event: Event): Element | undefined =>
@@ -711,7 +723,7 @@ const make = (
       if (anchor === undefined) return
       flushHistory()
       const seq = router.location().seq
-      follow(event, urlOf(anchor), isExternal(anchor))
+      follow(event, urlOf(anchor), isExternal(anchor), scrollsFrom(event, anchor))
       const next = router.location().seq
       // A click that starts no navigation must not replace a pending navigation's link.
       if (next !== seq) followed = { link: anchor, seq: next }
@@ -785,7 +797,7 @@ const make = (
         search.append(name, typeof value === "string" ? value : value.name)
       }
       url.search = search.toString()
-      follow(event, url, external)
+      follow(event, url, external, scrollsFrom(event, form))
     }
     const handled = new WeakSet<Event>()
     const begin = (event: Event) => {

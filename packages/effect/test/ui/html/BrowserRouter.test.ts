@@ -563,6 +563,26 @@ describe("BrowserRouter", { concurrent: false }, () => {
         .toEqual([Message.ChangedRoute({ route: homeRoute })])
     }).pipe(Effect.scoped))
 
+  it.effect("keeps the scroll position for links and GET forms under data-scroll=\"false\", where the nearest one decides", () =>
+    Effect.gen(function*() {
+      const { app } = yield* start("/")
+      app.querySelector("nav")!.setAttribute("data-scroll", "false")
+      link(app, "Home").setAttribute("data-scroll", "true")
+      window.scrollTo(0, 80)
+      clickReporting(link(app, "Person 1"))
+      yield* tick
+      expect(window.location.pathname).toBe("/people/1")
+      expect(window.scrollY).toBe(80)
+      submitForm(app, "Search")
+      yield* tick
+      expect(window.location.pathname).toBe("/search")
+      expect(window.scrollY).toBe(80)
+      clickReporting(link(app, "Home"))
+      yield* tick
+      expect(window.location.pathname).toBe("/")
+      expect(window.scrollY).toBe(0)
+    }).pipe(Effect.scoped))
+
   it.effect("repeating Slow after Back preserves the entry's pending scroll restoration", () =>
     Effect.gen(function*() {
       const { app } = yield* start("/slow")
@@ -1085,6 +1105,20 @@ describe("BrowserRouter", { concurrent: false }, () => {
       const reloaded = yield* reload
       yield* reloaded.router.replace(AppRoute.Person({ params: { id: 1 } }))
       yield* reload
+      expect(window.scrollY).toBe(0)
+    }))
+
+  it.effect("starts a reload of a masked entry at the mask's route, at the top", () =>
+    Effect.gen(function*() {
+      const reload = yield* reloader
+      window.history.replaceState(null, "", "/")
+      const { router } = yield* reload
+      yield* router.push(AppRoute.Search({ search: { q: "ada" } }), { mask: AppRoute.Person({ params: { id: 1 } }) })
+      yield* tick
+      expect(window.location.pathname).toBe("/people/1")
+      window.scrollTo(0, 300)
+      const { root } = yield* reload
+      expect(root.model()?.route._tag).toBe("Person")
       expect(window.scrollY).toBe(0)
     }))
 
