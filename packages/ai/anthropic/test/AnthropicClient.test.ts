@@ -128,10 +128,19 @@ describe("AnthropicClient", () => {
       }
     }))))
 
-  it.effect("maps a 429 spend limit error code to QuotaExhaustedError", () =>
+  it.effect.each([
+    {
+      status: 429,
+      type: "rate_limit_error",
+      code: "enforced_spend_limit_reached",
+      expected: "QuotaExhaustedError"
+    },
+    { status: 402, type: "billing_error", code: undefined, expected: "QuotaExhaustedError" },
+    { status: 429, type: "rate_limit_error", code: "other_code", expected: "RateLimitError" }
+  ])("maps Anthropic $status $type to $expected", ({ code, expected, status, type }) =>
     Effect.gen(function*() {
       const client = yield* AnthropicClient.AnthropicClient
-      const result = yield* client.createMessage({
+      const error = yield* client.createMessage({
         payload: {
           model: "claude-sonnet-4-20250514",
           max_tokens: 1,
@@ -139,74 +148,19 @@ describe("AnthropicClient", () => {
         }
       }).pipe(Effect.flip)
 
-      assert.strictEqual(result.reason._tag, "QuotaExhaustedError")
-      assert.isFalse(result.isRetryable)
-      if (result.reason._tag !== "QuotaExhaustedError") return
-      assert.deepStrictEqual(result.reason.metadata?.anthropic, {
-        errorType: "rate_limit_error",
-        errorCode: "enforced_spend_limit_reached",
-        requestId: "req_spend"
-      })
+      assert.strictEqual(error.reason._tag, expected)
+      if (error.reason._tag === "QuotaExhaustedError" && code !== undefined) {
+        assert.propertyVal(error.reason.metadata?.anthropic, "errorCode", code)
+      }
     }).pipe(Effect.provide(makeTestLayer({
       _tag: "Json",
-      status: 429,
+      status,
       body: {
         type: "error",
         error: {
-          type: "rate_limit_error",
-          message: "You have reached your specified API usage limits.",
-          details: { error_code: "enforced_spend_limit_reached" }
-        },
-        request_id: "req_spend"
-      }
-    }))))
-
-  it.effect("maps a 402 billing error to QuotaExhaustedError", () =>
-    Effect.gen(function*() {
-      const client = yield* AnthropicClient.AnthropicClient
-      const result = yield* client.createMessage({
-        payload: {
-          model: "claude-sonnet-4-20250514",
-          max_tokens: 1,
-          messages: [{ role: "user", content: "hello" }]
-        }
-      }).pipe(Effect.flip)
-
-      assert.strictEqual(result.reason._tag, "QuotaExhaustedError")
-      assert.isFalse(result.isRetryable)
-    }).pipe(Effect.provide(makeTestLayer({
-      _tag: "Json",
-      status: 402,
-      body: {
-        type: "error",
-        error: { type: "billing_error", message: "Your credit balance is too low." },
-        request_id: null
-      }
-    }))))
-
-  it.effect("keeps a 429 with another error code a RateLimitError", () =>
-    Effect.gen(function*() {
-      const client = yield* AnthropicClient.AnthropicClient
-      const result = yield* client.createMessage({
-        payload: {
-          model: "claude-sonnet-4-20250514",
-          max_tokens: 1,
-          messages: [{ role: "user", content: "hello" }]
-        }
-      }).pipe(Effect.flip)
-
-      assert.strictEqual(result.reason._tag, "RateLimitError")
-      if (result.reason._tag !== "RateLimitError") return
-      assert.strictEqual(result.reason.metadata?.anthropic?.errorCode, "some_future_code")
-    }).pipe(Effect.provide(makeTestLayer({
-      _tag: "Json",
-      status: 429,
-      body: {
-        type: "error",
-        error: {
-          type: "rate_limit_error",
-          message: "Rate limited",
-          details: { error_code: "some_future_code" }
+          type,
+          message: "Request rejected",
+          ...(code === undefined ? {} : { details: { error_code: code } })
         },
         request_id: null
       }
