@@ -14,6 +14,8 @@ import * as Context from "../Context.ts"
 import * as Effect from "../Effect.ts"
 import { identity } from "../Function.ts"
 import type { Headers } from "../http/Headers.ts"
+import type * as HttpRouter from "../http/HttpRouter.ts"
+import type { HttpServerRequest } from "../http/HttpServerRequest.ts"
 import * as Layer from "../Layer.ts"
 import { type Pipeable, pipeArguments } from "../Pipeable.ts"
 import type * as Queue from "../Queue.ts"
@@ -94,6 +96,12 @@ export interface RpcGroup<in out R extends Rpc.Any> extends Pipeable {
 
   /**
    * Implement the handlers for the procedures in this group.
+   *
+   * **Details**
+   *
+   * When handlers read `HttpServerRequest`, the layer requires it as an
+   * `HttpRouter.Request` marker that an HTTP router app such as
+   * `HttpRouter.serve` or `HttpRouter.toWebHandler` provides per request.
    */
   toLayer<
     Handlers extends HandlersFrom<R>,
@@ -107,13 +115,18 @@ export interface RpcGroup<in out R extends Rpc.Any> extends Pipeable {
     Rpc.ToHandler<R>,
     EX,
     | Exclude<RX, Scope>
-    | HandlersServices<R, Handlers>
+    | LayerHandlerServices<HandlersServices<R, Handlers>>
   >
 
   of<const Handlers extends HandlersFrom<R>>(handlers: Handlers): Handlers
 
   /**
    * Implement a single handler from the group.
+   *
+   * **Details**
+   *
+   * When the handler reads `HttpServerRequest`, the layer requires it as an
+   * `HttpRouter.Request` marker, as with `toLayer`.
    */
   toLayerHandler<
     const Tag extends R["_tag"],
@@ -129,7 +142,7 @@ export interface RpcGroup<in out R extends Rpc.Any> extends Pipeable {
     Rpc.Handler<Tag>,
     EX,
     | Exclude<RX, Scope>
-    | HandlerServices<R, Tag, Handler>
+    | LayerHandlerServices<HandlerServices<R, Tag, Handler>>
   >
 
   /**
@@ -250,6 +263,13 @@ export type HandlerServices<Rpcs extends Rpc.Any, K extends Rpcs["_tag"], Handle
   ) => Effect.Effect<infer _A, infer _E, infer _R> | Rpc.Wrapper<Effect.Effect<infer _A, infer _E, infer _R>> ?
     Exclude<Rpc.ExcludeProvides<_R, Rpcs, K>, Scope> | Rpc.ExtractRequires<Rpcs, K>
   : never
+
+// Handlers run with the services of the transport fiber that received the
+// request, so over HTTP they can read the current `HttpServerRequest`. The
+// marker defers it to the HTTP router, and stays unsatisfied elsewhere.
+type LayerHandlerServices<R> =
+  | Exclude<R, HttpServerRequest>
+  | HttpRouter.Request.From<"Requires", Extract<R, HttpServerRequest>>
 
 /**
  * Extracts the union of RPC definitions from an `RpcGroup`.
