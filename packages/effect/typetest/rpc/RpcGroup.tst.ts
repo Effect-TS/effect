@@ -152,6 +152,16 @@ describe("RpcGroup", () => {
       expect<Layer.Services<typeof layer>>().type.toBe<Metrics>()
       expect<Layer.Services<typeof handlerLayer>>().type.toBe<Db | Metrics>()
     })
+
+    it("HandlerServices resolves requirements for a generic rpc", () => {
+      type Handler = () => Effect.Effect<void, never, Db>
+      const run = <Tag extends string>(
+        _rpc: Rpc.Rpc<Tag>,
+        handler: Handler
+      ): Effect.Effect<void, never, RpcGroup.HandlerServices<Rpc.Rpc<Tag>, Tag, Handler>> => handler()
+
+      expect(run(Rpc.make("Ping"), () => Db.use(() => Effect.void))).type.toBe<Effect.Effect<void, never, Db>>()
+    })
   })
 
   it("omit removes an rpc", () => {
