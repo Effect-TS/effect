@@ -519,36 +519,45 @@ describe("PgPool connection spans", () => {
       assert.strictEqual((yield* firstCheckout(use, { timing: false })).connects.length, 0)
     }))
 
-  it.live("reports no connect for a session that was ready before the statement", () => {
-    const { named, tracer } = recording()
-    return traced(
-      Effect.scoped(Effect.gen(function*() {
-        const server = yield* heldServer
-        const pool = yield* PgPool.make({
-          username: "test",
-          minConnections: 1,
-          maxConnections: 2,
-          stream: server.stream
-        })
-        yield* Effect.flatten(Queue.take(server.startups))
-        // A background session gives no signal when its handshake lands, so this
-        // waits for it the way the failed-startup tests above do.
-        yield* Effect.sleep("50 millis")
-        yield* Effect.scoped(Effect.gen(function*() {
-          yield* pool.get.pipe(Effect.withSpan("ready statement"))
-          const waiting = yield* Effect.forkChild(Effect.scoped(pool.get).pipe(Effect.withSpan("waiting statement")))
+  it.live.each([false, true])(
+    "reports no connect for a session that was ready before the statement (skipped: %s)",
+    (skipped) => {
+      const { named, tracer } = recording()
+      return traced(
+        Effect.scoped(Effect.gen(function*() {
+          const server = yield* heldServer
+          const pool = yield* PgPool.make({
+            username: "test",
+            minConnections: 1,
+            maxConnections: 2,
+            stream: server.stream
+          })
           yield* Effect.flatten(Queue.take(server.startups))
-          yield* Fiber.join(waiting)
-        }))
+          // A background session gives no signal when its handshake lands, so this
+          // waits for it the way the failed-startup tests above do.
+          yield* Effect.sleep("50 millis")
+          yield* Effect.scoped(Effect.gen(function*() {
+            // A skipped filtered span has no start time and carries its
+            // ancestor's sampling decision.
+            yield* pool.get.pipe(Effect.withSpan("ready statement", skipped ? { level: "Debug" } : undefined))
+            const waiting = yield* Effect.forkChild(Effect.scoped(pool.get).pipe(Effect.withSpan("waiting statement")))
+            yield* Effect.flatten(Queue.take(server.startups))
+            yield* Fiber.join(waiting)
+          }))
 
-        const connects = named("db.connect")
-        assert.strictEqual(connects.length, 1)
-        assert.strictEqual(Option.getOrThrow(connects[0].parent).spanId, named("waiting statement")[0].spanId)
-      })),
-      tracer,
-      true
-    )
-  })
+          const connects = named("db.connect")
+          assert.strictEqual(connects.length, 1)
+          assert.strictEqual(Option.getOrThrow(connects[0].parent).spanId, named("waiting statement")[0].spanId)
+        })).pipe(
+          Effect.withSpan("request"),
+          Effect.provideService(Tracer.MinimumTraceLevel, "Info"),
+          Effect.provideService(Tracer.SkipFilteredSpans, skipped)
+        ),
+        tracer,
+        true
+      )
+    }
+  )
 
   it.effect("reports a cold transaction's connect and control statements under its transaction span", () => {
     const { named, tracer } = recording()

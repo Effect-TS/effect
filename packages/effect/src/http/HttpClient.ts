@@ -22,7 +22,6 @@ import * as Exit from "../Exit.ts"
 import * as Fiber from "../Fiber.ts"
 import { constant, constFalse, constTrue, dual, flow, identity } from "../Function.ts"
 import * as Inspectable from "../Inspectable.ts"
-import { filterDisablePropagation } from "../internal/effect.ts"
 import { getStackTraceLimit, setStackTraceLimit } from "../internal/stackTraceLimit.ts"
 import * as Layer from "../Layer.ts"
 import * as Option from "../Option.ts"
@@ -778,12 +777,9 @@ export const make = (
             )
             const headerFilter = fiber.getRef(TracerHeaderFilter)
             tracing.addHeaderAttributes(span, "request", request.headers, headerFilter, redactedHeaderNames)
-            // A skipped filtered client span propagates its nearest ancestor,
-            // or no trace context when it has none.
-            const propagated = filterDisablePropagation(span)
-            if (fiber.getRef(TracerPropagationEnabled) && Option.isSome(propagated)) {
-              request = HttpClientRequest.setHeaders(request, TraceContext.toHeaders(propagated.value))
-            }
+            request = fiber.getRef(TracerPropagationEnabled)
+              ? HttpClientRequest.setHeaders(request, TraceContext.toHeaders(span))
+              : request
             return Effect.withParentSpan(
               exchange(request, (response) => {
                 span.attribute("http.response.status_code", response.status)

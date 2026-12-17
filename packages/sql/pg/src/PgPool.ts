@@ -200,10 +200,12 @@ export const make = Effect.fnUntraced(function*(options: Config): Effect.fn.Retu
       if (opened === undefined) return Effect.void
       connects.delete(connection)
       const statement = fiber.cache.span
-      // Without span timing the statement span has no start time to measure from.
+      // Without span timing the statement span has no start time to measure
+      // from. Skipped statement spans, such as propagation-disabled spans, are
+      // never started.
       if (
         !fiber.cache.tracerEnabled || statement?._tag !== "Span" || !fiber.getRef(SpanPropagationEnabled) ||
-        !fiber.getRef(TracerTimingEnabled)
+        !fiber.getRef(TracerTimingEnabled) || Context.get(statement.annotations, Tracer.DisablePropagation)
       ) {
         return Effect.void
       }

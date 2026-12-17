@@ -1,6 +1,6 @@
 import * as CloudflareTracer from "@effect/platform-cloudflare/CloudflareTracer"
 import { assert, describe, it } from "@effect/vitest"
-import { Cause, Effect, Exit, Option } from "effect"
+import { Cause, Effect, Exit, Option, Tracer } from "effect"
 import { HttpTraceContext } from "effect/http"
 import { AsyncLocalStorage } from "node:async_hooks"
 import { vi } from "vitest"
@@ -214,6 +214,26 @@ describe("CloudflareTracer", { concurrent: false }, () => {
       // Outgoing requests still carry a valid, unsampled trace context.
       const propagated = HttpTraceContext.w3c(HttpTraceContext.toHeaders(span))
       assert.strictEqual(Option.getOrUndefined(propagated)?.sampled, false)
+    }))
+
+  it.effect("nests runtime spans in a skipped filtered span under its nearest ancestor", () =>
+    Effect.gen(function*() {
+      const cloudflare = makeTracing()
+      const kvGet = Effect.sync(() => cloudflare.tracing.startSpan("kv_get").end())
+
+      yield* Effect.yieldNow.pipe(
+        Effect.andThen(kvGet),
+        Effect.withSpan("plan", { level: "Debug" }),
+        Effect.withSpan("handle-request"),
+        Effect.provideService(Tracer.MinimumTraceLevel, "Info"),
+        Effect.provideService(Tracer.SkipFilteredSpans, true),
+        Effect.provide(CloudflareTracer.layer)
+      )
+
+      assert.deepStrictEqual(cloudflare.spans.map((span) => span.path), [
+        "request-1 > handle-request",
+        "request-1 > handle-request > kv_get"
+      ])
     }))
 
   it.effect("keeps the caller's AsyncLocalStorage values under a span created elsewhere", () =>

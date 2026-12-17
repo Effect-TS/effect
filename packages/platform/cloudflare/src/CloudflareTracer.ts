@@ -53,7 +53,7 @@
  */
 import { tracing } from "cloudflare:workers"
 import * as Cause from "effect/Cause"
-import type * as Context from "effect/Context"
+import * as Context from "effect/Context"
 import * as Hex from "effect/encoding/Hex"
 import type * as Exit from "effect/Exit"
 import type * as Fiber from "effect/Fiber"
@@ -148,7 +148,15 @@ export const make = (): Tracer.Tracer => {
       )
     },
     context(primitive, fiber) {
-      const span = fiber.cache.span
+      let span = fiber.cache.span
+      // Skipped spans, such as propagation-disabled spans, run under their
+      // nearest propagating ancestor.
+      while (
+        span !== undefined && !(span instanceof CloudflareSpan) && span._tag === "Span" &&
+        Context.get(span.annotations, Tracer.DisablePropagation)
+      ) {
+        span = Option.getOrUndefined(span.parent)
+      }
       return span instanceof CloudflareSpan
         ? run(span, () => primitive["~effect/Effect/evaluate"](fiber), fiber)
         : primitive["~effect/Effect/evaluate"](fiber)
