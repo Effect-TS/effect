@@ -17,7 +17,7 @@ import {
   Socket,
   UrlParams
 } from "@effect/platform"
-import { NodeHttpServer } from "@effect/platform-node"
+import { NodeHttpServer, NodeHttpServerRequest } from "@effect/platform-node"
 import { assert, describe, expect, it } from "@effect/vitest"
 import { Deferred, Duration, Fiber, Stream } from "effect"
 import * as Cause from "effect/Cause"
@@ -940,36 +940,31 @@ describe("HttpServer", () => {
         assert.strictEqual(trailing.toString(), "")
       }).pipe(Effect.provide(NodeHttpServer.layerTest)))
 
-    it.scoped("an upgrade connection reset by the peer does not crash the process", () =>
+    it.scoped("handles socket errors during an upgrade and interrupts the request on close", () =>
       Effect.gen(function*() {
+        const pending = yield* Deferred.make<HttpServerRequest.HttpServerRequest>()
+        const interrupted = yield* Deferred.make<void>()
         yield* HttpRouter.empty.pipe(
+          HttpRouter.get("/ws", Effect.gen(function*() {
+            yield* Deferred.succeed(pending, yield* HttpServerRequest.HttpServerRequest)
+            return yield* Effect.never
+          }).pipe(Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined)))),
           HttpRouter.get("/", HttpServerResponse.text("ok")),
           HttpServer.serveEffect()
         )
         const address = (yield* HttpServer.HttpServer).address
         assert(address._tag === "TcpAddress")
 
-        const uncaught: Array<unknown> = []
-        const onUncaught = (error: unknown) => {
-          uncaught.push(error)
+        const client = yield* Effect.fork(Effect.promise(() => rawUpgradeRequest(address.port, "/ws")))
+        const socket = NodeHttpServerRequest.toIncomingMessage(yield* Deferred.await(pending)).socket
+        try {
+          assert.doesNotThrow(() => socket.emit("error", new Error("connection reset")))
+        } finally {
+          socket.destroy()
         }
-        process.on("uncaughtException", onUncaught)
-        yield* Effect.addFinalizer(() => Effect.sync(() => process.off("uncaughtException", onUncaught)))
-
-        yield* Effect.async<void>((resume) => {
-          const socket = createConnection({ host: "127.0.0.1", port: address.port }, () => {
-            socket.write(upgradeRequest("/ws"))
-            setTimeout(() => {
-              socket.resetAndDestroy()
-              setTimeout(() => resume(Effect.void), 50)
-            }, 50)
-          })
-          socket.on("error", constVoid)
-        })
-
-        assert.deepStrictEqual(uncaught, [])
-        const response = yield* HttpClient.get("/")
-        assert.strictEqual(response.status, 200)
+        yield* Deferred.await(interrupted)
+        yield* Fiber.join(client)
+        assert.strictEqual((yield* HttpClient.get("/")).status, 200)
       }).pipe(Effect.provide(NodeHttpServer.layerTest)))
 
     it.scoped("writes the HTTP response when the upgrade is not consumed", () =>
