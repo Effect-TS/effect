@@ -4247,6 +4247,54 @@ client.getRoomsSse("3,4,5", true, 3, "id")
       ])
     })
 
+    itGeneratedClientsCompile("requires deepObject fields only when the optional query object is present", {
+      openapi: "3.1.0",
+      info: { title: "Optional deepObject", version: "1.0.0" },
+      components: { schemas: {}, securitySchemes: {} },
+      security: [],
+      tags: [],
+      paths: {
+        "/items": {
+          get: {
+            operationId: "listItems",
+            parameters: [
+              {
+                name: "proxy",
+                in: "query",
+                required: false,
+                ...{ style: "deepObject", explode: true },
+                schema: {
+                  type: "object",
+                  required: ["host", "port"],
+                  properties: {
+                    host: { type: "string" },
+                    port: { type: "integer" },
+                    username: { type: "string" }
+                  }
+                }
+              },
+              { name: "limit", in: "query", required: false, schema: { type: "integer" } }
+            ],
+            responses: { "204": { description: "No content" } },
+            security: [],
+            tags: []
+          }
+        }
+      }
+    }, {
+      usage: `declare const client: TestClient
+client.listItems()
+client.listItems({ params: { limit: 10 } })
+client.listItems({ params: { "proxy[host]": "localhost", "proxy[port]": 8080 } })
+// @ts-expect-error a proxy requires a port
+client.listItems({ params: { "proxy[host]": "localhost" } })
+// @ts-expect-error a proxy requires a host
+client.listItems({ params: { "proxy[port]": 8080 } })
+// @ts-expect-error even an optional proxy field requires a complete proxy
+client.listItems({ params: { "proxy[username]": "alice" } })
+`
+    })
+
     itGeneratedClientsCompile("types required cookie parameters as operation params", cookieParameterSpec, {
       usage: `declare const client: TestClient
 export const withLocale = client.getGreeting({ params: { locale: "en-US" } })
