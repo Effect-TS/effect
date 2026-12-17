@@ -1,5 +1,5 @@
 ---
-"effect": patch
+"effect": minor
 ---
 
-Fix `Tracer.MinimumTraceLevel` unsampling the descendants of filtered spans: child spans and outgoing HTTP and RPC trace context now attach to the nearest sampled ancestor. To drop a whole subtree, set `sampled: false` on its root span.
+Add `Tracer.SkipFilteredSpans` to attach spans nested in spans filtered by `Tracer.MinimumTraceLevel`, and their outgoing HTTP and RPC trace context, to the nearest sampled ancestor. Propagation-disabled spans are now also skipped when passed as an explicit `parent` or when an RPC call creates no client span.

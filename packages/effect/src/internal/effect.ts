@@ -6247,9 +6247,10 @@ export const makeSpanUnsafe = <XA, XE>(
         sampled = false
       } else {
         sampled = !isLogLevelGreaterThan(fiber.getRef(Tracer.MinimumTraceLevel), level)
-        // A filtered child is skipped as a parent, so its descendants join the
-        // sampled ancestor. A filtered root keeps its trace unsampled.
-        if (!sampled && Option.isSome(parent)) {
+        // Skipped filtered spans pass their children to the nearest ancestor,
+        // which a tracer may resolve later, for example from an active
+        // OpenTelemetry context. An explicit root stays a trace boundary.
+        if (!sampled && options?.root !== true && fiber.getRef(Tracer.SkipFilteredSpans)) {
           annotations = Context.add(annotations, Tracer.DisablePropagation, true)
         }
       }

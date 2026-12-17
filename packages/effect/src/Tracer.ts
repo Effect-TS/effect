@@ -554,8 +554,8 @@ export const externalSpan = (
  *
  * When enabled on fiber or span annotations, new spans are created as
  * non-propagating no-op spans and disabled spans are skipped when deriving a
- * parent span. Spans filtered by `MinimumTraceLevel` carry this annotation, so
- * they are skipped in the same way.
+ * parent span. When `SkipFilteredSpans` is enabled, spans filtered by
+ * `MinimumTraceLevel` carry this annotation and are skipped in the same way.
  *
  * **Example** (Disabling span propagation)
  *
@@ -604,9 +604,9 @@ export const CurrentTraceLevel: Context.Reference<LogLevel> = Context.Reference<
 )
 
 /**
- * Context reference for setting the minimum trace level threshold. Spans below
- * this level are unsampled and skipped when choosing a parent, so their
- * descendants join the nearest sampled ancestor.
+ * Context reference for setting the minimum trace level threshold. Spans and their
+ * descendants below this level will have their sampling decision forced to
+ * false, preventing them from being exported.
  *
  * **When to use**
  *
@@ -616,20 +616,16 @@ export const CurrentTraceLevel: Context.Reference<LogLevel> = Context.Reference<
  * **Details**
  *
  * The default value is `"All"`. Span creation compares the span level from
- * `options.level ?? CurrentTraceLevel` against this threshold. A filtered span
- * with a parent carries the `DisablePropagation` annotation, so child spans,
- * HTTP and RPC propagation, and log correlation use its nearest ancestor
- * instead.
+ * `options.level ?? CurrentTraceLevel` against this threshold. By default,
+ * descendants of a filtered span inherit its unsampled decision, including
+ * spans at or above the threshold and outgoing HTTP and RPC trace context.
  *
  * **Gotchas**
  *
- * Explicit `options.sampled` bypasses threshold computation, and
- * `sampled: false` still makes every descendant unsampled. A filtered span
- * without a parent, including one created with `root: true`, keeps its
- * descendants unsampled. Unsampled parents also keep their descendants
- * unsampled.
+ * Explicit `options.sampled` bypasses threshold computation.
  *
  * @see {@link CurrentTraceLevel} for the default span level used when options do not specify one
+ * @see {@link SkipFilteredSpans} for keeping the descendants of filtered spans in the trace
  *
  * @stability stable
  * @category services
@@ -638,6 +634,68 @@ export const CurrentTraceLevel: Context.Reference<LogLevel> = Context.Reference<
 export const MinimumTraceLevel = Context.Reference<
   LogLevel
 >("effect/Tracer/MinimumTraceLevel", { defaultValue: () => "All" })
+
+/**
+ * Context reference for skipping spans filtered by `MinimumTraceLevel` when
+ * choosing a parent, so their descendants join the nearest ancestor.
+ *
+ * **When to use**
+ *
+ * Use with `MinimumTraceLevel` when filtering low-level spans should not
+ * drop the spans or downstream traces nested inside them.
+ *
+ * **Details**
+ *
+ * The default value is `false`. When `true`, a span below
+ * `MinimumTraceLevel` is still created unsampled, but it carries the
+ * `DisablePropagation` annotation. Child spans, HTTP and RPC trace context, and
+ * log correlation then use its nearest ancestor, including an active
+ * OpenTelemetry span, and are sampled as if the filtered span did not exist.
+ * Children of a filtered span without any ancestor start their own traces.
+ *
+ * **Gotchas**
+ *
+ * - A filtered span created with `root: true` still keeps its descendants
+ *   unsampled, so it remains a trace boundary.
+ * - Unsampled ancestors, such as an incoming trace with an unsampled flag, and
+ *   spans created with `sampled: false` still make descendants unsampled unless a
+ *   descendant sets `sampled: true`.
+ *
+ * **Example** (Keeping spans nested in a filtered span)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, Tracer } from "effect"
+ *
+ * const program = Effect.gen(function*() {
+ *   const request = yield* Effect.currentSpan
+ *   const query = yield* Effect.currentSpan.pipe(
+ *     Effect.withSpan("query"),
+ *     Effect.withSpan("plan", { level: "Debug" })
+ *   )
+ *   return {
+ *     sampled: query.sampled,
+ *     parent: query.parent._tag === "Some" && query.parent.value.spanId === request.spanId
+ *   }
+ * }).pipe(
+ *   Effect.withSpan("request"),
+ *   Effect.provideService(Tracer.MinimumTraceLevel, "Info"),
+ *   Effect.provideService(Tracer.SkipFilteredSpans, true)
+ * )
+ *
+ * await Effect.runPromise(program) // => { sampled: true, parent: true }
+ * ```
+ *
+ * @see {@link MinimumTraceLevel} for the threshold that decides which spans are filtered
+ * @see {@link DisablePropagation} for skipping spans as parents regardless of their level
+ *
+ * @stability stable
+ * @category services
+ * @since 4.3.0
+ */
+export const SkipFilteredSpans = Context.Reference<boolean>(
+  "effect/Tracer/SkipFilteredSpans",
+  { defaultValue: constFalse }
+)
 
 /**
  * Defines the string key for the active tracer context reference.

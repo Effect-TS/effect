@@ -217,6 +217,31 @@ describe("Tracer", () => {
         ).pipe(Effect.withSpan("outer"))
       }).pipe(Effect.provide(TracingLayer)))
 
+    it.effect("skips filtered spans below an active OpenTelemetry span", () =>
+      Effect.gen(function*() {
+        const services = yield* Effect.context<never>()
+        const tracer = yield* OtelTracer.OtelTracer
+        yield* Effect.promise(() =>
+          tracer.startActiveSpan("otel-parent", async (parent) => {
+            try {
+              const child = await Effect.runPromise(Effect.currentSpan.pipe(
+                Effect.withSpan("child"),
+                Effect.withSpan("filtered", { level: "Debug" }),
+                Effect.provideService(EffectTracer.MinimumTraceLevel, "Info"),
+                Effect.provideService(EffectTracer.SkipFilteredSpans, true),
+                Effect.provideContext(services)
+              ))
+
+              assert.isTrue(child.sampled)
+              assert.strictEqual(child.traceId, parent.spanContext().traceId)
+              assert.strictEqual(Option.getOrThrow(child.parent).spanId, parent.spanContext().spanId)
+            } finally {
+              parent.end()
+            }
+          })
+        )
+      }).pipe(Effect.provide(TracingLayer)))
+
     it.effect("does not inherit an ambient Effect span when re-entering from JavaScript", () =>
       Effect.gen(function*() {
         const services = yield* Effect.context<never>()
