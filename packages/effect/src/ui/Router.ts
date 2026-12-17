@@ -354,9 +354,6 @@ const RouteValue = Schema.declare(
 
 type ScrollOptions = { readonly scroll?: boolean | undefined }
 
-const navigationArgs = (route: { readonly _tag: string }, options?: ScrollOptions) =>
-  options?.scroll === undefined ? { route } : { route, scroll: options.scroll }
-
 const pushHandler = (router: Router): Context.Service.Shape<typeof Push> => ({ route, scroll }) =>
   router.push(route, { scroll })
 
@@ -423,7 +420,7 @@ export const push = <U extends Routes>(
   _routes: U,
   route: U["Type"],
   options?: ScrollOptions
-): Command.Issued<Outcome, Push, Outcome, "Effect"> => Push.make(navigationArgs(route, options))
+): Command.Issued<Outcome, Push, Outcome, "Effect"> => Push.make({ route, ...options })
 
 /**
  * Replaces the current history entry with a route value of the given union.
@@ -449,7 +446,7 @@ export const replace = <U extends Routes>(
   _routes: U,
   route: U["Type"],
   options?: ScrollOptions
-): Command.Issued<Outcome, Replace, Outcome, "Effect"> => Replace.make(navigationArgs(route, options))
+): Command.Issued<Outcome, Replace, Outcome, "Effect"> => Replace.make({ route, ...options })
 
 /**
  * A route union whose constructors, and those of its subsets, also have
@@ -535,8 +532,8 @@ export const navigable = <Routes extends Record<string, Route.Any>>(
     const make = (routes as any)[tag]
     members[tag] = {
       value: Object.assign((args?: object) => make(args), make, {
-        push: (args?: object, options?: ScrollOptions) => Push.make(navigationArgs(make(args), options)),
-        replace: (args?: object, options?: ScrollOptions) => Replace.make(navigationArgs(make(args), options))
+        push: (args?: object, options?: ScrollOptions) => Push.make({ route: make(args), ...options }),
+        replace: (args?: object, options?: ScrollOptions) => Replace.make({ route: make(args), ...options })
       })
     }
   }
@@ -2524,8 +2521,7 @@ const build = (
     ): Outcome => {
       if (isScriptUrl(href)) return "navigated"
       if (holds.length > 0) {
-        const attempt = { _tag: "Navigate", href, replace } as const
-        return stopped(scroll === undefined ? attempt : { ...attempt, scroll })
+        return stopped({ _tag: "Navigate", href, replace, ...(scroll === undefined ? undefined : { scroll }) })
       }
       const [url, hash] = split(href)
       // An absolute URL, such as another site's, leaves the app.
