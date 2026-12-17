@@ -95,14 +95,15 @@
  * var(--toast-swipe-movement-y, 0px)`. A dismissing swipe keeps the
  * movement and sets `data-swipe-direction`, so the exit can continue that
  * way. The root's `touch-action` leaves the browser the pan along the axis
- * no direction uses.
+ * no direction uses. With `dismissible: false`, the toast ignores swipes
+ * and the provider leaves `touch-action` alone.
  *
  * **Keyboard**
  *
  * F6 enters the viewport while it holds a toast. F6 again returns focus to
  * the page. Shift+Tab or Escape does the same when the viewport itself has
- * focus. Tab moves through toast roots and buttons; Escape closes the
- * focused toast.
+ * focus. Tab moves through toast roots and buttons. Escape closes the
+ * focused toast unless it has `dismissible: false`.
  *
  * When a focused toast closes, focus moves to the next toast, or the
  * previous toast if none follows. Tab and Shift+Tab skip closing toasts in
@@ -250,6 +251,8 @@ import { frameOf, whenFinished } from "./internal/transition.ts"
  *   consumer's styles and icons. `"loading"` never times out.
  * - `timeout`: milliseconds before the toast closes on its own, the
  *   provider's `timeout` by default. `0` keeps it until it's closed.
+ * - `dismissible` defaults to `true`. Set it to `false` to ignore Escape and
+ *   swipes. The close part, `RequestedClose` and the timeout still work.
  * - `priority`: `"high"` announces the toast at once, in an assertive
  *   live region, and makes the root an `alertdialog`. `"low"`, the
  *   default, waits for the screen reader to be idle.
@@ -264,6 +267,7 @@ export const ToastData = Schema.Struct({
   description: Schema.optional(Schema.String),
   type: Schema.optional(Schema.String),
   timeout: Schema.optional(Schema.Number),
+  dismissible: Schema.optional(Schema.Boolean),
   priority: Schema.optional(Schema.Literals(["low", "high"]))
 })
 
@@ -1166,8 +1170,9 @@ export const ToastProvider = Html.component({
       const place = stack.get(toast.id)
       const high = toast.priority === "high"
       const ending = toast.transitionStatus === "ending"
+      const dismissible = toast.dismissible !== false
       const vars = [
-        touchAction,
+        dismissible ? touchAction : undefined,
         ...(place === undefined ? [] : [
           `--toast-index:${place.index}`,
           `--toast-offset-y:${place.offset}px`,
@@ -1196,14 +1201,14 @@ export const ToastProvider = Html.component({
       })
         .on("keydown", (
           { key }
-        ) => (key === "Escape"
+        ) => (dismissible && key === "Escape"
           ? ToastProviderMessage.PressedEscape({ id: toast.id })
           : undefined))
         .onMount(
           TrackToast({
             id: toast.id,
             ending,
-            directions: swipeDirections,
+            directions: dismissible ? swipeDirections : [],
             distance: p.props.swipeDistance,
             velocity: p.props.swipeVelocity,
             lock: p.props.swipeLock,
