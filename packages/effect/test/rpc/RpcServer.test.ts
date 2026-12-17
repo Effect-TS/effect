@@ -1300,12 +1300,14 @@ describe("RpcServer", () => {
   it.effect("serves handlers that read the current HttpServerRequest over HTTP", () =>
     Effect.gen(function*() {
       const Rpcs = RpcGroup.make(Rpc.make("UserAgent", { success: Schema.String }))
-      const Handlers = Rpcs.toLayer({
-        UserAgent: () => Effect.map(HttpServerRequest.HttpServerRequest, (request) => request.headers["user-agent"])
-      })
-      const Server = RpcServer.layerHttp({ group: Rpcs, path: "/rpc", protocol: "http", handlers: Handlers }).pipe(
-        Layer.provide(RpcSerialization.layerJson)
-      )
+      const Server = RpcServer.layerHttp({
+        group: Rpcs,
+        path: "/rpc",
+        protocol: "http",
+        handlers: {
+          UserAgent: () => Effect.map(HttpServerRequest.HttpServerRequest, (request) => request.headers["user-agent"])
+        }
+      }).pipe(Layer.provide(RpcSerialization.layerJson))
       const { dispose, handler } = HttpRouter.toWebHandler(Server)
       yield* Effect.addFinalizer(() => Effect.promise(dispose))
 

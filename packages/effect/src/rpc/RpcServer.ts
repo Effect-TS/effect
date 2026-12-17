@@ -1148,17 +1148,16 @@ export const layer = <Rpcs extends Rpc.Any>(
  * Defaults to using websockets for communication, but can be configured to use
  * HTTP.
  *
- * Handlers run in the context of the HTTP request that delivered them. Pass the
- * handlers layer as `handlers` to let them read `HttpServerRequest`: the
- * requirement is then satisfied by the `HttpRouter` for each request instead
- * of being required by the returned layer. Handlers provided with
- * `Layer.provide` keep `HttpServerRequest` as a layer requirement, because
- * they may also be used by other transports.
+ * Handlers run in the context of the HTTP request that delivered them: the
+ * request itself with the `"http"` protocol, or the upgrade request with
+ * WebSockets. To read `HttpServerRequest` in a handler, pass the handlers
+ * as `handlers`, using the same argument `RpcGroup.toLayer` accepts. The
+ * `HttpRouter` then provides the request each time a handler runs. Other
+ * services used by the handlers, and every service used while building them,
+ * remain requirements of the returned layer.
  *
- * **Gotchas**
- *
- * The `handlers` layer must not read `HttpServerRequest` while it is being
- * built, since there is no request at that point.
+ * Handler layers provided with `Layer.provide` keep `HttpServerRequest` as
+ * a requirement, because they may also be used outside an HTTP request.
  *
  * **Example** (Reading the current request in a handler)
  *
@@ -1171,19 +1170,17 @@ export const layer = <Rpcs extends Rpc.Any>(
  *   Rpc.make("UserAgent", { success: Schema.String })
  * ) {}
  *
- * const handlers = Rpcs.toLayer({
- *   UserAgent: () =>
- *     Effect.map(
- *       HttpServerRequest.HttpServerRequest,
- *       (request) => request.headers["user-agent"] ?? ""
- *     )
- * })
- *
  * const app = RpcServer.layerHttp({
  *   group: Rpcs,
  *   path: "/rpc",
  *   protocol: "http",
- *   handlers
+ *   handlers: {
+ *     UserAgent: () =>
+ *       Effect.map(
+ *         HttpServerRequest.HttpServerRequest,
+ *         (request) => request.headers["user-agent"] ?? ""
+ *       )
+ *   }
  * }).pipe(Layer.provide(RpcSerialization.layerJson))
  *
  * export const { handler } = HttpRouter.toWebHandler(app)
@@ -1193,16 +1190,58 @@ export const layer = <Rpcs extends Rpc.Any>(
  * @category layers
  * @since 4.0.0
  */
-export const layerHttp = <Rpcs extends Rpc.Any, HA = never, HE = never, HR = never>(options: {
+export const layerHttp: {
+  <Rpcs extends Rpc.Any>(options: LayerHttpOptions<Rpcs> & { readonly handlers?: undefined }): Layer.Layer<
+    never,
+    never,
+    | RpcSerialization.RpcSerialization
+    | HttpRouter.HttpRouter
+    | Rpc.ToHandler<Rpcs>
+    | Rpc.Middleware<Rpcs>
+    | Rpc.ServicesServer<Rpcs>
+  >
+  <
+    Rpcs extends Rpc.Any,
+    Handlers extends RpcGroup.HandlersFrom<Rpcs>,
+    EX = never,
+    RX = never
+  >(
+    options: LayerHttpOptions<Rpcs> & {
+      /**
+       * The handlers to serve, or an effect that builds them, as accepted by
+       * `RpcGroup.toLayer`. The `HttpRouter` provides `HttpServerRequest`
+       * to the handlers each time they run. It is not available while the
+       * handlers are built.
+       */
+      readonly handlers: Handlers | Effect.Effect<Handlers, EX, RX>
+    }
+  ): Layer.Layer<
+    never,
+    EX,
+    | RpcSerialization.RpcSerialization
+    | HttpRouter.HttpRouter
+    | Rpc.Middleware<Rpcs>
+    | Rpc.ServicesServer<Rpcs>
+    | Exclude<RX, Scope.Scope>
+    | RequestServices<RpcGroup.HandlersServices<Rpcs, Handlers>>
+  >
+} = (options: LayerHttpOptions<any> & { readonly handlers?: any }): any => {
+  const server = layer(options.group, options).pipe(
+    Layer.provide(
+      options.protocol === "http"
+        ? layerProtocolHttp(options)
+        : layerProtocolWebsocket(options)
+    )
+  )
+  return options.handlers === undefined
+    ? server
+    : Layer.provide(server, options.group.toLayer(options.handlers))
+}
+
+type LayerHttpOptions<Rpcs extends Rpc.Any> = {
   readonly group: RpcGroup.RpcGroup<Rpcs>
   readonly path: HttpRouter.PathInput
   readonly protocol?: "http" | "websocket" | undefined
-  /**
-   * The handlers to serve, usually created with `RpcGroup.toLayer`.
-   * `HttpServerRequest` required by the handlers is provided for each request
-   * by the `HttpRouter`.
-   */
-  readonly handlers?: Layer.Layer<HA, HE, HR> | undefined
   readonly disableTracing?: boolean | undefined
   readonly spanPrefix?: string | undefined
   readonly spanAttributes?: Record<string, unknown> | undefined
@@ -1218,29 +1257,11 @@ export const layerHttp = <Rpcs extends Rpc.Any, HA = never, HE = never, HR = nev
    * request. Ignored by the `"http"` protocol. Disabled by default.
    */
   readonly idleTimeout?: Duration.Input | undefined
-}): Layer.Layer<
-  never,
-  HE,
-  | Exclude<
-    | RpcSerialization.RpcSerialization
-    | HttpRouter.HttpRouter
-    | Rpc.ToHandler<Rpcs>
-    | Rpc.Middleware<Rpcs>
-    | Rpc.ServicesServer<Rpcs>,
-    HA
-  >
-  | Exclude<HR, HttpServerRequest.HttpServerRequest>
-  | HttpRouter.Request.From<"Requires", Extract<HR, HttpServerRequest.HttpServerRequest>>
-> => {
-  const server = layer(options.group, options).pipe(
-    Layer.provide(
-      options.protocol === "http"
-        ? layerProtocolHttp(options)
-        : layerProtocolWebsocket(options)
-    )
-  )
-  return (options.handlers ? Layer.provide(server, options.handlers) : server) as any
 }
+
+type RequestServices<R> =
+  | Exclude<R, HttpServerRequest.HttpServerRequest>
+  | HttpRouter.Request.From<"Requires", Extract<R, HttpServerRequest.HttpServerRequest>>
 
 /**
  * Defines the service interface for an RPC server transport, responsible for receiving
