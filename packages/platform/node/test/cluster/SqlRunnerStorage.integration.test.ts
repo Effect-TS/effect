@@ -744,6 +744,9 @@ describe("SqlRunnerStorage", () => {
   })
 
   it.layer(MysqlContainer.layer, { timeout: 120_000 })("mysql", (it) => {
+    // Named locks are server-wide, not per database, and these tests run
+    // concurrently, so each test taking shard locks needs its own prefix.
+    // The advisory suite owns the default prefix.
     // MySQL timeouts are whole seconds; vtgate ignores wait_timeout, so these stay MySQL-only.
     const shardLockExpiration = lockOperationInterval * 3
 
@@ -1035,7 +1038,7 @@ const registerPoolFailureTest = <E, R>(
 ) =>
   it.effect("after a pooled heartbeat fails, an empty refresh waits for the reserved connection", () => {
     const partitioned = makePartitionState()
-    const layer = StorageLayer.pipe(
+    const layer = SqlRunnerStorage.layerWith({ prefix: "pool_failure" }).pipe(
       Layer.provideMerge(wrapReservedConnections(partitioned, true).pipe(Layer.provide(Layer.orDie(client)))),
       Layer.provide(ShardingConfig.layer(partitionConfig))
     )
@@ -1054,9 +1057,9 @@ const registerPoolFailureTest = <E, R>(
       expect(yield* storage.acquire(runnerAddress1, shards)).toEqual(shards)
       const reserved = partitioned.reservedConnections
 
-      yield* sql`ALTER TABLE cluster_runners RENAME TO cluster_runners_moved`
+      yield* sql`ALTER TABLE pool_failure_runners RENAME TO pool_failure_runners_moved`
       assert(Exit.isFailure(yield* storage.refresh(runnerAddress1, withShards ? shards : []).pipe(Effect.exit)))
-      yield* sql`ALTER TABLE cluster_runners_moved RENAME TO cluster_runners`
+      yield* sql`ALTER TABLE pool_failure_runners_moved RENAME TO pool_failure_runners`
       // the pool's failure leaves the lock session and its locks alone
       expect(partitioned.reservedConnections).toEqual(reserved)
       expect(yield* storage.refresh(runnerAddress1, shards, { heartbeat: false })).toEqual(shards)
