@@ -6,7 +6,7 @@ import * as documentHead from "./documentHead.ts"
 import { attributeName, isCustomTag } from "./elements.ts"
 import * as modalHolds from "./modals.ts"
 import { bubblingEvents, ownEvents } from "./ownEvents.ts"
-import { type FieldState, fieldStateOf, isComposingKey, noteKey, offsetIn, payloadOf } from "./payload.ts"
+import { type FieldState, fieldStateOf, noteKey, offsetIn, payloadOf } from "./payload.ts"
 import { pointerTypeOf } from "./pointer.ts"
 import * as submit from "./submit.ts"
 import * as url from "./url.ts"
@@ -170,6 +170,46 @@ export const written = new WeakMap<globalThis.Node, Map<string, unknown>>()
 
 const plain = new WeakMap<globalThis.Node, Map<string, unknown>>()
 
+interface Composition {
+  readonly explicit: boolean
+  readonly range: { start: number; end: number; length: number } | undefined
+  reset?: Event
+}
+
+// Chromium can remove the composing text without compositionend, even without
+// key events or beforeinput. A partial deletion also reports isComposing=false.
+// Returns true when the edit ends the composition.
+const updateComposition = (state: Composition, target: Node, event: InputEvent) => {
+  const { inputType, isComposing } = event
+  if (!state.explicit) return !isComposing
+  if (!isComposing && (inputType === "historyUndo" || inputType === "historyRedo")) return true
+  const external = !isComposing && !inputType?.includes("Composition")
+  const deletion = external && inputType?.startsWith("delete")
+  const range = state.range
+  if (range === undefined) return deletion
+  const field = target as HTMLInputElement
+  const length = field.value.length
+  const delta = length - range.length
+  range.length = length
+  if (range.start < range.end && (deletion || (external && event.data != null))) {
+    // Recover the replaced interval in the previous value from the new caret.
+    const caret = field.selectionStart
+    if (caret === null) return true
+    const start = caret - (event.data?.length ?? 0)
+    const end = caret - delta
+    if (start >= range.end) return false
+    if (end <= range.start) range.start += delta
+    else if (start <= range.start && end >= range.end) return true
+    else if (start < range.start) range.start = caret
+    else if (end > range.end) {
+      range.end = start
+      return false
+    }
+  }
+  range.end += delta
+  return false
+}
+
 interface HostOptions {
   readonly head?: boolean | undefined
   readonly warn: (message: string) => void
@@ -189,18 +229,24 @@ export const makeHost = (
   // Each host keys its own records, so its listeners skip a nested root's nodes.
   const record = Symbol()
   const listening = new Set<string>()
-  const composing = new WeakMap<globalThis.Node, {
-    readonly explicit: boolean
-    reset?: Event
-  }>()
+  const composing = new WeakMap<globalThis.Node, Composition>()
   const forms = new WeakSet<EventTarget>()
   const edits = new WeakMap<globalThis.Node, Map<string, FieldState>>()
   // The focused field's form can be outside the mount. Listen on the
   // owner itself and release it even if the field has since been removed.
   let watchedReset: { readonly node: globalThis.Node; readonly stop: () => void } | undefined
   const startComposition = (node: globalThis.Node, explicit: boolean) => {
-    composing.set(node, { explicit })
-    listen("keyup")
+    const before = explicit ? fieldStateOf(node) : undefined
+    remember(node, before)
+    composing.set(node, {
+      explicit,
+      // The first composing input replaces the selection.
+      range: before && {
+        start: before.start,
+        end: before.start,
+        length: before.value.length - (before.end - before.start)
+      }
+    })
     listen("focus")
     listen("blur")
     watchedReset?.stop()
@@ -848,13 +894,7 @@ export const makeHost = (
         if (!target.open) unmodal(target)
       }
     }
-    // Chromium can drop composition without compositionend. A partial
-    // deletion still reports a composing keyup even when its input did not.
-    if (
-      (name === "blur" || name === "focus" ||
-        ((name === "keydown" || name === "keyup") && !isComposingKey(event as KeyboardEvent))) &&
-      endComposition(target)
-    ) {
+    if ((name === "blur" || name === "focus") && endComposition(target)) {
       edits.delete(target)
       restoreSoon(target)
     }
@@ -873,7 +913,6 @@ export const makeHost = (
         setTimeout(() => pending === edit && (pending = undefined), 0)
       }
     } else if (name === "compositionstart") {
-      remember(target, fieldStateOf(target))
       startComposition(target, true)
     } else if (name === "compositionend") {
       endComposition(target)
@@ -885,11 +924,13 @@ export const makeHost = (
         (edit.event as InputEvent).inputType ===
           (event as InputEvent).inputType
       ) remember(target, edit.state)
-      // Only infer composition from input events when we missed compositionstart.
+      // An unflagged input can still belong to an explicit composition.
       const state = compositionOf(target)
       if (state === undefined) {
         if (composed) startComposition(target, false)
-      } else if (!state.explicit && !composed) endComposition(target)
+      } else if (updateComposition(state, target, event as InputEvent)) {
+        endComposition(target)
+      }
     }
     if (name === "dragstart") startDrag(event as DragEvent, path)
     const handled = deliver(

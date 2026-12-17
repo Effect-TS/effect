@@ -750,7 +750,20 @@ describe("BrowserHost", { concurrent: false }, () => {
           expect(selection(pushed)).toEqual(["hello Xworld", 7, 7])
         }).pipe(Effect.scoped))
 
-      for (const interruption of ["form reset", "outer form reset", "removal and reinsertion", "Backspace", "undo"]) {
+      for (
+        const [interruption, inputType, key] of [
+          ["form reset"],
+          ["outer form reset"],
+          ["removal and reinsertion"],
+          ["Backspace", "deleteContentBackward", "Backspace"],
+          ["Ctrl+Z", "historyUndo", "z"],
+          ["Undo", "historyUndo"],
+          ["Cut", "deleteByCut"],
+          ["deletion", "deleteContentBackward"],
+          ["replacement", "insertText"],
+          ["paste", "insertFromPaste"]
+        ] as const
+      ) {
         it.effect(`a controlled field recovers when ${interruption} interrupts composition`, () =>
           Effect.gen(function*() {
             const Form = Html.component({
@@ -771,12 +784,16 @@ describe("BrowserHost", { concurrent: false }, () => {
             const field = app.querySelector("input")!
             const form = field.form!
             field.focus()
-            field.select()
+            field.setSelectionRange(1, 4)
             field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }))
-            field.value = "ka"
-            field.dispatchEvent(new InputEvent("input", { bubbles: true, isComposing: true }))
+            const input = (value: string, caret: number, options: InputEventInit) => {
+              field.value = value
+              field.setSelectionRange(caret, caret)
+              field.dispatchEvent(new InputEvent("input", { bubbles: true, ...options }))
+            }
+            input("fkad", 3, { isComposing: true, inputType: "insertCompositionText", data: "ka" })
             yield* tick
-            assert.strictEqual(field.value, "ka")
+            assert.strictEqual(field.value, "fkad")
 
             // Chromium skips compositionend for these interruptions.
             if (interruption === "form reset" || interruption === "outer form reset") {
@@ -784,33 +801,43 @@ describe("BrowserHost", { concurrent: false }, () => {
               form.addEventListener("reset", (event) => event.preventDefault(), { once: true })
               form.dispatchEvent(new Event("reset", { bubbles: true, cancelable: true }))
               yield* tick
-              assert.strictEqual(field.value, "ka")
+              assert.strictEqual(field.value, "fkad")
               form.reset()
             } else if (interruption === "removal and reinsertion") {
               field.remove()
               form.appendChild(field)
               field.focus()
+            } else if (inputType === "insertText" || inputType === "insertFromPaste") {
+              // An insertion beside the composition leaves it active.
+              input("fkaxd", 4, { inputType, data: "x" })
+              yield* tick
+              assert.strictEqual(field.value, "fkaxd")
+              input("fyxd", 2, { inputType, data: "y" })
             } else {
-              const undo = interruption === "undo"
-              const key = undo ? "z" : "Backspace"
-              const inputType = undo ? "historyUndo" : "deleteContentBackward"
-              const press = (value: string, composing: boolean) => {
-                field.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key, isComposing: true }))
-                field.dispatchEvent(new InputEvent("beforeinput", { bubbles: true, inputType }))
-                field.value = value
-                field.dispatchEvent(new InputEvent("input", { bubbles: true, inputType }))
-                field.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key, isComposing: composing }))
+              const apply = (value: string, caret: number, composing: boolean) => {
+                if (key) {
+                  field.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key, isComposing: true }))
+                  field.dispatchEvent(new InputEvent("beforeinput", { bubbles: true, inputType }))
+                }
+                input(value, caret, { inputType })
+                if (key) field.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key, isComposing: composing }))
               }
-              if (!undo) {
+              if (inputType === "historyUndo") {
+                apply("fixed", 3, false)
+              } else {
                 // Deleting just part of the composition leaves it active.
-                press("k", true)
+                apply("fkd", 2, true)
                 yield* tick
-                assert.strictEqual(field.value, "k")
+                assert.strictEqual(field.value, "fkd")
+                apply("fd", 1, false)
               }
-              press(undo ? "fixed" : "", false)
             }
             yield* tick
-            assert.strictEqual(field.value, "fixed")
+            if (inputType && inputType !== "historyUndo") {
+              assert.deepStrictEqual(selection(field), ["fixed", 1, 4])
+            } else {
+              assert.strictEqual(field.value, "fixed")
+            }
             edit(field, "fixedx", 6)
             yield* tick
             assert.strictEqual(field.value, "fixed")
