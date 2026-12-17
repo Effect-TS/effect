@@ -477,7 +477,7 @@ it.layer(PgContainer.layerClient, { timeout: "30 seconds" })("PgClient", (it) =>
       const sql = yield* PgClient.PgClient
       const error = yield* sql.withTransaction(Effect.gen(function*() {
         // Await the fatal response so the client has processed the disconnect.
-        yield* Effect.flip(sql`SELECT pg_terminate_backend(pg_backend_pid())`)
+        yield* Effect.exit(sql`SELECT pg_terminate_backend(pg_backend_pid())`)
         return yield* sql`SELECT 1`
       })).pipe(Effect.flip)
 

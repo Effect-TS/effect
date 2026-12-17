@@ -384,8 +384,10 @@ const makeImpl = Effect.fnUntraced(function*<R>(
     prepareTransactionControls: true,
     commit,
     onCommitFailure,
-    // A session the server ended has nothing left to roll back.
-    isTransaction: (conn) => connectionInternals((conn as ConnectionImpl).connection).deadError() === undefined,
+    // A session the server ended has nothing left to roll back, and its
+    // statements fail with the error that ended it.
+    isTransaction: (conn) => deadError(conn) === undefined,
+    transactionEndedError: deadError,
     releaseSavepoint: (name) => `RELEASE SAVEPOINT ${name}`,
     transactionAcquirer,
     compiler,
@@ -436,6 +438,9 @@ const makeImpl = Effect.fnUntraced(function*<R>(
     }
   )
 })
+
+const deadError = (conn: Connection): SqlError | undefined =>
+  connectionInternals((conn as ConnectionImpl).connection).deadError()
 
 class ConnectionImpl implements Connection {
   readonly connection: PgConnection.PgConnection
