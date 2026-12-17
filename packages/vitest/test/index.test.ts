@@ -123,6 +123,8 @@ describe("Effect test failures", { concurrent: false }, () => {
     assert.lengthOf(serializable, 4)
     assert.strictEqual(serializable[0].message, "declined")
     assert.strictEqual(serializable[0].cause?.message, "null")
+    assert.isNotEmpty(serializable[0].cause?.name ?? "")
+    assert.isNotEmpty(serializable[0].cause?.stack ?? "")
     assert.include(serializable[1].message, "defect-json")
     assert.strictEqual(serializable[2].message, "null")
     assert.strictEqual(serializable[3].message, "inner failed")

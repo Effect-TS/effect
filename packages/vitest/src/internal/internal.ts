@@ -106,8 +106,11 @@ const runPromiseExit = <A, E>(effect: Effect.Effect<A, E>, ctx?: Pick<V.TestCont
 // failures of a setup or cleanup it stopped awaiting.
 const runPromise = <A, E>(effect: Effect.Effect<A, E>, ctx?: Pick<V.TestContext, "signal">): Promise<A> =>
   runPromiseExit(effect, ctx).then((exit) => {
-    logErrors(exitErrors(exit))
-    return getOrThrow(exit)
+    // Converted once, so the logged and the reported errors are the same.
+    const errors = exitErrors(exit)
+    logErrors(errors)
+    throwErrors(errors)
+    return (exit as Exit.Success<A>).value
   })
 
 // Reports the failures of a run Vitest no longer awaits through an
