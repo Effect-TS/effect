@@ -1279,6 +1279,10 @@ export const withCache: {
  * can be written back to the store. Creating the persisted resolver requires
  * `Persistence.Persistence` and `Scope`.
  *
+ * Store failures fail the affected requests, so the request error type must
+ * include `PersistenceError` and `SchemaError`. `Persistable.Class` adds both
+ * by default, alongside its declared error schema.
+ *
  * @see {@link withCache} for in-memory resolver caching that does not require persistable request values or a persistence store
  * @see {@link asCache} for exposing resolver results through a `Cache` instead of returning another resolver
  *
@@ -1287,26 +1291,30 @@ export const withCache: {
  * @since 4.0.0
  */
 export const persisted: {
-  <A extends Request.Request<any, Persistence.PersistenceError | Schema.SchemaError, any> & Persistable.Any>(
-    options: {
-      readonly storeId: string
-      readonly timeToLive?: ((exit: Request.Result<A>, request: A) => Duration.Input) | undefined
-      readonly staleWhileRevalidate?: ((exit: Request.Result<A>, request: A) => boolean) | undefined
-    }
+  <A extends Request.Any & Persistable.Any>(
+    options:
+      & {
+        readonly storeId: string
+        readonly timeToLive?: ((exit: Request.Result<A>, request: A) => Duration.Input) | undefined
+        readonly staleWhileRevalidate?: ((exit: Request.Result<A>, request: A) => boolean) | undefined
+      }
+      & ([Persistence.PersistenceError | Schema.SchemaError] extends [Request.Error<A>] ? unknown
+        : "The request error must include PersistenceError and SchemaError")
   ): (self: RequestResolver<A>) => Effect.Effect<
     RequestResolver<A>,
     never,
     Persistence.Persistence | Scope
   >
-  <
-    A extends Request.Request<any, Persistence.PersistenceError | Schema.SchemaError, any> & Persistable.Any
-  >(
+  <A extends Request.Any & Persistable.Any>(
     self: RequestResolver<A>,
-    options: {
-      readonly storeId: string
-      readonly timeToLive?: ((exit: Request.Result<A>, request: A) => Duration.Input) | undefined
-      readonly staleWhileRevalidate?: ((exit: Request.Result<A>, request: A) => boolean) | undefined
-    }
+    options:
+      & {
+        readonly storeId: string
+        readonly timeToLive?: ((exit: Request.Result<A>, request: A) => Duration.Input) | undefined
+        readonly staleWhileRevalidate?: ((exit: Request.Result<A>, request: A) => boolean) | undefined
+      }
+      & ([Persistence.PersistenceError | Schema.SchemaError] extends [Request.Error<A>] ? unknown
+        : "The request error must include PersistenceError and SchemaError")
   ): Effect.Effect<
     RequestResolver<A>,
     never,
@@ -1314,9 +1322,7 @@ export const persisted: {
   >
 } = dual(
   2,
-  Effect.fnUntraced(function*<
-    A extends Request.Request<any, Persistence.PersistenceError | Schema.SchemaError, any> & Persistable.Any
-  >(
+  Effect.fnUntraced(function*<A extends Request.Any & Persistable.Any>(
     self: RequestResolver<A>,
     options: {
       readonly storeId: string
