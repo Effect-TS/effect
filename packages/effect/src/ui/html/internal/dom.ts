@@ -171,12 +171,16 @@ export const written = new WeakMap<globalThis.Node, Map<string, unknown>>()
 const plain = new WeakMap<globalThis.Node, Map<string, unknown>>()
 
 interface Composition {
+  readonly type: string | undefined
   firstInput: boolean
   length: number | undefined
   start: number
   end: number
   reset?: Event
 }
+
+const inputTypeOf = (node: globalThis.Node) =>
+  (node as globalThis.Element).localName === "input" ? (node as HTMLInputElement).type : undefined
 
 // Chromium can interrupt composition without compositionend. An unflagged
 // edit can also remove just part of the composing range, leaving the rest live.
@@ -279,6 +283,7 @@ export const makeHost = (
   const startComposition = (node: globalThis.Node, before?: FieldState) => {
     remember(node, before)
     composing.set(node, {
+      type: inputTypeOf(node),
       firstInput: true,
       length: before?.value.length,
       start: before?.start ?? 0,
@@ -299,11 +304,15 @@ export const makeHost = (
   }
   const compositionOf = (node: globalThis.Node) => {
     const state = composing.get(node)
-    // A reset can still be canceled after our capture listener runs.
-    if (state?.reset === undefined || state.reset.eventPhase !== Event.NONE) return state
-    if (state.reset.defaultPrevented) {
-      delete state.reset
-      return state
+    if (state === undefined) return
+    // Changing input type can discard the composing range without compositionend.
+    if (state.type === inputTypeOf(node)) {
+      // A reset can still be canceled after our capture listener runs.
+      if (state.reset === undefined || state.reset.eventPhase !== Event.NONE) return state
+      if (state.reset.defaultPrevented) {
+        delete state.reset
+        return state
+      }
     }
     endComposition(node)
     edits.delete(node)

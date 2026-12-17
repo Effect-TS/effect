@@ -896,6 +896,22 @@ describe("BrowserHost", { concurrent: false }, () => {
         return { root, field, input: inputFor(field) }
       })
 
+      it.effect("a controlled input accepts model updates after a type change interrupts composition", () =>
+        Effect.gen(function*() {
+          const { field, input, root } = yield* mountComposingField("text", "fixed", 4)
+          input("fkad", { isComposing: true, inputType: "insertCompositionText", data: "ka" }, 3)
+          yield* tick
+          // Chromium can change type without firing compositionend or blurring the input.
+          field.setAttribute("type", "password")
+          input("fkaqd", { inputType: "insertText", data: "q" }, 4)
+          yield* tick
+          for (const value of ["new", "again"]) {
+            root.send(value)
+            yield* tick
+            assert.strictEqual(field.value, value)
+          }
+        }))
+
       it.effect("a controlled email accepts model updates after replacing a composition with trimmed whitespace", () =>
         Effect.gen(function*() {
           const { field, input, root } = yield* mountComposingField("email", "")
