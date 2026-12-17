@@ -26,9 +26,9 @@ export const AnthropicErrorBody = Schema.Struct({
   error: Schema.Struct({
     type: Schema.String,
     message: Schema.String,
-    details: Schema.optionalKey(Schema.Struct({
+    details: Schema.optionalKey(Schema.NullOr(Schema.Struct({
       error_code: Schema.optionalKey(Schema.String)
-    }))
+    })))
   })
 })
 
@@ -40,9 +40,21 @@ export type AnthropicClientErrorBody = {
     readonly message: string
     readonly details?: {
       readonly error_code?: string
-    }
+    } | null
   }
   readonly request_id: string | null
+}
+
+const makeMetadata = (
+  error: AnthropicClientErrorBody["error"] | undefined,
+  requestId: string | null
+): AnthropicErrorMetadata => {
+  const errorCode = error?.details?.error_code
+  return {
+    errorType: error?.type ?? null,
+    ...(errorCode === undefined ? undefined : { errorCode }),
+    requestId
+  }
 }
 
 // =============================================================================
@@ -84,11 +96,7 @@ export const mapClientError = dual<
     const { request, response, cause } = error
     const status = response.status
     const headers = response.headers as Record<string, string>
-    const metadata: AnthropicErrorMetadata = {
-      errorType: cause.error.type,
-      errorCode: cause.error.details?.error_code ?? null,
-      requestId: cause.request_id
-    }
+    const metadata = makeMetadata(cause.error, cause.request_id)
     const http = buildHttpContext({ response, body: JSON.stringify(cause) })
     const reason = mapStatusCodeToReason({
       now,
@@ -171,7 +179,7 @@ const mapStatusCodeError = Effect.fnUntraced(function*(
   } catch {
     json = undefined
   }
-  const decoded = Schema.decodeUnknownOption(AnthropicErrorBody)(json)
+  const decoded = Option.getOrUndefined(Schema.decodeUnknownOption(AnthropicErrorBody)(json))
 
   const now = yield* Clock.currentTimeMillis
   const reason = mapStatusCodeToReason({
@@ -180,13 +188,9 @@ const mapStatusCodeError = Effect.fnUntraced(function*(
     method: request.method,
     url: request.url,
     headers,
-    message: Option.isSome(decoded) ? decoded.value.error.message : undefined,
+    message: decoded?.error.message,
     http: buildHttpContext({ response, body }),
-    metadata: {
-      errorType: Option.isSome(decoded) ? decoded.value.error.type : null,
-      errorCode: Option.isSome(decoded) ? decoded.value.error.details?.error_code ?? null : null,
-      requestId: requestId ?? null
-    }
+    metadata: makeMetadata(decoded?.error, requestId ?? null)
   })
 
   return yield* AiError.make({ module: "AnthropicClient", method, reason })
@@ -283,6 +287,11 @@ export const mapStatusCodeToReason = ({ status, method, url, headers, message, m
         metadata: { anthropic: metadata },
         http
       })
+    case 402:
+      return new AiError.QuotaExhaustedError({
+        metadata: { anthropic: metadata },
+        http
+      })
     case 403:
       return new AiError.AuthenticationError({
         kind: "InsufficientPermissions",
@@ -302,13 +311,8 @@ export const mapStatusCodeToReason = ({ status, method, url, headers, message, m
         metadata: { anthropic: metadata },
         http
       })
-    case 402:
-      return new AiError.QuotaExhaustedError({
-        metadata: { anthropic: metadata },
-        http
-      })
     case 429: {
-      // The organization reached its usage tier's monthly spend cap; retrying fails until access resumes.
+      // The organization reached its usage tier's monthly spend limit, so retrying fails until the limit resets
       if (metadata.errorCode === "enforced_spend_limit_reached") {
         return new AiError.QuotaExhaustedError({
           metadata: { anthropic: metadata },
