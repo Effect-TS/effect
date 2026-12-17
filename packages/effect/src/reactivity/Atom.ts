@@ -1132,6 +1132,21 @@ export const fnSync: {
   return makeFnSync(...args as [any, any]) as any
 }
 
+// Stores the argument of a function atom and runs it at commit, even when
+// nothing observes it. A finalizer of the previous run can throw once the
+// argument is stored, which still runs it; an argument the context rejected does not.
+const runWith = <Arg>(ctx: WriteContext<any>, argAtom: Writable<Arg>, arg: Arg): void => {
+  let stored = false
+  try {
+    ctx.set(argAtom, arg)
+    stored = true
+  } finally {
+    if (stored || ctx.get(argAtom) === arg) {
+      Registry.runSelf(ctx)
+    }
+  }
+}
+
 const makeFnSync = <Arg, A>(f: (arg: Arg, get: FnContext) => A, options?: {
   readonly initialValue?: A
 }): Writable<Option.Option<A> | A, Arg> => {
@@ -1145,14 +1160,7 @@ const makeFnSync = <Arg, A>(f: (arg: Arg, get: FnContext) => A, options?: {
     }
     return hasInitialValue ? f(arg, get) : Option.some(f(arg, get))
   }, function(ctx, arg) {
-    batch(() => {
-      try {
-        ctx.set(argAtom, [ctx.get(argAtom)[0] + 1, arg as Arg])
-      } finally {
-        // runs even when a finalizer of the previous run throws
-        Registry.runSelf(ctx)
-      }
-    })
+    batch(() => runWith(ctx, argAtom, [ctx.get(argAtom)[0] + 1, arg as Arg]))
   })
 }
 
@@ -1308,20 +1316,13 @@ function makeResultFn<Arg, E, A>(
     ctx: WriteContext<AsyncResult.AsyncResult<A, E | Cause.NoSuchElementError>>,
     arg: Arg | Reset | Interrupt
   ) {
-    batch(() => {
-      try {
-        if (arg === Reset) {
-          ctx.set(argAtom, [0, undefined as any])
-        } else if (arg === Interrupt) {
-          ctx.set(argAtom, [ctx.get(argAtom)[0] + 1, Interrupt])
-        } else {
-          ctx.set(argAtom, [ctx.get(argAtom)[0] + 1, arg])
-        }
-      } finally {
-        // runs even when a finalizer of the previous run throws
-        Registry.runSelf(ctx)
-      }
-    })
+    batch(() =>
+      runWith(
+        ctx,
+        argAtom,
+        arg === Reset ? [0, undefined as any] : [ctx.get(argAtom)[0] + 1, arg]
+      )
+    )
   }
   return [read, write, argAtom] as const
 }
@@ -2232,7 +2233,8 @@ export const optimisticFn: {
  * Observed atoms made stale by the callback are rebuilt once it completes, and
  * their listeners are notified once with the final batched state. Lazy atoms
  * that nothing observes stay stale until they are next read, as they do outside
- * a batch.
+ * a batch. Because they are not recomputed, their dependents go stale too, even
+ * when the new value would equal the old one.
  *
  * A function atom such as `Atom.fn` written in the callback still runs at
  * commit even when nothing observes it, unless the callback reads it first.

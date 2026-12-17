@@ -1293,7 +1293,10 @@ class WriteContextImpl<A> implements Atom.WriteContext<A> {
     return this.node.setValue(value)
   }
   refreshSelf() {
+    // only the refresh a function atom's write asked for, not one made by a
+    // finalizer that the refresh runs
     if (batchState.runRefreshed) {
+      batchState.runRefreshed = false
       this.node.runPending = true
     }
     return this.node.invalidate()
@@ -1396,7 +1399,8 @@ function batchRebuildNode(node: NodeImpl<any>) {
  * at commit, unless it has been read since.
  *
  * The refresh goes through the write context, so a context that forwards to
- * another one runs the atom that the forwarded context refreshes.
+ * another one runs the atom that the forwarded context refreshes. Only that
+ * refresh runs its atom, not one made by a finalizer it triggers.
  *
  * @internal
  */
