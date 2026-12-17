@@ -258,6 +258,25 @@ describe("Tracer", () => {
         Effect.provideService(EffectTracer.SkipFilteredSpans, true)
       ))
 
+    it.effect("currentOtelSpan keeps the trace flags and state of an external ancestor", () =>
+      Effect.gen(function*() {
+        const span = yield* OtelTracer.currentOtelSpan
+        const context = span.spanContext()
+
+        assert.strictEqual(context.traceFlags, OtelApi.TraceFlags.NONE)
+        assert.strictEqual(context.traceState?.serialize(), "vendor=value")
+      }).pipe(
+        Effect.withSpan("disabled", { annotations: EffectTracer.DisablePropagation.context(true) }),
+        Effect.withParentSpan(EffectTracer.externalSpan({
+          traceId: "1".repeat(32),
+          spanId: "2".repeat(16),
+          annotations: EffectContext.make(OtelTracer.OtelTraceFlags, OtelApi.TraceFlags.NONE).pipe(
+            EffectContext.add(OtelTracer.OtelTraceState, OtelApi.createTraceState("vendor=value"))
+          )
+        })),
+        Effect.provide(TracingLayer)
+      ))
+
     it.effect("keeps a filtered span below only an active OpenTelemetry span unsampled", () =>
       Effect.gen(function*() {
         const parent = { traceId: "1".repeat(32), spanId: "2".repeat(16), traceFlags: OtelApi.TraceFlags.NONE }

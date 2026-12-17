@@ -207,7 +207,8 @@ describe("Tracer", () => {
 
           for (const span of [child, explicit]) {
             strictEqual(span.sampled, true)
-            strictEqual(getParent(span).spanId, root.spanId)
+            // Skipped spans share their ancestor's span id, so compare objects.
+            strictEqual(getParent(span), root)
           }
         }).pipe(Effect.withSpan("root"), skipFilteredSpans))
 
@@ -266,8 +267,9 @@ describe("Tracer", () => {
           const root = (yield* Effect.currentSpan) as Tracer.NativeSpan
           yield* Effect.log("skipped").pipe(Effect.withSpan("filtered", { level: "Debug" }))
           yield* Effect.log("disabled tracer").pipe(Effect.withSpan("disabled"), Effect.withTracerEnabled(false))
+          yield* Effect.log("direct").pipe(Effect.withTracerEnabled(false))
 
-          deepStrictEqual(root.events.map(([name]) => name), ["skipped"])
+          deepStrictEqual(root.events.map(([name]) => name), ["skipped", "direct"])
         }).pipe(
           Effect.withSpan("root"),
           skipFilteredSpans,

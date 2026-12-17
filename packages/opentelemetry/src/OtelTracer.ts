@@ -285,7 +285,9 @@ export const currentOtelSpan: Effect.Effect<Otel.Span, Cause.NoSuchElementError>
     const span = getPropagatedSpan(current)
     if (span === undefined) return Otel.trace.wrapSpanContext(Otel.INVALID_SPAN_CONTEXT)
     if (OtelSpanTypeId in span) return (span as OtelSpan).span
-    return span._tag === "Span" ? makeOtelSpan(span, clock) : Otel.trace.wrapSpanContext(makeSpanContext(span))
+    return span._tag === "Span"
+      ? makeOtelSpan(span, clock)
+      : Otel.trace.wrapSpanContext(makeSpanContext(span, span.annotations))
   })
 )
 

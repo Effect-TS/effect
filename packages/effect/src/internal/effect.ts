@@ -7181,12 +7181,12 @@ export const defaultLogger = loggerMake<unknown, void>(({ cause, date, fiber, lo
 export const tracerLogger = loggerMake<unknown, void>(({ cause, fiber, logLevel, message }) => {
   const clock = fiber.getRef(ClockRef)
   const annotations = fiber.getRef(CurrentLogAnnotations)
-  if (!fiber.cache.tracerEnabled) return
-  // Skipped spans, such as filtered spans, record events on their nearest ancestor.
-  const propagated = filterDisablePropagation(fiber.cache.span)
-  if (Option.isNone(propagated)) return
-  const span = propagated.value
-  if (span._tag === "ExternalSpan" || span.status._tag === "Ended") return
+  // Skipped spans, such as filtered spans, record events on their nearest
+  // ancestor. Spans created while the tracer is disabled drop their events.
+  const span = fiber.cache.tracerEnabled
+    ? Option.getOrUndefined(filterDisablePropagation(fiber.cache.span))
+    : fiber.cache.span
+  if (span === undefined || span._tag === "ExternalSpan" || span.status._tag === "Ended") return
   const attributes: Record<string, unknown> = {}
   for (const [key, value] of Object.entries(annotations)) {
     InternalRecord.assignProperty(attributes, key, value)
