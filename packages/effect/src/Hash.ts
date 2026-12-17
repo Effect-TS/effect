@@ -106,6 +106,10 @@ export interface Hash {
  * objects, implement a custom `Hash` interface that hashes the object reference
  * rather than its content.
  *
+ * Values from another realm (an iframe or a `node:vm` context) are not
+ * supported: built-in types are recognised through this realm's constructors
+ * and prototypes.
+ *
  * **Example** (Hashing different values)
  *
  * ```ts import.meta.vitest

@@ -159,6 +159,10 @@ export interface Equal extends Hash.Hash {
  *   elsewhere, such as `Promise`, `Blob`, or classes with `#private`
  *   fields, can compare equal when their contents differ. Implement `Equal`
  *   or use {@link byReference} for them.
+ * - Values from another realm (an iframe or a `node:vm` context) are not
+ *   supported. Built-in types such as Dates, Maps, Sets, and iterators are
+ *   recognised through this realm's constructors and prototypes, so foreign
+ *   ones can compare incorrectly or throw.
  *
  * **Example** (Comparing values)
  *

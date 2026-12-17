@@ -25,12 +25,16 @@ export const getAllObjectKeys = (obj: object): Array<PropertyKey> | Set<Property
     }
   }
 
-  // Stop at `Function.prototype` too, the only callable prototype in practice
-  // (`typeof` finds it in every realm): like `Object.prototype` it holds only
+  // Stop at `Function.prototype` too, in any realm: the callable prototype that
+  // doesn't inherit from another callable. Like `Object.prototype` it holds only
   // shared built-ins, and its `caller` and `arguments` accessors throw in
-  // strict mode.
+  // strict mode. User functions used as prototypes inherit from it, so their
+  // properties are still walked.
   let current = proto
-  while (current !== null && current !== Object.prototype && typeof current !== "function") {
+  while (
+    current !== null && current !== Object.prototype &&
+    !(typeof current === "function" && typeof Object.getPrototypeOf(current) !== "function")
+  ) {
     for (const key of ownKeys(current)) keys.add(key)
     current = Object.getPrototypeOf(current)
   }
@@ -45,14 +49,11 @@ export const getAllObjectKeys = (obj: object): Array<PropertyKey> | Set<Property
 export const byReferenceInstances = new WeakSet<object>()
 
 // `Iterator.prototype` and `AsyncIterator.prototype`, which every generator and
-// built-in iterator inherits from, including `Iterator.from` wrappers.
+// built-in iterator inherits from, including `Iterator.from` wrappers. Like the
+// `instanceof` checks in `objectKind`, these are this realm's: iterators from
+// another realm inherit that realm's prototypes and aren't recognised.
 const iteratorPrototype = Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]()))
 const asyncIteratorPrototype = Object.getPrototypeOf(Object.getPrototypeOf(async function*() {}.prototype))
-
-// Iterators from another realm inherit that realm's prototypes, so they are
-// recognised by the own `Symbol.toStringTag` of the common kinds instead, such
-// as "Generator", "AsyncGenerator", "Array Iterator", and "Iterator Helper".
-const iteratorTag = /^(?:Async)?Generator$|^Iterator Helper$| Iterator$/
 
 /**
  * Returns the key an object compares and hashes by when a property walk can't
@@ -79,7 +80,6 @@ export const opaqueKey = (u: object): unknown => {
     if (
       p === iteratorPrototype || p === asyncIteratorPrototype ||
       tag === "AbstractRange" || tag === "Headers" || tag === "FormData" ||
-      (typeof tag === "string" && iteratorTag.test(tag)) ||
       (Object.hasOwn(p, "DOCUMENT_NODE") && Object.hasOwn(p, "nodeType")) ||
       (Object.hasOwn(p, "compareBoundaryPoints") && Object.hasOwn(p, "startOffset"))
     ) return u

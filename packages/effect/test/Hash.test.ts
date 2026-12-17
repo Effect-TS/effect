@@ -279,9 +279,7 @@ describe("Hash", () => {
       ([1].values() as any).map((n: number) => n),
       (globalThis as any).Iterator.from({ next: () => ({ done: true, value: undefined }) }),
       (new ReadableStream() as any).values(),
-      Object.assign(Object.create(IteratorPrototype), { n: 1 }),
-      runInNewContext("(function*() { yield 1 })()"),
-      runInNewContext("[1].values()")
+      Object.assign(Object.create(IteratorPrototype), { n: 1 })
     ]
     for (const iterator of iterators) {
       assert.strictEqual(Hash.hash(iterator), Hash.random(iterator))
@@ -292,6 +290,13 @@ describe("Hash", () => {
     assert.doesNotThrow(() => Hash.hash(Object.create(Function.prototype)))
     assert.doesNotThrow(() => Hash.hash(runInNewContext("Object.create(Function.prototype)")))
     assert.doesNotThrow(() => Hash.structure(() => 1))
+    assert.doesNotThrow(() => Hash.hash(runInNewContext("(function*() {})()")))
+  })
+
+  it("hashes properties of callable prototypes", () => {
+    const make = (x: number) => Object.create(Object.assign(() => {}, { x }))
+    assert.strictEqual(Hash.hash(make(1)), Hash.hash(make(1)))
+    assert.notStrictEqual(Hash.hash(make(1)), Hash.hash(make(2)))
   })
 
   it("hashes DOM nodes and ranges by reference unless they implement Hash", async () => {
