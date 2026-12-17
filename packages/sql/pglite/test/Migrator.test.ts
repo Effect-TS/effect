@@ -81,6 +81,43 @@ describe("Migrator.make", () => {
         assert.deepStrictEqual(completed, [])
       }))
 
+    it.effect("rejects an out-of-order migration before running pending migrations", () =>
+      Effect.gen(function*() {
+        const table = "out_of_order_migrations"
+        const applied = { "1_init": Effect.void, "3_add_preferences": Effect.void }
+        yield* PgliteMigrator.run({ loader: Migrator.fromRecord(applied), table })
+
+        let executed = false
+        const migration = Effect.sync(() => {
+          executed = true
+        })
+        const loader = Migrator.fromRecord({
+          ...applied,
+          "2_add_email": migration,
+          "4_add_phone": migration
+        })
+        const result = yield* Effect.result(PgliteMigrator.run({ loader, table }))
+
+        assert.isFalse(executed)
+        assert(result._tag === "Failure")
+        assert(result.failure._tag === "MigrationError")
+        assert.include(result.failure.message, "2")
+        assert.include(result.failure.message, "add_email")
+      }))
+
+    it.effect("reports both names when an applied migration ID is reused", () =>
+      Effect.gen(function*() {
+        const table = "renamed_migrations"
+        yield* PgliteMigrator.run({ loader: Migrator.fromRecord({ "2_add_email": Effect.void }), table })
+
+        const loader = Migrator.fromRecord({ "2_add_preferences": Effect.void })
+        const error = yield* Effect.flip(PgliteMigrator.run({ loader, table }))
+
+        assert(error._tag === "MigrationError")
+        assert.include(error.message, "add_email")
+        assert.include(error.message, "add_preferences")
+      }))
+
     it.effect("transforms only the migrations table writes", () =>
       Effect.gen(function*() {
         const transformed: Array<string> = []
