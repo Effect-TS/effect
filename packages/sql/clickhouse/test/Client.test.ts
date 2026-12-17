@@ -210,6 +210,36 @@ describe("ClickhouseClient", { concurrent: false }, () => {
       Effect.provide(Reactivity.layer)
     ))
 
+  it.effect("rejects an id recorded under different names regardless of row order", () =>
+    Effect.gen(function*() {
+      connectImmediately = true
+      const email = { migration_id: 2, name: "email" }
+      const prefs = { migration_id: 2, name: "prefs" }
+      for (const history of [[email, prefs], [prefs, email]]) {
+        const queries: Array<string> = []
+        queryImpl = (options) => {
+          queries.push(String(options.query))
+          return Promise.resolve({ json: () => Promise.resolve({ data: history }) })
+        }
+        const client = yield* ClickhouseClient.make({ url: "http://localhost:8123" })
+        const error = yield* ClickhouseMigrator.run({
+          loader: ClickhouseMigrator.fromRecord({
+            "2_prefs": client`CREATE TABLE prefs`,
+            "3_next": client`CREATE TABLE next`
+          })
+        }).pipe(Effect.provideService(SqlClient.SqlClient, client), Effect.flip)
+
+        assert.strictEqual(error._tag, "MigrationError")
+        assert.include(error.message, `id 2 was applied under several names: "2_email", "2_prefs"`)
+        assert.deepStrictEqual(queries, [`SELECT migration_id, name FROM "effect_sql_migrations"`])
+      }
+    }).pipe(
+      Effect.ensuring(Effect.sync(() => {
+        queryImpl = undefined
+      })),
+      Effect.provide(Reactivity.layer)
+    ))
+
   it.effect("retries a failed migration and the ones after it on the next run", () =>
     Effect.gen(function*() {
       connectImmediately = true

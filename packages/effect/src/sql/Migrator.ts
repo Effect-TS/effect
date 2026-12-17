@@ -208,9 +208,20 @@ ORDER BY migration_id`,
         }`.withoutTransform
       )
 
+    // ids map to every distinct recorded name, as clickhouse does not enforce
+    // a unique migration_id
     const appliedMigrations = Effect.map(
       sql<{ migration_id: number; name: string }>`SELECT migration_id, name FROM ${sql(table)}`.withoutTransform,
-      (rows) => new Map(rows.map(({ migration_id, name }) => [Number(migration_id), name]))
+      (rows) => {
+        const applied = new Map<number, Array<string>>()
+        for (const { migration_id, name } of rows) {
+          const id = Number(migration_id)
+          const names = applied.get(id)
+          if (names === undefined) applied.set(id, [name])
+          else if (!names.includes(name)) names.push(name)
+        }
+        return applied
+      }
     )
 
     const loadMigration = ([id, name, load]: ResolvedMigration) =>
@@ -278,28 +289,33 @@ ORDER BY migration_id`,
         })
       }
 
+      const problems: Array<string> = []
       let latestId = -Infinity
-      for (const id of applied.keys()) {
+      for (const [id, names] of applied) {
         if (id > latestId) latestId = id
+        if (names.length > 1) {
+          problems.push(
+            `id ${id} was applied under several names: ${names.map((name) => `"${id}_${name}"`).sort().join(", ")}`
+          )
+        }
       }
 
       const pending: Array<ResolvedMigration> = []
-      const problems: Array<string> = []
       for (const resolved of current) {
         const [id, name] = resolved
-        const appliedName = applied.get(id)
-        if (appliedName === undefined) {
+        const appliedNames = applied.get(id)
+        if (appliedNames === undefined) {
           if (id < latestId) {
             problems.push(
               `"${id}_${name}" has not been applied, but its id is lower than the latest applied migration "${latestId}_${
-                applied.get(latestId)
+                applied.get(latestId)![0]
               }"`
             )
           } else {
             pending.push(resolved)
           }
-        } else if (appliedName !== name) {
-          problems.push(`"${id}_${appliedName}" was applied, but id ${id} is now loaded as "${id}_${name}"`)
+        } else if (appliedNames.length === 1 && appliedNames[0] !== name) {
+          problems.push(`"${id}_${appliedNames[0]}" was applied, but id ${id} is now loaded as "${id}_${name}"`)
         }
       }
 
@@ -343,11 +359,12 @@ ORDER BY migration_id`,
         { discard: true }
       )
 
-      const latest = required.length > 0
-        ? required[required.length - 1]
-        : applied.has(latestId)
-        ? [latestId, applied.get(latestId)!] as const
+      let latest: readonly [id: number, name: string] | undefined = applied.has(latestId)
+        ? [latestId, applied.get(latestId)![0]]
         : undefined
+      for (const [id, name] of required) {
+        if (latest === undefined || id > latest[0]) latest = [id, name]
+      }
       yield* latest === undefined
         ? Effect.logDebug(`Migrations complete`)
         : Effect.logDebug(`Migrations complete`).pipe(
