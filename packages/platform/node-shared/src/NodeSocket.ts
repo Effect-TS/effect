@@ -453,7 +453,9 @@ export const fromDuplex = <RO>(
       Effect.callback<void, Socket.SocketError>((resume) => {
         // A destroyed stream emits no further events, so waiting for one would hang.
         if (conn.destroyed) return resume(notWritable(conn))
-        if (conn.writableNeedDrain === false) return resume(Effect.void)
+        // A write that failed synchronously leaves no drain pending but queues
+        // its `error` event, so only a still-writable stream has drained.
+        if (conn.writable && !conn.writableNeedDrain) return resume(Effect.void)
         function cleanup() {
           conn.off("drain", onDrain)
           conn.off("error", onError)
@@ -521,7 +523,8 @@ export const fromDuplex = <RO>(
         } catch (cause) {
           return Effect.fail(writeError(cause))
         }
-        return needsDrain ? awaitDrain(conn) : Effect.void
+        // uncork() flushes the batch, so a failure surfaces after every write() returned true.
+        return needsDrain || !conn.writable ? awaitDrain(conn) : Effect.void
       })
 
     const writer: Socket.Socket["writer"] = Effect.acquireRelease(

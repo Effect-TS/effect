@@ -379,6 +379,29 @@ describe("Socket", { concurrent: false }, () => {
       assert.strictEqual(error.reason._tag, "SocketWriteError")
     }))
 
+  it.live.each(
+    [
+      ["write", (writer: Socket.Writer) => writer.write("hello")],
+      ["writeAll", (writer: Socket.Writer) => writer.writeAll(["hello"])],
+      ["a corked writeAll", (writer: Socket.Writer) => writer.writeAll(["hello", "world"])]
+    ] as const
+  )("fails %s with the cause of a synchronous stream failure", ([, write]) =>
+    Effect.gen(function*() {
+      const cause = new Error("write failed")
+      const duplex = new Duplex({
+        read() {},
+        write(_chunk, _encoding, callback) {
+          callback(cause)
+        }
+      })
+      const socket = yield* NodeSocket.fromDuplex(Effect.succeed(duplex))
+      const writer = yield* socket.writer
+      yield* socket.reader
+      const error = yield* Effect.flip(write(writer))
+      assert.strictEqual(error.reason._tag, "SocketWriteError")
+      assert.strictEqual(error.reason.cause, cause)
+    }))
+
   it.live("fails client writes after the peer destroys the TCP connection", () =>
     Effect.gen(function*() {
       const server = yield* Effect.acquireRelease(
