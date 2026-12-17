@@ -1067,18 +1067,27 @@ Missing key
   })
 
   describe("retryTransient", () => {
-    it.effect("shares the retry limit across transient responses and errors by default", () =>
-      Effect.gen(function*() {
-        let attempts = 0
-        const client = HttpClient.make(() => {
-          attempts++
-          return attempts % 3 === 0 ? Effect.fail(transportError) : Effect.succeed(classifiedResponse(502))
-        }).pipe(HttpClient.retryTransient({ times: 2 }))
+    it.effect.each([
+      { name: "times", retry: (client: HttpClient.HttpClient) => HttpClient.retryTransient(client, { times: 2 }) },
+      {
+        name: "a schedule",
+        retry: (client: HttpClient.HttpClient) => HttpClient.retryTransient(client, Schedule.recurs(2))
+      }
+    ])(
+      "shares the retry limit of $name across transient responses and errors by default",
+      ({ retry }) =>
+        Effect.gen(function*() {
+          let attempts = 0
+          const client = HttpClient.make(() => {
+            attempts++
+            return attempts % 3 === 0 ? Effect.fail(transportError) : Effect.succeed(classifiedResponse(502))
+          }).pipe(retry)
 
-        const error = yield* Effect.flip(client.execute(classifiedRequest))
-        strictEqual(attempts, 3)
-        strictEqual(error, transportError)
-      }))
+          const error = yield* Effect.flip(client.execute(classifiedRequest))
+          strictEqual(attempts, 3)
+          strictEqual(error, transportError)
+        })
+    )
 
     it.effect("retries transient responses with retryOn errors-and-responses", () =>
       Effect.gen(function*() {
