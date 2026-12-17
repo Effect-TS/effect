@@ -651,9 +651,12 @@ export const MinimumTraceLevel = Context.Reference<
  * `DisablePropagation` annotation. Child spans, HTTP and RPC trace context, and
  * log correlation then use its nearest ancestor, including an active
  * OpenTelemetry span, and are sampled as if the filtered span did not exist.
- * Without any ancestor, children of a filtered span start new traces, which
- * outgoing HTTP and RPC calls propagate. A call sends no trace context only
- * when its own client span is also filtered and has no propagating ancestor.
+ * Without any ancestor, children of a filtered span start new traces.
+ * Outgoing HTTP and RPC calls send the context of their own client span, or of
+ * its nearest propagating ancestor when the client span is filtered. A call
+ * sends no trace context when neither exists, for example inside a filtered
+ * span without ancestors when the client span is also filtered, or when RPC
+ * tracing creates no client span.
  *
  * **Gotchas**
  *

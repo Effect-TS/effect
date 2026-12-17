@@ -6207,8 +6207,8 @@ export const filterDisablePropagation = (span: Tracer.AnySpan | undefined): Opti
 }
 
 // Spans skipped as parents whose children leave sampling under the next
-// ancestor to the tracer.
-const tracerSampledParents = new WeakSet<Tracer.AnySpan>()
+// ancestor to the tracer that resolved that ancestor.
+const tracerSampledParents = new WeakMap<Tracer.AnySpan, Tracer.Tracer>()
 
 /** @internal */
 export const makeSpanUnsafe = <XA, XE>(
@@ -6218,8 +6218,11 @@ export const makeSpanUnsafe = <XA, XE>(
 ) => {
   const disablePropagation = !fiber.cache.tracerEnabled ||
     (options?.annotations && Context.get(options.annotations, Tracer.DisablePropagation))
+  // The cache stores only explicit tracer overrides; absent references use the default.
+  const tracer = fiber.cache.tracer ?? Tracer.nativeTracer
   let parent = Option.none<Tracer.AnySpan>()
-  // Whether the tracer, not Effect, decides sampling under the parent.
+  // Whether the tracer, not Effect, decides sampling under the parent. Only
+  // the tracer that resolved the parent can apply its sampling decision.
   let tracerSampled = false
   let candidate = options?.parent ?? (options?.root ? undefined : fiber.cache.span)
   while (candidate !== undefined) {
@@ -6227,7 +6230,7 @@ export const makeSpanUnsafe = <XA, XE>(
       parent = Option.some(candidate)
       break
     }
-    tracerSampled = tracerSampledParents.has(candidate)
+    tracerSampled = tracerSampledParents.get(candidate) === tracer
     candidate = candidate._tag === "Span" ? Option.getOrUndefined(candidate.parent) : undefined
   }
 
@@ -6244,8 +6247,6 @@ export const makeSpanUnsafe = <XA, XE>(
       )
     })
   } else {
-    // The cache stores only explicit tracer overrides; absent references use the default.
-    const tracer = fiber.cache.tracer ?? Tracer.nativeTracer
     const clock = fiber.getRef(ClockRef)
     const timingEnabled = fiber.getRef(TracerTimingEnabled)
     const annotationsFromEnv = fiber.getRef(TracerSpanAnnotations)
@@ -6297,7 +6298,7 @@ export const makeSpanUnsafe = <XA, XE>(
     Context.get(span.annotations, Tracer.DisablePropagation) &&
     (tracerSampled || (Option.isNone(parent) && Option.isSome(span.parent)))
   ) {
-    tracerSampledParents.add(span)
+    tracerSampledParents.set(span, tracer)
   }
 
   return span

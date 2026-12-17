@@ -287,6 +287,12 @@ describe("Tracer", () => {
         )
         yield* Effect.withSpan(Effect.void, "explicit", { ...sampled, parent: filtered })
         assert.deepStrictEqual(exporter.getFinishedSpans().map((span) => span.name), ["child", "explicit"])
+        // Other tracers cannot apply the OpenTelemetry sampler, so the unsampled parent decides.
+        const native = yield* Effect.currentSpan.pipe(
+          Effect.withSpan("native", { parent: filtered }),
+          Effect.withTracer(EffectTracer.nativeTracer)
+        )
+        assert.isFalse(native.sampled)
       }).pipe(
         Effect.provide(OtelTracer.layer.pipe(
           Layer.provideMerge(NodeSdk.layerTracerProvider(new SimpleSpanProcessor({ exporter }))),
