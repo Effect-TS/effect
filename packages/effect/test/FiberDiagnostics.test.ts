@@ -104,6 +104,12 @@ describe("FiberDiagnostics", () => {
       yield* Fiber.interruptAll([first, second])
     }).pipe(Effect.scoped))
 
+  it("compares trackers by identity", () => {
+    const diagnostics = FiberDiagnostics.makeUnsafe()
+    assert.isTrue(Equal.equals(diagnostics, diagnostics))
+    assert.isFalse(Equal.equals(diagnostics, FiberDiagnostics.makeUnsafe()))
+  })
+
   it.effect("distinct fibers tracked by the same supervisor compare unequal", () =>
     Effect.gen(function*() {
       const a = yield* Effect.forkChild(Effect.never)
