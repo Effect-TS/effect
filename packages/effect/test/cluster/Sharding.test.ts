@@ -3446,6 +3446,54 @@ describe.concurrent("Sharding active teardowns", () => {
       assert.strictEqual(journalInterrupts(driver), 1)
     }).pipe(Effect.provide(TestSharding)))
 
+  it.effect("forwards explicit child cancellation while another Sharding instance shuts down", () =>
+    Effect.gen(function*() {
+      const Parent = Entity.make("CancellationParent", [Rpc.make("Run")])
+      const unregistering = Latch.makeUnsafe()
+      const release = Latch.makeUnsafe()
+      const scope = yield* Scope.make()
+      const other = yield* Layer.buildWithScope(
+        TransactionSharding(
+          Parent.toLayer({ Run: () => Effect.void }),
+          undefined,
+          undefined,
+          (storage) => ({
+            unregister: (address) =>
+              Effect.andThen(unregistering.open, Effect.andThen(release.await, storage.unregister(address)))
+          })
+        ),
+        scope
+      )
+      // Ensure shutdown closes a client for the same entity type as the caller.
+      yield* Parent.client.pipe(Effect.provide(other))
+
+      const parent = Parent.toLayer(Effect.gen(function*() {
+        const child = (yield* TestEntity.client)("child")
+        const state = yield* TestEntityState
+        return Parent.of({
+          Run: Effect.fnUntraced(function*() {
+            const request = yield* child.Never().pipe(Effect.forkChild)
+            yield* Queue.take(state.envelopes)
+            const shutdown = yield* Scope.close(scope, Exit.void).pipe(Effect.forkChild)
+            yield* unregistering.await
+            yield* Fiber.interrupt(request).pipe(Effect.ensuring(release.open))
+            yield* Fiber.join(shutdown)
+          })
+        })
+      }))
+      yield* Effect.gen(function*() {
+        const driver = yield* MessageStorage.MemoryDriver
+        const state = yield* TestEntityState
+        yield* TestClock.adjust(1)
+        yield* (yield* Parent.client)("parent").Run()
+        yield* TestClock.adjust(1)
+        assert.deepStrictEqual(
+          { journaled: journalInterrupts(driver), delivered: Queue.sizeUnsafe(state.interrupts) },
+          { journaled: 1, delivered: 1 }
+        )
+      }).pipe(Effect.provide(parent.pipe(Layer.provideMerge(TestSharding))))
+    }))
+
   it.effect("forwards interrupts from an external same-node caller", () =>
     Effect.gen(function*() {
       const driver = yield* MessageStorage.MemoryDriver
