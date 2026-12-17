@@ -212,7 +212,25 @@ const Keys = Html.component({
   ]
 })
 
+const assertCaller = (exit: Exit.Exit<unknown, unknown>, before: Error) => {
+  if (Exit.isSuccess(exit)) return assert.fail("Expected a failure")
+  const error = Cause.squash(exit.cause)
+  assert.instanceOf(error, Error)
+  const line = Number(before.stack?.match(/HtmlPlay\.test\.ts:(\d+)/)?.[1])
+  const first = error.stack?.split("\n").find((frame) => frame.trimStart().startsWith("at "))
+  assert.include(first, `HtmlPlay.test.ts:${line + 1}:`)
+}
+
 describe("HtmlPlay", () => {
+  it.effect("reports the make call when the last click is unacknowledged", () =>
+    Effect.gen(function*() {
+      const before = new Error()
+      const make = HtmlPlay.make(Fields, {})
+      const exit = yield* Effect.exit(play(Effect.flatMap(make, (p) => p.click("Quiet"))))
+      assert.match(Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "", /the last click produced no message/)
+      assertCaller(exit, before)
+    }))
+
   it.effect("focus follows a roving tab stop on TestHost alone, and toBeFocused names the element that has focus", () =>
     Effect.gen(function*() {
       // Tests share the document and run concurrently, so another can take
@@ -730,7 +748,9 @@ describe("HtmlPlay", () => {
       yield* p.expect(log).toHaveText(/\|remove-down$/)
       yield* p.click("Disable")
       yield* p.expect(log).toHaveText(/\|disable-down$/)
+      const before = new Error()
       const exit = yield* Effect.exit(p.click("Unhandled"))
+      assertCaller(exit, before)
       assert.match(
         Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "",
         /nothing handles "click"/

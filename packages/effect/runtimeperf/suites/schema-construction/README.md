@@ -62,9 +62,9 @@ Each CPU sample is assigned to one category:
 | `gc`              | Garbage collector samples inside the construction window                                                                                |
 | `runtime`         | Other runtime samples without an attributable Schema stack                                                                              |
 
-Child work is never added again to its parent. V8 can omit an inlined `SchemaParser.make` frame. In these fixtures,
-the only eager AST/Function subtree beneath central `make` is `toType`; this path is classified as projection even when
-the parser wrapper is absent. The fixtures do not use options with getters that could invoke arbitrary AST work.
+Child work is never added again to its parent. The profiler recognizes the specialized constructors in
+`internal/schema/make.ts` as schema construction. Older revisions prepared `toType` eagerly inside `make`.
+The profiler still recognizes that path when V8 omits the inlined `SchemaParser.make` frame.
 Completely inlined work that cannot be separated remains with the caller. The `fixture` category is therefore an
 unresolved caller category, not a measurement of pure benchmark overhead or field-map creation. A ready-field fixture
 whose body only calls `Schema.Struct(fields)` still receives caller-attributed samples. Small or zero factory shares do not prove

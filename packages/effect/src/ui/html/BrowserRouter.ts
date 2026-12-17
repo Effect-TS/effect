@@ -42,8 +42,11 @@
  * a saved position is restored.
  * A quiet navigation (see `Router.Settled`), such as `Router.patchSearch`,
  * stays on the page: nothing is announced and focus stays. Back and forward
- * still restore the saved position, and a `patchSearch` given
- * `{ scroll: true }` scrolls to the top.
+ * restore each entry's saved position even when both URLs are identical.
+ * A `patchSearch` given `{ scroll: true }` scrolls to the top.
+ *
+ * Push entries through the Router so it can save the position you leave.
+ * Calling `history.pushState` directly fires no event to notify the Router.
  *
  * A `popstate` with `hasUAVisualTransition: true` suppresses a second view
  * transition for the browser-animated traversal.
@@ -110,6 +113,7 @@
  * @since 4.2.0
  */
 import * as Context from "../../Context.ts"
+import type * as Duration from "../../Duration.ts"
 import * as Effect from "../../Effect.ts"
 import type * as Fiber from "../../Fiber.ts"
 import * as Layer from "../../Layer.ts"
@@ -121,9 +125,6 @@ import { decodeComponent } from "../internal/url.ts"
 import type * as Route from "../Route.ts"
 import * as Router from "../Router.ts"
 import * as submit from "./internal/submit.ts"
-
-/** Fixed hover and focus delay before reporting link intent. */
-const intentDelay = "50 millis"
 
 /**
  * The least time between two same-page replaces. WebKit throws after 100
@@ -153,7 +154,7 @@ const withKey = (state: unknown, key: string): unknown => ({ ...(state as object
 const newKey = () => Math.random().toString(36).slice(2)
 
 /**
- * The options of `layer`.
+ * Options for `layer` and `layerHash`.
  *
  * @stability experimental
  * @category models
@@ -168,6 +169,12 @@ export interface Options {
    * as with an i18n prefix like `/en`.
    */
   readonly base?: string | ((segment: string) => boolean) | undefined
+  /**
+   * How long a link must stay hovered or focused before the router reports
+   * intent to `Router.prefetch`. Defaults to 50 ms. Set to `"Infinity"` to
+   * disable hover and focus intent. Touch always reports intent immediately.
+   */
+  readonly intentDelay?: Duration.Input | undefined
   /** Scroll to the top, a `#hash` or the saved position after a navigation or reload. Defaults to `true`. */
   readonly scroll?: boolean | undefined
   /** Announce each navigation in a live region. Defaults to `true`. */
@@ -195,8 +202,8 @@ export interface Options {
  * claim is released when the Layer's Scope closes.
  *
  * Reports link intent to `Router.prefetch` declarations through `intent`
- * after 50 ms of hover or focus on the Effect `Clock`, or immediately on
- * touch. Only links a click would follow count.
+ * after `intentDelay` (50 ms by default) of hover or focus on the Effect
+ * `Clock`, or immediately on touch. Only links a click would follow count.
  *
  * Replaces that stay on the page, such as a `Router.patchSearch` per
  * keystroke, are written to `window.history` at most once per 200 ms on the
@@ -251,6 +258,7 @@ const make = (
     yield* Effect.addFinalizer(() => Effect.sync(() => claimed.delete(document)))
 
     const { routes } = options
+    const intentDelay = options.intentDelay ?? "50 millis"
     const scroll = options.scroll !== false
     const announce = options.announce !== false
     const focus = options.focus !== false
@@ -710,8 +718,7 @@ const make = (
     }
 
     // --- intent ------------------------------------------------------------
-    // Hover and focus count after 50 ms on the Effect Clock, touch at once. Moving between elements
-    // inside one anchor neither cancels nor restarts the wait.
+    // Moving between elements inside one anchor neither cancels nor restarts the wait.
     const intentContext = yield* Effect.context<never>()
     let intended: Element | undefined
     let waiting: Fiber.Fiber<void> | undefined

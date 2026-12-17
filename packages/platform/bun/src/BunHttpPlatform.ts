@@ -28,6 +28,21 @@ const compression = NodeHttpCompression.make(Platform.makeCompressionWeb({
   transform: (algorithm) => Platform.compressionTransformWeb(algorithm === "br" ? "brotli" : algorithm)
 }))
 
+const clampBytes = (value: number, max: number) => Math.min(max, Math.max(0, Math.trunc(value) || 0))
+
+const sliceStream = (skip: number, remaining: number) =>
+  new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      const start = Math.min(skip, chunk.length)
+      skip -= start
+      const count = Math.min(remaining, chunk.length - start)
+      if (count === 0) return
+      controller.enqueue(chunk.subarray(start, start + count))
+      remaining -= count
+      if (remaining === 0) controller.terminate()
+    }
+  })
+
 /**
  * @category constructors
  * @since 4.0.0
@@ -51,14 +66,23 @@ const make: Effect.Effect<
     })
   },
   fileWebResponse(file, status, statusText, headers, options) {
-    const start = options?.offset ?? 0
-    const end = options?.bytesToRead !== undefined ? start + options.bytesToRead : undefined
-    const body = start > 0 || end !== undefined
-      ? (file as File).slice(start, end, file.type)
-      : file
+    const offset = clampBytes(options?.offset ?? 0, file.size)
+    const length = clampBytes(options?.bytesToRead ?? Infinity, file.size - offset)
+    let body: Blob | ReadableStream<Uint8Array>
+    if (file instanceof Blob) {
+      body = length === file.size ? file : file.slice(offset, offset + length, file.type)
+    } else if (length === 0) {
+      body = new Blob([])
+    } else {
+      body = file.stream() as ReadableStream<Uint8Array>
+      if (length < file.size) {
+        body = body.pipeThrough(sliceStream(offset, length))
+      }
+    }
     return Response.raw(body, {
       headers: {
         ...headers,
+        "content-length": length.toString(),
         "content-type": headers["content-type"] ??
           (file.type === "" ? Option.getOrElse(Mime.getType(file.name), () => "application/octet-stream") : file.type)
       },
