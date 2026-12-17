@@ -5724,7 +5724,7 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `Primitive.Primitive.PathExists` -> `mustExist?: boolean`: Use true for yes and omit for either; no cannot be represented exactly because false permits existing paths.
 
-- `Primitive.Primitive.ValueType` -> `P extends Primitive.Primitive<infer A, any> ? A : never`: The named helper was removed; infer the value with a local conditional type.
+- `Primitive.Primitive.ValueType` -> `[P] extends [Primitive.Primitive.Variance<infer A>] ? A : never`: The named helper was removed; infer the value with a local conditional type.
 
 - `Primitive.Primitive.Variance` -> `Primitive.Primitive.Variance`: The variance interface remains, but its brand key is internal; prefer Primitive\<A\> in user APIs.
 
