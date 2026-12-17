@@ -6,7 +6,7 @@ import * as documentHead from "./documentHead.ts"
 import { attributeName, isCustomTag } from "./elements.ts"
 import * as modalHolds from "./modals.ts"
 import { bubblingEvents, ownEvents } from "./ownEvents.ts"
-import { type FieldState, fieldStateOf, isComposingKey, noteKey, offsetIn, payloadOf } from "./payload.ts"
+import { type FieldState, fieldStateOf, isComposingKey, noteKey, offsetIn, payloadOf, selectionOf } from "./payload.ts"
 import { pointerTypeOf } from "./pointer.ts"
 import * as submit from "./submit.ts"
 import * as url from "./url.ts"
@@ -179,16 +179,21 @@ interface Composition {
 
 // Chromium can interrupt composition without compositionend. An unflagged
 // edit can also remove just part of the composing range, leaving the rest live.
-const updateComposition = (state: Composition, target: Node, event: InputEvent, before: FieldState | undefined) => {
+const compositionEndedByInput = (
+  state: Composition,
+  target: Node,
+  event: InputEvent,
+  before: FieldState | undefined
+) => {
   const { data, inputType, isComposing } = event
   // Without selection offsets (e.g. email) or an explicit compositionstart,
   // only the browser knows whether the edit is still composing.
   if (state.length === undefined) return !isComposing
-  const field = fieldStateOf(target)
-  if (field === undefined) return !isComposing
-  const delta = field.value.length - state.length
-  state.length = field.value.length
-  const caret = field.start
+  const { selectionStart: caret } = selectionOf(target)
+  if (caret === null) return !isComposing
+  const length = (target as HTMLInputElement).value.length
+  const delta = length - state.length
+  state.length = length
   // The first insertion can lack the flag. Chromium also splits multiline
   // composition data across inputs that each expose the entire new value.
   if (
@@ -247,9 +252,21 @@ export const makeHost = (
   const edits = new WeakMap<globalThis.Node, Map<string, FieldState>>()
   // The focused field's form can be outside the mount. Listen on the
   // owner itself and release it even if the field has since been removed.
-  let watchedReset: { readonly node: globalThis.Node; readonly stop: () => void } | undefined
-  const startComposition = (node: globalThis.Node, explicit: boolean) => {
-    const before = explicit ? fieldStateOf(node) : undefined
+  let watchedReset: { readonly node: globalThis.Node; readonly form: HTMLFormElement } | undefined
+  const onReset = (event: Event) => {
+    if (watchedReset === undefined) return
+    const { form, node } = watchedReset
+    if (event.target !== form || (node as HTMLInputElement).form !== form) return
+    const state = compositionOf(node)
+    if (state === undefined) return
+    state.reset = event
+    restoreSoon(node)
+  }
+  const stopWatchingReset = () => {
+    watchedReset?.form.removeEventListener("reset", onReset, true)
+    watchedReset = undefined
+  }
+  const startComposition = (node: globalThis.Node, before?: FieldState) => {
     remember(node, before)
     composing.set(node, {
       length: before?.value.length,
@@ -259,34 +276,24 @@ export const makeHost = (
     listen("keyup")
     listen("focus")
     listen("blur")
-    watchedReset?.stop()
+    stopWatchingReset()
     const form = (node as HTMLInputElement).form
     if (form == null) return
-    const reset = (event: Event) => {
-      if (event.target !== form || (node as HTMLInputElement).form !== form) return
-      const state = compositionOf(node)
-      if (state === undefined) return
-      state.reset = event
-      restoreSoon(node)
-    }
-    form.addEventListener("reset", reset, true)
-    watchedReset = {
-      node,
-      stop() {
-        form.removeEventListener("reset", reset, true)
-        watchedReset = undefined
-      }
-    }
+    watchedReset = { node, form }
+    form.addEventListener("reset", onReset, true)
   }
   const endComposition = (node: globalThis.Node) => {
-    if (watchedReset?.node === node) watchedReset.stop()
+    if (watchedReset?.node === node) stopWatchingReset()
     return composing.delete(node)
   }
   const compositionOf = (node: globalThis.Node) => {
     const state = composing.get(node)
     // A reset can still be canceled after our capture listener runs.
-    const reset = state?.reset
-    if (reset === undefined || reset.eventPhase !== Event.NONE || reset.defaultPrevented) return state
+    if (state?.reset === undefined || state.reset.eventPhase !== Event.NONE) return state
+    if (state.reset.defaultPrevented) {
+      delete state.reset
+      return state
+    }
     endComposition(node)
     edits.delete(node)
     return undefined
@@ -926,7 +933,7 @@ export const makeHost = (
         setTimeout(() => pending === edit && (pending = undefined), 0)
       }
     } else if (name === "compositionstart") {
-      startComposition(target, true)
+      startComposition(target, fieldStateOf(target))
     } else if (name === "compositionend") {
       endComposition(target)
     } else if (name === "input") {
@@ -939,8 +946,8 @@ export const makeHost = (
       const state = compositionOf(target)
       if (state === undefined) {
         remember(target, before)
-        if (composed) startComposition(target, false)
-      } else if (updateComposition(state, target, event as InputEvent, before)) {
+        if (composed) startComposition(target)
+      } else if (compositionEndedByInput(state, target, event as InputEvent, before)) {
         endComposition(target)
       }
     }
@@ -1263,6 +1270,7 @@ export const makeHost = (
     runsMounts: true,
     commit() {
       refocus = undefined
+      if (watchedReset && !watchedReset.node.isConnected && container.isConnected) stopWatchingReset()
       for (const dialog of shown) {
         if (dialog.open && dialog.isConnected) continue
         unmodal(dialog)
@@ -1329,7 +1337,7 @@ export const makeHost = (
         container.removeEventListener(name, listener, true)
       }
       listening.clear()
-      watchedReset?.stop()
+      stopWatchingReset()
       moves = undefined
       flushing?.clear()
       popoversToMove.clear()

@@ -664,9 +664,8 @@ describe("BrowserHost", { concurrent: false }, () => {
           new InputEvent("input", { bubbles: true, inputType: "insertText" })
         )
       }
-      const selection = (
-        field: HTMLInputElement
-      ) => [field.value, field.selectionStart, field.selectionEnd]
+      type TextField = HTMLInputElement | HTMLTextAreaElement
+      const selection = (field: TextField) => [field.value, field.selectionStart, field.selectionEnd]
 
       it.effect("a rejected edit puts back the selection it started from", () =>
         Effect.gen(function*() {
@@ -750,11 +749,85 @@ describe("BrowserHost", { concurrent: false }, () => {
           expect(selection(pushed)).toEqual(["hello Xworld", 7, 7])
         }).pipe(Effect.scoped))
 
+      const inputFor = (field: TextField) => (value: string, options?: InputEventInit, caret?: number) => {
+        field.value = value
+        if (caret !== undefined) field.setSelectionRange(caret, caret)
+        const event = options === undefined
+          ? new Event("input", { bubbles: true })
+          : new InputEvent("input", { bubbles: true, ...options })
+        // happy-dom turns null input data into an empty string, which represents an empty replacement.
+        if (options?.data === null) Object.defineProperty(event, "data", { value: null })
+        field.dispatchEvent(event)
+      }
+
+      const startComposition = (field: TextField, start: number, end: number) => {
+        field.focus()
+        if (field.type !== "email") field.setSelectionRange(start, end)
+        field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }))
+      }
+
+      const mountRejectedComposition = Effect.fnUntraced(function*(outerForm = false) {
+        const Form = Html.component({
+          name: "Form",
+          model: Schema.String,
+          message: Schema.String
+        }).make({
+          init: () => "fixed",
+          update: (_, value) => value,
+          view: (h, value) => outerForm ? h.input.value(value) : h.form(h.input.value(value))
+        })
+        const host = yield* container
+        const app = outerForm
+          ? host.appendChild(document.createElement("form")).appendChild(document.createElement("div"))
+          : host
+        const root = yield* BrowserHost.mountEffect(Form, {}, app)
+        const field = app.querySelector("input")!
+        const form = field.form!
+        const input = inputFor(field)
+        startComposition(field, 1, 4)
+        input("fkad", { isComposing: true, inputType: "insertCompositionText", data: "ka" }, 3)
+        yield* tick
+        assert.strictEqual(field.value, "fkad")
+        const checkRecovery = Effect.gen(function*() {
+          assert.strictEqual(field.value, "fixed")
+          edit(field, "fixedx", 6)
+          yield* tick
+          assert.strictEqual(field.value, "fixed")
+          root.send("new")
+          yield* tick
+          assert.strictEqual(field.value, "new")
+        })
+        return { field, form, input, checkRecovery }
+      })
+
+      // Chromium can skip compositionend when the form or field changes.
+      for (const outer of [false, true]) {
+        it.effect(`a controlled field recovers after ${outer ? "an outer" : "a mounted"} form resets during composition`, () =>
+          Effect.gen(function*() {
+            const { field, form, checkRecovery } = yield* mountRejectedComposition(outer)
+            // happy-dom resets the controls even when reset is canceled.
+            form.addEventListener("reset", (event) => event.preventDefault(), { once: true })
+            form.dispatchEvent(new Event("reset", { bubbles: true, cancelable: true }))
+            yield* tick
+            assert.strictEqual(field.value, "fkad")
+            form.reset()
+            yield* tick
+            yield* checkRecovery
+          }))
+      }
+
+      it.effect("a controlled field recovers when removal and reinsertion interrupt composition", () =>
+        Effect.gen(function*() {
+          const { field, form, checkRecovery } = yield* mountRejectedComposition()
+          field.remove()
+          form.appendChild(field)
+          field.focus()
+          yield* tick
+          yield* checkRecovery
+        }))
+
       for (
         const [interruption, inputType, key] of [
-          ["form reset"],
-          ["outer form reset"],
-          ["removal and reinsertion"],
           ["Backspace", "deleteContentBackward", "Backspace"],
           ["Ctrl+Z", "historyUndo", "z"],
           ["Undo", "historyUndo"],
@@ -766,60 +839,20 @@ describe("BrowserHost", { concurrent: false }, () => {
       ) {
         it.effect(`a controlled field recovers when ${interruption} interrupts composition`, () =>
           Effect.gen(function*() {
-            const Form = Html.component({
-              name: "Form",
-              model: Schema.String,
-              message: Schema.String
-            }).make({
-              init: () => "fixed",
-              update: (_, value) => value,
-              view: (h, value) =>
-                interruption === "outer form reset" ? h.input.value(value) : h.form(h.input.value(value))
-            })
-            const host = yield* container
-            const app = interruption === "outer form reset"
-              ? host.appendChild(document.createElement("form")).appendChild(document.createElement("div"))
-              : host
-            const root = yield* BrowserHost.mountEffect(Form, {}, app)
-            const field = app.querySelector("input")!
-            const form = field.form!
-            field.focus()
-            field.setSelectionRange(1, 4)
-            field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }))
-            const input = (value: string, caret: number, options: InputEventInit) => {
-              field.value = value
-              field.setSelectionRange(caret, caret)
-              field.dispatchEvent(new InputEvent("input", { bubbles: true, ...options }))
-            }
-            input("fkad", 3, { isComposing: true, inputType: "insertCompositionText", data: "ka" })
-            yield* tick
-            assert.strictEqual(field.value, "fkad")
-
-            // Chromium skips compositionend for these interruptions.
-            if (interruption === "form reset" || interruption === "outer form reset") {
-              // happy-dom resets the controls even when reset is canceled.
-              form.addEventListener("reset", (event) => event.preventDefault(), { once: true })
-              form.dispatchEvent(new Event("reset", { bubbles: true, cancelable: true }))
-              yield* tick
-              assert.strictEqual(field.value, "fkad")
-              form.reset()
-            } else if (interruption === "removal and reinsertion") {
-              field.remove()
-              form.appendChild(field)
-              field.focus()
-            } else if (inputType === "insertText" || inputType === "insertFromPaste") {
+            const { field, input, checkRecovery } = yield* mountRejectedComposition()
+            if (inputType === "insertText" || inputType === "insertFromPaste") {
               // An insertion beside the composition leaves it active.
-              input("fkaxd", 4, { inputType, data: "x" })
+              input("fkaxd", { inputType, data: "x" }, 4)
               yield* tick
               assert.strictEqual(field.value, "fkaxd")
-              input("fyxd", 2, { inputType, data: "y" })
+              input("fyxd", { inputType, data: "y" }, 2)
             } else {
               const apply = (value: string, caret: number, composing: boolean) => {
                 if (key) {
                   field.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key, isComposing: true }))
                   field.dispatchEvent(new InputEvent("beforeinput", { bubbles: true, inputType }))
                 }
-                input(value, caret, { inputType })
+                input(value, { inputType }, caret)
                 if (key) field.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key, isComposing: composing }))
               }
               if (inputType === "historyUndo") {
@@ -833,22 +866,17 @@ describe("BrowserHost", { concurrent: false }, () => {
               }
             }
             yield* tick
-            if (inputType && inputType !== "historyUndo") {
-              assert.deepStrictEqual(selection(field), ["fixed", 1, 4])
-            } else {
-              assert.strictEqual(field.value, "fixed")
-            }
-            edit(field, "fixedx", 6)
-            yield* tick
-            assert.strictEqual(field.value, "fixed")
-            root.send("new")
-            yield* tick
-            assert.strictEqual(field.value, "new")
+            if (inputType !== "historyUndo") assert.deepStrictEqual(selection(field), ["fixed", 1, 4])
+            yield* checkRecovery
           }))
       }
 
       type FieldKind = "email" | "search" | "text" | "textarea"
-      const mountComposingField = Effect.fnUntraced(function*(kind: FieldKind, initial: string) {
+      const mountComposingField = Effect.fnUntraced(function*(
+        kind: FieldKind,
+        initial: string,
+        end = 1
+      ) {
         const Form = Html.component({
           name: "Form",
           model: Schema.String,
@@ -863,25 +891,14 @@ describe("BrowserHost", { concurrent: false }, () => {
         })
         const app = yield* container
         const root = yield* BrowserHost.mountEffect(Form, {}, app)
-        const field = app.querySelector<HTMLInputElement | HTMLTextAreaElement>("input, textarea")!
-        const input = (value: string, options?: InputEventInit, caret?: number) => {
-          field.value = value
-          if (caret !== undefined) field.setSelectionRange(caret, caret)
-          const event = options === undefined
-            ? new Event("input", { bubbles: true })
-            : new InputEvent("input", { bubbles: true, ...options })
-          // happy-dom turns null input data into an empty string, which represents an empty replacement.
-          if (options?.data === null) Object.defineProperty(event, "data", { value: null })
-          field.dispatchEvent(event)
-        }
-        field.focus()
-        return { root, field, input }
+        const field = app.querySelector<TextField>("input, textarea")!
+        startComposition(field, 1, end)
+        return { root, field, input: inputFor(field) }
       })
 
       it.effect("a controlled email accepts model updates after replacing a composition with trimmed whitespace", () =>
         Effect.gen(function*() {
           const { field, input, root } = yield* mountComposingField("email", "")
-          field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }))
           // Chromium trims the value but keeps the trailing space in the input data.
           input("ka", { isComposing: true, inputType: "insertCompositionText", data: "ka " })
           yield* tick
@@ -902,8 +919,6 @@ describe("BrowserHost", { concurrent: false }, () => {
         it.effect(`a controlled ${kind} accepts model updates after cutting the remaining composing text`, () =>
           Effect.gen(function*() {
             const { field, input, root } = yield* mountComposingField(kind, "anna@example.com")
-            if (kind !== "email") field.setSelectionRange(1, 1)
-            field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }))
             if (kind === "email") {
               // Insert n before nn, then cut the first two letters. Email exposes no selection.
               input("annna@example.com", { isComposing: true, inputType: "insertCompositionText", data: "n" })
@@ -928,8 +943,6 @@ describe("BrowserHost", { concurrent: false }, () => {
         it.effect(`a ${kind} field defers model updates until empty replacements remove all composing text`, () =>
           Effect.gen(function*() {
             const { field, input, root } = yield* mountComposingField(kind, "fixed")
-            field.setSelectionRange(1, 1)
-            field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }))
             input("fkaixed", { isComposing: true, inputType: "insertCompositionText", data: "ka" }, 3)
             yield* tick
             // Chromium's execCommand("insertText", false, "") skips beforeinput.
@@ -939,7 +952,7 @@ describe("BrowserHost", { concurrent: false }, () => {
             yield* tick
             root.send("pending")
             yield* tick
-            assert.deepStrictEqual([field.value, field.selectionStart, field.selectionEnd], ["fkixed", 2, 2])
+            assert.deepStrictEqual(selection(field), ["fkixed", 2, 2])
             field.setSelectionRange(1, 2)
             input("fixed", remove, 1)
             yield* tick
@@ -951,8 +964,6 @@ describe("BrowserHost", { concurrent: false }, () => {
         it.effect(`a controlled ${kind} keeps the composition through forward deletes until Cut`, () =>
           Effect.gen(function*() {
             const { field, input, root } = yield* mountComposingField(kind, "fixed")
-            field.setSelectionRange(1, 1)
-            field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }))
             const composing = { inputType: "insertCompositionText", isComposing: true, data: null }
             input("fkixed", { ...composing, data: "k" }, 2)
             yield* tick
@@ -961,7 +972,7 @@ describe("BrowserHost", { concurrent: false }, () => {
             input("fked", composing, 2)
             root.send("pending")
             yield* tick
-            assert.deepStrictEqual([field.value, field.selectionStart, field.selectionEnd], ["fked", 2, 2])
+            assert.deepStrictEqual(selection(field), ["fked", 2, 2])
             input("fed", { inputType: "deleteByCut" }, 1)
             yield* tick
             root.send("new")
@@ -986,9 +997,7 @@ describe("BrowserHost", { concurrent: false }, () => {
       ) {
         it.effect(`a controlled ${kind} accepts model updates after interrupting composition (${action})`, () =>
           Effect.gen(function*() {
-            const { field, input, root } = yield* mountComposingField(kind, "fixed")
-            if (kind !== "email") field.setSelectionRange(1, 4)
-            field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }))
+            const { field, input, root } = yield* mountComposingField(kind, "fixed", 4)
             input("fkad", { isComposing: true, inputType: "insertCompositionText", data: "ka" })
             yield* tick
             // Chromium skips compositionend even though the next IME starts a new composition.
@@ -1008,8 +1017,6 @@ describe("BrowserHost", { concurrent: false }, () => {
       it.effect("a textarea keeps the remaining multiline composition after a partial deletion", () =>
         Effect.gen(function*() {
           const { field, input, root } = yield* mountComposingField("textarea", "fixed")
-          field.setSelectionRange(1, 1)
-          field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }))
           // Chromium splits the data across three events, each showing the full value.
           for (const data of ["ka", null, "b"]) {
             input("fka\nbixed", { inputType: "insertCompositionText", isComposing: true, data }, 5)
@@ -1036,8 +1043,6 @@ describe("BrowserHost", { concurrent: false }, () => {
         it.effect(`a controlled textarea accepts model updates after replacing composing text with ${replacement}`, () =>
           Effect.gen(function*() {
             const { field, input, root } = yield* mountComposingField("textarea", "fixed")
-            field.setSelectionRange(1, 1)
-            field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }))
             input("fkaixed", { isComposing: true, inputType: "insertCompositionText", data: "ka" }, 3)
             yield* tick
             field.setSelectionRange(1, 3)

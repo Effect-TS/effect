@@ -81,7 +81,7 @@ export const isEditable = (target: EventTarget | null): boolean => {
   return element?.isContentEditable === true
 }
 
-const selectionOf = (target: EventTarget | null) => {
+export const selectionOf = (target: EventTarget | null) => {
   const field = target as HTMLInputElement | null
   const tag = (field as globalThis.Element | null)?.localName
   if (tag !== "input" && tag !== "textarea") return noSelection
