@@ -195,6 +195,21 @@
           "file": "suites/ui/fixtures/nested-view-count-10.ts"
         }
       ]
+    },
+    {
+      "name": "rpc",
+      "baseline": "suites/rpc/baseline.ts",
+      "thresholds": "suites/rpc/thresholds.json",
+      "fixtures": [
+        {
+          "name": "to-layer-count-400",
+          "file": "suites/rpc/fixtures/to-layer-count-400.ts"
+        },
+        {
+          "name": "to-layer-middleware-count-400",
+          "file": "suites/rpc/fixtures/to-layer-middleware-count-400.ts"
+        }
+      ]
     }
   ]
 }
