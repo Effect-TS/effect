@@ -1189,6 +1189,83 @@ export const layerHttp = <Rpcs extends Rpc.Any>(options: {
   )
 
 /**
+ * Creates the handlers layer for a group served through an `HttpRouter`,
+ * letting handlers read the services the router provides to a route.
+ *
+ * **When to use**
+ *
+ * Use with `layerHttp` when a handler needs more of the HTTP request than
+ * the headers passed to every handler, such as its URL, remote address, path
+ * parameters or search parameters.
+ *
+ * **Details**
+ *
+ * Accepts the same handlers as `RpcGroup.toLayer` and builds the same layer.
+ * The services in `HttpRouter.Provided` read inside a handler, such as
+ * `HttpServerRequest`, `HttpRouter.RouteContext` and
+ * `HttpServerRequest.ParsedSearchParams`, become request-level requirements,
+ * which `HttpRouter.serve` and `HttpRouter.toWebHandler` satisfy. Other
+ * services used by the handlers, and every service used while building them,
+ * remain requirements of the layer.
+ *
+ * With the `"http"` protocol the request is the one that carried the RPC.
+ * With WebSockets it is the request that opened the connection.
+ *
+ * **Gotchas**
+ *
+ * The handlers only receive these services from an RPC server that registers
+ * its route on the `HttpRouter`. A client that calls them in process, such as
+ * `RpcTest.makeClient`, type checks inside a router app but the handlers
+ * fail with a missing service.
+ *
+ * **Example** (Reading the current request in a handler)
+ *
+ * ```ts
+ * import { Effect, Layer, Schema } from "effect"
+ * import { HttpRouter, HttpServerRequest } from "effect/http"
+ * import { Rpc, RpcGroup, RpcSerialization, RpcServer } from "effect/rpc"
+ *
+ * class Rpcs extends RpcGroup.make(
+ *   Rpc.make("RequestUrl", { success: Schema.String })
+ * ) {}
+ *
+ * const Handlers = RpcServer.layerHandlersHttp(Rpcs, {
+ *   RequestUrl: () =>
+ *     Effect.map(HttpServerRequest.HttpServerRequest, (request) => request.url)
+ * })
+ *
+ * const App = RpcServer.layerHttp({ group: Rpcs, path: "/rpc", protocol: "http" }).pipe(
+ *   Layer.provide(Handlers),
+ *   Layer.provide(RpcSerialization.layerJson)
+ * )
+ *
+ * export const { handler } = HttpRouter.toWebHandler(App)
+ * ```
+ *
+ * @see {@link layerHttp} for the server these handlers are provided to
+ * @stability unstable
+ * @category layers
+ * @since 4.3.0
+ */
+export const layerHandlersHttp = <
+  Rpcs extends Rpc.Any,
+  Handlers extends RpcGroup.HandlersFrom<Rpcs>,
+  EX = never,
+  RX = never
+>(
+  group: RpcGroup.RpcGroup<Rpcs>,
+  build: Handlers | Effect.Effect<Handlers, EX, RX>
+): Layer.Layer<
+  Rpc.ToHandler<Rpcs>,
+  EX,
+  Exclude<RX, Scope.Scope> | HttpHandlerServices<RpcGroup.HandlersServices<Rpcs, Handlers>>
+> => group.toLayer(build) as any
+
+type HttpHandlerServices<R> =
+  | Exclude<R, HttpRouter.Provided>
+  | HttpRouter.Request.From<"Requires", Extract<R, HttpRouter.Provided>>
+
+/**
  * Defines the service interface for an RPC server transport, responsible for receiving
  * encoded client messages, sending encoded responses, tracking clients, and
  * declaring transport capabilities.
