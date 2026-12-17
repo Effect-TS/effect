@@ -1303,8 +1303,7 @@ describe("RpcServer", () => {
       const Handlers = Rpcs.toLayer({
         UserAgent: () => Effect.map(HttpServerRequest.HttpServerRequest, (request) => request.headers["user-agent"])
       })
-      const Server = RpcServer.layerHttp({ group: Rpcs, path: "/rpc", protocol: "http" }).pipe(
-        Layer.provide(Handlers),
+      const Server = RpcServer.layerHttp({ group: Rpcs, path: "/rpc", protocol: "http", handlers: Handlers }).pipe(
         Layer.provide(RpcSerialization.layerJson)
       )
       const { dispose, handler } = HttpRouter.toWebHandler(Server)

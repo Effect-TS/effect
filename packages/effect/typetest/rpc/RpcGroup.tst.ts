@@ -1,7 +1,5 @@
 import type { Cause, Queue, Stream } from "effect"
 import { Context, Deferred, Effect, Schema } from "effect"
-import type * as HttpRouter from "effect/http/HttpRouter"
-import * as HttpServerRequest from "effect/http/HttpServerRequest"
 import type * as Layer from "effect/Layer"
 import * as Rpc from "effect/rpc/Rpc"
 import * as RpcGroup from "effect/rpc/RpcGroup"
@@ -73,26 +71,6 @@ describe("RpcGroup", () => {
       false
 
     expect<HasExpectedServices>().type.toBe<true>()
-  })
-
-  it("toLayer requires HttpServerRequest read by handlers from the HTTP router", () => {
-    const layer = Group.toLayer({
-      GetUser: () => Effect.map(HttpServerRequest.HttpServerRequest, (request) => request.url),
-      UpdateUser: () => Db.use((db) => Effect.succeed(db.value))
-    })
-
-    expect<Layer.Services<typeof layer>>().type.toBe<
-      Db | HttpRouter.Request<"Requires", HttpServerRequest.HttpServerRequest>
-    >()
-  })
-
-  it("toLayer requires HttpServerRequest read during construction as a service", () => {
-    const layer = Group.toLayer(Effect.map(HttpServerRequest.HttpServerRequest, (request) => ({
-      GetUser: () => Effect.succeed(request.url),
-      UpdateUser: () => Effect.succeed(request.url)
-    })))
-
-    expect<Layer.Services<typeof layer>>().type.toBe<HttpServerRequest.HttpServerRequest>()
   })
 
   it("omit removes an rpc", () => {

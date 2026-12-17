@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Allow `RpcGroup.toLayer` handlers that read `HttpServerRequest` to be served with `RpcServer.layerHttp` through `HttpRouter.serve` or `HttpRouter.toWebHandler`.
+Add a `handlers` option to `RpcServer.layerHttp` so handlers that read `HttpServerRequest` can be served with `HttpRouter.serve` or `HttpRouter.toWebHandler`.
