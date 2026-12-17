@@ -6196,6 +6196,9 @@ export const noopSpan = (options: {
   readonly name: string
   readonly parent: Option.Option<Tracer.AnySpan>
   readonly annotations: Context.Context<never>
+  readonly traceId?: string
+  readonly spanId?: string
+  readonly sampled?: boolean
 }): Tracer.Span => Object.assign(Object.create(NoopSpanProto), options)
 
 /** @internal */
@@ -6212,25 +6215,26 @@ export const makeSpanUnsafe = <XA, XE>(
   name: string,
   options: Tracer.SpanOptionsNoTrace | undefined
 ) => {
-  const disabled = !fiber.cache.tracerEnabled ||
+  const disablePropagation = !fiber.cache.tracerEnabled ||
     (options?.annotations !== undefined && Context.get(options.annotations, Tracer.DisablePropagation))
   // Explicit sampling bypasses the threshold.
-  const filtered = !disabled && options?.sampled === undefined &&
+  const filtered = !disablePropagation && options?.sampled === undefined &&
     isLogLevelGreaterThan(
       fiber.getRef(Tracer.MinimumTraceLevel),
       options?.level ?? fiber.getRef(Tracer.CurrentTraceLevel)
     )
-  // A filtered span is skipped like a propagation-disabled span, so its
-  // descendants attach to the nearest ancestor. A filtered root span stays an
-  // unsampled trace boundary.
-  const disablePropagation = disabled || (filtered && options?.root !== true)
   const parent = options?.parent === undefined && options?.root
     ? Option.none<Tracer.AnySpan>()
     : filterDisablePropagation(options?.parent ?? fiber.cache.span)
 
+  // A filtered span below another span can be skipped like a
+  // propagation-disabled span. A filtered root stays an unsampled trace boundary.
+  const skipped = filtered && options?.root !== true && Option.isSome(parent) &&
+    fiber.getRef(Tracer.SkipFilteredSpans)
+
   let span: Tracer.Span
 
-  if (disablePropagation) {
+  if (disablePropagation || skipped) {
     span = noopSpan({
       name,
       parent,
@@ -6238,7 +6242,13 @@ export const makeSpanUnsafe = <XA, XE>(
         options?.annotations ?? Context.empty(),
         Tracer.DisablePropagation,
         true
-      )
+      ),
+      // A skipped span carries the trace context of its nearest ancestor, so
+      // anything that captures it, such as links or persisted workflow
+      // context, refers to that ancestor.
+      ...(skipped ?
+        { traceId: parent.value.traceId, spanId: parent.value.spanId, sampled: parent.value.sampled } :
+        undefined)
     })
   } else {
     // The cache stores only explicit tracer overrides; absent references use the default.
@@ -6262,7 +6272,7 @@ export const makeSpanUnsafe = <XA, XE>(
       startTime: timingEnabled ? clock.currentTimeNanosUnsafe() : bigint0,
       kind: options?.kind ?? "internal",
       root: options?.root ?? false,
-      sampled: options?.sampled ?? (!filtered && (Option.isNone(parent) || parent.value.sampled))
+      sampled: !filtered && (options?.sampled ?? (Option.isNone(parent) || parent.value.sampled))
     })
 
     for (const key in annotationsFromEnv) {

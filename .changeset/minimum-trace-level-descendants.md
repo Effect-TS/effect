@@ -3,4 +3,4 @@
 "@effect/opentelemetry": patch
 ---
 
-Spans filtered by `Tracer.MinimumTraceLevel` no longer unsample their descendants. They are skipped like `Tracer.DisablePropagation` spans, so nested spans, log correlation and outgoing HTTP and RPC trace context attach to the nearest ancestor. Use `sampled: false` to drop a span together with its descendants. A filtered span created with `root: true` still keeps its descendants unsampled.
+Add `Tracer.SkipFilteredSpans`. When enabled, a span filtered by `Tracer.MinimumTraceLevel` below another span is skipped, so nested spans, log correlation, span links and outgoing HTTP, RPC and workflow trace context use its nearest ancestor instead of becoming unsampled. Propagation-disabled spans are now also skipped when passed as an explicit `parent` or when an RPC call creates no client span, and OpenTelemetry logs correlate with the nearest propagating ancestor.

@@ -1762,7 +1762,8 @@ describe("RpcClient", () => {
       Effect.gen(function*() {
         const root = yield* Effect.currentSpan
         const parent = yield* sentParent(SpanGroup).pipe(
-          Effect.provideService(Tracer.MinimumTraceLevel, "Warn")
+          Effect.provideService(Tracer.MinimumTraceLevel, "Warn"),
+          Effect.provideService(Tracer.SkipFilteredSpans, true)
         )
 
         assert.deepStrictEqual(parent, { spanId: root.spanId, sampled: true })

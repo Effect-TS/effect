@@ -219,7 +219,7 @@ describe("Logger", () => {
       }).pipe(Effect.provide(TracingLayer))
     })
 
-    it.effect("correlates a log in a filtered span with its ancestor", () => {
+    it.effect("correlates a log in a skipped filtered span with its ancestor", () => {
       const logExporter = new InMemoryLogRecordExporter()
       return Effect.gen(function*() {
         const parent = yield* Effect.currentSpan.pipe(
@@ -232,7 +232,8 @@ describe("Logger", () => {
         assert.strictEqual(log.spanContext?.traceFlags, OtelApi.TraceFlags.SAMPLED)
       }).pipe(
         Effect.provide(makeTestLayer(logExporter)),
-        Effect.provideService(Tracer.MinimumTraceLevel, "Info")
+        Effect.provideService(Tracer.MinimumTraceLevel, "Info"),
+        Effect.provideService(Tracer.SkipFilteredSpans, true)
       )
     })
 

@@ -434,14 +434,11 @@ describe("HttpMiddleware", () => {
             return serverSpan
           }
         })
-        const request = HttpServerRequest.fromWeb(
-          new Request("http://localhost:3000/unsampled", {
-            headers: { traceparent: `00-${"1".repeat(32)}-${"2".repeat(16)}-00` }
-          })
-        )
+        const request = HttpServerRequest.fromWeb(new Request("http://localhost:3000/unsampled"))
 
         yield* HttpMiddleware.tracer(Effect.succeed(HttpServerResponse.empty({ status: 204 }))).pipe(
           Effect.provideService(HttpServerRequest.HttpServerRequest, request),
+          Effect.provideService(Tracer.MinimumTraceLevel, "Fatal"),
           Effect.provideService(Tracer.Tracer, tracer)
         )
         yield* Effect.yieldNow
