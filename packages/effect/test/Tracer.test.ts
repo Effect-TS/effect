@@ -221,14 +221,22 @@ describe("Tracer", () => {
               return HttpClientResponse.fromWeb(request, new Response(null, { status: 204 }))
             })
           )
-          const root = yield* Effect.currentSpan
+          const filteredGet = client.get("https://example.com").pipe(
+            Effect.provideService(Tracer.CurrentTraceLevel, "Debug")
+          )
 
-          yield* client.get("https://example.com").pipe(Effect.withSpan("filtered", { level: "Debug" }))
-          yield* client.get("https://example.com").pipe(Effect.provideService(Tracer.CurrentTraceLevel, "Debug"))
+          const root = yield* Effect.gen(function*() {
+            yield* client.get("https://example.com").pipe(Effect.withSpan("filtered", { level: "Debug" }))
+            yield* filteredGet
+            return yield* Effect.currentSpan
+          }).pipe(Effect.withSpan("root"))
+          yield* filteredGet
 
           assert.match(traceparents[0]!, new RegExp(`^00-${root.traceId}-[0-9a-f]{16}-01$`))
           strictEqual(traceparents[1], `00-${root.traceId}-${root.spanId}-01`)
-        }).pipe(Effect.withSpan("root"), skipFilteredSpans))
+          // Without an ancestor, a filtered client span sends no trace context.
+          strictEqual(traceparents[2], undefined)
+        }).pipe(skipFilteredSpans))
     })
 
     it.effect("should not set the parent span when none exists", () =>

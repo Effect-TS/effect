@@ -15,6 +15,8 @@ import * as Cause from "effect/Cause"
 import * as EffectContext from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
+import * as HttpClient from "effect/http/HttpClient"
+import * as HttpClientResponse from "effect/http/HttpClientResponse"
 import * as HttpRouter from "effect/http/HttpRouter"
 import * as HttpServerResponse from "effect/http/HttpServerResponse"
 import * as Layer from "effect/Layer"
@@ -217,30 +219,51 @@ describe("Tracer", () => {
         ).pipe(Effect.withSpan("outer"))
       }).pipe(Effect.provide(TracingLayer)))
 
-    it.effect("skips filtered spans below an active OpenTelemetry span", () =>
-      Effect.gen(function*() {
-        const services = yield* Effect.context<never>()
-        const tracer = yield* OtelTracer.OtelTracer
-        yield* Effect.promise(() =>
-          tracer.startActiveSpan("otel-parent", async (parent) => {
-            try {
-              const child = await Effect.runPromise(Effect.currentSpan.pipe(
-                Effect.withSpan("child"),
-                Effect.withSpan("filtered", { level: "Debug" }),
-                Effect.provideService(EffectTracer.MinimumTraceLevel, "Info"),
-                Effect.provideService(EffectTracer.SkipFilteredSpans, true),
-                Effect.provideContext(services)
+    it.effect.each([OtelApi.TraceFlags.SAMPLED, OtelApi.TraceFlags.NONE])(
+      "skips filtered spans below an active OpenTelemetry span with trace flags %s",
+      (traceFlags) =>
+        Effect.gen(function*() {
+          const parent = { traceId: "1".repeat(32), spanId: "2".repeat(16), traceFlags }
+          const sampled = traceFlags === OtelApi.TraceFlags.SAMPLED
+          const traceparents: Array<string | undefined> = []
+          const client = HttpClient.make((request) =>
+            Effect.sync(() => {
+              traceparents.push(request.headers.traceparent)
+              return HttpClientResponse.fromWeb(request, new Response(null, { status: 204 }))
+            })
+          )
+          const services = yield* Effect.context<never>()
+          const { child, filtered } = yield* Effect.promise(() =>
+            OtelApi.context.with(OtelApi.trace.setSpanContext(OtelApi.ROOT_CONTEXT, parent), () =>
+              Effect.runPromise(
+                Effect.gen(function*() {
+                  const filtered = yield* Effect.currentSpan
+                  const child = yield* Effect.currentSpan.pipe(Effect.withSpan("child"))
+                  yield* client.get("https://example.com").pipe(
+                    Effect.provideService(EffectTracer.CurrentTraceLevel, "Debug")
+                  )
+                  return { child, filtered }
+                }).pipe(
+                  Effect.withSpan("filtered", { level: "Debug" }),
+                  Effect.provideContext(services)
+                )
               ))
+          )
+          // Outside the OpenTelemetry context, so the parent must come from the filtered span.
+          const explicit = yield* Effect.currentSpan.pipe(Effect.withSpan("explicit", { parent: filtered }))
 
-              assert.isTrue(child.sampled)
-              assert.strictEqual(child.traceId, parent.spanContext().traceId)
-              assert.strictEqual(Option.getOrThrow(child.parent).spanId, parent.spanContext().spanId)
-            } finally {
-              parent.end()
-            }
-          })
+          for (const span of [child, explicit]) {
+            assert.strictEqual(span.sampled, sampled)
+            assert.strictEqual(span.traceId, parent.traceId)
+            assert.strictEqual(Option.getOrThrow(span.parent).spanId, parent.spanId)
+          }
+          assert.deepStrictEqual(traceparents, [`00-${parent.traceId}-${parent.spanId}-${sampled ? "01" : "00"}`])
+        }).pipe(
+          Effect.provide(TracingLayer),
+          Effect.provideService(EffectTracer.MinimumTraceLevel, "Info"),
+          Effect.provideService(EffectTracer.SkipFilteredSpans, true)
         )
-      }).pipe(Effect.provide(TracingLayer)))
+    )
 
     it.effect("does not inherit an ambient Effect span when re-entering from JavaScript", () =>
       Effect.gen(function*() {

@@ -6243,16 +6243,13 @@ export const makeSpanUnsafe = <XA, XE>(
     let annotations = options?.annotations ?? Context.empty()
     let sampled = options?.sampled
     if (sampled === undefined) {
-      if (Option.isSome(parent) && !parent.value.sampled) {
-        sampled = false
-      } else {
-        sampled = !isLogLevelGreaterThan(fiber.getRef(Tracer.MinimumTraceLevel), level)
-        // Skipped filtered spans pass their children to the nearest ancestor,
-        // which a tracer may resolve later, for example from an active
-        // OpenTelemetry context. An explicit root stays a trace boundary.
-        if (!sampled && options?.root !== true && fiber.getRef(Tracer.SkipFilteredSpans)) {
-          annotations = Context.add(annotations, Tracer.DisablePropagation, true)
-        }
+      const filtered = isLogLevelGreaterThan(fiber.getRef(Tracer.MinimumTraceLevel), level)
+      sampled = !filtered && !(Option.isSome(parent) && !parent.value.sampled)
+      // Skipped filtered spans pass their children to the nearest ancestor,
+      // which a tracer may resolve later, for example from an active
+      // OpenTelemetry context. An explicit root stays a trace boundary.
+      if (filtered && options?.root !== true && fiber.getRef(Tracer.SkipFilteredSpans)) {
+        annotations = Context.add(annotations, Tracer.DisablePropagation, true)
       }
     }
 

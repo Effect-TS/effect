@@ -778,12 +778,12 @@ export const make = (
             )
             const headerFilter = fiber.getRef(TracerHeaderFilter)
             tracing.addHeaderAttributes(span, "request", request.headers, headerFilter, redactedHeaderNames)
-            request = fiber.getRef(TracerPropagationEnabled)
-              ? HttpClientRequest.setHeaders(
-                request,
-                TraceContext.toHeaders(Option.getOrElse(filterDisablePropagation(span), () => span))
-              )
-              : request
+            // A skipped filtered client span propagates its nearest ancestor,
+            // or no trace context when it has none.
+            const propagated = filterDisablePropagation(span)
+            if (fiber.getRef(TracerPropagationEnabled) && Option.isSome(propagated)) {
+              request = HttpClientRequest.setHeaders(request, TraceContext.toHeaders(propagated.value))
+            }
             return Effect.withParentSpan(
               exchange(request, (response) => {
                 span.attribute("http.response.status_code", response.status)

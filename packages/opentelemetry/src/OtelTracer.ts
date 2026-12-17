@@ -574,7 +574,9 @@ const getOtelParent = (
     spanId: otelParent.spanId,
     traceId: otelParent.traceId,
     sampled: isSampled(otelParent.traceFlags),
-    annotations: Context.add(annotations, OtelParentSpanContext, otelParent)
+    // A skipped filtered span disables propagation for itself only, so its
+    // parent must stay visible to descendants and trace propagation.
+    annotations: Context.add(Context.omit(Tracer.DisablePropagation)(annotations), OtelParentSpanContext, otelParent)
   }))
 }
 
