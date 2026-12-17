@@ -1477,7 +1477,8 @@ export function LogLevel(name?: string) {
  *
  * **Details**
  *
- * Shortcut for `Config.schema(Schema.Redacted(Schema.String), name)`.
+ * Shortcut for `Config.schema(Schema.Redacted(Schema.String, options), name)`.
+ * Pass `options.label` to give the resulting `Redacted` value a label.
  *
  * **Example** (Reading a secret)
  *
@@ -1503,8 +1504,10 @@ export function LogLevel(name?: string) {
  * @category constructors
  * @since 2.0.0
  */
-export function Redacted(name?: string) {
-  return schema(Schema.Redacted(Schema.String), name)
+export function Redacted(name?: string, options?: {
+  readonly label?: string | undefined
+}) {
+  return schema(Schema.Redacted(Schema.String, options), name)
 }
 
 /**

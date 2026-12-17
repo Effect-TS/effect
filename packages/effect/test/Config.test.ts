@@ -261,6 +261,17 @@ describe("Config", () => {
       )
     })
 
+    it("redacted applies the label option", async () => {
+      const provider = ConfigProvider.fromUnknown({
+        a: "value"
+      })
+
+      const r = await Config.Redacted("a", { label: "key" }).parse(provider).pipe(Effect.runPromise)
+      assert.strictEqual(r.label, "key")
+      assert.strictEqual(Redacted.value(r), "value")
+      assert.strictEqual(String(r), "<redacted:key>")
+    })
+
     it("url decodes valid URLs and reports absence", async () => {
       const provider = ConfigProvider.fromUnknown({
         a: "https://example.com"
