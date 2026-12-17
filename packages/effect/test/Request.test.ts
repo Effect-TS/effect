@@ -771,6 +771,26 @@ describe("Request", { concurrent: false }, () => {
       )
     }).pipe(Effect.provide(Persistence.layerMemory)))
 
+  it.effect("persisted replays a declared request failure", () =>
+    Effect.gen(function*() {
+      class NotFound extends Schema.TaggedError<NotFound>()("NotFound", {}) {}
+      class GetUser extends Persistable.Class()("GetUser", {
+        primaryKey: () => "user",
+        success: Schema.String,
+        error: NotFound
+      }) {}
+      let calls = 0
+      const resolver = Resolver.fromEffect<GetUser>(() => {
+        calls++
+        return Effect.fail(new NotFound())
+      })
+      const persisted = yield* Resolver.persisted(resolver, { storeId: "users" })
+
+      assert.instanceOf(yield* Effect.flip(Effect.request(new GetUser(), persisted)), NotFound)
+      assert.instanceOf(yield* Effect.flip(Effect.request(new GetUser(), persisted)), NotFound)
+      assert.strictEqual(calls, 1)
+    }).pipe(Effect.provide(Persistence.layerMemory)))
+
   it.effect("persisted stores synchronous resolver failures", () =>
     Effect.gen(function*() {
       class GetValue extends Persistable.Class()("ThrowingValue", {
