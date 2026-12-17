@@ -906,6 +906,13 @@ ESCAPED=\\$SOURCE/$SOURCE
       await assertSuccess(provider, ["ESCAPED"], ConfigProvider.makeValue("$SOURCE/a$&b$'c$`d"))
     })
 
+    it("preserves a literal closing brace after an unbraced variable", async () => {
+      const provider = ConfigProvider.fromDotEnvContents(`PORT=5432\nJSON='{"port":$PORT}'`, {
+        expandVariables: true
+      })
+      await assertSuccess(provider, ["JSON"], ConfigProvider.makeValue(`{"port":5432}`))
+    })
+
     it("expands adjacent braced references", async () => {
       const provider = ConfigProvider.fromDotEnvContents(
         `
