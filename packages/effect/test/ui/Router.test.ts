@@ -2434,7 +2434,6 @@ describe("Router.prefetch", { concurrent: false }, () => {
     const pending = new Map<number, Deferred.Deferred<string, string>>()
     let fetches = 0
     let failedKeyFetches = 0
-    let firstFailurePageRender: string | undefined
     class LoadPerson extends Query.Service<LoadPerson>()("test/AwaitPrefetchPerson", {
       args: { id: Schema.Number },
       success: Schema.String,
@@ -2482,10 +2481,11 @@ describe("Router.prefetch", { concurrent: false }, () => {
           onDefect: () => "defect",
           onSuccess: ({ value }) => value
         })
-        if (h.props.id === 2) firstFailurePageRender ??= text
         return h.el("p", text)
       }
     })
+    const pageGate = gated()
+    const LazyPerson = Component.lazy("LazyHeldPerson", () => pageGate.gate.then(() => PersonPage))
     const Msg = UiSchema.TaggedEnum({
       Requested: { route: HeldRoutes },
       Loaded: { route: HeldRoutes, outcome: Router.PrefetchOutcome }
@@ -2519,7 +2519,10 @@ describe("Router.prefetch", { concurrent: false }, () => {
         model.next !== null && Router.unsettled,
         Router.prefetch(HeldRoutes, {
           Home: () => [],
-          Person: ({ params }) => [Router.page(PersonPage, { id: params.id })]
+          Person: ({ params }) =>
+            params.id === 4
+              ? [Router.page(LazyPerson, { id: 4 }), Router.page(PersonPage, { id: 5 })]
+              : [Router.page(PersonPage, { id: params.id })]
         })
       ],
       view: (h, model) =>
@@ -2544,15 +2547,14 @@ describe("Router.prefetch", { concurrent: false }, () => {
       assert.deepStrictEqual(root.model()?.outcomes, ["ready"])
 
       // The destination renders the prefetched error immediately without retrying.
+      const beforeFailure = root.frames().length
       yield* router.push(HeldRoutes.Person({ params: { id: 2 } }))
       yield* TestHost.settle
       yield* Deferred.fail(pending.get(2)!, "boom")
       yield* TestHost.settle
       assert.deepStrictEqual(root.model()?.outcomes, ["ready", "ready"])
-      assert.deepStrictEqual(
-        { firstRender: firstFailurePageRender, text: root.text(), fetches: failedKeyFetches },
-        { firstRender: "boom", text: "boom", fetches: 1 }
-      )
+      assert.deepStrictEqual(root.frames().slice(beforeFailure), ["boom"])
+      assert.strictEqual(failedKeyFetches, 1)
 
       // Back to a stale route refetches and waits for it.
       yield* TestClock.adjust("5 seconds")
@@ -2565,6 +2567,17 @@ describe("Router.prefetch", { concurrent: false }, () => {
       yield* TestHost.settle
       assert.strictEqual(root.text(), "Person 1 fresh")
       assert.deepStrictEqual(root.model()?.outcomes, ["ready", "ready", "ready"])
+      assert.isUndefined(root.entry(LoadPerson, { id: 2 }))
+
+      // Forward starts a new walk and hands off its own failure.
+      const beforeForward = root.frames().length
+      yield* router.forward
+      yield* TestHost.settle
+      assert.strictEqual(failedKeyFetches, 2)
+      yield* Deferred.fail(pending.get(2)!, "again")
+      yield* TestHost.settle
+      assert.deepStrictEqual(root.frames().slice(beforeForward), ["again"])
+      assert.strictEqual(failedKeyFetches, 2)
 
       // A timeout releases the hold while the prefetch continues.
       yield* router.push(HeldRoutes.Person({ params: { id: 3 } }))
@@ -2572,12 +2585,32 @@ describe("Router.prefetch", { concurrent: false }, () => {
       const beforeTimeout = fetches
       yield* TestClock.adjust("1 second")
       yield* TestHost.settle
-      assert.deepStrictEqual(root.model()?.outcomes, ["ready", "ready", "ready", "timedOut"])
+      assert.deepStrictEqual(root.model()?.outcomes, ["ready", "ready", "ready", "ready", "timedOut"])
       assert.strictEqual(root.text(), "loading")
       yield* Deferred.succeed(pending.get(3)!, "Person 3")
       yield* TestHost.settle
       assert.strictEqual(root.text(), "Person 3")
       assert.strictEqual(fetches, beforeTimeout)
+
+      // The push joins a lazy walk started on intent. Another query keeps the navigation open.
+      yield* router.intent("/people/4")
+      yield* router.push(HeldRoutes.Person({ params: { id: 4 } }))
+      pageGate.release()
+      yield* macrotask
+      yield* TestHost.settle
+      yield* Deferred.fail(pending.get(4)!, "dropped")
+      yield* TestHost.settle
+      assert.strictEqual(root.text(), "Person 3")
+      assert.isTrue(AsyncResult.isFailure(root.entry(LoadPerson, { id: 4 })!.stored))
+
+      // Superseding the navigation releases both the failure and the pending query.
+      yield* router.push(HeldRoutes.Home())
+      yield* TestHost.settle
+      assert.strictEqual(root.text(), "Home")
+      assert.isUndefined(root.entry(LoadPerson, { id: 4 }))
+      yield* Deferred.fail(pending.get(5)!, "late")
+      yield* TestHost.settle
+      assert.isUndefined(root.entry(LoadPerson, { id: 5 }))
     }).pipe(
       Effect.provide(LoadPerson.layer),
       Effect.provide(LoadExtra.layer),

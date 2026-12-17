@@ -778,6 +778,10 @@ export class AwaitPrefetch extends Command.Service<AwaitPrefetch>()(
  * fetches and module loads already in flight. This includes declarations mounted after
  * a push and waits issued after Back or Forward.
  *
+ * If a prefetched query fails with a typed error during a held navigation,
+ * the destination reads that failure on mount without retrying. Once the
+ * navigation settles or is superseded, a later visit can retry the query.
+ *
  * Queries whose arguments depend on loaded data are skipped and add no wait.
  * Removing a declaration ends its wait. Timing out or interrupting the Command
  * leaves prefetches running. The Command uses `"switch"` mode: issuing it again
@@ -2111,6 +2115,7 @@ const build = (
       since: number | undefined
       /** The checks of the declarations the navigation ran, run when it settles. */
       readonly checks: ReadonlyArray<services.PrefetchCheck>
+      readonly navigation: services.PrefetchNavigation
       /** The blocks held when a `patchSearch` ran, checked when it settles. */
       readonly blocks: ReadonlyArray<string>
     } | undefined
@@ -2254,9 +2259,16 @@ const build = (
     let walked:
       | { readonly seq: number; readonly waits: WeakMap<services.Declarer, Effect.Effect<void>> }
       | undefined
+    const releasePrefetch = (navigation: services.PrefetchNavigation) => {
+      const releases = navigation.releases
+      if (releases === undefined) return
+      navigation.releases = undefined
+      for (const release of releases) release()
+    }
     /** Ends the checks of a navigation that won't settle: superseded, or the Router closed. */
     const dropChecks = () => {
       if (pending === undefined) return
+      releasePrefetch(pending.navigation)
       for (const check of pending.checks) check.dropped()
     }
     const listeners = new Set<(location: Location) => void>()
@@ -2398,10 +2410,14 @@ const build = (
       for (const root of roots) root.navigated()
       const runs = next.action === "push" ||
         (next.action === "replace" && !mode.quiet)
+      // A quiet push can run its own declarations while sharing the loud navigation's settlement.
+      const previous = pending
+      const together = previous !== undefined && !previous.quiet && mode.quiet
+      const navigation: services.PrefetchNavigation = together ? previous.navigation : { releases: [] }
       const waits = new WeakMap<services.Declarer, Effect.Effect<void>>()
       const checks = runs
         ? eachDeclarer(next, (declarer, route) => {
-          const check = declarer.run(route, false)
+          const check = declarer.run(route, navigation)
           if (check !== undefined) waits.set(declarer, check.wait)
           return check
         })
@@ -2409,9 +2425,8 @@ const build = (
       if (runs) walked = { seq: next.seq, waits }
       const from = pathnameOf(current.url)
       current = next
-      const previous = pending
       const blocked = [...(previous?.blocks ?? []), ...(mode.blocks ?? [])]
-      if (previous !== undefined && !previous.quiet && mode.quiet) {
+      if (together) {
         // A quiet navigation before a loud one settled stays on the loud one's page: they settle together, loud.
         pending = {
           ...previous,
@@ -2431,6 +2446,7 @@ const build = (
           scroll: mode.scroll,
           since: undefined,
           checks,
+          navigation,
           blocks: blocked
         }
       }
@@ -2746,6 +2762,7 @@ const build = (
         pending = undefined
         restoring = undefined
         for (const each of roots) each.restored()
+        releasePrefetch(done.navigation)
         for (const check of done.checks) check.settled()
         const lost = Array.from(new Set(done.blocks)).filter((key) => !holds.some((hold) => hold.key === key))
         if (lost.length > 0) {
@@ -2838,15 +2855,20 @@ const build = (
           // value are one route. The current route is already mounted.
           const printed = routes.print(found.value.route)
           if (printed === routes.print(current.route)) return
-          eachDeclarer({ route: found.value.route, url: printed }, (declarer, route) => declarer.run(route, true))
+          eachDeclarer({ route: found.value.route, url: printed }, (declarer, route) => declarer.run(route))
         }),
       awaitPrefetch: (route) =>
         Effect.suspend(() => {
           const url = routes.print(route)
           // Reuse the navigation's walk to avoid refetching queries that have already settled.
-          const joined = walked?.seq === current.seq && url === routes.print(current.route) ? walked.waits : undefined
+          const matches = url === routes.print(current.route)
+          const joined = matches && walked?.seq === current.seq ? walked.waits : undefined
+          const navigation = matches ? pending?.navigation : undefined
           return Effect.all(
-            eachDeclarer({ route, url }, (declarer, route) => joined?.get(declarer) ?? declarer.await(route)),
+            eachDeclarer(
+              { route, url },
+              (declarer, route) => joined?.get(declarer) ?? declarer.await(route, navigation)
+            ),
             { discard: true }
           )
         })

@@ -181,6 +181,11 @@ export interface PageState {
   readonly reported: unknown
 }
 
+/** Cleared when the navigation settles or is dropped, including for walks still loading. @internal */
+export interface PrefetchNavigation {
+  releases: Array<() => void> | undefined
+}
+
 /**
  * A mounted instance's `Router.prefetch` declaration, as the router sees it.
  *
@@ -196,14 +201,17 @@ export interface Declarer {
    */
   readonly run: (
     route: { readonly _tag: string },
-    intent: boolean
+    navigation?: PrefetchNavigation | undefined
   ) => PrefetchCheck | undefined
   /**
    * Walks the declaration for `route` without the intent throttle, joining
    * fetches and module loads already in flight. Returns an Effect that completes
    * when its queries and lazy walks settle or the declaration is removed.
    */
-  readonly await: (route: { readonly _tag: string }) => Effect.Effect<void>
+  readonly await: (
+    route: { readonly _tag: string },
+    navigation: PrefetchNavigation | undefined
+  ) => Effect.Effect<void>
 }
 
 /**

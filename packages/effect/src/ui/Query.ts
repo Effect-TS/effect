@@ -3305,13 +3305,15 @@ interface CacheInternals {
   /**
    * Prefetches a stale entry. With `awaited`, returns an Effect that completes
    * the first time the entry has no pending fetch or refetch. Returns `undefined` if
-   * no wait is needed or `awaited` is false.
+   * no wait is needed or `awaited` is false. A navigation releases its
+   * prefetched failures once the destination mounts or the navigation ends.
    */
   readonly prefetch: (
     def: QueryDef,
     args: unknown,
     fetcher: Fetcher,
-    awaited?: boolean | undefined
+    awaited?: boolean | undefined,
+    releases?: Array<() => void> | undefined
   ) => Effect.Effect<void> | undefined
   /**
    * A list's load more. `resume` gets the pages and whether there is more
@@ -4121,7 +4123,7 @@ interface Watcher {
   readonly cause: number | undefined
   /** The hold it registered under, or -1. */
   readonly generation: number
-  /** Registered inside the fetch-free window. */
+  /** Registered inside the hydration window or with a navigation's prefetched failure. */
   readonly windowed: boolean
   /**
    * The bare Failure stored when it registered during a hold, withheld until the hold is released: the watcher
@@ -4238,6 +4240,8 @@ interface Entry {
    * settles or the entry reverts.
    */
   kept: boolean
+  /** Navigation walks retaining a typed failure for the destination's first watch. */
+  navigationPrefetches: number
   idle: Idle | undefined
   /** The interval worked out for the current settle. `undefined`: not worked out yet. */
   interval: { readonly ms: number | undefined } | undefined
@@ -5485,6 +5489,7 @@ const buildCache = (
       restarts: 0,
       heldRestart: false,
       kept: false,
+      navigationPrefetches: 0,
       idle: undefined,
       interval: undefined,
       intervalDue: undefined,
@@ -5609,6 +5614,14 @@ const buildCache = (
   const hasLive = (entry: Entry): boolean => entry.patches.some((patch) => patch.live)
   /** Inside the fetch-free window, a hydrated entry. */
   const inWindow = (entry: Entry): boolean => windowOpen && entry.hydrated
+  const prefetchedFailure = (entry: Entry): boolean =>
+    entry.navigationPrefetches > 0 && entry.result?._tag === "Failure" && !entry.invalidated &&
+    entry.fetch === undefined
+  const dropUnwatchedFailure = (entry: Entry): void => {
+    if (isBareFailure(entry.result) && !settleOnce && !inWindow(entry) && !prefetchedFailure(entry)) {
+      entry.result = undefined
+    }
+  }
   /** The server value, waiting during a fetch or stream reconnection but not a list append. */
   const view = (entry: Entry): AsyncResult.AsyncResult<any, any> => {
     const waiting = entry.fetch !== undefined
@@ -5716,7 +5729,7 @@ const buildCache = (
   // A live patch blocks collection. A patch held after success doesn't. A stream still opening doesn't either.
   const idleEligible = (entry: Entry): boolean =>
     !entry.removed && entry.watchers.size === 0 && entry.waiters.size === 0 &&
-    entry.moreWaiters.size === 0 &&
+    entry.moreWaiters.size === 0 && !prefetchedFailure(entry) &&
     (entry.fetch === undefined || entry.def.live !== undefined) &&
     !hasLive(entry)
   const idleTtl = (entry: Entry): number => entry.def.idleMs ?? defaultIdleMs
@@ -6050,10 +6063,7 @@ const buildCache = (
     confirmHeld(entry)
     scheduleInterval(entry)
   }
-  /**
-   * Stores a fetch's Fails over the entry's last Success, and returns whether it did. An unwatched entry never
-   * holds a Failure with no previous Success, except on the server, so that one isn't stored.
-   */
+  /** An unwatched entry only keeps a bare Failure for the server or a pending navigation. */
   const storeFailure = (entry: Entry, cause: Cause.Cause<any>): boolean => {
     const previous = entry.result
     const previousSuccess = previous === undefined
@@ -6062,7 +6072,7 @@ const buildCache = (
       ? Option.some(previous)
       : previous.previousSuccess
     if (
-      entry.watchers.size === 0 && !settleOnce && Option.isNone(previousSuccess)
+      entry.watchers.size === 0 && entry.navigationPrefetches === 0 && !settleOnce && Option.isNone(previousSuccess)
     ) return false
     store(entry, AsyncResult.failure(cause, { previousSuccess }))
     return true
@@ -6300,15 +6310,14 @@ const buildCache = (
     const entry = ensureEntry(register(def), args)
     const build = buildOf(fetcher)
     const first = entry.watchers.size === 0
-    const windowed = inWindow(entry)
+    const windowed = inWindow(entry) || prefetchedFailure(entry)
     if (holds > 0) {
       // Decided at release. The window is read now, as the decision would have been.
       held.add(entry)
       // It takes over any fetch abandoned in this hold.
       abandoned.delete(entry)
     } else if (first && isStale(entry) && !windowed) {
-      // Only the zero-to-one transition is a fetch trigger: a joining watcher never refetches. Inside the
-      // fetch-free window a hydrated entry isn't fetched.
+      // Only the zero-to-one transition is a fetch trigger: a joining watcher never refetches.
       ensureFetch(entry, "watch", build, undefined, watchOptions?.watcher)
     }
     const patched = watchOptions?.patched === true
@@ -6358,9 +6367,7 @@ const buildCache = (
         if (entry.watchers.size > 0) return
         stopInterval(entry)
         entry.moreError = undefined
-        if (isBareFailure(entry.result) && !settleOnce && !inWindow(entry)) {
-          entry.result = undefined
-        }
+        dropUnwatchedFailure(entry)
         if (abandon === true) {
           // Deferred to release, so a watcher registering before then takes the fetch over.
           if (holds > 0) abandoned.add(entry)
@@ -6595,7 +6602,7 @@ const buildCache = (
       return getStored(entry, build)
     })
 
-  const prefetch: CacheInternals["prefetch"] = (def, args, fetcher, awaited) => {
+  const prefetch: CacheInternals["prefetch"] = (def, args, fetcher, awaited, releases) => {
     if (disposed) return undefined
     const entry = ensureEntry(register(def), args)
     // Nothing under a live patch.
@@ -6608,6 +6615,16 @@ const buildCache = (
     ) {
       resetIdle(entry)
       return undefined
+    }
+    if (releases !== undefined) {
+      entry.navigationPrefetches++
+      releases.push(() => {
+        entry.navigationPrefetches--
+        if (entry.navigationPrefetches > 0 || entry.removed || entry.watchers.size > 0) return
+        if (entry.result?._tag !== "Failure") return
+        dropUnwatchedFailure(entry)
+        afterQuiet(entry)
+      })
     }
     if (entry.fetch !== undefined) entry.kept = true
     // A stream query's idle deadline runs while its stream opens, so it counts from the latest request.
