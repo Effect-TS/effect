@@ -563,6 +563,45 @@ describe("BrowserRouter", { concurrent: false }, () => {
         .toEqual([Message.ChangedRoute({ route: homeRoute })])
     }).pipe(Effect.scoped))
 
+  it.effect("an opted-out search update keeps the pending scroll destination", () =>
+    Effect.gen(function*() {
+      const { router } = yield* start("/")
+      const bottom = yield* container
+      bottom.id = "bottom"
+      bottom.scrollIntoView = () => window.scrollTo(0, 777)
+      window.scrollTo(0, 420)
+      yield* router.navigate("/search?q=a")
+      yield* router.navigate("/search?q=b#bottom", { scroll: false })
+      yield* tick
+      assert.strictEqual(window.location.hash, "#bottom")
+      assert.strictEqual(window.scrollY, 0)
+
+      yield* router.navigate("/search?q=c#bottom")
+      yield* router.navigate("/search?q=d", { replace: true, scroll: false })
+      yield* tick
+      assert.strictEqual(window.location.hash, "")
+      assert.strictEqual(window.scrollY, 777)
+    }))
+
+  for (const [from, replace] of [["/", true], ["/", false], ["/search?q=c", true]] as const) {
+    it.effect(`a search ${replace ? "replace" : "push"} with scroll disabled preserves Back from ${from}`, () =>
+      Effect.gen(function*() {
+        const { router } = yield* start("/search?q=a")
+        const state = window.history.state
+        window.scrollTo(0, 420)
+        yield* router.navigate(from)
+        yield* tick
+        // Deliver the pop and the search change in the same turn, before the root flushes.
+        window.history.replaceState(state, "", "/search?q=a")
+        window.dispatchEvent(new PopStateEvent("popstate", { state }))
+        assert.strictEqual(window.scrollY, 0)
+        yield* router.navigate("/search?q=b", { replace, scroll: false })
+        yield* tick
+        assert.strictEqual(window.location.search, "?q=b")
+        assert.strictEqual(window.scrollY, 420)
+      }))
+  }
+
   it.effect("a hash push with scroll disabled leaves the pending page scroll intact", () =>
     Effect.gen(function*() {
       const { router } = yield* start("/")

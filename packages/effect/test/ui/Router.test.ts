@@ -1751,6 +1751,22 @@ describe("Router.patchSearch", { concurrent: false }, () => {
     )
   })
 
+  it("keeps the explicit destination when navigation options also contain a route", () => {
+    const navigation = Router.navigable(Routes)
+    const options = { route: Routes.Home(), scroll: false }
+    const route = Routes.Search()
+    for (
+      const command of [
+        Router.push(Routes, route, options),
+        Router.replace(Routes, route, options),
+        navigation.Search.push(undefined, options),
+        navigation.Search.replace(undefined, options)
+      ]
+    ) {
+      assert.deepStrictEqual(command.args, { route, scroll: false })
+    }
+  })
+
   it.effect("honors scroll options independently of whether a navigation is quiet", () => {
     const { layer, settled } = searchSetup("/")
     return run(

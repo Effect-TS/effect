@@ -309,10 +309,10 @@ const make = (
     const positions = new Map<string, Position>()
     /** The positions in `sessionStorage` when this document loaded. */
     const stored = scroll ? readSaved() : new Map<string, Position>()
-    const savedPosition = (): Position | undefined => {
-      const key = keyOf(history.state)
-      return key === undefined ? undefined : positions.get(key) ?? stored.get(key)
-    }
+    const savedPosition = (key = keyOf(history.state)): Position | undefined =>
+      key === undefined ? undefined : positions.get(key) ?? stored.get(key)
+    /** A push can change the current key before a pending Back or Forward restores its entry. */
+    let pendingPopKey: string | undefined
     /** The current entry's key, which `history.state` no longer holds once back or forward has left it. */
     let activeKey: string | undefined
     /** Tracks the current entry's key, giving one to an entry written without, as by an earlier version. */
@@ -332,7 +332,7 @@ const make = (
       reloading.abort()
     }
     const save = () => {
-      if (activeKey === undefined) return
+      if (activeKey === undefined || activeKey === pendingPopKey) return
       positions.delete(activeKey)
       // A position not restored yet is still the entry's.
       positions.set(activeKey, reloaded ?? { x: window.scrollX, y: window.scrollY })
@@ -469,6 +469,9 @@ const make = (
 
     const onSettled = (settled: Router.Settled) => {
       const { action, hash } = settled.location
+      const destination = settled.scrollLocation ?? settled.location
+      const popped = destination.action === "pop" ? savedPosition(pendingPopKey) : undefined
+      pendingPopKey = undefined
       const restored = reloaded
       dropReloaded()
       if (action === "initial") {
@@ -480,7 +483,7 @@ const make = (
       if (settled.quiet) {
         // Within the page: no announcement and no focus move, and scroll only for a pop or when asked.
         if (scroll && settled.scroll) {
-          restoreScroll(action === "pop" ? savedPosition() : undefined)
+          restoreScroll(popped)
         } else if (restored !== undefined) restoreScroll(restored)
         return
       }
@@ -493,8 +496,8 @@ const make = (
         ? target(hash)
         : null
       if (scroll && settled.scroll) {
-        if (action === "pop") restoreScroll(savedPosition())
-        else scrollTo(inFragment ? "" : hash)
+        if (destination.action === "pop") restoreScroll(popped)
+        else scrollTo(inFragment ? "" : destination.hash)
       }
       if (focus) {
         if (autofocus !== null) focusOn(autofocus)
@@ -607,6 +610,7 @@ const make = (
       onHash: (hash, action) => {
         stopPending()
         if (!scroll) return
+        if (popping) pendingPopKey = undefined
         const saved = action === "pop" ? savedPosition() : undefined
         if (saved !== undefined) restoreScroll(saved)
         else scrollTo(hash)
@@ -616,6 +620,7 @@ const make = (
         stopRestoring()
         if (!scroll) return
         save()
+        if (popping) pendingPopKey = keyOf(history.state)
         dropReloaded()
       },
       onBlocked

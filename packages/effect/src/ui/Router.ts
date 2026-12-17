@@ -355,6 +355,9 @@ const RouteValue = Schema.declare(
 
 type ScrollOptions = { readonly scroll?: boolean | undefined }
 
+const navigationArgs = (route: Routes["Type"], { scroll }: ScrollOptions = {}) =>
+  scroll === undefined ? { route } : { route, scroll }
+
 const pushHandler = (router: Router): Context.Service.Shape<typeof Push> => ({ route, scroll }) =>
   router.push(route, { scroll })
 
@@ -421,7 +424,7 @@ export const push = <U extends Routes>(
   _routes: U,
   route: U["Type"],
   options?: ScrollOptions
-): Command.Issued<Outcome, Push, Outcome, "Effect"> => Push.make({ route, ...options })
+): Command.Issued<Outcome, Push, Outcome, "Effect"> => Push.make(navigationArgs(route, options))
 
 /**
  * Replaces the current history entry with a route value of the given union.
@@ -447,7 +450,7 @@ export const replace = <U extends Routes>(
   _routes: U,
   route: U["Type"],
   options?: ScrollOptions
-): Command.Issued<Outcome, Replace, Outcome, "Effect"> => Replace.make({ route, ...options })
+): Command.Issued<Outcome, Replace, Outcome, "Effect"> => Replace.make(navigationArgs(route, options))
 
 /**
  * A route union whose constructors, and those of its subsets, also have
@@ -533,8 +536,8 @@ export const navigable = <Routes extends Record<string, Route.Any>>(
     const make = (routes as any)[tag]
     members[tag] = {
       value: Object.assign((args?: object) => make(args), make, {
-        push: (args?: object, options?: ScrollOptions) => Push.make({ route: make(args), ...options }),
-        replace: (args?: object, options?: ScrollOptions) => Replace.make({ route: make(args), ...options })
+        push: (args?: object, options?: ScrollOptions) => Push.make(navigationArgs(make(args), options)),
+        replace: (args?: object, options?: ScrollOptions) => Replace.make(navigationArgs(make(args), options))
       })
     }
   }
@@ -1739,8 +1742,8 @@ export interface History {
  *
  * A push to the same page, such as a `?page=2` link or a GET form, is loud.
  * A quiet navigation that supersedes a loud one settles loud, under its
- * own `location.seq`. When a push or replace stays on the page of a pending
- * loud navigation, the host scrolls if either navigation requests it.
+ * own `location.seq`. An in-page update that requests no scroll preserves
+ * the scroll destination of a pending loud navigation or history traversal.
  *
  * **Example** (Logging settled page loads and navigations)
  *
@@ -1780,6 +1783,8 @@ export interface Settled {
    * and forward request restoration.
    */
   readonly scroll: boolean
+  /** The location that requested scrolling, which can precede an in-page update that preserved it. */
+  readonly scrollLocation?: Location | undefined
 }
 
 /**
@@ -2136,7 +2141,7 @@ const build = (
       readonly from: string
       readonly index: number
       readonly quiet: boolean
-      readonly scroll: boolean
+      readonly scroll: Location | undefined
       since: number | undefined
       /** The checks of the declarations the navigation ran, run when it settles. */
       readonly checks: ReadonlyArray<services.PrefetchCheck>
@@ -2438,7 +2443,13 @@ const build = (
       if (runs) walked = { seq: next.seq, waits }
       const from = pathnameOf(current.url)
       const previous = pending
-      const scroll = mode.scroll || (previous?.scroll === true && !previous.quiet && samePage(next.route, next.url))
+      // An in-page opt-out keeps the pending page's scroll target, including its hash or history entry.
+      const scroll = mode.scroll
+        ? next
+        : previous?.scroll !== undefined && (!previous.quiet || previous.scroll.action === "pop") &&
+            samePage(next.route, next.url)
+        ? previous.scroll
+        : undefined
       current = next
       const blocked = [...(previous?.blocks ?? []), ...(mode.blocks ?? [])]
       if (previous !== undefined && !previous.quiet && mode.quiet) {
@@ -2797,7 +2808,8 @@ const build = (
           container: root.container,
           title: info.title,
           quiet: done.quiet,
-          scroll: done.scroll
+          scroll: done.scroll !== undefined,
+          scrollLocation: done.scroll
         })
       }
     }
