@@ -2211,6 +2211,35 @@ describe("BrowserHost", { concurrent: false }, () => {
         expect(root.model()).toEqual([true, false, true])
       }).pipe(Effect.scoped))
 
+    it.effect("pointer handlers can read the related target without spreading it into a message", () =>
+      Effect.gen(function*() {
+        const seen: Array<Html.PointerPayload> = []
+        const record = (payload: Html.PointerPayload) => {
+          seen.push(payload)
+          return undefined
+        }
+        const Hover = Html.component({
+          name: "Hover",
+          model: Schema.Null,
+          message: Schema.Never
+        }).make({
+          init: () => null,
+          update: ($) => $.model,
+          view: (h) => h.button.on("pointerenter", record).on("pointerleave", record).children("Hover")
+        })
+        const app = yield* container
+        yield* BrowserHost.mountEffect(Hover, {}, app)
+        const button = app.querySelector("button")!
+        for (const type of ["pointerenter", "pointerleave"]) {
+          button.dispatchEvent(new PointerEvent(type, { relatedTarget: app }))
+        }
+        assert.lengthOf(seen, 2)
+        for (const payload of seen) {
+          assert.strictEqual(payload.relatedTarget, app)
+          assert.isFalse("relatedTarget" in { ...payload })
+        }
+      }))
+
     it.effect("payloads are plain data", () =>
       Effect.gen(function*() {
         const app = yield* container

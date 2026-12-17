@@ -226,7 +226,7 @@ export const payloadOf = (
     case "pointerenter":
     case "pointerleave": {
       const e = event as PointerEvent
-      return {
+      const payload = {
         button: e.button ?? 0,
         x: e.clientX ?? 0,
         y: e.clientY ?? 0,
@@ -234,6 +234,11 @@ export const payloadOf = (
         pointerId: e.pointerId ?? -1,
         pointerType: pressedWith(name, event, pointer)
       }
+      if (name === "pointerenter" || name === "pointerleave") {
+        // Keep DOM references out of messages built by spreading the payload.
+        Object.defineProperty(payload, "relatedTarget", { value: e.relatedTarget ?? null })
+      }
+      return payload
     }
     case "keydown":
     case "keyup": {
