@@ -546,6 +546,18 @@ describe("DateTime", () => {
         assertSome(Option.map(dt, (value) => value.toJSON()), "2024-07-21T08:12:34.112Z")
       }))
 
+    it("roundtrips an offset with seconds just before a zone transition", () => {
+      // Parsing +05:21 literally lands ten seconds later, after Kolkata switched to +05:30.
+      const dt = DateTime.makeZonedUnsafe("1905-12-31T18:38:49.000Z", { timeZone: "Asia/Kolkata" })
+      const parsed = DateTime.makeZonedFromString(DateTime.formatIsoZoned(dt))
+      assertSome(Option.map(parsed, (value) => value.epochMilliseconds), dt.epochMilliseconds)
+    })
+
+    it("honors an explicit offset that differs from the named zone", () => {
+      const dt = DateTime.makeZonedFromString("1900-01-01T05:30:00.000+05:30[Asia/Kolkata]")
+      assertSome(Option.map(dt, (value) => value.toJSON()), "1900-01-01T00:00:00.000Z")
+    })
+
     it.effect("parses an offset-only string as an Offset zone", () =>
       Effect.gen(function*() {
         const dt = DateTime.makeZonedFromString("2024-07-21T20:12:34.112546348+12:00")
