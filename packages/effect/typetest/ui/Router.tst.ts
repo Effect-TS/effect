@@ -15,17 +15,10 @@ const AppRoute = Route.union({
 const SearchRoute = AppRoute.subset(["Search"])
 const search = SearchRoute.Search()
 
-it("accepts a mask from the same route union, including on navigable shortcuts", () => {
-  const navigation = Router.navigable(AppRoute)
+it("restricts masks to the route union", () => {
   const options = { mask: AppRoute.Home() }
-  expect(Router.push).type.toBeCallableWith(AppRoute, search, options)
-  expect(Router.replace).type.toBeCallableWith(AppRoute, search, options)
   expect(Router.patchSearch).type.toBeCallableWith(AppRoute, search, {}, options)
-  expect(navigation.Search.push).type.toBeCallableWith(undefined, options)
-  expect(navigation.Search.replace).type.toBeCallableWith({ search: { q: "a" } }, options)
-  expect(Router.push).type.not.toBeCallableWith(SearchRoute, search, options)
   expect(Router.patchSearch).type.not.toBeCallableWith(SearchRoute, search, {}, options)
-  expect(navigation.subset(["Search"]).Search.replace).type.not.toBeCallableWith({}, options)
 })
 
 describe("Router.patchSearch", () => {

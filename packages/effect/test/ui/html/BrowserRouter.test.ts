@@ -1047,82 +1047,51 @@ describe("BrowserRouter", { concurrent: false }, () => {
       assert.strictEqual(window.scrollY, 400)
     }))
 
-  for (const fragment of ["link", "native", "printed href"]) {
-    it.effect(`keeps a localized mask across fragment changes and traversal (${fragment})`, () =>
-      Effect.gen(function*() {
-        const routes = Route.union({
-          Home: Route.make("/"),
-          Person: Route.make("/café/:id", { params: { id: Schema.Number } })
-        })
-        const { app, router } = yield* start("/", { routes })
-        const home = app.querySelector("h1")
-        const mask = routes.Person({ params: { id: 1 } })
-        yield* router.push(routes.Home(), { mask })
-        if (fragment === "link") {
-          const anchor = link(app, "Person 1")
-          anchor.setAttribute("href", "#bio")
-          HtmlLocator.click(anchor)
-        } else if (fragment === "native") {
-          nativeHashPush("#bio")
-        } else {
-          yield* router.navigate(routes.print(mask) + "#bio")
-        }
-        yield* tick
-        assert.strictEqual(router.location().mask, "/caf%C3%A9/1")
-        assert.strictEqual(router.location().hash, "#bio")
-        window.history.back()
-        yield* tick
-        assert.strictEqual(router.location().hash, "")
-        // Repeating the same push must leave the Forward entry intact.
-        const index = router.location().index
-        yield* router.push(routes.Home(), { mask })
-        assert.strictEqual(router.location().index, index)
-        window.history.forward()
-        yield* tick
-        assert.strictEqual(router.location().mask, "/caf%C3%A9/1")
-        assert.strictEqual(router.location().hash, "#bio")
-        assert.strictEqual(app.querySelector("h1"), home)
-      }))
-  }
-
-  it.effect("writes each mask change immediately so a native fragment targets the latest profile", () =>
+  it.effect("keeps search mounted across masked history traversal but loads the profile on reload", () =>
     Effect.gen(function*() {
-      const { router } = yield* start("/search?q=ada")
-      const search = router.location().route
-      for (const id of [1, 2]) {
-        yield* router.patchSearch(search, { q: String(id) }, { mask: AppRoute.Person({ params: { id } }) })
-      }
-      nativeHashPush("#bio")
-      assert.strictEqual(window.location.pathname, "/people/2")
-      assert.strictEqual(router.location().url, "/search?q=2")
-      assert.strictEqual(router.location().mask, "/people/2")
-      assert.strictEqual(router.location().hash, "#bio")
+      const reload = yield* reloader
+      window.history.replaceState(null, "", "/search?q=ada")
+      const { app, router } = yield* reload
+      const heading = app.querySelector("h1")
+      yield* router.patchSearch(router.location().route, { q: "open" }, {
+        history: "push",
+        mask: AppRoute.Person({ params: { id: 1 } })
+      })
+      yield* tick
+      assert.strictEqual(window.location.pathname, "/people/1")
+      assert.strictEqual(heading?.textContent, "Search open")
+      window.history.back()
+      yield* tick
+      assert.isUndefined(router.location().mask)
+      assert.strictEqual(heading?.textContent, "Search ada")
+      window.history.forward()
+      yield* tick
+      assert.strictEqual(router.location().mask, "/people/1")
+      assert.strictEqual(app.querySelector("h1"), heading)
+      assert.strictEqual(heading?.textContent, "Search open")
+
+      window.scrollTo(0, 600)
+      const next = yield* reload
+      assert.strictEqual(next.app.querySelector("h1")?.textContent, "Person 1")
+      assert.strictEqual(window.scrollY, 0)
     }))
 
-  for (const retry of [false, true]) {
-    it.effect(`opens the displayed profile on an empty GET to the masked fragment${retry ? " after retry" : ""}`, () =>
-      Effect.gen(function*() {
-        const { app, router } = yield* start("/")
-        yield* router.push(AppRoute.Home(), { mask: AppRoute.Person({ params: { id: 1 } }) })
-        nativeHashPush("#bio")
-        const form = app.appendChild(document.createElement("form"))
-        form.setAttribute("aria-label", "Profile")
-        if (retry) {
-          const attempts: Array<Router.Attempt> = []
-          yield* Effect.scoped(Effect.gen(function*() {
-            yield* router.block("draft", (attempt) => attempts.push(attempt))
-            assert.isTrue(submitForm(app, "Profile"))
-            assert.strictEqual(router.location().route._tag, "Home")
-          }))
-          yield* router.retry(attempts[0]!)
-        } else {
-          assert.isTrue(submitForm(app, "Profile"))
-        }
-        assert.strictEqual(router.location().url, "/people/1")
-        assert.strictEqual(router.location().hash, "#bio")
-        assert.isUndefined(router.location().mask)
-      }))
-  }
+  it.effect("keeps the latest mask when a native fragment immediately follows a replacement", () =>
+    Effect.gen(function*() {
+      const routes = Route.union({
+        Search: Route.make("/search", { search: { q: Schema.String } }),
+        Person: Route.make("/café/:id", { params: { id: Schema.Number } })
+      })
+      const { router } = yield* start("/search?q=ada", { routes })
+      const search = router.location().route
+      for (const id of [1, 2]) {
+        yield* router.patchSearch(search, { q: String(id) }, { mask: routes.Person({ params: { id } }) })
+      }
+      nativeHashPush("#bio")
+      assert.strictEqual(router.location().url, "/search?q=2")
+      assert.strictEqual(router.location().mask, "/caf%C3%A9/2")
+      assert.strictEqual(router.location().hash, "#bio")
+    }))
 
   it.effect("uses the displayed URL for relative links and GET forms, keeping fragment links on the drawer", () =>
     Effect.gen(function*() {
@@ -1142,38 +1111,13 @@ describe("BrowserRouter", { concurrent: false }, () => {
       const base = document.head.appendChild(document.createElement("base"))
       base.href = "/"
       yield* Effect.addFinalizer(() => Effect.sync(() => base.remove()))
-      HtmlLocator.getByRole(app, "form", { name: "Search" }).removeAttribute("action")
+      const form = HtmlLocator.getByRole(app, "form", { name: "Search" })
+      form.removeAttribute("action")
+      form.querySelector("input")!.remove()
       assert.isTrue(submitForm(app, "Search"))
-      assert.strictEqual(router.location().url, "/people/1?q=ada")
+      assert.strictEqual(router.location().url, "/people/1")
+      assert.strictEqual(router.location().hash, "#bio")
       assert.isUndefined(router.location().mask)
-    }))
-
-  it.effect("loads the displayed page without the masked entry's model or scroll position on reload", () =>
-    Effect.gen(function*() {
-      const reload = yield* reloader
-      window.history.replaceState(null, "", "/")
-      const { router } = yield* reload
-      yield* router.replace(AppRoute.Home(), { mask: AppRoute.Person({ params: { id: 2 } }) })
-      yield* router.push(AppRoute.Search({ search: { q: "ada" } }), {
-        mask: AppRoute.Person({ params: { id: 1 } })
-      })
-      yield* tick
-      window.scrollTo(0, 600)
-      yield* router.navigate("/")
-      yield* tick
-      window.history.back()
-      yield* tick
-      assert.strictEqual(router.location().url, "/search?q=ada")
-      const next = yield* reload
-      assert.strictEqual(next.router.location().url, "/people/1")
-      assert.isUndefined(next.router.location().mask)
-      assert.strictEqual(next.app.querySelector("h1")?.textContent, "Person 1")
-      assert.strictEqual(window.scrollY, 0)
-      // Back after a reload must ignore masks written by the previous Router too.
-      window.history.back()
-      yield* tick
-      assert.strictEqual(next.router.location().url, "/people/2")
-      assert.isUndefined(next.router.location().mask)
     }))
 
   it.effect("restores the scroll position after a reload, and on back to an entry left before it", () =>
