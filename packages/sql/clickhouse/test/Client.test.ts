@@ -213,6 +213,7 @@ describe("ClickhouseClient", { concurrent: false }, () => {
   it.effect("rejects an id recorded under different names regardless of row order", () =>
     Effect.gen(function*() {
       connectImmediately = true
+      const messages: Array<string> = []
       const email = { migration_id: 2, name: "email" }
       const prefs = { migration_id: 2, name: "prefs" }
       for (const history of [[email, prefs], [prefs, email]]) {
@@ -224,6 +225,7 @@ describe("ClickhouseClient", { concurrent: false }, () => {
         const client = yield* ClickhouseClient.make({ url: "http://localhost:8123" })
         const error = yield* ClickhouseMigrator.run({
           loader: ClickhouseMigrator.fromRecord({
+            "1_init": client`CREATE TABLE init`,
             "2_prefs": client`CREATE TABLE prefs`,
             "3_next": client`CREATE TABLE next`
           })
@@ -231,8 +233,14 @@ describe("ClickhouseClient", { concurrent: false }, () => {
 
         assert.strictEqual(error._tag, "MigrationError")
         assert.include(error.message, `id 2 was applied under several names: "2_email", "2_prefs"`)
+        assert.include(
+          error.message,
+          `"1_init" has not been applied, but its id is lower than the latest applied migration id 2`
+        )
         assert.deepStrictEqual(queries, [`SELECT migration_id, name FROM "effect_sql_migrations"`])
+        messages.push(error.message)
       }
+      assert.strictEqual(messages[0], messages[1])
     }).pipe(
       Effect.ensuring(Effect.sync(() => {
         queryImpl = undefined

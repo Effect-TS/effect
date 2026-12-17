@@ -300,6 +300,10 @@ ORDER BY migration_id`,
         }
       }
 
+      // an ambiguous latest id is already reported, so only name it when unique
+      const latestNames = applied.get(latestId)
+      const latestLabel = latestNames?.length === 1 ? `"${latestId}_${latestNames[0]}"` : `id ${latestId}`
+
       const pending: Array<ResolvedMigration> = []
       for (const resolved of current) {
         const [id, name] = resolved
@@ -307,9 +311,7 @@ ORDER BY migration_id`,
         if (appliedNames === undefined) {
           if (id < latestId) {
             problems.push(
-              `"${id}_${name}" has not been applied, but its id is lower than the latest applied migration "${latestId}_${
-                applied.get(latestId)![0]
-              }"`
+              `"${id}_${name}" has not been applied, but its id is lower than the latest applied migration ${latestLabel}`
             )
           } else {
             pending.push(resolved)
