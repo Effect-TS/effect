@@ -15,10 +15,14 @@ permissions: {}
 jobs:
   static-checks:
     name: Static
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-linux-small
     permissions:
       contents: read
     timeout-minutes: 10
+    env:
+      # Node sizes its default heap from system memory; on this runner the
+      # default is too small for the JSDoc check.
+      NODE_OPTIONS: --max-old-space-size=4096
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Install dependencies
@@ -86,7 +90,7 @@ jobs:
     name: Types
     needs: types-matrix
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-linux-small
     permissions: {}
     timeout-minutes: 5
     steps:
@@ -99,7 +103,7 @@ jobs:
   build:
     name: Build
     if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-linux-default
     permissions:
       contents: read
     timeout-minutes: 10
@@ -112,13 +116,19 @@ jobs:
       - name: Set strip internals config
         run: |
           sed -i 's/"stripInternal": false/"stripInternal": true/' tsconfig.base.json
+      # Building the projects in parallel exceeds this runner's memory, so emit
+      # them one at a time first; `pnpm build` then finds them up to date.
+      - name: Build declarations
+        run: pnpm exec tsc -b tsconfig.packages.json --builders 1 --checkers 2
+        env:
+          GOMEMLIMIT: 4GiB
       - run: pnpm build
       - run: pnpm check-dist-types
 
   bundle:
     name: Bundle
     if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-linux-default
     permissions:
       contents: read
     timeout-minutes: 10
@@ -137,11 +147,17 @@ jobs:
         run: |
           sed -i 's/"stripInternal": false/"stripInternal": true/' tsconfig.base.json
           sed -i 's/"stripInternal": false/"stripInternal": true/' base/tsconfig.base.json
+      # Building the projects in parallel exceeds this runner's memory, so emit
+      # them one at a time first; `pnpm build` then finds them up to date.
       - name: Build
+        env:
+          GOMEMLIMIT: 4GiB
         run: |
+          pnpm exec tsc -b tsconfig.packages.json --builders 1 --checkers 2
           pnpm build
           cd base
           pnpm install
+          pnpm exec tsc -b tsconfig.packages.json --builders 1 --checkers 2
           pnpm build
       - name: Compare bundle size
         run: node ./packages/tools/bundle/src/bin.ts compare --base-dir base/packages/tools/bundle/fixtures
@@ -167,7 +183,7 @@ jobs:
 
   dprint:
     name: dprint plugin
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-linux-default
     permissions:
       contents: read
     timeout-minutes: 10
@@ -346,7 +362,7 @@ jobs:
 
   browser:
     name: Test (Browser)
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-linux-default
     permissions:
       contents: read
     timeout-minutes: 20

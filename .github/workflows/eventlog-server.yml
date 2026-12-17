@@ -15,14 +15,16 @@ jobs:
     name: Build and Push
     # Manual runs can target any branch, and this job publishes `latest`.
     if: github.repository_owner == 'Effect-Ts' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-linux-default
     timeout-minutes: 20
     permissions:
       contents: read
       packages: write
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      # Namespace runners come with a remote buildx builder that builds amd64 and
+      # arm64 natively and keeps its own layer cache, so neither
+      # setup-buildx-action nor a gha cache is used.
       - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4
         with:
           registry: ghcr.io
@@ -44,5 +46,3 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha

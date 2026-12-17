@@ -12,7 +12,7 @@ jobs:
       github.repository == 'Effect-TS/effect' &&
       github.event.comment.user.login != 'effect-bot' &&
       startsWith(github.event.comment.body, '@effect-bot')
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-linux-small
     timeout-minutes: 5
     permissions:
       contents: read

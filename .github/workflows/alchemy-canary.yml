@@ -11,7 +11,7 @@ permissions: {}
 jobs:
   canary:
     name: Canary
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-linux-small
     permissions:
       contents: read
     timeout-minutes: 20
