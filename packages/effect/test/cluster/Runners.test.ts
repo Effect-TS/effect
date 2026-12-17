@@ -641,112 +641,42 @@ describe.concurrent("Runners.makeRpc", () => {
     }).pipe(Effect.provide(layerRunners(protocol)))
   })
 
-  it.effect("does not record requestIdRewrites for discarded duplicate requests", () =>
-    Effect.scoped(
-      Effect.gen(function*() {
-        const originalId = Snowflake.Snowflake(100n)
-        const localDiscardId = Snowflake.Snowflake(200n)
-        const remoteDiscardId = Snowflake.Snowflake(201n)
-        const normalDuplicateId = Snowflake.Snowflake(300n)
-        const savedEnvelopes: Array<bigint> = []
+  it.effect("rewrites interrupt IDs only for persisted duplicates awaiting replies", () => {
+    const originalId = Snowflake.Snowflake(1n)
+    const interrupts: Array<Snowflake.Snowflake> = []
+    return Effect.gen(function*() {
+      const runners = yield* Runners.Runners
+      const snowflake = yield* Snowflake.Generator
+      const request = () => makeOutgoingRequest(TestRpcPersisted, snowflake.nextUnsafe(), () => Effect.void)
+      const local = request()
+      const remote = request()
+      const waiting = request()
+      const notify = () => Effect.void
 
-        const address = EntityAddress.make({
-          entityType: EntityType.make("TestEntity"),
-          entityId: EntityId.make("e-1"),
-          shardId: ShardId.make("default", 1)
-        })
+      yield* runners.notifyLocal({ message: local, discard: true, notify })
+      yield* runners.notify({ message: remote, discard: true, address: Option.some(runnerAddress) })
+      yield* runners.notifyLocal({ message: waiting, discard: false, notify }).pipe(Effect.forkScoped)
+      yield* TestClock.adjust(0)
 
-        const fakeStorage = MessageStorage.MessageStorage.of({
-          ...MessageStorage.noop,
-          saveRequest: () =>
-            Effect.succeed(MessageStorage.SaveResult.Duplicate({ originalId, lastReceivedReply: Option.none() })),
-          saveEnvelope: (msg) =>
-            Effect.sync(() => {
-              savedEnvelopes.push(BigInt(msg.envelope.requestId))
-            }),
-          repliesFor: () => Effect.succeed([])
-        })
-
-        const generator = yield* Snowflake.makeGenerator
-        const runners = yield* Runners.makeNoop.pipe(
-          Effect.provideService(MessageStorage.MessageStorage, fakeStorage),
-          Effect.provideService(ShardingConfig.ShardingConfig, ShardingConfig.defaults),
-          Effect.provideService(Snowflake.Generator, generator)
-        )
-
-        const makeReq = (id: Snowflake.Snowflake) =>
-          new Message.OutgoingRequest({
-            envelope: Envelope.makeRequest<typeof TestRpcPersisted>({
-              requestId: id,
-              address,
-              tag: "Test",
-              payload: { id: 1 },
-              headers: Headers.empty
-            }),
-            rpc: TestRpcPersisted,
-            context: TestRpcPersisted.annotations,
-            annotations: TestRpcPersisted.annotations,
-            lastReceivedReply: Option.none(),
-            respond: () => Effect.void
-          })
-
-        const makeInterrupt = (id: Snowflake.Snowflake) =>
-          new Message.OutgoingEnvelope({
-            envelope: new Envelope.Interrupt({ id: Snowflake.Snowflake(id + 1n), address, requestId: id }),
+      for (const { envelope: { address, requestId } } of [local, remote, waiting]) {
+        yield* runners.notifyLocal({
+          message: new Message.OutgoingEnvelope({
+            envelope: new Envelope.Interrupt({ id: snowflake.nextUnsafe(), address, requestId }),
             rpc: TestRpcPersisted
-          })
-
-        // Local discarded duplicate must not populate requestIdRewrites
-        yield* runners.notifyLocal({
-          message: makeReq(localDiscardId),
+          }),
           discard: true,
-          storageOnly: false,
-          notify: () => Effect.void
+          notify
         })
-        yield* runners.notifyLocal({
-          message: makeInterrupt(localDiscardId),
-          discard: true,
-          storageOnly: false,
-          notify: () => Effect.void
+      }
+      assert.deepStrictEqual(interrupts, [local.envelope.requestId, remote.envelope.requestId, originalId])
+    }).pipe(Effect.provide(layerLocalRunners((storage) => ({
+      ...storage,
+      saveRequest: () =>
+        Effect.succeed(MessageStorage.SaveResult.Duplicate({ originalId, lastReceivedReply: Option.none() })),
+      saveEnvelope: (message) =>
+        Effect.sync(() => {
+          interrupts.push(message.envelope.requestId)
         })
-
-        // Remote discarded duplicate must not populate requestIdRewrites
-        yield* runners.notify({
-          address: Option.some(runnerAddress),
-          message: makeReq(remoteDiscardId),
-          discard: true
-        })
-        yield* runners.notify({
-          address: Option.some(runnerAddress),
-          message: makeInterrupt(remoteDiscardId),
-          discard: true
-        })
-
-        assert.deepStrictEqual(savedEnvelopes, [BigInt(localDiscardId), BigInt(remoteDiscardId)])
-
-        // Non-discard duplicate must still rewrite follow-up envelopes to originalId
-        const waiter = yield* Effect.forkChild(
-          runners.notifyLocal({
-            message: makeReq(normalDuplicateId),
-            discard: false,
-            storageOnly: true,
-            notify: () => Effect.void
-          })
-        )
-        yield* Effect.yieldNow
-        yield* runners.notifyLocal({
-          message: makeInterrupt(normalDuplicateId),
-          discard: true,
-          storageOnly: false,
-          notify: () => Effect.void
-        })
-
-        assert.deepStrictEqual(savedEnvelopes, [
-          BigInt(localDiscardId),
-          BigInt(remoteDiscardId),
-          BigInt(originalId)
-        ])
-        yield* Fiber.interrupt(waiter)
-      })
-    ))
+    }))))
+  })
 })
