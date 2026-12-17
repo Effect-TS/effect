@@ -1058,6 +1058,18 @@ describe("BrowserRouter", { concurrent: false }, () => {
       expect(document.activeElement).toBe(late)
     }).pipe(Effect.scoped))
 
+  it.effect("repeating the initial hash with scroll disabled stops waiting for its target", () =>
+    Effect.gen(function*() {
+      const { app, router } = yield* start("/people/1#late")
+      const entries = window.history.length
+      window.scrollTo(0, 420)
+      yield* router.navigate("/people/1#late", { scroll: false })
+      renderLate(app)
+      yield* tick
+      assert.strictEqual(window.history.length, entries)
+      assert.strictEqual(window.scrollY, 420)
+    }))
+
   it.effect("leaves a late initial #hash alone once the reader has interacted", () =>
     Effect.gen(function*() {
       window.scrollTo(0, 0)
@@ -1128,6 +1140,23 @@ describe("BrowserRouter", { concurrent: false }, () => {
       yield* reload
       expect(window.scrollY).toBe(0)
     }))
+
+  for (const suffix of ["#top", "?tab=details"]) {
+    it.effect(`replacing the URL with /slow${suffix} can cancel a pending reload restoration`, () =>
+      Effect.gen(function*() {
+        const reload = yield* reloader
+        window.history.replaceState(null, "", "/slow")
+        yield* reload
+        window.scrollTo(0, 90)
+        const { router } = yield* reload
+        yield* router.navigate(`/slow${suffix}`, { replace: true, scroll: false })
+        window.scrollTo(0, 420)
+        yield* TestClock.adjust("1 second")
+        yield* tick
+        assert.strictEqual(window.location.search + window.location.hash, suffix)
+        assert.strictEqual(window.scrollY, 420)
+      }))
+  }
 
   it.effect("saves the position of an entry written without a scroll key, and drops a replaced page's pending one", () =>
     Effect.gen(function*() {

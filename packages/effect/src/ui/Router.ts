@@ -1805,11 +1805,13 @@ export interface Options {
    * pop, `onLeave` runs first so the host can save the current position
    * before restoring the destination's saved position. An href to the
    * current `#hash` also calls it, with the current index and no `onLeave`.
-   * Passing `{ scroll: false }` skips this callback for that navigation.
+   * Passing `{ scroll: false }` calls `onCancelScroll` instead.
    */
   readonly onHash?:
     | ((hash: string, action: "push" | "pop", index: number) => void)
     | undefined
+  /** Cancels pending host scrolling when an in-page navigation opts out, including a repeated hash link. */
+  readonly onCancelScroll?: (() => void) | undefined
   /** Called before the Router leaves the history entry at `index`. */
   readonly onLeave?: ((index: number) => void) | undefined
   /** Called with `true` when the first block is held and `false` when the last is released. */
@@ -2557,16 +2559,19 @@ const build = (
           current = { ...current, url: next, hash, index }
         }
         // A repeated hash link writes nothing, but the host can still scroll back to it.
-        if (changed || (!rewritten && source === "href" && hash !== "")) {
-          if (scroll !== false) options.onHash?.(hash, "push", index)
-          else if (pending?.scroll) pending = { ...pending, scroll: false }
-        }
+        const followHash = changed || (!rewritten && source === "href" && hash !== "")
+        if (scroll === false && (followHash || rewritten)) {
+          if (pending?.scroll) pending = { ...pending, scroll: false }
+          options.onCancelScroll?.()
+        } else if (followHash) options.onHash?.(hash, "push", index)
         // A followed href or a new entry delivers the location again with the same sequence.
         if (source === "href" || (changed && !replace)) publish(current)
         return "navigated"
       }
       // A replace that stays on the page is quiet; a push, such as a `?page=2` link, is loud.
       const quiet = replace && samePage(route, printed)
+      // A quiet replace keeps the entry, including any reload restoration still waiting for it.
+      if (quiet && scroll === false) options.onCancelScroll?.()
       go({ route, url: printed, hash }, replace, { quiet, scroll: scroll ?? !quiet })
       return "navigated"
     }

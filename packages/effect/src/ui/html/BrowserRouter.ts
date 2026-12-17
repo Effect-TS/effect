@@ -611,6 +611,10 @@ const make = (
         if (saved !== undefined) restoreScroll(saved)
         else scrollTo(hash)
       },
+      onCancelScroll: () => {
+        stopPending()
+        dropReloaded()
+      },
       onLeave: () => {
         // An entry outside the routes changes neither the location nor calls the hooks above.
         stopRestoring()
