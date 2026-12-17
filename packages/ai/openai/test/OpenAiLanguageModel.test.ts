@@ -184,26 +184,28 @@ describe("OpenAiLanguageModel", () => {
 
   describe("finish reasons for completed tool calls", () => {
     const call = { id: "item_1", call_id: "call_1", status: "completed" } as const
-    it.effect.each([
-      {
-        item: { ...call, type: "apply_patch_call", operation: { type: "delete_file", path: "old.txt" } },
-        reason: "tool-calls"
-      },
-      {
-        item: {
-          ...call,
-          type: "shell_call",
-          environment: null,
-          action: { commands: ["ls"], timeout_ms: null, max_output_length: null }
+    it.effect.each(
+      [
+        {
+          item: { ...call, type: "apply_patch_call", operation: { type: "delete_file", path: "old.txt" } },
+          reason: "tool-calls"
         },
-        reason: "tool-calls"
-      },
-      {
-        item: { ...call, type: "local_shell_call", action: { type: "exec", command: ["ls"], env: {} } },
-        reason: "tool-calls"
-      },
-      { item: makeWebSearchCall(), reason: "stop" }
-    ] as const)("reports $reason for $item.type", ({ item, reason }) =>
+        {
+          item: {
+            ...call,
+            type: "shell_call",
+            environment: null,
+            action: { commands: ["ls"], timeout_ms: null, max_output_length: null }
+          },
+          reason: "tool-calls"
+        },
+        {
+          item: { ...call, type: "local_shell_call", action: { type: "exec", command: ["ls"], env: {} } },
+          reason: "tool-calls"
+        },
+        { item: makeWebSearchCall(), reason: "stop" }
+      ] as const
+    )("reports $reason for $item.type", ({ item, reason }) =>
       Effect.gen(function*() {
         const options = {
           prompt: "Use the tool",
