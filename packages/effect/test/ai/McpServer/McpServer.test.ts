@@ -4776,12 +4776,13 @@ describe("McpServer", () => {
         assert.strictEqual(Option.getOrUndefined(span.parent)?.spanId, "b7ad6b7169203331")
       }))
 
-    it.effect("marks a tool result with isError as a tool_error", () =>
+    it.effect("fails the request span with _OTHER for an untagged tool error", () =>
       Effect.gen(function*() {
         const { callTool } = yield* makeTracedServer()
 
         const span = yield* callTool({ name: "get_weather", arguments: { location: "Atlantis" } })
-        assert.strictEqual(span.attributes.get("error.type"), "tool_error")
+        assert.strictEqual(span.status._tag === "Ended" && span.status.exit._tag, "Failure")
+        assert.strictEqual(span.attributes.get("error.type"), "_OTHER")
       }))
 
     // When writing an error response fails, RpcServer sends -32603 instead, and the span must report that response.
