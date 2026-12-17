@@ -273,15 +273,34 @@ export const makeHost = (
   const edits = new WeakMap<globalThis.Node, Map<string, FieldState>>()
   // The form owner can change during composition and can be outside the
   // mount. Capture resets in the same tree and check the owner at dispatch.
-  let watchedReset: { readonly node: globalThis.Node; readonly root: globalThis.Node } | undefined
+  let watchedField: { readonly node: globalThis.Node; readonly root: globalThis.Node } | undefined
   const onReset = (event: Event) => {
-    if (watchedReset === undefined) return
-    const { node } = watchedReset
+    if (watchedField === undefined) return
+    const { node } = watchedField
     if (event.target === (node as HTMLInputElement).form) restoreSoon(node)
   }
-  const stopWatchingReset = () => {
-    watchedReset?.root.removeEventListener("reset", onReset, true)
-    watchedReset = undefined
+  // Showing and hiding a password can discard composition even when the
+  // input is back to its original type by the time we see the next edit.
+  let typeObserver: MutationObserver | undefined
+  const onTypeChange = (records: ReadonlyArray<MutationRecord>) => {
+    for (const { oldValue, target } of records) {
+      const type = inputTypeOf(target)
+      if (oldValue === type) continue
+      // Let the browser normalize casing and unknown types.
+      const previous = document.createElement("input")
+      previous.type = oldValue ?? "text"
+      if (previous.type !== type) {
+        endComposition(target)
+        edits.delete(target)
+        restoreSoon(target)
+        return
+      }
+    }
+  }
+  const stopWatching = () => {
+    typeObserver?.disconnect()
+    watchedField?.root.removeEventListener("reset", onReset, true)
+    watchedField = undefined
   }
   const startComposition = (node: globalThis.Node, before?: FieldState) => {
     remember(node, before)
@@ -295,14 +314,18 @@ export const makeHost = (
     listen("keyup")
     listen("focus")
     listen("blur")
-    stopWatchingReset()
+    stopWatching()
     if (!("form" in node)) return
     const root = node.getRootNode()
-    watchedReset = { node, root }
+    watchedField = { node, root }
     root.addEventListener("reset", onReset, true)
+    if (inputTypeOf(node) !== undefined && view?.MutationObserver) {
+      typeObserver ??= new view.MutationObserver(onTypeChange)
+      typeObserver.observe(node, { attributeFilter: ["type"], attributeOldValue: true })
+    }
   }
   const endComposition = (node: globalThis.Node) => {
-    if (watchedReset?.node === node) stopWatchingReset()
+    if (watchedField?.node === node) stopWatching()
     return composing.delete(node)
   }
   // A type change or a value change outside input (e.g. reset or setRangeText)
@@ -313,6 +336,8 @@ export const makeHost = (
     node: globalThis.Node,
     before: { readonly value: string } | null = node as HTMLInputElement
   ) => {
+    // An edit or render can run before the observer's microtask.
+    if (watchedField?.node === node && typeObserver) onTypeChange(typeObserver.takeRecords())
     const state = composing.get(node)
     if (state === undefined) return
     if (state.type === inputTypeOf(node) && (before === null || state.value === before.value)) return state
@@ -1292,7 +1317,7 @@ export const makeHost = (
     runsMounts: true,
     commit() {
       refocus = undefined
-      if (watchedReset && !watchedReset.node.isConnected && container.isConnected) stopWatchingReset()
+      if (watchedField && !watchedField.node.isConnected && container.isConnected) stopWatching()
       for (const dialog of shown) {
         if (dialog.open && dialog.isConnected) continue
         unmodal(dialog)
@@ -1359,7 +1384,7 @@ export const makeHost = (
         container.removeEventListener(name, listener, true)
       }
       listening.clear()
-      stopWatchingReset()
+      stopWatching()
       moves = undefined
       flushing?.clear()
       popoversToMove.clear()

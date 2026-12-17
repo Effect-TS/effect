@@ -871,7 +871,7 @@ describe("BrowserHost", { concurrent: false }, () => {
           }))
       }
 
-      type FieldKind = "email" | "search" | "text" | "textarea"
+      type FieldKind = "email" | "password" | "search" | "text" | "textarea"
       const mountComposingField = Effect.fnUntraced(function*(
         kind: FieldKind,
         initial: string,
@@ -896,21 +896,26 @@ describe("BrowserHost", { concurrent: false }, () => {
         return { root, field, input: inputFor(field) }
       })
 
-      it.effect("a controlled input accepts model updates after a type change interrupts composition", () =>
-        Effect.gen(function*() {
-          const { field, input, root } = yield* mountComposingField("text", "fixed", 4)
-          input("fkad", { isComposing: true, inputType: "insertCompositionText", data: "ka" }, 3)
-          yield* tick
-          // Chromium can change type without firing compositionend or blurring the input.
-          field.setAttribute("type", "password")
-          input("fkaqd", { inputType: "insertText", data: "q" }, 4)
-          yield* tick
-          for (const value of ["new", "again"]) {
-            root.send(value)
+      for (const kind of ["text", "password"] as const) {
+        it.effect(`a controlled ${kind} input accepts model updates after changing password visibility`, () =>
+          Effect.gen(function*() {
+            const { field, input, root } = yield* mountComposingField(kind, "123456", 4)
+            assert.instanceOf(field, HTMLInputElement)
+            input("1ka56", { isComposing: true, inputType: "insertCompositionText", data: "ka" }, 3)
             yield* tick
-            assert.strictEqual(field.value, value)
-          }
-        }))
+            // Chromium can discard the composition without compositionend or blur,
+            // even if the type changes back before the next edit.
+            if (kind === "password") field.type = "text"
+            field.type = "password"
+            input("1kax56", { inputType: "insertText", data: "x" }, 4)
+            yield* tick
+            for (const value of ["", "again"]) {
+              root.send(value)
+              yield* tick
+              assert.strictEqual(field.value, value)
+            }
+          }))
+      }
 
       it.effect("a controlled email accepts model updates after replacing a composition with trimmed whitespace", () =>
         Effect.gen(function*() {
