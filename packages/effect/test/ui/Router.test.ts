@@ -1582,6 +1582,7 @@ describe("Router.patchSearch", { concurrent: false }, () => {
     Search: Route.make("/search", {
       search: {
         q: Schema.optional(Schema.String),
+        open: Schema.optional(Schema.Number),
         page: Schema.Number.pipe(
           Schema.withDecodingDefaultKey(Effect.succeed(1))
         )
@@ -1597,12 +1598,13 @@ describe("Router.patchSearch", { concurrent: false }, () => {
 
   type Write = readonly [
     Router.SearchPatch<typeof SearchOnly.Type>,
-    { readonly history?: "push" | "replace" }?
+    { readonly history?: "push" | "replace"; readonly mask?: typeof Routes.Type }?
   ]
   /** The patches the page's buttons write, by label. */
   const writes: Record<string, ReadonlyArray<Write>> = {
     "q=a": [[{ q: "a" }]],
     "page=2": [[{ page: 2 }]],
+    "open": [[{ open: 42 }, { history: "push", mask: Routes.Item({ params: { id: 42 } }) }]],
     "push page=3": [[{ page: 3 }, { history: "push" }]],
     "clear": [[{ q: undefined, page: undefined }]],
     "both": [[{ q: "x" }], [{ page: 5 }]]
@@ -1698,6 +1700,66 @@ describe("Router.patchSearch", { concurrent: false }, () => {
     settled.map((done) => `${done.location.action} ${done.location.url} ${done.quiet ? "quiet" : "loud"}`)
   const mounts = (root: TestHost.TestRoot<any, any, any>) =>
     root.log().filter((entry) => entry._tag === "Mounted" && entry.path.startsWith("/App/SearchPage")).length
+
+  it.effect("keeps the search page mounted through a masked push, back and forward", () => {
+    const { history, layer, settled } = searchSetup("/search?q=a")
+    return run(
+      layer,
+      Effect.gen(function*() {
+        const router = yield* Router.Router
+        const root = yield* TestHost.mount(App, Router.props(Routes))
+        yield* TestHost.settle
+        click(root, "open")
+        yield* TestHost.settle
+        assert.deepStrictEqual(history.entries(), ["/search?q=a", "/items/42"])
+        assert.strictEqual(router.location().url, "/search?q=a&open=42")
+        assert.strictEqual(router.location().mask, "/items/42")
+        yield* router.back
+        yield* TestHost.settle
+        assert.isUndefined(router.location().mask)
+        assert.deepStrictEqual(root.model()?.route, Routes.Search({ search: { q: "a" } }))
+        yield* router.forward
+        yield* TestHost.settle
+        assert.strictEqual(router.location().mask, "/items/42")
+        assert.deepStrictEqual(root.model()?.route, Routes.Search({ search: { q: "a", open: 42 } }))
+        assert.strictEqual(mounts(root), 1)
+        assert.isTrue(settled.every((done) => done.quiet))
+        yield* router.patchSearch(Routes.Search(), {})
+        assert.strictEqual(history.current().url, "/search?q=a&open=42")
+        assert.isUndefined(router.location().mask)
+      })
+    )
+  })
+
+  it.effect("retries a masked push and changes only the mask on the same route", () => {
+    const { history, layer } = searchSetup("/search")
+    return run(
+      layer,
+      Effect.gen(function*() {
+        const router = yield* Router.Router
+        const search = Routes.Search()
+        const mask = Routes.Item({ params: { id: 42 } })
+        const attempts: Array<Router.Attempt> = []
+        yield* Effect.scoped(Effect.gen(function*() {
+          yield* router.block("draft", (attempt) => attempts.push(attempt))
+          assert.strictEqual(yield* router.push(search, { mask }), "blocked")
+        }))
+        yield* router.retry(attempts[0]!)
+        assert.strictEqual(history.current().url, "/items/42")
+        yield* router.push(search, { mask })
+        assert.deepStrictEqual(history.entries(), ["/search", "/items/42"])
+        yield* router.replace(search, { mask: Routes.Home() })
+        assert.strictEqual(history.current().url, "/")
+        yield* router.push(search)
+        assert.deepStrictEqual(history.entries(), ["/search", "/", "/search"])
+        yield* router.back
+        assert.strictEqual(router.location().mask, "/")
+        yield* router.replace(search)
+        assert.strictEqual(history.current().url, "/search")
+        assert.strictEqual(router.location().seq, 0)
+      })
+    )
+  })
 
   it.effect("patches the Router's current search, replacing, and keeps undeclared params after the declared ones", () => {
     const { history, layer, settled } = searchSetup(

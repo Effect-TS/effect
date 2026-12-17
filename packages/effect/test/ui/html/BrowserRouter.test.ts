@@ -1042,6 +1042,55 @@ describe("BrowserRouter", { concurrent: false }, () => {
       assert.strictEqual(window.scrollY, 400)
     }))
 
+  it.effect("uses the displayed URL for relative links and GET forms, keeping fragment links on the drawer", () =>
+    Effect.gen(function*() {
+      const { app, router } = yield* start("/")
+      yield* router.push(AppRoute.Home(), { mask: AppRoute.Person({ params: { id: 1 } }) })
+      const anchor = link(app, "Person 1")
+      anchor.setAttribute("href", "#bio")
+      HtmlLocator.click(anchor)
+      assert.strictEqual(window.location.pathname + window.location.hash, "/people/1#bio")
+      assert.strictEqual(router.location().route._tag, "Home")
+      anchor.setAttribute("href", "2")
+      HtmlLocator.click(anchor)
+      assert.strictEqual(router.location().url, "/people/2")
+      window.history.back()
+      yield* tick
+      assert.strictEqual(router.location().mask, "/people/1")
+      HtmlLocator.getByRole(app, "form", { name: "Search" }).removeAttribute("action")
+      assert.isTrue(submitForm(app, "Search"))
+      assert.strictEqual(router.location().url, "/people/1?q=ada")
+      assert.isUndefined(router.location().mask)
+    }))
+
+  it.effect("loads the displayed page without the masked entry's model or scroll position on reload", () =>
+    Effect.gen(function*() {
+      const reload = yield* reloader
+      window.history.replaceState(null, "", "/")
+      const { router } = yield* reload
+      yield* router.replace(AppRoute.Home(), { mask: AppRoute.Person({ params: { id: 2 } }) })
+      yield* router.push(AppRoute.Search({ search: { q: "ada" } }), {
+        mask: AppRoute.Person({ params: { id: 1 } })
+      })
+      yield* tick
+      window.scrollTo(0, 600)
+      yield* router.navigate("/")
+      yield* tick
+      window.history.back()
+      yield* tick
+      assert.strictEqual(router.location().url, "/search?q=ada")
+      const next = yield* reload
+      assert.strictEqual(next.router.location().url, "/people/1")
+      assert.isUndefined(next.router.location().mask)
+      assert.strictEqual(next.app.querySelector("h1")?.textContent, "Person 1")
+      assert.strictEqual(window.scrollY, 0)
+      // Back after a reload must ignore masks written by the previous Router too.
+      window.history.back()
+      yield* tick
+      assert.strictEqual(next.router.location().url, "/people/2")
+      assert.isUndefined(next.router.location().mask)
+    }))
+
   it.effect("restores the scroll position after a reload, and on back to an entry left before it", () =>
     Effect.gen(function*() {
       const reload = yield* reloader

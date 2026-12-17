@@ -23,6 +23,10 @@
  * bare `#` stays in the URL and scrolls to the top. Both work the same in a
  * root mounted inside a shadow root, open or closed.
  *
+ * With a route mask, relative links and GET forms without an action resolve
+ * against the displayed URL. Give a list's form an explicit `action` to submit
+ * back to the list. Fragment links keep the mask and scroll within the page.
+ *
  * Once a navigation settles, the router scrolls, announces the page in a
  * polite live region and moves focus. Settlement waits for the receiving
  * root to flush, Layer builds begun since navigation and state decoding to
@@ -120,6 +124,7 @@ import * as Layer from "../../Layer.ts"
 import * as Option from "../../Option.ts"
 import * as Predicate from "../../Predicate.ts"
 import * as base from "../internal/base.ts"
+import { readState } from "../internal/history.ts"
 import * as services from "../internal/services.ts"
 import { decodeComponent } from "../internal/url.ts"
 import type * as Route from "../Route.ts"
@@ -531,11 +536,15 @@ const make = (
       },
       replace: (url, state) => {
         if (!scroll) return history.replaceState(state, "", url)
+        const previous = readState(history.state)?.mask
+        const next = readState(state)?.mask
+        // Discard the background page's scroll position when loading the displayed page.
+        const reset = previous !== undefined && next === undefined
+        let key = reset ? undefined : keyOf(history.state)
         // While a pop is handled, the entry is the one the browser moved to: `activeKey` stays on the
         // one left until `onLeave` has saved it.
-        if (popping) return history.replaceState(withKey(state, keyOf(history.state) ?? newKey()), "", url)
-        let key = keyOf(history.state)
-        if (key === undefined || pathOf(url) !== pathOf(currentUrl())) {
+        if (popping) return history.replaceState(withKey(state, key ?? newKey()), "", url)
+        if (key === undefined || pathOf(next?.url ?? url) !== pathOf(previous?.url ?? currentUrl())) {
           key = newKey()
           // A position still to be restored was the last page's.
           dropReloaded()
