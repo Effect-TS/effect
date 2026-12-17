@@ -239,6 +239,9 @@ export const make: (
           if (Option.isSome(lastReceivedReply) && lastReceivedReply.value._tag === "WithExit") {
             return message.respond(lastReceivedReply.value.withRequestId(message.envelope.requestId))
           }
+          // Only a caller awaiting replies needs its follow-up envelopes
+          // rerouted. A discarded call never receives the final reply that
+          // removes the rewrite.
           if (!discard) {
             requestIdRewrites.set(message.envelope.requestId, originalId)
           }
