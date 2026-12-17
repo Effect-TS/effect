@@ -155,13 +155,13 @@ const renderClient = (
     }
     if (operation.payload) {
       fields.push(`readonly payload: ${typeOnly ? operation.payload : `typeof ${operation.payload}.Encoded`}`)
-    } else if (operation.payloadBinaryContentTypes.length > 0) {
+    } else if (binaryContentTypes(operation).length > 0) {
       const { fallback, type } = binaryContentType(operation)
       const contentType = type === undefined
         ? undefined
         : fallback === undefined
         ? `readonly contentType: ${type}`
-        : `/** Defaults to \`${fallback}\`. */ readonly contentType?: ${type} | undefined`
+        : `\n/** Defaults to \`${fallback}\`. */ readonly contentType?: ${type} | undefined`
       if (isPayloadRequired(operation)) {
         fields.push("readonly payload: Uint8Array")
         if (contentType !== undefined) fields.push(contentType)
@@ -175,9 +175,9 @@ const renderClient = (
     }
     fields.push(...extraFields)
     if (variants === undefined) {
-      return fields.length === 0 ? undefined : `{ ${fields.join("; ")} }`
+      return fields.length === 0 ? undefined : `{ ${joinFields(fields)} }`
     }
-    return fields.length === 0 ? `(${variants})` : `{ ${fields.join("; ")} } & (${variants})`
+    return fields.length === 0 ? `(${variants})` : `{ ${joinFields(fields)} } & (${variants})`
   }
 
   const optionsArgument = (operation: ParsedOperation): Array<string> => {
@@ -199,7 +199,7 @@ const renderClient = (
     if (operation.payload) {
       return [`${request}.bodyJsonUnsafe(options.payload)`]
     }
-    if (operation.payloadBinaryContentTypes.length > 0) {
+    if (binaryContentTypes(operation).length > 0) {
       const { fallback, type } = binaryContentType(operation)
       const contentType = type === undefined
         ? JSON.stringify(fallback)
@@ -1097,13 +1097,21 @@ const resolveParamsAccessor = (operation: ParsedOperation, rootKey: string, para
   return `${rootKey}.${paramsKey}`
 }
 
+// Fields that start with a JSDoc comment begin on their own line, so editors
+// show the comment as the property's documentation.
+const joinFields = (fields: ReadonlyArray<string>): string =>
+  fields.map((field, i) => i === 0 ? field : field.startsWith("\n") ? `;${field}` : `; ${field}`).join("")
+
+const binaryContentTypes = (operation: ParsedOperation): ReadonlyArray<string> =>
+  operation.payloadBinaryContentTypes ?? []
+
 const hasPayload = (operation: ParsedOperation): boolean =>
-  Predicate.isNotUndefined(operation.payload) || operation.payloadBinaryContentTypes.length > 0
+  Predicate.isNotUndefined(operation.payload) || binaryContentTypes(operation).length > 0
 
 // Structured payloads are always required, binary payloads follow `requestBody.required`.
 const isPayloadRequired = (operation: ParsedOperation): boolean =>
   Predicate.isNotUndefined(operation.payload) ||
-  (operation.payloadBinaryContentTypes.length > 0 && operation.requestBody?.required === true)
+  (binaryContentTypes(operation).length > 0 && operation.requestBody?.required === true)
 
 const hasRequiredOptions = (operation: ParsedOperation): boolean =>
   (Predicate.isNotUndefined(operation.params) && !operation.paramsOptional) || isPayloadRequired(operation)
@@ -1117,7 +1125,7 @@ const binaryContentType = (operation: ParsedOperation): {
   readonly fallback: string | undefined
   readonly type: string | undefined
 } => {
-  const contentTypes = operation.payloadBinaryContentTypes
+  const contentTypes = binaryContentTypes(operation)
   const fallback = contentTypes.find((contentType) => !contentType.includes("*"))
   return {
     fallback,

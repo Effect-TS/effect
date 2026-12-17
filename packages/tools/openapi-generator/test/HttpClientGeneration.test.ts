@@ -152,7 +152,7 @@ describe("HttpClient generation", () => {
         const source = yield* generator.generate(spec, { name: "TestClient", format })
         assert.include(
           source,
-          "readonly payload: Uint8Array; /** Defaults to `application/pdf`. */ readonly contentType?: \"application/pdf\" | \"application/octet-stream\" | undefined"
+          "readonly payload: Uint8Array;\n/** Defaults to `application/pdf`. */ readonly contentType?: \"application/pdf\" | \"application/octet-stream\" | undefined"
         )
         const make = yield* Effect.promise(() =>
           loadClient<{

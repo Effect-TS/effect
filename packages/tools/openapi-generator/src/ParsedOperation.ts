@@ -248,8 +248,9 @@ interface Operation<S> {
   /**
    * Binary request media types, in declaration order, that HttpClient renderers
    * send as a `Uint8Array` payload when no structured payload is available.
+   * An absent value means the operation has no binary payload.
    */
-  readonly payloadBinaryContentTypes: ReadonlyArray<string>
+  readonly payloadBinaryContentTypes?: ReadonlyArray<string> | undefined
   readonly pathSchema: S | undefined
   readonly querySchema: S | undefined
   readonly querySchemaOptional: boolean
