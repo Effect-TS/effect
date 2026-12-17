@@ -92,7 +92,13 @@ class Running {
       ),
       true
     )
-    Effect.runSync(Scope.addFinalizer(scope, Fiber.interrupt(fiber)))
+    if (this.cut !== undefined) {
+      // A render the start caused removed this mount and closed its scope, so
+      // interrupt without waiting, as `stop` does when the tree closes.
+      fiber.interruptUnsafe()
+    } else {
+      Effect.runSync(Scope.addFinalizer(scope, Fiber.interrupt(fiber)))
+    }
     fiber.addObserver((exit) => {
       const failure = Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)
         ? exit.cause
