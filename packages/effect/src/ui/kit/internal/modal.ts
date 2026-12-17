@@ -1,5 +1,5 @@
 import * as HtmlSubscription from "../../html/HtmlSubscription.ts"
-import { composedParent, isElement, isHTMLElement, perDocument, saved } from "./dom.ts"
+import { composedParent, focusedOf, isElement, perDocument, saved } from "./dom.ts"
 
 // A dialog drawn in place, with `topLayer: false`, is never modal.
 export const modalOf = (props: {
@@ -9,7 +9,7 @@ export const modalOf = (props: {
 
 // `keep` layers stay usable above a hiding layer, as with a non-modal
 // dialog opened above a modal dialog.
-export type LayerMode = "keep" | "hide" | "inert"
+export type LayerMode = "keep" | "hide" | "modal"
 
 interface Layer {
   readonly inside: Element
@@ -25,7 +25,7 @@ interface Marking {
 
 interface Stack {
   readonly layers: Array<Layer>
-  // The top layer, the top inert layer and the kept layers above them.
+  // The top layer, the top modal layer and the kept layers above them.
   marked: ReadonlyArray<Layer | undefined>
   marking: Marking | undefined
   locks: number
@@ -51,25 +51,20 @@ const within = (outer: Node, node: Node | null): boolean => {
 // `timer` and `marquee` are left out, as their implicit `aria-live` is off.
 const exposed = "[aria-live],[role=\"alert\"],[role=\"status\"],[role=\"log\"],output,[data-effect-ui-devtools]"
 
-// A trap-focus layer above an inert layer hides the underlying popup with
-// `aria-hidden`, so it still receives presses. The page outside stays inert.
+// All hiding layers use aria-hidden. Only a modal takes focus back, and
+// a trap-focus layer above it still allows presses on the underlying popup.
 const hide = (
   { also, inside }: Layer,
-  inert: Element | undefined,
+  modal: Element | undefined,
   kept: ReadonlyArray<Element>
 ): Marking => {
   const body = inside.ownerDocument.body
   if (body === null) return { undo: () => {}, blocks: () => false }
-  const inertFor = (child: Element) => inert !== undefined && !within(inert, child)
-  // The kit's marks, with the value each attribute had before.
-  const marks = new Map<Element, readonly [string, string | null]>()
-  const unmark = (
-    element: Element,
-    [name, before]: readonly [string, string | null]
-  ) => {
+  const marks = new Map<Element, string | null>()
+  const unmark = (element: Element, before: string | null) => {
     marks.delete(element)
-    if (before === null) element.removeAttribute(name)
-    else element.setAttribute(name, before)
+    if (before === null) element.removeAttribute("aria-hidden")
+    else element.setAttribute("aria-hidden", before)
   }
   let keep = new Set<Node>()
   let stops = new Set<Node>()
@@ -97,7 +92,7 @@ const hide = (
     }
     ;[inside, ...also, ...kept].forEach(stop)
     roots.forEach((root) => root.querySelectorAll(exposed).forEach(stop))
-    const next = new Map<Element, string>()
+    const next = new Set<Element>()
     const walk = (parent: ParentNode) => {
       // A walked host's light children show through its slots, so they take
       // the marks of where they are slotted, in the flat tree.
@@ -105,26 +100,24 @@ const hide = (
       for (const child of Array.from(parent.children)) {
         if (child.localName === "script") continue
         if (!keep.has(child)) {
-          if (host) continue
-          // `inert` applies to HTML elements only, so the others are hidden,
-          // and `blocks` covers their focus.
-          next.set(
-            child,
-            inertFor(child) && isHTMLElement(child) ? "inert" : "aria-hidden"
-          )
+          if (!host) next.add(child)
         } else if (!stops.has(child)) walk(child)
       }
     }
     roots.forEach(walk)
-    for (const [element, mark] of marks) {
-      if (next.get(element) !== mark[0]) unmark(element, mark)
+    for (const [element, before] of marks) {
+      if (!next.has(element)) unmark(element, before)
     }
-    for (const [element, name] of next) {
+    // Chromium ignores aria-hidden on a subtree that still has focus.
+    // The dialog moves focus into the popup once the portal shows.
+    const active = modal === inside ? focusedOf(inside) : null
+    for (const element of next) {
       if (marks.has(element) || element.hasAttribute("inert")) continue
-      const before = element.getAttribute(name)
+      const before = element.getAttribute("aria-hidden")
       if (before !== null && before !== "false") continue
-      element.setAttribute(name, name === "inert" ? "" : "true")
-      marks.set(element, [name, before])
+      if (active !== null && element.contains(active)) (active as HTMLElement).blur()
+      element.setAttribute("aria-hidden", "true")
+      marks.set(element, before)
     }
     roots.forEach((root) =>
       observer.observe(root, {
@@ -182,7 +175,7 @@ const hide = (
         if (keep.has(node)) at ??= child
       }
       // Focus on `body` is no focus at all.
-      return at !== body && isElement(at) && inertFor(at)
+      return at !== body && isElement(at) && modal !== undefined && !within(modal, at)
     }
   }
 }
@@ -202,7 +195,7 @@ const refresh = (stack: Stack) => {
   const top = topOf(hiding)
   const marked = [
     top,
-    topOf(hiding.filter((layer) => layer.mode === "inert")),
+    topOf(hiding.filter((layer) => layer.mode === "modal")),
     ...stack.layers.filter((layer) => layer.mode === "keep" && top !== undefined && layer.order > top.order)
   ]
   if (
@@ -211,10 +204,10 @@ const refresh = (stack: Stack) => {
   ) return
   stack.marking?.undo()
   stack.marked = marked
-  const [, inert, ...kept] = marked
+  const [, modal, ...kept] = marked
   stack.marking = top === undefined
     ? undefined
-    : hide(top, inert?.inside, kept.map((layer) => layer!.inside))
+    : hide(top, modal?.inside, kept.map((layer) => layer!.inside))
 }
 
 let lastOrder = 0
@@ -241,9 +234,7 @@ export const hideOthers = (
   }
 }
 
-// Whether focus on `target` escapes the inert page behind `inside`: on an
-// SVG element, an element added this task, or an ancestor of `inside` that
-// can't be inert without disabling the dialog too.
+// Only the top modal reclaims focus from the page behind it.
 export const blocked = (inside: Element, target: Node): boolean => {
   const stack = stackOf(inside.ownerDocument)
   return stack.marked[1]?.inside === inside &&

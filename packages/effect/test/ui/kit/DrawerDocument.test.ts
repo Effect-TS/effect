@@ -250,6 +250,28 @@ const mount = Effect.fnUntraced(function*(
 const popup = (doc = document) => doc.querySelector<HTMLElement>("[data-drawer-popup]")!
 
 describe("Drawer in a document", { concurrent: false }, () => {
+  it.effect("a modal drawer moves focus off the page before hiding it and restores it on close", () =>
+    Effect.gen(function*() {
+      const page = yield* container
+      page.setAttribute("aria-hidden", "false")
+      const button = page.appendChild(document.createElement("button"))
+      button.focus()
+      let hiddenOnBlur: string | null = null
+      button.addEventListener("blur", () => {
+        hiddenOnBlur = page.getAttribute("aria-hidden")
+      })
+      yield* mount({})
+      assert.strictEqual(hiddenOnBlur, "false")
+      assert.strictEqual(page.getAttribute("aria-hidden"), "true")
+      assert.isFalse(page.inert)
+      button.focus()
+      assert.strictEqual(document.activeElement?.id, "button")
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))
+      yield* tick
+      assert.strictEqual(page.getAttribute("aria-hidden"), "false")
+      assert.strictEqual(document.activeElement, button)
+    }))
+
   it.effect("writes movement during a drag, settles on a short or reversed release, and dismisses on a long release", () =>
     Effect.gen(function*() {
       const root = yield* mount({})

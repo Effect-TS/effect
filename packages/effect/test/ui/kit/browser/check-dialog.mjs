@@ -161,7 +161,7 @@ await run("dialog", async ({ browser, expect, failures, url }) => {
             field.parentElement.querySelector("button").click()
           )
           await page.waitForFunction(() =>
-            document.querySelector("body > iframe").inert
+            document.body.style.overflowY === "hidden"
           )
           // Both moves before the dialog's next frame.
           await input("next").evaluate(async (input) => {
@@ -215,8 +215,7 @@ await run("dialog", async ({ browser, expect, failures, url }) => {
   }
 
   // A closed root hides where an event came from, so these need its own tree.
-  // A modal's page is inert, so the layer above can only take focus with
-  // trap-focus.
+  // Only trap-focus lets the layer above keep focus.
   const aboveInClosedRoot = async () => {
     await opened("?shadow=closed&trapFocus")
     await page.evaluate(() => {
