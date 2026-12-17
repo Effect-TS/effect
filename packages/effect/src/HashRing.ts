@@ -93,7 +93,8 @@ export const isHashRing = (u: unknown): u is HashRing<any> => hasProperty(u, Typ
  * A small `baseWeight` limits weight resolution: different weights can round
  * to the same number of virtual points, and a node whose `weight * baseWeight`
  * is below `0.5` still receives one point, so routing can deviate from the
- * configured weights.
+ * configured weights. Rarely, hash collisions between virtual points can also
+ * leave a node with no input that {@link get} routes to it.
  *
  * @see {@link add} for registering one node after creation
  * @see {@link addMany} for registering several nodes after creation
@@ -139,8 +140,7 @@ const Proto = {
  * **Details**
  *
  * The weight defaults to `1` and is clamped to at least `0.1`. Every
- * registered node receives at least one virtual point, so it stays reachable
- * by {@link get} for any `baseWeight`.
+ * registered node receives at least one virtual point for any `baseWeight`.
  *
  * @stability unstable
  * @category combinators
@@ -221,7 +221,7 @@ function updateTotalWeight<A extends PrimaryKey.PrimaryKey>(self: HashRing<A>) {
  *
  * Nodes are matched by `PrimaryKey.value`. The weight defaults to `1` and is
  * clamped to at least `0.1`. Every registered node receives at least one
- * virtual point, so it stays reachable by {@link get} for any `baseWeight`.
+ * virtual point for any `baseWeight`.
  *
  * **Gotchas**
  *
