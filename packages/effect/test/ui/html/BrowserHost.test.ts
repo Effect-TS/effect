@@ -750,6 +750,19 @@ describe("BrowserHost", { concurrent: false }, () => {
           expect(selection(pushed)).toEqual(["hello Xworld", 7, 7])
         }).pipe(Effect.scoped))
 
+      it.effect("keeps the caret during composition across an input without the composing flag", () =>
+        Effect.gen(function*() {
+          const field = (yield* mountFields).field("Fixed")
+          field.focus()
+          field.setSelectionRange(0, 0)
+          field.dispatchEvent(
+            new CompositionEvent("compositionstart", { bubbles: true })
+          )
+          edit(field, "e123456", 1)
+          yield* tick
+          assert.deepStrictEqual(selection(field), ["e123456", 1, 1])
+        }))
+
       it.effect("a rejected composition puts back the selection it started from after compositionend", () =>
         Effect.gen(function*() {
           const field = (yield* mountFields).field("Fixed")
