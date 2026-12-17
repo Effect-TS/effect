@@ -84,6 +84,7 @@ import * as queryCore from "./internal/queryCore.ts"
 import { addListener, NonJsonLeaf } from "./internal/queryCore.ts"
 import * as queryRun from "./internal/queryRun.ts"
 import { holdsRedacted, redactAST } from "./internal/schemaRedact.ts"
+import type { PrefetchNavigation } from "./internal/services.ts"
 
 /**
  * Identifies a query: a class made by `Service`.
@@ -3313,7 +3314,7 @@ interface CacheInternals {
     args: unknown,
     fetcher: Fetcher,
     awaited?: boolean | undefined,
-    releases?: Array<() => void> | undefined
+    navigation?: PrefetchNavigation | undefined
   ) => Effect.Effect<void> | undefined
   /**
    * A list's load more. `resume` gets the pages and whether there is more
@@ -4241,7 +4242,7 @@ interface Entry {
    */
   kept: boolean
   /** Navigation walks retaining a typed failure for the destination's first watch. */
-  navigationPrefetches: number
+  navigations: Set<PrefetchNavigation> | undefined
   idle: Idle | undefined
   /** The interval worked out for the current settle. `undefined`: not worked out yet. */
   interval: { readonly ms: number | undefined } | undefined
@@ -5489,7 +5490,7 @@ const buildCache = (
       restarts: 0,
       heldRestart: false,
       kept: false,
-      navigationPrefetches: 0,
+      navigations: undefined,
       idle: undefined,
       interval: undefined,
       intervalDue: undefined,
@@ -5527,9 +5528,15 @@ const buildCache = (
     if (adopting && def.persist) unrestored.add(entry)
     return entry
   }
+  const forgetPrefetches = (entry: Entry): void => {
+    if (entry.navigations === undefined) return
+    for (const navigation of entry.navigations) navigation.releases?.delete(entry)
+    entry.navigations = undefined
+  }
   const removeEntry = (entry: Entry): void => {
     if (entry.removed) return
     entry.removed = true
+    forgetPrefetches(entry)
     entry.offReactivity?.()
     dropFetch(entry)
     cancelIdle(entry)
@@ -5615,7 +5622,7 @@ const buildCache = (
   /** Inside the fetch-free window, a hydrated entry. */
   const inWindow = (entry: Entry): boolean => windowOpen && entry.hydrated
   const prefetchedFailure = (entry: Entry): boolean =>
-    entry.navigationPrefetches > 0 && entry.result?._tag === "Failure" && !entry.invalidated &&
+    entry.navigations !== undefined && entry.result?._tag === "Failure" && !entry.invalidated &&
     entry.fetch === undefined
   const dropUnwatchedFailure = (entry: Entry): void => {
     if (isBareFailure(entry.result) && !settleOnce && !inWindow(entry) && !prefetchedFailure(entry)) {
@@ -5726,12 +5733,19 @@ const buildCache = (
       entry.idle = undefined
     }
   }
+  // Only a delivered, held navigation keeps a failure past its idle deadline. Without a route
+  // subscription the navigation may never settle, so its entries still need the idle timer.
+  const heldFailure = (entry: Entry): boolean => {
+    if (entry.navigations === undefined || !prefetchedFailure(entry)) return false
+    for (const navigation of entry.navigations) if (navigation.held) return true
+    return false
+  }
   // A live patch blocks collection. A patch held after success doesn't. A stream still opening doesn't either.
   const idleEligible = (entry: Entry): boolean =>
     !entry.removed && entry.watchers.size === 0 && entry.waiters.size === 0 &&
-    entry.moreWaiters.size === 0 && !prefetchedFailure(entry) &&
+    entry.moreWaiters.size === 0 &&
     (entry.fetch === undefined || entry.def.live !== undefined) &&
-    !hasLive(entry)
+    !hasLive(entry) && !heldFailure(entry)
   const idleTtl = (entry: Entry): number => entry.def.idleMs ?? defaultIdleMs
   // Built like `RcMap`'s: an `expiresAt` a reset moves, and a sleep that goes round again.
   const startIdle = (entry: Entry): void => {
@@ -6072,7 +6086,7 @@ const buildCache = (
       ? Option.some(previous)
       : previous.previousSuccess
     if (
-      entry.watchers.size === 0 && entry.navigationPrefetches === 0 && !settleOnce && Option.isNone(previousSuccess)
+      entry.watchers.size === 0 && entry.navigations === undefined && !settleOnce && Option.isNone(previousSuccess)
     ) return false
     store(entry, AsyncResult.failure(cause, { previousSuccess }))
     return true
@@ -6602,7 +6616,7 @@ const buildCache = (
       return getStored(entry, build)
     })
 
-  const prefetch: CacheInternals["prefetch"] = (def, args, fetcher, awaited, releases) => {
+  const prefetch: CacheInternals["prefetch"] = (def, args, fetcher, awaited, navigation) => {
     if (disposed) return undefined
     const entry = ensureEntry(register(def), args)
     // Nothing under a live patch.
@@ -6616,16 +6630,21 @@ const buildCache = (
       resetIdle(entry)
       return undefined
     }
-    if (releases !== undefined) {
-      entry.navigationPrefetches++
-      releases.push(() => {
-        entry.navigationPrefetches--
-        if (entry.navigationPrefetches > 0 || entry.removed || entry.watchers.size > 0) return
-        if (entry.result?._tag !== "Failure") return
+    const retained = prefetchedFailure(entry)
+    if (navigation?.releases !== undefined && !navigation.releases.has(entry)) {
+      const navigations = entry.navigations ??= new Set()
+      navigations.add(navigation)
+      navigation.releases.set(entry, () => {
+        navigations.delete(navigation)
+        if (navigations.size > 0) return
+        entry.navigations = undefined
+        if (entry.watchers.size > 0 || entry.result?._tag !== "Failure") return
         dropUnwatchedFailure(entry)
         afterQuiet(entry)
       })
     }
+    // A lazy walk or another link's intent can reach the same failure before mount.
+    if (retained) return undefined
     if (entry.fetch !== undefined) entry.kept = true
     // A stream query's idle deadline runs while its stream opens, so it counts from the latest request.
     resetIdle(entry)
@@ -7529,6 +7548,7 @@ const buildCache = (
     for (const build of attached) build.listeners.delete(buildClosed)
     attached.clear()
     for (const entry of allEntries()) {
+      forgetPrefetches(entry)
       entry.offReactivity?.()
       dropFetch(entry)
       resumeAll(entry.waiters, Exit.interrupt())

@@ -2263,7 +2263,7 @@ const build = (
       const releases = navigation.releases
       if (releases === undefined) return
       navigation.releases = undefined
-      for (const release of releases) release()
+      for (const release of releases.values()) release()
     }
     /** Ends the checks of a navigation that won't settle: superseded, or the Router closed. */
     const dropChecks = () => {
@@ -2413,7 +2413,14 @@ const build = (
       // A quiet push can run its own declarations while sharing the loud navigation's settlement.
       const previous = pending
       const together = previous !== undefined && !previous.quiet && mode.quiet
-      const navigation: services.PrefetchNavigation = together ? previous.navigation : { releases: [] }
+      // Release the old failures before a new navigation walks the same keys.
+      if (!together) dropChecks()
+      const navigation: services.PrefetchNavigation = together ? previous.navigation : {
+        get held() {
+          return unsettled > 0 && pending?.navigation === this && pending.since !== undefined
+        },
+        releases: new Map()
+      }
       const waits = new WeakMap<services.Declarer, Effect.Effect<void>>()
       const checks = runs
         ? eachDeclarer(next, (declarer, route) => {
@@ -2437,7 +2444,6 @@ const build = (
           blocks: blocked
         }
       } else {
-        dropChecks()
         pending = {
           location: next,
           from,
@@ -2703,6 +2709,7 @@ const build = (
         roots.add(root)
         return () => {
           roots.delete(root)
+          if (roots.size === 0 && pending !== undefined) releasePrefetch(pending.navigation)
           forgetRestoring(root)
         }
       },

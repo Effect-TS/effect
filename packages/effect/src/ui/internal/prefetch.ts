@@ -365,7 +365,7 @@ const walkPage = (
             entry.args,
             fetcher.value as (args: any) => Effect.Effect<any, any>,
             walk !== undefined,
-            walk?.navigation?.releases
+            walk?.navigation
           )
           if (wait !== undefined) walk?.waits.push(wait)
           walked.entries.set(runtime.entryKey(def.name, entry.argsKey), {
