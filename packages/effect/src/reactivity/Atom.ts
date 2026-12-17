@@ -1146,8 +1146,12 @@ const makeFnSync = <Arg, A>(f: (arg: Arg, get: FnContext) => A, options?: {
     return hasInitialValue ? f(arg, get) : Option.some(f(arg, get))
   }, function(ctx, arg) {
     batch(() => {
-      ctx.set(argAtom, [ctx.get(argAtom)[0] + 1, arg as Arg])
-      Registry.runSelf(ctx)
+      try {
+        ctx.set(argAtom, [ctx.get(argAtom)[0] + 1, arg as Arg])
+      } finally {
+        // runs even when a finalizer of the previous run throws
+        Registry.runSelf(ctx)
+      }
     })
   })
 }
@@ -1305,14 +1309,18 @@ function makeResultFn<Arg, E, A>(
     arg: Arg | Reset | Interrupt
   ) {
     batch(() => {
-      if (arg === Reset) {
-        ctx.set(argAtom, [0, undefined as any])
-      } else if (arg === Interrupt) {
-        ctx.set(argAtom, [ctx.get(argAtom)[0] + 1, Interrupt])
-      } else {
-        ctx.set(argAtom, [ctx.get(argAtom)[0] + 1, arg])
+      try {
+        if (arg === Reset) {
+          ctx.set(argAtom, [0, undefined as any])
+        } else if (arg === Interrupt) {
+          ctx.set(argAtom, [ctx.get(argAtom)[0] + 1, Interrupt])
+        } else {
+          ctx.set(argAtom, [ctx.get(argAtom)[0] + 1, arg])
+        }
+      } finally {
+        // runs even when a finalizer of the previous run throws
+        Registry.runSelf(ctx)
       }
-      Registry.runSelf(ctx)
     })
   }
   return [read, write, argAtom] as const
@@ -2226,9 +2234,8 @@ export const optimisticFn: {
  * that nothing observes stay stale until they are next read, as they do outside
  * a batch.
  *
- * A function atom such as `Atom.fn` written in the callback runs even when
- * nothing observes it. It runs once the other updates are applied, so it sees
- * the final batched state, unless the callback reads it first.
+ * A function atom such as `Atom.fn` written in the callback still runs at
+ * commit even when nothing observes it, unless the callback reads it first.
  *
  * @stability unstable
  * @category batching

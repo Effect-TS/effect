@@ -713,7 +713,7 @@ class NodeImpl<A> {
   keptParents: Array<readonly [NodeImpl<any>, Lifetime<any> | undefined]> | undefined
   invalidatedDuringBuild = false
   failed = false
-  // a write ran it: it is built once the batch settles unless it is read first
+  // a write runs it: a batch builds it even when unobserved, unless it is read first
   runPending = false
 
   // Every parent that holds this node as a child. A stale node keeps the
@@ -1293,10 +1293,10 @@ class WriteContextImpl<A> implements Atom.WriteContext<A> {
     return this.node.setValue(value)
   }
   refreshSelf() {
-    this.node.invalidate()
     if (batchState.runRefreshed) {
-      runNode(this.node)
+      this.node.runPending = true
     }
+    return this.node.invalidate()
   }
 }
 
@@ -1325,8 +1325,6 @@ export const batchState = {
   phase: BatchPhase.disabled as BatchPhase,
   depth: 0,
   stale: [] as Array<NodeImpl<any>>,
-  // nodes to run at commit once the stale nodes are settled
-  run: [] as Array<NodeImpl<any>>,
   runRefreshed: false,
   notify: new Set<NodeImpl<any>>()
 }
@@ -1346,23 +1344,13 @@ export function batch(f: () => void): void {
   }
   if (batchState.depth === 1) {
     // what `f` changed before it failed is committed, so it is still rebuilt and heard
-    const { notify, stale, run } = batchState
+    const { notify, stale } = batchState
     let i = 0
-    let j = 0
     do {
       batchState.phase = BatchPhase.collect
-      while (i < stale.length || j < run.length) {
+      for (; i < stale.length; i++) {
         try {
-          if (i < stale.length) {
-            batchRebuildNode(stale[i++])
-          } else {
-            const node = run[j++]
-            // a read since the write has already run it
-            if (node.runPending) {
-              node.runPending = false
-              node.value()
-            }
-          }
+          batchRebuildNode(stale[i])
         } catch (error) {
           if (failure === noFailure) failure = error
         }
@@ -1375,9 +1363,8 @@ export function batch(f: () => void): void {
           if (failure === noFailure) failure = error
         }
       }
-    } while (i < stale.length || j < run.length)
+    } while (i < stale.length)
     batchState.stale = []
-    batchState.run = []
     notify.clear()
   }
   batchState.depth--
@@ -1394,30 +1381,19 @@ function batchRebuildNode(node: NodeImpl<any>) {
     node.state = NodeState.stale
     node.disposeLifetime()
   }
-  // a node that a write runs is built, and its change propagated, once the
-  // rest of the batch has settled
-  if (node.runPending) return
-  // as outside a batch, an unobserved node stays stale until it is read
-  if (node.isObserved) {
+  // as outside a batch, an unobserved node stays stale until it is read,
+  // unless a write runs it
+  if (node.isObserved || node.runPending) {
     node.value()
   } else {
     node.invalidateChildren()
   }
 }
 
-function runNode(node: NodeImpl<any>): void {
-  if (batchState.phase !== BatchPhase.collect) {
-    node.value()
-  } else if (!node.runPending) {
-    node.runPending = true
-    batchState.run.push(node)
-  }
-}
-
 /**
  * Refreshes the atom a write is applied to and runs it, even when nothing
  * observes it, so that writing to a function atom runs it. In a batch it runs
- * once the other stale atoms have settled, unless it has been read since.
+ * at commit, unless it has been read since.
  *
  * The refresh goes through the write context, so a context that forwards to
  * another one runs the atom that the forwarded context refreshes.

@@ -1649,25 +1649,42 @@ describe("Atom", { concurrent: false }, () => {
     registry.dispose()
   })
 
-  it("runs an unobserved Atom.fn write once per batch with the final batched state", () => {
+  it("rebuilds an observed effect once when a batch writes an Atom.fn it depends on", () => {
     const registry = AtomRegistry.make()
-    const Service = Context.Service<number>("Atom.test/BatchedFnService")
-    const source = Atom.make(0)
-    const runtime = Atom.runtime((get) => Layer.succeed(Service, get(source)))
+    const input = Atom.fnSync((n: number) => n, { initialValue: 0 })
+    const doubled = Atom.make((get) => get(input) * 2)
+    const trigger = Atom.make(0)
     const seen: Array<number> = []
-    const mutation = runtime.fn(() =>
-      Effect.gen(function*() {
-        seen.push(yield* Service)
-      })
-    )
-    registry.get(mutation)
+    registry.mount(Atom.make((get) => {
+      const n = get(trigger) + get(doubled)
+      return Effect.sync(() => seen.push(n))
+    }))
 
     Atom.batch(() => {
-      registry.set(mutation, undefined)
-      registry.set(source, 1)
+      registry.set(input, 1)
+      registry.set(trigger, 1)
     })
 
-    assert.deepStrictEqual(seen, [1])
+    assert.deepStrictEqual(seen, [0, 3])
+    registry.dispose()
+  })
+
+  it("runs an Atom.fn write when a finalizer of its previous run throws", () => {
+    const registry = AtomRegistry.make()
+    const seen: Array<number> = []
+    const fn = Atom.fn((n: number, get) => {
+      if (n === 1) {
+        get.addFinalizer(() => {
+          throw new Error("cleanup")
+        })
+      }
+      return Effect.sync(() => seen.push(n))
+    })
+
+    registry.set(fn, 1)
+    assert.throws(() => registry.set(fn, 2), /cleanup/)
+
+    assert.deepStrictEqual(seen, [1, 2])
     registry.dispose()
   })
 
@@ -1731,30 +1748,6 @@ describe("Atom", { concurrent: false }, () => {
     registry.set(Atom.writable(read, (ctx, _: void) => write(ctx, undefined)), undefined)
 
     assert.strictEqual(runs, 1)
-    registry.dispose()
-  })
-
-  it("runs an observed Atom.fn write once per batch with the final batched state", () => {
-    const registry = AtomRegistry.make()
-    const Service = Context.Service<number>("Atom.test/ObservedBatchedFnService")
-    const source = Atom.make(0)
-    const runtime = Atom.runtime((get) => Layer.succeed(Service, get(source)))
-    const seen: Array<number> = []
-    const mutation = runtime.fn(() =>
-      Effect.gen(function*() {
-        seen.push(yield* Service)
-      })
-    )
-    const status = Atom.make((get) => get(mutation)._tag)
-    registry.mount(status)
-
-    Atom.batch(() => {
-      registry.set(mutation, undefined)
-      registry.set(source, 1)
-    })
-
-    assert.deepStrictEqual(seen, [1])
-    assert.strictEqual(registry.get(status), "Success")
     registry.dispose()
   })
 
