@@ -474,17 +474,11 @@ const make = (
       pendingPopKey = undefined
       const restored = reloaded
       dropReloaded()
-      if (action === "initial") {
-        // Otherwise the browser owns scroll and focus on load, and the late `#hash` watcher keeps waiting.
-        if (restored !== undefined) restoreScroll(restored)
-        return
-      }
-      stopPending()
+      // Keep waiting for a late initial hash target until a navigation settles.
+      if (action !== "initial") stopPending()
+      if (!settled.scroll && restored !== undefined) restoreScroll(restored)
       if (settled.quiet) {
-        // Within the page: no announcement and no focus move, and scroll only for a pop or when asked.
-        if (scroll && settled.scroll) {
-          restoreScroll(popped)
-        } else if (restored !== undefined) restoreScroll(restored)
+        if (scroll && settled.scroll) restoreScroll(popped)
         return
       }
       const container = settled.container as Element
@@ -615,13 +609,13 @@ const make = (
         if (saved !== undefined) restoreScroll(saved)
         else scrollTo(hash)
       },
-      onLeave: () => {
+      onLeave: (_, preserveScroll) => {
         // An entry outside the routes changes neither the location nor calls the hooks above.
         stopRestoring()
         if (!scroll) return
         save()
         if (popping) pendingPopKey = keyOf(history.state)
-        dropReloaded()
+        if (!preserveScroll) dropReloaded()
       },
       onBlocked
     })

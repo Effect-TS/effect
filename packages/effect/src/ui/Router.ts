@@ -1742,7 +1742,8 @@ export interface History {
  *
  * A push to the same page, such as a `?page=2` link or a GET form, is loud.
  * A quiet navigation that supersedes a loud one settles loud, under its
- * own `location.seq`. An in-page update that requests no scroll preserves
+ * own `location.seq`. By default a quiet replace uses the new URL for a
+ * pending page scroll. An in-page update with `scroll: false` preserves
  * the scroll destination of a pending loud navigation or history traversal.
  *
  * **Example** (Logging settled page loads and navigations)
@@ -1813,8 +1814,11 @@ export interface Options {
   readonly onHash?:
     | ((hash: string, action: "push" | "pop", index: number) => void)
     | undefined
-  /** Called before the Router leaves the history entry at `index`. */
-  readonly onLeave?: ((index: number) => void) | undefined
+  /**
+   * Called before the Router leaves the history entry at `index`. An in-page
+   * push that keeps a pending scroll passes `true` for `preserveScroll`.
+   */
+  readonly onLeave?: ((index: number, preserveScroll?: boolean) => void) | undefined
   /** Called with `true` when the first block is held and `false` when the last is released. */
   readonly onBlocked?: ((blocked: boolean) => void) | undefined
   /**
@@ -2162,8 +2166,8 @@ const build = (
       for (const root of roots) root.snapshot(out)
       return out
     }
-    const leave = () => {
-      options.onLeave?.(index)
+    const leave = (preserveScroll = false) => {
+      options.onLeave?.(index, preserveScroll)
       if (restore) snapshots.set(index, snapshot())
     }
     // A push replaces forward entries and their snapshots.
@@ -2421,7 +2425,7 @@ const build = (
       next: Location,
       mode: {
         readonly quiet: boolean
-        readonly scroll: boolean
+        readonly scroll: boolean | undefined
         readonly animated?: boolean | undefined
         readonly blocks?: ReadonlyArray<string> | undefined
       },
@@ -2443,16 +2447,18 @@ const build = (
       if (runs) walked = { seq: next.seq, waits }
       const from = pathnameOf(current.url)
       const previous = pending
-      // An in-page opt-out keeps the pending page's scroll target, including its hash or history entry.
-      const scroll = mode.scroll
+      const joins = previous !== undefined && !previous.quiet && mode.quiet
+      // A quiet replace inherits the pending scroll request but uses its own hash unless it opts out.
+      const requested = mode.scroll ?? (!mode.quiet || (joins && previous.scroll !== undefined))
+      const scroll = requested
         ? next
-        : previous?.scroll !== undefined && (!previous.quiet || previous.scroll.action === "pop") &&
-            samePage(next.route, next.url)
+        : mode.scroll === false && previous?.scroll !== undefined &&
+            (!previous.quiet || previous.scroll.action === "pop") && samePage(next.route, next.url)
         ? previous.scroll
         : undefined
       current = next
       const blocked = [...(previous?.blocks ?? []), ...(mode.blocks ?? [])]
-      if (previous !== undefined && !previous.quiet && mode.quiet) {
+      if (joins) {
         // A quiet navigation before a loud one settled stays on the loud one's page: they settle together, loud.
         pending = {
           ...previous,
@@ -2485,7 +2491,7 @@ const build = (
       replace: boolean,
       mode: {
         readonly quiet: boolean
-        readonly scroll: boolean
+        readonly scroll: boolean | undefined
         readonly blocks?: ReadonlyArray<string> | undefined
       }
     ) => {
@@ -2497,7 +2503,7 @@ const build = (
         if (mode.quiet) replaceQuiet(href, writeState({ index }))
         else replaceNow(href, writeState({ index }))
       } else {
-        leave()
+        leave(mode.scroll === false && samePage(location.route, location.url))
         // The Model snapshot also goes into the entry itself, so it survives a reload. A copy: the one in
         // memory gains the states that encode later, and a history that keeps its state by reference would too.
         if (restore) {
@@ -2559,7 +2565,7 @@ const build = (
             if (pending?.index === index) pending = { ...pending, location: { ...pending.location, url: next } }
           } else {
             flush()
-            leave()
+            leave(scroll === false)
             index++
             history.push(next + hash, writeState({ index }))
           }
@@ -2574,7 +2580,7 @@ const build = (
       }
       // A replace that stays on the page is quiet; a push, such as a `?page=2` link, is loud.
       const quiet = replace && samePage(route, printed)
-      go({ route, url: printed, hash }, replace, { quiet, scroll: scroll ?? !quiet })
+      go({ route, url: printed, hash }, replace, { quiet, scroll })
       return "navigated"
     }
 

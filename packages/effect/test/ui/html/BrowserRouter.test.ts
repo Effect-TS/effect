@@ -563,25 +563,30 @@ describe("BrowserRouter", { concurrent: false }, () => {
         .toEqual([Message.ChangedRoute({ route: homeRoute })])
     }).pipe(Effect.scoped))
 
-  it.effect("an opted-out search update keeps the pending scroll destination", () =>
-    Effect.gen(function*() {
-      const { router } = yield* start("/")
-      const bottom = yield* container
-      bottom.id = "bottom"
-      bottom.scrollIntoView = () => window.scrollTo(0, 777)
-      window.scrollTo(0, 420)
-      yield* router.navigate("/search?q=a")
-      yield* router.navigate("/search?q=b#bottom", { scroll: false })
-      yield* tick
-      assert.strictEqual(window.location.hash, "#bottom")
-      assert.strictEqual(window.scrollY, 0)
-
-      yield* router.navigate("/search?q=c#bottom")
-      yield* router.navigate("/search?q=d", { replace: true, scroll: false })
-      yield* tick
-      assert.strictEqual(window.location.hash, "")
-      assert.strictEqual(window.scrollY, 777)
-    }))
+  for (
+    const [first, next, options, expected] of [
+      ["/search?q=a", "/search?q=b#bottom", { replace: true }, 777],
+      ["/search?q=a#bottom", "/search?q=b", { replace: true }, 0],
+      ["/search?q=a", "/search?q=b#bottom", { scroll: false }, 0],
+      ["/search?q=a#bottom", "/search?q=b", { replace: true, scroll: false }, 777]
+    ] as const
+  ) {
+    const action = "replace" in options ? "replace" : "push"
+    const scroll = "scroll" in options ? "disabled" : "default"
+    it.effect(`a ${action} to ${next} with scrolling ${scroll} during a push to ${first} scrolls to ${expected}`, () =>
+      Effect.gen(function*() {
+        const { router } = yield* start("/")
+        const bottom = yield* container
+        bottom.id = "bottom"
+        bottom.scrollIntoView = () => window.scrollTo(0, 777)
+        window.scrollTo(0, 420)
+        yield* router.navigate(first)
+        yield* router.navigate(next, options)
+        yield* tick
+        assert.strictEqual(window.location.pathname + window.location.search + window.location.hash, next)
+        assert.strictEqual(window.scrollY, expected)
+      }))
+  }
 
   for (const [from, replace] of [["/", true], ["/", false], ["/search?q=c", true]] as const) {
     it.effect(`a search ${replace ? "replace" : "push"} with scroll disabled preserves Back from ${from}`, () =>
@@ -1160,19 +1165,28 @@ describe("BrowserRouter", { concurrent: false }, () => {
       expect(window.scrollY).toBe(0)
     }))
 
-  it.effect("a same-page replace with scroll disabled keeps the pending reload restoration", () =>
-    Effect.gen(function*() {
-      const reload = yield* reloader
-      window.history.replaceState(null, "", "/slow")
-      yield* reload
-      window.scrollTo(0, 90)
-      const { router } = yield* reload
-      yield* router.navigate("/slow?tab=details", { replace: true, scroll: false })
-      yield* TestClock.adjust("1 second")
-      yield* tick
-      assert.strictEqual(window.location.search, "?tab=details")
-      assert.strictEqual(window.scrollY, 90)
-    }))
+  for (
+    const [url, replace, expected] of [
+      ["/slow?tab=details", true, 90],
+      ["/slow?tab=details", false, 90],
+      ["/slow#top", false, 90],
+      ["/", false, 0]
+    ] as const
+  ) {
+    it.effect(`a ${replace ? "replace" : "push"} to ${url} with scroll disabled during reload settles at ${expected}`, () =>
+      Effect.gen(function*() {
+        const reload = yield* reloader
+        window.history.replaceState(null, "", "/slow")
+        yield* reload
+        window.scrollTo(0, 90)
+        const { router } = yield* reload
+        yield* router.navigate(url, { replace, scroll: false })
+        yield* TestClock.adjust("1 second")
+        yield* tick
+        assert.strictEqual(window.location.pathname + window.location.search + window.location.hash, url)
+        assert.strictEqual(window.scrollY, expected)
+      }))
+  }
 
   it.effect("saves the position of an entry written without a scroll key, and drops a replaced page's pending one", () =>
     Effect.gen(function*() {
