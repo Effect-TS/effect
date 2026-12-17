@@ -23,6 +23,10 @@
  * bare `#` stays in the URL and scrolls to the top. Both work the same in a
  * root mounted inside a shadow root, open or closed.
  *
+ * Set `data-scroll="false"` on a link, GET form or enclosing element to
+ * preserve the scroll position, even for a hash link. The closest explicit
+ * `"true"` or `"false"` wins. This leaves focus and announcements unchanged.
+ *
  * Once a navigation settles, the router scrolls, announces the page in a
  * polite live region and moves focus. Settlement waits for the receiving
  * root to flush, Layer builds begun since navigation and state decoding to
@@ -46,6 +50,8 @@
  * A `patchSearch` given `{ scroll: true }` scrolls to the top.
  *
  * Push entries through the Router so it can save the position you leave.
+ * To position the page yourself, navigate with `{ scroll: false }` first,
+ * then scroll.
  * Calling `history.pushState` directly fires no event to notify the Router.
  *
  * A `popstate` with `hasUAVisualTransition: true` suppresses a second view
@@ -488,7 +494,7 @@ const make = (
         : null
       if (scroll) {
         if (action === "pop") restoreScroll(savedPosition())
-        else scrollTo(inFragment ? "" : hash)
+        else if (settled.scroll) scrollTo(inFragment ? "" : hash)
       }
       if (focus) {
         if (autofocus !== null) focusOn(autofocus)
@@ -663,7 +669,7 @@ const make = (
     }
     const parsed = (href: string | undefined) =>
       href !== undefined && Option.isSome(routes.parse(href)) ? href : undefined
-    const follow = (event: Event, url: URL | undefined, external: boolean) => {
+    const follow = (event: Event, element: Element, url: URL | undefined, external: boolean) => {
       if (url === undefined) return
       const href = (!external && parsed(local(url))) ||
         // Report native navigation attempts as absolute URLs.
@@ -673,7 +679,13 @@ const make = (
           : undefined)
       if (href === undefined) return
       event.preventDefault()
-      Effect.runSync(router.navigate(href))
+      // A named form control can shadow the form's own methods.
+      const nearest = (Object.getPrototypeOf(element) as Element).closest.call(
+        element,
+        "[data-scroll=true], [data-scroll=false]"
+      )
+      const requested = nearest === null ? undefined : submit.attribute(nearest, "data-scroll") === "true"
+      Effect.runSync(router.navigate(href, { scroll: requested }))
     }
     /** The nearest anchor with an `href` on the event's path. */
     const anchorOf = (event: Event): Element | undefined =>
@@ -711,7 +723,7 @@ const make = (
       if (anchor === undefined) return
       flushHistory()
       const seq = router.location().seq
-      follow(event, urlOf(anchor), isExternal(anchor))
+      follow(event, anchor, urlOf(anchor), isExternal(anchor))
       const next = router.location().seq
       // A click that starts no navigation must not replace a pending navigation's link.
       if (next !== seq) followed = { link: anchor, seq: next }
@@ -785,7 +797,7 @@ const make = (
         search.append(name, typeof value === "string" ? value : value.name)
       }
       url.search = search.toString()
-      follow(event, url, external)
+      follow(event, form, url, external)
     }
     const handled = new WeakSet<Event>()
     const begin = (event: Event) => {

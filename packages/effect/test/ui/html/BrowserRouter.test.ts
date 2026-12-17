@@ -877,6 +877,37 @@ describe("BrowserRouter", { concurrent: false }, () => {
       )
     }).pipe(Effect.scoped))
 
+  it.effect("uses the nearest valid data-scroll for links and GET forms without silencing navigation", () =>
+    Effect.gen(function*() {
+      const { app } = yield* start("/")
+      const nav = app.querySelector("nav")!
+      nav.setAttribute("data-scroll", "false")
+      link(app, "Person 1").setAttribute("data-scroll", "invalid")
+      window.scrollTo(0, 300)
+      clickReporting(link(app, "Person 1"))
+      yield* tick
+      assert.strictEqual(window.scrollY, 300)
+      assert.strictEqual(region()?.textContent, "Person 1 · App")
+
+      assert.isTrue(submitForm(app, "Search"))
+      yield* tick
+      assert.strictEqual(window.location.search, "?q=ada")
+      assert.strictEqual(window.scrollY, 300)
+
+      link(app, "Home").setAttribute("data-scroll", "true")
+      clickReporting(link(app, "Home"))
+      yield* tick
+      assert.strictEqual(window.scrollY, 0)
+
+      nav.setAttribute("data-scroll", "true")
+      HtmlLocator.getByRole(app, "form", { name: "Search" }).setAttribute("data-scroll", "false")
+      window.scrollTo(0, 200)
+      assert.isTrue(submitForm(app, "Search"))
+      yield* tick
+      assert.strictEqual(window.location.search, "?q=ada")
+      assert.strictEqual(window.scrollY, 200)
+    }))
+
   it.effect("restores the scroll position on back and forward between #hash entries", () =>
     Effect.gen(function*() {
       const { app, router } = yield* start("/")
@@ -890,8 +921,9 @@ describe("BrowserRouter", { concurrent: false }, () => {
       yield* tick
       expect(window.scrollY).toBe(300)
       window.scrollTo(0, 100)
-      yield* router.navigate("/people/2#top")
+      yield* router.navigate("/people/2#top", { scroll: false })
       yield* tick
+      assert.strictEqual(window.scrollY, 100)
       window.scrollTo(0, 40)
       const announced = region()?.textContent
 
