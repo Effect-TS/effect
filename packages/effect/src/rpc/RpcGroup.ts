@@ -21,6 +21,7 @@ import type * as Record from "../Record.ts"
 import type { Scope } from "../Scope.ts"
 import * as Stream from "../Stream.ts"
 import type * as Tracer from "../Tracer.ts"
+import type * as Types from "../Types.ts"
 import * as Rpc from "./Rpc.ts"
 import type { RequestId } from "./RpcMessage.ts"
 import type * as RpcMiddleware from "./RpcMiddleware.ts"
@@ -217,12 +218,15 @@ export type HandlerFrom<Rpc extends Rpc.Any, Tag extends Rpc["_tag"]> = Extract<
  * @since 4.0.0
  */
 export type HandlersServices<Rpcs extends Rpc.Any, Handlers> = keyof Handlers extends infer K ?
-  K extends keyof Handlers & string ? HandlerServicesByTag<Rpcs, K, Handlers[K]> : never :
+  Types.IsUnion<K> extends false ? K extends keyof Handlers & string ? HandlerServices<Rpcs, K, Handlers[K]> : never
+  : K extends keyof Handlers & string ? HandlerServicesByTag<Rpcs, K, Handlers[K]>
+  : never :
   never
 
 // Selects the handler's RPC once, so the checks in `HandlerServices` only test
-// that RPC instead of every RPC in the group. The fallback keeps the original
-// calculation, so the type stays unresolved for generic groups.
+// that RPC instead of every RPC in the group. A single handler skips the
+// selection, so its services stay interchangeable with `HandlerServices`. The
+// fallback keeps the original calculation for generic groups.
 type HandlerServicesByTag<Rpcs extends Rpc.Any, K extends string, Handler> = Rpc.ExtractTag<Rpcs, K> extends
   infer Current extends Rpc.Any ? HandlerServices<Current, K, Handler>
   : HandlerServices<Rpcs, K, Handler>

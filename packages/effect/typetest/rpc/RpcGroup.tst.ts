@@ -160,6 +160,14 @@ describe("RpcGroup", () => {
         .toBeAssignableTo<Layer.Layer<Rpc.ToHandler<R>>>()
     })
 
+    it(
+      "keeps single handler services interchangeable for generic groups",
+      <R extends Rpc.Any & { readonly _tag: "Ping" }, H extends RpcGroup.HandlerFrom<R, "Ping">>() => {
+        expect<RpcGroup.HandlerServices<R, "Ping", H>>().type
+          .toBeAssignableTo<RpcGroup.HandlersServices<R, { readonly Ping: H }>>()
+      }
+    )
+
     it("HandlerServices resolves requirements for a generic rpc", () => {
       type Handler = () => Effect.Effect<void, never, Db>
       const run = <Tag extends string>(
