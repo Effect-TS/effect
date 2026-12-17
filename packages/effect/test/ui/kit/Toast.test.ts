@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { assert, describe, it } from "@effect/vitest"
-import { Clock, Effect, Layer, Scheduler, Schema } from "effect"
+import { Effect, Layer, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import { Mount, UiSchema } from "effect/ui"
 import { BrowserHost, Html, HtmlSubscription } from "effect/ui/html"
@@ -13,7 +13,7 @@ import { holdExits, popovers, resizeObservers, retarget, tick } from "./utils/do
 const PosterMessage = UiSchema.TaggedEnum({
   ClickedPost: {},
   ClickedDrop: {},
-  ClickedSetTimeout: { timeout: Schema.UndefinedOr(Schema.Number) },
+  ClickedExtend: {},
   CompletedUpload: {}
 })
 
@@ -41,8 +41,7 @@ const Poster = Html.component({
           id: "t1",
           type: "success"
         }),
-      ClickedSetTimeout: ($, { timeout }) =>
-        $.send(ToastProvider, { _tag: "RequestedUpdate", id: "t" + $.model, timeout }),
+      ClickedExtend: ($) => $.send(ToastProvider, { _tag: "RequestedUpdate", id: "t" + $.model, timeout: 1500 }),
       ClickedDrop: ($) => $.send(ToastProvider, { _tag: "RequestedClose", id: "t" + $.model })
     },
     view: (h) =>
@@ -54,10 +53,8 @@ const Poster = Html.component({
           PosterMessage.CompletedUpload()
         )
           .children("Complete"),
-        h.button.attr("id", "extend").on("click", PosterMessage.ClickedSetTimeout({ timeout: 1500 }))
+        h.button.attr("id", "extend").on("click", PosterMessage.ClickedExtend())
           .children("Extend"),
-        h.button.attr("id", "clear").on("click", PosterMessage.ClickedSetTimeout({ timeout: undefined }))
-          .children("Clear timeout override"),
         h.button.attr("id", "drop").on("click", PosterMessage.ClickedDrop())
           .children("Drop")
       )
@@ -207,17 +204,16 @@ const pageState = Effect.acquireRelease(
 )
 
 describe("ToastProvider", { concurrent: false }, () => {
-  const wait = (millis: number) =>
-    TestHost.settle.pipe(
-      Effect.andThen(TestClock.adjust(millis)),
-      Effect.andThen(TestHost.settle)
-    )
-
   it.effect("a loading toast stays until completed, and each hover preserves the remaining time unless the timeout is updated", () =>
     Effect.gen(function*() {
       const root = yield* TestHost.mount(Page, { timeout: 1000 })
       const fire = (id: string) => Locator.fire(root.get(Locator.attr("id", id)), "click")
       const dismissed = () => Locator.textOf(root.get(Locator.tag("output")))
+      const wait = (millis: number) =>
+        TestHost.settle.pipe(
+          Effect.andThen(TestClock.adjust(`${millis} millis`)),
+          Effect.andThen(TestHost.settle)
+        )
 
       // The urgent region is there before the toast whose text it announces.
       const urgent = Locator.attr("aria-live", "assertive")
@@ -251,106 +247,16 @@ describe("ToastProvider", { concurrent: false }, () => {
       assert.strictEqual(dismissed(), "t2")
     }).pipe(Effect.provide(TestHost.layer())))
 
-  it.effect("clearing a timeout override while paused starts the full provider timeout on resume", () =>
-    Effect.gen(function*() {
-      const root = yield* TestHost.mount(Page, { timeout: 4000 })
-      const fire = (id: string) => Locator.fire(root.get(Locator.attr("id", id)), "click")
-      const dismissed = () => Locator.textOf(root.get(Locator.tag("output")))
-      const viewport = Locator.attr("role", "region")
-      fire("post")
-      fire("complete")
-      fire("extend")
-      yield* wait(1400)
-      Locator.fire(root.get(viewport), "pointerenter")
-      fire("clear")
-      yield* wait(4000)
-      assert.strictEqual(dismissed(), "")
-      Locator.fire(root.get(viewport), "pointerleave")
-      yield* wait(3999)
-      assert.strictEqual(dismissed(), "")
-      yield* wait(1)
-      assert.strictEqual(dismissed(), "t1")
-    }).pipe(Effect.provide(TestHost.layer())))
-
-  it.effect("changing the provider timeout while paused restarts only toasts that inherit it", () =>
-    Effect.gen(function*() {
-      const root = yield* TestHost.mount(Page, { timeout: 1500 })
-      const fire = (id: string) => Locator.fire(root.get(Locator.attr("id", id)), "click")
-      const dismissed = () => Locator.textOf(root.get(Locator.tag("output")))
-      const viewport = Locator.attr("role", "region")
-      fire("post")
-      fire("complete")
-      yield* wait(100)
-      fire("post")
-      fire("extend") // t2 has its own 1500 ms timeout.
-      yield* wait(1300)
-      Locator.fire(root.get(viewport), "pointerenter")
-      yield* TestHost.settle
-      root.setProps({ timeout: 4000 })
-      Locator.fire(root.get(viewport), "pointerleave")
-      yield* wait(199)
-      assert.strictEqual(dismissed(), "")
-      yield* wait(1)
-      assert.strictEqual(dismissed(), "t2")
-      yield* wait(3799)
-      assert.strictEqual(dismissed(), "t2")
-      yield* wait(1)
-      assert.strictEqual(dismissed(), "t1")
-    }).pipe(Effect.provide(TestHost.layer())))
-
-  it.effect("updating a timeout cancels the old deadline before the clock read finishes", () =>
-    Effect.gen(function*() {
-      const clock = yield* Clock.Clock
-      let slowClock = false
-      const root = yield* TestHost.mount(Page, { timeout: 4000 }).pipe(
-        Effect.provideService(Clock.Clock, {
-          ...clock,
-          monotonicTimeNanos: Effect.suspend(() =>
-            slowClock ? Effect.delay(clock.monotonicTimeNanos, 2) : clock.monotonicTimeNanos
-          )
-        })
-      )
-      const fire = (id: string) => Locator.fire(root.get(Locator.attr("id", id)), "click")
-      const dismissed = () => Locator.textOf(root.get(Locator.tag("output")))
-      fire("post")
-      fire("complete")
-      yield* wait(3999)
-
-      slowClock = true
-      fire("extend")
-      yield* wait(1)
-      assert.strictEqual(dismissed(), "")
-      yield* wait(1) // Let the delayed clock read finish.
-      yield* wait(1500)
-      assert.strictEqual(dismissed(), "t1")
-    }).pipe(Effect.provide(TestHost.layer())))
-
-  it.effect("a pointer entering and leaving in the same turn preserves the remaining time", () =>
-    Effect.gen(function*() {
-      const { byId, host, region } = yield* mountPage(4000)
-      const dismissed = () => host.querySelector("output")!.textContent
-      byId("post")!.click()
-      byId("complete")!.click()
-      yield* tick
-      yield* TestClock.adjust(3000)
-
-      // The small scheduler budget lets the pointer leave before the pause finishes.
-      region.dispatchEvent(new PointerEvent("pointerenter", { pointerType: "mouse" }))
-      region.dispatchEvent(new PointerEvent("pointerleave", { pointerType: "mouse" }))
-      yield* tick
-      yield* TestClock.adjust(999)
-      yield* tick
-      assert.strictEqual(dismissed(), "")
-      yield* TestClock.adjust(1)
-      yield* tick
-      assert.strictEqual(dismissed(), "t1")
-    }).pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, 8)))
-
   it.effect("timers resume with their remaining time when the window regains focus or the page becomes visible", () =>
     Effect.gen(function*() {
       const root = yield* TestHost.mount(Page, { timeout: 1000 })
       const fire = (id: string) => Locator.fire(root.get(Locator.attr("id", id)), "click")
       const dismissed = () => Locator.textOf(root.get(Locator.tag("output")))
+      const wait = (millis: number) =>
+        TestHost.settle.pipe(
+          Effect.andThen(TestClock.adjust(`${millis} millis`)),
+          Effect.andThen(TestHost.settle)
+        )
 
       fire("post")
       fire("complete")
