@@ -1144,10 +1144,10 @@ const makeFnSync = <Arg, A>(f: (arg: Arg, get: FnContext) => A, options?: {
       return hasInitialValue ? options.initialValue : Option.none()
     }
     return hasInitialValue ? f(arg, get) : Option.some(f(arg, get))
-  }, function(ctx, arg) {
+  }, function(this: Writable<Option.Option<A> | A, Arg>, ctx, arg) {
     batch(() => {
       ctx.set(argAtom, [ctx.get(argAtom)[0] + 1, arg as Arg])
-      Registry.runSelf(ctx)
+      Registry.runSelf(ctx, this)
     })
   })
 }
@@ -1301,6 +1301,7 @@ function makeResultFn<Arg, E, A>(
     return makeStream(get, value as any, initialValue, services)
   }
   function write(
+    this: Writable<AsyncResult.AsyncResult<A, E | Cause.NoSuchElementError>, Arg | Reset | Interrupt>,
     ctx: WriteContext<AsyncResult.AsyncResult<A, E | Cause.NoSuchElementError>>,
     arg: Arg | Reset | Interrupt
   ) {
@@ -1312,7 +1313,7 @@ function makeResultFn<Arg, E, A>(
       } else {
         ctx.set(argAtom, [ctx.get(argAtom)[0] + 1, arg])
       }
-      Registry.runSelf(ctx)
+      Registry.runSelf(ctx, this)
     })
   }
   return [read, write, argAtom] as const
@@ -2225,6 +2226,10 @@ export const optimisticFn: {
  * their listeners are notified once with the final batched state. Lazy atoms
  * that nothing observes stay stale until they are next read, as they do outside
  * a batch.
+ *
+ * A function atom such as `Atom.fn` written in the callback runs after the
+ * other updates are applied, even when nothing observes it, so it runs once with
+ * the final batched state.
  *
  * @stability unstable
  * @category batching

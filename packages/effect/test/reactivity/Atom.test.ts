@@ -1649,6 +1649,46 @@ describe("Atom", { concurrent: false }, () => {
     registry.dispose()
   })
 
+  it("runs an unobserved Atom.fn write once per batch with the final batched state", () => {
+    const registry = AtomRegistry.make()
+    const Service = Context.Service<number>("Atom.test/BatchedFnService")
+    const source = Atom.make(0)
+    const runtime = Atom.runtime((get) => Layer.succeed(Service, get(source)))
+    const seen: Array<number> = []
+    const mutation = runtime.fn(() =>
+      Effect.gen(function*() {
+        seen.push(yield* Service)
+      })
+    )
+    registry.get(mutation)
+
+    Atom.batch(() => {
+      registry.set(mutation, undefined)
+      registry.set(source, 1)
+    })
+
+    assert.deepStrictEqual(seen, [1])
+    registry.dispose()
+  })
+
+  it("runs an Atom.fn written through a forwarding write context", () => {
+    const registry = AtomRegistry.make()
+    let runs = 0
+    const inner = Atom.fn(() => Effect.sync(() => ++runs))
+    const outer = Atom.writable((get) => get(inner), (ctx, _: void) =>
+      inner.write({
+        get: (atom) => ctx.get(atom),
+        set: (atom, value) => ctx.set(atom, value),
+        setSelf: (value) => ctx.setSelf(value),
+        refreshSelf: () => ctx.refreshSelf()
+      }, undefined))
+
+    registry.set(outer, undefined)
+
+    assert.strictEqual(runs, 1)
+    registry.dispose()
+  })
+
   it("initialValues", async () => {
     const state = Atom.make(0)
     const r = AtomRegistry.make({

@@ -1319,8 +1319,8 @@ export const batchState = {
   phase: BatchPhase.disabled as BatchPhase,
   depth: 0,
   stale: [] as Array<NodeImpl<any>>,
-  // nodes rebuilt at commit even when nothing observes them
-  run: new Set<NodeImpl<any>>(),
+  // reads run at commit once the stale nodes are settled
+  reads: [] as Array<() => void>,
   notify: new Set<NodeImpl<any>>()
 }
 
@@ -1339,13 +1339,18 @@ export function batch(f: () => void): void {
   }
   if (batchState.depth === 1) {
     // what `f` changed before it failed is committed, so it is still rebuilt and heard
-    const { notify, stale } = batchState
+    const { notify, stale, reads } = batchState
     let i = 0
+    let j = 0
     do {
       batchState.phase = BatchPhase.collect
-      for (; i < stale.length; i++) {
+      while (i < stale.length || j < reads.length) {
         try {
-          batchRebuildNode(stale[i])
+          if (i < stale.length) {
+            batchRebuildNode(stale[i++])
+          } else {
+            reads[j++]()
+          }
         } catch (error) {
           if (failure === noFailure) failure = error
         }
@@ -1358,9 +1363,9 @@ export function batch(f: () => void): void {
           if (failure === noFailure) failure = error
         }
       }
-    } while (i < stale.length)
+    } while (i < stale.length || j < reads.length)
     batchState.stale = []
-    batchState.run.clear()
+    batchState.reads = []
     notify.clear()
   }
   batchState.depth--
@@ -1378,7 +1383,7 @@ function batchRebuildNode(node: NodeImpl<any>) {
     node.disposeLifetime()
   }
   // as outside a batch, an unobserved node stays stale until it is read
-  if (node.isObserved || batchState.run.has(node)) {
+  if (node.isObserved) {
     node.value()
   } else {
     node.invalidateChildren()
@@ -1386,17 +1391,20 @@ function batchRebuildNode(node: NodeImpl<any>) {
 }
 
 /**
- * Refreshes the node a write is applied to, and rebuilds it when the batch
- * commits even when nothing observes it: writing to a function atom runs it.
+ * Refreshes the atom a write is applied to, and reads it once the batch has
+ * settled, so that it is rebuilt with the final batched state even when
+ * nothing observes it: writing to a function atom runs it.
  *
  * @internal
  */
-export const runSelf = (ctx: Atom.WriteContext<any>): void => {
-  const node = (ctx as WriteContextImpl<any>).node
-  node.invalidate()
+export const runSelf = (ctx: Atom.WriteContext<any>, self: Atom.Atom<any>): void => {
+  ctx.refreshSelf()
+  const read = () => {
+    ctx.get(self)
+  }
   if (batchState.phase === BatchPhase.collect) {
-    batchState.run.add(node)
+    batchState.reads.push(read)
   } else {
-    node.value()
+    read()
   }
 }
