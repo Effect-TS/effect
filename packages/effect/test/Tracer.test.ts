@@ -147,6 +147,21 @@ describe("Tracer", () => {
         strictEqual(span.sampled, false)
       }))
 
+    it.effect("should skip spans below the minimum trace level when sampling a child", () =>
+      Effect.gen(function*() {
+        const root = yield* Effect.currentSpan
+        const child = yield* Effect.currentSpan.pipe(
+          Effect.withSpan("child", { level: "Info" }),
+          Effect.withSpan("filtered", { level: "Debug" })
+        )
+
+        strictEqual(child.sampled, true)
+        strictEqual(getParent(child).spanId, root.spanId)
+      }).pipe(
+        Effect.withSpan("root", { level: "Info" }),
+        Effect.provideService(Tracer.MinimumTraceLevel, "Info")
+      ))
+
     it.effect("should not set the parent span when none exists", () =>
       Effect.gen(function*() {
         const span = yield* Effect.withSpan(Effect.currentSpan, "A")
