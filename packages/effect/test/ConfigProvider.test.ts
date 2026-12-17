@@ -907,10 +907,10 @@ ESCAPED=\\$SOURCE/$SOURCE
     })
 
     it("preserves a literal closing brace after an unbraced reference", async () => {
-      const provider = ConfigProvider.fromDotEnvContents(`PORT=5432\nJSON='{"port":$PORT,"retries":$UNSET:-3}'`, {
+      const provider = ConfigProvider.fromDotEnvContents(`PORT=5432\nJSON='[{"port":$PORT},{"retries":$UNSET:-3}]'`, {
         expandVariables: true
       })
-      await assertSuccess(provider, ["JSON"], ConfigProvider.makeValue(`{"port":5432,"retries":3}`))
+      await assertSuccess(provider, ["JSON"], ConfigProvider.makeValue(`[{"port":5432},{"retries":3}]`))
     })
 
     it("expands adjacent braced references", async () => {
