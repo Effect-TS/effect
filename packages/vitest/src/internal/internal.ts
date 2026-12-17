@@ -20,47 +20,50 @@ import type * as Vitest from "../index.ts"
 
 const getCurrentSuite = V.TestRunner.getCurrentSuite
 
-const runPromise = <E, A>(
-  effect: Effect.Effect<A, E>,
-  ctx?: Pick<V.TestContext, "signal">
-): Promise<A> =>
-  Effect.runPromise(
-    // Only the test is interruptible: once the signal aborts, the fiber stops
-    // at its next interruptible step, which would skip reporting the defects
-    // raised by finalizers.
-    Effect.uninterruptibleMask((restore) =>
-      Effect.gen(function*() {
-        const exit = yield* Effect.exit(restore(effect))
-        if (Exit.isFailure(exit)) {
-          const errors = Cause.prettyErrors(exit.cause)
-          for (let i = 0; i < errors.length; i++) {
-            yield* Effect.logError(errors[i])
-          }
-        }
-        return yield* exit
-      })
-    ),
-    { signal: ctx?.signal }
-  )
+// Vitest reports each error of an `AggregateError` separately, so every
+// failure in the cause reaches the test result.
+const causeError = <E>(cause: Cause.Cause<E>): unknown => {
+  const errors = Cause.prettyErrors(cause)
+  return errors.length > 1
+    ? new AggregateError(errors, errors.map((error) => error.message).join("\n"))
+    : errors[0] ?? Cause.squash(cause)
+}
 
-const settleOnAbort = <A>(ctx: Vitest.TestContext, promise: Promise<A>) => {
-  // Vitest stops awaiting the promise once the signal aborts (timeout or
-  // cancellation), so only then add a hook that waits for the finalizers.
+const getOrThrow = <A, E>(exit: Exit.Exit<A, E>): A => {
+  if (Exit.isSuccess(exit)) return exit.value
+  throw causeError(exit.cause)
+}
+
+const runPromiseExit = <A, E>(effect: Effect.Effect<A, E>, ctx?: Pick<V.TestContext, "signal">) =>
+  Effect.runPromiseExit(effect, { signal: ctx?.signal })
+
+const runPromise = <A, E>(effect: Effect.Effect<A, E>, ctx?: Pick<V.TestContext, "signal">): Promise<A> =>
+  runPromiseExit(effect, ctx).then(getOrThrow)
+
+const settleOnAbort = <A, E>(ctx: Vitest.TestContext, exit: Promise<Exit.Exit<A, E>>): Promise<A> => {
+  // Vitest stops awaiting the test once the signal aborts (timeout or
+  // cancellation) and reports the abort itself, so only then add a hook that
+  // waits for the finalizers and reports the failures besides the interruption.
   // Registering it unconditionally would change the teardown of every test.
-  const onAbort = () => ctx.onTestFinished(() => promise.then(constVoid, constVoid))
+  const onAbort = () =>
+    ctx.onTestFinished(() =>
+      exit.then((exit) => {
+        if (Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)) {
+          throw causeError(exit.cause)
+        }
+      })
+    )
   ctx.signal.addEventListener("abort", onAbort, { once: true })
   const cleanup = () => ctx.signal.removeEventListener("abort", onAbort)
-  promise.then(cleanup, cleanup)
+  exit.then(cleanup)
   // Before Vitest 5.1.1, timeout retries reused an aborted signal without firing another abort event.
   if (ctx.signal.aborted) onAbort()
-  return promise
+  return exit.then(getOrThrow)
 }
 
 /** @internal */
-const runTest = (ctx?: Vitest.TestContext) => <E, A>(effect: Effect.Effect<A, E>) => {
-  const promise = runPromise(effect, ctx)
-  return ctx ? settleOnAbort(ctx, promise) : promise
-}
+const runTest = (ctx: Vitest.TestContext) => <E, A>(effect: Effect.Effect<A, E>): Promise<A> =>
+  settleOnAbort(ctx, runPromiseExit(effect, ctx))
 
 /** @internal */
 export type TestContext = TestConsole.TestConsole | TestClock.TestClock
@@ -165,7 +168,7 @@ const runHook = <Args extends Array<any>, R>(
   })
 
 // Closing must outlive an already-aborted signal, so it runs without one.
-const closeHookScope = (scope: Scope.Closeable) => runPromise(Scope.close(scope, Exit.void))
+const closeHookScope = (scope: Scope.Closeable) => runPromiseExit(Scope.close(scope, Exit.void))
 
 /** @internal */
 export const beforeAll: typeof V.beforeAll = (fn, timeout) => {
