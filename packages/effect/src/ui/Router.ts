@@ -2536,6 +2536,9 @@ const build = (
     const matchesMask = (address: string) =>
       current.mask !== undefined && (address === current.mask || maskAddress(address) === current.mask)
 
+    // A fragment link resolves against the displayed URL, but targets the mounted document.
+    const isMaskedFragment = (address: string, hash: string) => hash !== "" && matchesMask(address)
+
     const navigate = (
       href: string,
       replace: boolean,
@@ -2553,8 +2556,7 @@ const build = (
         })
       }
       const [address, hash] = split(href)
-      // A fragment link resolves against the displayed URL, but targets the mounted document.
-      const fragment = source === "href" && hash !== "" && matchesMask(address)
+      const fragment = source === "href" && isMaskedFragment(address, hash)
       const url = fragment ? current.url : address
       // An absolute URL, such as another site's, leaves the app.
       const found = scheme.test(href) ? Option.none() : routes.resolve(url)
@@ -2913,7 +2915,8 @@ const build = (
       reporting: () => holds.some((hold) => hold.onAttempt !== undefined),
       intent: (href) =>
         Effect.sync(() => {
-          const [url] = split(href)
+          const [url, hash] = split(href)
+          if (isMaskedFragment(url, hash)) return
           const found = routes.resolve(url)
           if (Option.isNone(found)) return
           // Identity is the printed route: a redirect prefetches its target, and two spellings of one route

@@ -2155,6 +2155,26 @@ describe("Router.prefetch", { concurrent: false }, () => {
       })
     ))
 
+  it.effect("skips prefetch for a fragment on the mask but still prefetches standalone profiles", () =>
+    prefetching(
+      "/",
+      Effect.gen(function*() {
+        const router = yield* Router.Router
+        const root = yield* mountApp
+        yield* router.push(Routes.Home(), { mask: Routes.Person({ params: { id: 42 } }) })
+        yield* TestHost.settle
+        const before = root.fetches().length
+        yield* router.intent("/people/42#bio")
+        assert.strictEqual(root.fetches().length, before)
+        yield* router.intent("/people/43#bio")
+        yield* router.intent("/people/42")
+        assert.deepStrictEqual(fetched(root).slice(before), [
+          ["GetPerson{\"id\":43}", "prefetch"],
+          ["GetPerson{\"id\":42}", "prefetch"]
+        ])
+      })
+    ))
+
   it.effect("keys intent and the guard by the printed route, whatever the search spelling", () =>
     prefetching(
       "/people/1",
