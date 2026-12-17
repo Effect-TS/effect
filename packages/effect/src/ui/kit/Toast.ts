@@ -394,7 +394,7 @@ const ToastProviderMessage = UiSchema.TaggedEnum({
   FinishedExit: { id: Schema.String },
   StartedSwipe: { id: Schema.String },
   EndedSwipe: { id: Schema.String, dismissed: Schema.Boolean },
-  ReadTimerClock: { now: Schema.Number },
+  ReadTimerClock: { now: Schema.Number, paused: Schema.Boolean },
   CompletedWaitBeforeDismissal: { id: Schema.String }
 })
 
@@ -429,14 +429,15 @@ const ToastProviderModel = Schema.Struct({
 
 type ToastProviderModel = typeof ToastProviderModel.Type
 
-// Read the clock once for all timers affected by the same update.
+// Capture each transition and read the clock in order. A pause and a
+// resume can both arrive before the first clock read finishes.
 const ReadTimerClock = Command.make(
   "ReadTimerClock",
-  {},
-  () =>
+  { args: { paused: Schema.Boolean }, mode: "queue" },
+  ({ paused }) =>
     Effect.map(
       Clock.monotonicTimeNanos,
-      (nanos) => ToastProviderMessage.ReadTimerClock({ now: Number(nanos) / 1_000_000 })
+      (nanos) => ToastProviderMessage.ReadTimerClock({ now: Number(nanos) / 1_000_000, paused })
     )
 )
 
@@ -897,7 +898,7 @@ const replace = (model: ToastProviderModel, entry: Entry) =>
 // Start a toast's timer, unless the timers are paused, or stop it.
 const resetTimer = ($: ProviderUpdate, entry: Entry) =>
   timed(entry, $.props)
-    ? (pausedBy($.model) ? [] : [ReadTimerClock.make({})])
+    ? (pausedBy($.model) ? [] : [ReadTimerClock.make({ paused: false })])
     : [stop(entry.id)]
 
 // End tap expansion once no toast shows, then pause or resume the timers
@@ -907,9 +908,8 @@ const settle = ($: ProviderUpdate, model: ToastProviderModel) => {
   const step = $.set(next)
   const paused = pausedBy(next)
   if (paused === pausedBy($.model) || next.toasts.length === 0) return step
-  return paused
-    ? step.run(Command.interrupt(WaitBeforeDismissal), ReadTimerClock.make({}))
-    : step.run(ReadTimerClock.make({}))
+  const read = ReadTimerClock.make({ paused })
+  return paused ? step.run(Command.interrupt(WaitBeforeDismissal), read) : step.run(read)
 }
 
 // A toast that shows starts closing, and its swipe, if any, ends. Once none
@@ -1040,8 +1040,9 @@ export const ToastProvider = Html.component({
     RequestedClose: ($, { id }) => close($, id, false),
     ClickedClose: dismiss,
     PressedEscape: dismiss,
-    ReadTimerClock: ($, { now }) => {
-      const paused = pausedBy($.model)
+    ReadTimerClock: ($, { now, paused }) => {
+      // A later pause has already interrupted the waits. Don't start new ones.
+      if (!paused && pausedBy($.model)) return $.model
       const waits: Array<Command.Command<ToastProviderMessage>> = []
       const toasts = $.model.toasts.map((entry) => {
         const timer = entry.timer

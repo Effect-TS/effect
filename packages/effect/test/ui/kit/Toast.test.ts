@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { assert, describe, it } from "@effect/vitest"
-import { Effect, Layer, Schema } from "effect"
+import { Effect, Layer, Scheduler, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import { Mount, UiSchema } from "effect/ui"
 import { BrowserHost, Html, HtmlSubscription } from "effect/ui/html"
@@ -246,6 +246,27 @@ describe("ToastProvider", { concurrent: false }, () => {
       yield* wait(1)
       assert.strictEqual(dismissed(), "t2")
     }).pipe(Effect.provide(TestHost.layer())))
+
+  it.effect("a pointer entering and leaving in the same turn preserves the remaining time", () =>
+    Effect.gen(function*() {
+      const { byId, host, region } = yield* mountPage(4000)
+      const dismissed = () => host.querySelector("output")!.textContent
+      byId("post")!.click()
+      byId("complete")!.click()
+      yield* tick
+      yield* TestClock.adjust(3000)
+
+      // The small scheduler budget lets the pointer leave before the pause finishes.
+      region.dispatchEvent(new PointerEvent("pointerenter", { pointerType: "mouse" }))
+      region.dispatchEvent(new PointerEvent("pointerleave", { pointerType: "mouse" }))
+      yield* tick
+      yield* TestClock.adjust(999)
+      yield* tick
+      assert.strictEqual(dismissed(), "")
+      yield* TestClock.adjust(1)
+      yield* tick
+      assert.strictEqual(dismissed(), "t1")
+    }).pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, 8)))
 
   it.effect("timers resume with their remaining time when the window regains focus or the page becomes visible", () =>
     Effect.gen(function*() {
