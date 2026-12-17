@@ -37,13 +37,13 @@ describe("SqlResolver", () => {
         const execute = SqlResolver.request(resolver)
         const isoDate = "2026-01-01T00:00:00.000Z"
 
-        const [error, values] = yield* Effect.all([
+        const [error, valid] = yield* Effect.all([
           Effect.flip(execute(new Date(NaN))),
-          execute(new Date(isoDate))
+          Effect.exit(execute(new Date(isoDate)))
         ], { concurrency: "unbounded" })
 
         assert.strictEqual(error._tag, "SchemaError")
-        assert.deepStrictEqual(values, [isoDate])
+        assert.deepStrictEqual(valid, Exit.succeed([isoDate]))
       }))
   })
 
