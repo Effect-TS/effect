@@ -932,6 +932,31 @@ export const TransactionConnection = (
  * Context reference used by SQL integrations to opt in to safe integer
  * handling; defaults to `false`.
  *
+ * **When to use**
+ *
+ * Use with `@effect/sql-sqlite-bun` to read integer columns as `bigint` when
+ * IDs can exceed `Number.MAX_SAFE_INTEGER`.
+ *
+ * **Gotchas**
+ *
+ * Enable this for every page, including the first. Reading the ID
+ * `9007199254740993` as a `number` rounds it to `9007199254740992`. Using
+ * that cursor in `WHERE id < 9007199254740992` skips the row with that ID.
+ *
+ * **Example** (Reading the next row with an exact SQLite cursor)
+ *
+ * ```ts
+ * import { Effect } from "effect"
+ * import { SqlClient } from "effect/sql"
+ *
+ * const pageBefore = Effect.fnUntraced(function*(cursor: bigint) {
+ *   const sql = yield* SqlClient.SqlClient
+ *   return yield* sql<{ id: bigint }>`
+ *     SELECT id FROM events WHERE id < ${cursor} ORDER BY id DESC LIMIT 1
+ *   `
+ * }, Effect.provideService(SqlClient.SafeIntegers, true))
+ * ```
+ *
  * @stability unstable
  * @category services
  * @since 4.0.0
