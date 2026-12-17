@@ -4,6 +4,7 @@ import { Deferred, Effect, Option, Queue, Redacted } from "effect"
 import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
 import type * as NetAddress from "effect/net/NetAddress"
+import * as Scheduler from "effect/Scheduler"
 import * as Scope from "effect/Scope"
 import { Socket } from "effect/socket"
 import * as Stream from "effect/Stream"
@@ -455,6 +456,40 @@ describe("Socket", { concurrent: false }, () => {
         const writer = yield* socket.writer
         yield* socket.reader
         const error = yield* Effect.flip(write(writer)).pipe(Effect.timeout("1 second"))
+        assert.strictEqual(error.reason._tag, "SocketWriteError")
+        assert.strictEqual(error.reason.cause, cause)
+      })
+  )
+
+  it.live.each(
+    [
+      ["write", (writer: Socket.Writer) => writer.write("hello")],
+      ["writeAll", (writer: Socket.Writer) => writer.writeAll(["hello"])],
+      ["a corked writeAll", (writer: Socket.Writer) => writer.writeAll(["hello", "world"])]
+    ] as const
+  )(
+    "fails %s with the cause when a stream without autoDestroy emits its error before the writer waits",
+    ([, write]) =>
+      Effect.gen(function*() {
+        const cause = new Error("write failed")
+        const duplex = new Duplex({
+          read() {},
+          // Without autoDestroy a failed stream stays undestroyed but errored.
+          autoDestroy: false,
+          writableHighWaterMark: 1,
+          write(_chunk, _encoding, callback) {
+            callback(cause)
+          }
+        })
+        const socket = yield* NodeSocket.fromDuplex(Effect.succeed(duplex))
+        const writer = yield* socket.writer
+        yield* socket.reader
+        // Yielding after every operation lets the queued `error` event fire
+        // before the writer starts waiting.
+        const error = yield* Effect.flip(write(writer)).pipe(
+          Effect.provideService(Scheduler.MaxOpsBeforeYield, 1),
+          Effect.timeout("1 second")
+        )
         assert.strictEqual(error.reason._tag, "SocketWriteError")
         assert.strictEqual(error.reason.cause, cause)
       })
