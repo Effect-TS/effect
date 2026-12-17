@@ -204,8 +204,10 @@ describe("AiError", () => {
               const parseError = AiError.InvalidOutputError.fromSchemaError(cause.error)
               assert.strictEqual(parseError._tag, "InvalidOutputError")
               assert.isString(parseError.description)
+              return
             }
           }
+          assert.fail("InvalidOutputError.fromSchemaError was never called")
         }))
     })
 
@@ -342,8 +344,10 @@ describe("AiError", () => {
               assert.strictEqual(parseError._tag, "StructuredOutputError")
               assert.isString(parseError.description)
               assert.strictEqual(parseError.responseText, "{\"name\":123}")
+              return
             }
           }
+          assert.fail("StructuredOutputError.fromSchemaError was never called")
         }))
     })
 
