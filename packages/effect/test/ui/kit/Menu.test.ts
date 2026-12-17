@@ -517,11 +517,13 @@ describe("Menu", () => {
           { _tag: "Settled", open: false },
           highlighted(null, "none")
         )
+      const filtering = { items, query: "", autoHighlight: "always" } as const
+      scene.props({ ...filtering, open: false })
       scene.fire(trigger, "keydown", key("ArrowUp")).emitted(
         highlighted("docs", "none"),
         opened("list-navigation")
       )
-      scene.props({ open: true, items }).mounted(
+      scene.props({ ...filtering, open: true }).mounted(
         tracked(scene),
         sent("ShowedPopup")
       )
@@ -757,6 +759,21 @@ describe("Menu", () => {
       assert.strictEqual(scene.get(input).attrs?.["aria-activedescendant"], scene.get(item("web")).attrs?.id)
       scene.props({ ...props, query: "w", items: [] }).emitted(highlighted(null, "none"))
       assert.isUndefined(scene.get(input).attrs?.["aria-activedescendant"])
+    }))
+
+  it.effect("moves an automatic highlight when results arrive after the query is cleared", () =>
+    Effect.gen(function*() {
+      const props = { ...searchProps, filter: null }
+      const scene = yield* HtmlScene.make(Menu, { ...props, query: "w", items: [web] }, searchView)
+      scene.fire(input, "input", { value: "", checked: false }).emitted({
+        _tag: "RequestedQuery",
+        query: "",
+        reason: "input-clear"
+      })
+      scene.props({ ...props, items: [web] })
+      assert.strictEqual(partsOf(scene).highlighted, "web")
+      scene.props(props).emitted(highlighted("api", "none"))
+      assert.strictEqual(partsOf(scene).highlighted, "api")
     }))
 
   it.effect("keeps a visible keyboard or pointer highlight when the parent updates the items", () =>
