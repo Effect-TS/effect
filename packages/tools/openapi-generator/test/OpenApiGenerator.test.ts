@@ -4582,6 +4582,20 @@ export const withoutLocale = client.getGreeting({ params: {} })
             responses: { 204: { description: "No content" } }
           }
         },
+        "/file": {
+          post: {
+            operationId: "file",
+            requestBody: { content: { "application/octet-stream": {} } },
+            responses: { 200: { description: "OK", content: { "application/octet-stream": {} } } }
+          }
+        },
+        "/feed": {
+          post: {
+            operationId: "feed",
+            requestBody: { content: { "application/octet-stream": {} } },
+            responses: { 200: { description: "OK", content: { "text/event-stream": { schema: { type: "string" } } } } }
+          }
+        },
         "/attachments/{id}": {
           put: {
             operationId: "putAttachment",
@@ -4616,6 +4630,10 @@ client.putAvatar(undefined)
 client.putAvatar({ payload: bytes, contentType: "image/png" })
 // @ts-expect-error An optional payload still needs a content type for a wildcard range.
 client.putAvatar({ payload: bytes })
+client.fileStream()
+client.fileStream({ payload: bytes })
+client.feedSse()
+client.feedSse({ payload: bytes })
 client.putAttachment("id", undefined)
 client.putAttachment("id", { payload: bytes })
 client.putAttachment("id", { payload: bytes, contentType: "image/gif", config: { includeResponse: true } })

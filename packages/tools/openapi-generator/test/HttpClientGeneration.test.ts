@@ -190,6 +190,53 @@ describe("HttpClient generation", () => {
       ))
   )
 
+  it.effect.each(["httpclient", "httpclient-type-only"] as const)(
+    "decodes JSON responses offered alongside a referenced binary alternative in %s",
+    (format) =>
+      Effect.gen(function*() {
+        const spec = {
+          openapi: "3.1.0",
+          info: { title: "Reports", version: "1.0.0" },
+          components: { schemas: { Report: { type: "string", format: "binary" } }, securitySchemes: {} },
+          security: [],
+          tags: [],
+          paths: {
+            "/report": {
+              get: {
+                operationId: "getReport",
+                parameters: [],
+                tags: ["Reports"],
+                security: [],
+                responses: {
+                  "200": {
+                    description: "OK",
+                    content: {
+                      "application/json": {
+                        schema: { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"] }
+                      },
+                      "application/x-report": { schema: { $ref: "#/components/schemas/Report" } }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        } as unknown as OpenAPISpec
+        const generator = yield* OpenApiGenerator.OpenApiGenerator
+        const source = yield* generator.generate(spec, { name: "TestClient", format })
+        const make = yield* Effect.promise(() =>
+          loadClient<{ getReport: (options: undefined) => Effect.Effect<unknown> }>(source)
+        )
+        const client = make(
+          HttpClient.make((request) => Effect.succeed(HttpClientResponse.fromWeb(request, Response.json({ ok: true }))))
+            .pipe(HttpClient.mapRequest(HttpClientRequest.prependUrl("https://example.com")))
+        )
+        assert.deepStrictEqual(yield* client.getReport(undefined), { ok: true })
+      }).pipe(Effect.provide(
+        format === "httpclient" ? OpenApiGenerator.layerTransformerSchema : OpenApiGenerator.layerTransformerTs
+      ))
+  )
+
   it.effect("returns only the body when a nullable response config is undefined", () =>
     Effect.gen(function*() {
       const spec: OpenAPISpec = {

@@ -185,7 +185,7 @@ const renderClient = (
     if (type === undefined) {
       return []
     }
-    return [`options: ${type}${hasRequiredOptions(operation) ? "" : " | undefined"}`]
+    return [hasRequiredOptions(operation) ? `options: ${type}` : `options?: ${type} | undefined`]
   }
 
   const bodyToPipeline = (operation: ParsedOperation): Array<string> => {

@@ -810,7 +810,8 @@ const parseOpenApi = (
 
         const normalizedStatus = parsedStatus.toLowerCase()
         const hasBinaryResponse = Object.entries(content ?? {}).some(([contentType, mediaType]) =>
-          isBinaryContent(contentType, mediaType, resolveRef)
+          Predicate.isObject(mediaType) &&
+          (isBinaryMediaType(normalizeMediaType(contentType)) || isBinarySchema(mediaType.schema))
         )
         if (hasBinaryResponse && isSuccessStatus(parsedStatus)) {
           httpClientResponses.binarySuccessStatuses.add(normalizedStatus)
