@@ -2295,10 +2295,12 @@ describe("OpenAiLanguageModel", () => {
               output_index: 0,
               item: { ...item, status: "in_progress", content: [] }
             },
-            { type: "response.output_item.done", sequence_number: 2, output_index: 0, item }
+            { type: "response.output_item.done", sequence_number: 2, output_index: 0, item },
+            { type: "response.completed", sequence_number: 3, response: makeDefaultResponse({ output: [item] }) }
           ]))
         )
 
+        strictEqual(parts.find((part) => part.type === "finish")?.reason, "content-filter")
         strictEqual(parts.some((part) => part.type === "text-delta"), false)
         deepStrictEqual(parts.find((part) => part.type === "text-end")?.metadata.openai, { itemId: item.id, refusal })
         const message = Prompt.fromResponseParts(parts).content[0]
@@ -2309,34 +2311,6 @@ describe("OpenAiLanguageModel", () => {
           [text.text, text.options.openai?.itemId, text.options.openai?.refusal],
           ["", item.id, refusal]
         )
-      }))
-
-    it.effect("finishes a streamed refusal with content-filter", () =>
-      Effect.gen(function*() {
-        const item = makeTextOutput("", {
-          content: [{ type: "refusal", refusal: "I cannot do that" }]
-        })
-
-        const parts = yield* LanguageModel.streamText({ prompt: "Do something bad" }).pipe(
-          Stream.runCollect,
-          Effect.provide(OpenAiLanguageModel.model("gpt-4o-mini")),
-          Effect.provide(makeStreamTestLayer([
-            {
-              type: "response.output_item.added",
-              sequence_number: 1,
-              output_index: 0,
-              item: { ...item, status: "in_progress", content: [] }
-            },
-            { type: "response.output_item.done", sequence_number: 2, output_index: 0, item },
-            {
-              type: "response.completed",
-              sequence_number: 3,
-              response: makeDefaultResponse({ output: [item] })
-            }
-          ]))
-        )
-
-        strictEqual(parts.find((part) => part.type === "finish")?.reason, "content-filter")
       }))
 
     it.effect("uses call_id for streamed shell calls and keeps the item ID in metadata", () =>
