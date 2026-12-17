@@ -638,7 +638,9 @@ export const make = Effect.fnUntraced(function*(
             (typeof input.id === "string" || typeof input.id === "number" || input.id === null)
           const hasResult = Predicate.hasProperty(input, "result")
           const hasError = Predicate.hasProperty(input, "error")
-          const isResponse = isJsonRpc && hasValidResponseId && hasResult !== hasError
+          // A message with `method` is decoded as a request, whatever else it holds.
+          const isResponse = isJsonRpc && hasValidResponseId && hasResult !== hasError &&
+            !Predicate.hasProperty(input, "method")
           const admission = selectHttpProtocol(headers, input)
           if (admission._tag === "Rejected") {
             return reject(admission.status, admission.error, id)
