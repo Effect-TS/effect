@@ -113,9 +113,10 @@
  *
  * - `modal: true`, the default, keeps focus inside, blocks presses on the
  *   page and locks scrolling. The dialog hides the page from screen readers
- *   with `aria-hidden`. On devices with a coarse pointer such as a touch screen,
- *   it uses `inert` to block taps into background frames. Browser Find can
- *   still reach text outside the dialog unless it is inert.
+ *   with `aria-hidden`. Browser Find can still reach background text.
+ *   The dialog makes background iframes in its document and enclosing
+ *   shadow roots `inert`. If a separate shadow tree raises an iframe above
+ *   the dialog, a tap can reach that frame before focus returns.
  * - `modal: "trap-focus"`: focus stays inside and the page is hidden from
  *   screen readers with `aria-hidden`, but the page behind still scrolls and
  *   takes clicks.
@@ -977,7 +978,13 @@ const TrackDialog = Mount.makeStream(
           focused = activeOf(inner)
         }
       }
-      const onBlur = () => queueMicrotask(follow)
+      const onBlur = () => {
+        // Follow a known frame before the next key. When a press enters an
+        // iframe in another shadow tree, Chromium still has to finish moving
+        // focus into the frame even after its host becomes active.
+        if (focusedNow()?.localName === "iframe") queueMicrotask(follow)
+        else setTimeout(follow, 0)
+      }
       const onFocusIn = (event: FocusEvent) => {
         const target = event.target as Node | null
         if (reclaim(target)) return
