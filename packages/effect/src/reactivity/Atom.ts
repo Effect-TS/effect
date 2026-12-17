@@ -2233,8 +2233,8 @@ export const optimisticFn: {
  * Observed atoms made stale by the callback are rebuilt once it completes, and
  * their listeners are notified once with the final batched state. Lazy atoms
  * that nothing observes stay stale until they are next read, as they do outside
- * a batch. Because they are not recomputed, their dependents go stale too, even
- * when the new value would equal the old one.
+ * a batch. Reading a dependent first brings them up to date, and recomputes the
+ * dependent only when one of their values changed.
  *
  * A function atom such as `Atom.fn` written in the callback still runs at
  * commit even when nothing observes it, unless the callback reads it first.

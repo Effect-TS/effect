@@ -555,6 +555,7 @@ class RegistryImpl implements AtomRegistry {
 
   invalidateAtom = <A>(atom: Atom.Atom<A>): void => {
     const node = this.ensureNode(atom)
+    takeRunRequest(node)
     if (node.skipInitialRun) node.preserveInitialValueOnBuild = false
     node.skipInitialRun = false
     node.invalidate()
@@ -679,7 +680,8 @@ class RegistryImpl implements AtomRegistry {
 const NodeFlags = {
   alive: 1, // 1 << 0
   initialized: 2, // 1 << 1,
-  waitingForValue: 4 // 1 << 2
+  waitingForValue: 4, // 1 << 2
+  unchecked: 8 // 1 << 3
 } as const
 type NodeFlags = typeof NodeFlags[keyof typeof NodeFlags]
 
@@ -687,6 +689,9 @@ const NodeState = {
   uninitialized: NodeFlags.alive | NodeFlags.waitingForValue,
   stale: NodeFlags.alive | NodeFlags.initialized | NodeFlags.waitingForValue,
   valid: NodeFlags.alive | NodeFlags.initialized,
+  // a parent of the value went stale without being rebuilt, so whether the
+  // value still holds is known once the parents are brought up to date
+  unchecked: NodeFlags.alive | NodeFlags.initialized | NodeFlags.waitingForValue | NodeFlags.unchecked,
   removed: 0
 } as const
 type NodeState = number
@@ -727,6 +732,7 @@ class NodeImpl<A> {
       case NodeState.uninitialized:
         return "uninitialized"
       case NodeState.stale:
+      case NodeState.unchecked:
         return "stale"
       case NodeState.valid:
         return "valid"
@@ -769,9 +775,29 @@ class NodeImpl<A> {
     // a build can be superseded by a nested one, and that one staled again
     // before the outer read returns
     while ((this.state & NodeFlags.waitingForValue) !== 0) {
-      this.build()
+      if (this.state === NodeState.unchecked) {
+        this.check()
+      } else {
+        this.build()
+      }
     }
     return this._value
+  }
+
+  // Brings the parents up to date. A parent whose value changed stales this
+  // node, which is then rebuilt; when none did, the value holds without a
+  // rebuild, so an equal parent value stops the change here.
+  check(): void {
+    for (const parent of Array.from(this.parents)) {
+      try {
+        parent.value()
+      } catch {
+        // the parent failed, so the rebuild reads it and reports the failure
+        this.invalidate()
+      }
+      if (this.state !== NodeState.unchecked) return
+    }
+    this.state = NodeState.valid
   }
 
   build(): void {
@@ -905,7 +931,9 @@ class NodeImpl<A> {
     const recovered = this.failed
     this.failed = false
     const initialized = (this.state & NodeFlags.initialized) !== 0
-    this.state = NodeState.valid
+    // a running effect of an unchecked node sets the value of its last build,
+    // which holds only once the parents are checked
+    if (this.state !== NodeState.unchecked) this.state = NodeState.valid
     if (initialized && this.atom.equals(this._value, value)) {
       if (recovered) this.invalidateChildren()
       return
@@ -940,7 +968,7 @@ class NodeImpl<A> {
   }
 
   invalidate(): void {
-    if (this.state === NodeState.valid) {
+    if (this.state === NodeState.valid || this.state === NodeState.unchecked) {
       this.state = NodeState.stale
       try {
         this.disposeLifetime()
@@ -964,8 +992,28 @@ class NodeImpl<A> {
     } else if (this.isObserved) {
       this.value()
     } else {
-      this.invalidateChildren()
+      this.uncheckChildren()
     }
+  }
+
+  // A stale node that nothing observes is not rebuilt, so whether its value
+  // changes is not known yet: the dependents holding it wait to be checked.
+  uncheckChildren(): void {
+    let failure: unknown = noFailure
+    for (const child of Array.from(this.children)) {
+      if (child.state === NodeState.unchecked || !child.affectedBy(this)) continue
+      try {
+        if (child.state === NodeState.valid && !child.isObserved) {
+          child.state = NodeState.unchecked
+          child.uncheckChildren()
+        } else {
+          child.invalidate()
+        }
+      } catch (error) {
+        if (failure === noFailure) failure = error
+      }
+    }
+    if (failure !== noFailure) throw failure
   }
 
   invalidateChildren(): void {
@@ -991,7 +1039,7 @@ class NodeImpl<A> {
   // value. The exception is an observed node that is still stale: its rebuild
   // failed, and a parent that has a value again is its chance to recover.
   affectedBy(parent: NodeImpl<any>): boolean {
-    if (this.state === NodeState.valid) return true
+    if (this.state === NodeState.valid || this.state === NodeState.unchecked) return true
     const reads = this.lifetime?.reads
     if (reads !== undefined) return reads.has(parent)
     return this.isObserved && parent.state === NodeState.valid
@@ -1290,17 +1338,7 @@ class WriteContextImpl<A> implements Atom.WriteContext<A> {
     return this.node.setValue(value)
   }
   refreshSelf() {
-    // the refresh a function atom's write asked for, observed until the batch
-    // commits so that it runs, and its parents are rebuilt rather than staled.
-    // The observation is counted, not a listener, so it neither keeps the node
-    // from being removed nor queues notifications.
-    if (batchState.runRequested) {
-      batchState.runRequested = false
-      if (batchState.phase === BatchPhase.collect && !batchState.observed.has(this.node)) {
-        batchState.observed.add(this.node)
-        this.node.childObserved(1)
-      }
-    }
+    takeRunRequest(this.node)
     return this.node.invalidate()
   }
 }
@@ -1396,7 +1434,21 @@ function batchRebuildNode(node: NodeImpl<any>) {
   if (node.isObserved) {
     node.value()
   } else {
-    node.invalidateChildren()
+    node.uncheckChildren()
+  }
+}
+
+// The refresh a function atom's write asked for, through its write context or
+// one forwarding to `registry.refresh`. The node is observed until the batch
+// commits so that it runs, and its parents are rebuilt rather than left
+// stale. The observation is counted, not a listener, so it neither keeps the
+// node from being removed nor queues notifications.
+const takeRunRequest = (node: NodeImpl<any>): void => {
+  if (!batchState.runRequested) return
+  batchState.runRequested = false
+  if (batchState.phase === BatchPhase.collect && !batchState.observed.has(node)) {
+    batchState.observed.add(node)
+    node.childObserved(1)
   }
 }
 

@@ -1890,6 +1890,105 @@ describe("Atom", { concurrent: false }, () => {
     registry.dispose()
   })
 
+  it("stops at an equal value of an unobserved lazy atom without recomputing its dependents", () => {
+    const registry = AtomRegistry.make()
+    const source = Atom.make(0)
+    const parity = Atom.make((get) => get(source) % 2)
+    let builds = 0
+    const label = Atom.make((get) => {
+      builds++
+      return get(parity) === 0 ? "even" : "odd"
+    }).pipe(Atom.keepAlive)
+    registry.get(label)
+
+    registry.set(source, 2)
+    Atom.batch(() => registry.set(source, 4))
+
+    assert.strictEqual(registry.get(label), "even")
+    assert.strictEqual(builds, 1)
+    registry.set(source, 5)
+    assert.strictEqual(registry.get(label), "odd")
+    assert.strictEqual(builds, 2)
+  })
+
+  it("checks the parents of an unobserved atom whose running effect completes after they changed", () => {
+    const registry = AtomRegistry.make()
+    const source = Atom.make(0)
+    const input = Atom.make((get) => get(source))
+    const resumes: Array<() => void> = []
+    const effect = Atom.make((get) => {
+      const n = get(input)
+      return Effect.callback<number>((resume) => {
+        resumes.push(() => resume(Effect.succeed(n)))
+      })
+    }).pipe(Atom.keepAlive)
+    registry.get(effect)
+
+    registry.set(source, 1)
+    resumes[0]()
+
+    assert.isTrue(registry.get(effect).waiting)
+    resumes[1]()
+    assert.deepStrictEqual(AsyncResult.value(registry.get(effect)), Option.some(1))
+    registry.dispose()
+  })
+
+  it("does not rerun an unobserved Atom.fn when a later change leaves its runtime equal", () => {
+    const run = (options: { readonly batched: boolean; readonly settled: boolean }) => {
+      const registry = AtomRegistry.make()
+      const source = Atom.make(0)
+      const runtime = Atom.runtime((get) => {
+        get(source)
+        return Layer.empty
+      })
+      const log: Array<string> = []
+      const mutation = runtime.fn((n: number) =>
+        options.settled
+          ? Effect.sync(() => log.push(`ran ${n}`))
+          : Effect.callback<void>(() => {
+            log.push(`started ${n}`)
+            return Effect.sync(() => log.push(`cancelled ${n}`))
+          })
+      ).pipe(Atom.keepAlive)
+
+      registry.set(mutation, 42)
+      if (options.batched) {
+        Atom.batch(() => registry.set(source, 1))
+      } else {
+        registry.set(source, 1)
+      }
+      registry.get(mutation)
+      registry.dispose()
+      return log
+    }
+
+    for (const batched of [false, true]) {
+      assert.deepStrictEqual(run({ batched, settled: true }), ["ran 42"])
+      assert.deepStrictEqual(run({ batched, settled: false }), ["started 42", "cancelled 42"])
+    }
+  })
+
+  it("runs an Atom.fn whose forwarding write context refreshes through the registry", () => {
+    const registry = AtomRegistry.make()
+    let runs = 0
+    const inner = Atom.fn(() => Effect.sync(() => ++runs))
+    const outer: Atom.Writable<AsyncResult.AsyncResult<number>, void> = Atom.writable(
+      inner.read,
+      (ctx, _: void) =>
+        inner.write({
+          get: (atom) => ctx.get(atom),
+          set: (atom, value) => ctx.set(atom, value),
+          setSelf: (value) => ctx.setSelf(value),
+          refreshSelf: () => registry.refresh(outer)
+        }, undefined)
+    )
+
+    registry.set(outer, undefined)
+
+    assert.strictEqual(runs, 1)
+    registry.dispose()
+  })
+
   it("initialValues", async () => {
     const state = Atom.make(0)
     const r = AtomRegistry.make({
