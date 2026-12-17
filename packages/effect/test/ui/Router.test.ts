@@ -1751,6 +1751,87 @@ describe("Router.patchSearch", { concurrent: false }, () => {
     )
   })
 
+  it("keeps the explicit destination when navigation options also contain a route", () => {
+    const navigation = Router.navigable(Routes)
+    const options = { route: Routes.Home(), scroll: false }
+    const route = Routes.Search()
+    for (
+      const command of [
+        Router.push(Routes, route, options),
+        Router.replace(Routes, route, options),
+        navigation.Search.push(undefined, options),
+        navigation.Search.replace(undefined, options)
+      ]
+    ) {
+      assert.deepStrictEqual(command.args, { route, scroll: false })
+    }
+  })
+
+  it.effect("honors scroll options independently of whether a navigation is quiet", () => {
+    const { layer, settled } = searchSetup("/")
+    return run(
+      layer,
+      Effect.gen(function*() {
+        const router = yield* Router.Router
+        const navigation = Router.navigable(Routes)
+        yield* TestHost.mount(App, Router.props(Routes))
+        yield* TestHost.settle
+        const attempts: Array<Router.Attempt> = []
+        yield* Effect.scoped(Effect.gen(function*() {
+          yield* router.block("editor", (attempt) => attempts.push(attempt))
+          assert.strictEqual(yield* Router.push(Routes, Routes.Search(), { scroll: false }).effect, "blocked")
+        }))
+        yield* Router.Retry.make({ attempt: attempts[0]! }).effect
+        yield* TestHost.settle
+        yield* navigation.Search.replace({ search: { page: 2 } }, { scroll: true }).effect
+        yield* TestHost.settle
+        yield* Router.replace(Routes, Routes.Search({ search: { page: 3 } }), { scroll: false }).effect
+        yield* TestHost.settle
+        // A quiet patch joins a pending push and requests a scroll for both.
+        yield* router.navigate("/search?page=2", { scroll: false })
+        yield* router.patchSearch(Routes.Search(), { page: 3 }, { scroll: true })
+        yield* TestHost.settle
+        // A patch that requests no scroll keeps the one a pending patch still owes.
+        yield* router.patchSearch(Routes.Search(), { page: 4 }, { scroll: true })
+        yield* router.patchSearch(Routes.Search(), { page: 5 })
+        yield* TestHost.settle
+        assert.deepStrictEqual(settled.slice(1).map(({ quiet, scroll }) => [quiet, scroll]), [
+          [false, false],
+          [true, true],
+          [true, false],
+          [false, true],
+          [true, true]
+        ])
+      })
+    )
+  })
+
+  it.effect("keeps a pending page scroll across in-page updates but drops it on a new page", () => {
+    const { layer, settled } = searchSetup("/")
+    return run(
+      layer,
+      Effect.gen(function*() {
+        const router = yield* Router.Router
+        yield* TestHost.mount(App, Router.props(Routes))
+        yield* TestHost.settle
+        yield* router.navigate("/search")
+        yield* router.navigate("/search?page=2", { scroll: false })
+        yield* TestHost.settle
+        yield* router.navigate("/search?page=3")
+        yield* router.navigate("/search?page=4", { replace: true, scroll: false })
+        yield* TestHost.settle
+        yield* router.navigate("/search?page=5")
+        yield* router.navigate("/", { scroll: false })
+        yield* TestHost.settle
+        assert.deepStrictEqual(settled.slice(1).map(({ location, scroll }) => [location.url, scroll]), [
+          ["/search?page=2", true],
+          ["/search?page=4", true],
+          ["/", false]
+        ])
+      })
+    )
+  })
+
   it.effect("pushes with history push, quietly, and back and forward between search-only entries are quiet", () => {
     const { history, layer, settled } = searchSetup("/search")
     return run(
