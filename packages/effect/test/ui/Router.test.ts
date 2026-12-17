@@ -1752,7 +1752,14 @@ describe("Router.patchSearch", { concurrent: false }, () => {
   })
 
   it.effect("honors scroll options independently of whether a navigation is quiet", () => {
-    const { layer, settled } = searchSetup("/")
+    const settled: Array<Router.Settled> = []
+    let cancelled = 0
+    const layer = Router.make({
+      routes: Routes,
+      history: Router.memoryHistory("/"),
+      onSettled: (done) => settled.push(done),
+      onCancelScroll: () => cancelled++
+    })
     return run(
       layer,
       Effect.gen(function*() {
@@ -1769,10 +1776,9 @@ describe("Router.patchSearch", { concurrent: false }, () => {
         yield* TestHost.settle
         yield* navigation.Search.replace({ search: { page: 2 } }, { scroll: true }).effect
         yield* TestHost.settle
-        yield* Router.replace(Routes, Routes.Home(), { scroll: false }).effect
+        yield* Router.replace(Routes, Routes.Search({ search: { page: 3 } }), { scroll: false }).effect
         yield* TestHost.settle
-        yield* navigation.Search.push(undefined, { scroll: false }).effect
-        yield* TestHost.settle
+        assert.strictEqual(cancelled, 1)
         // A quiet patch joins a pending push and requests a scroll for both.
         yield* router.navigate("/search?page=2", { scroll: false })
         yield* router.patchSearch(Routes.Search(), { page: 3 }, { scroll: true })
@@ -1780,8 +1786,7 @@ describe("Router.patchSearch", { concurrent: false }, () => {
         assert.deepStrictEqual(settled.slice(1).map(({ quiet, scroll }) => [quiet, scroll]), [
           [false, false],
           [true, true],
-          [false, false],
-          [false, false],
+          [true, false],
           [false, true]
         ])
       })

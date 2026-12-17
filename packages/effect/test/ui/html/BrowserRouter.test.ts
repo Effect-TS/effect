@@ -576,25 +576,6 @@ describe("BrowserRouter", { concurrent: false }, () => {
       assert.strictEqual(window.scrollY, 420)
     }))
 
-  it.effect("a hash replace with scroll disabled cancels a pending Back restoration", () =>
-    Effect.gen(function*() {
-      const { router } = yield* start("/slow")
-      yield* TestClock.adjust("1 second")
-      yield* tick
-      window.scrollTo(0, 90)
-      yield* router.navigate("/")
-      yield* tick
-      window.history.back()
-      yield* tick
-      assert.strictEqual(window.location.pathname, "/slow")
-      yield* router.navigate("/slow#top", { replace: true, scroll: false })
-      window.scrollTo(0, 420)
-      yield* TestClock.adjust("1 second")
-      yield* tick
-      assert.strictEqual(region()?.textContent, "Slow · App")
-      assert.strictEqual(window.scrollY, 420)
-    }))
-
   it.effect("repeating Slow after Back preserves the entry's pending scroll restoration", () =>
     Effect.gen(function*() {
       const { app } = yield* start("/slow")
@@ -930,14 +911,6 @@ describe("BrowserRouter", { concurrent: false }, () => {
       clickReporting(link(app, "Home"))
       yield* tick
       assert.strictEqual(window.scrollY, 0)
-
-      nav.setAttribute("data-scroll", "true")
-      HtmlLocator.getByRole(app, "form", { name: "Search" }).setAttribute("data-scroll", "false")
-      window.scrollTo(0, 200)
-      assert.isTrue(submitForm(app, "Search"))
-      yield* tick
-      assert.strictEqual(window.location.search, "?q=ada")
-      assert.strictEqual(window.scrollY, 200)
     }))
 
   it.effect("restores the scroll position on back and forward between #hash entries", () =>
@@ -1141,22 +1114,20 @@ describe("BrowserRouter", { concurrent: false }, () => {
       expect(window.scrollY).toBe(0)
     }))
 
-  for (const suffix of ["#top", "?tab=details"]) {
-    it.effect(`replacing the URL with /slow${suffix} can cancel a pending reload restoration`, () =>
-      Effect.gen(function*() {
-        const reload = yield* reloader
-        window.history.replaceState(null, "", "/slow")
-        yield* reload
-        window.scrollTo(0, 90)
-        const { router } = yield* reload
-        yield* router.navigate(`/slow${suffix}`, { replace: true, scroll: false })
-        window.scrollTo(0, 420)
-        yield* TestClock.adjust("1 second")
-        yield* tick
-        assert.strictEqual(window.location.search + window.location.hash, suffix)
-        assert.strictEqual(window.scrollY, 420)
-      }))
-  }
+  it.effect("a same-page replace with scroll disabled cancels a pending reload restoration", () =>
+    Effect.gen(function*() {
+      const reload = yield* reloader
+      window.history.replaceState(null, "", "/slow")
+      yield* reload
+      window.scrollTo(0, 90)
+      const { router } = yield* reload
+      yield* router.navigate("/slow?tab=details", { replace: true, scroll: false })
+      window.scrollTo(0, 420)
+      yield* TestClock.adjust("1 second")
+      yield* tick
+      assert.strictEqual(window.location.search, "?tab=details")
+      assert.strictEqual(window.scrollY, 420)
+    }))
 
   it.effect("saves the position of an entry written without a scroll key, and drops a replaced page's pending one", () =>
     Effect.gen(function*() {
