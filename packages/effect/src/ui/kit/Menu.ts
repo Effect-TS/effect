@@ -1056,6 +1056,9 @@ const dismiss = (
   }).emit(MenuEvents.RequestedClose({ reason }))
 }
 
+const requestParentClose = ($: MenuUpdate, reason: MenuChangeReason): Base =>
+  parentOf($) === undefined ? $ : $.send("self", MenuMessage.RequestedCloseByChild({ reason }))
+
 const closeTree = (
   model: MenuModel,
   $: MenuUpdate,
@@ -1063,9 +1066,7 @@ const closeTree = (
   method: MenuInteraction | null,
   first?: MenuEvents
 ) => {
-  const base: Base = parentOf($) === undefined
-    ? $
-    : $.send("self", MenuMessage.RequestedCloseByChild({ reason }))
+  const base = requestParentClose($, reason)
   return dismiss(
     model,
     $,
@@ -2898,13 +2899,13 @@ export const Menu = Html.component({
     },
     RequestedCloseByChild: ($, { reason }) => {
       if (!$.props.open) return $.model
-      // A send reaches us before the child's events. Run the close after
-      // those events so unmounting the submenu can't drop its Picked.
+      // Forward before Picked can close this menu, but defer our own
+      // dismissal so the child stays mounted long enough to deliver Picked.
       return reason === "item-press"
-        ? $.run(CloseAfterChildPick.make())
+        ? requestParentClose($, reason).run(CloseAfterChildPick.make())
         : closeTree($.model, $, reason, reason === "escape-key" ? "keyboard" : null)
     },
-    CompletedChildPick: ($) => $.props.open ? closeTree($.model, $, "item-press", null) : $.model,
+    CompletedChildPick: ($) => dismiss($.model, $, "item-press", null),
     MovedViewport: ($, { direction }) => $.evolve({ transitioning: true, direction, instant: null }),
     SettledViewport: ($) => $.evolve({ transitioning: false }),
     SettledTriggerChange: ($) => $.props.open ? $.evolve({ instant: "trigger-change" }) : $.model,
