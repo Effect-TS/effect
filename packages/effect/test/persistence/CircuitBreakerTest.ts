@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest"
 import { Cause, Deferred, Duration, Effect, Exit, Fiber, type Layer, Result, Schedule, Stream } from "effect"
 import { CircuitBreaker } from "effect/persistence"
+import { TestClock } from "effect/testing"
 
 /**
  * Moves the store's notion of "now" forward. Memory stores pass
@@ -178,6 +179,9 @@ export const suite = (
           assert.strictEqual(reopened._tag === "Open" && reopened.consecutiveOpenings, 2)
 
           yield* advance("300 millis")
+          // Simulate a stalled runner consuming the remaining 100 ms of the
+          // second opening without advancing the test clock.
+          yield* TestClock.withLive(Effect.sleep("150 millis"))
           assert.strictEqual((yield* rejection(Effect.void.pipe(breaker.execute({ key }))))._tag, "CircuitOpen")
           yield* advance("200 millis")
           yield* Effect.void.pipe(breaker.execute({ key }))
