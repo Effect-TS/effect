@@ -65,6 +65,9 @@ it.effect("selects a unique local key by algorithm, kid, and metadata", () =>
     assert.isFalse(
       Schema.is(Jwks.KeySet)({ keys: [{ kty: "AKP", alg: "SLH-DSA-SHA2-128s", pub: "AQAB", priv: "AQAB" }] })
     )
+    for (const pub of [undefined, "bad="]) {
+      assert.isFalse(Schema.is(Jwks.KeySet)({ keys: [{ kty: "AKP", alg: "SLH-DSA-SHA2-128s", pub }] }))
+    }
     assert.isFalse(Schema.is(Jwks.KeySet)({ keys: [{ kty: "AKP", pub: "AQAB" }] }))
     assert.isFalse(Schema.is(Jwks.KeySet)({ keys: [{ kty: "AKP", alg: "ML-DSA-44", pub: "bad=" }] }))
   }).pipe(Effect.provide(layer)))

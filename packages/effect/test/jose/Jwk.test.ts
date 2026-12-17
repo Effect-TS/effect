@@ -197,26 +197,25 @@ it.effect("generates redacted secrets with the required length and metadata", ()
 it.effect("matches jose thumbprints for every key type and input form", () =>
   Effect.gen(function*() {
     const ed25519 = yield* Jwk.generateKeyPair({ algorithm: "EdDSA" })
-    const mlDsa44 = yield* Jwk.generateKeyPair({ algorithm: "ML-DSA-44" })
     for (
       const [publicJwk, privateJwk] of [
         [rs256PublicJwk, Redacted.make(rfc7515.rs256.jwk)],
         [es256PublicJwk, Redacted.make(rfc7515.es256.jwk)],
-        [ed25519.publicKey, ed25519.privateKey],
-        [mlDsa44.publicKey, mlDsa44.privateKey]
+        [ed25519.publicKey, ed25519.privateKey]
       ] as const
     ) {
       const expected = yield* Effect.promise(() => jose.calculateJwkThumbprint(publicJwk as unknown as jose.JWK))
       assert.strictEqual(yield* Jwk.thumbprint(publicJwk), expected)
       assert.strictEqual(yield* Jwk.thumbprint(privateJwk), expected)
     }
-    const mlDsaPubKey = yield* Jwk.importPublic(mlDsa44.publicKey, "ML-DSA-44")
-    const mlDsaPrivKey = yield* Jwk.importPrivate(mlDsa44.privateKey, "ML-DSA-44")
-    const expectedMlDsaThumb = yield* Effect.promise(() =>
-      jose.calculateJwkThumbprint(mlDsa44.publicKey as unknown as jose.JWK)
-    )
-    assert.strictEqual(yield* Jwk.thumbprint(mlDsaPubKey), expectedMlDsaThumb)
-    assert.strictEqual(yield* Jwk.thumbprint(mlDsaPrivKey), expectedMlDsaThumb)
+    for (const algorithm of ["ML-DSA-44", "ML-DSA-65", "ML-DSA-87"] as const) {
+      const pair = yield* Jwk.generateKeyPair({ algorithm })
+      const expected = yield* Effect.promise(() => jose.calculateJwkThumbprint(pair.publicKey as unknown as jose.JWK))
+      assert.strictEqual(yield* Jwk.thumbprint(pair.publicKey), expected)
+      assert.strictEqual(yield* Jwk.thumbprint(pair.privateKey), expected)
+      assert.strictEqual(yield* Jwk.thumbprint(yield* Jwk.importPublic(pair.publicKey, algorithm)), expected)
+      assert.strictEqual(yield* Jwk.thumbprint(yield* Jwk.importPrivate(pair.privateKey, algorithm)), expected)
+    }
 
     // Metadata is ignored, and imported keys hash their public members.
     const publicKey = yield* Jwk.importPublic(es256PublicJwk, "ES256")
@@ -285,6 +284,10 @@ it.effect("validates RFC 9964 AKP JWKs and interoperates with jose for ML-DSA SP
       "InvalidKey"
     )
 
+    for (const length of [31, 33]) {
+      const priv = jose.base64url.encode(new Uint8Array(length))
+      assert.isFalse(Schema.is(Jwk.PrivateJwk)({ ...Redacted.value(pair.privateKey), priv }))
+    }
     const badPriv = `${(Redacted.value(pair.privateKey) as Extract<Jwk.PrivateJwk, { readonly kty: "AKP" }>).priv}=`
     const badPrivError = yield* Jwk.importPrivate(
       Redacted.make({ ...Redacted.value(pair.privateKey), priv: badPriv } as Jwk.PrivateJwk),
