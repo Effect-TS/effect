@@ -59,6 +59,20 @@ const twoNodeGraph = (type: Graph.Kind, first: number, second: number) =>
   })
 
 describe("Hash", () => {
+  describe("generator objects", () => {
+    function* generate() {
+      yield 1
+    }
+
+    it("Hash.hash does not throw", () => {
+      assert.doesNotThrow(() => Hash.hash(generate()))
+    })
+
+    it("Equal.equals does not throw", () => {
+      assert.doesNotThrow(() => Equal.equals(generate(), generate()))
+    })
+  })
+
   describe("collision resistance", () => {
     it("does not collide for a 100 by 100 grid of arrays", () => {
       assertNoHashCollisions(grid(100, (i, j) => [i, j]))
