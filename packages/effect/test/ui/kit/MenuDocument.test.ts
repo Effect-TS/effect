@@ -894,6 +894,9 @@ describe("Menu in a document", { concurrent: false }, () => {
       yield* tick
       assert.isTrue(paste.hasAttribute("data-highlighted"))
       assert.isFalse(share.hasAttribute("data-highlighted"))
+      paste.dispatchEvent(new PointerEvent("pointerleave", { pointerType: "mouse", relatedTarget: byId("menu") }))
+      yield* tick
+      assert.isFalse(paste.hasAttribute("data-highlighted"))
     }))
 
   it.effect("hovering a submenu trigger opens it, and the pointer can cross to it through the safe triangle", () =>
