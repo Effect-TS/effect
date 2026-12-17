@@ -459,7 +459,12 @@ export const fromDuplex = <RO>(
         if (conn.destroyed) return resume(notWritable(conn))
         // A write that failed synchronously leaves no drain pending but queues
         // its `error` event, so only a stream that has not failed has drained.
-        if (!conn.errored && (!conn.writableNeedDrain || conn.writableFinished)) return resume(Effect.void)
+        // Ending clears `writableNeedDrain` while writes may still be pending, so
+        // an ending stream has only drained once it has finished.
+        if (
+          !conn.errored &&
+          ((!conn.writableEnded && !conn.writableNeedDrain) || conn.writableFinished)
+        ) return resume(Effect.void)
         function cleanup() {
           conn.off("drain", onDrain)
           conn.off("finish", onDrain)
