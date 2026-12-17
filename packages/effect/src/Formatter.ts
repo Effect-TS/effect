@@ -11,7 +11,6 @@
  * @since 4.0.0
  */
 import { hasProperty } from "./internal/predicate.ts"
-import { ownEnumerableKeys } from "./internal/record.ts"
 import { getRedacted, redact, symbolRedactable } from "./Redactable.ts"
 
 /**
@@ -134,7 +133,8 @@ export function format(input: unknown, options?: {
 
   const ownKeys = (o: object): Array<PropertyKey> => {
     try {
-      return Reflect.ownKeys(o)
+      const keys = Reflect.ownKeys(o)
+      return diagnostic ? keys.filter((key) => Object.prototype.propertyIsEnumerable.call(o, key)) : keys
     } catch {
       return ["[ownKeys threw]"]
     }
@@ -208,7 +208,7 @@ export function format(input: unknown, options?: {
       } else if (diagnostic && v instanceof Error) {
         const name = dataProperty(v, "name") ?? "Error"
         const message = dataProperty(v, "message")
-        const keys = ownEnumerableKeys(v).filter((k) => k !== "name" && k !== "message" && k !== "cause")
+        const keys = ownKeys(v).filter((k) => k !== "name" && k !== "message" && k !== "cause")
         output = message ? `${name}: ${message}` : name
         if (keys.length) output += " " + fields(v, keys, d)
         if (Object.hasOwn(v, "cause")) output += ` (cause: ${property(v, "cause", d + 1)})`
@@ -234,7 +234,7 @@ export function format(input: unknown, options?: {
         } else if (Symbol.iterator in v) {
           output = diagnostic ? "[Iterable]" : `${v.constructor.name}(${recur(Array.from(v as any), d)})`
         } else {
-          output = wrap(v, fields(v, diagnostic ? ownEnumerableKeys(v) : ownKeys(v), d))
+          output = wrap(v, fields(v, ownKeys(v), d))
         }
       }
       ancestors.delete(v)
