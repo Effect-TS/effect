@@ -737,24 +737,46 @@ describe("Menu", () => {
       )
   }
 
-  it.effect("always highlights and picks the first item when mounted open", () =>
+  it.effect("always highlights the first item when mounted open", () =>
     Effect.gen(function*() {
       const scene = yield* HtmlScene.make(Menu, searchProps, searchView)
       assert.strictEqual(scene.get(input).attrs?.["aria-activedescendant"], scene.get(item("api")).attrs?.id)
-      scene.fire(input, "keydown", key("Enter")).emitted(picked("api"), dismissed("item-press"))
+      assert.deepInclude(scene.get(item("api")).attrs, { "data-highlighted": "" })
     }))
 
-  it.effect("always highlights and picks the first item after the parent filters the list", () =>
+  it.effect("always highlights the first item after the parent filters the list", () =>
     Effect.gen(function*() {
       const props = { ...searchProps, filter: null }
       const scene = yield* HtmlScene.make(Menu, props, searchView)
-      scene.fire(input, "input", { value: "w", checked: false })
-      const request = scene.current.emitted.find((event) => event._tag === "RequestedQuery")
-      assert.isDefined(request)
-      for (const event of scene.current.emitted) scene.emitted(event)
-      scene.props({ ...props, query: request.query, items: [web] })
+      scene.fire(input, "input", { value: "w", checked: false }).emitted({
+        _tag: "RequestedQuery",
+        query: "w",
+        reason: "input-change"
+      })
+      scene.props({ ...props, query: "w", items: [web] }).emitted(highlighted("web", "none"))
       assert.strictEqual(scene.get(input).attrs?.["aria-activedescendant"], scene.get(item("web")).attrs?.id)
-      scene.fire(input, "keydown", key("Enter")).emitted(picked("web"), dismissed("item-press"))
+      scene.props({ ...props, query: "w", items: [] }).emitted(highlighted(null, "none"))
+      assert.isUndefined(scene.get(input).attrs?.["aria-activedescendant"])
+    }))
+
+  it.effect("keeps a visible keyboard or pointer highlight when the parent updates the items", () =>
+    Effect.gen(function*() {
+      const props = { ...searchProps, filter: null }
+      const scene = yield* HtmlScene.make(Menu, props, searchView)
+      scene.fire(input, "keydown", key("ArrowDown")).emitted(highlighted("web", "keyboard"))
+      const docs = { value: "docs", label: "Docs" }
+      scene.props({ ...props, items: [docs, web] })
+      assert.strictEqual(partsOf(scene).highlighted, "web")
+      scene.fire(item("docs"), "pointerenter").emitted(highlighted("docs", "pointer"))
+      scene.props({ ...props, items: [web, docs] })
+      assert.strictEqual(partsOf(scene).highlighted, "docs")
+      scene.fire(input, "input", { value: "d", checked: false }).emitted({
+        _tag: "RequestedQuery",
+        query: "d",
+        reason: "input-change"
+      })
+      scene.props({ ...props, query: "d", items: [docs] })
+      assert.strictEqual(partsOf(scene).highlighted, "docs")
     }))
 
   it.effect("with a query, an input filters the items, empty and clear show only when they apply, and menuFilter respects options", () =>
