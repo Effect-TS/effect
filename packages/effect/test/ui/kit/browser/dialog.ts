@@ -23,6 +23,7 @@ const Page = Html.component({
       props: {
         open: model.open,
         holdExit: search.has("holdExit"),
+        disablePointerDismissal: search.has("disablePointerDismissal"),
         modal: model.modal || "trap-focus"
       },
       onEmit: {

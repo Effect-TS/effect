@@ -1,5 +1,5 @@
 import * as HtmlSubscription from "../../html/HtmlSubscription.ts"
-import { composedParent, focusedOf, isElement, listenTrees, perDocument, saved } from "./dom.ts"
+import { composedParent, focusedOf, isElement, isHTMLElement, listenTrees, perDocument, saved } from "./dom.ts"
 
 // A dialog drawn in place, with `topLayer: false`, is never modal.
 export const modalOf = (props: {
@@ -51,8 +51,8 @@ const within = (outer: Node, node: Node | null): boolean => {
 // `timer` and `marquee` are left out, as their implicit `aria-live` is off.
 const exposed = "[aria-live],[role=\"alert\"],[role=\"status\"],[role=\"log\"],output,[data-effect-ui-devtools]"
 
-// All hiding layers use aria-hidden. Only a modal takes focus back, and
-// a trap-focus layer above it still allows presses on the underlying popup.
+// Only a modal takes focus back. A trap-focus layer above it still allows
+// presses on the underlying popup.
 const hide = (
   { also, inside }: Layer,
   modal: Element | undefined,
@@ -60,7 +60,11 @@ const hide = (
 ): Marking => {
   const body = inside.ownerDocument.body
   if (body === null) return { undo: () => {}, blocks: () => false }
-  const selector = modal === undefined ? exposed : exposed + ",iframe"
+  // A tap can go straight into a shadow tree's iframe without sending
+  // pointerover to the parent. Keep native isolation on touch screens.
+  const touch = modal !== undefined && inside.ownerDocument.defaultView?.matchMedia("(any-pointer: coarse)").matches
+  const hosts = new Set<Element>()
+  const selector = modal === undefined || touch ? exposed : exposed + ",iframe"
   // The kit's marks, with the value each attribute had before.
   const marks = new Map<Element, readonly [string, string | null]>()
   const unmark = (
@@ -111,7 +115,7 @@ const hide = (
       for (const child of Array.from(parent.children)) {
         if (child.localName === "script") continue
         if (!keep.has(child)) {
-          if (!host) next.set(child, "aria-hidden")
+          if (!host) next.set(child, touch && isHTMLElement(child) && blocks(child) ? "inert" : "aria-hidden")
         } else if (!stops.has(child)) walk(child)
       }
     }
@@ -119,6 +123,10 @@ const hide = (
     // A frame's document sends no pointer events to our capture listener.
     for (const frame of frames) {
       if (blocks(frame)) next.set(frame, "inert")
+    }
+    for (const host of hosts) {
+      if (!keep.has(host) && blocks(host)) next.set(host, "inert")
+      else hosts.delete(host)
     }
     for (const [element, mark] of marks) {
       if (next.get(element) !== mark[0]) unmark(element, mark)
@@ -152,7 +160,8 @@ const hide = (
         if (type === "attributes") {
           const element = target as Element
           return attributeName === "inert"
-            ? element.localName === "iframe" && !element.hasAttribute("inert") && blocks(element)
+            ? (touch || hosts.has(element) || element.localName === "iframe") &&
+              !element.hasAttribute("inert") && blocks(element)
             : element.matches(exposed) !== stops.has(element)
         }
         return keep.has(target) && !stops.has(target) ||
@@ -196,11 +205,22 @@ const hide = (
     return blocks(target)
   }
   mark()
-  // A popover can rise above the blocker even in an unrelated closed
-  // shadow root. Its presses still reach us, retargeted to the host.
   let controller: AbortController | undefined
   if (modal !== undefined) {
     controller = new AbortController()
+    // The parent sees the pointer enter a frame before subsequent events
+    // go to its document. In a closed root we see only the host, so block
+    // that branch, leaving the rest of the page free of inherited inert.
+    if (!touch) {
+      listenTrees(modal, "pointerover", (event) => {
+        const target = event.target
+        if (!event.isTrusted || !isHTMLElement(target) || !blocksNow(target) || keep.has(target)) return
+        hosts.add(target)
+        mark()
+      }, { capture: true, signal: controller.signal })
+    }
+    // Popovers in this document can also rise above the blocker or clear
+    // their own inert. Their presses still reach the capture listener.
     const prevent = (event: Event) => {
       if (!event.isTrusted || !blocksNow(event.target as Node)) return
       event.preventDefault()

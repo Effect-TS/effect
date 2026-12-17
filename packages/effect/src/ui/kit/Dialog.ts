@@ -112,8 +112,10 @@
  * **Modes**
  *
  * - `modal: true`, the default, keeps focus inside, blocks presses on the
- *   page and locks scrolling. The page is hidden from screen readers with
- *   `aria-hidden`. The browser can still find text on the page.
+ *   page and locks scrolling. The dialog hides the page from screen readers
+ *   with `aria-hidden`. On devices with a coarse pointer such as a touch screen,
+ *   it uses `inert` to block taps into background frames. Browser Find can
+ *   still reach text outside the dialog unless it is inert.
  * - `modal: "trap-focus"`: focus stays inside and the page is hidden from
  *   screen readers with `aria-hidden`, but the page behind still scrolls and
  *   takes clicks.

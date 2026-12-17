@@ -5,16 +5,16 @@ await run("dialog", async ({ browser, expect, failures, url }) => {
   page.on("pageerror", (error) => failures.push("page error " + String(error)))
 
   // Wait for the dialog's initial focus so it cannot override the check's focus.
-  const opened = async (query = "") => {
-    await page.goto(url + "dialog.html" + query)
-    return page.waitForFunction(() => {
+  const opened = async (query = "", target = page) => {
+    await target.goto(url + "dialog.html" + query)
+    return target.waitForFunction(() => {
       const root = shadow ?? document
       const input = root.querySelector("[data-dialog-portal] input")
       return input !== null && root.activeElement === input && input
     })
   }
-  const reaches = (state, arg) =>
-    page.waitForFunction(state, arg, { timeout: 2000 }).then(
+  const reaches = (state, arg, target = page) =>
+    target.waitForFunction(state, arg, { timeout: 2000 }).then(
       () => true,
       () => false
     )
@@ -24,10 +24,8 @@ await run("dialog", async ({ browser, expect, failures, url }) => {
       (element) => element.getRootNode().activeElement === element,
       element
     )
-  const closes = () =>
-    reaches(() =>
-      (shadow ?? document).querySelector("[data-dialog-portal]") === null
-    )
+  const closes = (target = page) =>
+    reaches(() => (shadow ?? document).querySelector("[data-dialog-portal]") === null, undefined, target)
 
   // A press of any button on a decorative child of the backdrop or on the
   // viewport, with nothing focusable around the portal, keeps focus in the
@@ -214,6 +212,48 @@ await run("dialog", async ({ browser, expect, failures, url }) => {
     )
   }
 
+  // A background iframe in a separate shadow tree sends neither presses
+  // nor keystrokes to the parent. Place it directly over the modal input.
+  const touch = await browser.newPage({ hasTouch: true })
+  for (const kind of ["dialog", "drawer"]) {
+    for (const [mode, target] of [["open", page], ["closed", page], ["closed", touch]]) {
+      const field = await opened("?" + kind, target)
+      const [x, y] = await field.evaluate(async (field, mode) => {
+        const host = document.body.appendChild(document.createElement("div"))
+        const root = host.attachShadow({ mode })
+        const frame = document.createElement("iframe")
+        frame.popover = "manual"
+        frame.srcdoc = "<input style='position:fixed;inset:0;width:100%;height:100%'>"
+        const { left, top } = field.getBoundingClientRect()
+        frame.style.cssText = "margin:0;padding:0;border:0;width:100px;height:20px;left:" + left + "px;top:" + top + "px"
+        const loaded = new Promise((resolve) => (frame.onload = resolve))
+        root.append(frame)
+        await loaded
+        globalThis.presses = []
+        for (const type of ["pointerdown", "click"]) {
+          frame.contentDocument.addEventListener(type, () => presses.push(type))
+        }
+        frame.showPopover()
+        return [left + 10, top + 10]
+      }, mode)
+      const press = () => target === touch ? target.touchscreen.tap(x, y) : target.mouse.click(x, y)
+      await press()
+      await target.keyboard.type("abc")
+      const typed = await field.evaluate((field) => ({ value: field.value, presses: presses.splice(0) }))
+      await target.keyboard.press("Escape")
+      const closed = await closes(target)
+      expect(
+        typed.value === "abc" && typed.presses.length === 0 && closed,
+        "A modal " + kind + " blocks an iframe in an unrelated " + mode + " shadow root",
+        { ...typed, closed, touch: target === touch }
+      )
+      await press()
+      const restored = await target.evaluate(() => presses)
+      expect(restored.join() === "pointerdown,click", "The iframe takes presses after close", restored)
+    }
+  }
+  await touch.close()
+
   // A closed root hides where an event came from, so these need its own tree.
   // Only trap-focus lets the layer above keep focus.
   const aboveInClosedRoot = async () => {
@@ -294,7 +334,8 @@ await run("dialog", async ({ browser, expect, failures, url }) => {
   // A background component can raise a popover above the blocker, even in
   // a closed shadow root, or remove its own inert when it opens.
   for (const kind of ["dialog", "drawer"]) {
-    const input = await opened("?" + kind)
+    // A press through an inert host can land on the modal's blocker.
+    const input = await opened("?" + kind + "&disablePointerDismissal")
     const points = await page.evaluate(async () => {
       globalThis.presses = []
       const points = []
