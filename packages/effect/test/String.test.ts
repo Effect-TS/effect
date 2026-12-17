@@ -657,6 +657,10 @@ describe("String", () => {
       strictEqual(pipe("  #hello\n  #world", S.stripMarginWith("#")), "hello\nworld")
     })
 
+    it("strips a Unicode margin character outside the BMP", () => {
+      strictEqual(S.stripMarginWith("  📎hello\r\n\t📎world\n  keep", "📎"), "hello\r\nworld\n  keep")
+    })
+
     it("leaves lines without margin unchanged", () => {
       strictEqual(S.stripMarginWith("no margin\n  |yes", "|"), "no margin\nyes")
     })
