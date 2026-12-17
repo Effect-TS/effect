@@ -108,48 +108,60 @@ describe("HttpClient generation", () => {
       ))
   )
 
-  it.effect("sends binary payloads with the first declared content type", () =>
-    Effect.gen(function*() {
-      const binary = { schema: { type: "string", format: "binary" } } as const
-      const spec: OpenAPISpec = {
-        openapi: "3.1.0",
-        info: { title: "Documents", version: "1.0.0" },
-        components: { schemas: {}, securitySchemes: {} },
-        security: [],
-        tags: [],
-        paths: {
-          "/parse": {
-            post: {
-              operationId: "parseDocument",
-              parameters: [],
-              tags: ["Documents"],
-              security: [],
-              requestBody: {
-                required: true,
-                content: { "application/pdf": binary, "application/octet-stream": binary }
-              },
-              responses: { "200": { description: "OK" } }
+  it.effect.each(["httpclient", "httpclient-type-only"] as const)(
+    "sends binary payloads with the first declared content type by default in %s",
+    (format) =>
+      Effect.gen(function*() {
+        const binary = { schema: { type: "string", format: "binary" } } as const
+        const spec: OpenAPISpec = {
+          openapi: "3.1.0",
+          info: { title: "Documents", version: "1.0.0" },
+          components: { schemas: {}, securitySchemes: {} },
+          security: [],
+          tags: [],
+          paths: {
+            "/parse": {
+              post: {
+                operationId: "parseDocument",
+                parameters: [],
+                tags: ["Documents"],
+                security: [],
+                requestBody: {
+                  required: true,
+                  content: { "application/pdf": binary, "application/octet-stream": binary }
+                },
+                responses: { "200": { description: "OK" } }
+              }
             }
           }
         }
-      }
-      const generator = yield* OpenApiGenerator.OpenApiGenerator
-      const source = yield* generator.generate(spec, { name: "TestClient", format: "httpclient" })
-      const make = yield* Effect.promise(() =>
-        loadClient<{ parseDocument: (options: { payload: Uint8Array }) => Effect.Effect<unknown> }>(source)
-      )
-      const payload = new Uint8Array([0, 128, 255])
-      const client = make(
-        HttpClient.make((request) => {
-          assert(request.body._tag === "Uint8Array", `Expected Uint8Array, received ${request.body._tag}`)
-          assert.deepStrictEqual(request.body.body, payload)
-          assert.strictEqual(request.headers["content-type"], "application/pdf")
-          return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null)))
-        }).pipe(HttpClient.mapRequest(HttpClientRequest.prependUrl("https://example.com")))
-      )
-      yield* client.parseDocument({ payload })
-      assert.include(source, "readonly payload: Uint8Array")
-    }).pipe(Effect.provide(OpenApiGenerator.layerTransformerSchema)))
+        const generator = yield* OpenApiGenerator.OpenApiGenerator
+        const source = yield* generator.generate(spec, { name: "TestClient", format })
+        assert.include(
+          source,
+          `readonly payload: Uint8Array; readonly contentType?: "application/pdf" | "application/octet-stream" | undefined`
+        )
+        const make = yield* Effect.promise(() =>
+          loadClient<{
+            parseDocument: (options: { payload: Uint8Array; contentType?: string }) => Effect.Effect<unknown>
+          }>(source)
+        )
+        const sent: Array<readonly [Uint8Array, string | undefined]> = []
+        const client = make(
+          HttpClient.make((request) => {
+            assert(request.body._tag === "Uint8Array", `Expected Uint8Array, received ${request.body._tag}`)
+            sent.push([request.body.body, request.headers["content-type"]])
+            return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null)))
+          }).pipe(HttpClient.mapRequest(HttpClientRequest.prependUrl("https://example.com")))
+        )
+        const payload = new Uint8Array([0, 128, 255])
+        yield* client.parseDocument({ payload })
+        yield* client.parseDocument({ payload, contentType: "application/octet-stream" })
+        assert.deepStrictEqual(sent, [[payload, "application/pdf"], [payload, "application/octet-stream"]])
+      }).pipe(Effect.provide(
+        format === "httpclient" ? OpenApiGenerator.layerTransformerSchema : OpenApiGenerator.layerTransformerTs
+      ))
+  )
 
   it.effect("returns only the body when a nullable response config is undefined", () =>
     Effect.gen(function*() {

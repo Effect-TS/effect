@@ -88,6 +88,7 @@ export type OpenApiGeneratorWarningCode =
   | "security-and-downgraded"
   | "no-body-method-request-body-skipped"
   | "streaming-request-body-skipped"
+  | "request-body-media-type-skipped"
   | "naming-collision"
 
 /**
@@ -546,6 +547,39 @@ const parseOpenApi = (
           if (!op.payloadFormData) {
             op.payload = schemaName
             op.payloadFormUrlEncoded = true
+          }
+        }
+
+        if (!isHttpApi) {
+          const binaryContentTypes: Array<string> = []
+          const skippedContentTypes: Array<string> = []
+          for (const [contentType, mediaType] of Object.entries(content)) {
+            if (requestSchemaNames.has(contentType)) {
+              continue
+            }
+            if (
+              Predicate.isObject(mediaType) &&
+              (isBinaryMediaType(normalizeMediaType(contentType)) || isBinarySchema(mediaType.schema))
+            ) {
+              binaryContentTypes.push(contentType)
+            } else {
+              skippedContentTypes.push(contentType)
+            }
+          }
+          if (Predicate.isUndefined(op.payload)) {
+            op.payloadBinaryContentTypes = binaryContentTypes
+          } else {
+            skippedContentTypes.push(...binaryContentTypes)
+          }
+          if (skippedContentTypes.length > 0) {
+            warnForOperation(emitWarning, op, {
+              code: "request-body-media-type-skipped",
+              message: `Request body media types ${skippedContentTypes.join(", ")} were skipped because ${
+                Predicate.isUndefined(op.payload)
+                  ? "the generated client cannot encode them"
+                  : "the generated client sends a single structured payload"
+              }.`
+            })
           }
         }
 

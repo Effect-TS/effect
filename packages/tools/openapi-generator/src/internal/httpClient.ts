@@ -143,6 +143,59 @@ const renderClient = (
     return pipeline
   }
 
+  const optionFields = (operation: ParsedOperation): Array<string> => {
+    const fields: Array<string> = []
+    if (operation.params) {
+      const type = typeOnly ? operation.params : `typeof ${operation.params}.Encoded`
+      fields.push(operation.paramsOptional ? `readonly params?: ${type} | undefined` : `readonly params: ${type}`)
+    }
+    if (operation.payload) {
+      fields.push(`readonly payload: ${typeOnly ? operation.payload : `typeof ${operation.payload}.Encoded`}`)
+    } else if (operation.payloadBinaryContentTypes.length > 0) {
+      fields.push("readonly payload: Uint8Array")
+      const contentType = binaryContentType(operation)
+      if (contentType.type !== undefined) {
+        fields.push(
+          contentType.fallback === undefined
+            ? `readonly contentType: ${contentType.type}`
+            : `readonly contentType?: ${contentType.type} | undefined`
+        )
+      }
+    }
+    return fields
+  }
+
+  const optionsArgument = (operation: ParsedOperation): Array<string> => {
+    const fields = optionFields(operation)
+    if (fields.length === 0) {
+      return []
+    }
+    return [`options: { ${fields.join("; ")} }${hasRequiredOptions(operation) ? "" : " | undefined"}`]
+  }
+
+  const bodyToPipeline = (operation: ParsedOperation): Array<string> => {
+    const request = render(imports.HttpClientRequest)
+    if (operation.payloadFormData) {
+      return [`${request}.bodyFormDataRecord(options.payload as any)`]
+    }
+    if (operation.payloadFormUrlEncoded) {
+      return [`${request}.bodyUrlParams(options.payload as any)`]
+    }
+    if (operation.payload) {
+      return [`${request}.bodyJsonUnsafe(options.payload)`]
+    }
+    if (operation.payloadBinaryContentTypes.length > 0) {
+      const { fallback, type } = binaryContentType(operation)
+      const contentType = type === undefined
+        ? JSON.stringify(fallback)
+        : fallback === undefined
+        ? "options.contentType"
+        : `options.contentType ?? ${JSON.stringify(fallback)}`
+      return [`${request}.bodyUint8Array(options.payload, ${contentType})`]
+    }
+    return []
+  }
+
   const requestToImpl = (operation: ParsedOperation, pipeline: Array<string>, streaming = false): string => {
     const request = `${render(imports.HttpClientRequest)}.${operation.method}`
     const pipe = `.pipe(\n      ${pipeline.join(",\n      ")}\n    )`
@@ -185,18 +238,7 @@ ${clientErrorSource(name)}`
       const responses = operation.httpClientResponses
       const args = pathArguments(operation)
 
-      const options: Array<string> = []
-      if (operation.params) {
-        const key = `readonly params${operation.paramsOptional ? "?" : ""}`
-        const type = `typeof ${operation.params}.Encoded${operation.paramsOptional ? " | undefined" : ""}`
-        options.push(`${key}: ${type}`)
-      }
-      if (operation.payload) {
-        const key = `readonly payload`
-        const type = `typeof ${operation.payload}.Encoded`
-        options.push(`${key}: ${type}`)
-      }
-      const hasOptions = (operation.params && !operation.paramsOptional) || operation.payload
+      const options = optionFields(operation)
 
       const successTypes = new Set(responses.successSchemas.values())
       if (responses.binarySuccessStatuses.size > 0) {
@@ -221,29 +263,14 @@ ${clientErrorSource(name)}`
 
       const jsdoc = Utils.toComment(operation.description)
       const methodKey = `readonly ${JSON.stringify(operation.id)}`
-      return `${jsdoc}${methodKey}: ${operationSignatures(args, options, Boolean(hasOptions), success, errors)}`
+      return `${jsdoc}${methodKey}: ${
+        operationSignatures(args, options, hasRequiredOptions(operation), success, errors)
+      }`
     }
 
     const operationToSseMethod = (_name: string, operation: ParsedOperation) => {
       const responses = operation.httpClientResponses
-      const args = pathArguments(operation)
-
-      const options: Array<string> = []
-      if (operation.params) {
-        const key = `readonly params${operation.paramsOptional ? "?" : ""}`
-        const type = `typeof ${operation.params}.Encoded${operation.paramsOptional ? " | undefined" : ""}`
-        options.push(`${key}: ${type}`)
-      }
-      if (operation.payload) {
-        options.push(`readonly payload: typeof ${operation.payload}.Encoded`)
-      }
-
-      const hasOptions = (operation.params && !operation.paramsOptional) || operation.payload
-      if (hasOptions) {
-        args.push(`options: { ${options.join("; ")} }`)
-      } else if (options.length > 0) {
-        args.push(`options: { ${options.join("; ")} } | undefined`)
-      }
+      const args = [...pathArguments(operation), ...optionsArgument(operation)]
 
       const jsdoc = Utils.toComment(operation.description)
       const methodKey = `readonly ${JSON.stringify(`${operation.id}Sse`)}`
@@ -260,24 +287,7 @@ ${clientErrorSource(name)}`
     }
 
     const operationToBinaryMethod = (_name: string, operation: ParsedOperation) => {
-      const args = pathArguments(operation)
-
-      const options: Array<string> = []
-      if (operation.params) {
-        const key = `readonly params${operation.paramsOptional ? "?" : ""}`
-        const type = `typeof ${operation.params}.Encoded${operation.paramsOptional ? " | undefined" : ""}`
-        options.push(`${key}: ${type}`)
-      }
-      if (operation.payload) {
-        options.push(`readonly payload: typeof ${operation.payload}.Encoded`)
-      }
-
-      const hasOptions = (operation.params && !operation.paramsOptional) || operation.payload
-      if (hasOptions) {
-        args.push(`options: { ${options.join("; ")} }`)
-      } else if (options.length > 0) {
-        args.push(`options: { ${options.join("; ")} } | undefined`)
-      }
+      const args = [...pathArguments(operation), ...optionsArgument(operation)]
 
       const jsdoc = Utils.toComment(operation.description)
       const methodKey = `readonly ${JSON.stringify(`${operation.id}Stream`)}`
@@ -386,14 +396,7 @@ export const make = <E, R>(
 
       pipeline.push(...paramsToPipeline(operation))
 
-      const payloadVarName = "options.payload"
-      if (operation.payloadFormData) {
-        pipeline.push(`${render(imports.HttpClientRequest)}.bodyFormDataRecord(${payloadVarName} as any)`)
-      } else if (operation.payloadFormUrlEncoded) {
-        pipeline.push(`${render(imports.HttpClientRequest)}.bodyUrlParams(${payloadVarName} as any)`)
-      } else if (operation.payload) {
-        pipeline.push(`${render(imports.HttpClientRequest)}.bodyJsonUnsafe(${payloadVarName})`)
-      }
+      pipeline.push(...bodyToPipeline(operation))
 
       const decodes: Array<string> = []
       responses.successSchemas.forEach((schema, status) => {
@@ -427,8 +430,7 @@ export const make = <E, R>(
     const operationToSseImpl = (_importName: string, operation: ParsedOperation) => {
       const responses = operation.httpClientResponses
       const args: Array<string> = [...operation.pathIds]
-      const hasOptions = (operation.params && !operation.paramsOptional) || operation.payload
-      if (hasOptions || operation.params || operation.payload) {
+      if (operation.params || hasPayload(operation)) {
         args.push("options")
       }
       const params = args.join(", ")
@@ -437,13 +439,7 @@ export const make = <E, R>(
 
       pipeline.push(...paramsToPipeline(operation))
 
-      if (operation.payloadFormData) {
-        pipeline.push(`${render(imports.HttpClientRequest)}.bodyFormDataRecord(options.payload as any)`)
-      } else if (operation.payloadFormUrlEncoded) {
-        pipeline.push(`${render(imports.HttpClientRequest)}.bodyUrlParams(options.payload as any)`)
-      } else if (operation.payload) {
-        pipeline.push(`${render(imports.HttpClientRequest)}.bodyJsonUnsafe(options.payload)`)
-      }
+      pipeline.push(...bodyToPipeline(operation))
 
       pipeline.push(`${responses.sseSchemaMode === "event" ? "sseEventRequest" : "sseRequest"}(${responses.sseSchema})`)
 
@@ -455,8 +451,7 @@ export const make = <E, R>(
 
     const operationToBinaryImpl = (operation: ParsedOperation) => {
       const args: Array<string> = [...operation.pathIds]
-      const hasOptions = (operation.params && !operation.paramsOptional) || operation.payload
-      if (hasOptions || operation.params || operation.payload) {
+      if (operation.params || hasPayload(operation)) {
         args.push("options")
       }
       const params = args.join(", ")
@@ -465,13 +460,7 @@ export const make = <E, R>(
 
       pipeline.push(...paramsToPipeline(operation))
 
-      if (operation.payloadFormData) {
-        pipeline.push(`${render(imports.HttpClientRequest)}.bodyFormDataRecord(options.payload as any)`)
-      } else if (operation.payloadFormUrlEncoded) {
-        pipeline.push(`${render(imports.HttpClientRequest)}.bodyUrlParams(options.payload as any)`)
-      } else if (operation.payload) {
-        pipeline.push(`${render(imports.HttpClientRequest)}.bodyJsonUnsafe(options.payload)`)
-      }
+      pipeline.push(...bodyToPipeline(operation))
 
       pipeline.push(`binaryRequest`)
 
@@ -516,16 +505,7 @@ ${clientErrorSource(name)}`
       const responses = operation.httpClientResponses
       const args = pathArguments(operation)
 
-      const options: Array<string> = []
-      if (operation.params) {
-        const key = `readonly params${operation.paramsOptional ? "?" : ""}`
-        const type = `${operation.params}${operation.paramsOptional ? " | undefined" : ""}`
-        options.push(`${key}: ${type}`)
-      }
-      if (operation.payload) {
-        options.push(`readonly payload: ${operation.payload}`)
-      }
-      const hasOptions = (operation.params && !operation.paramsOptional) || operation.payload
+      const options = optionFields(operation)
 
       const successTypes = new Set(responses.successSchemas.values())
       if (responses.binarySuccessStatuses.size > 0) {
@@ -548,29 +528,14 @@ ${clientErrorSource(name)}`
 
       const jsdoc = Utils.toComment(operation.description)
       const methodKey = `readonly ${JSON.stringify(operation.id)}`
-      return `${jsdoc}${methodKey}: ${operationSignatures(args, options, Boolean(hasOptions), success, errors)}`
+      return `${jsdoc}${methodKey}: ${
+        operationSignatures(args, options, hasRequiredOptions(operation), success, errors)
+      }`
     }
 
     const operationToSseMethod = (operation: ParsedOperation) => {
       const responses = operation.httpClientResponses
-      const args = pathArguments(operation)
-
-      const options: Array<string> = []
-      if (operation.params) {
-        const key = `readonly params${operation.paramsOptional ? "?" : ""}`
-        const type = `${operation.params}${operation.paramsOptional ? " | undefined" : ""}`
-        options.push(`${key}: ${type}`)
-      }
-      if (operation.payload) {
-        options.push(`readonly payload: ${operation.payload}`)
-      }
-
-      const hasOptions = (operation.params && !operation.paramsOptional) || operation.payload
-      if (hasOptions) {
-        args.push(`options: { ${options.join("; ")} }`)
-      } else if (options.length > 0) {
-        args.push(`options: { ${options.join("; ")} } | undefined`)
-      }
+      const args = [...pathArguments(operation), ...optionsArgument(operation)]
 
       const jsdoc = Utils.toComment(operation.description)
       const methodKey = `readonly ${JSON.stringify(`${operation.id}Sse`)}`
@@ -582,24 +547,7 @@ ${clientErrorSource(name)}`
     }
 
     const operationToBinaryMethod = (operation: ParsedOperation) => {
-      const args = pathArguments(operation)
-
-      const options: Array<string> = []
-      if (operation.params) {
-        const key = `readonly params${operation.paramsOptional ? "?" : ""}`
-        const type = `${operation.params}${operation.paramsOptional ? " | undefined" : ""}`
-        options.push(`${key}: ${type}`)
-      }
-      if (operation.payload) {
-        options.push(`readonly payload: ${operation.payload}`)
-      }
-
-      const hasOptions = (operation.params && !operation.paramsOptional) || operation.payload
-      if (hasOptions) {
-        args.push(`options: { ${options.join("; ")} }`)
-      } else if (options.length > 0) {
-        args.push(`options: { ${options.join("; ")} } | undefined`)
-      }
+      const args = [...pathArguments(operation), ...optionsArgument(operation)]
 
       const jsdoc = Utils.toComment(operation.description)
       const methodKey = `readonly ${JSON.stringify(`${operation.id}Stream`)}`
@@ -720,14 +668,7 @@ export const make = <E, R>(
 
       pipeline.push(...paramsToPipeline(operation))
 
-      const payloadAccessor = "options.payload"
-      if (operation.payloadFormData) {
-        pipeline.push(`${render(imports.HttpClientRequest)}.bodyFormDataRecord(${payloadAccessor} as any)`)
-      } else if (operation.payloadFormUrlEncoded) {
-        pipeline.push(`${render(imports.HttpClientRequest)}.bodyUrlParams(${payloadAccessor} as any)`)
-      } else if (operation.payload) {
-        pipeline.push(`${render(imports.HttpClientRequest)}.bodyJsonUnsafe(${payloadAccessor})`)
-      }
+      pipeline.push(...bodyToPipeline(operation))
 
       const successCodes = Array.from(
         responses.successSchemas.keys(),
@@ -760,8 +701,7 @@ export const make = <E, R>(
 
     const operationToSseImpl = (operation: ParsedOperation) => {
       const args: Array<string> = [...operation.pathIds]
-      const hasOptions = (operation.params && !operation.paramsOptional) || operation.payload
-      if (hasOptions || operation.params || operation.payload) {
+      if (operation.params || hasPayload(operation)) {
         args.push("options")
       }
       const params = args.join(", ")
@@ -770,13 +710,7 @@ export const make = <E, R>(
 
       pipeline.push(...paramsToPipeline(operation))
 
-      if (operation.payloadFormData) {
-        pipeline.push(`${render(imports.HttpClientRequest)}.bodyFormDataRecord(options.payload as any)`)
-      } else if (operation.payloadFormUrlEncoded) {
-        pipeline.push(`${render(imports.HttpClientRequest)}.bodyUrlParams(options.payload as any)`)
-      } else if (operation.payload) {
-        pipeline.push(`${render(imports.HttpClientRequest)}.bodyJsonUnsafe(options.payload)`)
-      }
+      pipeline.push(...bodyToPipeline(operation))
 
       pipeline.push(`sseRequest<${operation.httpClientResponses.sseSchema}>`)
 
@@ -788,8 +722,7 @@ export const make = <E, R>(
 
     const operationToBinaryImpl = (operation: ParsedOperation) => {
       const args: Array<string> = [...operation.pathIds]
-      const hasOptions = (operation.params && !operation.paramsOptional) || operation.payload
-      if (hasOptions || operation.params || operation.payload) {
+      if (operation.params || hasPayload(operation)) {
         args.push("options")
       }
       const params = args.join(", ")
@@ -798,13 +731,7 @@ export const make = <E, R>(
 
       pipeline.push(...paramsToPipeline(operation))
 
-      if (operation.payloadFormData) {
-        pipeline.push(`${render(imports.HttpClientRequest)}.bodyFormDataRecord(options.payload as any)`)
-      } else if (operation.payloadFormUrlEncoded) {
-        pipeline.push(`${render(imports.HttpClientRequest)}.bodyUrlParams(options.payload as any)`)
-      } else if (operation.payload) {
-        pipeline.push(`${render(imports.HttpClientRequest)}.bodyJsonUnsafe(options.payload)`)
-      }
+      pipeline.push(...bodyToPipeline(operation))
 
       pipeline.push(`binaryRequest`)
 
@@ -1140,7 +1067,7 @@ ${signature(true)}
 
 const resolveConfigAccessor = (operation: ParsedOperation, rootKey: string, configKey: string): string => {
   // If an operation payload is defined, then the root object must exist
-  if (Predicate.isNotUndefined(operation.payload)) {
+  if (hasPayload(operation)) {
     return `${rootKey}.${configKey}`
   }
 
@@ -1156,7 +1083,7 @@ const resolveConfigAccessor = (operation: ParsedOperation, rootKey: string, conf
 const resolveParamsAccessor = (operation: ParsedOperation, rootKey: string, paramsKey: string): string => {
   // If an operation payload is not defined and parameters are optional, then the
   // root object may or may not exist and parameters must be marked as optional
-  if (Predicate.isUndefined(operation.payload) && operation.paramsOptional) {
+  if (!hasPayload(operation) && operation.paramsOptional) {
     return `${rootKey}?.${paramsKey}?.`
   }
 
@@ -1166,4 +1093,30 @@ const resolveParamsAccessor = (operation: ParsedOperation, rootKey: string, para
   }
 
   return `${rootKey}.${paramsKey}`
+}
+
+const hasPayload = (operation: ParsedOperation): boolean =>
+  Predicate.isNotUndefined(operation.payload) || operation.payloadBinaryContentTypes.length > 0
+
+const hasRequiredOptions = (operation: ParsedOperation): boolean =>
+  (Predicate.isNotUndefined(operation.params) && !operation.paramsOptional) || hasPayload(operation)
+
+// Selects the content type sent with a binary payload. `type` is the
+// `contentType` option type, absent when only one concrete media type exists.
+// Wildcard media types cannot be sent as-is, so they accept any string and the
+// first concrete media type, if any, becomes the default.
+const binaryContentType = (operation: ParsedOperation): {
+  readonly fallback: string | undefined
+  readonly type: string | undefined
+} => {
+  const contentTypes = operation.payloadBinaryContentTypes
+  const concrete = contentTypes.filter((contentType) => !contentType.includes("*"))
+  return {
+    fallback: concrete[0],
+    type: concrete.length < contentTypes.length
+      ? "string"
+      : concrete.length > 1
+      ? concrete.map((contentType) => JSON.stringify(contentType)).join(" | ")
+      : undefined
+  }
 }

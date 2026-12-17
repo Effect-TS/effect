@@ -245,6 +245,11 @@ interface Operation<S> {
   readonly payload?: S
   readonly payloadFormData: boolean
   readonly payloadFormUrlEncoded: boolean
+  /**
+   * Binary request media types, in declaration order, that HttpClient renderers
+   * send as a `Uint8Array` payload when no structured payload is available.
+   */
+  readonly payloadBinaryContentTypes: ReadonlyArray<string>
   readonly pathSchema: S | undefined
   readonly querySchema: S | undefined
   readonly querySchemaOptional: boolean
@@ -295,6 +300,7 @@ export const makeDeepMutable = (options: {
   cookies: [],
   payloadFormData: false,
   payloadFormUrlEncoded: false,
+  payloadBinaryContentTypes: [],
   pathSchema: undefined,
   querySchema: undefined,
   querySchemaOptional: true,
