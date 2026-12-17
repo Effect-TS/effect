@@ -7,7 +7,7 @@ import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
 import type { LazyArg } from "effect/Function"
-import { dual } from "effect/Function"
+import { constVoid, dual } from "effect/Function"
 import * as MutableRef from "effect/MutableRef"
 import * as Runtime from "effect/Runtime"
 import type * as AsyncInput from "effect/SingleProducerAsyncInput"
@@ -82,29 +82,35 @@ export const toUint8Array = <E>(
     Effect.sync(readable),
     (stream) =>
       Effect.async<Uint8Array, E>((resume) => {
-        let chunks: Array<Uint8Array> = []
+        let chunks: Array<Buffer> = []
         let bytes = 0
         const cleanup = () => {
-          stream.off("data", onData)
           chunks = []
+          stream.off("data", onData)
+          stream.off("end", onEnd)
+          stream.off("error", onError)
+          stream.on("error", constVoid)
         }
         const done = (effect: Effect.Effect<Uint8Array, E>) => {
           cleanup()
           resume(effect)
         }
         function onData(chunk: Uint8Array) {
-          chunks.push(chunk)
-          bytes += chunk.length
+          const buffer = Buffer.from(chunk)
+          chunks.push(buffer)
+          bytes += buffer.length
           if (maxBytesNumber && bytes > maxBytesNumber) {
             done(Effect.fail(options.onFailure(new Error("maxBytes exceeded"))))
           }
         }
-        stream.once("error", (err) => {
+        function onError(err: unknown) {
           done(Effect.fail(options.onFailure(err)))
-        })
-        stream.once("end", () => {
-          done(Effect.succeed(Buffer.concat(chunks, bytes)))
-        })
+        }
+        function onEnd() {
+          done(Effect.succeed(chunks.length === 1 ? chunks[0] : Buffer.concat(chunks, bytes)))
+        }
+        stream.on("error", onError)
+        stream.on("end", onEnd)
         stream.on("data", onData)
         return Effect.sync(cleanup)
       }),
