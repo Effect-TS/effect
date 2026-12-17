@@ -2259,11 +2259,12 @@ const build = (
     let walked:
       | { readonly seq: number; readonly waits: WeakMap<services.Declarer, Effect.Effect<void>> }
       | undefined
-    const releasePrefetch = (navigation: services.PrefetchNavigation) => {
+    const releasePrefetch = (navigation: services.PrefetchNavigation, mode: "idle" | "end" = "end") => {
       const releases = navigation.releases
       if (releases === undefined) return
-      navigation.releases = undefined
-      for (const release of releases.values()) release()
+      navigation.keepAlive = false
+      if (mode === "end") navigation.releases = undefined
+      for (const release of releases.values()) release(mode)
     }
     /** Ends the checks of a navigation that won't settle: superseded, or the Router closed. */
     const dropChecks = () => {
@@ -2304,6 +2305,11 @@ const build = (
               if (listeners.has(listener)) listener(location)
             }
             drain()
+            // Direct subscriptions accept the route synchronously. Without delivery this location
+            // may never settle, even when a quiet patch shares an earlier navigation's entries.
+            if (pending?.location.seq === location.seq && pending.since === undefined) {
+              releasePrefetch(pending.navigation, "idle")
+            }
           } finally {
             if (marked !== undefined) {
               for (const root of marked) root.still(false)
@@ -2413,11 +2419,15 @@ const build = (
       // A quiet push can run its own declarations while sharing the loud navigation's settlement.
       const previous = pending
       const together = previous !== undefined && !previous.quiet && mode.quiet
-      // Release the old entries before a new navigation walks the same keys.
-      if (!together) dropChecks()
-      const navigation: services.PrefetchNavigation = together ? previous.navigation : {
-        keepAlive: false,
-        releases: new Map()
+      // Protect the walk itself: a stream can reach its idle deadline before we publish the route.
+      let navigation: services.PrefetchNavigation
+      if (together) {
+        navigation = previous.navigation
+        navigation.keepAlive = true
+      } else {
+        // Release the old entries before a new navigation walks the same keys.
+        dropChecks()
+        navigation = { keepAlive: true, releases: new Map() }
       }
       const waits = new WeakMap<services.Declarer, Effect.Effect<void>>()
       const checks = runs

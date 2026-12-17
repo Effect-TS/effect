@@ -2425,26 +2425,29 @@ describe("Router.prefetch", { concurrent: false }, () => {
       })
     ))
 
-  const makeHeldApp = (idleTimeToLive = 10_000) => {
+  const makeHeldApp = (idleTimeToLive = 10_000, stream = false) => {
     const HeldRoutes = Routes.subset(["Home", "Person"])
     const pending = new Map<number, Deferred.Deferred<string, string>>()
     const fetches: Array<number> = []
-    class LoadPerson extends Query.Service<LoadPerson>()("test/AwaitPrefetchPerson", {
+    const person = {
       args: { id: Schema.Number },
       success: Schema.String,
       error: Schema.String,
-      idleTimeToLive,
-      staleTime: "5 seconds"
-    }) {
-      static readonly layer = this.toLayer(({ id }) =>
-        Effect.suspend(() => {
-          fetches.push(id)
-          const gate = Deferred.makeUnsafe<string, string>()
-          pending.set(id, gate)
-          return Deferred.await(gate)
-        })
-      )
+      idleTimeToLive
     }
+    const load = ({ id }: { readonly id: number }) =>
+      Effect.suspend(() => {
+        fetches.push(id)
+        const gate = Deferred.makeUnsafe<string, string>()
+        pending.set(id, gate)
+        return Deferred.await(gate)
+      })
+    class FetchPerson extends Query.Service<FetchPerson>()("test/AwaitPrefetchPerson", {
+      ...person,
+      staleTime: "5 seconds"
+    }) {}
+    class LivePerson extends Query.StreamService<LivePerson>()("test/AwaitLivePerson", person) {}
+    const LoadPerson = stream ? LivePerson : FetchPerson
     class LoadExtra extends Query.Service<LoadExtra>()("test/AwaitPrefetchExtra", {
       args: { name: Schema.String },
       success: Schema.String,
@@ -2553,7 +2556,8 @@ describe("Router.prefetch", { concurrent: false }, () => {
     })
     const mountHeld = TestHost.mount(HeldApp, Router.props(HeldRoutes))
     const layer = Layer.mergeAll(
-      LoadPerson.layer,
+      FetchPerson.toLayer(load),
+      LivePerson.toLayer((args) => Stream.concat(Stream.fromEffect(load(args)), Stream.never)),
       LoadExtra.layer,
       Router.memory({ routes: HeldRoutes, url: "/" }),
       TestHost.layer()
@@ -2708,78 +2712,91 @@ describe("Router.prefetch", { concurrent: false }, () => {
     }).pipe(Effect.provide(layer))
   })
 
-  it.effect("hands off prefetched failures and successes with zero idle TTL", () => {
-    const { mountHeld, layer, LoadPerson, pending, fetches } = makeHeldApp(0)
-    return Effect.gen(function*() {
-      const router = yield* Router.Router
-      const root = yield* mountHeld
-      yield* TestHost.settle
-      const before = root.frames().length
-      yield* router.navigate("/people/1")
-      yield* TestHost.settle
-      yield* Deferred.fail(pending.get(1)!, "missing")
-      yield* TestHost.settle
-      assert.deepStrictEqual(root.model()?.outcomes, ["ready"])
-      assert.deepStrictEqual(root.frames().slice(before), ["missing"])
-      assert.deepStrictEqual(fetches, [1])
+  for (const stream of [false, true]) {
+    it.effect(`hands off prefetched failures and successes with zero idle TTL (${stream ? "stream" : "query"})`, () => {
+      const { mountHeld, layer, LoadPerson, pending, fetches } = makeHeldApp(0, stream)
+      return Effect.gen(function*() {
+        const router = yield* Router.Router
+        const root = yield* mountHeld
+        yield* TestHost.settle
+        const before = root.frames().length
+        yield* router.navigate("/people/1")
+        yield* TestHost.settle
+        assert.strictEqual(root.text(), "Home")
+        yield* Deferred.fail(pending.get(1)!, "missing")
+        yield* TestHost.settle
+        assert.deepStrictEqual(root.model()?.outcomes, ["ready"])
+        assert.deepStrictEqual(root.frames().slice(before), ["missing"])
+        assert.deepStrictEqual(fetches, [1])
 
-      const beforeSuccess = root.frames().length
-      yield* router.navigate("/people/3")
-      yield* TestHost.settle
-      yield* Deferred.succeed(pending.get(3)!, "Person 3")
-      yield* TestHost.settle
-      assert.deepStrictEqual(root.model()?.outcomes, ["ready", "ready"])
-      assert.deepStrictEqual(root.frames().slice(beforeSuccess), ["Person 3"])
-      assert.deepStrictEqual(fetches, [1, 3])
+        const beforeSuccess = root.frames().length
+        yield* router.navigate("/people/3")
+        yield* TestHost.settle
+        yield* Deferred.succeed(pending.get(3)!, "Person 3")
+        yield* TestHost.settle
+        assert.deepStrictEqual(root.model()?.outcomes, ["ready", "ready"])
+        assert.deepStrictEqual(root.frames().slice(beforeSuccess), ["Person 3"])
+        assert.deepStrictEqual(fetches, [1, 3])
 
-      yield* router.navigate("/")
-      yield* TestHost.settle
-      assert.isUndefined(root.entry(LoadPerson, { id: 3 }))
-    }).pipe(Effect.provide(layer))
-  })
-
-  it.effect("expires prefetched failures with or without a watcher when no route subscription receives the navigation", () => {
-    const routes = Routes.subset(["Person"])
-    const Shell = Component.define({
-      name: "Undelivered",
-      model: Schema.Literals(["declare", "watch", "idle"]),
-      message: Schema.Literals(["watch", "idle"])
-    }).make({
-      init: () => "declare",
-      update: (_, next) => next,
-      subscriptions: ({ model }) => [
-        model === "declare" && Router.prefetch(routes, {
-          Person: ({ params }) => [
-            Router.page(Prefetching.Detail, { id: params.id }),
-            Router.page(Prefetching.Detail, { id: params.id + 1 })
-          ]
-        })
-      ],
-      view: (h, model) => model === "watch" ? Prefetching.Detail(h, { key: "p", props: { id: 1 } }) : h.el("p", "shell")
+        yield* router.navigate("/")
+        yield* TestHost.settle
+        assert.isUndefined(root.entry(LoadPerson, { id: 3 }))
+      }).pipe(Effect.provide(layer))
     })
-    return Effect.gen(function*() {
-      const router = yield* Router.Router
-      const root = yield* TestHost.mount(Shell, {})
-      yield* TestHost.settle
-      yield* router.navigate("/people/1")
-      yield* TestHost.settle
-      root.send("watch")
-      yield* TestHost.settle
-      assert.deepStrictEqual(root.fetches().map((fetch) => fetch.trigger), ["prefetch", "prefetch"])
-      root.send("idle")
-      yield* TestHost.settle
-      yield* TestClock.adjust("5 minutes")
-      // The second key never had a watcher to release it.
-      assert.isUndefined(root.entry(GetPerson, { id: 2 }))
-      root.send("watch")
-      yield* TestHost.settle
-      assert.deepStrictEqual(root.fetches().map((fetch) => fetch.trigger), ["prefetch", "prefetch", "watch"])
-    }).pipe(
-      Effect.provide(GetPerson.toLayer(() => Effect.fail("missing"))),
-      Effect.provide(Router.memory({ routes: Routes, url: "/" })),
-      Effect.provide(TestHost.layer())
-    )
-  })
+  }
+
+  for (const quiet of [false, true]) {
+    it.effect(`expires watched and unwatched prefetched failures after an undelivered ${quiet ? "quiet patch" : "push"}`, () => {
+      const routes = Routes.subset(["Person"])
+      const Shell = Component.define({
+        name: "Undelivered",
+        model: Schema.Literals(["declare", "watch", "idle"]),
+        message: Schema.Literals(["watch", "idle"])
+      }).make({
+        init: () => "declare",
+        update: (_, next) => next,
+        subscriptions: ({ model }) => [
+          quiet && model === "declare" && Router.subscription(Routes, Routes.Home(), () => "watch" as const),
+          quiet && model !== "idle" && Router.unsettled,
+          model === "declare" && Router.prefetch(routes, {
+            Person: ({ params }) => [
+              Router.page(Prefetching.Detail, { id: params.id }),
+              Router.page(Prefetching.Detail, { id: params.id + 1 })
+            ]
+          })
+        ],
+        view: (h, model) =>
+          model === "watch" ? Prefetching.Detail(h, { key: "p", props: { id: 1 } }) : h.el("p", "shell")
+      })
+      return Effect.gen(function*() {
+        const router = yield* Router.Router
+        const root = yield* TestHost.mount(Shell, {})
+        yield* TestHost.settle
+        yield* router.navigate("/people/1")
+        yield* TestHost.settle
+        if (!quiet) {
+          root.send("watch")
+          yield* TestHost.settle
+        }
+        assert.deepStrictEqual(root.fetches().map((fetch) => fetch.trigger), ["prefetch", "prefetch"])
+        assert.strictEqual(root.model(), "watch")
+        // Only the push reached the subscription. Its hold ends after the quiet patch.
+        if (quiet) yield* router.patchSearch(Routes.Person({ params: { id: 1 } }), { tab: "other" })
+        root.send("idle")
+        yield* TestHost.settle
+        yield* TestClock.adjust("5 minutes")
+        // The second key never had a watcher to release it.
+        assert.isUndefined(root.entry(GetPerson, { id: 2 }))
+        root.send("watch")
+        yield* TestHost.settle
+        assert.deepStrictEqual(root.fetches().map((fetch) => fetch.trigger), ["prefetch", "prefetch", "watch"])
+      }).pipe(
+        Effect.provide(GetPerson.toLayer(() => Effect.fail("missing"))),
+        Effect.provide(Router.memory({ routes: Routes, url: "/" })),
+        Effect.provide(TestHost.layer())
+      )
+    })
+  }
 
   it.effect("awaits deferred walks for lazy pages and lazy children", () => {
     const LazyRoutes = Route.union({

@@ -6625,12 +6625,15 @@ const buildCache = (
     if (navigation?.releases !== undefined && !navigation.releases.has(entry)) {
       const navigations = entry.navigations ??= new Set()
       navigations.add(navigation)
-      navigation.releases.set(entry, () => {
-        navigations.delete(navigation)
-        if (navigations.size > 0) return
-        entry.navigations = undefined
-        if (entry.watchers.size > 0) return
-        dropUnwatchedFailure(entry)
+      navigation.releases.set(entry, (mode) => {
+        if (mode === "end") {
+          navigations.delete(navigation)
+          if (navigations.size === 0) {
+            entry.navigations = undefined
+            if (entry.watchers.size === 0) dropUnwatchedFailure(entry)
+          }
+        }
+        // Any remaining navigation may itself be idle.
         afterQuiet(entry)
       })
     }
