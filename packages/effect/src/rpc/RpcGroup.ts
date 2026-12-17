@@ -228,8 +228,13 @@ export type HandlersServices<Rpcs extends Rpc.Any, Handlers> = keyof Handlers ex
  * @category utility types
  * @since 4.0.0
  */
-export type HandlerServices<Rpcs extends Rpc.Any, K extends Rpcs["_tag"], Handler> = true extends
-  Rpc.IsStream<Rpcs, K> ? Handler extends (...args: any) =>
+export type HandlerServices<Rpcs extends Rpc.Any, K extends Rpcs["_tag"], Handler> = Rpc.ExtractTag<Rpcs, K> extends
+  infer Current extends Rpc.Any ? RpcHandlerServices<Current, K, Handler> : never
+
+// Selects the RPC once per handler, so the stream, middleware and requirement
+// checks below only test that RPC instead of every RPC in the group.
+type RpcHandlerServices<Current extends Rpc.Any, K extends string, Handler> = true extends Rpc.IsStream<Current, K> ?
+  Handler extends (...args: any) =>
     | Stream.Stream<infer _A, infer _E, infer _R>
     | Rpc.Wrapper<Stream.Stream<infer _A, infer _E, infer _R>>
     | Effect.Effect<
@@ -243,12 +248,12 @@ export type HandlerServices<Rpcs extends Rpc.Any, K extends Rpcs["_tag"], Handle
         infer _EX,
         infer _R
       >
-    > ? Exclude<Rpc.ExcludeProvides<_R, Rpcs, K>, Scope> | Rpc.ExtractRequires<Rpcs, K> :
+    > ? Exclude<Rpc.ExcludeProvides<_R, Current, K>, Scope> | Rpc.ExtractRequires<Current, K> :
   never :
   Handler extends (
     ...args: any
   ) => Effect.Effect<infer _A, infer _E, infer _R> | Rpc.Wrapper<Effect.Effect<infer _A, infer _E, infer _R>> ?
-    Exclude<Rpc.ExcludeProvides<_R, Rpcs, K>, Scope> | Rpc.ExtractRequires<Rpcs, K>
+    Exclude<Rpc.ExcludeProvides<_R, Current, K>, Scope> | Rpc.ExtractRequires<Current, K>
   : never
 
 /**
