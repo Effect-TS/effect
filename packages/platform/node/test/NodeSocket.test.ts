@@ -365,6 +365,20 @@ describe("Socket", { concurrent: false }, () => {
       assert.strictEqual(received, "firstsecond")
     }))
 
+  it.live("fails writes after the duplex closes while the reader scope stays open", () =>
+    Effect.gen(function*() {
+      const duplex = yield* makePassThrough
+      const socket = yield* NodeSocket.fromDuplex(Effect.succeed(duplex))
+      const writer = yield* socket.writer
+      const { pull } = yield* socket.reader
+      duplex.destroy()
+      const close = yield* Effect.flip(pull)
+      assert.strictEqual(close.reason._tag, "SocketCloseError")
+      const error = yield* Effect.flip(writer.write("hello")).pipe(Effect.timeout("1 second"))
+      assert.strictEqual(error._tag, "SocketError")
+      assert.strictEqual(error.reason._tag, "SocketWriteError")
+    }))
+
   it.live("respects a zero open timeout", () =>
     Effect.gen(function*() {
       const socket = yield* NodeSocket.fromDuplex(Effect.never, { openTimeout: 0 })
