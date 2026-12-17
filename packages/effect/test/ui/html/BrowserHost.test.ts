@@ -4976,7 +4976,10 @@ describe("BrowserHost", { concurrent: false }, () => {
                 "math",
                 h.el("mn", "2"),
                 h.el("mtext", h.span("text"), h.el("mglyph")),
-                h.el("annotation-xml", h.div("HTML")).attr("encoding", "TEXT/HTML")
+                h.el("annotation-xml", h.el("mrow"), h.el("svg"), h.el("mi")).attr(
+                  "encoding",
+                  show ? "TEXT/HTML" : "application/mathml+xml"
+                )
               ).attr("xml:lang", show ? "en" : undefined),
               h.el("svg", h.el("use").attr("xlink:href", show ? "#icon" : undefined))
             )
@@ -4993,11 +4996,15 @@ describe("BrowserHost", { concurrent: false }, () => {
         assert.strictEqual(math.querySelector("mn")!.namespaceURI, MathML)
         assert.strictEqual(math.querySelector("span")!.namespaceURI, HTML)
         assert.strictEqual(math.querySelector("mglyph")!.namespaceURI, MathML)
-        assert.strictEqual(math.querySelector("div")!.namespaceURI, HTML)
+        const annotation = math.querySelector("annotation-xml")!
+        const svg = annotation.querySelector("svg")!
+        assert.strictEqual(annotation.firstElementChild!.namespaceURI, HTML)
         assert.strictEqual(math.getAttributeNS(XML, "lang"), "en")
         assert.strictEqual(use.getAttributeNS(XLink, "href"), "#icon")
         root.send(false)
         yield* tick
+        assert.strictEqual(annotation.firstElementChild!.namespaceURI, MathML)
+        assert.strictEqual(annotation.querySelector("svg"), svg)
         assert.isNull(math.getAttributeNS(XML, "lang"))
         assert.isNull(use.getAttributeNS(XLink, "href"))
       }))

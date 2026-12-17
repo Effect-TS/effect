@@ -30,8 +30,9 @@ import {
   userProp,
   written
 } from "./internal/dom.ts"
+import { asciiLower } from "./internal/elements.ts"
 import * as markers from "./internal/markers.ts"
-import { HTML } from "./internal/namespace.ts"
+import { annotationEncoding, HTML, MathML } from "./internal/namespace.ts"
 import * as url from "./internal/url.ts"
 
 const ELEMENT = 1
@@ -589,18 +590,23 @@ const between = (
 
   const host: Kernel.Host<Node> = {
     ...base,
-    createElement(tag, props, parentNode) {
+    createElement(tag, props, parentNode, attrs = {}) {
       const namespace = elementNamespace(parentNode, tag)
       const node = take(tag, namespace)
       if (node === null) {
         const element = tag === "form" && namespace === HTML
           ? container.ownerDocument!.createElement(tag)
-          : base.createElement(tag, props, parentNode)
+          : base.createElement(tag, props, parentNode, attrs)
         fresh.add(element)
         ours.add(element)
         made = true
         freshDepth++
         return element
+      }
+      // A stale encoding would change the namespace of children matched before `made`.
+      if (namespace === MathML && asciiLower(tag) === "annotation-xml" && annotationEncoding(attrs) === undefined) {
+        const element = node as Element
+        if (element.hasAttribute("encoding") && !inDefined(element)) element.removeAttribute("encoding")
       }
       stack.push({
         node,
