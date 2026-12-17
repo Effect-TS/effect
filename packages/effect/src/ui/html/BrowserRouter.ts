@@ -23,9 +23,11 @@
  * bare `#` stays in the URL and scrolls to the top. Both work the same in a
  * root mounted inside a shadow root, open or closed.
  *
- * With a route mask, relative links and GET forms without an action resolve
- * against the displayed URL. Give a list's form an explicit `action` to submit
- * back to the list. Fragment links keep the mask and scroll within the page.
+ * With a route mask, GET forms with a missing or empty action submit to the
+ * displayed URL. Give a list's form an explicit `action` to submit back to the
+ * list. Relative links and actions resolve against the displayed URL unless
+ * `<base href>` sets a different base. Fragment changes within the displayed
+ * page keep the mask.
  *
  * Once a navigation settles, the router scrolls, announces the page in a
  * polite live region and moves focus. Settlement waits for the receiving
@@ -786,7 +788,7 @@ const make = (
       if (external && !router.reporting()) return
       const action = submitter?.getAttribute("formaction") ??
         submit.attribute(form, "action") ?? ""
-      const url = new URL(action, document.baseURI)
+      const url = action === "" ? new URL(location.href) : new URL(action, document.baseURI)
       const data = new FormData(form, submitter ?? undefined)
       const search = new URLSearchParams()
       // A GET form sends a file's name, and keeps the action's fragment.

@@ -118,6 +118,12 @@ const Draft = Html.component({
   view: (h, text) => h.input.value(text).on("input", ({ value }) => value)
 })
 
+// What the browser does for `location.hash = ...`.
+const nativeHashPush = (hash: string) => {
+  window.history.pushState(null, "", hash)
+  window.dispatchEvent(new PopStateEvent("popstate", { state: null }))
+}
+
 /** Lets popstate, the render flush, Commands and the announcement frame run. */
 const tick = Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 30)))
 
@@ -908,8 +914,7 @@ describe("BrowserRouter", { concurrent: false }, () => {
 
       // A fragment the browser pushes itself, as for `location.hash = ...`, keeps the left entry's position.
       window.scrollTo(0, 600)
-      window.history.pushState(null, "", "#missing")
-      window.dispatchEvent(new PopStateEvent("popstate", { state: null }))
+      nativeHashPush("#missing")
       yield* tick
       window.history.back()
       yield* tick
@@ -1042,6 +1047,25 @@ describe("BrowserRouter", { concurrent: false }, () => {
       assert.strictEqual(window.scrollY, 400)
     }))
 
+  it.effect("keeps the drawer mounted across native fragment pushes and traversal", () =>
+    Effect.gen(function*() {
+      const { app, router } = yield* start("/")
+      const home = app.querySelector("h1")
+      yield* router.push(AppRoute.Home(), { mask: AppRoute.Person({ params: { id: 1 } }) })
+      nativeHashPush("#bio")
+      yield* tick
+      assert.strictEqual(router.location().mask, "/people/1")
+      assert.strictEqual(router.location().hash, "#bio")
+      window.history.back()
+      yield* tick
+      assert.strictEqual(router.location().hash, "")
+      window.history.forward()
+      yield* tick
+      assert.strictEqual(router.location().mask, "/people/1")
+      assert.strictEqual(router.location().hash, "#bio")
+      assert.strictEqual(app.querySelector("h1"), home)
+    }))
+
   it.effect("uses the displayed URL for relative links and GET forms, keeping fragment links on the drawer", () =>
     Effect.gen(function*() {
       const { app, router } = yield* start("/")
@@ -1057,6 +1081,9 @@ describe("BrowserRouter", { concurrent: false }, () => {
       window.history.back()
       yield* tick
       assert.strictEqual(router.location().mask, "/people/1")
+      const base = document.head.appendChild(document.createElement("base"))
+      base.href = "/"
+      yield* Effect.addFinalizer(() => Effect.sync(() => base.remove()))
       HtmlLocator.getByRole(app, "form", { name: "Search" }).removeAttribute("action")
       assert.isTrue(submitForm(app, "Search"))
       assert.strictEqual(router.location().url, "/people/1?q=ada")
@@ -1593,12 +1620,6 @@ describe("BrowserRouter", { concurrent: false }, () => {
             Home: () => h.h1("Home")
           })
       })
-      // What the browser does for `location.hash = ...`.
-      const nativeHashPush = (hash: string) => {
-        window.history.pushState(null, "", hash)
-        window.dispatchEvent(new PopStateEvent("popstate", { state: null }))
-      }
-
       window.history.replaceState(null, "", "/#/")
       const app = yield* container
       const context = yield* Layer.build(BrowserRouter.layerHash({ routes: HashRoute }))

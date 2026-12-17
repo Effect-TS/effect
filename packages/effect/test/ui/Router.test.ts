@@ -528,31 +528,37 @@ describe("Router", { concurrent: false }, () => {
     )
   })
 
-  it.effect("restores a Model written into the history entry after the Router is rebuilt, as on a reload", () => {
-    const { history, layer } = setup("/people/1")
-    const page = Effect.gen(function*() {
-      const root = yield* mount
-      yield* TestHost.settle
-      click(root, "count 0")
-      yield* TestHost.settle
-      // Leaving by a push writes the snapshot into the entry being left.
-      click(root, "Home")
-      yield* TestHost.settle
+  for (const masked of [false, true]) {
+    it.effect(`restores the Model on Back after a ${masked ? "masked same-route" : "page"} push and reload`, () => {
+      const { history, layer } = setup("/people/1")
+      const page = Effect.gen(function*() {
+        const root = yield* mount
+        yield* TestHost.settle
+        click(root, "count 0")
+        yield* TestHost.settle
+        const router = yield* Router.Router
+        if (masked) {
+          yield* router.push(AppRoute.Person({ params: { id: 1 } }), { mask: AppRoute.Home() })
+        } else {
+          yield* router.push(AppRoute.Home())
+        }
+        yield* TestHost.settle
+      })
+      const reloaded = Effect.gen(function*() {
+        const root = yield* mount
+        yield* TestHost.settle
+        history.go(-1)
+        yield* TestHost.settle
+        assert.isTrue(root.text().includes("Person 1count 1"))
+      })
+      return Effect.gen(function*() {
+        yield* run(layer, page).pipe(Effect.scoped)
+        yield* run(Router.make({ routes: AppRoute, history }), reloaded).pipe(
+          Effect.scoped
+        )
+      })
     })
-    const reloaded = Effect.gen(function*() {
-      const root = yield* mount
-      yield* TestHost.settle
-      history.go(-1)
-      yield* TestHost.settle
-      assert.isTrue(root.text().includes("Person 1count 1"))
-    })
-    return Effect.gen(function*() {
-      yield* run(layer, page).pipe(Effect.scoped)
-      yield* run(Router.make({ routes: AppRoute, history }), reloaded).pipe(
-        Effect.scoped
-      )
-    })
-  })
+  }
 
   for (const fail of [false, true]) {
     it.effect(`seeds a cold entry from a restored query field, stale, and refetches it once (${fail ? "failure" : "success"})`, () => {

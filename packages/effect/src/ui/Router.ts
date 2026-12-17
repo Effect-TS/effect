@@ -2075,8 +2075,8 @@ const build = (
     const owner = Math.random()
     const startEntry = readState(start.state)
     let index = startEntry?.index ?? 0
-    const stateFor = (url: string, mask: string | undefined) =>
-      writeState(mask === undefined ? { index } : { index, mask: { owner, url } })
+    const stateFor = (url: string, mask: string | undefined, target = index) =>
+      writeState(mask === undefined ? { index: target } : { index: target, mask: { owner, url } })
     const maskFor = (url: string, route: Location["route"] | undefined) => {
       const mask = route === undefined ? undefined : routes.print(route)
       return mask === url ? undefined : mask
@@ -2466,6 +2466,22 @@ const build = (
       publish(next, mode.animated === true)
     }
 
+    const pushEntry = (href: string, url: string, mask: string | undefined) => {
+      leave()
+      // The Model snapshot also goes into the entry itself, so it survives a reload. A copy: the one in
+      // memory gains the states that encode later, and a history that keeps its state by reference would too.
+      // A masked entry can only restore in this instance, so its snapshot stays in memory.
+      if (restore && current.mask === undefined) {
+        writeSnapshot((queued ?? history.current()).url, {
+          index,
+          snapshot: { ...snapshots.get(index) }
+        })
+      } else flush()
+      index++
+      prune(index)
+      history.push(href, stateFor(url, mask))
+    }
+
     /** Writes `url` as a new or the current entry, and moves to it. */
     const go = (
       location: Omit<Location, "action" | "seq" | "index">,
@@ -2484,19 +2500,7 @@ const build = (
         if (mode.quiet) replaceQuiet(href, state)
         else replaceNow(href, state)
       } else {
-        leave()
-        // The Model snapshot also goes into the entry itself, so it survives a reload. A copy: the one in
-        // memory gains the states that encode later, and a history that keeps its state by reference would too.
-        // A masked entry can only restore in this instance, so its snapshot stays in memory.
-        if (restore && current.mask === undefined) {
-          writeSnapshot((queued ?? history.current()).url, {
-            index,
-            snapshot: { ...snapshots.get(index) }
-          })
-        } else flush()
-        index++
-        prune(index)
-        history.push(href, stateFor(location.url, location.mask))
+        pushEntry(href, location.url, location.mask)
       }
       set(
         { ...location, action: replace ? "replace" : "push", seq, index },
@@ -2551,11 +2555,7 @@ const build = (
             // A pending navigation may belong to an earlier entry of the same route.
             if (pending?.index === index) pending = { ...pending, location: { ...pending.location, url: next, mask } }
           } else {
-            flush()
-            leave()
-            index++
-            prune(index)
-            history.push(address, stateFor(next, mask))
+            pushEntry(address, next, mask)
           }
           current = { ...current, url: next, mask, hash, index }
         }
@@ -2650,22 +2650,21 @@ const build = (
       const pushed = entry === undefined
       const target = pushed ? index + 1 : entry.index
       const action = pushed ? "push" : "pop"
-      if (pushed) {
-        prune(target)
-        replaceNow(href, writeState({ index: target }))
-      }
       const [address, hash] = split(href)
       const masked = entry?.mask
       let url = masked?.owner === owner && typeof masked.url === "string" ? masked.url : address
+      // A native fragment change creates an entry without state. Keep the mounted route for Forward too.
+      if (pushed && address === current.mask && hash !== current.hash) url = current.url
       let found = routes.resolve(url)
       if (url !== address && Option.isNone(found)) {
         url = address
         found = routes.resolve(url)
       }
       const mask = url === address ? undefined : address
-      if (masked !== undefined && mask === undefined) {
-        // An older Router's entry now belongs to the page at the displayed URL.
-        replaceNow(href, writeState({ index: target }))
+      if (pushed) prune(target)
+      // Number new entries and discard masks that belong to an older Router.
+      if (pushed || (masked !== undefined && mask === undefined)) {
+        replaceNow(href, stateFor(url, mask, target))
       }
       const printed = Option.isSome(found)
         ? canonical(routes, found.value, url)
