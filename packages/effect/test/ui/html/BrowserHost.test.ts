@@ -847,7 +847,8 @@ describe("BrowserHost", { concurrent: false }, () => {
           }))
       }
 
-      const mountComposingField = Effect.fnUntraced(function*(kind: "email" | "text" | "textarea", initial: string) {
+      type FieldKind = "email" | "search" | "text" | "textarea"
+      const mountComposingField = Effect.fnUntraced(function*(kind: FieldKind, initial: string) {
         const Form = Html.component({
           name: "Form",
           model: Schema.String,
@@ -863,10 +864,14 @@ describe("BrowserHost", { concurrent: false }, () => {
         const app = yield* container
         const root = yield* BrowserHost.mountEffect(Form, {}, app)
         const field = app.querySelector<HTMLInputElement | HTMLTextAreaElement>("input, textarea")!
-        const input = (value: string, options: InputEventInit, caret?: number) => {
+        const input = (value: string, options?: InputEventInit, caret?: number) => {
           field.value = value
           if (caret !== undefined) field.setSelectionRange(caret, caret)
-          field.dispatchEvent(new InputEvent("input", { bubbles: true, ...options }))
+          field.dispatchEvent(
+            options === undefined
+              ? new Event("input", { bubbles: true })
+              : new InputEvent("input", { bubbles: true, ...options })
+          )
         }
         field.focus()
         return { root, field, input }
@@ -898,10 +903,35 @@ describe("BrowserHost", { concurrent: false }, () => {
           }))
       }
 
+      for (const kind of ["text", "textarea"] as const) {
+        it.effect(`a controlled ${kind} keeps the composition through forward deletes until Cut`, () =>
+          Effect.gen(function*() {
+            const { field, input, root } = yield* mountComposingField(kind, "fixed")
+            field.setSelectionRange(1, 1)
+            field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }))
+            const composing = { inputType: "insertCompositionText", isComposing: true, data: null }
+            input("fkixed", { ...composing, data: "k" }, 2)
+            yield* tick
+            // Chromium labels forward deletions as composing inputs with null data.
+            input("fkxed", composing, 2)
+            input("fked", composing, 2)
+            root.send("pending")
+            yield* tick
+            assert.deepStrictEqual([field.value, field.selectionStart, field.selectionEnd], ["fked", 2, 2])
+            input("fed", { inputType: "deleteByCut" }, 1)
+            yield* tick
+            root.send("new")
+            yield* tick
+            assert.strictEqual(field.value, "new")
+          }))
+      }
+
       for (
-        const [kind, action, result, options] of [
+        const [kind, action, result, options, caret] of [
           ["email", "select all and type", "y", { inputType: "insertText", data: "y" }],
           ["email", "replace ka with k", "fkd", { inputType: "insertText", data: "k" }],
+          ["search", "click the native clear button", ""],
+          ["textarea", "replace ka with a newline", "f\nd", { inputType: "insertText", data: null }, 2],
           ["textarea", "select all and press Enter", "\n", { inputType: "insertLineBreak", data: null }],
           ["textarea", "press Enter beside the composition", "fka\nd", {
             inputType: "insertCompositionText",
@@ -913,13 +943,13 @@ describe("BrowserHost", { concurrent: false }, () => {
         it.effect(`a controlled ${kind} accepts model updates after interrupting composition (${action})`, () =>
           Effect.gen(function*() {
             const { field, input, root } = yield* mountComposingField(kind, "fixed")
-            if (kind === "textarea") field.setSelectionRange(1, 4)
+            if (kind !== "email") field.setSelectionRange(1, 4)
             field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }))
             input("fkad", { isComposing: true, inputType: "insertCompositionText", data: "ka" })
             yield* tick
             // Chromium skips compositionend even though the next IME starts a new composition.
-            input(result, options)
-            if (options.inputType === "insertCompositionText") {
+            input(result, options, caret)
+            if (options?.inputType === "insertCompositionText") {
               field.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key: "Enter", isComposing: false }))
             }
             yield* tick

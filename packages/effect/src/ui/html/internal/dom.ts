@@ -181,37 +181,45 @@ interface Composition {
 // key events or beforeinput. A partial deletion also reports isComposing=false.
 // Returns true when the edit ends the composition.
 const updateComposition = (state: Composition, target: Node, event: InputEvent) => {
-  const { inputType, isComposing } = event
+  const { data, inputType, isComposing } = event
   // Without compositionstart we only have the input flag to go by.
   const before = state.valueLength
   if (before === undefined) return !isComposing
-  const field = target as HTMLInputElement
-  state.valueLength = field.value.length
-  const delta = state.valueLength - before
-  if (isComposing || inputType?.includes("Composition")) {
-    // A composing edit replaces the selection, then the previous composition.
-    state.size = state.start === undefined && event.data != null ? event.data.length : state.size + delta
+  const { value } = target as HTMLInputElement
+  state.valueLength = value.length
+  const delta = value.length - before
+  const composing = isComposing || inputType?.includes("Composition")
+  // Chromium also labels Delete after the composition as insertCompositionText
+  // with null data. Map that deletion through the range like any other edit.
+  if (composing && (data || delta >= 0)) {
+    state.size = data ? data.length : state.size + delta
     return false
   }
-  if (inputType === "historyUndo" || inputType === "historyRedo") return true
-  const inserted = inputType === "insertLineBreak" ? 1 : inputType?.startsWith("delete") ? 0 : event.data?.length
-  if (inserted === undefined || inserted < delta) return false
+  // The native search cancel button sends a plain input event.
+  if (!composing && (value === "" || inputType === "historyUndo" || inputType === "historyRedo")) return true
   const caret = fieldStateOf(target)?.start
+  // A textarea can report a line break as insertText with null data.
+  const lineBreak = inputType === "insertLineBreak" ||
+    (inputType === "insertText" && !data && caret !== undefined && value[caret - 1] === "\n")
+  const inserted = lineBreak ? 1 : inputType?.startsWith("delete") ? 0 : data?.length ?? 0
+  if (inserted < delta) return false
   if (state.start === undefined || caret === undefined) {
     // Email has no selection offsets. Repeated letters can make the edit
     // location unknowable. Only protect text guaranteed to survive the edit.
-    state.size -= inserted - delta
-    return state.size <= 0
+    state.size = Math.max(0, state.size + delta - inserted)
+    return !composing && state.size === 0
   }
   // A replacement deletes first, then inserts. An endpoint inside the
   // deletion collapses to its start and stays before the inserted text.
   const start = caret - inserted
   const end = caret - delta
+  // Chromium drops the composition if none of it remains after the break.
+  if (lineBreak && end >= state.start + state.size) return true
   const move = (offset: number) => offset <= start ? offset : offset <= end ? start : offset + delta
   const next = move(state.start)
   state.size = move(state.start + state.size) - next
   state.start = next
-  return state.size === 0
+  return !composing && state.size === 0
 }
 
 interface HostOptions {
