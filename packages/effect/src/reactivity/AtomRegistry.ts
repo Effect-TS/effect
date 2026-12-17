@@ -719,10 +719,16 @@ class NodeImpl<A> {
   keptParents: Array<readonly [NodeImpl<any>, Lifetime<any> | undefined]> | undefined
   invalidatedDuringBuild = false
   failed = false
+  // a parent that failed while this node was checked: the rebuild that
+  // follows reads it at the same point, and gets the error to handle
+  replay:
+    | { readonly parent: NodeImpl<any>; readonly lifetime: Lifetime<any> | undefined; readonly error: unknown }
+    | undefined
 
   // Every parent that holds this node as a child. A stale node keeps the
   // parents of its last build, so they are not released and their next change
-  // still reaches it. A build drops the parents it did not read.
+  // still reaches it. A build drops the parents it did not read, and keeps the
+  // rest in the order it read them.
   parents = new Set<NodeImpl<any>>()
   children = new Set<NodeImpl<any>>()
   listeners = new Set<() => void>()
@@ -788,30 +794,38 @@ class NodeImpl<A> {
     return this._value
   }
 
-  // Brings the parents up to date. A parent whose value changed stales this
-  // node, which is then rebuilt; when none did, the value holds without a
-  // rebuild, so an equal parent value stops the change here. A parent that
-  // failed fails the read, as it would fail a rebuild. One that committed its
-  // value and failed only to update another dependent has its error returned,
-  // to be rethrown once this node has its value.
+  // Brings the parents up to date in the order the last build read them. The
+  // first whose value changed stales this node, which is then rebuilt, as the
+  // parents after it may not be read any more. When none changed, the value
+  // holds without a rebuild, so an equal parent value stops the change here.
+  // Reading a parent can stale one read before it without reaching this node,
+  // which is unchecked already. The node is then rebuilt rather than checked
+  // again, as parents that keep staling each other would keep the check going.
+  //
+  // A parent that failed stales this node too: the rebuild reads it at the
+  // same point, as nothing before it changed, and gets its error to handle.
+  // One that committed its value and failed only to update another dependent
+  // has its error returned, to be rethrown once this node has its value.
   check(): unknown {
     let failure: unknown = noFailure
-    let parents = Array.from(this.parents)
-    while (parents.length > 0) {
-      for (const parent of parents) {
-        try {
-          parent.value()
-        } catch (error) {
-          if (parent.state !== NodeState.valid) throw error
-          if (failure === noFailure) failure = error
+    const parents = Array.from(this.parents)
+    for (const parent of parents) {
+      if ((parent.state & NodeFlags.waitingForValue) === 0) continue
+      try {
+        parent.value()
+      } catch (error) {
+        if (parent.state !== NodeState.valid) {
+          this.replay = { parent, lifetime: parent.lifetime, error }
+          this.state = NodeState.stale
+          return failure
         }
-        if (this.state !== NodeState.unchecked) return failure
+        if (failure === noFailure) failure = error
       }
-      // reading a parent can stale one checked before it without reaching
-      // this node, which is unchecked already
-      parents = parents.filter((parent) => (parent.state & NodeFlags.waitingForValue) !== 0)
+      if (this.state !== NodeState.unchecked) return failure
     }
-    this.state = NodeState.valid
+    this.state = parents.every((parent) => (parent.state & NodeFlags.waitingForValue) === 0)
+      ? NodeState.valid
+      : NodeState.stale
     return failure
   }
 
@@ -834,8 +848,10 @@ class NodeImpl<A> {
     } finally {
       const reads = lifetime.reads!
       lifetime.reads = undefined
+      this.replay = undefined
       if (this.lifetime === lifetime) {
         this.dropUnread(reads)
+        this.parents = reads
         if (!read) this.fail()
       }
     }
@@ -887,6 +903,11 @@ class NodeImpl<A> {
       }
     }
     try {
+      const replay = this.replay
+      if (replay !== undefined && replay.parent === parent) {
+        this.replay = undefined
+        if (parent.lifetime === replay.lifetime && parent.state !== NodeState.valid) throw replay.error
+      }
       return parent.value()
     } catch (error) {
       // the parent may have got its value and failed only to update another
@@ -1452,13 +1473,14 @@ export function batch(f: () => void): void {
 }
 
 function batchRebuildNode(node: NodeImpl<any>) {
-  if (node.state === NodeState.valid) {
-    if (!node.invalidatedDuringBuild) {
-      return
-    }
+  // a build that read a parent changed while it ran holds an outdated value,
+  // even once it has been checked
+  if (node.invalidatedDuringBuild && (node.state === NodeState.valid || node.state === NodeState.unchecked)) {
     node.invalidatedDuringBuild = false
     node.state = NodeState.stale
     node.disposeLifetime()
+  } else if (node.state === NodeState.valid) {
+    return
   }
   // as outside a batch, an unobserved node stays stale until it is read
   if (node.isObserved) {

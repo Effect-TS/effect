@@ -2009,21 +2009,62 @@ describe("Atom", { concurrent: false }, () => {
     }
   })
 
-  it("checks again a parent staled while the parents of an unobserved atom are checked", () => {
+  it("rebuilds an unobserved atom when checking its parents stales one checked before", () => {
+    const registry = AtomRegistry.make()
+    const a = Atom.make(0)
+    const b = Atom.make(0)
+    const c = Atom.make(0)
+    const left = Atom.make((get) => get(a))
+    const middle = Atom.make((get) => {
+      if (get(b)) get.set(a, 1)
+      return 0
+    })
+    const right = Atom.make((get) => {
+      if (get(c)) get.set(b, 1)
+      return 0
+    })
+    const total = Atom.make((get) => get(left) + get(middle) + get(right)).pipe(Atom.keepAlive)
+    registry.get(total)
+
+    registry.set(c, 1)
+
+    assert.strictEqual(registry.get(total), 1)
+    registry.dispose()
+  })
+
+  it("rebuilds an unobserved atom whose input changed during its batched build", () => {
     const registry = AtomRegistry.make()
     const source = Atom.make(0)
     const trigger = Atom.make(0)
-    const left = Atom.make((get) => get(source))
-    const right = Atom.make((get) => {
-      if (get(trigger)) get.set(source, 1)
-      return 0
-    })
-    const total = Atom.make((get) => get(left) + get(right)).pipe(Atom.keepAlive)
-    registry.get(total)
+    const parity = Atom.make((get) => get(trigger) % 2)
+    const derived = Atom.make((get) => {
+      const result = get(parity) + get(source)
+      get.set(trigger, 2)
+      get.set(source, 1)
+      return result
+    }).pipe(Atom.keepAlive)
 
-    registry.set(trigger, 1)
+    Atom.batch(() => registry.get(derived))
 
-    assert.strictEqual(registry.get(total), 1)
+    assert.strictEqual(registry.get(derived), 1)
+    registry.dispose()
+  })
+
+  it("checks the parents of an unobserved atom in the order its last build read them", () => {
+    const registry = AtomRegistry.make()
+    const mode = Atom.make(false)
+    const show = Atom.make(true)
+    const visible = Atom.make((get) => get(show))
+    const data: Atom.Atom<number> = Atom.make((get) => get(show) ? 1 : get(view) + 1)
+    const view: Atom.Atom<number> = Atom.make((get) => get(mode) && !get(visible) ? 0 : get(data))
+      .pipe(Atom.keepAlive)
+    registry.get(view)
+    registry.set(mode, true)
+    registry.get(view)
+
+    registry.set(show, false)
+
+    assert.strictEqual(registry.get(view), 0)
     registry.dispose()
   })
 
@@ -2072,6 +2113,34 @@ describe("Atom", { concurrent: false }, () => {
 
     assert.throws(() => registry.get(derived), "transient")
     assert.strictEqual(registry.get(derived), 1)
+    registry.dispose()
+  })
+
+  it("lets an unobserved atom handle the failure of a parent met while it is checked", () => {
+    const registry = AtomRegistry.make()
+    const source = Atom.make(0)
+    let fail = false
+    const input = Atom.make((get) => {
+      const n = get(source)
+      if (fail) {
+        fail = false
+        throw new Error("transient")
+      }
+      return n
+    })
+    const derived = Atom.make((get) => {
+      try {
+        return get(input)
+      } catch {
+        return -1
+      }
+    }).pipe(Atom.keepAlive)
+    registry.get(derived)
+
+    fail = true
+    registry.set(source, 1)
+
+    assert.strictEqual(registry.get(derived), -1)
     registry.dispose()
   })
 
