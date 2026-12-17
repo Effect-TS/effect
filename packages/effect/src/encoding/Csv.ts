@@ -5,10 +5,9 @@
  *
  * Follows RFC 4180 with a configurable delimiter. Cells are strings, and
  * whitespace and empty cells are kept as they are. Quoted fields can contain
- * delimiters, line breaks and doubled quotes, and decoders can read quotes
- * escaped with another character. Decoders accept LF, CRLF and CR line endings
- * and strip a leading BOM. Schema adapters convert cells to and from typed
- * values.
+ * delimiters, line breaks and doubled quotes. Decoders accept LF, CRLF and CR
+ * line endings and strip a leading BOM. Schema adapters convert cells to and
+ * from typed values.
  *
  * @stability unstable
  * @since 4.1.0
@@ -84,12 +83,11 @@ export type Row = ReadonlyArray<string>
  *
  * - `delimiter`: a single character other than a quote or line break. Defaults
  *   to `","`.
- * - `escape`: the character that escapes a quote inside a quoted field, a
- *   single character other than the delimiter or a line break. Defaults to
- *   `"\""`, where a quote is escaped by doubling it. With another character,
- *   such as `"\\"`, only that character followed by a quote is an escape; it
- *   is kept as is before any other character, so a quoted cell cannot end
- *   with it, and a doubled quote is a syntax error.
+ * - `escape`: defaults to a quote, so doubled quotes decode as one quote.
+ *   A custom escape must be one character other than the delimiter or a line
+ *   break. It is literal unless immediately followed by a quote inside a
+ *   quoted field. With a custom escape, doubled quotes are invalid and a
+ *   quoted field cannot end with the escape character.
  * - `maxRecordSize`: the maximum record length in UTF-16 code units, including
  *   quotes and delimiters but not the record separator. Defaults to 1 MiB;
  *   `Infinity` disables the limit.
@@ -193,20 +191,12 @@ const checkDelimiter = (delimiter: string): string => {
   return delimiter
 }
 
-const checkEscape = (escape: string, delimiter: string): string => {
-  if (escape.length !== 1 || escape === delimiter || escape === "\r" || escape === "\n") {
-    throw new Error(`Csv: escape must be one character other than the delimiter or a line break, got ${escape}`)
-  }
-  return escape
-}
-
 const QUOTE = 34
 const CR = 13
 const LF = 10
 
 // Parser states. QUOTE_IN_QUOTED follows a quote inside a quoted field, which
-// either closes the field or, when quotes escape themselves, starts an escaped
-// quote. ESCAPE_IN_QUOTED follows another escape character.
+// either closes the field or starts an escaped quote.
 const FIELD_START = 0
 const UNQUOTED = 1
 const QUOTED = 2
@@ -241,8 +231,8 @@ class Parser {
   quotedCR = false
 
   constructor(delimiter: string, escape: string, maxRecordSize: number, ignoreEmptyLines: boolean) {
-    this.delimiter = delimiter.charCodeAt(0)
     this.escape = escape
+    this.delimiter = delimiter.charCodeAt(0)
     this.maxRecordSize = maxRecordSize
     this.ignoreEmptyLines = ignoreEmptyLines
   }
@@ -291,7 +281,6 @@ class Parser {
   feed(text: string, out: Array<Parsed>): void {
     const length = text.length
     const delimiter = this.delimiter
-    const escape = this.escape.charCodeAt(0)
     let i = 0
     if (length > 0 && !this.started) {
       this.started = true
@@ -349,46 +338,40 @@ class Parser {
         continue
       }
       if (state === QUOTED) {
-        let j: number
-        if (escape === QUOTE) {
-          const end = text.indexOf("\"", i)
-          j = end === -1 ? length : end
-        } else {
-          j = i
-          while (j < length) {
-            const c = text.charCodeAt(j)
-            if (c === QUOTE || c === escape) break
-            j++
-          }
-        }
+        const end = text.indexOf("\"", i)
+        const j = end === -1 ? length : end
         if (j > i) {
-          field += text.slice(i, j)
           this.countLines(text, i, j)
+          // Defer a possible escape until the next character, even across chunks.
+          if (this.escape !== "\"" && text[j - 1] === this.escape) {
+            field += text.slice(i, j - 1)
+            state = ESCAPE_IN_QUOTED
+            i = j
+            continue
+          }
+          field += text.slice(i, j)
         }
-        if (j === length) {
+        if (end === -1) {
           i = j
           break
         }
-        state = text.charCodeAt(j) === QUOTE ? QUOTE_IN_QUOTED : ESCAPE_IN_QUOTED
+        state = QUOTE_IN_QUOTED
         i = j + 1
         continue
       }
       if (state === ESCAPE_IN_QUOTED) {
-        // Only a quote is escaped; before anything else the escape character is
-        // kept and the next character is read as quoted content.
+        state = QUOTED
         if (text.charCodeAt(i) === QUOTE) {
           field += "\""
           i++
         } else {
           field += this.escape
         }
-        state = QUOTED
-        this.quotedCR = false
         continue
       }
       // QUOTE_IN_QUOTED
       const c = text.charCodeAt(i)
-      if (c === QUOTE && escape === QUOTE) {
+      if (c === QUOTE && this.escape === "\"") {
         field += "\""
         state = QUOTED
         this.quotedCR = false
@@ -442,7 +425,10 @@ const decodeRecords = <IE, Done>(options: DecodeOptions | undefined): Channel.Ch
   Done
 > => {
   const delimiter = checkDelimiter(options?.delimiter ?? ",")
-  const escape = checkEscape(options?.escape ?? "\"", delimiter)
+  const escape = options?.escape ?? "\""
+  if (escape.length !== 1 || escape === delimiter || escape === "\r" || escape === "\n") {
+    throw new Error(`Csv: escape must be one character other than the delimiter or a line break, got ${escape}`)
+  }
   const maxRecordSize = options?.maxRecordSize ?? defaultMaxRecordSize
   if (!(maxRecordSize > 0)) {
     throw new Error(`Csv: maxRecordSize must be positive, got ${maxRecordSize}`)

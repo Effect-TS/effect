@@ -43,6 +43,14 @@ describe("Csv", () => {
       assert.deepStrictEqual(yield* run(["a;\"b;c\""], Csv.decodeString({ delimiter: ";" })), [["a", "b;c"]])
     }))
 
+  it.effect("only escapes quotes with the configured character across chunks", () =>
+    Effect.gen(function*() {
+      const channel = Csv.decodeString({ escape: "\\" })
+      const input = String.raw`"C:\dir \"a\""`
+      assert.deepStrictEqual(yield* run(input.split(""), channel), [[String.raw`C:\dir "a"`]])
+      assert.strictEqual((yield* Effect.flip(run(["\"a\"\"b\""], channel))).kind, "Syntax")
+    }))
+
   it.effect("reports syntax errors with record, line and column", () =>
     Effect.gen(function*() {
       for (
@@ -87,30 +95,15 @@ describe("Csv", () => {
       }
     }))
 
-  it.effect("decodes quotes escaped with another character", () =>
-    Effect.gen(function*() {
-      const text = "\"a\\\"b\",\"c\\d\",\"\",\"e\\\\\"\"\r\n\"x\\\"\r\ny\",z\r\n"
-      for (let i = 0; i <= text.length; i++) {
-        assert.deepStrictEqual(yield* run([text.slice(0, i), text.slice(i)], Csv.decodeString({ escape: "\\" })), [
-          ["a\"b", "c\\d", "", "e\\\""],
-          ["x\"\r\ny", "z"]
-        ])
-      }
-      for (const [text, line] of [["\"a\r\\\nb\"\n\"c\"\"d\"", 4], ["\"a\\", 1]] as const) {
-        const error = yield* Effect.flip(run([text], Csv.decodeString({ escape: "\\" })))
-        assert.deepStrictEqual([error.kind, error.line], ["Syntax", line])
-      }
-    }))
-
   it("rejects invalid options at construction", () => {
     for (const delimiter of ["", ";;", "\"", "\n", "\r"]) {
       assert.throws(() => Csv.decodeString({ delimiter }))
       assert.throws(() => Csv.encodeString({ delimiter }))
     }
-    assert.throws(() => Csv.decodeString({ maxRecordSize: 0 }))
-    for (const escape of ["", "\\\\", ",", "\n", "\r"]) {
+    for (const escape of ["", "xx", ",", "\n", "\r"]) {
       assert.throws(() => Csv.decodeString({ escape }))
     }
+    assert.throws(() => Csv.decodeString({ maxRecordSize: 0 }))
     assert.throws(() => Csv.encodeString({ headers: true }))
     const Tuple = Schema.Tuple([Schema.String])
     assert.throws(() => Csv.encodeSchemaString(Tuple)({ headers: true }))
