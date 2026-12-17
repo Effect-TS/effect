@@ -5,7 +5,7 @@ import { TestClock } from "effect/testing"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { Popover, PopoverTrigger } from "effect/ui/kit"
-import { byId, click, container, mouse, popovers, tick } from "./utils/document.ts"
+import { activate, byId, click, container, mouse, pointer, popovers, tick } from "./utils/document.ts"
 
 const Third = Schema.Literals(["on", "off", "gone"])
 
@@ -175,6 +175,26 @@ describe("Popover in a document", { concurrent: false }, () => {
       assert.deepStrictEqual(log(), [
         "RequestedOpen detached trigger-press",
         "RequestedClose trigger-press"
+      ])
+    }))
+
+  it.effect("switching detached triggers stays open when touch focuses their parent after pointerup", () =>
+    Effect.gen(function*() {
+      const { log } = yield* mountPage({ modal: false })
+      const trigger = byId("detached-c")
+      const parent = trigger.parentElement!
+      parent.tabIndex = 0
+      click(byId("detached"), "touch")
+      yield* tick
+      yield* tick
+      pointer(trigger, "pointerdown", 10, 10)
+      pointer(trigger, "pointerup", 10, 10)
+      parent.focus()
+      activate(trigger, "touch")
+      yield* tick
+      assert.deepStrictEqual(log(), [
+        "RequestedOpen detached trigger-press",
+        "RequestedOpen detached-c trigger-press"
       ])
     }))
 
