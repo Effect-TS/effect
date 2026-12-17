@@ -19,6 +19,23 @@ const readBody = (body: HttpBody.HttpBody) => {
 }
 
 describe("DenoHttpPlatform", () => {
+  for (const [options, expected] of [[{}, "abcd"], [{ offset: 1, bytesToRead: 2 }, "bc"]] as const) {
+    it.effect(`fileWebResponse streams "${expected}" from a non-Blob FileLike`, () =>
+      Effect.gen(function*() {
+        const platform = yield* HttpPlatform.HttpPlatform
+        const response = yield* platform.fileWebResponse({
+          name: "file.txt",
+          type: "text/plain",
+          lastModified: 0,
+          size: 4,
+          stream: () => new Blob(["abcd"]).stream()
+        }, options)
+
+        assert.strictEqual(yield* readBody(response.body), expected)
+        assert.strictEqual(response.headers["content-length"], String(expected.length))
+      }).pipe(Effect.provide(DenoHttpPlatform.layer)))
+  }
+
   it.effect("fileWebResponse preserves the requested content type", () =>
     Effect.gen(function*() {
       const platform = yield* HttpPlatform.HttpPlatform
