@@ -719,6 +719,44 @@ describe("Menu", () => {
       )
     }))
 
+  const web = { value: "web", label: "Web" }
+  const searchProps: MenuProps = {
+    open: true,
+    query: "",
+    autoHighlight: "always",
+    items: [{ value: "api", label: "API" }, web]
+  }
+  const searchView = {
+    elements: Html,
+    view: (menu: Parts, h: H) =>
+      menu.popup(h.div).children(
+        menu.input(h.input.class("input")),
+        menu.list(h.div).children(
+          ...h.props.items.map(({ label, value }) => menu.item({ element: entry(h, value), value }).children(label))
+        )
+      )
+  }
+
+  it.effect("always highlights and picks the first item when mounted open", () =>
+    Effect.gen(function*() {
+      const scene = yield* HtmlScene.make(Menu, searchProps, searchView)
+      assert.strictEqual(scene.get(input).attrs?.["aria-activedescendant"], scene.get(item("api")).attrs?.id)
+      scene.fire(input, "keydown", key("Enter")).emitted(picked("api"), dismissed("item-press"))
+    }))
+
+  it.effect("always highlights and picks the first item after the parent filters the list", () =>
+    Effect.gen(function*() {
+      const props = { ...searchProps, filter: null }
+      const scene = yield* HtmlScene.make(Menu, props, searchView)
+      scene.fire(input, "input", { value: "w", checked: false })
+      const request = scene.current.emitted.find((event) => event._tag === "RequestedQuery")
+      assert.isDefined(request)
+      for (const event of scene.current.emitted) scene.emitted(event)
+      scene.props({ ...props, query: request.query, items: [web] })
+      assert.strictEqual(scene.get(input).attrs?.["aria-activedescendant"], scene.get(item("web")).attrs?.id)
+      scene.fire(input, "keydown", key("Enter")).emitted(picked("web"), dismissed("item-press"))
+    }))
+
   it.effect("with a query, an input filters the items, empty and clear show only when they apply, and menuFilter respects options", () =>
     Effect.gen(function*() {
       const scene = yield* open({ query: "", autoHighlight: true })
