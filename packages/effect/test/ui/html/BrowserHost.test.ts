@@ -847,6 +847,58 @@ describe("BrowserHost", { concurrent: false }, () => {
           }))
       }
 
+      for (
+        const [kind, action, result, options] of [
+          ["email", "select all and type", "y", { inputType: "insertText", data: "y" }],
+          ["email", "replace ka with k", "fkd", { inputType: "insertText", data: "k" }],
+          ["textarea", "select all and press Enter", "\n", { inputType: "insertLineBreak", data: null }],
+          ["textarea", "press Enter beside the composition", "fka\nd", {
+            inputType: "insertCompositionText",
+            isComposing: true,
+            data: null
+          }]
+        ] as const
+      ) {
+        it.effect(`a controlled ${kind} accepts model updates after interrupting composition (${action})`, () =>
+          Effect.gen(function*() {
+            const Form = Html.component({
+              name: "Form",
+              model: Schema.String,
+              message: Schema.String
+            }).make({
+              init: () => "fixed",
+              update: (_, value) => value,
+              view: (h, text) =>
+                kind === "email"
+                  ? h.input.attr("type", "email").value(text).on("input", ({ value }) => value)
+                  : h.textarea.value(text).on("input", ({ value }) => value)
+            })
+            const app = yield* container
+            const root = yield* BrowserHost.mountEffect(Form, {}, app)
+            const field = app.querySelector<HTMLInputElement | HTMLTextAreaElement>("input, textarea")!
+            const input = (value: string, options: InputEventInit) => {
+              field.value = value
+              field.dispatchEvent(new InputEvent("input", { bubbles: true, ...options }))
+            }
+            field.focus()
+            if (kind === "textarea") field.setSelectionRange(1, 4)
+            field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }))
+            input("fkad", { isComposing: true, inputType: "insertCompositionText", data: "ka" })
+            yield* tick
+            // Chromium skips compositionend even though the next IME starts a new composition.
+            input(result, options)
+            if (options.inputType === "insertCompositionText") {
+              field.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key: "Enter", isComposing: false }))
+            }
+            yield* tick
+            input(field.value + "x", { inputType: "insertText", data: "x" })
+            yield* tick
+            root.send("new")
+            yield* tick
+            assert.strictEqual(field.value, "new")
+          }))
+      }
+
       it.effect("a rejected composition puts back the selection it started from after compositionend", () =>
         Effect.gen(function*() {
           const field = (yield* mountFields).field("Fixed")

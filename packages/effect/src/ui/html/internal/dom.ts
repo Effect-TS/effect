@@ -6,7 +6,7 @@ import * as documentHead from "./documentHead.ts"
 import { attributeName, isCustomTag } from "./elements.ts"
 import * as modalHolds from "./modals.ts"
 import { bubblingEvents, ownEvents } from "./ownEvents.ts"
-import { type FieldState, fieldStateOf, noteKey, offsetIn, payloadOf } from "./payload.ts"
+import { type FieldState, fieldStateOf, isComposingKey, noteKey, offsetIn, payloadOf } from "./payload.ts"
 import { pointerTypeOf } from "./pointer.ts"
 import * as submit from "./submit.ts"
 import * as url from "./url.ts"
@@ -171,9 +171,19 @@ export const written = new WeakMap<globalThis.Node, Map<string, unknown>>()
 const plain = new WeakMap<globalThis.Node, Map<string, unknown>>()
 
 interface Composition {
-  readonly explicit: boolean
-  readonly range: { start: number; end: number; length: number } | undefined
+  value: string | undefined
+  range: { start: number; end: number } | undefined
   reset?: Event
+}
+
+// Email inputs expose no caret. The insertion starts at or before the first
+// difference, since it can share a prefix with the text it replaced.
+const editStart = (before: string, after: string, data: string) => {
+  const limit = Math.min(before.length, after.length - data.length)
+  let start = 0
+  while (start < limit && before[start] === after[start]) start++
+  const match = after.lastIndexOf(data, start)
+  return match === -1 ? start : match
 }
 
 // Chromium can remove the composing text without compositionend, even without
@@ -181,21 +191,28 @@ interface Composition {
 // Returns true when the edit ends the composition.
 const updateComposition = (state: Composition, target: Node, event: InputEvent) => {
   const { inputType, isComposing } = event
-  if (!state.explicit) return !isComposing
+  // Without compositionstart we only have the input flag to go by.
+  const before = state.value
+  if (before === undefined) return !isComposing
   if (!isComposing && (inputType === "historyUndo" || inputType === "historyRedo")) return true
-  const external = !isComposing && !inputType?.includes("Composition")
-  const deletion = external && inputType?.startsWith("delete")
-  const range = state.range
-  if (range === undefined) return deletion
   const field = target as HTMLInputElement
-  const length = field.value.length
-  const delta = length - range.length
-  range.length = length
-  if (range.start < range.end && (deletion || (external && event.data != null))) {
+  const value = state.value = field.value
+  const delta = value.length - before.length
+  const range = state.range
+  const data = inputType === "insertLineBreak" ? "\n" : inputType?.startsWith("delete") ? "" : event.data
+  const external = !isComposing && !inputType?.includes("Composition")
+  if (range === undefined) {
+    if (external) return data != null
+    if (data != null) {
+      const start = editStart(before, value, data)
+      state.range = { start, end: start + data.length }
+    }
+    return false
+  }
+  if (external && data != null && range.start < range.end) {
     // Recover the replaced interval in the previous value from the new caret.
-    const caret = field.selectionStart
-    if (caret === null) return true
-    const start = caret - (event.data?.length ?? 0)
+    const caret = fieldStateOf(target)?.start ?? editStart(before, value, data) + data.length
+    const start = caret - data.length
     const end = caret - delta
     if (start >= range.end) return false
     if (end <= range.start) range.start += delta
@@ -239,14 +256,11 @@ export const makeHost = (
     const before = explicit ? fieldStateOf(node) : undefined
     remember(node, before)
     composing.set(node, {
-      explicit,
+      value: explicit ? before?.value ?? (node as HTMLInputElement).value : undefined,
       // The first composing input replaces the selection.
-      range: before && {
-        start: before.start,
-        end: before.start,
-        length: before.value.length - (before.end - before.start)
-      }
+      range: before && { start: before.start, end: before.end }
     })
+    listen("keyup")
     listen("focus")
     listen("blur")
     watchedReset?.stop()
@@ -896,6 +910,11 @@ export const makeHost = (
     }
     if ((name === "blur" || name === "focus") && endComposition(target)) {
       edits.delete(target)
+      restoreSoon(target)
+    }
+    // Enter in a textarea can end composition after a still-composing input.
+    // Keep the original selection until reconciliation, as for compositionend.
+    if (name === "keyup" && !isComposingKey(event as KeyboardEvent) && endComposition(target)) {
       restoreSoon(target)
     }
     if (name === "pointerdown") lastPointer = pointerTypeOf(event) || undefined
