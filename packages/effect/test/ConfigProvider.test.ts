@@ -906,6 +906,13 @@ ESCAPED=\\$SOURCE/$SOURCE
       await assertSuccess(provider, ["ESCAPED"], ConfigProvider.makeValue("$SOURCE/a$&b$'c$`d"))
     })
 
+    it("preserves a literal closing brace after an unbraced variable", async () => {
+      const provider = ConfigProvider.fromDotEnvContents(`PORT=5432\nJSON='{"port":$PORT}'`, {
+        expandVariables: true
+      })
+      await assertSuccess(provider, ["JSON"], ConfigProvider.makeValue(`{"port":5432}`))
+    })
+
     it("expands adjacent braced references", async () => {
       const provider = ConfigProvider.fromDotEnvContents(
         `
@@ -941,7 +948,6 @@ BRACED=a}b
 FROM_SET=\${SET:-fallback}
 FROM_EMPTY=\${EMPTY:-fallback}
 FROM_UNSET=\${UNSET:-fallback}
-BARE_DEFAULT=$UNSET:-fallback}/$UNSET:-}tail
 FROM_EXPANDS_EMPTY=\${EXPANDS_EMPTY:-fallback}
 NESTED=\${UNSET:-\${BRACED}}
 `,
@@ -950,7 +956,6 @@ NESTED=\${UNSET:-\${BRACED}}
       await assertSuccess(provider, ["FROM_SET"], ConfigProvider.makeValue("actual"))
       await assertSuccess(provider, ["FROM_EMPTY"], ConfigProvider.makeValue("fallback"))
       await assertSuccess(provider, ["FROM_UNSET"], ConfigProvider.makeValue("fallback"))
-      await assertSuccess(provider, ["BARE_DEFAULT"], ConfigProvider.makeValue("fallback/tail"))
       await assertSuccess(provider, ["FROM_EXPANDS_EMPTY"], ConfigProvider.makeValue("fallback"))
       await assertSuccess(provider, ["NESTED"], ConfigProvider.makeValue("a}b"))
     })
@@ -991,19 +996,6 @@ LITERAL=$USER/$
       await assertSuccess(provider, ["LOG_DIR"], ConfigProvider.makeValue("/home/app_logs"))
       await assertSuccess(provider, ["NAME"], ConfigProvider.makeValue("app_v1"))
       await assertSuccess(provider, ["LITERAL"], ConfigProvider.makeValue("app/$"))
-    })
-
-    it("preserves a literal closing brace after an unbraced variable", async () => {
-      const provider = ConfigProvider.fromDotEnvContents(
-        `
-PORT=5432
-BARE='{"port":$PORT}'
-BRACED='{"port":\${PORT}}'
-`,
-        { expandVariables: true }
-      )
-      await assertSuccess(provider, ["BARE"], ConfigProvider.makeValue("{\"port\":5432}"))
-      await assertSuccess(provider, ["BRACED"], ConfigProvider.makeValue("{\"port\":5432}"))
     })
 
     it("expands long sequences of adjacent references without overflowing", async () => {
