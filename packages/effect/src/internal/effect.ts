@@ -549,6 +549,10 @@ export const getCurrentFiber = (): Fiber.Fiber<any, any> | undefined => (globalT
 
 /** @internal */
 export class FiberImpl<A = any, E = any> implements Fiber.Fiber<A, E> {
+  toString() {
+    return `Fiber(${this.id})`
+  }
+
   constructor(
     context: Context.Context<never>,
     interruptible: boolean = true,

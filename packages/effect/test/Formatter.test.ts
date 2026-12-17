@@ -40,6 +40,39 @@ const data = new SensitiveData("my-secret-key")
 
 describe("Formatter", () => {
   describe("format", () => {
+    it("keeps nested diagnostics bounded without reading getters or replaying iterators", () => {
+      let reads = 0
+      const value = {
+        get field() {
+          return ++reads
+        },
+        items: {
+          *[Symbol.iterator]() {
+            yield ++reads
+          }
+        }
+      }
+      const options = { diagnostic: true }
+      strictEqual(format(Option.some(value), options), "some({\"field\":<accessor>,\"items\":[Iterable]})")
+      strictEqual(reads, 0)
+      const cycle: Array<unknown> = []
+      cycle.push(Option.some(cycle))
+      strictEqual(format(cycle, options), "[some([Circular])]")
+      assertTrue(format(Option.some(Array.from({ length: 10000 }, (_, i) => i)), options).includes("…"))
+      strictEqual(format(value.items), "Object([1])")
+    })
+
+    it("includes error fields and redacts nested causes in diagnostics", () => {
+      const error = Object.assign(new Error("boom", { cause: Redacted.make("secret") }), { code: 42 })
+      strictEqual(format(error, { diagnostic: true }), "Error: boom {\"code\":42} (cause: <redacted>)")
+    })
+
+    it.effect("formats fibers without inspecting their context", () =>
+      Effect.gen(function*() {
+        const fiber = yield* Effect.fiber
+        strictEqual(format(fiber), `Fiber(${fiber.id})`)
+      }))
+
     it("null", () => {
       strictEqual(format(null), `null`)
     })
