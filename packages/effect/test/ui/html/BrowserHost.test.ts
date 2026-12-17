@@ -847,6 +847,57 @@ describe("BrowserHost", { concurrent: false }, () => {
           }))
       }
 
+      const mountComposingField = Effect.fnUntraced(function*(kind: "email" | "text" | "textarea", initial: string) {
+        const Form = Html.component({
+          name: "Form",
+          model: Schema.String,
+          message: Schema.String
+        }).make({
+          init: () => initial,
+          update: (_, value) => value,
+          view: (h, text) =>
+            kind === "textarea"
+              ? h.textarea.value(text).on("input", ({ value }) => value)
+              : h.input.attr("type", kind).value(text).on("input", ({ value }) => value)
+        })
+        const app = yield* container
+        const root = yield* BrowserHost.mountEffect(Form, {}, app)
+        const field = app.querySelector<HTMLInputElement | HTMLTextAreaElement>("input, textarea")!
+        const input = (value: string, options: InputEventInit, caret?: number) => {
+          field.value = value
+          if (caret !== undefined) field.setSelectionRange(caret, caret)
+          field.dispatchEvent(new InputEvent("input", { bubbles: true, ...options }))
+        }
+        field.focus()
+        return { root, field, input }
+      })
+
+      for (const kind of ["email", "text", "textarea"] as const) {
+        it.effect(`a controlled ${kind} accepts model updates after cutting the remaining composing text`, () =>
+          Effect.gen(function*() {
+            const { field, input, root } = yield* mountComposingField(kind, "anna@example.com")
+            if (kind !== "email") field.setSelectionRange(1, 1)
+            field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }))
+            if (kind === "email") {
+              // Insert n before nn, then cut the first two letters. Email exposes no selection.
+              input("annna@example.com", { isComposing: true, inputType: "insertCompositionText", data: "n" })
+              yield* tick
+              input("nna@example.com", { inputType: "deleteByCut" })
+            } else {
+              input("akanna@example.com", { isComposing: true, inputType: "insertCompositionText", data: "ka" }, 3)
+              yield* tick
+              // Replacing the last letter leaves only k composing. Cut just that k.
+              input("akynna@example.com", { inputType: "insertText", data: "y" }, 3)
+              yield* tick
+              input("aynna@example.com", { inputType: "deleteByCut" }, 1)
+            }
+            yield* tick
+            root.send("new")
+            yield* tick
+            assert.strictEqual(field.value, "new")
+          }))
+      }
+
       for (
         const [kind, action, result, options] of [
           ["email", "select all and type", "y", { inputType: "insertText", data: "y" }],
@@ -861,26 +912,7 @@ describe("BrowserHost", { concurrent: false }, () => {
       ) {
         it.effect(`a controlled ${kind} accepts model updates after interrupting composition (${action})`, () =>
           Effect.gen(function*() {
-            const Form = Html.component({
-              name: "Form",
-              model: Schema.String,
-              message: Schema.String
-            }).make({
-              init: () => "fixed",
-              update: (_, value) => value,
-              view: (h, text) =>
-                kind === "email"
-                  ? h.input.attr("type", "email").value(text).on("input", ({ value }) => value)
-                  : h.textarea.value(text).on("input", ({ value }) => value)
-            })
-            const app = yield* container
-            const root = yield* BrowserHost.mountEffect(Form, {}, app)
-            const field = app.querySelector<HTMLInputElement | HTMLTextAreaElement>("input, textarea")!
-            const input = (value: string, options: InputEventInit) => {
-              field.value = value
-              field.dispatchEvent(new InputEvent("input", { bubbles: true, ...options }))
-            }
-            field.focus()
+            const { field, input, root } = yield* mountComposingField(kind, "fixed")
             if (kind === "textarea") field.setSelectionRange(1, 4)
             field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }))
             input("fkad", { isComposing: true, inputType: "insertCompositionText", data: "ka" })

@@ -171,19 +171,10 @@ export const written = new WeakMap<globalThis.Node, Map<string, unknown>>()
 const plain = new WeakMap<globalThis.Node, Map<string, unknown>>()
 
 interface Composition {
-  value: string | undefined
-  range: { start: number; end: number } | undefined
+  valueLength: number | undefined
+  start: number | undefined
+  size: number
   reset?: Event
-}
-
-// Email inputs expose no caret. The insertion starts at or before the first
-// difference, since it can share a prefix with the text it replaced.
-const editStart = (before: string, after: string, data: string) => {
-  const limit = Math.min(before.length, after.length - data.length)
-  let start = 0
-  while (start < limit && before[start] === after[start]) start++
-  const match = after.lastIndexOf(data, start)
-  return match === -1 ? start : match
 }
 
 // Chromium can remove the composing text without compositionend, even without
@@ -192,39 +183,35 @@ const editStart = (before: string, after: string, data: string) => {
 const updateComposition = (state: Composition, target: Node, event: InputEvent) => {
   const { inputType, isComposing } = event
   // Without compositionstart we only have the input flag to go by.
-  const before = state.value
+  const before = state.valueLength
   if (before === undefined) return !isComposing
-  if (!isComposing && (inputType === "historyUndo" || inputType === "historyRedo")) return true
   const field = target as HTMLInputElement
-  const value = state.value = field.value
-  const delta = value.length - before.length
-  const range = state.range
-  const data = inputType === "insertLineBreak" ? "\n" : inputType?.startsWith("delete") ? "" : event.data
-  const external = !isComposing && !inputType?.includes("Composition")
-  if (range === undefined) {
-    if (external) return data != null
-    if (data != null) {
-      const start = editStart(before, value, data)
-      state.range = { start, end: start + data.length }
-    }
+  state.valueLength = field.value.length
+  const delta = state.valueLength - before
+  if (isComposing || inputType?.includes("Composition")) {
+    // A composing edit replaces the selection, then the previous composition.
+    state.size = state.start === undefined && event.data != null ? event.data.length : state.size + delta
     return false
   }
-  if (external && data != null && range.start < range.end) {
-    // Recover the replaced interval in the previous value from the new caret.
-    const caret = fieldStateOf(target)?.start ?? editStart(before, value, data) + data.length
-    const start = caret - data.length
-    const end = caret - delta
-    if (start >= range.end) return false
-    if (end <= range.start) range.start += delta
-    else if (start <= range.start && end >= range.end) return true
-    else if (start < range.start) range.start = caret
-    else if (end > range.end) {
-      range.end = start
-      return false
-    }
+  if (inputType === "historyUndo" || inputType === "historyRedo") return true
+  const inserted = inputType === "insertLineBreak" ? 1 : inputType?.startsWith("delete") ? 0 : event.data?.length
+  if (inserted === undefined || inserted < delta) return false
+  const caret = fieldStateOf(target)?.start
+  if (state.start === undefined || caret === undefined) {
+    // Email has no selection offsets. Repeated letters can make the edit
+    // location unknowable. Only protect text guaranteed to survive the edit.
+    state.size -= inserted - delta
+    return state.size <= 0
   }
-  range.end += delta
-  return false
+  // A replacement deletes first, then inserts. An endpoint inside the
+  // deletion collapses to its start and stays before the inserted text.
+  const start = caret - inserted
+  const end = caret - delta
+  const move = (offset: number) => offset <= start ? offset : offset <= end ? start : offset + delta
+  const next = move(state.start)
+  state.size = move(state.start + state.size) - next
+  state.start = next
+  return state.size === 0
 }
 
 interface HostOptions {
@@ -256,9 +243,9 @@ export const makeHost = (
     const before = explicit ? fieldStateOf(node) : undefined
     remember(node, before)
     composing.set(node, {
-      value: explicit ? before?.value ?? (node as HTMLInputElement).value : undefined,
-      // The first composing input replaces the selection.
-      range: before && { start: before.start, end: before.end }
+      valueLength: explicit ? (node as HTMLInputElement).value?.length : undefined,
+      start: before?.start,
+      size: before ? before.end - before.start : 0
     })
     listen("keyup")
     listen("focus")
