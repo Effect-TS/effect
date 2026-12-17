@@ -2697,7 +2697,7 @@ export const Menu = Html.component({
   }),
   onPropsChange: (props, previous) =>
     props.open && filteringOf(props) && props.autoHighlight
-      ? MenuMessage.ChangedFilter({ queryChanged: props.query !== previous.query })
+      ? MenuMessage.ChangedFilter({ queryChanged: previous.open && props.query !== previous.query })
       : undefined,
   update: {
     PressedTrigger: ($, { key, pointerType, triggerId }) => pressTrigger($, methodOf(pointerType), key, triggerId),
@@ -2800,8 +2800,7 @@ export const Menu = Html.component({
         : next
     },
     EnteredItem: ($, { value }) =>
-      $.props.open && $.props.highlightItemOnHover !== false &&
-        $.model.active !== value
+      $.props.open && $.props.highlightItemOnHover !== false
         ? commit(
           $,
           $.model,
@@ -3507,7 +3506,7 @@ export const Menu = Html.component({
       const own = (hovers
         ? onHover(
           base,
-          () => active ? undefined : MenuMessage.EnteredItem({ value }),
+          () => active && model.activeSource !== "none" ? undefined : MenuMessage.EnteredItem({ value }),
           MenuMessage.LeftItem()
         )
         : base)

@@ -501,10 +501,12 @@ describe("Menu", () => {
           { _tag: "Settled", open: false },
           highlighted(null, "none")
         )
+      const filtering = { items, query: "", autoHighlight: "always" } as const
+      scene.props({ ...filtering, open: false })
       scene.fire(trigger, "keydown", key("ArrowDown"))
         .expectDefaultPrevented()
         .emitted(highlighted("copy", "none"), opened("list-navigation"))
-      scene.props({ open: true, items }).mounted(
+      scene.props({ ...filtering, open: true }).mounted(
         tracked(scene),
         sent("ShowedPopup")
       )
@@ -517,8 +519,6 @@ describe("Menu", () => {
           { _tag: "Settled", open: false },
           highlighted(null, "none")
         )
-      const filtering = { items, query: "", autoHighlight: "always" } as const
-      scene.props({ ...filtering, open: false })
       scene.fire(trigger, "keydown", key("ArrowUp")).emitted(
         highlighted("docs", "none"),
         opened("list-navigation")
@@ -773,6 +773,14 @@ describe("Menu", () => {
       scene.props({ ...props, items: [web] })
       assert.strictEqual(partsOf(scene).highlighted, "web")
       scene.props(props).emitted(highlighted("api", "none"))
+      assert.strictEqual(partsOf(scene).highlighted, "api")
+    }))
+
+  it.effect("keeps the hovered item when it was already highlighted automatically", () =>
+    Effect.gen(function*() {
+      const scene = yield* HtmlScene.make(Menu, searchProps, searchView)
+      scene.fire(item("api"), "pointerenter")
+      scene.props({ ...searchProps, items: [{ value: "docs", label: "Docs" }, ...searchProps.items] })
       assert.strictEqual(partsOf(scene).highlighted, "api")
     }))
 

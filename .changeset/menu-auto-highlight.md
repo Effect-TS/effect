@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Fix `Menu` auto-highlighting so Enter picks the first match when the menu mounts open or the parent filters the items.
+Fix `Menu` auto-highlighting on mount and after filtering while preserving visible keyboard and pointer choices.
