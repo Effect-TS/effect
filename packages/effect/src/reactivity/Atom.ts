@@ -1144,10 +1144,10 @@ const makeFnSync = <Arg, A>(f: (arg: Arg, get: FnContext) => A, options?: {
       return hasInitialValue ? options.initialValue : Option.none()
     }
     return hasInitialValue ? f(arg, get) : Option.some(f(arg, get))
-  }, function(this: Writable<Option.Option<A> | A, Arg>, ctx, arg) {
+  }, function(ctx, arg) {
     batch(() => {
       ctx.set(argAtom, [ctx.get(argAtom)[0] + 1, arg as Arg])
-      Registry.runSelf(ctx, this)
+      Registry.runSelf(ctx)
     })
   })
 }
@@ -1301,7 +1301,6 @@ function makeResultFn<Arg, E, A>(
     return makeStream(get, value as any, initialValue, services)
   }
   function write(
-    this: Writable<AsyncResult.AsyncResult<A, E | Cause.NoSuchElementError>, Arg | Reset | Interrupt>,
     ctx: WriteContext<AsyncResult.AsyncResult<A, E | Cause.NoSuchElementError>>,
     arg: Arg | Reset | Interrupt
   ) {
@@ -1313,7 +1312,7 @@ function makeResultFn<Arg, E, A>(
       } else {
         ctx.set(argAtom, [ctx.get(argAtom)[0] + 1, arg])
       }
-      Registry.runSelf(ctx, this)
+      Registry.runSelf(ctx)
     })
   }
   return [read, write, argAtom] as const
@@ -2227,9 +2226,9 @@ export const optimisticFn: {
  * that nothing observes stay stale until they are next read, as they do outside
  * a batch.
  *
- * A function atom such as `Atom.fn` written in the callback runs after the
- * other updates are applied, even when nothing observes it, so it runs once with
- * the final batched state.
+ * A function atom such as `Atom.fn` written in the callback runs even when
+ * nothing observes it. It runs once the other updates are applied, so it sees
+ * the final batched state, unless the callback reads it first.
  *
  * @stability unstable
  * @category batching
