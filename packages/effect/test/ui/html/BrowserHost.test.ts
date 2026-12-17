@@ -1313,29 +1313,25 @@ describe("BrowserHost", { concurrent: false }, () => {
         )
       }).pipe(Effect.scoped))
 
-    it.effect("reuses a lazy call in a headless child's view closure when the parent renders again", () =>
+    it.effect("reuses a lazy row in a child view when the parent rerenders", () =>
       Effect.gen(function*() {
-        let builds = 0
-        const cell = (h: Html.H<string>, label: string) => {
-          builds++
-          return h.span(label)
-        }
-        const Parent = Html.component({ name: "Parent", model: Schema.String, message: Schema.String }).make({
-          init: () => "first",
-          update: (_, message) => message,
+        const item = { id: 1, label: "a" }
+        const Parent = ItemsDef.make({
+          init: () => ({ items: [], selected: 0, ticks: 0 }),
+          update: ($) => ({ ...$.model, ticks: $.model.ticks + 1 }),
           view: (h, model) =>
             Dialog(h, {
-              props: { label: "Rows" },
-              view: () => h.div(model, h.lazy(cell, " row"))
+              props: { label: "rows" },
+              view: () => h.div(String(model.ticks), h.ul(h.lazy(row, item, false)))
             })
         })
+        built.length = 0
         const app = yield* container
         const root = yield* BrowserHost.mountEffect(Parent, {}, app)
-        assert.strictEqual(app.textContent, "first row")
-        root.send("second")
+        root.send(LazyMessage.Tick())
         yield* tick
-        assert.strictEqual(app.textContent, "second row")
-        assert.strictEqual(builds, 1)
+        assert.strictEqual(app.textContent, "1a")
+        assert.deepStrictEqual(built, ["a"])
       }))
 
     it.effect.each([false, true])(
