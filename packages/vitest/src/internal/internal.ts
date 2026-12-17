@@ -75,62 +75,43 @@ const runPromise = <A, E>(effect: Effect.Effect<A, E>, ctx?: Pick<V.TestContext,
   runPromiseExit(effect, ctx).then(getOrThrow)
 
 // A run reports its failures through its own promise while Vitest awaits it.
-// Vitest stops awaiting a run once the test's signal aborts, when the test,
-// one of its hooks or a hook's cleanup times out, or when the run is
-// cancelled. With parallel hooks, it also stops awaiting the cleanups of a
-// test once one of them fails. A run that ends after that is detached: an
-// `onTestFinished` hook, which Vitest awaits after the cleanups, waits for
-// its finalizers and reports each of its failures, and the run itself only
-// settles with the abort reason. That reason is the error Vitest already
-// reported, and parallel hooks rejecting with it are reported once. A cause
-// holding only interruptions adds nothing, so a clean timeout reports only
-// the timeout. Only the cleanups register the hook up front: doing so for
-// every run would change the teardown of every test.
-const settle = <A, E, B>(
-  ctx: Vitest.TestContext,
-  exit: Promise<Exit.Exit<A, E>>,
-  onDetach: (reason: unknown) => B,
-  cleanup = false
-): Promise<A | B> => {
+// Vitest stops awaiting a run once the test's signal aborts, when the test or
+// one of its hooks times out, or when the run is cancelled. A run that ends
+// after that is detached: an `onTestFinished` hook, which Vitest awaits after
+// the cleanups, waits for its finalizers and reports each of its failures,
+// and the run itself only settles with the abort reason. That reason is the
+// error Vitest already reported, and parallel hooks rejecting with it are
+// reported once. A cause holding only interruptions adds nothing, so a clean
+// timeout reports only the timeout. The hook is only registered on abort:
+// doing so for every run would change the teardown of every test.
+const settle = <A, E>(ctx: Vitest.TestContext, exit: Promise<Exit.Exit<A, E>>): Promise<A> => {
   const signal = ctx.signal
   let detached = false
   const settled = exit.then((exit) => ({ exit, detached }))
-  let registered = false
-  const reportOnFinished = () => {
-    if (registered) return
-    registered = true
-    ctx.onTestFinished(() => {
-      detached = true
-      return settled.then(({ detached, exit }) => {
-        if (detached) throwErrors(exitErrors(exit, false))
-      })
-    })
-  }
   const abort = () => {
     detached = true
-    reportOnFinished()
+    ctx.onTestFinished(() =>
+      settled.then(({ exit }) => {
+        throwErrors(exitErrors(exit, false))
+      })
+    )
   }
-  if (cleanup) reportOnFinished()
   if (signal.aborted) {
-    // The test timed out before a hook's cleanup, or, before Vitest 5.1.1, a
-    // timeout retry reused the signal.
+    // Before Vitest 5.1.1, a timeout retry reused the aborted signal.
     abort()
   } else {
     signal.addEventListener("abort", abort, { once: true })
     exit.then(() => signal.removeEventListener("abort", abort))
   }
-  return settled.then(({ detached, exit }) =>
-    !detached ? getOrThrow(exit) : Exit.isSuccess(exit) ? exit.value : onDetach(signal.reason)
-  )
-}
-
-const rethrow = (reason: unknown): never => {
-  throw reason
+  return settled.then(({ detached, exit }) => {
+    if (detached && Exit.isFailure(exit)) throw signal.reason
+    return getOrThrow(exit)
+  })
 }
 
 /** @internal */
 const runTest = (ctx: Vitest.TestContext) => <E, A>(effect: Effect.Effect<A, E>): Promise<A> =>
-  settle(ctx, runPromiseExit(effect, ctx), rethrow)
+  settle(ctx, runPromiseExit(effect, ctx))
 
 /** @internal */
 export type TestContext = TestConsole.TestConsole | TestClock.TestClock
@@ -234,70 +215,23 @@ const runHook = <Args extends Array<any>, R>(
     return run(args, effect, scope)
   })
 
-// Reports failures of suite-level runs once the suite and its cleanups have
-// run. Vitest skips the remaining cleanups of a suite when one throws, and no
-// longer awaits a hook that timed out, so such runs report here instead.
-// `release` runs here too, in case Vitest skipped the cleanup running it, so
-// that a setup it interrupts settles and its resources are released.
-const reportAfterSuite = (timeout: number | undefined, release: () => Promise<void>) => {
-  const pending: Array<Promise<ReadonlyArray<unknown>>> = []
-  V.aroundAll(async (runSuite) => {
-    await runSuite()
-    await release()
-    throwErrors((await Promise.all(pending.splice(0))).flat())
-  }, timeout)
-  return (errors: Promise<ReadonlyArray<unknown>>): void => {
-    pending.push(errors)
-  }
-}
-
-const recordedErrors = (task: { readonly result?: V.RunnerTaskResult | undefined }) => task.result?.errors?.length ?? 0
-
-// Runs the setup of a suite-level hook. Vitest records the failure of the
-// `beforeAll` hooks as soon as it stops awaiting them, so a setup ending
-// after that has outlived its timeout, and only the timeout was reported: its
-// failures are reported after the suite instead. An interruption then comes
-// from the release, which interrupts the setup. With parallel hooks, Vitest
-// records it once every hook has settled, so a setup that ends after its own
-// timeout but before a sibling hook is not detected.
-const runSetup = (
-  suite: V.RunnerTestSuite,
-  fiber: Fiber.Fiber<unknown, unknown>,
-  report: (errors: Promise<ReadonlyArray<unknown>>) => void
-): Promise<void> => {
-  const recorded = recordedErrors(suite)
-  const settled = runPromiseExit(Fiber.join(fiber)).then((exit) => ({ exit, late: recordedErrors(suite) > recorded }))
-  report(settled.then(({ exit, late }) => late ? exitErrors(exit, false) : []))
-  return settled.then(({ exit, late }) => {
-    if (!late) getOrThrow(exit)
-  })
-}
-
 // Closing must outlive an already-aborted signal, so it runs without one.
 const closeHookScope = (scope: Scope.Closeable) => runPromiseExit(Scope.close(scope, Exit.void))
 
 /** @internal */
 export const beforeAll: typeof V.beforeAll = (fn, timeout) => {
-  let release = () => Promise.resolve()
-  let released: Promise<void> | undefined
-  const dispose = () => released ??= release()
-  const report = reportAfterSuite(timeout, dispose)
+  let dispose = () => Promise.resolve()
   // Vitest drops the cleanup of a setup that outlives its timeout, so the
   // scope is disposed by the cleanup of a hook registered just before this
   // one. It runs in the same cleanup phase, in the slot next to this hook's,
   // with this hook's timeout.
   V.beforeAll(() => () => dispose(), timeout)
   V.beforeAll(
-    runHook(fn, (args, effect, scope) => {
+    runHook(fn, (_, effect, scope) => {
       const fiber = Effect.runFork(effect)
-      // A setup still running here outlived its timeout, so interrupting it
-      // awaits its release.
-      release = () => {
-        const closed = runPromiseExit(Effect.andThen(Fiber.interrupt(fiber), Scope.close(scope, Exit.void)))
-        report(closed.then((exit) => exitErrors(exit)))
-        return closed.then(constVoid)
-      }
-      return runSetup(args[args.length - 1] as V.RunnerTestSuite, fiber, report)
+      // Interrupting a setup that Vitest stopped waiting for awaits its release.
+      dispose = () => runPromise(Effect.andThen(Fiber.interrupt(fiber), Scope.close(scope, Exit.void)))
+      return runPromise(Fiber.join(fiber))
     }),
     timeout
   )
@@ -307,9 +241,15 @@ export const beforeAll: typeof V.beforeAll = (fn, timeout) => {
 export const beforeEach: typeof V.beforeEach = (fn, timeout) =>
   V.beforeEach(
     runHook(fn, ([ctx], effect, scope) =>
-      // The scope closes when Vitest runs the hook's cleanup after the test,
-      // and the next test waits for it even if that cleanup times out.
-      runTest(ctx)(effect).then(() => () => settle(ctx, closeHookScope(scope), constVoid, true))),
+      runTest(ctx)(effect).then(() => () => {
+        // The scope closes when Vitest runs the hook's cleanup after the test.
+        // Vitest stops awaiting the cleanups once one fails or times out, so
+        // the failures are reported by an `onTestFinished` hook instead, which
+        // the next test waits for.
+        const closed = closeHookScope(scope)
+        ctx.onTestFinished(() => closed.then(getOrThrow))
+        return closed.then(constVoid)
+      })),
     timeout
   )
 
@@ -520,22 +460,15 @@ const makeLayer = <ExtraContext>(it: V.TestAPI<ExtraContext>) =>
     Effect.cached,
     Effect.runSync
   )
-  // The acquisition of a named block, which its release interrupts.
-  let acquisition: Fiber.Fiber<unknown, unknown> | undefined
-  let report: (errors: Promise<ReadonlyArray<unknown>>) => void = constVoid
-  // The release is reported once the suite has run, so that it neither skips
-  // the suite's other cleanups nor is lost when it outlives its hook's timeout.
-  const release = () => {
+  let closed = false
+  const closeScope = () => {
+    if (closed) {
+      return Promise.resolve()
+    }
+    closed = true
     // Layer cleanup must outlive the last test's already-aborted signal.
-    const exit = runPromiseExit(Effect.andThen(
-      acquisition === undefined ? Effect.void : Fiber.interrupt(acquisition),
-      Scope.close(scope, Exit.void)
-    ))
-    report(exit.then((exit) => exitErrors(exit)))
-    return exit.then(constVoid)
+    return runPromise(Scope.close(scope, Exit.void))
   }
-  let closed: Promise<void> | undefined
-  const closeScope = () => closed ??= release()
   const provide = <A, E>(effect: Effect.Effect<A, E, R>) =>
     Effect.flatMap(contextEffect, (context) => Effect.provide(effect, context))
 
@@ -557,7 +490,6 @@ const makeLayer = <ExtraContext>(it: V.TestAPI<ExtraContext>) =>
     )
 
   if (args.length === 1) {
-    report = reportAfterSuite(timeout, closeScope)
     const currentSuite = getCurrentSuite()
     const previousTasks = new Set(currentSuite.tasks)
     let blockTasks = new Set<unknown>()
@@ -599,16 +531,10 @@ const makeLayer = <ExtraContext>(it: V.TestAPI<ExtraContext>) =>
   }
 
   return V.describe(args[0], suiteOptions, () => {
-    report = reportAfterSuite(timeout, closeScope)
     if (parentPerTest) {
       aroundEach(() => true, () => undefined)
     } else {
-      // Vitest requires the context, ahead of the suite, to be destructured.
-      // oxlint-disable-next-line no-empty-pattern
-      V.beforeAll(({}, suite) => {
-        acquisition = Effect.runFork(contextEffect)
-        return runSetup(suite, acquisition, report)
-      }, timeout)
+      V.beforeAll(() => runPromise(Effect.asVoid(contextEffect)), timeout)
     }
     V.afterAll(() => closeScope(), timeout)
     return args[1](makeBlockMethods(provide, parentPerTest))
