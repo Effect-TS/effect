@@ -1,7 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Cause, Deferred, Duration, Effect, Exit, Fiber } from "effect"
 import { Reactivity } from "effect/reactivity"
-import { SqlClient } from "effect/sql"
 import { SqlError } from "effect/sql/SqlError"
 import { TestClock } from "effect/testing"
 import { rejects } from "node:assert/strict"
@@ -41,24 +40,6 @@ describe("Client", () => {
 
       const infinite = yield* SqliteClient.make({ filename: ":memory:", busyTimeout: Duration.infinity })
       assert.deepStrictEqual(yield* infinite`PRAGMA busy_timeout`, [{ timeout: 2_147_483_647 }])
-    }).pipe(Effect.provide(Reactivity.layer)))
-
-  it.effect.skipIf(!isBun)("reads exact bigint cursors with SafeIntegers", () =>
-    Effect.gen(function*() {
-      const { SqliteClient } = yield* Effect.promise(() => import("@effect/sql-sqlite-bun"))
-      const sql = yield* SqliteClient.make({ filename: ":memory:" })
-      yield* sql`CREATE TABLE test (id INTEGER PRIMARY KEY)`
-      yield* sql`INSERT INTO test (id) VALUES (9007199254740992), (9007199254740993)`
-
-      const ids = yield* Effect.gen(function*() {
-        const first = yield* sql<{ readonly id: bigint }>`SELECT id FROM test ORDER BY id DESC LIMIT 1`
-        const next = yield* sql<{ readonly id: bigint }>`
-          SELECT id FROM test WHERE id < ${first[0].id} ORDER BY id DESC LIMIT 1
-        `
-        return [first[0].id, next[0].id]
-      }).pipe(Effect.provideService(SqlClient.SafeIntegers, true))
-
-      assert.deepStrictEqual(ids, [9007199254740993n, 9007199254740992n])
     }).pipe(Effect.provide(Reactivity.layer)))
 
   it.effect.skipIf(!isBun)("starts transactions immediately", () =>

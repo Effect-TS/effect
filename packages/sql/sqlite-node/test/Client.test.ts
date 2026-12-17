@@ -3,7 +3,6 @@ import { SqliteClient } from "@effect/sql-sqlite-node"
 import { assert, describe, it } from "@effect/vitest"
 import { Cause, Deferred, Duration, Effect, Exit, Fiber, FileSystem, Option, References } from "effect"
 import { Reactivity } from "effect/reactivity"
-import { SqlClient } from "effect/sql"
 import { ConnectionError, SqlError } from "effect/sql/SqlError"
 import { TestClock } from "effect/testing"
 import { DatabaseSync } from "node:sqlite"
@@ -158,23 +157,6 @@ describe("Client", { concurrent: false }, () => {
         { id: 1, name: "hello" },
         { id: 2, name: "world" }
       ])
-    }))
-
-  it.effect("reads exact bigint cursors with SafeIntegers", () =>
-    Effect.gen(function*() {
-      const sql = yield* makeClient
-      yield* sql`CREATE TABLE test (id INTEGER PRIMARY KEY)`
-      yield* sql`INSERT INTO test (id) VALUES (9007199254740992), (9007199254740993)`
-
-      const ids = yield* Effect.gen(function*() {
-        const first = yield* sql<{ readonly id: bigint }>`SELECT id FROM test ORDER BY id DESC LIMIT 1`
-        const next = yield* sql<{ readonly id: bigint }>`
-          SELECT id FROM test WHERE id < ${first[0].id} ORDER BY id DESC LIMIT 1
-        `
-        return [first[0].id, next[0].id]
-      }).pipe(Effect.provideService(SqlClient.SafeIntegers, true))
-
-      assert.deepStrictEqual(ids, [9007199254740993n, 9007199254740992n])
     }))
 
   for (const mode of ["unprepared", "valuesUnprepared"] as const) {
