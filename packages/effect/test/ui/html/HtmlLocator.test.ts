@@ -431,6 +431,21 @@ describe("HtmlLocator", () => {
       ).toEqual(["Theme", "Mute", "Help", "Reset", "Start later"])
     })
 
+    it("resolves checkbox and radio names referenced by aria-labelledby", () => {
+      const container = document.createElement("div")
+      container.innerHTML = `
+        <input id="daily" type="checkbox" aria-label="Daily digest">
+        <button aria-labelledby="daily">Toggle</button>
+        <label for="weekly">Weekly digest</label><input id="weekly" type="checkbox">
+        <button aria-labelledby="weekly">Toggle</button>
+        <label>Monthly digest <input id="monthly" type="radio"></label>
+        <button aria-labelledby="monthly">Toggle</button>
+        <button id="edit" aria-labelledby="edit daily">Edit</button>`
+      expect(
+        HtmlLocator.queryAllByRole(container, "button").map((node) => HtmlLocator.nameOf(container, node))
+      ).toEqual(["Daily digest", "Weekly digest", "Monthly digest", "Edit Daily digest"])
+    })
+
     it("getByRole lists what's there when nothing matches", () => {
       const tree = el(
         "div",

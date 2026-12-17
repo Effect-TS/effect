@@ -502,11 +502,28 @@ const contentText = <N>(
   return phrasing.has(tag) ? inner : ` ${inner} `
 }
 
+const textOfReferenced = <N>(index: Index<N>, node: N): string => {
+  const { reader } = index
+  if (reader.isElement(node) && reader.tag(node) === "input") {
+    const type = (reader.attr(node, "type") ?? "").toLowerCase()
+    if (type === "checkbox" || type === "radio") {
+      const label = reader.attr(node, "aria-label")
+      if (label !== undefined && label.trim() !== "") return normalize(label)
+      const labels = index.labels.get(node)
+      if (labels !== undefined) {
+        return labels.map((l) => contentText(index, l, node, true)).join(" ")
+      }
+      return ""
+    }
+  }
+  return contentText(index, node, undefined, true)
+}
+
 const textOfIds = <N>(index: Index<N>, ids: string): string =>
   normalize(
     ids.trim().split(/\s+/).map((id) => {
       const node = index.byId.get(id)
-      return node === undefined ? "" : contentText(index, node, undefined, true)
+      return node === undefined ? "" : textOfReferenced(index, node)
     }).join(" ")
   )
 
