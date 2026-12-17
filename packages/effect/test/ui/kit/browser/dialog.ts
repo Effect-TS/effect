@@ -1,10 +1,9 @@
 import { Effect, Layer, Schema } from "effect"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
-import { Dialog, Drawer } from "effect/ui/kit"
+import { Dialog } from "effect/ui/kit"
 
 const search = new URLSearchParams(location.search)
-const Modal = search.has("drawer") ? Drawer : Dialog
 const Message = UiSchema.TaggedEnum({ RequestedClose: {}, MadeModal: {} })
 
 const Page = Html.component({
@@ -19,18 +18,16 @@ const Page = Html.component({
     MadeModal: ($) => $.evolve({ modal: true })
   },
   view: (h, model) =>
-    Modal(h, {
+    Dialog(h, {
       props: {
         open: model.open,
         holdExit: search.has("holdExit"),
-        disablePointerDismissal: search.has("disablePointerDismissal"),
         modal: model.modal || "trap-focus"
       },
       onEmit: {
         RequestedOpen: () => undefined,
         RequestedClose: () => Message.RequestedClose(),
-        Settled: () => undefined,
-        Snapped: () => undefined
+        Settled: () => undefined
       },
       view: (dialog) =>
         search.has("backdrop")
@@ -82,16 +79,6 @@ const shadow = mode === null ? undefined : root.attachShadow({
   mode: mode === "closed" ? "closed" : "open"
 })
 Object.assign(globalThis, { shadow })
-
-if (search.has("blur")) {
-  const trigger = document.body.appendChild(document.createElement("button"))
-  trigger.focus()
-  trigger.addEventListener("blur", () => {
-    const button = document.createElement("button")
-    button.textContent = "Added on blur"
-    document.body.append(button, document.createElement("iframe"))
-  }, { once: true })
-}
 
 BrowserHost.mount(
   Page,

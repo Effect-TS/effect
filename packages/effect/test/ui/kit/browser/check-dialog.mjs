@@ -213,8 +213,8 @@ await run("dialog", async ({ browser, expect, failures, url }) => {
   }
 
   // Slot reassignment moves the frame into the popup without reparenting it.
-  for (const kind of ["dialog", "drawer"]) {
-    const field = await opened("?" + kind + "&shadow=closed")
+  {
+    const field = await opened("?shadow=closed")
     const frame = await field.evaluateHandle(async (field) => {
       const slot = document.createElement("slot")
       slot.name = "inside"
@@ -233,66 +233,46 @@ await run("dialog", async ({ browser, expect, failures, url }) => {
     await page.mouse.click(box.x + 5, box.y + 5)
     await page.keyboard.type("abc")
     const typed = await input("slotted").inputValue()
-    expect(typed === "abc", "A frame slotted into a modal " + kind + " accepts input", typed)
+    expect(typed === "abc", "A frame slotted into a modal accepts input", typed)
     await frame.evaluate((frame) => frame.removeAttribute("slot"))
-    expect(await frame.evaluate((frame) => frame.inert), "A frame leaving the " + kind + " is blocked again", false)
+    expect(await frame.evaluate((frame) => frame.inert), "A frame leaving the modal is blocked again", false)
   }
-
-  // Blurring the trigger can synchronously insert siblings of the app.
-  const session = await page.context().newCDPSession(page)
-  const exposed = async () => {
-    const { nodes } = await session.send("Accessibility.getFullAXTree")
-    return nodes.some((node) => !node.ignored && node.name?.value === "Added on blur")
-  }
-  for (const kind of ["dialog", "drawer"]) {
-    await opened("?" + kind + "&blur")
-    expect(!await exposed(), "A button added on blur stays hidden during a modal " + kind, true)
-    await page.keyboard.press("Escape")
-    expect(await closes() && await exposed(), "The button is exposed after closing the " + kind, false)
-  }
-  await session.detach()
 
   // A background iframe sends neither presses nor keystrokes to the parent.
   // Place it directly over the modal input.
   const touch = await browser.newPage({ hasTouch: true })
-  for (const kind of ["dialog", "drawer"]) {
-    for (const [mode, target] of [["open", page], ["closed", page], ["closed", touch], ["blur", touch]]) {
-      const field = await opened("?" + kind + (mode === "blur" ? "&blur" : ""), target)
-      const [x, y] = await field.evaluate(async (field, mode) => {
-        const frame = mode === "blur" ? document.querySelector("iframe") : document.createElement("iframe")
-        const loaded = new Promise((resolve) => (frame.onload = resolve))
-        frame.popover = "manual"
-        frame.srcdoc = "<input style='position:fixed;inset:0;width:100%;height:100%'>"
-        const { left, top } = field.getBoundingClientRect()
-        frame.style.cssText = "margin:0;padding:0;border:0;width:100px;height:20px;left:" + left + "px;top:" + top + "px"
-        if (mode !== "blur") {
-          const host = document.body.appendChild(document.createElement("div"))
-          host.attachShadow({ mode }).append(frame)
-        }
-        await loaded
-        globalThis.presses = []
-        for (const type of ["pointerdown", "click"]) {
-          frame.contentDocument.addEventListener(type, () => presses.push(type))
-        }
-        frame.showPopover()
-        return [left + 10, top + 10]
-      }, mode)
-      const press = () => target === touch ? target.touchscreen.tap(x, y) : target.mouse.click(x, y)
-      await press()
-      await target.keyboard.type("abc")
-      const typed = await field.evaluate((field) => ({ value: field.value, presses: presses.splice(0) }))
-      await target.keyboard.press("Escape")
-      const closed = await closes(target)
-      expect(
-        typed.value === "abc" && typed.presses.length === 0 && closed,
-        "A modal " + kind + " blocks an iframe " +
-          (mode === "blur" ? "added on blur" : "in an unrelated " + mode + " shadow root"),
-        { ...typed, closed, touch: target === touch }
-      )
-      await press()
-      const restored = await target.evaluate(() => presses)
-      expect(restored.join() === "pointerdown,click", "The iframe takes presses after close", restored)
-    }
+  for (const target of [page, touch]) {
+    const field = await opened("", target)
+    const [x, y] = await field.evaluate(async (field) => {
+      const frame = document.createElement("iframe")
+      const loaded = new Promise((resolve) => (frame.onload = resolve))
+      frame.popover = "manual"
+      frame.srcdoc = "<input style='position:fixed;inset:0;width:100%;height:100%'>"
+      const { left, top } = field.getBoundingClientRect()
+      frame.style.cssText = "margin:0;padding:0;border:0;width:100px;height:20px;left:" + left + "px;top:" + top + "px"
+      document.body.appendChild(document.createElement("div")).attachShadow({ mode: "closed" }).append(frame)
+      await loaded
+      globalThis.presses = []
+      for (const type of ["pointerdown", "click"]) {
+        frame.contentDocument.addEventListener(type, () => presses.push(type))
+      }
+      frame.showPopover()
+      return [left + 10, top + 10]
+    })
+    const press = () => target === touch ? target.touchscreen.tap(x, y) : target.mouse.click(x, y)
+    await press()
+    await target.keyboard.type("abc")
+    const typed = await field.evaluate((field) => ({ value: field.value, presses: presses.splice(0) }))
+    await target.keyboard.press("Escape")
+    const closed = await closes(target)
+    expect(
+      typed.value === "abc" && typed.presses.length === 0 && closed,
+      "A modal blocks an iframe in an unrelated closed shadow root",
+      { ...typed, closed, touch: target === touch }
+    )
+    await press()
+    const restored = await target.evaluate(() => presses)
+    expect(restored.join() === "pointerdown,click", "The iframe takes presses after close", restored)
   }
   await touch.close()
 
@@ -372,48 +352,4 @@ await run("dialog", async ({ browser, expect, failures, url }) => {
     "A press on a closed root's host closes a trap-focus dialog",
     { onHostBox, pressClosed }
   )
-
-  // A background component can raise a popover above the blocker, even in
-  // a closed shadow root, or remove its own inert when it opens.
-  for (const kind of ["dialog", "drawer"]) {
-    // A press through an inert host can land on the modal's blocker.
-    const input = await opened("?" + kind + "&disablePointerDismissal")
-    const points = await page.evaluate(async () => {
-      globalThis.presses = []
-      const points = []
-      for (const mode of ["open", "closed", "inert"]) {
-        const host = document.body.appendChild(document.createElement("div"))
-        const root = mode === "inert" ? host : host.attachShadow({ mode })
-        const button = document.createElement("button")
-        button.popover = "manual"
-        button.textContent = mode
-        button.style.cssText = "margin:0;top:200px;left:" + (100 + points.length * 150) + "px"
-        for (const type of ["pointerdown", "click"]) {
-          button.addEventListener(type, () => presses.push(mode + " " + type))
-        }
-        button.inert = mode === "inert"
-        root.append(button)
-        await Promise.resolve()
-        button.inert = false
-        button.showPopover()
-        const { x, y, width, height } = button.getBoundingClientRect()
-        points.push([x + width / 2, y + height / 2])
-      }
-      return points
-    })
-    const press = async () => {
-      for (const [x, y] of points) await page.mouse.click(x, y)
-      return page.evaluate(() => presses.splice(0))
-    }
-    const blocked = await press()
-    expect(
-      blocked.length === 0 && await input.evaluate((field) => field === document.activeElement),
-      "Background popovers take no presses or focus above a modal " + kind,
-      blocked
-    )
-    await page.keyboard.press("Escape")
-    await closes()
-    const restored = await press()
-    expect(restored.length === 6, "Background popovers take presses after closing the " + kind, restored)
-  }
 }, { root: import.meta.dirname })

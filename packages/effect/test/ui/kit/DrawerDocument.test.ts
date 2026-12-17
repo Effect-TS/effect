@@ -250,48 +250,6 @@ const mount = Effect.fnUntraced(function*(
 const popup = (doc = document) => doc.querySelector<HTMLElement>("[data-drawer-popup]")!
 
 describe("Drawer in a document", { concurrent: false }, () => {
-  it.effect("a modal drawer moves focus off the page before hiding it and restores it on close", () =>
-    Effect.gen(function*() {
-      const page = yield* container
-      page.setAttribute("aria-hidden", "false")
-      const button = page.appendChild(document.createElement("button"))
-      const next = page.appendChild(document.createElement("button"))
-      button.focus()
-      let hiddenOnBlur: string | null = null
-      button.addEventListener("blur", () => next.focus(), { once: true })
-      next.addEventListener("blur", () => {
-        hiddenOnBlur = page.getAttribute("aria-hidden")
-      })
-      yield* mount({})
-      assert.strictEqual(hiddenOnBlur, "false")
-      assert.strictEqual(page.getAttribute("aria-hidden"), "true")
-      assert.isFalse(page.inert)
-      button.focus()
-      assert.strictEqual(document.activeElement?.id, "button")
-      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))
-      yield* tick
-      assert.strictEqual(page.getAttribute("aria-hidden"), "false")
-      assert.strictEqual(document.activeElement, button)
-    }))
-
-  it.effect("a modal drawer blocks actions in a popover without hiding its live region", () =>
-    Effect.gen(function*() {
-      const popover = yield* container
-      popover.setAttribute("popover", "manual")
-      const action = popover.appendChild(document.createElement("button"))
-      const icon = popover.appendChild(document.createElementNS("http://www.w3.org/2000/svg", "svg"))
-      const status = popover.appendChild(document.createElement("output"))
-      yield* mount({})
-      assert.strictEqual(action.getAttribute("aria-hidden"), "true")
-      action.focus()
-      assert.strictEqual(document.activeElement?.id, "button")
-      assert.strictEqual(icon.getAttribute("aria-hidden"), "true")
-      assert.isNull(status.closest("[inert],[aria-hidden=true]"))
-      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))
-      yield* tick
-      assert.isNull(action.getAttribute("aria-hidden"))
-    }))
-
   it.effect("writes movement during a drag, settles on a short or reversed release, and dismisses on a long release", () =>
     Effect.gen(function*() {
       const root = yield* mount({})

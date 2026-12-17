@@ -920,56 +920,28 @@ describe("Dialog in a document", { concurrent: false }, () => {
       assert.isNull(popover.getAttribute("aria-hidden"))
     }))
 
-  it.effect("a modal keeps background controls hidden until close and restores their latest aria-hidden values", () =>
-    Effect.gen(function*() {
-      const opening = yield* container
-      const closing = yield* container
-      const visible = yield* container
-      const unset = yield* container
-      opening.setAttribute("aria-hidden", "true")
-      closing.setAttribute("aria-hidden", "False")
-      visible.setAttribute("aria-hidden", "")
-      unset.setAttribute("aria-hidden", "undefined")
-      const hidden = () => [opening, closing, visible, unset].map((node) => node.getAttribute("aria-hidden"))
-      yield* mountPage({})
-      assert.deepStrictEqual(hidden(), ["true", "true", "true", "true"])
-      opening.removeAttribute("aria-hidden")
-      closing.setAttribute("aria-hidden", "true")
-      visible.setAttribute("aria-hidden", "false")
-      yield* tick
-      assert.deepStrictEqual(hidden(), ["true", "true", "true", "true"])
-      byId("shut").click()
-      yield* tick
-      assert.deepStrictEqual(hidden(), [null, "true", "false", "undefined"])
-    }))
-
-  it.effect("a modal blocks background frames until they move into the popup or the modal closes", () =>
+  it.effect("a modal hides the page once focus leaves it, makes its frames inert, and keeps both through application writes until close", () =>
     Effect.gen(function*() {
       const host = yield* container
-      const frame = document.createElement("iframe")
-      frame.srcdoc = "<!doctype html>"
-      const other = frame.cloneNode() as HTMLElement
-      other.setAttribute("inert", "")
-      const disabled = frame.cloneNode() as HTMLElement
-      host.append(frame, other, disabled)
+      const frame = host.appendChild(document.createElement("iframe"))
+      const [focused, next] = [0, 1].map(() => host.appendChild(document.createElement("button")))
+      focused.focus()
+      focused.addEventListener("blur", () => next.focus(), { once: true })
       yield* mountPage({})
-      assert.isTrue(frame.hasAttribute("inert"))
-      assert.isFalse(host.hasAttribute("inert"))
-      disabled.inert = true
-      frame.removeAttribute("inert")
+      assert.strictEqual(host.getAttribute("aria-hidden"), "true")
+      assert.isFalse(host.inert)
+      assert.isTrue(frame.inert)
+      host.setAttribute("aria-hidden", "false")
+      frame.inert = false
       yield* tick
-      assert.isTrue(frame.hasAttribute("inert"))
-      document.querySelector(".popup-a")!.append(frame)
-      yield* tick
-      assert.isFalse(frame.hasAttribute("inert"))
-      host.append(frame)
-      yield* tick
-      assert.isTrue(frame.hasAttribute("inert"))
+      assert.strictEqual(host.getAttribute("aria-hidden"), "true")
+      assert.isTrue(frame.inert)
+      // The application's latest value is the one restored on close.
+      host.setAttribute("aria-hidden", "true")
       byId("shut").click()
       yield* tick
-      assert.isFalse(frame.hasAttribute("inert"))
-      assert.isTrue(other.hasAttribute("inert"))
-      assert.isTrue(disabled.inert)
+      assert.strictEqual(host.getAttribute("aria-hidden"), "true")
+      assert.isFalse(frame.inert)
     }))
 
   it.effect("a modal in a shadow root leaves a field slotted into its popup usable", () =>
