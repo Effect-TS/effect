@@ -47,7 +47,9 @@ describe("Csv", () => {
     Effect.gen(function*() {
       const channel = Csv.decodeString({ escape: "\\" })
       const input = String.raw`"C:\dir \"a\""`
-      assert.deepStrictEqual(yield* run(input.split(""), channel), [[String.raw`C:\dir "a"`]])
+      for (const chunks of [[input], input.split("")]) {
+        assert.deepStrictEqual(yield* run(chunks, channel), [[String.raw`C:\dir "a"`]])
+      }
       assert.strictEqual((yield* Effect.flip(run(["\"a\"\"b\""], channel))).kind, "Syntax")
     }))
 

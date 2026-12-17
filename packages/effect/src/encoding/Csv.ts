@@ -196,7 +196,8 @@ const CR = 13
 const LF = 10
 
 // Parser states. QUOTE_IN_QUOTED follows a quote inside a quoted field, which
-// either closes the field or starts an escaped quote.
+// either closes the field or, by default, starts an escaped quote.
+// ESCAPE_IN_QUOTED follows a custom escape that may precede a quote.
 const FIELD_START = 0
 const UNQUOTED = 1
 const QUOTED = 2
