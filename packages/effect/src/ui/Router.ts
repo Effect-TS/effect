@@ -2416,8 +2416,8 @@ const build = (
       // Release the old failures before a new navigation walks the same keys.
       if (!together) dropChecks()
       const navigation: services.PrefetchNavigation = together ? previous.navigation : {
-        get held() {
-          return unsettled > 0 && pending?.navigation === this && pending.since !== undefined
+        get delivered() {
+          return pending?.navigation === this && pending.since !== undefined
         },
         releases: new Map()
       }

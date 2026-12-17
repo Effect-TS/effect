@@ -116,8 +116,8 @@ export const declare = (
       propsEqual(at.props, target.props)
     )
     if (same !== undefined) {
-      // A navigation can join an intent's pending module load.
-      if (navigation !== undefined) same.walk.navigation = navigation
+      // A late parent from a dropped navigation must not take over the current child's walk.
+      if (navigation?.releases !== undefined) same.walk.navigation = navigation
       return same.walked
     }
     const component = target.component as Component.Lazy.Any

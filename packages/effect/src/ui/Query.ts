@@ -5733,11 +5733,11 @@ const buildCache = (
       entry.idle = undefined
     }
   }
-  // Only a delivered, held navigation keeps a failure past its idle deadline. Without a route
-  // subscription the navigation may never settle, so its entries still need the idle timer.
-  const heldFailure = (entry: Entry): boolean => {
+  // The hold can end before the destination registers its watchers. Protect a delivered
+  // navigation until settlement. Without delivery it may never settle, so idle eviction still applies.
+  const awaitingMount = (entry: Entry): boolean => {
     if (entry.navigations === undefined || !prefetchedFailure(entry)) return false
-    for (const navigation of entry.navigations) if (navigation.held) return true
+    for (const navigation of entry.navigations) if (navigation.delivered) return true
     return false
   }
   // A live patch blocks collection. A patch held after success doesn't. A stream still opening doesn't either.
@@ -5745,7 +5745,7 @@ const buildCache = (
     !entry.removed && entry.watchers.size === 0 && entry.waiters.size === 0 &&
     entry.moreWaiters.size === 0 &&
     (entry.fetch === undefined || entry.def.live !== undefined) &&
-    !hasLive(entry) && !heldFailure(entry)
+    !hasLive(entry) && !awaitingMount(entry)
   const idleTtl = (entry: Entry): number => entry.def.idleMs ?? defaultIdleMs
   // Built like `RcMap`'s: an `expiresAt` a reset moves, and a sleep that goes round again.
   const startIdle = (entry: Entry): void => {

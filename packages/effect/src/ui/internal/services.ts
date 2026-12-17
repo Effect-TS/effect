@@ -183,7 +183,7 @@ export interface PageState {
 
 /** Cleared when the navigation settles or is dropped, including for walks still loading. @internal */
 export interface PrefetchNavigation {
-  readonly held: boolean
+  readonly delivered: boolean
   releases: Map<object, () => void> | undefined
 }
 
