@@ -758,6 +758,7 @@ const MenuMessage = UiSchema.TaggedEnum({
   ChangedSubmenus: { submenus: Schema.Array(Submenu) },
   ChangedParent: { parent: ParentState },
   RequestedCloseByChild: { reason: MenuChangeReason },
+  CompletedChildPick: {},
   MovedViewport: { direction: Schema.String },
   SettledViewport: {},
   SettledTriggerChange: {},
@@ -854,6 +855,12 @@ const wait = (name: string, completed: () => MenuMessage) =>
     { args: { delay: Schema.Number }, mode: "switch" },
     ({ delay }) => Effect.as(sleep(delay), completed())
   )
+
+const CloseAfterChildPick = Command.make(
+  "CloseAfterChildPick",
+  {},
+  () => Effect.succeed(MenuMessage.CompletedChildPick())
+)
 
 const WaitBeforeHoverOpen = wait(
   "WaitBeforeHoverOpen",
@@ -2889,15 +2896,15 @@ export const Menu = Html.component({
       }
       return next
     },
-    RequestedCloseByChild: ($, { reason }) =>
-      $.props.open
-        ? closeTree(
-          $.model,
-          $,
-          reason,
-          reason === "escape-key" ? "keyboard" : null
-        )
-        : $.model,
+    RequestedCloseByChild: ($, { reason }) => {
+      if (!$.props.open) return $.model
+      // A send reaches us before the child's events. Run the close after
+      // those events so unmounting the submenu can't drop its Picked.
+      return reason === "item-press"
+        ? $.run(CloseAfterChildPick.make())
+        : closeTree($.model, $, reason, reason === "escape-key" ? "keyboard" : null)
+    },
+    CompletedChildPick: ($) => $.props.open ? closeTree($.model, $, "item-press", null) : $.model,
     MovedViewport: ($, { direction }) => $.evolve({ transitioning: true, direction, instant: null }),
     SettledViewport: ($) => $.evolve({ transitioning: false }),
     SettledTriggerChange: ($) => $.props.open ? $.evolve({ instant: "trigger-change" }) : $.model,
