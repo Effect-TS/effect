@@ -3,8 +3,9 @@ import * as transitionRun from "../../internal/transitionRun.ts"
 import type * as View from "../../View.ts"
 import type * as Html from "../Html.ts"
 import * as documentHead from "./documentHead.ts"
-import { attributeName, isCustomTag } from "./elements.ts"
+import { asciiLower, attributeName, isCustomTag } from "./elements.ts"
 import * as modalHolds from "./modals.ts"
+import { foreignContent, HTML, MathML, namespaceOf, SVG } from "./namespace.ts"
 import { bubblingEvents, ownEvents } from "./ownEvents.ts"
 import { type FieldState, fieldStateOf, noteKey, offsetIn, payloadOf } from "./payload.ts"
 import { pointerTypeOf } from "./pointer.ts"
@@ -12,21 +13,44 @@ import * as submit from "./submit.ts"
 import * as url from "./url.ts"
 
 /** @internal */
-export const SVG = "http://www.w3.org/2000/svg"
-
-/** @internal */
-export const inSvg = (parent: globalThis.Node | undefined): boolean => {
-  if ((parent as globalThis.Element | undefined)?.namespaceURI !== SVG) return false
-  const name = (parent as globalThis.Element).localName
-  return name !== "foreignObject" && name !== "desc" && name !== "title"
+export const elementNamespace = (parent: globalThis.Node | undefined, tag: string): string => {
+  const element = parent as globalThis.Element | undefined
+  if (element === undefined || (element.namespaceURI !== SVG && element.namespaceURI !== MathML)) {
+    return namespaceOf(HTML, asciiLower(tag))
+  }
+  const name = asciiLower(element.localName)
+  const encoding = name === "annotation-xml" ? element.getAttribute("encoding") : null
+  const content = foreignContent(element.namespaceURI, name, encoding)
+  return namespaceOf(content, asciiLower(tag))
 }
 
 // An element fits under `parent` if its namespace is the one `createElement` would give it there.
 /** @internal */
 export const fits = (parent: globalThis.Node, node: globalThis.Node): boolean =>
   node.nodeType !== 1 ||
-  ((node as globalThis.Element).localName === "svg" || inSvg(parent)) ===
-    ((node as globalThis.Element).namespaceURI === SVG)
+  (node as globalThis.Element).namespaceURI === elementNamespace(parent, (node as globalThis.Element).localName)
+
+// Only these foreign attributes are adjusted by the HTML parser.
+/** @internal */
+export const attributeNamespace = (element: globalThis.Element, name: string): string | undefined => {
+  if (name[0] !== "x" || (element.namespaceURI !== SVG && element.namespaceURI !== MathML)) return
+  switch (name) {
+    case "xlink:actuate":
+    case "xlink:arcrole":
+    case "xlink:href":
+    case "xlink:role":
+    case "xlink:show":
+    case "xlink:title":
+    case "xlink:type":
+      return "http://www.w3.org/1999/xlink"
+    case "xml:lang":
+    case "xml:space":
+      return "http://www.w3.org/XML/1998/namespace"
+    case "xmlns":
+    case "xmlns:xlink":
+      return "http://www.w3.org/2000/xmlns/"
+  }
+}
 
 /** @internal */
 export const attributeOf = (
@@ -935,7 +959,8 @@ export const makeHost = (
       }
     },
     createElement(tag, _props, parent) {
-      if (tag === "svg" || inSvg(parent)) return document.createElementNS(SVG, tag)
+      const namespace = elementNamespace(parent, tag)
+      if (namespace !== HTML) return document.createElementNS(namespace, tag)
       const element = document.createElement(tag)
       if (tag.length === 4 && tag.toLowerCase() === "form") form(element)
       return element
@@ -971,6 +996,12 @@ export const makeHost = (
         url.blockedAttribute(element.localName, normalized, value)
       ) {
         value = undefined
+      }
+      const namespace = attributeNamespace(element, normalized)
+      if (namespace !== undefined) {
+        if (value === undefined) element.removeAttributeNS(namespace, normalized.slice(normalized.indexOf(":") + 1))
+        else element.setAttributeNS(namespace, normalized, value)
+        return
       }
       // A control named "style" can shadow the form's native getter.
       const style = normalized === "style"
