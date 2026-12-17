@@ -1821,6 +1821,43 @@ describe("Equal.equals", () => {
     assert.isTrue(Equal.equals(custom("a=1"), custom("b=2")))
   })
 
+  it("compares generators and built-in iterators by reference", () => {
+    function* generate() {
+      yield 1
+    }
+    async function* generateAsync() {
+      yield 1
+    }
+    const pairs: ReadonlyArray<() => object> = [
+      generate,
+      generateAsync,
+      () => [1].values(),
+      () => new Map([[1, 1]]).entries(),
+      () => new Set([1]).values(),
+      () => "a"[Symbol.iterator](),
+      () => "a".matchAll(/a/g),
+      () => new Intl.Segmenter().segment("a")[Symbol.iterator](),
+      () => ([1].values() as any).map((n: number) => n)
+    ]
+    for (const make of pairs) {
+      const a = make()
+      assert.isTrue(Equal.equals(a, a))
+      assert.isTrue(Equal.equals({ value: a }, { value: a }))
+      assert.isFalse(Equal.equals(a, make()))
+      assert.isFalse(Equal.equals({ value: a }, { value: make() }))
+    }
+
+    // Iterators that keep their state in own properties still compare structurally.
+    const IteratorPrototype = Object.getPrototypeOf(Object.getPrototypeOf([].values()))
+    const countdown = (n: number) => Object.assign(Object.create(IteratorPrototype), { n })
+    assert.isTrue(Equal.equals(countdown(1), countdown(1)))
+    assert.isFalse(Equal.equals(countdown(1), countdown(2)))
+
+    // Non-callable objects that inherit from Function.prototype.
+    assert.isTrue(Equal.equals(Object.create(Function.prototype), Object.create(Function.prototype)))
+    assert.isFalse(Equal.equals(Object.getPrototypeOf(generate), Object.getPrototypeOf(generateAsync)))
+  })
+
   it("compares Maps without a global URLSearchParams", () => {
     vi.stubGlobal("URLSearchParams", undefined)
     try {

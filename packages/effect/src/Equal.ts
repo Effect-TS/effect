@@ -140,8 +140,8 @@ export interface Equal extends Hash.Hash {
  * string representation, arrays compare element-by-element (a hole differs
  * from `undefined`), Maps and Sets compare entries order-independently, and
  * plain objects compare enumerable keys recursively. Functions, DOM nodes, DOM
- * ranges, `Headers`, and `FormData` without an `Equal` implementation
- * compare by reference. Circular structures use coinductive equality.
+ * ranges, `Headers`, `FormData`, generators, and built-in iterators without
+ * an `Equal` implementation compare by reference. Circular structures use coinductive equality.
  *
  * Custom `Hash` implementations and already-cached structural hashes are
  * checked first as a fast-path rejection. The function also supports dual

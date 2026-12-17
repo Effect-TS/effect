@@ -59,20 +59,6 @@ const twoNodeGraph = (type: Graph.Kind, first: number, second: number) =>
   })
 
 describe("Hash", () => {
-  describe("generator objects", () => {
-    function* generate() {
-      yield 1
-    }
-
-    it("Hash.hash does not throw", () => {
-      assert.doesNotThrow(() => Hash.hash(generate()))
-    })
-
-    it("Equal.equals does not throw", () => {
-      assert.doesNotThrow(() => Equal.equals(generate(), generate()))
-    })
-  })
-
   describe("collision resistance", () => {
     it("does not collide for a 100 by 100 grid of arrays", () => {
       assertNoHashCollisions(grid(100, (i, j) => [i, j]))
@@ -270,6 +256,32 @@ describe("Hash", () => {
         assert.strictEqual(mutable[Hash.symbol](), Hash.hash(HashMap.fromIterable(mutable)))
       })
     })
+  })
+
+  it("hashes generators and built-in iterators by reference", () => {
+    function* generate() {
+      yield 1
+    }
+    async function* generateAsync() {
+      yield 1
+    }
+    const iterators: ReadonlyArray<object> = [
+      generate(),
+      generateAsync(),
+      [1].values(),
+      new Map([[1, 1]]).entries(),
+      new Set([1]).values(),
+      "a"[Symbol.iterator](),
+      "a".matchAll(/a/g),
+      new Intl.Segmenter().segment("a")[Symbol.iterator](),
+      ([1].values() as any).map((n: number) => n)
+    ]
+    for (const iterator of iterators) {
+      assert.strictEqual(Hash.hash(iterator), Hash.random(iterator))
+    }
+    // Non-callable objects that inherit from Function.prototype.
+    assert.doesNotThrow(() => Hash.hash(Object.getPrototypeOf(generate)))
+    assert.doesNotThrow(() => Hash.structure(() => 1))
   })
 
   it("hashes DOM nodes and ranges by reference unless they implement Hash", async () => {

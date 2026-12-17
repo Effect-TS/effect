@@ -92,8 +92,8 @@ export interface Hash {
  * This function can hash primitives (numbers, strings, booleans, etc.) as well as
  * objects, arrays, and other complex data structures. It automatically handles
  * different types and provides a consistent hash value for equivalent inputs.
- * Functions, DOM nodes, DOM ranges, `Headers`, and `FormData` without a `Hash`
- * implementation hash by reference; `URLSearchParams` hash by their string
+ * Functions, DOM nodes, DOM ranges, `Headers`, `FormData`, generators, and
+ * built-in iterators without a `Hash` implementation hash by reference; `URLSearchParams` hash by their string
  * serialization.
  *
  * **Gotchas**

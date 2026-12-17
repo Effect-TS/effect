@@ -25,8 +25,10 @@ export const getAllObjectKeys = (obj: object): Array<PropertyKey> | Set<Property
     }
   }
 
+  // Like `Object.prototype`, `Function.prototype` holds only shared built-ins,
+  // and its `caller` and `arguments` accessors throw in strict mode.
   let current = proto
-  while (current !== null && current !== Object.prototype) {
+  while (current !== null && current !== Object.prototype && current !== Function.prototype) {
     for (const key of ownKeys(current)) keys.add(key)
     current = Object.getPrototypeOf(current)
   }
@@ -40,12 +42,17 @@ export const getAllObjectKeys = (obj: object): Array<PropertyKey> | Set<Property
 /** @internal */
 export const byReferenceInstances = new WeakSet<object>()
 
+// Own `Symbol.toStringTag` of generator and built-in iterator prototypes, such
+// as "Generator", "AsyncGenerator", "Array Iterator", and "Iterator Helper".
+const iteratorTag = /^(?:Async)?Generator$|^Iterator Helper$| Iterator$/
+
 /**
  * Returns the key an object compares and hashes by when a property walk can't
  * see its state, or `undefined` to walk its properties:
  *
  * - the object itself for DOM nodes and ranges (walking them traverses the
- *   document and can throw), `Headers`, and `FormData`;
+ *   document and can throw), `Headers`, `FormData`, generators, and built-in
+ *   iterators (their position lives in internal slots);
  * - the serialized string for `URLSearchParams`.
  *
  * Only own prototype descriptors are read, so no getter runs and no web global
@@ -62,6 +69,7 @@ export const opaqueKey = (u: object): unknown => {
     if (typeof serialize === "function") return "" + serialize.call(u)
     if (
       tag === "AbstractRange" || tag === "Headers" || tag === "FormData" ||
+      (typeof tag === "string" && iteratorTag.test(tag)) ||
       (Object.hasOwn(p, "DOCUMENT_NODE") && Object.hasOwn(p, "nodeType")) ||
       (Object.hasOwn(p, "compareBoundaryPoints") && Object.hasOwn(p, "startOffset"))
     ) return u
