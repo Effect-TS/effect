@@ -29,6 +29,8 @@ jobs:
           persist-credentials: false
       - name: Install dependencies
         uses: ./.github/actions/setup
+        with:
+          rust: true
       - name: Upgrade npm for OIDC support
         run: npm install -g npm@11
       - name: Create Release Pull Request or Publish
@@ -41,6 +43,17 @@ jobs:
           # automatically to ensure workflows get triggered on the changesets
           # release branch.
           github-token: ${{ secrets.CHANGESET_GITHUB_TOKEN }}
+      # dprint users can load the plugin from its GitHub release URL.
+      - name: Attach the dprint plugin to its release
+        if: steps.changesets.outputs.published == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISHED_PACKAGES: ${{ steps.changesets.outputs.published-packages }}
+        run: |
+          version=$(jq -r '.[] | select(.name == "@effect/dprint") | .version' <<< "$PUBLISHED_PACKAGES")
+          if [[ -n "$version" ]]; then
+            gh release upload "@effect/dprint@$version" packages/tools/dprint/plugin.wasm --repo "$GITHUB_REPOSITORY"
+          fi
       # Packages are published under the `staging` dist-tag. The npm promote
       # workflow moves `latest` once npm serves every package, then deploys the
       # website.

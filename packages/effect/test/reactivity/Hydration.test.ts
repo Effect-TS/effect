@@ -290,4 +290,71 @@ describe("Hydration", () => {
       client.dispose()
     }
   })
+
+  it("withServerValue can check registry.has without evaluating missing atoms", () => {
+    const schema = AsyncResult.Schema({ success: Schema.String })
+    let runs = 0
+    const query = (key: string) =>
+      Atom.make(Effect.sync(() => {
+        runs++
+        return key
+      })).pipe(
+        Atom.serializable({ key, schema, skipInitialRun: true }),
+        Atom.withServerValue((get, self) => {
+          if (!get.registry.has(self)) throw new Error(`Not hydrated: ${key}`)
+          return get(self)
+        })
+      )
+    const read = (atom: Atom.Atom<AsyncResult.AsyncResult<string>>) => {
+      const result = Atom.getServerValue(atom, render)
+      assert(AsyncResult.isSuccess(result))
+      return result.value
+    }
+
+    const server = AtomRegistry.make()
+    const render = AtomRegistry.make()
+    try {
+      server.get(query("item:1"))
+      Hydration.hydrate(render, Hydration.dehydrate(server))
+
+      const hydrated = query("item:1")
+      assert.isTrue(render.has("item:1"))
+      assert.strictEqual(render.getNodes().size, 0)
+      assert.strictEqual(read(hydrated), "item:1")
+      assert.strictEqual(read(hydrated), "item:1")
+
+      const missing = query("item:2")
+      assert.throws(() => Atom.getServerValue(missing, render), "Not hydrated: item:2")
+      assert.isFalse(render.getNodes().has("item:2"))
+      render.ensureNode(missing)
+      assert.isFalse(render.has(missing))
+      assert.strictEqual(runs, 1)
+    } finally {
+      server.dispose()
+      render.dispose()
+    }
+  })
+
+  it("has follows wrapped serializable atoms", () => {
+    const makeCount = () =>
+      Atom.make(0).pipe(
+        Atom.withRefresh("1 hour"),
+        Atom.serializable({ key: "count", schema: Schema.Number })
+      )
+    const first = makeCount()
+    const debounced = first.pipe(Atom.debounce("1 second"))
+    const registry = AtomRegistry.make()
+    try {
+      registry.setSerializable("count", 42)
+      assert.isTrue(registry.has(debounced))
+      assert.strictEqual(registry.getNodes().size, 0)
+
+      registry.ensureNode(first)
+      const second = makeCount()
+      assert.isTrue(registry.has(second))
+      assert.strictEqual(registry.get(second), 42)
+    } finally {
+      registry.dispose()
+    }
+  })
 })

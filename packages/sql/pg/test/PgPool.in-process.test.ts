@@ -1,13 +1,14 @@
-import { PgClient, PgPool } from "@effect/sql-pg"
+import { PgClient, PgConnection, PgPool } from "@effect/sql-pg"
 import { assert, describe, it } from "@effect/vitest"
-import { Cause, Effect, Fiber, Latch, Option, Queue, Redacted, References, Tracer } from "effect"
+import { Cause, Clock, Effect, Fiber, Latch, Option, Queue, Redacted, References, Schedule, Tracer } from "effect"
 import type * as Duration from "effect/Duration"
 import * as Reactivity from "effect/reactivity/Reactivity"
 import type * as Scope from "effect/Scope"
 import type { SqlError } from "effect/sql/SqlError"
 import * as Statement from "effect/sql/Statement"
 import * as TestClock from "effect/testing/TestClock"
-import { Duplex } from "node:stream"
+import { createHash, createHmac, pbkdf2Sync } from "node:crypto"
+import { Duplex, type DuplexOptions } from "node:stream"
 
 const backendMessage = (tag: string, payload: Buffer): Buffer => {
   const length = Buffer.allocUnsafe(4)
@@ -114,6 +115,30 @@ describe("PgPool failed startup", () => {
       })),
     10_000
   )
+
+  it.effect("connectRetrySchedule retries connect failures until one is not retryable", () =>
+    Effect.scoped(Effect.gen(function*() {
+      let attempts = 0
+      const pool = yield* PgPool.make({
+        username: "test",
+        maxConnections: 1,
+        connectRetrySchedule: Schedule.recurs(5),
+        stream: () => {
+          // The first connect drops the socket, the second fails authentication.
+          const attempt = ++attempts
+          const socket = new Duplex({ read() {}, write() {} })
+          queueMicrotask(() =>
+            attempt === 1
+              ? socket.destroy()
+              : socket.push(backendMessage("E", Buffer.from("SFATAL\0C28P01\0Mpassword authentication failed\0\0")))
+          )
+          return socket
+        }
+      })
+      const error = yield* Effect.flip(pool.get)
+      assert.strictEqual(error.reason._tag, "AuthenticationError")
+      assert.strictEqual(attempts, 2)
+    })))
 })
 
 describe("PgPool acquireTimeout", () => {
@@ -220,14 +245,38 @@ describe("PgPool connection spans", () => {
 
   const recording = () => {
     const spans: Array<Tracer.NativeSpan> = []
+    const roots = new WeakSet<Tracer.NativeSpan>()
     const tracer = Tracer.make({
       span(options) {
         const span = new Tracer.NativeSpan(options)
         spans.push(span)
+        if (options.root) roots.add(span)
         return span
       }
     })
-    return { tracer, spans, named: (name: string) => spans.filter((span) => span.name === name) }
+    return {
+      tracer,
+      spans,
+      named: (name: string) => spans.filter((span) => span.name === name),
+      isRoot: (span: Tracer.NativeSpan) => roots.has(span)
+    }
+  }
+
+  const emptyQueryStream = () => {
+    let startup = true
+    const socket = new Duplex({
+      read() {},
+      write(chunk: Buffer, _encoding, callback) {
+        if (startup) {
+          startup = false
+          queueMicrotask(() => socket.push(ready))
+        } else if (chunk[0] === 0x50) {
+          queueMicrotask(() => socket.push(emptyQueryResult))
+        }
+        callback()
+      }
+    })
+    return socket
   }
 
   it.effect.each([
@@ -265,6 +314,19 @@ describe("PgPool connection spans", () => {
       make: PgClient.make,
       config: { url: Redacted.make("postgres:///?user=app_user") },
       expected: ["app_user", "app_user", "localhost", 5432]
+    },
+    {
+      name: "spanAttributes override connection defaults while preserving statement attributes",
+      make: PgClient.make,
+      config: {
+        url: Redacted.make("postgres://app@pooler.internal:6432/postgres"),
+        spanAttributes: {
+          "db.namespace": "orders",
+          "server.address": "orders-db",
+          "db.query.text": "override"
+        }
+      },
+      expected: ["orders", "orders", "orders-db", 6432]
     }
   ])("query span metadata: $name", ({ config, expected, make }) => {
     const { spans, tracer } = recording()
@@ -272,25 +334,10 @@ describe("PgPool connection spans", () => {
       const sql = yield* make({
         ...config,
         prepare: false,
-        stream: () => {
-          let startup = true
-          const socket = new Duplex({
-            read() {},
-            write(chunk: Buffer, _encoding, callback) {
-              if (startup) {
-                startup = false
-                queueMicrotask(() => socket.push(ready))
-              } else if (chunk[0] === 0x50) {
-                queueMicrotask(() => socket.push(emptyQueryResult))
-              }
-              callback()
-            }
-          })
-          return socket
-        }
+        stream: emptyQueryStream
       })
       yield* sql`SELECT 1`
-      const span = spans.find((span) => span.attributes.has("db.system.name"))!
+      const span = spans.find((span) => span.attributes.has("db.query.text"))!
       assert.ok(span)
       assert.deepStrictEqual([
         span.name,
@@ -298,6 +345,111 @@ describe("PgPool connection spans", () => {
         span.attributes.get("server.address"),
         span.attributes.get("server.port")
       ], expected)
+      assert.strictEqual(span.attributes.get("db.query.text"), "SELECT 1")
+    }).pipe(Effect.withTracer(tracer), Effect.provide(Reactivity.layer))
+  })
+
+  it.effect.each([true, false])(
+    "parents a connection opened by a pooled password provider under the provider's span (pool traced: %s)",
+    (poolTraced) => {
+      const { isRoot, named, tracer } = recording()
+      return Effect.scoped(Effect.gen(function*() {
+        const nested = Effect.scoped(PgConnection.make({ username: "test", stream: emptyQueryStream }))
+        const pool = yield* PgPool.make({
+          username: "test",
+          stream: emptyQueryStream,
+          password: nested.pipe(
+            Effect.orDie,
+            Effect.as(Redacted.make("pw")),
+            Effect.withSpan("resolve password"),
+            Effect.withTracerEnabled(true)
+          )
+        }).pipe(Effect.withTracerEnabled(poolTraced))
+        yield* pool.get
+        const [provider] = named("resolve password")
+        const attempts = named("sql.connect")
+        const inner = attempts[attempts.length - 1]
+        assert.strictEqual(attempts.length, poolTraced ? 2 : 1)
+        if (poolTraced) assert.isTrue(isRoot(attempts[0]))
+        assert.isFalse(isRoot(inner))
+        assert.strictEqual(Option.getOrThrow(inner.parent).spanId, provider.spanId)
+      })).pipe(Effect.withTracer(tracer))
+    }
+  )
+
+  it.effect("opens a session without a connection span only for untraced checkouts", () => {
+    const { named, tracer } = recording()
+    return Effect.gen(function*() {
+      const untraced = (pool: PgPool.PgPool, f: () => Effect.Effect<void> = () => Effect.void) =>
+        pool.use(f).pipe(Effect.withTracerEnabled(false))
+
+      // A cold connect, then the replacement of the session past its TTL.
+      const ttl = yield* PgPool.make({ username: "test", connectionTTL: "1 second", stream: emptyQueryStream })
+      yield* untraced(ttl)
+      yield* TestClock.adjust("2 seconds")
+      yield* untraced(ttl)
+
+      // A traced borrower queued behind an untraced one may receive the replacement.
+      const pool = yield* PgPool.make({ username: "test", maxConnections: 1, stream: emptyQueryStream })
+      const held = yield* Latch.make()
+      const retire = yield* Latch.make()
+      const holder = yield* Effect.forkChild(
+        pool.use((connection) => Effect.andThen(held.open, Effect.andThen(retire.await, pool.invalidate(connection))))
+          .pipe(Effect.withTracerEnabled(false))
+      )
+      yield* held.await
+      const borrowers = yield* Effect.forkChild(
+        Effect.all([untraced(pool), pool.use(() => Effect.void)], { concurrency: "unbounded" })
+      )
+      while ((yield* pool.stats).pending < 2) yield* Effect.yieldNow
+      yield* retire.open
+      yield* Fiber.join(holder)
+      yield* Fiber.join(borrowers)
+      assert.strictEqual(named("sql.connect").length, 1)
+
+      // A refill nobody waits for keeps its span while an untraced callback holds a session.
+      const warm = yield* PgPool.make({ username: "test", minConnections: 2, stream: emptyQueryStream })
+      while ((yield* warm.stats).idle < 2) yield* Effect.yieldNow
+      const opened = named("sql.connect").length
+      const busy = yield* Latch.make()
+      const done = yield* Latch.make()
+      const user = yield* Effect.forkChild(untraced(warm, () => Effect.andThen(busy.open, done.await)))
+      yield* busy.await
+      yield* warm.invalidate(yield* Effect.scoped(warm.get))
+      while ((yield* warm.stats).idle < 1) yield* Effect.yieldNow
+      const refilled = named("sql.connect").length - opened
+      yield* done.open
+      yield* Fiber.join(user)
+      assert.strictEqual(refilled, 1)
+    }).pipe(Effect.withTracer(tracer))
+  })
+
+  it.effect("overrides queryTextValues span names with SpanNameGenerator while keeping attributes", () => {
+    const { spans, tracer } = recording()
+    return Effect.gen(function*() {
+      const sql = yield* PgClient.make({
+        url: Redacted.make("postgres://postgres:postgres@127.0.0.1:55415/app"),
+        prepare: false,
+        stream: emptyQueryStream
+      })
+      yield* sql.queryTextValues("SELECT 1")
+      yield* sql.queryTextValues("SELECT 1").pipe(
+        Effect.provideService(Statement.SpanNameGenerator, () => "sql.execute")
+      )
+      assert.deepStrictEqual(
+        spans
+          .filter((span) => span.attributes.has("db.query.text"))
+          .map((span) => [
+            span.name,
+            span.attributes.get("db.namespace"),
+            span.attributes.get("server.address"),
+            span.attributes.get("server.port")
+          ]),
+        [
+          ["app", "app", "127.0.0.1", 55415],
+          ["sql.execute", "app", "127.0.0.1", 55415]
+        ]
+      )
     }).pipe(Effect.withTracer(tracer), Effect.provide(Reactivity.layer))
   })
 
@@ -314,7 +466,7 @@ describe("PgPool connection spans", () => {
       readonly timing?: boolean
     } = {}
   ) => {
-    const { named, tracer } = recording()
+    const { isRoot, named, tracer } = recording()
     return Effect.scoped(Effect.gen(function*() {
       const server = yield* heldServer
       const pool = yield* PgPool.make({
@@ -322,14 +474,19 @@ describe("PgPool connection spans", () => {
         maxConnections: 1,
         acquireTimeout: options.acquireTimeout,
         stream: server.stream
-      })
+      }).pipe(Effect.withSpan("pool startup"))
       const first = yield* Effect.forkChild(Effect.scoped(checkout(pool)).pipe(Effect.withSpan("first statement")))
       const answer = yield* Queue.take(server.startups)
       yield* TestClock.adjust("40 millis")
       yield* answer
       yield* Fiber.join(first)
       yield* Effect.scoped(pool.get).pipe(Effect.withSpan("second statement"))
-      return { connects: named("db.connect"), first: named("first statement")[0] }
+      return {
+        attempts: named("sql.connect"),
+        connects: named("db.connect"),
+        first: named("first statement")[0],
+        isRoot
+      }
     })).pipe(
       Effect.provideService(References.TracerTimingEnabled, options.timing ?? true),
       (effect) => traced(effect, tracer, options.propagate ?? true)
@@ -346,14 +503,19 @@ describe("PgPool connection spans", () => {
           [(pool: PgPool.PgPool) => pool.reserve, undefined]
         ] as const
       ) {
-        const { connects, first } = yield* firstCheckout(checkout, { acquireTimeout })
+        const { attempts, connects, first, isRoot } = yield* firstCheckout(checkout, { acquireTimeout })
+        assert.strictEqual(attempts.length, 1)
+        assert.isTrue(isRoot(attempts[0]))
         assert.strictEqual(connects.length, 1)
         const [connect] = connects
         assert.strictEqual(Option.getOrThrow(connect.parent).spanId, first.spanId)
         assert.strictEqual(connect.status.startTime, first.status.startTime)
         assert.strictEqual(connect.attributes.get("db.client.connection.connect_time_ms"), 40)
+        assert.strictEqual(connect.links[0].span.spanId, attempts[0].spanId)
       }
-      assert.strictEqual((yield* firstCheckout(use, { propagate: false })).connects.length, 0)
+      const noPropagate = yield* firstCheckout(use, { propagate: false })
+      assert.strictEqual(noPropagate.connects.length, 0)
+      assert.strictEqual(noPropagate.attempts.length, 1)
       assert.strictEqual((yield* firstCheckout(use, { timing: false })).connects.length, 0)
     }))
 
@@ -490,6 +652,55 @@ describe("PgClient failed transaction cleanup", () => {
       Effect.scoped,
       Effect.provide(Reactivity.layer)
     ))
+
+  it.effect("retires a session left in a pin-owned transaction without retiring closed or caller-owned ones", () =>
+    Effect.scoped(Effect.gen(function*() {
+      let opened = 0
+      let status = "I"
+      const pool = yield* PgPool.make({
+        username: "test",
+        maxConnections: 1,
+        prepare: false,
+        stream: () => {
+          opened++
+          status = "I"
+          let startup = true
+          const socket = new Duplex({
+            read() {},
+            write(chunk: Buffer, _encoding, callback) {
+              if (startup) {
+                startup = false
+                queueMicrotask(() => socket.push(ready))
+              } else if (chunk[0] === 0x50) {
+                status = chunk.includes("BEGIN") ? "T" : "I"
+                queueMicrotask(() => socket.push(completed(status === "T" ? "BEGIN" : "COMMIT", status)))
+              }
+              callback()
+            }
+          })
+          return socket
+        }
+      })
+
+      yield* Effect.scoped(
+        Effect.flatMap(pool.reserve, (conn) => Effect.andThen(conn.query("BEGIN"), conn.query("COMMIT")))
+      )
+
+      // Caller-owned transaction: status stays T and COMMIT fails if the pin retired the session.
+      yield* Effect.scoped(Effect.gen(function*() {
+        const conn = yield* pool.get
+        yield* conn.query("BEGIN")
+        yield* Effect.scoped(conn.pin)
+        assert.strictEqual(status, "T")
+        yield* conn.query("COMMIT")
+      }))
+      assert.strictEqual(opened, 1)
+
+      yield* Effect.scoped(Effect.flatMap(pool.reserve, (conn) => conn.query("BEGIN")))
+      yield* Effect.scoped(pool.get)
+      assert.strictEqual(opened, 2)
+      assert.strictEqual(status, "I")
+    })))
 })
 
 const readyStream = () => {
@@ -510,18 +721,18 @@ describe("pool stats", () => {
       yield* pool.get
       yield* pool.get
       yield* pool.get
-      assert.deepStrictEqual(yield* pool.stats, { idle: 0, used: 1, pending: 0, min: 0, max: 2 })
+      assert.deepStrictEqual(yield* pool.stats, { idle: 0, used: 1, acquiring: 0, pending: 0, min: 0, max: 2 })
     })))
 
   it.effect("PgClient.make reports the occupancy of its pool", () =>
     Effect.scoped(Effect.gen(function*() {
       const sql = yield* PgClient.make({ username: "test", maxConnections: 3, stream: readyStream })
-      assert.deepStrictEqual(yield* sql.poolStats, { idle: 0, used: 0, pending: 0, min: 0, max: 3 })
+      assert.deepStrictEqual(yield* sql.poolStats, { idle: 0, used: 0, acquiring: 0, pending: 0, min: 0, max: 3 })
       yield* Effect.scoped(Effect.gen(function*() {
         yield* sql.reserve
-        assert.deepStrictEqual(yield* sql.poolStats, { idle: 0, used: 1, pending: 0, min: 0, max: 3 })
+        assert.deepStrictEqual(yield* sql.poolStats, { idle: 0, used: 1, acquiring: 0, pending: 0, min: 0, max: 3 })
       }))
-      assert.deepStrictEqual(yield* sql.poolStats, { idle: 1, used: 0, pending: 0, min: 0, max: 3 })
+      assert.deepStrictEqual(yield* sql.poolStats, { idle: 1, used: 0, acquiring: 0, pending: 0, min: 0, max: 3 })
     })).pipe(Effect.provide(Reactivity.layer)))
 
   it.effect("PgClient.makeClient reports its one session as permanently leased", () =>
@@ -529,11 +740,366 @@ describe("pool stats", () => {
       const sql = yield* PgClient.makeClient({ username: "test", stream: readyStream })
       // The snapshot describes the session, not statement activity, so it does
       // not change while work runs on it.
-      const leased = { idle: 0, used: 1, pending: 0, min: 1, max: 1 }
+      const leased = { idle: 0, used: 1, acquiring: 0, pending: 0, min: 1, max: 1 }
       assert.deepStrictEqual(yield* sql.poolStats, leased)
       yield* Effect.scoped(Effect.gen(function*() {
         yield* sql.reserve
         assert.deepStrictEqual(yield* sql.poolStats, leased)
       }))
     })).pipe(Effect.provide(Reactivity.layer)))
+})
+
+describe("PgPool transport capacity", () => {
+  const copyInResponse = backendMessage("G", Buffer.alloc(3))
+
+  // A backend that completes startup and answers every Parse with `response`.
+  const backend = (response: Buffer, options?: Pick<DuplexOptions, "destroy">) => {
+    let startup = true
+    const socket: Duplex = new Duplex({
+      ...options,
+      read() {},
+      write(chunk: Buffer, _encoding, callback) {
+        if (startup) {
+          startup = false
+          queueMicrotask(() => socket.push(ready))
+        } else if (chunk[0] === 0x50) {
+          queueMicrotask(() => socket.push(response))
+        }
+        callback()
+      }
+    })
+    return socket
+  }
+
+  it.effect.each([
+    {
+      name: "pool.use",
+      runFirst: (pool: PgPool.PgPool) => pool.use((conn) => conn.query("SELECT 1", [], false))
+    },
+    {
+      name: "held pool.get",
+      runFirst: (pool: PgPool.PgPool) => Effect.flatMap(pool.get, (conn) => conn.query("SELECT 1", [], false))
+    }
+  ])("keeps physical pool capacity occupied until a retired transport closes ($name)", ({ runFirst }) => {
+    let opened = 0
+    let firstSocket: Duplex | undefined
+    let finishDestroy: (() => void) | undefined
+    const releaseClose = () => {
+      const finish = finishDestroy
+      finishDestroy = undefined
+      finish?.()
+    }
+
+    return Effect.gen(function*() {
+      const pool = yield* PgPool.make({
+        username: "test",
+        maxConnections: 1,
+        prepare: false,
+        stream: () =>
+          ++opened > 1 ? backend(emptyQueryResult) : (firstSocket = backend(copyInResponse, {
+            destroy(error, callback) {
+              finishDestroy = () => callback(error)
+            }
+          }))
+      })
+
+      const failed = yield* Effect.flip(runFirst(pool))
+      assert.strictEqual(failed.reason._tag, "ConnectionError")
+
+      const successor = yield* Effect.forkChild(pool.use((conn) => conn.query("SELECT 2", [], false)))
+      yield* Effect.sleep("20 millis").pipe(TestClock.withLive)
+
+      assert.isTrue(firstSocket?.destroyed)
+      assert.isFalse(firstSocket?.closed)
+      assert.strictEqual(opened, 1)
+
+      releaseClose()
+      yield* Fiber.join(successor)
+      assert.strictEqual(opened, 2)
+    }).pipe(Effect.ensuring(Effect.sync(releaseClose)))
+  })
+
+  it.live.each([
+    { name: "pool.get", checkOut: (pool: PgPool.PgPool): Effect.Effect<unknown, SqlError, Scope.Scope> => pool.get },
+    { name: "pool.use", checkOut: (pool: PgPool.PgPool) => pool.use(() => Effect.void) }
+  ])(
+    "does not strand an expired lease when a TTL checkout is interrupted at the expiry check ($name)",
+    ({ checkOut }) =>
+      Effect.gen(function*() {
+        let opened = 0
+        let onExpiryCheck: (() => void) | undefined
+        const baseClock = yield* Clock.Clock
+        const hookedClock: Clock.Clock = Object.assign(Object.create(baseClock), {
+          currentTimeMillisUnsafe() {
+            const hook = onExpiryCheck
+            onExpiryCheck = undefined
+            hook?.()
+            return baseClock.currentTimeMillisUnsafe()
+          }
+        })
+        const pool = yield* PgPool.make({
+          username: "test",
+          maxConnections: 1,
+          connectionTTL: 0,
+          prepare: false,
+          stream: () => {
+            opened++
+            return backend(emptyQueryResult)
+          }
+        }).pipe(Effect.provideService(Clock.Clock, hookedClock))
+
+        yield* pool.use((conn) => conn.query("SELECT 1", [], false))
+
+        let interruptedAtExpiry = false
+        let checkout!: Fiber.Fiber<unknown, unknown>
+        onExpiryCheck = () => {
+          interruptedAtExpiry = true
+          checkout.interruptUnsafe()
+        }
+        checkout = yield* Effect.forkChild(checkOut(pool))
+        yield* Fiber.await(checkout)
+        assert.isTrue(interruptedAtExpiry)
+
+        yield* pool.use((conn) => conn.query("SELECT 2", [], false)).pipe(Effect.timeout("250 millis"))
+        assert.strictEqual(opened, 2)
+      })
+  )
+
+  it.live("closes a pool.use callback's scope with the callback on a TTL pool", () =>
+    Effect.gen(function*() {
+      const pool = yield* PgPool.make({
+        username: "test",
+        maxConnections: 1,
+        connectionTTL: "1 day",
+        prepare: false,
+        stream: () => backend(emptyQueryResult)
+      })
+      // Left to the test's scope, the pin would block the next statement.
+      yield* pool.use((conn) => conn.pin)
+      yield* pool.use((conn) => conn.query("SELECT 1", [], false)).pipe(Effect.timeout("250 millis"))
+    }))
+})
+
+describe("PgPool unconfirmed cancellation", () => {
+  const cancelRequestCode = 80_877_102
+
+  const withCancelSession = <A, E, R>(
+    f: (ctx: {
+      readonly held: PgConnection.PgConnection
+      readonly queryStarted: Latch.Latch
+      readonly cancelStarted: Latch.Latch
+      readonly postStartupWrites: () => number
+      readonly completeUnconfirmed: () => void
+    }) => Effect.Effect<A, E, R>
+  ) => {
+    const queryStarted = Latch.makeUnsafe()
+    const cancelStarted = Latch.makeUnsafe()
+    const sockets: Array<Duplex> = []
+    let session!: Duplex
+    let cancel!: Duplex
+    let postStartupWrites = 0
+
+    return Effect.scoped(Effect.gen(function*() {
+      const pool = yield* PgPool.make({
+        username: "test",
+        maxConnections: 1,
+        prepare: false,
+        stream: () => {
+          let startup = true
+          const socket = new Duplex({
+            read() {},
+            write(chunk: Buffer, _encoding, callback) {
+              if (startup) {
+                startup = false
+                if (chunk.length >= 8 && chunk.readInt32BE(4) === cancelRequestCode) {
+                  cancel = socket
+                  cancelStarted.openUnsafe()
+                } else {
+                  session = socket
+                  queueMicrotask(() => socket.push(ready))
+                }
+              } else {
+                postStartupWrites++
+                if (postStartupWrites === 1) queryStarted.openUnsafe()
+                else if (chunk[0] !== 0x58) queueMicrotask(() => socket.push(emptyQueryResult))
+              }
+              callback()
+            }
+          })
+          sockets.push(socket)
+          return socket
+        }
+      })
+      return yield* f({
+        held: yield* pool.get,
+        queryStarted,
+        cancelStarted,
+        postStartupWrites: () => postStartupWrites,
+        completeUnconfirmed: () => {
+          session.push(emptyQueryResult)
+          cancel.destroy()
+        }
+      })
+    })).pipe(
+      Effect.ensuring(Effect.sync(() => {
+        for (const socket of sockets) socket.destroy()
+      })),
+      Effect.timeout("5 seconds")
+    )
+  }
+
+  it.live("rejects queued and follow-up queries on a held checkout after an unconfirmed cancel", () =>
+    withCancelSession(Effect.fnUntraced(function*({
+      cancelStarted,
+      completeUnconfirmed,
+      held,
+      postStartupWrites,
+      queryStarted
+    }) {
+      const original = yield* Effect.forkChild(held.query("SELECT 1"))
+      yield* queryStarted.await
+      const queued = yield* Effect.forkChild(Effect.flip(held.query("SELECT 2")), { startImmediately: true })
+      const interruption = yield* Effect.forkChild(Fiber.interrupt(original))
+      yield* cancelStarted.await
+
+      completeUnconfirmed()
+      yield* Fiber.join(interruption)
+
+      const queuedError = yield* Fiber.join(queued)
+      const followUpError = yield* Effect.flip(held.query("SELECT 3"))
+
+      assert.strictEqual(postStartupWrites(), 1)
+      assert.strictEqual(queuedError.reason._tag, "ConnectionError")
+      assert.strictEqual(followUpError.reason._tag, "ConnectionError")
+    })))
+
+  it.live("preserves a completed query result and blocks an immediate follow-up after connection.interrupt", () =>
+    withCancelSession(Effect.fnUntraced(function*({
+      cancelStarted,
+      completeUnconfirmed,
+      held,
+      postStartupWrites,
+      queryStarted
+    }) {
+      const sequence = yield* Effect.forkChild(Effect.gen(function*() {
+        const first = yield* held.query("SELECT 1")
+        const second = yield* Effect.flip(held.query("SELECT 2"))
+        return { first, second }
+      }))
+      yield* queryStarted.await
+      const interrupting = yield* Effect.forkChild(held.interrupt)
+      yield* cancelStarted.await
+
+      completeUnconfirmed()
+      yield* Fiber.join(interrupting)
+
+      const { first, second } = yield* Fiber.join(sequence)
+      assert.strictEqual(first.command, "SELECT")
+      assert.strictEqual(postStartupWrites(), 1)
+      assert.strictEqual(second.reason._tag, "ConnectionError")
+    })))
+})
+
+describe("PgPool SCRAM credential isolation", () => {
+  const scramServer = (expectedPassword: string) => {
+    const saltText = "DBRmN4Xi9iMOo1tZfsi+Hg=="
+    const iterations = 4096
+    const salted = pbkdf2Sync(expectedPassword, Buffer.from(saltText, "base64"), iterations, 32, "sha256")
+    const clientKey = createHmac("sha256", salted).update("Client Key").digest()
+    const storedKey = createHash("sha256").update(clientKey).digest()
+    const serverKey = createHmac("sha256", salted).update("Server Key").digest()
+
+    return () => {
+      let step: "startup" | "saslInit" | "saslFinal" = "startup"
+      let clientFirstBare = ""
+      let serverFirst = ""
+      const socket = new Duplex({
+        read() {},
+        write(chunk: Buffer, _encoding, callback) {
+          if (step === "startup") {
+            step = "saslInit"
+            const payload = Buffer.concat([Buffer.alloc(4), Buffer.from("SCRAM-SHA-256\0\0")])
+            payload.writeInt32BE(10, 0)
+            queueMicrotask(() => socket.push(backendMessage("R", payload)))
+          } else if (step === "saslInit") {
+            step = "saslFinal"
+            const mechEnd = chunk.indexOf(0, 5)
+            const initial = chunk.subarray(mechEnd + 5).toString("utf8")
+            clientFirstBare = initial.slice(3)
+            const clientNonce = clientFirstBare.slice("n=,r=".length)
+            serverFirst = `r=${clientNonce}server,s=${saltText},i=${iterations}`
+            const payload = Buffer.concat([Buffer.alloc(4), Buffer.from(serverFirst)])
+            payload.writeInt32BE(11, 0)
+            queueMicrotask(() => socket.push(backendMessage("R", payload)))
+          } else if (step === "saslFinal") {
+            const [withoutProof, proof] = chunk.subarray(5).toString("utf8").split(",p=")
+            const authMessage = `${clientFirstBare},${serverFirst},${withoutProof}`
+            const clientSig = createHmac("sha256", storedKey).update(authMessage).digest()
+            const expectedProof = Buffer.from(clientKey.map((byte, i) => byte ^ clientSig[i])).toString("base64")
+            if (proof === expectedProof) {
+              const serverSig = createHmac("sha256", serverKey).update(authMessage).digest("base64")
+              const saslFinal = Buffer.concat([Buffer.alloc(4), Buffer.from(`v=${serverSig}`)])
+              saslFinal.writeInt32BE(12, 0)
+              queueMicrotask(() => socket.push(Buffer.concat([backendMessage("R", saslFinal), ready])))
+            } else {
+              queueMicrotask(() =>
+                socket.push(backendMessage("E", Buffer.from("SFATAL\0C28P01\0Mpassword authentication failed\0\0")))
+              )
+            }
+          }
+          callback()
+        }
+      })
+      return socket
+    }
+  }
+
+  it.effect("binds cached salted passwords to the credential that produced them", () =>
+    Effect.scoped(Effect.gen(function*() {
+      const stream = scramServer("secret")
+      const secret = Redacted.make("secret")
+      const authFails = Effect.fnUntraced(function*(pool: PgPool.PgPool) {
+        const error = yield* Effect.flip(pool.get)
+        assert.strictEqual(error.reason._tag, "AuthenticationError")
+      })
+
+      const config: { username: string; password: Redacted.Redacted; maxConnections: number; stream: () => Duplex } = {
+        username: "test",
+        password: secret,
+        maxConnections: 2,
+        stream
+      }
+      const pool = yield* PgPool.make(config)
+      yield* pool.get
+      config.password = Redacted.make("wrong")
+      yield* authFails(pool)
+
+      // A getter must supply the credential and the cache key from the same read.
+      let reads = 0
+      yield* authFails(
+        yield* PgPool.make({
+          username: "test",
+          get password() {
+            return reads++ === 0 ? Redacted.make("wrong") : secret
+          },
+          maxConnections: 1,
+          stream
+        })
+      )
+
+      // As a URL the secret is "secret"; as a literal password it is the whole string.
+      const url = Redacted.make("postgres://test:secret@localhost/db")
+      yield* (yield* PgPool.make({ url, maxConnections: 1, stream })).get
+      yield* authFails(yield* PgPool.make({ username: "test", password: url, maxConnections: 1, stream }))
+
+      const passwords = [secret, Redacted.make("wrong")]
+      const dynamic = yield* PgPool.make({
+        username: "test",
+        password: Effect.sync(() => passwords.shift()!),
+        maxConnections: 2,
+        stream
+      })
+      yield* dynamic.get
+      yield* authFails(dynamic)
+    })))
 })

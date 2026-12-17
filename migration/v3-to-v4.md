@@ -4,7 +4,7 @@
 
 Base: `cab7f2e3493e4a3dceda27cb1b6d28c4599cb939` (`cab7f2e3493e4a3dceda27cb1b6d28c4599cb939`)
 
-Head: `3d13d1e84a933bfd4b90952ad9a221728326e923` (`3d13d1e84a933bfd4b90952ad9a221728326e923`)
+Head: `0029d511f3135e7c5f35d574de0b8efd325fcb48` (`0029d511f3135e7c5f35d574de0b8efd325fcb48`)
 
 This file is generated from the API diff and `migration/annotations/*.yaml`.
 
@@ -733,7 +733,6 @@ effect/rpc/Utils (barrel: effect/rpc)
 - `effect/StreamHaltStrategy`: No single module replacement; follow the curated per-API guidance below.
 - `effect/Streamable` -> `none`: Removed in v4 with no direct replacement. Instead of extending Streamable.Class, expose the underlying stream as a value (e.g. a property or method built with Stream.suspend).
 - `effect/Subscribable`: No single module replacement; follow the curated per-API guidance below.
-- `effect/Supervisor`: No single module replacement; follow the curated per-API guidance below.
 - `effect/TArray`: No single module replacement; follow the curated per-API guidance below.
 - `effect/TDeferred` -> `effect/TxDeferred`
 - `effect/TMap` -> `effect/TxHashMap`
@@ -5137,7 +5136,7 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `McpServer.layerHttpRouter` -> `McpServer.layerHttp`: Renamed and consolidated. V4 layerHttp registers the Streamable HTTP endpoint in the unified HttpRouter; pass a non-empty protocols array of adapters, such as [McpProtocol.v2025\_06\_18], imported with McpProtocol from effect/ai, and registration layers as the registrations option.
 
-- `McpServer.layerStdio` -> `McpServer.layerStdio`: Moved to effect/ai/McpServer. Pass a non-empty protocols array of adapters, such as [McpProtocol.v2025\_06\_18], imported with McpProtocol from effect/ai, and registration layers as the registrations option.
+- `McpServer.layerStdio` -> `McpServer.layerStdio`: Moved to effect/ai/McpServer. Pass a non-empty protocols array of adapters, such as [McpProtocol.v2025\_06\_18], imported with McpProtocol from effect/ai, and registration layers as the registrations option. Stdin and stdout now come from the Stdio service, such as NodeStdio.layer, instead of options.
 
 - `McpServer.prompt` -> `McpServer.prompt`: Moved to effect/ai/McpServer. The layer now requires McpServer. Services read by prompt and completion handlers are request-level, provided with McpServer.middleware; read construction-time services in Layer.unwrap and close over them.
 
@@ -5291,6 +5290,8 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `Tool.getJsonSchemaFromSchemaAst` -> `Tool.getJsonSchemaFromSchema`: Renamed to accept a Schema.Constraint instead of a raw AST and now emits the v4 JSON Schema model. Wrap a raw AST with Schema.make first.
 
+- `Tool.make` -> `Tool.make`: Moved to effect/ai/Tool. `parameters` now takes a schema instead of a record of struct fields, so wrap v3 fields with `Schema.Struct`; `dependencies` take Context.Key values such as Context.Service classes.
+
 ### `@effect/ai/Toolkit`
 
 - `Toolkit.HandlersFrom` -> `Toolkit.HandlersFrom`: Moved to effect/ai/Toolkit. V4 handlers receive a HandlerContext argument and may fail with the declared failure, AiError, or AiErrorReason while requiring Tool.HandlerServices.
@@ -5425,6 +5426,8 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `CliApp.CliApp.ConstructorArgs` -> `none`: Build the command with Command.make and withDescription, then pass version to Command.run; the old app constructor shape was removed.
 
+- `CliApp.CliApp.Environment` -> `Command.Environment`: Adds ChildProcessSpawner and Stdio to FileSystem, Path and Terminal; NodeServices.layer and BunServices.layer provide all five.
+
 - `CliApp.make` -> `Command.make`: Build the executable Command directly; there is no separate CliApp wrapper.
 
 - `CliApp.run` -> `Command.run`: The CliApp wrapper was removed. Attach the execute function with Command.withHandler, then run the Command with its version; v4 reads arguments through the CLI environment instead of accepting args and execute at this call.
@@ -5444,6 +5447,8 @@ effect/rpc/Utils (barrel: effect/rpc)
 - `CliConfig.normalizeCase` -> `none`: Case normalization is no longer configurable through CliConfig.
 
 ### `@effect/cli/Command`
+
+- `Command.Command` -> `Command.Command`: The type parameters are now `<Name, Input, ContextInput, E, R>` instead of `<Name, R, E, A>`. Yielding a parent command in a subcommand handler returns only the flags it shares through Command.withSharedFlags, not its full parsed input.
 
 - `Command.Command.Config`: TODO: needs guidance
 
@@ -5480,6 +5485,8 @@ effect/rpc/Utils (barrel: effect/rpc)
 - `Command.getZshCompletions` -> `Completions.generate`: Generation now returns one script string; normally use GlobalFlag.Completions through the runner.
 
 - `Command.make` -> `Command.make`: Use the redesigned constructor with one nested config object of Argument and Flag values.
+
+- `Command.prompt` -> `Command.make(name, {}, () => Effect.flatMap(prompt, handler))`: Removed. A v4 Prompt is an Effect, so run it in the handler of a command without flags or arguments, or use Flag.withFallbackPrompt to prompt only for a missing flag.
 
 - `Command.run` -> `Command.runWith`: Use runWith for the v3-style function that accepts an argv array; use run to read arguments from Stdio.
 
@@ -5525,6 +5532,8 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `CommandDescriptor.parse` -> `Command.runWith`: Parsing was folded into execution and no intermediate CommandDirective is returned.
 
+- `CommandDescriptor.prompt` -> `Command.make`: The descriptor-level prompt command was removed. A v4 Prompt is an Effect, so run it inside a Command.make handler, or use Flag.withFallbackPrompt.
+
 - `CommandDescriptor.withDescription` -> `Command.withDescription`: Use the retained behavior; v4 descriptions are strings.
 
 ### `@effect/cli/CommandDirective`
@@ -5548,6 +5557,8 @@ effect/rpc/Utils (barrel: effect/rpc)
 - `ConfigFile.ConfigErrorTypeId` -> `none`: ConfigProvider.SourceError has no public type-id export.
 
 - `ConfigFile.ConfigFileError` -> `ConfigProvider.SourceError`: Use the general source error when implementing a custom file-backed provider.
+
+- `ConfigFile.Kind` -> `none`: V4 has no format enum. Parse the file with JSON.parse or an effect/encoding parser such as Yaml, Toml or Ini, and pass the value to ConfigProvider.fromUnknown. Yaml.parse and Toml.parse return a Result, so unwrap it first, for example with Effect.fromResult.
 
 - `ConfigFile.layer` -> `ConfigProvider.layerAdd(customProviderEffect)`: Build the provider explicitly and add it as fallback to preserve the v3 composition order.
 
@@ -5807,7 +5818,7 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `ValidationError.UnclusteredFlag` -> `none`: The public cluster error was removed.
 
-- `ValidationError.ValidationError` -> `CliError.CliError`: The validation union was redesigned and renamed to CliError.
+- `ValidationError.ValidationError` -> `CliError.CliError`: The validation union was redesigned and renamed to CliError; parse and validation errors reported through CliError.ShowHelp now exit with code 2 instead of 1.
 
 - `ValidationError.ValidationError.Proto` -> `none`: V4 errors are schema-backed classes and expose no shared public prototype type.
 
@@ -5961,11 +5972,13 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 ### `@effect/cluster/MessageStorage`
 
-- `MessageStorage.Encoded` -> `effect/cluster/MessageStorage#Encoded`: Moved into core Effect; use the v4 Envelope.Encoded and Reply.Encoded aliases. Custom drivers now implement batched resetAddresses, and unprocessedMessages receives optional limit and address filters.
+- `MessageStorage.Encoded` -> `effect/cluster/MessageStorage#Encoded`: Moved into core Effect; use the v4 Envelope.Encoded and Reply.Encoded aliases. Custom drivers now implement batched resetAddresses and requestsForAddress, and unprocessedMessages receives optional limit and address filters.
 
-- `MessageStorage.make` -> `effect/cluster/MessageStorage#make`: Moved into core Effect. Context service projections now use the Service property instead of Type. Custom service implementations must also provide resetAddresses for batched mailbox resets.
+- `MessageStorage.make` -> `effect/cluster/MessageStorage#make`: Moved into core Effect. Context service projections now use the Service property instead of Type. Custom service implementations must also provide resetAddresses for batched mailbox resets and requestsForAddress, which returns every saved request for an address and RPC tag.
 
-- `MessageStorage.makeEncoded` -> `effect/cluster/MessageStorage#makeEncoded`: Moved into core Effect. Custom encoded drivers must replace resetAddress with resetAddresses and may use the new limit and addresses options passed to unprocessedMessages.
+- `MessageStorage.makeEncoded` -> `effect/cluster/MessageStorage#makeEncoded`: Moved into core Effect. Custom encoded drivers must replace resetAddress with resetAddresses, add requestsForAddress, and may use the new limit and addresses options passed to unprocessedMessages.
+
+- `MessageStorage.noop` -> `effect/cluster/MessageStorage#noop`: Moved into core Effect. It is typed as MessageStorage["Service"] instead of MessageStorage["Type"].
 
 ### `@effect/cluster/Reply`
 
@@ -6130,6 +6143,8 @@ effect/rpc/Utils (barrel: effect/rpc)
 - `EventLog.Handlers` -> `effect/eventlog/EventLog#Handlers`: Import Handlers from the v4 EventLog module; handlers now also receive storeId. Remote decode or handler failures leave the entire batch uncommitted and retry it after backoff instead of logging and committing past the failure. Replay handlers must tolerate repeated execution. Conflicts are stored entries with strictly greater ids, in id order; compacted replacements use their source entry as the conflict anchor.
 
 - `EventLog.HandlersTypeId` -> `effect/eventlog/EventLog#HandlersTypeId`: Import HandlersTypeId from the v4 EventLog module.
+
+- `EventLog.Registry` -> `effect/eventlog/EventLog#Registry`: Import Registry from the v4 EventLog module. add(handlers) became registerHandlerUnsafe({ event, handler }), handlers is a ReadonlyMap instead of an Effect of a record, and the static Registry.layer became EventLog.layerRegistry.
 
 - `EventLog.SchemaTypeId` -> `effect/eventlog/EventLog#SchemaTypeId`: Import SchemaTypeId from the v4 EventLog module.
 
@@ -6359,7 +6374,7 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 ### `@effect/opentelemetry/NodeSdk`
 
-- `NodeSdk.Configuration` -> `NodeSdk.Configuration`: The configuration interface remains; v4 adds metricTemporality and loggerMergeWithExisting options.
+- `NodeSdk.Configuration` -> `NodeSdk.Configuration`: Requires OpenTelemetry JS SDK 3.x. `tracerConfig` takes `TracerProviderOptions` from `@opentelemetry/sdk-trace`, which replaces `sdk-trace-base`, `sdk-trace-node` and `sdk-trace-web`. `loggerProviderConfig` takes `LoggerProviderOptions` from `@opentelemetry/sdk-logs`. V4 also adds `metricTemporality` and `loggerMergeWithExisting` options. Set samplers and span limits in `tracerConfig`; they are no longer read from `OTEL_*` environment variables.
 
 ### `@effect/opentelemetry/Otlp`
 
@@ -6411,7 +6426,7 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 ### `@effect/opentelemetry/WebSdk`
 
-- `WebSdk.Configuration` -> `WebSdk.Configuration`: The configuration interface remains; v4 adds metricTemporality and loggerMergeWithExisting options.
+- `WebSdk.Configuration` -> `WebSdk.Configuration`: Requires OpenTelemetry JS SDK 3.x. `tracerConfig` takes `TracerProviderOptions` from `@opentelemetry/sdk-trace`, which replaces `sdk-trace-base`, `sdk-trace-node` and `sdk-trace-web`. `loggerProviderConfig` takes `LoggerProviderOptions` from `@opentelemetry/sdk-logs`. V4 also adds `metricTemporality` and `loggerMergeWithExisting` options.
 
 ### `@effect/platform-browser/BrowserHttpClient`
 
@@ -6685,6 +6700,8 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `Undici.Response` -> `undici.Response`: Import Undici's named Response directly; clone is a method and Response.redirect status is optional in Undici 8.
 
+- `Undici.RetryHandler` -> `Undici.RetryHandler`: Still re-exported with the same constructor. Undici 8 adds the retryOptions.resume flag and retries QUERY requests by default.
+
 - `Undici.SpecIterable` -> `undici.SpecIterable`: Import the upstream type directly; its iterator returns SpecIterableIterator in Undici 8.
 
 - `Undici.SpecIterableIterator` -> `undici.SpecIterableIterator`: Import the upstream type directly; it extends SpecIteratorObject and includes iterator-helper methods in Undici 8.
@@ -6741,6 +6758,8 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `Command.lines` -> `ChildProcessSpawner.ChildProcessSpawner.lines`: Output collection moved onto the ChildProcessSpawner service.
 
+- `Command.make` -> `ChildProcess.make`: Pass arguments as an array with ChildProcess.make(command, args, options) instead of as rest parameters, or use the tagged template form.
+
 - `Command.runInShell` -> `ChildProcess.CommandOptions["shell"]`: Set shell when calling ChildProcess.make; there is no post-construction shell combinator. With shell set, the command string is the whole script: extra arguments fail with BadArgument and templates cannot interpolate ${} values, so build the script with CommandLine.join or CommandLine.quote.
 
 - `Command.start` -> `ChildProcessSpawner.ChildProcessSpawner.spawn`: Use the spawner service, or yield the Effectable ChildProcess.Command directly, to obtain a ChildProcessHandle.
@@ -6769,13 +6788,17 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `CommandExecutor.ProcessTypeId` -> `none`: The ChildProcessHandle marker is internal in v4; use the ChildProcessHandle interface.
 
+- `CommandExecutor.Signal` -> `ChildProcess.Signal`: Import `ChildProcess.Signal` from `effect/process/ChildProcess`. The union adds `SIGEMT`; include it in exhaustive switches and lookup tables.
+
 - `CommandExecutor.TypeId` -> `none`: The Context.Service class replaces the public executor type-id alias.
 
-- `CommandExecutor.makeExecutor` -> `ChildProcessSpawner.make`: Use the renamed constructor; it derives output helpers from a spawn implementation.
+- `CommandExecutor.makeExecutor` -> `ChildProcessSpawner.make`: Use the renamed constructor; it derives output helpers from a spawn implementation. Build handles with ChildProcessSpawner.makeHandle, which requires exitStatus as well as exitCode.
 
 ### `@effect/platform/Cookies`
 
 - `Cookies.CookieTypeId` -> `Cookies.isCookie`: The cookie brand is private in v4; use the public refinement instead of reading the type-id symbol.
+
+- `Cookies.Cookies` -> `Cookies.Cookies`: `cookies` is now a `ReadonlyArray<Cookie>` instead of a record keyed by name. Cookies are identified by name, domain and path, so setting a cookie with the same name but a different domain or path keeps both. Use `Cookies.get` to look one up by name, or iterate the array.
 
 - `Cookies.CookiesError` -> `Cookies.CookiesError`: The error tag is CookiesError rather than CookieError. Update catchTag calls and \_tag comparisons; validation details are in the reason field.
 
@@ -6795,7 +6818,7 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `Error.PlatformError` -> `PlatformError.PlatformError`: The module moved to effect/PlatformError and PlatformError became a wrapper class around BadArgument or SystemError.
 
-- `Error.SystemErrorReason` -> `PlatformError.SystemErrorTag`: The normalized system-error reason union was renamed.
+- `Error.SystemErrorReason` -> `PlatformError.SystemErrorTag`: The normalized system-error reason union was renamed. It adds `DirectoryNotEmpty`, which FileSystem.remove reports for a non-empty directory; include it in exhaustive switches.
 
 - `Error.TypeId` -> `none`: The PlatformError runtime marker is internal in v4; use the PlatformError class/tag.
 
@@ -7026,6 +7049,8 @@ effect/rpc/Utils (barrel: effect/rpc)
 - `HttpApiError.HttpApiDecodeError` -> `effect/http-api/HttpApiError#HttpApiSchemaError`: Validation now stores kind and a SchemaError cause and is a defect unless transformed by schema-error middleware.
 
 - `HttpApiError.Issue` -> `effect/SchemaIssue#Issue`: Structured failures now live at HttpApiSchemaError.cause.issue; format them explicitly when a flat external list is needed.
+
+- `HttpApiError.NotFound` -> `effect/http-api/HttpApiError#NotFoundNoContent`: Use NotFoundNoContent to preserve the empty 404 wire schema; NotFound now has a JSON-tagged body.
 
 - `HttpApiError.TypeId` -> `effect/http-api/HttpApiError#HttpApiSchemaErrorTypeId`: The old module symbol is gone; prefer HttpApiSchemaError.is for runtime narrowing.
 
@@ -7359,6 +7384,8 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `HttpLayerRouter.PathInput` -> `HttpRouter.PathInput`: Moved to the consolidated v4 router.
 
+- `HttpLayerRouter.Provided` -> `HttpRouter.Provided`: Moved with the layer-oriented router into the consolidated HttpRouter module.
+
 - `HttpLayerRouter.Request.From` -> `HttpRouter.Request.From`: Moved with the layer-oriented router into the consolidated HttpRouter module.
 
 - `HttpLayerRouter.Request.Only` -> `HttpRouter.Request.Only`: Moved with the layer-oriented router into the consolidated HttpRouter module.
@@ -7447,7 +7474,11 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `HttpRouter.HttpRouter.DefaultServices` -> `none`: The custom tagged-router default-service bundle was removed.
 
+- `HttpRouter.HttpRouter.Provided` -> `HttpRouter.Provided`: Now a top-level type with the same services: HttpServerRequest, Scope, ParsedSearchParams and RouteContext.
+
 - `HttpRouter.HttpRouter.Service` -> `HttpRouter.HttpRouter`: Use the consolidated router service interface.
+
+- `HttpRouter.Route.Handler` -> `Effect.Effect`: Spell the handler Effect directly. V4 route handlers must produce an HttpServerResponse rather than any Respondable, and can use the HttpRouter.Provided services.
 
 - `HttpRouter.Route.Middleware` -> `Effect.Effect`: Spell the route response Effect directly, or use HttpRouter.middleware for transforms.
 
@@ -7581,7 +7612,11 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `HttpServerResponse.fileWeb` -> `HttpServerResponse.fileWeb`: Web File offset, bytesToRead, and chunkSize options use number, unlike path-backed ByteSize.Input ranges.
 
+- `HttpServerResponse.fromWeb` -> `HttpServerResponse.fromWeb`: Retained; Set-Cookie headers become Cookies and Web bodies become stream bodies by default. Pass `{ raw: true }` to forward the ReadableStream unchanged.
+
 - `HttpServerResponse.isServerResponse` -> `HttpServerResponse.isHttpServerResponse`: Renamed.
+
+- `HttpServerResponse.redirect` -> `HttpServerResponse.redirect`: Retained, but its options no longer accept contentType because a redirect has no body.
 
 - `HttpServerResponse.setCookie` -> `HttpServerResponse.setCookie`: Retained as the safe effectful cookie setter.
 
@@ -7869,6 +7904,8 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `Worker.BackingWorker` -> `Worker.Worker`: The low-level backing worker became the primary Worker interface with send and run operations.
 
+- `Worker.BackingWorker.Message` -> `Worker.PlatformMessage`: The ready/data tuple is now PlatformMessage with an unknown payload, and only platform run functions passed to Worker.makeUnsafe see it. Worker.run handlers receive the payload directly and can react to readiness with the onSpawn option.
+
 - `Worker.PlatformWorker` -> `Worker.WorkerPlatform`: The platform service was renamed and is now a Context.Service class.
 
 - `Worker.PlatformWorkerTypeId` -> `none`: The Context.Service class replaces the public platform-worker type-id alias.
@@ -7976,6 +8013,8 @@ effect/rpc/Utils (barrel: effect/rpc)
 - `Rpc.ErrorSchema` -> `effect/rpc/Rpc#ErrorSchema`: Retained; middleware errors now come from each service's error metadata.
 
 - `Rpc.Handler` -> `effect/rpc/Rpc#Handler`: Retained; handler metadata now supplies ServerClient, RequestId, headers, and the concrete RPC.
+
+- `Rpc.IsStream` -> `effect/rpc/Rpc#IsStream`: Retained; it matches the v4 Rpc type, which has an extra Requires type parameter.
 
 - `Rpc.Middleware` -> `effect/rpc/Rpc#Middleware`: Retained and extracts Context.Service identifiers from the attached middleware services.
 
@@ -8119,6 +8158,10 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `RpcServer.layerProtocolHttpRouter` -> `effect/rpc/RpcServer#layerProtocolHttp`: The separate layer-router variant was unified with layerProtocolHttp.
 
+- `RpcServer.layerProtocolSocketServer` -> `RpcServer.layerProtocolSocketServer`: Now a function: call it with no arguments, or pass `{ idleTimeout }`.
+
+- `RpcServer.layerProtocolStdio` -> `RpcServer.layerProtocolStdio`: Stdin and stdout now come from the Stdio service, such as NodeStdio.layer, instead of options. Call it with no arguments, or pass onStdinEnd.
+
 - `RpcServer.layerProtocolWebsocketRouter` -> `effect/rpc/RpcServer#layerProtocolWebsocket`: Renamed after the HTTP router services were unified.
 
 - `RpcServer.make` -> `effect/rpc/RpcServer#make`: Retained; schema encoding services are now explicit server requirements.
@@ -8127,11 +8170,15 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `RpcServer.makeProtocolHttpRouter` -> `effect/rpc/RpcServer#makeProtocolHttp`: The separate router constructor was unified with makeProtocolHttp.
 
+- `RpcServer.makeProtocolSocketServer` -> `RpcServer.makeProtocolSocketServer`: Now a function: call it with no arguments, or pass `{ idleTimeout }`.
+
+- `RpcServer.makeProtocolStdio` -> `RpcServer.makeProtocolStdio`: Stdin and stdout now come from the Stdio service, such as NodeStdio.layer, instead of options. Call it with no arguments, or pass onStdinEnd.
+
 - `RpcServer.makeProtocolWebsocketRouter` -> `effect/rpc/RpcServer#makeProtocolWebsocket`: Renamed after the HTTP router services were unified.
 
 - `RpcServer.makeProtocolWithHttpApp` -> `effect/rpc/RpcServer#makeProtocolWithHttpEffect`: HttpApp became HttpEffect; the result contains protocol and httpEffect.
 
-- `RpcServer.makeProtocolWithHttpAppWebsocket` -> `effect/rpc/RpcServer#makeProtocolWithHttpEffectWebsocket`: HttpApp became HttpEffect; the result contains the WebSocket protocol and upgrade effect.
+- `RpcServer.makeProtocolWithHttpAppWebsocket` -> `effect/rpc/RpcServer#makeProtocolWithHttpEffectWebsocket`: HttpApp became HttpEffect, and it is now a function: call it with no arguments, or pass `{ idleTimeout }`. The result contains the WebSocket protocol and upgrade effect.
 
 - `RpcServer.toHttpApp` -> `effect/rpc/RpcServer#toHttpEffect`: Renamed for the v4 HTTP effect model; it starts the RPC server and returns the request effect.
 
@@ -8231,7 +8278,7 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `PgClient.PgClient` -> `@effect/sql-pg/PgClient#PgClient`: Retained; the service value is now a Context.Service. The listen method returns a scoped Effect acquiring a Queue.Dequeue\<PgConnection.Notification, SqlError\>; consume it with Queue operations or Stream.fromQueue and read each notification's payload. Connection failures after registration fail the queue with the original SqlError; scope closure interrupts consumers. The PgClient interface no longer extends SqlClient.SqlClient. Yielding the service still gives PgClient & SqlClient, but an effect that requires PgClient no longer type-checks against a SqlClient requirement annotation, and a SqlClient-only layer no longer satisfies PgClient. Annotate a layer chosen between drivers as Layer.Layer\<SqlClient.SqlClient, E\>.
 
-- `PgClient.PgClientConfig` -> `@effect/sql-pg/PgClient#PgClientConfig / PgPoolConfig`: Use PgClientConfig for base settings and PgPoolConfig for make/layer; pool sizing, idle timeout, and connection TTL moved to PgPoolConfig. v3 connectTimeout also bounded waits for a free pooled connection through node-pg; v4 connectTimeout covers only opening a connection, so set acquireTimeout to fail with ConnectionError when the pool stays exhausted. The types option takes a PgTypes.Registry rather than node-pg custom types. Timestamp and timestamptz results (including array elements) are Date values with millisecond precision; infinity, -infinity, and out-of-range values become invalid Dates. Numeric readers can use getTime() or register numeric codecs. Date parameters bind as timestamptz; use PgTypes.timestamp(value) to preserve UTC fields when writing a timestamp column instead of applying the session TimeZone.
+- `PgClient.PgClientConfig` -> `@effect/sql-pg/PgClient#PgClientConfig / PgPoolConfig`: Use PgClientConfig for base settings and PgPoolConfig for make/layer; pool sizing, idle timeout, and connection TTL moved to PgPoolConfig. v3 connectTimeout also bounded waits for a free pooled connection through node-pg; v4 connectTimeout covers only opening a connection, so set acquireTimeout to fail with ConnectionError when the pool stays exhausted. The types option takes a PgTypes.Registry rather than node-pg custom types. Timestamp and timestamptz results (including array elements) are Date values with millisecond precision; infinity, -infinity, and out-of-range values become invalid Dates. Numeric readers can use getTime() or register numeric codecs. Date parameters bind as timestamptz; use PgTypes.timestamp(value) to preserve UTC fields when writing a timestamp column instead of applying the session TimeZone. Built-in range and multirange results (and arrays of both) are PgTypes.Range values and arrays of them where v3 returned text; cast to ::text if you need the server's text formatting.
 
 - `PgClient.PgClientFromPoolOptions` -> `none`: The node-pg Pool wrapper options were removed with fromPool. Use PgClient.PgPoolConfig with PgClient.make or PgClient.layer.
 
@@ -8300,6 +8347,8 @@ effect/rpc/Utils (barrel: effect/rpc)
 - `Model.Date` -> `effect/schema/Model#Date`: Moved; still serializes DateTime.Utc as a YYYY-MM-DD string.
 
 - `Model.DateTimeFromDate` -> `effect/Schema#DateTimeUtcFromDate`: Moved to core Schema and retains Date to DateTime.Utc conversion.
+
+- `Model.Field` -> `effect/schema/Model#Field`: Moved with the model variant helpers; the variant keys are unchanged.
 
 - `Model.Generated` -> `effect/schema/Model#GeneratedByDb`: Renamed and now read-only, with select and json variants only. Use Model.Field with select, update, and json to preserve writable v3 behavior.
 
@@ -8378,6 +8427,8 @@ effect/rpc/Utils (barrel: effect/rpc)
 - `Statement.Fragment` -> `effect/sql/Statement#Fragment`: Moved with the same segments field, but the brand key is now Statement.FragmentTypeId and its value is the symbol itself rather than a function. Build fragments with the sql template or Statement.fragment and check them with Statement.isFragment; sql interpolation binds unbranded objects as parameters.
 
 - `Statement.FragmentId` -> `effect/sql/Statement#FragmentTypeId`: Renamed to FragmentTypeId, now with a different Symbol.for key. Fragment values store the symbol itself under this key instead of a function; prefer Statement.isFragment for runtime checks.
+
+- `Statement.Segment` -> `effect/sql/Statement#Segment`: Moved with the same segment kinds; the Custom member is now Custom\<any, any, any, any\> instead of Custom with its default type parameters.
 
 - `Statement.Statement` -> `effect/sql/Statement#Statement`: Moved; the nested Transformer type is now top-level and its callback receives Fiber.Fiber rather than FiberRefs.FiberRefs.
 
@@ -8989,6 +9040,8 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `Activity.raceAll` -> `effect/workflow/Activity#raceAll`: Moved into core Effect with the same named durable race behavior.
 
+- `Activity.retry` -> `effect/workflow/Activity#retry`: Moved into core Effect and updated to v4 Effect.retry option types. Passing a schedule makes the retry durable: delays use DurableClock.sleep, and a name is required unless the effect is a bare Activity.
+
 ### `@effect/workflow/DurableClock`
 
 - `DurableClock.TypeId` -> `none`: The durable-clock marker is private in v4. Use DurableClock values structurally.
@@ -9222,6 +9275,8 @@ Arbitrary.schema(schema)
 - `Brand.all` -> `Brand.all`: Still exported; combines multiple brand constructors and checks.
 
 - `Brand.error` -> `Brand.make`: Return a string or Schema filter issue directly from a Brand.make validator.
+
+- `Brand.errors` -> `Brand.make`: Return an array of strings or Schema filter issues from a Brand.make validator; they are combined into one BrandError.
 
 - `Brand.nominal` -> `Brand.nominal`: Still exported; the constructor's either method is now result.
 
@@ -10439,7 +10494,7 @@ Arbitrary.schema(schema)
 
 - `Effect.summarized` -> `Effect.gen`: Run the summary Effect before and after the target Effect and combine the two measurements explicitly. Adapt arguments and imports to the v4 API.
 
-- `Effect.supervised` -> `FiberSet`: Track explicitly forked Fibers in a scoped `FiberSet` instead of installing a runtime Supervisor. Adapt arguments and imports to the v4 API.
+- `Effect.supervised` -> `Effect.withSupervisor`: `Effect.withSupervisor` adds a Supervisor for an effect, but now runs the effect in a new child fiber and joins it, so the effect's own fiber is observed too. To track fibers you fork yourself, use a scoped `FiberSet`.
 
 - `Effect.tagMetrics` -> `Metric.withAttributes`: Convert key/value tags to metric attributes. Adapt arguments and imports to the v4 API.
 
@@ -10713,7 +10768,7 @@ Arbitrary.schema(schema)
 
 - `Equivalence.string` -> `Equivalence.String`: Capitalized instance name; case-sensitive strict equality is unchanged.
 
-- `Equivalence.struct` -> `Equivalence.Struct`: Capitalized constructor name. V4 also compares configured symbol and non-enumerable keys via Reflect.ownKeys.
+- `Equivalence.struct` -> `Equivalence.Struct`: Capitalized constructor name. V4 also compares own enumerable symbol fields.
 
 - `Equivalence.symbol` -> `Equivalence.strictEqual<symbol>()`: There is no Symbol instance export; strictEqual preserves the v3 symbol comparison.
 
@@ -10825,7 +10880,7 @@ Arbitrary.schema(schema)
 
 - `FastCheck.CloneValue`: TODO: needs guidance
 
-- `FastCheck.Command`: TODO: needs guidance
+- `FastCheck.Command` -> `FastCheck.Command`: Depend on fast-check and import it directly. The API is unchanged.
 
 - `FastCheck.CommandsContraints`: TODO: needs guidance
 
@@ -11417,7 +11472,7 @@ FastCheck.uuid({ version: 4 })
 
 - `Fiber.done` -> `Effect.runFork`: Exit is an Effect in v4, so pass the Exit to Effect.runFork when a completed Fiber handle is required.
 
-- `Fiber.dumpAll` -> `none`: Fiber dump and global diagnostic APIs were removed; retain explicit fibers and inspect id and pollUnsafe where needed.
+- `Fiber.dumpAll` -> `none`: Fiber dumps were removed. Read `id` and `pollUnsafe()` on fiber handles you keep, including finished ones. For live wait diagnostics, install the experimental `FiberDiagnostics` Supervisor before starting the work and call `FiberDiagnostics.snapshot`; it lists only live fibers.
 
 - `Fiber.fail` -> `Effect.runFork(Effect.fail(error))`: Synthetic Fiber constructors were removed; run the corresponding Effect when a Fiber handle is required.
 
@@ -11457,7 +11512,7 @@ FastCheck.uuid({ version: 4 })
 
 - `Fiber.pretty` -> `none`: Runtime fiber pretty-printing was removed; format the public id and polled Exit explicitly.
 
-- `Fiber.roots` -> `none`: The runtime no longer exposes a global root-fiber registry; track application fibers explicitly.
+- `Fiber.roots` -> `none`: The runtime no longer exposes a global root-fiber registry; track application fibers explicitly, or install a `Supervisor.Supervisor` at the runtime with `Supervisor.layer` to discover them.
 
 - `Fiber.scoped` -> `Fiber.runIn`: Register the Fiber in an explicit Scope with Fiber.runIn; acquire the current Scope when migrating the old effectful form.
 
@@ -11465,7 +11520,7 @@ FastCheck.uuid({ version: 4 })
 
 - `Fiber.succeed` -> `Effect.runFork(Effect.succeed(value))`: Synthetic Fiber constructors were removed; run the corresponding Effect when a Fiber handle is required.
 
-- `Fiber.unsafeRoots` -> `none`: The runtime no longer exposes a global root-fiber registry; track application fibers explicitly.
+- `Fiber.unsafeRoots` -> `none`: The runtime no longer exposes a global root-fiber registry; track application fibers explicitly, or install a `Supervisor.Supervisor` at the runtime with `Supervisor.layer` to discover them.
 
 - `Fiber.void` -> `Effect.runFork(Effect.void)`: Synthetic Fiber constants were removed; run Effect.void when a completed Fiber\<void\> is required.
 
@@ -11587,7 +11642,7 @@ FastCheck.uuid({ version: 4 })
 
 - `FiberRef.currentSchedulingPriority` -> `none`: The ambient scheduling-priority FiberRef was removed; use explicit scheduler operations where priority is needed.
 
-- `FiberRef.currentSupervisor` -> `none`: The Supervisor and ambient supervisor FiberRef APIs were removed; track fibers explicitly with FiberSet or FiberMap.
+- `FiberRef.currentSupervisor` -> `Supervisor.Supervisor`: `Supervisor.Supervisor` is the reference. A fiber reads it once, when it is created; providing it directly replaces the Supervisor in place, while `Supervisor.layer` and `Effect.withSupervisor` add to it.
 
 - `FiberRef.currentTracerEnabled` -> `References.TracerEnabled`: Built-in FiberRefs are now Context.Reference values; yield the reference or provide it with Effect.provideService.
 
@@ -11633,7 +11688,7 @@ FastCheck.uuid({ version: 4 })
 
 - `FiberRef.unsafeMakePatch` -> `Context.Reference`: Define a normal Context.Reference; custom Differ, fork patches, and join behavior are not supported in v4.
 
-- `FiberRef.unsafeMakeSupervisor` -> `none`: Supervisor and FiberRef were removed; track managed fibers explicitly with FiberSet or FiberMap.
+- `FiberRef.unsafeMakeSupervisor` -> `none`: FiberRef was removed, and fibers only report to the `Supervisor.Supervisor` reference; see `FiberRef.currentSupervisor`.
 
 - `FiberRef.update` -> `Ref.update`: Use Ref for mutable state; for fiber-local configuration compute a value and scope it with Effect.provideService.
 
@@ -11680,6 +11735,8 @@ FastCheck.uuid({ version: 4 })
 - `FiberRefsPatch.Empty` -> `Context.Context<never>`: The empty patch model was removed; an empty Context represents no overrides.
 
 - `FiberRefsPatch.FiberRefsPatch` -> `none`: The patch data type was removed with FiberRefs; construct or merge Context values directly.
+
+- `FiberRefsPatch.Update` -> `Context.add`: FiberRefsPatch was removed; compute the new value and set it with Context.add.
 
 - `FiberRefsPatch.combine` -> `Context.merge`: FiberRefsPatch was removed; merge the resulting Context values instead of combining patches.
 
@@ -13242,7 +13299,7 @@ Effect.forEach(items, handle, { concurrency: 10 })
 
 - `Order.string` -> `Order.String`: Capitalized instance name; case-sensitive JavaScript lexicographic ordering is unchanged.
 
-- `Order.struct` -> `Order.Struct`: Capitalized constructor name; field-order tie-breaking is unchanged.
+- `Order.struct` -> `Order.Struct`: Capitalized constructor name; field-order tie-breaking is unchanged. V4 also compares own enumerable symbol fields, after string fields.
 
 - `Order.tuple` -> `Order.Tuple([orderA, orderB, ...])`: Capitalized constructor now takes one comparator array instead of rest arguments and evaluates every configured position.
 
@@ -13518,7 +13575,7 @@ Schema.decodeSync(Schema.toType(schema))
 
 - `Predicate.some` -> `Predicate.some`: Retained with the same OR semantics, short-circuiting, and false result for an empty collection.
 
-- `Predicate.struct` -> `Predicate.Struct`: Capitalized constructor name; field checks and refinement-aware typing are retained.
+- `Predicate.struct` -> `Predicate.Struct`: Capitalized constructor name; field checks and refinement-aware typing are retained. V4 also checks own enumerable symbol fields.
 
 - `Predicate.tuple` -> `Predicate.Tuple([p1, p2, ...])`: Capitalized constructor now takes one predicate array instead of rest arguments and checks missing positions as undefined.
 
@@ -15760,6 +15817,8 @@ Effect.map(self, Boolean.not)
 
 - `Secret.unsafeWipe` -> `Redacted.wipeUnsafe`: Redacted.wipeUnsafe removes the registry entry but, unlike v3 Secret, cannot zero a retained mutable byte array; zero external buffers separately when required.
 
+- `Secret.value` -> `Redacted.value`: Secret was removed; read the string from the Redacted\<string\> that replaces it.
+
 ### `effect/SingleProducerAsyncInput`
 
 - `SingleProducerAsyncInput.AsyncInputConsumer` -> `Queue.Dequeue`: Use v4 Queue producer and consumer views and bridge to Channel with Channel.fromQueue, Channel.callback, or Channel.fromPull. Queue.make({ capacity: 0 }) is the closest rendezvous backpressure but is not one-for-one.
@@ -16469,23 +16528,25 @@ switch (strategy) {
 
 ### `effect/Supervisor`
 
-- `Supervisor.AbstractSupervisor` -> `none`: The ambient Supervisor abstraction and runtime event hooks were removed.
+- `Supervisor.AbstractSupervisor` -> `Supervisor.Supervisor`: Implement the `Supervisor.Supervisor` interface with an object literal or a class; there is no abstract base class.
 
-- `Supervisor.Supervisor` -> `none`: Ambient fiber supervision was removed; use structured concurrency or explicit FiberSet and FiberMap tracking.
+- `Supervisor.Supervisor` -> `Supervisor.Supervisor`: Now a plain interface with four required methods, `onStart`, `onEnd`, `onBlock` and `onUnblock`, and no `value`. Use `Supervisor.combine` instead of `zip`. `onSuspend`/`onResume` became `onBlock`/`onUnblock`, which fire only when a fiber waits, never when it yields. The hooks run synchronously and must not run Effects. There is no `onEffect`: use `Tracer.context` for per-operation interposition. `Supervisor.Supervisor` is also the reference that installs one.
 
-- `Supervisor.Supervisor.Variance` -> `none`: The Supervisor abstraction and its variance marker were removed.
+- `Supervisor.Supervisor.Variance` -> `none`: `Supervisor.Supervisor` has no type parameter, so there is no variance marker.
 
-- `Supervisor.SupervisorTypeId` -> `none`: The Supervisor abstraction and its type identifier were removed.
+- `Supervisor.SupervisorTypeId` -> `none`: There is no type identifier: any object with the four hooks is a `Supervisor.Supervisor`.
 
-- `Supervisor.addSupervisor` -> `none`: Layer-installed ambient supervision was removed; use structured concurrency and explicit FiberSet or FiberMap tracking.
+- `Supervisor.addSupervisor` -> `Supervisor.layer`: `Supervisor.layer` adds a Supervisor to the one in place, as `addSupervisor` did. Under a built `ManagedRuntime` it observes the root fibers; under `Layer.launch` or a platform `runMain` only forks, so use `Effect.withSupervisor` around `main`.
 
-- `Supervisor.fibersIn` -> `FiberSet`: Use a scoped FiberSet and explicitly run or add fibers; it does not ambiently observe every descendant.
+- `Supervisor.fibersIn` -> `FiberSet`: Use a scoped FiberSet and explicitly run or add fibers. To observe every descendant instead, install a `Supervisor.Supervisor` and keep a set in `onStart`/`onEnd`.
 
-- `Supervisor.fromEffect` -> `none`: The Supervisor abstraction and its effect-valued observation hook were removed.
+- `Supervisor.fromEffect` -> `none`: A Supervisor no longer has a `value`; use the Effect directly where you read `value`.
 
-- `Supervisor.none` -> `none`: The Supervisor abstraction was removed; normal structured concurrency needs no no-op supervisor.
+- `Supervisor.none` -> `undefined`: There is no no-op Supervisor: `undefined` means none. Provide `undefined` to `Supervisor.Supervisor` to opt a region's forks out.
 
-- `Supervisor.unsafeTrack` -> `FiberSet`: Use scoped FiberSet.make and explicitly run or add fibers; there is no unsafe unscoped ambient tracker.
+- `Supervisor.track` -> `FiberDiagnostics.make`: Read the experimental `FiberDiagnostics` Supervisor with `FiberDiagnostics.snapshot`; it holds live fibers until they end. Use `FiberSet` for fibers you fork yourself.
+
+- `Supervisor.unsafeTrack` -> `FiberDiagnostics.makeUnsafe`: Read the experimental `FiberDiagnostics` Supervisor with `FiberDiagnostics.snapshotUnsafe`; it holds live fibers until they end. Use `FiberSet` for fibers you fork yourself.
 
 ### `effect/Symbol`
 

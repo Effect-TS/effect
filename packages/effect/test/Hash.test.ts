@@ -1,5 +1,6 @@
-import { assert, describe, it } from "@effect/vitest"
+import { assert, describe, it, vi } from "@effect/vitest"
 import { Chunk, Equal, Graph, Hash, HashMap, HashSet, Trie } from "effect"
+import { Window } from "happy-dom"
 
 const range = (length: number): ReadonlyArray<number> => Array.from({ length }, (_, index) => index)
 
@@ -255,6 +256,45 @@ describe("Hash", () => {
         assert.strictEqual(mutable[Hash.symbol](), Hash.hash(HashMap.fromIterable(mutable)))
       })
     })
+  })
+
+  it("hashes DOM nodes and ranges by reference unless they implement Hash", async () => {
+    const window = new Window()
+    try {
+      const node = window.document.createElement("div")
+      const range = window.document.createRange()
+      const detached = window.document.implementation.createHTMLDocument().createElement("div")
+      const random = vi.spyOn(Math, "random").mockReturnValue(0)
+      try {
+        assert.strictEqual(Hash.hash(node), Hash.random(node))
+        assert.strictEqual(Hash.hash(range), Hash.random(range))
+        assert.strictEqual(Hash.hash(detached), Hash.random(detached))
+        assert.strictEqual(Hash.hash({ node }), Hash.hash({ node }))
+      } finally {
+        random.mockRestore()
+      }
+      class Bookmark {
+        constructor(readonly startContainer: unknown, readonly offset: number) {}
+      }
+      class SelectionSnapshot {
+        #tag = "SelectionSnapshot"
+        constructor(readonly _start: unknown, readonly endContainer: unknown, readonly collapsed: boolean) {}
+        get startContainer() {
+          return this._start
+        }
+        get [Symbol.toStringTag]() {
+          return this.#tag
+        }
+      }
+      const bookmark = new Bookmark(node, 0)
+      assert.strictEqual(Hash.hash(bookmark), Hash.structure(bookmark))
+      const snapshot = new SelectionSnapshot(node, node, true)
+      assert.strictEqual(Hash.hash(snapshot), Hash.structure(snapshot))
+      const custom = Object.assign(window.document.createElement("div"), { [Hash.symbol]: () => 42 })
+      assert.strictEqual(Hash.hash(custom), 42)
+    } finally {
+      await window.happyDOM.close()
+    }
   })
 
   describe("Error objects", () => {

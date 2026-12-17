@@ -1,8 +1,18 @@
-import { assert, describe, it, vi } from "@effect/vitest"
-import { Effect, Exit } from "effect"
+import { afterEach, assert, describe, it, vi } from "@effect/vitest"
+import { Context, Effect, Exit } from "effect"
 import * as Scheduler from "effect/Scheduler"
 
 describe("Scheduler", () => {
+  it("runFork runs on the default scheduler of the Scheduler reference", () => {
+    const fiber = Effect.runFork(Effect.withFiber((fiber) => Effect.succeed(fiber)))
+    const exit = fiber.pollUnsafe()
+    assert.isTrue(exit !== undefined && Exit.isSuccess(exit))
+    assert.strictEqual(fiber.cache.scheduler, Context.get(Context.empty(), Scheduler.Scheduler))
+    // Calling the default directly still makes a new scheduler
+    const fresh = Scheduler.Scheduler.defaultValue()
+    assert.instanceOf(fresh, Scheduler.MixedScheduler)
+    assert.notStrictEqual(fresh, fiber.cache.scheduler)
+  })
   it("runSyncExit does not create a dispatcher for synchronous effects", () => {
     const makeDispatcher = vi.spyOn(Scheduler.MixedScheduler.prototype, "makeDispatcher")
     const exit = Effect.runSyncExit(Effect.sync(() => 1))
@@ -190,4 +200,88 @@ describe("Scheduler", () => {
       setImmediate.mockRestore()
     }
   })
+
+  // The tests stub globals, so they cannot run concurrently
+  describe("without setImmediate (browsers)", { concurrent: false }, () => {
+    afterEach(() => {
+      vi.unstubAllGlobals()
+      vi.restoreAllMocks()
+    })
+
+    it("yields through scheduler.postTask and cancels a run made redundant by flush", () => {
+      const posted: Array<() => void> = []
+      vi.stubGlobal("scheduler", { postTask: (task: () => void) => posted.push(task) })
+      const dispatcher = new Browser.MixedScheduler().makeDispatcher()
+      let runs = 0
+      dispatcher.scheduleTask(() => runs++, 0)
+      dispatcher.flush()
+      posted[0]()
+      assert.strictEqual(runs, 1)
+    })
+
+    it("yields through MessageChannel in browsers without scheduler.postTask", () => {
+      const messages: Array<() => void> = []
+      vi.stubGlobal("scheduler", undefined)
+      vi.stubGlobal("onmessage", null)
+      vi.stubGlobal(
+        "MessageChannel",
+        class {
+          port1 = { onmessage: () => {} }
+          port2 = { postMessage: () => messages.push(() => this.port1.onmessage()) }
+        }
+      )
+      const dispatcher = new Browser.MixedScheduler().makeDispatcher()
+      const order: Array<string> = []
+      dispatcher.scheduleTask(() => order.push("a"), 0)
+      dispatcher.flush()
+      dispatcher.scheduleTask(() => order.push("b"), 0)
+      messages[0]()
+      assert.deepStrictEqual(order, ["a"])
+      messages[1]()
+      assert.deepStrictEqual(order, ["a", "b"])
+    })
+
+    // `undefined` removes the global (Bun defines `onmessage`, Cloudflare Workers do not)
+    it.each([
+      { scheduler: undefined, onmessage: undefined },
+      { scheduler: {}, onmessage: null, MessageChannel: undefined }
+    ])("falls back to a cancellable setTimeout (%o)", (globals) => {
+      for (const [name, value] of Object.entries(globals)) {
+        vi.stubGlobal(name, value)
+        if (value === undefined) delete (globalThis as any)[name]
+      }
+      const setTimeout = vi.spyOn(globalThis, "setTimeout")
+      const clearTimeout = vi.spyOn(globalThis, "clearTimeout")
+      const dispatcher = new Browser.MixedScheduler().makeDispatcher()
+      dispatcher.scheduleTask(() => {}, 0)
+      dispatcher.flush()
+      assert.strictEqual(setTimeout.mock.calls.length, 1)
+      assert.deepStrictEqual(clearTimeout.mock.calls, [[setTimeout.mock.results[0].value]])
+    })
+
+    it("rethrows a task error from a timer, so it is reported as uncaught", () => {
+      const posted: Array<() => void> = []
+      vi.stubGlobal("scheduler", { postTask: (task: () => void) => posted.push(task) })
+      const timers: Array<() => void> = []
+      vi.spyOn(globalThis, "setTimeout").mockImplementation(((f: () => void) => timers.push(f)) as any)
+      const error = new Error("boom")
+      new Browser.MixedScheduler().makeDispatcher().scheduleTask(() => {
+        throw error
+      }, 0)
+      posted[0]()
+      assert.throws(timers[0], "boom")
+    })
+  })
 })
+
+// The timer function is chosen when the module loads, so load a separate copy
+// of the module while setImmediate is missing.
+const Browser: typeof Scheduler = await (async () => {
+  const original = globalThis.setImmediate
+  ;(globalThis as any).setImmediate = undefined
+  try {
+    return await import("../src/Scheduler.ts?browser" as string)
+  } finally {
+    globalThis.setImmediate = original
+  }
+})()

@@ -64,6 +64,14 @@ const IdParams = Schema.Struct({
 const todoResponse = HttpServerResponse.schemaJson(Todo)
 
 describe("HttpServer", () => {
+  it.live("answers a POST before serving starts", () =>
+    Effect.gen(function*() {
+      const server = Http.createServer()
+      yield* Layer.build(NodeHttpServer.layer(() => server, { host: "127.0.0.1", port: 0 }))
+      const url = `http://127.0.0.1:${tcpPort(server)}/`
+      assert.strictEqual((yield* HttpClient.post(url)).status, 503)
+    }).pipe(Effect.timeout("2 seconds"), Effect.provide(FetchHttpClient.layer)))
+
   it.effect("layerTest binds to IPv4 loopback", () =>
     Effect.gen(function*() {
       const server = yield* HttpServer.HttpServer
@@ -966,6 +974,18 @@ describe("HttpServer", () => {
       expect((body as any).parent.value.spanId).toEqual(requestSpan.spanId)
     }).pipe(Effect.provide(NodeHttpServer.layerTest)))
 
+  it.effect("serves a raw fromWeb body", () =>
+    Effect.gen(function*() {
+      yield* HttpRouter.add(
+        "GET",
+        "/",
+        Effect.sync(() => HttpServerResponse.fromWeb(new Response("body"), { raw: true }))
+      ).pipe(HttpRouter.serve, Layer.build)
+      const client = yield* HttpClient.HttpClient
+      const text = yield* client.get("/").pipe(Effect.flatMap((r) => r.text))
+      assert.strictEqual(text, "body")
+    }).pipe(Effect.provide(NodeHttpServer.layerTest)))
+
   it.effect("html", () =>
     Effect.gen(function*() {
       yield* HttpRouter.addAll([
@@ -1085,7 +1105,12 @@ describe("HttpServer", () => {
       }) as Http.ServerResponse["end"]
 
       handler(
-        { method: "HEAD", url: "/", headers: {}, socket: {} } as Http.IncomingMessage,
+        Object.assign(new EventEmitter(), {
+          method: "HEAD",
+          url: "/",
+          headers: {},
+          socket: {}
+        }) as unknown as Http.IncomingMessage,
         nodeResponse
       )
       yield* completed.await
@@ -1134,6 +1159,42 @@ describe("HttpServer", () => {
       assert.strictEqual(res.status, 200)
     }))
 
+  it.live("keeps an error listener on the request after a streamed body is aborted", () =>
+    Effect.gen(function*() {
+      const server = Http.createServer()
+      const reading = yield* Latch.make()
+      const done = yield* Deferred.make<Http.IncomingMessage | Http2.Http2ServerRequest>()
+      yield* HttpRouter.add(
+        "POST",
+        "/",
+        Effect.gen(function*() {
+          const request = yield* HttpServerRequest.HttpServerRequest
+          const incoming = NodeHttpServerRequest.toIncomingMessage(request)
+          return yield* request.stream.pipe(
+            Stream.tap(() => reading.open),
+            Stream.runDrain,
+            Effect.as(HttpServerResponse.empty()),
+            Effect.onExit(() => Deferred.succeed(done, incoming))
+          )
+        })
+      ).pipe(
+        HttpRouter.serve,
+        Layer.provide(NodeHttpServer.layer(() => server, { port: 0 })),
+        Layer.build
+      )
+      const socket = Net.connect({ port: tcpPort(server), host: "127.0.0.1" }, () => {
+        socket.write("POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 1024\r\n\r\nhello")
+      })
+      socket.on("error", constVoid)
+      yield* Effect.addFinalizer(() => Effect.sync(() => socket.destroy()))
+      yield* reading.await
+      socket.destroy()
+      const incoming = yield* Deferred.await(done).pipe(Effect.timeout("2 seconds"))
+      assert.doesNotThrow(() => {
+        incoming.emit("error", new Error("aborted"))
+      })
+    }))
+
   it.effect("returns none when a late remoteAddress read finds no socket", () =>
     Effect.gen(function*() {
       const scope = yield* Effect.scope
@@ -1156,12 +1217,12 @@ describe("HttpServer", () => {
         completed.openUnsafe()
         return nodeResponse
       }) as Http.ServerResponse["end"]
-      const nodeRequest = {
+      const nodeRequest = Object.assign(new EventEmitter(), {
         method: "GET",
         url: "/",
         headers: {},
         socket: { remoteAddress: "127.0.0.1" }
-      } as unknown as Http.IncomingMessage
+      }) as unknown as Http.IncomingMessage
 
       handler(nodeRequest, nodeResponse)
       yield* completed.await
@@ -1199,7 +1260,12 @@ describe("HttpServer", () => {
       }) as Http.ServerResponse["end"]
 
       handler(
-        { method: "GET", url: "/", headers: {}, socket: {} } as Http.IncomingMessage,
+        Object.assign(new EventEmitter(), {
+          method: "GET",
+          url: "/",
+          headers: {},
+          socket: {}
+        }) as unknown as Http.IncomingMessage,
         nodeResponse
       )
       yield* completed.await
@@ -1237,7 +1303,12 @@ describe("HttpServer", () => {
       }) as Http.ServerResponse["end"]
 
       handler(
-        { method: "GET", url: "/", headers: {}, socket: {} } as Http.IncomingMessage,
+        Object.assign(new EventEmitter(), {
+          method: "GET",
+          url: "/",
+          headers: {},
+          socket: {}
+        }) as unknown as Http.IncomingMessage,
         nodeResponse
       )
       yield* writeObserved.await
@@ -1382,6 +1453,27 @@ describe("HttpServer", () => {
           assert.isTrue(body.destroyed)
         }).pipe(Effect.timeout("2 seconds"), Effect.provide(NodeHttpServer.layerTest))
     )
+
+    it.live("cancels a raw fromWeb body when the headers are rejected", () =>
+      Effect.gen(function*() {
+        const cancelled = yield* Deferred.make<void>()
+        const body = new ReadableStream({
+          cancel() {
+            Deferred.doneUnsafe(cancelled, Exit.void)
+          }
+        })
+        yield* HttpServer.serve(
+          Effect.succeed(
+            HttpServerResponse.fromWeb(new Response(body), { raw: true }).pipe(
+              HttpServerResponse.setHeader("x-invalid", "a\nb")
+            )
+          )
+        ).pipe(Layer.build)
+
+        const response = yield* HttpClient.get("/")
+        assert.strictEqual(response.status, 500)
+        yield* Deferred.await(cancelled)
+      }).pipe(Effect.timeout("2 seconds"), Effect.provide(NodeHttpServer.layerTest)))
   })
 
   it.live("answers keep-alive requests while graceful shutdown drains an existing connection", () => {
@@ -1454,8 +1546,15 @@ describe("HttpServer", () => {
     )
   })
 
-  it.live.each([false, true])("shuts down WebSockets (unresponsive: %s)", (unresponsive) =>
+  const shutdowns = [
+    { peer: "responsive", timeout: "10 seconds" },
+    { peer: "unresponsive", timeout: "250 millis" },
+    // Only the close timeout can end this shutdown within the 2 second join
+    { peer: "unresponsive", timeout: "10 seconds" }
+  ] as const
+  it.live.each(shutdowns)("shuts down $peer WebSockets ($timeout)", (options) =>
     Effect.gen(function*() {
+      const unresponsive = options.peer === "unresponsive"
       const server = Http.createServer()
       const scope = yield* Scope.make()
       yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
@@ -1470,10 +1569,7 @@ describe("HttpServer", () => {
         })
       ).pipe(
         (layer) => HttpRouter.serve(layer, { disableListenLog: true }),
-        Layer.provide(NodeHttpServer.layer(() => server, {
-          port: 0,
-          gracefulShutdownTimeout: unresponsive ? "250 millis" : "10 seconds"
-        })),
+        Layer.provide(NodeHttpServer.layer(() => server, { port: 0, gracefulShutdownTimeout: options.timeout })),
         Layer.buildWithScope(scope)
       )
       const client = yield* Effect.acquireRelease(

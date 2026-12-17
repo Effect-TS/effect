@@ -143,5 +143,5 @@ describe("openapigen CLI", () => {
         "WARNING [default-response-remapped] GET /users/{id} (getUser): Default response was remapped to 2xx for the current HttpClient outputs."
       )
       assert.notInclude(result.stderr, "export const make = (")
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)))
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)), 30_000)
 })

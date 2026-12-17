@@ -1222,7 +1222,9 @@ export interface HandlerResult<Tool extends Any> {
    */
   readonly encodedResult: unknown
   /**
-   * The output of the tool's `toModelOutput` mapping for a successful result.
+   * The model-facing output parts for a successful result, set by the handler
+   * via `HandlerContext.modelOutput` or produced by the tool's `toModelOutput`
+   * mapping.
    */
   readonly modelOutput?: ReadonlyArray<Prompt.ToolModelOutputPart> | undefined
   /**
@@ -2155,8 +2157,9 @@ export const Readonly = Context.Reference<boolean>("effect/ai/Tool/Readonly", {
  *
  * **Details**
  *
- * This is emitted as the MCP `destructiveHint`; unannotated tools default to
- * `true`, so annotate safe tools with `false`.
+ * This service defaults to `true`. MCP `tools/list` uses an explicit
+ * `Tool.Destructive` value for `destructiveHint`. When it is unset, the hint
+ * is `false` if `Tool.Readonly` is `true` and `true` otherwise.
  *
  * **Example** (Marking a tool as non-destructive)
  *

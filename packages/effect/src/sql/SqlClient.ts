@@ -184,6 +184,50 @@ export interface Base extends Constructor {
   readonly afterCommit: <R>(effect: Effect.Effect<void, never, R>) => Effect.Effect<void, never, R>
 
   /**
+   * Runs the statements in order on one connection and returns each
+   * statement's rows.
+   *
+   * **When to use**
+   *
+   * Use to run dependent statements together, such as setting
+   * transaction-local context with `set_config(..., true)` before a query.
+   *
+   * **Details**
+   *
+   * Each statement is compiled and transformed by the client that built it,
+   * and `Statement.CurrentTransformer` applies to each. The batch runs under
+   * one span, on the current transaction's connection if there is one. An
+   * empty batch returns `[]` without acquiring a connection.
+   *
+   * PostgreSQL and libSQL send the batch in one round trip and run it as one
+   * transaction outside `withTransaction`, so a failing statement keeps
+   * nothing. Other drivers run the statements one at a time; wrap the batch in
+   * `withTransaction` when it must be atomic.
+   *
+   * **Example** (Setting row-level security context for one query)
+   *
+   * ```ts
+   * import { Effect } from "effect"
+   * import { SqlClient } from "effect/sql"
+   *
+   * const items = (org: string) =>
+   *   Effect.gen(function*() {
+   *     const sql = yield* SqlClient.SqlClient
+   *     const [, rows] = yield* sql.batch([
+   *       sql`SELECT set_config('app.organization_id', ${org}, true)`,
+   *       sql`SELECT * FROM item`
+   *     ])
+   *     return rows
+   *   })
+   * ```
+   *
+   * @since 4.2.0
+   */
+  readonly batch: <const S extends ReadonlyArray<Statement.Statement<any>>>(
+    statements: S
+  ) => Effect.Effect<{ readonly [K in keyof S]: Effect.Success<S[K]> }, SqlError>
+
+  /**
    * Use the Reactivity service to create a reactive query.
    */
   readonly reactive: <A, E, R>(
@@ -291,7 +335,8 @@ export declare namespace SqlClient {
     readonly onCommitFailure?: ((conn: Connection.Connection) => Effect.Effect<void, SqlError>) | undefined
     /**
      * Reports whether a transaction is open. If false, rollback and savepoint
-     * cleanup are skipped.
+     * cleanup are skipped, and statements and nested transactions in the
+     * transaction fail instead of running outside it.
      */
     readonly isTransaction?: ((conn: Connection.Connection) => boolean) | undefined
     readonly savepoint?: ((name: string) => string) | undefined
@@ -326,11 +371,18 @@ const ATTR_DB_OPERATION_NAME = "db.operation.name"
  */
 export const make = Effect.fnUntraced(function*(options: SqlClient.MakeOptions) {
   const transactionService = options.transactionService ?? TransactionConnection(clientIdCounter++)
+  const isTransaction = options.isTransaction
+  const endedByDatabase = (conn: Connection.Connection) => isTransaction !== undefined && !isTransaction(conn)
+  // Check Effect's transaction lifetime before asking the driver: the connection may already be closed.
+  const transactionConnection = (transaction: TransactionConnection.Service) =>
+    hasEnded(afterCommitBuffers.get(transaction)) || endedByDatabase(transaction[0])
+      ? transactionEnded
+      : Effect.succeed(transaction[0])
   const getConnection = Effect.flatMap(
     Effect.serviceOption(transactionService),
     Option.match({
       onNone: () => options.acquirer,
-      onSome: activeTransactionConnection
+      onSome: transactionConnection
     })
   )
 
@@ -345,7 +397,6 @@ export const make = Effect.fnUntraced(function*(options: SqlClient.MakeOptions) 
   const control = options.prepareTransactionControls === true
     ? (conn: Connection.Connection, sql: string) => conn.execute(sql, [], undefined)
     : unprepared
-  const isTransaction = options.isTransaction
   const cleanup = isTransaction
     ? (conn: Connection.Connection, sql: string) => isTransaction(conn) ? unprepared(conn, sql) : Effect.void
     : unprepared
@@ -356,7 +407,8 @@ export const make = Effect.fnUntraced(function*(options: SqlClient.MakeOptions) 
     // Unlike the client's own, a provided statement isn't fixed, so it isn't prepared.
     begin: options.begin ??
       ((conn, statement) => statement === undefined ? control(conn, beginTransaction) : unprepared(conn, statement)),
-    savepoint: (conn, id) => control(conn, savepoint(`effect_sql_${id}`)),
+    // In SQLite, SAVEPOINT outside a transaction starts a new transaction.
+    savepoint: (conn, id) => endedByDatabase(conn) ? transactionEnded : control(conn, savepoint(`effect_sql_${id}`)),
     releaseSavepoint: releaseSavepoint
       ? (conn, id) => cleanup(conn, releaseSavepoint(`effect_sql_${id}`))
       : undefined,
@@ -376,7 +428,7 @@ export const make = Effect.fnUntraced(function*(options: SqlClient.MakeOptions) 
       Effect.serviceOption(transactionService),
       Option.match({
         onNone: () => options.borrower!(f),
-        onSome: (transaction) => Effect.flatMap(activeTransactionConnection(transaction), f)
+        onSome: (transaction) => Effect.flatMap(transactionConnection(transaction), f)
       })
     )
 
@@ -388,6 +440,8 @@ export const make = Effect.fnUntraced(function*(options: SqlClient.MakeOptions) 
       withTransaction,
       transactionService,
       afterCommit,
+      batch: (statements: ReadonlyArray<Statement.Statement<any>>) =>
+        Statement.executeBatch(statements, getConnection, borrower, options.spanAttributes),
       reserve: transactionAcquirer,
       driver: options.driver,
       withoutTransforms(): any {
@@ -746,16 +800,22 @@ export const makeWithTransaction = <I, S>(options: {
                   Effect.flatMap(() => {
                     const level = [conn, id] as const
                     afterCommitBuffers.set(level, buffer)
+                    const transactionContext = services.pipe(
+                      Context.add(options.transactionService, level),
+                      Context.add(CurrentTransactionService, options.transactionService),
+                      reactivity ? Context.add(Reactivity, deferInvalidations(reactivity)) : identity,
+                      Context.add(transactionSemaphore, Semaphore.makeUnsafe(1)),
+                      Context.add(Tracer.ParentSpan, span)
+                    )
                     return Effect.onExitPrimitive(
-                      Effect.provideContext(
+                      Effect.updateContext(
                         restore(effect),
-                        services.pipe(
-                          Context.add(options.transactionService, level),
-                          Context.add(CurrentTransactionService, options.transactionService),
-                          reactivity ? Context.add(Reactivity, deferInvalidations(reactivity)) : identity,
-                          Context.add(transactionSemaphore, Semaphore.makeUnsafe(1)),
-                          Context.add(Tracer.ParentSpan, span)
-                        )
+                        // `transactionContext` already extends `services`, so merging it
+                        // into an unchanged fiber context would only copy every service.
+                        (current: Context.Context<R>) =>
+                          (current === services
+                            ? transactionContext
+                            : Context.merge(current, transactionContext)) as Context.Context<R>
                       ),
                       (exit) => {
                         buffer.open = false

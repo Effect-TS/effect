@@ -1,0 +1,20 @@
+{
+  "name": "routing-tui",
+  "private": true,
+  "type": "module",
+  "version": "0.0.0",
+  "scripts": {
+    "start": "node --experimental-ffi src/main.ts",
+    "start:bun": "bun src/main.ts"
+  },
+  "dependencies": {
+    "@effect/platform-node": "workspace:*",
+    "@effect/ui-opentui": "workspace:*",
+    "@opentui/core": "^0.9.12",
+    "effect": "workspace:*"
+  },
+  "devDependencies": {
+    "@effect/vitest": "workspace:*",
+    "@types/node": "^26.6.11"
+  }
+}

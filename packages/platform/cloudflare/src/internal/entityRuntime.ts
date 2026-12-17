@@ -27,15 +27,20 @@ import type * as Schedule from "effect/Schedule"
 import * as Scope from "effect/Scope"
 import * as Semaphore from "effect/Semaphore"
 import type { EntityDeliveryOptions, EntityInvokeResult } from "../CloudflareDurableObjectPrograms.ts"
+import { setWithEviction } from "./boundedMap.ts"
 import { encodeName } from "./clusterName.ts"
 import type { EntityKeepAlive } from "./entityKeepAlive.ts"
 import {
   ackChunk,
   clearReplies,
   completeTell,
+  isOutstandingChunk,
+  loadAwaitingAck,
   loadMessage,
   loadNextReply,
   loadUnprocessed,
+  loadUnprocessedRequest,
+  mailboxCapacity,
   persistRequest,
   type PersistResult,
   type ReplyTarget,
@@ -78,7 +83,7 @@ interface ServerHandle {
 interface ServerRequest {
   readonly envelope: Envelope.Request.Any
   readonly discard: boolean
-  readonly respond: (reply: Reply.Reply<any>) => Effect.Effect<void>
+  readonly respond: (reply: Reply.Reply<any>, uninterruptible?: boolean) => Effect.Effect<void>
   readonly progress: {
     lastSentChunk: Option.Option<Reply.Chunk<any>>
     sequence: number
@@ -90,6 +95,7 @@ interface ServerRequest {
   started: boolean
   interrupted: boolean
   fork: boolean
+  uninterruptible: boolean
 }
 
 /** @internal */
@@ -136,7 +142,7 @@ export const makeEntityRuntime = Effect.fnUntraced(function*(
           sequence: progress.sequence++,
           values: response.values as any
         })
-        return request.respond(reply).pipe(
+        return request.respond(reply, request.uninterruptible).pipe(
           Effect.tap(() =>
             Effect.sync(() => {
               progress.lastSentChunk = Option.some(reply)
@@ -205,19 +211,25 @@ export const makeEntityRuntime = Effect.fnUntraced(function*(
     }
     const { handlers, server } = yield* Effect.gen(function*() {
       if (entitySql !== undefined) {
-        context = Context.merge(context, yield* Scope.provide(entitySql.make, scope))
+        context = Context.merge(
+          context,
+          yield* Scope.provide(entitySql.make(registration.durableObjectSqlClient), scope)
+        )
       }
       const handlers = yield* Effect.provideContext(registration.build, context)
-      // The server sees each handler's result before it takes a permit; a
-      // forked result is marked here so its request skips the entity permit.
+      // Capture wrapper flags before the server takes a permit or writes a chunk.
       const serverHandlers: Record<string, (payload: any, options: { readonly requestId: any }) => any> = {}
       for (const tag of Object.keys(handlers)) {
         const handler = handlers[tag]
         serverHandlers[tag] = (request, { requestId }) => {
           const result = handler(request)
-          if (Rpc.isWrapper(result as object) && (result as Rpc.Wrapper<unknown>).fork) {
+          if (Rpc.isWrapper(result as object)) {
+            const wrapper = result as Rpc.Wrapper<unknown>
             const pending = serverRequests.get(Number(requestId))
-            if (pending !== undefined) pending.fork = true
+            if (pending !== undefined) {
+              if (wrapper.fork) pending.fork = true
+              if (wrapper.uninterruptible) pending.uninterruptible = true
+            }
           }
           return result
         }
@@ -369,7 +381,7 @@ export const makeEntityRuntime = Effect.fnUntraced(function*(
     envelope: Envelope.Request.Any,
     lastSentChunk: Option.Option<Reply.Chunk<any>>,
     discard: boolean,
-    respond: (reply: Reply.Reply<any>) => Effect.Effect<void>,
+    respond: (reply: Reply.Reply<any>, uninterruptible?: boolean) => Effect.Effect<void>,
     permit: HandlerPermit = makeHandlerPermit(handlerSemaphore)
   ): Effect.Effect<void> =>
     Effect.uninterruptibleMask((restore) =>
@@ -385,7 +397,7 @@ export const makeEntityRuntime = Effect.fnUntraced(function*(
     envelope: Envelope.Request.Any,
     lastSentChunk: Option.Option<Reply.Chunk<any>>,
     discard: boolean,
-    respond: (reply: Reply.Reply<any>) => Effect.Effect<void>,
+    respond: (reply: Reply.Reply<any>, uninterruptible?: boolean) => Effect.Effect<void>,
     permit: HandlerPermit
   ) {
     const rpc = registration.entity.protocol.requests.get(envelope.tag) as Rpc.AnyWithProps | undefined
@@ -423,7 +435,8 @@ export const makeEntityRuntime = Effect.fnUntraced(function*(
         finished: Deferred.makeUnsafe(),
         started: false,
         interrupted: false,
-        fork: false
+        fork: false,
+        uninterruptible: false
       }, permit)
     ).pipe(
       Effect.withSpan("CloudflareCluster.handler", {
@@ -467,6 +480,8 @@ interface SessionReply {
 interface Session {
   readonly queue: Queue.Queue<SessionReply, Cause.Done>
   readonly completeInterrupt: Effect.Effect<void>
+  readonly persisted: boolean
+  persistedPending: boolean
   // `ClusterSchema.Uninterruptible` is `true` or `"server"`: an interrupt is
   // ignored and the handler runs to completion.
   readonly uninterruptible: boolean
@@ -479,9 +494,12 @@ interface Session {
   // Completed when the handler saves its next reply or exits, for duplicates
   // of a persisted stream that arrived before that reply existed.
   saved: Deferred.Deferred<void> | undefined
+  // Prevent replay until the stopped handler finishes its finalizers.
+  suspended: boolean
 }
 
 interface WorkerWaiter {
+  readonly storageRequestId: string
   readonly clientRequestId: string
   readonly deferred: Deferred.Deferred<EntityInvokeResult>
 }
@@ -513,6 +531,10 @@ export interface EntityManager {
     delivery?: EntityDeliveryOptions | undefined
   ) => Effect.Effect<EntityInvokeResult>
   readonly acknowledge: (requestId: string, replyId: string) => Effect.Effect<ReadonlyArray<string>>
+  /**
+   * Interrupts an ask within this Durable Object incarnation, even if it arrives
+   * before the request registers. Uninterruptible RPCs ignore it; discards are not tracked.
+   */
   readonly interrupt: (storageRequestId: string, clientRequestId?: string) => Effect.Effect<void>
   readonly reset: (requestId: string) => Effect.Effect<void>
   readonly alarm: Effect.Effect<void>
@@ -520,6 +542,8 @@ export interface EntityManager {
   /** Writes the keep-alive flag and moves the alarm to match it. */
   readonly saveKeepAlive: (wanted: boolean) => Effect.Effect<void>
 }
+
+const streamAckTimeout = "5 minutes"
 
 const success = (requestId: string, replies: ReadonlyArray<string>): EntityInvokeResult => ({
   _tag: "Success",
@@ -605,7 +629,11 @@ export const makeEntityManager = (options: EntityManagerOptions): EntityManager 
   // can also belong to non-persisted requests. Count persisted handler fibers
   // separately so only transitions touch the recovery alarm.
   let inFlightPersisted = 0
-  const workerWaiters = new Map<string, Array<WorkerWaiter>>()
+  const workerWaiters = new Map<string, Set<WorkerWaiter>>()
+  // Indexes delayed waiters by client id before `invoke` returns the original storage id.
+  const clientWaiters = new Map<string, WorkerWaiter>()
+  // Bounded set of interrupted client ids for early arrivals and in-flight redeliveries.
+  const interruptedRequests = new Map<string, true>()
   const replyRegistry = makeReplyRegistry()
   const entitySql = makeEntitySql(storage)
   // Every mailbox write runs in its own storage transaction and waits for any
@@ -680,12 +708,12 @@ export const makeEntityManager = (options: EntityManagerOptions): EntityManager 
   const storedNextReply = (requestId: string): Effect.Effect<ReadonlyArray<string>> =>
     Effect.map(loadNextReply(sql, requestId), (nextReply) => nextReply === undefined ? [] : [nextReply.reply])
 
-  // Reads the next stored reply of a running persisted stream, waiting for
-  // the handler to save one when there is none yet. The waiter is registered
-  // before reading storage, so a reply saved in between still wakes it.
+  // Register before reading storage to avoid missing a saved reply.
+  // Suspended streams must finish finalizing before replay.
   const awaitStoredReply = (requestId: string, session: Session): Effect.Effect<Effect.Effect<ReadonlyArray<string>>> =>
     Effect.suspend(() => {
       const saved = session.saved ??= Deferred.makeUnsafe<void>()
+      if (session.suspended) return Effect.succeed(Effect.andThen(Deferred.await(saved), resumeAcknowledged(requestId)))
       return Effect.map(
         loadNextReply(sql, requestId),
         (nextReply) =>
@@ -718,6 +746,7 @@ export const makeEntityManager = (options: EntityManagerOptions): EntityManager 
       if (waiters !== undefined) {
         workerWaiters.delete(requestId)
         for (const waiter of waiters) {
+          clientWaiters.delete(waiter.clientRequestId)
           Deferred.doneUnsafe(waiter.deferred, Effect.succeed(success(requestId, [reply])))
         }
       }
@@ -763,6 +792,78 @@ export const makeEntityManager = (options: EntityManagerOptions): EntityManager 
     Effect.flatMap(
       settleScheduledReply(requestId, reply, replyTos),
       (targets) => pushScheduledReply(reply, targets)
+    )
+
+  const releasePersisted = (session: Session): Effect.Effect<void> =>
+    Effect.suspend(() => {
+      if (!session.persistedPending) return Effect.void
+      session.persistedPending = false
+      return finishPersisted
+    })
+
+  const completeCancelUnderPermit = (storageRequestId: string, session: Session): Effect.Effect<void> =>
+    Effect.andThen(
+      session.completeInterrupt,
+      Effect.sync(() => {
+        if (sessions.get(storageRequestId) === session) sessions.delete(storageRequestId)
+      })
+    ).pipe(
+      Effect.ensuring(
+        Effect.suspend(() => {
+          signalSaved(session)
+          return session.persistedPending
+            ? releasePersisted(session)
+            : inFlightPersisted === 0
+            ? rearm
+            : Effect.void
+        })
+      )
+    )
+
+  const encodeExit = (
+    registration: EntityRegistration,
+    rpc: Rpc.AnyWithProps,
+    requestId: string,
+    exit: Exit.Exit<unknown, unknown>
+  ) =>
+    encodeReplyFor(
+      registration,
+      rpc,
+      new Reply.WithExit({ requestId: requestId as any, id: crypto.randomUUID() as any, exit })
+    )
+
+  const writeInterrupt = (
+    registration: EntityRegistration,
+    rpc: Rpc.AnyWithProps,
+    requestId: string
+  ): Effect.Effect<void> =>
+    Effect.flatMap(
+      encodeExit(registration, rpc, requestId, Exit.interrupt()),
+      (reply) => Effect.orDie(write(Effect.andThen(clearReplies(sql, requestId), saveReply(sql, reply))))
+    )
+
+  const interruptHandler = (session: Session): Effect.Effect<void> =>
+    session.fiber === undefined ? Effect.void : Fiber.interrupt(session.fiber)
+
+  const peekRpc = (
+    registration: EntityRegistration,
+    envelopeText: string
+  ): Effect.Effect<Rpc.AnyWithProps | undefined> =>
+    Effect.map(
+      Effect.suspend(() => peekEnvelopeTag(envelopeText)),
+      (tag) =>
+        tag === undefined ? undefined : registration.entity.protocol.requests.get(tag) as Rpc.AnyWithProps | undefined
+    )
+
+  const finishCancel = (storageRequestId: string, session: Session): Effect.Effect<void> =>
+    Effect.andThen(
+      interruptHandler(session),
+      session.persisted
+        ? Semaphore.withPermit(semaphore, completeCancelUnderPermit(storageRequestId, session))
+        : Effect.sync(() => {
+          signalSaved(session)
+          if (sessions.get(storageRequestId) === session) sessions.delete(storageRequestId)
+        })
     )
 
   // Runs one request under the entry permit up to forking its handler fiber,
@@ -849,36 +950,63 @@ export const makeEntityManager = (options: EntityManagerOptions): EntityManager 
     }
 
     const queue = yield* Queue.make<SessionReply, Cause.Done>()
-    const completeInterrupt = persisted
-      ? Effect.flatMap(
-        encodeReplyFor(
-          registration,
-          rpc,
-          new Reply.WithExit({
-            requestId: envelope.requestId,
-            id: crypto.randomUUID() as any,
-            exit: Exit.interrupt()
-          })
-        ),
-        (reply) =>
-          Effect.orDie(
-            write(Effect.andThen(clearReplies(sql, requestId), saveReply(sql, reply)))
-          )
-      )
-      : Effect.void
+    const completeInterrupt = persisted ? writeInterrupt(registration, rpc, requestId) : Effect.void
+    const uninterruptible = isUninterruptibleForServer(rpc.annotations)
     const session: Session = {
       queue,
       completeInterrupt,
-      uninterruptible: isUninterruptibleForServer(rpc.annotations),
+      persisted,
+      persistedPending: false,
+      uninterruptible,
       cancelling: false,
       ack: undefined,
       fiber: undefined,
-      saved: undefined
+      saved: undefined,
+      suspended: false
     }
-    sessions.set(requestId, session)
-    if (persisted) yield* startPersisted
+    if (persisted) {
+      yield* startPersisted
+      session.persistedPending = true
+    }
+    const cancelledBeforeFork = yield* Effect.sync(() => interruptedRequests.has(requestId) && !uninterruptible)
+    if (cancelledBeforeFork) {
+      if (persisted) {
+        session.cancelling = true
+        sessions.set(requestId, session)
+        yield* completeCancelUnderPermit(requestId, session)
+      }
+      return Effect.succeed([])
+    }
     const permit = makeHandlerPermit(entityRuntime.handlerSemaphore)
-    const respond = Effect.fnUntraced(function*(reply: Reply.Reply<any>) {
+    const awaitAck = (ack: NonNullable<Session["ack"]>): Effect.Effect<void> =>
+      Effect.timeoutOrElse(Deferred.await(ack.deferred), {
+        duration: streamAckTimeout,
+        orElse: () => onAckTimeout(ack)
+      })
+    const onAckTimeout = (ack: NonNullable<Session["ack"]>): Effect.Effect<void> => {
+      // An acknowledgement being written owns the ack until it completes or fails.
+      if (session.ack !== ack) return session.cancelling ? Effect.never : awaitAck(ack)
+      session.ack = undefined
+      if (!persisted) {
+        // Preserve normal queue completion, then discard buffered chunks for cleanup.
+        Queue.endUnsafe(queue)
+        Queue.shutdownUnsafe(queue)
+        return Effect.interrupt
+      }
+      session.suspended = true
+      // Drop the queued copy; the chunk remains in storage.
+      Queue.takeUnsafe(queue)
+      Queue.endUnsafe(queue)
+      // Fork the interrupt because this runs on the request fiber. Stay parked
+      // to prevent another pull; keep the session until finalizers finish.
+      return Effect.forkDetach(interruptHandler(session)).pipe(
+        Effect.flatMap((stop) => {
+          options.waitUntil(Fiber.await(stop))
+          return Effect.never
+        })
+      )
+    }
+    const respond = Effect.fnUntraced(function*(reply: Reply.Reply<any>, handlerUninterruptible = false) {
       const encoded = yield* encodeReplyFor(registration, rpc, reply)
       if (persisted) {
         yield* Effect.orDie(write(saveReply(sql, encoded)))
@@ -886,17 +1014,23 @@ export const makeEntityManager = (options: EntityManagerOptions): EntityManager 
       }
       if (reply._tag === "Chunk") {
         const acknowledged = Deferred.makeUnsafe<void>()
-        session.ack = { replyId: String(reply.id), deferred: acknowledged }
+        const ack = { replyId: String(reply.id), deferred: acknowledged }
+        session.ack = ack
         // A false offer means the session was interrupted and the queue
         // ended; awaiting the acknowledgement would then never resume.
         const offered = yield* Queue.offer(queue, { text: encoded, terminal: false })
-        if (offered) yield* permit.pause(Deferred.await(acknowledged))
-        else session.ack = undefined
+        if (offered) {
+          yield* permit.pause(
+            uninterruptible || handlerUninterruptible ? Deferred.await(acknowledged) : awaitAck(ack)
+          )
+        } else {
+          session.ack = undefined
+        }
       } else {
         yield* Queue.offer(queue, { text: encoded, terminal: true })
       }
     })
-    session.fiber = yield* Effect.forkDetach(
+    const fiber = yield* Effect.forkDetach(
       entityRuntime.run(envelope, lastSentChunk, discard, respond, permit).pipe(
         Effect.onExit((exit) => {
           const cleanup = Effect.sync(() => {
@@ -908,12 +1042,30 @@ export const makeEntityManager = (options: EntityManagerOptions): EntityManager 
             signalSaved(session)
           })
           return persisted
-            ? Semaphore.withPermit(semaphore, Effect.andThen(cleanup, finishPersisted))
+            ? Semaphore.withPermit(semaphore, Effect.andThen(cleanup, releasePersisted(session)))
             : cleanup
         })
       )
     )
-    options.waitUntil(Fiber.await(session.fiber))
+    const cancelledDuringFork = yield* Effect.sync(() => {
+      session.fiber = fiber
+      if (interruptedRequests.has(requestId) && !uninterruptible) {
+        session.cancelling = true
+        sessions.set(requestId, session)
+        Queue.endUnsafe(queue)
+        return true
+      }
+      if (fiber.pollUnsafe() === undefined || Queue.sizeUnsafe(queue) > 0 || session.ack !== undefined) {
+        sessions.set(requestId, session)
+      }
+      return false
+    })
+    options.waitUntil(Fiber.await(fiber))
+    if (cancelledDuringFork) {
+      const cancel = yield* Effect.forkDetach(finishCancel(requestId, session))
+      options.waitUntil(Fiber.await(cancel))
+      return Effect.succeed([])
+    }
     return takeReply(requestId, session)
   })
 
@@ -935,25 +1087,13 @@ export const makeEntityManager = (options: EntityManagerOptions): EntityManager 
     row: StoredMessage,
     cause: Cause.Cause<unknown>
   ): Effect.Effect<void> =>
-    Effect.suspend(() => peekEnvelopeTag(row.envelope)).pipe(
-      Effect.flatMap((tag) => {
-        if (row.discard || tag === undefined) {
-          return write(completeTell(sql, row.requestId))
-        }
-        const rpc = registration.entity.protocol.requests.get(tag) as Rpc.AnyWithProps | undefined
-        if (rpc === undefined) {
+    peekRpc(registration, row.envelope).pipe(
+      Effect.flatMap((rpc) => {
+        if (row.discard || rpc === undefined) {
           return write(completeTell(sql, row.requestId))
         }
         return Effect.flatMap(
-          encodeReplyFor(
-            registration,
-            rpc,
-            new Reply.WithExit({
-              requestId: row.requestId as any,
-              id: crypto.randomUUID() as any,
-              exit: Exit.failCause(cause)
-            })
-          ),
+          encodeExit(registration, rpc, row.requestId, Exit.failCause(cause)),
           (reply) =>
             write(saveReply(sql, reply)).pipe(
               Effect.andThen(deliverScheduledReply(row.requestId, reply, row.replyTos))
@@ -1012,16 +1152,29 @@ export const makeEntityManager = (options: EntityManagerOptions): EntityManager 
   // Registers the waiter eagerly (under the entry permit) and returns the
   // await for the caller to run once the permit is released.
   const delayedOutcome = (
-    requestId: string,
+    storageRequestId: string,
     discard: boolean,
     replyTo: string | undefined,
-    clientRequestId = requestId
+    clientRequestId = storageRequestId,
+    uninterruptible = false
   ): Effect.Effect<EntityInvokeResult> => {
-    if (discard || replyTo !== undefined) return Effect.succeed(success(requestId, []))
+    if (discard || replyTo !== undefined) return Effect.succeed(success(storageRequestId, []))
+    if (interruptedRequests.has(clientRequestId) && !uninterruptible) {
+      return Effect.succeed(success(storageRequestId, []))
+    }
+    const existing = clientWaiters.get(clientRequestId)
+    if (existing !== undefined) {
+      return Deferred.await(existing.deferred)
+    }
     const deferred = Deferred.makeUnsafe<EntityInvokeResult>()
-    const waiters = workerWaiters.get(requestId) ?? []
-    waiters.push({ clientRequestId, deferred })
-    workerWaiters.set(requestId, waiters)
+    const waiter: WorkerWaiter = { storageRequestId, clientRequestId, deferred }
+    let waiters = workerWaiters.get(storageRequestId)
+    if (waiters === undefined) {
+      waiters = new Set()
+      workerWaiters.set(storageRequestId, waiters)
+    }
+    waiters.add(waiter)
+    clientWaiters.set(clientRequestId, waiter)
     return Deferred.await(deferred)
   }
 
@@ -1066,10 +1219,15 @@ export const makeEntityManager = (options: EntityManagerOptions): EntityManager 
 
       const envelope = yield* decodeRequest(registration, envelopeText)
       const rpc = registration.entity.protocol.requests.get(envelope.tag) as Rpc.AnyWithProps
+      const requestId = String(envelope.requestId)
+      const uninterruptible = isUninterruptibleForServer(rpc.annotations)
+      if (!discard && interruptedRequests.has(requestId) && !uninterruptible) {
+        return Effect.succeed(success(requestId, []))
+      }
       const isPersisted = Context.get(rpc.annotations, Persisted)
       if (!isPersisted) {
         const continuation = yield* run(registration, entityRuntime, envelope, undefined, discard, false)
-        return finish(String(envelope.requestId), continuation)
+        return finish(requestId, continuation)
       }
 
       const persistedResult = yield* Effect.result(
@@ -1102,6 +1260,9 @@ export const makeEntityManager = (options: EntityManagerOptions): EntityManager 
       }
       const persisted: PersistResult = persistedResult.success
       if (persisted._tag === "Duplicate") {
+        if (!discard && persisted.originalId !== requestId && interruptedRequests.has(requestId) && !uninterruptible) {
+          return Effect.succeed(success(persisted.originalId, []))
+        }
         const original = yield* loadMessage(sql, persisted.originalId)
         if (original === undefined) return yield* Effect.die("Duplicate mailbox row disappeared")
         if (original.discard && !discard) {
@@ -1127,7 +1288,8 @@ export const makeEntityManager = (options: EntityManagerOptions): EntityManager 
             persisted.originalId,
             discard,
             delivery?.replyTo,
-            String(envelope.requestId)
+            requestId,
+            uninterruptible
           )
         }
         // A scheduled ask past its deadline replies through its waiters and
@@ -1139,7 +1301,8 @@ export const makeEntityManager = (options: EntityManagerOptions): EntityManager 
             persisted.originalId,
             discard,
             delivery?.replyTo,
-            String(envelope.requestId)
+            requestId,
+            uninterruptible
           )
           if (!isRunning(persisted.originalId)) {
             yield* replayRows(registration, entityRuntime, [original])
@@ -1159,7 +1322,7 @@ export const makeEntityManager = (options: EntityManagerOptions): EntityManager 
       }
       if (delivery?.deliverAt !== undefined) {
         yield* armEarliestAlarm
-        return delayedOutcome(String(envelope.requestId), discard, delivery.replyTo)
+        return delayedOutcome(requestId, discard, delivery.replyTo, requestId, uninterruptible)
       }
       const continuation = yield* run(registration, entityRuntime, envelope, undefined, discard, true)
       return discard
@@ -1175,13 +1338,24 @@ export const makeEntityManager = (options: EntityManagerOptions): EntityManager 
   ): Effect.Effect<EntityInvokeResult> =>
     Effect.flatten(Semaphore.withPermit(semaphore, invokeEntry(envelopeText, discard, delivery)))
 
-  // An acknowledgement with no session comes after a restart. The stream is
-  // replayed from its last acknowledged chunk so the caller gets its next
-  // reply instead of waiting on an alarm replay that waits for this ack.
-  const resumeAcknowledged = (requestId: string): Effect.Effect<ReadonlyArray<string>> =>
+  // Resume from storage after suspension or restart.
+  const resumeAcknowledged = (requestId: string, replyId?: string): Effect.Effect<ReadonlyArray<string>> =>
     Effect.flatten(Semaphore.withPermit(
       semaphore,
       Effect.gen(function*() {
+        if (replyId !== undefined) {
+          // Arm recovery before committing an ack that makes the stream replayable.
+          if (!isRunning(requestId) && isOutstandingChunk(sql, requestId, replyId)) yield* armHeartbeat
+          yield* write(ackChunk(sql, requestId, replyId))
+          // A failed writer may have restored this ack while our write waited.
+          const live = sessions.get(requestId)
+          const ack = live?.ack
+          if (live !== undefined && ack?.replyId === replyId) {
+            live.ack = undefined
+            Deferred.doneUnsafe(ack.deferred, Effect.void)
+            return takeReply(requestId, live)
+          }
+        }
         const nextReply = yield* loadNextReply(sql, requestId)
         if (nextReply !== undefined) return Effect.succeed([nextReply.reply])
         const registration = getEntityRegistration(options.address.entityType)
@@ -1190,7 +1364,7 @@ export const makeEntityManager = (options: EntityManagerOptions): EntityManager 
         const session = sessions.get(requestId)
         if (session !== undefined) return yield* awaitStoredReply(requestId, session)
         if (pendingRuns.has(requestId)) return Effect.succeed([])
-        const row = (yield* loadUnprocessed(sql)).find((row) => row.requestId === requestId)
+        const row = yield* loadUnprocessedRequest(sql, requestId)
         if (row === undefined || row.discard || row.deliverAt !== undefined) return Effect.succeed([])
         const entityRuntime = yield* getRuntime(registration)
         return yield* runStored(registration, entityRuntime, row.envelope, row.lastSentChunk, false).pipe(
@@ -1202,62 +1376,85 @@ export const makeEntityManager = (options: EntityManagerOptions): EntityManager 
     ))
 
   const acknowledge = (requestId: string, replyId: string): Effect.Effect<ReadonlyArray<string>> =>
-    write(ackChunk(sql, requestId, replyId)).pipe(
-      Effect.flatMap(() => {
-        const session = sessions.get(requestId)
-        if (session?.ack?.replyId === replyId) {
-          const acknowledged = session.ack.deferred
-          session.ack = undefined
-          Deferred.doneUnsafe(acknowledged, Effect.void)
-          return takeReply(requestId, session)
-        }
-        if (session === undefined) return resumeAcknowledged(requestId)
-        // A session this ack does not match may be a replay that has not saved
-        // its next reply yet; the caller will not ask again, so wait for it.
-        return Effect.flatten(awaitStoredReply(requestId, session))
-      })
-    )
-
-  const interrupt = (storageRequestId: string, clientRequestId = storageRequestId): Effect.Effect<void> =>
     Effect.suspend(() => {
-      const waiters = workerWaiters.get(storageRequestId)
-      if (waiters !== undefined) {
-        const remaining = waiters.filter((waiter) => {
-          if (waiter.clientRequestId !== clientRequestId) return true
-          Deferred.doneUnsafe(waiter.deferred, Effect.die(new Error("Delayed entity request interrupted")))
-          return false
+      const session = sessions.get(requestId)
+      const ack = session?.ack
+      if (session === undefined || ack?.replyId !== replyId) {
+        // A non-persisted stream that timed out has no stored reply to resume from.
+        return session === undefined || session.persisted ? resumeAcknowledged(requestId, replyId) : Effect.succeed([])
+      }
+      // Claim before writing so the timeout cannot suspend the handler during commit.
+      session.ack = undefined
+      return write(ackChunk(sql, requestId, replyId)).pipe(
+        Effect.onError(() =>
+          Effect.sync(() => {
+            // Cancellation could not release this claimed ack; wake the handler now.
+            if (session.cancelling) Deferred.doneUnsafe(ack.deferred, Effect.void)
+            else if (session.ack === undefined) session.ack = ack
+          })
+        ),
+        Effect.flatMap(() => {
+          Deferred.doneUnsafe(ack.deferred, Effect.void)
+          return takeReply(requestId, session)
         })
-        if (remaining.length === 0) workerWaiters.delete(storageRequestId)
-        else workerWaiters.set(storageRequestId, remaining)
-      }
-      const session = sessions.get(storageRequestId)
-      if (session === undefined || session.uninterruptible) return Effect.void
-      // Keep ownership through handler finalization and the terminal write.
-      // A failed write must leave the row owned rather than replayable.
-      session.cancelling = true
-      if (session.ack !== undefined) {
-        Deferred.doneUnsafe(session.ack.deferred, Effect.void)
-        session.ack = undefined
-      }
-      Queue.endUnsafe(session.queue)
-      const stop = session.fiber === undefined ? Effect.void : Effect.asVoid(Fiber.interrupt(session.fiber))
-      // The handler finalizer takes this same permit. Interrupt outside it.
-      return Effect.andThen(
-        stop,
-        Semaphore.withPermit(
-          semaphore,
-          Effect.andThen(
-            session.completeInterrupt,
-            Effect.suspend(() => {
-              if (sessions.get(storageRequestId) === session) sessions.delete(storageRequestId)
-              return inFlightPersisted === 0 ? rearm : Effect.void
-            })
-          )
-        )
       )
     })
 
-  const reset = (requestId: string): Effect.Effect<void> => write(clearReplies(sql, requestId))
+  // Claim without the entry permit so an ask holding the SQL transaction gate
+  // can still be interrupted while another entry waits on that gate.
+  const interrupt = (storageRequestId: string, clientRequestId = storageRequestId): Effect.Effect<void> =>
+    Effect.suspend(() => {
+      const session = sessions.get(storageRequestId)
+      if (session?.uninterruptible) return Effect.void
+      setWithEviction(interruptedRequests, clientRequestId, true, mailboxCapacity)
+      const waiter = clientWaiters.get(clientRequestId)
+      if (waiter !== undefined) {
+        clientWaiters.delete(clientRequestId)
+        const group = workerWaiters.get(waiter.storageRequestId)
+        if (group !== undefined) {
+          group.delete(waiter)
+          if (group.size === 0) workerWaiters.delete(waiter.storageRequestId)
+        }
+        Deferred.doneUnsafe(waiter.deferred, Effect.die(new Error("Delayed entity request interrupted")))
+      }
+      return session === undefined ? interruptSuspended(storageRequestId) : cancel(storageRequestId, session)
+    })
+
+  const cancel = (storageRequestId: string, session: Session): Effect.Effect<void> => {
+    // Keep ownership through handler finalization and the terminal write.
+    // A failed write must leave the row owned rather than replayable.
+    session.cancelling = true
+    if (session.ack !== undefined) {
+      Deferred.doneUnsafe(session.ack.deferred, Effect.void)
+      session.ack = undefined
+    }
+    Queue.endUnsafe(session.queue)
+    return finishCancel(storageRequestId, session)
+  }
+
+  // A stored stream without a session still holds a mailbox slot.
+  // Take the entry permit only if such a stream needs a terminal reply.
+  const interruptSuspended = (requestId: string): Effect.Effect<void> =>
+    loadAwaitingAck(sql, requestId) === undefined ? Effect.void : Effect.flatten(Semaphore.withPermit(
+      semaphore,
+      Effect.gen(function*() {
+        const session = sessions.get(requestId)
+        if (session !== undefined) {
+          return session.uninterruptible || session.cancelling ? Effect.void : cancel(requestId, session)
+        }
+        const envelope = loadAwaitingAck(sql, requestId)
+        const registration = getEntityRegistration(options.address.entityType)
+        if (envelope === undefined || registration === undefined) return Effect.void
+        const rpc = yield* peekRpc(registration, envelope)
+        if (rpc !== undefined && !isUninterruptibleForServer(rpc.annotations)) {
+          yield* writeInterrupt(registration, rpc, requestId)
+        }
+        return Effect.void
+      })
+    ))
+
+  const reset = (requestId: string): Effect.Effect<void> =>
+    Effect.andThen(write(clearReplies(sql, requestId)), Effect.sync(() => interruptedRequests.delete(requestId)))
 
   const alarm = Effect.suspend(() => {
     const registration = getEntityRegistration(options.address.entityType)

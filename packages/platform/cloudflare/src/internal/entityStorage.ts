@@ -8,6 +8,7 @@
 import type { DurableObjectStorage, SqlStorage } from "@cloudflare/workers-types"
 import * as Effect from "effect/Effect"
 import * as Result from "effect/Result"
+import { awaitingAck } from "./entityMailbox.ts"
 
 /** @internal */
 export type EntityAlarm = Pick<DurableObjectStorage, "getAlarm" | "setAlarm">
@@ -130,6 +131,7 @@ export const rememberEntityName = (sql: SqlStorage, name: string): void => {
 type UnprocessedRow = {
   readonly request_id: string
   readonly deliver_at: number | null
+  readonly awaiting_ack: number
 }
 
 /**
@@ -137,7 +139,8 @@ type UnprocessedRow = {
  * earliest due row, `now` for an unprocessed row nothing is running, and a
  * heartbeat while a row is in flight or keep-alive is wanted. An in-flight row
  * counts as a heartbeat rather than `now`, so a long handler does not keep
- * re-firing the alarm.
+ * re-firing the alarm. A stream waiting for its caller to acknowledge a chunk
+ * needs no alarm once its handler has stopped.
  *
  * @internal
  */
@@ -152,13 +155,16 @@ export const nextAlarmAt = (
   let next = Infinity
   let heartbeat = loadEntityState(sql).keepAlive
   const rows = sql.exec<UnprocessedRow>(
-    "SELECT request_id, deliver_at FROM cluster_messages WHERE processed = 0"
+    `SELECT m.request_id, m.deliver_at, ${awaitingAck} AS awaiting_ack
+     FROM cluster_messages m
+     WHERE m.processed = 0`
   ).toArray()
   for (const row of rows) {
     if (options.isRunning(row.request_id)) {
       heartbeat = true
       continue
     }
+    if (row.awaiting_ack === 1) continue
     next = Math.min(next, row.deliver_at === null ? options.now : Math.max(row.deliver_at, options.now))
   }
   if (heartbeat) {

@@ -19,13 +19,23 @@ export const addSpanStackTrace = <A extends Tracer.TraceOptions>(
   if (limit === 0 && options?.captureStackTrace !== true) {
     return { ...options, captureStackTrace: false } as A
   }
+  let traceError: globalThis.Error
   setStackTraceLimit(3)
-  const traceError = new Error()
-  setStackTraceLimit(limit)
+  try {
+    traceError = new Error()
+  } finally {
+    setStackTraceLimit(limit)
+  }
   return {
     ...options,
     captureStackTrace: spanCleaner(() => traceError.stack)
   } as A
+}
+
+/** Select a one-based frame from a message-free Error, preserving indentation for Atom labels. @internal */
+export const stackLine = (stack: string, line: number): string | undefined => {
+  const lines = stack.split(/\r?\n/, line + 1)
+  return lines[lines[0] === "Error" || lines[0] === "Error: " ? line : line - 1]
 }
 
 /** @internal */
@@ -35,11 +45,8 @@ export const makeStackCleaner = (line: number) => (stack: () => string | undefin
     if (cache !== undefined) return cache
     const trace = stack()
     if (!trace) return undefined
-    const lines = trace.split("\n")
-    if (lines[line] !== undefined) {
-      cache = lines[line].trim()
-      return cache
-    }
+    cache = stackLine(trace, line)?.trim()
+    return cache
   }
 }
 

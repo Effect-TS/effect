@@ -54,25 +54,41 @@ describe("McpSchema", () => {
 
   // SEP-1330: https://modelcontextprotocol.io/seps/1330-elicitation-enum-schema-improvements-and-standards
   // Conformance: elicitation-sep1330-enums
-  it("should preserve every November elicitation enum form when decoding a form request", () => {
-    const decoded = Schema.decodeUnknownSync(McpSchema.ElicitRequestFormParams)({
-      mode: "form",
+  it("should preserve November elicitation enum forms and option metadata", () => {
+    const input = {
+      mode: "form" as const,
       message: "Choose values",
       requestedSchema: {
-        type: "object",
+        type: "object" as const,
         properties: {
-          untitled: { type: "string", enum: ["one", "two"] },
-          titled: { type: "string", oneOf: [{ const: "one", title: "One" }] },
-          legacy: { type: "string", enum: ["one"], enumNames: ["One"] }
+          untitled: { type: "string" as const, enum: ["one", "two"] },
+          titled: {
+            type: "string" as const,
+            oneOf: [{
+              const: "one",
+              title: "One",
+              description: "Option one",
+              "x-openai-thumbnail": "https://example.com/one.png"
+            }]
+          },
+          multi: {
+            type: "array" as const,
+            items: {
+              anyOf: [{
+                const: "two",
+                title: "Two",
+                description: "Option two",
+                "x-openai-thumbnail": "https://example.com/two.png"
+              }]
+            }
+          },
+          legacy: { type: "string" as const, enum: ["one"], enumNames: ["One"] }
         }
       }
-    })
+    }
+    const decoded = Schema.decodeUnknownSync(McpSchema.ElicitRequestFormParams)(input)
 
-    assert.deepStrictEqual(JSON.parse(JSON.stringify(decoded.requestedSchema.properties)), {
-      untitled: { type: "string", enum: ["one", "two"] },
-      titled: { type: "string", oneOf: [{ const: "one", title: "One" }] },
-      legacy: { type: "string", enum: ["one"], enumNames: ["One"] }
-    })
+    assert.deepStrictEqual(Schema.encodeSync(McpSchema.ElicitRequestFormParams)(decoded), input)
   })
 
   it("round-trips an implementation with icons", () => {

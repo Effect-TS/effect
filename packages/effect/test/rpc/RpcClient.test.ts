@@ -42,7 +42,7 @@ import { RpcClientDefect, RpcClientError } from "effect/rpc/RpcClientError"
 import * as Socket from "effect/socket/Socket"
 import { TestClock } from "effect/testing"
 import * as Worker from "effect/workers/Worker"
-import { WorkerError, WorkerReceiveError } from "effect/workers/WorkerError"
+import { WorkerError, WorkerReceiveError, WorkerSpawnError } from "effect/workers/WorkerError"
 import { vi } from "vitest"
 import type * as RpcClientErrorModule from "../../src/rpc/RpcClientError.ts"
 
@@ -149,7 +149,23 @@ const EchoGroup = RpcGroup.make(
   })
 )
 
-// Connects a batching HTTP client to a real RPC server, counting the HTTP
+const withCapturedSpans = <A, E, R>(f: (spans: Array<Tracer.NativeSpan>) => Effect.Effect<A, E, R>) => {
+  const spans: Array<Tracer.NativeSpan> = []
+  return f(spans).pipe(
+    Effect.provideService(
+      Tracer.Tracer,
+      Tracer.make({
+        span(options) {
+          const span = new Tracer.NativeSpan(options)
+          spans.push(span)
+          return span
+        }
+      })
+    )
+  )
+}
+
+// Connects a batching HTTP client to a real RPC server, recording the HTTP
 // requests that cross between them.
 const makeBatchingClient = Effect.fnUntraced(function*(
   serializationLayer: Layer.Layer<RpcSerialization.RpcSerialization>,
@@ -163,10 +179,10 @@ const makeBatchingClient = Effect.fnUntraced(function*(
     ))
   )
   const handler = HttpEffect.toWebHandler(httpEffect)
-  let httpRequests = 0
+  const requests: Array<HttpClientRequest.HttpClientRequest> = []
   const httpClient = HttpClient.make((request) =>
     Effect.gen(function*() {
-      httpRequests++
+      requests.push(request)
       yield* beforeRequest
       const webRequest = yield* Effect.orDie(HttpClientRequest.toWeb(request))
       const response = yield* Effect.promise(() => handler(webRequest))
@@ -181,7 +197,7 @@ const makeBatchingClient = Effect.fnUntraced(function*(
       )
     )
   )
-  return { client, httpRequests: () => httpRequests }
+  return { client, requests }
 })
 
 const assertEmptyResponseFailsRequest = Effect.fnUntraced(function*(
@@ -213,6 +229,35 @@ const AuthGroup = RpcGroup.make(
   Rpc.make("Events", { success: Schema.String, stream: true }),
   Rpc.make("EventsQueue", { success: Schema.String, stream: true })
 ).middleware(Auth)
+
+class MethodNotFound extends Schema.Error<MethodNotFound>("MethodNotFound")({
+  _tag: Schema.tagDefaultOmit("MethodNotFound"),
+  code: Schema.Literal(-32601),
+  message: Schema.String
+}) {}
+
+const PlainJsonRpcGroup = RpcGroup.make(
+  Rpc.make("Ping", { error: MethodNotFound }),
+  Rpc.make("Notify", { payload: { value: Schema.String } })
+)
+
+describe("RpcClientError", () => {
+  it("exposes the original worker failure to Cause.pretty", () => {
+    const cause = new Error("worker script missing")
+    const reason = new WorkerSpawnError({ message: "spawn failed", cause })
+    const error = new RpcClientError({ reason })
+
+    assert.strictEqual(error.reason, reason)
+    assert.strictEqual(error.message, "WorkerSpawnError: spawn failed")
+    assert.strictEqual(error.cause, cause)
+    assert.include(Cause.pretty(Cause.fail(error)), "Error: worker script missing")
+  })
+
+  it("leaves cause undefined when the reason has no cause", () => {
+    const reason = new WorkerSpawnError({ message: "spawn failed" })
+    assert.isUndefined(new RpcClientError({ reason }).cause)
+  })
+})
 
 describe("RpcClient", () => {
   it.effect("does not fail a new request started synchronously during connection defect delivery", () =>
@@ -1021,7 +1066,7 @@ describe("RpcClient", () => {
     ) {
       it.effect(`sends ${name} requests made within the batch window as one HTTP request`, () =>
         Effect.gen(function*() {
-          const { client, httpRequests } = yield* makeBatchingClient(serializationLayer, { window: "5 millis" })
+          const { client, requests } = yield* makeBatchingClient(serializationLayer, { window: "5 millis" })
 
           const results = yield* Effect.all(
             [client.Echo({ value: "first" }), client.Echo({ value: "second" })],
@@ -1030,13 +1075,13 @@ describe("RpcClient", () => {
           yield* TestClock.adjust("5 millis")
 
           assert.deepStrictEqual(yield* Fiber.join(results), ["first", "second"])
-          assert.strictEqual(httpRequests(), 1)
+          assert.strictEqual(requests.length, 1)
         }))
     }
 
     it.effect("sends a batch as soon as it reaches maxSize", () =>
       Effect.gen(function*() {
-        const { client, httpRequests } = yield* makeBatchingClient(RpcSerialization.layerJson, {
+        const { client, requests } = yield* makeBatchingClient(RpcSerialization.layerJson, {
           window: "1 hour",
           maxSize: 2
         })
@@ -1047,13 +1092,13 @@ describe("RpcClient", () => {
         )
 
         assert.deepStrictEqual(results, ["first", "second"])
-        assert.strictEqual(httpRequests(), 1)
+        assert.strictEqual(requests.length, 1)
       }))
 
     it.effect("keeps a batch in flight when one of its callers is interrupted", () =>
       Effect.gen(function*() {
         const release = yield* Deferred.make<void>()
-        const { client, httpRequests } = yield* makeBatchingClient(
+        const { client, requests } = yield* makeBatchingClient(
           RpcSerialization.layerJson,
           { window: "5 millis" },
           Deferred.await(release)
@@ -1066,7 +1111,7 @@ describe("RpcClient", () => {
         yield* Deferred.succeed(release, void 0)
 
         assert.strictEqual(yield* Fiber.join(kept), "kept")
-        assert.strictEqual(httpRequests(), 1)
+        assert.strictEqual(requests.length, 1)
       }))
 
     it.effect("interrupts batches started while the client is shutting down", () =>
@@ -1088,7 +1133,7 @@ describe("RpcClient", () => {
             ))
         })
         const scope = yield* Scope.make()
-        const { client, httpRequests } = yield* makeBatchingClient(
+        const { client, requests } = yield* makeBatchingClient(
           RpcSerialization.layerJson,
           { window: "5 millis" },
           beforeRequest
@@ -1110,8 +1155,56 @@ describe("RpcClient", () => {
         yield* Fiber.join(closing)
 
         // every HTTP request that started was interrupted by the shutdown
-        assert.strictEqual(interrupted.length, httpRequests())
+        assert.strictEqual(interrupted.length, requests.length)
       }))
+
+    it.effect("links a batched HTTP request to every caller RPC span in a root batch span", () =>
+      withCapturedSpans((spans) =>
+        Effect.gen(function*() {
+          const { client, requests } = yield* makeBatchingClient(RpcSerialization.layerJson, { window: "5 millis" })
+
+          const results = yield* Effect.all(
+            [
+              client.Echo({ value: "first" }).pipe(Effect.withSpan("caller-1", { root: true })),
+              client.Echo({ value: "second" }).pipe(Effect.withSpan("caller-2", { root: true })),
+              client.Echo({ value: "third" }).pipe(Effect.withSpan("caller-3", { root: true }))
+            ],
+            { concurrency: "unbounded" }
+          ).pipe(Effect.forkChild)
+          yield* TestClock.adjust("5 millis")
+
+          assert.deepStrictEqual(yield* Fiber.join(results), ["first", "second", "third"])
+          assert.strictEqual(requests.length, 1)
+
+          const rpcSpans = spans.filter((span) => span.name === "Echo" && span.kind === "client")
+          assert.strictEqual(rpcSpans.length, 3)
+
+          const batchSpan = spans.find((span) => span.name === "RpcClient.batch")
+          assert.isDefined(batchSpan)
+          assert.isTrue(Option.isNone(batchSpan.parent))
+          assert.strictEqual(batchSpan.attributes.get("batchSize"), 3)
+          assert.isFalse(rpcSpans.some((span) => span.traceId === batchSpan.traceId))
+
+          const toSpanKey = (span: Tracer.AnySpan) => ({
+            traceId: span.traceId,
+            spanId: span.spanId,
+            sampled: span.sampled
+          })
+          const bySpanId = (a: { readonly spanId: string }, b: { readonly spanId: string }) =>
+            a.spanId.localeCompare(b.spanId)
+          assert.deepStrictEqual(
+            batchSpan.links.map((link) => toSpanKey(link.span)).sort(bySpanId),
+            rpcSpans.map(toSpanKey).sort(bySpanId)
+          )
+
+          const httpSpan = spans.find((span) =>
+            span.kind === "client" && span.attributes.get("http.request.method") === "POST"
+          )
+          assert.isDefined(httpSpan)
+          assert.strictEqual(Option.getOrUndefined(httpSpan.parent)?.spanId, batchSpan.spanId)
+          assert.strictEqual(requests[0].headers.traceparent, `00-${batchSpan.traceId}-${httpSpan.spanId}-01`)
+        })
+      ))
   })
 
   for (const failedMessage of ["Request", "Ack"] as const) {
@@ -1613,41 +1706,19 @@ describe("RpcClient", () => {
     const call = (
       method: "Ping" | "Events",
       options: { spanPrefix?: string; spanAttributes?: Record<string, unknown> } = {}
-    ) => {
-      const spans: Array<Tracer.NativeSpan> = []
-      return Effect.gen(function*() {
-        // oxlint-disable-next-line prefer-const
-        let client!: Effect.Success<
-          ReturnType<typeof RpcClient.makeNoSerialization<RpcGroup.Rpcs<typeof SpanGroup>, never>>
-        >
-        const server = yield* RpcServer.makeNoSerialization(SpanGroup, {
-          ...options,
-          onFromServer: (response) => client.write(response)
-        })
-        client = yield* RpcClient.makeNoSerialization(SpanGroup, {
-          ...options,
-          supportsAck: true,
-          onFromClient: ({ message }) => server.write(0, message)
-        })
-        yield* method === "Ping" ? client.client["Echo.Ping"]() : Stream.runDrain(client.client["Echo.Events"]())
-        return spans
-      }).pipe(
-        Effect.provide(SpanGroup.toLayer({
-          "Echo.Ping": () => Effect.succeed("pong"),
-          "Echo.Events": () => Stream.make("event")
-        })),
-        Effect.provideService(
-          Tracer.Tracer,
-          Tracer.make({
-            span(options) {
-              const span = new Tracer.NativeSpan(options)
-              spans.push(span)
-              return span
-            }
-          })
+    ) =>
+      withCapturedSpans((spans) =>
+        Effect.gen(function*() {
+          const client = yield* RpcTest.makeClient(SpanGroup, options)
+          yield* method === "Ping" ? client["Echo.Ping"]() : Stream.runDrain(client["Echo.Events"]())
+          return spans
+        }).pipe(
+          Effect.provide(SpanGroup.toLayer({
+            "Echo.Ping": () => Effect.succeed("pong"),
+            "Echo.Events": () => Stream.make("event")
+          }))
         )
       )
-    }
 
     it.effect("records RPC span defaults for streaming calls", () =>
       Effect.gen(function*() {
@@ -1712,5 +1783,153 @@ describe("RpcClient", () => {
         assert.deepStrictEqual(received, ["a"])
         assert.instanceOf(error, Unauthorized)
       }
+    }))
+
+  it.effect("communicates with a plain JSON-RPC 2.0 peer over socket with strict serialization", () =>
+    Effect.gen(function*() {
+      const frames = yield* Queue.unbounded<string>()
+      const sent = yield* Queue.unbounded<string>()
+      let pingTimeouts = 0
+      const socket = Socket.make({
+        reader: Effect.succeed({
+          pull: Queue.take(frames).pipe(Effect.map((frame) => [frame] as const)),
+          upgrade: Socket.SocketUpgradeError.unsupported
+        }),
+        writer: Effect.succeed({
+          write: (data) => typeof data === "string" ? Effect.asVoid(Queue.offer(sent, data)) : Effect.void,
+          writeAll: () => Effect.void
+        })
+      })
+      const protocol = yield* RpcClient.makeProtocolSocket({
+        onPingTimeout: Effect.sync(() => {
+          pingTimeouts++
+        })
+      }).pipe(
+        Effect.provideService(Socket.Socket, socket),
+        Effect.provide(RpcSerialization.layerNdJsonRpc({ strict: true }))
+      )
+      const client = yield* RpcClient.make(PlainJsonRpcGroup).pipe(
+        Effect.provideService(RpcClient.Protocol, protocol)
+      )
+
+      const notify = yield* client.Notify({ value: "hi" }, { discard: true }).pipe(Effect.forkChild)
+      assert.deepStrictEqual(JSON.parse(yield* Queue.take(sent)), {
+        jsonrpc: "2.0",
+        method: "Notify",
+        params: { value: "hi" }
+      })
+      yield* Effect.yieldNow
+      assert.deepStrictEqual(notify.pollUnsafe(), Exit.void)
+
+      const ping = yield* client.Ping().pipe(Effect.forkChild)
+      const request = JSON.parse(yield* Queue.take(sent))
+      assert.isDefined(request.id)
+      assert.deepStrictEqual(request, { jsonrpc: "2.0", id: request.id, method: "Ping" })
+
+      // Plain peers do not answer @effect/rpc/Ping, so an idle socket must stay connected without pinging.
+      yield* TestClock.adjust("20 seconds")
+      assert.strictEqual(pingTimeouts, 0)
+      assert.deepStrictEqual(yield* Queue.clear(sent), [])
+
+      yield* Queue.offer(frames, JSON.stringify({ jsonrpc: "2.0", id: request.id, result: null }) + "\n")
+      assert.isUndefined(yield* Fiber.join(ping))
+
+      const failing = yield* client.Ping().pipe(Effect.flip, Effect.forkChild)
+      const failingRequest = JSON.parse(yield* Queue.take(sent))
+      yield* Queue.offer(
+        frames,
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: failingRequest.id,
+          error: { code: -32601, message: "Method not found" }
+        }) + "\n"
+      )
+      const error = yield* Fiber.join(failing)
+      assert.instanceOf(error, MethodNotFound)
+      assert.strictEqual(error.code, -32601)
+      assert.strictEqual(error.message, "Method not found")
+    }))
+
+  it.effect("sends strict JSON-RPC notifications over HTTP", () =>
+    Effect.gen(function*() {
+      const sentBodies: Array<unknown> = []
+      // Unbatched: bodies stay open, so only the response status can finish the call.
+      const makeUnbatched = (status: number) =>
+        RpcClient.make(PlainJsonRpcGroup).pipe(
+          Effect.provide(
+            makeProtocolLayerWithClient(
+              RpcSerialization.layerJsonRpc({ strict: true }),
+              HttpClient.make((request) =>
+                Effect.sync(() => {
+                  sentBodies.push(JSON.parse((request.body as any).body as string))
+                  return HttpClientResponse.fromWeb(request, new Response(new ReadableStream(), { status }))
+                })
+              )
+            )
+          )
+        )
+
+      const accepted = yield* makeUnbatched(202)
+      assert.isUndefined(yield* accepted.Notify({ value: "hi" }, { discard: true }))
+      assert.deepStrictEqual(sentBodies[0], {
+        jsonrpc: "2.0",
+        method: "Notify",
+        params: { value: "hi" }
+      })
+
+      const rejected = yield* makeUnbatched(503)
+      const error = yield* rejected.Notify({ value: "hi" }, { discard: true }).pipe(Effect.flip)
+      assert(error.reason._tag === "HttpError")
+      assert.strictEqual(error.reason.kind, "StatusCodeError")
+
+      // Mixed batch: the notification finishes on accepted headers while the call waits for its reply.
+      let release!: () => void
+      const batchHttpClient = HttpClient.make((request) =>
+        Effect.sync(() => {
+          const parsed = JSON.parse((request.body as any).body as string)
+          sentBodies.push(parsed)
+          const ping = parsed.find((message: any) => message.method === "Ping")
+          const body = new ReadableStream<Uint8Array>({
+            start(controller) {
+              release = () => {
+                controller.enqueue(
+                  new TextEncoder().encode(JSON.stringify([{ jsonrpc: "2.0", id: ping.id, result: null }]))
+                )
+                controller.close()
+              }
+            }
+          })
+          return HttpClientResponse.fromWeb(request, new Response(body, { status: 200 }))
+        })
+      )
+      const batched = yield* RpcClient.make(PlainJsonRpcGroup).pipe(
+        Effect.provide(
+          RpcClient.layerProtocolHttp({
+            url: "http://localhost/rpc",
+            batch: { window: "10 millis", maxSize: 2 }
+          }).pipe(
+            Layer.provideMerge(RpcSerialization.layerJsonRpc({ strict: true })),
+            Layer.provideMerge(Layer.succeed(HttpClient.HttpClient, batchHttpClient))
+          )
+        )
+      )
+
+      const ping = yield* Effect.forkChild(batched.Ping())
+      assert.isUndefined(yield* batched.Notify({ value: "batched" }, { discard: true }))
+      assert.isUndefined(ping.pollUnsafe())
+      release()
+      assert.isUndefined(yield* Fiber.join(ping))
+
+      const batchBody = sentBodies[2]
+      assert(Array.isArray(batchBody) && batchBody.length === 2)
+      const pingRequest = batchBody.find((message: any) => message.method === "Ping")
+      const notifyRequest = batchBody.find((message: any) => message.method === "Notify")
+      assert.isDefined(pingRequest)
+      assert.isTrue(Object.hasOwn(pingRequest, "id"))
+      assert.deepStrictEqual(notifyRequest, {
+        jsonrpc: "2.0",
+        method: "Notify",
+        params: { value: "batched" }
+      })
     }))
 })

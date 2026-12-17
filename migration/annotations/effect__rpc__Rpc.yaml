@@ -73,3 +73,6 @@
 "@effect/rpc/Rpc#SuccessEncoded":
   replacement: "effect/rpc/Rpc#SuccessEncoded"
   note: "Retained after the module move and now accounts for the RPC's explicit service-requirement parameter."
+"@effect/rpc/Rpc#IsStream":
+  replacement: "effect/rpc/Rpc#IsStream"
+  note: "Retained; it matches the v4 Rpc type, which has an extra Requires type parameter."

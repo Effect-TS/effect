@@ -7,7 +7,7 @@
  * @internal
  */
 import type * as Completions from "../../Completions.ts"
-import { negatedName, takesSeparateValue } from "./descriptor.ts"
+import { aliasForm, negatedName, primaryFlagForm, takesSeparateValue } from "./descriptor.ts"
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -18,9 +18,9 @@ const escapeForBash = (s: string): string => s.replace(/'/g, "'\\''")
 const sanitizeFunctionName = (s: string): string => s.replace(/[^a-zA-Z0-9_]/g, "_")
 
 const flagNamesForWordlist = (flag: Completions.FlagDescriptor): Array<string> => {
-  const names: Array<string> = [`--${flag.name}`]
+  const names: Array<string> = [primaryFlagForm(flag)]
   for (const alias of flag.aliases) {
-    names.push(alias.length === 1 ? `-${alias}` : `--${alias}`)
+    names.push(aliasForm(alias))
   }
   const negation = negatedName(flag)
   if (negation !== undefined) {
@@ -197,20 +197,18 @@ const valueCompletion = (
 
 const generateFunction = (
   descriptor: Completions.CommandDescriptor,
-  parentPath: ReadonlyArray<string>,
+  funcName: string,
   lines: Array<string>,
-  helpers: Helpers
+  helpers: Helpers,
+  isRoot: boolean
 ): void => {
-  const currentPath = [...parentPath, descriptor.name]
-  const funcName = `_${currentPath.map(sanitizeFunctionName).join("_")}`
-
   lines.push(`${funcName}()`)
   lines.push(`{`)
   lines.push(`  local cur prev words cword i`)
-  lines.push(parentPath.length === 0 ? `  local _command_index=0` : `  local _command_index="$1"`)
+  lines.push(isRoot ? `  local _command_index=0` : `  local _command_index="$1"`)
   // Keep values containing COMP_WORDBREAKS characters in one word.
   lines.push(`  _init_completion -n "$COMP_WORDBREAKS" || return`)
-  if (parentPath.length === 0) {
+  if (isRoot) {
     // Subcommand functions inherit this through Bash's dynamic scope.
     lines.push(`  local _comp_word="$2"`)
   }
@@ -222,10 +220,7 @@ const generateFunction = (
     lines.push(`  # Flag value completions`)
     lines.push(`  case "$prev" in`)
     for (const flag of flagsWithValues) {
-      const longNames = [`--${flag.name}`]
-      for (const alias of flag.aliases) {
-        longNames.push(alias.length === 1 ? `-${alias}` : `--${alias}`)
-      }
+      const longNames = [primaryFlagForm(flag), ...flag.aliases.map(aliasForm)]
       const completion = valueCompletion(flag.type, helpers)
       if (completion) {
         lines.push(`    ${longNames.join("|")})`)
@@ -255,7 +250,7 @@ const generateFunction = (
       lines.push(`      ${forms.map((form) => `${form}=*`).join("|")}) ;;`)
     }
     for (const sub of descriptor.subcommands) {
-      const subFuncName = `_${[...currentPath, sub.name].map(sanitizeFunctionName).join("_")}`
+      const subFuncName = `${funcName}_${sanitizeFunctionName(sub.name)}`
       lines.push(`      ${sub.name})`)
       lines.push(`        ${subFuncName} "$i"`)
       lines.push(`        return`)
@@ -338,7 +333,7 @@ const generateFunction = (
 
   // Recurse into subcommands
   for (const sub of descriptor.subcommands) {
-    generateFunction(sub, currentPath, lines, helpers)
+    generateFunction(sub, `${funcName}_${sanitizeFunctionName(sub.name)}`, lines, helpers, false)
   }
 }
 
@@ -394,7 +389,7 @@ export const generate = (
 
   choicesHelper(helpers.choices, lines)
   pathsHelper(helpers, lines)
-  generateFunction(descriptor, [], lines, helpers)
+  generateFunction(descriptor, `_${safeName}`, lines, helpers, true)
 
   lines.push(`complete -F _${safeName} ${escapeForBash(executableName)}`)
   lines.push(`###-end-${escapeForBash(executableName)}-completions-###`)

@@ -43,6 +43,11 @@ declare module "../Schema.ts" {
        * @internal
        */
       readonly "~httpApiWithHeaders"?: WithHeadersAnnotation | undefined
+      /**
+       * Marks a transformed request payload schema whose original wire schema is `void`.
+       * @internal
+       */
+      readonly "~httpApiNoContent"?: boolean | undefined
     }
   }
 }
@@ -1452,6 +1457,12 @@ export const isNoContent = (ast: SchemaAST.AST): boolean => {
 }
 
 const resolveHttpApiEncoding = SchemaAST.resolveAt<Encoding>("~httpApiEncoding")
+const resolveHttpApiNoContent = SchemaAST.resolveAt<boolean>("~httpApiNoContent")
+
+/**
+ * @internal
+ */
+export const isNoContentPayload = (ast: SchemaAST.AST): boolean => resolveHttpApiNoContent(ast) === true
 
 /**
  * @internal

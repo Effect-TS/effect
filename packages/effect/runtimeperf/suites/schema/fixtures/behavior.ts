@@ -75,6 +75,63 @@ export const templateLiteralLinearInvalid = decodeParserCase(
   false
 )
 
+const templateLiteralParserCase = (parts, input, expected) => () => {
+  const decode = SchemaParser.decodeUnknownExit(Schema.TemplateLiteralParser(parts))
+  return {
+    run: () => decode(input),
+    validate: (result) => {
+      assert.equal(result._tag, "Success")
+      assert.deepEqual(result.value, expected)
+    }
+  }
+}
+
+export const templateLiteralAdjacentNumbersValid = templateLiteralParserCase(
+  [Schema.String, "/", Schema.Number, Schema.Number],
+  "events/daily/1234",
+  ["events/daily", "/", 123, 4]
+)
+
+export const templateLiteralNumberWithUnit = templateLiteralParserCase(
+  [Schema.Number, Schema.String],
+  "12.5 kilograms",
+  [12.5, " kilograms"]
+)
+
+const weightPrefix = "warehouse/receiving/measurements/weight/"
+export const templateLiteralPrefixedNumberWithUnit = templateLiteralParserCase(
+  [weightPrefix, Schema.Number, Schema.String],
+  weightPrefix + "12.5 kilograms",
+  [weightPrefix, 12.5, " kilograms"]
+)
+
+const shipmentUnit = " kilograms per shipment"
+export const templateLiteralPrefixedNumberWithLongUnit = templateLiteralParserCase(
+  [weightPrefix, Schema.Number, Schema.String],
+  weightPrefix + "12.5" + shipmentUnit,
+  [weightPrefix, 12.5, shipmentUnit]
+)
+
+const tenantWeightPath = "/" + weightPrefix
+export const templateLiteralTenantNumberWithLongUnit = templateLiteralParserCase(
+  [Schema.String, tenantWeightPath, Schema.Number, Schema.String],
+  "north" + tenantWeightPath + "12.5" + shipmentUnit,
+  ["north", tenantWeightPath, 12.5, shipmentUnit]
+)
+
+const labels = ":section".repeat(20)
+export const templateLiteralRepeatedLabels = templateLiteralParserCase(
+  [Schema.String, ":", Schema.Number, Schema.String],
+  "weight:12.5" + labels,
+  ["weight", ":", 12.5, labels]
+)
+
+export const templateLiteralStringLabels = templateLiteralParserCase(
+  [Schema.String, ":", Schema.String, ":end", Schema.String],
+  "warehouse:weight:end" + labels,
+  ["warehouse", ":", "weight", ":end", labels]
+)
+
 const templateLiteralBacktracking = Schema.TemplateLiteralParser([
   Schema.String,
   ":",

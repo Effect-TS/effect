@@ -6,7 +6,8 @@
  * worker through `parentPort`, or inside a child process through
  * `process.send`. It listens for parent messages, runs handlers registered with
  * `WorkerRunner`, sends replies over the same channel, and closes when the
- * parent sends the close message.
+ * parent sends the close message or, for a child process, when the parent
+ * process is gone.
  *
  * @stability unstable
  * @since 4.0.0
@@ -22,6 +23,11 @@ import { WorkerError, WorkerReceiveError, WorkerSpawnError } from "effect/worker
 import * as WorkerRunner from "effect/workers/WorkerRunner"
 import * as WorkerThreads from "node:worker_threads"
 
+const isChannelClosedError = (error: NodeJS.ErrnoException): boolean =>
+  error.code === "ERR_IPC_CHANNEL_CLOSED" ||
+  error.code === "EPIPE" ||
+  error.code === "ECONNRESET"
+
 /**
  * Provides the `WorkerRunnerPlatform` for code running inside a Node worker
  * thread or child process, routing parent messages to the registered handler
@@ -34,15 +40,24 @@ import * as WorkerThreads from "node:worker_threads"
 export const layer: Layer.Layer<WorkerRunner.WorkerRunnerPlatform> = Layer.succeed(WorkerRunner.WorkerRunnerPlatform)({
   start<O = unknown, I = unknown>() {
     return Effect.gen(function*() {
-      if (!WorkerThreads.parentPort && !process.send) {
+      const parentPort = WorkerThreads.parentPort
+      if (!parentPort && !process.send) {
         return yield* new WorkerError({
           reason: new WorkerSpawnError({ message: "not in a worker" })
         })
       }
 
-      const sendRaw = WorkerThreads.parentPort
-        ? (_portId: number, message: any, transfers?: any) => WorkerThreads.parentPort!.postMessage(message, transfers)
-        : (_portId: number, message: any, _transfers?: any) => process.send!(message)
+      const sendRaw = parentPort
+        ? (_portId: number, message: any, transfers?: any) => parentPort.postMessage(message, transfers)
+        : (_portId: number, message: any, _transfers?: any) => {
+          if (process.connected) {
+            process.send!(message, (error) => {
+              if (error && !isChannelClosedError(error)) {
+                process.emit("error", error)
+              }
+            })
+          }
+        }
       const sendUnsafe = (_portId: number, message: O, transfers?: ReadonlyArray<unknown>) =>
         sendRaw(_portId, [1, message], transfers)
       const send = (_portId: number, message: O, transfers?: ReadonlyArray<unknown>) =>
@@ -52,6 +67,9 @@ export const layer: Layer.Layer<WorkerRunner.WorkerRunnerPlatform> = Layer.succe
         handler: (portId: number, message: I) => Effect.Effect<A, E, R> | void
       ): Effect.Effect<void, WorkerError, R> =>
         Effect.scopedWith(Effect.fnUntraced(function*(scope) {
+          if (!parentPort && !process.connected) {
+            return
+          }
           const closeLatch = Deferred.makeUnsafe<void, WorkerError>()
           const trackFiber = Fiber.runIn(scope)
           const services = yield* Effect.context<R>()
@@ -61,7 +79,7 @@ export const layer: Layer.Layer<WorkerRunner.WorkerRunnerPlatform> = Layer.succe
               runFork(Effect.logError("unhandled error in worker", exit.cause))
             }
           }
-          const port = WorkerThreads.parentPort ?? process
+          const port = parentPort ?? process
           function onMessage(message: WorkerRunner.PlatformMessage<I>) {
             if (message[0] === 0) {
               const result = handler(0, message[1])
@@ -71,8 +89,8 @@ export const layer: Layer.Layer<WorkerRunner.WorkerRunnerPlatform> = Layer.succe
                 trackFiber(fiber)
               }
             } else {
-              if (WorkerThreads.parentPort) {
-                WorkerThreads.parentPort.close()
+              if (parentPort) {
+                parentPort.close()
               } else {
                 process.channel?.unref()
               }
@@ -103,18 +121,25 @@ export const layer: Layer.Layer<WorkerRunner.WorkerRunnerPlatform> = Layer.succe
               })
             )
           }
-          if (WorkerThreads.parentPort) {
-            WorkerThreads.parentPort.on("messageerror", onMessageError)
-            WorkerThreads.parentPort.on("error", onError)
+          function onDisconnect() {
+            Deferred.doneUnsafe(closeLatch, Exit.void)
+          }
+          if (parentPort) {
+            parentPort.on("messageerror", onMessageError)
+            parentPort.on("error", onError)
+          } else {
+            process.on("disconnect", onDisconnect)
           }
 
           yield* Scope.addFinalizer(
             scope,
             Effect.sync(() => {
               port.off("message", onMessage)
-              if (WorkerThreads.parentPort) {
-                WorkerThreads.parentPort.off("messageerror", onMessageError)
-                WorkerThreads.parentPort.off("error", onError)
+              if (parentPort) {
+                parentPort.off("messageerror", onMessageError)
+                parentPort.off("error", onError)
+              } else {
+                process.off("disconnect", onDisconnect)
               }
             })
           )

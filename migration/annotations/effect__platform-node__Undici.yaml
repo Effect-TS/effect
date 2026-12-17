@@ -121,3 +121,6 @@
 "@effect/platform-node/Undici#FormData":
   replacement: "undici.FormData"
   note: "Import the upstream FormData constructor directly. It remains the multipart form-data implementation; append and set accept values with an optional filename, and get returns a string or File, or null for a missing key."
+"@effect/platform-node/Undici#RetryHandler":
+  replacement: "Undici.RetryHandler"
+  note: "Still re-exported with the same constructor. Undici 8 adds the retryOptions.resume flag and retries QUERY requests by default."

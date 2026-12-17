@@ -737,22 +737,50 @@ the first call did not specify a seed.
 | Option        | Default                      | Meaning                                                                |
 | ------------- | ---------------------------- | ---------------------------------------------------------------------- |
 | `runs`        | `100`                        | Number of successful generations and property evaluations to complete. |
-| `size`        | `10`                         | Largest approximate input complexity. It grows during the check.       |
+| `size`        | `10`                         | Largest size the runner requests for an attempt.                       |
 | `maxDiscards` | `max(100, runs * 10)`        | Maximum rejected values before returning `Exhausted`.                  |
 | `maxShrinks`  | `100`                        | Maximum simplifications tried after the first failure.                 |
 | `seed`        | A value from Effect `Random` | String or number used to reproduce generation.                         |
 | `replay`      | None                         | Token from a previous `Falsified` result.                              |
 
-Rejected values do not count toward `runs`, and the input size does not grow after a rejection. When `runs` is `1`,
-Effect uses the configured `size` immediately.
-
 After a failure, `maxShrinks` counts every simpler input that Effect examines, including values rejected by a filter and
 values that fail in a different way. The `shrinks` field in a `Falsified` result counts only the simplifications that
 became the new best counterexample.
 
-`size` is a guide rather than a maximum length for the whole result. Separate strings, collections, and object fields
-may each use it. Recursive structures share it so that the complete value remains finite. Explicit Schema minimum and
-maximum checks still take priority.
+### How the check chooses a size
+
+The runner requests a size for each attempt. For a plain string, size zero produces `""`, and size two allows
+strings of zero, one, or two characters. Separate strings, collections, and object fields may each use that size.
+Nested generators can use a larger size. For example, when the runner requests zero, `Arbitrary.array` with
+`minLength: 2` still generates two elements and gives each a size of two. Recursive structures share a recursion
+allowance. Explicit Schema minimums and maximums still take priority.
+
+Each run has a starting size. With multiple runs, the first starts at zero and the last uses the exact configured
+maximum. The starting sizes in between are integers spaced approximately evenly across that range. For example,
+`runs: 6` and `size: 2` give starting sizes of `0, 0, 1, 1, 2, 2`. With `runs: 1`, every attempt uses the configured size.
+
+**Until the first input is accepted**, a multi-run check usually retries at zero. A filter that rejected a false
+boolean flag may accept a true one at the same size. To give filters such as a nonempty-string check a chance,
+the runner also requests larger sizes. With `size: 0`, it requests zero on every attempt.
+
+- After two rejections, try size one.
+- After every fourth rejection, try the current larger size. It doubles at rejections 4, 8, 16, 32, and so on.
+  Stop increasing it at the configured maximum and keep trying it every fourth rejection.
+
+For example, with `size: 5`, the larger retries follow this sequence. All other attempts use zero.
+
+| Rejections so far | 2 | 4 | 8 | 12 | 16 | 20 |
+| ----------------- | - | - | - | -- | -- | -- |
+| Size to try next  | 1 | 2 | 4 | 4  | 5  | 5  |
+
+**After the first input is accepted**, each new run tries its starting size first. If that attempt is rejected,
+retry at the smallest size that has worked so far, or at this run's starting size if it is larger. Use that size for
+the rest of the run. For example, suppose a nonempty-string filter first accepts `"a"` at size one. If the next run
+starts at zero, it tries `""` once, then goes straight back to size one.
+
+Only accepted inputs reach the property and count toward `runs`. Every rejection counts toward the same
+`maxDiscards` limit. If the total exceeds that limit, the check returns `Exhausted`, even if it has yet to reach
+the configured maximum size.
 
 ## How Effect Builds a Generator from Schema
 
@@ -1231,9 +1259,9 @@ can alter generated values, simplification, replay, performance, or bundle size 
   Recursive siblings are tried in a changing order so one declaration position does not always receive more space, but
   the returned object keeps its declared order.
 - Every recursive branch in the generated value shares one allowance. Nested composition does not create fresh space.
-- Strings and collections also use `size` as a rough complexity target. Sampling uses a fixed value; checking raises it
-  after successful runs. Schema minimums are always respected, maximums remain limits, and rejected attempts do not
-  increase the size.
+- Strings and collections also use `size` as a rough complexity target. Sampling uses a fixed value. Checking
+  increases the starting size across runs and can use a larger size on retries, as described in [Check Options](#check-options).
+  Schema minimums and maximums still apply.
 
 #### Randomness and Probabilities
 
@@ -1242,7 +1270,8 @@ can alter generated values, simplification, replay, performance, or bundle size 
 - On some predictable attempts, generated records have no prototype. Choosing this case does not consume a random
   number, and every record produced during that attempt uses the same choice, including simplified values. This applies
   to `Schema.Struct`, `Schema.Record`, `Schema.Json`, and record-shaped `all`, but not to arrays, tuples, declarations, or
-  collection classes.
+  collection classes. On every fourth rejection before the first accepted input, the seed chooses which of the next
+  four candidates gets the larger retry size. Those retries can therefore produce records of either kind.
 - Integer and BigInt generation avoids favoring some values accidentally. It tries boundary values more often on some
   runs. Unbounded BigInts select their bit length separately from their value, mixing ordinary magnitudes with much
   wider values even at a small `size`. Number generation includes signed zero, very small values, infinities, and `NaN`

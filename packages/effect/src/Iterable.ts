@@ -1501,13 +1501,25 @@ export const map: {
   [Symbol.iterator]() {
     const iterator = self[Symbol.iterator]()
     let i = 0
+    let done = false
     return {
       next() {
+        if (done) {
+          return { done: true, value: undefined }
+        }
         const result = iterator.next()
         if (result.done) {
+          done = true
           return { done: true, value: undefined }
         }
         return { done: false, value: f(result.value, i++) }
+      },
+      return() {
+        if (!done) {
+          done = true
+          iterator.return?.()
+        }
+        return { done: true, value: undefined }
       }
     }
   }

@@ -1,0 +1,24 @@
+{
+  "name": "native",
+  "private": true,
+  "type": "module",
+  "version": "0.0.0",
+  "main": "src/main.ts",
+  "scripts": {
+    "start": "expo start --dev-client",
+    "android": "expo run:android",
+    "ios": "expo run:ios",
+    "prebuild": "expo prebuild"
+  },
+  "dependencies": {
+    "@effect/ui-native": "workspace:*",
+    "effect": "workspace:*",
+    "expo": "~58.1.0",
+    "expo-dev-client": "~58.0.22",
+    "react": "19.3.0",
+    "react-native": "0.88.1"
+  },
+  "devDependencies": {
+    "@types/react": "~19.3.0"
+  }
+}

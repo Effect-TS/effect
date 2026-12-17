@@ -37,6 +37,7 @@ export * from "@effect/platform-node-shared/NodeSocket"
  *   configured `highWaterMark`.
  * - A custom `Host` header is ignored.
  * - Outgoing messages are not compressed.
+ * - A rejected upgrade's `SocketOpenError` has no HTTP `status`.
  *
  * @stability unstable
  * @category layers

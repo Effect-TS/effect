@@ -11,6 +11,7 @@
  * @stability experimental
  * @since 4.1.3
  */
+import type { SqliteClientConfig } from "@effect/sql-sqlite-do/SqliteClient"
 import * as Cause from "effect/Cause"
 import { Clock } from "effect/Clock"
 import { MailboxFull, PersistenceError } from "effect/cluster/ClusterError"
@@ -143,6 +144,10 @@ export const clusterCronSingletonName = (name: string): string => `ClusterCron/$
  * interrupted request after a restart or deploy. It bounds recovery latency;
  * it is not a liveness check.
  *
+ * `durableObjectSqlClient` configures each entity's `DurableObjectSqlClient`,
+ * including the `transformResultNames` and `transformQueryNames` options. The adapter
+ * supplies the storage.
+ *
  * @stability experimental
  * @category layers
  * @since 4.1.3
@@ -154,6 +159,7 @@ export interface LayerOptions {
   readonly queueNamespace: DurableObjectNamespace
   readonly singletonNamespace: DurableObjectNamespace
   readonly keepAliveHeartbeat?: Duration.Input | undefined
+  readonly durableObjectSqlClient?: Omit<SqliteClientConfig, "db" | "storage"> | undefined
 }
 
 const notImplemented = (method: string) =>
@@ -246,7 +252,6 @@ const make = Effect.fnUntraced(function*(options: LayerOptions) {
     // `handleFromClient` is hoisted and only invoked once requests are made,
     // after `client` is constructed.
     const client = yield* RpcClient.makeNoSerialization<any, MailboxFull | PersistenceError, true>(entity.protocol, {
-      spanPrefix: `${entity.type}.client`,
       supportsAck: true,
       generateRequestId: () => RequestId(uuidV7(clock.currentTimeMillisUnsafe())),
       flatten: true,
@@ -431,7 +436,17 @@ const make = Effect.fnUntraced(function*(options: LayerOptions) {
             call: (stub) => stub.acknowledge(entry.storageRequestId, lastChunkId),
             retry: boundedRetry
           }).pipe(
-            Effect.flatMap((replies) => deliverReplies(entry, replies))
+            Effect.flatMap((replies): Effect.Effect<void, PersistenceError> => {
+              if (replies.length === 0) {
+                entries.delete(entry.clientRequestId)
+                return Effect.fail(
+                  new PersistenceError({
+                    cause: new Error("Entity stream closed without a terminal reply")
+                  })
+                )
+              }
+              return deliverReplies(entry, replies)
+            })
           )
         }
         case "Interrupt": {
@@ -534,7 +549,14 @@ const make = Effect.fnUntraced(function*(options: LayerOptions) {
       return yield* unknownEntity(entity)
     }
     const context = yield* Effect.context<never>()
-    const registration = { entity, build: build as any, options: buildOptions, context, keepAliveHeartbeat }
+    const registration = {
+      entity,
+      build: build as any,
+      options: buildOptions,
+      context,
+      keepAliveHeartbeat,
+      durableObjectSqlClient: options.durableObjectSqlClient
+    }
     if (!registerEntityHandler(entity.type, registration)) return
     if (!declared) entities.set(entity.type, entity)
     yield* Effect.addFinalizer(() =>

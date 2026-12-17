@@ -105,6 +105,40 @@ describe("Sink", () => {
         strictEqual(closes, 0)
         strictEqual(abortReason === undefined, false)
       }))
+
+    it.effect("fromWritableStream - fails when the destination errors during an upstream read", () =>
+      Effect.gen(function*() {
+        const error = new Error("destination failed")
+        const pending = yield* Deferred.make<void>()
+        let controller!: WritableStreamDefaultController
+        let cancels = 0
+        const readable = new ReadableStream<string>({
+          pull() {
+            Deferred.doneUnsafe(pending, Effect.void)
+          },
+          cancel() {
+            cancels++
+          }
+        }, { highWaterMark: 0 })
+        const writable = new WritableStream<string>({
+          start(c) {
+            controller = c
+          }
+        })
+        const fiber = yield* Stream.fromReadableStream({ evaluate: () => readable, onError: (cause) => cause }).pipe(
+          Stream.run(Sink.fromWritableStream({ evaluate: () => writable, onError: (cause) => ({ cause }) })),
+          Effect.forkChild
+        )
+
+        yield* Deferred.await(pending)
+        controller.error(error)
+        const exit = yield* Fiber.await(fiber)
+
+        assertExitFailure(exit, Cause.fail({ cause: error }))
+        strictEqual(cancels, 1)
+        strictEqual(readable.locked, false)
+        strictEqual(writable.locked, false)
+      }))
   })
 
   describe("reduceWhile", () => {

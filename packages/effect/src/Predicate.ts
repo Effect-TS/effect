@@ -12,6 +12,7 @@
  */
 import { dual } from "./Function.ts"
 import type { TypeLambda } from "./HKT.ts"
+import * as InternalPredicate from "./internal/predicate.ts"
 import * as InternalRecord from "./internal/record.ts"
 import type { TupleOf, TupleOfAtLeast } from "./Types.ts"
 
@@ -746,23 +747,35 @@ export function isPropertyKey(u: unknown): u is PropertyKey {
  *
  * **When to use**
  *
- * Use when you need a `Predicate` guard to narrow an `unknown` value to a
- * callable function.
+ * Use when narrowing a union that includes a known function type.
  *
  * **Details**
  *
  * Uses `typeof input === "function"`.
  *
- * **Example** (Guarding functions)
+ * **Gotchas**
+ *
+ * - Guarding an `unknown` value narrows it to the global `Function` type, so
+ *   calling it returns `any`. With type-aware lint rules enabled, the call
+ *   triggers `no-unsafe-call` and assigning the result triggers
+ *   `no-unsafe-assignment`.
+ * - ES class constructors also pass this guard, but throw a `TypeError` when
+ *   called without `new`.
+ *
+ * **Example** (Narrowing a union containing a function)
  *
  * ```ts import.meta.vitest
  * import { Predicate } from "effect"
  *
- * const data: unknown = () => 1
- *
- * if (Predicate.isFunction(data)) {
- *   data() // => 1
+ * function format(value: string | ((n: number) => string)) {
+ *   if (Predicate.isFunction(value)) {
+ *     return value(1) // inferred as string
+ *   }
+ *   return value
  * }
+ *
+ * format((n) => `#${n}`) // => "#1"
+ * format("static") // => "static"
  * ```
  *
  * @see {@link isObjectKeyword}
@@ -1173,11 +1186,7 @@ export function isObjectKeyword(input: unknown): input is object {
 export const hasProperty: {
   <P extends PropertyKey>(property: P): (self: unknown) => self is { [K in P]: unknown }
   <P extends PropertyKey>(self: unknown, property: P): self is { [K in P]: unknown }
-} = dual(
-  2,
-  <P extends PropertyKey>(self: unknown, property: P): self is { [K in P]: unknown } =>
-    isObjectKeyword(self) && (property in self)
-)
+} = dual(2, InternalPredicate.hasProperty)
 
 /**
  * Checks whether a value has a `_tag` property equal to the given tag.
@@ -1334,6 +1343,38 @@ export function isDate(input: unknown): input is Date {
  */
 export function isIterable(input: unknown): input is Iterable<unknown> {
   return hasProperty(input, Symbol.iterator) || isString(input)
+}
+
+/**
+ * Checks whether a value is an `Iterator` (has a callable `next` method).
+ *
+ * **When to use**
+ *
+ * Use when you need a `Predicate` guard before advancing an unknown value with
+ * `.next()`.
+ *
+ * **Details**
+ *
+ * Performs a structural check for a callable `next` property. Combine with
+ * {@link isIterable} when you need an `IterableIterator` such as a generator.
+ *
+ * **Example** (Guarding iterators)
+ *
+ * ```ts import.meta.vitest
+ * import { Predicate } from "effect"
+ *
+ * const data: unknown = [1, 2, 3][Symbol.iterator]()
+ *
+ * Predicate.isIterator(data) // => true
+ * ```
+ *
+ * @see {@link isIterable}
+ * @stability stable
+ * @category guards
+ * @since 4.2.2
+ */
+export function isIterator(input: unknown): input is Iterator<unknown> {
+  return hasProperty(input, "next") && isFunction(input.next)
 }
 
 /**

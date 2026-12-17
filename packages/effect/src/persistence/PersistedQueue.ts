@@ -11,6 +11,10 @@
  * Delivery is at-least-once: a crash between handler success and the
  * acknowledgement redelivers the element, so handlers must be idempotent.
  *
+ * `layerStoreSql` and `makeStoreSql` run the queue migrations before building
+ * the store. To migrate as the schema owner during deployment, use
+ * `layerMigrationsSql`, then start workers with `layerStorageSql`.
+ *
  * @stability unstable
  * @since 4.0.0
  */
@@ -133,9 +137,9 @@ export interface PersistedQueue<in out A, out R = never> {
    *
    * **Details**
    *
-   * If the returned effect succeeds, the element is marked as processed;
-   * otherwise it will be retried with the queue's retry schedule until the
-   * maximum attempts is reached, after which it is marked as failed.
+   * If the handler succeeds, the element is marked as processed. If it fails,
+   * the element is retried with the queue's retry schedule until the maximum
+   * attempts is reached, then marked as failed.
    *
    * An attempt is counted when the element is claimed, so `attempts` in the
    * handler metadata is 1-based ("this is attempt 3"). A handler crash that
@@ -144,6 +148,13 @@ export interface PersistedQueue<in out A, out R = never> {
    * Elements that fail to decode with the queue's schema are marked as failed
    * immediately and the next element is taken instead, so schema decode errors
    * never surface from `take`.
+   *
+   * **Gotchas**
+   *
+   * A take that exits solely because of interruption, such as on graceful
+   * shutdown, refunds its attempt and releases the element immediately. The
+   * handler can then run again, even with `maxAttempts: 1`, repeating any side
+   * effects of the interrupted run.
    */
   readonly take: <XA, XE, XR>(
     f: (value: A, metadata: {
@@ -178,9 +189,11 @@ export class PersistedQueueFactory extends Context.Service<
  *
  * **Details**
  *
- * `maxAttempts` defaults to 10. `retrySchedule` controls the delay before a
- * failed element becomes visible again, and defaults to an exponential delay
- * starting at 1 second and capped at 5 minutes.
+ * `maxAttempts` defaults to 10 and does not count takes that exit solely
+ * because of interruption (see `PersistedQueue.take`).
+ * `retrySchedule` controls the delay before a failed element becomes visible
+ * again, and defaults to an exponential delay starting at 1 second and capped
+ * at 5 minutes.
  *
  * The schedule's state is the element's persisted attempt count. On each
  * failure the schedule is replayed up to the current attempt, so delays keep
@@ -1575,6 +1588,9 @@ export const layerStoreRedis: (
   Redis.Redis
 > = flow(makeStoreRedis, Layer.effect(PersistedQueueStore))
 
+const sqlTableName = (options: { readonly tableName?: string | undefined } | undefined) =>
+  options?.tableName ?? "effect_queue"
+
 /**
  * Creates a SQL-backed `PersistedQueueStore`.
  *
@@ -1594,6 +1610,10 @@ export const layerStoreRedis: (
  * An id re-offered with `deduplicate: "untilExecuted"` keeps only its latest
  * failure.
  *
+ * Runs migrations before building the store. The connection needs privileges
+ * to apply pending migrations. On PostgreSQL, the migrator takes an
+ * `ACCESS EXCLUSIVE` lock on `<tableName>_migrations`, even if none are pending.
+ *
  * **Gotchas**
  *
  * An `"untilExecuted"` offer inside a transaction checks the id against that
@@ -1602,11 +1622,47 @@ export const layerStoreRedis: (
  * completed or failed after the first read still looks in flight, so the offer
  * is ignored.
  *
+ * @see {@link makeStorageSql} for a store that does not run migrations
+ *
  * @stability unstable
  * @category constructors
  * @since 4.0.0
  */
-export const makeStoreSql: (
+export const makeStoreSql = (
+  options?: {
+    readonly tableName?: string | undefined
+    readonly pollInterval?: Duration.Input | undefined
+    readonly lockRefreshInterval?: Duration.Input | undefined
+    readonly lockExpiration?: Duration.Input | undefined
+  } | undefined
+): Effect.Effect<
+  PersistedQueueStore["Service"],
+  SqlError,
+  SqlClient.SqlClient | Scope.Scope
+> => {
+  const tableName = sqlTableName(options)
+  return Effect.andThen(runSqlMigrations(tableName), makeStorageSql({ ...options, tableName }))
+}
+
+/**
+ * Creates a SQL-backed `PersistedQueueStore` without running migrations or
+ * checking the schema.
+ *
+ * **Details**
+ *
+ * First apply migrations with `layerMigrationsSql` or pass `migrationsSql` to
+ * a SQL migrator.
+ *
+ * The connection needs `SELECT`, `INSERT`, `UPDATE`, and `DELETE` on the
+ * queue table, plus `USAGE` on its sequence on PostgreSQL.
+ *
+ * @see {@link layerStorageSql} for the layer form
+ *
+ * @stability unstable
+ * @category constructors
+ * @since 4.1.8
+ */
+export const makeStorageSql: (
   options?: {
     readonly tableName?: string | undefined
     readonly pollInterval?: Duration.Input | undefined
@@ -1615,11 +1671,11 @@ export const makeStoreSql: (
   } | undefined
 ) => Effect.Effect<
   PersistedQueueStore["Service"],
-  SqlError,
+  never,
   SqlClient.SqlClient | Scope.Scope
 > = Effect.fnUntraced(function*(options) {
   const sql = (yield* SqlClient.SqlClient).withoutTransforms()
-  const tableName = options?.tableName ?? "effect_queue"
+  const tableName = sqlTableName(options)
   const tableNameSql = sql(tableName)
   const pollInterval = Duration.max(
     options?.pollInterval ? Duration.fromInputUnsafe(options.pollInterval) : Duration.millis(1000),
@@ -1634,13 +1690,6 @@ export const makeStoreSql: (
     Duration.millis(1)
   )
   const ackRetrySchedule = makeAckRetrySchedule(lockExpiration)
-
-  yield* Effect.orDie(
-    Migrator.make({})({
-      loader: sqlMigrations(tableName),
-      table: `${tableName}_migrations`
-    })
-  )
 
   const sqlNow = sql.onDialectOrElse({
     // GETDATE() rounds to 1/300s and can land in the future, hiding freshly
@@ -1750,8 +1799,12 @@ export const makeStoreSql: (
   // rows under a fresh lock, so a settlement only matches the acquisition it
   // belongs to, even after the same store re-claims a lapsed row.
   const held = new Set<Element>()
+  const heldLatch = Latch.makeUnsafe()
   const refreshLocks: Effect.Effect<void, SqlError> = Effect.suspend((): Effect.Effect<void, SqlError> => {
-    if (held.size === 0) return Effect.void
+    if (held.size === 0) {
+      heldLatch.closeUnsafe()
+      return Effect.void
+    }
     const sequences = new Set<number | string>()
     const locks = new Set<string>()
     for (const element of held) {
@@ -1824,7 +1877,13 @@ export const makeStoreSql: (
   yield* refreshLocks.pipe(
     Effect.tapCause(Effect.logWarning),
     Effect.retry(Schedule.spaced(500)),
-    Effect.schedule(Schedule.fixed(lockRefreshInterval)),
+    Effect.schedule(
+      Schedule.fixed(lockRefreshInterval).pipe(
+        Schedule.while(() => heldLatch.isOpen())
+      )
+    ),
+    heldLatch.whenOpen,
+    Effect.forever,
     Effect.annotateLogs({
       package: "@effect/sql",
       module: "SqlPersistedQueue",
@@ -1982,6 +2041,7 @@ export const makeStoreSql: (
             row.lock = lock
             held.add(row)
           }
+          heldLatch.openUnsafe()
           yield* Queue.offerAll(queue, results)
           yield* takenLatch.await
           yield* Effect.yieldNow
@@ -2193,7 +2253,34 @@ export const makeStoreSql: (
   })
 })
 
-const sqlMigrations = (tableName: string) =>
+/**
+ * Returns a migration loader for the SQL queue table, defaulting to
+ * `effect_queue`.
+ *
+ * **Details**
+ *
+ * Pass the loader to a SQL migrator and set its history table to
+ * `<tableName>_migrations` to share history with `layerMigrationsSql` and
+ * `makeStoreSql`. The loader uses `SqlClient` to select migrations by dialect.
+ *
+ * @stability unstable
+ * @category migrations
+ * @since 4.1.8
+ */
+export const migrationsSql = (
+  options?: { readonly tableName?: string | undefined } | undefined
+): Migrator.Loader<SqlClient.SqlClient> => {
+  const tableName = sqlTableName(options)
+  return Effect.flatMap(SqlClient.SqlClient, (client) => sqlMigrations(tableName, client.withoutTransforms()))
+}
+
+const runSqlMigrations = (tableName: string): Effect.Effect<void, never, SqlClient.SqlClient> =>
+  Migrator.make({})({
+    loader: migrationsSql({ tableName }),
+    table: `${tableName}_migrations`
+  }).pipe(Effect.asVoid, Effect.orDie)
+
+const sqlMigrations = (tableName: string, client: SqlClient.SqlClient) =>
   Migrator.fromRecord({
     "0001_create_table": Effect.gen(function*() {
       const sql = (yield* SqlClient.SqlClient).withoutTransforms()
@@ -2418,11 +2505,77 @@ const sqlMigrations = (tableName: string) =>
           sql`CREATE INDEX ${takeIndex} ON ${tableNameSql} (queue_name, visible_at)
             WHERE state = 'pending'`
       })
+    }),
+    // Keep 0003 PostgreSQL-only: recording it on other dialects would require
+    // history-table INSERT privileges for previously migrated queues to start.
+    ...client.onDialectOrElse({
+      pg: () => ({
+        // Migration 0002 widened the column but not its SERIAL sequence.
+        "0003_widen_sequence": Effect.gen(function*() {
+          const [relation] = client`${client(tableName)}`.compile()
+          const [row] = yield* client<{ readonly sequence: string | null }>`
+            SELECT pg_get_serial_sequence(${relation}, 'sequence') AS sequence
+          `
+          if (row.sequence !== null) {
+            // PostgreSQL already quotes and qualifies the sequence name.
+            yield* client`ALTER SEQUENCE ${client.literal(row.sequence)} AS bigint`
+          }
+        })
+      }),
+      orElse: () => ({})
     })
   })
 
 /**
- * Provides a SQL-backed `PersistedQueueStore` using `makeStoreSql`.
+ * Runs the SQL queue migrations without providing a store.
+ *
+ * **Details**
+ *
+ * Use a schema-owner connection during deployment, then start workers with
+ * `layerStorageSql` and the privileges listed in `makeStorageSql`.
+ * Records history in `<tableName>_migrations`. Migration errors become defects.
+ *
+ * @stability unstable
+ * @category layers
+ * @since 4.1.8
+ */
+export const layerMigrationsSql = (
+  options?: { readonly tableName?: string | undefined } | undefined
+): Layer.Layer<never, never, SqlClient.SqlClient> => Layer.effectDiscard(runSqlMigrations(sqlTableName(options)))
+
+/**
+ * Provides a SQL-backed `PersistedQueueStore` without running migrations or
+ * checking the schema, using `makeStorageSql`.
+ *
+ * **Details**
+ *
+ * Apply migrations with `layerMigrationsSql` first. See `makeStorageSql` for
+ * the worker connection's required privileges.
+ *
+ * @stability unstable
+ * @category layers
+ * @since 4.1.8
+ */
+export const layerStorageSql: (
+  options?: {
+    readonly tableName?: string | undefined
+    readonly pollInterval?: Duration.Input | undefined
+    readonly lockRefreshInterval?: Duration.Input | undefined
+    readonly lockExpiration?: Duration.Input | undefined
+  } | undefined
+) => Layer.Layer<PersistedQueueStore, never, SqlClient.SqlClient> = flow(
+  makeStorageSql,
+  Layer.effect(PersistedQueueStore)
+)
+
+/**
+ * Runs migrations and provides a SQL-backed `PersistedQueueStore` using
+ * `makeStoreSql`.
+ *
+ * **Details**
+ *
+ * See `makeStoreSql` for migration privileges and locking. Use
+ * `layerMigrationsSql` and `layerStorageSql` to migrate separately.
  *
  * @stability unstable
  * @category layers

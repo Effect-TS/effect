@@ -54,6 +54,7 @@ describe("Formatter", () => {
 
     it("number", () => {
       strictEqual(format(123), `123`)
+      strictEqual(format([-0, 0]), `[-0,0]`)
     })
 
     it("boolean", () => {
@@ -480,6 +481,13 @@ describe("Formatter", () => {
         secret: "my-secret-key" as unknown
       }
       strictEqual(formatJson(value), `{"first":1,"secret":{"secret":"[REDACTED]"}}`)
+    })
+
+    it("should redact a stored Redactable that a Proxy unwraps on read", () => {
+      const value = new Proxy({ secret: data }, {
+        get: (target, key) => key === "secret" ? "my-secret-key" : Reflect.get(target, key)
+      })
+      strictEqual(formatJson(value), `{"secret":{"secret":"[REDACTED]"}}`)
     })
 
     it("should keep a __proto__ getter as an own key", () => {

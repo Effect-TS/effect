@@ -100,3 +100,9 @@
 "@effect/platform/HttpRouter#withRouterConfig":
   replacement: "Effect.provideService(effect, HttpRouter.RouterConfig, config)"
   note: "Provide the RouterConfig Context.Reference locally instead of setting a FiberRef."
+"@effect/platform/HttpRouter#HttpRouter.Provided":
+  replacement: "HttpRouter.Provided"
+  note: "Now a top-level type with the same services: HttpServerRequest, Scope, ParsedSearchParams and RouteContext."
+"@effect/platform/HttpRouter#Route.Handler":
+  replacement: "Effect.Effect"
+  note: "Spell the handler Effect directly. V4 route handlers must produce an HttpServerResponse rather than any Respondable, and can use the HttpRouter.Provided services."

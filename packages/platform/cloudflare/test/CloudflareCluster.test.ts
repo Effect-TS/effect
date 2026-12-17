@@ -174,16 +174,42 @@ describe("CloudflareCluster", () => {
         assert.strictEqual(result, "pong")
       }).pipe(Effect.provide(CloudflareCluster.layer(makeOptions(pongStub()).options))))
 
-    it.effect("returns a Dequeue for a streaming RPC with asQueue: true", () =>
-      Effect.gen(function*() {
+    it.effect("returns a Dequeue for a streaming RPC with asQueue: true", () => {
+      const stub = {
+        invoke(envelopeText: string) {
+          const requestId = JSON.parse(envelopeText).requestId
+          return Promise.resolve({
+            _tag: "Success",
+            requestId,
+            replies: [JSON.stringify({ _tag: "Chunk", requestId, id: "chunk", sequence: 0, values: [1, 2] })]
+          })
+        },
+        acknowledge(requestId: string) {
+          return Promise.resolve([
+            JSON.stringify({ _tag: "WithExit", requestId, id: "exit", exit: { _tag: "Success", value: null } })
+          ])
+        }
+      }
+      return Effect.gen(function*() {
         const makeClient = yield* Numbers.client
         const queue = yield* makeClient("42").Count(void 0, { asQueue: true })
         const values = yield* Stream.runCollect(Stream.fromQueue(queue))
         assert.deepStrictEqual(values, [1, 2])
+      }).pipe(Effect.provide(CloudflareCluster.layer(makeOptions(stub).options)))
+    })
+
+    it.effect("fails a streaming RPC with PersistenceError when an acknowledgement returns no replies", () =>
+      Effect.gen(function*() {
+        const makeClient = yield* Numbers.client
+        const error = yield* Stream.runCollect(makeClient("42").Count(void 0)).pipe(
+          Effect.flip,
+          Effect.timeout("1 second"),
+          TestClock.withLive
+        )
+        assert.instanceOf(error, PersistenceError)
       }).pipe(Effect.provide(CloudflareCluster.layer(
         makeOptions(replyingStub((requestId) => [
-          { _tag: "Chunk", requestId, id: "chunk", sequence: 0, values: [1, 2] },
-          { _tag: "WithExit", requestId, id: "exit", exit: { _tag: "Success", value: null } }
+          { _tag: "Chunk", requestId, id: "chunk", sequence: 0, values: [1] }
         ])).options
       ))))
 

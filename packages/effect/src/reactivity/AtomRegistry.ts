@@ -75,6 +75,20 @@ export interface AtomRegistry {
   readonly getNodes: () => ReadonlyMap<Atom.Atom<any> | string, Node<any>>
   readonly ensureNode: <A>(atom: Atom.Atom<A>) => Node<A>
   readonly get: <A>(atom: Atom.Atom<A>) => A
+  /**
+   * Returns `true` when the registry holds a staged or initialized value for
+   * the atom or serialization key. Does not create nodes, decode staged values,
+   * or evaluate atoms.
+   *
+   * **Details**
+   *
+   * Values staged by `setSerializable` or `Hydration.hydrate` count as available.
+   * A subsequent `get` may still run an effect if `skipInitialRun` is disabled,
+   * decoding fails, or the node is invalidated or disposed.
+   *
+   * @since 4.2.0
+   */
+  readonly has: (atom: Atom.Atom<any> | string) => boolean
   readonly mount: <A>(atom: Atom.Atom<A>) => () => void
   readonly refresh: <A>(atom: Atom.Atom<A>) => void
   readonly set: <R, W>(atom: Atom.Writable<R, W>, value: W) => void
@@ -408,6 +422,30 @@ class RegistryImpl implements AtomRegistry {
     return this.ensureNode(atom).value()
   }
 
+  has(atom: Atom.Atom<any> | string): boolean {
+    let current: Atom.Atom<any> | undefined
+    if (typeof atom === "string") {
+      if (this.preloadedSerializable.has(atom)) return true
+      current = this.nodes.get(atom)?.atom
+    } else {
+      current = atom
+    }
+    let seen: Set<NodeImpl<any>> | undefined
+    while (current !== undefined) {
+      const key = atomKey(current)
+      if (typeof key === "string" && this.preloadedSerializable.has(key)) return true
+      const node = this.nodes.get(key)
+      if (node !== undefined) {
+        if ((node.state & NodeFlags.initialized) !== 0) return true
+        if (seen?.has(node)) return false
+        ;(seen ??= new Set()).add(node)
+        current = node.atom
+      }
+      current = current.initialValueTarget
+    }
+    return false
+  }
+
   set<R, W>(atom: Atom.Writable<R, W>, value: W): void {
     atom.write(this.ensureNode(atom).writeContext, value)
   }
@@ -570,10 +608,9 @@ class RegistryImpl implements AtomRegistry {
 
     let entry = this.timeoutBuckets.get(bucket)
     if (entry === undefined) {
-      entry = [
-        new Set<NodeImpl<any>>(),
-        setTimeout(() => this.sweepBucket(bucket), bucket - Date.now()) as any
-      ]
+      const handle = setTimeout(() => this.sweepBucket(bucket), bucket - Date.now()) as any
+      handle.unref?.()
+      entry = [new Set<NodeImpl<any>>(), handle]
       this.timeoutBuckets.set(bucket, entry)
     }
     entry[0].add(node)

@@ -70,7 +70,7 @@ const notFoundCodes = new Set([
   "team_not_found"
 ])
 
-const tooLarge = new Set(["msg_too_long", "msg_blocks_too_long"])
+const tooLarge = new Set(["msg_too_long", "msg_blocks_too_long", "msg_blocks_too_many"])
 
 const serverErrors = new Set(["internal_error", "fatal_error", "service_unavailable", "request_timeout"])
 
@@ -94,6 +94,7 @@ export const reasonForCode = (
   if (forbidden.has(code)) return new Forbidden({ detail: code })
   if (notFoundCodes.has(code)) return new NotFound({ detail: code })
   if (tooLarge.has(code)) return new TooLarge({ subject: "text", detail: code })
+  if (code === "metadata_too_large") return new TooLarge({ detail: code })
   if (code === "file_too_large" || code === "too_many_files") return new TooLarge({ subject: "files", detail: code })
   if (serverErrors.has(code)) {
     return new PlatformUnavailable({ retry: options.write ? "uncertain" : "retry", detail: code })
