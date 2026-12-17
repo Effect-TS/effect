@@ -198,7 +198,8 @@ export const make = (hooks: services.RootHooks, root: Root): Routed => {
       const view = viewOf(inst)
       if (recording > 0) {
         view.watched = new Set()
-        recorded.add(view)
+        recorded.add(view) // A root can keep rendering without ever accepting the route that started recording.
+        ;(inst.closers ??= []).push(() => recorded.delete(view))
       }
       return state.init(inst, first, adopted)
     },

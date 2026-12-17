@@ -2755,6 +2755,43 @@ describe("Router.prefetch", { concurrent: false }, () => {
     })
   }
 
+  for (const delayed of [false, true]) {
+    it.effect(`reuses failures on Back when the first wait starts ${delayed ? "after" : "before"} primary settlement`, () => {
+      const { mountHeld, layer, pending } = makeHeldApp()
+      return Effect.gen(function*() {
+        const router = yield* Router.Router
+        // Set up history before mounting so Back is the first visit in either cache.
+        yield* router.navigate("/people/1")
+        yield* router.navigate("/")
+        if (delayed) yield* mount // A primary that doesn't wait for prefetch.
+        const first = yield* mountHeld
+        const second = yield* mountHeld
+        if (delayed) first.send({ _tag: "Follow", on: false })
+        second.send({ _tag: "Follow", on: false })
+        yield* TestHost.settle
+        yield* router.back
+        yield* TestHost.settle
+        if (delayed) {
+          const latest = Option.getOrThrow(yield* Stream.runHead(router.settled))
+          assert.strictEqual(latest.location.seq, router.location().seq)
+          first.send({ _tag: "Follow", on: true })
+          yield* TestHost.settle
+        }
+        // The first wait covers both roots. The second must reuse both walks.
+        yield* Deferred.fail(pending.get(1)!, "missing")
+        yield* TestHost.settle
+        assert.strictEqual(first.text(), "missing")
+        second.send({ _tag: "Follow", on: true })
+        yield* TestHost.settle
+        for (const root of [first, second]) {
+          assert.deepStrictEqual(root.fetches().map((fetch) => fetch.trigger), ["prefetch"])
+          assert.deepStrictEqual(root.model()?.outcomes, ["ready"])
+          assert.deepStrictEqual(root.frames(), ["Home", "missing"])
+        }
+      }).pipe(Effect.provide(layer))
+    })
+  }
+
   for (const scenario of ["pending push", "quiet patch", "overlapping roots"]) {
     it.effect(`hands off a failure to a replacement root (${scenario})`, () => {
       const { mountHeld, HeldApp, layer, HeldRoutes, pending } = makeHeldApp(0)

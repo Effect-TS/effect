@@ -1851,6 +1851,7 @@ interface RootState {
   /** The first flush that can commit this route, undefined until this root accepts it. */
   since: number | undefined
   /** A root can commit its pages before or after the primary root settles the navigation. */
+  committed: boolean
   walk: services.PrefetchNavigation | undefined
 }
 
@@ -2263,7 +2264,7 @@ const build = (
       return out
     }
     const walkFor = (state: RootState, keepAlive: boolean): services.PrefetchNavigation =>
-      state.walk ??= { keepAlive, releases: new Map(), checks: [] }
+      state.walk ??= { keepAlive, releases: state.committed ? undefined : new Map(), checks: [] }
     const releasePrefetch = (state: RootState, mode: "idle" | "settled" | "dropped") => {
       const walk = state.walk
       // Keep the waits reusable for the current route after the root commits.
@@ -2431,6 +2432,7 @@ const build = (
       const together = previous !== undefined && !previous.quiet && mode.quiet
       for (const state of roots.values()) {
         state.since = undefined
+        state.committed = false
         if (together && state.walk?.releases !== undefined) {
           state.walk.keepAlive = true
           state.walk.waits = undefined
@@ -2720,7 +2722,7 @@ const build = (
     }
     const hooks: services.RootHooks = {
       attach: (root) => {
-        const state: RootState = { since: undefined, walk: undefined }
+        const state: RootState = { since: undefined, committed: false, walk: undefined }
         roots.set(root, state)
         return () => {
           const wasPrimary = root === primary()
@@ -2780,9 +2782,10 @@ const build = (
         const state = roots.get(root)
         if (state?.since === undefined) return
         const done = pending !== undefined && root === primary() ? pending : undefined
-        if (done === undefined && state.walk?.releases === undefined) return
+        if (done === undefined && state.committed) return
         const since = state.since
         if (info.flush < since || info.buildsPendingSince(since) > 0 || info.decoding()) return
+        state.committed = true
         if (done === undefined) {
           releasePrefetch(state, "settled")
           return
@@ -2891,9 +2894,16 @@ const build = (
           const matches = url === routes.print(current.route)
           return Effect.all(
             eachDeclarer({ route, url }, (declarer, route, state) => {
-              if (!matches) return declarer.await(route, undefined)
-              const walk = pending === undefined ? state.walk : walkFor(state, state.since !== undefined)
-              return walk?.waits?.get(declarer) ?? declarer.await(route, walk)
+              if (!matches || current.seq === 0) return declarer.await(route, undefined)
+              const walk = walkFor(state, state.since !== undefined)
+              // Back and Forward start their walks here. Eviction can invalidate the map
+              // even during the walk, so capture it before running the declaration.
+              const waits = walk.waits ??= new WeakMap()
+              const joined = waits.get(declarer)
+              if (joined !== undefined) return joined
+              const wait = declarer.await(route, walk)
+              waits.set(declarer, wait)
+              return wait
             }),
             { discard: true }
           )
@@ -2901,11 +2911,9 @@ const build = (
     }
     engines.set(router, {
       delivered: (root, seq) => {
-        if (root === undefined || current.seq !== seq) return
+        if (root === undefined || seq === 0 || current.seq !== seq) return
         const state = roots.get(root)
         if (state === undefined || state.since !== undefined) return
-        // The primary may already have settled while this root's subscription was paused.
-        if (pending === undefined && state.walk?.releases === undefined) return
         state.since = root.since()
         if (state.walk !== undefined) state.walk.keepAlive = true
       },
