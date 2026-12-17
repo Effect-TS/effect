@@ -113,6 +113,27 @@ describe("it.effect timeout finalizer defect that cannot be converted to an erro
   })
 })
 
+describe("it.live timeout finalizer defect whose toJSON returns null", { concurrent: false }, () => {
+  const errors: Array<TestError> = []
+
+  it.live.fails("times out while a finalizer dies", (ctx) =>
+    Effect.gen(function*() {
+      ctx.onTestFailed(({ task }) => {
+        errors.push(...task.result?.errors ?? [])
+      })
+      yield* Effect.addFinalizer(() => Effect.die({ _tag: "Declined", toJSON: () => null }))
+      return yield* Effect.never
+    }), { timeout: 75 })
+
+  it("reports the finalizer defect with its name, message and stack alongside the timeout", () => {
+    assert.lengthOf(errors, 2)
+    assert.include(errors[0].message, "timed out")
+    assert.strictEqual(errors[1].message, "null")
+    assert.isNotEmpty(errors[1].name ?? "")
+    assert.isNotEmpty(errors[1].stack ?? "")
+  })
+})
+
 describe("it.live timeout finalizer defect after the reporting hook times out", { concurrent: false }, () => {
   const logged = captureLogs()
   const errors: Array<TestError> = []

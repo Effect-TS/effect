@@ -22,9 +22,16 @@ const getCurrentSuite = V.TestRunner.getCurrentSuite
 
 // Converting a value reads it, and its `toJSON` or a getter can throw. That
 // must not replace the failures, so such a value becomes a fallback error.
+// The conversion copies the value's own `toJSON` onto the error and its
+// causes. Vitest serializes an error through its `toJSON`, which would drop
+// the name, message and stack, so the copies are removed.
 const prettyError = (cause: Cause.Cause<unknown>): Error => {
   try {
-    return Cause.prettyErrors(cause)[0]
+    const error = Cause.prettyErrors(cause)[0]
+    for (let e: unknown = error; e instanceof Error; e = e.cause) {
+      delete (e as { toJSON?: unknown }).toJSON
+    }
+    return error
   } catch (error) {
     return new Error("Unprintable failure", { cause: error })
   }

@@ -100,6 +100,37 @@ describe("Effect test failures", { concurrent: false }, () => {
       assert.isNotEmpty(error.stack ?? "")
     }
   })
+  const serializable: Array<TestError> = []
+
+  it.live.fails("fails and dies with values whose toJSON returns null or a string", (ctx) =>
+    Effect.gen(function*() {
+      ctx.onTestFailed(({ task }) => {
+        serializable.push(...task.result?.errors ?? [])
+      })
+      yield* Effect.addFinalizer(() =>
+        Effect.die(new AggregateError([{ _tag: "Inner", toJSON: () => null }, new Error("inner failed")]))
+      )
+      yield* Effect.addFinalizer(() => Effect.die({ _tag: "Defect", toJSON: () => "defect-json" }))
+      return yield* Effect.fail({
+        _tag: "Declined",
+        message: "declined",
+        cause: { toJSON: () => null },
+        toJSON: () => null
+      })
+    }))
+
+  it("reports each failure with its name, message and stack", () => {
+    assert.lengthOf(serializable, 4)
+    assert.strictEqual(serializable[0].message, "declined")
+    assert.strictEqual(serializable[0].cause?.message, "null")
+    assert.include(serializable[1].message, "defect-json")
+    assert.strictEqual(serializable[2].message, "null")
+    assert.strictEqual(serializable[3].message, "inner failed")
+    for (const error of serializable) {
+      assert.isNotEmpty(error.name ?? "")
+      assert.isNotEmpty(error.stack ?? "")
+    }
+  })
 })
 
 it("throws fails when the thunk does not throw", () => {
