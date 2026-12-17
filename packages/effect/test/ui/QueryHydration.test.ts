@@ -177,7 +177,7 @@ describe("Query snapshots", () => {
     assert.isTrue(Query.snapshotData(decoded)?.result?.waiting)
   })
 
-  it("encodes transformed fields in patched snapshots for page state and the message log", () => {
+  it("encodes and decodes transformed fields in patched snapshots for page state and the message log", () => {
     class GetRow extends Query.Service<GetRow>()("rows/GetRow", {
       args: { id: Schema.String },
       success: Schema.Struct({ id: Schema.String, createdAt: Schema.DateFromString }),
@@ -194,9 +194,12 @@ describe("Query snapshots", () => {
     )
     for (const log of [false, true]) {
       const schema = Query.snapshotSchema(GetRow, "row", log) as Schema.Codec<unknown, unknown>
-      const encoded = Schema.encodeUnknownSync(Schema.toCodecJson(schema))(patched)
-      assert.isArray(encoded)
+      const json = Schema.toCodecJson(schema)
+      const encoded = Schema.encodeUnknownSync(json)(patched) as ReadonlyArray<unknown>
       assert.deepStrictEqual(encoded[2], { id: "1", createdAt })
+      const decoded = Query.snapshotData(Schema.decodeUnknownSync(json)(encoded))
+      assert.isTrue(decoded?.patched)
+      assert.deepStrictEqual(AsyncResult.getOrThrow(decoded!.result!), { id: "1", createdAt: new Date(createdAt) })
     }
   })
 
