@@ -688,10 +688,11 @@ describe("ToastProvider", { concurrent: false }, () => {
       yield* tick
       assert.isTrue(region.hasAttribute("data-expanded"))
       pointer(document.body, "pointercancel", 0, 0)
+      document.body.click()
       yield* tick
       assert.isTrue(region.hasAttribute("data-expanded"))
       drag(document.body, 60, 2)
-      release(document.body, 60)
+      release(document.body, 0)
       document.body.click()
       yield* tick
       assert.isTrue(region.hasAttribute("data-expanded"))
@@ -704,7 +705,7 @@ describe("ToastProvider", { concurrent: false }, () => {
   for (const action of ["undo", "close", "limit"]) {
     it.effect(`the last visible toast times out when ${action} reduces a tapped stack to one`, () =>
       Effect.gen(function*() {
-        const { byId, root } = yield* mountPage(200)
+        const { byId, region, root } = yield* mountPage(200)
         byId("post")!.click()
         byId("complete")!.click()
         byId("post")!.click()
@@ -717,6 +718,7 @@ describe("ToastProvider", { concurrent: false }, () => {
           tap(byId(action + "-t2")!)
         }
         yield* tick
+        assert.isFalse(region.hasAttribute("data-expanded"))
         const remaining = action === "limit" ? "t2" : "t1"
         assert.isNotNull(byId(remaining))
         yield* TestClock.adjust("200 millis")
