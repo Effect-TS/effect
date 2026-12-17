@@ -4961,6 +4961,34 @@ describe("BrowserHost", { concurrent: false }, () => {
         assert.isTrue(submit.defaultPrevented)
       }).pipe(Effect.scoped))
 
+    it.effect("mounts MathML descendants and SVG xlink:href in their namespaces", () =>
+      Effect.gen(function*() {
+        const Figure = Html.component({
+          name: "Figure",
+          model: Schema.Null,
+          message: Schema.Never
+        }).make({
+          init: () => null,
+          update: ($) => $.model,
+          view: (h) =>
+            h.div(
+              h.el("math", h.el("mn", "2")),
+              h.el("svg", h.el("use").attr("xlink:href", "#icon"))
+            )
+        })
+        const app = yield* container
+        yield* BrowserHost.mountEffect(Figure, {}, app)
+        const MathML = "http://www.w3.org/1998/Math/MathML"
+        assert.deepStrictEqual(
+          [
+            app.querySelector("math")!.namespaceURI,
+            app.querySelector("mn")!.namespaceURI,
+            app.querySelector("use")!.getAttributeNode("xlink:href")!.namespaceURI
+          ],
+          [MathML, MathML, "http://www.w3.org/1999/xlink"]
+        )
+      }))
+
     it.effect("preserves SVG namespaces across descendants, HTML integration points, updates, and bound children", () =>
       Effect.gen(function*() {
         const SVG = "http://www.w3.org/2000/svg"
