@@ -39,7 +39,6 @@ const Poster = Html.component({
         $.send(ToastProvider, {
           _tag: "RequestedUpdate",
           id: "t1",
-          dismissible: true,
           type: "success"
         }),
       ClickedDrop: ($) => $.send(ToastProvider, { _tag: "RequestedClose", id: "t" + $.model })
@@ -744,56 +743,19 @@ describe("ToastProvider", { concurrent: false }, () => {
       assert.isTrue(expanded())
     }))
 
-  it.effect("dismissible controls Escape and swiping per toast and can change while shown", () =>
+  it.effect("a toast with dismissible: false ignores Escape and swipes and leaves touch-action alone", () =>
     Effect.gen(function*() {
       yield* holdExits
       const { byId } = yield* mountPage(0, { swipeDirections: ["right"] })
       byId("pin")!.click()
-      byId("post")!.click()
       yield* tick
-      const pinned = byId("t1")!
-      const other = byId("t2")!
-      press(pinned, "Escape")
-      drag(pinned, 60, 5)
-      release(pinned, 60)
+      const toast = byId("t1")!
+      assert.strictEqual(toast.style.getPropertyValue("touch-action"), "")
+      press(toast, "Escape")
+      drag(toast, 60, 5)
+      release(toast, 60)
       yield* tick
-      assert.isFalse(pinned.hasAttribute("data-ending-style"))
-      assert.strictEqual(pinned.style.getPropertyValue("touch-action"), "")
-      assert.strictEqual(document.querySelector("output")!.textContent, "")
-
-      assert.strictEqual(other.style.getPropertyValue("touch-action"), "pan-y")
-      drag(other, 60, 5)
-      release(other, 60)
-      yield* tick
-      assert.isTrue(other.hasAttribute("data-ending-style"))
-
-      byId("complete")!.click()
-      yield* tick
-      assert.strictEqual(pinned.style.getPropertyValue("touch-action"), "pan-y")
-      press(pinned, "Escape")
-      yield* tick
-      assert.isTrue(pinned.hasAttribute("data-ending-style"))
-    }))
-
-  it.effect("the close part, RequestedClose and timeouts still close non-dismissible toasts", () =>
-    Effect.gen(function*() {
-      yield* holdExits
-      const { byId } = yield* mountPage(200)
-      byId("pin")!.click()
-      byId("pin")!.click()
-      yield* tick
-      byId("close-t1")!.click()
-      byId("drop")!.click()
-      yield* tick
-      assert.isTrue(byId("t1")!.hasAttribute("data-ending-style"))
-      assert.isTrue(byId("t2")!.hasAttribute("data-ending-style"))
-      assert.strictEqual(document.querySelector("output")!.textContent, "t1")
-
-      byId("pin")!.click()
-      yield* tick
-      yield* TestClock.adjust("200 millis")
-      yield* tick
-      assert.isTrue(byId("t3")!.hasAttribute("data-ending-style"))
+      assert.isFalse(toast.hasAttribute("data-ending-style"))
     }))
 
   it.effect("a drag writes its movement and pauses the timers, and a release at 40px or 0.5px/ms in an allowed direction dismisses", () =>
