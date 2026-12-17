@@ -945,10 +945,13 @@ describe("HttpServer", () => {
         const pending = yield* Deferred.make<HttpServerRequest.HttpServerRequest>()
         const interrupted = yield* Deferred.make<void>()
         yield* HttpRouter.empty.pipe(
-          HttpRouter.get("/ws", Effect.gen(function*() {
-            yield* Deferred.succeed(pending, yield* HttpServerRequest.HttpServerRequest)
-            return yield* Effect.never
-          }).pipe(Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined)))),
+          HttpRouter.get(
+            "/ws",
+            Effect.gen(function*() {
+              yield* Deferred.succeed(pending, yield* HttpServerRequest.HttpServerRequest)
+              return yield* Effect.never
+            }).pipe(Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined)))
+          ),
           HttpRouter.get("/", HttpServerResponse.text("ok")),
           HttpServer.serveEffect()
         )
