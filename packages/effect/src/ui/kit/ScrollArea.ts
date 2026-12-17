@@ -833,6 +833,9 @@ const TrackScrollArea = Mount.makeStream(
         })
 
         measure()
+        // Deliver the first measurement before Dialog chooses a focus target
+        // on the next frame. A scheduled queue wakeup can miss that frame.
+        yield* Queue.flush(queue)
 
         const initialViewport = viewport as HTMLElement | null
         if (initialViewport !== null) {

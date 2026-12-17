@@ -56,10 +56,6 @@ const Page = Html.component({
             scrollArea ? h.button.on("click", Message.Opened()).children("Open") : undefined,
             dialog.portal(h.div)?.children(
               dialog.popup(h.div).children(
-                h.input,
-                // Preserve the check's iframes across renders in a shadow root.
-                h.div,
-                h.button.on("click", Message.MadeModal()),
                 scrollArea
                   ? ScrollArea(h, {
                     props: {},
@@ -75,7 +71,11 @@ const Page = Html.component({
                         )
                       )
                   })
-                  : undefined
+                  : undefined,
+                h.input,
+                // Preserve the check's iframes across renders in a shadow root.
+                h.div,
+                h.button.on("click", Message.MadeModal())
               )
             )
           )
