@@ -143,8 +143,12 @@ const renderClient = (
     return pipeline
   }
 
-  const optionFields = (operation: ParsedOperation): Array<string> => {
+  // Renders the options object type. An optional binary body whose content
+  // type has no default is a union, so `contentType` is required only together
+  // with `payload`.
+  const optionsType = (operation: ParsedOperation, extraFields: ReadonlyArray<string> = []): string | undefined => {
     const fields: Array<string> = []
+    let variants: string | undefined
     if (operation.params) {
       const type = typeOnly ? operation.params : `typeof ${operation.params}.Encoded`
       fields.push(operation.paramsOptional ? `readonly params?: ${type} | undefined` : `readonly params: ${type}`)
@@ -152,25 +156,36 @@ const renderClient = (
     if (operation.payload) {
       fields.push(`readonly payload: ${typeOnly ? operation.payload : `typeof ${operation.payload}.Encoded`}`)
     } else if (operation.payloadBinaryContentTypes.length > 0) {
-      fields.push("readonly payload: Uint8Array")
-      const contentType = binaryContentType(operation)
-      if (contentType.type !== undefined) {
-        fields.push(
-          contentType.fallback === undefined
-            ? `readonly contentType: ${contentType.type}`
-            : `readonly contentType?: ${contentType.type} | undefined`
-        )
+      const { fallback, type } = binaryContentType(operation)
+      const contentType = type === undefined
+        ? undefined
+        : fallback === undefined
+        ? `readonly contentType: ${type}`
+        : `/** Defaults to \`${fallback}\`. */ readonly contentType?: ${type} | undefined`
+      if (isPayloadRequired(operation)) {
+        fields.push("readonly payload: Uint8Array")
+        if (contentType !== undefined) fields.push(contentType)
+      } else if (fallback === undefined) {
+        variants =
+          `{ readonly payload?: undefined; readonly contentType?: undefined } | { readonly payload: Uint8Array; ${contentType} }`
+      } else {
+        fields.push("readonly payload?: Uint8Array | undefined")
+        if (contentType !== undefined) fields.push(contentType)
       }
     }
-    return fields
+    fields.push(...extraFields)
+    if (variants === undefined) {
+      return fields.length === 0 ? undefined : `{ ${fields.join("; ")} }`
+    }
+    return fields.length === 0 ? `(${variants})` : `{ ${fields.join("; ")} } & (${variants})`
   }
 
   const optionsArgument = (operation: ParsedOperation): Array<string> => {
-    const fields = optionFields(operation)
-    if (fields.length === 0) {
+    const type = optionsType(operation)
+    if (type === undefined) {
       return []
     }
-    return [`options: { ${fields.join("; ")} }${hasRequiredOptions(operation) ? "" : " | undefined"}`]
+    return [`options: ${type}${hasRequiredOptions(operation) ? "" : " | undefined"}`]
   }
 
   const bodyToPipeline = (operation: ParsedOperation): Array<string> => {
@@ -191,7 +206,13 @@ const renderClient = (
         : fallback === undefined
         ? "options.contentType"
         : `options.contentType ?? ${JSON.stringify(fallback)}`
-      return [`${request}.bodyUint8Array(options.payload, ${contentType})`]
+      if (isPayloadRequired(operation)) {
+        return [`${request}.bodyUint8Array(options.payload, ${contentType})`]
+      }
+      const root = hasRequiredOptions(operation) ? "options" : "options?"
+      return [
+        `(request) => ${root}.payload === undefined ? request : ${request}.bodyUint8Array(request, options.payload, ${contentType})`
+      ]
     }
     return []
   }
@@ -238,8 +259,6 @@ ${clientErrorSource(name)}`
       const responses = operation.httpClientResponses
       const args = pathArguments(operation)
 
-      const options = optionFields(operation)
-
       const successTypes = new Set(responses.successSchemas.values())
       if (responses.binarySuccessStatuses.size > 0) {
         successTypes.add("Uint8Array")
@@ -263,9 +282,7 @@ ${clientErrorSource(name)}`
 
       const jsdoc = Utils.toComment(operation.description)
       const methodKey = `readonly ${JSON.stringify(operation.id)}`
-      return `${jsdoc}${methodKey}: ${
-        operationSignatures(args, options, hasRequiredOptions(operation), success, errors)
-      }`
+      return `${jsdoc}${methodKey}: ${operationSignatures(args, operation, success, errors)}`
     }
 
     const operationToSseMethod = (_name: string, operation: ParsedOperation) => {
@@ -505,8 +522,6 @@ ${clientErrorSource(name)}`
       const responses = operation.httpClientResponses
       const args = pathArguments(operation)
 
-      const options = optionFields(operation)
-
       const successTypes = new Set(responses.successSchemas.values())
       if (responses.binarySuccessStatuses.size > 0) {
         successTypes.add("Uint8Array")
@@ -528,9 +543,7 @@ ${clientErrorSource(name)}`
 
       const jsdoc = Utils.toComment(operation.description)
       const methodKey = `readonly ${JSON.stringify(operation.id)}`
-      return `${jsdoc}${methodKey}: ${
-        operationSignatures(args, options, hasRequiredOptions(operation), success, errors)
-      }`
+      return `${jsdoc}${methodKey}: ${operationSignatures(args, operation, success, errors)}`
     }
 
     const operationToSseMethod = (operation: ParsedOperation) => {
@@ -1041,15 +1054,15 @@ export const ${name}Error = <Tag extends string, E>(
 
   const operationSignatures = (
     args: ReadonlyArray<string>,
-    options: ReadonlyArray<string>,
-    optionsRequired: boolean,
+    operation: ParsedOperation,
     success: string,
     errors: ReadonlyArray<string>
   ): string => {
+    const optionsRequired = hasRequiredOptions(operation)
     const signature = (configOptional: boolean) => {
       const config = configOptional ? "Config | undefined" : "Config"
-      const fields = [...options, `readonly config${configOptional ? "?" : ""}: ${config}`].join("; ")
-      const parameters = [...args, `options: { ${fields} }${configOptional && !optionsRequired ? " | undefined" : ""}`]
+      const options = optionsType(operation, [`readonly config${configOptional ? "?" : ""}: ${config}`])
+      const parameters = [...args, `options: ${options}${configOptional && !optionsRequired ? " | undefined" : ""}`]
       return `    <Config extends OperationConfig | undefined = undefined>(${parameters.join(", ")}): ${
         render(imports.Effect)
       }.Effect<WithOptionalResponse<${success}, ${config}>, ${errors.join(" | ")}, R>;`
@@ -1065,25 +1078,14 @@ ${signature(true)}
   return typeOnly ? renderTypeOnly("", name, parsed) : renderSchema(render(imports.Schema), name, parsed)
 }
 
-const resolveConfigAccessor = (operation: ParsedOperation, rootKey: string, configKey: string): string => {
-  // If an operation payload is defined, then the root object must exist
-  if (hasPayload(operation)) {
-    return `${rootKey}.${configKey}`
-  }
-
-  // If operation parameters are defined and non-optional, then the root object must exist
-  if (Predicate.isNotUndefined(operation.params) && !operation.paramsOptional) {
-    return `${rootKey}.${configKey}`
-  }
-
-  // User-specified arguments are allowed but are not required, so the root object is optional
-  return `${rootKey}?.${configKey}`
-}
+// The root object is optional unless a payload or parameters are required
+const resolveConfigAccessor = (operation: ParsedOperation, rootKey: string, configKey: string): string =>
+  hasRequiredOptions(operation) ? `${rootKey}.${configKey}` : `${rootKey}?.${configKey}`
 
 const resolveParamsAccessor = (operation: ParsedOperation, rootKey: string, paramsKey: string): string => {
-  // If an operation payload is not defined and parameters are optional, then the
-  // root object may or may not exist and parameters must be marked as optional
-  if (!hasPayload(operation) && operation.paramsOptional) {
+  // If no payload is required and parameters are optional, then the root
+  // object may or may not exist and parameters must be marked as optional
+  if (!hasRequiredOptions(operation)) {
     return `${rootKey}?.${paramsKey}?.`
   }
 
@@ -1098,25 +1100,35 @@ const resolveParamsAccessor = (operation: ParsedOperation, rootKey: string, para
 const hasPayload = (operation: ParsedOperation): boolean =>
   Predicate.isNotUndefined(operation.payload) || operation.payloadBinaryContentTypes.length > 0
 
+// Structured payloads are always required, binary payloads follow `requestBody.required`.
+const isPayloadRequired = (operation: ParsedOperation): boolean =>
+  Predicate.isNotUndefined(operation.payload) ||
+  (operation.payloadBinaryContentTypes.length > 0 && operation.requestBody?.required === true)
+
 const hasRequiredOptions = (operation: ParsedOperation): boolean =>
-  (Predicate.isNotUndefined(operation.params) && !operation.paramsOptional) || hasPayload(operation)
+  (Predicate.isNotUndefined(operation.params) && !operation.paramsOptional) || isPayloadRequired(operation)
 
 // Selects the content type sent with a binary payload. `type` is the
 // `contentType` option type, absent when only one concrete media type exists.
-// Wildcard media types cannot be sent as-is, so they accept any string and the
-// first concrete media type, if any, becomes the default.
+// Wildcard media types cannot be sent as-is, so each becomes a template literal
+// type such as `image/${string}`, and the first concrete media type, if any,
+// becomes the default.
 const binaryContentType = (operation: ParsedOperation): {
   readonly fallback: string | undefined
   readonly type: string | undefined
 } => {
   const contentTypes = operation.payloadBinaryContentTypes
-  const concrete = contentTypes.filter((contentType) => !contentType.includes("*"))
+  const fallback = contentTypes.find((contentType) => !contentType.includes("*"))
   return {
-    fallback: concrete[0],
-    type: concrete.length < contentTypes.length
-      ? "string"
-      : concrete.length > 1
-      ? concrete.map((contentType) => JSON.stringify(contentType)).join(" | ")
-      : undefined
+    fallback,
+    type: contentTypes.length === 1 && fallback !== undefined
+      ? undefined
+      : contentTypes.map((contentType) =>
+        contentType.includes("*")
+          ? `\`${contentType.split("*").map(escapeTemplateLiteral).join("${string}")}\``
+          : JSON.stringify(contentType)
+      ).join(" | ")
   }
 }
+
+const escapeTemplateLiteral = (text: string): string => text.replace(/[\\`$]/g, (char) => `\\${char}`)

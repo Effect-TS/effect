@@ -4567,6 +4567,28 @@ export const withoutLocale = client.getGreeting({ params: {} })
             requestBody: { required: true, content: { "*/*": { schema: { type: "string", format: "binary" } } } },
             responses: { 204: { description: "No content" } }
           }
+        },
+        "/images": {
+          post: {
+            operationId: "postImage",
+            requestBody: { required: true, content: { "image/*": {} } },
+            responses: { 204: { description: "No content" } }
+          }
+        },
+        "/avatar": {
+          put: {
+            operationId: "putAvatar",
+            requestBody: { content: { "image/*": {} } },
+            responses: { 204: { description: "No content" } }
+          }
+        },
+        "/attachments/{id}": {
+          put: {
+            operationId: "putAttachment",
+            parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+            requestBody: { required: false, content: { "application/pdf": {}, "image/*": {} } },
+            responses: { 204: { description: "No content" } }
+          }
         }
       },
       components: { schemas: {}, securitySchemes: {} },
@@ -4587,6 +4609,18 @@ client.postArchive({ payload: bytes, contentType: "application/zip" })
 client.postBlob({ payload: bytes, contentType: "image/webp" })
 // @ts-expect-error Wildcard media types need an explicit content type.
 client.postBlob({ payload: bytes })
+client.postImage({ payload: bytes, contentType: "image/webp" })
+// @ts-expect-error A wildcard range only accepts media types within it.
+client.postImage({ payload: bytes, contentType: "application/pdf" })
+client.putAvatar(undefined)
+client.putAvatar({ payload: bytes, contentType: "image/png" })
+// @ts-expect-error An optional payload still needs a content type for a wildcard range.
+client.putAvatar({ payload: bytes })
+client.putAttachment("id", undefined)
+client.putAttachment("id", { payload: bytes })
+client.putAttachment("id", { payload: bytes, contentType: "image/gif", config: { includeResponse: true } })
+// @ts-expect-error A wildcard range only accepts media types within it.
+client.putAttachment("id", { payload: bytes, contentType: "text/plain" })
 `
     })
 
