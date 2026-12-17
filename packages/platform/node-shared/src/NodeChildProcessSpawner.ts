@@ -173,6 +173,29 @@ const isUnsignallableProcessGroup = (error: unknown): boolean =>
   (error as NodeJS.ErrnoException | undefined)?.code === "EPERM"
 
 /**
+ * Children whose process group was found empty after they exited. The group's
+ * ID may since have been reused by an unrelated process group, so it is never
+ * probed or signalled again.
+ */
+const emptyProcessGroups = new WeakSet<SpawnedProcess>()
+
+/** The child leads a process group that has not been found empty. */
+const hasProcessGroup = (command: ChildProcess.StandardCommand, childProcess: SpawnedProcess): boolean =>
+  ownsProcessGroup(command) && !emptyProcessGroups.has(childProcess)
+
+/** Signals the child's process group, recording it once found empty after the child exited. */
+const signalProcessGroup = (childProcess: SpawnedProcess, signal: NodeJS.Signals | 0): void => {
+  try {
+    globalThis.process.kill(-childProcess.pid!, signal)
+  } catch (error) {
+    if (hasExited(childProcess) && (error as NodeJS.ErrnoException | undefined)?.code === "ESRCH") {
+      emptyProcessGroups.add(childProcess)
+    }
+    throw error
+  }
+}
+
+/**
  * The leader has not exited, or a member of its process group still exists. A
  * process whose exit status can no longer be observed is not reported alive,
  * since it may have exited and its ID been reused.
@@ -187,11 +210,11 @@ const isProcessAlive = (
   if (!hasExited(childProcess)) {
     return true
   }
-  if (!ownsProcessGroup(command)) {
+  if (!hasProcessGroup(command, childProcess)) {
     return false
   }
   try {
-    globalThis.process.kill(-childProcess.pid!, 0)
+    signalProcessGroup(childProcess, 0)
     return true
   } catch (error) {
     return isUnsignallableProcessGroup(error)
@@ -639,22 +662,9 @@ const makeWith = Effect.fnUntraced(function*(
       })
     }
     return Effect.try({
-      try: () => {
-        globalThis.process.kill(-childProcess.pid!, signal as NodeJS.Signals)
-      },
+      try: () => signalProcessGroup(childProcess, signal as NodeJS.Signals),
       catch: (error) => toPlatformError("kill", toError(error), command)
     })
-  }
-
-  const killProcessGroupOnExit = (
-    childProcess: SpawnedProcess,
-    signal: ChildProcess.Signal
-  ): void => {
-    try {
-      globalThis.process.kill(-childProcess.pid!, signal as NodeJS.Signals)
-    } catch {
-      // ignore errors during best-effort cleanup
-    }
   }
 
   const killProcess = (
@@ -711,7 +721,7 @@ const makeWith = Effect.fnUntraced(function*(
   ) {
     // `taskkill /T` stops the whole process tree on Windows, detached or not.
     const signalGroup = (signal: ChildProcess.Signal) =>
-      globalThis.process.platform === "win32" || ownsProcessGroup(command) ?
+      globalThis.process.platform === "win32" || hasProcessGroup(command, childProcess) ?
         killProcessGroup(command, childProcess, signal).pipe(
           Effect.catch((error) =>
             // Only zombies remain in the exited leader's group, so nothing is left to signal.
@@ -826,9 +836,19 @@ const makeWith = Effect.fnUntraced(function*(
 
         const pid = ProcessId(childProcess.pid!)
         if (ownsProcessGroup(cmd)) {
+          // The group is signalled, or else probed, as soon as the leader has
+          // exited. A group left empty is recorded before its ID is likely to
+          // have been reused, so that kill and release leave it alone.
           childProcess.on("exit", (code) => {
-            if (isReferenced && code !== 0 && Predicate.isNotNull(code)) {
-              killProcessGroupOnExit(childProcess, cmd.options.killSignal ?? "SIGTERM")
+            try {
+              signalProcessGroup(
+                childProcess,
+                isReferenced && code !== 0 && Predicate.isNotNull(code)
+                  ? (cmd.options.killSignal ?? "SIGTERM") as NodeJS.Signals
+                  : 0
+              )
+            } catch {
+              // ignore errors during best-effort cleanup
             }
           })
         }

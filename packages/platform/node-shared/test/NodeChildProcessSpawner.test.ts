@@ -627,8 +627,14 @@ const stubProcessGroup = Effect.fnUntraced(function*(state: "zombies" | "empty")
 })
 
 describe.skipIf(process.platform === "win32")("detached exit cleanup", { concurrent: false }, () => {
-  for (const code of [0, 1]) {
-    it.live(`kill and release leave an empty process group alone after exit code ${code}`, () =>
+  for (
+    const [spawner, services, code] of [
+      ["direct", NodeServices, 0],
+      ["direct", NodeServices, 1],
+      ["proxied", ProxyServices, 0]
+    ] as const
+  ) {
+    it.live(`kill and release leave an empty process group alone after ${spawner} exit code ${code}`, () =>
       Effect.gen(function*() {
         const group = yield* stubProcessGroup("empty")
         const calls = () => group.probes + group.signals.length
@@ -644,7 +650,7 @@ describe.skipIf(process.platform === "win32")("detached exit cleanup", { concurr
         }))
         assert.strictEqual(calls(), atExit)
         assert.strictEqual(atExit, 1)
-      }).pipe(Effect.provide(NodeServices)))
+      }).pipe(Effect.provide(services)))
   }
 
   it.live("kill waits for a process group that exists but cannot be signalled", () =>
