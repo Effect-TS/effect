@@ -75,9 +75,6 @@ export interface Formatter<in Value, out Format = string> {
  *   pretty-printed when `space` is set.
  * - `space` — indentation unit (number of spaces, or a string like
  *   `"\t"`). Defaults to `0` (compact).
- * - `diagnostic` limits traversal and output, shows enumerable error fields,
- *   skips property accessors and avoids consuming arbitrary iterables. Custom
- *   `toString` and redaction methods can still execute user code.
  * - `ignoreToString` — skip calling `toString()`. Defaults to `false`.
  *
  * **Example** (Formatting compact output)
@@ -107,6 +104,7 @@ export interface Formatter<in Value, out Format = string> {
  * Formatter.format(obj) // => "{\"name\":\"loop\",\"self\":[Circular]}"
  * ```
  *
+ * @see {@link formatDiagnostic}
  * @see {@link formatJson}
  * @see {@link Formatter}
  * @stability stable
@@ -116,55 +114,27 @@ export interface Formatter<in Value, out Format = string> {
 export function format(input: unknown, options?: {
   readonly space?: number | string | undefined
   readonly ignoreToString?: boolean | undefined
-  readonly diagnostic?: boolean | undefined
 }): string {
   if (options === undefined && activeDiagnostic) return activeDiagnostic(input)
-  const diagnostic = options?.diagnostic === true
-  let remaining = 100
   const space = options?.space ?? 0
   const ancestors = new WeakSet<object>()
   const gap = !space ? "" : (typeof space === "number" ? " ".repeat(space) : space)
   const ind = (d: number) => gap.repeat(d)
 
-  const wrap = (v: object, body: string): string => {
-    const ctor = diagnostic ? dataProperty(v, "constructor") : (v as any)?.constructor
+  const wrap = (v: unknown, body: string): string => {
+    const ctor = (v as any)?.constructor
     return ctor && ctor !== Object.prototype.constructor && ctor.name ? `${ctor.name}(${body})` : body
   }
 
   const ownKeys = (o: object): Array<PropertyKey> => {
     try {
-      const keys = Reflect.ownKeys(o)
-      return diagnostic ? keys.filter((key) => Object.prototype.propertyIsEnumerable.call(o, key)) : keys
+      return Reflect.ownKeys(o)
     } catch {
       return ["[ownKeys threw]"]
     }
   }
 
-  function sequence(items: Iterable<unknown>, d: number): string {
-    const parts: Array<string> = []
-    for (const item of items) {
-      if (remaining <= 0) {
-        parts.push("…")
-        break
-      }
-      parts.push(recur(item, d + 1))
-    }
-    return `[${parts.join(",")}]`
-  }
-
-  function property(value: object, key: PropertyKey, d: number): string {
-    if (!diagnostic) return recur(safeGet(value, key), d)
-    const descriptor = Object.getOwnPropertyDescriptor(value, key)
-    if (!descriptor) return "<empty>"
-    return "value" in descriptor ? recur(descriptor.value, d) : "<accessor>"
-  }
-
   function recur(v: unknown, d = 0): string {
-    if (diagnostic && remaining <= 0) return "…"
-    if (diagnostic) {
-      remaining--
-      if (d >= 10) return "…"
-    }
     try {
       return recurUnsafe(v, d)
     } catch {
@@ -174,7 +144,7 @@ export function format(input: unknown, options?: {
   }
 
   function recurUnsafe(v: unknown, d = 0): string {
-    if (typeof v === "string") return JSON.stringify(diagnostic ? truncate(v) : v)
+    if (typeof v === "string") return JSON.stringify(v)
 
     if (
       typeof v === "number" ||
@@ -193,48 +163,32 @@ export function format(input: unknown, options?: {
       if (symbolRedactable in v) {
         output = recur(getRedacted(v as any), d)
       } else if (Array.isArray(v)) {
-        const pretty = gap && v.length > 1
-        const parts = diagnostic
-          ? Array.from({ length: Math.min(v.length, remaining) }, (_, i) => property(v, i, d + 1))
-          : v.map((x) => recur(x, pretty ? d + 1 : d))
-        if (parts.length < v.length) parts.push("…")
-        output = pretty
-          ? `[\n${ind(d + 1)}${parts.join(",\n" + ind(d + 1))}\n${ind(d)}]`
-          : `[${parts.join(",")}]`
+        output = !gap || v.length <= 1
+          ? `[${v.map((x) => recur(x, d)).join(",")}]`
+          : `[\n${ind(d + 1)}${v.map((x) => recur(x, d + 1)).join(",\n" + ind(d + 1))}\n${ind(d)}]`
       } else if (v instanceof Date) {
         output = formatDate(v)
-      } else if (diagnostic && v instanceof Promise) {
-        output = "[Promise]"
-      } else if (diagnostic && v instanceof Error) {
-        const name = dataProperty(v, "name") ?? "Error"
-        const message = dataProperty(v, "message")
-        const keys = ownKeys(v).filter((k) => k !== "name" && k !== "message" && k !== "cause")
-        output = message ? `${name}: ${message}` : name
-        if (keys.length) output += " " + fields(v, keys, d)
-        if (Object.hasOwn(v, "cause")) output += ` (cause: ${property(v, "cause", d + 1)})`
-      } else if (diagnostic && (v instanceof Map || v instanceof Set)) {
-        output = wrap(v, sequence(v instanceof Map ? Map.prototype.entries.call(v) : Set.prototype.values.call(v), d))
-      } else if (diagnostic && ArrayBuffer.isView(v) && !(v instanceof DataView)) {
-        output = wrap(v, sequence(Array.prototype.values.call(v), d))
+      } else if (
+        !options?.ignoreToString &&
+        hasProperty(v, "toString") &&
+        typeof v["toString"] === "function" &&
+        v["toString"] !== Object.prototype.toString &&
+        v["toString"] !== Array.prototype.toString
+      ) {
+        const s = safeToString(v)
+        output = v instanceof Error && v.cause !== undefined ? `${s} (cause: ${recur(v.cause, d)})` : s
+      } else if (Symbol.iterator in v) {
+        output = `${v.constructor.name}(${recur(Array.from(v as any), d)})`
       } else {
-        const method = options?.ignoreToString ? undefined : diagnostic ? dataProperty(v, "toString") : v.toString
-        if (
-          typeof method === "function" && method !== Object.prototype.toString && method !== Array.prototype.toString
-        ) {
-          const previous = activeDiagnostic
-          // Effect values call format again from toString. Keep their children
-          // in the same cycle check and traversal budget.
-          if (diagnostic) activeDiagnostic = (child) => recur(child, d + 1)
-          try {
-            output = safeToString(v, method)
-          } finally {
-            activeDiagnostic = previous
-          }
-          if (v instanceof Error && v.cause !== undefined) output += ` (cause: ${recur(v.cause, d)})`
-        } else if (Symbol.iterator in v) {
-          output = diagnostic ? "[Iterable]" : `${v.constructor.name}(${recur(Array.from(v as any), d)})`
+        const keys = ownKeys(v)
+        if (!gap || keys.length <= 1) {
+          const body = `{${keys.map((k) => `${formatPropertyKey(k)}:${recur(safeGet(v, k), d)}`).join(",")}}`
+          output = wrap(v, body)
         } else {
-          output = wrap(v, fields(v, ownKeys(v), d))
+          const body = `{\n${
+            keys.map((k) => `${ind(d + 1)}${formatPropertyKey(k)}: ${recur(safeGet(v, k), d + 1)}`).join(",\n")
+          }\n${ind(d)}}`
+          output = wrap(v, body)
         }
       }
       ancestors.delete(v)
@@ -244,20 +198,102 @@ export function format(input: unknown, options?: {
     return String(v)
   }
 
-  function fields(value: object, keys: Array<PropertyKey>, d: number): string {
-    const pretty = gap && keys.length > 1
-    const visible = diagnostic ? keys.slice(0, remaining) : keys
-    const parts = visible.map((key) =>
-      `${formatPropertyKey(key)}:${pretty ? " " : ""}${property(value, key, diagnostic || pretty ? d + 1 : d)}`
-    )
-    if (visible.length < keys.length) parts.push("…")
-    return pretty
-      ? `{\n${ind(d + 1)}${parts.join(",\n" + ind(d + 1))}\n${ind(d)}}`
-      : `{${parts.join(",")}}`
+  return recur(input, 0)
+}
+
+/**
+ * Formats a value for a diagnostic message with limits on depth, visited values, and output length.
+ *
+ * **Details**
+ *
+ * Includes enumerable error fields, skips property accessors, and leaves
+ * arbitrary iterables unconsumed. Nested calls to `format(value)` from
+ * custom string representations share the same limits and cycle detection.
+ *
+ * **Gotchas**
+ *
+ * Custom `toString` and redaction methods can still execute user code.
+ *
+ * @see {@link format}
+ * @stability unstable
+ * @category formatting
+ * @since 4.2.2
+ */
+export function formatDiagnostic(input: unknown): string {
+  const ancestors = new Set<object>()
+  let remaining = 100
+
+  function list<A>(items: Iterable<A>, render: (item: A) => string): string {
+    const parts: Array<string> = []
+    for (const item of items) {
+      if (remaining <= 0 || parts.length >= 100) {
+        parts.push("…")
+        break
+      }
+      parts.push(render(item))
+    }
+    return parts.join(",")
   }
 
-  const result = recur(input)
-  return diagnostic ? truncate(result) : result
+  function property(value: object, key: PropertyKey): string {
+    const descriptor = Object.getOwnPropertyDescriptor(value, key)
+    if (!descriptor) return "<empty>"
+    return "value" in descriptor ? visit(descriptor.value) : "<accessor>"
+  }
+
+  function fields(value: object): string {
+    const keys = Reflect.ownKeys(value).filter((key) =>
+      Object.prototype.propertyIsEnumerable.call(value, key) &&
+      (!(value instanceof Error) || (key !== "name" && key !== "message" && key !== "cause"))
+    )
+    return list(keys, (key) => `${formatPropertyKey(key)}:${property(value, key)}`)
+  }
+
+  function visit(value: unknown): string {
+    if (--remaining < 0 || ancestors.size >= 10) return "…"
+    if (typeof value === "string") return JSON.stringify(truncate(value))
+    if (value === null || (typeof value !== "object" && typeof value !== "function")) return format(value, {})
+    if (ancestors.has(value)) return CIRCULAR
+    ancestors.add(value)
+    try {
+      if (symbolRedactable in value) return visit(getRedacted(value as any))
+      if (Array.isArray(value)) return `[${list(Array.prototype.keys.call(value), (i) => property(value, i))}]`
+      if (value instanceof Date) return formatDate(value)
+      if (value instanceof Promise) return "[Promise]"
+      if (value instanceof Error) {
+        const name = dataProperty(value, "name") ?? "Error"
+        const message = dataProperty(value, "message")
+        const body = fields(value)
+        const cause = Object.hasOwn(value, "cause") ? ` (cause: ${property(value, "cause")})` : ""
+        return `${name}${message ? `: ${message}` : ""}${body ? ` {${body}}` : ""}${cause}`
+      }
+      if (value instanceof Map) return `Map([${list(Map.prototype.entries.call(value), visit)}])`
+      if (value instanceof Set) return `Set([${list(Set.prototype.values.call(value), visit)}])`
+      if (ArrayBuffer.isView(value) && !(value instanceof DataView)) {
+        return `${dataProperty(value, "constructor").name}([${list(Array.prototype.values.call(value), visit)}])`
+      }
+      const method = dataProperty(value, "toString")
+      if (typeof method === "function" && method !== Object.prototype.toString && method !== Array.prototype.toString) {
+        const previous = activeDiagnostic
+        activeDiagnostic = visit
+        try {
+          return safeToString(value)
+        } finally {
+          activeDiagnostic = previous
+        }
+      }
+      if (Symbol.iterator in value) return "[Iterable]"
+      const ctor = dataProperty(value, "constructor")
+      const body = `{${fields(value)}}`
+      return ctor && ctor !== Object && ctor.name ? `${ctor.name}(${body})` : body
+    } catch {
+      return "[inspection threw]"
+    } finally {
+      ancestors.delete(value)
+    }
+  }
+
+  return truncate(visit(input))
 }
 
 let activeDiagnostic: ((value: unknown) => string) | undefined
@@ -303,9 +339,9 @@ export function formatDate(date: Date): string {
   }
 }
 
-function safeToString(input: object, method: () => string): string {
+function safeToString(input: any): string {
   try {
-    const s = Reflect.apply(method, input, [])
+    const s = input.toString()
     return typeof s === "string" ? s : String(s)
   } catch {
     return "[toString threw]"

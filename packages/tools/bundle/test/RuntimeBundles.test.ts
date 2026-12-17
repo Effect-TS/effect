@@ -109,6 +109,8 @@ describe("bundled", () => {
       "internal/fiberCachedKeys.ts",
       "internal/predicate.ts"
     ])
+    const [, formatterModule] = rendered.find(([file]) => file === "Formatter.ts")!
+    assert.notInclude(formatterModule.renderedExports, "formatDiagnostic")
     const [, functionModule] = rendered.find(([file]) => file === "Function.ts")!
     assert.notInclude(functionModule.renderedExports, "dual")
     const [, contextModule] = rendered.find(([file]) => file === "Context.ts")!

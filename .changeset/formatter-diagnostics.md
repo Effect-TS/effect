@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Add bounded diagnostics to `Formatter.format` and display fibers by ID without exposing their context.
+Add `Formatter.formatDiagnostic` for bounded diagnostics and display fibers by ID without exposing their context.
