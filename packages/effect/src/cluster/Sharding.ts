@@ -53,11 +53,11 @@ import { make as makeEntityAddress } from "./EntityAddress.ts"
 import type { EntityId } from "./EntityId.ts"
 import { make as makeEntityId } from "./EntityId.ts"
 import * as Envelope from "./Envelope.ts"
+import { ActiveTeardowns, CurrentActiveTeardowns } from "./internal/activeTeardowns.ts"
 import * as ClusterAbandon from "./internal/clusterAbandon.ts"
 import * as EntityManager from "./internal/entityManager.ts"
 import { EntityReaper } from "./internal/entityReaper.ts"
 import { hashString } from "./internal/hash.ts"
-import * as ActiveTeardown from "./internal/interruptors.ts"
 import { ResourceMap } from "./internal/resourceMap.ts"
 import { effectiveInterval } from "./internal/shardLock.ts"
 import * as Message from "./Message.ts"
@@ -252,6 +252,9 @@ const make = Effect.gen(function*() {
   const shardingScope = yield* Effect.scope
   const isShutdown = MutableRef.make(false)
   const services = Context.omit(Scope.Scope)(yield* Effect.context<ShardingConfig>())
+  // Owned by this instance, so another instance's teardown cannot suppress
+  // cancellations made here.
+  const activeTeardowns = Context.getOrUndefined(services, CurrentActiveTeardowns) ?? new ActiveTeardowns()
   const runFork = flow(
     Effect.runForkWith(services),
     Fiber.runIn(shardingScope)
@@ -1667,7 +1670,7 @@ const make = Effect.gen(function*() {
       yield* Scope.addFinalizer(
         clientScope,
         Effect.sync(() => {
-          ActiveTeardown.releaseEntityType(entity.type)
+          activeTeardowns.releaseEntityType(entity.type)
         })
       )
       const client = yield* RpcClient.makeNoSerialization(entity.protocol, {
@@ -1760,8 +1763,8 @@ const make = Effect.gen(function*() {
               const caller = Context.getOption(entry.context, CurrentAddress).valueOrUndefined
               const singletonShard = Context.getOption(entry.context, SingletonShardTag).valueOrUndefined
               const isTransientInterrupt = MutableRef.get(isShutdown) ||
-                (caller !== undefined && ActiveTeardown.isActive(caller)) ||
-                (singletonShard !== undefined && ActiveTeardown.isShardActive(singletonShard))
+                (caller !== undefined && activeTeardowns.isActive(caller)) ||
+                (singletonShard !== undefined && activeTeardowns.isShardActive(singletonShard))
               if (isTransientInterrupt && Context.get(entry.message.annotations, Persisted)) {
                 return Effect.void
               }
@@ -1787,7 +1790,7 @@ const make = Effect.gen(function*() {
       yield* Scope.addFinalizer(
         clientScope,
         Effect.sync(() => {
-          ActiveTeardown.acquireEntityType(entity.type)
+          activeTeardowns.acquireEntityType(entity.type)
         })
       )
 
@@ -1887,7 +1890,7 @@ const make = Effect.gen(function*() {
     if (Option.isNone(fiber)) return Effect.void
     const interrupt = Fiber.interrupt(fiber.value)
     const stop = Effect.runForkWith(services)(
-      activeTeardown ? ActiveTeardown.aroundShard(address.shardId, interrupt) : interrupt
+      activeTeardown ? activeTeardowns.aroundShard(address.shardId, interrupt) : interrupt
     )
     MutableHashMap.set(stoppingSingletons, address, stop)
     stop.addObserver(() => {
@@ -2055,6 +2058,7 @@ const make = Effect.gen(function*() {
         residency,
         sharding,
         abandonUndelivered,
+        activeTeardowns,
         isShardOwned: (shardId) => confirmShardLock(runnerAddress, shardId)
       }).pipe(
         Effect.provideContext(services.pipe(
@@ -2076,7 +2080,7 @@ const make = Effect.gen(function*() {
         scope,
         Effect.suspend(() => {
           state.status = "closing"
-          return ActiveTeardown.aroundEntityType(
+          return activeTeardowns.aroundEntityType(
             entity.type,
             config.preemptiveShutdown ? shutdown() : Effect.void
           )
