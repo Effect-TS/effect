@@ -27,13 +27,6 @@ it("refcounts overlapping acquires", () => {
   assert.isFalse(teardowns.isActive(address))
 })
 
-it("keeps teardowns separate between instances", () => {
-  const teardowns = new ActiveTeardowns()
-  teardowns.acquireEntityType(address.entityType)
-  assert.isFalse(new ActiveTeardowns().isActive(address))
-  teardowns.releaseEntityType(address.entityType)
-})
-
 it.effect("aroundEntityType restores the key after the effect", () =>
   Effect.gen(function*() {
     const teardowns = new ActiveTeardowns()

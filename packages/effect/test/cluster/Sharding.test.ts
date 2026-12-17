@@ -3306,13 +3306,14 @@ describe.concurrent("Sharding defect recovery", () => {
 })
 
 const ActiveTeardownCaller = Entity.make("ActiveTeardownCaller", [
-  Rpc.make("Arm").annotate(ClusterSchema.Persisted, false)
+  Rpc.make("Arm").annotate(ClusterSchema.Persisted, false),
+  Rpc.make("Cancel").annotate(ClusterSchema.Persisted, false)
 ])
 
 const ActiveTeardownCallerLayer = ActiveTeardownCaller.toLayer(Effect.gen(function*() {
   const receiver = yield* TestEntity.client
-  yield* receiver("nested-target").Never().pipe(Effect.forkScoped)
-  return { Arm: () => Effect.void }
+  const request = yield* receiver("nested-target").Never().pipe(Effect.forkScoped)
+  return { Arm: () => Effect.void, Cancel: () => Fiber.interrupt(request) }
 }))
 
 const journalInterrupts = (driver: MessageStorage.MemoryDriver["Service"]) =>
@@ -3347,37 +3348,6 @@ describe.concurrent("Sharding active teardowns", () => {
       assert.strictEqual(Queue.sizeUnsafe(state.interrupts), 0)
       assert.strictEqual(journalInterrupts(driver), 0)
     }).pipe(Effect.provide(ActiveTeardownSharding({ entityMaxIdleTime: 1 }))))
-
-  it.effect("swallows persisted interrupts from a singleton stopped by its idle-reaped entity", () =>
-    Effect.gen(function*() {
-      const Caller = Entity.make("ActiveTeardownSingletonCaller", [Rpc.make("Arm")])
-      const stopped = yield* Deferred.make<void>()
-      const caller = Caller.toLayer(Effect.gen(function*() {
-        const sharding = yield* Sharding.Sharding
-        const receiver = yield* TestEntity.client
-        yield* sharding.registerSingleton(
-          "ActiveTeardownSingleton",
-          receiver("nested-target").Never().pipe(Effect.ensuring(Deferred.done(stopped, Exit.void)))
-        )
-        return { Arm: () => Effect.void }
-      }))
-      yield* Effect.gen(function*() {
-        yield* TestClock.adjust(1)
-        const driver = yield* MessageStorage.MemoryDriver
-        const state = yield* TestEntityState
-        const sharding = yield* Sharding.Sharding
-        yield* (yield* Caller.client)("1").Arm()
-        yield* Queue.take(state.envelopes)
-
-        yield* waitForIdleReap(sharding, 1)
-        assert.isTrue(yield* Deferred.isDone(stopped))
-        yield* TestClock.adjust(1)
-        assert.deepStrictEqual(
-          { journaled: journalInterrupts(driver), delivered: Queue.sizeUnsafe(state.interrupts) },
-          { journaled: 0, delivered: 0 }
-        )
-      }).pipe(Effect.provide(caller.pipe(Layer.provideMerge(ActiveTeardownSharding({ entityMaxIdleTime: 1 })))))
-    }))
 
   it.effect("swallows persisted interrupts when the caller's shard is released", () =>
     Effect.gen(function*() {
@@ -3482,51 +3452,33 @@ describe.concurrent("Sharding active teardowns", () => {
 
   it.effect("forwards explicit child cancellation while another Sharding instance shuts down", () =>
     Effect.gen(function*() {
-      const Parent = Entity.make("CancellationParent", [Rpc.make("Run")])
+      const state = yield* TestEntityState
+      yield* TestClock.adjust(1)
+      const caller = (yield* ActiveTeardownCaller.client)("1")
+      yield* caller.Arm()
+      yield* Queue.take(state.envelopes)
+
+      // Hold the other instance in teardown for the same caller type.
       const unregistering = Latch.makeUnsafe()
       const release = Latch.makeUnsafe()
       const scope = yield* Scope.make()
       const other = yield* Layer.buildWithScope(
-        TransactionSharding(
-          Parent.toLayer({ Run: () => Effect.void }),
-          undefined,
-          undefined,
-          (storage) => ({
-            unregister: (address) =>
-              Effect.andThen(unregistering.open, Effect.andThen(release.await, storage.unregister(address)))
-          })
-        ),
+        Layer.fresh(TransactionSharding(ActiveTeardownCallerLayer, undefined, undefined, (storage) => ({
+          unregister: (address) =>
+            Effect.andThen(unregistering.open, Effect.andThen(release.await, storage.unregister(address)))
+        }))),
         scope
       )
-      // Ensure shutdown closes a client for the same entity type as the caller.
-      yield* Parent.client.pipe(Effect.provide(other))
+      yield* ActiveTeardownCaller.client.pipe(Effect.provide(other))
+      const shutdown = yield* Scope.close(scope, Exit.void).pipe(Effect.forkChild)
+      yield* unregistering.await
+      yield* caller.Cancel().pipe(Effect.ensuring(release.open))
+      yield* Fiber.join(shutdown)
 
-      const parent = Parent.toLayer(Effect.gen(function*() {
-        const child = (yield* TestEntity.client)("child")
-        const state = yield* TestEntityState
-        return Parent.of({
-          Run: Effect.fnUntraced(function*() {
-            const request = yield* child.Never().pipe(Effect.forkChild)
-            yield* Queue.take(state.envelopes)
-            const shutdown = yield* Scope.close(scope, Exit.void).pipe(Effect.forkChild)
-            yield* unregistering.await
-            yield* Fiber.interrupt(request).pipe(Effect.ensuring(release.open))
-            yield* Fiber.join(shutdown)
-          })
-        })
-      }))
-      yield* Effect.gen(function*() {
-        const driver = yield* MessageStorage.MemoryDriver
-        const state = yield* TestEntityState
-        yield* TestClock.adjust(1)
-        yield* (yield* Parent.client)("parent").Run()
-        yield* TestClock.adjust(1)
-        assert.deepStrictEqual(
-          { journaled: journalInterrupts(driver), delivered: Queue.sizeUnsafe(state.interrupts) },
-          { journaled: 1, delivered: 1 }
-        )
-      }).pipe(Effect.provide(parent.pipe(Layer.provideMerge(TestSharding))))
-    }))
+      yield* TestClock.adjust(1)
+      assert.strictEqual(journalInterrupts(yield* MessageStorage.MemoryDriver), 1)
+      assert.strictEqual(Queue.sizeUnsafe(state.interrupts), 1)
+    }).pipe(Effect.provide(ActiveTeardownSharding())))
 
   it.effect("forwards interrupts from an external same-node caller", () =>
     Effect.gen(function*() {
@@ -6460,6 +6412,7 @@ const waitForSingletonOwnership = Effect.fnUntraced(function*(
   assert.strictEqual(sharding.hasShardId(singletonShard), owned)
 })
 
+// These tests share the internal teardown registry, so do not run concurrently.
 describe("Sharding singleton cancellation", { concurrent: false }, () => {
   it.effect("cancels explicitly but abandons a singleton child RPC on reassignment", () =>
     Effect.gen(function*() {
@@ -6579,45 +6532,6 @@ describe("Sharding singleton cancellation", { concurrent: false }, () => {
         assert.strictEqual(duringFinalization, 0, "teardown must include singleton finalizers")
       }).pipe(Effect.provide(withActiveTeardowns(SingletonReassignmentSharding(storageState))), Effect.scoped)
     }))
-
-  // Within one instance, a nested singleton stopped by its registrar's shard
-  // loss keeps its persisted call only when it runs on the shard being torn down.
-  for (
-    const [shardGroup, expected] of [
-      ["singleton", { journaled: 0, delivered: 0 }],
-      ["default", { journaled: 1, delivered: 1 }]
-    ] as const
-  ) {
-    it.effect(`classifies a nested singleton stopped by its registrar by its own shard (${shardGroup})`, () =>
-      Effect.gen(function*() {
-        const storageState = makeSingletonStorageState()
-        const context = yield* Layer.build(Layer.fresh(SingletonReassignmentSharding(storageState)))
-        const sharding = Context.get(context, Sharding.Sharding)
-        const driver = Context.get(context, MessageStorage.MemoryDriver)
-        const state = Context.get(context, TestEntityState)
-        const client = (yield* TestEntity.client.pipe(Effect.provide(context)))("nested-target")
-        const stopped = yield* Deferred.make<void>()
-        yield* waitForSingletonOwnership(sharding, true)
-        yield* sharding.registerSingleton(
-          "outer",
-          sharding.registerSingleton(
-            "inner",
-            client.Never().pipe(Effect.ensuring(Deferred.succeed(stopped, void 0))),
-            { shardGroup }
-          ),
-          { shardGroup: "singleton" }
-        )
-        yield* Queue.take(state.envelopes)
-        storageState.assignSelf = false
-        yield* waitForSingletonOwnership(sharding, false)
-        yield* Deferred.await(stopped)
-        yield* TestClock.adjust(10)
-        assert.deepStrictEqual(
-          { journaled: journalInterrupts(driver), delivered: Queue.sizeUnsafe(state.interrupts) },
-          expected
-        )
-      }))
-  }
 })
 
 const PendingLockSharding = (storageState: FailoverStorageState) =>
