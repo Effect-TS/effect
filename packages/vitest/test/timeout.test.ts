@@ -1,4 +1,4 @@
-import { afterAll, assert, beforeAll, beforeEach, describe, it, vi } from "@effect/vitest"
+import { afterAll, assert, beforeAll, beforeEach, describe, it, type TestError, vi } from "@effect/vitest"
 import { Effect, Layer } from "effect"
 
 const pendingReleases: Array<Promise<void>> = []
@@ -30,10 +30,14 @@ for (const mode of ["effect", "live"] as const) {
   describe(`it.${mode} timeout finalizers`, { concurrent: false }, () => {
     const events: Array<string> = []
     let signal: AbortSignal | undefined
+    const errors: Array<TestError> = []
 
     it[mode].fails("times out while holding a resource", (ctx) =>
       Effect.gen(function*() {
         signal = ctx.signal
+        ctx.onTestFailed(({ task }) => {
+          errors.push(...task.result?.errors ?? [])
+        })
         yield* resource(events, "test")
         return yield* Effect.never
       }), { timeout: 75 })
@@ -41,31 +45,29 @@ for (const mode of ["effect", "live"] as const) {
     it("awaits the finalizer before starting the next test", () => {
       events.push("next:start")
       assert.isTrue(signal?.aborted)
+      assert.lengthOf(errors, 1)
+      assert.include(errors[0].message, "timed out")
       assert.deepStrictEqual(events, ["test:acquired", "test:release:start", "test:release:end", "next:start"])
     })
   })
 }
 
 describe("it.effect timeout finalizer defects", { concurrent: false }, () => {
-  const logged: Array<string> = []
-  const collect = (...args: Array<unknown>) => {
-    logged.push(args.map(String).join(" "))
-  }
-  // The default logger writes to console.log, or console.error when logging to stderr.
-  beforeAll(() => {
-    vi.spyOn(console, "log").mockImplementation(collect)
-    vi.spyOn(console, "error").mockImplementation(collect)
-  })
-  afterAll(() => vi.restoreAllMocks())
+  const errors: Array<TestError> = []
 
-  it.effect.fails("times out while a finalizer dies", () =>
+  it.effect.fails("times out while a finalizer dies", (ctx) =>
     Effect.gen(function*() {
+      ctx.onTestFailed(({ task }) => {
+        errors.push(...task.result?.errors ?? [])
+      })
       yield* Effect.addFinalizer(() => Effect.die(new Error("finalizer failed")))
       return yield* Effect.never
     }), { timeout: 75 })
 
-  it("reports the finalizer defect", () => {
-    assert.isTrue(logged.some((line) => line.includes("finalizer failed")))
+  it("reports the finalizer defect alongside the timeout", () => {
+    assert.lengthOf(errors, 2)
+    assert.include(errors[0].message, "timed out")
+    assert.include(errors[1].message, "finalizer failed")
   })
 })
 

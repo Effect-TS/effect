@@ -1,4 +1,15 @@
-import { afterAll, assert, beforeAll, beforeEach, describe, describeWrapped, expect, it, layer } from "@effect/vitest"
+import {
+  afterAll,
+  assert,
+  beforeAll,
+  beforeEach,
+  describe,
+  describeWrapped,
+  expect,
+  it,
+  layer,
+  type TestError
+} from "@effect/vitest"
 import * as testAssert from "@effect/vitest/utils"
 import { Clock, Context, Duration, Effect, Fiber, Layer, Schema } from "effect"
 import * as Arbitrary from "effect/Arbitrary"
@@ -12,6 +23,29 @@ it.live(
   "live",
   () => Effect.acquireRelease(Effect.sync(() => expect(1).toEqual(1)), () => Effect.void)
 )
+
+describe("Effect test failures", { concurrent: false }, () => {
+  const errors: Array<TestError> = []
+
+  it.live.fails("fails with an object and dies with a string during cleanup", (ctx) =>
+    Effect.gen(function*() {
+      ctx.onTestFailed(({ task }) => {
+        errors.push(...task.result?.errors ?? [])
+      })
+      yield* Effect.addFinalizer(() => Effect.die("finalizer-defect"))
+      return yield* Effect.fail({ _tag: "Boom" })
+    }))
+
+  it("reports each failure to Vitest with a name, message and stack", () => {
+    assert.lengthOf(errors, 2)
+    assert.include(errors[0].message, "Boom")
+    assert.include(errors[1].message, "finalizer-defect")
+    for (const error of errors) {
+      assert.isNotEmpty(error.name ?? "")
+      assert.isNotEmpty(error.stack ?? "")
+    }
+  })
+})
 
 it("throws fails when the thunk does not throw", () => {
   expect(() => testAssert.throws(() => {})).toThrow()
