@@ -161,6 +161,19 @@ describe("Tracer", () => {
         strictEqual(span.sampled, false)
       }))
 
+    it.effect("should read an explicit sampling decision once", () =>
+      Effect.gen(function*() {
+        let reads = 0
+        const options = {
+          get sampled() {
+            return reads++ > 0
+          }
+        }
+        const span = yield* Effect.currentSpan.pipe(Effect.withSpan("span", options))
+
+        strictEqual(span.sampled, false)
+      }))
+
     it.effect("should keep descendants of spans below the minimum trace level unsampled by default", () =>
       Effect.gen(function*() {
         const child = yield* Effect.currentSpan.pipe(
@@ -247,6 +260,19 @@ describe("Tracer", () => {
           strictEqual(underUnsampled.sampled, false)
           strictEqual((getParent(underUnsampled) as Span).name, "unsampled")
         }).pipe(Effect.withSpan("root"), skipFilteredSpans))
+
+      it.effect("records logs in skipped spans on the nearest ancestor", () =>
+        Effect.gen(function*() {
+          const root = (yield* Effect.currentSpan) as Tracer.NativeSpan
+          yield* Effect.log("skipped").pipe(Effect.withSpan("filtered", { level: "Debug" }))
+          yield* Effect.log("disabled tracer").pipe(Effect.withSpan("disabled"), Effect.withTracerEnabled(false))
+
+          deepStrictEqual(root.events.map(([name]) => name), ["skipped"])
+        }).pipe(
+          Effect.withSpan("root"),
+          skipFilteredSpans,
+          Effect.provide(Logger.layer([Logger.tracerLogger]))
+        ))
 
       it.effect("propagates the nearest sampled ancestor over HTTP", () =>
         Effect.gen(function*() {

@@ -241,6 +241,23 @@ describe("Tracer", () => {
       )
     })
 
+    it.effect("currentOtelSpan resolves a skipped filtered span to its nearest ancestor", () =>
+      Effect.gen(function*() {
+        const parent = (yield* Effect.currentSpan) as OtelTracer.OtelSpan
+        const skipped = yield* OtelTracer.currentOtelSpan.pipe(Effect.withSpan("filtered", { level: "Debug" }))
+        const disabled = yield* OtelTracer.currentOtelSpan.pipe(
+          Effect.withSpan("disabled", { root: true, annotations: EffectTracer.DisablePropagation.context(true) })
+        )
+
+        assert.strictEqual(skipped, parent.span)
+        assert.isFalse(disabled.isRecording())
+      }).pipe(
+        Effect.withSpan("parent"),
+        Effect.provide(TracingLayer),
+        Effect.provideService(EffectTracer.MinimumTraceLevel, "Info"),
+        Effect.provideService(EffectTracer.SkipFilteredSpans, true)
+      ))
+
     it.effect("keeps a filtered span below only an active OpenTelemetry span unsampled", () =>
       Effect.gen(function*() {
         const parent = { traceId: "1".repeat(32), spanId: "2".repeat(16), traceFlags: OtelApi.TraceFlags.NONE }

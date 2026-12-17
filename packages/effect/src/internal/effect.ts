@@ -6217,8 +6217,10 @@ export const makeSpanUnsafe = <XA, XE>(
 ) => {
   const disablePropagation = !fiber.cache.tracerEnabled ||
     (options?.annotations !== undefined && Context.get(options.annotations, Tracer.DisablePropagation))
+  // Read once so a getter cannot change the decision between checks.
+  const sampled = options?.sampled
   // Explicit sampling bypasses the threshold.
-  const filtered = !disablePropagation && options?.sampled === undefined &&
+  const filtered = !disablePropagation && sampled === undefined &&
     isLogLevelGreaterThan(
       fiber.getRef(Tracer.MinimumTraceLevel),
       options?.level ?? fiber.getRef(Tracer.CurrentTraceLevel)
@@ -6272,7 +6274,7 @@ export const makeSpanUnsafe = <XA, XE>(
       startTime: timingEnabled ? clock.currentTimeNanosUnsafe() : bigint0,
       kind: options?.kind ?? "internal",
       root: options?.root ?? false,
-      sampled: !filtered && (options?.sampled ?? (Option.isNone(parent) || parent.value.sampled))
+      sampled: !filtered && (sampled ?? (Option.isNone(parent) || parent.value.sampled))
     })
 
     for (const key in annotationsFromEnv) {
@@ -7179,8 +7181,12 @@ export const defaultLogger = loggerMake<unknown, void>(({ cause, date, fiber, lo
 export const tracerLogger = loggerMake<unknown, void>(({ cause, fiber, logLevel, message }) => {
   const clock = fiber.getRef(ClockRef)
   const annotations = fiber.getRef(CurrentLogAnnotations)
-  const span = fiber.cache.span
-  if (span === undefined || span._tag === "ExternalSpan" || span.status._tag === "Ended") return
+  if (!fiber.cache.tracerEnabled) return
+  // Skipped spans, such as filtered spans, record events on their nearest ancestor.
+  const propagated = filterDisablePropagation(fiber.cache.span)
+  if (Option.isNone(propagated)) return
+  const span = propagated.value
+  if (span._tag === "ExternalSpan" || span.status._tag === "Ended") return
   const attributes: Record<string, unknown> = {}
   for (const [key, value] of Object.entries(annotations)) {
     InternalRecord.assignProperty(attributes, key, value)
