@@ -68,6 +68,38 @@ describe("Effect test failures", { concurrent: false }, () => {
   it("reports both failures", () => {
     assert.deepStrictEqual(unprintable.map((error) => error.message), ["unprintable", "finalizer failed"])
   })
+  const unconvertible: Array<TestError> = []
+  const throwingToJSON = (tag: string) => ({
+    _tag: tag,
+    toJSON() {
+      throw new Error("toJSON failed")
+    }
+  })
+
+  it.live.fails("fails and dies with values that cannot be converted to errors", (ctx) =>
+    Effect.gen(function*() {
+      ctx.onTestFailed(({ task }) => {
+        unconvertible.push(...task.result?.errors ?? [])
+      })
+      yield* Effect.addFinalizer(() =>
+        Effect.die(new AggregateError([throwingToJSON("Inner"), new Error("inner failed")]))
+      )
+      yield* Effect.addFinalizer(() => Effect.die(new Error("finalizer failed")))
+      return yield* Effect.fail(throwingToJSON("Boom"))
+    }))
+
+  it("reports each failure, with a fallback error for each value that cannot be converted", () => {
+    assert.deepStrictEqual(unconvertible.map((error) => error.message), [
+      "Unprintable failure",
+      "finalizer failed",
+      "Unprintable failure",
+      "inner failed"
+    ])
+    for (const error of unconvertible) {
+      assert.isNotEmpty(error.name ?? "")
+      assert.isNotEmpty(error.stack ?? "")
+    }
+  })
 })
 
 it("throws fails when the thunk does not throw", () => {

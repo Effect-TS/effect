@@ -20,6 +20,16 @@ import type * as Vitest from "../index.ts"
 
 const getCurrentSuite = V.TestRunner.getCurrentSuite
 
+// Converting a value reads it, and its `toJSON` or a getter can throw. That
+// must not replace the failures, so such a value becomes a fallback error.
+const prettyError = (cause: Cause.Cause<unknown>): Error => {
+  try {
+    return Cause.prettyErrors(cause)[0]
+  } catch (error) {
+    return new Error("Unprintable failure", { cause: error })
+  }
+}
+
 // Vitest reports each error of an `AggregateError` separately, including one
 // thrown by a test, so every failure in the cause reaches the test result.
 // Errors are kept as they are, for their diffs, classes and inner errors, and
@@ -31,10 +41,10 @@ const causeErrors = <E>(cause: Cause.Cause<E>): Array<unknown> => {
     const error = reason._tag === "Fail" ? reason.error : reason.defect
     if (error instanceof AggregateError && error.errors.length > 0) {
       for (const inner of error.errors) {
-        errors.push(inner instanceof Error ? inner : Cause.prettyErrors(Cause.die(inner))[0])
+        errors.push(inner instanceof Error ? inner : prettyError(Cause.die(inner)))
       }
     } else {
-      errors.push(error instanceof Error ? error : Cause.prettyErrors(Cause.fromReasons([reason]))[0])
+      errors.push(error instanceof Error ? error : prettyError(Cause.fromReasons([reason])))
     }
   }
   return errors
