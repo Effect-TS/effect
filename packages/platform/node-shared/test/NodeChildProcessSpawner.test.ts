@@ -627,31 +627,52 @@ const stubProcessGroup = Effect.fnUntraced(function*(state: "zombies" | "empty")
 })
 
 describe.skipIf(process.platform === "win32")("detached exit cleanup", { concurrent: false }, () => {
-  for (
-    const [spawner, services, code] of [
-      ["direct", NodeServices, 0],
-      ["direct", NodeServices, 1],
-      ["proxied", ProxyServices, 0]
-    ] as const
-  ) {
-    it.live(`kill and release leave an empty process group alone after ${spawner} exit code ${code}`, () =>
-      Effect.gen(function*() {
-        const group = yield* stubProcessGroup("empty")
-        const calls = () => group.probes + group.signals.length
-        const atExit = yield* Effect.scoped(Effect.gen(function*() {
-          const handle = yield* ChildProcess.make(process.execPath, ["-e", `process.exit(${code})`], { detached: true })
-          group.pid = handle.pid
-          yield* handle.exitStatus
-          // Let all exit listeners finish before checking for later calls.
-          yield* Effect.promise(() => new Promise<void>((resolve) => setImmediate(resolve)))
-          const count = calls()
-          yield* Effect.ignore(handle.kill())
-          return count
-        }))
-        assert.strictEqual(calls(), atExit)
-        assert.strictEqual(atExit, 1)
-      }).pipe(Effect.provide(services)))
+  for (const [spawner, services] of [["direct", NodeServices], ["proxied", ProxyServices]] as const) {
+    for (const code of [0, 1]) {
+      for (const cleanup of ["kill", "release"] as const) {
+        it.live(`${cleanup} leaves an empty process group alone after ${spawner} exit code ${code}`, () =>
+          Effect.gen(function*() {
+            const group = yield* stubProcessGroup("empty")
+            yield* Effect.scoped(Effect.gen(function*() {
+              const handle = yield* ChildProcess.make(process.execPath, ["-e", `process.exit(${code})`], {
+                detached: true
+              })
+              group.pid = handle.pid
+              yield* handle.exitStatus
+              if (cleanup === "kill") {
+                yield* Effect.ignore(handle.kill())
+              }
+            }))
+            // Cleanup can run while the exit is still being reported, so let it finish
+            yield* Effect.yieldNow
+            assert.strictEqual(group.probes + group.signals.length, 1)
+          }).pipe(Effect.provide(services)))
+      }
+    }
   }
+
+  it.live("an empty process group found before a proxied exit is reported is left alone", () =>
+    Effect.gen(function*() {
+      const group = yield* stubProcessGroup("empty")
+      const exited = yield* Deferred.make<void>()
+      const exits: Array<() => void> = []
+      const onExit = ProxiedProcess.prototype.onExit
+      const delayExit = vi.spyOn(ProxiedProcess.prototype, "onExit").mockImplementation(function(this, code, signal) {
+        exits.push(() => onExit.call(this, code, signal))
+        Deferred.doneUnsafe(exited, Exit.void)
+      })
+      yield* Effect.addFinalizer(() => Effect.sync(() => delayExit.mockRestore()))
+
+      yield* Effect.scoped(Effect.gen(function*() {
+        const handle = yield* ChildProcess.make(process.execPath, ["-e", "process.exit(1)"], { detached: true })
+        group.pid = handle.pid
+        yield* Deferred.await(exited)
+        yield* Effect.ignore(handle.kill({ forceKillAfter: "0 millis" }))
+        delayExit.mockRestore()
+        for (const exit of exits) exit()
+      }))
+      assert.strictEqual(group.probes + group.signals.length, 1)
+    }).pipe(Effect.provide(ProxyServices)))
 
   it.live("kill waits for a process group that exists but cannot be signalled", () =>
     Effect.gen(function*() {
