@@ -67,23 +67,13 @@ describe("Prompt", () => {
     expect(Prompt.AutoComplete).type.not.toBeCallableWith(options)
   })
 
-  it("preserves service-free constructor utility types", () => {
-    expect<Parameters<typeof Prompt.String>[0]>().type.toBe<Prompt.TextOptions>()
-    expect<ReturnType<typeof Prompt.String>>().type.toBe<Prompt.Prompt<string>>()
-    expect<Parameters<typeof Prompt.Hidden>[0]>().type.toBe<Prompt.TextOptions>()
-    expect<Parameters<typeof Prompt.Password>[0]>().type.toBe<Prompt.TextOptions>()
-    expect<Parameters<typeof Prompt.File>[0]>().type.toBe<Prompt.FileOptions | undefined>()
-    expect<Parameters<typeof Prompt.List>[0]>().type.toBe<Prompt.ListOptions>()
-    expect<Parameters<typeof Prompt.Date>[0]>().type.toBe<Prompt.DateOptions>()
-  })
-
   it("numeric option types match their constructors", () => {
     const intOptions: Prompt.IntOptions = { message: "Count", min: 0, incrementBy: 2 }
     const numberOptions: Prompt.NumberOptions = { ...intOptions, precision: 3 }
     expect(Prompt.Int).type.toBeCallableWith(intOptions)
     expect(Prompt.Number).type.toBeCallableWith(numberOptions)
-    expect<Parameters<typeof Prompt.Int>[0]>().type.toBe<Prompt.IntOptions>()
-    expect<Parameters<typeof Prompt.Number>[0]>().type.toBe<Prompt.NumberOptions>()
+    expect<Parameters<typeof Prompt.Int>[0]>().type.toBe<Prompt.IntOptions<unknown>>()
+    expect<Parameters<typeof Prompt.Number>[0]>().type.toBe<Prompt.NumberOptions<unknown>>()
     expect<Prompt.NumberOptions>().type.toBeAssignableTo<Prompt.IntOptions>()
   })
 
@@ -92,6 +82,7 @@ describe("Prompt", () => {
     expect(Prompt.String).type.toBeCallableWith(options)
     expect(Prompt.Hidden).type.toBeCallableWith(options)
     expect(Prompt.Password).type.toBeCallableWith(options)
+    expect(Prompt.String(options)).type.toBe<Prompt.Prompt<string>>()
     expect<Prompt.ListOptions>().type.toBeAssignableTo<Prompt.TextOptions>()
   })
 

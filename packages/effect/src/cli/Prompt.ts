@@ -992,9 +992,7 @@ export const Custom: {
  * @category constructors
  * @since 4.0.0
  */
-export function Date<R = never>(options: DateOptions<R>): Prompt<globalThis.Date, Exclude<R, Environment>>
-export function Date(options: DateOptions): Prompt<globalThis.Date>
-export function Date<R>(options: DateOptions<R>): Prompt<globalThis.Date, Exclude<R, Environment>> {
+export const Date = <R = never>(options: DateOptions<R>): Prompt<globalThis.Date, Exclude<R, Environment>> => {
   const opts: DateOptionsReq<R> = {
     initial: new globalThis.Date(),
     dateMask: "YYYY-MM-DD HH:mm:ss",
@@ -1038,9 +1036,7 @@ export function Date<R>(options: DateOptions<R>): Prompt<globalThis.Date, Exclud
  * @category constructors
  * @since 4.0.0
  */
-export function File<R = never>(options?: FileOptions<R>): Prompt<string, Exclude<R, Environment>>
-export function File(options?: FileOptions): Prompt<string>
-export function File<R>(options: FileOptions<R> = {}): Prompt<string, Exclude<R, Environment>> {
+export const File = <R = never>(options: FileOptions<R> = {}): Prompt<string, Exclude<R, Environment>> => {
   const opts: FileOptionsReq<R> = {
     ...options,
     type: options.type ?? "file",
@@ -1118,9 +1114,7 @@ export const flatMap: {
  * @category constructors
  * @since 4.0.0
  */
-export function Number<R = never>(options: NumberOptions<R>): Prompt<number, Exclude<R, Environment>>
-export function Number(options: NumberOptions): Prompt<number>
-export function Number<R>(options: NumberOptions<R>): Prompt<number, Exclude<R, Environment>> {
+export const Number = <R = never>(options: NumberOptions<R>): Prompt<number, Exclude<R, Environment>> => {
   const opts: NumberOptionsReq<R> = {
     default: 0,
     min: globalThis.Number.NEGATIVE_INFINITY,
@@ -1159,11 +1153,9 @@ export function Number<R>(options: NumberOptions<R>): Prompt<number, Exclude<R, 
  * @category constructors
  * @since 4.0.0
  */
-export function Hidden<R = never>(options: TextOptions<R>): Prompt<Redacted.Redacted, Exclude<R, Environment>>
-export function Hidden(options: TextOptions): Prompt<Redacted.Redacted>
-export function Hidden<R>(options: TextOptions<R>): Prompt<Redacted.Redacted, Exclude<R, Environment>> {
-  return basePrompt(options, "hidden").pipe(map(Redacted.make))
-}
+export const Hidden = <R = never>(
+  options: TextOptions<R>
+): Prompt<Redacted.Redacted, Exclude<R, Environment>> => basePrompt(options, "hidden").pipe(map(Redacted.make))
 
 /**
  * Creates an integer prompt.
@@ -1177,9 +1169,7 @@ export function Hidden<R>(options: TextOptions<R>): Prompt<Redacted.Redacted, Ex
  * @category constructors
  * @since 4.0.0
  */
-export function Int<R = never>(options: IntOptions<R>): Prompt<number, Exclude<R, Environment>>
-export function Int(options: IntOptions): Prompt<number>
-export function Int<R>(options: IntOptions<R>): Prompt<number, Exclude<R, Environment>> {
+export const Int = <R = never>(options: IntOptions<R>): Prompt<number, Exclude<R, Environment>> => {
   const opts: IntOptionsReq<R> = {
     default: 0,
     min: globalThis.Number.NEGATIVE_INFINITY,
@@ -1218,13 +1208,10 @@ export function Int<R>(options: IntOptions<R>): Prompt<number, Exclude<R, Enviro
  * @category constructors
  * @since 4.0.0
  */
-export function List<R = never>(options: ListOptions<R>): Prompt<Array<string>, Exclude<R, Environment>>
-export function List(options: ListOptions): Prompt<Array<string>>
-export function List<R>(options: ListOptions<R>): Prompt<Array<string>, Exclude<R, Environment>> {
-  return String(options).pipe(
+export const List = <R = never>(options: ListOptions<R>): Prompt<Array<string>, Exclude<R, Environment>> =>
+  String(options).pipe(
     map((output) => output.split(options.delimiter ?? ","))
   )
-}
 
 /**
  * Transforms the output value produced by a prompt.
@@ -1254,11 +1241,9 @@ export const map: {
  * @category constructors
  * @since 4.0.0
  */
-export function Password<R = never>(options: TextOptions<R>): Prompt<Redacted.Redacted, Exclude<R, Environment>>
-export function Password(options: TextOptions): Prompt<Redacted.Redacted>
-export function Password<R>(options: TextOptions<R>): Prompt<Redacted.Redacted, Exclude<R, Environment>> {
-  return basePrompt(options, "password").pipe(map(Redacted.make))
-}
+export const Password = <R = never>(
+  options: TextOptions<R>
+): Prompt<Redacted.Redacted, Exclude<R, Environment>> => basePrompt(options, "password").pipe(map(Redacted.make))
 
 /**
  * Runs a prompt by reading terminal input and rendering prompt frames until the
@@ -1452,11 +1437,9 @@ export const succeed = <A>(value: A): Prompt<A> => {
  * @category constructors
  * @since 4.0.0
  */
-export function String<R = never>(options: TextOptions<R>): Prompt<string, Exclude<R, Environment>>
-export function String(options: TextOptions): Prompt<string>
-export function String<R>(options: TextOptions<R>): Prompt<string, Exclude<R, Environment>> {
-  return basePrompt(options, "text")
-}
+export const String = <R = never>(
+  options: TextOptions<R>
+): Prompt<string, Exclude<R, Environment>> => basePrompt(options, "text")
 
 /**
  * Creates a toggle prompt that lets the user switch between active and inactive
