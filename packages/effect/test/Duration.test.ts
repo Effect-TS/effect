@@ -337,10 +337,8 @@ describe("Duration", () => {
     assertNone(Duration.divide(Duration.infinity, -Infinity))
   })
 
-  it("preserves fractional division after adding a duration that rounds to zero", () => {
-    const roundedZero = Duration.millis(0.0000004)
-    const sum = Duration.sum(Duration.seconds(1), roundedZero)
-
+  it.each([0.0000004, -0.0000004])("allows fractional division after adding %s ms rounded to zero", (ms) => {
+    const sum = Duration.sum(Duration.seconds(1), Duration.millis(ms))
     assertSome(Duration.divide(sum, 0.5), Duration.seconds(2))
   })
 
