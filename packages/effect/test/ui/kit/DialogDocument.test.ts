@@ -922,17 +922,22 @@ describe("Dialog in a document", { concurrent: false }, () => {
       const opening = yield* container
       const closing = yield* container
       const visible = yield* container
+      const unset = yield* container
       opening.setAttribute("aria-hidden", "true")
+      closing.setAttribute("aria-hidden", "False")
+      visible.setAttribute("aria-hidden", "")
+      unset.setAttribute("aria-hidden", "undefined")
+      const hidden = () => [opening, closing, visible, unset].map((node) => node.getAttribute("aria-hidden"))
       yield* mountPage({})
+      assert.deepStrictEqual(hidden(), ["true", "true", "true", "true"])
       opening.removeAttribute("aria-hidden")
       closing.setAttribute("aria-hidden", "true")
       visible.setAttribute("aria-hidden", "false")
       yield* tick
-      const hidden = () => [opening, closing, visible].map((node) => node.getAttribute("aria-hidden"))
-      assert.deepStrictEqual(hidden(), ["true", "true", "true"])
+      assert.deepStrictEqual(hidden(), ["true", "true", "true", "true"])
       byId("shut").click()
       yield* tick
-      assert.deepStrictEqual(hidden(), [null, "true", "false"])
+      assert.deepStrictEqual(hidden(), [null, "true", "false", "undefined"])
     }))
 
   it.effect("a modal blocks background frames until they move into the popup or the modal closes", () =>
@@ -942,10 +947,12 @@ describe("Dialog in a document", { concurrent: false }, () => {
       frame.srcdoc = "<!doctype html>"
       const other = frame.cloneNode() as HTMLElement
       other.setAttribute("inert", "")
-      host.append(frame, other)
+      const disabled = frame.cloneNode() as HTMLElement
+      host.append(frame, other, disabled)
       yield* mountPage({})
       assert.isTrue(frame.hasAttribute("inert"))
       assert.isFalse(host.hasAttribute("inert"))
+      disabled.inert = true
       frame.removeAttribute("inert")
       yield* tick
       assert.isTrue(frame.hasAttribute("inert"))
@@ -959,6 +966,7 @@ describe("Dialog in a document", { concurrent: false }, () => {
       yield* tick
       assert.isFalse(frame.hasAttribute("inert"))
       assert.isTrue(other.hasAttribute("inert"))
+      assert.isTrue(disabled.inert)
     }))
 
   it.effect("a modal in a shadow root leaves a field slotted into its popup usable", () =>

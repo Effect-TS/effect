@@ -63,6 +63,7 @@ const hide = (
   // A tap can go straight into a shadow tree's iframe without sending
   // pointerover to the parent. Keep native isolation on touch screens.
   const touch = modal !== undefined && inside.ownerDocument.defaultView?.matchMedia("(any-pointer: coarse)").matches
+  const controller = modal === undefined ? undefined : new AbortController()
   const hosts = new Set<Element>()
   const selector = modal === undefined || touch ? exposed : exposed + ",iframe"
   // The kit's marks, with the value each attribute had before.
@@ -79,8 +80,8 @@ const hide = (
   let stops = new Set<Node>()
   let shadows: Array<ShadowRoot> = []
   const observer = new MutationObserver((records) => sync(records))
-  // Watch only the outside elements, including those already hidden by the
-  // page. A component's own write supersedes the value to restore on close.
+  // Watch only the attribute we enforce on each outside element. Even a
+  // write of the same value supersedes the value to restore on close.
   const visibility = modal === undefined ? undefined : new MutationObserver((records) => {
     forget(records)
     mark()
@@ -146,29 +147,42 @@ const hide = (
     for (const [element, mark] of marks) {
       if (next.get(element) !== mark[0]) unmark(element, mark)
     }
-    // Chromium ignores aria-hidden on a subtree that still has focus.
-    // The dialog moves focus into the popup once the portal shows.
-    const active = modal === inside ? focusedOf(inside) : null
+    // Blur before hiding any branch. A blur handler can focus a different
+    // background control, even one earlier in the walk.
+    let focused = modal === inside ? focusedOf(inside) : null
+    if (focused !== null && blocks(focused)) {
+      ;(focused as HTMLElement).blur()
+      focused = focusedOf(inside)
+    }
     for (const [element, name] of next) {
-      if (name === "aria-hidden" && (marks.has(element) || modal === undefined && element.hasAttribute("inert"))) {
-        continue
-      }
+      if (marks.has(element)) continue
       const before = element.getAttribute(name)
-      if (before !== null && (name === "inert" || before !== "false")) continue
-      if (active !== null && element.contains(active)) (active as HTMLElement).blur()
+      if (controller === undefined) {
+        if (element.hasAttribute("inert") || before !== null && before !== "false") continue
+      } else if (name === "inert") {
+        if (before !== null) continue
+      } else {
+        if (before === "true") continue
+        // Chromium rejects aria-hidden while focus remains in the subtree.
+        // Wait for the popup to take focus instead of chasing redirects.
+        if (focused !== null && element.contains(focused)) {
+          inside.addEventListener("focusin", mark, { capture: true, once: true, signal: controller.signal })
+          continue
+        }
+      }
       element.setAttribute(name, name === "inert" ? "" : "true")
       marks.set(element, [name, before])
     }
     if (visibility !== undefined) {
       for (const [element, name] of next) {
-        if (name === "aria-hidden") visibility.observe(element, { attributeFilter: [name] })
+        visibility.observe(element, { attributeFilter: [name] })
       }
     }
     roots.forEach((root) =>
       observer.observe(root, {
         childList: true,
         subtree: true,
-        attributeFilter: modal === undefined ? ["role", "aria-live"] : ["role", "aria-live", "inert"]
+        attributeFilter: ["role", "aria-live"]
       })
     )
   }
@@ -176,14 +190,8 @@ const hide = (
   // to live regions or frames can change the marks.
   const sync = (records: ReadonlyArray<MutationRecord>) => {
     if (
-      records.some(({ addedNodes, attributeName, target, type }) => {
-        if (type === "attributes") {
-          const element = target as Element
-          return attributeName === "inert"
-            ? (touch || hosts.has(element) || element.localName === "iframe") &&
-              !element.hasAttribute("inert") && blocks(element)
-            : element.matches(exposed) !== stops.has(element)
-        }
+      records.some(({ addedNodes, target, type }) => {
+        if (type === "attributes") return (target as Element).matches(exposed) !== stops.has(target)
         return keep.has(target) && !stops.has(target) ||
           Array.from(addedNodes).some((node) =>
             isElement(node) &&
@@ -225,9 +233,7 @@ const hide = (
     return blocks(target)
   }
   mark()
-  let controller: AbortController | undefined
-  if (modal !== undefined) {
-    controller = new AbortController()
+  if (modal !== undefined && controller !== undefined) {
     // A frame can cross the popup boundary without changing its DOM parent.
     for (const shadow of shadows) {
       shadow.addEventListener("slotchange", mark, { signal: controller.signal })

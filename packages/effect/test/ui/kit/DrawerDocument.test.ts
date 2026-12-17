@@ -255,9 +255,11 @@ describe("Drawer in a document", { concurrent: false }, () => {
       const page = yield* container
       page.setAttribute("aria-hidden", "false")
       const button = page.appendChild(document.createElement("button"))
+      const next = page.appendChild(document.createElement("button"))
       button.focus()
       let hiddenOnBlur: string | null = null
-      button.addEventListener("blur", () => {
+      button.addEventListener("blur", () => next.focus(), { once: true })
+      next.addEventListener("blur", () => {
         hiddenOnBlur = page.getAttribute("aria-hidden")
       })
       yield* mount({})
