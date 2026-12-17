@@ -1247,7 +1247,7 @@ export const subscription = <U extends Routes, Msg>(
       // Once the runtime takes the message, the root has the route as of this flush, which is what the
       // navigation settles from. A message it drops, as the Subscription stops, settles nothing.
       if (Option.isSome(message)) {
-        emit(message.value, () => engine.delivered(location.seq))
+        emit(message.value, () => engine.delivered(root(), location.seq))
       }
     }
     return {
@@ -1840,7 +1840,7 @@ export class PatchSearchLostBlock extends Data.TaggedClass("PatchSearchLostBlock
 }> {}
 
 interface Engine {
-  readonly delivered: (seq: number) => void
+  readonly delivered: (root: services.RootHandle | undefined, seq: number) => void
   /** Holds off settlement until the returned release runs. */
   readonly hold: () => () => void
   /** Calls `f` with each location `set` moves to, synchronously. */
@@ -1848,8 +1848,8 @@ interface Engine {
 }
 
 interface RootState {
-  /** The root's own flush threshold at delivery. */
-  since: number
+  /** The first flush that can commit this route, undefined until this root accepts it. */
+  since: number | undefined
   /** A root can commit its pages before or after the primary root settles the navigation. */
   walk: services.PrefetchNavigation | undefined
 }
@@ -2121,7 +2121,6 @@ const build = (
       readonly index: number
       readonly quiet: boolean
       readonly scroll: boolean
-      delivered: boolean
       /** The blocks held when a `patchSearch` ran, checked when it settles. */
       readonly blocks: ReadonlyArray<string>
     } | undefined
@@ -2314,10 +2313,12 @@ const build = (
               if (listeners.has(listener)) listener(location)
             }
             drain()
-            // Direct subscriptions accept the route synchronously. Without delivery this location
-            // may never settle, even when a quiet patch shares an earlier navigation's entries.
-            if (pending?.location.seq === location.seq && !pending.delivered) {
-              for (const state of roots.values()) releasePrefetch(state, "idle")
+            // A root without a matching subscription may never accept this route, even
+            // when another root does. Let its entries expire until it accepts delivery.
+            if (current.seq === location.seq) {
+              for (const state of roots.values()) {
+                if (state.since === undefined) releasePrefetch(state, "idle")
+              }
             }
           } finally {
             if (marked !== undefined) {
@@ -2429,6 +2430,7 @@ const build = (
       const previous = pending
       const together = previous !== undefined && !previous.quiet && mode.quiet
       for (const state of roots.values()) {
+        state.since = undefined
         if (together && state.walk?.releases !== undefined) {
           state.walk.keepAlive = true
           state.walk.waits = undefined
@@ -2456,7 +2458,6 @@ const build = (
           ...previous,
           location: next,
           index,
-          delivered: false,
           blocks: blocked
         }
       } else {
@@ -2466,7 +2467,6 @@ const build = (
           index,
           quiet: mode.quiet,
           scroll: mode.scroll,
-          delivered: false,
           blocks: blocked
         }
       }
@@ -2720,16 +2720,13 @@ const build = (
     }
     const hooks: services.RootHooks = {
       attach: (root) => {
-        const state: RootState = { since: 0, walk: undefined }
+        const state: RootState = { since: undefined, walk: undefined }
         roots.set(root, state)
         return () => {
           const wasPrimary = root === primary()
           roots.delete(root)
           releasePrefetch(state, "dropped")
-          if (roots.size === 0 && pending !== undefined) {
-            // A replacement root can still accept this location.
-            pending.delivered = false
-          } else if (wasPrimary && pending?.delivered && unsettled === 0) {
+          if (wasPrimary && pending !== undefined && unsettled === 0) {
             // The successor may already have flushed while the old primary was still attached.
             primary()?.wake()
           }
@@ -2781,7 +2778,7 @@ const build = (
           }
         }
         const state = roots.get(root)
-        if (state === undefined || pending?.delivered === false) return
+        if (state?.since === undefined) return
         const done = pending !== undefined && root === primary() ? pending : undefined
         if (done === undefined && state.walk?.releases === undefined) return
         const since = state.since
@@ -2792,11 +2789,7 @@ const build = (
         }
         pending = undefined
         restoring = undefined
-        for (const [each, other] of roots) {
-          each.restored()
-          // A root that flushed while another held the navigation may now be idle.
-          if (each !== root && other.walk?.releases !== undefined) each.wake()
-        }
+        for (const each of roots.keys()) each.restored()
         releasePrefetch(state, "settled")
         const lost = Array.from(new Set(done.blocks)).filter((key) => !holds.some((hold) => hold.key === key))
         if (lost.length > 0) {
@@ -2899,7 +2892,7 @@ const build = (
           return Effect.all(
             eachDeclarer({ route, url }, (declarer, route, state) => {
               if (!matches) return declarer.await(route, undefined)
-              const walk = pending === undefined ? state.walk : walkFor(state, pending.delivered)
+              const walk = pending === undefined ? state.walk : walkFor(state, state.since !== undefined)
               return walk?.waits?.get(declarer) ?? declarer.await(route, walk)
             }),
             { discard: true }
@@ -2907,21 +2900,27 @@ const build = (
         })
     }
     engines.set(router, {
-      delivered: (seq) => {
-        if (pending?.location.seq === seq && !pending.delivered && roots.size > 0) {
-          // Delivered inside a flush, the root renders it in that flush; otherwise in the next.
-          for (const [root, state] of roots) {
-            state.since = root.since()
-            if (state.walk !== undefined) state.walk.keepAlive = true
-          }
-          pending.delivered = true
-        }
+      delivered: (root, seq) => {
+        if (root === undefined || current.seq !== seq) return
+        const state = roots.get(root)
+        if (state === undefined || state.since !== undefined) return
+        // The primary may already have settled while this root's subscription was paused.
+        if (pending === undefined && state.walk?.releases === undefined) return
+        state.since = root.since()
+        if (state.walk !== undefined) state.walk.keepAlive = true
       },
       hold: () => {
         unsettled++
         return () => {
-          // Another root may release the last hold while the primary root is idle.
-          if (--unsettled === 0 && (pending !== undefined || !loaded)) primary()?.wake()
+          // A root that flushed while another held the navigation may now be idle.
+          if (--unsettled > 0) return
+          const first = primary()
+          for (const [root, state] of roots) {
+            if (
+              (root === first && (pending !== undefined || !loaded)) ||
+              (state.since !== undefined && state.walk?.releases !== undefined)
+            ) root.wake()
+          }
         }
       },
       listen: (f) => {

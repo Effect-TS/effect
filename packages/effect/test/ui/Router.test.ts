@@ -2718,6 +2718,43 @@ describe("Router.prefetch", { concurrent: false }, () => {
     }).pipe(Effect.provide(layer))
   })
 
+  for (const detach of [true, false]) {
+    it.effect(`keeps a delayed root's prefetch when the primary ${detach ? "detaches" : "settles"}`, () => {
+      const { mountHeld, layer, pending } = makeHeldApp()
+      return Effect.gen(function*() {
+        const router = yield* Router.Router
+        const scope = yield* Scope.fork(yield* Effect.scope)
+        yield* mountHeld.pipe(Scope.provide(scope))
+        const second = yield* mountHeld
+        second.send({ _tag: "Follow", on: false })
+        yield* TestHost.settle
+        yield* router.navigate("/people/1")
+        yield* TestHost.settle
+        if (detach) {
+          yield* Scope.close(scope, Exit.void)
+        } else {
+          yield* Deferred.fail(pending.get(1)!, "missing")
+        }
+        yield* TestHost.settle
+        // Only the first root accepted the navigation. Its replacement cannot settle it yet.
+        const before = Option.getOrThrow(yield* Stream.runHead(router.settled))
+        assert.strictEqual(before.location.seq, detach ? 0 : router.location().seq)
+
+        second.send({ _tag: "Follow", on: true })
+        yield* TestHost.settle
+        if (detach) {
+          yield* Deferred.fail(pending.get(1)!, "missing")
+          yield* TestHost.settle
+        }
+        assert.deepStrictEqual(second.model()?.outcomes, ["ready"])
+        assert.deepStrictEqual(second.frames(), ["Home", "missing"])
+        assert.deepStrictEqual(second.fetches().map((fetch) => fetch.trigger), ["prefetch"])
+        const latest = Option.getOrThrow(yield* Stream.runHead(router.settled))
+        assert.strictEqual(latest.location.seq, router.location().seq)
+      }).pipe(Effect.provide(layer))
+    })
+  }
+
   for (const scenario of ["pending push", "quiet patch", "overlapping roots"]) {
     it.effect(`hands off a failure to a replacement root (${scenario})`, () => {
       const { mountHeld, HeldApp, layer, HeldRoutes, pending } = makeHeldApp(0)
