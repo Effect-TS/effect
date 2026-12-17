@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Effect, Exit } from "effect"
+import { Effect, Exit, RequestResolver } from "effect"
 import * as Schema from "effect/Schema"
 import { SqlResolver } from "effect/sql"
 
@@ -83,6 +83,27 @@ describe("SqlResolver", () => {
         ], { concurrency: "unbounded" })
 
         assert.deepStrictEqual(errors.map((error) => error._tag), ["SchemaError", "SchemaError"])
+      }))
+
+    it.effect("caches the schema error of an id that fails encoding in a mixed batch", () =>
+      Effect.gen(function*() {
+        const resolver = yield* SqlResolver.findById({
+          Id: Schema.Number.check(Schema.isGreaterThan(0)),
+          Result: Schema.Struct({ id: Schema.Number }),
+          ResultId: (result) => result.id,
+          execute: (inputs) => Effect.succeed(inputs.map((id) => ({ id })))
+        }).pipe(RequestResolver.withCache({ capacity: 10 }))
+        const execute = SqlResolver.request(resolver)
+
+        yield* Effect.all([
+          Effect.exit(execute(-1)),
+          execute(2)
+        ], { concurrency: "unbounded" })
+        // Let the batch finish completing its remaining entries.
+        yield* Effect.yieldNow
+        const error = yield* Effect.flip(execute(-1))
+
+        assert.strictEqual(error._tag, "SchemaError")
       }))
 
     it.effect("deduplicates requests by id", () =>
@@ -169,6 +190,23 @@ describe("SqlResolver", () => {
 
         assert.strictEqual(error._tag, "SchemaError")
         assert.strictEqual(executions, 0)
+      }))
+
+    it.effect("caches the schema error of a request that fails encoding in a mixed batch", () =>
+      Effect.gen(function*() {
+        const resolver = yield* SqlResolver.void({
+          Request: Schema.Number.check(Schema.isGreaterThan(0)),
+          execute: Effect.succeed
+        }).pipe(RequestResolver.withCache({ capacity: 10 }))
+        const execute = SqlResolver.request(resolver)
+
+        yield* Effect.all([
+          Effect.exit(execute(-1)),
+          execute(2)
+        ], { concurrency: "unbounded" })
+        const error = yield* Effect.flip(execute(-1))
+
+        assert.strictEqual(error._tag, "SchemaError")
       }))
   })
 })

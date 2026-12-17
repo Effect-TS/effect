@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Fix `SqlResolver.grouped` so valid requests receive their results when another request in the batch fails schema encoding.
+Fix `SqlResolver.grouped`, `SqlResolver.findById`, and `SqlResolver.void` so a request that fails schema encoding keeps its `SchemaError` and no longer affects other requests in the same batch.
