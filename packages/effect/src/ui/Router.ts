@@ -1778,7 +1778,8 @@ export interface Settled {
   /**
    * Whether the host should scroll. Pushes and replaces default to scrolling
    * for loud navigations and preserving the position for quiet ones. Back
-   * and forward always request restoration.
+   * and forward request restoration. Following a hash with `scroll: false`
+   * before settlement cancels any pending scroll, including restoration.
    */
   readonly scroll: boolean
 }
@@ -2556,11 +2557,11 @@ const build = (
           current = { ...current, url: next, hash, index }
         }
         // A repeated hash link writes nothing, but the host can still scroll back to it.
-        if (scroll !== false && (changed || (!rewritten && source === "href" && hash !== ""))) {
-          options.onHash?.(hash, "push", index)
+        if (changed || (!rewritten && source === "href" && hash !== "")) {
+          if (scroll !== false) options.onHash?.(hash, "push", index)
+          else if (pending?.scroll) pending = { ...pending, scroll: false }
         }
-        // A followed href, or a new entry, delivers the location again with the same sequence: a
-        // navigation that is still settling is left as it is.
+        // A followed href or a new entry delivers the location again with the same sequence.
         if (source === "href" || (changed && !replace)) publish(current)
         return "navigated"
       }

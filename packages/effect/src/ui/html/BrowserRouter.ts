@@ -492,9 +492,9 @@ const make = (
       const hashTarget = focus && action === "push" && !inFragment
         ? target(hash)
         : null
-      if (scroll) {
+      if (scroll && settled.scroll) {
         if (action === "pop") restoreScroll(savedPosition())
-        else if (settled.scroll) scrollTo(inFragment ? "" : hash)
+        else scrollTo(inFragment ? "" : hash)
       }
       if (focus) {
         if (autofocus !== null) focusOn(autofocus)

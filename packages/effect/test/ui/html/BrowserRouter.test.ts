@@ -563,6 +563,38 @@ describe("BrowserRouter", { concurrent: false }, () => {
         .toEqual([Message.ChangedRoute({ route: homeRoute })])
     }).pipe(Effect.scoped))
 
+  it.effect("a hash push with scroll disabled cancels a pending scroll to the top", () =>
+    Effect.gen(function*() {
+      const { router } = yield* start("/")
+      yield* router.navigate("/slow")
+      yield* tick
+      yield* router.navigate("/slow#top", { scroll: false })
+      window.scrollTo(0, 420)
+      yield* TestClock.adjust("1 second")
+      yield* tick
+      assert.strictEqual(region()?.textContent, "Slow · App")
+      assert.strictEqual(window.scrollY, 420)
+    }))
+
+  it.effect("a hash replace with scroll disabled cancels a pending Back restoration", () =>
+    Effect.gen(function*() {
+      const { router } = yield* start("/slow")
+      yield* TestClock.adjust("1 second")
+      yield* tick
+      window.scrollTo(0, 90)
+      yield* router.navigate("/")
+      yield* tick
+      window.history.back()
+      yield* tick
+      assert.strictEqual(window.location.pathname, "/slow")
+      yield* router.navigate("/slow#top", { replace: true, scroll: false })
+      window.scrollTo(0, 420)
+      yield* TestClock.adjust("1 second")
+      yield* tick
+      assert.strictEqual(region()?.textContent, "Slow · App")
+      assert.strictEqual(window.scrollY, 420)
+    }))
+
   it.effect("repeating Slow after Back preserves the entry's pending scroll restoration", () =>
     Effect.gen(function*() {
       const { app } = yield* start("/slow")
