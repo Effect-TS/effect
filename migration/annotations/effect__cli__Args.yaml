@@ -90,7 +90,7 @@
   note: "Use the moved combinator."
 "@effect/cli/Args#mapEffect":
   replacement: "Argument.mapEffect"
-  note: "Use the moved combinator; mapping failures are CliError instead of HelpDoc, and extra service requirements flow into the command's parser services."
+  note: "Moved combinator; failures are CliError instead of HelpDoc, and extra services flow into the command's parser services."
 "@effect/cli/Args#none":
   replacement: "omit the config entry"
   note: "V4 Argument.Never is an always-failing sentinel, not v3's empty successful argument set."

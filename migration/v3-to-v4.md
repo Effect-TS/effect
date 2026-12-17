@@ -5360,7 +5360,7 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `Args.map` -> `Argument.map`: Use the moved combinator.
 
-- `Args.mapEffect` -> `Argument.mapEffect`: Use the moved combinator; mapping failures are CliError instead of HelpDoc, and extra service requirements flow into the command's parser services.
+- `Args.mapEffect` -> `Argument.mapEffect`: Moved combinator; failures are CliError instead of HelpDoc, and extra services flow into the command's parser services.
 
 - `Args.none` -> `omit the config entry`: V4 Argument.Never is an always-failing sentinel, not v3's empty successful argument set.
 
@@ -5426,7 +5426,7 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `CliApp.CliApp.ConstructorArgs` -> `none`: Build the command with Command.make and withDescription, then pass version to Command.run; the old app constructor shape was removed.
 
-- `CliApp.CliApp.Environment` -> `Command.Environment`: Matches Prompt.Environment (FileSystem, Path and Terminal); Command.run also requires Stdio to read arguments, and NodeServices.layer and BunServices.layer provide them.
+- `CliApp.CliApp.Environment` -> `Command.Environment`: Matches Prompt.Environment (FileSystem, Path, Terminal); Command.run also requires Stdio for arguments. NodeServices.layer and BunServices.layer provide them.
 
 - `CliApp.make` -> `Command.make`: Build the executable Command directly; there is no separate CliApp wrapper.
 
@@ -5448,9 +5448,9 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 ### `@effect/cli/Command`
 
-- `Command.Command` -> `Command.Command`: The type parameters are now `<Name, Input, ContextInput, E, R, RParse>` instead of `<Name, R, E, A>`, where `RParse` tracks parser and validation services. Yielding a parent command in a subcommand handler returns only the flags it shares through Command.withSharedFlags, not its full parsed input.
+- `Command.Command` -> `Command.Command`: Type parameters are now `<Name, Input, ContextInput, E, R, RParse>` instead of `<Name, R, E, A>`, with `RParse` for parser and validation services. Yielding a parent command in a subcommand handler returns only flags shared via Command.withSharedFlags, not its full parsed input.
 
-- `Command.Command.Config` -> `Command.Command.Config`: Now accepts Argument and Flag (Param) values instead of Args and Options. Use `satisfies Command.Command.Config` instead of a type annotation so inferred parser service requirements are not widened to unknown.
+- `Command.Command.Config` -> `Command.Command.Config`: Accepts Argument and Flag values instead of Args and Options. Use `satisfies Command.Command.Config` rather than a type annotation to avoid widening parser services to unknown.
 
 - `Command.Command.Context` -> `Command.CommandContext`: Renamed to CommandContext.
 
@@ -5506,7 +5506,7 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `CommandDescriptor.Command.Subcommands` -> `none`: Compose independently handled commands with Command.withSubcommands instead of parsing a tuple union.
 
-- `CommandDescriptor.Command.Variance` -> `Command.Command.Variance`: The command variance helper remains conceptually, now tracking input, error, handler requirements, and parser requirements.
+- `CommandDescriptor.Command.Variance` -> `Command.Command.Variance`: Now tracks input, error, handler requirements, and parser requirements.
 
 - `CommandDescriptor.TypeId` -> `Command.isCommand`: The type id is internal in v4; use the public runtime guard.
 
@@ -8074,7 +8074,7 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `RpcGroup.HandlerContext` -> `effect/rpc/RpcGroup#HandlerServices`: Renamed for v4 service terminology and now includes explicit RPC requirements after removing middleware-provided services.
 
-- `RpcGroup.HandlersContext` -> `effect/rpc/RpcGroup#HandlersServices`: Renamed; resolves services per RPC in the group (extra handler keys contribute nothing). For generic groups, HandlerServices is not assignable to HandlersServices, so union HandlerServices per handler when wrapping toLayerHandler.
+- `RpcGroup.HandlersContext` -> `effect/rpc/RpcGroup#HandlersServices`: Renamed; resolves services per RPC in the group and ignores extra handler keys. For generic groups, HandlerServices is not assignable to HandlersServices; union HandlerServices per handler when wrapping toLayerHandler.
 
 - `RpcGroup.TypeId` -> `none`: The group marker is private in v4; use RpcGroup.Any for an erased group constraint.
 
@@ -8152,7 +8152,7 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `RpcServer.layer` -> `effect/rpc/RpcServer#layer`: Moved to core Effect; server requirements are now derived with Rpc.ServicesServer rather than the former combined Rpc.Context alias.
 
-- `RpcServer.layerHttpRouter` -> `effect/rpc/RpcServer#layerHttp`: Renamed; it installs an HTTP or WebSocket RPC route into the v4 HttpRouter service. Use RpcServer.layerHandlersHttp instead of RpcGroup.toLayer when handlers read HttpRouter.Provided services such as HttpServerRequest.
+- `RpcServer.layerHttpRouter` -> `effect/rpc/RpcServer#layerHttp`: Renamed; registers an HTTP or WebSocket RPC route on HttpRouter. Use RpcServer.layerHandlersHttp instead of RpcGroup.toLayer for handlers that read HttpRouter.Provided services like HttpServerRequest.
 
 - `RpcServer.layerProtocolHttp` -> `effect/rpc/RpcServer#layerProtocolHttp`: Retained; v4 has one HttpRouter service and no router tag option.
 
