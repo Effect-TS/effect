@@ -33,13 +33,18 @@ import * as Formatter from "../Formatter.ts"
 import * as Hash from "../Hash.ts"
 import * as HashMap from "../HashMap.ts"
 import * as HashSet from "../HashSet.ts"
-import { formatDiagnostic as format, isRedactable } from "../internal/formatDiagnostic.ts"
 import { type CallSite, captureSite, frames, setStack } from "../internal/tracer.ts"
 import * as Iterable from "../Iterable.ts"
 import * as Option from "../Option.ts"
 import * as Order from "../Order.ts"
 import * as Predicate from "../Predicate.ts"
+import * as Redactable from "../Redactable.ts"
+import * as Redacted from "../Redacted.ts"
 import * as Result from "../Result.ts"
+
+const format = (value: unknown): string => Formatter.format(value, { diagnostic: true })
+
+const isRedactable = (value: unknown): boolean => Redactable.isRedactable(value) || Redacted.isRedacted(value)
 
 interface FailureOptions {
   readonly assertion: string
