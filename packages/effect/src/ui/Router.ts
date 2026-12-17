@@ -1916,6 +1916,13 @@ const splitHash = (href: string): readonly [string, string] => {
   return at < 0 ? [href, ""] : [href.slice(0, at), href.slice(at)]
 }
 
+/** Serialize a local path or hash route like the browser, including literal template segments. */
+const maskAddress = (href: string): string => {
+  if (!href.startsWith("/") && !href.startsWith("#/")) return href
+  const url = new URL("http://localhost" + href)
+  return url.hash || url.pathname + url.search
+}
+
 /** An href that starts with a URL scheme, such as `https:`. */
 const scheme = /^[a-z][a-z\d+.-]*:/i
 
@@ -2078,7 +2085,10 @@ const build = (
     const stateFor = (url: string, mask: string | undefined, target = index) =>
       writeState(mask === undefined ? { index: target } : { index: target, mask: { owner, url } })
     const maskFor = (url: string, route: Location["route"] | undefined) => {
-      const mask = route === undefined ? undefined : routes.print(route)
+      if (route === undefined) return undefined
+      const printed = routes.print(route)
+      if (printed === url) return undefined
+      const mask = maskAddress(printed)
       return mask === url ? undefined : mask
     }
     const initialUrl = canonical(routes, resolved.value, startUrl)
@@ -2516,6 +2526,10 @@ const build = (
       if (hash !== current.hash) current = { ...current, hash }
     }
 
+    // A direct navigate can carry the printed path, while browser events carry the encoded one.
+    const matchesMask = (address: string) =>
+      current.mask !== undefined && (address === current.mask || maskAddress(address) === current.mask)
+
     const navigate = (
       href: string,
       replace: boolean,
@@ -2526,7 +2540,7 @@ const build = (
       if (holds.length > 0) return stopped({ _tag: "Navigate", href, replace, ...maskedBy && { mask: maskedBy } })
       const [address, hash] = split(href)
       // A fragment link resolves against the displayed URL, but targets the mounted document.
-      const fragment = source === "href" && address === current.mask && hash !== ""
+      const fragment = source === "href" && hash !== "" && matchesMask(address)
       const url = fragment ? current.url : address
       // An absolute URL, such as another site's, leaves the app.
       const found = scheme.test(href) ? Option.none() : routes.resolve(url)
@@ -2654,13 +2668,13 @@ const build = (
       const masked = entry?.mask
       let url = masked?.owner === owner && typeof masked.url === "string" ? masked.url : address
       // A native fragment change creates an entry without state. Keep the mounted route for Forward too.
-      if (pushed && address === current.mask && hash !== current.hash) url = current.url
+      if (pushed && hash !== current.hash && matchesMask(address)) url = current.url
       let found = routes.resolve(url)
       if (url !== address && Option.isNone(found)) {
         url = address
         found = routes.resolve(url)
       }
-      const mask = url === address ? undefined : address
+      const mask = url === address ? undefined : maskAddress(address)
       if (pushed) prune(target)
       // Number new entries and discard masks that belong to an older Router.
       if (pushed || (masked !== undefined && mask === undefined)) {

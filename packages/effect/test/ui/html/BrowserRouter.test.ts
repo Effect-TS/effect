@@ -1047,24 +1047,43 @@ describe("BrowserRouter", { concurrent: false }, () => {
       assert.strictEqual(window.scrollY, 400)
     }))
 
-  it.effect("keeps the drawer mounted across native fragment pushes and traversal", () =>
-    Effect.gen(function*() {
-      const { app, router } = yield* start("/")
-      const home = app.querySelector("h1")
-      yield* router.push(AppRoute.Home(), { mask: AppRoute.Person({ params: { id: 1 } }) })
-      nativeHashPush("#bio")
-      yield* tick
-      assert.strictEqual(router.location().mask, "/people/1")
-      assert.strictEqual(router.location().hash, "#bio")
-      window.history.back()
-      yield* tick
-      assert.strictEqual(router.location().hash, "")
-      window.history.forward()
-      yield* tick
-      assert.strictEqual(router.location().mask, "/people/1")
-      assert.strictEqual(router.location().hash, "#bio")
-      assert.strictEqual(app.querySelector("h1"), home)
-    }))
+  for (const fragment of ["link", "native", "printed href"]) {
+    it.effect(`keeps a localized mask across fragment changes and traversal (${fragment})`, () =>
+      Effect.gen(function*() {
+        const routes = Route.union({
+          Home: Route.make("/"),
+          Person: Route.make("/café/:id", { params: { id: Schema.Number } })
+        })
+        const { app, router } = yield* start("/", { routes })
+        const home = app.querySelector("h1")
+        const mask = routes.Person({ params: { id: 1 } })
+        yield* router.push(routes.Home(), { mask })
+        if (fragment === "link") {
+          const anchor = link(app, "Person 1")
+          anchor.setAttribute("href", "#bio")
+          HtmlLocator.click(anchor)
+        } else if (fragment === "native") {
+          nativeHashPush("#bio")
+        } else {
+          yield* router.navigate(routes.print(mask) + "#bio")
+        }
+        yield* tick
+        assert.strictEqual(router.location().mask, "/caf%C3%A9/1")
+        assert.strictEqual(router.location().hash, "#bio")
+        window.history.back()
+        yield* tick
+        assert.strictEqual(router.location().hash, "")
+        // Repeating the same push must leave the Forward entry intact.
+        const index = router.location().index
+        yield* router.push(routes.Home(), { mask })
+        assert.strictEqual(router.location().index, index)
+        window.history.forward()
+        yield* tick
+        assert.strictEqual(router.location().mask, "/caf%C3%A9/1")
+        assert.strictEqual(router.location().hash, "#bio")
+        assert.strictEqual(app.querySelector("h1"), home)
+      }))
+  }
 
   it.effect("uses the displayed URL for relative links and GET forms, keeping fragment links on the drawer", () =>
     Effect.gen(function*() {
