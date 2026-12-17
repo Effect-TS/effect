@@ -194,20 +194,10 @@ describe("AiError", () => {
       it.effect("should create from SchemaError", () =>
         Effect.gen(function*() {
           const TestSchema = Schema.Struct({ name: Schema.String })
-          const result = yield* Effect.exit(
-            Schema.decodeUnknownEffect(TestSchema)({ name: 123 })
-          )
-
-          if (result._tag === "Failure") {
-            const cause = result.cause
-            if ("error" in cause && Schema.isSchemaError(cause.error)) {
-              const parseError = AiError.InvalidOutputError.fromSchemaError(cause.error)
-              assert.strictEqual(parseError._tag, "InvalidOutputError")
-              assert.isString(parseError.description)
-              return
-            }
-          }
-          assert.fail("InvalidOutputError.fromSchemaError was never called")
+          const schemaError = yield* Schema.decodeUnknownEffect(TestSchema)({ name: 123 }).pipe(Effect.flip)
+          const error = AiError.InvalidOutputError.fromSchemaError(schemaError)
+          assert.strictEqual(error._tag, "InvalidOutputError")
+          assert.strictEqual(error.description, schemaError.message)
         }))
     })
 
@@ -333,21 +323,11 @@ describe("AiError", () => {
       it.effect("should create from SchemaError", () =>
         Effect.gen(function*() {
           const TestSchema = Schema.Struct({ name: Schema.String })
-          const result = yield* Effect.exit(
-            Schema.decodeUnknownEffect(TestSchema)({ name: 123 })
-          )
-
-          if (result._tag === "Failure") {
-            const cause = result.cause
-            if ("error" in cause && Schema.isSchemaError(cause.error)) {
-              const parseError = AiError.StructuredOutputError.fromSchemaError(cause.error, "{\"name\":123}")
-              assert.strictEqual(parseError._tag, "StructuredOutputError")
-              assert.isString(parseError.description)
-              assert.strictEqual(parseError.responseText, "{\"name\":123}")
-              return
-            }
-          }
-          assert.fail("StructuredOutputError.fromSchemaError was never called")
+          const schemaError = yield* Schema.decodeUnknownEffect(TestSchema)({ name: 123 }).pipe(Effect.flip)
+          const error = AiError.StructuredOutputError.fromSchemaError(schemaError, "{\"name\":123}")
+          assert.strictEqual(error._tag, "StructuredOutputError")
+          assert.strictEqual(error.description, schemaError.message)
+          assert.strictEqual(error.responseText, "{\"name\":123}")
         }))
     })
 
