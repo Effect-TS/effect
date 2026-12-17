@@ -143,7 +143,7 @@ describe("Assert", () => {
     class Private extends Context.Service<Private, { readonly token: string }>()("Private") {}
     return Effect.gen(function*() {
       const fiber = yield* Effect.fiber
-      const err = catchAssertion(() => Assert.equals<unknown>({ fiber }, 1))
+      const err = catchAssertion(() => Assert.equals<unknown>(HashMap.make(["nested", Option.some({ fiber })]), 1))
       assert.include(err.message, `Fiber(${fiber.id})`)
       assert.notInclude(err.message, "hidden-service-token")
       assert.notInclude(JSON.stringify(err), "hidden-service-token")
