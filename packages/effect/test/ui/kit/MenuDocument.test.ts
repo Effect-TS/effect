@@ -4,7 +4,7 @@ import { Effect, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
-import { DirectionProvider, Menu, type MenuItem, MenuTrigger } from "effect/ui/kit"
+import { DirectionProvider, Menu, MenuEvents, type MenuItem, MenuTrigger } from "effect/ui/kit"
 import { byId, container, holdExits, inIframe, mouse, popovers, tick } from "./utils/document.ts"
 
 type Rect = {
@@ -76,6 +76,7 @@ const shareItems: ReadonlyArray<MenuItem> = [
 ]
 
 const Config = Schema.Struct({
+  separateShareMenu: Schema.optional(Schema.Boolean),
   filter: Schema.Boolean,
   viewport: Schema.Boolean,
   closeParentOnEsc: Schema.Boolean,
@@ -98,6 +99,37 @@ const Message = UiSchema.TaggedEnum({
   Picked: { menu: Schema.String, value: Schema.String },
   RequestedQuery: { query: Schema.String },
   ChangedModal: { modal: Schema.Boolean }
+})
+
+const ShareMenu = Html.component({
+  name: "ShareMenu",
+  model: Schema.Boolean,
+  message: MenuEvents,
+  events: Schema.String
+}).make({
+  init: () => false,
+  update: {
+    RequestedOpen: () => true,
+    RequestedClose: () => false,
+    Highlighted: ($) => $.model,
+    RequestedQuery: ($) => $.model,
+    Settled: ($) => $.model,
+    Picked: ($, { value }) => $.emit(value)
+  },
+  view: (h, open) =>
+    Menu(h, {
+      props: { open, items: shareItems, parentItem: "share" },
+      onEmit: (event) => event,
+      view: (share) =>
+        h.div(
+          share.submenuTrigger(h.div.attr("data-testid", "share")).children("Share"),
+          share.positioner(h.div.attr("id", "share-positioner")).children(
+            share.popup(h.div).children(
+              share.item({ element: h.div.attr("data-testid", "email"), value: "email" }).children("Email")
+            )
+          )
+        )
+    })
 })
 
 const Page = Html.component({
@@ -217,58 +249,65 @@ const Page = Html.component({
                     element: h.div.attr("data-testid", "paste"),
                     value: "paste"
                   }).children("Paste"),
-                  DirectionProvider(h, {
-                    props: { direction: h.props.rtlShare ? "rtl" : "ltr" },
-                    view: () =>
-                      Menu(h, {
-                        props: {
-                          open: model.share,
-                          items: shareItems,
-                          parentItem: "share",
-                          id: "share-menu",
-                          closeParentOnEsc: h.props.closeParentOnEsc,
-                          closeDelay: h.props.shareCloseDelay
-                        },
-                        onEmit: {
-                          RequestedOpen: ({ reason }) =>
-                            Message.RequestedOpen({
-                              menu: "share",
-                              reason,
-                              triggerId: null
-                            }),
-                          RequestedClose: ({ reason }) => Message.RequestedClose({ menu: "share", reason }),
-                          Picked: ({ value }) => Message.Picked({ menu: "share", value }),
-                          Highlighted: () => undefined,
-                          RequestedQuery: () => undefined,
-                          Settled: () => undefined
-                        },
-                        view: (share) =>
-                          h.div(
-                            menu.item({
-                              element: share.submenuTrigger(
-                                h.div.attr("data-testid", "share")
-                              ),
-                              value: "share"
-                            })
-                              .children("Share"),
-                            share.positioner(
-                              h.div.attr("id", "share-positioner")
-                            )
-                              .children(
-                                share.popup(h.div).children(
-                                  share.item({
-                                    element: h.div.attr("data-testid", "email"),
-                                    value: "email"
-                                  }).children("Email"),
-                                  share.item({
-                                    element: h.div.attr("data-testid", "link"),
-                                    value: "link"
-                                  }).children("Copy link")
-                                )
+                  h.props.separateShareMenu
+                    ? model.open ?
+                      ShareMenu(h, {
+                        props: {},
+                        onEmit: (value) => Message.Picked({ menu: "share", value })
+                      }) :
+                      null
+                    : DirectionProvider(h, {
+                      props: { direction: h.props.rtlShare ? "rtl" : "ltr" },
+                      view: () =>
+                        Menu(h, {
+                          props: {
+                            open: model.share,
+                            items: shareItems,
+                            parentItem: "share",
+                            id: "share-menu",
+                            closeParentOnEsc: h.props.closeParentOnEsc,
+                            closeDelay: h.props.shareCloseDelay
+                          },
+                          onEmit: {
+                            RequestedOpen: ({ reason }) =>
+                              Message.RequestedOpen({
+                                menu: "share",
+                                reason,
+                                triggerId: null
+                              }),
+                            RequestedClose: ({ reason }) => Message.RequestedClose({ menu: "share", reason }),
+                            Picked: ({ value }) => Message.Picked({ menu: "share", value }),
+                            Highlighted: () => undefined,
+                            RequestedQuery: () => undefined,
+                            Settled: () => undefined
+                          },
+                          view: (share) =>
+                            h.div(
+                              menu.item({
+                                element: share.submenuTrigger(
+                                  h.div.attr("data-testid", "share")
+                                ),
+                                value: "share"
+                              })
+                                .children("Share"),
+                              share.positioner(
+                                h.div.attr("id", "share-positioner")
                               )
-                          )
-                      })
-                  }),
+                                .children(
+                                  share.popup(h.div).children(
+                                    share.item({
+                                      element: h.div.attr("data-testid", "email"),
+                                      value: "email"
+                                    }).children("Email"),
+                                    share.item({
+                                      element: h.div.attr("data-testid", "link"),
+                                      value: "link"
+                                    }).children("Copy link")
+                                  )
+                                )
+                            )
+                        })
+                    }),
                   h.props.filter
                     ? menu.empty(h.div.attr("data-testid", "empty"))?.children(
                       "No matches"
@@ -546,6 +585,21 @@ describe("Menu in a document", { concurrent: false }, () => {
         "share Picked email",
         "share RequestedClose item-press"
       ])
+    }))
+
+  it.effect("delivers a submenu pick once when closing the root unmounts the submenu", () =>
+    Effect.gen(function*() {
+      const { log } = yield* mountPage({ separateShareMenu: true })
+      byId("trigger").click()
+      yield* tick
+      item("share").click()
+      yield* tick
+      assert.isTrue(shown("share-positioner"))
+      item("email").click()
+      yield* tick
+      assert.isFalse(shown("positioner"))
+      assert.isNull(document.getElementById("share-positioner"))
+      assert.deepStrictEqual(log().filter((event) => event.includes(" Picked ")), ["share Picked email"])
     }))
 
   it.effect("a disabled submenu trigger opens its submenu with no key, press or hover", () =>
