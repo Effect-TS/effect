@@ -244,7 +244,11 @@ describe("Tracer", () => {
                   )
                   return { child, filtered }
                 }).pipe(
-                  Effect.withSpan("filtered", { level: "Debug" }),
+                  // Trace flag overrides on the filtered span must not reach its parent.
+                  Effect.withSpan("filtered", {
+                    level: "Debug",
+                    annotations: OtelTracer.OtelTraceFlags.context(OtelApi.TraceFlags.NONE)
+                  }),
                   Effect.provideContext(services)
                 )
               ))
@@ -264,6 +268,39 @@ describe("Tracer", () => {
           Effect.provideService(EffectTracer.SkipFilteredSpans, true)
         )
     )
+
+    it.effect("keeps the active OpenTelemetry span recording inside a skipped filtered span", () => {
+      const exporter = new InMemorySpanExporter()
+      return Effect.gen(function*() {
+        const services = yield* Effect.context<never>()
+        const tracer = yield* OtelTracer.OtelTracer
+        const parent = yield* Effect.promise(() =>
+          tracer.startActiveSpan("otel-parent", async (parent) => {
+            const active = await Effect.runPromise(
+              Effect.sync(() => OtelApi.trace.getActiveSpan()?.addEvent("inside")).pipe(
+                Effect.andThen(Effect.sync(() => OtelApi.trace.getActiveSpan())),
+                Effect.withSpan("filtered", { level: "Debug" }),
+                Effect.provideContext(services)
+              )
+            )
+            assert.strictEqual(active, parent)
+            parent.end()
+            return parent
+          })
+        )
+        const exported = exporter.getFinishedSpans().find((span) =>
+          span.spanContext().spanId === parent.spanContext().spanId
+        )
+        assert.deepStrictEqual(exported?.events.map((event) => event.name), ["inside"])
+      }).pipe(
+        Effect.provide(OtelTracer.layer.pipe(
+          Layer.provideMerge(NodeSdk.layerTracerProvider(new SimpleSpanProcessor({ exporter }))),
+          Layer.provide(Resource.layerEmpty)
+        )),
+        Effect.provideService(EffectTracer.MinimumTraceLevel, "Info"),
+        Effect.provideService(EffectTracer.SkipFilteredSpans, true)
+      )
+    })
 
     it.effect("does not inherit an ambient Effect span when re-entering from JavaScript", () =>
       Effect.gen(function*() {
