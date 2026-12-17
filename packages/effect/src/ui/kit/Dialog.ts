@@ -1053,11 +1053,15 @@ const TrackDialog = Mount.makeStream(
         const focused = focusedNow() as HTMLElement | null
         const focusedOutside = focused !== null && focused !== document.body &&
           !node.contains(focused)
-        // A parent popup can recover focus as its child is removed. Any other
-        // move outside before this frame belongs to the next view.
+        // A parent popup can recover focus as its child is removed. Check the
+        // parent's tree since the detached child sees only the shadow host.
         if (
           held && focusedOutside &&
-          !parents.some((parent) => parent.node.getAttribute("data-dialog-portal") === focused.id)
+          !parents.some((parent) => {
+            const active = rootOf(parent.node).activeElement
+            return active !== null && parent.node.contains(active) &&
+              parent.node.getAttribute("data-dialog-portal") === active.id
+          })
         ) return
         // Focus in another layer stays there. Still inside this one, also in a
         // `Dismissal` layer mounted in the popup, it is this dialog's to return.
