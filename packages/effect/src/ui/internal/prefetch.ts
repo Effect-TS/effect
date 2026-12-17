@@ -366,7 +366,7 @@ const walkPage = (
             def,
             entry.args,
             fetcher.value as (args: any) => Effect.Effect<any, any>,
-            walk !== undefined,
+            walk === undefined ? "intent" : "walk",
             walk?.navigation
           )
           if (wait !== undefined) walk?.waits.push(wait)

@@ -598,7 +598,7 @@ const queryClass = (def: QueryDef) => {
     static prefetch(args: unknown) {
       return withCache((cache, context) =>
         Effect.sync(() => {
-          cache.prefetch(def, args, fetcherOf(context, Base))
+          cache.prefetch(def, args, fetcherOf(context, Base), "query")
         })
       )
     }
@@ -3304,16 +3304,15 @@ interface CacheInternals {
     parent?: queryCore.SpanContext | undefined
   ) => Effect.Effect<any, any>
   /**
-   * Prefetches a stale entry. With `awaited`, returns an Effect that completes
-   * the first time the entry has no pending fetch or refetch. Returns `undefined` if
-   * no wait is needed or `awaited` is false. A navigation releases its
-   * prefetched entries when it settles or is dropped.
+   * Prefetches a stale entry. Router intent and walks reuse failures retained
+   * by a navigation until it settles or is dropped. An explicit query prefetch
+   * can retry them. Only a walk needs a wait for pending fetches and refetches.
    */
   readonly prefetch: (
     def: QueryDef,
     args: unknown,
     fetcher: Fetcher,
-    awaited?: boolean | undefined,
+    source: "query" | "intent" | "walk",
     navigation?: PrefetchNavigation | undefined
   ) => Effect.Effect<void> | undefined
   /**
@@ -6619,12 +6618,12 @@ const buildCache = (
       return getStored(entry, build)
     })
 
-  const prefetch: CacheInternals["prefetch"] = (def, args, fetcher, awaited, navigation) => {
+  const prefetch: CacheInternals["prefetch"] = (def, args, fetcher, source, navigation) => {
     if (disposed) return undefined
     const entry = ensureEntry(register(def), args)
     // Nothing under a live patch.
     if (hasLive(entry)) return undefined
-    const retained = prefetchedFailure(entry)
+    const retained = source !== "query" && prefetchedFailure(entry)
     // Claim even a fresh cache hit. Its idle deadline may pass before the destination mounts.
     if (navigation?.releases !== undefined && !navigation.releases.has(entry)) {
       const navigations = entry.navigations ??= new Set()
@@ -6657,7 +6656,7 @@ const buildCache = (
     resetIdle(entry)
     ensureFetch(entry, "prefetch", buildOf(fetcher))
     afterQuiet(entry)
-    if (awaited !== true || !owesRefetch(entry)) return undefined
+    if (source !== "walk" || !owesRefetch(entry)) return undefined
     let quiet = prefetchAwaits.get(entry)
     if (quiet === undefined) prefetchAwaits.set(entry, quiet = Deferred.makeUnsafe())
     return Deferred.await(quiet)

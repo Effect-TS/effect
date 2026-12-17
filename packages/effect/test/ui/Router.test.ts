@@ -2754,6 +2754,33 @@ describe("Router.prefetch", { concurrent: false }, () => {
     }).pipe(Effect.provide(layer))
   })
 
+  it.effect("lets an explicit query prefetch retry a failure before route delivery", () => {
+    const { HeldApp, HeldRoutes, layer, LoadPerson, pending, fetches } = makeHeldApp()
+    return Effect.gen(function*() {
+      const router = yield* Router.Router
+      const cache = yield* Query.Cache
+      const App = HeldApp.pipe(Component.provide(Layer.succeed(Query.Cache, cache)))
+      const root = yield* TestHost.mount(App, Router.props(HeldRoutes))
+      root.send({ _tag: "Follow", on: false })
+      yield* TestHost.settle
+      yield* router.navigate("/people/1")
+      yield* TestHost.settle
+      yield* Deferred.fail(pending.get(1)!, "missing")
+      yield* TestHost.settle
+      assert.deepStrictEqual(fetches, [1])
+
+      yield* LoadPerson.prefetch({ id: 1 })
+      yield* TestHost.settle
+      assert.deepStrictEqual(fetches, [1, 1])
+      yield* Deferred.succeed(pending.get(1)!, "recovered")
+      yield* TestHost.settle
+      root.send({ _tag: "Follow", on: true })
+      yield* TestHost.settle
+      assert.deepStrictEqual(root.frames(), ["Home", "recovered"])
+      assert.deepStrictEqual(fetches, [1, 1])
+    }).pipe(Effect.provide(Query.layer()), Effect.provide(layer))
+  })
+
   it.effect("waits for a new prefetch when route delivery follows idle eviction", () => {
     const { mountHeld, layer, pending, LoadPerson } = makeHeldApp(0)
     return Effect.gen(function*() {
