@@ -121,7 +121,9 @@
  * Adding or replacing a toast, setting its `timeout` or making it eligible
  * to time out starts a full countdown. Setting `timeout: undefined` restores
  * the provider's timeout. If timers are paused, the new countdown starts
- * when they resume. Other updates leave the countdown unchanged.
+ * when they resume. A changed provider timeout also starts a full countdown
+ * on resume for toasts that inherit it. Other updates leave the countdown
+ * unchanged.
  *
  * **Layering**
  *
@@ -401,16 +403,16 @@ const ToastProviderMessage = UiSchema.TaggedEnum({
 
 type ToastProviderMessage = typeof ToastProviderMessage.Type
 
-// The height is 0 until measured and once the toast closes. A timer holds
-// its deadline while running and the remaining milliseconds while paused.
+// The height is 0 until measured and once the toast closes. A timer keeps
+// the timeout it started with and either its deadline or the time left.
 // A null timer starts with the full timeout when the toast can count down.
 const Entry = Schema.Struct({
   ...ToastData.fields,
   transition: Schema.Literals(["starting", "shown", "ending"]),
   height: Schema.Number,
   timer: Schema.NullOr(Schema.Union([
-    Schema.Struct({ deadline: Schema.Number }),
-    Schema.Struct({ remaining: Schema.Number })
+    Schema.Struct({ timeout: Schema.Number, deadline: Schema.Number }),
+    Schema.Struct({ timeout: Schema.Number, remaining: Schema.Number })
   ]))
 })
 
@@ -1049,12 +1051,13 @@ export const ToastProvider = Html.component({
         if (!timed(entry, $.props)) return timer === null ? entry : { ...entry, timer: null }
         if (paused) {
           if (timer === null || "remaining" in timer) return entry
-          return { ...entry, timer: { remaining: Math.max(0, timer.deadline - now) } }
+          return { ...entry, timer: { timeout: timer.timeout, remaining: Math.max(0, timer.deadline - now) } }
         }
         if (timer !== null && "deadline" in timer) return entry
-        const timeout = timer?.remaining ?? timeoutOf(entry, $.props)
-        waits.push(WaitBeforeDismissal.make({ id: entry.id, timeout }))
-        return { ...entry, timer: { deadline: now + timeout } }
+        const timeout = timeoutOf(entry, $.props)
+        const remaining = timer?.timeout === timeout ? timer.remaining : timeout
+        waits.push(WaitBeforeDismissal.make({ id: entry.id, timeout: remaining }))
+        return { ...entry, timer: { timeout, deadline: now + remaining } }
       })
       return $.evolve({ toasts }).run(...waits)
     },

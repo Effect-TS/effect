@@ -272,6 +272,32 @@ describe("ToastProvider", { concurrent: false }, () => {
       assert.strictEqual(dismissed(), "t1")
     }).pipe(Effect.provide(TestHost.layer())))
 
+  it.effect("changing the provider timeout while paused restarts only toasts that inherit it", () =>
+    Effect.gen(function*() {
+      const root = yield* TestHost.mount(Page, { timeout: 1500 })
+      const fire = (id: string) => Locator.fire(root.get(Locator.attr("id", id)), "click")
+      const dismissed = () => Locator.textOf(root.get(Locator.tag("output")))
+      const viewport = Locator.attr("role", "region")
+      fire("post")
+      fire("complete")
+      yield* wait(100)
+      fire("post")
+      fire("extend") // t2 has its own 1500 ms timeout.
+      yield* wait(1300)
+      Locator.fire(root.get(viewport), "pointerenter")
+      yield* TestHost.settle
+      root.setProps({ timeout: 4000 })
+      Locator.fire(root.get(viewport), "pointerleave")
+      yield* wait(199)
+      assert.strictEqual(dismissed(), "")
+      yield* wait(1)
+      assert.strictEqual(dismissed(), "t2")
+      yield* wait(3799)
+      assert.strictEqual(dismissed(), "t2")
+      yield* wait(1)
+      assert.strictEqual(dismissed(), "t1")
+    }).pipe(Effect.provide(TestHost.layer())))
+
   it.effect("updating a timeout cancels the old deadline before the clock read finishes", () =>
     Effect.gen(function*() {
       const clock = yield* Clock.Clock
