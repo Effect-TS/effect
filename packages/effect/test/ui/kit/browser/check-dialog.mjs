@@ -291,4 +291,34 @@ await run("dialog", async ({ browser, expect, failures, url }) => {
     "A press on a closed root's host closes a trap-focus dialog",
     { onHostBox, pressClosed }
   )
-}, { root: import.meta.dirname })
+
+  // Count passes over the rows, ignoring style work on the dialog itself.
+  await page.goto(url + "dialog.html?scrollArea")
+  const cdp = await page.context().newCDPSession(page)
+  const passes = []
+  cdp.on("Tracing.dataCollected", ({ value }) => {
+    for (const event of value) {
+      if (event.name === "UpdateLayoutTree" && event.args.elementCount >= 1000) {
+        passes.push(event.args.elementCount)
+      }
+    }
+  })
+  for (const open of ["first open", "reopen"]) {
+    passes.length = 0
+    await cdp.send("Tracing.start", { categories: "devtools.timeline" })
+    await page.getByText("Open", { exact: true }).click()
+    await page.waitForFunction(() => document.activeElement?.localName === "input")
+    const complete = new Promise((resolve) => cdp.once("Tracing.tracingComplete", resolve))
+    await cdp.send("Tracing.end")
+    await complete
+    expect(passes.length === 1, "ScrollArea rows are styled once on " + open, passes)
+    await page.keyboard.press("Escape")
+    await closes()
+  }
+  await cdp.detach()
+}, {
+  root: import.meta.dirname,
+  // Avoid exhausting Chromium's request limit on repeated loads. Rebuild
+  // the local packages each run so the trace reflects source changes.
+  optimizeDeps: { force: true, include: ["effect", "effect/ui", "effect/ui/html", "effect/ui/kit"] }
+})
