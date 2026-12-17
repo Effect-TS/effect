@@ -19,7 +19,7 @@ import {
 } from "@effect/platform"
 import { NodeHttpServer } from "@effect/platform-node"
 import { assert, describe, expect, it } from "@effect/vitest"
-import { Deferred, Duration, Fiber, Stream } from "effect"
+import { Deferred, Duration, Exit, Fiber, Stream } from "effect"
 import * as Cause from "effect/Cause"
 import * as Effect from "effect/Effect"
 import { constVoid } from "effect/Function"
@@ -482,6 +482,31 @@ describe("HttpServer", () => {
       const cause = yield* Deferred.await(latch).pipe(Effect.sandbox, Effect.flip)
       const [response] = HttpServerError.causeResponseStripped(cause)
       expect(response.status).toEqual(499)
+    }).pipe(Effect.provide(NodeHttpServer.layerTest)))
+
+  it.scoped("aborts a streamed response that fails after it started", () =>
+    Effect.gen(function*() {
+      const received = yield* Effect.makeLatch()
+      const serverCause = yield* Deferred.make<Cause.Cause<unknown>>()
+      yield* HttpServerResponse.stream(
+        Stream.make(new TextEncoder().encode("partial")).pipe(
+          Stream.concat(Stream.fromEffect(Effect.zipRight(received.await, Effect.fail("boom"))))
+        )
+      ).pipe(
+        HttpServer.serveEffect((app) => Effect.onError(app, (cause) => Deferred.succeed(serverCause, cause)))
+      )
+      const response = yield* HttpClient.get("/")
+      let body = ""
+      const exit = yield* response.stream.pipe(
+        Stream.runForEach((chunk) => {
+          body += new TextDecoder().decode(chunk)
+          return received.open
+        }),
+        Effect.exit
+      )
+      assert.strictEqual(body, "partial")
+      assert.isTrue(Exit.isFailure(exit))
+      assert.strictEqual(Cause.squash(yield* Deferred.await(serverCause)), "boom")
     }).pipe(Effect.provide(NodeHttpServer.layerTest)))
 
   it.effect("causeResponse uses client abort when present", () =>
