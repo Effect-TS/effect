@@ -160,12 +160,18 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
             const fixture = yield* makeMcpStdioHarness(protocol)
             yield* fixture.initialize()
 
-            for (const id of ["9007199254740993", "null", "true", "{}", "[]", "1.5"]) {
+            for (
+              const id of ["9007199254740993", "null", "true", "{}", "[]", "1.5", "4503599627370496.5", "1e-400"]
+            ) {
               yield* fixture.sendChunk(`{"jsonrpc":"2.0","id":${id},"method":"ping"}\n`)
               const message = yield* fixture.takeMessage
               assert.isNull(message.id, id)
               assert.deepInclude(message.error, { code: McpSchema.INVALID_REQUEST_ERROR_CODE }, id)
             }
+
+            // Only the request's own id is checked.
+            yield* fixture.sendChunk(`{"jsonrpc":"2.0","id":7,"method":"ping","params":{"_meta":{"id":1.5}}}\n`)
+            assert.deepStrictEqual(yield* fixture.takeMessage, { jsonrpc: "2.0", id: 7, result: {} })
 
             yield* fixture.sendRaw({ jsonrpc: "2.0", id: "s", method: "ping" })
             assert.deepStrictEqual(yield* fixture.takeMessage, { jsonrpc: "2.0", id: "s", result: {} })

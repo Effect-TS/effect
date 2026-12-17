@@ -54,6 +54,49 @@ const protocolVersionClaim = (input: unknown): { readonly present: boolean; read
  */
 export const isRequestId = (id: unknown): id is string | number => typeof id === "string" || Number.isSafeInteger(id)
 
+// An `id` member holding `-0` or a number with a fraction or exponent, which
+// `JSON.parse` can round to a safe integer such as `4503599627370496.5`.
+const inexactIdCandidate = /"(?:i|\\u0069)(?:d|\\u0064)"\s*:\s*(?:-?\d+[.eE]|-0)/
+const exactIntegerToken = /^(?:0|-?[1-9]\d*)$/
+
+/**
+ * Parses JSON-RPC text and replaces the `id` of each message with `null` when
+ * its source is not an exact integer token, so request id checks reject it.
+ * Runtimes without `JSON.parse` source text access keep the parsed id.
+ *
+ * @internal
+ */
+export const parseJson = (text: string): unknown => {
+  if (!inexactIdCandidate.test(text)) return JSON.parse(text)
+  const inexact = new Set<unknown>()
+  const parsed: unknown = JSON.parse(
+    text,
+    function(this: unknown, key: string, value: unknown, context?: { readonly source?: string }) {
+      if (key === "id" && typeof value === "number" && context?.source !== undefined) {
+        if (!exactIntegerToken.test(context.source)) inexact.add(this)
+      }
+      return value
+    }
+  )
+  for (const message of Array.isArray(parsed) ? parsed : [parsed]) {
+    if (inexact.has(message)) message.id = null
+  }
+  return parsed
+}
+
+/**
+ * Whether a JSON-RPC batch entry is invalid: not a request or response, or a
+ * request with an invalid id. Each one is answered with `-32600`.
+ *
+ * @internal
+ */
+export const isInvalidBatchEntry = (entry: unknown): boolean => {
+  if (!Predicate.isReadonlyObject(entry) || Array.isArray(entry)) return true
+  return Object.hasOwn(entry, "method")
+    ? Object.hasOwn(entry, "id") && !isRequestId(entry.id)
+    : !Object.hasOwn(entry, "result") && !Object.hasOwn(entry, "error")
+}
+
 /**
  * @internal
  */
@@ -561,7 +604,8 @@ export const make = Effect.fnUntraced(function*(
             }
             return accept(
               !input.some((message) =>
-                Predicate.hasProperty(message, "method") && Predicate.hasProperty(message, "id")
+                (Predicate.hasProperty(message, "method") && Predicate.hasProperty(message, "id")) ||
+                isInvalidBatchEntry(message)
               ),
               false,
               headers[MCP_SESSION_ID_HEADER]
