@@ -296,8 +296,9 @@ export interface Router {
   /**
    * Waits for mounted `Router.prefetch` declarations covering `route`,
    * including query failures and lazy page and child walks. Reuses each
-   * declaration's walk when `route` matches the current navigation; otherwise
-   * starts a walk that joins fetches and module loads already in flight.
+   * declaration's walk for the current navigation unless a prefetched entry
+   * expired before route delivery. New walks join fetches and module loads
+   * already in flight.
    * Removing a declaration ends its wait. Interrupting the waiter leaves
    * prefetches running.
    */
@@ -774,9 +775,10 @@ export class AwaitPrefetch extends Command.Service<AwaitPrefetch>()(
  * **Details**
  *
  * When `route` matches the current navigation, reuses each declaration's walk,
- * even if it has already settled. Other declarations start a walk that joins
- * fetches and module loads already in flight. This includes declarations mounted after
- * a push and waits issued after Back or Forward.
+ * even if it has already settled. If a prefetched entry expires before a
+ * subscription accepts the route, the wait starts a new walk. New walks
+ * join fetches and module loads already in flight. This also applies to
+ * declarations mounted after a push and waits issued after Back or Forward.
  *
  * If a prefetched query fails with a typed error during a held navigation,
  * the destination reads that failure on mount without retrying. Once the
@@ -2088,7 +2090,8 @@ const build = (
       return "blocked"
     }
     const snapshots = new Map<number, Record<string, unknown>>()
-    const roots = new Set<services.RootHandle>()
+    // Each root has its own flush count. Record its threshold at delivery in case it becomes primary.
+    const roots = new Map<services.RootHandle, number>()
     let restoring: Record<string, unknown> | undefined = restore
       ? readState(start.state)?.snapshot
       : undefined
@@ -2112,7 +2115,7 @@ const build = (
       readonly index: number
       readonly quiet: boolean
       readonly scroll: boolean
-      since: number | undefined
+      delivered: boolean
       /** The checks of the declarations the navigation ran, run when it settles. */
       readonly checks: ReadonlyArray<services.PrefetchCheck>
       readonly navigation: services.PrefetchNavigation
@@ -2127,10 +2130,10 @@ const build = (
       readonly state: unknown
     } | undefined
 
-    const primary = (): services.RootHandle | undefined => roots.values().next().value
+    const primary = (): services.RootHandle | undefined => roots.keys().next().value
     const snapshot = (): Record<string, unknown> => {
       const out: Record<string, unknown> = {}
-      for (const root of roots) root.snapshot(out)
+      for (const root of roots.keys()) root.snapshot(out)
       return out
     }
     const leave = () => {
@@ -2256,9 +2259,7 @@ const build = (
       return out
     }
     // Reuse each declaration's wait while its navigation is current.
-    let walked:
-      | { readonly seq: number; readonly waits: WeakMap<services.Declarer, Effect.Effect<void>> }
-      | undefined
+    let walked: services.PrefetchNavigation | undefined
     const releasePrefetch = (navigation: services.PrefetchNavigation, mode: "idle" | "end" = "end") => {
       const releases = navigation.releases
       if (releases === undefined) return
@@ -2296,7 +2297,7 @@ const build = (
       try {
         while (publishQueue.length > 0) {
           const { animated, location, targets } = publishQueue.shift()!
-          const marked = animated ? Array.from(roots) : undefined
+          const marked = animated ? Array.from(roots.keys()) : undefined
           if (marked !== undefined) {
             for (const root of marked) root.still(true)
           }
@@ -2307,7 +2308,7 @@ const build = (
             drain()
             // Direct subscriptions accept the route synchronously. Without delivery this location
             // may never settle, even when a quiet patch shares an earlier navigation's entries.
-            if (pending?.location.seq === location.seq && pending.since === undefined) {
+            if (pending?.location.seq === location.seq && !pending.delivered) {
               releasePrefetch(pending.navigation, "idle")
             }
           } finally {
@@ -2413,7 +2414,7 @@ const build = (
     ) => {
       restoring = saved && { ...saved }
       // First, so whatever the navigation starts sees the cache with the hydration window closed.
-      for (const root of roots) root.navigated()
+      for (const root of roots.keys()) root.navigated()
       const runs = next.action === "push" ||
         (next.action === "replace" && !mode.quiet)
       // A quiet push can run its own declarations while sharing the loud navigation's settlement.
@@ -2429,15 +2430,15 @@ const build = (
         dropChecks()
         navigation = { keepAlive: true, releases: new Map() }
       }
-      const waits = new WeakMap<services.Declarer, Effect.Effect<void>>()
+      navigation.waits = runs ? new WeakMap() : undefined
       const checks = runs
         ? eachDeclarer(next, (declarer, route) => {
           const check = declarer.run(route, navigation)
-          if (check !== undefined) waits.set(declarer, check.wait)
+          if (check !== undefined) navigation.waits?.set(declarer, check.wait)
           return check
         })
         : []
-      if (runs) walked = { seq: next.seq, waits }
+      walked = navigation
       const from = pathnameOf(current.url)
       current = next
       const blocked = [...(previous?.blocks ?? []), ...(mode.blocks ?? [])]
@@ -2447,7 +2448,7 @@ const build = (
           ...previous,
           location: next,
           index,
-          since: undefined,
+          delivered: false,
           checks: [...previous.checks, ...checks],
           blocks: blocked
         }
@@ -2458,7 +2459,7 @@ const build = (
           index,
           quiet: mode.quiet,
           scroll: mode.scroll,
-          since: undefined,
+          delivered: false,
           checks,
           navigation,
           blocks: blocked
@@ -2714,8 +2715,9 @@ const build = (
     }
     const hooks: services.RootHooks = {
       attach: (root) => {
-        roots.add(root)
+        roots.set(root, 0)
         return () => {
+          const wasPrimary = root === primary()
           roots.delete(root)
           if (roots.size === 0 && pending !== undefined) {
             // A replacement root can still accept this location. Its flush counter and
@@ -2724,10 +2726,13 @@ const build = (
             walked = undefined
             pending = {
               ...pending,
-              since: undefined,
+              delivered: false,
               checks: [],
               navigation: { keepAlive: false, releases: new Map() }
             }
+          } else if (wasPrimary && pending?.delivered && unsettled === 0) {
+            // The successor may already have flushed while the old primary was still attached.
+            primary()?.wake()
           }
           forgetRestoring(root)
         }
@@ -2776,18 +2781,13 @@ const build = (
             }
           }
         }
-        if (
-          pending === undefined || pending.since === undefined ||
-          root !== primary()
-        ) return
-        if (
-          info.flush < pending.since ||
-          info.buildsPendingSince(pending.since) > 0 || info.decoding()
-        ) return
+        if (!pending?.delivered || root !== primary()) return
+        const since = roots.get(root)!
+        if (info.flush < since || info.buildsPendingSince(since) > 0 || info.decoding()) return
         const done = pending
         pending = undefined
         restoring = undefined
-        for (const each of roots) each.restored()
+        for (const each of roots.keys()) each.restored()
         releasePrefetch(done.navigation)
         for (const check of done.checks) check.settled()
         const lost = Array.from(new Set(done.blocks)).filter((key) => !holds.some((hold) => hold.key === key))
@@ -2888,7 +2888,7 @@ const build = (
           const url = routes.print(route)
           // Reuse the navigation's walk to avoid refetching queries that have already settled.
           const matches = url === routes.print(current.route)
-          const joined = matches && walked?.seq === current.seq ? walked.waits : undefined
+          const joined = matches ? walked?.waits : undefined
           const navigation = matches ? pending?.navigation : undefined
           return Effect.all(
             eachDeclarer(
@@ -2901,13 +2901,10 @@ const build = (
     }
     engines.set(router, {
       delivered: (seq) => {
-        const root = primary()
-        if (
-          pending !== undefined && pending.location.seq === seq &&
-          pending.since === undefined && root !== undefined
-        ) {
+        if (pending?.location.seq === seq && !pending.delivered && roots.size > 0) {
           // Delivered inside a flush, the root renders it in that flush; otherwise in the next.
-          pending.since = root.since()
+          for (const root of roots.keys()) roots.set(root, root.since())
+          pending.delivered = true
           pending.navigation.keepAlive = true
         }
       },

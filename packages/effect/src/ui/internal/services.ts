@@ -185,6 +185,8 @@ export interface PageState {
 export interface PrefetchNavigation {
   /** Prevent eviction during the walk and, if delivered, through settlement. */
   keepAlive: boolean
+  /** Reusable while the entries of this walk are still available. */
+  waits?: WeakMap<Declarer, Effect.Effect<void>> | undefined
   releases: Map<object, (mode: "idle" | "end") => void> | undefined
 }
 

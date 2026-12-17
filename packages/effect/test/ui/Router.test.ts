@@ -2498,6 +2498,7 @@ describe("Router.prefetch", { concurrent: false }, () => {
     })
     const LazyParent = Component.lazy("LazyHeldParent", () => pageGate.gate.then(() => Parent))
     const Msg = UiSchema.TaggedEnum({
+      Follow: { on: Schema.Boolean },
       Requested: { route: HeldRoutes },
       Loaded: { route: HeldRoutes, outcome: Router.PrefetchOutcome }
     })
@@ -2505,15 +2506,17 @@ describe("Router.prefetch", { concurrent: false }, () => {
       name: "HeldApp",
       props: Schema.Struct({ route: HeldRoutes }),
       model: Schema.Struct({
+        following: Schema.Boolean,
         route: HeldRoutes,
         next: Schema.NullOr(HeldRoutes),
         outcomes: Schema.Array(Router.PrefetchOutcome)
       }),
       message: Msg
     }).make({
-      init: ($) => ({ route: $.props.route, next: null, outcomes: [] }),
+      init: ($) => ({ following: true, route: $.props.route, next: null, outcomes: [] }),
       update: ($, message) =>
         Msg.match(message, {
+          Follow: ({ on }) => ({ ...$.model, following: on }),
           Requested: ({ route }) =>
             $.evolve({ next: () => route }).run(
               Router.awaitPrefetch(HeldRoutes, route, { timeout: "1 minute" }).pipe(
@@ -2523,9 +2526,10 @@ describe("Router.prefetch", { concurrent: false }, () => {
           Loaded: ({ outcome, route }) =>
             $.model.next === null || HeldRoutes.print($.model.next) !== HeldRoutes.print(route)
               ? $.model
-              : { route, next: null, outcomes: [...$.model.outcomes, outcome] }
+              : { ...$.model, route, next: null, outcomes: [...$.model.outcomes, outcome] }
         }),
       subscriptions: ({ model }) => [
+        model.following &&
         Router.subscription(HeldRoutes, model.next ?? model.route, (route) => Msg.Requested({ route })),
         model.next !== null && Router.unsettled,
         Router.prefetch(HeldRoutes, {
@@ -2666,6 +2670,30 @@ describe("Router.prefetch", { concurrent: false }, () => {
     }).pipe(Effect.provide(layer))
   })
 
+  it.effect("waits for a new prefetch when route delivery follows idle eviction", () => {
+    const { mountHeld, layer, pending, LoadPerson } = makeHeldApp(0)
+    return Effect.gen(function*() {
+      const router = yield* Router.Router
+      const root = yield* mountHeld
+      root.send({ _tag: "Follow", on: false })
+      yield* TestHost.settle
+      yield* router.navigate("/people/1")
+      yield* TestHost.settle
+      yield* Deferred.fail(pending.get(1)!, "expired")
+      yield* TestHost.settle
+      assert.isUndefined(root.entry(LoadPerson, { id: 1 }))
+
+      root.send({ _tag: "Follow", on: true })
+      yield* TestHost.settle
+      assert.deepStrictEqual(root.model()?.outcomes, [])
+      yield* Deferred.fail(pending.get(1)!, "missing")
+      yield* TestHost.settle
+      assert.deepStrictEqual(root.model()?.outcomes, ["ready"])
+      assert.deepStrictEqual(root.frames(), ["Home", "missing"])
+      assert.deepStrictEqual(root.fetches().map((fetch) => fetch.trigger), ["prefetch", "prefetch"])
+    }).pipe(Effect.provide(layer))
+  })
+
   for (const scenario of ["pending push", "quiet patch", "overlapping roots"]) {
     it.effect(`hands off a failure to a replacement root (${scenario})`, () => {
       const { mountHeld, HeldApp, layer, HeldRoutes, pending } = makeHeldApp(0)
@@ -2673,6 +2701,15 @@ describe("Router.prefetch", { concurrent: false }, () => {
         const router = yield* Router.Router
         const scope = yield* Scope.fork(yield* Effect.scope)
         yield* mountHeld.pipe(Scope.provide(scope))
+        // Give the first root a longer flush history than its successor.
+        if (scenario === "overlapping roots") {
+          yield* router.navigate("/people/3")
+          yield* TestHost.settle
+          yield* Deferred.succeed(pending.get(3)!, "Person 3")
+          yield* TestHost.settle
+          yield* router.navigate("/")
+          yield* TestHost.settle
+        }
         const other = scenario === "overlapping roots" ? yield* mountHeld : undefined
         yield* TestHost.settle
         const person = HeldRoutes.Person({ params: { id: 1 } })
@@ -2694,6 +2731,8 @@ describe("Router.prefetch", { concurrent: false }, () => {
         assert.deepStrictEqual(root.model()?.outcomes, ["ready"])
         assert.deepStrictEqual(root.frames().slice(before), ["missing"])
         assert.deepStrictEqual(root.fetches().map((fetch) => fetch.trigger), ["prefetch"])
+        const latest = Option.getOrThrow(yield* Stream.runHead(router.settled))
+        assert.strictEqual(latest.location.seq, router.location().seq)
       }).pipe(Effect.provide(layer))
     })
   }

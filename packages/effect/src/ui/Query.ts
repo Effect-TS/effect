@@ -5530,7 +5530,11 @@ const buildCache = (
   }
   const forgetPrefetches = (entry: Entry): void => {
     if (entry.navigations === undefined) return
-    for (const navigation of entry.navigations) navigation.releases?.delete(entry)
+    for (const navigation of entry.navigations) {
+      navigation.releases?.delete(entry)
+      // A late subscriber must walk again instead of joining a wait for an evicted result.
+      navigation.waits = undefined
+    }
     entry.navigations = undefined
   }
   const removeEntry = (entry: Entry): void => {
