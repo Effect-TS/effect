@@ -82,16 +82,19 @@ export const toUint8Array = <E>(
     Effect.sync(readable),
     (stream) =>
       Effect.async((resume) => {
-        let buffer = Buffer.alloc(0)
+        const chunks: Array<Uint8Array> = []
         let bytes = 0
         stream.once("error", (err) => {
           resume(Effect.fail(options.onFailure(err)))
         })
         stream.once("end", () => {
+          const buffer = Buffer.concat(chunks)
+          // The data listener outlives the read and would keep the chunks beside the result
+          chunks.length = 0
           resume(Effect.succeed(buffer))
         })
         stream.on("data", (chunk) => {
-          buffer = Buffer.concat([buffer, chunk])
+          chunks.push(chunk)
           bytes += chunk.length
           if (maxBytesNumber && bytes > maxBytesNumber) {
             resume(Effect.fail(options.onFailure(new Error("maxBytes exceeded"))))

@@ -1,5 +1,5 @@
 import * as NodeStream from "@effect/platform-node-shared/NodeStream"
-import { assert, describe, it } from "@effect/vitest"
+import { assert, describe, it, vi } from "@effect/vitest"
 import { Array, Channel, Chunk, identity, pipe, Stream } from "effect"
 import * as Effect from "effect/Effect"
 import { Duplex, Readable, Transform } from "stream"
@@ -179,5 +179,17 @@ describe("Stream", () => {
         Effect.flip
       )
       assert.deepEqual(error, "error")
+    }))
+
+  it.effect("toUint8Array joins the chunks once", () =>
+    Effect.gen(function*() {
+      const chunks = Array.makeBy(100, (i) => Buffer.from([i]))
+      const concat = vi.spyOn(Buffer, "concat")
+      const [bytes, calls] = yield* NodeStream.toUint8Array(() => Readable.from(chunks), { onFailure: identity }).pipe(
+        Effect.map((bytes) => [bytes, concat.mock.calls.length] as const),
+        Effect.ensuring(Effect.sync(() => concat.mockRestore()))
+      )
+      assert.deepStrictEqual(bytes, Buffer.concat(chunks))
+      assert.strictEqual(calls, 1)
     }))
 })
