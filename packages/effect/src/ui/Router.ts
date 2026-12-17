@@ -2895,9 +2895,10 @@ const build = (
           return Effect.all(
             eachDeclarer({ route, url }, (declarer, route, state) => {
               if (!matches || current.seq === 0) return declarer.await(route, undefined)
-              const walk = walkFor(state, state.since !== undefined)
-              // Back and Forward start their walks here. Eviction can invalidate the map
-              // even during the walk, so capture it before running the declaration.
+              // On Back or Forward the first listener can start a stream for another
+              // root before it receives the route. Keep it alive through publication.
+              const walk = walkFor(state, publishing || state.since !== undefined)
+              // Eviction can invalidate the map during the walk, so capture it first.
               const waits = walk.waits ??= new WeakMap()
               const joined = waits.get(declarer)
               if (joined !== undefined) return joined

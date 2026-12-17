@@ -2569,7 +2569,7 @@ describe("Router.prefetch", { concurrent: false }, () => {
       Router.memory({ routes: HeldRoutes, url: "/" }),
       TestHost.layer()
     )
-    return { mountHeld, HeldApp, layer, HeldRoutes, LoadPerson, pageGate, sharedGate, pending, fetches }
+    return { mountHeld, HeldApp, layer, HeldRoutes, LoadPerson, LivePerson, pageGate, sharedGate, pending, fetches }
   }
 
   it.effect("holds navigation with Router.awaitPrefetch until declared queries settle", () => {
@@ -2754,6 +2754,37 @@ describe("Router.prefetch", { concurrent: false }, () => {
       }).pipe(Effect.provide(layer))
     })
   }
+
+  it.effect("waits for both roots on Back when streams have zero idle TTL", () => {
+    const { mountHeld, layer, LivePerson, pending } = makeHeldApp(0, true)
+    return Effect.gen(function*() {
+      const router = yield* Router.Router
+      yield* router.navigate("/people/1")
+      yield* router.navigate("/")
+      const first = yield* mountHeld
+      const gate = yield* Deferred.make<string, string>()
+      const second = yield* mountHeld.pipe(
+        Effect.provide(LivePerson.toLayer(() => Stream.concat(Stream.fromEffect(Deferred.await(gate)), Stream.never)))
+      )
+      yield* TestHost.settle
+      yield* router.back
+      yield* TestHost.settle
+
+      // The first root's wait also covers the stream in the second root's cache.
+      yield* Deferred.fail(pending.get(1)!, "missing")
+      yield* TestHost.settle
+      assert.deepStrictEqual(first.model()?.outcomes, [])
+      assert.strictEqual(first.text(), "Home")
+
+      yield* Deferred.fail(gate, "missing")
+      yield* TestHost.settle
+      for (const root of [first, second]) {
+        assert.deepStrictEqual(root.model()?.outcomes, ["ready"])
+        assert.deepStrictEqual(root.frames(), ["Home", "missing"])
+        assert.deepStrictEqual(root.fetches().map((fetch) => fetch.trigger), ["prefetch"])
+      }
+    }).pipe(Effect.provide(layer))
+  })
 
   for (const delayed of [false, true]) {
     it.effect(`reuses failures on Back when the first wait starts ${delayed ? "after" : "before"} primary settlement`, () => {
