@@ -111,32 +111,70 @@ describe("beforeEach teardown defect after a test timeout", { concurrent: false 
   })
 })
 
-describe("parallel beforeEach hooks interrupted by a sibling's timeout", { concurrent: false }, () => {
+describe("body and hook finalizer defects after a test timeout", { concurrent: false }, () => {
   const errors: Array<TestError> = []
 
-  beforeAll(() => vi.setConfig({ sequence: { hooks: "parallel" } }))
-  afterAll(() => vi.resetConfig())
+  describe("hook", () => {
+    // Defects with the same message, raised at different call sites.
+    beforeEach(() => Effect.addFinalizer(() => Effect.die({ message: "release failed", resource: "hook" })))
 
-  describe("hooks", () => {
-    beforeEach(() => Effect.never, 75)
-    beforeEach(({ onTestFailed }) => {
-      onTestFailed(({ task }) => {
-        errors.push(...task.result?.errors ?? [])
-      })
-      return Effect.addFinalizer(() => Effect.die(new Error("sibling finalizer failed"))).pipe(
-        Effect.andThen(Effect.never)
-      )
-    }, 1000)
-
-    it.fails("times out", () => {})
+    it.live.fails("times out", (ctx) =>
+      Effect.gen(function*() {
+        ctx.onTestFailed(({ task }) => {
+          errors.push(...task.result?.errors ?? [])
+        })
+        yield* Effect.addFinalizer(() => Effect.die({ message: "release failed", resource: "body" }))
+        return yield* Effect.never
+      }), { timeout: 75 })
   })
 
-  it("reports the sibling's finalizer defect once, alongside the timeout", () => {
-    assert.lengthOf(errors, 2)
+  it("reports both defects alongside the timeout", () => {
+    assert.lengthOf(errors, 3)
     assert.include(errors[0].message, "timed out")
-    assert.include(errors[1].message, "sibling finalizer failed")
+    assert.deepStrictEqual(errors.slice(1).map((error) => [error.message, error.resource]).sort(), [
+      ["release failed", "body"],
+      ["release failed", "hook"]
+    ])
   })
 })
+
+for (
+  const [name, finalizers, messages] of [
+    ["whose release succeeds", [Effect.void], []],
+    ["whose finalizer dies", [Effect.die(new Error("sibling finalizer failed"))], ["sibling finalizer failed"]],
+    ["whose finalizers die", [Effect.die(new Error("first finalizer failed")), Effect.die("second finalizer failed")], [
+      "first finalizer failed",
+      "second finalizer failed"
+    ]]
+  ] as const
+) {
+  describe(`parallel beforeEach hooks interrupting a sibling ${name}`, { concurrent: false }, () => {
+    const errors: Array<TestError> = []
+
+    beforeAll(() => vi.setConfig({ sequence: { hooks: "parallel" } }))
+    afterAll(() => vi.resetConfig())
+
+    describe("hooks", () => {
+      beforeEach(() => Effect.never, 75)
+      beforeEach(({ onTestFailed }) => {
+        onTestFailed(({ task }) => {
+          errors.push(...task.result?.errors ?? [])
+        })
+        return Effect.forEach(finalizers, (finalizer) => Effect.addFinalizer(() => finalizer)).pipe(
+          Effect.andThen(Effect.never)
+        )
+      }, 1000)
+
+      it.fails("times out", () => {})
+    })
+
+    it("reports each finalizer defect once, alongside the timeout", () => {
+      assert.lengthOf(errors, 1 + messages.length)
+      assert.include(errors[0].message, "timed out")
+      assert.deepStrictEqual(errors.slice(1).map((error) => error.message).sort(), [...messages])
+    })
+  })
+}
 
 describe("beforeEach teardown timeout finalizers", { concurrent: false }, () => {
   const events: Array<string> = []
@@ -411,6 +449,25 @@ describe("it.layer release timeout", { concurrent: false }, () => {
 
   it("releases within the layer's timeout", () => {
     assert.deepStrictEqual(events, ["layer:acquired", "layer:release:start", "layer:release:end"])
+  })
+})
+
+describe("it.layer release dying after its timeout", { concurrent: false }, () => {
+  describeBeforeAllFailure("block", ["late release failed"], () => {
+    // The release outlives the timeout of the hook running it, but not that
+    // of the hook reporting it once the suite has run.
+    it.layer(
+      Layer.effectDiscard(
+        Effect.addFinalizer(() =>
+          Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 150))).pipe(
+            Effect.andThen(Effect.die(new Error("late release failed")))
+          )
+        )
+      ),
+      { timeout: 100 }
+    )((it) => {
+      it.effect.fails("times out releasing the layer", () => Effect.void)
+    })
   })
 })
 
