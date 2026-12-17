@@ -6,7 +6,7 @@ import * as documentHead from "./documentHead.ts"
 import { attributeName, isCustomTag } from "./elements.ts"
 import * as modalHolds from "./modals.ts"
 import { bubblingEvents, ownEvents } from "./ownEvents.ts"
-import { commonPrefix, type FieldState, fieldStateOf, isComposingKey, noteKey, offsetIn, payloadOf } from "./payload.ts"
+import { type FieldState, fieldStateOf, isComposingKey, noteKey, offsetIn, payloadOf } from "./payload.ts"
 import { pointerTypeOf } from "./pointer.ts"
 import * as submit from "./submit.ts"
 import * as url from "./url.ts"
@@ -171,54 +171,56 @@ export const written = new WeakMap<globalThis.Node, Map<string, unknown>>()
 const plain = new WeakMap<globalThis.Node, Map<string, unknown>>()
 
 interface Composition {
-  value: string | undefined
+  length: number | undefined
   start: number
-  size: number
+  end: number
   reset?: Event
 }
 
-// Chromium can remove the composing text without compositionend, even without
-// key events or beforeinput. A partial deletion also reports isComposing=false.
-// Returns true when the edit ends the composition.
-const updateComposition = (state: Composition, target: Node, event: InputEvent) => {
+// Chromium can interrupt composition without compositionend. An unflagged
+// edit can also remove just part of the composing range, leaving the rest live.
+const updateComposition = (state: Composition, target: Node, event: InputEvent, before: FieldState | undefined) => {
   const { data, inputType, isComposing } = event
-  // Without an initial selection, follow the input flag. Email inputs expose
-  // no offsets and can trim whitespace that is still present in event.data.
-  const before = state.value
-  if (before === undefined) return !isComposing
-  const { value } = target as HTMLInputElement
-  state.value = value
-  const delta = value.length - before.length
-  const composing = isComposing || inputType?.includes("Composition")
-  if (composing && (data || delta >= 0)) {
-    state.size = data ? data.length : state.size + delta
+  // Without selection offsets (e.g. email) or an explicit compositionstart,
+  // only the browser knows whether the edit is still composing.
+  if (state.length === undefined) return !isComposing
+  const field = fieldStateOf(target)
+  if (field === undefined) return !isComposing
+  const delta = field.value.length - state.length
+  state.length = field.value.length
+  const caret = field.start
+  // The first insertion can lack the flag. Chromium also splits multiline
+  // composition data across inputs that each expose the entire new value.
+  if (
+    isComposing || inputType === "insertCompositionText" ||
+    (state.start === state.end && inputType === "insertText" && delta > 0)
+  ) {
+    // Forward Delete immediately after the range can also carry the flag.
+    if (delta >= 0 || data || caret < state.end) state.end += delta
     return false
   }
-  // The native search cancel button sends a plain input event.
-  if (!composing && (value === "" || inputType === "historyUndo" || inputType === "historyRedo")) return true
-  const caret = fieldStateOf(target)?.start
-  if (caret === undefined) return !isComposing
-  const inserted = inputType?.startsWith("delete") ? 0 : data?.length ?? 0
-  // The caret anchors the unchanged suffix. Chromium can split a multiline
-  // insertion across events or omit data entirely. Use the unchanged prefix,
-  // bounded by the reported insertion in case it repeats the replaced text.
+  if (!state.length || inputType === "historyUndo" || inputType === "historyRedo") return true
+
+  // The caret and length change locate the old end of the edit. Prefer the
+  // selection at beforeinput for its start. execCommand can omit beforeinput.
   const end = caret - delta
-  const start = commonPrefix(before, value, Math.min(end, caret - inserted))
-  // With null data, a composing edit can still insert text. A forward
-  // Delete beside the composition is also flagged but inserts nothing.
-  if (composing && start < caret) {
-    state.size = Math.max(0, state.size + delta)
+  const start = inputType?.startsWith("delete")
+    ? caret
+    : before?.start ?? (data ? Math.min(end, caret - data.length) : undefined)
+  if (start === undefined) {
+    // With no insertion data (e.g. insertHTML), matching text is no evidence
+    // it survived. Only the suffix beyond the edit is known to remain.
+    if (end >= state.end) return true
+    state.start = Math.max(state.start + delta, caret)
+    state.end += delta
     return false
   }
   // A replacement deletes first, then inserts. An endpoint inside the
   // deletion collapses to its start and stays before the inserted text.
   const move = (offset: number) => offset <= start ? offset : offset <= end ? start : offset + delta
-  // Only the text after the last inserted line break can remain composing.
-  const lineBreak = value.slice(start, caret).lastIndexOf("\n")
-  const next = lineBreak < 0 ? move(state.start) : Math.max(move(state.start), start + lineBreak + 1)
-  state.size = Math.max(0, move(state.start + state.size) - next)
-  state.start = next
-  return !composing && state.size === 0
+  state.start = move(state.start)
+  state.end = move(state.end)
+  return state.start === state.end
 }
 
 interface HostOptions {
@@ -250,9 +252,9 @@ export const makeHost = (
     const before = explicit ? fieldStateOf(node) : undefined
     remember(node, before)
     composing.set(node, {
-      value: before?.value,
+      length: before?.value.length,
       start: before?.start ?? 0,
-      size: before ? before.end - before.start : 0
+      end: before?.end ?? 0
     })
     listen("keyup")
     listen("focus")
@@ -916,9 +918,7 @@ export const makeHost = (
       name === "keyup" || (name === "keydown" && listening.has("keyup"))
     ) noteKey(event)
     else if (name === "beforeinput") {
-      const state = composed || compositionOf(target) !== undefined
-        ? undefined
-        : fieldStateOf(target)
+      const state = composed ? undefined : fieldStateOf(target)
       const edit = pending = state === undefined
         ? undefined
         : { node: target, state, event }
@@ -932,16 +932,15 @@ export const makeHost = (
     } else if (name === "input") {
       const edit = pending
       pending = undefined
-      if (
-        edit?.node === target && !edit.event.defaultPrevented &&
-        (edit.event as InputEvent).inputType ===
-          (event as InputEvent).inputType
-      ) remember(target, edit.state)
-      // An unflagged input can still belong to an explicit composition.
+      const before = edit?.node === target && !edit.event.defaultPrevented &&
+          (edit.event as InputEvent).inputType === (event as InputEvent).inputType
+        ? edit.state
+        : undefined
       const state = compositionOf(target)
       if (state === undefined) {
+        remember(target, before)
         if (composed) startComposition(target, false)
-      } else if (updateComposition(state, target, event as InputEvent)) {
+      } else if (updateComposition(state, target, event as InputEvent, before)) {
         endComposition(target)
       }
     }

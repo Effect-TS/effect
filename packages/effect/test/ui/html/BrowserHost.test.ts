@@ -981,11 +981,32 @@ describe("BrowserHost", { concurrent: false }, () => {
           }))
       }
 
+      it.effect("a textarea keeps the remaining multiline composition after a partial deletion", () =>
+        Effect.gen(function*() {
+          const { field, input, root } = yield* mountComposingField("textarea", "fixed")
+          field.setSelectionRange(1, 1)
+          field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }))
+          // Chromium splits the data across three events, each showing the full value.
+          for (const data of ["ka", null, "b"]) {
+            input("fka\nbixed", { inputType: "insertCompositionText", isComposing: true, data }, 5)
+          }
+          field.setSelectionRange(1, 2)
+          input("fa\nbixed", { inputType: "deleteContentBackward" }, 1)
+          yield* tick
+          root.send("pending")
+          yield* tick
+          assert.strictEqual(field.value, "fa\nbixed")
+          field.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }))
+          yield* tick
+          assert.strictEqual(field.value, "pending")
+        }))
+
       for (
         const [replacement, text, inputType, events] of [
           ["multiline text", "a\nb", "insertText", ["a", null, "b"]],
           ["identical text", "ka", "insertText", ["ka"]],
-          ["insertHTML", "abc", "", [null]]
+          ["insertHTML", "abc", "", [null]],
+          ["insertHTML sharing a prefix", "kappa", "", [null]]
         ] as const
       ) {
         it.effect(`a controlled textarea accepts model updates after replacing composing text with ${replacement}`, () =>
@@ -1004,6 +1025,19 @@ describe("BrowserHost", { concurrent: false }, () => {
             assert.strictEqual(field.value, "new")
           }))
       }
+
+      it.effect("keeps the caret during composition across an input without the composing flag", () =>
+        Effect.gen(function*() {
+          const field = (yield* mountFields).field("Fixed")
+          field.focus()
+          field.setSelectionRange(0, 0)
+          field.dispatchEvent(
+            new CompositionEvent("compositionstart", { bubbles: true })
+          )
+          edit(field, "e123456", 1)
+          yield* tick
+          assert.deepStrictEqual(selection(field), ["e123456", 1, 1])
+        }))
 
       it.effect("a rejected composition puts back the selection it started from after compositionend", () =>
         Effect.gen(function*() {
