@@ -934,25 +934,43 @@ export const TransactionConnection = (
  *
  * **When to use**
  *
- * Use with `@effect/sql-sqlite-bun` to read integer columns as `bigint` when
- * IDs can exceed `Number.MAX_SAFE_INTEGER`.
+ * Use when SQLite integers, such as `INTEGER PRIMARY KEY` IDs used as
+ * pagination cursors, can exceed `Number.MAX_SAFE_INTEGER` and must be read
+ * exactly.
+ *
+ * **Details**
+ *
+ * `@effect/sql-sqlite-bun` and `@effect/sql-sqlite-node` read it for each
+ * query and, when it is `true`, return every integer column as a `bigint`.
+ * Other drivers ignore it.
  *
  * **Gotchas**
  *
- * Enable this for every page, including the first. Reading the ID
- * `9007199254740993` as a `number` rounds it to `9007199254740992`. Using
- * that cursor in `WHERE id < 9007199254740992` skips the row with that ID.
+ * A row type such as `sql<{ id: bigint }>` converts nothing. Without this
+ * reference, `@effect/sql-sqlite-bun` silently reads `9007199254740993` as
+ * the `number` `9007199254740992`, and `@effect/sql-sqlite-node` fails with
+ * a `SqlError`. Precision is lost at the read that returns the row, so
+ * enabling it only for later queries can't recover the value: a cursor taken
+ * from that row runs `WHERE id < 9007199254740992` and skips the row with that
+ * ID. Provide it around every query that produces a cursor, including the
+ * first page.
  *
- * **Example** (Reading the next row with an exact SQLite cursor)
+ * **Example** (Paginating by exact SQLite IDs)
+ *
+ * Call `pageBefore(undefined)` for the first page and pass the last row's
+ * `id` to read each next page.
  *
  * ```ts
  * import { Effect } from "effect"
  * import { SqlClient } from "effect/sql"
  *
- * const pageBefore = Effect.fnUntraced(function*(cursor: bigint) {
+ * const pageBefore = Effect.fnUntraced(function*(cursor: bigint | undefined) {
  *   const sql = yield* SqlClient.SqlClient
- *   return yield* sql<{ id: bigint }>`
- *     SELECT id FROM events WHERE id < ${cursor} ORDER BY id DESC LIMIT 1
+ *   return yield* sql<{ readonly id: bigint }>`
+ *     SELECT id FROM events
+ *     WHERE ${sql.and(cursor === undefined ? [] : [sql`id < ${cursor}`])}
+ *     ORDER BY id DESC
+ *     LIMIT 100
  *   `
  * }, Effect.provideService(SqlClient.SafeIntegers, true))
  * ```
