@@ -877,6 +877,26 @@ describe("BrowserHost", { concurrent: false }, () => {
         return { root, field, input }
       })
 
+      it.effect("a controlled email accepts model updates after replacing a composition with trimmed whitespace", () =>
+        Effect.gen(function*() {
+          const { field, input, root } = yield* mountComposingField("email", "")
+          field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }))
+          // Chromium trims the value but keeps the trailing space in the input data.
+          input("ka", { isComposing: true, inputType: "insertCompositionText", data: "ka " })
+          yield* tick
+          root.send("pending")
+          yield* tick
+          assert.strictEqual(field.value, "ka")
+          // Select all and replace without compositionend.
+          input("y", { inputType: "insertText", data: "y" })
+          yield* tick
+          for (const value of ["first", "second"]) {
+            root.send(value)
+            yield* tick
+            assert.strictEqual(field.value, value)
+          }
+        }))
+
       for (const kind of ["email", "text", "textarea"] as const) {
         it.effect(`a controlled ${kind} accepts model updates after cutting the remaining composing text`, () =>
           Effect.gen(function*() {

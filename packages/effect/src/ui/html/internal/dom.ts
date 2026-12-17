@@ -172,7 +172,7 @@ const plain = new WeakMap<globalThis.Node, Map<string, unknown>>()
 
 interface Composition {
   value: string | undefined
-  start: number | undefined
+  start: number
   size: number
   reset?: Event
 }
@@ -182,7 +182,8 @@ interface Composition {
 // Returns true when the edit ends the composition.
 const updateComposition = (state: Composition, target: Node, event: InputEvent) => {
   const { data, inputType, isComposing } = event
-  // Without compositionstart we only have the input flag to go by.
+  // Without an initial selection, follow the input flag. Email inputs expose
+  // no offsets and can trim whitespace that is still present in event.data.
   const before = state.value
   if (before === undefined) return !isComposing
   const { value } = target as HTMLInputElement
@@ -196,14 +197,8 @@ const updateComposition = (state: Composition, target: Node, event: InputEvent) 
   // The native search cancel button sends a plain input event.
   if (!composing && (value === "" || inputType === "historyUndo" || inputType === "historyRedo")) return true
   const caret = fieldStateOf(target)?.start
+  if (caret === undefined) return !isComposing
   const inserted = inputType?.startsWith("delete") ? 0 : data?.length ?? 0
-  if (state.start === undefined || caret === undefined) {
-    // Email has no selection offsets. Repeated letters can make the edit
-    // location unknowable. Only protect text guaranteed to survive the edit.
-    if (inserted < delta) return false
-    state.size = Math.max(0, state.size + delta - inserted)
-    return !composing && state.size === 0
-  }
   // The caret anchors the unchanged suffix. Chromium can split a multiline
   // insertion across events or omit data entirely. Use the unchanged prefix,
   // bounded by the reported insertion in case it repeats the replaced text.
@@ -255,8 +250,8 @@ export const makeHost = (
     const before = explicit ? fieldStateOf(node) : undefined
     remember(node, before)
     composing.set(node, {
-      value: explicit ? (node as HTMLInputElement).value : undefined,
-      start: before?.start,
+      value: before?.value,
+      start: before?.start ?? 0,
       size: before ? before.end - before.start : 0
     })
     listen("keyup")
