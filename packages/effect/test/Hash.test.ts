@@ -1,6 +1,7 @@
 import { assert, describe, it, vi } from "@effect/vitest"
 import { Chunk, Equal, Graph, Hash, HashMap, HashSet, Trie } from "effect"
 import { Window } from "happy-dom"
+import { runInNewContext } from "node:vm"
 
 const range = (length: number): ReadonlyArray<number> => Array.from({ length }, (_, index) => index)
 
@@ -258,13 +259,14 @@ describe("Hash", () => {
     })
   })
 
-  it("hashes generators and built-in iterators by reference", () => {
+  it("hashes iterators by reference", () => {
     function* generate() {
       yield 1
     }
     async function* generateAsync() {
       yield 1
     }
+    const IteratorPrototype = Object.getPrototypeOf(Object.getPrototypeOf([].values()))
     const iterators: ReadonlyArray<object> = [
       generate(),
       generateAsync(),
@@ -274,13 +276,21 @@ describe("Hash", () => {
       "a"[Symbol.iterator](),
       "a".matchAll(/a/g),
       new Intl.Segmenter().segment("a")[Symbol.iterator](),
-      ([1].values() as any).map((n: number) => n)
+      ([1].values() as any).map((n: number) => n),
+      (globalThis as any).Iterator.from({ next: () => ({ done: true, value: undefined }) }),
+      (new ReadableStream() as any).values(),
+      Object.assign(Object.create(IteratorPrototype), { n: 1 }),
+      runInNewContext("(function*() { yield 1 })()"),
+      runInNewContext("[1].values()")
     ]
     for (const iterator of iterators) {
       assert.strictEqual(Hash.hash(iterator), Hash.random(iterator))
     }
-    // Non-callable objects that inherit from Function.prototype.
-    assert.doesNotThrow(() => Hash.hash(Object.getPrototypeOf(generate)))
+  })
+
+  it("does not walk into Function.prototype", () => {
+    assert.doesNotThrow(() => Hash.hash(Object.create(Function.prototype)))
+    assert.doesNotThrow(() => Hash.hash(runInNewContext("Object.create(Function.prototype)")))
     assert.doesNotThrow(() => Hash.structure(() => 1))
   })
 

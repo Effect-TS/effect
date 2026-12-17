@@ -25,10 +25,12 @@ export const getAllObjectKeys = (obj: object): Array<PropertyKey> | Set<Property
     }
   }
 
-  // Like `Object.prototype`, `Function.prototype` holds only shared built-ins,
-  // and its `caller` and `arguments` accessors throw in strict mode.
+  // Stop at `Function.prototype` too, the only callable prototype in practice
+  // (`typeof` finds it in every realm): like `Object.prototype` it holds only
+  // shared built-ins, and its `caller` and `arguments` accessors throw in
+  // strict mode.
   let current = proto
-  while (current !== null && current !== Object.prototype && current !== Function.prototype) {
+  while (current !== null && current !== Object.prototype && typeof current !== "function") {
     for (const key of ownKeys(current)) keys.add(key)
     current = Object.getPrototypeOf(current)
   }
@@ -42,7 +44,13 @@ export const getAllObjectKeys = (obj: object): Array<PropertyKey> | Set<Property
 /** @internal */
 export const byReferenceInstances = new WeakSet<object>()
 
-// Own `Symbol.toStringTag` of generator and built-in iterator prototypes, such
+// `Iterator.prototype` and `AsyncIterator.prototype`, which every generator and
+// built-in iterator inherits from, including `Iterator.from` wrappers.
+const iteratorPrototype = Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]()))
+const asyncIteratorPrototype = Object.getPrototypeOf(Object.getPrototypeOf(async function*() {}.prototype))
+
+// Iterators from another realm inherit that realm's prototypes, so they are
+// recognised by the own `Symbol.toStringTag` of the common kinds instead, such
 // as "Generator", "AsyncGenerator", "Array Iterator", and "Iterator Helper".
 const iteratorTag = /^(?:Async)?Generator$|^Iterator Helper$| Iterator$/
 
@@ -51,8 +59,9 @@ const iteratorTag = /^(?:Async)?Generator$|^Iterator Helper$| Iterator$/
  * see its state, or `undefined` to walk its properties:
  *
  * - the object itself for DOM nodes and ranges (walking them traverses the
- *   document and can throw), `Headers`, `FormData`, generators, and built-in
- *   iterators (their position lives in internal slots);
+ *   document and can throw), `Headers`, `FormData`, and iterators that
+ *   inherit from `Iterator.prototype` or `AsyncIterator.prototype` (single-use
+ *   cursors whose position usually lives in internal slots or closures);
  * - the serialized string for `URLSearchParams`.
  *
  * Only own prototype descriptors are read, so no getter runs and no web global
@@ -68,6 +77,7 @@ export const opaqueKey = (u: object): unknown => {
     const serialize = tag === "URLSearchParams" && Object.getOwnPropertyDescriptor(p, "toString")?.value
     if (typeof serialize === "function") return "" + serialize.call(u)
     if (
+      p === iteratorPrototype || p === asyncIteratorPrototype ||
       tag === "AbstractRange" || tag === "Headers" || tag === "FormData" ||
       (typeof tag === "string" && iteratorTag.test(tag)) ||
       (Object.hasOwn(p, "DOCUMENT_NODE") && Object.hasOwn(p, "nodeType")) ||
