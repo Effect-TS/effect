@@ -99,7 +99,6 @@ describe("NativeHost", () => {
     const { close, printed } = await FakeFabric.mount((root) => Renderer.mount(App, {}, root))
     let displayed = printed()
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
-    vi.stubGlobal("requestAnimationFrame", (frame: (time: number) => void) => setTimeout(() => frame(16), 16))
     try {
       // Expo drains promise microtasks outside React Native's RuntimeScheduler.
       finish()
@@ -113,9 +112,26 @@ describe("NativeHost", () => {
       assert.strictEqual(printed(), "<RCTText>done</>")
       assert.strictEqual(displayed, "<RCTText>done</>")
     } finally {
-      vi.unstubAllGlobals()
       vi.useRealTimers()
       await close()
+    }
+  })
+
+  it("requests one native task for pending Android commits and none for unchanged trees", { concurrent: false }, () => {
+    const { host, root } = NativeHost.make({ ui: FakeFabric.make().ui, rootTag: 1, device: FakeFabric.device() })
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    try {
+      const view = host.createElement("view", {})
+      host.insertBefore(root, view, undefined)
+      host.commit!()
+      host.remove(view)
+      host.commit!()
+      assert.strictEqual(vi.getTimerCount(), 1)
+      vi.runOnlyPendingTimers()
+      host.commit!()
+      assert.strictEqual(vi.getTimerCount(), 0)
+    } finally {
+      vi.useRealTimers()
     }
   })
 
