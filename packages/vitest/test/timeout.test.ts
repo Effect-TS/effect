@@ -1,4 +1,4 @@
-import { afterAll, assert, beforeAll, beforeEach, describe, it, type TestError, vi } from "@effect/vitest"
+import { afterAll, aroundAll, assert, beforeAll, beforeEach, describe, it, type TestError, vi } from "@effect/vitest"
 import { Effect, Layer } from "effect"
 
 const pendingReleases: Array<Promise<void>> = []
@@ -90,6 +90,27 @@ describe("beforeEach timeout finalizers", { concurrent: false }, () => {
   })
 })
 
+describe("beforeEach teardown defect after a test timeout", { concurrent: false }, () => {
+  const errors: Array<TestError> = []
+
+  describe("hook", () => {
+    beforeEach(() => Effect.addFinalizer(() => Effect.die(new Error("teardown failed"))))
+
+    it.fails("times out", (ctx) => {
+      ctx.onTestFailed(({ task }) => {
+        errors.push(...task.result?.errors ?? [])
+      })
+      return new Promise(() => {})
+    }, 75)
+  })
+
+  it("reports the teardown defect once, alongside the timeout", () => {
+    assert.lengthOf(errors, 2)
+    assert.include(errors[0].message, "timed out")
+    assert.include(errors[1].message, "teardown failed")
+  })
+})
+
 describe("beforeEach teardown timeout finalizers", { concurrent: false }, () => {
   const events: Array<string> = []
 
@@ -105,12 +126,17 @@ describe("beforeEach teardown timeout finalizers", { concurrent: false }, () => 
   })
 })
 
-// Vitest fails a suite whose beforeAll fails, so accept the expected error.
-// The suite is the second argument; Vitest requires the first to be destructured.
-const expectBeforeAllFailure = (message: string) =>
+// Vitest fails a suite whose beforeAll or its cleanup fails, so accept the
+// expected errors once the suite, cleanups included, has run.
+// The suite is the third argument; Vitest requires the second to be destructured.
+const expectBeforeAllFailure = (...messages: Array<string>) =>
   // oxlint-disable-next-line no-empty-pattern
-  afterAll(({}, suite) => {
-    assert.include(suite.result?.errors?.map((error) => error.message).join("\n"), message)
+  aroundAll(async (runSuite, {}, suite) => {
+    await runSuite()
+    assert.deepStrictEqual(
+      suite.result?.errors?.map((error) => messages.find((message) => error.message.includes(message))),
+      messages
+    )
     suite.result!.state = "pass"
     suite.result!.errors = []
   })
@@ -121,6 +147,17 @@ describe("beforeAll failure finalizers", { concurrent: false }, () => {
   describe("failing hook", () => {
     beforeAll(() => resource(events, "failed").pipe(Effect.andThen(Effect.fail(new Error("boom")))))
     expectBeforeAllFailure("boom")
+
+    it("is skipped", () => {})
+  })
+
+  describe("hook timing out while a finalizer dies", () => {
+    beforeAll(
+      () =>
+        Effect.addFinalizer(() => Effect.die(new Error("setup finalizer failed"))).pipe(Effect.andThen(Effect.never)),
+      75
+    )
+    expectBeforeAllFailure("timed out", "setup finalizer failed")
 
     it("is skipped", () => {})
   })

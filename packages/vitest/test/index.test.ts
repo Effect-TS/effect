@@ -27,19 +27,22 @@ it.live(
 describe("Effect test failures", { concurrent: false }, () => {
   const errors: Array<TestError> = []
 
-  it.live.fails("fails with an object and dies with a string during cleanup", (ctx) =>
+  it.live.fails("fails with an object and dies with a string and an AggregateError during cleanup", (ctx) =>
     Effect.gen(function*() {
       ctx.onTestFailed(({ task }) => {
         errors.push(...task.result?.errors ?? [])
       })
+      yield* Effect.addFinalizer(() => Effect.die(new AggregateError([new Error("first"), new Error("second")])))
       yield* Effect.addFinalizer(() => Effect.die("finalizer-defect"))
       return yield* Effect.fail({ _tag: "Boom" })
     }))
 
   it("reports each failure to Vitest with a name, message and stack", () => {
-    assert.lengthOf(errors, 2)
+    assert.lengthOf(errors, 4)
     assert.include(errors[0].message, "Boom")
     assert.include(errors[1].message, "finalizer-defect")
+    assert.strictEqual(errors[2].message, "first")
+    assert.strictEqual(errors[3].message, "second")
     for (const error of errors) {
       assert.isNotEmpty(error.name ?? "")
       assert.isNotEmpty(error.stack ?? "")
