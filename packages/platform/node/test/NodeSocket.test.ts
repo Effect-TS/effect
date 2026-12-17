@@ -380,17 +380,21 @@ describe("Socket", { concurrent: false }, () => {
     }))
 
   it.live.each(
-    [
+    ([
       ["write", (writer: Socket.Writer) => writer.write("hello")],
       ["writeAll", (writer: Socket.Writer) => writer.writeAll(["hello"])],
       ["a corked writeAll", (writer: Socket.Writer) => writer.writeAll(["hello", "world"])]
-    ] as const
-  )("fails %s with the cause of a synchronous stream failure", ([, write]) =>
+    ] as const).flatMap(([name, write]) =>
+      (["rejects the write", "destroys itself"] as const).map((failure) => [name, failure, write] as const)
+    )
+  )("fails %s with the cause when the stream synchronously %s", ([, failure, write]) =>
     Effect.gen(function*() {
       const cause = new Error("write failed")
       const duplex = new Duplex({
         read() {},
         write(_chunk, _encoding, callback) {
+          // Destroying queues the `error` event, which must not outlive the scope unhandled.
+          if (failure === "destroys itself") this.destroy(cause)
           callback(cause)
         }
       })

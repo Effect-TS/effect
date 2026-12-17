@@ -301,6 +301,9 @@ export const fromDuplex = <RO>(
             })
           )
           detachReadListeners(conn)
+          // A failed stream may still have its `error` event queued. The failure
+          // was already reported, so it must not become an uncaught exception.
+          if (conn.errored) conn.on("error", Function.constVoid)
           currentSocket = undefined
           upgradeAvailable = false
           terminate(error!)
@@ -451,7 +454,8 @@ export const fromDuplex = <RO>(
 
     const awaitDrain = (conn: Duplex) =>
       Effect.callback<void, Socket.SocketError>((resume) => {
-        // A destroyed stream emits no further events, so waiting for one would hang.
+        // A destroyed stream may have emitted its final events already, so waiting
+        // for one could hang.
         if (conn.destroyed) return resume(notWritable(conn))
         // A write that failed synchronously leaves no drain pending but queues
         // its `error` event, so only a still-writable stream has drained.
