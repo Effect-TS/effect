@@ -161,7 +161,8 @@ const composingCodes = new Set<string>()
 const composingKeyups = new WeakSet<Event>()
 
 // Safari reports the key that ends a composition with `isComposing` false and `keyCode` 229.
-const isComposingKey = (event: KeyboardEvent): boolean =>
+/** @internal */
+export const isComposingKey = (event: KeyboardEvent): boolean =>
   event.isComposing === true ||
   (event as { readonly keyCode?: number }).keyCode === 229
 

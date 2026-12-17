@@ -750,7 +750,7 @@ describe("BrowserHost", { concurrent: false }, () => {
           expect(selection(pushed)).toEqual(["hello Xworld", 7, 7])
         }).pipe(Effect.scoped))
 
-      for (const interruption of ["form reset", "removal and reinsertion"]) {
+      for (const interruption of ["form reset", "outer form reset", "removal and reinsertion", "Backspace", "undo"]) {
         it.effect(`a controlled field recovers when ${interruption} interrupts composition`, () =>
           Effect.gen(function*() {
             const Form = Html.component({
@@ -760,32 +760,54 @@ describe("BrowserHost", { concurrent: false }, () => {
             }).make({
               init: () => "fixed",
               update: (_, value) => value,
-              view: (h, value) => h.form(h.input.value(value))
+              view: (h, value) =>
+                interruption === "outer form reset" ? h.input.value(value) : h.form(h.input.value(value))
             })
-            const app = yield* container
+            const host = yield* container
+            const app = interruption === "outer form reset"
+              ? host.appendChild(document.createElement("form")).appendChild(document.createElement("div"))
+              : host
             const root = yield* BrowserHost.mountEffect(Form, {}, app)
             const field = app.querySelector("input")!
             const form = field.form!
             field.focus()
             field.select()
             field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }))
-            field.value = "k"
+            field.value = "ka"
             field.dispatchEvent(new InputEvent("input", { bubbles: true, isComposing: true }))
             yield* tick
-            assert.strictEqual(field.value, "k")
+            assert.strictEqual(field.value, "ka")
 
-            // Neither interruption sends compositionend in Chromium.
-            if (interruption === "form reset") {
+            // Chromium skips compositionend for these interruptions.
+            if (interruption === "form reset" || interruption === "outer form reset") {
               // happy-dom resets the controls even when reset is canceled.
               form.addEventListener("reset", (event) => event.preventDefault(), { once: true })
               form.dispatchEvent(new Event("reset", { bubbles: true, cancelable: true }))
               yield* tick
-              assert.strictEqual(field.value, "k")
+              assert.strictEqual(field.value, "ka")
               form.reset()
-            } else {
+            } else if (interruption === "removal and reinsertion") {
               field.remove()
               form.appendChild(field)
               field.focus()
+            } else {
+              const undo = interruption === "undo"
+              const key = undo ? "z" : "Backspace"
+              const inputType = undo ? "historyUndo" : "deleteContentBackward"
+              const press = (value: string, composing: boolean) => {
+                field.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key, isComposing: true }))
+                field.dispatchEvent(new InputEvent("beforeinput", { bubbles: true, inputType }))
+                field.value = value
+                field.dispatchEvent(new InputEvent("input", { bubbles: true, inputType }))
+                field.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key, isComposing: composing }))
+              }
+              if (!undo) {
+                // Deleting just part of the composition leaves it active.
+                press("k", true)
+                yield* tick
+                assert.strictEqual(field.value, "k")
+              }
+              press(undo ? "fixed" : "", false)
             }
             yield* tick
             assert.strictEqual(field.value, "fixed")

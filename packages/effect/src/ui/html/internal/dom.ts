@@ -6,7 +6,7 @@ import * as documentHead from "./documentHead.ts"
 import { attributeName, isCustomTag } from "./elements.ts"
 import * as modalHolds from "./modals.ts"
 import { bubblingEvents, ownEvents } from "./ownEvents.ts"
-import { type FieldState, fieldStateOf, noteKey, offsetIn, payloadOf } from "./payload.ts"
+import { type FieldState, fieldStateOf, isComposingKey, noteKey, offsetIn, payloadOf } from "./payload.ts"
 import { pointerTypeOf } from "./pointer.ts"
 import * as submit from "./submit.ts"
 import * as url from "./url.ts"
@@ -195,12 +195,43 @@ export const makeHost = (
   }>()
   const forms = new WeakSet<EventTarget>()
   const edits = new WeakMap<globalThis.Node, Map<string, FieldState>>()
+  // The focused field's form can be outside the mount. Listen on the
+  // owner itself and release it even if the field has since been removed.
+  let watchedReset: { readonly node: globalThis.Node; readonly stop: () => void } | undefined
+  const startComposition = (node: globalThis.Node, explicit: boolean) => {
+    composing.set(node, { explicit })
+    listen("keyup")
+    listen("focus")
+    listen("blur")
+    watchedReset?.stop()
+    const form = (node as HTMLInputElement).form
+    if (form == null) return
+    const reset = (event: Event) => {
+      if (event.target !== form || (node as HTMLInputElement).form !== form) return
+      const state = compositionOf(node)
+      if (state === undefined) return
+      state.reset = event
+      restoreSoon(node)
+    }
+    form.addEventListener("reset", reset, true)
+    watchedReset = {
+      node,
+      stop() {
+        form.removeEventListener("reset", reset, true)
+        watchedReset = undefined
+      }
+    }
+  }
+  const endComposition = (node: globalThis.Node) => {
+    if (watchedReset?.node === node) watchedReset.stop()
+    return composing.delete(node)
+  }
   const compositionOf = (node: globalThis.Node) => {
     const state = composing.get(node)
     // A reset can still be canceled after our capture listener runs.
     const reset = state?.reset
     if (reset === undefined || reset.eventPhase !== Event.NONE || reset.defaultPrevented) return state
-    composing.delete(node)
+    endComposition(node)
     edits.delete(node)
     return undefined
   }
@@ -817,6 +848,16 @@ export const makeHost = (
         if (!target.open) unmodal(target)
       }
     }
+    // Chromium can drop composition without compositionend. A partial
+    // deletion still reports a composing keyup even when its input did not.
+    if (
+      (name === "blur" || name === "focus" ||
+        ((name === "keydown" || name === "keyup") && !isComposingKey(event as KeyboardEvent))) &&
+      endComposition(target)
+    ) {
+      edits.delete(target)
+      restoreSoon(target)
+    }
     if (name === "pointerdown") lastPointer = pointerTypeOf(event) || undefined
     else if (
       name === "keyup" || (name === "keydown" && listening.has("keyup"))
@@ -831,22 +872,11 @@ export const makeHost = (
       if (edit !== undefined) {
         setTimeout(() => pending === edit && (pending = undefined), 0)
       }
-    } else if (name === "reset" && (target as globalThis.Element).localName === "form") {
-      for (const control of (target as HTMLFormElement).elements) {
-        const state = compositionOf(control)
-        if (state !== undefined) state.reset = event
-      }
-    } else if (name === "blur" || name === "focus") {
-      // Removing a field can skip compositionend and, in some browsers, blur.
-      if (composing.delete(target)) {
-        edits.delete(target)
-        restoreSoon(target)
-      }
     } else if (name === "compositionstart") {
       remember(target, fieldStateOf(target))
-      composing.set(target, { explicit: true })
+      startComposition(target, true)
     } else if (name === "compositionend") {
-      composing.delete(target)
+      endComposition(target)
     } else if (name === "input") {
       const edit = pending
       pending = undefined
@@ -858,8 +888,8 @@ export const makeHost = (
       // Only infer composition from input events when we missed compositionstart.
       const state = compositionOf(target)
       if (state === undefined) {
-        if (composed) composing.set(target, { explicit: false })
-      } else if (!state.explicit && !composed) composing.delete(target)
+        if (composed) startComposition(target, false)
+      } else if (!state.explicit && !composed) endComposition(target)
     }
     if (name === "dragstart") startDrag(event as DragEvent, path)
     const handled = deliver(
@@ -1072,8 +1102,6 @@ export const makeHost = (
             written.set(node, values = new Map())
           }
           for (const event of restoring) listen(event)
-          listen("focus")
-          listen("blur")
           listen("compositionstart")
           listen("beforeinput")
           if (popover) {
@@ -1248,6 +1276,7 @@ export const makeHost = (
         container.removeEventListener(name, listener, true)
       }
       listening.clear()
+      watchedReset?.stop()
       moves = undefined
       flushing?.clear()
       popoversToMove.clear()
