@@ -40,13 +40,22 @@ const causeErrors = <E>(cause: Cause.Cause<E>): Array<unknown> => {
   return errors
 }
 
+// An error's own `toString` can throw, which must not replace the failures.
+const describeError = (error: unknown): string => {
+  try {
+    return String(error)
+  } catch {
+    return "<unprintable error>"
+  }
+}
+
 // Vitest would split a lone `AggregateError`, so only other errors are thrown
 // alone. The message lists the failures for when Vitest nests the
 // `AggregateError` in its own, as it does for parallel hooks, and shows it whole.
 const toThrown = (errors: ReadonlyArray<unknown>): unknown =>
   errors.length === 1 && !(errors[0] instanceof AggregateError)
     ? errors[0]
-    : new AggregateError(errors, `${errors.length} failures:\n${errors.map((error) => `  ${error}`).join("\n")}`)
+    : new AggregateError(errors, `${errors.length} failures:\n${errors.map((e) => `  ${describeError(e)}`).join("\n")}`)
 
 // The errors of an exit's failures. A cause holding only interruptions is
 // reported as an interruption, unless `interruptions` is false because the
@@ -90,7 +99,7 @@ const runPromise = <A, E>(effect: Effect.Effect<A, E>, ctx?: Pick<V.TestContext,
 // reverse order, so a hook registered just before it runs as soon as Vitest
 // stops awaiting it. Failures that arrive after that would be dropped, so they
 // are logged instead.
-const reportOnTestFinished = (ctx: V.TestContext, errors: Promise<ReadonlyArray<unknown>>): void => {
+const reportOnTestFinished = (ctx: V.TestContext, errors: () => Promise<ReadonlyArray<unknown>>): void => {
   let reporting = false
   let abandoned = false
   ctx.onTestFinished(() => {
@@ -98,7 +107,7 @@ const reportOnTestFinished = (ctx: V.TestContext, errors: Promise<ReadonlyArray<
   })
   ctx.onTestFinished(() => {
     reporting = true
-    return errors.then((errors) => {
+    return errors().then((errors) => {
       reporting = false
       if (abandoned) logErrors(errors)
       else throwErrors(errors)
@@ -122,7 +131,8 @@ const settle = <A, E>(ctx: Vitest.TestContext, exit: Promise<Exit.Exit<A, E>>): 
   const settled = exit.then((exit) => ({ exit, detached }))
   const abort = () => {
     detached = true
-    reportOnTestFinished(ctx, exit.then((exit) => exitErrors(exit, false)))
+    const errors = exit.then((exit) => exitErrors(exit, false))
+    reportOnTestFinished(ctx, () => errors)
   }
   if (signal.aborted) {
     // Before Vitest 5.1.1, a timeout retry reused the aborted signal.
@@ -270,14 +280,18 @@ export const beforeAll: typeof V.beforeAll = (fn, timeout) => {
 export const beforeEach: typeof V.beforeEach = (fn, timeout) =>
   V.beforeEach(
     runHook(fn, ([ctx], effect, scope) =>
-      runTest(ctx)(effect).then(() => () => {
+      runTest(ctx)(effect).then(() => {
         // The scope closes when Vitest runs the hook's cleanup after the test.
         // Vitest stops awaiting the cleanups once one fails or times out, so
         // the failures are reported by an `onTestFinished` hook instead, which
-        // the next test waits for.
-        const closed = closeHookScope(scope)
-        reportOnTestFinished(ctx, closed.then((exit) => exitErrors(exit)))
-        return closed.then(constVoid)
+        // the next test waits for. The hook is registered now: a cleanup can
+        // start after Vitest has begun running these hooks, when it no longer
+        // accepts new ones, or not at all, after an earlier one failed in
+        // sequence. The hook then closes the scope itself.
+        let closed: Promise<Exit.Exit<void>> | undefined
+        const close = () => closed ??= closeHookScope(scope)
+        reportOnTestFinished(ctx, () => close().then((exit) => exitErrors(exit)))
+        return () => close().then(constVoid)
       })),
     timeout
   )

@@ -258,6 +258,28 @@ for (const [name, delay] of [["together", Effect.void], ["apart", Effect.sleep(4
   })
 }
 
+describe("beforeEach cleanup skipped after an earlier one times out", { concurrent: false }, () => {
+  const errors: Array<TestError> = []
+
+  describe("hooks", () => {
+    beforeEach(() => Effect.addFinalizer(() => Effect.die(new Error("skipped cleanup failed"))))
+    // Vitest runs this cleanup first and skips the rest once it times out.
+    beforeEach(() => Effect.addFinalizer(() => Effect.sleep(150)), 75)
+
+    it.fails("times out in a cleanup", ({ onTestFailed }) => {
+      onTestFailed(({ task }) => {
+        errors.push(...task.result?.errors ?? [])
+      })
+    })
+  })
+
+  it("closes the skipped scope and reports its defect", () => {
+    assert.lengthOf(errors, 2)
+    assert.include(errors[0].message, "timed out")
+    assert.include(errors[1].message, "skipped cleanup failed")
+  })
+})
+
 // Vitest fails a suite whose beforeAll hooks or their cleanups fail, and
 // records cleanup failures only once the suite has run. So the hooks run in a
 // suite whose result records its failures without failing, and a following

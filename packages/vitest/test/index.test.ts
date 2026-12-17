@@ -50,6 +50,24 @@ describe("Effect test failures", { concurrent: false }, () => {
       assert.isNotEmpty(error.stack ?? "")
     }
   })
+  const unprintable: Array<TestError> = []
+
+  it.live.fails("fails with an error that cannot be printed and dies in a finalizer", (ctx) =>
+    Effect.gen(function*() {
+      ctx.onTestFailed(({ task }) => {
+        unprintable.push(...task.result?.errors ?? [])
+      })
+      const error = new Error("unprintable")
+      error.toString = () => {
+        throw new Error("toString failed")
+      }
+      yield* Effect.addFinalizer(() => Effect.die(new Error("finalizer failed")))
+      return yield* Effect.fail(error)
+    }))
+
+  it("reports both failures", () => {
+    assert.deepStrictEqual(unprintable.map((error) => error.message), ["unprintable", "finalizer failed"])
+  })
 })
 
 it("throws fails when the thunk does not throw", () => {
