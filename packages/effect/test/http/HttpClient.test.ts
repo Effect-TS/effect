@@ -1089,6 +1089,19 @@ Missing key
         })
     )
 
+    it.effect.each([
+      { times: 0.5, attempts: 1 },
+      { times: 1.5, attempts: 2 },
+      { times: Number.NaN, attempts: 1 },
+      { times: -1, attempts: 1 }
+    ])("rounds times $times down to $attempts attempts", ({ attempts, times }) =>
+      Effect.gen(function*() {
+        const status = yield* makeStatusClient(503)
+        const retryClient = status.client.pipe(HttpClient.retryTransient({ times }))
+        yield* retryClient.get("http://test/").pipe(Effect.ignore)
+        strictEqual(yield* Ref.get(status.attempts), attempts)
+      }))
+
     it.effect("retries transient responses with retryOn errors-and-responses", () =>
       Effect.gen(function*() {
         const { attempts, client } = yield* makeStatusClient(503)

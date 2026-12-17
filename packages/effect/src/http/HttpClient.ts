@@ -22,6 +22,7 @@ import * as Exit from "../Exit.ts"
 import * as Fiber from "../Fiber.ts"
 import { constant, constFalse, constTrue, dual, identity } from "../Function.ts"
 import * as Inspectable from "../Inspectable.ts"
+import * as Count from "../internal/count.ts"
 import { getStackTraceLimit, setStackTraceLimit } from "../internal/stackTraceLimit.ts"
 import * as Layer from "../Layer.ts"
 import * as Option from "../Option.ts"
@@ -1080,7 +1081,7 @@ export const retryTransient: {
       isOnlySchedule ? options : options.schedule ?? Schedule.forever,
       (result: Result.Result<HttpClientResponse.HttpClientResponse, E>) =>
         Result.isSuccess(result) ? isRetryableResponse(result.success) : isRetryableError(result.failure),
-      isOnlySchedule ? undefined : options.times
+      isOnlySchedule || options.times === undefined ? undefined : Count.normalize(options.times)
     )
     return transformResponse(
       self,
