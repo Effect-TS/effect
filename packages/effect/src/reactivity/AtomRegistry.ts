@@ -555,10 +555,11 @@ class RegistryImpl implements AtomRegistry {
 
   invalidateAtom = <A>(atom: Atom.Atom<A>): void => {
     const node = this.ensureNode(atom)
-    takeRunRequest(node)
-    if (node.skipInitialRun) node.preserveInitialValueOnBuild = false
-    node.skipInitialRun = false
-    node.invalidate()
+    takeRunRequest(node, () => {
+      if (node.skipInitialRun) node.preserveInitialValueOnBuild = false
+      node.skipInitialRun = false
+      node.invalidate()
+    })
   }
 
   scheduleAtomRemoval(atom: Atom.Atom<any>): void {
@@ -772,32 +773,46 @@ class NodeImpl<A> {
 
   _value: A = undefined as any
   value(): A {
+    let failure: unknown = noFailure
     // a build can be superseded by a nested one, and that one staled again
     // before the outer read returns
     while ((this.state & NodeFlags.waitingForValue) !== 0) {
       if (this.state === NodeState.unchecked) {
-        this.check()
+        const error = this.check()
+        if (failure === noFailure) failure = error
       } else {
         this.build()
       }
     }
+    if (failure !== noFailure) throw failure
     return this._value
   }
 
   // Brings the parents up to date. A parent whose value changed stales this
   // node, which is then rebuilt; when none did, the value holds without a
-  // rebuild, so an equal parent value stops the change here.
-  check(): void {
-    for (const parent of Array.from(this.parents)) {
-      try {
-        parent.value()
-      } catch {
-        // the parent failed, so the rebuild reads it and reports the failure
-        this.invalidate()
+  // rebuild, so an equal parent value stops the change here. A parent that
+  // failed fails the read, as it would fail a rebuild. One that committed its
+  // value and failed only to update another dependent has its error returned,
+  // to be rethrown once this node has its value.
+  check(): unknown {
+    let failure: unknown = noFailure
+    let parents = Array.from(this.parents)
+    while (parents.length > 0) {
+      for (const parent of parents) {
+        try {
+          parent.value()
+        } catch (error) {
+          if (parent.state !== NodeState.valid) throw error
+          if (failure === noFailure) failure = error
+        }
+        if (this.state !== NodeState.unchecked) return failure
       }
-      if (this.state !== NodeState.unchecked) return
+      // reading a parent can stale one checked before it without reaching
+      // this node, which is unchecked already
+      parents = parents.filter((parent) => (parent.state & NodeFlags.waitingForValue) !== 0)
     }
     this.state = NodeState.valid
+    return failure
   }
 
   build(): void {
@@ -923,7 +938,22 @@ class NodeImpl<A> {
       return
     }
 
-    this.setValue(value)
+    this.writeValue(value)
+  }
+
+  // An explicit write replaces the value of an unchecked node, whose build is
+  // released as it would have been had the node gone stale.
+  writeValue(value: A): void {
+    if (this.state === NodeState.unchecked) {
+      this.state = NodeState.stale
+      try {
+        this.disposeLifetime()
+      } finally {
+        this.setValue(value)
+      }
+    } else {
+      this.setValue(value)
+    }
   }
 
   setValue(value: A): void {
@@ -1335,11 +1365,11 @@ class WriteContextImpl<A> implements Atom.WriteContext<A> {
     return this.registry.set(atom, value)
   }
   setSelf(value: any) {
-    return this.node.setValue(value)
+    return this.node.writeValue(value)
   }
   refreshSelf() {
-    takeRunRequest(this.node)
-    return this.node.invalidate()
+    const node = this.node
+    return takeRunRequest(node, () => node.invalidate())
   }
 }
 
@@ -1438,17 +1468,24 @@ function batchRebuildNode(node: NodeImpl<any>) {
   }
 }
 
-// The refresh a function atom's write asked for, through its write context or
-// one forwarding to `registry.refresh`. The node is observed until the batch
-// commits so that it runs, and its parents are rebuilt rather than left
-// stale. The observation is counted, not a listener, so it neither keeps the
-// node from being removed nor queues notifications.
-const takeRunRequest = (node: NodeImpl<any>): void => {
-  if (!batchState.runRequested) return
-  batchState.runRequested = false
+// A refresh made while a function atom asks to run, through its write context
+// or one forwarding to it or to `registry.refresh`. The node is observed until
+// the batch commits so that it runs, and its parents are rebuilt rather than
+// left stale. The observation is counted, not a listener, so it neither keeps
+// the node from being removed nor queues notifications. Refreshes made by the
+// refresh itself, such as by a finalizer it runs, do not run their atoms.
+const takeRunRequest = (node: NodeImpl<any>, refresh: () => void): void => {
+  const runRequested = batchState.runRequested
+  if (!runRequested) return refresh()
   if (batchState.phase === BatchPhase.collect && !batchState.observed.has(node)) {
     batchState.observed.add(node)
     node.childObserved(1)
+  }
+  batchState.runRequested = false
+  try {
+    refresh()
+  } finally {
+    batchState.runRequested = runRequested
   }
 }
 
@@ -1470,8 +1507,8 @@ const write = <R, W>(atom: Atom.Writable<R, W>, node: NodeImpl<R>, value: W): vo
  * and the atoms it read are observed until the batch commits.
  *
  * The refresh goes through the write context, so a context that forwards to
- * another one runs the atom that the forwarded context refreshes. Writes made
- * meanwhile, and finalizers the refresh runs, do not run their atoms.
+ * another one runs every atom that it refreshes. Writes made meanwhile, and
+ * finalizers the refresh runs, do not run their atoms.
  *
  * @internal
  */

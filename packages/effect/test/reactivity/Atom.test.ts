@@ -1989,6 +1989,116 @@ describe("Atom", { concurrent: false }, () => {
     registry.dispose()
   })
 
+  it("keeps an explicit write to an unobserved atom whose parent went stale", () => {
+    for (const batched of [false, true]) {
+      const registry = AtomRegistry.make()
+      const source = Atom.make(0)
+      const input = Atom.make((get) => get(source))
+      const value = Atom.writable((get) => get(input), (ctx, n: number) => ctx.setSelf(n)).pipe(Atom.keepAlive)
+      registry.get(value)
+
+      if (batched) {
+        Atom.batch(() => registry.set(source, 1))
+      } else {
+        registry.set(source, 1)
+      }
+      registry.set(value, 42)
+
+      assert.strictEqual(registry.get(value), 42)
+      registry.dispose()
+    }
+  })
+
+  it("checks again a parent staled while the parents of an unobserved atom are checked", () => {
+    const registry = AtomRegistry.make()
+    const source = Atom.make(0)
+    const trigger = Atom.make(0)
+    const left = Atom.make((get) => get(source))
+    const right = Atom.make((get) => {
+      if (get(trigger)) get.set(source, 1)
+      return 0
+    })
+    const total = Atom.make((get) => get(left) + get(right)).pipe(Atom.keepAlive)
+    registry.get(total)
+
+    registry.set(trigger, 1)
+
+    assert.strictEqual(registry.get(total), 1)
+    registry.dispose()
+  })
+
+  it("rethrows a cleanup error met while checking the parents of an unobserved atom", () => {
+    const registry = AtomRegistry.make()
+    const source = Atom.make(0)
+    const input = Atom.make((get) => get(source))
+    let cleanups = 0
+    const derived = Atom.make((get) => {
+      const n = get(input)
+      if (n === 0) {
+        get.addFinalizer(() => {
+          cleanups++
+          throw new Error("cleanup")
+        })
+      }
+      return n
+    }).pipe(Atom.keepAlive)
+    registry.get(derived)
+
+    registry.set(source, 1)
+
+    assert.throws(() => registry.get(derived), "cleanup")
+    assert.strictEqual(registry.get(derived), 1)
+    assert.strictEqual(cleanups, 1)
+    registry.dispose()
+  })
+
+  it("fails the read of an unobserved atom whose parent fails while it is checked", () => {
+    const registry = AtomRegistry.make()
+    const source = Atom.make(0)
+    let fail = false
+    const input = Atom.make((get) => {
+      const n = get(source)
+      if (fail) {
+        fail = false
+        throw new Error("transient")
+      }
+      return n
+    })
+    const derived = Atom.make((get) => get(input)).pipe(Atom.keepAlive)
+    registry.get(derived)
+
+    fail = true
+    registry.set(source, 1)
+
+    assert.throws(() => registry.get(derived), "transient")
+    assert.strictEqual(registry.get(derived), 1)
+    registry.dispose()
+  })
+
+  it("runs an Atom.fn whose forwarding write context refreshes another atom first", () => {
+    const registry = AtomRegistry.make()
+    let otherBuilds = 0
+    const other = Atom.make(() => ++otherBuilds).pipe(Atom.keepAlive)
+    let runs = 0
+    const inner = Atom.fn(() => Effect.sync(() => ++runs))
+    const outer = Atom.writable((get) => get(inner), (ctx, _: void) =>
+      inner.write({
+        get: (atom) => ctx.get(atom),
+        set: (atom, value) => ctx.set(atom, value),
+        setSelf: (value) => ctx.setSelf(value),
+        refreshSelf: () => {
+          registry.refresh(other)
+          ctx.refreshSelf()
+        }
+      }, undefined))
+    registry.get(other)
+
+    registry.set(outer, undefined)
+
+    assert.strictEqual(runs, 1)
+    registry.dispose()
+  })
+
   it("initialValues", async () => {
     const state = Atom.make(0)
     const r = AtomRegistry.make({
