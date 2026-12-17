@@ -216,12 +216,14 @@ export type HandlerFrom<Rpc extends Rpc.Any, Tag extends Rpc["_tag"]> = Extract<
  * @category utility types
  * @since 4.0.0
  */
-export type HandlersServices<Rpcs extends Rpc.Any, Handlers> = keyof Handlers extends infer K ? // Select each handler's RPC once, so the checks in `HandlerServices` only test
-  // that RPC instead of every RPC in the group.
-  K extends keyof Handlers & string ?
-    Rpc.ExtractTag<Rpcs, K> extends infer Current extends Rpc.Any ? HandlerServices<Current, K, Handlers[K]> : never
-  : never :
+export type HandlersServices<Rpcs extends Rpc.Any, Handlers> = keyof Handlers extends infer K ?
+  K extends keyof Handlers & string ? HandlerServicesByTag<Rpcs, K, Handlers[K]> : never :
   never
+
+// Selects the handler's RPC once, so the checks in `HandlerServices` only test
+// that RPC instead of every RPC in the group.
+type HandlerServicesByTag<Rpcs extends Rpc.Any, K extends string, Handler> = Rpc.ExtractTag<Rpcs, K> extends
+  infer Current extends Rpc.Any ? HandlerServices<Current, K, Handler> : never
 
 /**
  * Computes the services required by a single RPC handler, excluding services
