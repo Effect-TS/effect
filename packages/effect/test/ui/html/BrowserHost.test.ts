@@ -4904,32 +4904,45 @@ describe("BrowserHost", { concurrent: false }, () => {
         assert.isTrue(submit.defaultPrevented)
       }).pipe(Effect.scoped))
 
-    it.effect("mounts MathML descendants and SVG xlink:href in their namespaces", () =>
+    it.effect("mounts MathML across integration points and updates namespaced attributes", () =>
       Effect.gen(function*() {
         const Figure = Html.component({
           name: "Figure",
-          model: Schema.Null,
-          message: Schema.Never
+          model: Schema.Boolean,
+          message: Schema.Boolean
         }).make({
-          init: () => null,
-          update: ($) => $.model,
-          view: (h) =>
+          init: () => true,
+          update: (_, show) => show,
+          view: (h, show) =>
             h.div(
-              h.el("math", h.el("mn", "2")),
-              h.el("svg", h.el("use").attr("xlink:href", "#icon"))
+              h.el(
+                "math",
+                h.el("mn", "2"),
+                h.el("mtext", h.span("text"), h.el("mglyph")),
+                h.el("annotation-xml", h.div("HTML")).attr("encoding", "TEXT/HTML")
+              ).attr("xml:lang", show ? "en" : undefined),
+              h.el("svg", h.el("use").attr("xlink:href", show ? "#icon" : undefined))
             )
         })
         const app = yield* container
-        yield* BrowserHost.mountEffect(Figure, {}, app)
+        const root = yield* BrowserHost.mountEffect(Figure, {}, app)
+        const HTML = "http://www.w3.org/1999/xhtml"
         const MathML = "http://www.w3.org/1998/Math/MathML"
-        assert.deepStrictEqual(
-          [
-            app.querySelector("math")!.namespaceURI,
-            app.querySelector("mn")!.namespaceURI,
-            app.querySelector("use")!.getAttributeNode("xlink:href")!.namespaceURI
-          ],
-          [MathML, MathML, "http://www.w3.org/1999/xlink"]
-        )
+        const XML = "http://www.w3.org/XML/1998/namespace"
+        const XLink = "http://www.w3.org/1999/xlink"
+        const math = app.querySelector("math")!
+        const use = app.querySelector("use")!
+        assert.strictEqual(math.namespaceURI, MathML)
+        assert.strictEqual(math.querySelector("mn")!.namespaceURI, MathML)
+        assert.strictEqual(math.querySelector("span")!.namespaceURI, HTML)
+        assert.strictEqual(math.querySelector("mglyph")!.namespaceURI, MathML)
+        assert.strictEqual(math.querySelector("div")!.namespaceURI, HTML)
+        assert.strictEqual(math.getAttributeNS(XML, "lang"), "en")
+        assert.strictEqual(use.getAttributeNS(XLink, "href"), "#icon")
+        root.send(false)
+        yield* tick
+        assert.isNull(math.getAttributeNS(XML, "lang"))
+        assert.isNull(use.getAttributeNS(XLink, "href"))
       }))
 
     it.effect("preserves SVG namespaces across descendants, HTML integration points, updates, and bound children", () =>

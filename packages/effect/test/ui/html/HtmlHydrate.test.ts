@@ -606,17 +606,23 @@ describe("HtmlHydrate", () => {
         init: () => null,
         update: ($) => $.model,
         // Keep the form before the missing title so hydration adopts it.
-        view: (h) => h.div(h.el("math", h.form.attr("method", "dialog")), h.el("svg", h.el("title", "Chart")))
+        view: (h) =>
+          h.div(h.el("math", h.form.attr("method", "dialog"), h.el("mn", "2")), h.el("svg", h.el("title", "Chart")))
       })
       const rendered = yield* HtmlServer.renderToHtml(Icon, {})
       const app = yield* container(rendered.html.replace("<title>Chart</title>", ""))
-      // The test DOM parses <math> children as HTML; browsers use MathML.
-      const form = document.createElementNS("http://www.w3.org/1998/Math/MathML", "form")
+      // The test DOM parses <math> as HTML; supply the MathML nodes a browser would parse.
+      const MathML = "http://www.w3.org/1998/Math/MathML"
+      const math = document.createElementNS(MathML, "math")
+      const form = math.appendChild(document.createElementNS(MathML, "form"))
       form.setAttribute("method", "dialog")
-      app.querySelector("math")!.replaceChildren(form)
+      // A same-named HTML node must be rebuilt in MathML.
+      math.appendChild(document.createElement("mn"))
+      app.querySelector("math")!.replaceWith(math)
       yield* HtmlHydrate.hydrateEffect(Icon, {}, app, rendered.state)
       assert.strictEqual(app.querySelector("title")!.namespaceURI, "http://www.w3.org/2000/svg")
       assert.strictEqual(app.querySelector("math")!.firstElementChild, form)
+      assert.strictEqual(math.querySelector("mn")!.namespaceURI, MathML)
       assert.isTrue(submitted(form))
     }).pipe(Effect.scoped))
 
