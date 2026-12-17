@@ -4640,7 +4640,7 @@ describe("McpServer", () => {
     const GetWeather = Tool.make("get_weather", {
       parameters: Schema.Struct({ location: Schema.String }),
       success: Schema.String,
-      failure: Schema.String,
+      failure: Schema.Union([Schema.String, Schema.TaggedStruct("NotFound", {})]),
       failureMode: "return"
     })
     const WeatherToolkit = Toolkit.make(GetWeather)
@@ -4668,7 +4668,11 @@ describe("McpServer", () => {
         McpServer.toolkit(WeatherToolkit).pipe(
           Layer.provideMerge(WeatherToolkit.toLayer({
             get_weather: ({ location }) =>
-              location === "Atlantis" ? Effect.fail("unknown location") : Effect.succeed(`sunny in ${location}`)
+              location === "Atlantis"
+                ? Effect.fail("unknown location")
+                : location === "Nowhere"
+                ? Effect.fail({ _tag: "NotFound" } as const)
+                : Effect.succeed(`sunny in ${location}`)
           }))
         ),
         Layer.effectDiscard(Effect.gen(function*() {
@@ -4700,14 +4704,16 @@ describe("McpServer", () => {
       ))
       const headers = yield* initializeHttpSession(harness, McpProtocol.v2025_06_18)
       let nextId = 1
-      const send = Effect.fnUntraced(function*(method: string, params: Record<string, unknown>) {
-        yield* readMcpHttpResponse(
+      const request = Effect.fnUntraced(function*(method: string, params: Record<string, unknown>) {
+        const response = yield* readMcpHttpResponse(
           yield* harness.post({ jsonrpc: "2.0", id: nextId++, method, params }, headers)
         )
-        return yield* Queue.take(ended)
+        return { response, span: yield* Queue.take(ended) }
       })
+      const send = (method: string, params: Record<string, unknown>) =>
+        Effect.map(request(method, params), ({ span }) => span)
       const callTool = (params: Record<string, unknown>) => send("tools/call", params)
-      return { headers, callTool, send }
+      return { headers, callTool, send, request }
     })
 
     it.effect("names tool call spans after the tool and does not record arguments by default", () =>
@@ -4774,6 +4780,27 @@ describe("McpServer", () => {
         })
         assert.strictEqual(span.traceId, "0af7651916cd43dd8448eb211c80319c")
         assert.strictEqual(Option.getOrUndefined(span.parent)?.spanId, "b7ad6b7169203331")
+      }))
+
+    it.effect("fails the request span with the declared failure tag and keeps the tool result", () =>
+      Effect.gen(function*() {
+        const { request } = yield* makeTracedServer()
+
+        const { response, span } = yield* request("tools/call", {
+          name: "get_weather",
+          arguments: { location: "Nowhere" }
+        })
+        assert.deepStrictEqual(response, {
+          jsonrpc: "2.0",
+          id: 1,
+          result: {
+            isError: true,
+            content: [{ type: "text", text: "{\"_tag\":\"NotFound\"}" }],
+            _meta: { [McpSchema.TOOL_ERROR_META_KEY]: { kind: "failure", tag: "NotFound" } }
+          }
+        })
+        assert.strictEqual(span.status._tag === "Ended" && span.status.exit._tag, "Failure")
+        assert.strictEqual(span.attributes.get("error.type"), "NotFound")
       }))
 
     it.effect("fails the request span with _OTHER for an untagged tool error", () =>
