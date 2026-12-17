@@ -306,16 +306,19 @@ await run("dialog", async ({ browser, expect, failures, url }) => {
   for (const open of ["first open", "reopen"]) {
     passes.length = 0
     await cdp.send("Tracing.start", { categories: "devtools.timeline" })
-    await page.getByText("Open", { exact: true }).click()
-    // Include the first measurement of the visible viewport in the trace.
-    await page.waitForFunction(() =>
-      document.activeElement?.localName === "input" &&
-      document.querySelector("[data-scroll-area-viewport]")?.tabIndex === 0
+    await page.getByText("Open", { exact: true }).press("Enter")
+    // Dialog must see the overflowing viewport as tabbable when it picks initial focus.
+    const focused = await reaches(() =>
+      document.activeElement?.hasAttribute("data-scroll-area-viewport") && document.activeElement.tabIndex === 0
     )
     const complete = new Promise((resolve) => cdp.once("Tracing.tracingComplete", resolve))
     await cdp.send("Tracing.end")
     await complete
     expect(passes.length === 1, "ScrollArea rows are styled once on " + open, passes)
+    expect(focused, "The overflowing viewport receives initial focus on " + open, focused)
+    await page.keyboard.press("PageDown")
+    const scrolled = await reaches(() => document.querySelector("[data-scroll-area-viewport]").scrollTop > 0)
+    expect(scrolled, "PageDown scrolls the viewport on " + open, scrolled)
     await page.keyboard.press("Escape")
     await closes()
   }
