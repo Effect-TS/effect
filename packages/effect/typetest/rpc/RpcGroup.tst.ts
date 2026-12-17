@@ -97,6 +97,15 @@ describe("RpcGroup", () => {
       expect<Layer.Services<typeof layer>>().type.toBe<Db | Metrics | CurrentUser>()
     })
 
+    it("applies group middleware services to every handler", () => {
+      const layer = RpcGroup.make(Rpc.make("Account", { success: Schema.String }), Feed).middleware(Session).toLayer({
+        Account: () => CurrentUser.use((user) => Db.use((db) => Effect.succeed(user.id + db.value))),
+        Feed: () => Stream.fromEffect(CurrentUser.use((user) => Effect.succeed(user.id)))
+      })
+
+      expect<Layer.Services<typeof layer>>().type.toBe<Db | Metrics>()
+    })
+
     it("includes services of streaming handlers", () => {
       const fromStream = SessionGroup.toLayer({
         Profile: () => Effect.succeed("profile"),
@@ -179,6 +188,30 @@ describe("RpcGroup", () => {
           .toBeAssignableTo<RpcGroup.HandlersServices<R, { readonly Ping: H; readonly Pong: G }>>()
       }
     )
+
+    it("keeps middleware requirements of known rpcs next to a generic rpc", () => {
+      const layer = RpcGroup.make(Profile).toLayer({ Profile: () => Effect.succeed("profile") })
+      const register = <Tag extends string>(
+        _extra: Rpc.Rpc<Tag>
+      ): Layer.Layer<
+        Rpc.Handler<"Profile">,
+        never,
+        RpcGroup.HandlersServices<typeof Profile | Rpc.Rpc<Tag>, { readonly Profile: () => Effect.Effect<string> }>
+      > => layer
+      const registerGuarded = <Tag extends string>(
+        _extra: Rpc.Rpc<Tag, Schema.Void, Schema.Void, Schema.Never, typeof Session>
+      ): Layer.Layer<
+        Rpc.Handler<"Profile">,
+        never,
+        RpcGroup.HandlersServices<
+          typeof Profile | Rpc.Rpc<Tag, Schema.Void, Schema.Void, Schema.Never, typeof Session>,
+          { readonly Profile: () => Effect.Effect<string> }
+        >
+      > => layer
+
+      expect(register).type.not.toRaiseError()
+      expect(registerGuarded).type.not.toRaiseError()
+    })
 
     it("HandlerServices resolves requirements for a generic rpc", () => {
       type Handler = () => Effect.Effect<void, never, Db>

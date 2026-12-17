@@ -18,12 +18,15 @@ import * as Layer from "../Layer.ts"
 import { type Pipeable, pipeArguments } from "../Pipeable.ts"
 import type * as Queue from "../Queue.ts"
 import type * as Record from "../Record.ts"
+import type * as Schema from "../Schema.ts"
 import type { Scope } from "../Scope.ts"
 import * as Stream from "../Stream.ts"
 import type * as Tracer from "../Tracer.ts"
+import type * as Types from "../Types.ts"
 import * as Rpc from "./Rpc.ts"
 import type { RequestId } from "./RpcMessage.ts"
 import type * as RpcMiddleware from "./RpcMiddleware.ts"
+import type * as RpcSchema from "./RpcSchema.ts"
 
 const TypeId = "~effect/rpc/RpcGroup"
 
@@ -228,16 +231,64 @@ export type HandlersServices<Rpcs extends Rpc.Any, Handlers> = keyof Handlers ex
  * @category utility types
  * @since 4.0.0
  */
-export type HandlerServices<Rpcs extends Rpc.Any, K extends Rpcs["_tag"], Handler> = [Rpcs["_tag"]] extends [K] ?
-  HandlerServicesFor<Rpcs, K, Handler>
-  : Rpc.ExtractTag<Rpcs, K> extends infer Current extends Rpc.Any ? HandlerServicesFor<Current, K, Handler>
-  : HandlerServicesFor<Rpcs, K, Handler>
+export type HandlerServices<Rpcs extends Rpc.Any, K extends Rpcs["_tag"], Handler> = HandlerServicesFor<
+  WithTag<AffectingServices<Rpcs>, K> | SharedServicesRpc<Rpcs, K>,
+  K,
+  Handler
+>
 
-// Computes the services for an RPC union that is already narrowed to the
-// handler's RPC. `HandlerServices` narrows it first, so the checks below test
-// one RPC instead of every RPC in the group, which keeps `toLayer` linear in the
-// number of handlers.
-type HandlerServicesFor<Rpcs extends Rpc.Any, K extends Rpcs["_tag"], Handler> = true extends Rpc.IsStream<Rpcs, K> ?
+// `HandlerServices` needs the middleware, requirements and streaming flag of
+// the handler's RPC. Searching the group for that RPC once per handler makes
+// `toLayer` quadratic, so the search skips every RPC that would not change the
+// result:
+//
+// - When all RPCs in the group share the same middleware and requirements, as
+//   they do with group middleware, `SharedServicesRpc` supplies them and only
+//   streaming RPCs are searched.
+// - Otherwise only streaming RPCs and RPCs with middleware or requirements are
+//   searched. A plain RPC needs exactly the services of its handler.
+//
+// These filters do not depend on the handler tag, so they run once per group.
+// Each step tests one RPC at a time, so RPCs with known tags still resolve when
+// the union also holds an RPC with a generic tag.
+type AffectingServices<R extends Rpc.Any, Shared = SharedServices<R>> = R extends Rpc.Rpc<
+  infer _Tag,
+  infer _Payload,
+  infer _Success,
+  infer _Error,
+  infer _Middleware,
+  infer _Requires
+> ? [_Success] extends [RpcSchema.Stream<infer _A, infer _E>] ? R
+  : [[_Middleware, _Requires]] extends [Shared] ? [Shared] extends [[_Middleware, _Requires]] ? never : R
+  : R
+  : R
+
+// The middleware and requirements of every RPC in the group, or none when they
+// differ.
+type SharedServices<R extends Rpc.Any> = ServicesOf<R> extends infer Services ?
+  Types.IsUnion<Services> extends true ? [never, never] : Services
+  : never
+
+type ServicesOf<R extends Rpc.Any> = R extends Rpc.Rpc<
+  infer _Tag,
+  infer _Payload,
+  infer _Success,
+  infer _Error,
+  infer _Middleware,
+  infer _Requires
+> ? [_Middleware, _Requires] :
+  never
+
+// An RPC with the handler's tag and the middleware and requirements shared by
+// the group.
+type SharedServicesRpc<R extends Rpc.Any, K extends string> = SharedServices<R> extends
+  [infer Middleware extends RpcMiddleware.AnyService, infer Requires] ? [Middleware | Requires] extends [never] ? never
+  : Rpc.Rpc<K, Schema.Void, Schema.Void, Schema.Never, Middleware, Requires>
+  : never
+
+type WithTag<R extends Rpc.Any, K extends string> = R extends { readonly _tag: K } ? R : never
+
+type HandlerServicesFor<Rpcs extends Rpc.Any, K extends string, Handler> = true extends Rpc.IsStream<Rpcs, K> ?
   Handler extends (...args: any) =>
     | Stream.Stream<infer _A, infer _E, infer _R>
     | Rpc.Wrapper<Stream.Stream<infer _A, infer _E, infer _R>>

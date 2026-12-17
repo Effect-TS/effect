@@ -200,6 +200,10 @@
         {
           "name": "to-layer-count-400",
           "file": "suites/rpc/fixtures/to-layer-count-400.ts"
+        },
+        {
+          "name": "to-layer-middleware-count-400",
+          "file": "suites/rpc/fixtures/to-layer-middleware-count-400.ts"
         }
       ]
     }

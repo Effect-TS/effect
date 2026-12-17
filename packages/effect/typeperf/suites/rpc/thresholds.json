@@ -1,6 +1,10 @@
 {
   "to-layer-count-400": {
-    "maxInstantiationsDelta": 98289,
-    "maxTypesDelta": 6694
+    "maxInstantiationsDelta": 89975,
+    "maxTypesDelta": 3190
+  },
+  "to-layer-middleware-count-400": {
+    "maxInstantiationsDelta": 127443,
+    "maxTypesDelta": 5338
   }
 }
