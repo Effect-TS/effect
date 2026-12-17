@@ -225,8 +225,9 @@ export type SearchPatch<R> = [R] extends [{ readonly search: infer Q }] ? { read
  * `javascript:` and `vbscript:` hrefs.
  *
  * Pass `{ scroll: false }` to `navigate`, `push` or `replace` to preserve the
- * scroll position, including when following a hash. To position the page
- * yourself, navigate first so the Router saves the position you leave.
+ * scroll position, including when following a hash. This leaves a pending
+ * page scroll or reload restoration intact. To position the page yourself,
+ * navigate first so the Router saves the position you leave.
  * Use `{ scroll: true }` to scroll even on a quiet replace.
  *
  * A target with the same tag and printed route doesn't start a navigation or
@@ -1738,7 +1739,8 @@ export interface History {
  *
  * A push to the same page, such as a `?page=2` link or a GET form, is loud.
  * A quiet navigation that supersedes a loud one settles loud, under its
- * own `location.seq`. The host scrolls if either navigation requests it.
+ * own `location.seq`. When a push or replace stays on the page of a pending
+ * loud navigation, the host scrolls if either navigation requests it.
  *
  * **Example** (Logging settled page loads and navigations)
  *
@@ -1775,8 +1777,7 @@ export interface Settled {
   /**
    * Whether the host should scroll. Pushes and replaces default to scrolling
    * for loud navigations and preserving the position for quiet ones. Back
-   * and forward request restoration. Following a hash with `scroll: false`
-   * before settlement cancels any pending scroll, including restoration.
+   * and forward request restoration.
    */
   readonly scroll: boolean
 }
@@ -1802,13 +1803,11 @@ export interface Options {
    * pop, `onLeave` runs first so the host can save the current position
    * before restoring the destination's saved position. An href to the
    * current `#hash` also calls it, with the current index and no `onLeave`.
-   * Passing `{ scroll: false }` calls `onCancelScroll` instead.
+   * Passing `{ scroll: false }` skips this hook.
    */
   readonly onHash?:
     | ((hash: string, action: "push" | "pop", index: number) => void)
     | undefined
-  /** Cancels pending host scrolling when an in-page navigation opts out, including a repeated hash link. */
-  readonly onCancelScroll?: (() => void) | undefined
   /** Called before the Router leaves the history entry at `index`. */
   readonly onLeave?: ((index: number) => void) | undefined
   /** Called with `true` when the first block is held and `false` when the last is released. */
@@ -2438,14 +2437,15 @@ const build = (
         : []
       if (runs) walked = { seq: next.seq, waits }
       const from = pathnameOf(current.url)
-      current = next
       const previous = pending
+      const scroll = mode.scroll || (previous?.scroll === true && !previous.quiet && samePage(next.route, next.url))
+      current = next
       const blocked = [...(previous?.blocks ?? []), ...(mode.blocks ?? [])]
       if (previous !== undefined && !previous.quiet && mode.quiet) {
         // A quiet navigation before a loud one settled stays on the loud one's page: they settle together, loud.
         pending = {
           ...previous,
-          scroll: previous.scroll || mode.scroll,
+          scroll,
           location: next,
           index,
           since: undefined,
@@ -2459,7 +2459,7 @@ const build = (
           from,
           index,
           quiet: mode.quiet,
-          scroll: mode.scroll,
+          scroll,
           since: undefined,
           checks,
           blocks: blocked
@@ -2556,18 +2556,13 @@ const build = (
         }
         // A repeated hash link writes nothing, but the host can still scroll back to it.
         const followHash = changed || (!rewritten && source === "href" && hash !== "")
-        if (scroll === false && (followHash || rewritten)) {
-          if (pending?.scroll) pending = { ...pending, scroll: false }
-          options.onCancelScroll?.()
-        } else if (followHash) options.onHash?.(hash, "push", index)
+        if (followHash && scroll !== false) options.onHash?.(hash, "push", index)
         // A followed href or a new entry delivers the location again with the same sequence.
         if (source === "href" || (changed && !replace)) publish(current)
         return "navigated"
       }
       // A replace that stays on the page is quiet; a push, such as a `?page=2` link, is loud.
       const quiet = replace && samePage(route, printed)
-      // A quiet replace keeps the entry, including any reload restoration still waiting for it.
-      if (quiet && scroll === false) options.onCancelScroll?.()
       go({ route, url: printed, hash }, replace, { quiet, scroll: scroll ?? !quiet })
       return "navigated"
     }

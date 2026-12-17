@@ -563,17 +563,18 @@ describe("BrowserRouter", { concurrent: false }, () => {
         .toEqual([Message.ChangedRoute({ route: homeRoute })])
     }).pipe(Effect.scoped))
 
-  it.effect("a hash push with scroll disabled cancels a pending scroll to the top", () =>
+  it.effect("a hash push with scroll disabled leaves the pending page scroll intact", () =>
     Effect.gen(function*() {
       const { router } = yield* start("/")
       yield* router.navigate("/slow")
       yield* tick
-      yield* router.navigate("/slow#top", { scroll: false })
       window.scrollTo(0, 420)
+      yield* router.navigate("/slow#top", { scroll: false })
+      assert.strictEqual(window.scrollY, 420)
       yield* TestClock.adjust("1 second")
       yield* tick
       assert.strictEqual(region()?.textContent, "Slow · App")
-      assert.strictEqual(window.scrollY, 420)
+      assert.strictEqual(window.scrollY, 0)
     }))
 
   it.effect("repeating Slow after Back preserves the entry's pending scroll restoration", () =>
@@ -902,15 +903,33 @@ describe("BrowserRouter", { concurrent: false }, () => {
       assert.strictEqual(window.scrollY, 300)
       assert.strictEqual(region()?.textContent, "Person 1 · App")
 
+      nav.setAttribute("data-scroll", "true")
+      HtmlLocator.getByRole(app, "form", { name: "Search" }).setAttribute("data-scroll", "false")
       assert.isTrue(submitForm(app, "Search"))
       yield* tick
       assert.strictEqual(window.location.search, "?q=ada")
       assert.strictEqual(window.scrollY, 300)
 
+      nav.setAttribute("data-scroll", "false")
       link(app, "Home").setAttribute("data-scroll", "true")
       clickReporting(link(app, "Home"))
       yield* tick
       assert.strictEqual(window.scrollY, 0)
+    }))
+
+  it.effect("inherits data-scroll across a shadow root for links and GET forms", () =>
+    Effect.gen(function*() {
+      const { app } = yield* start("/", {}, "closed")
+      const host = (app.getRootNode() as ShadowRoot).host
+      host.setAttribute("data-scroll", "false")
+      window.scrollTo(0, 300)
+      clickReporting(link(app, "Person 1"), { composed: true })
+      yield* tick
+      assert.strictEqual(window.location.pathname, "/people/1")
+      assert.strictEqual(window.scrollY, 300)
+      assert.isTrue(submitForm(app, "Search"))
+      yield* tick
+      assert.strictEqual(window.scrollY, 300)
     }))
 
   it.effect("restores the scroll position on back and forward between #hash entries", () =>
@@ -1031,18 +1050,6 @@ describe("BrowserRouter", { concurrent: false }, () => {
       expect(document.activeElement).toBe(late)
     }).pipe(Effect.scoped))
 
-  it.effect("repeating the initial hash with scroll disabled stops waiting for its target", () =>
-    Effect.gen(function*() {
-      const { app, router } = yield* start("/people/1#late")
-      const entries = window.history.length
-      window.scrollTo(0, 420)
-      yield* router.navigate("/people/1#late", { scroll: false })
-      renderLate(app)
-      yield* tick
-      assert.strictEqual(window.history.length, entries)
-      assert.strictEqual(window.scrollY, 420)
-    }))
-
   it.effect("leaves a late initial #hash alone once the reader has interacted", () =>
     Effect.gen(function*() {
       window.scrollTo(0, 0)
@@ -1114,7 +1121,7 @@ describe("BrowserRouter", { concurrent: false }, () => {
       expect(window.scrollY).toBe(0)
     }))
 
-  it.effect("a same-page replace with scroll disabled cancels a pending reload restoration", () =>
+  it.effect("a same-page replace with scroll disabled keeps the pending reload restoration", () =>
     Effect.gen(function*() {
       const reload = yield* reloader
       window.history.replaceState(null, "", "/slow")
@@ -1122,11 +1129,10 @@ describe("BrowserRouter", { concurrent: false }, () => {
       window.scrollTo(0, 90)
       const { router } = yield* reload
       yield* router.navigate("/slow?tab=details", { replace: true, scroll: false })
-      window.scrollTo(0, 420)
       yield* TestClock.adjust("1 second")
       yield* tick
       assert.strictEqual(window.location.search, "?tab=details")
-      assert.strictEqual(window.scrollY, 420)
+      assert.strictEqual(window.scrollY, 90)
     }))
 
   it.effect("saves the position of an entry written without a scroll key, and drops a replaced page's pending one", () =>

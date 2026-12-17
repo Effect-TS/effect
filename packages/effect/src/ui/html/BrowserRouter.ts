@@ -611,10 +611,6 @@ const make = (
         if (saved !== undefined) restoreScroll(saved)
         else scrollTo(hash)
       },
-      onCancelScroll: () => {
-        stopPending()
-        dropReloaded()
-      },
       onLeave: () => {
         // An entry outside the routes changes neither the location nor calls the hooks above.
         stopRestoring()
@@ -673,6 +669,18 @@ const make = (
     }
     const parsed = (href: string | undefined) =>
       href !== undefined && Option.isSome(routes.parse(href)) ? href : undefined
+    /** A submit event stops at its shadow root, so continue the lookup at the host. */
+    const scrollOf = (element: Element): boolean | undefined => {
+      while (true) {
+        // A named form control can shadow the form's own methods.
+        const prototype = Object.getPrototypeOf(element) as Element
+        const nearest = prototype.closest.call(element, "[data-scroll=true], [data-scroll=false]")
+        if (nearest !== null) return submit.attribute(nearest, "data-scroll") === "true"
+        const root = prototype.getRootNode.call(element)
+        if (!(root instanceof view.ShadowRoot)) return undefined
+        element = root.host
+      }
+    }
     const follow = (event: Event, element: Element, url: URL | undefined, external: boolean) => {
       if (url === undefined) return
       const href = (!external && parsed(local(url))) ||
@@ -683,13 +691,7 @@ const make = (
           : undefined)
       if (href === undefined) return
       event.preventDefault()
-      // A named form control can shadow the form's own methods.
-      const nearest = (Object.getPrototypeOf(element) as Element).closest.call(
-        element,
-        "[data-scroll=true], [data-scroll=false]"
-      )
-      const requested = nearest === null ? undefined : submit.attribute(nearest, "data-scroll") === "true"
-      Effect.runSync(router.navigate(href, { scroll: requested }))
+      Effect.runSync(router.navigate(href, { scroll: scrollOf(element) }))
     }
     /** The nearest anchor with an `href` on the event's path. */
     const anchorOf = (event: Event): Element | undefined =>

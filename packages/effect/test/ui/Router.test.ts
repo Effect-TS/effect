@@ -1752,14 +1752,7 @@ describe("Router.patchSearch", { concurrent: false }, () => {
   })
 
   it.effect("honors scroll options independently of whether a navigation is quiet", () => {
-    const settled: Array<Router.Settled> = []
-    let cancelled = 0
-    const layer = Router.make({
-      routes: Routes,
-      history: Router.memoryHistory("/"),
-      onSettled: (done) => settled.push(done),
-      onCancelScroll: () => cancelled++
-    })
+    const { layer, settled } = searchSetup("/")
     return run(
       layer,
       Effect.gen(function*() {
@@ -1778,7 +1771,6 @@ describe("Router.patchSearch", { concurrent: false }, () => {
         yield* TestHost.settle
         yield* Router.replace(Routes, Routes.Search({ search: { page: 3 } }), { scroll: false }).effect
         yield* TestHost.settle
-        assert.strictEqual(cancelled, 1)
         // A quiet patch joins a pending push and requests a scroll for both.
         yield* router.navigate("/search?page=2", { scroll: false })
         yield* router.patchSearch(Routes.Search(), { page: 3 }, { scroll: true })
@@ -1788,6 +1780,32 @@ describe("Router.patchSearch", { concurrent: false }, () => {
           [true, true],
           [true, false],
           [false, true]
+        ])
+      })
+    )
+  })
+
+  it.effect("keeps a pending page scroll across in-page updates but drops it on a new page", () => {
+    const { layer, settled } = searchSetup("/")
+    return run(
+      layer,
+      Effect.gen(function*() {
+        const router = yield* Router.Router
+        yield* TestHost.mount(App, Router.props(Routes))
+        yield* TestHost.settle
+        yield* router.navigate("/search")
+        yield* router.navigate("/search?page=2", { scroll: false })
+        yield* TestHost.settle
+        yield* router.navigate("/search?page=3")
+        yield* router.navigate("/search?page=4", { replace: true, scroll: false })
+        yield* TestHost.settle
+        yield* router.navigate("/search?page=5")
+        yield* router.navigate("/", { scroll: false })
+        yield* TestHost.settle
+        assert.deepStrictEqual(settled.slice(1).map(({ location, scroll }) => [location.url, scroll]), [
+          ["/search?page=2", true],
+          ["/search?page=4", true],
+          ["/", false]
         ])
       })
     )
