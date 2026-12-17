@@ -171,6 +171,7 @@ export const written = new WeakMap<globalThis.Node, Map<string, unknown>>()
 const plain = new WeakMap<globalThis.Node, Map<string, unknown>>()
 
 interface Composition {
+  firstInput: boolean
   length: number | undefined
   start: number
   end: number
@@ -195,12 +196,11 @@ const compositionEndedByInput = (
   const length = value.length
   const delta = length - state.length
   state.length = length
-  // The first insertion can lack the flag. Chromium also splits multiline
-  // composition data across inputs that each expose the entire new value.
-  if (
-    isComposing || inputType === "insertCompositionText" ||
-    (state.start === state.end && inputType === "insertText" && delta > 0)
-  ) {
+  // The first input can lack the flag even when it replaces a selection.
+  const first = state.firstInput
+  state.firstInput = false
+  if (isComposing || inputType === "insertCompositionText" || (first && inputType === "insertText")) {
+    // Use the length change because every input in a multiline edit can expose the full value.
     // Forward Delete immediately after the range can also carry the flag.
     if (delta >= 0 || data || caret < state.end) state.end += delta
     // Chromium can lose the range at a leading line break or a single
@@ -279,6 +279,7 @@ export const makeHost = (
   const startComposition = (node: globalThis.Node, before?: FieldState) => {
     remember(node, before)
     composing.set(node, {
+      firstInput: true,
       length: before?.value.length,
       start: before?.start ?? 0,
       end: before?.end ?? 0

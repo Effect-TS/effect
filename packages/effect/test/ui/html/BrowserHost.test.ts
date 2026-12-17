@@ -1078,18 +1078,19 @@ describe("BrowserHost", { concurrent: false }, () => {
           }))
       }
 
-      it.effect("keeps the caret during composition across an input without the composing flag", () =>
-        Effect.gen(function*() {
-          const field = (yield* mountFields).field("Fixed")
-          field.focus()
-          field.setSelectionRange(0, 0)
-          field.dispatchEvent(
-            new CompositionEvent("compositionstart", { bubbles: true })
-          )
-          edit(field, "e123456", 1)
-          yield* tick
-          assert.deepStrictEqual(selection(field), ["e123456", 1, 1])
-        }))
+      for (const [end, value] of [[0, "e123456"], [3, "e456"]] as const) {
+        it.effect(`keeps the caret on an unflagged first composition input with selection [0, ${end}]`, () =>
+          Effect.gen(function*() {
+            const field = (yield* mountFields).field("Fixed")
+            startComposition(field, 0, end)
+            edit(field, value, 1)
+            yield* tick
+            assert.deepStrictEqual(selection(field), [value, 1, 1])
+            field.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }))
+            yield* tick
+            assert.deepStrictEqual(selection(field), ["123456", 0, end])
+          }))
+      }
 
       it.effect("a rejected composition puts back the selection it started from after compositionend", () =>
         Effect.gen(function*() {
