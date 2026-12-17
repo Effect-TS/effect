@@ -2438,6 +2438,9 @@ describe("Router.prefetch", { concurrent: false }, () => {
     const load = ({ id }: { readonly id: number }) =>
       Effect.suspend(() => {
         fetches.push(id)
+        // Resolve concurrent requests from separate roots with the same response.
+        const current = pending.get(id)
+        if (current !== undefined && !Deferred.isDoneUnsafe(current)) return Deferred.await(current)
         const gate = Deferred.makeUnsafe<string, string>()
         pending.set(id, gate)
         return Deferred.await(gate)
@@ -2691,6 +2694,27 @@ describe("Router.prefetch", { concurrent: false }, () => {
       assert.deepStrictEqual(root.model()?.outcomes, ["ready"])
       assert.deepStrictEqual(root.frames(), ["Home", "missing"])
       assert.deepStrictEqual(root.fetches().map((fetch) => fetch.trigger), ["prefetch", "prefetch"])
+    }).pipe(Effect.provide(layer))
+  })
+
+  it.effect("keeps a prefetched failure until each held root commits", () => {
+    const { mountHeld, layer, pending } = makeHeldApp(0)
+    return Effect.gen(function*() {
+      const router = yield* Router.Router
+      const first = yield* mountHeld
+      const second = yield* mountHeld
+      yield* TestHost.settle
+      yield* router.navigate("/people/1")
+      yield* TestHost.settle
+      yield* Deferred.fail(pending.get(1)!, "missing")
+      yield* TestHost.settle
+      for (const root of [first, second]) {
+        assert.deepStrictEqual(root.model()?.outcomes, ["ready"])
+        assert.deepStrictEqual(root.frames(), ["Home", "missing"])
+        assert.deepStrictEqual(root.fetches().map((fetch) => fetch.trigger), ["prefetch"])
+      }
+      const latest = Option.getOrThrow(yield* Stream.runHead(router.settled))
+      assert.strictEqual(latest.location.seq, router.location().seq)
     }).pipe(Effect.provide(layer))
   })
 

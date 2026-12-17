@@ -48,6 +48,7 @@ export interface Instance {
  * @internal
  */
 export interface Runtime {
+  readonly handle: services.RootHandle
   readonly now: () => number
   readonly report: (
     problem: { readonly _tag: string; readonly message: string }
@@ -154,6 +155,7 @@ export const declare = (
     return { check, wait }
   }
   const unregister = register({
+    root: runtime.handle,
     routes: () => declared.declaration.routes,
     run: (route, navigation) => {
       if (!live()) return undefined
@@ -422,7 +424,6 @@ const checkPrefetch = (
   pages: ReadonlyArray<WalkedPage>,
   since: Since
 ) => {
-  // Another root can settle the navigation after this one detached.
   const root = runtime.root()
   if (root === undefined || runtime.lastFailedBuild() > since.build) return
   const fresh = new Map<string, Array<Instance>>()

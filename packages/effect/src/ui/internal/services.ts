@@ -181,8 +181,9 @@ export interface PageState {
   readonly reported: unknown
 }
 
-/** Cleared when the navigation settles or is dropped, including for walks still loading. @internal */
+/** One root's walks for a navigation, including pages still loading. @internal */
 export interface PrefetchNavigation {
+  readonly checks: Array<PrefetchCheck>
   /** Prevent eviction during the walk and, if delivered, through settlement. */
   keepAlive: boolean
   /** Reusable while the entries of this walk are still available. */
@@ -196,6 +197,7 @@ export interface PrefetchNavigation {
  * @internal
  */
 export interface Declarer {
+  readonly root: RootHandle
   /** The union the declaration's map covers. It follows the latest `subscriptions` run. */
   readonly routes: () => Route.AnyUnion
   /**
@@ -220,8 +222,8 @@ export interface Declarer {
 
 /**
  * The check after a navigation that ran a declaration. The Router calls
- * exactly one of the two: `settled` when the navigation settles, `dropped`
- * when the navigation is superseded, the last root detaches or the Router
+ * exactly one of the two: `settled` when the root commits, `dropped`
+ * when the navigation is superseded, the root detaches or the Router
  * closes. Either ends the watch recording the check holds open.
  *
  * @internal

@@ -125,6 +125,7 @@ export const make = (hooks: services.RootHooks, root: Root): Routed => {
   let walk: prefetchWalk.Runtime | undefined
   const runtime = (): prefetchWalk.Runtime =>
     walk ??= {
+      handle,
       now: () => Context.get(ctx, Clock.Clock).currentTimeMillisUnsafe(),
       report: (problem) => queryCore.report(ctx, problem),
       cache: (envCtx) => queryCore.loaded!.run.cacheIn(instance!.tree, envCtx),
