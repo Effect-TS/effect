@@ -872,9 +872,12 @@ describe("Dialog in a document", { concurrent: false }, () => {
       button.append(document.createElement("output"))
       const host = document.createElement("div")
       yield* Effect.acquireRelease(
-        Effect.sync(() => document.body.append(svg, popover, host)),
+        Effect.sync(() => document.body.append(svg, host)),
         () => Effect.sync(() => [svg, popover, host, late, inspector].forEach((node) => node.remove()))
       )
+      host.tabIndex = -1
+      host.focus()
+      host.addEventListener("blur", () => document.body.append(popover), { once: true })
       const { app } = yield* mountPage({})
       assert.strictEqual(svg.getAttribute("aria-hidden"), "true")
       svg.focus()

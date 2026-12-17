@@ -83,6 +83,16 @@ const shadow = mode === null ? undefined : root.attachShadow({
 })
 Object.assign(globalThis, { shadow })
 
+if (search.has("blur")) {
+  const trigger = document.body.appendChild(document.createElement("button"))
+  trigger.focus()
+  trigger.addEventListener("blur", () => {
+    const button = document.createElement("button")
+    button.textContent = "Added on blur"
+    document.body.append(button, document.createElement("iframe"))
+  }, { once: true })
+}
+
 BrowserHost.mount(
   Page,
   {},

@@ -238,22 +238,37 @@ await run("dialog", async ({ browser, expect, failures, url }) => {
     expect(await frame.evaluate((frame) => frame.inert), "A frame leaving the " + kind + " is blocked again", false)
   }
 
-  // A background iframe in a separate shadow tree sends neither presses
-  // nor keystrokes to the parent. Place it directly over the modal input.
+  // Blurring the trigger can synchronously insert siblings of the app.
+  const session = await page.context().newCDPSession(page)
+  const exposed = async () => {
+    const { nodes } = await session.send("Accessibility.getFullAXTree")
+    return nodes.some((node) => !node.ignored && node.name?.value === "Added on blur")
+  }
+  for (const kind of ["dialog", "drawer"]) {
+    await opened("?" + kind + "&blur")
+    expect(!await exposed(), "A button added on blur stays hidden during a modal " + kind, true)
+    await page.keyboard.press("Escape")
+    expect(await closes() && await exposed(), "The button is exposed after closing the " + kind, false)
+  }
+  await session.detach()
+
+  // A background iframe sends neither presses nor keystrokes to the parent.
+  // Place it directly over the modal input.
   const touch = await browser.newPage({ hasTouch: true })
   for (const kind of ["dialog", "drawer"]) {
-    for (const [mode, target] of [["open", page], ["closed", page], ["closed", touch]]) {
-      const field = await opened("?" + kind, target)
+    for (const [mode, target] of [["open", page], ["closed", page], ["closed", touch], ["blur", touch]]) {
+      const field = await opened("?" + kind + (mode === "blur" ? "&blur" : ""), target)
       const [x, y] = await field.evaluate(async (field, mode) => {
-        const host = document.body.appendChild(document.createElement("div"))
-        const root = host.attachShadow({ mode })
-        const frame = document.createElement("iframe")
+        const frame = mode === "blur" ? document.querySelector("iframe") : document.createElement("iframe")
+        const loaded = new Promise((resolve) => (frame.onload = resolve))
         frame.popover = "manual"
         frame.srcdoc = "<input style='position:fixed;inset:0;width:100%;height:100%'>"
         const { left, top } = field.getBoundingClientRect()
         frame.style.cssText = "margin:0;padding:0;border:0;width:100px;height:20px;left:" + left + "px;top:" + top + "px"
-        const loaded = new Promise((resolve) => (frame.onload = resolve))
-        root.append(frame)
+        if (mode !== "blur") {
+          const host = document.body.appendChild(document.createElement("div"))
+          host.attachShadow({ mode }).append(frame)
+        }
         await loaded
         globalThis.presses = []
         for (const type of ["pointerdown", "click"]) {
@@ -270,7 +285,8 @@ await run("dialog", async ({ browser, expect, failures, url }) => {
       const closed = await closes(target)
       expect(
         typed.value === "abc" && typed.presses.length === 0 && closed,
-        "A modal " + kind + " blocks an iframe in an unrelated " + mode + " shadow root",
+        "A modal " + kind + " blocks an iframe " +
+          (mode === "blur" ? "added on blur" : "in an unrelated " + mode + " shadow root"),
         { ...typed, closed, touch: target === touch }
       )
       await press()

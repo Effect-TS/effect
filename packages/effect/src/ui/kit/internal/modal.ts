@@ -144,6 +144,14 @@ const hide = (
       if (!keep.has(host) && blocks(host)) next.set(host, "inert")
       else hosts.delete(host)
     }
+    // Observe before blur handlers can add content outside the popup.
+    roots.forEach((root) =>
+      observer.observe(root, {
+        childList: true,
+        subtree: true,
+        attributeFilter: ["role", "aria-live"]
+      })
+    )
     for (const [element, mark] of marks) {
       if (next.get(element) !== mark[0]) unmark(element, mark)
     }
@@ -178,13 +186,6 @@ const hide = (
         visibility.observe(element, { attributeFilter: [name] })
       }
     }
-    roots.forEach((root) =>
-      observer.observe(root, {
-        childList: true,
-        subtree: true,
-        attributeFilter: ["role", "aria-live"]
-      })
-    )
   }
   // Only a change beside a kept path, a marked element moving, or a change
   // to live regions or frames can change the marks.
