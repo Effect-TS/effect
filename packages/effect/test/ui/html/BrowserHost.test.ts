@@ -961,6 +961,30 @@ describe("BrowserHost", { concurrent: false }, () => {
           }))
       }
 
+      for (
+        const [replacement, text, inputType, events] of [
+          ["multiline text", "a\nb", "insertText", ["a", null, "b"]],
+          ["identical text", "ka", "insertText", ["ka"]],
+          ["insertHTML", "abc", "", [null]]
+        ] as const
+      ) {
+        it.effect(`a controlled textarea accepts model updates after replacing composing text with ${replacement}`, () =>
+          Effect.gen(function*() {
+            const { field, input, root } = yield* mountComposingField("textarea", "fixed")
+            field.setSelectionRange(1, 1)
+            field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }))
+            input("fkaixed", { isComposing: true, inputType: "insertCompositionText", data: "ka" }, 3)
+            yield* tick
+            field.setSelectionRange(1, 3)
+            // Chromium exposes the final value on every input, even when it splits the data.
+            for (const data of events) input(`f${text}ixed`, { inputType, data }, 1 + text.length)
+            yield* tick
+            root.send("new")
+            yield* tick
+            assert.strictEqual(field.value, "new")
+          }))
+      }
+
       it.effect("a rejected composition puts back the selection it started from after compositionend", () =>
         Effect.gen(function*() {
           const field = (yield* mountFields).field("Fixed")

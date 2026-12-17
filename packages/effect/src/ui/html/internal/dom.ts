@@ -6,7 +6,7 @@ import * as documentHead from "./documentHead.ts"
 import { attributeName, isCustomTag } from "./elements.ts"
 import * as modalHolds from "./modals.ts"
 import { bubblingEvents, ownEvents } from "./ownEvents.ts"
-import { type FieldState, fieldStateOf, isComposingKey, noteKey, offsetIn, payloadOf } from "./payload.ts"
+import { commonPrefix, type FieldState, fieldStateOf, isComposingKey, noteKey, offsetIn, payloadOf } from "./payload.ts"
 import { pointerTypeOf } from "./pointer.ts"
 import * as submit from "./submit.ts"
 import * as url from "./url.ts"
@@ -171,7 +171,7 @@ export const written = new WeakMap<globalThis.Node, Map<string, unknown>>()
 const plain = new WeakMap<globalThis.Node, Map<string, unknown>>()
 
 interface Composition {
-  valueLength: number | undefined
+  value: string | undefined
   start: number | undefined
   size: number
   reset?: Event
@@ -183,14 +183,12 @@ interface Composition {
 const updateComposition = (state: Composition, target: Node, event: InputEvent) => {
   const { data, inputType, isComposing } = event
   // Without compositionstart we only have the input flag to go by.
-  const before = state.valueLength
+  const before = state.value
   if (before === undefined) return !isComposing
   const { value } = target as HTMLInputElement
-  state.valueLength = value.length
-  const delta = value.length - before
+  state.value = value
+  const delta = value.length - before.length
   const composing = isComposing || inputType?.includes("Composition")
-  // Chromium also labels Delete after the composition as insertCompositionText
-  // with null data. Map that deletion through the range like any other edit.
   if (composing && (data || delta >= 0)) {
     state.size = data ? data.length : state.size + delta
     return false
@@ -198,26 +196,32 @@ const updateComposition = (state: Composition, target: Node, event: InputEvent) 
   // The native search cancel button sends a plain input event.
   if (!composing && (value === "" || inputType === "historyUndo" || inputType === "historyRedo")) return true
   const caret = fieldStateOf(target)?.start
-  // A textarea can report a line break as insertText with null data.
-  const lineBreak = inputType === "insertLineBreak" ||
-    (inputType === "insertText" && !data && caret !== undefined && value[caret - 1] === "\n")
-  const inserted = lineBreak ? 1 : inputType?.startsWith("delete") ? 0 : data?.length ?? 0
-  if (inserted < delta) return false
+  const inserted = inputType?.startsWith("delete") ? 0 : data?.length ?? 0
   if (state.start === undefined || caret === undefined) {
     // Email has no selection offsets. Repeated letters can make the edit
     // location unknowable. Only protect text guaranteed to survive the edit.
+    if (inserted < delta) return false
     state.size = Math.max(0, state.size + delta - inserted)
     return !composing && state.size === 0
   }
+  // The caret anchors the unchanged suffix. Chromium can split a multiline
+  // insertion across events or omit data entirely. Use the unchanged prefix,
+  // bounded by the reported insertion in case it repeats the replaced text.
+  const end = caret - delta
+  const start = commonPrefix(before, value, Math.min(end, caret - inserted))
+  // With null data, a composing edit can still insert text. A forward
+  // Delete beside the composition is also flagged but inserts nothing.
+  if (composing && start < caret) {
+    state.size = Math.max(0, state.size + delta)
+    return false
+  }
   // A replacement deletes first, then inserts. An endpoint inside the
   // deletion collapses to its start and stays before the inserted text.
-  const start = caret - inserted
-  const end = caret - delta
-  // Chromium drops the composition if none of it remains after the break.
-  if (lineBreak && end >= state.start + state.size) return true
   const move = (offset: number) => offset <= start ? offset : offset <= end ? start : offset + delta
-  const next = move(state.start)
-  state.size = move(state.start + state.size) - next
+  // Only the text after the last inserted line break can remain composing.
+  const lineBreak = value.slice(start, caret).lastIndexOf("\n")
+  const next = lineBreak < 0 ? move(state.start) : Math.max(move(state.start), start + lineBreak + 1)
+  state.size = Math.max(0, move(state.start + state.size) - next)
   state.start = next
   return !composing && state.size === 0
 }
@@ -251,7 +255,7 @@ export const makeHost = (
     const before = explicit ? fieldStateOf(node) : undefined
     remember(node, before)
     composing.set(node, {
-      valueLength: explicit ? (node as HTMLInputElement).value?.length : undefined,
+      value: explicit ? (node as HTMLInputElement).value : undefined,
       start: before?.start,
       size: before ? before.end - before.start : 0
     })

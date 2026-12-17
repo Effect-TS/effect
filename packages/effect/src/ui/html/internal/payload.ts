@@ -327,16 +327,21 @@ export const fieldStateOf = (
   }
 }
 
+export const commonPrefix = (current: string, next: string, max: number): number => {
+  let prefix = 0
+  while (
+    prefix < max && current.charCodeAt(prefix) === next.charCodeAt(prefix)
+  ) prefix++
+  return prefix
+}
+
 export const offsetIn = (
   current: string,
   next: string,
   offset: number
 ): number => {
   const max = Math.min(current.length, next.length)
-  let prefix = 0
-  while (
-    prefix < max && current.charCodeAt(prefix) === next.charCodeAt(prefix)
-  ) prefix++
+  const prefix = commonPrefix(current, next, max)
   if (offset <= prefix) return offset
   let suffix = 0
   while (
