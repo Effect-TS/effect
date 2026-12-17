@@ -21,7 +21,6 @@ import type * as Record from "../Record.ts"
 import type { Scope } from "../Scope.ts"
 import * as Stream from "../Stream.ts"
 import type * as Tracer from "../Tracer.ts"
-import type * as Types from "../Types.ts"
 import * as Rpc from "./Rpc.ts"
 import type { RequestId } from "./RpcMessage.ts"
 import type * as RpcMiddleware from "./RpcMiddleware.ts"
@@ -218,18 +217,8 @@ export type HandlerFrom<Rpc extends Rpc.Any, Tag extends Rpc["_tag"]> = Extract<
  * @since 4.0.0
  */
 export type HandlersServices<Rpcs extends Rpc.Any, Handlers> = keyof Handlers extends infer K ?
-  Types.IsUnion<K> extends false ? K extends keyof Handlers & string ? HandlerServices<Rpcs, K, Handlers[K]> : never
-  : K extends keyof Handlers & string ? HandlerServicesByTag<Rpcs, K, Handlers[K]>
-  : never :
+  K extends keyof Handlers & string ? HandlerServices<Rpcs, K, Handlers[K]> : never :
   never
-
-// Selects the handler's RPC once, so the checks in `HandlerServices` only test
-// that RPC instead of every RPC in the group. A single handler skips the
-// selection, so its services stay interchangeable with `HandlerServices`. The
-// fallback keeps the original calculation for generic groups.
-type HandlerServicesByTag<Rpcs extends Rpc.Any, K extends string, Handler> = Rpc.ExtractTag<Rpcs, K> extends
-  infer Current extends Rpc.Any ? HandlerServices<Current, K, Handler>
-  : HandlerServices<Rpcs, K, Handler>
 
 /**
  * Computes the services required by a single RPC handler, excluding services
@@ -239,8 +228,17 @@ type HandlerServicesByTag<Rpcs extends Rpc.Any, K extends string, Handler> = Rpc
  * @category utility types
  * @since 4.0.0
  */
-export type HandlerServices<Rpcs extends Rpc.Any, K extends Rpcs["_tag"], Handler> = true extends
-  Rpc.IsStream<Rpcs, K> ? Handler extends (...args: any) =>
+export type HandlerServices<Rpcs extends Rpc.Any, K extends Rpcs["_tag"], Handler> = [Rpcs["_tag"]] extends [K] ?
+  HandlerServicesFor<Rpcs, K, Handler>
+  : Rpc.ExtractTag<Rpcs, K> extends infer Current extends Rpc.Any ? HandlerServicesFor<Current, K, Handler>
+  : HandlerServicesFor<Rpcs, K, Handler>
+
+// Computes the services for an RPC union that is already narrowed to the
+// handler's RPC. `HandlerServices` narrows it first, so the checks below test
+// one RPC instead of every RPC in the group, which keeps `toLayer` linear in the
+// number of handlers.
+type HandlerServicesFor<Rpcs extends Rpc.Any, K extends Rpcs["_tag"], Handler> = true extends Rpc.IsStream<Rpcs, K> ?
+  Handler extends (...args: any) =>
     | Stream.Stream<infer _A, infer _E, infer _R>
     | Rpc.Wrapper<Stream.Stream<infer _A, infer _E, infer _R>>
     | Effect.Effect<
