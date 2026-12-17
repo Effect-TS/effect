@@ -2814,10 +2814,25 @@ const mcpStdioSerialization = (
       const frames = RpcSerialization.ndjson.makeUnsafe(options)
       const parser = serialization.makeUnsafe(options)
       let selectedProtocol: McpProtocol.ProtocolAdapter | undefined
+      // Answer invalid ids with `-32600` and `id: null` before the shared
+      // JSON-RPC decoder normalizes them.
+      const rejectInvalidRequestId = (message: unknown): boolean => {
+        if (
+          !Predicate.hasProperty(message, "method") || !Predicate.hasProperty(message, "id") ||
+          McpRuntime.isRequestId(message.id)
+        ) {
+          return false
+        }
+        const error = new RpcSerialization.JsonRpcDecodeError()
+        if (options?.onDecodeError === undefined) throw error
+        options.onDecodeError(error)
+        return true
+      }
       return {
         decode: (data) => {
           const decoded: Array<unknown> = []
           for (const frame of frames.decode(data)) {
+            let message: unknown = frame
             if (Array.isArray(frame)) {
               const acceptsBatch = selectedProtocol?.runtime.transport.jsonRpc.acceptsBatches === true
               if (
@@ -2835,11 +2850,16 @@ const mcpStdioSerialization = (
                 })
                 continue
               }
+              const entries = frame.filter((entry) => !rejectInvalidRequestId(entry))
+              if (entries.length === 0) continue
+              message = entries
+            } else if (rejectInvalidRequestId(frame)) {
+              continue
             } else if (isInitializeJsonRpcMessage(frame)) {
               const offered = getJsonRpcProtocolVersion(frame)
               selectedProtocol = McpRuntime.selectStatefulProtocol(protocols, offered)
             }
-            decoded.push(...parser.decode(JSON.stringify(frame)))
+            decoded.push(...parser.decode(JSON.stringify(message)))
           }
           return decoded
         },

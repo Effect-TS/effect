@@ -47,6 +47,14 @@ const protocolVersionClaim = (input: unknown): { readonly present: boolean; read
 }
 
 /**
+ * MCP request ids are strings or integers. Unsafe integers are rejected, since
+ * `JSON.parse` may already have rounded them.
+ *
+ * @internal
+ */
+export const isRequestId = (id: unknown): id is string | number => typeof id === "string" || Number.isSafeInteger(id)
+
+/**
  * @internal
  */
 export const hasRequestProtocolVersion = (input: unknown): boolean =>
@@ -343,15 +351,14 @@ export const make = Effect.fnUntraced(function*(
     const metadata = asRecord(asRecord(inputRecord?.params)?._meta)
     const claim = protocolVersionClaim(metadata)
     const id = inputRecord?.id
-    const isInitialize = inputRecord?.jsonrpc === "2.0" && inputRecord.method === "initialize" &&
-      (typeof id === "string" || typeof id === "number")
+    const isInitialize = inputRecord?.jsonrpc === "2.0" && inputRecord.method === "initialize" && isRequestId(id)
     const isCancellationNotification = inputRecord?.jsonrpc === "2.0" &&
       inputRecord.method === "notifications/cancelled" && id === undefined
     const isStatelessRequest = claim.present || ((!isInitialize || stateful === undefined) &&
       statelessProtocol !== undefined &&
       (protocolVersion === statelessProtocol.protocolVersion ||
         (stateful === undefined && inputRecord?.jsonrpc === "2.0" &&
-          typeof inputRecord.method === "string" && (typeof id === "string" || typeof id === "number"))))
+          typeof inputRecord.method === "string" && isRequestId(id))))
     if (isStatelessRequest) {
       if (protocolVersion === undefined) {
         return headerMismatch("MCP-Protocol-Version header is required")
@@ -561,9 +568,9 @@ export const make = Effect.fnUntraced(function*(
             )
           }
           const hasId = Predicate.hasProperty(input, "id")
-          const id = hasId && (typeof input.id === "string" || typeof input.id === "number") ? input.id : null
+          const id = hasId && isRequestId(input.id) ? input.id : null
           const isJsonRpc = Predicate.hasProperty(input, "jsonrpc") && input.jsonrpc === "2.0"
-          const hasValidRequestId = !hasId || typeof input.id === "string" || typeof input.id === "number"
+          const hasValidRequestId = !hasId || id !== null
           const isRequest = isJsonRpc && hasValidRequestId &&
             Predicate.hasProperty(input, "method") && typeof input.method === "string"
           const hasValidResponseId = hasId &&

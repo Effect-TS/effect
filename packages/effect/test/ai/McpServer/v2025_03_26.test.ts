@@ -63,6 +63,24 @@ it.layer(testLayer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
         ])
       }))
 
+    it.effect("rejects batch entries with invalid ids and answers the rest over stdio", () =>
+      Effect.gen(function*() {
+        const fixture = yield* makeMcpStdioHarness(protocol)
+        yield* fixture.initialize()
+        yield* fixture.takeFrame
+        yield* fixture.sendRaw([
+          { jsonrpc: "2.0", id: null, method: "ping" },
+          { jsonrpc: "2.0", id: 3, method: "ping" }
+        ])
+
+        assert.deepStrictEqual(yield* fixture.takeFrame, {
+          jsonrpc: "2.0",
+          id: null,
+          error: { code: McpSchema.INVALID_REQUEST_ERROR_CODE, message: "Invalid Request" }
+        })
+        assert.deepStrictEqual(yield* fixture.takeFrame, [{ jsonrpc: "2.0", id: 3, result: {} }])
+      }))
+
     it.effect("SERVER rejects initialize as part of a JSON-RPC batch", () =>
       Effect.gen(function*() {
         const test = yield* McpConformance
