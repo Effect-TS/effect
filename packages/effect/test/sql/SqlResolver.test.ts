@@ -24,6 +24,27 @@ describe("SqlResolver", () => {
         assert.strictEqual(error._tag, "SchemaError")
         assert.strictEqual(executions, 0)
       }))
+
+    it.effect("completes valid requests when another grouped request fails encoding", () =>
+      Effect.gen(function*() {
+        const resolver = SqlResolver.grouped({
+          Request: Schema.DateFromString,
+          RequestGroupKey: (date) => date.toISOString(),
+          Result: Schema.String,
+          ResultGroupKey: (value) => value,
+          execute: Effect.succeed
+        })
+        const execute = SqlResolver.request(resolver)
+        const isoDate = "2026-01-01T00:00:00.000Z"
+
+        const [error, valid] = yield* Effect.all([
+          Effect.flip(execute(new Date(NaN))),
+          Effect.exit(execute(new Date(isoDate)))
+        ], { concurrency: "unbounded" })
+
+        assert.strictEqual(error._tag, "SchemaError")
+        assert.deepStrictEqual(valid, Exit.succeed([isoDate]))
+      }))
   })
 
   describe("findById", () => {
