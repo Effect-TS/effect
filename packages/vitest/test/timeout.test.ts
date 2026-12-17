@@ -176,6 +176,42 @@ for (
   })
 }
 
+describe("parallel beforeEach cleanups failing at different times", { concurrent: false }, () => {
+  const events: Array<string> = []
+  const errors: Array<TestError> = []
+
+  beforeAll(() => vi.setConfig({ sequence: { hooks: "parallel" } }))
+  afterAll(() => vi.resetConfig())
+
+  describe("hooks", () => {
+    beforeEach(() => Effect.addFinalizer(() => Effect.die(new Error("first cleanup failed"))))
+    // Vitest stops awaiting the cleanups once the first one fails.
+    beforeEach(() =>
+      Effect.addFinalizer(() =>
+        Effect.sleep(40).pipe(
+          Effect.andThen(Effect.sync(() => events.push("second cleanup:end"))),
+          Effect.andThen(Effect.die(new Error("second cleanup failed")))
+        )
+      )
+    )
+
+    it.fails("fails in both cleanups", ({ onTestFailed }) => {
+      onTestFailed(({ task }) => {
+        errors.push(...task.result?.errors ?? [])
+      })
+    })
+  })
+
+  it("reports both defects before starting the next test", () => {
+    events.push("next:start")
+    assert.deepStrictEqual(events, ["second cleanup:end", "next:start"])
+    assert.deepStrictEqual(errors.map((error) => error.message).sort(), [
+      "first cleanup failed",
+      "second cleanup failed"
+    ])
+  })
+})
+
 describe("beforeEach teardown timeout finalizers", { concurrent: false }, () => {
   const events: Array<string> = []
 
@@ -195,37 +231,41 @@ describe("beforeEach teardown timeout finalizers", { concurrent: false }, () => 
 // records some failures only once the suite has run. So the hooks run in a
 // suite whose result records its failures without failing, and a following
 // test checks them.
+const recordSuiteFailures = (errors: Array<TestError>) =>
+  // Runs before the suite's hooks. The suite is the third argument; Vitest
+  // requires the second to be destructured.
+  // oxlint-disable-next-line no-empty-pattern
+  aroundAll((runSuite, {}, suite) => {
+    const result = suite.result!
+    let state = result.state
+    Object.defineProperties(result, {
+      state: {
+        get: () => state,
+        set: (value) => {
+          if (value !== "fail") state = value
+        },
+        enumerable: true
+      },
+      // Kept out of the result Vitest sends to the reporter.
+      errors: { get: () => errors, set: () => {} }
+    })
+    return runSuite()
+  })
+
+const assertFailures = (errors: Array<TestError>, messages: Array<string>) =>
+  assert.deepStrictEqual(errors.map((error) => messages.find((message) => error.message.includes(message))), messages)
+
 const describeBeforeAllFailure = (name: string, messages: Array<string>, hooks: () => void) => {
   const errors: Array<TestError> = []
   describe(name, () => {
-    // Runs before the hooks. The suite is the third argument; Vitest requires
-    // the second to be destructured.
-    // oxlint-disable-next-line no-empty-pattern
-    aroundAll((runSuite, {}, suite) => {
-      const result = suite.result!
-      let state = result.state
-      Object.defineProperties(result, {
-        state: {
-          get: () => state,
-          set: (value) => {
-            if (value !== "fail") state = value
-          },
-          enumerable: true
-        },
-        // Kept out of the result Vitest sends to the reporter.
-        errors: { get: () => errors, set: () => {} }
-      })
-      return runSuite()
-    })
+    recordSuiteFailures(errors)
 
     hooks()
 
     it("runs after the hooks", () => {})
   })
 
-  it(`reports the failures of the ${name}`, () => {
-    assert.deepStrictEqual(errors.map((error) => messages.find((message) => error.message.includes(message))), messages)
-  })
+  it(`reports the failures of the ${name}`, () => assertFailures(errors, messages))
 }
 
 describe("beforeAll failure finalizers", { concurrent: false }, () => {
@@ -238,6 +278,10 @@ describe("beforeAll failure finalizers", { concurrent: false }, () => {
   describeBeforeAllFailure("hook whose release dies, after another hook", ["release failed"], () => {
     beforeAll(() => resource(events, "before release defect"))
     beforeAll(() => Effect.addFinalizer(() => Effect.die(new Error("release failed"))))
+  })
+
+  describeBeforeAllFailure("hook whose release interrupts", ["interrupted"], () => {
+    beforeAll(() => Effect.addFinalizer(() => Effect.interrupt))
   })
 
   describeBeforeAllFailure("hook timing out while a finalizer dies, after another hook", [
@@ -280,6 +324,15 @@ describe("beforeAll failure finalizers", { concurrent: false }, () => {
     )
   })
 
+  describeBeforeAllFailure("hook timing out, followed by a throwing afterAll", ["timed out", "afterAll failed"], () => {
+    // Vitest skips the cleanups of the beforeAll hooks once an afterAll throws.
+    afterAll(() => {
+      throw new Error("afterAll failed")
+    })
+    // The hook's timeout also bounds the release.
+    beforeAll(() => resource(events, "skipped cleanup").pipe(Effect.andThen(Effect.never)), 400)
+  })
+
   it("awaits the finalizers before starting the next test", () => {
     events.push("next:start")
     assert.deepStrictEqual(events, [
@@ -298,6 +351,9 @@ describe("beforeAll failure finalizers", { concurrent: false }, () => {
       "dropped:acquired",
       "dropped:release:start",
       "dropped:release:end",
+      "skipped cleanup:acquired",
+      "skipped cleanup:release:start",
+      "skipped cleanup:release:end",
       "next:start"
     ])
   })
@@ -469,6 +525,36 @@ describe("it.layer release dying after its timeout", { concurrent: false }, () =
       it.effect.fails("times out releasing the layer", () => Effect.void)
     })
   })
+})
+
+describe("it.layer release interrupting", { concurrent: false }, () => {
+  describeBeforeAllFailure("block", ["interrupted"], () => {
+    it.layer(Layer.effectDiscard(Effect.addFinalizer(() => Effect.interrupt)))((it) => {
+      it.effect("uses the layer", () => Effect.void)
+    })
+  })
+})
+
+describe("it.layer acquisition failing after its timeout", { concurrent: false }, () => {
+  const errors: Array<TestError> = []
+
+  it.layer(
+    Layer.effectDiscard(
+      Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 150))).pipe(
+        Effect.andThen(Effect.die(new Error("late acquisition failed")))
+      )
+    ),
+    { timeout: 100 }
+  )("block", (it) => {
+    recordSuiteFailures(errors)
+    // Delays the release until the acquisition has failed.
+    afterAll(() => new Promise((resolve) => setTimeout(resolve, 200)))
+
+    it.effect("is skipped", () => Effect.void)
+  })
+
+  it("reports the timeout and the acquisition defect", () =>
+    assertFailures(errors, ["timed out", "late acquisition failed"]))
 })
 
 describe("it.layer parent acquisition timeout", () => {
