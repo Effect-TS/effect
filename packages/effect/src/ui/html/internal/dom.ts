@@ -206,7 +206,7 @@ const updateComposition = (state: Composition, target: Node, event: InputEvent, 
   const end = caret - delta
   const start = inputType?.startsWith("delete")
     ? caret
-    : before?.start ?? (data ? Math.min(end, caret - data.length) : undefined)
+    : before?.start ?? (data != null ? Math.min(end, caret - data.length) : undefined)
   if (start === undefined) {
     // With no insertion data (e.g. insertHTML), matching text is no evidence
     // it survived. Only the suffix beyond the edit is known to remain.

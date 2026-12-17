@@ -867,11 +867,12 @@ describe("BrowserHost", { concurrent: false }, () => {
         const input = (value: string, options?: InputEventInit, caret?: number) => {
           field.value = value
           if (caret !== undefined) field.setSelectionRange(caret, caret)
-          field.dispatchEvent(
-            options === undefined
-              ? new Event("input", { bubbles: true })
-              : new InputEvent("input", { bubbles: true, ...options })
-          )
+          const event = options === undefined
+            ? new Event("input", { bubbles: true })
+            : new InputEvent("input", { bubbles: true, ...options })
+          // happy-dom turns null input data into an empty string, which represents an empty replacement.
+          if (options?.data === null) Object.defineProperty(event, "data", { value: null })
+          field.dispatchEvent(event)
         }
         field.focus()
         return { root, field, input }
@@ -924,6 +925,29 @@ describe("BrowserHost", { concurrent: false }, () => {
       }
 
       for (const kind of ["text", "textarea"] as const) {
+        it.effect(`a ${kind} field defers model updates until empty replacements remove all composing text`, () =>
+          Effect.gen(function*() {
+            const { field, input, root } = yield* mountComposingField(kind, "fixed")
+            field.setSelectionRange(1, 1)
+            field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }))
+            input("fkaixed", { isComposing: true, inputType: "insertCompositionText", data: "ka" }, 3)
+            yield* tick
+            // Chromium's execCommand("insertText", false, "") skips beforeinput.
+            const remove = { inputType: "insertText", data: "" }
+            field.setSelectionRange(2, 3)
+            input("fkixed", remove, 2)
+            yield* tick
+            root.send("pending")
+            yield* tick
+            assert.deepStrictEqual([field.value, field.selectionStart, field.selectionEnd], ["fkixed", 2, 2])
+            field.setSelectionRange(1, 2)
+            input("fixed", remove, 1)
+            yield* tick
+            root.send("new")
+            yield* tick
+            assert.strictEqual(field.value, "new")
+          }))
+
         it.effect(`a controlled ${kind} keeps the composition through forward deletes until Cut`, () =>
           Effect.gen(function*() {
             const { field, input, root } = yield* mountComposingField(kind, "fixed")
