@@ -1611,6 +1611,17 @@ describe("Dialog in a document", { concurrent: false }, () => {
       assert.strictEqual(document.activeElement?.id, "b-field")
     }))
 
+  it.effect("disposing an open dialog leaves focus where the next view puts it", () =>
+    Effect.gen(function*() {
+      const page = yield* container
+      page.appendChild(document.createElement("button")).focus()
+      yield* Effect.scoped(mountPage({}))
+      const next = page.appendChild(document.createElement("input"))
+      next.focus()
+      yield* tick
+      assert.strictEqual(document.activeElement, next)
+    }))
+
   it.effect("a dialog unmounted while open gives focus back, though its parent dialog took focus as it went", () =>
     Effect.gen(function*() {
       yield* Effect.scoped(Effect.gen(function*() {
