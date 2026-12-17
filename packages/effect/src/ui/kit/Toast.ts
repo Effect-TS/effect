@@ -119,8 +119,9 @@
  * each timer resumes with the time it had left.
  *
  * Adding or replacing a toast, setting its `timeout` or making it eligible
- * to time out starts a full countdown. If timers are paused, the countdown
- * starts when they resume. Other updates leave the countdown unchanged.
+ * to time out starts a full countdown. Setting `timeout: undefined` restores
+ * the provider's timeout. If timers are paused, the new countdown starts
+ * when they resume. Other updates leave the countdown unchanged.
  *
  * **Layering**
  *
@@ -1025,14 +1026,13 @@ export const ToastProvider = Html.component({
         : replace($.model, entry)
       return $.evolve({ toasts }).run(...resetTimer($, entry))
     },
-    // A running timer goes on, unless the update sets a timeout. One starts
-    // when the update makes the toast timed, as when a loading toast gets
-    // its result.
+    // An omitted timeout preserves the countdown. An explicit undefined
+    // clears the override and resets the timer to the provider's timeout.
     RequestedUpdate: ($, { _tag, id, ...changes }) => {
       const entry = shown($.model, id)
       if (entry === undefined) return $.model
       const next: Entry = { ...entry, ...changes }
-      if (timed(entry, $.props) && timed(next, $.props) && changes.timeout === undefined) {
+      if (!("timeout" in changes) && timed(entry, $.props) && timed(next, $.props)) {
         return $.evolve({ toasts: replace($.model, next) })
       }
       return $.evolve({ toasts: replace($.model, { ...next, timer: null }) }).run(...resetTimer($, next))

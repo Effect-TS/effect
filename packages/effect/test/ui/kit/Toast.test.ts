@@ -13,7 +13,7 @@ import { holdExits, popovers, resizeObservers, retarget, tick } from "./utils/do
 const PosterMessage = UiSchema.TaggedEnum({
   ClickedPost: {},
   ClickedDrop: {},
-  ClickedExtend: {},
+  ClickedSetTimeout: { timeout: Schema.UndefinedOr(Schema.Number) },
   CompletedUpload: {}
 })
 
@@ -41,7 +41,8 @@ const Poster = Html.component({
           id: "t1",
           type: "success"
         }),
-      ClickedExtend: ($) => $.send(ToastProvider, { _tag: "RequestedUpdate", id: "t" + $.model, timeout: 1500 }),
+      ClickedSetTimeout: ($, { timeout }) =>
+        $.send(ToastProvider, { _tag: "RequestedUpdate", id: "t" + $.model, timeout }),
       ClickedDrop: ($) => $.send(ToastProvider, { _tag: "RequestedClose", id: "t" + $.model })
     },
     view: (h) =>
@@ -53,8 +54,10 @@ const Poster = Html.component({
           PosterMessage.CompletedUpload()
         )
           .children("Complete"),
-        h.button.attr("id", "extend").on("click", PosterMessage.ClickedExtend())
+        h.button.attr("id", "extend").on("click", PosterMessage.ClickedSetTimeout({ timeout: 1500 }))
           .children("Extend"),
+        h.button.attr("id", "clear").on("click", PosterMessage.ClickedSetTimeout({ timeout: undefined }))
+          .children("Clear timeout override"),
         h.button.attr("id", "drop").on("click", PosterMessage.ClickedDrop())
           .children("Drop")
       )
@@ -246,6 +249,27 @@ describe("ToastProvider", { concurrent: false }, () => {
       assert.strictEqual(dismissed(), "t1")
       yield* wait(1)
       assert.strictEqual(dismissed(), "t2")
+    }).pipe(Effect.provide(TestHost.layer())))
+
+  it.effect("clearing a timeout override while paused starts the full provider timeout on resume", () =>
+    Effect.gen(function*() {
+      const root = yield* TestHost.mount(Page, { timeout: 4000 })
+      const fire = (id: string) => Locator.fire(root.get(Locator.attr("id", id)), "click")
+      const dismissed = () => Locator.textOf(root.get(Locator.tag("output")))
+      const viewport = Locator.attr("role", "region")
+      fire("post")
+      fire("complete")
+      fire("extend")
+      yield* wait(1400)
+      Locator.fire(root.get(viewport), "pointerenter")
+      fire("clear")
+      yield* wait(4000)
+      assert.strictEqual(dismissed(), "")
+      Locator.fire(root.get(viewport), "pointerleave")
+      yield* wait(3999)
+      assert.strictEqual(dismissed(), "")
+      yield* wait(1)
+      assert.strictEqual(dismissed(), "t1")
     }).pipe(Effect.provide(TestHost.layer())))
 
   it.effect("updating a timeout cancels the old deadline before the clock read finishes", () =>
