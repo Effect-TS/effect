@@ -189,9 +189,21 @@ export const makeHost = (
   // Each host keys its own records, so its listeners skip a nested root's nodes.
   const record = Symbol()
   const listening = new Set<string>()
-  const composing = new WeakMap<globalThis.Node, "compositionstart" | "input">()
+  const composing = new WeakMap<globalThis.Node, {
+    readonly explicit: boolean
+    reset?: Event
+  }>()
   const forms = new WeakSet<EventTarget>()
   const edits = new WeakMap<globalThis.Node, Map<string, FieldState>>()
+  const compositionOf = (node: globalThis.Node) => {
+    const state = composing.get(node)
+    // A reset can still be canceled after our capture listener runs.
+    const reset = state?.reset
+    if (reset === undefined || reset.eventPhase !== Event.NONE || reset.defaultPrevented) return state
+    composing.delete(node)
+    edits.delete(node)
+    return undefined
+  }
   let pending: {
     readonly node: globalThis.Node
     readonly state: FieldState
@@ -225,7 +237,7 @@ export const makeHost = (
   const writeControlled = (element: any, name: string, value: unknown) => {
     if (
       name === "value" &&
-      (composing.has(element) || (value !== "" && element.type === "file"))
+      (compositionOf(element) !== undefined || (value !== "" && element.type === "file"))
     ) return
     if (name === "open") {
       // The browser changed it and its `toggle` is still queued: a write now
@@ -478,9 +490,9 @@ export const makeHost = (
       later(() => {
         restore = undefined
         for (const node of nodes) {
-          const typed = composing.has(node) ? undefined : focusedState(node)
+          const typed = compositionOf(node) !== undefined ? undefined : focusedState(node)
           restoreAffected(node)
-          if (composing.has(node)) continue
+          if (compositionOf(node) !== undefined) continue
           edits.delete(node)
           // The Model can take the edit after this, as when its update is
           // still waiting; writing the text back then puts the caret back.
@@ -810,7 +822,7 @@ export const makeHost = (
       name === "keyup" || (name === "keydown" && listening.has("keyup"))
     ) noteKey(event)
     else if (name === "beforeinput") {
-      const state = composed || composing.has(target)
+      const state = composed || compositionOf(target) !== undefined
         ? undefined
         : fieldStateOf(target)
       const edit = pending = state === undefined
@@ -819,9 +831,20 @@ export const makeHost = (
       if (edit !== undefined) {
         setTimeout(() => pending === edit && (pending = undefined), 0)
       }
+    } else if (name === "reset" && (target as globalThis.Element).localName === "form") {
+      for (const control of (target as HTMLFormElement).elements) {
+        const state = compositionOf(control)
+        if (state !== undefined) state.reset = event
+      }
+    } else if (name === "blur" || name === "focus") {
+      // Removing a field can skip compositionend and, in some browsers, blur.
+      if (composing.delete(target)) {
+        edits.delete(target)
+        restoreSoon(target)
+      }
     } else if (name === "compositionstart") {
       remember(target, fieldStateOf(target))
-      composing.set(target, name)
+      composing.set(target, { explicit: true })
     } else if (name === "compositionend") {
       composing.delete(target)
     } else if (name === "input") {
@@ -833,10 +856,10 @@ export const makeHost = (
           (event as InputEvent).inputType
       ) remember(target, edit.state)
       // Only infer composition from input events when we missed compositionstart.
-      if (composing.get(target) !== "compositionstart") {
-        if (composed) composing.set(target, name)
-        else composing.delete(target)
-      }
+      const state = compositionOf(target)
+      if (state === undefined) {
+        if (composed) composing.set(target, { explicit: false })
+      } else if (!state.explicit && !composed) composing.delete(target)
     }
     if (name === "dragstart") startDrag(event as DragEvent, path)
     const handled = deliver(
@@ -1049,6 +1072,8 @@ export const makeHost = (
             written.set(node, values = new Map())
           }
           for (const event of restoring) listen(event)
+          listen("focus")
+          listen("blur")
           listen("compositionstart")
           listen("beforeinput")
           if (popover) {
@@ -1082,7 +1107,7 @@ export const makeHost = (
         }
         if (element[name] !== value) writeControlled(element, name, value)
         else if (name === "open") opens.set(node, value)
-        if (name === "value" && !composing.has(node)) edits.delete(node)
+        if (name === "value" && compositionOf(node) === undefined) edits.delete(node)
         return
       }
       // Writing `""` would still navigate, so the reflected attribute goes.

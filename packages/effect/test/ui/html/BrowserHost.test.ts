@@ -750,6 +750,54 @@ describe("BrowserHost", { concurrent: false }, () => {
           expect(selection(pushed)).toEqual(["hello Xworld", 7, 7])
         }).pipe(Effect.scoped))
 
+      for (const interruption of ["form reset", "removal and reinsertion"]) {
+        it.effect(`a controlled field recovers when ${interruption} interrupts composition`, () =>
+          Effect.gen(function*() {
+            const Form = Html.component({
+              name: "Form",
+              model: Schema.String,
+              message: Schema.String
+            }).make({
+              init: () => "fixed",
+              update: (_, value) => value,
+              view: (h, value) => h.form(h.input.value(value))
+            })
+            const app = yield* container
+            const root = yield* BrowserHost.mountEffect(Form, {}, app)
+            const field = app.querySelector("input")!
+            const form = field.form!
+            field.focus()
+            field.select()
+            field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }))
+            field.value = "k"
+            field.dispatchEvent(new InputEvent("input", { bubbles: true, isComposing: true }))
+            yield* tick
+            assert.strictEqual(field.value, "k")
+
+            // Neither interruption sends compositionend in Chromium.
+            if (interruption === "form reset") {
+              // happy-dom resets the controls even when reset is canceled.
+              form.addEventListener("reset", (event) => event.preventDefault(), { once: true })
+              form.dispatchEvent(new Event("reset", { bubbles: true, cancelable: true }))
+              yield* tick
+              assert.strictEqual(field.value, "k")
+              form.reset()
+            } else {
+              field.remove()
+              form.appendChild(field)
+              field.focus()
+            }
+            yield* tick
+            assert.strictEqual(field.value, "fixed")
+            edit(field, "fixedx", 6)
+            yield* tick
+            assert.strictEqual(field.value, "fixed")
+            root.send("new")
+            yield* tick
+            assert.strictEqual(field.value, "new")
+          }))
+      }
+
       it.effect("a rejected composition puts back the selection it started from after compositionend", () =>
         Effect.gen(function*() {
           const field = (yield* mountFields).field("Fixed")
