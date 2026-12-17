@@ -54,15 +54,32 @@ const protocolVersionClaim = (input: unknown): { readonly present: boolean; read
  */
 export const isRequestId = (id: unknown): id is string | number => typeof id === "string" || Number.isSafeInteger(id)
 
-// An `id` member holding `-0` or a number with a fraction or exponent, which
+// An `id` member holding a number with a fraction or exponent, which
 // `JSON.parse` can round to a safe integer such as `4503599627370496.5`.
-const inexactIdCandidate = /"(?:i|\\u0069)(?:d|\\u0064)"\s*:\s*(?:-?\d+[.eE]|-0)/
-const exactIntegerToken = /^(?:0|-?[1-9]\d*)$/
+const inexactIdCandidate = /"(?:i|\\u0069)(?:d|\\u0064)"\s*:\s*-?\d+[.eE]/
+const numberToken = /^-?(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/
+
+// Whether a JSON number token denotes exactly the safe integer `value`, so
+// `1.0` and `1e2` are accepted while `1.5` and `4503599627370496.5` are not.
+const isExactSafeInteger = (source: string, value: number): boolean => {
+  const token = numberToken.exec(source)
+  if (token === null || !Number.isSafeInteger(value)) return false
+  const fraction = token[2] ?? ""
+  let digits = (token[1] + fraction).replace(/^0+/, "")
+  let exponent = Number(token[3] ?? 0) - fraction.length
+  while (exponent < 0 && digits.endsWith("0")) {
+    digits = digits.slice(0, -1)
+    exponent++
+  }
+  if (digits === "") return value === 0
+  return exponent >= 0 && exponent < 16 && digits + "0".repeat(exponent) === String(Math.abs(value))
+}
 
 /**
  * Parses JSON-RPC text and replaces the `id` of each message with `null` when
- * its source is not an exact integer token, so request id checks reject it.
- * Runtimes without `JSON.parse` source text access keep the parsed id.
+ * its source does not denote exactly a safe integer, so request id checks
+ * reject it. Runtimes without `JSON.parse` source text access keep the parsed
+ * id, so there a fraction that rounds to an integer is accepted.
  *
  * @internal
  */
@@ -73,7 +90,7 @@ export const parseJson = (text: string): unknown => {
     text,
     function(this: unknown, key: string, value: unknown, context?: { readonly source?: string }) {
       if (key === "id" && typeof value === "number" && context?.source !== undefined) {
-        if (!exactIntegerToken.test(context.source)) inexact.add(this)
+        if (!isExactSafeInteger(context.source, value)) inexact.add(this)
       }
       return value
     }

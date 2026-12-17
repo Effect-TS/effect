@@ -173,6 +173,17 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
             yield* fixture.sendChunk(`{"jsonrpc":"2.0","id":7,"method":"ping","params":{"_meta":{"id":1.5}}}\n`)
             assert.deepStrictEqual(yield* fixture.takeMessage, { jsonrpc: "2.0", id: 7, result: {} })
 
+            // Integral spellings denote the same integer id.
+            yield* fixture.sendChunk(
+              `{"jsonrpc":"2.0","id":1.0,"method":"ping"}\n{"jsonrpc":"2.0","id":1E2,"method":"ping"}\n`
+            )
+            assert.deepStrictEqual(yield* fixture.takeMessage, { jsonrpc: "2.0", id: 1, result: {} })
+            assert.deepStrictEqual(yield* fixture.takeMessage, { jsonrpc: "2.0", id: 100, result: {} })
+
+            // Notifications naming internal methods stay silent.
+            yield* fixture.sendRaw({ jsonrpc: "2.0", method: "invalid/json-rpc-request" })
+            yield* fixture.sendRaw({ jsonrpc: "2.0", method: "invalid/json-rpc-batch" })
+
             yield* fixture.sendRaw({ jsonrpc: "2.0", id: "s", method: "ping" })
             assert.deepStrictEqual(yield* fixture.takeMessage, { jsonrpc: "2.0", id: "s", result: {} })
           }))

@@ -20,6 +20,13 @@ const protocol = McpProtocol.v2025_03_26
 const testLayer = makeMcpConformanceLayer(protocol)
 const invalidBatchEntries =
   `{"jsonrpc":"2.0","id":null,"method":"ping"},{"jsonrpc":"2.0","id":4503599627370496.5,"method":"ping"},1`
+// Valid ids must not collide with the ids that track invalid entries.
+const validBatchEntries =
+  `{"jsonrpc":"2.0","id":3,"method":"ping"},{"jsonrpc":"2.0","id":"invalid/json-rpc-request/0","method":"ping"}`
+const validBatchResponses = [
+  { jsonrpc: "2.0", id: 3, result: {} },
+  { jsonrpc: "2.0", id: "invalid/json-rpc-request/0", result: {} }
+]
 const invalidRequestResponse = {
   jsonrpc: "2.0",
   id: null,
@@ -75,7 +82,7 @@ it.layer(testLayer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
         const fixture = yield* makeMcpStdioHarness(protocol)
         yield* fixture.initialize()
         yield* fixture.takeFrame
-        yield* fixture.sendChunk(`[${invalidBatchEntries},{"jsonrpc":"2.0","id":3,"method":"ping"}]\n`)
+        yield* fixture.sendChunk(`[${invalidBatchEntries},${validBatchEntries}]\n`)
 
         const frame = yield* fixture.takeFrame
         assert(Array.isArray(frame))
@@ -83,7 +90,7 @@ it.layer(testLayer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
           invalidRequestResponse,
           invalidRequestResponse,
           invalidRequestResponse,
-          { jsonrpc: "2.0", id: 3, result: {} }
+          ...validBatchResponses
         ])
 
         yield* fixture.sendChunk(`[${invalidBatchEntries}]\n`)
@@ -145,15 +152,17 @@ it.layer(testLayer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
         const initialized = yield* test.initialize()
         const response = yield* test.sendText(
           initialized,
-          `[${invalidBatchEntries},{"jsonrpc":"2.0","id":3,"method":"ping"}]`,
+          `[${validBatchEntries},${invalidBatchEntries}]`,
           { includeProtocolVersion: false }
         )
 
-        assert.sameDeepMembers(yield* Effect.promise(() => response.json()), [
+        const messages: unknown = yield* Effect.promise(() => response.json())
+        assert(Array.isArray(messages))
+        assert.sameDeepMembers(messages, [
           invalidRequestResponse,
           invalidRequestResponse,
           invalidRequestResponse,
-          { jsonrpc: "2.0", id: 3, result: {} }
+          ...validBatchResponses
         ])
       }))
 

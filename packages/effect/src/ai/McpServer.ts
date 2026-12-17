@@ -1578,6 +1578,12 @@ const MCP_SESSION_ID_HEADER = "mcp-session-id"
 const MCP_PROTOCOL_VERSION_HEADER = "mcp-protocol-version"
 const MCP_INVALID_BATCH_METHOD = "invalid/json-rpc-batch"
 const MCP_INVALID_REQUEST_METHOD = "invalid/json-rpc-request"
+// Synthetic requests use ids that no wire request can carry: `null`, which the
+// JSON-RPC decoder never produces, or a fraction, which id validation rejects.
+const isInvalidBatchRequest = (request: RpcMessage.RequestEncoded): boolean =>
+  request.tag === MCP_INVALID_BATCH_METHOD && (request.id as unknown) === null
+const isInvalidRequestPlaceholder = (request: RpcMessage.RequestEncoded): boolean =>
+  request.tag === MCP_INVALID_REQUEST_METHOD && typeof request.id === "number" && !Number.isInteger(request.id)
 const cancelledResponses = new WeakMap<object, string | number>()
 const httpPostResponses = new WeakMap<HttpServerRequest.HttpServerRequest, { expected: number }>()
 const requestKey = (requestId: string | number): string => `${typeof requestId}:${requestId}`
@@ -2248,14 +2254,14 @@ const runWithRuntime = Effect.fnUntraced(function*(
                   ? Headers.fromInput({ [MCP_SESSION_ID_HEADER]: headers[MCP_SESSION_ID_HEADER] })
                   : clientState?.sessionHeaders
               })
-              if (request.tag === MCP_INVALID_BATCH_METHOD) {
+              if (isInvalidBatchRequest(request)) {
                 return yield* sendRequestError(
                   clientId,
                   request.id,
                   new InvalidRequest({ message: "JSON-RPC batches are not supported" })
                 )
               }
-              if (request.tag === MCP_INVALID_REQUEST_METHOD) {
+              if (isInvalidRequestPlaceholder(request)) {
                 return yield* sendRequestError(clientId, request.id, new InvalidRequest({ message: "Invalid Request" }))
               }
               if (httpRequest !== undefined && session !== undefined) {
@@ -3259,12 +3265,13 @@ function mcpJsonRpcSerialization(options?: {
     makeUnsafe: (options?: Parameters<typeof serialization.makeUnsafe>[0]): McpJsonRpcParser => {
       const parser = serialization.makeUnsafe(options)
       const cancelledIds = new Set<string | number>()
-      // Placeholder ids of invalid batch entries, written back as `null`.
-      const invalidIds = new Set<string>()
+      // Placeholder ids of invalid batch entries, written back as `null`. They
+      // are fractions, so they never collide with a valid client id.
+      const invalidIds = new Set<number>()
       let nextInvalidId = 0
       const invalidRequest = (entry: unknown) => {
         if (!McpRuntime.isInvalidBatchEntry(entry)) return entry
-        const id = `${MCP_INVALID_REQUEST_METHOD}/${nextInvalidId++}`
+        const id = nextInvalidId++ + 0.5
         invalidIds.add(id)
         return { jsonrpc: "2.0", id, method: MCP_INVALID_REQUEST_METHOD }
       }
@@ -3289,7 +3296,7 @@ function mcpJsonRpcSerialization(options?: {
             !(Predicate.isReadonlyObject(message) && !Predicate.hasProperty(message, "method") &&
               (typeof message.id === "string" || typeof message.id === "number") && cancelledIds.delete(message.id))
           const restoreId = (message: unknown) =>
-            Predicate.isReadonlyObject(message) && typeof message.id === "string" && invalidIds.delete(message.id)
+            Predicate.isReadonlyObject(message) && typeof message.id === "number" && invalidIds.delete(message.id)
               ? { ...message, id: null }
               : message
           const message: unknown = JSON.parse(encoded)
