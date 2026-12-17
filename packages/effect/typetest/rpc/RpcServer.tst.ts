@@ -20,6 +20,10 @@ describe("RpcServer", () => {
     void RpcServer.toHttpEffect(Group, { disableFatalDefects: true })
   })
 
+  it("toHttpEffect accepts concurrency", () => {
+    void RpcServer.toHttpEffect(Group, { concurrency: 1 })
+  })
+
   it("toHttpEffectWebsocket accepts disableFatalDefects", () => {
     void RpcServer.toHttpEffectWebsocket(Group, { disableFatalDefects: true })
   })
