@@ -5495,7 +5495,7 @@ describe("BrowserHost", { concurrent: false }, () => {
         }).pipe(Effect.scoped)
     )
 
-    it.effect("an untouched element lets the later style alias win on mount and keeps the view's exact style text after a patch", () =>
+    it.effect("the later style alias wins on mount and the view replaces its declarations on a patch", () =>
       Effect.gen(function*() {
         const Page = Html.component({
           name: "UntouchedStyle",
@@ -5516,10 +5516,12 @@ describe("BrowserHost", { concurrent: false }, () => {
         const root = yield* BrowserHost.mountEffect(Page, {}, app)
         yield* tick
         const box = app.firstElementChild as HTMLElement
-        expect(box.getAttribute("style")).toBe("color: red; margin-top: 4px")
+        expect(box.style.color).toBe("red")
+        expect(box.style.marginTop).toBe("4px")
         root.send(true)
         yield* tick
-        expect(box.getAttribute("style")).toBe("color: blue; margin-top: 8px")
+        expect(box.style.color).toBe("blue")
+        expect(box.style.marginTop).toBe("8px")
       }).pipe(Effect.scoped))
 
     it.effect("a hydration style mismatch replaces the server's style text", () =>
@@ -5540,7 +5542,7 @@ describe("BrowserHost", { concurrent: false }, () => {
         box.setAttribute("style", "color: red; font-weight: bold")
         yield* HtmlHydrate.hydrateEffect(Page, {}, app, rendered.state)
         yield* tick
-        expect(box.getAttribute("style")).toBe("color: blue")
+        expect(box.style.color).toBe("blue")
         expect(box.style.getPropertyValue("font-weight")).toBe("")
       }).pipe(Effect.scoped))
   })

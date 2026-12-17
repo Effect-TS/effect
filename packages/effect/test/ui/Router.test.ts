@@ -1524,6 +1524,27 @@ describe("Router", { concurrent: false }, () => {
       assert.strictEqual(yield* router.push(AppRoute.Home()), "blocked")
     }).pipe(Effect.provide(Router.static({ routes: AppRoute, url: "/old/4" }))))
 
+  it.effect("reports the entries left and reached on a pop with the same URL and hash", () => {
+    const history = Router.memoryHistory("/#top")
+    const events: Array<string> = []
+    return Effect.gen(function*() {
+      const router = yield* Router.Router
+      yield* router.navigate("/people/1")
+      yield* router.navigate("/#top", { replace: true })
+      events.length = 0
+      yield* router.back
+      yield* router.forward
+      assert.deepStrictEqual(events, ["leave:1", "pop:0:#top", "leave:0", "pop:1:#top"])
+    }).pipe(
+      Effect.provide(Router.make({
+        routes: AppRoute,
+        history,
+        onLeave: (index) => events.push(`leave:${index}`),
+        onHash: (hash, action, index) => events.push(`${action}:${index}:${hash}`)
+      }))
+    )
+  })
+
   it.effect("does not call onLeave on a repeated notification for the same unmatched entry", () => {
     const StrictRoute = Route.union({
       Home: Route.make("/"),

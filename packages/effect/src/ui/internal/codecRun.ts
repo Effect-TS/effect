@@ -1,5 +1,5 @@
 import * as Cause from "../../Cause.ts"
-import type * as Context from "../../Context.ts"
+import * as Context from "../../Context.ts"
 import * as Effect from "../../Effect.ts"
 import * as Exit from "../../Exit.ts"
 import type * as Fiber from "../../Fiber.ts"
@@ -30,7 +30,7 @@ const warned = new WeakMap<object, Set<string>>()
 export const warnOnce = (
   kind: string,
   inst: Kernel.Instance,
-  ctx: Context.Context<any>,
+  ctx: Context.Context<never>,
   message: () => string
 ): void => {
   const component = inst.component as unknown as Component.Any
@@ -41,6 +41,23 @@ export const warnOnce = (
   Effect.runForkWith(ctx)(
     Effect.logWarning(`${component.definition.name}: ${message()}`)
   )
+}
+
+/** @internal */
+export const propsToSave = (inst: Kernel.Instance, value = inst.props, owner = inst) => {
+  if (inst.component.onPropsChange === undefined) return undefined
+  return {
+    value,
+    onSkip: () =>
+      warnOnce(
+        "unsavedProps",
+        inst,
+        owner.tree.context ?? Context.empty(),
+        () =>
+          "its props don't encode to JSON synchronously, so they aren't saved. " +
+          "An instance that adopts this state under different props gets no onPropsChange message."
+      )
+  }
 }
 
 const formatIssue = SchemaIssue.makeFormatterDefault()

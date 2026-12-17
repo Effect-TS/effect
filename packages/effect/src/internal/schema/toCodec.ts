@@ -10,7 +10,7 @@ import * as InternalMake from "./make.ts"
 
 /** @internal */
 export function toCodecJson<S extends PublicSchema.Constraint>(schema: S): PublicSchema.toCodecJson<S> {
-  return InternalMake.make(toCodecJsonAST(schema.ast), { schema })
+  return InternalMake.makeWrapper(toCodecJsonAST(schema.ast), schema)
 }
 
 /** @internal */
@@ -82,7 +82,7 @@ function toCodecJsonASTStep(ast: SchemaAST.AST, recur: (ast: SchemaAST.AST) => S
       if (!Predicate.isFunction(getLink)) {
         return SchemaAST.replaceEncoding(ast, [SchemaAST.unknownToJson])
       }
-      const typeParameters = ast.typeParameters.map((tp) => InternalMake.make(SchemaAST.toEncoded(tp)))
+      const typeParameters = ast.typeParameters.map((tp) => InternalMake.makeSchema(SchemaAST.toEncoded(tp)))
       const link = getLink(typeParameters)
       return link === undefined ? ast : SchemaAST.replaceEncoding(ast, [SchemaAST.mapLink(link, recur)])
     }
@@ -130,7 +130,7 @@ function toCodecJsonASTStep(ast: SchemaAST.AST, recur: (ast: SchemaAST.AST) => S
 export function toCodecIso<S extends PublicSchema.Constraint>(
   schema: S
 ): PublicSchema.Codec<S["Type"], S["Iso"]> {
-  return InternalMake.make(toCodecIsoAST(SchemaAST.toType(schema.ast)))
+  return InternalMake.makeSchema(toCodecIsoAST(SchemaAST.toType(schema.ast)))
 }
 
 const toCodecIsoAST = memoize((ast: SchemaAST.AST): SchemaAST.AST => {
@@ -145,7 +145,7 @@ function toCodecIsoASTStep(ast: SchemaAST.AST, recur: (ast: SchemaAST.AST) => Sc
     case "Declaration": {
       const getLink = ast.annotations?.toCodecIso ?? ast.annotations?.toCodec
       if (Predicate.isFunction(getLink)) {
-        const link = getLink(ast.typeParameters.map((tp) => InternalMake.make(tp)))
+        const link = getLink(ast.typeParameters.map((tp) => InternalMake.makeSchema(tp)))
         return SchemaAST.replaceEncoding(ast, [SchemaAST.mapLink(link, recur)])
       }
       return ast
@@ -163,14 +163,14 @@ function toCodecIsoASTStep(ast: SchemaAST.AST, recur: (ast: SchemaAST.AST) => Sc
 export function toCodecStringTree<S extends PublicSchema.Constraint>(
   schema: S
 ): PublicSchema.toCodecStringTree<S> {
-  return InternalMake.make(toCodecStringTreeAST(schema.ast), { schema })
+  return InternalMake.makeWrapper(toCodecStringTreeAST(schema.ast), schema)
 }
 
 /** @internal */
 export function toCodecArrayFromSingle<S extends PublicSchema.Constraint>(
   schema: S
 ): PublicSchema.toCodecArrayFromSingle<S> {
-  return InternalMake.make(toCodecArrayFromSingleAST(schema.ast))
+  return InternalMake.makeSchema(toCodecArrayFromSingleAST(schema.ast))
 }
 
 const toStringTreeReorder = makeReorder((ast: SchemaAST.AST) => {
@@ -194,7 +194,7 @@ function toCodecStringTreeASTStep(
 ): SchemaAST.AST {
   switch (ast._tag) {
     case "Declaration": {
-      const typeParameters = ast.typeParameters.map((tp) => InternalMake.make(recur(SchemaAST.toEncoded(tp))))
+      const typeParameters = ast.typeParameters.map((tp) => InternalMake.makeSchema(recur(SchemaAST.toEncoded(tp))))
       const getStringTreeLink = ast.annotations?.toCodecStringTree
       if (Predicate.isFunction(getStringTreeLink)) {
         const link = getStringTreeLink(typeParameters)
@@ -309,7 +309,7 @@ const toCodecArrayFromSingleAST = SchemaAST.applyToSelfOrLastLinkEncodingIdempot
 export function toCodecGoJson<S extends PublicSchema.Constraint>(
   schema: S
 ): PublicSchema.toCodecGoJson<S> {
-  return InternalMake.make(toCodecGoJsonAST(schema.ast), { schema })
+  return InternalMake.makeWrapper(toCodecGoJsonAST(schema.ast), schema)
 }
 
 // Keep the canonical member first to preserve accepted nulls and union branch
@@ -370,7 +370,7 @@ function acceptsNull(ast: SchemaAST.AST): boolean {
     case "Unknown":
     case "Any":
     case "Declaration":
-      return SchemaParser.is(InternalMake.make(SchemaAST.replaceContext(encoded, undefined)))(null)
+      return SchemaParser._is(SchemaAST.replaceContext(encoded, undefined))(null)
   }
   return false
 }

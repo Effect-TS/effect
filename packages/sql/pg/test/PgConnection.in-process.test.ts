@@ -1177,31 +1177,41 @@ describe("PgConnection in-process server", () => {
       }
     })))
 
-  it.live("preserves a FATAL ErrorResponse sent before the server closes the connection", () =>
-    Effect.scoped(Effect.gen(function*() {
-      const { port } = yield* withTcpServer((socket) => {
-        consumeFrontend(socket, (tag) => {
-          if (tag === undefined) {
-            socket.write(Buffer.concat([authenticationOk, backendKeyData, readyForQuery]))
-          } else if (tag === "S") {
-            socket.end(errorResponse([
-              ["S", "FATAL"],
-              ["C", "25P04"],
-              ["M", "terminating connection due to transaction timeout"]
-            ]))
-          }
+  for (
+    const [severity, fields] of [
+      ["FATAL", [["S", "FATAL"]]],
+      ["PANIC", [["S", "PANIK"], ["V", "PANIC"]]]
+    ] as const
+  ) {
+    it.live(`fails the query and closes the socket on ${severity} without waiting for the server`, () =>
+      Effect.gen(function*() {
+        let closed!: Promise<void>
+        const { port } = yield* withTcpServer((socket) => {
+          consumeFrontend(socket, (tag) => {
+            if (tag === undefined) {
+              socket.write(Buffer.concat([authenticationOk, backendKeyData, readyForQuery]))
+            } else if (tag === "S") {
+              closed = new Promise<void>((resolve) => socket.once("close", resolve))
+              socket.write(errorResponse([
+                ...fields,
+                ["C", "25P04"],
+                ["M", "terminating connection due to transaction timeout"]
+              ]))
+            }
+          })
         })
-      })
-      const connection = yield* PgConnection.make({ host: "127.0.0.1", port, username: "test" })
+        const connection = yield* PgConnection.make({ host: "127.0.0.1", port, username: "test" })
 
-      const error = yield* Effect.flip(connection.query("SELECT pg_sleep(1)"))
+        const error = yield* Effect.flip(connection.query("SELECT pg_sleep(1)"))
 
-      assert.strictEqual(error.reason._tag, "UnknownError")
-      assert.strictEqual(error.reason.message, "PgConnection: Query failed")
-      assert.instanceOf(error.reason.cause, Error)
-      assert.strictEqual(error.reason.cause.message, "terminating connection due to transaction timeout")
-      assert.strictEqual((error.reason.cause as { readonly code?: string }).code, "25P04")
-    })))
+        assert.strictEqual(error.reason._tag, "UnknownError")
+        assert.strictEqual(error.reason.message, "PgConnection: Query failed")
+        assert.instanceOf(error.reason.cause, Error)
+        assert.strictEqual(error.reason.cause.message, "terminating connection due to transaction timeout")
+        assert.strictEqual((error.reason.cause as { readonly code?: string }).code, "25P04")
+        yield* Effect.promise(() => closed)
+      }))
+  }
 
   it.live("sends Terminate when the connection scope closes", () =>
     Effect.scoped(Effect.gen(function*() {

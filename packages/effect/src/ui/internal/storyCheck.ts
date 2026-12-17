@@ -373,7 +373,7 @@ export const check = (
   start: (component: Component.Any) => Story,
   options: Options = {}
 ): Effect.Effect<void> => {
-  const where = callSite(site)
+  const where = callSite(site, check)
   const messages = options.messages ?? (component.message as Schema.Top)
   const ctx: Context = {
     start,

@@ -1346,6 +1346,38 @@ export function isIterable(input: unknown): input is Iterable<unknown> {
 }
 
 /**
+ * Checks whether a value is an `Iterator` (has a callable `next` method).
+ *
+ * **When to use**
+ *
+ * Use when you need a `Predicate` guard before advancing an unknown value with
+ * `.next()`.
+ *
+ * **Details**
+ *
+ * Performs a structural check for a callable `next` property. Combine with
+ * {@link isIterable} when you need an `IterableIterator` such as a generator.
+ *
+ * **Example** (Guarding iterators)
+ *
+ * ```ts import.meta.vitest
+ * import { Predicate } from "effect"
+ *
+ * const data: unknown = [1, 2, 3][Symbol.iterator]()
+ *
+ * Predicate.isIterator(data) // => true
+ * ```
+ *
+ * @see {@link isIterable}
+ * @stability stable
+ * @category guards
+ * @since 4.2.2
+ */
+export function isIterator(input: unknown): input is Iterator<unknown> {
+  return hasProperty(input, "next") && isFunction(input.next)
+}
+
+/**
  * Checks whether a value is a `Promise`-like object with `then` and `catch`.
  *
  * **When to use**

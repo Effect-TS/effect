@@ -463,7 +463,7 @@ describe("Drawer in a document", { concurrent: false }, () => {
       const root = yield* mount({ open: false, area: true, modal: false })
       const area = document.getElementById("area")!
       assert.strictEqual(area.getAttribute("data-swipe-direction"), "up")
-      assert.include(area.getAttribute("style") ?? "", "touch-action:pan-x")
+      assert.strictEqual(area.style.touchAction, "pan-x")
       pointer(area, "pointerdown", 10, 500)
       pointer(document, "pointermove", 10, 495)
       yield* tick

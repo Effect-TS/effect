@@ -149,7 +149,7 @@ export function format(input: unknown, options?: {
       v == null ||
       typeof v === "boolean" ||
       typeof v === "symbol"
-    ) return String(v)
+    ) return Object.is(v, -0) ? "-0" : String(v)
 
     if (typeof v === "bigint") return String(v) + "n"
 

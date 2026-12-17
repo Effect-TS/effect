@@ -92,9 +92,11 @@
 import * as Cause from "./Cause.ts"
 import * as Duration from "./Duration.ts"
 import * as Effect from "./Effect.ts"
+import * as Equal from "./Equal.ts"
 import type * as Exit from "./Exit.ts"
 import type * as Fiber from "./Fiber.ts"
 import { dual } from "./Function.ts"
+import * as Hash from "./Hash.ts"
 import type * as Inspectable from "./Inspectable.ts"
 import { PipeInspectableProto } from "./internal/core.ts"
 import { monotonicNowNanos } from "./internal/effect.ts"
@@ -277,6 +279,14 @@ const isAwaited = (live: Map<AnyFiber, LiveRecord>, fiber: AnyFiber): boolean =>
 const Proto = {
   [TypeId]: TypeId,
   ...PipeInspectableProto,
+  // A tracker is itself, whatever it tracks: comparing a fiber's context
+  // must not walk the fibers it holds
+  [Equal.symbol](this: FiberDiagnostics, that: unknown): boolean {
+    return this === that
+  },
+  [Hash.symbol](this: FiberDiagnostics): number {
+    return Hash.random(this)
+  },
   toJSON(this: FiberDiagnostics) {
     return { _id: "FiberDiagnostics", ...statsUnsafe(this) }
   },

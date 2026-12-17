@@ -1145,11 +1145,13 @@ export class VoidElement<
    * Declarations written through `element.style` (such as from `onMount`)
    * whose value or priority differs from the previous view's survive when the
    * view's style text changes and win over the view on the same property,
-   * except shorthands set to a `var()` value. A Content Security Policy must
-   * allow inline style attributes (for example,
-   * `style-src-attr 'unsafe-inline'`). Values are not
-   * parsed: a semicolon can start another declaration. Do not pass untrusted
-   * input as a raw value.
+   * except shorthands set to a `var()` value.
+   *
+   * `BrowserHost` applies both `style` and `attr("style", text)` through the
+   * CSS object model, so they work under `style-src-attr 'none'` and the
+   * browser can normalize the style text. Server-rendered HTML still requires
+   * a policy that allows inline style attributes. Only use trusted CSS values.
+   * A semicolon in a value can start another declaration.
    *
    * **Example** (Defining inline styles)
    *

@@ -124,7 +124,7 @@ export class PlayCursor {
     step: string,
     body: (action: Play.Action) => void | Iterable<void>
   ): Effect.Effect<void, Play.StepError> {
-    const site = callSite((this.play as any)[step])
+    const site = callSite((this.play as any)[step], this.step)
     const name = this.name(step)
     const run = <A>(f: () => A) => Effect.sync(() => atSite(site, f))
     return Effect.gen({ self: this }, function*() {
@@ -198,22 +198,24 @@ export class PlayCursor {
       readonly [name: string]: (...args: Array<any>) => Play.Matcher
     }
   ): object {
+    const { root, settle } = this
+    const listed = () => this.listed()
     return scene.makeExpectation(
       this.name("expect"),
       locator,
       matchers,
-      (check, method) => {
-        const site = callSite(method)
+      function run(check, method) {
+        const site = callSite(method, run)
         return Effect.andThen(
-          this.settle,
+          settle,
           Effect.sync(() =>
             atSite(
               site,
               () =>
                 check(
-                  this.root.all(locator),
-                  this.root.container,
-                  this.listed()
+                  root.all(locator),
+                  root.container,
+                  listed()
                 )
             )
           )
@@ -324,7 +326,7 @@ export const custom = <Steps extends object>(
     readonly around?: Play.AroundOptions<Steps, any, any, any>["around"]
   }
 ): Effect.Effect<any, Play.StepError, any> => {
-  const site = callSite(options.caller)
+  const site = callSite(options.caller, custom)
   const { layer, ...c } = options.start as caseRun.Start
   const run = Effect.gen(function*() {
     const testHost = yield* TestHost.TestHost
