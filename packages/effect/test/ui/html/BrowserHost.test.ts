@@ -963,6 +963,49 @@ describe("BrowserHost", { concurrent: false }, () => {
       }
 
       for (const kind of ["text", "textarea"] as const) {
+        it.effect(`only resetting the current form interrupts composition in a controlled ${kind}`, () =>
+          Effect.gen(function*() {
+            const Form = Html.component({
+              name: "Form",
+              model: Schema.String,
+              message: Schema.String
+            }).make({
+              init: () => "fixed",
+              update: (_, value) => value,
+              view: (h, text) => {
+                const owner = text === "fixed" ? "one" : "two"
+                return h.div(
+                  h.form.attr("id", "one").children(),
+                  h.form.attr("id", "two").children(),
+                  kind === "textarea"
+                    ? h.textarea.attr("form", owner).value(text).on("input", ({ value }) => value)
+                    : h.input.attr("form", owner).value(text).on("input", ({ value }) => value)
+                )
+              }
+            })
+            const app = yield* container
+            const root = yield* BrowserHost.mountEffect(Form, {}, app)
+            const field = app.querySelector<TextField>("input, textarea")!
+            const input = inputFor(field)
+            const original = field.form!
+            startComposition(field, 1, 4)
+            input("fkad", { isComposing: true, inputType: "insertCompositionText", data: "ka" }, 3)
+            yield* tick
+            assert.strictEqual(field.form!.id, "two")
+            original.reset()
+            root.send("pending")
+            yield* tick
+            assert.strictEqual(field.value, "fkad")
+            field.form!.reset()
+            yield* tick
+            assert.strictEqual(field.value, "pending")
+            input("pendingx", { inputType: "insertText", data: "x" }, 8)
+            yield* tick
+            root.send("new")
+            yield* tick
+            assert.strictEqual(field.value, "new")
+          }))
+
         it.effect(`a ${kind} field defers model updates until empty replacements remove all composing text`, () =>
           Effect.gen(function*() {
             const { field, input, root } = yield* mountComposingField(kind, "fixed")

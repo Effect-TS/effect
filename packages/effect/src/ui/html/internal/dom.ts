@@ -260,20 +260,20 @@ export const makeHost = (
   const composing = new WeakMap<globalThis.Node, Composition>()
   const forms = new WeakSet<EventTarget>()
   const edits = new WeakMap<globalThis.Node, Map<string, FieldState>>()
-  // The focused field's form can be outside the mount. Listen on the
-  // owner itself and release it even if the field has since been removed.
-  let watchedReset: { readonly node: globalThis.Node; readonly form: HTMLFormElement } | undefined
+  // The form owner can change during composition and can be outside the
+  // mount. Capture resets in the same tree and check the owner at dispatch.
+  let watchedReset: { readonly node: globalThis.Node; readonly root: globalThis.Node } | undefined
   const onReset = (event: Event) => {
     if (watchedReset === undefined) return
-    const { form, node } = watchedReset
-    if (event.target !== form || (node as HTMLInputElement).form !== form) return
+    const { node } = watchedReset
+    if (event.target !== (node as HTMLInputElement).form) return
     const state = compositionOf(node)
     if (state === undefined) return
     state.reset = event
     restoreSoon(node)
   }
   const stopWatchingReset = () => {
-    watchedReset?.form.removeEventListener("reset", onReset, true)
+    watchedReset?.root.removeEventListener("reset", onReset, true)
     watchedReset = undefined
   }
   const startComposition = (node: globalThis.Node, before?: FieldState) => {
@@ -288,10 +288,10 @@ export const makeHost = (
     listen("focus")
     listen("blur")
     stopWatchingReset()
-    const form = (node as HTMLInputElement).form
-    if (form == null) return
-    watchedReset = { node, form }
-    form.addEventListener("reset", onReset, true)
+    if (!("form" in node)) return
+    const root = node.getRootNode()
+    watchedReset = { node, root }
+    root.addEventListener("reset", onReset, true)
   }
   const endComposition = (node: globalThis.Node) => {
     if (watchedReset?.node === node) stopWatchingReset()
