@@ -4963,6 +4963,15 @@ describe("BrowserHost", { concurrent: false }, () => {
 
     it.effect("mounts MathML across integration points and updates namespaced attributes", () =>
       Effect.gen(function*() {
+        const Counter = Html.component({
+          name: "Counter",
+          model: Schema.Number,
+          message: Schema.Literal("Add")
+        }).make({
+          init: () => 0,
+          update: ($) => $.model + 1,
+          view: (h, count) => h.el("mrow").on("click", "Add").children(String(count))
+        })
         const Figure = Html.component({
           name: "Figure",
           model: Schema.Boolean,
@@ -4976,7 +4985,7 @@ describe("BrowserHost", { concurrent: false }, () => {
                 "math",
                 h.el("mn", "2"),
                 h.el("mtext", h.span("text"), h.el("mglyph")),
-                h.el("annotation-xml", h.el("mrow"), h.el("svg"), h.el("mi")).attr(
+                h.el("annotation-xml", Counter(h, { key: "counter" }), h.el("svg"), h.el("mi")).attr(
                   "encoding",
                   show ? "TEXT/HTML" : "application/mathml+xml"
                 )
@@ -4998,12 +5007,21 @@ describe("BrowserHost", { concurrent: false }, () => {
         assert.strictEqual(math.querySelector("mglyph")!.namespaceURI, MathML)
         const annotation = math.querySelector("annotation-xml")!
         const svg = annotation.querySelector("svg")!
-        assert.strictEqual(annotation.firstElementChild!.namespaceURI, HTML)
+        const counter = annotation.firstElementChild!
+        assert.strictEqual(counter.namespaceURI, HTML)
+        counter.dispatchEvent(new Event("click", { bubbles: true }))
+        yield* tick
+        assert.strictEqual(counter.textContent, "1")
         assert.strictEqual(math.getAttributeNS(XML, "lang"), "en")
         assert.strictEqual(use.getAttributeNS(XLink, "href"), "#icon")
         root.send(false)
         yield* tick
-        assert.strictEqual(annotation.firstElementChild!.namespaceURI, MathML)
+        const moved = annotation.firstElementChild!
+        assert.strictEqual(moved.namespaceURI, MathML)
+        assert.strictEqual(moved.textContent, "1")
+        moved.dispatchEvent(new Event("click", { bubbles: true }))
+        yield* tick
+        assert.strictEqual(moved.textContent, "2")
         assert.strictEqual(annotation.querySelector("svg"), svg)
         assert.isNull(math.getAttributeNS(XML, "lang"))
         assert.isNull(use.getAttributeNS(XLink, "href"))
