@@ -758,6 +758,7 @@ const MenuMessage = UiSchema.TaggedEnum({
   ChangedSubmenus: { submenus: Schema.Array(Submenu) },
   ChangedParent: { parent: ParentState },
   RequestedCloseByChild: { reason: MenuChangeReason },
+  CompletedChildPick: {},
   MovedViewport: { direction: Schema.String },
   SettledViewport: {},
   SettledTriggerChange: {},
@@ -854,6 +855,12 @@ const wait = (name: string, completed: () => MenuMessage) =>
     { args: { delay: Schema.Number }, mode: "switch" },
     ({ delay }) => Effect.as(sleep(delay), completed())
   )
+
+const CloseAfterChildPick = Command.make(
+  "CloseAfterChildPick",
+  {},
+  () => Effect.succeed(MenuMessage.CompletedChildPick())
+)
 
 const WaitBeforeHoverOpen = wait(
   "WaitBeforeHoverOpen",
@@ -1049,6 +1056,9 @@ const dismiss = (
   }).emit(MenuEvents.RequestedClose({ reason }))
 }
 
+const requestParentClose = ($: MenuUpdate, reason: MenuChangeReason): Base =>
+  parentOf($) === undefined ? $ : $.send("self", MenuMessage.RequestedCloseByChild({ reason }))
+
 const closeTree = (
   model: MenuModel,
   $: MenuUpdate,
@@ -1056,9 +1066,7 @@ const closeTree = (
   method: MenuInteraction | null,
   first?: MenuEvents
 ) => {
-  const base: Base = parentOf($) === undefined
-    ? $
-    : $.send("self", MenuMessage.RequestedCloseByChild({ reason }))
+  const base = requestParentClose($, reason)
   return dismiss(
     model,
     $,
@@ -2889,15 +2897,15 @@ export const Menu = Html.component({
       }
       return next
     },
-    RequestedCloseByChild: ($, { reason }) =>
-      $.props.open
-        ? closeTree(
-          $.model,
-          $,
-          reason,
-          reason === "escape-key" ? "keyboard" : null
-        )
-        : $.model,
+    RequestedCloseByChild: ($, { reason }) => {
+      if (!$.props.open) return $.model
+      // Forward before Picked can close this menu, but defer our own
+      // dismissal so the child stays mounted long enough to deliver Picked.
+      return reason === "item-press"
+        ? requestParentClose($, reason).run(CloseAfterChildPick.make())
+        : closeTree($.model, $, reason, reason === "escape-key" ? "keyboard" : null)
+    },
+    CompletedChildPick: ($) => dismiss($.model, $, "item-press", null),
     MovedViewport: ($, { direction }) => $.evolve({ transitioning: true, direction, instant: null }),
     SettledViewport: ($) => $.evolve({ transitioning: false }),
     SettledTriggerChange: ($) => $.props.open ? $.evolve({ instant: "trigger-change" }) : $.model,
