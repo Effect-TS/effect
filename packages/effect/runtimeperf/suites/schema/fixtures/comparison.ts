@@ -1,14 +1,25 @@
+import * as Cause from "effect/Cause"
 import * as Schema from "effect/Schema"
+import * as SchemaIssue from "effect/SchemaIssue"
 import * as SchemaParser from "effect/SchemaParser"
 import assert from "node:assert/strict"
 
-const effectCase = (schema, input, success) => () => {
+const effectCase = (schema, input, success, failurePath) => () => {
   const run = SchemaParser.decodeUnknownExit(schema)
+  const expected = success ? structuredClone(input) : undefined
   return {
     run: () => run(input),
     validate: (result) => {
       assert.equal(result._tag, success ? "Success" : "Failure")
-      if (success) assert.deepEqual(result.value, input)
+      if (success) {
+        assert.deepEqual(result.value, expected)
+      } else {
+        const issue = Cause.squash(result.cause)
+        assert(SchemaIssue.isIssue(issue))
+        if (failurePath) {
+          assert.deepEqual(SchemaIssue.makeFormatterStandardSchemaV1()(issue).issues[0].path, failurePath)
+        }
+      }
     }
   }
 }
@@ -28,7 +39,7 @@ const effectObject32 = Schema.Struct(
 )
 
 export const effectObject32Valid = effectCase(effectObject32, object32, true)
-export const effectObject32InvalidLast = effectCase(effectObject32, object32InvalidLast, false)
+export const effectObject32InvalidLast = effectCase(effectObject32, object32InvalidLast, false, ["field31"])
 
 const array32 = Array.from({ length: 32 }, (_, index) => `value${index}`)
 const array32InvalidLast = array32.slice()
@@ -36,14 +47,14 @@ array32InvalidLast[array32InvalidLast.length - 1] = 1
 const effectArray32 = Schema.Array(Schema.String)
 
 export const effectArray32Valid = effectCase(effectArray32, array32, true)
-export const effectArray32InvalidLast = effectCase(effectArray32, array32InvalidLast, false)
+export const effectArray32InvalidLast = effectCase(effectArray32, array32InvalidLast, false, [31])
 
 const record32 = makeObjectInput(32)
 const record32InvalidLast = makeInvalidLastObjectInput(32)
 const effectRecord32 = Schema.Record(Schema.String, Schema.String)
 
 export const effectRecord32Valid = effectCase(effectRecord32, record32, true)
-export const effectRecord32InvalidLast = effectCase(effectRecord32, record32InvalidLast, false)
+export const effectRecord32InvalidLast = effectCase(effectRecord32, record32InvalidLast, false, ["field31"])
 
 const literalValues = Array.from({ length: 100 }, (_, index) => `value${index}`)
 const effectLiteral100 = Schema.Literals(literalValues)

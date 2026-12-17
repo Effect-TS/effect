@@ -2494,13 +2494,7 @@ export const Arrays: new(
         : parseArrayConcurrent(state, input, { concurrency, end })
       if (!eff) return finish(state)
       if (effectIsExit(eff)) return Effect.flatMapEager(eff, () => finish(state))
-      // Reparse on later runs to avoid reusing mutable traversal state.
-      let first = true
-      return Effect.suspend(() => {
-        if (!first) return parse(input, options)
-        first = false
-        return Effect.flatMap(eff, () => finish(state))
-      })
+      return resumeTraversal(state, eff, finish, parse)
     }
 
     return (input, options) => {
@@ -2595,6 +2589,21 @@ const parseArrayOptions = {
 export const parseArray = iterateEager<ArrayParserState, unknown>()(parseArrayOptions)
 const parseArrayConcurrent = iterateConcurrent<ArrayParserState, unknown>()(parseArrayOptions)
 
+// Only the first execution owns the partially filled output. Later runs start fresh.
+function resumeTraversal<S extends { readonly input: unknown; readonly options: ParseOptions }>(
+  state: S,
+  pending: Effect.Effect<void, SchemaIssue.Issue, any>,
+  finish: (state: S) => Effect.Effect<unknown, SchemaIssue.Issue, any>,
+  restart: (input: S["input"], options: ParseOptions) => Effect.Effect<unknown, SchemaIssue.Issue, any>
+) {
+  let first = true
+  return Effect.suspend(() => {
+    if (!first) return restart(state.input, state.options)
+    first = false
+    return Effect.flatMap(pending, () => finish(state))
+  })
+}
+
 const wrapPropertyKeyIssue = (
   s: {
     readonly input: unknown
@@ -2662,6 +2671,7 @@ export function getIndexSignatureKeys(
   parameter: IndexSignatureParameter,
   options: ParseOptions = defaultParseOptions
 ): ReadonlyArray<PropertyKey> {
+  if (parameter === string) return Object.keys(input)
   let stringKeys: ReadonlyArray<string> | undefined
   let symbolKeys: ReadonlyArray<symbol> | undefined
 
@@ -2935,6 +2945,8 @@ export const Objects: new(
       return fromRefinement(ast, Predicate.isNotNullish)
     }
 
+    const stringRecord = !hasProperties && indexCount === 1 && ast.indexSignatures[0].parameter === string
+    let recordRefinement: ((input: unknown) => boolean) | undefined
     let properties: Array<ParsedProperty> | undefined
     let indexes:
       | Array<{
@@ -2946,12 +2958,16 @@ export const Objects: new(
     type Index = NonNullable<typeof indexes>[number]
     const compileMembers = (): Array<ParsedProperty> => {
       if (!properties) {
-        properties = ast.propertySignatures.map((ps) => ({
-          parser: compileField(ps.type),
-          name: ps.name,
-          type: ps.type,
-          ownOnly: requiresOwnProperty(ps.name)
-        }))
+        const props = ast.propertySignatures.map((ps) => {
+          const parser = compileField(ps.type)
+          return {
+            parser,
+            refinement: refinements.get(parser),
+            name: ps.name,
+            type: ps.type,
+            ownOnly: requiresOwnProperty(ps.name)
+          }
+        })
         indexes = indexCount
           ? ast.indexSignatures.map((is) => ({
             is,
@@ -2959,11 +2975,13 @@ export const Objects: new(
             parserValue: compileField(is.type)
           }))
           : undefined
+        if (stringRecord) recordRefinement = refinements.get(indexes![0].parserValue)
+        properties = props
       }
       return properties
     }
 
-    const makeFallback = (): SchemaParser.Parser => {
+    const makeObjectParser = (): SchemaParser.Parser => {
       const expectedKeys = new Set<PropertyKey>(
         ast.propertySignatures.map((ps) => typeof ps.name === "number" ? globalThis.String(ps.name) : ps.name)
       )
@@ -2973,9 +2991,9 @@ export const Objects: new(
         k2: PropertyKey | typeof InternalParser.missing,
         inputValue: unknown,
         exitValue: Exit.Exit<unknown, SchemaIssue.Issue>
-      ): Effect.Effect<void, SchemaIssue.Issue, any> => {
+      ): Exit.Exit<void, SchemaIssue.Issue> | undefined => {
         if (exitValue._tag === "Failure") {
-          return wrapPropertyKeyIssue(s, ast, key, exitValue) ?? Exit.void
+          return wrapPropertyKeyIssue(s, ast, key, exitValue)
         }
         const value = InternalParser.isSameExit(exitValue)
           ? inputValue
@@ -2984,66 +3002,57 @@ export const Objects: new(
           if (
             hasProperties &&
             (expectedKeys.has(key) || expectedKeys.has(typeof k2 === "number" ? globalThis.String(k2) : k2))
-          ) return Exit.void
+          ) return
           InternalRecord.assignProperty(s.out, k2, value)
         }
-        return Exit.void
+      }
+      const parseValue = (
+        s: ObjectParserState,
+        key: PropertyKey,
+        index: Index,
+        k2: PropertyKey | typeof InternalParser.missing = key
+      ): Effect.Effect<void, SchemaIssue.Issue, any> => {
+        const inputValue = s.input[key]
+        const result = index.parserValue(inputValue, s.options)
+        return effectIsExit(result)
+          ? finishIndex(s, key, k2, inputValue, result) ?? Exit.void
+          : Effect.flatMap(Effect.exit(result), (exit) => finishIndex(s, key, k2, inputValue, exit) ?? Exit.void)
       }
       const parseIndex = (
         s: ObjectParserState,
         key: PropertyKey,
         index: Index,
-        exitKey?: Exit.Exit<unknown, SchemaIssue.Issue>
+        parsedKey = index.parserKey(key, s.options)
       ): Effect.Effect<void, SchemaIssue.Issue, any> => {
-        if (!exitKey) {
-          const eff = index.parserKey(key, s.options)
-          if (!effectIsExit(eff)) {
-            return Effect.flatMap(Effect.exit(eff), (exit) => parseIndex(s, key, index, exit))
-          }
-          exitKey = eff
+        if (!effectIsExit(parsedKey)) {
+          return Effect.flatMap(Effect.exit(parsedKey), (exit) => parseIndex(s, key, index, exit))
         }
-        if (exitKey._tag === "Failure") {
-          return wrapPropertyKeyIssue(s, ast, key, exitKey) ?? Exit.void
+        if (parsedKey._tag === "Failure") {
+          return wrapPropertyKeyIssue(s, ast, key, parsedKey) ?? Exit.void
         }
-        const k2 = InternalParser.isSameExit(exitKey)
+        const k2 = InternalParser.isSameExit(parsedKey)
           ? key
-          : (exitKey as InternalParser.Success<PropertyKey, SchemaIssue.Issue>)[InternalParser.args]
-        const inputValue = s.input[key]
-        const result = index.parserValue(inputValue, s.options)
-        return effectIsExit(result)
-          ? finishIndex(s, key, k2, inputValue, result)
-          : Effect.flatMap(Effect.exit(result), (exit) => finishIndex(s, key, k2, inputValue, exit))
+          : (parsedKey as InternalParser.Success<PropertyKey, SchemaIssue.Issue>)[InternalParser.args]
+        return parseValue(s, key, index, k2)
       }
-      const parseStringIndex = (
-        s: ObjectParserState,
-        key: PropertyKey,
-        index: Index
-      ): Effect.Effect<void, SchemaIssue.Issue, any> => {
-        const inputValue = s.input[key]
-        const result = index.parserValue(inputValue, s.options)
-        return effectIsExit(result)
-          ? finishIndex(s, key, key, inputValue, result)
-          : Effect.flatMap(Effect.exit(result), (exit) => finishIndex(s, key, key, inputValue, exit))
-      }
+      const indexParser = (index: Index) => index.is.parameter === string ? parseValue : parseIndex
       const parseIndexes = indexCount
         ? iterateConcurrent<ObjectParserState, readonly [key: PropertyKey, index: Index]>()({
-          onItem: (s, [key, index]) =>
-            index.is.parameter === string ? parseStringIndex(s, key, index) : parseIndex(s, key, index),
+          onItem: (s, [key, index]) => indexParser(index)(s, key, index),
           step: (_s, _item, exit) => exit._tag === "Failure" ? exit : undefined
         })
         : undefined
-      return Effect.fnUntracedEager(function*(input, options) {
+      const general: SchemaParser.Parser = Effect.fnUntracedEager(function*(input, options) {
         if (input === InternalParser.missing) {
           return InternalParser.missing
         }
 
-        // If the input is not a record, return early with an error
-        if (!(typeof input === "object" && input !== null && !Array.isArray(input))) {
+        if (!Predicate.isObject(input)) {
           return yield* Effect.fail(new SchemaIssue.InvalidType(ast, input, options))
         }
         compileMembers()
 
-        const record = input as Record<PropertyKey, unknown>
+        const record = input
         const out: Record<PropertyKey, unknown> = {}
         const state = {
           ast,
@@ -3095,32 +3104,26 @@ export const Objects: new(
         // ---------------------------------------------
         // handle index signatures
         // ---------------------------------------------
-        if (indexCount && concurrency === 1) {
+        if (parseIndexes) {
+          const keyPairs = concurrency === 1 ? undefined : Arr.empty<readonly [PropertyKey, Index]>()
           for (let i = 0; i < indexCount; i++) {
             const index = indexes![i]
-            const parse = index.is.parameter === string ? parseStringIndex : parseIndex
-            const keys = indexKeys?.[i] ?? (index.is.parameter === string
-              ? Object.keys(record)
-              : getIndexSignatureKeys(record, index.is.parameter, options))
+            const keys = indexKeys?.[i] ?? getIndexSignatureKeys(record, index.is.parameter, options)
+            if (keyPairs) {
+              for (const key of keys) keyPairs.push([key, index])
+              continue
+            }
+            const parse = indexParser(index)
             for (let j = 0; j < keys.length; j++) {
               const eff = parse(state, keys[j], index)
               if (!effectIsExit(eff)) yield* eff
               else if (eff._tag === "Failure") return yield* eff as Exit.Exit<never, SchemaIssue.Issue>
             }
           }
-        } else if (parseIndexes) {
-          const keyPairs = Arr.empty<readonly [PropertyKey, Index]>()
-          for (let i = 0; i < indexCount; i++) {
-            const index = indexes![i]
-            const keys = indexKeys?.[i] ?? (index.is.parameter === string
-              ? Object.keys(record)
-              : getIndexSignatureKeys(record, index.is.parameter, options))
-            for (let j = 0; j < keys.length; j++) {
-              keyPairs.push([keys[j], index])
-            }
+          if (keyPairs) {
+            const eff = parseIndexes(state, keyPairs, { concurrency })
+            if (eff) yield* eff
           }
-          const eff = parseIndexes(state, keyPairs, { concurrency })
-          if (eff) yield* eff
         }
 
         if (state.issues) {
@@ -3130,9 +3133,56 @@ export const Objects: new(
         }
         return out
       })
+      if (!stringRecord) return general
+
+      // Sequential string records only parse values. Keep the original value
+      // until the parser finishes so an unchanged result never re-reads a getter.
+      const parseValues = iterateEager<ObjectParserState & { value: unknown }, string>()({
+        onItem(s, key) {
+          s.value = s.input[key]
+          return indexes![0].parserValue(s.value, s.options)
+        },
+        step: (s, key, exit) => finishIndex(s, key, key, s.value, exit)
+      })
+      const finish = (s: ObjectParserState) =>
+        s.issues
+          ? Effect.fail(new SchemaIssue.Composite(ast, s.issues, s.input, s.options))
+          : InternalParser.succeed(s.out)
+      return (input, options) => {
+        if (input === InternalParser.missing) return InternalParser.missingExit
+        try {
+          if (options.onExcessProperty === "error") return general(input, options)
+          if (!Predicate.isObject(input)) return Effect.fail(new SchemaIssue.InvalidType(ast, input, options))
+          compileMembers()
+          // A bare refinement always finishes synchronously, even with a concurrency limit.
+          if (!recordRefinement && isConcurrent(options)) return general(input, options)
+          const state = { ast, input, out: {}, issues: undefined, options, value: undefined }
+          const keys = Object.keys(input)
+          if (recordRefinement) {
+            for (let i = 0; i < keys.length; i++) {
+              const key = keys[i]
+              const value = input[key]
+              if (value === InternalParser.missing) continue
+              if (recordRefinement(value)) {
+                InternalRecord.assignProperty(state.out, key, value)
+              } else {
+                const failure = invalidProperty(state, key, value, indexes![0].is.type)
+                if (failure) return failure
+              }
+            }
+            return finish(state)
+          }
+          const eff = parseValues(state, keys)
+          if (!eff) return finish(state)
+          if (effectIsExit(eff)) return eff
+          return resumeTraversal(state, eff, finish, general)
+        } catch (error) {
+          return Effect.die(error)
+        }
+      }
     }
 
-    if (indexCount) return makeFallback()
+    if (indexCount) return makeObjectParser()
 
     let fallback: SchemaParser.Parser | undefined
 
@@ -3155,22 +3205,15 @@ export const Objects: new(
       })
     }
 
-    // Fast path: a struct without index signatures, under the default parse
-    // options, needs none of the generator the fallback runs per value.
+    // Structs can avoid the generator when parsing sequentially to the first error.
     return (input, options) => {
       if (input === InternalParser.missing) return InternalParser.missingExit
-      if (
-        options.errors === "all" ||
-        options.onExcessProperty !== undefined ||
-        (options.concurrency !== undefined && resolveConcurrency(options.concurrency) !== 1)
-      ) {
-        return (fallback ??= makeFallback())(input, options)
+      if (options.errors === "all" || options.onExcessProperty !== undefined || isConcurrent(options)) {
+        return (fallback ??= makeObjectParser())(input, options)
       }
-      if (!(typeof input === "object" && input !== null && !Array.isArray(input))) {
-        return Effect.fail(new SchemaIssue.InvalidType(ast, input, options))
-      }
+      if (!Predicate.isObject(input)) return Effect.fail(new SchemaIssue.InvalidType(ast, input, options))
       const props = compileMembers()
-      const record = input as Record<PropertyKey, unknown>
+      const record = input
       const out: Record<PropertyKey, unknown> = {}
       const state: ObjectParserState = { ast, input: record, out, issues: undefined, options }
       try {
@@ -3179,6 +3222,12 @@ export const Objects: new(
           const name = property.name
           const hasKey = property.ownOnly ? Object.hasOwn(record, name) : name in record
           const value = hasKey ? record[name] : InternalParser.missing
+          // A bare refinement cannot supply a default or transform its input.
+          if (property.refinement && value !== InternalParser.missing) {
+            if (!property.refinement(value)) return invalidProperty(state, name, value, property.type)!
+            InternalRecord.assignProperty(out, name, value)
+            continue
+          }
           const exit = property.parser(value, options)
           if (!effectIsExit(exit)) {
             return resume(state, index, exit)
@@ -3190,10 +3239,10 @@ export const Objects: new(
           const terminal = stepProperty(state, property, exit)
           if (terminal) return terminal
         }
+        return InternalParser.succeed(out)
       } catch (error) {
         return Effect.die(error)
       }
-      return InternalParser.succeed(out)
     }
   }
   /** @internal */
@@ -3236,9 +3285,19 @@ type ObjectParserState = {
 
 type ParsedProperty = {
   readonly parser: SchemaParser.Parser
+  readonly refinement?: ((input: unknown) => boolean) | undefined
   readonly name: PropertyKey
   readonly type: AST
   readonly ownOnly: boolean
+}
+
+function isConcurrent(options: ParseOptions) {
+  return options.concurrency !== undefined && resolveConcurrency(options.concurrency) !== 1
+}
+
+function invalidProperty(s: ObjectParserState, key: PropertyKey, value: unknown, type: AST) {
+  const issue = new SchemaIssue.Pointer([key], new SchemaIssue.InvalidType(type, value, s.options))
+  return addIssue(s, s.ast, issue)
 }
 
 /** @internal */
@@ -3516,6 +3575,18 @@ type SentinelIndex = Map<PropertyKey, SentinelEntry>
 const candidateIndexCache = new WeakMap<ReadonlyArray<AST>, CandidateIndex>()
 const emptyCandidates: ReadonlyArray<never> = Object.freeze([])
 
+// Exact matches and type-based fallbacks are disjoint and already in member order.
+function mergeCandidates(matches: Iterable<number>, fallback: ReadonlyArray<number>): Array<number> {
+  const out: Array<number> = []
+  let j = 0
+  for (const i of matches) {
+    while (j < fallback.length && fallback[j] < i) out.push(fallback[j++])
+    out.push(i)
+  }
+  while (j < fallback.length) out.push(fallback[j++])
+  return out
+}
+
 const getRuntimeType = (input: unknown): Type => input === null ? "null" : Array.isArray(input) ? "array" : typeof input
 
 // Snapshot once so parser initialization and code generation use the same policy.
@@ -3624,7 +3695,7 @@ export function getCandidateIndex(types: ReadonlyArray<AST>): CandidateIndex {
       if (!Predicate.isObjectKeyword(input)) return getFallback(runtimeType)
 
       // Non-discriminated candidates are runtime-type fallbacks and are never removed by sentinel checks.
-      const selected = new Set(otherwise?.[runtimeType])
+      let direct: Set<number> | undefined
       let directKey: PropertyKey | undefined
       // An observed common key can seed the selection directly; an unknown value rules out every
       // discriminated candidate.
@@ -3635,14 +3706,18 @@ export function getCandidateIndex(types: ReadonlyArray<AST>): CandidateIndex {
         if (hasKey && (!isConstructor || value !== undefined)) {
           const match = byValue.get(value)
           if (!match) return getFallback(runtimeType)
-          for (const i of match) selected.add(i)
+          if (bySentinel.size === 1) return mergeCandidates(match, otherwise?.[runtimeType] ?? emptyCandidates)
+          direct = match
           directKey = key
         }
       }
 
-      // Without an observed common key, collect positive matches from every sentinel. Constructor mode treats
-      // absent and undefined keys as unconstrained and therefore selects every candidate that owns the key.
-      if (directKey === undefined) {
+      const selected = new Set(otherwise?.[runtimeType])
+      if (direct) {
+        for (const i of direct) selected.add(i)
+      } else {
+        // Without an observed common key, collect positive matches from every sentinel. Constructor mode treats
+        // absent and undefined keys as unconstrained and therefore selects every candidate that owns the key.
         for (const [key, [byValue, all]] of bySentinel) {
           const hasKey = hasPropertySignature(input, key)
           const value = hasKey ? (input as any)[key] : undefined
@@ -3671,9 +3746,15 @@ export function getCandidateIndex(types: ReadonlyArray<AST>): CandidateIndex {
       return Array.from(selected).sort((a, b) => a - b)
     }
   } else {
+    if (literalCandidates && otherwise) {
+      for (const type of Object.keys(otherwise) as Array<Type>) {
+        otherwise[type] = otherwise[type]!.filter((i) => literalOf[i] === undefined)
+      }
+    }
     index = (input) => {
       const fallback = getFallback(getRuntimeType(input))
-      return literalCandidates ? fallback.filter((i) => literalOf[i] === undefined || literalOf[i] === input) : fallback
+      const matches = literalCandidates?.get(input)
+      return matches ? mergeCandidates(matches, fallback) : fallback
     }
   }
 
