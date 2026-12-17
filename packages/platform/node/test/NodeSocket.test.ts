@@ -421,6 +421,27 @@ describe("Socket", { concurrent: false }, () => {
     )
   })
 
+  it.live.each(["write", "writeAll"] as const)(
+    "%s fails instead of hanging after the peer closed with no pull pending",
+    (method) =>
+      Effect.gen(function*() {
+        const server = Net.createServer((connection) => connection.once("data", () => connection.destroy()))
+        yield* Effect.callback<void>((resume) => void server.listen(0, "127.0.0.1", () => resume(Effect.void)))
+        yield* Effect.addFinalizer(() => Effect.sync(() => server.close()))
+        const { port } = server.address() as Net.AddressInfo
+        const socket = yield* NodeSocket.makeNet({ host: "127.0.0.1", port })
+        const writer = yield* socket.writer
+        yield* socket.reader
+        const send = (chunk: string) => method === "write" ? writer.write(chunk) : writer.writeAll([chunk])
+
+        yield* send("hello")
+        yield* Effect.sleep("200 millis")
+        const error = yield* send("after close").pipe(Effect.timeout("2 seconds"), Effect.flip)
+        assert.strictEqual(error._tag, "SocketError")
+        assert.strictEqual((error as Socket.SocketError).reason._tag, "SocketWriteError")
+      }).pipe(Effect.scoped)
+  )
+
   describe("TLS", () => {
     const makeTlsServer = Effect.suspend(() => {
       const sockets = new Set<Tls.TLSSocket>()
