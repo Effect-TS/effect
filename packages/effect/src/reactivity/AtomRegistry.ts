@@ -718,6 +718,9 @@ class NodeImpl<A> {
   // reaching the effect, such as one waiting for a runtime
   keptParents: Array<readonly [NodeImpl<any>, Lifetime<any> | undefined]> | undefined
   invalidatedDuringBuild = false
+  // the read checking the parents rebuilds the node once they are, so an
+  // invalidation meanwhile does not rebuild it ahead of the check
+  checking = false
   failed = false
   // a parent that failed while this node was checked: the rebuild that
   // follows reads it at the same point, and gets the error to handle
@@ -807,26 +810,32 @@ class NodeImpl<A> {
   // One that committed its value and failed only to update another dependent
   // has its error returned, to be rethrown once this node has its value.
   check(): unknown {
-    let failure: unknown = noFailure
-    const parents = Array.from(this.parents)
-    for (const parent of parents) {
-      if ((parent.state & NodeFlags.waitingForValue) === 0) continue
-      try {
-        parent.value()
-      } catch (error) {
-        if (parent.state !== NodeState.valid) {
-          this.replay = { parent, lifetime: parent.lifetime, error }
-          this.state = NodeState.stale
-          return failure
+    const checking = this.checking
+    this.checking = true
+    try {
+      let failure: unknown = noFailure
+      const parents = Array.from(this.parents)
+      for (const parent of parents) {
+        if ((parent.state & NodeFlags.waitingForValue) === 0) continue
+        try {
+          parent.value()
+        } catch (error) {
+          if (parent.state !== NodeState.valid) {
+            this.replay = { parent, lifetime: parent.lifetime, error }
+            this.state = NodeState.stale
+            return failure
+          }
+          if (failure === noFailure) failure = error
         }
-        if (failure === noFailure) failure = error
+        if (this.state !== NodeState.unchecked) return failure
       }
-      if (this.state !== NodeState.unchecked) return failure
+      this.state = parents.every((parent) => (parent.state & NodeFlags.waitingForValue) === 0)
+        ? NodeState.valid
+        : NodeState.stale
+      return failure
+    } finally {
+      this.checking = checking
     }
-    this.state = parents.every((parent) => (parent.state & NodeFlags.waitingForValue) === 0)
-      ? NodeState.valid
-      : NodeState.stale
-    return failure
   }
 
   build(): void {
@@ -962,9 +971,22 @@ class NodeImpl<A> {
     this.writeValue(value)
   }
 
-  // An explicit write replaces the value of an unchecked node, whose build is
-  // released as it would have been had the node gone stale.
+  // An explicit write replaces the value of a stale or unchecked node. Its
+  // parents are brought up to date first: a stale parent that nothing observes
+  // passes on no further change, so the written value would hide the next one.
+  // An unchecked node has its build released, as it would have had it gone
+  // stale.
   writeValue(value: A): void {
+    if (this.state === NodeState.stale || this.state === NodeState.unchecked) {
+      for (const parent of Array.from(this.parents)) {
+        if ((parent.state & NodeFlags.waitingForValue) === 0) continue
+        try {
+          parent.value()
+        } catch {
+          // the write does not depend on the parent's value
+        }
+      }
+    }
     if (this.state === NodeState.unchecked) {
       this.state = NodeState.stale
       try {
@@ -1040,6 +1062,8 @@ class NodeImpl<A> {
         this.invalidatedDuringBuild = true
       }
       batchState.stale.push(this)
+    } else if (this.checking) {
+      // rebuilt by the read checking it
     } else if (this.isObserved) {
       this.value()
     } else {

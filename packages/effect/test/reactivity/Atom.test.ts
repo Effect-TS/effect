@@ -1989,22 +1989,23 @@ describe("Atom", { concurrent: false }, () => {
     registry.dispose()
   })
 
-  it("keeps an explicit write to an unobserved atom whose parent went stale", () => {
+  it("keeps an explicit write to an unobserved atom whose parent went stale until the parent changes", () => {
     for (const batched of [false, true]) {
       const registry = AtomRegistry.make()
       const source = Atom.make(0)
       const input = Atom.make((get) => get(source))
       const value = Atom.writable((get) => get(input), (ctx, n: number) => ctx.setSelf(n)).pipe(Atom.keepAlive)
+      const setSource = (n: number) => batched ? Atom.batch(() => registry.set(source, n)) : registry.set(source, n)
       registry.get(value)
 
-      if (batched) {
-        Atom.batch(() => registry.set(source, 1))
-      } else {
-        registry.set(source, 1)
-      }
+      setSource(1)
       registry.set(value, 42)
 
       assert.strictEqual(registry.get(value), 42)
+
+      setSource(2)
+
+      assert.strictEqual(registry.get(value), 2)
       registry.dispose()
     }
   })
@@ -2142,6 +2143,42 @@ describe("Atom", { concurrent: false }, () => {
 
     assert.strictEqual(registry.get(derived), -1)
     registry.dispose()
+  })
+
+  it("lets a newly observed unobserved atom handle the failure of a parent met while it is checked", () => {
+    for (const batched of [false, true]) {
+      const registry = AtomRegistry.make()
+      const enabled = Atom.make(false)
+      const source = Atom.make(0)
+      let attempts = 0
+      const input = Atom.make((get) => {
+        const n = get(source)
+        if (n === 1 && attempts++ === 0) throw new Error("transient")
+        return n
+      })
+      const fallback = Atom.make((get) => {
+        try {
+          return get(input)
+        } catch {
+          return -1
+        }
+      }).pipe(Atom.keepAlive)
+      const view = Atom.make((get) => get(enabled) ? get(fallback) : 0)
+      const values: Array<number> = []
+      registry.get(fallback)
+      registry.subscribe(view, (value) => values.push(value))
+
+      if (batched) {
+        Atom.batch(() => registry.set(source, 1))
+      } else {
+        registry.set(source, 1)
+      }
+      registry.set(enabled, true)
+
+      assert.strictEqual(attempts, 1)
+      assert.deepStrictEqual(values, [-1])
+      registry.dispose()
+    }
   })
 
   it("runs an Atom.fn whose forwarding write context refreshes another atom first", () => {
