@@ -46,6 +46,26 @@ describe("HashRing", () => {
     assert.strictEqual(HashRing.get(ring, "request"), updated)
   })
 
+  for (const method of ["add", "addMany"] as const) {
+    it(`${method} keeps a low-weight node reachable until removal`, () => {
+      const node = makeNode("node")
+      const ring = HashRing.make<Node>({ baseWeight: 1 })
+      if (method === "add") {
+        HashRing.add(ring, node, { weight: 0.1 })
+      } else {
+        HashRing.addMany(ring, [node], { weight: 0.1 })
+      }
+
+      assert.isTrue(HashRing.has(ring, node))
+      const beforeRemoval = HashRing.get(ring, "request")
+
+      HashRing.remove(ring, node)
+      assert.isFalse(HashRing.has(ring, node))
+      assert.isUndefined(HashRing.get(ring, "request"))
+      assert.strictEqual(beforeRemoval, node)
+    })
+  }
+
   it("getShards normalizes the shard count", () => {
     const node = {
       name: "node",
