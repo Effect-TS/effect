@@ -1181,12 +1181,17 @@ export const subscription = <U extends Routes, Msg>(
     report: (problem: Query.Problem.Any) => void,
     root: services.RootHandle | undefined,
     location: Location,
-    initial: boolean
+    initial: boolean,
+    engine?: Engine
   ): Option.Option<Msg> => {
     const route = routeOf(router, union, location)
     if (Option.isNone(route)) return Option.none()
     if (initial) {
-      if (same(route.value)) return Option.none()
+      if (same(route.value)) {
+        // A root mounted with Router.props already has the route. No update will acknowledge it.
+        engine?.accepted(root, location.seq, "held")
+        return Option.none()
+      }
       // A hydrated hash root rendered a shell, and a root hydrated from a static render was prerendered
       // without the search, or as the 404 for every unknown path: none could hold the Router's route.
       const exempt = root?.hydrated === true &&
@@ -1239,7 +1244,7 @@ export const subscription = <U extends Routes, Msg>(
       first = false
       let message: Option.Option<Msg>
       try {
-        message = messageOf(router, report, root(), location, initial)
+        message = messageOf(router, report, root(), location, initial, engine)
       } catch (error) {
         // The subscriber's mapper: its defect fails the subscriber, not the navigation or the other listeners.
         return fail(Cause.die(error))
@@ -1247,7 +1252,7 @@ export const subscription = <U extends Routes, Msg>(
       // Once the runtime takes the message, the root has the route as of this flush, which is what the
       // navigation settles from. A message it drops, as the Subscription stops, settles nothing.
       if (Option.isSome(message)) {
-        emit(message.value, () => engine.delivered(root(), location.seq))
+        emit(message.value, () => engine.accepted(root(), location.seq, "message"))
       }
     }
     return {
@@ -1840,7 +1845,7 @@ export class PatchSearchLostBlock extends Data.TaggedClass("PatchSearchLostBlock
 }> {}
 
 interface Engine {
-  readonly delivered: (root: services.RootHandle | undefined, seq: number) => void
+  readonly accepted: (root: services.RootHandle | undefined, seq: number, source: "held" | "message") => void
   /** Holds off settlement until the returned release runs. */
   readonly hold: () => () => void
   /** Calls `f` with each location `set` moves to, synchronously. */
@@ -2910,26 +2915,29 @@ const build = (
           )
         })
     }
+    const wakeForSettlement = (root: services.RootHandle, state: RootState) => {
+      if (
+        ((pending !== undefined || !loaded) && root === primary()) ||
+        (state.since !== undefined && state.walk?.releases !== undefined)
+      ) root.wake()
+    }
     engines.set(router, {
-      delivered: (root, seq) => {
+      accepted: (root, seq, source) => {
         if (root === undefined || seq === 0 || current.seq !== seq) return
         const state = roots.get(root)
         if (state === undefined || state.since !== undefined) return
-        state.since = root.since()
+        // Include Layer builds from the render that already showed the held route.
+        state.since = source === "held" ? root.flush() : root.since()
         if (state.walk !== undefined) state.walk.keepAlive = true
+        // Suppressing the initial update leaves no message to schedule a flush.
+        if (source === "held" && unsettled === 0) wakeForSettlement(root, state)
       },
       hold: () => {
         unsettled++
         return () => {
           // A root that flushed while another held the navigation may now be idle.
           if (--unsettled > 0) return
-          const first = primary()
-          for (const [root, state] of roots) {
-            if (
-              (root === first && (pending !== undefined || !loaded)) ||
-              (state.since !== undefined && state.walk?.releases !== undefined)
-            ) root.wake()
-          }
+          for (const [root, state] of roots) wakeForSettlement(root, state)
         }
       },
       listen: (f) => {

@@ -2718,6 +2718,34 @@ describe("Router.prefetch", { concurrent: false }, () => {
     }).pipe(Effect.provide(layer))
   })
 
+  for (const timing of ["before", "after"]) {
+    it.effect(`settles on a root mounted with the destination ${timing} the primary detaches`, () => {
+      const { mountHeld, layer, HeldRoutes } = makeHeldApp()
+      return Effect.gen(function*() {
+        const router = yield* Router.Router
+        const scope = yield* Scope.fork(yield* Effect.scope)
+        yield* mountHeld.pipe(Scope.provide(scope))
+        yield* TestHost.settle
+        const person = HeldRoutes.Person({ params: { id: 1 } })
+        yield* router.push(person)
+        yield* TestHost.settle
+
+        const other = timing === "before" ? yield* mountHeld : undefined
+        yield* TestHost.settle
+        const before = Option.getOrThrow(yield* Stream.runHead(router.settled))
+        assert.strictEqual(before.location.seq, 0)
+
+        yield* Scope.close(scope, Exit.void)
+        const replacement = other ?? (yield* mountHeld)
+        yield* TestHost.settle
+        assert.deepStrictEqual(replacement.model()?.route, person)
+        assert.isNull(replacement.model()?.next)
+        const latest = Option.getOrThrow(yield* Stream.runHead(router.settled))
+        assert.strictEqual(latest.location.seq, router.location().seq)
+      }).pipe(Effect.provide(layer))
+    })
+  }
+
   for (const detach of [true, false]) {
     it.effect(`keeps a delayed root's prefetch when the primary ${detach ? "detaches" : "settles"}`, () => {
       const { mountHeld, layer, pending } = makeHeldApp()
