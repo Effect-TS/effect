@@ -272,6 +272,22 @@ describe("Drawer in a document", { concurrent: false }, () => {
       assert.strictEqual(document.activeElement, button)
     }))
 
+  it.effect("a modal drawer blocks actions in a popover without hiding its live region", () =>
+    Effect.gen(function*() {
+      const popover = yield* container
+      popover.setAttribute("popover", "manual")
+      const action = popover.appendChild(document.createElement("button"))
+      const icon = popover.appendChild(document.createElementNS("http://www.w3.org/2000/svg", "svg"))
+      const status = popover.appendChild(document.createElement("output"))
+      yield* mount({})
+      assert.isTrue(action.hasAttribute("inert"))
+      assert.strictEqual(icon.getAttribute("aria-hidden"), "true")
+      assert.isNull(status.closest("[inert],[aria-hidden=true]"))
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))
+      yield* tick
+      assert.isFalse(action.hasAttribute("inert"))
+    }))
+
   it.effect("writes movement during a drag, settles on a short or reversed release, and dismisses on a long release", () =>
     Effect.gen(function*() {
       const root = yield* mount({})

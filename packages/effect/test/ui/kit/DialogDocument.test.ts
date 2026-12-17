@@ -881,9 +881,8 @@ describe("Dialog in a document", { concurrent: false }, () => {
       app.tabIndex = -1
       app.focus()
       assert.strictEqual(document.activeElement?.id, "first")
-      // A popover is hidden like the rest of the page, but the DevTools
-      // inspector, raised above the modal, stays usable.
-      assert.strictEqual(popover.getAttribute("aria-hidden"), "true")
+      // Only the inspector stays usable above the modal.
+      assert.isTrue(popover.hasAttribute("inert"))
       document.body.append(late, inspector)
       yield* tick
       assert.deepStrictEqual(
@@ -913,7 +912,37 @@ describe("Dialog in a document", { concurrent: false }, () => {
       yield* tick
       assert.isNull(late.querySelector("[aria-hidden]"))
       assert.isNull(svg.getAttribute("aria-hidden"))
-      assert.isNull(popover.getAttribute("aria-hidden"))
+      assert.isFalse(popover.hasAttribute("inert"))
+    }))
+
+  it.effect("a modal blocks popovers inside hidden content until they move into the popup or the modal closes", () =>
+    Effect.gen(function*() {
+      const host = yield* container
+      const action = host.appendChild(document.createElement("button"))
+      const other = host.appendChild(document.createElement("div"))
+      other.setAttribute("popover", "manual")
+      other.setAttribute("inert", "")
+      yield* mountPage({})
+      action.setAttribute("popover", "manual")
+      yield* tick
+      assert.isTrue(action.hasAttribute("inert"))
+      assert.isFalse(host.hasAttribute("inert"))
+      action.removeAttribute("popover")
+      yield* tick
+      assert.isFalse(action.hasAttribute("inert"))
+      action.setAttribute("popover", "manual")
+      yield* tick
+      assert.isTrue(action.hasAttribute("inert"))
+      document.querySelector(".popup-a")!.append(action)
+      yield* tick
+      assert.isFalse(action.hasAttribute("inert"))
+      host.append(action)
+      yield* tick
+      assert.isTrue(action.hasAttribute("inert"))
+      byId("shut").click()
+      yield* tick
+      assert.isFalse(action.hasAttribute("inert"))
+      assert.isTrue(other.hasAttribute("inert"))
     }))
 
   it.effect("a modal in a shadow root leaves a field slotted into its popup usable", () =>

@@ -1,5 +1,5 @@
 import * as HtmlSubscription from "../../html/HtmlSubscription.ts"
-import { composedParent, focusedOf, isElement, perDocument, saved } from "./dom.ts"
+import { composedParent, focusedOf, isElement, isHTMLElement, perDocument, saved } from "./dom.ts"
 
 // A dialog drawn in place, with `topLayer: false`, is never modal.
 export const modalOf = (props: {
@@ -60,12 +60,18 @@ const hide = (
 ): Marking => {
   const body = inside.ownerDocument.body
   if (body === null) return { undo: () => {}, blocks: () => false }
-  const marks = new Map<Element, string | null>()
-  const unmark = (element: Element, before: string | null) => {
+  const selector = modal === undefined ? exposed : exposed + ",[popover]"
+  // The kit's marks, with the value each attribute had before.
+  const marks = new Map<Element, readonly [string, string | null]>()
+  const unmark = (
+    element: Element,
+    [name, before]: readonly [string, string | null]
+  ) => {
     marks.delete(element)
-    if (before === null) element.removeAttribute("aria-hidden")
-    else element.setAttribute("aria-hidden", before)
+    if (before === null) element.removeAttribute(name)
+    else element.setAttribute(name, before)
   }
+  let pending: Array<Element> | undefined
   let keep = new Set<Node>()
   let stops = new Set<Node>()
   let shadows: Array<ShadowRoot> = []
@@ -91,54 +97,88 @@ const hide = (
       stops.add(element)
     }
     ;[inside, ...also, ...kept].forEach(stop)
-    roots.forEach((root) => root.querySelectorAll(exposed).forEach(stop))
-    const next = new Set<Element>()
-    const walk = (parent: ParentNode) => {
+    const popovers: Array<Element> = []
+    roots.forEach((root) =>
+      root.querySelectorAll(selector).forEach((element) => {
+        if (element.matches(exposed)) stop(element)
+        else if (isHTMLElement(element)) popovers.push(element)
+      })
+    )
+    // A popover can rise above the blocker even inside a hidden branch.
+    // If it holds a live region, only make its hidden children inert.
+    const next = new Map<Element, string>()
+    const splitPopovers = new Set<Element>()
+    for (const element of popovers) {
+      if (!blocks(element) || within(element, modal ?? null)) continue
+      if (keep.has(element)) splitPopovers.add(element)
+      else next.set(element, "inert")
+    }
+    const walk = (parent: ParentNode, inert: boolean) => {
       // A walked host's light children show through its slots, so they take
       // the marks of where they are slotted, in the flat tree.
       const host = shadows.some((shadow) => shadow.host === parent)
       for (const child of Array.from(parent.children)) {
         if (child.localName === "script") continue
         if (!keep.has(child)) {
-          if (!host) next.add(child)
-        } else if (!stops.has(child)) walk(child)
+          if (host || next.has(child)) continue
+          // Only HTML elements support inert.
+          next.set(child, inert && isHTMLElement(child) ? "inert" : "aria-hidden")
+        } else if (!stops.has(child)) walk(child, inert || splitPopovers.has(child))
       }
     }
-    roots.forEach(walk)
-    for (const [element, before] of marks) {
-      if (!next.has(element)) unmark(element, before)
+    roots.forEach((root) => walk(root, false))
+    for (const [element, mark] of marks) {
+      if (next.get(element) !== mark[0]) unmark(element, mark)
     }
     // Chromium ignores aria-hidden on a subtree that still has focus.
     // The dialog moves focus into the popup once the portal shows.
+    const toBlock: Array<Element> = []
     const active = modal === inside ? focusedOf(inside) : null
-    for (const element of next) {
+    for (const [element, name] of next) {
       if (marks.has(element) || element.hasAttribute("inert")) continue
-      const before = element.getAttribute("aria-hidden")
+      if (name === "inert") {
+        toBlock.push(element)
+        continue
+      }
+      const before = element.getAttribute(name)
       if (before !== null && before !== "false") continue
       if (active !== null && element.contains(active)) (active as HTMLElement).blur()
-      element.setAttribute("aria-hidden", "true")
-      marks.set(element, before)
+      element.setAttribute(name, "true")
+      marks.set(element, [name, before])
+    }
+    // A menu closing in this commit sets its own inert. Leave it in place
+    // when the dialog closes before the menu's exit transition ends.
+    pending = toBlock
+    if (toBlock.length > 0) {
+      queueMicrotask(() => {
+        if (pending !== toBlock) return
+        for (const element of toBlock) {
+          if (element.hasAttribute("inert")) continue
+          element.setAttribute("inert", "")
+          marks.set(element, ["inert", null])
+        }
+      })
     }
     roots.forEach((root) =>
       observer.observe(root, {
         childList: true,
         subtree: true,
-        attributeFilter: ["role", "aria-live"]
+        attributeFilter: modal === undefined ? ["role", "aria-live"] : ["role", "aria-live", "popover"]
       })
     )
   }
-  // Only a change beside a kept path, a marked element moving, a live region
-  // arriving, or an element gaining or losing a live role can change the marks.
+  // Only a change beside a kept path, a marked element moving, or a change
+  // to live regions or outside popovers can change the marks.
   const sync = (records: ReadonlyArray<MutationRecord>) => {
     if (
-      records.some(({ addedNodes, target, type }) =>
+      records.some(({ addedNodes, attributeName, target, type }) =>
         type === "attributes"
-          ? (target as Element).matches(exposed) !== stops.has(target) :
+          ? attributeName === "popover" || (target as Element).matches(exposed) !== stops.has(target) :
           keep.has(target) && !stops.has(target) ||
           Array.from(addedNodes).some((node) =>
             isElement(node) &&
-            (marks.has(node) || node.matches(exposed) ||
-              node.querySelector(exposed) !== null)
+            (marks.has(node) || node.matches(selector) ||
+              node.querySelector(selector) !== null)
           )
       )
     ) mark()
@@ -155,27 +195,31 @@ const hide = (
     }
     return parent
   }
+  const blocks = (target: Node) => {
+    // Keep walking past the first kept ancestor: an enclosing live region
+    // may allow focus throughout its subtree.
+    let at: Node | null = null
+    for (
+      let node: Node | null = target, child = target;
+      node !== null;
+      child = node, node = flatParent(node)
+    ) {
+      if (stops.has(node)) return false
+      if (keep.has(node)) at ??= child
+    }
+    // Focus on `body` is no focus at all.
+    return at !== body && isElement(at) && modal !== undefined && !within(modal, at)
+  }
   mark()
   return {
     undo: () => {
+      pending = undefined
       observer.disconnect()
       marks.forEach((mark, element) => unmark(element, mark))
     },
     blocks: (target) => {
       sync(observer.takeRecords())
-      // Keep walking past the first kept ancestor: an enclosing live region
-      // may allow focus throughout its subtree.
-      let at: Node | null = null
-      for (
-        let node: Node | null = target, child = target;
-        node !== null;
-        child = node, node = flatParent(node)
-      ) {
-        if (stops.has(node)) return false
-        if (keep.has(node)) at ??= child
-      }
-      // Focus on `body` is no focus at all.
-      return at !== body && isElement(at) && modal !== undefined && !within(modal, at)
+      return blocks(target)
     }
   }
 }
