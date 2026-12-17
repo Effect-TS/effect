@@ -118,6 +118,31 @@ describe("Migrator.make", () => {
         assert.include(error.message, "add_preferences")
       }))
 
+    it.effect("allows numbering gaps and applied migrations missing from the loader", () =>
+      Effect.gen(function*() {
+        const table = "rolling_deploy_migrations"
+        yield* PgliteMigrator.run({
+          loader: Migrator.fromRecord({
+            "1_init": Effect.void,
+            "3_add_email": Effect.void,
+            "4_add_phone": Effect.void
+          }),
+          table
+        })
+
+        const older = yield* PgliteMigrator.run({
+          loader: Migrator.fromRecord({ "1_init": Effect.void, "3_add_email": Effect.void }),
+          table
+        })
+        const newer = yield* PgliteMigrator.run({
+          loader: Migrator.fromRecord({ "1_init": Effect.void, "7_add_preferences": Effect.void }),
+          table
+        })
+
+        assert.deepStrictEqual(older, [])
+        assert.deepStrictEqual(newer, [[7, "add_preferences"]])
+      }))
+
     it.effect("transforms only the migrations table writes", () =>
       Effect.gen(function*() {
         const transformed: Array<string> = []

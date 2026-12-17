@@ -3,8 +3,9 @@
  *
  * A migrator loads numbered migration effects, records completed ids in a
  * migrations table, and runs only pending migrations in a transaction. It
- * creates the table when needed, detects duplicate ids, treats concurrent runs
- * as locked, and can dump the schema after successful migrations.
+ * creates the table when needed, detects duplicate ids, rejects migrations that
+ * do not match the recorded history, treats concurrent runs as locked, and can
+ * dump the schema after successful migrations.
  *
  * @stability unstable
  * @since 4.0.0
@@ -13,7 +14,6 @@ import * as Arr from "../Array.ts"
 import * as Data from "../Data.ts"
 import * as Effect from "../Effect.ts"
 import { identity, pipe } from "../Function.ts"
-import * as Option from "../Option.ts"
 import * as Order from "../Order.ts"
 import * as Client from "./SqlClient.ts"
 import type { SqlError } from "./SqlError.ts"
@@ -100,6 +100,14 @@ export class MigrationError extends Data.TaggedError("MigrationError")<{
  * only after it succeeds.
  *
  * **Details**
+ *
+ * Before running anything, the loaded migrations are checked against the
+ * recorded history. The run fails with a `"BadState"` `MigrationError` that
+ * lists every problem when a loaded migration was never applied but its id is
+ * lower than the latest applied id, or when an applied id is loaded under a
+ * different name. Gaps in the numbering are allowed, and applied migrations
+ * that are missing from the loader are ignored, so older code keeps running
+ * against a database that newer code has already migrated.
  *
  * Each run is wrapped in a `Migrator.run` span with the migrations table name
  * in the `effect.sql.migrator.table` attribute.
@@ -200,19 +208,9 @@ ORDER BY migration_id`,
         }`.withoutTransform
       )
 
-    const latestMigration = Effect.map(
-      sql<{ migration_id: number; name: string; created_at: Date }>`SELECT migration_id, name, created_at FROM ${
-        sql(table)
-      } ORDER BY migration_id DESC`.withoutTransform,
-      (_) =>
-        Option.map(
-          Option.fromNullishOr(_[0] as any),
-          ({ created_at, migration_id, name }): Migration => ({
-            id: migration_id,
-            name,
-            createdAt: created_at
-          })
-        )
+    const appliedMigrations = Effect.map(
+      sql<{ migration_id: number; name: string }>`SELECT migration_id, name FROM ${sql(table)}`.withoutTransform,
+      (rows) => new Map(rows.map(({ migration_id, name }) => [Number(migration_id), name]))
     )
 
     const loadMigration = ([id, name, load]: ResolvedMigration) =>
@@ -271,7 +269,7 @@ ORDER BY migration_id`,
         orElse: () => Effect.void
       })
 
-      const [latest, current] = yield* Effect.all([latestMigration, loader])
+      const [applied, current] = yield* Effect.all([appliedMigrations, loader])
 
       if (new Set(current.map(([id]) => id)).size !== current.length) {
         return yield* new MigrationError({
@@ -280,19 +278,41 @@ ORDER BY migration_id`,
         })
       }
 
-      const required: Array<ResolvedMigration> = []
+      let latestId = -Infinity
+      for (const id of applied.keys()) {
+        if (id > latestId) latestId = id
+      }
 
+      const pending: Array<ResolvedMigration> = []
+      const problems: Array<string> = []
       for (const resolved of current) {
-        const [currentId, currentName] = resolved
-        if (Option.isSome(latest) && currentId <= latest.value.id) {
-          continue
+        const [id, name] = resolved
+        const appliedName = applied.get(id)
+        if (appliedName === undefined) {
+          if (id < latestId) {
+            problems.push(
+              `"${id}_${name}" has not been applied, but its id is lower than the latest applied migration "${latestId}_${
+                applied.get(latestId)
+              }"`
+            )
+          } else {
+            pending.push(resolved)
+          }
+        } else if (appliedName !== name) {
+          problems.push(`"${id}_${appliedName}" was applied, but id ${id} is now loaded as "${id}_${name}"`)
         }
+      }
 
-        required.push([
-          currentId,
-          currentName,
-          yield* loadMigration(resolved)
-        ])
+      if (problems.length > 0) {
+        return yield* new MigrationError({
+          kind: "BadState",
+          message: `Migrations do not match the history in "${table}":\n- ${problems.join("\n- ")}`
+        })
+      }
+
+      const required: Array<ResolvedMigration> = []
+      for (const resolved of pending) {
+        required.push([resolved[0], resolved[1], yield* loadMigration(resolved)])
       }
 
       // rows recorded up front are only rolled back inside a transaction
@@ -323,19 +343,17 @@ ORDER BY migration_id`,
         { discard: true }
       )
 
-      yield* pipe(
-        latestMigration,
-        Effect.flatMap(
-          Option.match({
-            onNone: () => Effect.logDebug(`Migrations complete`),
-            onSome: (_) =>
-              Effect.logDebug(`Migrations complete`).pipe(
-                Effect.annotateLogs("latest_migration_id", _.id.toString()),
-                Effect.annotateLogs("latest_migration_name", _.name)
-              )
-          })
+      const latest = required.length > 0
+        ? required[required.length - 1]
+        : applied.has(latestId)
+        ? [latestId, applied.get(latestId)!] as const
+        : undefined
+      yield* latest === undefined
+        ? Effect.logDebug(`Migrations complete`)
+        : Effect.logDebug(`Migrations complete`).pipe(
+          Effect.annotateLogs("latest_migration_id", latest[0].toString()),
+          Effect.annotateLogs("latest_migration_name", latest[1])
         )
-      )
 
       return required.map(([id, name]) => [id, name] as const)
     })

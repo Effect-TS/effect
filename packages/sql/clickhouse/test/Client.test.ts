@@ -198,9 +198,8 @@ describe("ClickhouseClient", { concurrent: false }, () => {
         })
       }).pipe(Effect.provideService(SqlClient.SqlClient, client))
 
-      const select = `SELECT migration_id, name, created_at FROM "effect_sql_migrations" ORDER BY migration_id DESC`
       assert.deepStrictEqual(applied, [[1, "init"]])
-      assert.deepStrictEqual(queries, [select, "CREATE TABLE init", select])
+      assert.deepStrictEqual(queries, [`SELECT migration_id, name FROM "effect_sql_migrations"`, "CREATE TABLE init"])
       assert.strictEqual(commandCalls.length, 2)
       assert.match(String(commandCalls[0].query), /ENGINE = MergeTree/)
       assert.match(String(commandCalls[1].query), /^INSERT INTO "effect_sql_migrations"/)
