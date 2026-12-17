@@ -307,7 +307,11 @@ await run("dialog", async ({ browser, expect, failures, url }) => {
     passes.length = 0
     await cdp.send("Tracing.start", { categories: "devtools.timeline" })
     await page.getByText("Open", { exact: true }).click()
-    await page.waitForFunction(() => document.activeElement?.localName === "input")
+    // Include the first measurement of the visible viewport in the trace.
+    await page.waitForFunction(() =>
+      document.activeElement?.localName === "input" &&
+      document.querySelector("[data-scroll-area-viewport]")?.tabIndex === 0
+    )
     const complete = new Promise((resolve) => cdp.once("Tracing.tracingComplete", resolve))
     await cdp.send("Tracing.end")
     await complete
