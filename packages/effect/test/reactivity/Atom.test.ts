@@ -1791,12 +1791,18 @@ describe("Atom", { concurrent: false }, () => {
     assert.strictEqual(registry.get(other), 2)
   })
 
-  it("runs an unobserved Atom.fn the same in a batch as outside one when its runtime's input changes", () => {
-    const run = (write: (f: () => void) => void) => {
+  it("runs an unobserved Atom.fn once when a batch also changes an input of its runtime", () => {
+    const run = (options: { readonly derived: boolean; readonly sourceFirst: boolean }) => {
       const registry = AtomRegistry.make()
       const source = Atom.make(0)
+      const input = options.derived ? Atom.make((get) => get(source) * 2) : source
+      let siblingBuilds = 0
+      const sibling = Atom.make((get) => {
+        siblingBuilds++
+        return get(source)
+      }).pipe(Atom.keepAlive)
       const runtime = Atom.runtime((get) => {
-        get(source)
+        get(input)
         return Layer.empty
       })
       const log: Array<string> = []
@@ -1809,16 +1815,48 @@ describe("Atom", { concurrent: false }, () => {
         })
       ).pipe(Atom.keepAlive)
       registry.get(mutation)
-      write(() => {
+      registry.get(sibling)
+      Atom.batch(() => {
+        if (options.sourceFirst) registry.set(source, 1)
         registry.set(mutation, undefined)
-        registry.set(source, 1)
+        if (!options.sourceFirst) registry.set(source, 1)
       })
       registry.get(mutation)
+      const result = [...log, `sibling builds: ${siblingBuilds}`]
       registry.dispose()
-      return log
+      return result
     }
 
-    assert.deepStrictEqual(run(Atom.batch), run((f) => f()))
+    for (const derived of [false, true]) {
+      for (const sourceFirst of [false, true]) {
+        assert.deepStrictEqual(run({ derived, sourceFirst }), ["started", "sibling builds: 1"])
+      }
+    }
+  })
+
+  it("runs an Atom.fn whose forwarding write context writes another atom before refreshing", () => {
+    const registry = AtomRegistry.make()
+    let otherBuilds = 0
+    const other = Atom.writable(() => ++otherBuilds, (ctx, _: void) => ctx.refreshSelf()).pipe(Atom.keepAlive)
+    let runs = 0
+    const inner = Atom.fn(() => Effect.sync(() => ++runs))
+    const outer = Atom.writable((get) => get(inner), (ctx, _: void) =>
+      inner.write({
+        get: (atom) => ctx.get(atom),
+        set: (atom, value) => ctx.set(atom, value),
+        setSelf: (value) => ctx.setSelf(value),
+        refreshSelf: () => {
+          ctx.set(other, undefined)
+          ctx.refreshSelf()
+        }
+      }, undefined))
+    registry.get(other)
+
+    registry.set(outer, undefined)
+
+    assert.strictEqual(runs, 1)
+    assert.strictEqual(otherBuilds, 1)
+    registry.dispose()
   })
 
   it("initialValues", async () => {

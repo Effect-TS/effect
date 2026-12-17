@@ -447,7 +447,7 @@ class RegistryImpl implements AtomRegistry {
   }
 
   set<R, W>(atom: Atom.Writable<R, W>, value: W): void {
-    atom.write(this.ensureNode(atom).writeContext, value)
+    write(atom, this.ensureNode(atom), value)
   }
 
   setSerializable(key: string, encoded: unknown): void {
@@ -457,13 +457,13 @@ class RegistryImpl implements AtomRegistry {
   modify<R, W, A>(atom: Atom.Writable<R, W>, f: (_: R) => [returnValue: A, nextValue: W]): A {
     const node = this.ensureNode(atom)
     const result = f(node.value())
-    atom.write(node.writeContext, result[1])
+    write(atom, node, result[1])
     return result[0]
   }
 
   update<R, W>(atom: Atom.Writable<R, W>, f: (_: R) => W): void {
     const node = this.ensureNode(atom)
-    atom.write(node.writeContext, f(node.value()))
+    write(atom, node, f(node.value()))
   }
 
   refresh = <A>(atom: Atom.Atom<A>): void => {
@@ -713,8 +713,6 @@ class NodeImpl<A> {
   keptParents: Array<readonly [NodeImpl<any>, Lifetime<any> | undefined]> | undefined
   invalidatedDuringBuild = false
   failed = false
-  // a write runs it: a batch builds it even when unobserved, unless it is read first
-  runPending = false
 
   // Every parent that holds this node as a child. A stale node keeps the
   // parents of its last build, so they are not released and their next change
@@ -786,7 +784,6 @@ class NodeImpl<A> {
       lifetime.failure = error
     }
     this.invalidatedDuringBuild = false
-    this.runPending = false
     this.lifetime = lifetime
     let value: A
     let read = false
@@ -1293,11 +1290,13 @@ class WriteContextImpl<A> implements Atom.WriteContext<A> {
     return this.node.setValue(value)
   }
   refreshSelf() {
-    // only the refresh a function atom's write asked for, not one made by a
-    // finalizer that the refresh runs
-    if (batchState.runRefreshed) {
-      batchState.runRefreshed = false
-      this.node.runPending = true
+    // the refresh a function atom's write asked for, observed until the batch
+    // commits so that it runs, and its parents are rebuilt rather than staled
+    if (batchState.runRequested) {
+      batchState.runRequested = false
+      if (batchState.phase === BatchPhase.collect && !batchState.observed.has(this.node)) {
+        batchState.observed.set(this.node, this.node.subscribe(constVoid))
+      }
     }
     return this.node.invalidate()
   }
@@ -1328,8 +1327,9 @@ export const batchState = {
   phase: BatchPhase.disabled as BatchPhase,
   depth: 0,
   stale: [] as Array<NodeImpl<any>>,
-  runRefreshed: false,
-  notify: new Set<NodeImpl<any>>()
+  notify: new Set<NodeImpl<any>>(),
+  runRequested: false,
+  observed: new Map<NodeImpl<any>, () => void>()
 }
 
 /**
@@ -1369,6 +1369,9 @@ export function batch(f: () => void): void {
     } while (i < stale.length)
     batchState.stale = []
     notify.clear()
+    const observed = batchState.observed
+    batchState.observed = new Map()
+    observed.forEach(invoke)
   }
   batchState.depth--
   batchState.phase = previousPhase
@@ -1384,32 +1387,43 @@ function batchRebuildNode(node: NodeImpl<any>) {
     node.state = NodeState.stale
     node.disposeLifetime()
   }
-  // as outside a batch, an unobserved node stays stale until it is read,
-  // unless a write runs it
-  if (node.isObserved || node.runPending) {
+  // as outside a batch, an unobserved node stays stale until it is read
+  if (node.isObserved) {
     node.value()
   } else {
     node.invalidateChildren()
   }
 }
 
+// A write made while a function atom asks to run, such as by a context that
+// forwards its refresh, does not take that request.
+const write = <R, W>(atom: Atom.Writable<R, W>, node: NodeImpl<R>, value: W): void => {
+  const runRequested = batchState.runRequested
+  batchState.runRequested = false
+  try {
+    atom.write(node.writeContext, value)
+  } finally {
+    batchState.runRequested = runRequested
+  }
+}
+
 /**
- * Refreshes the atom a write is applied to and runs it, even when nothing
- * observes it, so that writing to a function atom runs it. In a batch it runs
- * at commit, unless it has been read since.
+ * Refreshes the atom a write is applied to and runs it at commit, even when
+ * nothing observes it, so that writing to a function atom runs it. The atom
+ * and the atoms it read are observed until the batch commits.
  *
  * The refresh goes through the write context, so a context that forwards to
- * another one runs the atom that the forwarded context refreshes. Only that
- * refresh runs its atom, not one made by a finalizer it triggers.
+ * another one runs the atom that the forwarded context refreshes. Writes made
+ * meanwhile, and finalizers the refresh runs, do not run their atoms.
  *
  * @internal
  */
 export const runSelf = (ctx: Atom.WriteContext<any>): void => {
-  const previous = batchState.runRefreshed
-  batchState.runRefreshed = true
+  const previous = batchState.runRequested
+  batchState.runRequested = true
   try {
     ctx.refreshSelf()
   } finally {
-    batchState.runRefreshed = previous
+    batchState.runRequested = previous
   }
 }

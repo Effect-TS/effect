@@ -2238,6 +2238,8 @@ export const optimisticFn: {
  *
  * A function atom such as `Atom.fn` written in the callback still runs at
  * commit even when nothing observes it, unless the callback reads it first.
+ * Until the commit it counts as observed, so the atoms it reads are rebuilt
+ * rather than left stale.
  *
  * @stability unstable
  * @category batching
