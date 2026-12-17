@@ -1009,24 +1009,28 @@ const buildParameterSchema = <
   }
 
   return {
-    schema: optionalObjects.length === 0 ? schema : { ...schema, anyOf: presenceVariants(optionalObjects) },
+    schema: optionalObjects.length === 0 ? schema : { anyOf: presenceVariants(schema, optionalObjects) },
     optional: schema.required.length === 0
   }
 }
 
-// One variant per combination of omitted and sent objects: an omitted object
-// forbids all of its fields, a sent object requires its required fields.
-const presenceVariants = (
+// One complete object per combination of omitted and sent objects: an omitted
+// object forbids all of its fields, a sent object requires its required fields.
+const presenceVariants = <
+  Schema extends {
+    readonly properties: Record<string, JsonSchema.JsonSchema>
+    readonly required: ReadonlyArray<string>
+  }
+>(
+  schema: Schema,
   objects: ReadonlyArray<{ readonly properties: ReadonlyArray<string>; readonly required: ReadonlyArray<string> }>
-): Array<JsonSchema.JsonSchema> => {
-  let variants: Array<
-    { readonly properties: Record<string, JsonSchema.JsonSchema>; readonly required: Array<string> }
-  > = [{ properties: {}, required: [] }]
+): Array<Schema> => {
+  let variants: Array<Schema> = [schema]
   for (const object of objects) {
     const omitted = Object.fromEntries(object.properties.map((name) => [name, { not: {} }]))
     variants = variants.flatMap((variant) => [
-      { properties: { ...variant.properties, ...omitted }, required: variant.required },
-      { properties: variant.properties, required: [...variant.required, ...object.required] }
+      { ...variant, properties: { ...variant.properties, ...omitted } },
+      { ...variant, required: [...variant.required, ...object.required] }
     ])
   }
   return variants

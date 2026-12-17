@@ -857,7 +857,8 @@ const optionalDeepObjectSpec = {
               }
             }
           },
-          { name: "limit", in: "query", required: false, schema: { type: "integer" } }
+          { name: "limit", in: "query", required: false, schema: { type: "integer" } },
+          { name: "cursor", in: "query", required: false, schema: { type: ["string", "null"] } }
         ],
         responses: { "204": { description: "No content" } }
       }
@@ -4346,6 +4347,19 @@ client.listItems({ params: { "proxy[username]": "alice" } })
                 statuses.push((await handler(new Request(`http://api.test/items${query}`))).status)
               }
               assert.deepStrictEqual(statuses, [204, 204, 204, 400, 400])
+              assert.deepStrictEqual(
+                OpenApi.fromApi(TestClient).paths["/items"].get?.parameters.map(({ name, required }) => ({
+                  name,
+                  required
+                })),
+                [
+                  { name: "proxy[host]", required: false },
+                  { name: "proxy[port]", required: false },
+                  { name: "proxy[username]", required: false },
+                  { name: "limit", required: false },
+                  { name: "cursor", required: false }
+                ]
+              )
               assert.deepStrictEqual(queries, [{}, { limit: 10 }, { "proxy[host]": "localhost", "proxy[port]": 8080 }])
             } finally {
               await dispose()
