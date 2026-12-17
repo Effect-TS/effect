@@ -197,7 +197,8 @@ export const PrivateJwk = Schema.Union([
   }),
   Schema.Struct({ ...ec, d: base64url }),
   Schema.Struct({ ...okp, d: base64url }),
-  Schema.Struct({ ...akp, priv: base64url })
+  // RFC 9964 requires a 32-byte seed, encoded as 43 unpadded base64url characters.
+  Schema.Struct({ ...akp, priv: base64url.check(Schema.isBetweenLength(43, 43)) })
 ])
 
 /**
