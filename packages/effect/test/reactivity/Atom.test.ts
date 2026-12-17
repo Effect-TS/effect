@@ -1859,6 +1859,37 @@ describe("Atom", { concurrent: false }, () => {
     registry.dispose()
   })
 
+  it("removes and interrupts a written Atom.fn once its last subscriber is gone", async () => {
+    const registry = AtomRegistry.make()
+    let interrupted = false
+    const fn = Atom.fn(() => Effect.never.pipe(Effect.onInterrupt(() => Effect.sync(() => interrupted = true))))
+    const unsubscribe = registry.subscribe(fn, () => unsubscribe())
+    await vitest.advanceTimersByTimeAsync(10)
+
+    registry.set(fn, undefined)
+    await vitest.advanceTimersByTimeAsync(10)
+
+    assert.isFalse(registry.getNodes().has(fn))
+    assert.isTrue(interrupted)
+  })
+
+  it("does not notify a subscriber of an Atom.fn write made before it subscribed in the same batch", () => {
+    const registry = AtomRegistry.make()
+    const fn = Atom.fnSync((n: number) => n, { initialValue: 0 })
+    const immediate: Array<number> = []
+    const deferred: Array<number> = []
+
+    Atom.batch(() => {
+      registry.set(fn, 1)
+      registry.subscribe(fn, (value) => immediate.push(value), { immediate: true })
+      registry.subscribe(fn, (value) => deferred.push(value))
+    })
+
+    assert.deepStrictEqual(immediate, [1])
+    assert.deepStrictEqual(deferred, [])
+    registry.dispose()
+  })
+
   it("initialValues", async () => {
     const state = Atom.make(0)
     const r = AtomRegistry.make({

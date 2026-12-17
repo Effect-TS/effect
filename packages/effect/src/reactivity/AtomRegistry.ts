@@ -1291,11 +1291,14 @@ class WriteContextImpl<A> implements Atom.WriteContext<A> {
   }
   refreshSelf() {
     // the refresh a function atom's write asked for, observed until the batch
-    // commits so that it runs, and its parents are rebuilt rather than staled
+    // commits so that it runs, and its parents are rebuilt rather than staled.
+    // The observation is counted, not a listener, so it neither keeps the node
+    // from being removed nor queues notifications.
     if (batchState.runRequested) {
       batchState.runRequested = false
       if (batchState.phase === BatchPhase.collect && !batchState.observed.has(this.node)) {
-        batchState.observed.set(this.node, this.node.subscribe(constVoid))
+        batchState.observed.add(this.node)
+        this.node.childObserved(1)
       }
     }
     return this.node.invalidate()
@@ -1329,7 +1332,7 @@ export const batchState = {
   stale: [] as Array<NodeImpl<any>>,
   notify: new Set<NodeImpl<any>>(),
   runRequested: false,
-  observed: new Map<NodeImpl<any>, () => void>()
+  observed: new Set<NodeImpl<any>>()
 }
 
 /**
@@ -1370,8 +1373,10 @@ export function batch(f: () => void): void {
     batchState.stale = []
     notify.clear()
     const observed = batchState.observed
-    batchState.observed = new Map()
-    observed.forEach(invoke)
+    batchState.observed = new Set()
+    for (const node of observed) {
+      node.childObserved(-1)
+    }
   }
   batchState.depth--
   batchState.phase = previousPhase
