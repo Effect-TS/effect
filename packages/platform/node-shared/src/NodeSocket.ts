@@ -456,8 +456,11 @@ export const fromDuplex = <RO>(
       Effect.callback<void, Socket.SocketError>((resume) => {
         // A destroyed or failed stream may have emitted its final events
         // already (a stream without autoDestroy stays undestroyed after its
-        // `error` event), so waiting for one could hang.
-        if (conn.destroyed || conn.errored) return resume(notWritable(conn))
+        // `error` event), so waiting for one could hang. A stream that
+        // finished before it was destroyed flushed every write, though.
+        if (conn.errored || (conn.destroyed && !conn.writableFinished)) {
+          return resume(notWritable(conn))
+        }
         // Ending clears `writableNeedDrain` while writes may still be pending, so
         // an ending stream has only drained once it has finished.
         if ((!conn.writableEnded && !conn.writableNeedDrain) || conn.writableFinished) {

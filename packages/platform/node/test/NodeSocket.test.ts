@@ -495,6 +495,46 @@ describe("Socket", { concurrent: false }, () => {
       })
   )
 
+  it.live.each(
+    [
+      ["write", (writer: Socket.Writer) => writer.write("last")],
+      ["writeAll", (writer: Socket.Writer) => writer.writeAll(["last"])],
+      ["a corked writeAll", (writer: Socket.Writer) => writer.writeAll(["first", "last"])]
+    ] as const
+  )(
+    "completes %s when the final chunk destroys a stream that already reached readable EOF",
+    ([, write]) =>
+      Effect.gen(function*() {
+        const duplex = new Duplex({
+          read() {
+            this.push(null)
+          },
+          writableHighWaterMark: 1,
+          write(chunk, _encoding, callback) {
+            // Completing asynchronously makes the final write report backpressure.
+            process.nextTick(() => {
+              callback()
+              // Ending after readable EOF finishes and auto-destroys the stream.
+              if (String(chunk).endsWith("last")) this.end()
+            })
+          }
+        })
+        const socket = yield* NodeSocket.fromDuplex(Effect.succeed(duplex))
+        const writer = yield* socket.writer
+        const { pull } = yield* socket.reader
+        yield* Effect.flip(pull).pipe(Effect.timeout("1 second"))
+        // Yielding after every operation lets `finish` destroy the stream
+        // before the writer starts waiting.
+        yield* write(writer).pipe(
+          Effect.provideService(Scheduler.MaxOpsBeforeYield, 1),
+          Effect.timeout("1 second")
+        )
+        assert.isTrue(duplex.destroyed)
+        const error = yield* Effect.flip(writer.write("more"))
+        assert.strictEqual(error.reason._tag, "SocketWriteError")
+      })
+  )
+
   it.live("fails client writes after the peer destroys the TCP connection", () =>
     Effect.gen(function*() {
       const server = yield* Effect.acquireRelease(
