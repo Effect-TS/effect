@@ -640,7 +640,7 @@ describe("BrowserHost", { concurrent: false }, () => {
           press: (name: string) => HtmlLocator.click(HtmlLocator.getByRole(app, "button", { name }))
         }
       })
-      const beforeInput = (field: HTMLInputElement, cancel = false) => {
+      const beforeInput = (field: TextField, cancel = false) => {
         if (cancel) {
           field.addEventListener(
             "beforeinput",
@@ -656,7 +656,7 @@ describe("BrowserHost", { concurrent: false }, () => {
           })
         )
       }
-      const edit = (field: HTMLInputElement, value: string, caret: number) => {
+      const edit = (field: TextField, value: string, caret: number) => {
         beforeInput(field)
         field.value = value
         field.setSelectionRange(caret, caret)
@@ -889,7 +889,7 @@ describe("BrowserHost", { concurrent: false }, () => {
               ? h.textarea.value(text).on("input", ({ value }) => value)
               : h.input.attr("type", kind).value(text).on("input", ({ value }) => value)
         })
-        const app = yield* container
+        const app = (yield* container).appendChild(document.createElement("form"))
         const root = yield* BrowserHost.mountEffect(Form, {}, app)
         const field = app.querySelector<TextField>("input, textarea")!
         startComposition(field, 1, end)
@@ -979,6 +979,42 @@ describe("BrowserHost", { concurrent: false }, () => {
       }
 
       for (const kind of ["text", "textarea"] as const) {
+        it.effect(`a controlled ${kind} keeps composing when a reset leaves its value unchanged`, () =>
+          Effect.gen(function*() {
+            const { field, input, root } = yield* mountComposingField(kind, "fixed", 4)
+            field.defaultValue = "fkad"
+            input("fkad", { isComposing: true, inputType: "insertCompositionText", data: "ka" }, 3)
+            yield* tick
+            field.form!.reset()
+            root.send("new")
+            yield* tick
+            assert.strictEqual(field.value, "fkad")
+            field.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }))
+            yield* tick
+            assert.strictEqual(field.value, "new")
+          }))
+
+        for (const source of ["typing", "execCommand"]) {
+          it.effect(`a controlled ${kind} accepts model updates after setRangeText followed by ${source}`, () =>
+            Effect.gen(function*() {
+              const { field, input, root } = yield* mountComposingField(kind, "fixed", 4)
+              input("fkad", { isComposing: true, inputType: "insertCompositionText", data: "ka" }, 3)
+              yield* tick
+              if (source === "typing") {
+                field.setRangeText("abc", 1, 3, "end")
+                edit(field, "fabcxd", 5)
+              } else {
+                // An equal-length replacement is invisible to length tracking, and execCommand skips beforeinput.
+                field.setRangeText("ab", 1, 3, "end")
+                input("fabxd", { inputType: "insertText", data: "x" }, 4)
+              }
+              yield* tick
+              root.send("new")
+              yield* tick
+              assert.strictEqual(field.value, "new")
+            }))
+        }
+
         it.effect(`only resetting the current form interrupts composition in a controlled ${kind}`, () =>
           Effect.gen(function*() {
             const Form = Html.component({

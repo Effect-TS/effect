@@ -173,10 +173,9 @@ const plain = new WeakMap<globalThis.Node, Map<string, unknown>>()
 interface Composition {
   readonly type: string | undefined
   firstInput: boolean
-  length: number | undefined
-  start: number
+  value: string
+  start: number | undefined
   end: number
-  reset?: Event
 }
 
 const inputTypeOf = (node: globalThis.Node) =>
@@ -191,15 +190,16 @@ const compositionEndedByInput = (
   before: FieldState | undefined
 ) => {
   const { data, inputType, isComposing } = event
+  const previous = state.value
+  const { value } = target as HTMLInputElement
+  state.value = value
   // Without selection offsets (e.g. email) or an explicit compositionstart,
   // only the browser knows whether the edit is still composing.
-  if (state.length === undefined) return !isComposing
+  if (state.start === undefined) return !isComposing
   const { selectionStart: caret } = selectionOf(target)
   if (caret === null) return !isComposing
-  const { value } = target as HTMLInputElement
   const length = value.length
-  const delta = length - state.length
-  state.length = length
+  const delta = length - previous.length
   // The first input can lack the flag even when it replaces a selection.
   const first = state.firstInput
   state.firstInput = false
@@ -212,10 +212,10 @@ const compositionEndedByInput = (
     if (
       inputType === "insertCompositionText" && data === null &&
       (value[state.start] === "\n" || (state.end === length && value.endsWith("\n") && !value.endsWith("\n\n")))
-    ) state.length = undefined
+    ) state.start = undefined
     return false
   }
-  if (!state.length || inputType === "historyUndo" || inputType === "historyRedo") return true
+  if (!length || inputType === "historyUndo" || inputType === "historyRedo") return true
 
   // The caret and length change locate the old end of the edit. Prefer the
   // selection at beforeinput for its start. execCommand can omit beforeinput.
@@ -223,6 +223,13 @@ const compositionEndedByInput = (
   const start = inputType?.startsWith("delete")
     ? caret
     : before?.start ?? (data != null ? Math.min(end, caret - data.length) : undefined)
+  // Without beforeinput, a change outside the inferred edit means the
+  // browser already discarded the range (e.g. setRangeText then execCommand).
+  if (
+    before === undefined &&
+    (previous.slice(end) !== value.slice(caret) ||
+      (start !== undefined && previous.slice(0, start) !== value.slice(0, start)))
+  ) return true
   if (start === undefined) {
     // With no insertion data (e.g. insertHTML), matching text is no evidence
     // it survived. Only the suffix beyond the edit is known to remain.
@@ -270,11 +277,7 @@ export const makeHost = (
   const onReset = (event: Event) => {
     if (watchedReset === undefined) return
     const { node } = watchedReset
-    if (event.target !== (node as HTMLInputElement).form) return
-    const state = compositionOf(node)
-    if (state === undefined) return
-    state.reset = event
-    restoreSoon(node)
+    if (event.target === (node as HTMLInputElement).form) restoreSoon(node)
   }
   const stopWatchingReset = () => {
     watchedReset?.root.removeEventListener("reset", onReset, true)
@@ -285,8 +288,8 @@ export const makeHost = (
     composing.set(node, {
       type: inputTypeOf(node),
       firstInput: true,
-      length: before?.value.length,
-      start: before?.start ?? 0,
+      value: before?.value ?? (node as HTMLInputElement).value,
+      start: before?.start,
       end: before?.end ?? 0
     })
     listen("keyup")
@@ -302,18 +305,17 @@ export const makeHost = (
     if (watchedReset?.node === node) stopWatchingReset()
     return composing.delete(node)
   }
-  const compositionOf = (node: globalThis.Node) => {
+  // A type change or a value change outside input (e.g. reset or setRangeText)
+  // can discard the composition without compositionend. A no-op reset keeps it.
+  // During input compare the beforeinput snapshot, if available, since the
+  // live value already includes the browser's edit.
+  const compositionOf = (
+    node: globalThis.Node,
+    before: { readonly value: string } | null = node as HTMLInputElement
+  ) => {
     const state = composing.get(node)
     if (state === undefined) return
-    // Changing input type can discard the composing range without compositionend.
-    if (state.type === inputTypeOf(node)) {
-      // A reset can still be canceled after our capture listener runs.
-      if (state.reset === undefined || state.reset.eventPhase !== Event.NONE) return state
-      if (state.reset.defaultPrevented) {
-        delete state.reset
-        return state
-      }
-    }
+    if (state.type === inputTypeOf(node) && (before === null || state.value === before.value)) return state
     endComposition(node)
     edits.delete(node)
     return undefined
@@ -963,7 +965,7 @@ export const makeHost = (
           (edit.event as InputEvent).inputType === (event as InputEvent).inputType
         ? edit.state
         : undefined
-      const state = compositionOf(target)
+      const state = compositionOf(target, before ?? null)
       if (state === undefined) {
         remember(target, before)
         if (composed) startComposition(target)
