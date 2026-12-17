@@ -155,6 +155,22 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
             })
         )
 
+        it.effect("rejects invalid and unsafe request IDs without closing the session", () =>
+          Effect.gen(function*() {
+            const fixture = yield* makeMcpStdioHarness(protocol)
+            yield* fixture.initialize()
+
+            for (const id of ["9007199254740993", "null", "true", "{}", "[]", "1.5"]) {
+              yield* fixture.sendChunk(`{"jsonrpc":"2.0","id":${id},"method":"ping"}\n`)
+              const message = yield* fixture.takeMessage
+              assert.isNull(message.id, id)
+              assert.deepInclude(message.error, { code: McpSchema.INVALID_REQUEST_ERROR_CODE }, id)
+            }
+
+            yield* fixture.sendRaw({ jsonrpc: "2.0", id: "s", method: "ping" })
+            assert.deepStrictEqual(yield* fixture.takeMessage, { jsonrpc: "2.0", id: "s", result: {} })
+          }))
+
         it.effect("MUST shut down when the client closes stdin", () =>
           Effect.gen(function*() {
             const fixture = yield* makeMcpStdioHarness(protocol)
