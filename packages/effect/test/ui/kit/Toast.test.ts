@@ -670,6 +670,23 @@ describe("ToastProvider", { concurrent: false }, () => {
       assert.isNull(byId("t6"))
     }))
 
+  it.effect("tapping Undo on a collapsed pair lets the other toast time out", () =>
+    Effect.gen(function*() {
+      const { byId, region } = yield* mountPage(200, { limit: 3 })
+      byId("post")!.click()
+      byId("complete")!.click()
+      byId("post")!.click()
+      yield* tick
+      tap(byId("undo-t2")!)
+      yield* tick
+      assert.isNull(byId("t2"))
+      assert.isFalse(region.hasAttribute("data-expanded"))
+      assert.isNotNull(byId("t1"))
+      yield* TestClock.adjust("200 millis")
+      yield* tick
+      assert.isNull(byId("t1"))
+    }))
+
   it.effect("an outside scroll keeps the stack paused until an outside tap ends", () =>
     Effect.gen(function*() {
       const { byId, region } = yield* mountPage(200, { limit: 3 })
@@ -687,6 +704,9 @@ describe("ToastProvider", { concurrent: false }, () => {
       pointer(document.body, "pointerdown", 0, 1, 0, "pen")
       pointer(document.body, "pointermove", 0, 1, 40, "pen")
       pointer(document.body, "pointerup", 0, 0, 0, "pen")
+      // The release can be the first event to cross the swipe threshold.
+      pointer(document.body, "pointerdown", 0)
+      release(document.body, 6)
       yield* tick
       assert.isTrue(region.hasAttribute("data-expanded"))
       yield* TestClock.adjust("200 millis")
@@ -696,9 +716,12 @@ describe("ToastProvider", { concurrent: false }, () => {
       pointer(document.body, "pointerdown", 0)
       yield* tick
       assert.isTrue(region.hasAttribute("data-expanded"))
-      release(document.body, 0)
+      release(document.body, 5)
       yield* tick
       assert.isFalse(region.hasAttribute("data-expanded"))
+      yield* TestClock.adjust("200 millis")
+      yield* tick
+      assert.isNull(byId("t2"))
     }))
 
   it.effect("a swipe that snaps back, a cancelled press or a release with no click isn't a tap, and a press in a closed shadow root's stack stays inside", () =>
