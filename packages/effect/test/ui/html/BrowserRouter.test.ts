@@ -1085,6 +1085,45 @@ describe("BrowserRouter", { concurrent: false }, () => {
       }))
   }
 
+  it.effect("writes each mask change immediately so a native fragment targets the latest profile", () =>
+    Effect.gen(function*() {
+      const { router } = yield* start("/search?q=ada")
+      const search = router.location().route
+      for (const id of [1, 2]) {
+        yield* router.patchSearch(search, { q: String(id) }, { mask: AppRoute.Person({ params: { id } }) })
+      }
+      nativeHashPush("#bio")
+      assert.strictEqual(window.location.pathname, "/people/2")
+      assert.strictEqual(router.location().url, "/search?q=2")
+      assert.strictEqual(router.location().mask, "/people/2")
+      assert.strictEqual(router.location().hash, "#bio")
+    }))
+
+  for (const retry of [false, true]) {
+    it.effect(`opens the displayed profile on an empty GET to the masked fragment${retry ? " after retry" : ""}`, () =>
+      Effect.gen(function*() {
+        const { app, router } = yield* start("/")
+        yield* router.push(AppRoute.Home(), { mask: AppRoute.Person({ params: { id: 1 } }) })
+        nativeHashPush("#bio")
+        const form = app.appendChild(document.createElement("form"))
+        form.setAttribute("aria-label", "Profile")
+        if (retry) {
+          const attempts: Array<Router.Attempt> = []
+          yield* Effect.scoped(Effect.gen(function*() {
+            yield* router.block("draft", (attempt) => attempts.push(attempt))
+            assert.isTrue(submitForm(app, "Profile"))
+            assert.strictEqual(router.location().route._tag, "Home")
+          }))
+          yield* router.retry(attempts[0]!)
+        } else {
+          assert.isTrue(submitForm(app, "Profile"))
+        }
+        assert.strictEqual(router.location().url, "/people/1")
+        assert.strictEqual(router.location().hash, "#bio")
+        assert.isUndefined(router.location().mask)
+      }))
+  }
+
   it.effect("uses the displayed URL for relative links and GET forms, keeping fragment links on the drawer", () =>
     Effect.gen(function*() {
       const { app, router } = yield* start("/")

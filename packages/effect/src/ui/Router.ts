@@ -235,7 +235,9 @@ export type SearchPatch<R> = [R] extends [{ readonly search: infer Q }] ? { read
  * A change to the `#hash` alone within the same route isn't a route change.
  * `navigate` takes an href: one the routes parse is pushed (or replaced), and
  * anything else is a full page load. `navigate` and `load` ignore
- * `javascript:` and `vbscript:` hrefs.
+ * `javascript:` and `vbscript:` hrefs. Pass `{ form: true }` for a GET
+ * submission so a fragment in the action opens the displayed route even
+ * when a mask is active.
  *
  * A target with the same tag and printed route doesn't start a navigation or
  * advance `seq`. A push preserves undeclared search parameters and writes a
@@ -264,7 +266,7 @@ export interface Router {
   readonly settled: Stream.Stream<Settled>
   readonly navigate: (
     href: string,
-    options?: { readonly replace?: boolean | undefined }
+    options?: { readonly replace?: boolean | undefined; readonly form?: boolean | undefined }
   ) => Effect.Effect<Outcome>
   readonly push: (
     route: { readonly _tag: string },
@@ -721,6 +723,7 @@ export class Load extends Command.Service<Load>()(
  */
 export const Attempt = Schema.Union([
   Schema.TaggedStruct("Navigate", {
+    form: Schema.optional(Schema.Boolean),
     href: Schema.String,
     mask: Schema.optional(RouteValue),
     replace: Schema.Boolean
@@ -1831,7 +1834,8 @@ export interface Options {
    * Throttles the replaces that stay on the page, such as a `patchSearch` per
    * keystroke, to stay under the browser's rate limit on history calls. The
    * first is written at once, and then the latest one at the end of each
-   * `interval`. The Router's location changes at once either way.
+   * `interval`. Changes to the mask are always written immediately.
+   * The Router's location changes at once either way.
    * `flushOn` is given the function that writes a pending replace now, as on
    * `pagehide`, and returns its cleanup.
    */
@@ -2040,8 +2044,9 @@ const routerContext = (router: Router): Context.Context<Services> =>
  * warning. A state whose Schema decodes asynchronously shows nothing until it
  * is decoded, then starts from it.
  *
- * With `throttle`, a replace that stays on the page is written at once, and
- * then at most once per interval, with the latest URL. A pending one is
+ * With `throttle`, a replace that stays on the page and keeps the same mask
+ * is written at once, then at most once per interval with the latest URL.
+ * A mask change immediately supersedes any pending replace. A pending one is
  * written before a push, a change to the hash, back, forward, a full page
  * load, the host's `flushOn` and the Layer's Scope closing. It is dropped
  * when the host moves to another entry by itself, as with the back button,
@@ -2507,7 +2512,8 @@ const build = (
       if (replace) {
         snapshots.delete(index)
         const state = stateFor(location.url, location.mask)
-        if (mode.quiet) replaceQuiet(href, state)
+        // Native fragment changes resolve against the displayed URL before the Router sees them.
+        if (mode.quiet && location.mask === current.mask) replaceQuiet(href, state)
         else replaceNow(href, state)
       } else {
         pushEntry(href, location.url, location.mask)
@@ -2533,11 +2539,19 @@ const build = (
     const navigate = (
       href: string,
       replace: boolean,
-      source: "href" | "route",
+      source: "href" | "form" | "route",
       maskedBy?: Location["route"]
     ): Outcome => {
       if (isScriptUrl(href)) return "navigated"
-      if (holds.length > 0) return stopped({ _tag: "Navigate", href, replace, ...maskedBy && { mask: maskedBy } })
+      if (holds.length > 0) {
+        return stopped({
+          _tag: "Navigate",
+          href,
+          replace,
+          ...source === "form" && { form: true },
+          ...maskedBy && { mask: maskedBy }
+        })
+      }
       const [address, hash] = split(href)
       // A fragment link resolves against the displayed URL, but targets the mounted document.
       const fragment = source === "href" && hash !== "" && matchesMask(address)
@@ -2574,12 +2588,12 @@ const build = (
           current = { ...current, url: next, mask, hash, index }
         }
         // A repeated hash link writes nothing, but the host can still scroll back to it.
-        if (hashChanged || (!rewritten && source === "href" && hash !== "")) {
+        if (hashChanged || (!rewritten && source !== "route" && hash !== "")) {
           options.onHash?.(hash, "push", index)
         }
         // A followed href, or a new entry, delivers the location again with the same sequence: a
         // navigation that is still settling is left as it is.
-        if (source === "href" || ((hashChanged || maskChanged) && !replace)) publish(current)
+        if (source !== "route" || ((hashChanged || maskChanged) && !replace)) publish(current)
         return "navigated"
       }
       // A replace that stays on the page is quiet; a push, such as a `?page=2` link, is loud.
@@ -2841,7 +2855,8 @@ const build = (
       location: () => current,
       changes,
       settled,
-      navigate: (href, navigateOptions) => Effect.sync(() => navigate(href, navigateOptions?.replace === true, "href")),
+      navigate: (href, options) =>
+        Effect.sync(() => navigate(href, options?.replace === true, options?.form ? "form" : "href")),
       push: (route, options) => Effect.sync(() => navigate(routes.print(route), false, "route", options?.mask)),
       replace: (route, options) => Effect.sync(() => navigate(routes.print(route), true, "route", options?.mask)),
       patchSearch: (route, search, patchOptions) =>
@@ -2860,7 +2875,7 @@ const build = (
       retry: (attempt) =>
         Effect.sync(() =>
           attempt._tag === "Navigate"
-            ? navigate(attempt.href, attempt.replace, "href", attempt.mask)
+            ? navigate(attempt.href, attempt.replace, attempt.form ? "form" : "href", attempt.mask)
             : attempt._tag === "Load"
             ? load(attempt.href)
             // A direct call skips the Schema, and a fractional delta reloads in the browser.

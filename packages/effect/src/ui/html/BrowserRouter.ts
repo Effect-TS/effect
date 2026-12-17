@@ -27,7 +27,8 @@
  * displayed URL. Give a list's form an explicit `action` to submit back to the
  * list. Relative links and actions resolve against the displayed URL unless
  * `<base href>` sets a different base. Fragment changes within the displayed
- * page keep the mask.
+ * page keep the mask. A GET submission to that same fragment opens the
+ * displayed route.
  *
  * Once a navigation settles, the router scrolls, announces the page in a
  * polite live region and moves focus. Settlement waits for the receiving
@@ -217,6 +218,7 @@ export interface Options {
  * Effect `Clock`, to stay under the browsers' rate limits. The route changes
  * at once; the address bar gets the latest URL at the end of the interval, or
  * before a navigation, a link click, a form submission or `pagehide`.
+ * Adding, changing or clearing a route mask updates the address bar immediately.
  *
  * @stability experimental
  * @category layers
@@ -676,7 +678,8 @@ const make = (
       href !== undefined && Option.isSome(routes.parse(href)) ? href : undefined
     const follow = (event: Event, url: URL | undefined, external: boolean) => {
       if (url === undefined) return
-      const href = (!external && parsed(local(url))) ||
+      const route = external ? undefined : parsed(local(url))
+      const href = route ??
         // Report native navigation attempts as absolute URLs.
         (router.reporting() &&
             (url.protocol === "http:" || url.protocol === "https:")
@@ -684,7 +687,7 @@ const make = (
           : undefined)
       if (href === undefined) return
       event.preventDefault()
-      Effect.runSync(router.navigate(href))
+      Effect.runSync(router.navigate(href, { form: route !== undefined && event.type === "submit" }))
     }
     /** The nearest anchor with an `href` on the event's path. */
     const anchorOf = (event: Event): Element | undefined =>
