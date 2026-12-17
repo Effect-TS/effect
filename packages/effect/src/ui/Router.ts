@@ -225,9 +225,10 @@ export type SearchPatch<R> = [R] extends [{ readonly search: infer Q }] ? { read
  * `javascript:` and `vbscript:` hrefs.
  *
  * Pass `{ scroll: false }` to `navigate`, `push` or `replace` to preserve the
- * scroll position, including when following a hash. This leaves a pending
- * page scroll or reload restoration intact. To position the page yourself,
- * navigate first so the Router saves the position you leave.
+ * scroll position, including when following a hash. A navigation that
+ * requests no scroll, as a quiet replace does by default, leaves a pending
+ * page scroll or restoration intact. To position the page yourself, navigate
+ * first so the Router saves the position you leave.
  * Use `{ scroll: true }` to scroll even on a quiet replace.
  *
  * A target with the same tag and printed route doesn't start a navigation or
@@ -1742,9 +1743,10 @@ export interface History {
  *
  * A push to the same page, such as a `?page=2` link or a GET form, is loud.
  * A quiet navigation that supersedes a loud one settles loud, under its
- * own `location.seq`. By default a quiet replace uses the new URL for a
- * pending page scroll. An in-page update with `scroll: false` preserves
- * the scroll destination of a pending loud navigation or history traversal.
+ * own `location.seq`. A navigation that requests no scroll, such as a
+ * `patchSearch` or a quiet replace, keeps the scroll that an unsettled
+ * navigation to the same page still owes: `scrollLocation` is that
+ * navigation's location, whose hash or history entry the host scrolls to.
  *
  * **Example** (Logging settled page loads and navigations)
  *
@@ -1784,7 +1786,7 @@ export interface Settled {
    * and forward request restoration.
    */
   readonly scroll: boolean
-  /** The location that requested scrolling, which can precede an in-page update that preserved it. */
+  /** The location that requested the scroll, which precedes `location` when later navigations requested none. */
   readonly scrollLocation?: Location | undefined
 }
 
@@ -2447,18 +2449,15 @@ const build = (
       if (runs) walked = { seq: next.seq, waits }
       const from = pathnameOf(current.url)
       const previous = pending
-      const joins = previous !== undefined && !previous.quiet && mode.quiet
-      // A quiet replace inherits the pending scroll request but uses its own hash unless it opts out.
-      const requested = mode.scroll ?? (!mode.quiet || (joins && previous.scroll !== undefined))
-      const scroll = requested
+      // A navigation that requests no scroll keeps the one an unsettled navigation to the same page still owes.
+      const scroll = (mode.scroll ?? !mode.quiet)
         ? next
-        : mode.scroll === false && previous?.scroll !== undefined &&
-            (!previous.quiet || previous.scroll.action === "pop") && samePage(next.route, next.url)
-        ? previous.scroll
+        : samePage(next.route, next.url)
+        ? previous?.scroll
         : undefined
       current = next
       const blocked = [...(previous?.blocks ?? []), ...(mode.blocks ?? [])]
-      if (joins) {
+      if (previous !== undefined && !previous.quiet && mode.quiet) {
         // A quiet navigation before a loud one settled stays on the loud one's page: they settle together, loud.
         pending = {
           ...previous,

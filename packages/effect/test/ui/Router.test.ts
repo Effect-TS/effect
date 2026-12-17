@@ -1791,11 +1791,16 @@ describe("Router.patchSearch", { concurrent: false }, () => {
         yield* router.navigate("/search?page=2", { scroll: false })
         yield* router.patchSearch(Routes.Search(), { page: 3 }, { scroll: true })
         yield* TestHost.settle
+        // A patch that requests no scroll keeps the one a pending patch still owes.
+        yield* router.patchSearch(Routes.Search(), { page: 4 }, { scroll: true })
+        yield* router.patchSearch(Routes.Search(), { page: 5 })
+        yield* TestHost.settle
         assert.deepStrictEqual(settled.slice(1).map(({ quiet, scroll }) => [quiet, scroll]), [
           [false, false],
           [true, true],
           [true, false],
-          [false, true]
+          [false, true],
+          [true, true]
         ])
       })
     )

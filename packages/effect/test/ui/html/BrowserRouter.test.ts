@@ -565,15 +565,13 @@ describe("BrowserRouter", { concurrent: false }, () => {
 
   for (
     const [first, next, options, expected] of [
-      ["/search?q=a", "/search?q=b#bottom", { replace: true }, 777],
-      ["/search?q=a#bottom", "/search?q=b", { replace: true }, 0],
-      ["/search?q=a", "/search?q=b#bottom", { scroll: false }, 0],
-      ["/search?q=a#bottom", "/search?q=b", { replace: true, scroll: false }, 777]
+      ["/search?q=a", "/search?q=b#bottom", { replace: true }, 0],
+      ["/search?q=a#bottom", "/search?q=b", { replace: true }, 777],
+      ["/search?q=a", "/search?q=b#bottom", { scroll: false }, 0]
     ] as const
   ) {
     const action = "replace" in options ? "replace" : "push"
-    const scroll = "scroll" in options ? "disabled" : "default"
-    it.effect(`a ${action} to ${next} with scrolling ${scroll} during a push to ${first} scrolls to ${expected}`, () =>
+    it.effect(`a ${action} to ${next} that requests no scroll during a push to ${first} scrolls to ${expected}`, () =>
       Effect.gen(function*() {
         const { router } = yield* start("/")
         const bottom = yield* container
@@ -588,8 +586,15 @@ describe("BrowserRouter", { concurrent: false }, () => {
       }))
   }
 
-  for (const [from, replace] of [["/", true], ["/", false], ["/search?q=c", true]] as const) {
-    it.effect(`a search ${replace ? "replace" : "push"} with scroll disabled preserves Back from ${from}`, () =>
+  for (
+    const [from, options] of [
+      ["/", { replace: true }],
+      ["/", { replace: true, scroll: false }],
+      ["/", { scroll: false }],
+      ["/search?q=c", { replace: true }]
+    ] as const
+  ) {
+    it.effect(`a search update with ${JSON.stringify(options)} preserves Back from ${from}`, () =>
       Effect.gen(function*() {
         const { router } = yield* start("/search?q=a")
         const state = window.history.state
@@ -600,7 +605,7 @@ describe("BrowserRouter", { concurrent: false }, () => {
         window.history.replaceState(state, "", "/search?q=a")
         window.dispatchEvent(new PopStateEvent("popstate", { state }))
         assert.strictEqual(window.scrollY, 0)
-        yield* router.navigate("/search?q=b", { replace, scroll: false })
+        yield* router.navigate("/search?q=b", options)
         yield* tick
         assert.strictEqual(window.location.search, "?q=b")
         assert.strictEqual(window.scrollY, 420)
