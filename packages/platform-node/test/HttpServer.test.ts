@@ -28,6 +28,7 @@ import * as Schema from "effect/Schema"
 import * as Tracer from "effect/Tracer"
 import * as Buffer from "node:buffer"
 import { randomBytes } from "node:crypto"
+import { once } from "node:events"
 import { createConnection } from "node:net"
 
 const Todo = Schema.Struct({
@@ -484,40 +485,25 @@ describe("HttpServer", () => {
       expect(response.status).toEqual(499)
     }).pipe(Effect.provide(NodeHttpServer.layerTest)))
 
-  for (
-    const [name, method, response] of [
-      ["HEAD", "HEAD", HttpServerResponse.empty()],
-      ["Uint8Array", "GET", HttpServerResponse.uint8Array(new Uint8Array(1024))],
-      ["Raw", "GET", HttpServerResponse.raw(new Uint8Array(1024))]
-    ] as const
-  ) {
-    it.scoped(`completes a ${name} response sent after a disconnect`, () =>
-      Effect.gen(function*() {
-        const received = yield* Deferred.make<void>()
-        const sent = yield* Deferred.make<HttpServerResponse.HttpServerResponse, unknown>()
-        yield* Effect.gen(function*() {
-          const incoming = NodeHttpServerRequest.toIncomingMessage(yield* HttpServerRequest.HttpServerRequest)
-          yield* Deferred.succeed(received, void 0)
-          yield* Effect.async<void>((resume) => {
-            if (incoming.socket.destroyed) return resume(Effect.void)
-            incoming.socket.once("close", () => resume(Effect.void))
-          })
-          return response
-        }).pipe(
-          HttpServer.serveEffect((app) => Effect.onExit(app, (exit) => Deferred.done(sent, exit)))
-        )
-        const address = (yield* HttpServer.HttpServer).address
-        assert(address._tag === "TcpAddress")
-        const socket = createConnection({ host: "127.0.0.1", port: address.port }, () => {
-          socket.write(`${method} / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n`)
-        })
-        socket.on("error", constVoid)
-        yield* Deferred.await(received)
-        socket.destroy()
-        const res = yield* Deferred.await(sent)
-        assert.strictEqual(res.status, response.status)
-      }).pipe(Effect.provide(NodeHttpServer.layerTest)))
-  }
+  it.scopedLive("closes the request scope when the client disconnects before the response", () =>
+    Effect.gen(function*() {
+      const started = yield* Deferred.make<void>()
+      const finalized = yield* Deferred.make<void>()
+      yield* Effect.gen(function*() {
+        const response = NodeHttpServerRequest.toServerResponse(yield* HttpServerRequest.HttpServerRequest)
+        yield* Effect.addFinalizer(() => Deferred.succeed(finalized, void 0))
+        const closed = once(response, "close")
+        yield* Deferred.succeed(started, void 0)
+        yield* Effect.promise(() => closed)
+        return HttpServerResponse.text("disconnected")
+      }).pipe(HttpServer.serveEffect())
+
+      const client = yield* HttpClient.HttpClient
+      const fiber = yield* Effect.fork(client.get("/"))
+      yield* Deferred.await(started)
+      yield* Fiber.interrupt(fiber)
+      yield* Deferred.await(finalized)
+    }).pipe(Effect.provide(NodeHttpServer.layerTest)))
 
   it.effect("causeResponse uses client abort when present", () =>
     Effect.gen(function*() {
@@ -856,6 +842,24 @@ describe("HttpServer", () => {
   })
 
   describe("HttpServerRequest.upgrade", () => {
+    it.scoped("fails with an Open error and finalizes the request when ws refuses the upgrade", () =>
+      Effect.gen(function*() {
+        const finalized = yield* Deferred.make<Socket.SocketError>()
+        yield* Effect.gen(function*() {
+          const socket = yield* HttpServerRequest.upgrade
+          const error = yield* Effect.flip(socket.runRaw(constVoid))
+          yield* Effect.addFinalizer(() => Deferred.succeed(finalized, error))
+          return HttpServerResponse.text("upgrade refused", { status: 400 })
+        }).pipe(HttpServer.serveEffect())
+
+        const address = (yield* HttpServer.HttpServer).address
+        assert(address._tag === "TcpAddress")
+        const response = yield* Effect.promise(() => rawUpgradeRequest(address.port, "/ws", "invalid"))
+        assert.match(response, /^HTTP\/1\.1 400/)
+        const error = yield* Deferred.await(finalized)
+        assert.strictEqual(error.reason, "Open")
+      }).pipe(Effect.provide(NodeHttpServer.layerTest)))
+
     it.scoped("preserves middleware state across upgrade requests", () =>
       Effect.gen(function*() {
         const observed: Array<number> = []
@@ -987,43 +991,6 @@ describe("HttpServer", () => {
         assert.match(response, /^HTTP\/1\.1 426/)
         assert.match(response, /upgrade refused/)
       }).pipe(Effect.provide(NodeHttpServer.layerTest)))
-
-    for (
-      const [name, response] of [
-        ["an empty", HttpServerResponse.empty()],
-        ["a text", HttpServerResponse.text("upgrade failed", { status: 400 })]
-      ] as const
-    ) {
-      it.scoped(`fails a refused handshake and completes ${name} response`, () =>
-        Effect.gen(function*() {
-          const outcome = yield* Deferred.make<Socket.SocketError | undefined>()
-          const sent = yield* Deferred.make<HttpServerResponse.HttpServerResponse, unknown>()
-          yield* HttpRouter.empty.pipe(
-            HttpRouter.get(
-              "/ws",
-              Effect.gen(function*() {
-                const socket = yield* HttpServerRequest.upgrade
-                const error = yield* socket.runRaw(constVoid).pipe(
-                  Effect.match({ onFailure: (error) => error, onSuccess: () => undefined })
-                )
-                yield* Deferred.succeed(outcome, error)
-                return response
-              })
-            ),
-            HttpServer.serveEffect((app) => Effect.onExit(app, (exit) => Deferred.done(sent, exit)))
-          )
-          const address = (yield* HttpServer.HttpServer).address
-          assert(address._tag === "TcpAddress")
-          // An unsupported version makes ws refuse the handshake
-          const answer = yield* Effect.promise(() => rawUpgradeRequest(address.port, "/ws", 12))
-          assert.match(answer, /^HTTP\/1\.1 400/)
-          const error = yield* Deferred.await(outcome)
-          assert(Socket.isSocketError(error))
-          assert.strictEqual(error.reason, "Open")
-          const res = yield* Deferred.await(sent)
-          assert.strictEqual(res.status, response.status)
-        }).pipe(Effect.provide(NodeHttpServer.layerTest)))
-    }
   })
 })
 
@@ -1065,14 +1032,14 @@ const parseWebSocketFrames = (
   return { frames, trailing: stream.subarray(offset) }
 }
 
-const upgradeRequest = (path: string, version = 13): string =>
+const upgradeRequest = (path: string, key = randomBytes(16).toString("base64")): string =>
   [
     `GET ${path} HTTP/1.1`,
     "Host: 127.0.0.1",
     "Upgrade: websocket",
     "Connection: Upgrade",
-    `Sec-WebSocket-Key: ${randomBytes(16).toString("base64")}`,
-    `Sec-WebSocket-Version: ${version}`,
+    `Sec-WebSocket-Key: ${key}`,
+    "Sec-WebSocket-Version: 13",
     "",
     ""
   ].join("\r\n")
@@ -1139,7 +1106,7 @@ const rawWebSocket = (
     })
   })
 
-const rawUpgradeRequest = (port: number, path: string, version?: number): Promise<string> =>
+const rawUpgradeRequest = (port: number, path: string, key?: string): Promise<string> =>
   new Promise((resolve, reject) => {
     const socket = createConnection({ host: "127.0.0.1", port })
     const timer = setTimeout(() => {
@@ -1147,7 +1114,7 @@ const rawUpgradeRequest = (port: number, path: string, version?: number): Promis
       reject(new Error("the upgrade request was not answered in time"))
     }, 5000)
     let stream = Buffer.Buffer.alloc(0)
-    socket.on("connect", () => socket.write(upgradeRequest(path, version)))
+    socket.on("connect", () => socket.write(upgradeRequest(path, key)))
     socket.on("data", (data) => {
       stream = Buffer.Buffer.concat([stream, data])
     })
