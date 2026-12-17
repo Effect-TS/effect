@@ -1867,9 +1867,24 @@ describe("Equal.equals", () => {
   })
 
   it("walks properties of callable prototypes", () => {
-    const make = (x: number) => Object.create(Object.assign(() => {}, { x }))
+    const callables: ReadonlyArray<() => object> = [
+      () => () => {},
+      () => async () => {},
+      () => function() {},
+      () => function*() {},
+      () => async function*() {},
+      () =>
+        class {
+          m() {}
+        }
+    ]
+    for (const callable of callables) {
+      const make = (x: number) => Object.create(Object.assign(callable(), { x }))
+      assert.isFalse(Equal.equals(make(1), make(2)))
+    }
+    // Functions with an own `prototype` differ on every copy, so check equality without one.
+    const make = (x: number) => Object.create(Object.assign(async () => {}, { x }))
     assert.isTrue(Equal.equals(make(1), make(1)))
-    assert.isFalse(Equal.equals(make(1), make(2)))
   })
 
   it("compares Maps without a global URLSearchParams", () => {

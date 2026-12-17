@@ -25,15 +25,14 @@ export const getAllObjectKeys = (obj: object): Array<PropertyKey> | Set<Property
     }
   }
 
-  // Stop at `Function.prototype` too, in any realm: the callable prototype that
-  // doesn't inherit from another callable. Like `Object.prototype` it holds only
-  // shared built-ins, and its `caller` and `arguments` accessors throw in
-  // strict mode. User functions used as prototypes inherit from it, so their
-  // properties are still walked.
+  // Stop at `Function.prototype` too, in any realm. Like `Object.prototype` it
+  // holds only shared built-ins, and its `caller` and `arguments` accessors
+  // throw in strict mode. It is the only function with an own `caller` getter,
+  // so the properties of user functions used as prototypes are still walked.
   let current = proto
   while (
     current !== null && current !== Object.prototype &&
-    !(typeof current === "function" && typeof Object.getPrototypeOf(current) !== "function")
+    !(typeof current === "function" && Object.getOwnPropertyDescriptor(current, "caller")?.get)
   ) {
     for (const key of ownKeys(current)) keys.add(key)
     current = Object.getPrototypeOf(current)
