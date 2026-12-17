@@ -55,7 +55,7 @@ export interface Runtime {
   readonly cache: (ctx: Context.Context<any>) => queryCore.Cache
   /** The key `watched` holds for an entry. */
   readonly entryKey: (query: string, argsKey: string) => string
-  readonly root: () => Instance
+  readonly root: () => Instance | undefined
   /** How many instances have been made and how many Layer builds have begun. */
   readonly since: () => Since
   /** The count of the last Layer build that failed. */
@@ -422,7 +422,9 @@ const checkPrefetch = (
   pages: ReadonlyArray<WalkedPage>,
   since: Since
 ) => {
-  if (runtime.lastFailedBuild() > since.build) return
+  // Another root can settle the navigation after this one detached.
+  const root = runtime.root()
+  if (root === undefined || runtime.lastFailedBuild() > since.build) return
   const fresh = new Map<string, Array<Instance>>()
   for (const at of runtime.recorded) {
     if (at.closed || at.born <= since.born) continue
@@ -439,7 +441,7 @@ const checkPrefetch = (
       names.add(at.component.definition.name)
       for (const child of at.children) collect(child)
     }
-    collect(runtime.root())
+    collect(root)
     return mounted = names
   }
   for (const page of pages) {

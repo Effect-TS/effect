@@ -219,8 +219,8 @@ export interface Declarer {
 /**
  * The check after a navigation that ran a declaration. The Router calls
  * exactly one of the two: `settled` when the navigation settles, `dropped`
- * when another navigation supersedes it or the Router closes. Either ends the
- * watch recording the check holds open.
+ * when the navigation is superseded, the last root detaches or the Router
+ * closes. Either ends the watch recording the check holds open.
  *
  * @internal
  */

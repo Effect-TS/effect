@@ -2266,7 +2266,7 @@ const build = (
       if (mode === "end") navigation.releases = undefined
       for (const release of releases.values()) release(mode)
     }
-    /** Ends the checks of a navigation that won't settle: superseded, or the Router closed. */
+    /** Ends the current walks without checking their pages. */
     const dropChecks = () => {
       if (pending === undefined) return
       releasePrefetch(pending.navigation)
@@ -2717,7 +2717,18 @@ const build = (
         roots.add(root)
         return () => {
           roots.delete(root)
-          if (roots.size === 0 && pending !== undefined) releasePrefetch(pending.navigation)
+          if (roots.size === 0 && pending !== undefined) {
+            // A replacement root can still accept this location. Its flush counter and
+            // prefetch walks are independent of the detached root's.
+            dropChecks()
+            walked = undefined
+            pending = {
+              ...pending,
+              since: undefined,
+              checks: [],
+              navigation: { keepAlive: false, releases: new Map() }
+            }
+          }
           forgetRestoring(root)
         }
       },

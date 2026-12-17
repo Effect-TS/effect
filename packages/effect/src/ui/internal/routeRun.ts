@@ -129,7 +129,7 @@ export const make = (hooks: services.RootHooks, root: Root): Routed => {
       report: (problem) => queryCore.report(ctx, problem),
       cache: (envCtx) => queryCore.loaded!.run.cacheIn(instance!.tree, envCtx),
       entryKey,
-      root: () => viewOf(instance!),
+      root: () => instance && viewOf(instance),
       since: () => ({ born: made, build: instance?.tree.builds ?? 0 }),
       lastFailedBuild: () => instance?.tree.failedBuild ?? 0,
       record: () => {

@@ -2562,7 +2562,7 @@ describe("Router.prefetch", { concurrent: false }, () => {
       Router.memory({ routes: HeldRoutes, url: "/" }),
       TestHost.layer()
     )
-    return { mountHeld, layer, HeldRoutes, LoadPerson, pageGate, sharedGate, pending, fetches }
+    return { mountHeld, HeldApp, layer, HeldRoutes, LoadPerson, pageGate, sharedGate, pending, fetches }
   }
 
   it.effect("holds navigation with Router.awaitPrefetch until declared queries settle", () => {
@@ -2665,6 +2665,38 @@ describe("Router.prefetch", { concurrent: false }, () => {
       assert.isUndefined(root.entry(LoadPerson, { id: 5 }))
     }).pipe(Effect.provide(layer))
   })
+
+  for (const scenario of ["pending push", "quiet patch", "overlapping roots"]) {
+    it.effect(`hands off a failure to a replacement root (${scenario})`, () => {
+      const { mountHeld, HeldApp, layer, HeldRoutes, pending } = makeHeldApp(0)
+      return Effect.gen(function*() {
+        const router = yield* Router.Router
+        const scope = yield* Scope.fork(yield* Effect.scope)
+        yield* mountHeld.pipe(Scope.provide(scope))
+        const other = scenario === "overlapping roots" ? yield* mountHeld : undefined
+        yield* TestHost.settle
+        const person = HeldRoutes.Person({ params: { id: 1 } })
+        yield* router.push(person)
+        yield* TestHost.settle
+        yield* Scope.close(scope, Exit.void)
+
+        // Each root starts on Home and prefetches in its own cache.
+        const root = other ?? (yield* TestHost.mount(HeldApp, { route: HeldRoutes.Home() }))
+        yield* TestHost.settle
+        if (scenario === "quiet patch") {
+          yield* router.patchSearch(person, { tab: "other" })
+          yield* TestHost.settle
+        }
+        assert.strictEqual(root.text(), "Home")
+        const before = root.frames().length
+        yield* Deferred.fail(pending.get(1)!, "missing")
+        yield* TestHost.settle
+        assert.deepStrictEqual(root.model()?.outcomes, ["ready"])
+        assert.deepStrictEqual(root.frames().slice(before), ["missing"])
+        assert.deepStrictEqual(root.fetches().map((fetch) => fetch.trigger), ["prefetch"])
+      }).pipe(Effect.provide(layer))
+    })
+  }
 
   it.effect("keeps a shared lazy child on the current navigation when a superseded parent loads", () => {
     const { mountHeld, layer, pageGate, sharedGate, pending, fetches } = makeHeldApp()
