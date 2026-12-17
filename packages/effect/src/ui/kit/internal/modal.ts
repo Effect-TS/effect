@@ -79,7 +79,22 @@ const hide = (
   let stops = new Set<Node>()
   let shadows: Array<ShadowRoot> = []
   const observer = new MutationObserver((records) => sync(records))
+  // Watch only the outside elements, including those already hidden by the
+  // page. A component's own write supersedes the value to restore on close.
+  const visibility = modal === undefined ? undefined : new MutationObserver((records) => {
+    forget(records)
+    mark()
+  })
+  const forget = (records: ReadonlyArray<MutationRecord>) => {
+    for (const record of records) marks.delete(record.target as Element)
+  }
+  const stopWatching = () => {
+    if (visibility === undefined) return
+    forget(visibility.takeRecords())
+    visibility.disconnect()
+  }
   const mark = () => {
+    stopWatching()
     // Walking body does not enter shadow roots, so walk each ancestor root too.
     const roots: Array<ParentNode> = [body]
     keep = new Set()
@@ -143,6 +158,11 @@ const hide = (
       if (active !== null && element.contains(active)) (active as HTMLElement).blur()
       element.setAttribute(name, name === "inert" ? "" : "true")
       marks.set(element, [name, before])
+    }
+    if (visibility !== undefined) {
+      for (const [element, name] of next) {
+        if (name === "aria-hidden") visibility.observe(element, { attributeFilter: [name] })
+      }
     }
     roots.forEach((root) =>
       observer.observe(root, {
@@ -208,6 +228,10 @@ const hide = (
   let controller: AbortController | undefined
   if (modal !== undefined) {
     controller = new AbortController()
+    // A frame can cross the popup boundary without changing its DOM parent.
+    for (const shadow of shadows) {
+      shadow.addEventListener("slotchange", mark, { signal: controller.signal })
+    }
     // The parent sees the pointer enter a frame before subsequent events
     // go to its document. In a closed root we see only the host, so block
     // that branch, leaving the rest of the page free of inherited inert.
@@ -247,6 +271,7 @@ const hide = (
     undo: () => {
       controller?.abort()
       observer.disconnect()
+      stopWatching()
       marks.forEach((mark, element) => unmark(element, mark))
     },
     blocks: blocksNow

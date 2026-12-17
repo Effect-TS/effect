@@ -917,6 +917,24 @@ describe("Dialog in a document", { concurrent: false }, () => {
       assert.isNull(popover.getAttribute("aria-hidden"))
     }))
 
+  it.effect("a modal keeps background controls hidden until close and restores their latest aria-hidden values", () =>
+    Effect.gen(function*() {
+      const opening = yield* container
+      const closing = yield* container
+      const visible = yield* container
+      opening.setAttribute("aria-hidden", "true")
+      yield* mountPage({})
+      opening.removeAttribute("aria-hidden")
+      closing.setAttribute("aria-hidden", "true")
+      visible.setAttribute("aria-hidden", "false")
+      yield* tick
+      const hidden = () => [opening, closing, visible].map((node) => node.getAttribute("aria-hidden"))
+      assert.deepStrictEqual(hidden(), ["true", "true", "true"])
+      byId("shut").click()
+      yield* tick
+      assert.deepStrictEqual(hidden(), [null, "true", "false"])
+    }))
+
   it.effect("a modal blocks background frames until they move into the popup or the modal closes", () =>
     Effect.gen(function*() {
       const host = yield* container

@@ -212,6 +212,32 @@ await run("dialog", async ({ browser, expect, failures, url }) => {
     )
   }
 
+  // Slot reassignment moves the frame into the popup without reparenting it.
+  for (const kind of ["dialog", "drawer"]) {
+    const field = await opened("?" + kind + "&shadow=closed")
+    const frame = await field.evaluateHandle(async (field) => {
+      const slot = document.createElement("slot")
+      slot.name = "inside"
+      field.after(slot)
+      shadow.append(document.createElement("slot"))
+      const frame = document.createElement("iframe")
+      frame.name = "slotted"
+      frame.srcdoc = "<input>"
+      const loaded = new Promise((resolve) => (frame.onload = resolve))
+      shadow.host.append(frame)
+      await loaded
+      return frame
+    })
+    await frame.evaluate((frame) => (frame.slot = "inside"))
+    const box = await input("slotted").boundingBox()
+    await page.mouse.click(box.x + 5, box.y + 5)
+    await page.keyboard.type("abc")
+    const typed = await input("slotted").inputValue()
+    expect(typed === "abc", "A frame slotted into a modal " + kind + " accepts input", typed)
+    await frame.evaluate((frame) => frame.removeAttribute("slot"))
+    expect(await frame.evaluate((frame) => frame.inert), "A frame leaving the " + kind + " is blocked again", false)
+  }
+
   // A background iframe in a separate shadow tree sends neither presses
   // nor keystrokes to the parent. Place it directly over the modal input.
   const touch = await browser.newPage({ hasTouch: true })
