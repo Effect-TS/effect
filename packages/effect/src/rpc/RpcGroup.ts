@@ -24,6 +24,7 @@ import type * as Tracer from "../Tracer.ts"
 import * as Rpc from "./Rpc.ts"
 import type { RequestId } from "./RpcMessage.ts"
 import type * as RpcMiddleware from "./RpcMiddleware.ts"
+import type * as RpcSchema from "./RpcSchema.ts"
 
 const TypeId = "~effect/rpc/RpcGroup"
 
@@ -212,13 +213,24 @@ export type HandlerFrom<Rpc extends Rpc.Any, Tag extends Rpc["_tag"]> = Extract<
  * Computes the services required by all handlers in a handler object for an RPC
  * union.
  *
+ * **Details**
+ *
+ * Each RPC contributes the services of the handler with its tag. Handlers for
+ * tags that are not in the union contribute nothing.
+ *
  * @stability unstable
  * @category utility types
  * @since 4.0.0
  */
-export type HandlersServices<Rpcs extends Rpc.Any, Handlers> = keyof Handlers extends infer K ?
-  K extends keyof Handlers & string ? HandlerServices<Rpcs, K, Handlers[K]> : never :
-  never
+export type HandlersServices<Rpcs extends Rpc.Any, Handlers> = Rpcs extends Rpc.Rpc<
+  infer _Tag,
+  infer _Payload,
+  infer _Success,
+  infer _Error,
+  infer _Middleware,
+  infer _Requires
+> ? RpcHandlerServices<_Success, _Middleware, _Requires, Handlers[_Tag & keyof Handlers]>
+  : never
 
 /**
  * Computes the services required by a single RPC handler, excluding services
@@ -228,8 +240,21 @@ export type HandlersServices<Rpcs extends Rpc.Any, Handlers> = keyof Handlers ex
  * @category utility types
  * @since 4.0.0
  */
-export type HandlerServices<Rpcs extends Rpc.Any, K extends Rpcs["_tag"], Handler> = true extends
-  Rpc.IsStream<Rpcs, K> ? Handler extends (...args: any) =>
+export type HandlerServices<Rpcs extends Rpc.Any, K extends Rpcs["_tag"], Handler> = Rpcs extends Rpc.Rpc<
+  infer _Tag extends K,
+  infer _Payload,
+  infer _Success,
+  infer _Error,
+  infer _Middleware,
+  infer _Requires
+> ? RpcHandlerServices<_Success, _Middleware, _Requires, Handler>
+  : never
+
+// The services of one RPC's handler. Each RPC is resolved on its own and finds
+// its handler by tag, so a group costs one step per RPC and a generic RPC in
+// the group cannot hide the services of the others.
+type RpcHandlerServices<Success, Middleware extends RpcMiddleware.AnyService, Requires, Handler> = [Success] extends
+  [RpcSchema.Stream<infer _A, infer _E>] ? Handler extends (...args: any) =>
     | Stream.Stream<infer _A, infer _E, infer _R>
     | Rpc.Wrapper<Stream.Stream<infer _A, infer _E, infer _R>>
     | Effect.Effect<
@@ -243,12 +268,12 @@ export type HandlerServices<Rpcs extends Rpc.Any, K extends Rpcs["_tag"], Handle
         infer _EX,
         infer _R
       >
-    > ? Exclude<Rpc.ExcludeProvides<_R, Rpcs, K>, Scope> | Rpc.ExtractRequires<Rpcs, K> :
+    > ? Exclude<_R, RpcMiddleware.Provides<Middleware["Identifier"]> | Scope> | Requires :
   never :
   Handler extends (
     ...args: any
   ) => Effect.Effect<infer _A, infer _E, infer _R> | Rpc.Wrapper<Effect.Effect<infer _A, infer _E, infer _R>> ?
-    Exclude<Rpc.ExcludeProvides<_R, Rpcs, K>, Scope> | Rpc.ExtractRequires<Rpcs, K>
+    Exclude<_R, RpcMiddleware.Provides<Middleware["Identifier"]> | Scope> | Requires
   : never
 
 /**
