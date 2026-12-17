@@ -4,7 +4,7 @@ import { Effect, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
-import { DirectionProvider, Menu, type MenuItem, MenuTrigger } from "effect/ui/kit"
+import { DirectionProvider, Menu, MenuEvents, type MenuItem, MenuTrigger } from "effect/ui/kit"
 import { byId, container, holdExits, inIframe, mouse, popovers, tick } from "./utils/document.ts"
 
 type Rect = {
@@ -76,6 +76,8 @@ const shareItems: ReadonlyArray<MenuItem> = [
 ]
 
 const Config = Schema.Struct({
+  separateShareMenu: Schema.optional(Schema.Boolean),
+  linkSubmenu: Schema.optional(Schema.Literals(["default", "close-share-on-pick"])),
   filter: Schema.Boolean,
   viewport: Schema.Boolean,
   closeParentOnEsc: Schema.Boolean,
@@ -98,6 +100,40 @@ const Message = UiSchema.TaggedEnum({
   Picked: { menu: Schema.String, value: Schema.String },
   RequestedQuery: { query: Schema.String },
   ChangedModal: { modal: Schema.Boolean }
+})
+
+const Submenu = Html.component({
+  name: "Submenu",
+  props: Schema.Struct({ parentItem: Schema.String, value: Schema.String }),
+  model: Schema.Boolean,
+  message: MenuEvents,
+  events: Schema.String
+}).make({
+  init: () => false,
+  update: {
+    RequestedOpen: () => true,
+    RequestedClose: () => false,
+    Highlighted: ($) => $.model,
+    RequestedQuery: ($) => $.model,
+    Settled: ($) => $.model,
+    Picked: ($, { value }) => $.emit(value)
+  },
+  view: (h, open) => {
+    const { parentItem, value } = h.props
+    return Menu(h, {
+      props: { open, items: [{ value, label: value }], parentItem },
+      onEmit: (event) => event,
+      view: (menu) =>
+        h.div(
+          menu.submenuTrigger(h.div.attr("data-testid", parentItem)).children(parentItem),
+          menu.positioner(h.div.attr("id", parentItem + "-positioner")).children(
+            menu.popup(h.div).children(
+              menu.item({ element: h.div.attr("data-testid", value), value }).children(value)
+            )
+          )
+        )
+    })
+  }
 })
 
 const Page = Html.component({
@@ -142,6 +178,7 @@ const Page = Html.component({
     }),
     Picked: ($, { menu, value }) => ({
       ...$.model,
+      share: menu === "link" && $.props.linkSubmenu === "close-share-on-pick" ? false : $.model.share,
       log: [...$.model.log, menu + " Picked " + value]
     }),
     RequestedQuery: ($, { query }) => ({ ...$.model, query }),
@@ -217,7 +254,11 @@ const Page = Html.component({
                     element: h.div.attr("data-testid", "paste"),
                     value: "paste"
                   }).children("Paste"),
-                  DirectionProvider(h, {
+                  h.props.separateShareMenu && model.open && Submenu(h, {
+                    props: { parentItem: "share", value: "email" },
+                    onEmit: (value) => Message.Picked({ menu: "share", value })
+                  }),
+                  !h.props.separateShareMenu && DirectionProvider(h, {
                     props: { direction: h.props.rtlShare ? "rtl" : "ltr" },
                     view: () =>
                       Menu(h, {
@@ -260,10 +301,15 @@ const Page = Html.component({
                                     element: h.div.attr("data-testid", "email"),
                                     value: "email"
                                   }).children("Email"),
-                                  share.item({
-                                    element: h.div.attr("data-testid", "link"),
-                                    value: "link"
-                                  }).children("Copy link")
+                                  h.props.linkSubmenu
+                                    ? model.share && Submenu(h, {
+                                      props: { parentItem: "link", value: "copy-link" },
+                                      onEmit: (value) => Message.Picked({ menu: "link", value })
+                                    })
+                                    : share.item({
+                                      element: h.div.attr("data-testid", "link"),
+                                      value: "link"
+                                    }).children("Copy link")
                                 )
                               )
                           )
@@ -542,11 +588,60 @@ describe("Menu in a document", { concurrent: false }, () => {
         "share RequestedOpen trigger-press",
         "share RequestedClose escape-key",
         "share RequestedOpen trigger-press",
-        "root RequestedClose item-press",
         "share Picked email",
-        "share RequestedClose item-press"
+        "share RequestedClose item-press",
+        "root RequestedClose item-press"
       ])
     }))
+
+  it.effect("delivers a submenu pick once when closing the root unmounts the submenu", () =>
+    Effect.gen(function*() {
+      const { log } = yield* mountPage({ separateShareMenu: true })
+      byId("trigger").click()
+      yield* tick
+      item("share").click()
+      yield* tick
+      assert.isTrue(shown("share-positioner"))
+      item("email").click()
+      yield* tick
+      assert.isFalse(shown("positioner"))
+      assert.isNull(document.getElementById("share-positioner"))
+      assert.deepStrictEqual(log(), [
+        "root RequestedOpen trigger-press",
+        "share Picked email",
+        "root RequestedClose item-press"
+      ])
+    }))
+
+  for (const linkSubmenu of ["default", "close-share-on-pick"] as const) {
+    it.effect(
+      "a nested pick closes the root when the middle menu " +
+        (linkSubmenu === "default" ? "waits for dismissal" : "closes on Picked"),
+      () =>
+        Effect.gen(function*() {
+          const { log } = yield* mountPage({ linkSubmenu })
+          byId("trigger").click()
+          yield* tick
+          item("share").click()
+          yield* tick
+          item("link").click()
+          yield* tick
+          assert.isTrue(shown("link-positioner"))
+          item("copy-link").click()
+          yield* tick
+          assert.isFalse(shown("positioner"))
+          assert.isFalse(shown("share-positioner"))
+          assert.isNull(document.getElementById("link-positioner"))
+          assert.deepStrictEqual(log(), [
+            "root RequestedOpen trigger-press",
+            "share RequestedOpen trigger-press",
+            "link Picked copy-link",
+            ...(linkSubmenu === "default" ? ["share RequestedClose item-press"] : []),
+            "root RequestedClose item-press"
+          ])
+        })
+    )
+  }
 
   it.effect("a disabled submenu trigger opens its submenu with no key, press or hover", () =>
     Effect.gen(function*() {
