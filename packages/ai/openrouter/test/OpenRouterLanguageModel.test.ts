@@ -116,6 +116,28 @@ describe("OpenRouterLanguageModel", () => {
       }))
   })
 
+  it.effect("generateObject requests and decodes tuples as arrays for Gemini", () =>
+    Effect.gen(function*() {
+      const response = yield* LanguageModel.generateObject({
+        prompt: "Return a tuple",
+        schema: Schema.Struct({ items: Schema.Tuple([Schema.String, Schema.Number]) })
+      }).pipe(Effect.provide(OpenRouterLanguageModel.model("google/gemini-3.8-flash")))
+
+      const requests = yield* MockHttpClient.requests
+      const body = yield* getRequestBody(requests[0])
+      strictEqual(body.response_format.json_schema.schema.properties.items.type, "array")
+      deepStrictEqual(response.value, { items: ["x", 1] })
+    }).pipe(Effect.provide(makeTestLayer({
+      body: {
+        model: "google/gemini-3.8-flash",
+        choices: [{
+          finish_reason: "stop",
+          index: 0,
+          message: { role: "assistant", content: JSON.stringify({ items: ["x", 1] }) }
+        }]
+      }
+    }))))
+
   describe("strictJsonSchema", () => {
     for (
       const [model, strict] of [
