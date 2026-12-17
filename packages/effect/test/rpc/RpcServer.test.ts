@@ -1297,36 +1297,33 @@ describe("RpcServer", () => {
       assert.strictEqual(produced, 100)
     }))
 
-  it.effect("serves handlers that read the current HttpServerRequest over HTTP", () =>
+  it.effect("layerHandlersHttp handlers read the HttpServerRequest of each request", () =>
     Effect.gen(function*() {
       const Rpcs = RpcGroup.make(Rpc.make("UserAgent", { success: Schema.String }))
-      const Server = RpcServer.layerHttp({
-        group: Rpcs,
-        path: "/rpc",
-        protocol: "http",
-        handlers: {
-          UserAgent: () => Effect.map(HttpServerRequest.HttpServerRequest, (request) => request.headers["user-agent"])
-        }
-      }).pipe(Layer.provide(RpcSerialization.layerJson))
+      const Handlers = RpcServer.layerHandlersHttp(Rpcs, {
+        UserAgent: () => Effect.map(HttpServerRequest.HttpServerRequest, (request) => request.headers["user-agent"])
+      })
+      const Server = RpcServer.layerHttp({ group: Rpcs, path: "/rpc", protocol: "http" }).pipe(
+        Layer.provide(Handlers),
+        Layer.provide(RpcSerialization.layerJson)
+      )
       const { dispose, handler } = HttpRouter.toWebHandler(Server)
       yield* Effect.addFinalizer(() => Effect.promise(dispose))
 
-      const response = yield* Effect.promise(() =>
-        handler(
-          new Request("http://test/rpc", {
-            method: "POST",
-            headers: { "user-agent": "test-agent" },
-            body: `{"_tag":"Request","id":1,"tag":"UserAgent","payload":null,"headers":[]}`
-          })
+      const userAgent = (value: string) =>
+        Effect.promise(() =>
+          handler(
+            new Request("http://test/rpc", {
+              method: "POST",
+              headers: { "user-agent": value },
+              body: `{"_tag":"Request","id":1,"tag":"UserAgent","payload":null,"headers":[]}`
+            })
+          ).then((response) => response.json())
         )
-      )
-      const body = yield* Effect.promise(() => response.json())
+      const [first, second] = yield* Effect.all([userAgent("first"), userAgent("second")], { concurrency: 2 })
 
-      assert.deepStrictEqual(body, [{
-        _tag: "Exit",
-        requestId: 1,
-        exit: { _tag: "Success", value: "test-agent" }
-      }])
+      assert.deepStrictEqual(first, [{ _tag: "Exit", requestId: 1, exit: { _tag: "Success", value: "first" } }])
+      assert.deepStrictEqual(second, [{ _tag: "Exit", requestId: 1, exit: { _tag: "Success", value: "second" } }])
     }))
 
   it.effect("closes a socket over the buffer limit, even if its defect cannot be sent", () =>
