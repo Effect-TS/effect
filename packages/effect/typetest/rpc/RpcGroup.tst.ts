@@ -135,6 +135,17 @@ describe("RpcGroup", () => {
       expect<Layer.Services<typeof layer>>().type.toBe<Metrics>()
     })
 
+    it("toLayerHandler includes handler dependencies for a union of tags", () => {
+      const tag = "Ping" as "Ping" | "Pong"
+      const layer = RpcGroup.make(Rpc.make("Ping"), Rpc.make("Pong"))
+        .toLayerHandler(tag, () => Db.use(() => Effect.void))
+      const guardedLayer = RpcGroup.make(Rpc.make("Ping"), Rpc.make("Pong").middleware(Session))
+        .toLayerHandler(tag, () => CurrentUser.use(() => Effect.void))
+
+      expect<Layer.Services<typeof layer>>().type.toBe<Db>()
+      expect<Layer.Services<typeof guardedLayer>>().type.toBe<CurrentUser | Metrics>()
+    })
+
     it("keeps the exported service types assignable for generic callers", () => {
       const toLayer = <R extends Rpc.Any, Handlers extends RpcGroup.HandlersFrom<R>>(
         group: RpcGroup.RpcGroup<R>,

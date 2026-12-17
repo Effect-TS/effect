@@ -241,7 +241,7 @@ export type HandlersServices<Rpcs extends Rpc.Any, Handlers> = Rpcs extends Rpc.
  * @since 4.0.0
  */
 export type HandlerServices<Rpcs extends Rpc.Any, K extends Rpcs["_tag"], Handler> = Rpcs extends Rpc.Rpc<
-  K,
+  infer _Tag extends K,
   infer _Payload,
   infer _Success,
   infer _Error,
