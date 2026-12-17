@@ -280,12 +280,14 @@ describe("Drawer in a document", { concurrent: false }, () => {
       const icon = popover.appendChild(document.createElementNS("http://www.w3.org/2000/svg", "svg"))
       const status = popover.appendChild(document.createElement("output"))
       yield* mount({})
-      assert.isTrue(action.hasAttribute("inert"))
+      assert.strictEqual(action.getAttribute("aria-hidden"), "true")
+      action.focus()
+      assert.strictEqual(document.activeElement?.id, "button")
       assert.strictEqual(icon.getAttribute("aria-hidden"), "true")
       assert.isNull(status.closest("[inert],[aria-hidden=true]"))
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))
       yield* tick
-      assert.isFalse(action.hasAttribute("inert"))
+      assert.isNull(action.getAttribute("aria-hidden"))
     }))
 
   it.effect("writes movement during a drag, settles on a short or reversed release, and dismisses on a long release", () =>

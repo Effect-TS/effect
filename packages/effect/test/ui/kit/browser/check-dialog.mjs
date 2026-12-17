@@ -290,4 +290,47 @@ await run("dialog", async ({ browser, expect, failures, url }) => {
     "A press on a closed root's host closes a trap-focus dialog",
     { onHostBox, pressClosed }
   )
+
+  // A background component can raise a popover above the blocker, even in
+  // a closed shadow root, or remove its own inert when it opens.
+  for (const kind of ["dialog", "drawer"]) {
+    const input = await opened("?" + kind)
+    const points = await page.evaluate(async () => {
+      globalThis.presses = []
+      const points = []
+      for (const mode of ["open", "closed", "inert"]) {
+        const host = document.body.appendChild(document.createElement("div"))
+        const root = mode === "inert" ? host : host.attachShadow({ mode })
+        const button = document.createElement("button")
+        button.popover = "manual"
+        button.textContent = mode
+        button.style.cssText = "margin:0;top:200px;left:" + (100 + points.length * 150) + "px"
+        for (const type of ["pointerdown", "click"]) {
+          button.addEventListener(type, () => presses.push(mode + " " + type))
+        }
+        button.inert = mode === "inert"
+        root.append(button)
+        await Promise.resolve()
+        button.inert = false
+        button.showPopover()
+        const { x, y, width, height } = button.getBoundingClientRect()
+        points.push([x + width / 2, y + height / 2])
+      }
+      return points
+    })
+    const press = async () => {
+      for (const [x, y] of points) await page.mouse.click(x, y)
+      return page.evaluate(() => presses.splice(0))
+    }
+    const blocked = await press()
+    expect(
+      blocked.length === 0 && await input.evaluate((field) => field === document.activeElement),
+      "Background popovers take no presses or focus above a modal " + kind,
+      blocked
+    )
+    await page.keyboard.press("Escape")
+    await closes()
+    const restored = await press()
+    expect(restored.length === 6, "Background popovers take presses after closing the " + kind, restored)
+  }
 }, { root: import.meta.dirname })

@@ -9,7 +9,7 @@ await run("modal", async ({ browser, expect, failures, url }) => {
     state: "attached"
   })
 
-  // Another popover shown above the modal is inert, unlike the inspector.
+  // The modal blocks presses in an unrelated popover above it, leaving the inspector usable.
   await page.evaluate(() => {
     const other = document.getElementById("other")
     other.addEventListener("pointerdown", () => other.dataset.pressed = "")

@@ -854,6 +854,7 @@ describe("Dialog in a document", { concurrent: false }, () => {
       const popover = document.createElement("div")
       popover.setAttribute("popover", "manual")
       const inspector = document.createElement("iframe")
+      inspector.srcdoc = "<!doctype html>"
       inspector.setAttribute("data-effect-ui-devtools", "")
       const added = () => {
         const region = document.createElement("div")
@@ -882,9 +883,10 @@ describe("Dialog in a document", { concurrent: false }, () => {
       app.focus()
       assert.strictEqual(document.activeElement?.id, "first")
       // Only the inspector stays usable above the modal.
-      assert.isTrue(popover.hasAttribute("inert"))
+      assert.strictEqual(popover.getAttribute("aria-hidden"), "true")
       document.body.append(late, inspector)
       yield* tick
+      assert.isFalse(inspector.hasAttribute("inert"))
       assert.deepStrictEqual(
         [late, ...late.children, inspector].map((node) => node.getAttribute("aria-hidden")),
         [null, "true", null, null]
@@ -912,36 +914,32 @@ describe("Dialog in a document", { concurrent: false }, () => {
       yield* tick
       assert.isNull(late.querySelector("[aria-hidden]"))
       assert.isNull(svg.getAttribute("aria-hidden"))
-      assert.isFalse(popover.hasAttribute("inert"))
+      assert.isNull(popover.getAttribute("aria-hidden"))
     }))
 
-  it.effect("a modal blocks popovers inside hidden content until they move into the popup or the modal closes", () =>
+  it.effect("a modal blocks background frames until they move into the popup or the modal closes", () =>
     Effect.gen(function*() {
       const host = yield* container
-      const action = host.appendChild(document.createElement("button"))
-      const other = host.appendChild(document.createElement("div"))
-      other.setAttribute("popover", "manual")
+      const frame = document.createElement("iframe")
+      frame.srcdoc = "<!doctype html>"
+      const other = frame.cloneNode() as HTMLElement
       other.setAttribute("inert", "")
+      host.append(frame, other)
       yield* mountPage({})
-      action.setAttribute("popover", "manual")
-      yield* tick
-      assert.isTrue(action.hasAttribute("inert"))
+      assert.isTrue(frame.hasAttribute("inert"))
       assert.isFalse(host.hasAttribute("inert"))
-      action.removeAttribute("popover")
+      frame.removeAttribute("inert")
       yield* tick
-      assert.isFalse(action.hasAttribute("inert"))
-      action.setAttribute("popover", "manual")
+      assert.isTrue(frame.hasAttribute("inert"))
+      document.querySelector(".popup-a")!.append(frame)
       yield* tick
-      assert.isTrue(action.hasAttribute("inert"))
-      document.querySelector(".popup-a")!.append(action)
+      assert.isFalse(frame.hasAttribute("inert"))
+      host.append(frame)
       yield* tick
-      assert.isFalse(action.hasAttribute("inert"))
-      host.append(action)
-      yield* tick
-      assert.isTrue(action.hasAttribute("inert"))
+      assert.isTrue(frame.hasAttribute("inert"))
       byId("shut").click()
       yield* tick
-      assert.isFalse(action.hasAttribute("inert"))
+      assert.isFalse(frame.hasAttribute("inert"))
       assert.isTrue(other.hasAttribute("inert"))
     }))
 

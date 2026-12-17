@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Avoid restyling the entire page when opening or closing a modal `Dialog` or `Drawer` in Effect UI.
+Avoid repeated full-page style recalculations when toggling a modal `Dialog` or `Drawer` in Effect UI.

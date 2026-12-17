@@ -1,9 +1,10 @@
 import { Effect, Layer, Schema } from "effect"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
-import { Dialog } from "effect/ui/kit"
+import { Dialog, Drawer } from "effect/ui/kit"
 
 const search = new URLSearchParams(location.search)
+const Modal = search.has("drawer") ? Drawer : Dialog
 const Message = UiSchema.TaggedEnum({ RequestedClose: {}, MadeModal: {} })
 
 const Page = Html.component({
@@ -18,7 +19,7 @@ const Page = Html.component({
     MadeModal: ($) => $.evolve({ modal: true })
   },
   view: (h, model) =>
-    Dialog(h, {
+    Modal(h, {
       props: {
         open: model.open,
         holdExit: search.has("holdExit"),
@@ -27,7 +28,8 @@ const Page = Html.component({
       onEmit: {
         RequestedOpen: () => undefined,
         RequestedClose: () => Message.RequestedClose(),
-        Settled: () => undefined
+        Settled: () => undefined,
+        Snapped: () => undefined
       },
       view: (dialog) =>
         search.has("backdrop")
