@@ -606,10 +606,20 @@ describe.skipIf(process.platform === "win32")("non-detached exit cleanup", { con
 const zombieProbes = 3
 
 // macOS answers EPERM rather than ESRCH while the group's remaining members are zombies.
+// Signals to the leader's own ID are recorded rather than sent, as it may have been reused.
 const stubProcessGroup = Effect.fnUntraced(function*(state: "zombies" | "empty") {
   const nativeKill = process.kill.bind(process)
-  const group = { pid: 0, probes: 0, signals: [] as Array<string | number | undefined> }
+  const group = {
+    pid: 0,
+    probes: 0,
+    signals: [] as Array<string | number | undefined>,
+    leaderSignals: [] as Array<string | number | undefined>
+  }
   const kill = vi.spyOn(process, "kill").mockImplementation((target, signal) => {
+    if (group.pid !== 0 && target === group.pid) {
+      group.leaderSignals.push(signal)
+      return true
+    }
     if (group.pid === 0 || target !== -group.pid) {
       return nativeKill(target, signal)
     }
@@ -639,6 +649,8 @@ describe.skipIf(process.platform === "win32")("detached exit cleanup", { concurr
               })
               group.pid = handle.pid
               yield* handle.exitStatus
+              // The exit itself finds the group empty
+              assert.strictEqual(group.probes + group.signals.length, 1)
               if (cleanup === "kill") {
                 yield* Effect.ignore(handle.kill())
               }
@@ -646,6 +658,7 @@ describe.skipIf(process.platform === "win32")("detached exit cleanup", { concurr
             // Cleanup can run while the exit is still being reported, so let it finish
             yield* Effect.yieldNow
             assert.strictEqual(group.probes + group.signals.length, 1)
+            assert.deepStrictEqual(group.leaderSignals, [])
           }).pipe(Effect.provide(services)))
       }
     }
@@ -657,10 +670,12 @@ describe.skipIf(process.platform === "win32")("detached exit cleanup", { concurr
       const exited = yield* Deferred.make<void>()
       const exits: Array<() => void> = []
       const onExit = ProxiedProcess.prototype.onExit
-      const delayExit = vi.spyOn(ProxiedProcess.prototype, "onExit").mockImplementation(function(this, code, signal) {
-        exits.push(() => onExit.call(this, code, signal))
-        Deferred.doneUnsafe(exited, Exit.void)
-      })
+      const delayExit = vi.spyOn(ProxiedProcess.prototype, "onExit").mockImplementation(
+        function(this: ProxiedProcess, code, signal) {
+          exits.push(() => onExit.call(this, code, signal))
+          Deferred.doneUnsafe(exited, Exit.void)
+        }
+      )
       yield* Effect.addFinalizer(() => Effect.sync(() => delayExit.mockRestore()))
 
       yield* Effect.scoped(Effect.gen(function*() {
@@ -672,6 +687,7 @@ describe.skipIf(process.platform === "win32")("detached exit cleanup", { concurr
         for (const exit of exits) exit()
       }))
       assert.strictEqual(group.probes + group.signals.length, 1)
+      assert.deepStrictEqual(group.leaderSignals, [])
     }).pipe(Effect.provide(ProxyServices)))
 
   it.live("kill waits for a process group that exists but cannot be signalled", () =>
