@@ -1297,33 +1297,45 @@ describe("RpcServer", () => {
       assert.strictEqual(produced, 100)
     }))
 
-  it.effect("layerHandlersHttp handlers read the HttpServerRequest of each request", () =>
+  it.effect("layerHandlersHttp handlers read the services the router provides to each request", () =>
     Effect.gen(function*() {
-      const Rpcs = RpcGroup.make(Rpc.make("UserAgent", { success: Schema.String }))
+      const Rpcs = RpcGroup.make(Rpc.make("Describe", { success: Schema.String }))
       const Handlers = RpcServer.layerHandlersHttp(Rpcs, {
-        UserAgent: () => Effect.map(HttpServerRequest.HttpServerRequest, (request) => request.headers["user-agent"])
+        Describe: Effect.fnUntraced(function*() {
+          const request = yield* HttpServerRequest.HttpServerRequest
+          const route = yield* HttpRouter.RouteContext
+          const searchParams = yield* HttpServerRequest.ParsedSearchParams
+          return `${request.headers["user-agent"]} ${route.params.tenant} ${searchParams.page}`
+        })
       })
-      const Server = RpcServer.layerHttp({ group: Rpcs, path: "/rpc", protocol: "http" }).pipe(
+      const Server = RpcServer.layerHttp({ group: Rpcs, path: "/:tenant/rpc", protocol: "http" }).pipe(
         Layer.provide(Handlers),
         Layer.provide(RpcSerialization.layerJson)
       )
       const { dispose, handler } = HttpRouter.toWebHandler(Server)
       yield* Effect.addFinalizer(() => Effect.promise(dispose))
 
-      const userAgent = (value: string) =>
+      const describe = (userAgent: string, path: string) =>
         Effect.promise(() =>
           handler(
-            new Request("http://test/rpc", {
+            new Request(`http://test${path}`, {
               method: "POST",
-              headers: { "user-agent": value },
-              body: `{"_tag":"Request","id":1,"tag":"UserAgent","payload":null,"headers":[]}`
+              headers: { "user-agent": userAgent },
+              body: `{"_tag":"Request","id":1,"tag":"Describe","payload":null,"headers":[]}`
             })
           ).then((response) => response.json())
         )
-      const [first, second] = yield* Effect.all([userAgent("first"), userAgent("second")], { concurrency: 2 })
+      const [first, second] = yield* Effect.all([
+        describe("first", "/acme/rpc?page=1"),
+        describe("second", "/globex/rpc?page=2")
+      ], { concurrency: 2 })
 
-      assert.deepStrictEqual(first, [{ _tag: "Exit", requestId: 1, exit: { _tag: "Success", value: "first" } }])
-      assert.deepStrictEqual(second, [{ _tag: "Exit", requestId: 1, exit: { _tag: "Success", value: "second" } }])
+      assert.deepStrictEqual(first, [
+        { _tag: "Exit", requestId: 1, exit: { _tag: "Success", value: "first acme 1" } }
+      ])
+      assert.deepStrictEqual(second, [
+        { _tag: "Exit", requestId: 1, exit: { _tag: "Success", value: "second globex 2" } }
+      ])
     }))
 
   it.effect("closes a socket over the buffer limit, even if its defect cannot be sent", () =>

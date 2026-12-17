@@ -1,5 +1,6 @@
 import { Context, Effect, Layer, Schema } from "effect"
 import * as HttpRouter from "effect/http/HttpRouter"
+import type * as HttpServer from "effect/http/HttpServer"
 import * as HttpServerRequest from "effect/http/HttpServerRequest"
 import * as Rpc from "effect/rpc/Rpc"
 import * as RpcGroup from "effect/rpc/RpcGroup"
@@ -39,6 +40,30 @@ describe("RpcServer", () => {
         HttpRouter.HttpRouter | HttpRouter.Request<"Requires", HttpServerRequest.HttpServerRequest>
       >()
       expect(HttpRouter.toWebHandler).type.toBeCallableWith(app)
+    })
+
+    it("lets handlers read every service the router provides to a route", () => {
+      const handlers = RpcServer.layerHandlersHttp(Group, {
+        Ping: Effect.fnUntraced(function*() {
+          const request = yield* HttpServerRequest.HttpServerRequest
+          const route = yield* HttpRouter.RouteContext
+          const searchParams = yield* HttpServerRequest.ParsedSearchParams
+          return request.url + route.params.tenant + searchParams.page
+        })
+      })
+      const app = RpcServer.layerHttp({ group: Group, path: "/:tenant/rpc", protocol: "http" }).pipe(
+        Layer.provide(handlers),
+        Layer.provide(RpcSerialization.layerJson)
+      )
+      const server = HttpRouter.serve(app)
+
+      expect<Layer.Services<typeof handlers>>().type.toBe<
+        | HttpRouter.Request<"Requires", HttpServerRequest.HttpServerRequest>
+        | HttpRouter.Request<"Requires", HttpRouter.RouteContext>
+        | HttpRouter.Request<"Requires", HttpServerRequest.ParsedSearchParams>
+      >()
+      expect<Layer.Services<typeof server>>().type.toBe<HttpServer.HttpServer>()
+      expect(HttpRouter.toWebHandler(app).handler).type.toBeCallableWith(new Request("http://localhost/acme/rpc"))
     })
 
     it("keeps other services as layer requirements", () => {

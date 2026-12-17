@@ -1190,30 +1190,33 @@ export const layerHttp = <Rpcs extends Rpc.Any>(options: {
 
 /**
  * Creates the handlers layer for a group served through an `HttpRouter`,
- * letting handlers read the current `HttpServerRequest`.
+ * letting handlers read the services the router provides to a route.
  *
  * **When to use**
  *
  * Use with `layerHttp` when a handler needs more of the HTTP request than
- * the headers passed to every handler, such as its URL or remote address.
+ * the headers passed to every handler, such as its URL, remote address, path
+ * parameters or search parameters.
  *
  * **Details**
  *
  * Accepts the same handlers as `RpcGroup.toLayer` and builds the same layer.
- * An `HttpServerRequest` read inside a handler becomes a request-level
- * requirement, which `HttpRouter.serve` and `HttpRouter.toWebHandler`
- * satisfy. Other services used by the handlers, and every service used while
- * building them, remain requirements of the layer.
+ * The services in `HttpRouter.Provided` read inside a handler, such as
+ * `HttpServerRequest`, `HttpRouter.RouteContext` and
+ * `HttpServerRequest.ParsedSearchParams`, become request-level requirements,
+ * which `HttpRouter.serve` and `HttpRouter.toWebHandler` satisfy. Other
+ * services used by the handlers, and every service used while building them,
+ * remain requirements of the layer.
  *
  * With the `"http"` protocol the request is the one that carried the RPC.
  * With WebSockets it is the request that opened the connection.
  *
  * **Gotchas**
  *
- * The handlers only receive a request from an RPC server that registers its
- * route on the `HttpRouter`. A client that calls them in process, such as
+ * The handlers only receive these services from an RPC server that registers
+ * its route on the `HttpRouter`. A client that calls them in process, such as
  * `RpcTest.makeClient`, type checks inside a router app but the handlers
- * fail with a missing `HttpServerRequest`.
+ * fail with a missing service.
  *
  * **Example** (Reading the current request in a handler)
  *
@@ -1259,8 +1262,8 @@ export const layerHandlersHttp = <
 > => group.toLayer(build) as any
 
 type HttpHandlerServices<R> =
-  | Exclude<R, HttpServerRequest.HttpServerRequest>
-  | HttpRouter.Request.From<"Requires", Extract<R, HttpServerRequest.HttpServerRequest>>
+  | Exclude<R, HttpRouter.Provided>
+  | HttpRouter.Request.From<"Requires", Extract<R, HttpRouter.Provided>>
 
 /**
  * Defines the service interface for an RPC server transport, responsible for receiving
