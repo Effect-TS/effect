@@ -153,6 +153,13 @@ describe("RpcGroup", () => {
       expect<Layer.Services<typeof handlerLayer>>().type.toBe<Db | Metrics>()
     })
 
+    it("keeps middleware requirements for generic groups", <R extends Rpc.Any>() => {
+      type Handlers = { readonly Ping: () => Effect.Effect<void> }
+
+      expect<Layer.Layer<Rpc.ToHandler<R>, never, RpcGroup.HandlersServices<R, Handlers>>>().type.not
+        .toBeAssignableTo<Layer.Layer<Rpc.ToHandler<R>>>()
+    })
+
     it("HandlerServices resolves requirements for a generic rpc", () => {
       type Handler = () => Effect.Effect<void, never, Db>
       const run = <Tag extends string>(

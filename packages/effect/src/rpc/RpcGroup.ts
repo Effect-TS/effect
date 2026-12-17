@@ -221,9 +221,11 @@ export type HandlersServices<Rpcs extends Rpc.Any, Handlers> = keyof Handlers ex
   never
 
 // Selects the handler's RPC once, so the checks in `HandlerServices` only test
-// that RPC instead of every RPC in the group.
+// that RPC instead of every RPC in the group. The fallback keeps the original
+// calculation, so the type stays unresolved for generic groups.
 type HandlerServicesByTag<Rpcs extends Rpc.Any, K extends string, Handler> = Rpc.ExtractTag<Rpcs, K> extends
-  infer Current extends Rpc.Any ? HandlerServices<Current, K, Handler> : never
+  infer Current extends Rpc.Any ? HandlerServices<Current, K, Handler>
+  : HandlerServices<Rpcs, K, Handler>
 
 /**
  * Computes the services required by a single RPC handler, excluding services
