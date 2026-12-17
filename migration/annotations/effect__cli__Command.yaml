@@ -1,3 +1,6 @@
+"@effect/cli/Command#Command.Config":
+  replacement: "Command.Command.Config"
+  note: "Now accepts Argument and Flag (Param) values instead of Args and Options. Use `satisfies Command.Command.Config` instead of a type annotation so inferred parser service requirements are not widened to unknown."
 "@effect/cli/Command#Command.Context":
   replacement: "Command.CommandContext"
   note: "Renamed to CommandContext."
@@ -60,7 +63,7 @@
   note: "Use the retained combinator; v4 descriptions are strings rather than the old HelpDoc ADT."
 "@effect/cli/Command#Command":
   replacement: "Command.Command"
-  note: "The type parameters are now `<Name, Input, ContextInput, E, R>` instead of `<Name, R, E, A>`. Yielding a parent command in a subcommand handler returns only the flags it shares through Command.withSharedFlags, not its full parsed input."
+  note: "The type parameters are now `<Name, Input, ContextInput, E, R, RParse>` instead of `<Name, R, E, A>`, where `RParse` tracks parser and validation services. Yielding a parent command in a subcommand handler returns only the flags it shares through Command.withSharedFlags, not its full parsed input."
 "@effect/cli/Command#prompt":
   replacement: "Command.make(name, {}, () => Effect.flatMap(prompt, handler))"
   note: "Removed. A v4 Prompt is an Effect, so run it in the handler of a command without flags or arguments, or use Flag.withFallbackPrompt to prompt only for a missing flag."
