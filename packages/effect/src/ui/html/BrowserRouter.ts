@@ -23,6 +23,13 @@
  * bare `#` stays in the URL and scrolls to the top. Both work the same in a
  * root mounted inside a shadow root, open or closed.
  *
+ * With a route mask, GET forms with a missing or empty action submit to the
+ * displayed URL. Give a list's form an explicit `action` to submit back to the
+ * list. Relative links and actions resolve against the displayed URL unless
+ * `<base href>` sets a different base. Fragment changes within the displayed
+ * page keep the mask. A GET submission to that same fragment opens the
+ * displayed route.
+ *
  * Once a navigation settles, the router scrolls, announces the page in a
  * polite live region and moves focus. Settlement waits for the receiving
  * root to flush, Layer builds begun since navigation and state decoding to
@@ -120,6 +127,7 @@ import * as Layer from "../../Layer.ts"
 import * as Option from "../../Option.ts"
 import * as Predicate from "../../Predicate.ts"
 import * as base from "../internal/base.ts"
+import { readState } from "../internal/history.ts"
 import * as services from "../internal/services.ts"
 import { decodeComponent } from "../internal/url.ts"
 import type * as Route from "../Route.ts"
@@ -210,6 +218,7 @@ export interface Options {
  * Effect `Clock`, to stay under the browsers' rate limits. The route changes
  * at once; the address bar gets the latest URL at the end of the interval, or
  * before a navigation, a link click, a form submission or `pagehide`.
+ * Adding, changing or clearing a route mask updates the address bar immediately.
  *
  * @stability experimental
  * @category layers
@@ -531,11 +540,15 @@ const make = (
       },
       replace: (url, state) => {
         if (!scroll) return history.replaceState(state, "", url)
+        const previous = readState(history.state)?.mask
+        const next = readState(state)?.mask
+        // Discard the background page's scroll position when loading the displayed page.
+        const reset = previous !== undefined && next === undefined
+        let key = reset ? undefined : keyOf(history.state)
         // While a pop is handled, the entry is the one the browser moved to: `activeKey` stays on the
         // one left until `onLeave` has saved it.
-        if (popping) return history.replaceState(withKey(state, keyOf(history.state) ?? newKey()), "", url)
-        let key = keyOf(history.state)
-        if (key === undefined || pathOf(url) !== pathOf(currentUrl())) {
+        if (popping) return history.replaceState(withKey(state, key ?? newKey()), "", url)
+        if (key === undefined || pathOf(next?.url ?? url) !== pathOf(previous?.url ?? currentUrl())) {
           key = newKey()
           // A position still to be restored was the last page's.
           dropReloaded()
@@ -665,7 +678,8 @@ const make = (
       href !== undefined && Option.isSome(routes.parse(href)) ? href : undefined
     const follow = (event: Event, url: URL | undefined, external: boolean) => {
       if (url === undefined) return
-      const href = (!external && parsed(local(url))) ||
+      const route = external ? undefined : parsed(local(url))
+      const href = route ??
         // Report native navigation attempts as absolute URLs.
         (router.reporting() &&
             (url.protocol === "http:" || url.protocol === "https:")
@@ -673,7 +687,7 @@ const make = (
           : undefined)
       if (href === undefined) return
       event.preventDefault()
-      Effect.runSync(router.navigate(href))
+      Effect.runSync(router.navigate(href, { form: route !== undefined && event.type === "submit" }))
     }
     /** The nearest anchor with an `href` on the event's path. */
     const anchorOf = (event: Event): Element | undefined =>
@@ -777,7 +791,7 @@ const make = (
       if (external && !router.reporting()) return
       const action = submitter?.getAttribute("formaction") ??
         submit.attribute(form, "action") ?? ""
-      const url = new URL(action, document.baseURI)
+      const url = action === "" ? new URL(location.href) : new URL(action, document.baseURI)
       const data = new FormData(form, submitter ?? undefined)
       const search = new URLSearchParams()
       // A GET form sends a file's name, and keeps the action's fragment.
