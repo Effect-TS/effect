@@ -106,6 +106,24 @@ describe("SqlResolver", () => {
         assert.strictEqual(error._tag, "SchemaError")
       }))
 
+    it.effect("encodes the requested id instead of the deduplication key", () =>
+      Effect.gen(function*() {
+        const batches: Array<Array<string>> = []
+        const resolver = SqlResolver.findById({
+          Id: Schema.NumberFromString,
+          Result: Schema.Struct({ id: Schema.Number }),
+          ResultId: (result) => result.id,
+          execute: (inputs) => {
+            batches.push([...inputs])
+            return Effect.succeed(inputs.map((id) => ({ id: Number(id) })))
+          }
+        })
+
+        yield* SqlResolver.request(-0, resolver)
+
+        assert.deepStrictEqual(batches, [["-0"]])
+      }))
+
     it.effect("deduplicates requests by id", () =>
       Effect.gen(function*() {
         const batches: Array<Array<number>> = []

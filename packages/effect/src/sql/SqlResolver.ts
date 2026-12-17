@@ -405,7 +405,7 @@ const partitionRequestsById = function*<In, A, E, R, InE>(
   const encode = Schema.encodeEffect(schema)
   for (const [id, entry] of byIdMap) {
     yield* Effect.provideContext(
-      Effect.matchCauseEager(encode(id), {
+      Effect.matchCauseEager(encode(entry.request.payload), {
         onFailure(cause) {
           MutableHashMap.remove(byIdMap, id)
           entry.completeUnsafe(Exit.failCause(cause))
