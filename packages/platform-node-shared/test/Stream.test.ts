@@ -1,11 +1,66 @@
 import * as NodeStream from "@effect/platform-node-shared/NodeStream"
-import { assert, describe, it, vi } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Array, Channel, Chunk, identity, pipe, Stream } from "effect"
 import * as Effect from "effect/Effect"
 import { Duplex, Readable, Transform } from "stream"
+import { vi } from "vitest"
 import { createGzip, createUnzip } from "zlib"
 
 describe("Stream", () => {
+  describe("toUint8Array", () => {
+    it.effect("concatenates many chunks once in order at the byte limit", () =>
+      Effect.gen(function*() {
+        const bytes = Array.range(0, 63)
+        const stream = Readable.from(bytes.map((byte) => Buffer.from([byte])))
+        const concat = vi.spyOn(Buffer, "concat")
+        try {
+          const result = yield* NodeStream.toUint8Array(() => stream, { onFailure: identity, maxBytes: bytes.length })
+          assert.deepEqual([...result], bytes)
+          assert.strictEqual(concat.mock.calls.length, 1)
+        } finally {
+          concat.mockRestore()
+        }
+      }))
+
+    it.effect("returns fresh buffers and releases the data listener after reading", () =>
+      Effect.gen(function*() {
+        const empty = yield* NodeStream.toUint8Array(() => Readable.from([]), { onFailure: identity })
+        assert.deepEqual(empty, Buffer.alloc(0))
+
+        const chunk = Buffer.from([1, 2])
+        const stream = Readable.from([chunk])
+        const result = yield* NodeStream.toUint8Array(() => stream, { onFailure: identity })
+        chunk.fill(0)
+        assert.isTrue(Buffer.isBuffer(result))
+        assert.deepEqual(result, Buffer.from([1, 2]))
+        assert.strictEqual(stream.listenerCount("data"), 0)
+      }))
+
+    it.effect("fails when chunks together exceed maxBytes", () =>
+      Effect.gen(function*() {
+        const error = yield* Effect.flip(NodeStream.toUint8Array(
+          () => Readable.from([Buffer.from([1]), Buffer.from([2])]),
+          { onFailure: String, maxBytes: 1 }
+        ))
+        assert.strictEqual(error, "Error: maxBytes exceeded")
+      }))
+
+    it.effect("maps stream errors", () =>
+      Effect.gen(function*() {
+        const cause = new Error("read failed")
+        const error = yield* Effect.flip(NodeStream.toUint8Array(
+          () =>
+            new Readable({
+              read() {
+                this.destroy(cause)
+              }
+            }),
+          { onFailure: identity }
+        ))
+        assert.strictEqual(error, cause)
+      }))
+  })
+
   it("should read a stream", () =>
     Effect.gen(function*() {
       const stream = NodeStream.fromReadable<"error", string>(() => Readable.from(["a", "b", "c"]), () => "error")
@@ -179,17 +234,5 @@ describe("Stream", () => {
         Effect.flip
       )
       assert.deepEqual(error, "error")
-    }))
-
-  it.effect("toUint8Array joins the chunks once", () =>
-    Effect.gen(function*() {
-      const chunks = Array.makeBy(100, (i) => Buffer.from([i]))
-      const concat = vi.spyOn(Buffer, "concat")
-      const [bytes, calls] = yield* NodeStream.toUint8Array(() => Readable.from(chunks), { onFailure: identity }).pipe(
-        Effect.map((bytes) => [bytes, concat.mock.calls.length] as const),
-        Effect.ensuring(Effect.sync(() => concat.mockRestore()))
-      )
-      assert.deepStrictEqual(bytes, Buffer.concat(chunks))
-      assert.strictEqual(calls, 1)
     }))
 })

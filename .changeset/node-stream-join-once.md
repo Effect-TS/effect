@@ -2,4 +2,4 @@
 "@effect/platform-node-shared": patch
 ---
 
-`NodeStream.toUint8Array` collects the chunks and joins them once at the end, instead of copying the whole body again for every chunk.
+Avoid quadratic copying in `NodeStream.toUint8Array` by joining chunks once when the stream ends, and release the chunks once reading finishes.
