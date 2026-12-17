@@ -8,7 +8,7 @@ import * as Head from "../HtmlHead.ts"
 import * as elements from "./elements.ts"
 import * as headAttributes from "./headAttributes.ts"
 import * as markers from "./markers.ts"
-import { type Content, foreignContent, HTML, namespaceOf, SVG } from "./namespace.ts"
+import { annotationEncoding, type Content, foreignContent, HTML, namespaceOf, SVG } from "./namespace.ts"
 import * as url from "./url.ts"
 
 // ---------------------------------------------------------------------------
@@ -55,14 +55,6 @@ const escapedTextTags: ReadonlySet<string> = new Set(["textarea", "title"])
 
 /** Elements whose first newline the HTML parser drops. */
 const newlineTags: ReadonlySet<string> = new Set(["pre", "textarea", "listing"])
-
-const annotationEncoding = (attrs: Readonly<Record<string, string>>): string | undefined => {
-  let encoding: string | undefined
-  for (const key in attrs) {
-    if (elements.attributeName(key, false) === "encoding") encoding = attrs[key]
-  }
-  return encoding
-}
 
 // Most text and values need no escaping, and are returned as they are without a replace.
 const textSpecial = /[&<>]/

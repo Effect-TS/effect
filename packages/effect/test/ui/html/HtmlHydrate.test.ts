@@ -626,6 +626,31 @@ describe("HtmlHydrate", () => {
       assert.isTrue(submitted(form))
     }).pipe(Effect.scoped))
 
+  it.effect("matches MathML children without a stale annotation-xml encoding", () =>
+    Effect.gen(function*() {
+      const Formula = Html.component({
+        name: "Formula",
+        model: Schema.Null,
+        message: Schema.Never
+      }).make({
+        init: () => null,
+        update: ($) => $.model,
+        view: (h) => h.el("math", h.el("annotation-xml", h.el("mrow")))
+      })
+      const rendered = yield* HtmlServer.renderToHtml(Formula, {})
+      const app = yield* container(rendered.html)
+      const MathML = "http://www.w3.org/1998/Math/MathML"
+      const math = document.createElementNS(MathML, "math")
+      const annotation = math.appendChild(document.createElementNS(MathML, "annotation-xml"))
+      annotation.setAttribute("encoding", "text/html")
+      annotation.appendChild(document.createElement("mrow"))
+      app.querySelector("math")!.replaceWith(math)
+      yield* HtmlHydrate.hydrateEffect(Formula, {}, app, rendered.state)
+      assert.strictEqual(app.querySelector("annotation-xml"), annotation)
+      assert.isFalse(annotation.hasAttribute("encoding"))
+      assert.strictEqual(annotation.firstElementChild!.namespaceURI, MathML)
+    }))
+
   it.effect("replaces a stale element with text inside comment markers while keeping surrounding siblings", () =>
     Effect.gen(function*() {
       const Texty = Html.component({

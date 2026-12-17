@@ -1,4 +1,4 @@
-import { asciiLower } from "./elements.ts"
+import { asciiLower, attributeName } from "./elements.ts"
 
 /** @internal */
 export const HTML = "http://www.w3.org/1999/xhtml"
@@ -23,6 +23,15 @@ export const namespaceOf = (content: Content, name: string): Namespace => {
   if (content === "Annotation") return name === "svg" ? SVG : MathML
   if (content === "MathText" && (name === "mglyph" || name === "malignmark")) return MathML
   return name === "svg" ? SVG : name === "math" ? MathML : HTML
+}
+
+/** @internal */
+export const annotationEncoding = (attrs: Readonly<Record<string, string>>): string | undefined => {
+  let encoding: string | undefined
+  for (const key in attrs) {
+    if (attributeName(key, false) === "encoding") encoding = attrs[key]
+  }
+  return encoding
 }
 
 /**

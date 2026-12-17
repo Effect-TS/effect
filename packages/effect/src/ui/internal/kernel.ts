@@ -40,7 +40,8 @@ export interface Host<N = any> {
   readonly createElement: (
     tag: string,
     props: Readonly<Record<string, unknown>>,
-    parent?: N | undefined
+    parent?: N | undefined,
+    attrs?: Readonly<Record<string, string>> | undefined
   ) => N
   readonly createText: (text: string) => N
   readonly setText: (node: N, text: string) => void
@@ -78,6 +79,10 @@ export interface Host<N = any> {
   readonly runsMounts?: Renderer.Host<N>["runsMounts"] | undefined
   readonly head?: ((head: unknown) => void) | undefined
   readonly visible?: ((node: N) => boolean) | undefined
+  /** Whether a change of normalized attributes requires rechecking which children fit. */
+  readonly childContextChanged?:
+    | ((node: N, before: Readonly<Record<string, string>>, attrs: Readonly<Record<string, string>>) => boolean)
+    | undefined
   readonly fits?: ((parent: N, node: N) => boolean) | undefined
   readonly transitions?: ((tree: Tree) => Transitions) | undefined
   readonly server?: Server | undefined
@@ -1722,7 +1727,7 @@ export const create = (
       return new Rec(view, host.createText(view.text), undefined, inst)
     case "Element": {
       if (view.owned?.length) view = owned(inst, view, view.owned)
-      const node = host.createElement(view.tag, view.props, parent)
+      const node = host.createElement(view.tag, view.props, parent, view.attrs)
       if (view.attrs !== View.noFields) setAttrs(host, node, view.attrs)
       const views = view.children
       let kids: Array<Rec> | undefined
@@ -1978,12 +1983,14 @@ const sameAttrs = (
 }
 
 const patchAttrs = (
-  host: Host,
-  node: unknown,
+  inst: Instance,
+  rec: Rec,
   before: Readonly<Record<string, string>>,
   attrs: Readonly<Record<string, string>>
 ): void => {
   if (sameAttrs(before, attrs)) return
+  const host = inst.tree.host
+  const node = rec.node
   if (host.normalizeAttrs !== undefined) {
     before = host.normalizeAttrs(node, before)
     attrs = host.normalizeAttrs(node, attrs)
@@ -1997,6 +2004,16 @@ const patchAttrs = (
     const value = attrs[name]
     const previous = before[name]
     if (previous !== value) host.setAttr(node, name, value, previous)
+  }
+  const fits = host.fits
+  if (rec.kids !== undefined && fits !== undefined && host.childContextChanged?.(node, before, attrs)) {
+    // Keep the positions of compatible unkeyed siblings until the children are patched.
+    for (let index = 0; index < rec.kids.length; index++) {
+      const kid = rec.kids[index]!
+      if (!nodesOf(kid, []).every((child) => fits(node, child))) {
+        rec.kids[index] = replace(inst, kid, emptyText)
+      }
+    }
   }
 }
 
@@ -2029,7 +2046,7 @@ const patchElement = (
   if (layers?.length) view = owned(inst, view, layers)
   rec.v = view
   rec.plain = false
-  if (prev.attrs !== view.attrs) patchAttrs(host, node, prev.attrs, view.attrs)
+  if (prev.attrs !== view.attrs) patchAttrs(inst, rec, prev.attrs, view.attrs)
   if (
     view.handlers !== prev.handlers || view.eventOptions !== prev.eventOptions
   ) {

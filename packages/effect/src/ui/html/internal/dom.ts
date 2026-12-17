@@ -1181,6 +1181,11 @@ export const makeHost = (
     },
     parentOf: (node) => node.parentNode!,
     nextOf: (node) => node.nextSibling,
+    childContextChanged(node, before, attrs) {
+      const element = node as globalThis.Element
+      return before.encoding !== attrs.encoding && element.namespaceURI === MathML &&
+        asciiLower(element.localName) === "annotation-xml"
+    },
     fits,
     controlled,
     runsMounts: true,
