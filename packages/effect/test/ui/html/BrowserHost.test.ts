@@ -750,19 +750,6 @@ describe("BrowserHost", { concurrent: false }, () => {
           expect(selection(pushed)).toEqual(["hello Xworld", 7, 7])
         }).pipe(Effect.scoped))
 
-      it.effect("keeps the caret during composition across an input without the composing flag", () =>
-        Effect.gen(function*() {
-          const field = (yield* mountFields).field("Fixed")
-          field.focus()
-          field.setSelectionRange(0, 0)
-          field.dispatchEvent(
-            new CompositionEvent("compositionstart", { bubbles: true })
-          )
-          edit(field, "e123456", 1)
-          yield* tick
-          assert.deepStrictEqual(selection(field), ["e123456", 1, 1])
-        }))
-
       it.effect("a rejected composition puts back the selection it started from after compositionend", () =>
         Effect.gen(function*() {
           const field = (yield* mountFields).field("Fixed")
@@ -780,13 +767,17 @@ describe("BrowserHost", { concurrent: false }, () => {
             new InputEvent("input", { bubbles: true, isComposing: true })
           )
           yield* tick
-          expect(selection(field)).toEqual(["1か56", 2, 2])
+          assert.deepStrictEqual(selection(field), ["1か56", 2, 2])
+          // An input without the composing flag can precede compositionend.
+          edit(field, "1かな56", 3)
+          yield* tick
+          assert.deepStrictEqual(selection(field), ["1かな56", 3, 3])
           field.dispatchEvent(
             new CompositionEvent("compositionend", { bubbles: true })
           )
           yield* tick
-          expect(selection(field)).toEqual(["123456", 1, 4])
-        }).pipe(Effect.scoped))
+          assert.deepStrictEqual(selection(field), ["123456", 1, 4])
+        }))
     })
   })
 

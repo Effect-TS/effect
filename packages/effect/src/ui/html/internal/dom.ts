@@ -189,7 +189,7 @@ export const makeHost = (
   // Each host keys its own records, so its listeners skip a nested root's nodes.
   const record = Symbol()
   const listening = new Set<string>()
-  const composing = new WeakSet<globalThis.Node>()
+  const composing = new WeakMap<globalThis.Node, "compositionstart" | "input">()
   const forms = new WeakSet<EventTarget>()
   const edits = new WeakMap<globalThis.Node, Map<string, FieldState>>()
   let pending: {
@@ -819,22 +819,24 @@ export const makeHost = (
       if (edit !== undefined) {
         setTimeout(() => pending === edit && (pending = undefined), 0)
       }
-    } else if (
-      name === "compositionstart" || name === "compositionend" ||
-      name === "input"
-    ) {
-      if (name === "compositionstart") remember(target, fieldStateOf(target))
-      else if (name === "input") {
-        const edit = pending
-        pending = undefined
-        if (
-          edit?.node === target && !edit.event.defaultPrevented &&
-          (edit.event as InputEvent).inputType ===
-            (event as InputEvent).inputType
-        ) remember(target, edit.state)
+    } else if (name === "compositionstart") {
+      remember(target, fieldStateOf(target))
+      composing.set(target, name)
+    } else if (name === "compositionend") {
+      composing.delete(target)
+    } else if (name === "input") {
+      const edit = pending
+      pending = undefined
+      if (
+        edit?.node === target && !edit.event.defaultPrevented &&
+        (edit.event as InputEvent).inputType ===
+          (event as InputEvent).inputType
+      ) remember(target, edit.state)
+      // Only infer composition from input events when we missed compositionstart.
+      if (composing.get(target) !== "compositionstart") {
+        if (composed) composing.set(target, name)
+        else composing.delete(target)
       }
-      if (name === "compositionstart" || composed) composing.add(target)
-      else composing.delete(target)
     }
     if (name === "dragstart") startDrag(event as DragEvent, path)
     const handled = deliver(
