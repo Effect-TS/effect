@@ -1144,17 +1144,16 @@ function interpolate(
   parsed: Record<string, string>,
   seen: ReadonlySet<string>
 ): string {
-  const reference = /\${?(\w+)/g
+  const reference = /\$(\{)?(\w+)/g
   let result = ""
   let cursor = 0
   let match: RegExpExecArray | null
   while ((match = reference.exec(envValue)) != null) {
     if (match.index > 0 && envValue[match.index - 1] === "\\") continue
-    const [, name] = match
+    const [, braced, name] = match
     let end = reference.lastIndex
     let defaultValue = ""
-    const hasDefault = envValue.startsWith(":-", end)
-    if (hasDefault) {
+    if (envValue.startsWith(":-", end)) {
       end += 2
       const start = end
       let depth = 0
@@ -1170,7 +1169,8 @@ function interpolate(
       }
       defaultValue = envValue.slice(start, end)
     }
-    if (envValue[end] === "}" && (hasDefault || envValue.startsWith("${", match.index))) end++
+    // Only a braced reference owns a closing brace.
+    if (braced && envValue[end] === "}") end++
 
     // References already being expanded resolve as unset.
     const expanded = Object.hasOwn(parsed, name) && !seen.has(name)
