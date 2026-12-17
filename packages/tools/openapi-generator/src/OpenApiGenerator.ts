@@ -967,6 +967,9 @@ const buildParameterSchema = <
     additionalProperties: false
   }
 
+  // Optional object parameters whose fields are required only when the object is sent
+  const optionalObjects: Array<{ readonly properties: Array<string>; readonly required: Array<string> }> = []
+
   for (const parameter of parameters) {
     const paramSchema = parameter.schema as any
     const added: Array<string> = []
@@ -975,17 +978,24 @@ const buildParameterSchema = <
       "properties" in paramSchema &&
       Predicate.isObject(paramSchema.properties)
     ) {
-      const required = "required" in paramSchema
+      const requiredNames = "required" in paramSchema
         ? paramSchema.required as Array<string>
         : []
+      const required: Array<string> = []
 
       for (const [name, propertySchema] of Object.entries(paramSchema.properties)) {
         const adjustedName = `${parameter.name}[${name}]`
         Rec.assignProperty(schema.properties, adjustedName, propertySchema as JsonSchema.JsonSchema)
-        if (required.includes(name)) {
-          schema.required.push(adjustedName)
+        if (requiredNames.includes(name)) {
+          required.push(adjustedName)
         }
         added.push(adjustedName)
+      }
+
+      if (parameter.required || required.length === 0) {
+        Utils.spreadElementsInto(required, schema.required)
+      } else {
+        optionalObjects.push({ properties: added, required })
       }
     } else {
       Rec.assignProperty(schema.properties, parameter.name, parameter.schema as JsonSchema.JsonSchema)
@@ -999,9 +1009,27 @@ const buildParameterSchema = <
   }
 
   return {
-    schema,
+    schema: optionalObjects.length === 0 ? schema : { ...schema, anyOf: presenceVariants(optionalObjects) },
     optional: schema.required.length === 0
   }
+}
+
+// One variant per combination of omitted and sent objects: an omitted object
+// forbids all of its fields, a sent object requires its required fields.
+const presenceVariants = (
+  objects: ReadonlyArray<{ readonly properties: ReadonlyArray<string>; readonly required: ReadonlyArray<string> }>
+): Array<JsonSchema.JsonSchema> => {
+  let variants: Array<
+    { readonly properties: Record<string, JsonSchema.JsonSchema>; readonly required: Array<string> }
+  > = [{ properties: {}, required: [] }]
+  for (const object of objects) {
+    const omitted = Object.fromEntries(object.properties.map((name) => [name, { not: {} }]))
+    variants = variants.flatMap((variant) => [
+      { properties: { ...variant.properties, ...omitted }, required: variant.required },
+      { properties: variant.properties, required: [...variant.required, ...object.required] }
+    ])
+  }
+  return variants
 }
 
 const mediaTypeToSuffix = (contentType: string): string => {
