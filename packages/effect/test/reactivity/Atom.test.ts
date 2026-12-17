@@ -2010,6 +2010,49 @@ describe("Atom", { concurrent: false }, () => {
     }
   })
 
+  it("keeps an explicit write in step with a parent its own cleanup stales", () => {
+    for (const batched of [false, true]) {
+      const registry = AtomRegistry.make()
+      const source = Atom.make(0)
+      const trigger = Atom.make(0)
+      const left = Atom.make((get) => get(source))
+      const right = Atom.make((get) => get(trigger))
+      const value = Atom.writable((get) => {
+        const n = get(left) + get(right)
+        if (n === 0) get.addFinalizer(() => registry.set(source, 2))
+        return n
+      }, (ctx, n: number) => ctx.setSelf(n)).pipe(Atom.keepAlive)
+      const set = (atom: Atom.Writable<number>, n: number) =>
+        batched ? Atom.batch(() => registry.set(atom, n)) : registry.set(atom, n)
+      registry.get(value)
+
+      set(trigger, 1)
+      registry.set(value, 42)
+      set(source, 3)
+
+      assert.strictEqual(registry.get(value), 4)
+      registry.dispose()
+    }
+  })
+
+  it("rethrows a cleanup error after an explicit write", () => {
+    const registry = AtomRegistry.make()
+    const source = Atom.make(0)
+    const input = Atom.make((get) => get(source))
+    const value = Atom.writable((get) => {
+      get.addFinalizer(() => {
+        throw new Error("cleanup")
+      })
+      return get(input)
+    }, (ctx, n: number) => ctx.setSelf(n)).pipe(Atom.keepAlive)
+    registry.get(value)
+    registry.set(source, 1)
+
+    assert.throws(() => registry.set(value, 42), /cleanup/)
+    assert.strictEqual(registry.get(value), 42)
+    registry.dispose()
+  })
+
   it("rebuilds an unobserved atom when checking its parents stales one checked before", () => {
     const registry = AtomRegistry.make()
     const a = Atom.make(0)

@@ -971,32 +971,49 @@ class NodeImpl<A> {
     this.writeValue(value)
   }
 
-  // An explicit write replaces the value of a stale or unchecked node. Its
-  // parents are brought up to date first: a stale parent that nothing observes
-  // passes on no further change, so the written value would hide the next one.
-  // An unchecked node has its build released, as it would have had it gone
-  // stale.
+  // An explicit write replaces the value of a stale or unchecked node. An
+  // unchecked node has its build released, as it would have had it gone stale.
+  // Its parents are then brought up to date: a stale parent that nothing
+  // observes passes on no further change, so the written value would hide the
+  // next one. Bringing one up to date can stale another, so they are gone over
+  // until none is left stale. One that fails stays stale, as the write does
+  // not depend on its value. Cleanup errors are rethrown once the value is set.
   writeValue(value: A): void {
-    if (this.state === NodeState.stale || this.state === NodeState.unchecked) {
-      for (const parent of Array.from(this.parents)) {
-        if ((parent.state & NodeFlags.waitingForValue) === 0) continue
-        try {
-          parent.value()
-        } catch {
-          // the write does not depend on the parent's value
-        }
-      }
-    }
+    let failure: unknown = noFailure
     if (this.state === NodeState.unchecked) {
       this.state = NodeState.stale
       try {
         this.disposeLifetime()
-      } finally {
-        this.setValue(value)
+      } catch (error) {
+        failure = error
       }
-    } else {
-      this.setValue(value)
     }
+    if (this.state === NodeState.stale) {
+      let failed: Set<NodeImpl<any>> | undefined
+      let pending = true
+      while (pending) {
+        pending = false
+        for (const parent of Array.from(this.parents)) {
+          if ((parent.state & NodeFlags.waitingForValue) === 0 || failed?.has(parent)) continue
+          pending = true
+          try {
+            parent.value()
+          } catch (error) {
+            if (parent.state !== NodeState.valid) {
+              ;(failed ??= new Set()).add(parent)
+            } else if (failure === noFailure) {
+              failure = error
+            }
+          }
+        }
+      }
+    }
+    try {
+      this.setValue(value)
+    } catch (error) {
+      if (failure === noFailure) failure = error
+    }
+    if (failure !== noFailure) throw failure
   }
 
   setValue(value: A): void {
