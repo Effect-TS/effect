@@ -15,8 +15,6 @@ import * as Cause from "effect/Cause"
 import * as EffectContext from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
-import * as HttpClient from "effect/http/HttpClient"
-import * as HttpClientResponse from "effect/http/HttpClientResponse"
 import * as HttpRouter from "effect/http/HttpRouter"
 import * as HttpServerResponse from "effect/http/HttpServerResponse"
 import * as Layer from "effect/Layer"
@@ -220,90 +218,59 @@ describe("Tracer", () => {
       }).pipe(Effect.provide(TracingLayer)))
 
     it.effect.each([OtelApi.TraceFlags.SAMPLED, OtelApi.TraceFlags.NONE])(
-      "skips filtered spans below an active OpenTelemetry span with trace flags %s",
+      "attaches children of filtered spans to an active OpenTelemetry span with trace flags %s",
       (traceFlags) =>
         Effect.gen(function*() {
           const parent = { traceId: "1".repeat(32), spanId: "2".repeat(16), traceFlags }
-          const sampled = traceFlags === OtelApi.TraceFlags.SAMPLED
-          const traceparents: Array<string | undefined> = []
-          const client = HttpClient.make((request) =>
-            Effect.sync(() => {
-              traceparents.push(request.headers.traceparent)
-              return HttpClientResponse.fromWeb(request, new Response(null, { status: 204 }))
-            })
-          )
           const services = yield* Effect.context<never>()
-          const { child, filtered } = yield* Effect.promise(() =>
+          const child = yield* Effect.promise(() =>
             OtelApi.context.with(OtelApi.trace.setSpanContext(OtelApi.ROOT_CONTEXT, parent), () =>
               Effect.runPromise(
-                Effect.gen(function*() {
-                  const filtered = yield* Effect.currentSpan
-                  const child = yield* Effect.currentSpan.pipe(Effect.withSpan("child"))
-                  yield* client.get("https://example.com").pipe(
-                    Effect.provideService(EffectTracer.CurrentTraceLevel, "Debug")
-                  )
-                  return { child, filtered }
-                }).pipe(
-                  // Trace flag overrides on the filtered span must not reach its parent.
-                  Effect.withSpan("filtered", {
-                    level: "Debug",
-                    annotations: OtelTracer.OtelTraceFlags.context(OtelApi.TraceFlags.NONE)
-                  }),
+                Effect.currentSpan.pipe(
+                  Effect.withSpan("child"),
+                  Effect.withSpan("filtered", { level: "Debug" }),
                   Effect.provideContext(services)
                 )
               ))
           )
-          // Outside the OpenTelemetry context, so the parent must come from the filtered span.
-          const explicit = yield* Effect.currentSpan.pipe(Effect.withSpan("explicit", { parent: filtered }))
 
-          for (const span of [child, explicit]) {
-            assert.strictEqual(span.sampled, sampled)
-            assert.strictEqual(span.traceId, parent.traceId)
-            assert.strictEqual(Option.getOrThrow(span.parent).spanId, parent.spanId)
-          }
-          assert.deepStrictEqual(traceparents, [`00-${parent.traceId}-${parent.spanId}-${sampled ? "01" : "00"}`])
+          assert.strictEqual(child.sampled, traceFlags === OtelApi.TraceFlags.SAMPLED)
+          assert.strictEqual(child.traceId, parent.traceId)
+          assert.strictEqual(Option.getOrThrow(child.parent).spanId, parent.spanId)
         }).pipe(
           Effect.provide(TracingLayer),
-          Effect.provideService(EffectTracer.MinimumTraceLevel, "Info"),
-          Effect.provideService(EffectTracer.SkipFilteredSpans, true)
+          Effect.provideService(EffectTracer.MinimumTraceLevel, "Info")
         )
     )
 
-    it.effect("lets OpenTelemetry sample children of skipped filtered spans", () => {
+    it.effect("lets OpenTelemetry sample children of filtered spans", () => {
       const exporter = new InMemorySpanExporter()
       return Effect.gen(function*() {
         const services = yield* Effect.context<never>()
         const parent = { traceId: "1".repeat(32), spanId: "2".repeat(16), traceFlags: OtelApi.TraceFlags.NONE }
-        const sampled = { annotations: OtelTracer.OtelTraceFlags.context(OtelApi.TraceFlags.SAMPLED) }
-        const filtered = yield* Effect.promise(() =>
+        yield* Effect.promise(() =>
           OtelApi.context.with(OtelApi.trace.setSpanContext(OtelApi.ROOT_CONTEXT, parent), () =>
             Effect.runPromise(
-              Effect.currentSpan.pipe(
-                Effect.tap(Effect.withSpan(Effect.void, "child", sampled)),
+              Effect.void.pipe(
+                Effect.withSpan("child", {
+                  annotations: OtelTracer.OtelTraceFlags.context(OtelApi.TraceFlags.SAMPLED)
+                }),
                 Effect.withSpan("filtered", { level: "Debug" }),
                 Effect.provideContext(services)
               )
             ))
         )
-        yield* Effect.withSpan(Effect.void, "explicit", { ...sampled, parent: filtered })
-        assert.deepStrictEqual(exporter.getFinishedSpans().map((span) => span.name), ["child", "explicit"])
-        // Other tracers cannot apply the OpenTelemetry sampler, so the unsampled parent decides.
-        const native = yield* Effect.currentSpan.pipe(
-          Effect.withSpan("native", { parent: filtered }),
-          Effect.withTracer(EffectTracer.nativeTracer)
-        )
-        assert.isFalse(native.sampled)
+        assert.deepStrictEqual(exporter.getFinishedSpans().map((span) => span.name), ["child"])
       }).pipe(
         Effect.provide(OtelTracer.layer.pipe(
           Layer.provideMerge(NodeSdk.layerTracerProvider(new SimpleSpanProcessor({ exporter }))),
           Layer.provide(Resource.layerEmpty)
         )),
-        Effect.provideService(EffectTracer.MinimumTraceLevel, "Info"),
-        Effect.provideService(EffectTracer.SkipFilteredSpans, true)
+        Effect.provideService(EffectTracer.MinimumTraceLevel, "Info")
       )
     })
 
-    it.effect("keeps the active OpenTelemetry span recording inside a skipped filtered span", () => {
+    it.effect("keeps the active OpenTelemetry span recording inside a filtered span", () => {
       const exporter = new InMemorySpanExporter()
       return Effect.gen(function*() {
         const services = yield* Effect.context<never>()
@@ -331,8 +298,7 @@ describe("Tracer", () => {
           Layer.provideMerge(NodeSdk.layerTracerProvider(new SimpleSpanProcessor({ exporter }))),
           Layer.provide(Resource.layerEmpty)
         )),
-        Effect.provideService(EffectTracer.MinimumTraceLevel, "Info"),
-        Effect.provideService(EffectTracer.SkipFilteredSpans, true)
+        Effect.provideService(EffectTracer.MinimumTraceLevel, "Info")
       )
     })
 

@@ -123,18 +123,8 @@ export const make: Effect.Effect<Tracer.Tracer, never, OtelTracer> = Effect.map(
           return primitive["~effect/Effect/evaluate"](fiber)
         }
         if (installed?.active !== active) {
-          const otelParent = Context.getOrUndefined(currentSpan.annotations, OtelParentSpan)
-          if (otelParent === undefined) {
-            const context = populateContext(active, currentSpan)
-            installed = { active, context: context.setValue(EffectSpanKey, Otel.trace.getSpan(context)) }
-          } else {
-            // A skipped filtered span resolves to the OpenTelemetry span it was
-            // started under. Keep that span active so it still records.
-            installed = {
-              active,
-              context: Otel.trace.getSpan(active) === otelParent ? active : Otel.trace.setSpan(active, otelParent)
-            }
-          }
+          const context = populateContext(active, currentSpan)
+          installed = { active, context: context.setValue(EffectSpanKey, Otel.trace.getSpan(context)) }
           installedContexts.set(currentSpan, installed)
         }
         return Otel.context.with(installed.context, () => primitive["~effect/Effect/evaluate"](fiber))
@@ -450,7 +440,7 @@ export class OtelSpan implements Tracer.Span {
     this.kind = options.kind
     const active = contextApi.active()
     const fromActive = options.root !== true && Option.isNone(options.parent)
-    this.parent = fromActive ? getOtelParent(traceApi, active) : options.parent
+    this.parent = fromActive ? getOtelParent(traceApi, active, options.annotations) : options.parent
     const parentContext = Option.isNone(this.parent) ?
       Otel.trace.deleteSpan(active) :
       // Preserve the active span object: Sentry records children on it.
@@ -558,10 +548,10 @@ const makeUnsampledSpan = (traceApi: Otel.TraceAPI, parent: Otel.SpanContext | u
 const isSampled = (traceFlags: Otel.TraceFlags): boolean =>
   (traceFlags & Otel.TraceFlags.SAMPLED) === Otel.TraceFlags.SAMPLED
 
-class OtelParentSpan extends Context.Service<
-  OtelParentSpan,
-  Otel.Span
->()("@effect/opentelemetry/Tracer/OtelParentSpan") {}
+class OtelParentSpanContext extends Context.Service<
+  OtelParentSpanContext,
+  Otel.SpanContext
+>()("@effect/opentelemetry/Tracer/OtelParentSpanContext") {}
 
 const installedContexts = new WeakMap<
   Tracer.AnySpan,
@@ -573,7 +563,8 @@ const EffectSpanKey = Otel.createContextKey("@effect/opentelemetry/OtelTracer/Ef
 
 const getOtelParent = (
   tracer: Otel.TraceAPI,
-  context: Otel.Context
+  context: Otel.Context,
+  annotations: Context.Context<never>
 ): Option.Option<Tracer.AnySpan> => {
   const otelSpan = tracer.getSpan(context)
   if (otelSpan === undefined || otelSpan === context.getValue(EffectSpanKey)) return Option.none()
@@ -583,9 +574,7 @@ const getOtelParent = (
     spanId: otelParent.spanId,
     traceId: otelParent.traceId,
     sampled: isSampled(otelParent.traceFlags),
-    // Descendants of a skipped filtered span use this parent directly, so the
-    // child's own annotations must not leak onto it.
-    annotations: Context.make(OtelParentSpan, otelSpan)
+    annotations: Context.add(annotations, OtelParentSpanContext, otelParent)
   }))
 }
 
@@ -597,7 +586,7 @@ const makeSpanContext = (
   span: Tracer.AnySpan,
   annotations?: Context.Context<never>
 ): Otel.SpanContext => {
-  const otelParent = Context.getOrUndefined(span.annotations, OtelParentSpan)?.spanContext()
+  const otelParent = Context.getOrUndefined(span.annotations, OtelParentSpanContext)
   if (otelParent !== undefined) {
     if (annotations === undefined) return otelParent
     const traceFlags = extractTraceService(span, annotations, OtelTraceFlags)
@@ -675,11 +664,7 @@ export const populateContext = (
   context: Otel.Context,
   span: Tracer.AnySpan,
   annotations?: Context.Context<never> | undefined
-): Otel.Context => {
-  if (OtelSpanTypeId in span) return Otel.trace.setSpan(context, (span as OtelSpan).span)
-  const otelParent = Context.getOrUndefined(span.annotations, OtelParentSpan)
-  // Reuse the original OpenTelemetry span so it keeps recording children and events.
-  return otelParent !== undefined && (annotations === undefined || !overridesTraceContext(annotations))
-    ? Otel.trace.setSpan(context, otelParent)
-    : Otel.trace.setSpanContext(context, makeSpanContext(span, annotations))
-}
+): Otel.Context =>
+  OtelSpanTypeId in span ?
+    Otel.trace.setSpan(context, (span as OtelSpan).span) :
+    Otel.trace.setSpanContext(context, makeSpanContext(span, annotations))
