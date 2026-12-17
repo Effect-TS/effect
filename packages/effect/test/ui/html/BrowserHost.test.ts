@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { assert, expect, it } from "@effect/vitest"
-import { Cause, Context, Deferred, Effect, Exit, Layer, Option, Scheduler, Schema, Scope, Stream } from "effect"
+import { Cause, Context, Deferred, Effect, Exit, Layer, Option, Queue, Scheduler, Schema, Scope, Stream } from "effect"
 import {
   Command,
   Component,
@@ -4351,6 +4351,63 @@ describe("BrowserHost", { concurrent: false }, () => {
         root.send({ _tag: "Add" })
         yield* tick
         assert.deepStrictEqual(root.model()?.seen, [1, 2])
+      }).pipe(Effect.scoped))
+
+    it.live("a mount the render caused by its own start removes is stopped, and the mounts after it still start", () =>
+      Effect.gen(function*() {
+        let released = 0
+        let started = 0
+        // Reports on start, then follows its args in a fiber it forks, so it can't stop in the step it starts in.
+        const Report = Mount.makeStream(
+          "Report",
+          { args: { on: Schema.Boolean } },
+          (_node: HTMLElement, _args, changes) =>
+            Stream.callback<void>((queue) =>
+              Effect.gen(function*() {
+                Queue.offerUnsafe(queue, undefined)
+                yield* Effect.addFinalizer(() => Effect.sync(() => void released++))
+                yield* Stream.runForEach(changes, () => Effect.void).pipe(Effect.forkScoped)
+              })
+            )
+        )
+        const After = Mount.make("After", { args: {} }, () =>
+          Effect.sync(() => {
+            started++
+            return Component.noop
+          }))
+        const Hide = Mount.make("Hide", { args: {} }, () => Effect.void)
+        const ChildMessage = UiSchema.TaggedEnum({ Reported: {} })
+        const Child = Html.component({
+          name: "Child",
+          model: Schema.Number,
+          message: ChildMessage
+        }).make({
+          init: () => 0,
+          update: { Reported: ($) => $.model + 1 },
+          view: (h) => h.p(h.span.onMount(Report({ on: true }).pipe(Mount.map(() => ChildMessage.Reported()))))
+        })
+        const ParentMessage = UiSchema.TaggedEnum({ Hid: {} })
+        const Parent = Html.component({
+          name: "Parent",
+          model: Schema.Boolean,
+          message: ParentMessage
+        }).make({
+          init: () => true,
+          update: { Hid: () => false },
+          view: (h, shown) =>
+            h.div(
+              // Starts first and hides the child, so the child's report draws this view without it.
+              h.span.onMount(Hide().pipe(Mount.map(() => ParentMessage.Hid()))),
+              shown && Child(h, { key: "child" }),
+              h.span.onMount(After())
+            )
+        })
+        const app = yield* container
+        yield* BrowserHost.mountEffect(Parent, {}, app)
+        yield* tick
+        assert.isNull(app.querySelector("p"))
+        assert.strictEqual(released, 1)
+        assert.strictEqual(started, 1)
       }).pipe(Effect.scoped))
 
     it.effect("preserves Mount-owned DOM children when replacing or clearing rendered children", () =>
