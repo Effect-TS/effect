@@ -939,6 +939,29 @@ describe("BrowserHost", { concurrent: false }, () => {
           }))
       }
 
+      for (
+        const [kind, text, events] of [
+          ["text", "ka ", ["ka "]],
+          ["textarea", "ka ", ["ka "]],
+          ["textarea", "ka\n", ["ka", null]]
+        ] as const
+      ) {
+        it.effect(`a controlled ${kind} resumes model updates after cutting ka from ${JSON.stringify(text)}`, () =>
+          Effect.gen(function*() {
+            const { field, input, root } = yield* mountComposingField(kind, "")
+            for (const data of events) input(text, { isComposing: true, inputType: "insertCompositionText", data })
+            yield* tick
+            field.setSelectionRange(0, 2)
+            input(text.slice(2), { inputType: "deleteByCut" }, 0)
+            yield* tick
+            for (const value of ["first", "second"]) {
+              root.send(value)
+              yield* tick
+              assert.strictEqual(field.value, value)
+            }
+          }))
+      }
+
       for (const kind of ["text", "textarea"] as const) {
         it.effect(`a ${kind} field defers model updates until empty replacements remove all composing text`, () =>
           Effect.gen(function*() {

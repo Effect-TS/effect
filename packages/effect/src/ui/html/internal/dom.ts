@@ -191,7 +191,8 @@ const compositionEndedByInput = (
   if (state.length === undefined) return !isComposing
   const { selectionStart: caret } = selectionOf(target)
   if (caret === null) return !isComposing
-  const length = (target as HTMLInputElement).value.length
+  const { value } = target as HTMLInputElement
+  const length = value.length
   const delta = length - state.length
   state.length = length
   // The first insertion can lack the flag. Chromium also splits multiline
@@ -202,6 +203,12 @@ const compositionEndedByInput = (
   ) {
     // Forward Delete immediately after the range can also carry the flag.
     if (delta >= 0 || data || caret < state.end) state.end += delta
+    // Chromium can lose the range at a leading line break or a single
+    // final line break in a textarea. Follow the flag on subsequent edits.
+    if (
+      inputType === "insertCompositionText" && data === null &&
+      (value[state.start] === "\n" || (state.end === length && value.endsWith("\n") && !value.endsWith("\n\n")))
+    ) state.length = undefined
     return false
   }
   if (!state.length || inputType === "historyUndo" || inputType === "historyRedo") return true
@@ -225,6 +232,9 @@ const compositionEndedByInput = (
   const move = (offset: number) => offset <= start ? offset : offset <= end ? start : offset + delta
   state.start = move(state.start)
   state.end = move(state.end)
+  // Chromium moves a single trailing space outside the composition when
+  // deleting immediately before it. A leading space or two spaces stay live.
+  if (delta < 0 && start === caret && state.end === caret + 1 && value[caret] === " ") state.end = caret
   return state.start === state.end
 }
 
