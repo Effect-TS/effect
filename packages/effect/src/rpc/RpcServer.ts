@@ -1191,6 +1191,9 @@ export const layer = <Rpcs extends Rpc.Any>(
  * @since 4.0.0
  */
 export const layerHttp: {
+  // Keep the `handlers` overload last. When several overloads fail, TypeScript
+  // often reports only the last one, so mistakes inside `handlers` are reported
+  // against the handlers instead of as "not assignable to type 'undefined'".
   <Rpcs extends Rpc.Any>(options: LayerHttpOptions<Rpcs> & { readonly handlers?: undefined }): Layer.Layer<
     never,
     never,

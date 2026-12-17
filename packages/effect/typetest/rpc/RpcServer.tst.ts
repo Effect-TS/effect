@@ -75,6 +75,14 @@ describe("RpcServer", () => {
     })
   })
 
+  it("layerHttp rejects handlers with the wrong success type", () => {
+    expect(RpcServer.layerHttp).type.not.toBeCallableWith({
+      group: Group,
+      path: "/rpc",
+      handlers: { Ping: () => Effect.succeed(1) }
+    })
+  })
+
   it("toWebHandler rejects provided handler layers that read HttpServerRequest", () => {
     const handlers = Group.toLayer({
       Ping: () => Effect.map(HttpServerRequest.HttpServerRequest, (request) => request.url)
