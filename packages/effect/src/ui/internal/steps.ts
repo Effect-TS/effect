@@ -523,7 +523,8 @@ export const atSite = <A>(site: Error, f: () => A): A => {
     return f()
   } catch (error) {
     if (error instanceof Error && site.stack !== undefined) {
-      error.stack = `${error.name}: ${error.message}\n${site.stack.split("\n").slice(1).join("\n")}`
+      // Some engines omit the header, so only strip it when present.
+      error.stack = `${error.name}: ${error.message}\n${site.stack.replace(/^Error(?:: )?(?:\r?\n|$)/, "")}`
     }
     throw error
   }
