@@ -6206,6 +6206,10 @@ export const filterDisablePropagation = (span: Tracer.AnySpan | undefined): Opti
     : Option.some(span)
 }
 
+// Spans skipped as parents whose children leave sampling under the next
+// ancestor to the tracer.
+const tracerSampledParents = new WeakSet<Tracer.AnySpan>()
+
 /** @internal */
 export const makeSpanUnsafe = <XA, XE>(
   fiber: Fiber.Fiber<XA, XE>,
@@ -6214,11 +6218,18 @@ export const makeSpanUnsafe = <XA, XE>(
 ) => {
   const disablePropagation = !fiber.cache.tracerEnabled ||
     (options?.annotations && Context.get(options.annotations, Tracer.DisablePropagation))
-  const parent = options?.parent !== undefined
-    ? filterDisablePropagation(options.parent)
-    : options?.root
-    ? Option.none<Tracer.AnySpan>()
-    : filterDisablePropagation(fiber.cache.span)
+  let parent = Option.none<Tracer.AnySpan>()
+  // Whether the tracer, not Effect, decides sampling under the parent.
+  let tracerSampled = false
+  let candidate = options?.parent ?? (options?.root ? undefined : fiber.cache.span)
+  while (candidate !== undefined) {
+    if (!Context.get(candidate.annotations, Tracer.DisablePropagation)) {
+      parent = Option.some(candidate)
+      break
+    }
+    tracerSampled = tracerSampledParents.has(candidate)
+    candidate = candidate._tag === "Span" ? Option.getOrUndefined(candidate.parent) : undefined
+  }
 
   let span: Tracer.Span
 
@@ -6244,7 +6255,7 @@ export const makeSpanUnsafe = <XA, XE>(
     let sampled = options?.sampled
     if (sampled === undefined) {
       const filtered = isLogLevelGreaterThan(fiber.getRef(Tracer.MinimumTraceLevel), level)
-      sampled = !filtered && !(Option.isSome(parent) && !parent.value.sampled)
+      sampled = !filtered && (tracerSampled || Option.isNone(parent) || parent.value.sampled)
       // Skipped filtered spans pass their children to the nearest ancestor,
       // which a tracer may resolve later, for example from an active
       // OpenTelemetry context. An explicit root stays a trace boundary.
@@ -6278,6 +6289,15 @@ export const makeSpanUnsafe = <XA, XE>(
         span.attribute(key, options.attributes[key])
       }
     }
+  }
+
+  // When a tracer resolved the parent of a skipped span itself, for example
+  // from an active OpenTelemetry context, it also samples children under it.
+  if (
+    Context.get(span.annotations, Tracer.DisablePropagation) &&
+    (tracerSampled || (Option.isNone(parent) && Option.isSome(span.parent)))
+  ) {
+    tracerSampledParents.add(span)
   }
 
   return span
