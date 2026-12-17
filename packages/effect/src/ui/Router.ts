@@ -2413,12 +2413,10 @@ const build = (
       // A quiet push can run its own declarations while sharing the loud navigation's settlement.
       const previous = pending
       const together = previous !== undefined && !previous.quiet && mode.quiet
-      // Release the old failures before a new navigation walks the same keys.
+      // Release the old entries before a new navigation walks the same keys.
       if (!together) dropChecks()
       const navigation: services.PrefetchNavigation = together ? previous.navigation : {
-        get delivered() {
-          return pending?.navigation === this && pending.since !== undefined
-        },
+        keepAlive: false,
         releases: new Map()
       }
       const waits = new WeakMap<services.Declarer, Effect.Effect<void>>()
@@ -2889,6 +2887,7 @@ const build = (
         ) {
           // Delivered inside a flush, the root renders it in that flush; otherwise in the next.
           pending.since = root.since()
+          pending.navigation.keepAlive = true
         }
       },
       hold: () => {

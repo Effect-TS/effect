@@ -3307,7 +3307,7 @@ interface CacheInternals {
    * Prefetches a stale entry. With `awaited`, returns an Effect that completes
    * the first time the entry has no pending fetch or refetch. Returns `undefined` if
    * no wait is needed or `awaited` is false. A navigation releases its
-   * prefetched failures once the destination mounts or the navigation ends.
+   * prefetched entries when it settles or is dropped.
    */
   readonly prefetch: (
     def: QueryDef,
@@ -4241,7 +4241,7 @@ interface Entry {
    * settles or the entry reverts.
    */
   kept: boolean
-  /** Navigation walks retaining a typed failure for the destination's first watch. */
+  /** Navigation walks keeping this entry for the destination's first watch. */
   navigations: Set<PrefetchNavigation> | undefined
   idle: Idle | undefined
   /** The interval worked out for the current settle. `undefined`: not worked out yet. */
@@ -5733,11 +5733,10 @@ const buildCache = (
       entry.idle = undefined
     }
   }
-  // The hold can end before the destination registers its watchers. Protect a delivered
-  // navigation until settlement. Without delivery it may never settle, so idle eviction still applies.
+  // A navigation with no route delivery may never settle. Its entries still expire when idle.
   const awaitingMount = (entry: Entry): boolean => {
-    if (entry.navigations === undefined || !prefetchedFailure(entry)) return false
-    for (const navigation of entry.navigations) if (navigation.delivered) return true
+    if (entry.navigations === undefined) return false
+    for (const navigation of entry.navigations) if (navigation.keepAlive) return true
     return false
   }
   // A live patch blocks collection. A patch held after success doesn't. A stream still opening doesn't either.
@@ -6621,6 +6620,20 @@ const buildCache = (
     const entry = ensureEntry(register(def), args)
     // Nothing under a live patch.
     if (hasLive(entry)) return undefined
+    const retained = prefetchedFailure(entry)
+    // Claim even a fresh cache hit. Its idle deadline may pass before the destination mounts.
+    if (navigation?.releases !== undefined && !navigation.releases.has(entry)) {
+      const navigations = entry.navigations ??= new Set()
+      navigations.add(navigation)
+      navigation.releases.set(entry, () => {
+        navigations.delete(navigation)
+        if (navigations.size > 0) return
+        entry.navigations = undefined
+        if (entry.watchers.size > 0) return
+        dropUnwatchedFailure(entry)
+        afterQuiet(entry)
+      })
+    }
     // A list that holds pages, stale ones included, isn't loaded again.
     if (
       inWindow(entry) || !isStale(entry) ||
@@ -6629,19 +6642,6 @@ const buildCache = (
     ) {
       resetIdle(entry)
       return undefined
-    }
-    const retained = prefetchedFailure(entry)
-    if (navigation?.releases !== undefined && !navigation.releases.has(entry)) {
-      const navigations = entry.navigations ??= new Set()
-      navigations.add(navigation)
-      navigation.releases.set(entry, () => {
-        navigations.delete(navigation)
-        if (navigations.size > 0) return
-        entry.navigations = undefined
-        if (entry.watchers.size > 0 || entry.result?._tag !== "Failure") return
-        dropUnwatchedFailure(entry)
-        afterQuiet(entry)
-      })
     }
     // A lazy walk or another link's intent can reach the same failure before mount.
     if (retained) return undefined

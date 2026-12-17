@@ -2688,8 +2688,28 @@ describe("Router.prefetch", { concurrent: false }, () => {
     }).pipe(Effect.provide(layer))
   })
 
-  it.effect("hands off a prefetched failure with zero idle TTL", () => {
-    const { mountHeld, layer, pending, fetches } = makeHeldApp(0)
+  it.effect("does not retain a superseded lazy page's failure for an unrelated navigation", () => {
+    const { mountHeld, layer, LoadPerson, pageGate, pending } = makeHeldApp()
+    return Effect.gen(function*() {
+      const router = yield* Router.Router
+      const root = yield* mountHeld
+      yield* TestHost.settle
+      yield* router.navigate("/people/4")
+      yield* TestHost.settle
+      yield* router.navigate("/people/1")
+      yield* TestHost.settle
+      pageGate.release()
+      yield* macrotask
+      yield* TestHost.settle
+      yield* Deferred.fail(pending.get(4)!, "late")
+      yield* TestHost.settle
+      assert.strictEqual(root.text(), "Home")
+      assert.isUndefined(root.entry(LoadPerson, { id: 4 }))
+    }).pipe(Effect.provide(layer))
+  })
+
+  it.effect("hands off prefetched failures and successes with zero idle TTL", () => {
+    const { mountHeld, layer, LoadPerson, pending, fetches } = makeHeldApp(0)
     return Effect.gen(function*() {
       const router = yield* Router.Router
       const root = yield* mountHeld
@@ -2702,10 +2722,23 @@ describe("Router.prefetch", { concurrent: false }, () => {
       assert.deepStrictEqual(root.model()?.outcomes, ["ready"])
       assert.deepStrictEqual(root.frames().slice(before), ["missing"])
       assert.deepStrictEqual(fetches, [1])
+
+      const beforeSuccess = root.frames().length
+      yield* router.navigate("/people/3")
+      yield* TestHost.settle
+      yield* Deferred.succeed(pending.get(3)!, "Person 3")
+      yield* TestHost.settle
+      assert.deepStrictEqual(root.model()?.outcomes, ["ready", "ready"])
+      assert.deepStrictEqual(root.frames().slice(beforeSuccess), ["Person 3"])
+      assert.deepStrictEqual(fetches, [1, 3])
+
+      yield* router.navigate("/")
+      yield* TestHost.settle
+      assert.isUndefined(root.entry(LoadPerson, { id: 3 }))
     }).pipe(Effect.provide(layer))
   })
 
-  it.effect("expires an idle prefetched failure when no route subscription delivers the navigation", () => {
+  it.effect("expires prefetched failures with or without a watcher when no route subscription receives the navigation", () => {
     const routes = Routes.subset(["Person"])
     const Shell = Component.define({
       name: "Undelivered",
@@ -2716,7 +2749,10 @@ describe("Router.prefetch", { concurrent: false }, () => {
       update: (_, next) => next,
       subscriptions: ({ model }) => [
         model === "declare" && Router.prefetch(routes, {
-          Person: ({ params }) => [Router.page(Prefetching.Detail, { id: params.id })]
+          Person: ({ params }) => [
+            Router.page(Prefetching.Detail, { id: params.id }),
+            Router.page(Prefetching.Detail, { id: params.id + 1 })
+          ]
         })
       ],
       view: (h, model) => model === "watch" ? Prefetching.Detail(h, { key: "p", props: { id: 1 } }) : h.el("p", "shell")
@@ -2729,13 +2765,15 @@ describe("Router.prefetch", { concurrent: false }, () => {
       yield* TestHost.settle
       root.send("watch")
       yield* TestHost.settle
-      assert.deepStrictEqual(root.fetches().map((fetch) => fetch.trigger), ["prefetch"])
+      assert.deepStrictEqual(root.fetches().map((fetch) => fetch.trigger), ["prefetch", "prefetch"])
       root.send("idle")
       yield* TestHost.settle
       yield* TestClock.adjust("5 minutes")
+      // The second key never had a watcher to release it.
+      assert.isUndefined(root.entry(GetPerson, { id: 2 }))
       root.send("watch")
       yield* TestHost.settle
-      assert.deepStrictEqual(root.fetches().map((fetch) => fetch.trigger), ["prefetch", "watch"])
+      assert.deepStrictEqual(root.fetches().map((fetch) => fetch.trigger), ["prefetch", "prefetch", "watch"])
     }).pipe(
       Effect.provide(GetPerson.toLayer(() => Effect.fail("missing"))),
       Effect.provide(Router.memory({ routes: Routes, url: "/" })),

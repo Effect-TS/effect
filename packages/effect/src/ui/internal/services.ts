@@ -183,7 +183,8 @@ export interface PageState {
 
 /** Cleared when the navigation settles or is dropped, including for walks still loading. @internal */
 export interface PrefetchNavigation {
-  readonly delivered: boolean
+  /** Prevent idle eviction until settlement once a route subscription receives the navigation. */
+  keepAlive: boolean
   releases: Map<object, () => void> | undefined
 }
 
