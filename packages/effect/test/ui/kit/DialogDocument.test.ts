@@ -920,28 +920,31 @@ describe("Dialog in a document", { concurrent: false }, () => {
       assert.isNull(popover.getAttribute("aria-hidden"))
     }))
 
-  it.effect("a modal hides the page once focus leaves it, makes its frames inert, and keeps both through application writes until close", () =>
+  it.effect("a modal hides the page once focus leaves it, makes its embedded documents inert, and keeps both through application writes until close", () =>
     Effect.gen(function*() {
       const host = yield* container
-      const frame = host.appendChild(document.createElement("iframe"))
+      const frame = document.createElement("iframe")
+      frame.srcdoc = "<!doctype html>"
+      const embedded = [frame, document.createElement("object"), document.createElement("embed")]
+      host.append(...embedded)
       const [focused, next] = [0, 1].map(() => host.appendChild(document.createElement("button")))
       focused.focus()
       focused.addEventListener("blur", () => next.focus(), { once: true })
       yield* mountPage({})
       assert.strictEqual(host.getAttribute("aria-hidden"), "true")
       assert.isFalse(host.inert)
-      assert.isTrue(frame.inert)
+      for (const element of embedded) assert.isTrue(element.inert)
       host.setAttribute("aria-hidden", "false")
-      frame.inert = false
+      for (const element of embedded) element.inert = false
       yield* tick
       assert.strictEqual(host.getAttribute("aria-hidden"), "true")
-      assert.isTrue(frame.inert)
+      for (const element of embedded) assert.isTrue(element.inert)
       // The application's latest value is the one restored on close.
       host.setAttribute("aria-hidden", "true")
       byId("shut").click()
       yield* tick
       assert.strictEqual(host.getAttribute("aria-hidden"), "true")
-      assert.isFalse(frame.inert)
+      for (const element of embedded) assert.isFalse(element.inert)
     }))
 
   it.effect("a modal in a shadow root leaves a field slotted into its popup usable", () =>

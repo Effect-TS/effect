@@ -238,47 +238,61 @@ await run("dialog", async ({ browser, expect, failures, url }) => {
     expect(await frame.evaluate((frame) => frame.inert), "A frame leaving the modal is blocked again", false)
   }
 
-  // A background iframe sends neither presses nor keystrokes to the parent.
-  // Place it directly over the modal input.
+  // Embedded documents handle presses and keys without involving the parent.
+  // Raise one over the modal input, then type immediately after the press.
   const touch = await browser.newPage({ hasTouch: true })
-  for (const [target, closedRoot] of [[page, true], [touch, false], [touch, true]]) {
+  for (
+    const [target, tag, closedRoot] of [
+      [page, "iframe", true],
+      [touch, "iframe", true],
+      [touch, "iframe", false],
+      [page, "object", false],
+      [touch, "object", false],
+      [page, "embed", false],
+      [touch, "embed", false]
+    ]
+  ) {
     const field = await opened("", target)
-    const [x, y, hidden] = await field.evaluate(async (field, closedRoot) => {
-      const frame = document.createElement("iframe")
+    const [x, y] = await field.evaluate(async (field, { closedRoot, tag }) => {
+      const frame = document.createElement(tag)
       const loaded = new Promise((resolve) => (frame.onload = resolve))
+      const html = "<input style='position:fixed;inset:0;width:100%;height:100%'>"
+      if (tag === "iframe") frame.srcdoc = html
+      else {
+        frame.type = "text/html"
+        frame[tag === "object" ? "data" : "src"] = URL.createObjectURL(new Blob([html], { type: frame.type }))
+      }
       frame.popover = "manual"
-      frame.srcdoc = "<input style='position:fixed;inset:0;width:100%;height:100%'>"
       const { left, top } = field.getBoundingClientRect()
       frame.style.cssText = "margin:0;padding:0;border:0;width:100px;height:20px;left:" + left + "px;top:" + top + "px"
       const host = document.body.appendChild(document.createElement("div"))
+      if (closedRoot) host.append(document.createElement("span"))
       const parent = closedRoot ? host.attachShadow({ mode: "closed" }) : host
       parent.append(frame)
-      await loaded
-      globalThis.presses = []
-      for (const type of ["pointerdown", "click"]) {
-        frame.contentDocument.addEventListener(type, () => presses.push(type))
-      }
       frame.showPopover()
-      return [left + 10, top + 10, host.getAttribute("aria-hidden") === "true" && !host.inert]
-    }, closedRoot)
-    expect(hidden, "The background is aria-hidden without inert, even on a touch screen", hidden)
+      await loaded
+      return [left + 10, top + 10]
+    }, { closedRoot, tag })
+    const embedded = target.frames()[1]
+    await embedded.evaluate(() => {
+      globalThis.presses = []
+      for (const type of ["pointerdown", "click", "keydown"]) {
+        document.addEventListener(type, () => presses.push(type))
+      }
+    })
     const press = () => target === touch ? target.touchscreen.tap(x, y) : target.mouse.click(x, y)
     await press()
-    await target.waitForFunction((field) => document.activeElement === field, field)
     await target.keyboard.type("abc")
-    const typed = await field.evaluate((field) => ({ value: field.value, presses: presses.splice(0) }))
+    const value = await field.evaluate((field) => field.value)
+    const events = await embedded.evaluate(() => presses.splice(0))
     await target.keyboard.press("Escape")
     const closed = await closes(target)
-    // A tap can bypass the parent entirely in an unrelated shadow tree.
-    // Even then, the dialog must reclaim the keyboard.
-    const detail = { ...typed, closed, closedRoot, touch: target === touch }
-    expect(typed.value === "abc" && closed, "The dialog keeps typing and Escape", detail)
-    if (!closedRoot || target === page) {
-      expect(typed.presses.length === 0, "A modal blocks presses in a background iframe", detail)
-    }
+    const detail = { tag, closedRoot, touch: target === touch, value, events, closed }
+    expect(value === "abc" && closed, "The dialog keeps typing and Escape", detail)
+    expect(events.length === 0, "The background document receives no input", detail)
     await press()
-    const restored = await target.evaluate(() => presses)
-    expect(restored.join() === "pointerdown,click", "The iframe takes presses after close", restored)
+    const restored = await embedded.evaluate(() => presses)
+    expect(restored.join() === "pointerdown,click", "The embedded document takes presses after close", { tag, restored })
   }
   await touch.close()
 

@@ -60,9 +60,12 @@ const hide = (
 ): Marking => {
   const body = inside.ownerDocument.body
   if (body === null) return { undo: () => {}, blocks: () => false }
+  // A tap can go straight into a shadow tree's iframe without sending
+  // pointerover to the parent. Keep native isolation on touch screens.
+  const touch = modal !== undefined && inside.ownerDocument.defaultView?.matchMedia("(any-pointer: coarse)").matches
   const controller = modal === undefined ? undefined : new AbortController()
   const hosts = new Set<Element>()
-  const selector = modal === undefined ? exposed : exposed + ",iframe"
+  const selector = modal === undefined || touch ? exposed : exposed + ",iframe,object,embed"
   // The kit's marks, with the value each attribute had before.
   const marks = new Map<Element, readonly [string, string | null]>()
   const unmark = (
@@ -128,7 +131,7 @@ const hide = (
       for (const child of Array.from(parent.children)) {
         if (child.localName === "script") continue
         if (!keep.has(child)) {
-          if (!host) next.set(child, "aria-hidden")
+          if (!host) next.set(child, touch && isHTMLElement(child) && blocks(child) ? "inert" : "aria-hidden")
         } else if (!stops.has(child)) walk(child)
       }
     }
@@ -236,14 +239,17 @@ const hide = (
     for (const shadow of shadows) {
       shadow.addEventListener("slotchange", mark, { signal: controller.signal })
     }
-    // A mouse enters the host before an iframe inside an unrelated shadow
-    // tree gets the press. A tap can go straight to the frame instead.
-    listenTrees(modal, "pointerover", (event) => {
-      const target = event.target
-      if (!event.isTrusted || !isHTMLElement(target) || !blocksNow(target) || keep.has(target)) return
-      hosts.add(target)
-      mark()
-    }, { capture: true, signal: controller.signal })
+    // The parent sees the pointer enter a frame before subsequent events
+    // go to its document. In a closed root we see only the host, so block
+    // that branch, leaving the rest of the page free of inherited inert.
+    if (!touch) {
+      listenTrees(modal, "pointerover", (event) => {
+        const target = event.target
+        if (!event.isTrusted || !isHTMLElement(target) || !blocksNow(target) || keep.has(target)) return
+        hosts.add(target)
+        mark()
+      }, { capture: true, signal: controller.signal })
+    }
     // Popovers in this document can also rise above the blocker or clear
     // their own inert. Their presses still reach the capture listener.
     const prevent = (event: Event) => {
