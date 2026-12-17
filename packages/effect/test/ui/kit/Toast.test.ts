@@ -687,6 +687,9 @@ describe("ToastProvider", { concurrent: false }, () => {
       pointer(document.body, "pointerdown", 0)
       yield* tick
       assert.isTrue(region.hasAttribute("data-expanded"))
+      // Another pointer's release and click can't finish the first finger's tap.
+      document.body.dispatchEvent(new PointerEvent("pointerup", { pointerId: 2, bubbles: true }))
+      document.body.click()
       pointer(document.body, "pointercancel", 0, 0)
       document.body.click()
       yield* tick
@@ -702,10 +705,10 @@ describe("ToastProvider", { concurrent: false }, () => {
       assert.isFalse(region.hasAttribute("data-expanded"))
     }))
 
-  for (const action of ["undo", "close", "limit"]) {
-    it.effect(`the last visible toast times out when ${action} reduces a tapped stack to one`, () =>
+  for (const [action, limit] of [["undo", 2], ["close", 2], ["limit", 2], ["undo", 1], ["close", 1]] as const) {
+    it.effect(`the remaining toast times out after ${action} with an initial limit of ${limit}`, () =>
       Effect.gen(function*() {
-        const { byId, region, root } = yield* mountPage(200)
+        const { byId, region, root } = yield* mountPage(200, { limit })
         byId("post")!.click()
         byId("complete")!.click()
         byId("post")!.click()
