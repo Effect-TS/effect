@@ -79,7 +79,10 @@ const touch = FakeFabric.touch
 
 describe("NativeHost", () => {
   it("displays a one-shot promise update on idle Android", { concurrent: false }, async () => {
-    const digest = Promise.withResolvers<void>()
+    let finish!: () => void
+    const digest = new Promise<void>((resolve) => {
+      finish = resolve
+    })
     const Status = UiSchema.TaggedEnum({ Done: {} })
     const App = Native.component({
       name: "App",
@@ -89,7 +92,7 @@ describe("NativeHost", () => {
       init: () => ({ done: false }),
       update: { Done: ($) => $.evolve({ done: true }) },
       subscriptions: () => [
-        Subscription.make("digest", Stream.fromEffect(Effect.as(Effect.promise(() => digest.promise), Status.Done())))
+        Subscription.make("digest", Stream.fromEffect(Effect.as(Effect.promise(() => digest), Status.Done())))
       ],
       view: (h, model) => h.text.children(model.done ? "done" : "waiting")
     })
@@ -99,7 +102,7 @@ describe("NativeHost", () => {
     vi.stubGlobal("requestAnimationFrame", (frame: (time: number) => void) => setTimeout(() => frame(16), 16))
     try {
       // Expo drains promise microtasks outside React Native's RuntimeScheduler.
-      digest.resolve()
+      finish()
       await new Promise<void>((resolve) => setImmediate(resolve))
 
       // Fabric mounts pending commits only at the end of a native task.
