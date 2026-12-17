@@ -1515,6 +1515,7 @@ describe("Atom", { concurrent: false }, () => {
       count++
       return get(state) + get(state2)
     })
+    r.mount(derived)
     expect(r.get(derived)).toEqual("1a")
     expect(count).toEqual(1)
     Atom.batch(() => {
@@ -1536,6 +1537,7 @@ describe("Atom", { concurrent: false }, () => {
       count++
       return get(state) + get(state2)
     })
+    r.mount(derived)
     expect(r.get(derived)).toEqual("1a")
     expect(count).toEqual(1)
     Atom.batch(() => {

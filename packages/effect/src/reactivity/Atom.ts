@@ -1147,7 +1147,7 @@ const makeFnSync = <Arg, A>(f: (arg: Arg, get: FnContext) => A, options?: {
   }, function(ctx, arg) {
     batch(() => {
       ctx.set(argAtom, [ctx.get(argAtom)[0] + 1, arg as Arg])
-      ctx.refreshSelf()
+      Registry.runSelf(ctx)
     })
   })
 }
@@ -1312,7 +1312,7 @@ function makeResultFn<Arg, E, A>(
       } else {
         ctx.set(argAtom, [ctx.get(argAtom)[0] + 1, arg])
       }
-      ctx.refreshSelf()
+      Registry.runSelf(ctx)
     })
   }
   return [read, write, argAtom] as const
@@ -2221,8 +2221,10 @@ export const optimisticFn: {
  *
  * **Details**
  *
- * Stale nodes are rebuilt and listeners are notified after the callback completes,
- * so dependent updates observe the final batched state.
+ * Observed atoms made stale by the callback are rebuilt once it completes, and
+ * their listeners are notified once with the final batched state. Lazy atoms
+ * that nothing observes stay stale until they are next read, as they do outside
+ * a batch.
  *
  * @stability unstable
  * @category batching

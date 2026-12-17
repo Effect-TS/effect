@@ -1319,6 +1319,8 @@ export const batchState = {
   phase: BatchPhase.disabled as BatchPhase,
   depth: 0,
   stale: [] as Array<NodeImpl<any>>,
+  // nodes rebuilt at commit even when nothing observes them
+  run: new Set<NodeImpl<any>>(),
   notify: new Set<NodeImpl<any>>()
 }
 
@@ -1358,6 +1360,7 @@ export function batch(f: () => void): void {
       }
     } while (i < stale.length)
     batchState.stale = []
+    batchState.run.clear()
     notify.clear()
   }
   batchState.depth--
@@ -1374,5 +1377,26 @@ function batchRebuildNode(node: NodeImpl<any>) {
     node.state = NodeState.stale
     node.disposeLifetime()
   }
-  node.value()
+  // as outside a batch, an unobserved node stays stale until it is read
+  if (node.isObserved || batchState.run.has(node)) {
+    node.value()
+  } else {
+    node.invalidateChildren()
+  }
+}
+
+/**
+ * Refreshes the node a write is applied to, and rebuilds it when the batch
+ * commits even when nothing observes it: writing to a function atom runs it.
+ *
+ * @internal
+ */
+export const runSelf = (ctx: Atom.WriteContext<any>): void => {
+  const node = (ctx as WriteContextImpl<any>).node
+  node.invalidate()
+  if (batchState.phase === BatchPhase.collect) {
+    batchState.run.add(node)
+  } else {
+    node.value()
+  }
 }
