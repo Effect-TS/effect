@@ -1,4 +1,4 @@
-import { afterAll, assert, beforeAll, beforeEach, describe, it, type TestError, vi } from "@effect/vitest"
+import { afterAll, aroundAll, assert, beforeAll, beforeEach, describe, it, type TestError, vi } from "@effect/vitest"
 import { Effect, Layer } from "effect"
 
 const pendingReleases: Array<Promise<void>> = []
@@ -25,6 +25,21 @@ const resource = (events: Array<string>, name: string) =>
         return pending
       })
   )
+
+// Collects what the default logger writes: to console.log, or to console.error
+// when logging to stderr.
+const captureLogs = () => {
+  const logged: Array<string> = []
+  const collect = (...args: Array<unknown>) => {
+    logged.push(args.map(String).join(" "))
+  }
+  beforeAll(() => {
+    vi.spyOn(console, "log").mockImplementation(collect)
+    vi.spyOn(console, "error").mockImplementation(collect)
+  })
+  afterAll(() => vi.restoreAllMocks())
+  return logged
+}
 
 for (const mode of ["effect", "live"] as const) {
   describe(`it.${mode} timeout finalizers`, { concurrent: false }, () => {
@@ -53,6 +68,7 @@ for (const mode of ["effect", "live"] as const) {
 }
 
 describe("it.effect timeout finalizer defects", { concurrent: false }, () => {
+  const logged = captureLogs()
   const errors: Array<TestError> = []
 
   it.effect.fails("times out while a finalizer dies", (ctx) =>
@@ -64,10 +80,38 @@ describe("it.effect timeout finalizer defects", { concurrent: false }, () => {
       return yield* Effect.never
     }), { timeout: 75 })
 
-  it("reports the finalizer defect alongside the timeout", () => {
+  it("reports the finalizer defect alongside the timeout, without logging it", () => {
     assert.lengthOf(errors, 2)
     assert.include(errors[0].message, "timed out")
     assert.include(errors[1].message, "finalizer failed")
+    assert.isFalse(logged.some((line) => line.includes("finalizer failed")))
+  })
+})
+
+describe("it.live timeout finalizer defect after the reporting hook times out", { concurrent: false }, () => {
+  const logged = captureLogs()
+  const errors: Array<TestError> = []
+
+  // Vitest reads the default hook timeout when the reporting hook is registered.
+  beforeAll(() => vi.setConfig({ hookTimeout: 50 }))
+  afterAll(() => vi.resetConfig())
+
+  it.live.fails("times out while a slow finalizer dies", (ctx) =>
+    Effect.gen(function*() {
+      ctx.onTestFailed(({ task }) => {
+        errors.push(...task.result?.errors ?? [])
+      })
+      yield* Effect.addFinalizer(() =>
+        Effect.sleep(120).pipe(Effect.andThen(Effect.die(new Error("slow finalizer failed"))))
+      )
+      return yield* Effect.never
+    }), { timeout: 75 })
+
+  it("logs the finalizer defect Vitest no longer awaits", async () => {
+    assert.lengthOf(errors, 2)
+    assert.include(errors[0].message, "Test timed out")
+    assert.include(errors[1].message, "Hook timed out")
+    await vi.waitFor(() => assert.isTrue(logged.some((line) => line.includes("slow finalizer failed"))))
   })
 })
 
@@ -213,6 +257,55 @@ for (const [name, delay] of [["together", Effect.void], ["apart", Effect.sleep(4
     })
   })
 }
+
+// Vitest fails a suite whose beforeAll hooks or their cleanups fail, and
+// records cleanup failures only once the suite has run. So the hooks run in a
+// suite whose result records its failures without failing, and a following
+// test checks them.
+const recordSuiteFailures = (errors: Array<TestError>) =>
+  // Runs before the suite's hooks. The suite is the third argument; Vitest
+  // requires the second to be destructured.
+  // oxlint-disable-next-line no-empty-pattern
+  aroundAll((runSuite, {}, suite) => {
+    const result = suite.result!
+    let state = result.state
+    Object.defineProperties(result, {
+      state: {
+        get: () => state,
+        set: (value) => {
+          if (value !== "fail") state = value
+        },
+        enumerable: true
+      },
+      // Kept out of the result Vitest sends to the reporter.
+      errors: { get: () => errors, set: () => {} }
+    })
+    return runSuite()
+  })
+
+describe("parallel beforeAll cleanups failing together", { concurrent: false }, () => {
+  const logged = captureLogs()
+  const errors: Array<TestError> = []
+
+  beforeAll(() => vi.setConfig({ sequence: { hooks: "parallel" } }))
+  afterAll(() => vi.resetConfig())
+
+  describe("hooks", () => {
+    recordSuiteFailures(errors)
+    beforeAll(() => Effect.addFinalizer(() => Effect.die(new Error("first cleanup failed"))))
+    beforeAll(() => Effect.addFinalizer(() => Effect.die(new Error("second cleanup failed"))))
+
+    it("runs after the hooks", () => {})
+  })
+
+  // Vitest keeps only the first failure of cleanups running in parallel.
+  it("reports a failure and logs each one", () => {
+    assert.isNotEmpty(errors)
+    for (const message of ["first cleanup failed", "second cleanup failed"]) {
+      assert.isTrue(logged.some((line) => line.includes(message)), message)
+    }
+  })
+})
 
 describe("beforeEach teardown timeout finalizers", { concurrent: false }, () => {
   const events: Array<string> = []

@@ -63,6 +63,10 @@ const throwErrors = (errors: ReadonlyArray<unknown>): void => {
   if (errors.length > 0) throw toThrown(errors)
 }
 
+const logErrors = (errors: ReadonlyArray<unknown>): void => {
+  if (errors.length > 0) Effect.runFork(Effect.forEach(errors, (error) => Effect.logError(error), { discard: true }))
+}
+
 const getOrThrow = <A, E>(exit: Exit.Exit<A, E>): A => {
   throwErrors(exitErrors(exit))
   return (exit as Exit.Success<A>).value
@@ -71,30 +75,54 @@ const getOrThrow = <A, E>(exit: Exit.Exit<A, E>): A => {
 const runPromiseExit = <A, E>(effect: Effect.Effect<A, E>, ctx?: Pick<V.TestContext, "signal">) =>
   Effect.runPromiseExit(effect, { signal: ctx?.signal })
 
+// Suite hooks and layers also log each failure: Vitest keeps only the first
+// failure of the hooks and cleanups it runs in parallel, and drops the
+// failures of a setup or cleanup it stopped awaiting.
 const runPromise = <A, E>(effect: Effect.Effect<A, E>, ctx?: Pick<V.TestContext, "signal">): Promise<A> =>
-  runPromiseExit(effect, ctx).then(getOrThrow)
+  runPromiseExit(effect, ctx).then((exit) => {
+    logErrors(exitErrors(exit))
+    return getOrThrow(exit)
+  })
+
+// Reports the failures of a run Vitest no longer awaits through an
+// `onTestFinished` hook, which Vitest awaits after the cleanups. Vitest stops
+// awaiting the hook once it times out, and runs these hooks one at a time in
+// reverse order, so a hook registered just before it runs as soon as Vitest
+// stops awaiting it. Failures that arrive after that would be dropped, so they
+// are logged instead.
+const reportOnTestFinished = (ctx: V.TestContext, errors: Promise<ReadonlyArray<unknown>>): void => {
+  let reporting = false
+  let abandoned = false
+  ctx.onTestFinished(() => {
+    abandoned = reporting
+  })
+  ctx.onTestFinished(() => {
+    reporting = true
+    return errors.then((errors) => {
+      reporting = false
+      if (abandoned) logErrors(errors)
+      else throwErrors(errors)
+    })
+  })
+}
 
 // A run reports its failures through its own promise while Vitest awaits it.
 // Vitest stops awaiting a run once the test's signal aborts, when the test or
 // one of its hooks times out, or when the run is cancelled. A run that ends
-// after that is detached: an `onTestFinished` hook, which Vitest awaits after
-// the cleanups, waits for its finalizers and reports each of its failures,
-// and the run itself only settles with the abort reason. That reason is the
-// error Vitest already reported, and parallel hooks rejecting with it are
-// reported once. A cause holding only interruptions adds nothing, so a clean
-// timeout reports only the timeout. The hook is only registered on abort:
-// doing so for every run would change the teardown of every test.
+// after that is detached: an `onTestFinished` hook waits for its finalizers
+// and reports each of its failures, and the run itself only settles with the
+// abort reason. That reason is the error Vitest already reported, and parallel
+// hooks rejecting with it are reported once. A cause holding only
+// interruptions adds nothing, so a clean timeout reports only the timeout. The
+// hook is only registered on abort: doing so for every run would change the
+// teardown of every test.
 const settle = <A, E>(ctx: Vitest.TestContext, exit: Promise<Exit.Exit<A, E>>): Promise<A> => {
   const signal = ctx.signal
   let detached = false
   const settled = exit.then((exit) => ({ exit, detached }))
   const abort = () => {
     detached = true
-    ctx.onTestFinished(() =>
-      settled.then(({ exit }) => {
-        throwErrors(exitErrors(exit, false))
-      })
-    )
+    reportOnTestFinished(ctx, exit.then((exit) => exitErrors(exit, false)))
   }
   if (signal.aborted) {
     // Before Vitest 5.1.1, a timeout retry reused the aborted signal.
@@ -109,6 +137,7 @@ const settle = <A, E>(ctx: Vitest.TestContext, exit: Promise<Exit.Exit<A, E>>): 
   })
 }
 
+// Tests report their failures only to Vitest, so they are not logged as well.
 /** @internal */
 const runTest = (ctx: Vitest.TestContext) => <E, A>(effect: Effect.Effect<A, E>): Promise<A> =>
   settle(ctx, runPromiseExit(effect, ctx))
@@ -247,7 +276,7 @@ export const beforeEach: typeof V.beforeEach = (fn, timeout) =>
         // the failures are reported by an `onTestFinished` hook instead, which
         // the next test waits for.
         const closed = closeHookScope(scope)
-        ctx.onTestFinished(() => closed.then(getOrThrow))
+        reportOnTestFinished(ctx, closed.then((exit) => exitErrors(exit)))
         return closed.then(constVoid)
       })),
     timeout
