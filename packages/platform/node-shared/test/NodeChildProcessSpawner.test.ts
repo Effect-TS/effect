@@ -606,7 +606,7 @@ describe.skipIf(process.platform === "win32")("non-detached exit cleanup", { con
 const zombieProbes = 3
 
 // macOS answers EPERM rather than ESRCH while the group's remaining members are zombies.
-const stubZombieProcessGroup = Effect.fnUntraced(function*() {
+const stubProcessGroup = Effect.fnUntraced(function*(state: "zombies" | "empty") {
   const nativeKill = process.kill.bind(process)
   const group = { pid: 0, probes: 0, signals: [] as Array<string | number | undefined> }
   const kill = vi.spyOn(process, "kill").mockImplementation((target, signal) => {
@@ -618,16 +618,38 @@ const stubZombieProcessGroup = Effect.fnUntraced(function*() {
     } else {
       group.signals.push(signal)
     }
-    throw Object.assign(new Error("kill"), { code: group.probes <= zombieProbes ? "EPERM" : "ESRCH" })
+    throw Object.assign(new Error("kill"), {
+      code: state === "zombies" && group.probes <= zombieProbes ? "EPERM" : "ESRCH"
+    })
   })
   yield* Effect.addFinalizer(() => Effect.sync(() => kill.mockRestore()))
   return group
 })
 
 describe.skipIf(process.platform === "win32")("detached exit cleanup", { concurrent: false }, () => {
+  for (const code of [0, 1]) {
+    it.live(`kill and release leave an empty process group alone after exit code ${code}`, () =>
+      Effect.gen(function*() {
+        const group = yield* stubProcessGroup("empty")
+        const calls = () => group.probes + group.signals.length
+        const atExit = yield* Effect.scoped(Effect.gen(function*() {
+          const handle = yield* ChildProcess.make(process.execPath, ["-e", `process.exit(${code})`], { detached: true })
+          group.pid = handle.pid
+          yield* handle.exitStatus
+          // Let all exit listeners finish before checking for later calls.
+          yield* Effect.promise(() => new Promise<void>((resolve) => setImmediate(resolve)))
+          const count = calls()
+          yield* Effect.ignore(handle.kill())
+          return count
+        }))
+        assert.strictEqual(calls(), atExit)
+        assert.strictEqual(atExit, 1)
+      }).pipe(Effect.provide(NodeServices)))
+  }
+
   it.live("kill waits for a process group that exists but cannot be signalled", () =>
     Effect.gen(function*() {
-      const group = yield* stubZombieProcessGroup()
+      const group = yield* stubProcessGroup("zombies")
       const handle = yield* ChildProcess.make(process.execPath, ["-e", "setInterval(() => {}, 1000)"])
       group.pid = handle.pid
 
@@ -638,7 +660,7 @@ describe.skipIf(process.platform === "win32")("detached exit cleanup", { concurr
 
   it.live("kill escalates and waits for a process group whose exited leader left only zombies", () =>
     Effect.gen(function*() {
-      const group = yield* stubZombieProcessGroup()
+      const group = yield* stubProcessGroup("zombies")
       const handle = yield* ChildProcess.make(process.execPath, ["-e", ""])
       group.pid = handle.pid
       assert.strictEqual(yield* handle.exitCode, 0)
