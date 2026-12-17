@@ -312,7 +312,7 @@ const make = (
     const savedPosition = (key = keyOf(history.state)): Position | undefined =>
       key === undefined ? undefined : positions.get(key) ?? stored.get(key)
     /** A push can change the current key before a pending Back or Forward restores its entry. */
-    let pendingPopKey: string | undefined
+    let pendingPop: { key: string | undefined; position: Position | undefined } | undefined
     /** The current entry's key, which `history.state` no longer holds once back or forward has left it. */
     let activeKey: string | undefined
     /** Tracks the current entry's key, giving one to an entry written without, as by an earlier version. */
@@ -332,7 +332,7 @@ const make = (
       reloading.abort()
     }
     const save = () => {
-      if (activeKey === undefined || activeKey === pendingPopKey) return
+      if (activeKey === undefined || activeKey === pendingPop?.key) return
       positions.delete(activeKey)
       // A position not restored yet is still the entry's.
       positions.set(activeKey, reloaded ?? { x: window.scrollX, y: window.scrollY })
@@ -470,15 +470,17 @@ const make = (
     const onSettled = (settled: Router.Settled) => {
       const { action, hash } = settled.location
       const destination = settled.scrollLocation ?? settled.location
-      const popped = destination.action === "pop" ? savedPosition(pendingPopKey) : undefined
-      pendingPopKey = undefined
+      const popped = destination.action === "pop" ? pendingPop : undefined
+      pendingPop = undefined
+      // A hash link can take over scrolling before Back or Forward settles.
+      const shouldScroll = scroll && settled.scroll && (destination.action !== "pop" || popped !== undefined)
       const restored = reloaded
       dropReloaded()
       // Keep waiting for a late initial hash target until a navigation settles.
       if (action !== "initial") stopPending()
       if (!settled.scroll && restored !== undefined) restoreScroll(restored)
       if (settled.quiet) {
-        if (scroll && settled.scroll) restoreScroll(popped)
+        if (shouldScroll) restoreScroll(popped?.position)
         return
       }
       const container = settled.container as Element
@@ -489,8 +491,8 @@ const make = (
       const hashTarget = focus && action === "push" && !inFragment
         ? target(hash)
         : null
-      if (scroll && settled.scroll) {
-        if (destination.action === "pop") restoreScroll(popped)
+      if (shouldScroll) {
+        if (popped !== undefined) restoreScroll(popped.position)
         else scrollTo(inFragment ? "" : destination.hash)
       }
       if (focus) {
@@ -604,7 +606,7 @@ const make = (
       onHash: (hash, action) => {
         stopPending()
         if (!scroll) return
-        if (popping) pendingPopKey = undefined
+        pendingPop = undefined
         const saved = action === "pop" ? savedPosition() : undefined
         if (saved !== undefined) restoreScroll(saved)
         else scrollTo(hash)
@@ -614,7 +616,10 @@ const make = (
         stopRestoring()
         if (!scroll) return
         save()
-        if (popping) pendingPopKey = keyOf(history.state)
+        if (popping) {
+          const key = keyOf(history.state)
+          pendingPop = { key, position: savedPosition(key) }
+        }
         if (!preserveScroll) dropReloaded()
       },
       onBlocked

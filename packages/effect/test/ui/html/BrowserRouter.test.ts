@@ -621,6 +621,37 @@ describe("BrowserRouter", { concurrent: false }, () => {
       assert.strictEqual(window.scrollY, 0)
     }))
 
+  for (
+    const [hash, scroll, expected] of [
+      ["#top", undefined, 0],
+      ["#top", true, 0],
+      ["#top", false, 420],
+      ["#bottom", undefined, 777]
+    ] as const
+  ) {
+    it.effect(`a push to ${hash} with scroll ${scroll ?? "default"} during Back settles at ${expected}`, () =>
+      Effect.gen(function*() {
+        const { router } = yield* start("/slow")
+        const bottom = yield* container
+        bottom.id = "bottom"
+        bottom.scrollIntoView = () => window.scrollTo(0, 777)
+        yield* TestClock.adjust("1 second")
+        yield* tick
+        window.scrollTo(0, 420)
+        yield* router.navigate("/")
+        yield* tick
+        window.history.back()
+        yield* tick
+        assert.strictEqual(window.location.pathname, "/slow")
+        assert.strictEqual(window.scrollY, 0)
+        yield* router.navigate("/slow" + hash, { scroll })
+        yield* TestClock.adjust("1 second")
+        yield* tick
+        assert.strictEqual(region()?.textContent, "Slow · App")
+        assert.strictEqual(window.scrollY, expected)
+      }))
+  }
+
   it.effect("repeating Slow after Back preserves the entry's pending scroll restoration", () =>
     Effect.gen(function*() {
       const { app } = yield* start("/slow")
