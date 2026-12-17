@@ -1744,6 +1744,28 @@ describe("RpcClient", () => {
           assert.strictEqual(span.attributes.get("rpc.method"), "custom_method")
         }
       }))
+
+    it.effect("propagates the sampled ancestor of a client span below the minimum trace level", () =>
+      withCapturedSpans((spans) =>
+        Effect.gen(function*() {
+          const root = yield* Effect.currentSpan
+          const client = yield* RpcTest.makeClient(SpanGroup)
+          yield* client["Echo.Ping"]()
+
+          const server = spans.find((span) => span.kind === "server")
+          assert.isDefined(server)
+          const parent = Option.getOrUndefined(server.parent)
+          assert.strictEqual(parent?.spanId, root.spanId)
+          assert.isTrue(parent?.sampled)
+        }).pipe(
+          Effect.withSpan("root", { level: "Warn" }),
+          Effect.provideService(Tracer.MinimumTraceLevel, "Warn"),
+          Effect.provide(SpanGroup.toLayer({
+            "Echo.Ping": () => Effect.succeed("pong"),
+            "Echo.Events": () => Stream.make("event")
+          }))
+        )
+      ))
   })
 
   it.effect("handlers fail with middleware errors over the wire", () =>

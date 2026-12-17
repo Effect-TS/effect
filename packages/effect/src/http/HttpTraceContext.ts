@@ -46,13 +46,10 @@ export interface FromHeaders {
  * @category encoding
  * @since 4.0.0
  */
-export const toHeaders = (span: Tracer.Span): Headers.Headers =>
+export const toHeaders = (span: Tracer.AnySpan): Headers.Headers =>
   Headers.fromRecordUnsafe({
     b3: `${span.traceId}-${span.spanId}-${span.sampled ? "1" : "0"}${
-      Option.match(span.parent, {
-        onNone: () => "",
-        onSome: (parent) => `-${parent.spanId}`
-      })
+      span._tag === "Span" && Option.isSome(span.parent) ? `-${span.parent.value.spanId}` : ""
     }`,
     traceparent: `00-${span.traceId.padStart(32, "0")}-${span.spanId}-${span.sampled ? "01" : "00"}`
   })

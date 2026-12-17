@@ -554,7 +554,8 @@ export const externalSpan = (
  *
  * When enabled on fiber or span annotations, new spans are created as
  * non-propagating no-op spans and disabled spans are skipped when deriving a
- * parent span.
+ * parent span. Spans filtered by `MinimumTraceLevel` carry this annotation, so
+ * they are skipped in the same way.
  *
  * **Example** (Disabling span propagation)
  *
@@ -603,9 +604,9 @@ export const CurrentTraceLevel: Context.Reference<LogLevel> = Context.Reference<
 )
 
 /**
- * Context reference for setting the minimum trace level threshold. Spans and their
- * descendants below this level will have their sampling decision forced to
- * false, preventing them from being exported.
+ * Context reference for setting the minimum trace level threshold. Spans below
+ * this level are unsampled and skipped when choosing a parent, so their
+ * descendants join the nearest sampled ancestor.
  *
  * **When to use**
  *
@@ -615,11 +616,18 @@ export const CurrentTraceLevel: Context.Reference<LogLevel> = Context.Reference<
  * **Details**
  *
  * The default value is `"All"`. Span creation compares the span level from
- * `options.level ?? CurrentTraceLevel` against this threshold.
+ * `options.level ?? CurrentTraceLevel` against this threshold. A filtered span
+ * with a parent carries the `DisablePropagation` annotation, so child spans,
+ * HTTP and RPC propagation, and log correlation use its nearest ancestor
+ * instead.
  *
  * **Gotchas**
  *
- * Explicit `options.sampled` bypasses threshold computation.
+ * Explicit `options.sampled` bypasses threshold computation, and
+ * `sampled: false` still makes every descendant unsampled. A filtered span
+ * without a parent, including one created with `root: true`, keeps its
+ * descendants unsampled. Unsampled parents also keep their descendants
+ * unsampled.
  *
  * @see {@link CurrentTraceLevel} for the default span level used when options do not specify one
  *

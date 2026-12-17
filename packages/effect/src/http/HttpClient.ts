@@ -22,6 +22,7 @@ import * as Exit from "../Exit.ts"
 import * as Fiber from "../Fiber.ts"
 import { constant, constFalse, constTrue, dual, flow, identity } from "../Function.ts"
 import * as Inspectable from "../Inspectable.ts"
+import { filterDisablePropagation } from "../internal/effect.ts"
 import { getStackTraceLimit, setStackTraceLimit } from "../internal/stackTraceLimit.ts"
 import * as Layer from "../Layer.ts"
 import * as Option from "../Option.ts"
@@ -778,7 +779,10 @@ export const make = (
             const headerFilter = fiber.getRef(TracerHeaderFilter)
             tracing.addHeaderAttributes(span, "request", request.headers, headerFilter, redactedHeaderNames)
             request = fiber.getRef(TracerPropagationEnabled)
-              ? HttpClientRequest.setHeaders(request, TraceContext.toHeaders(span))
+              ? HttpClientRequest.setHeaders(
+                request,
+                TraceContext.toHeaders(Option.getOrElse(filterDisablePropagation(span), () => span))
+              )
               : request
             return Effect.withParentSpan(
               exchange(request, (response) => {

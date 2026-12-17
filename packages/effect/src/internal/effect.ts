@@ -6215,7 +6215,7 @@ export const makeSpanUnsafe = <XA, XE>(
   const disablePropagation = !fiber.cache.tracerEnabled ||
     (options?.annotations && Context.get(options.annotations, Tracer.DisablePropagation))
   const parent = options?.parent !== undefined
-    ? Option.some(options.parent)
+    ? filterDisablePropagation(options.parent)
     : options?.root
     ? Option.none<Tracer.AnySpan>()
     : filterDisablePropagation(fiber.cache.span)
@@ -6240,6 +6240,20 @@ export const makeSpanUnsafe = <XA, XE>(
     const annotationsFromEnv = fiber.getRef(TracerSpanAnnotations)
     const linksFromEnv = fiber.getRef(TracerSpanLinks)
     const level = options?.level ?? fiber.getRef(Tracer.CurrentTraceLevel)
+    let annotations = options?.annotations ?? Context.empty()
+    let sampled = options?.sampled
+    if (sampled === undefined) {
+      if (Option.isSome(parent) && !parent.value.sampled) {
+        sampled = false
+      } else {
+        sampled = !isLogLevelGreaterThan(fiber.getRef(Tracer.MinimumTraceLevel), level)
+        // A filtered child is skipped as a parent, so its descendants join the
+        // sampled ancestor. A filtered root keeps its trace unsampled.
+        if (!sampled && Option.isSome(parent)) {
+          annotations = Context.add(annotations, Tracer.DisablePropagation, true)
+        }
+      }
+    }
 
     const links = options?.links !== undefined ?
       [...linksFromEnv, ...options.links] :
@@ -6250,15 +6264,12 @@ export const makeSpanUnsafe = <XA, XE>(
     span = tracer.span({
       name,
       parent,
-      annotations: options?.annotations ?? Context.empty(),
+      annotations,
       links,
       startTime: timingEnabled ? clock.currentTimeNanosUnsafe() : bigint0,
       kind: options?.kind ?? "internal",
       root: options?.root ?? false,
-      sampled: options?.sampled ??
-        (Option.isSome(parent) && parent.value.sampled === false
-          ? false
-          : !isLogLevelGreaterThan(fiber.getRef(Tracer.MinimumTraceLevel), level))
+      sampled
     })
 
     for (const key in annotationsFromEnv) {
