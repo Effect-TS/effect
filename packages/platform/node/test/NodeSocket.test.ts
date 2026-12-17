@@ -406,6 +406,31 @@ describe("Socket", { concurrent: false }, () => {
       assert.strictEqual(error.reason.cause, cause)
     }))
 
+  it.live.each(
+    [
+      ["write", (writer: Socket.Writer) => writer.write("last")],
+      ["writeAll", (writer: Socket.Writer) => writer.writeAll(["last"])],
+      ["a corked writeAll", (writer: Socket.Writer) => writer.writeAll(["first", "last"])]
+    ] as const
+  )("completes %s when the stream ends itself after accepting the final chunk", ([, write]) =>
+    Effect.gen(function*() {
+      const duplex = new Duplex({
+        read() {},
+        // A small high water mark makes the corked batch report backpressure.
+        writableHighWaterMark: 1,
+        write(chunk, _encoding, callback) {
+          callback()
+          if (String(chunk).endsWith("last")) this.end()
+        }
+      })
+      const socket = yield* NodeSocket.fromDuplex(Effect.succeed(duplex))
+      const writer = yield* socket.writer
+      yield* socket.reader
+      yield* write(writer).pipe(Effect.timeout("1 second"))
+      const error = yield* Effect.flip(writer.write("more"))
+      assert.strictEqual(error.reason._tag, "SocketWriteError")
+    }))
+
   it.live("fails client writes after the peer destroys the TCP connection", () =>
     Effect.gen(function*() {
       const server = yield* Effect.acquireRelease(
