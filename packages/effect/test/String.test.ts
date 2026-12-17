@@ -800,6 +800,7 @@ describe("String", () => {
       strictEqual(S.pascalCase("hello world"), "HelloWorld")
       strictEqual(S.pascalCase("hello_world"), "HelloWorld")
       strictEqual(S.pascalCase("helloWorld"), "HelloWorld")
+      strictEqual(S.pascalCase("𐐨foo"), "𐐀foo")
     })
 
     it("does not prefix numeric segments with underscores", () => {
@@ -813,6 +814,7 @@ describe("String", () => {
       strictEqual(S.camelCase("hello world"), "helloWorld")
       strictEqual(S.camelCase("hello_world"), "helloWorld")
       strictEqual(S.camelCase("HelloWorld"), "helloWorld")
+      strictEqual(S.camelCase("hello 𐐨foo"), "hello𐐀foo")
     })
 
     it("does not prefix numeric segments with underscores", () => {
@@ -860,11 +862,6 @@ describe("String", () => {
   describe("Unicode case conversion", () => {
     it("preserves accented letters at case boundaries", () => {
       strictEqual(S.camelCase("CaféÜber"), "caféÜber")
-    })
-
-    it("capitalizes astral letters at the start of a word", () => {
-      strictEqual(S.pascalCase("𐐨foo"), "𐐀foo")
-      strictEqual(S.camelCase("hello 𐐨foo"), "hello𐐀foo")
     })
 
     it("preserves caseless letters at number boundaries", () => {
