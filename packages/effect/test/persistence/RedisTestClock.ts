@@ -22,7 +22,8 @@ for _, key in ipairs(KEYS) do
 end
 `
 
-const unsupported = /["'](?:TIME|P?EXPIRE(?:AT)?|P?TTL|PERSIST)["']/
+// Redis command names are case-insensitive, so the guard is too.
+const unsupported = /["'](?:TIME|P?EXPIRE(?:AT)?|P?TTL|PERSIST)["']/i
 
 const onClock = (script: Redis.Script<any>): Redis.Script<any> => {
   const lua = prelude + script.lua
