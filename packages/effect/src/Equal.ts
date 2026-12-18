@@ -140,8 +140,10 @@ export interface Equal extends Hash.Hash {
  * string representation, arrays compare element-by-element (a hole differs
  * from `undefined`), Maps and Sets compare entries order-independently, and
  * plain objects compare enumerable keys recursively. Functions, DOM nodes, DOM
- * ranges, `Headers`, and `FormData` without an `Equal` implementation
- * compare by reference. Circular structures use coinductive equality.
+ * ranges, `Headers`, `FormData`, and iterators (generators, built-in
+ * iterators, and anything else inheriting from `Iterator.prototype` or
+ * `AsyncIterator.prototype`) without an `Equal` implementation compare by
+ * reference. Circular structures use coinductive equality.
  *
  * Custom `Hash` implementations and already-cached structural hashes are
  * checked first as a fast-path rejection. The function also supports dual
@@ -157,6 +159,10 @@ export interface Equal extends Hash.Hash {
  *   elsewhere, such as `Promise`, `Blob`, or classes with `#private`
  *   fields, can compare equal when their contents differ. Implement `Equal`
  *   or use {@link byReference} for them.
+ * - Values from another realm (an iframe or a `node:vm` context) are not
+ *   supported. Built-in types such as Dates, Maps, Sets, and iterators are
+ *   recognised through this realm's constructors and prototypes, so foreign
+ *   ones can compare incorrectly or throw.
  *
  * **Example** (Comparing values)
  *
