@@ -669,16 +669,16 @@ const loadCursor: (
     Effect.mapEager((node) => ({ provider, path, node, toString: cursorToString }))
   )
 
-function loadChildren(cursor: ConfigCursor, keysOrLength: ReadonlyArray<string> | number) {
-  const isArray = typeof keysOrLength === "number"
-  const length = isArray ? keysOrLength : keysOrLength.length
-  const out = isArray ? [] : {}
+function loadChildren(cursor: ConfigCursor, keys?: ReadonlyArray<string>) {
+  const children = keys ?? (cursor.node?._tag === "Array" ? cursor.node : undefined)
+  if (!children) return Effect.void
+  const out = keys ? {} : []
   const loop = (i: number): Effect.Effect<object> => {
-    if (i < length) {
-      const key = isArray ? i : keysOrLength[i]
+    if (i < children.length) {
+      const key = keys ? keys[i] : i
       return Effect.flatMap(loadCursor(cursor.provider, [...cursor.path, key]), (child) => {
         // Keep array positions intact, but omit absent record fields.
-        if (isArray || child.node !== undefined) InternalRecord.assignProperty(out, key, child)
+        if (!keys || child.node !== undefined) InternalRecord.assignProperty(out, key, child)
         return loop(i + 1)
       })
     }
@@ -760,11 +760,7 @@ const toConfigCursorAST = memoize((root: SchemaAST.AST): SchemaAST.AST => {
           }))
       }
       case "Arrays": {
-        return decodeFromCursor(
-          ast.recur(recur),
-          (cursor) =>
-            Effect.suspend(() => cursor.node?._tag === "Array" ? loadChildren(cursor, cursor.node.length) : Effect.void)
-        )
+        return decodeFromCursor(ast.recur(recur), (cursor) => Effect.suspend(() => loadChildren(cursor)))
       }
       case "Union":
         for (const member of ast.types) {

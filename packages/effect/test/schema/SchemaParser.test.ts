@@ -1238,6 +1238,36 @@ describe("SchemaParser", () => {
         deepStrictEqual(first, { a: "first", b: "1", c: "last" })
       }))
 
+    it.effect("resumes a suspended record key before advancing to the next index signature", () =>
+      Effect.gen(function*() {
+        const symbol = Symbol()
+        const keys: Array<string> = []
+        const key = Schema.String.pipe(Schema.decode({
+          decode: SchemaGetter.transformEffect((name) =>
+            Effect.sync(() => {
+              keys.push(name)
+              return name.toUpperCase()
+            })
+          ),
+          encode: SchemaGetter.passthrough()
+        }))
+        const schema = Schema.StructWithRest(Schema.Struct({}), [
+          Schema.Record(key, Schema.Number),
+          Schema.Record(Schema.Symbol, Schema.Boolean)
+        ])
+        const parse = SchemaParser.decodeUnknownEffect(schema)({
+          a: 1,
+          b: 2,
+          get [symbol]() {
+            keys.push("symbol")
+            return true
+          }
+        })
+        deepStrictEqual(yield* parse, { A: 1, B: 2, [symbol]: true })
+        deepStrictEqual(yield* parse, { A: 1, B: 2, [symbol]: true })
+        deepStrictEqual(keys, ["a", "b", "symbol", "a", "b", "symbol"])
+      }))
+
     it.effect("collects record errors before, during and after a suspended value on each run", () =>
       Effect.gen(function*() {
         const transform = SchemaGetter.transformEffect<string, string>(() =>
@@ -1524,6 +1554,23 @@ describe("SchemaParser", () => {
       const decode = SchemaParser.decodeUnknownExit(A)
 
       strictEqual(decode({ _tag: "A", next: { _tag: "B", next: { _tag: "A", next: "end" } } })._tag, "Success")
+    })
+
+    it("handles deeply nested records with checked keys", () => {
+      interface Tree {
+        readonly [key: string]: Tree
+      }
+      const tree: Schema.Codec<Tree> = Schema.Record(Schema.NonEmptyString, Schema.suspend(() => tree))
+      let input: Tree = {}
+      for (let i = 0; i < 650; i++) input = { child: input }
+      for (const parse of [Schema.decodeUnknownExit(tree), Schema.encodeUnknownExit(tree)]) {
+        const result = parse(input)
+        assertTrue(Exit.isSuccess(result))
+        let leaf = result.value
+        for (let i = 0; i < 650; i++) leaf = leaf.child
+        deepStrictEqual(leaf, {})
+      }
+      assertTrue(Schema.is(tree)(input))
     })
 
     it("resumes recursive union alternatives after failed conversions without growing the stack", () => {

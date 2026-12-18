@@ -1,8 +1,7 @@
-import * as Cause from "effect/Cause"
 import * as Schema from "effect/Schema"
-import * as SchemaIssue from "effect/SchemaIssue"
 import * as SchemaParser from "effect/SchemaParser"
 import assert from "node:assert/strict"
+import { assertParserFailure } from "./assertions.ts"
 
 const effectCase = (schema, input, success, failurePath) => () => {
   const run = SchemaParser.decodeUnknownExit(schema)
@@ -10,15 +9,11 @@ const effectCase = (schema, input, success, failurePath) => () => {
   return {
     run: () => run(input),
     validate: (result) => {
-      assert.equal(result._tag, success ? "Success" : "Failure")
       if (success) {
+        assert.equal(result._tag, "Success")
         assert.deepEqual(result.value, expected)
       } else {
-        const issue = Cause.squash(result.cause)
-        assert(SchemaIssue.isIssue(issue))
-        if (failurePath) {
-          assert.deepEqual(SchemaIssue.makeFormatterStandardSchemaV1()(issue).issues[0].path, failurePath)
-        }
+        assertParserFailure(result, failurePath)
       }
     }
   }

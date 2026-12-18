@@ -1,8 +1,7 @@
-import * as Cause from "effect/Cause"
 import * as Schema from "effect/Schema"
-import * as SchemaIssue from "effect/SchemaIssue"
 import * as SchemaParser from "effect/SchemaParser"
 import assert from "node:assert/strict"
+import { assertParserFailure } from "./assertions.ts"
 
 const makeOrder = () =>
   Schema.Struct({
@@ -17,7 +16,7 @@ const makeOrder = () =>
     }))
   })
 
-const input = (encode, invalid) => ({
+const input = (price, validity = "valid") => ({
   id: "order-1",
   customer: { name: "Ada", email: "ada@example.com" },
   metadata: { currency: "EUR", locale: "it", channel: "web" },
@@ -25,40 +24,38 @@ const input = (encode, invalid) => ({
     sku: `item-${index}`,
     quantity: index + 1,
     ...(index % 2 ? { note: "gift" } : {}),
-    price: invalid && index === 5 ? null : encode ? 12.5 : "12.5"
+    price: validity === "invalid" && index === 5 ? null : price
   }))
 })
 
-const orderCase = (encode, invalid) => () => {
+const orderCase = (operation, validity) => () => {
   const order = makeOrder()
+  const encode = operation === "encode"
   const run = encode ? SchemaParser.encodeUnknownExit(order) : SchemaParser.decodeUnknownExit(order)
-  const value = input(encode, invalid)
-  const expected = input(!encode, false)
+  const value = input(encode ? 12.5 : "12.5", validity)
+  const expected = input(encode ? "12.5" : 12.5)
   return {
     run: () => run(value),
     validate: (result) => {
-      assert.equal(result._tag, invalid ? "Failure" : "Success")
-      if (invalid) {
-        const issue = Cause.squash(result.cause)
-        assert(SchemaIssue.isIssue(issue))
-        const error = SchemaIssue.makeFormatterStandardSchemaV1()(issue)
-        assert.deepEqual(error.issues[0].path, ["items", 5, "price"])
+      if (validity === "invalid") {
+        assertParserFailure(result, ["items", 5, "price"])
       } else {
+        assert.equal(result._tag, "Success")
         assert.deepEqual(result.value, expected)
       }
     }
   }
 }
 
-export const decodeValid = orderCase(false, false)
-export const decodeInvalid = orderCase(false, true)
-export const encodeValid = orderCase(true, false)
-export const encodeInvalid = orderCase(true, true)
+export const decodeValid = orderCase("decode", "valid")
+export const decodeInvalid = orderCase("decode", "invalid")
+export const encodeValid = orderCase("encode", "valid")
+export const encodeInvalid = orderCase("encode", "invalid")
 
 export const isValid = () => {
   const is = Schema.is(makeOrder())
-  const value = input(true, false)
-  const invalid = input(true, true)
+  const value = input(12.5)
+  const invalid = input(12.5, "invalid")
   return {
     run: () => is(value),
     validate: (result) => {

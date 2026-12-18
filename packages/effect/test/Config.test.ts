@@ -2006,6 +2006,28 @@ Expected "Infinity" | "-Infinity" | "NaN"
       })
 
       describe("Arrays", () => {
+        it.effect("rechecks the provider's array length between reads", () =>
+          Effect.gen(function*() {
+            const entries = ["a"]
+            const provider = ConfigProvider.make((path) => {
+              const index = path[0]
+              if (typeof index !== "number") {
+                return Effect.succeed({
+                  _tag: "Array" as const,
+                  get length() {
+                    return entries.length
+                  },
+                  value: undefined
+                })
+              }
+              if (index === 0) entries.push("b", "c")
+              if (index === 1) entries.pop()
+              return Effect.succeed(ConfigProvider.makeValue(entries[index]))
+            })
+
+            assert.deepStrictEqual(yield* Config.schema(Schema.Array(Schema.String)).parse(provider), ["a", "b"])
+          }))
+
         it.effect("preserves missing array positions as undefined values", () =>
           Effect.gen(function*() {
             const provider = ConfigProvider.make((path) => {

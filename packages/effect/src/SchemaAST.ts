@@ -3001,7 +3001,7 @@ export const Objects: new(
       const finishIndex = (
         s: ObjectParserState,
         key: PropertyKey,
-        k2: PropertyKey | typeof InternalParser.missing,
+        outputKey: PropertyKey | typeof InternalParser.missing,
         inputValue: unknown,
         exitValue: Exit.Exit<unknown, SchemaIssue.Issue>
       ): Exit.Exit<void, SchemaIssue.Issue> | undefined => {
@@ -3011,41 +3011,42 @@ export const Objects: new(
         const value = InternalParser.isSameExit(exitValue)
           ? inputValue
           : (exitValue as InternalParser.Success<unknown, SchemaIssue.Issue>)[InternalParser.args]
-        if (s.mode !== false && k2 !== InternalParser.missing && value !== InternalParser.missing) {
-          if (hasProperties && (expectedKeys.has(key) || expectedKeys.has(normalizeKey(k2)))) return
-          InternalRecord.assignProperty(s.out, k2, value)
+        if (s.mode !== false && outputKey !== InternalParser.missing && value !== InternalParser.missing) {
+          if (hasProperties && (expectedKeys.has(key) || expectedKeys.has(normalizeKey(outputKey)))) return
+          InternalRecord.assignProperty(s.out, outputKey, value)
         }
       }
-      const parseValue = (
+      // Keep the delayed callback out of the per-key synchronous path.
+      const resumeValue = (
         s: ObjectParserState,
         key: PropertyKey,
-        index: Index,
-        k2: PropertyKey | typeof InternalParser.missing = key
-      ): Effect.Effect<void, SchemaIssue.Issue, any> => {
-        const inputValue = s.input[key]
-        const result = index.parserValue(inputValue, s.options, s.mode)
-        return effectIsExit(result)
-          ? finishIndex(s, key, k2, inputValue, result) ?? Exit.void
-          : Effect.flatMap(Effect.exit(result), (exit) => finishIndex(s, key, k2, inputValue, exit) ?? Exit.void)
-      }
+        outputKey: PropertyKey | typeof InternalParser.missing,
+        inputValue: unknown,
+        result: Effect.Effect<unknown, SchemaIssue.Issue, any>
+      ) => Effect.flatMap(Effect.exit(result), (exit) => finishIndex(s, key, outputKey, inputValue, exit) ?? Exit.void)
       const parseIndex = (
         s: ObjectParserState,
         key: PropertyKey,
         index: Index,
-        parsedKey = index.parserKey(key, s.options)
+        parsedKey?: Effect.Effect<unknown, SchemaIssue.Issue, any>
       ): Effect.Effect<void, SchemaIssue.Issue, any> => {
-        if (!effectIsExit(parsedKey)) {
-          return Effect.flatMap(Effect.exit(parsedKey), (exit) => parseIndex(s, key, index, exit))
+        let outputKey: PropertyKey | typeof InternalParser.missing = key
+        if (index.is.parameter !== string) {
+          parsedKey ??= index.parserKey(key, s.options)
+          if (!effectIsExit(parsedKey)) {
+            return Effect.flatMap(Effect.exit(parsedKey), parseIndex.bind(null, s, key, index))
+          }
+          if (parsedKey._tag === "Failure") return wrapPropertyKeyIssue(s, key, parsedKey) ?? Exit.void
+          if (!InternalParser.isSameExit(parsedKey)) {
+            outputKey = (parsedKey as InternalParser.Success<PropertyKey, SchemaIssue.Issue>)[InternalParser.args]
+          }
         }
-        if (parsedKey._tag === "Failure") {
-          return wrapPropertyKeyIssue(s, key, parsedKey) ?? Exit.void
-        }
-        const k2 = InternalParser.isSameExit(parsedKey)
-          ? key
-          : (parsedKey as InternalParser.Success<PropertyKey, SchemaIssue.Issue>)[InternalParser.args]
-        return parseValue(s, key, index, k2)
+        const inputValue = s.input[key]
+        const result = index.parserValue(inputValue, s.options, s.mode)
+        return effectIsExit(result)
+          ? finishIndex(s, key, outputKey, inputValue, result) ?? Exit.void
+          : resumeValue(s, key, outputKey, inputValue, result)
       }
-      const indexParser = (index: Index) => index.is.parameter === string ? parseValue : parseIndex
       type State = ObjectParserState & {
         indexKeys?: ReadonlyArray<ReadonlyArray<PropertyKey>> | undefined
       }
@@ -3059,25 +3060,35 @@ export const Objects: new(
       })
       const keysFor = (s: State, index: Index, i: number) =>
         s.indexKeys?.[i] ?? getIndexSignatureKeys(s.input, index.is.parameter, s.options)
-      const stopOnFailure = (_s: unknown, _item: unknown, exit: Exit.Exit<void, SchemaIssue.Issue>) =>
-        exit._tag === "Failure" ? exit : undefined
-      const parseKeys = iterateEager<{ state: State; index: Index }, PropertyKey>()({
-        onItem: ({ state, index }, key) => indexParser(index)(state, key, index),
-        step: stopOnFailure
-      })
-      // Enumerate each index only after the previous one completes.
-      const sequential = iterateEager<State, Index>()({
-        onItem: (state, index, i) => parseKeys({ state, index }, keysFor(state, index, i)) ?? Exit.void,
-        step: stopOnFailure
-      })
       const concurrent = iterateConcurrent<State, readonly [PropertyKey, Index]>()({
-        onItem: (s, [key, index]) => indexParser(index)(s, key, index),
-        step: stopOnFailure
+        onItem: (s, [key, index]) => parseIndex(s, key, index),
+        step: (_s, _item, exit) => exit._tag === "Failure" ? exit : undefined
       })
-      const parseIndexes = (s: State, concurrency: number) => {
+      // Nested iterator callbacks consume extra stack at every level of a recursive record.
+      // Resume on the same keys after a pause. Enumerate the next index only when reached.
+      const parseIndexes = (
+        s: State,
+        concurrency: number,
+        i = 0,
+        keys?: ReadonlyArray<PropertyKey>,
+        j = 0
+      ): Effect.Effect<void, SchemaIssue.Issue, any> | undefined => {
         if (!indexes) return
         if (concurrency === 1) {
-          return stringRecord ? parseValues(s, keysFor(s, indexes[0], 0)) : sequential(s, indexes)
+          if (stringRecord) return parseValues(s, keysFor(s, indexes[0], 0))
+          for (; i < indexCount; i++) {
+            const index = indexes[i]
+            keys ??= keysFor(s, index, i)
+            for (; j < keys.length; j++) {
+              const result = parseIndex(s, keys[j], index)
+              if (result !== Exit.void) {
+                return Effect.flatMapEager(result, () => parseIndexes(s, 1, i, keys, j + 1) ?? Exit.void)
+              }
+            }
+            keys = undefined
+            j = 0
+          }
+          return
         }
         const pairs: Array<readonly [PropertyKey, Index]> = []
         for (let i = 0; i < indexCount; i++) {
