@@ -76,9 +76,9 @@ export const wrapEncoding = (
   effect: Effect.Effect<unknown, SchemaIssue.Issue, unknown>,
   mode?: InternalParser.Mode
 ): Effect.Effect<unknown, SchemaIssue.Issue, unknown> =>
-  // Only a terminal synchronous failure can skip suspension. Unions and replayable effects
-  // must let the runtime resume subsequent alternatives after the current stack unwinds.
-  (mode ? Effect.mapErrorEager : Effect.mapError)(
+  // Only synchronous codecs supply an eager mapper. Unions and replayable effects
+  // must resume after the current stack unwinds.
+  (mode || Effect.mapError)(
     effect,
     (issue) => new SchemaIssue.Encoding(ast, issue, input, options)
   )

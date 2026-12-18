@@ -2454,7 +2454,7 @@ export const Arrays: new(
       if (state.issues) {
         return Effect.fail(new SchemaIssue.Composite(ast, state.issues, input, options))
       }
-      return state.mode === "is" ? Exit.void : InternalParser.succeed(state.output)
+      return state.mode === false ? Exit.void : InternalParser.succeed(state.output)
     }
 
     const parse = (
@@ -2471,10 +2471,10 @@ export const Arrays: new(
       if (refinement !== undefined) {
         // Leading items the refinement accepts are copied without a parser call
         while (start < len && refinement(item = input[start])) {
-          if (mode !== "is") output[start] = item
+          if (mode !== false) output[start] = item
           start++
         }
-        if (start === len) return mode === "is" ? Exit.void : InternalParser.succeed(output)
+        if (start === len) return mode === false ? Exit.void : InternalParser.succeed(output)
       }
       const state: ArrayParserState = {
         ast,
@@ -2573,7 +2573,7 @@ export function stepArray(
     ? item
     : (exit as InternalParser.Success<unknown, SchemaIssue.Issue>)[InternalParser.args]
   if (value !== InternalParser.missing) {
-    if (s.mode !== "is") s.output[i] = value
+    if (s.mode !== false) s.output[i] = value
   } else {
     const p = s.getParser(s.tailThreshold, i)
     if (isOptional(p.ast)) return
@@ -2633,7 +2633,7 @@ const wrapPropertyKeyIssue = (
       )
     )
   }
-  return s.mode === "is" ? exit : addIssue(s, key, issue)
+  return s.mode === false ? exit : addIssue(s, key, issue)
 }
 
 // Accumulate errors or stop at the first one, preserving the field or array index.
@@ -2642,7 +2642,7 @@ const addIssue = (
   key: PropertyKey,
   cause: SchemaIssue.Issue
 ): Exit.Exit<never, SchemaIssue.Issue> | undefined => {
-  if (s.mode === "is") return Exit.fail(cause)
+  if (s.mode === false) return Exit.fail(cause)
   const issue = new SchemaIssue.Pointer([key], cause)
   if (s.options.errors !== "all") {
     return Exit.fail(new SchemaIssue.Composite(s.ast, [issue], s.input, s.options))
@@ -3001,7 +3001,7 @@ export const Objects: new(
         const value = InternalParser.isSameExit(exitValue)
           ? inputValue
           : (exitValue as InternalParser.Success<unknown, SchemaIssue.Issue>)[InternalParser.args]
-        if (s.mode !== "is" && k2 !== InternalParser.missing && value !== InternalParser.missing) {
+        if (s.mode !== false && k2 !== InternalParser.missing && value !== InternalParser.missing) {
           if (hasProperties && (expectedKeys.has(key) || expectedKeys.has(normalizeKey(k2)))) return
           InternalRecord.assignProperty(s.out, k2, value)
         }
@@ -3079,7 +3079,7 @@ export const Objects: new(
       const finish = (s: ObjectParserState) =>
         s.issues
           ? Effect.fail(new SchemaIssue.Composite(ast, s.issues, s.input, s.options))
-          : s.mode === "is"
+          : s.mode === false
           ? Exit.void
           : InternalParser.succeed(s.out)
       const parse: SchemaParser.Parser = (input, options, mode) => {
@@ -3113,7 +3113,7 @@ export const Objects: new(
               const value = input[key]
               if (value === InternalParser.missing) continue
               if (recordRefinement(value)) {
-                if (mode !== "is") InternalRecord.assignProperty(state.out, key, value)
+                if (mode !== false) InternalRecord.assignProperty(state.out, key, value)
               } else {
                 const failure = invalidProperty(state, key, value, indexes![0].is.type)
                 if (failure) return failure
@@ -3171,7 +3171,7 @@ export const Objects: new(
       const props = compileMembers()
       const record = input
       // Only a failure or a suspended field needs the full traversal state.
-      const out: Record<PropertyKey, unknown> | undefined = mode === "is" ? undefined : {}
+      const out: Record<PropertyKey, unknown> | undefined = mode === false ? undefined : {}
       try {
         for (let index = 0; index < props.length; index++) {
           const property = props[index]
@@ -3180,7 +3180,8 @@ export const Objects: new(
           // A conversion or suspended schema can supply a missing value. The ordinary
           // interpreter can skip other absent optional fields unless a prior key wrote them.
           if (
-            !hasKey && mode && isOptional(property.type) && !property.type.encoding && !isSuspend(property.type) &&
+            !hasKey && mode !== undefined && isOptional(property.type) && !property.type.encoding &&
+            !isSuspend(property.type) &&
             (!out || !(name in out))
           ) {
             continue

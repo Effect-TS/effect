@@ -153,7 +153,7 @@ export function makeIs<T>(ast: SchemaAST.AST): <I>(input: I) => input is I & T {
       }
     }
   }
-  const parse = run<T, never>(ast, "is", entry?.parser)
+  const parse = run<T, never>(ast, false, entry?.parser)
   return <I>(input: I): input is I & T => {
     const exit = Effect.runSyncExit(parse(input))
     if (Exit.isSuccess(exit)) return true
@@ -165,13 +165,8 @@ export function makeIs<T>(ast: SchemaAST.AST): <I>(input: I) => input is I & T {
 /** @internal */
 export function _is<T>(ast: SchemaAST.AST) {
   const typeAST = SchemaAST.toType(ast)
-  let guard: <I>(input: I) => input is I & T = <I>(input: I): input is I & T => {
-    guard = makeIs<T>(typeAST)
-    return guard(input)
-  }
-  return <I>(input: I): input is I & T => {
-    return guard(input)
-  }
+  let guard: (<I>(input: I) => input is I & T) | undefined
+  return <I>(input: I): input is I & T => (guard ??= makeIs<T>(typeAST))(input)
 }
 
 /** @internal */
@@ -963,7 +958,7 @@ const getValue = (value: unknown): Effect.Effect<any, SchemaIssue.Issue> => {
 export function run<T, R>(ast: SchemaAST.AST, mode?: InternalParser.Mode, parser?: Parser) {
   return (input: unknown, options?: SchemaAST.ParseOptions): Effect.Effect<T, SchemaIssue.Issue, R> => {
     parser ??= CompilerRegistry.resolve(ast).parser
-    const result = mode && options === undefined && !CompilerRegistry.compilerAdaptersEnabled
+    const result = mode !== undefined && options === undefined && !CompilerRegistry.compilerAdaptersEnabled
       ? parser(input, SchemaAST.defaultParseOptions, mode)
       : parser(input, options ?? SchemaAST.defaultParseOptions)
     return parserResult<T, R>(result, input)
@@ -1003,7 +998,7 @@ function asPromise<T, E>(
 }
 
 function syncParser<T>(ast: SchemaAST.AST, options?: SchemaAST.ParseOptions) {
-  return withParseOptions(run<T, never>(ast, "sync"), options)
+  return withParseOptions(run<T, never>(ast, Effect.mapErrorEager), options)
 }
 
 function makeExit<T>(ast: SchemaAST.AST, options?: SchemaAST.ParseOptions) {
