@@ -185,11 +185,13 @@ it.effect("generates redacted secrets with the required length and metadata", ()
 it.effect("matches jose thumbprints for every key type and input form", () =>
   Effect.gen(function*() {
     const ed25519 = yield* Jwk.generateKeyPair({ algorithm: "EdDSA" })
+    const mlDsa = yield* Jwk.generateKeyPair({ algorithm: "ML-DSA-44" })
     for (
       const [publicJwk, privateJwk] of [
         [rs256PublicJwk, Redacted.make(rfc7515.rs256.jwk)],
         [es256PublicJwk, Redacted.make(rfc7515.es256.jwk)],
-        [ed25519.publicKey, ed25519.privateKey]
+        [ed25519.publicKey, ed25519.privateKey],
+        [mlDsa.publicKey, mlDsa.privateKey]
       ] as const
     ) {
       const expected = yield* Effect.promise(() => jose.calculateJwkThumbprint(publicJwk as unknown as jose.JWK))

@@ -114,7 +114,10 @@ it.effect("interoperates with jose for every supported algorithm and carries the
         "ES256",
         "ES384",
         "ES512",
-        "EdDSA"
+        "EdDSA",
+        "ML-DSA-44",
+        "ML-DSA-65",
+        "ML-DSA-87"
       ] as const
     ) {
       let signingKey: Jwk.SigningKey
