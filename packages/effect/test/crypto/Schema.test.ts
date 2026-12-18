@@ -183,6 +183,11 @@ describe("Schema crypto keys", () => {
       const secretKey = yield* Schema.decodeEffect(secretSchema)({ kty: "oct", k })
       assert.deepStrictEqual(yield* Schema.encodeEffect(secretSchema)(secretKey), { kty: "oct", k })
 
+      const mlDsa = Schema.SignaturePrivateKeyFromFormat(KeyFormat.jwk, Signature.mlDsa44, { allowEncode: true })
+      const seed = new Uint8Array(32).fill(4)
+      const jwk = yield* Schema.encodeEffect(mlDsa)(yield* Signature.privateKey(Signature.mlDsa44, seed))
+      assert.deepStrictEqual(yield* Signature.toBytes(yield* Schema.decodeEffect(mlDsa)(jwk)), seed)
+
       const invalid = yield* Effect.exit(Schema.decodeEffect(publicSchema)("not a key"))
       const issue = failure(invalid)
       assert.strictEqual(issue._tag, "InvalidValue")
