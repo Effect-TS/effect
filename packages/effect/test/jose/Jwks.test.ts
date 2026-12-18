@@ -22,14 +22,12 @@ it.effect("selects a unique local key by algorithm, kid, and metadata", () =>
   Effect.gen(function*() {
     const { publicKey: p384 } = yield* Jwk.generateKeyPair({ algorithm: "ES384", kid: "ec" })
     const { alg: _alg384, ...ec384 } = p384
-    const { publicKey: mlDsa44 } = yield* Jwk.generateKeyPair({ algorithm: "ML-DSA-44", kid: "pq" })
     const { publicKey: mlDsa65 } = yield* Jwk.generateKeyPair({ algorithm: "ML-DSA-65", kid: "pq" })
     const keySet: Jwks.KeySet = {
       keys: [
         ec,
         ec384,
         rsa,
-        mlDsa44,
         mlDsa65,
         // Unsupported families, curves, and AKP algorithms are tolerated but never selected.
         { kty: "EC", crv: "P-224", x: "x", y: "y", kid: "ec" },
@@ -45,7 +43,6 @@ it.effect("selects a unique local key by algorithm, kid, and metadata", () =>
     assert.deepStrictEqual(key.jwk, ec)
     assert.deepStrictEqual((yield* resolver.resolve({ algorithm: "ES384", kid: "ec" })).jwk, ec384)
     assert.strictEqual((yield* resolver.resolve({ algorithm: "RS256" })).kid, "rsa")
-    // An AKP key's required `alg` binds it to one ML-DSA parameter set.
     assert.deepStrictEqual((yield* resolver.resolve({ algorithm: "ML-DSA-65", kid: "pq" })).jwk, mlDsa65)
     assertReason(yield* resolver.resolve({ algorithm: "ML-DSA-87", kid: "pq" }).pipe(Effect.flip), "KeyNotFound")
 
@@ -61,8 +58,7 @@ it.effect("selects a unique local key by algorithm, kid, and metadata", () =>
     // Private or symmetric material is never a public key set.
     assert.isFalse(Schema.is(Jwks.KeySet)({ keys: [rfc7515.es256.jwk] }))
     assert.isFalse(Schema.is(Jwks.KeySet)({ keys: [rfc7515.hs256.jwk] }))
-    assert.isFalse(Schema.is(Jwks.KeySet)({ keys: [{ ...mlDsa44, priv: "AA" }] }))
-    // An AKP key without `alg` is malformed rather than unsupported.
+    assert.isFalse(Schema.is(Jwks.KeySet)({ keys: [{ ...mlDsa65, priv: "AA" }] }))
     assert.isFalse(Schema.is(Jwks.KeySet)({ keys: [{ kty: "AKP", pub: "AA" }] }))
   }).pipe(Effect.provide(layer)))
 

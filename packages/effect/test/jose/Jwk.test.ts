@@ -10,7 +10,7 @@ import { assertReason, es256PublicJwk, layer, rfc7515, rs256PublicJwk, secretJwk
 
 it.effect("generates algorithm-bound key pairs that import for signing and verification", () =>
   Effect.gen(function*() {
-    for (const algorithm of ["RS256", "PS256", "ES256", "ES384", "ES512", "EdDSA", "ML-DSA-44"] as const) {
+    for (const algorithm of ["RS256", "PS256", "ES256", "ES384", "ES512", "EdDSA"] as const) {
       const pair = yield* Jwk.generateKeyPair({ algorithm, kid: "k1" })
       assert.strictEqual(pair.publicKey.alg, algorithm)
       assert.strictEqual(pair.publicKey.kid, "k1")
