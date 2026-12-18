@@ -172,14 +172,25 @@ describe("KeyFormat", () => {
         "decodePrivate"
       )
 
-      assertReason(yield* Effect.flip(KeyFormat.encode(KeyFormat.jwk, privateKey)), "Unsupported", "encode")
-      assertReason(
-        yield* Effect.flip(
-          KeyFormat.decodePublic(KeyFormat.jwk, Signature.mlDsa44, { kty: "AKP", alg: "ML-DSA-44", pub: "" } as never)
-        ),
-        "Unsupported",
-        "decodePublic"
-      )
+      const pub = Base64Url.encode(yield* Signature.toBytes(publicKey))
+      const publicJwk = { kty: "AKP", alg: "ML-DSA-44", pub }
+      const privateJwk = { ...publicJwk, priv: Base64Url.encode(mlDsa44Seed) }
+      assert.deepStrictEqual(yield* KeyFormat.encode(KeyFormat.jwk, publicKey), publicJwk)
+      assert.deepStrictEqual(yield* KeyFormat.encode(KeyFormat.jwk, privateKey), privateJwk)
+      for (const jwk of [{ kty: "AKP", pub }, { ...publicJwk, alg: "ML-DSA-65" }, privateJwk]) {
+        assertReason(
+          yield* Effect.flip(KeyFormat.decodePublic(KeyFormat.jwk, Signature.mlDsa44, jwk)),
+          "InvalidKey",
+          "decodePublic"
+        )
+      }
+      for (const jwk of [publicJwk, { ...privateJwk, priv: Base64Url.encode(new Uint8Array(32)) }]) {
+        assertReason(
+          yield* Effect.flip(KeyFormat.decodePrivate(KeyFormat.jwk, Signature.mlDsa44, jwk)),
+          "InvalidKey",
+          "decodePrivate"
+        )
+      }
     }).pipe(Effect.provide(Signature.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto)))))
 
   it.effect("rejects malformed DER and keys for another algorithm", () =>
