@@ -8,14 +8,15 @@
  * writable connections use `BEGIN IMMEDIATE` to avoid read-to-write lock
  * upgrades, which serializes them behind other writers even when they only
  * read. Clients opened with `readonly: true` are unaffected. Busy waits block
- * the Node.js event loop because `node:sqlite` is synchronous. Database backup
- * and extension loading are supported; streaming queries and `updateValues`
- * are not.
+ * the Node.js event loop because `node:sqlite` is synchronous. Database backup,
+ * extension loading, and streaming queries are supported; `updateValues` is
+ * not. A streaming query holds the connection until the stream ends.
  *
  * @stability unstable
  * @since 4.0.0
  */
 import * as Cache from "effect/Cache"
+import * as Cause from "effect/Cause"
 import * as Clock from "effect/Clock"
 import * as Config from "effect/Config"
 import * as Context from "effect/Context"
@@ -309,8 +310,30 @@ export const make = (
           const effect = Effect.flatMap(prepare(sql), (statement) => runStatement(statement, params ?? [], false))
           return transformRows ? Effect.map(effect, transformRows) : effect
         },
-        executeStream(_sql, _params) {
-          return Stream.die("executeStream not implemented")
+        executeStream(sql, params, transformRows) {
+          // Prepare a new statement: another query running a cached statement
+          // would invalidate this iterator.
+          return Effect.withFiber((fiber) => {
+            const useSafeIntegers = Context.get(fiber.context, Client.SafeIntegers)
+            return Effect.acquireRelease(
+              Effect.map(prepare(sql), (statement) => {
+                statement.setReadBigInts(useSafeIntegers)
+                return statement.iterate(...(params as Array<any>))
+              }),
+              (iterator) => Effect.sync(() => iterator.return?.())
+            )
+          }).pipe(
+            Effect.map((iterator) => Stream.fromIteratorSucceed(iterator, 128)),
+            Stream.unwrap,
+            Stream.catchCauseFilter(
+              Cause.findDefect,
+              (defect) =>
+                Stream.fail(new SqlError({ reason: classifyError(defect, "Failed to execute statement", "stream") }))
+            ),
+            transformRows
+              ? Stream.mapArray((chunk) => transformRows(chunk) as any)
+              : identity
+          )
         },
         backup(destination) {
           return Effect.suspend(() => {

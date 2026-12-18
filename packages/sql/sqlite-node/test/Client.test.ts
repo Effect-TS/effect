@@ -1,7 +1,7 @@
 import { NodeFileSystem } from "@effect/platform-node"
 import { SqliteClient } from "@effect/sql-sqlite-node"
 import { assert, describe, it } from "@effect/vitest"
-import { Cause, Deferred, Duration, Effect, Exit, Fiber, FileSystem, Option, References } from "effect"
+import { Cause, Deferred, Duration, Effect, Exit, Fiber, FileSystem, Option, References, Stream } from "effect"
 import { Reactivity } from "effect/reactivity"
 import { ConnectionError, SqlError } from "effect/sql/SqlError"
 import { TestClock } from "effect/testing"
@@ -24,6 +24,12 @@ const makeClients = Effect.gen(function*() {
     contender: yield* SqliteClient.make({ filename })
   }
 }).pipe(Effect.provide([NodeFileSystem.layer, Reactivity.layer]))
+
+const createTableLargerThanOneStreamChunk = (sql: SqliteClient.SqliteClient) =>
+  Effect.andThen(
+    sql`CREATE TABLE test (id INTEGER PRIMARY KEY)`,
+    sql`INSERT INTO test (id) SELECT value FROM (WITH RECURSIVE n(value) AS (SELECT 1 UNION ALL SELECT value + 1 FROM n WHERE value < 300) SELECT value FROM n)`
+  )
 
 const makeLockedDatabase = Effect.gen(function*() {
   const fs = yield* FileSystem.FileSystem
@@ -158,6 +164,58 @@ describe("Client", { concurrent: false }, () => {
         { id: 2, name: "world" }
       ])
     }))
+
+  it.effect("streams rows", () =>
+    Effect.gen(function*() {
+      const sql = yield* SqliteClient.make({
+        filename: ":memory:",
+        transformResultNames: (name) => name === "first_name" ? "firstName" : name
+      }).pipe(Effect.provide(Reactivity.layer))
+      yield* sql`CREATE TABLE test (id INTEGER PRIMARY KEY, first_name TEXT)`
+      yield* sql`INSERT INTO test (first_name) VALUES ('a'), ('b'), ('c')`
+
+      const rows = yield* sql`SELECT * FROM test WHERE id > ${1}`.stream.pipe(Stream.runCollect)
+      assert.deepStrictEqual(rows, [{ id: 2, firstName: "b" }, { id: 3, firstName: "c" }])
+    }))
+
+  it.effect("fails a stream with a SqlError", () =>
+    Effect.gen(function*() {
+      const sql = yield* makeClient
+      yield* sql`CREATE TABLE test (id INTEGER PRIMARY KEY)`
+      yield* sql`INSERT INTO test (id) VALUES (1), (2), (3)`
+      const overflowOnThirdRow =
+        sql`SELECT CASE WHEN id = 3 THEN abs(-9223372036854775807 - 1) ELSE id END AS id FROM test`
+      const error = yield* Effect.flip(overflowOnThirdRow.stream.pipe(Stream.runCollect))
+      assert.strictEqual(error._tag, "SqlError")
+    }))
+
+  it.effect("runs the same query while a stream is open", () =>
+    Effect.gen(function*() {
+      const sql = yield* makeClient
+      yield* createTableLargerThanOneStreamChunk(sql)
+      const select = sql`SELECT id FROM test`
+
+      const rows = yield* select.stream.pipe(
+        Stream.mapEffect((row) => Effect.as(select, row)),
+        Stream.runCollect,
+        sql.withTransaction
+      )
+      assert.lengthOf(rows, 300)
+    }))
+
+  it.effect("releases the read lock when a stream stops early", () =>
+    Effect.gen(function*() {
+      const fs = yield* FileSystem.FileSystem
+      const dir = yield* fs.makeTempDirectoryScoped()
+      const filename = dir + "/test.db"
+      const client = yield* SqliteClient.make({ filename, disableWAL: true })
+      const contender = yield* SqliteClient.make({ filename, disableWAL: true, busyTimeout: 0 })
+      yield* createTableLargerThanOneStreamChunk(client)
+
+      const rows = yield* client`SELECT id FROM test`.stream.pipe(Stream.take(1), Stream.runCollect)
+      assert.deepStrictEqual(rows, [{ id: 1 }])
+      yield* contender`INSERT INTO test (id) VALUES (301)`
+    }).pipe(Effect.provide([NodeFileSystem.layer, Reactivity.layer])))
 
   for (const mode of ["unprepared", "valuesUnprepared"] as const) {
     it.effect(`captures ${mode} preparation errors`, () =>
