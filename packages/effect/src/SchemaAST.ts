@@ -2497,7 +2497,9 @@ export const Arrays: new(
       const eff = concurrency === 1
         ? parseArray(state, input, start, end)
         : parseArrayConcurrent(state, input, { concurrency, end })
-      return completeTraversal(state, eff, finish, parse)
+      // Routing synchronous results through completeTraversal slows arrays of small structs.
+      if (!eff || effectIsExit(eff)) return eff?._tag === "Failure" ? eff : finish(state)
+      return resumeTraversal(state, eff, finish, parse)
     }
 
     return (input, options, mode) => {
@@ -2601,7 +2603,16 @@ function completeTraversal<S extends { readonly input: unknown; readonly options
 ) {
   if (!pending) return finish(state)
   if (effectIsExit(pending)) return pending._tag === "Failure" ? pending : finish(state)
-  // Only the first execution owns the partially filled output. Later runs start fresh.
+  return resumeTraversal(state, pending, finish, restart)
+}
+
+function resumeTraversal<S extends { readonly input: unknown; readonly options: ParseOptions }>(
+  state: S,
+  pending: Effect.Effect<void, SchemaIssue.Issue, any>,
+  finish: (state: S) => Effect.Effect<unknown, SchemaIssue.Issue, any>,
+  restart: (input: S["input"], options: ParseOptions) => Effect.Effect<unknown, SchemaIssue.Issue, any>
+) {
+  // Only the first execution owns the traversal state. Later runs start fresh.
   let first = true
   return Effect.suspend(() => {
     if (!first) return restart(state.input, state.options)
@@ -3973,28 +3984,14 @@ function parseUnionCandidates(
     options
   }
   const eff = parseUnion(state, candidates)
-  if (!eff) {
-    if (state.out) return state.out
-    return Effect.fail(new SchemaIssue.AnyOf(ast, state.issues ?? [], input, options))
-  }
-  if (effectIsExit(eff)) return resumeUnion(eff, state)
-  // Reparse on later runs to avoid reusing mutable traversal state.
-  let first = true
-  return Effect.suspend(() => {
-    if (!first) return parseUnionCandidates(ast, parser, candidates, input, options)
-    first = false
-    return resumeUnion(eff, state)
-  })
+  if (!eff) return state.out ?? finishUnion(state)
+  // Bind only after the synchronous path so it doesn't capture the parser's arguments.
+  return completeTraversal(state, eff, finishUnion, parseUnionCandidates.bind(null, ast, parser, candidates))
 }
 
-function resumeUnion(
-  eff: Effect.Effect<void, SchemaIssue.Issue, any>,
-  state: UnionParserState
-): Effect.Effect<unknown, SchemaIssue.Issue, any> {
-  return Effect.flatMapEager(eff, (_) => {
-    if (state.out) return InternalParser.isSameExit(state.out) ? Effect.succeed(state.input) : state.out
-    return Effect.fail(new SchemaIssue.AnyOf(state.ast, state.issues ?? [], state.input, state.options))
-  })
+function finishUnion(state: UnionParserState): Effect.Effect<unknown, SchemaIssue.Issue, any> {
+  if (state.out) return InternalParser.isSameExit(state.out) ? Effect.succeed(state.input) : state.out
+  return Effect.fail(new SchemaIssue.AnyOf(state.ast, state.issues ?? [], state.input, state.options))
 }
 
 const parseUnion = iterateEager<UnionParserState, number>()({
