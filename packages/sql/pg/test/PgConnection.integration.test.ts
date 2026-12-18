@@ -504,6 +504,18 @@ it.layer(PgContainer.layer, { timeout: "30 seconds" })("PgConnection", (it) => {
       assert.deepStrictEqual((yield* connection.query("SELECT $1::int4 AS n", [8])).rows, [{ n: 8 }])
     }))
 
+  it.effect("reports the transaction status from the latest ReadyForQuery", () =>
+    Effect.gen(function*() {
+      const connection = yield* makeConnection()
+      assert.strictEqual(connection.transactionStatus, "I")
+      yield* connection.query("BEGIN")
+      assert.strictEqual(connection.transactionStatus, "T")
+      yield* Effect.flip(connection.query("SELECT 1/0"))
+      assert.strictEqual(connection.transactionStatus, "E")
+      yield* connection.query("ROLLBACK")
+      assert.strictEqual(connection.transactionStatus, "I")
+    }))
+
   it.effect("preserves a stale-plan error in a transaction and reparses after rollback", () =>
     Effect.gen(function*() {
       const connection = yield* makeConnection()
