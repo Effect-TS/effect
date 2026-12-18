@@ -2497,8 +2497,7 @@ export const Arrays: new(
       const eff = concurrency === 1
         ? parseArray(state, input, start, end)
         : parseArrayConcurrent(state, input, { concurrency, end })
-      if (!eff) return finish(state)
-      return resumeTraversal(state, eff, finish, parse)
+      return completeTraversal(state, eff, finish, parse)
     }
 
     return (input, options, mode) => {
@@ -2594,12 +2593,13 @@ const parseArrayOptions = {
 export const parseArray = iterateEager<ArrayParserState, unknown>()(parseArrayOptions)
 const parseArrayConcurrent = iterateConcurrent<ArrayParserState, unknown>()(parseArrayOptions)
 
-function resumeTraversal<S extends { readonly input: unknown; readonly options: ParseOptions }>(
+function completeTraversal<S extends { readonly input: unknown; readonly options: ParseOptions }>(
   state: S,
-  pending: Effect.Effect<void, SchemaIssue.Issue, any>,
+  pending: Effect.Effect<void, SchemaIssue.Issue, any> | undefined,
   finish: (state: S) => Effect.Effect<unknown, SchemaIssue.Issue, any>,
   restart: (input: S["input"], options: ParseOptions) => Effect.Effect<unknown, SchemaIssue.Issue, any>
 ) {
+  if (!pending) return finish(state)
   if (effectIsExit(pending)) return pending._tag === "Failure" ? pending : finish(state)
   // Only the first execution owns the partially filled output. Later runs start fresh.
   let first = true
@@ -3130,8 +3130,7 @@ export const Objects: new(
           const pending = fields && indexCount
             ? Effect.flatMapEager(fields, () => parseIndexes(state, concurrency) ?? Exit.void)
             : fields ?? parseIndexes(state, concurrency)
-          if (!pending) return finish(state)
-          return resumeTraversal(state, pending, finish, parse)
+          return completeTraversal(state, pending, finish, parse)
         } catch (error) {
           return Effect.die(error)
         }

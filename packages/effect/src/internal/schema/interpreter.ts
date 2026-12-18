@@ -187,12 +187,10 @@ export function compile(
         if (!effectIsExit(result)) {
           return Effect.flatMap(result, (value) => validate(input, value, options) ?? Effect.succeed(value))
         }
-        if (result._tag === "Failure") return result
         // A parser from another copy of Effect can return its own unchanged-input marker.
-        const value = InternalParser.isSameExit(result)
-          ? input
-          : (result as InternalParser.Success<unknown, SchemaIssue.Issue>)[InternalParser.args]
-        return validate(input, value, options) ?? result
+        return result._tag === "Failure"
+          ? result
+          : validate(input, InternalParser.isSameExit(result) ? input : result.value, options) ?? result
       } catch (error) {
         return Effect.die(error)
       }
