@@ -7,7 +7,7 @@ import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
 import type { LazyArg } from "effect/Function"
-import { dual } from "effect/Function"
+import { constVoid, dual } from "effect/Function"
 import * as MutableRef from "effect/MutableRef"
 import * as Runtime from "effect/Runtime"
 import type * as AsyncInput from "effect/SingleProducerAsyncInput"
@@ -81,22 +81,38 @@ export const toUint8Array = <E>(
   return Effect.acquireUseRelease(
     Effect.sync(readable),
     (stream) =>
-      Effect.async((resume) => {
-        let buffer = Buffer.alloc(0)
+      Effect.async<Uint8Array, E>((resume) => {
+        let chunks: Array<Buffer> = []
         let bytes = 0
-        stream.once("error", (err) => {
-          resume(Effect.fail(options.onFailure(err)))
-        })
-        stream.once("end", () => {
-          resume(Effect.succeed(buffer))
-        })
-        stream.on("data", (chunk) => {
-          buffer = Buffer.concat([buffer, chunk])
-          bytes += chunk.length
+        const cleanup = () => {
+          chunks = []
+          stream.off("data", onData)
+          stream.off("end", onEnd)
+          stream.off("error", onError)
+          stream.on("error", constVoid)
+        }
+        const done = (effect: Effect.Effect<Uint8Array, E>) => {
+          cleanup()
+          resume(effect)
+        }
+        function onData(chunk: Uint8Array) {
+          const buffer = Buffer.from(chunk)
+          chunks.push(buffer)
+          bytes += buffer.length
           if (maxBytesNumber && bytes > maxBytesNumber) {
-            resume(Effect.fail(options.onFailure(new Error("maxBytes exceeded"))))
+            done(Effect.fail(options.onFailure(new Error("maxBytes exceeded"))))
           }
-        })
+        }
+        function onError(err: unknown) {
+          done(Effect.fail(options.onFailure(err)))
+        }
+        function onEnd() {
+          done(Effect.succeed(chunks.length === 1 ? chunks[0] : Buffer.concat(chunks, bytes)))
+        }
+        stream.on("error", onError)
+        stream.on("end", onEnd)
+        stream.on("data", onData)
+        return Effect.sync(cleanup)
       }),
     (stream) =>
       Effect.sync(() => {

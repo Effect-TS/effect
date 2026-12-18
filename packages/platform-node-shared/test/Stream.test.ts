@@ -3,9 +3,24 @@ import { assert, describe, it } from "@effect/vitest"
 import { Array, Channel, Chunk, identity, pipe, Stream } from "effect"
 import * as Effect from "effect/Effect"
 import { Duplex, Readable, Transform } from "stream"
+import { vi } from "vitest"
 import { createGzip, createUnzip } from "zlib"
 
 describe("Stream", () => {
+  it.effect("toUint8Array concatenates chunks once in order", () =>
+    Effect.gen(function*() {
+      const bytes = Array.range(0, 63)
+      const stream = Readable.from(bytes.map((byte) => Buffer.from([byte])))
+      const concat = vi.spyOn(Buffer, "concat")
+      try {
+        const result = yield* NodeStream.toUint8Array(() => stream, { onFailure: identity })
+        assert.deepEqual([...result], bytes)
+        assert.strictEqual(concat.mock.calls.length, 1)
+      } finally {
+        concat.mockRestore()
+      }
+    }))
+
   it("should read a stream", () =>
     Effect.gen(function*() {
       const stream = NodeStream.fromReadable<"error", string>(() => Readable.from(["a", "b", "c"]), () => "error")
