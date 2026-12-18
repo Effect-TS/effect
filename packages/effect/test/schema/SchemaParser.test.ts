@@ -561,6 +561,19 @@ describe("SchemaParser", () => {
   })
 
   describe("decodeUnknownSync / encodeUnknownSync", () => {
+    it("keeps explicit undefined and evaluates defaults on missing optional fields", () => {
+      const defaulted = Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed("default")))
+      const schema = Schema.Struct({
+        plain: Schema.optionalKey(Schema.NonEmptyString),
+        value: Schema.optional(Schema.String),
+        direct: Schema.optionalKey(defaulted),
+        lazy: Schema.optionalKey(Schema.suspend(() => defaulted))
+      })
+      const decode = Schema.decodeUnknownSync(schema)
+      deepStrictEqual(decode({ value: undefined }), { value: undefined, direct: "default", lazy: "default" })
+      deepStrictEqual(decode({}), { direct: "default", lazy: "default" })
+    })
+
     it("decodes inherited struct properties", () => {
       const schema = Schema.Struct({
         required: Schema.String,

@@ -2498,7 +2498,6 @@ export const Arrays: new(
         ? parseArray(state, input, start, end)
         : parseArrayConcurrent(state, input, { concurrency, end })
       if (!eff) return finish(state)
-      if (effectIsExit(eff)) return Effect.flatMapEager(eff, () => finish(state))
       return resumeTraversal(state, eff, finish, parse)
     }
 
@@ -2595,13 +2594,14 @@ const parseArrayOptions = {
 export const parseArray = iterateEager<ArrayParserState, unknown>()(parseArrayOptions)
 const parseArrayConcurrent = iterateConcurrent<ArrayParserState, unknown>()(parseArrayOptions)
 
-// Only the first execution owns the partially filled output. Later runs start fresh.
 function resumeTraversal<S extends { readonly input: unknown; readonly options: ParseOptions }>(
   state: S,
   pending: Effect.Effect<void, SchemaIssue.Issue, any>,
   finish: (state: S) => Effect.Effect<unknown, SchemaIssue.Issue, any>,
   restart: (input: S["input"], options: ParseOptions) => Effect.Effect<unknown, SchemaIssue.Issue, any>
 ) {
+  if (effectIsExit(pending)) return pending._tag === "Failure" ? pending : finish(state)
+  // Only the first execution owns the partially filled output. Later runs start fresh.
   let first = true
   return Effect.suspend(() => {
     if (!first) return restart(state.input, state.options)
@@ -3131,7 +3131,6 @@ export const Objects: new(
             ? Effect.flatMapEager(fields, () => parseIndexes(state, concurrency) ?? Exit.void)
             : fields ?? parseIndexes(state, concurrency)
           if (!pending) return finish(state)
-          if (effectIsExit(pending)) return Effect.flatMapEager(pending, () => finish(state))
           return resumeTraversal(state, pending, finish, parse)
         } catch (error) {
           return Effect.die(error)
@@ -3179,6 +3178,14 @@ export const Objects: new(
           const property = props[index]
           const name = property.name
           const hasKey = property.ownOnly ? Object.hasOwn(record, name) : name in record
+          // A conversion or suspended schema can supply a missing value. The ordinary
+          // interpreter can skip other absent optional fields unless a prior key wrote them.
+          if (
+            !hasKey && mode && isOptional(property.type) && !property.type.encoding && !isSuspend(property.type) &&
+            (!out || !(name in out))
+          ) {
+            continue
+          }
           let value = hasKey ? record[name] : InternalParser.missing
           // Bare refinements cannot supply a default or transform the input.
           if (property.refinement && value !== InternalParser.missing) {
@@ -3189,13 +3196,12 @@ export const Objects: new(
             const exit = property.parser(value, options, mode)
             if (!effectIsExit(exit)) return resume(makeState(record, options, mode, out), index, exit)
             if (!InternalParser.isSameExit(exit)) {
-              if (exit._tag === "Failure") {
-                return wrapPropertyKeyIssue(makeState(record, options, mode, out), name, exit)!
+              if (exit._tag === "Success") {
+                value = (exit as InternalParser.Success<unknown, SchemaIssue.Issue>)[InternalParser.args]
               }
-              value = (exit as InternalParser.Success<unknown, SchemaIssue.Issue>)[InternalParser.args]
-              if (value === InternalParser.missing) {
-                if (!isOptional(property.type)) return missingProperty(makeState(record, options, mode, out), property)!
-                if (out && name in out) delete out[name]
+              if (exit._tag === "Failure" || value === InternalParser.missing) {
+                const terminal = stepProperty(makeState(record, options, mode, out), property, exit)
+                if (terminal) return terminal
                 continue
               }
             } else if (!hasKey) continue
@@ -3268,10 +3274,6 @@ function invalidProperty(s: ObjectParserState, key: PropertyKey, value: unknown,
   return addIssue(s, key, new SchemaIssue.InvalidType(type, value, s.options))
 }
 
-function missingProperty(s: ObjectParserState, p: ParsedProperty) {
-  return addIssue(s, p.name, new SchemaIssue.MissingKey(p.type.context?.annotations))
-}
-
 /** @internal */
 export function stepProperty(
   s: ObjectParserState,
@@ -3289,7 +3291,7 @@ export function stepProperty(
   }
   delete s.out[p.name]
   if (!isOptional(p.type)) {
-    return missingProperty(s, p)
+    return addIssue(s, p.name, new SchemaIssue.MissingKey(p.type.context?.annotations))
   }
 }
 
@@ -5008,11 +5010,11 @@ function reverseBody(body: AST, edge: Suspend["thunk"]): AST {
   return out
 }
 
-function fromConst<const T>(
+function fromConst<T extends null | undefined | symbol>(
   ast: AST,
   value: T
 ): SchemaParser.Parser {
-  const succeed = value === 0 ? InternalParser.sameExit : InternalParser.succeed(value)
+  const succeed = InternalParser.succeed(value)
   return (input, options) => {
     if (input === InternalParser.missing) return InternalParser.missingExit
     if (input === value) return succeed
