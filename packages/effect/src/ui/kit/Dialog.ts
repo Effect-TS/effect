@@ -112,12 +112,11 @@
  * **Modes**
  *
  * - `modal: true`, the default, keeps focus inside, blocks presses on the
- *   page and locks scrolling. On devices with a coarse pointer such as a
- *   touch screen, the dialog makes the background `inert` to block taps
- *   into embedded documents, even inside closed shadow roots. Otherwise,
- *   it hides the background from screen readers with `aria-hidden` and
- *   makes background iframes, objects and embeds `inert`. Browser Find
- *   can still reach background text outside inert regions.
+ *   page and locks scrolling. It hides the background from screen readers
+ *   with `aria-hidden` and makes background iframes, objects and embeds
+ *   `inert`. If a touch enters an embedded document in an unrelated shadow
+ *   tree, only that shadow host becomes `inert` after focus leaves the page.
+ *   Browser Find can still reach background text outside inert regions.
  * - `modal: "trap-focus"`: focus stays inside and the page is hidden from
  *   screen readers with `aria-hidden`, but the page behind still scrolls and
  *   takes clicks.
@@ -979,7 +978,13 @@ const TrackDialog = Mount.makeStream(
           focused = activeOf(inner)
         }
       }
-      const onBlur = () => queueMicrotask(follow)
+      const onBlur = () => {
+        // A press can move focus into a background iframe after the parent
+        // document loses focus. Let the browser finish that handoff before
+        // reclaiming focus, so the frame's host can be isolated first.
+        if (focusedNow()?.localName === "iframe") queueMicrotask(follow)
+        else setTimeout(follow, 0)
+      }
       const onFocusIn = (event: FocusEvent) => {
         const target = event.target as Node | null
         if (reclaim(target)) return
