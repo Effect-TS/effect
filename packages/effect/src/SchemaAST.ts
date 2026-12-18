@@ -3036,129 +3036,78 @@ export const Objects: new(
         return parseValue(s, key, index, k2)
       }
       const indexParser = (index: Index) => index.is.parameter === string ? parseValue : parseIndex
-      const parseIndexes = indexCount
-        ? iterateConcurrent<ObjectParserState, readonly [key: PropertyKey, index: Index]>()({
-          onItem: (s, [key, index]) => indexParser(index)(s, key, index),
-          step: (_s, _item, exit) => exit._tag === "Failure" ? exit : undefined
-        })
-        : undefined
-      const general: SchemaParser.Parser = Effect.fnUntracedEager(function*(input, options) {
-        if (input === InternalParser.missing) {
-          return InternalParser.missing
-        }
-
-        if (!Predicate.isObject(input)) {
-          return yield* Effect.fail(new SchemaIssue.InvalidType(ast, input, options))
-        }
-        compileMembers()
-
-        const record = input
-        const out: Record<PropertyKey, unknown> = {}
-        const state = {
-          ast,
-          input: record,
-          out,
-          issues: undefined as Arr.NonEmptyArray<SchemaIssue.Issue> | undefined,
-          options
-        }
-        const onExcessPropertyError = options.onExcessProperty === "error"
-        const concurrency = options.concurrency === undefined ? 1 : resolveConcurrency(options.concurrency)
-
-        // ---------------------------------------------
-        // handle excess properties
-        // ---------------------------------------------
-        const indexKeys = indexCount && onExcessPropertyError
-          ? ast.indexSignatures.map((index) => getIndexSignatureKeys(record, index.parameter, options))
-          : undefined
-        if (onExcessPropertyError) {
-          const coveredKeys = indexKeys ? new Set(expectedKeys) : expectedKeys
-          if (indexKeys) {
-            for (const keys of indexKeys) {
-              for (const key of keys) coveredKeys.add(key)
-            }
-          }
-          // Only enumerable own properties can be excess. Declared fields are
-          // parsed separately, regardless of their enumerability.
-          const inputKeys = InternalRecord.ownEnumerableKeys(record)
-          for (let i = 0; i < inputKeys.length; i++) {
-            const key = inputKeys[i]
-            if (!coveredKeys.has(key)) {
-              // key is unexpected
-              const unexpected = new SchemaIssue.UnexpectedKey(ast, record[key], options)
-              const failure = addIssue(state, ast, new SchemaIssue.Pointer([key], unexpected))
-              if (failure) return yield* failure
-            }
-          }
-        }
-
-        // ---------------------------------------------
-        // handle property signatures
-        // ---------------------------------------------
-        if (hasProperties) {
-          const eff = concurrency === 1
-            ? parseProperties(state, properties!)
-            : parsePropertiesConcurrent(state, properties!, { concurrency })
-          if (eff) yield* eff
-        }
-
-        // ---------------------------------------------
-        // handle index signatures
-        // ---------------------------------------------
-        if (parseIndexes) {
-          const keyPairs = concurrency === 1 ? undefined : Arr.empty<readonly [PropertyKey, Index]>()
-          for (let i = 0; i < indexCount; i++) {
-            const index = indexes![i]
-            const keys = indexKeys?.[i] ?? getIndexSignatureKeys(record, index.is.parameter, options)
-            if (keyPairs) {
-              for (const key of keys) keyPairs.push([key, index])
-              continue
-            }
-            const parse = indexParser(index)
-            for (let j = 0; j < keys.length; j++) {
-              const eff = parse(state, keys[j], index)
-              if (!effectIsExit(eff)) yield* eff
-              else if (eff._tag === "Failure") return yield* eff as Exit.Exit<never, SchemaIssue.Issue>
-            }
-          }
-          if (keyPairs) {
-            const eff = parseIndexes(state, keyPairs, { concurrency })
-            if (eff) yield* eff
-          }
-        }
-
-        if (state.issues) {
-          return yield* Effect.fail(
-            new SchemaIssue.Composite(ast, state.issues, input, options)
-          )
-        }
-        return out
-      })
-      if (!stringRecord) return general
-
-      // Sequential string records only parse values. Keep the original value
-      // until the parser finishes so an unchanged result never re-reads a getter.
-      const parseValues = iterateEager<ObjectParserState & { value: unknown }, string>()({
+      type State = ObjectParserState & {
+        indexKeys?: ReadonlyArray<ReadonlyArray<PropertyKey>> | undefined
+        value: unknown
+      }
+      // Keep each input until its parser finishes so getters are read only once.
+      const parseValues = iterateEager<State, PropertyKey>()({
         onItem(s, key) {
           s.value = s.input[key]
           return indexes![0].parserValue(s.value, s.options)
         },
         step: (s, key, exit) => finishIndex(s, key, key, s.value, exit)
       })
+      const keysFor = (s: State, index: Index, i: number) =>
+        s.indexKeys?.[i] ?? getIndexSignatureKeys(s.input, index.is.parameter, s.options)
+      const stopOnFailure = (_s: unknown, _item: unknown, exit: Exit.Exit<void, SchemaIssue.Issue>) =>
+        exit._tag === "Failure" ? exit : undefined
+      const parseKeys = iterateEager<{ state: State; index: Index }, PropertyKey>()({
+        onItem: ({ state, index }, key) => indexParser(index)(state, key, index),
+        step: stopOnFailure
+      })
+      // Enumerate each index only after the previous one completes.
+      const sequential = iterateEager<State, Index>()({
+        onItem: (state, index, i) => parseKeys({ state, index }, keysFor(state, index, i)) ?? Exit.void,
+        step: stopOnFailure
+      })
+      const concurrent = iterateConcurrent<State, readonly [PropertyKey, Index]>()({
+        onItem: (s, [key, index]) => indexParser(index)(s, key, index),
+        step: stopOnFailure
+      })
+      const parseIndexes = (s: State, concurrency: number) => {
+        if (!indexes) return
+        if (concurrency === 1) {
+          return stringRecord ? parseValues(s, keysFor(s, indexes[0], 0)) : sequential(s, indexes)
+        }
+        const pairs: Array<readonly [PropertyKey, Index]> = []
+        for (let i = 0; i < indexCount; i++) {
+          const index = indexes[i]
+          for (const key of keysFor(s, index, i)) pairs.push([key, index])
+        }
+        return concurrent(s, pairs, { concurrency })
+      }
       const finish = (s: ObjectParserState) =>
         s.issues
           ? Effect.fail(new SchemaIssue.Composite(ast, s.issues, s.input, s.options))
           : InternalParser.succeed(s.out)
-      return (input, options) => {
+      const parse: SchemaParser.Parser = (input, options) => {
         if (input === InternalParser.missing) return InternalParser.missingExit
         try {
-          if (options.onExcessProperty === "error") return general(input, options)
           if (!Predicate.isObject(input)) return Effect.fail(new SchemaIssue.InvalidType(ast, input, options))
-          compileMembers()
-          // A bare refinement always finishes synchronously, even with a concurrency limit.
-          if (!recordRefinement && isConcurrent(options)) return general(input, options)
-          const state = { ast, input, out: {}, issues: undefined, options, value: undefined }
-          const keys = Object.keys(input)
-          if (recordRefinement) {
+          const props = compileMembers()
+          const state: State = { ast, input, out: {}, issues: undefined, options, value: undefined }
+          if (options.onExcessProperty === "error") {
+            const coveredKeys = indexCount ? new Set(expectedKeys) : expectedKeys
+            if (indexCount) {
+              state.indexKeys = ast.indexSignatures.map((index) =>
+                getIndexSignatureKeys(input, index.parameter, options)
+              )
+              for (const keys of state.indexKeys) {
+                for (const key of keys) coveredKeys.add(key)
+              }
+            }
+            // Only enumerable own properties can be excess. Declared fields are
+            // parsed separately, regardless of their enumerability.
+            for (const key of InternalRecord.ownEnumerableKeys(input)) {
+              if (!coveredKeys.has(key)) {
+                const unexpected = new SchemaIssue.UnexpectedKey(ast, input[key], options)
+                const failure = addIssue(state, ast, new SchemaIssue.Pointer([key], unexpected))
+                if (failure) return failure
+              }
+            }
+          } else if (recordRefinement) {
+            const keys = Object.keys(input)
             for (let i = 0; i < keys.length; i++) {
               const key = keys[i]
               const value = input[key]
@@ -3172,14 +3121,23 @@ export const Objects: new(
             }
             return finish(state)
           }
-          const eff = parseValues(state, keys)
-          if (!eff) return finish(state)
-          if (effectIsExit(eff)) return eff
-          return resumeTraversal(state, eff, finish, general)
+          const concurrency = resolveConcurrency(options.concurrency)
+          const fields = hasProperties
+            ? concurrency === 1
+              ? parseProperties(state, props)
+              : parsePropertiesConcurrent(state, props, { concurrency })
+            : undefined
+          const pending = fields && indexCount
+            ? Effect.flatMapEager(fields, () => parseIndexes(state, concurrency) ?? Exit.void)
+            : fields ?? parseIndexes(state, concurrency)
+          if (!pending) return finish(state)
+          if (effectIsExit(pending)) return Effect.flatMapEager(pending, () => finish(state))
+          return resumeTraversal(state, pending, finish, parse)
         } catch (error) {
           return Effect.die(error)
         }
       }
+      return parse
     }
 
     if (indexCount) return makeObjectParser()
@@ -3205,7 +3163,7 @@ export const Objects: new(
       })
     }
 
-    // Structs can avoid the generator when parsing sequentially to the first error.
+    // Parse struct fields directly when checking them in order up to the first error.
     return (input, options) => {
       if (input === InternalParser.missing) return InternalParser.missingExit
       if (options.errors === "all" || options.onExcessProperty !== undefined || isConcurrent(options)) {

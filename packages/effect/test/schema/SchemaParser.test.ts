@@ -1143,6 +1143,31 @@ describe("SchemaParser", () => {
       }
     })
 
+    it.effect("finishes suspended fields before reading dynamic property values on each run", () =>
+      Effect.gen(function*() {
+        let runs = 0
+        const key = Symbol("extra")
+        const fixed = Schema.String.pipe(Schema.decode({
+          decode: SchemaGetter.transformEffect(() => Effect.sync(() => String(++runs))),
+          encode: SchemaGetter.passthrough()
+        }))
+        const schema = Schema.StructWithRest(Schema.Struct({ fixed }), [Schema.Record(Schema.Symbol, Schema.Number)])
+        const decode = SchemaParser.decodeUnknownEffect(schema)
+        const input = {
+          fixed: "value",
+          get [key]() {
+            return runs
+          }
+        }
+        for (const concurrency of [1, 4]) {
+          runs = 0
+          const effect = decode(input, { concurrency, onExcessProperty: "error" })
+          const first = yield* effect
+          deepStrictEqual(yield* effect, { fixed: "2", [key]: 2 })
+          deepStrictEqual(first, { fixed: "1", [key]: 1 })
+        }
+      }))
+
     it.effect("resumes a suspended record value once and creates fresh output on each run", () =>
       Effect.gen(function*() {
         let runs = 0
