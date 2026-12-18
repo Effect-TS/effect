@@ -1,5 +1,11 @@
 # @effect/cli
 
+## 0.77.3
+
+### Patch Changes
+
+- [#11950](https://github.com/Effect-TS/effect/pull/11950) [`a316289`](https://github.com/Effect-TS/effect/commit/a3162896ee06264c7ba185ebaf42fa360f849fff) Thanks @effect-bot! - Fix repeated ancestor names in help output for nested subcommands.
+
 ## 0.77.2
 
 ### Patch Changes
