@@ -85,6 +85,18 @@ describe("Match", () => {
     strictEqual(match(null), "miss")
   })
 
+  it("value.pipe returns the fallback state for unmatched events", () => {
+    type Event = { _tag: "RetryRequested" } | { _tag: "BackUpRequested" } | { _tag: "SnapshotKept" }
+    const step = (state: object, event: Event) =>
+      Match.value(event).pipe(
+        Match.tag("RetryRequested", "BackUpRequested", () => ({})),
+        Match.orElse(() => state)
+      )
+
+    const state = {}
+    strictEqual(step(state, { _tag: "SnapshotKept" }), state)
+  })
+
   it("tagStartsWith matches a _tag prefix and falls through otherwise", () => {
     const match = pipe(
       Match.type<{ _tag: "A.one" } | null>(),
