@@ -2,6 +2,13 @@ import * as Exit from "../../Exit.ts"
 import * as Option from "../../Option.ts"
 import { args } from "../core.ts"
 
+// Only synchronous callers with default options can finish a failure immediately.
+// Guards can also skip output and paths for ordinary validation failures.
+// Only forward this through structural children. Checks, unions and transformations
+// may consume intermediate values or recover from a failure.
+/** @internal */
+export type Mode = "sync" | "is"
+
 /** @internal */
 export const missing: unique symbol = Symbol.for("effect/schema/parser/missing")
 

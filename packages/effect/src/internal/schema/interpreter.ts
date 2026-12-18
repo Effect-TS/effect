@@ -73,10 +73,15 @@ export const wrapEncoding = (
   ast: SchemaAST.AST,
   input: unknown,
   options: SchemaAST.ParseOptions,
-  effect: Effect.Effect<unknown, SchemaIssue.Issue, unknown>
+  effect: Effect.Effect<unknown, SchemaIssue.Issue, unknown>,
+  mode?: InternalParser.Mode
 ): Effect.Effect<unknown, SchemaIssue.Issue, unknown> =>
-  // Let the runtime resume subsequent union alternatives after the current stack unwinds.
-  Effect.mapError(effect, (issue) => new SchemaIssue.Encoding(ast, issue, input, options))
+  // Only a terminal synchronous failure can skip suspension. Unions and replayable effects
+  // must let the runtime resume subsequent alternatives after the current stack unwinds.
+  (mode ? Effect.mapErrorEager : Effect.mapError)(
+    effect,
+    (issue) => new SchemaIssue.Encoding(ast, issue, input, options)
+  )
 
 function makeConstructorParser(descriptor: SchemaAST.ConstructorDescriptor, compile: Compiler): Parser {
   const transform = compileTransformation(descriptor.link)
@@ -105,13 +110,14 @@ function parseTransformed(
   input: unknown,
   options: SchemaAST.ParseOptions,
   result: Effect.Effect<unknown, SchemaIssue.Issue, unknown>,
-  parser: Parser
+  parser: Parser,
+  mode?: InternalParser.Mode
 ) {
   if (effectIsExit(result) && result._tag === "Success") {
     const local = parser((result as InternalParser.Success<unknown, SchemaIssue.Issue>)[InternalParser.args], options)
     return InternalParser.isSameExit(local) ? result : local
   }
-  return parsePending(wrapEncoding(ast, input, options, result), parser, options)
+  return parsePending(wrapEncoding(ast, input, options, result, mode), parser, options)
 }
 
 /** @internal */
@@ -173,7 +179,7 @@ export function compile(
     }
   const parseChecks: Parser = checks || encodingChecks ?
     (input, options) => {
-      // Keep lazy child compilation outside the callback exception boundary.
+      // Checks need parsed values even inside a guard. Keep child compilation outside the try block.
       const result = parser(input, options)
       try {
         if (options.disableChecks) return result
@@ -197,7 +203,7 @@ export function compile(
     return parseLocal
   }
   const transformations = links.map(compileTransformation)
-  return (input, options) => {
+  return (input, options, mode) => {
     const parsers = encodingParsers ??= links.map((link) => compile(link.to))
     let current = input
     let result = parsers[parsers.length - 1](input, options)
@@ -216,6 +222,6 @@ export function compile(
         result = parsePending(result, next, options)
       }
     }
-    return parseTransformed(ast, input, options, transformations[0](result, current, options), parseLocal)
+    return parseTransformed(ast, input, options, transformations[0](result, current, options), parseLocal, mode)
   }
 }

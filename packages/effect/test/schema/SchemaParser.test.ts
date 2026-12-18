@@ -803,6 +803,32 @@ describe("SchemaParser", () => {
   })
 
   describe("is", () => {
+    it("passes the parsed children to checks inside a type guard", () => {
+      const item = Schema.Struct({ id: Schema.Int })
+      const group = Schema.Struct({ items: Schema.Array(item) }).check(
+        Schema.makeFilter(({ items }) => items.length === 1 && items[0].id === 1 && !("extra" in items[0]))
+      )
+      const is = Schema.is(Schema.Array(group))
+      assertTrue(is([{ items: [{ id: 1, extra: true }] }]))
+      assertFalse(is([{ items: [{ id: 2 }] }]))
+    })
+
+    it("keeps the decoded output and failure paths when reusing a type guard's schema", () => {
+      const schema = Schema.Record(Schema.String, Schema.Array(Schema.Struct({ id: Schema.Int })))
+      const is = Schema.is(schema)
+      const decode = SchemaParser.decodeUnknownExit(schema)
+      const valid = { users: [{ id: 1, extra: true }] }
+      const invalid = { users: [{ id: "1" }] }
+      assertTrue(is(valid))
+      deepStrictEqual(decode(valid), Exit.succeed({ users: [{ id: 1 }] }))
+      assertFalse(is(invalid))
+      const failure = decode(invalid)
+      assertTrue(Exit.isFailure(failure))
+      const issue = Cause.squash(failure.cause)
+      assertTrue(SchemaIssue.isIssue(issue))
+      deepStrictEqual(SchemaIssue.makeFormatterStandardSchemaV1()(issue).issues[0].path, ["users", 0, "id"])
+    })
+
     it("should return false when the input is invalid", () => {
       const is = SchemaParser.is(Schema.String)
       strictEqual(is("a"), true)
@@ -828,6 +854,11 @@ describe("SchemaParser", () => {
         () => () => Effect.failCause(makeMixedCause())
       )
 
+      const nested = Schema.Array(Schema.Struct({ value: schema }))
+      throws(() => Schema.is(nested)([{ value: "a" }]), (e) => {
+        assertTrue(e instanceof Error)
+        assertTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
+      })
       throws(() => SchemaParser.is(schema)("a"), (e) => {
         assertTrue(e instanceof Error)
         strictEqual(e.message, "Type guard adapter can only return false for schema issues")
@@ -1495,6 +1526,24 @@ describe("SchemaParser", () => {
       let leaf = result.value
       while ("child" in leaf) leaf = leaf.child
       deepStrictEqual(leaf, { price: 42 })
+    })
+
+    it("preserves conversion paths when switching between the first and all failures", () => {
+      const schema = Schema.Array(Schema.Struct({ price: Schema.FiniteFromString }))
+      const input = [{ price: null }, { price: null }]
+      const format = SchemaIssue.makeFormatterStandardSchemaV1()
+      for (const parse of [SchemaParser.decodeUnknownExit(schema), SchemaParser.encodeUnknownExit(schema)]) {
+        const first = parse(input)
+        const all = parse(input, { errors: "all" })
+        assertTrue(first._tag === "Failure")
+        assertTrue(all._tag === "Failure")
+        const firstIssue = Cause.squash(first.cause)
+        const allIssues = Cause.squash(all.cause)
+        assertTrue(SchemaIssue.isIssue(firstIssue))
+        assertTrue(SchemaIssue.isIssue(allIssues))
+        deepStrictEqual(format(firstIssue).issues.map((issue) => issue.path), [[0, "price"]])
+        deepStrictEqual(format(allIssues).issues.map((issue) => issue.path), [[0, "price"], [1, "price"]])
+      }
     })
 
     it.effect("keeps a throwing union fallback inside the effect after a failed conversion", () =>

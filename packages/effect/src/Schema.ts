@@ -1323,9 +1323,8 @@ function runSchemaErrorPromise<A>(
 }
 
 function runSchemaErrorSync<A>(
-  self: Effect.Effect<A, SchemaError>
+  exit: Exit_.Exit<A, SchemaError>
 ): A {
-  const exit = Effect.runSyncExit(self)
   if (Exit_.isSuccess(exit)) {
     return exit.value
   }
@@ -1887,7 +1886,7 @@ export const decodePromise: <S extends ConstraintDecoder<unknown>>(
  * @since 4.0.0
  */
 export function decodeUnknownSync<S extends ConstraintDecoder<unknown>>(schema: S, options?: SchemaAST.ParseOptions) {
-  const parser = decodeUnknownEffect(schema, options)
+  const parser = decodeUnknownExit(schema, options)
   return (input: unknown, options?: SchemaAST.ParseOptions): S["Type"] => {
     return runSchemaErrorSync(parser(input, options))
   }
@@ -2291,9 +2290,9 @@ export const encodePromise: <S extends ConstraintEncoder<unknown>>(
  * @since 4.0.0
  */
 export function encodeUnknownSync<S extends ConstraintEncoder<unknown>>(schema: S, options?: SchemaAST.ParseOptions) {
-  const parser = encodeUnknownEffect(schema, options)
+  const parser = encodeUnknownExit(schema, options)
   return (input: unknown, options?: SchemaAST.ParseOptions): S["Encoded"] => {
-    return runSchemaErrorSync(parser(input, options) as Effect.Effect<S["Encoded"], SchemaError>)
+    return runSchemaErrorSync(parser(input, options))
   }
 }
 /**

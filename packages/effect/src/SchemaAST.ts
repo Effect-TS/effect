@@ -2454,12 +2454,13 @@ export const Arrays: new(
       if (state.issues) {
         return Effect.fail(new SchemaIssue.Composite(ast, state.issues, input, options))
       }
-      return InternalParser.succeed(state.output)
+      return state.mode === "is" ? Exit.void : InternalParser.succeed(state.output)
     }
 
     const parse = (
       input: ReadonlyArray<unknown>,
-      options: ParseOptions
+      options: ParseOptions,
+      mode?: InternalParser.Mode
     ): Effect.Effect<unknown, SchemaIssue.Issue, any> => {
       const len = input.length
       const concurrency = options.concurrency === undefined ? 1 : resolveConcurrency(options.concurrency)
@@ -2469,8 +2470,11 @@ export const Arrays: new(
       let item: unknown
       if (refinement !== undefined) {
         // Leading items the refinement accepts are copied without a parser call
-        while (start < len && refinement(item = input[start])) output[start++] = item
-        if (start === len) return InternalParser.succeed(output)
+        while (start < len && refinement(item = input[start])) {
+          if (mode !== "is") output[start] = item
+          start++
+        }
+        if (start === len) return mode === "is" ? Exit.void : InternalParser.succeed(output)
       }
       const state: ArrayParserState = {
         ast,
@@ -2479,6 +2483,7 @@ export const Arrays: new(
         len,
         tailThreshold: Math.max(elementLen, len - tailLen),
         output,
+        mode,
         issues: undefined,
         options
       }
@@ -2497,7 +2502,7 @@ export const Arrays: new(
       return resumeTraversal(state, eff, finish, parse)
     }
 
-    return (input, options) => {
+    return (input, options, mode) => {
       if (input === InternalParser.missing) return InternalParser.missingExit
       try {
         if (!Array.isArray(input)) {
@@ -2508,7 +2513,7 @@ export const Arrays: new(
           rest = ast.rest.map((ast) => ({ ast, parser: compileField(ast) }))
           if (elementLen === 0 && rest.length === 1) itemRefinement = refinements.get(rest[0].parser)
         }
-        return parse(input, options)
+        return parse(input, options, mode)
       } catch (error) {
         return Effect.die(error)
       }
@@ -2542,6 +2547,7 @@ export const Arrays: new(
 }
 
 type ArrayParserState = {
+  readonly mode?: InternalParser.Mode | undefined
   readonly ast: AST
   readonly input: ReadonlyArray<unknown>
   readonly len: number
@@ -2569,7 +2575,7 @@ export function stepArray(
     ? item
     : (exit as InternalParser.Success<unknown, SchemaIssue.Issue>)[InternalParser.args]
   if (value !== InternalParser.missing) {
-    s.output[i] = value
+    if (s.mode !== "is") s.output[i] = value
   } else {
     const p = s.getParser(s.tailThreshold, i)
     if (isOptional(p.ast)) return
@@ -2580,7 +2586,7 @@ export function stepArray(
 const parseArrayOptions = {
   onItem(s: ArrayParserState, item: unknown, i: number) {
     const value = i < s.len ? item : InternalParser.missing
-    return s.getParser(s.tailThreshold, i).parser(value, s.options)
+    return s.getParser(s.tailThreshold, i).parser(value, s.options, s.mode)
   },
   step: stepArray
 }
@@ -2627,7 +2633,7 @@ const wrapPropertyKeyIssue = (
       )
     )
   }
-  return addIssue(s, key, issue)
+  return s.mode === "is" ? exit : addIssue(s, key, issue)
 }
 
 // Accumulate errors or stop at the first one, preserving the field or array index.
@@ -2636,6 +2642,7 @@ const addIssue = (
   key: PropertyKey,
   cause: SchemaIssue.Issue
 ): Exit.Exit<never, SchemaIssue.Issue> | undefined => {
+  if (s.mode === "is") return Exit.fail(cause)
   const issue = new SchemaIssue.Pointer([key], cause)
   if (s.options.errors !== "all") {
     return Exit.fail(new SchemaIssue.Composite(s.ast, [issue], s.input, s.options))
@@ -2972,6 +2979,13 @@ export const Objects: new(
       return properties
     }
 
+    const makeState = (
+      input: Record<PropertyKey, unknown>,
+      options: ParseOptions,
+      mode?: InternalParser.Mode,
+      out: Record<PropertyKey, unknown> = {}
+    ): ObjectParserState => ({ ast, input, out, mode, issues: undefined, options, value: undefined })
+
     const makeObjectParser = (): SchemaParser.Parser => {
       const expectedKeys = new Set(ast.propertySignatures.map((ps) => normalizeKey(ps.name)))
       const finishIndex = (
@@ -2987,7 +3001,7 @@ export const Objects: new(
         const value = InternalParser.isSameExit(exitValue)
           ? inputValue
           : (exitValue as InternalParser.Success<unknown, SchemaIssue.Issue>)[InternalParser.args]
-        if (k2 !== InternalParser.missing && value !== InternalParser.missing) {
+        if (s.mode !== "is" && k2 !== InternalParser.missing && value !== InternalParser.missing) {
           if (hasProperties && (expectedKeys.has(key) || expectedKeys.has(normalizeKey(k2)))) return
           InternalRecord.assignProperty(s.out, k2, value)
         }
@@ -2999,7 +3013,7 @@ export const Objects: new(
         k2: PropertyKey | typeof InternalParser.missing = key
       ): Effect.Effect<void, SchemaIssue.Issue, any> => {
         const inputValue = s.input[key]
-        const result = index.parserValue(inputValue, s.options)
+        const result = index.parserValue(inputValue, s.options, s.mode)
         return effectIsExit(result)
           ? finishIndex(s, key, k2, inputValue, result) ?? Exit.void
           : Effect.flatMap(Effect.exit(result), (exit) => finishIndex(s, key, k2, inputValue, exit) ?? Exit.void)
@@ -3024,13 +3038,12 @@ export const Objects: new(
       const indexParser = (index: Index) => index.is.parameter === string ? parseValue : parseIndex
       type State = ObjectParserState & {
         indexKeys?: ReadonlyArray<ReadonlyArray<PropertyKey>> | undefined
-        value: unknown
       }
       // Keep each input until its parser finishes so getters are read only once.
       const parseValues = iterateEager<State, PropertyKey>()({
         onItem(s, key) {
           s.value = s.input[key]
-          return indexes![0].parserValue(s.value, s.options)
+          return indexes![0].parserValue(s.value, s.options, s.mode)
         },
         step: (s, key, exit) => finishIndex(s, key, key, s.value, exit)
       })
@@ -3066,13 +3079,15 @@ export const Objects: new(
       const finish = (s: ObjectParserState) =>
         s.issues
           ? Effect.fail(new SchemaIssue.Composite(ast, s.issues, s.input, s.options))
+          : s.mode === "is"
+          ? Exit.void
           : InternalParser.succeed(s.out)
-      const parse: SchemaParser.Parser = (input, options) => {
+      const parse: SchemaParser.Parser = (input, options, mode) => {
         if (input === InternalParser.missing) return InternalParser.missingExit
         try {
           if (!Predicate.isObject(input)) return Effect.fail(new SchemaIssue.InvalidType(ast, input, options))
           const props = compileMembers()
-          const state: State = { ast, input, out: {}, issues: undefined, options, value: undefined }
+          const state: State = makeState(input, options, mode)
           if (options.onExcessProperty === "error") {
             const coveredKeys = indexCount ? new Set(expectedKeys) : expectedKeys
             if (indexCount) {
@@ -3098,7 +3113,7 @@ export const Objects: new(
               const value = input[key]
               if (value === InternalParser.missing) continue
               if (recordRefinement(value)) {
-                InternalRecord.assignProperty(state.out, key, value)
+                if (mode !== "is") InternalRecord.assignProperty(state.out, key, value)
               } else {
                 const failure = invalidProperty(state, key, value, indexes![0].is.type)
                 if (failure) return failure
@@ -3149,7 +3164,7 @@ export const Objects: new(
     }
 
     // Parse struct fields directly when checking them in order up to the first error.
-    return (input, options) => {
+    return (input, options, mode) => {
       if (input === InternalParser.missing) return InternalParser.missingExit
       if (options.errors === "all" || options.onExcessProperty !== undefined || isConcurrent(options)) {
         return (fallback ??= makeObjectParser())(input, options)
@@ -3157,32 +3172,37 @@ export const Objects: new(
       if (!Predicate.isObject(input)) return Effect.fail(new SchemaIssue.InvalidType(ast, input, options))
       const props = compileMembers()
       const record = input
-      const out: Record<PropertyKey, unknown> = {}
-      const state: ObjectParserState = { ast, input: record, out, issues: undefined, options }
+      // Only a failure or a suspended field needs the full traversal state.
+      const out: Record<PropertyKey, unknown> | undefined = mode === "is" ? undefined : {}
       try {
         for (let index = 0; index < props.length; index++) {
           const property = props[index]
           const name = property.name
           const hasKey = property.ownOnly ? Object.hasOwn(record, name) : name in record
-          const value = hasKey ? record[name] : InternalParser.missing
-          // A bare refinement cannot supply a default or transform its input.
+          let value = hasKey ? record[name] : InternalParser.missing
+          // Bare refinements cannot supply a default or transform the input.
           if (property.refinement && value !== InternalParser.missing) {
-            if (!property.refinement(value)) return invalidProperty(state, name, value, property.type)!
-            InternalRecord.assignProperty(out, name, value)
-            continue
+            if (!property.refinement(value)) {
+              return invalidProperty(makeState(record, options, mode, out), name, value, property.type)!
+            }
+          } else {
+            const exit = property.parser(value, options, mode)
+            if (!effectIsExit(exit)) return resume(makeState(record, options, mode, out), index, exit)
+            if (!InternalParser.isSameExit(exit)) {
+              if (exit._tag === "Failure") {
+                return wrapPropertyKeyIssue(makeState(record, options, mode, out), name, exit)!
+              }
+              value = (exit as InternalParser.Success<unknown, SchemaIssue.Issue>)[InternalParser.args]
+              if (value === InternalParser.missing) {
+                if (!isOptional(property.type)) return missingProperty(makeState(record, options, mode, out), property)!
+                if (out && name in out) delete out[name]
+                continue
+              }
+            } else if (!hasKey) continue
           }
-          const exit = property.parser(value, options)
-          if (!effectIsExit(exit)) {
-            return resume(state, index, exit)
-          }
-          if (InternalParser.isSameExit(exit)) {
-            if (hasKey) InternalRecord.assignProperty(out, name, value)
-            continue
-          }
-          const terminal = stepProperty(state, property, exit)
-          if (terminal) return terminal
+          if (out) InternalRecord.assignProperty(out, name, value)
         }
-        return InternalParser.succeed(out)
+        return out ? InternalParser.succeed(out) : Exit.void
       } catch (error) {
         return Effect.die(error)
       }
@@ -3223,6 +3243,8 @@ function normalizeKey(key: PropertyKey): PropertyKey {
 }
 
 type ObjectParserState = {
+  value: unknown
+  readonly mode?: InternalParser.Mode | undefined
   readonly ast: Objects
   readonly input: Record<PropertyKey, unknown>
   readonly options: ParseOptions
@@ -3246,6 +3268,10 @@ function invalidProperty(s: ObjectParserState, key: PropertyKey, value: unknown,
   return addIssue(s, key, new SchemaIssue.InvalidType(type, value, s.options))
 }
 
+function missingProperty(s: ObjectParserState, p: ParsedProperty) {
+  return addIssue(s, p.name, new SchemaIssue.MissingKey(p.type.context?.annotations))
+}
+
 /** @internal */
 export function stepProperty(
   s: ObjectParserState,
@@ -3263,7 +3289,7 @@ export function stepProperty(
   }
   delete s.out[p.name]
   if (!isOptional(p.type)) {
-    return addIssue(s, p.name, new SchemaIssue.MissingKey(p.type.context?.annotations))
+    return missingProperty(s, p)
   }
 }
 
@@ -4089,7 +4115,7 @@ export const Suspend: new(
   /** @internal */
   getParser(compile: SchemaParser.Compiler): SchemaParser.Parser {
     let parser: SchemaParser.Parser
-    return (input, options) => (parser ??= compile(this.thunk()))(input, options)
+    return (input, options, mode) => (parser ??= compile(this.thunk()))(input, options, mode)
   }
   /** @internal */
   recur(recur: (ast: AST) => AST) {
