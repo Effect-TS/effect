@@ -29,7 +29,41 @@ describe("Brand", () => {
     expect<Brand.Brand.Brands<Positive>>().type.toBe<Brand.Brand<"Positive">>()
 
     type PositiveInt = number & Brand.Brand<"Int"> & Brand.Brand<"Positive">
-    expect<Brand.Brand.Brands<PositiveInt>>().type.toBe<Brand.Brand<"Int"> & Brand.Brand<"Positive">>()
+    expect<Brand.Brand.Brands<PositiveInt>>().type.toBe<Brand.Brand<"Positive"> & Brand.Brand<"Int">>()
+  })
+
+  it("Extends", () => {
+    type Positive = number & Brand.Brand<"Positive">
+    expect<Brand.Brand.Extends<Positive, "Int">>().type.toBe<Brand.Brand<"Positive"> & Brand.Brand<"Int">>()
+
+    type PositiveInt = number & Brand.Brand.Extends<Positive, "Int">
+    expect<PositiveInt>().type.toBeAssignableTo<Positive>()
+    expect<PositiveInt>().type.toBeAssignableTo<number & Brand.Brand<"Int">>()
+    expect<Positive>().type.not.toBeAssignableTo<PositiveInt>()
+    expect<Brand.Brand.Keys<PositiveInt>>().type.toBe<"Positive" | "Int">()
+    expect<Brand.Brand.Unbranded<PositiveInt>>().type.toBe<number>()
+  })
+
+  it("Extends (Nominal)", () => {
+    type Positive = number & Brand.Nominal<"Positive">
+    expect<Brand.Brand.Extends<Positive, "Int">>().type.toBe<Brand.Nominal<"Positive"> & Brand.Nominal<"Int">>()
+
+    type PositiveInt = number & Brand.Brand.Extends<Positive, "Int">
+    expect<PositiveInt>().type.toBeAssignableTo<Positive>()
+    expect<PositiveInt>().type.toBeAssignableTo<number & Brand.Nominal<"Int">>()
+    expect<Positive>().type.not.toBeAssignableTo<PositiveInt>()
+    expect<Brand.Brand.Keys<PositiveInt>>().type.toBe<"Positive" | "Int">()
+    expect<Brand.Brand.Unbranded<PositiveInt>>().type.toBe<number>()
+  })
+
+  it("Nominal", () => {
+    type Forged = { readonly "~effect/Brand": { readonly A: "A" } }
+    expect<Forged>().type.toBeAssignableTo<Brand.Brand<"A">>()
+    expect<Forged>().type.not.toBeAssignableTo<Brand.Nominal<"A">>()
+
+    expect<Brand.Nominal<"A">>().type.toBeAssignableTo<Brand.Brand<"A">>()
+    expect<Brand.Brand<"A">>().type.not.toBeAssignableTo<Brand.Nominal<"A">>()
+    expect<Brand.Nominal<"A">>().type.not.toBeAssignableTo<Brand.Nominal<"B">>()
   })
 
   it("EnsureCommonBase", () => {

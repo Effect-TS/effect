@@ -17,6 +17,7 @@ import * as SchemaIssue from "./SchemaIssue.ts"
 import type * as Types from "./Types.ts"
 
 const TypeId = "~effect/Brand"
+const NominalTypeId = "~effect/Brand/Nominal"
 
 /**
  * A generic interface that defines a branded type.
@@ -38,6 +39,56 @@ export interface Brand<in out Keys extends string> {
   readonly [TypeId]: {
     readonly [K in Keys]: Keys
   }
+}
+
+/**
+ * Type-only marker class that makes a brand nominal.
+ *
+ * **Details**
+ *
+ * The marker has a private property, so no object literal or structurally
+ * compatible type can be assigned to it.
+ *
+ * @see {@link Nominal} for the branded type built on this marker
+ *
+ * @stability stable
+ * @category models
+ * @since 4.3.0
+ */
+export declare class Nominal_ {
+  declare private readonly [NominalTypeId]: never
+}
+
+/**
+ * A branded type that cannot be forged with an object literal.
+ *
+ * **When to use**
+ *
+ * Use when values of the branded type must only come from the brand
+ * constructors instead of object literals, for example as the brand of a
+ * `Schema.Class`. Use {@link Brand} when a structural brand is enough.
+ *
+ * **Details**
+ *
+ * A `Nominal<K>` is assignable to `Brand<K>`, but a `Brand<K>` or an object
+ * literal with a `"~effect/Brand"` field is not assignable to `Nominal<K>`.
+ * {@link Brand.Brands} and {@link Brand.Extends} keep brands nominal.
+ *
+ * **Example** (Declaring a nominal brand)
+ *
+ * ```ts
+ * import type { Brand } from "effect"
+ *
+ * type UserId = string & Brand.Nominal<"UserId">
+ * ```
+ *
+ * @see {@link Brand} for a brand that is checked structurally
+ *
+ * @stability stable
+ * @category models
+ * @since 4.3.0
+ */
+export interface Nominal<in out Keys extends string> extends Nominal_, Brand<Keys> {
 }
 
 /**
@@ -177,7 +228,7 @@ export declare namespace Brand {
    * @category utility types
    * @since 4.0.0
    */
-  export type Keys<B extends Brand<any>> = keyof B[typeof TypeId]
+  export type Keys<B extends Brand<any>> = [B] extends [Brand<infer K>] ? K : never
 
   /**
    * A utility type to extract the brands from a branded type.
@@ -186,8 +237,42 @@ export declare namespace Brand {
    * @since 2.0.0
    */
   export type Brands<B extends Brand<any>> = Types.UnionToIntersection<
-    { [K in Keys<B>]: K extends string ? Brand<K> : never }[Keys<B>]
+    { [K in Keys<B>]: K extends string ? ([B] extends [Nominal_] ? Nominal<K> : Brand<K>) : never }[Keys<B>]
   >
+
+  /**
+   * A utility type that adds a new brand key to the brands of an existing
+   * branded type.
+   *
+   * **When to use**
+   *
+   * Use to define a more specific brand, such as a positive integer derived
+   * from a positive number, whose values stay assignable to the original
+   * branded type.
+   *
+   * **Details**
+   *
+   * The result contains only the brands, not the unbranded base type, so
+   * intersect it with the base type to get a branded value type.
+   *
+   * **Example** (Extending a brand)
+   *
+   * ```ts
+   * import type { Brand } from "effect"
+   *
+   * type Positive = number & Brand.Brand<"Positive">
+   * type PositiveInt = number & Brand.Brand.Extends<Positive, "Int">
+   *
+   * declare const n: PositiveInt
+   * const positive: Positive = n
+   * ```
+   *
+   * @category utility types
+   * @since 4.3.0
+   */
+  export type Extends<B extends Brand<any>, Key extends string> =
+    & Brands<B>
+    & ([B] extends [Nominal_] ? Nominal<Key> : Brand<Key>)
 
   /**
    * A utility type that checks that all brands have the same base type.
