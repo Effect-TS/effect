@@ -17,7 +17,7 @@ import {
   Socket,
   UrlParams
 } from "@effect/platform"
-import { NodeHttpServer } from "@effect/platform-node"
+import { NodeHttpServer, NodeHttpServerRequest } from "@effect/platform-node"
 import { assert, describe, expect, it } from "@effect/vitest"
 import { Deferred, Duration, Fiber, Stream } from "effect"
 import * as Cause from "effect/Cause"
@@ -938,6 +938,36 @@ describe("HttpServer", () => {
         assert.strictEqual(frames[1].payload.readUInt16BE(0), 4400)
         assert.strictEqual(frames[1].payload.subarray(2).toString(), "refused")
         assert.strictEqual(trailing.toString(), "")
+      }).pipe(Effect.provide(NodeHttpServer.layerTest)))
+
+    it.scoped("handles socket errors during an upgrade and interrupts the request on close", () =>
+      Effect.gen(function*() {
+        const pending = yield* Deferred.make<HttpServerRequest.HttpServerRequest>()
+        const interrupted = yield* Deferred.make<void>()
+        yield* HttpRouter.empty.pipe(
+          HttpRouter.get(
+            "/ws",
+            Effect.gen(function*() {
+              yield* Deferred.succeed(pending, yield* HttpServerRequest.HttpServerRequest)
+              return yield* Effect.never
+            }).pipe(Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined)))
+          ),
+          HttpRouter.get("/", HttpServerResponse.text("ok")),
+          HttpServer.serveEffect()
+        )
+        const address = (yield* HttpServer.HttpServer).address
+        assert(address._tag === "TcpAddress")
+
+        const client = yield* Effect.fork(Effect.promise(() => rawUpgradeRequest(address.port, "/ws")))
+        const socket = NodeHttpServerRequest.toIncomingMessage(yield* Deferred.await(pending)).socket
+        try {
+          assert.doesNotThrow(() => socket.emit("error", new Error("connection reset")))
+        } finally {
+          socket.destroy()
+        }
+        yield* Deferred.await(interrupted)
+        yield* Fiber.join(client)
+        assert.strictEqual((yield* HttpClient.get("/")).status, 200)
       }).pipe(Effect.provide(NodeHttpServer.layerTest)))
 
     it.scoped("writes the HTTP response when the upgrade is not consumed", () =>

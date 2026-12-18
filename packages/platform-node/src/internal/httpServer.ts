@@ -209,6 +209,7 @@ export const makeUpgradeHandler = <R, E>(
           new ServerRequestImpl(nodeRequest, nodeResponse, upgradeEffect)
         )
       )
+      socket.on("error", () => {})
       socket.on("close", () => {
         if (!socket.writableEnded) {
           fiber.unsafeInterruptAsFork(Error.clientAbortFiberId)
