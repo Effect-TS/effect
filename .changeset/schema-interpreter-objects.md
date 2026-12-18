@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Speed up interpreted decoding, encoding and error reporting for `Schema.Struct`, `Schema.Record`, `Schema.Union` and transformations.
+Speed up interpreted Schema decoding, encoding and error reporting, and reduce the cost of loading objects and arrays with `Config.schema`.

@@ -2447,7 +2447,7 @@ export const Arrays: new(
       if (ast.rest.length === 0 && len > elementLen) {
         for (let i = elementLen; i < len; i++) {
           const unexpected = new SchemaIssue.UnexpectedKey(ast, input[i], options)
-          const failure = addIssue(state, ast, new SchemaIssue.Pointer([i], unexpected))
+          const failure = addIssue(state, i, unexpected)
           if (failure) return failure
         }
       }
@@ -2563,7 +2563,7 @@ export function stepArray(
   i: number
 ) {
   if (exit._tag === "Failure") {
-    return wrapPropertyKeyIssue(s, s.ast, i, exit)
+    return wrapPropertyKeyIssue(s, i, exit)
   }
   const value = InternalParser.isSameExit(exit)
     ? item
@@ -2573,7 +2573,7 @@ export function stepArray(
   } else {
     const p = s.getParser(s.tailThreshold, i)
     if (isOptional(p.ast)) return
-    return addIssue(s, s.ast, new SchemaIssue.Pointer([i], new SchemaIssue.MissingKey(p.ast.context?.annotations)))
+    return addIssue(s, i, new SchemaIssue.MissingKey(p.ast.context?.annotations))
   }
 }
 
@@ -2605,12 +2605,7 @@ function resumeTraversal<S extends { readonly input: unknown; readonly options: 
 }
 
 const wrapPropertyKeyIssue = (
-  s: {
-    readonly input: unknown
-    readonly options: ParseOptions
-    issues: Array<SchemaIssue.Issue> | undefined
-  },
-  ast: AST,
+  s: ArrayParserState | ObjectParserState,
   key: PropertyKey,
   exit: Exit.Failure<any, SchemaIssue.Issue>
 ) => {
@@ -2624,7 +2619,7 @@ const wrapPropertyKeyIssue = (
         exit.cause,
         (issue) =>
           new SchemaIssue.Composite(
-            ast,
+            s.ast,
             [new SchemaIssue.Pointer([key], issue)],
             s.input,
             s.options
@@ -2632,22 +2627,18 @@ const wrapPropertyKeyIssue = (
       )
     )
   }
-  return addIssue(s, ast, new SchemaIssue.Pointer([key], issue))
+  return addIssue(s, key, issue)
 }
 
-// Keeps `issue` when the parse collects every error. Otherwise returns the
-// failure that ends the parse.
+// Accumulate errors or stop at the first one, preserving the field or array index.
 const addIssue = (
-  s: {
-    readonly input: unknown
-    readonly options: ParseOptions
-    issues: Array<SchemaIssue.Issue> | undefined
-  },
-  ast: AST,
-  issue: SchemaIssue.Issue
+  s: ArrayParserState | ObjectParserState,
+  key: PropertyKey,
+  cause: SchemaIssue.Issue
 ): Exit.Exit<never, SchemaIssue.Issue> | undefined => {
+  const issue = new SchemaIssue.Pointer([key], cause)
   if (s.options.errors !== "all") {
-    return Exit.fail(new SchemaIssue.Composite(ast, [issue], s.input, s.options))
+    return Exit.fail(new SchemaIssue.Composite(s.ast, [issue], s.input, s.options))
   }
   if (s.issues) s.issues.push(issue)
   else s.issues = [issue]
@@ -2982,9 +2973,7 @@ export const Objects: new(
     }
 
     const makeObjectParser = (): SchemaParser.Parser => {
-      const expectedKeys = new Set<PropertyKey>(
-        ast.propertySignatures.map((ps) => typeof ps.name === "number" ? globalThis.String(ps.name) : ps.name)
-      )
+      const expectedKeys = new Set(ast.propertySignatures.map((ps) => normalizeKey(ps.name)))
       const finishIndex = (
         s: ObjectParserState,
         key: PropertyKey,
@@ -2993,16 +2982,13 @@ export const Objects: new(
         exitValue: Exit.Exit<unknown, SchemaIssue.Issue>
       ): Exit.Exit<void, SchemaIssue.Issue> | undefined => {
         if (exitValue._tag === "Failure") {
-          return wrapPropertyKeyIssue(s, ast, key, exitValue)
+          return wrapPropertyKeyIssue(s, key, exitValue)
         }
         const value = InternalParser.isSameExit(exitValue)
           ? inputValue
           : (exitValue as InternalParser.Success<unknown, SchemaIssue.Issue>)[InternalParser.args]
         if (k2 !== InternalParser.missing && value !== InternalParser.missing) {
-          if (
-            hasProperties &&
-            (expectedKeys.has(key) || expectedKeys.has(typeof k2 === "number" ? globalThis.String(k2) : k2))
-          ) return
+          if (hasProperties && (expectedKeys.has(key) || expectedKeys.has(normalizeKey(k2)))) return
           InternalRecord.assignProperty(s.out, k2, value)
         }
       }
@@ -3028,7 +3014,7 @@ export const Objects: new(
           return Effect.flatMap(Effect.exit(parsedKey), (exit) => parseIndex(s, key, index, exit))
         }
         if (parsedKey._tag === "Failure") {
-          return wrapPropertyKeyIssue(s, ast, key, parsedKey) ?? Exit.void
+          return wrapPropertyKeyIssue(s, key, parsedKey) ?? Exit.void
         }
         const k2 = InternalParser.isSameExit(parsedKey)
           ? key
@@ -3090,19 +3076,18 @@ export const Objects: new(
           if (options.onExcessProperty === "error") {
             const coveredKeys = indexCount ? new Set(expectedKeys) : expectedKeys
             if (indexCount) {
-              state.indexKeys = ast.indexSignatures.map((index) =>
-                getIndexSignatureKeys(input, index.parameter, options)
-              )
-              for (const keys of state.indexKeys) {
+              state.indexKeys = ast.indexSignatures.map((index) => {
+                const keys = getIndexSignatureKeys(input, index.parameter, options)
                 for (const key of keys) coveredKeys.add(key)
-              }
+                return keys
+              })
             }
             // Only enumerable own properties can be excess. Declared fields are
             // parsed separately, regardless of their enumerability.
             for (const key of InternalRecord.ownEnumerableKeys(input)) {
               if (!coveredKeys.has(key)) {
                 const unexpected = new SchemaIssue.UnexpectedKey(ast, input[key], options)
-                const failure = addIssue(state, ast, new SchemaIssue.Pointer([key], unexpected))
+                const failure = addIssue(state, key, unexpected)
                 if (failure) return failure
               }
             }
@@ -3158,7 +3143,7 @@ export const Objects: new(
         const terminal = stepProperty(state, property, exit)
         if (terminal) return terminal
         const done = () => InternalParser.succeed(state.out)
-        const eff = parseProperties(state, properties!.slice(index + 1))
+        const eff = parseProperties(state, properties!, index + 1)
         return eff ? Effect.flatMapEager(eff, done) : done()
       })
     }
@@ -3233,6 +3218,10 @@ export const Objects: new(
   }
 }
 
+function normalizeKey(key: PropertyKey): PropertyKey {
+  return typeof key === "number" ? globalThis.String(key) : key
+}
+
 type ObjectParserState = {
   readonly ast: Objects
   readonly input: Record<PropertyKey, unknown>
@@ -3254,8 +3243,7 @@ function isConcurrent(options: ParseOptions) {
 }
 
 function invalidProperty(s: ObjectParserState, key: PropertyKey, value: unknown, type: AST) {
-  const issue = new SchemaIssue.Pointer([key], new SchemaIssue.InvalidType(type, value, s.options))
-  return addIssue(s, s.ast, issue)
+  return addIssue(s, key, new SchemaIssue.InvalidType(type, value, s.options))
 }
 
 /** @internal */
@@ -3265,7 +3253,7 @@ export function stepProperty(
   exit: Exit.Exit<unknown, SchemaIssue.Issue>
 ): Exit.Exit<void, SchemaIssue.Issue> | void {
   if (exit._tag === "Failure") {
-    return wrapPropertyKeyIssue(s, s.ast, p.name, exit)
+    return wrapPropertyKeyIssue(s, p.name, exit)
   }
   if (InternalParser.isSameExit(exit)) return
   const value = (exit as InternalParser.Success<unknown, SchemaIssue.Issue>)[InternalParser.args]
@@ -3275,11 +3263,7 @@ export function stepProperty(
   }
   delete s.out[p.name]
   if (!isOptional(p.type)) {
-    return addIssue(
-      s,
-      s.ast,
-      new SchemaIssue.Pointer([p.name], new SchemaIssue.MissingKey(p.type.context?.annotations))
-    )
+    return addIssue(s, p.name, new SchemaIssue.MissingKey(p.type.context?.annotations))
   }
 }
 
@@ -3557,12 +3541,18 @@ const objectPrototypeKeys = new Set<PropertyKey>(Reflect.ownKeys(Object.prototyp
  *
  * @internal
  */
-export const requiresOwnProperty = (key: PropertyKey): boolean =>
-  objectPrototypeKeys.has(typeof key === "number" ? globalThis.String(key) : key)
+export const requiresOwnProperty = (key: PropertyKey): boolean => objectPrototypeKeys.has(normalizeKey(key))
 
 // Check own properties first so the name rule only runs for inherited keys.
 const hasPropertySignature = (input: object, key: PropertyKey): boolean =>
   Object.hasOwn(input, key) || (key in input && !requiresOwnProperty(key))
+
+// Undefined leaves the key unconstrained. Null rules out every member that declares this tag.
+function matchSentinel(input: object, key: PropertyKey, byValue: SentinelEntry[0], isConstructor: boolean) {
+  if (!hasPropertySignature(input, key)) return
+  const value = (input as any)[key]
+  if (!isConstructor || value !== undefined) return byValue.get(value) ?? null
+}
 
 /** @internal */
 export function getCandidateIndex(types: ReadonlyArray<AST>): CandidateIndex {
@@ -3611,7 +3601,7 @@ export function getCandidateIndex(types: ReadonlyArray<AST>): CandidateIndex {
     }
   }
 
-  // Non-discriminated members are grouped by runtime type once and reused by every decode.
+  // Freeze each fallback list only when returning it directly to the caller.
   const fallbacks: { [K in Type]?: ReadonlyArray<number> } = {}
   const getFallback = (type: Type): ReadonlyArray<number> =>
     fallbacks[type] ??= Object.freeze(otherwise?.[type] ?? emptyCandidates)
@@ -3659,32 +3649,24 @@ export function getCandidateIndex(types: ReadonlyArray<AST>): CandidateIndex {
       // discriminated candidate.
       if (commonSentinel) {
         const [key, [byValue]] = commonSentinel
-        const hasKey = hasPropertySignature(input, key)
-        const value = hasKey ? (input as any)[key] : undefined
-        if (hasKey && (!isConstructor || value !== undefined)) {
-          const match = byValue.get(value)
-          if (!match) return getFallback(runtimeType)
+        const match = matchSentinel(input, key, byValue, isConstructor)
+        if (match === null) return getFallback(runtimeType)
+        if (match) {
           if (bySentinel.size === 1) return mergeCandidates(match, otherwise?.[runtimeType] ?? emptyCandidates)
           direct = match
           directKey = key
         }
       }
 
-      const selected = new Set(otherwise?.[runtimeType])
-      if (direct) {
-        for (const i of direct) selected.add(i)
-      } else {
+      const selected = new Set(direct ?? otherwise?.[runtimeType])
+      if (!direct) {
         // Without an observed common key, collect positive matches from every sentinel. Constructor mode treats
         // absent and undefined keys as unconstrained and therefore selects every candidate that owns the key.
         for (const [key, [byValue, all]] of bySentinel) {
-          const hasKey = hasPropertySignature(input, key)
-          const value = hasKey ? (input as any)[key] : undefined
-          if (hasKey && (!isConstructor || value !== undefined)) {
-            const match = byValue.get(value)
-            if (match) {
-              for (const i of match) selected.add(i)
-            }
-          } else if (isConstructor) {
+          const match = matchSentinel(input, key, byValue, isConstructor)
+          if (match) {
+            for (const i of match) selected.add(i)
+          } else if (match === undefined && isConstructor) {
             for (const i of all) selected.add(i)
           }
         }
@@ -3692,15 +3674,15 @@ export function getCandidateIndex(types: ReadonlyArray<AST>): CandidateIndex {
       // Missing keys are neutral. An observed key rejects only selected candidates that own it and do not match.
       for (const [key, [byValue, all]] of bySentinel) {
         if (key === directKey) continue
-        const hasKey = hasPropertySignature(input, key)
-        const value = hasKey ? (input as any)[key] : undefined
-        if (hasKey && (!isConstructor || value !== undefined)) {
-          const match = byValue.get(value)
+        const match = matchSentinel(input, key, byValue, isConstructor)
+        if (match !== undefined) {
           for (const i of selected) {
             if (all.has(i) && !match?.has(i)) selected.delete(i)
           }
         }
       }
+      // A single bucket is already in declaration order. Filtering only removed members.
+      if (direct) return mergeCandidates(selected, otherwise?.[runtimeType] ?? emptyCandidates)
       return Array.from(selected).sort((a, b) => a - b)
     }
   } else {

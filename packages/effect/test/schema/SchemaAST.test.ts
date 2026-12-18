@@ -1186,6 +1186,19 @@ describe("SchemaAST", () => {
       }
     })
 
+    it("keeps fallbacks in declaration order after filtering by a second tag", () => {
+      const schema = Schema.Union([
+        Schema.Struct({ kind: Schema.Literal("a"), version: Schema.Literal(1) }),
+        Schema.Unknown,
+        Schema.Struct({ kind: Schema.Literal("a"), version: Schema.Literal(2) }),
+        Schema.Struct({ kind: Schema.Literal("b") })
+      ])
+      const index = SchemaAST.getCandidateIndex(schema.ast.types)
+      deepStrictEqual(index({ kind: "a", version: 2 }, false), [1, 2])
+      deepStrictEqual(index({ kind: "a", version: 3 }, false), [1])
+      deepStrictEqual(index({ kind: "a", version: undefined }, true), [0, 1, 2])
+    })
+
     it("should reuse non-discriminated candidates of a tagged union", () => {
       const schema = Schema.Union([
         Schema.Struct({ _tag: Schema.tag("a"), a: Schema.String }),
