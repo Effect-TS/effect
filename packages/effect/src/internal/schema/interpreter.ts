@@ -74,6 +74,9 @@ function compileTransformationUnsafe(transformation: SchemaAST.Link["transformat
   }
 }
 
+// The far side already parsed the fields; only the near side's checks remain.
+const skip: Parser = (input) => input === InternalParser.missing ? InternalParser.missingExit : InternalParser.sameExit
+
 const fromOptionalEffect = (
   effect: Effect.Effect<Option.Option<unknown>, SchemaIssue.Issue, unknown>
 ): Effect.Effect<unknown, SchemaIssue.Issue, unknown> => Effect.flatMapEager(effect, InternalParser.fromOptionExit)
@@ -127,6 +130,8 @@ export function compileField(ast: SchemaAST.AST, compile: Compiler): Parser {
   return ast.context?.constructorDefault === undefined ? parser : withDefault(ast, parser)
 }
 
+const compileAST = compile
+
 /** @internal */
 export function compile(
   ast: SchemaAST.AST,
@@ -143,11 +148,14 @@ export function compile(
   // Construction supplies compileField for parent-owned defaults. Its presence
   // also selects the constructor semantics of declarations and Unions.
   const descriptor = compileField ? SchemaAST.getConstructorDescriptor(ast) : undefined
-  const parser = descriptor
-    ? makeConstructorParser(descriptor, compile)
-    : base ?? ast.getParser(compile, compileField)
   const checks = ast.checks
   const links = ast.encoding
+  const renames = links?.map((link, i) => SchemaAST.getKeyRename(i === 0 ? ast : links[i - 1].to, link))
+  const parser = descriptor
+    ? makeConstructorParser(descriptor, compile)
+    : renames?.[0]
+    ? skip
+    : base ?? ast.getParser(compile, compileField)
   const transformations = links?.map((link) => compileTransformation(link.transformation))
   const encodingChecks = (ast as any).encodingChecks
   if (!links && !checks && !encodingChecks) {
@@ -214,7 +222,7 @@ export function compile(
       return Effect.die(error)
     }
   }
-  const parseLocal = specialize === undefined ? parseChecks : specialize(parseChecks)
+  const parseLocal = specialize === undefined || parser === skip ? parseChecks : specialize(parseChecks)
   if (!links) {
     return parseLocal
   }
@@ -222,7 +230,15 @@ export function compile(
     input: unknown,
     options: SchemaAST.ParseOptions
   ) => {
-    const parsers = encodingParsers ??= links.map((link) => compile(link.to))
+    const parsers = encodingParsers ??= links.map((link, i) => {
+      const near = i === 0 ? ast : links[i - 1].to
+      const rename = renames![i]
+      return rename?.decoding
+        ? compile(SchemaAST.renamedStruct(near, link.to, rename))
+        : renames![i + 1]
+        ? compileAST(link.to, compile, undefined, skip)
+        : compile(link.to)
+    })
     let current = input
     let result = parsers[parsers.length - 1](input, options)
     for (let i = links.length - 1; i >= 0; i--) {
