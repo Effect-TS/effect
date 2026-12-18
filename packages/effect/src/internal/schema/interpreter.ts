@@ -99,10 +99,7 @@ function parsePending(
   parser: Parser,
   options: SchemaAST.ParseOptions
 ) {
-  return Effect.flatMapEager(result, (value) => {
-    const local = parser(value, options)
-    return InternalParser.isSameExit(local) ? InternalParser.succeed(value) : local
-  })
+  return Effect.flatMapEager(result, (value) => passthrough(parser(value, options), value, options))
 }
 
 function parseTransformed(

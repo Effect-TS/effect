@@ -2647,7 +2647,6 @@ const wrapPropertyKeyIssue = (
   return s.mode === false ? exit : addIssue(s, key, issue)
 }
 
-// Accumulate errors or stop at the first one, preserving the field or array index.
 const addIssue = (
   s: ArrayParserState | ObjectParserState,
   key: PropertyKey,
@@ -3172,7 +3171,6 @@ export const Objects: new(
       })
     }
 
-    // Parse struct fields directly when checking them in order up to the first error.
     return (input, options, mode) => {
       if (input === InternalParser.missing) return InternalParser.missingExit
       if (options.errors === "all" || options.onExcessProperty !== undefined || isConcurrent(options)) {
@@ -3587,7 +3585,12 @@ const hasPropertySignature = (input: object, key: PropertyKey): boolean =>
   Object.hasOwn(input, key) || (key in input && !requiresOwnProperty(key))
 
 // Undefined leaves the key unconstrained. Null rules out every member that declares this tag.
-function matchSentinel(input: object, key: PropertyKey, byValue: SentinelEntry[0], isConstructor: boolean) {
+function matchSentinel<A>(
+  input: object,
+  key: PropertyKey,
+  byValue: ReadonlyMap<LiteralValue | symbol, A>,
+  isConstructor: boolean
+) {
   if (!hasPropertySignature(input, key)) return
   const value = (input as any)[key]
   if (!isConstructor || value !== undefined) return byValue.get(value) ?? null
@@ -3656,12 +3659,9 @@ export function getCandidateIndex(types: ReadonlyArray<AST>): CandidateIndex {
     }
     const all = Object.freeze(types.map((_, i) => i))
     index = (input, isConstructor) => {
-      if (Predicate.isObjectKeyword(input)) {
-        const value = hasPropertySignature(input, key) ? (input as any)[key] : undefined
-        if (value !== undefined) return candidates.get(value) ?? emptyCandidates
-        if (isConstructor) return all
-      }
-      return emptyCandidates
+      if (!Predicate.isObjectKeyword(input)) return emptyCandidates
+      const match = matchSentinel(input, key, candidates, isConstructor)
+      return match === undefined && isConstructor ? all : match ?? emptyCandidates
     }
   } else if (bySentinel) {
     // A key owned by every discriminated candidate is safe to use as the initial selector: no candidate can
