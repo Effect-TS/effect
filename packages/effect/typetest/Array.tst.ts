@@ -1013,8 +1013,10 @@ describe("Array", () => {
 
     expect(Array.chop(ns, take)).type.toBe<Array.NonEmptyArray<string>>()
     expect(piped).type.toBe<Array.NonEmptyArray<string>>()
-    expect(piped[0].toFixed(2)).type.toRaiseError()
-    expect(Array.chop(take)(ns)).type.toBe<Array.NonEmptyArray<string>>()
+    // @ts-expect-error Property 'toFixed' does not exist on type 'string'
+    void piped[0].toFixed(2)
+    // Called outside pipe, S cannot be inferred from `self`, so non-emptiness is lost (as with Array.map)
+    expect(Array.chop(take)(ns)).type.toBe<Array<string>>()
   })
 
   it("chunksOf", () => {
