@@ -2711,7 +2711,7 @@ export const contains: {
 export const chop: {
   <S extends Iterable<any>, B>(
     f: (as: NonEmptyReadonlyArray<ReadonlyArray.Infer<S>>) => readonly [B, ReadonlyArray<ReadonlyArray.Infer<S>>]
-  ): (self: S) => ReadonlyArray.With<S, ReadonlyArray.Infer<S>>
+  ): (self: S) => ReadonlyArray.With<S, B>
   <A, B>(
     self: NonEmptyReadonlyArray<A>,
     f: (as: NonEmptyReadonlyArray<A>) => readonly [B, ReadonlyArray<A>]
