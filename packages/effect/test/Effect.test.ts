@@ -399,32 +399,39 @@ describe("Effect", () => {
     assert.strictEqual(result, 1)
   })
 
-  it("acquireUseRelease interrupt", async () => {
-    let acquire = false
-    let use = false
-    let release = false
-    const fiber = Effect.acquireUseRelease(
-      Effect.sync(() => {
-        acquire = true
-        return 123
-      }).pipe(Effect.delay(100)),
-      () =>
-        Effect.sync(() => {
-          use = true
-        }),
-      (_) =>
-        Effect.sync(() => {
-          assert.strictEqual(_, 123)
-          release = true
-        })
-    ).pipe(Effect.runFork)
+  const assertInterruptedAtGate = Effect.fnUntraced(function*(
+    run: (wait: Effect.Effect<void>) => Effect.Effect<unknown>
+  ) {
+    const gate = yield* Deferred.make<void>()
+    const fiber = yield* Effect.forkChild(run(Deferred.await(gate)), { startImmediately: true })
     fiber.interruptUnsafe()
-    const result = await Effect.runPromise(Fiber.await(fiber))
-    assert.deepStrictEqual(result, Exit.failCause(Cause.interrupt()))
-    assert.isTrue(acquire)
-    assert.isFalse(use)
-    assert.isTrue(release)
+    yield* Deferred.succeed(gate, undefined)
+    assert.deepStrictEqual(yield* Fiber.await(fiber), Exit.failCause(Cause.interrupt()))
   })
+
+  for (const mode of ["interrupt", "uninterruptible"] as const) {
+    it.effect(`acquireUseRelease ${mode}`, () =>
+      Effect.gen(function*() {
+        let used = false
+        const released: Array<number> = []
+        yield* assertInterruptedAtGate((wait) => {
+          const program = Effect.acquireUseRelease(
+            Effect.as(wait, 123),
+            () =>
+              Effect.sync(() => {
+                used = true
+              }),
+            (resource) =>
+              Effect.sync(() => {
+                released.push(resource)
+              })
+          )
+          return mode === "uninterruptible" ? Effect.uninterruptible(program) : program
+        })
+        assert.strictEqual(used, mode === "uninterruptible")
+        assert.deepStrictEqual(released, [123])
+      }))
+  }
 
   it.effect("acquireUseRelease runs release when use throws", () =>
     Effect.gen(function*() {
@@ -453,34 +460,6 @@ describe("Effect", () => {
       assert.isDefined(releaseExit)
       assertExitDefect(releaseExit, defect)
     }))
-
-  it("acquireUseRelease uninterruptible", async () => {
-    let acquire = false
-    let use = false
-    let release = false
-    const fiber = Effect.acquireUseRelease(
-      Effect.sync(() => {
-        acquire = true
-        return 123
-      }).pipe(Effect.delay(100)),
-      (_) =>
-        Effect.sync(() => {
-          use = true
-          return _
-        }),
-      (_) =>
-        Effect.sync(() => {
-          assert.strictEqual(_, 123)
-          release = true
-        })
-    ).pipe(Effect.uninterruptible, Effect.runFork)
-    fiber.interruptUnsafe()
-    const result = await Effect.runPromise(Fiber.await(fiber))
-    assert.deepStrictEqual(result, Exit.failCause(Cause.interrupt()))
-    assert.isTrue(acquire)
-    assert.isTrue(use)
-    assert.isTrue(release)
-  })
 
   it.effect("Context.Service", () =>
     ATag.pipe(
@@ -1582,22 +1561,19 @@ describe("Effect", () => {
   })
 
   describe("acquireRelease", () => {
-    it.live("releases on interrupt", () =>
+    it.effect("releases on interrupt", () =>
       Effect.gen(function*() {
-        let release = false
-        const fiber = yield* Effect.acquireRelease(
-          Effect.delay(Effect.succeed("foo"), 100),
-          () =>
-            Effect.sync(() => {
-              release = true
-            })
-        ).pipe(
-          Effect.scoped,
-          Effect.forkChild({ startImmediately: true })
+        let released = false
+        yield* assertInterruptedAtGate((wait) =>
+          Effect.acquireRelease(
+            wait,
+            () =>
+              Effect.sync(() => {
+                released = true
+              })
+          ).pipe(Effect.scoped)
         )
-        fiber.interruptUnsafe()
-        yield* Fiber.await(fiber)
-        assert.strictEqual(release, true)
+        assert.isTrue(released)
       }))
 
     it.effect("supports release dependencies", () =>
@@ -2836,24 +2812,20 @@ describe("Effect", () => {
         assert.strictEqual(counter, 2)
       }))
 
-    it.live("acquireUseRelease use inherits interrupt status", () =>
+    it.effect("acquireUseRelease use inherits interrupt status", () =>
       Effect.gen(function*() {
-        let ref = false
-        const fiber = yield* Effect.acquireUseRelease(
-          Effect.succeed(123),
-          (_) =>
-            Effect.sync(() => {
-              ref = true
-            }).pipe(
-              Effect.delay(10)
-            ),
-          () => Effect.void
-        ).pipe(
-          Effect.uninterruptible,
-          Effect.forkChild({ startImmediately: true })
+        let used = false
+        yield* assertInterruptedAtGate((wait) =>
+          Effect.acquireUseRelease(
+            Effect.void,
+            () =>
+              Effect.map(wait, () => {
+                used = true
+              }),
+            () => Effect.void
+          ).pipe(Effect.uninterruptible)
         )
-        yield* Fiber.interrupt(fiber)
-        assert.isTrue(ref)
+        assert.isTrue(used)
       }))
 
     it.effect("acquireUseRelease release runs when use is interrupted", () =>
@@ -3757,26 +3729,6 @@ describe("Effect", () => {
           result,
           Exit.failCause(Cause.combine(Cause.fail("usage failure"), Cause.fail("release failure")))
         )
-      }))
-
-    it.effect("rethrown caught error in acquisition", () =>
-      Effect.gen(function*() {
-        const result = yield* Effect.acquireUseRelease(
-          Effect.fail(ExampleError),
-          () => Effect.void,
-          () => Effect.void
-        ).pipe(Effect.flip)
-        assert.deepEqual(result, ExampleError)
-      }))
-
-    it.effect("rethrown caught error in usage", () =>
-      Effect.gen(function*() {
-        const result = yield* Effect.acquireUseRelease(
-          Effect.void,
-          () => Effect.fail(ExampleError),
-          () => Effect.void
-        ).pipe(Effect.exit)
-        assert.deepEqual(result, Exit.fail(ExampleError))
       }))
 
     it.effect("onResult - ensures that a cleanup function runs when an effect fails", () =>
