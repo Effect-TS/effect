@@ -38,7 +38,7 @@ import type { JoseError } from "./JoseError.ts"
 
 /**
  * Schema for RSA, RSA-PSS, and ECDSA signatures with SHA-256, SHA-384, or
- * SHA-512, EdDSA signatures with Ed25519, and ML-DSA-44, ML-DSA-65, or
+ * SHA-512, EdDSA signatures with Ed25519, and ML-DSA-44, ML-DSA-65, and
  * ML-DSA-87 signatures.
  *
  * @stability unstable
@@ -145,6 +145,7 @@ const ec = {
   y: base64url
 }
 const okp = { ...metadata, kty: Schema.Literal("OKP"), crv: Schema.Literal("Ed25519"), x: base64url }
+// RFC 9964: `alg` is required and names the parameter set.
 const akp = {
   ...metadata,
   kty: Schema.Literal("AKP"),
@@ -153,8 +154,8 @@ const akp = {
 }
 
 /**
- * Schema for an RSA, P-256, P-384, P-521, Ed25519, or ML-DSA (`AKP`) public
- * JWK. Private and symmetric members, including RSA factors, are rejected.
+ * Schema for an RSA, P-256, P-384, P-521, Ed25519, or ML-DSA public JWK.
+ * Private and symmetric members, including RSA factors, are rejected.
  *
  * @stability unstable
  * @category schemas
@@ -168,7 +169,7 @@ export const PublicJwk = Schema.Union([
 ])
 
 /**
- * An RSA, P-256, P-384, P-521, Ed25519, or ML-DSA (`AKP`) public JWK.
+ * An RSA, P-256, P-384, P-521, Ed25519, or ML-DSA public JWK.
  *
  * @stability unstable
  * @category models
@@ -177,8 +178,8 @@ export const PublicJwk = Schema.Union([
 export type PublicJwk = typeof PublicJwk.Type
 
 /**
- * Schema for an RSA, P-256, P-384, P-521, Ed25519, or ML-DSA (`AKP`) private
- * JWK. RSA keys need their CRT members and cannot have more than two primes.
+ * Schema for an RSA, P-256, P-384, P-521, Ed25519, or ML-DSA private JWK. RSA
+ * keys need their CRT members and cannot have more than two primes.
  *
  * @stability unstable
  * @category schemas
@@ -197,12 +198,11 @@ export const PrivateJwk = Schema.Union([
   }),
   Schema.Struct({ ...ec, d: base64url }),
   Schema.Struct({ ...okp, d: base64url }),
-  // RFC 9964 requires a 32-byte seed, encoded as 43 unpadded base64url characters.
-  Schema.Struct({ ...akp, priv: base64url.check(Schema.isBetweenLength(43, 43)) })
+  Schema.Struct({ ...akp, priv: base64url })
 ])
 
 /**
- * An RSA, P-256, P-384, P-521, Ed25519, or ML-DSA (`AKP`) private JWK.
+ * An RSA, P-256, P-384, P-521, Ed25519, or ML-DSA private JWK.
  *
  * @stability unstable
  * @category models

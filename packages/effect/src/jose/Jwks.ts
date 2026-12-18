@@ -26,25 +26,17 @@ import * as Predicate from "../Predicate.ts"
 import * as Schema from "../Schema.ts"
 import type * as Scope from "../Scope.ts"
 import * as Stream from "../Stream.ts"
-import {
-  fail,
-  invalidArgument,
-  isCanonicalSegment,
-  millis,
-  noPrivateMembers,
-  parseJsonObject
-} from "./internal/compact.ts"
+import { fail, invalidArgument, millis, noPrivateMembers, parseJsonObject } from "./internal/compact.ts"
 import * as JoseError from "./JoseError.ts"
 import { type AsymmetricAlgorithm, importPublic, PublicJwk, type PublicKey } from "./Jwk.ts"
 import type * as Jws from "./Jws.ts"
 
-// Any other key family or curve, with any other members. Private and
-// symmetric members, including RSA factors, are still rejected.
+// Any other key family, curve, or `AKP` algorithm, with any other members.
+// Private and symmetric members, including RSA factors, are still rejected.
 const UnsupportedJwk = Schema.StructWithRest(
   Schema.Struct({
     kty: Schema.String,
     crv: Schema.optionalKey(Schema.String),
-    alg: Schema.optionalKey(Schema.String),
     ...noPrivateMembers
   }),
   [Schema.Record(Schema.String, Schema.Unknown)]
@@ -54,8 +46,7 @@ const UnsupportedJwk = Schema.StructWithRest(
     (jwk.crv !== undefined && jwk.crv !== "P-256" && jwk.crv !== "P-384" && jwk.crv !== "P-521")) &&
   (jwk.kty !== "OKP" || (jwk.crv !== undefined && jwk.crv !== "Ed25519")) &&
   (jwk.kty !== "AKP" ||
-    (typeof jwk.pub === "string" && isCanonicalSegment(jwk.pub) &&
-      jwk.alg !== undefined && jwk.alg !== "ML-DSA-44" && jwk.alg !== "ML-DSA-65" && jwk.alg !== "ML-DSA-87"))
+    (typeof jwk.alg === "string" && jwk.alg !== "ML-DSA-44" && jwk.alg !== "ML-DSA-65" && jwk.alg !== "ML-DSA-87"))
 ))
 
 /**

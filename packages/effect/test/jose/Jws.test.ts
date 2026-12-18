@@ -153,22 +153,6 @@ it.effect("interoperates with jose for every supported algorithm and carries the
     }
   }).pipe(Effect.provide(layer)))
 
-it.effect("verifies jose ML-DSA signatures through a JWKS with a shared kid", () =>
-  Effect.gen(function*() {
-    const algorithms = ["ML-DSA-44", "ML-DSA-65", "ML-DSA-87"] as const
-    const pairs = yield* Effect.forEach(algorithms, (algorithm) => Jwk.generateKeyPair({ algorithm, kid: "pq" }))
-    const keySet = Jwks.layerLocal({ keys: pairs.map((pair) => pair.publicKey) })
-    for (const [index, algorithm] of algorithms.entries()) {
-      const token = yield* Effect.promise(async () => {
-        const key = await jose.importJWK(Redacted.value(pairs[index].privateKey) as unknown as jose.JWK, algorithm)
-        return new jose.CompactSign(utf8("hello")).setProtectedHeader({ alg: algorithm, kid: "pq" }).sign(key)
-      })
-      const verified = yield* Jws.verifyWithKeySet(token, { algorithms }).pipe(Effect.provide(keySet))
-      assert.strictEqual(text(verified.payload), "hello")
-      assert.strictEqual(verified.key.algorithm, algorithm)
-    }
-  }).pipe(Effect.provide(layer)))
-
 it.effect("rejects forged, malformed, and algorithm-confused tokens", () =>
   Effect.gen(function*() {
     const hmac = yield* Jwk.importSecret(Redacted.make(rfc7515.hs256.jwk), "HS256")

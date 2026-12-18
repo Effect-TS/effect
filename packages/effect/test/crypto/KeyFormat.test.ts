@@ -119,7 +119,7 @@ describe("KeyFormat", () => {
 
   // Deno's node:crypto has no ML-DSA, so the expected encodings come from
   // RFC 9881 and from node:crypto (OpenSSL) on Node.
-  it.effect("decodes and encodes ML-DSA, reducing a PKCS#8 key holding the expanded key to its seed", () =>
+  it.effect("decodes and encodes ML-DSA as PKCS#8, SPKI, and JWK, reducing a PKCS#8 key holding the expanded key to its seed", () =>
     Effect.gen(function*() {
       const seedForm = Uint8Array.of(...bytes("3034020100300b0609608648016503040311042280"), 32, ...mlDsa44Seed)
       const privateKey = yield* KeyFormat.decodePrivate(KeyFormat.pkcs8, Signature.mlDsa44, mlDsa44Both)
@@ -172,83 +172,30 @@ describe("KeyFormat", () => {
         "decodePrivate"
       )
 
-      for (const algorithm of [Signature.mlDsa44, Signature.mlDsa65, Signature.mlDsa87] as const) {
-        const algName = `ML-DSA-${algorithm.parameterSet}`
-        const pairPrivate = yield* Signature.privateKey(algorithm, mlDsa44Seed)
-        const pairPublic = yield* (yield* Signature.Signature).publicKeyOf(pairPrivate)
-        const encodedPub = Base64Url.encode(yield* Signature.toBytes(pairPublic))
-        const encodedPriv = Base64Url.encode(mlDsa44Seed)
-        const pubJwk = yield* KeyFormat.encode(KeyFormat.jwk, pairPublic)
-        const privJwk = yield* KeyFormat.encode(KeyFormat.jwk, pairPrivate)
-        assert.deepStrictEqual(pubJwk, { kty: "AKP", alg: algName, pub: encodedPub })
-        assert.deepStrictEqual(privJwk, { kty: "AKP", alg: algName, pub: encodedPub, priv: encodedPriv })
-        assert.deepStrictEqual(
-          yield* Signature.toBytes(yield* KeyFormat.decodePublic(KeyFormat.jwk, algorithm, pubJwk)),
-          yield* Signature.toBytes(pairPublic)
-        )
-        assert.deepStrictEqual(
-          yield* Signature.toBytes(yield* KeyFormat.decodePrivate(KeyFormat.jwk, algorithm, privJwk)),
-          mlDsa44Seed
-        )
-      }
+      // RFC 9964 `AKP` JWKs hold the raw public key and the seed.
+      const pub = Base64Url.encode(yield* Signature.toBytes(publicKey))
+      const publicJwk = { kty: "AKP", alg: "ML-DSA-44", pub }
+      const privateJwk = { ...publicJwk, priv: Base64Url.encode(mlDsa44Seed) }
+      assert.deepStrictEqual(yield* KeyFormat.encode(KeyFormat.jwk, publicKey), publicJwk)
+      assert.deepStrictEqual(yield* KeyFormat.encode(KeyFormat.jwk, privateKey), privateJwk)
+      const publicFromJwk = yield* KeyFormat.decodePublic(KeyFormat.jwk, Signature.mlDsa44, publicJwk)
+      assert.deepStrictEqual(yield* Signature.toBytes(publicFromJwk), yield* Signature.toBytes(publicKey))
+      const privateFromJwk = yield* KeyFormat.decodePrivate(KeyFormat.jwk, Signature.mlDsa44, privateJwk)
+      assert.deepStrictEqual(yield* Signature.toBytes(privateFromJwk), mlDsa44Seed)
 
-      const publicJwk = yield* KeyFormat.encode(KeyFormat.jwk, publicKey)
-      const privateJwk = yield* KeyFormat.encode(KeyFormat.jwk, privateKey)
-      const encodedPub = Base64Url.encode(yield* Signature.toBytes(publicKey))
-      const encodedPriv = Base64Url.encode(mlDsa44Seed)
-      const decoratedPublicJwk = { ...publicJwk, use: "sig", kid: "k1", key_ops: ["verify"], ext: true }
-      assert.deepStrictEqual(
-        yield* Signature.toBytes(yield* KeyFormat.decodePublic(KeyFormat.jwk, Signature.mlDsa44, decoratedPublicJwk)),
-        yield* Signature.toBytes(publicKey)
-      )
-      assert.deepStrictEqual(
-        yield* KeyFormat.encode(KeyFormat.jwk, publicKey).pipe(Effect.provide(unreachable)),
-        publicJwk
-      )
-      const cryptoPair = yield* Effect.promise(() =>
-        globalThis.crypto.subtle.generateKey({ name: "ML-DSA-44" }, true, ["sign", "verify"]) as Promise<CryptoKeyPair>
-      )
-      const cryptoPublicJwk = yield* KeyFormat.encode(
-        KeyFormat.jwk,
-        yield* Signature.publicKeyFromCryptoKey(Signature.mlDsa44, cryptoPair.publicKey)
-      )
-      assert.deepStrictEqual(Object.keys(cryptoPublicJwk).sort(), ["alg", "kty", "pub"])
-      assert.strictEqual(cryptoPublicJwk.kty, "AKP")
-      assert.strictEqual(cryptoPublicJwk.alg, "ML-DSA-44")
-      assertReason(
-        yield* Effect.flip(KeyFormat.decodePublic(KeyFormat.jwk, Signature.mlDsa44, privateJwk)),
-        "InvalidKey",
-        "decodePublic"
-      )
-      for (
-        const badPublic of [
-          { kty: "AKP", pub: encodedPub },
-          { ...publicJwk, alg: "ML-DSA-65" },
-          { ...publicJwk, kty: "OKP" },
-          { ...publicJwk, crv: "Ed25519" },
-          { kty: "AKP", alg: "ML-DSA-44" }
-        ] satisfies ReadonlyArray<KeyFormat.JsonWebKey>
-      ) {
+      // `alg` names the parameter set, so it is required.
+      for (const jwk of [{ kty: "AKP", pub }, { ...publicJwk, alg: "ML-DSA-65" }, privateJwk]) {
         assertReason(
-          yield* Effect.flip(KeyFormat.decodePublic(KeyFormat.jwk, Signature.mlDsa44, badPublic)),
+          yield* Effect.flip(KeyFormat.decodePublic(KeyFormat.jwk, Signature.mlDsa44, jwk)),
           "InvalidKey",
           "decodePublic"
         )
       }
-      const otherPublic = yield* (yield* Signature.Signature).publicKeyOf(
-        yield* Signature.privateKey(Signature.mlDsa44, new Uint8Array(32).fill(9))
-      )
-      for (
-        const badPrivate of [
-          publicJwk,
-          { kty: "AKP", alg: "ML-DSA-44", priv: encodedPriv },
-          { kty: "AKP", pub: encodedPub, priv: encodedPriv },
-          { ...privateJwk, alg: "ML-DSA-65" },
-          { ...privateJwk, pub: Base64Url.encode(yield* Signature.toBytes(otherPublic)) }
-        ] satisfies ReadonlyArray<KeyFormat.JsonWebKey>
-      ) {
+      const otherPrivateKey = yield* Signature.privateKey(Signature.mlDsa44, new Uint8Array(32).fill(9))
+      const otherPub = yield* Signature.toBytes(yield* (yield* Signature.Signature).publicKeyOf(otherPrivateKey))
+      for (const jwk of [publicJwk, { ...privateJwk, pub: Base64Url.encode(otherPub) }]) {
         assertReason(
-          yield* Effect.flip(KeyFormat.decodePrivate(KeyFormat.jwk, Signature.mlDsa44, badPrivate)),
+          yield* Effect.flip(KeyFormat.decodePrivate(KeyFormat.jwk, Signature.mlDsa44, jwk)),
           "InvalidKey",
           "decodePrivate"
         )

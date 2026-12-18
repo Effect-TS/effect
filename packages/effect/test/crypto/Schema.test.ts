@@ -183,18 +183,14 @@ describe("Schema crypto keys", () => {
       const secretKey = yield* Schema.decodeEffect(secretSchema)({ kty: "oct", k })
       assert.deepStrictEqual(yield* Schema.encodeEffect(secretSchema)(secretKey), { kty: "oct", k })
 
-      const mlDsaSeed = new Uint8Array(32).fill(4)
-      const mlDsaPrivateKey = yield* Signature.privateKey(Signature.mlDsa44, mlDsaSeed)
-      const mlDsaPrivateJwk = yield* KeyFormat.encode(KeyFormat.jwk, mlDsaPrivateKey)
-      const { priv: _priv, ...mlDsaPublicJwk } = mlDsaPrivateJwk
-      const mlDsaPublicSchema = Schema.SignaturePublicKeyFromFormat(KeyFormat.jwk, Signature.mlDsa44)
-      const mlDsaPrivateSchema = Schema.SignaturePrivateKeyFromFormat(KeyFormat.jwk, Signature.mlDsa44, {
-        allowEncode: true
-      })
-      const decodedMlDsaPublic = yield* Schema.decodeEffect(mlDsaPublicSchema)(mlDsaPublicJwk)
-      assert.deepStrictEqual(yield* Schema.encodeEffect(mlDsaPublicSchema)(decodedMlDsaPublic), mlDsaPublicJwk)
-      const decodedMlDsaPrivate = yield* Schema.decodeEffect(mlDsaPrivateSchema)(mlDsaPrivateJwk)
-      assert.deepStrictEqual(yield* Schema.encodeEffect(mlDsaPrivateSchema)(decodedMlDsaPrivate), mlDsaPrivateJwk)
+      // ML-DSA JWKs keep their `AKP` members.
+      const mlDsaSchema = Schema.SignaturePrivateKeyFromFormat(KeyFormat.jwk, Signature.mlDsa44, { allowEncode: true })
+      const mlDsaJwk = yield* KeyFormat.encode(
+        KeyFormat.jwk,
+        yield* Signature.privateKey(Signature.mlDsa44, new Uint8Array(32).fill(4))
+      )
+      const mlDsaKey = yield* Schema.decodeEffect(mlDsaSchema)(mlDsaJwk)
+      assert.deepStrictEqual(yield* Schema.encodeEffect(mlDsaSchema)(mlDsaKey), mlDsaJwk)
 
       const invalid = yield* Effect.exit(Schema.decodeEffect(publicSchema)("not a key"))
       const issue = failure(invalid)
