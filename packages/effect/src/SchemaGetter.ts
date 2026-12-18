@@ -1273,17 +1273,19 @@ type ParseJsonOptions = {
 export function parseJson<E extends string>(): Getter<Schema.MutableJson, E>
 export function parseJson<E extends string>(options: ParseJsonOptions): Getter<unknown, E>
 export function parseJson<E extends string>(options?: ParseJsonOptions | undefined): Getter<unknown, E> {
-  return transformEffect((input, parseOptions) =>
-    Effect.try({
-      try: () => JSON.parse(input, options?.reviver),
-      catch: () =>
+  return transformEffect((input, parseOptions) => {
+    try {
+      return Effect.succeed(JSON.parse(input, options?.reviver))
+    } catch {
+      return Effect.fail(
         new SchemaIssue.InvalidValue(
           { expected: "a valid JSON string" },
           input,
           parseOptions
         )
-    })
-  )
+      )
+    }
+  })
 }
 
 /**
@@ -1336,23 +1338,23 @@ type StringifyJsonOptions = {
  * @since 4.0.0
  */
 export function stringifyJson(options?: StringifyJsonOptions): Getter<string, unknown> {
-  return transformEffect((input, parseOptions) =>
-    Effect.try({
-      try: () => {
-        const output = JSON.stringify(input, options?.replacer as any, options?.space)
-        if (output === undefined) {
-          throw new TypeError("Value cannot be represented as JSON")
-        }
-        return output
-      },
-      catch: () =>
+  return transformEffect((input, parseOptions) => {
+    let output: string | undefined
+    try {
+      output = JSON.stringify(input, options?.replacer as any, options?.space)
+    } catch {
+      // handled below
+    }
+    return output === undefined
+      ? Effect.fail(
         new SchemaIssue.InvalidValue(
           { expected: "a JSON-serializable value" },
           input,
           parseOptions
         )
-    })
-  )
+      )
+      : Effect.succeed(output)
+  })
 }
 
 /**
@@ -2027,20 +2029,19 @@ const collectFormDataEntries = collectBracketPathEntries((value): value is strin
  * @since 4.0.0
  */
 export function encodeFormData(): Getter<FormData, unknown> {
-  return transformEffect((input, options) =>
-    Effect.try({
-      try: () => {
-        const out = new FormData()
-        if (typeof input === "object" && input !== null) {
-          for (const [key, value] of collectFormDataEntries(input)) {
-            out.append(key, value)
-          }
+  return transformEffect((input, options) => {
+    try {
+      const out = new FormData()
+      if (typeof input === "object" && input !== null) {
+        for (const [key, value] of collectFormDataEntries(input)) {
+          out.append(key, value)
         }
-        return out
-      },
-      catch: (error) => new SchemaIssue.InvalidValue({ message: globalThis.String(error) }, input, options)
-    })
-  )
+      }
+      return Effect.succeed(out)
+    } catch (error) {
+      return Effect.fail(new SchemaIssue.InvalidValue({ message: globalThis.String(error) }, input, options))
+    }
+  })
 }
 
 /**
@@ -2116,15 +2117,17 @@ const collectURLSearchParamsEntries = collectBracketPathEntries(Predicate.isStri
  * @since 4.0.0
  */
 export function encodeURLSearchParams(): Getter<URLSearchParams, unknown> {
-  return transformEffect((input, options) =>
-    Effect.try({
-      try: () =>
+  return transformEffect((input, options) => {
+    try {
+      return Effect.succeed(
         new URLSearchParams(
           typeof input === "object" && input !== null ? collectURLSearchParamsEntries(input) : undefined
-        ),
-      catch: (error) => new SchemaIssue.InvalidValue({ message: globalThis.String(error) }, input, options)
-    })
-  )
+        )
+      )
+    } catch (error) {
+      return Effect.fail(new SchemaIssue.InvalidValue({ message: globalThis.String(error) }, input, options))
+    }
+  })
 }
 
 function bracketPathToTokens(bracketPath: string): Array<string | number> {
