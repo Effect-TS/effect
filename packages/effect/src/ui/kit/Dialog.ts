@@ -1033,10 +1033,14 @@ const TrackDialog = Mount.makeStream(
           const focused = focusedNow()
           focusInside = node.contains(focused)
           if (focusInside) lastFocused = focused as HTMLElement
-          if (current.open && !current.started) {
-            frame(() => send(DialogMessage.RenderedFirstFrame()))
-          }
         })
+      // The popup paints once with `data-starting-style`, then drops it so the
+      // enter transition starts on the next frame, apart from the focus frame.
+      const starting = () => {
+        if (current.open && !current.started) {
+          frame(() => send(DialogMessage.RenderedFirstFrame()))
+        }
+      }
 
       const parentsOf = () => stack.layers.filter((other) => other.node.contains(node))
       const restoreFocus = (
@@ -1142,6 +1146,7 @@ const TrackDialog = Mount.makeStream(
           before = beforeOf(focused) ?? before
           collectBlocked()
           opening(focused, ringFor(current.openMethod, focused))
+          starting()
         }
         transition.follow(previous, next)
       }
@@ -1183,6 +1188,7 @@ const TrackDialog = Mount.makeStream(
             attributeFilter: ["class", "style", "hidden"]
           })
           hold()
+          starting()
           if (current.mounted) shows()
           else send(DialogMessage.ShowedPortal())
         }).pipe(
