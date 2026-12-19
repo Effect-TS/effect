@@ -2953,6 +2953,7 @@ describe("AnthropicLanguageModel", () => {
           toolkit: Toolkit.make(
             ListContacts.annotate(AnthropicTool.DeferLoading, true),
             Tool.make("Ping", { parameters: Schema.Struct({ host: Schema.String }) }),
+            Tool.make("Echo").annotate(Tool.DeferLoading, true),
             AnthropicTool.ToolSearchRegex_20251119()
           ),
           disableToolCallResolution: true
@@ -2964,7 +2965,7 @@ describe("AnthropicLanguageModel", () => {
         const body = yield* getRequestBody(requests[0])
         assert.deepStrictEqual(
           body.tools.map((tool: any) => [tool.name, tool.defer_loading]),
-          [["ListContacts", true], ["Ping", undefined], ["tool_search_tool_regex", undefined]]
+          [["ListContacts", true], ["Ping", undefined], ["Echo", true], ["tool_search_tool_regex", undefined]]
         )
       }))
   })
