@@ -67,8 +67,8 @@ export const FollowNoteElement = BrowserHost.defineElement(
 Layer.launch(FollowNoteElement).pipe(Effect.runFork)
 
 export const followed = Effect.gen(function*() {
-  const s = yield* Scene.make(FollowNote, { noteId: "n1", compact: false })
-  s.click("Follow")
+  const scene = yield* Scene.make(FollowNote, { noteId: "n1", compact: false })
+  scene.click("Follow")
     .emitted(FollowNoteEvents.FollowedNote({ noteId: "n1" }))
     .click("Following")
     .emitted(FollowNoteEvents.UnfollowedNote({ noteId: "n1" }))

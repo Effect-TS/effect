@@ -429,8 +429,8 @@ import { Effect, Result } from "effect"
 import { Locator, Scene } from "effect/ui/testing"
 
 Effect.gen(function*() {
-  const s = yield* Scene.make(Draft, {})
-  s.fire(Locator.tag("input"), "input", { value: "Hello" })
+  const scene = yield* Scene.make(Draft, {})
+  scene.fire(Locator.tag("input"), "input", { value: "Hello" })
     .subscription("@effect/ui-native/kit/BackHandler", Message.PressedBack())
     .resolve(Alert.Alert, Result.succeed("discard"))
     .expect(Locator.text("Empty")).toExist()

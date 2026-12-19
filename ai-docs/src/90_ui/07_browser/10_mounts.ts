@@ -94,8 +94,8 @@ export const NoteBody = Html.component({
 const note: Note = { id: "n1", title: "Groceries", body: "milk" }
 
 export const editedAndReverted = Effect.gen(function*() {
-  const s = yield* Scene.make(NoteBody, { note })
-  s.expectMount(AttachEditor({ text: "milk" }))
+  const scene = yield* Scene.make(NoteBody, { note })
+  scene.expectMount(AttachEditor({ text: "milk" }))
     .mounted(AttachEditor, "milk, eggs")
     .expectMount(AttachEditor({ text: "milk, eggs" }))
     .click("Revert")

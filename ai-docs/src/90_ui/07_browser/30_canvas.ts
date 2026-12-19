@@ -128,8 +128,8 @@ const end = { x: 50, y: 40 }
 const line: Stroke = [start, end]
 
 export const sketchedAndReplayed = Effect.gen(function*() {
-  const s = yield* HtmlScene.make(Sketch, {})
-  s.expectMount(paint(sceneOf([])))
+  const scene = yield* HtmlScene.make(Sketch, {})
+  scene.expectMount(paint(sceneOf([])))
     .mounted(Canvas.Paint, { ...pointer, event: "pointerdown", ...start })
     .mounted(Canvas.Paint, { ...pointer, event: "pointermove", ...end })
     .mounted(Canvas.Paint, { ...pointer, event: "pointerup", ...end })

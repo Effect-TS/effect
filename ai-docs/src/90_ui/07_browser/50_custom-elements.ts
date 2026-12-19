@@ -80,8 +80,8 @@ export const NoteColor = Html.component({
 // checked against its Schemas, and the handler gets `detail` decoded, as in
 // the browser. `HtmlPlay` has the same step for whole-app tests.
 export const picked = Effect.gen(function*() {
-  const s = yield* HtmlScene.make(NoteColor, {})
-  s.fireElement(
+  const scene = yield* HtmlScene.make(NoteColor, {})
+  scene.fireElement(
     ColorPicker,
     Locator.tag("hex-color-picker"),
     "color-changed",
@@ -160,8 +160,8 @@ export const PinnedNotes = Html.component({
 const pin = (title: string) => Locator.text(title, { exact: true })
 
 export const vetoed = Effect.gen(function*() {
-  const s = yield* HtmlScene.make(PinnedNotes, {})
-  s.fireElement(Toggle, pin("Groceries"), "pressed-change", { value: true })
+  const scene = yield* HtmlScene.make(PinnedNotes, {})
+  scene.fireElement(Toggle, pin("Groceries"), "pressed-change", { value: true })
     .fireElement(Toggle, pin("Groceries"), "pressed-change", { value: true })
     .fireElement(Toggle, pin("Rent"), "pressed-change", { value: true })
     .fireElement(Toggle, pin("Trip"), "pressed-change", { value: true })
@@ -169,8 +169,8 @@ export const vetoed = Effect.gen(function*() {
     .expectDefaultPrevented()
     .expect(Locator.tag("output"))
     .toHaveText("Unpin a note to pin another")
-  assert.isFalse(s.get(pin("Trip")).props?.pressed)
-  assert.isTrue(s.get(pin("Rent")).props?.pressed)
-  s.click("Unpin all")
-  assert.isFalse(s.get(pin("Rent")).props?.pressed)
+  assert.isFalse(scene.get(pin("Trip")).props?.pressed)
+  assert.isTrue(scene.get(pin("Rent")).props?.pressed)
+  scene.click("Unpin all")
+  assert.isFalse(scene.get(pin("Rent")).props?.pressed)
 })
