@@ -66,6 +66,7 @@ npm install effect
 | [`@effect/ui-native`](packages/ui/native)                             | React Native host for `effect/ui` (experimental)         | [docs](https://effect.website/docs/v4/api/ui-native)               |
 | [`@effect/ui-opentui`](packages/ui/opentui)                           | OpenTUI terminal host for `effect/ui` (experimental)     | [docs](https://effect.website/docs/v4/api/ui-opentui)              |
 | [`@effect/opentelemetry`](packages/opentelemetry)                     | [OpenTelemetry](https://opentelemetry.io) integration    | [docs](https://effect.website/docs/v4/api/opentelemetry)           |
+| [`@effect/tla`](packages/tla)                                         | Bounded verification of TypeScript programs              | [docs](packages/tla#readme)                                        |
 | [`@effect/vitest`](packages/vitest)                                   | Helpers for testing with [Vitest](https://vitest.dev)    | [docs](https://effect.website/docs/v4/api/vitest)                  |
 | [`@effect/docgen`](packages/tools/docgen)                             | Documentation generator for Effect projects              | [docs](https://effect.website/docs/v4/api/docgen)                  |
 | [`@effect/doctest`](packages/tools/doctest)                           | Runs JSDoc examples as Vitest tests                      | [docs](https://effect.website/docs/v4/api/doctest)                 |

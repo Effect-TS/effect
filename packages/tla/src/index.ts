@@ -1,257 +1,230 @@
 /**
- * Finite-state refinement checking for TypeScript implementations and abstract contracts.
+ * Bounded verification of TypeScript callers under explicit dependency contracts.
  *
+ * @since 4.2.1
  * @stability experimental
- * @since 0.0.1
  */
+import { posix } from "node:path"
+import { check, compile } from "tla"
+import ts from "typescript"
+import { createGraph, hashParts, mismatch } from "./internal/refinement.ts"
 
-/** A named transition from one state to another. */
-export interface Transition<State, Action> {
-  readonly action: Action
-  readonly state: State
-}
-
-/** The finite transition system explored by the checker. */
-export interface Model<State, Action> {
-  readonly initial: ReadonlyArray<State>
-  readonly actions: ReadonlyArray<(state: State) => ReadonlyArray<Transition<State, Action>>>
-  readonly key: (state: State) => string
-  readonly invariants?: ReadonlyArray<Invariant<State>>
-}
-
-/** A state property checked for every reachable state. */
-export interface Invariant<State> {
-  readonly name: string
-  readonly holds: (state: State) => boolean
-}
-
-/** The abstract transition relation used by a refinement proof. */
-export interface Contract<State, Action> {
-  readonly initial: (state: State) => boolean
-  readonly step: (before: State, action: Action, after: State) => boolean
-  readonly invariants?: ReadonlyArray<Invariant<State>>
-}
-
-/** A lemma required by a contract or refinement proof. */
-export interface Lemma<State> {
-  readonly id: string
-  readonly description?: string
-  readonly holds: (state: State) => boolean
-}
-
-/** A finite exploration bound. */
-export interface Bounds {
-  readonly maxStates?: number
-}
-
-/** A concrete model and its mapping into an abstract contract. */
-export interface Refinement<State, Action, AbstractState, AbstractAction> {
-  readonly concrete: Model<State, Action>
-  readonly contract: Contract<AbstractState, AbstractAction>
-  readonly mapState: (state: State) => AbstractState
-  readonly mapAction: (action: Action) => AbstractAction
-  readonly abstractKey: (state: AbstractState) => string
-  readonly lemmas?: ReadonlyArray<Lemma<AbstractState>>
-  readonly bounds?: Bounds
-}
-
-/** A state path ending at a failed obligation. */
-export interface Counterexample<State, Action> {
-  readonly states: ReadonlyArray<State>
-  readonly actions: ReadonlyArray<Action>
-  readonly reason: string
-}
-
-/** The outcome of a refinement exploration. */
-export interface RefinementResult<State, Action, AbstractState> {
-  readonly status: "proved" | "failed" | "conditional" | "inconclusive"
-  readonly statesExplored: number
-  readonly transitionsExplored: number
-  readonly assumptions: ReadonlyArray<{
-    readonly id: string
-    readonly status: "assumed" | "proved"
-  }>
-  readonly counterexample?: Counterexample<State, Action>
-  readonly mappedStates?: ReadonlyArray<AbstractState>
-}
-
-interface Node<State, Action> {
-  readonly state: State
-  readonly pathStates: ReadonlyArray<State>
-  readonly pathActions: ReadonlyArray<Action>
-}
-
-const getCounterexample = <State, Action>(
-  node: Node<State, Action>,
-  state: State,
-  action: Action | undefined,
-  reason: string
-): Counterexample<State, Action> => ({
-  states: [...node.pathStates, state],
-  actions: action === undefined ? node.pathActions : [...node.pathActions, action],
-  reason
-})
-
-const checkInvariants = <State, Action>(
-  state: State,
-  invariants: ReadonlyArray<Invariant<State>> | undefined,
-  node: Node<State, Action>
-): Counterexample<State, Action> | undefined => {
-  for (const invariant of invariants ?? []) {
-    if (!invariant.holds(state)) {
-      return getCounterexample(node, state, undefined, `Invariant ${invariant.name} is violated`)
+/**
+ * Selects complete top-level declarations without printing or rewriting their bodies.
+ *
+ * @category sources
+ * @since 4.2.1
+ * @stability experimental
+ */
+export const select = (source: string, names: ReadonlyArray<string>): string => {
+  const file = ts.createSourceFile("source.ts", source, ts.ScriptTarget.Latest, true)
+  const missing = new Set(names)
+  const parts: Array<string> = []
+  for (const statement of file.statements) {
+    const declaration = ts.isVariableStatement(statement) && statement.declarationList.declarations.length === 1
+      ? statement.declarationList.declarations[0]
+      : ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement)
+      ? statement
+      : undefined
+    const name = declaration?.name
+    if (name && ts.isIdentifier(name) && names.includes(name.text)) {
+      if (!missing.delete(name.text)) throw new Error("Ambiguous declaration " + name.text)
+      parts.push(statement.getText(file))
     }
   }
-  return undefined
+  if (missing.size || !parts.length) throw new Error("Missing declarations " + [...missing].join(", "))
+  return parts.join("\n")
 }
 
-/** Explores a concrete model and checks that it refines the supplied contract. */
-export const checkRefinement = <State, Action, AbstractState, AbstractAction>(
-  refinement: Refinement<State, Action, AbstractState, AbstractAction>
-): RefinementResult<State, Action, AbstractState> => {
-  const maxStates = refinement.bounds?.maxStates ?? 100_000
-  const queue: Array<Node<State, Action>> = refinement.concrete.initial.map((state) => ({
-    state,
-    pathStates: [state],
-    pathActions: []
-  }))
-  const seen = new Set<string>()
-  const mappedStates: Array<AbstractState> = []
-  let transitionsExplored = 0
-  let conditional = false
+/**
+ * A virtual module with an executable assumption and an optional concrete replacement.
+ *
+ * @category models
+ * @since 4.2.1
+ * @stability experimental
+ */
+export interface Boundary {
+  readonly contract: string
+  readonly implementation?: string
+  /** Independent driver for this binding. Its dependencies are checked recursively. */
+  readonly lemma?: Problem
+}
 
-  conditional = (refinement.lemmas?.length ?? 0) > 0
+/**
+ * The driver imports virtual files by relative path and exports actions and invariants.
+ *
+ * @category models
+ * @since 4.2.1
+ * @stability experimental
+ */
+export interface Problem {
+  readonly driver: string
+  readonly files: Readonly<Record<string, string>>
+  readonly boundaries?: Readonly<Record<string, Boundary>>
+  readonly invariants: readonly [string, ...Array<string>]
+  readonly witnesses: readonly [readonly [string, ...Array<string>], ...Array<readonly [string, ...Array<string>]>]
+  readonly stutters?: ReadonlyArray<string>
+}
 
-  while (queue.length > 0) {
-    if (seen.size >= maxStates) {
-      return {
-        status: "inconclusive",
-        statesExplored: seen.size,
-        transitionsExplored,
-        assumptions: (refinement.lemmas ?? []).map((lemma) => ({
-          id: lemma.id,
-          status: "assumed"
-        })),
-        mappedStates
-      }
-    }
-
-    const node = queue.shift()
-    if (node === undefined) break
-    const concreteKey = refinement.concrete.key(node.state)
-    if (seen.has(concreteKey)) continue
-    seen.add(concreteKey)
-
-    const abstractState = refinement.mapState(node.state)
-    mappedStates.push(abstractState)
-
-    if (!refinement.contract.initial(abstractState) && node.pathActions.length === 0) {
-      return {
-        status: "failed",
-        statesExplored: seen.size,
-        transitionsExplored,
-        assumptions: (refinement.lemmas ?? []).map((lemma) => ({
-          id: lemma.id,
-          status: "assumed"
-        })),
-        counterexample: getCounterexample(
-          node,
-          node.state,
-          undefined,
-          "Initial state is outside the abstract contract"
-        ),
-        mappedStates
-      }
-    }
-
-    const concreteInvariantFailure = checkInvariants(node.state, refinement.concrete.invariants, node)
-    if (concreteInvariantFailure !== undefined) {
-      return {
-        status: "failed",
-        statesExplored: seen.size,
-        transitionsExplored,
-        assumptions: (refinement.lemmas ?? []).map((lemma) => ({
-          id: lemma.id,
-          status: "assumed"
-        })),
-        counterexample: concreteInvariantFailure,
-        mappedStates
-      }
-    }
-
-    for (const invariant of refinement.contract.invariants ?? []) {
-      if (!invariant.holds(abstractState)) {
-        return {
-          status: "failed",
-          statesExplored: seen.size,
-          transitionsExplored,
-          assumptions: (refinement.lemmas ?? []).map((lemma) => ({
-            id: lemma.id,
-            status: "assumed"
-          })),
-          counterexample: getCounterexample(node, node.state, undefined, `Invariant ${invariant.name} is violated`),
-          mappedStates
-        }
-      }
-    }
-
-    for (const lemma of refinement.lemmas ?? []) {
-      if (!lemma.holds(abstractState)) {
-        return {
-          status: "failed",
-          statesExplored: seen.size,
-          transitionsExplored,
-          assumptions: (refinement.lemmas ?? []).map((innerLemma) => ({
-            id: innerLemma.id,
-            status: "assumed"
-          })),
-          counterexample: getCounterexample(node, node.state, undefined, `Lemma ${lemma.id} is violated`),
-          mappedStates
-        }
-      }
-    }
-
-    for (const getTransitions of refinement.concrete.actions) {
-      for (const transition of getTransitions(node.state)) {
-        transitionsExplored++
-        const nextAbstractState = refinement.mapState(transition.state)
-        const isStutter = refinement.abstractKey(abstractState) === refinement.abstractKey(nextAbstractState)
-        const abstractAction = refinement.mapAction(transition.action)
-        if (!isStutter && !refinement.contract.step(abstractState, abstractAction, nextAbstractState)) {
-          return {
-            status: "failed",
-            statesExplored: seen.size,
-            transitionsExplored,
-            assumptions: (refinement.lemmas ?? []).map((lemma) => ({
-              id: lemma.id,
-              status: "assumed"
-            })),
-            counterexample: getCounterexample(
-              node,
-              transition.state,
-              transition.action,
-              "Concrete transition is outside the abstract contract"
-            ),
-            mappedStates
-          }
-        }
-        queue.push({
-          state: transition.state,
-          pathStates: [...node.pathStates, transition.state],
-          pathActions: [...node.pathActions, transition.action]
-        })
-      }
-    }
+const explore = async (problem: Problem, files: Map<string, string>) => {
+  const graph = createGraph()
+  const fingerprint = hashParts([
+    "tla@0.0.22",
+    process.version,
+    problem.driver,
+    JSON.stringify([...files]),
+    JSON.stringify(problem.invariants),
+    JSON.stringify(problem.witnesses),
+    JSON.stringify(problem.stutters ?? [])
+  ])
+  const spec = await compile({ source: problem.driver, fileName: "driver.ts", files })
+  // The pinned compiler exposes these diagnostics at runtime only.
+  const info = spec as typeof spec & { notes: Array<string>; exportCounts?: { called: number; functions: number } }
+  const counts = info.exportCounts
+  const rules = new Set([...spec.config.matchAll(/^INVARIANT (\S+)$/gm)].map((m) => m[1]))
+  if (
+    !counts || !counts.called || counts.called !== counts.functions || info.notes.length ||
+    !problem.invariants.length || problem.invariants.some((name) => !rules.has(name))
+  ) {
+    throw new Error("Incomplete compilation or missing invariant " + info.notes.join("\n"))
   }
-
+  const messages: Array<string> = []
+  const result = await check({
+    ...spec,
+    workers: 1,
+    stateGraph: graph.stateGraph,
+    onPrint: (message) => messages.push(String(message))
+  })
+  const trace = result.violation?.trace ?? result.failure?.trace
+  const missing = problem.witnesses.filter((path) => {
+    let current = graph.initialStates
+    for (const label of path) {
+      const next = new Set<bigint>()
+      for (const id of current) for (const to of graph.edges.get(id)?.get(label) ?? []) next.add(to)
+      current = next
+    }
+    return !current.size
+  })
+  const status: "failed" | "checked" | "inconclusive" =
+    result.status === "invariant-violation" || result.status === "property-violation" ||
+      result.status === "liveness-violation" ?
+      "failed" :
+      result.status !== "success" || result.queuedStates || !result.initialStates?.distinct ||
+        graph.stateByFp.size !== result.distinctStates || messages.length || !problem.witnesses.length ||
+        problem.witnesses.some((path) => !path.length) || missing.length
+      ? "inconclusive"
+      : "checked"
   return {
-    status: conditional ? "conditional" : "proved",
-    statesExplored: seen.size,
-    transitionsExplored,
-    assumptions: (refinement.lemmas ?? []).map((lemma) => ({
-      id: lemma.id,
-      status: "assumed"
-    })),
-    mappedStates
+    graph,
+    report: {
+      fingerprint,
+      status,
+      states: result.distinctStates,
+      generated: result.generatedStates,
+      depth: result.depth,
+      missing,
+      messages,
+      reason: result.failure?.message ?? result.violation?.name ?? result.status,
+      trace: trace?.slice(1).map((t) => t.label?.split(" line ")[0])
+    }
   }
+}
+
+/**
+ * Reproducible evidence for one bounded caller and its dependency checks.
+ *
+ * @category models
+ * @since 4.2.1
+ * @stability experimental
+ */
+export interface Evidence {
+  readonly status: "failed" | "conditional" | "checked" | "inconclusive"
+  readonly assumptions: ReadonlyArray<
+    { readonly path: string; readonly contract: string; readonly implementation: string | undefined }
+  >
+  readonly discharged: ReadonlyArray<string>
+  readonly runs: ReadonlyArray<Awaited<ReturnType<typeof explore>>["report"]>
+  readonly difference: ReturnType<typeof mismatch>
+  readonly lemmas: ReadonlyArray<{ readonly path: string; readonly evidence: Evidence }>
+}
+
+/**
+ * Checks the caller under all contracts, then substitutes supplied implementations
+ * one at a time and checks observable trace inclusion in that same context.
+ *
+ * @category verification
+ * @since 4.2.1
+ * @stability experimental
+ */
+export const verify = (problem: Problem): Promise<Evidence> => run(problem, new Set())
+
+const run = async (problem: Problem, ancestors: ReadonlySet<Problem>): Promise<Evidence> => {
+  const files = new Map(Object.entries(problem.files))
+  const boundaries = Object.entries(problem.boundaries ?? {})
+  for (const [path, boundary] of boundaries) {
+    if (files.has(path)) throw new Error("Duplicate binding " + path)
+    if (boundary.lemma && boundary.implementation === undefined) throw new Error("Missing implementation for " + path)
+    files.set(path, boundary.contract)
+  }
+  for (const path of files.keys()) {
+    if (!path || path === "driver.ts" || posix.resolve("/", path) !== "/" + path || path.includes("\\")) {
+      throw new Error("Invalid module path " + path)
+    }
+  }
+  const assumptions = boundaries.map(([path, b]) => ({
+    path,
+    contract: hashParts([b.contract]),
+    implementation: b.implementation === undefined ? undefined : hashParts([b.implementation])
+  }))
+  let previous = await explore(problem, files)
+  const runs = [previous.report]
+  const discharged: Array<string> = []
+  const lemmas: Array<{ path: string; evidence: Evidence }> = []
+  const report = (
+    status: "failed" | "conditional" | "checked" | "inconclusive",
+    difference?: ReturnType<typeof mismatch>
+  ) => ({ status, assumptions, discharged, runs, difference, lemmas })
+  for (const [path, boundary] of boundaries) {
+    if (previous.report.status !== "checked" || boundary.implementation === undefined) continue
+    const { lemma, contract, implementation } = boundary
+    if (lemma) {
+      if (ancestors.has(lemma) || lemma === problem) throw new Error("Circular lemma at " + path)
+      if (Object.hasOwn(lemma.boundaries ?? {}, path)) throw new Error("Duplicate lemma binding " + path)
+      const evidence = await run({
+        ...lemma,
+        boundaries: { ...lemma.boundaries, [path]: { contract, implementation } }
+      }, new Set([...ancestors, lemma]))
+      lemmas.push({ path, evidence })
+      if (evidence.status === "failed" || evidence.status === "inconclusive") return report(evidence.status)
+    }
+    files.set(path, implementation)
+    const current = await explore(problem, files)
+    runs.push(current.report)
+    if (current.report.status === "checked") {
+      const difference = mismatch(current.graph, previous.graph, new Set(problem.stutters))
+      if (difference) return report("failed", difference)
+      discharged.push(path)
+    }
+    previous = current
+  }
+  if (previous.report.status === "failed") return report("failed")
+  if (previous.report.status !== "checked") return report("inconclusive")
+  return report(
+    discharged.length === assumptions.length && lemmas.every((item) => item.evidence.status === "checked")
+      ? "checked"
+      : "conditional"
+  )
+}
+
+/**
+ * Rechecks the supplied sources and compares the complete report with a saved JSON artifact.
+ *
+ * @category verification
+ * @since 4.2.1
+ * @stability experimental
+ */
+export const replay = async (problem: Problem, artifact: unknown): Promise<Evidence> => {
+  const result = await verify(problem)
+  if (JSON.stringify(artifact) !== JSON.stringify(result)) throw new Error("Evidence does not match this run")
+  return result
 }
