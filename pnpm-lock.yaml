@@ -1186,6 +1186,8 @@ importers:
         specifier: workspace:^
         version: link:../../effect
 
+  packages/tla: {}
+
   packages/tools/ai-codegen:
     dependencies:
       '@effect/openapi-generator':
