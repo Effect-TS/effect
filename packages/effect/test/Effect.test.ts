@@ -2572,6 +2572,67 @@ describe("Effect", () => {
       }))
   })
 
+  describe("TimeoutMetadata", () => {
+    it.effect("timeout provides the metadata", () =>
+      Effect.gen(function*() {
+        const fiber = yield* Effect.gen(function*() {
+          const metadata = yield* Effect.TimeoutMetadata
+          const total = metadata.deadline - (yield* Clock.currentTimeMillis)
+          const before = yield* metadata.remaining
+          yield* Effect.sleep(300)
+          const after = yield* metadata.remaining
+          return [metadata.duration, total, before, after] as const
+        }).pipe(Effect.timeout(1000), Effect.forkChild)
+        yield* TestClock.adjust(300)
+        const [duration, total, before, after] = yield* Fiber.join(fiber)
+        assert.isTrue(Duration.equals(duration, Duration.millis(1000)))
+        assert.strictEqual(total, 1000)
+        assert.strictEqual(Duration.toMillis(before), 1000)
+        assert.strictEqual(Duration.toMillis(after), 700)
+      }))
+
+    it.effect("timeoutOption provides the metadata", () =>
+      Effect.gen(function*() {
+        const remaining = yield* Effect.TimeoutMetadata.pipe(
+          Effect.flatMap((metadata) => metadata.remaining),
+          Effect.timeoutOption(500)
+        )
+        assert.deepStrictEqual(remaining.pipe(Option.map(Duration.toMillis)), Option.some(500))
+      }))
+
+    it.effect("timeoutOrElse provides the metadata", () =>
+      Effect.gen(function*() {
+        const remaining = yield* Effect.TimeoutMetadata.pipe(
+          Effect.flatMap((metadata) => metadata.remaining),
+          Effect.timeoutOrElse({ duration: 200, orElse: () => Effect.succeed(Duration.zero) })
+        )
+        assert.strictEqual(Duration.toMillis(remaining), 200)
+      }))
+
+    it.effect("the innermost timeout wins", () =>
+      Effect.gen(function*() {
+        const metadata = yield* Effect.TimeoutMetadata.pipe(Effect.timeout(1000), Effect.timeout(100))
+        assert.isTrue(Duration.equals(metadata.duration, Duration.millis(1000)))
+        assert.strictEqual(metadata.deadline - (yield* Clock.currentTimeMillis), 1000)
+      }))
+
+    it.effect("infinite timeout has infinite remaining time", () =>
+      Effect.gen(function*() {
+        const metadata = yield* Effect.TimeoutMetadata.pipe(Effect.timeout(Duration.infinity))
+        const remaining = yield* metadata.remaining
+        assert.isTrue(Duration.equals(metadata.duration, Duration.infinity))
+        assert.isTrue(Duration.equals(remaining, Duration.infinity))
+      }))
+
+    it.effect("is infinite outside of a timeout", () =>
+      Effect.gen(function*() {
+        const metadata = yield* Effect.TimeoutMetadata
+        assert.isTrue(Duration.equals(metadata.duration, Duration.infinity))
+        assert.strictEqual(metadata.deadline, Infinity)
+        assert.isTrue(Duration.equals(yield* metadata.remaining, Duration.infinity))
+      }))
+  })
+
   describe("interruption", () => {
     it("interrupting a fiber does not call Math.random", async () => {
       // The bug made the runtime retry forever while Math.random kept throwing,
