@@ -1,27 +1,41 @@
 import { readFileSync } from "node:fs"
-import { verifyScheduled } from "./scheduled.ts"
-import { type Proof, verify } from "./verify.ts"
+import type { Proof } from "./verify.ts"
 
-const problem: Proof = {
-  driver: readFileSync(new URL("all.driver.ts", import.meta.url), "utf8"),
-  invariants: ["supported", "interruptedExit", "interruptsSiblings", "stopsStarting", "bounded", "joins", "collects"],
-  witnesses: [
-    ["start(FALSE,FALSE)", "finish(0,TRUE)", "release(1)"],
-    ["start(FALSE,TRUE)", "finish(1,FALSE)", "finish(2,TRUE)", "release(0)"],
-    ["start(TRUE,FALSE)", "finish(1,TRUE)", "finish(2,FALSE)", "finish(0,TRUE)"],
-    ["start(TRUE,TRUE)", "finish(1,TRUE)", "finish(0,TRUE)", "finish(2,TRUE)"],
-    ["start(FALSE,FALSE)", "finish(1,FALSE)", "finish(2,FALSE)", "finish(0,FALSE)"]
-  ]
-}
-export const verifyAll = async () => {
-  const result = await verify(problem)
-  if (result.status !== "checked") throw new Error(JSON.stringify(result))
-  const control = await verify(problem, "interrupt")
-  const suspend = await verify(problem, "suspend")
-  if (control.status !== "failed" || control.reason !== "interruptsSiblings") {
-    throw new Error(JSON.stringify(control))
+// Enumerate every completion order independently of the driver and Effect.
+type Trace = [string, ...Array<string>]
+const paths: Array<Trace> = []
+function enumerate(active: Array<number>, next: number, capture: boolean, trace: Trace) {
+  if (!active.length) {
+    paths.push(trace)
+    return
   }
-  if (suspend.status !== "failed" || suspend.reason !== "bounded") throw new Error(JSON.stringify(suspend))
-  return { result, control, suspend }
+  for (const i of active) {
+    for (const bad of [false, true]) {
+      const remaining = active.filter((j) => j !== i)
+      const path: Trace = [...trace, `finish(${i},${bad ? "TRUE" : "FALSE"})`]
+      if (bad && !capture) paths.push([...path, ...remaining.map((j) => `release(${j})`)])
+      else if (next < 3) enumerate([...remaining, next], next + 1, capture, path)
+      else enumerate(remaining, next, capture, path)
+    }
+  }
 }
-if (import.meta.main) console.log(JSON.stringify({ ...await verifyAll(), ...await verifyScheduled() }, null, 2))
+for (const capture of [false, true]) {
+  for (const discard of [false, true]) {
+    enumerate([0, 1], 2, capture, [`start(${capture ? "TRUE" : "FALSE"},${discard ? "TRUE" : "FALSE"})`])
+  }
+}
+
+export const all: Proof = {
+  driver: readFileSync(new URL("all.driver.ts", import.meta.url), "utf8"),
+  invariants: [
+    "supported",
+    "interruptedExit",
+    "interruptsSiblings",
+    "stopsStarting",
+    "bounded",
+    "joins",
+    "collects",
+    "childOutcomes"
+  ],
+  witnesses: paths
+}

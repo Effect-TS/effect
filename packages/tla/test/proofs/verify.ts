@@ -5,7 +5,7 @@ export interface Proof {
   readonly driver: string
   readonly assumptions?: Readonly<Record<string, string>>
   readonly invariants: readonly [string, ...Array<string>]
-  readonly witnesses: readonly [readonly [string, ...Array<string>], ...Array<readonly [string, ...Array<string>]>]
+  readonly witnesses: ReadonlyArray<ReadonlyArray<string>>
 }
 
 export const verify = async (problem: Proof, mutation?: Mutation) => {
@@ -64,6 +64,7 @@ export const verify = async (problem: Proof, mutation?: Mutation) => {
   const assumptions = Object.keys(problem.assumptions ?? {})
   const report = {
     assumptions,
+    histories: problem.witnesses.length,
     states: result.distinctStates,
     depth: result.depth,
     missing,
@@ -79,5 +80,24 @@ export const verify = async (problem: Proof, mutation?: Mutation) => {
   ) {
     throw new Error("Incomplete proof " + JSON.stringify(report))
   }
+  // Each driver has a finite event budget. Check both directions so an
+  // unexpected branch, cycle or transition after a terminal path also fails.
+  const checkPaths = (state: bigint, paths: ReadonlyArray<ReadonlyArray<string>>, prefix: Array<string>) => {
+    const steps = outgoing(state).filter((step) => step.to !== state)
+    const allowed = new Set(paths.filter((path) => path.length > prefix.length).map((path) => path[prefix.length]))
+    if (paths.some((path) => path.length === prefix.length) && steps.length) {
+      throw new Error("Nonterminal witness " + prefix.join(" "))
+    }
+    for (const step of steps) {
+      if (!allowed.has(step.label)) throw new Error("Unexpected transition " + [...prefix, step.label].join(" "))
+      checkPaths(step.to, paths.filter((path) => path[prefix.length] === step.label), [...prefix, step.label])
+    }
+    for (const label of allowed) {
+      if (!steps.some((step) => step.label === label)) {
+        throw new Error("Missing transition " + [...prefix, label].join(" "))
+      }
+    }
+  }
+  for (const state of roots) checkPaths(state, problem.witnesses, [])
   return { ...report, status: assumptions.length ? "conditional" : "checked" }
 }

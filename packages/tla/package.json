@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "test:proofs": "vitest run --passWithNoTests=false",
-    "verify:all": "node test/proofs/all.ts"
+    "replay:all": "node test/proofs/replay.ts",
+    "verify:all": "node test/proofs/run.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

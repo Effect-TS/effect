@@ -20,7 +20,7 @@ const mutations = {
 
 export type Mutation = keyof typeof mutations
 
-// Both proofs share the module-level snapshot. A shallow copy isolates overrides
+// The proofs share the module-level snapshot. A shallow copy isolates overrides
 // while retaining references to all unchanged source strings.
 export const effectSources = (
   assumptions?: Readonly<Record<string, string>>,

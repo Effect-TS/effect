@@ -72,9 +72,10 @@ export const cancel = () => {
 }
 
 const interrupted = (exit: Exit<unknown, unknown> | undefined) =>
-  exit?._tag === "Failure" && exit.cause.reasons.some((r) => r._tag === "Interrupt")
+  exit?._tag === "Failure" && exit.cause.reasons.length === 1 && exit.cause.reasons[0]._tag === "Interrupt"
 const rejected = (exit: Exit<unknown, unknown> | undefined, value: number) =>
-  exit?._tag === "Failure" && exit.cause.reasons.some((r) => r._tag === "Fail" && r.error === value)
+  exit?._tag === "Failure" && exit.cause.reasons.length === 1 && exit.cause.reasons[0]._tag === "Fail" &&
+  exit.cause.reasons[0].error === value
 
 export const dispatched = (): boolean =>
   !entered ||

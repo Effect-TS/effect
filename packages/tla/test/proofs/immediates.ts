@@ -1,4 +1,4 @@
-// Installed only in the checker's virtual environment.
+// Installed inside the checker or the dedicated Node replay process.
 interface Handle {
   readonly run: () => void
 }

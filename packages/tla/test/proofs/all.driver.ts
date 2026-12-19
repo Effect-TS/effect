@@ -10,6 +10,7 @@ let expected = [0, 0, 0]
 let error = false
 const starts: Array<number> = []
 let premature = false
+let notifications = 0
 const children: Array<Fiber<unknown, unknown>> = []
 const resume: Array<(effect: Effect<number, number>) => void> = []
 const cleanup: Array<(effect: Effect<void>) => void> = []
@@ -34,6 +35,7 @@ export const start = (collectErrors: boolean, discard: boolean) => {
     if (starts.length) error = true
     handle.parent = runFork(program)
     handle.parent.addObserver(() => {
+      notifications++
       if (children.some((f) => !f.pollUnsafe())) premature = true
     })
   } catch {
@@ -66,7 +68,8 @@ export const interruptedExit = (): boolean =>
   children.every((f, i) => {
     if (expected[i] !== 4) return true
     const exit = f.pollUnsafe()
-    return exit?._tag === "Failure" && exit.cause.reasons.some((r) => r._tag === "Interrupt")
+    return exit?._tag === "Failure" && exit.cause.reasons.length === 1 && exit.cause.reasons[0]._tag === "Interrupt" &&
+      exit.cause.reasons[0].fiberId === handle.parent!.id
   })
 export const stopsStarting = (): boolean => failedAt < 0 || starts.length === failedAt
 export const bounded = (): boolean =>
@@ -78,13 +81,15 @@ export const bounded = (): boolean =>
 export const joins = (): boolean =>
   !entered || error ||
   (!premature && (children.some((f) => !f.pollUnsafe())
-    ? !handle.parent!.pollUnsafe()
-    : handle.parent!.pollUnsafe()?._tag === (failedAt >= 0 ? "Failure" : "Success")))
+    ? notifications === 0 && !handle.parent!.pollUnsafe()
+    : notifications === 1 && handle.parent!.pollUnsafe()?._tag === (failedAt >= 0 ? "Failure" : "Success")))
 export const collects = (): boolean => {
   const exit = handle.parent?.pollUnsafe()
   if (!exit) return true
   if (exit._tag === "Failure") {
-    return exit.cause.reasons.some((r) => r._tag === "Fail" && r.error < 0 && expected.includes(r.error))
+    const reasons = exit.cause.reasons
+    return reasons.length === 1 && reasons[0]._tag === "Fail" &&
+      reasons[0].error === expected.find((value) => value < 0)
   }
   const output = exit.value
   if (skip) return output === undefined
@@ -98,3 +103,21 @@ export const collects = (): boolean => {
           : output[i]._tag === "Success" && output[i].success === value))
     )
 }
+
+export const childOutcomes = (): boolean =>
+  children.every((fiber, i) => {
+    const value = expected[i]
+    const exit = fiber.pollUnsafe()
+    if (value === 0) return !exit
+    if (value === 4) return true // checked by interruptedExit
+    if (!capture && value < 0) {
+      return exit?._tag === "Failure" && exit.cause.reasons.length === 1 && exit.cause.reasons[0]._tag === "Fail" &&
+        exit.cause.reasons[0].error === value
+    }
+    if (exit?._tag !== "Success") return false
+    if (!capture) return exit.value === value
+    const result = exit.value as Result<number, number>
+    return value < 0
+      ? result._tag === "Failure" && result.failure === value
+      : result._tag === "Success" && result.success === value
+  })
