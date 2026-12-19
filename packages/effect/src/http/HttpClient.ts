@@ -20,7 +20,7 @@ import * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
 import * as Exit from "../Exit.ts"
 import * as Fiber from "../Fiber.ts"
-import { constant, constFalse, constTrue, dual, flow, identity } from "../Function.ts"
+import { constant, constFalse, constTrue, dual, identity } from "../Function.ts"
 import * as Inspectable from "../Inspectable.ts"
 import { getStackTraceLimit, setStackTraceLimit } from "../internal/stackTraceLimit.ts"
 import * as Layer from "../Layer.ts"
@@ -986,6 +986,13 @@ export const retry: {
  * Specifying a `while` predicate allows you to consider other errors as
  * transient, and is ignored in "response-only" mode.
  *
+ * In the default `errors-and-responses` mode the `times` budget is shared by
+ * transient responses and transient errors, so alternating between the two
+ * still makes at most `times + 1` requests. The schedule receives the
+ * transient response itself for a retried response and the original error for
+ * a retried error, matching its `HttpClientResponse | E` input type. In
+ * `response-only` mode the schedule also receives the response itself.
+ *
  * A `Retry-After` header on a transient response, or on the response of a
  * status code error, sets the minimum delay before the next attempt. `times`
  * does not bound that wait; add `Schedule.while(retryAfterAtMost(max))` to the
@@ -1069,22 +1076,37 @@ export const retryTransient: {
       isOnlySchedule ? options : options.schedule ?? Schedule.forever
     )
     const times = isOnlySchedule ? undefined : options.times
+    const errorWhile = isOnlySchedule || options.while === undefined
+      ? isTransientError
+      : Predicate.or(isTransientError, options.while)
     return transformResponse(
       self,
-      flow(
-        retryOn === "errors-only" ? identity : Effect.repeat({
-          schedule,
-          times,
-          while: isTransientResponse
-        }),
-        retryOn === "response-only" ? identity : Effect.retry({
-          while: isOnlySchedule || options.while === undefined
-            ? isTransientError
-            : Predicate.or(isTransientError, options.while),
-          schedule,
-          times
-        })
-      )
+      retryOn === "errors-only"
+        ? Effect.retry({ while: errorWhile, schedule, times })
+        : retryOn === "response-only"
+        ? Effect.repeat({ schedule, times, while: isTransientResponse })
+        : (effect) =>
+          Effect.retry(
+            effect.pipe(
+              Effect.flatMap((response) => {
+                if (!isTransientResponse(response)) {
+                  return Effect.succeed(response)
+                }
+                // Fail with the response itself so the schedule receives the
+                // HttpClientResponse its input type promises; the marker lets
+                // `while` recognize it and the final catch restore it.
+                transientResponses.add(response)
+                return Effect.fail(response)
+              })
+            ),
+            {
+              schedule,
+              times,
+              while: (error) => isTransientResponseFailure(error) || errorWhile(error)
+            }
+          ).pipe(
+            Effect.catchIf(isTransientResponseFailure, Effect.succeed)
+          )
     )
   }
 )
@@ -2705,3 +2727,15 @@ export const isTransientResponse = (response: HttpClientResponse.HttpClientRespo
   response.status === 502 ||
   response.status === 503 ||
   response.status === 504
+
+// Tracks responses the shared-budget loop rejected as transient. The loop fails
+// with the response itself rather than a wrapper error, so the schedule keeps
+// seeing the `HttpClientResponse` its input type promises; the marker lets the
+// `while` predicate recognize those failures and the exhausted loop return the
+// last response via `catchIf`. Weak identity keeps the marker off unrelated
+// responses and lets the entries be collected with the responses.
+const transientResponses = new WeakSet<object>()
+
+const isTransientResponseFailure = (
+  u: unknown
+): u is HttpClientResponse.HttpClientResponse => Predicate.isObjectKeyword(u) && transientResponses.has(u)
