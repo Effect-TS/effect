@@ -201,6 +201,8 @@ export type ExtractFields<V extends string, Fields extends Struct.Fields, IsDefa
       : never
       : K
   ]: [Fields[K]] extends [Struct<infer _>] ? Extract<V, Fields[K], IsDefault>
+    : [Fields[K]] extends [Union<infer Members, infer _Default>] ? IsDefault extends true ? Fields[K]
+      : Schema.Union<{ [M in keyof Members]: Extract<V, Members[M]> }>
     : [Fields[K]] extends [Field<infer Config>] ? [Config[V]] extends [Schema.Top] ? Config[V]
       : never
     : [Fields[K]] extends [Schema.Top] ? Fields[K]
@@ -217,7 +219,9 @@ export type ExtractFields<V extends string, Fields extends Struct.Fields, IsDefa
  */
 export type Extract<V extends string, A extends Struct<any>, IsDefault = false> = [A] extends [
   Struct<infer Fields>
-] ? IsDefault extends true ? [A] extends [Schema.Top] ? A : Schema.Struct<Struct_.Simplify<ExtractFields<V, Fields>>>
+] ?
+  IsDefault extends true ?
+    [A] extends [Schema.Top] ? A : Schema.Struct<Struct_.Simplify<ExtractFields<V, Fields, true>>>
   : Schema.Struct<Struct_.Simplify<ExtractFields<V, Fields>>>
   : never
 
@@ -259,7 +263,17 @@ const extract: {
         if (options?.isDefault === true && Schema.isSchema(value)) {
           InternalRecord.assignProperty(fields, key, value)
         } else {
-          InternalRecord.assignProperty(fields, key, extract(value, variant))
+          InternalRecord.assignProperty(fields, key, extract(value, variant, options))
+        }
+      } else if (UnionTypeId in value) {
+        if (options?.isDefault === true) {
+          InternalRecord.assignProperty(fields, key, value)
+        } else {
+          const variantSchemas = value[unionVariantsSymbol]
+          const schema = variantSchemas !== undefined && Object.hasOwn(variantSchemas, variant)
+            ? variantSchemas[variant]
+            : Schema.Union(value[UnionTypeId].map((member: Struct<any>) => extract(member, variant)))
+          InternalRecord.assignProperty(fields, key, schema)
         }
       } else if (FieldTypeId in value) {
         if (Object.hasOwn(value.schemas, variant)) {
@@ -380,6 +394,9 @@ type ExtendedClass<
 type MissingSelfGeneric<Params extends string = ""> =
   `Missing \`Self\` generic - use \`class Self extends Class<Self>()(${Params}{ ... })\``
 
+const UnionTypeId = "~effect/schema/VariantSchema/Union"
+const unionVariantsSymbol = Symbol.for(`${UnionTypeId}/variants`)
+
 /**
  * Union schema over the default schemas of a list of variant schema structs.
  *
@@ -394,7 +411,9 @@ export interface Union<Members extends ReadonlyArray<Struct<any>>, Default exten
         readonly [K in keyof Members]: Extract<Default, Members[K], true>
       }
     >
-{}
+{
+  readonly [UnionTypeId]: Members
+}
 
 /**
  * Type-level helpers for unions of variant schema structs.
@@ -710,10 +729,19 @@ const Union = <
   const VariantUnion = Schema.Union(
     members.map((member) => Schema.isSchema(member) ? member : extract(member, defaultVariant, { isDefault: true }))
   ) as any
+  const variantSchemas: Record<string, Schema.Top> = Object.create(null)
   for (const variant of variants) {
+    const schema = Schema.Union(members.map((member) => extract(member, variant)))
+    variantSchemas[variant] = schema
     Object.defineProperty(VariantUnion, variant, {
-      value: Schema.Union(members.map((member) => extract(member, variant)))
+      value: schema
     })
   }
+  Object.defineProperty(VariantUnion, UnionTypeId, {
+    value: members
+  })
+  Object.defineProperty(VariantUnion, unionVariantsSymbol, {
+    value: variantSchemas
+  })
   return VariantUnion
 }
