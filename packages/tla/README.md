@@ -1,6 +1,6 @@
 # Effect verification tests
 
-`@effect/tla` is a private, test-only workspace package. The [proofs](test/proofs) use the upstream `tla@0.0.22` compiler and model checker. The [verification helper](test/verify.ts) runs the drivers and checks required traces through the checker's `stateGraph` callbacks.
+`@effect/tla` is a private, test-only workspace package. [The test file](test/all.test.ts) runs both Effect.all proofs and checks their results. The [proofs](test/proofs) use the upstream `tla@0.0.22` compiler and model checker. The [verification helper](test/proofs/verify.ts) runs the drivers and checks required traces through the checker's `stateGraph` callbacks.
 
 Run the tests from the repository root. The second command prints the evidence for both proofs and the expected counterexamples for their negative controls.
 
