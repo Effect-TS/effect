@@ -11,7 +11,8 @@ export const AnimationFrames = Context.Reference<
   { defaultValue: () => still }
 )
 
-const still: HtmlSubscription.AnimationFrames = {
+/** The default source, which never fires. @internal */
+export const still: HtmlSubscription.AnimationFrames = {
   now: () => 0,
   listen: () => () => {}
 }

@@ -102,8 +102,10 @@ export const movedWithKeys = Effect.gen(function*() {
 })
 
 // `HtmlPlay.press` presses a key as a user would: the focused element hears
-// it first, then the document listeners. A `Play` without the HTML steps
-// provides `TestGlobalEvents.layer` and calls `TestGlobalEvents.fire`.
+// it first, then the document listeners. It sends `keydown` only, so a key
+// stays held until `release` sends `keyup` the same way. A `Play` without
+// the HTML steps provides `TestGlobalEvents.layer` and calls
+// `TestGlobalEvents.fire`.
 export const helpOpenedAndClosed = Effect.gen(function*() {
   const play = yield* HtmlPlay.make(NoteList, { notes })
   yield* play.press("?")

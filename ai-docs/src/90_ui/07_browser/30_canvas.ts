@@ -7,7 +7,8 @@
 import { Effect, Schema } from "effect"
 import { UiSchema } from "effect/ui"
 import { Canvas, Html, HtmlSubscription } from "effect/ui/html"
-import { HtmlScene } from "effect/ui/html/testing"
+import { HtmlPlay, HtmlScene } from "effect/ui/html/testing"
+import { TestHost } from "effect/ui/testing"
 
 const WIDTH = 320
 const HEIGHT = 200
@@ -102,8 +103,7 @@ export const Sketch = Html.component({
 
 // The painted scene is the `Canvas.Paint` mount's args, so `expectMount`
 // asserts on what is drawn. `mounted` sends a pointer event as the canvas
-// would, and `frame(delta)` fires an animation frame. A `Play` provides
-// `TestAnimationFrames.layer` and calls `TestAnimationFrames.fire(delta)`.
+// would, and `frame(delta)` fires an animation frame.
 const paint = (shapes: ReadonlyArray<Canvas.Shape>) =>
   Canvas.Paint({
     width: WIDTH,
@@ -140,3 +140,20 @@ export const sketchedAndReplayed = Effect.gen(function*() {
     .frame(5000)
     .expectMount(paint(sceneOf([line])))
 })
+
+// `HtmlPlay` fires frames too, with only `TestHost.layer()`. `framesUntil`
+// fires until a locator matches or a function returns `true`, so the test
+// doesn't guess a frame count.
+export const replayedInPlay = Effect.gen(function*() {
+  const play = yield* HtmlPlay.make(Sketch, {})
+  yield* play.mounted(Canvas.Paint, { ...pointer, event: "pointerdown", ...start })
+  yield* play.mounted(Canvas.Paint, { ...pointer, event: "pointermove", ...end })
+  yield* play.mounted(Canvas.Paint, { ...pointer, event: "pointerup", ...end })
+  yield* play.click("Replay")
+  // A canvas shows nothing a locator can match, so this waits on the Model.
+  yield* play.framesUntil(() => play.root.model()?.replay === null)
+  yield* play.expectMount(paint(sceneOf([line])))
+  // `play.model` settles, then reads the Model.
+  const { strokes } = yield* play.model
+  console.log(strokes.length) // 1
+}).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
