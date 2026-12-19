@@ -2617,21 +2617,30 @@ const HeadlessProto = Object.assign(Object.create(Function.prototype), {
     queries: unknown,
     _: unknown,
     shared: SharedLookup | undefined,
-    inst: { readonly at: { readonly v: View.Child<any, any> } } & View.Owner
+    inst: Kernel.Instance
   ) {
-    return View.toNode(
-      childCore.expand(
-        (this as any).parts(model, props, {
-          owner: inst,
-          running,
-          queries,
-          shared,
-          collected: (inst as unknown as Kernel.Instance).providing?.collected
-        }),
-        inst.at.v.view!,
-        failed
-      )
-    )
+    const parts = (this as any).parts(model, props, {
+      owner: inst,
+      running,
+      queries,
+      shared,
+      collected: inst.providing?.collected
+    })
+    const view = (inst.at!.v as View.Child<any, any>).view!
+    // The closure uses the parent's helper, but its lazy calls live for the child's
+    // renders. A virtual list can scroll through many rows while its parent is idle.
+    const parent = inst.parent!
+    const saved = parent.lazy
+    parent.lazy = inst.lazy
+    try {
+      inst.lazy?.begin()
+      const node = View.toNode(childCore.expand(parts, view, failed))
+      inst.lazy = parent.lazy
+      inst.lazy?.end()
+      return node
+    } finally {
+      parent.lazy = saved
+    }
   }
 })
 

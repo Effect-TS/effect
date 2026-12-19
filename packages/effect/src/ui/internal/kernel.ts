@@ -441,7 +441,7 @@ export class Instance {
   closed = false
   failure: Cause.Cause<unknown> | undefined = undefined
   live = 0
-  lazy: unknown = undefined
+  lazy: View.Lazies | undefined = undefined
   placed: Map<string, Placed> | undefined = undefined
   closers: Array<() => void> | undefined = undefined
   declare runs: Runs | undefined

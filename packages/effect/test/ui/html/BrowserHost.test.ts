@@ -31,6 +31,7 @@ import { Case, TestHost } from "effect/ui/testing"
 import { describe, vi } from "vitest"
 import { collectGarbage } from "../utils/gc.ts"
 import { Confirm, ConfirmMessage, Nested } from "./fixtures/confirm.ts"
+import { Dialog } from "./fixtures/headless.ts"
 import { Menu, MenuMessage, ModalMenu, popoverStub, Rows } from "./fixtures/popover.ts"
 import { maxTitle, TodoApp } from "./fixtures/todos.ts"
 
@@ -1311,6 +1312,27 @@ describe("BrowserHost", { concurrent: false }, () => {
           "<div><p>2</p><ul><li>A</li><li class=\"on\">c</li></ul></div>"
         )
       }).pipe(Effect.scoped))
+
+    it.effect("reuses a lazy row in a child view when the parent rerenders", () =>
+      Effect.gen(function*() {
+        const item = { id: 1, label: "a" }
+        const Parent = ItemsDef.make({
+          init: () => ({ items: [], selected: 0, ticks: 0 }),
+          update: ($) => ({ ...$.model, ticks: $.model.ticks + 1 }),
+          view: (h, model) =>
+            Dialog(h, {
+              props: { label: "rows" },
+              view: () => h.div(String(model.ticks), h.ul(h.lazy(row, item, false)))
+            })
+        })
+        built.length = 0
+        const app = yield* container
+        const root = yield* BrowserHost.mountEffect(Parent, {}, app)
+        root.send(LazyMessage.Tick())
+        yield* tick
+        assert.strictEqual(app.textContent, "1a")
+        assert.deepStrictEqual(built, ["a"])
+      }))
 
     it.effect.each([false, true])(
       "patches a node it gives again when the node holds a child, alone: %s",
