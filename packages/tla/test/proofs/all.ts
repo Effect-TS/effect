@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs"
-import { type Proof, verify } from "../verify.ts"
-import { scheduled } from "./scheduled.ts"
+import { verifyScheduled } from "./scheduled.ts"
 import { effectSources } from "./sources.ts"
+import { type Proof, verify } from "./verify.ts"
 
 const problem: Proof = {
   driver: readFileSync(new URL("all.driver.ts", import.meta.url), "utf8"),
@@ -15,7 +15,7 @@ const problem: Proof = {
   ]
 }
 const check = (mutation?: "interrupt" | "suspend") => verify(problem, effectSources(mutation))
-export const run = async () => {
+export const verifyAll = async () => {
   const result = await check()
   if (result.status !== "checked") throw new Error(JSON.stringify(result))
   const control = await check("interrupt")
@@ -26,4 +26,4 @@ export const run = async () => {
   if (suspend.status !== "failed" || suspend.reason !== "bounded") throw new Error(JSON.stringify(suspend))
   return { result, control, suspend }
 }
-if (import.meta.main) console.log(JSON.stringify({ ...await run(), ...await scheduled() }, null, 2))
+if (import.meta.main) console.log(JSON.stringify({ ...await verifyAll(), ...await verifyScheduled() }, null, 2))

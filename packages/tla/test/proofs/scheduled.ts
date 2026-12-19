@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs"
-import { type Proof, verify } from "../verify.ts"
 import { effectSources } from "./sources.ts"
+import { type Proof, verify } from "./verify.ts"
 
 // Enumerate maximal event sequences independently of the runtime. A terminal
 // parent prevents new offers but already queued work can still be dispatched.
@@ -33,11 +33,11 @@ const problem: Proof = {
   invariants: ["dispatched", "childExits", "parentExit"],
   witnesses: [paths[0], ...paths.slice(1)]
 }
-export const scheduled = async () => {
+export const verifyScheduled = async () => {
   const scheduling = await verify(problem, effectSources())
   if (scheduling.status !== "conditional") throw new Error(JSON.stringify(scheduling))
   const dropped = await verify(problem, effectSources("drop"))
   if (dropped.status !== "failed" || dropped.reason !== "childExits") throw new Error(JSON.stringify(dropped))
   return { scheduling, schedules: paths.length, dropped }
 }
-if (import.meta.main) console.log(JSON.stringify(await scheduled(), null, 2))
+if (import.meta.main) console.log(JSON.stringify(await verifyScheduled(), null, 2))
