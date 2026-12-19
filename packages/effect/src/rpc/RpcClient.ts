@@ -27,6 +27,7 @@ import * as HttpClient from "../http/HttpClient.ts"
 import { HttpClientErrorSchema } from "../http/HttpClientError.ts"
 import * as HttpClientRequest from "../http/HttpClientRequest.ts"
 import * as HttpClientResponse from "../http/HttpClientResponse.ts"
+import { filterDisablePropagation } from "../internal/effect.ts"
 import * as InternalRecord from "../internal/record.ts"
 import * as Latch from "../Latch.ts"
 import * as Layer from "../Layer.ts"
@@ -307,9 +308,9 @@ export const makeNoSerialization: <Rpcs extends Rpc.Any, E, const Flatten extend
 
   const traceFields = (fiber: Fiber.Fiber<unknown, unknown>, clientSpan: Tracer.Span | undefined) => {
     if (disableTracing || !fiber.cache.tracerEnabled || fiber.getRef(Tracer.DisablePropagation)) return undefined
-    const span = clientSpan ?? fiber.cache.span
-    if (!span || Context.get(span.annotations, Tracer.DisablePropagation)) return undefined
-    return { traceId: span.traceId, spanId: span.spanId, sampled: span.sampled }
+    const span = filterDisablePropagation(clientSpan ?? fiber.cache.span)
+    if (Option.isNone(span)) return undefined
+    return { traceId: span.value.traceId, spanId: span.value.spanId, sampled: span.value.sampled }
   }
 
   const onRequest = (rpc: Rpc.AnyWithProps) => {

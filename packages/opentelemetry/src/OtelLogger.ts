@@ -29,7 +29,7 @@ import * as References from "effect/References"
 import * as Tracer from "effect/Tracer"
 import * as Version from "effect/Version"
 import { nanosToHrTime, unknownToAttributeValue } from "./internal/attributes.ts"
-import { populateContext } from "./OtelTracer.ts"
+import { getPropagatedSpan, populateContext } from "./OtelTracer.ts"
 import { Resource } from "./Resource.ts"
 
 /**
@@ -103,7 +103,8 @@ export const make: Effect.Effect<
 
     attributes["effect.fiberId"] = options.fiber.id
 
-    const span = Context.getOrUndefined(options.fiber.context, Tracer.ParentSpan)
+    // Skipped spans, such as filtered spans, correlate logs with their nearest ancestor.
+    const span = getPropagatedSpan(Context.getOrUndefined(options.fiber.context, Tracer.ParentSpan))
     const activeContext = OtelApi.context.active()
     const logContext = Predicate.isNotUndefined(span)
       ? populateContext(activeContext, span, span.annotations)

@@ -19,7 +19,14 @@ import type { Logger } from "./Logger.ts"
 import type { LogLevel, Severity } from "./LogLevel.ts"
 import type { ReadonlyRecord } from "./Record.ts"
 import { MaxOpsBeforeYield, PreventSchedulerYield } from "./Scheduler.ts"
-import { CurrentTraceLevel, DisablePropagation, MinimumTraceLevel, type SpanLink, Tracer } from "./Tracer.ts"
+import {
+  CurrentTraceLevel,
+  DisablePropagation,
+  MinimumTraceLevel,
+  SkipFilteredSpans,
+  type SpanLink,
+  Tracer
+} from "./Tracer.ts"
 
 export {
   /**
@@ -116,6 +123,22 @@ export {
    * @since 4.0.0
    */
   PreventSchedulerYield,
+  /**
+   * Context reference for skipping spans below the minimum trace level when
+   * choosing a parent.
+   *
+   * **When to use**
+   *
+   * Use with `MinimumTraceLevel` to keep spans and downstream traces nested in
+   * filtered spans attached to the nearest ancestor.
+   *
+   * @see {@link MinimumTraceLevel} for configuring the threshold that decides which spans are filtered
+   *
+   * @stability stable
+   * @category references
+   * @since 4.3.0
+   */
+  SkipFilteredSpans,
   /**
    * Context reference for the active tracer service used to create spans.
    *

@@ -219,6 +219,24 @@ describe("Logger", () => {
       }).pipe(Effect.provide(TracingLayer))
     })
 
+    it.effect("correlates a log in a skipped filtered span with its ancestor", () => {
+      const logExporter = new InMemoryLogRecordExporter()
+      return Effect.gen(function*() {
+        const parent = yield* Effect.currentSpan.pipe(
+          Effect.tap(Effect.log("test").pipe(Effect.withSpan("filtered", { level: "Debug" }))),
+          Effect.withSpan("parent")
+        )
+        const log = logExporter.getFinishedLogRecords()[0]!
+        assert.strictEqual(log.attributes.spanId, parent.spanId)
+        assert.strictEqual(log.spanContext?.spanId, parent.spanId)
+        assert.strictEqual(log.spanContext?.traceFlags, OtelApi.TraceFlags.SAMPLED)
+      }).pipe(
+        Effect.provide(makeTestLayer(logExporter)),
+        Effect.provideService(Tracer.MinimumTraceLevel, "Info"),
+        Effect.provideService(Tracer.SkipFilteredSpans, true)
+      )
+    })
+
     it.effect("correlates a log with an external parent span", () => {
       const logExporter = new InMemoryLogRecordExporter()
       const traceId = "ab".repeat(16)

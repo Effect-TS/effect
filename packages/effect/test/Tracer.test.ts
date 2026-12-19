@@ -1,6 +1,20 @@
 import { assert, describe, it } from "@effect/vitest"
 import { assertNone, deepStrictEqual, strictEqual } from "@effect/vitest/utils"
-import { Cause, Context, Duration, Effect, Exit, Fiber, Layer, Logger, References, Scheduler, Tracer } from "effect"
+import {
+  Cause,
+  Context,
+  Duration,
+  Effect,
+  Exit,
+  Fiber,
+  Layer,
+  Logger,
+  References,
+  Request,
+  RequestResolver,
+  Scheduler,
+  Tracer
+} from "effect"
 import { HttpBody, HttpClient, HttpClientResponse } from "effect/http"
 import { OtlpSerialization, OtlpTracer } from "effect/observability"
 import { TestClock } from "effect/testing"
@@ -146,6 +160,148 @@ describe("Tracer", () => {
 
         strictEqual(span.sampled, false)
       }))
+
+    it.effect("should read an explicit sampling decision once", () =>
+      Effect.gen(function*() {
+        let reads = 0
+        const options = {
+          get sampled() {
+            return reads++ > 0
+          }
+        }
+        const span = yield* Effect.currentSpan.pipe(Effect.withSpan("span", options))
+
+        strictEqual(span.sampled, false)
+      }))
+
+    it.effect("should keep descendants of spans below the minimum trace level unsampled by default", () =>
+      Effect.gen(function*() {
+        const child = yield* Effect.currentSpan.pipe(
+          Effect.withSpan("child", { level: "Info" }),
+          Effect.withSpan("filtered", { level: "Debug" })
+        )
+
+        strictEqual(child.sampled, false)
+        strictEqual((getParent(child) as Span).name, "filtered")
+      }).pipe(
+        Effect.withSpan("root"),
+        Effect.provideService(Tracer.MinimumTraceLevel, "Info")
+      ))
+
+    describe("SkipFilteredSpans", () => {
+      const skipFilteredSpans = <A, E, R>(self: Effect.Effect<A, E, R>) =>
+        self.pipe(
+          Effect.provideService(Tracer.MinimumTraceLevel, "Info"),
+          Effect.provideService(Tracer.SkipFilteredSpans, true)
+        )
+
+      it.effect("attaches children of spans below the minimum trace level to the nearest ancestor", () =>
+        Effect.gen(function*() {
+          const root = yield* Effect.currentSpan
+          const child = yield* Effect.currentSpan.pipe(
+            Effect.withSpan("child"),
+            Effect.withSpan("filtered", { level: "Debug" })
+          )
+          const filtered = yield* Effect.currentSpan.pipe(Effect.withSpan("filtered", { level: "Debug" }))
+          const explicit = yield* Effect.currentSpan.pipe(Effect.withSpan("explicit", { parent: filtered }))
+
+          for (const span of [child, explicit]) {
+            strictEqual(span.sampled, true)
+            // Skipped spans share their ancestor's span id, so compare objects.
+            strictEqual(getParent(span), root)
+          }
+        }).pipe(Effect.withSpan("root"), skipFilteredSpans))
+
+      it.effect("gives skipped spans the trace context of their nearest ancestor", () =>
+        Effect.gen(function*() {
+          class GetLinks extends Request.Class<{ id: number }, ReadonlyArray<Tracer.SpanLink>> {}
+          const resolver = RequestResolver.make<GetLinks>((entries) =>
+            Effect.gen(function*() {
+              const span = yield* Effect.orDie(Effect.currentSpan)
+              for (const entry of entries) entry.completeUnsafe(Exit.succeed(span.links))
+            })
+          ).pipe(RequestResolver.withSpan("resolver"))
+          const root = yield* Effect.currentSpan
+          const [filtered, links] = yield* Effect.all([
+            Effect.currentSpan,
+            Effect.request(new GetLinks({ id: 1 }), resolver)
+          ]).pipe(Effect.withSpan("filtered", { level: "Debug" }))
+
+          deepStrictEqual(
+            [filtered.traceId, filtered.spanId, filtered.sampled],
+            [root.traceId, root.spanId, true]
+          )
+          deepStrictEqual(links.map((link) => link.span.spanId), [root.spanId])
+        }).pipe(Effect.withSpan("root"), skipFilteredSpans))
+
+      it.effect("keeps a filtered span without a parent as an unsampled trace boundary", () =>
+        Effect.gen(function*() {
+          const child = yield* Effect.currentSpan.pipe(
+            Effect.withSpan("child"),
+            Effect.withSpan("filtered", { level: "Debug" })
+          )
+
+          strictEqual(child.sampled, false)
+          strictEqual((getParent(child) as Span).name, "filtered")
+        }).pipe(skipFilteredSpans))
+
+      it.effect("keeps descendants unsampled below filtered roots and explicitly unsampled spans", () =>
+        Effect.gen(function*() {
+          const underRoot = yield* Effect.currentSpan.pipe(
+            Effect.withSpan("child"),
+            Effect.withSpan("filtered", { level: "Debug", root: true })
+          )
+          const underUnsampled = yield* Effect.currentSpan.pipe(
+            Effect.withSpan("child"),
+            Effect.withSpan("unsampled", { sampled: false })
+          )
+
+          strictEqual(underRoot.sampled, false)
+          strictEqual((getParent(underRoot) as Span).name, "filtered")
+          strictEqual(underUnsampled.sampled, false)
+          strictEqual((getParent(underUnsampled) as Span).name, "unsampled")
+        }).pipe(Effect.withSpan("root"), skipFilteredSpans))
+
+      it.effect("records logs in skipped spans on the nearest ancestor", () =>
+        Effect.gen(function*() {
+          const root = (yield* Effect.currentSpan) as Tracer.NativeSpan
+          yield* Effect.log("skipped").pipe(Effect.withSpan("filtered", { level: "Debug" }))
+          yield* Effect.log("disabled tracer").pipe(Effect.withSpan("disabled"), Effect.withTracerEnabled(false))
+          yield* Effect.log("direct").pipe(Effect.withTracerEnabled(false))
+
+          deepStrictEqual(root.events.map(([name]) => name), ["skipped", "direct"])
+        }).pipe(
+          Effect.withSpan("root"),
+          skipFilteredSpans,
+          Effect.provide(Logger.layer([Logger.tracerLogger]))
+        ))
+
+      it.effect("propagates the nearest sampled ancestor over HTTP", () =>
+        Effect.gen(function*() {
+          const traceparents: Array<string | undefined> = []
+          const client = HttpClient.make((request) =>
+            Effect.sync(() => {
+              traceparents.push(request.headers.traceparent)
+              return HttpClientResponse.fromWeb(request, new Response(null, { status: 204 }))
+            })
+          )
+          const filteredGet = client.get("https://example.com").pipe(
+            Effect.provideService(Tracer.CurrentTraceLevel, "Debug")
+          )
+
+          const root = yield* Effect.gen(function*() {
+            yield* client.get("https://example.com").pipe(Effect.withSpan("filtered", { level: "Debug" }))
+            yield* filteredGet
+            return yield* Effect.currentSpan
+          }).pipe(Effect.withSpan("root"))
+          yield* filteredGet
+
+          assert.match(traceparents[0]!, new RegExp(`^00-${root.traceId}-[0-9a-f]{16}-01$`))
+          strictEqual(traceparents[1], `00-${root.traceId}-${root.spanId}-01`)
+          // Without an ancestor, a filtered client span is an unsampled trace boundary.
+          assert.match(traceparents[2]!, /^00-[0-9a-f]{32}-[0-9a-f]{16}-00$/)
+        }).pipe(skipFilteredSpans))
+    })
 
     it.effect("should not set the parent span when none exists", () =>
       Effect.gen(function*() {

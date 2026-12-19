@@ -6196,6 +6196,9 @@ export const noopSpan = (options: {
   readonly name: string
   readonly parent: Option.Option<Tracer.AnySpan>
   readonly annotations: Context.Context<never>
+  readonly traceId?: string
+  readonly spanId?: string
+  readonly sampled?: boolean
 }): Tracer.Span => Object.assign(Object.create(NoopSpanProto), options)
 
 /** @internal */
@@ -6213,16 +6216,27 @@ export const makeSpanUnsafe = <XA, XE>(
   options: Tracer.SpanOptionsNoTrace | undefined
 ) => {
   const disablePropagation = !fiber.cache.tracerEnabled ||
-    (options?.annotations && Context.get(options.annotations, Tracer.DisablePropagation))
-  const parent = options?.parent !== undefined
-    ? Option.some(options.parent)
-    : options?.root
+    (options?.annotations !== undefined && Context.get(options.annotations, Tracer.DisablePropagation))
+  // Read once so a getter cannot change the decision between checks.
+  const sampled = options?.sampled
+  // Explicit sampling bypasses the threshold.
+  const filtered = !disablePropagation && sampled === undefined &&
+    isLogLevelGreaterThan(
+      fiber.getRef(Tracer.MinimumTraceLevel),
+      options?.level ?? fiber.getRef(Tracer.CurrentTraceLevel)
+    )
+  const parent = options?.parent === undefined && options?.root
     ? Option.none<Tracer.AnySpan>()
-    : filterDisablePropagation(fiber.cache.span)
+    : filterDisablePropagation(options?.parent ?? fiber.cache.span)
+
+  // A filtered span below another span can be skipped like a
+  // propagation-disabled span. A filtered root stays an unsampled trace boundary.
+  const skipped = filtered && options?.root !== true && Option.isSome(parent) &&
+    fiber.getRef(Tracer.SkipFilteredSpans)
 
   let span: Tracer.Span
 
-  if (disablePropagation) {
+  if (disablePropagation || skipped) {
     span = noopSpan({
       name,
       parent,
@@ -6230,7 +6244,13 @@ export const makeSpanUnsafe = <XA, XE>(
         options?.annotations ?? Context.empty(),
         Tracer.DisablePropagation,
         true
-      )
+      ),
+      // A skipped span carries the trace context of its nearest ancestor, so
+      // anything that captures it, such as links or persisted workflow
+      // context, refers to that ancestor.
+      ...(skipped ?
+        { traceId: parent.value.traceId, spanId: parent.value.spanId, sampled: parent.value.sampled } :
+        undefined)
     })
   } else {
     // The cache stores only explicit tracer overrides; absent references use the default.
@@ -6239,7 +6259,6 @@ export const makeSpanUnsafe = <XA, XE>(
     const timingEnabled = fiber.getRef(TracerTimingEnabled)
     const annotationsFromEnv = fiber.getRef(TracerSpanAnnotations)
     const linksFromEnv = fiber.getRef(TracerSpanLinks)
-    const level = options?.level ?? fiber.getRef(Tracer.CurrentTraceLevel)
 
     const links = options?.links !== undefined ?
       [...linksFromEnv, ...options.links] :
@@ -6255,10 +6274,7 @@ export const makeSpanUnsafe = <XA, XE>(
       startTime: timingEnabled ? clock.currentTimeNanosUnsafe() : bigint0,
       kind: options?.kind ?? "internal",
       root: options?.root ?? false,
-      sampled: options?.sampled ??
-        (Option.isSome(parent) && parent.value.sampled === false
-          ? false
-          : !isLogLevelGreaterThan(fiber.getRef(Tracer.MinimumTraceLevel), level))
+      sampled: !filtered && (sampled ?? (Option.isNone(parent) || parent.value.sampled))
     })
 
     for (const key in annotationsFromEnv) {
@@ -7165,7 +7181,11 @@ export const defaultLogger = loggerMake<unknown, void>(({ cause, date, fiber, lo
 export const tracerLogger = loggerMake<unknown, void>(({ cause, fiber, logLevel, message }) => {
   const clock = fiber.getRef(ClockRef)
   const annotations = fiber.getRef(CurrentLogAnnotations)
-  const span = fiber.cache.span
+  // Skipped spans, such as filtered spans, record events on their nearest
+  // ancestor. Spans created while the tracer is disabled drop their events.
+  const span = fiber.cache.tracerEnabled
+    ? Option.getOrUndefined(filterDisablePropagation(fiber.cache.span))
+    : fiber.cache.span
   if (span === undefined || span._tag === "ExternalSpan" || span.status._tag === "Ended") return
   const attributes: Record<string, unknown> = {}
   for (const [key, value] of Object.entries(annotations)) {

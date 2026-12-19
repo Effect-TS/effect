@@ -1744,6 +1744,40 @@ describe("RpcClient", () => {
           assert.strictEqual(span.attributes.get("rpc.method"), "custom_method")
         }
       }))
+
+    const sentParent = Effect.fnUntraced(function*(group: typeof SpanGroup) {
+      const parents: Array<{ readonly spanId?: string | undefined; readonly sampled?: boolean | undefined }> = []
+      const { client } = yield* RpcClient.makeNoSerialization(group, {
+        onFromClient: ({ message }) => {
+          if (message._tag === "Request") parents.push({ spanId: message.spanId, sampled: message.sampled })
+          // Fail the send so the call completes without a server.
+          return Effect.die("sent")
+        }
+      })
+      yield* Effect.exit(client["Echo.Ping"]())
+      return parents[0]
+    })
+
+    it.effect("propagates the sampled ancestor of a client span below the minimum trace level", () =>
+      Effect.gen(function*() {
+        const root = yield* Effect.currentSpan
+        const parent = yield* sentParent(SpanGroup).pipe(
+          Effect.provideService(Tracer.MinimumTraceLevel, "Warn"),
+          Effect.provideService(Tracer.SkipFilteredSpans, true)
+        )
+
+        assert.deepStrictEqual(parent, { spanId: root.spanId, sampled: true })
+      }).pipe(Effect.withSpan("root", { level: "Warn" })))
+
+    it.effect("propagates the ancestor of a propagation-disabled span without a client span", () =>
+      Effect.gen(function*() {
+        const root = yield* Effect.currentSpan
+        const parent = yield* sentParent(SpanGroup.annotateRpcs(Rpc.TracingEnabled, "server")).pipe(
+          Effect.withSpan("disabled", { annotations: Tracer.DisablePropagation.context(true) })
+        )
+
+        assert.deepStrictEqual(parent, { spanId: root.spanId, sampled: true })
+      }).pipe(Effect.withSpan("root")))
   })
 
   it.effect("handlers fail with middleware errors over the wire", () =>

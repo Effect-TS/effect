@@ -269,15 +269,26 @@ const bigint1e9 = BigInt(1_000_000_000)
  * `OtlpTracer.layer`. When using OTLP, the returned span is a wrapper that
  * conforms to the OpenTelemetry `Span` interface.
  *
+ * Inside a span that does not propagate, such as one created with
+ * `Tracer.DisablePropagation` or skipped by `Tracer.SkipFilteredSpans`, this
+ * returns the span of the nearest propagating ancestor, or a non-recording
+ * span when there is none.
+ *
  * @stability unstable
  * @category accessors
  * @since 4.0.0
  */
 export const currentOtelSpan: Effect.Effect<Otel.Span, Cause.NoSuchElementError> = Effect.clockWith((clock) =>
-  Effect.map(Effect.currentSpan, (span) =>
-    OtelSpanTypeId in span
-      ? (span as OtelSpan).span
-      : makeOtelSpan(span, clock))
+  Effect.map(Effect.currentSpan, (current) => {
+    // Skipped spans, such as filtered spans, resolve to their nearest
+    // propagating ancestor, as the active OpenTelemetry context does.
+    const span = getPropagatedSpan(current)
+    if (span === undefined) return Otel.trace.wrapSpanContext(Otel.INVALID_SPAN_CONTEXT)
+    if (OtelSpanTypeId in span) return (span as OtelSpan).span
+    return span._tag === "Span"
+      ? makeOtelSpan(span, clock)
+      : Otel.trace.wrapSpanContext(makeSpanContext(span, span.annotations))
+  })
 )
 
 const makeOtelSpan = (span: Tracer.Span, clock: Clock.Clock): Otel.Span => {
@@ -651,7 +662,8 @@ const extractTraceService = <I, S>(
   return Context.getOrUndefined(parent.annotations, service)
 }
 
-const getPropagatedSpan = (span: Tracer.AnySpan | undefined): Tracer.AnySpan | undefined => {
+/** @internal */
+export const getPropagatedSpan = (span: Tracer.AnySpan | undefined): Tracer.AnySpan | undefined => {
   while (span !== undefined && Context.get(span.annotations, Tracer.DisablePropagation)) {
     span = span._tag === "Span" ? Option.getOrUndefined(span.parent) : undefined
   }

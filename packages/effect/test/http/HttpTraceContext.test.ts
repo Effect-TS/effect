@@ -1,6 +1,6 @@
 import { describe, it } from "@effect/vitest"
 import { assertNone, deepStrictEqual, strictEqual } from "@effect/vitest/utils"
-import { Effect, Option, Tracer } from "effect"
+import { Context, Effect, Option, Tracer } from "effect"
 import { Headers, HttpTraceContext } from "effect/http"
 
 const traceId = "80f198ee56343ba864fe8b2a57d3eff7"
@@ -103,6 +103,22 @@ describe("HttpTraceContext", () => {
         strictEqual(headers.traceparent, `00-0000000000000000463ac35c9f6413ad-${span.spanId}-01`)
         strictEqual(headers.b3, `463ac35c9f6413ad-${span.spanId}-1-${spanId}`)
         strictEqual(span.traceId, "463ac35c9f6413ad")
+      }))
+
+    it.effect("encodes a skipped span as its nearest propagating ancestor", () =>
+      Effect.gen(function*() {
+        const parent = Tracer.externalSpan({ traceId: "463ac35c9f6413ad", spanId })
+        const ancestor = yield* Effect.makeSpan("ancestor", { parent })
+        const filtered = yield* Effect.makeSpan("filtered", { parent: ancestor, level: "Debug" }).pipe(
+          Effect.provideService(Tracer.MinimumTraceLevel, "Info"),
+          Effect.provideService(Tracer.SkipFilteredSpans, true)
+        )
+        const disabled = yield* Effect.makeSpan("disabled", {
+          annotations: Context.make(Tracer.DisablePropagation, true)
+        })
+        deepStrictEqual(HttpTraceContext.toHeaders(filtered), HttpTraceContext.toHeaders(ancestor))
+        strictEqual(HttpTraceContext.toHeaders(filtered).b3, `463ac35c9f6413ad-${ancestor.spanId}-1-${spanId}`)
+        deepStrictEqual(HttpTraceContext.toHeaders(disabled), Headers.empty)
       }))
   })
 
