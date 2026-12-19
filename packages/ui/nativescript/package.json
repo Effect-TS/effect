@@ -1,0 +1,109 @@
+{
+  "name": "@effect/ui-nativescript",
+  "type": "module",
+  "version": "4.2.1",
+  "license": "MIT",
+  "description": "NativeScript host for effect/ui: HTML components on native iOS and Android views",
+  "homepage": "https://effect.website",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Effect-TS/effect.git",
+    "directory": "packages/ui/nativescript"
+  },
+  "bugs": {
+    "url": "https://github.com/Effect-TS/effect/issues"
+  },
+  "tags": [
+    "typescript",
+    "ui",
+    "nativescript",
+    "ios",
+    "android",
+    "native",
+    "effect"
+  ],
+  "keywords": [
+    "typescript",
+    "ui",
+    "nativescript",
+    "ios",
+    "android",
+    "native",
+    "effect"
+  ],
+  "sideEffects": [],
+  "exports": {
+    "./package.json": "./package.json",
+    ".": "./src/index.ts",
+    "./node": "./src/node/index.ts",
+    "./testing": "./src/testing/index.ts",
+    "./*": "./src/*.ts",
+    "./internal/*": null,
+    "./index": null,
+    "./*/index": null
+  },
+  "files": [
+    "src/**/*.ts",
+    "dist/**/*.js",
+    "dist/**/*.js.map",
+    "dist/**/*.d.ts",
+    "dist/**/*.d.ts.map",
+    "AGENTS.md",
+    "CLAUDE.md",
+    "ai-docs/**/*"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true,
+    "exports": {
+      "./package.json": "./package.json",
+      ".": "./dist/index.js",
+      "./node": "./dist/node/index.js",
+      "./testing": "./dist/testing/index.js",
+      "./*": "./dist/*.js",
+      "./internal/*": null,
+      "./index": null,
+      "./*/index": null
+    }
+  },
+  "scripts": {
+    "codegen": "effect-utils codegen",
+    "build": "tsc -b tsconfig.json && pnpm babel",
+    "babel": "babel dist --plugins annotate-pure-calls --out-dir dist --source-maps",
+    "check": "tsc -b tsconfig.json"
+  },
+  "peerDependencies": {
+    "@nativescript/core": "^9.1.0",
+    "@nativescript/tailwind": "^4.0.10",
+    "@tailwindcss/postcss": "^4.0.0",
+    "@triniwiz/nativescript-masonkit": "^1.0.0-beta.135",
+    "effect": "workspace:^",
+    "postcss": "^8.4.0",
+    "postcss-nesting": "^13.0.2"
+  },
+  "peerDependenciesMeta": {
+    "@nativescript/tailwind": {
+      "optional": true
+    },
+    "@tailwindcss/postcss": {
+      "optional": true
+    },
+    "postcss": {
+      "optional": true
+    },
+    "postcss-nesting": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@nativescript/core": "~9.1.3",
+    "@nativescript/tailwind": "4.0.10",
+    "@tailwindcss/postcss": "^4.3.5",
+    "@triniwiz/nativescript-masonkit": "1.0.0-beta.135",
+    "@types/node": "^26.6.11",
+    "effect": "workspace:^",
+    "postcss": "^8.5.33",
+    "postcss-nesting": "^13.0.2",
+    "tailwindcss": "^4.3.5"
+  }
+}
