@@ -467,7 +467,8 @@ const make = (input: number | bigint): Duration => {
     } else if (!Number.isFinite(input)) {
       duration.value = input > 0 ? infinityDurationValue : negativeInfinityDurationValue
     } else if (!Number.isInteger(input)) {
-      duration.value = { _tag: "Nanos", nanos: roundMillisToNanos(input) }
+      const nanos = roundMillisToNanos(input)
+      duration.value = nanos === bigint0 ? zeroDurationValue : { _tag: "Nanos", nanos }
     } else {
       duration.value = { _tag: "Millis", millis: input }
     }
