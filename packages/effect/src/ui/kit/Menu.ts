@@ -285,7 +285,16 @@ import {
 } from "./internal/attributes.ts"
 import { backdropStyle, blockers, cutPath } from "./internal/blocker.ts"
 import { isRtl, provided, rightToLeft } from "./internal/direction.ts"
-import { focusFinal, focusWith, isElement, isHTMLElement, keepFocus, override, ringFor } from "./internal/dom.ts"
+import {
+  elementOf,
+  focusFinal,
+  focusWith,
+  isElement,
+  isHTMLElement,
+  keepFocus,
+  override,
+  ringFor
+} from "./internal/dom.ts"
 import { type TextFilter, textFilter } from "./internal/filter.ts"
 import { isHover, methodOf, onHover } from "./internal/interaction.ts"
 import { joinEscape } from "./internal/layers.ts"
@@ -3473,6 +3482,14 @@ export const Menu = Html.component({
           }
         }))
 
+    const leaveItem = ({ relatedTarget }: Partial<Html.PointerPayload>) => {
+      // Let the next row's enter move the highlight. Nested menus have their own item ids.
+      const row = elementOf(relatedTarget ?? null)?.closest("[data-menu-item]")
+      return row && row.id === itemId(row.getAttribute("data-menu-item")!)
+        ? undefined
+        : MenuMessage.LeftItem()
+    }
+
     const itemAttrs = <H extends HTMLElement, T extends "div" | "a">(
       b: Html.Element<MenuMessage, never, Html.Events, H, T>,
       value: string,
@@ -3501,7 +3518,7 @@ export const Menu = Html.component({
         ? onHover(
           base,
           () => active ? undefined : MenuMessage.EnteredItem({ value }),
-          MenuMessage.LeftItem()
+          leaveItem
         )
         : base)
         .on("mousedown", MenuMessage.PressedItem())

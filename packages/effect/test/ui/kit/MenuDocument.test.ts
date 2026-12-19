@@ -972,6 +972,28 @@ describe("Menu in a document", { concurrent: false }, () => {
       ])
     }))
 
+  it.effect("moving from a submenu trigger to an adjacent item keeps a row highlighted throughout", () =>
+    Effect.gen(function*() {
+      yield* mountPage()
+      mousedown(byId("trigger"))
+      yield* tick
+      const share = item("share")
+      const paste = item("paste")
+      mouse(share, "mouseenter")
+      yield* tick
+      assert.isTrue(share.hasAttribute("data-highlighted"))
+      share.dispatchEvent(new PointerEvent("pointerleave", { pointerType: "mouse", relatedTarget: paste }))
+      yield* tick
+      assert.strictEqual(document.querySelectorAll("[data-highlighted]").length, 1)
+      mouse(paste, "mouseenter")
+      yield* tick
+      assert.isTrue(paste.hasAttribute("data-highlighted"))
+      assert.isFalse(share.hasAttribute("data-highlighted"))
+      paste.dispatchEvent(new PointerEvent("pointerleave", { pointerType: "mouse", relatedTarget: byId("menu") }))
+      yield* tick
+      assert.isFalse(paste.hasAttribute("data-highlighted"))
+    }))
+
   it.effect("hovering a submenu trigger opens it, and the pointer can cross to it through the safe triangle", () =>
     Effect.gen(function*() {
       const { log } = yield* mountPage()
