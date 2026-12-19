@@ -253,6 +253,8 @@ import { frameOf, whenFinished } from "./internal/transition.ts"
  * - `priority`: `"high"` announces the toast at once, in an assertive
  *   live region, and makes the root an `alertdialog`. `"low"`, the
  *   default, waits for the screen reader to be idle.
+ * - `dismissible`: `false` keeps Escape and swipes from closing the toast.
+ *   The close part and `RequestedClose` still close it. `true` by default.
  *
  * @stability experimental
  * @category schemas
@@ -264,7 +266,8 @@ export const ToastData = Schema.Struct({
   description: Schema.optional(Schema.String),
   type: Schema.optional(Schema.String),
   timeout: Schema.optional(Schema.Number),
-  priority: Schema.optional(Schema.Literals(["low", "high"]))
+  priority: Schema.optional(Schema.Literals(["low", "high"])),
+  dismissible: Schema.optional(Schema.Boolean)
 })
 
 /**
@@ -1166,8 +1169,9 @@ export const ToastProvider = Html.component({
       const place = stack.get(toast.id)
       const high = toast.priority === "high"
       const ending = toast.transitionStatus === "ending"
+      const dismissible = toast.dismissible !== false
       const vars = [
-        touchAction,
+        dismissible ? touchAction : undefined,
         ...(place === undefined ? [] : [
           `--toast-index:${place.index}`,
           `--toast-offset-y:${place.offset}px`,
@@ -1196,14 +1200,14 @@ export const ToastProvider = Html.component({
       })
         .on("keydown", (
           { key }
-        ) => (key === "Escape"
+        ) => (key === "Escape" && dismissible
           ? ToastProviderMessage.PressedEscape({ id: toast.id })
           : undefined))
         .onMount(
           TrackToast({
             id: toast.id,
             ending,
-            directions: swipeDirections,
+            directions: dismissible ? swipeDirections : [],
             distance: p.props.swipeDistance,
             velocity: p.props.swipeVelocity,
             lock: p.props.swipeLock,
