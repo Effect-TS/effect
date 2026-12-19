@@ -163,10 +163,15 @@ export const safeRing = (
     ? undefined
     : visible
 
+// Marks the page behind a modal, which is hidden with `aria-hidden` but not `inert`.
+export const fence = "data-effect-ui-inert"
+
 export const focusWith = (
   element: HTMLElement,
   focusVisible: boolean | undefined
 ): void => {
+  // As on an `inert` page, focus behind a modal does nothing.
+  if (element.closest(`[${fence}]`) !== null) return
   if (focusVisible === false) lastInput(element.ownerDocument).keyboard = false
   element.focus({ preventScroll: true, focusVisible } as FocusOptions)
 }
@@ -240,7 +245,7 @@ const collapsed = "details:not([open]) > :not(summary:first-of-type)"
 export const focusable = (element: HTMLElement): boolean =>
   element.isConnected && element.getClientRects().length > 0 &&
   element.closest(collapsed) === null &&
-  !element.matches(":disabled") && element.closest("[inert]") === null &&
+  !element.matches(":disabled") && element.closest(`[inert],[${fence}]`) === null &&
   element.ownerDocument.defaultView?.getComputedStyle(element).visibility !==
     "hidden"
 
@@ -333,7 +338,7 @@ export const focusFinal = (
   if (back !== null && (marked !== null || lost)) {
     const from = activeOf(root)
     focusWith(back, safeRing(back, ringFor(method, from)))
-    // A modal dialog opened in the same render already made the page inert.
+    // A modal dialog opened in the same render already hid the page.
     if (from !== null && from !== back && activeOf(root) === from) {
       for (const collector of collectors) {
         if (collector.from === from) collector.backs.push(back)
