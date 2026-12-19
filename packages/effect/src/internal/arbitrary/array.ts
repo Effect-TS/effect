@@ -1,20 +1,22 @@
 import * as Effect from "../../Effect.ts"
+import * as Equal from "../../Equal.ts"
 import * as InternalArray from "../array.ts"
 import { done } from "../core.ts"
 import * as Model from "./model.ts"
 
 /** @internal */
-export interface Shape {
+export interface Shape<A> {
   readonly fixedCount: number
   readonly optionalCount: number
   readonly repeatCount: number
   readonly tailCount: number
   readonly minimum: number
+  readonly uniqueBy?: ((value: A) => unknown) | undefined
 }
 
 function rebuild<A>(
   children: ReadonlyArray<Model.Retained<A>>,
-  shape: Shape,
+  shape: Shape<A>,
   elementStart = 0
 ): Model.Sample<Array<A>> {
   let index = 0
@@ -63,6 +65,15 @@ function rebuild<A>(
             }),
             onSuccess: (item): Effect.Effect<Model.Attempt<Array<A>>> => {
               if (item._tag === "Discarded") return Effect.succeed(item)
+              const uniqueBy = shape.uniqueBy
+              if (uniqueBy !== undefined) {
+                const key = uniqueBy(item.value)
+                if (children.some((other, i) => i !== index && Equal.equals(uniqueBy(other.value), key))) {
+                  // Only this element's descendants can resolve the collision without changing a sibling.
+                  if (item.shrinks !== undefined) itemShrinks = Model.concatPulls([item.shrinks(), itemShrinks!])
+                  return Effect.succeed(Model.discarded)
+                }
+              }
               return Effect.succeed(rebuild(InternalArray.replaceAt(children, index, item), shape, index))
             }
           })
@@ -78,12 +89,15 @@ function rebuild<A>(
 /** @internal */
 export function sample<A>(
   children: ReadonlyArray<Model.Sample<A>>,
-  shape: Shape,
+  shape: Shape<A>,
   shrinks = true
 ): Model.Sample<Array<A>> {
   const value = children.map((child) => child.value)
   if (!shrinks) return Model.makeSample(value)
-  if (children.length <= shape.minimum || shape.repeatCount === 0 && shape.optionalCount === 0) {
+  if (
+    shape.uniqueBy === undefined &&
+    (children.length <= shape.minimum || shape.repeatCount === 0 && shape.optionalCount === 0)
+  ) {
     return Model.productSample(children, (children) => children.map((child) => child.value))
   }
   return Model.makeSampleWithLazyShrinks(value, () => rebuild(children.map(Model.retain), shape).shrinks)
