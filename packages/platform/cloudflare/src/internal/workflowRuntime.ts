@@ -21,13 +21,8 @@ import * as DurableClock from "effect/workflow/DurableClock"
 import * as Workflow from "effect/workflow/Workflow"
 import * as WorkflowEngine from "effect/workflow/WorkflowEngine"
 import { decodeName, encodeName } from "./clusterName.ts"
-import {
-  CurrentExecutionHandle,
-  deferredState,
-  getWorkflowRegistration,
-  type WorkflowRunOptions,
-  type WorkflowStub
-} from "./workflowRegistry.ts"
+import type { Registrations } from "./clusterRegistry.ts"
+import { CurrentExecutionHandle, type WorkflowRunOptions, type WorkflowStub } from "./workflowRegistry.ts"
 import * as WorkflowStorage from "./workflowStorage.ts"
 import { decodePayload, encodeDefectResult, encodeExit, encodeResult } from "./workflowWire.ts"
 
@@ -53,12 +48,13 @@ export type WorkflowAlarm = Pick<DurableObjectStorage, "deleteAlarm" | "setAlarm
 
 /** @internal */
 export interface WorkflowRuntimeOptions {
+  readonly registry: Registrations
   readonly name: string
   readonly sql: SqlStorage
   readonly alarm: WorkflowAlarm
   readonly now: () => number
   readonly waitUntil: (promise: Promise<unknown>) => void
-  readonly getStub: (name: string) => WorkflowStub
+  readonly getStub: (name: string) => Pick<WorkflowStub, "resume">
 }
 
 /** @internal */
@@ -86,6 +82,7 @@ export const makeWorkflowRuntime = (options: WorkflowRuntimeOptions): WorkflowRu
   if (name === undefined) {
     throw new Error("ClusterWorkflow requires a canonical workflow Durable Object name")
   }
+  const { deferredState, workflows } = options.registry
   const workflowName = name.type
   const executionId = name.id
   const sql = options.sql
@@ -216,7 +213,7 @@ export const makeWorkflowRuntime = (options: WorkflowRuntimeOptions): WorkflowRu
     }))
 
   const startAttempt = (row: WorkflowStorage.ExecutionRow): Promise<string> => {
-    const registration = getWorkflowRegistration(workflowName)
+    const registration = workflows.get(workflowName)
     if (registration === undefined) {
       return failAttempt(Cause.die(new Error(`No workflow registered for name: ${workflowName}`)))
     }

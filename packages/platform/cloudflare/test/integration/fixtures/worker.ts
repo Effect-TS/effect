@@ -1,3 +1,4 @@
+export { HostQueue } from "./HostQueue.ts"
 import * as CloudflareCluster from "@effect/platform-cloudflare/CloudflareCluster"
 import * as CloudflareDurableObjects from "@effect/platform-cloudflare/CloudflareDurableObjects"
 import { ClusterEntity as BaseClusterEntity } from "@effect/platform-cloudflare/CloudflareDurableObjects"
@@ -971,6 +972,11 @@ export default {
     ctx: { waitUntil: (promise: Promise<unknown>) => void }
   ): Promise<Response> {
     const url = new URL(request.url)
+    if (url.pathname === "/host-queue") {
+      const queue = env.HOST_QUEUE.getByName(CloudflareCluster.encodeName("Jobs", "one"))
+      await queue.offer("job", "payload")
+      return Response.json(await queue.take())
+    }
     if (url.pathname === "/initialization/block") {
       blockInitialization()
       return Response.json({ blocked: true })

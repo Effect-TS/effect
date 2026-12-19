@@ -1,5 +1,4 @@
 /** @internal */
-import type { DurableObjectStorage } from "@cloudflare/workers-types"
 import * as Cause from "effect/Cause"
 import * as ClusterMetrics from "effect/cluster/ClusterMetrics"
 import { isUninterruptibleForServer, Persisted } from "effect/cluster/ClusterSchema"
@@ -26,9 +25,10 @@ import * as RpcServer from "effect/rpc/RpcServer"
 import type * as Schedule from "effect/Schedule"
 import * as Scope from "effect/Scope"
 import * as Semaphore from "effect/Semaphore"
-import type { EntityDeliveryOptions, EntityInvokeResult } from "../CloudflareDurableObjectPrograms.ts"
+import type { Alarms, EntityDeliveryOptions, EntityInvokeResult, Sql } from "../CloudflareDurableObjectPrograms.ts"
 import { setWithEviction } from "./boundedMap.ts"
 import { encodeName } from "./clusterName.ts"
+import type { Registrations } from "./clusterRegistry.ts"
 import type { EntityKeepAlive } from "./entityKeepAlive.ts"
 import {
   ackChunk,
@@ -47,7 +47,7 @@ import {
   saveReply,
   type StoredMessage
 } from "./entityMailbox.ts"
-import { type EntityRegistration, getEntityRegistration, keepAliveHeartbeatMillis } from "./entityRegistry.ts"
+import { type EntityRegistration, keepAliveHeartbeatMillis } from "./entityRegistry.ts"
 import { CurrentEntityName, CurrentReplyRegistry, type EntityReplyRegistry, makeReplyRegistry } from "./entityReply.ts"
 import { type EntitySql, makeEntitySql } from "./entitySql.ts"
 import {
@@ -511,7 +511,9 @@ interface RunOptions {
 
 /** @internal */
 export interface EntityManagerOptions {
-  readonly storage: DurableObjectStorage
+  readonly storage: Sql["Service"]
+  readonly alarm: Alarms["Service"]
+  readonly entities: Registrations["entities"]
   readonly address: EntityAddress.EntityAddress
   readonly entityName: string
   readonly keepAlive: EntityKeepAlive
@@ -614,8 +616,8 @@ const makeHandlerPermit = (semaphore: Semaphore.Semaphore | undefined): HandlerP
  * @internal
  */
 export const makeEntityManager = (options: EntityManagerOptions): EntityManager => {
-  const storage = options.storage
-  const sql = storage.sql
+  const { alarm: alarms, storage, entities } = options
+  const { sql } = storage
   // Serializes storage entry: envelope decode, persist-before-run, dedupe,
   // duplicate resume, and alarm arming. Handler execution runs in forked
   // fibers governed by the handler concurrency semaphore below.
@@ -658,16 +660,16 @@ export const makeEntityManager = (options: EntityManagerOptions): EntityManager 
 
   const armEarliestAlarm = Effect.suspend(() => {
     const deliverAt = earliestDeliverAt(sql)
-    return deliverAt === undefined ? Effect.void : armAlarm(storage, deliverAt)
+    return deliverAt === undefined ? Effect.void : armAlarm(alarms, deliverAt)
   })
 
-  const heartbeatMillis = () => keepAliveHeartbeatMillis(options.address.entityType)
+  const heartbeatMillis = () => keepAliveHeartbeatMillis(entities, options.address.entityType)
 
   const isRunning = (requestId: string) => sessions.has(requestId) || pendingRuns.has(requestId)
 
   // Hot paths only ever move the alarm earlier. A heartbeat while a persisted
   // row runs leaves an alarm behind for the restart that kills its handler.
-  const armHeartbeat = Effect.suspend(() => armAlarm(storage, Date.now() + heartbeatMillis()))
+  const armHeartbeat = Effect.suspend(() => armAlarm(alarms, Date.now() + heartbeatMillis()))
 
   // Recomputes the single alarm from the whole entity state. Callers hold the
   // entry permit, so a concurrent keep-alive write cannot slip in between the
@@ -675,12 +677,12 @@ export const makeEntityManager = (options: EntityManagerOptions): EntityManager 
   const rearm = Effect.suspend(() => {
     const next = nextAlarmAt(sql, { now: Date.now(), heartbeatMillis: heartbeatMillis(), isRunning })
     return Effect.flatMap(
-      Effect.promise(() => storage.getAlarm()),
+      Effect.promise(() => alarms.getAlarm()),
       (current) => {
         if (next !== undefined) {
-          return current === next ? Effect.void : Effect.promise(() => storage.setAlarm(next))
+          return current === next ? Effect.void : Effect.promise(() => alarms.setAlarm(next))
         }
-        return current === null ? Effect.void : Effect.promise(() => storage.deleteAlarm())
+        return current === null ? Effect.void : Effect.promise(() => alarms.deleteAlarm())
       }
     )
   })
@@ -1185,7 +1187,7 @@ export const makeEntityManager = (options: EntityManagerOptions): EntityManager 
     discard: boolean,
     delivery: EntityDeliveryOptions | undefined
   ): Effect.Effect<Effect.Effect<EntityInvokeResult>> => {
-    const registration = getEntityRegistration(options.address.entityType)
+    const registration = entities.get(options.address.entityType)
     if (registration === undefined) {
       return Effect.die(`No handlers registered for entity type: ${options.address.entityType}`)
     }
@@ -1358,7 +1360,7 @@ export const makeEntityManager = (options: EntityManagerOptions): EntityManager 
         }
         const nextReply = yield* loadNextReply(sql, requestId)
         if (nextReply !== undefined) return Effect.succeed([nextReply.reply])
-        const registration = getEntityRegistration(options.address.entityType)
+        const registration = entities.get(options.address.entityType)
         if (registration === undefined) return Effect.succeed([])
         // A session started since the ack was written owns the request.
         const session = sessions.get(requestId)
@@ -1443,7 +1445,7 @@ export const makeEntityManager = (options: EntityManagerOptions): EntityManager 
           return session.uninterruptible || session.cancelling ? Effect.void : cancel(requestId, session)
         }
         const envelope = loadAwaitingAck(sql, requestId)
-        const registration = getEntityRegistration(options.address.entityType)
+        const registration = entities.get(options.address.entityType)
         if (envelope === undefined || registration === undefined) return Effect.void
         const rpc = yield* peekRpc(registration, envelope)
         if (rpc !== undefined && !isUninterruptibleForServer(rpc.annotations)) {
@@ -1457,7 +1459,7 @@ export const makeEntityManager = (options: EntityManagerOptions): EntityManager 
     Effect.andThen(write(clearReplies(sql, requestId)), Effect.sync(() => interruptedRequests.delete(requestId)))
 
   const alarm = Effect.suspend(() => {
-    const registration = getEntityRegistration(options.address.entityType)
+    const registration = entities.get(options.address.entityType)
     if (registration === undefined) {
       // A deploy that removed this entity type leaves its last alarm behind:
       // it fails here, Cloudflare retries it 6 times, and the chain stops. The

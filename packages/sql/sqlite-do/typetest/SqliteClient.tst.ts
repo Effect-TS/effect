@@ -1,3 +1,4 @@
+import type { DurableObjectStorage } from "@cloudflare/workers-types"
 import { SqliteClient } from "@effect/sql-sqlite-do"
 import { Effect, Layer } from "effect"
 import { SqlClient } from "effect/sql"
@@ -7,6 +8,10 @@ const program = Effect.service(SqliteClient.SqliteClient).pipe(Effect.asVoid)
 const sqlClient = Layer.succeed(SqlClient.SqlClient, {} as SqlClient.SqlClient)
 
 describe("SqliteClient", () => {
+  it("preserves the full Durable Object storage on the client configuration", () => {
+    expect<SqliteClient.SqliteClient["config"]["storage"]>().type.toBe<DurableObjectStorage | undefined>()
+  })
+
   it("is not provided by a SqlClient layer", () => {
     expect(Effect.provide(program, sqlClient)).type.toBe<Effect.Effect<void, never, SqliteClient.SqliteClient>>()
     expect(Layer.provide(Layer.effectDiscard(program), sqlClient)).type.toBe<

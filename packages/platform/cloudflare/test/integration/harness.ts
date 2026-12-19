@@ -56,6 +56,7 @@ export const makeClusterWithHeartbeat = (keepAliveHeartbeat: string) =>
           CLUSTER_ENTITY: { className: "ClusterEntity", useSQLite: true },
           CLUSTER_WORKFLOW: { className: "ClusterWorkflow", useSQLite: true },
           CLUSTER_QUEUE: { className: "ClusterDurableQueue", useSQLite: true },
+          HOST_QUEUE: { className: "HostQueue", useSQLite: true },
           CLUSTER_SINGLETON: { className: "ClusterSingleton", useSQLite: true }
         }
       }

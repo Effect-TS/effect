@@ -1,8 +1,8 @@
 import type { DurableObjectStorage } from "@cloudflare/workers-types"
 import * as CloudflareCluster from "@effect/platform-cloudflare/CloudflareCluster"
+import { sharedRegistry } from "@effect/platform-cloudflare/internal/clusterRegistry"
 import { makeEntityKeepAlive } from "@effect/platform-cloudflare/internal/entityKeepAlive"
 import { ackChunk, loadNextReply } from "@effect/platform-cloudflare/internal/entityMailbox"
-import { registerEntity, unregisterEntity } from "@effect/platform-cloudflare/internal/entityRegistry"
 import type { EntityRegistration } from "@effect/platform-cloudflare/internal/entityRegistry"
 import { makeEntityManager } from "@effect/platform-cloudflare/internal/entityRuntime"
 import type { EntityManager, EntityManagerOptions } from "@effect/platform-cloudflare/internal/entityRuntime"
@@ -14,6 +14,8 @@ import { Rpc, RpcSchema } from "effect/rpc"
 import { TestClock } from "effect/testing"
 import { DatabaseSync } from "node:sqlite"
 import { SqliteStorage } from "./fixtures/sqliteStorage.ts"
+
+const { register: registerEntity, unregister: unregisterEntity } = sharedRegistry.entities
 
 const Mailbox = Entity.make("Mailbox", [
   Rpc.make("Watch", {
@@ -78,6 +80,8 @@ const makeMailbox = Effect.fnUntraced(function*(
   const restart = () =>
     makeEntityManager({
       storage: storage as unknown as DurableObjectStorage,
+      alarm: storage,
+      entities: sharedRegistry.entities,
       address,
       entityName: `${entityType.length}:${entityType}${entityId}`,
       keepAlive: makeEntityKeepAlive({

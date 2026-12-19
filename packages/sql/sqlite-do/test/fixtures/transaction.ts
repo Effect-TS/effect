@@ -8,6 +8,10 @@ export class TransactionObject {
 
   async fetch(request: Request) {
     const mode = new URL(request.url).pathname
+    const { storage } = this.state
+    const client = mode === "/bound"
+      ? SqliteClient.layer({ db: storage.sql, transaction: storage.transaction.bind(storage) })
+      : SqliteClient.layer({ storage })
     const program = Effect.gen(function*() {
       const sql = yield* SqlClient.SqlClient
       yield* sql`CREATE TABLE writes (id INTEGER PRIMARY KEY)`
@@ -28,7 +32,7 @@ export class TransactionObject {
       const outsideRows = yield* Fiber.join(outside)
       const rows = yield* sql`SELECT count(*) AS n FROM writes`
       return { success: Exit.isSuccess(exit), outsideRows, rows }
-    }).pipe(Effect.scoped, Effect.provide(SqliteClient.layer({ storage: this.state.storage })))
+    }).pipe(Effect.scoped, Effect.provide(client))
     return Response.json(await Effect.runPromise(program))
   }
 }

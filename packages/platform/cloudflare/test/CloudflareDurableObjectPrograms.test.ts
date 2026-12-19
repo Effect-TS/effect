@@ -7,14 +7,13 @@ import {
   makeClusterWorkflowProgram
 } from "@effect/platform-cloudflare/CloudflareDurableObjectPrograms"
 import { encodeName } from "@effect/platform-cloudflare/internal/clusterName"
-import { registerEntity, unregisterEntity } from "@effect/platform-cloudflare/internal/entityRegistry"
+import { sharedRegistry } from "@effect/platform-cloudflare/internal/clusterRegistry"
 import type { EntityRegistration } from "@effect/platform-cloudflare/internal/entityRegistry"
 import {
   ensureEntityStorage,
   rememberEntityName,
   saveKeepAlive
 } from "@effect/platform-cloudflare/internal/entityStorage"
-import { registerSingleton } from "@effect/platform-cloudflare/internal/singletonRegistry"
 import {
   addParent,
   createExecution,
@@ -28,6 +27,8 @@ import { ClusterSchema, Entity } from "effect/cluster"
 import { Rpc } from "effect/rpc"
 import { DatabaseSync, type SQLInputValue } from "node:sqlite"
 import { SqliteStorage } from "./fixtures/sqliteStorage.ts"
+
+const { register: registerEntity, unregister: unregisterEntity } = sharedRegistry.entities
 
 class FakeSql {
   earliestDeliverAt: number | null = null
@@ -174,7 +175,7 @@ describe("CloudflareDurableObjectPrograms", () => {
     it.effect("observes a pending wake added after constructing the alarm Effect", () =>
       Effect.gen(function*() {
         let runs = 0
-        registerSingleton("program-deferred-state", {
+        sharedRegistry.singletons.register("program-deferred-state", {
           run: Effect.sync(() => {
             runs++
           }),
