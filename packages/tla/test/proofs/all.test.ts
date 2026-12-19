@@ -33,13 +33,14 @@ it(
 
 it("delivers immediates in order and skips cancelled handles inside the checker", async () => {
   const result = await verify({
-    files: { "immediates.ts": readFileSync(new URL("./immediates.model", import.meta.url), "utf8") },
+    files: { "immediates.ts": readFileSync(new URL("./immediates.ts", import.meta.url), "utf8") },
     driver: `
-      import {dispatch,pending} from "./immediates.ts"
+      import {dispatch,install,pending} from "./immediates.ts"
       let count = 0
       let index = 0
       export const start = () => {
         if (index) return
+        install()
         index++
         globalThis.setImmediate((value) => {count = value},1)
         const id = globalThis.setImmediate(() => {count = 99})

@@ -11,7 +11,7 @@ nix develop -c pnpm --filter @effect/tla verify:all
 
 ## Checking Effect.all
 
-[The proof runner](test/proofs/all.ts) bundles the public exports from the current checkout with Rolldown. TLA-ts compiles that bundle together with [the driver](test/proofs/all.model). There are no replacement modules for Effect primitives or the fiber runtime. The check includes the implementations of `suspend`, `callback`, `runFork`, and the fiber interpreter on the paths the driver reaches.
+The [driver](test/proofs/all.driver.ts) imports `effect/Effect` and `effect/Fiber` directly. The repository type-checks the drivers with `pnpm check`. For verification, the [source loader](test/proofs/sources.ts) copies the workspace package manifest and TypeScript sources into TLA-ts’s in-memory filesystem. TLA-ts resolves the package exports and compiles the driver and its dependencies. This also lets the negative controls modify a source file in memory without touching the checkout. There are no replacement modules for Effect primitives or the fiber runtime. The check includes the implementations of `suspend`, `callback`, `runFork`, and the fiber interpreter on the paths the driver reaches.
 
 The driver supplies external events. For example, one required trace takes these steps.
 
@@ -25,9 +25,9 @@ This first driver treats each external event as one action. It excludes synchron
 
 ## Checking the default scheduler
 
-The [second driver](test/proofs/scheduled.model) calls `runFork(program)` with two callback effects at concurrency two in default mode with collection enabled. It supplies no scheduler or budget override. The production `MixedScheduler` decides when to yield, and its dispatcher queues and runs the saved work.
+The [second driver](test/proofs/scheduled.driver.ts) calls `runFork(program)` with two callback effects at concurrency two in default mode with collection enabled. It supplies no scheduler or budget override. The production `MixedScheduler` decides when to yield, and its dispatcher queues and runs the saved work.
 
-The only declared assumption is [the immediate queue](test/proofs/immediates.model). It installs FIFO `setImmediate` and `clearImmediate` inside the checker before importing the application. The report marks the result as `conditional` on that host behavior. The process running the checker keeps its own globals.
+The only declared assumption is [the immediate queue](test/proofs/immediates.ts). It installs FIFO `setImmediate` and `clearImmediate` inside the checker before calling `runFork`. The report marks the result as `conditional` on that host behavior. The process running the checker keeps its own globals.
 
 - `finish(i, bad)` resumes child i with a loop of 2,048 successful Effect instructions followed by a success or typed failure. The driver checks that the loop stops partway through and the dispatcher schedules a host callback.
 - `step` runs the oldest pending immediate. A live child must finish the loop. A stale callback must leave an interrupted child's progress unchanged.
@@ -37,7 +37,7 @@ For example, `start → finish(0,TRUE) → finish(1,TRUE) → step → step` que
 
 [A separate enumerator](test/proofs/scheduled.ts) generates all 37 maximal event sequences for this FIFO model, excluding disabled actions. The harness requires every sequence in the graph. A negative control removes the call that resumes a saved instruction in memory. The child exit check must fail after `start → finish(0,FALSE) → step`.
 
-This model lets external events occur between immediate callbacks. It does not model Node event loop phases, timers, Promise microtasks or other host APIs. Each offered workload crosses the operation budget once. The scheduler check excludes yields during registration and cleanup, and runs separately from the first driver's delayed cleanup, third task, result mode and discard cases. Both checks rely on Rolldown and TLA-ts semantics. Neither establishes fairness or eventual progress.
+This model lets external events occur between immediate callbacks. It does not model Node event loop phases, timers, Promise microtasks or other host APIs. Each offered workload crosses the operation budget once. The scheduler check excludes yields during registration and cleanup, and runs separately from the first driver's delayed cleanup, third task, result mode and discard cases. Both checks rely on TLA-ts semantics. Neither establishes fairness or eventual progress.
 
 ## Adding a proof
 

@@ -1,11 +1,13 @@
-import { dispatch, pending } from "./immediates.ts"
-import { all, andThen, callback, fail, getCurrent, runFork, succeed, whileLoop } from "./lib.ts"
+import { all, andThen, callback, type Effect, fail, runFork, succeed, whileLoop } from "effect/Effect"
+import type { Exit } from "effect/Exit"
+import { type Fiber, getCurrent } from "effect/Fiber"
+import { dispatch, install, pending } from "./immediates.ts"
 
-const children = []
-const resume = []
-const handle = {}
-const order = []
-const progress = []
+const children: Array<Fiber<unknown, unknown>> = []
+const resume: Array<(effect: Effect<number, number>) => void> = []
+const handle: { parent?: Fiber<ReadonlyArray<number>, number> } = {}
+const order: Array<number> = []
+const progress: Array<() => number> = []
 let entered = false
 let invalid = false
 let offered = [0, 0]
@@ -14,15 +16,16 @@ let failed = -1
 let cancelled = false
 let notifications = 0
 
-const task = (i) =>
-  callback((done) => {
-    children[i] = getCurrent()
+const task = (i: number) =>
+  callback<number, number>((done) => {
+    children[i] = getCurrent()!
     resume[i] = done
   })
 
 export const start = () => {
   if (entered) return
   entered = true
+  install()
   handle.parent = runFork(all([task(0), task(1)], { concurrency: 2 }))
   handle.parent.addObserver(() => {
     notifications++
@@ -51,7 +54,7 @@ export const finish = (i: 0 | 1, bad: boolean) => {
 
 export const step = () => {
   if (!order.length) return
-  const i = order.shift()
+  const i = order.shift()!
   if (!cancelled && failed < 0) {
     stepped[i] = true
     if (offered[i] < 0) failed = i
@@ -65,11 +68,12 @@ export const step = () => {
 export const cancel = () => {
   if (!entered || cancelled || failed >= 0 || stepped.every(Boolean)) return
   cancelled = true
-  handle.parent.interruptUnsafe()
+  handle.parent!.interruptUnsafe()
 }
 
-const interrupted = (exit) => exit?._tag === "Failure" && exit.cause.reasons.some((r) => r._tag === "Interrupt")
-const rejected = (exit, value) =>
+const interrupted = (exit: Exit<unknown, unknown> | undefined) =>
+  exit?._tag === "Failure" && exit.cause.reasons.some((r) => r._tag === "Interrupt")
+const rejected = (exit: Exit<unknown, unknown> | undefined, value: number) =>
   exit?._tag === "Failure" && exit.cause.reasons.some((r) => r._tag === "Fail" && r.error === value)
 
 export const dispatched = (): boolean =>
@@ -84,7 +88,7 @@ export const childExits = (): boolean =>
   })
 export const parentExit = (): boolean => {
   if (!entered) return true
-  const exit = handle.parent.pollUnsafe()
+  const exit = handle.parent!.pollUnsafe()
   if (cancelled) return notifications === 1 && interrupted(exit)
   if (failed >= 0) return notifications === 1 && rejected(exit, offered[failed])
   if (!stepped.every(Boolean)) return notifications === 0 && !exit
