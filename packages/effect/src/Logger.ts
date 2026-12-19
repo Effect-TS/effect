@@ -29,6 +29,7 @@ import * as effect from "./internal/effect.ts"
 import * as InternalRecord from "./internal/record.ts"
 import * as Layer from "./Layer.ts"
 import type * as LogLevel from "./LogLevel.ts"
+import * as Option from "./Option.ts"
 import type { Pipeable } from "./Pipeable.ts"
 import type { PlatformError } from "./PlatformError.ts"
 import * as Predicate from "./Predicate.ts"
@@ -604,7 +605,8 @@ export const formatLogFmt = effect.loggerMake(format(JSON.stringify, 0))
  * For example, a structured entry can contain `message: [ "hello" ]`,
  * `level: "INFO"`, `timestamp: "2025-01-03T14:25:39.666Z"`,
  * `annotations: { key: "value" }`, `spans: { label: 0 }`, and
- * `fiberId: "#1"`.
+ * `fiberId: "#1"`. When logged inside an active tracing span, `traceId` and
+ * `spanId` are also included.
  *
  * **Example** (Formatting logs as structured objects)
  *
@@ -638,6 +640,8 @@ export const formatStructured: Logger<unknown, {
   readonly cause: string | undefined
   readonly annotations: Record<string, unknown>
   readonly spans: Record<string, number>
+  readonly traceId?: string
+  readonly spanId?: string
 }> = effect.loggerMake(({ cause, date, fiber, logLevel, message }) => {
   const annotationsObj: Record<string, unknown> = {}
   const spansObj: Record<string, number> = {}
@@ -654,6 +658,7 @@ export const formatStructured: Logger<unknown, {
   }
 
   const messageArr = Array.ensure(message)
+  const span = effect.filterDisablePropagation(fiber.cache.span)
   return {
     message: messageArr.length === 1
       ? effect.structuredMessage(messageArr[0])
@@ -663,7 +668,10 @@ export const formatStructured: Logger<unknown, {
     cause: cause.reasons.length > 0 ? effect.causePretty(cause) : undefined,
     annotations: annotationsObj,
     spans: spansObj,
-    fiberId: formatFiberId(fiber.id)
+    fiberId: formatFiberId(fiber.id),
+    ...(Option.isSome(span)
+      ? { traceId: span.value.traceId, spanId: span.value.spanId }
+      : undefined)
   }
 })
 
