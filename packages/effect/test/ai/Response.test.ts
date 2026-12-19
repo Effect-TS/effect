@@ -324,6 +324,71 @@ describe("Response", () => {
         deepStrictEqual(Schema.decodeUnknownSync(codec)(Schema.encodeUnknownSync(codec)(part)), part)
       })
     }
+
+    for (
+      const [label, failureSchema, sampleFailure] of [
+        ["undiscriminated struct", Schema.Struct({ message: Schema.String }), { message: "boom" }],
+        ["record", Schema.Record(Schema.String, Schema.Unknown), { code: 500, detail: "failed" }],
+        ["unknown", Schema.Unknown, { reason: "unexpected" }],
+        ["string", Schema.String, "something went wrong"]
+      ] as const
+    ) {
+      it(`derives and round trips Tool.failureResultSchema and Response parts for ${label} failure`, () => {
+        const echo = Tool.make("Echo", {
+          parameters: Schema.Struct({ text: Schema.String }),
+          success: Schema.Struct({ text: Schema.String }),
+          failure: failureSchema
+        })
+        const echoToolkit = Toolkit.make(echo)
+        const aiError = new AiError.AiError({
+          module: "Test",
+          method: "Echo",
+          reason: new AiError.RateLimitError({})
+        })
+        const denied = { type: "execution-denied" as const, reason: "User declined" }
+        const interrupted = { type: "execution-interrupted" as const, reason: "Interrupted" }
+
+        const failureCodec = SchemaBinary.toCodec(Tool.failureResultSchema(echo))
+        for (const value of [sampleFailure, denied, interrupted, aiError]) {
+          deepStrictEqual(
+            Schema.decodeUnknownSync(failureCodec)(Schema.encodeUnknownSync(failureCodec)(value)),
+            value
+          )
+        }
+
+        const failurePart = Response.makePart("tool-result", {
+          id: "call-1",
+          name: "Echo",
+          isFailure: true,
+          result: sampleFailure,
+          encodedResult: sampleFailure,
+          providerExecuted: false,
+          preliminary: false
+        })
+        const deniedPart = Response.makePart("tool-result", {
+          id: "call-2",
+          name: "Echo",
+          isFailure: true,
+          result: denied,
+          encodedResult: denied,
+          providerExecuted: false,
+          preliminary: false
+        })
+
+        for (
+          const [schema, sampleText] of [
+            [Response.Part(echoToolkit), text],
+            [Response.StreamPart(echoToolkit), Response.makePart("text-delta", { id: "1", delta: "hi" })],
+            [Response.AllParts(echoToolkit), text]
+          ] as const
+        ) {
+          const codec = SchemaBinary.toCodec(schema)
+          for (const part of [sampleText, failurePart, deniedPart]) {
+            deepStrictEqual(Schema.decodeUnknownSync(codec)(Schema.encodeUnknownSync(codec)(part)), part)
+          }
+        }
+      })
+    }
   })
 
   it.effect("decodes response metadata with omitted optional fields", () =>

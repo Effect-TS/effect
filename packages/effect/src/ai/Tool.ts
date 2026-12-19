@@ -2395,10 +2395,16 @@ export const unsafeSecureJsonParse = (text: string): unknown => {
  * @category schemas
  * @since 4.0.0
  */
-export const ExecutionFailure = Schema.Struct({
-  type: Schema.Literals(["execution-denied", "execution-interrupted"]),
-  reason: Schema.String
-}).annotate({ identifier: "ToolExecutionFailure" })
+export const ExecutionFailure = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("execution-denied"),
+    reason: Schema.String
+  }),
+  Schema.Struct({
+    type: Schema.Literal("execution-interrupted"),
+    reason: Schema.String
+  })
+]).annotate({ identifier: "ToolExecutionFailure" })
 
 /**
  * Returns the failure schema shared by `Toolkit` and `Response`.
