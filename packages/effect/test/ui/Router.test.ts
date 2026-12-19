@@ -2506,29 +2506,32 @@ describe("Router.prefetch", { concurrent: false }, () => {
       })
     ))
 
-  it.effect("holds navigation with Router.awaitPrefetch until declared queries settle", () => {
-    const HeldRoutes = Route.union({
-      Home: Route.make("/"),
-      Person: Route.make("/people/:id", { params: { id: Schema.Number } })
-    })
-    type HeldRoutes = typeof HeldRoutes.Type
+  const makeHeldApp = (idleTimeToLive = 10_000, stream = false) => {
+    const HeldRoutes = Routes.subset(["Home", "Person"])
     const pending = new Map<number, Deferred.Deferred<string, string>>()
-    let fetches = 0
-    class LoadPerson extends Query.Service<LoadPerson>()("test/AwaitPrefetchPerson", {
+    const fetches: Array<number> = []
+    const person = {
       args: { id: Schema.Number },
       success: Schema.String,
       error: Schema.String,
-      staleTime: "5 seconds"
-    }) {
-      static readonly layer = this.toLayer(({ id }) =>
-        Effect.suspend(() => {
-          fetches++
-          const gate = Deferred.makeUnsafe<string, string>()
-          pending.set(id, gate)
-          return Deferred.await(gate)
-        })
-      )
+      idleTimeToLive
     }
+    const load = ({ id }: { readonly id: number }) =>
+      Effect.suspend(() => {
+        fetches.push(id)
+        // Resolve concurrent requests from separate roots with the same response.
+        const current = pending.get(id)
+        if (current !== undefined && !Deferred.isDoneUnsafe(current)) return Deferred.await(current)
+        const gate = Deferred.makeUnsafe<string, string>()
+        pending.set(id, gate)
+        return Deferred.await(gate)
+      })
+    class FetchPerson extends Query.Service<FetchPerson>()("test/AwaitPrefetchPerson", {
+      ...person,
+      staleTime: "5 seconds"
+    }) {}
+    class LivePerson extends Query.StreamService<LivePerson>()("test/AwaitLivePerson", person) {}
+    const LoadPerson = stream ? LivePerson : FetchPerson
     class LoadExtra extends Query.Service<LoadExtra>()("test/AwaitPrefetchExtra", {
       args: { name: Schema.String },
       success: Schema.String,
@@ -2553,13 +2556,33 @@ describe("Router.prefetch", { concurrent: false }, () => {
     }).make({
       init: () => ({}),
       update: ($) => $.model,
-      view: (h) =>
-        h.el(
-          "p",
-          AsyncResult.isSuccess(h.queries.person) ? h.queries.person.value : "loading"
-        )
+      view: (h) => {
+        const text = AsyncResult.matchWithError(h.queries.person, {
+          onInitial: () => "loading",
+          onError: (error) => error,
+          onDefect: () => "defect",
+          onSuccess: ({ value }) => value
+        })
+        return h.el("p", text)
+      }
     })
+    const pageGate = gated()
+    const LazyPerson = Component.lazy("LazyHeldPerson", () => pageGate.gate.then(() => PersonPage))
+    const sharedGate = gated()
+    const LazyShared = Component.lazy("LazySharedPerson", () => sharedGate.gate.then(() => PersonPage))
+    const Parent = Component.define({
+      name: "HeldParent",
+      props: Schema.Struct({ id: Schema.Number }),
+      model: Schema.Struct({}),
+      message: Schema.Never
+    }).make({
+      init: () => ({}),
+      update: ($) => $.model,
+      view: (h) => LazyShared(h, { key: "child", props: h.props, fallback: () => h.text("loading") })
+    })
+    const LazyParent = Component.lazy("LazyHeldParent", () => pageGate.gate.then(() => Parent))
     const Msg = UiSchema.TaggedEnum({
+      Follow: { on: Schema.Boolean },
       Requested: { route: HeldRoutes },
       Loaded: { route: HeldRoutes, outcome: Router.PrefetchOutcome }
     })
@@ -2567,93 +2590,549 @@ describe("Router.prefetch", { concurrent: false }, () => {
       name: "HeldApp",
       props: Schema.Struct({ route: HeldRoutes }),
       model: Schema.Struct({
+        following: Schema.Boolean,
         route: HeldRoutes,
         next: Schema.NullOr(HeldRoutes),
         outcomes: Schema.Array(Router.PrefetchOutcome)
       }),
       message: Msg
     }).make({
-      init: ($) => ({ route: $.props.route, next: null, outcomes: [] }),
+      init: ($) => ({ following: true, route: $.props.route, next: null, outcomes: [] }),
       update: ($, message) =>
         Msg.match(message, {
+          Follow: ({ on }) => ({ ...$.model, following: on }),
           Requested: ({ route }) =>
             $.evolve({ next: () => route }).run(
-              Router.awaitPrefetch(HeldRoutes, route, { timeout: "1 second" }).pipe(
+              Router.awaitPrefetch(HeldRoutes, route, { timeout: "1 minute" }).pipe(
                 Command.map((outcome) => Msg.Loaded({ route, outcome }))
               )
             ),
           Loaded: ({ outcome, route }) =>
             $.model.next === null || HeldRoutes.print($.model.next) !== HeldRoutes.print(route)
               ? $.model
-              : { route, next: null, outcomes: [...$.model.outcomes, outcome] }
+              : { ...$.model, route, next: null, outcomes: [...$.model.outcomes, outcome] }
         }),
       subscriptions: ({ model }) => [
+        model.following &&
         Router.subscription(HeldRoutes, model.next ?? model.route, (route) => Msg.Requested({ route })),
         model.next !== null && Router.unsettled,
         Router.prefetch(HeldRoutes, {
           Home: () => [],
-          Person: ({ params }) => [Router.page(PersonPage, { id: params.id })]
+          Person: ({ params, search }) => {
+            const page = Router.page(PersonPage, { id: params.id })
+            switch (params.id) {
+              case 2:
+                return [page, Router.page(LazyShared, { id: 2 })]
+              case 4:
+                return [Router.page(LazyPerson, { id: 4 }), Router.page(PersonPage, { id: 5 })]
+              case 6:
+                return [search.tab === "lazy" ? Router.page(LazyParent, params) : Router.page(Parent, params)]
+              default:
+                return [page]
+            }
+          }
         })
       ],
       view: (h, model) =>
         HeldRoutes.match(model.route, {
           Home: () => h.el("p", "Home"),
-          Person: ({ params }) => PersonPage(h, { key: `p-${params.id}`, props: { id: params.id } })
+          Person: ({ params }) =>
+            params.id === 6
+              ? Parent(h, { key: "parent", props: params })
+              : PersonPage(h, { key: `p-${params.id}`, props: params })
         })
     })
+    const mountHeld = TestHost.mount(HeldApp, Router.props(HeldRoutes))
+    const layer = Layer.mergeAll(
+      FetchPerson.toLayer(load),
+      LivePerson.toLayer((args) => Stream.concat(Stream.fromEffect(load(args)), Stream.never)),
+      LoadExtra.layer,
+      Router.memory({ routes: HeldRoutes, url: "/" }),
+      TestHost.layer()
+    )
+    return { mountHeld, HeldApp, layer, HeldRoutes, LoadPerson, LivePerson, pageGate, sharedGate, pending, fetches }
+  }
+
+  it.effect("holds navigation with Router.awaitPrefetch until declared queries settle", () => {
+    const { mountHeld, layer, HeldRoutes, LoadPerson, pageGate, sharedGate, pending, fetches } = makeHeldApp()
     return Effect.gen(function*() {
       const router = yield* Router.Router
-      const root = yield* TestHost.mount(HeldApp, Router.props(HeldRoutes))
+      const root = yield* mountHeld
       yield* TestHost.settle
 
       // Hold Home until the declared prefetch settles. The dependent query adds no wait.
       yield* router.push(HeldRoutes.Person({ params: { id: 1 } }))
       yield* TestHost.settle
       assert.strictEqual(root.text(), "Home")
-      assert.strictEqual(fetches, 1)
+      assert.strictEqual(fetches.length, 1)
       yield* Deferred.succeed(pending.get(1)!, "Person 1")
       yield* TestHost.settle
       assert.strictEqual(root.text(), "Person 1")
       assert.deepStrictEqual(root.model()?.outcomes, ["ready"])
 
-      // A failure settles the wait.
+      // The destination renders the prefetched error immediately without retrying.
+      const beforeFailure = root.frames().length
       yield* router.push(HeldRoutes.Person({ params: { id: 2 } }))
       yield* TestHost.settle
       yield* Deferred.fail(pending.get(2)!, "boom")
       yield* TestHost.settle
+      // The hold outlasts the idle deadline. A hover and a lazy page both reach the failed key.
+      assert.strictEqual(root.text(), "Person 1")
+      yield* TestClock.adjust("10 seconds")
+      yield* router.intent("/people/2?tab=other")
+      yield* TestHost.settle
+      assert.deepStrictEqual(fetches, [1, 2])
+      sharedGate.release()
+      yield* macrotask
+      yield* TestHost.settle
       assert.deepStrictEqual(root.model()?.outcomes, ["ready", "ready"])
+      assert.deepStrictEqual(root.frames().slice(beforeFailure), ["boom"])
+      assert.deepStrictEqual(fetches, [1, 2])
 
       // Back to a stale route refetches and waits for it.
       yield* TestClock.adjust("5 seconds")
-      const beforeBack = fetches
       yield* router.back
       yield* TestHost.settle
-      assert.strictEqual(fetches, beforeBack + 1)
+      assert.deepStrictEqual(fetches, [1, 2, 1])
       assert.deepStrictEqual(root.model()?.outcomes, ["ready", "ready"])
       yield* Deferred.succeed(pending.get(1)!, "Person 1 fresh")
       yield* TestHost.settle
       assert.strictEqual(root.text(), "Person 1 fresh")
       assert.deepStrictEqual(root.model()?.outcomes, ["ready", "ready", "ready"])
+      assert.isUndefined(root.entry(LoadPerson, { id: 2 }))
+
+      // Forward starts a new walk and hands off its own failure.
+      const beforeForward = root.frames().length
+      yield* router.forward
+      yield* TestHost.settle
+      assert.deepStrictEqual(fetches, [1, 2, 1, 2])
+      yield* Deferred.fail(pending.get(2)!, "again")
+      yield* TestHost.settle
+      assert.deepStrictEqual(root.frames().slice(beforeForward), ["again"])
+      assert.deepStrictEqual(fetches, [1, 2, 1, 2])
 
       // A timeout releases the hold while the prefetch continues.
       yield* router.push(HeldRoutes.Person({ params: { id: 3 } }))
       yield* TestHost.settle
-      const beforeTimeout = fetches
-      yield* TestClock.adjust("1 second")
+      const beforeTimeout = fetches.length
+      yield* TestClock.adjust("1 minute")
       yield* TestHost.settle
-      assert.deepStrictEqual(root.model()?.outcomes, ["ready", "ready", "ready", "timedOut"])
+      assert.deepStrictEqual(root.model()?.outcomes, ["ready", "ready", "ready", "ready", "timedOut"])
       assert.strictEqual(root.text(), "loading")
       yield* Deferred.succeed(pending.get(3)!, "Person 3")
       yield* TestHost.settle
       assert.strictEqual(root.text(), "Person 3")
-      assert.strictEqual(fetches, beforeTimeout)
-    }).pipe(
-      Effect.provide(LoadPerson.layer),
-      Effect.provide(LoadExtra.layer),
-      Effect.provide(Router.memory({ routes: HeldRoutes, url: "/" })),
-      Effect.provide(TestHost.layer())
-    )
+      assert.strictEqual(fetches.length, beforeTimeout)
+
+      // The push joins a lazy walk started on intent. Another query keeps the navigation open.
+      yield* router.intent("/people/4")
+      yield* router.push(HeldRoutes.Person({ params: { id: 4 } }))
+      pageGate.release()
+      yield* macrotask
+      yield* TestHost.settle
+      yield* Deferred.fail(pending.get(4)!, "dropped")
+      yield* TestHost.settle
+      assert.strictEqual(root.text(), "Person 3")
+      assert.isTrue(AsyncResult.isFailure(root.entry(LoadPerson, { id: 4 })!.stored))
+
+      // A new navigation to another tab retries the same key and joins the pending query.
+      const beforeRetry = fetches.length
+      yield* router.navigate("/people/4?tab=other")
+      yield* TestHost.settle
+      assert.deepStrictEqual(fetches.slice(beforeRetry), [4])
+      yield* Deferred.fail(pending.get(4)!, "dropped again")
+      yield* TestHost.settle
+
+      // Superseding the navigation releases both the failure and the pending query.
+      yield* router.push(HeldRoutes.Home())
+      yield* TestHost.settle
+      assert.strictEqual(root.text(), "Home")
+      assert.isUndefined(root.entry(LoadPerson, { id: 4 }))
+      yield* Deferred.fail(pending.get(5)!, "late")
+      yield* TestHost.settle
+      assert.isUndefined(root.entry(LoadPerson, { id: 5 }))
+    }).pipe(Effect.provide(layer))
   })
+
+  it.effect("lets an explicit query prefetch retry a failure before route delivery", () => {
+    const { HeldApp, HeldRoutes, layer, LoadPerson, pending, fetches } = makeHeldApp()
+    return Effect.gen(function*() {
+      const router = yield* Router.Router
+      const cache = yield* Query.Cache
+      const App = HeldApp.pipe(Component.provide(Layer.succeed(Query.Cache, cache)))
+      const root = yield* TestHost.mount(App, Router.props(HeldRoutes))
+      root.send({ _tag: "Follow", on: false })
+      yield* TestHost.settle
+      yield* router.navigate("/people/1")
+      yield* TestHost.settle
+      yield* Deferred.fail(pending.get(1)!, "missing")
+      yield* TestHost.settle
+      assert.deepStrictEqual(fetches, [1])
+
+      yield* LoadPerson.prefetch({ id: 1 })
+      yield* TestHost.settle
+      assert.deepStrictEqual(fetches, [1, 1])
+      yield* Deferred.succeed(pending.get(1)!, "recovered")
+      yield* TestHost.settle
+      root.send({ _tag: "Follow", on: true })
+      yield* TestHost.settle
+      assert.deepStrictEqual(root.frames(), ["Home", "recovered"])
+      assert.deepStrictEqual(fetches, [1, 1])
+    }).pipe(Effect.provide(Query.layer()), Effect.provide(layer))
+  })
+
+  it.effect("waits for a new prefetch when route delivery follows idle eviction", () => {
+    const { mountHeld, layer, pending, LoadPerson } = makeHeldApp(0)
+    return Effect.gen(function*() {
+      const router = yield* Router.Router
+      const root = yield* mountHeld
+      root.send({ _tag: "Follow", on: false })
+      yield* TestHost.settle
+      yield* router.navigate("/people/1")
+      yield* TestHost.settle
+      yield* Deferred.fail(pending.get(1)!, "expired")
+      yield* TestHost.settle
+      assert.isUndefined(root.entry(LoadPerson, { id: 1 }))
+
+      root.send({ _tag: "Follow", on: true })
+      yield* TestHost.settle
+      assert.deepStrictEqual(root.model()?.outcomes, [])
+      yield* Deferred.fail(pending.get(1)!, "missing")
+      yield* TestHost.settle
+      assert.deepStrictEqual(root.model()?.outcomes, ["ready"])
+      assert.deepStrictEqual(root.frames(), ["Home", "missing"])
+      assert.deepStrictEqual(root.fetches().map((fetch) => fetch.trigger), ["prefetch", "prefetch"])
+    }).pipe(Effect.provide(layer))
+  })
+
+  it.effect("keeps a prefetched failure until each held root commits", () => {
+    const { mountHeld, layer, pending } = makeHeldApp(0)
+    return Effect.gen(function*() {
+      const router = yield* Router.Router
+      const first = yield* mountHeld
+      const second = yield* mountHeld
+      yield* TestHost.settle
+      yield* router.navigate("/people/1")
+      yield* TestHost.settle
+      yield* Deferred.fail(pending.get(1)!, "missing")
+      yield* TestHost.settle
+      for (const root of [first, second]) {
+        assert.deepStrictEqual(root.model()?.outcomes, ["ready"])
+        assert.deepStrictEqual(root.frames(), ["Home", "missing"])
+        assert.deepStrictEqual(root.fetches().map((fetch) => fetch.trigger), ["prefetch"])
+      }
+      const latest = Option.getOrThrow(yield* Stream.runHead(router.settled))
+      assert.strictEqual(latest.location.seq, router.location().seq)
+    }).pipe(Effect.provide(layer))
+  })
+
+  for (const timing of ["before", "after"]) {
+    it.effect(`settles on a root mounted with the destination ${timing} the primary detaches`, () => {
+      const { mountHeld, layer, HeldRoutes } = makeHeldApp()
+      return Effect.gen(function*() {
+        const router = yield* Router.Router
+        const scope = yield* Scope.fork(yield* Effect.scope)
+        yield* mountHeld.pipe(Scope.provide(scope))
+        yield* TestHost.settle
+        const person = HeldRoutes.Person({ params: { id: 1 } })
+        yield* router.push(person)
+        yield* TestHost.settle
+
+        const other = timing === "before" ? yield* mountHeld : undefined
+        yield* TestHost.settle
+        const before = Option.getOrThrow(yield* Stream.runHead(router.settled))
+        assert.strictEqual(before.location.seq, 0)
+
+        yield* Scope.close(scope, Exit.void)
+        const replacement = other ?? (yield* mountHeld)
+        yield* TestHost.settle
+        assert.deepStrictEqual(replacement.model()?.route, person)
+        assert.isNull(replacement.model()?.next)
+        const latest = Option.getOrThrow(yield* Stream.runHead(router.settled))
+        assert.strictEqual(latest.location.seq, router.location().seq)
+      }).pipe(Effect.provide(layer))
+    })
+  }
+
+  for (const detach of [true, false]) {
+    it.effect(`keeps a delayed root's prefetch when the primary ${detach ? "detaches" : "settles"}`, () => {
+      const { mountHeld, layer, pending } = makeHeldApp()
+      return Effect.gen(function*() {
+        const router = yield* Router.Router
+        const scope = yield* Scope.fork(yield* Effect.scope)
+        yield* mountHeld.pipe(Scope.provide(scope))
+        const second = yield* mountHeld
+        second.send({ _tag: "Follow", on: false })
+        yield* TestHost.settle
+        yield* router.navigate("/people/1")
+        yield* TestHost.settle
+        if (detach) {
+          yield* Scope.close(scope, Exit.void)
+        } else {
+          yield* Deferred.fail(pending.get(1)!, "missing")
+        }
+        yield* TestHost.settle
+        // Only the first root accepted the navigation. Its replacement cannot settle it yet.
+        const before = Option.getOrThrow(yield* Stream.runHead(router.settled))
+        assert.strictEqual(before.location.seq, detach ? 0 : router.location().seq)
+
+        second.send({ _tag: "Follow", on: true })
+        yield* TestHost.settle
+        if (detach) {
+          yield* Deferred.fail(pending.get(1)!, "missing")
+          yield* TestHost.settle
+        }
+        assert.deepStrictEqual(second.model()?.outcomes, ["ready"])
+        assert.deepStrictEqual(second.frames(), ["Home", "missing"])
+        assert.deepStrictEqual(second.fetches().map((fetch) => fetch.trigger), ["prefetch"])
+        const latest = Option.getOrThrow(yield* Stream.runHead(router.settled))
+        assert.strictEqual(latest.location.seq, router.location().seq)
+      }).pipe(Effect.provide(layer))
+    })
+  }
+
+  it.effect("waits for both roots on Back when streams have zero idle TTL", () => {
+    const { mountHeld, layer, LivePerson, pending } = makeHeldApp(0, true)
+    return Effect.gen(function*() {
+      const router = yield* Router.Router
+      yield* router.navigate("/people/1")
+      yield* router.navigate("/")
+      const first = yield* mountHeld
+      const gate = yield* Deferred.make<string, string>()
+      const second = yield* mountHeld.pipe(
+        Effect.provide(LivePerson.toLayer(() => Stream.concat(Stream.fromEffect(Deferred.await(gate)), Stream.never)))
+      )
+      yield* TestHost.settle
+      yield* router.back
+      yield* TestHost.settle
+
+      // The first root's wait also covers the stream in the second root's cache.
+      yield* Deferred.fail(pending.get(1)!, "missing")
+      yield* TestHost.settle
+      assert.deepStrictEqual(first.model()?.outcomes, [])
+      assert.strictEqual(first.text(), "Home")
+
+      yield* Deferred.fail(gate, "missing")
+      yield* TestHost.settle
+      for (const root of [first, second]) {
+        assert.deepStrictEqual(root.model()?.outcomes, ["ready"])
+        assert.deepStrictEqual(root.frames(), ["Home", "missing"])
+        assert.deepStrictEqual(root.fetches().map((fetch) => fetch.trigger), ["prefetch"])
+      }
+    }).pipe(Effect.provide(layer))
+  })
+
+  for (const delayed of [false, true]) {
+    it.effect(`reuses failures on Back when the first wait starts ${delayed ? "after" : "before"} primary settlement`, () => {
+      const { mountHeld, layer, pending } = makeHeldApp()
+      return Effect.gen(function*() {
+        const router = yield* Router.Router
+        // Set up history before mounting so Back is the first visit in either cache.
+        yield* router.navigate("/people/1")
+        yield* router.navigate("/")
+        if (delayed) yield* mount // A primary that doesn't wait for prefetch.
+        const first = yield* mountHeld
+        const second = yield* mountHeld
+        if (delayed) first.send({ _tag: "Follow", on: false })
+        second.send({ _tag: "Follow", on: false })
+        yield* TestHost.settle
+        yield* router.back
+        yield* TestHost.settle
+        if (delayed) {
+          const latest = Option.getOrThrow(yield* Stream.runHead(router.settled))
+          assert.strictEqual(latest.location.seq, router.location().seq)
+          first.send({ _tag: "Follow", on: true })
+          yield* TestHost.settle
+        }
+        // The first wait covers both roots. The second must reuse both walks.
+        yield* Deferred.fail(pending.get(1)!, "missing")
+        yield* TestHost.settle
+        assert.strictEqual(first.text(), "missing")
+        second.send({ _tag: "Follow", on: true })
+        yield* TestHost.settle
+        for (const root of [first, second]) {
+          assert.deepStrictEqual(root.fetches().map((fetch) => fetch.trigger), ["prefetch"])
+          assert.deepStrictEqual(root.model()?.outcomes, ["ready"])
+          assert.deepStrictEqual(root.frames(), ["Home", "missing"])
+        }
+      }).pipe(Effect.provide(layer))
+    })
+  }
+
+  for (const scenario of ["pending push", "quiet patch", "overlapping roots"]) {
+    it.effect(`hands off a failure to a replacement root (${scenario})`, () => {
+      const { mountHeld, HeldApp, layer, HeldRoutes, pending } = makeHeldApp(0)
+      return Effect.gen(function*() {
+        const router = yield* Router.Router
+        const scope = yield* Scope.fork(yield* Effect.scope)
+        yield* mountHeld.pipe(Scope.provide(scope))
+        // Give the first root a longer flush history than its successor.
+        if (scenario === "overlapping roots") {
+          yield* router.navigate("/people/3")
+          yield* TestHost.settle
+          yield* Deferred.succeed(pending.get(3)!, "Person 3")
+          yield* TestHost.settle
+          yield* router.navigate("/")
+          yield* TestHost.settle
+        }
+        const other = scenario === "overlapping roots" ? yield* mountHeld : undefined
+        yield* TestHost.settle
+        const person = HeldRoutes.Person({ params: { id: 1 } })
+        yield* router.push(person)
+        yield* TestHost.settle
+        yield* Scope.close(scope, Exit.void)
+
+        // Each root starts on Home and prefetches in its own cache.
+        const root = other ?? (yield* TestHost.mount(HeldApp, { route: HeldRoutes.Home() }))
+        yield* TestHost.settle
+        if (scenario === "quiet patch") {
+          yield* router.patchSearch(person, { tab: "other" })
+          yield* TestHost.settle
+        }
+        assert.strictEqual(root.text(), "Home")
+        const before = root.frames().length
+        yield* Deferred.fail(pending.get(1)!, "missing")
+        yield* TestHost.settle
+        assert.deepStrictEqual(root.model()?.outcomes, ["ready"])
+        assert.deepStrictEqual(root.frames().slice(before), ["missing"])
+        assert.deepStrictEqual(root.fetches().map((fetch) => fetch.trigger), ["prefetch"])
+        const latest = Option.getOrThrow(yield* Stream.runHead(router.settled))
+        assert.strictEqual(latest.location.seq, router.location().seq)
+      }).pipe(Effect.provide(layer))
+    })
+  }
+
+  it.effect("keeps a shared lazy child on the current navigation when a superseded parent loads", () => {
+    const { mountHeld, layer, pageGate, sharedGate, pending, fetches } = makeHeldApp()
+    return Effect.gen(function*() {
+      const router = yield* Router.Router
+      const root = yield* mountHeld
+      yield* TestHost.settle
+      const before = root.frames().length
+      yield* router.navigate("/people/6?tab=lazy")
+      yield* TestHost.settle
+      yield* router.navigate("/people/6")
+      yield* TestHost.settle
+      // The current page already started loading the child when the old parent reaches it.
+      pageGate.release()
+      yield* macrotask
+      sharedGate.release()
+      yield* macrotask
+      yield* TestHost.settle
+      assert.strictEqual(root.text(), "Home")
+      yield* Deferred.fail(pending.get(6)!, "missing")
+      yield* TestHost.settle
+      assert.deepStrictEqual(root.model()?.outcomes, ["ready"])
+      assert.deepStrictEqual(root.frames().slice(before), ["missing"])
+      assert.deepStrictEqual(fetches, [6])
+    }).pipe(Effect.provide(layer))
+  })
+
+  it.effect("does not retain a superseded lazy page's failure for an unrelated navigation", () => {
+    const { mountHeld, layer, LoadPerson, pageGate, pending } = makeHeldApp()
+    return Effect.gen(function*() {
+      const router = yield* Router.Router
+      const root = yield* mountHeld
+      yield* TestHost.settle
+      yield* router.navigate("/people/4")
+      yield* TestHost.settle
+      yield* router.navigate("/people/1")
+      yield* TestHost.settle
+      pageGate.release()
+      yield* macrotask
+      yield* TestHost.settle
+      yield* Deferred.fail(pending.get(4)!, "late")
+      yield* TestHost.settle
+      assert.strictEqual(root.text(), "Home")
+      assert.isUndefined(root.entry(LoadPerson, { id: 4 }))
+    }).pipe(Effect.provide(layer))
+  })
+
+  for (const stream of [false, true]) {
+    it.effect(`hands off prefetched failures and successes with zero idle TTL (${stream ? "stream" : "query"})`, () => {
+      const { mountHeld, layer, LoadPerson, pending, fetches } = makeHeldApp(0, stream)
+      return Effect.gen(function*() {
+        const router = yield* Router.Router
+        const root = yield* mountHeld
+        yield* TestHost.settle
+        const before = root.frames().length
+        yield* router.navigate("/people/1")
+        yield* TestHost.settle
+        assert.strictEqual(root.text(), "Home")
+        yield* Deferred.fail(pending.get(1)!, "missing")
+        yield* TestHost.settle
+        assert.deepStrictEqual(root.model()?.outcomes, ["ready"])
+        assert.deepStrictEqual(root.frames().slice(before), ["missing"])
+        assert.deepStrictEqual(fetches, [1])
+
+        const beforeSuccess = root.frames().length
+        yield* router.navigate("/people/3")
+        yield* TestHost.settle
+        yield* Deferred.succeed(pending.get(3)!, "Person 3")
+        yield* TestHost.settle
+        assert.deepStrictEqual(root.model()?.outcomes, ["ready", "ready"])
+        assert.deepStrictEqual(root.frames().slice(beforeSuccess), ["Person 3"])
+        assert.deepStrictEqual(fetches, [1, 3])
+
+        yield* router.navigate("/")
+        yield* TestHost.settle
+        assert.isUndefined(root.entry(LoadPerson, { id: 3 }))
+      }).pipe(Effect.provide(layer))
+    })
+  }
+
+  for (const quiet of [false, true]) {
+    it.effect(`expires watched and unwatched prefetched failures after an undelivered ${quiet ? "quiet patch" : "push"}`, () => {
+      const routes = Routes.subset(["Person"])
+      const Shell = Component.define({
+        name: "Undelivered",
+        model: Schema.Literals(["declare", "watch", "idle"]),
+        message: Schema.Literals(["watch", "idle"])
+      }).make({
+        init: () => "declare",
+        update: (_, next) => next,
+        subscriptions: ({ model }) => [
+          quiet && model === "declare" && Router.subscription(Routes, Routes.Home(), () => "watch" as const),
+          quiet && model !== "idle" && Router.unsettled,
+          model === "declare" && Router.prefetch(routes, {
+            Person: ({ params }) => [
+              Router.page(Prefetching.Detail, { id: params.id }),
+              Router.page(Prefetching.Detail, { id: params.id + 1 })
+            ]
+          })
+        ],
+        view: (h, model) =>
+          model === "watch" ? Prefetching.Detail(h, { key: "p", props: { id: 1 } }) : h.el("p", "shell")
+      })
+      return Effect.gen(function*() {
+        const router = yield* Router.Router
+        const root = yield* TestHost.mount(Shell, {})
+        yield* TestHost.settle
+        yield* router.navigate("/people/1")
+        yield* TestHost.settle
+        if (!quiet) {
+          root.send("watch")
+          yield* TestHost.settle
+        }
+        assert.deepStrictEqual(root.fetches().map((fetch) => fetch.trigger), ["prefetch", "prefetch"])
+        assert.strictEqual(root.model(), "watch")
+        // Only the push reached the subscription. Its hold ends after the quiet patch.
+        if (quiet) yield* router.patchSearch(Routes.Person({ params: { id: 1 } }), { tab: "other" })
+        root.send("idle")
+        yield* TestHost.settle
+        yield* TestClock.adjust("5 minutes")
+        // The second key never had a watcher to release it.
+        assert.isUndefined(root.entry(GetPerson, { id: 2 }))
+        root.send("watch")
+        yield* TestHost.settle
+        assert.deepStrictEqual(root.fetches().map((fetch) => fetch.trigger), ["prefetch", "prefetch", "watch"])
+      }).pipe(
+        Effect.provide(GetPerson.toLayer(() => Effect.fail("missing"))),
+        Effect.provide(Router.memory({ routes: Routes, url: "/" })),
+        Effect.provide(TestHost.layer())
+      )
+    })
+  }
 
   it.effect("awaits deferred walks for lazy pages and lazy children", () => {
     const LazyRoutes = Route.union({

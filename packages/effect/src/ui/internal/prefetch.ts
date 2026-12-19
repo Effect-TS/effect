@@ -48,6 +48,7 @@ export interface Instance {
  * @internal
  */
 export interface Runtime {
+  readonly handle: services.RootHandle
   readonly now: () => number
   readonly report: (
     problem: { readonly _tag: string; readonly message: string }
@@ -55,7 +56,7 @@ export interface Runtime {
   readonly cache: (ctx: Context.Context<any>) => queryCore.Cache
   /** The key `watched` holds for an entry. */
   readonly entryKey: (query: string, argsKey: string) => string
-  readonly root: () => Instance
+  readonly root: () => Instance | undefined
   /** How many instances have been made and how many Layer builds have begun. */
   readonly since: () => Since
   /** The count of the last Layer build that failed. */
@@ -105,57 +106,74 @@ export const declare = (
   const released = Deferred.makeUnsafe<void>()
   const live = () => !Deferred.isDoneUnsafe(released) && !inst.closed && inst.failure === undefined
   // Pending module loads and the query waits their walks collect.
-  const pending: Array<{ readonly target: Target; readonly walked: Promise<Effect.Effect<void>> }> = []
-  const later: Later = (target) => {
+  const pending: Array<{
+    readonly target: Target
+    readonly walk: Walk
+    readonly walked: Promise<Effect.Effect<void>>
+  }> = []
+  const later: Later = (target, navigation) => {
     const same = pending.find(({ target: at }) =>
       at.component === target.component && at.page === target.page && at.provided === target.provided &&
       propsEqual(at.props, target.props)
     )
-    if (same !== undefined) return same.walked
+    if (same !== undefined) {
+      // A late parent from a dropped navigation must not take over the current child's walk.
+      if (navigation?.releases !== undefined) same.walk.navigation = navigation
+      return same.walked
+    }
     const component = target.component as Component.Lazy.Any
+    const walk: Walk = { waits: [], navigation }
     const at = {
       target,
+      walk,
       walked: component.preload().then(() => {
         pending.splice(pending.indexOf(at), 1)
         // The declarer's context may have changed while the module loaded.
         const envCtx = inst.env.ctx
         if (lazy.componentOf(component) === undefined || envCtx === undefined || !live()) return Effect.void
-        const waits: Array<Effect.Effect<void>> = []
-        walkPage(problems, runtime, inst, envCtx, later, target, waits)
-        return Effect.all(waits, { discard: true })
+        walkPage(problems, runtime, inst, envCtx, later, target, walk)
+        return Effect.all(walk.waits, { discard: true })
       })
     }
     pending.push(at)
     return at.walked
   }
   /** Runs the declaration and returns a wait for completion or removal. */
-  const walk = (route: { readonly _tag: string }, intent: boolean) => {
+  const walk = (
+    route: { readonly _tag: string },
+    navigation: services.PrefetchNavigation | undefined,
+    checkPages: boolean
+  ) => {
     const waits: Array<Effect.Effect<void>> = []
-    const check = runDeclaration(problems, runtime, inst, declared.declaration, route, intent, later, waits)
+    const check = runDeclaration(problems, runtime, inst, declared.declaration, route, checkPages, later, {
+      waits,
+      navigation
+    })
     const wait = waits.length === 0
       ? Effect.void
       : Effect.raceFirst(Effect.all(waits, { discard: true }), Deferred.await(released))
     return { check, wait }
   }
   const unregister = register({
+    root: runtime.handle,
     routes: () => declared.declaration.routes,
-    run: (route, intent) => {
+    run: (route, navigation) => {
       if (!live()) return undefined
       const now = runtime.now()
       for (const [key, at] of ran) {
         if (now - at >= intentGuardMillis) ran.delete(key)
       }
       const printed = declared.declaration.routes.print(route)
-      if (intent && ran.has(printed)) return undefined
+      if (navigation === undefined && ran.has(printed)) return undefined
       ran.set(printed, now)
-      if (intent) {
-        runDeclaration(problems, runtime, inst, declared.declaration, route, true, later, undefined)
+      if (navigation === undefined) {
+        runDeclaration(problems, runtime, inst, declared.declaration, route, false, later, undefined)
         return undefined
       }
-      const { check, wait } = walk(route, false)
+      const { check, wait } = walk(route, navigation, true)
       return check && { ...check, wait }
     },
-    await: (route) => live() ? walk(route, true).wait : Effect.void
+    await: (route, navigation) => live() ? walk(route, navigation, false).wait : Effect.void
   })
   return () => {
     Deferred.doneUnsafe(released, Exit.void)
@@ -174,8 +192,13 @@ interface Target {
   readonly provided?: boolean | undefined
 }
 
+interface Walk {
+  readonly waits: Array<Effect.Effect<void>>
+  navigation: services.PrefetchNavigation | undefined
+}
+
 /** Loads a target's module, walks it, and returns an Effect that waits for its queries. */
-type Later = (target: Target) => Promise<Effect.Effect<void>>
+type Later = (target: Target, navigation: services.PrefetchNavigation | undefined) => Promise<Effect.Effect<void>>
 
 interface WalkedPage {
   readonly name: string
@@ -188,7 +211,7 @@ interface WalkedPage {
 
 /**
  * Runs a declaration for a route in the declarer's context: every page is walked and its queries
- * prefetched. Returns a navigation check and collects query and lazy walk completion in `waits`.
+ * prefetched. Returns a navigation check and collects query and lazy walk completion in `walk`.
  */
 const runDeclaration = (
   problems: Problems,
@@ -196,9 +219,9 @@ const runDeclaration = (
   inst: Instance,
   declaration: services.Prefetch,
   route: { readonly _tag: string },
-  intent: boolean,
+  checkPages: boolean,
   later: Later,
-  waits: Array<Effect.Effect<void>> | undefined
+  walk: Walk | undefined
 ): Omit<services.PrefetchCheck, "wait"> | undefined => {
   // A declarer whose own Layer is still building, or failed, sees none of its queries yet.
   const envCtx = inst.env.ctx
@@ -214,15 +237,15 @@ const runDeclaration = (
     )
     return undefined
   }
-  if (intent) {
-    for (const page of pages) walkPage(problems, runtime, inst, envCtx, later, page, waits)
+  if (!checkPages) {
+    for (const page of pages) walkPage(problems, runtime, inst, envCtx, later, page, walk)
     return undefined
   }
   const since = runtime.since()
   // A lazy page that hasn't loaded has no name to check it by: it is left out.
   const walked: Array<WalkedPage> = []
   for (const page of pages) {
-    const done = walkPage(problems, runtime, inst, envCtx, later, page, waits)
+    const done = walkPage(problems, runtime, inst, envCtx, later, page, walk)
     if (done !== undefined) walked.push(done)
   }
   // Records the watches of the instances created from here until the check ends.
@@ -265,11 +288,11 @@ const walkPage = (
   envCtx: Context.Context<any>,
   later: Later,
   target: Target,
-  waits: Array<Effect.Effect<void>> | undefined
+  walk: Walk | undefined
 ): WalkedPage | undefined => {
   const defer = (target: Target) => {
-    const walked = later(target)
-    waits?.push(Effect.flatten(Effect.promise(() => walked)))
+    const walked = later(target, walk?.navigation)
+    walk?.waits.push(Effect.flatten(Effect.promise(() => walked)))
   }
   const component = lazy.componentOf(target.component)
   if (component === undefined) {
@@ -343,9 +366,10 @@ const walkPage = (
             def,
             entry.args,
             fetcher.value as (args: any) => Effect.Effect<any, any>,
-            waits !== undefined
+            walk === undefined ? "intent" : "walk",
+            walk?.navigation
           )
-          if (wait !== undefined) waits?.push(wait)
+          if (wait !== undefined) walk?.waits.push(wait)
           walked.entries.set(runtime.entryKey(def.name, entry.argsKey), {
             query: def.name,
             logKey: def.logKey(entry.args, entry.argsKey)
@@ -400,7 +424,8 @@ const checkPrefetch = (
   pages: ReadonlyArray<WalkedPage>,
   since: Since
 ) => {
-  if (runtime.lastFailedBuild() > since.build) return
+  const root = runtime.root()
+  if (root === undefined || runtime.lastFailedBuild() > since.build) return
   const fresh = new Map<string, Array<Instance>>()
   for (const at of runtime.recorded) {
     if (at.closed || at.born <= since.born) continue
@@ -417,7 +442,7 @@ const checkPrefetch = (
       names.add(at.component.definition.name)
       for (const child of at.children) collect(child)
     }
-    collect(runtime.root())
+    collect(root)
     return mounted = names
   }
   for (const page of pages) {

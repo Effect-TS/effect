@@ -312,8 +312,9 @@ export interface Router {
   /**
    * Waits for mounted `Router.prefetch` declarations covering `route`,
    * including query failures and lazy page and child walks. Reuses each
-   * declaration's walk when `route` matches the current navigation; otherwise
-   * starts a walk that joins fetches and module loads already in flight.
+   * declaration's walk for the current navigation unless a prefetched entry
+   * expired before route delivery. New walks join fetches and module loads
+   * already in flight.
    * Removing a declaration ends its wait. Interrupting the waiter leaves
    * prefetches running.
    */
@@ -805,9 +806,14 @@ export class AwaitPrefetch extends Command.Service<AwaitPrefetch>()(
  * **Details**
  *
  * When `route` matches the current navigation, reuses each declaration's walk,
- * even if it has already settled. Other declarations start a walk that joins
- * fetches and module loads already in flight. This includes declarations mounted after
- * a push and waits issued after Back or Forward.
+ * even if it has already settled. If a prefetched entry expires before a
+ * subscription accepts the route, the wait starts a new walk. New walks
+ * join fetches and module loads already in flight. This also applies to
+ * declarations mounted after a push and waits issued after Back or Forward.
+ *
+ * If a prefetched query fails with a typed error during a held navigation,
+ * the destination reads that failure on mount without retrying. Once the
+ * navigation settles or is superseded, a later visit can retry the query.
  *
  * Queries whose arguments depend on loaded data are skipped and add no wait.
  * Removing a declaration ends its wait. Timing out or interrupting the Command
@@ -1206,12 +1212,17 @@ export const subscription = <U extends Routes, Msg>(
     report: (problem: Query.Problem.Any) => void,
     root: services.RootHandle | undefined,
     location: Location,
-    initial: boolean
+    initial: boolean,
+    engine?: Engine
   ): Option.Option<Msg> => {
     const route = routeOf(router, union, location)
     if (Option.isNone(route)) return Option.none()
     if (initial) {
-      if (same(route.value)) return Option.none()
+      if (same(route.value)) {
+        // A root mounted with Router.props already has the route. No update will acknowledge it.
+        engine?.accepted(root, location.seq, "held")
+        return Option.none()
+      }
       // A hydrated hash root rendered a shell, and a root hydrated from a static render was prerendered
       // without the search, or as the 404 for every unknown path: none could hold the Router's route.
       const exempt = root?.hydrated === true &&
@@ -1264,7 +1275,7 @@ export const subscription = <U extends Routes, Msg>(
       first = false
       let message: Option.Option<Msg>
       try {
-        message = messageOf(router, report, root(), location, initial)
+        message = messageOf(router, report, root(), location, initial, engine)
       } catch (error) {
         // The subscriber's mapper: its defect fails the subscriber, not the navigation or the other listeners.
         return fail(Cause.die(error))
@@ -1272,7 +1283,7 @@ export const subscription = <U extends Routes, Msg>(
       // Once the runtime takes the message, the root has the route as of this flush, which is what the
       // navigation settles from. A message it drops, as the Subscription stops, settles nothing.
       if (Option.isSome(message)) {
-        emit(message.value, () => engine.delivered(location.seq))
+        emit(message.value, () => engine.accepted(root(), location.seq, "message"))
       }
     }
     return {
@@ -1874,11 +1885,19 @@ export class PatchSearchLostBlock extends Data.TaggedClass("PatchSearchLostBlock
 }> {}
 
 interface Engine {
-  readonly delivered: (seq: number) => void
+  readonly accepted: (root: services.RootHandle | undefined, seq: number, source: "held" | "message") => void
   /** Holds off settlement until the returned release runs. */
   readonly hold: () => () => void
   /** Calls `f` with each location `set` moves to, synchronously. */
   readonly listen: (f: (location: Location) => void) => () => void
+}
+
+interface RootState {
+  /** The first flush that can commit this route, undefined until this root accepts it. */
+  since: number | undefined
+  /** A root can commit its pages before or after the primary root settles the navigation. */
+  committed: boolean
+  walk: services.PrefetchNavigation | undefined
 }
 
 interface EntryState {
@@ -2124,7 +2143,7 @@ const build = (
       return "blocked"
     }
     const snapshots = new Map<number, Record<string, unknown>>()
-    const roots = new Set<services.RootHandle>()
+    const roots = new Map<services.RootHandle, RootState>()
     let restoring: Record<string, unknown> | undefined = restore
       ? readState(start.state)?.snapshot
       : undefined
@@ -2148,9 +2167,6 @@ const build = (
       readonly index: number
       readonly quiet: boolean
       readonly scroll: Location | undefined
-      since: number | undefined
-      /** The checks of the declarations the navigation ran, run when it settles. */
-      readonly checks: ReadonlyArray<services.PrefetchCheck>
       /** The blocks held when a `patchSearch` ran, checked when it settles. */
       readonly blocks: ReadonlyArray<string>
     } | undefined
@@ -2162,10 +2178,10 @@ const build = (
       readonly state: unknown
     } | undefined
 
-    const primary = (): services.RootHandle | undefined => roots.values().next().value
+    const primary = (): services.RootHandle | undefined => roots.keys().next().value
     const snapshot = (): Record<string, unknown> => {
       const out: Record<string, unknown> = {}
-      for (const root of roots) root.snapshot(out)
+      for (const root of roots.keys()) root.snapshot(out)
       return out
     }
     const leave = (preserveScroll = false) => {
@@ -2276,28 +2292,39 @@ const build = (
         readonly route: { readonly _tag: string }
         readonly url: string
       },
-      f: (declarer: services.Declarer, route: { readonly _tag: string }) => A | undefined
+      f: (declarer: services.Declarer, route: { readonly _tag: string }, state: RootState) => A | undefined
     ): Array<A> => {
       const out: Array<A> = []
       for (const declarer of Array.from(declarers)) {
+        const state = roots.get(declarer.root)
+        if (state === undefined) continue
         const union = declarer.routes()
         const route = union === routes
           ? Option.some(location.route)
           : union.parse(location.url)
         if (Option.isNone(route)) continue
-        const a = f(declarer, route.value)
+        const a = f(declarer, route.value, state)
         if (a !== undefined) out.push(a)
       }
       return out
     }
-    // Reuse each declaration's wait while its navigation is current.
-    let walked:
-      | { readonly seq: number; readonly waits: WeakMap<services.Declarer, Effect.Effect<void>> }
-      | undefined
-    /** Ends the checks of a navigation that won't settle: superseded, or the Router closed. */
-    const dropChecks = () => {
-      if (pending === undefined) return
-      for (const check of pending.checks) check.dropped()
+    const walkFor = (state: RootState, keepAlive: boolean): services.PrefetchNavigation =>
+      state.walk ??= { keepAlive, releases: state.committed ? undefined : new Map(), checks: [] }
+    const releasePrefetch = (state: RootState, mode: "idle" | "settled" | "dropped") => {
+      const walk = state.walk
+      // Keep the waits reusable for the current route after the root commits.
+      if (mode === "dropped") state.walk = undefined
+      if (walk?.releases === undefined) return
+      const releases = walk.releases
+      walk.keepAlive = false
+      if (mode === "idle") {
+        for (const release of releases.values()) release("idle")
+        return
+      }
+      walk.releases = undefined
+      for (const release of releases.values()) release("end")
+      for (const check of walk.checks) check[mode]()
+      walk.checks.length = 0
     }
     const listeners = new Set<(location: Location) => void>()
     const wakes: Array<() => void> = []
@@ -2323,7 +2350,7 @@ const build = (
       try {
         while (publishQueue.length > 0) {
           const { animated, location, targets } = publishQueue.shift()!
-          const marked = animated ? Array.from(roots) : undefined
+          const marked = animated ? Array.from(roots.keys()) : undefined
           if (marked !== undefined) {
             for (const root of marked) root.still(true)
           }
@@ -2332,6 +2359,13 @@ const build = (
               if (listeners.has(listener)) listener(location)
             }
             drain()
+            // A root without a matching subscription may never accept this route, even
+            // when another root does. Let its entries expire until it accepts delivery.
+            if (current.seq === location.seq) {
+              for (const state of roots.values()) {
+                if (state.since === undefined) releasePrefetch(state, "idle")
+              }
+            }
           } finally {
             if (marked !== undefined) {
               for (const root of marked) root.still(false)
@@ -2435,20 +2469,34 @@ const build = (
     ) => {
       restoring = saved && { ...saved }
       // First, so whatever the navigation starts sees the cache with the hydration window closed.
-      for (const root of roots) root.navigated()
+      for (const root of roots.keys()) root.navigated()
       const runs = next.action === "push" ||
         (next.action === "replace" && !mode.quiet)
-      const waits = new WeakMap<services.Declarer, Effect.Effect<void>>()
-      const checks = runs
-        ? eachDeclarer(next, (declarer, route) => {
-          const check = declarer.run(route, false)
-          if (check !== undefined) waits.set(declarer, check.wait)
-          return check
-        })
-        : []
-      if (runs) walked = { seq: next.seq, waits }
-      const from = pathnameOf(current.url)
+      // A quiet push can run its own declarations while sharing the loud navigation's settlement.
       const previous = pending
+      const together = previous !== undefined && !previous.quiet && mode.quiet
+      for (const state of roots.values()) {
+        state.since = undefined
+        state.committed = false
+        if (together && state.walk?.releases !== undefined) {
+          state.walk.keepAlive = true
+          state.walk.waits = undefined
+        } else {
+          releasePrefetch(state, "dropped")
+        }
+      }
+      if (runs) {
+        eachDeclarer(next, (declarer, route, state) => {
+          // A stream can reach its idle deadline before we publish the route.
+          const walk = walkFor(state, true)
+          const check = declarer.run(route, walk)
+          if (check !== undefined) {
+            walk.checks.push(check)
+            ;(walk.waits ??= new WeakMap()).set(declarer, check.wait)
+          }
+        })
+      }
+      const from = pathnameOf(current.url)
       // A navigation that requests no scroll keeps the one an unsettled navigation to the same page still owes.
       const scroll = (mode.scroll ?? !mode.quiet)
         ? next
@@ -2457,27 +2505,22 @@ const build = (
         : undefined
       current = next
       const blocked = [...(previous?.blocks ?? []), ...(mode.blocks ?? [])]
-      if (previous !== undefined && !previous.quiet && mode.quiet) {
+      if (together) {
         // A quiet navigation before a loud one settled stays on the loud one's page: they settle together, loud.
         pending = {
           ...previous,
           scroll,
           location: next,
           index,
-          since: undefined,
-          checks: [...previous.checks, ...checks],
           blocks: blocked
         }
       } else {
-        dropChecks()
         pending = {
           location: next,
           from,
           index,
           quiet: mode.quiet,
           scroll,
-          since: undefined,
-          checks,
           blocks: blocked
         }
       }
@@ -2719,7 +2762,7 @@ const build = (
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
         unlisten()
-        dropChecks()
+        for (const state of roots.values()) releasePrefetch(state, "dropped")
         pending = undefined
       })
     )
@@ -2732,9 +2775,16 @@ const build = (
     }
     const hooks: services.RootHooks = {
       attach: (root) => {
-        roots.add(root)
+        const state: RootState = { since: undefined, committed: false, walk: undefined }
+        roots.set(root, state)
         return () => {
+          const wasPrimary = root === primary()
           roots.delete(root)
+          releasePrefetch(state, "dropped")
+          if (wasPrimary && pending !== undefined && unsettled === 0) {
+            // The successor may already have flushed while the old primary was still attached.
+            primary()?.wake()
+          }
           forgetRestoring(root)
         }
       },
@@ -2782,19 +2832,21 @@ const build = (
             }
           }
         }
-        if (
-          pending === undefined || pending.since === undefined ||
-          root !== primary()
-        ) return
-        if (
-          info.flush < pending.since ||
-          info.buildsPendingSince(pending.since) > 0 || info.decoding()
-        ) return
-        const done = pending
+        const state = roots.get(root)
+        if (state?.since === undefined) return
+        const done = pending !== undefined && root === primary() ? pending : undefined
+        if (done === undefined && state.committed) return
+        const since = state.since
+        if (info.flush < since || info.buildsPendingSince(since) > 0 || info.decoding()) return
+        state.committed = true
+        if (done === undefined) {
+          releasePrefetch(state, "settled")
+          return
+        }
         pending = undefined
         restoring = undefined
-        for (const each of roots) each.restored()
-        for (const check of done.checks) check.settled()
+        for (const each of roots.keys()) each.restored()
+        releasePrefetch(state, "settled")
         const lost = Array.from(new Set(done.blocks)).filter((key) => !holds.some((hold) => hold.key === key))
         if (lost.length > 0) {
           report(
@@ -2890,35 +2942,54 @@ const build = (
           // value are one route. The current route is already mounted.
           const printed = routes.print(found.value.route)
           if (printed === routes.print(current.route)) return
-          eachDeclarer({ route: found.value.route, url: printed }, (declarer, route) => declarer.run(route, true))
+          eachDeclarer({ route: found.value.route, url: printed }, (declarer, route) => declarer.run(route))
         }),
       awaitPrefetch: (route) =>
         Effect.suspend(() => {
           const url = routes.print(route)
           // Reuse the navigation's walk to avoid refetching queries that have already settled.
-          const joined = walked?.seq === current.seq && url === routes.print(current.route) ? walked.waits : undefined
+          const matches = url === routes.print(current.route)
           return Effect.all(
-            eachDeclarer({ route, url }, (declarer, route) => joined?.get(declarer) ?? declarer.await(route)),
+            eachDeclarer({ route, url }, (declarer, route, state) => {
+              if (!matches || current.seq === 0) return declarer.await(route, undefined)
+              // On Back or Forward the first listener can start a stream for another
+              // root before it receives the route. Keep it alive through publication.
+              const walk = walkFor(state, publishing || state.since !== undefined)
+              // Eviction can invalidate the map during the walk, so capture it first.
+              const waits = walk.waits ??= new WeakMap()
+              const joined = waits.get(declarer)
+              if (joined !== undefined) return joined
+              const wait = declarer.await(route, walk)
+              waits.set(declarer, wait)
+              return wait
+            }),
             { discard: true }
           )
         })
     }
+    const wakeForSettlement = (root: services.RootHandle, state: RootState) => {
+      if (
+        ((pending !== undefined || !loaded) && root === primary()) ||
+        (state.since !== undefined && state.walk?.releases !== undefined)
+      ) root.wake()
+    }
     engines.set(router, {
-      delivered: (seq) => {
-        const root = primary()
-        if (
-          pending !== undefined && pending.location.seq === seq &&
-          pending.since === undefined && root !== undefined
-        ) {
-          // Delivered inside a flush, the root renders it in that flush; otherwise in the next.
-          pending.since = root.since()
-        }
+      accepted: (root, seq, source) => {
+        if (root === undefined || seq === 0 || current.seq !== seq) return
+        const state = roots.get(root)
+        if (state === undefined || state.since !== undefined) return
+        // Include Layer builds from the render that already showed the held route.
+        state.since = source === "held" ? root.flush() : root.since()
+        if (state.walk !== undefined) state.walk.keepAlive = true
+        // Suppressing the initial update leaves no message to schedule a flush.
+        if (source === "held" && unsettled === 0) wakeForSettlement(root, state)
       },
       hold: () => {
         unsettled++
         return () => {
-          // Another root may release the last hold while the primary root is idle.
-          if (--unsettled === 0 && (pending !== undefined || !loaded)) primary()?.wake()
+          // A root that flushed while another held the navigation may now be idle.
+          if (--unsettled > 0) return
+          for (const [root, state] of roots) wakeForSettlement(root, state)
         }
       },
       listen: (f) => {

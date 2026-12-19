@@ -181,12 +181,23 @@ export interface PageState {
   readonly reported: unknown
 }
 
+/** One root's walks for a navigation, including pages still loading. @internal */
+export interface PrefetchNavigation {
+  readonly checks: Array<PrefetchCheck>
+  /** Prevent eviction during the walk and, if delivered, through settlement. */
+  keepAlive: boolean
+  /** Reusable while the entries of this walk are still available. */
+  waits?: WeakMap<Declarer, Effect.Effect<void>> | undefined
+  releases: Map<object, (mode: "idle" | "end") => void> | undefined
+}
+
 /**
  * A mounted instance's `Router.prefetch` declaration, as the router sees it.
  *
  * @internal
  */
 export interface Declarer {
+  readonly root: RootHandle
   /** The union the declaration's map covers. It follows the latest `subscriptions` run. */
   readonly routes: () => Route.AnyUnion
   /**
@@ -196,21 +207,24 @@ export interface Declarer {
    */
   readonly run: (
     route: { readonly _tag: string },
-    intent: boolean
+    navigation?: PrefetchNavigation | undefined
   ) => PrefetchCheck | undefined
   /**
    * Walks the declaration for `route` without the intent throttle, joining
    * fetches and module loads already in flight. Returns an Effect that completes
    * when its queries and lazy walks settle or the declaration is removed.
    */
-  readonly await: (route: { readonly _tag: string }) => Effect.Effect<void>
+  readonly await: (
+    route: { readonly _tag: string },
+    navigation: PrefetchNavigation | undefined
+  ) => Effect.Effect<void>
 }
 
 /**
  * The check after a navigation that ran a declaration. The Router calls
- * exactly one of the two: `settled` when the navigation settles, `dropped`
- * when another navigation supersedes it or the Router closes. Either ends the
- * watch recording the check holds open.
+ * exactly one of the two: `settled` when the root commits, `dropped`
+ * when the navigation is superseded, the root detaches or the Router
+ * closes. Either ends the watch recording the check holds open.
  *
  * @internal
  */
