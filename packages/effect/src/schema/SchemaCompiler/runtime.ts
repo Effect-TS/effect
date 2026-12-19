@@ -39,17 +39,7 @@ type GenerateObject = (context: {
   ) => Effect.Effect<unknown, SchemaIssue.Issue, any>
   readonly step: typeof SchemaAST.stepProperty
 }) => SchemaIssueParser
-type GenerateArray = (context: {
-  readonly getElement: () => SchemaIssueParser
-  readonly step: typeof SchemaAST.stepArray
-  readonly resume: (
-    state: ArrayParserState,
-    item: unknown,
-    index: number,
-    pending: Effect.Effect<unknown, SchemaIssue.Issue, any>,
-    end: number
-  ) => Effect.Effect<void, SchemaIssue.Issue, any>
-}) => typeof SchemaAST.parseArray
+
 const makeObjectBase = (
   ast: SchemaAST.Objects,
   compile: Compiler,
@@ -90,66 +80,101 @@ const makeObjectBase = (
       const terminal = SchemaAST.stepProperty(state, property, exit)
       if (terminal) return terminal
       const done = () => InternalParser.succeed(state.out)
-      const effect = SchemaAST.parseProperties(state, properties!.slice(index + 1))
+      const effect = SchemaAST.parseProperties(state, properties!, index + 1)
       return effect ? Effect.flatMapEager(effect, done) : done()
     })
   }
   return generate({ ast, getProperties, fallback: runFallback, resume, step: SchemaAST.stepProperty })
 }
 
+// Only synchronous object completion can write directly into the array. Checks,
+// transformations and suspended work must still receive the actual parsed value.
+const written = InternalParser.succeed(undefined)
+const succeed = (value: unknown, output?: Array<unknown>, index?: number) => {
+  if (output === undefined) return InternalParser.succeed(value)
+  output[index!] = value
+  return written
+}
+
 const makeArrayBase = (
   ast: SchemaAST.Arrays,
   compile: Compiler,
-  compileField: Compiler,
-  generate: GenerateArray
+  compileField: Compiler
 ): SchemaIssueParser => {
   let element: { readonly ast: SchemaAST.AST; readonly parser: SchemaIssueParser } | undefined
-  const getElement = () => (element ??= {
-    ast: ast.rest[0],
-    parser: compileField(ast.rest[0])
-  })
+  const getParser = () => element!
   let fallback: SchemaIssueParser | undefined
-  const runFallback: SchemaIssueParser = (input, options) =>
-    (fallback ??= ast.getParser(compile, compileField))(input, options)
-  const run = generate({
-    getElement: () => getElement().parser,
-    step: SchemaAST.stepArray,
-    resume: (state, item, index, pending, end) =>
-      Effect.flatMap(
+  const resume = (
+    state: ArrayParserState,
+    item: unknown,
+    index: number,
+    pending: Effect.Effect<unknown, SchemaIssue.Issue, any>
+  ): Effect.Effect<unknown, SchemaIssue.Issue, any> => {
+    // Keep the item across suspension so an accessor is only read once.
+    // Only the first execution owns this output and the collected issues.
+    let first = true
+    return Effect.suspend(() => {
+      if (!first) return parse(state.input, state.options)
+      first = false
+      return Effect.flatMap(
         Effect.exit(pending),
-        (exit) =>
-          SchemaAST.stepArray(state, item, exit, index) ??
-            SchemaAST.parseArray(state, state.input, index + 1, end) ?? Effect.void
+        (exit) => SchemaAST.stepArray(state, item, exit, index) ?? run(state, index + 1)
       )
-  })
-  const specialized = Effect.fnUntracedEager(function*(input: unknown, options: SchemaAST.ParseOptions) {
-    if (input === InternalParser.missing) return InternalParser.missing
-    if (!Array.isArray(input)) {
-      return yield* Effect.fail(new SchemaIssue.InvalidType(ast, input, options))
+    })
+  }
+  const run = (state: ArrayParserState, start: number): Effect.Effect<unknown, SchemaIssue.Issue, any> => {
+    const parser = getParser().parser
+    for (let i = start; i < state.len; i++) {
+      const item = state.input[i]
+      const result = parser(item, state.options, state.mode, state.output, i)
+      if (result === written) continue
+      if (!effectIsExit(result)) return resume(state, item, i, result)
+      const terminal = SchemaAST.stepArray(state, item, result, i)
+      if (terminal) return terminal
     }
-    const descriptor = getElement()
-    const len = input.length
-    const state: ArrayParserState = {
-      ast,
-      getParser: () => descriptor,
-      input,
-      len,
-      tailThreshold: len,
-      output: new globalThis.Array(len),
-      issues: undefined,
-      options
+    return state.issues
+      ? Effect.fail(new SchemaIssue.Composite(ast, state.issues, state.input, state.options))
+      : InternalParser.succeed(state.output)
+  }
+  const parse: SchemaIssueParser = (input, options, mode) => {
+    if (options.concurrency !== undefined && resolveConcurrency(options.concurrency) !== 1) {
+      return (fallback ??= ast.getParser(compile, compileField))(input, options)
     }
-    const effect = run(state, input, 0, len)
-    if (effect) yield* effect
-    if (state.issues) {
-      return yield* Effect.fail(new SchemaIssue.Composite(ast, state.issues, input, options))
+    if (input === InternalParser.missing) return InternalParser.missingExit
+    try {
+      if (!Array.isArray(input)) return invalidType(ast, input, options)
+      element ??= { ast: ast.rest[0], parser: compileField(ast.rest[0]) }
+      const len = input.length
+      const state: ArrayParserState = {
+        ast,
+        getParser,
+        input,
+        len,
+        tailThreshold: len,
+        mode,
+        // A missing optional element still occupies its slot in a compiled array.
+        output: new globalThis.Array(len),
+        issues: undefined,
+        options
+      }
+      return run(state, 0)
+    } catch (e) {
+      return Effect.die(e)
     }
-    return state.output
-  })
-  return (input, options) =>
-    options.concurrency !== undefined && resolveConcurrency(options.concurrency) !== 1
-      ? runFallback(input, options)
-      : specialized(input, options)
+  }
+  return parse
+}
+
+const makeBase = (
+  ast: SchemaAST.AST,
+  compile: Compiler,
+  field: Compiler,
+  generate: GenerateObject | undefined
+): SchemaIssueParser | undefined => {
+  if (ast._tag === "Objects" && generate !== undefined) return makeObjectBase(ast, compile, field, generate)
+  if (ast._tag === "Arrays" && ast.elements.length === 0 && ast.rest.length === 1) {
+    return makeArrayBase(ast, compile, field)
+  }
 }
 
 const decode = (
@@ -157,20 +182,14 @@ const decode = (
   resolve: Resolve,
   generate?: GenerateObject,
   detailed = false,
-  makeDecode?: () => Decode,
-  generateArray?: GenerateArray
+  makeDecode?: () => Decode
 ): SchemaIssueParser => {
   const child = (ast: SchemaAST.AST) => lazyParser(resolve, ast, detailed ? "decodeEffect" : "parser")
   const localChild = makeDecode === undefined
     ? child
     : (ast: SchemaAST.AST) => lazyParser(resolve, ast, "decodeEffect")
-  const base = ast._tag === "Objects" && generate !== undefined ?
-    makeObjectBase(ast, localChild, localChild, generate)
-    : ast._tag === "Arrays" && generateArray !== undefined
-    ? makeArrayBase(ast, localChild, localChild, generateArray)
-    : makeDecode !== undefined
-    ? ast.getParser(localChild)
-    : undefined
+  const base = makeBase(ast, localChild, localChild, generate) ??
+    (makeDecode === undefined ? undefined : ast.getParser(localChild))
   const specialize = makeDecode === undefined ? undefined : (local: SchemaIssueParser): SchemaIssueParser => {
     try {
       return withDecode(makeDecode(), () => local)
@@ -185,17 +204,11 @@ const decode = (
 const make = (
   ast: SchemaAST.AST,
   resolve: Resolve,
-  generate?: GenerateObject,
-  generateArray?: GenerateArray
+  generate?: GenerateObject
 ): SchemaIssueParser => {
   const child = (ast: SchemaAST.AST) => lazyParser(resolve, ast, "makeEffect")
   const field = (ast: SchemaAST.AST) => Interpreter.compileField(ast, child)
-  const base = generate !== undefined && ast._tag === "Objects" ?
-    makeObjectBase(ast, child, field, generate)
-    : generateArray !== undefined && ast._tag === "Arrays"
-    ? makeArrayBase(ast, child, field, generateArray)
-    : undefined
-  return Interpreter.compile(ast, child, field, base)
+  return Interpreter.compile(ast, child, field, makeBase(ast, child, field, generate))
 }
 
 const getCheckIssues = (
@@ -245,24 +258,27 @@ const invalidEncoding = (
   index: number,
   input: unknown,
   value: unknown,
-  options: SchemaAST.ParseOptions
+  options: SchemaAST.ParseOptions,
+  mode?: InternalParser.Mode
 ) =>
   index === 0
     ? invalidType(ast, value, options)
-    : Interpreter.wrapEncoding(ast, input, options, invalidType(ast.encoding[index - 1].to, value, options))
+    : Interpreter.wrapEncoding(ast, input, options, invalidType(ast.encoding[index - 1].to, value, options), mode)
 
 const invalidEncodingChecks = (
   ast: SchemaAST.AST & { readonly encoding: SchemaAST.Encoding },
   input: unknown,
   issues: readonly [SchemaIssue.Issue, ...Array<SchemaIssue.Issue>],
-  options: SchemaAST.ParseOptions
+  options: SchemaAST.ParseOptions,
+  mode?: InternalParser.Mode
 ) => {
   const source = ast.encoding[ast.encoding.length - 1].to
   return Interpreter.wrapEncoding(
     ast,
     input,
     options,
-    Effect.fail(new SchemaIssue.Composite(source, issues, input, options))
+    Effect.fail(new SchemaIssue.Composite(source, issues, input, options)),
+    mode
   )
 }
 
@@ -280,7 +296,7 @@ export const runtime = {
   missingExit: InternalParser.missingExit,
   isSameExit: InternalParser.isSameExit,
   args: InternalParser.args,
-  succeed: InternalParser.succeed,
+  succeed,
   effectIsExit,
   die: Effect.die,
   invalidType,
