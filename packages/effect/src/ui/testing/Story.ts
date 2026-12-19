@@ -488,7 +488,8 @@ export interface Transition<Model, Msg> {
  */
 export interface CheckOptions<
   C extends AnyComponent,
-  O extends ReadonlyArray<Command.Definition.Any> = []
+  O extends ReadonlyArray<Command.Definition.Any> = [],
+  S extends ReadonlyArray<Component.Shared.Provider> = []
 > extends Arbitrary.CheckOptions {
   /**
    * The messages to send. A function takes the Model. Defaults to the
@@ -503,6 +504,18 @@ export interface CheckOptions<
       readonly [K in keyof O]: readonly [
         command: O[K],
         results: CheckResults<O[K]>
+      ]
+    }
+    | undefined
+  /**
+   * Shared values by provider: `[[LocaleProvider, "en-US"]]`. Every story
+   * `check` starts with them set, as `given` sets them, with no `onChange` message.
+   */
+  readonly shared?:
+    | {
+      readonly [K in keyof S]: readonly [
+        provider: S[K],
+        value: Component.Shared.Value<S[K]>
       ]
     }
     | undefined
@@ -532,7 +545,7 @@ export interface CheckOptions<
  *
  * Generated steps:
  *
- * Each story starts with `start`. Steps either send a message or settle one
+ * Each story starts with `start`, with the `shared` values set. Steps either send a message or settle one
  * piece of pending work: a Command, an `afterRefetch` wait, a query load or a
  * load more. Settlements with no eligible work are skipped. Before sending,
  * the runner uses `keepPending` so messages can arrive while work is pending.
@@ -612,16 +625,27 @@ export interface CheckOptions<
  */
 export const check = <
   C extends AnyComponent,
-  const O extends ReadonlyArray<Command.Definition.Any> = []
+  const O extends ReadonlyArray<Command.Definition.Any> = [],
+  const S extends ReadonlyArray<Component.Shared.Provider> = []
 >(
   component: C,
   props: Component.Props<C>,
-  options?: CheckOptions<C, O>
+  options?: CheckOptions<C, O, S>
 ): Effect.Effect<void> =>
   runner.check(
     check,
     component as unknown as Component.Any,
-    (component) => start(component as unknown as C, props) as any,
+    (component) =>
+      new StepsImpl(
+        "Story",
+        cursor.initial(
+          component as unknown as Component.Any,
+          props,
+          options?.shared as
+            | ReadonlyArray<readonly [Component.Shared.Provider, unknown]>
+            | undefined
+        )
+      ) as any,
     options as runner.Options | undefined
   )
 
@@ -692,7 +716,8 @@ export type ExploredCommand = Command.Definition<any, any, false, any, any>
  */
 export interface ExploreOptions<
   C extends AnyComponent,
-  O extends ReadonlyArray<ExploredCommand> = []
+  O extends ReadonlyArray<ExploredCommand> = [],
+  S extends ReadonlyArray<Component.Shared.Provider> = []
 > {
   /** The messages to send at each record. A function takes the Model. */
   readonly messages:
@@ -704,6 +729,18 @@ export interface ExploreOptions<
       readonly [K in keyof O]: readonly [
         command: O[K],
         results: ExploreResults<O[K]>
+      ]
+    }
+    | undefined
+  /**
+   * Shared values by provider: `[[LocaleProvider, "en-US"]]`. Every story
+   * `explore` searches starts with them set, as `given` sets them, with no `onChange` message.
+   */
+  readonly shared?:
+    | {
+      readonly [K in keyof S]: readonly [
+        provider: S[K],
+        value: Component.Shared.Value<S[K]>
       ]
     }
     | undefined
@@ -787,7 +824,7 @@ export interface Explored {
  * A Command with no `commands` entry fails the search naming it, unless it
  * is a silent `Command.Service`, which settles with `Component.noop`.
  * A stream Command fails the search when it is issued. Queries stay
- * unloaded, and props, subscriptions and `shared` don't change.
+ * unloaded, and props, subscriptions and the given `shared` values don't change.
  *
  * **Example** (Results match the query)
  *
@@ -844,11 +881,12 @@ export interface Explored {
  */
 export const explore = <
   C extends AnyComponent,
-  const O extends ReadonlyArray<ExploredCommand> = []
+  const O extends ReadonlyArray<ExploredCommand> = [],
+  const S extends ReadonlyArray<Component.Shared.Provider> = []
 >(
   component: C,
   props: Component.Props<C>,
-  options: ExploreOptions<C, O>
+  options: ExploreOptions<C, O, S>
 ): Explored =>
   search.explore(
     explore,

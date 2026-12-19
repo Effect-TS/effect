@@ -17,6 +17,7 @@ import type * as Component from "../Component.ts"
 import type { Pending } from "../testing/Steps.ts"
 import type { Explored, ExploredCommand, ExploreOptions } from "../testing/Story.ts"
 import { isNoop, isNoopSchema, noop } from "./noop.ts"
+import * as sharedReads from "./shared.ts"
 import { atSite, callSite, type Cursor, initial, stateOf } from "./steps.ts"
 import * as engine from "./story.ts"
 import * as rules from "./storyRules.ts"
@@ -170,14 +171,17 @@ const count = (name: string, value: number, least: number): number => {
  *
  * @internal
  */
-export const explore = (
+export const explore = <S extends ReadonlyArray<Component.Shared.Provider>>(
   site: Function,
   at: (state: State) => Story,
   component: Component.Any,
   props: unknown,
-  options: ExploreOptions<any, ReadonlyArray<ExploredCommand>>
+  options: ExploreOptions<any, ReadonlyArray<ExploredCommand>, S>
 ): Explored =>
   atSite(callSite(site, explore), () => {
+    const shared = (options.shared ?? []) as ReadonlyArray<
+      readonly [Component.Shared.Provider, unknown]
+    >
     const depth = count("depth", options.depth, 0)
     const budget = count("states", options.states ?? 10_000, 1)
     const lists = new Map(
@@ -389,10 +393,11 @@ export const explore = (
       return moves
     }
 
-    const first = at(initial(checks.component, props))
+    const first = at(initial(checks.component, props, shared))
     const root = visit(undefined, first, {
       lines: () => [
-        `Story.start(${component.definition.name}, ${show(component.props, props)})`
+        `Story.start(${component.definition.name}, ${show(component.props, props)})`,
+        ...shared.map(([provider, value]) => `.shared(${sharedReads.keyOf(provider).name}, ${show(undefined, value)})`)
       ],
       run: () => {}
     })

@@ -558,7 +558,8 @@ export const baseRecord = (state: engine.State<any, any, any, any>) => ({
  */
 export const initial = (
   component: Component.Any,
-  props: unknown
+  props: unknown,
+  shared: ReadonlyArray<readonly [Component.Shared.Provider, unknown]> = []
 ): engine.State<any, any, any, any> => {
   const first = component.init(props)
   const fields: engine.Fields<any, any, any, any> = {
@@ -586,5 +587,11 @@ export const initial = (
     ack: engine.noAck
   }
   const empty = engine.record(fields, () => engine.expandedView(fields))
-  return engine.apply(empty, first)
+  const applied = engine.apply(empty, first)
+  // Shared values given at the start are set as `given` sets them: present from the first step, with no `onChange` message.
+  return shared.length === 0
+    ? applied
+    : engine.update(applied, {
+      shared: engine.withShared(applied, shared, "Story.shared")
+    })
 }
