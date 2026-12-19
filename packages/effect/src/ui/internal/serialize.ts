@@ -248,7 +248,8 @@ export const write = (
   to: services.ServerSink,
   rootKey?: string | undefined,
   props?: unknown,
-  onUnencoded?: ((path: string, cause: Cause.Cause<SchemaIssue.Issue>) => void) | undefined
+  onUnencoded?: ((path: string, cause: Cause.Cause<SchemaIssue.Issue>) => void) | undefined,
+  pending?: Record<string, ReadonlyArray<string>> | undefined
 ): Effect.Effect<Renderer.State> =>
   Effect.map(awaitEncoded(late), () => {
     const state: Record<string, unknown> = {}
@@ -354,6 +355,7 @@ export const write = (
     add("~deferred", deferredPaths)
     if (Object.keys(statuses).length > 0) add("~status", statuses)
     add("~query", query)
+    if (pending !== undefined && Object.keys(pending).length > 0) add("~pending", pending)
     if (props !== undefined) add("~props", props)
     if (Object.keys(collected).length > 0) add("~reported", collected)
     if (isStatic) add("~static", true)

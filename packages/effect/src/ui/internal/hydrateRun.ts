@@ -629,10 +629,22 @@ export interface Hydrating {
   }) => Session
 }
 
+/**
+ * Hands `receive` each state streamed after the page's, then calls `end` when
+ * no more can come. Returns the stop.
+ *
+ * @internal
+ */
+export type Streamed = (
+  receive: (state: Renderer.State) => void,
+  end: () => void
+) => () => void
+
 /** @internal */
 export const hydrating = (
   state: Renderer.State,
-  adopt?: Adopt
+  adopt?: Adopt,
+  streamed?: Streamed
 ): Hydrating => {
   const shipped = shippedOf(state)
   return {
@@ -667,6 +679,7 @@ export const hydrating = (
         closeWindow()
         for (const f of adoptedWaiters.splice(0)) f()
       }
+      let stopStreamed: (() => void) | undefined
       const waits = new Waits(input.record, checkAdopted, state)
       const hydration = make(
         state,
@@ -697,11 +710,16 @@ export const hydrating = (
         onCache: (cache) => {
           const raw = state["~query"]
           if (raw !== undefined) {
+            const pending = streamed && state["~pending"]
             cache.hydrate(raw, {
               static: fromStatic,
               at: input.at,
-              decodeSuccess: shipped()?.decodeRaw
+              decodeSuccess: shipped()?.decodeRaw,
+              pending
             })
+            if (pending !== undefined) {
+              stopStreamed = streamed!((more) => cache.hydrateStreamed(more["~query"]), cache.endStreamed)
+            }
             if (windowClosed) cache.closeWindow()
           }
         },
@@ -710,7 +728,10 @@ export const hydrating = (
           firstHeld = hydration.held().length
           hydration.end()
         },
-        close: () => hydration.close(),
+        close: () => {
+          stopStreamed?.()
+          hydration.close()
+        },
         finish: (head) => {
           headOf = head
           if (firstHeld === 0) adoptionHead = head()

@@ -63,12 +63,15 @@
 import * as Context from "../../Context.ts"
 import type * as Duration from "../../Duration.ts"
 import * as Effect from "../../Effect.ts"
+import * as Scope from "../../Scope.ts"
+import * as Stream from "../../Stream.ts"
 import type * as Component from "../Component.ts"
 import * as runtime from "../internal/runtime.ts"
 import type * as Renderer from "../Renderer.ts"
 import type * as View from "../View.ts"
 import type * as BrowserHost from "./BrowserHost.ts"
 import * as Html from "./Html.ts"
+import { streamed as channel } from "./internal/markers.ts"
 import { noopHost } from "./internal/noopHost.ts"
 import * as server from "./internal/server.ts"
 
@@ -105,6 +108,25 @@ export interface Rendered<out Model> {
   readonly htmlAttributes: string
   readonly bodyAttributes: string
   readonly nonce?: string | undefined
+}
+
+/**
+ * What `renderToStream` returns: a `Rendered` page, and the state of each
+ * query that settles after it.
+ *
+ * **Details**
+ *
+ * `state` lists the queries in flight at the `budget` under `~pending`.
+ * `streamed` emits a `~query` state for each as it settles, and ends when none
+ * is left or after `tailBudget`. One that doesn't settle in time, or dies,
+ * isn't emitted, and the client fetches it.
+ *
+ * @stability experimental
+ * @category models
+ * @since 4.3.0
+ */
+export interface Streamed<out Model> extends Rendered<Model> {
+  readonly streamed: Stream.Stream<Renderer.State>
 }
 
 /**
@@ -231,12 +253,83 @@ export const renderToHtml = <
     readonly includeProps?: boolean | undefined
     readonly nonce?: string | undefined
   }
-): Effect.Effect<Rendered<Model>, never, Exclude<R | RP, Html.Host>> =>
-  Effect.contextWith((context: Context.Context<never>) => {
+): Effect.Effect<Rendered<Model>, never, Exclude<R | RP, Html.Host>> => render(component, props, options)
+
+/**
+ * Renders a component tree to HTML like `renderToHtml`, and keeps the queries
+ * that miss `budget` running, to stream their results after the page.
+ *
+ * **When to use**
+ *
+ * Use when a page has a slow query that shouldn't hold the whole page back,
+ * nor be fetched again by the client after hydration. Send the result with
+ * `documentStream`. To tie the queries to the response, make a Scope with
+ * `Scope.make`, provide it with `Scope.provide`, and close it in
+ * `Stream.ensuring` on the response body.
+ *
+ * **Details**
+ *
+ * It renders, waits and serialises exactly as `renderToHtml` does, with the
+ * same options. A query still in flight at the `budget` is listed in
+ * `state` under `~pending` instead of being interrupted, and keeps running
+ * in the caller's Scope. Once `streamed` has run for `tailBudget` (default
+ * 10 seconds), it ends and interrupts the queries still in flight.
+ * Interrupting `streamed` stops the delivery, and closing the Scope interrupts
+ * the queries. With a `tailBudget` of 0 it renders as `renderToHtml` does.
+ *
+ * **Gotchas**
+ *
+ * The server's markup is rendered at the `budget`: a pending query renders
+ * as loading there, and the client renders its value once it arrives.
+ *
+ * @stability experimental
+ * @category constructors
+ * @since 4.3.0
+ */
+export const renderToStream = <
+  Name extends string,
+  Props,
+  Model,
+  Msg,
+  Events,
+  R,
+  V extends View.Elements,
+  RP = never
+>(
+  component:
+    & Component.Members<Name, Props, Model, Msg, Events, R, V, any>
+    & BrowserHost.HtmlRoot<V>,
+  props: Component.PropsInput<Props, never, RP>,
+  options?: {
+    readonly budget?: Duration.Input | undefined
+    readonly tailBudget?: Duration.Input | undefined
+    readonly key?: string | undefined
+    readonly static?: boolean | undefined
+    readonly includeProps?: boolean | undefined
+    readonly nonce?: string | undefined
+  }
+): Effect.Effect<Streamed<Model>, never, Exclude<R | RP, Html.Host> | Scope.Scope> =>
+  render(component, props, { ...options, tailBudget: options?.tailBudget ?? "10 seconds" })
+
+const render = (
+  component: any,
+  props: unknown,
+  options: {
+    readonly budget?: Duration.Input | undefined
+    readonly tailBudget?: Duration.Input | undefined
+    readonly key?: string | undefined
+    readonly static?: boolean | undefined
+    readonly includeProps?: boolean | undefined
+    readonly nonce?: string | undefined
+  } | undefined
+): Effect.Effect<any, never, any> =>
+  Effect.contextWith((context: Context.Context<Scope.Scope>) => {
     const writer = server.makeWriter()
     // `Renderer.prerender`, with the writer as the tree's sink.
-    return runtime.prerender(component as any, props, {
+    return runtime.prerender(component, props, {
       budget: options?.budget ?? "500 millis",
+      tailBudget: options?.tailBudget,
+      scope: options?.tailBudget === undefined ? undefined : Context.get(context, Scope.Scope),
       elements: [Html.name],
       key: options?.key,
       static: options?.static ?? Context.get(context, Static),
@@ -256,11 +349,12 @@ export const renderToHtml = <
           head: server.headTags(head, nonce),
           htmlAttributes: server.attributes(server.htmlOwned(head)),
           bodyAttributes: server.attributes(server.bodyOwned(head)),
-          nonce
+          nonce,
+          ...(options?.tailBudget === undefined ? undefined : { streamed: rendered.streamed })
         }
       })
     )
-  }) as any
+  })
 
 /**
  * The state as JSON that is safe inside `<script type="application/json">`:
@@ -347,6 +441,59 @@ export const document = (
   rendered: Rendered<unknown>,
   options?: DocumentOptions
 ): string => {
+  const [page, end] = fill(template, rendered, options, false)
+  return page + end
+}
+
+/**
+ * Fills an HTML template with a streamed page: the page at once, then a
+ * script per query that settles after it, then the end of the document.
+ *
+ * **When to use**
+ *
+ * Use as the response body for `renderToStream`'s result, in place of
+ * `document`. `HtmlServerVite.plugin`'s `virtual:effect/ui/document` exports
+ * it with the app's own `index.html`.
+ *
+ * **Details**
+ *
+ * The page is `document`'s up to `</body>`, with the same options. When
+ * queries are pending, its module scripts move after the state script and
+ * load `async`, so the client hydrates before the document ends. Each settled
+ * query's state follows as a `<script>` with the CSP nonce. Then `</body>`
+ * and the rest of the template.
+ *
+ * **Gotchas**
+ *
+ * It throws as `document` does. The client reads the scripts of one streamed
+ * render per document.
+ *
+ * @stability experimental
+ * @category utils
+ * @since 4.3.0
+ */
+export const documentStream = (
+  template: string,
+  rendered: Streamed<unknown>,
+  options?: DocumentOptions
+): Stream.Stream<string> => {
+  const [page, end, nonceAttribute] = fill(template, rendered, options, rendered.state["~pending"] !== undefined)
+  return Stream.make(page).pipe(
+    Stream.concat(Stream.map(
+      rendered.streamed,
+      (state) => `<script${nonceAttribute}>(self.${channel}??=[]).push(${serializeState(state)})</script>`
+    )),
+    Stream.concat(Stream.make(end))
+  )
+}
+
+/** With `asyncModules`, module scripts move after the state and load `async`. */
+const fill = (
+  template: string,
+  rendered: Rendered<unknown>,
+  options: DocumentOptions | undefined,
+  asyncModules: boolean
+): readonly [page: string, end: string, nonceAttribute: string] => {
   const rawNonce = options?.nonce ?? rendered.nonce
   const nonce = rawNonce && server.escapeAttribute(rawNonce).replaceAll("'", "&#39;")
   const placeholder = options?.noncePlaceholder
@@ -354,20 +501,31 @@ export const document = (
   if (!html.includes(appMarker)) {
     throw new Error(`The document template has no ${appMarker} marker`)
   }
+  const modules: Array<string> = []
+  if (asyncModules) {
+    html = html.replace(moduleScript, (tag) => {
+      modules.push(/\basync\b/i.test(tag) ? tag : "<script async" + tag.slice(7))
+      return ""
+    })
+  }
   html = withAttributes(html, /<html(?=[\s/>])/i, rendered.htmlAttributes)
   html = withAttributes(html, /<body(?=[\s/>])/i, rendered.bodyAttributes)
   html = insertBefore(html, "</head>", rendered.head)
+  const bodyEnd = html.indexOf("</body>")
+  if (bodyEnd === -1) {
+    throw new Error("The document template has no </body>")
+  }
   const nonceAttribute = nonce ? ` nonce="${nonce}"` : ""
-  html = insertBefore(
-    html,
-    "</body>",
-    `<script type="application/json" id="state"${nonceAttribute}>${serializeState(rendered.state)}</script>`
-  )
+  const page = html.slice(0, bodyEnd) +
+    `<script type="application/json" id="state"${nonceAttribute}>${serializeState(rendered.state)}</script>` +
+    modules.join("")
   // Last, so no search above runs over the app's markup.
-  return html.replace(appMarker, () => rendered.html)
+  return [page.replace(appMarker, () => rendered.html), html.slice(bodyEnd), nonceAttribute]
 }
 
 const appMarker = "<!--app-html-->"
+
+const moduleScript = /<script\b(?=[^>]*\btype=["']?module\b)[^>]*><\/script>/gi
 
 const withAttributes = (html: string, open: RegExp, attributes: string) =>
   attributes === ""

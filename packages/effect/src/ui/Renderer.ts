@@ -365,8 +365,9 @@ export interface Hydration<Node> {
  * included, by query name and args key. The client's cache hydrates from it,
  * so a watch over a shipped entry doesn't fetch while the hydration window is
  * open. An entry still in flight at the budget isn't shipped, and the client
- * fetches it. `~static` is set by a render with `static: true`, and `~key` by
- * a render with `key` so hydration mounts at the same root path.
+ * fetches it, unless `HtmlServer.renderToStream` lists it under `~pending` to
+ * stream it later. `~static` is set by a render with `static: true`, and
+ * `~key` by a render with `key` so hydration mounts at the same root path.
  *
  * An instance whose component has `onPropsChange` is saved as `{ model,
  * props }`, with `queries` when it has queries, its props encoded with its
@@ -409,6 +410,7 @@ export interface State {
   readonly [path: string]: unknown
   readonly "~deferred"?: ReadonlyArray<string> | undefined
   readonly "~query"?: unknown
+  readonly "~pending"?: unknown
   readonly "~props"?: unknown
   readonly "~reported"?: { readonly [path: string]: unknown } | undefined
   readonly "~static"?: boolean | undefined

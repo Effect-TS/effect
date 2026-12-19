@@ -882,6 +882,31 @@ export const adopt: hydrateRun.Adopt<Node> = (base, container, path, watch) => {
   }
 }
 
+/** The states `documentStream` sends after the page, until the document has loaded. */
+const streamedIn = (document: Document): hydrateRun.Streamed => (receive, end) => {
+  const window = document.defaultView as unknown as Record<string, unknown> | null
+  const queued = window?.[markers.streamed]
+  const receiver = { push: receive }
+  const loading = window !== null && document.readyState === "loading"
+  if (loading) window[markers.streamed] = receiver
+  else if (window !== null) delete window[markers.streamed]
+  if (Array.isArray(queued)) { for (const state of queued) receive(state) }
+  if (!loading) {
+    end()
+    return () => {}
+  }
+  const stop = () => {
+    document.removeEventListener("DOMContentLoaded", done)
+    if (window[markers.streamed] === receiver) delete window[markers.streamed]
+  }
+  const done = () => {
+    stop()
+    end()
+  }
+  document.addEventListener("DOMContentLoaded", done)
+  return stop
+}
+
 /**
  * Mounts a component tree over the HTML `HtmlServer.renderToHtml` rendered of
  * it in `container`, for the life of the current Scope, and returns its root.
@@ -932,7 +957,7 @@ export const hydrateEffect = <
       props,
       container,
       { ...options, key: state["~key"] },
-      hydrateRun.hydrating(state, adopt)
+      hydrateRun.hydrating(state, adopt, streamedIn(container.ownerDocument))
     )
   ) as any
 
@@ -992,7 +1017,9 @@ export const hydrateEffect = <
  *
  * The cache hydrates from the state's `~query` entries. Until `adopted`
  * completes or the Router first navigates, a watch, `get` or `prefetch`
- * over a hydrated entry doesn't fetch, even when it is stale.
+ * over a hydrated entry doesn't fetch, even when it is stale. A `~pending`
+ * entry reads as waiting until `HtmlServer.documentStream` sends it, and
+ * fetches if the document loads without it.
  *
  * **Example** (Hydrating a server-rendered app)
  *

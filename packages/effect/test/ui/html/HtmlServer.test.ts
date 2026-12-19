@@ -12,7 +12,7 @@ import {
   Option,
   Schema,
   SchemaGetter,
-  type Scope,
+  Scope,
   Stream
 } from "effect"
 import { AsyncResult } from "effect/reactivity"
@@ -4801,4 +4801,133 @@ describe("HtmlServer.document", () => {
     expect(HtmlServer.document(template, rendered, { noncePlaceholder: "__CSP_NONCE__" })).toBe(expected)
     expect(HtmlServer.document(template, rendered, { nonce: "", noncePlaceholder: "__CSP_NONCE__" })).toBe(expected)
   })
+})
+
+/** A page with a fast query and one that takes a second, which records its fetches and interruptions. */
+const makeStreamed = () => {
+  const fetched: Array<string> = []
+  let interrupted = 0
+  class GetFast extends Query.Service<GetFast>()("GetFast", { success: Schema.String, staleTime: "1 minute" }) {}
+  class GetSlow extends Query.Service<GetSlow>()("GetSlow", { success: Schema.String, staleTime: "1 minute" }) {}
+  const show = (result: AsyncResult.AsyncResult<string, never>) => AsyncResult.isSuccess(result) ? result.value : "…"
+  const Page = Html.component({
+    name: "Page",
+    model: Schema.Null,
+    message: Schema.Never,
+    queries: {
+      fast: { query: GetFast, args: () => ({}) },
+      slow: { query: GetSlow, args: () => ({}) }
+    }
+  }).make({
+    init: () => null,
+    update: ($) => $.model,
+    view: (h) => h.p(show(h.queries.fast), " ", show(h.queries.slow))
+  }).pipe(Component.provide(Layer.mergeAll(
+    GetFast.toLayer(() => Effect.succeed("fast")),
+    GetSlow.toLayer(() =>
+      Effect.sync(() => fetched.push("slow")).pipe(
+        Effect.andThen(Effect.sleep("1 second")),
+        Effect.as("slow"),
+        Effect.onInterrupt(() => Effect.sync(() => interrupted++))
+      )
+    )
+  )))
+  const template = "<html><head><script type=\"module\" src=\"/main.js\"></script></head>" +
+    "<body><div id=\"app\"><!--app-html--></div></body></html>"
+  const render = Effect.fnUntraced(function*(tailBudget: Duration.Input) {
+    const fiber = yield* Effect.forkChild(
+      HtmlServer.renderToStream(Page, {}, { budget: "100 millis", tailBudget, nonce: "n0" })
+    )
+    yield* TestClock.adjust("100 millis")
+    return yield* Fiber.join(fiber)
+  })
+  return { Page, fetched, interrupted: () => interrupted, render, template }
+}
+
+describe("HtmlServer.renderToStream", { concurrent: false }, () => {
+  it.effect("sends the page at once, then the state of the query that missed the budget, with the CSP nonce", () =>
+    Effect.gen(function*() {
+      const { render, template } = makeStreamed()
+      const rendered = yield* render("5 seconds")
+      assert.include(rendered.html, "<p>fast …</p>")
+      assert.deepStrictEqual(rendered.state["~pending"], { GetSlow: ["{}"] })
+      const body = yield* Effect.forkChild(Stream.runCollect(HtmlServer.documentStream(template, rendered)))
+      yield* TestClock.adjust("900 millis")
+      assert.deepStrictEqual(yield* Fiber.join(body), [
+        `<html><head></head><body><div id="app">${rendered.html}</div>` +
+        `<script type="application/json" id="state" nonce="n0">${HtmlServer.serializeState(rendered.state)}</script>` +
+        "<script async type=\"module\" src=\"/main.js\"></script>",
+        "<script nonce=\"n0\">(self.__effectUiState??=[]).push({\"~query\":{\"GetSlow\":[[\"{}\",0,\"slow\",1000]]}})</script>",
+        "</body></html>"
+      ])
+    }))
+
+  it.effect("ends the document when the tailBudget runs out, and interrupts the query", () =>
+    Effect.gen(function*() {
+      const { interrupted, render, template } = makeStreamed()
+      const rendered = yield* render("300 millis")
+      const body = yield* Effect.forkChild(Stream.runCollect(HtmlServer.documentStream(template, rendered)))
+      yield* TestClock.adjust("300 millis")
+      const [, ...rest] = yield* Fiber.join(body)
+      assert.deepStrictEqual(rest, ["</body></html>"])
+      assert.strictEqual(interrupted(), 1)
+    }))
+
+  it.effect("keeps the pending query running in the caller's Scope until it closes", () =>
+    Effect.gen(function*() {
+      const { interrupted, render } = makeStreamed()
+      const scope = yield* Scope.make()
+      const rendered = yield* render("5 seconds").pipe(Scope.provide(scope))
+      assert.deepStrictEqual(rendered.state["~pending"], { GetSlow: ["{}"] })
+      assert.strictEqual(interrupted(), 0)
+      yield* Scope.close(scope, Exit.void)
+      assert.strictEqual(interrupted(), 1)
+    }))
+
+  it.effect("hydrates a pending query from its streamed state without fetching it", () =>
+    Effect.gen(function*() {
+      const { Page, fetched, render } = makeStreamed()
+      const rendered = yield* render("5 seconds")
+      const streamed = yield* Effect.forkChild(Stream.runCollect(rendered.streamed))
+      yield* TestClock.adjust("900 millis")
+      const [state] = yield* Fiber.join(streamed)
+      yield* hosted(Effect.gen(function*() {
+        yield* Effect.acquireRelease(
+          Effect.sync(() => Object.defineProperty(document, "readyState", { configurable: true, value: "loading" })),
+          () => Effect.sync(() => Reflect.deleteProperty(document, "readyState"))
+        )
+        const app = yield* container(rendered.html)
+        const root = yield* HtmlHydrate.hydrateEffect(Page, {}, app, rendered.state)
+        yield* root.adopted
+        yield* TestHost.settle
+        assert.strictEqual(app.textContent, "fast …")
+        ;(window as unknown as Record<string, { push: (state: unknown) => void }>).__effectUiState.push(state)
+        document.dispatchEvent(new Event("DOMContentLoaded"))
+        yield* TestHost.settle
+        assert.strictEqual(app.textContent, "fast slow")
+        assert.deepStrictEqual(fetched, ["slow"])
+      }))
+    }))
+
+  it.effect("fetches a pending query on the client when the document loads without its state", () =>
+    Effect.gen(function*() {
+      const { Page, fetched, render } = makeStreamed()
+      const rendered = yield* render("5 seconds")
+      yield* hosted(Effect.gen(function*() {
+        yield* Effect.acquireRelease(
+          Effect.sync(() => Object.defineProperty(document, "readyState", { configurable: true, value: "loading" })),
+          () => Effect.sync(() => Reflect.deleteProperty(document, "readyState"))
+        )
+        const app = yield* container(rendered.html)
+        const root = yield* HtmlHydrate.hydrateEffect(Page, {}, app, rendered.state)
+        yield* root.adopted
+        yield* TestHost.settle
+        document.dispatchEvent(new Event("DOMContentLoaded"))
+        yield* TestHost.settle
+        yield* TestClock.adjust("1 second")
+        yield* TestHost.settle
+        assert.strictEqual(app.textContent, "fast slow")
+        assert.deepStrictEqual(fetched, ["slow", "slow"])
+      }))
+    }))
 })

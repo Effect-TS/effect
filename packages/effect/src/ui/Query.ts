@@ -3350,6 +3350,15 @@ interface CacheInternals {
    */
   readonly dehydrate: () => Dehydrated
   /**
+   * `dehydrate`, but a shippable fetch in flight keeps running and is listed in
+   * `pending`. `onSettle` gets its `~query` payload when it ends, and `onEnd`
+   * runs once none is left or the cache is disposed.
+   */
+  readonly dehydrateStreaming: (
+    onSettle: (query: Dehydrated) => void,
+    onEnd: () => void
+  ) => { readonly query: Dehydrated; readonly pending: Record<string, Array<string>> }
+  /**
    * Looks up a Success that `dehydrate()` actually emitted into `~query`, by
    * query definition and args key. Returns `undefined` before `dehydrate()`
    * runs or for omitted entries.
@@ -3370,8 +3379,14 @@ interface CacheInternals {
       readonly decodeSuccess?:
         | ((def: QueryDef, tuple: RawTuple) => unknown)
         | undefined
+      /** The `~pending` args keys by query: those entries don't fetch until `hydrateStreamed` or `endStreamed`. */
+      readonly pending?: unknown
     } | undefined
   ) => void
+  /** Settles still-pending entries from a `~query` payload that arrives after `hydrate`, as a fetch would. */
+  readonly hydrateStreamed: (raw: unknown) => void
+  /** Ends the pending entries: those still without a value fetch if watched or awaited. */
+  readonly endStreamed: () => void
   /** Closes the fetch-free window: unwatched hydrated Failures go, raw ones included. */
   readonly closeWindow: () => void
   readonly isWindowOpen: () => boolean
@@ -5324,6 +5339,9 @@ const buildCache = (
   const prefetchAwaits = new Map<Entry, Deferred.Deferred<void>>()
   // Hydrated entries whose query hasn't registered yet.
   let raw = new Map<string, Map<string, RawTuple>>()
+  // `~pending` entries by `drainKey`.
+  const streaming = new Set<string>()
+  const isStreaming = (entry: Entry): boolean => streaming.size > 0 && streaming.has(drainKey(entry))
   let hydratedAt = 0
   let hydratedStatic = false
   let windowOpen = false
@@ -5613,7 +5631,7 @@ const buildCache = (
   const view = (entry: Entry): AsyncResult.AsyncResult<any, any> => {
     const waiting = entry.fetch !== undefined
       ? !entry.fetch.append
-      : entry.live?.reconnecting === true
+      : entry.live?.reconnecting === true || isStreaming(entry)
     return entry.result === undefined
       ? AsyncResult.initial(waiting)
       : withWaiting(entry.result, waiting)
@@ -6009,6 +6027,7 @@ const buildCache = (
   ): void => {
     if (entry.fetch !== undefined || disposed || !fetches || offServer(entry.def)) return
     if (settleOnce && entry.result !== undefined) return
+    if (isStreaming(entry)) return
     if (hasLive(entry)) {
       holdBack(entry, trigger, watcher)
       if (parent !== undefined) entry.deferredParent = parent
@@ -6660,8 +6679,10 @@ const buildCache = (
     parent?: queryCore.SpanContext | undefined
   ): void => {
     entry.touched = ++seq
+    // A pending entry fetches instead: what the server streams may predate the invalidation.
+    const streamed = isStreaming(entry) && streaming.delete(drainKey(entry))
     // A never-fetched entry is a no-op.
-    if (entry.result === undefined && entry.fetch === undefined) return
+    if (entry.result === undefined && entry.fetch === undefined && !streamed) return
     if (entry.result !== undefined) entry.invalidated = true
     // Under a live patch the refetch waits for the last live owner.
     if (hasLive(entry)) {
@@ -7079,6 +7100,10 @@ const buildCache = (
     const byKey = raw.get(def.name)
     if (byKey === undefined) return
     raw.delete(def.name)
+    decodeTuples(def, byKey, false)
+  }
+  /** With `streamed`, it overwrites a saved value and resumes watchers and callers. */
+  function decodeTuples(def: QueryDef, byKey: Map<string, RawTuple>, streamed: boolean): void {
     for (const [wireKey, tuple] of byKey) {
       let args: unknown
       let argsKey: string
@@ -7099,13 +7124,13 @@ const buildCache = (
         continue
       }
       const existing = lookup(def, argsKey)
-      if (existing?.result !== undefined) continue
+      if (!streamed && existing?.result !== undefined) continue
       let result: Settled
       try {
         const codec = def.codec()
         result = tuple[1] === 0
           ? AsyncResult.success(
-            hydrateDecode !== undefined
+            !streamed && hydrateDecode !== undefined
               ? hydrateDecode(def, tuple)
               : codec.decodeSuccess(tuple[2]),
             { timestamp: tuple[3] }
@@ -7133,9 +7158,16 @@ const buildCache = (
       entry.result = result
       unrestored.delete(entry)
       // It ages from the client's mount. Under `static` its age is unknown: stale unless never stale by age.
-      entry.settledAt = hydratedAt
-      entry.invalidated = hydratedStatic && def.staleMs !== Infinity
+      entry.settledAt = streamed ? now() : hydratedAt
+      entry.invalidated = !streamed && hydratedStatic && def.staleMs !== Infinity
       entry.hydrated = windowOpen
+      if (streamed) {
+        resumeAll(entry.waiters, result._tag === "Success" ? Exit.succeed(result.value) : Exit.failCause(result.cause))
+        emit(entry)
+        // Past the window, a watched stream query opens its stream now.
+        const build = !windowOpen && def.live !== undefined ? survivingBuild(entry) : undefined
+        if (build !== undefined) ensureFetch(entry, "watch", build)
+      }
       afterQuiet(entry)
     }
   }
@@ -7156,11 +7188,46 @@ const buildCache = (
     windowOpen = !hydratedStatic
     adopting = true
     raw = parsed
+    const pending = hydrateOptions?.pending
+    if (typeof pending === "object" && pending !== null) {
+      for (const [name, keys] of Object.entries(pending)) {
+        if (Array.isArray(keys)) { for (const key of keys) streaming.add(quote(name) + key) }
+      }
+    }
     // Reads the cache has already seen decode at once.
     for (const name of Array.from(raw.keys())) {
       const def = queries.get(name)
       if (def !== undefined) decodeRaw(def)
     }
+  }
+  const hydrateStreamed: CacheInternals["hydrateStreamed"] = (input) => {
+    if (disposed) return
+    const parsed = parseRaw(input)
+    if (parsed === undefined) {
+      report(
+        new HydrationMalformed({
+          message: "[Query] a streamed ~query payload isn't the tuple shape. It was ignored."
+        })
+      )
+      return
+    }
+    for (const [name, byKey] of parsed) {
+      for (const wireKey of byKey.keys()) {
+        if (!streaming.delete(quote(name) + wireKey)) byKey.delete(wireKey)
+      }
+      const def = queries.get(name)
+      if (def !== undefined) decodeTuples(def, byKey, true)
+      else if (byKey.size > 0) raw.set(name, new Map([...(raw.get(name) ?? []), ...byKey]))
+    }
+  }
+  const endStreamed = (): void => {
+    if (disposed || streaming.size === 0) return
+    for (const entry of allEntries()) {
+      if (!streaming.delete(drainKey(entry))) continue
+      const build = survivingBuild(entry)
+      if (build !== undefined) ensureFetch(entry, "watch", build)
+    }
+    streaming.clear()
   }
   const closeWindow = (): void => {
     adopting = false
@@ -7234,62 +7301,99 @@ const buildCache = (
   let emitted:
     | Map<string, Map<string, AsyncResult.Success<any, any>>>
     | undefined
-  const dehydrate: CacheInternals["dehydrate"] = () => {
+  const shippable = (entry: Entry): boolean =>
+    !holdsRedacted(entry.def.args.ast) &&
+    !holdsRedacted(entry.def.success.ast) &&
+    !holdsRedacted(entry.def.error.ast)
+  /** `undefined` without a value or on a reported encode failure. */
+  const encodeEntry = (entry: Entry): RawTuple | undefined => {
+    const result = entry.result
+    if (result === undefined) return undefined
+    try {
+      const codec = entry.def.codec()
+      return result._tag === "Success"
+        ? [
+          entry.argsKey,
+          0,
+          codec.encodeSuccess(result.value),
+          result.timestamp
+        ]
+        : [
+          entry.argsKey,
+          1,
+          result.cause.reasons.filter(Cause.isFailReason).map((reason) => codec.encodeError(reason.error)),
+          entry.settledAt
+        ]
+    } catch {
+      const logKey = logKeyOf(entry)
+      report(
+        new EncodeFailed({
+          query: entry.def.name,
+          logKey,
+          message: "[Query] the entry of " + quote(entry.def.name) + " at " +
+            logKey +
+            " failed to encode. It was left out, and the client fetches it."
+        })
+      )
+      return undefined
+    }
+  }
+  const dehydrateKeeping = (keep: Set<Entry> | undefined): Dehydrated => {
     const out: Dehydrated = {}
     emitted = new Map()
     for (const entry of allEntries()) {
+      if (
+        keep !== undefined && entry.result === undefined &&
+        entry.fetch !== undefined && shippable(entry)
+      ) {
+        keep.add(entry)
+        continue
+      }
       dropFetch(entry)
       resumeAll(entry.waiters, Exit.interrupt())
       resumeAll(entry.moreWaiters, Exit.interrupt())
       entry.target = undefined
       if (entry.shared !== undefined) endShared(entry.shared, Exit.interrupt())
       const result = entry.result
-      if (
-        result === undefined ||
-        holdsRedacted(entry.def.args.ast) ||
-        holdsRedacted(entry.def.success.ast) ||
-        holdsRedacted(entry.def.error.ast)
-      ) {
+      if (result === undefined || !shippable(entry)) {
         afterQuiet(entry)
         continue
       }
-      try {
-        const codec = entry.def.codec()
-        const tuple: RawTuple = result._tag === "Success"
-          ? [
-            entry.argsKey,
-            0,
-            codec.encodeSuccess(result.value),
-            result.timestamp
-          ]
-          : [
-            entry.argsKey,
-            1,
-            result.cause.reasons.filter(Cause.isFailReason).map((reason) => codec.encodeError(reason.error)),
-            entry.settledAt
-          ]
-        ;(out[entry.def.name] ??= []).push(tuple)
-        if (result._tag === "Success") {
-          let byKey = emitted.get(entry.def.name)
-          if (byKey === undefined) {
-            emitted.set(entry.def.name, byKey = new Map())
-          }
-          byKey.set(entry.argsKey, result)
+      const tuple = encodeEntry(entry)
+      if (tuple === undefined) continue
+      ;(out[entry.def.name] ??= []).push(tuple)
+      if (result._tag === "Success") {
+        let byKey = emitted.get(entry.def.name)
+        if (byKey === undefined) {
+          emitted.set(entry.def.name, byKey = new Map())
         }
-      } catch {
-        const logKey = logKeyOf(entry)
-        report(
-          new EncodeFailed({
-            query: entry.def.name,
-            logKey,
-            message: "[Query] the entry of " + quote(entry.def.name) + " at " +
-              logKey +
-              " failed to encode. It was left out, and the client fetches it."
-          })
-        )
+        byKey.set(entry.argsKey, result)
       }
     }
     return out
+  }
+  const dehydrate: CacheInternals["dehydrate"] = () => dehydrateKeeping(undefined)
+  const dehydrateStreaming: CacheInternals["dehydrateStreaming"] = (onSettle, onEnd) => {
+    const inFlight = new Set<Entry>()
+    const query = dehydrateKeeping(inFlight)
+    const pending: Record<string, Array<string>> = {}
+    for (const entry of inFlight) (pending[entry.def.name] ??= []).push(entry.argsKey)
+    const drain = (): void => {
+      for (const entry of inFlight) {
+        if (entry.fetch !== undefined && !disposed) continue
+        inFlight.delete(entry)
+        const tuple = encodeEntry(entry)
+        if (tuple !== undefined) onSettle({ [entry.def.name]: [tuple] })
+      }
+      if (inFlight.size > 0) return
+      offEnd()
+      offDispose()
+      onEnd()
+    }
+    const offEnd = addListener(fetchEndListeners, drain)
+    const offDispose = addListener(disposeListeners, drain)
+    drain()
+    return { query, pending }
   }
   const checkWire: CacheInternals["checkWire"] = (input) => {
     const parsed = parseRaw(input)
@@ -7423,11 +7527,14 @@ const buildCache = (
     invalidate,
     beginRun,
     dehydrate,
+    dehydrateStreaming,
     shipped: {
       peek: (def: QueryDef, argsKey: string) => emitted?.get(def.name)?.get(argsKey),
       decode: (def: QueryDef) => Effect.fail(snapshotIssue(def, "no client ~query payload"))
     },
     hydrate,
+    hydrateStreamed,
+    endStreamed,
     closeWindow,
     isWindowOpen: () => windowOpen,
     seed,

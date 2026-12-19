@@ -355,14 +355,15 @@ export const plugin = (options: Options): Plugin => {
     async load(id) {
       if (id === `\0${documentId}`) {
         return [
-          `import { document as fill } from "effect/ui/html/HtmlServer"`,
+          `import { document as fill, documentStream as fillStream } from "effect/ui/html/HtmlServer"`,
           `const template = ${JSON.stringify(await template(this))}`,
           `const noncePlaceholder = ${JSON.stringify(this.environment.config.html?.cspNonce ?? "")}`,
-          `export const document = (rendered, options) =>`,
-          `  fill(template, rendered, {`,
-          `    nonce: options?.nonce,`,
-          `    noncePlaceholder: options?.noncePlaceholder ?? noncePlaceholder`,
-          `  })`
+          `const withDefaults = (options) => ({`,
+          `  nonce: options?.nonce,`,
+          `  noncePlaceholder: options?.noncePlaceholder ?? noncePlaceholder`,
+          `})`,
+          `export const document = (rendered, options) => fill(template, rendered, withDefaults(options))`,
+          `export const documentStream = (rendered, options) => fillStream(template, rendered, withDefaults(options))`
         ].join("\n")
       }
       if (id === `\0${serverId}`) {
