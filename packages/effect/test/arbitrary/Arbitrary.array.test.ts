@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Effect, Result, Schema } from "effect"
+import { Effect, Option, Result, Schema } from "effect"
 import * as Arbitrary from "effect/Arbitrary"
 
 describe("Arbitrary array shrinking", () => {
@@ -208,20 +208,30 @@ describe("Arbitrary array shrinking", () => {
       const Chain: Schema.Codec<Chain> = Schema.Struct({
         next: Schema.suspend(() => Schema.Union([Schema.Null, Chain]))
       })
-      const arbitrary = Arbitrary.all([
-        Arbitrary.array(Arbitrary.schema(Chain), { minLength: 3, maxLength: 3 }),
-        Arbitrary.schema(Chain)
-      ])
+      const chain = Arbitrary.schema(Chain)
+      const bounds = { minLength: 3, maxLength: 3 }
       const depth = (chain: Chain): number => chain.next === null ? 0 : 1 + depth(chain.next)
-      const values = yield* Arbitrary.sampleEffect(arbitrary, {
-        count: 100,
-        maxDiscards: 0,
-        seed: "array-recursion-budget",
-        size: 5
-      })
-      assert.isTrue(
-        values.every(([array, last]) => array.reduce((total, chain) => total + depth(chain), depth(last)) <= 5)
-      )
+      for (
+        const sequence of [
+          Arbitrary.array(chain, bounds),
+          Arbitrary.unfold({
+            ...bounds,
+            initial: () => 0,
+            choose: () => chain,
+            step: (n, item) => Option.some([item, n + 1] as const)
+          })
+        ]
+      ) {
+        const values = yield* Arbitrary.sampleEffect(Arbitrary.all([sequence, chain]), {
+          count: 100,
+          maxDiscards: 0,
+          seed: "array-recursion-budget",
+          size: 5
+        })
+        assert.isTrue(
+          values.every(([array, last]) => array.reduce((total, item) => total + depth(item), depth(last)) <= 5)
+        )
+      }
     }))
 
   it.effect("protects fixed tuple prefixes, tails and the order of optional positions", () =>

@@ -1,4 +1,4 @@
-import { Arbitrary, type Effect, hole, Result, Schema, type SchemaAST } from "effect"
+import { Arbitrary, type Effect, hole, Option, Result, Schema, type SchemaAST } from "effect"
 import { describe, expect, it } from "tstyche"
 
 describe("Arbitrary", () => {
@@ -48,6 +48,33 @@ describe("Arbitrary", () => {
     expect(Arbitrary.checkEffect(arbitrary, property)).type.toBe<
       Effect.Effect<Arbitrary.CheckResult<string, "error">, never, "service">
     >()
+  })
+
+  it("infers state, mixed decisions, and outputs for unfold", () => {
+    const number = Arbitrary.schema(Schema.Number)
+    const text = Arbitrary.schema(Schema.String)
+    const values = Arbitrary.unfold({
+      initial: () => 0,
+      choose: (n, index) => {
+        expect(n).type.toBe<number>()
+        expect(index).type.toBe<number>()
+        return n > 5 ? undefined : n === 0 ? number : text
+      },
+      step: (n, decision, index) => {
+        expect(n).type.toBe<number>()
+        expect(decision).type.toBe<number | string>()
+        expect(index).type.toBe<number>()
+        return typeof decision === "string"
+          ? Option.some([decision, n + 1] as const)
+          : Option.none()
+      }
+    })
+    expect(values).type.toBe<Arbitrary.Arbitrary<Array<string>>>()
+    expect(Arbitrary.unfold).type.not.toBeCallableWith({
+      initial: () => 0,
+      choose: () => number,
+      step: (n: number) => Option.some([n, "invalid state"] as const)
+    })
   })
 
   it("composes Arbitraries", () => {
