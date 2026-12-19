@@ -625,6 +625,8 @@ export const array: <A>(item: Arbitrary<A>, options?: ArrayOptions) => Arbitrary
  * positions[0] // => 1
  * ```
  *
+ * **Example** (Validating a stack operation)
+ *
  * A stack can keep a decision generator broad and reject decisions that are invalid in the current state:
  *
  * ```ts import.meta.vitest
