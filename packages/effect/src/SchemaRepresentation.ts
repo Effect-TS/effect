@@ -747,14 +747,17 @@ const IsPatternPayload = Schema.Struct({
 type ErrorRepresentationOptions = {
   readonly includeStack?: true | undefined
   readonly excludeCause?: true | undefined
+  readonly includeProperties?: true | undefined
 }
+const isErrorOptionKey = (key: string): boolean =>
+  key === "includeStack" || key === "excludeCause" || key === "includeProperties"
 type ErrorRepresentationPayload = ErrorRepresentationOptions | null
 const ErrorOptionsPayload = Schema.declare((input): input is ErrorRepresentationOptions => {
   if (typeof input !== "object" || input === null) return false
   const object = input as Record<string, unknown>
   const keys = globalThis.Object.keys(input)
   return keys.length > 0 &&
-    keys.every((key) => (key === "includeStack" || key === "excludeCause") && object[key] === true)
+    keys.every((key) => isErrorOptionKey(key) && object[key] === true)
 })
 const ErrorRepresentationPayload: Schema.Decoder<ErrorRepresentationPayload> = Schema.Union([
   Schema.Null,

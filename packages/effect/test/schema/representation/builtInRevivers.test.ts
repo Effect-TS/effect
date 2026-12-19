@@ -1142,6 +1142,20 @@ describe("SchemaRepresentation built-in declaration revivers", () => {
     })
   })
 
+  it("persists Error includeProperties", () => {
+    const schema = Schema.ErrorInstance({ includeProperties: true })
+    assert.deepStrictEqual(schema.ast.annotations?.representation, {
+      id: "effect/schema/Error",
+      payload: { includeProperties: true }
+    })
+    assertDeclarationReviver({
+      schema,
+      id: "effect/schema/Error",
+      payload: { includeProperties: true },
+      reviver: SchemaRepresentation.ErrorInstanceReviver
+    })
+  })
+
   it("omits disabled Error options", () => {
     assert.deepStrictEqual(
       Schema.ErrorInstance({ includeStack: false, excludeCause: false }).ast.annotations?.representation,
