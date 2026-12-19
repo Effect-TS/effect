@@ -1,0 +1,16 @@
+{
+  "name": "@effect/tla",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test:proofs": "vitest run --passWithNoTests=false",
+    "verify:all": "node test/proofs/all.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "effect": "workspace:^",
+    "tla": "0.0.22",
+    "vitest": "5.1.2"
+  }
+}
