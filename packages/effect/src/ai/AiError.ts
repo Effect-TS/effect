@@ -549,6 +549,7 @@ export class QuotaExhaustedError extends Schema.Error<QuotaExhaustedError>(
   "effect/ai/AiError/QuotaExhaustedError"
 )({
   _tag: Schema.tag("QuotaExhaustedError"),
+  description: Schema.optional(Schema.String),
   resetAt: Schema.optional(Schema.DateTimeUtc),
   metadata: providerMetadataWithDefaults<QuotaExhaustedErrorMetadata>(),
   http: Schema.optional(HttpContext)
@@ -572,6 +573,7 @@ export class QuotaExhaustedError extends Schema.Error<QuotaExhaustedError>(
   }
 
   override get message(): string {
+    if (this.description !== undefined) return this.description
     let msg = "Quota exhausted"
     if (this.resetAt) msg += `. Resets at ${this.resetAt}`
     return `${msg}. Check your account billing and usage limits.`

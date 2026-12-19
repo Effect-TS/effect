@@ -150,6 +150,12 @@ export * as Skill from "./Skill.ts"
 export * as Telemetry from "./Telemetry.ts"
 
 /**
+ * @stability experimental
+ * @since 4.2.2
+ */
+export * as TokenBudget from "./TokenBudget.ts"
+
+/**
  * @stability unstable
  * @since 4.0.0
  */
