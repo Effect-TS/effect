@@ -625,6 +625,35 @@ const stubZombieProcessGroup = Effect.fnUntraced(function*() {
 })
 
 describe.skipIf(process.platform === "win32")("detached exit cleanup", { concurrent: false }, () => {
+  for (const [name, services] of [["direct", NodeServices], ["proxy", ProxyServices]] as const) {
+    it.live(`leaves a disappeared group alone after a failed ${name} child exits`, () =>
+      Effect.gen(function*() {
+        const kill = vi.spyOn(process, "kill")
+        yield* Effect.addFinalizer(() => Effect.sync(() => kill.mockRestore()))
+        const pid = yield* Effect.scoped(Effect.gen(function*() {
+          const handle = yield* ChildProcess.make(process.execPath, ["-e", "process.exit(1)"])
+          assert.strictEqual(yield* handle.exitCode, 1)
+          yield* Effect.ignore(handle.kill())
+          return handle.pid
+        }))
+        assert.deepStrictEqual(kill.mock.calls.filter(([target]) => target === -pid), [[-pid, 0]])
+      }).pipe(Effect.scoped, Effect.provide(services)))
+  }
+
+  it.live("stops targeting a surviving group once the leader's PID is reused", () =>
+    Effect.gen(function*() {
+      const group = yield* stubZombieProcessGroup()
+      const handle = yield* ChildProcess.make(process.execPath, ["-e", ""])
+      group.pid = handle.pid
+      assert.strictEqual(yield* handle.exitCode, 0)
+      const previous = vi.mocked(process.kill).getMockImplementation()!
+      vi.mocked(process.kill).mockImplementation((target, signal) =>
+        target === handle.pid && signal === 0 ? true : previous(target, signal)
+      )
+      yield* Effect.ignore(handle.kill())
+      assert.deepStrictEqual(group.signals, [])
+    }).pipe(Effect.scoped, Effect.provide(NodeServices)))
+
   it.live("kill waits for a process group that exists but cannot be signalled", () =>
     Effect.gen(function*() {
       const group = yield* stubZombieProcessGroup()
