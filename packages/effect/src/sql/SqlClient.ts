@@ -328,7 +328,26 @@ export declare namespace SqlClient {
     readonly begin?:
       | ((conn: Connection.Connection, statement: string | undefined) => Effect.Effect<void, SqlError>)
       | undefined
-    readonly rollback?: string | undefined
+    /**
+     * Whether interrupting a transaction also interrupts its top-level
+     * `BEGIN`, so a timeout can end a transaction stuck waiting on the server.
+     *
+     * **Details**
+     *
+     * When `BEGIN` is interrupted, the transaction rolls back and releases the
+     * connection as it does when its body is interrupted. Off by default:
+     * enable it only when interrupting a statement returns once the connection
+     * can run another statement or has been closed, and `rollback` either
+     * ends the transaction, closes the connection when it can't, or is
+     * skipped (see `isTransaction`) on a closed one.
+     */
+    readonly interruptibleBegin?: boolean | undefined
+    /**
+     * Rollback SQL, or an effect that rolls back on the connection, such as
+     * one that closes a connection whose transaction may still be open after
+     * the rollback fails.
+     */
+    readonly rollback?: string | ((conn: Connection.Connection) => Effect.Effect<void, SqlError>) | undefined
     /** Commit SQL, or an effect that commits on the connection and checks the result. */
     readonly commit?: string | ((conn: Connection.Connection) => Effect.Effect<void, SqlError>) | undefined
     /** Cleanup on the same connection when COMMIT fails. Omit when the driver already ends the transaction. */
@@ -391,6 +410,9 @@ export const make = Effect.fnUntraced(function*(options: SqlClient.MakeOptions) 
   const savepoint = options.savepoint ?? ((name: string) => `SAVEPOINT ${name}`)
   const releaseSavepoint = options.releaseSavepoint
   const rollback = options.rollback ?? "ROLLBACK"
+  const rollbackWith = typeof rollback === "string"
+    ? (conn: Connection.Connection) => unprepared(conn, rollback)
+    : rollback
   const rollbackSavepoint = options.rollbackSavepoint ?? ((name: string) => `ROLLBACK TO SAVEPOINT ${name}`)
   const transactionAcquirer = options.transactionAcquirer ?? options.acquirer
   const unprepared = (conn: Connection.Connection, sql: string) => conn.executeUnprepared(sql, [], undefined)
@@ -407,6 +429,7 @@ export const make = Effect.fnUntraced(function*(options: SqlClient.MakeOptions) 
     // Unlike the client's own, a provided statement isn't fixed, so it isn't prepared.
     begin: options.begin ??
       ((conn, statement) => statement === undefined ? control(conn, beginTransaction) : unprepared(conn, statement)),
+    interruptibleBegin: options.interruptibleBegin,
     // In SQLite, SAVEPOINT outside a transaction starts a new transaction.
     savepoint: (conn, id) => endedByDatabase(conn) ? transactionEnded : control(conn, savepoint(`effect_sql_${id}`)),
     releaseSavepoint: releaseSavepoint
@@ -414,7 +437,7 @@ export const make = Effect.fnUntraced(function*(options: SqlClient.MakeOptions) 
       : undefined,
     commit: typeof commit === "string" ? (conn) => control(conn, commit) : commit,
     onCommitFailure: options.onCommitFailure,
-    rollback: (conn) => cleanup(conn, rollback),
+    rollback: (conn) => endedByDatabase(conn) ? Effect.void : rollbackWith(conn),
     rollbackSavepoint: (conn, id) => cleanup(conn, rollbackSavepoint(`effect_sql_${id}`))
   })
 
@@ -713,6 +736,13 @@ export const makeWithTransaction = <I, S>(options: {
    * transactions with a SQL statement ignores it.
    */
   readonly begin: (conn: NoInfer<S>, statement: string | undefined) => Effect.Effect<void, SqlError>
+  /**
+   * Runs a top-level `begin` interruptibly, followed by `rollback` if it is
+   * interrupted. Enable only when an interrupted `begin` returns once the
+   * connection can run `rollback` or has been closed, and `rollback` handles
+   * both. Savepoints, commits and rollbacks stay uninterruptible.
+   */
+  readonly interruptibleBegin?: boolean | undefined
   readonly savepoint: (conn: NoInfer<S>, id: number) => Effect.Effect<void, SqlError>
   /**
    * Releases a nested savepoint after success or a successful rollback.
@@ -787,10 +817,17 @@ export const makeWithTransaction = <I, S>(options: {
               open: true
             }
             let committed = false
-            const start = (conn: S) =>
-              id === 0
-                ? control("BEGIN", options.begin(conn, fiber.getRef(BeginTransaction)))
-                : control("SAVEPOINT", options.savepoint(conn, id))
+            const rollback = (conn: S) => Effect.orDie(control("ROLLBACK", options.rollback(conn)))
+            const start = (conn: S) => {
+              if (id > 0) return control("SAVEPOINT", options.savepoint(conn, id))
+              const begin = options.begin(conn, fiber.getRef(BeginTransaction))
+              if (options.interruptibleBegin !== true) return control("BEGIN", begin)
+              return Effect.andThen(
+                // An interrupt that arrived during acquisition ends the transaction before BEGIN is sent.
+                restore(Effect.void),
+                Effect.onInterrupt(control("BEGIN", restore(begin)), () => rollback(conn))
+              )
+            }
             const transaction = Effect.flatMap(
               conn,
               (
@@ -841,11 +878,9 @@ export const makeWithTransaction = <I, S>(options: {
                             effect = Effect.void
                           }
                         } else {
-                          effect = Effect.orDie(
-                            id > 0
-                              ? control("ROLLBACK TO SAVEPOINT", options.rollbackSavepoint(conn, id))
-                              : control("ROLLBACK", options.rollback(conn))
-                          )
+                          effect = id > 0
+                            ? Effect.orDie(control("ROLLBACK TO SAVEPOINT", options.rollbackSavepoint(conn, id)))
+                            : rollback(conn)
                         }
                         if (id > 0 && options.releaseSavepoint) {
                           const release = Effect.orDie(control("RELEASE SAVEPOINT", options.releaseSavepoint(conn, id)))

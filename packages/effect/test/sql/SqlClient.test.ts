@@ -53,6 +53,7 @@ const makeHarness = (options: {
   readonly spanAttributes?: ReadonlyArray<readonly [string, unknown]> | undefined
   readonly acquire?: Effect.Effect<void> | undefined
   readonly duringBegin?: Effect.Effect<void> | undefined
+  readonly interruptibleBegin?: boolean | undefined
   readonly duringRollbackSavepoint?: Effect.Effect<void> | undefined
   readonly begin?: SqlError.SqlError | undefined
   readonly commit?: (() => Effect.Effect<void, SqlError.SqlError>) | undefined
@@ -94,6 +95,7 @@ const makeHarness = (options: {
         transactionActive = true
         return options.duringBegin ?? Effect.void
       }),
+    interruptibleBegin: options.interruptibleBegin,
     savepoint: (_conn, id) =>
       Effect.flatMap(record(`savepoint(${id})`), () => {
         if (options.savepoint !== undefined) {
@@ -565,6 +567,40 @@ describe("SqlClient", () => {
         assertTypedFailure(exit, beginError)
         assert.isFalse(executed)
         assert.deepStrictEqual(harness.calls, ["acquireConnection", "begin", "closeConnection"])
+      }))
+
+    it.effect.each([true, undefined])(
+      "interrupts an in-flight BEGIN only when enabled (interruptibleBegin: %s)",
+      (interruptibleBegin) =>
+        Effect.gen(function*() {
+          const answer = yield* Deferred.make<void>()
+          const { calls, withTransaction } = makeHarness({ interruptibleBegin, duringBegin: Deferred.await(answer) })
+          const fiber = yield* Effect.forkChild(withTransaction(Effect.sync(() => calls.push("body"))), {
+            startImmediately: true
+          })
+          yield* Effect.forkChild(Fiber.interrupt(fiber), { startImmediately: true })
+          yield* Effect.yieldNow
+          const releasedBeforeAnswer = calls.includes("closeConnection")
+          yield* Deferred.succeed(answer, undefined)
+
+          const exit = yield* Fiber.await(fiber)
+          assert.strictEqual(releasedBeforeAnswer, interruptibleBegin === true)
+          assert.isTrue(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause))
+          assert.deepStrictEqual(calls, ["acquireConnection", "begin", "rollback", "closeConnection"])
+        })
+    )
+
+    it.effect("skips BEGIN when interrupted during acquisition with interruptibleBegin", () =>
+      Effect.gen(function*() {
+        const acquired = yield* Deferred.make<void>()
+        const { calls, withTransaction } = makeHarness({ interruptibleBegin: true, acquire: Deferred.await(acquired) })
+        const fiber = yield* Effect.forkChild(withTransaction(Effect.void), { startImmediately: true })
+        yield* Effect.forkChild(Fiber.interrupt(fiber), { startImmediately: true })
+        yield* Deferred.succeed(acquired, undefined)
+
+        const exit = yield* Fiber.await(fiber)
+        assert.isTrue(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause))
+        assert.deepStrictEqual(calls, ["acquireConnection", "closeConnection"])
       }))
 
     it.effect("rolls back when the wrapped effect fails after a successful begin", () =>
