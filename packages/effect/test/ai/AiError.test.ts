@@ -194,18 +194,10 @@ describe("AiError", () => {
       it.effect("should create from SchemaError", () =>
         Effect.gen(function*() {
           const TestSchema = Schema.Struct({ name: Schema.String })
-          const result = yield* Effect.exit(
-            Schema.decodeUnknownEffect(TestSchema)({ name: 123 })
-          )
-
-          if (result._tag === "Failure") {
-            const cause = result.cause
-            if ("error" in cause && Schema.isSchemaError(cause.error)) {
-              const parseError = AiError.InvalidOutputError.fromSchemaError(cause.error)
-              assert.strictEqual(parseError._tag, "InvalidOutputError")
-              assert.isString(parseError.description)
-            }
-          }
+          const error = yield* Effect.flip(Schema.decodeUnknownEffect(TestSchema)({ name: 123 }))
+          const parseError = AiError.InvalidOutputError.fromSchemaError(error)
+          assert.strictEqual(parseError._tag, "InvalidOutputError")
+          assert.isString(parseError.description)
         }))
     })
 
@@ -331,19 +323,11 @@ describe("AiError", () => {
       it.effect("should create from SchemaError", () =>
         Effect.gen(function*() {
           const TestSchema = Schema.Struct({ name: Schema.String })
-          const result = yield* Effect.exit(
-            Schema.decodeUnknownEffect(TestSchema)({ name: 123 })
-          )
-
-          if (result._tag === "Failure") {
-            const cause = result.cause
-            if ("error" in cause && Schema.isSchemaError(cause.error)) {
-              const parseError = AiError.StructuredOutputError.fromSchemaError(cause.error, "{\"name\":123}")
-              assert.strictEqual(parseError._tag, "StructuredOutputError")
-              assert.isString(parseError.description)
-              assert.strictEqual(parseError.responseText, "{\"name\":123}")
-            }
-          }
+          const error = yield* Effect.flip(Schema.decodeUnknownEffect(TestSchema)({ name: 123 }))
+          const parseError = AiError.StructuredOutputError.fromSchemaError(error, "{\"name\":123}")
+          assert.strictEqual(parseError._tag, "StructuredOutputError")
+          assert.isString(parseError.description)
+          assert.strictEqual(parseError.responseText, "{\"name\":123}")
         }))
     })
 
