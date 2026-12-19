@@ -368,7 +368,25 @@ export const makeZonedFromString = (input: string): Option.Option<DateTime.Zoned
     return offset !== null ? makeZoned(input, { timeZone: offset }) : Option.none()
   }
   const [, isoString, timeZone] = match
-  return makeZoned(isoString, { timeZone })
+  return Option.map(makeZoned(isoString, { timeZone }), (self) => withNamedZoneOffset(self, isoString))
+}
+
+// `formatIsoZoned` writes the offset rounded to the minute, as Temporal does.
+// Where a named zone's offset has seconds (local mean time before standard
+// time, such as +05:21:10), reading the rounded offset back would move the
+// instant by those seconds, so use the zone's own offset when it rounds to the
+// written one.
+const withNamedZoneOffset = (self: DateTime.Zoned, isoString: string): DateTime.Zoned => {
+  const written = parseOffset(isoString)
+  if (self.zone._tag !== "Named" || written === null) {
+    return self
+  }
+  const actual = zonedOffset(self)
+  if (actual === written || offsetToString(actual) !== offsetToString(written)) {
+    return self
+  }
+  const adjusted = makeZonedProto(self.epochMilliseconds + written - actual, self.zone)
+  return zonedOffset(adjusted) === actual ? adjusted : self
 }
 
 /** @internal */

@@ -576,6 +576,28 @@ describe("DateTime", () => {
         assertSome(Option.map(dt, (value) => value.zone._tag), "Offset")
         assertSome(Option.map(dt, (value) => value.toJSON()), "2024-07-21T14:42:34.112Z")
       }))
+
+    it("roundtrips a named zone whose offset has seconds", () => {
+      // Before standard time, Asia/Kolkata was at +05:21:10 and Africa/Monrovia
+      // at -00:44:30; formatIsoZoned writes those offsets rounded to the minute
+      for (
+        const [instant, timeZone, iso] of [
+          ["1900-01-01T00:00:00.000Z", "Asia/Kolkata", "1900-01-01T05:21:10.000+05:21[Asia/Kolkata]"],
+          ["1960-01-01T00:00:00.000Z", "Africa/Monrovia", "1959-12-31T23:15:30.000-00:45[Africa/Monrovia]"]
+        ]
+      ) {
+        const zoned = DateTime.makeZonedUnsafe(instant, { timeZone })
+        strictEqual(DateTime.formatIsoZoned(zoned), iso)
+        assertSomeIso(DateTime.makeZonedFromString(iso), instant)
+      }
+    })
+
+    it("keeps a written offset that differs from the named zone", () => {
+      assertSomeIso(
+        DateTime.makeZonedFromString("1900-01-01T05:30:00.000+05:30[Asia/Kolkata]"),
+        "1900-01-01T00:00:00.000Z"
+      )
+    })
   })
 
   it("parts equality", () => {
