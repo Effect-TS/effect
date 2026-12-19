@@ -209,7 +209,12 @@ describe("hydrating under other props", () => {
             return h.p(`reader ${h.props.order}/${h.reads.order}`)
           }
         })
-        const host = Html.component({ name: "Host", props: OrderProps, model: Schema.Null, message: Schema.Never })
+        const host = Html.component({
+          name: placed ? "PlacedHost" : "HostedHost",
+          props: OrderProps,
+          model: Schema.Null,
+          message: Schema.Never
+        })
         const base = { init: () => null, update: () => null }
         const Host = placed
           ? host.make({

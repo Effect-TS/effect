@@ -305,11 +305,16 @@ const refresh = (inst: Inst, seq: number | undefined | void): boolean => {
  * @internal
  *
  * A provider that reads others refreshes as it renders, once its props are final. Refreshing when a provider above
- * changes would give its readers' `onChange` a value made from old props. Any provider refreshes before its first
- * render, so readers placed in it see the Model `onPropsChange` gave it, not the one `init` did.
+ * changes would give its readers' `onChange` a value made from old props. A placed provider also refreshes before its
+ * first render, so readers placed in it see the Model `onPropsChange` gave it, not the one `init` did. A bound child
+ * has refreshed before it is placed, and one no view places never renders.
  */
 export const rendered = (inst: Inst): void => {
-  if (inst.providing !== undefined && (inst.reading !== undefined || inst.rendered === undefined)) {
+  if (
+    inst.providing !== undefined &&
+    (inst.reading !== undefined ||
+      inst.rendered === undefined && (inst.at?.v as View.Child<any, any> | undefined)?.bound === undefined)
+  ) {
     refresh(inst, undefined)
   }
 }
