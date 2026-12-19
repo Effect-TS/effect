@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "test:proofs": "vitest run --passWithNoTests=false",
+    "search:all": "node test/proofs/search.ts",
     "replay:all": "node test/proofs/replay.ts",
     "verify:all": "node test/proofs/run.ts"
   },

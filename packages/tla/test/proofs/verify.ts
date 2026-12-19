@@ -3,13 +3,17 @@ import { effectSources, type Mutation } from "./sources.ts"
 
 export interface Proof {
   readonly driver: string
+  readonly modules?: Readonly<Record<string, string>>
   readonly assumptions?: Readonly<Record<string, string>>
   readonly invariants: readonly [string, ...Array<string>]
   readonly witnesses: ReadonlyArray<ReadonlyArray<string>>
 }
 
 export const verify = async (problem: Proof, mutation?: Mutation) => {
-  const files = effectSources(problem.assumptions, mutation)
+  const files = effectSources(
+    problem.modules ? { ...problem.modules, ...problem.assumptions } : problem.assumptions,
+    mutation
+  )
   // Follow action labels from initial states using TLA-ts fingerprints.
   const roots = new Set<bigint>()
   const edges = new Map<bigint, Array<{ label: string; to: bigint }>>()

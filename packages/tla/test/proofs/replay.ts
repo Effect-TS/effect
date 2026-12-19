@@ -2,6 +2,7 @@
 // Effect to check whether the model checker's observations reproduce.
 import { proofs } from "./cases.ts"
 import { pending } from "./immediates.ts"
+import { report, search } from "./search.ts"
 
 const { setImmediate, clearImmediate } = globalThis
 for (const [name, proof] of Object.entries(proofs)) {
@@ -34,3 +35,4 @@ for (const [name, proof] of Object.entries(proofs)) {
   }
   console.log(JSON.stringify({ name, passed, histories: proof.witnesses.length }))
 }
+report(search())

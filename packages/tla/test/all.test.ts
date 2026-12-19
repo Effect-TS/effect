@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { proofs } from "./proofs/cases.ts"
+import { pairs, witness } from "./proofs/generated.ts"
+import { search } from "./proofs/search.ts"
 import { verify } from "./proofs/verify.ts"
 
 describe("Effect.all", () => {
@@ -51,5 +53,35 @@ describe("Effect.all", () => {
     ] as const
   )("reproduces the %s counterexample", { timeout: 180_000 }, async (name, reason, step) => {
     expect(await verify(proofs[name])).toMatchObject({ status: "failed", reason, trace: [step], messages: [] })
+  })
+
+  it("checks every generated pair of Deferred operations", { timeout: 240_000 }, async () => {
+    expect(await verify(pairs)).toMatchObject({
+      status: "conditional",
+      assumptions: ["immediates.ts"],
+      histories: 32,
+      missing: []
+    })
+  })
+
+  it("discovers and model checks startup violations without scripted programs", { timeout: 240_000 }, async () => {
+    const result = search()
+    expect(result.count).toBe(1_043_579)
+    expect([...result.failures.keys()].sort()).toEqual([
+      "joins",
+      "orderedResults",
+      "startsOnce",
+      "stopsStarting",
+      "waitsForCleanup"
+    ])
+    for (const [rule, failure] of result.failures) {
+      const proof = await verify(witness(failure.programs, rule))
+      expect(proof, JSON.stringify(failure)).toMatchObject({
+        status: "failed",
+        reason: rule,
+        trace: ["start(0)", ...failure.trace.slice(1)],
+        messages: []
+      })
+    }
   })
 })

@@ -7,11 +7,42 @@ nix develop -c pnpm --filter @effect/tla verify:all
 nix develop -c pnpm --filter @effect/tla test:proofs
 ```
 
-**The contract currently fails.** The first command checks the unmodified implementation, prints one report per driver and exits nonzero on any violation or incomplete check. The [Vitest suite](test/all.test.ts) checks the successful proofs, reproduces the two known violations by exact invariant and trace, and checks three negative controls. A green Vitest run means the evidence matches expectations. When a fix lands, move its case to the successful checks and require every history.
+**The contract currently fails.** The first command checks the unmodified implementation, prints one report per driver and exits nonzero on any violation or incomplete check. The [Vitest suite](test/all.test.ts) checks the successful proofs, compares discovered failures with TLA-ts traces, reproduces two scripted regressions, and checks three negative controls. A green Vitest run means the evidence matches expectations. When a fix lands, move its case to the successful checks and require every history.
 
-For a fast cross-check, run `nix develop -c pnpm --filter @effect/tla replay:all`. It executes each enumerated path directly in Node with fresh driver state and the same FIFO host assumption. It reports every failing path and exits nonzero on violations. Replay tests the listed paths only. TLA-ts also explores reachable transitions and checks them against that list.
+For a fast cross-check, run `nix develop -c pnpm --filter @effect/tla replay:all`. It executes each enumerated path directly in Node with fresh driver state and the same FIFO host assumption. It reports each failing scripted path, runs the generated search below and exits nonzero on violations.
 
-## Counterexamples
+## Generating programs
+
+Run the native search separately with an optional node budget. The default is five. Budget three already reaches the duplicate execution and late start cases.
+
+```sh
+nix develop -c pnpm --filter @effect/tla search:all 3
+nix develop -c pnpm --filter @effect/tla search:all
+```
+
+[The generator](test/proofs/programs.ts) enumerates every ordered list of two or three expression trees within the shared budget, smallest first. Every leaf and constructor costs one node. Different trees may behave identically. The generator has no input from the scripted drivers.
+
+- Leaves succeed, fail, die, interrupt, yield, wait for input, await or complete a shared Deferred with success or failure, read or write a Ref, offer or take a Queue message, acquire or release a Semaphore permit, or open or await a Latch. Reading a set flag fails.
+- `then` sequences two trees with `flatMap`. Unary constructors suspend evaluation, mask interruption, or add a finalizer with `ensuring` or `onInterrupt`. Finalizers wait on a shared cleanup signal.
+- [The interpreter](test/proofs/execution.ts) creates fresh shared resources per run. It wraps each worker in `Effect.suspend` to observe its start and fiber, then calls `Effect.runFork(Effect.all(...))` with concurrency two, default mode and collection enabled. The wrapper means this search exercises the fiber path. The separate collection checks cover immediate exits.
+- After startup, `supply` resolves the input and any still-pending shared Deferred, opens the latch and supplies enough messages and permits for all leaves. `release` unblocks finalizers. Each runs once, in both orders. The FIFO immediate queue drains after each action. External events cannot interleave inside an action.
+
+[The search](test/proofs/search.ts) checks capacity, duplicate starts, starts after failure, joining, interruption cleanup, ordered success values and completion after both events. It reports the first minimum-size witness per violated rule, its first failing prefix and the number of full histories hitting the rule. Histories can violate multiple rules.
+
+**Scope of model checking.** At budget five Node executes 1,043,579 worker lists across 2,087,158 histories. [The TLA-ts driver](test/proofs/generated.ts) separately explores all 16 pairs of Deferred operations in both orders, plus one generated witness per failed rule. It uses the same interpreter and the FIFO host assumption. The checker stops at the first violation per driver. The larger native search is exhaustive only over the grammar, budget and two specified event orders.
+
+### Minimal observations on the pre-fix runtime
+
+| Workers                                  | First failure  | Observation                                                                                                  |
+| ---------------------------------------- | -------------- | ------------------------------------------------------------------------------------------------------------ |
+| `await, reject, succeed`                 | start          | The third worker starts after the first fails.                                                               |
+| `await, ensuring(reject)`                | start          | The parent exits with a worker still running its finalizer.                                                  |
+| `await, onInterrupt(then(reject, wait))` | start          | The parent exits before the cleanup it requested completes.                                                  |
+| `await, wait, resolve`                   | start → supply | The third worker resolves the first during refill. It starts twice, producing four results for three inputs. |
+
+These examples document search output. The tests give TLA-ts the programs returned by the search. They compare the violated rule and first failing action with the native report.
+
+## Scripted counterexamples
 
 Each trace below takes a single external action. The steps inside that action are synchronous calls in the real implementation. The checker stops each failing driver at its first violation. Its remaining histories are unverified.
 
