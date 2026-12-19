@@ -31,6 +31,7 @@ import * as HttpRouter from "../http/HttpRouter.ts"
 import * as HttpServerRequest from "../http/HttpServerRequest.ts"
 import * as HttpServerResponse from "../http/HttpServerResponse.ts"
 import * as HttpTraceContext from "../http/HttpTraceContext.ts"
+import { getStackTraceLimit, setStackTraceLimit } from "../internal/stackTraceLimit.ts"
 import type * as JsonSchema from "../JsonSchema.ts"
 import * as Latch from "../Latch.ts"
 import * as Layer from "../Layer.ts"
@@ -1680,13 +1681,40 @@ const recordErrorResponse = (span: Tracer.Span, code: number) => {
   span.attribute("error.type", String(code))
 }
 
+// A tool result with `isError` is classified by its declared failure tag, or
+// `_OTHER` when it has none.
+const toolResultErrorType = (result: object): string => {
+  const meta = Predicate.hasProperty(result, "_meta") && Predicate.isReadonlyObject(result._meta)
+    ? result._meta[McpSchema.TOOL_ERROR_META_KEY]
+    : undefined
+  return Predicate.isReadonlyObject(meta) && meta.kind === "failure" && Predicate.isString(meta.tag) &&
+      meta.tag !== ""
+    ? meta.tag
+    : "_OTHER"
+}
+
+class ToolResultError extends Data.TaggedError("ToolResultError")<{ readonly message: string }> {}
+
+const toolResultErrorExit = (errorType: string): Exit.Exit<never, ToolResultError> => {
+  const stackTraceLimit = getStackTraceLimit()
+  setStackTraceLimit(0)
+  try {
+    return Exit.fail(new ToolResultError({ message: `Tool call returned an error result: ${errorType}` }))
+  } finally {
+    setStackTraceLimit(stackTraceLimit)
+  }
+}
+
 const endRequestSpan = (span: Tracer.Span, method: string, exit: Exit.Exit<unknown, unknown>, endTime: bigint) => {
   if (errorResponseSpans.has(span)) {
     return span.end(endTime, exit)
   }
   if (Exit.isSuccess(exit)) {
     if (method === "tools/call" && Predicate.hasProperty(exit.value, "isError") && exit.value.isError === true) {
-      span.attribute("error.type", "tool_error")
+      // The response keeps the result; only the span reports it as an error.
+      const errorType = toolResultErrorType(exit.value)
+      span.attribute("error.type", errorType)
+      return span.end(endTime, toolResultErrorExit(errorType))
     }
     return span.end(endTime, exit)
   }
@@ -1806,6 +1834,9 @@ const normalizeCacheHints = (
  * `traceparent` in `params._meta` becomes the span's parent, and the transport
  * span (such as the HTTP server span) is linked. Tool arguments are recorded
  * only for registered tools when `Toolkit.RecordToolArguments` is `true`.
+ * A `tools/call` result with `isError: true` is still sent to the client, but
+ * its span ends with an error status and `error.type` set to the declared
+ * failure tag from `_meta[McpSchema.TOOL_ERROR_META_KEY]`, or `_OTHER`.
  *
  * @stability unstable
  * @category running
