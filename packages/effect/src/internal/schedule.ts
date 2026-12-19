@@ -1,5 +1,7 @@
 import type * as Cause from "../Cause.ts"
 import type { Effect, Repeat, Retry } from "../Effect.ts"
+import type * as Exit from "../Exit.ts"
+import type * as Fiber from "../Fiber.ts"
 import { dual, identity } from "../Function.ts"
 import * as Option from "../Option.ts"
 import * as Pull from "../Pull.ts"
@@ -44,6 +46,84 @@ export const repeatOrElse: {
       (error) => orElse(error, meta.attempt === 0 ? Option.none() : Option.some(meta as any))
     )
   }))
+
+/** @internal */
+export const hedge: {
+  <SO, SE, SR, E = unknown>(options: {
+    readonly schedule: Schedule.Schedule<SO, unknown, SE, SR>
+    readonly while?: ((error: E) => boolean) | undefined
+  }): <A, E1 extends E, R>(self: Effect<A, E1, R>) => Effect<A, E1 | SE, R | SR>
+  <A, E, R, SO, SE, SR>(
+    self: Effect<A, E, R>,
+    options: {
+      readonly schedule: Schedule.Schedule<SO, unknown, SE, SR>
+      readonly while?: ((error: NoInfer<E>) => boolean) | undefined
+    }
+  ): Effect<A, E | SE, R | SR>
+} = dual(2, <A, E, R, SO, SE, SR>(
+  self: Effect<A, E, R>,
+  options: {
+    readonly schedule: Schedule.Schedule<SO, unknown, SE, SR>
+    readonly while?: ((error: E) => boolean) | undefined
+  }
+): Effect<A, E | SE, R | SR> => {
+  const canHedge = (cause: Cause.Cause<E>) =>
+    cause.reasons.length > 0 &&
+    cause.reasons.every((reason) => reason._tag === "Fail" && (options.while?.(reason.error) ?? true))
+
+  return effect.clockWith((clock) =>
+    effect.flatMap(Schedule.toStep(options.schedule), (step) =>
+      core.withFiber<A, E | SE, R | SR>((parent) => {
+        const running = new Set<Fiber.Fiber<A, E>>()
+        const exits: Array<Exit.Exit<A, E>> = []
+        const exited = effect.makeLatchUnsafe()
+        const failures: Array<Cause.Reason<E>> = []
+
+        const start = () => {
+          const fiber = new effect.FiberImpl<A, E>(parent.context)
+          running.add(fiber)
+          fiber.addObserver((exit) => {
+            running.delete(fiber)
+            exits.push(exit)
+            exited.openUnsafe()
+          })
+          fiber.evaluate(self as any)
+        }
+
+        // Returns the exit that decides the result, if one has arrived.
+        const decide = (): Exit.Exit<A, E> | undefined => {
+          exited.closeUnsafe()
+          for (const exit of exits.splice(0)) {
+            if (exit._tag === "Success" || !canHedge(exit.cause)) return exit
+            failures.push(...exit.cause.reasons)
+          }
+        }
+
+        const awaitRemaining: Effect<A, E> = effect.suspend(() =>
+          decide() ??
+            (running.size === 0
+              ? effect.failCause(core.causeFromReasons(failures))
+              : effect.flatMap(exited.await, () => awaitRemaining))
+        )
+
+        const loop: Effect<A, E | SE, R | SR> = effect.suspend(() => {
+          start()
+          return decide() ?? Pull.matchEffect(step(clock.currentTimeMillisUnsafe(), undefined), {
+            // Wait for the next delay, cut short by any attempt exiting.
+            onSuccess: ([, delay]) =>
+              effect.flatMap(
+                effect.raceFirst(effect.sleep(delay), exited.await),
+                () => decide() ?? loop
+              ),
+            onFailure: effect.failCause,
+            onDone: () => awaitRemaining
+          })
+        })
+
+        return effect.onExit(loop, () => effect.fiberInterruptAll(running))
+      }))
+  )
+})
 
 /** @internal */
 export const retryOrElse: {
