@@ -1,3 +1,4 @@
+import * as Cause from "effect/Cause"
 import * as Option from "effect/Option"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
@@ -39,7 +40,10 @@ export const exitInvalid = () => {
   const run = Schema.decodeUnknownExit(schema)
   return {
     run: () => run(invalidInput),
-    validate: (result) => assert.equal(result._tag, "Failure")
+    validate: (result) => {
+      assert.equal(result._tag, "Failure")
+      assert(Schema.isSchemaError(Cause.squash(result.cause)))
+    }
   }
 }
 
@@ -77,7 +81,10 @@ export const resultInvalid = () => {
   const run = Schema.decodeUnknownResult(schema)
   return {
     run: () => run(invalidInput),
-    validate: (result) => assert.equal(Result.isFailure(result), true)
+    validate: (result) => {
+      assert(Result.isFailure(result))
+      assert(Schema.isSchemaError(result.failure))
+    }
   }
 }
 
