@@ -386,6 +386,7 @@ const makeImpl = Effect.fnUntraced(function*<R>(
     onCommitFailure,
     // A session the server ended has nothing left to roll back.
     isTransaction: (conn) => connectionInternals((conn as ConnectionImpl).connection).deadError() === undefined,
+    transactionEndError: (conn) => connectionInternals((conn as ConnectionImpl).connection).deadError(),
     releaseSavepoint: (name) => `RELEASE SAVEPOINT ${name}`,
     transactionAcquirer,
     compiler,
