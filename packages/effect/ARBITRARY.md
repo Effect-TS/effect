@@ -675,6 +675,59 @@ The property compares two things:
 When this test fails, Effect simplifies the command list and its values. The final counterexample is often a short
 history that clearly shows which state change the implementation handled incorrectly.
 
+### Generating dependent sequences
+
+Use `Arbitrary.unfold` when each element depends on state from earlier elements. Here, the decisions
+are directions and the emitted values are positions on a nonnegative walk:
+
+```ts
+import { Arbitrary, Option, Schema } from "effect"
+
+const direction = Arbitrary.schema(Schema.Literals([-1, 1]))
+const walk = Arbitrary.unfold({
+  initial: () => 0,
+  choose: () => direction,
+  step: (position, delta) => {
+    const next = position + delta
+    return next < 0 ? Option.none() : Option.some([next, next] as const)
+  },
+  minLength: 1,
+  maxLength: 50
+})
+```
+
+`choose(state, index)` returns the next decision `Arbitrary` or `undefined` to stop, and
+`step(state, decision, index)` returns `Option.some([element, nextState])` or `Option.none()` to
+retry the same position (stopping after 100 consecutive rejections). A discarded draw or a sequence
+shorter than `minLength` discards the attempt; on exhaustion, `InsufficientLength` reports the
+longest prefix reached per `Arbitrary.all` location.
+
+Shrinking deletes and simplifies decisions, then replays them from `initial()`, skipping rejected
+steps—for example, removing the first direction from `[1, -1, 1]` skips `-1` at zero and yields
+`[1]`. Because `choose` is only checked for `undefined` during shrinking, validate state-dependent
+decisions in `step` (returning `Option.none()` when invalid).
+
+For example, a stack can keep both operations available and reject `pop` when the stack is empty:
+
+```ts
+const stack = Arbitrary.unfold({
+  initial: () => [] as Array<number>,
+  choose: () =>
+    Arbitrary.schema(Schema.Union(
+      Schema.Tuple(Schema.Literal("push"), Schema.Number),
+      Schema.Tuple(Schema.Literal("pop"))
+    )),
+  step: (stack, decision) =>
+    decision[0] === "pop"
+      ? stack.length === 0
+        ? Option.none()
+        : Option.some([stack.slice(0, -1), stack.slice(0, -1)] as const)
+      : Option.some([stack.concat(decision[1]), stack.concat(decision[1])] as const)
+})
+```
+
+This check belongs in `step` because shrinking can replay a retained decision in a different state.
+
 ## Replaying a Failure
 
 Every `Falsified` result contains a `replay` token. It is a string produced by Effect and is not meant to be edited. The
