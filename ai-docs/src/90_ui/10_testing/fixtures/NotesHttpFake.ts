@@ -1,6 +1,6 @@
 import type { Note } from "#domain/Note"
 import { Effect, Layer } from "effect"
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
+import { HttpClient, HttpClientRequest, HttpClientResponse, HttpStatus } from "effect/http"
 
 // A fake of the notes JSON API, answering `Notes.layerHttp`'s requests from
 // a Map. A test of the whole app swaps the platform's `HttpClient`, never
@@ -21,7 +21,7 @@ export const NotesHttpFake = (seed: ReadonlyArray<Note>) =>
         return HttpClientResponse.fromWeb(
           request,
           found === undefined
-            ? new Response(null, { status: 404 })
+            ? new Response(null, { status: HttpStatus.fromLiteral("NotFound") })
             : Response.json(found)
         )
       })
