@@ -19,6 +19,7 @@ import * as Effect from "effect/Effect"
 import * as Fn from "effect/Function"
 import * as Layer from "effect/Layer"
 import * as Redis from "effect/persistence/Redis"
+import type * as Scope from "effect/Scope"
 import { createClient, SocketTimeoutError } from "redis"
 
 type NodeRedisClient = ReturnType<typeof createClient>
@@ -254,11 +255,9 @@ export const layer = (
  * @category layers
  * @since 4.0.0
  */
-export const layerConfig: (
-  options: Config.Wrap<NodeRedisOptions>
-) => Layer.Layer<Redis.Redis | NodeRedis, Redis.RedisError | Config.ConfigError> = (
-  options: Config.Wrap<NodeRedisOptions>
-): Layer.Layer<Redis.Redis | NodeRedis, Redis.RedisError | Config.ConfigError> =>
+export const layerConfig = <R = never>(
+  options: Config.Wrap<NodeRedisOptions, R>
+): Layer.Layer<Redis.Redis | NodeRedis, Redis.RedisError | Config.ConfigError, Exclude<R, Scope.Scope>> =>
   Layer.effectContext(
     Config.unwrap(options).pipe(
       Effect.flatMap(make)

@@ -386,11 +386,13 @@ export const make = (
  * @category layers
  * @since 4.0.0
  */
-export const layerConfig: (
-  config: Config.Wrap<LibsqlClientConfig>
-) => Layer.Layer<LibsqlClient | Client.SqlClient, Config.ConfigError> = (
-  config: Config.Wrap<LibsqlClientConfig>
-): Layer.Layer<LibsqlClient | Client.SqlClient, Config.ConfigError> =>
+export const layerConfig = <R = never>(
+  config: Config.Wrap<LibsqlClientConfig, R>
+): Layer.Layer<
+  LibsqlClient | Client.SqlClient,
+  Config.ConfigError,
+  Exclude<Exclude<R, Scope.Scope>, Reactivity.Reactivity>
+> =>
   Layer.effectContext(
     Config.unwrap(config).pipe(
       Effect.flatMap(make),

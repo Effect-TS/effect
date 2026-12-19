@@ -26,6 +26,7 @@ import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as Dns from "effect/net/Dns"
 import type * as NetAddress from "effect/net/NetAddress"
+import type * as Scope from "effect/Scope"
 
 export type {
   /**
@@ -76,7 +77,7 @@ export const layer: Layer.Layer<Dns.Dns> = Layer.effect(Dns.Dns, Effect.orDie(ma
  * @category layers
  * @since 4.0.0
  */
-export const layerConfig = (
-  options: Config.Wrap<NodeDns.Options>
-): Layer.Layer<Dns.Dns, Config.ConfigError | NetAddress.NetAddressError> =>
+export const layerConfig = <R = never>(
+  options: Config.Wrap<NodeDns.Options, R>
+): Layer.Layer<Dns.Dns, Config.ConfigError | NetAddress.NetAddressError, Exclude<R, Scope.Scope>> =>
   Layer.effect(Dns.Dns, Effect.flatMap(Config.unwrap(options), make))

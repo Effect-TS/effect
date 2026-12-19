@@ -143,9 +143,9 @@ export const layer = (
  * @category layers
  * @since 4.0.0
  */
-export const layerConfig = (
-  options: Config.Wrap<BunRedisOptions>
-): Layer.Layer<Redis.Redis | BunRedis, Config.ConfigError> =>
+export const layerConfig = <R = never>(
+  options: Config.Wrap<BunRedisOptions, R>
+): Layer.Layer<Redis.Redis | BunRedis, Config.ConfigError, Exclude<R, Scope.Scope>> =>
   Layer.effectContext(
     Config.unwrap(options).pipe(
       Effect.flatMap(make)
