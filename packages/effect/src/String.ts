@@ -1527,8 +1527,8 @@ const CONFIG_SPLIT_REGEXP = [SPLIT_LOWER_UPPER_REGEXP, SPLIT_UPPER_UPPER_REGEXP]
 const STRIP_REGEXP = /[^\p{L}\p{M}\p{N}]+/gu
 
 const pascalCaseTransform = (input: string): string => {
-  const firstChar = input.charAt(0)
-  const lowerChars = input.substring(1).toLowerCase()
+  const [firstChar = ""] = input
+  const lowerChars = input.slice(firstChar.length).toLowerCase()
   return `${firstChar.toUpperCase()}${lowerChars}`
 }
 
