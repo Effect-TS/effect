@@ -587,6 +587,84 @@ describe("Query", () => {
     }).pipe(provide)
   })
 
+  it.effect("prefetchHold retains a prefetched Failure for mounting watchers and drops unwatched bare Failures at release", () => {
+    const { GetUser, db, provide } = makeUsers({
+      staleTime: "30 seconds",
+      idleTimeToLive: "1 minute"
+    })
+    return Effect.gen(function*() {
+      const cache = Query.internals(yield* Query.Cache)
+      const def = Query.defOf(GetUser)
+      const fetcher = (yield* GetUser) as unknown as (
+        args: unknown
+      ) => Effect.Effect<any, any>
+
+      // 1. Bare Failure under a prefetchHold is stored and delivered under a render hold without refetching.
+      db.mode = "fail"
+      const hold1 = cache.prefetchHold()
+      const wait1 = hold1.prefetch(def, { id: "1" }, fetcher, true)
+      assert.isDefined(wait1)
+      yield* advance(10)
+      yield* wait1!
+      assert.strictEqual(db.calls, 1)
+      assert.strictEqual(show(yield* GetUser.peek({ id: "1" })), "Failure(nope)")
+
+      // A repeated prefetch on the same hold skips refetching the already-failed entry.
+      assert.isUndefined(hold1.prefetch(def, { id: "1" }, fetcher, true))
+      assert.strictEqual(db.calls, 1)
+
+      const seen: Array<string> = []
+      const releaseRender = cache.hold()
+      const watcher = cache.watch(
+        def,
+        { id: "1" },
+        fetcher,
+        (result) => seen.push(show(result as Seen))
+      )
+      assert.strictEqual(show(watcher.current() as Seen), "Failure(nope)")
+      releaseRender()
+      hold1.release()
+      yield* flush
+      assert.strictEqual(db.calls, 1)
+      assert.deepStrictEqual(seen, [])
+      assert.strictEqual(show(watcher.current() as Seen), "Failure(nope)")
+
+      // Once the last watcher leaves after release, the bare Failure is dropped normally.
+      watcher.unregister()
+      assert.isUndefined(yield* TestQuery.entry(GetUser, { id: "1" }))
+
+      // 2. An unwatched bare Failure is dropped when the prefetchHold releases.
+      const hold2 = cache.prefetchHold()
+      const wait2 = hold2.prefetch(def, { id: "2" }, fetcher, true)
+      yield* advance(10)
+      yield* wait2!
+      assert.strictEqual(show(yield* GetUser.peek({ id: "2" })), "Failure(nope)")
+      hold2.release()
+      assert.isUndefined(yield* TestQuery.entry(GetUser, { id: "2" }))
+
+      // 3. Invalidating a held bare Failure clears it so a mounting watcher refetches fresh.
+      const hold3 = cache.prefetchHold()
+      const wait3 = hold3.prefetch(def, { id: "3" }, fetcher, true)
+      yield* advance(10)
+      yield* wait3!
+      assert.strictEqual(show(yield* GetUser.peek({ id: "3" })), "Failure(nope)")
+      yield* GetUser.invalidate({ id: "3" })
+      assert.isUndefined(yield* TestQuery.entry(GetUser, { id: "3" }))
+      db.mode = "ok"
+      const w3 = yield* watch(GetUser.changes({ id: "3" }))
+      yield* advance(10)
+      assert.deepStrictEqual(w3.seen, ["Ann"])
+      hold3.release()
+      yield* w3.stop
+
+      // 4. Calling prefetch on a released hold does not retain bare Failures.
+      db.mode = "fail"
+      hold3.prefetch(def, { id: "4" }, fetcher, true)
+      yield* advance(10)
+      assert.isUndefined(yield* TestQuery.entry(GetUser, { id: "4" }))
+    }).pipe(provide)
+  })
+
   it.effect("a host edge refetches stale watched entries once both signals are true", () => {
     const { GetUser, db, provide } = makeUsers({ staleTime: "30 seconds" })
     return Effect.gen(function*() {

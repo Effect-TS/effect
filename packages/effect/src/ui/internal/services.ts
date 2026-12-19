@@ -200,10 +200,15 @@ export interface Declarer {
   ) => PrefetchCheck | undefined
   /**
    * Walks the declaration for `route` without the intent throttle, joining
-   * fetches and module loads already in flight. Returns an Effect that completes
-   * when its queries and lazy walks settle or the declaration is removed.
+   * fetches and module loads already in flight. Returns a check whose `wait`
+   * completes when its queries and lazy walks settle or the declaration is
+   * removed. When `hold` is true, holds prefetched failures until `settled`
+   * or `dropped` runs.
    */
-  readonly await: (route: { readonly _tag: string }) => Effect.Effect<void>
+  readonly await: (
+    route: { readonly _tag: string },
+    hold?: boolean | undefined
+  ) => PrefetchCheck | undefined
 }
 
 /**
