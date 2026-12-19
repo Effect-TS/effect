@@ -1,4 +1,5 @@
 import { type Problem, replay, select, verify } from "@effect/tla"
+import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
 
 const driver = `
@@ -115,12 +116,47 @@ it("propagates an unresolved dependency from a provider proof", async () => {
   expect(result.lemmas[0].evidence.status).toBe("conditional")
 })
 
-it("covers every two-child schedule and detects dropped continuations", { timeout: 180_000 }, async () => {
-  const { scheduled } = await import("../examples/scheduled.ts")
-  const { scheduling, schedules, dropped } = await scheduled()
-  expect(schedules).toBe(57)
-  expect(scheduling.status).toBe("checked")
-  expect(scheduling.assumptions).toEqual([])
-  expect(scheduling.runs[0].missing).toEqual([])
-  expect(dropped.runs[0].trace).toEqual(["start", "finish(0,FALSE)", "step(0)"])
+it(
+  "covers the FIFO host schedules with the default scheduler and detects dropped continuations",
+  { timeout: 180_000 },
+  async () => {
+    const { scheduled } = await import("../examples/scheduled.ts")
+    const { scheduling, schedules, dropped } = await scheduled()
+    expect(schedules).toBe(37)
+    expect(scheduling.status).toBe("conditional")
+    expect(scheduling.runs[0].status).toBe("checked")
+    expect(scheduling.assumptions.map((a) => a.path)).toEqual(["immediates.ts"])
+    expect(scheduling.runs[0].missing).toEqual([])
+    expect(dropped.runs[0].trace).toEqual(["start", "finish(0,FALSE)", "step"])
+  }
+)
+
+it("delivers immediates in order and skips cancelled handles inside the checker", async () => {
+  const result = await verify({
+    files: { "immediates.ts": readFileSync(new URL("../examples/immediates.model", import.meta.url), "utf8") },
+    driver: `
+      import {dispatch,pending} from "./immediates.ts"
+      let count = 0
+      let index = 0
+      export const start = () => {
+        if (index) return
+        index++
+        globalThis.setImmediate((value) => {count = value},1)
+        const id = globalThis.setImmediate(() => {count = 99})
+        globalThis.setImmediate(() => {count *= 2})
+        globalThis.clearImmediate(id)
+        globalThis.clearImmediate(id)
+      }
+      export const step = () => {
+        if (pending()) {
+          index++
+          dispatch()
+        }
+      }
+      export const ordered = ():boolean => index === 0 || (pending() === 3-index && count === index-1)
+    `,
+    invariants: ["ordered"],
+    witnesses: [["start", "step", "step"]]
+  })
+  expect(result.status).toBe("checked")
 })

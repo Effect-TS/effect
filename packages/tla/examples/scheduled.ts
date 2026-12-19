@@ -4,42 +4,38 @@ import { build } from "./bundle.ts"
 
 // Enumerate maximal event sequences independently of the runtime. A terminal
 // parent prevents new offers but already queued work can still be dispatched.
-type Slot = "waiting" | "success" | "failure" | "done"
 type Trace = [string, ...Array<string>]
-const schedules = (slots: Array<Slot>, closed: boolean, trace: Trace): Array<Trace> => {
+const schedules = (waiting: Array<number>, queue: Array<boolean>, trace: Trace): Array<Trace> => {
   const paths: Array<Trace> = []
-  if (!closed && slots.includes("waiting")) {
-    slots.forEach((slot, i) => {
-      if (slot !== "waiting") return
-      for (const result of ["success", "failure"] as const) {
-        paths.push(
-          ...schedules(slots.map((s, j) => i === j ? result : s), false, [
-            ...trace,
-            `finish(${i},${result === "failure" ? "TRUE" : "FALSE"})`
-          ])
-        )
-      }
-    })
-  }
-  slots.forEach((slot, i) => {
-    if (slot === "success" || slot === "failure") {
+  for (const i of waiting) {
+    for (const bad of [false, true]) {
       paths.push(
-        ...schedules(slots.map((s, j) => i === j ? "done" : s), closed || slot === "failure", [...trace, `step(${i})`])
+        ...schedules(waiting.filter((j) => j !== i), [...queue, bad], [
+          ...trace,
+          `finish(${i},${bad ? "TRUE" : "FALSE"})`
+        ])
       )
     }
-  })
-  if (!closed && !slots.every((s) => s === "done")) paths.push(...schedules(slots, true, [...trace, "cancel"]))
+  }
+  const drain = queue.map(() => "step")
+  if (queue.length) {
+    if (queue[0]) paths.push([...trace, ...drain])
+    else paths.push(...schedules(waiting, queue.slice(1), [...trace, "step"]))
+  }
+  if (waiting.length || queue.length) paths.push([...trace, "cancel", ...drain])
   return paths.length ? paths : [trace]
 }
-const paths = schedules(["waiting", "waiting"], false, ["start"])
+const paths = schedules([0, 1], [], ["start"])
+const host = readFileSync(new URL("immediates.model", import.meta.url), "utf8")
 const problem: Omit<Problem, "files"> = {
   driver: readFileSync(new URL("scheduled.model", import.meta.url), "utf8"),
+  boundaries: { "immediates.ts": { contract: host } },
   invariants: ["dispatched", "childExits", "parentExit"],
   witnesses: [paths[0], ...paths.slice(1)]
 }
 export const scheduled = async () => {
   const scheduling = await verify({ ...problem, files: { "lib.ts": await build() } })
-  if (scheduling.status !== "checked") throw new Error(JSON.stringify(scheduling))
+  if (scheduling.status !== "conditional") throw new Error(JSON.stringify(scheduling))
   const dropped = await verify({ ...problem, files: { "lib.ts": await build("drop") } })
   if (dropped.status !== "failed" || dropped.runs[0].reason !== "childExits") throw new Error(JSON.stringify(dropped))
   return { scheduling, schedules: paths.length, dropped }

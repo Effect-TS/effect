@@ -1,0 +1,16 @@
+// This module runs inside the checker realm before the application is loaded.
+const queue = []
+globalThis.setImmediate = (callback, ...args) => {
+  const handle = { callback, args }
+  queue.push(handle)
+  return handle
+}
+globalThis.clearImmediate = (handle) => {
+  const index = queue.indexOf(handle)
+  if (index >= 0) queue.splice(index, 1)
+}
+export const pending = () => queue.length
+export const dispatch = () => {
+  const handle = queue.shift()
+  if (handle) handle.callback(...handle.args)
+}

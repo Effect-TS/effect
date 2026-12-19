@@ -16,7 +16,8 @@ export const build = async (mutation?: "interrupt" | "suspend" | "drop") => {
       load(id) {
         if (id === "virtual:all") {
           return [
-            "export {all, callback, fail, succeed, runFork} from " + JSON.stringify(path("../../effect/src/Effect.ts")),
+            "export {all, andThen, whileLoop, callback, fail, succeed, runFork} from " +
+            JSON.stringify(path("../../effect/src/Effect.ts")),
             "export {getCurrent} from " + JSON.stringify(path("../../effect/src/Fiber.ts"))
           ].join("\n")
         }
