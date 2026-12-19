@@ -1135,6 +1135,12 @@ describe("Effect", () => {
   })
 
   describe("all", () => {
+    it.effect("collects an effect stored under Symbol.iterator as a record field", () =>
+      Effect.gen(function*() {
+        const result = yield* Effect.all({ a: Effect.succeed(1), [Symbol.iterator]: Effect.succeed(2) })
+        assert.deepStrictEqual(result, { a: 1, [Symbol.iterator]: 2 })
+      }))
+
     it.effect("runs enumerable own symbol fields in every collection mode", () =>
       Effect.gen(function*() {
         const key = Symbol("key")
@@ -1322,6 +1328,42 @@ describe("Effect", () => {
           b: Result.fail("boom"),
           c: Result.succeed(true)
         })
+      }))
+
+    it.effect("skips pending effects when a sibling fails during startup", () =>
+      Effect.gen(function*() {
+        const first = yield* Deferred.make<void, string>()
+        let started = false
+        const exit = yield* Effect.exit(Effect.all([
+          Deferred.await(first),
+          Deferred.fail(first, "boom"),
+          Effect.sync(() => {
+            started = true
+          })
+        ], { concurrency: 2 }))
+
+        assert.deepStrictEqual(exit, Exit.fail("boom"))
+        assert.isFalse(started)
+      }))
+
+    it.effect("waits for interruption cleanup when a sibling fails during startup", () =>
+      Effect.gen(function*() {
+        const first = yield* Deferred.make<void, string>()
+        const cleaning = yield* Deferred.make<void>()
+        const release = yield* Deferred.make<void>()
+        const fiber = yield* Effect.all([
+          Deferred.await(first),
+          Deferred.fail(first, "boom").pipe(
+            Effect.andThen(Effect.never),
+            Effect.onInterrupt(() => Deferred.succeed(cleaning, void 0).pipe(Effect.andThen(Deferred.await(release))))
+          )
+        ], { concurrency: 2 }).pipe(Effect.forkChild({ startImmediately: true }))
+
+        yield* Deferred.await(cleaning)
+        const duringCleanup = fiber.pollUnsafe()
+        yield* Deferred.succeed(release, void 0)
+        assert.deepStrictEqual(yield* Fiber.await(fiber), Exit.fail("boom"))
+        assert.isUndefined(duringCleanup)
       }))
 
     it.effect("concurrency interrupts started siblings on failure", () =>
