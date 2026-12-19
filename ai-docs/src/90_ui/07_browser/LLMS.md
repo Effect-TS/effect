@@ -13,6 +13,9 @@ runtime, so `view` stays pure and tests need no DOM.
   Draw the Model with `Canvas.view`, handle pointer drags and animate with
   `onAnimationFrame`.
 - **[Icons and charts with SVG](./40_svg.ts)**: SVG builders on `h` for an icon and a labelled progress ring.
+- **[Axis charts with Scale and Shape](./45_axis-charts.ts)**:
+  A bar chart with a value axis and a smoothed line with an area, drawn with
+  `h` from `Scale` and `Shape` in `effect/ui/charts`.
 - **[Using web components from other libraries](./50_custom-elements.ts)**:
   Use a third-party web component with typed properties and events via
   `Html.customElement`, and let the Model decide its cancelable changes.

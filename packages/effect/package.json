@@ -78,6 +78,7 @@
       "types": "./src/ui/html/HtmlServerViteDocument.d.ts"
     },
     "./ui/kit": "./src/ui/kit/index.ts",
+    "./ui/charts": "./src/ui/charts/index.ts",
     "./*": "./src/*.ts",
     "./ai/internal/*": null,
     "./chat/internal/*": null,
@@ -97,6 +98,7 @@
     "./ui/internal/*": null,
     "./ui/html/internal/*": null,
     "./ui/kit/internal/*": null,
+    "./ui/charts/internal/*": null,
     "./internal/*": null,
     "./index": null,
     "./*/index": null
@@ -164,10 +166,12 @@
         "types": "./src/ui/html/HtmlServerViteDocument.d.ts"
       },
       "./ui/kit": "./dist/ui/kit/index.js",
+      "./ui/charts": "./dist/ui/charts/index.js",
       "./*": "./dist/*.js",
       "./ui/internal/*": null,
       "./ui/html/internal/*": null,
       "./ui/kit/internal/*": null,
+      "./ui/charts/internal/*": null,
       "./internal/*": null,
       "./cli/internal/*": null,
       "./cluster/internal/*": null,
