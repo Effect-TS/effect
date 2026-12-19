@@ -443,6 +443,15 @@ export const fromDuplex = <RO>(
 
     const awaitDrain = (conn: Duplex) =>
       Effect.callback<void, Socket.SocketError>((resume) => {
+        // A destroyed socket has already emitted "drain", "error" and "close", so waiting would never end.
+        if (conn.destroyed) {
+          resume(Effect.fail(
+            new Socket.SocketError({
+              reason: new Socket.SocketWriteError({ cause: new Error("socket closed") })
+            })
+          ))
+          return
+        }
         function cleanup() {
           conn.off("drain", onDrain)
           conn.off("error", onError)
