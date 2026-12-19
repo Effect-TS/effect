@@ -1,5 +1,5 @@
-import { type Problem, verify } from "@effect/tla"
 import { readFileSync } from "node:fs"
+import { type Problem, verify } from "../harness.ts"
 import { build } from "./bundle.ts"
 
 // Enumerate maximal event sequences independently of the runtime. A terminal

@@ -1,16 +1,17 @@
-# @effect/tla
+# Effect verification tests
 
-Use this experimental Node package to check a TypeScript caller under explicit assumptions about its dependencies. The checker enumerates the reachable graph of a finite driver. Each result applies to that driver, its input domains, its observation mapping and the supplied module bindings.
+`@effect/tla` is a private, test-only workspace package. The [proofs](test/proofs) use the upstream `tla@0.0.22` compiler and model checker. The [test harness](test/harness.ts) supplies finite drivers and checks required traces through the checker's `stateGraph` callbacks.
 
-## Run the Effect.all example
-
-From the repository root run
+Run the tests from the repository root. The second command prints the evidence for both proofs and the expected counterexamples for their negative controls.
 
 ```sh
+nix develop -c pnpm --filter @effect/tla test
 nix develop -c pnpm --filter @effect/tla verify:all
 ```
 
-[The example](examples/all.ts) bundles the public exports from the current checkout with Rolldown. TLA-ts compiles that bundle together with [the driver](examples/all.model). There are no replacement modules for Effect primitives or the fiber runtime. The check includes the implementations of `suspend`, `callback`, `runFork`, and the fiber interpreter on the paths the driver reaches.
+## Checking Effect.all
+
+[The proof runner](test/proofs/all.ts) bundles the public exports from the current checkout with Rolldown. TLA-ts compiles that bundle together with [the driver](test/proofs/all.model). There are no replacement modules for Effect primitives or the fiber runtime. The check includes the implementations of `suspend`, `callback`, `runFork`, and the fiber interpreter on the paths the driver reaches.
 
 The driver supplies external events. For example, one required trace takes these steps.
 
@@ -24,9 +25,9 @@ This first driver treats each external event as one action. It excludes synchron
 
 ## Checking the default scheduler
 
-The [second driver](examples/scheduled.model) calls `runFork(program)` with two callback effects at concurrency two in default mode with collection enabled. It supplies no scheduler or budget override. The production `MixedScheduler` decides when to yield, and its dispatcher queues and runs the saved work.
+The [second driver](test/proofs/scheduled.model) calls `runFork(program)` with two callback effects at concurrency two in default mode with collection enabled. It supplies no scheduler or budget override. The production `MixedScheduler` decides when to yield, and its dispatcher queues and runs the saved work.
 
-The only declared assumption is [the immediate queue](examples/immediates.model). It installs FIFO `setImmediate` and `clearImmediate` inside the checker before importing the application. The report marks the result as `conditional` on that host behavior. The process running the checker keeps its own globals.
+The only declared assumption is [the immediate queue](test/proofs/immediates.model). It installs FIFO `setImmediate` and `clearImmediate` inside the checker before importing the application. The report marks the result as `conditional` on that host behavior. The process running the checker keeps its own globals.
 
 - `finish(i, bad)` resumes child i with a loop of 2,048 successful Effect instructions followed by a success or typed failure. The driver checks that the loop stops partway through and the dispatcher schedules a host callback.
 - `step` runs the oldest pending immediate. A live child must finish the loop. A stale callback must leave an interrupted child's progress unchanged.
@@ -34,14 +35,16 @@ The only declared assumption is [the immediate queue](examples/immediates.model)
 
 For example, `start → finish(0,TRUE) → finish(1,TRUE) → step → step` queues work for both children. The first immediate lets child 0 fail. The parent must report its error and child 1 must exit interrupted. The second immediate must preserve both exits and the single parent notification.
 
-[A separate enumerator](examples/scheduled.ts) generates all 37 maximal event sequences for this FIFO model, excluding disabled actions. The harness requires every sequence in the graph. A negative control removes the call that resumes a saved instruction in memory. The child exit check must fail after `start → finish(0,FALSE) → step`.
+[A separate enumerator](test/proofs/scheduled.ts) generates all 37 maximal event sequences for this FIFO model, excluding disabled actions. The harness requires every sequence in the graph. A negative control removes the call that resumes a saved instruction in memory. The child exit check must fail after `start → finish(0,FALSE) → step`.
 
 This model lets external events occur between immediate callbacks. It does not model Node event loop phases, timers, Promise microtasks or other host APIs. Each offered workload crosses the operation budget once. The scheduler check excludes yields during registration and cleanup, and runs separately from the first driver's delayed cleanup, third task, result mode and discard cases. Both checks rely on Rolldown and TLA-ts semantics. Neither establishes fairness or eventual progress.
 
-## Check another caller
+## Adding a proof
+
+Place new proofs under `test/proofs` and add a Vitest test that checks the evidence. This example uses a small caller with one assumed dependency.
 
 ```ts
-import { verify } from "@effect/tla"
+import { verify } from "../harness.ts"
 
 const evidence = await verify({
   files: {
@@ -75,7 +78,3 @@ Supply a boundary's `implementation` to check it. The harness substitutes one de
 A boundary can also supply a separate `lemma` problem that imports that boundary by its path. The harness injects the same contract and implementation into the lemma, checks its dependencies recursively and records the result. The caller check still runs because a separate driver may cover different inputs. An open nested dependency keeps the result conditional. This is bounded safety checking. It cannot turn an isolated provider check into a universal theorem for all callers.
 
 Save the result as JSON. `replay(problem, artifact)` reruns verification and rejects a mismatched report. The fingerprints bind the driver, virtual files, required properties, traces, stuttering policy, Node version and pinned TLA-ts version. Validating reports requires rerunning the checker.
-
-## Upstream
-
-The [refinement graph code](src/internal/refinement.ts) forks the graph collection portion of [TLA-ts](https://github.com/aidenybai/tla-ts/blob/9f854231847081260d692e3e407ce68eb5159cdd/packages/tla-ts/src/typescript/spec/refinement.ts) under its [modified license](LICENSE.tla-ts), which requires prior written permission for specified AI uses and certain commercial offerings. The compiler and model checker come from the pinned `tla` package. This fork retains action labels and tracks sets of compatible states across entire prefixes to avoid combining incompatible histories.

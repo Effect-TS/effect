@@ -1,62 +1,17 @@
 {
   "name": "@effect/tla",
-  "version": "4.2.1",
+  "version": "0.0.0",
+  "private": true,
   "type": "module",
-  "license": "SEE LICENSE IN LICENSE",
-  "description": "Finite-state refinement harnesses for TypeScript implementations and abstract contracts",
-  "homepage": "https://effect.website",
-  "repository": {
-    "type": "git",
-    "url": "https://github.com/Effect-TS/effect.git",
-    "directory": "packages/tla"
-  },
-  "bugs": {
-    "url": "https://github.com/Effect-TS/effect/issues"
-  },
-  "sideEffects": [],
-  "exports": {
-    "./package.json": "./package.json",
-    ".": "./src/index.ts",
-    "./*": "./src/*.ts",
-    "./internal/*": null,
-    "./index": null,
-    "./*/index": null
-  },
-  "files": [
-    "src/**/*.ts",
-    "dist/**/*.js",
-    "dist/**/*.js.map",
-    "dist/**/*.d.ts",
-    "dist/**/*.d.ts.map",
-    "AGENTS.md",
-    "CLAUDE.md",
-    "ai-docs/**/*",
-    "LICENSE.tla-ts"
-  ],
-  "publishConfig": {
-    "access": "public",
-    "provenance": true,
-    "exports": {
-      "./package.json": "./package.json",
-      ".": "./dist/index.js",
-      "./*": "./dist/*.js",
-      "./internal/*": null,
-      "./index": null,
-      "./*/index": null
-    }
-  },
   "scripts": {
-    "build": "tsc -b tsconfig.json",
-    "check": "tsc -b tsconfig.json",
-    "verify:all": "node examples/all.ts"
-  },
-  "dependencies": {
-    "tla": "0.0.22",
-    "typescript": "6.0.3"
+    "test": "vitest run --root ../.. --project @effect/tla --passWithNoTests=false",
+    "verify:all": "node test/proofs/all.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
     "rolldown": "^1.3.4",
+    "tla": "0.0.22",
+    "typescript": "6.0.3",
     "vitest": "5.1.2"
   }
 }

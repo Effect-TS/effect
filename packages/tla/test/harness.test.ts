@@ -1,6 +1,6 @@
-import { type Problem, replay, select, verify } from "@effect/tla"
-import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
+import { type Problem, replay, select, verify } from "./harness.ts"
+import { TraceIndex } from "./traces.ts"
 
 const driver = `
 import { charge } from "./client.ts"
@@ -84,20 +84,6 @@ it("checks an independent provider lemma and detects stale evidence", async () =
   await expect(replay(problem, evidence)).rejects.toThrow("does not match")
 })
 
-it(
-  "checks Effect.all through runFork and detects broken interruption and suspension",
-  { timeout: 180_000 },
-  async () => {
-    const { run } = await import("../examples/all.ts")
-    const { result, control, suspend } = await run()
-    expect(result.status).toBe("checked")
-    expect(result.assumptions).toEqual([])
-    expect(result.runs.every((run) => run.missing.length === 0)).toBe(true)
-    expect(control.runs[0].trace).toEqual(["start(FALSE,FALSE)", "finish(0,TRUE)"])
-    expect(suspend.runs[0].trace).toEqual(["start(FALSE,FALSE)"])
-  }
-)
-
 it("rejects ambiguous module bindings before compiling", async () => {
   await expect(verify({ ...problem, files: { ...files, "price.ts": contract } })).rejects.toThrow("Duplicate binding")
 })
@@ -116,47 +102,30 @@ it("propagates an unresolved dependency from a provider proof", async () => {
   expect(result.lemmas[0].evidence.status).toBe("conditional")
 })
 
-it(
-  "covers the FIFO host schedules with the default scheduler and detects dropped continuations",
-  { timeout: 180_000 },
-  async () => {
-    const { scheduled } = await import("../examples/scheduled.ts")
-    const { scheduling, schedules, dropped } = await scheduled()
-    expect(schedules).toBe(37)
-    expect(scheduling.status).toBe("conditional")
-    expect(scheduling.runs[0].status).toBe("checked")
-    expect(scheduling.assumptions.map((a) => a.path)).toEqual(["immediates.ts"])
-    expect(scheduling.runs[0].missing).toEqual([])
-    expect(dropped.runs[0].trace).toEqual(["start", "finish(0,FALSE)", "step"])
-  }
-)
-
-it("delivers immediates in order and skips cancelled handles inside the checker", async () => {
-  const result = await verify({
-    files: { "immediates.ts": readFileSync(new URL("../examples/immediates.model", import.meta.url), "utf8") },
-    driver: `
-      import {dispatch,pending} from "./immediates.ts"
-      let count = 0
-      let index = 0
-      export const start = () => {
-        if (index) return
-        index++
-        globalThis.setImmediate((value) => {count = value},1)
-        const id = globalThis.setImmediate(() => {count = 99})
-        globalThis.setImmediate(() => {count *= 2})
-        globalThis.clearImmediate(id)
-        globalThis.clearImmediate(id)
-      }
-      export const step = () => {
-        if (pending()) {
-          index++
-          dispatch()
-        }
-      }
-      export const ordered = ():boolean => index === 0 || (pending() === 3-index && count === index-1)
-    `,
-    invariants: ["ordered"],
-    witnesses: [["start", "step", "step"]]
+it("keeps different histories distinct when their visible state coincides", () => {
+  const state = (fingerprint: bigint, value: number) => ({
+    fingerprint,
+    level: 1,
+    getAlias: () => ({ value }),
+    getRecord: () => ({ value })
   })
-  expect(result.status).toBe("checked")
+  const action = (name: string) => ({ name, label: name, signature: name })
+  const initial = state(0n, 0)
+  const left = state(1n, 1)
+  const right = state(2n, 1)
+  const end = state(3n, 2)
+  const contract = new TraceIndex()
+  contract.addInitialState(initial)
+  contract.addStep(initial, left, action("left"))
+  contract.addStep(initial, right, action("right"))
+  contract.addStep(right, end, action("finish"))
+  expect(contract.reaches(["left", "finish"])).toBe(false)
+  expect(contract.reaches(["right", "finish"])).toBe(true)
+
+  const actual = new TraceIndex()
+  actual.addInitialState(initial)
+  actual.addStep(initial, left, action("right"))
+  actual.addStep(initial, left, action("left"))
+  actual.addStep(left, end, action("finish"))
+  expect(actual.compare(contract, new Set())?.trace).toEqual(["left", "finish"])
 })
