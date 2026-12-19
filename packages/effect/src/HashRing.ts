@@ -85,7 +85,16 @@ export const isHashRing = (u: unknown): u is HashRing<any> => hasProperty(u, Typ
  * **Details**
  *
  * `baseWeight` controls how many virtual points are added for a node with
- * weight `1`; it defaults to `128` and is clamped to at least `1`.
+ * weight `1`; it defaults to `128` and is clamped to at least `1`. Each node
+ * receives `weight * baseWeight` virtual points, rounded, and at least one.
+ *
+ * **Gotchas**
+ *
+ * A small `baseWeight` limits weight resolution: different weights can round
+ * to the same number of virtual points, and a node whose `weight * baseWeight`
+ * is below `0.5` still receives one point, so routing can deviate from the
+ * configured weights. Rarely, hash collisions between virtual points can also
+ * leave a node with no input that {@link get} routes to it.
  *
  * @see {@link add} for registering one node after creation
  * @see {@link addMany} for registering several nodes after creation
@@ -128,6 +137,11 @@ const Proto = {
  *
  * Use to register or update several nodes in a `HashRing` at the same weight.
  *
+ * **Details**
+ *
+ * The weight defaults to `1` and is clamped to at least `0.1`. Every
+ * registered node receives at least one virtual point for any `baseWeight`.
+ *
  * @stability unstable
  * @category combinators
  * @since 3.19.0
@@ -164,7 +178,7 @@ export const addMany: {
     if (toRemove) {
       self.ring = self.ring.filter(([, n]) => !toRemove.has(n))
     }
-    addNodesToRing(self, keys, Math.round(weight * self.baseWeight))
+    addNodesToRing(self, keys, Math.max(1, Math.round(weight * self.baseWeight)))
     updateTotalWeight(self)
     return self
   }
@@ -206,7 +220,8 @@ function updateTotalWeight<A extends PrimaryKey.PrimaryKey>(self: HashRing<A>) {
  * **Details**
  *
  * Nodes are matched by `PrimaryKey.value`. The weight defaults to `1` and is
- * clamped to at least `0.1`.
+ * clamped to at least `0.1`. Every registered node receives at least one
+ * virtual point for any `baseWeight`.
  *
  * **Gotchas**
  *
