@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json.schemastore.org/tsconfig",
+  "extends": "../../../tsconfig.base.json",
+  "include": ["src", "scripts", "test"],
+  "references": [
+    { "path": "../../effect" },
+    { "path": "../../platform/node" }
+  ],
+  "compilerOptions": {
+    "rootDir": "${configDir}",
+    "types": ["node"],
+    // The build bundles the command with rolldown; tsc only type checks.
+    "noEmit": true,
+    "declaration": false,
+    "declarationMap": false,
+    "composite": false,
+    "incremental": false
+  }
+}

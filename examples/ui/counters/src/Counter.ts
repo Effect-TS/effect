@@ -4,7 +4,7 @@ import { Html } from "effect/ui/html"
 import { Button } from "effect/ui/kit"
 
 export const CounterModel = Schema.Struct({
-  count: Schema.Number
+  count: Schema.Finite
 })
 
 export const CounterMessage = UiSchema.TaggedEnum({

@@ -5,13 +5,13 @@ import { Button } from "effect/ui/kit"
 import { Counter } from "./Counter.ts"
 
 export const CountersModel = Schema.Struct({
-  counterIds: Schema.Array(Schema.Number),
-  nextCounterId: Schema.Number
+  counterIds: Schema.Array(Schema.Finite),
+  nextCounterId: Schema.Finite
 })
 
 export const CountersMessage = UiSchema.TaggedEnum({
   ClickedAddCounter: {},
-  ClickedRemoveCounter: { id: Schema.Number }
+  ClickedRemoveCounter: { id: Schema.Finite }
 })
 
 export const Counters = Html.component({

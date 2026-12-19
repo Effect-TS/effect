@@ -8,7 +8,7 @@ const words = [
 ]
 
 export const textOf = (index: number): string =>
-  words[(index * 7) % words.length]!
+  words[(index * 7) % words.length]
 
 export const demoName = (): string =>
   new URLSearchParams(window.location.search).get("demo") ?? ""

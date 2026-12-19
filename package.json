@@ -54,7 +54,7 @@
     "@effect/doctest": "workspace:^",
     "@effect/jsdocs": "workspace:^",
     "@effect/oxc": "workspace:^",
-    "@effect/tsgo": "^0.74.1",
+    "@effect/tsgo": "^0.74.4",
     "@effect/ui-native": "workspace:^",
     "@effect/utils": "workspace:^",
     "@effect/vitest": "workspace:^",

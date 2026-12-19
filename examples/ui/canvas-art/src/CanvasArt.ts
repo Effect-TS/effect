@@ -22,35 +22,35 @@ const PALETTE = [
 ]
 
 export const Ball = Schema.Struct({
-  id: Schema.Number,
-  x: Schema.Number,
-  y: Schema.Number,
-  vx: Schema.Number,
-  vy: Schema.Number,
-  radius: Schema.Number,
+  id: Schema.Finite,
+  x: Schema.Finite,
+  y: Schema.Finite,
+  vx: Schema.Finite,
+  vy: Schema.Finite,
+  radius: Schema.Finite,
   color: Schema.String
 })
 export type Ball = typeof Ball.Type
 
 export const CanvasArtModel = Schema.Struct({
   balls: Schema.Array(Ball),
-  nextId: Schema.Number,
+  nextId: Schema.Finite,
   running: Schema.Boolean
 })
 export type CanvasArtModel = typeof CanvasArtModel.Type
 
 const NewBall = {
-  x: Schema.Number,
-  y: Schema.Number,
-  vx: Schema.Number,
-  vy: Schema.Number,
-  radius: Schema.Number,
+  x: Schema.Finite,
+  y: Schema.Finite,
+  vx: Schema.Finite,
+  vy: Schema.Finite,
+  radius: Schema.Finite,
   color: Schema.String
 }
 
 export const CanvasArtMessage = UiSchema.TaggedEnum({
-  TickedFrame: { delta: Schema.Number },
-  ClickedCanvas: { x: Schema.Number, y: Schema.Number },
+  TickedFrame: { delta: Schema.Finite },
+  ClickedCanvas: { x: Schema.Finite, y: Schema.Finite },
   CompletedGenerateBall: NewBall,
   ClickedClear: {},
   ClickedTogglePlay: {}
@@ -58,14 +58,14 @@ export const CanvasArtMessage = UiSchema.TaggedEnum({
 
 export const GenerateBall = Command.make(
   "GenerateBall",
-  { args: { x: Schema.Number, y: Schema.Number } },
+  { args: { x: Schema.Finite, y: Schema.Finite } },
   Effect.fnUntraced(function*({ x, y }) {
     const angle = yield* Random.nextBetween(0, Math.PI * 2)
     const speed = yield* Random.nextBetween(BALL_SPEED_MIN, BALL_SPEED_MAX)
     const radius = yield* Random.nextBetween(BALL_RADIUS_MIN, BALL_RADIUS_MAX)
     const color = PALETTE[
       yield* Random.nextIntBetween(0, PALETTE.length, { halfOpen: true })
-    ]!
+    ]
     return CanvasArtMessage.CompletedGenerateBall({
       x,
       y,

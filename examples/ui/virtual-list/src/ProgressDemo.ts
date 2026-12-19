@@ -16,9 +16,9 @@ const ProgressMessage = UiSchema.TaggedEnum({
 const ProgressModel = Schema.Struct({
   track: Schema.Boolean,
   ...scrolledFields,
-  scrolled: Schema.Number,
-  moves: Schema.Number,
-  stops: Schema.Number
+  scrolled: Schema.Finite,
+  moves: Schema.Finite,
+  stops: Schema.Finite
 })
 
 export const ProgressDemo = Html.component({

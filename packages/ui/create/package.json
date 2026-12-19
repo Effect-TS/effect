@@ -1,0 +1,54 @@
+{
+  "name": "create-effect-ui",
+  "type": "module",
+  "version": "4.2.0",
+  "license": "MIT",
+  "description": "Create an Effect UI app from one of its examples",
+  "homepage": "https://effect.website",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Effect-TS/effect.git",
+    "directory": "packages/ui/create"
+  },
+  "bugs": {
+    "url": "https://github.com/Effect-TS/effect/issues"
+  },
+  "tags": [
+    "typescript",
+    "ui",
+    "effect",
+    "scaffold"
+  ],
+  "keywords": [
+    "typescript",
+    "ui",
+    "effect",
+    "scaffold"
+  ],
+  "bin": {
+    "create-effect-ui": "./dist/bin.js"
+  },
+  "files": [
+    "dist/bin.js"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "scripts": {
+    "build": "node scripts/build.ts",
+    "check": "tsc -b tsconfig.json",
+    "verify": "node scripts/verify.ts"
+  },
+  "devDependencies": {
+    "@effect/platform-node": "workspace:^",
+    "@effect/tsgo": "0.74.4",
+    "@types/node": "^26.6.11",
+    "dprint": "^0.65.0",
+    "effect": "workspace:^",
+    "oxlint": "1.96.0",
+    "oxlint-tsgolint": "7.0.2009",
+    "rolldown": "^1.3.4",
+    "typescript": "7.0.2"
+  }
+}

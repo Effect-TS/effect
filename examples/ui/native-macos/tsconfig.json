@@ -5,11 +5,8 @@
     { "path": "../../../packages/effect" },
     { "path": "../../../packages/ui/native" }
   ],
-  "include": [
-    "test/**/*.ts",
-    "../../../packages/ui/native/src/internal/reactNative.d.ts"
-  ],
+  "include": ["src/**/*.ts", "test/**/*.ts", "vitest.config.ts"],
   "compilerOptions": {
-    "types": ["node"]
+    "types": ["node", "@effect/ui-native/assets"]
   }
 }

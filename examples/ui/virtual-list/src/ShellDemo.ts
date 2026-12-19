@@ -7,7 +7,7 @@ const ShellMessage = UiSchema.TaggedEnum({ ClickedJump: {}, ClickedAppend: {} })
 
 export const ShellDemo = Html.component({
   name: "ShellDemo",
-  model: Schema.Struct({ count: Schema.Number, jump: Schema.Number }),
+  model: Schema.Struct({ count: Schema.Finite, jump: Schema.Finite }),
   message: ShellMessage
 }).make({
   init: () => ({ count: 10_000, jump: 0 }),
