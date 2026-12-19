@@ -14,6 +14,7 @@ import * as Internal from "./internal/arbitrary/runner.ts"
 import type { Pipeable } from "./Pipeable.ts"
 import { hasProperty, type Predicate, type Refinement } from "./Predicate.ts"
 import type * as Schema_ from "./Schema.ts"
+import type * as SchemaAST from "./SchemaAST.ts"
 import type * as Types from "./Types.ts"
 
 /**
@@ -64,6 +65,11 @@ export interface Arbitrary<out A> extends Pipeable {
  *
  * **Details**
  *
+ * `onBefore` receives each decoded AST node with its checks intact. Return an arbitrary for the node's decoded type
+ * to override default derivation, or `undefined` to continue. The node's checks also filter replacement values and
+ * shrink candidates. Use `recur` during derivation to obtain arbitraries for child nodes. Recursing on the current
+ * node is unsupported.
+ *
  * `shrink` returns the immediate semantic simplifications of a failing value. Each returned candidate is validated
  * against the decoded side of the original Schema before it can reach the property.
  *
@@ -72,6 +78,9 @@ export interface Arbitrary<out A> extends Pipeable {
  * @since 4.0.0
  */
 export interface SchemaOptions<A> {
+  readonly onBefore?:
+    | ((ast: SchemaAST.AST, recur: (ast: SchemaAST.AST) => Arbitrary<unknown>) => Arbitrary<unknown> | undefined)
+    | undefined
   readonly shrink?: ((value: A) => ReadonlyArray<A>) | undefined
 }
 
