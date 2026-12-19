@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Effect, Result, Schema, SchemaAST, SchemaGetter, SchemaParser, SchemaTransformation } from "effect"
+import { Effect, Exit, Result, Schema, SchemaAST, SchemaGetter, SchemaParser, SchemaTransformation } from "effect"
 import * as Codegen from "effect/internal/schema/codegen"
 import * as Registry from "effect/internal/schema/compilerRegistry"
 import { SchemaJITCompiler } from "effect/schema"
@@ -424,6 +424,18 @@ const install = {
 
 describe("Schema compilers: transformations with checked sources", { concurrent: false }, () => {
   for (const compiler of ["jit", "aot"] as const) {
+    it(`${compiler} keeps conversion failures immediate only for synchronous callers`, async () => {
+      const schema = Schema.Array(Schema.Struct({ amount: Schema.FiniteFromString }))
+      await install[compiler](schema)
+      const input = [{ amount: null }]
+      const sync = SchemaParser.run(schema.ast, Effect.mapErrorEager)
+      assert.isTrue(Exit.isExit(sync(input)))
+      assert.isFalse(Exit.isExit(sync(input, { reportInput: true })))
+      assert.isFalse(Exit.isExit(SchemaParser.decodeUnknownEffect(schema)(input)))
+      const unrelated = Schema.Struct({ count: Schema.NumberFromString.annotate({ title: "other" }) })
+      assert.isTrue(Exit.isExit(SchemaParser.run(unrelated.ast, Effect.mapErrorEager)({ count: null })))
+    })
+
     it(`${compiler} preserves oneOf TemplateLiteral guards and constructors`, async () => {
       const shapes: ReadonlyArray<(f: Fixtures) => readonly [Schema.Top, (value: string) => unknown]> = [
         (f) => [f.OneOf, (value) => value],

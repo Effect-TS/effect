@@ -173,11 +173,15 @@ live in the same `WeakMap`: there is no separate AOT cache, and a later
 ### What is specialized
 
 Encoding-free graphs of supported primitives, Objects, Arrays, tuples, Unions
-and template literals can use generated validators. Struct and homogeneous Array
-decoding and construction also have generated loops. Pure fixed Struct and
-homogeneous Array constructors can additionally use the synchronous `make` fast
-path; composite children are resolved through the same registry. These loops
-share the interpreter's diagnostic and asynchronous continuation helpers.
+and template literals can use generated validators. Pure fixed Struct and
+homogeneous Array schemas can use generated synchronous decoding and `make`
+functions. For detailed decoding and construction, the compiler generates
+field handling for each Struct. Homogeneous Arrays share one runtime loop
+that calls the compiled element parser and retains the current item if parsing
+pauses. A Struct that finishes immediately can write its result directly into
+the array. Checks and transformations still receive the complete value.
+Both use the interpreter's helpers for reporting issues and resolve
+child parsers through the same registry.
 Other detailed traversals and constructors use the existing interpreter with
 registry-resolved children; there is no separate diagnostic interpreter in the
 compiler.
