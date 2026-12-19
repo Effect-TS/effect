@@ -305,10 +305,11 @@ const refresh = (inst: Inst, seq: number | undefined | void): boolean => {
  * @internal
  *
  * A provider that reads others refreshes as it renders, once its props are final. Refreshing when a provider above
- * changes would give its readers' `onChange` a value made from old props.
+ * changes would give its readers' `onChange` a value made from old props. Any provider refreshes before its first
+ * render, so readers placed in it see the Model `onPropsChange` gave it, not the one `init` did.
  */
 export const rendered = (inst: Inst): void => {
-  if (inst.providing !== undefined && inst.reading !== undefined) {
+  if (inst.providing !== undefined && (inst.reading !== undefined || inst.rendered === undefined)) {
     refresh(inst, undefined)
   }
 }
