@@ -100,4 +100,45 @@ await run("select", async ({ browser, expect, failures, url }) => {
   await page.locator("[data-select-scroll-arrow=down]").waitFor({ state: "detached" })
   const footerKept = await page.evaluate(() => document.getElementById("footer") === globalThis.footer)
   expect(footerKept, "Hiding the down arrow keeps a trailing sibling div", footerKept)
+
+  for (const direction of ["ltr", "rtl"]) {
+    await page.goto(url + "select.html?scroll")
+    await page.addStyleTag({
+      content: `
+        .scroll { direction: ${direction}; }
+        #trigger { position: fixed; left: 540px; width: 210px; border: 0; padding-inline: 10px; text-align: start; }
+        [role=option] { padding-inline-start: 24px; }
+        .popup { box-sizing: border-box; padding-inline: 4px; min-width: var(--item-aligned-width); }
+      `
+    })
+    await page.locator("#trigger").press("Enter")
+    await page.locator(".popup[data-side=none]").waitFor()
+    const edges = await page.evaluate((direction) => {
+      const rect = (selector) => document.querySelector(selector).getBoundingClientRect()
+      const start = direction === "rtl" ? "right" : "left"
+      const end = direction === "rtl" ? "left" : "right"
+      return {
+        value: rect("[data-select-value]")[start],
+        item: rect("[data-selected] [data-select-item-text]")[start],
+        trigger: rect("#trigger")[end],
+        popup: rect(".popup")[end]
+      }
+    }, direction)
+    expect(
+      Math.abs(edges.item - edges.value) <= 1 && Math.abs(edges.popup - edges.trigger) <= 1,
+      "An item-aligned width keeps the text aligned and reaches the trigger's far edge in " + direction,
+      edges
+    )
+  }
+
+  await page.setViewportSize({ width: 200, height: 600 })
+  await page.locator(".popup").waitFor({ state: "hidden" })
+  await page.addStyleTag({ content: "#trigger { left: 0; width: 100%; }" })
+  await page.locator("#trigger").press("Enter")
+  const fitted = await page.locator(".popup[data-side=none]").boundingBox()
+  expect(
+    fitted?.x === 5 && fitted.width === 190,
+    "Reopening on a narrow viewport fits the aligned popup between both side gaps",
+    fitted
+  )
 }, { root: import.meta.dirname })
