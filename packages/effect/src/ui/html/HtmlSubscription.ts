@@ -59,9 +59,9 @@ import * as signals from "./internal/signals.ts"
 export interface DocumentEvents {
   readonly keydown: Html.KeyPayload
   readonly keyup: Html.KeyPayload
-  readonly mousedown: Html.PointerPayload
-  readonly mouseup: Html.PointerPayload
-  readonly click: Html.PointerPayload
+  readonly mousedown: Html.ClickPayload
+  readonly mouseup: Html.ClickPayload
+  readonly click: Html.ClickPayload
   readonly pointerup: Html.PointerPayload
   readonly pointercancel: Html.PointerPayload
 }

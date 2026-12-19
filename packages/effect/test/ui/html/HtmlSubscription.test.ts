@@ -84,6 +84,7 @@ const Phases = Html.component({
       ({ defaultPrevented }) => PhaseMessage.Heard({ what: `bubble ${defaultPrevented}` })
     ),
     HtmlSubscription.onWindow("focus", PhaseMessage.Heard({ what: "focus" })),
+    HtmlSubscription.onDocument("click", ({ detail }) => PhaseMessage.Heard({ what: `click ${detail}` })),
     HtmlSubscription.onDocument(
       "pointercancel",
       ({ button, pointerType }) => PhaseMessage.Heard({ what: `cancel ${button} ${pointerType}` })
@@ -471,9 +472,10 @@ describe("HtmlScene.fireDocument and fireWindow", () => {
 
       // The capture listener is gone, so only the bubble one runs.
       scene.fireDocument("mousedown").expectDefaultPrevented(false)
+        .fireDocument("click")
         .fireWindow("focus")
         .expect(Locator.tag("output")).toHaveText(
-          "capture,bubble true,bubble false,focus"
+          "capture,bubble true,bubble false,click 1,focus"
         )
     }).pipe(Effect.provide(testLayer)))
 

@@ -12,11 +12,12 @@ import * as defaults from "./defaults.ts"
 export type Listener = (payload: unknown, preventDefault: () => void) => void
 
 const key = defaults.keyPayload("", undefined)
+const click = defaults.clickPayload
+const mouse = defaults.mousePayload
 const blur = { within: false }
 const scroll = { top: 0, left: 0 }
 const resize = { width: 0, height: 0 }
 const pointerEvents: ReadonlySet<string> = new Set([
-  "click",
   "pointerup",
   "pointercancel"
 ])
@@ -50,7 +51,9 @@ export const fire = (
     : event === "keydown" || event === "keyup"
     ? key
     : event === "mousedown" || event === "mouseup"
-    ? scene.mouse
+    ? mouse
+    : event === "click"
+    ? click
     : pointerEvents.has(event)
     ? scene.pointer
     : undefined

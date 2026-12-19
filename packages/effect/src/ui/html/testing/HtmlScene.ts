@@ -175,8 +175,9 @@ export interface Steps<C extends AnyComponent, Parts = never> extends Scene.Step
    *
    * - Each pointer and mouse event carries the mouse's primary button at the
    *   origin with no modifier keys, and the pointer events pointer id 1 where
-   *   the mouse events have none. `fire` sends an event with another payload,
-   *   such as a tap's `pointerType`.
+   *   the mouse events have none. `mousedown`, `mouseup` and `click` carry a
+   *   count of 1. `fire` sends an event with another payload, such as a tap's
+   *   `pointerType`.
    * - A `pointerdown` handler set with `capturePointer: true` that sends a
    *   message takes the rest of the click, `mousedown` aside, and its defaults.
    * - Cancelling `pointerdown` skips `mousedown` and `mouseup` but not
@@ -474,7 +475,7 @@ class StepsImpl extends internal.SceneCursor {
           const skipMouse = send(found, "pointerdown")
           if (!skipMouse) {
             const held = enabled(state.root, found)
-            if (held !== undefined) send(held, "mousedown", internal.mouse)
+            if (held !== undefined) send(held, "mousedown", defaults.mousePayload)
           }
           const pressed = enabled(state.root, captured ?? found)
           if (pressed === undefined) return
@@ -489,13 +490,13 @@ class StepsImpl extends internal.SceneCursor {
           if (!skipMouse) {
             const up = enabled(root, pressed)
             if (up === undefined) return
-            send(up, "mouseup", internal.mouse)
+            send(up, "mouseup", defaults.mousePayload)
           }
           const released = enabled(root, pressed)
           if (released === undefined) return
           const clicked = out.root
           const label = defaults.activatedLabel(clicked, pathOf(released))
-          prevented = send(released, "click")
+          prevented = send(released, "click", defaults.clickPayload)
           if (prevented) return
           if (label === undefined) return apply(root, plan)
           // The label's click may have changed its control.
@@ -507,7 +508,7 @@ class StepsImpl extends internal.SceneCursor {
             send(
               forwarded.node,
               "click",
-              internal.pointer,
+              defaults.clickPayload,
               forwarded.description
             )
           ) {

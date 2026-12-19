@@ -24,6 +24,8 @@ const pressedWith = (
   return (name.startsWith("pointer") ? own : last ?? own) ?? "mouse"
 }
 
+const clicks: ReadonlySet<string> = new Set(["click", "dblclick", "mousedown", "mouseup"])
+
 const fieldsOf = (
   form: HTMLFormElement,
   submitter: HTMLElement | null
@@ -226,7 +228,7 @@ export const payloadOf = (
     case "pointerenter":
     case "pointerleave": {
       const e = event as PointerEvent
-      return {
+      const payload = {
         button: e.button ?? 0,
         x: e.clientX ?? 0,
         y: e.clientY ?? 0,
@@ -234,6 +236,8 @@ export const payloadOf = (
         pointerId: e.pointerId ?? -1,
         pointerType: pressedWith(name, event, pointer)
       }
+      // A `CustomEvent` of the same name carries any `detail`, and a plain `Event` none.
+      return clicks.has(name) ? { ...payload, detail: typeof e.detail === "number" ? e.detail : 0 } : payload
     }
     case "keydown":
     case "keyup": {

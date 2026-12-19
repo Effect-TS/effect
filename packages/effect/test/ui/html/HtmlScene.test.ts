@@ -577,10 +577,10 @@ describe("HtmlScene", () => {
             h.div(
               h.form.on("submit", "submit").children(
                 h.button.on("pointerdown", ({ pointerId }) => `pd${pointerId}`)
-                  .on("mousedown", ({ pointerId }) => `md${pointerId}`)
+                  .on("mousedown", ({ detail, pointerId }) => `md${pointerId}:${detail}`)
                   .on("pointerup", ({ pointerId }) => `pu${pointerId}`)
-                  .on("mouseup", ({ pointerId }) => `mu${pointerId}`)
-                  .on("click", "ck")
+                  .on("mouseup", ({ detail, pointerId }) => `mu${pointerId}:${detail}`)
+                  .on("click", ({ detail }) => `ck${detail}`)
                   .children("All")
               ),
               h.input.attrs({ type: "checkbox", "aria-label": "CancelPD" })
@@ -617,7 +617,7 @@ describe("HtmlScene", () => {
         const scene = yield* HtmlScene.make(Sequence, {})
         scene.click("All")
           .expectDefaultPrevented()
-          .expect(log).toHaveText("pd1|md-1|pu1|mu-1|ck|submit")
+          .expect(log).toHaveText("pd1|md-1:1|pu1|mu-1:1|ck1|submit")
           .click(HtmlLocator.label("CancelPD"))
           .expectDefaultPrevented(false)
           .expect(log).toHaveText(/\|pd-cancel\|pu\|ck\|ch$/)

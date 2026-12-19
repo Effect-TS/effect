@@ -305,7 +305,7 @@ const htmlSteps = (
           throw new Error(`HtmlPlay.click: ${locator.description} is disabled`)
         }
         const skipMouse = send(found, "pointerdown")
-        if (!skipMouse && !send(found, "mousedown", scene.mouse)) {
+        if (!skipMouse && !send(found, "mousedown", defaults.mousePayload)) {
           focused(focusFrom(internal.ancestors(found)))
         }
         const node = captured ?? found
@@ -326,7 +326,7 @@ const htmlSteps = (
             )
             : []
           send(node, "pointerup")
-          if (!skipMouse) send(node, "mouseup", scene.mouse)
+          if (!skipMouse) send(node, "mouseup", defaults.mousePayload)
           const apply = (plan: ReadonlyArray<defaults.ClickEvent>) => {
             for (const { checks, event, node, payload } of plan) {
               const element = node as TestHost.TestElement
@@ -344,7 +344,7 @@ const htmlSteps = (
               send(element, event, sent)
             }
           }
-          if (!send(node, "click")) {
+          if (!send(node, "click", defaults.clickPayload)) {
             apply(plan)
             const forwarded = label !== undefined &&
                 internal.ancestors(label as TestHost.TestElement).includes(
@@ -355,7 +355,7 @@ const htmlSteps = (
             if (forwarded !== undefined) {
               const control = forwarded.node as TestHost.TestElement
               focused(focus?.move(control))
-              if (!send(control, "click")) apply(forwarded.plan)
+              if (!send(control, "click", defaults.clickPayload)) apply(forwarded.plan)
             }
           }
         }
