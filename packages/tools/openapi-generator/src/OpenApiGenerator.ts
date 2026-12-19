@@ -975,14 +975,14 @@ const buildParameterSchema = <
       "properties" in paramSchema &&
       Predicate.isObject(paramSchema.properties)
     ) {
-      const required = "required" in paramSchema
+      const required = "required" in paramSchema && Array.isArray(paramSchema.required)
         ? paramSchema.required as Array<string>
         : []
 
       for (const [name, propertySchema] of Object.entries(paramSchema.properties)) {
         const adjustedName = `${parameter.name}[${name}]`
         Rec.assignProperty(schema.properties, adjustedName, propertySchema as JsonSchema.JsonSchema)
-        if (required.includes(name)) {
+        if (parameter.required && required.includes(name)) {
           schema.required.push(adjustedName)
         }
         added.push(adjustedName)

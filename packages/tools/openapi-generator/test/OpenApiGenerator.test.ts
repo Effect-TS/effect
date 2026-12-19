@@ -4689,6 +4689,151 @@ export const withString: UploadRequestFormData = { files: ["upload.txt"] }
 `
       }
     )
+
+    const objectQueryParamSpec = (required?: boolean): OpenAPISpec => ({
+      openapi: "3.1.0",
+      info: { title: "Object query parameter", version: "1.0.0" },
+      components: { schemas: {}, securitySchemes: {} },
+      security: [],
+      tags: [],
+      paths: {
+        "/items": {
+          get: {
+            operationId: "listItems",
+            tags: ["Items"],
+            security: [],
+            parameters: [
+              {
+                name: "proxy",
+                in: "query",
+                ...(required === undefined ? {} : { required }) as { readonly required: boolean },
+                schema: {
+                  type: "object",
+                  required: ["host", "port"],
+                  properties: {
+                    host: { type: "string" },
+                    port: { type: "integer" },
+                    username: { type: "string" }
+                  }
+                }
+              },
+              {
+                name: "limit",
+                in: "query",
+                required: false,
+                schema: { type: "integer" }
+              }
+            ],
+            responses: {
+              "200": {
+                description: "OK",
+                content: {
+                  "application/json": {
+                    schema: {
+                      type: "object",
+                      properties: { ok: { type: "boolean" } }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    })
+
+    for (
+      const [format, assertIncludes] of [
+        ["httpclient", assertRuntimeIncludes],
+        ["httpclient-type-only", assertTypeOnlyIncludes]
+      ] as const
+    ) {
+      for (const [label, required] of [["required: false", false], ["omitted required", undefined]] as const) {
+        it.effect(
+          `keeps flattened properties optional when an object query parameter is optional with ${label} (${format})`,
+          () =>
+            assertIncludes(
+              objectQueryParamSpec(required),
+              [
+                `readonly "proxy[host]"?: string`,
+                `readonly "proxy[port]"?: number`,
+                `readonly "proxy[username]"?: string`,
+                `readonly "limit"?: number`
+              ],
+              [
+                `readonly "proxy[host]": string`,
+                `readonly "proxy[port]": number`
+              ]
+            )
+        )
+      }
+
+      it.effect(`keeps inner required properties required when an object query parameter is required (${format})`, () =>
+        assertIncludes(
+          objectQueryParamSpec(true),
+          [
+            `readonly "proxy[host]": string`,
+            `readonly "proxy[port]": number`,
+            `readonly "proxy[username]"?: string`,
+            `readonly "limit"?: number`
+          ]
+        ))
+    }
+
+    for (const [label, required] of [["required: false", false], ["omitted required", undefined]] as const) {
+      it.effect(
+        `keeps flattened query schema properties optional when an object query parameter is optional with ${label} (httpapi)`,
+        () =>
+          assertHttpApiIncludes(
+            objectQueryParamSpec(required),
+            [
+              `"proxy[host]": Schema.optionalKey(Schema.String)`,
+              `"proxy[port]": Schema.optionalKey(Schema.Int)`,
+              `"proxy[username]": Schema.optionalKey(Schema.String)`,
+              `"limit": Schema.optionalKey(Schema.Int)`
+            ]
+          )
+      )
+    }
+
+    it.effect("keeps inner required query schema properties required when an object query parameter is required (httpapi)", () =>
+      assertHttpApiIncludes(
+        objectQueryParamSpec(true),
+        [
+          `"proxy[host]": Schema.String`,
+          `"proxy[port]": Schema.Int`,
+          `"proxy[username]": Schema.optionalKey(Schema.String)`
+        ]
+      ))
+
+    itGeneratedClientsCompile(
+      "allows omitting an optional object query parameter with inner required fields",
+      objectQueryParamSpec(false),
+      {
+        usage: `declare const httpClient: HttpClient.HttpClient
+const client = make(httpClient)
+export const withUndefined = client.listItems(undefined)
+export const withEmptyOptions = client.listItems({})
+export const withLimitOnly = client.listItems({ params: { limit: 10 } })
+export const withProxy = client.listItems({ params: { "proxy[host]": "example.com", "proxy[port]": 8080 } })
+`
+      }
+    )
+
+    itGeneratedClientsCompile(
+      "requires inner required fields when an object query parameter is required",
+      objectQueryParamSpec(true),
+      {
+        usage: `declare const httpClient: HttpClient.HttpClient
+const client = make(httpClient)
+export const withProxy = client.listItems({ params: { "proxy[host]": "example.com", "proxy[port]": 8080 } })
+// @ts-expect-error Required object query parameter makes options required.
+export const withUndefined = client.listItems(undefined)
+// @ts-expect-error Required object query parameter requires its inner required fields.
+export const missingProxy = client.listItems({ params: { limit: 10 } })
+`
+      }
+    )
   })
 })
 
