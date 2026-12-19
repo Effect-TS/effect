@@ -131,6 +131,75 @@ describe("Query snapshots", () => {
     assert.isTrue(Equal.equals(Schema.decodeUnknownSync(json)([]), empty))
   })
 
+  it("encodes a patched snapshot whose success has transforming fields to the encoded JSON form (#11682)", () => {
+    const Row = Schema.Struct({
+      id: Schema.String,
+      createdAt: Schema.DateFromString
+    })
+    class GetRows extends Query.Service<GetRows>()(
+      "rows/GetRows",
+      {
+        args: { key: Schema.String },
+        success: Schema.Array(Row),
+        error: Schema.Never,
+        staleTime: "5 minutes"
+      }
+    ) {}
+    const def = Query.defOf(GetRows)
+    const at = { args: { key: "x" }, argsKey: def.argsKey({ key: "x" }) }
+    const createdAt = new Date("2026-12-07T00:00:00.000Z")
+    const rows = [{ id: "a", createdAt }]
+    const json = Schema.toCodecJson(resultSchema(GetRows, "rows"))
+
+    const unpatched = Query.makeSnapshot(
+      def,
+      "rows",
+      at,
+      AsyncResult.success(rows, { timestamp: 5 }),
+      false
+    )
+    assert.deepStrictEqual(Schema.encodeUnknownSync(json)(unpatched), [
+      `{"key":"x"}`,
+      0,
+      [{ id: "a", createdAt: createdAt.toISOString() }],
+      5,
+      false
+    ])
+
+    const patched = Query.makeSnapshot(
+      def,
+      "rows",
+      at,
+      AsyncResult.success(rows, { timestamp: 5 }),
+      true
+    )
+    // On main the patched decoded Date is passed toward the JSON codec's string
+    // side and encoding throws `Expected string at [2][0]["createdAt"]`.
+    const patchedEncoded = Schema.encodeUnknownSync(json)(patched)
+    assert.deepStrictEqual(patchedEncoded, [
+      `{"key":"x"}`,
+      0,
+      [{ id: "a", createdAt: createdAt.toISOString() }],
+      5,
+      true
+    ])
+
+    // The tuple is carried as JSON text by page state / history.state and the
+    // encoded wire form (transforming fields as strings) plus the patched flag
+    // survive that round trip. The query runtime decodes the restored result
+    // through the query's own schema when it re-seeds/refetches.
+    const decoded = Schema.decodeUnknownSync(json)(JSON.parse(JSON.stringify(patchedEncoded)))
+    const decodedData = Query.snapshotData(decoded)
+    assert.strictEqual(decodedData?.patched, true)
+    const decodedResult = decodedData?.result
+    assert.ok(decodedResult !== undefined && decodedResult._tag === "Success")
+    if (decodedResult !== undefined && decodedResult._tag === "Success") {
+      const row = (decodedResult.value as Array<{ id: string; createdAt: string }>)[0]
+      assert.strictEqual(row.id, "a")
+      assert.strictEqual(row.createdAt, createdAt.toISOString())
+    }
+  })
+
   it("never carries waiting, and records the patched flag only over a Success", () => {
     const waiting = Query.makeSnapshot(
       def,
