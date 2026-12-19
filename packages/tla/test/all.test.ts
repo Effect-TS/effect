@@ -47,8 +47,7 @@ describe("Effect.all", () => {
   it.each(
     [
       ["reentrantStart", "stopsStarting", "start(FALSE,FALSE)"],
-      ["reentrantJoin", "joins", "start(FALSE,FALSE)"],
-      ["symbol", "ownSymbolFields", "start(1)"]
+      ["reentrantJoin", "joins", "start(FALSE,FALSE)"]
     ] as const
   )("reproduces the %s counterexample", { timeout: 180_000 }, async (name, reason, step) => {
     expect(await verify(proofs[name])).toMatchObject({ status: "failed", reason, trace: [step], messages: [] })

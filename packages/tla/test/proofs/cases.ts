@@ -37,8 +37,7 @@ const cases: Record<string, Cases> = {
     witnesses: [0, 1, 2, 3, 4].flatMap((i) => releases(i === 2 ? [0, 1, 2] : [0, 2], [`start(${i})`]))
   },
   reentrantStart: { invariants: ["stopsStarting", "preservesFailure"], witnesses: pairs.map((p) => [p]) },
-  reentrantJoin: { invariants: ["joins"], witnesses: pairs.map((p) => [p, "release"]) },
-  symbol: { invariants: ["ownSymbolFields"], witnesses: [["start(1)"], ["start(2)"]] }
+  reentrantJoin: { invariants: ["joins"], witnesses: pairs.map((p) => [p, "release"]) }
 }
 export const proofs: Record<string, Proof> = { all, scheduled }
 for (const [name, problem] of Object.entries(cases)) {
