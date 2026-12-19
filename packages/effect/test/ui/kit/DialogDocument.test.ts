@@ -1611,32 +1611,51 @@ describe("Dialog in a document", { concurrent: false }, () => {
       assert.strictEqual(document.activeElement?.id, "b-field")
     }))
 
-  it.effect("a dialog unmounted while open gives focus back, though its parent dialog took focus as it went", () =>
+  it.effect("disposing an open dialog leaves focus where the next view puts it", () =>
     Effect.gen(function*() {
-      yield* Effect.scoped(Effect.gen(function*() {
-        const { send } = yield* mountPage({ a: false })
-        byId("page").focus()
-        byId("trigger").click()
-        yield* tick
-        assert.strictEqual(document.activeElement?.id, "first")
-        send(Message.Removed())
-        yield* tick
-        assert.isNull(document.querySelector(".popup-a"))
-        assert.strictEqual(document.activeElement?.id, "page")
-      }))
-      const { app, send } = yield* mountPage({ nested: true, b: true })
-      assert.strictEqual(document.activeElement?.id, "b-field")
-      const parent = app.querySelector<HTMLElement>(".popup-a")!
-      const recovery = new MutationObserver(() => {
-        if (byId("b-field") === null) parent.focus()
-      })
-      recovery.observe(app, { childList: true, subtree: true })
+      const page = yield* container
+      page.appendChild(document.createElement("button")).focus()
+      yield* Effect.scoped(mountPage({}))
+      const next = page.appendChild(document.createElement("input"))
+      next.focus()
+      yield* tick
+      assert.strictEqual(document.activeElement, next)
+    }))
+
+  it.effect("a dialog unmounted while open gives focus back", () =>
+    Effect.gen(function*() {
+      const { send } = yield* mountPage({ a: false })
+      byId("page").focus()
+      byId("trigger").click()
+      yield* tick
+      assert.strictEqual(document.activeElement?.id, "first")
       send(Message.Removed())
       yield* tick
-      recovery.disconnect()
-      assert.isNull(byId("b-field"))
-      assert.strictEqual(document.activeElement?.id, "trigger-b")
+      assert.isNull(document.querySelector(".popup-a"))
+      assert.strictEqual(document.activeElement?.id, "page")
     }))
+
+  for (const mode of ["document", "open", "closed"] as const) {
+    it.effect(`a nested dialog unmounted while open gives focus back to its trigger after its parent takes focus (${mode})`, () =>
+      Effect.gen(function*() {
+        yield* popovers
+        const host = yield* container
+        const root = mode === "document" ? document : host.attachShadow({ mode })
+        const into = root === document ? host : root.appendChild(document.createElement("div"))
+        const { app, send } = yield* mountPage({ nested: true, b: true }, into)
+        assert.strictEqual(root.activeElement?.id, "b-field")
+        const parent = app.querySelector<HTMLElement>(".popup-a")!
+        const recovery = new MutationObserver(() => {
+          if (root.getElementById("b-field") === null) parent.focus()
+        })
+        recovery.observe(app, { childList: true, subtree: true })
+        send(Message.Removed())
+        yield* tick
+        recovery.disconnect()
+        assert.isNull(root.getElementById("b-field"))
+        assert.strictEqual(root.activeElement?.id, "trigger-b")
+      }))
+  }
 
   it.effect("with the trigger disabled or gone, focus goes back to what had it before the open, over what had it since", () =>
     Effect.gen(function*() {
