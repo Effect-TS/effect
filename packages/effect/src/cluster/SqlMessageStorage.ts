@@ -28,11 +28,19 @@
  * isolation level, which must also be READ COMMITTED on MySQL before 8.0.20
  * and on MariaDB, or it can deadlock with a concurrent reply.
  *
+ * `withTransaction` preserves typed body failures (including `SqlError`) and
+ * converts transaction-control `SqlError`s (`BEGIN`, `SAVEPOINT`, `COMMIT`)
+ * into defects. Custom `SqlClient` wrappers must preserve `Cause` annotations
+ * for body `SqlError`s to stay typed; rebuilding failures with `Effect.fail`
+ * turns body `SqlError`s into defects without affecting other typed errors.
+ *
  * @stability unstable
  * @since 4.0.0
  */
 // eslint-disable effect/no-bigint-literals
 import * as Arr from "../Array.ts"
+import * as Cause from "../Cause.ts"
+import * as Context from "../Context.ts"
 import * as Digest from "../crypto/Digest.ts"
 import * as Effect from "../Effect.ts"
 import { identity } from "../Function.ts"
@@ -1042,10 +1050,26 @@ export const makeEncodedStorage: (options?: {
         withTracerDisabled
       ),
 
-    withTransaction: (effect) =>
-      sql.withTransaction(effect).pipe(
-        Effect.catchIf(isSqlError, Effect.die)
-      )
+    withTransaction: <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+      Effect.suspend(() => {
+        // Unique to this run, as a `SqlError` marked by an earlier run can fail
+        // a later transaction control.
+        const token = {}
+        return mapSqlErrorFails(
+          sql.withTransaction(
+            mapSqlErrorFails(
+              effect,
+              (reason) => reason.annotate(Context.make(TransactionBody, token), { overwrite: true })
+            )
+          ),
+          (reason) => {
+            const annotations = Cause.reasonAnnotations(reason)
+            return reason.annotations.get(TransactionBody.key) === token
+              ? Cause.makeFailReason(reason.error).annotate(Context.omit(TransactionBody)(annotations))
+              : Cause.makeDieReason(reason.error).annotate(annotations)
+          }
+        )
+      })
   }
   return encoded
 }, withTracerDisabled)
@@ -1530,6 +1554,24 @@ export const layer: Layer.Layer<
 // -------------------------------------------------------------------------------------------------
 // internal
 // -------------------------------------------------------------------------------------------------
+
+/**
+ * Marks the `SqlError` failures of a transaction body, which
+ * `SqlClient.withTransaction` can't tell apart from its own.
+ */
+const TransactionBody = Context.Service<never, object>("effect/cluster/SqlMessageStorage/TransactionBody")
+
+const mapSqlErrorFails = <A, E, R>(
+  effect: Effect.Effect<A, E | SqlError, R>,
+  f: (reason: Cause.Fail<unknown>) => Cause.Reason<unknown>
+): Effect.Effect<A, E, R> =>
+  Effect.catchCause(effect, (cause) =>
+    Effect.failCause(
+      // The `SqlError` failures that `f` keeps are the body's, so are in `E`.
+      Cause.fromReasons(
+        cause.reasons.map((reason) => Cause.isFailReason(reason) && isSqlError(reason.error) ? f(reason) : reason)
+      ) as Cause.Cause<E>
+    ))
 
 const messageKind = {
   "Request": 0,
