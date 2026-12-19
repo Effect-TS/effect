@@ -33,6 +33,36 @@ import * as OtlpResource from "./OtlpResource.ts"
 import { OtlpSerialization } from "./OtlpSerialization.ts"
 
 /**
+ * Creates an Effect `Logger` that converts each log entry into an
+ * {@link ILogRecord} and passes it to `onRecord`.
+ *
+ * **When to use**
+ *
+ * Use when you want OTLP log records in memory without the HTTP batch
+ * exporter, such as in tests or custom transports.
+ *
+ * The optional clock controls only the observed timestamp and defaults to
+ * the live clock. The log entry supplies the event timestamp.
+ *
+ * @stability unstable
+ * @category constructors
+ * @since 4.2.2
+ */
+export const makeLogger = (options: {
+  readonly onRecord: (record: ILogRecord) => void
+  readonly clock?: Clock | undefined
+  readonly excludeLogSpans?: boolean | undefined
+}): Logger.Logger<unknown, void> => {
+  const opts = {
+    excludeLogSpans: options.excludeLogSpans ?? false,
+    clock: options.clock ?? Clock.defaultValue()
+  }
+  return Logger.make((logOptions) => {
+    options.onRecord(makeLogRecord(logOptions, opts))
+  })
+}
+
+/**
  * Creates an Effect `Logger` that exports log records through OTLP.
  *
  * **Details**
@@ -106,12 +136,10 @@ export const make: (
     shutdownTimeout: options.shutdownTimeout ?? Duration.seconds(3)
   })
 
-  const opts = {
-    excludeLogSpans: options.excludeLogSpans ?? false,
-    clock: yield* Clock
-  }
-  return Logger.make((options) => {
-    exporter.push(makeLogRecord(options, opts))
+  return makeLogger({
+    onRecord: (record) => exporter.push(record),
+    clock: yield* Clock,
+    excludeLogSpans: options.excludeLogSpans
   })
 })
 
@@ -298,8 +326,14 @@ const makeLogRecord = (options: Logger.Options<unknown>, opts: {
   return logRecord
 }
 
-/** Properties of an InstrumentationScope. */
-interface IInstrumentationScope {
+/**
+ * OTLP instrumentation scope metadata for exported logs.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.2
+ */
+export interface IInstrumentationScope {
   /** InstrumentationScope name */
   name: string
   /** InstrumentationScope version */
@@ -309,8 +343,15 @@ interface IInstrumentationScope {
   /** InstrumentationScope droppedAttributesCount */
   droppedAttributesCount?: number
 }
-/** Properties of a ResourceLogs. */
-interface IResourceLogs {
+
+/**
+ * Group of OTLP scope logs associated with a single resource.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.2
+ */
+export interface IResourceLogs {
   /** ResourceLogs resource */
   resource?: Resource
   /** ResourceLogs scopeLogs */
@@ -318,8 +359,15 @@ interface IResourceLogs {
   /** ResourceLogs schemaUrl */
   schemaUrl?: string
 }
-/** Properties of an ScopeLogs. */
-interface IScopeLogs {
+
+/**
+ * Group of OTLP log records emitted by a single instrumentation scope.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.2
+ */
+export interface IScopeLogs {
   /** IScopeLogs scope */
   scope?: IInstrumentationScope
   /** IScopeLogs logRecords */
@@ -327,8 +375,15 @@ interface IScopeLogs {
   /** IScopeLogs schemaUrl */
   schemaUrl?: string | null
 }
-/** Properties of a LogRecord. */
-interface ILogRecord {
+
+/**
+ * Single OTLP log record produced by `OtlpLogger`.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.2
+ */
+export interface ILogRecord {
   /** LogRecord timeUnixNano */
   timeUnixNano: Fixed64
   /** LogRecord observedTimeUnixNano */
@@ -371,9 +426,14 @@ const logLevelToSeverityNumber = (logLevel: LogLevel.LogLevel): ESeverityNumber 
 }
 
 /**
- * Numerical value of the severity, normalized to values described in Log Data Model.
+ * Numerical value of the severity, normalized to values described in the OTLP
+ * Log Data Model.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.2
  */
-const ESeverityNumber = {
+export const ESeverityNumber = {
   /** Unspecified. Do NOT use as default */
   SEVERITY_NUMBER_UNSPECIFIED: 0,
   SEVERITY_NUMBER_TRACE: 1,
@@ -402,4 +462,11 @@ const ESeverityNumber = {
   SEVERITY_NUMBER_FATAL4: 24
 } as const
 
-type ESeverityNumber = typeof ESeverityNumber[keyof typeof ESeverityNumber]
+/**
+ * Union of OTLP severity numbers.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.2
+ */
+export type ESeverityNumber = typeof ESeverityNumber[keyof typeof ESeverityNumber]
