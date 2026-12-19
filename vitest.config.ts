@@ -158,6 +158,7 @@ export default defineConfig({
         }
       }),
       ...project("@effect/opentelemetry", "packages/opentelemetry"),
+      ...project("@effect/tla", "packages/tla", isNode, { test: { testTimeout: 60_000 } }),
       // The UI host packages run on Node: NativeVitest needs Node's module hooks and OpenTUI needs its FFI.
       ...project("@effect/ui-devtools", "packages/ui/devtools", isNode && uiTestsEnabled),
       ...project("@effect/ui-native", "packages/ui/native", isNode && uiTestsEnabled, {

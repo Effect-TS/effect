@@ -1,0 +1,45 @@
+import { all } from "./lib.ts"
+import { fibers, output, parent, premature, settle, starts } from "./runtime.ts"
+
+let entered = false
+let capture = false
+let skip = false
+let failedAt = -1
+let expected = [0, 0, 0]
+let error = false
+
+export const start = (collectErrors: boolean, discard: boolean) => {
+  if (entered) return
+  entered = true
+  capture = collectErrors
+  skip = discard
+  try {
+    all([{ index: 0 }, { index: 1 }, { index: 2 }], { concurrency: 2, mode: capture ? "result" : "default", discard })()
+  } catch {
+    error = true
+  }
+}
+export const finish = (i: 0 | 1 | 2, fail: boolean) => {
+  if (!entered || !fibers[i]?.live) return
+  if (fail && !capture && failedAt < 0) failedAt = starts.length
+  expected[i] = fail ? -i - 1 : i + 1
+  try {
+    settle(i, fail)
+  } catch {
+    error = true
+  }
+}
+export const supported = () => !error
+export const interruptsSiblings = () => fibers.every((f) => failedAt < 0 ? !f.requested : !f.live || f.requested)
+export const stopsStarting = () => failedAt < 0 || starts.length === failedAt
+export const bounded = () =>
+  !entered || (starts.length <= 3 && starts.every((v, i) => v === i) &&
+    fibers.filter((f) => f.live).length === (failedAt < 0
+        ? Math.min(2, expected.filter((x) => x === 0).length)
+        : failedAt - expected.filter((x) => x !== 0).length))
+export const joins = () =>
+  !premature &&
+  (!entered || parent === (fibers.some((f) => f.live) ? "waiting" : failedAt >= 0 ? "Failure" : "Success"))
+export const collects = () =>
+  !entered || (skip ? output === undefined : parent !== "Success" ||
+    (output.length === 3 && expected.every((value, i) => value !== 0 && output[i] === value)))

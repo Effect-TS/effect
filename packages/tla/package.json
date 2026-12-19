@@ -1,8 +1,8 @@
 {
   "name": "@effect/tla",
-  "version": "0.0.1",
+  "version": "4.2.1",
   "type": "module",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "description": "Finite-state refinement harnesses for TypeScript implementations and abstract contracts",
   "homepage": "https://effect.website",
   "repository": {
@@ -30,7 +30,8 @@
     "dist/**/*.d.ts.map",
     "AGENTS.md",
     "CLAUDE.md",
-    "ai-docs/**/*"
+    "ai-docs/**/*",
+    "LICENSE.tla-ts"
   ],
   "publishConfig": {
     "access": "public",
@@ -46,6 +47,15 @@
   },
   "scripts": {
     "build": "tsc -b tsconfig.json",
-    "check": "tsc -b tsconfig.json"
+    "check": "tsc -b tsconfig.json",
+    "verify:all": "node examples/all.ts"
+  },
+  "dependencies": {
+    "tla": "0.0.22",
+    "typescript": "6.0.3"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "vitest": "5.1.2"
   }
 }

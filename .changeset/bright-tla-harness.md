@@ -2,4 +2,4 @@
 "@effect/tla": minor
 ---
 
-Add an experimental finite-state refinement harness for TypeScript implementations and abstract contracts.
+Add @effect/tla for bounded checks of TypeScript implementations with explicit dependency contracts and counterexample traces.
