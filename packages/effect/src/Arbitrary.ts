@@ -604,6 +604,8 @@ export const array: <A>(item: Arbitrary<A>, options?: ArrayOptions) => Arbitrary
  * Callbacks must be pure and deterministic. During shrinking, `choose` is only checked for
  * `undefined`; enforce state-dependent validity in `step` so retained decisions from earlier states
  * are reinterpreted or skipped. Hoist reusable Arbitraries out of `choose`.
+ * During shrinking, a retained `pop` may be replayed against an empty stack. Returning `Option.none()` from `step`
+ * skips that decision while preserving the rest of the sequence.
  *
  * **Example** (Generating a nonnegative walk)
  *
@@ -645,11 +647,6 @@ export const array: <A>(item: Arbitrary<A>, options?: ArrayOptions) => Arbitrary
  *     : Option.some([stack.concat(decision[1]), stack.concat(decision[1])] as const)
  * })
  * ```
- *
- * **Details**
- *
- * During shrinking, a retained `pop` may be replayed against an empty stack. Returning `Option.none()` from `step`
- * skips that decision while preserving the rest of the sequence.
  *
  * @see {@link array} for independent elements
  * @stability unstable
