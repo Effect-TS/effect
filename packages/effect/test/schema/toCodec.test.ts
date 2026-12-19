@@ -780,6 +780,16 @@ describe("Serializers", () => {
         await asserts.decoding().succeed({ a: 1, b: null }, { a: 1, b: undefined })
       })
 
+      it("round-trips finite numeric Record keys", async () => {
+        const schema = Schema.Record(Schema.Literals([2, -1.5]), Schema.FiniteFromString)
+        const asserts = new TestSchema.Asserts(Schema.toCodecJson(schema))
+        const decoded = { 2: 4, [-1.5]: 9 }
+        const encoded = { "2": "4", "-1.5": "9" }
+
+        await asserts.encoding().succeed(decoded, encoded)
+        await asserts.decoding().succeed(encoded, decoded)
+      })
+
       it("Record(Symbol, Date)", async () => {
         const schema = Schema.Record(Schema.Symbol, Schema.Date)
         const asserts = new TestSchema.Asserts(Schema.toCodecJson(schema))
@@ -2384,6 +2394,16 @@ Expected "Infinity" | "-Infinity" | "NaN"`
           { "Symbol(a)": "2021-01-01T00:00:00.000Z", "Symbol(b)": "2021-01-01T00:00:00.000Z" },
           { [Symbol.for("a")]: new Date("2021-01-01"), [Symbol.for("b")]: new Date("2021-01-01") }
         )
+      })
+
+      it("round-trips finite numeric Record keys", async () => {
+        const schema = Schema.Record(Schema.Literals([2, -1.5]), Schema.optionalKey(Schema.Array(Schema.Boolean)))
+        const asserts = new TestSchema.Asserts(Schema.toCodecStringTree(schema))
+        const decoded = { [-1.5]: [true, false] }
+        const encoded = { "-1.5": ["true", "false"] }
+
+        await asserts.encoding().succeed(decoded, encoded)
+        await asserts.decoding().succeed(encoded, decoded)
       })
 
       it("Struct with an explicitly encoded Symbol property name", async () => {

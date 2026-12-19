@@ -115,6 +115,20 @@ describe("toJsonSchemaDocument", () => {
     })
   })
 
+  it("exports finite numeric Record keys as required string property names", () => {
+    assertJsonSchemaDocument(Schema.Record(Schema.Literals([2, -1.5]), Schema.Finite), {
+      schema: {
+        type: "object",
+        properties: {
+          "2": { type: "number" },
+          "-1.5": { type: "number" }
+        },
+        required: ["2", "-1.5"],
+        additionalProperties: false
+      }
+    })
+  })
+
   it("approximates checked number record keys when excess properties are ignored", () => {
     assertJsonSchemaDocument(Schema.Record(Schema.Int, Schema.String), {
       schema: {
