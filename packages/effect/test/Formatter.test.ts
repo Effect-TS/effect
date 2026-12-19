@@ -1,6 +1,7 @@
 import { describe, it } from "@effect/vitest"
 import {
   Context,
+  Data,
   Effect,
   Inspectable,
   Option,
@@ -64,6 +65,73 @@ describe("Formatter", () => {
     it("includes error fields and redacts nested causes in diagnostics", () => {
       const error = Object.assign(new Error("boom", { cause: Redacted.make("secret") }), { code: 42 })
       strictEqual(formatDiagnostic(error), "Error: boom {\"code\":42} (cause: <redacted>)")
+    })
+
+    it("renders errors from their message getter or custom toString", () => {
+      class WithGetter extends Data.TaggedError("WithGetter")<{ readonly code: number }> {
+        override get message() {
+          return `code was ${this.code}`
+        }
+      }
+      strictEqual(
+        formatDiagnostic(new WithGetter({ code: 1 })),
+        "WithGetter: code was 1 {\"code\":1,\"_tag\":\"WithGetter\"}"
+      )
+
+      const schemaError = Result.getFailure(Schema.decodeUnknownResult(Schema.Struct({ a: Schema.String }))({ a: 1 }))
+      assertTrue(Option.isSome(schemaError))
+      strictEqual(formatDiagnostic(schemaError.value), String(schemaError.value))
+
+      class Throwing extends Error {
+        override get message(): string {
+          throw new Error("unreadable")
+        }
+      }
+      strictEqual(formatDiagnostic(new Throwing()), "[toString threw]")
+    })
+
+    it("applies the limits to nested format calls that pass options", () => {
+      let reads = 0
+      const service = {
+        get lazy() {
+          return ++reads
+        },
+        items: Array.from({ length: 5000 }, (_, i) => i)
+      }
+      const context = Context.make(Context.Service<typeof service>("svc"), service)
+      const output = formatDiagnostic(context, { maxValues: 20 })
+      strictEqual(reads, 0)
+      strictEqual(
+        output,
+        "{\"_id\":\"Context\",\"services\":[{\"key\":\"svc\",\"value\":{\"lazy\":<accessor>,\"items\":[0,1,2,3,4,5,6,7,8,9,10,11,…]}}]}"
+      )
+
+      class FormatsItself {
+        readonly a = 1
+        toString() {
+          return format(this, { ignoreToString: true })
+        }
+      }
+      strictEqual(formatDiagnostic(new FormatsItself()), "FormatsItself({\"a\":1})")
+    })
+
+    it("limits depth, visited values and output length", () => {
+      strictEqual(formatDiagnostic([[[1]]], { maxDepth: 2 }), "[[…]]")
+      strictEqual(formatDiagnostic([1, 2, 3, 4, 5], { maxLength: 5 }), "[1,2,…")
+      strictEqual(formatDiagnostic("abcdef", { maxLength: 3 }), "\"ab…")
+
+      const a = Array.from({ length: 200 }, (_, i) => i)
+      const b = a.map((n) => n === 150 ? -1 : n)
+      strictEqual(formatDiagnostic(a), formatDiagnostic(b))
+      assertTrue(formatDiagnostic(a, { maxValues: 1000 }) !== formatDiagnostic(b, { maxValues: 1000 }))
+    })
+
+    it("formats maps, sets, typed arrays and sparse arrays", () => {
+      strictEqual(formatDiagnostic(new Map([[1, { a: 1 }]])), "Map([[1,{\"a\":1}]])")
+      strictEqual(formatDiagnostic(new Set(["a", 2n])), "Set([\"a\",2n])")
+      strictEqual(formatDiagnostic(new Uint8Array([1, 2])), "Uint8Array([1,2])")
+      // eslint-disable-next-line no-sparse-arrays
+      strictEqual(formatDiagnostic([, -0]), "[<empty>,-0]")
     })
   })
 
