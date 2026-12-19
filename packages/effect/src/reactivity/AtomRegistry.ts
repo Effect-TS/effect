@@ -712,6 +712,8 @@ class NodeImpl<A> {
   // reaching the effect, such as one waiting for a runtime
   keptParents: Array<readonly [NodeImpl<any>, Lifetime<any> | undefined]> | undefined
   invalidatedDuringBuild = false
+  // a write asked for a rebuild when the batch commits
+  refreshed = false
   failed = false
 
   // Every parent that holds this node as a child. A stale node keeps the
@@ -784,6 +786,7 @@ class NodeImpl<A> {
       lifetime.failure = error
     }
     this.invalidatedDuringBuild = false
+    this.refreshed = false
     this.lifetime = lifetime
     let value: A
     let read = false
@@ -956,7 +959,7 @@ class NodeImpl<A> {
   }
 
   propagate(): void {
-    if (batchState.phase === BatchPhase.collect) {
+    if (batchState.phase === BatchPhase.collect && (this.isObserved || this.building)) {
       if (this.building) {
         this.invalidatedDuringBuild = true
       }
@@ -1290,6 +1293,12 @@ class WriteContextImpl<A> implements Atom.WriteContext<A> {
     return this.node.setValue(value)
   }
   refreshSelf() {
+    // a write that refreshes its own atom, such as a call of a function atom,
+    // is rebuilt when the batch commits even when nothing observes it
+    if (batchState.phase === BatchPhase.collect) {
+      this.node.refreshed = true
+      batchState.stale.push(this.node)
+    }
     return this.node.invalidate()
   }
 }
@@ -1374,5 +1383,10 @@ function batchRebuildNode(node: NodeImpl<any>) {
     node.state = NodeState.stale
     node.disposeLifetime()
   }
-  node.value()
+  // as outside a batch, an unobserved node stays stale until it is read
+  if (node.isObserved || node.refreshed) {
+    node.value()
+  } else {
+    node.invalidateChildren()
+  }
 }

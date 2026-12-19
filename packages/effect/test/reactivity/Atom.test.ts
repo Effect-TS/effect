@@ -1428,7 +1428,7 @@ describe("Atom", { concurrent: false }, () => {
     assert.match(inspect(atom), /makeCounter .*Atom\.test\.ts:\d+:\d+/)
   })
 
-  it("batching", async () => {
+  it("defers recomputing an unobserved lazy atom after a batch until the next read", () => {
     const r = AtomRegistry.make()
     const state = Atom.make(1).pipe(Atom.keepAlive)
     const state2 = Atom.make("a").pipe(Atom.keepAlive)
@@ -1436,15 +1436,16 @@ describe("Atom", { concurrent: false }, () => {
     const derived = Atom.readable((get) => {
       count++
       return get(state) + get(state2)
-    })
-    expect(r.get(derived)).toEqual("1a")
-    expect(count).toEqual(1)
+    }).pipe(Atom.keepAlive)
+    assert.strictEqual(r.get(derived), "1a")
+    assert.strictEqual(count, 1)
     Atom.batch(() => {
       r.set(state, 2)
       r.set(state2, "b")
     })
-    expect(count).toEqual(2)
-    expect(r.get(derived)).toEqual("2b")
+    assert.strictEqual(count, 1)
+    assert.strictEqual(r.get(derived), "2b")
+    assert.strictEqual(count, 2)
   })
 
   it.effect("retains method-form dependencies added during a batch rebuild", () =>
@@ -1514,6 +1515,7 @@ describe("Atom", { concurrent: false }, () => {
       count++
       return get(state) + get(state2)
     })
+    r.mount(derived)
     expect(r.get(derived)).toEqual("1a")
     expect(count).toEqual(1)
     Atom.batch(() => {
@@ -1535,6 +1537,7 @@ describe("Atom", { concurrent: false }, () => {
       count++
       return get(state) + get(state2)
     })
+    r.mount(derived)
     expect(r.get(derived)).toEqual("1a")
     expect(count).toEqual(1)
     Atom.batch(() => {
@@ -1811,6 +1814,24 @@ describe("Atom", { concurrent: false }, () => {
 
     r.set(count, 1)
     assert.deepEqual(r.get(count), Option.some(1))
+  })
+
+  it("fn runs a write without subscribers when the previous run's finalizer throws", () => {
+    const runs: Array<number> = []
+    const fn = Atom.fnSync((n: number, get) => {
+      runs.push(n)
+      if (n === 1) {
+        get.addFinalizer(() => {
+          throw new Error("finalizer")
+        })
+      }
+      return n
+    })
+    const r = AtomRegistry.make()
+    r.set(fn, 1)
+
+    assert.throws(() => r.set(fn, 2), /finalizer/)
+    assert.deepStrictEqual(runs, [1, 2])
   })
 
   it("fn initial", async () => {
