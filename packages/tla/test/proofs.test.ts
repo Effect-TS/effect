@@ -1,5 +1,5 @@
 import { expect, it } from "vitest"
-import { verify } from "./proofs/verify.ts"
+import { type Proof, verify } from "./proofs/verify.ts"
 
 it(
   "Effect.all coordinates three abstract children at concurrency two",
@@ -10,11 +10,21 @@ it(
   }
 )
 
-it(
-  "the runtime handles competing callback signals, interruption and observer removal",
-  { timeout: 900_000 },
-  async () => {
-    const report = await verify("runtime")
+const obligations = {
+  runtime: "settles asynchronous callbacks once and respects observer removal",
+  protocol: "dispatches success, failure and unconditional continuation hooks",
+  stack: "dispatches composed success and failure continuations in order",
+  control: "interprets loops, iterators and fiber access",
+  finalizers: "unwinds nested finalizers and preserves combined causes",
+  scheduling: "resumes yielded instructions and respects interruption masks",
+  children: "waits for attached children and leaves detached fibers running",
+  interruption: "delivers interrupts requested during evaluation",
+  inline: "preserves map semantics across inline operation budgets"
+} satisfies Record<Exclude<Proof, "all">, string>
+
+for (const [proof, property] of Object.entries(obligations)) {
+  it("runtime " + property, { timeout: 900_000 }, async () => {
+    const report = await verify(proof as keyof typeof obligations)
     expect(report.violations).toEqual({})
-  }
-)
+  })
+}

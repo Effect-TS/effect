@@ -1,14 +1,68 @@
 # Bounded verification with TLA-ts
 
-This private workspace contains two independent proofs. Run either checker to print counterexamples, or run both as manual Vitest assertions. Each fails on a violation or incomplete exploration.
+This private workspace runs manual checks against the checkout. Run the runtime suite independently, print one driver's result and counterexamples, or run all proofs including the separate coordinator check. Vitest loads the workspace sources once for the suite.
 
 ```sh
-nix develop -c pnpm --filter @effect/tla verify:runtime
+nix develop -c pnpm --filter @effect/tla test:runtime
+nix develop -c pnpm --filter @effect/tla exec node test/proofs/verify.ts stack
 nix develop -c pnpm --filter @effect/tla verify:all
 nix develop -c pnpm --filter @effect/tla test:proofs
 ```
 
 ## Fiber runtime
+
+The [checker](test/proofs/verify.ts) compiles each driver with the unmodified Effect sources through upstream TLA-ts. Each driver specifies a finite input domain, enabled actions and safety properties. The checker requires a drained state queue, the declared invariants, the expected number of start transitions and the expected number of outgoing action labels per state. A counterexample fails the test. The report keeps the first trace for each violated invariant.
+
+### Domains
+
+Use a driver name from this table in place of `stack` above. A start is one transition that executes a configuration. Different inputs may lead to the same state. For example, distinct successful finalizer cases can leave identical counters. TLA-ts explores event orderings only at the action boundaries defined by each driver. Synchronous operations within a single action run to completion.
+
+| Driver                                             | Starts | Domain and checks                                                                                                                                                                                                                     |
+| -------------------------------------------------- | -----: | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [protocol](test/proofs/protocol.driver.ts)         |     72 | Six continuation shapes at each of two positions, success or failure. Check hook order, forwarding, overrides and stack exhaustion.                                                                                                   |
+| [stack](test/proofs/stack.driver.ts)               |    243 | Two independently chosen combinators over success, typed failure or a thrown defect. Check the outcome, selected arms, order and lazy evaluation.                                                                                     |
+| [inline](test/proofs/inline.driver.ts)             |     18 | Map chains of length 31–33 and 63–65. Return normally or throw on the first or penultimate call. Check values and call order across the inline budget.                                                                                |
+| [control](test/proofs/control.driver.ts)           |     18 | Iterator and while loop, zero to two iterations, no failure or failure at step one or two. Check loop counts, fiber identity and the exact error object.                                                                              |
+| [finalizers](test/proofs/finalizers.driver.ts)     |     27 | Body and two nested finalizers each succeed, fail or die. Check finalizer order, masking and the causes visible at each boundary. Ordinary typed errors become defects when combined with a defect.                                   |
+| [scheduling](test/proofs/scheduling.driver.ts)     |      8 | Explicit or automatic yield, masked or interruptible, interrupt before or after dispatch. A controlled scheduler supplies the yield decision and task delivery. Check priority, cancellation, resumption and duplicate task delivery. |
+| [interruption](test/proofs/interruption.driver.ts) |      8 | Request one or two interrupts while running, inside or outside a mask, with a successful or failing continuation. Check deferred delivery, interruptor IDs, recovery suppression and finalization.                                    |
+| [children](test/proofs/children.driver.ts)         |      8 | Attached or detached child, parent success or failure, immediate or delayed cancellation cleanup. Check ownership and preservation of the parent outcome.                                                                             |
+| [runtime](test/proofs/runtime.driver.ts)           |      6 | Callback registration and cleanup timing followed by every enabled ordering of the bounded external events below.                                                                                                                     |
+
+### Interpreter and primitive coverage
+
+The protocol driver uses the private stack interface to install two synthetic frames on a fresh fiber. The real interpreter pops them. A frame can skip, handle success, handle failure, handle both, run an unconditional hook before handling either, or override dispatch from the hook. Its handlers forward the original payload. This checks the dispatch mechanism independently of the built-in combinators.
+
+The stack driver constructs real effects through public APIs. It compares execution with a fold over the two choices. Trace entries encode the position and the arm taken. For example, `push(2), push(3), start(0)` selects a successful leaf, a flatMap that fails and a catchCause that recovers. The expected trace is success at position one followed by failure at position two. The other choices are identity, map, matchCauseEffect, match, matchCause, exit followed by map, and onExit.
+
+The following mapping identifies the paths targeted in [core.ts](../effect/src/internal/core.ts) and [effect.ts](../effect/src/internal/effect.ts). The mapping records source paths. It does not measure branch coverage.
+
+| Primitive or frame                                                             | Main drivers             |
+| ------------------------------------------------------------------------------ | ------------------------ |
+| `Success`, `Failure`, `Sync`, `Suspend`                                        | stack, inline            |
+| `OnSuccess`, `OnFailure`, `OnSuccessAndFailure`, `Match`, `MatchCause`, `Exit` | stack                    |
+| `WithFiber`, `WithFiberSucceed`, `YieldableError`, `Iterator`, `While`         | control                  |
+| `OnExit`, `SetInterruptible`                                                   | finalizers, interruption |
+| `Async`, `AsyncFinalizer`                                                      | runtime, children        |
+| `Yield`                                                                        | scheduling               |
+
+### Why continuation lookup works for deeper stacks
+
+This is a manual argument about `FiberImpl.getCont` in [internal/effect.ts](../effect/src/internal/effect.ts). The protocol driver checks finite instances. TLA-ts does not verify the induction below.
+
+**Claim.** For either success or failure, a deferred interrupt at entry takes priority and consumes no stack frame. Otherwise lookup visits frames from the top until the first unconditional override or matching handler, giving the override priority within a frame. Each visited frame is removed exactly once. If no handler applies, lookup returns `undefined`.
+
+**Assumptions.** The stack is a finite, dense array of valid frames with ordinary field reads. Each unconditional hook terminates normally, leaves the remaining stack intact and returns either `undefined` or a function on which the selected handler field can be set. A hook may push restoration frames if its own frame handles the requested channel or returns an override. These new frames stay on the stack for the next lookup. These conditions cover the restoration push by `OnExit`, which handles both channels, and the one by `AsyncFinalizer` on the failure path. The argument excludes a hook that keeps pushing new frames while asking lookup to continue.
+
+**Proof.** The entry branch clears the deferred flag and returns the interrupt continuation before any pop. Otherwise use induction on the number of remaining frames in the lookup loop. With zero frames the first pop returns `undefined`. With a nonempty stack the pop removes exactly the top frame. Its unconditional hook, when present, runs once before channel selection. If it returns an override, lookup installs that function on the requested channel and returns it immediately. Otherwise a matching field returns the popped frame. In either case every deeper frame remains available. In the remaining case the frame has no applicable handler. By assumption no frames were added in this case, so the induction hypothesis applies to the strictly shorter stack. This proves termination and selection for the stated protocol.
+
+The claim stops at handler selection. A separate argument is needed for the behavior of the selected handler, including side effects, exceptional exits and the additional lookups made by `Failure` during interruption.
+
+### Limits
+
+These independent finite checks do not establish an induction step for arbitrary programs. A passing pair of frames does not imply correctness for every deeper stack. The longer map chains test specific boundaries. The domains do not cross every mask, callback, handler and scheduler choice. They exclude arbitrary user primitives, library-specific operations such as QueueTake, tracing, supervisors, host event loops and scheduler fairness. Correctness also depends on TLA-ts preserving the executed TypeScript semantics. A universal proof would need a semantics for extensions and a preserved relation between interpreter states and that semantics.
+
+### Callback lifecycle
 
 The [runtime driver](test/proofs/runtime.driver.ts) calls `runFork(callback(...))` on the unmodified checkout compiled by TLA-ts. The environment supplies signals. The runtime handles registration, suspension, resumption, interruption, finalization and observer delivery. Expected results come from the order of external events.
 
@@ -20,7 +74,7 @@ The checker tests these properties after every action.
 - Only an interrupt that wins starts cleanup. Cleanup runs once and the fiber stays pending until cleanup completes.
 - Observers see the published exit exactly once. Registration after exit delivers it immediately. Removal before exit suppresses delivery.
 
-This covers a single interruptible callback with successful cancellation cleanup. It excludes arbitrary continuation stacks, scheduler preemption, multiple interrupt requests, user-defined masking, failing cleanup, nested fibers and eventual delivery of external events.
+This driver covers one interruptible callback with successful cancellation cleanup. It assumes that the environment chooses when to release cleanup. It makes no eventual-delivery guarantee.
 
 ## Effect.all under an assumed child fiber contract
 

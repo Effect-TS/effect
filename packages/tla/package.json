@@ -6,6 +6,7 @@
   "scripts": {
     "test:proofs": "vitest run --passWithNoTests=false",
     "verify:all": "node test/proofs/verify.ts all",
+    "test:runtime": "vitest run --passWithNoTests=false -t runtime",
     "verify:runtime": "node test/proofs/verify.ts runtime"
   },
   "devDependencies": {
