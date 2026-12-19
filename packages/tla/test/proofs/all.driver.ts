@@ -1,123 +1,115 @@
-import { all, callback, type Effect, fail, runFork, succeed } from "effect/Effect"
-import { type Fiber, getCurrent } from "effect/Fiber"
-import type { Result } from "effect/Result"
+import { all, type Effect, runFork, sync } from "effect/Effect"
+import * as Exit from "effect/Exit"
+import type { Fiber } from "effect/Fiber"
+import { type Child, child, children, runtime } from "./fiber.ts"
 
-let entered = false
-let capture = false
+// Opaque, distinct inputs force the concurrent fork path. Their bodies must
+// never be interpreted. The parent runs the checkout's Effect implementation.
+const inputs: Array<Effect<number, number>> = [0, 1, 2].map((i) =>
+  sync(() => {
+    invalid = true
+    return i
+  })
+)
+const plan: Array<{ self: number; sibling: number }> = []
+const handle: { parent?: Fiber<void | ReadonlyArray<number>, number> } = Object.create(null)
+let invalid = false
+let late = false
+let repeated = false
+let overflow = false
+let early = false
+let notified = 0
 let skip = false
-let failedAt = -1
-let expected = [0, 0, 0]
-let error = false
-const starts: Array<number> = []
-let premature = false
-let notifications = 0
-const children: Array<Fiber<unknown, unknown>> = []
-const resume: Array<(effect: Effect<number, number>) => void> = []
-const cleanup: Array<(effect: Effect<void>) => void> = []
-const handle: { parent?: Fiber<void | ReadonlyArray<number | Result<number, number>>, number> } = {}
+let enabled = 3
 
-const task = (i: number) =>
-  callback<number, number>((done) => {
-    starts.push(i)
-    children[i] = getCurrent()!
-    resume[i] = done
-    return callback<void>((ack) => {
-      cleanup[i] = ack
-    })
-  })
-export const start = (collectErrors: boolean, discard: boolean) => {
-  if (entered) return
-  entered = true
-  capture = collectErrors
+const pending = () => children.filter((c) => !c._exit)
+const failed = () => children.some((c) => c._exit?._tag === "Failure")
+const complete = (c: Child, bad: boolean) => c.complete(bad ? Exit.fail(-c.index - 1) : Exit.succeed(c.index + 1))
+
+// The graph checker compares this count to the actual outgoing transitions.
+// A live child offers success or failure, a closing child only acknowledgement.
+const observe = () => {
+  enabled = 0
+  for (const index of [0, 1, 2]) {
+    const current = pending().find((c) => c.index === index)
+    if (current) enabled += current.interruptor === undefined ? 2 : 1
+  }
+}
+
+// 0 leaves a fiber pending, 1 succeeds, 2 fails. Choices are made in
+// advance because an immediate fork and its callbacks share one JS stack.
+export const choose = (self: 0 | 1 | 2, sibling: 0 | 1 | 2) => {
+  if (plan.length === 3 || (plan.length === 0 && sibling !== 0)) return
+  plan.push({ self, sibling })
+  enabled = plan.length === 3 ? 4 : 9
+}
+
+export const start = (discard: boolean, immediateCleanup: boolean) => {
+  if (plan.length !== 3 || handle.parent) return
   skip = discard
-  try {
-    const program = all([task(0), task(1), task(2)], { concurrency: 2, mode: capture ? "result" : "default", discard })
-    if (starts.length) error = true
-    handle.parent = runFork(program)
-    handle.parent.addObserver(() => {
-      notifications++
-      if (children.some((f) => !f.pollUnsafe())) premature = true
-    })
-  } catch {
-    error = true
+  runtime.start = (_, input) => {
+    const index = inputs.indexOf(input as Effect<number, number>)
+    const active = pending()
+    if (failed()) late = true
+    if (children.some((c) => c.index === index)) repeated = true
+    if (active.length >= 2) overflow = true
+    const current = child(index, (id) => immediateCleanup ? Exit.interrupt(id) : undefined)
+    children.push(current)
+    // With two slots at most one sibling can be live on entry. It can
+    // complete before the newly forked child is returned to the caller.
+    const behavior = plan[index]
+    if (behavior.sibling && active.length) complete(active[0], behavior.sibling === 2)
+    if (behavior.self) complete(current, behavior.self === 2)
+    return current
   }
-}
-export const finish = (i: 0 | 1 | 2, bad: boolean) => {
-  if (!children[i] || children[i].pollUnsafe() || cleanup[i]) return
-  if (bad && !capture && failedAt < 0) failedAt = starts.length
-  expected[i] = bad ? -i - 1 : i + 1
-  try {
-    resume[i](bad ? fail(-i - 1) : succeed(i + 1))
-  } catch {
-    error = true
-  }
-}
-export const release = (i: 0 | 1 | 2) => {
-  if (expected[i] !== 0 || !cleanup[i] || children[i].pollUnsafe()) return
-  expected[i] = 4
-  try {
-    cleanup[i](succeed(undefined))
-  } catch {
-    error = true
-  }
-}
-export const supported = (): boolean => !error
-export const interruptsSiblings = (): boolean =>
-  error || children.every((_, i) => failedAt < 0 ? !cleanup[i] : expected[i] !== 0 || !!cleanup[i])
-export const interruptedExit = (): boolean =>
-  children.every((f, i) => {
-    if (expected[i] !== 4) return true
-    const exit = f.pollUnsafe()
-    return exit?._tag === "Failure" && exit.cause.reasons.length === 1 && exit.cause.reasons[0]._tag === "Interrupt" &&
-      exit.cause.reasons[0].fiberId === handle.parent!.id
+  handle.parent = runFork(all(inputs, { concurrency: 2, discard }))
+  handle.parent.addObserver(() => {
+    notified++
+    if (pending().length) early = true
   })
-export const stopsStarting = (): boolean => failedAt < 0 || starts.length === failedAt
-export const bounded = (): boolean =>
-  !entered || error ||
-  (starts.length <= 3 && starts.every((v, i) => v === i) &&
-    children.filter((f) => !f.pollUnsafe()).length === (failedAt < 0
-        ? Math.min(2, expected.filter((x) => x === 0).length)
-        : failedAt - expected.filter((x) => x !== 0).length))
+  observe()
+}
+
+export const finish = (index: 0 | 1 | 2, bad: boolean) => {
+  const current = pending().find((c) => c.index === index)
+  if (!current || current.interruptor !== undefined) return
+  complete(current, bad)
+  observe()
+}
+export const acknowledge = (index: 0 | 1 | 2) => {
+  const current = pending().find((c) => c.index === index)
+  if (!current || current.interruptor === undefined) return
+  current.complete(Exit.interrupt(current.interruptor))
+  observe()
+}
+
+export const supported = (): boolean =>
+  !invalid && (!handle.parent || children.length > 0 && children.every((c) => c.index >= 0))
+export const startsOnce = (): boolean => !repeated
+export const capacity = (): boolean =>
+  !overflow && (!handle.parent || failed() ||
+    pending().length === Math.min(2, 3 - children.filter((c) => c._exit).length))
+export const stopsStarting = (): boolean => !late
+export const interrupts = (): boolean =>
+  children.every((c) =>
+    c.interruptor === undefined
+      ? !!c._exit || !failed()
+      : failed() && c.interruptor === handle.parent!.id
+  )
 export const joins = (): boolean =>
-  !entered || error ||
-  (!premature && (children.some((f) => !f.pollUnsafe())
-    ? notifications === 0 && !handle.parent!.pollUnsafe()
-    : notifications === 1 && handle.parent!.pollUnsafe()?._tag === (failedAt >= 0 ? "Failure" : "Success")))
-export const collects = (): boolean => {
+  !early && (!handle.parent || (pending().length
+    ? !handle.parent.pollUnsafe() && notified === 0
+    : !!handle.parent.pollUnsafe() && notified === 1))
+export const result = (): boolean => {
   const exit = handle.parent?.pollUnsafe()
   if (!exit) return true
-  if (exit._tag === "Failure") {
-    const reasons = exit.cause.reasons
-    return reasons.length === 1 && reasons[0]._tag === "Fail" &&
-      reasons[0].error === expected.find((value) => value < 0)
+  if (!failed()) {
+    if (exit._tag !== "Success" || children.length !== inputs.length) return false
+    const out = exit.value
+    return skip ? out === undefined : !!out && out.length === inputs.length && inputs.every((_, i) => out[i] === i + 1)
   }
-  const output = exit.value
-  if (skip) return output === undefined
-  return output !== undefined && output.length === 3 &&
-    expected.every((value, i) =>
-      value !== 0 &&
-      (!capture
-        ? output[i] === value
-        : typeof output[i] !== "number" && (value < 0
-          ? output[i]._tag === "Failure" && output[i].failure === value
-          : output[i]._tag === "Success" && output[i].success === value))
-    )
+  if (exit._tag !== "Failure") return false
+  const failures = children.filter((c) => c._exit?._tag === "Failure" && c._exit.cause.reasons[0]._tag === "Fail")
+  return failures.length > 0 && failures.length === exit.cause.reasons.length &&
+    failures.every((c) => exit.cause.reasons.some((r) => r._tag === "Fail" && r.error === -c.index - 1))
 }
-
-export const childOutcomes = (): boolean =>
-  children.every((fiber, i) => {
-    const value = expected[i]
-    const exit = fiber.pollUnsafe()
-    if (value === 0) return !exit
-    if (value === 4) return true // checked by interruptedExit
-    if (!capture && value < 0) {
-      return exit?._tag === "Failure" && exit.cause.reasons.length === 1 && exit.cause.reasons[0]._tag === "Fail" &&
-        exit.cause.reasons[0].error === value
-    }
-    if (exit?._tag !== "Success") return false
-    if (!capture) return exit.value === value
-    const result = exit.value as Result<number, number>
-    return value < 0
-      ? result._tag === "Failure" && result.failure === value
-      : result._tag === "Success" && result.success === value
-  })
