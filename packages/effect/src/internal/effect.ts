@@ -5277,7 +5277,7 @@ const iterateConcurrentImpl = <S, A, X, E, R, E2>(options: IterateOptions<S, A, 
     let index = 0
     const end = opts.end ?? items.length
     const concurrency = opts.concurrency
-    let done = false
+    let iterating = false
     let parentFiber: Fiber.Fiber<any, any> | undefined
     let fibers: Set<Fiber.Fiber<any, any>> | undefined
     let resume: ((effect: Effect.Effect<void, E | E2, R>) => void) | undefined
@@ -5287,21 +5287,36 @@ const iterateConcurrentImpl = <S, A, X, E, R, E2>(options: IterateOptions<S, A, 
     const failDefect = (error: unknown): Effect.Effect<void, E | E2, R> => {
       const defect = exitDie(error)
       terminal = defect
-      done = true
+      iterating = false
       return fibers && fibers.size > 0
         ? flatMap(uninterruptible(fiberInterruptAll(Array.from(fibers))), () => terminal ?? defect)
         : defect
     }
 
+    const recordExit = (item: A, exit: Exit.Exit<X, E>, index: number) => {
+      if (!terminal) {
+        terminal = step(state, item, exit, index)
+      } else if (exit._tag === "Failure") {
+        const reasons = exit.cause.reasons.filter((reason) => reason._tag !== "Interrupt")
+        if (reasons.length > 0) {
+          const cause = causeFromReasons(reasons)
+          terminal = exitFailCause(
+            terminal._tag === "Failure" ? causeElectDefects(causeCombine(terminal.cause, cause)) : cause
+          )
+        }
+      }
+    }
+
     const go = (): Effect.Effect<void, E | E2, R> | undefined => {
-      let paused = false
+      iterating = true
       for (; !terminal && index < end; index++) {
         const item = items[index]
         const eff = effect ?? onItem(state, item, index)
+        if (terminal !== undefined) break
 
         if (effectIsExit(eff)) {
           terminal = step(state, item, eff, index)
-          if (terminal) break
+          if (terminal !== undefined) break
         } else if (!parentFiber) {
           fibers = new Set()
           return callbackNoSignal((cb) => {
@@ -5329,8 +5344,7 @@ const iterateConcurrentImpl = <S, A, X, E, R, E2>(options: IterateOptions<S, A, 
 
           const fiber = forkUnsafe(parentFiber, eff, true, true, "inherit")
           if (fiber._exit) {
-            terminal = step(state, item, fiber._exit, index)
-            if (terminal) break
+            recordExit(item, fiber._exit, index)
             continue
           }
 
@@ -5340,43 +5354,31 @@ const iterateConcurrentImpl = <S, A, X, E, R, E2>(options: IterateOptions<S, A, 
           fiber.addObserver((exit) => {
             fibers!.delete(fiber)
             try {
-              if (terminal) {
-                if (exit._tag === "Failure") {
-                  const reasons = exit.cause.reasons.filter((reason) => reason._tag !== "Interrupt")
-                  if (reasons.length > 0) {
-                    const cause = causeFromReasons(reasons)
-                    terminal = exitFailCause(
-                      terminal._tag === "Failure" ? causeElectDefects(causeCombine(terminal.cause, cause)) : cause
-                    )
-                  }
-                }
-              } else {
-                const result = step(state, item, exit, currentIndex)
-                if (result) {
-                  terminal = result
-                  go()
-                }
+              const wasTerminal = terminal !== undefined
+              recordExit(item, exit, currentIndex)
+              // An immediate fork can complete a sibling before we register the
+              // new fiber. Let the active loop finish tracking it before joining.
+              if (iterating) return
+              if (wasTerminal || (!terminal && index === end)) {
+                if (fibers!.size === 0) resume!(terminal ?? void_)
+                return
               }
-
-              if (paused) {
-                const eff = go()
-                if (eff) resume!(eff)
-              } else if (done && fibers!.size === 0) {
-                resume!(terminal ?? void_)
-              }
+              const eff = go()
+              if (eff) resume!(eff)
             } catch (error) {
               resume!(failDefect(error))
             }
           })
 
+          if (terminal !== undefined) break
           if (fibers!.size < concurrency) continue
-          paused = true
+          iterating = false
           index++
           return
         }
       }
 
-      done = true
+      iterating = false
 
       if (terminal) {
         if (fibers && fibers.size > 0) {
