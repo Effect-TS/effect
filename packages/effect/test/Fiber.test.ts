@@ -4,6 +4,7 @@ import {
   Context,
   Deferred,
   Effect,
+  Equal,
   Exit,
   Fiber,
   Latch,
@@ -12,8 +13,10 @@ import {
   Result,
   Scheduler,
   Scope,
+  type Supervisor,
   Tracer
 } from "effect"
+import { constVoid } from "effect/Function"
 
 describe("Fiber", () => {
   describe("cache", () => {
@@ -230,6 +233,22 @@ describe("Fiber", () => {
     fiber.interruptUnsafe()
 
     assert.deepStrictEqual(observed, [0, 2])
+  })
+
+  it.effect("distinct fibers compare unequal when a supervisor tracks them", () => {
+    const live = new Set<Fiber.Fiber<unknown, unknown>>()
+    const supervisor: Supervisor.Supervisor & { readonly live: typeof live } = {
+      live,
+      onStart: (fiber) => live.add(fiber),
+      onEnd: (fiber) => live.delete(fiber),
+      onBlock: constVoid,
+      onUnblock: constVoid
+    }
+    return Effect.gen(function*() {
+      const a = yield* Effect.forkChild(Effect.never)
+      const b = yield* Effect.forkChild(Effect.never)
+      assert.isFalse(Equal.equals(a, b))
+    }).pipe(Effect.withSupervisor(supervisor))
   })
 
   describe("joinAll", () => {
