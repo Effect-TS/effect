@@ -11,6 +11,7 @@ import * as Formatter from "./Formatter.ts"
 import { dual } from "./Function.ts"
 import type * as Model from "./internal/arbitrary/model.ts"
 import * as Internal from "./internal/arbitrary/runner.ts"
+import type * as Option from "./Option.ts"
 import type { Pipeable } from "./Pipeable.ts"
 import { hasProperty, type Predicate, type Refinement } from "./Predicate.ts"
 import type * as Schema_ from "./Schema.ts"
@@ -76,7 +77,7 @@ export interface SchemaOptions<A> {
 }
 
 /**
- * Configures the lengths generated and preserved during shrinking by {@link array}.
+ * Configures the lengths generated and preserved during shrinking by {@link array} and {@link unfold}.
  *
  * **Details**
  *
@@ -133,11 +134,27 @@ export interface SampleOptions {
  * Use `_tag` to distinguish diagnostic variants and access their specific fields.
  *
  * @see {@link UnsupportedPatternDiagnostic}
+ * @see {@link InsufficientLengthDiagnostic}
  * @stability unstable
  * @category models
  * @since 4.1.5
  */
-export type GenerationDiagnostic = UnsupportedPatternDiagnostic
+export type GenerationDiagnostic = UnsupportedPatternDiagnostic | InsufficientLengthDiagnostic
+
+/**
+ * Describes an {@link unfold} sequence that stopped before reaching `minLength`, reporting the
+ * longest prefix reached at each enclosing {@link all} `path`.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.3.0
+ */
+export interface InsufficientLengthDiagnostic {
+  readonly _tag: "InsufficientLength"
+  readonly path: ReadonlyArray<PropertyKey>
+  readonly minimum: number
+  readonly length: number
+}
 
 /**
  * Describes a pattern that could not guide construction at a visited schema location.
@@ -455,6 +472,11 @@ export function formatCheckFailure<A, E>(result: CheckResult<A, E>): string | un
 
 function formatGenerationDiagnostic(diagnostic: GenerationDiagnostic): string {
   switch (diagnostic._tag) {
+    case "InsufficientLength": {
+      const location = diagnostic.path.length === 0 ? "" : ` at ${Formatter.formatPath(diagnostic.path)}`
+      return `\n\nSequence generation${location} stopped at ${diagnostic.length} element(s) before the minimum of ${diagnostic.minimum}. ` +
+        "Check choose, step and minLength."
+    }
     case "UnsupportedPattern":
       return `\n\nPattern unavailable for constructive generation at ${
         diagnostic.path.length === 0 ? "<root>" : Formatter.formatPath(diagnostic.path)
@@ -564,6 +586,84 @@ export function Constant<const A>(value: A): Arbitrary<A> {
  * @since 4.0.0
  */
 export const array: <A>(item: Arbitrary<A>, options?: ArrayOptions) => Arbitrary<Array<A>> = Internal.array
+
+/**
+ * Generates an array by drawing decisions and folding them left to right.
+ *
+ * **Details**
+ *
+ * Starting from `initial()`, `choose(state, index)` returns the next decision `Arbitrary` or
+ * `undefined` to stop, and `step(state, decision, index)` returns `Option.some([element, nextState])`
+ * or `Option.none()` to retry at the same emitted `index` (up to 100 consecutive rejections). A
+ * discarded draw or a sequence shorter than `minLength` discards the attempt.
+ *
+ * Shrinking edits decisions and replays `step` from `initial()`, skipping rejected decisions.
+ *
+ * **Gotchas**
+ *
+ * Callbacks must be pure and deterministic. During shrinking, `choose` is only checked for
+ * `undefined`; enforce state-dependent validity in `step` so retained decisions from earlier states
+ * are reinterpreted or skipped. Hoist reusable Arbitraries out of `choose`.
+ * During shrinking, a retained `pop` may be replayed against an empty stack. Returning `Option.none()` from `step`
+ * skips that decision while preserving the rest of the sequence.
+ *
+ * **Example** (Generating a nonnegative walk)
+ *
+ * ```ts import.meta.vitest
+ * import { Arbitrary, Effect, Option, Schema } from "effect"
+ *
+ * const direction = Arbitrary.schema(Schema.Literals([-1, 1]))
+ * const walk = Arbitrary.unfold({
+ *   initial: () => 0,
+ *   choose: () => direction,
+ *   step: (position, delta) => {
+ *     const next = position + delta
+ *     return next < 0 ? Option.none() : Option.some([next, next] as const)
+ *   },
+ *   minLength: 1
+ * })
+ *
+ * const [positions] = await Effect.runPromise(Arbitrary.sampleEffect(walk, { count: 1, seed: 42 }))
+ * positions[0] // => 1
+ * ```
+ *
+ * **Example** (Validating a stack operation)
+ *
+ * A stack can keep a decision generator broad and reject decisions that are invalid in the current state:
+ *
+ * ```ts import.meta.vitest
+ * import { Arbitrary, Option, Schema } from "effect"
+ *
+ * const stack = Arbitrary.unfold({
+ *   initial: () => [] as Array<number>,
+ *   choose: () => Arbitrary.schema(Schema.Union(
+ *     Schema.Tuple(Schema.Literal("push"), Schema.Number),
+ *     Schema.Tuple(Schema.Literal("pop"))
+ *   )),
+ *   step: (stack, decision) => decision[0] === "pop"
+ *     ? stack.length === 0
+ *       ? Option.none()
+ *       : Option.some([stack.slice(0, -1), stack.slice(0, -1)] as const)
+ *     : Option.some([stack.concat(decision[1]), stack.concat(decision[1])] as const)
+ * })
+ * ```
+ *
+ * @see {@link array} for independent elements
+ * @stability unstable
+ * @category constructors
+ * @since 4.3.0
+ */
+export const unfold: <S, C extends Arbitrary<unknown>, A>(
+  options: ArrayOptions & {
+    readonly initial: () => S
+    readonly choose: (state: S, index: number) => C | undefined
+    readonly step: (
+      state: S,
+      decision: C extends Arbitrary<infer D> ? D : never,
+      index: number
+    ) => Option.Option<readonly [A, S]>
+  }
+) => Arbitrary<Array<A>> = Internal.unfold
 
 /**
  * Transforms every generated value and its shrink candidates.
