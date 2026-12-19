@@ -380,6 +380,72 @@ describe("Context", () => {
     deepStrictEqual([...merged.mapUnsafe], [[A.key, 3], [B.key, 2], [C.key, 4]])
   })
 
+  describe("merge", () => {
+    const largeKeys = Array.from({ length: 12 }, (_, i) => Context.Service<number>(`ContextTest/MergeLarge${i}`))
+    const otherKeys = Array.from({ length: 12 }, (_, i) => Context.Service<number>(`ContextTest/MergeOther${i}`))
+    const large = Context.makeUnsafe<never>(new Map(largeKeys.map((key, i) => [key.key, i])))
+    const largeEntries = [...large.mapUnsafe]
+    const depth = (ctx: Context.Context<never>) => (ctx as unknown as { depth: number }).depth
+    it("keeps right-hand precedence, key order and maxDepth", () => {
+      const shadowed = Context.add(large, largeKeys[0], -1).pipe(Context.add(A, 1))
+      deepStrictEqual([...Context.merge(shadowed, large).mapUnsafe], [...largeEntries, [A.key, 1]])
+      deepStrictEqual([...Context.merge(Context.add(large, A, 9), Context.add(large, A, 1)).mapUnsafe], [
+        ...largeEntries,
+        [A.key, 1]
+      ])
+      const other = Context.makeUnsafe<never>(new Map(otherKeys.map((key) => [key.key, 0])))
+      deepStrictEqual([...Context.merge(large, Context.add(other, largeKeys[0], -1)).mapUnsafe], [
+        [largeKeys[0].key, -1],
+        ...largeEntries.slice(1),
+        ...other.mapUnsafe
+      ])
+      deepStrictEqual([...large.mapUnsafe], largeEntries)
+
+      const zeros = Context.makeUnsafe<never>(new Map(largeKeys.map((key) => [key.key, 0])))
+      const negZeros = Context.makeUnsafe<never>(new Map(largeKeys.map((key) => [key.key, -0])))
+      assertTrue(Object.is(Context.getUnsafe(Context.merge(zeros, negZeros), largeKeys[0]), -0))
+      const Undef = Context.Service<number | undefined>("ContextTest/MergeUndef")
+      deepStrictEqual(
+        Context.getOption(Context.merge(large, Context.make(Undef, undefined)), Undef),
+        Option.some(undefined)
+      )
+
+      const noOverlays = Context.makeUnsafe<never>(large.mapUnsafe, { maxDepth: 0 })
+      strictEqual(depth(Context.merge(noOverlays, Context.add(large, A, 1))), 0)
+    })
+
+    it("keeps the fiber cache unless a fiber-cached service changes", () => {
+      const Cached = Context.Reference<number>("ContextTest/MergeCached", { fiberCached: true, defaultValue: () => 0 })
+      const cached = Context.makeUnsafe<never>(new Map([...largeEntries, [Cached.key, 7]]))
+      assertTrue(Context.hasSameCache(cached, Context.merge(cached, Context.make(Cached, 7))))
+      assertFalse(Context.hasSameCache(cached, Context.merge(cached, Context.make(Cached, 8))))
+      assertTrue(Context.hasSameCache(large, Context.merge(large, Context.add(large, A, 1))))
+      assertFalse(Context.hasSameCache(large, Context.merge(large, Context.add(large, Cached, 1))))
+    })
+
+    it.effect.skipIf(process.versions.bun !== undefined || process.versions.deno !== undefined)(
+      "allows overwritten services to be collected",
+      () =>
+        Effect.gen(function*() {
+          const S = Context.Service<object>("ContextTest/MergeGc")
+          const next = {}
+          const [refs, merged] = (() => {
+            const old = [{}, {}]
+            const shared = Context.makeUnsafe<never>(new Map([[S.key, old[0]], [A.key, 1]]))
+            const shadowed = Context.add(Context.makeUnsafe<never>(new Map([[S.key, old[1]], [A.key, 1]])), S, next)
+            return [old.map((value) => new WeakRef(value)), [
+              Context.merge(shared, Context.add(shared, S, next)),
+              Context.merge(shadowed, shadowed),
+              Context.merge(shadowed, Context.make(A, 1))
+            ]] as const
+          })()
+          yield* collectGarbage
+          for (const ref of refs) strictEqual(ref.deref(), undefined)
+          for (const ctx of merged) strictEqual(Context.getUnsafe(ctx, S), next)
+        })
+    )
+  })
+
   it("pick and omit preserve services and source ordering", () => {
     const source = Context.make(A, 1).pipe(Context.add(B, 2), Context.add(C, 0), Context.add(C, 3))
 
