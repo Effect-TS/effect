@@ -103,7 +103,7 @@ const xml = {
   },
   tagInfo(name: string, original?: string): { safe: string; attrs: string } {
     const { changed, safe } = xml.parseTagName(name)
-    const needsMeta = changed || (original && original !== name)
+    const needsMeta = changed || (original !== undefined && original !== name)
     const attrs = needsMeta ? ` data-name="${xml.escapeAttribute(original ?? name)}"` : ""
     return { safe, attrs }
   }
