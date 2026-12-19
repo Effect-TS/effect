@@ -1,6 +1,6 @@
 # Effect verification tests
 
-`@effect/tla` is a private, test-only workspace package. The [proofs](test/proofs) use the upstream `tla@0.0.22` compiler and model checker. The [test harness](test/harness.ts) supplies finite drivers and checks required traces through the checker's `stateGraph` callbacks.
+`@effect/tla` is a private, test-only workspace package. The [proofs](test/proofs) use the upstream `tla@0.0.22` compiler and model checker. The [verification helper](test/verify.ts) runs the drivers and checks required traces through the checker's `stateGraph` callbacks.
 
 Run the tests from the repository root. The second command prints the evidence for both proofs and the expected counterexamples for their negative controls.
 
@@ -38,43 +38,3 @@ For example, `start → finish(0,TRUE) → finish(1,TRUE) → step → step` que
 [A separate enumerator](test/proofs/scheduled.ts) generates all 37 maximal event sequences for this FIFO model, excluding disabled actions. The harness requires every sequence in the graph. A negative control removes the call that resumes a saved instruction in memory. The child exit check must fail after `start → finish(0,FALSE) → step`.
 
 This model lets external events occur between immediate callbacks. It does not model Node event loop phases, timers, Promise microtasks or other host APIs. Each offered workload crosses the operation budget once. The scheduler check excludes yields during registration and cleanup, and runs separately from the first driver's delayed cleanup, third task, result mode and discard cases. Both checks rely on TLA-ts semantics. Neither establishes fairness or eventual progress.
-
-## Adding a proof
-
-Place new proofs under `test/proofs` and add a Vitest test that checks the evidence. This example uses a small caller with one assumed dependency.
-
-```ts
-import { verify } from "../harness.ts"
-
-const evidence = await verify({
-  files: {
-    "client.ts": "import { price } from \"./price.ts\"; export const charge = (n: number) => price(n) + 1"
-  },
-  driver: `
-    import { charge } from "./client.ts"
-    let receipt = 0
-    export const buy = (n: 1 | 2) => { receipt = charge(n) }
-    export const bounded = () => receipt >= 0 && receipt <= 5
-  `,
-  boundaries: {
-    "price.ts": { contract: "export const price = (n: number) => n * 2" }
-  },
-  invariants: ["bounded"],
-  witnesses: [["buy(1)"], ["buy(2)"]]
-})
-```
-
-Use source strings read from disk for whole modules. For same-file dependencies, `select(source, names)` preserves individual declarations in source order. Check the supplied bindings, including any side effects of omitted code. Model environmental choices as action parameters. A single deterministic stub covers only the behavior it implements. Include every permitted outcome that could affect the claim. Surface exceptions as explicit driver failures, since TLA-ts can omit throwing actions. Keep every state variable bounded.
-
-## Read the evidence
-
-- **conditional** means every completed check passed with open dependencies.
-- **checked** means the declared dependencies were all checked in this finite context.
-- **failed** includes an invariant counterexample or a concrete observation trace outside the contract.
-- **inconclusive** covers incomplete searches, checker errors and missing witness paths. Invalid inputs, compiler errors and skipped exports reject verification.
-
-Supply a boundary's `implementation` to check it. The harness substitutes one dependency at a time in declaration order and checks the caller again. Each concrete trace prefix must have a matching contract prefix with the same action signatures and formatted driver state. Expose values and errors in driver variables. Hidden module state still distinguishes graph nodes. Only signatures listed in `stutters` may skip a contract step while preserving observations.
-
-A boundary can also supply a separate `lemma` problem that imports that boundary by its path. The harness injects the same contract and implementation into the lemma, checks its dependencies recursively and records the result. The caller check still runs because a separate driver may cover different inputs. An open nested dependency keeps the result conditional. This is bounded safety checking. It cannot turn an isolated provider check into a universal theorem for all callers.
-
-Save the result as JSON. `replay(problem, artifact)` reruns verification and rejects a mismatched report. The fingerprints bind the driver, virtual files, required properties, traces, stuttering policy, Node version and pinned TLA-ts version. Validating reports requires rerunning the checker.

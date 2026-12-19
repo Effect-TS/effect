@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs"
-import { type Problem, verify } from "../harness.ts"
+import { type Proof, verify } from "../verify.ts"
 import { effectSources } from "./sources.ts"
 
 // Enumerate maximal event sequences independently of the runtime. A terminal
@@ -27,17 +27,17 @@ const schedules = (waiting: Array<number>, queue: Array<boolean>, trace: Trace):
 }
 const paths = schedules([0, 1], [], ["start"])
 const host = readFileSync(new URL("immediates.ts", import.meta.url), "utf8")
-const problem: Omit<Problem, "files"> = {
+const problem: Proof = {
   driver: readFileSync(new URL("scheduled.driver.ts", import.meta.url), "utf8"),
-  boundaries: { "immediates.ts": { contract: host } },
+  assumptions: { "immediates.ts": host },
   invariants: ["dispatched", "childExits", "parentExit"],
   witnesses: [paths[0], ...paths.slice(1)]
 }
 export const scheduled = async () => {
-  const scheduling = await verify({ ...problem, files: effectSources() })
+  const scheduling = await verify(problem, effectSources())
   if (scheduling.status !== "conditional") throw new Error(JSON.stringify(scheduling))
-  const dropped = await verify({ ...problem, files: effectSources("drop") })
-  if (dropped.status !== "failed" || dropped.runs[0].reason !== "childExits") throw new Error(JSON.stringify(dropped))
+  const dropped = await verify(problem, effectSources("drop"))
+  if (dropped.status !== "failed" || dropped.reason !== "childExits") throw new Error(JSON.stringify(dropped))
   return { scheduling, schedules: paths.length, dropped }
 }
 if (import.meta.main) console.log(JSON.stringify(await scheduled(), null, 2))

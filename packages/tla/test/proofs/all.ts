@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs"
-import { type Problem, verify } from "../harness.ts"
+import { type Proof, verify } from "../verify.ts"
 import { scheduled } from "./scheduled.ts"
 import { effectSources } from "./sources.ts"
 
-const problem: Omit<Problem, "files"> = {
+const problem: Proof = {
   driver: readFileSync(new URL("all.driver.ts", import.meta.url), "utf8"),
   invariants: ["supported", "interruptedExit", "interruptsSiblings", "stopsStarting", "bounded", "joins", "collects"],
   witnesses: [
@@ -14,16 +14,16 @@ const problem: Omit<Problem, "files"> = {
     ["start(FALSE,FALSE)", "finish(1,FALSE)", "finish(2,FALSE)", "finish(0,FALSE)"]
   ]
 }
-const check = (mutation?: "interrupt" | "suspend") => verify({ ...problem, files: effectSources(mutation) })
+const check = (mutation?: "interrupt" | "suspend") => verify(problem, effectSources(mutation))
 export const run = async () => {
   const result = await check()
   if (result.status !== "checked") throw new Error(JSON.stringify(result))
   const control = await check("interrupt")
   const suspend = await check("suspend")
-  if (control.status !== "failed" || control.runs[0].reason !== "interruptsSiblings") {
+  if (control.status !== "failed" || control.reason !== "interruptsSiblings") {
     throw new Error(JSON.stringify(control))
   }
-  if (suspend.status !== "failed" || suspend.runs[0].reason !== "bounded") throw new Error(JSON.stringify(suspend))
+  if (suspend.status !== "failed" || suspend.reason !== "bounded") throw new Error(JSON.stringify(suspend))
   return { result, control, suspend }
 }
 if (import.meta.main) console.log(JSON.stringify({ ...await run(), ...await scheduled() }, null, 2))
