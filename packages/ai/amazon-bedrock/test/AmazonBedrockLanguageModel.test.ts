@@ -164,6 +164,145 @@ describe("AmazonBedrockLanguageModel", () => {
         assert.deepStrictEqual(response.toolCalls[0].params, { city: "SF" })
       }))
 
+    it.effect("encodes dynamic tools with raw JSON schemas and resolves tool calls", () =>
+      Effect.gen(function*() {
+        const inputSchema = {
+          type: "object",
+          properties: { q: { type: "string" } },
+          required: ["q"]
+        } as const
+        const Lookup = Tool.dynamic("lookup", {
+          description: "Tool from MCP server",
+          parameters: inputSchema,
+          success: Schema.String
+        }).annotate(Tool.Strict, false)
+        const Ping = Tool.dynamic("ping", {
+          parameters: { type: "object", properties: {} },
+          success: Schema.String
+        })
+        const dynamicToolkit = Toolkit.make(Lookup, Ping)
+        const handlers = dynamicToolkit.toLayer({
+          lookup: (params) => Effect.succeed(`result:${JSON.stringify(params)}`),
+          ping: () => Effect.succeed("pong")
+        })
+
+        const http = makeHttpClient((request) =>
+          Effect.succeed(jsonResponse(
+            request,
+            converseResponse([
+              { toolUse: { toolUseId: "tooluse_1", name: "lookup", input: { q: "effect", extra: null } } }
+            ], "tool_use")
+          ))
+        )
+
+        const response = yield* LanguageModel.generateText({
+          prompt: "Look up effect",
+          toolkit: dynamicToolkit,
+          toolChoice: { tool: "lookup" }
+        }).pipe(
+          Effect.provide(AmazonBedrockLanguageModel.model(model)),
+          Effect.provide(handlers),
+          Effect.provide(http.layer)
+        )
+
+        const request = http.requests[0]
+        assertDefined(request)
+        const body = yield* getRequestBody(request)
+        assert.strictEqual(body.toolConfig.tools.length, 2)
+        assert.deepStrictEqual(body.toolConfig.tools[0].toolSpec, {
+          name: "lookup",
+          description: "Tool from MCP server",
+          inputSchema: { json: inputSchema }
+        })
+        assert.deepStrictEqual(body.toolConfig.tools[1].toolSpec, {
+          name: "ping",
+          inputSchema: { json: { type: "object", properties: {} } }
+        })
+        assert.deepStrictEqual(body.toolConfig.toolChoice, { tool: { name: "lookup" } })
+
+        assert.strictEqual(response.toolCalls.length, 1)
+        assert.strictEqual(response.toolCalls[0].id, "tooluse_1")
+        assert.strictEqual(response.toolCalls[0].name, "lookup")
+        assert.deepStrictEqual(response.toolCalls[0].params, { q: "effect", extra: null })
+        assert.strictEqual(response.toolResults.length, 1)
+        assert.strictEqual(response.toolResults[0].result, "result:{\"q\":\"effect\",\"extra\":null}")
+      }))
+
+    it.effect("encodes dynamic tools with Effect schemas and decodes rewritten params", () =>
+      Effect.gen(function*() {
+        const Search = Tool.dynamic("search", {
+          description: "Search docs",
+          parameters: Schema.Struct({
+            query: Schema.String,
+            limit: Schema.optional(Schema.Number)
+          }),
+          success: Schema.String
+        })
+        const dynamicToolkit = Toolkit.make(Search)
+        const handlers = dynamicToolkit.toLayer({
+          search: (params) => Effect.succeed(`${params.query}:${params.limit ?? "default"}`)
+        })
+
+        const http = makeHttpClient((request) =>
+          Effect.succeed(jsonResponse(
+            request,
+            converseResponse([
+              { toolUse: { toolUseId: "tooluse_2", name: "search", input: { query: "bedrock", limit: null } } }
+            ], "tool_use")
+          ))
+        )
+
+        const response = yield* LanguageModel.generateText({
+          prompt: "Search bedrock",
+          toolkit: dynamicToolkit
+        }).pipe(
+          Effect.provide(AmazonBedrockLanguageModel.model(model)),
+          Effect.provide(handlers),
+          Effect.provide(http.layer)
+        )
+
+        const request = http.requests[0]
+        assertDefined(request)
+        const body = yield* getRequestBody(request)
+        const toolSpec = body.toolConfig.tools[0].toolSpec
+        assert.strictEqual(toolSpec.name, "search")
+        assert.strictEqual(toolSpec.description, "Search docs")
+        assert.strictEqual(toolSpec.inputSchema.json.properties.query.type, "string")
+
+        assert.strictEqual(response.toolCalls.length, 1)
+        assert.deepStrictEqual(response.toolCalls[0].params, { query: "bedrock" })
+        assert.strictEqual(response.toolResults.length, 1)
+        assert.strictEqual(response.toolResults[0].result, "bedrock:default")
+      }))
+
+    it.effect("rejects provider-defined tools", () =>
+      Effect.gen(function*() {
+        const WebSearch = Tool.providerDefined({
+          id: "anthropic.web_search",
+          customName: "WebSearch",
+          providerName: "web_search",
+          success: Schema.Unknown
+        })()
+        const http = makeHttpClient((request) =>
+          Effect.succeed(jsonResponse(request, converseResponse([{ text: "Hi" }])))
+        )
+
+        const error = yield* LanguageModel.generateText({
+          prompt: "Search the web",
+          toolkit: Toolkit.make(Weather, WebSearch),
+          disableToolCallResolution: true
+        }).pipe(
+          Effect.provide(AmazonBedrockLanguageModel.model(model)),
+          Effect.provide(http.layer),
+          Effect.flip
+        )
+
+        assert.strictEqual(error.reason._tag, "InvalidUserInputError")
+        assert.include(error.message, "WebSearch")
+        assert.include(error.message, "user-defined and dynamic tools only")
+        assert.strictEqual(http.requests.length, 0)
+      }))
+
     it.effect("sends tool calls and results back as toolUse and toolResult blocks", () =>
       Effect.gen(function*() {
         const http = makeHttpClient((request) =>
@@ -607,6 +746,66 @@ describe("AmazonBedrockLanguageModel", () => {
           cacheWrite: undefined
         })
         assert.strictEqual(finish.usage.outputTokens.total, 5)
+      }))
+
+    it.effect("streams tool calls for dynamic tools", () =>
+      Effect.gen(function*() {
+        const inputSchema = {
+          type: "object",
+          properties: { q: { type: "string" } },
+          required: ["q"]
+        } as const
+        const Lookup = Tool.dynamic("lookup", {
+          description: "Tool from MCP server",
+          parameters: inputSchema
+        })
+
+        const http = makeHttpClient((request) =>
+          Effect.succeed(eventStreamResponse(request, [
+            eventFrame("messageStart", { role: "assistant" }),
+            eventFrame("contentBlockStart", {
+              contentBlockIndex: 0,
+              start: { toolUse: { toolUseId: "tooluse_dyn", name: "lookup" } }
+            }),
+            eventFrame("contentBlockDelta", {
+              contentBlockIndex: 0,
+              delta: { toolUse: { input: "{\"q\":\"effect\"}" } }
+            }),
+            eventFrame("contentBlockStop", { contentBlockIndex: 0 }),
+            eventFrame("messageStop", { stopReason: "tool_use" }),
+            eventFrame("metadata", {
+              usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 },
+              metrics: { latencyMs: 1 }
+            })
+          ]))
+        )
+
+        const parts = yield* LanguageModel.streamText({
+          prompt: "Look up effect",
+          toolkit: Toolkit.make(Lookup),
+          disableToolCallResolution: true
+        }).pipe(
+          Stream.runCollect,
+          Effect.map((chunk) => Array.from(chunk)),
+          Effect.provide(AmazonBedrockLanguageModel.model(model)),
+          Effect.provide(http.layer)
+        )
+
+        const request = http.requests[0]
+        assertDefined(request)
+        const body = yield* getRequestBody(request)
+        assert.deepStrictEqual(body.toolConfig.tools[0].toolSpec, {
+          name: "lookup",
+          description: "Tool from MCP server",
+          inputSchema: { json: inputSchema }
+        })
+
+        const toolCall = parts.find((part) => part.type === "tool-call")
+        assertDefined(toolCall)
+        if (toolCall.type !== "tool-call") return
+        assert.strictEqual(toolCall.id, "tooluse_dyn")
+        assert.strictEqual(toolCall.name, "lookup")
+        assert.deepStrictEqual(toolCall.params, { q: "effect" })
       }))
 
     it.effect("joins redacted reasoning streamed as several base64 chunks", () =>
