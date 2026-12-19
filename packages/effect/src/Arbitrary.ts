@@ -646,6 +646,8 @@ export const array: <A>(item: Arbitrary<A>, options?: ArrayOptions) => Arbitrary
  * })
  * ```
  *
+ * **Details**
+ *
  * During shrinking, a retained `pop` may be replayed against an empty stack. Returning `Option.none()` from `step`
  * skips that decision while preserving the rest of the sequence.
  *
