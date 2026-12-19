@@ -42,8 +42,6 @@ import * as Redactable from "../Redactable.ts"
 import * as Redacted from "../Redacted.ts"
 import * as Result from "../Result.ts"
 
-const format = Formatter.formatDiagnostic
-
 const isRedactable = (value: unknown): boolean => Redactable.isRedactable(value) || Redacted.isRedacted(value)
 
 interface FailureOptions {
@@ -59,9 +57,10 @@ interface FailureOptions {
 
 const formatBody = (options: FailureOptions): string | undefined => {
   if (options.reason !== undefined) return options.reason
-  const expected = options.expectation ?? ("expected" in options ? format(options.expected) : undefined)
+  const expected = options.expectation ??
+    ("expected" in options ? Formatter.formatDiagnostic(options.expected) : undefined)
   if (!("actual" in options)) return expected === undefined ? undefined : `expected ${expected}`
-  const actual = format(options.actual)
+  const actual = Formatter.formatDiagnostic(options.actual)
   return expected === undefined ? `got ${actual}` : `expected ${expected}, got ${actual}`
 }
 
@@ -100,9 +99,9 @@ export class AssertionError extends Data.TaggedError("AssertionError")<{
       message: this.message,
       operator: this.operator,
       stack: this.stack,
-      ...(Object.hasOwn(this, "actual") ? { actual: format(this.actual) } : {}),
-      ...(Object.hasOwn(this, "expected") ? { expected: format(this.expected) } : {}),
-      ...(Object.hasOwn(this, "cause") ? { cause: format(this.cause) } : {})
+      ...(Object.hasOwn(this, "actual") ? { actual: Formatter.formatDiagnostic(this.actual) } : {}),
+      ...(Object.hasOwn(this, "expected") ? { expected: Formatter.formatDiagnostic(this.expected) } : {}),
+      ...(Object.hasOwn(this, "cause") ? { cause: Formatter.formatDiagnostic(this.cause) } : {})
     }
   }
 }
@@ -209,7 +208,7 @@ export function notEquals<A>(
       assertion: "notEquals",
       label,
       actual,
-      expectation: `a value not equal to ${format(expected)}`
+      expectation: `a value not equal to ${Formatter.formatDiagnostic(expected)}`
     })
   }
 }
@@ -363,7 +362,7 @@ const makeComparison = (
         label: Predicate.isString(options) ? options : options?.message,
         actual,
         expected: bound,
-        expectation: `a value ${phrase} ${format(bound)}`
+        expectation: `a value ${phrase} ${Formatter.formatDiagnostic(bound)}`
       })
     }
   }
@@ -454,7 +453,7 @@ export function between(
       assertion: "between",
       label: Predicate.isString(options) ? options : options?.message,
       actual,
-      expectation: `a value in [${format(minimum)}, ${format(maximum)}]`
+      expectation: `a value in [${Formatter.formatDiagnostic(minimum)}, ${Formatter.formatDiagnostic(maximum)}]`
     })
   }
 }
@@ -546,7 +545,7 @@ export function closeTo(
       label: message,
       actual,
       expected,
-      expectation: `a number within ${delta} of ${format(expected)}`
+      expectation: `a number within ${delta} of ${Formatter.formatDiagnostic(expected)}`
     })
   }
 }
@@ -1415,7 +1414,7 @@ export function propertyEquals(
       label: message,
       actual: isRedactable(self) ? self : value,
       expected,
-      expectation: `property ${Formatter.formatPropertyKey(key)} to equal ${format(expected)}`
+      expectation: `property ${Formatter.formatPropertyKey(key)} to equal ${Formatter.formatDiagnostic(expected)}`
     })
   }
 }
@@ -1507,7 +1506,7 @@ export function notHasTag<A extends { readonly _tag: string }>(
       assertion: "notHasTag",
       label: message,
       actual: redacted ? self : excludedTag,
-      expectation: redacted ? "a different tag" : `a tag other than ${format(excludedTag)}`
+      expectation: redacted ? "a different tag" : `a tag other than ${Formatter.formatDiagnostic(excludedTag)}`
     })
   }
 }
@@ -1564,7 +1563,7 @@ export function notMatch(actual: string, pattern: RegExp, message?: string): voi
       label: message,
       actual,
       expectation: `a string not matching ${String(pattern)}`,
-      note: `matched ${format(found[0])}`
+      note: `matched ${Formatter.formatDiagnostic(found[0])}`
     })
   }
 }
@@ -1585,7 +1584,7 @@ export function includes(actual: string, substring: string, message?: string): v
       label: message,
       actual,
       expected: substring,
-      expectation: `a string including ${format(substring)}`
+      expectation: `a string including ${Formatter.formatDiagnostic(substring)}`
     })
   }
 }
@@ -1605,7 +1604,7 @@ export function notIncludes(actual: string, substring: string, message?: string)
       assertion: "notIncludes",
       label: message,
       actual,
-      expectation: `a string not including ${format(substring)}`
+      expectation: `a string not including ${Formatter.formatDiagnostic(substring)}`
     })
   }
 }
@@ -1626,7 +1625,7 @@ export function startsWith(actual: string, prefix: string, message?: string): vo
       label: message,
       actual,
       expected: prefix,
-      expectation: `a string starting with ${format(prefix)}`
+      expectation: `a string starting with ${Formatter.formatDiagnostic(prefix)}`
     })
   }
 }
@@ -1647,7 +1646,7 @@ export function endsWith(actual: string, suffix: string, message?: string): void
       label: message,
       actual,
       expected: suffix,
-      expectation: `a string ending with ${format(suffix)}`
+      expectation: `a string ending with ${Formatter.formatDiagnostic(suffix)}`
     })
   }
 }
@@ -1690,7 +1689,7 @@ export function contains<A>(self: Iterable<A> & object, element: A, message?: st
       label: message,
       actual: self,
       expected: element,
-      expectation: `an iterable containing ${format(element)}`
+      expectation: `an iterable containing ${Formatter.formatDiagnostic(element)}`
     })
   }
 }
@@ -1722,7 +1721,7 @@ export function containsAll<A>(actual: Iterable<A> & object, expected: Iterable<
     label: message,
     actual,
     expected,
-    reason: `missing ${format(required.filter((item) => HashSet.has(missing, item)))}`
+    reason: `missing ${Formatter.formatDiagnostic(required.filter((item) => HashSet.has(missing, item)))}`
   })
 }
 
@@ -1741,7 +1740,7 @@ export function notContains<A>(self: Iterable<A> & object, element: A, message?:
       assertion: "notContains",
       label: message,
       actual: self,
-      expectation: `an iterable not containing ${format(element)}`
+      expectation: `an iterable not containing ${Formatter.formatDiagnostic(element)}`
     })
   }
 }
@@ -1876,8 +1875,8 @@ export function sameMembers<A>(actual: Iterable<A>, expected: Iterable<A>, messa
       actual,
       expected,
       note: [
-        ...(missing.length > 0 ? [`missing ${format(missing)}`] : []),
-        ...(excess.length > 0 ? [`not expected ${format(excess)}`] : [])
+        ...(missing.length > 0 ? [`missing ${Formatter.formatDiagnostic(missing)}`] : []),
+        ...(excess.length > 0 ? [`not expected ${Formatter.formatDiagnostic(excess)}`] : [])
       ].join(", ")
     })
   }
