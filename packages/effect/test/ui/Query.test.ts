@@ -152,6 +152,27 @@ describe("Query", () => {
       assert.isTrue(Exit.hasDies(yield* Effect.exit(TestHost.setOnline(false))))
     }).pipe(Effect.provide(TestHost.layer())))
 
+  it.effect("a root's signal reads current and notifies its subscribers in order", () =>
+    Effect.gen(function*() {
+      const testHost = yield* TestHost.TestHost
+      testHost.connectivity.set(false)
+      // Runs before the root hears of the change.
+      const read: Array<boolean> = []
+      testHost.connectivity.subscribe(() => read.push(connectivity.get()))
+      const { connectivity } = yield* TestHost.rootSignals(testHost)
+      const first: Array<boolean> = []
+      const second: Array<boolean> = []
+      connectivity.subscribe((online) => {
+        first.push(online)
+        if (online) connectivity.set(false)
+      })
+      connectivity.subscribe((online) => second.push(online))
+      testHost.connectivity.set(true)
+      assert.deepStrictEqual(first, [true, false])
+      assert.deepStrictEqual(second, [true, false])
+      assert.deepStrictEqual(read, [true])
+    }).pipe(Effect.provide(TestHost.layer())))
+
   it.effect("only the zero-to-one watcher transition fetches, and watchers share the fetch", () => {
     const { GetUser, db, provide } = makeUsers({ staleTime: "30 seconds" })
     return Effect.gen(function*() {
