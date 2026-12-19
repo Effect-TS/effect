@@ -7,7 +7,6 @@
     "./packages/**/vitest.*.ts",
     "./bundle/**/*.ts", // Bundle size test files
     "./packages/*/test/**/*.ts",
-    "./packages/tla/examples/**/*.ts",
     "./packages/*/test/**/*.json",
     "./packages/*/typetest/**/*.ts",
     "./packages/*/benchmark/**/*.ts",

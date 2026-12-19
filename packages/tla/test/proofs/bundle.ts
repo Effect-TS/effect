@@ -1,10 +1,10 @@
-import { select } from "@effect/tla"
 import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { rolldown } from "rolldown"
+import { select } from "../harness.ts"
 
 const path = (file: string) => fileURLToPath(new URL(file, import.meta.url))
-const internal = path("../../effect/src/internal/effect.ts")
+const internal = path("../../../effect/src/internal/effect.ts")
 export const build = async (mutation?: "interrupt" | "suspend" | "drop") => {
   const bundle = await rolldown({
     input: "virtual:all",
@@ -17,8 +17,8 @@ export const build = async (mutation?: "interrupt" | "suspend" | "drop") => {
         if (id === "virtual:all") {
           return [
             "export {all, andThen, whileLoop, callback, fail, succeed, runFork} from " +
-            JSON.stringify(path("../../effect/src/Effect.ts")),
-            "export {getCurrent} from " + JSON.stringify(path("../../effect/src/Fiber.ts"))
+            JSON.stringify(path("../../../effect/src/Effect.ts")),
+            "export {getCurrent} from " + JSON.stringify(path("../../../effect/src/Fiber.ts"))
           ].join("\n")
         }
         if (id !== internal || !mutation) return

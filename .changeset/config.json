@@ -35,7 +35,6 @@
       "@effect/graphql-generator",
       "@effect/openapi-generator",
       "@effect/opentelemetry",
-      "@effect/tla",
       "@effect/platform-browser",
       "@effect/platform-bun",
       "@effect/platform-cloudflare",
