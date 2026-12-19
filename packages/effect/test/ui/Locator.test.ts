@@ -10,6 +10,22 @@ const el = (
 const ids = (root: Locator.Node, locator: Locator.Locator) => Locator.all(root, locator).map((node) => node.attrs?.id)
 
 describe("Locator", () => {
+  it("text matches the innermost element's trimmed text exactly, or part of it with exact false", () => {
+    const tree = el(
+      "ul",
+      {},
+      el("li", {}, el("button", { id: "delete" }, { text: " Delete " })),
+      el("li", {}, el("button", { id: "delete-document" }, { text: "Delete document" }))
+    )
+    expect(Locator.get(tree, Locator.text("Delete")).attrs?.id).toBe("delete")
+    expect(ids(tree, Locator.text("document"))).toEqual([])
+    expect(ids(tree, Locator.text("Delete", { exact: false })))
+      .toEqual(["delete", "delete-document"])
+    expect(() => Locator.get(tree, Locator.text("Delete", { exact: false })))
+      .toThrow(`Locator: 2 elements match text "Delete"`)
+    expect(ids(tree, Locator.text("document", { exact: false }))).toEqual(["delete-document"])
+  })
+
   it("className matches one token of class, attr matches the whole value", () => {
     const tree = el(
       "ul",

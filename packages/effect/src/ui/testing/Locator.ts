@@ -4,7 +4,7 @@
  *
  * A node is anything with some of `tag`, `attrs`, `text` and `children`:
  * an element has a `tag`, a text node has `text`. Locators match elements.
- * `text` matches the innermost elements whose text contains the string,
+ * `text` matches the innermost elements whose trimmed text equals the string,
  * `attr` and `className` match by attribute, `testId` by a web
  * `data-testid` or a React Native `testID`, and `inside` narrows a locator
  * to the subtree of another. `and` and `not` combine locators, so
@@ -166,8 +166,8 @@ const where = (description: string, keep: (node: Node) => boolean): Locator =>
   make(description, (root) => elements(root).filter(keep))
 
 /**
- * The innermost elements whose text contains `text`, or equals it with
- * `{ exact: true }`.
+ * The innermost elements whose trimmed text equals `text`, or contains it
+ * with `{ exact: false }`.
  *
  * @stability experimental
  * @category locators
@@ -178,9 +178,9 @@ export const text = (
   options?: { readonly exact?: boolean | undefined }
 ): Locator => {
   const matches = (node: Node) =>
-    options?.exact === true
-      ? textOf(node).trim() === text
-      : textOf(node).includes(text)
+    options?.exact === false
+      ? textOf(node).includes(text)
+      : textOf(node).trim() === text
   return where(
     `text ${JSON.stringify(text)}`,
     (node) => matches(node) && !childElements(node).some(matches)
