@@ -1,10 +1,10 @@
 import { readFileSync } from "node:fs"
 import { type Problem, verify } from "../harness.ts"
-import { build } from "./bundle.ts"
 import { scheduled } from "./scheduled.ts"
+import { effectSources } from "./sources.ts"
 
 const problem: Omit<Problem, "files"> = {
-  driver: readFileSync(new URL("all.model", import.meta.url), "utf8"),
+  driver: readFileSync(new URL("all.driver.ts", import.meta.url), "utf8"),
   invariants: ["supported", "interruptedExit", "interruptsSiblings", "stopsStarting", "bounded", "joins", "collects"],
   witnesses: [
     ["start(FALSE,FALSE)", "finish(0,TRUE)", "release(1)"],
@@ -14,8 +14,7 @@ const problem: Omit<Problem, "files"> = {
     ["start(FALSE,FALSE)", "finish(1,FALSE)", "finish(2,FALSE)", "finish(0,FALSE)"]
   ]
 }
-const check = async (mutation?: "interrupt" | "suspend") =>
-  verify({ ...problem, files: { "lib.ts": await build(mutation) } })
+const check = (mutation?: "interrupt" | "suspend") => verify({ ...problem, files: effectSources(mutation) })
 export const run = async () => {
   const result = await check()
   if (result.status !== "checked") throw new Error(JSON.stringify(result))

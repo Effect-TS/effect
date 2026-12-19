@@ -1,4 +1,6 @@
-import { all, callback, fail, getCurrent, runFork, succeed } from "./lib.ts"
+import { all, callback, type Effect, fail, runFork, succeed } from "effect/Effect"
+import { type Fiber, getCurrent } from "effect/Fiber"
+import type { Result } from "effect/Result"
 
 let entered = false
 let capture = false
@@ -6,19 +8,19 @@ let skip = false
 let failedAt = -1
 let expected = [0, 0, 0]
 let error = false
-let starts = []
+const starts: Array<number> = []
 let premature = false
-const children = []
-const resume = []
-const cleanup = []
-const handle = {}
+const children: Array<Fiber<unknown, unknown>> = []
+const resume: Array<(effect: Effect<number, number>) => void> = []
+const cleanup: Array<(effect: Effect<void>) => void> = []
+const handle: { parent?: Fiber<void | ReadonlyArray<number | Result<number, number>>, number> } = {}
 
-const task = (i) =>
-  callback((done) => {
+const task = (i: number) =>
+  callback<number, number>((done) => {
     starts.push(i)
-    children[i] = getCurrent()
+    children[i] = getCurrent()!
     resume[i] = done
-    return callback((ack) => {
+    return callback<void>((ack) => {
       cleanup[i] = ack
     })
   })
@@ -59,7 +61,7 @@ export const release = (i: 0 | 1 | 2) => {
 }
 export const supported = (): boolean => !error
 export const interruptsSiblings = (): boolean =>
-  error || children.every((f, i) => failedAt < 0 ? !cleanup[i] : expected[i] !== 0 || !!cleanup[i])
+  error || children.every((_, i) => failedAt < 0 ? !cleanup[i] : expected[i] !== 0 || !!cleanup[i])
 export const interruptedExit = (): boolean =>
   children.every((f, i) => {
     if (expected[i] !== 4) return true
@@ -76,8 +78,8 @@ export const bounded = (): boolean =>
 export const joins = (): boolean =>
   !entered || error ||
   (!premature && (children.some((f) => !f.pollUnsafe())
-    ? !handle.parent.pollUnsafe()
-    : handle.parent.pollUnsafe()?._tag === (failedAt >= 0 ? "Failure" : "Success")))
+    ? !handle.parent!.pollUnsafe()
+    : handle.parent!.pollUnsafe()?._tag === (failedAt >= 0 ? "Failure" : "Success")))
 export const collects = (): boolean => {
   const exit = handle.parent?.pollUnsafe()
   if (!exit) return true
@@ -86,13 +88,13 @@ export const collects = (): boolean => {
   }
   const output = exit.value
   if (skip) return output === undefined
-  return output.length === 3 &&
+  return output !== undefined && output.length === 3 &&
     expected.every((value, i) =>
       value !== 0 &&
       (!capture
         ? output[i] === value
-        : value < 0
-        ? output[i]._tag === "Failure" && output[i].failure === value
-        : output[i]._tag === "Success" && output[i].success === value)
+        : typeof output[i] !== "number" && (value < 0
+          ? output[i]._tag === "Failure" && output[i].failure === value
+          : output[i]._tag === "Success" && output[i].success === value))
     )
 }
