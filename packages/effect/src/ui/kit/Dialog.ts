@@ -1033,8 +1033,11 @@ const TrackDialog = Mount.makeStream(
           const focused = focusedNow()
           focusInside = node.contains(focused)
           if (focusInside) lastFocused = focused as HTMLElement
+        })
+      const starting = () =>
+        frame(() => {
           if (current.open && !current.started) {
-            frame(() => send(DialogMessage.RenderedFirstFrame()))
+            send(DialogMessage.RenderedFirstFrame())
           }
         })
 
@@ -1142,6 +1145,7 @@ const TrackDialog = Mount.makeStream(
           before = beforeOf(focused) ?? before
           collectBlocked()
           opening(focused, ringFor(current.openMethod, focused))
+          starting()
         }
         transition.follow(previous, next)
       }
@@ -1185,6 +1189,7 @@ const TrackDialog = Mount.makeStream(
           hold()
           if (current.mounted) shows()
           else send(DialogMessage.ShowedPortal())
+          if (current.open) starting()
         }).pipe(
           Effect.tap(() =>
             Effect.forkScoped(
