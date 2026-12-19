@@ -1,6 +1,5 @@
 import { readFileSync } from "node:fs"
 import { verifyScheduled } from "./scheduled.ts"
-import { effectSources } from "./sources.ts"
 import { type Proof, verify } from "./verify.ts"
 
 const problem: Proof = {
@@ -14,12 +13,11 @@ const problem: Proof = {
     ["start(FALSE,FALSE)", "finish(1,FALSE)", "finish(2,FALSE)", "finish(0,FALSE)"]
   ]
 }
-const check = (mutation?: "interrupt" | "suspend") => verify(problem, effectSources(mutation))
 export const verifyAll = async () => {
-  const result = await check()
+  const result = await verify(problem)
   if (result.status !== "checked") throw new Error(JSON.stringify(result))
-  const control = await check("interrupt")
-  const suspend = await check("suspend")
+  const control = await verify(problem, "interrupt")
+  const suspend = await verify(problem, "suspend")
   if (control.status !== "failed" || control.reason !== "interruptsSiblings") {
     throw new Error(JSON.stringify(control))
   }

@@ -1,5 +1,4 @@
 import { readFileSync } from "node:fs"
-import { effectSources } from "./sources.ts"
 import { type Proof, verify } from "./verify.ts"
 
 // Enumerate maximal event sequences independently of the runtime. A terminal
@@ -34,9 +33,9 @@ const problem: Proof = {
   witnesses: [paths[0], ...paths.slice(1)]
 }
 export const verifyScheduled = async () => {
-  const scheduling = await verify(problem, effectSources())
+  const scheduling = await verify(problem)
   if (scheduling.status !== "conditional") throw new Error(JSON.stringify(scheduling))
-  const dropped = await verify(problem, effectSources("drop"))
+  const dropped = await verify(problem, "drop")
   if (dropped.status !== "failed" || dropped.reason !== "childExits") throw new Error(JSON.stringify(dropped))
   return { scheduling, schedules: paths.length, dropped }
 }

@@ -2,16 +2,16 @@
 
 `@effect/tla` is a private, test-only workspace package. [The test file](test/all.test.ts) runs both Effect.all proofs and checks their results. The [proofs](test/proofs) use the upstream `tla@0.0.22` compiler and model checker. The [verification helper](test/proofs/verify.ts) runs the drivers and checks required traces through the checker's `stateGraph` callbacks.
 
-Run the tests from the repository root. The second command prints the evidence for both proofs and the expected counterexamples for their negative controls.
+The proofs run manually. The workspace Vitest projects and recursive test scripts skip them. Run either command from the repository root. The second command prints the evidence for both proofs and the expected counterexamples for their negative controls.
 
 ```sh
-nix develop -c pnpm --filter @effect/tla test
+nix develop -c pnpm --filter @effect/tla test:proofs
 nix develop -c pnpm --filter @effect/tla verify:all
 ```
 
 ## Checking Effect.all
 
-The [driver](test/proofs/all.driver.ts) imports `effect/Effect` and `effect/Fiber` directly. The repository type-checks the drivers with `pnpm check`. For verification, the [source loader](test/proofs/sources.ts) copies the workspace package manifest and TypeScript sources into TLA-ts’s in-memory filesystem. TLA-ts resolves the package exports and compiles the driver and its dependencies. This also lets the negative controls modify a source file in memory without touching the checkout. There are no replacement modules for Effect primitives or the fiber runtime. The check includes the implementations of `suspend`, `callback`, `runFork`, and the fiber interpreter on the paths the driver reaches.
+The [driver](test/proofs/all.driver.ts) imports `effect/Effect` and `effect/Fiber` directly. The repository type-checks the drivers with `pnpm check`. The [source loader](test/proofs/sources.ts) reads the Effect manifest and TypeScript sources once per test worker or CLI invocation. Both proofs share this in-memory snapshot. Host assumptions and mutations use a shallow copy of the file map, so each run keeps its overrides local. TLA-ts resolves the package exports and compiles each distinct driver and source combination separately. There are no replacement modules for Effect primitives or the fiber runtime. The check includes the implementations of `suspend`, `callback`, `runFork`, and the fiber interpreter on the paths the driver reaches.
 
 The driver supplies external events. For example, one required trace takes these steps.
 

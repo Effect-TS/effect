@@ -1,4 +1,5 @@
 import { check, compile } from "tla"
+import { effectSources, type Mutation } from "./sources.ts"
 
 export interface Proof {
   readonly driver: string
@@ -7,12 +8,8 @@ export interface Proof {
   readonly witnesses: readonly [readonly [string, ...Array<string>], ...Array<readonly [string, ...Array<string>]>]
 }
 
-export const verify = async (problem: Proof, sources: Readonly<Record<string, string>>) => {
-  const files = new Map(Object.entries(sources))
-  for (const [path, source] of Object.entries(problem.assumptions ?? {})) {
-    if (files.has(path)) throw new Error("Assumption shadows source " + path)
-    files.set(path, source)
-  }
+export const verify = async (problem: Proof, mutation?: Mutation) => {
+  const files = effectSources(problem.assumptions, mutation)
   // Follow action labels from initial states using TLA-ts fingerprints.
   const roots = new Set<bigint>()
   const edges = new Map<bigint, Array<{ label: string; to: bigint }>>()

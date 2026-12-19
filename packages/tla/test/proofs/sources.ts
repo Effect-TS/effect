@@ -4,11 +4,11 @@ import { readdirSync, readFileSync } from "node:fs"
 // workspace package there so drivers use the same imports as ordinary tests.
 const root = new URL("../../../effect/", import.meta.url)
 const read = (path: string) => readFileSync(new URL(path, root), "utf8")
-const files: Record<string, string> = { "node_modules/effect/package.json": read("package.json") }
+const workspace = new Map([["node_modules/effect/package.json", read("package.json")]])
 for (const entry of readdirSync(new URL("src/", root), { recursive: true, encoding: "utf8" }).sort()) {
   if (!entry.endsWith(".ts")) continue
   const path = "src/" + entry.replaceAll("\\", "/")
-  files["node_modules/effect/" + path] = read(path)
+  workspace.set("node_modules/effect/" + path, read(path))
 }
 
 // Negative controls only change the checker's in-memory copy.
@@ -18,11 +18,26 @@ const mutations = {
   drop: ["this._autoYielded = automatic\n      this.evaluate(effect)", "this._autoYielded = automatic"]
 } as const
 
-export const effectSources = (mutation?: keyof typeof mutations) => {
-  if (!mutation) return files
-  const path = "node_modules/effect/src/internal/effect.ts"
-  const source = files[path]
-  const [target, replacement] = mutations[mutation]
-  if (source.split(target).length !== 2) throw new Error("Expected one mutation target for " + mutation)
-  return { ...files, [path]: source.replace(target, replacement) }
+export type Mutation = keyof typeof mutations
+
+// Both proofs share the module-level snapshot. A shallow copy isolates overrides
+// while retaining references to all unchanged source strings.
+export const effectSources = (
+  assumptions?: Readonly<Record<string, string>>,
+  mutation?: Mutation
+): ReadonlyMap<string, string> => {
+  if (!assumptions && !mutation) return workspace
+  const files = new Map(workspace)
+  for (const [path, source] of Object.entries(assumptions ?? {})) {
+    if (workspace.has(path)) throw new Error("Assumption shadows source " + path)
+    files.set(path, source)
+  }
+  if (mutation) {
+    const path = "node_modules/effect/src/internal/effect.ts"
+    const source = workspace.get(path)
+    const [target, replacement] = mutations[mutation]
+    if (!source || source.split(target).length !== 2) throw new Error("Expected one mutation target for " + mutation)
+    files.set(path, source.replace(target, replacement))
+  }
+  return files
 }
