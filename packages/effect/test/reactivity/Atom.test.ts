@@ -1820,9 +1820,11 @@ describe("Atom", { concurrent: false }, () => {
     const runs: Array<number> = []
     const fn = Atom.fnSync((n: number, get) => {
       runs.push(n)
-      get.addFinalizer(() => {
-        throw new Error("finalizer")
-      })
+      if (n === 1) {
+        get.addFinalizer(() => {
+          throw new Error("finalizer")
+        })
+      }
       return n
     })
     const r = AtomRegistry.make()
