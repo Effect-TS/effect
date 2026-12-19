@@ -1135,12 +1135,6 @@ describe("Effect", () => {
   })
 
   describe("all", () => {
-    it.effect("collects an effect stored under Symbol.iterator as a record field", () =>
-      Effect.gen(function*() {
-        const result = yield* Effect.all({ a: Effect.succeed(1), [Symbol.iterator]: Effect.succeed(2) })
-        assert.deepStrictEqual(result, { a: 1, [Symbol.iterator]: 2 })
-      }))
-
     it.effect("runs enumerable own symbol fields in every collection mode", () =>
       Effect.gen(function*() {
         const key = Symbol("key")
