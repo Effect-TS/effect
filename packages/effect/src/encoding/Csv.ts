@@ -83,6 +83,11 @@ export type Row = ReadonlyArray<string>
  *
  * - `delimiter`: a single character other than a quote or line break. Defaults
  *   to `","`.
+ * - `escape`: defaults to a quote, so doubled quotes decode as one quote.
+ *   A custom escape must be one character other than the delimiter or a line
+ *   break. It is literal unless immediately followed by a quote inside a
+ *   quoted field. With a custom escape, doubled quotes are invalid and a
+ *   quoted field cannot end with the escape character.
  * - `maxRecordSize`: the maximum record length in UTF-16 code units, including
  *   quotes and delimiters but not the record separator. Defaults to 1 MiB;
  *   `Infinity` disables the limit.
@@ -99,6 +104,7 @@ export type Row = ReadonlyArray<string>
  */
 export interface DecodeOptions {
   readonly delimiter?: string | undefined
+  readonly escape?: string | undefined
   readonly maxRecordSize?: number | undefined
   readonly ignoreEmptyLines?: boolean | undefined
   readonly headers?: boolean | undefined
@@ -190,11 +196,13 @@ const CR = 13
 const LF = 10
 
 // Parser states. QUOTE_IN_QUOTED follows a quote inside a quoted field, which
-// either closes the field or starts an escaped quote.
+// either closes the field or, by default, starts an escaped quote.
+// ESCAPE_IN_QUOTED follows a custom escape that may precede a quote.
 const FIELD_START = 0
 const UNQUOTED = 1
 const QUOTED = 2
 const QUOTE_IN_QUOTED = 3
+const ESCAPE_IN_QUOTED = 4
 
 interface Parsed {
   readonly cells: Row
@@ -204,6 +212,7 @@ interface Parsed {
 
 class Parser {
   readonly delimiter: number
+  readonly escape: string
   readonly maxRecordSize: number
   readonly ignoreEmptyLines: boolean
 
@@ -222,7 +231,8 @@ class Parser {
   // Quoted content ended with a CR, so a leading LF does not start a new line.
   quotedCR = false
 
-  constructor(delimiter: string, maxRecordSize: number, ignoreEmptyLines: boolean) {
+  constructor(delimiter: string, escape: string, maxRecordSize: number, ignoreEmptyLines: boolean) {
+    this.escape = escape
     this.delimiter = delimiter.charCodeAt(0)
     this.maxRecordSize = maxRecordSize
     this.ignoreEmptyLines = ignoreEmptyLines
@@ -332,8 +342,15 @@ class Parser {
         const end = text.indexOf("\"", i)
         const j = end === -1 ? length : end
         if (j > i) {
-          field += text.slice(i, j)
           this.countLines(text, i, j)
+          // Defer a possible escape until the next character, even across chunks.
+          if (this.escape !== "\"" && text[j - 1] === this.escape) {
+            field += text.slice(i, j - 1)
+            state = ESCAPE_IN_QUOTED
+            i = j
+            continue
+          }
+          field += text.slice(i, j)
         }
         if (end === -1) {
           i = j
@@ -343,9 +360,19 @@ class Parser {
         i = j + 1
         continue
       }
+      if (state === ESCAPE_IN_QUOTED) {
+        state = QUOTED
+        if (text.charCodeAt(i) === QUOTE) {
+          field += "\""
+          i++
+        } else {
+          field += this.escape
+        }
+        continue
+      }
       // QUOTE_IN_QUOTED
       const c = text.charCodeAt(i)
-      if (c === QUOTE) {
+      if (c === QUOTE && this.escape === "\"") {
         field += "\""
         state = QUOTED
         this.quotedCR = false
@@ -373,7 +400,9 @@ class Parser {
   }
 
   end(out: Array<Parsed>): void {
-    if (this.state === QUOTED) throw this.fail("Syntax", "Unterminated quoted field")
+    if (this.state === QUOTED || this.state === ESCAPE_IN_QUOTED) {
+      throw this.fail("Syntax", "Unterminated quoted field")
+    }
     if (this.size > 0 || this.cells.length > 0) {
       this.cells.push(this.field)
       this.field = ""
@@ -397,6 +426,10 @@ const decodeRecords = <IE, Done>(options: DecodeOptions | undefined): Channel.Ch
   Done
 > => {
   const delimiter = checkDelimiter(options?.delimiter ?? ",")
+  const escape = options?.escape ?? "\""
+  if (escape.length !== 1 || escape === delimiter || escape === "\r" || escape === "\n") {
+    throw new Error(`Csv: escape must be one character other than the delimiter or a line break, got ${escape}`)
+  }
   const maxRecordSize = options?.maxRecordSize ?? defaultMaxRecordSize
   if (!(maxRecordSize > 0)) {
     throw new Error(`Csv: maxRecordSize must be positive, got ${maxRecordSize}`)
@@ -405,7 +438,7 @@ const decodeRecords = <IE, Done>(options: DecodeOptions | undefined): Channel.Ch
   const useHeaders = options?.headers === true
   return Channel.fromTransform((upstream, _scope) =>
     Effect.sync(() => {
-      const parser = new Parser(delimiter, maxRecordSize, ignoreEmptyLines)
+      const parser = new Parser(delimiter, escape, maxRecordSize, ignoreEmptyLines)
       let headers: Row | undefined
       // Plain assignment is faster than `Object.fromEntries`, but a `__proto__`
       // header would set the prototype instead of a property.
