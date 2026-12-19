@@ -22,19 +22,21 @@ Five required traces cover both modes and both discard settings. Invariants chec
 
 This first driver treats each external event as one action. It excludes synchronous task completion, external parent cancellation, forced scheduler yields, defects, competing failures during cleanup and custom interruption masks.
 
-## Exploring scheduler decisions
+## Checking the default scheduler
 
-The [second driver](examples/scheduled.model) passes a deterministic scheduler to `runFork`. It runs two callback effects at concurrency two in default mode with collection enabled. Each child has a separate dispatcher with at most one pending task. The checker can choose between dispatchers while preserving FIFO order within each one.
+The [second driver](examples/scheduled.model) calls `runFork(program)` with two callback effects at concurrency two in default mode with collection enabled. It supplies no scheduler or budget override. The production `MixedScheduler` decides when to yield, and its dispatcher queues and runs the saved work.
 
-- `finish(i, bad)` offers a success or typed failure. The scheduler requests a yield at the first runtime budget check on that child during resumption. The fiber interpreter saves the instruction and queues its continuation.
-- `step(i)` invokes that continuation. The checker can step either queued child, even after interruption.
+The only declared assumption is [the immediate queue](examples/immediates.model). It installs FIFO `setImmediate` and `clearImmediate` inside the checker before importing the application. The report marks the result as `conditional` on that host behavior. The process running the checker keeps its own globals.
+
+- `finish(i, bad)` resumes child i with a loop of 2,048 successful Effect instructions followed by a success or typed failure. The driver checks that the loop stops partway through and the dispatcher schedules a host callback.
+- `step` runs the oldest pending immediate. A live child must finish the loop. A stale callback must leave an interrupted child's progress unchanged.
 - `cancel` interrupts the parent at any action boundary before it completes.
 
-For example, `start → finish(0,TRUE) → finish(1,TRUE) → step(1) → step(0)` queues two failures. Child 1 runs first, so the parent must report its failure and child 0 must exit interrupted. Running child 0's stale continuation must preserve those exits and the single parent notification.
+For example, `start → finish(0,TRUE) → finish(1,TRUE) → step → step` queues work for both children. The first immediate lets child 0 fail. The parent must report its error and child 1 must exit interrupted. The second immediate must preserve both exits and the single parent notification.
 
-[A separate enumerator](examples/scheduled.ts) generates all 57 maximal sequences of these events, excluding disabled actions. The harness requires every sequence in the checked graph. A negative control removes the call that resumes a saved instruction in memory. The child exit check must fail after `start → finish(0,FALSE) → step(0)`.
+[A separate enumerator](examples/scheduled.ts) generates all 37 maximal event sequences for this FIFO model, excluding disabled actions. The harness requires every sequence in the graph. A negative control removes the call that resumes a saved instruction in memory. The child exit check must fail after `start → finish(0,FALSE) → step`.
 
-Both drivers rely on Rolldown and TLA-ts semantics. The scheduler check covers one automatic yield per offered completion. It excludes yields during initial registration, interruption and cleanup. It does not combine the first driver's delayed cleanup, third task, result mode or discard settings with scheduling choices. Neither search establishes fairness, eventual progress or correctness for arbitrary effects.
+This model lets external events occur between immediate callbacks. It does not model Node event loop phases, timers, Promise microtasks or other host APIs. Each offered workload crosses the operation budget once. The scheduler check excludes yields during registration and cleanup, and runs separately from the first driver's delayed cleanup, third task, result mode and discard cases. Both checks rely on Rolldown and TLA-ts semantics. Neither establishes fairness or eventual progress.
 
 ## Check another caller
 
