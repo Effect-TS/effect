@@ -31,6 +31,7 @@ import * as HttpRouter from "../http/HttpRouter.ts"
 import * as HttpServerRequest from "../http/HttpServerRequest.ts"
 import * as HttpServerResponse from "../http/HttpServerResponse.ts"
 import * as HttpTraceContext from "../http/HttpTraceContext.ts"
+import { getStackTraceLimit, setStackTraceLimit } from "../internal/stackTraceLimit.ts"
 import type * as JsonSchema from "../JsonSchema.ts"
 import * as Latch from "../Latch.ts"
 import * as Layer from "../Layer.ts"
@@ -1680,13 +1681,45 @@ const recordErrorResponse = (span: Tracer.Span, code: number) => {
   span.attribute("error.type", String(code))
 }
 
+const toolErrorType = (result: unknown): string => {
+  if (
+    Predicate.hasProperty(result, "_meta") &&
+    Predicate.isReadonlyObject(result._meta) &&
+    Predicate.hasProperty(result._meta, McpSchema.TOOL_ERROR_META_KEY)
+  ) {
+    const info = result._meta[McpSchema.TOOL_ERROR_META_KEY]
+    if (
+      Predicate.isReadonlyObject(info) &&
+      info.kind === "failure" &&
+      Predicate.hasProperty(info, "tag") &&
+      Predicate.isString(info.tag) &&
+      info.tag !== ""
+    ) {
+      return info.tag
+    }
+  }
+  return "_OTHER"
+}
+
+const toolErrorExit = (errorType: string): Exit.Exit<never, Error> => {
+  const stackTraceLimit = getStackTraceLimit()
+  setStackTraceLimit(0)
+  try {
+    return Exit.fail(new Error(errorType === "_OTHER" ? "Tool returned an error" : errorType))
+  } finally {
+    setStackTraceLimit(stackTraceLimit)
+  }
+}
+
 const endRequestSpan = (span: Tracer.Span, method: string, exit: Exit.Exit<unknown, unknown>, endTime: bigint) => {
   if (errorResponseSpans.has(span)) {
     return span.end(endTime, exit)
   }
   if (Exit.isSuccess(exit)) {
     if (method === "tools/call" && Predicate.hasProperty(exit.value, "isError") && exit.value.isError === true) {
-      span.attribute("error.type", "tool_error")
+      const errorType = toolErrorType(exit.value)
+      span.attribute("error.type", errorType)
+      return span.end(endTime, toolErrorExit(errorType))
     }
     return span.end(endTime, exit)
   }
