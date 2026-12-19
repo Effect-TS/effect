@@ -1812,11 +1812,8 @@ const checkUnpatched = (
 }
 
 /** @internal */
-export const describe = (
-  command:
-    | Command.Issued<any, any, never, "Effect">
-    | Command.Issued<any, any, never, "Stream">
-): string => `${command.name}(${JSON.stringify(MessageLog.encodeArgs(command.argsSchema, command.args))})`
+export const describe = (command: Command.Data): string =>
+  `${command.name}(${JSON.stringify(MessageLog.encodeArgs(command.argsSchema, command.args))})`
 
 /** @internal */
 export const isWaiting = (entry: Pending<any>): boolean => entry.awaiting !== undefined && entry.awaiting.length > 0
