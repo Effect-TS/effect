@@ -14,7 +14,7 @@
     "effect": "workspace:*",
     "react": "19.2.0",
     "react-native": "0.83.10",
-    "react-native-macos": "0.83.0"
+    "react-native-macos": "0.83.2"
   },
   "devDependencies": {
     "@babel/core": "^7.25.0",

@@ -13,18 +13,18 @@
   },
   "dependencies": {
     "@effect/ui-devtools": "workspace:*",
-    "@fontsource-variable/inter": "^5.2.8",
-    "@fontsource-variable/jetbrains-mono": "^5.2.8",
+    "@fontsource-variable/inter": "^5.3.2",
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
     "auth": "workspace:*",
     "effect": "workspace:*",
-    "lucide": "^1.80.0",
+    "lucide": "^1.91.0",
     "snake": "workspace:*"
   },
   "devDependencies": {
     "@effect/vitest": "workspace:*",
     "@tailwindcss/vite": "^4.3.5",
-    "shiki": "^4.6.0",
+    "shiki": "^4.6.1",
     "tailwindcss": "^4.3.5",
-    "vite": "^8.4.0"
+    "vite": "^8.4.2"
   }
 }

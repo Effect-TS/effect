@@ -72,10 +72,10 @@
     "@types/react-dom": "^19.3.0",
     "@types/scheduler": "^0.28.0",
     "effect": "workspace:^",
-    "jsdom": "~30.0.1",
+    "jsdom": "~31.2.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "react-error-boundary": "^6.1.6",
+    "react-error-boundary": "^6.1.7",
     "scheduler": "^0.28.0"
   }
 }

@@ -67,7 +67,7 @@
   },
   "dependencies": {
     "@effect/platform-node-shared": "workspace:*",
-    "undici": "^8.14.0"
+    "undici": "^8.14.1"
   },
   "peerDependencies": {
     "effect": "workspace:^",
@@ -78,7 +78,7 @@
     "@testcontainers/mysql": "^12.2.2",
     "@testcontainers/postgresql": "^12.2.2",
     "@testcontainers/redis": "^12.2.2",
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "effect": "workspace:^",
     "redis": "^6.4.0",
     "testcontainers": "^12.2.2"

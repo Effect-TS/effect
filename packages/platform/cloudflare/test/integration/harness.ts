@@ -1,6 +1,6 @@
 import { Effect } from "effect"
 import * as esbuild from "esbuild"
-import { Miniflare } from "miniflare"
+import { convertV4MiniflareOptions, Miniflare } from "miniflare"
 import * as fs from "node:fs/promises"
 import * as os from "node:os"
 import * as path from "node:path"
@@ -47,18 +47,18 @@ export const makeClusterWithHeartbeat = (keepAliveHeartbeat: string) =>
     Effect.promise(async () => {
       const script = await bundleWorker()
       const persistPath = await fs.mkdtemp(path.join(os.tmpdir(), "effect-cloudflare-integration-"))
-      const options = {
-        modules: [{ type: "ESModule" as const, path: "worker.mjs", contents: script }],
+      const options = convertV4MiniflareOptions({
+        modules: [{ type: "ESModule", path: "worker.mjs", contents: script }],
         compatibilityDate: "2026-08-01",
         bindings: { KEEP_ALIVE_HEARTBEAT: keepAliveHeartbeat },
-        durableObjectsPersist: persistPath,
+        resourcePersistencePath: persistPath,
         durableObjects: {
           CLUSTER_ENTITY: { className: "ClusterEntity", useSQLite: true },
           CLUSTER_WORKFLOW: { className: "ClusterWorkflow", useSQLite: true },
           CLUSTER_QUEUE: { className: "ClusterDurableQueue", useSQLite: true },
           CLUSTER_SINGLETON: { className: "ClusterSingleton", useSQLite: true }
         }
-      }
+      })
       const miniflare = new Miniflare(options)
       await miniflare.ready
 
