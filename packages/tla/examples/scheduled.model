@@ -1,0 +1,101 @@
+import { all, callback, fail, getCurrent, runFork, succeed } from "./lib.ts"
+
+const children = []
+const resume = []
+const handle = {}
+const queued = []
+let entered = false
+let yielding = -1
+let invalid = false
+let offered = [0, 0]
+let drained = [false, false]
+let stepped = [false, false]
+let failed = -1
+let cancelled = false
+let notifications = 0
+
+// Each child gets a dispatcher. Only the first instruction after an external
+// completion can yield, so each dispatcher has at most one pending task.
+const scheduler = {
+  executionMode: "async",
+  shouldYield(fiber) {
+    return yielding >= 0 && children[yielding] === fiber
+  },
+  makeDispatcher() {
+    const i = yielding
+    return {
+      scheduleTask(task, priority) {
+        if (i < 0 || i !== yielding || priority !== 0 || queued[i]) invalid = true
+        queued[i] = task
+      },
+      flush() {
+        invalid = true
+      }
+    }
+  }
+}
+const task = (i) =>
+  callback((done) => {
+    children[i] = getCurrent()
+    resume[i] = done
+  })
+
+export const start = () => {
+  if (entered) return
+  entered = true
+  handle.parent = runFork(all([task(0), task(1)], { concurrency: 2 }), { scheduler })
+  handle.parent.addObserver(() => {
+    notifications++
+    if (children.some((child) => !child.pollUnsafe())) invalid = true
+  })
+}
+
+export const finish = (i: 0 | 1, bad: boolean) => {
+  if (!entered || cancelled || failed >= 0 || offered[i] !== 0) return
+  offered[i] = bad ? -i - 1 : i + 1
+  yielding = i
+  resume[i](bad ? fail(offered[i]) : succeed(offered[i]))
+  yielding = -1
+}
+
+export const step = (i: 0 | 1) => {
+  if (!queued[i]) return
+  drained[i] = true
+  const run = queued[i]
+  queued[i] = undefined
+  if (!cancelled && failed < 0) {
+    stepped[i] = true
+    if (offered[i] < 0) failed = i
+  }
+  // Even a stale continuation must be safe to invoke after interruption.
+  run()
+}
+
+export const cancel = () => {
+  if (!entered || cancelled || failed >= 0 || stepped.every(Boolean)) return
+  cancelled = true
+  handle.parent.interruptUnsafe()
+}
+
+const interrupted = (exit) => exit?._tag === "Failure" && exit.cause.reasons.some((r) => r._tag === "Interrupt")
+const rejected = (exit, value) =>
+  exit?._tag === "Failure" && exit.cause.reasons.some((r) => r._tag === "Fail" && r.error === value)
+
+export const dispatched = (): boolean =>
+  !entered ||
+  (!invalid && children.length === 2 && offered.every((value, i) => !!queued[i] === (value !== 0 && !drained[i])))
+export const childExits = (): boolean =>
+  !entered || children.every((child, i) => {
+    const exit = child.pollUnsafe()
+    if (!stepped[i]) return cancelled || failed >= 0 ? interrupted(exit) : !exit
+    return offered[i] < 0 ? rejected(exit, offered[i]) : exit?._tag === "Success" && exit.value === offered[i]
+  })
+export const parentExit = (): boolean => {
+  if (!entered) return true
+  const exit = handle.parent.pollUnsafe()
+  if (cancelled) return notifications === 1 && interrupted(exit)
+  if (failed >= 0) return notifications === 1 && rejected(exit, offered[failed])
+  if (!stepped.every(Boolean)) return notifications === 0 && !exit
+  return notifications === 1 && exit?._tag === "Success" && exit.value.length === 2 && exit.value[0] === 1 &&
+    exit.value[1] === 2
+}

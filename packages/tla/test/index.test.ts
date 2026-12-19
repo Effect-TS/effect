@@ -114,3 +114,13 @@ it("propagates an unresolved dependency from a provider proof", async () => {
   expect(result.status).toBe("conditional")
   expect(result.lemmas[0].evidence.status).toBe("conditional")
 })
+
+it("covers every two-child schedule and detects dropped continuations", { timeout: 180_000 }, async () => {
+  const { scheduled } = await import("../examples/scheduled.ts")
+  const { scheduling, schedules, dropped } = await scheduled()
+  expect(schedules).toBe(57)
+  expect(scheduling.status).toBe("checked")
+  expect(scheduling.assumptions).toEqual([])
+  expect(scheduling.runs[0].missing).toEqual([])
+  expect(dropped.runs[0].trace).toEqual(["start", "finish(0,FALSE)", "step(0)"])
+})

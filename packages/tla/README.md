@@ -20,7 +20,21 @@ The driver supplies external events. For example, one required trace takes these
 
 Five required traces cover both modes and both discard settings. Invariants check capacity and start order, interruption and cleanup, parent completion, and input-ordered values or captured results. With discard enabled a successful parent must return `undefined`. Two additional runs deliberately remove sibling interruption or skip the thunk in `suspend` in memory. The command requires both changes to violate their expected invariants.
 
-This is a finite check under Rolldown and TLA-ts semantics. The checker chooses between complete driver actions. It cannot interleave events inside an action. The driver excludes synchronous task completion, external parent cancellation, forced scheduler yields, defects, competing failures during cleanup and custom interruption masks. Other input shapes, concurrency limits and liveness remain unchecked.
+This first driver treats each external event as one action. It excludes synchronous task completion, external parent cancellation, forced scheduler yields, defects, competing failures during cleanup and custom interruption masks.
+
+## Exploring scheduler decisions
+
+The [second driver](examples/scheduled.model) passes a deterministic scheduler to `runFork`. It runs two callback effects at concurrency two in default mode with collection enabled. Each child has a separate dispatcher with at most one pending task. The checker can choose between dispatchers while preserving FIFO order within each one.
+
+- `finish(i, bad)` offers a success or typed failure. The scheduler requests a yield at the first runtime budget check on that child during resumption. The fiber interpreter saves the instruction and queues its continuation.
+- `step(i)` invokes that continuation. The checker can step either queued child, even after interruption.
+- `cancel` interrupts the parent at any action boundary before it completes.
+
+For example, `start → finish(0,TRUE) → finish(1,TRUE) → step(1) → step(0)` queues two failures. Child 1 runs first, so the parent must report its failure and child 0 must exit interrupted. Running child 0's stale continuation must preserve those exits and the single parent notification.
+
+[A separate enumerator](examples/scheduled.ts) generates all 57 maximal sequences of these events, excluding disabled actions. The harness requires every sequence in the checked graph. A negative control removes the call that resumes a saved instruction in memory. The child exit check must fail after `start → finish(0,FALSE) → step(0)`.
+
+Both drivers rely on Rolldown and TLA-ts semantics. The scheduler check covers one automatic yield per offered completion. It excludes yields during initial registration, interruption and cleanup. It does not combine the first driver's delayed cleanup, third task, result mode or discard settings with scheduling choices. Neither search establishes fairness, eventual progress or correctness for arbitrary effects.
 
 ## Check another caller
 
