@@ -1,4 +1,4 @@
-import { Effect, Match, type Queue, type Terminal } from "effect"
+import { Context, Effect, Match, Path, type Queue, type Terminal } from "effect"
 import { Prompt } from "effect/cli"
 import { describe, expect, it } from "tstyche"
 
@@ -6,6 +6,39 @@ declare const stringEvents: Queue.Dequeue<string, never>
 declare const objectEvents: Queue.Dequeue<{ readonly tick: number }, never>
 
 describe("Prompt", () => {
+  class Users extends Context.Service<Users, string>()("Users") {}
+  class Settings extends Context.Service<Settings, number>()("Settings") {}
+
+  it("combines services while preserving outputs and quit errors", () => {
+    const name = Prompt.String({ message: "Name", validate: (name) => Effect.as(Users, name) })
+    const count = Prompt.Int({ message: "Count", validate: () => Effect.as(Settings, 1) })
+    expect(name).type.toBe<Prompt.Prompt<string, Users>>()
+    expect(Prompt.File({ filter: () => Effect.as(Path.Path, true) })).type.toBe<Prompt.Prompt<string>>()
+    expect(Prompt.File()).type.toBe<Prompt.Prompt<string>>()
+    expect(Prompt.File({ filter: () => Effect.as(Users, true) })).type.toBe<Prompt.Prompt<string, Users>>()
+    expect(name.pipe(Prompt.map((s) => s.length))).type.toBe<Prompt.Prompt<number, Users>>()
+    expect(name.pipe(Prompt.flatMap(() => count))).type.toBe<Prompt.Prompt<number, Users | Settings>>()
+    expect(Prompt.all([name, count])).type.toBe<Prompt.Prompt<[string, number], Users | Settings>>()
+    expect(Prompt.all({ name, count })).type.toBe<Prompt.Prompt<{ name: string; count: number }, Users | Settings>>()
+    expect(Prompt.all(new Set([name]))).type.toBe<Prompt.Prompt<Array<string>, Users>>()
+    const yielded = Effect.gen(function*() {
+      return yield* name
+    })
+    expect(yielded).type.toBe<Effect.Effect<string, Terminal.QuitError, Prompt.Environment | Users>>()
+    expect(Prompt.run(name)).type.toBe<typeof yielded>()
+  })
+
+  it("infers services from initial state and handlers", () => {
+    class Process extends Context.Service<Process, void>()("Process") {}
+    class Clear extends Context.Service<Clear, void>()("Clear") {}
+    const prompt = Prompt.Custom(Effect.map(Settings, (n) => n), {
+      render: () => Effect.as(Users, ""),
+      process: (_, state) => Effect.as(Process, { _tag: "Submit" as const, value: state }),
+      clear: () => Effect.as(Clear, "")
+    })
+    expect(prompt).type.toBe<Prompt.Prompt<number, Settings | Users | Process | Clear>>()
+  })
+
   it("all checks symbol fields and accepts object type aliases", () => {
     const key = Symbol()
     type Fields = {
@@ -39,8 +72,8 @@ describe("Prompt", () => {
     const numberOptions: Prompt.NumberOptions = { ...intOptions, precision: 3 }
     expect(Prompt.Int).type.toBeCallableWith(intOptions)
     expect(Prompt.Number).type.toBeCallableWith(numberOptions)
-    expect<Parameters<typeof Prompt.Int>[0]>().type.toBe<Prompt.IntOptions>()
-    expect<Parameters<typeof Prompt.Number>[0]>().type.toBe<Prompt.NumberOptions>()
+    expect<Parameters<typeof Prompt.Int>[0]>().type.toBe<Prompt.IntOptions<unknown>>()
+    expect<Parameters<typeof Prompt.Number>[0]>().type.toBe<Prompt.NumberOptions<unknown>>()
     expect<Prompt.NumberOptions>().type.toBeAssignableTo<Prompt.IntOptions>()
   })
 
@@ -49,6 +82,7 @@ describe("Prompt", () => {
     expect(Prompt.String).type.toBeCallableWith(options)
     expect(Prompt.Hidden).type.toBeCallableWith(options)
     expect(Prompt.Password).type.toBeCallableWith(options)
+    expect(Prompt.String(options)).type.toBe<Prompt.Prompt<string>>()
     expect<Prompt.ListOptions>().type.toBeAssignableTo<Prompt.TextOptions>()
   })
 
