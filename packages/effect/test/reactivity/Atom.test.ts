@@ -1816,6 +1816,22 @@ describe("Atom", { concurrent: false }, () => {
     assert.deepEqual(r.get(count), Option.some(1))
   })
 
+  it("fn runs a write without subscribers when the previous run's finalizer throws", () => {
+    const runs: Array<number> = []
+    const fn = Atom.fnSync((n: number, get) => {
+      runs.push(n)
+      get.addFinalizer(() => {
+        throw new Error("finalizer")
+      })
+      return n
+    })
+    const r = AtomRegistry.make()
+    r.set(fn, 1)
+
+    assert.throws(() => r.set(fn, 2), /finalizer/)
+    assert.deepStrictEqual(runs, [1, 2])
+  })
+
   it("fn initial", async () => {
     const count = Atom.fnSync((n: number) => n, { initialValue: 0 })
     const r = AtomRegistry.make()
