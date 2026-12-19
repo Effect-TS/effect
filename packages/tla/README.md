@@ -10,13 +10,17 @@ From the repository root run
 nix develop -c pnpm --filter @effect/tla verify:all
 ```
 
-[The example](examples/all.ts) reads the checkout on every run. It selects complete declarations for `all`, `forEach`, `resolveConcurrency`, `iterateConcurrentImpl`, `forEachConcurrent`, `dual` and `identity`. The compiler sees their original text in virtual modules. The public `Effect.all` binding points to this internal `all`. Selection omits surrounding module initialization and types. Review the synthetic imports when the source changes.
+[The example](examples/all.ts) bundles the public exports from the current checkout with Rolldown. TLA-ts compiles that bundle together with [the driver](examples/all.model). There are no replacement modules for Effect primitives or the fiber runtime. The check includes the implementations of `suspend`, `callback`, `runFork`, and the fiber interpreter on the paths the driver reaches.
 
-[The driver](examples/all.model) starts three suspended tasks at concurrency two, in both modes and both discard settings. It chooses which live task exits next with success or typed failure. Checks cover capacity and input order, stopping new starts on failure, requesting sibling interruption, waiting for the last observer before resuming, and indexed values or discarded output. Four required traces exercise cancellation, refilling capacity, out-of-order completion and failure collection.
+The driver supplies external events. For example, one required trace takes these steps.
 
-[The runtime contract](examples/runtime.model) supplies deferred suspension, callback registration, fork and one observer per task. Interrupt requests mark a task. A later completion delivers its interrupted exit. Signed integers encode successes and captured typed failures. The adapter exposes the output passed to `as`. It assumes no synchronous exits, parent cancellation, observer reentry, defects, interruption masking or competing failures during cleanup. The model omits sequential execution, records, arbitrary iterables, real Result and Cause objects, and liveness. The runtime contract remains open.
+1. `start(FALSE,FALSE)` constructs three callback effects and passes them to `Effect.all` with concurrency two, default mode and collection enabled. The driver checks that construction registered no tasks. It calls `runFork` and observes tasks 0 and 1 registering.
+2. `finish(0,TRUE)` resumes task 0 with `Effect.fail(-1)`. Task 1's interruption finalizer registers a second callback. The driver checks that task 2 never starts and that the parent is still pending.
+3. `release(1)` completes that finalizer. The driver checks for an interruption in task 1's exit and the original typed failure in the parent's exit.
 
-An independent driver checks the real concurrency resolver for inputs 0 through 3. The harness also reruns the caller with that implementation. As a negative control it removes the production interruption call in memory. The command requires a counterexample where one task fails and its sibling receives no request.
+Five required traces cover both modes and both discard settings. Invariants check capacity and start order, interruption and cleanup, parent completion, and input-ordered values or captured results. With discard enabled a successful parent must return `undefined`. Two additional runs deliberately remove sibling interruption or skip the thunk in `suspend` in memory. The command requires both changes to violate their expected invariants.
+
+This is a finite check under Rolldown and TLA-ts semantics. The checker chooses between complete driver actions. It cannot interleave events inside an action. The driver excludes synchronous task completion, external parent cancellation, forced scheduler yields, defects, competing failures during cleanup and custom interruption masks. Other input shapes, concurrency limits and liveness remain unchecked.
 
 ## Check another caller
 
