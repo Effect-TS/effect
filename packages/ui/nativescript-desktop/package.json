@@ -1,0 +1,106 @@
+{
+  "name": "@effect/ui-nativescript-desktop",
+  "type": "module",
+  "version": "4.2.1",
+  "license": "MIT",
+  "description": "macOS, Windows and Linux desktop hosts for effect/ui over NativeScript desktop runtimes",
+  "homepage": "https://effect.website",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Effect-TS/effect.git",
+    "directory": "packages/ui/nativescript-desktop"
+  },
+  "bugs": {
+    "url": "https://github.com/Effect-TS/effect/issues"
+  },
+  "tags": [
+    "typescript",
+    "ui",
+    "nativescript",
+    "macos",
+    "windows",
+    "linux",
+    "desktop",
+    "native",
+    "effect"
+  ],
+  "keywords": [
+    "typescript",
+    "ui",
+    "nativescript",
+    "macos",
+    "windows",
+    "linux",
+    "desktop",
+    "native",
+    "effect"
+  ],
+  "sideEffects": [],
+  "exports": {
+    "./package.json": "./package.json",
+    ".": "./src/index.ts",
+    "./*": "./src/*.ts",
+    "./internal/*": null,
+    "./index": null,
+    "./*/index": null
+  },
+  "files": [
+    "src/**/*.ts",
+    "dist/**/*.js",
+    "dist/**/*.js.map",
+    "dist/**/*.d.ts",
+    "dist/**/*.d.ts.map",
+    "AGENTS.md",
+    "CLAUDE.md",
+    "ai-docs/**/*"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true,
+    "exports": {
+      "./package.json": "./package.json",
+      ".": "./dist/index.js",
+      "./*": "./dist/*.js",
+      "./internal/*": null,
+      "./index": null,
+      "./*/index": null
+    }
+  },
+  "scripts": {
+    "codegen": "effect-utils codegen",
+    "build": "tsc -b tsconfig.json && pnpm babel",
+    "babel": "babel dist --plugins annotate-pure-calls --out-dir dist --source-maps",
+    "check": "tsc -b tsconfig.json"
+  },
+  "peerDependencies": {
+    "@effect/ui-nativescript": "workspace:^",
+    "@nativescript/linux": "^0.1.0-alpha.0",
+    "@nativescript/linux-napi": "^0.1.0-alpha.0",
+    "@nativescript/macos-node-api": "^0.4.0 || ^0.5.0-beta.0",
+    "@nativescript/windows": "^0.1.0-alpha.1 || ^1.0.0-beta.0",
+    "@nativescript/windows-napi": "^1.0.0-beta.0",
+    "effect": "workspace:^"
+  },
+  "peerDependenciesMeta": {
+    "@nativescript/linux": {
+      "optional": true
+    },
+    "@nativescript/linux-napi": {
+      "optional": true
+    },
+    "@nativescript/macos-node-api": {
+      "optional": true
+    },
+    "@nativescript/windows": {
+      "optional": true
+    },
+    "@nativescript/windows-napi": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@effect/ui-nativescript": "workspace:^",
+    "@types/node": "^26.6.11",
+    "effect": "workspace:^"
+  }
+}
