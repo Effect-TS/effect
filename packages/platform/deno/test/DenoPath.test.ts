@@ -23,6 +23,16 @@ it.layer(DenoPath.layerPosix)("POSIX file URLs", (it) => {
       assert.strictEqual(yield* path.fromFileUrl(new URL("file:///tmp/file.txt")), "/tmp/file.txt")
       assert.strictEqual((yield* path.toFileUrl("/tmp/file.txt")).href, "file:///tmp/file.txt")
     }))
+
+  it.effect("toFileUrl resolves relative paths against the working directory", () =>
+    Effect.gen(function*() {
+      const path = yield* Path.Path
+      const cwd = (yield* path.toFileUrl(Deno.cwd())).href
+
+      assert.strictEqual((yield* path.toFileUrl("migrations/1_init.ts")).href, `${cwd}/migrations/1_init.ts`)
+      assert.strictEqual((yield* path.toFileUrl("./migrations/")).href, `${cwd}/migrations/`)
+      assert.strictEqual((yield* path.toFileUrl("/tmp/dir/")).href, "file:///tmp/dir/")
+    }))
 })
 
 it.layer(DenoPath.layerWin32)("Windows file URLs", (it) => {
