@@ -6,7 +6,7 @@ import * as documentHead from "./documentHead.ts"
 import { attributeName, isCustomTag } from "./elements.ts"
 import * as modalHolds from "./modals.ts"
 import { bubblingEvents, ownEvents } from "./ownEvents.ts"
-import { type FieldState, fieldStateOf, noteKey, offsetIn, payloadOf } from "./payload.ts"
+import { type FieldState, fieldStateOf, isComposingKey, noteKey, offsetIn, payloadOf, selectionOf } from "./payload.ts"
 import { pointerTypeOf } from "./pointer.ts"
 import * as submit from "./submit.ts"
 import * as url from "./url.ts"
@@ -170,6 +170,85 @@ export const written = new WeakMap<globalThis.Node, Map<string, unknown>>()
 
 const plain = new WeakMap<globalThis.Node, Map<string, unknown>>()
 
+interface Composition {
+  readonly type: string | undefined
+  firstInput: boolean
+  value: string
+  start: number | undefined
+  end: number
+}
+
+const inputTypeOf = (node: globalThis.Node) =>
+  (node as globalThis.Element).localName === "input" ? (node as HTMLInputElement).type : undefined
+
+// Chromium can interrupt composition without compositionend. An unflagged
+// edit can also remove just part of the composing range, leaving the rest live.
+const compositionEndedByInput = (
+  state: Composition,
+  target: Node,
+  event: InputEvent,
+  before: FieldState | undefined
+) => {
+  const { data, inputType, isComposing } = event
+  const previous = state.value
+  const { value } = target as HTMLInputElement
+  state.value = value
+  // Without selection offsets (e.g. email) or an explicit compositionstart,
+  // only the browser knows whether the edit is still composing.
+  if (state.start === undefined) return !isComposing
+  const { selectionStart: caret } = selectionOf(target)
+  if (caret === null) return !isComposing
+  const length = value.length
+  const delta = length - previous.length
+  // The first input can lack the flag even when it replaces a selection.
+  const first = state.firstInput
+  state.firstInput = false
+  if (isComposing || inputType === "insertCompositionText" || (first && inputType === "insertText")) {
+    // Use the length change because every input in a multiline edit can expose the full value.
+    // Forward Delete immediately after the range can also carry the flag.
+    if (delta >= 0 || data || caret < state.end) state.end += delta
+    // Chromium can lose the range at a leading line break or a single
+    // final line break in a textarea. Follow the flag on subsequent edits.
+    if (
+      inputType === "insertCompositionText" && data === null &&
+      (value[state.start] === "\n" || (state.end === length && value.endsWith("\n") && !value.endsWith("\n\n")))
+    ) state.start = undefined
+    return false
+  }
+  if (!length || inputType === "historyUndo" || inputType === "historyRedo") return true
+
+  // The caret and length change locate the old end of the edit. Prefer the
+  // selection at beforeinput for its start. execCommand can omit beforeinput.
+  const end = caret - delta
+  const start = inputType?.startsWith("delete")
+    ? caret
+    : before?.start ?? (data != null ? Math.min(end, caret - data.length) : undefined)
+  // Without beforeinput, a change outside the inferred edit means the
+  // browser already discarded the range (e.g. setRangeText then execCommand).
+  if (
+    before === undefined &&
+    (previous.slice(end) !== value.slice(caret) ||
+      (start !== undefined && previous.slice(0, start) !== value.slice(0, start)))
+  ) return true
+  if (start === undefined) {
+    // With no insertion data (e.g. insertHTML), matching text is no evidence
+    // it survived. Only the suffix beyond the edit is known to remain.
+    if (end >= state.end) return true
+    state.start = Math.max(state.start + delta, caret)
+    state.end += delta
+    return false
+  }
+  // A replacement deletes first, then inserts. An endpoint inside the
+  // deletion collapses to its start and stays before the inserted text.
+  const move = (offset: number) => offset <= start ? offset : offset <= end ? start : offset + delta
+  state.start = move(state.start)
+  state.end = move(state.end)
+  // Chromium moves a single trailing space outside the composition when
+  // deleting immediately before it. A leading space or two spaces stay live.
+  if (delta < 0 && start === caret && state.end === caret + 1 && value[caret] === " ") state.end = caret
+  return state.start === state.end
+}
+
 interface HostOptions {
   readonly head?: boolean | undefined
   readonly warn: (message: string) => void
@@ -189,9 +268,83 @@ export const makeHost = (
   // Each host keys its own records, so its listeners skip a nested root's nodes.
   const record = Symbol()
   const listening = new Set<string>()
-  const composing = new WeakSet<globalThis.Node>()
+  const composing = new WeakMap<globalThis.Node, Composition>()
   const forms = new WeakSet<EventTarget>()
   const edits = new WeakMap<globalThis.Node, Map<string, FieldState>>()
+  // The form owner can change during composition and can be outside the
+  // mount. Capture resets in the same tree and check the owner at dispatch.
+  let watchedField: { readonly node: globalThis.Node; readonly root: globalThis.Node } | undefined
+  const onReset = (event: Event) => {
+    if (watchedField === undefined) return
+    const { node } = watchedField
+    if (event.target === (node as HTMLInputElement).form) restoreSoon(node)
+  }
+  // Showing and hiding a password can discard composition even when the
+  // input is back to its original type by the time we see the next edit.
+  let typeObserver: MutationObserver | undefined
+  const onTypeChange = (records: ReadonlyArray<MutationRecord>) => {
+    for (const { oldValue, target } of records) {
+      const type = inputTypeOf(target)
+      if (oldValue === type) continue
+      // Let the browser normalize casing and unknown types.
+      const previous = document.createElement("input")
+      previous.type = oldValue ?? "text"
+      if (previous.type !== type) {
+        endComposition(target)
+        edits.delete(target)
+        restoreSoon(target)
+        return
+      }
+    }
+  }
+  const stopWatching = () => {
+    typeObserver?.disconnect()
+    watchedField?.root.removeEventListener("reset", onReset, true)
+    watchedField = undefined
+  }
+  const startComposition = (node: globalThis.Node, before?: FieldState) => {
+    remember(node, before)
+    composing.set(node, {
+      type: inputTypeOf(node),
+      firstInput: true,
+      value: before?.value ?? (node as HTMLInputElement).value,
+      start: before?.start,
+      end: before?.end ?? 0
+    })
+    listen("keyup")
+    listen("focus")
+    listen("blur")
+    stopWatching()
+    if (!("form" in node)) return
+    const root = node.getRootNode()
+    watchedField = { node, root }
+    root.addEventListener("reset", onReset, true)
+    if (inputTypeOf(node) !== undefined && view?.MutationObserver) {
+      typeObserver ??= new view.MutationObserver(onTypeChange)
+      typeObserver.observe(node, { attributeFilter: ["type"], attributeOldValue: true })
+    }
+  }
+  const endComposition = (node: globalThis.Node) => {
+    if (watchedField?.node === node) stopWatching()
+    return composing.delete(node)
+  }
+  // A type change or a value change outside input (e.g. reset or setRangeText)
+  // can discard the composition without compositionend. A no-op reset keeps it.
+  // During input compare the beforeinput snapshot, if available, since the
+  // live value already includes the browser's edit.
+  const compositionOf = (
+    node: globalThis.Node,
+    before: { readonly value: string } | null = node as HTMLInputElement
+  ) => {
+    // An edit or render can run before the observer's microtask.
+    if (watchedField?.node === node && typeObserver) onTypeChange(typeObserver.takeRecords())
+    const state = composing.get(node)
+    if (state === undefined) return
+    if (state.type === inputTypeOf(node) && (before === null || state.value === before.value)) return state
+    endComposition(node)
+    edits.delete(node)
+    return undefined
+  }
   let pending: {
     readonly node: globalThis.Node
     readonly state: FieldState
@@ -225,7 +378,7 @@ export const makeHost = (
   const writeControlled = (element: any, name: string, value: unknown) => {
     if (
       name === "value" &&
-      (composing.has(element) || (value !== "" && element.type === "file"))
+      (compositionOf(element) !== undefined || (value !== "" && element.type === "file"))
     ) return
     if (name === "open") {
       // The browser changed it and its `toggle` is still queued: a write now
@@ -478,9 +631,9 @@ export const makeHost = (
       later(() => {
         restore = undefined
         for (const node of nodes) {
-          const typed = composing.has(node) ? undefined : focusedState(node)
+          const typed = compositionOf(node) !== undefined ? undefined : focusedState(node)
           restoreAffected(node)
-          if (composing.has(node)) continue
+          if (compositionOf(node) !== undefined) continue
           edits.delete(node)
           // The Model can take the edit after this, as when its update is
           // still waiting; writing the text back then puts the caret back.
@@ -805,36 +958,45 @@ export const makeHost = (
         if (!target.open) unmodal(target)
       }
     }
+    if ((name === "blur" || name === "focus") && endComposition(target)) {
+      edits.delete(target)
+      restoreSoon(target)
+    }
+    // Enter in a textarea can end composition after a still-composing input.
+    // Keep the original selection until reconciliation, as for compositionend.
+    if (name === "keyup" && !isComposingKey(event as KeyboardEvent) && endComposition(target)) {
+      restoreSoon(target)
+    }
     if (name === "pointerdown") lastPointer = pointerTypeOf(event) || undefined
     else if (
       name === "keyup" || (name === "keydown" && listening.has("keyup"))
     ) noteKey(event)
     else if (name === "beforeinput") {
-      const state = composed || composing.has(target)
-        ? undefined
-        : fieldStateOf(target)
+      const state = composed ? undefined : fieldStateOf(target)
       const edit = pending = state === undefined
         ? undefined
         : { node: target, state, event }
       if (edit !== undefined) {
         setTimeout(() => pending === edit && (pending = undefined), 0)
       }
-    } else if (
-      name === "compositionstart" || name === "compositionend" ||
-      name === "input"
-    ) {
-      if (name === "compositionstart") remember(target, fieldStateOf(target))
-      else if (name === "input") {
-        const edit = pending
-        pending = undefined
-        if (
-          edit?.node === target && !edit.event.defaultPrevented &&
-          (edit.event as InputEvent).inputType ===
-            (event as InputEvent).inputType
-        ) remember(target, edit.state)
+    } else if (name === "compositionstart") {
+      startComposition(target, fieldStateOf(target))
+    } else if (name === "compositionend") {
+      endComposition(target)
+    } else if (name === "input") {
+      const edit = pending
+      pending = undefined
+      const before = edit?.node === target && !edit.event.defaultPrevented &&
+          (edit.event as InputEvent).inputType === (event as InputEvent).inputType
+        ? edit.state
+        : undefined
+      const state = compositionOf(target, before ?? null)
+      if (state === undefined) {
+        remember(target, before)
+        if (composed) startComposition(target)
+      } else if (compositionEndedByInput(state, target, event as InputEvent, before)) {
+        endComposition(target)
       }
-      if (name === "compositionstart" || composed) composing.add(target)
-      else composing.delete(target)
     }
     if (name === "dragstart") startDrag(event as DragEvent, path)
     const handled = deliver(
@@ -1080,7 +1242,7 @@ export const makeHost = (
         }
         if (element[name] !== value) writeControlled(element, name, value)
         else if (name === "open") opens.set(node, value)
-        if (name === "value" && !composing.has(node)) edits.delete(node)
+        if (name === "value" && compositionOf(node) === undefined) edits.delete(node)
         return
       }
       // Writing `""` would still navigate, so the reflected attribute goes.
@@ -1155,6 +1317,7 @@ export const makeHost = (
     runsMounts: true,
     commit() {
       refocus = undefined
+      if (watchedField && !watchedField.node.isConnected && container.isConnected) stopWatching()
       for (const dialog of shown) {
         if (dialog.open && dialog.isConnected) continue
         unmodal(dialog)
@@ -1221,6 +1384,7 @@ export const makeHost = (
         container.removeEventListener(name, listener, true)
       }
       listening.clear()
+      stopWatching()
       moves = undefined
       flushing?.clear()
       popoversToMove.clear()

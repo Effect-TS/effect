@@ -81,7 +81,7 @@ export const isEditable = (target: EventTarget | null): boolean => {
   return element?.isContentEditable === true
 }
 
-const selectionOf = (target: EventTarget | null) => {
+export const selectionOf = (target: EventTarget | null) => {
   const field = target as HTMLInputElement | null
   const tag = (field as globalThis.Element | null)?.localName
   if (tag !== "input" && tag !== "textarea") return noSelection
@@ -161,7 +161,8 @@ const composingCodes = new Set<string>()
 const composingKeyups = new WeakSet<Event>()
 
 // Safari reports the key that ends a composition with `isComposing` false and `keyCode` 229.
-const isComposingKey = (event: KeyboardEvent): boolean =>
+/** @internal */
+export const isComposingKey = (event: KeyboardEvent): boolean =>
   event.isComposing === true ||
   (event as { readonly keyCode?: number }).keyCode === 229
 
