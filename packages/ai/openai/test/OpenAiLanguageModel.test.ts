@@ -1760,6 +1760,7 @@ describe("OpenAiLanguageModel", () => {
           const textPart = result.content.find((p) => p.type === "text")
           strictEqual(textPart?.text, "")
           strictEqual(textPart?.metadata?.openai?.refusal, "I cannot do that")
+          strictEqual(result.finishReason, "content-filter")
         }).pipe(Effect.provide(makeTestLayer({
           body: {
             output: [{
@@ -2188,6 +2189,29 @@ describe("OpenAiLanguageModel", () => {
           ])
         ))
 
+      it.effect("keeps tool-calls and resolves tool calls when the response also contains a refusal", () =>
+        Effect.gen(function*() {
+          const result = yield* LanguageModel.generateText({
+            prompt: "Use the tool",
+            toolkit: TestToolkit
+          }).pipe(Effect.provide(OpenAiLanguageModel.model("gpt-4o-mini")))
+
+          strictEqual(result.finishReason, "tool-calls")
+          deepStrictEqual(result.toolResults.map((part) => part.isFailure), [false])
+        }).pipe(
+          Effect.provide([
+            makeTestLayer({
+              body: {
+                output: [
+                  makeTextOutput("", { content: [{ type: "refusal", refusal: "I cannot do that" }] }),
+                  makeFunctionCall("TestTool", { input: "test" })
+                ]
+              }
+            }),
+            TestToolkitLayer
+          ])
+        ))
+
       it.effect("reports length and interrupts tool calls when max_output_tokens truncates the response", () =>
         Effect.gen(function*() {
           const result = yield* LanguageModel.generateText({
@@ -2271,10 +2295,12 @@ describe("OpenAiLanguageModel", () => {
               output_index: 0,
               item: { ...item, status: "in_progress", content: [] }
             },
-            { type: "response.output_item.done", sequence_number: 2, output_index: 0, item }
+            { type: "response.output_item.done", sequence_number: 2, output_index: 0, item },
+            { type: "response.completed", sequence_number: 3, response: makeDefaultResponse({ output: [item] }) }
           ]))
         )
 
+        strictEqual(parts.find((part) => part.type === "finish")?.reason, "content-filter")
         strictEqual(parts.some((part) => part.type === "text-delta"), false)
         deepStrictEqual(parts.find((part) => part.type === "text-end")?.metadata.openai, { itemId: item.id, refusal })
         const message = Prompt.fromResponseParts(parts).content[0]

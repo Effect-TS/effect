@@ -1452,6 +1452,7 @@ const makeResponse = Effect.fnUntraced(
     ) as Tool.AnyProviderDefined | undefined
 
     let hasToolCalls = false
+    let hasRefusal = false
     const parts: Array<Response.PartEncoded> = []
 
     const createdAt = new Date(rawResponse.created_at * 1000)
@@ -1751,6 +1752,7 @@ const makeResponse = Effect.fnUntraced(
                 break
               }
               case "refusal": {
+                hasRefusal = true
                 parts.push({
                   type: "text",
                   text: "",
@@ -1825,7 +1827,8 @@ const makeResponse = Effect.fnUntraced(
 
     const finishReason = InternalUtilities.resolveFinishReason(
       rawResponse.incomplete_details?.reason,
-      hasToolCalls
+      hasToolCalls,
+      hasRefusal
     )
 
     parts.push({
@@ -1865,6 +1868,7 @@ const makeStreamResponse = Effect.fnUntraced(
     const streamApprovalRequests = new Map<string, string>()
 
     let hasToolCalls = false
+    let hasRefusal = false
 
     // Track annotations for current message to include in text-end metadata
     const activeAnnotations: Array<typeof OpenAiSchema.Annotation.Encoded> = []
@@ -1981,7 +1985,8 @@ const makeStreamResponse = Effect.fnUntraced(
               type: "finish",
               reason: InternalUtilities.resolveFinishReason(
                 event.response.incomplete_details?.reason,
-                hasToolCalls
+                hasToolCalls,
+                hasRefusal
               ),
               usage: getUsage(event.response.usage),
               response: buildHttpResponseDetails(response),
@@ -2450,6 +2455,7 @@ const makeStreamResponse = Effect.fnUntraced(
 
               case "message": {
                 const refusals = event.item.content.filter((part) => part.type === "refusal")
+                hasRefusal = hasRefusal || refusals.length > 0
                 const annotations = activeAnnotations.length > 0
                   ? { annotations: activeAnnotations.slice() }
                   : undefined
