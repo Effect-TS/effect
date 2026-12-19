@@ -1,0 +1,86 @@
+import { check, compile } from "tla"
+
+export interface Proof {
+  readonly driver: string
+  readonly assumptions?: Readonly<Record<string, string>>
+  readonly invariants: readonly [string, ...Array<string>]
+  readonly witnesses: readonly [readonly [string, ...Array<string>], ...Array<readonly [string, ...Array<string>]>]
+}
+
+export const verify = async (problem: Proof, sources: Readonly<Record<string, string>>) => {
+  const files = new Map(Object.entries(sources))
+  for (const [path, source] of Object.entries(problem.assumptions ?? {})) {
+    if (files.has(path)) throw new Error("Assumption shadows source " + path)
+    files.set(path, source)
+  }
+  // Follow action labels from initial states using TLA-ts fingerprints.
+  const roots = new Set<bigint>()
+  const edges = new Map<bigint, Array<{ label: string; to: bigint }>>()
+  const outgoing = (id: bigint) => {
+    let steps = edges.get(id)
+    if (!steps) {
+      steps = []
+      edges.set(id, steps)
+    }
+    return steps
+  }
+  const spec = await compile({ source: problem.driver, fileName: "driver.ts", files })
+  // The pinned compiler exposes these diagnostics at runtime only.
+  const info = spec as typeof spec & { notes: Array<string>; exportCounts?: { called: number; functions: number } }
+  const counts = info.exportCounts
+  const rules = new Set([...spec.config.matchAll(/^INVARIANT (\S+)$/gm)].map((m) => m[1]))
+  if (
+    !counts || !counts.called || counts.called !== counts.functions || info.notes.length ||
+    !problem.invariants.length || problem.invariants.some((name) => !rules.has(name))
+  ) {
+    throw new Error("Incomplete compilation or missing invariant " + info.notes.join("\n"))
+  }
+  const messages: Array<string> = []
+  const result = await check({
+    ...spec,
+    workers: 1,
+    stateGraph: {
+      addInitialState(state) {
+        roots.add(state.fingerprint)
+        outgoing(state.fingerprint)
+      },
+      addStep(from, to, action) {
+        if (!action) throw new Error("Missing action label")
+        outgoing(from.fingerprint).push({ label: action.signature, to: to.fingerprint })
+        outgoing(to.fingerprint)
+      }
+    },
+    onPrint: (message) => messages.push(String(message))
+  })
+  const trace = result.violation?.trace ?? result.failure?.trace
+  const missing = problem.witnesses.filter((path) => {
+    let frontier = roots
+    for (const label of path) {
+      const next = new Set<bigint>()
+      for (const state of frontier) {
+        for (const step of outgoing(state)) if (step.label === label) next.add(step.to)
+      }
+      frontier = next
+    }
+    return !frontier.size
+  })
+  const assumptions = Object.keys(problem.assumptions ?? {})
+  const report = {
+    assumptions,
+    states: result.distinctStates,
+    depth: result.depth,
+    missing,
+    messages,
+    reason: result.failure?.message ?? result.violation?.name ?? result.status,
+    trace: trace?.slice(1).map((t) => t.label?.split(" line ")[0])
+  }
+  if (result.status === "invariant-violation") return { ...report, status: "failed" }
+  if (
+    result.status !== "success" || result.queuedStates || !result.initialStates?.distinct ||
+    edges.size !== result.distinctStates || messages.length || !problem.witnesses.length ||
+    problem.witnesses.some((path) => !path.length) || missing.length
+  ) {
+    throw new Error("Incomplete proof " + JSON.stringify(report))
+  }
+  return { ...report, status: assumptions.length ? "conditional" : "checked" }
+}
