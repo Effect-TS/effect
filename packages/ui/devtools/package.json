@@ -1,7 +1,7 @@
 {
   "name": "@effect/ui-devtools",
   "type": "module",
-  "version": "4.2.1",
+  "version": "4.3.0",
   "license": "MIT",
   "description": "An inspector, overlay and MCP server for effect/ui's message log",
   "homepage": "https://effect.website",

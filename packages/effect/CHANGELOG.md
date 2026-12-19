@@ -1,5 +1,199 @@
 # effect
 
+## 4.3.0
+
+### Thanks to these issue reporters
+
+- @craigsmitham for [#6752](https://github.com/Effect-TS/effect/issues/6752)
+- @jasonkuhrt for [#11839](https://github.com/Effect-TS/effect/issues/11839)
+- @MaxFabian25 for [#12032](https://github.com/Effect-TS/effect/issues/12032)
+- @max-sixty for [#11584](https://github.com/Effect-TS/effect/issues/11584)
+- @samueljcook for [#11940](https://github.com/Effect-TS/effect/issues/11940)
+- @mw10013 for [#11761](https://github.com/Effect-TS/effect/issues/11761)
+- @superchalupa for [#11879](https://github.com/Effect-TS/effect/issues/11879)
+- @sam-goodwin for [#11785](https://github.com/Effect-TS/effect/issues/11785)
+- @thewilkybarkid for [#11690](https://github.com/Effect-TS/effect/issues/11690), [#11694](https://github.com/Effect-TS/effect/issues/11694)
+- @magoz for [#11647](https://github.com/Effect-TS/effect/issues/11647), [#11687](https://github.com/Effect-TS/effect/issues/11687), [#11689](https://github.com/Effect-TS/effect/issues/11689), [#11731](https://github.com/Effect-TS/effect/issues/11731), [#11740](https://github.com/Effect-TS/effect/issues/11740)
+- @PlagueFPS for [#11673](https://github.com/Effect-TS/effect/issues/11673), [#11674](https://github.com/Effect-TS/effect/issues/11674)
+- @voiys for [#11942](https://github.com/Effect-TS/effect/issues/11942)
+- @phibr0 for [#11905](https://github.com/Effect-TS/effect/issues/11905), [#11909](https://github.com/Effect-TS/effect/issues/11909)
+- @Ethan826 for [#11803](https://github.com/Effect-TS/effect/issues/11803)
+- @devunt for [#11893](https://github.com/Effect-TS/effect/issues/11893)
+- @servaasvdc for [#11867](https://github.com/Effect-TS/effect/issues/11867)
+- @dbrxnds for [#11743](https://github.com/Effect-TS/effect/issues/11743)
+- @viell-dev for [#11346](https://github.com/Effect-TS/effect/issues/11346), [#11349](https://github.com/Effect-TS/effect/issues/11349)
+- @alexanderop for [#11651](https://github.com/Effect-TS/effect/issues/11651)
+- @pawelblaszczyk5 for [#11713](https://github.com/Effect-TS/effect/issues/11713)
+- @jaqbec1 for [#11744](https://github.com/Effect-TS/effect/issues/11744)
+- @austeane for [#11671](https://github.com/Effect-TS/effect/issues/11671)
+
+### Minor Changes
+
+- [#10325](https://github.com/Effect-TS/effect/pull/10325) [`494a313`](https://github.com/Effect-TS/effect/commit/494a3133682bf1422e108614617294bc5116dc8f) - Added `Arbitrary.unfold` to generate and shrink state-dependent sequences. `Arbitrary.GenerationDiagnostic` now includes `InsufficientLength`, so narrow on `_tag === "UnsupportedPattern"` before reading `source` or `flags`.
+
+- [#11947](https://github.com/Effect-TS/effect/pull/11947) [`92257cb`](https://github.com/Effect-TS/effect/commit/92257cb0c486b42fc836abfe8d827d12e7294d2a) - CLI flags, arguments, and validation can now use custom services that are inferred when running a command.
+  
+  `Command.Environment` now matches `Prompt.Environment`. If you annotate the result of `Command.run`, include `Stdio.Stdio` for reading arguments. Include `ChildProcessSpawner` only when your code uses it.
+  
+  Explicitly annotating a config as `Command.Command.Config` or `Command.Command.FlagConfig` now widens its parser requirements to `unknown`. Use `satisfies` to check the config while preserving its inferred services.
+  
+  ```ts
+  const flags = { name: Flag.String("name") } satisfies Command.Command.FlagConfig
+  ```
+
+- [#11716](https://github.com/Effect-TS/effect/pull/11716) [`790127d`](https://github.com/Effect-TS/effect/commit/790127d9605cc9ab8e4168c189e5a00902763ad2) - `effect/cli` programs now exit with code 2 instead of 1 when the command line cannot be parsed or fails validation with `CliError.ValidationError`.
+
+- [#11835](https://github.com/Effect-TS/effect/pull/11835) [`89cef12`](https://github.com/Effect-TS/effect/commit/89cef12b8cb4bd1693e593e73c812c9fded8ff38) - Read and write ML-DSA keys as RFC 9964 `AKP` JWKs in `effect/crypto`, and support `ML-DSA-44`, `ML-DSA-65`, and `ML-DSA-87` keys, signatures, thumbprints, and JWKS selection in `effect/jose`.
+  
+  - `Jwk.Algorithm`, `Jwk.AsymmetricAlgorithm`, and `Jwk.PublicKey["algorithm"]` now include the ML-DSA algorithms. Exhaustive `switch` statements or `Record`s keyed by them need entries for these algorithms.
+  - `Jwk.PublicJwk` and `Jwk.PrivateJwk` now have an `AKP` member whose `alg` is an ML-DSA literal. Handle `kty: "AKP"` in exhaustive matches, and narrow on `kty` before copying a key with a different `alg`.
+  - `Jwks.KeySet` now fails to decode a key with a `priv` member, an `AKP` key without `alg`, or an ML-DSA key with an invalid `pub`. Previously, these keys were kept and never selected.
+
+- [#11748](https://github.com/Effect-TS/effect/pull/11748) [`2b352eb`](https://github.com/Effect-TS/effect/commit/2b352ebae986e1a0f98d6191418ca6867646dcb7) - Serve legacy MCP Streamable HTTP clients without sessions through `McpServer.layerHttp({ sessionMode: "stateless" })`, so consecutive POSTs can reach different processes. `McpServer.layerHttpRequestScoped` now accepts the legacy protocol adapters and always serves them this way.
+
+- [#11996](https://github.com/Effect-TS/effect/pull/11996) [`19a915f`](https://github.com/Effect-TS/effect/commit/19a915f19ec139375984d4ff2ac4b387ba47eeb0) - Fix `RpcGroup.toLayer` and `toHandlers` failing with "Type instantiation is excessively deep" for groups with hundreds of RPCs.
+  
+  - For a generic group `R`, `RpcGroup.HandlerServices` results are no longer assignable to `RpcGroup.HandlersServices`. Wrappers that build a layer from `toLayerHandler` calls should declare their requirements as a union of `RpcGroup.HandlerServices<R, Tag, Handler>` for each handler instead of `RpcGroup.HandlersServices<R, Handlers>`.
+  - Handlers for tags that are not in the group no longer add their services to `RpcGroup.HandlersServices`.
+
+- [#11699](https://github.com/Effect-TS/effect/pull/11699) [`6e6e056`](https://github.com/Effect-TS/effect/commit/6e6e0560155eedf2f961716b21e02e68c1c04a27) - Add an opt-in `idleTimeout` option to the `RpcServer` socket and WebSocket protocols, which closes a connection with code 1001 when no client frame, pings included, arrives within that time. `RpcServer.makeProtocolSocketServer`, `RpcServer.layerProtocolSocketServer` and `RpcServer.makeProtocolWithHttpEffectWebsocket` are now functions, so add `()` to existing uses.
+
+### Patch Changes
+
+- [#12033](https://github.com/Effect-TS/effect/pull/12033) [`5f98554`](https://github.com/Effect-TS/effect/commit/5f985545e1a56495174c6f0d5286534c5b284dfa) - Fix the data-last `Array.chop` result type in `pipe`, which reported the input element type instead of the type returned by the chopping function.
+
+- [#12000](https://github.com/Effect-TS/effect/pull/12000) [`fed3f50`](https://github.com/Effect-TS/effect/commit/fed3f50748775308ed33cd15f4ce5ed1b7f8392b) - Keep unobserved lazy atoms stale after `Atom.batch` until they are next read, matching updates made outside a batch.
+
+- [#11775](https://github.com/Effect-TS/effect/pull/11775) [`6419b35`](https://github.com/Effect-TS/effect/commit/6419b35c338c71511692471a9d55ff2818ab582d) - Unref idle sweep timers in `AtomRegistry` so pending sweeps do not keep Node processes alive.
+
+- [#11955](https://github.com/Effect-TS/effect/pull/11955) [`ae6ddf8`](https://github.com/Effect-TS/effect/commit/ae6ddf87a138ea4f7fb241964c9bbdabee1bd7a9) - Fix styles in UI kit components such as `Progress` when mounted with `BrowserHost` under `style-src-attr 'none'`.
+
+- [#11938](https://github.com/Effect-TS/effect/pull/11938) [`2f2e22b`](https://github.com/Effect-TS/effect/commit/2f2e22b179b17081f3ad5b770939a40ee82f1d7f) - Configure the hover and focus delay before link prefetching with `intentDelay` on `BrowserRouter.layer` and `BrowserRouter.layerHash`.
+
+- [#11768](https://github.com/Effect-TS/effect/pull/11768) [`f387c41`](https://github.com/Effect-TS/effect/commit/f387c41d9c347e34b091de4ab0ef66dfe3a6313e) - `Calendar`, `RangeCalendar`, and `DatePicker` now take an `unavailable` prop instead of a `day({ unavailable })` flag, so the unfocused grid tab stop skips unavailable days unless the day is `value` or every shown day is unavailable. Migrate by passing the unavailable dates for the rendered range in `props.unavailable` and removing `unavailable` from `month.day(...)`.
+
+- [#11599](https://github.com/Effect-TS/effect/pull/11599) [`4ea4818`](https://github.com/Effect-TS/effect/commit/4ea4818769c4e5824fbbe92b1b8f275dcbea1493) - Fix Bash and Zsh scripts from `Completions.generate` when the executable name differs from the root command name, and keep autoloaded Zsh completions working on subsequent requests.
+
+- [#11968](https://github.com/Effect-TS/effect/pull/11968) [`cbf53d4`](https://github.com/Effect-TS/effect/commit/cbf53d49941d4452acca105f5d3f3060ac30f029) - Fix `Sharding` dropping explicit cancellations of persisted requests while another `Sharding` instance in the same process shuts down.
+
+- [#11756](https://github.com/Effect-TS/effect/pull/11756) [`677c11a`](https://github.com/Effect-TS/effect/commit/677c11ac9ac8a158d243503aef97a003adc50346) - Keep cluster runners from losing their shard locks when the database is slow: shards acquired during a lock outage are released together, an empty `refresh` that follows a failed lock operation or heartbeat runs on the lock connection like any other, and persisted reply checks share lock queries.
+  
+  Reply checks now call `RunnerStorage.refresh` with a third `options` argument, `{ heartbeat: false }`; custom `RunnerStorage` and `RunnerStorage.Encoded` wrappers should forward it, or reply checks keep writing the runner heartbeat.
+
+- [#11708](https://github.com/Effect-TS/effect/pull/11708) [`79bd1df`](https://github.com/Effect-TS/effect/commit/79bd1dfb70d6d522904f72cf45caff3afd965c2e) - Recover persisted `WithTransaction` requests when beginning the transaction or saving a reply fails, instead of storing an interrupt or dropping the reply after brief storage outages. With `disableFatalDefects`, commit, rollback, and in-transaction save failures now settle or retry the request without restarting the entity.
+
+- [#11691](https://github.com/Effect-TS/effect/pull/11691) [`c9289cd`](https://github.com/Effect-TS/effect/commit/c9289cdf401700d9e7fa9118c7a85afb1cede288) - Fix persisted `WithTransaction` entity requests on entities with `disableFatalDefects` saving a deadlock, serialization failure or lost connection as a permanent defect reply; the request now runs again after a backoff.
+
+- [#11721](https://github.com/Effect-TS/effect/pull/11721) [`2d3e9bb`](https://github.com/Effect-TS/effect/commit/2d3e9bbf04e92b2cffa7e27fa27570ab9b4bcecb) - Reduce allocations in `Context.make`, `Context.merge`, `Effect.catchCause`, and `Effect.matchCauseEffect`. Handlers passed to `Effect.catchCause` and `Effect.matchCauseEffect` now always receive a single argument with `this === undefined` in strict mode, and `Effect.matchCauseEffect` reads `options.onSuccess` and `options.onFailure` eagerly at construction.
+
+- [#11793](https://github.com/Effect-TS/effect/pull/11793) [`0029d51`](https://github.com/Effect-TS/effect/commit/0029d511f3135e7c5f35d574de0b8efd325fcb48) - Add `Crc32` (IEEE) and `Crc32c` (Castagnoli) checksum modules to `effect/encoding`, each exposing `compute` and incremental `update` returning unsigned 32-bit integers. `effect/encoding/Zip` and `@effect/ai-amazon-bedrock` now use `Crc32` in place of internal copies.
+
+- [#11717](https://github.com/Effect-TS/effect/pull/11717) [`ecfdb07`](https://github.com/Effect-TS/effect/commit/ecfdb07e2d28dcd926153460ee92ed62e8a47bb3) - `Effect.map`, `Effect.match`, and `Effect.matchCause` no longer allocate a per-callback wrapper closure on Bun while preserving stack-trace filtering.
+
+- [#11925](https://github.com/Effect-TS/effect/pull/11925) [`6275fca`](https://github.com/Effect-TS/effect/commit/6275fcaad3bce221fc68067ea09585f8172d01d2) - Add the unstable `Assert` module to `effect/testing` for standalone Effect assertions with structured, redacted failure diagnostics.
+
+- [#12017](https://github.com/Effect-TS/effect/pull/12017) [`cbdb3ba`](https://github.com/Effect-TS/effect/commit/cbdb3bababf358b15b54ad912b5e7e8dc6b64ea6) - Fix `Equal.equals` and `Hash.hash` throwing on generator objects and treating distinct iterators as equal; generators and other iterators inheriting from `Iterator.prototype` or `AsyncIterator.prototype` now compare and hash by reference.
+
+- [#11742](https://github.com/Effect-TS/effect/pull/11742) [`72179d2`](https://github.com/Effect-TS/effect/commit/72179d2333140db9e6d007089929c2fc51818ab7) - Fix `Equal.equals` treating distinct `Headers`, `FormData`, and `URLSearchParams` as equal, and sparse array holes as `undefined`. `Headers` and `FormData` now compare by reference, and `URLSearchParams` by its serialized string.
+
+- [#11916](https://github.com/Effect-TS/effect/pull/11916) [`a6b739c`](https://github.com/Effect-TS/effect/commit/a6b739c299d7b5e52b4e0db5ee2b13ce1b470d95) - Reduce the time to construct schemas that use `Schema.Record`, `Schema.isBetween`, or optional and mutable keys.
+
+- [#11889](https://github.com/Effect-TS/effect/pull/11889) [`0132785`](https://github.com/Effect-TS/effect/commit/0132785f54243a10e8893c9b252c8dafa3d9c95e) - Schemas built with `Schema.Struct`, `Schema.Union`, and related constructors take less time to create and retain less memory.
+
+- [#11678](https://github.com/Effect-TS/effect/pull/11678) [`2528d27`](https://github.com/Effect-TS/effect/commit/2528d27c55f0184a739872c1df7a4bc465bffa88) - `FiberDiagnostics` compares and hashes by identity, so comparing fibers it observes (`Equal.equals`) does not walk the fibers it tracks.
+
+- [#12015](https://github.com/Effect-TS/effect/pull/12015) [`cb8fb85`](https://github.com/Effect-TS/effect/commit/cb8fb8540a9561f7b1d2c0716431b9dd3a751823) - Add `Formatter.formatDiagnostic` for bounded diagnostics and display fibers by ID without exposing their context.
+
+- [#11948](https://github.com/Effect-TS/effect/pull/11948) [`56d6621`](https://github.com/Effect-TS/effect/commit/56d662107cef92a211a48a8654625a2a10659447) - Fix `Formatter.format` so it preserves the minus sign in `-0`.
+
+- [#11926](https://github.com/Effect-TS/effect/pull/11926) [`6a4c709`](https://github.com/Effect-TS/effect/commit/6a4c7095b8fa6e34465b08fabd220cdad589c3c2) - Fix caller locations for spans, `Effect.fn` and Atom labels on headerless stacks and preserve frames after multiline diagnostics in `Cause.prettyErrors`.
+
+- [#11736](https://github.com/Effect-TS/effect/pull/11736) [`73a82bd`](https://github.com/Effect-TS/effect/commit/73a82bd7390b42e0be84e52f4995db25c2192b54) - Accept `URL` targets in `Headers.formatLink` and `Headers.LinkInput`.
+
+- [#11698](https://github.com/Effect-TS/effect/pull/11698) [`87f3a8f`](https://github.com/Effect-TS/effect/commit/87f3a8f72dc5a662a4cf6eb9849b4e6adf2f3871) - Add `Headers.LinkInput`, the link type accepted by `Headers.formatLink`, with optional `params`.
+
+- [#11737](https://github.com/Effect-TS/effect/pull/11737) [`63db187`](https://github.com/Effect-TS/effect/commit/63db1874268b63297cba0a34e4a9a7d85cfd6250) - Close hoverable `Tooltip`, `PreviewCard`, and `NavigationMenu` popups when the pointer enters an iframe outside the hover area, while keeping them open for iframes inside the popup.
+
+- [#11679](https://github.com/Effect-TS/effect/pull/11679) [`5f67e3f`](https://github.com/Effect-TS/effect/commit/5f67e3fc02de3ff52cc1542a216a6200ebc819b0) - Fix `HtmlServerVite` dev page requests failing with HTTP 500 when a plugin such as `@cloudflare/vite-plugin` runs the `ssr` environment.
+
+- [#11738](https://github.com/Effect-TS/effect/pull/11738) [`ebc948b`](https://github.com/Effect-TS/effect/commit/ebc948b9b1d6ed42dc5558ce109a5a0c347e63a3) - Add `toBeEnabled()` matcher to `HtmlScene` and `HtmlPlay` expectations.
+
+- [#11757](https://github.com/Effect-TS/effect/pull/11757) [`aacfa76`](https://github.com/Effect-TS/effect/commit/aacfa7631aa74c62b85757df8ab58d2c73bd10d1) - Preserve field-level validation errors in `HttpApiBuilder` for a single payload schema with a failing literal field.
+
+- [#11952](https://github.com/Effect-TS/effect/pull/11952) [`fc71a74`](https://github.com/Effect-TS/effect/commit/fc71a749d6f4e7c0041d6dffe2243685c957b567) - `KeyValueStore.toSchemaStore` now supports a data-last form, so a store can be adapted with `pipe(store, KeyValueStore.toSchemaStore(schema))`.
+
+- [#11946](https://github.com/Effect-TS/effect/pull/11946) [`73dea5e`](https://github.com/Effect-TS/effect/commit/73dea5e38dd64229324f28d434493bf3b2d8a13c) - Fix built-in schemas such as `Schema.File` so they recognize global constructors installed after importing `Schema`.
+
+- [#11635](https://github.com/Effect-TS/effect/pull/11635) [`da59b20`](https://github.com/Effect-TS/effect/commit/da59b209dbfd8e74d5090066a07800a0ddda35d9) - `MarkdownParser.parseMarkdown` and `MarkdownParser.parseMarkdownWithFrontmatter` now return a `Result` failing with `ParseError` instead of throwing; unwrap with `Result.getOrThrow` to keep throwing, or handle failures with `Result.match` or `Effect.fromResult`. `parseMarkdownWithFrontmatter` and `parseMarkdownLenient` now return schema-decoded frontmatter, so remove any second decode on their output (`MarkdownVite` modules still export the validated raw strings).
+
+- [#11967](https://github.com/Effect-TS/effect/pull/11967) [`eca26fd`](https://github.com/Effect-TS/effect/commit/eca26fd0d928a3f3fa6d4d88760699a77922c1e9) - Fix `Menu` dropping a submenu's `Picked` event when closing the parent unmounts the submenu.
+
+- [#11924](https://github.com/Effect-TS/effect/pull/11924) [`f47205c`](https://github.com/Effect-TS/effect/commit/f47205ca5c149b481ba14691889c6647d139667b) - Report the calling line for failed UI test steps and end checks on Bun.
+
+- [#11735](https://github.com/Effect-TS/effect/pull/11735) [`93e471a`](https://github.com/Effect-TS/effect/commit/93e471a642e99cee5c87cb9e01381dd61c4f2b38) - `Persistable.exitSchema`, `serializeExit`, and `deserializeExit` now reuse cached exit schemas and JSON codecs across fresh `Persistable.Class` requests instead of rebuilding them on every call.
+
+- [#11988](https://github.com/Effect-TS/effect/pull/11988) [`c47b5aa`](https://github.com/Effect-TS/effect/commit/c47b5aa840bb3e49c615539c5b2f82c4c2fdd62b) - Fix `.pipe` sometimes returning before its last function on Bun 1.4.5 under heavy CPU load.
+
+- [#11667](https://github.com/Effect-TS/effect/pull/11667) [`1d63cd5`](https://github.com/Effect-TS/effect/commit/1d63cd583bc7b328269d07abee9e9f94465b7068) - Add `Predicate.isIterator`, a guard for values with a callable `next` method.
+
+- [#11895](https://github.com/Effect-TS/effect/pull/11895) [`4f2ab18`](https://github.com/Effect-TS/effect/commit/4f2ab18876d3dfe9cc2de12bd559b837ba495a37) - Fix `Cause.prettyErrors` dropping the first stack frame in Safari.
+
+- [#11646](https://github.com/Effect-TS/effect/pull/11646) [`07f1307`](https://github.com/Effect-TS/effect/commit/07f1307f53d3586518ab5bab54587c712149697f) - Add `Query.invalidate` and `Query.Cache`'s `invalidate` to invalidate queries, entries or a `Query.Tag` from an Effect. `Component.provide` no longer requires `Query.Cache` for a provided Layer.
+
+- [#11927](https://github.com/Effect-TS/effect/pull/11927) [`1ba45a4`](https://github.com/Effect-TS/effect/commit/1ba45a407123b9557a14e2407abd71e89212fdf0) - Restore `Error.stackTraceLimit` when stack capture throws so subsequent errors keep their configured stack depth.
+
+- [#11696](https://github.com/Effect-TS/effect/pull/11696) [`e7585d8`](https://github.com/Effect-TS/effect/commit/e7585d87a3d699969f5700040394dc698fd21fb7) - Fix `Router.Retry` returning `"blocked"` when issued in the same update that drops the last `Router.blocked` while the scheduler has other work queued.
+
+- [#11931](https://github.com/Effect-TS/effect/pull/11931) [`14fdbff`](https://github.com/Effect-TS/effect/commit/14fdbff56506637e61f974caabeeabc7111af4ff) - Fix `BrowserRouter` so Back and Forward restore each history entry's scroll position even when the URLs are identical.
+
+- [#11963](https://github.com/Effect-TS/effect/pull/11963) [`9e300a2`](https://github.com/Effect-TS/effect/commit/9e300a2b42c71df0e3341c0b44e44dce59f2f703) - Support `scroll: false` on Router navigation and `data-scroll` on links, GET forms and their containers to preserve the current scroll position, and keep a pending scroll or Back restoration when an in-page URL update arrives before it settles.
+
+- [#11934](https://github.com/Effect-TS/effect/pull/11934) [`6baafce`](https://github.com/Effect-TS/effect/commit/6baafce6b869adad2d34673ee46d9ebbb53536d1) - Expose the original cause of `RpcClientError` through `Error.cause` so `Cause.pretty` includes the underlying failure.
+
+- [#11685](https://github.com/Effect-TS/effect/pull/11685) [`13d641d`](https://github.com/Effect-TS/effect/commit/13d641d4a6d9199bc4427124313b4501295b1052) - `RpcSerialization.layerSchemaBinary` now fails an oversized RPC request or reply with `MaxBufferSizeExceeded` instead of sending it, and socket receivers log a rejected frame and close the connection, failing its pending calls. Cluster treats these frame-size errors as terminal instead of retrying.
+
+- [#11969](https://github.com/Effect-TS/effect/pull/11969) [`374eebd`](https://github.com/Effect-TS/effect/commit/374eebd13306925f850fb034150cb5510048dc34) - Accept the `concurrency` option in `RpcServer.toHttpEffect` and `RpcServer.toHttpEffectWebsocket` to limit concurrently running RPC handlers.
+
+- [#11990](https://github.com/Effect-TS/effect/pull/11990) [`c574694`](https://github.com/Effect-TS/effect/commit/c57469400116baa814bac49ef92ca894a71ecd6b) - Add `RpcServer.layerHandlersHttp`, a handlers layer for `RpcServer.layerHttp` whose handlers can read `HttpServerRequest`, `HttpRouter.RouteContext` and `HttpServerRequest.ParsedSearchParams` when served with `HttpRouter.serve` or `HttpRouter.toWebHandler`.
+
+- [#11767](https://github.com/Effect-TS/effect/pull/11767) [`26c92a9`](https://github.com/Effect-TS/effect/commit/26c92a9d4269feb91491ca143b97a5f708a066a5) - Reject ambiguous numeric/string property names such as `1` and `"1"` when constructing `Schema.Record` and `Schema.StructWithRest`.
+
+- [#11824](https://github.com/Effect-TS/effect/pull/11824) [`e7406b8`](https://github.com/Effect-TS/effect/commit/e7406b8757e41e4c08088388e0143a2447b4a29d) - Improve `SchemaJITCompiler` and `SchemaAOTCompiler` performance for primitive unions, small enum guards, built-in checks, optional struct fields, and unconstrained records.
+
+- [#11765](https://github.com/Effect-TS/effect/pull/11765) [`a8ce495`](https://github.com/Effect-TS/effect/commit/a8ce4959dbcee3e23c09d990744beec1f571957c) - Make `Schema.fromFormData` and `Schema.fromURLSearchParams` report encoding exceptions, including cyclic values, as `SchemaError`s instead of defects.
+
+- [#12011](https://github.com/Effect-TS/effect/pull/12011) [`e7a6b5b`](https://github.com/Effect-TS/effect/commit/e7a6b5bf82ca8568fb8bffab32c735322873b074) - Speed up `Schema.is`, interpreted decoding, encoding, and error reporting, and make `Config.schema` faster when loading objects and arrays.
+
+- [#11718](https://github.com/Effect-TS/effect/pull/11718) [`382d0c7`](https://github.com/Effect-TS/effect/commit/382d0c7c06850e5a90942599561408dd8c38e76d) - Closing a parallel `Scope` no longer forks fibers for empty child scopes or finalizers that return an immediate `Exit`.
+
+- [#11686](https://github.com/Effect-TS/effect/pull/11686) [`0d150c5`](https://github.com/Effect-TS/effect/commit/0d150c5ee15e09f2d50803ca92ae50047752a48f) - `SocketOpenError` now carries the HTTP `status` of a rejected WebSocket upgrade when using `NodeWS.layerWebSocketConstructor`. Browsers hide the status.
+
+- [#11751](https://github.com/Effect-TS/effect/pull/11751) [`5d0d608`](https://github.com/Effect-TS/effect/commit/5d0d6083b897502043b3f79d05dcfe136c4866e4) - Keep `ToastProvider` timers running while focus is in an embedded iframe, and expose optional `within` (`document.hasFocus()`) on `HtmlSubscription.onWindow("blur")`.
+
+- [#11711](https://github.com/Effect-TS/effect/pull/11711) [`fc8c544`](https://github.com/Effect-TS/effect/commit/fc8c54436e6cc7ceb7dfa7ff44de81100c2953c5) - Remove dismissed `ToastProvider` toasts more promptly after their exit animations finish.
+
+- [#11826](https://github.com/Effect-TS/effect/pull/11826) [`20a32ba`](https://github.com/Effect-TS/effect/commit/20a32ba39ac6a9dfa74cd568b8492af2b801b1a1) - An `effect/ui` instance with `onPropsChange` that hydrates, restores from history, or hot reloads under props other than those its Model was saved under now gets `onPropsChange`'s message before its first render. Props that hold a `Schema.Redacted` are omitted silently. If props fail to encode to JSON synchronously, the component warns once and saves the Model without props. The instance skips the comparison if props are missing or fail to decode synchronously.
+
+- [#11705](https://github.com/Effect-TS/effect/pull/11705) [`b40bfaa`](https://github.com/Effect-TS/effect/commit/b40bfaa4819c2122374fa6512882973e306abcc9) - Keep apps with large Models responsive while DevTools is connected. `MessageLog.socket` now bounds its backlog and writes at most about 8 MiB a second, and unchanged Models and struct fields are encoded once.
+
+- [#11747](https://github.com/Effect-TS/effect/pull/11747) [`e9c5f23`](https://github.com/Effect-TS/effect/commit/e9c5f23545b6f5e583fd238e789525a6d5659ed3) - Expose declared provider `reads` on `effect/ui` component `head` callbacks.
+
+- [#11752](https://github.com/Effect-TS/effect/pull/11752) [`ff0a479`](https://github.com/Effect-TS/effect/commit/ff0a479f20610d3af85a7715846b3f662c766153) - Cache `h.lazy` calls by full `(fn, ...args)` arguments so repeated calls sharing a first argument reuse their cached nodes.
+
+- [#12014](https://github.com/Effect-TS/effect/pull/12014) [`27965eb`](https://github.com/Effect-TS/effect/commit/27965eb1738dbcefff624c4f295360d9ddff2617) - Fix an `AsyncFiberError` in `effect/ui` when a mount is removed by a render its own start causes, which also stopped the mounts after it from starting.
+
+- [#11680](https://github.com/Effect-TS/effect/pull/11680) [`c43bb6d`](https://github.com/Effect-TS/effect/commit/c43bb6d6c7406c3e0ea8bd0f178718aca5d4a832) - Fix Tab order in a non-modal `Popover`, `Dialog` or `Drawer`: the popup now follows the trigger it is open for, and Tab out of it closes it. `Html`'s `popover` takes a `source` option, the id of the element it shows from.
+
+- [#11681](https://github.com/Effect-TS/effect/pull/11681) [`5f904f6`](https://github.com/Effect-TS/effect/commit/5f904f6c278eaea14020c2b302f751a01f59c881) - `Component.provide` with only Layers no longer bundles the code that restores hosted providers' saved state.
+
+- [#11661](https://github.com/Effect-TS/effect/pull/11661) [`4b5820b`](https://github.com/Effect-TS/effect/commit/4b5820b0734d067e861e6b64d889211b0ea0a188) - Server rendering ignores `Command.interrupt`, and no longer reports Commands marked with the new `Command.skipOnServer` as `ServerCommandIssued`. `skipOnRestore`, `withParentSpan` and `afterRefetch` now accept Commands that never succeed.
+
+- [#11769](https://github.com/Effect-TS/effect/pull/11769) [`486dbf2`](https://github.com/Effect-TS/effect/commit/486dbf284289c7bca170e2d6c3af58448bd68fef) - Fix `VirtualList` losing `followEnd` when content grows during a follow scroll or shrinks and regrows.
+
+- [#11739](https://github.com/Effect-TS/effect/pull/11739) [`7a09065`](https://github.com/Effect-TS/effect/commit/7a090651bf8731243fbfbb985ba7666cce4f573b) - Fix `VirtualList` scroll drift when offscreen rows resize.
+
+- [#11719](https://github.com/Effect-TS/effect/pull/11719) [`40a4493`](https://github.com/Effect-TS/effect/commit/40a4493d2eeff5919052d946d0f107da66c70991) - Honor `captureStackTrace` in data-last `Effect.withSpan(name, options)`. Reuse the fiber context cache across traced `Effect.withSpan` and `Effect.fn` calls instead of rebuilding it on each span.
+
 ## 4.2.1
 
 ### Thanks to these issue reporters
