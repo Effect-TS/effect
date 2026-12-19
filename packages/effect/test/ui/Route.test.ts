@@ -357,6 +357,30 @@ describe("Route", () => {
     }
   })
 
+  it("prints unpaired surrogates as U+FFFD instead of throwing", () => {
+    const routes = makeRoutes()
+    // "smile " plus the first half of an emoji, as from text cut at a fixed length.
+    const text = "smile \uD83D\uDE00".slice(0, 7)
+    assert.strictEqual(
+      routes.PersonBySlug.href({ params: { slug: text } }),
+      "/people/smile%20%EF%BF%BD"
+    )
+    assert.strictEqual(
+      routes.PersonBySlug.href({ params: { slug: "\uDE00" } }),
+      "/people/%EF%BF%BD"
+    )
+    assert.strictEqual(
+      routes.Files.href({ params: { "*": `docs/${text}` } }),
+      "/files/docs/smile%20%EF%BF%BD"
+    )
+    assert.strictEqual(routes.print(routes.Search({ search: { q: text } })), "/search?q=smile+%EF%BF%BD")
+    assert.strictEqual(parse(routes, "/search?q=smile+%EF%BF%BD")?.search.q, "smile \uFFFD")
+    assert.strictEqual(
+      routes.PersonBySlug.href({ params: { slug: "smile \uD83D\uDE00" } }),
+      "/people/smile%20%F0%9F%98%80"
+    )
+  })
+
   it("parses and prints under the base path", () => {
     const routes = makeRoutes()
     routes.setBase("/en")
