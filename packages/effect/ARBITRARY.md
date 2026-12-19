@@ -712,15 +712,17 @@ For example, a stack can keep both operations available and reject `pop` when th
 ```ts
 const stack = Arbitrary.unfold({
   initial: () => [] as Array<number>,
-  choose: () => Arbitrary.schema(Schema.Union(
-    Schema.Tuple(Schema.Literal("push"), Schema.Number),
-    Schema.Tuple(Schema.Literal("pop"))
-  )),
-  step: (stack, decision) => decision[0] === "pop"
-    ? stack.length === 0
-      ? Option.none()
-      : Option.some([stack.slice(0, -1), stack.slice(0, -1)] as const)
-    : Option.some([stack.concat(decision[1]), stack.concat(decision[1])] as const)
+  choose: () =>
+    Arbitrary.schema(Schema.Union(
+      Schema.Tuple(Schema.Literal("push"), Schema.Number),
+      Schema.Tuple(Schema.Literal("pop"))
+    )),
+  step: (stack, decision) =>
+    decision[0] === "pop"
+      ? stack.length === 0
+        ? Option.none()
+        : Option.some([stack.slice(0, -1), stack.slice(0, -1)] as const)
+      : Option.some([stack.concat(decision[1]), stack.concat(decision[1])] as const)
 })
 ```
 
