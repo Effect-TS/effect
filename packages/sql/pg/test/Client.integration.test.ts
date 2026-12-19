@@ -472,6 +472,18 @@ it.layer(PgContainer.layerClient, { timeout: "30 seconds" })("PgClient", (it) =>
       assert.instanceOf(Cause.squash(cause), SqlError.SqlError)
     }))
 
+  it.effect("preserves the server error on the next statement after session termination", () =>
+    Effect.gen(function*() {
+      const sql = yield* PgClient.PgClient
+      const error = yield* sql.withTransaction(Effect.gen(function*() {
+        // Await the fatal response so the client has processed the disconnect.
+        yield* Effect.exit(sql`SELECT pg_terminate_backend(pg_backend_pid())`)
+        return yield* sql`SELECT 1`
+      })).pipe(Effect.flip)
+
+      assert.propertyVal(error.reason.cause, "code", "57P01")
+    }))
+
   it.effect("afterCommit runs once other connections see the transaction's rows", () =>
     Effect.gen(function*() {
       const sql = yield* PgClient.PgClient
