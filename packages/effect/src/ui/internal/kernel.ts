@@ -40,8 +40,7 @@ export interface Host<N = any> {
   readonly createElement: (
     tag: string,
     props: Readonly<Record<string, unknown>>,
-    parent?: N | undefined,
-    attrs?: Readonly<Record<string, string>> | undefined
+    parent?: N | undefined
   ) => N
   readonly createText: (text: string) => N
   readonly setText: (node: N, text: string) => void
@@ -79,10 +78,6 @@ export interface Host<N = any> {
   readonly runsMounts?: Renderer.Host<N>["runsMounts"] | undefined
   readonly head?: ((head: unknown) => void) | undefined
   readonly visible?: ((node: N) => boolean) | undefined
-  /** Whether a change of normalized attributes requires rechecking which children fit. */
-  readonly childContextChanged?:
-    | ((node: N, before: Readonly<Record<string, string>>, attrs: Readonly<Record<string, string>>) => boolean)
-    | undefined
   readonly fits?: ((parent: N, node: N) => boolean) | undefined
   readonly transitions?: ((tree: Tree) => Transitions) | undefined
   readonly server?: Server | undefined
@@ -1727,7 +1722,30 @@ export const create = (
       return new Rec(view, host.createText(view.text), undefined, inst)
     case "Element": {
       if (view.owned?.length) view = owned(inst, view, view.owned)
-      return createElement(inst, view, parent)
+      const node = host.createElement(view.tag, view.props, parent)
+      if (view.attrs !== View.noFields) setAttrs(host, node, view.attrs)
+      const views = view.children
+      let kids: Array<Rec> | undefined
+      if (dev && views.length > 1) checkKeys(inst.path, views)
+      if (views.length > 0) {
+        kids = new Array(views.length)
+        for (let index = 0; index < views.length; index++) {
+          place(host, node, kids[index] = create(inst, views[index]!, node), null)
+        }
+      }
+      if (view.props !== View.noFields) setProps(host, node, view.props)
+      host.made?.(node, inst)
+      const rec = new Rec(view, node, kids, inst)
+      // The first reuse can skip restoration when no element in the subtree has properties.
+      rec.plain = view.props === View.noFields && kids?.every((kid) => kid.plain) !== false
+      if (
+        view.handlers !== View.noFields || view.eventOptions !== View.noFields
+      ) host.setEvents(node, rec, true)
+      if (view.mount !== undefined) {
+        inst.live++
+        ;(view.mount as unknown as Attachable)["~attach"](rec)
+      }
+      return rec
     }
     case "Child": {
       const rec = new Rec(view, undefined, undefined, inst)
@@ -1737,71 +1755,6 @@ export const create = (
     case "Outlet":
       return createOutlet(inst, view, parent)
   }
-}
-
-const createElement = (
-  inst: Instance,
-  view: View.Element<any, any>,
-  parent: unknown,
-  kids?: Array<Rec>
-): Rec => {
-  const host = inst.tree.host
-  const node = host.createElement(view.tag, view.props, parent, view.attrs)
-  if (view.attrs !== View.noFields) setAttrs(host, node, view.attrs)
-  const views = view.children
-  if (dev && views.length > 1) checkKeys(inst.path, views)
-  if (kids !== undefined) {
-    refitChildren(host, node, kids, true)
-  } else if (views.length > 0) {
-    kids = new Array(views.length)
-    for (let index = 0; index < views.length; index++) {
-      place(host, node, kids[index] = create(inst, views[index]!, node), null)
-    }
-  }
-  if (view.props !== View.noFields) setProps(host, node, view.props)
-  host.made?.(node, inst)
-  const rec = new Rec(view, node, kids, inst)
-  // The first reuse can skip restoration when no element in the subtree has properties.
-  rec.plain = view.props === View.noFields && kids?.every((kid) => kid.plain) !== false
-  if (
-    view.handlers !== View.noFields || view.eventOptions !== View.noFields
-  ) host.setEvents(node, rec, true)
-  if (view.mount !== undefined) {
-    inst.live++
-    ;(view.mount as unknown as Attachable)["~attach"](rec)
-  }
-  return rec
-}
-
-// Walk through components and slots without releasing them. Only incompatible
-// host elements need new nodes, and their children move into the new parent.
-const refitChildren = (host: Host, parent: unknown, kids: Array<Rec>, move: boolean): void => {
-  for (let index = 0; index < kids.length; index++) {
-    kids[index] = refit(host, parent, kids[index]!, move)
-  }
-}
-
-const refit = (host: Host, parent: unknown, rec: Rec, move: boolean): Rec => {
-  if (rec.node === undefined) {
-    const kids = rec.kids
-    if (kids === undefined) {
-      rec.inst.rendered = refit(host, parent, rec.inst.rendered!, move)
-    } else refitChildren(host, parent, kids, move)
-    return rec
-  }
-  const view = rec.v
-  if (view._tag !== "Element" || host.fits!(parent, rec.node)) {
-    if (move) host.insert(parent, rec.node, null)
-    return rec
-  }
-  if (view.mount !== undefined) {
-    rec.inst.live--
-    ;(view.mount as unknown as Attachable)["~detach"](rec)
-  }
-  const next = createElement(rec.inst, view, parent, rec.kids)
-  host.insert(parent, next.node, move ? null : rec.node)
-  if (!move) host.remove(parent, rec.node)
-  return next
 }
 
 const createOutlet = (
@@ -2029,8 +1982,8 @@ const patchAttrs = (
   node: unknown,
   before: Readonly<Record<string, string>>,
   attrs: Readonly<Record<string, string>>
-): boolean => {
-  if (sameAttrs(before, attrs)) return false
+): void => {
+  if (sameAttrs(before, attrs)) return
   if (host.normalizeAttrs !== undefined) {
     before = host.normalizeAttrs(node, before)
     attrs = host.normalizeAttrs(node, attrs)
@@ -2045,7 +1998,6 @@ const patchAttrs = (
     const previous = before[name]
     if (previous !== value) host.setAttr(node, name, value, previous)
   }
-  return host.childContextChanged?.(node, before, attrs) === true
 }
 
 const patchProps = (
@@ -2077,7 +2029,7 @@ const patchElement = (
   if (layers?.length) view = owned(inst, view, layers)
   rec.v = view
   rec.plain = false
-  const refitKids = prev.attrs !== view.attrs && patchAttrs(host, node, prev.attrs, view.attrs)
+  if (prev.attrs !== view.attrs) patchAttrs(host, node, prev.attrs, view.attrs)
   if (
     view.handlers !== prev.handlers || view.eventOptions !== prev.eventOptions
   ) {
@@ -2113,9 +2065,6 @@ const patchElement = (
       patchElement(inst, old, old.v as View.Element<any, any>, next)
     } else olds[0] = patch(inst, old, next)
   } else rec.kids = patchList(inst, node, olds, views, null, true)
-  if (refitKids && host.fits !== undefined && rec.kids !== undefined) {
-    refitChildren(host, node, rec.kids, false)
-  }
   // After the children, so a select's value wins over its options'.
   if (
     prev.props !== view.props ||

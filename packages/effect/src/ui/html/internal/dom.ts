@@ -30,27 +30,12 @@ export const fits = (parent: globalThis.Node, node: globalThis.Node): boolean =>
   node.nodeType !== 1 ||
   (node as globalThis.Element).namespaceURI === elementNamespace(parent, (node as globalThis.Element).localName)
 
-// Only these foreign attributes are adjusted by the HTML parser.
 /** @internal */
-export const attributeNamespace = (element: globalThis.Element, name: string): string | undefined => {
-  if (name[0] !== "x" || (element.namespaceURI !== SVG && element.namespaceURI !== MathML)) return
-  switch (name) {
-    case "xlink:actuate":
-    case "xlink:arcrole":
-    case "xlink:href":
-    case "xlink:role":
-    case "xlink:show":
-    case "xlink:title":
-    case "xlink:type":
-      return "http://www.w3.org/1999/xlink"
-    case "xml:lang":
-    case "xml:space":
-      return "http://www.w3.org/XML/1998/namespace"
-    case "xmlns":
-    case "xmlns:xlink":
-      return "http://www.w3.org/2000/xmlns/"
-  }
-}
+export const XLink = "http://www.w3.org/1999/xlink"
+
+/** @internal */
+export const isXLinkHref = (element: globalThis.Element, name: string): boolean =>
+  name === "xlink:href" && (element.namespaceURI === SVG || element.namespaceURI === MathML)
 
 /** @internal */
 export const attributeOf = (
@@ -997,10 +982,9 @@ export const makeHost = (
       ) {
         value = undefined
       }
-      const namespace = attributeNamespace(element, normalized)
-      if (namespace !== undefined) {
-        if (value === undefined) element.removeAttributeNS(namespace, normalized.slice(normalized.indexOf(":") + 1))
-        else element.setAttributeNS(namespace, normalized, value)
+      if (isXLinkHref(element, normalized)) {
+        if (value === undefined) element.removeAttributeNS(XLink, "href")
+        else element.setAttributeNS(XLink, normalized, value)
         return
       }
       // A control named "style" can shadow the form's native getter.
@@ -1181,11 +1165,6 @@ export const makeHost = (
     },
     parentOf: (node) => node.parentNode!,
     nextOf: (node) => node.nextSibling,
-    childContextChanged(node, before, attrs) {
-      const element = node as globalThis.Element
-      return before.encoding !== attrs.encoding && element.namespaceURI === MathML &&
-        asciiLower(element.localName) === "annotation-xml"
-    },
     fits,
     controlled,
     runsMounts: true,
