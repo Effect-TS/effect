@@ -42,7 +42,7 @@ import * as Redactable from "../Redactable.ts"
 import * as Redacted from "../Redacted.ts"
 import * as Result from "../Result.ts"
 
-const format = (value: unknown): string => Formatter.format(value, { diagnostic: true })
+const format = Formatter.formatDiagnostic
 
 const isRedactable = (value: unknown): boolean => Redactable.isRedactable(value) || Redacted.isRedacted(value)
 
