@@ -356,7 +356,15 @@ export function formatDiagnostic(input: unknown, options?: {
         const method = customToString(value)
         const custom = method !== undefined && method !== Error.prototype.toString
         const head = stringify(value, custom ? method : Error.prototype.toString)
-        const body = custom ? "" : fields(value)
+        let body = ""
+        if (!custom) {
+          // Listing an error's keys can throw, so keep the message when it does.
+          try {
+            body = fields(value)
+          } catch {
+            body = "[inspection threw]"
+          }
+        }
         const cause = Object.hasOwn(value, "cause") ? ` (cause: ${property(value, "cause")})` : ""
         return `${head}${body ? ` {${body}}` : ""}${cause}`
       }

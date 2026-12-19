@@ -87,7 +87,15 @@ describe("Formatter", () => {
           throw new Error("unreadable")
         }
       }
-      strictEqual(formatDiagnostic(new Throwing()), "[toString threw]")
+      // Bun reads `message` again while listing the error's keys, so only the prefix is portable.
+      assertTrue(formatDiagnostic(new Throwing()).startsWith("[toString threw]"))
+
+      const unlistable = new Proxy(new Error("boom"), {
+        ownKeys() {
+          throw new Error("unlistable")
+        }
+      })
+      strictEqual(formatDiagnostic(unlistable), "Error: boom {[inspection threw]}")
     })
 
     it("applies the limits to nested format calls that pass options", () => {
