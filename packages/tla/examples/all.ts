@@ -1,49 +1,10 @@
-import { type Problem, select, verify } from "@effect/tla"
+import { type Problem, verify } from "@effect/tla"
 import { readFileSync } from "node:fs"
-import { fileURLToPath } from "node:url"
-import { rolldown } from "rolldown"
+import { build } from "./bundle.ts"
+import { scheduled } from "./scheduled.ts"
 
-const path = (file: string) => fileURLToPath(new URL(file, import.meta.url))
-const internal = path("../../effect/src/internal/effect.ts")
-const build = async (mutation?: "interrupt" | "suspend") => {
-  const bundle = await rolldown({
-    input: "virtual:all",
-    plugins: [{
-      name: "all-entry",
-      resolveId(id) {
-        if (id === "virtual:all") return id
-      },
-      load(id) {
-        if (id === "virtual:all") {
-          return [
-            "export {all, callback, fail, succeed, runFork} from " + JSON.stringify(path("../../effect/src/Effect.ts")),
-            "export {getCurrent} from " + JSON.stringify(path("../../effect/src/Fiber.ts"))
-          ].join("\n")
-        }
-        if (id !== internal || !mutation) return
-        const source = readFileSync(id, "utf8")
-        const original = select(source, [mutation === "interrupt" ? "iterateConcurrentImpl" : "suspend"])
-        const changed = mutation === "interrupt"
-          ? original.replace("f.interruptUnsafe(parentFiber!.id, annotations)", "undefined")
-          : original.replace("return thunk()", "return exitVoid")
-        if (changed === original) throw new Error("Mutation target moved")
-        return source.replace(original, () => changed)
-      }
-    }],
-    onLog(level, log, handler) {
-      if (log.code !== "CIRCULAR_DEPENDENCY") handler(level, log)
-    }
-  })
-  try {
-    const { output } = await bundle.generate({ format: "es" })
-    if (output.length !== 1 || output[0].imports.length) throw new Error("Expected a self-contained module")
-    return output[0].code
-  } finally {
-    await bundle.close()
-  }
-}
 const problem: Omit<Problem, "files"> = {
-  driver: readFileSync(path("all.model"), "utf8"),
+  driver: readFileSync(new URL("all.model", import.meta.url), "utf8"),
   invariants: ["supported", "interruptedExit", "interruptsSiblings", "stopsStarting", "bounded", "joins", "collects"],
   witnesses: [
     ["start(FALSE,FALSE)", "finish(0,TRUE)", "release(1)"],
@@ -66,4 +27,4 @@ export const run = async () => {
   if (suspend.status !== "failed" || suspend.runs[0].reason !== "bounded") throw new Error(JSON.stringify(suspend))
   return { result, control, suspend }
 }
-if (import.meta.main) console.log(JSON.stringify(await run(), null, 2))
+if (import.meta.main) console.log(JSON.stringify({ ...await run(), ...await scheduled() }, null, 2))
