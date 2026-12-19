@@ -1471,6 +1471,66 @@ describe("Schema", () => {
         expect(fBBranded).type.not.toBeCallableWith(ABranded.make({ a: "a" }))
       })
 
+      it("branded (Brand module) cannot be forged with an object literal", () => {
+        class ABranded extends Schema.Class<ABranded, Brand.Nominal<"A">>("ABranded")({
+          a: Schema.String
+        }) {}
+
+        const fABranded = (a: ABranded) => a
+
+        expect(fABranded).type.not.toBeCallableWith({ a: "a" })
+        expect(fABranded).type.not.toBeCallableWith({ a: "a", "~effect/Brand": { A: "A" } })
+        expect<{ readonly "~effect/Brand": { readonly A: "A" } }>().type.not.toBeAssignableTo<Brand.Nominal<"A">>()
+        expect<{ readonly "~effect/Brand": { readonly A: "A" } }>().type.toBeAssignableTo<Brand.Brand<"A">>()
+      })
+
+      it("extend & branded (Brand module, unique symbol)", () => {
+        type CommonKey = { readonly Common: unique symbol }
+        type E1Key = { readonly E1: unique symbol }
+        type E2Key = { readonly E2: unique symbol }
+        class Common extends Schema.Class<Common, Brand.Nominal<CommonKey>>("Common")({}) {}
+        class Common2 extends Schema.Class<Common2, Brand.Nominal<{ readonly Common: unique symbol }>>("Common")({}) {}
+        class E1 extends Common.extend<E1, typeof Common, Brand.Brand.Extends<Common, E1Key>>("E1")({}) {}
+        class E2 extends Common.extend<E2, typeof Common, Brand.Brand.Extends<Common, E2Key>>("E2")({}) {}
+
+        expect<Common2>().type.not.toBeAssignableTo<Common>()
+        expect<Common>().type.not.toBeAssignableTo<Common2>()
+        expect<Common>().type.toBeAssignableTo<Brand.Brand<CommonKey>>()
+        expect<E1>().type.toBeAssignableTo<Common>()
+        expect<E1>().type.toBeAssignableTo<Brand.Nominal<CommonKey>>()
+        expect<E1>().type.toBeAssignableTo<Brand.Nominal<E1Key>>()
+        expect<E1>().type.not.toBeAssignableTo<Brand.Nominal<E2Key>>()
+        expect<Common>().type.not.toBeAssignableTo<E1>()
+        expect<E1>().type.not.toBeAssignableTo<E2>()
+        expect<E2>().type.not.toBeAssignableTo<E1>()
+      })
+
+      it("extend & branded (Brand module)", () => {
+        class Common extends Schema.Class<Common, Brand.Nominal<"Common">>("Common")({}) {}
+        class E1 extends Common.extend<E1, typeof Common, Brand.Brand.Extends<Common, "E1">>("E1")({}) {}
+        class E2 extends Common.extend<E2, typeof Common, Brand.Brand.Extends<Common, "E2">>("E2")({}) {}
+
+        expect<E1>().type.toBeAssignableTo<Common>()
+        expect<E1>().type.toBeAssignableTo<Brand.Nominal<"Common">>()
+        expect<E1>().type.toBeAssignableTo<Brand.Nominal<"E1">>()
+        expect<E1>().type.not.toBeAssignableTo<Brand.Nominal<"E2">>()
+        expect<Common>().type.not.toBeAssignableTo<E1>()
+        expect<E1>().type.not.toBeAssignableTo<E2>()
+        expect<E2>().type.not.toBeAssignableTo<E1>()
+
+        const f1 = (e1: E1) => e1
+
+        f1(E1.make())
+        expect(f1).type.not.toBeCallableWith(new E2())
+        expect(f1).type.not.toBeCallableWith(new Common())
+
+        const fCommon = (common: Common) => common
+
+        fCommon(new Common())
+        fCommon(new E1())
+        fCommon(new E2())
+      })
+
       it("extend & static members", () => {
         class A extends Schema.Class<A>("A")({
           a: Schema.String
