@@ -408,11 +408,18 @@ interface Track {
 
 const TrackScrollArea = Mount.makeStream(
   "TrackScrollArea",
-  { args: TrackScrollAreaArgs },
+  { args: TrackScrollAreaArgs, beforeCommit: true },
   (root: HTMLElement, initial, changes) =>
     Stream.callback<ScrollAreaMessage>((queue) =>
       Effect.gen(function*() {
+        // Registering properties and setting inherited defaults after a
+        // popover opens can force a second style pass over its contents.
         registerOverflowVars(root.ownerDocument.defaultView)
+        root.style.setProperty(cornerWidthVar, "0px")
+        root.style.setProperty(cornerHeightVar, "0px")
+
+        // Wait for the host commit so the viewport is visible when we measure.
+        yield* Effect.callback<void>((resume) => queueMicrotask(() => resume(Effect.void)))
 
         let args: TrackScrollAreaArgs = initial
         const send = (message: ScrollAreaMessage) => Queue.offerUnsafe(queue, message)
@@ -824,10 +831,11 @@ const TrackScrollArea = Mount.makeStream(
         root.addEventListener("pointerleave", () => setHovering(false), {
           signal
         })
-        root.style.setProperty(cornerWidthVar, "0px")
-        root.style.setProperty(cornerHeightVar, "0px")
 
         measure()
+        // Deliver the first measurement before Dialog chooses a focus target
+        // on the next frame. A scheduled queue wakeup can miss that frame.
+        yield* Queue.flush(queue)
 
         const initialViewport = viewport as HTMLElement | null
         if (initialViewport !== null) {
