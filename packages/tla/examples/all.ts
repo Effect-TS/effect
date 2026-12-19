@@ -1,72 +1,69 @@
 import { type Problem, select, verify } from "@effect/tla"
 import { readFileSync } from "node:fs"
+import { fileURLToPath } from "node:url"
+import { rolldown } from "rolldown"
 
-const read = (name: string) => readFileSync(new URL(name, import.meta.url), "utf8")
-const source = read("../../effect/src/internal/effect.ts")
-const runtime = read("runtime.model")
-const imports = [...runtime.matchAll(/^export const (\w+)/gm)].map((match) => match[1])
-const problem: Problem = {
-  driver: read("all.model"),
-  files: {
-    "functions.ts": select(read("../../effect/src/Function.ts"), ["dual", "identity"]),
-    "lib.ts": [
-      "import {dual,identity} from \"./functions.ts\"",
-      "import {" + imports.join(",") + "} from \"./runtime.ts\"",
-      "import {resolveConcurrency} from \"./limit.ts\"",
-      select(source, ["all", "forEach", "iterateConcurrentImpl", "forEachConcurrent"])
-    ].join("\n")
-  },
-  boundaries: {
-    "runtime.ts": { contract: runtime },
-    "limit.ts": {
-      contract: "export const resolveConcurrency = (n:number) => n < 1 ? 1 : n",
-      implementation: select(source, ["resolveConcurrency"]),
-      lemma: {
-        driver: `
-          import {resolveConcurrency} from "./limit.ts"
-          let input = 0
-          let actual = 0
-          let called = false
-          export const resolve = (n:0|1|2|3) => {
-            called = true
-            input = n
-            actual = resolveConcurrency(n)
-          }
-          export const limit = () => !called || actual === (input === 0 ? 1 : input)
-        `,
-        files: {},
-        invariants: ["limit"],
-        witnesses: [["resolve(0)"], ["resolve(1)"], ["resolve(2)"], ["resolve(3)"]]
+const path = (file: string) => fileURLToPath(new URL(file, import.meta.url))
+const internal = path("../../effect/src/internal/effect.ts")
+const build = async (mutation?: "interrupt" | "suspend") => {
+  const bundle = await rolldown({
+    input: "virtual:all",
+    plugins: [{
+      name: "all-entry",
+      resolveId(id) {
+        if (id === "virtual:all") return id
+      },
+      load(id) {
+        if (id === "virtual:all") {
+          return [
+            "export {all, callback, fail, succeed, runFork} from " + JSON.stringify(path("../../effect/src/Effect.ts")),
+            "export {getCurrent} from " + JSON.stringify(path("../../effect/src/Fiber.ts"))
+          ].join("\n")
+        }
+        if (id !== internal || !mutation) return
+        const source = readFileSync(id, "utf8")
+        const original = select(source, [mutation === "interrupt" ? "iterateConcurrentImpl" : "suspend"])
+        const changed = mutation === "interrupt"
+          ? original.replace("f.interruptUnsafe(parentFiber!.id, annotations)", "undefined")
+          : original.replace("return thunk()", "return exitVoid")
+        if (changed === original) throw new Error("Mutation target moved")
+        return source.replace(original, () => changed)
       }
+    }],
+    onLog(level, log, handler) {
+      if (log.code !== "CIRCULAR_DEPENDENCY") handler(level, log)
     }
-  },
-  invariants: ["supported", "interruptsSiblings", "stopsStarting", "bounded", "joins", "collects"],
+  })
+  try {
+    const { output } = await bundle.generate({ format: "es" })
+    if (output.length !== 1 || output[0].imports.length) throw new Error("Expected a self-contained module")
+    return output[0].code
+  } finally {
+    await bundle.close()
+  }
+}
+const problem: Omit<Problem, "files"> = {
+  driver: readFileSync(path("all.model"), "utf8"),
+  invariants: ["supported", "interruptedExit", "interruptsSiblings", "stopsStarting", "bounded", "joins", "collects"],
   witnesses: [
-    ["start(FALSE,FALSE)", "finish(0,TRUE)", "finish(1,FALSE)"],
-    ["start(FALSE,TRUE)", "finish(1,FALSE)", "finish(2,TRUE)", "finish(0,FALSE)"],
+    ["start(FALSE,FALSE)", "finish(0,TRUE)", "release(1)"],
+    ["start(FALSE,TRUE)", "finish(1,FALSE)", "finish(2,TRUE)", "release(0)"],
     ["start(TRUE,FALSE)", "finish(1,TRUE)", "finish(2,FALSE)", "finish(0,TRUE)"],
-    ["start(TRUE,TRUE)", "finish(1,TRUE)", "finish(0,TRUE)", "finish(2,TRUE)"]
+    ["start(TRUE,TRUE)", "finish(1,TRUE)", "finish(0,TRUE)", "finish(2,TRUE)"],
+    ["start(FALSE,FALSE)", "finish(1,FALSE)", "finish(2,FALSE)", "finish(0,FALSE)"]
   ]
 }
+const check = async (mutation?: "interrupt" | "suspend") =>
+  verify({ ...problem, files: { "lib.ts": await build(mutation) } })
 export const run = async () => {
-  const result = await verify(problem)
-
-  if (result.status !== "conditional" || !result.discharged.includes("limit.ts")) {
-    throw new Error("Expected a complete conditional check")
-  }
-  const original = problem.files["lib.ts"]
-  const mutated = original.replace("f.interruptUnsafe(parentFiber!.id, annotations)", "undefined")
-  if (mutated === original) throw new Error("Interruption call moved")
-  const control = await verify({
-    ...problem,
-    boundaries: { "runtime.ts": { contract: runtime } },
-    files: { ...problem.files, "limit.ts": select(source, ["resolveConcurrency"]), "lib.ts": mutated }
-  })
-
+  const result = await check()
+  if (result.status !== "checked") throw new Error(JSON.stringify(result))
+  const control = await check("interrupt")
+  const suspend = await check("suspend")
   if (control.status !== "failed" || control.runs[0].reason !== "interruptsSiblings") {
-    throw new Error("Mutation survived")
+    throw new Error(JSON.stringify(control))
   }
-  return { result, control }
+  if (suspend.status !== "failed" || suspend.runs[0].reason !== "bounded") throw new Error(JSON.stringify(suspend))
+  return { result, control, suspend }
 }
-
 if (import.meta.main) console.log(JSON.stringify(await run(), null, 2))

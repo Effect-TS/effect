@@ -1,5 +1,4 @@
-import { all } from "./lib.ts"
-import { fibers, output, parent, premature, settle, starts } from "./runtime.ts"
+import { all, callback, fail, getCurrent, runFork, succeed } from "./lib.ts"
 
 let entered = false
 let capture = false
@@ -7,39 +6,93 @@ let skip = false
 let failedAt = -1
 let expected = [0, 0, 0]
 let error = false
+let starts = []
+let premature = false
+const children = []
+const resume = []
+const cleanup = []
+const handle = {}
 
+const task = (i) =>
+  callback((done) => {
+    starts.push(i)
+    children[i] = getCurrent()
+    resume[i] = done
+    return callback((ack) => {
+      cleanup[i] = ack
+    })
+  })
 export const start = (collectErrors: boolean, discard: boolean) => {
   if (entered) return
   entered = true
   capture = collectErrors
   skip = discard
   try {
-    all([{ index: 0 }, { index: 1 }, { index: 2 }], { concurrency: 2, mode: capture ? "result" : "default", discard })()
+    const program = all([task(0), task(1), task(2)], { concurrency: 2, mode: capture ? "result" : "default", discard })
+    if (starts.length) error = true
+    handle.parent = runFork(program)
+    handle.parent.addObserver(() => {
+      if (children.some((f) => !f.pollUnsafe())) premature = true
+    })
   } catch {
     error = true
   }
 }
-export const finish = (i: 0 | 1 | 2, fail: boolean) => {
-  if (!entered || !fibers[i]?.live) return
-  if (fail && !capture && failedAt < 0) failedAt = starts.length
-  expected[i] = fail ? -i - 1 : i + 1
+export const finish = (i: 0 | 1 | 2, bad: boolean) => {
+  if (!children[i] || children[i].pollUnsafe() || cleanup[i]) return
+  if (bad && !capture && failedAt < 0) failedAt = starts.length
+  expected[i] = bad ? -i - 1 : i + 1
   try {
-    settle(i, fail)
+    resume[i](bad ? fail(-i - 1) : succeed(i + 1))
   } catch {
     error = true
   }
 }
-export const supported = () => !error
-export const interruptsSiblings = () => fibers.every((f) => failedAt < 0 ? !f.requested : !f.live || f.requested)
-export const stopsStarting = () => failedAt < 0 || starts.length === failedAt
-export const bounded = () =>
-  !entered || (starts.length <= 3 && starts.every((v, i) => v === i) &&
-    fibers.filter((f) => f.live).length === (failedAt < 0
+export const release = (i: 0 | 1 | 2) => {
+  if (expected[i] !== 0 || !cleanup[i] || children[i].pollUnsafe()) return
+  expected[i] = 4
+  try {
+    cleanup[i](succeed(undefined))
+  } catch {
+    error = true
+  }
+}
+export const supported = (): boolean => !error
+export const interruptsSiblings = (): boolean =>
+  error || children.every((f, i) => failedAt < 0 ? !cleanup[i] : expected[i] !== 0 || !!cleanup[i])
+export const interruptedExit = (): boolean =>
+  children.every((f, i) => {
+    if (expected[i] !== 4) return true
+    const exit = f.pollUnsafe()
+    return exit?._tag === "Failure" && exit.cause.reasons.some((r) => r._tag === "Interrupt")
+  })
+export const stopsStarting = (): boolean => failedAt < 0 || starts.length === failedAt
+export const bounded = (): boolean =>
+  !entered || error ||
+  (starts.length <= 3 && starts.every((v, i) => v === i) &&
+    children.filter((f) => !f.pollUnsafe()).length === (failedAt < 0
         ? Math.min(2, expected.filter((x) => x === 0).length)
         : failedAt - expected.filter((x) => x !== 0).length))
-export const joins = () =>
-  !premature &&
-  (!entered || parent === (fibers.some((f) => f.live) ? "waiting" : failedAt >= 0 ? "Failure" : "Success"))
-export const collects = () =>
-  !entered || (skip ? output === undefined : parent !== "Success" ||
-    (output.length === 3 && expected.every((value, i) => value !== 0 && output[i] === value)))
+export const joins = (): boolean =>
+  !entered || error ||
+  (!premature && (children.some((f) => !f.pollUnsafe())
+    ? !handle.parent.pollUnsafe()
+    : handle.parent.pollUnsafe()?._tag === (failedAt >= 0 ? "Failure" : "Success")))
+export const collects = (): boolean => {
+  const exit = handle.parent?.pollUnsafe()
+  if (!exit) return true
+  if (exit._tag === "Failure") {
+    return exit.cause.reasons.some((r) => r._tag === "Fail" && r.error < 0 && expected.includes(r.error))
+  }
+  const output = exit.value
+  if (skip) return output === undefined
+  return output.length === 3 &&
+    expected.every((value, i) =>
+      value !== 0 &&
+      (!capture
+        ? output[i] === value
+        : value < 0
+        ? output[i]._tag === "Failure" && output[i].failure === value
+        : output[i]._tag === "Success" && output[i].success === value)
+    )
+}

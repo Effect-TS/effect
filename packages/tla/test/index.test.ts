@@ -83,14 +83,19 @@ it("checks an independent provider lemma and detects stale evidence", async () =
   await expect(replay(problem, evidence)).rejects.toThrow("does not match")
 })
 
-it("checks production scheduling and detects removal of sibling interruption", async () => {
-  const { run } = await import("../examples/all.ts")
-  const { result, control } = await run()
-  expect(result.discharged).toEqual(["limit.ts"])
-  expect(result.lemmas[0].evidence.status).toBe("checked")
-  expect(result.runs.every((run) => run.missing.length === 0)).toBe(true)
-  expect(control.runs[0].trace).toHaveLength(2)
-})
+it(
+  "checks Effect.all through runFork and detects broken interruption and suspension",
+  { timeout: 180_000 },
+  async () => {
+    const { run } = await import("../examples/all.ts")
+    const { result, control, suspend } = await run()
+    expect(result.status).toBe("checked")
+    expect(result.assumptions).toEqual([])
+    expect(result.runs.every((run) => run.missing.length === 0)).toBe(true)
+    expect(control.runs[0].trace).toEqual(["start(FALSE,FALSE)", "finish(0,TRUE)"])
+    expect(suspend.runs[0].trace).toEqual(["start(FALSE,FALSE)"])
+  }
+)
 
 it("rejects ambiguous module bindings before compiling", async () => {
   await expect(verify({ ...problem, files: { ...files, "price.ts": contract } })).rejects.toThrow("Duplicate binding")
