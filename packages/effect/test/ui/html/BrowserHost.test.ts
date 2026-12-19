@@ -4961,17 +4961,8 @@ describe("BrowserHost", { concurrent: false }, () => {
         assert.isTrue(submit.defaultPrevented)
       }).pipe(Effect.scoped))
 
-    it.effect("mounts MathML across integration points and updates namespaced attributes", () =>
+    it.effect("mounts MathML across integration points and sets and removes xlink:href", () =>
       Effect.gen(function*() {
-        const Counter = Html.component({
-          name: "Counter",
-          model: Schema.Number,
-          message: Schema.Literal("Add")
-        }).make({
-          init: () => 0,
-          update: ($) => $.model + 1,
-          view: (h, count) => h.el("mrow").on("click", "Add").children(String(count))
-        })
         const Figure = Html.component({
           name: "Figure",
           model: Schema.Boolean,
@@ -4985,11 +4976,8 @@ describe("BrowserHost", { concurrent: false }, () => {
                 "math",
                 h.el("mn", "2"),
                 h.el("mtext", h.span("text"), h.el("mglyph")),
-                h.el("annotation-xml", Counter(h, { key: "counter" }), h.el("svg"), h.el("mi")).attr(
-                  "encoding",
-                  show ? "TEXT/HTML" : "application/mathml+xml"
-                )
-              ).attr("xml:lang", show ? "en" : undefined),
+                h.el("annotation-xml", h.div("HTML")).attr("encoding", "TEXT/HTML")
+              ),
               h.el("svg", h.el("use").attr("xlink:href", show ? "#icon" : undefined))
             )
         })
@@ -4997,7 +4985,6 @@ describe("BrowserHost", { concurrent: false }, () => {
         const root = yield* BrowserHost.mountEffect(Figure, {}, app)
         const HTML = "http://www.w3.org/1999/xhtml"
         const MathML = "http://www.w3.org/1998/Math/MathML"
-        const XML = "http://www.w3.org/XML/1998/namespace"
         const XLink = "http://www.w3.org/1999/xlink"
         const math = app.querySelector("math")!
         const use = app.querySelector("use")!
@@ -5005,25 +4992,10 @@ describe("BrowserHost", { concurrent: false }, () => {
         assert.strictEqual(math.querySelector("mn")!.namespaceURI, MathML)
         assert.strictEqual(math.querySelector("span")!.namespaceURI, HTML)
         assert.strictEqual(math.querySelector("mglyph")!.namespaceURI, MathML)
-        const annotation = math.querySelector("annotation-xml")!
-        const svg = annotation.querySelector("svg")!
-        const counter = annotation.firstElementChild!
-        assert.strictEqual(counter.namespaceURI, HTML)
-        counter.dispatchEvent(new Event("click", { bubbles: true }))
-        yield* tick
-        assert.strictEqual(counter.textContent, "1")
-        assert.strictEqual(math.getAttributeNS(XML, "lang"), "en")
+        assert.strictEqual(math.querySelector("div")!.namespaceURI, HTML)
         assert.strictEqual(use.getAttributeNS(XLink, "href"), "#icon")
         root.send(false)
         yield* tick
-        const moved = annotation.firstElementChild!
-        assert.strictEqual(moved.namespaceURI, MathML)
-        assert.strictEqual(moved.textContent, "1")
-        moved.dispatchEvent(new Event("click", { bubbles: true }))
-        yield* tick
-        assert.strictEqual(moved.textContent, "2")
-        assert.strictEqual(annotation.querySelector("svg"), svg)
-        assert.isNull(math.getAttributeNS(XML, "lang"))
         assert.isNull(use.getAttributeNS(XLink, "href"))
       }))
 

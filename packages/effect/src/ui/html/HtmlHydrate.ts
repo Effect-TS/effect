@@ -20,19 +20,19 @@ import type * as View from "../View.ts"
 import * as BrowserHost from "./BrowserHost.ts"
 import type * as Html from "./Html.ts"
 import {
-  attributeNamespace,
   attributeOf,
   elementNamespace,
   isRadio,
+  isXLinkHref,
   radioGroup,
   selection,
   stateOf,
   userProp,
-  written
+  written,
+  XLink
 } from "./internal/dom.ts"
-import { asciiLower } from "./internal/elements.ts"
 import * as markers from "./internal/markers.ts"
-import { annotationEncoding, HTML, MathML } from "./internal/namespace.ts"
+import { HTML } from "./internal/namespace.ts"
 import * as url from "./internal/url.ts"
 
 const ELEMENT = 1
@@ -590,23 +590,18 @@ const between = (
 
   const host: Kernel.Host<Node> = {
     ...base,
-    createElement(tag, props, parentNode, attrs = {}) {
+    createElement(tag, props, parentNode) {
       const namespace = elementNamespace(parentNode, tag)
       const node = take(tag, namespace)
       if (node === null) {
         const element = tag === "form" && namespace === HTML
           ? container.ownerDocument!.createElement(tag)
-          : base.createElement(tag, props, parentNode, attrs)
+          : base.createElement(tag, props, parentNode)
         fresh.add(element)
         ours.add(element)
         made = true
         freshDepth++
         return element
-      }
-      // A stale encoding would change the namespace of children matched before `made`.
-      if (namespace === MathML && asciiLower(tag) === "annotation-xml" && annotationEncoding(attrs) === undefined) {
-        const element = node as Element
-        if (element.hasAttribute("encoding") && !inDefined(element)) element.removeAttribute("encoding")
       }
       stack.push({
         node,
@@ -666,10 +661,9 @@ const between = (
           value = undefined
         }
         if (value !== undefined) (entry.names ??= []).push(normalized)
-        const namespace = attributeNamespace(element, normalized)
-        if (namespace !== undefined) {
+        if (isXLinkHref(element, normalized)) {
           const attr = element.getAttributeNode(normalized)
-          if (attr !== null && attr.namespaceURI !== namespace) element.removeAttributeNode(attr)
+          if (attr !== null && attr.namespaceURI !== XLink) element.removeAttributeNode(attr)
         }
         const served = element.getAttribute(normalized)
         if (value === undefined ? served === null : served === value) return
