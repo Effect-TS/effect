@@ -400,9 +400,10 @@ const flattenUnionMembers = (
 
 const canInlineUnionMember = (ast: SchemaAST.AST, operation: Operation): boolean => {
   if (ast.encoding !== undefined || getEncodingChecks(ast) !== undefined) return false
-  if (ast.checks !== undefined && getInlineChecks(ast.checks, ast._tag) === undefined) return false
   return ast._tag === "Enum" ||
-    (ast._tag === "Void" ? operation === "is" : inlineTypePredicate(ast, "i", "ast") !== undefined)
+    (ast._tag === "Void"
+      ? operation === "is" && ast.checks === undefined
+      : inlineTypePredicate(ast, "i", "ast") !== undefined)
 }
 
 const emitInlineUnionMember = (
@@ -431,8 +432,10 @@ const emitInlineUnionMember = (
       base = inlineTypePredicate(ast, input, path)!
   }
   if (ast.checks === undefined) return base
-  const checks = emitInlineChecks(ast.checks, input, emitter, ast._tag)!
-  return `(${base}&&((o!==D&&o.disableChecks)||(${checks})))`
+  const checks = emitInlineChecks(ast.checks, input, emitter, ast._tag)
+  return checks === undefined
+    ? `(${base}&&!K(${constant(emitter, ast, path)},${input},0,o))`
+    : `(${base}&&((o!==D&&o.disableChecks)||(${checks})))`
 }
 
 function emit(
@@ -907,29 +910,14 @@ export function generate(ast: SchemaAST.AST, operation: DecoderOperation): strin
   }
   const object = ast._tag === "Objects" && ast.propertySignatures.length > 0 &&
       ast.indexSignatures.length === 0 && ast.propertySignatures.length <= maxGeneratedNodes
-    ? emitObject(ast)
+    ? emitObject(ast, operation === "decodeEffect" ? ",m" : "")
     : "undefined"
-  const array = ast._tag === "Arrays" && ast.elements.length === 0 && ast.rest.length === 1
-    ? emitArray()
-    : "undefined"
-  if (operation === "makeEffect") return `return R.make(ast,resolve,${object},${array})`
+  if (operation === "makeEffect") return `return R.make(ast,resolve,${object})`
   const checkpoint = ast.encoding !== undefined && getEmission(ast, 0, true) !== "unsupported"
     ? `()=>${renderOperation(emitOperation(ast, "decode"))}`
     : "undefined"
-  return `return R.decode(ast,resolve,${object},${getEmission(ast) !== "unsupported"},${checkpoint},${array})`
+  return `return R.decode(ast,resolve,${object},${getEmission(ast) !== "unsupported"},${checkpoint})`
 }
-
-const emitArray = (): string =>
-  `function({getElement,step,resume}){return function(s,input,index=0,end=input.length){
-    const parser=getElement();let r,t,value;
-    for(;index<end;index++){
-      const item=input[index];r=parser(item,s.options);
-      if(R.isSameExit(r)&&item!==R.missing){s.output[index]=item;continue}
-      if(!R.effectIsExit(r))return resume(s,item,index,r,end);
-      if(r._tag==="Success"&&(value=R.isSameExit(r)?item:r[R.args])!==R.missing){s.output[index]=value}
-      else{t=step(s,item,r,index);if(t)return t}
-    }
-  }}`
 
 const inlineTypePredicate = (ast: SchemaAST.AST, input: string, path: string): string | undefined => {
   switch (ast._tag) {
@@ -986,10 +974,10 @@ const emitEncoding = (ast: SchemaAST.AST): string | undefined => {
   const sourceChecks = link.to.checks === undefined
     ? ""
     : "const issues=R.getCheckIssues(from,i,false,o);" +
-      "if(issues!==void 0)return R.invalidEncodingChecks(ast,i,issues,o);"
-  return `const transform=ast.encoding[0].transformation.decode.transform,from=ast.encoding[0].to;return function(i,o){try{
+      "if(issues!==void 0)return R.invalidEncodingChecks(ast,i,issues,o,m);"
+  return `const transform=ast.encoding[0].transformation.decode.transform,from=ast.encoding[0].to;return function(i,o,m){try{
     if(i===R.missing)return R.missingExit;
-    if(!(${source}))return R.invalidEncoding(ast,1,i,i,o);
+    if(!(${source}))return R.invalidEncoding(ast,1,i,i,o,m);
     ${sourceChecks}const value=transform(i);
     if(value===R.missing)return R.missingExit;
     if(!(${target}))return R.invalidEncoding(ast,0,i,value,o);
@@ -1015,7 +1003,7 @@ const canInlineEncoding = (ast: SchemaAST.AST): ast is SchemaAST.AST & { readonl
 const inlinePropertyHandler =
   `const handle=(state,index,property,present,input,result)=>{let value;if(R.isSameExit(result)){if(!present)return;value=input}else{if(!R.effectIsExit(result))return resume(state,index,result);if(result._tag!=="Success"||(value=result[R.args])===R.missing)return step(state,property,result)}const name=property.name;if(name==="__proto__")Object.defineProperty(state.out,name,{value,writable:true,enumerable:true,configurable:true});else state.out[name]=value}`
 
-const emitObject = (ast: SchemaAST.Objects): string => {
+const emitObject = (ast: SchemaAST.Objects, modeArg: string): string => {
   const initializers: Array<string> = []
   const transforms = new Map<object, string>()
   const bindTransform = (transform: object, path: string): string => {
@@ -1039,17 +1027,12 @@ const emitObject = (ast: SchemaAST.Objects): string => {
     "if(o.errors===\"all\"||o.onExcessProperty!==void 0||(o.concurrency!==void 0&&o.concurrency!==1))return fallback(i,o)",
     "if(typeof i!==\"object\"||i===null||Array.isArray(i))return R.invalidType(ast,i,o)",
     lazyProperties ? "const out={}" : "const properties=getProperties(),out={}",
-    "const state={ast,input:i,out,options:o,issues:void 0}",
-    "let r,t,value"
+    "const state={ast,input:i,out,options:o,issues:void 0,mode:m}",
+    "let r,t,prop,h,v"
   ]
   ast.propertySignatures.forEach((property, index) => {
     const key = typeof property.name === "symbol" ? `properties[${index}].name` : JSON.stringify(String(property.name))
     const present = propertyPresence("i", key, property.name)
-    const handle =
-      `if(R.isSameExit(r)){if(h${index}){${assignProperty("out", key, `v${index}`, property.name)}}}else{` +
-      `if(!R.effectIsExit(r))return resume(state,${index},r);` +
-      `if(r._tag==="Success"&&(value=r[R.args])!==R.missing){${assignProperty("out", key, "value", property.name)}}` +
-      `else{t=step(state,p${index},r);if(t)return t}}`
     const propertyPath = `ast.propertySignatures[${index}].type`
     if (canInlineEncoding(property.type)) {
       usesInlinePropertyHandler = true
@@ -1093,7 +1076,7 @@ const emitObject = (ast: SchemaAST.Objects): string => {
       const fast: Array<string> = [`let x${index}=v${index};r=void 0;l${index}:{`]
       if (sourceChecks) {
         fast.push(
-          `${checkSource}if(c${index}!==void 0){r=R.invalidEncodingChecks(${descriptor}.type,v${index},c${index},o);break l${index}}`
+          `${checkSource}if(c${index}!==void 0){r=R.invalidEncodingChecks(${descriptor}.type,v${index},c${index},o,m);break l${index}}`
         )
       }
       for (let linkIndex = links.length - 1; linkIndex >= 0; linkIndex--) {
@@ -1111,7 +1094,7 @@ const emitObject = (ast: SchemaAST.Objects): string => {
         const target = linkIndex === 0 ? property.type : links[linkIndex - 1].to
         const predicate = inlineTypePredicate(target, `x${index}`, targetPath)!
         fast.push(
-          `if(x${index}===R.missing){r=R.missingExit;break l${index}}else if(!(${predicate})){r=R.invalidEncoding(${descriptor}.type,${linkIndex},v${index},x${index},o);break l${index}}`
+          `if(x${index}===R.missing){r=R.missingExit;break l${index}}else if(!(${predicate})){r=R.invalidEncoding(${descriptor}.type,${linkIndex},v${index},x${index},o,m);break l${index}}`
         )
       }
       fast.push(
@@ -1119,7 +1102,7 @@ const emitObject = (ast: SchemaAST.Objects): string => {
       )
       const run = `if(v${index}!==R.missing&&(${source})){${
         fast.join(";")
-      }}else{r=${descriptor}.parser(v${index},o);${handleInline}}`
+      }}else{r=${descriptor}.parser(v${index},o,m);${handleInline}}`
       statements.push(
         lazyProperties
           ? `const h${index}=${present},v${index}=h${index}?i[${key}]:R.missing`
@@ -1127,29 +1110,35 @@ const emitObject = (ast: SchemaAST.Objects): string => {
         run
       )
     } else {
+      // Still run the field parser. Defaults and custom decoders can produce a value for a missing key.
+      // A missing optional result needs no deletion unless an earlier field wrote the same key.
+      const needsStep = isOptional(property.type) ? ` if(r!==R.missingExit||${key} in out)` : ""
       statements.push(
-        `const p${index}=properties[${index}],h${index}=${present},v${index}=h${index}?i[${key}]:R.missing`,
-        `r=p${index}.parser(v${index},o)`,
-        handle
+        `prop=properties[${index}];r=prop.parser((h=${present})?(v=i[${key}]):R.missing,o${modeArg})`,
+        `if(!R.effectIsExit(r))return resume(state,${index},r)`,
+        `if(R.isSameExit(r)?h:r._tag==="Success"&&(v=r[R.args])!==R.missing){${
+          assignProperty("out", key, "v", property.name)
+        }}` +
+          `else${needsStep}{t=step(state,prop,r);if(t)return t}`
       )
     }
   })
-  statements.push("return R.succeed(out)")
+  statements.push("return R.succeed(out,d,j)")
   if (usesInlinePropertyHandler) {
     initializers.unshift(inlinePropertyHandler)
   }
   if (usesInlinePropertyFailure) {
     initializers.push(
       "const invalid=(state,index,present,input,output,o)=>{const property=p(index);return handle(state,index,property,present,input,output===R.missing?R.missingExit:R.invalidEncoding(property.type,0,input,output,o))}",
-      "const fallbackProperty=(state,index,present,input,o)=>{const property=p(index);return handle(state,index,property,present,input,property.parser(input,o))}"
+      "const fallbackProperty=(state,index,present,input,o)=>{const property=p(index);return handle(state,index,property,present,input,property.parser(input,o,state.mode))}"
     )
   }
   if (usesInlineSourceFailure) {
     initializers.push(
-      "const invalidSource=(state,index,present,input,issues,o)=>{const property=p(index);return handle(state,index,property,present,input,R.invalidEncodingChecks(property.type,input,issues,o))}"
+      "const invalidSource=(state,index,present,input,issues,o)=>{const property=p(index);return handle(state,index,property,present,input,R.invalidEncodingChecks(property.type,input,issues,o,state.mode))}"
     )
   }
-  return `function({ast,getProperties,fallback,resume,step}){${initializers.join(";")};return function(i,o){try{${
+  return `function({ast,getProperties,fallback,resume,step}){${initializers.join(";")};return function(i,o,m,d,j){try{${
     statements.join(";")
   }}catch(e){return R.die(e)}}}`
 }
