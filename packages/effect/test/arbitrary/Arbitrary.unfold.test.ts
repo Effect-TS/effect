@@ -146,4 +146,25 @@ describe("Arbitrary.unfold", () => {
       assert.strictEqual(result._tag, "Exhausted")
       assert.strictEqual(draws, 1)
     }))
+
+  it.effect("retries a rejected decision 100 times at the same index", () =>
+    Effect.gen(function*() {
+      let rejected = 0
+      const input = Arbitrary.unfold({
+        initial: () => 0,
+        choose: (_, index) => index === 0 ? Arbitrary.Constant(1) : Arbitrary.Constant(2),
+        step: (state, value, index) => {
+          if (index === 1) {
+            rejected++
+            return Option.none()
+          }
+          return Option.some([value, state] as const)
+        },
+        minLength: 2,
+        maxLength: 2
+      })
+      const result = yield* Arbitrary.checkEffect(input, () => true, { maxDiscards: 0, seed: 42 })
+      assert.strictEqual(result._tag, "Exhausted")
+      assert.strictEqual(rejected, 100)
+    }))
 })

@@ -625,6 +625,28 @@ export const array: <A>(item: Arbitrary<A>, options?: ArrayOptions) => Arbitrary
  * positions[0] // => 1
  * ```
  *
+ * A stack can keep a decision generator broad and reject decisions that are invalid in the current state:
+ *
+ * ```ts import.meta.vitest
+ * import { Arbitrary, Option, Schema } from "effect"
+ *
+ * const stack = Arbitrary.unfold({
+ *   initial: () => [] as Array<number>,
+ *   choose: () => Arbitrary.schema(Schema.Union(
+ *     Schema.Tuple(Schema.Literal("push"), Schema.Number),
+ *     Schema.Tuple(Schema.Literal("pop"))
+ *   )),
+ *   step: (stack, decision) => decision[0] === "pop"
+ *     ? stack.length === 0
+ *       ? Option.none()
+ *       : Option.some([stack.slice(0, -1), stack.slice(0, -1)] as const)
+ *     : Option.some([stack.concat(decision[1]), stack.concat(decision[1])] as const)
+ * })
+ * ```
+ *
+ * During shrinking, a retained `pop` may be replayed against an empty stack. Returning `Option.none()` from `step`
+ * skips that decision while preserving the rest of the sequence.
+ *
  * @see {@link array} for independent elements
  * @stability unstable
  * @category constructors

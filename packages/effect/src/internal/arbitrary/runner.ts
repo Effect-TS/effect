@@ -417,7 +417,10 @@ export function unfold<S, C extends Arbitrary<any>, A>(
           if (!Model.isAttempt(generated)) return Model.flatMapGeneration(generated, loop)
           attempt = generated
         }
-        if (attempt._tag === "Discarded") return attempt
+        if (attempt._tag === "Discarded") {
+          if (values.length < minimum) recordInsufficientLength(state, minimum, values.length)
+          return attempt
+        }
         const result = step(current, attempt.value, values.length)
         if (Option.isNone(result)) {
           rejections++

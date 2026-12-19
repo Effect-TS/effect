@@ -707,6 +707,25 @@ steps—for example, removing the first direction from `[1, -1, 1]` skips `-1` a
 `[1]`. Because `choose` is only checked for `undefined` during shrinking, validate state-dependent
 decisions in `step` (returning `Option.none()` when invalid).
 
+For example, a stack can keep both operations available and reject `pop` when the stack is empty:
+
+```ts
+const stack = Arbitrary.unfold({
+  initial: () => [] as Array<number>,
+  choose: () => Arbitrary.schema(Schema.Union(
+    Schema.Tuple(Schema.Literal("push"), Schema.Number),
+    Schema.Tuple(Schema.Literal("pop"))
+  )),
+  step: (stack, decision) => decision[0] === "pop"
+    ? stack.length === 0
+      ? Option.none()
+      : Option.some([stack.slice(0, -1), stack.slice(0, -1)] as const)
+    : Option.some([stack.concat(decision[1]), stack.concat(decision[1])] as const)
+})
+```
+
+This check belongs in `step` because shrinking can replay a retained decision in a different state.
+
 ## Replaying a Failure
 
 Every `Falsified` result contains a `replay` token. It is a string produced by Effect and is not meant to be edited. The
