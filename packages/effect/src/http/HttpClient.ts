@@ -22,7 +22,6 @@ import * as Exit from "../Exit.ts"
 import * as Fiber from "../Fiber.ts"
 import { constant, constFalse, constTrue, dual, identity } from "../Function.ts"
 import * as Inspectable from "../Inspectable.ts"
-import * as Count from "../internal/count.ts"
 import { getStackTraceLimit, setStackTraceLimit } from "../internal/stackTraceLimit.ts"
 import * as Layer from "../Layer.ts"
 import * as Option from "../Option.ts"
@@ -30,7 +29,6 @@ import type * as CircuitBreaker from "../persistence/CircuitBreaker.ts"
 import type * as RateLimiter from "../persistence/RateLimiter.ts"
 import { type Pipeable, pipeArguments } from "../Pipeable.ts"
 import * as Predicate from "../Predicate.ts"
-import * as Pull from "../Pull.ts"
 import * as Ref from "../Ref.ts"
 import * as References from "../References.ts"
 import * as Result from "../Result.ts"
@@ -1077,15 +1075,16 @@ export const retryTransient: {
       ? isTransientError
       : Predicate.or(isTransientError, options.while)
     const isRetryableResponse = retryOn === "errors-only" ? constFalse : isTransientResponse
-    const schedule = transientSchedule(
-      isOnlySchedule ? options : options.schedule ?? Schedule.forever,
-      (result: Result.Result<HttpClientResponse.HttpClientResponse, E>) =>
-        Result.isSuccess(result) ? isRetryableResponse(result.success) : isRetryableError(result.failure),
-      isOnlySchedule || options.times === undefined ? undefined : Count.normalize(options.times)
-    )
+    // One loop over both outcomes, so responses and errors share `times` and
+    // the schedule.
+    const repeatOptions = {
+      schedule: withRetryAfter(isOnlySchedule ? options : options.schedule ?? Schedule.forever),
+      while: Result.match({ onSuccess: isRetryableResponse, onFailure: isRetryableError }),
+      times: isOnlySchedule ? undefined : options.times
+    }
     return transformResponse(
       self,
-      (effect) => Effect.flatMap(Effect.repeat(Effect.result(effect), schedule), Effect.fromResult)
+      (effect) => Effect.flatMap(Effect.repeat(Effect.result(effect), repeatOptions), Effect.fromResult)
     )
   }
 )
@@ -2667,31 +2666,19 @@ export const retryAfterAtMost = (
   }
 }
 
-// Drives every retry of `retryTransient` with one schedule and one `times`
-// budget, whether the attempt returned a response or failed. The schedule is
-// only stepped for retryable outcomes, and a `Retry-After` header sets the
-// minimum delay. Its output is the outcome of the final attempt.
-const transientSchedule = <A, E, ES, R1>(
-  schedule: Schedule.Schedule<unknown, any, ES, R1>,
-  isRetryable: (result: Result.Result<A, E>) => boolean,
-  times: number | undefined
-): Schedule.Schedule<Result.Result<A, E>, Result.Result<A, E>, ES, R1> =>
+// Feeds the response or error inside each `Result` to `schedule`, and lets a
+// `Retry-After` header set the minimum delay.
+const withRetryAfter = <ES, R1>(
+  schedule: Schedule.Schedule<unknown, any, ES, R1>
+): Schedule.Schedule<unknown, Result.Result<unknown, unknown>, ES, R1> =>
   Schedule.fromStep(
-    Effect.map(Schedule.toStep(schedule), (step) => {
-      let retries = 0
-      return (now: number, result: Result.Result<A, E>) => {
-        if (!isRetryable(result) || (times !== undefined && retries++ >= times)) {
-          return Cause.done(result)
-        }
-        const input = Result.isSuccess(result) ? result.success : result.failure
-        const retryAfter = retryAfterOf(input, now)
-        return Pull.catchDone(
-          Effect.map(step(now, input), ([, delay]) =>
-            [result, retryAfter === undefined ? delay : Duration.max(delay, retryAfter)] as const),
-          () =>
-            Cause.done(result)
-        )
+    Effect.map(Schedule.toStep(schedule), (step) => (now: number, result: Result.Result<unknown, unknown>) => {
+      const input = Result.merge(result)
+      const retryAfter = retryAfterOf(input, now)
+      if (retryAfter === undefined) {
+        return step(now, input)
       }
+      return Effect.map(step(now, input), ([output, delay]) => [output, Duration.max(delay, retryAfter)])
     })
   )
 
