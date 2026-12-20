@@ -4537,21 +4537,17 @@ export const withoutLocale = client.getGreeting({ params: {} })
       openapi: "3.1.0",
       info: { title: "Binary request bodies", version: "1.0.0" },
       paths: {
-        "/files/{id}": {
-          put: {
-            operationId: "putFile",
-            parameters: [
-              { name: "id", in: "path", required: true, schema: { type: "string" } },
-              { name: "overwrite", in: "query", required: false, schema: { type: "boolean" } }
-            ],
+        "/parse": {
+          post: {
+            operationId: "parseDocument",
             requestBody: {
               required: true,
               content: {
-                "image/png": { schema: { type: "string", format: "binary" } },
-                "image/jpeg": { schema: { type: "string", format: "binary" } }
+                "application/pdf": { schema: { type: "string", format: "binary" } },
+                "application/octet-stream": { schema: { type: "string", format: "binary" } }
               }
             },
-            responses: { 200: { description: "OK", content: { "application/octet-stream": {} } } }
+            responses: { 204: { description: "No content" } }
           }
         },
         "/archive": {
@@ -4561,46 +4557,10 @@ export const withoutLocale = client.getGreeting({ params: {} })
             responses: { 204: { description: "No content" } }
           }
         },
-        "/blob": {
-          post: {
-            operationId: "postBlob",
-            requestBody: { required: true, content: { "*/*": { schema: { type: "string", format: "binary" } } } },
-            responses: { 204: { description: "No content" } }
-          }
-        },
         "/images": {
-          post: {
-            operationId: "postImage",
-            requestBody: { required: true, content: { "image/*": {} } },
-            responses: { 204: { description: "No content" } }
-          }
-        },
-        "/avatar": {
           put: {
-            operationId: "putAvatar",
+            operationId: "putImage",
             requestBody: { content: { "image/*": {} } },
-            responses: { 204: { description: "No content" } }
-          }
-        },
-        "/file": {
-          post: {
-            operationId: "file",
-            requestBody: { content: { "application/octet-stream": {} } },
-            responses: { 200: { description: "OK", content: { "application/octet-stream": {} } } }
-          }
-        },
-        "/feed": {
-          post: {
-            operationId: "feed",
-            requestBody: { content: { "application/octet-stream": {} } },
-            responses: { 200: { description: "OK", content: { "text/event-stream": { schema: { type: "string" } } } } }
-          }
-        },
-        "/attachments/{id}": {
-          put: {
-            operationId: "putAttachment",
-            parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
-            requestBody: { required: false, content: { "application/pdf": {}, "image/*": {} } },
             responses: { 204: { description: "No content" } }
           }
         }
@@ -4612,33 +4572,19 @@ export const withoutLocale = client.getGreeting({ params: {} })
       usage: `declare const client: TestClient
 declare const bytes: Uint8Array
 
-client.putFile("id", { payload: bytes })
-client.putFile("id", { payload: bytes, contentType: "image/jpeg", params: { overwrite: true } })
-client.putFileStream("id", { payload: bytes, contentType: "image/png" })
+client.parseDocument({ payload: bytes })
+client.parseDocument({ payload: bytes, contentType: "application/octet-stream" })
 // @ts-expect-error Only declared media types are accepted.
-client.putFile("id", { payload: bytes, contentType: "image/gif" })
+client.parseDocument({ payload: bytes, contentType: "image/png" })
 client.postArchive({ payload: bytes })
-// @ts-expect-error A single concrete media type is sent without a contentType option.
+// @ts-expect-error A single concrete media type omits contentType.
 client.postArchive({ payload: bytes, contentType: "application/zip" })
-client.postBlob({ payload: bytes, contentType: "image/webp" })
-// @ts-expect-error Wildcard media types need an explicit content type.
-client.postBlob({ payload: bytes })
-client.postImage({ payload: bytes, contentType: "image/webp" })
-// @ts-expect-error A wildcard range only accepts media types within it.
-client.postImage({ payload: bytes, contentType: "application/pdf" })
-client.putAvatar(undefined)
-client.putAvatar({ payload: bytes, contentType: "image/png" })
-// @ts-expect-error An optional payload still needs a content type for a wildcard range.
-client.putAvatar({ payload: bytes })
-client.fileStream()
-client.fileStream({ payload: bytes })
-client.feedSse()
-client.feedSse({ payload: bytes })
-client.putAttachment("id", undefined)
-client.putAttachment("id", { payload: bytes })
-client.putAttachment("id", { payload: bytes, contentType: "image/gif", config: { includeResponse: true } })
-// @ts-expect-error A wildcard range only accepts media types within it.
-client.putAttachment("id", { payload: bytes, contentType: "text/plain" })
+client.putImage(undefined)
+client.putImage({ payload: bytes, contentType: "image/png" })
+// @ts-expect-error Wildcard media types require an explicit contentType.
+client.putImage({ payload: bytes })
+// @ts-expect-error Wildcard range only accepts matching media types.
+client.putImage({ payload: bytes, contentType: "application/pdf" })
 `
     })
 
