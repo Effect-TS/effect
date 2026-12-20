@@ -6,6 +6,7 @@ import { HtmlServer } from "effect/ui/html"
 import { Locator, Scene, TestHost } from "effect/ui/testing"
 import { Frame } from "./fixtures/prefetch.ts"
 import { Dialog } from "./html/fixtures/headless.ts"
+import { collectGarbage } from "./utils/gc.ts"
 
 const PageEvents = UiSchema.TaggedEnum({ Saved: { title: Schema.String } })
 
@@ -102,6 +103,39 @@ const provideHost = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   effect.pipe(Effect.scoped, Effect.provide(TestHost.layer()))
 
 describe("Component.lazy", () => {
+  it.effect("releases a loaded component after its root is unmounted", () =>
+    Effect.gen(function*() {
+      const collected = yield* Effect.scoped(
+        Effect.gen(function*() {
+          const page = Component.define({
+            name: "CollectedPage",
+            model: Schema.Null,
+            message: Schema.Never
+          }).make({
+            init: () => null,
+            update: ($) => $.model,
+            view: (h) => h.text("page")
+          })
+          const LazyPage = Component.lazy("CollectedPage", () => Promise.resolve(page))
+          const App = Component.define({
+            name: "CollectedApp",
+            model: Schema.Null,
+            message: Schema.Never
+          }).make({
+            init: () => null,
+            update: ($) => $.model,
+            view: (h) => LazyPage(h, {})
+          })
+          const root = yield* TestHost.mount(App, {})
+          yield* TestHost.settle
+          assert.strictEqual(root.text(), "page")
+          return new WeakRef(page)
+        }).pipe(Effect.provide(TestHost.layer()))
+      )
+      yield* collectGarbage
+      assert.isUndefined(collected.deref())
+    }))
+
   it.effect("shows the fallback until the module loads, which settle waits for, and loads it once", () =>
     provideHost(Effect.gen(function*() {
       let loads = 0
