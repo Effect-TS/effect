@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { assert } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { Head, UiSchema } from "effect/ui"
 import { BrowserHost, Html, HtmlHead, HtmlHydrate, HtmlServer } from "effect/ui/html"
@@ -173,6 +174,29 @@ describe("BrowserHost head", { concurrent: false }, () => {
       expect(target.body.hasAttribute("data-eui")).toBe(false)
       expect(warnings).toEqual([])
     }
+  })
+
+  it("renders, updates and removes the fetch priority of an image preload", async () => {
+    const preload = {
+      rel: "preload",
+      as: "image",
+      href: "/lead.webp",
+      imagesrcset: "/small.webp 320w, /lead.webp 960w",
+      imagesizes: "90vw"
+    }
+    const high = HtmlHead.link({ ...preload, fetchpriority: "high" })
+    const rendered = await render([high])
+    assert.include(rendered.head, "fetchpriority=\"high\"")
+
+    const { apply } = sync()
+    const priorities = () =>
+      [...document.head.querySelectorAll("link[rel=preload]")].map((link) => link.getAttribute("fetchpriority"))
+    apply(head(high))
+    assert.deepStrictEqual(priorities(), ["high"])
+    apply(head(HtmlHead.link({ ...preload, fetchpriority: "low" })))
+    assert.deepStrictEqual(priorities(), ["low"])
+    apply(head(HtmlHead.link(preload)))
+    assert.deepStrictEqual(priorities(), [null])
   })
 
   it("merges links by their normalized rel and href before rendering", async () => {
