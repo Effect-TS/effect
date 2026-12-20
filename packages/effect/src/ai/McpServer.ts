@@ -1577,6 +1577,13 @@ export class McpServer extends Context.Service<McpServer, {
 const MCP_SESSION_ID_HEADER = "mcp-session-id"
 const MCP_PROTOCOL_VERSION_HEADER = "mcp-protocol-version"
 const MCP_INVALID_BATCH_METHOD = "invalid/json-rpc-batch"
+const MCP_INVALID_REQUEST_METHOD = "invalid/json-rpc-request"
+// Synthetic requests use ids that no wire request can carry: `null`, which the
+// JSON-RPC decoder never produces, or a fraction, which id validation rejects.
+const isInvalidBatchRequest = (request: RpcMessage.RequestEncoded): boolean =>
+  request.tag === MCP_INVALID_BATCH_METHOD && (request.id as unknown) === null
+const isInvalidRequestPlaceholder = (request: RpcMessage.RequestEncoded): boolean =>
+  request.tag === MCP_INVALID_REQUEST_METHOD && typeof request.id === "number" && !Number.isInteger(request.id)
 const cancelledResponses = new WeakMap<object, string | number>()
 const httpPostResponses = new WeakMap<HttpServerRequest.HttpServerRequest, { expected: number }>()
 const requestKey = (requestId: string | number): string => `${typeof requestId}:${requestId}`
@@ -2247,12 +2254,15 @@ const runWithRuntime = Effect.fnUntraced(function*(
                   ? Headers.fromInput({ [MCP_SESSION_ID_HEADER]: headers[MCP_SESSION_ID_HEADER] })
                   : clientState?.sessionHeaders
               })
-              if (request.tag === MCP_INVALID_BATCH_METHOD) {
+              if (isInvalidBatchRequest(request)) {
                 return yield* sendRequestError(
                   clientId,
                   request.id,
                   new InvalidRequest({ message: "JSON-RPC batches are not supported" })
                 )
+              }
+              if (isInvalidRequestPlaceholder(request)) {
+                return yield* sendRequestError(clientId, request.id, new InvalidRequest({ message: "Invalid Request" }))
               }
               if (httpRequest !== undefined && session !== undefined) {
                 appendPreResponseHandlerUnsafe(fiber.context, (_, res) =>
@@ -2805,13 +2815,14 @@ const mcpStdioSerialization = (
   const serialization = mcpJsonRpcSerialization({
     contentType: "application/json-rpc"
   })
+  const ndjson = RpcSerialization.makeNdjsonWith(McpRuntime.parseJson)
   return RpcSerialization.RpcSerialization.of({
     contentType: serialization.contentType,
     includesFraming: true,
     codecFor: serialization.codecFor,
     supportsControlMessages: serialization.supportsControlMessages,
     makeUnsafe: (options) => {
-      const frames = RpcSerialization.ndjson.makeUnsafe(options)
+      const frames = ndjson.makeUnsafe(options)
       const parser = serialization.makeUnsafe(options)
       let selectedProtocol: McpProtocol.ProtocolAdapter | undefined
       return {
@@ -2835,11 +2846,21 @@ const mcpStdioSerialization = (
                 })
                 continue
               }
+            } else if (
+              Predicate.hasProperty(frame, "method") && Predicate.hasProperty(frame, "id") &&
+              !McpRuntime.isRequestId(frame.id)
+            ) {
+              // Answer with `-32600` and `id: null` before the shared JSON-RPC
+              // decoder normalizes the id.
+              const error = new RpcSerialization.JsonRpcDecodeError()
+              if (options?.onDecodeError === undefined) throw error
+              options.onDecodeError(error)
+              continue
             } else if (isInitializeJsonRpcMessage(frame)) {
               const offered = getJsonRpcProtocolVersion(frame)
               selectedProtocol = McpRuntime.selectStatefulProtocol(protocols, offered)
             }
-            decoded.push(...parser.decode(JSON.stringify(frame)))
+            decoded.push(...parser.decodeMessage(frame))
           }
           return decoded
         },
@@ -3166,7 +3187,7 @@ const addMcpHttpRoutes = Effect.fnUntraced(function*(
       }
       return Effect.gen(function*() {
         const parsed = yield* Effect.result(
-          Effect.flatMap(request.text, Schema.decodeEffect(Schema.UnknownFromJsonString))
+          Effect.flatMap(request.text, (text) => Effect.try(() => McpRuntime.parseJson(text)))
         )
         const admission = yield* runtime.admitHttp(request, parsed)
         if (admission._tag === "Rejected") {
@@ -3210,8 +3231,13 @@ const mcpHttpSerialization: RpcSerialization.RpcSerialization["Service"] = (() =
     supportsControlMessages: serialization.supportsControlMessages,
     makeUnsafe: () => {
       const parser = serialization.makeUnsafe()
+      let decoder: TextDecoder | undefined
       return {
-        decode: parser.decode,
+        decode: (data) => {
+          const text = typeof data === "string" ? data : (decoder ??= new TextDecoder()).decode(data)
+          // HTTP admission has already rejected single messages with invalid ids.
+          return /^\s*\[/.test(text) ? parser.decodeMessage(McpRuntime.parseJson(text)) : parser.decode(text)
+        },
         encode: (response) => {
           const encoded = parser.encode(response)
           // Preserve message boundaries when the HTTP transport joins buffered chunks.
@@ -3222,17 +3248,37 @@ const mcpHttpSerialization: RpcSerialization.RpcSerialization["Service"] = (() =
   })
 })()
 
+interface McpJsonRpcParser extends RpcSerialization.Parser {
+  /**
+   * Decodes a parsed message or batch. Invalid batch entries become requests
+   * answered with `-32600` and `id: null` in the same batch response.
+   */
+  readonly decodeMessage: (message: unknown) => ReadonlyArray<unknown>
+}
+
 function mcpJsonRpcSerialization(options?: {
   readonly contentType?: string | undefined
-}): RpcSerialization.RpcSerialization["Service"] {
+}) {
   const serialization = RpcSerialization.jsonRpc({ ...options, strict: true })
-  return RpcSerialization.RpcSerialization.of({
+  return {
     ...serialization,
-    makeUnsafe: (options) => {
+    makeUnsafe: (options?: Parameters<typeof serialization.makeUnsafe>[0]): McpJsonRpcParser => {
       const parser = serialization.makeUnsafe(options)
       const cancelledIds = new Set<string | number>()
+      // Placeholder ids of invalid batch entries, written back as `null`. They
+      // are fractions, so they never collide with a valid client id.
+      const invalidIds = new Set<number>()
+      let nextInvalidId = 0
+      const invalidRequest = (entry: unknown) => {
+        if (!McpRuntime.isInvalidBatchEntry(entry)) return entry
+        const id = nextInvalidId++ + 0.5
+        invalidIds.add(id)
+        return { jsonrpc: "2.0", id, method: MCP_INVALID_REQUEST_METHOD }
+      }
       return {
         decode: parser.decode,
+        decodeMessage: (message) =>
+          parser.decode(JSON.stringify(Array.isArray(message) ? message.map(invalidRequest) : message)),
         encode: (response) => {
           if (Predicate.isReadonlyObject(response)) {
             const cancelledId = cancelledResponses.get(response)
@@ -3243,22 +3289,26 @@ function mcpJsonRpcSerialization(options?: {
           }
           const encoded = parser.encode(response)
           if (typeof encoded !== "string") return encoded
-          if (cancelledIds.size === 0) return encoded
+          if (cancelledIds.size === 0 && invalidIds.size === 0) return encoded
           // Count cancelled completions toward the batch, but never write their responses.
           // https://modelcontextprotocol.io/specification/2025-03-26/basic/utilities/cancellation
           const keep = (message: unknown) =>
             !(Predicate.isReadonlyObject(message) && !Predicate.hasProperty(message, "method") &&
               (typeof message.id === "string" || typeof message.id === "number") && cancelledIds.delete(message.id))
+          const restoreId = (message: unknown) =>
+            Predicate.isReadonlyObject(message) && typeof message.id === "number" && invalidIds.delete(message.id)
+              ? { ...message, id: null }
+              : message
           const message: unknown = JSON.parse(encoded)
           if (Array.isArray(message)) {
-            const remaining = message.filter(keep)
+            const remaining = message.filter(keep).map(restoreId)
             return remaining.length === 0 ? undefined : JSON.stringify(remaining)
           }
           return keep(message) ? encoded : undefined
         }
       }
     }
-  })
+  }
 }
 
 const toServerSentEvents = (response: HttpServerResponse.HttpServerResponse, keepAlive: boolean) => {
