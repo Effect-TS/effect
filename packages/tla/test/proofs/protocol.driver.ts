@@ -12,9 +12,11 @@ let done = false
 let valid = true
 
 export const push = (kind: 0 | 1 | 2 | 3 | 4 | 5) => {
-  if (frames.length === 2) return
+  // The lookup proof covers frame selection. Require a real hook so
+  // every run also tests its interaction with the selected handler.
+  if (frames.length === 2 || (frames.length === 1 && frames[0] < 4 && kind < 4)) return
   frames.push(kind)
-  enabled = frames.length === 2 ? 2 : 6
+  enabled = frames.length === 2 || kind < 4 ? 2 : 6
 }
 
 export const start = (bad: boolean) => {

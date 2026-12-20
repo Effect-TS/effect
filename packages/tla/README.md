@@ -62,16 +62,25 @@ This feature accepts a parameterless action consisting of one `while` or guarded
 
 The [checker](test/proofs/verify.ts) compiles each driver with the unmodified Effect sources through the local TLA-ts compiler. Each driver specifies a finite input domain, enabled actions and safety properties. The checker requires a drained state queue, the declared invariants, the expected number of start transitions and the expected number of outgoing action labels per state. A counterexample fails the test. The report keeps the first trace for each violated invariant.
 
+### When to keep a bounded check
+
+Prefer an inductive proof. Keep a bounded driver only for a property or interaction outside the current proofs, and retire that coverage when the corresponding assumptions are discharged. The nine runtime drivers cover 361 startup configurations. Each exercises one of these gaps.
+
+- The proof of lookup stops at selecting the handler. The protocol driver observes the selected handler executing after a real hook. The stack driver also checks construction, lazy evaluation and composition of public combinators.
+- The inline and While proofs assume successful callbacks. The inline driver exercises thrown defects. The control driver covers generators and failure propagation through While.
+- The run loop proof excludes interruptions. The scheduling and interruption drivers combine masks, delivery and cancellation. The finalizers driver checks concrete cause contents and cleanup order.
+- The callback and children drivers cover observer lifetime, asynchronous cleanup and ownership. The separate concurrent `Effect.all` driver checks admission, interruption and joining across children.
+
 ### Domains
 
 Use a driver name from this table in place of `stack` above. A start is one transition that executes a configuration. Different inputs may lead to the same state. For example, distinct successful finalizer cases can leave identical counters. TLA-ts explores event orderings only at the action boundaries defined by each driver. Synchronous operations within a single action run to completion.
 
 | Driver                                             | Starts | Domain and checks                                                                                                                                                                                                                     |
 | -------------------------------------------------- | -----: | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [protocol](test/proofs/protocol.driver.ts)         |     72 | Six continuation shapes at each of two positions, success or failure. Check hook order, forwarding, overrides and stack exhaustion.                                                                                                   |
+| [protocol](test/proofs/protocol.driver.ts)         |     40 | Two frames, at least one with an unconditional hook, on success or failure. Check hook order, forwarded payload, fiber identity, override invocation and stack exhaustion.                                                            |
 | [stack](test/proofs/stack.driver.ts)               |    243 | Two independently chosen combinators over success, typed failure or a thrown defect. Check the outcome, selected arms, order and lazy evaluation.                                                                                     |
-| [inline](test/proofs/inline.driver.ts)             |     18 | Map chains of length 31–33 and 63–65. Return normally or throw on the first or penultimate call. Check values and call order across the inline budget.                                                                                |
-| [control](test/proofs/control.driver.ts)           |     18 | Iterator and while loop, zero to two iterations, no failure or failure at step one or two. Check loop counts, fiber identity and the exact error object.                                                                              |
+| [inline](test/proofs/inline.driver.ts)             |     12 | Map chains of length 31–33 and 63–65. Throw on the first or penultimate call. Check order, exact stopping point and the resulting defect.                                                                                             |
+| [control](test/proofs/control.driver.ts)           |      9 | Three successful iterator lengths (zero to two) and three valid failure positions for each of Iterator and While. Check counts, fiber identity and the exact error object.                                                            |
 | [finalizers](test/proofs/finalizers.driver.ts)     |     27 | Body and two nested finalizers each succeed, fail or die. Check finalizer order, masking and the causes visible at each boundary. Ordinary typed errors become defects when combined with a defect.                                   |
 | [scheduling](test/proofs/scheduling.driver.ts)     |      8 | Explicit or automatic yield, masked or interruptible, interrupt before or after dispatch. A controlled scheduler supplies the yield decision and task delivery. Check priority, cancellation, resumption and duplicate task delivery. |
 | [interruption](test/proofs/interruption.driver.ts) |      8 | Request one or two interrupts while running, inside or outside a mask, with a successful or failing continuation. Check deferred delivery, interruptor IDs, recovery suppression and finalization.                                    |

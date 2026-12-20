@@ -8,13 +8,13 @@ const proofs = {
     expectedStarts: 3 * 9 * 9 * 4
   },
   runtime: { invariants: ["registered", "completion", "observers", "cleanup"], expectedStarts: 6 },
-  control: { invariants: ["steps", "result", "identity"], expectedStarts: 3 * 3 * 2 },
+  control: { invariants: ["steps", "result", "identity"], expectedStarts: 3 + 2 * (1 + 2) },
   scheduling: { invariants: ["progress", "delivery", "once"], expectedStarts: 2 * 2 * 2 },
   finalizers: { invariants: ["order", "causes", "mask"], expectedStarts: 3 * 3 * 3 },
   children: { invariants: ["lifetime", "cleanup", "parentExit"], expectedStarts: 2 * 2 * 2 },
-  inline: { invariants: ["continuations", "terminal"], expectedStarts: 3 * 3 * 2 },
+  inline: { invariants: ["continuations", "terminal"], expectedStarts: 3 * 2 * 2 },
   interruption: { invariants: ["deferred", "finalized", "recovery"], expectedStarts: 2 * 2 * 2 },
-  protocol: { invariants: ["unwind", "settled"], expectedStarts: 6 * 6 * 2 },
+  protocol: { invariants: ["unwind", "settled"], expectedStarts: (6 * 6 - 4 * 4) * 2 },
   stack: { invariants: ["outcome", "dispatch", "evaluation"], expectedStarts: 9 * 9 * 3 }
 }
 export type Proof = keyof typeof proofs

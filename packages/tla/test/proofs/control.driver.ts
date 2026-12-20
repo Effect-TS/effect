@@ -2,7 +2,7 @@ import * as Data from "effect/Data"
 import * as E from "effect/Effect"
 import type { Fiber } from "effect/Fiber"
 
-let enabled = 18
+let enabled = 9
 let count = 0
 let total = 0
 let checks = 0
@@ -11,12 +11,12 @@ let shouldFail = false
 let correct = true
 let same = true
 
-// Run the same bounded loop through Iterator and While. Each body returns
-// the next positive integer, or yields the same error object at the chosen step.
+// Induction handles successful While runs. Keep the generator protocol
+// and failures that cross the WithFiber and YieldableError boundaries.
 export const start = (length: 0 | 1 | 2, failAt: 0 | 1 | 2, iterator: boolean) => {
-  if (!enabled) return
+  if (!enabled || failAt > length || (!iterator && failAt === 0)) return
   enabled = 0
-  shouldFail = failAt > 0 && failAt <= length
+  shouldFail = failAt > 0
   target = shouldFail ? failAt - 1 : length
   const error = new Data.Error({ code: 7 })
   const seen: Array<Fiber<unknown, unknown>> = []

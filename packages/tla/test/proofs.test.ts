@@ -12,14 +12,14 @@ it(
 
 const obligations = {
   runtime: "settles asynchronous callbacks once and respects observer removal",
-  protocol: "dispatches success, failure and unconditional continuation hooks",
+  protocol: "runs unconditional hooks with concrete success and failure handlers",
   stack: "dispatches composed success and failure continuations in order",
-  control: "interprets loops, iterators and fiber access",
+  control: "interprets generators and propagates While failures with fiber and error identity intact",
   finalizers: "unwinds nested finalizers and preserves combined causes",
   scheduling: "resumes yielded instructions and respects interruption masks",
   children: "waits for attached children and leaves detached fibers running",
   interruption: "delivers interrupts requested during evaluation",
-  inline: "preserves map semantics across inline operation budgets"
+  inline: "converts throwing map callbacks to defects around the inline budget"
 } satisfies Record<Exclude<Proof, "all">, string>
 
 for (const [proof, property] of Object.entries(obligations)) {
