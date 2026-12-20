@@ -24,11 +24,7 @@ const base = {
 
 describe("Head and HtmlHead", () => {
   it("accepts only standard fetch priorities on links", () => {
-    const preload = { rel: "preload", as: "image", href: "/lead.webp" }
-    expect(HtmlHead.link).type.toBeCallableWith({ ...preload, fetchpriority: "high" })
-    expect(HtmlHead.link).type.toBeCallableWith({ ...preload, fetchpriority: "low" })
-    expect(HtmlHead.link).type.toBeCallableWith({ ...preload, fetchpriority: "auto" })
-    expect(HtmlHead.link).type.not.toBeCallableWith({ ...preload, fetchpriority: "medium" })
+    expect<HtmlHead.LinkAttributes["fetchpriority"]>().type.toBe<"high" | "low" | "auto" | undefined>()
   })
 
   it("a host-neutral component contributes only Head's entries", () => {

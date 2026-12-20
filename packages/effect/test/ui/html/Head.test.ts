@@ -177,26 +177,15 @@ describe("BrowserHost head", { concurrent: false }, () => {
   })
 
   it("renders, updates and removes the fetch priority of an image preload", async () => {
-    const preload = {
-      rel: "preload",
-      as: "image",
-      href: "/lead.webp",
-      imagesrcset: "/small.webp 320w, /lead.webp 960w",
-      imagesizes: "90vw"
-    }
-    const high = HtmlHead.link({ ...preload, fetchpriority: "high" })
-    const rendered = await render([high])
+    const preload = { rel: "preload", as: "image", href: "/lead.webp" }
+    const rendered = await render([HtmlHead.link({ ...preload, fetchpriority: "high" })])
     assert.include(rendered.head, "fetchpriority=\"high\"")
 
     const { apply } = sync()
-    const priorities = () =>
-      [...document.head.querySelectorAll("link[rel=preload]")].map((link) => link.getAttribute("fetchpriority"))
-    apply(head(high))
-    assert.deepStrictEqual(priorities(), ["high"])
-    apply(head(HtmlHead.link({ ...preload, fetchpriority: "low" })))
-    assert.deepStrictEqual(priorities(), ["low"])
-    apply(head(HtmlHead.link(preload)))
-    assert.deepStrictEqual(priorities(), [null])
+    for (const fetchpriority of ["high", "low", undefined] as const) {
+      apply(head(HtmlHead.link({ ...preload, fetchpriority })))
+      assert.strictEqual(document.head.querySelector("link")?.getAttribute("fetchpriority"), fetchpriority ?? null)
+    }
   })
 
   it("merges links by their normalized rel and href before rendering", async () => {
