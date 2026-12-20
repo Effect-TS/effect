@@ -701,6 +701,86 @@ describe("Array", () => {
         })
       )
     ).type.toBe<[number, ...Array<number>]>()
+
+    // Non-empty array literal in pipe without `as const`
+    expect(
+      pipe(
+        nonEmptyNumbers,
+        Array.flatMap((n, i) => {
+          expect(n).type.toBe<number>()
+          expect(i).type.toBe<number>()
+          return [n]
+        })
+      )
+    ).type.toBe<Array.NonEmptyArray<number>>()
+    expect(
+      pipe(
+        numbers,
+        Array.flatMap((n, i) => {
+          expect(n).type.toBe<number>()
+          expect(i).type.toBe<number>()
+          return [n]
+        })
+      )
+    ).type.toBe<Array<number>>()
+
+    // Literal element widening
+    expect(
+      pipe(
+        nonEmptyNumbers,
+        Array.flatMap(() => ["a"])
+      )
+    ).type.toBe<Array.NonEmptyArray<string>>()
+
+    // Fallback to generic overload
+    expect(
+      pipe(
+        nonEmptyNumbers,
+        Array.flatMap((n) => n > 0 ? [n] : [])
+      )
+    ).type.toBe<Array<number>>()
+    expect(
+      pipe(
+        nonEmptyNumbers,
+        Array.flatMap((n) => n > 0 ? Array.of(n) : [])
+      )
+    ).type.toBe<Array<number>>()
+    expect<
+      Array.ReadonlyArray.AndNonEmpty<Array.NonEmptyArray<number>, Array.NonEmptyArray<string> | Array<string>, string>
+    >().type.toBe<Array<string>>()
+    expect<
+      Array.ReadonlyArray.AndNonEmpty<Array.NonEmptyArray<number> | Array<number>, Array.NonEmptyArray<string>, string>
+    >().type.toBe<Array<string>>()
+
+    // Generic forwarding
+    const forwardFlatMap = <S extends ReadonlyArray<number>, T extends ReadonlyArray<string>>(
+      self: S,
+      f: (a: Array.ReadonlyArray.Infer<S>, i: number) => T
+    ) => pipe(self, Array.flatMap(f))
+    expect(forwardFlatMap(nonEmptyNumbers, (n) => [String(n)] as Array.NonEmptyArray<string>))
+      .type.toBe<Array.NonEmptyArray<string>>()
+    expect(forwardFlatMap(nonEmptyNumbers, () => strings)).type.toBe<Array<string>>()
+    expect(forwardFlatMap(numbers, (n) => [String(n)] as Array.NonEmptyArray<string>)).type.toBe<Array<string>>()
+
+    // Explicit type arguments
+    expect(
+      pipe(
+        nonEmptyNumbers,
+        Array.flatMap<Array.NonEmptyArray<number>, string>((n) => [String(n)])
+      )
+    ).type.toBe<Array.NonEmptyArray<string>>()
+    expect(
+      pipe(
+        nonEmptyNumbers,
+        Array.flatMap<Array.NonEmptyArray<number>, Array.NonEmptyArray<string>>((n) => [String(n)])
+      )
+    ).type.toBe<Array.NonEmptyArray<string>>()
+    expect(
+      pipe(
+        nonEmptyNumbers,
+        Array.flatMap<Array.NonEmptyArray<number>, Array<string>>((n) => [String(n)])
+      )
+    ).type.toBe<Array<string>>()
   })
 
   it("prependAll", () => {
@@ -741,6 +821,32 @@ describe("Array", () => {
     expect(pipe(nonEmptyStrings, Array.prependAll(iterNumbers))).type.toBe<
       [string | number, ...Array<string | number>]
     >()
+
+    // Non-empty array literal in pipe without `as const`
+    expect(pipe(numbers, Array.prependAll([0]))).type.toBe<Array.NonEmptyArray<number>>()
+    expect(pipe(iterNumbers, Array.prependAll([0]))).type.toBe<Array.NonEmptyArray<number>>()
+    expect(Array.prependAll([0])(numbers)).type.toBe<Array.NonEmptyArray<number>>()
+
+    // Literal element widening
+    expect(pipe(numbers, Array.prependAll(["a"]))).type.toBe<Array.NonEmptyArray<number | string>>()
+
+    // Fallback to generic overload
+    const cond = hole<boolean>()
+    expect(pipe(nonEmptyStrings, Array.prependAll([]))).type.toBe<Array.NonEmptyArray<string>>()
+    expect(pipe(numbers, Array.prependAll(cond ? [0] : []))).type.toBe<Array<number>>()
+
+    // Generic forwarding
+    const forwardPrependAll = <S extends Iterable<number>, T extends Iterable<string>>(self: S, that: T) =>
+      pipe(self, Array.prependAll(that))
+    expect(forwardPrependAll(numbers, strings)).type.toBe<Array<number | string>>()
+    expect(forwardPrependAll(nonEmptyNumbers, strings)).type.toBe<Array.NonEmptyArray<number | string>>()
+    expect(forwardPrependAll(numbers, nonEmptyStrings)).type.toBe<Array.NonEmptyArray<number | string>>()
+
+    // Explicit type arguments
+    expect(pipe(numbers, Array.prependAll<string>(["a"]))).type.toBe<Array.NonEmptyArray<number | string>>()
+    expect(pipe(numbers, Array.prependAll<Array<number>, Array<string>>(strings))).type.toBe<Array<number | string>>()
+    expect(pipe(numbers, Array.prependAll<Array<number>, Array.NonEmptyArray<string>>(nonEmptyStrings)))
+      .type.toBe<Array.NonEmptyArray<number | string>>()
   })
 
   it("appendAll", () => {
@@ -779,6 +885,32 @@ describe("Array", () => {
     expect(Array.appendAll(nonEmptyStrings, iterNumbers)).type.toBe<[string | number, ...Array<string | number>]>()
     expect(pipe(nonEmptyStrings, Array.appendAll(iterNumbers)))
       .type.toBe<[string | number, ...Array<string | number>]>()
+
+    // Non-empty array literal in pipe without `as const`
+    expect(pipe(numbers, Array.appendAll([0]))).type.toBe<Array.NonEmptyArray<number>>()
+    expect(pipe(iterNumbers, Array.appendAll([0]))).type.toBe<Array.NonEmptyArray<number>>()
+    expect(Array.appendAll([0])(numbers)).type.toBe<Array.NonEmptyArray<number>>()
+
+    // Literal element widening
+    expect(pipe(numbers, Array.appendAll(["a"]))).type.toBe<Array.NonEmptyArray<number | string>>()
+
+    // Fallback to generic overload
+    const cond = hole<boolean>()
+    expect(pipe(nonEmptyStrings, Array.appendAll([]))).type.toBe<Array.NonEmptyArray<string>>()
+    expect(pipe(numbers, Array.appendAll(cond ? [0] : []))).type.toBe<Array<number>>()
+
+    // Generic forwarding
+    const forwardAppendAll = <S extends Iterable<number>, T extends Iterable<string>>(self: S, that: T) =>
+      pipe(self, Array.appendAll(that))
+    expect(forwardAppendAll(numbers, strings)).type.toBe<Array<number | string>>()
+    expect(forwardAppendAll(nonEmptyNumbers, strings)).type.toBe<Array.NonEmptyArray<number | string>>()
+    expect(forwardAppendAll(numbers, nonEmptyStrings)).type.toBe<Array.NonEmptyArray<number | string>>()
+
+    // Explicit type arguments
+    expect(pipe(numbers, Array.appendAll<string>(["a"]))).type.toBe<Array.NonEmptyArray<number | string>>()
+    expect(pipe(numbers, Array.appendAll<Array<number>, Array<string>>(strings))).type.toBe<Array<number | string>>()
+    expect(pipe(numbers, Array.appendAll<Array<number>, Array.NonEmptyArray<string>>(nonEmptyStrings)))
+      .type.toBe<Array.NonEmptyArray<number | string>>()
   })
 
   it("zip", () => {
@@ -838,6 +970,31 @@ describe("Array", () => {
       .type.toBe<[string | number, ...Array<string | number>]>()
 
     expect(Array.union(nonEmptyNumbers)(nonEmptyStrings)).type.toBe<[string | number, ...Array<string | number>]>()
+
+    // Non-empty array literal in pipe without `as const`
+    expect(pipe(numbers, Array.union([0]))).type.toBe<Array.NonEmptyArray<number>>()
+    expect(Array.union([0])(numbers)).type.toBe<Array.NonEmptyArray<number>>()
+
+    // Literal element widening
+    expect(pipe(numbers, Array.union(["a"]))).type.toBe<Array.NonEmptyArray<number | string>>()
+
+    // Fallback to generic overload
+    const cond = hole<boolean>()
+    expect(pipe(nonEmptyStrings, Array.union([]))).type.toBe<Array.NonEmptyArray<string>>()
+    expect(pipe(numbers, Array.union(cond ? [0] : []))).type.toBe<Array<number>>()
+
+    // Generic forwarding
+    const forwardUnion = <S extends Iterable<number>, T extends Iterable<string>>(self: S, that: T) =>
+      pipe(self, Array.union(that))
+    expect(forwardUnion(numbers, strings)).type.toBe<Array<number | string>>()
+    expect(forwardUnion(nonEmptyNumbers, strings)).type.toBe<Array.NonEmptyArray<number | string>>()
+    expect(forwardUnion(numbers, nonEmptyStrings)).type.toBe<Array.NonEmptyArray<number | string>>()
+
+    // Explicit type arguments
+    expect(pipe(numbers, Array.union<string>(["a"]))).type.toBe<Array.NonEmptyArray<number | string>>()
+    expect(pipe(numbers, Array.union<Array<string>>(strings))).type.toBe<Array<number | string>>()
+    expect(pipe(numbers, Array.union<Array.NonEmptyArray<string>>(nonEmptyStrings)))
+      .type.toBe<Array.NonEmptyArray<number | string>>()
   })
 
   it("unionWith", () => {
@@ -916,6 +1073,103 @@ describe("Array", () => {
         })
       )
     ).type.toBe<[string | number, ...Array<string | number>]>()
+
+    // Non-empty array literal in pipe without `as const` + contextual callback typing
+    expect(
+      pipe(
+        numbers,
+        Array.unionWith([0], (a, b) => {
+          expect(a).type.toBe<number>()
+          expect(b).type.toBe<number>()
+          return a === b
+        })
+      )
+    ).type.toBe<Array.NonEmptyArray<number>>()
+
+    // Literal element widening + contextual callback typing
+    expect(
+      pipe(
+        numbers,
+        Array.unionWith(["a"], (a, b) => {
+          expect(a).type.toBe<number>()
+          expect(b).type.toBe<string>()
+          return String(a) === b
+        })
+      )
+    ).type.toBe<Array.NonEmptyArray<number | string>>()
+    expect(
+      pipe(
+        numbers,
+        Array.unionWith(["a"], (a: unknown, b: unknown) => a === b)
+      )
+    ).type.toBe<Array.NonEmptyArray<number | string>>()
+
+    // Fallback to generic overload
+    const cond = hole<boolean>()
+    expect(
+      pipe(
+        nonEmptyStrings,
+        Array.unionWith([], (a, b) => {
+          expect(a).type.toBe<string>()
+          expect(b).type.toBe<never>()
+          return a === b
+        })
+      )
+    ).type.toBe<Array.NonEmptyArray<string>>()
+    expect(
+      pipe(
+        numbers,
+        Array.unionWith(cond ? [0] : [], (a, b) => {
+          expect(a).type.toBe<number>()
+          expect(b).type.toBe<number>()
+          return a === b
+        })
+      )
+    ).type.toBe<Array<number>>()
+
+    // Generic forwarding
+    const forwardUnionWith = <S extends Iterable<number>, T extends Iterable<string>>(
+      self: S,
+      that: T,
+      isEquivalent: (self: Array.ReadonlyArray.Infer<S>, that: Array.ReadonlyArray.Infer<T>) => boolean
+    ) => pipe(self, Array.unionWith(that, isEquivalent))
+    expect(forwardUnionWith(numbers, strings, (a, b) => String(a) === b)).type.toBe<Array<number | string>>()
+    expect(forwardUnionWith(nonEmptyNumbers, strings, (a, b) => String(a) === b))
+      .type.toBe<Array.NonEmptyArray<number | string>>()
+    expect(forwardUnionWith(numbers, nonEmptyStrings, (a, b) => String(a) === b))
+      .type.toBe<Array.NonEmptyArray<number | string>>()
+
+    // Explicit type arguments
+    expect(
+      pipe(
+        numbers,
+        Array.unionWith<number, string>(["a"], (a, b) => {
+          expect(a).type.toBe<number>()
+          expect(b).type.toBe<string>()
+          return String(a) === b
+        })
+      )
+    ).type.toBe<Array.NonEmptyArray<number | string>>()
+    expect(
+      pipe(
+        numbers,
+        Array.unionWith<Array<number>, Array<string>>(strings, (a, b) => {
+          expect(a).type.toBe<number>()
+          expect(b).type.toBe<string>()
+          return String(a) === b
+        })
+      )
+    ).type.toBe<Array<number | string>>()
+    expect(
+      pipe(
+        numbers,
+        Array.unionWith<Array<number>, Array.NonEmptyArray<string>>(nonEmptyStrings, (a, b) => {
+          expect(a).type.toBe<number>()
+          expect(b).type.toBe<string>()
+          return String(a) === b
+        })
+      )
+    ).type.toBe<Array.NonEmptyArray<number | string>>()
   })
 
   it("dedupe", () => {

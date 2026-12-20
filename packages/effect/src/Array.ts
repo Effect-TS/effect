@@ -642,6 +642,7 @@ export const prepend: {
  * @since 2.0.0
  */
 export const prependAll: {
+  <B>(that: NonEmptyReadonlyArray<B>): <A>(self: Iterable<A>) => NonEmptyArray<A | B>
   <S extends Iterable<any>, T extends Iterable<any>>(
     that: T
   ): (self: S) => ReadonlyArray.OrNonEmpty<S, T, ReadonlyArray.Infer<S> | ReadonlyArray.Infer<T>>
@@ -709,6 +710,7 @@ export const append: {
  * @since 2.0.0
  */
 export const appendAll: {
+  <B>(that: NonEmptyReadonlyArray<B>): <A>(self: Iterable<A>) => NonEmptyArray<A | B>
   <S extends Iterable<any>, T extends Iterable<any>>(
     that: T
   ): (self: S) => ReadonlyArray.OrNonEmpty<S, T, ReadonlyArray.Infer<S> | ReadonlyArray.Infer<T>>
@@ -3286,6 +3288,10 @@ const hashBucketsHas = (buckets: HashBuckets, value: unknown): boolean => {
  * @since 2.0.0
  */
 export const unionWith: {
+  <A, B>(
+    that: NonEmptyReadonlyArray<B>,
+    isEquivalent: (self: NoInfer<A>, that: NoInfer<B>) => boolean
+  ): (self: Iterable<A>) => NonEmptyArray<A | B>
   <S extends Iterable<any>, T extends Iterable<any>>(
     that: T,
     isEquivalent: (self: ReadonlyArray.Infer<S>, that: ReadonlyArray.Infer<T>) => boolean
@@ -3347,6 +3353,7 @@ export const unionWith: {
  * @since 2.0.0
  */
 export const union: {
+  <B>(that: NonEmptyReadonlyArray<B>): <A>(self: Iterable<A>) => NonEmptyArray<A | B>
   <T extends Iterable<any>>(
     that: T
   ): <S extends Iterable<any>>(
@@ -3667,7 +3674,7 @@ export declare namespace ReadonlyArray {
     S extends Iterable<any>,
     T extends Iterable<any>,
     A
-  > = S extends NonEmptyReadonlyArray<any> ? T extends NonEmptyReadonlyArray<any> ? NonEmptyArray<A>
+  > = [S] extends [NonEmptyReadonlyArray<any>] ? [T] extends [NonEmptyReadonlyArray<any>] ? NonEmptyArray<A>
     : Array<A>
     : Array<A>
 
@@ -3754,6 +3761,9 @@ export const map: {
  * @since 2.0.0
  */
 export const flatMap: {
+  <S extends ReadonlyArray<any>, B>(
+    f: (a: ReadonlyArray.Infer<S>, i: number) => NonEmptyReadonlyArray<B>
+  ): (self: S) => ReadonlyArray.With<S, B>
   <S extends ReadonlyArray<any>, T extends ReadonlyArray<any>>(
     f: (a: ReadonlyArray.Infer<S>, i: number) => T
   ): (self: S) => ReadonlyArray.AndNonEmpty<S, T, ReadonlyArray.Infer<T>>
