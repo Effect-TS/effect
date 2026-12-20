@@ -772,9 +772,9 @@ describe("McpClient", () => {
         assert.isTrue(yield* Deferred.isDone(exit))
       }))
 
-    it.effect("should assemble fragmented stdio responses across shared chunks", () =>
+    it.effect("should assemble fragmented stdio responses and enforce maxMessageBytes", () =>
       Effect.gen(function*() {
-        const server = yield* connectStdio(McpProtocol.v2025_11_25)
+        const server = yield* connectStdio(McpProtocol.v2025_11_25, { maxMessageBytes: 1024 })
         const listings = yield* server.client.listTools().pipe(
           Effect.replicateEffect(2, { concurrency: 2 }),
           Effect.forkChild
@@ -790,16 +790,12 @@ describe("McpClient", () => {
         yield* server.write(a.slice(-1) + "\n\n" + b.slice(0, 1))
         yield* server.write(b.slice(1) + "\n")
         assert.deepStrictEqual(yield* Fiber.join(listings), [[], []])
-      }))
 
-    it.effect("should enforce maxMessageBytes across unfinished stdio chunks", () =>
-      Effect.gen(function*() {
-        const server = yield* connectStdio(McpProtocol.v2025_11_25, { maxMessageBytes: 1024 })
-        const call = yield* server.client.callTool({ tool: slowTool }).pipe(Effect.flip, Effect.forkChild)
+        const overflow = yield* server.client.listTools().pipe(Effect.flip, Effect.forkChild)
         yield* server.receive
         yield* server.write("{" + " ".repeat(600))
         yield* server.write(" ".repeat(600))
-        assert.strictEqual((yield* Fiber.join(call)).reason._tag, "LimitError")
+        assert.strictEqual((yield* Fiber.join(overflow)).reason._tag, "LimitError")
       }))
 
     // Handshake and discovery are bounded by default; server work is bounded only on request.
