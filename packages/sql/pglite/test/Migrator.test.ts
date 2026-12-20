@@ -101,8 +101,11 @@ describe("Migrator.make", () => {
         assert.isFalse(executed)
         assert(result._tag === "Failure")
         assert(result.failure._tag === "MigrationError")
-        assert.include(result.failure.message, "2")
-        assert.include(result.failure.message, "add_email")
+        assert.strictEqual(result.failure.kind, "BadState")
+        assert.include(
+          result.failure.message,
+          `"2_add_email" has not been applied, but its id is lower than the latest applied migration "3_add_preferences"`
+        )
       }))
 
     it.effect("reports both names when an applied migration ID is reused", () =>
@@ -114,8 +117,8 @@ describe("Migrator.make", () => {
         const error = yield* Effect.flip(PgliteMigrator.run({ loader, table }))
 
         assert(error._tag === "MigrationError")
-        assert.include(error.message, "add_email")
-        assert.include(error.message, "add_preferences")
+        assert.strictEqual(error.kind, "BadState")
+        assert.include(error.message, `"2_add_email" was applied, but id 2 is now loaded as "2_add_preferences"`)
       }))
 
     it.effect("allows numbering gaps and applied migrations missing from the loader", () =>
