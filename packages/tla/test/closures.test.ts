@@ -30,15 +30,16 @@ describe("closure-preserving proof translation", () => {
     const proof = compileProofSpec({
       source: `
         let value = 0
+        let offset = 1
         export function step() {
-          const count = (n: number): number => n === 0 ? 0 : count(n - 1) + 1
+          const count = (n: number): number => n === 0 ? offset : count(n - 1) + 1
           value = count(3)
         }
       `,
       fileName: "local-recursive.ts"
     }).source
     expect(proof).toContain("RECURSIVE count(_)")
-    expect(proof).toContain("count(n) == IF n = 0 THEN 0 ELSE count(n - 1) + 1")
+    expect(proof).toContain("count(n) == IF n = 0 THEN offset ELSE count(n - 1) + 1")
     expect(proof).toContain("value' = count(3)")
   })
 
