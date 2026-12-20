@@ -11,7 +11,8 @@
  * the Node.js event loop because `node:sqlite` is synchronous. Database backup,
  * extension loading, and streaming queries are supported; `updateValues` is
  * not. Streams read rows synchronously in chunks and hold the connection and
- * SQLite's read lock until they end.
+ * SQLite's read lock until they end. On Deno, whose `node:sqlite` iterator
+ * hides row errors, streams read all rows up front instead.
  *
  * @stability unstable
  * @since 4.0.0
@@ -291,6 +292,18 @@ export const make = (
         params: ReadonlyArray<unknown>
       ) => Effect.flatMap(prepare(sql), (statement) => runStatementValuesUnprepared(statement, params))
 
+      // Deno's `iterate` ends silently when reading a row fails. Check once
+      // with an overflowing query and fall back to `all` if the error is hidden.
+      let iterateReportsErrors: boolean | undefined
+      const checkIterateReportsErrors = () => {
+        try {
+          db.prepare("SELECT abs(-9223372036854775807 - 1)").iterate().next()
+          return false
+        } catch {
+          return true
+        }
+      }
+
       return identity<SqliteConnection>({
         isTransaction: () => db.isTransaction,
         execute(sql, params, transformRows) {
@@ -317,9 +330,12 @@ export const make = (
             return Effect.acquireRelease(
               // A dedicated statement keeps queries on the cached statement from
               // resetting this iterator.
-              Effect.map(prepare(sql), (statement) => {
+              Effect.map(prepare(sql), (statement): IterableIterator<unknown> => {
                 statement.setReadBigInts(useSafeIntegers)
-                return statement.iterate(...(params as Array<any>))
+                iterateReportsErrors ??= checkIterateReportsErrors()
+                return iterateReportsErrors
+                  ? statement.iterate(...(params as Array<any>))
+                  : statement.all(...(params as Array<any>))[Symbol.iterator]()
               }),
               // Ending the iterator resets the statement, releasing SQLite's read
               // lock. Ignore failures from an already closed database so they
