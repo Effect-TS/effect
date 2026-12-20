@@ -772,6 +772,28 @@ describe("McpClient", () => {
         assert.isTrue(yield* Deferred.isDone(exit))
       }))
 
+    it.effect("should assemble fragmented stdio responses across shared chunks", () =>
+      Effect.gen(function*() {
+        const server = yield* connectStdio(McpProtocol.v2025_11_25)
+        const first = yield* server.client.callTool({ tool: slowTool }).pipe(Effect.forkChild)
+        const a = yield* server.receive
+        assert(isRequest(a))
+        const second = yield* server.client.callTool({ tool: slowTool }).pipe(Effect.forkChild)
+        const b = yield* server.receive
+        assert(isRequest(b))
+
+        const result = (id: McpSchema.RequestId, text: string) =>
+          JSON.stringify({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text }] } })
+        const left = result(a.id, "first")
+        const right = result(b.id, "second")
+        yield* server.write(left.slice(0, 12))
+        yield* server.write(left.slice(12, 24))
+        yield* server.write(left.slice(24) + "\n\n" + right.slice(0, 8))
+        yield* server.write(right.slice(8) + "\n")
+        assert.deepStrictEqual((yield* Fiber.join(first)).content, [{ type: "text", text: "first" }])
+        assert.deepStrictEqual((yield* Fiber.join(second)).content, [{ type: "text", text: "second" }])
+      }))
+
     // Handshake and discovery are bounded by default; server work is bounded only on request.
     it.effect("should apply the default deadline to discovery", () =>
       Effect.gen(function*() {
@@ -959,7 +981,8 @@ const connectStdio = Effect.fnUntraced(function*(protocol: McpProtocol.ProtocolA
   const receive = Queue.take(writes).pipe(
     Effect.map((bytes) => JSON.parse(new TextDecoder().decode(bytes)) as McpSchema.JsonRpcMessage)
   )
-  const send = (message: unknown) => Queue.offer(output, new TextEncoder().encode(JSON.stringify(message) + "\n"))
+  const write = (chunk: string) => Queue.offer(output, new TextEncoder().encode(chunk))
+  const send = (message: unknown) => write(JSON.stringify(message) + "\n")
 
   const building = yield* Layer.build(
     McpClient.layerStdio({ ...clientInfo, command: ChildProcess.make("test-mcp-server"), protocol }).pipe(
@@ -975,7 +998,7 @@ const connectStdio = Effect.fnUntraced(function*(protocol: McpProtocol.ProtocolA
   const client = Context.get(yield* Fiber.join(building), McpClient.McpClient)
   if (legacy) assert.deepStrictEqual(yield* receive, { jsonrpc: "2.0", method: "notifications/initialized" })
 
-  return { client, receive, send, exit }
+  return { client, receive, send, write, exit }
 })
 
 // Connects `McpClient.stdio` to an in-memory `McpServer.layerStdio`.
