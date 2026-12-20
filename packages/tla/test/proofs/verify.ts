@@ -1,5 +1,5 @@
-import { readFileSync } from "node:fs"
 import { check, compile } from "#tla"
+import { readFileSync } from "node:fs"
 import { allFiles, files } from "./sources.ts"
 
 const proofs = {

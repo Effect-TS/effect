@@ -1,17 +1,42 @@
-# Bounded verification with TLA-ts
+# Verification with TLA-ts
 
-This private workspace runs manual checks against the checkout. Run the runtime suite independently, print one driver's result and counterexamples, or run all proofs including the separate coordinator check. Vitest loads the workspace sources once for the suite.
+This private workspace runs manual theorem proofs and bounded model checks against the checkout. The last command runs both, including the coordinator check. The proof suite is excluded from ordinary test runs.
 
 ```sh
+nix develop -c pnpm --filter @effect/tla test:loops
 nix develop -c pnpm --filter @effect/tla test:runtime
-nix develop -c pnpm --filter @effect/tla exec node test/proofs/verify.ts stack
+nix develop -c pnpm --filter @effect/tla exec tsx test/proofs/verify.ts stack
 nix develop -c pnpm --filter @effect/tla verify:all
 nix develop -c pnpm --filter @effect/tla test:proofs
 ```
 
-## Fiber runtime
+## Local source
 
-The [checker](test/proofs/verify.ts) compiles each driver with the unmodified Effect sources through upstream TLA-ts. Each driver specifies a finite input domain, enabled actions and safety properties. The checker requires a drained state queue, the declared invariants, the expected number of start transitions and the expected number of outgoing action labels per state. A counterexample fails the test. The report keeps the first trace for each violated invariant.
+[Vendor](vendor) contains the library source and ECMAScript runtime from [TLA-ts](https://github.com/aidenybai/tla-ts/tree/2a41235b823717ba6a3884cfba96d627ec98bf3a/packages/tla-ts), with the [upstream license](vendor/LICENSE). The private package import `#tla` resolves to the local TypeScript entry point. Vitest and tsx load it directly. The workspace type checker uses the vendor project's compiler settings. Lint and formatting skip the upstream tree to keep local changes reviewable.
+
+## Inductive loop proofs
+
+[The loop tests](test/loops.test.ts) parse the checkout and embed each selected loop verbatim into a small verification harness. TLA-ts translates the harness to logical obligations. The tests require both loop obligations, no omitted or missing proofs, and a proved or trivial verdict for every obligation.
+
+- The `Array.dropWhile` loop scans an arbitrary finite sequence of boolean predicate outcomes. The index stays within bounds, every skipped position is true, and the loop stops at the first false position or the end. This assumes a total, pure predicate and a stable input. It does not verify the iterable conversion or final slice.
+- The `prettyLoggerTty` message loop scans an arbitrary finite sequence of integer messages starting at zero. The verification models redaction as identity and logging as a synchronous nonthrowing observer. It checks call order, values and count. It does not cover preparing the first line, an initial offset of one or console behavior.
+
+The fork adds an opt-in `loops` option to `prove`. The keys name exported actions and the values name pure zero-argument functions in the harness.
+
+```ts
+const result = await prove({
+  ...spec,
+  loops: { scan: { decreases: "remaining", ensures: "post" } }
+})
+```
+
+The proof translator exposes a continuing iteration as a guarded action. The exported invariant must hold initially and after every iteration. The checker separately proves that the measure stays in the natural numbers and strictly decreases on each such step, and that leaving the loop implies the postcondition. This establishes termination for an uninterrupted invocation assuming its body terminates. It does not guarantee scheduling or termination under interference. The model checker still runs the original loop.
+
+This feature accepts a parameterless action consisting of one `while` or guarded `for` without an initializer. The body may start with `if (condition) break`. The increment runs after the body on each continuing iteration. Other control transfers, nested loops and unsupported TypeScript constructs produce translation errors. The proof uses TLA-ts integer and sequence semantics. It does not cover JavaScript number overflow, arbitrary callbacks or module imports.
+
+## Bounded fiber runtime checks
+
+The [checker](test/proofs/verify.ts) compiles each driver with the unmodified Effect sources through the local TLA-ts compiler. Each driver specifies a finite input domain, enabled actions and safety properties. The checker requires a drained state queue, the declared invariants, the expected number of start transitions and the expected number of outgoing action labels per state. A counterexample fails the test. The report keeps the first trace for each violated invariant.
 
 ### Domains
 
