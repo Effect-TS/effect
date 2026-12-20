@@ -12,6 +12,7 @@ import { holdExits, popovers, resizeObservers, retarget, tick } from "./utils/do
 // The first post is a loading toast; Complete turns it into a timed success.
 const PosterMessage = UiSchema.TaggedEnum({
   ClickedPost: {},
+  ClickedPin: {},
   ClickedDrop: {},
   CompletedUpload: {}
 })
@@ -34,6 +35,11 @@ const Poster = Html.component({
             type: $.model === 0 ? "loading" : "success"
           }
         }),
+      ClickedPin: ($) =>
+        $.send(ToastProvider, {
+          _tag: "RequestedAdd",
+          toast: { id: "pinned", title: "Update", timeout: 0, dismissible: false }
+        }),
       CompletedUpload: ($) =>
         $.send(ToastProvider, {
           _tag: "RequestedUpdate",
@@ -46,6 +52,8 @@ const Poster = Html.component({
       h.div(
         h.button.attr("id", "post").on("click", PosterMessage.ClickedPost())
           .children("Post"),
+        h.button.attr("id", "pin").on("click", PosterMessage.ClickedPin())
+          .children("Pin"),
         h.button.attr("id", "complete").on(
           "click",
           PosterMessage.CompletedUpload()
@@ -819,6 +827,21 @@ describe("ToastProvider", { concurrent: false }, () => {
       release(t2, 55)
       yield* tick
       assert.strictEqual(dismissed(), "t2")
+    }))
+
+  it.effect("a toast with dismissible: false ignores Escape and swipes and keeps the page's pan", () =>
+    Effect.gen(function*() {
+      const { byId } = yield* mountPage(200, { swipeDirections: ["right"] })
+      byId("pin")!.click()
+      yield* tick
+      const pinned = byId("pinned")!
+      assert.strictEqual(pinned.style.getPropertyValue("touch-action"), "")
+      press(pinned, "Escape")
+      drag(pinned, 200, 4)
+      release(pinned, 200)
+      yield* tick
+      assert.isNull(pinned.getAttribute("data-ending-style"))
+      assert.strictEqual(pinned.style.getPropertyValue("--toast-swipe-movement-x"), "")
     }))
 
   it.effect("swipeDistance and swipeVelocity override the dismissal thresholds", () =>
