@@ -3387,7 +3387,7 @@ export const createDefinitionFacts = (
         const outgoing = extraEdges.get(definitionCount + extraIndex);
         if (outgoing !== undefined) {
           for (let index = 0; index < outgoing.length; index++) {
-            const target = outgoing[index];
+            const target: number = outgoing[index]!;
             if (target >= definitionCount) {
               const nextExtra = target - definitionCount;
               if (seenExtra[nextExtra] === 0) {

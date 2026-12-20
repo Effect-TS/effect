@@ -34,6 +34,7 @@
     "packages/platform/node/",
     "packages/platform/node-shared/",
     "packages/tools/",
-    "packages/sql"
+    "packages/sql",
+    "packages/tla/"
   ]
 }

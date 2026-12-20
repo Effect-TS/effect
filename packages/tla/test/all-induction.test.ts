@@ -19,8 +19,10 @@ it("checks the checkout and emits source-bound obligations", { timeout: 180_000 
   expect(report.checked).toBeGreaterThan(0)
   expect(report.count).toBeGreaterThan(0)
   for (const batch of report.batches) expect(batch).toContain(report.revision)
-  const [first] = report.models()
-  parseModule(first.source)
+  const models = [...report.models()]
+  expect(models.length).toBeGreaterThan(1)
+  for (const { source } of models) parseModule(source)
+  const [first] = models
   expect(first.source).toContain("\"closure\"")
   expect(first.source).toContain("\"store\"")
   expect(first.source).toContain("\"notify\"")
