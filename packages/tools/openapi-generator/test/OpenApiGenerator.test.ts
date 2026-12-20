@@ -4563,6 +4563,13 @@ export const withoutLocale = client.getGreeting({ params: {} })
             requestBody: { content: { "image/*": {} } },
             responses: { 204: { description: "No content" } }
           }
+        },
+        "/convert": {
+          post: {
+            operationId: "convert",
+            requestBody: { content: { "application/octet-stream": {} } },
+            responses: { 200: { description: "OK", content: { "application/octet-stream": {} } } }
+          }
         }
       },
       components: { schemas: {}, securitySchemes: {} },
@@ -4585,6 +4592,8 @@ client.putImage({ payload: bytes, contentType: "image/png" })
 client.putImage({ payload: bytes })
 // @ts-expect-error Wildcard range only accepts matching media types.
 client.putImage({ payload: bytes, contentType: "application/pdf" })
+client.convertStream()
+client.convertStream({ payload: bytes })
 `
     })
 

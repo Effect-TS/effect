@@ -161,7 +161,7 @@ const renderClient = (
         ? undefined
         : fallback === undefined
         ? `readonly contentType: ${type}`
-        : `\n/** Defaults to \`${fallback}\`. */ readonly contentType?: ${type} | undefined`
+        : `readonly contentType?: ${type} | undefined`
       if (isPayloadRequired(operation)) {
         fields.push("readonly payload: Uint8Array")
         if (contentType !== undefined) fields.push(contentType)
@@ -175,9 +175,9 @@ const renderClient = (
     }
     fields.push(...extraFields)
     if (variants === undefined) {
-      return fields.length === 0 ? undefined : `{ ${joinFields(fields)} }`
+      return fields.length === 0 ? undefined : `{ ${fields.join("; ")} }`
     }
-    return fields.length === 0 ? `(${variants})` : `{ ${joinFields(fields)} } & (${variants})`
+    return fields.length === 0 ? `(${variants})` : `{ ${fields.join("; ")} } & (${variants})`
   }
 
   const optionsArgument = (operation: ParsedOperation): Array<string> => {
@@ -185,7 +185,12 @@ const renderClient = (
     if (type === undefined) {
       return []
     }
-    return [hasRequiredOptions(operation) ? `options: ${type}` : `options?: ${type} | undefined`]
+    if (hasRequiredOptions(operation)) {
+      return [`options: ${type}`]
+    }
+    // Without params the options only hold an optional binary payload, so
+    // calls without arguments keep compiling.
+    return [operation.params ? `options: ${type} | undefined` : `options?: ${type} | undefined`]
   }
 
   const bodyToPipeline = (operation: ParsedOperation): Array<string> => {
@@ -1096,11 +1101,6 @@ const resolveParamsAccessor = (operation: ParsedOperation, rootKey: string, para
 
   return `${rootKey}.${paramsKey}`
 }
-
-// Fields that start with a JSDoc comment begin on their own line, so editors
-// show the comment as the property's documentation.
-const joinFields = (fields: ReadonlyArray<string>): string =>
-  fields.map((field, i) => i === 0 ? field : field.startsWith("\n") ? `;${field}` : `; ${field}`).join("")
 
 const binaryContentTypes = (operation: ParsedOperation): ReadonlyArray<string> =>
   operation.payloadBinaryContentTypes ?? []
