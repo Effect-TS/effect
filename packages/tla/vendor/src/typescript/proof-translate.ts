@@ -365,6 +365,10 @@ export const createTranslator = (module: ProofModule) => {
   const helpers = new Set<string>();
   const compiled = new Map<ts.Symbol, Operator>();
   const compiling = new Set<ts.Symbol>();
+  const recursive = new Set<ts.Symbol>();
+  const localCompiled = new Map<FunctionNode, Operator>();
+  const localCompiling = new Set<FunctionNode>();
+  const localRecursive = new Set<FunctionNode>();
   const inlining: FunctionNode[] = [];
   const variableSymbols = new Map(module.variables.map((variable) => [variable.symbol, variable]));
   const stateValues: ReadonlyMap<ts.Symbol, Value> = new Map(
@@ -542,26 +546,59 @@ export const createTranslator = (module: ProofModule) => {
   const defineOperator = (proofFunction: ProofFunction, target = definitions): Operator => {
     const known = compiled.get(proofFunction.symbol);
     if (known !== undefined) return known;
-    if (compiling.has(proofFunction.symbol)) {
-      throw new TlaTypeScriptError(
-        `tla-ts can't prove ${proofFunction.name}: it calls itself`,
-        proofFunction.node,
-      );
-    }
-    compiling.add(proofFunction.symbol);
     const names = createFunctionNames();
     const parameters = getParameters(proofFunction.node, names);
-    const scope = createFunctionScope(parameters, names);
-    const body = formatLets(scope.lets, translateBody(proofFunction.node, scope, 2).text, 2);
-    compiling.delete(proofFunction.symbol);
     const operator = {
       name: proofFunction.name,
       parameters: parameters.map((parameter) => parameter[1]),
     };
+    // Publish the signature before translating the body. A recursive call can
+    // then refer to the operator without expanding the call indefinitely.
     compiled.set(proofFunction.symbol, operator);
+    if (compiling.has(proofFunction.symbol)) {
+      recursive.add(proofFunction.symbol);
+      return operator;
+    }
+    compiling.add(proofFunction.symbol);
+    const scope = createFunctionScope(parameters, names);
+    const body = formatLets(scope.lets, translateBody(proofFunction.node, scope, 2).text, 2);
+    compiling.delete(proofFunction.symbol);
     target.push({
       name: proofFunction.name,
-      text: joinDefinition(getSignature(proofFunction.name, parameters), body),
+      text:
+        (recursive.has(proofFunction.symbol)
+          ? `RECURSIVE ${proofFunction.name}(${parameters.map(() => "_").join(", ")})\n`
+          : "") + joinDefinition(getSignature(proofFunction.name, parameters), body),
+    });
+    return operator;
+  };
+
+  const defineLocalOperator = (node: FunctionNode, scope: Scope): Operator => {
+    const known = localCompiled.get(node);
+    if (known !== undefined) return known;
+    const names = createFunctionNames();
+    const parameters = getParameters(node, names);
+    const operator = {
+      name: names.getFresh(getFunctionName(node)),
+      parameters: parameters.map((parameter) => parameter[1]),
+    };
+    localCompiled.set(node, operator);
+    if (localCompiling.has(node)) {
+      localRecursive.add(node);
+      return operator;
+    }
+    localCompiling.add(node);
+    const values = new Map(scope.environment.values);
+    for (const [symbol, parameter] of parameters) values.set(symbol, simple(parameter.name));
+    const localScope = createScope(values, names, [], scope.localFunctions);
+    const body = formatLets(localScope.lets, translateBody(node, localScope, 2).text, 2);
+    localCompiling.delete(node);
+    definitions.push({
+      name: operator.name,
+      text:
+        (localRecursive.has(node)
+          ? `RECURSIVE ${operator.name}(${parameters.map(() => "_").join(", ")})\n`
+          : "") + joinDefinition(getSignature(operator.name, parameters), body),
     });
     return operator;
   };
@@ -835,6 +872,15 @@ export const createTranslator = (module: ProofModule) => {
     }
     const callee = getCalledFunction(node, scope);
     if (callee === undefined) return translateMethodCall(node, scope);
+    const local = ts.isIdentifier(node.expression)
+      ? scope.localFunctions.get(getSymbol(node.expression)!)
+      : undefined;
+    if (local === callee) {
+      const operator = defineLocalOperator(callee, scope);
+      if (localCompiling.has(callee)) localRecursive.add(callee);
+      const args = translateArguments(node.arguments, scope);
+      return args.length === 0 ? simple(operator.name) : getApplication(operator.name, args);
+    }
     if ("node" in callee === false) {
       const body = callee.body;
       const expression = body !== undefined && ts.isBlock(body) && body.statements.length === 1 && ts.isReturnStatement(body.statements[0])
@@ -858,6 +904,7 @@ export const createTranslator = (module: ProofModule) => {
         node,
       );
     }
+    if (compiling.has(callee.symbol)) recursive.add(callee.symbol);
     const operator = defineOperator(callee).name;
     const args = translateArguments(node.arguments, scope);
     return args.length === 0 ? simple(operator) : getApplication(operator, args);
