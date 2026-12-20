@@ -25,11 +25,9 @@ const makeClients = Effect.gen(function*() {
   }
 }).pipe(Effect.provide([NodeFileSystem.layer, Reactivity.layer]))
 
-const createTableLargerThanOneStreamChunk = (sql: SqliteClient.SqliteClient) =>
-  Effect.andThen(
-    sql`CREATE TABLE test (id INTEGER PRIMARY KEY)`,
-    sql`INSERT INTO test (id) SELECT value FROM (WITH RECURSIVE n(value) AS (SELECT 1 UNION ALL SELECT value + 1 FROM n WHERE value < 300) SELECT value FROM n)`
-  )
+// More rows than one stream chunk, so streams stay open after their first pull.
+const createStreamRows = (sql: SqliteClient.SqliteClient) =>
+  sql`CREATE TABLE test AS WITH RECURSIVE n(id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM n WHERE id < 300) SELECT id FROM n`
 
 const makeLockedDatabase = Effect.gen(function*() {
   const fs = yield* FileSystem.FileSystem
@@ -165,7 +163,7 @@ describe("Client", { concurrent: false }, () => {
       ])
     }))
 
-  it.effect("streams rows", () =>
+  it.effect("streams transformed rows", () =>
     Effect.gen(function*() {
       const sql = yield* SqliteClient.make({
         filename: ":memory:",
@@ -178,21 +176,17 @@ describe("Client", { concurrent: false }, () => {
       assert.deepStrictEqual(rows, [{ id: 2, firstName: "b" }, { id: 3, firstName: "c" }])
     }))
 
-  it.effect("fails a stream with a SqlError", () =>
+  it.effect("fails a stream with a SqlError when reading a row fails", () =>
     Effect.gen(function*() {
       const sql = yield* makeClient
-      yield* sql`CREATE TABLE test (id INTEGER PRIMARY KEY)`
-      yield* sql`INSERT INTO test (id) VALUES (1), (2), (3)`
-      const overflowOnThirdRow =
-        sql`SELECT CASE WHEN id = 3 THEN abs(-9223372036854775807 - 1) ELSE id END AS id FROM test`
-      const error = yield* Effect.flip(overflowOnThirdRow.stream.pipe(Stream.runCollect))
-      assert.strictEqual(error._tag, "SqlError")
+      const error = yield* sql`SELECT abs(-9223372036854775807 - 1)`.stream.pipe(Stream.runCollect, Effect.flip)
+      assert.instanceOf(error, SqlError)
     }))
 
   it.effect("runs the same query while a stream is open", () =>
     Effect.gen(function*() {
       const sql = yield* makeClient
-      yield* createTableLargerThanOneStreamChunk(sql)
+      yield* createStreamRows(sql)
       const select = sql`SELECT id FROM test`
 
       const rows = yield* select.stream.pipe(
@@ -206,11 +200,10 @@ describe("Client", { concurrent: false }, () => {
   it.effect("releases the read lock when a stream stops early", () =>
     Effect.gen(function*() {
       const fs = yield* FileSystem.FileSystem
-      const dir = yield* fs.makeTempDirectoryScoped()
-      const filename = dir + "/test.db"
+      const filename = (yield* fs.makeTempDirectoryScoped()) + "/test.db"
       const client = yield* SqliteClient.make({ filename, disableWAL: true })
       const contender = yield* SqliteClient.make({ filename, disableWAL: true, busyTimeout: 0 })
-      yield* createTableLargerThanOneStreamChunk(client)
+      yield* createStreamRows(client)
 
       const rows = yield* client`SELECT id FROM test`.stream.pipe(Stream.take(1), Stream.runCollect)
       assert.deepStrictEqual(rows, [{ id: 1 }])
