@@ -196,7 +196,8 @@ const signalProcessGroup = (child: SpawnedProcess, signal: NodeJS.Signals | 0): 
   try {
     globalThis.process.kill(-child.pid!, signal)
   } catch (error) {
-    if (exited && isMissing(error)) {
+    // The proxy can reap the leader before its exit reaches us.
+    if (isMissing(error)) {
       retiredGroups.add(child)
     }
     throw error
@@ -699,7 +700,7 @@ const makeWith = Effect.fnUntraced(function*(
   ) =>
     Effect.try({
       try: () => {
-        if (!childProcess.kill(signal as NodeJS.Signals)) {
+        if (retiredGroups.has(childProcess) || !childProcess.kill(signal as NodeJS.Signals)) {
           throw new globalThis.Error("Failed to kill child process")
         }
       },

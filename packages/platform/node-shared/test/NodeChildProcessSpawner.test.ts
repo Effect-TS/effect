@@ -640,6 +640,37 @@ describe.skipIf(process.platform === "win32")("detached exit cleanup", { concurr
       }).pipe(Effect.scoped, Effect.provide(services)))
   }
 
+  it.live("leaves a missing group and its leader alone before the proxy reports exit", () =>
+    Effect.gen(function*() {
+      const exited = yield* Deferred.make<() => void>()
+      const onExit = ProxiedProcess.prototype.onExit
+      const delay = vi.spyOn(ProxiedProcess.prototype, "onExit").mockImplementationOnce(
+        function(this: ProxiedProcess, code, signal) {
+          Deferred.doneUnsafe(exited, Exit.succeed(() => onExit.call(this, code, signal)))
+        }
+      )
+      yield* Effect.addFinalizer(() => Effect.sync(() => delay.mockRestore()))
+
+      const nativeKill = process.kill.bind(process)
+      const kill = vi.spyOn(process, "kill")
+      yield* Effect.addFinalizer(() => Effect.sync(() => kill.mockRestore()))
+      const pid = yield* Effect.scoped(Effect.gen(function*() {
+        const handle = yield* ChildProcess.make(process.execPath, ["-e", "process.exit(1)"])
+        const reportExit = yield* Deferred.await(exited)
+        kill.mockImplementation((target, signal) => {
+          if (Math.abs(target) === handle.pid) {
+            throw Object.assign(new Error("kill"), { code: "ESRCH" })
+          }
+          return nativeKill(target, signal)
+        })
+        yield* Effect.ignore(handle.kill())
+        reportExit()
+        assert.strictEqual(yield* handle.exitCode, 1)
+        return handle.pid
+      }))
+      assert.deepStrictEqual(kill.mock.calls.filter(([target]) => Math.abs(target) === pid), [[-pid, "SIGTERM"]])
+    }).pipe(Effect.scoped, Effect.provide(ProxyServices)))
+
   it.live("stops targeting a surviving group once the leader's PID is reused", () =>
     Effect.gen(function*() {
       const group = yield* stubZombieProcessGroup()
