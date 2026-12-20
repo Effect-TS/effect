@@ -15,6 +15,7 @@ import {
   type FunctionNode,
   type Operator,
   type ProofConstant,
+  type ProofContract,
   type ProofFunction,
   type ProofModule,
   type StateVariable,
@@ -99,6 +100,7 @@ const readProofModule = (sourceFile: ts.SourceFile, checker: ts.TypeChecker): Pr
   const names = createNames(PROOF_NAMES);
   const variables: StateVariable[] = [];
   const constants = new Map<ts.Symbol, ProofConstant>();
+  const contracts = new Map<ts.Symbol, ProofContract>();
   const declared: { symbol: ts.Symbol; name: string; node: FunctionNode; isExported: boolean }[] =
     [];
   const addFunction = (name: ts.Identifier, node: FunctionNode, isExported: boolean) => {
@@ -110,9 +112,30 @@ const readProofModule = (sourceFile: ts.SourceFile, checker: ts.TypeChecker): Pr
     }
     declared.push({ symbol: getSymbol(name), name: names.getFresh(name.text), node, isExported });
   };
+  const addContract = (statement: ts.FunctionDeclaration) => {
+    if (statement.name === undefined || !hasModifier(statement, Kind.DeclareKeyword)) return false;
+    const tag = ts.getJSDocTags(statement).find((tag) => tag.tagName.text === "tla");
+    const comment = typeof tag?.comment === "string" ? tag.comment.trim() : undefined;
+    if (comment === undefined || !/^[_A-Za-z][_A-Za-z0-9]*\s*(?:\([^)]*\))?\s*==/.test(comment)) {
+      throw new TlaTypeScriptError(
+        `tla-ts requires a @tla TLA+ definition on declared dependency ${statement.name.text}`,
+        statement,
+      );
+    }
+    const name = comment.slice(0, comment.indexOf("==")).trim().replace(/\(.*$/, "");
+    contracts.set(getSymbol(statement.name), {
+      symbol: getSymbol(statement.name),
+      name,
+      node: statement,
+      definition: comment,
+      isWriting: false,
+    });
+    return true;
+  };
   for (const statement of sourceFile.statements) {
     if (ts.isInterfaceDeclaration(statement) || ts.isTypeAliasDeclaration(statement)) continue;
     if (ts.isFunctionDeclaration(statement)) {
+      if (addContract(statement)) continue;
       if (statement.name === undefined || statement.body === undefined) {
         throw new TlaTypeScriptError(
           "tla-ts can't prove a function without a name and a body",
@@ -222,10 +245,12 @@ const readProofModule = (sourceFile: ts.SourceFile, checker: ts.TypeChecker): Pr
         { ...entry, isWriting: writes.get(entry.symbol) === true },
       ]),
     ),
+    contracts,
     takenNames: new Set([
       ...variables.map((variable) => variable.name),
       ...[...constants.values()].map((constant) => constant.name),
       ...declared.map((entry) => entry.name),
+      ...[...contracts.values()].map((contract) => contract.name),
     ]),
   };
 };

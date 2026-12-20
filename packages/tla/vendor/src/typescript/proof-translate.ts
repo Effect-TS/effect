@@ -38,11 +38,22 @@ export interface ProofFunction {
   isWriting: boolean;
 }
 
+/** A dependency supplied by the proof harness rather than implemented here.
+ * The definition is written as TLA+ and is emitted verbatim. */
+export interface ProofContract {
+  symbol: ts.Symbol;
+  name: string;
+  node: ts.FunctionDeclaration;
+  definition: string;
+  isWriting: false;
+}
+
 export interface ProofModule {
   checker: ts.TypeChecker;
   variables: readonly StateVariable[];
   constants: ReadonlyMap<ts.Symbol, ProofConstant>;
   functions: ReadonlyMap<ts.Symbol, ProofFunction>;
+  contracts: ReadonlyMap<ts.Symbol, ProofContract>;
   /** The names the module defines at its top level, which a parameter or a bound name avoids. */
   takenNames: ReadonlySet<string>;
 }
@@ -396,6 +407,12 @@ export const createTranslator = (module: ProofModule) => {
 
   const createFunctionNames = () => createNames(new Set([...PROOF_NAMES, ...module.takenNames]));
 
+  // Contracts are deliberately emitted without translation. Their TLA+
+  // definitions are the explicit assumptions at the dependency boundary.
+  for (const contract of module.contracts.values()) {
+    definitions.push({ name: contract.name, text: contract.definition });
+  }
+
   const createScope = (values: Map<ts.Symbol, Value>, names: Names, lets: Binding[]): Scope => ({
     environment: { values, returned: undefined },
     names,
@@ -575,6 +592,7 @@ export const createTranslator = (module: ProofModule) => {
         node,
       );
     }
+    if (symbol !== undefined && module.contracts.has(symbol)) return simple(module.contracts.get(symbol)!.name);
     if (symbol !== undefined && variableSymbols.has(symbol)) {
       throw new TlaTypeScriptError(
         `tla-ts can't prove a constant that reads the state variable ${node.text}`,
@@ -806,13 +824,20 @@ export const createTranslator = (module: ProofModule) => {
   const getCalledFunction = (node: ts.CallExpression) => {
     const symbol = ts.isIdentifier(node.expression) ? getSymbol(node.expression) : undefined;
     const callee = symbol === undefined ? undefined : module.functions.get(symbol);
+    const contract = symbol === undefined ? undefined : module.contracts.get(symbol);
+    if (contract !== undefined && node.arguments.length !== contract.node.parameters.length) {
+      throw new TlaTypeScriptError(
+        `tla-ts can't prove a call of ${contract.name} with ${countArguments(node.arguments.length)}: it takes ${contract.node.parameters.length}`,
+        node,
+      );
+    }
     if (callee !== undefined && node.arguments.length !== callee.node.parameters.length) {
       throw new TlaTypeScriptError(
         `tla-ts can't prove a call of ${callee.name} with ${countArguments(node.arguments.length)}: it takes ${callee.node.parameters.length}`,
         node,
       );
     }
-    return callee;
+    return callee ?? contract;
   };
 
   const translateCall = (node: ts.CallExpression, scope: Scope): Value => {
@@ -821,6 +846,10 @@ export const createTranslator = (module: ProofModule) => {
     }
     const callee = getCalledFunction(node);
     if (callee === undefined) return translateMethodCall(node, scope);
+    if ("definition" in callee) {
+      const args = translateArguments(node.arguments, scope);
+      return args.length === 0 ? simple(callee.name) : getApplication(callee.name, args);
+    }
     if (callee.isWriting) {
       throw new TlaTypeScriptError(
         `tla-ts can't prove a call of ${callee.name} inside an expression: it changes the state, so call it as a statement`,
