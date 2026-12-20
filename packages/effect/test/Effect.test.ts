@@ -1392,6 +1392,25 @@ describe("Effect", () => {
         assertExitFailure(yield* Fiber.await(fiber), Cause.fail("failure"))
       }))
 
+    it.effect("starts a worker only once when it completes a sibling during refill", () =>
+      Effect.gen(function*() {
+        const first = yield* Deferred.make<void>()
+        const second = yield* Deferred.make<void>()
+        let starts = 0
+        const fiber = yield* Effect.all([
+          Deferred.await(first),
+          Deferred.await(second),
+          Effect.suspend(() => {
+            starts++
+            return Deferred.succeed(second, void 0)
+          })
+        ], { concurrency: 2 }).pipe(Effect.forkChild({ startImmediately: true }))
+
+        yield* Deferred.succeed(first, void 0)
+        yield* Fiber.join(fiber)
+        assert.strictEqual(starts, 1)
+      }))
+
     it.effect("joins a worker that interrupts its parent during refill", () =>
       Effect.gen(function*() {
         const gate = yield* Deferred.make<void>()
