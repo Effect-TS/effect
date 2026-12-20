@@ -976,6 +976,20 @@ describe("Effect", () => {
         assert.deepStrictEqual(done, [1, 2, 3])
       }))
 
+    it.effect("skips the mapped effect when the mapper fails a running sibling", () =>
+      Effect.gen(function*() {
+        const gate = yield* Deferred.make<void, string>()
+        const pending = vi.fn()
+        const exit = yield* Effect.forEach([0, 1], (i) => {
+          if (i === 0) return Deferred.await(gate)
+          Deferred.doneUnsafe(gate, Effect.fail("failure"))
+          return Effect.sync(pending)
+        }, { concurrency: 2 }).pipe(Effect.exit)
+
+        assertExitFailure(exit, Cause.fail("failure"))
+        assert.strictEqual(pending.mock.calls.length, 0)
+      }))
+
     it.effect("interrupts started workers when the mapper throws during initial pumping", () =>
       Effect.gen(function*() {
         const interruptStarted = yield* Deferred.make<void>()
@@ -1147,6 +1161,23 @@ describe("Effect", () => {
 
         assertExitFailure(exit, Cause.fail("failure"))
         assert.strictEqual(pending.mock.calls.length, 0)
+      }))
+
+    it.effect("waits for interrupted workers when a sibling fails during startup", () =>
+      Effect.gen(function*() {
+        const gate = yield* Deferred.make<void, string>()
+        const release = yield* Deferred.make<void>()
+        const fiber = yield* Effect.all([
+          Deferred.await(gate),
+          Deferred.fail(gate, "failure").pipe(
+            Effect.andThen(Effect.never),
+            Effect.onInterrupt(() => Deferred.await(release))
+          )
+        ], { concurrency: 2 }).pipe(Effect.forkChild({ startImmediately: true }))
+
+        assert.isUndefined(fiber.pollUnsafe())
+        yield* Deferred.succeed(release, void 0)
+        assertExitFailure(yield* Fiber.await(fiber), Cause.fail("failure"))
       }))
 
     it.effect("runs enumerable own symbol fields in every collection mode", () =>

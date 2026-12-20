@@ -53,6 +53,7 @@ import {
   causeAddInterrupts,
   causeAnnotateMap,
   causeCombine,
+  causeDie,
   causeEmpty,
   causeFromReasons,
   CauseImpl,
@@ -5269,134 +5270,113 @@ export const iterateEager = <S, A>() =>
 const iterateConcurrentImpl = <S, A, X, E, R, E2>(options: IterateOptions<S, A, X, E, R, E2>) => {
   const onItem = options.onItem
   const step = options.step
+
+  // Forks the remaining items once one of them needs to run asynchronously.
+  // Fiber observers can run synchronously while `pump` forks a worker or
+  // calls `onItem`, so they only record exits during a pump and leave
+  // refilling, interrupting and resuming to the active pump.
+  const runConcurrent = (
+    state: S,
+    items: ReadonlyArray<A>,
+    index: number,
+    end: number,
+    concurrency: number,
+    first: Effect.Effect<X, E, R>
+  ): Effect.Effect<void, E | E2, R> => {
+    const fibers = new Set<Fiber.Fiber<X, E>>()
+    return callbackNoSignal((resume) => {
+      const parent = getCurrentFiber()!
+      let effect: Effect.Effect<X, E, R> | undefined = first
+      let terminal: Exit.Exit<void, E | E2> | undefined
+      let pumping = false
+      let interrupting = false
+
+      const failCause = (cause: Cause.Cause<E | E2>) => {
+        terminal = exitFailCause(
+          terminal?._tag === "Failure" ? causeElectDefects(causeCombine(terminal.cause, cause)) : cause
+        )
+      }
+
+      // After the first terminal exit, keep the failures of the remaining
+      // workers, but not the interruptions caused by stopping them.
+      const record = (item: A, exit: Exit.Exit<X, E>, i: number) => {
+        try {
+          if (!terminal) {
+            terminal = step(state, item, exit, i) ?? undefined
+          } else if (exit._tag === "Failure") {
+            const reasons = exit.cause.reasons.filter((reason) => reason._tag !== "Interrupt")
+            if (reasons.length > 0) failCause(causeFromReasons(reasons))
+          }
+        } catch (error) {
+          failCause(causeDie(error))
+        }
+      }
+
+      const pump = (): void => {
+        pumping = true
+        try {
+          while (index < end && fibers.size < concurrency) {
+            if (terminal) break
+            const i = index++
+            const item = items[i]
+            const eff = effect ?? onItem(state, item, i)
+            effect = undefined
+            // `onItem` can complete a running sibling.
+            if (terminal) break
+            if (effectIsExit(eff)) {
+              record(item, eff, i)
+              continue
+            }
+            const fiber = forkUnsafe(parent, eff, true, true, "inherit")
+            if (fiber._exit) {
+              record(item, fiber._exit, i)
+              continue
+            }
+            fibers.add(fiber)
+            fiber.addObserver((exit) => {
+              fibers.delete(fiber)
+              record(item, exit, i)
+              if (!pumping) pump()
+            })
+          }
+        } catch (error) {
+          failCause(causeDie(error))
+        }
+        pumping = false
+        if (fibers.size === 0) {
+          resume(terminal?._tag === "Failure" ? terminal : exitVoid)
+        } else if (terminal && !interrupting) {
+          interrupting = true
+          const annotations = fiberStackAnnotations(parent)
+          fibers.forEach((fiber) => fiber.interruptUnsafe(parent.id, annotations))
+        }
+      }
+
+      pump()
+      return suspend(() => {
+        terminal ??= exitVoid
+        interrupting = true
+        return flatMap(fiberInterruptAll(fibers), () => terminal?._tag === "Failure" ? terminal : void_)
+      })
+    }, fibers)
+  }
+
   return (
     state: S,
     items: ReadonlyArray<A>,
     opts: { readonly concurrency: number; readonly end?: number | undefined }
   ): Effect.Effect<void, E | E2, R> | undefined => {
-    let index = 0
     const end = opts.end ?? items.length
-    const concurrency = opts.concurrency
-    let done = false
-    let parentFiber: Fiber.Fiber<any, any> | undefined
-    let fibers: Set<Fiber.Fiber<any, any>> | undefined
-    let resume: ((effect: Effect.Effect<void, E | E2, R>) => void) | undefined
-    let terminal: Exit.Exit<void, E | E2> | void
-    let effect: Effect.Effect<X, E, R> | undefined
-
-    const failDefect = (error: unknown): Effect.Effect<void, E | E2, R> => {
-      const defect = exitDie(error)
-      terminal = defect
-      done = true
-      return fibers && fibers.size > 0
-        ? flatMap(uninterruptible(fiberInterruptAll(Array.from(fibers))), () => terminal ?? defect)
-        : defect
-    }
-
-    const go = (): Effect.Effect<void, E | E2, R> | undefined => {
-      let paused = false
-      for (; !terminal && index < end; index++) {
-        const item = items[index]
-        const eff = effect ?? onItem(state, item, index)
-
-        if (effectIsExit(eff)) {
-          terminal = step(state, item, eff, index)
-          if (terminal) break
-        } else if (!parentFiber) {
-          fibers = new Set()
-          return callbackNoSignal((cb) => {
-            parentFiber = getCurrentFiber()!
-            effect = eff
-            resume = cb
-            let result: Effect.Effect<void, E | E2, R> | undefined
-            try {
-              result = go()
-            } catch (error) {
-              return cb(failDefect(error))
-            }
-            if (result) return cb(result)
-            return suspend(() => {
-              terminal ??= exitVoid
-              return flatMap(
-                fibers ? fiberInterruptAll(fibers) : void_,
-                () => terminal?._tag === "Failure" ? terminal : void_
-              )
-            })
-          }, fibers)
-        } else {
-          // Clear the effect cached before the parent fiber was available.
-          effect = undefined
-
-          const fiber = forkUnsafe(parentFiber, eff, true, true, "inherit")
-          if (fiber._exit) {
-            terminal = step(state, item, fiber._exit, index)
-            if (terminal) break
-            continue
-          }
-
-          fibers!.add(fiber)
-
-          const currentIndex = index
-          fiber.addObserver((exit) => {
-            fibers!.delete(fiber)
-            try {
-              if (terminal) {
-                if (exit._tag === "Failure") {
-                  const reasons = exit.cause.reasons.filter((reason) => reason._tag !== "Interrupt")
-                  if (reasons.length > 0) {
-                    const cause = causeFromReasons(reasons)
-                    terminal = exitFailCause(
-                      terminal._tag === "Failure" ? causeElectDefects(causeCombine(terminal.cause, cause)) : cause
-                    )
-                  }
-                }
-              } else {
-                const result = step(state, item, exit, currentIndex)
-                if (result) {
-                  terminal = result
-                  go()
-                }
-              }
-
-              if (paused) {
-                const eff = go()
-                if (eff) resume!(eff)
-              } else if (done && fibers!.size === 0) {
-                resume!(terminal ?? void_)
-              }
-            } catch (error) {
-              resume!(failDefect(error))
-            }
-          })
-
-          if (fibers!.size < concurrency) continue
-          paused = true
-          index++
-          return
-        }
+    // Items that complete synchronously are settled without forking.
+    for (let index = 0; index < end; index++) {
+      const item = items[index]
+      const effect = onItem(state, item, index)
+      if (!effectIsExit(effect)) {
+        return runConcurrent(state, items, index, end, opts.concurrency, effect)
       }
-
-      done = true
-
-      if (terminal) {
-        if (fibers && fibers.size > 0) {
-          const annotations = fiberStackAnnotations(parentFiber!)
-          fibers.forEach((f) => f.interruptUnsafe(parentFiber!.id, annotations))
-          return
-        }
-        if (resume || terminal._tag === "Failure") {
-          return terminal
-        }
-      } else if (resume) {
-        if (!fibers) {
-          return exitVoid
-        } else if (fibers.size === 0) {
-          resume(void_)
-        }
-      }
+      const terminal = step(state, item, effect, index)
+      if (terminal) return terminal._tag === "Failure" ? terminal : undefined
     }
-
-    return go()
   }
 }
 
