@@ -11,7 +11,7 @@ nix develop -c pnpm --filter @effect/tla verify:all
 nix develop -c pnpm --filter @effect/tla test:proofs
 ```
 
-The coordinator proof targets the pump implementation in [#12054](https://github.com/Effect-TS/effect/pull/12054). The older implementation on this branch fails the bounded check and has no pump to translate. To run both checks against the fix without changing the checkout, fetch the commit once and select it explicitly. The [loader](test/proofs/sources.ts) reads only `packages/effect/src/internal/effect.ts` from the selected local revision for these two checks. All other sources come from the checkout.
+The inductive coordinator proof targets the pump implementation in [#12054](https://github.com/Effect-TS/effect/pull/12054). The older implementation on this branch fails both the positive path proofs and the bounded check and has no pump to translate. To run the suite against the fix without changing the checkout, fetch the commit once and select it explicitly. The [loader](test/proofs/sources.ts) reads only `packages/effect/src/internal/effect.ts` from the selected local revision for the selected coordinator. The historical violation proofs always read this file from the original commit. All other sources come from the checkout.
 
 ```sh
 nix develop -c git fetch origin refs/pull/12054/head
@@ -82,6 +82,27 @@ For any finite suffix and positive integer concurrency limit, the invariant trac
 - An arbitrary symbolic index tracks its own pending worker and integer payload. On successful collection the corresponding slot has that value and is written exactly once. With `discard` there are no writes.
 
 The translation and contracts are trusted. A live set is represented by its size and membership of the symbolic worker. Forks produce fresh workers, observers report one exit per worker, and interrupting the live set is a single request whose acknowledgements may arrive separately. Cancellation and failure both stop admission. The proof abstracts the callback registration and resume protocol, cause contents, individual interrupt deliveries and cleanup internals. It excludes exceptions, input conversion, the eager prefix, result mode and record reconstruction. The bounded check below still exercises the concrete parent interpreter, live set, callback machinery, failure values and interrupt IDs.
+
+## Proving counterexamples on the original coordinator
+
+The [path evaluator](test/proofs/path.ts) follows the actual `iterateConcurrentImpl` and `forEachConcurrent` declarations. Each call gets a local environment. Closures retain references to the defining activation's cells, including `paused`. An observer can call back into the coordinator before a previous fork returns. Both revisions use the same evaluator, [schedules and external contract](test/proofs/counterexamples.ts).
+
+The bounded checker found the schedules. The evaluator uses a sample to select a path, specializes concrete control flow and records constraints for symbolic integer branches and array accesses. TLA-ts proves that the domain includes the original example, that all recorded conditions hold throughout the domain and that the observed events violate the named property on the original source. The selected source must satisfy the same property. An unproved obligation fails either test.
+
+| Property | Schedule | Original | With #12054 | Domain |
+| --- | --- | --- | --- | --- |
+| `joins` | A waits, B succeeds inline, A fails during C's fork and C waits. | Parent returns failure with C pending. | Parent waits for C. | At least 3 inputs and 2 slots |
+| `result` | Same start, but C also fails before its fork returns. | Parent reports only A. | Parent reports both errors. | At least 3 inputs and 2 slots |
+| `stopsStarting` | A fails during B's fork, then B succeeds inline. | C starts. | C never starts. | 3 inputs and at least 2 slots |
+| `startsOnce` | A and B wait. A succeeds, then B succeeds during C's fork. | C starts twice. | C starts once. | 3 inputs and 2 slots |
+
+These are proofs about specific execution paths. The evaluator and dependency contracts are trusted. Calls return normally, opaque children report at most one exit each, interruption cleanup is deferred and the parent accepts the first resume. The failure case uses distinct integer errors and assumes cause combination preserves both. The proof observes the end of the schedule. It does not establish eventual cleanup or quantify over arbitrary recursive call trees. The separate inductive proof covers arbitrary action sequences for the pump under its own assumptions.
+
+To prove just the historical violations, use a checkout containing commit `1ba45a407123b9557a14e2407abd71e89212fdf0`.
+
+```sh
+nix develop -c pnpm --filter @effect/tla exec vitest run test/coordinator.test.ts -t 'original coordinator'
+```
 
 ## Bounded fiber runtime checks
 

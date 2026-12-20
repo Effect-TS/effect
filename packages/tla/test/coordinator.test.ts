@@ -1,6 +1,7 @@
 import { compile, prove } from "#tla"
 import { expect, it } from "vitest"
 import { coordinator } from "./proofs/coordinator.ts"
+import { counterexamples } from "./proofs/counterexamples.ts"
 
 it("Effect.all accounts for reentrant exits and joins every admitted worker", { timeout: 180_000 }, async () => {
   const { source, protocol } = coordinator()
@@ -20,3 +21,27 @@ it("Effect.all accounts for reentrant exits and joins every admitted worker", { 
   }
   expect(proof.obligations.filter((o) => o.status !== "proved" && o.status !== "trivial")).toEqual([])
 })
+
+for (const target of ["original", "selected"] as const) {
+  const expected = target === "original" ? "violate" : "satisfy"
+  it(
+    `proves the four counterexample paths ${expected} the contract on the ${target} coordinator`,
+    { timeout: 180_000 },
+    async () => {
+      for (const { property, source, trace } of counterexamples(target === "original")) {
+        const spec = await compile({ source, fileName: "path.ts" })
+        const proof = await prove({ ...spec, workers: 1 })
+        expect(proof.missingProofCount + proof.omittedProofCount).toBe(0)
+        expect.soft(
+          proof.obligations.some((o) =>
+            o.status === "proved" && o.text.includes(property) && o.text.includes("Init => Inv")
+          )
+        ).toBe(true)
+        expect.soft(
+          proof.obligations.filter((o) => o.status !== "proved" && o.status !== "trivial"),
+          property + ": " + trace.join("\n")
+        ).toEqual([])
+      }
+    }
+  )
+}
