@@ -1693,7 +1693,7 @@ export const createTranslator = (module: ProofModule) => {
       initializer,
       createScope(new Map(stateValues), createFunctionNames(), []),
     );
-    return `${variable.name} = ${value.text}`;
+    return `${variable.name} = ${wrap(value, EQUAL.precedence + 1)}`;
   };
 
   const formatStep = (environment: Environment, column: number | undefined) => {
@@ -1708,7 +1708,10 @@ export const createTranslator = (module: ProofModule) => {
       ...changed.map((variable) => {
         const prefix = `${variable.name}' = `;
         const value = getPresent(environment.values.get(variable.symbol));
-        return `${prefix}${column === undefined ? value.text : formatValue(value, bullet + prefix.length)}`;
+        // Equality binds more tightly than conjunction and disjunction.
+        // Keep the entire assigned expression on the right of the equality.
+        const rhs = column === undefined ? value.text : formatValue(value, bullet + prefix.length);
+        return prefix + (value.precedence <= EQUAL.precedence ? "(" + rhs + ")" : rhs);
       }),
       ...(unchanged.length === 0
         ? []
