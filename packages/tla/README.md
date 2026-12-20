@@ -103,6 +103,12 @@ The duplicate start also violates the internal `singleFork` check. The abstracti
 
 The restricted source translation and the translation to Horn clauses are trusted. The safety proof starts at the async loop with opaque input effects from the `Effect.all` collection, the identity mapper used by its implementation, fresh workers, one exit per worker, deferred interrupt acknowledgements and first-resume semantics. It counts distinct typed failures and assumes cause combination preserves them. It excludes throwing calls, external cancellation, error identity, cleanup internals and liveness. The bounded suite exercises the concrete parent interpreter and callback machinery separately.
 
+## Effect.forEach mapper proof
+
+The [mapper proof](test/proofs/foreach.ts) is separate from the `Effect.all` proof. It models the actual `forEachConcurrent` source path and permits a mapper to fail an already live sibling before returning the current effect. The proof then requires that the returned effect is accounted for without starting a worker after terminal state.
+
+The original coordinator leaves this obligation unproved because it can continue into `forkUnsafe` after the mapper has failed a sibling. The latest #12054 coordinator proves the obligation after adding the terminal guard. This test does not model arbitrary mapper internals. It supplies the specific allowed interaction as an environment event and checks the source ordering that handles it.
+
 ## Bounded fiber runtime checks
 
 The [checker](test/proofs/verify.ts) compiles each driver with the unmodified Effect sources through the local TLA-ts compiler. Each driver specifies a finite input domain, enabled actions and safety properties. The checker requires a drained state queue, the declared invariants, the expected number of start transitions and the expected number of outgoing action labels per state. A counterexample fails the test. The report keeps the first trace for each violated invariant.

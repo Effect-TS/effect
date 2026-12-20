@@ -1,6 +1,7 @@
 import { compile, prove } from "#tla"
 import { expect, it } from "vitest"
-import { coordinator, coordinatorSourceNodes } from "./proofs/coordinator.ts"
+import { coordinator, coordinatorSourceNodes, hasMapperTerminalGuard } from "./proofs/coordinator.ts"
+import { forEachMapperProof } from "./proofs/foreach.ts"
 import { reachableViolations } from "./proofs/horn.ts"
 import { safety } from "./proofs/safety.ts"
 
@@ -41,5 +42,23 @@ it(
       expect(action.some((goal) => goal.includes(contract.ensures + "'") && goal.includes("UNCHANGED"))).toBe(true)
     }
     expect(proof.obligations.filter((o) => o.status !== "proved" && o.status !== "trivial")).toEqual([])
+  }
+)
+
+it(
+  "Effect.forEach accounts for a mapper that fails a sibling before returning an effect",
+  { timeout: 180_000 },
+  async () => {
+    const source = forEachMapperProof(coordinatorSourceNodes())
+    const spec = await compile({ source, fileName: "foreach.ts" })
+    const proof = await prove({ ...spec, workers: 1 })
+    const missing = proof.missingProofCount + proof.omittedProofCount
+    const unproved = proof.obligations.filter((o) => o.status !== "proved" && o.status !== "trivial")
+    if (hasMapperTerminalGuard(coordinatorSourceNodes())) {
+      expect(missing).toBe(0)
+      expect(unproved).toEqual([])
+    } else {
+      expect(missing + unproved.length).toBeGreaterThan(0)
+    }
   }
 )

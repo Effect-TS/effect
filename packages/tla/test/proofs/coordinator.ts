@@ -135,6 +135,13 @@ export const coordinatorSourceNodes = () => {
 }
 
 export type Coordinator = ReturnType<typeof coordinatorSourceNodes>
+
+export const hasMapperTerminalGuard = (nodes: Coordinator) => {
+  const text = nodes.binding.getSourceFile().getText()
+  const effect = text.indexOf("if (effectIsExit(eff))")
+  const guard = text.indexOf("if (terminal) break", effect)
+  return effect >= 0 && guard >= effect && guard - effect < 400
+}
 export const coordinator = (nodes: Extract<Coordinator, { kind: "pump" }>) => {
   const { observer, guard, stopped, abort, record, enter, leave, drain, cancel, cachedExit, forkExit } = nodes
   const lower = statements({
