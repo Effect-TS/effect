@@ -3,9 +3,8 @@ import * as transitionRun from "../../internal/transitionRun.ts"
 import type * as View from "../../View.ts"
 import type * as Html from "../Html.ts"
 import * as documentHead from "./documentHead.ts"
-import { asciiLower, attributeName, isCustomTag } from "./elements.ts"
+import { attributeName, isCustomTag } from "./elements.ts"
 import * as modalHolds from "./modals.ts"
-import { foreignContent, HTML, MathML, namespaceOf, SVG } from "./namespace.ts"
 import { bubblingEvents, ownEvents } from "./ownEvents.ts"
 import { type FieldState, fieldStateOf, noteKey, offsetIn, payloadOf } from "./payload.ts"
 import { pointerTypeOf } from "./pointer.ts"
@@ -13,29 +12,47 @@ import * as submit from "./submit.ts"
 import * as url from "./url.ts"
 
 /** @internal */
-export const elementNamespace = (parent: globalThis.Node | undefined, tag: string): string => {
+export const HTML = "http://www.w3.org/1999/xhtml"
+
+/** @internal */
+export const SVG = "http://www.w3.org/2000/svg"
+
+/** @internal */
+export const MathML = "http://www.w3.org/1998/Math/MathML"
+
+/**
+ * The namespace the HTML parser gives a `tag` element under `parent`, or
+ * `undefined` for HTML. Mirrors `namespaceOf` in `server.ts`, except that
+ * `annotation-xml` children stay MathML: browsers don't render them, so the
+ * encoding check isn't worth its bytes.
+ *
+ * @internal
+ */
+export const namespaceIn = (parent: globalThis.Node | undefined, tag: string): string | undefined => {
   const element = parent as globalThis.Element | undefined
-  if (element === undefined || (element.namespaceURI !== SVG && element.namespaceURI !== MathML)) {
-    return namespaceOf(HTML, asciiLower(tag))
+  const name = element?.localName
+  switch (element?.namespaceURI) {
+    case SVG:
+      if (name !== "foreignObject" && name !== "desc" && name !== "title") return SVG
+      break
+    case MathML:
+      if (
+        !(name === "mi" || name === "mo" || name === "mn" || name === "ms" || name === "mtext") || tag === "mglyph" ||
+        tag === "malignmark"
+      ) {
+        // Text integration points hold HTML, except for these two MathML elements.
+        return MathML
+      }
   }
-  const name = asciiLower(element.localName)
-  const encoding = name === "annotation-xml" ? element.getAttribute("encoding") : null
-  const content = foreignContent(element.namespaceURI, name, encoding)
-  return namespaceOf(content, asciiLower(tag))
+  return tag === "svg" ? SVG : tag === "math" ? MathML : undefined
 }
 
 // An element fits under `parent` if its namespace is the one `createElement` would give it there.
 /** @internal */
 export const fits = (parent: globalThis.Node, node: globalThis.Node): boolean =>
   node.nodeType !== 1 ||
-  (node as globalThis.Element).namespaceURI === elementNamespace(parent, (node as globalThis.Element).localName)
-
-/** @internal */
-export const XLink = "http://www.w3.org/1999/xlink"
-
-/** @internal */
-export const isXLinkHref = (element: globalThis.Element, name: string): boolean =>
-  name === "xlink:href" && (element.namespaceURI === SVG || element.namespaceURI === MathML)
+  (node as globalThis.Element).namespaceURI ===
+    (namespaceIn(parent, (node as globalThis.Element).localName) ?? HTML)
 
 /** @internal */
 export const attributeOf = (
@@ -944,8 +961,8 @@ export const makeHost = (
       }
     },
     createElement(tag, _props, parent) {
-      const namespace = elementNamespace(parent, tag)
-      if (namespace !== HTML) return document.createElementNS(namespace, tag)
+      const namespace = namespaceIn(parent, tag)
+      if (namespace !== undefined) return document.createElementNS(namespace, tag)
       const element = document.createElement(tag)
       if (tag.length === 4 && tag.toLowerCase() === "form") form(element)
       return element
@@ -982,7 +999,9 @@ export const makeHost = (
       ) {
         value = undefined
       }
-      if (isXLinkHref(element, normalized)) {
+      // The HTML parser puts `xlink:href` on SVG and MathML elements in the XLink namespace.
+      if (normalized === "xlink:href" && element.namespaceURI !== HTML) {
+        const XLink = "http://www.w3.org/1999/xlink"
         if (value === undefined) element.removeAttributeNS(XLink, "href")
         else element.setAttributeNS(XLink, normalized, value)
         return

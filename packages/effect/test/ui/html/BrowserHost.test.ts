@@ -4975,8 +4975,7 @@ describe("BrowserHost", { concurrent: false }, () => {
               h.el(
                 "math",
                 h.el("mn", "2"),
-                h.el("mtext", h.span("text"), h.el("mglyph")),
-                h.el("annotation-xml", h.div("HTML")).attr("encoding", "TEXT/HTML")
+                h.el("mtext", h.span("text"), h.el("mglyph"))
               ),
               h.el("svg", h.el("use").attr("xlink:href", show ? "#icon" : undefined))
             )
@@ -4992,7 +4991,6 @@ describe("BrowserHost", { concurrent: false }, () => {
         assert.strictEqual(math.querySelector("mn")!.namespaceURI, MathML)
         assert.strictEqual(math.querySelector("span")!.namespaceURI, HTML)
         assert.strictEqual(math.querySelector("mglyph")!.namespaceURI, MathML)
-        assert.strictEqual(math.querySelector("div")!.namespaceURI, HTML)
         assert.strictEqual(use.getAttributeNS(XLink, "href"), "#icon")
         root.send(false)
         yield* tick

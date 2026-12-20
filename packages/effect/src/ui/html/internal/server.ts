@@ -8,7 +8,6 @@ import * as Head from "../HtmlHead.ts"
 import * as elements from "./elements.ts"
 import * as headAttributes from "./headAttributes.ts"
 import * as markers from "./markers.ts"
-import { type Content, foreignContent, HTML, namespaceOf, SVG } from "./namespace.ts"
 import * as url from "./url.ts"
 
 // ---------------------------------------------------------------------------
@@ -56,12 +55,51 @@ const escapedTextTags: ReadonlySet<string> = new Set(["textarea", "title"])
 /** Elements whose first newline the HTML parser drops. */
 const newlineTags: ReadonlySet<string> = new Set(["pre", "textarea", "listing"])
 
-const annotationEncoding = (attrs: Readonly<Record<string, string>>): string | undefined => {
-  let encoding: string | undefined
-  for (const key in attrs) {
-    if (elements.attributeName(key, false) === "encoding") encoding = attrs[key]
+// Child parsing contexts can differ from the parent element's namespace at integration points.
+const HtmlContent = 0
+const SvgContent = 1
+const MathContent = 2
+/** A MathML text integration point: HTML content, but `mglyph` and `malignmark` stay MathML. */
+const MathText = 3
+/** An `annotation-xml` that isn't an HTML integration point: MathML content, but `svg` is SVG. */
+const Annotation = 4
+
+/**
+ * Resolve an element's namespace from its parent's child parsing context.
+ * `name` must be ASCII lowercase, matching the HTML parser's tag names.
+ */
+const namespaceOf = (content: number, name: string): number => {
+  if (content === SvgContent || content === MathContent) return content
+  if (content === Annotation) return name === "svg" ? SvgContent : MathContent
+  if (content === MathText && (name === "mglyph" || name === "malignmark")) return MathContent
+  return name === "svg" ? SvgContent : name === "math" ? MathContent : HtmlContent
+}
+
+/** Child parsing context for an SVG or MathML element. `name` must be ASCII lowercase. */
+const foreignContent = (
+  namespace: number,
+  name: string,
+  attrs: Readonly<Record<string, string>>
+): number => {
+  if (namespace === SvgContent) {
+    return name === "foreignobject" || name === "desc" || name === "title" ? HtmlContent : SvgContent
   }
-  return encoding
+  switch (name) {
+    case "mi":
+    case "mo":
+    case "mn":
+    case "ms":
+    case "mtext":
+      return MathText
+    case "annotation-xml": {
+      let encoding = ""
+      for (const key in attrs) {
+        if (elements.attributeName(key, false) === "encoding") encoding = elements.asciiLower(attrs[key]!)
+      }
+      return encoding === "text/html" || encoding === "application/xhtml+xml" ? HtmlContent : Annotation
+    }
+  }
+  return MathContent
 }
 
 // Most text and values need no escaping, and are returned as they are without a replace.
@@ -259,9 +297,9 @@ const write = (tape: ReadonlyArray<any>): string => {
   /** The value of the select the options being written belong to, cleared once an option matches it. */
   let selectValue: string | undefined
   /** How the parser reads the innermost open element's children. */
-  let content: Content = HTML
+  let content = HtmlContent
   /** Parent contexts to restore on close, including for elements skipped during writing. */
-  const contents: Array<Content> = []
+  const contents: Array<number> = []
   for (let at = 0; at < tape.length;) {
     switch (tape[at++]) {
       case Text: {
@@ -292,12 +330,10 @@ const write = (tape: ReadonlyArray<any>): string => {
         if (skips) break
         const name = elements.asciiLower(tag)
         const namespace = namespaceOf(content, name)
-        content = namespace === HTML
-          ? HTML
-          : foreignContent(namespace, name, name === "annotation-xml" ? annotationEncoding(attrs) : undefined)
-        const svg = namespace === SVG
+        content = namespace === HtmlContent ? HtmlContent : foreignContent(namespace, name, attrs)
+        const svg = namespace === SvgContent
         const plain = plainAttributes(tag, attrs, props, svg)
-        if (namespace !== HTML || (selectValue === undefined && !framed.has(tag))) {
+        if (namespace !== HtmlContent || (selectValue === undefined && !framed.has(tag))) {
           out += `<${tag}${plain ?? written(elementAttributes(tag, attrs, props, svg))}>`
           // Read for nothing: every element's `value` is read once, whether or not its tag writes it.
           void props.value

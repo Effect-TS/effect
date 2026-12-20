@@ -21,18 +21,16 @@ import * as BrowserHost from "./BrowserHost.ts"
 import type * as Html from "./Html.ts"
 import {
   attributeOf,
-  elementNamespace,
+  HTML,
   isRadio,
-  isXLinkHref,
+  namespaceIn,
   radioGroup,
   selection,
   stateOf,
   userProp,
-  written,
-  XLink
+  written
 } from "./internal/dom.ts"
 import * as markers from "./internal/markers.ts"
-import { HTML } from "./internal/namespace.ts"
 import * as url from "./internal/url.ts"
 
 const ELEMENT = 1
@@ -56,7 +54,7 @@ const closeOf = (open: Node, path: string): Node | null => {
   return null
 }
 
-const matches = (node: Node, tag: string | null, namespace: string | undefined): boolean =>
+const matches = (node: Node, tag: string | null, namespace?: string): boolean =>
   tag === null
     ? node.nodeType === TEXT
     : (node as Element).localName === tag && (node as Element).namespaceURI === namespace
@@ -459,7 +457,7 @@ const between = (
   const resync = (
     first: Node,
     tag: string | null,
-    namespace: string | undefined
+    namespace?: string
   ): Node | null => {
     const list = first.parentNode!
     let from = first
@@ -591,10 +589,10 @@ const between = (
   const host: Kernel.Host<Node> = {
     ...base,
     createElement(tag, props, parentNode) {
-      const namespace = elementNamespace(parentNode, tag)
-      const node = take(tag, namespace)
+      const namespace = namespaceIn(parentNode, tag)
+      const node = take(tag, namespace ?? HTML)
       if (node === null) {
-        const element = tag === "form" && namespace === HTML
+        const element = tag === "form" && namespace === undefined
           ? container.ownerDocument!.createElement(tag)
           : base.createElement(tag, props, parentNode)
         fresh.add(element)
@@ -661,10 +659,6 @@ const between = (
           value = undefined
         }
         if (value !== undefined) (entry.names ??= []).push(normalized)
-        if (isXLinkHref(element, normalized)) {
-          const attr = element.getAttributeNode(normalized)
-          if (attr !== null && attr.namespaceURI !== XLink) element.removeAttributeNode(attr)
-        }
         const served = element.getAttribute(normalized)
         if (value === undefined ? served === null : served === value) return
         return base.setAttr(node, name, value, served ?? undefined)
