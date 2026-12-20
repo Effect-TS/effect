@@ -84,7 +84,7 @@
  * instead of the first field, so the on-screen keyboard doesn't open, but
  * still focuses an `initialFocus` element. `initialFocus: false` leaves focus
  * where it is unless `modal: true`, which focuses the popup because the
- * background is inert. When the focused element inside is removed or hidden,
+ * page behind takes no focus. When the focused element inside is removed or hidden,
  * focus moves to the popup.
  *
  * As soon as the close starts, focus moves to the `finalFocus` element,
@@ -99,8 +99,7 @@
  * transition Tab skips it and screen readers don't reach it. Tab stays
  * inside a dialog with `modal: true` or `modal: "trap-focus"`. With `modal: true`,
  * the dialog also takes focus back when an outside press or script focuses
- * an ancestor of its portal. These ancestors can't be `inert` without
- * disabling the dialog too. It also takes back focus a script moves from
+ * the page behind or an ancestor of its portal. It also takes back focus a script moves from
  * the page or a popup iframe into an iframe behind it. Focus returns
  * to the last focused element in the dialog's own document, or to the popup.
  * It does not return to a field inside a popup iframe. When focus leaves a
@@ -113,9 +112,9 @@
  *
  * **Modes**
  *
- * - `modal: true`, the default: the page behind is `inert`, so it takes no
- *   presses or focus and is hidden from screen readers and find-in-page, and
- *   it doesn't scroll. Focus stays inside.
+ * - `modal: true`, the default: the page behind is hidden from screen
+ *   readers, takes no presses or focus, and doesn't scroll. Focus stays
+ *   inside.
  * - `modal: "trap-focus"`: focus stays inside and the page is hidden from
  *   screen readers with `aria-hidden`, but the page behind still scrolls and
  *   takes clicks.
@@ -696,7 +695,7 @@ const TrackDialog = Mount.makeStream(
         const root = popup()
         if (from !== root && root.contains(from)) return
         if (!current.initialFocus) {
-          // The page behind a modal is inert, so focus can't stay there.
+          // Focus can't stay on the page behind a modal.
           if (current.modal === true) return handOff(root, visible)
           const focused = focusedNow()
           if (focused === null || !node.contains(focused)) return
@@ -942,7 +941,7 @@ const TrackDialog = Mount.makeStream(
         handoff = true
         queueMicrotask(() => (handoff = false))
       }
-      // Takes focus back from what `inert` misses, and reports whether it did.
+      // Takes focus back from the page behind a modal, and reports whether it did.
       const reclaim = (target: Node | null): boolean => {
         if (!current.open || target === null || !blocked(node, target)) {
           return false
@@ -1073,7 +1072,7 @@ const TrackDialog = Mount.makeStream(
         // Focus that left, also out of the page, stays there.
         if (away || closedByFocusOut) return
         // A popup item that opened this dialog couldn't return focus to its
-        // trigger, because this dialog made the page inert first.
+        // trigger, because this dialog hid the page first.
         const back = [trigger, before, ...returns?.backs ?? [], ...[...visited].reverse()].find((
           element
         ) => element != null && !node.contains(element) && focusable(element))
@@ -1115,7 +1114,7 @@ const TrackDialog = Mount.makeStream(
         if (next.open && next.triggerId !== previous.triggerId) {
           trigger = activeTrigger()
         }
-        // Focus left on the page moves in once the page turns inert.
+        // Focus left on the page moves in once the page is hidden.
         if (
           next.open && previous.open &&
           (next.initialFocus && !previous.initialFocus ||
