@@ -8,6 +8,7 @@
     "test:proofs": "vitest run --passWithNoTests=false",
     "verify:all": "tsx test/proofs/verify.ts all",
     "test:runtime": "vitest run --passWithNoTests=false -t runtime",
+    "test:coordinator": "vitest run test/coordinator.test.ts",
     "test:loops": "vitest run test/loops.test.ts",
     "verify:runtime": "tsx test/proofs/verify.ts runtime"
   },

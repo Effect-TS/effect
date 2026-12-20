@@ -1,13 +1,21 @@
 # Verification with TLA-ts
 
-This private workspace runs manual theorem proofs and bounded model checks against the checkout. The last command runs both, including the coordinator check. The proof suite is excluded from ordinary test runs.
+This private workspace runs manual theorem proofs and bounded model checks against the checkout. The last command runs both, including the coordinator checks. The proof suite is excluded from ordinary test runs.
 
 ```sh
 nix develop -c pnpm --filter @effect/tla test:loops
 nix develop -c pnpm --filter @effect/tla test:runtime
 nix develop -c pnpm --filter @effect/tla exec tsx test/proofs/verify.ts stack
+nix develop -c pnpm --filter @effect/tla test:coordinator
 nix develop -c pnpm --filter @effect/tla verify:all
 nix develop -c pnpm --filter @effect/tla test:proofs
+```
+
+The coordinator proof targets the pump implementation in [#12054](https://github.com/Effect-TS/effect/pull/12054). The older implementation on this branch fails the bounded check and has no pump to translate. To run both checks against the fix without changing the checkout, fetch the commit once and select it explicitly. The [loader](test/proofs/sources.ts) reads only `packages/effect/src/internal/effect.ts` from the selected local revision for these two checks. All other sources come from the checkout.
+
+```sh
+nix develop -c git fetch origin refs/pull/12054/head
+nix develop -c env TLA_COORDINATOR_REVISION=06862cac729b5e806cddc38202205d40e1511243 pnpm --filter @effect/tla test:proofs
 ```
 
 ## Local source
@@ -57,6 +65,23 @@ const result = await prove({
 The proof translator exposes a continuing iteration as a guarded action. The exported invariant must hold initially and after every iteration. The checker separately proves that the measure stays in the natural numbers and strictly decreases on each such step, and that leaving the loop implies the postcondition. This establishes termination for an uninterrupted invocation assuming its body terminates. It does not guarantee scheduling or termination under interference. The model checker still runs the original loop.
 
 This feature accepts a parameterless action consisting of one `while` or guarded `for` without an initializer. An unlabeled `continue` skips the rest of the body and runs the `for` increment. An unlabeled `break` skips both. Each break path must establish the invariant and postcondition after any writes, without a decrease requirement. Other control transfers, nested loops and unsupported TypeScript constructs produce translation errors. The proof uses TLA-ts integer and sequence semantics. It does not cover JavaScript number overflow, arbitrary callbacks or module imports.
+
+## Composing actions across callbacks
+
+The local `prove({ ...spec, protocol })` option composes parameterless exported actions over shared state. Each action has a `requires` guard, an `ensures` postcondition and a `modifies` list. The guards define which calls the environment can make. They are assumptions about entry. For every enabled action the prover checks the shared invariant, its postcondition and that every other variable remains unchanged. It also checks the final postcondition, equivalence of completion with no enabled guards, and availability of a nonoptional action before completion. A common natural-number measure decreases on each action. This excludes infinite sequences of actions. It does not force an environment to take an enabled action.
+
+### Concurrent Effect.all
+
+The [test](test/coordinator.test.ts) uses a [restricted adapter](test/proofs/coordinator.ts) for the async portion of `iterateConcurrentImpl`. It checks the source structure and translates the loop guard, terminal checks, observer, cancellation, [record and step](test/proofs/record.ts), and drain branches. The adapter manually splits the loop into actions at `onItem` and `forkUnsafe`. At either call any number of live siblings may finish, or the parent may cancel. Inline exits, synchronous fork exits, and registration of a pending child are distinct outcomes. Any already settled prefix is outside the proof. Indices start at zero for the remaining suffix.
+
+For any finite suffix and positive integer concurrency limit, the invariant tracks the following properties.
+
+- Admission advances in index order without duplicates. Once terminal, no new fork starts. A fork already in progress occupies a slot until it registers or reports its exit.
+- Admitted work equals settled work plus registered workers plus any outstanding fork. A callback cannot reenter an active pump. When the pump stops with live workers, it has exhausted the inputs, filled capacity or requested interruption.
+- The coordinator requests interruption at most once and resumes once at completion, after joining all admitted workers. Completion does not rely on the optional parent cancellation action. Progress assumes the pump runs, calls return and pending workers eventually report exits.
+- An arbitrary symbolic index tracks its own pending worker and integer payload. On successful collection the corresponding slot has that value and is written exactly once. With `discard` there are no writes.
+
+The translation and contracts are trusted. A live set is represented by its size and membership of the symbolic worker. Forks produce fresh workers, observers report one exit per worker, and interrupting the live set is a single request whose acknowledgements may arrive separately. Cancellation and failure both stop admission. The proof abstracts the callback registration and resume protocol, cause contents, individual interrupt deliveries and cleanup internals. It excludes exceptions, input conversion, the eager prefix, result mode and record reconstruction. The bounded check below still exercises the concrete parent interpreter, live set, callback machinery, failure values and interrupt IDs.
 
 ## Bounded fiber runtime checks
 
@@ -134,7 +159,7 @@ The checker tests these properties after every action.
 
 This driver covers one interruptible callback with successful cancellation cleanup. It assumes that the environment chooses when to release cleanup. It makes no eventual-delivery guarantee.
 
-## Effect.all under an assumed child fiber contract
+## Bounded Effect.all check under an assumed child fiber contract
 
 ### What runs
 
