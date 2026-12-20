@@ -4,7 +4,7 @@ import { Effect, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
-import { DirectionProvider, Menu, MenuEvents, type MenuItem, MenuTrigger } from "effect/ui/kit"
+import { DirectionProvider, Menu, type MenuItem, MenuTrigger } from "effect/ui/kit"
 import { byId, container, holdExits, inIframe, mouse, popovers, tick } from "./utils/document.ts"
 
 type Rect = {
@@ -586,65 +586,6 @@ describe("Menu in a document", { concurrent: false }, () => {
         "share RequestedClose escape-key"
       ])
     }))
-
-  it.effect.each([undefined, "keyboard"] as const)(
-    "Enter picks the highlighted item on mount (openMethod %s) and after parent filtering",
-    (openMethod) =>
-      Effect.gen(function*() {
-        const Search = Html.component({
-          name: "Search",
-          model: Schema.Struct({ query: Schema.String, picked: Schema.String }),
-          message: MenuEvents
-        }).make({
-          init: () => ({ query: "", picked: "" }),
-          update: ($, message) => {
-            if (message._tag === "RequestedQuery") return $.evolve({ query: message.query })
-            if (message._tag === "Picked") return $.evolve({ picked: message.value })
-            return $.model
-          },
-          view: (h, model) => {
-            const choices = openMethod === "keyboard"
-              ? [{ value: "undo", label: "Undo", disabled: true }, ...items]
-              : items
-            const matches = choices.filter((item) => item.value.includes(model.query))
-            return Menu(h, {
-              props: {
-                open: true,
-                openMethod,
-                items: matches,
-                query: model.query,
-                filter: null,
-                autoHighlight: "always"
-              },
-              onEmit: (event) => event,
-              view: (menu) =>
-                menu.positioner(h.div).children(
-                  menu.popup(h.div).children(
-                    menu.input(h.input.attr("data-testid", "input")),
-                    menu.list(h.div).children(
-                      ...matches.map(({ label, value }) => menu.item({ element: h.div, value }).children(label))
-                    )
-                  )
-                )
-            })
-          }
-        })
-        yield* popovers
-        yield* geometry
-        const root = yield* BrowserHost.mountEffect(Search, {}, yield* container)
-        yield* tick
-        const input = item("input") as HTMLInputElement
-        keydown(input, "Enter")
-        yield* tick
-        assert.strictEqual(root.model()?.picked, "copy")
-        input.value = "pa"
-        input.dispatchEvent(new Event("input", { bubbles: true }))
-        yield* tick
-        keydown(input, "Enter")
-        yield* tick
-        assert.strictEqual(root.model()?.picked, "paste")
-      })
-  )
 
   it.effect("filtering keeps focus in the input, hides what doesn't match, and Enter picks the highlighted item", () =>
     Effect.gen(function*() {

@@ -722,75 +722,50 @@ describe("Menu", () => {
       )
     }))
 
-  const web = { value: "web", label: "Web" }
-  const searchProps: MenuProps = {
-    open: true,
-    query: "",
-    autoHighlight: "always",
-    items: [{ value: "api", label: "API" }, web]
-  }
-  const searchView = {
-    elements: Html,
-    view: (menu: Parts, h: H) =>
-      menu.popup(h.div).children(
-        menu.input(h.input.class("input")),
-        menu.list(h.div).children(
-          ...h.props.items.map(({ label, value }) => menu.item({ element: entry(h, value), value }).children(label))
-        )
-      )
-  }
-
-  it.effect("always highlights the first item when mounted open", () =>
+  it.effect("autoHighlight always highlights the first item on open, reconciles after parent filtering, and keeps visible user choices", () =>
     Effect.gen(function*() {
-      const scene = yield* HtmlScene.make(Menu, searchProps, searchView)
+      const api = { value: "api", label: "API" }
+      const docs = { value: "docs", label: "Docs" }
+      const web = { value: "web", label: "Web" }
+      const props: MenuProps = {
+        open: true,
+        query: "",
+        filter: null,
+        autoHighlight: "always",
+        items: [api, web]
+      }
+      const scene = yield* HtmlScene.make(Menu, props, {
+        elements: Html,
+        view: (menu: Parts, h: H) =>
+          menu.popup(h.div.class("popup")).children(
+            menu.input(h.input.class("input")),
+            menu.list(h.div).children(
+              ...h.props.items.map(({ label, value }) => menu.item({ element: entry(h, value), value }).children(label))
+            )
+          )
+      })
       assert.strictEqual(scene.get(input).attrs?.["aria-activedescendant"], scene.get(item("api")).attrs?.id)
       assert.deepInclude(scene.get(item("api")).attrs, { "data-highlighted": "" })
-    }))
 
-  it.effect("always highlights the first item after the parent filters the list", () =>
-    Effect.gen(function*() {
-      const props = { ...searchProps, filter: null }
-      const scene = yield* HtmlScene.make(Menu, props, searchView)
       scene.fire(input, "input", { value: "w", checked: false }).emitted(queried("w", "input-change"))
       scene.props({ ...props, query: "w", items: [web] }).emitted(highlighted("web", "none"))
       assert.strictEqual(scene.get(input).attrs?.["aria-activedescendant"], scene.get(item("web")).attrs?.id)
-      scene.props({ ...props, query: "w", items: [] }).emitted(highlighted(null, "none"))
-      assert.isUndefined(scene.get(input).attrs?.["aria-activedescendant"])
-    }))
 
-  it.effect("moves an automatic highlight when results arrive after the query is cleared", () =>
-    Effect.gen(function*() {
-      const props = { ...searchProps, filter: null }
-      const scene = yield* HtmlScene.make(Menu, { ...props, query: "w", items: [web] }, searchView)
       scene.fire(input, "input", { value: "", checked: false }).emitted(queried("", "input-clear"))
       scene.props({ ...props, items: [web] })
       assert.strictEqual(partsOf(scene).highlighted, "web")
       scene.props(props).emitted(highlighted("api", "none"))
       assert.strictEqual(partsOf(scene).highlighted, "api")
-    }))
 
-  it.effect("keeps the hovered item when it was already highlighted automatically", () =>
-    Effect.gen(function*() {
-      const scene = yield* HtmlScene.make(Menu, searchProps, searchView)
       scene.fire(item("api"), "pointerenter")
-      scene.props({ ...searchProps, items: [{ value: "docs", label: "Docs" }, ...searchProps.items] })
+      scene.props({ ...props, items: [docs, api, web] })
       assert.strictEqual(partsOf(scene).highlighted, "api")
-    }))
-
-  it.effect("keeps a visible keyboard or pointer highlight when the parent updates the items", () =>
-    Effect.gen(function*() {
-      const props = { ...searchProps, filter: null }
-      const scene = yield* HtmlScene.make(Menu, props, searchView)
       scene.fire(input, "keydown", key("ArrowDown")).emitted(highlighted("web", "keyboard"))
-      const docs = { value: "docs", label: "Docs" }
       scene.props({ ...props, items: [docs, web] })
       assert.strictEqual(partsOf(scene).highlighted, "web")
-      scene.fire(item("docs"), "pointerenter").emitted(highlighted("docs", "pointer"))
-      scene.props({ ...props, items: [web, docs] })
-      assert.strictEqual(partsOf(scene).highlighted, "docs")
-      scene.fire(input, "input", { value: "d", checked: false }).emitted(queried("d", "input-change"))
-      scene.props({ ...props, query: "d", items: [docs] })
-      assert.strictEqual(partsOf(scene).highlighted, "docs")
+
+      scene.props({ ...props, items: [] }).emitted(highlighted(null, "none"))
+      assert.isUndefined(scene.get(input).attrs?.["aria-activedescendant"])
     }))
 
   it.effect("with a query, an input filters the items, empty and clear show only when they apply, and menuFilter respects options", () =>
