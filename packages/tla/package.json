@@ -3,16 +3,18 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "imports": { "#tla": "./vendor/src/index.ts" },
   "scripts": {
     "test:proofs": "vitest run --passWithNoTests=false",
-    "verify:all": "node test/proofs/verify.ts all",
+    "verify:all": "tsx test/proofs/verify.ts all",
     "test:runtime": "vitest run --passWithNoTests=false -t runtime",
-    "verify:runtime": "node test/proofs/verify.ts runtime"
+    "verify:runtime": "tsx test/proofs/verify.ts runtime"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
     "effect": "workspace:^",
-    "tla": "0.0.22",
+    "@typescript/typescript6": "6.0.2",
+    "tsx": "4.23.15",
     "vitest": "5.1.2"
   }
 }

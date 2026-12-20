@@ -9,6 +9,7 @@
     "**/*.tsbuildinfo",
     "**/CHANGELOG.md",
     "packages/effect/typeperf/**/*",
+    "packages/tla/vendor/**",
     "packages/effect/src/StandardSchema.ts",
     "packages/tools/graphql-generator/test/generated/**/*.graphql.ts",
     "packages/effect/src/protobuf/ProtobufDescriptorProto.ts",

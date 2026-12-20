@@ -1,7 +1,7 @@
 {
   "$schema": "https://json.schemastore.org/tsconfig",
   "extends": "./tsconfig.base.json",
-  "references": [{ "path": "tsconfig.packages.json" }],
+  "references": [{ "path": "tsconfig.packages.json" }, { "path": "packages/tla/vendor" }],
   "include": [
     "./vitest.*.ts",
     "./packages/**/vitest.*.ts",

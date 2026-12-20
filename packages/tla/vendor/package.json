@@ -1,0 +1,9 @@
+{
+  "name": "tla",
+  "version": "0.0.23",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "repository": "https://github.com/aidenybai/tla-ts",
+  "gitHead": "2a41235b823717ba6a3884cfba96d627ec98bf3a"
+}
