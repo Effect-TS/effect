@@ -558,14 +558,15 @@ describe("DateTime", () => {
         ]
       ) {
         const dt = DateTime.makeZonedUnsafe(instant, { timeZone })
-        const parsed = DateTime.makeZonedFromString(DateTime.formatIsoZoned(dt))
-        assertSome(Option.map(parsed, (value) => value.toJSON()), instant)
+        assertSomeIso(DateTime.makeZonedFromString(DateTime.formatIsoZoned(dt)), instant)
       }
     })
 
     it("honors an explicit offset that differs from the named zone", () => {
-      const dt = DateTime.makeZonedFromString("1900-01-01T05:30:00.000+05:30[Asia/Kolkata]")
-      assertSome(Option.map(dt, (value) => value.toJSON()), "1900-01-01T00:00:00.000Z")
+      assertSomeIso(
+        DateTime.makeZonedFromString("1900-01-01T05:30:00.000+05:30[Asia/Kolkata]"),
+        "1900-01-01T00:00:00.000Z"
+      )
     })
 
     it.effect("parses an offset-only string as an Offset zone", () =>

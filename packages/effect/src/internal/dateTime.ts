@@ -371,12 +371,17 @@ export const makeZonedFromString = (input: string): Option.Option<DateTime.Zoned
   return Option.map(makeZoned(isoString, { timeZone }), (self) => matchNamedZoneOffset(self, isoString))
 }
 
+// 1973-01-01T00:00:00Z. No IANA zone has an offset with seconds after
+// Africa/Monrovia left -00:44:30 on 1972-01-07, so later instants skip the
+// `Intl` lookups in `matchNamedZoneOffset`.
+const secondsOffsetCutoff = 94_694_400_000
+
 // `formatIsoZoned` rounds offsets to the minute, so a named zone offset with
 // seconds (such as local mean time at +05:21:10) is written as `+05:21`. When
 // the zone's offset at the literal instant differs from the written one, look
 // for an instant whose exact zone offset rounds to it, as Temporal does.
-// Rounding moves the offset by at most 30 seconds, so probing 30 seconds either
-// side of the literal instant covers both sides of a transition.
+// Rounding moves the offset by at most 30s, so probing ±30s covers both sides
+// of a transition.
 const matchNamedZoneOffset = (self: DateTime.Zoned, isoString: string): DateTime.Zoned => {
   const literal = self.epochMilliseconds
   if (self.zone._tag !== "Named" || literal >= secondsOffsetCutoff) return self
@@ -393,11 +398,6 @@ const matchNamedZoneOffset = (self: DateTime.Zoned, isoString: string): DateTime
   }
   return self
 }
-
-// 1973-01-01T00:00:00Z. No IANA zone has an offset with seconds after
-// Africa/Monrovia moved from -00:44:30 on 1972-01-07, so later strings skip
-// the `Intl` lookup above.
-const secondsOffsetCutoff = 94_694_400_000
 
 /** @internal */
 export const now: Effect.Effect<DateTime.Utc> = effect.map(Clock.currentTimeMillis, makeUtc)
