@@ -351,6 +351,9 @@ const printProofModule = (name: string, module: ProofModule, loops: NonNullable<
         "THEOREM (Inv /\\ " + action.name + ") => (" + rank + " \\in Nat /\\ " +
           rank + "' \\in Nat /\\ " + rank + "' < " + rank + ")\n  BY " + defs,
         "THEOREM (Inv /\\ ~(" + getPresent(action.guard) + ")) => " + post + "\n  BY " + defs,
+        ...(action.breakStep === undefined ? [] : [
+          "THEOREM (Inv /\\ (" + action.breakStep + ")) => (Inv' /\\ " + post + "')\n  BY " + defs,
+        ]),
       ];
     }),
     ...invariantTexts.map(

@@ -64,6 +64,7 @@ export interface Operator {
 
 export interface Action extends Operator {
   guard?: string;
+  breakStep?: string;
   text: string;
 }
 
@@ -91,11 +92,13 @@ interface Binding {
 }
 
 interface Environment {
+  transfer?: "break" | "continue";
   values: Map<ts.Symbol, Value>;
   returned: Value | undefined;
 }
 
 interface Scope {
+  inLoop?: boolean;
   environment: Environment;
   names: Names;
   lets: Binding[];
@@ -333,6 +336,9 @@ const formatTree = (
   if (tree.kind === "leaf") {
     const lines = formatLeaf(tree.environment, column);
     if (lines.length === 1) return lines[0];
+    // Inline relations have no stable indentation. Delimit each conjunct
+    // so an IF's ELSE cannot absorb a following UNCHANGED clause.
+    if (column === undefined) return "((" + lines.join(") /\\ (") + "))";
     return lines.map((line) => `/\\ ${line}`).join(`\n${pad(column ?? 0)}`);
   }
   const inner = column === undefined ? undefined : column + 7;
@@ -398,6 +404,7 @@ export const createTranslator = (module: ProofModule) => {
     environment,
     names: scope.names,
     lets: scope.lets,
+    inLoop: scope.inLoop,
   });
 
   const bindValue = (symbol: ts.Symbol, value: Value, scope: Scope) => {
@@ -651,7 +658,7 @@ export const createTranslator = (module: ProofModule) => {
     );
   };
 
-  const translateArguments = (args: ts.NodeArray<ts.Expression>, scope: Scope) =>
+  const translateArguments = (args: readonly ts.Expression[], scope: Scope) =>
     args.map((argument) => {
       if (ts.isSpreadElement(argument)) {
         throw new TlaTypeScriptError("tla-ts can't prove a spread argument", argument);
@@ -661,6 +668,11 @@ export const createTranslator = (module: ProofModule) => {
 
   const translateMathCall = (node: ts.CallExpression, method: string, scope: Scope): Value => {
     const args = node.arguments;
+    if (method === "trunc" && args.length === 1 && ts.isPropertyAccessExpression(args[0]) &&
+        args[0].name.text === "length" && isArray(args[0].expression)) {
+      // The length of a sequence is already a natural number.
+      return requireNumber(args[0], scope);
+    }
     if (method === "floor" && args.length === 1) {
       const quotient = args[0];
       if (ts.isBinaryExpression(quotient) && quotient.operatorToken.kind === Kind.SlashToken) {
@@ -1324,8 +1336,38 @@ export const createTranslator = (module: ProofModule) => {
     return undefined;
   };
 
+  // Evaluate a final postfix argument after all earlier arguments. Restrict
+  // this case to projections, which cannot observe the updated global state.
+  const translateProjection = (node: ts.CallExpression, scope: Scope): Mutation | undefined => {
+    const last = node.arguments.at(-1);
+    if (!last || !ts.isPostfixUnaryExpression(last) || !ts.isIdentifier(last.operand) ||
+        node.questionDotToken) return;
+    const callee = getCalledFunction(node);
+    const body = callee?.node.body;
+    if (!callee || callee.isWriting || !body) return;
+    const result = ts.isBlock(body)
+      ? body.statements.length === 1 && ts.isReturnStatement(body.statements[0])
+        ? body.statements[0].expression
+        : undefined
+      : body;
+    if (!result || !ts.isIdentifier(result)) return;
+    const position = getParameterSymbols(callee.node).indexOf(getPresent(getSymbol(result)));
+    if (position < 0 || !isPrimitiveType(getType(result))) return;
+    const args = translateArguments(node.arguments.slice(0, -1), scope);
+    const previous = requireNumber(last.operand, scope);
+    const operator = last.operator === Kind.PlusPlusToken ? PLUS : MINUS;
+    return {
+      value: position === args.length ? previous : args[position],
+      environment: updateTarget(getTarget(last.operand, scope), scope.environment, (old) =>
+        getBinary(operator, old, simple("1")),
+      ),
+    };
+  };
+
   const translateInitializer = (node: ts.Expression, scope: Scope): Mutation => {
-    const mutation = ts.isCallExpression(node) ? translateMutation(node, scope) : undefined;
+    const mutation = ts.isCallExpression(node)
+      ? translateProjection(node, scope) ?? translateMutation(node, scope)
+      : undefined;
     return mutation ?? { environment: scope.environment, value: translateExpression(node, scope) };
   };
 
@@ -1339,6 +1381,10 @@ export const createTranslator = (module: ProofModule) => {
     const rest = (environment: Environment) =>
       runStatements(statements, index + 1, withEnvironment(scope, environment));
     if (ts.isEmptyStatement(statement)) return rest(scope.environment);
+    if (scope.inLoop && ts.isBreakOrContinueStatement(statement) && !statement.label) {
+      const transfer = ts.isBreakStatement(statement) ? "break" : "continue";
+      return leaf({ ...scope.environment, transfer }, true);
+    }
     if (ts.isReturnStatement(statement)) {
       const returned =
         statement.expression === undefined
@@ -1348,7 +1394,12 @@ export const createTranslator = (module: ProofModule) => {
     }
     if (ts.isBlock(statement)) return runThen(runStatements(statement.statements, 0, scope), rest);
     if (ts.isIfStatement(statement)) {
-      const condition = requireBoolean(statement.expression, scope);
+      const test = statement.expression;
+      // A sequence is truthy even when empty. Restrict this to an identifier
+      // so no computation or effect is erased.
+      const condition = ts.isIdentifier(test) && isArray(test)
+        ? simple("TRUE")
+        : requireBoolean(test, scope);
       const whenTrue = runStatements([statement.thenStatement], 0, scope);
       const whenFalse =
         statement.elseStatement === undefined
@@ -1663,9 +1714,8 @@ export const createTranslator = (module: ProofModule) => {
     ];
   };
 
-  // Expose a loop back edge as an action. Invariance at every intermediate
-  // state implies invariance after any finite number of iterations. A false
-  // guard or an immediate break leaves the state unchanged (stuttering).
+  // Only paths reaching the back edge must decrease the measure. A break
+  // can follow writes, so check its postcondition in the resulting state.
   const loopStep = (body: ts.Block, scope: Scope) => {
     const loop = body.statements[0];
     if (
@@ -1679,31 +1729,39 @@ export const createTranslator = (module: ProofModule) => {
       );
     }
     const condition = ts.isWhileStatement(loop) ? loop.expression : getPresent(loop.condition);
-    const guards = [requireBoolean(condition, scope).text];
-    const statements = ts.isBlock(loop.statement) ? loop.statement.statements : [loop.statement];
-    const first = statements[0];
-    let offset = 0;
-    if (first && ts.isIfStatement(first) && !first.elseStatement) {
-      const branch = first.thenStatement;
-      const stop = ts.isBlock(branch) && branch.statements.length === 1 ? branch.statements[0] : branch;
-      if (ts.isBreakStatement(stop) && !stop.label) {
-        guards.push("~(" + requireBoolean(first.expression, scope).text + ")");
-        offset = 1;
-      }
-    }
-    const guard = guards.map((term) => "(" + term + ")").join(" /\\ ");
+    const guard = requireBoolean(condition, scope).text;
     const enabled = formatLets(scope.lets, guard, 2);
-    const bodyTree = runStatements(statements, offset, scope);
-    if (hasDoneLeaf(bodyTree)) {
-      throw new TlaTypeScriptError("A ranked loop cannot return from its body", loop);
-    }
+    const statements = ts.isBlock(loop.statement) ? loop.statement.statements : [loop.statement];
+    const bodyTree = runStatements(statements, 0, { ...scope, inLoop: true });
     const update = ts.isForStatement(loop) ? loop.incrementor : undefined;
-    const tree = update
-      ? runThen(bodyTree, (environment) =>
-          runEffect(update, withEnvironment(scope, environment), (next) => leaf(next, false)),
-        )
-      : bodyTree;
-    return { guard: enabled, step: guard + " /\\ (" + formatTree(tree, undefined, formatStep) + ")" };
+    let hasBreak = false;
+    const tree = mapLeaves(bodyTree, (branch) => {
+      const { environment, isDone } = branch;
+      if (environment.transfer === "break") {
+        hasBreak = true;
+        return branch;
+      }
+      if (isDone && environment.transfer !== "continue") {
+        throw new TlaTypeScriptError("A ranked loop cannot return from its body", loop);
+      }
+      // Both normal fallthrough and continue execute the for increment.
+      return update
+        ? runEffect(update, withEnvironment(scope, environment), (next) => leaf(next, false))
+        : branch;
+    });
+    const relation = (breaking: boolean) => {
+      const paths = formatTree(tree, undefined, (environment, column) =>
+        (environment.transfer === "break") === breaking
+          ? formatStep(environment, column)
+          : ["FALSE"],
+      );
+      return "(" + guard + ") /\\ (" + paths + ")";
+    };
+    return {
+      guard: enabled,
+      step: relation(false),
+      breakStep: hasBreak ? formatLets(scope.lets, relation(true), undefined) : undefined,
+    };
   };
 
   const getAction = (proofFunction: ProofFunction, ranked = false): Action => {
@@ -1721,6 +1779,7 @@ export const createTranslator = (module: ProofModule) => {
     const step = loop?.step ?? formatTree(runStatements(body.statements, 0, scope), 2, formatStep);
     return {
       guard: loop?.guard,
+      breakStep: loop?.breakStep,
       name: proofFunction.name,
       parameters: parameters.map((parameter) => parameter[1]),
       text: joinDefinition(

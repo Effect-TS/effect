@@ -1582,9 +1582,14 @@ export const frameModel = (
   };
   const boundPrefixes: string[] = [];
   const boundIndexes: number[] = [];
+  // State fields have a separate namespace, but the model rewriter
+  // recognizes state reads by name even inside domain comprehensions.
+  const declaredNames = new Set(declarations.map((entry) => entry.name));
   const reserveBoundName = (prefix: string) => {
     boundPrefixes.push(prefix);
-    boundIndexes.push(names.getFreshIndex(prefix));
+    let index = names.getFreshIndex(prefix);
+    while (declaredNames.has(getFreshName(prefix, index))) index = names.getFreshIndex(prefix);
+    boundIndexes.push(index);
   };
   const markBoundName = (id: number) => `${NAME_MARK}${id}${NAME_MARK}`;
   const getBoundName = (prefix: string) => {
