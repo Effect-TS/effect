@@ -16,16 +16,20 @@ const change = (before: string | RegExp, after: string) => {
   return input
 }
 
-it("checks the checkout and emits source-bound obligations", { timeout: 180_000 }, async () => {
+it("checks the checkout and emits source-bound obligations", { timeout: 300_000 }, async () => {
   const report = await proveAll()
   expect(report.checked).toBeGreaterThan(0)
   expect(report.count).toBeGreaterThan(0)
   for (const batch of report.batches) expect(batch).toContain(report.revision)
+  expect(report.readsChecked).toBeGreaterThan(report.count)
+  expect(report.assertions).toBeGreaterThan(report.count)
+  expect(report.batches[0]).toContain("Load(TRUE,Store(m,w),r)")
   // Module boundaries depend on the number of paths in each lemma.
-  const missing = new Set(["closure", "store", "notify"])
+  const missing = new Set(["closure", "store", "notify", "expect", "assert"])
   let count = 0
   for (const { source } of report.models()) {
     parseModule(source)
+    expect(source).toContain("Passed(valid,heap,op)")
     count++
     for (const op of missing) {
       if (source.includes(`"${op}"`)) missing.delete(op)

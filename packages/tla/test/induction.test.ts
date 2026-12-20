@@ -1,4 +1,5 @@
-import { add, induct, Term } from "#tla/induction"
+import { prove } from "#tla"
+import { add, induct, residual, Term } from "#tla/induction"
 import { Evaluator, Sources } from "#tla/symbolic"
 import { expect, it } from "vitest"
 
@@ -104,4 +105,39 @@ it("interprets a leading super call and rejects a replacement receiver", () => {
     })
   construct("")
   expect(() => construct("return {}")).toThrow(/Unsupported/)
+})
+
+it.each(["captured read", "closure", "observer", "return", "postcondition"])(
+  "rejects a stale %s in the residual transition relation",
+  (fault) => {
+    const paths = induct((path) => {
+      const env = {}
+      const other = {}
+      const fn = () => {}
+      const worker = {}
+      path.step("bind", env, "open", false)
+      path.step("closure", fn, "source.ts:1", env)
+      path.step("store", worker, "observer", fn)
+      path.step("store", env, "open", true)
+      path.step("notify", worker, fault === "observer" ? other : fn, {})
+      path.step("call", fn, {}, fault === "closure" ? other : env)
+      path.step("load", env, "open", fault !== "captured read")
+      path.step("return", fault === "return" ? other : fn, undefined)
+      path.expect("remains open", env, "open", fault !== "postcondition")
+    })
+    expect(() => residual(paths, "test")).toThrow(/Unproved state transition/)
+  }
+)
+
+it("fails a transition proof if the generated heap update drops stores", { timeout: 60_000 }, async () => {
+  const paths = induct((path) => {
+    const x = new Term("x")
+    path.assume(0, x)
+    path.prove("nonnegative", 0, x)
+  })
+  const [transitions] = residual(paths, "test").batches
+  const source = transitions.replace("THEN Store(m,op) ELSE m", "THEN m ELSE m")
+  expect(source).not.toBe(transitions)
+  const result = await prove({ source, workers: 1 })
+  expect(result.obligations.some((o) => o.status === "failed")).toBe(true)
 })
