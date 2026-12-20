@@ -63,6 +63,7 @@ export interface Operator {
 }
 
 export interface Action extends Operator {
+  guard?: string;
   text: string;
 }
 
@@ -1662,7 +1663,50 @@ export const createTranslator = (module: ProofModule) => {
     ];
   };
 
-  const getAction = (proofFunction: ProofFunction): Action => {
+  // Expose a loop back edge as an action. Invariance at every intermediate
+  // state implies invariance after any finite number of iterations. A false
+  // guard or an immediate break leaves the state unchanged (stuttering).
+  const loopStep = (body: ts.Block, scope: Scope) => {
+    const loop = body.statements[0];
+    if (
+      body.statements.length !== 1 ||
+      !(ts.isWhileStatement(loop) || ts.isForStatement(loop)) ||
+      (ts.isForStatement(loop) && (loop.initializer || !loop.condition))
+    ) {
+      throw new TlaTypeScriptError(
+        "A ranked action must contain only a while loop or a guarded for loop without an initializer",
+        body,
+      );
+    }
+    const condition = ts.isWhileStatement(loop) ? loop.expression : getPresent(loop.condition);
+    const guards = [requireBoolean(condition, scope).text];
+    const statements = ts.isBlock(loop.statement) ? loop.statement.statements : [loop.statement];
+    const first = statements[0];
+    let offset = 0;
+    if (first && ts.isIfStatement(first) && !first.elseStatement) {
+      const branch = first.thenStatement;
+      const stop = ts.isBlock(branch) && branch.statements.length === 1 ? branch.statements[0] : branch;
+      if (ts.isBreakStatement(stop) && !stop.label) {
+        guards.push("~(" + requireBoolean(first.expression, scope).text + ")");
+        offset = 1;
+      }
+    }
+    const guard = guards.map((term) => "(" + term + ")").join(" /\\ ");
+    const enabled = formatLets(scope.lets, guard, 2);
+    const bodyTree = runStatements(statements, offset, scope);
+    if (hasDoneLeaf(bodyTree)) {
+      throw new TlaTypeScriptError("A ranked loop cannot return from its body", loop);
+    }
+    const update = ts.isForStatement(loop) ? loop.incrementor : undefined;
+    const tree = update
+      ? runThen(bodyTree, (environment) =>
+          runEffect(update, withEnvironment(scope, environment), (next) => leaf(next, false)),
+        )
+      : bodyTree;
+    return { guard: enabled, step: guard + " /\\ (" + formatTree(tree, undefined, formatStep) + ")" };
+  };
+
+  const getAction = (proofFunction: ProofFunction, ranked = false): Action => {
     const body = proofFunction.node.body;
     if (body === undefined || !ts.isBlock(body)) {
       throw new TlaTypeScriptError(
@@ -1673,13 +1717,15 @@ export const createTranslator = (module: ProofModule) => {
     const names = createFunctionNames();
     const parameters = getParameters(proofFunction.node, names);
     const scope = createFunctionScope(parameters, names);
-    const tree = runStatements(body.statements, 0, scope);
+    const loop = ranked ? loopStep(body, scope) : undefined;
+    const step = loop?.step ?? formatTree(runStatements(body.statements, 0, scope), 2, formatStep);
     return {
+      guard: loop?.guard,
       name: proofFunction.name,
       parameters: parameters.map((parameter) => parameter[1]),
       text: joinDefinition(
         getSignature(proofFunction.name, parameters),
-        formatLets(scope.lets, formatTree(tree, 2, formatStep), 2),
+        formatLets(scope.lets, step, 2),
       ),
     };
   };

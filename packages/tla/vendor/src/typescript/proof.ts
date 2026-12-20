@@ -1,10 +1,11 @@
 import ts from "@typescript/typescript6";
+import type { ProveOptions } from "../prover/prove";
 import type { CompileOptions } from "../compile";
 import { TlaTypeScriptError } from "../errors";
 import { getPresent } from "../get-present";
 import { hasModifier } from "./context";
 import { createNames, getFreshName } from "./names";
-import { isBooleanType } from "./proof-domains";
+import { isBooleanType, isNumberType } from "./proof-domains";
 import {
   createTranslator,
   describe,
@@ -232,7 +233,7 @@ const readProofModule = (sourceFile: ts.SourceFile, checker: ts.TypeChecker): Pr
 const getReturnType = (checker: ts.TypeChecker, proofFunction: ProofFunction) =>
   checker.getSignatureFromDeclaration(proofFunction.node)?.getReturnType();
 
-const printProofModule = (name: string, module: ProofModule) => {
+const printProofModule = (name: string, module: ProofModule, loops: NonNullable<ProveOptions["loops"]>) => {
   const checker = module.checker;
   const translator = createTranslator(module);
   const functions = [...module.functions.values()];
@@ -252,9 +253,28 @@ const printProofModule = (name: string, module: ProofModule) => {
     if (!proofFunction.isWriting && !isInvariant(proofFunction))
       translator.defineOperator(proofFunction);
   }
+  const contracts = new Map<string, { rank: string; post: string }>();
+  for (const [key, contract] of Object.entries(loops)) {
+    const action = functions.find((f) => f.symbol.name === key);
+    const rank = functions.find((f) => f.symbol.name === contract.decreases);
+    const post = functions.find((f) => f.symbol.name === contract.ensures);
+    const rankType = rank && getReturnType(checker, rank);
+    const postType = post && getReturnType(checker, post);
+    if (
+      !action?.isExported || !action.isWriting || action.node.parameters.length !== 0 ||
+      !rank || rank.isWriting || rank.node.parameters.length !== 0 || !rankType || !isNumberType(rankType) ||
+      !post || post.isWriting || post.node.parameters.length !== 0 || !postType || !isBooleanType(postType)
+    ) {
+      throw new TlaTypeScriptError(
+        "Expected a parameterless exported action, pure numeric measure and pure boolean postcondition for " + key,
+        action?.node ?? module.variables[0].node,
+      );
+    }
+    contracts.set(action.name, { rank: rank.name, post: post.name });
+  }
   const actions = functions
     .filter((proofFunction) => proofFunction.isExported && proofFunction.isWriting)
-    .map((proofFunction) => translator.getAction(proofFunction));
+    .map((proofFunction) => translator.getAction(proofFunction, contracts.has(proofFunction.name)));
   const invariantDefinitions: Definition[] = [];
   const invariants = functions
     .filter(isInvariant)
@@ -322,6 +342,17 @@ const printProofModule = (name: string, module: ProofModule) => {
       `  <2>. QED BY ${steps.map((_step, index) => `<2>${index + 1}`).join(", ")} DEF Next`,
       "<1>. QED BY <1>1, <1>2, PTL DEF Spec",
     ].join("\n"),
+    ...actions.flatMap((action) => {
+      const contract = contracts.get(action.name);
+      if (!contract) return [];
+      const { rank, post } = contract;
+      const defs = formatDefs("Inv", "TypeOK", action.name, "vars");
+      return [
+        "THEOREM (Inv /\\ " + action.name + ") => (" + rank + " \\in Nat /\\ " +
+          rank + "' \\in Nat /\\ " + rank + "' < " + rank + ")\n  BY " + defs,
+        "THEOREM (Inv /\\ ~(" + getPresent(action.guard) + ")) => " + post + "\n  BY " + defs,
+      ];
+    }),
     ...invariantTexts.map(
       (invariant) =>
         `THEOREM Spec => []${invariant.startsWith("\\A") ? `(${invariant})` : invariant} BY Invariance, PTL DEF Inv`,
@@ -331,7 +362,7 @@ const printProofModule = (name: string, module: ProofModule) => {
   return `${sections.join("\n\n")}\n`;
 };
 
-export const compileProofSpec = (options: CompileOptions): ProofSpec => {
+export const compileProofSpec = (options: CompileOptions, loops: NonNullable<ProveOptions["loops"]> = {}): ProofSpec => {
   const fileName = (options.fileName ?? "spec.ts").replaceAll("\\", "/");
   const library = options.libraries === undefined ? undefined : createLibrary(options.libraries);
   const system =
@@ -342,6 +373,6 @@ export const compileProofSpec = (options: CompileOptions): ProofSpec => {
   const name = getModuleName(fileName);
   return {
     name,
-    source: printProofModule(name, readProofModule(program.sourceFile, program.checker)),
+    source: printProofModule(name, readProofModule(program.sourceFile, program.checker), loops),
   };
 };

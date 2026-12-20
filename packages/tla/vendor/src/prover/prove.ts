@@ -66,6 +66,8 @@ export interface ProveResult {
 }
 
 export interface ProveOptions {
+  /** Name the pure ranking function and exit predicate for each single-loop action. */
+  loops?: Readonly<Record<string, { decreases: string; ensures: string }>>;
   source: string;
   loadModule?: (name: string) => string | undefined;
   signal?: AbortSignal;
@@ -734,10 +736,13 @@ export const proveObligations = async (
 /** Proves the theorems of a TLA+ module, or the invariants of the TypeScript program that compile() compiled into the spec it's given. */
 export const prove = async (options: ProveOptions): Promise<ProveResult> => {
   const program = getCompiledProgram(options);
+  if (program === undefined && options.loops !== undefined) {
+    throw new TlaProverError("Loop contracts require the result of compile()");
+  }
   const source =
     program === undefined
       ? options.source
-      : (await import("../typescript/proof")).compileProofSpec(program).source;
+      : (await import("../typescript/proof")).compileProofSpec(program, options.loops).source;
   const results = getObligations(
     [{ file: `${getModuleName(source)}.tla`, source }],
     (moduleName) => {
