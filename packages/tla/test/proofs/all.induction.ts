@@ -4,7 +4,7 @@ import { type Env, Evaluator, Sources } from "#tla/symbolic"
 import ts from "@typescript/typescript6"
 import { mkdirSync, writeFileSync } from "node:fs"
 import { fiberRuntime } from "./all.runtime.ts"
-import { causes } from "./causes.ts"
+import { causeInduction, reason, retained } from "./causes.ts"
 import { startup } from "./reentrant.ts"
 import { files } from "./sources.ts"
 
@@ -72,7 +72,7 @@ function obligation(sources: Sources, p: Path) {
     if (outcome === "pending") return item
     admitted = add(admitted, 1)
     const exit = outcome === "success" ? success(item) : failure(item)
-    if (!result && outcome === "failure") failed = exit
+    if (outcome === "failure" && (!result || exit.cause.reasons[0]?._tag !== "Fail")) failed = exit
     else if (!discard) owed = item
     return exit
   }
@@ -92,9 +92,11 @@ function obligation(sources: Sources, p: Path) {
   const input = kind === "record" ? record : kind === "array" ? sequence(n, fields) : iterable
   const primitive = (name: string) => vm.load(core, name)
   const success = (value: Value) => primitive("exitSucceed")(value)
-  const reasons = causes(p)
-  const failure = (value: Value) => primitive("exitFailCause")(reasons.fresh(value))
-  const previous = () => primitive("exitFailCause")(reasons.previous())
+  const failure = (value: Value) => {
+    const kind = p.choose("failure kind", ["Fail", "Die", "Interrupt", "empty"] as const)
+    return primitive("exitFailCause")({ reasons: kind === "empty" ? [] : [reason(kind, value)] })
+  }
+  const previous = () => primitive("exitFailCause")({ reasons: [reason(result ? "Die" : "Fail", "previous")] })
   let late: Value
   const cont = () => primitive("contA")
   const args = () => primitive("args")
@@ -108,18 +110,31 @@ function obligation(sources: Sources, p: Path) {
       return exit
     }
     p.check("result input", effect[args()] === payload)
-    return bad ? effect[primitive("contE")](exit.cause, frame) : effect[cont()](payload, frame)
+    if (!bad) return effect[cont()](payload, frame)
+    const converted = effect[primitive("contE")](exit.cause, frame)
+    p.check(
+      "result recovery",
+      exit.cause.reasons[0]?._tag === "Fail"
+        ? converted._tag === "Success" && converted.value._tag === "Failure" && converted.value.failure === payload
+        : converted._tag === "Failure" && converted.cause === exit.cause
+    )
+    return converted
   }
   const settle = (exit: Value, payload: Item) => {
     if (failed || cancelled) {
-      if (exit._tag === "Failure" && exit.cause.reasons[0]._tag === "Fail") {
-        if (failed) late = exit.cause.reasons[0]
+      if (exit._tag === "Failure" && exit.cause.reasons.some((r: Value) => r._tag !== "Interrupt")) {
+        if (failed) late = exit.cause.reasons
         else failed = exit
       }
       return
     }
     if (exit._tag === "Failure") {
-      p.check("failure payload", !result && exit.cause.reasons[0].error === payload)
+      const leaf = exit.cause.reasons[0]
+      p.check(
+        "failure payload",
+        !leaf || leaf._tag === "Interrupt" ||
+          (leaf._tag === "Die" ? leaf.defect === payload : !result && leaf.error === payload)
+      )
       failed = exit
     } else {
       let value = exit.value
@@ -158,7 +173,7 @@ function obligation(sources: Sources, p: Path) {
     p.check(
       "terminal exit",
       failed
-        ? terminal?._tag === "Failure" && reasons.retained(terminal.cause.reasons, failed.cause.reasons, late)
+        ? terminal?._tag === "Failure" && retained(terminal.cause.reasons, failed.cause.reasons, late)
         : cancelled
         ? terminal?._tag === "Success"
         : terminal === undefined
@@ -170,7 +185,12 @@ function obligation(sources: Sources, p: Path) {
   const complete = (exit: Value, cleanupOnly: boolean) => {
     p.equal("join before publication", live, 0)
     p.check("single publication", !resumed && cleanupOnly === cancelled)
-    p.check("publish failure", failed ? exit === failed : exit._tag === "Success")
+    p.check(
+      "publish failure",
+      failed
+        ? exit._tag === "Failure" && retained(exit.cause.reasons, failed.cause.reasons, late)
+        : exit._tag === "Success"
+    )
     if (!failed && !cancelled) p.equal("all inputs admitted", admitted, n)
     p.step("publish", cleanupOnly, exit)
     resumed = true
@@ -231,7 +251,7 @@ function obligation(sources: Sources, p: Path) {
       const remaining = new Term("remaining")
       p.assume(0, remaining)
       p.assume(remaining, live)
-      if (!result && p.choose("reentrant failure", [false, true])) {
+      if (p.choose("reentrant failure", [false, true])) {
         p.assume(add(remaining, 1), live)
         failed = previous()
         pumping!.write("terminal", failed)
@@ -399,7 +419,6 @@ function obligation(sources: Sources, p: Path) {
     descriptor = true
   }
   const loop = (node: ts.IterationStatement, env: Env) => {
-    if (node.getSourceFile().fileName === core && ts.isForOfStatement(node)) return reasons.head(env)
     if (
       node.getSourceFile().fileName === core || node.getSourceFile().fileName === root + "Hash.ts" ||
       node.getSourceFile().fileName === root + "Equal.ts"
@@ -530,8 +549,6 @@ function obligation(sources: Sources, p: Path) {
       }
     },
     read(obj, k) {
-      const read = reasons.read(obj, k)
-      if (read !== undefined) return read
       if (obj === record) {
         p.check("read by own key", k === key && keyIndex !== undefined)
         return fields(keyIndex!)
@@ -620,7 +637,7 @@ function obligation(sources: Sources, p: Path) {
           admitted = add(admitted, 1)
         }
         if (exit._tag === "Failure") {
-          p.check("sequential failure", exit === failed)
+          p.check("sequential failure", exit.cause === failed?.cause)
           p.cut()
         }
         p.equal("sequential progress", env.read("index"), add(cursor, 1))
@@ -647,7 +664,7 @@ function obligation(sources: Sources, p: Path) {
     }
   }
   if (failed) {
-    p.check("failure propagated", effect === failed && !owed)
+    p.check("failure propagated", effect.cause === failed.cause && !owed)
     return
   }
   p.equal("successful length", admitted, n)
@@ -670,7 +687,11 @@ function obligation(sources: Sources, p: Path) {
 
 export async function proveAll(input = files) {
   const sources = new Sources(input)
-  const paths = [...startup(sources, implementation), ...induct((p) => obligation(sources, p))]
+  const paths = [
+    ...startup(sources, implementation),
+    ...causeInduction(sources, implementation),
+    ...induct((p) => obligation(sources, p))
+  ]
   const revision = sources.revision()
   const coverage = new Set(paths.flatMap((p) => p.claims))
   for (
@@ -689,7 +710,22 @@ export async function proveAll(input = files) {
       "discard allocation",
       "symbol loop decreases",
       "record loop decreases",
-      "cause scan decreases"
+      "cause scan decreases",
+      "update selected bucket",
+      "preserve defect annotations",
+      "reuse exactly identical members",
+      "use deduplicated reasons",
+      "aggregate filtered operands",
+      "select first match",
+      "retain ordered prefix",
+      "error scan decreases",
+      "first typed error",
+      "recover first typed error",
+      "propagate unrecoverable cause",
+      "preserve first composite cause",
+      "ignore late interruptions",
+      "retain non-interrupt reasons after cancellation",
+      "combine composite causes"
     ]
   ) {
     if (!coverage.has(name)) throw new Error("Untranslated obligation: " + name)

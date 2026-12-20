@@ -64,3 +64,44 @@ it("keeps recursively invoked callbacks attached to the original cell", () => {
   expect(cells[0]).not.toBe(cells[2])
   expect(cells[0]).toBe(cells[3])
 })
+
+it("interprets a leading super call and rejects a replacement receiver", () => {
+  const construct = (body: string) =>
+    induct((path) => {
+      const vm = new Evaluator(
+        new Sources(
+          new Map([[
+            "root.ts",
+            `
+      class Base {
+        constructor(value) { this.value = value; ${body} }
+      }
+      export class Child extends Base {
+        constructor(value = "fallback") { super(value); this.saved = this.value }
+      }
+    `
+          ]])
+        ),
+        {
+          path,
+          globals: {},
+          runtime: new Map(),
+          loop() {
+            throw new Error("unexpected loop")
+          },
+          read(obj, k) {
+            return obj[k]
+          },
+          write(obj, k, v) {
+            obj[k] = v
+          }
+        }
+      )
+      const Child = vm.exported("root.ts", "Child")
+      path.check("default parameter", new Child().saved === "fallback")
+      expect(new Child(null).saved).toBeNull()
+      expect(new Child(42).saved).toBe(42)
+    })
+  construct("")
+  expect(() => construct("return {}")).toThrow(/Unsupported/)
+})

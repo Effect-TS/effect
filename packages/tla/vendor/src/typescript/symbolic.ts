@@ -146,6 +146,14 @@ export class Evaluator {
   private callSite?: ts.CallExpression;
   private bodies = new WeakMap<Function, ts.ConciseBody>();
 
+  // Pointwise collection reductions cannot supply an index or array.
+  requireUnaryArrow(fn: Function) {
+    const arrow = this.bodies.get(fn)?.parent;
+    if (!arrow || !ts.isArrowFunction(arrow) || arrow.parameters.length !== 1 ||
+        !ts.isIdentifier(arrow.parameters[0]!.name) || arrow.parameters[0]!.dotDotDotToken)
+      throw new Error("Unsupported indexed collection callback");
+  }
+
   // A recursive cut is sound only when the caller has no work left.
   requireTailCall(caller: Function) {
     const call = this.callSite;
@@ -204,14 +212,23 @@ export class Evaluator {
       if (ts.isVariableDeclaration(node) && node.initializer)
         value = this.expr(node.initializer, env);
       else if (ts.isFunctionDeclaration(node)) value = this.fn(node, env);
-      else if (
-        ts.isClassDeclaration(node) &&
-        !node.heritageClauses?.some((c) => c.token === K.ExtendsKeyword)
-      ) {
+      else if (ts.isClassDeclaration(node)) {
         const ctor = node.members.find(ts.isConstructorDeclaration);
         if (!ctor || node.members.some((m) => ts.isPropertyDeclaration(m) && m.initializer))
           return unsupported(node);
+        const base = node.heritageClauses?.find((c) => c.token === K.ExtendsKeyword);
+        if (base) {
+          // Only constructors that initialize the receiver with a leading
+          // super call. Reject replacement receivers and field initializers.
+          const first = ctor.body?.statements[0];
+          if (!first || !ts.isExpressionStatement(first) || !ts.isCallExpression(first.expression) ||
+              first.expression.expression.kind !== K.SuperKeyword) return unsupported(ctor);
+          const parent = this.expr(base.types[0]!.expression, env);
+          if (!this.captured.has(parent)) return unsupported(base);
+          env.bind("super", parent);
+        }
         value = this.fn(ctor, env);
+        if (base) Object.setPrototypeOf(value.prototype, env.read("super").prototype);
       } else return unsupported(node);
       const proto = this.sources.get(file, name + ".prototype");
       if (proto && ts.isBinaryExpression(proto) && proto.operatorToken.kind === K.EqualsToken)
@@ -243,10 +260,12 @@ export class Evaluator {
       }
       let i = 0;
       for (const p of node.parameters) {
-        if (!ts.isIdentifier(p.name) || p.dotDotDotToken || p.initializer) return unsupported(p);
+        if (!ts.isIdentifier(p.name) || p.dotDotDotToken) return unsupported(p);
         if (p.name.text !== "this") {
-          vm.host.path.step("bind", scope, p.name.text, args[i]);
-          scope.bind(p.name.text, args[i++]);
+          const arg = args[i++];
+          const bound = arg === undefined && p.initializer ? vm.expr(p.initializer, scope) : arg;
+          vm.host.path.step("bind", scope, p.name.text, bound);
+          scope.bind(p.name.text, bound);
         }
       }
       const value = ts.isBlock(body)
@@ -425,10 +444,23 @@ export class Evaluator {
       }
       return result;
     }
-    if (ts.isArrayLiteralExpression(node)) return node.elements.map(ev);
+    if (ts.isArrayLiteralExpression(node)) {
+      const values: Value[] = [];
+      for (const element of node.elements) {
+        if (ts.isSpreadElement(element)) {
+          for (const item of ev(element.expression)) values.push(item);
+        } else values.push(ev(element));
+      }
+      return values;
+    }
     if (ts.isNewExpression(node))
       return Reflect.construct(ev(node.expression), node.arguments?.map(ev) ?? []);
     if (ts.isCallExpression(node) && !node.questionDotToken) {
+      if (node.expression.kind === K.SuperKeyword) {
+        const result = Reflect.apply(env.read("super"), env.read("this"), node.arguments.map(ev));
+        if (result !== undefined) return unsupported(node);
+        return env.read("this");
+      }
       const ref = this.ref(node.expression, env);
       if (
         ts.isPropertyAccessExpression(node.expression) &&
