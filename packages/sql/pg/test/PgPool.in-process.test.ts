@@ -424,7 +424,7 @@ describe("PgPool connection spans", () => {
     }).pipe(Effect.withTracer(tracer))
   })
 
-  it.effect("overrides queryTextValues span names with SpanNameGenerator while keeping attributes", () => {
+  it.effect("names queryTextValues spans from the query with SpanNameGenerator while keeping attributes", () => {
     const { spans, tracer } = recording()
     return Effect.gen(function*() {
       const sql = yield* PgClient.make({
@@ -434,7 +434,7 @@ describe("PgPool connection spans", () => {
       })
       yield* sql.queryTextValues("SELECT 1")
       yield* sql.queryTextValues("SELECT 1").pipe(
-        Effect.provideService(Statement.SpanNameGenerator, () => "sql.execute")
+        Effect.provideService(Statement.SpanNameGenerator, (_, { getQueryText }) => getQueryText())
       )
       assert.deepStrictEqual(
         spans
@@ -447,7 +447,7 @@ describe("PgPool connection spans", () => {
           ]),
         [
           ["app", "app", "127.0.0.1", 55415],
-          ["sql.execute", "app", "127.0.0.1", 55415]
+          ["SELECT 1", "app", "127.0.0.1", 55415]
         ]
       )
     }).pipe(Effect.withTracer(tracer), Effect.provide(Reactivity.layer))
