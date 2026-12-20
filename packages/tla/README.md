@@ -1,21 +1,13 @@
 # Verification with TLA-ts
 
-This private workspace runs manual theorem proofs and bounded model checks against the checkout. The last command runs both, including the coordinator checks. The proof suite is excluded from ordinary test runs.
+This private workspace runs manual theorem proofs and bounded model checks against the checkout. The last command runs both, including the coordinator check. The proof suite is excluded from ordinary test runs.
 
 ```sh
 nix develop -c pnpm --filter @effect/tla test:loops
 nix develop -c pnpm --filter @effect/tla test:runtime
 nix develop -c pnpm --filter @effect/tla exec tsx test/proofs/verify.ts stack
-nix develop -c pnpm --filter @effect/tla test:coordinator
 nix develop -c pnpm --filter @effect/tla verify:all
 nix develop -c pnpm --filter @effect/tla test:proofs
-```
-
-The safety proof runs on the checkout by default and fails on the recursive coordinator. To check [#12054](https://github.com/Effect-TS/effect/pull/12054) without changing the checkout, fetch the commit and select it explicitly. The [loader](test/proofs/sources.ts) reads only `packages/effect/src/internal/effect.ts` from the selected local revision for coordinator tests. All other sources come from the checkout.
-
-```sh
-nix develop -c git fetch origin refs/pull/12054/head
-nix develop -c env TLA_COORDINATOR_REVISION=2123402f75f8469b7dc7aa46132288bfce696a98 pnpm --filter @effect/tla test:proofs
 ```
 
 ## Local source
@@ -65,49 +57,6 @@ const result = await prove({
 The proof translator exposes a continuing iteration as a guarded action. The exported invariant must hold initially and after every iteration. The checker separately proves that the measure stays in the natural numbers and strictly decreases on each such step, and that leaving the loop implies the postcondition. This establishes termination for an uninterrupted invocation assuming its body terminates. It does not guarantee scheduling or termination under interference. The model checker still runs the original loop.
 
 This feature accepts a parameterless action consisting of one `while` or guarded `for` without an initializer. An unlabeled `continue` skips the rest of the body and runs the `for` increment. An unlabeled `break` skips both. Each break path must establish the invariant and postcondition after any writes, without a decrease requirement. Other control transfers, nested loops and unsupported TypeScript constructs produce translation errors. The proof uses TLA-ts integer and sequence semantics. It does not cover JavaScript number overflow, arbitrary callbacks or module imports.
-
-## Composing actions across callbacks
-
-The local `prove({ ...spec, protocol })` option composes parameterless exported actions over shared state. Each action has a `requires` guard, an `ensures` postcondition and a `modifies` list. The guards define which calls the environment can make. They are assumptions about entry. For every enabled action the prover checks the shared invariant, its postcondition and that every other variable remains unchanged. It also checks the final postcondition, equivalence of completion with no enabled guards, and availability of a nonoptional action before completion. A common natural-number measure decreases on each action. This excludes infinite sequences of actions. It does not force an environment to take an enabled action.
-
-### Concurrent Effect.all
-
-The [test](test/coordinator.test.ts) uses a [restricted adapter](test/proofs/coordinator.ts) for the async portion of `iterateConcurrentImpl`. It checks the source structure and translates the loop guard, terminal checks, observer, cancellation, [record and step](test/proofs/record.ts), and drain branches. The adapter manually splits the loop into actions at `onItem` and `forkUnsafe`. At either call any number of live siblings may finish, or the parent may cancel. Inline exits, synchronous fork exits, and registration of a pending child are distinct outcomes. If a sibling fails during mapping, the proof folds a subsequent inline exit into the stop transition and abstracts its cause. Any already settled prefix is outside the proof. Indices start at zero for the remaining suffix.
-
-For any finite suffix and positive integer concurrency limit, the invariant tracks the following properties.
-
-- Admission advances in index order without duplicates. Once terminal, no new fork starts. A fork already in progress occupies a slot until it registers or reports its exit.
-- Admitted work equals settled work plus registered workers plus any outstanding fork. A callback cannot reenter an active pump. When the pump stops with live workers, it has exhausted the inputs, filled capacity or requested interruption.
-- The coordinator requests interruption at most once and resumes once at completion, after joining all admitted workers. Completion does not rely on the optional parent cancellation action. Progress assumes the pump runs, calls return and pending workers eventually report exits.
-- An arbitrary symbolic index tracks its own pending worker and integer payload. On successful collection the corresponding slot has that value and is written exactly once. With `discard` there are no writes.
-
-The translation and contracts are trusted. A live set is represented by its size and membership of the symbolic worker. Forks produce fresh workers, observers report one exit per worker, and interrupting the live set is a single request whose acknowledgements may arrive separately. Cancellation and failure both stop admission. The proof abstracts only the fiber boundary. It does not model mapper-side sibling mutation because that belongs to `Effect.forEach`, not the `Effect.all` input contract. The proof abstracts the callback registration and resume protocol, cause contents, individual interrupt deliveries and cleanup internals. It excludes exceptions, input conversion, the eager prefix, result mode and record reconstruction. The bounded check below still exercises the concrete parent interpreter, live set, callback machinery, failure values and interrupt IDs.
-
-## Unbounded safety proof for concurrent Effect.all
-
-Run `test:coordinator` independently of the bounded checker. The [safety test](test/coordinator.test.ts) requires zero reachable violations on the selected source. There is no schedule, input length, concurrency limit, trace depth or expected failure list supplied to the prover.
-
-1. The [source adapter](test/proofs/safety.ts) recognizes the recursive `go` and guarded `pump` implementations of `iterateConcurrentImpl`. It checks the actual `Effect.all` path and `forEachConcurrent` binding, confirms that the all path supplies effects through the identity mapper, translates guards and callback branches, and supplies summaries of recognized operations. The two control flows share one set of admission, capacity, joining and failure predicates.
-2. TLA-ts generates `Init` and `Next` from the resulting TypeScript actions. A step can advance the loop, register a worker, return a synchronous success or failure from a fork, or deliver a live observer's exit. Observers can run inside a fork. In the recursive implementation a count tracks workers whose captured `paused` flag is set.
-3. The [Horn clause translator](test/proofs/horn.ts) parses that TLA+ and makes `Reach` contain every initial state and every successor of a reachable state. Z3 Spacer checks whether any reachable state violates each predicate over mathematical integers and booleans. The seed must be reachable. A positive answer produces the action names from the solver's derivation. Unknown answers fail the test. The solver receives no candidate invariant as an assumption.
-4. If the safety queries pass, TLA-ts separately checks initialization and preservation of a strengthening that relates the counters to the source cursor. The pump additionally has the progress and collection proof above.
-
-| Property        | Example derived by Spacer on this branch                                                               | With #12054 |
-| --------------- | ------------------------------------------------------------------------------------------------------ | ----------- |
-| `joins`         | A is registered. A fails while B is starting. The parent resumes with B outstanding.                   | Unreachable |
-| `result`        | A fails during B's fork. B then fails synchronously. The first resume reports only one failure.        | Unreachable |
-| `stopsStarting` | A fails during B's fork. B succeeds synchronously, clears the terminal state and allows another start. | Unreachable |
-| `startsOnce`    | A and B fill capacity. A succeeds. B succeeds during C's fork and the observer starts C again.         | Unreachable |
-
-The duplicate start also violates the internal `singleFork` check. The abstraction records the second admission and stops there. A passing proof must show this cutoff is unreachable. Capacity holds through the cutoff. The proof does not reason about execution after two overlapping forks.
-
-The restricted source translation and the translation to Horn clauses are trusted. The safety proof starts at the async loop with opaque input effects from the `Effect.all` collection, the identity mapper used by its implementation, fresh workers, one exit per worker, deferred interrupt acknowledgements and first-resume semantics. It counts distinct typed failures and assumes cause combination preserves them. It excludes throwing calls, external cancellation, error identity, cleanup internals and liveness. The bounded suite exercises the concrete parent interpreter and callback machinery separately.
-
-## Effect.forEach mapper proof
-
-The [mapper proof](test/proofs/foreach.ts) is separate from the `Effect.all` proof. It models the actual `forEachConcurrent` source path and permits a mapper to fail an already live sibling before returning the current effect. The proof then requires that the returned effect is accounted for without starting a worker after terminal state.
-
-The original coordinator leaves this obligation unproved because it can continue into `forkUnsafe` after the mapper has failed a sibling. The latest #12054 coordinator proves the obligation after adding the terminal guard. This test does not model arbitrary mapper internals. It supplies the specific allowed interaction as an environment event and checks the source ordering that handles it.
 
 ## Bounded fiber runtime checks
 
@@ -185,7 +134,7 @@ The checker tests these properties after every action.
 
 This driver covers one interruptible callback with successful cancellation cleanup. It assumes that the environment chooses when to release cleanup. It makes no eventual-delivery guarantee.
 
-## Bounded Effect.all check under an assumed child fiber contract
+## Effect.all under an assumed child fiber contract
 
 ### What runs
 
