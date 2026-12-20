@@ -1,5 +1,5 @@
 import { Context, Effect, type Option, type Result, Schema } from "effect"
-import type { Component, View } from "effect/ui"
+import { type Component, View } from "effect/ui"
 import { Html, Markdown, MarkdownParser } from "effect/ui/html"
 import { describe, expect, it } from "tstyche"
 
@@ -11,6 +11,8 @@ class Tracker extends Context.Service<Tracker, { readonly seen: Effect.Effect<vo
 ) {}
 
 declare const clockChild: View.Child<never, Clock>
+declare const clockContent: View.Content<never, Clock>
+declare const outlet: View.Outlet
 declare const trackerChild: View.Child<never, Tracker>
 declare const document: Markdown.Document
 declare const h: Html.H<never>
@@ -50,6 +52,33 @@ describe("Markdown.islandsFor", () => {
     })
 
     expect<IslandsRequirements<typeof islands>>().type.toBe<never>()
+  })
+
+  it("infers no requirements when island views can return text or outlet nodes", () => {
+    const islands = Markdown.islandsFor(definitions, {
+      Clock: (h, { zone }) => zone === "" ? View.text("none") : h.span.children(zone),
+      Note: () => outlet
+    })
+    const rendered = Markdown.view(h, document, { islands })
+
+    expect<IslandsRequirements<typeof islands>>().type.toBe<never>()
+    expect<View.Requirements<typeof rendered>>().type.toBe<never>()
+  })
+
+  it("preserves service requirements when island views return View.Content or unions with text", () => {
+    const fromContent = Markdown.islandsFor(definitions, {
+      Clock: () => clockContent,
+      Note: () => View.text("none")
+    })
+    const fromUnion = Markdown.islandsFor(definitions, {
+      Clock: (_h, { zone }) => zone === "" ? View.text("none") : clockChild,
+      Note: (h) => h.hr
+    })
+    const rendered = Markdown.view(h, document, { islands: fromContent })
+
+    expect<IslandsRequirements<typeof fromContent>>().type.toBe<Clock>()
+    expect<IslandsRequirements<typeof fromUnion>>().type.toBe<Clock>()
+    expect<View.Requirements<typeof rendered>>().type.toBe<Clock>()
   })
 
   it("requires a view for every definition", () => {
