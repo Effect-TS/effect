@@ -836,10 +836,21 @@ export const createTranslator = (module: ProofModule) => {
     const callee = getCalledFunction(node, scope);
     if (callee === undefined) return translateMethodCall(node, scope);
     if ("node" in callee === false) {
-      throw new TlaTypeScriptError(
-        `tla-ts can't prove a call of ${getFunctionName(callee)} inside an expression: local functions must be effect-free expressions`,
-        node,
-      );
+      const body = callee.body;
+      const expression = body !== undefined && ts.isBlock(body) && body.statements.length === 1 && ts.isReturnStatement(body.statements[0])
+        ? body.statements[0].expression
+        : body !== undefined && !ts.isBlock(body) ? body : undefined;
+      if (expression === undefined) {
+        throw new TlaTypeScriptError(
+          `tla-ts can't prove a call of ${getFunctionName(callee)} inside an expression: local functions must be effect-free expressions`,
+          node,
+        );
+      }
+      const values = new Map(scope.environment.values);
+      for (const [index, parameter] of callee.parameters.entries()) {
+        values.set(getPresent(getSymbol(parameter.name)), translateExpression(node.arguments[index], scope));
+      }
+      return translateExpression(expression, createScope(values, scope.names, scope.lets, scope.localFunctions));
     }
     if (callee.isWriting) {
       throw new TlaTypeScriptError(
