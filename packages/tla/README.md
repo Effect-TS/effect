@@ -16,10 +16,13 @@ nix develop -c pnpm --filter @effect/tla test:proofs
 
 ## Inductive loop proofs
 
-[The loop tests](test/loops.test.ts) parse the checkout and embed each selected loop verbatim into a small verification harness. TLA-ts translates the harness to logical obligations. The tests require both loop obligations, no omitted or missing proofs, and a proved or trivial verdict for every obligation.
+[The loop tests](test/loops.test.ts) parse the checkout and embed selected loops or callback bodies verbatim into a small verification harness. TLA-ts translates the harness to logical obligations. The tests require the decrease and exit obligations, no omitted or missing proofs, and a proved or trivial verdict for every obligation.
 
 - The `Array.dropWhile` loop scans an arbitrary finite sequence of boolean predicate outcomes. The index stays within bounds, every skipped position is true, and the loop stops at the first false position or the end. This assumes a total, pure predicate and a stable input. It does not verify the iterable conversion or final slice.
 - The `prettyLoggerTty` message loop scans an arbitrary finite sequence of integer messages starting at zero. The verification models redaction as identity and logging as a synchronous nonthrowing observer. It checks call order, values and count. It does not cover preparing the first line, an initial offset of one or console behavior.
+- The first loop of `Array.groupWith` collects exactly the initial run of equal integers in any nonempty integer sequence. It stops before the first unequal element or at the end.
+- The `Stream.changesWith` loop consumes a finite integer chunk with an arbitrary previous value. It emits no more values than it has consumed at any point, never repeats adjacent outputs (including the previous value), and tracks the last input. These invariants do not rule out dropping intermediate changes.
+- The array path of `forEachSequential`, used by sequential `Effect.all`, collects all successful results in order. The harness extracts the guard, body and step from the production `whileLoop` call. It supplies a driver that checks the guard, runs the body and passes its successful value to the step exactly once per iteration. Each input stands for an effect that succeeds with that integer. After every step the output equals the corresponding input prefix. The proof assumes a stable dense array and collection enabled. It excludes dispatch, the empty input shortcut, the interpreter, result wrapping, discard, failure, interruption and concurrency.
 
 The fork adds an opt-in `loops` option to `prove`. The keys name exported actions and the values name pure zero-argument functions in the harness.
 
@@ -32,7 +35,7 @@ const result = await prove({
 
 The proof translator exposes a continuing iteration as a guarded action. The exported invariant must hold initially and after every iteration. The checker separately proves that the measure stays in the natural numbers and strictly decreases on each such step, and that leaving the loop implies the postcondition. This establishes termination for an uninterrupted invocation assuming its body terminates. It does not guarantee scheduling or termination under interference. The model checker still runs the original loop.
 
-This feature accepts a parameterless action consisting of one `while` or guarded `for` without an initializer. The body may start with `if (condition) break`. The increment runs after the body on each continuing iteration. Other control transfers, nested loops and unsupported TypeScript constructs produce translation errors. The proof uses TLA-ts integer and sequence semantics. It does not cover JavaScript number overflow, arbitrary callbacks or module imports.
+This feature accepts a parameterless action consisting of one `while` or guarded `for` without an initializer. An unlabeled `continue` skips the rest of the body and runs the `for` increment. An unlabeled `break` skips both. Each break path must establish the invariant and postcondition after any writes, without a decrease requirement. Other control transfers, nested loops and unsupported TypeScript constructs produce translation errors. The proof uses TLA-ts integer and sequence semantics. It does not cover JavaScript number overflow, arbitrary callbacks or module imports.
 
 ## Bounded fiber runtime checks
 
