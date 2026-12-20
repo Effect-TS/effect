@@ -191,6 +191,19 @@ const readProofModule = (sourceFile: ts.SourceFile, checker: ts.TypeChecker, pro
               hasModifier(statement, Kind.ExportKeyword),
               false,
             );
+          } else if (
+            (statement.declarationList.flags & ts.NodeFlags.Const) !== 0 &&
+            ts.isIdentifier(declaration.name) &&
+            declaration.initializer !== undefined
+          ) {
+            const symbol = getSymbol(declaration.name);
+            if (!constants.has(symbol)) {
+              constants.set(symbol, {
+                symbol,
+                name: names.getFresh(declaration.name.text),
+                node: declaration,
+              });
+            }
           }
         }
       }

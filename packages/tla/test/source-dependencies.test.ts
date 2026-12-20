@@ -30,4 +30,14 @@ describe("source-reachable proof translation", () => {
     }).source
     expect(proof).toContain("advance(n) == n + 1")
   })
+
+  it("translates imported constant initializers used by a dependency", () => {
+    const proof = compileProofSpec({
+      source: `import { advance } from "./dependency.ts"\nlet value = 0\nexport function step() { value = advance(value) }`,
+      fileName: "root.ts",
+      files: new Map([["dependency.ts", "const offset = 1\nexport function advance(n: number): number { return n + offset }"]]),
+    }).source
+    expect(proof).toContain("offset == 1")
+    expect(proof).toContain("advance(n) == n + offset")
+  })
 })
