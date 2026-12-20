@@ -6140,63 +6140,6 @@ describe("Runtime", () => {
       )
     })
 
-    it.effect("Mount.committed resumes a beforeCommit mount after the host's commit", () => {
-      const order: Array<string> = []
-      const host = TestHost.makeHost()
-      const step = (name: string) => Effect.sync(() => order.push(name))
-      const Split = Mount.make(
-        "Split",
-        { args: { n: Schema.Number }, beforeCommit: true },
-        (_node, { n }, changes) =>
-          Effect.gen(function*() {
-            yield* step(`prepare ${n}`)
-            yield* Mount.committed
-            yield* step(`measure ${n}`)
-            yield* Stream.runForEach(
-              Stream.drop(changes, 1),
-              ({ n }) =>
-                step(`prepare ${n}`).pipe(Effect.andThen(Mount.committed), Effect.andThen(step(`measure ${n}`)))
-            )
-            return Component.noop
-          })
-      )
-      const Msg = UiSchema.TaggedEnum({ Advance: {} })
-      const Counter = Component.define({
-        name: "Counter",
-        model: Schema.Number,
-        message: Msg,
-        elements: Tiny
-      }).make({
-        init: () => 0,
-        update: ($) => $.model + 1,
-        view: (h, n) => n > 0 ? h.box(h.field.onMount(Split({ n }))) : h.box()
-      })
-      return Effect.gen(function*() {
-        // Outside a mount it doesn't wait.
-        yield* Mount.committed
-        const root = yield* TestHost.mount(Counter, {})
-        yield* TestHost.settle
-        order.length = 0
-        root.send(Msg.Advance())
-        yield* TestHost.settle
-        root.send(Msg.Advance())
-        yield* TestHost.settle
-        assert.deepStrictEqual(order, ["prepare 1", "commit", "measure 1", "prepare 2", "commit", "measure 2"])
-      }).pipe(
-        Effect.provide(
-          Renderer.layer({
-            ...host,
-            runsMounts: true,
-            commit: () => {
-              order.push("commit")
-              host.commit?.()
-            }
-          })
-        ),
-        provideHost
-      )
-    })
-
     it.effect("a late subscriber starts with the latest published args, not an uncommitted render", () => {
       let stream: Stream.Stream<{ readonly n: number }> | undefined
       let sample = false

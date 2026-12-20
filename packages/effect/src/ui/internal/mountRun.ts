@@ -13,17 +13,6 @@ import { isNoop } from "./noop.ts"
 import { afterCommit, refsOf } from "./refs.ts"
 import { Refs } from "./services.ts"
 
-/**
- * Defers work to the host commit that follows the current flush. Outside a
- * mount the work runs at once.
- *
- * @internal
- */
-export const AfterCommit = Context.Reference<(f: () => void) => void>(
-  "effect/ui/Mount/AfterCommit",
-  { defaultValue: () => (f) => f() }
-)
-
 class Running {
   readonly rec: Kernel.Rec
   mount: Mount.Any
@@ -95,11 +84,7 @@ class Running {
     const standIn = tree.host.runsMounts
     const fiber = this.fiber = fork(
       tree,
-      Context.add(
-        Context.add(Context.add(ctx, Scope.Scope, scope), Refs, refsOf(inst)),
-        AfterCommit,
-        (f) => afterCommit(tree, () => inlined(f))
-      ),
+      Context.add(Context.add(ctx, Scope.Scope, scope), Refs, refsOf(inst)),
       Effect.suspend(() =>
         typeof standIn === "function"
           ? standIn(this, send, changes)
