@@ -1135,6 +1135,20 @@ describe("Effect", () => {
   })
 
   describe("all", () => {
+    it.effect("skips pending work when a sibling fails during startup", () =>
+      Effect.gen(function*() {
+        const gate = yield* Deferred.make<void, string>()
+        const pending = vi.fn()
+        const exit = yield* Effect.all([
+          Deferred.await(gate),
+          Deferred.fail(gate, "failure"),
+          Effect.sync(pending)
+        ], { concurrency: 2 }).pipe(Effect.exit)
+
+        assertExitFailure(exit, Cause.fail("failure"))
+        assert.strictEqual(pending.mock.calls.length, 0)
+      }))
+
     it.effect("runs enumerable own symbol fields in every collection mode", () =>
       Effect.gen(function*() {
         const key = Symbol("key")
