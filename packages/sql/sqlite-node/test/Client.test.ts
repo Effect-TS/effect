@@ -5,8 +5,7 @@ import { Cause, Deferred, Duration, Effect, Exit, Fiber, FileSystem, Option, Ref
 import { Reactivity } from "effect/reactivity"
 import { ConnectionError, SqlError } from "effect/sql/SqlError"
 import { TestClock } from "effect/testing"
-import { DatabaseSync, StatementSync } from "node:sqlite"
-import { vi } from "vitest"
+import { DatabaseSync } from "node:sqlite"
 
 const makeClient = Effect.gen(function*() {
   const fs = yield* FileSystem.FileSystem
@@ -25,10 +24,6 @@ const makeClients = Effect.gen(function*() {
     contender: yield* SqliteClient.make({ filename })
   }
 }).pipe(Effect.provide([NodeFileSystem.layer, Reactivity.layer]))
-
-// More rows than one stream chunk, so streams stay open after their first pull.
-const createStreamRows = (sql: SqliteClient.SqliteClient) =>
-  sql`CREATE TABLE test AS WITH RECURSIVE n(id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM n WHERE id < 300) SELECT id FROM n`
 
 const makeLockedDatabase = Effect.gen(function*() {
   const fs = yield* FileSystem.FileSystem
@@ -164,48 +159,23 @@ describe("Client", { concurrent: false }, () => {
       ])
     }))
 
-  it.effect("streams transformed rows", () =>
+  it.effect("streams rows", () =>
     Effect.gen(function*() {
       const sql = yield* SqliteClient.make({
         filename: ":memory:",
         transformResultNames: (name) => name.toUpperCase()
       }).pipe(Effect.provide(Reactivity.layer))
-      const rows = yield* sql`SELECT ${1} AS id UNION ALL SELECT 2`.stream.pipe(Stream.runCollect)
-      assert.deepStrictEqual(rows, [{ ID: 1 }, { ID: 2 }])
-    }))
+      yield* sql`CREATE TABLE test AS WITH RECURSIVE n(id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM n WHERE id < 200) SELECT id FROM n`
 
-  it.effect("fails a stream with a SqlError when reading a row fails", () =>
-    Effect.gen(function*() {
-      const sql = yield* makeClient
-      const iterate = yield* Effect.acquireRelease(
-        Effect.sync(() => vi.spyOn(StatementSync.prototype, "iterate")),
-        (spy) => Effect.sync(() => spy.mockRestore())
-      )
-      iterate.mockImplementationOnce(function*() {
-        yield { id: 1 }
-        throw new Error("row read failed")
-      })
-      const error = yield* sql`SELECT 1 AS id`.stream.pipe(Stream.runCollect, Effect.flip)
-      assert.instanceOf(error, SqlError)
-    }))
-
-  it.effect("runs the same query while a stream is open", () =>
-    Effect.gen(function*() {
-      const sql = yield* makeClient
-      yield* createStreamRows(sql)
-      const select = sql<{ id: number }>`SELECT id FROM test`
-      const count = yield* select.stream.pipe(
-        Stream.tap(({ id }) => id === 1 ? Effect.asVoid(select) : Effect.void),
-        Stream.runCount,
+      const select = sql<{ ID: number }>`SELECT id FROM test WHERE id >= ${1}`
+      const rows = yield* select.stream.pipe(
+        Stream.tap(({ ID }) => ID === 1 ? Effect.asVoid(select) : Effect.void),
+        Stream.runCollect,
         sql.withTransaction
       )
-      assert.strictEqual(count, 300)
-    }))
+      assert.strictEqual(rows.length, 200)
+      assert.deepStrictEqual(rows[0], { ID: 1 })
 
-  it.effect("releases the read lock when a stream stops early", () =>
-    Effect.gen(function*() {
-      const sql = yield* makeClient
-      yield* createStreamRows(sql)
       const drop = sql`DROP TABLE test`
       yield* sql`SELECT id FROM test`.stream.pipe(
         Stream.tap(() => Effect.flip(drop)),
@@ -213,6 +183,12 @@ describe("Client", { concurrent: false }, () => {
         sql.withTransaction
       )
       yield* drop
+
+      const error = yield* sql`SELECT json(v) FROM (SELECT '1' AS v UNION ALL SELECT '{')`.stream.pipe(
+        Stream.runCollect,
+        Effect.flip
+      )
+      assert.instanceOf(error, SqlError)
     }))
 
   for (const mode of ["unprepared", "valuesUnprepared"] as const) {
