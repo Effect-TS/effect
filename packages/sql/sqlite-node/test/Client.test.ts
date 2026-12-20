@@ -5,7 +5,8 @@ import { Cause, Deferred, Duration, Effect, Exit, Fiber, FileSystem, Option, Ref
 import { Reactivity } from "effect/reactivity"
 import { ConnectionError, SqlError } from "effect/sql/SqlError"
 import { TestClock } from "effect/testing"
-import { DatabaseSync } from "node:sqlite"
+import { DatabaseSync, StatementSync } from "node:sqlite"
+import { vi } from "vitest"
 
 const makeClient = Effect.gen(function*() {
   const fs = yield* FileSystem.FileSystem
@@ -176,7 +177,15 @@ describe("Client", { concurrent: false }, () => {
   it.effect("fails a stream with a SqlError when reading a row fails", () =>
     Effect.gen(function*() {
       const sql = yield* makeClient
-      const error = yield* sql`SELECT abs(-9223372036854775807 - 1)`.stream.pipe(Stream.runCollect, Effect.flip)
+      const iterate = yield* Effect.acquireRelease(
+        Effect.sync(() => vi.spyOn(StatementSync.prototype, "iterate")),
+        (spy) => Effect.sync(() => spy.mockRestore())
+      )
+      iterate.mockImplementationOnce(function*() {
+        yield { id: 1 }
+        throw new Error("row read failed")
+      })
+      const error = yield* sql`SELECT 1 AS id`.stream.pipe(Stream.runCollect, Effect.flip)
       assert.instanceOf(error, SqlError)
     }))
 
@@ -199,8 +208,7 @@ describe("Client", { concurrent: false }, () => {
       yield* createStreamRows(sql)
       const drop = sql`DROP TABLE test`
       yield* sql`SELECT id FROM test`.stream.pipe(
-        // Deno buffers the result, so it has already released the lock.
-        Stream.tap(() => "Deno" in globalThis ? Effect.void : Effect.flip(drop)),
+        Stream.tap(() => Effect.flip(drop)),
         Stream.runHead,
         sql.withTransaction
       )
