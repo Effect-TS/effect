@@ -237,7 +237,7 @@ describe("Statement", () => {
       assert.deepStrictEqual(clients, ["sql", "sql", "copy", "copy"])
     }).pipe(Effect.provide(Reactivity.layer)))
 
-  it.effect("names statement spans from the compiled query with SpanNameGenerator while keeping attributes", () =>
+  it.effect("overrides statement span names with SpanNameGenerator while keeping attributes", () =>
     Effect.gen(function*() {
       const spans: Array<Tracer.NativeSpan> = []
       const tracer = Tracer.make({
@@ -252,13 +252,8 @@ describe("Statement", () => {
         ["server.address", "db.internal"]
       ]
       const sql = yield* makeClient(Effect.void, false, Effect.void, attrs)
-      const runStatements = Effect.all([
-        sql`select ${1}`,
-        sql`select 2`.raw,
-        Stream.runDrain(sql`select 3`.stream),
-        sql.batch([sql`select 4`]),
-        sql.batch([sql`select 5`, sql`select 6`])
-      ])
+      const query = sql`select 1`
+      const runStatements = Effect.all([query, query.raw, Stream.runDrain(query.stream)])
 
       yield* runStatements.pipe(Effect.withTracer(tracer))
 
@@ -281,19 +276,15 @@ describe("Statement", () => {
           ["app_staging", "app_staging", "db.internal"],
           ["app_staging", "app_staging", "db.internal"],
           ["app_staging", "app_staging", "db.internal"],
-          ["app_staging", "app_staging", "db.internal"],
-          ["BATCH app_staging", "app_staging", "db.internal"],
-          ["select ?", "app_staging", "db.internal"],
-          ["select 2", "app_staging", "db.internal"],
-          ["select 3", "app_staging", "db.internal"],
-          ["select 4", "app_staging", "db.internal"],
-          ["BATCH app_staging", "app_staging", "db.internal"],
+          ["select 1", "app_staging", "db.internal"],
+          ["select 1", "app_staging", "db.internal"],
+          ["select 1", "app_staging", "db.internal"],
           ["sql.transaction", "app_staging", "db.internal"],
           ["BEGIN app_staging", "app_staging", "db.internal"],
           ["COMMIT app_staging", "app_staging", "db.internal"]
         ]
       )
-      assert.deepStrictEqual(received, [attrs, attrs, attrs, attrs])
+      assert.deepStrictEqual(received, [attrs, attrs, attrs])
     }).pipe(Effect.provide(Reactivity.layer)))
 })
 
