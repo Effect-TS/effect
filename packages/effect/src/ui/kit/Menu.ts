@@ -761,7 +761,7 @@ const MenuMessage = UiSchema.TaggedEnum({
   MovedViewport: { direction: Schema.String },
   SettledViewport: {},
   SettledTriggerChange: {},
-  ChangedFilter: { queryChanged: Schema.Boolean },
+  ChangedFilter: {},
   ChangedInput: { value: Schema.String },
   PressedInputKey: { key: Schema.String, modified: Schema.Boolean },
   FocusedInput: {},
@@ -930,18 +930,14 @@ const firstEnabled = (
   return ordered.find(ListNavigation.available) ?? ordered[0]
 }
 
-const autoHighlighted = (props: MenuProps, active: string | null = null): string | null => {
-  if (!props.autoHighlight || props.query === undefined) return null
-  const matches = matcherOf(props)
-  if (active !== null) {
-    const item = props.items.find((item) => item.value === active)
-    if (item !== undefined && (matches === null || matches(item.label))) return active
-  }
-  if (props.autoHighlight === true && props.query.trim() === "") return null
-  return (matches === null
-    ? props.items[0]
-    : props.items.find((item) => matches(item.label)))?.value ?? null
-}
+const autoHighlighted = (
+  props: MenuProps,
+  visible?: ReadonlyArray<MenuItem>
+): string | null =>
+  !props.autoHighlight || props.query === undefined ||
+    (props.autoHighlight === true && props.query.trim() === "")
+    ? null
+    : (visible ?? visibleOf(props))[0]?.value ?? null
 
 const commit = (
   base: Base,
@@ -955,27 +951,23 @@ const commit = (
       MenuEvents.Highlighted({ value: after.active, reason })
     )
 
-const requestQuery = ($: MenuUpdate, query: string, reason: MenuQueryReason) => {
-  const request = MenuEvents.RequestedQuery({ query, reason })
-  // Only the parent knows which items match an external filter.
-  if ($.props.filter === null && $.props.autoHighlight) return $.emit(request)
-  const next = UiStruct.evolve($.model, {
-    active: autoHighlighted({ ...$.props, query }),
-    activeSource: "none"
-  })
-  return commit($, $.model, next, "none").emit(request)
-}
+// The highlight follows once the parent passes the query back, see `ChangedFilter`.
+const requestQuery = ($: MenuUpdate, query: string, reason: MenuQueryReason) =>
+  commit(
+    $,
+    $.model,
+    UiStruct.evolve($.model, {
+      active: $.props.autoHighlight ? $.model.active : null,
+      activeSource: "none"
+    }),
+    "none"
+  ).emit(MenuEvents.RequestedQuery({ query, reason }))
 
 const initialActive = (
   props: MenuProps,
   keyboard: boolean,
   last = false
-): string | null =>
-  keyboard
-    ? firstEnabled(visibleOf(props), last)?.value ?? null
-    : props.autoHighlight === "always"
-    ? autoHighlighted(props)
-    : null
+): string | null => keyboard ? firstEnabled(visibleOf(props), last)?.value ?? null : null
 
 const open = (
   model: MenuModel,
@@ -2695,9 +2687,9 @@ export const Menu = Html.component({
     barCurrent: null,
     provided: null
   }),
-  onPropsChange: (props, previous) =>
+  onPropsChange: (props) =>
     props.open && filteringOf(props) && props.autoHighlight
-      ? MenuMessage.ChangedFilter({ queryChanged: previous.open && props.query !== previous.query })
+      ? MenuMessage.ChangedFilter()
       : undefined,
   update: {
     PressedTrigger: ($, { key, pointerType, triggerId }) => pressTrigger($, methodOf(pointerType), key, triggerId),
@@ -2800,7 +2792,8 @@ export const Menu = Html.component({
         : next
     },
     EnteredItem: ($, { value }) =>
-      $.props.open && $.props.highlightItemOnHover !== false
+      $.props.open && $.props.highlightItemOnHover !== false &&
+        ($.model.active !== value || $.model.activeSource === "none")
         ? commit(
           $,
           $.model,
@@ -2918,16 +2911,20 @@ export const Menu = Html.component({
     MovedViewport: ($, { direction }) => $.evolve({ transitioning: true, direction, instant: null }),
     SettledViewport: ($) => $.evolve({ transitioning: false }),
     SettledTriggerChange: ($) => $.props.open ? $.evolve({ instant: "trigger-change" }) : $.model,
-    ChangedFilter: ($, { queryChanged }) => {
+    ChangedFilter: ($) => {
       const { model, props } = $
       // ShowedPopup handles keyboard opens from a detached trigger.
       if (!model.mounted && props.openMethod === "keyboard") return model
-      // Results can arrive after the query. Only keep a choice the user made for this query.
-      const source = queryChanged ? "none" : model.activeSource
-      const active = autoHighlighted(props, source === "none" ? null : model.active)
-      return active === model.active && source === model.activeSource
+      const visible = visibleOf(props)
+      // Keep a keyboard or pointer choice while it's still visible.
+      return model.activeSource !== "none" && visible.some((item) => item.value === model.active)
         ? model
-        : commit($, model, UiStruct.evolve(model, { active, activeSource: "none" }), "none")
+        : commit(
+          $,
+          model,
+          UiStruct.evolve(model, { active: autoHighlighted(props, visible), activeSource: "none" }),
+          "none"
+        )
     },
     ChangedInput: ($, { value }) =>
       !$.props.open || disabledOf($)
@@ -3506,7 +3503,7 @@ export const Menu = Html.component({
       const own = (hovers
         ? onHover(
           base,
-          () => active && model.activeSource !== "none" ? undefined : MenuMessage.EnteredItem({ value }),
+          MenuMessage.EnteredItem({ value }),
           MenuMessage.LeftItem()
         )
         : base)

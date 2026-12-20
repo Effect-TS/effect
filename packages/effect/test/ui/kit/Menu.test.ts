@@ -155,6 +155,7 @@ const partsOf = (
 
 const opened = (reason: string) => ({ _tag: "RequestedOpen", reason, triggerId: "edit" }) as MenuEvents
 const dismissed = (reason: string) => ({ _tag: "RequestedClose", reason }) as MenuEvents
+const queried = (query: string, reason: string) => ({ _tag: "RequestedQuery", query, reason }) as MenuEvents
 const picked = (value: string, checked?: boolean) =>
   (checked === undefined
     ? { _tag: "Picked", value }
@@ -513,7 +514,7 @@ describe("Menu", () => {
       scene.fire(popup, "keydown", key("Escape")).emitted(
         dismissed("escape-key")
       )
-      scene.props({ open: false, items })
+      scene.props({ ...filtering, open: false })
       scene.mounted(tracked(scene), sent("FinishedTransition", { open: false }))
         .emitted(
           { _tag: "Settled", open: false },
@@ -750,11 +751,7 @@ describe("Menu", () => {
     Effect.gen(function*() {
       const props = { ...searchProps, filter: null }
       const scene = yield* HtmlScene.make(Menu, props, searchView)
-      scene.fire(input, "input", { value: "w", checked: false }).emitted({
-        _tag: "RequestedQuery",
-        query: "w",
-        reason: "input-change"
-      })
+      scene.fire(input, "input", { value: "w", checked: false }).emitted(queried("w", "input-change"))
       scene.props({ ...props, query: "w", items: [web] }).emitted(highlighted("web", "none"))
       assert.strictEqual(scene.get(input).attrs?.["aria-activedescendant"], scene.get(item("web")).attrs?.id)
       scene.props({ ...props, query: "w", items: [] }).emitted(highlighted(null, "none"))
@@ -765,11 +762,7 @@ describe("Menu", () => {
     Effect.gen(function*() {
       const props = { ...searchProps, filter: null }
       const scene = yield* HtmlScene.make(Menu, { ...props, query: "w", items: [web] }, searchView)
-      scene.fire(input, "input", { value: "", checked: false }).emitted({
-        _tag: "RequestedQuery",
-        query: "",
-        reason: "input-clear"
-      })
+      scene.fire(input, "input", { value: "", checked: false }).emitted(queried("", "input-clear"))
       scene.props({ ...props, items: [web] })
       assert.strictEqual(partsOf(scene).highlighted, "web")
       scene.props(props).emitted(highlighted("api", "none"))
@@ -795,11 +788,7 @@ describe("Menu", () => {
       scene.fire(item("docs"), "pointerenter").emitted(highlighted("docs", "pointer"))
       scene.props({ ...props, items: [web, docs] })
       assert.strictEqual(partsOf(scene).highlighted, "docs")
-      scene.fire(input, "input", { value: "d", checked: false }).emitted({
-        _tag: "RequestedQuery",
-        query: "d",
-        reason: "input-change"
-      })
+      scene.fire(input, "input", { value: "d", checked: false }).emitted(queried("d", "input-change"))
       scene.props({ ...props, query: "d", items: [docs] })
       assert.strictEqual(partsOf(scene).highlighted, "docs")
     }))
@@ -838,11 +827,8 @@ describe("Menu", () => {
       assert.isUndefined(scene.get(input).attrs?.["aria-activedescendant"])
       assert.isUndefined(scene.query(clear))
       assert.isUndefined(scene.query(empty))
-      scene.fire(input, "input", { value: "co", checked: false }).emitted(
-        highlighted("copy", "none"),
-        { _tag: "RequestedQuery", query: "co", reason: "input-change" }
-      )
-      scene.props({ open: true, items, query: "co", autoHighlight: true })
+      scene.fire(input, "input", { value: "co", checked: false }).emitted(queried("co", "input-change"))
+      scene.props({ open: true, items, query: "co", autoHighlight: true }).emitted(highlighted("copy", "none"))
       assert.strictEqual(
         scene.get(input).attrs?.["aria-activedescendant"],
         scene.get(item("copy")).attrs?.id
@@ -851,11 +837,8 @@ describe("Menu", () => {
       assert.deepInclude(scene.get(item("cut")).attrs, { hidden: "" })
       assert.isUndefined(scene.query(empty))
       assert.isFalse(partsOf(scene).nothingMatches)
-      scene.click(clear).emitted(highlighted(null, "none"), {
-        _tag: "RequestedQuery",
-        query: "",
-        reason: "clear-press"
-      })
+      scene.click(clear).emitted(queried("", "clear-press"))
+      scene.props({ open: true, items, query: "", autoHighlight: true }).emitted(highlighted(null, "none"))
       scene.props({ open: true, items, query: "zzz", autoHighlight: true })
       assert.isTrue(partsOf(scene).nothingMatches)
       assert.deepInclude(scene.get(empty).attrs, { role: "status" })
