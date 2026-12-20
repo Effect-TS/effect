@@ -21,3 +21,6 @@ export function all(input: Input, options: Options = {}): Child {
     )
   })
 }
+
+export const reverse = (input: Input, options?: Options) =>
+  Effect.map(all(input, options), (values) => (values as Array<unknown>).reverse())

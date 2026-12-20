@@ -1,7 +1,6 @@
 import ts from "@typescript/typescript6";
 import { posix } from "node:path";
 import { createRequire } from "node:module";
-import { createHash } from "node:crypto";
 import { add, Path, Term, type Integer } from "./induction";
 
 // A partial evaluator for source proofs. Environments contain live cells.
@@ -22,12 +21,32 @@ function observable(value: Value) {
   return value;
 }
 
+// SSA loop parameters are separate from the concrete prefix. Every
+// pre-existing mutable binding participates in the frame check.
+class Slot {
+  constructor(readonly initial: Value) {}
+}
+class Frame {
+  readonly locals = new Map<Slot, Value>();
+  constructor(readonly index: Term, readonly path: Path, roots: Map<Slot, Value>) {
+    for (const [slot, entry] of roots) {
+      const value = slot.initial === 0 && entry === 1 ? add(index, 1) : entry;
+      this.locals.set(slot, value);
+      path.step("bind", slot, "phi", value);
+    }
+  }
+}
+
 class Env {
   private cells = new Map<string, Value>();
   constructor(
     readonly parent?: Env,
     readonly path: Path | undefined = parent?.path,
-  ) {}
+  ) {
+    this.state = parent?.state ?? { slots: new Map() };
+  }
+  readonly mutable = new Map<string, Slot>();
+  readonly state: { slots: Map<Slot, Value>; frame?: Frame };
   bind(name: string, value: Value) {
     this.path?.step("bind", this, name, value);
     this.cells.set(name, value);
@@ -38,6 +57,13 @@ class Env {
   read(name: string): Value {
     const owner = this.owner(name);
     if (!owner) throw new Error("Unbound " + name);
+    const slot = owner.mutable.get(name);
+    const frame = owner.state.frame;
+    if (slot && frame?.locals.has(slot)) {
+      const value = frame.locals.get(slot);
+      this.path!.step("load", slot, "phi", value);
+      return value;
+    }
     const value = owner.cells.get(name);
     this.path?.step("load", owner, name, value);
     return value;
@@ -45,6 +71,15 @@ class Env {
   write(name: string, value: Value) {
     const owner = this.owner(name);
     if (!owner) throw new Error("Unbound assignment " + name);
+    const slot = owner.mutable.get(name);
+    const frame = owner.state.frame;
+    if (slot && frame?.locals.has(slot)) {
+      this.path!.step("store", slot, "phi", value);
+      frame.locals.set(slot, value);
+      return;
+    }
+    if (!slot && frame) throw new Error("Unsupported non-local assignment in inductive step");
+    if (slot) owner.state.slots.set(slot, value);
     this.path?.step("store", owner, name, value);
     owner.cells.set(name, value);
   }
@@ -53,7 +88,10 @@ class Env {
 export interface Semantics {
   path: Path;
   globals: Record<string, Value>;
-  loop(): void;
+  loop(activation: object): void;
+  allocate?(values: Value[]): void;
+  vector?(length: Term): Value[];
+  native?(fn: Function, receiver: Value, args: Value[]): { value: Value } | undefined;
   read(object: Value, key: Value): Value;
   write(object: Value, key: Value, value: Value): void;
 }
@@ -70,6 +108,7 @@ export class Sources {
         !(
           ts.isBlock(n) ||
           ts.isEmptyStatement(n) ||
+          ts.isFunctionDeclaration(n) ||
           ts.isVariableStatement(n) ||
           ts.isExpressionStatement(n) ||
           ts.isIfStatement(n) ||
@@ -102,12 +141,6 @@ export class Sources {
   }
   private modules = new Map<string, Map<string, ts.Node>>();
   constructor(readonly files: Pick<ReadonlyMap<string, string>, "get">) {}
-  revision() {
-    const hash = createHash("sha256");
-    for (const file of [...this.modules.keys()].sort())
-      hash.update(JSON.stringify([file, this.files.get(file)]));
-    return hash.digest("hex");
-  }
   get(file: string, name: string) {
     let entries = this.modules.get(file);
     if (!entries) {
@@ -173,6 +206,38 @@ export class Evaluator {
       this.host.path.le(a, b) && this.host.path.le(b, a);
   }
 
+  private readonly roots = new Set<Env>();
+  private fresh = 0;
+  private induction = false;
+  private iteration?: Env;
+  // Derive affine candidates from scalar initialization. A candidate is
+  // admitted only if every continuing path establishes its next instance.
+  inductionHead(index: Term) {
+    if (this.induction) throw new Error("Nested recurrence needs an additional invariant");
+    this.induction = true;
+    const scope = this.iteration;
+    const path = this.host.path;
+    const frames = Array.from(this.roots, ({ state }) => {
+      const entries = new Map(state.slots);
+      const frame = state.frame = new Frame(index, path, entries);
+      return { entries, frame };
+    });
+    return (same: (a: Value, b: Value) => boolean) => {
+      for (const { entries, frame } of frames) {
+        for (const [slot, entry] of entries) {
+          let next = frame.locals.get(slot);
+          path.step("load", slot, "phi", next);
+          if (scope && this.iteration && scope !== this.iteration) {
+            for (const [key, binding] of scope.mutable)
+              if (slot === binding) next = this.iteration.read(key);
+          }
+          if (slot.initial === 0 && entry === 1) path.equal("preserve affine parameter", next, add(index, 2));
+          else if (!same(entry, next)) throw new Error("Unproved lexical frame condition: " + typeof entry + " to " + typeof next);
+        }
+      }
+    };
+  }
+
   private cache = new Map<string, Value>();
   private resolving = new Set<string>();
   constructor(
@@ -217,15 +282,19 @@ export class Evaluator {
         : new Proxy(Object.create(null), { get: (_, key) => this.exported(target, String(key)) });
     } else {
       const env = new Env(undefined, this.host.path);
+      this.roots.add(env);
       if (ts.isVariableDeclaration(node))
         value = node.initializer ? this.expr(node.initializer, env) : undefined;
       else if (ts.isFunctionDeclaration(node)) value = this.fn(node, env);
       else if (ts.isClassDeclaration(node)) {
         const ctor = node.members.find(ts.isConstructorDeclaration);
-        if (!ctor || node.members.some((m) => ts.isPropertyDeclaration(m) && m.initializer))
+        const fields = node.members.filter(ts.isPropertyDeclaration).filter(m =>
+          !ts.getModifiers(m)?.some(t => t.kind === K.DeclareKeyword));
+        if (fields.some(m => !ts.isIdentifier(m.name) || ts.getModifiers(m)?.some(t => t.kind === K.StaticKeyword)))
           return unsupported(node);
         const base = node.heritageClauses?.find((c) => c.token === K.ExtendsKeyword);
         if (base) {
+          if (!ctor || fields.some(m => m.initializer)) return unsupported(node);
           // Only constructors that initialize the receiver with a leading
           // super call. Reject replacement receivers and field initializers.
           const first = ctor.body?.statements[0];
@@ -235,7 +304,20 @@ export class Evaluator {
           if (!this.captured.has(parent)) return unsupported(base);
           env.bind("super", parent);
         }
-        value = this.fn(ctor, env);
+        const construct = ctor && this.fn(ctor, env);
+        if (fields.some(f => f.initializer) || !construct) {
+          const vm = this;
+          value = function(this: Value, ...args: Value[]) {
+            const local = new Env(env);
+            local.bind("this", this);
+            for (const f of fields) Object.defineProperty(this, f.name.getText(), {
+              value: f.initializer ? vm.expr(f.initializer, local) : undefined,
+              writable: true, enumerable: true, configurable: true,
+            });
+            if (construct) return Reflect.apply(construct, this, args);
+          };
+          this.captured.add(value);
+        } else value = construct;
         if (base) Object.setPrototypeOf(value.prototype, env.read("super").prototype);
         for (const member of node.members) {
           if (ts.isClassStaticBlockDeclaration(member)) return unsupported(member);
@@ -305,11 +387,18 @@ export class Evaluator {
     if (!(list.flags & ts.NodeFlags.BlockScoped)) return unsupported(list);
     for (const d of list.declarations) {
       if (!ts.isIdentifier(d.name)) return unsupported(d);
-      env.bind(d.name.text, d.initializer ? this.expr(d.initializer, env) : undefined);
+      const value = d.initializer ? this.expr(d.initializer, env) : undefined;
+      env.bind(d.name.text, value);
+      if (list.flags & ts.NodeFlags.Let) {
+        const slot = new Slot(value);
+        env.mutable.set(d.name.text, slot);
+        env.state.slots.set(slot, value);
+      }
     }
   }
 
   private statements(nodes: readonly ts.Statement[], env: Env): Flow | undefined {
+    for (const node of nodes) if (ts.isFunctionDeclaration(node) && node.name) env.bind(node.name.text, this.fn(node,env));
     for (const node of nodes) {
       const flow = this.statement(node, env);
       if (flow) return flow;
@@ -317,7 +406,7 @@ export class Evaluator {
   }
 
   private statement(node: ts.Statement, env: Env): Flow | undefined {
-    if (ts.isEmptyStatement(node)) return;
+    if (ts.isEmptyStatement(node) || ts.isFunctionDeclaration(node)) return;
     if (ts.isBlock(node)) return this.statements(node.statements, new Env(env));
     if (ts.isVariableStatement(node)) this.declarations(node.declarationList, env);
     else if (ts.isExpressionStatement(node)) this.expr(node.expression, env);
@@ -357,6 +446,7 @@ export class Evaluator {
       const iterator = ts.isForOfStatement(node)
         ? this.expr(node.expression, env)[Symbol.iterator]()
         : undefined;
+      const activation = {};
       for (;;) {
         this.host.path.step("head", node.getStart(), scope);
         if (ts.isForOfStatement(node)) {
@@ -372,14 +462,23 @@ export class Evaluator {
         const flow = this.statement(node.statement, scope);
         if (flow?.kind === "return") return flow;
         if (flow?.kind === "break") break;
-        this.host.loop();
         if (list) {
           const next = new Env(env);
-          for (const d of list.declarations)
-            next.bind(d.name.getText(), scope.read(d.name.getText()));
+          for (const d of list.declarations) {
+            const name = d.name.getText();
+            const value = scope.read(name);
+            next.bind(name, value);
+            if (list.flags & ts.NodeFlags.Let) {
+              const slot = new Slot(value);
+              next.mutable.set(name,slot);
+              next.state.slots.set(slot,value);
+            }
+          }
           scope = next;
         }
         if (ts.isForStatement(node) && node.incrementor) this.expr(node.incrementor, scope);
+        this.iteration = scope;
+        this.host.loop(activation);
       }
     } else return unsupported(node);
   }
@@ -395,6 +494,7 @@ export class Evaluator {
           const decl = this.sources.get(file, node.text);
           if (!decl || !ts.isVariableDeclaration(decl) || !(decl.parent.flags & ts.NodeFlags.Let))
             return unsupported(node);
+          if (this.induction) return unsupported(node);
           this.load(file, node.text);
           this.cache.set(file + "#" + node.text, x);
           this.host.path.step("store", this.cache, file + "#" + node.text, x);
@@ -483,11 +583,16 @@ export class Evaluator {
           for (const item of ev(element.expression)) values.push(item);
         } else values.push(ev(element));
       }
+      this.host.allocate?.(values);
       return values;
     }
     if (ts.isNewExpression(node)) {
       const ctor = ev(node.expression);
       const args = node.arguments?.map(ev) ?? [];
+      if (ctor === Array && args.length === 1 && args[0] instanceof Term) {
+        if (!this.host.vector) return unsupported(node);
+        return this.host.vector(args[0]);
+      }
       if (!this.captured.has(ctor)) args.forEach(observable);
       return Reflect.construct(ctor, args);
     }
@@ -508,8 +613,11 @@ export class Evaluator {
         if (!args.every((a) => a instanceof Term || Number.isSafeInteger(a))) return unsupported(node);
         return args.reduce((a, b) => path.le(a, b) === (fn === Math.min) ? a : b);
       }
-      if (!this.captured.has(fn))
+      if (!this.captured.has(fn)) {
+        const result = this.host.native?.(fn, ref.receiver, args);
+        if (result) return result.value;
         args.forEach(observable);
+      }
       return Reflect.apply(fn, ref.receiver, args);
     }
     if (ts.isConditionalExpression(node))
@@ -552,6 +660,12 @@ export class Evaluator {
       const b = observable(ev(node.right));
       if (a instanceof Term || b instanceof Term) {
         const le = (x: Integer, y: Integer) => path.le(x, y);
+        if (op === K.AmpersandToken && Number.isInteger(b) && b >= 0 && b <= 0x7fffffff) {
+          const bits = new Term("bits" + this.fresh++);
+          path.assume(0, bits);
+          path.assume(bits, b);
+          return bits;
+        }
         switch (op) {
           case K.LessThanToken:
             return !le(b, a);

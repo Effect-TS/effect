@@ -1,6 +1,9 @@
 import { analyze, type Client, type Library, publicModule } from "#tla/contracts"
 import type * as Effect from "effect/Effect"
+import { writeFileSync } from "node:fs"
 import { type Child, type Event, type Input, type Invocation, type Options, specification } from "./all.contract.ts"
+
+import { refinements } from "./sequence.ts"
 
 export type All = (input: Input, options?: Options) => Child
 export type Api = Pick<typeof Effect, "isEffect" | "runPromiseExit"> & { readonly all: All }
@@ -34,10 +37,21 @@ export const client: Client<Api, Invocation, Child, Event, typeof specification.
 }
 
 export const checkout = publicModule<Api>(import.meta.resolve("effect/Effect"))
-export const proveAll = (library: Library<Api> = checkout) => analyze(library, client, specification)
+export const proveAll = async (library: Library<Api> = checkout) => {
+  const report = await analyze(library, client, specification)
+  const cases = await refinements(library)
+  const status = cases.some((c) => c.status === "violated") ?
+    "violated" :
+    report.status === "proved" && cases.some((c) => c.status !== "proved")
+    ? "incomplete"
+    : report.status
+  return { ...report, status, refinements: cases }
+}
 
 if (import.meta.main) {
   const report = await proveAll()
-  console.log(JSON.stringify(report, null, 2))
+  const json = JSON.stringify(report, null, 2)
+  if (process.argv[2]) writeFileSync(process.argv[2], json + "\n")
+  else console.log(json)
   if (report.status !== "proved") process.exitCode = 1
 }

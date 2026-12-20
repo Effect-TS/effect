@@ -24,10 +24,31 @@ export class Domain {
   opaque<A>(name: string): A {
     return new Opaque(name) as A;
   }
-  integer(name: string): number {
+  integer(name: string, upper?: number, lower?: number): number {
     // The evaluator implements integer operators on Term. Client code
     // must pass the value through to the source, never coerce it.
-    return new Term(name) as unknown as number;
+    const term = new Term(name);
+    if (upper !== undefined) this.path.assume(term, upper);
+    if (lower !== undefined) this.path.assume(lower, term);
+    return term as unknown as number;
+  }
+  // Quantified nonempty sequences with a distinguished head and
+  // inaccessible arbitrary tail. Even a single tail lookup fails closed.
+  cons<A>(first: A): readonly A[] {
+    const size = new Term("size");
+    this.path.assume(1, size);
+    const unsupported = (): never => { throw new Incomplete("Observation of arbitrary tail"); };
+    return new Proxy([first], {
+      get(array, key) {
+        if (key === "length") return size;
+        if (key === Symbol.iterator) return array[Symbol.iterator];
+        if (key === "0") return first;
+        return unsupported();
+      },
+      set: unsupported, ownKeys: unsupported, defineProperty: unsupported,
+      deleteProperty: unsupported, getOwnPropertyDescriptor: unsupported,
+      has: (target, key) => key === Symbol.iterator ? Reflect.has(target, key) : unsupported(),
+    });
   }
   collection<A>(kind: "array" | "iterable" | "record" | "custom"): A {
     if (kind === "custom")
@@ -78,6 +99,7 @@ export function publicModule<Api>(url: string): Library<Api> {
 export interface Contract<Api> {
   readonly name: string;
   readonly check: (api: Api, domain: Domain) => boolean;
+  readonly evaluateLoops?: boolean;
 }
 
 export async function verify<Api>(
@@ -100,7 +122,7 @@ export async function verify<Api>(
         Number, Math, ArrayBuffer, Date, RegExp, globalThis: { Array },
       },
       loop() {
-        throw new Incomplete("No inferred inductive invariant for a source loop");
+        if (!contract.evaluateLoops) throw new Incomplete("No inferred inductive invariant for a source loop");
       },
       read: (object, key) => object[key],
       write(object, key, value) { object[key] = value; },
@@ -115,15 +137,16 @@ export async function verify<Api>(
     requireThat(ok === true, contract.name);
     path.check(contract.name, ok);
   });
-  const revision = sources.revision();
-  const { batches, readsChecked } = residual(paths, revision);
+  const { batches, readsChecked } = residual(paths);
+  const evidence = [];
   for (const source of batches) {
     const result = await prove({ source, workers: 1 });
+    evidence.push({source, statuses: result.obligations.map(o => o.status)});
     if (!result.obligations.length || result.omittedProofCount || result.missingProofCount ||
         result.obligations.some((o) => o.status !== "proved" && o.status !== "trivial"))
       throw new Incomplete("Undischarged transition obligations");
   }
-  return { revision, paths: paths.length, readsChecked };
+  return { paths: paths.length, readsChecked, evidence };
 }
 
 export interface Specification<Input, State, Event> {

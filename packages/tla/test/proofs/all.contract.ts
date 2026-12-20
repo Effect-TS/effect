@@ -92,7 +92,7 @@ function sameReason(a: Reason, b: Reason) {
 }
 
 function sameValue(a: unknown, b: unknown, result: boolean) {
-  if (!result) return Object.is(a, b)
+  if (!result) return orderedValues.equal(a, b)
   if (!Result.isResult(a) || !Result.isResult(b)) return false
   return Result.isSuccess(a) ?
     Result.isSuccess(b) && Object.is(a.success, b.success) :
@@ -134,6 +134,14 @@ function correctShape(h: History, value: unknown) {
 }
 
 // Each safety predicate holds for every prefix and its next event.
+export const firstFailure = "retain first default failure"
+export const discarded = { name: "discard", constant: undefined } as const
+export const orderedValues = {
+  name: "ordered values and result variants",
+  position: (index: number) => index,
+  equal: Object.is
+} as const
+
 export const always = {
   "completion belongs to a started child": (h, e) => e.type !== "finish" || h.live.has(e.index),
   "one publication": (h, e) => !h.published || e.type !== "publish",
@@ -151,18 +159,20 @@ export const always = {
   "join including finalizers": (h, e) => e.type !== "publish" || h.live.size === 0,
   "successful coverage": (h, e) => !success(e) || h.values.size === h.keys.length,
   "failure mode": (h, e) => e.type !== "publish" || (e.exit._tag === "Failure") === stopped(h),
-  "discard": (h, e) =>
+  [discarded.name]: (h, e) =>
     !success(e) || !h.call.options?.discard ||
-    (e.type === "publish" && e.exit._tag === "Success" && e.exit.value === undefined),
+    (e.type === "publish" && e.exit._tag === "Success" && e.exit.value === discarded.constant),
   "result shape": (h, e) =>
     !collected(h, e) || (e.type === "publish" && e.exit._tag === "Success" && correctShape(h, e.exit.value)),
-  "ordered values and result variants": (h, e) => {
+  [orderedValues.name]: (h, e) => {
     if (!collected(h, e) || e.type !== "publish" || e.exit._tag !== "Success") return true
     const output = e.exit.value as Record<PropertyKey, unknown>
     return output != null &&
-      h.keys.every((key, i) => sameValue(h.values.get(i), output[key], h.call.options?.mode === "result"))
+      h.keys.every((key, i) =>
+        sameValue(h.values.get(orderedValues.position(i)), output[key], h.call.options?.mode === "result")
+      )
   },
-  "retain first default failure": (h, e) => {
+  [firstFailure]: (h, e) => {
     if (
       e.type !== "publish" || e.exit._tag !== "Failure" || !h.failure || h.cancelled ||
       h.call.options?.mode === "result" || h.combined

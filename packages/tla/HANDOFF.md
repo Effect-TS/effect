@@ -25,12 +25,32 @@ The TypeScript evaluator, native operations on supported values, path splitting,
 
 ## Current evidence
 
-Run `pnpm --filter @effect/tla prove:all` from the root. The JSON report includes the revision digest of the loaded sources, construction results, translation blockers, rule names, missing obligations and assumptions. The current result is **incomplete**.
+Run `pnpm --filter @effect/tla prove:all` from the root. The JSON has two levels. `outcomes` covers the entire contract. `refinements` records narrower theorems, including the exact TLA+ modules and verdicts in each certificate. A restricted proof cannot close the corresponding universal rule.
 
-- The public constructor returns a value accepted by `Effect.isEffect` for the represented array and non-array iterable domains. Input elements are inaccessible to the checker during construction. Any attempt to obtain one stops translation. Under the isolation assumption this also rules out starting those children during construction. Each domain has 162 symbolic construction paths over options and interruptibility. These counts impose no input length bound.
-- Record construction remains open because the evaluator cannot summarize arbitrary key enumeration. Custom prototypes, proxies and unusual iterators require separate coverage beyond the represented domains.
-- No execution safety or progress rule is proved. The first translation blockers are a source loop for arrays and quantified collection traversal for iterables and records. Other numbers beyond symbolic integers can pass through opaquely, but observing them requires number semantics.
-- The public runner currently exposes only publication to symbolic analysis. There is no complete translation of arbitrary child starts and exits, cancellation, interrupt requests, masks, re-entry and scheduling into the contract alphabet. Checking publication alone would be unsound.
+| Inputs and execution                                                                                    | What is checked                                                                                                                                                  |
+| ------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Arbitrary finite arrays of `Effect.succeed` with arbitrary payloads                                     | Successful collection has the input length and preserves each payload at its ordinal. Discard returns undefined.                                                 |
+| Any such prefix, then `Effect.failCause` with an opaque cause, then an arbitrary finite tail of effects | The same cause is returned. Any attempt to read the tail stops verification.                                                                                     |
+| Failure at the first occurrence with an arbitrary finite tail                                           | A separate source check covers the ordinary synchronous runner, omitted or default mode, omitted concurrency or integer limits at most one, and discard options. |
+| Ordinary arrays and non-array iterables at construction                                                 | `Effect.isEffect` accepts the result without the constructor obtaining any input effect.                                                                         |
+
+The first two rows use the public `Scheduler.PreventSchedulerYield` setting. Each covers default sequential execution, an arbitrary integer capacity at least two, and `"unbounded"`. These calls exercise the concurrent option with immediate children. They cannot establish properties of overlapping suspended fibers. The failure cases include any well-formed composite cause because the checker rejects inspection of the opaque cause. They do not establish aggregation of several failures.
+
+## How the compiler checks an arbitrary length
+
+[The client](test/proofs/sequence.ts) supplies public input constructors, options, the runner and the observable exit projection. The compiler evaluates the TypeScript behind these bindings, including the runtime. There are no contracts for suspension, looping or any other Effect combinator. The alternative candidate runs through the same client. No source hash, local variable spelling or loop location selects a proof.
+
+After the first input observation, the compiler proposes a relation at a dynamic loop back edge. It introduces symbolic parameters for changing scalar bindings, checks the mutable frame on re-entry, and compares the representation of fresh input elements up to payload substitution. A repeating step must advance the ordinal by one. The execution must either return to the same activation with the relation re-established or reach the public exit. Operations that cannot be summarized stop the proof.
+
+For ordering, let `n` be the arbitrary length, `k` the current input and `j` an arbitrary position. The compiler derives the output extent and writes from array operations. For an append, positions below `k` must agree with the public history before the write. For an indexed write already performed at the cut, positions through `k` must agree. This distinction is inferred from the execution. Array identity is checked at publication. The generated TLA+ checks initiation, preservation and the last write or publication. Payloads in these equations are universally quantified. The guard equivalences require the empty branch exactly at zero, extension for every `0 <= k < n - 1`, and publication at `k + 1 = n`. They prevent a missing case from passing by vacuity.
+
+For a distinguished failure, `n` instead denotes the successful prefix length. The total size is arbitrary above `n`. The evaluator checks the payload identity and rejects suffix access. For discard it checks the constant return. The TLA+ obligations check extension, termination of the summarized traversal and the public result projection. These local decreases do not establish fair scheduling.
+
+The negative candidate reverses the returned values. After the last-step obligation fails, a separate theorem checks that output position zero has a different origin for every length greater than one. Distinct first and last payloads then witness a violation. An unsupported translation alone cannot supply this witness.
+
+## Open obligations
+
+The whole contract remains incomplete. Construction for records and custom inputs is open. None of the 21 safety rules or four progress rules covers all legal invocations yet. Automatic yielding reaches a pending promise reaction. The compiler cannot yet relate the scheduler queue and resumed activations across yields. The full runner also needs arbitrary effect programs, cancellation, interrupt requests, masks, cleanup, result mode, arbitrary shapes and options, and all interleavings. The symbolic sequence observation is sufficient for the stated return properties only. It is insufficient to infer that every input read corresponds to a child start or finish.
 
 ## Completing the proof
 

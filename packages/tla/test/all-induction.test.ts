@@ -65,6 +65,8 @@ for (const { all, binding, name } of implementations) {
       ...specification.inputs.map((kind) => specification.construction + " / " + kind),
       ...obligations(specification).map((r) => r.name)
     ])
+    expect(report.refinements.filter((c) => !c.scope.includes("yielding")).map((c) => c.status))
+      .toEqual(Array(10).fill("proved"))
     expect(report.outcomes.slice(0, 2).every((o) => o.status === "proved")).toBe(true)
     expect(report.status === "proved").toBe(report.outcomes.every((o) => o.status === "proved"))
     expect(report.outcomes.some((o) => o.status === "violated")).toBe(false)
@@ -154,4 +156,11 @@ it("rejects wrong masks, excess starts, and lost cleanup defects", () => {
     ]))
   })
   trace.end()
+})
+
+it("proves a reversed output violates order for every length above one", { timeout: 90_000 }, async () => {
+  const { check } = await import("./proofs/sequence.ts")
+  const bad = publicModule<{ reverse: All }>(new URL("./alternative.ts", import.meta.url).href)
+  await expect(check({ isEffect: checkout.isEffect, runPromiseExit: checkout.runPromiseExit, all: bad.reverse }))
+    .rejects.toThrow(/Position differs/)
 })

@@ -8,6 +8,7 @@
     "#tla/proof": "./vendor/src/typescript/proof.ts",
     "#tla/induction": "./vendor/src/typescript/induction.ts",
     "#tla/contracts": "./vendor/src/typescript/contracts.ts",
+    "#tla/refinement": "./vendor/src/typescript/refinement.ts",
     "#tla/symbolic": "./vendor/src/typescript/symbolic.ts"
   },
   "scripts": {

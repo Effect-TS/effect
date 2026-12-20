@@ -123,7 +123,7 @@ it.each(["captured read", "closure", "slot", "return", "postcondition"])(
       path.step("return", fault === "return" ? other : fn, undefined)
       path.expect("remains open", env, "open", fault !== "postcondition")
     })
-    expect(() => residual(paths, "test")).toThrow(/Unproved state transition/)
+    expect(() => residual(paths)).toThrow(/Unproved state transition/)
   }
 )
 
@@ -133,7 +133,7 @@ it("fails a transition proof if the generated heap update drops stores", { timeo
     path.assume(0, x)
     path.prove("nonnegative", 0, x)
   })
-  const [transitions] = residual(paths, "test").batches
+  const [transitions] = residual(paths).batches
   const source = transitions.replace("THEN Store(m,op) ELSE m", "THEN m ELSE m")
   expect(source).not.toBe(transitions)
   const result = await prove({ source, workers: 1 })

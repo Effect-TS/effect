@@ -88,6 +88,23 @@ export class Path {
   readonly goals: { limit: number; goal: Bound; pc: number }[] = [];
   readonly program: Instruction[] = [];
   readonly variables = new Set<string>();
+  // Existential projection of integer difference constraints. Removing
+  // x amounts to pairing every lower bound on x with every upper bound.
+  project(keep: readonly string[]) {
+    let bounds = this.guards.slice();
+    for (const name of parameters(bounds)) {
+      if (keep.includes(name)) continue;
+      const lower = bounds.filter(([, b]) => term(b).name === name);
+      const upper = bounds.filter(([a]) => term(a).name === name);
+      bounds = bounds.filter(([a,b]) => term(a).name !== name && term(b).name !== name);
+      for (const [a,b] of lower) for (const [c,d] of upper) {
+        if (term(a).name === name || term(d).name === name) continue;
+        const right = add(d,term(b).offset - term(c).offset);
+        if (term(a).name !== term(right).name) bounds.push([a,right]);
+      }
+    }
+    return [...new Set(bounds.map(formula))];
+  }
   private depth = 0;
   get operations() {
     return this.program.map((op) => op.source);
@@ -96,6 +113,7 @@ export class Path {
 
   value(x: unknown): string {
     if (x instanceof Term && x.name) this.variables.add(x.name);
+    if (typeof x === "number" && !Number.isFinite(x)) return JSON.stringify("number:" + x);
     if (x instanceof Term || typeof x === "number") return show(x);
     if (typeof x === "boolean") return x ? "TRUE" : "FALSE";
     if (typeof x === "string") return JSON.stringify("str:" + x);
@@ -257,13 +275,9 @@ const parameters = (bounds: readonly Bound[]) => [
 const conjunction = (bounds: readonly Bound[]) =>
   [...new Set(bounds.map(formula))].join(" /\\ ") || "TRUE";
 
-export function residual(paths: readonly Path[], revision: string) {
+export function residual(paths: readonly Path[]) {
   const header = (name: string) =>
-    "---- MODULE " +
-    name +
-    ' ----\nEXTENDS Integers, Sequences, TLAPS\nRevision == "' +
-    revision +
-    '"\n';
+    "---- MODULE " + name + " ----\nEXTENDS Integers, Sequences, TLAPS\n";
   let readsChecked = 0;
   let assertions = 0;
   const theorems = new Set<string>();
