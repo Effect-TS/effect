@@ -2,6 +2,7 @@ import { compile, prove } from "#tla"
 import ts from "@typescript/typescript6"
 import { expect, it } from "vitest"
 import { files } from "./proofs/sources.ts"
+import { whileDriver } from "./proofs/whileLoop.ts"
 
 // Keep production loop syntax intact. Fail if the named declaration no
 // longer contains exactly one loop of the requested kind.
@@ -131,6 +132,39 @@ it("Array.groupWith stops before the first unequal element", { timeout: 120_000 
   `)
 })
 
+it(
+  "The While primitive pairs each successful body with one step before checking again",
+  { timeout: 120_000 },
+  async () => {
+    // A finite run has one true check per payload followed by a false check.
+    // Observe order and payloads at the call sites, independently of forEach.
+    await verifyLoop(`
+    let results: number[]
+    let checks = 0
+    let calls = 0
+    let steps = 0
+    let ordered = true
+    ${
+      whileDriver({
+        observeGuard: "ordered = ordered && checks === steps && calls === steps; checks++;",
+        guard: "checks <= results.length",
+        observeBody: "ordered = ordered && checks === calls + 1 && frames === 1; calls++;",
+        body: "results[calls - 1]",
+        step: "{ ordered = ordered && steps < calls && value === results[steps]; steps++ }"
+      })
+    }
+    export function valid(): boolean {
+      return !dispatchError && ordered && steps >= 0 && calls <= results.length &&
+        calls === steps + frames && checks === (ended ? calls + 1 : calls) &&
+        (frames === 0 || (frames === 1 && value === results[steps])) &&
+        (!ended || (frames === 0 && calls === results.length))
+    }
+    function remaining() { return results.length - calls }
+    function post() { return ended && steps === results.length && frames === 0 }
+  `)
+  }
+)
+
 it("forEachSequential collects successful array results in order", { timeout: 120_000 }, async () => {
   const branch = select(
     "internal/effect.ts",
@@ -141,16 +175,19 @@ it("forEachSequential collects successful array results in order", { timeout: 12
   if (!ts.isIfStatement(branch) || !ts.isBlock(branch.thenStatement)) throw new Error("Expected array branch")
   const calls = branch.thenStatement.statements.flatMap((s) =>
     ts.isExpressionStatement(s) && ts.isBinaryExpression(s.expression) &&
-      s.expression.left.getText() === "loop" && ts.isCallExpression(s.expression.right) &&
+      s.expression.operatorToken.kind === ts.SyntaxKind.EqualsToken && s.expression.left.getText() === "loop" &&
+      ts.isCallExpression(s.expression.right) &&
       s.expression.right.expression.getText() === "whileLoop" ?
       [s.expression.right] :
       []
   )
   expect(calls).toHaveLength(1)
+  expect(calls[0].arguments).toHaveLength(1)
   const config = calls[0].arguments[0]
   if (!ts.isObjectLiteralExpression(config)) throw new Error("Expected whileLoop options")
   const [guard, body, step] = config.properties.map((p) => {
     if (!ts.isPropertyAssignment(p) || !ts.isArrowFunction(p.initializer)) throw new Error("Expected callback")
+    expect(p.initializer.modifiers).toBeUndefined()
     return p.initializer
   })
   expect(config.properties.map((p) => p.name?.getText())).toEqual(["while", "body", "step"])
@@ -158,24 +195,27 @@ it("forEachSequential collects successful array results in order", { timeout: 12
   expect(body.parameters).toHaveLength(0)
   expect(ts.isBlock(step.body)).toBe(true)
   expect(step.parameters.map((p) => p.getText())).toEqual(["b"])
-  // Assume the whileLoop protocol and a stable array of successful payloads.
+  // Inline the array callbacks at the primitive call sites.
   await verifyLoop(`
     let items: number[]
     let index = 0
     let length = Math.trunc(items.length)
     const out: number[] = []
     function f(item: number, i: number) { return item }
-    export function scan() {
-      while (${guard.body.getText()}) {
-        const b = ${body.body.getText()}
-        ${step.body.getText()}
-      }
-    }
+    ${
+    whileDriver({
+      guard: guard.body.getText(),
+      body: body.body.getText(),
+      step: `{ const b = value; ${step.body.getText()} }`
+    })
+  }
     export function valid(): boolean {
-      return index >= 0 && index <= length && length === items.length &&
-        out.length === index && out.every((value, j) => value === items[j])
+      return !dispatchError && index >= 0 && index <= length && length === items.length &&
+        (frames === 0 || (frames === 1 && index > 0 && value === items[index-1])) &&
+        (!ended || (frames === 0 && index === length)) &&
+        out.length + frames === index && out.every((value, j) => value === items[j])
     }
     function remaining() { return length - index }
-    function post() { return index === items.length }
+    function post() { return frames === 0 && out.length === items.length }
   `)
 })
