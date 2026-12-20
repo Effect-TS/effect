@@ -21,6 +21,7 @@ interface Layer {
 interface Marking {
   readonly undo: () => void
   readonly blocks: (target: Node) => boolean
+  readonly isolate: (target: Element | null) => void
 }
 
 interface Stack {
@@ -51,16 +52,16 @@ const within = (outer: Node, node: Node | null): boolean => {
 // `timer` and `marquee` are left out, as their implicit `aria-live` is off.
 const exposed = "[aria-live],[role=\"alert\"],[role=\"status\"],[role=\"log\"],output,[data-effect-ui-devtools]"
 
-// Only a modal takes focus back. A trap-focus layer above it still allows
-// presses on the underlying popup.
+// With `modal`, the page behind it also takes no presses. A trap-focus layer
+// above it still allows presses on the underlying popup.
 const hide = (
   { also, inside }: Layer,
   modal: Element | undefined,
   kept: ReadonlyArray<Element>
 ): Marking => {
   const body = inside.ownerDocument.body
-  if (body === null) return { undo: () => {}, blocks: () => false }
-  const controller = modal === undefined ? undefined : new AbortController()
+  if (body === null) return { undo: () => {}, blocks: () => false, isolate: () => {} }
+  const controller = new AbortController()
   const hosts = new Set<Element>()
   const selector = modal === undefined ? exposed : exposed + ",iframe,object,embed"
   // The kit's marks, with the value each attribute had before.
@@ -162,7 +163,7 @@ const hide = (
     for (const [element, name] of next) {
       if (marks.has(element)) continue
       const before = element.getAttribute(name)
-      if (controller === undefined) {
+      if (modal === undefined) {
         if (element.hasAttribute("inert") || before !== null && before !== "false") continue
       } else if (name === "inert") {
         if (before !== null) continue
@@ -212,6 +213,7 @@ const hide = (
     return parent
   }
   const blocks = (target: Node) => {
+    if (modal === undefined) return false
     // Keep walking past the first kept ancestor: an enclosing live region
     // may allow focus throughout its subtree.
     let at: Node | null = null
@@ -224,41 +226,34 @@ const hide = (
       if (keep.has(node)) at ??= child
     }
     // Focus on `body` is no focus at all.
-    return at !== body && isElement(at) && modal !== undefined && !within(modal, at)
+    return at !== body && isElement(at)
   }
   const blocksNow = (target: Node) => {
     sync(observer.takeRecords())
     return blocks(target)
   }
+  // Makes a blocked element `inert`, for content the pointer or focus enters
+  // whose inner events the capture listeners can't see, as with a frame in a
+  // closed shadow root, leaving the rest of the page free of inherited inert.
+  const isolate = (target: Element | null) => {
+    // `blocksNow` can re-mark, so check `keep` and `marks` after it.
+    if (!isHTMLElement(target) || !blocksNow(target) || keep.has(target) || marks.get(target)?.[0] === "inert") {
+      return
+    }
+    hosts.add(target)
+    mark()
+  }
   mark()
-  if (modal !== undefined && controller !== undefined) {
+  if (modal !== undefined) {
     // A frame can cross the popup boundary without changing its DOM parent.
     for (const shadow of shadows) {
       shadow.addEventListener("slotchange", mark, { signal: controller.signal })
     }
-    // The parent sees the pointer enter a frame before subsequent events
-    // go to its document. In a closed root we see only the host, so block
-    // that branch, leaving the rest of the page free of inherited inert.
     listenTrees(modal, "pointerover", (event) => {
-      const target = event.target
-      if (!event.isTrusted || !isHTMLElement(target) || !blocksNow(target) || keep.has(target)) return
-      hosts.add(target)
-      mark()
+      if (event.isTrusted) isolate(event.target as Element | null)
     }, { capture: true, signal: controller.signal })
-    // A touch can enter an iframe in an unrelated shadow tree without
-    // dispatching pointerover through the parent tree. Once focus leaves the
-    // window, its active element is the shadow host. Mark only that branch.
-    inside.ownerDocument.defaultView?.addEventListener("blur", () => {
-      setTimeout(() => {
-        if (controller.signal.aborted) return
-        const target = focusedOf(inside)
-        if (!isHTMLElement(target) || !blocksNow(target) || keep.has(target)) return
-        hosts.add(target)
-        mark()
-      }, 0)
-    }, { capture: true, signal: controller.signal })
-    // Popovers in this document can also rise above the blocker or clear
-    // their own inert. Their presses still reach the capture listener.
+    // The viewport blocker stops presses below the modal. Popovers shown
+    // later rise above it, so block their presses here.
     const prevent = (event: Event) => {
       if (!event.isTrusted || !blocksNow(event.target as Node)) return
       event.preventDefault()
@@ -283,12 +278,13 @@ const hide = (
   }
   return {
     undo: () => {
-      controller?.abort()
+      controller.abort()
       observer.disconnect()
       stopWatching()
       marks.forEach((mark, element) => unmark(element, mark))
     },
-    blocks: blocksNow
+    blocks: blocksNow,
+    isolate
   }
 }
 
@@ -351,6 +347,12 @@ export const blocked = (inside: Element, target: Node): boolean => {
   const stack = stackOf(inside.ownerDocument)
   return stack.marked[1]?.inside === inside &&
     stack.marking?.blocks(target) === true
+}
+
+// Makes `target` inert if it is focused behind the top modal `inside`.
+export const isolate = (inside: Element, target: Element | null): void => {
+  const stack = stackOf(inside.ownerDocument)
+  if (stack.marked[1]?.inside === inside) stack.marking?.isolate(target)
 }
 
 const overflows = (style: CSSStyleDeclaration): boolean =>

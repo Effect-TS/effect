@@ -301,7 +301,7 @@ import {
 } from "./internal/dom.ts"
 import { methodOf, onPressClick, onScrollbar, trackComposing } from "./internal/interaction.ts"
 import { type Claim, handOff, join, type Layer, rewatch, type Stack, stackOf, topFor } from "./internal/layers.ts"
-import { blocked, holdLayer, modalOf, nextLayerOrder } from "./internal/modal.ts"
+import { blocked, holdLayer, isolate, modalOf, nextLayerOrder } from "./internal/modal.ts"
 import { dialogBox, dialogPortal, inKept, layered, portalStyle, raiseAboveShown } from "./internal/topLayer.ts"
 import { frameOf, settling, statusOf, transitionAttrs } from "./internal/transition.ts"
 
@@ -979,11 +979,15 @@ const TrackDialog = Mount.makeStream(
         }
       }
       const onBlur = () => {
-        // A press can move focus into a background iframe after the parent
-        // document loses focus. Let the browser finish that handoff before
-        // reclaiming focus, so the frame's host can be isolated first.
-        if (focusedNow()?.localName === "iframe") queueMicrotask(follow)
-        else setTimeout(follow, 0)
+        if (focusedNow()?.localName === "iframe") return queueMicrotask(follow)
+        // A touch can move focus into a frame in an unrelated shadow tree only
+        // after the window blurs, without a `pointerover` here. Once it has,
+        // make that host inert so later taps stay out, then reclaim focus.
+        setTimeout(() => {
+          if (signal.aborted) return
+          isolate(node, focusedNow())
+          follow()
+        }, 0)
       }
       const onFocusIn = (event: FocusEvent) => {
         const target = event.target as Node | null
