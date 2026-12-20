@@ -86,6 +86,44 @@ export interface Problems {
 /** An intent is dropped when the declaration ran for the same printed route within this time. */
 const intentGuardMillis = 30_000
 
+const constVoid = (): void => {}
+
+/** Holds prefetched failures across every cache a navigation walk touches until it settles or is dropped. */
+interface FailureHold {
+  active: boolean
+  readonly prefetch: (
+    cache: queryCore.Cache,
+    def: Parameters<queryCore.Cache["prefetch"]>[0],
+    args: unknown,
+    fetcher: Parameters<queryCore.Cache["prefetch"]>[2],
+    awaited: boolean
+  ) => Effect.Effect<void> | undefined
+  readonly release: () => void
+}
+
+const makeFailureHold = (): FailureHold => {
+  const holds = new Map<queryCore.Cache, ReturnType<queryCore.Cache["prefetchHold"]>>()
+  const self: FailureHold = {
+    active: true,
+    prefetch: (cache, def, args, fetcher, awaited) => {
+      if (!self.active) return cache.prefetch(def, args, fetcher, awaited)
+      let hold = holds.get(cache)
+      if (hold === undefined) {
+        hold = cache.prefetchHold()
+        holds.set(cache, hold)
+      }
+      return hold.prefetch(def, args, fetcher, awaited)
+    },
+    release: () => {
+      if (!self.active) return
+      self.active = false
+      for (const hold of holds.values()) hold.release()
+      holds.clear()
+    }
+  }
+  return self
+}
+
 /**
  * Registers an instance's declaration with the Router. `declared` holds the latest `subscriptions`
  * run's map. The returned function unregisters it.
@@ -105,23 +143,51 @@ export const declare = (
   const released = Deferred.makeUnsafe<void>()
   const live = () => !Deferred.isDoneUnsafe(released) && !inst.closed && inst.failure === undefined
   // Pending module loads and the query waits their walks collect.
-  const pending: Array<{ readonly target: Target; readonly walked: Promise<Effect.Effect<void>> }> = []
-  const later: Later = (target) => {
+  const pending: Array<{
+    readonly target: Target
+    readonly holds: Set<FailureHold>
+    readonly walked: Promise<Effect.Effect<void>>
+  }> = []
+  const later: Later = (target, failureHolds) => {
     const same = pending.find(({ target: at }) =>
       at.component === target.component && at.page === target.page && at.provided === target.provided &&
       propsEqual(at.props, target.props)
     )
-    if (same !== undefined) return same.walked
+    if (same !== undefined) {
+      if (failureHolds !== undefined) {
+        for (const hold of failureHolds) {
+          if (hold.active) same.holds.add(hold)
+        }
+      }
+      return same.walked
+    }
     const component = target.component as Component.Lazy.Any
+    const holds = new Set<FailureHold>()
+    if (failureHolds !== undefined) {
+      for (const hold of failureHolds) {
+        if (hold.active) holds.add(hold)
+      }
+    }
     const at = {
       target,
+      holds,
       walked: component.preload().then(() => {
         pending.splice(pending.indexOf(at), 1)
         // The declarer's context may have changed while the module loaded.
         const envCtx = inst.env.ctx
         if (lazy.componentOf(component) === undefined || envCtx === undefined || !live()) return Effect.void
         const waits: Array<Effect.Effect<void>> = []
-        walkPage(problems, runtime, inst, envCtx, later, target, waits)
+        const active = Array.from(holds).filter((hold) => hold.active)
+        walkPage(
+          problems,
+          runtime,
+          inst,
+          envCtx,
+          later,
+          target,
+          waits,
+          active.length === 0 ? undefined : active
+        )
         return Effect.all(waits, { discard: true })
       })
     }
@@ -129,9 +195,20 @@ export const declare = (
     return at.walked
   }
   /** Runs the declaration and returns a wait for completion or removal. */
-  const walk = (route: { readonly _tag: string }, intent: boolean) => {
+  const walk = (route: { readonly _tag: string }, intent: boolean, holdFailures: boolean) => {
     const waits: Array<Effect.Effect<void>> = []
-    const check = runDeclaration(problems, runtime, inst, declared.declaration, route, intent, later, waits)
+    const failureHold = holdFailures ? makeFailureHold() : undefined
+    const check = runDeclaration(
+      problems,
+      runtime,
+      inst,
+      declared.declaration,
+      route,
+      intent,
+      later,
+      waits,
+      failureHold
+    )
     const wait = waits.length === 0
       ? Effect.void
       : Effect.raceFirst(Effect.all(waits, { discard: true }), Deferred.await(released))
@@ -149,13 +226,19 @@ export const declare = (
       if (intent && ran.has(printed)) return undefined
       ran.set(printed, now)
       if (intent) {
-        runDeclaration(problems, runtime, inst, declared.declaration, route, true, later, undefined)
+        runDeclaration(problems, runtime, inst, declared.declaration, route, true, later, undefined, undefined)
         return undefined
       }
-      const { check, wait } = walk(route, false)
+      const { check, wait } = walk(route, false, true)
       return check && { ...check, wait }
     },
-    await: (route) => live() ? walk(route, true).wait : Effect.void
+    await: (route, hold) => {
+      if (!live()) return undefined
+      const { check, wait } = walk(route, true, hold === true)
+      return check !== undefined
+        ? { ...check, wait }
+        : { settled: constVoid, dropped: constVoid, wait }
+    }
   })
   return () => {
     Deferred.doneUnsafe(released, Exit.void)
@@ -175,7 +258,10 @@ interface Target {
 }
 
 /** Loads a target's module, walks it, and returns an Effect that waits for its queries. */
-type Later = (target: Target) => Promise<Effect.Effect<void>>
+type Later = (
+  target: Target,
+  failureHolds: ReadonlyArray<FailureHold> | undefined
+) => Promise<Effect.Effect<void>>
 
 interface WalkedPage {
   readonly name: string
@@ -198,7 +284,8 @@ const runDeclaration = (
   route: { readonly _tag: string },
   intent: boolean,
   later: Later,
-  waits: Array<Effect.Effect<void>> | undefined
+  waits: Array<Effect.Effect<void>> | undefined,
+  failureHold: FailureHold | undefined
 ): Omit<services.PrefetchCheck, "wait"> | undefined => {
   // A declarer whose own Layer is still building, or failed, sees none of its queries yet.
   const envCtx = inst.env.ctx
@@ -214,28 +301,34 @@ const runDeclaration = (
     )
     return undefined
   }
+  const failureHolds = failureHold === undefined ? undefined : [failureHold]
   if (intent) {
-    for (const page of pages) walkPage(problems, runtime, inst, envCtx, later, page, waits)
-    return undefined
+    for (const page of pages) walkPage(problems, runtime, inst, envCtx, later, page, waits, failureHolds)
+    if (failureHold === undefined) return undefined
+    return { settled: failureHold.release, dropped: failureHold.release }
   }
   const since = runtime.since()
   // A lazy page that hasn't loaded has no name to check it by: it is left out.
   const walked: Array<WalkedPage> = []
   for (const page of pages) {
-    const done = walkPage(problems, runtime, inst, envCtx, later, page, waits)
+    const done = walkPage(problems, runtime, inst, envCtx, later, page, waits, failureHolds)
     if (done !== undefined) walked.push(done)
   }
   // Records the watches of the instances created from here until the check ends.
   const end = runtime.record()
+  const release = () => {
+    end()
+    failureHold?.release()
+  }
   return {
     settled: () => {
       try {
         checkPrefetch(problems, runtime, inst, walked, since)
       } finally {
-        end()
+        release()
       }
     },
-    dropped: end
+    dropped: release
   }
 }
 
@@ -265,10 +358,11 @@ const walkPage = (
   envCtx: Context.Context<any>,
   later: Later,
   target: Target,
-  waits: Array<Effect.Effect<void>> | undefined
+  waits: Array<Effect.Effect<void>> | undefined,
+  failureHolds: ReadonlyArray<FailureHold> | undefined
 ): WalkedPage | undefined => {
   const defer = (target: Target) => {
-    const walked = later(target)
+    const walked = later(target, failureHolds)
     waits?.push(Effect.flatten(Effect.promise(() => walked)))
   }
   const component = lazy.componentOf(target.component)
@@ -338,13 +432,17 @@ const walkPage = (
           continue
         }
         const cache = runtime.cache(envCtx)
+        const activeHolds = failureHolds?.filter((hold) => hold.active)
         for (const entry of entries) {
-          const wait = cache.prefetch(
-            def,
-            entry.args,
-            fetcher.value as (args: any) => Effect.Effect<any, any>,
-            waits !== undefined
-          )
+          const fetcherFn = fetcher.value as (args: any) => Effect.Effect<any, any>
+          let wait: Effect.Effect<void> | undefined
+          if (activeHolds === undefined || activeHolds.length === 0) {
+            wait = cache.prefetch(def, entry.args, fetcherFn, waits !== undefined)
+          } else {
+            for (const hold of activeHolds) {
+              wait = hold.prefetch(cache, def, entry.args, fetcherFn, waits !== undefined) ?? wait
+            }
+          }
           if (wait !== undefined) waits?.push(wait)
           walked.entries.set(runtime.entryKey(def.name, entry.argsKey), {
             query: def.name,

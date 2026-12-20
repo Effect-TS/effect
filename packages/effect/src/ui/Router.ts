@@ -2150,7 +2150,7 @@ const build = (
       readonly scroll: Location | undefined
       since: number | undefined
       /** The checks of the declarations the navigation ran, run when it settles. */
-      readonly checks: ReadonlyArray<services.PrefetchCheck>
+      readonly checks: Array<services.PrefetchCheck>
       /** The blocks held when a `patchSearch` ran, checked when it settles. */
       readonly blocks: ReadonlyArray<string>
     } | undefined
@@ -2895,10 +2895,24 @@ const build = (
       awaitPrefetch: (route) =>
         Effect.suspend(() => {
           const url = routes.print(route)
+          const forPending = pending !== undefined &&
+            pending.location.seq === current.seq &&
+            url === routes.print(current.route)
           // Reuse the navigation's walk to avoid refetching queries that have already settled.
           const joined = walked?.seq === current.seq && url === routes.print(current.route) ? walked.waits : undefined
           return Effect.all(
-            eachDeclarer({ route, url }, (declarer, route) => joined?.get(declarer) ?? declarer.await(route)),
+            eachDeclarer({ route, url }, (declarer, route) => {
+              const existing = joined?.get(declarer)
+              if (existing !== undefined) return existing
+              const awaited = declarer.await(route, forPending)
+              if (awaited === undefined) return undefined
+              if (forPending) {
+                pending!.checks.push(awaited)
+                if (walked?.seq === current.seq) walked.waits.set(declarer, awaited.wait)
+                else walked = { seq: current.seq, waits: new WeakMap([[declarer, awaited.wait]]) }
+              }
+              return awaited.wait
+            }),
             { discard: true }
           )
         })
