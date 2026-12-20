@@ -1769,7 +1769,7 @@ export const createTranslator = (module: ProofModule) => {
     };
   };
 
-  const getAction = (proofFunction: ProofFunction, ranked = false): Action => {
+  const getAction = (proofFunction: ProofFunction, ranked = false, requires?: string): Action => {
     const body = proofFunction.node.body;
     if (body === undefined || !ts.isBlock(body)) {
       throw new TlaTypeScriptError(
@@ -1781,7 +1781,7 @@ export const createTranslator = (module: ProofModule) => {
     const parameters = getParameters(proofFunction.node, names);
     const scope = createFunctionScope(parameters, names);
     const loop = ranked ? loopStep(body, scope) : undefined;
-    const step = loop?.step ?? formatTree(runStatements(body.statements, 0, scope), 2, formatStep);
+    const step = loop?.step ?? formatTree(runStatements(body.statements, 0, scope), requires ? undefined : 2, formatStep);
     return {
       guard: loop?.guard,
       breakStep: loop?.breakStep,
@@ -1789,7 +1789,9 @@ export const createTranslator = (module: ProofModule) => {
       parameters: parameters.map((parameter) => parameter[1]),
       text: joinDefinition(
         getSignature(proofFunction.name, parameters),
-        formatLets(scope.lets, step, 2),
+        requires
+          ? requires + " /\\ (" + formatLets(scope.lets, step, undefined) + ")"
+          : formatLets(scope.lets, step, 2),
       ),
     };
   };

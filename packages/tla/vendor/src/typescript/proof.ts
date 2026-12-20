@@ -233,7 +233,7 @@ const readProofModule = (sourceFile: ts.SourceFile, checker: ts.TypeChecker): Pr
 const getReturnType = (checker: ts.TypeChecker, proofFunction: ProofFunction) =>
   checker.getSignatureFromDeclaration(proofFunction.node)?.getReturnType();
 
-const printProofModule = (name: string, module: ProofModule, loops: NonNullable<ProveOptions["loops"]>) => {
+const printProofModule = (name: string, module: ProofModule, loops: NonNullable<ProveOptions["loops"]>, protocol: ProveOptions["protocol"]) => {
   const checker = module.checker;
   const translator = createTranslator(module);
   const functions = [...module.functions.values()];
@@ -272,9 +272,41 @@ const printProofModule = (name: string, module: ProofModule, loops: NonNullable<
     }
     contracts.set(action.name, { rank: rank.name, post: post.name });
   }
-  const actions = functions
-    .filter((proofFunction) => proofFunction.isExported && proofFunction.isWriting)
-    .map((proofFunction) => translator.getAction(proofFunction, contracts.has(proofFunction.name)));
+  const entries = functions.filter((f) => f.isExported && f.isWriting);
+  const guards = new Map<string, string>();
+  const progress = new Set<string>();
+  const summaries: Array<{ action: string; post: string; frame: string[] }> = [];
+  const predicate = (key: string, numeric = false) => {
+    const f = functions.find((f) => f.symbol.name === key);
+    const type = f && getReturnType(checker, f);
+    if (!f || f.isExported || f.isWriting || f.node.parameters.length || !type ||
+        !(numeric ? isNumberType(type) : isBooleanType(type))) {
+      throw new TlaTypeScriptError("Expected a private, pure zero-argument contract function: " + key,
+        f?.node ?? module.variables[0].node);
+    }
+    return f.name;
+  };
+  if (protocol) {
+    if (contracts.size || !entries.length || entries.length !== Object.keys(protocol.actions).length) {
+      throw new TlaTypeScriptError("Give every protocol action a contract and use no loop contracts", module.variables[0].node);
+    }
+    for (const f of entries) {
+      const key = f.symbol.name;
+      const spec = protocol.actions[key];
+      if (!Object.hasOwn(protocol.actions, key) || f.node.parameters.length) {
+        throw new TlaTypeScriptError("Expected a contract for a parameterless action: " + key, f.node);
+      }
+      const fields = new Map(module.variables.map((v) => [v.symbol.name, v.name]));
+      for (const field of spec.modifies) {
+        if (!fields.delete(field)) throw new TlaTypeScriptError("Unknown or duplicate state variable: " + field, f.node);
+      }
+      const guard = predicate(spec.requires);
+      guards.set(f.name, guard);
+      if (!spec.optional) progress.add(guard);
+      summaries.push({ action: f.name, post: predicate(spec.ensures), frame: [...fields.values()] });
+    }
+  }
+  const actions = entries.map((f) => translator.getAction(f, contracts.has(f.name), guards.get(f.name)));
   const invariantDefinitions: Definition[] = [];
   const invariants = functions
     .filter(isInvariant)
@@ -300,6 +332,34 @@ const printProofModule = (name: string, module: ProofModule, loops: NonNullable<
     }),
     `  <2>${actions.length + 1}. CASE UNCHANGED vars\n    BY <2>${actions.length + 1} ${formatDefs("Inv", "TypeOK", "vars")}`,
   ];
+  const obligations: string[] = [];
+  if (protocol) {
+    const rank = predicate(protocol.decreases, true);
+    const finished = predicate(protocol.finished);
+    const postcondition = predicate(protocol.ensures);
+    const enabled = [...new Set(guards.values())].join(" \\/ ");
+    // The invariant holds after each transition, so natural-valuedness
+    // follows in both states from a single state predicate theorem.
+    obligations.push(
+      "THEOREM Inv => (" + rank + " \\in Nat)\n  BY " + formatDefs("Inv", "TypeOK"),
+      "THEOREM (Inv /\\ " + finished + ") => " + postcondition + "\n  BY " + formatDefs("Inv", "TypeOK"),
+      "THEOREM Inv => (" + finished + " <=> ~(" + enabled + "))\n  BY " + formatDefs("Inv", "TypeOK"),
+    );
+    const available = [...progress].join(" \\/ ") || "FALSE";
+    if (available !== enabled) {
+      obligations.push(
+        "THEOREM (Inv /\\ ~" + finished + ") => (" + available + ")\n  BY " + formatDefs("Inv", "TypeOK"),
+      );
+    }
+    for (const { action, post, frame } of summaries) {
+      const unchanged = frame.length ? " /\\ UNCHANGED <<" + frame.join(", ") + ">>" : "";
+      const defs = formatDefs("Inv", "TypeOK", action, "vars");
+      obligations.push(
+        "THEOREM (Inv /\\ " + action + ") => (" + post + "'" + unchanged + ")\n  BY " + defs,
+        "THEOREM (Inv /\\ " + action + ") => (" + rank + "' < " + rank + ")\n  BY " + defs,
+      );
+    }
+  }
   const sections = [
     `---- MODULE ${name} ----\nEXTENDS Integers, Sequences, FiniteSets, TLAPS`,
     `VARIABLE${variableNames.length === 1 ? "" : "S"} ${variableNames.join(", ")}`,
@@ -342,6 +402,7 @@ const printProofModule = (name: string, module: ProofModule, loops: NonNullable<
       `  <2>. QED BY ${steps.map((_step, index) => `<2>${index + 1}`).join(", ")} DEF Next`,
       "<1>. QED BY <1>1, <1>2, PTL DEF Spec",
     ].join("\n"),
+    ...obligations,
     ...actions.flatMap((action) => {
       const contract = contracts.get(action.name);
       if (!contract) return [];
@@ -365,7 +426,7 @@ const printProofModule = (name: string, module: ProofModule, loops: NonNullable<
   return `${sections.join("\n\n")}\n`;
 };
 
-export const compileProofSpec = (options: CompileOptions, loops: NonNullable<ProveOptions["loops"]> = {}): ProofSpec => {
+export const compileProofSpec = (options: CompileOptions, loops: NonNullable<ProveOptions["loops"]> = {}, protocol?: ProveOptions["protocol"]): ProofSpec => {
   const fileName = (options.fileName ?? "spec.ts").replaceAll("\\", "/");
   const library = options.libraries === undefined ? undefined : createLibrary(options.libraries);
   const system =
@@ -376,6 +437,6 @@ export const compileProofSpec = (options: CompileOptions, loops: NonNullable<Pro
   const name = getModuleName(fileName);
   return {
     name,
-    source: printProofModule(name, readProofModule(program.sourceFile, program.checker), loops),
+    source: printProofModule(name, readProofModule(program.sourceFile, program.checker), loops, protocol),
   };
 };
