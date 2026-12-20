@@ -15,7 +15,8 @@ The branch contains these source-translation improvements.
 - Imported `const` initializers are translated.
 - Nested mutating closures are inlined with captured locals preserved.
 - Pure local closures used in expressions are translated.
-- Unsupported recursive closure calls still fail instead of being approximated.
+- Pure recursive functions and local closure values emit source-derived `RECURSIVE` operators.
+- State-writing recursive closures still fail instead of being approximated.
 
 Recent commits are `26436510e9`, `d5b77fa6e4`, `cb6aaaf1cc`, `0c490c7a91`, and `3a0c5bce2b`.
 
@@ -31,7 +32,7 @@ A later experiment added `@tla` declarations for dependency contracts. That was 
 
 `Effect.all` is implemented in `packages/effect/src/internal/effect.ts` around `all` at line 4846. It dispatches to `forEach`, which uses `iterateConcurrentImpl` around line 5265.
 
-The coordinator contains captured mutable locals, a nested `go` or `pump` function, a loop, observer callbacks, recursive re-entry, interruption cleanup, and calls into the fiber runtime. The current frontend can preserve source and inline non-recursive closures, but it cannot yet lower this asynchronous recursive closure into a recursive TLA+ state relation.
+The coordinator contains captured mutable locals, a nested `go` or `pump` function, a loop, observer callbacks, recursive re-entry, interruption cleanup, and calls into the fiber runtime. The current frontend can preserve source and emit pure recursive operators, but it cannot yet lower this asynchronous state-writing closure into a recursive TLA+ state relation.
 
 ## Required next work
 
