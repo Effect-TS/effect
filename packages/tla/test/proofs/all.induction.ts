@@ -5,7 +5,6 @@ import ts from "@typescript/typescript6"
 import { mkdirSync, writeFileSync } from "node:fs"
 import { fiberRuntime } from "./all.runtime.ts"
 import { causeInduction, reason, retained } from "./causes.ts"
-import { startup } from "./reentrant.ts"
 import { files } from "./sources.ts"
 
 const root = "node_modules/effect/src/"
@@ -772,7 +771,6 @@ function obligation(sources: Sources, p: Path) {
 export async function proveAll(input = files) {
   const sources = new Sources(input)
   const paths = [
-    ...startup(sources, implementation),
     ...causeInduction(sources, implementation),
     ...induct((p) => obligation(sources, p))
   ]

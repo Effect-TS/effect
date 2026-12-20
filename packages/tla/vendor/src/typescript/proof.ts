@@ -1,6 +1,4 @@
 import ts from "@typescript/typescript6";
-import type { ProveOptions } from "../prover/prove";
-import type { CompileOptions } from "../compile";
 import { TlaTypeScriptError } from "../errors";
 import { getPresent } from "../get-present";
 import { hasModifier } from "./context";
@@ -23,6 +21,32 @@ import { createLibrary, createProgram } from "./program";
 import { createMemorySystem, getHostSystem } from "./system";
 
 const Kind = ts.SyntaxKind;
+
+interface CompileOptions {
+  source: string;
+  fileName?: string;
+  libraries?: ReadonlyMap<string, string>;
+  files?: ReadonlyMap<string, string>;
+}
+
+interface ProofContracts {
+  /** Compose guarded actions through one invariant. Each action must
+   * establish its postcondition and leave unlisted variables unchanged. */
+  protocol?: {
+    finished: string;
+    ensures: string;
+    decreases: string;
+    actions: Readonly<Record<string, {
+      requires: string;
+      ensures: string;
+      modifies: readonly string[];
+      /** This input can occur but cannot be relied on to make progress. */
+      optional?: boolean;
+    }>>;
+  };
+  /** Name the pure ranking function and exit predicate for each single-loop action. */
+  loops?: Readonly<Record<string, { decreases: string; ensures: string }>>;
+}
 
 interface ProofSpec {
   name: string;
@@ -268,7 +292,7 @@ const readProofModule = (sourceFile: ts.SourceFile, checker: ts.TypeChecker, pro
 const getReturnType = (checker: ts.TypeChecker, proofFunction: ProofFunction) =>
   checker.getSignatureFromDeclaration(proofFunction.node)?.getReturnType();
 
-const printProofModule = (name: string, module: ProofModule, loops: NonNullable<ProveOptions["loops"]>, protocol: ProveOptions["protocol"]) => {
+const printProofModule = (name: string, module: ProofModule, loops: NonNullable<ProofContracts["loops"]>, protocol: ProofContracts["protocol"]) => {
   const checker = module.checker;
   const translator = createTranslator(module);
   const functions = [...module.functions.values()].filter((functionNode) => functionNode.isRoot);
@@ -461,7 +485,7 @@ const printProofModule = (name: string, module: ProofModule, loops: NonNullable<
   return `${sections.join("\n\n")}\n`;
 };
 
-export const compileProofSpec = (options: CompileOptions, loops: NonNullable<ProveOptions["loops"]> = {}, protocol?: ProveOptions["protocol"]): ProofSpec => {
+export const compileProofSpec = (options: CompileOptions, loops: NonNullable<ProofContracts["loops"]> = {}, protocol?: ProofContracts["protocol"]): ProofSpec => {
   const fileName = (options.fileName ?? "spec.ts").replaceAll("\\", "/");
   const library = options.libraries === undefined ? undefined : createLibrary(options.libraries);
   const system =

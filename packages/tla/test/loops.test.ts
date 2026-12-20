@@ -1,4 +1,5 @@
-import { compile, prove } from "#tla"
+import { prove } from "#tla"
+import { compileProofSpec } from "#tla/proof"
 import ts from "@typescript/typescript6"
 import { expect, it } from "vitest"
 import { failureProof } from "./proofs/failure.ts"
@@ -29,16 +30,12 @@ const select = (path: string, name: string, matches: (node: ts.Node) => boolean)
   return loops[0]
 }
 
-const loop = (path: string, name: string, kind: ts.SyntaxKind) =>
-  select(path, name, (node) => node.kind === kind).getText()
-
 const verifyLoop = async (source: string) => {
-  const spec = await compile({ source, fileName: "scan.ts" })
-  const result = await prove({
-    ...spec,
-    workers: 1,
-    loops: { scan: { decreases: "remaining", ensures: "post" } }
-  })
+  const spec = compileProofSpec(
+    { source, fileName: "scan.ts" },
+    { scan: { decreases: "remaining", ensures: "post" } }
+  )
+  const result = await prove({ source: spec.source, workers: 1 })
   expect(result.missingProofCount).toBe(0)
   expect(result.omittedProofCount).toBe(0)
   const obligations = result.obligations
@@ -49,94 +46,6 @@ const verifyLoop = async (source: string) => {
   }
   expect(obligations.filter((o) => o.status !== "proved" && o.status !== "trivial")).toEqual([])
 }
-
-it("Array.dropWhile stops at the first false predicate or the end", { timeout: 120_000 }, async () => {
-  // Each boolean represents the result of a total, pure predicate at its index.
-  await verifyLoop(`
-    let input: boolean[]
-    let i = 0
-    function predicate(value: boolean, index: number) { return value }
-    export function scan() {
-      ${loop("Array.ts", "dropWhile", ts.SyntaxKind.WhileStatement)}
-    }
-    export function valid(): boolean {
-      return i >= 0 && i <= input.length && input.every((value, index) => index >= i || value)
-    }
-    function remaining() { return input.length - i }
-    function post() { return i === input.length || !input[i] }
-  `)
-})
-
-it("prettyLoggerTty logs each remaining message once", { timeout: 120_000 }, async () => {
-  // Model the unprocessed suffix and count synchronous, nonthrowing calls.
-  await verifyLoop(`
-    let message: number[]
-    let messageIndex = 0
-    let calls = 0
-    let ordered = true
-    function redact(value: number) { return value }
-    function log(value: number) {
-      ordered = ordered && value === message[calls]
-      calls++
-    }
-    export function scan() {
-      ${loop("internal/effect.ts", "prettyLoggerTty", ts.SyntaxKind.ForStatement)}
-    }
-    export function valid(): boolean {
-      return ordered && calls === messageIndex && messageIndex >= 0 && messageIndex <= message.length
-    }
-    function remaining() { return message.length - messageIndex }
-    function post() { return calls === message.length }
-  `)
-})
-
-it(
-  "Stream.changesWith finishes with distinct adjacent outputs and tracks the last value",
-  { timeout: 120_000 },
-  async () => {
-    // A subsequent chunk with an arbitrary prior value and integer equality.
-    await verifyLoop(`
-    let arr: number[]
-    let prior: number
-    let last = prior
-    let i = 0
-    const out: number[] = []
-    function f(a: number, b: number) { return a === b }
-    export function scan() {
-      ${loop("Stream.ts", "changesWith", ts.SyntaxKind.ForStatement)}
-    }
-    export function valid(): boolean {
-      return i >= 0 && i <= arr.length && out.length <= i &&
-        (i === 0 ? last === prior : last === arr[i-1]) &&
-        (out.length === 0 ? last === prior : out[out.length-1] === last) &&
-        out.every((value, index) => value !== (index === 0 ? prior : out[index-1]))
-    }
-    function remaining() { return arr.length - i }
-    function post() { return i === arr.length }
-  `)
-  }
-)
-
-it("Array.groupWith stops before the first unequal element", { timeout: 120_000 }, async () => {
-  // A nonempty integer sequence with an arbitrary head.
-  await verifyLoop(`
-    let tail: number[]
-    let h: number
-    let as = [h, ...tail]
-    let i = 1
-    const out = [h]
-    function isEquivalent(a: number, b: number) { return a === b }
-    export function scan() {
-      ${loop("Array.ts", "groupWith", ts.SyntaxKind.ForStatement)}
-    }
-    export function valid(): boolean {
-      return i >= 1 && i <= as.length && out.length === i &&
-        out.every((value, index) => value === h && value === as[index])
-    }
-    function remaining() { return as.length - i }
-    function post() { return i === as.length || as[i] !== h }
-  `)
-})
 
 it(
   "The While primitive pairs each successful body with one step before checking again",

@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs"
 import { expect, it } from "vitest"
 import { implementation, proveAll } from "./proofs/all.induction.ts"
 import { causeInduction } from "./proofs/causes.ts"
+import { startup } from "./proofs/reentrant.ts"
 import { files } from "./proofs/sources.ts"
 
 const change = (before: string | RegExp, after: string) => {
@@ -39,7 +40,8 @@ it("checks the checkout and emits source-bound obligations", { timeout: 300_000 
   expect([...missing]).toEqual([])
 })
 
-it("rejects the coordinator immediately before #12054", { timeout: 120_000 }, async () => {
+it("joins a worker starting during sibling failure and rejects the coordinator before #12054", () => {
+  expect(() => startup(new Sources(files), implementation)).not.toThrow()
   const old = readFileSync(new URL("./proofs/iterateConcurrentImpl.before.txt", import.meta.url), "utf8")
   // Extracted with sed -n '/^const iterateConcurrentImpl =/,/^}/p' from
   // packages/effect/src/internal/effect.ts at 53597b351b6677a2a6e8f7b84cfebd960aaafe11.
@@ -48,7 +50,7 @@ it("rejects the coordinator immediately before #12054", { timeout: 120_000 }, as
   )
   const input = change(/^const iterateConcurrentImpl = [\s\S]*?^}\n/m, old)
   input.set(implementation, input.get(implementation)!.replace("  causeDie,\n", ""))
-  await expect(proveAll(input)).rejects.toThrow(/Unproved (join|interrupt) in-flight fork/)
+  expect(() => startup(new Sources(input), implementation)).toThrow(/Unproved (join|interrupt) in-flight fork/)
 })
 
 it.each(

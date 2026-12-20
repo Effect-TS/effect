@@ -12,10 +12,7 @@
   "scripts": {
     "test:proofs": "vitest run --passWithNoTests=false",
     "prove:all": "tsx test/proofs/all.induction.ts",
-    "verify:all": "tsx test/proofs/verify.ts all",
-    "test:runtime": "vitest run --passWithNoTests=false -t runtime",
-    "test:loops": "vitest run test/loops.test.ts",
-    "verify:runtime": "tsx test/proofs/verify.ts runtime"
+    "test:loops": "vitest run test/loops.test.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

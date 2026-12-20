@@ -1,4 +1,3 @@
-import { getCompiledProgram } from "../compile";
 import { TlaMethodError, TlaProverError, TlaUnsupportedError } from "../errors";
 import {
   getChildren,
@@ -66,22 +65,6 @@ export interface ProveResult {
 }
 
 export interface ProveOptions {
-  /** Compose guarded actions through one invariant. Each action must
-   * establish its postcondition and leave unlisted variables unchanged. */
-  protocol?: {
-    finished: string;
-    ensures: string;
-    decreases: string;
-    actions: Readonly<Record<string, {
-      requires: string;
-      ensures: string;
-      modifies: readonly string[];
-      /** This input can occur but cannot be relied on to make progress. */
-      optional?: boolean;
-    }>>;
-  };
-  /** Name the pure ranking function and exit predicate for each single-loop action. */
-  loops?: Readonly<Record<string, { decreases: string; ensures: string }>>;
   source: string;
   loadModule?: (name: string) => string | undefined;
   signal?: AbortSignal;
@@ -747,21 +730,14 @@ export const proveObligations = async (
   return reports;
 };
 
-/** Proves the theorems of a TLA+ module, or the invariants of the TypeScript program that compile() compiled into the spec it's given. */
+/** Proves the theorems of a TLA+ module. */
 export const prove = async (options: ProveOptions): Promise<ProveResult> => {
-  const program = getCompiledProgram(options);
-  if (program === undefined && (options.loops !== undefined || options.protocol !== undefined)) {
-    throw new TlaProverError("TypeScript contracts require the result of compile()");
-  }
-  const source =
-    program === undefined
-      ? options.source
-      : (await import("../typescript/proof")).compileProofSpec(program, options.loops, options.protocol).source;
+  const source = options.source;
   const results = getObligations(
     [{ file: `${getModuleName(source)}.tla`, source }],
     (moduleName) => {
       const loaded =
-        (program === undefined ? options.loadModule?.(moduleName) : undefined) ??
+        options.loadModule?.(moduleName) ??
         TLAPM_LIBRARY.get(moduleName);
       return loaded === undefined ? undefined : { file: `${moduleName}.tla`, source: loaded };
     },

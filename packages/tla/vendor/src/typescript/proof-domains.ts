@@ -2,7 +2,8 @@ import ts from "@typescript/typescript6";
 import { TlaTypeScriptError } from "../errors";
 import { formatString } from "../printer";
 import { isTypeReference } from "./context";
-import { isTlaString } from "./spec/units";
+
+const isTlaString = (text: string) => !/[^\t\n\f\r\x20-\x7e]/.test(text);
 
 export const formatProofString = (value: string, node: ts.Node) => {
   if (!isTlaString(value)) {

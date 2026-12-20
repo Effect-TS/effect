@@ -1,6 +1,4 @@
 import { listProcessKeys } from "../worker";
-import { foldNames } from "./spec/library";
-import { getUnitsOf } from "./spec/units";
 
 export interface HostStream {
   isTTY: boolean;
@@ -73,66 +71,3 @@ export const getLiveHostNavigator = (): HostNavigator => ({
   platform: navigator.platform,
   language: navigator.language,
 });
-
-export const getHostProcessKeyFromHost = (host: HostProcess | undefined, entry: string): string => {
-  if (host === undefined) return "none";
-  return JSON.stringify({
-    execPath: host.execPath,
-    entry,
-    platform: host.platform,
-    arch: host.arch,
-    version: host.version,
-    cwd: host.cwd,
-    versions: host.versions,
-    stdin: host.stdin,
-    stdout: host.stdout,
-    stderr: host.stderr,
-    keys: host.keys,
-  });
-};
-
-export const formatHostProcessDef = (
-  host: HostProcess | undefined,
-  entry: string,
-  name = "HostProcess",
-): string => {
-  if (host === undefined) return `${name}(key) == IF key = "known" THEN FALSE ELSE Empty`;
-  const getPairs = (pairs: readonly [string, string][]) =>
-    `<<${pairs.map((pair) => `<<${getUnitsOf(pair[0])}, ${getUnitsOf(pair[1])}>>`).join(", ")}>>`;
-  const getStream = (stream: HostProcess["stdout"]) =>
-    `[isTTY |-> ${stream.isTTY ? "TRUE" : "FALSE"}, columns |-> ${stream.columns ?? -1}, rows |-> ${stream.rows ?? -1}]`;
-  return `${name}(key) ==
-  CASE key = "known" -> TRUE
-    [] key = "execPath" -> ${getUnitsOf(host.execPath)}
-    [] key = "entry" -> ${getUnitsOf(entry)}
-    [] key = "platform" -> ${getUnitsOf(host.platform)}
-    [] key = "arch" -> ${getUnitsOf(host.arch)}
-    [] key = "version" -> ${getUnitsOf(host.version)}
-    [] key = "cwd" -> ${getUnitsOf(host.cwd)}
-    [] key = "versions" -> ${getPairs(host.versions)}
-    [] key = "env" -> ${getPairs(host.env)}
-    [] key = "stdin" -> ${getStream(host.stdin)}
-    [] key = "stdout" -> ${getStream(host.stdout)}
-    [] key = "stderr" -> ${getStream(host.stderr)}
-    [] key = "keys" -> {${host.keys.map(getUnitsOf).join(", ")}}`;
-};
-
-export const patchProgramHostProcess = (
-  parts: readonly (string | number)[],
-  host: HostProcess | undefined,
-  entry: string,
-): readonly (string | number)[] => {
-  const liveHostProcess = foldNames(formatHostProcessDef(host, entry, "ProgramHostProcess"));
-  for (let i = 0; i < parts.length; i++) {
-    const part = parts[i];
-    if (typeof part === "string" && part.startsWith("ProgramHostProcess(key) ==")) {
-      if (part !== liveHostProcess) {
-        const copy = parts.slice();
-        copy[i] = liveHostProcess;
-        return copy;
-      }
-      break;
-    }
-  }
-  return parts;
-};
