@@ -2080,6 +2080,7 @@ export const createProgram = (
   const sourceFile = program.getSourceFile(path);
   if (sourceFile === undefined) throw new TlaTypeScriptError(`Can't read ${path}`);
   return {
+    program,
     sourceFile,
     checker,
     options: program.getCompilerOptions(),

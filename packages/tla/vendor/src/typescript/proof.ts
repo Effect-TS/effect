@@ -85,7 +85,7 @@ const formatCall = (operator: Operator) =>
     ? operator.name
     : `${operator.name}(${operator.parameters.map((parameter) => parameter.name).join(", ")})`;
 
-const readProofModule = (sourceFile: ts.SourceFile, checker: ts.TypeChecker): ProofModule => {
+const readProofModule = (sourceFile: ts.SourceFile, checker: ts.TypeChecker, program: ts.Program): ProofModule => {
   const getSymbol = (node: ts.Node) => getPresent(checker.getSymbolAtLocation(node));
   const written = new Set<ts.Symbol>();
   const findWritten = (node: ts.Node) => {
@@ -99,16 +99,16 @@ const readProofModule = (sourceFile: ts.SourceFile, checker: ts.TypeChecker): Pr
   const names = createNames(PROOF_NAMES);
   const variables: StateVariable[] = [];
   const constants = new Map<ts.Symbol, ProofConstant>();
-  const declared: { symbol: ts.Symbol; name: string; node: FunctionNode; isExported: boolean }[] =
+  const declared: { symbol: ts.Symbol; name: string; node: FunctionNode; isExported: boolean; isRoot: boolean }[] =
     [];
-  const addFunction = (name: ts.Identifier, node: FunctionNode, isExported: boolean) => {
+  const addFunction = (name: ts.Identifier, node: FunctionNode, isExported: boolean, isRoot = true) => {
     if (node.asteriskToken !== undefined || hasModifier(node, Kind.AsyncKeyword)) {
       throw new TlaTypeScriptError(
         `tla-ts can't prove ${name.text}: it proves functions that are neither async nor generators`,
         node,
       );
     }
-    declared.push({ symbol: getSymbol(name), name: names.getFresh(name.text), node, isExported });
+    declared.push({ symbol: getSymbol(name), name: names.getFresh(name.text), node, isExported, isRoot });
   };
   for (const statement of sourceFile.statements) {
     if (ts.isInterfaceDeclaration(statement) || ts.isTypeAliasDeclaration(statement)) continue;
@@ -122,12 +122,7 @@ const readProofModule = (sourceFile: ts.SourceFile, checker: ts.TypeChecker): Pr
       addFunction(statement.name, statement, hasModifier(statement, Kind.ExportKeyword));
       continue;
     }
-    if (ts.isImportDeclaration(statement) || ts.isImportEqualsDeclaration(statement)) {
-      throw new TlaTypeScriptError(
-        "tla-ts proves one file: move what it imports into the file",
-        statement,
-      );
-    }
+    if (ts.isImportDeclaration(statement) || ts.isImportEqualsDeclaration(statement)) continue;
     if (!ts.isVariableStatement(statement) || hasModifier(statement, Kind.DeclareKeyword)) {
       throw new TlaTypeScriptError(
         `tla-ts can't prove the top-level statement ${describe(statement)}: it proves let, const, function, interface and type declarations`,
@@ -171,6 +166,17 @@ const readProofModule = (sourceFile: ts.SourceFile, checker: ts.TypeChecker): Pr
         });
       } else {
         constants.set(symbol, { symbol, name: names.getFresh(name.text), node: declaration });
+      }
+    }
+  }
+  // Index real function declarations from every implementation source in the
+  // TypeScript program. Imported functions are dependencies, not proof entry
+  // points, so they are never emitted as independent actions or invariants.
+  for (const dependency of program.getSourceFiles()) {
+    if (dependency === sourceFile || dependency.isDeclarationFile) continue;
+    for (const statement of dependency.statements) {
+      if (ts.isFunctionDeclaration(statement) && statement.name !== undefined && statement.body !== undefined) {
+        addFunction(statement.name, statement, hasModifier(statement, Kind.ExportKeyword), false);
       }
     }
   }
@@ -236,7 +242,7 @@ const getReturnType = (checker: ts.TypeChecker, proofFunction: ProofFunction) =>
 const printProofModule = (name: string, module: ProofModule, loops: NonNullable<ProveOptions["loops"]>, protocol: ProveOptions["protocol"]) => {
   const checker = module.checker;
   const translator = createTranslator(module);
-  const functions = [...module.functions.values()];
+  const functions = [...module.functions.values()].filter((functionNode) => functionNode.isRoot);
   const isInvariant = (proofFunction: ProofFunction) => {
     const returnType = getReturnType(checker, proofFunction);
     const returnsBoolean = returnType !== undefined && isBooleanType(returnType);
@@ -437,6 +443,6 @@ export const compileProofSpec = (options: CompileOptions, loops: NonNullable<Pro
   const name = getModuleName(fileName);
   return {
     name,
-    source: printProofModule(name, readProofModule(program.sourceFile, program.checker), loops, protocol),
+    source: printProofModule(name, readProofModule(program.sourceFile, program.checker, program.program), loops, protocol),
   };
 };

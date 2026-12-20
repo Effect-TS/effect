@@ -36,6 +36,7 @@ export interface ProofFunction {
   node: FunctionNode;
   isExported: boolean;
   isWriting: boolean;
+  isRoot: boolean;
 }
 
 export interface ProofModule {
@@ -805,7 +806,10 @@ export const createTranslator = (module: ProofModule) => {
 
   const getCalledFunction = (node: ts.CallExpression) => {
     const symbol = ts.isIdentifier(node.expression) ? getSymbol(node.expression) : undefined;
-    const callee = symbol === undefined ? undefined : module.functions.get(symbol);
+    const resolved = symbol !== undefined && (symbol.flags & ts.SymbolFlags.Alias) !== 0
+      ? checker.getAliasedSymbol(symbol)
+      : symbol;
+    const callee = symbol === undefined ? undefined : module.functions.get(symbol) ?? module.functions.get(resolved!);
     if (callee !== undefined && node.arguments.length !== callee.node.parameters.length) {
       throw new TlaTypeScriptError(
         `tla-ts can't prove a call of ${callee.name} with ${countArguments(node.arguments.length)}: it takes ${callee.node.parameters.length}`,
