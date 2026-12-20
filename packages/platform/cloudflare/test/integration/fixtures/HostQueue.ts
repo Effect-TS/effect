@@ -1,7 +1,7 @@
 import type { DurableObjectState } from "@cloudflare/workers-types"
 import * as Programs from "@effect/platform-cloudflare/CloudflareDurableObjectPrograms"
 import { DurableObject } from "cloudflare:workers"
-import { Effect, Layer } from "effect"
+import { Effect } from "effect"
 
 export class HostQueue extends DurableObject<unknown> {
   readonly #runtime: Promise<Programs.ClusterDurableQueueProgram>
@@ -9,12 +9,12 @@ export class HostQueue extends DurableObject<unknown> {
 
   constructor(ctx: DurableObjectState, env: unknown) {
     super(ctx, env)
-    const host = Layer.merge(
-      Layer.succeed(Programs.Sql, ctx.storage),
-      Layer.succeed(Programs.Alarms, ctx.storage)
-    )
     this.#runtime = ctx.blockConcurrencyWhile(() =>
-      Effect.runPromise(Effect.provide(Programs.makeDurableQueueRuntime(ctx.id.name), host))
+      Programs.makeDurableQueueRuntime(ctx.id.name).pipe(
+        Effect.provideService(Programs.Sql, ctx.storage),
+        Effect.provideService(Programs.Alarms, ctx.storage),
+        Effect.runPromise
+      )
     )
   }
 

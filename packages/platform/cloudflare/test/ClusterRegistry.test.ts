@@ -32,6 +32,7 @@ const makeApplication = Effect.fnUntraced(function*(label: string) {
     queue: unexpected,
     singleton: unexpected
   })
+  // The test scope keeps the application and peers alive across all object calls.
   const application = yield* Probe.toLayer({ Ping: () => Effect.succeed(label) }).pipe(
     Layer.provideMerge(Cluster.layerFromPeers({ entities: [Probe] })),
     Layer.provide(peers),
@@ -45,9 +46,9 @@ const makeApplication = Effect.fnUntraced(function*(label: string) {
       (database) => Effect.sync(() => database.close())
     )
     const storage = new SqliteStorage(database) as unknown as DurableObjectStorage
-    const host = Layer.merge(Layer.succeed(Programs.Sql, storage), Layer.succeed(Programs.Alarms, storage))
     const runtime = yield* Programs.makeEntityRuntime(name, () => {}).pipe(
-      Effect.provide(host),
+      Effect.provideService(Programs.Sql, storage),
+      Effect.provideService(Programs.Alarms, storage),
       Effect.provideContext(application)
     )
     objects.set(name, runtime)

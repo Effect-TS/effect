@@ -755,7 +755,9 @@ const clusterLayer = (config: ClusterOptions) =>
  * Supply {@link ClusterPeers} and use `Layer.provideMerge` to retain this
  * layer's services when adding entity, workflow and singleton registration
  * layers. Build the resulting application once per cluster per isolate and
- * provide its context to every object runtime in that cluster.
+ * provide its context to every object runtime in that cluster. Retain the
+ * application's `ManagedRuntime` or keep the scope used by `Layer.build`
+ * open for as long as any object can use those services.
  *
  * @stability experimental
  * @category layers

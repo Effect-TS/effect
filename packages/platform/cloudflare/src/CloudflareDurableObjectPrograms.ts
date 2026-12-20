@@ -8,11 +8,16 @@
  * in `AlchemyCloudflareCluster`) runs these programs instead and forwards its
  * class methods to the returned handles.
  *
- * Hosts with their own bindings can provide `Sql` and `Alarms` layers to the
- * runtime makers. Build the application registration layers with
- * `CloudflareCluster.layerFromPeers` once per cluster per isolate. Provide
- * that context to each entity, workflow and singleton runtime. Keep one
- * runtime per live object instance and rely on eviction for teardown.
+ * Use `Effect.provideService` to supply each object's storage as `Sql` and
+ * `Alarms`. Keep one program per live object and forward RPCs and alarms to
+ * it until eviction.
+ *
+ * Build the application and peer layers with `CloudflareCluster.layerFromPeers`
+ * once per cluster per isolate. Provide the resulting context to each entity,
+ * workflow and singleton runtime. Keep the `ManagedRuntime` or the scope of
+ * `Layer.build` alive for the isolate's lifetime. Closing that scope releases
+ * the layer's resources. Using `Effect.provide(layer)` on the constructor
+ * alone releases them as soon as the constructor returns.
  *
  * @stability experimental
  * @since 4.1.3
