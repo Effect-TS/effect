@@ -990,6 +990,18 @@ describe("Effect", () => {
         assert.strictEqual(pending.mock.calls.length, 0)
       }))
 
+    it.effect("preserves a failed Exit returned by a mapper that fails a sibling", () =>
+      Effect.gen(function*() {
+        const gate = yield* Deferred.make<void, string>()
+        const exit = yield* Effect.forEach([0, 1], (i) => {
+          if (i === 0) return Deferred.await(gate)
+          Deferred.doneUnsafe(gate, Effect.fail("sibling"))
+          return Effect.fail("mapper")
+        }, { concurrency: 2 }).pipe(Effect.exit)
+
+        assertExitFailure(exit, Cause.combine(Cause.fail("sibling"), Cause.fail("mapper")))
+      }))
+
     it.effect("interrupts started workers when the mapper throws during initial pumping", () =>
       Effect.gen(function*() {
         const interruptStarted = yield* Deferred.make<void>()
@@ -1352,18 +1364,15 @@ describe("Effect", () => {
         assert.strictEqual(pending.mock.calls.length, 0)
       }))
 
-    it.effect("preserves both failures when a new worker fails a sibling during refill", () =>
+    it.effect("preserves both failures when a worker fails a sibling during startup", () =>
       Effect.gen(function*() {
-        const first = yield* Deferred.make<void>()
-        const second = yield* Deferred.make<void, string>()
-        const fiber = yield* Effect.all([
-          Deferred.await(first),
-          Deferred.await(second),
-          Deferred.fail(second, "sibling").pipe(Effect.andThen(Effect.fail("worker")))
-        ], { concurrency: 2 }).pipe(Effect.forkChild({ startImmediately: true }))
+        const gate = yield* Deferred.make<void, string>()
+        const exit = yield* Effect.all([
+          Deferred.await(gate),
+          Deferred.fail(gate, "sibling").pipe(Effect.andThen(Effect.fail("worker")))
+        ], { concurrency: 2 }).pipe(Effect.exit)
 
-        yield* Deferred.succeed(first, void 0)
-        assertExitFailure(yield* Fiber.await(fiber), Cause.combine(Cause.fail("sibling"), Cause.fail("worker")))
+        assertExitFailure(exit, Cause.combine(Cause.fail("sibling"), Cause.fail("worker")))
       }))
 
     it.effect("waits for interrupted workers when a sibling fails during startup", () =>

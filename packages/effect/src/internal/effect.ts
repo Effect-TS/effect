@@ -5313,6 +5313,7 @@ const iterateConcurrentImpl = <S, A, X, E, R, E2>(options: IterateOptions<S, A, 
       }
 
       const pump = (): void => {
+        if (pumping) return
         pumping = true
         try {
           while (index < end && fibers.size < concurrency) {
@@ -5321,12 +5322,12 @@ const iterateConcurrentImpl = <S, A, X, E, R, E2>(options: IterateOptions<S, A, 
             const item = items[i]
             const eff = effect ?? onItem(state, item, i)
             effect = undefined
-            // `onItem` can complete a running sibling.
-            if (terminal) break
             if (effectIsExit(eff)) {
               record(item, eff, i)
               continue
             }
+            // The mapper may have failed a sibling before returning this effect.
+            if (terminal) break
             const fiber = forkUnsafe(parent, eff, true, true, "inherit")
             if (fiber._exit) {
               record(item, fiber._exit, i)
@@ -5336,7 +5337,7 @@ const iterateConcurrentImpl = <S, A, X, E, R, E2>(options: IterateOptions<S, A, 
             fiber.addObserver((exit) => {
               fibers.delete(fiber)
               record(item, exit, i)
-              if (!pumping) pump()
+              pump()
             })
           }
         } catch (error) {
@@ -5344,7 +5345,7 @@ const iterateConcurrentImpl = <S, A, X, E, R, E2>(options: IterateOptions<S, A, 
         }
         pumping = false
         if (fibers.size === 0) {
-          resume(terminal?._tag === "Failure" ? terminal : exitVoid)
+          resume(terminal ?? exitVoid)
         } else if (terminal && !interrupting) {
           interrupting = true
           const annotations = fiberStackAnnotations(parent)
@@ -5358,8 +5359,8 @@ const iterateConcurrentImpl = <S, A, X, E, R, E2>(options: IterateOptions<S, A, 
         // active pump register that worker before interrupting and joining.
         terminal ??= exitVoid
         resume = onInterrupted
-        if (!pumping) pump()
-      })
+        pump()
+      }, fibers)
     }, fibers)
   }
 
@@ -5374,6 +5375,7 @@ const iterateConcurrentImpl = <S, A, X, E, R, E2>(options: IterateOptions<S, A, 
       const item = items[index]
       const effect = onItem(state, item, index)
       if (!effectIsExit(effect)) {
+        // NaN would prevent the worker loop from starting any items.
         return runConcurrent(state, items, index, end, opts.concurrency || 1, effect)
       }
       const terminal = step(state, item, effect, index)
