@@ -1,6 +1,6 @@
 import { prove } from "#tla"
 import { add, induct, type Integer, type Path, residual, show, Term } from "#tla/induction"
-import { type Env, Evaluator, Sources } from "#tla/symbolic"
+import { type Env, Evaluator, Opaque, Sources } from "#tla/symbolic"
 import ts from "@typescript/typescript6"
 import { mkdirSync, writeFileSync } from "node:fs"
 import { fiberRuntime } from "./all.runtime.ts"
@@ -14,7 +14,7 @@ const core = root + "internal/core.ts"
 const n = new Term("length")
 const limit = new Term("capacity")
 type Value = any
-type Item = { index: Integer; outcome: "success" | "failure" | "pending" }
+type Item = { payload: Opaque; index: Integer; outcome: "success" | "failure" | "pending" }
 type Sequence = { length: Integer; at: (index: Integer) => Value }
 const parent = { id: Symbol("parent") }
 
@@ -50,7 +50,8 @@ function obligation(sources: Sources, p: Path) {
   let position: Integer = 0
 
   const record = {}
-  let key: PropertyKey = "field"
+  let key = new Opaque("record key")
+  let inherited = false
   let keyIndex: Integer | undefined
   let keyList: Value
   let cursor: Integer = 0
@@ -68,19 +69,24 @@ function obligation(sources: Sources, p: Path) {
     p.equal("start next input", i, admitted)
     p.prove("valid input", add(i, 1), n)
     const outcome = p.choose("input exit", ["success", "failure", "pending"] as const)
-    item = { index: i, outcome }
+    item = { index: i, outcome, payload: new Opaque("payload") }
     if (outcome === "pending") return item
     admitted = add(admitted, 1)
-    const exit = outcome === "success" ? success(item) : failure(item)
+    const exit = outcome === "success" ? success(item.payload) : failure(item.payload)
     if (!result && outcome === "failure") failed = exit
-    else if (!discard) owed = item
+    else if (!discard) owed = item.payload
     return exit
   }
+  // Count calls, including the call that discovers exhaustion. The
+  // iterator owns this cursor. The induction index never drives next().
+  let advances: Integer = 0
   let iteratorState: Value
   const iterator = {
     next() {
-      const at = cursor
-      return iteratorState = p.le(n, cursor) ? { done: true } : {
+      const at = advances
+      advances = add(advances, 1)
+      p.step("store", this, "advances", advances)
+      return iteratorState = p.le(n, at) ? { done: true } : {
         done: false,
         get value() {
           return fields(at)
@@ -101,16 +107,16 @@ function obligation(sources: Sources, p: Path) {
   const evaluate = () => primitive("evaluate")
   const frame = { succeedWith: success, _stack: [] as Array<Value> }
   const mapped = (effect: Value, bad: boolean) => {
-    const payload = item!
+    const payload = item!.payload
     const exit = bad ? failure(payload) : success(payload)
     if (!result) {
-      p.check("unchanged effect", effect === payload)
+      p.check("unchanged effect", effect === item)
       return exit
     }
-    p.check("result input", effect[args()] === payload)
+    p.check("result input", effect[args()] === item)
     return bad ? effect[primitive("contE")](exit.cause, frame) : effect[cont()](payload, frame)
   }
-  const settle = (exit: Value, payload: Item) => {
+  const settle = (exit: Value, child: Item) => {
     if (failed || cancelled) {
       if (exit._tag === "Failure" && exit.cause.reasons[0]._tag === "Fail") {
         if (failed) late = exit.cause.reasons[0]
@@ -119,16 +125,16 @@ function obligation(sources: Sources, p: Path) {
       return
     }
     if (exit._tag === "Failure") {
-      p.check("failure payload", !result && exit.cause.reasons[0].error === payload)
+      p.check("failure payload", !result && exit.cause.reasons[0].error === child.payload)
       failed = exit
     } else {
       let value = exit.value
       if (result) {
-        p.check("Result variant", value._tag === (payload.outcome === "failure" ? "Failure" : "Success"))
+        p.check("Result variant", value._tag === (child.outcome === "failure" ? "Failure" : "Success"))
         value = value._tag === "Failure" ? value.failure : value.success
       }
-      p.check("success payload", value === payload)
-      if (!discard) owed = payload
+      p.check("success payload", value === child.payload)
+      if (!discard) owed = child.payload
     }
   }
   const write = (target: Value, i: Integer, value: Value) => {
@@ -164,8 +170,8 @@ function obligation(sources: Sources, p: Path) {
         : terminal === undefined
     )
     p.check("result delivered", !owed)
-    p.check("cleanup continuation", env.read("resume") === (cancelled ? cleanup : resume))
-    p.check("interruption phase", env.read("interrupting") === closing)
+    env.expect("cleanup continuation", "resume", cancelled ? cleanup : resume)
+    env.expect("interruption phase", "interrupting", closing)
   }
   const complete = (exit: Value, cleanupOnly: boolean) => {
     p.equal("join before publication", live, 0)
@@ -186,11 +192,14 @@ function obligation(sources: Sources, p: Path) {
       p.check("add fresh pending worker", f === worker && !f._exit && !registered)
       live = add(live, 1)
       p.step("store", this, "size", live)
+      p.step("store", f, "registered", true)
       registered = true
       return this
     },
     delete(f: Value) {
       p.check("remove observed worker", f === worker && registered)
+      p.expect("worker membership", f, "registered", true)
+      p.step("store", f, "registered", false)
       registered = false
       live = add(live, -1)
       p.step("store", this, "size", live)
@@ -204,19 +213,24 @@ function obligation(sources: Sources, p: Path) {
       closing = true
       let requests = 0
       // Universal instantiation of the Set callback on any remaining member.
-      f({
-        interruptUnsafe(id: Value) {
-          p.check("interrupt parent id", id === parent.id)
-          p.step("interrupt", id)
-          requests++
-        }
-      })
+      const interruptUnsafe = (id: Value) => {
+        p.check("interrupt parent id", id === parent.id)
+        p.step("interrupt", id)
+        requests++
+      }
+      vm.pointwise(
+        f,
+        { interruptUnsafe },
+        new Map<string, Value>([["parent", parent], ["annotations", undefined]]),
+        interruptUnsafe
+      )
       p.check("interrupt every sibling", requests === 1)
     }
   }
   const fork = (effect: Value) => {
     p.check("stop admission", !failed && !cancelled)
-    p.check("fork inside guarded pump", pumping?.read("pumping") === true)
+    if (!pumping) return p.fail("missing active pump")
+    pumping.expect("fork inside guarded pump", "pumping", true)
     p.prove("concurrency limit", add(live, 1), bound)
     p.equal("admit once", item!.index, admitted)
     admitted = add(admitted, 1)
@@ -252,6 +266,7 @@ function obligation(sources: Sources, p: Path) {
       _exit: exit,
       addObserver(fn: Value) {
         p.check("observer registered once", registered && !observer && !exit)
+        p.expect("register member", worker, "registered", true)
         p.step("store", worker, "observer", fn)
         observer = fn
       }
@@ -261,14 +276,15 @@ function obligation(sources: Sources, p: Path) {
   const checkBounds = (env: Env) => {
     p.equal("stable end", env.read("end"), n)
     p.equal("stable bound", env.read("concurrency"), bound)
-    p.check("preserve shared collection", env.read("fibers") === fibers && env.read("state").out === output)
+    env.expect("preserve shared collection", "fibers", fibers)
+    p.check("preserve output", env.read("state").out === output)
     p.check("no early completion", !resumed)
     p.equal("cursor", env.read("index"), admitted)
     p.prove("cursor upper bound", admitted, n)
     p.prove("live lower bound", 0, live)
     p.prove("live upper bound", live, admitted)
     p.prove("capacity", live, bound)
-    p.check("active pump", env.read("pumping") === true)
+    env.expect("active pump", "pumping", true)
     checkTerminal(env)
   }
   const interrupt = (cancel: Value, active: boolean) => {
@@ -294,6 +310,7 @@ function obligation(sources: Sources, p: Path) {
   }
   const deliver = () => {
     const env = vm.captured.get(observer)!
+    env.frame([])
     const payload = item!
     const q = new Term("later")
     const l = new Term("pending")
@@ -324,8 +341,8 @@ function obligation(sources: Sources, p: Path) {
       result ?
       mapped(env.read("eff"), outcome === "failure") :
       outcome === "failure"
-      ? failure(payload)
-      : success(payload)
+      ? failure(payload.payload)
+      : success(payload.payload)
     settle(exit, payload)
     joining = observer
     p.step("notify", worker, observer, exit)
@@ -342,19 +359,20 @@ function obligation(sources: Sources, p: Path) {
     if (joining) {
       vm.requireTailCall(joining)
       p.check("observer releases worker", !registered)
-      p.check("recursive pump has no cached effect", env.read("effect") === undefined)
+      env.expect("recursive pump has no cached effect", "effect", undefined)
       p.cut()
     }
     if (head !== undefined) {
       p.equal("loop decreases", admitted, add(head, 1))
-      p.check("effect consumed", env.read("effect") === undefined)
+      env.expect("effect consumed", "effect", undefined)
       p.check("worker owns observer", registered === !!observer && registered === !!(worker && !worker._exit))
       if (observer && p.choose("callback induction", [true, false])) deliver()
       p.cut()
     }
+    env.frame(["index", "effect", "terminal", "resume", "pumping", "interrupting"])
     pumping = env
     p.equal("initial live", live, 0)
-    p.check("first deferred input", env.read("effect") === env.read("first"))
+    env.expect("first deferred input", "effect", env.read("first"))
     if (p.choose("induction", [true, false])) {
       head = new Term("index")
       live = new Term("live")
@@ -387,6 +405,7 @@ function obligation(sources: Sources, p: Path) {
   let rebuilding = false
   let descriptor = false
   let objectWrites = 0
+  const resultAt = (index: Integer) => Object.assign(new Opaque("result value"), { index })
   const reconstruct = (target: Value, k: Value, d: PropertyDescriptor) => {
     p.check("ordinary result object", target === reconstructed && Object.getPrototypeOf(target) === Object.prototype)
     p.check(
@@ -394,6 +413,7 @@ function obligation(sources: Sources, p: Path) {
       k === key && d.writable === true && d.configurable === true && d.enumerable === true
     )
     p.equal("same key", keyIndex!, position)
+    p.check("result provenance", d.value instanceof Opaque && d.value.kind === "result value")
     p.equal("corresponding value", d.value.index, position)
     objectWrites++
     descriptor = true
@@ -456,9 +476,15 @@ function obligation(sources: Sources, p: Path) {
       p.cut()
     }
   }
+  const modeled = new WeakSet<Function>()
+  const operation = (fn: Function) => {
+    modeled.add(fn)
+    return fn
+  }
+  const push = (value: Value) => write(output, written, value)
   const runtime = fiberRuntime(implementation, p, parent, fork, (blocked) => blocked === fibers)
   function ArrayCtor(length: Integer) {
-    return sequence(length, (index) => ({ index }))
+    return sequence(length, resultAt)
   }
   ArrayCtor.isArray = Array.isArray
   ArrayCtor.from = (value: Value) => {
@@ -497,7 +523,8 @@ function obligation(sources: Sources, p: Path) {
           p.check("own string keys", obj === record)
           keyList = sequence(strings, (i) => {
             keyIndex = i
-            if (rebuilding) key = p.choose("property", ["__proto__", "ordinary", Symbol("key")])
+            key = new Opaque("record key")
+            if (rebuilding) inherited = p.choose("inherited property", [true, false])
             return key
           })
           return keyList
@@ -529,9 +556,36 @@ function obligation(sources: Sources, p: Path) {
         defineProperty: reconstruct
       }
     },
+    has(k, obj) {
+      p.check("test current key", k === key && obj === reconstructed)
+      return inherited
+    },
+    assign(env, target) {
+      // A helper closure may retain a cell outside the pump's lexical
+      // chain. The pump hypothesis has no summary for such a write.
+      if (
+        pumping && !rebuilding && target.getSourceFile().fileName === implementation &&
+        env.owner(target.text) !== pumping.owner(target.text)
+      ) {
+        throw new Error("Unsupported untracked pump write to " + target.text)
+      }
+    },
+    native(fn, receiver, _, node) {
+      if (fn === reconstruct || fn === frame.succeedWith || fn === push) return true
+      // Once a pump frame is sealed, no native mutator may bypass its
+      // write policy. Only the runtime, modeled collections and frame
+      // operations can have effects on the coordinator.
+      if (
+        pumping && !modeled.has(fn) && node.getSourceFile().fileName === implementation &&
+        receiver !== fibers && (!worker || receiver !== worker) && receiver !== frame._stack &&
+        fn !== resume && fn !== cleanup && fn !== Array.prototype.filter && fn !== Array.prototype.some &&
+        !Array.from(runtime.values()).includes(fn)
+      ) throw new Error("Unsupported native operation in pump: " + node.getText())
+      return false
+    },
     read(obj, k) {
       const read = reasons.read(obj, k)
-      if (read !== undefined) return read
+      if (read !== undefined) return typeof read === "function" ? operation(read) : read
       if (obj === record) {
         p.check("read by own key", k === key && keyIndex !== undefined)
         return fields(keyIndex!)
@@ -546,7 +600,7 @@ function obligation(sources: Sources, p: Path) {
             pushed = true
           }
         }
-        if (k === "map") return (f: Value) => sequence(arr.length, (i) => f(arr.at(i), i, obj))
+        if (k === "map") return operation((f: Value) => sequence(arr.length, (i) => f(arr.at(i), i, obj)))
         if (typeof k === "number" || k instanceof Term) {
           p.prove("nonnegative array index", 0, k)
           p.prove("array access in bounds", add(k, 1), arr.length)
@@ -555,16 +609,19 @@ function obligation(sources: Sources, p: Path) {
         if (k === Symbol.iterator) return Array.prototype[Symbol.iterator]
         throw new Error("Unsupported symbolic array operation " + String(k))
       }
-      if (obj === output && k === "push") return (value: Value) => write(obj, written, value)
-      if (obj === output && rebuilding && k instanceof Term) return { index: k }
+      if (obj === output && k === "push") return push
+      if (obj === output && rebuilding && k instanceof Term) return resultAt(k)
       return obj[k]
     },
     write(obj, k, value) {
       if (obj === output) return write(obj, k, value)
       if (arrays.has(obj) || obj === record) throw new Error("Unsupported write to symbolic input")
       if (obj === reconstructed) {
-        p.check("bypass inherited setter", !(k in obj))
+        p.check("bypass inherited setter", !inherited)
         return reconstruct(obj, k, { value, writable: true, configurable: true, enumerable: true })
+      }
+      if (!vm.initializing(obj) && !(typeof obj === "function" && k === "prototype" && vm.captured.has(obj))) {
+        throw new Error("Unsupported shared object write")
       }
       obj[k] = value
     }
@@ -578,7 +635,8 @@ function obligation(sources: Sources, p: Path) {
   while (!effect._tag) {
     if (effect.register) {
       const cancel = effect.register(resume)
-      p.check("pump released", !!pumping && !pumping.read("pumping"))
+      if (!pumping) return p.fail("missing active pump")
+      pumping.expect("pump released", "pumping", false)
       checkTerminal(pumping!)
       if (p.le(1, live)) {
         p.check("wait for joins", !resumed)
@@ -603,10 +661,21 @@ function obligation(sources: Sources, p: Path) {
           new Term("sequential")
       p.assume(0, cursor)
       p.assume(cursor, n)
+      const iterating = kind === "iterator"
+      env.frame(["index", iterating ? "state" : "length"])
       env.write("index", cursor)
-      if (env.owner("state")) {
+      const checkIterator = () => {
+        if (!iterating) return
+        p.equal("one iterator advance", advances, add(cursor, 1))
+        p.expect("iterator cursor", iterator, "advances", advances)
+        env.expect("iterator state", "state", iteratorState)
+      }
+      if (iterating) {
+        p.equal("initial iterator advance", advances, 1)
         p.check("iterator initialized", iteratorState !== undefined && env.read("state") === iteratorState)
+        advances = cursor
         env.write("state", iterator.next())
+        checkIterator()
       }
       const body = effect[evaluate()](frame)
       if (frame._stack.length) {
@@ -619,6 +688,7 @@ function obligation(sources: Sources, p: Path) {
           settle(exit, payload)
           admitted = add(admitted, 1)
         }
+        checkIterator()
         if (exit._tag === "Failure") {
           p.check("sequential failure", exit === failed)
           p.cut()
@@ -633,14 +703,18 @@ function obligation(sources: Sources, p: Path) {
           p.check("sequential step", !owed && !failed)
           p.check("sequential continuation", frame._stack.length === 1 && frame._stack[0] === effect)
           p.equal("next sequential position", env.read("index"), cursor)
-          if (env.owner("state")) p.check("iterator advanced", !!iteratorState && env.read("state") === iteratorState)
+          checkIterator()
           p.prove("sequential guard", add(cursor, 1), n)
           return p.cut()
         })
         effect = effect[cont()](exit.value, frame)
         p.check("sequential exit", !frame._stack.length && !owed && !failed && effect._tag === "Success")
+        checkIterator()
         p.equal("sequential exhausted", cursor, n)
-      } else effect = body
+      } else {
+        checkIterator()
+        effect = body
+      }
     } else {
       effect = effect[evaluate()](frame)
       stack.push(...frame._stack.splice(0))
@@ -675,6 +749,7 @@ export async function proveAll(input = files) {
   const coverage = new Set(paths.flatMap((p) => p.claims))
   for (
     const name of [
+      "one iterator advance",
       "sequential progress",
       "prefix decreases",
       "loop decreases",
@@ -694,7 +769,7 @@ export async function proveAll(input = files) {
   ) {
     if (!coverage.has(name)) throw new Error("Untranslated obligation: " + name)
   }
-  const { batches, models } = residual(paths, revision)
+  const { batches, models, readsChecked, assertions } = residual(paths, revision)
   let checked = 0
   let trivial = 0
   for (const source of batches) {
@@ -708,7 +783,7 @@ export async function proveAll(input = files) {
       else checked++
     }
   }
-  return { revision, count: paths.length, models, checked, trivial, batches }
+  return { revision, count: paths.length, models, checked, trivial, batches, readsChecked, assertions }
 }
 
 if (import.meta.main) {
@@ -716,7 +791,10 @@ if (import.meta.main) {
   if (process.argv[2]) {
     mkdirSync(process.argv[2], { recursive: true })
     for (const { name, source } of models()) writeFileSync(process.argv[2] + "/" + name + ".tla", source)
-    batches.forEach((batch, i) => writeFileSync(process.argv[2] + "/Obligations" + (i * 20) + ".tla", batch))
+    for (const batch of batches) {
+      const name = /^---- MODULE (\w+) /.exec(batch)![1]
+      writeFileSync(process.argv[2] + "/" + name + ".tla", batch)
+    }
   }
   console.log(report)
 }

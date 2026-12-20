@@ -68,29 +68,88 @@ function witness(bounds: readonly Bound[]) {
 class Infeasible {}
 class Cut {}
 
+// Each emitted instruction is shared by the TLA+ printer and the
+// verification-condition generator. Addresses are activation/key pairs.
+// The stack slots are statically numbered along a path to an induction cut.
+const writes = ["bind", "store", "induction", "closure", "push"];
+const reads = ["load", "call", "return", "notify", "expect"];
+const events = ["publish", "fork", "register", "interrupt", "cancel", "invariant", "head", "continue", "break"];
+type Instruction = {
+  kind: "write" | "read" | "event" | "assert";
+  source: string;
+  address: string;
+  value: string;
+};
+
 export class Path {
   readonly guards: Bound[] = [];
   readonly trace: string[] = [];
   readonly claims: string[] = [];
-  readonly goals: { limit: number; goal: Bound }[] = [];
-  readonly operations: string[] = [];
+  readonly goals: { limit: number; goal: Bound; pc: number }[] = [];
+  readonly program: Instruction[] = [];
+  readonly variables = new Set<string>();
+  private depth = 0;
+  get operations() {
+    return this.program.map((op) => op.source);
+  }
   private identities = new Map<unknown, number>();
 
   value(x: unknown): string {
+    if (x instanceof Term && x.name) this.variables.add(x.name);
     if (x instanceof Term || typeof x === "number") return show(x);
     if (typeof x === "boolean") return x ? "TRUE" : "FALSE";
-    if (typeof x === "string") return JSON.stringify(x);
+    if (typeof x === "string") return JSON.stringify("str:" + x);
     if (x === undefined || x === null) return JSON.stringify(String(x));
     if (!this.identities.has(x)) this.identities.set(x, this.identities.size + 1);
     return JSON.stringify(typeof x + this.identities.get(x));
   }
-  step(op: string, ...values: unknown[]) {
-    this.operations.push("<<" + [op, ...values].map((x) => this.value(x)).join(", ") + ">>");
+  private emit(tag: string, args: string[]) {
+    const source = "<<" + [JSON.stringify(tag), ...args].join(", ") + ">>";
+    let op = this.pool.get(source);
+    if (!op) {
+      const kind = writes.includes(tag) ? "write" : reads.includes(tag) ? "read"
+        : tag === "assert" ? "assert" : events.includes(tag) ? "event" : undefined;
+      if (!kind) throw new Error("Unsupported transition " + tag);
+      if (kind !== "event" && args.length < 3) throw new Error("Unsupported operands for " + tag);
+      op = Object.freeze({ kind, source, address: JSON.stringify(args.slice(0, 2)), value: args[2]! });
+      this.pool.set(source, op);
+    }
+    this.program.push(op);
+  }
+  step(tag: string, ...values: unknown[]) {
+    // A symbolic index may alias another index. Only concrete lexical,
+    // closure, stack and observer slots are read by the residual machine.
+    // Indexed output stores are discharged by the separate write invariant.
+    if (tag === "load" && typeof values[1] !== "string")
+      throw new Error("Unsupported symbolic address");
+    const args = values.map((x) => this.value(x));
+    const [id, second, third] = args;
+    switch (tag) {
+      case "closure":
+        return this.emit(tag, [id!, '"environment"', third!, second!]);
+      case "call":
+        this.emit(tag, [id!, '"environment"', third!, second!, ...args.slice(3)]);
+        return this.emit("push", ['"stack"', String(++this.depth), id!]);
+      case "return":
+        if (this.depth === 0) this.fail("empty return stack");
+        return this.emit(tag, ['"stack"', String(this.depth--), id!, second!]);
+      case "notify":
+        return this.emit(tag, [id!, this.value("observer"), second!, third!]);
+      case "assert":
+        throw new Error("Use check or prove for assertions");
+      default:
+        this.emit(tag, args);
+    }
+  }
+  expect(label: string, owner: unknown, name: string, value: unknown) {
+    this.claims.push(label);
+    this.step("expect", owner, name, value, label);
   }
   private choices: number[] = [];
   constructor(
     private plan: number[],
     private todo: number[][],
+    private pool = new Map<string, Instruction>(),
   ) {}
 
   choose<A>(label: string, cases: readonly A[]) {
@@ -125,12 +184,15 @@ export class Path {
       return false;
     }
     const yes = this.choose(formula(bound), [true, false]);
-    this.guards.push(yes ? bound : no);
+    const taken = yes ? bound : no;
+    this.guards.push(taken);
+    this.prove("branch", ...taken);
     return yes;
   }
 
   check(label: string, ok: boolean) {
     if (ok !== true) this.fail(label);
+    this.emit("assert", [JSON.stringify(label), '"concrete"', this.value(ok)]);
     this.claims.push(label);
   }
 
@@ -146,11 +208,13 @@ export class Path {
   }
 
   prove(label: string, a: Integer, b: Integer) {
+    if (a instanceof Term) this.variables.add(a.name);
+    if (b instanceof Term) this.variables.add(b.name);
     const goal: Bound = [a, b];
     if (witness([...this.guards, negate(goal)])) this.fail(label + " (" + formula(goal) + ")");
     this.claims.push(label);
-    this.goals.push({ limit: this.guards.length, goal });
-    this.operations.push('<<"assert", ' + JSON.stringify(label) + ", (" + formula(goal) + ")>>");
+    this.goals.push({ limit: this.guards.length, goal, pc: this.program.length });
+    this.emit("assert", [JSON.stringify(label), '"integer"', "(" + formula(goal) + ")"]);
   }
 
   equal(label: string, a: Integer, b: Integer) {
@@ -169,8 +233,9 @@ export class Path {
 export function induct(run: (path: Path) => void) {
   const todo: number[][] = [[]];
   const paths: Path[] = [];
+  const pool = new Map<string, Instruction>();
   while (todo.length) {
-    const path = new Path(todo.pop()!, todo);
+    const path = new Path(todo.pop()!, todo, pool);
     try {
       run(path);
     } catch (error) {
@@ -202,10 +267,30 @@ export function residual(paths: readonly Path[], revision: string) {
     ' ----\nEXTENDS Integers, Sequences, TLAPS\nRevision == "' +
     revision +
     '"\n';
+  let readsChecked = 0;
+  let assertions = 0;
   const theorems = new Set<string>();
   const seen = new Set<string>();
   for (const path of paths) {
-    for (const { limit, goal } of path.goals) {
+    // Forward substitution using the two Read-over-Put laws below.
+    // Induction over pc starts with an empty store and valid = TRUE.
+    // Last writers are tracked separately per path, never across a cut.
+    const heap = new Map<string, string>();
+    let index = 0;
+    for (const [pc, op] of path.program.entries()) {
+      if (op.kind === "write") heap.set(op.address, op.value);
+      if (op.kind === "read") {
+        if (!heap.has(op.address) || heap.get(op.address) !== op.value)
+          path.fail("state transition " + op.source + " at " + pc);
+        readsChecked++;
+      }
+      if (op.kind !== "assert") continue;
+      assertions++;
+      if (op.value === "TRUE") continue;
+      const obligation = path.goals[index++];
+      if (obligation?.pc !== pc || op.value !== "(" + formula(obligation.goal) + ")")
+        path.fail("unlinked assertion at " + pc);
+      const { limit, goal } = obligation;
       if (show(goal[0]) === show(goal[1])) continue;
       const assumptions = path.guards.slice(0, limit);
       const key = conjunction(assumptions) + " => " + formula(goal);
@@ -225,27 +310,30 @@ export function residual(paths: readonly Path[], revision: string) {
           quantifier +
           "(" +
           conjunction(assumptions) +
-          ") => " +
-          formula(goal) +
-          " BY SMT",
+          ") => Holds(TRUE, " +
+          op.value +
+          ") BY SMT DEF Holds",
       );
     }
+    if (index !== path.goals.length) path.fail("missing assertion");
   }
   if (!theorems.size) throw new Error("No symbolic obligations");
   const lemmas = [...theorems];
-  const batches: string[] = [];
+  const batches = [header("Transitions") + algebra + rules + "\n====\n"];
   for (let i = 0; i < lemmas.length; i += 20) {
-    batches.push(header("Obligations" + i) + lemmas.slice(i, i + 20).join("\n") + "\n====\n");
+    batches.push(header("Obligations" + i) + algebra + lemmas.slice(i, i + 20).join("\n") + "\n====\n");
   }
   return {
     batches,
+    readsChecked,
+    assertions,
     // Split only the output files, never the symbolic domain. Each program
     // starts at the entry or an inductive hypothesis and ends at a cut.
     *models() {
       for (let start = 0; start < paths.length; start += 64) {
         const name = "SourcePaths" + start;
         const programs = paths.slice(start, start + 64).map((path, i) => {
-          const vars = parameters(path.guards);
+          const vars = [...new Set([...parameters(path.guards), ...path.variables])];
           const exists = vars.length ? "\\E " + vars.join(", ") + " \\in Int : " : "";
           return (
             "\\* " +
@@ -269,7 +357,8 @@ export function residual(paths: readonly Path[], revision: string) {
         const init = programs.map((_, i) => "Path" + i).join(" \\/ ");
         const source =
           header(name) +
-          "VARIABLES code, valid, heap, closures, stack, pc\n" +
+          "VARIABLES code, valid, heap, pc\n" +
+          algebra +
           machine +
           "\n" +
           programs.join("\n\n") +
@@ -282,25 +371,67 @@ export function residual(paths: readonly Path[], revision: string) {
   };
 }
 
-// Values, branch targets and addresses are specialized by symbolic
-// execution. A store to a captured cell uses the defining activation's
-// identity. Calling an observer never copies the defining environment.
-const machine = String.raw`
+// This is also the algebra used by the checked rewrite rules. A failed
+// read goes to the error state, so a bad specialization cannot silently
+// eliminate a source path. Calls must find the original environment,
+// notifications must find the installed callback, and returns must match.
+const algebra = String.raw`
 Put(m,k,v) == [i \in DOMAIN m \cup {k} |-> IF i = k THEN v ELSE m[i]]
-Empty == valid /\ heap = <<>> /\ closures = <<>> /\ stack = <<>> /\ pc = 1
+Read(m,k,v) == k \in DOMAIN m /\ m[k] = v
+Holds(ok, condition) == ok /\ condition
+Address(op) == <<op[2],op[3]>>
+Store(m,op) == Put(m,Address(op),op[4])
+Load(ok,m,op) == Holds(ok,Read(m,Address(op),op[4]))
+Advance(i,ok) == IF ok THEN i+1 ELSE 0
+`;
+
+const tags = (names: string[]) => "{" + names.map((name) => JSON.stringify(name)).join(", ") + "}";
+const dispatch = String.raw`
+Writes == ${tags(writes)}
+Reads == ${tags(reads)}
+Events == ${tags(events)}
+Passed(ok,m,op) ==
+  IF op[1] \in Reads THEN Load(ok,m,op)
+  ELSE IF op[1] = "assert" THEN Holds(ok,op[4])
+  ELSE op[1] \in Writes \cup Events
+Updated(m,op) == IF op[1] \in Writes THEN Store(m,op) ELSE m
+`;
+
+const rules = dispatch + String.raw`
+THEOREM \A m,w,r :
+  Address(w) = Address(r) => (Load(TRUE,Store(m,w),r) <=> r[4] = w[4])
+  BY SMT DEF Load, Store, Address, Holds, Read, Put
+THEOREM \A m,w,r :
+  Address(w) # Address(r) => (Load(TRUE,Store(m,w),r) <=> Load(TRUE,m,r))
+  BY SMT DEF Load, Store, Address, Holds, Read, Put
+THEOREM \A m,op :
+  op[1] \in Writes => Updated(m,op) = Store(m,op)
+  BY SMT DEF Updated, Writes, Store, Put, Address
+THEOREM \A m,op :
+  op[1] \notin Writes => Updated(m,op) = m
+  BY SMT DEF Updated, Writes, Store, Put, Address
+THEOREM \A m,op :
+  op[1] \in Reads => (Passed(TRUE,m,op) <=> Load(TRUE,m,op))
+  BY SMT DEF Passed, Reads, Writes, Events, Load, Address, Holds, Read
+THEOREM \A m,op :
+  op[1] = "assert" => (Passed(TRUE,m,op) <=> op[4])
+  BY SMT DEF Passed, Reads, Writes, Events, Load, Address, Holds, Read
+THEOREM \A m,op :
+  op[1] \in Writes \cup Events => Passed(TRUE,m,op)
+  BY SMT DEF Passed, Reads, Writes, Events, Load, Address, Holds, Read
+THEOREM \A i \in Int : Advance(i,TRUE) = i+1 /\ Advance(i,FALSE) = 0
+  BY SMT DEF Advance
+`;
+
+const machine = dispatch + String.raw`
+Empty == valid /\ heap = <<>> /\ pc = 1
 Next ==
-  /\ pc <= Len(code)
+  /\ valid /\ pc <= Len(code)
   /\ LET op == code[pc]
-         tag == op[1]
-     IN /\ pc' = pc + 1
-        /\ heap' = IF tag \in {"bind","store","induction"}
-                   THEN Put(heap, <<op[2],op[3]>>, op[4]) ELSE heap
-        /\ closures' = IF tag = "closure"
-                       THEN Put(closures,op[2],<<op[3],op[4]>>) ELSE closures
-        /\ stack' = CASE tag = "call" -> <<op[2]>> \o stack
-                       [] tag = "return" -> Tail(stack)
-                       [] OTHER -> stack
-        /\ valid' = IF tag = "assert" THEN valid /\ op[3] ELSE valid
+         passed == Passed(valid,heap,op)
+     IN /\ pc' = Advance(pc,passed)
+        /\ valid' = passed
+        /\ heap' = Updated(heap,op)
         /\ UNCHANGED code
 Safe == valid
 `;

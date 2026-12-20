@@ -19,13 +19,22 @@ it("checks the checkout and emits source-bound obligations", { timeout: 180_000 
   expect(report.checked).toBeGreaterThan(0)
   expect(report.count).toBeGreaterThan(0)
   for (const batch of report.batches) expect(batch).toContain(report.revision)
-  const models = [...report.models()]
-  expect(models.length).toBeGreaterThan(1)
-  for (const { source } of models) parseModule(source)
-  const [first] = models
-  expect(first.source).toContain("\"closure\"")
-  expect(first.source).toContain("\"store\"")
-  expect(first.source).toContain("\"notify\"")
+  expect(report.readsChecked).toBeGreaterThan(report.count)
+  expect(report.assertions).toBeGreaterThan(report.count)
+  expect(report.batches[0]).toContain("Load(TRUE,Store(m,w),r)")
+  let count = 0
+  for (const { source } of report.models()) {
+    parseModule(source)
+    if (count++ === 0) {
+      expect(source).toContain("\"closure\"")
+      expect(source).toContain("\"store\"")
+      expect(source).toContain("\"notify\"")
+      expect(source).toContain("Passed(valid,heap,op)")
+      expect(source).toContain("\"expect\"")
+      expect(source).toContain("\"assert\"")
+    }
+  }
+  expect(count).toBeGreaterThan(1)
 })
 
 it("rejects the coordinator immediately before #12054", { timeout: 120_000 }, async () => {

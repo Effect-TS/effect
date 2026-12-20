@@ -8,13 +8,38 @@ import { add, Path, Term, type Integer } from "./induction";
 // ECMAScript operations on concrete data. A loop head can be an induction
 // cut, including inside a closure called back by the runtime.
 type Value = any;
+// The host may pass tokens through source code, but only the host can
+// interpret their contents. Native operations need explicit permission.
+export class Opaque {
+  constructor(readonly kind: string) {}
+  [Symbol.toPrimitive](): never {
+    throw new Error("Unsupported coercion of " + this.kind);
+  }
+}
+function observable(value: Value) {
+  if (value instanceof Opaque) throw new Error("Unsupported observation of " + value.kind);
+  return value;
+}
+
 export class Env {
+  private writable?: Set<string>;
+  // Seal every ancestor, including cells that the harness never names.
+  // Exceptions belong to a particular activation, not a spelling.
+  frame(names: readonly string[]) {
+    for (let e: Env | undefined = this; e; e = e.parent) e.writable ??= new Set();
+    for (const name of names) {
+      const owner = this.owner(name);
+      if (!owner) throw new Error("Missing frame cell " + name);
+      owner.writable!.add(name);
+    }
+  }
   private cells = new Map<string, Value>();
   constructor(
     readonly parent?: Env,
     readonly path: Path | undefined = parent?.path,
   ) {}
   bind(name: string, value: Value) {
+    this.path?.step("bind", this, name, value);
     this.cells.set(name, value);
   }
   owner(name: string): Env | undefined {
@@ -23,13 +48,23 @@ export class Env {
   read(name: string): Value {
     const owner = this.owner(name);
     if (!owner) throw new Error("Unbound " + name);
-    return owner.cells.get(name);
+    const value = owner.cells.get(name);
+    this.path?.step("load", owner, name, value);
+    return value;
+  }
+  expect(label: string, name: string, expected: Value) {
+    const owner = this.owner(name);
+    if (!owner || !this.path) throw new Error("Unbound expectation " + name);
+    if (owner.cells.get(name) !== expected) this.path.fail(label);
+    this.path.expect(label, owner, name, expected);
   }
   write(name: string, value: Value, kind = "induction") {
     const owner = this.owner(name);
     if (!owner) throw new Error("Unbound assignment " + name);
+    if (kind === "store" && owner.writable && !owner.writable.has(name))
+      throw new Error("Unsupported write to captured cell " + name);
     this.path?.step(kind, owner, name, value);
-    owner.bind(name, value);
+    owner.cells.set(name, value);
   }
 }
 
@@ -38,6 +73,9 @@ export interface Semantics {
   runtime: ReadonlyMap<string, Value>;
   globals: Record<string, Value>;
   loop(node: ts.IterationStatement, env: Env): void;
+  has?(key: Opaque, object: Value): boolean;
+  assign?(env: Env, target: ts.Identifier): void;
+  native?(fn: Function, receiver: Value, args: Value[], node: ts.CallExpression): boolean;
   read(object: Value, key: Value): Value;
   write(object: Value, key: Value, value: Value): void;
 }
@@ -137,12 +175,47 @@ const unsupported = (node: ts.Node): never => {
 type Flow = { kind: "return" | "break" | "continue"; value?: Value };
 const truth = (value: Value): boolean => {
   if (value instanceof Term) throw new Error("Implicit symbolic truth test");
-  return !!value;
+  return !!observable(value);
 };
 
 export class Evaluator {
   readonly captured = new WeakMap<Function, Env>();
   readonly entering = new WeakMap<Function, () => void>();
+  private constructing = new WeakSet<object>();
+  initializing(obj: object) {
+    return this.constructing.has(obj);
+  }
+  private isolated?: {
+    env: Env;
+    stable: ReadonlyMap<string, Value>;
+    member: Value;
+    operation: Function;
+  };
+  // Check an arbitrary invocation pointwise. Only the member operation
+  // and reads of invariant captures are permitted in the callback.
+  pointwise(fn: Function, member: Value, stable: ReadonlyMap<string, Value>, operation: Function) {
+    const env = this.captured.get(fn);
+    if (!env || this.isolated || fn === operation) throw new Error("Unsupported pointwise callback");
+    const body = this.bodies.get(fn);
+    if (!body || !ts.isArrowFunction(body.parent) || body.parent.parameters.length !== 1)
+      throw new Error("Unsupported pointwise callback signature");
+    this.isolated = { env, stable, operation, member };
+    try {
+      fn(member);
+    } finally {
+      this.isolated = undefined;
+    }
+  }
+
+  private equal(a: Value, b: Value) {
+    observable(a);
+    observable(b);
+    if (!(a instanceof Term || b instanceof Term)) return a === b;
+    return (typeof a === "number" || a instanceof Term) &&
+      (typeof b === "number" || b instanceof Term) &&
+      this.host.path.le(a, b) && this.host.path.le(b, a);
+  }
+
   private callSite?: ts.CallExpression;
   private bodies = new WeakMap<Function, ts.ConciseBody>();
 
@@ -234,6 +307,7 @@ export class Evaluator {
     this.sources.validate(body);
     const location = node.getSourceFile().fileName + ":" + node.getStart();
     const invoke = function (this: Value, ...args: Value[]) {
+      if (new.target) vm.constructing.add(this);
       vm.entering.get(invoke)?.();
       const scope = new Env(env);
       vm.host.path.step("call", invoke, scope, env, ...args);
@@ -245,7 +319,6 @@ export class Evaluator {
       for (const p of node.parameters) {
         if (!ts.isIdentifier(p.name) || p.dotDotDotToken || p.initializer) return unsupported(p);
         if (p.name.text !== "this") {
-          vm.host.path.step("bind", scope, p.name.text, args[i]);
           scope.bind(p.name.text, args[i++]);
         }
       }
@@ -253,6 +326,7 @@ export class Evaluator {
         ? vm.statements(body.statements, scope)?.value
         : vm.expr(body, scope);
       vm.host.path.step("return", invoke, value);
+      if (new.target) vm.constructing.delete(this);
 
       return value;
     };
@@ -267,7 +341,6 @@ export class Evaluator {
     for (const d of list.declarations) {
       if (!ts.isIdentifier(d.name)) return unsupported(d);
       env.bind(d.name.text, d.initializer ? this.expr(d.initializer, env) : undefined);
-      this.host.path.step("bind", env, d.name.text, env.read(d.name.text));
     }
   }
 
@@ -292,7 +365,7 @@ export class Evaluator {
       let active = false;
       for (const c of node.caseBlock.clauses) {
         if (!ts.isCaseClause(c)) return unsupported(c);
-        active ||= target === this.expr(c.expression, env);
+        active ||= this.equal(target, this.expr(c.expression, env));
         if (active) {
           const flow = this.statements(c.statements, env);
           if (flow) return flow.kind === "break" ? undefined : flow;
@@ -351,19 +424,24 @@ export class Evaluator {
         receiver: undefined,
         get: () => this.expr(node, env),
         put: (x: Value) => {
+          if (this.isolated) return unsupported(node);
+          this.host.assign?.(env, node);
           env.write(node.text, x, "store");
         },
       };
     if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
-      const receiver = this.expr(node.expression, env);
+      const receiver = observable(this.expr(node.expression, env));
       const key = ts.isPropertyAccessExpression(node)
         ? node.name.text
         : this.expr(node.argumentExpression, env);
+      if (this.isolated && receiver === this.isolated.member && key !== "interruptUnsafe")
+        return unsupported(node);
       return {
         receiver,
         get: () =>
           node.questionDotToken && receiver == null ? undefined : this.host.read(receiver, key),
         put: (x: Value) => {
+          if (this.isolated) return unsupported(node);
           this.host.path.step("store", receiver, key, x);
           this.host.write(receiver, key, x);
         },
@@ -383,7 +461,14 @@ export class Evaluator {
     )
       return ev(node.expression);
     if (ts.isIdentifier(node)) {
-      if (env.owner(node.text)) return env.read(node.text);
+      if (env.owner(node.text)) {
+        const value = env.read(node.text);
+        if (this.isolated && this.isolated.env.owner(node.text) === env.owner(node.text) &&
+            (!this.isolated.stable.has(node.text) || this.isolated.stable.get(node.text) !== value))
+          return unsupported(node);
+        return value;
+      }
+      if (this.isolated) return unsupported(node);
       const file = node.getSourceFile().fileName;
       if (this.sources.get(file, node.text)) return this.load(file, node.text);
       if (Object.hasOwn(this.host.globals, node.text)) return this.host.globals[node.text];
@@ -396,7 +481,7 @@ export class Evaluator {
     if (node.kind === K.NullKeyword) return null;
     if (node.kind === K.ThisKeyword) return env.read("this");
     if (ts.isVoidExpression(node)) return void ev(node.expression);
-    if (ts.isTypeOfExpression(node)) return typeof ev(node.expression);
+    if (ts.isTypeOfExpression(node)) return typeof observable(ev(node.expression));
     if (ts.isTemplateExpression(node))
       return (
         node.head.text + node.templateSpans.map((s) => ev(s.expression) + s.literal.text).join("")
@@ -408,7 +493,7 @@ export class Evaluator {
       const result: Value = {};
       for (const p of node.properties) {
         if (ts.isSpreadAssignment(p)) {
-          Object.assign(result, ev(p.expression));
+          Object.assign(result, observable(ev(p.expression)));
           continue;
         }
         const key = ts.isComputedPropertyName(p.name) ? ev(p.name.expression) : p.name.getText();
@@ -426,8 +511,13 @@ export class Evaluator {
       return result;
     }
     if (ts.isArrayLiteralExpression(node)) return node.elements.map(ev);
-    if (ts.isNewExpression(node))
-      return Reflect.construct(ev(node.expression), node.arguments?.map(ev) ?? []);
+    if (ts.isNewExpression(node)) {
+      if (this.isolated) return unsupported(node);
+      const ctor = ev(node.expression);
+      const args = node.arguments?.map(ev) ?? [];
+      if (!this.captured.has(ctor)) args.forEach(observable);
+      return Reflect.construct(ctor, args);
+    }
     if (ts.isCallExpression(node) && !node.questionDotToken) {
       const ref = this.ref(node.expression, env);
       if (
@@ -439,6 +529,9 @@ export class Evaluator {
       const fn = ref.get();
       if (typeof fn !== "function") return unsupported(node);
       const args = node.arguments.map(ev);
+      if (this.isolated && fn !== this.isolated.operation) return unsupported(node);
+      if (!this.isolated && !this.captured.has(fn) && !this.host.native?.(fn, ref.receiver, args, node))
+        args.forEach(observable);
       const previous = this.callSite;
       this.callSite = node;
       try {
@@ -452,6 +545,7 @@ export class Evaluator {
     if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) {
       const ref = this.ref(node.operand, env);
       const a = ref.get();
+      observable(a);
       if (node.operator === K.ExclamationToken) return !truth(a);
       if (node.operator === K.PlusPlusToken || node.operator === K.MinusMinusToken) {
         const b = add(a, node.operator === K.PlusPlusToken ? 1 : -1);
@@ -468,6 +562,7 @@ export class Evaluator {
         return b;
       }
       const a = ref.get();
+      if (op !== K.InKeyword) observable(a);
       if (op === K.AmpersandAmpersandToken) return truth(a) ? ev(node.right) : a;
       if (op === K.BarBarToken)
         return a instanceof Term
@@ -482,7 +577,11 @@ export class Evaluator {
         ref.put(b);
         return b;
       }
-      const b = ev(node.right);
+      const b = observable(ev(node.right));
+      if (op === K.InKeyword && a instanceof Opaque) {
+        if (!this.host.has) return unsupported(node);
+        return this.host.has(a, b);
+      }
       if (a instanceof Term || b instanceof Term) {
         const le = (x: Integer, y: Integer) => path.le(x, y);
         switch (op) {
@@ -496,11 +595,7 @@ export class Evaluator {
             return le(b, a);
           case K.ExclamationEqualsEqualsToken:
           case K.EqualsEqualsEqualsToken: {
-            const equal =
-              (typeof a === "number" || a instanceof Term) &&
-              (typeof b === "number" || b instanceof Term) &&
-              le(a, b) &&
-              le(b, a);
+            const equal = this.equal(a, b);
             return op === K.EqualsEqualsEqualsToken ? equal : !equal;
           }
           case K.PlusToken:
