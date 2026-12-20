@@ -578,12 +578,52 @@ describe("Query", () => {
       yield* advance("1 second")
       assert.isUndefined(yield* TestQuery.entry(GetUser, { id: "1" }))
 
-      // A failed prefetch of an unwatched entry stores nothing.
+      // A failed prefetch of an unwatched entry is kept for its first watcher, and collected like a value.
       db.mode = "fail"
       yield* GetUser.prefetch({ id: "2" })
       yield* advance(10)
+      assert.strictEqual(show(yield* GetUser.peek({ id: "2" })), "Failure(nope)")
+      yield* advance("1 minute")
       assert.isUndefined(yield* TestQuery.entry(GetUser, { id: "2" }))
       assert.strictEqual(db.calls, 3)
+    }).pipe(provide)
+  })
+
+  it.effect("a failed prefetch is handed to its first watcher while fresh", () => {
+    const { GetUser, db, provide } = makeUsers({ staleTime: "30 seconds" })
+    return Effect.gen(function*() {
+      db.mode = "fail"
+      yield* GetUser.prefetch({ id: "1" })
+      yield* advance(10)
+      // A fresh Failure isn't prefetched again, like a fresh value.
+      yield* GetUser.prefetch({ id: "1" })
+      yield* advance(10)
+      assert.strictEqual(db.calls, 1)
+
+      // The first watcher reads it without fetching.
+      const first = yield* watch(GetUser.changes({ id: "1" }))
+      assert.deepStrictEqual(first.seen, ["Failure(nope)"])
+      assert.strictEqual(db.calls, 1)
+
+      // Once watched, it is an ordinary Failure: the last watcher leaving drops it, and a remount retries.
+      yield* first.stop
+      db.mode = "ok"
+      const second = yield* watch(GetUser.changes({ id: "1" }))
+      yield* advance(10)
+      assert.deepStrictEqual(second.seen, ["Ann"])
+      assert.strictEqual(db.calls, 2)
+      yield* second.stop
+
+      // A stale handoff goes, as if never stored.
+      db.mode = "fail"
+      yield* GetUser.prefetch({ id: "2" })
+      yield* advance(10)
+      yield* advance("30 seconds")
+      db.mode = "ok"
+      const third = yield* watch(GetUser.changes({ id: "2" }))
+      yield* advance(10)
+      assert.deepStrictEqual(third.seen, ["Ann"])
+      assert.strictEqual(db.calls, 4)
     }).pipe(provide)
   })
 
