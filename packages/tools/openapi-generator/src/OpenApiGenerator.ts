@@ -88,6 +88,7 @@ export type OpenApiGeneratorWarningCode =
   | "security-and-downgraded"
   | "no-body-method-request-body-skipped"
   | "streaming-request-body-skipped"
+  | "request-body-media-type-skipped"
   | "naming-collision"
 
 /**
@@ -546,6 +547,36 @@ const parseOpenApi = (
           if (!op.payloadFormData) {
             op.payload = schemaName
             op.payloadFormUrlEncoded = true
+          }
+        }
+
+        if (!isHttpApi) {
+          const binaryContentTypes: Array<string> = []
+          const skippedContentTypes: Array<string> = []
+          for (const [contentType, mediaType] of Object.entries(content)) {
+            if (requestSchemaNames.has(contentType)) {
+              continue
+            }
+            if (isBinaryContent(contentType, mediaType, resolveRef)) {
+              binaryContentTypes.push(contentType)
+            } else {
+              skippedContentTypes.push(contentType)
+            }
+          }
+          if (Predicate.isUndefined(op.payload)) {
+            op.payloadBinaryContentTypes = binaryContentTypes
+          } else {
+            skippedContentTypes.push(...binaryContentTypes)
+          }
+          if (skippedContentTypes.length > 0) {
+            warnForOperation(emitWarning, op, {
+              code: "request-body-media-type-skipped",
+              message: `Request body media types ${skippedContentTypes.join(", ")} were skipped because ${
+                Predicate.isUndefined(op.payload)
+                  ? "the generated client cannot encode them"
+                  : "the generated client sends a single structured payload"
+              }.`
+            })
           }
         }
 
@@ -1252,6 +1283,25 @@ const isBinarySchema = (schema: unknown): boolean =>
     (typeof schema.format === "string" && schema.format.toLowerCase() === "binary") ||
     (typeof schema.contentEncoding === "string" && schema.contentEncoding.toLowerCase() === "binary")
   )
+
+// A binary schema may sit behind local component references, possibly with
+// `format` or `contentEncoding` as a sibling of `$ref`.
+const isBinaryContent = (
+  contentType: string,
+  mediaType: unknown,
+  resolveRef: (ref: string) => unknown
+): boolean => {
+  if (!Predicate.isObject(mediaType)) return false
+  if (isBinaryMediaType(normalizeMediaType(contentType))) return true
+  const seen = new Set<string>()
+  let schema = mediaType.schema
+  while (!isBinarySchema(schema)) {
+    if (!Predicate.isObject(schema) || !isComponentRef(schema.$ref) || seen.has(schema.$ref)) return false
+    seen.add(schema.$ref)
+    schema = resolveRef(schema.$ref)
+  }
+  return true
+}
 
 const isSuccessStatus = (status: string): boolean => {
   const statusMajorNumber = Number(status[0])

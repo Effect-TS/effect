@@ -4496,6 +4496,107 @@ export const withoutLocale = client.getGreeting({ params: {} })
         }
       ]))
 
+    it.effect("warns about request body media types the generated client cannot send", () =>
+      assertRuntimeStableWithWarnings(
+        {
+          openapi: "3.1.0",
+          info: { title: "Skipped request bodies", version: "1.0.0" },
+          paths: {
+            "/upload": {
+              post: {
+                operationId: "upload",
+                requestBody: {
+                  required: true,
+                  content: {
+                    "application/json": { schema: { type: "object" } },
+                    "application/octet-stream": { schema: { type: "string", format: "binary" } }
+                  }
+                },
+                responses: { 204: { description: "No content" } }
+              }
+            },
+            "/import": {
+              post: {
+                operationId: "importXml",
+                requestBody: { required: true, content: { "application/xml": { schema: { type: "string" } } } },
+                responses: { 204: { description: "No content" } }
+              }
+            }
+          },
+          components: { schemas: {}, securitySchemes: {} },
+          security: [],
+          tags: []
+        } as unknown as OpenAPISpec,
+        [
+          { code: "request-body-media-type-skipped", path: "/upload", method: "post", operationId: "upload" },
+          { code: "request-body-media-type-skipped", path: "/import", method: "post", operationId: "importXml" }
+        ]
+      ))
+
+    itGeneratedClientsCompile("emits compilable clients for binary request bodies", {
+      openapi: "3.1.0",
+      info: { title: "Binary request bodies", version: "1.0.0" },
+      paths: {
+        "/parse": {
+          post: {
+            operationId: "parseDocument",
+            requestBody: {
+              required: true,
+              content: {
+                "application/pdf": { schema: { type: "string", format: "binary" } },
+                "application/octet-stream": { schema: { type: "string", format: "binary" } }
+              }
+            },
+            responses: { 204: { description: "No content" } }
+          }
+        },
+        "/archive": {
+          post: {
+            operationId: "postArchive",
+            requestBody: { required: true, content: { "application/zip": {} } },
+            responses: { 204: { description: "No content" } }
+          }
+        },
+        "/images": {
+          put: {
+            operationId: "putImage",
+            requestBody: { content: { "image/*": {} } },
+            responses: { 204: { description: "No content" } }
+          }
+        },
+        "/convert": {
+          post: {
+            operationId: "convert",
+            requestBody: { content: { "application/octet-stream": {} } },
+            responses: { 200: { description: "OK", content: { "application/octet-stream": {} } } }
+          }
+        }
+      },
+      components: { schemas: {}, securitySchemes: {} },
+      security: [],
+      tags: []
+    } as unknown as OpenAPISpec, {
+      usage: `declare const client: TestClient
+declare const bytes: Uint8Array
+
+client.parseDocument({ payload: bytes })
+client.parseDocument({ payload: bytes, contentType: "application/octet-stream" })
+// @ts-expect-error Only declared media types are accepted.
+client.parseDocument({ payload: bytes, contentType: "image/png" })
+client.postArchive({ payload: bytes })
+// @ts-expect-error A single concrete media type omits contentType.
+client.postArchive({ payload: bytes, contentType: "application/zip" })
+client.putImage(undefined)
+client.putImage({ payload: bytes, contentType: "image/png" })
+// @ts-expect-error Wildcard media types require an explicit contentType.
+client.putImage({ payload: bytes })
+// @ts-expect-error Wildcard range only accepts matching media types.
+client.putImage({ payload: bytes, contentType: "application/pdf" })
+client.convertStream()
+client.convertStream({ payload: bytes })
+`
+    })
+
     itGeneratedClientsCompile("emits compilable open objects with optional properties", {
       openapi: "3.1.0",
       info: {
