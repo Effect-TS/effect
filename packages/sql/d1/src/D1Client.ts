@@ -156,7 +156,9 @@ const makeBatch = (options: {
     Effect.useSpan(
       isBatch
         ? batchSpanName(options.spanAttributes)
-        : fiber.getRef(Statement.SpanNameGenerator)(options.spanAttributes),
+        : fiber.getRef(Statement.SpanNameGenerator)(options.spanAttributes, {
+          getQueryText: () => statements[0].compile()[0]
+        }),
       { kind: "client" },
       Effect.fnUntraced(function*(span) {
         const transformer = fiber.getRef(Statement.CurrentTransformer)
