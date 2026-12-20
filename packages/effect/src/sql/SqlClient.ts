@@ -764,33 +764,23 @@ export const makeWithTransaction = <I, S>(options: {
                   return effect
                 }
               )
-            const connOption = Context.getOption(services, options.transactionService)
-            // A top-level transaction closes the connection scope on every exit,
-            // including a defect thrown while building the transaction.
-            const withConnection = <X, XE, XR>(
-              use: (conn: S) => Effect.Effect<X, XE, XR>
-            ): Effect.Effect<X, XE | SqlError, XR> =>
-              connOption._tag === "Some"
-                // Checked under the savepoint permit: the parent can end while we wait.
-                ? Effect.flatMap(Effect.suspend(() => activeTransactionConnection(connOption.value)), use)
-                : Effect.flatMap(Scope.make(), (scope) =>
-                  Effect.onExitPrimitive(
-                    Effect.flatMap(
-                      Scope.provide(options.acquireConnection(restore), scope).pipe(
-                        Effect.provideService(Tracer.ParentSpan, span)
-                      ),
-                      (conn) => {
-                        if (waitedClock !== undefined) recordConnectionWait(span, waitedClock)
-                        return use(conn)
-                      }
-                    ),
-                    (exit) => Scope.close(scope, exit),
-                    true
-                  ))
-            const id = connOption._tag === "Some" ? connOption.value[1] + 1 : 0
+            const parent = Context.getOrUndefined(services, options.transactionService)
+            // Only a top-level transaction owns a connection scope.
+            const scope = parent === undefined ? Scope.makeUnsafe() : undefined
+            const conn: Effect.Effect<S, SqlError> = scope === undefined
+              // Checked under the savepoint permit: the parent can end while we wait.
+              ? Effect.suspend(() => activeTransactionConnection(parent!))
+              : Scope.provide(options.acquireConnection(restore), scope).pipe(
+                Effect.provideService(Tracer.ParentSpan, span),
+                Effect.map((conn) => {
+                  if (waitedClock !== undefined) recordConnectionWait(span, waitedClock)
+                  return conn
+                })
+              )
+            const id = parent === undefined ? 0 : parent[1] + 1
             const buffer: AfterCommitBuffer = {
               callbacks: [],
-              parent: connOption._tag === "Some" ? afterCommitBuffers.get(connOption.value) : undefined,
+              parent: parent === undefined ? undefined : afterCommitBuffers.get(parent),
               open: true
             }
             let committed = false
@@ -798,75 +788,83 @@ export const makeWithTransaction = <I, S>(options: {
               id === 0
                 ? control("BEGIN", options.begin(conn, fiber.getRef(BeginTransaction)))
                 : control("SAVEPOINT", options.savepoint(conn, id))
-            const transaction = withConnection((conn) =>
-              start(conn).pipe(
-                Effect.flatMap(() => {
-                  const level = [conn, id] as const
-                  afterCommitBuffers.set(level, buffer)
-                  const transactionContext = services.pipe(
-                    Context.add(options.transactionService, level),
-                    Context.add(CurrentTransactionService, options.transactionService),
-                    reactivity ? Context.add(Reactivity, deferInvalidations(reactivity)) : identity,
-                    Context.add(transactionSemaphore, Semaphore.makeUnsafe(1)),
-                    Context.add(Tracer.ParentSpan, span)
-                  )
-                  return Effect.onExitPrimitive(
-                    Effect.updateContext(
-                      restore(effect),
-                      // `transactionContext` already extends `services`, so merging it
-                      // into an unchanged fiber context would only copy every service.
-                      (current: Context.Context<R>) =>
-                        (current === services
-                          ? transactionContext
-                          : Context.merge(current, transactionContext)) as Context.Context<R>
-                    ),
-                    (exit) => {
-                      buffer.open = false
-                      // The savepoint ended with its parent, and the connection
-                      // may already be in another transaction.
-                      if (hasEnded(buffer.parent)) {
-                        return Exit.isSuccess(exit) ? transactionEnded : exit
-                      }
-                      let effect: Effect.Effect<void, SqlError>
-                      if (Exit.isSuccess(exit)) {
-                        if (id === 0) {
-                          const onCommitFailure = options.onCommitFailure
-                          const commit = control("COMMIT", options.commit(conn))
-                          effect = onCommitFailure
-                            ? Effect.catchCause(commit, (commitCause) =>
-                              Effect.matchCauseEffect(control("ROLLBACK", onCommitFailure(conn)), {
-                                onFailure: (cleanupCause) =>
-                                  Effect.failCause(failuresToDefects(Cause.combine(commitCause, cleanupCause))),
-                                onSuccess: () => Effect.failCause(commitCause)
-                              }))
-                            : commit
-                        } else {
-                          effect = Effect.void
+            const transaction = Effect.flatMap(
+              conn,
+              (conn) =>
+                start(conn).pipe(
+                  Effect.flatMap(() => {
+                    const level = [conn, id] as const
+                    afterCommitBuffers.set(level, buffer)
+                    const transactionContext = services.pipe(
+                      Context.add(options.transactionService, level),
+                      Context.add(CurrentTransactionService, options.transactionService),
+                      reactivity ? Context.add(Reactivity, deferInvalidations(reactivity)) : identity,
+                      Context.add(transactionSemaphore, Semaphore.makeUnsafe(1)),
+                      Context.add(Tracer.ParentSpan, span)
+                    )
+                    return Effect.onExitPrimitive(
+                      Effect.updateContext(
+                        restore(effect),
+                        // `transactionContext` already extends `services`, so merging it
+                        // into an unchanged fiber context would only copy every service.
+                        (current: Context.Context<R>) =>
+                          (current === services
+                            ? transactionContext
+                            : Context.merge(current, transactionContext)) as Context.Context<R>
+                      ),
+                      (exit) => {
+                        buffer.open = false
+                        // The savepoint ended with its parent, and the connection
+                        // may already be in another transaction.
+                        if (hasEnded(buffer.parent)) {
+                          return Exit.isSuccess(exit) ? transactionEnded : exit
                         }
-                      } else {
-                        effect = Effect.orDie(
-                          id > 0
-                            ? control("ROLLBACK TO SAVEPOINT", options.rollbackSavepoint(conn, id))
-                            : control("ROLLBACK", options.rollback(conn))
-                        )
-                      }
-                      if (id > 0 && options.releaseSavepoint) {
-                        const release = Effect.orDie(control("RELEASE SAVEPOINT", options.releaseSavepoint(conn, id)))
-                        // An ancestor can end while the savepoint rollback is in flight.
-                        effect = Effect.flatMap(effect, () => hasEnded(buffer.parent) ? Effect.void : release)
-                      }
-                      return Effect.flatMap(effect, () => {
-                        committed = Exit.isSuccess(exit)
-                        return exit
-                      })
-                    },
-                    true
-                  )
-                })
-              )
+                        let effect: Effect.Effect<void, SqlError>
+                        if (Exit.isSuccess(exit)) {
+                          if (id === 0) {
+                            const onCommitFailure = options.onCommitFailure
+                            const commit = control("COMMIT", options.commit(conn))
+                            effect = onCommitFailure
+                              ? Effect.catchCause(commit, (commitCause) =>
+                                Effect.matchCauseEffect(control("ROLLBACK", onCommitFailure(conn)), {
+                                  onFailure: (cleanupCause) =>
+                                    Effect.failCause(failuresToDefects(Cause.combine(commitCause, cleanupCause))),
+                                  onSuccess: () => Effect.failCause(commitCause)
+                                }))
+                              : commit
+                          } else {
+                            effect = Effect.void
+                          }
+                        } else {
+                          effect = Effect.orDie(
+                            id > 0
+                              ? control("ROLLBACK TO SAVEPOINT", options.rollbackSavepoint(conn, id))
+                              : control("ROLLBACK", options.rollback(conn))
+                          )
+                        }
+                        if (id > 0 && options.releaseSavepoint) {
+                          const release = Effect.orDie(control("RELEASE SAVEPOINT", options.releaseSavepoint(conn, id)))
+                          // An ancestor can end while the savepoint rollback is in flight.
+                          effect = Effect.flatMap(effect, () => hasEnded(buffer.parent) ? Effect.void : release)
+                        }
+                        return Effect.flatMap(effect, () => {
+                          committed = Exit.isSuccess(exit)
+                          return exit
+                        })
+                      },
+                      true
+                    )
+                  })
+                )
             )
+            // Closing the scope wraps acquiring the connection and building the
+            // transaction on it, so a failed acquisition or a defect thrown by
+            // `begin` still releases the connection.
+            const owned = scope === undefined
+              ? transaction
+              : Effect.onExitPrimitive(transaction, (exit) => Scope.close(scope, exit), true)
             // Runs once the connection is released, whether or not that succeeded.
-            const settled = Effect.onExitPrimitive(transaction, () => {
+            const settled = Effect.onExitPrimitive(owned, () => {
               if (!committed || buffer.callbacks.length === 0) {
                 return undefined
               }

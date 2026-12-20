@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Fixed `SqlClient.makeWithTransaction` keeping a top-level transaction's connection when `begin` throws synchronously instead of returning an effect. The connection scope now closes on every exit of the transaction.
+Fixed SQL transactions keeping their pooled connection checked out when a driver's `begin` throws instead of returning an effect.

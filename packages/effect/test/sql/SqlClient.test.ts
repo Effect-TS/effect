@@ -47,8 +47,7 @@ let harnessIdCounter = 0
  * or a `SqlError` to enable it and have it fail.
  *
  * `acquire` runs before the connection is handed over and `duringBegin` inside
- * `begin`, so a test can make either take time. `beginThrows` is thrown by
- * `begin` itself instead of being returned as an effect.
+ * `begin`, so a test can make either take time.
  */
 const makeHarness = (options: {
   readonly spanAttributes?: ReadonlyArray<readonly [string, unknown]> | undefined
@@ -56,7 +55,6 @@ const makeHarness = (options: {
   readonly duringBegin?: Effect.Effect<void> | undefined
   readonly duringRollbackSavepoint?: Effect.Effect<void> | undefined
   readonly begin?: SqlError.SqlError | undefined
-  readonly beginThrows?: unknown
   readonly commit?: (() => Effect.Effect<void, SqlError.SqlError>) | undefined
   readonly onCommitFailure?: (() => Effect.Effect<void, SqlError.SqlError>) | undefined
   readonly savepoint?: SqlError.SqlError | undefined
@@ -88,18 +86,14 @@ const makeHarness = (options: {
         ),
         conn
       ),
-    begin: (_conn, statement) => {
-      if (options.beginThrows !== undefined) {
-        throw options.beginThrows
-      }
-      return Effect.flatMap(record(statement === undefined ? "begin" : `begin(${statement})`), () => {
+    begin: (_conn, statement) =>
+      Effect.flatMap(record(statement === undefined ? "begin" : `begin(${statement})`), () => {
         if (options.begin !== undefined) {
           return Effect.fail(options.begin)
         }
         transactionActive = true
         return options.duringBegin ?? Effect.void
-      })
-    },
+      }),
     savepoint: (_conn, id) =>
       Effect.flatMap(record(`savepoint(${id})`), () => {
         if (options.savepoint !== undefined) {
@@ -469,6 +463,21 @@ describe("SqlClient", () => {
       ])
     }))
 
+  it.effect("releases the connection when the driver's begin throws synchronously", () =>
+    Effect.gen(function*() {
+      const defect = new Error("begin threw")
+      const { calls, sql } = yield* makeClient({
+        begin: () => {
+          throw defect
+        }
+      })
+
+      const exit = yield* Effect.exit(sql.withTransaction(Effect.void))
+
+      assert.deepStrictEqual(exit, Exit.die(defect))
+      assert.deepStrictEqual(calls, ["release"])
+    }))
+
   it.effect("interrupts a nested transaction waiting for the savepoint, and rolls back the one holding it", () =>
     Effect.gen(function*() {
       const entered = yield* Deferred.make<void>()
@@ -571,21 +580,6 @@ describe("SqlClient", () => {
         assertTypedFailure(exit, beginError)
         assert.isFalse(executed)
         assert.deepStrictEqual(harness.calls, ["acquireConnection", "begin", "closeConnection"])
-      }))
-
-    it.effect("closes the connection when begin throws instead of returning an effect", () =>
-      Effect.gen(function*() {
-        const defect = new Error("begin threw")
-        const harness = makeHarness({ beginThrows: defect })
-        let executed = false
-
-        const exit = yield* Effect.exit(harness.withTransaction(Effect.sync(() => {
-          executed = true
-        })))
-
-        assert.isTrue(Exit.isFailure(exit) && Cause.hasDies(exit.cause))
-        assert.isFalse(executed)
-        assert.deepStrictEqual(harness.calls, ["acquireConnection", "closeConnection"])
       }))
 
     it.effect("rolls back when the wrapped effect fails after a successful begin", () =>
