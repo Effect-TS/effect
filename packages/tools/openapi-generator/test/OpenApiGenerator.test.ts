@@ -3,18 +3,15 @@ import { assert, describe, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
 import * as Sse from "effect/encoding/Sse"
 import * as Exit from "effect/Exit"
-import * as FileSystem from "effect/FileSystem"
 import { HttpApi, HttpApiBuilder, HttpApiEndpoint, HttpApiGroup, HttpApiSchema, OpenApi } from "effect/http-api"
 import type { OpenAPISpec, OpenAPISpecOperation, OpenAPISpecPathItem } from "effect/http-api/OpenApi"
-import * as Etag from "effect/http/Etag"
 import * as HttpClient from "effect/http/HttpClient"
 import * as HttpClientRequest from "effect/http/HttpClientRequest"
 import * as HttpClientResponse from "effect/http/HttpClientResponse"
-import * as HttpPlatform from "effect/http/HttpPlatform"
 import * as HttpRouter from "effect/http/HttpRouter"
+import * as HttpServer from "effect/http/HttpServer"
 import type * as JsonSchema from "effect/JsonSchema"
 import * as Layer from "effect/Layer"
-import * as Path from "effect/Path"
 import * as Schema from "effect/Schema"
 import { spawn } from "node:child_process"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
@@ -4329,8 +4326,7 @@ client.listItems({ params: { "proxy[username]": "alice" } })
                     Effect.sync(() => {
                       queries.push(query)
                     })))),
-                Layer.provide(Layer.mergeAll(Path.layer, Etag.layerWeak, HttpPlatform.layer)),
-                Layer.provide(FileSystem.layerNoop({}))
+                Layer.provide(HttpServer.layerServices)
               )
             )
             const statuses: Array<number> = []

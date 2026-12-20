@@ -788,19 +788,16 @@ function getPropertySignatures(
 ): ReadonlyArray<SchemaRepresentation.PropertySignature> {
   if (representation._tag === "Objects") return representation.propertySignatures
   if (representation._tag !== "Union") return []
-  const members: Array<SchemaRepresentation.Objects> = []
-  for (const type of representation.types) {
-    const member = resolveRepresentation(type, references)
-    if (member._tag !== "Objects") return []
-    members.push(member)
-  }
   const merged = new Map<PropertyKey, {
     readonly property: SchemaRepresentation.PropertySignature
     readonly types: Array<SchemaRepresentation.Representation>
     required: number
   }>()
-  for (const member of members) {
+  for (const type of representation.types) {
+    const member = resolveRepresentation(type, references)
+    if (member._tag !== "Objects") return []
     for (const property of member.propertySignatures) {
+      // Register before the Never check so properties keep their first declaration order
       let entry = merged.get(property.name)
       if (entry === undefined) {
         entry = { property, types: [], required: 0 }
@@ -808,17 +805,19 @@ function getPropertySignatures(
       }
       // A member that forbids the property neither contributes its type nor requires it
       if (resolveRepresentation(property.type, references)._tag === "Never") continue
-      if (!entry.types.some((type) => Equal.equals(type, property.type))) entry.types.push(property.type)
+      entry.types.push(property.type)
       if (!property.isOptional) entry.required++
     }
   }
-  return Array.from(merged.values()).flatMap(({ property, types, required }) =>
-    types.length === 0 ? [] : [{
+  return Array.from(merged.values()).flatMap(({ property, types, required }) => {
+    if (types.length === 0) return []
+    const unique = Arr.dedupe(types)
+    return [{
       ...property,
-      type: types.length === 1 ? types[0] : { _tag: "Union", types, checks: [] },
-      isOptional: required < members.length
+      type: unique.length === 1 ? unique[0] : { _tag: "Union", types: unique, checks: [] },
+      isOptional: required < representation.types.length
     }]
-  )
+  })
 }
 
 function resolveRepresentation(
