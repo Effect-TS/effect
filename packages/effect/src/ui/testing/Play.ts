@@ -128,6 +128,11 @@ export type Expect = Scene.Expect<Effect.Effect<void, StepError>>
 export interface Play<Model, Msg, Events, Props = never> {
   readonly root: TestHost.TestRoot<Model, Msg, Events, Props>
   /**
+   * Settles, then reads the root's Model. Fails with `RootCrashed` when the
+   * root has crashed, with the stack of the line that read it.
+   */
+  readonly model: Effect.Effect<Model, StepError>
+  /**
    * Clicks the one element `target` matches: the innermost element with a
    * `click` handler, that element or an ancestor, gets it. A string means
    * `Locator.text(target)`. The payload is a mouse's primary button at the
