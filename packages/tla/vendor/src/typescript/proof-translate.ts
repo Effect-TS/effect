@@ -145,8 +145,10 @@ const CONDITIONAL = 0;
 
 const LINE_WIDTH = 80;
 
-const CONJUNCTION: BinaryOperator = { token: "/\\", precedence: 3, associativity: "both" };
-const DISJUNCTION: BinaryOperator = { token: "\\/", precedence: 3, associativity: "both" };
+// TLA+ gives conjunction and disjunction the same precedence. Preserve
+// the TypeScript tree when combining them, including on the left.
+const CONJUNCTION: BinaryOperator = { token: "/\\", precedence: 3, associativity: "none" };
+const DISJUNCTION: BinaryOperator = { token: "\\/", precedence: 3, associativity: "none" };
 const EQUAL: BinaryOperator = { token: "=", precedence: 5, associativity: "none" };
 const UNEQUAL: BinaryOperator = { token: "#", precedence: 5, associativity: "none" };
 const MEMBER: BinaryOperator = { token: "\\in", precedence: 5, associativity: "none" };
