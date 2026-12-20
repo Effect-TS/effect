@@ -186,7 +186,7 @@ describe("Client", { concurrent: false }, () => {
       yield* createStreamRows(sql)
       const select = sql<{ id: number }>`SELECT id FROM test`
       const count = yield* select.stream.pipe(
-        Stream.tap(({ id }) => id === 1 ? select : Effect.void),
+        Stream.tap(({ id }) => id === 1 ? Effect.asVoid(select) : Effect.void),
         Stream.runCount,
         sql.withTransaction
       )
