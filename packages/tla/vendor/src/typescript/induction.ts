@@ -71,9 +71,9 @@ class Cut {}
 // Each emitted instruction is shared by the TLA+ printer and the
 // verification-condition generator. Addresses are activation/key pairs.
 // The stack slots are statically numbered along a path to an induction cut.
-const writes = ["bind", "store", "induction", "closure", "push"];
-const reads = ["load", "call", "return", "notify", "expect"];
-const events = ["publish", "fork", "register", "interrupt", "cancel", "invariant", "head", "continue", "break"];
+const writes = ["bind", "store", "closure", "push"];
+const reads = ["load", "call", "return", "expect"];
+const events = ["head", "continue", "break"];
 type Instruction = {
   kind: "write" | "read" | "event" | "assert";
   source: string;
@@ -118,8 +118,7 @@ export class Path {
   }
   step(tag: string, ...values: unknown[]) {
     // A symbolic index may alias another index. Only concrete lexical,
-    // closure, stack and observer slots are read by the residual machine.
-    // Indexed output stores are discharged by the separate write invariant.
+    // closure and stack slots are read by the residual machine.
     if (tag === "load" && typeof values[1] !== "string")
       throw new Error("Unsupported symbolic address");
     const args = values.map((x) => this.value(x));
@@ -133,8 +132,6 @@ export class Path {
       case "return":
         if (this.depth === 0) this.fail("empty return stack");
         return this.emit(tag, ['"stack"', String(this.depth--), id!, second!]);
-      case "notify":
-        return this.emit(tag, [id!, this.value("observer"), second!, third!]);
       case "assert":
         throw new Error("Use check or prove for assertions");
       default:
@@ -317,7 +314,7 @@ export function residual(paths: readonly Path[], revision: string) {
     }
     if (index !== path.goals.length) path.fail("missing assertion");
   }
-  if (!theorems.size) throw new Error("No symbolic obligations");
+  if (!assertions) throw new Error("No assertions");
   const lemmas = [...theorems];
   const batches = [header("Transitions") + algebra + rules + "\n====\n"];
   for (let i = 0; i < lemmas.length; i += 20) {
@@ -374,7 +371,7 @@ export function residual(paths: readonly Path[], revision: string) {
 // This is also the algebra used by the checked rewrite rules. A failed
 // read goes to the error state, so a bad specialization cannot silently
 // eliminate a source path. Calls must find the original environment,
-// notifications must find the installed callback, and returns must match.
+// and returns must match the active call.
 const algebra = String.raw`
 Put(m,k,v) == [i \in DOMAIN m \cup {k} |-> IF i = k THEN v ELSE m[i]]
 Read(m,k,v) == k \in DOMAIN m /\ m[k] = v

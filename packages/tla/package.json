@@ -7,12 +7,12 @@
     "#tla": "./vendor/src/index.ts",
     "#tla/proof": "./vendor/src/typescript/proof.ts",
     "#tla/induction": "./vendor/src/typescript/induction.ts",
+    "#tla/contracts": "./vendor/src/typescript/contracts.ts",
     "#tla/symbolic": "./vendor/src/typescript/symbolic.ts"
   },
   "scripts": {
     "test:proofs": "vitest run --passWithNoTests=false",
-    "prove:all": "tsx test/proofs/all.induction.ts",
-    "test:loops": "vitest run test/loops.test.ts"
+    "prove:all": "tsx test/proofs/all.induction.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

@@ -42,7 +42,6 @@ it("keeps recursively invoked callbacks attached to the original cell", () => {
     const vm = new Evaluator(sources, {
       path,
       globals: {},
-      runtime: new Map(),
       loop() {
         throw new Error("unexpected loop")
       },
@@ -86,7 +85,6 @@ it("interprets a leading super call and rejects a replacement receiver", () => {
         {
           path,
           globals: {},
-          runtime: new Map(),
           loop() {
             throw new Error("unexpected loop")
           },
@@ -107,19 +105,19 @@ it("interprets a leading super call and rejects a replacement receiver", () => {
   expect(() => construct("return {}")).toThrow(/Unsupported/)
 })
 
-it.each(["captured read", "closure", "observer", "return", "postcondition"])(
+it.each(["captured read", "closure", "slot", "return", "postcondition"])(
   "rejects a stale %s in the residual transition relation",
   (fault) => {
     const paths = induct((path) => {
       const env = {}
       const other = {}
       const fn = () => {}
-      const worker = {}
+      const object = {}
       path.step("bind", env, "open", false)
       path.step("closure", fn, "source.ts:1", env)
-      path.step("store", worker, "observer", fn)
+      path.step("store", object, "callback", fn)
       path.step("store", env, "open", true)
-      path.step("notify", worker, fault === "observer" ? other : fn, {})
+      path.step("load", object, "callback", fault === "slot" ? other : fn)
       path.step("call", fn, {}, fault === "closure" ? other : env)
       path.step("load", env, "open", fault !== "captured read")
       path.step("return", fault === "return" ? other : fn, undefined)
