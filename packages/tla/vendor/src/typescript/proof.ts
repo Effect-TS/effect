@@ -178,6 +178,22 @@ const readProofModule = (sourceFile: ts.SourceFile, checker: ts.TypeChecker, pro
       if (ts.isFunctionDeclaration(statement) && statement.name !== undefined && statement.body !== undefined) {
         addFunction(statement.name, statement, hasModifier(statement, Kind.ExportKeyword), false);
       }
+      if (ts.isVariableStatement(statement)) {
+        for (const declaration of statement.declarationList.declarations) {
+          if (
+            ts.isIdentifier(declaration.name) &&
+            declaration.initializer !== undefined &&
+            (ts.isArrowFunction(declaration.initializer) || ts.isFunctionExpression(declaration.initializer))
+          ) {
+            addFunction(
+              declaration.name,
+              declaration.initializer,
+              hasModifier(statement, Kind.ExportKeyword),
+              false,
+            );
+          }
+        }
+      }
     }
   }
   if (variables.length === 0) {

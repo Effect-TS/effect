@@ -21,4 +21,13 @@ describe("source-reachable proof translation", () => {
     expect(proof).toContain("value' = advance(value)")
     expect(proof).not.toContain("CHOOSE")
   })
+
+  it("indexes imported arrow-function implementations", () => {
+    const proof = compileProofSpec({
+      source: `import { advance } from "./dependency.ts"\nlet value = 0\nexport function step() { value = advance(value) }`,
+      fileName: "root.ts",
+      files: new Map([["dependency.ts", "export const advance = (n: number): number => n + 1"]]),
+    }).source
+    expect(proof).toContain("advance(n) == n + 1")
+  })
 })
