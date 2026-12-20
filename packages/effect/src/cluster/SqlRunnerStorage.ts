@@ -119,11 +119,15 @@ const makeStorage = Effect.fnUntraced(function*(options: {
         // The connection returns to the shared pool, so restore the session's
         // idle_session_timeout along with releasing its locks. Registered
         // before the timeout is set, so a failed setup restores it too.
+        // Volatile functions like pg_advisory_unlock_all() and pg_backend_pid()
+        // run in separate statements from the pg_settings queries, as
+        // PlanetScale Neki rejects them alongside a SELECT-list subquery.
         yield* Scope.addFinalizerExit(scope, () =>
-          conn.executeRaw(
-            "SELECT pg_advisory_unlock_all(), (SELECT set_config(name, reset_val, false) FROM pg_settings WHERE name = 'idle_session_timeout')",
-            []
-          ).pipe(
+          conn.executeRaw("SELECT pg_advisory_unlock_all()", []).pipe(
+            Effect.andThen(conn.executeRaw(
+              "SELECT set_config(name, reset_val, false) FROM pg_settings WHERE name = 'idle_session_timeout'",
+              []
+            )),
             Effect.timeout(lockOperationInterval),
             Effect.interruptible,
             Effect.ignoreCause
@@ -134,10 +138,11 @@ const makeStorage = Effect.fnUntraced(function*(options: {
         // Runners holding shards use it at least every shardLockExpiration / 3.
         // Servers without idle_session_timeout (before PostgreSQL 14) keep the
         // session open.
-        const pid = (yield* conn.executeValues(
-          `SELECT pg_backend_pid(), (SELECT set_config(name, '${idleSessionTimeout}', false) FROM pg_settings WHERE name = 'idle_session_timeout')`,
+        yield* conn.executeRaw(
+          `SELECT set_config(name, '${idleSessionTimeout}', false) FROM pg_settings WHERE name = 'idle_session_timeout'`,
           []
-        ))[0][0] as number
+        )
+        const pid = (yield* conn.executeValues("SELECT pg_backend_pid()", []))[0][0] as number
         return [conn, { pid, pinLock: undefined }] as const
       }, Effect.orDie),
     mysql: () =>
