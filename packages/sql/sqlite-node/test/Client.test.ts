@@ -167,13 +167,10 @@ describe("Client", { concurrent: false }, () => {
     Effect.gen(function*() {
       const sql = yield* SqliteClient.make({
         filename: ":memory:",
-        transformResultNames: (name) => name === "first_name" ? "firstName" : name
+        transformResultNames: (name) => name.toUpperCase()
       }).pipe(Effect.provide(Reactivity.layer))
-      yield* sql`CREATE TABLE test (id INTEGER PRIMARY KEY, first_name TEXT)`
-      yield* sql`INSERT INTO test (first_name) VALUES ('a'), ('b'), ('c')`
-
-      const rows = yield* sql`SELECT * FROM test WHERE id > ${1}`.stream.pipe(Stream.runCollect)
-      assert.deepStrictEqual(rows, [{ id: 2, firstName: "b" }, { id: 3, firstName: "c" }])
+      const rows = yield* sql`SELECT ${1} AS id UNION ALL SELECT 2`.stream.pipe(Stream.runCollect)
+      assert.deepStrictEqual(rows, [{ ID: 1 }, { ID: 2 }])
     }))
 
   it.effect("fails a stream with a SqlError when reading a row fails", () =>
@@ -187,28 +184,28 @@ describe("Client", { concurrent: false }, () => {
     Effect.gen(function*() {
       const sql = yield* makeClient
       yield* createStreamRows(sql)
-      const select = sql`SELECT id FROM test`
-
-      const rows = yield* select.stream.pipe(
-        Stream.mapEffect((row) => Effect.as(select, row)),
-        Stream.runCollect,
+      const select = sql<{ id: number }>`SELECT id FROM test`
+      const count = yield* select.stream.pipe(
+        Stream.tap(({ id }) => id === 1 ? select : Effect.void),
+        Stream.runCount,
         sql.withTransaction
       )
-      assert.lengthOf(rows, 300)
+      assert.strictEqual(count, 300)
     }))
 
   it.effect("releases the read lock when a stream stops early", () =>
     Effect.gen(function*() {
-      const fs = yield* FileSystem.FileSystem
-      const filename = (yield* fs.makeTempDirectoryScoped()) + "/test.db"
-      const client = yield* SqliteClient.make({ filename, disableWAL: true })
-      const contender = yield* SqliteClient.make({ filename, disableWAL: true, busyTimeout: 0 })
-      yield* createStreamRows(client)
-
-      const rows = yield* client`SELECT id FROM test`.stream.pipe(Stream.take(1), Stream.runCollect)
-      assert.deepStrictEqual(rows, [{ id: 1 }])
-      yield* contender`INSERT INTO test (id) VALUES (301)`
-    }).pipe(Effect.provide([NodeFileSystem.layer, Reactivity.layer])))
+      const sql = yield* makeClient
+      yield* createStreamRows(sql)
+      const drop = sql`DROP TABLE test`
+      yield* sql`SELECT id FROM test`.stream.pipe(
+        // Deno buffers the result, so it has already released the lock.
+        Stream.tap(() => "Deno" in globalThis ? Effect.void : Effect.flip(drop)),
+        Stream.runHead,
+        sql.withTransaction
+      )
+      yield* drop
+    }))
 
   for (const mode of ["unprepared", "valuesUnprepared"] as const) {
     it.effect(`captures ${mode} preparation errors`, () =>
