@@ -772,6 +772,37 @@ describe("McpClient", () => {
         assert.isTrue(yield* Deferred.isDone(exit))
       }))
 
+    it.effect("should enforce maxMessageBytes in UTF-8 bytes for requests and responses", () =>
+      Effect.gen(function*() {
+        const maxBytes = 1024
+        const server = yield* connectStdio(McpProtocol.v2025_11_25, maxBytes)
+        const oversized = yield* server.client.callTool({
+          tool: slowTool,
+          arguments: { text: "界".repeat(350) }
+        }).pipe(Effect.flip)
+        assert.strictEqual(oversized.reason._tag, "LimitError")
+
+        for (const extra of [0, 1]) {
+          const call = yield* server.client.callTool({ tool: slowTool }).pipe(Effect.forkChild)
+          const request = yield* server.receive
+          assert(isRequest(request))
+          const response = (text: string) => ({
+            jsonrpc: "2.0",
+            id: request.id,
+            result: { content: [{ type: "text", text }] }
+          })
+          const prefix = "界😀"
+          const size = new TextEncoder().encode(JSON.stringify(response(prefix))).length
+          const text = prefix + "a".repeat(maxBytes - size + extra)
+          yield* server.send(response(text))
+          if (extra === 0) {
+            assert.deepStrictEqual((yield* Fiber.join(call)).content, [{ type: "text", text }])
+          } else {
+            assert.strictEqual((yield* Fiber.join(call).pipe(Effect.flip)).reason._tag, "LimitError")
+          }
+        }
+      }))
+
     // Handshake and discovery are bounded by default; server work is bounded only on request.
     it.effect("should apply the default deadline to discovery", () =>
       Effect.gen(function*() {
@@ -933,8 +964,10 @@ const scriptedHttp = Effect.fnUntraced(function*(
   return { client, sent }
 })
 
+type ClientProtocol = McpProtocol.ProtocolAdapter<McpClient.ProtocolVersion>
+
 // Connects through `layerStdio` to a controlled process that speaks newline-delimited JSON-RPC.
-const connectStdio = Effect.fnUntraced(function*(protocol: McpProtocol.ProtocolAdapter<McpClient.ProtocolVersion>) {
+const connectStdio = Effect.fnUntraced(function*(protocol: ClientProtocol, maxMessageBytes?: number) {
   const output = yield* Queue.unbounded<Uint8Array, Cause.Done>()
   const writes = yield* Queue.unbounded<Uint8Array>()
   const exit = yield* Deferred.make<Spawner.ExitCode>()
@@ -962,7 +995,12 @@ const connectStdio = Effect.fnUntraced(function*(protocol: McpProtocol.ProtocolA
   const send = (message: unknown) => Queue.offer(output, new TextEncoder().encode(JSON.stringify(message) + "\n"))
 
   const building = yield* Layer.build(
-    McpClient.layerStdio({ ...clientInfo, command: ChildProcess.make("test-mcp-server"), protocol }).pipe(
+    McpClient.layerStdio({
+      ...clientInfo,
+      command: ChildProcess.make("test-mcp-server"),
+      protocol,
+      maxMessageBytes
+    }).pipe(
       Layer.provide(Layer.succeed(Spawner.ChildProcessSpawner, spawner))
     )
   ).pipe(Effect.forkChild)
