@@ -12,7 +12,8 @@ for (const entry of readdirSync(new URL("src/", root), { recursive: true, encodi
 
 // Both coordinator suites can inspect a local commit without changing
 // the checkout. No fetching or substitution in the runtime proofs.
-export const coordinatorSource = (revision = process.env.TLA_COORDINATOR_REVISION) => {
+export const coordinatorSource = () => {
+  const revision = process.env.TLA_COORDINATOR_REVISION
   if (!revision) return files.get("node_modules/effect/src/internal/effect.ts")!
   if (!/^[a-f0-9]{40}$/.test(revision)) throw new Error("Expected a full local commit hash")
   return execFileSync("git", ["show", revision + ":packages/effect/src/internal/effect.ts"], {

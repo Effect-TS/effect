@@ -11,11 +11,11 @@ nix develop -c pnpm --filter @effect/tla verify:all
 nix develop -c pnpm --filter @effect/tla test:proofs
 ```
 
-The inductive coordinator proof targets the pump implementation in [#12054](https://github.com/Effect-TS/effect/pull/12054). The older implementation on this branch fails both the positive path proofs and the bounded check and has no pump to translate. To run the suite against the fix without changing the checkout, fetch the commit once and select it explicitly. The [loader](test/proofs/sources.ts) reads only `packages/effect/src/internal/effect.ts` from the selected local revision for the selected coordinator. The historical violation proofs always read this file from the original commit. All other sources come from the checkout.
+The safety proof runs on the checkout by default and fails on the recursive coordinator. To check [#12054](https://github.com/Effect-TS/effect/pull/12054) without changing the checkout, fetch the commit and select it explicitly. The [loader](test/proofs/sources.ts) reads only `packages/effect/src/internal/effect.ts` from the selected local revision for coordinator tests. All other sources come from the checkout.
 
 ```sh
 nix develop -c git fetch origin refs/pull/12054/head
-nix develop -c env TLA_COORDINATOR_REVISION=06862cac729b5e806cddc38202205d40e1511243 pnpm --filter @effect/tla test:proofs
+nix develop -c env TLA_COORDINATOR_REVISION=2123402f75f8469b7dc7aa46132288bfce696a98 pnpm --filter @effect/tla test:proofs
 ```
 
 ## Local source
@@ -72,7 +72,7 @@ The local `prove({ ...spec, protocol })` option composes parameterless exported 
 
 ### Concurrent Effect.all
 
-The [test](test/coordinator.test.ts) uses a [restricted adapter](test/proofs/coordinator.ts) for the async portion of `iterateConcurrentImpl`. It checks the source structure and translates the loop guard, terminal checks, observer, cancellation, [record and step](test/proofs/record.ts), and drain branches. The adapter manually splits the loop into actions at `onItem` and `forkUnsafe`. At either call any number of live siblings may finish, or the parent may cancel. Inline exits, synchronous fork exits, and registration of a pending child are distinct outcomes. Any already settled prefix is outside the proof. Indices start at zero for the remaining suffix.
+The [test](test/coordinator.test.ts) uses a [restricted adapter](test/proofs/coordinator.ts) for the async portion of `iterateConcurrentImpl`. It checks the source structure and translates the loop guard, terminal checks, observer, cancellation, [record and step](test/proofs/record.ts), and drain branches. The adapter manually splits the loop into actions at `onItem` and `forkUnsafe`. At either call any number of live siblings may finish, or the parent may cancel. Inline exits, synchronous fork exits, and registration of a pending child are distinct outcomes. If a sibling fails during mapping, the proof folds a subsequent inline exit into the stop transition and abstracts its cause. Any already settled prefix is outside the proof. Indices start at zero for the remaining suffix.
 
 For any finite suffix and positive integer concurrency limit, the invariant tracks the following properties.
 
@@ -83,26 +83,25 @@ For any finite suffix and positive integer concurrency limit, the invariant trac
 
 The translation and contracts are trusted. A live set is represented by its size and membership of the symbolic worker. Forks produce fresh workers, observers report one exit per worker, and interrupting the live set is a single request whose acknowledgements may arrive separately. Cancellation and failure both stop admission. The proof abstracts the callback registration and resume protocol, cause contents, individual interrupt deliveries and cleanup internals. It excludes exceptions, input conversion, the eager prefix, result mode and record reconstruction. The bounded check below still exercises the concrete parent interpreter, live set, callback machinery, failure values and interrupt IDs.
 
-## Proving counterexamples on the original coordinator
+## Unbounded safety proof for concurrent Effect.all
 
-The [path evaluator](test/proofs/path.ts) follows the actual `iterateConcurrentImpl` and `forEachConcurrent` declarations. Each call gets a local environment. Closures retain references to the defining activation's cells, including `paused`. An observer can call back into the coordinator before a previous fork returns. Both revisions use the same evaluator, [schedules and external contract](test/proofs/counterexamples.ts).
+Run `test:coordinator` independently of the bounded checker. The [safety test](test/coordinator.test.ts) requires zero reachable violations on the selected source. There is no schedule, input length, concurrency limit, trace depth or expected failure list supplied to the prover.
 
-The bounded checker found the schedules. The evaluator uses a sample to select a path, specializes concrete control flow and records constraints for symbolic integer branches and array accesses. TLA-ts proves that the domain includes the original example, that all recorded conditions hold throughout the domain and that the observed events violate the named property on the original source. The selected source must satisfy the same property. An unproved obligation fails either test.
+1. The [source adapter](test/proofs/safety.ts) recognizes the recursive `go` and guarded `pump` implementations of `iterateConcurrentImpl`. It checks the actual `forEachConcurrent` binding, translates guards and callback branches, and supplies summaries of recognized operations. The two control flows share one set of admission, capacity, joining and failure predicates.
+2. TLA-ts generates `Init` and `Next` from the resulting TypeScript actions. A step can advance the loop, register a worker, return a synchronous success or failure from a fork, or deliver a live observer's exit. Observers can run inside a fork. In the recursive implementation a count tracks workers whose captured `paused` flag is set.
+3. The [Horn clause translator](test/proofs/horn.ts) parses that TLA+ and makes `Reach` contain every initial state and every successor of a reachable state. Z3 Spacer checks whether any reachable state violates each predicate over mathematical integers and booleans. The seed must be reachable. A positive answer produces the action names from the solver's derivation. Unknown answers fail the test. The solver receives no candidate invariant as an assumption.
+4. If the safety queries pass, TLA-ts separately checks initialization and preservation of a strengthening that relates the counters to the source cursor. The pump additionally has the progress and collection proof above.
 
-| Property | Schedule | Original | With #12054 | Domain |
-| --- | --- | --- | --- | --- |
-| `joins` | A waits, B succeeds inline, A fails during C's fork and C waits. | Parent returns failure with C pending. | Parent waits for C. | At least 3 inputs and 2 slots |
-| `result` | Same start, but C also fails before its fork returns. | Parent reports only A. | Parent reports both errors. | At least 3 inputs and 2 slots |
-| `stopsStarting` | A fails during B's fork, then B succeeds inline. | C starts. | C never starts. | 3 inputs and at least 2 slots |
-| `startsOnce` | A and B wait. A succeeds, then B succeeds during C's fork. | C starts twice. | C starts once. | 3 inputs and 2 slots |
+| Property        | Example derived by Spacer on this branch                                                               | With #12054 |
+| --------------- | ------------------------------------------------------------------------------------------------------ | ----------- |
+| `joins`         | A is registered. A fails while B is starting. The parent resumes with B outstanding.                   | Unreachable |
+| `result`        | A fails during B's fork. B then fails synchronously. The first resume reports only one failure.        | Unreachable |
+| `stopsStarting` | A fails during B's fork. B succeeds synchronously, clears the terminal state and allows another start. | Unreachable |
+| `startsOnce`    | A and B fill capacity. A succeeds. B succeeds during C's fork and the observer starts C again.         | Unreachable |
 
-These are proofs about specific execution paths. The evaluator and dependency contracts are trusted. Calls return normally, opaque children report at most one exit each, interruption cleanup is deferred and the parent accepts the first resume. The failure case uses distinct integer errors and assumes cause combination preserves both. The proof observes the end of the schedule. It does not establish eventual cleanup or quantify over arbitrary recursive call trees. The separate inductive proof covers arbitrary action sequences for the pump under its own assumptions.
+The duplicate start also violates the internal `singleFork` check. The abstraction records the second admission and stops there. A passing proof must show this cutoff is unreachable. Capacity holds through the cutoff. The proof does not reason about execution after two overlapping forks.
 
-To prove just the historical violations, use a checkout containing commit `1ba45a407123b9557a14e2407abd71e89212fdf0`.
-
-```sh
-nix develop -c pnpm --filter @effect/tla exec vitest run test/coordinator.test.ts -t 'original coordinator'
-```
+The restricted source translation and the translation to Horn clauses are trusted. The safety proof starts at the async loop with opaque inputs, an identity mapping, fresh workers, one exit per worker, deferred interrupt acknowledgements and first-resume semantics. It counts distinct typed failures and assumes cause combination preserves them. It excludes throwing calls, external cancellation, error identity, cleanup internals and liveness. The bounded suite exercises the concrete parent interpreter and callback machinery separately.
 
 ## Bounded fiber runtime checks
 

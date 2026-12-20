@@ -3,14 +3,14 @@ import { statements, unsupported } from "./interpreter.ts"
 import { recordExit } from "./record.ts"
 import { coordinatorSource } from "./sources.ts"
 
-const declaration = (scope: ts.Node, name: string) => {
+export const declaration = (scope: ts.Node, name: string) => {
   const found: Array<ts.Expression> = []
   const visit = (n: ts.Node) => {
     if (ts.isVariableDeclaration(n) && n.name.getText() === name && n.initializer) found.push(n.initializer)
     else ts.forEachChild(n, visit)
   }
   visit(scope)
-  if (found.length !== 1) throw new Error("Expected one " + name + " in the coordinator. See #12054.")
+  if (found.length !== 1) throw new Error("Expected one " + name + " in the coordinator.")
   return found[0]
 }
 
@@ -19,13 +19,13 @@ const block = (expr: ts.Expression) => {
   return expr.body
 }
 
-const callback = (node: ts.Node, callee: string) => {
+export const callback = (node: ts.Node, callee: string) => {
   const call = ts.isReturnStatement(node) || ts.isExpressionStatement(node) ? node.expression : undefined
   if (!call || !ts.isCallExpression(call) || call.expression.getText() !== callee) return unsupported(node)
   return block(call.arguments[0])
 }
 
-const check = (node: ts.Node, text: string) => {
+export const check = (node: ts.Node, text: string) => {
   if (node.getText().replace(/\s+/g, " ") !== text) return unsupported(node)
 }
 
@@ -52,9 +52,18 @@ const immediateExit = (node: ts.Statement, condition: string, exit: string) => {
 // Split the pump at calls that can run observers. A control location of
 // 0 denotes the loop header, 1 the onItem call, and 2 an outstanding fork.
 // Live-set cardinality suffices under fresh forks and one exit per child.
-export const coordinator = () => {
+export const coordinatorSourceNodes = () => {
   const file = ts.createSourceFile("internal/effect.ts", coordinatorSource(), ts.ScriptTarget.Latest, true)
   const iterator = block(declaration(file, "iterateConcurrentImpl"))
+  const binding = declaration(file, "forEachConcurrent")
+  if (
+    !iterator.statements.some((s) =>
+      ts.isVariableStatement(s) &&
+      s.declarationList.declarations.some((d) => d.name.getText() === "runConcurrent")
+    )
+  ) {
+    return { kind: "recursive" as const, go: block(declaration(iterator, "go")), binding }
+  }
   const run = block(declaration(iterator, "runConcurrent"))
   if (run.statements.length !== 2) return unsupported(run)
   check(run.statements[0], "const fibers = new Set<Fiber.Fiber<X, E>>()")
@@ -62,9 +71,11 @@ export const coordinator = () => {
   if (registration.statements.length !== 10) return unsupported(registration)
   check(registration.statements[2], "let terminal: Exit.Exit<void, E | E2> | undefined")
   const pump = block(declaration(registration, "pump"))
-  const [enter, attempt, leave, drain] = pump.statements
+  const guarded = pump.statements.length === 5
+  if (guarded) check(pump.statements[0], "if (pumping) return")
+  const [enter, attempt, leave, drain] = pump.statements.slice(guarded ? 1 : 0)
   if (
-    pump.statements.length !== 4 || !ts.isTryStatement(attempt) || attempt.finallyBlock ||
+    (!guarded && pump.statements.length !== 4) || !ts.isTryStatement(attempt) || attempt.finallyBlock ||
     attempt.tryBlock.statements.length !== 1
   ) return unsupported(pump)
   const loop = attempt.tryBlock.statements[0]
@@ -72,13 +83,18 @@ export const coordinator = () => {
   check(loop.expression, "index < end && fibers.size < concurrency")
   const parts = loop.statement.statements
   if (parts.length !== 11) return unsupported(loop)
-  const [stop, reserve, item, prepare, clear, recheck, immediate, fork, synchronous, add] = parts
+  const [stop, reserve, item, prepare, clear, first, second, fork, synchronous, add] = parts
   const guard = loop.expression.getText().replace("fibers.size", "live")
   const stopped = stopCondition(stop)
   check(reserve, "const i = index++")
   check(item, "const item = items[i]")
   check(prepare, "const eff = effect ?? onItem(state, item, i)")
   check(clear, "effect = undefined")
+  // A late inline exit after terminal only affects the cause. Project it
+  // into the stop transition in the admission and collection abstraction.
+  const [immediate, recheck] = ts.isIfStatement(first) && first.expression.getText() === "effectIsExit(eff)"
+    ? [first, second] :
+    [second, first]
   const abort = stopCondition(recheck)
   const cachedExit = immediateExit(immediate, "effectIsExit(eff)", "eff")
   check(fork, "const fiber = forkUnsafe(parent, eff, true, true, \"inherit\")")
@@ -92,6 +108,30 @@ export const coordinator = () => {
   check(declaration(registration, "pumping"), "false")
   check(declaration(registration, "interrupting"), "false")
 
+  const recordBlock = block(declaration(registration, "record"))
+  const record = recordExit(recordBlock, binding)
+  return {
+    kind: "pump" as const,
+    binding,
+    guarded,
+    observer,
+    guard,
+    stopped,
+    abort,
+    record,
+    enter,
+    leave,
+    drain,
+    cancel,
+    cachedExit,
+    forkExit,
+    registration
+  }
+}
+
+export type Coordinator = ReturnType<typeof coordinatorSourceNodes>
+export const coordinator = (nodes: Extract<Coordinator, { kind: "pump" }>) => {
+  const { observer, guard, stopped, abort, record, enter, leave, drain, cancel, cachedExit, forkExit } = nodes
   const lower = statements({
     condition(n) {
       switch (n.getText()) {
@@ -108,6 +148,7 @@ export const coordinator = () => {
     operation(n) {
       switch (n.getText()) {
         case "pump()":
+          if (nodes.guarded) return `if (!pumping) { ${enter.getText()} }`
           return `{ if (pumping) fault = true; ${enter.getText()} }`
         case "fibers.delete(fiber)":
           return "live--; if (watched) pending = false;"
@@ -123,6 +164,7 @@ export const coordinator = () => {
           return ";"
         case "fibers.forEach((fiber) => fiber.interruptUnsafe(parent.id, annotations))":
           return "if (sent) fault = true; sent = true;"
+        case "resume(terminal ?? exitVoid)":
         case "resume(terminal?._tag === \"Failure\" ? terminal : exitVoid)":
           return "if (finished) fault = true; finished = true;"
         default:
@@ -130,7 +172,6 @@ export const coordinator = () => {
       }
     }
   })
-  const record = recordExit(block(declaration(registration, "record")), declaration(file, "forEachConcurrent"))
   const finish = `${leave.getText()}; ${lower(drain)}`
   const choose = "if (started !== reserved || terminal) fault = true; started++;"
   const contract = (requires: string, ensures: string, ...modifies: Array<string>) => ({ requires, ensures, modifies })

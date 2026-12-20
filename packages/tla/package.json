@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "imports": { "#tla": "./vendor/src/index.ts" },
+  "imports": { "#tla": "./vendor/src/index.ts", "#tla/*": "./vendor/src/*.ts" },
   "scripts": {
     "test:proofs": "vitest run --passWithNoTests=false",
     "verify:all": "tsx test/proofs/verify.ts all",
@@ -17,6 +17,7 @@
     "effect": "workspace:^",
     "@typescript/typescript6": "6.0.2",
     "tsx": "4.23.15",
-    "vitest": "5.1.2"
+    "vitest": "5.1.2",
+    "z3-solver": "4.16.0"
   }
 }
