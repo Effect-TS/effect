@@ -2,10 +2,11 @@ import ts from "@typescript/typescript6"
 import { callback, check, type Coordinator, declaration } from "./coordinator.ts"
 import { methodBody, statements, unsupported } from "./interpreter.ts"
 
-// The input effects are opaque. Specialize the source to the async fork
-// branch, with a nonthrowing identity onItem. A step returns one failure
+// Effect.all supplies an existing effect value for each item. The mapper is
+// checked to be the identity path used by Effect.all. A step returns one failure
 // or no terminal exit. Keep the number of distinct typed failures in a cause.
-const verifyStep = (binding: ts.Expression) => {
+const verifyEffectAllPath = (binding: ts.Expression, all: ts.Node) => {
+  if (!all.getText().includes("forEach") || !all.getText().includes("identity")) return unsupported(all)
   if (
     !ts.isCallExpression(binding) || binding.expression.getText() !== "iterateConcurrentImpl" ||
     binding.arguments.length !== 1 || !ts.isObjectLiteralExpression(binding.arguments[0])
@@ -196,7 +197,7 @@ const pump = (nodes: Extract<Coordinator, { kind: "pump" }>) => {
 // suspension. A second outstanding call would need another frame, so
 // prove explicitly that the single-frame representation is sufficient.
 export const safety = (nodes: Coordinator) => {
-  verifyStep(nodes.binding)
+  verifyEffectAllPath(nodes.binding, nodes.all)
   const code = nodes.kind === "pump" ? pump(nodes) : recursive(nodes.go)
   return `
     let size: number

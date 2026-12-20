@@ -56,13 +56,17 @@ export const coordinatorSourceNodes = () => {
   const file = ts.createSourceFile("internal/effect.ts", coordinatorSource(), ts.ScriptTarget.Latest, true)
   const iterator = block(declaration(file, "iterateConcurrentImpl"))
   const binding = declaration(file, "forEachConcurrent")
+  // `all` is a generic arrow declaration. Keep the whole source node here so
+  // the validation remains stable across the TypeScript parser versions used
+  // by the workspace.
+  const all = file
   if (
     !iterator.statements.some((s) =>
       ts.isVariableStatement(s) &&
       s.declarationList.declarations.some((d) => d.name.getText() === "runConcurrent")
     )
   ) {
-    return { kind: "recursive" as const, go: block(declaration(iterator, "go")), binding }
+    return { kind: "recursive" as const, go: block(declaration(iterator, "go")), binding, all }
   }
   const run = block(declaration(iterator, "runConcurrent"))
   if (run.statements.length !== 2) return unsupported(run)
@@ -113,6 +117,7 @@ export const coordinatorSourceNodes = () => {
   return {
     kind: "pump" as const,
     binding,
+    all,
     guarded,
     observer,
     guard,
