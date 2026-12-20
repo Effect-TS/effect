@@ -56,4 +56,21 @@ describe("closure-preserving proof translation", () => {
       })
     ).toThrow(/calls itself/)
   })
+
+  it("rejects a recursive closure with a computed mutable capture", () => {
+    expect(() =>
+      compileProofSpec({
+        source: `
+          let value = 0
+          export function step() {
+            let offset = 1
+            offset = offset + 1
+            const count = (n: number): number => n === 0 ? offset : count(n - 1) + 1
+            value = count(3)
+          }
+        `,
+        fileName: "recursive-capture.ts"
+      })
+    ).toThrow(/computed local value/)
+  })
 })

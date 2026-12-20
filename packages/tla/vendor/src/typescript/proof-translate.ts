@@ -588,6 +588,14 @@ export const createTranslator = (module: ProofModule) => {
       return operator;
     }
     localCompiling.add(node);
+    for (const [symbol, value] of scope.environment.values) {
+      if (!value.isSimple && !variableSymbols.has(symbol)) {
+        throw new TlaTypeScriptError(
+          `tla-ts can't prove ${getFunctionName(node)}: its closure captures a computed local value`,
+          node,
+        );
+      }
+    }
     const values = new Map(scope.environment.values);
     for (const [symbol, parameter] of parameters) values.set(symbol, simple(parameter.name));
     const localScope = createScope(values, names, [], scope.localFunctions);
