@@ -38,6 +38,7 @@
  * @stability experimental
  * @since 4.2.0
  */
+import * as Context from "../Context.ts"
 import * as Effect from "../Effect.ts"
 import * as Fiber from "../Fiber.ts"
 import { dual } from "../Function.ts"
@@ -530,6 +531,45 @@ export const makeStream = <
     true,
     (node, args, changes, send) => Stream.runForEach(run(node, args, changes), send)
   )
+
+/**
+ * Waits for the host commit that follows the render being flushed.
+ *
+ * **When to use**
+ *
+ * Use when a `beforeCommit` mount prepares its node before the commit and
+ * then needs what the commit shows, such as measuring content in a popover.
+ *
+ * **Details**
+ *
+ * In a mount, the body resumes in the same task right after the host commit,
+ * alongside the mounts that start after it. Outside a flush or a mount, it
+ * succeeds at once.
+ *
+ * **Example** (Prepare before the commit and measure after it)
+ *
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Component, Mount } from "effect/ui"
+ *
+ * declare const measure: (node: HTMLElement) => void
+ *
+ * const Measure = Mount.make("Measure", { beforeCommit: true }, (node: HTMLElement) =>
+ *   Effect.gen(function*() {
+ *     node.style.setProperty("--offset", "0px")
+ *     yield* Mount.committed
+ *     measure(node)
+ *     return Component.noop
+ *   }))
+ * ```
+ *
+ * @stability experimental
+ * @category utils
+ * @since 4.2.2
+ */
+export const committed: Effect.Effect<void> = Effect.contextWith((context) =>
+  Effect.callback<void>((resume) => Context.get(context, mountRun.AfterCommit)(() => resume(Effect.void)))
+)
 
 const define = (
   name: string,

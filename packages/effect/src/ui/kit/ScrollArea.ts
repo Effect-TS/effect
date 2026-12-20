@@ -33,7 +33,8 @@
  * The mount writes these CSS custom properties directly to inline styles so
  * scrolling does not re-render:
  *
- * - `root`: `--scroll-area-corner-width`, `--scroll-area-corner-height`
+ * - `root`: `--scroll-area-corner-width`, `--scroll-area-corner-height`,
+ *   which its style starts at `0px`
  * - `viewport`: `--scroll-area-overflow-x-start`, `--scroll-area-overflow-x-end`,
  *   `--scroll-area-overflow-y-start`, `--scroll-area-overflow-y-end`
  * - `scrollbar`: `--scroll-area-thumb-height` (vertical) or
@@ -408,19 +409,11 @@ interface Track {
 
 const TrackScrollArea = Mount.makeStream(
   "TrackScrollArea",
+  // Starts before the host commit to register the overflow properties (see `onStart`).
   { args: TrackScrollAreaArgs, beforeCommit: true },
   (root: HTMLElement, initial, changes) =>
     Stream.callback<ScrollAreaMessage>((queue) =>
       Effect.gen(function*() {
-        // Registering properties and setting inherited defaults after a
-        // popover opens can force a second style pass over its contents.
-        registerOverflowVars(root.ownerDocument.defaultView)
-        root.style.setProperty(cornerWidthVar, "0px")
-        root.style.setProperty(cornerHeightVar, "0px")
-
-        // Wait for the host commit so the viewport is visible when we measure.
-        yield* Effect.callback<void>((resume) => queueMicrotask(() => resume(Effect.void)))
-
         let args: TrackScrollAreaArgs = initial
         const send = (message: ScrollAreaMessage) => Queue.offerUnsafe(queue, message)
         const find = (attr: string) => root.querySelector<HTMLElement>(attrSelector(attr, args.id))
@@ -833,9 +826,6 @@ const TrackScrollArea = Mount.makeStream(
         })
 
         measure()
-        // Deliver the first measurement before Dialog chooses a focus target
-        // on the next frame. A scheduled queue wakeup can miss that frame.
-        yield* Queue.flush(queue)
 
         const initialViewport = viewport as HTMLElement | null
         if (initialViewport !== null) {
@@ -877,11 +867,21 @@ const TrackScrollArea = Mount.makeStream(
         )
 
         yield* Stream.runForEach(changes, (next) =>
-          Effect.sync(() => {
-            args = next
-            measure()
-          })).pipe(Effect.forkScoped)
+          Effect.andThen(
+            Mount.committed,
+            Effect.sync(() => {
+              args = next
+              measure()
+            })
+          )).pipe(Effect.forkScoped)
       })
+    ).pipe(
+      // Registering after a commit that shows a popover restyles its contents a
+      // second time. Measure once the commit has shown the area.
+      Stream.onStart(Effect.andThen(
+        Effect.sync(() => registerOverflowVars(root.ownerDocument.defaultView)),
+        Mount.committed
+      ))
     )
 )
 
@@ -1051,7 +1051,7 @@ export const ScrollArea = Html.component({
             hasOverflowY: model.hasOverflowY,
             ...thresholdsOf(p.props.overflowEdgeThreshold)
           }))
-          .forward(ownStyle("position:relative"))),
+          .forward(ownStyle(`position:relative;${cornerWidthVar}:0px;${cornerHeightVar}:0px`))),
       viewport: p.part("div", (b) =>
         areaState(b)
           .attrs({
