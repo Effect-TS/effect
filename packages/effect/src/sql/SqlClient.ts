@@ -764,26 +764,23 @@ export const makeWithTransaction = <I, S>(options: {
                   return effect
                 }
               )
-            const connOption = Context.getOption(services, options.transactionService)
-            const conn: Effect.Effect<readonly [Scope.Closeable | undefined, S], SqlError> = connOption._tag === "Some"
+            const parent = Context.getOrUndefined(services, options.transactionService)
+            // Only a top-level transaction owns a connection scope.
+            const scope = parent === undefined ? Scope.makeUnsafe() : undefined
+            const conn: Effect.Effect<S, SqlError> = scope === undefined
               // Checked under the savepoint permit: the parent can end while we wait.
-              ? Effect.map(
-                Effect.suspend(() => activeTransactionConnection(connOption.value)),
-                (conn) => [undefined, conn] as const
+              ? Effect.suspend(() => activeTransactionConnection(parent!))
+              : Scope.provide(options.acquireConnection(restore), scope).pipe(
+                Effect.provideService(Tracer.ParentSpan, span),
+                Effect.map((conn) => {
+                  if (waitedClock !== undefined) recordConnectionWait(span, waitedClock)
+                  return conn
+                })
               )
-              : Effect.flatMap(Scope.make(), (scope) =>
-                Scope.provide(options.acquireConnection(restore), scope).pipe(
-                  Effect.provideService(Tracer.ParentSpan, span),
-                  Effect.map((conn) => {
-                    if (waitedClock !== undefined) recordConnectionWait(span, waitedClock)
-                    return [scope, conn] as const
-                  }),
-                  Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause)))
-                ))
-            const id = connOption._tag === "Some" ? connOption.value[1] + 1 : 0
+            const id = parent === undefined ? 0 : parent[1] + 1
             const buffer: AfterCommitBuffer = {
               callbacks: [],
-              parent: connOption._tag === "Some" ? afterCommitBuffers.get(connOption.value) : undefined,
+              parent: parent === undefined ? undefined : afterCommitBuffers.get(parent),
               open: true
             }
             let committed = false
@@ -793,9 +790,7 @@ export const makeWithTransaction = <I, S>(options: {
                 : control("SAVEPOINT", options.savepoint(conn, id))
             const transaction = Effect.flatMap(
               conn,
-              (
-                [scope, conn]
-              ) =>
+              (conn) =>
                 start(conn).pipe(
                   Effect.flatMap(() => {
                     const level = [conn, id] as const
@@ -859,14 +854,17 @@ export const makeWithTransaction = <I, S>(options: {
                       },
                       true
                     )
-                  }),
-                  scope
-                    ? (eff) => Effect.onExitPrimitive(eff, (exit) => Scope.close(scope, exit), true)
-                    : identity
+                  })
                 )
             )
+            // Closing the scope wraps acquiring the connection and building the
+            // transaction on it, so a failed acquisition or a defect thrown by
+            // `begin` still releases the connection.
+            const owned = scope === undefined
+              ? transaction
+              : Effect.onExitPrimitive(transaction, (exit) => Scope.close(scope, exit), true)
             // Runs once the connection is released, whether or not that succeeded.
-            const settled = Effect.onExitPrimitive(transaction, () => {
+            const settled = Effect.onExitPrimitive(owned, () => {
               if (!committed || buffer.callbacks.length === 0) {
                 return undefined
               }

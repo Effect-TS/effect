@@ -463,6 +463,21 @@ describe("SqlClient", () => {
       ])
     }))
 
+  it.effect("releases the connection when the driver's begin throws synchronously", () =>
+    Effect.gen(function*() {
+      const defect = new Error("begin threw")
+      const { calls, sql } = yield* makeClient({
+        begin: () => {
+          throw defect
+        }
+      })
+
+      const exit = yield* Effect.exit(sql.withTransaction(Effect.void))
+
+      assert.deepStrictEqual(exit, Exit.die(defect))
+      assert.deepStrictEqual(calls, ["release"])
+    }))
+
   it.effect("interrupts a nested transaction waiting for the savepoint, and rolls back the one holding it", () =>
     Effect.gen(function*() {
       const entered = yield* Deferred.make<void>()
