@@ -103,6 +103,7 @@ interface Scope {
   environment: Environment;
   names: Names;
   lets: Binding[];
+  localFunctions: Map<ts.Symbol, FunctionNode>;
 }
 
 type Tree =
@@ -397,10 +398,16 @@ export const createTranslator = (module: ProofModule) => {
 
   const createFunctionNames = () => createNames(new Set([...PROOF_NAMES, ...module.takenNames]));
 
-  const createScope = (values: Map<ts.Symbol, Value>, names: Names, lets: Binding[]): Scope => ({
+  const createScope = (
+    values: Map<ts.Symbol, Value>,
+    names: Names,
+    lets: Binding[],
+    localFunctions = new Map<ts.Symbol, FunctionNode>(),
+  ): Scope => ({
     environment: { values, returned: undefined },
     names,
     lets,
+    localFunctions,
   });
 
   const withEnvironment = (scope: Scope, environment: Environment): Scope => ({
@@ -408,6 +415,7 @@ export const createTranslator = (module: ProofModule) => {
     names: scope.names,
     lets: scope.lets,
     inLoop: scope.inLoop,
+    localFunctions: scope.localFunctions,
   });
 
   const bindValue = (symbol: ts.Symbol, value: Value, scope: Scope) => {
@@ -804,8 +812,10 @@ export const createTranslator = (module: ProofModule) => {
     );
   };
 
-  const getCalledFunction = (node: ts.CallExpression) => {
+  const getCalledFunction = (node: ts.CallExpression, scope?: Scope) => {
     const symbol = ts.isIdentifier(node.expression) ? getSymbol(node.expression) : undefined;
+    const local = symbol === undefined ? undefined : scope?.localFunctions.get(symbol);
+    if (local !== undefined) return local;
     const resolved = symbol !== undefined && (symbol.flags & ts.SymbolFlags.Alias) !== 0
       ? checker.getAliasedSymbol(symbol)
       : symbol;
@@ -823,8 +833,14 @@ export const createTranslator = (module: ProofModule) => {
     if (node.questionDotToken !== undefined) {
       throw new TlaTypeScriptError("tla-ts can't prove an optional call", node);
     }
-    const callee = getCalledFunction(node);
+    const callee = getCalledFunction(node, scope);
     if (callee === undefined) return translateMethodCall(node, scope);
+    if ("node" in callee === false) {
+      throw new TlaTypeScriptError(
+        `tla-ts can't prove a call of ${getFunctionName(callee)} inside an expression: local functions must be effect-free expressions`,
+        node,
+      );
+    }
     if (callee.isWriting) {
       throw new TlaTypeScriptError(
         `tla-ts can't prove a call of ${callee.name} inside an expression: it changes the state, so call it as a statement`,
@@ -1348,9 +1364,10 @@ export const createTranslator = (module: ProofModule) => {
     const last = node.arguments.at(-1);
     if (!last || !ts.isPostfixUnaryExpression(last) || !ts.isIdentifier(last.operand) ||
         node.questionDotToken) return;
-    const callee = getCalledFunction(node);
-    const body = callee?.node.body;
-    if (!callee || callee.isWriting || !body) return;
+    const callee = getCalledFunction(node, scope);
+    if (!callee || !('node' in callee) || callee.isWriting) return;
+    const body = callee.node.body;
+    if (!body) return;
     const result = ts.isBlock(body)
       ? body.statements.length === 1 && ts.isReturnStatement(body.statements[0])
         ? body.statements[0].expression
@@ -1387,6 +1404,10 @@ export const createTranslator = (module: ProofModule) => {
     const rest = (environment: Environment) =>
       runStatements(statements, index + 1, withEnvironment(scope, environment));
     if (ts.isEmptyStatement(statement)) return rest(scope.environment);
+    if (ts.isFunctionDeclaration(statement) && statement.name !== undefined && statement.body !== undefined) {
+      scope.localFunctions.set(getPresent(getSymbol(statement.name)), statement);
+      return rest(scope.environment);
+    }
     if (scope.inLoop && ts.isBreakOrContinueStatement(statement) && !statement.label) {
       const transfer = ts.isBreakStatement(statement) ? "break" : "continue";
       return leaf({ ...scope.environment, transfer }, true);
@@ -1428,6 +1449,13 @@ export const createTranslator = (module: ProofModule) => {
             `tla-ts can't prove ${declaration.name.text} without a value: give it one where it's declared`,
             declaration,
           );
+        }
+        if (
+          ts.isIdentifier(declaration.name) &&
+          (ts.isArrowFunction(declaration.initializer) || ts.isFunctionExpression(declaration.initializer))
+        ) {
+          scope.localFunctions.set(getPresent(getSymbol(declaration.name)), declaration.initializer);
+          continue;
         }
         const initialized = translateInitializer(
           declaration.initializer,
@@ -1548,27 +1576,29 @@ export const createTranslator = (module: ProofModule) => {
 
   const inlineCall = (
     node: ts.CallExpression,
-    callee: ProofFunction,
+    callee: ProofFunction | FunctionNode,
     scope: Scope,
     rest: (environment: Environment) => Tree,
   ): Tree => {
-    if (inlining.includes(callee.node)) {
-      throw new TlaTypeScriptError(`tla-ts can't prove ${callee.name}: it calls itself`, node);
+    const calleeNode = "node" in callee ? callee.node : callee;
+    const calleeName = "name" in callee && typeof callee.name === "string" ? callee.name : getFunctionName(calleeNode);
+    if (inlining.includes(calleeNode)) {
+      throw new TlaTypeScriptError(`tla-ts can't prove ${calleeName}: it calls itself`, node);
     }
-    const body = callee.node.body;
+    const body = calleeNode.body;
     if (body === undefined || !ts.isBlock(body)) {
       throw new TlaTypeScriptError(
-        `tla-ts can't prove ${callee.name}: a function that changes the state needs a block body`,
-        callee.node,
+        `tla-ts can't prove ${calleeName}: a function that changes the state needs a block body`,
+        calleeNode,
       );
     }
     const args = translateArguments(node.arguments, scope);
     const bound = new Map(scope.environment.values);
-    for (const [index, symbol] of getParameterSymbols(callee.node).entries()) {
+    for (const [index, symbol] of getParameterSymbols(calleeNode).entries()) {
       bound.set(symbol, args[index]);
     }
-    inlining.push(callee.node);
-    const tree = runStatements(body.statements, 0, createScope(bound, scope.names, scope.lets));
+    inlining.push(calleeNode);
+    const tree = runStatements(body.statements, 0, createScope(bound, scope.names, scope.lets, scope.localFunctions));
     inlining.pop();
     const resume = (environment: Environment) =>
       rest({ values: environment.values, returned: scope.environment.returned });
@@ -1641,8 +1671,10 @@ export const createTranslator = (module: ProofModule) => {
       );
     }
     if (ts.isCallExpression(node)) {
-      const callee = getCalledFunction(node);
-      if (callee?.isWriting === true) return inlineCall(node, callee, scope, rest);
+      const callee = getCalledFunction(node, scope);
+      if (callee !== undefined && ("node" in callee ? callee.isWriting : true)) {
+        return inlineCall(node, callee, scope, rest);
+      }
       if (callee !== undefined) {
         throw new TlaTypeScriptError(
           `tla-ts can't prove a call of ${callee.name} as a statement: it changes nothing`,
