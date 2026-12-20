@@ -183,7 +183,12 @@ describe("Client", { concurrent: false }, () => {
         sql.withTransaction
       )
       yield* drop
+    }))
 
+  // Deno's node:sqlite ends iteration instead of throwing on a row error.
+  it.effect.skipIf("Deno" in globalThis)("maps stream row errors to SqlError", () =>
+    Effect.gen(function*() {
+      const sql = yield* SqliteClient.make({ filename: ":memory:" }).pipe(Effect.provide(Reactivity.layer))
       const error = yield* sql`SELECT json(v) FROM (SELECT '1' AS v UNION ALL SELECT '{')`.stream.pipe(
         Stream.runCollect,
         Effect.flip
