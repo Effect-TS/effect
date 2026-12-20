@@ -794,6 +794,17 @@ describe("McpClient", () => {
         assert.deepStrictEqual((yield* Fiber.join(second)).content, [{ type: "text", text: "second" }])
       }))
 
+    // Each chunk fits the limit, but the unfinished message they form does not.
+    it.effect("should fail when a fragmented stdio message exceeds maxMessageBytes", () =>
+      Effect.gen(function*() {
+        const server = yield* connectStdio(McpProtocol.v2025_11_25, { maxMessageBytes: 1024 })
+        const call = yield* server.client.callTool({ tool: slowTool }).pipe(Effect.flip, Effect.forkChild)
+        yield* server.receive
+        yield* server.write("{" + " ".repeat(600))
+        yield* server.write(" ".repeat(600))
+        assert.strictEqual((yield* Fiber.join(call)).reason._tag, "LimitError")
+      }))
+
     // Handshake and discovery are bounded by default; server work is bounded only on request.
     it.effect("should apply the default deadline to discovery", () =>
       Effect.gen(function*() {
@@ -956,7 +967,10 @@ const scriptedHttp = Effect.fnUntraced(function*(
 })
 
 // Connects through `layerStdio` to a controlled process that speaks newline-delimited JSON-RPC.
-const connectStdio = Effect.fnUntraced(function*(protocol: McpProtocol.ProtocolAdapter<McpClient.ProtocolVersion>) {
+const connectStdio = Effect.fnUntraced(function*(
+  protocol: McpProtocol.ProtocolAdapter<McpClient.ProtocolVersion>,
+  options?: { readonly maxMessageBytes?: number }
+) {
   const output = yield* Queue.unbounded<Uint8Array, Cause.Done>()
   const writes = yield* Queue.unbounded<Uint8Array>()
   const exit = yield* Deferred.make<Spawner.ExitCode>()
@@ -985,7 +999,7 @@ const connectStdio = Effect.fnUntraced(function*(protocol: McpProtocol.ProtocolA
   const send = (message: unknown) => write(JSON.stringify(message) + "\n")
 
   const building = yield* Layer.build(
-    McpClient.layerStdio({ ...clientInfo, command: ChildProcess.make("test-mcp-server"), protocol }).pipe(
+    McpClient.layerStdio({ ...clientInfo, ...options, command: ChildProcess.make("test-mcp-server"), protocol }).pipe(
       Layer.provide(Layer.succeed(Spawner.ChildProcessSpawner, spawner))
     )
   ).pipe(Effect.forkChild)
