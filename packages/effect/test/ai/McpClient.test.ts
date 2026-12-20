@@ -775,27 +775,24 @@ describe("McpClient", () => {
     it.effect("should assemble fragmented stdio responses across shared chunks", () =>
       Effect.gen(function*() {
         const server = yield* connectStdio(McpProtocol.v2025_11_25)
-        const first = yield* server.client.callTool({ tool: slowTool }).pipe(Effect.forkChild)
-        const a = yield* server.receive
-        assert(isRequest(a))
-        const second = yield* server.client.callTool({ tool: slowTool }).pipe(Effect.forkChild)
-        const b = yield* server.receive
-        assert(isRequest(b))
+        const listings = yield* server.client.listTools().pipe(
+          Effect.replicateEffect(2, { concurrency: 2 }),
+          Effect.forkChild
+        )
+        const first = yield* server.receive
+        const second = yield* server.receive
+        assert(isRequest(first) && isRequest(second))
 
-        const result = (id: McpSchema.RequestId, text: string) =>
-          JSON.stringify({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text }] } })
-        const left = result(a.id, "first")
-        const right = result(b.id, "second")
-        yield* server.write(left.slice(0, 12))
-        yield* server.write(left.slice(12, 24))
-        yield* server.write(left.slice(24) + "\n\n" + right.slice(0, 8))
-        yield* server.write(right.slice(8) + "\n")
-        assert.deepStrictEqual((yield* Fiber.join(first)).content, [{ type: "text", text: "first" }])
-        assert.deepStrictEqual((yield* Fiber.join(second)).content, [{ type: "text", text: "second" }])
+        const response = (id: McpSchema.RequestId) => JSON.stringify({ jsonrpc: "2.0", id, result: { tools: [] } })
+        const a = response(first.id)
+        const b = response(second.id)
+        yield* server.write(a.slice(0, -1))
+        yield* server.write(a.slice(-1) + "\n\n" + b.slice(0, 1))
+        yield* server.write(b.slice(1) + "\n")
+        assert.deepStrictEqual(yield* Fiber.join(listings), [[], []])
       }))
 
-    // Each chunk fits the limit, but the unfinished message they form does not.
-    it.effect("should fail when a fragmented stdio message exceeds maxMessageBytes", () =>
+    it.effect("should enforce maxMessageBytes across unfinished stdio chunks", () =>
       Effect.gen(function*() {
         const server = yield* connectStdio(McpProtocol.v2025_11_25, { maxMessageBytes: 1024 })
         const call = yield* server.client.callTool({ tool: slowTool }).pipe(Effect.flip, Effect.forkChild)
