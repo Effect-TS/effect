@@ -19,8 +19,9 @@ export const methodBody = (members: ReadonlyArray<ts.Node>, name: string, parame
   const m = methods[0]
   if (
     methods.length !== 1 || !m.body || m.asteriskToken || m.modifiers?.length ||
-    m.parameters.map((p) => p.name.getText()).join() !== parameters ||
-    m.parameters.some((p) => p.initializer || p.dotDotDotToken)
+    m.parameters.map((p) => p.name.getText() + (p.initializer ? "=" + p.initializer.getText() : "")).join() !==
+      parameters ||
+    m.parameters.some((p) => p.dotDotDotToken)
   ) throw new Error("Expected method " + name)
   return m.body
 }
@@ -35,7 +36,7 @@ export const fiberMethod = (name: string, parameters: string) => {
 // Control flow comes from the source. The caller defines the meaning of
 // primitive operations, including any effects of evaluating a condition.
 export const statements = (bind: {
-  readonly beforeCondition?: string | undefined
+  readonly beforeCondition?: (node: ts.Expression) => string
   readonly condition: (node: ts.Expression) => string
   readonly operation: (node: ts.Statement) => string
 }) => {
@@ -44,7 +45,7 @@ export const statements = (bind: {
     if (ts.isBlock(node)) return "{\n" + node.statements.map(lower).join("\n") + "\n}"
     if (ts.isIfStatement(node)) {
       const otherwise = node.elseStatement ? " else { " + lower(node.elseStatement) + " }" : ""
-      return `{ ${bind.beforeCondition ?? ""} if (${bind.condition(node.expression)}) { ${
+      return `{ ${bind.beforeCondition?.(node.expression) ?? ""} if (${bind.condition(node.expression)}) { ${
         lower(node.thenStatement)
       } }${otherwise} }`
     }

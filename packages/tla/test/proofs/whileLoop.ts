@@ -44,7 +44,7 @@ export const whileDriver = (callbacks: {
         }
         return unsupported(node)
       },
-      beforeCondition: callbacks.observeGuard
+      beforeCondition: () => callbacks.observeGuard ?? ""
     })
     return lower(body)
   }

@@ -3,9 +3,12 @@ import ts from "@typescript/typescript6"
 import { expect, it } from "vitest"
 import { failureProof } from "./proofs/failure.ts"
 import { lookupProof } from "./proofs/getCont.ts"
+import { inlineProof } from "./proofs/inline.ts"
 import { sourceFile } from "./proofs/interpreter.ts"
+import { runLoopProof } from "./proofs/runLoop.ts"
 import { successes, successProof } from "./proofs/success.ts"
 import { whileDriver } from "./proofs/whileLoop.ts"
+import { yieldProof } from "./proofs/yieldNow.ts"
 
 // Keep production loop syntax intact. Fail if the named declaration no
 // longer contains exactly one loop of the requested kind.
@@ -242,5 +245,21 @@ it(
   { timeout: 120_000 },
   async () => {
     await verifyLoop(failureProof())
+  }
+)
+
+it("FiberImpl.runLoop resumes saved instructions before testing the budget again", { timeout: 120_000 }, async () => {
+  await verifyLoop(runLoopProof())
+})
+
+it("FiberImpl.yieldNow suppresses stale scheduled tasks after the first resumption", { timeout: 120_000 }, async () => {
+  await verifyLoop(yieldProof())
+})
+
+it(
+  "succeedWith bounds inline recursion and preserves values across map continuations",
+  { timeout: 120_000 },
+  async () => {
+    await verifyLoop(inlineProof())
   }
 )
