@@ -178,6 +178,19 @@ describe("Atom", { concurrent: false }, () => {
     expect(builds).toEqual(2)
   })
 
+  it("withEquality retries a derived atom on the next read when equality throws", () => {
+    const source = Atom.make(0)
+    const derived = Atom.withEquality(Atom.make((get) => get(source)), () => {
+      throw new Error("equality failed")
+    })
+    const r = AtomRegistry.make()
+
+    assert.strictEqual(r.get(derived), 0)
+    r.set(source, 1)
+    assert.throws(() => r.get(derived), /equality failed/)
+    assert.throws(() => r.get(derived), /equality failed/)
+  })
+
   it("searchParam with schema reads initial query value", () => {
     const previousWindow = (globalThis as any).window
     const r = AtomRegistry.make()

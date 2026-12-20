@@ -904,12 +904,23 @@ class NodeImpl<A> {
   }
 
   setValue(value: A): void {
+    const initialized = (this.state & NodeFlags.initialized) !== 0
+    let equal = false
+    if (initialized) {
+      try {
+        equal = this.atom.equals(this._value, value)
+      } catch (error) {
+        // nothing is committed: a node waiting for this value fails like a
+        // throwing read, so the next read retries
+        if ((this.state & NodeFlags.waitingForValue) !== 0) this.fail()
+        throw error
+      }
+    }
     // dependents that failed along with this node get another try
     const recovered = this.failed
     this.failed = false
-    const initialized = (this.state & NodeFlags.initialized) !== 0
     this.state = NodeState.valid
-    if (initialized && this.atom.equals(this._value, value)) {
+    if (equal) {
       if (recovered) this.invalidateChildren()
       return
     }

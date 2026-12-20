@@ -1622,6 +1622,10 @@ export const setLazy: {
  * notifications. Providing an equality function lets the atom skip updates
  * when the new value is equal to the current one.
  *
+ * If the equality function throws, the new value is not stored. A rebuild
+ * fails like a throwing read, so the next read retries it, and a write is
+ * rejected.
+ *
  * **Example** (Comparing values structurally)
  *
  * ```ts import.meta.vitest
