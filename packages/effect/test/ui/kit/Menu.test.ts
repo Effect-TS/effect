@@ -722,7 +722,7 @@ describe("Menu", () => {
       )
     }))
 
-  it.effect("autoHighlight always highlights the first item on open, reconciles after parent filtering, and keeps visible user choices", () =>
+  it.effect("autoHighlight always highlights the first item on open, reconciles after parent filtering, and keeps only visible user choices", () =>
     Effect.gen(function*() {
       const api = { value: "api", label: "API" }
       const docs = { value: "docs", label: "Docs" }
@@ -766,6 +766,12 @@ describe("Menu", () => {
 
       scene.props({ ...props, items: [] }).emitted(highlighted(null, "none"))
       assert.isUndefined(scene.get(input).attrs?.["aria-activedescendant"])
+
+      const { autoHighlight: _, ...manual } = props
+      scene.props({ ...manual, items: [api, docs, web] })
+      scene.fire(input, "keydown", key("ArrowDown")).emitted(highlighted("api", "keyboard"))
+      scene.fire(input, "keydown", key("ArrowDown")).emitted(highlighted("docs", "keyboard"))
+      scene.props({ ...manual, items: [api, web] }).emitted(highlighted(null, "none"))
     }))
 
   it.effect("with a query, an input filters the items, empty and clear show only when they apply, and menuFilter respects options", () =>

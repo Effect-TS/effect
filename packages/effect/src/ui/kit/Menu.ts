@@ -2687,10 +2687,7 @@ export const Menu = Html.component({
     barCurrent: null,
     provided: null
   }),
-  onPropsChange: (props) =>
-    props.open && filteringOf(props) && props.autoHighlight
-      ? MenuMessage.ChangedFilter()
-      : undefined,
+  onPropsChange: (props) => props.open && filteringOf(props) ? MenuMessage.ChangedFilter() : undefined,
   update: {
     PressedTrigger: ($, { key, pointerType, triggerId }) => pressTrigger($, methodOf(pointerType), key, triggerId),
     ReleasedTrigger: ($) => $.evolve({ pressing: false }),
