@@ -1,13 +1,16 @@
 import { compile, prove } from "#tla"
 import ts from "@typescript/typescript6"
 import { expect, it } from "vitest"
-import { files } from "./proofs/sources.ts"
+import { failureProof } from "./proofs/failure.ts"
+import { lookupProof } from "./proofs/getCont.ts"
+import { sourceFile } from "./proofs/interpreter.ts"
+import { successes, successProof } from "./proofs/success.ts"
 import { whileDriver } from "./proofs/whileLoop.ts"
 
 // Keep production loop syntax intact. Fail if the named declaration no
 // longer contains exactly one loop of the requested kind.
 const select = (path: string, name: string, matches: (node: ts.Node) => boolean) => {
-  const source = ts.createSourceFile(path, files.get("node_modules/effect/src/" + path)!, ts.ScriptTarget.Latest, true)
+  const source = sourceFile(path)
   const loops: Array<ts.Node> = []
   const visit = (node: ts.Node) => {
     if (matches(node)) loops.push(node)
@@ -156,7 +159,7 @@ it(
     export function valid(): boolean {
       return !dispatchError && ordered && steps >= 0 && calls <= results.length &&
         calls === steps + frames && checks === (ended ? calls + 1 : calls) &&
-        (frames === 0 || (frames === 1 && value === results[steps])) &&
+        (frames === 0 || (frames === 1 && payload === results[steps])) &&
         (!ended || (frames === 0 && calls === results.length))
     }
     function remaining() { return results.length - calls }
@@ -211,7 +214,7 @@ it("forEachSequential collects successful array results in order", { timeout: 12
   }
     export function valid(): boolean {
       return !dispatchError && index >= 0 && index <= length && length === items.length &&
-        (frames === 0 || (frames === 1 && index > 0 && value === items[index-1])) &&
+        (frames === 0 || (frames === 1 && index > 0 && payload === items[index-1])) &&
         (!ended || (frames === 0 && index === length)) &&
         out.length + frames === index && out.every((value, j) => value === items[j])
     }
@@ -219,3 +222,25 @@ it("forEachSequential collects successful array results in order", { timeout: 12
     function post() { return frames === 0 && out.length === items.length }
   `)
 })
+
+it(
+  "FiberImpl.getCont selects the nearest handler and invokes each visited hook once",
+  { timeout: 120_000 },
+  async () => {
+    await verifyLoop(lookupProof())
+  }
+)
+
+for (const kind of Object.keys(successes) as Array<keyof typeof successes>) {
+  it(kind + " delivers one value per matching frame and yields at exhaustion", { timeout: 120_000 }, async () => {
+    await verifyLoop(successProof(kind))
+  })
+}
+
+it(
+  "Failure skips interruptible handlers and filters typed errors only after skipping recovery",
+  { timeout: 120_000 },
+  async () => {
+    await verifyLoop(failureProof())
+  }
+)

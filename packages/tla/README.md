@@ -16,7 +16,7 @@ nix develop -c pnpm --filter @effect/tla test:proofs
 
 ## Inductive loop proofs
 
-[The loop tests](test/loops.test.ts) parse the checkout and embed selected loops or callback bodies verbatim into a small verification harness. TLA-ts translates the harness to logical obligations. The tests require the decrease and exit obligations, no omitted or missing proofs, and a proved or trivial verdict for every obligation.
+[The loop tests](test/loops.test.ts) parse the checkout. Some embed loops or callback bodies verbatim. Others use a [restricted adapter](test/proofs/interpreter.ts) to translate method control flow and bind operations on the fiber to contracts. These bindings are trusted. The adapter rejects unrecognized statements on the translated paths. TLA-ts translates the harness to logical obligations. The tests require the decrease and exit obligations, no omitted or missing proofs, and a proved or trivial verdict for every obligation.
 
 - The `Array.dropWhile` loop scans an arbitrary finite sequence of boolean predicate outcomes. The index stays within bounds, every skipped position is true, and the loop stops at the first false position or the end. This assumes a total, pure predicate and a stable input. It does not verify the iterable conversion or final slice.
 - The `prettyLoggerTty` message loop scans an arbitrary finite sequence of integer messages starting at zero. The verification models redaction as identity and logging as a synchronous nonthrowing observer. It checks call order, values and count. It does not cover preparing the first line, an initial offset of one or console behavior.
@@ -29,7 +29,15 @@ nix develop -c pnpm --filter @effect/tla test:proofs
 
 [The adapter](test/proofs/whileLoop.ts) reads the `[evaluate]` and `[contA]` methods from the checkout. It translates their branches and returns and counts pushes of the primitive onto the fiber stack. Unsupported statements fail translation. The standalone proof records callback order and checks payloads independently of the array proof.
 
-The trusted part is the adapter and the surrounding interpreter protocol. Entry invokes `[evaluate]`. A returned body succeeds with its designated payload, the interpreter pops one frame and invokes `[contA]` with that value. Returning `exitVoid` ends dispatch. The adapter checks for missing returns and requires exactly one frame at body return. These proofs exclude interference, interruption, failure, nonterminating bodies and changes to the surrounding stack. They do not establish that the fiber interpreter implements the assumed dispatch rules.
+Entry invokes `[evaluate]`. Each body is assumed to produce a successful integer payload. The proof translates the [Success evaluator](test/proofs/success.ts), applying the matching-frame case of the lookup contract at `getCont(contA)` and inlining the selected `[contA]` method. Returning `exitVoid` ends this proof. It checks for missing returns and requires exactly one frame at body return. It excludes interference, interruption, failure, nonterminating bodies and changes to the surrounding stack.
+
+### Continuation and exit proofs
+
+- [Lookup](test/proofs/getCont.ts) translates `FiberImpl.getCont` for an arbitrary finite stack, relative to either requested channel. Stack length decreases on every continuing iteration. A deferred interrupt clears the flag and returns before any pop. Otherwise the nearest applicable frame wins, with an unconditional override taking priority over a direct match. Exhaustion returns no continuation. A symbolic index records hook calls at any chosen position, proving one call at each visited hook and none elsewhere. The proof models pop by moving a cursor over a dense array. Hooks return normally, leave the remaining stack intact and have writable override functions. The manual argument below covers an additional case where a selected hook pushes restoration frames.
+- [Success dispatch](test/proofs/success.ts) translates the evaluators for `Success`, `Sync` and `WithFiberSucceed`. Each test supplies an arbitrary number of matching frames. Each handler returns the same kind of instruction with the same integer payload. The proof checks the delivered value, one callback per evaluation for the callback primitives, one dispatch per frame and a final call to `yieldWith`. Lookup uses the matching-frame contract without interrupts. It assumes total callbacks and stops at the yield request.
+- [Failure dispatch](test/proofs/failure.ts) translates `Failure` with a finite sequence of lookup responses. Each response supplies handler identity status and interruptibility after hooks. Exhaustion can also change the mask. The proof checks that an interrupt skips only the interruptible prefix, requests filtering of typed failures exactly when an identified handler was skipped, requests interrupt combination on entry to that branch, and selects continuation or yield with the correct exit reuse decision. It records requests to cause helpers and assumes their semantics. It does not prove the cause contents or that arbitrary hooks eventually stop producing handlers.
+
+### Loop contracts
 
 The fork adds an opt-in `loops` option to `prove`. The keys name exported actions and the values name pure zero-argument functions in the harness.
 
@@ -83,7 +91,7 @@ The following mapping identifies the paths targeted in [core.ts](../effect/src/i
 
 ### Why continuation lookup works for deeper stacks
 
-This is a manual argument about `FiberImpl.getCont` in [internal/effect.ts](../effect/src/internal/effect.ts). The protocol driver checks finite instances. TLA-ts does not verify the induction below.
+This is a manual argument about `FiberImpl.getCont` in [internal/effect.ts](../effect/src/internal/effect.ts). The protocol driver checks finite instances. The lookup proof above verifies the case where hooks leave the remaining stack intact.
 
 **Claim.** For either success or failure, a deferred interrupt at entry takes priority and consumes no stack frame. Otherwise lookup visits frames from the top until the first unconditional override or matching handler, giving the override priority within a frame. Each visited frame is removed exactly once. If no handler applies, lookup returns `undefined`.
 
