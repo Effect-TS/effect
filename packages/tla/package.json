@@ -3,9 +3,15 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "imports": { "#tla": "./vendor/src/index.ts" },
+  "imports": {
+    "#tla": "./vendor/src/index.ts",
+    "#tla/proof": "./vendor/src/typescript/proof.ts",
+    "#tla/induction": "./vendor/src/typescript/induction.ts",
+    "#tla/symbolic": "./vendor/src/typescript/symbolic.ts"
+  },
   "scripts": {
     "test:proofs": "vitest run --passWithNoTests=false",
+    "prove:all": "tsx test/proofs/all.induction.ts",
     "verify:all": "tsx test/proofs/verify.ts all",
     "test:runtime": "vitest run --passWithNoTests=false -t runtime",
     "test:loops": "vitest run test/loops.test.ts",

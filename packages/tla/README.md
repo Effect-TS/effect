@@ -6,9 +6,16 @@ This private workspace runs manual theorem proofs and bounded model checks again
 nix develop -c pnpm --filter @effect/tla test:loops
 nix develop -c pnpm --filter @effect/tla test:runtime
 nix develop -c pnpm --filter @effect/tla exec tsx test/proofs/verify.ts stack
+nix develop -c pnpm --filter @effect/tla prove:all
 nix develop -c pnpm --filter @effect/tla verify:all
 nix develop -c pnpm --filter @effect/tla test:proofs
 ```
+
+## Effect.all source proof
+
+`prove:all` follows the public export through the checkout's actual loop bodies and closures. It uses induction on arbitrary finite inputs and worker counts under an explicit fiber contract. See [the proof, domain and trusted assumptions](HANDOFF.md) for details and instructions to generate the TLA+ files. The final command also runs the historical and mutation regressions.
+
+`verify:all` separately explores finite schedules with a concrete parent interpreter. Its scope is described [below](#bounded-effectall-under-an-assumed-child-fiber-contract).
 
 ## Local source
 
@@ -134,7 +141,7 @@ The checker tests these properties after every action.
 
 This driver covers one interruptible callback with successful cancellation cleanup. It assumes that the environment chooses when to release cleanup. It makes no eventual-delivery guarantee.
 
-## Effect.all under an assumed child fiber contract
+## Bounded Effect.all under an assumed child fiber contract
 
 ### What runs
 

@@ -1,5 +1,5 @@
+import { compileProofSpec } from "#tla/proof"
 import { describe, expect, it } from "vitest"
-import { compileProofSpec } from "../vendor/src/typescript/proof.ts"
 
 describe("closure-preserving proof translation", () => {
   it("inlines a nested mutating closure with its captured state", () => {

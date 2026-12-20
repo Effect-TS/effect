@@ -1,0 +1,66 @@
+import { add, induct, Term } from "#tla/induction"
+import { Evaluator, Sources } from "#tla/symbolic"
+import { expect, it } from "vitest"
+
+it("checks both sides of a symbolic guard over unbounded integers", () => {
+  const x = new Term("x")
+  const y = new Term("y")
+  const paths = induct((p) => {
+    p.assume(0, x)
+    p.assume(0, y)
+    if (p.le(x, y)) p.prove("monotone", add(x, 1), add(y, 1))
+    else p.prove("discrete", add(y, 1), x)
+  })
+  expect(paths).toHaveLength(2)
+  expect(() =>
+    induct((p) => {
+      p.assume(1_000_000_000, x)
+      p.prove("finite bound", x, 1_000_000_000)
+    })
+  ).toThrow(/Unproved finite bound/)
+})
+
+it("keeps recursively invoked callbacks attached to the original cell", () => {
+  const sources = new Sources(
+    new Map([[
+      "root.ts",
+      `
+    export const counters = () => {
+      let total = 0
+      const update = (repeat: boolean) => {
+        total++
+        if (repeat) update(false)
+        return total
+      }
+      return update
+    }
+  `
+    ]])
+  )
+  const [path] = induct((path) => {
+    const vm = new Evaluator(sources, {
+      path,
+      globals: {},
+      runtime: new Map(),
+      loop() {
+        throw new Error("unexpected loop")
+      },
+      read(obj, k) {
+        return obj[k]
+      },
+      write(obj, k, v) {
+        obj[k] = v
+      }
+    })
+    const make = vm.exported("root.ts", "counters")
+    const first = make()
+    const second = make()
+    path.check("independent activations", first(true) === 2 && second(false) === 1 && first(false) === 3)
+  })
+  const writes = path.operations.filter((op) => op.startsWith("<<\"store\""))
+  expect(writes).toHaveLength(4)
+  const cells = writes.map((op) => op.split(", ")[1])
+  expect(cells[0]).toBe(cells[1])
+  expect(cells[0]).not.toBe(cells[2])
+  expect(cells[0]).toBe(cells[3])
+})
