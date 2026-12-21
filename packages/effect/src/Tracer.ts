@@ -595,7 +595,7 @@ export type ignoreError = "~effect/Tracer/ignoreError"
  * import { Data, Effect, Tracer } from "effect"
  *
  * class EmailAddressIsAlreadyUsed extends Data.TaggedError("EmailAddressIsAlreadyUsed") {
- *   readonly [Tracer.ignoreError] = true
+ *   override readonly [Tracer.ignoreError] = true
  * }
  *
  * const changeEmailAddress = Effect.fn("Accounts.changeEmailAddress")(function*() {
