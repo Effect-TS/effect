@@ -6999,7 +6999,7 @@ describe("Runtime", () => {
       }
     }))
 
-  it.effect("Renderer.hydrate whose owner a setup callback closes mounts nothing, and cleans up in order", () =>
+  it.effect("Renderer.hydrate cleans up in order when a setup callback closes its Scope", () =>
     Effect.gen(function*() {
       const host = TestHost.makeHost()
       for (const site of ["Problems", "init", "view", "Layer"] as const) {
@@ -7135,10 +7135,12 @@ describe("Runtime", () => {
         assert.strictEqual(root.model(), 41)
         assert.strictEqual(Locator.textOf(container), "-41+")
 
+        const button = Locator.get(container, Locator.text("+", { exact: true }))
+        assert.throws(() => Locator.fire(button, "click"), /nothing handles/)
         yield* Deferred.succeed(ready, undefined)
         yield* TestHost.settle
         yield* root.adopted
-        Locator.fire(Locator.get(container, Locator.text("+", { exact: true })), "click")
+        Locator.fire(button, "click")
         yield* TestHost.settle
         assert.strictEqual(Locator.textOf(container), "-42+")
       }))
