@@ -502,12 +502,9 @@ export type Content<Msg, R = never> =
   | Node<Msg, R>
   | BuilderRef<Msg, R>
 
-declare const BuilderMsg: unique symbol
-declare const BuilderR: unique symbol
-
 declare abstract class BuilderBrand<out Msg, out R> {
-  protected readonly [BuilderMsg]: Msg
-  protected readonly [BuilderR]: R
+  protected readonly "~effect/ui/View/BuilderMsg": Msg
+  protected readonly "~effect/ui/View/BuilderR": R
   readonly _tag?: undefined
 }
 
