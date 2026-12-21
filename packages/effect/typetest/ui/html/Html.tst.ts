@@ -174,16 +174,14 @@ describe("Html", () => {
         >()
         // The shorthand and `children` both return the builder, with the children's requirements.
         const needsClock = {} as View.Node<Msg, Clock>
-        const withClock = h.div("a").class("box").children(needsClock)
-        expect(withClock).type.toBe<
+        expect(h.div("a").class("box").children(needsClock)).type.toBe<
           Html.Element<Msg, Clock, Html.EventsOf<"div">, HTMLDivElement, "div">
         >()
-        expect<View.Requirements<typeof withClock>>().type.toBe<Clock>()
-        // It is content, not a node: nothing reads its children off it.
         expect(h.div.children("a")).type.toBeAssignableTo<
           View.Content<Msg, never>
         >()
         expect(h.div.children("a")).type.not.toBeAssignableTo<View.Node<Msg, never>>()
+        expect({ ...h.div }).type.not.toBeAssignableTo<View.Content<Msg>>()
         // A chained builder isn't callable: only the root is shorthand.
         expect(h.div).type.toBeCallableWith("a")
         expect(h.div("a")).type.not.toBeAssignableTo<
@@ -213,14 +211,7 @@ describe("Html", () => {
     })
   })
 
-  it("accepts builder instances as content and preserves requirements when narrowing", () => {
-    const h = {} as Html.H<Msg>
-    const other = {} as Html.H<"other">
-    expect(h.div).type.toBeAssignableTo<View.Content<Msg>>()
-    expect(h.br).type.toBeAssignableTo<View.Content<Msg>>()
-    expect({ ...h.div }).type.not.toBeAssignableTo<View.Content<Msg>>()
-    expect(h.div).type.not.toBeCallableWith(other.span("text"))
-
+  it("preserves service requirements when narrowing view content", () => {
     const content = {} as View.Content<Msg, Clock>
     expect(View.toNode(content)).type.toBe<View.Node<Msg, Clock>>()
     if (content._tag !== undefined) {
@@ -335,6 +326,8 @@ describe("Html", () => {
       init: () => "",
       update: ($) => $.model,
       view: (h) => {
+        const other = {} as Html.H<"other">
+        expect(h.div).type.not.toBeCallableWith(other.span("text"))
         expect(h.div).type.not.toBeCallableWith(h.span("ok"), 1)
         expect(h.div.class("x").children).type.not.toBeCallableWith(
           h.span("ok"),

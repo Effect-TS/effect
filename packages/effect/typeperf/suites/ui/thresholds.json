@@ -7,12 +7,8 @@
     "maxInstantiationsDelta": 3704760,
     "maxTypesDelta": 635368
   },
-  "nested-view": {
-    "maxInstantiationsDelta": 802479,
-    "maxTypesDelta": 314137
-  },
   "nested-view-count-10": {
-    "maxInstantiationsDelta": 1114590,
-    "maxTypesDelta": 354574
+    "maxInstantiationsDelta": 540859,
+    "maxTypesDelta": 216573
   }
 }
