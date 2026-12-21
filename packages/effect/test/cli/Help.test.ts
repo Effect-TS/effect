@@ -175,8 +175,14 @@ describe("Command help output", () => {
       ),
       items: Flag.String("item").pipe(Flag.withDefault("each"), Flag.atLeast(0)),
       token: Flag.Redacted("token").pipe(Flag.withDefault(Redacted.make("secret"))),
+      zeroMin: Flag.String("zero-min").pipe(Flag.atLeast(0), Flag.withDefault("all")),
+      oneMin: Flag.String("one-min").pipe(Flag.atLeast(1), Flag.withDefault("all")),
       level: Flag.ChoiceWithValue("level", [["low", 1], ["high", 2]] as const).pipe(Flag.withDefault(2)),
-      unknownLevel: Flag.ChoiceWithValue("unknown-level", [["low", 1]] as const).pipe(Flag.withDefault(3))
+      unknownLevel: Flag.ChoiceWithValue("unknown-level", [["low", 1]] as const).pipe(Flag.withDefault(3)),
+      doubled: Flag.ChoiceWithValue("doubled", [["short", 1], ["long", 2]] as const).pipe(
+        Flag.map((n) => n * 2),
+        Flag.withDefault(2)
+      )
     })
     const help = toImpl(command).buildHelpDoc(["app"])
 
@@ -190,10 +196,33 @@ describe("Command help output", () => {
         ["secondary", undefined],
         ["item", undefined],
         ["token", undefined],
+        ["zero-min", undefined],
+        ["one-min", "all"],
         ["level", "high"],
-        ["unknown-level", undefined]
+        ["unknown-level", undefined],
+        ["doubled", undefined]
       ]
     )
+  })
+
+  it("derives requiredness from each alternative's own path", () => {
+    const command = Command.make("app", {
+      target: Flag.String("remote").pipe(Flag.orElse(() => Flag.String("local").pipe(Flag.withDefault("here")))),
+      source: Argument.String("source").pipe(
+        Argument.orElse(() => Argument.String("fallback").pipe(Argument.withDefault("here")))
+      )
+    })
+    const help = toImpl(command).buildHelpDoc(["app"])
+
+    assert.deepStrictEqual(
+      help.flags.map((flag) => [flag.name, flag.required, flag.defaultValue]),
+      [["remote", true, undefined], ["local", false, "here"]]
+    )
+    assert.deepStrictEqual(
+      help.args!.map((arg) => [arg.name, arg.required, arg.defaultValue]),
+      [["source", true, undefined], ["fallback", false, "here"]]
+    )
+    assert.strictEqual(help.usage, "app [flags] <source> [<fallback>]")
   })
 
   it("renders only safe scalar defaults", () => {

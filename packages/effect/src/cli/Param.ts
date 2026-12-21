@@ -2459,9 +2459,16 @@ export interface ParamEntry {
    * The static `withDefault` value used when this entry is absent, if any.
    * Empty when an effectful default or `optional` handles absence first,
    * when the default belongs to an `orElse` composition rather than to this
-   * alternative, or when it sits beneath a variadic.
+   * alternative, when it sits beneath a variadic, or when a zero-minimum
+   * variadic means absence never reaches it.
    */
   readonly staticDefault: Option.Option<unknown>
+  /**
+   * Whether a `map`, `mapEffect`, `filter` or schema sits between the
+   * static default and the primitive, so the default may not be a value the
+   * primitive itself produces.
+   */
+  readonly staticDefaultMapped: boolean
 }
 
 interface EntryState {
@@ -2470,6 +2477,7 @@ interface EntryState {
   readonly fallbacks: ReadonlyArray<Fallback>
   readonly variadic: ParamEntry["variadic"]
   readonly staticDefault: Option.Option<unknown>
+  readonly staticDefaultMapped: boolean
 }
 
 /**
@@ -2491,12 +2499,13 @@ export const collectEntries = (param: Any): Array<ParamEntry> => {
           required: !state.omittable,
           fallbacks: [...state.fallbacks].reverse(),
           variadic: state.variadic,
-          staticDefault: state.staticDefault
+          staticDefault: state.staticDefault,
+          staticDefaultMapped: state.staticDefaultMapped
         })
         return
       }
       case "Map":
-        return visit((node as Map<ParamKind, unknown, unknown>).param, state)
+        return visit((node as Map<ParamKind, unknown, unknown>).param, mapped(state))
       case "Transform": {
         const transform = node as Transform<ParamKind, unknown, unknown>
         let inner: Any = transform.param
@@ -2511,7 +2520,8 @@ export const collectEntries = (param: Any): Array<ParamEntry> => {
             if (fallback._tag === "Default" || fallback._tag === "DefaultEffect") {
               next = {
                 ...next,
-                staticDefault: fallback._tag === "Default" ? Option.some(fallback.value) : Option.none()
+                staticDefault: fallback._tag === "Default" ? Option.some(fallback.value) : Option.none(),
+                staticDefaultMapped: false
               }
               if (inner._tag === "Optional") {
                 inner = (inner as Optional<ParamKind, unknown>).param
@@ -2523,6 +2533,9 @@ export const collectEntries = (param: Any): Array<ParamEntry> => {
           // any single alternative.
           if (transform.alternatives.length > 0) {
             next = { ...next, staticDefault: Option.none() }
+          } else if (fallback === undefined) {
+            // `mapEffect`, `filter` and `withSchema` may change the value.
+            next = mapped(next)
           }
         }
         visit(inner, next)
@@ -2542,17 +2555,29 @@ export const collectEntries = (param: Any): Array<ParamEntry> => {
         const variadic = node as Variadic<ParamKind, unknown>
         if (state.variadic !== undefined) return visit(variadic.param, state)
         const min = Option.getOrUndefined(variadic.min)
+        const acceptsNone = min === undefined || min <= 0
         return visit(variadic.param, {
           ...state,
-          omittable: state.omittable || min === undefined || min <= 0,
+          omittable: state.omittable || acceptsNone,
+          // Absence parses as an empty array, so an outer default never applies.
+          staticDefault: acceptsNone ? Option.none() : state.staticDefault,
           variadic: { min, max: Option.getOrUndefined(variadic.max) }
         })
       }
     }
   }
-  visit(param, { omittable: false, fallbacks: [], variadic: undefined, staticDefault: Option.none() })
+  visit(param, {
+    omittable: false,
+    fallbacks: [],
+    variadic: undefined,
+    staticDefault: Option.none(),
+    staticDefaultMapped: false
+  })
   return entries
 }
+
+const mapped = (state: EntryState): EntryState =>
+  state.variadic === undefined && Option.isSome(state.staticDefault) ? { ...state, staticDefaultMapped: true } : state
 
 /**
  * Alternative parameters do not identify the selected flag or argument for error reporting.

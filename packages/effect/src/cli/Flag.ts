@@ -720,7 +720,8 @@ export const annotate: {
  * An omitted flag gives `Option.none()`. A flag passed with any value gives
  * `Option.some`, including `--flag=false`, `--flag false` and `--no-flag`
  * for boolean flags. Apply the default afterwards with `Option.getOrElse`.
- * Help output is the same as with `withDefault`.
+ * Help shows no default for the flag; use `withDefault` with a static value
+ * to show `(default: …)`.
  *
  * **Gotchas**
  *

@@ -137,15 +137,14 @@ export const makeCommand = <const Name extends string, Input, E, R, ContextInput
     const flags: Array<FlagDoc> = []
 
     for (const arg of config.arguments) {
-      const metadata = Param.getParamMetadata(arg)
       for (const entry of Param.collectEntries(arg)) {
         const { single } = entry
         args.push({
           name: single.name,
           type: single.typeName ?? Primitive.getTypeName(single.primitiveType),
           description: single.description,
-          required: metadata.isRequired,
-          variadic: metadata.isVariadic,
+          required: entry.required,
+          variadic: entry.variadic !== undefined,
           ...toHelpDefault(entry)
         })
       }
@@ -164,12 +163,11 @@ export const makeCommand = <const Name extends string, Input, E, R, ContextInput
     }
 
     for (const option of config.flags) {
-      const metadata = Param.getParamMetadata(option)
       for (const entry of Param.collectEntries(option)) {
         // Hidden flags still parse on the command line but are omitted from
         // generated --help output.
         if (entry.single.hidden) continue
-        flags.push(toFlagDoc(entry, metadata))
+        flags.push(toFlagDoc(entry))
       }
     }
 
@@ -244,10 +242,7 @@ const noExamples = (): ReadonlyArray<Command.Example> => []
  *
  * @internal
  */
-export const toFlagDoc = (
-  entry: Param.ParamEntry,
-  metadata: Param.ParamMetadata
-): FlagDoc => {
+export const toFlagDoc = (entry: Param.ParamEntry): FlagDoc => {
   const { single } = entry
   const formattedAliases = single.aliases.map((alias) => alias.length === 1 ? `-${alias}` : `--${alias}`)
   const type = single.typeName ?? Primitive.getTypeName(single.primitiveType)
@@ -256,7 +251,7 @@ export const toFlagDoc = (
     aliases: formattedAliases,
     type: single.optionalValue === undefined ? type : `[=${type}]`,
     description: appendChoiceKeys(single.description, Primitive.getChoiceKeys(single.primitiveType)),
-    required: single.primitiveType._tag !== "Boolean" && !metadata.isOptional,
+    required: single.primitiveType._tag !== "Boolean" && entry.required,
     ...toHelpDefault(entry)
   }
 }
@@ -277,6 +272,8 @@ const toHelpDefault = (entry: Param.ParamEntry): { readonly defaultValue: unknow
     case "FileSchema":
       return undefined
     case "Choice": {
+      // A transformed default cannot be mapped back to the key a user types.
+      if (entry.staticDefaultMapped) return undefined
       const key = Primitive.getChoiceKey(primitive, value)
       return key === undefined ? undefined : { defaultValue: key }
     }
