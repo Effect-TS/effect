@@ -753,10 +753,7 @@ export const make = (
               }
             })
           )
-        const tracerDisabled = !fiber.getRef(References.TracerEnabled) ||
-          fiber.getRef(Tracer.DisablePropagation) ||
-          fiber.getRef(TracerDisabledWhen)(request)
-        if (tracerDisabled) {
+        if (isTracerDisabled(fiber, request)) {
           return exchange(request)
         }
         const template = urlTemplate(request.url, redactedPath)
@@ -1293,7 +1290,8 @@ export declare namespace WithRateLimiter {
  * attribute holds the scheduled delay and `rate_limiter.reason` holds the
  * cause: `token` (limiter consume), `budget` (exhausted response budget),
  * `retry-after` (HTTP `429` retry), or `adaptive`. Requests admitted
- * immediately, and requests matching `TracerDisabledWhen`, emit no span.
+ * immediately, and requests the client would not trace (tracing disabled,
+ * `Tracer.DisablePropagation`, or `TracerDisabledWhen`), emit no span.
  *
  * At runtime, omitting `failsWith` leaves limiter failures as `RateLimiterError`.
  * To narrow the inferred error type, specify `"RateLimiterError"` or
@@ -1546,13 +1544,21 @@ export const withRateLimiter: {
   })
 })
 
+const isTracerDisabled = (
+  fiber: Fiber.Fiber<unknown, unknown>,
+  request: HttpClientRequest.HttpClientRequest
+): boolean =>
+  !fiber.getRef(References.TracerEnabled) ||
+  fiber.getRef(Tracer.DisablePropagation) ||
+  fiber.getRef(TracerDisabledWhen)(request)
+
 const rateLimiterWait = (
   fiber: Fiber.Fiber<unknown, unknown>,
   request: HttpClientRequest.HttpClientRequest,
   delay: Duration.Duration,
   reason: "budget" | "retry-after" | "adaptive" | "token"
 ): Effect.Effect<void> =>
-  Duration.isZero(delay) || fiber.getRef(TracerDisabledWhen)(request)
+  Duration.isZero(delay) || isTracerDisabled(fiber, request)
     ? Effect.sleep(delay)
     : Effect.withSpan(Effect.sleep(delay), "HttpClient.withRateLimiter.wait", {
       attributes: {

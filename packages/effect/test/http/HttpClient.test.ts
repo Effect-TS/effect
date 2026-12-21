@@ -1433,7 +1433,13 @@ Missing key
         }).pipe(Effect.provide(RateLimiterTestLayer), recordSpans(spans))
       })
 
-      it.effect("does not trace waits for requests matching TracerDisabledWhen", () => {
+      it.effect.each([
+        {
+          name: "TracerDisabledWhen",
+          disable: Effect.provideService(HttpClient.TracerDisabledWhen, () => true)
+        },
+        { name: "Tracer.DisablePropagation", disable: Effect.provideService(Tracer.DisablePropagation, true) }
+      ])("does not trace waits for requests disabled by $name", ({ disable }) => {
         const spans: Array<Tracer.NativeSpan> = []
         return Effect.gen(function*() {
           const { client, observed } = makeObservedClient(spans, [{ status: 200 }])
@@ -1455,7 +1461,7 @@ Missing key
           assert.deepStrictEqual(observed, [[], []])
         }).pipe(
           Effect.provide(RateLimiterTestLayer),
-          Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
+          disable,
           recordSpans(spans)
         )
       })
