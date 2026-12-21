@@ -1038,4 +1038,60 @@ describe("RpcSerialization", () => {
         assert.include(String(exit.cause), "boom")
       }))
   })
+
+  describe("strict NDJSON & JSON-RPC 2.0 edge cases", () => {
+    it("makeNdjson rejects invalid UTF-8 bytes inside a JSON string and recovers on the next line", () => {
+      const errors: Array<unknown> = []
+      const parser = RpcSerialization.makeNdjson().makeUnsafe({
+        onDecodeError: (error) => errors.push(error)
+      })
+      const badChunk = new Uint8Array([
+        ...new TextEncoder().encode("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\",\"params\":{\"text\":\""),
+        0xff,
+        0xfe,
+        ...new TextEncoder().encode("\"}}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}\n")
+      ])
+      const decoded = parser.decode(badChunk)
+      assert.strictEqual(errors.length, 1)
+      assert.instanceOf(errors[0], RpcSerialization.NdjsonDecodeError)
+      assert.deepStrictEqual(decoded, [{ jsonrpc: "2.0", id: 2, method: "ping" }])
+    })
+
+    it("makeNdjson drains an oversized multi-chunk line to newline with a single error and recovers", () => {
+      const errors: Array<unknown> = []
+      const parser = RpcSerialization.makeNdjson({ maxBufferSize: 32 }).makeUnsafe({
+        onDecodeError: (error) => errors.push(error)
+      })
+      const enc = new TextEncoder()
+      assert.deepStrictEqual(parser.decode(enc.encode("{\"a\":\"" + "x".repeat(40))), [])
+      assert.deepStrictEqual(parser.decode(enc.encode("y".repeat(40))), [])
+      assert.deepStrictEqual(parser.decode(enc.encode("z\"}\n{\"ok\":1}\n")), [{ ok: 1 }])
+      assert.strictEqual(errors.length, 1)
+      assert.instanceOf(errors[0], RpcSerialization.MaxBufferSizeExceeded)
+    })
+
+    it("strict jsonRpc and ndJsonRpc reject non-2.0 jsonrpc version and invalid id types", () => {
+      for (
+        const [serialization, suffix] of [
+          [RpcSerialization.jsonRpc({ strict: true }), ""],
+          [RpcSerialization.ndJsonRpc({ strict: true }), "\n"]
+        ] as const
+      ) {
+        const errors: Array<unknown> = []
+        const parser = serialization.makeUnsafe({
+          onDecodeError: (error) => errors.push(error)
+        })
+        assert.deepStrictEqual(parser.decode(`{"jsonrpc":"1.0","id":1,"method":"ping"}${suffix}`), [])
+        assert.deepStrictEqual(parser.decode(`{"id":1,"method":"ping"}${suffix}`), [])
+        assert.deepStrictEqual(parser.decode(`{"jsonrpc":"2.0","id":true,"method":"ping"}${suffix}`), [])
+        assert.deepStrictEqual(parser.decode(`{"jsonrpc":"2.0","id":{"nested":1},"method":"ping"}${suffix}`), [])
+        assert.strictEqual(errors.length, 4)
+        for (const error of errors) {
+          assert.instanceOf(error, RpcSerialization.JsonRpcDecodeError)
+        }
+        const ok = parser.decode(`{"jsonrpc":"2.0","id":2,"method":"ping"}${suffix}`)
+        assert.strictEqual(ok.length, 1)
+      }
+    })
+  })
 })

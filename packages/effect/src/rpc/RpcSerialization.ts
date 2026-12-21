@@ -207,42 +207,117 @@ export const makeNdjsonWith = (
       // lazily created: string transports never need byte decoding
       let decoder: TextDecoder | undefined
       let buffer = ""
-      const failMaxBufferSize = (maxBufferSize: number): never => {
+      let discardingToNewline = false
+      const reportMaxBufferSize = (limit: number): void => {
         buffer = ""
         decoder = undefined
-        throw new MaxBufferSizeExceeded({ maxBufferSize })
+        const error = new MaxBufferSizeExceeded({ maxBufferSize: limit })
+        if (onDecodeError === undefined) throw error
+        onDecodeError(error)
+      }
+      const reportDecodeError = (cause: unknown): void => {
+        const error = new NdjsonDecodeError({ cause })
+        if (onDecodeError === undefined) {
+          buffer = ""
+          decoder = undefined
+          discardingToNewline = false
+          throw error
+        }
+        onDecodeError(error)
+      }
+      const processText = (text: string, items: Array<unknown>): void => {
+        if (discardingToNewline) {
+          const nl = text.indexOf("\n")
+          if (nl === -1) return
+          discardingToNewline = false
+          text = text.slice(nl + 1)
+          if (text.length === 0) return
+        }
+        buffer += text
+        let position = 0
+        let nlIndex = buffer.indexOf("\n", position)
+        while (nlIndex !== -1) {
+          if (isBufferSizeExceeded(nlIndex - position, maxBufferSize)) {
+            const remainder = buffer.slice(nlIndex + 1)
+            reportMaxBufferSize(maxBufferSize)
+            buffer = remainder
+            position = 0
+            nlIndex = buffer.indexOf("\n", position)
+            continue
+          }
+          const line = buffer.slice(position, buffer[nlIndex - 1] === "\r" ? nlIndex - 1 : nlIndex)
+          position = nlIndex + 1
+          if (line.length > 0) {
+            try {
+              items.push(parse(line))
+            } catch (cause) {
+              if (/^[ \t]*$/.test(line)) continue
+              reportDecodeError(cause)
+            }
+          }
+          nlIndex = buffer.indexOf("\n", position)
+        }
+        buffer = buffer.slice(position)
+        if (isBufferSizeExceeded(buffer.length, maxBufferSize)) {
+          discardingToNewline = true
+          reportMaxBufferSize(maxBufferSize)
+        }
+      }
+      const processBytes = (bytes: Uint8Array, items: Array<unknown>): void => {
+        let offset = 0
+        if (discardingToNewline) {
+          const nl = bytes.indexOf(0x0a)
+          if (nl === -1) return
+          discardingToNewline = false
+          offset = nl + 1
+          if (offset >= bytes.length) return
+        }
+        const slice = offset === 0 ? bytes : bytes.subarray(offset)
+        try {
+          const text = (decoder ??= new TextDecoder("utf-8", { fatal: true })).decode(slice, { stream: true })
+          processText(text, items)
+          return
+        } catch (cause) {
+          // Slow path: recover line-by-line around invalid UTF-8 bytes so valid
+          // sibling frames in the same chunk are preserved.
+          decoder = undefined
+          let cursor = 0
+          while (cursor < slice.length) {
+            const nl = slice.indexOf(0x0a, cursor)
+            const end = nl === -1 ? slice.length : nl + 1
+            const lineBytes = slice.subarray(cursor, end)
+            if (discardingToNewline) {
+              if (nl !== -1) discardingToNewline = false
+              cursor = end
+              continue
+            }
+            try {
+              const lineText = new TextDecoder("utf-8", { fatal: true }).decode(lineBytes, { stream: nl === -1 })
+              if (nl === -1) {
+                decoder = new TextDecoder("utf-8", { fatal: true })
+                // Re-decode trailing partial sequence into the persistent streaming decoder.
+                const streamed = decoder.decode(lineBytes, { stream: true })
+                processText(streamed, items)
+              } else {
+                processText(lineText, items)
+              }
+            } catch (lineCause) {
+              buffer = ""
+              decoder = undefined
+              if (nl === -1) discardingToNewline = true
+              reportDecodeError(lineCause ?? cause)
+            }
+            cursor = end
+          }
+        }
       }
       return ({
         decode: (bytes) => {
-          buffer += typeof bytes === "string" ? bytes : (decoder ??= new TextDecoder()).decode(bytes, { stream: true })
-          let position = 0
-          let nlIndex = buffer.indexOf("\n", position)
           const items: Array<unknown> = []
-          while (nlIndex !== -1) {
-            if (isBufferSizeExceeded(nlIndex - position, maxBufferSize)) {
-              failMaxBufferSize(maxBufferSize)
-            }
-            const line = buffer.slice(position, buffer[nlIndex - 1] === "\r" ? nlIndex - 1 : nlIndex)
-            position = nlIndex + 1
-            if (line.length > 0) {
-              try {
-                items.push(parse(line))
-              } catch (cause) {
-                if (/^[ \t]*$/.test(line)) continue
-                const error = new NdjsonDecodeError({ cause })
-                if (onDecodeError === undefined) {
-                  buffer = ""
-                  decoder = undefined
-                  throw error
-                }
-                onDecodeError(error)
-              }
-            }
-            nlIndex = buffer.indexOf("\n", position)
-          }
-          buffer = buffer.slice(position)
-          if (isBufferSizeExceeded(buffer.length, maxBufferSize)) {
-            failMaxBufferSize(maxBufferSize)
+          if (typeof bytes === "string") {
+            processText(bytes, items)
+          } else {
+            processBytes(bytes, items)
           }
           return items
         },
@@ -398,7 +473,11 @@ function decodeJsonRpcRaw(
   onDecodeError: ((error: unknown) => void) | undefined
 ) {
   // Without a handler, keep decoding every object as before.
-  const isMessage = onDecodeError === undefined ? Predicate.isObject : isJsonRpcMessage
+  const isMessage = onDecodeError === undefined
+    ? Predicate.isObject
+    : strict
+    ? isStrictJsonRpcMessage
+    : isJsonRpcMessage
   if (Array.isArray(decoded)) {
     if (decoded.length === 0) {
       onDecodeError?.(new JsonRpcDecodeError())
@@ -432,6 +511,14 @@ function decodeJsonRpcRaw(
 // Accept null results, but do not let inherited properties identify a message.
 const isJsonRpcMessage = (u: unknown): u is { [x: PropertyKey]: unknown } =>
   Predicate.isObject(u) && (Object.hasOwn(u, "method") || Object.hasOwn(u, "result") || Object.hasOwn(u, "error"))
+
+const isStrictJsonRpcId = (id: unknown): boolean => id === null || typeof id === "string" || Number.isSafeInteger(id)
+
+const isStrictJsonRpcMessage = (u: unknown): u is { [x: PropertyKey]: unknown } =>
+  isJsonRpcMessage(u) &&
+  Object.hasOwn(u, "jsonrpc") &&
+  u.jsonrpc === "2.0" &&
+  (!Object.hasOwn(u, "id") || isStrictJsonRpcId(u.id))
 
 function decodeJsonRpcMessage(
   decoded: JsonRpcMessage,
@@ -636,7 +723,7 @@ const jsonRpcInternalError = -32603
 
 const jsonRpcDecodeError = (defect: unknown): JsonRpcError | undefined => {
   const name = hasProperty(defect, "name") ? defect.name : undefined
-  return name === "NdjsonDecodeError"
+  return name === "NdjsonDecodeError" || name === "MaxBufferSizeExceeded"
     ? { code: -32700, message: "Parse error" }
     : name === "JsonRpcDecodeError"
     ? { code: -32600, message: "Invalid Request" }

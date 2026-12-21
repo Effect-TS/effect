@@ -109,6 +109,7 @@ export const parseJson = (text: string): unknown => {
  */
 export const isInvalidBatchEntry = (entry: unknown): boolean => {
   if (!Predicate.isReadonlyObject(entry) || Array.isArray(entry)) return true
+  if (entry.jsonrpc !== "2.0") return true
   return Object.hasOwn(entry, "method")
     ? Object.hasOwn(entry, "id") && !isRequestId(entry.id)
     : !Object.hasOwn(entry, "result") && !Object.hasOwn(entry, "error")

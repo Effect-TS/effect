@@ -2824,6 +2824,7 @@ export const layerStdio = <
   readonly cacheHints?: CacheHints | undefined
   readonly registrations?: Layer.Layer<RA, RE, RR> | undefined
   readonly onStdinEnd?: "drain" | "interrupt" | undefined
+  readonly maxBufferSize?: number | "unbounded" | undefined
 }): Layer.Layer<
   McpServer | McpRequest.From<"Requires", ProvidedServices<Protocols>>,
   Cause.IllegalArgumentError | RE,
@@ -2836,17 +2837,18 @@ export const layerStdio = <
     Layer.provide(RpcServer.layerProtocolStdio({ onStdinEnd: options.onStdinEnd })),
     Layer.provide(Layer.succeed(
       RpcSerialization.RpcSerialization,
-      mcpStdioSerialization(options.protocols)
+      mcpStdioSerialization(options.protocols, options.maxBufferSize)
     ))
   ) as any
 
 const mcpStdioSerialization = (
-  protocols: Arr.NonEmptyReadonlyArray<McpProtocol.ProtocolAdapter>
+  protocols: Arr.NonEmptyReadonlyArray<McpProtocol.ProtocolAdapter>,
+  maxBufferSize?: number | "unbounded" | undefined
 ): RpcSerialization.RpcSerialization["Service"] => {
   const serialization = mcpJsonRpcSerialization({
     contentType: "application/json-rpc"
   })
-  const ndjson = RpcSerialization.makeNdjsonWith(McpRuntime.parseJson)
+  const ndjson = RpcSerialization.makeNdjsonWith(McpRuntime.parseJson, { maxBufferSize })
   return RpcSerialization.RpcSerialization.of({
     contentType: serialization.contentType,
     includesFraming: true,
