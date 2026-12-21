@@ -470,6 +470,163 @@ describe("MessageStorage", () => {
           })
         ).toEqual([])
       }).pipe(Effect.provide(MemoryLayer)))
+
+    it.effect("processedRequests filters by type, tag, cutoff and paginates with afterReplyId", () =>
+      Effect.gen(function*() {
+        const storage = yield* MessageStorage.MessageStorage
+        const cutoff = Date.UTC(2026, 0, 1)
+        const save = Effect.fnUntraced(function*(
+          id: number,
+          completedAt: number | undefined,
+          options?: {
+            readonly rpc?: Rpc.AnyWithProps
+            readonly entityType?: string
+            readonly entityId?: string
+          }
+        ) {
+          const req = yield* makeRequest({
+            ...options,
+            rpc: options?.rpc ?? PrimaryKeyTest,
+            payload: options?.rpc ? { id } : PrimaryKeyTest.payloadSchema.make({ id })
+          })
+          yield* storage.saveRequest(req)
+          if (completedAt !== undefined) {
+            yield* storage.saveReply(yield* makeReply(req, completedAt))
+          }
+          return req
+        })
+
+        yield* save(1, cutoff - 30, { entityId: "a" })
+        yield* save(2, cutoff - 10, { entityId: "b" })
+        yield* save(3, cutoff - 20, { entityId: "c" })
+        yield* save(4, cutoff + 10, { entityId: "d" })
+        yield* save(5, undefined, { entityId: "e" })
+        yield* save(6, cutoff - 26, { entityId: "f", rpc: GetUserRpc })
+        yield* save(7, cutoff - 25, { entityId: "g", entityType: "Test" })
+
+        const page1 = yield* storage.processedRequests({
+          entityType: "test",
+          tag: PrimaryKeyTest._tag,
+          completedBefore: cutoff,
+          limit: 2
+        })
+        expect(page1.map((p) => p.request.address.entityId)).toEqual(["a", "c"])
+
+        const page2 = yield* storage.processedRequests({
+          entityType: "test",
+          tag: PrimaryKeyTest._tag,
+          completedBefore: cutoff,
+          afterReplyId: Snowflake.Snowflake(page1[1].reply.id),
+          limit: 2
+        })
+        expect(page2.map((p) => p.request.address.entityId)).toEqual(["b"])
+
+        expect(
+          yield* storage.processedRequests({
+            entityType: "test",
+            completedBefore: -Infinity,
+            limit: 10
+          })
+        ).toEqual([])
+        expect(
+          yield* MessageStorage.noop.processedRequests({
+            entityType: "test",
+            completedBefore: cutoff,
+            limit: 10
+          })
+        ).toEqual([])
+      }).pipe(Effect.provide(MemoryLayer)))
+
+    it.effect("deleteProcessedAddress deletes an address and extra requests only when all checks hold", () =>
+      Effect.gen(function*() {
+        const storage = yield* MessageStorage.MessageStorage
+        const cutoff = Date.UTC(2026, 0, 1)
+        const makeOldReq = (id: number, entityType: string, entityId: string, createdAt: number) =>
+          Effect.succeed(
+            new Message.OutgoingRequest({
+              envelope: Envelope.makeRequest<any>({
+                requestId: Snowflake.make({ timestamp: createdAt, machineId: MachineId.make(0), sequence: id }),
+                address: EntityAddress.make({
+                  shardId: ShardId.make("default", 1),
+                  entityType: EntityType.make(entityType),
+                  entityId: EntityId.make(entityId)
+                }),
+                tag: PrimaryKeyTest._tag,
+                payload: PrimaryKeyTest.payloadSchema.make({ id }),
+                traceId: "noop",
+                spanId: "noop",
+                sampled: false,
+                headers: Headers.empty
+              }),
+              annotations: PrimaryKeyTest.annotations,
+              context: Context.empty() as any,
+              rpc: PrimaryKeyTest,
+              lastReceivedReply: Option.none(),
+              respond: () => Effect.void
+            })
+          )
+
+        const req1 = yield* makeOldReq(1, "wf", "exec-1", cutoff - 100)
+        const req2 = yield* makeOldReq(2, "wf", "exec-1", cutoff - 90)
+        const clockReq = yield* makeOldReq(3, "clock", "exec-1", cutoff - 80)
+        const reply1 = yield* makeReply(req1, cutoff - 50)
+        const reply2 = yield* makeReply(req2, cutoff - 40)
+
+        yield* storage.saveRequest(req1)
+        yield* storage.saveRequest(req2)
+        yield* storage.saveRequest(clockReq)
+        yield* storage.saveReply(reply1)
+
+        // req2 is still unprocessed -> must not delete anything
+        expect(
+          yield* storage.deleteProcessedAddress({
+            address: req1.envelope.address,
+            completedBefore: cutoff,
+            extraRequestIds: [clockReq.envelope.requestId]
+          })
+        ).toBe(false)
+
+        yield* storage.saveReply(reply2)
+
+        // Mismatched expectedReplies -> must not delete anything
+        expect(
+          yield* storage.deleteProcessedAddress({
+            address: req1.envelope.address,
+            completedBefore: cutoff,
+            expectedReplies: [{
+              requestId: req1.envelope.requestId,
+              replyId: reply2.reply.id
+            }],
+            extraRequestIds: [clockReq.envelope.requestId]
+          })
+        ).toBe(false)
+
+        // Matching expectedReplies + unclaimed future clockReq -> deletes both address and clockReq
+        expect(
+          yield* storage.deleteProcessedAddress({
+            address: req1.envelope.address,
+            completedBefore: cutoff,
+            expectedReplies: [{
+              requestId: req1.envelope.requestId,
+              replyId: reply1.reply.id
+            }],
+            extraRequestIds: [clockReq.envelope.requestId]
+          })
+        ).toBe(true)
+
+        expect(yield* storage.requestsForAddress({ address: req1.envelope.address, tag: PrimaryKeyTest._tag }))
+          .toEqual([])
+        expect(yield* storage.requestsForAddress({ address: clockReq.envelope.address, tag: PrimaryKeyTest._tag }))
+          .toEqual([])
+        expect(yield* storage.repliesForUnfiltered([req1.envelope.requestId, req2.envelope.requestId]))
+          .toEqual([])
+        expect(
+          yield* MessageStorage.noop.deleteProcessedAddress({
+            address: req1.envelope.address,
+            completedBefore: cutoff
+          })
+        ).toBe(false)
+      }).pipe(Effect.provide(MemoryLayer)))
   })
 })
 

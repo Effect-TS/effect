@@ -31,6 +31,7 @@ import type { EntityAddress } from "./EntityAddress.ts"
 import * as Envelope from "./Envelope.ts"
 import * as ClusterAbandon from "./internal/clusterAbandon.ts"
 import { TransactionNotifications } from "./internal/transactionNotifications.ts"
+import * as MachineId from "./MachineId.ts"
 import * as Message from "./Message.ts"
 import * as Reply from "./Reply.ts"
 import * as ShardId from "./ShardId.ts"
@@ -260,6 +261,76 @@ export class MessageStorage extends Context.Service<MessageStorage, {
     readonly completedBefore: number
     readonly limit: number
   }) => Effect.Effect<number, PersistenceError>
+
+  /**
+   * Lists up to `limit` completed requests of `entityType` (optionally filtered
+   * by RPC `tag`) whose `WithExit` reply id has a timestamp before
+   * `completedBefore`, in Unix milliseconds, ordered by reply id ascending.
+   *
+   * **Details**
+   *
+   * Pass the last returned reply id as `afterReplyId` to paginate forward past
+   * entries that were kept. The entity type and tag must match exactly,
+   * including case.
+   *
+   * @since 4.3.0
+   */
+  readonly processedRequests: (options: {
+    readonly entityType: string
+    readonly tag?: string | undefined
+    readonly completedBefore: number
+    readonly afterReplyId?: Snowflake.Snowflake | undefined
+    readonly limit: number
+  }) => Effect.Effect<
+    Array<{
+      readonly request: Envelope.PartialRequestEncoded
+      readonly reply: Reply.WithExitEncoded<any>
+    }>,
+    PersistenceError
+  >
+
+  /**
+   * Deletes all messages and replies for `address` (and any `extraRequestIds`
+   * that still exist) when every request on `address` is processed and every
+   * message on `address` is older than `completedBefore`, returning `true` if
+   * deleted.
+   *
+   * **Details**
+   *
+   * The shard id on `address` is ignored, as in `clearAddress`. If any request
+   * on `address` is unprocessed, has an id or final reply id at or after
+   * `completedBefore`, is locked by another transaction, or no longer matches
+   * `expectedReplies`, or if any control envelope (`AckChunk` or `Interrupt`)
+   * on `address` has an id at or after `completedBefore`, nothing is deleted
+   * and `false` is returned. Control envelopes belonging to requests that
+   * already have a `WithExit` reply before `completedBefore` are removed with
+   * their request even if they arrived after completion. Requests in
+   * `extraRequestIds` are eligible when processed before `completedBefore` or
+   * when still unprocessed, unclaimed, without partial replies, and created
+   * before `completedBefore`.
+   *
+   * **Gotchas**
+   *
+   * On SQL storage, deleting checks and locks existing request rows for
+   * `address` under `READ COMMITTED`, so choose a cutoff older than any
+   * concurrent writes to new primary keys on `address`. Inside a caller's
+   * transaction on MySQL before 8.0.20 or MariaDB, SQL storage needs that
+   * transaction at READ COMMITTED, or the delete can deadlock with a
+   * concurrent reply.
+   *
+   * @since 4.3.0
+   */
+  readonly deleteProcessedAddress: (options: {
+    readonly address: EntityAddress
+    readonly completedBefore: number
+    readonly expectedReplies?:
+      | ReadonlyArray<{
+        readonly requestId: Snowflake.Snowflake
+        readonly replyId: Snowflake.Snowflake
+      }>
+      | undefined
+    readonly extraRequestIds?: ReadonlyArray<Snowflake.Snowflake> | undefined
+  }) => Effect.Effect<boolean, PersistenceError>
 
   /**
    * Wraps requests in storage transactions.
@@ -561,6 +632,42 @@ export type Encoded = {
     readonly completedBefore: number
     readonly limit: number
   }) => Effect.Effect<number, PersistenceError>
+
+  /**
+   * Lists up to `limit` completed requests of `entityType` (optionally filtered
+   * by RPC `tag`) whose `WithExit` reply id has a timestamp before
+   * `completedBefore`, ordered by reply id ascending.
+   */
+  readonly processedRequests: (options: {
+    readonly entityType: string
+    readonly tag?: string | undefined
+    readonly completedBefore: number
+    readonly afterReplyId?: Snowflake.Snowflake | undefined
+    readonly limit: number
+  }) => Effect.Effect<
+    Array<{
+      readonly request: Envelope.PartialRequestEncoded
+      readonly reply: Reply.WithExitEncoded<any>
+    }>,
+    PersistenceError
+  >
+
+  /**
+   * Atomically deletes all messages and replies for `address` (and any
+   * `extraRequestIds` that still exist) when every message on `address` is
+   * processed and older than `completedBefore`, returning `true` if deleted.
+   */
+  readonly deleteProcessedAddress: (options: {
+    readonly address: EntityAddress
+    readonly completedBefore: number
+    readonly expectedReplies?:
+      | ReadonlyArray<{
+        readonly requestId: Snowflake.Snowflake
+        readonly replyId: Snowflake.Snowflake
+      }>
+      | undefined
+    readonly extraRequestIds?: ReadonlyArray<Snowflake.Snowflake> | undefined
+  }) => Effect.Effect<boolean, PersistenceError>
 
   /**
    * Used to wrap requests with transactions.
@@ -876,6 +983,8 @@ export const makeEncoded: (encoded: Encoded) => Effect.Effect<
     resetAddresses: (addresses) => addresses.length === 0 ? Effect.void : encoded.resetAddresses(addresses),
     clearAddress: encoded.clearAddress,
     deleteProcessed: encoded.deleteProcessed,
+    processedRequests: encoded.processedRequests,
+    deleteProcessedAddress: encoded.deleteProcessedAddress,
     resetShards: (shardIds) => {
       const shards = Array.from(shardIds, (id) => id.toString())
       if (!Arr.isArrayNonEmpty(shards)) return Effect.void
@@ -1010,6 +1119,8 @@ export const noop: MessageStorage["Service"] = Effect.runSync(make({
   resetAddresses: () => Effect.void,
   clearAddress: () => Effect.void,
   deleteProcessed: () => Effect.succeed(0),
+  processedRequests: () => Effect.succeed([]),
+  deleteProcessedAddress: () => Effect.succeed(false),
   resetShards: () => Effect.void,
   withTransaction: identity
 }))
@@ -1343,6 +1454,124 @@ export class MemoryDriver extends Context.Service<MemoryDriver>()("effect/cluste
             journal.splice(i, 1)
           }
           return deleted.size
+        }),
+      processedRequests: ({ afterReplyId, completedBefore, entityType, limit, tag }) =>
+        Effect.sync(() => {
+          if (limit <= 0 || !(completedBefore > Snowflake.constEpochMillis - 2 ** 41)) return []
+          const cutoff = Snowflake.make({
+            timestamp: Math.min(Math.ceil(completedBefore), Snowflake.constEpochMillis + 2 ** 41),
+            machineId: MachineId.make(0),
+            sequence: 0
+          })
+          const afterBigInt = afterReplyId !== undefined ? BigInt(afterReplyId) : undefined
+          if (afterBigInt !== undefined && afterBigInt >= cutoff) return []
+          const matches: Array<{
+            readonly request: Envelope.PartialRequestEncoded
+            readonly reply: Reply.WithExitEncoded<any>
+            readonly replyBigInt: bigint
+          }> = []
+          for (const entry of requests.values()) {
+            if (entry.envelope._tag !== "Request") continue
+            if (entry.envelope.address.entityType !== entityType) continue
+            if (tag !== undefined && entry.envelope.tag !== tag) continue
+            const exit = entry.replies.find((reply): reply is Reply.WithExitEncoded<any> => reply._tag === "WithExit")
+            if (exit === undefined) continue
+            const replyBigInt = BigInt(exit.id)
+            if (replyBigInt >= cutoff) continue
+            if (afterBigInt !== undefined && replyBigInt <= afterBigInt) continue
+            matches.push({ request: entry.envelope, reply: exit, replyBigInt })
+          }
+          matches.sort((a, b) => (a.replyBigInt < b.replyBigInt ? -1 : a.replyBigInt > b.replyBigInt ? 1 : 0))
+          return matches.slice(0, limit).map(({ reply, request }) => ({ request, reply }))
+        }),
+      deleteProcessedAddress: ({ address, completedBefore, expectedReplies, extraRequestIds }) =>
+        Effect.sync(() => {
+          if (!(completedBefore > Snowflake.constEpochMillis - 2 ** 41)) return false
+          const cutoff = Snowflake.make({
+            timestamp: Math.min(Math.ceil(completedBefore), Snowflake.constEpochMillis + 2 ** 41),
+            machineId: MachineId.make(0),
+            sequence: 0
+          })
+          const addressRequestIds = new Set<string>()
+          const addressControlEnvelopes: Array<Envelope.AckChunkEncoded | Envelope.InterruptEncoded> = []
+          for (const envelope of journal) {
+            if (
+              envelope.address.entityType !== address.entityType ||
+              envelope.address.entityId !== address.entityId
+            ) continue
+            if (envelope._tag === "Request") {
+              if (unprocessed.has(envelope)) return false
+              if (BigInt(envelope.requestId) >= cutoff) return false
+              const entry = requests.get(envelope.requestId)
+              const exit = entry?.replies.find((r): r is Reply.WithExitEncoded<any> => r._tag === "WithExit")
+              if (exit === undefined || BigInt(exit.id) >= cutoff) return false
+              addressRequestIds.add(envelope.requestId)
+            } else {
+              addressControlEnvelopes.push(envelope)
+            }
+          }
+          if (addressRequestIds.size === 0) return false
+          for (const control of addressControlEnvelopes) {
+            if (BigInt(control.id) >= cutoff) return false
+            if (!addressRequestIds.has(control.requestId)) return false
+          }
+          if (expectedReplies !== undefined) {
+            for (const expected of expectedReplies) {
+              const id = String(expected.requestId)
+              if (!addressRequestIds.has(id)) return false
+              const entry = requests.get(id)
+              const exit = entry?.replies.find((r): r is Reply.WithExitEncoded<any> => r._tag === "WithExit")
+              if (exit === undefined || exit.id !== String(expected.replyId)) return false
+            }
+          }
+          const targetRequestIds = new Set<string>(addressRequestIds)
+          if (extraRequestIds !== undefined) {
+            const extraProcessedIds = new Set<string>()
+            const extraUnprocessedIds = new Set<string>()
+            const extraSet = new Set(extraRequestIds.map(String))
+            for (const extraId of extraSet) {
+              const entry = requests.get(extraId)
+              if (!entry || entry.envelope._tag !== "Request") continue
+              if (BigInt(entry.envelope.requestId) >= cutoff) return false
+              const exit = entry.replies.find((r): r is Reply.WithExitEncoded<any> => r._tag === "WithExit")
+              if (exit !== undefined) {
+                if (unprocessed.has(entry.envelope) || BigInt(exit.id) >= cutoff) return false
+                extraProcessedIds.add(extraId)
+              } else {
+                if (lastRead.has(entry.envelope) || entry.replies.length > 0) return false
+                extraUnprocessedIds.add(extraId)
+              }
+              targetRequestIds.add(extraId)
+            }
+            for (const envelope of journal) {
+              if (envelope._tag === "Request" || !extraSet.has(envelope.requestId)) continue
+              if (BigInt(envelope.id) >= cutoff) return false
+              if (extraUnprocessedIds.has(envelope.requestId)) return false
+              if (!extraProcessedIds.has(envelope.requestId) && !addressRequestIds.has(envelope.requestId)) {
+                return false
+              }
+            }
+          }
+          for (const requestId of targetRequestIds) {
+            const entry = requests.get(requestId)
+            if (entry) {
+              for (const reply of entry.replies) replyIds.delete(reply.id)
+              requests.delete(requestId)
+            }
+          }
+          for (const [primaryKey, entry] of requestsByPrimaryKey) {
+            if (targetRequestIds.has(entry.envelope.requestId)) {
+              requestsByPrimaryKey.delete(primaryKey)
+            }
+          }
+          for (let i = journal.length - 1; i >= 0; i--) {
+            const envelope = journal[i]
+            if (!targetRequestIds.has(envelope.requestId)) continue
+            unprocessed.delete(envelope)
+            lastRead.delete(envelope)
+            journal.splice(i, 1)
+          }
+          return true
         }),
       resetShards: (shardIds) =>
         Effect.sync(() => {

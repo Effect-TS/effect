@@ -1,8 +1,9 @@
 import { NodeCrypto, NodeFileSystem } from "@effect/platform-node"
 import { SqliteClient } from "@effect/sql-sqlite-node"
 import { assert, describe, expect, it } from "@effect/vitest"
-import { Effect, Exit, Fiber, FileSystem, Latch, Layer, Option, Schema } from "effect"
+import { Clock, Duration, Effect, Exit, Fiber, FileSystem, Latch, Layer, Option, Schema } from "effect"
 import {
+  ClusterWorkflowEngine,
   Entity,
   EntityAddress,
   EntityId,
@@ -23,6 +24,7 @@ import { Reactivity } from "effect/reactivity"
 import { Rpc } from "effect/rpc"
 import { SqlClient, Statement } from "effect/sql"
 import { TestClock } from "effect/testing"
+import { Activity, DurableClock, DurableDeferred, Workflow, WorkflowEngine } from "effect/workflow"
 import { MssqlContainer } from "../fixtures/mssql-utils.ts"
 import { MysqlContainer } from "../fixtures/mysql2-utils.ts"
 import { PgContainer } from "../fixtures/pg-utils.ts"
@@ -115,6 +117,31 @@ describe("SqlMessageStorage", () => {
           id: "123"
         }),
         Option.some(requestId)
+      )
+      const listed = yield* storage.processedRequests({
+        entityType: request.envelope.address.entityType,
+        tag: request.envelope.tag,
+        completedBefore: Infinity,
+        limit: Infinity
+      })
+      assert.strictEqual(listed.length, 1)
+      assert.strictEqual(listed[0].request.requestId, String(requestId))
+      assert.strictEqual(listed[0].reply.id, String(reply.reply.id))
+      assert.strictEqual(
+        yield* storage.deleteProcessedAddress({
+          address: request.envelope.address,
+          completedBefore: Infinity,
+          expectedReplies: [{ requestId, replyId: reply.reply.id }]
+        }),
+        true
+      )
+      assert.deepStrictEqual(
+        yield* storage.processedRequests({
+          entityType: request.envelope.address.entityType,
+          completedBefore: Infinity,
+          limit: 10
+        }),
+        []
       )
     }).pipe(
       Effect.provide(SqlMessageStorage.layer.pipe(
@@ -890,6 +917,260 @@ describe("SqlMessageStorage", () => {
           expect(running._tag).toEqual("Duplicate")
         }).pipe(Effect.ensuring(Effect.orDie(truncate))))
 
+      it.effect("processedRequests lists completed requests by type/tag in reply-id order with cursor pagination", () =>
+        Effect.gen(function*() {
+          yield* truncate
+          const storage = yield* MessageStorage.MessageStorage
+          const cutoff = Date.UTC(2026, 0, 1)
+          const save = Effect.fnUntraced(function*(
+            id: number,
+            completedAt: number | undefined,
+            options?: {
+              readonly rpc?: Rpc.AnyWithProps
+              readonly entityType?: string
+              readonly entityId?: string
+            }
+          ) {
+            const req = yield* makeRequest({
+              ...options,
+              rpc: options?.rpc ?? PrimaryKeyTest,
+              payload: options?.rpc ? { id } : PrimaryKeyTest.payloadSchema.make({ id })
+            })
+            yield* storage.saveRequest(req)
+            if (completedAt !== undefined) {
+              yield* storage.saveReply(yield* makeReply(req, completedAt))
+            }
+            return req
+          })
+
+          yield* save(1, cutoff - 30, { entityId: "e1" })
+          yield* save(2, cutoff - 10, { entityId: "e2" })
+          yield* save(3, cutoff - 20, { entityId: "e3" })
+          yield* save(4, cutoff + 10, { entityId: "e4" })
+          yield* save(5, undefined, { entityId: "e5" })
+          yield* save(6, cutoff - 26, { entityId: "e6", rpc: GetUserRpc })
+          yield* save(7, cutoff - 25, { entityId: "e7", entityType: "Test" })
+
+          const page1 = yield* storage.processedRequests({
+            entityType: "test",
+            tag: PrimaryKeyTest._tag,
+            completedBefore: cutoff,
+            limit: 2
+          })
+          expect(page1.map((row) => row.request.address.entityId)).toEqual(["e1", "e3"])
+
+          const page2 = yield* storage.processedRequests({
+            entityType: "test",
+            tag: PrimaryKeyTest._tag,
+            completedBefore: cutoff,
+            afterReplyId: Snowflake.Snowflake(page1[1].reply.id),
+            limit: 2
+          })
+          expect(page2.map((row) => row.request.address.entityId)).toEqual(["e2"])
+
+          expect(
+            yield* storage.processedRequests({
+              entityType: "test",
+              completedBefore: -Infinity,
+              limit: 10
+            })
+          ).toEqual([])
+          expect(
+            yield* storage.processedRequests({
+              entityType: "test",
+              completedBefore: Number.NaN,
+              limit: 10
+            })
+          ).toEqual([])
+          expect(
+            yield* storage.processedRequests({
+              entityType: "test",
+              tag: PrimaryKeyTest._tag,
+              completedBefore: cutoff - 20 + 0.5,
+              limit: Infinity
+            })
+          ).toHaveLength(2)
+        }).pipe(Effect.ensuring(Effect.orDie(truncate))))
+
+      it.effect("deleteProcessedAddress deletes late Interrupt envelopes on settled requests and skips claimed or partially-replied extras", () =>
+        Effect.gen(function*() {
+          yield* truncate
+          const storage = yield* MessageStorage.MessageStorage
+          const cutoff = Date.UTC(2026, 0, 1)
+          const oldReq = (
+            id: number,
+            entityType: string,
+            entityId: string,
+            createdAt: number,
+            rpc: Rpc.AnyWithProps = PrimaryKeyTest
+          ) =>
+            makeRequest({
+              rpc,
+              payload: rpc === PrimaryKeyTest
+                ? PrimaryKeyTest.payloadSchema.make({ id })
+                : StreamRpc.payloadSchema.make({ id }),
+              entityType,
+              entityId
+            }).pipe(
+              Effect.map((req) =>
+                new Message.OutgoingRequest({
+                  ...req,
+                  envelope: Envelope.makeRequest<any>({
+                    ...req.envelope,
+                    requestId: Snowflake.make({
+                      timestamp: createdAt,
+                      machineId: Snowflake.machineId(req.envelope.requestId),
+                      sequence: id
+                    })
+                  })
+                })
+              )
+            )
+
+          const req = yield* oldReq(1, "Workflow/IntTest", "exec-int", cutoff - 100)
+          const claimedClock = yield* oldReq(2, "Workflow/-/DurableClock", "exec-int", cutoff - 90)
+          const partialExtra = yield* oldReq(3, "Workflow/-/DurableClock", "exec-int-2", cutoff - 90, StreamRpc)
+          const reply = yield* makeReply(req, cutoff - 60)
+
+          yield* storage.saveRequest(req)
+          yield* storage.saveRequest(claimedClock)
+          yield* storage.saveRequest(partialExtra)
+          yield* storage.saveReply(reply)
+
+          // Save a late Interrupt envelope AFTER WithExit (stays processed = FALSE in SQL forever)
+          yield* storage.saveEnvelope(Message.OutgoingEnvelope.interrupt({
+            id: Snowflake.make({
+              timestamp: cutoff - 50,
+              machineId: Snowflake.machineId(req.envelope.requestId),
+              sequence: 9
+            }),
+            requestId: req.envelope.requestId,
+            address: req.envelope.address
+          }))
+
+          // Claim claimedClock (sets last_read != null) and save a partial Chunk reply on partialExtra
+          yield* storage.unprocessedMessages([claimedClock.envelope.address.shardId], {
+            addresses: [claimedClock.envelope.address]
+          })
+          yield* storage.saveReply(yield* makeChunkReply(partialExtra, 0))
+
+          // Claimed extra request must block deletion
+          expect(
+            yield* storage.deleteProcessedAddress({
+              address: req.envelope.address,
+              completedBefore: cutoff,
+              extraRequestIds: [claimedClock.envelope.requestId]
+            })
+          ).toBe(false)
+
+          // Unprocessed extra request with partial Chunk reply must block deletion
+          expect(
+            yield* storage.deleteProcessedAddress({
+              address: req.envelope.address,
+              completedBefore: cutoff,
+              extraRequestIds: [partialExtra.envelope.requestId]
+            })
+          ).toBe(false)
+
+          // Without blocked extras, the settled request + its late unprocessed Interrupt envelope delete cleanly
+          expect(
+            yield* storage.deleteProcessedAddress({
+              address: req.envelope.address,
+              completedBefore: cutoff,
+              expectedReplies: [{ requestId: req.envelope.requestId, replyId: reply.reply.id }]
+            })
+          ).toBe(true)
+          expect(yield* storage.repliesForUnfiltered([req.envelope.requestId])).toEqual([])
+        }).pipe(Effect.ensuring(Effect.orDie(truncate))))
+
+      it.effect("deleteProcessedAddress atomically deletes a processed address and companion requests", () =>
+        Effect.gen(function*() {
+          yield* truncate
+          const sql = yield* SqlClient.SqlClient
+          const storage = yield* MessageStorage.MessageStorage
+          const cutoff = Date.UTC(2026, 0, 1)
+          const oldReq = (id: number, entityType: string, entityId: string, createdAt: number) =>
+            makeRequest({
+              rpc: PrimaryKeyTest,
+              payload: PrimaryKeyTest.payloadSchema.make({ id }),
+              entityType,
+              entityId
+            }).pipe(
+              Effect.map((req) =>
+                new Message.OutgoingRequest({
+                  ...req,
+                  envelope: Envelope.makeRequest<any>({
+                    ...req.envelope,
+                    requestId: Snowflake.make({
+                      timestamp: createdAt,
+                      machineId: Snowflake.machineId(req.envelope.requestId),
+                      sequence: id
+                    })
+                  })
+                })
+              )
+            )
+
+          const req1 = yield* oldReq(1, "Workflow/Order", "exec-1", cutoff - 100)
+          const req2 = yield* oldReq(2, "Workflow/Order", "exec-1", cutoff - 90)
+          const clockReq = yield* oldReq(3, "Workflow/-/DurableClock", "exec-1", cutoff - 80)
+          const otherReq = yield* oldReq(4, "Workflow/Order", "exec-2", cutoff - 100)
+          const reply1 = yield* makeReply(req1, cutoff - 50)
+          const reply2 = yield* makeReply(req2, cutoff - 40)
+          const otherReply = yield* makeReply(otherReq, cutoff - 45)
+
+          yield* storage.saveRequest(req1)
+          yield* storage.saveRequest(req2)
+          yield* storage.saveRequest(clockReq)
+          yield* storage.saveRequest(otherReq)
+          yield* storage.saveReply(reply1)
+          yield* storage.saveReply(otherReply)
+
+          // Unprocessed req2 on the same address prevents deletion
+          expect(
+            yield* storage.deleteProcessedAddress({
+              address: req1.envelope.address,
+              completedBefore: cutoff,
+              extraRequestIds: [clockReq.envelope.requestId]
+            })
+          ).toBe(false)
+
+          yield* storage.saveReply(reply2)
+
+          // Stale expectedReplies prevents deletion
+          expect(
+            yield* storage.deleteProcessedAddress({
+              address: req1.envelope.address,
+              completedBefore: cutoff,
+              expectedReplies: [{
+                requestId: req1.envelope.requestId,
+                replyId: reply2.reply.id
+              }],
+              extraRequestIds: [clockReq.envelope.requestId]
+            })
+          ).toBe(false)
+
+          // Valid expectedReplies + unclaimed future clockReq deletes exec-1 + clockReq and leaves exec-2 intact
+          expect(
+            yield* storage.deleteProcessedAddress({
+              address: req1.envelope.address,
+              completedBefore: cutoff,
+              expectedReplies: [{
+                requestId: req1.envelope.requestId,
+                replyId: reply1.reply.id
+              }],
+              extraRequestIds: [clockReq.envelope.requestId]
+            })
+          ).toBe(true)
+
+          const remaining = yield* sql<{ entity_id: string }>`
+            SELECT entity_id FROM cluster_messages
+          `
+          expect(remaining.map((r) => r.entity_id)).toEqual(["exec-2"])
+          expect(yield* storage.repliesForUnfiltered([req1.envelope.requestId, req2.envelope.requestId])).toEqual([])
+          expect(yield* storage.repliesForUnfiltered([otherReq.envelope.requestId])).toHaveLength(1)
+        }).pipe(Effect.ensuring(Effect.orDie(truncate))))
+
       it.effect("saveRequest", () =>
         Effect.gen(function*() {
           const storage = yield* MessageStorage.MessageStorage
@@ -1400,6 +1681,97 @@ describe("SqlMessageStorage", () => {
     }).pipe(Effect.provide(StorageLayer.pipe(
       Layer.provideMerge(SqliteLayer)
     ))), { timeout: 15_000 })
+
+  it.effect(
+    "ClusterWorkflowEngine.pruneCompleted removes settled workflow and clock rows from SQLite while keeping suspended ones",
+    () =>
+      Effect.gen(function*() {
+        const WaitSignal = DurableDeferred.make("SqliteRetentionSignal", { success: Schema.String })
+        const Order = Workflow.make("SqliteRetainedOrder", {
+          payload: { id: Schema.String, wait: Schema.Boolean },
+          success: Schema.String,
+          idempotencyKey: ({ id }) => id
+        })
+
+        let steps = 0
+        const engineLayer = Order.toLayer((payload) =>
+          Effect.gen(function*() {
+            const n = yield* Activity.make({
+              name: "work",
+              success: Schema.Number,
+              execute: Effect.sync(() => ++steps)
+            })
+            if (payload.wait) {
+              return yield* DurableDeferred.await(WaitSignal)
+            }
+            yield* DurableClock.sleep({ name: "pause", duration: "1 second" })
+            return `ok:${n}`
+          })
+        ).pipe(
+          Layer.provideMerge(ClusterWorkflowEngine.layer),
+          Layer.provideMerge(
+            Sharding.layer.pipe(
+              Layer.provide([RunnerStorage.layerMemory, RunnerHealth.layerNoop, Runners.layerNoop]),
+              Layer.provide(ShardingConfig.layer({
+                entityMailboxCapacity: 10,
+                entityTerminationTimeout: 0,
+                entityMessagePollInterval: 100,
+                sendRetryInterval: 50
+              }))
+            )
+          ),
+          Layer.provideMerge(StorageLayer),
+          Layer.provideMerge(SqliteLayer)
+        )
+
+        yield* Effect.gen(function*() {
+          const sql = yield* SqlClient.SqlClient
+          yield* TestClock.adjust(1)
+
+          const suspendedId = yield* Order.execute({ id: "suspended", wait: true }, { discard: true })
+          const doneFiber = yield* Order.execute({ id: "done", wait: false }).pipe(Effect.forkChild)
+          yield* TestClock.adjust("2 seconds")
+          expect(yield* Fiber.join(doneFiber)).toEqual("ok:2")
+          const doneId = yield* Order.executionId({ id: "done", wait: false })
+
+          yield* TestClock.adjust("5 minutes")
+          const now = yield* Clock.currentTimeMillis
+          const pruned = yield* ClusterWorkflowEngine.pruneCompleted({
+            workflow: Order,
+            completedBefore: now - Duration.toMillis("1 minute")
+          })
+          expect(pruned).toEqual(1)
+
+          expect(Option.isNone(yield* Order.poll(doneId))).toBe(true)
+          expect(Option.getOrUndefined(yield* Order.poll(suspendedId))?._tag).toEqual("Suspended")
+
+          const remainingDoneRows = yield* sql<{ entity_type: string }>`
+          SELECT entity_type FROM cluster_messages WHERE entity_id = ${doneId}
+        `
+          expect(remainingDoneRows).toEqual([])
+
+          // Also verify WorkflowEngine.interruptUnsafe leaves no unprunable late Interrupt row in SQLite
+          const engine = yield* WorkflowEngine.WorkflowEngine
+          yield* engine.interruptUnsafe(Order, suspendedId)
+          yield* TestClock.adjust("5 seconds")
+          expect(Option.getOrUndefined(yield* Order.poll(suspendedId))?._tag).toEqual("Complete")
+
+          yield* TestClock.adjust("5 minutes")
+          const now2 = yield* Clock.currentTimeMillis
+          expect(
+            yield* ClusterWorkflowEngine.pruneCompleted({
+              workflow: Order,
+              completedBefore: now2 - Duration.toMillis("1 minute")
+            })
+          ).toEqual(1)
+          const remainingInterruptedRows = yield* sql<{ entity_type: string }>`
+          SELECT entity_type FROM cluster_messages WHERE entity_id = ${suspendedId}
+        `
+          expect(remainingInterruptedRows).toEqual([])
+        }).pipe(Effect.provide(engineLayer))
+      }),
+    { timeout: 15_000 }
+  )
 })
 
 const SqliteLayer = Effect.gen(function*() {

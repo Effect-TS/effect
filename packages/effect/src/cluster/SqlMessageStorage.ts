@@ -19,14 +19,16 @@
  * plaintext, byte-compatible with rows written by previous versions.
  *
  * Do not delete rows directly while a runner is live. Use `MessageRetention` to
- * delete completed requests of ordinary entities, and see
- * `ClusterWorkflowEngine.layer` for resetting workflow storage between tests.
+ * delete completed requests of ordinary entities, `ClusterWorkflowEngine.retention`
+ * for settled workflow executions, and see `ClusterWorkflowEngine.layer` for
+ * resetting workflow storage between tests.
  *
- * On MySQL, `deleteProcessed` needs MySQL 8.0.1+ or MariaDB 10.6+ for
- * `SKIP LOCKED`. It runs at READ COMMITTED, which needs `binlog_format` `ROW`
- * or `MIXED`. Inside a caller's transaction it keeps that transaction's
+ * On MySQL, `deleteProcessed`, `deleteProcessedAddress`, and
+ * `ClusterWorkflowEngine.retention` need MySQL 8.0.1+ or MariaDB 10.6+ for
+ * `SKIP LOCKED`. They run at READ COMMITTED, which needs `binlog_format` `ROW`
+ * or `MIXED`. Inside a caller's transaction they keep that transaction's
  * isolation level, which must also be READ COMMITTED on MySQL before 8.0.20
- * and on MariaDB, or it can deadlock with a concurrent reply.
+ * and on MariaDB, or they can deadlock with a concurrent reply.
  *
  * @stability unstable
  * @since 4.0.0
@@ -505,11 +507,11 @@ export const makeEncodedStorage: (options?: {
         sql`
           DELETE r FROM ${repliesTableSql} r WITH (INDEX(${sql(repliesTable + "_request_lookup_idx")}))
           WHERE r.request_id IN (${ids})
-        `,
+        `.unprepared,
         sql`
           DELETE m FROM ${messagesTableSql} m WITH (INDEX(${sql(messagesTable + "_request_id_idx")}))
           WHERE m.request_id IN (${ids})
-        `
+        `.unprepared
       ),
     // A scanning DELETE locks every row it reads and can deadlock. MySQL
     // ignores FORCE INDEX here, so an optimizer hint keeps it on the index.
@@ -519,16 +521,16 @@ export const makeEncodedStorage: (options?: {
         sql`
           DELETE /*+ INDEX(${repliesTableSql} ${sql(repliesTable + "_request_lookup_idx")}) */
           FROM ${repliesTableSql} WHERE request_id IN (${ids})
-        `,
+        `.unprepared,
         sql`
           DELETE /*+ INDEX(${messagesTableSql} ${sql(messagesTable + "_request_id_idx")}) */
           FROM ${messagesTableSql} WHERE request_id IN (${ids})
-        `
+        `.unprepared
       ),
     orElse: () => (ids) =>
       Effect.andThen(
-        sql`DELETE FROM ${repliesTableSql} WHERE request_id IN (${ids})`,
-        sql`DELETE FROM ${messagesTableSql} WHERE request_id IN (${ids})`
+        sql`DELETE FROM ${repliesTableSql} WHERE request_id IN (${ids})`.unprepared,
+        sql`DELETE FROM ${messagesTableSql} WHERE request_id IN (${ids})`.unprepared
       )
   })
   // Gap locks at MySQL's default REPEATABLE READ let a scanning DELETE
@@ -539,6 +541,50 @@ export const makeEncodedStorage: (options?: {
       mysql: () => Effect.provideService(SqlClient.BeginTransaction, "SET TRANSACTION ISOLATION LEVEL READ COMMITTED"),
       orElse: () => identity
     })
+  const isProcessedValue = (value: boolean | number | bigint | null | undefined): boolean =>
+    value === true || value === 1 || value === 1n
+
+  const cutoffSnowflake = (completedBefore: number): Snowflake.Snowflake | undefined => {
+    // No signed snowflake id is at or before this. Also covers -Infinity and NaN.
+    if (!(completedBefore > Snowflake.constEpochMillis - 2 ** 41)) return undefined
+    // Reply timestamps are whole milliseconds, so round up. Every signed
+    // snowflake id is below the cap, which also covers Infinity.
+    return Snowflake.make({
+      timestamp: Math.min(Math.ceil(completedBefore), Snowflake.constEpochMillis + 2 ** 41),
+      machineId: MachineId.make(0),
+      sequence: 0
+    })
+  }
+
+  type LockedRequestRow = {
+    readonly id: string | bigint
+    readonly kind: 0 | 1 | 2 | 0n | 1n | 2n
+    readonly processed: boolean | number | bigint | null
+    readonly last_reply_id: string | bigint | null
+    readonly last_read: unknown
+  }
+
+  const lockRequestsById: (
+    idsLiteral: Fragment
+  ) => Effect.Effect<ReadonlyArray<LockedRequestRow>, SqlError> = sql.onDialectOrElse({
+    mysql: () => (idsLiteral) =>
+      sql<LockedRequestRow>`
+        SELECT ${idColumn}, kind, processed, ${sql.literal(idAs("last_reply_id", "last_reply_id"))}, last_read
+        FROM ${messagesTableSql} FORCE INDEX (id)
+        WHERE id IN (${idsLiteral})
+        ORDER BY id ASC
+        FOR UPDATE SKIP LOCKED
+      `.unprepared,
+    orElse: () => (idsLiteral) =>
+      sql<LockedRequestRow>`
+        SELECT ${idColumn}, kind, processed, ${sql.literal(idAs("last_reply_id", "last_reply_id"))}, last_read
+        FROM ${messagesTableSql} ${skipLockedHint}
+        WHERE id IN (${idsLiteral})
+        ORDER BY id ASC
+        ${forUpdateSkipLocked}
+      `.unprepared
+  })
+
   // Locks up to limit eligible requests, skipping locked ones, since waiting
   // can deadlock on MySQL gap locks. Ordering by last_reply_id keeps the
   // query on the retention index.
@@ -1004,15 +1050,8 @@ export const makeEncodedStorage: (options?: {
 
     deleteProcessed: Effect.fnUntraced(
       function*({ completedBefore, entityType, limit }) {
-        // No signed snowflake id is at or before this. Also covers -Infinity and NaN.
-        if (!(completedBefore > Snowflake.constEpochMillis - 2 ** 41)) return 0
-        // Reply timestamps are whole milliseconds, so round up. Every signed
-        // snowflake id is below the cap, which also covers Infinity.
-        const cutoff = Snowflake.make({
-          timestamp: Math.min(Math.ceil(completedBefore), Snowflake.constEpochMillis + 2 ** 41),
-          machineId: MachineId.make(0),
-          sequence: 0
-        })
+        const cutoff = cutoffSnowflake(completedBefore)
+        if (cutoff === undefined) return 0
         // Locked so a concurrent clearReplies cannot reset them first
         const rows = yield* lockDeletable(
           sql`
@@ -1027,6 +1066,270 @@ export const makeEncodedStorage: (options?: {
         const ids = sql.literal(rows.map((row) => String(row.id)).join(","))
         yield* deleteRequests(ids)
         return rows.length
+      },
+      sql.withTransaction,
+      cleanupIsolation,
+      Effect.provideService(SqlClient.SafeIntegers, true),
+      PersistenceError.refail,
+      withTracerDisabled
+    ),
+
+    processedRequests: Effect.fnUntraced(
+      function*({ afterReplyId, completedBefore, entityType, limit, tag }) {
+        if (!(limit > 0)) return []
+        const cutoff = cutoffSnowflake(completedBefore)
+        if (cutoff === undefined) return []
+        let cursor = afterReplyId !== undefined ? BigInt(afterReplyId) : undefined
+        if (cursor !== undefined && cursor >= cutoff) return []
+        const maxResults = Number.isFinite(limit) ? Math.floor(limit) : Number.MAX_SAFE_INTEGER
+        const pageSize = Math.min(maxResults, 1000)
+        const results: Array<{
+          readonly request: Envelope.PartialRequestEncoded
+          readonly reply: Reply.WithExitEncoded<any>
+        }> = []
+        while (results.length < maxResults) {
+          const fetchLimit = Math.min(pageSize, maxResults - results.length)
+          const rows = yield* sql<
+            MessageRow & ReplyJoinRow & {
+              readonly reply_kind: 0 | null | 0n
+              readonly last_reply_id: string | bigint | null
+            }
+          >`
+            SELECT ${messageJoinColumns}
+            FROM ${messagesTableSql} m
+            INNER JOIN ${repliesTableSql} r ON r.id = m.last_reply_id
+            WHERE m.entity_type = ${entityType}
+            AND m.kind = ${messageKindRequest}
+            AND m.processed = ${sqlTrue}
+            AND m.last_reply_id < ${sql.literal(String(cutoff))}
+            ${tag !== undefined ? sql`AND m.tag = ${tag}` : emptyFragment}
+            ${cursor !== undefined ? sql`AND m.last_reply_id > ${sql.literal(String(cursor))}` : emptyFragment}
+            ORDER BY m.last_reply_id ASC
+            ${limitFragment(fetchLimit)}
+          `.unprepared
+          if (rows.length === 0) break
+          for (const row of rows) {
+            if (row.entity_type !== entityType) continue
+            if (tag !== undefined && row.tag !== tag) continue
+            if (row.reply_reply_id === null || row.reply_kind === null) continue
+            if (Number(row.reply_kind) !== replyKind.WithExit) continue
+            const request: Envelope.PartialRequestEncoded = {
+              _tag: "Request",
+              requestId: String(row.id),
+              address: {
+                shardId: ShardId.fromStringEncoded(row.shard_id),
+                entityType: row.entity_type,
+                entityId: row.entity_id
+              },
+              tag: row.tag!,
+              payload: JSON.parse(row.payload!),
+              headers: JSON.parse(row.headers!),
+              ...(row.trace_id ?
+                ({
+                  traceId: row.trace_id,
+                  spanId: row.span_id!,
+                  sampled: !!row.sampled
+                }) :
+                undefined)
+            }
+            const reply: Reply.WithExitEncoded<any> = {
+              _tag: "WithExit",
+              id: String(row.reply_reply_id),
+              requestId: String(row.id),
+              exit: JSON.parse(row.reply_payload!)
+            }
+            results.push({ request, reply })
+            if (results.length >= maxResults) break
+          }
+          if (rows.length < fetchLimit) break
+          const lastRow = rows[rows.length - 1]
+          const nextCursor = lastRow.last_reply_id !== null ? BigInt(lastRow.last_reply_id) : undefined
+          if (nextCursor === undefined || (cursor !== undefined && nextCursor <= cursor)) break
+          cursor = nextCursor
+        }
+        return results
+      },
+      Effect.provideService(SqlClient.SafeIntegers, true),
+      PersistenceError.refail,
+      withTracerDisabled
+    ),
+
+    deleteProcessedAddress: Effect.fnUntraced(
+      function*({ address, completedBefore, expectedReplies, extraRequestIds }) {
+        const cutoff = cutoffSnowflake(completedBefore)
+        if (cutoff === undefined) return false
+
+        const rawAddressRows = yield* sql<{
+          readonly id: string | bigint
+          readonly entity_type: string
+          readonly entity_id: string
+          readonly kind: 0 | 1 | 2 | 0n | 1n | 2n
+          readonly processed: boolean | number | bigint | null
+          readonly request_id: string | bigint
+          readonly last_reply_id: string | bigint | null
+          readonly last_read: unknown
+        }>`
+          SELECT ${idColumn}, entity_type, entity_id, kind, processed,
+            ${sql.literal(idAs("request_id", "request_id"))},
+            ${sql.literal(idAs("last_reply_id", "last_reply_id"))},
+            last_read
+          FROM ${messagesTableSql}
+          WHERE entity_type = ${address.entityType}
+          AND entity_id = ${address.entityId}
+        `
+        // Enforce exact match regardless of column collation
+        const addressRows = rawAddressRows.filter(
+          (row) => row.entity_type === address.entityType && row.entity_id === address.entityId
+        )
+        if (addressRows.length === 0) return false
+
+        // Verify all Request rows on the address first, then verify control envelopes (AckChunk/Interrupt).
+        // Control envelopes arriving after a Request's WithExit reply remain processed = FALSE in storage,
+        // so they are eligible once older than cutoff and belonging to a verified processed request.
+        const addressRequestMap = new Map<string, string>()
+        const addressControlRows: Array<(typeof addressRows)[number]> = []
+        for (const row of addressRows) {
+          if (Number(row.kind) === messageKind.Request) {
+            if (!isProcessedValue(row.processed)) return false
+            if (BigInt(row.id) >= cutoff) return false
+            if (row.last_reply_id === null || BigInt(row.last_reply_id) >= cutoff) return false
+            addressRequestMap.set(String(row.id), String(row.last_reply_id))
+          } else {
+            addressControlRows.push(row)
+          }
+        }
+        if (addressRequestMap.size === 0) return false
+        for (const row of addressControlRows) {
+          if (BigInt(row.id) >= cutoff) return false
+          if (!addressRequestMap.has(String(row.request_id))) return false
+        }
+        if (expectedReplies !== undefined) {
+          for (const expected of expectedReplies) {
+            if (addressRequestMap.get(String(expected.requestId)) !== String(expected.replyId)) {
+              return false
+            }
+          }
+        }
+
+        const extraAllowUnprocessed = new Set<string>()
+        const extraProcessedIds = new Set<string>()
+        const extraRequestIdSet = new Set<string>()
+        let extraRowsCount = 0
+        let extraLiteral: Fragment | undefined
+        if (extraRequestIds !== undefined && extraRequestIds.length > 0) {
+          const uniqueExtraIds = Array.from(new Set(extraRequestIds.map(String)))
+          extraLiteral = sql.literal(uniqueExtraIds.join(","))
+          const extraRows = yield* sql<{
+            readonly id: string | bigint
+            readonly kind: 0 | 1 | 2 | 0n | 1n | 2n
+            readonly processed: boolean | number | bigint | null
+            readonly request_id: string | bigint
+            readonly last_reply_id: string | bigint | null
+            readonly last_read: unknown
+          }>`
+            SELECT ${idColumn}, kind, processed,
+              ${sql.literal(idAs("request_id", "request_id"))},
+              ${sql.literal(idAs("last_reply_id", "last_reply_id"))},
+              last_read
+            FROM ${messagesTableSql}
+            WHERE request_id IN (${extraLiteral})
+          `.unprepared
+          extraRowsCount = extraRows.length
+          const extraControlRows: Array<(typeof extraRows)[number]> = []
+          for (const row of extraRows) {
+            if (BigInt(row.id) >= cutoff) return false
+            if (Number(row.kind) === messageKind.Request) {
+              const reqId = String(row.id)
+              if (isProcessedValue(row.processed)) {
+                if (row.last_reply_id === null || BigInt(row.last_reply_id) >= cutoff) return false
+                extraProcessedIds.add(reqId)
+              } else {
+                if (
+                  (row.last_read !== null && row.last_read !== undefined) ||
+                  row.last_reply_id !== null
+                ) return false
+                extraAllowUnprocessed.add(reqId)
+              }
+              extraRequestIdSet.add(reqId)
+            } else {
+              extraControlRows.push(row)
+            }
+          }
+          for (const row of extraControlRows) {
+            const parentReqId = String(row.request_id)
+            if (extraAllowUnprocessed.has(parentReqId)) return false
+            if (!extraProcessedIds.has(parentReqId) && !addressRequestMap.has(parentReqId)) return false
+          }
+        }
+
+        const allRequestIds = Array.from(new Set([...addressRequestMap.keys(), ...extraRequestIdSet]))
+          .sort((a, b) => {
+            const ba = BigInt(a)
+            const bb = BigInt(b)
+            return ba < bb ? -1 : ba > bb ? 1 : 0
+          })
+        if (allRequestIds.length === 0) return false
+
+        const idsLiteral = sql.literal(allRequestIds.join(","))
+        const locked = yield* lockRequestsById(idsLiteral)
+        if (locked.length !== allRequestIds.length) return false
+
+        const lockedById = new Map<string, (typeof locked)[number]>()
+        for (const row of locked) {
+          const id = String(row.id)
+          lockedById.set(id, row)
+          if (addressRequestMap.has(id)) {
+            if (!isProcessedValue(row.processed)) return false
+            if (row.last_reply_id === null || BigInt(row.last_reply_id) >= cutoff) return false
+          } else if (extraAllowUnprocessed.has(id)) {
+            if (isProcessedValue(row.processed)) {
+              if (row.last_reply_id === null || BigInt(row.last_reply_id) >= cutoff) return false
+            } else if (
+              (row.last_read !== null && row.last_read !== undefined) ||
+              row.last_reply_id !== null
+            ) {
+              return false
+            }
+          } else {
+            if (!isProcessedValue(row.processed)) return false
+            if (row.last_reply_id === null || BigInt(row.last_reply_id) >= cutoff) return false
+          }
+        }
+        if (expectedReplies !== undefined) {
+          for (const expected of expectedReplies) {
+            const row = lockedById.get(String(expected.requestId))
+            if (row === undefined || String(row.last_reply_id) !== String(expected.replyId)) {
+              return false
+            }
+          }
+        }
+
+        // Recheck that no concurrent insert added new messages for the address or extra requests before locking
+        const verifyRows = yield* sql<{
+          readonly entity_type: string
+          readonly entity_id: string
+        }>`
+          SELECT entity_type, entity_id
+          FROM ${messagesTableSql}
+          WHERE entity_type = ${address.entityType}
+          AND entity_id = ${address.entityId}
+        `
+        const verifiedCount = verifyRows.filter(
+          (row) => row.entity_type === address.entityType && row.entity_id === address.entityId
+        ).length
+        if (verifiedCount !== addressRows.length) return false
+
+        if (extraLiteral !== undefined) {
+          const verifyExtra = yield* sql<{ readonly id: string | bigint }>`
+            SELECT ${idColumn}
+            FROM ${messagesTableSql}
+            WHERE request_id IN (${extraLiteral})
+          `.unprepared
+          if (verifyExtra.length !== extraRowsCount) return false
+        }
+
+        yield* deleteRequests(idsLiteral)
+        return true
       },
       sql.withTransaction,
       cleanupIsolation,

@@ -8,6 +8,7 @@
  * @since 4.0.0
  */
 import * as Cause from "../Cause.ts"
+import * as Clock from "../Clock.ts"
 import * as Context from "../Context.ts"
 import * as DateTime from "../DateTime.ts"
 import * as Deferred from "../Deferred.ts"
@@ -35,6 +36,7 @@ import { RetryingExecution } from "../workflow/internal/retry.ts"
 import { markScopeAbandoned, reuseOrForkScope } from "../workflow/internal/scope.ts"
 import * as Workflow from "../workflow/Workflow.ts"
 import * as WorkflowEngine from "../workflow/WorkflowEngine.ts"
+import type { MalformedMessage, PersistenceError } from "./ClusterError.ts"
 import * as ClusterSchema from "./ClusterSchema.ts"
 import * as DeliverAt from "./DeliverAt.ts"
 import * as Entity from "./Entity.ts"
@@ -48,7 +50,9 @@ import * as Message from "./Message.ts"
 import { MessageStorage } from "./MessageStorage.ts"
 import type { WithExitEncoded } from "./Reply.ts"
 import * as Reply from "./Reply.ts"
+import * as ShardId from "./ShardId.ts"
 import * as Sharding from "./Sharding.ts"
+import * as Singleton from "./Singleton.ts"
 import * as Snowflake from "./Snowflake.ts"
 
 /**
@@ -765,7 +769,12 @@ export const make = Effect.gen(function*() {
                 ).pipe(Rpc.wrap({ fork: true, uninterruptible: true })),
 
               parent: (request: Entity.Request<any>) => {
-                const ref = request.payload as ParentRef
+                const ref = request.payload as ParentRef & { readonly wake?: boolean }
+                // A non-detached parent calling an already-settled child registers
+                // itself for retention tracking without requesting a resume wake.
+                if (ref.wake === false) {
+                  return Effect.void
+                }
                 // The exiting run may have listed parents before this
                 // registration; wait for its reply, then wake.
                 if (currentRun?.completing) {
@@ -823,9 +832,15 @@ export const make = Effect.gen(function*() {
             return run
           }
           // Discarded, so an open transaction or an older runner cannot block it.
+          // Even when the child is already settled, record the parent dependency
+          // (`wake: false`) so retention keeps the child until this parent settles.
           const register = Effect.flatMap(
             runReply(workflow, executionId),
-            (reply) => isRunSettled(reply) ? Effect.void : client.parent(ref, { discard: true })
+            (reply) =>
+              client.parent(
+                isRunSettled(reply) ? { ...ref, wake: false } : ref,
+                { discard: true }
+              )
           )
           return Effect.andThen(register, run)
         }),
@@ -1183,7 +1198,10 @@ type ParentRef = typeof ParentRefSchema.Type
 const sameParent = (a: ParentRef, b: ParentRef) => a.workflowName === b.workflowName && a.executionId === b.executionId
 
 const ParentRpc = Rpc.make("parent", {
-  payload: ParentRefSchema.fields,
+  payload: {
+    ...ParentRefSchema.fields,
+    wake: Schema.optional(Schema.Boolean)
+  },
   // Length-prefixed so an execution id containing a separator cannot collide.
   primaryKey: (parent) => `${parent.workflowName.length}:${parent.workflowName}:${parent.executionId}`
 })
@@ -1294,12 +1312,12 @@ const InterruptSignal = DurableDeferred.make("Workflow/InterruptSignal")
  *
  * **Gotchas**
  *
- * Do not delete stored workflow messages or replies while a runner is live.
- * Workflow entities cache stored state until they go idle, so reusing an
+ * Do not delete stored workflow messages or replies directly while a runner is
+ * live. Workflow entities cache stored state until they go idle, so reusing an
  * idempotency key after deleting rows can return stale results or leave requests
- * unanswered. Give each test unique idempotency keys instead of clearing storage,
- * or stop every runner sharing the store and wait for their scopes to close
- * before clearing it.
+ * unanswered. Use {@link retention} for live cleanup of settled executions, give
+ * each test unique idempotency keys instead of clearing storage, or stop every
+ * runner sharing the store and wait for their scopes to close before clearing it.
  *
  * @stability unstable
  * @category layers
@@ -1312,6 +1330,307 @@ export const layer: Layer.Layer<
 > = ClockEntityLayer.pipe(
   Layer.provideMerge(Layer.effect(WorkflowEngine.WorkflowEngine)(make))
 )
+
+const retentionBatchSize = 1000
+const minLiveRetentionMillis = Duration.toMillis(entityMaxIdleTime) * 2
+const retentionAddressShard = ShardId.make("default", 0)
+
+const pruneCompletedBatch = (options: {
+  readonly workflow: Workflow.Any
+  readonly completedBefore: number
+  readonly limit: number
+  readonly afterReplyId?: Snowflake.Snowflake | undefined
+}): Effect.Effect<
+  { readonly deleted: number; readonly cursor: Snowflake.Snowflake | undefined; readonly exhausted: boolean },
+  PersistenceError | MalformedMessage,
+  MessageStorage
+> =>
+  Effect.gen(function*() {
+    const storage = yield* MessageStorage
+    const limit = Math.floor(options.limit)
+    if (limit <= 0) return { deleted: 0, cursor: options.afterReplyId, exhausted: true }
+
+    const entityType = `Workflow/${options.workflow._tag}`
+    const workflowTag = options.workflow._tag
+    let cursor = options.afterReplyId
+    let deleted = 0
+    let exhausted = false
+
+    while (deleted < limit) {
+      const pageSize = Math.min(Math.max(limit - deleted, 64), retentionBatchSize)
+      const candidates = yield* storage.processedRequests({
+        entityType,
+        tag: "run",
+        completedBefore: options.completedBefore,
+        afterReplyId: cursor,
+        limit: pageSize
+      })
+      if (candidates.length === 0) {
+        exhausted = true
+        break
+      }
+
+      for (const { reply, request } of candidates) {
+        if (deleted >= limit) break
+        cursor = Snowflake.Snowflake(reply.id)
+        if (isSuspendedReply(reply as WithExitEncoded<Workflow.ResultEncoded<any, any>>)) {
+          continue
+        }
+
+        const executionId = request.address.entityId
+        const workflowAddress = EntityAddress.make({
+          entityType: EntityType.make(entityType),
+          entityId: EntityId.make(executionId),
+          shardId: retentionAddressShard
+        })
+
+        // Collect all non-detached parents so a child is never pruned while a parent can still replay it.
+        const parents: Array<ParentRef> = []
+        const payloadParent = (request.payload as Record<string, unknown> | null)?.[payloadParentKey] as
+          | (ParentRef & { readonly detached?: boolean })
+          | undefined
+        if (payloadParent && !payloadParent.detached) {
+          parents.push({
+            workflowName: payloadParent.workflowName,
+            executionId: payloadParent.executionId
+          })
+        }
+        const registeredParents = yield* storage.requestsForAddress({
+          address: workflowAddress,
+          tag: "parent"
+        })
+        for (const registration of registeredParents) {
+          const ref = registration.payload as ParentRef | undefined
+          if (
+            ref &&
+            typeof ref.workflowName === "string" &&
+            typeof ref.executionId === "string" &&
+            !parents.some((existing) => sameParent(existing, ref))
+          ) {
+            parents.push(ref)
+          }
+        }
+
+        let blockedByParent = false
+        for (const parent of parents) {
+          const parentAddress = EntityAddress.make({
+            entityType: EntityType.make(`Workflow/${parent.workflowName}`),
+            entityId: EntityId.make(parent.executionId),
+            shardId: retentionAddressShard
+          })
+          const parentRunId = yield* storage.requestIdForPrimaryKey({
+            address: parentAddress,
+            tag: "run",
+            id: ""
+          })
+          if (Option.isNone(parentRunId)) {
+            // Parent was already pruned (and therefore settled earlier).
+            continue
+          }
+          const parentReplies = yield* storage.repliesForUnfiltered([parentRunId.value])
+          const lastParentReply = parentReplies[parentReplies.length - 1]
+          const parentSettled = lastParentReply !== undefined &&
+            lastParentReply._tag === "WithExit" &&
+            !isSuspendedReply(lastParentReply as WithExitEncoded<Workflow.ResultEncoded<any, any>>)
+          if (!parentSettled) {
+            blockedByParent = true
+            break
+          }
+        }
+        if (blockedByParent) continue
+
+        const clockAddress = EntityAddress.make({
+          entityType: ClockEntity.type,
+          entityId: EntityId.make(executionId),
+          shardId: retentionAddressShard
+        })
+        const clockRequests = yield* storage.requestsForAddress({
+          address: clockAddress,
+          tag: "run"
+        })
+        const matchingClockIds: Array<Snowflake.Snowflake> = []
+        for (const clockRequest of clockRequests) {
+          const clockPayload = clockRequest.payload as { readonly workflowName?: string } | undefined
+          if (clockPayload?.workflowName === workflowTag) {
+            matchingClockIds.push(Snowflake.Snowflake(clockRequest.requestId))
+          }
+        }
+
+        const removed = yield* storage.deleteProcessedAddress({
+          address: workflowAddress,
+          completedBefore: options.completedBefore,
+          expectedReplies: [{
+            requestId: Snowflake.Snowflake(request.requestId),
+            replyId: Snowflake.Snowflake(reply.id)
+          }],
+          extraRequestIds: matchingClockIds.length > 0 ? matchingClockIds : undefined
+        })
+        if (removed) {
+          deleted++
+        }
+      }
+
+      if (candidates.length < pageSize && deleted < limit) {
+        exhausted = true
+        break
+      }
+    }
+
+    return { deleted, cursor, exhausted }
+  })
+
+/**
+ * Deletes up to `limit` (default `1000`) settled executions of `workflow` whose
+ * final run reply is older than `completedBefore` (Unix milliseconds), together
+ * with their activities, deferreds, interrupts, parent registrations, resumes,
+ * and `DurableClock` messages.
+ *
+ * **When to use**
+ *
+ * Use to run explicit or batch cleanup of completed workflow executions from
+ * `MessageStorage`, or prefer {@link retention} to run cleanup continuously on
+ * a cluster singleton.
+ *
+ * **Details**
+ *
+ * - Running executions and suspended executions (including `DurableClock`,
+ *   `DurableDeferred`, child waits, and `Workflow.SuspendOnFailure` failures)
+ *   are never deleted.
+ * - Child executions with any non-detached parent whose run has not yet settled
+ *   are skipped so a replaying parent continues to read its child's stored
+ *   result. Detached children are eligible independently of their parent.
+ * - Executions with unprocessed or newer messages (such as a recent
+ *   `deferredDone` or `parent` registration) are skipped.
+ * - Calling `Workflow.execute` again with the same idempotency key after an
+ *   execution is pruned starts a fresh run, and `Workflow.poll` returns
+ *   `Option.none()`.
+ *
+ * **Gotchas**
+ *
+ * - When runners are live, pass a `completedBefore` at least 20 seconds before
+ *   now (twice the workflow entity idle timeout) and older than any external
+ *   `DurableDeferred.done` callbacks, `Workflow.poll` readers, or suspended
+ *   parents that may replay a detached child call.
+ * - SQL storage on MySQL needs MySQL 8.0.1+ or MariaDB 10.6+, and
+ *   `binlog_format` `ROW` or `MIXED`.
+ *
+ * @stability unstable
+ * @category retention
+ * @since 4.3.0
+ */
+export const pruneCompleted = (options: {
+  readonly workflow: Workflow.Any
+  readonly completedBefore: number
+  readonly limit?: number | undefined
+}): Effect.Effect<number, PersistenceError | MalformedMessage, MessageStorage> =>
+  Effect.map(
+    pruneCompletedBatch({
+      workflow: options.workflow,
+      completedBefore: options.completedBefore,
+      limit: options.limit ?? retentionBatchSize
+    }),
+    ({ deleted }) => deleted
+  )
+
+/**
+ * Creates a layer that registers a cluster singleton deleting settled
+ * executions of `workflow` once they are older than `retention`.
+ *
+ * **When to use**
+ *
+ * Use when long-lived workflows would otherwise grow `cluster_messages` and
+ * `cluster_replies` without bound.
+ *
+ * **Details**
+ *
+ * Every `interval` (default 1 minute), the singleton calls
+ * {@link pruneCompleted} in batches of 1000 until all eligible settled
+ * executions older than `retention` have been pruned. Suspended executions and
+ * children whose non-detached parent has not settled are kept. Failures are
+ * logged and retried on the next interval.
+ *
+ * The singleton runs in `shardGroup` (default `"default"`), not the workflow's
+ * shard group.
+ *
+ * **Gotchas**
+ *
+ * - Effective retention is at least 20 seconds (twice the workflow entity idle
+ *   timeout) so live runners evict resident workflow and `DurableClock`
+ *   entities before rows are deleted.
+ * - Choose a retention longer than external `DurableDeferred.done` callbacks,
+ *   `Workflow.poll` readers, and any parent that might replay a detached child
+ *   call.
+ * - Executing `workflow` again with the same idempotency key after retention
+ *   starts a new run, and `Workflow.poll` returns `Option.none()`.
+ * - Include the layer on every runner that can be assigned `shardGroup`, so it
+ *   keeps running when shards move.
+ * - SQL storage on MySQL needs MySQL 8.0.1+ or MariaDB 10.6+, and
+ *   `binlog_format` `ROW` or `MIXED`. Otherwise every cleanup fails and is
+ *   logged.
+ *
+ * **Example** (Retaining settled workflow executions for 30 days)
+ *
+ * ```ts
+ * import { Effect, Layer, Schema } from "effect"
+ * import { ClusterWorkflowEngine } from "effect/cluster"
+ * import { Workflow } from "effect/workflow"
+ *
+ * const OrderWorkflow = Workflow.make("OrderWorkflow", {
+ *   payload: { orderId: Schema.String },
+ *   success: Schema.Void,
+ *   idempotencyKey: ({ orderId }) => orderId
+ * })
+ *
+ * export const OrderWorkflowLive = Layer.mergeAll(
+ *   OrderWorkflow.toLayer(() => Effect.void),
+ *   ClusterWorkflowEngine.retention({ workflow: OrderWorkflow, retention: "30 days" })
+ * )
+ * ```
+ *
+ * @stability unstable
+ * @category layers
+ * @since 4.3.0
+ */
+export const retention = (options: {
+  readonly workflow: Workflow.Any
+  readonly retention: Duration.Input
+  readonly interval?: Duration.Input | undefined
+  readonly shardGroup?: string | undefined
+}): Layer.Layer<never, never, Sharding.Sharding | MessageStorage> => {
+  const workflowTag = options.workflow._tag
+  const effectiveRetention = Math.max(Duration.toMillis(options.retention), minLiveRetentionMillis)
+  const interval = options.interval ?? Duration.minutes(1)
+  return Singleton.make(
+    `effect/cluster/ClusterWorkflowEngine/retention/${workflowTag}`,
+    Effect.gen(function*() {
+      while (true) {
+        yield* Effect.sleep(interval)
+        const completedBefore = (yield* Clock.currentTimeMillis) - effectiveRetention
+        yield* Effect.gen(function*() {
+          let cursor: Snowflake.Snowflake | undefined
+          while (true) {
+            const batch = yield* pruneCompletedBatch({
+              workflow: options.workflow,
+              completedBefore,
+              limit: retentionBatchSize,
+              afterReplyId: cursor
+            })
+            cursor = batch.cursor
+            if (batch.exhausted || batch.deleted < retentionBatchSize) break
+          }
+        }).pipe(
+          Effect.catchCause((cause) => Effect.logWarning("Workflow retention failed", cause))
+        )
+      }
+    }).pipe(
+      Effect.annotateLogs({
+        module: "effect/cluster/ClusterWorkflowEngine/retention",
+        workflow: workflowTag
+      })
+    ),
+    { shardGroup: options.shardGroup }
+  )
+}
 
 const payloadShape = (workflow: Workflow.Any): string => {
   try {
