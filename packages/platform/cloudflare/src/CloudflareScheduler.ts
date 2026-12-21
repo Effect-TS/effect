@@ -34,8 +34,11 @@ import * as Scheduler from "effect/Scheduler"
  * waking request continues without waiting for it. Every fiber resumes a
  * microtask after it is woken, including one woken by its own request, so the
  * scheduler's `executionMode` is `"async"`. Other queued work, such as a
- * fiber that yields or a forked fiber's start, is dispatched like
- * `MixedScheduler`'s, and the fiber parks until it runs.
+ * fiber that yields, a forked fiber's start, or a `Queue`, `Semaphore` or
+ * `Latch` waking its waiters, is dispatched like `MixedScheduler`'s, and a
+ * fiber parks until it runs. The request that queues a batch of this work
+ * keeps running, through `waitUntil`, until the batch runs, so a request
+ * that wakes a fiber can respond at once.
  *
  * While a fiber waits, its owner registers the pending resumption with
  * `waitUntil` from `cloudflare:workers` and holds a timer, which counts as
@@ -60,6 +63,11 @@ import * as Scheduler from "effect/Scheduler"
  * Owner resumption needs the `handle_cross_request_promise_resolution`
  * compatibility flag, enabled by default from 2024-10-14; the constructor
  * throws without it.
+ *
+ * A `Queue` keeps the dispatcher of the fiber that created it. Create shared
+ * queues with this scheduler too: one created under `MixedScheduler` can lose
+ * its wake-up when the request that queued it ends, and then never wakes its
+ * takers again.
  *
  * When `Fiber.setContext` gives a suspended fiber another scheduler, only the
  * fiber's next run is in its owner. It uses the other scheduler from then on:
@@ -86,7 +94,7 @@ export class CloudflareScheduler extends Scheduler.MixedScheduler implements Sch
    * @since 4.2.0
    */
   constructor() {
-    super("async")
+    super("async", dispatch)
     if (compatibilityFlags?.handle_cross_request_promise_resolution === false) {
       throw new Error(
         "CloudflareScheduler requires the handle_cross_request_promise_resolution compatibility flag"
@@ -160,3 +168,32 @@ const compatibilityFlags: Record<string, boolean | undefined> | undefined = (glo
 const waits = new WeakMap<Scheduler.ParkedFiber, (run: () => void) => void>()
 
 const noop = (): void => {}
+
+const schedule = new Scheduler.MixedScheduler().setImmediate
+
+// Dispatches a batch of queued work like MixedScheduler, and keeps the request
+// that queued it running until the batch runs or is cancelled. Otherwise a
+// request that wakes a fiber and responds at once loses the batch's timer, and
+// the dispatcher, which waits on that timer, never runs again.
+const dispatch = (f: () => void): () => void => {
+  let release!: () => void
+  const held = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const cancel = schedule(() => {
+    try {
+      f()
+    } finally {
+      release()
+    }
+  })
+  try {
+    waitUntil(held)
+  } catch {
+    // No request owns the batch in global scope
+  }
+  return () => {
+    cancel()
+    release()
+  }
+}

@@ -18,7 +18,8 @@ const bundle = () =>
     }
   }).then((result) => result.outputFiles[0].text)
 
-describe("CloudflareScheduler", () => {
+// The tests share one Worker and count its pending timers, so they cannot run concurrently
+describe("CloudflareScheduler", { concurrent: false }, () => {
   let miniflare: Miniflare
   const fetch = async (path: string) => {
     const response = await miniflare.dispatchFetch(`http://localhost${path}`)
@@ -48,5 +49,17 @@ describe("CloudflareScheduler", () => {
       body = await (await fetch("/log")).json()
     }
     assert.deepStrictEqual(body, { log: [{ store: "owner", io: "owner" }], exited: true, timers: 0 })
+  })
+
+  it("wakes Queue, Semaphore and Latch waiters from a request that responds at once", async () => {
+    await fetch("/park-waiters")
+    await sleep(100)
+    await fetch("/wake-waiters")
+    let body: any
+    for (let i = 0; i < 50 && !body?.every((tag: string) => tag === "Success"); i++) {
+      await sleep(20)
+      body = await (await fetch("/waiters")).json()
+    }
+    assert.deepStrictEqual(body, ["Success", "Success", "Success"])
   })
 })

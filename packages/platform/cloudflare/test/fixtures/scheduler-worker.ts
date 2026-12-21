@@ -1,5 +1,5 @@
 import { CloudflareScheduler } from "@effect/platform-cloudflare/CloudflareScheduler"
-import { Deferred, Effect, type Fiber } from "effect"
+import { Deferred, Effect, type Fiber, Latch, Queue, Semaphore } from "effect"
 import { AsyncLocalStorage } from "node:async_hooks"
 
 declare const WebSocketPair: new() => Record<0 | 1, { readyState: number }>
@@ -25,6 +25,12 @@ Object.assign(globalThis, {
 const deferred = Deferred.makeUnsafe<void>()
 const log: Array<{ readonly store: string | undefined; readonly io: string }> = []
 let fiber: Fiber.Fiber<unknown> | undefined
+
+// Primitives that wake their waiters through a dispatcher batch
+const semaphore = Semaphore.makeUnsafe(0)
+const latch = Latch.makeUnsafe()
+let queue: Queue.Queue<number> | undefined
+let waiters: Array<Fiber.Fiber<unknown>> = []
 
 // The /park request owns a fiber that a /wake request wakes
 export default {
@@ -56,6 +62,18 @@ export default {
           await Effect.runPromise(Deferred.succeed(deferred, undefined), { scheduler })
           return new Response("woken")
         })
+      case "/park-waiters":
+        queue = await Effect.runPromise(Queue.unbounded<number>(), { scheduler })
+        waiters = [Queue.take(queue), semaphore.take(1), latch.await].map((effect) =>
+          Effect.runFork(effect, { scheduler })
+        )
+        return new Response("parked")
+      case "/wake-waiters":
+        // Responds without keeping the request running
+        await Effect.runPromise(Effect.all([Queue.offer(queue!, 1), semaphore.release(1), latch.open]), { scheduler })
+        return new Response("woken")
+      case "/waiters":
+        return Response.json(waiters.map((fiber) => fiber.pollUnsafe()?._tag ?? "pending"))
       case "/log":
         return Response.json({ log, exited: fiber!.pollUnsafe() !== undefined, timers: pendingTimers.size })
     }
