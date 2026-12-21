@@ -79,6 +79,7 @@ describe("discover", () => {
             Response.json({
               issuer: local,
               token_endpoint: `${local}/token`,
+              authorization_endpoint: null,
               revocation_endpoint: null,
               userinfo_endpoint: null,
               jwks_uri: null
@@ -87,6 +88,10 @@ describe("discover", () => {
         )
       )
       assert.strictEqual(metadata.issuer, local)
+      for (const key of ["authorization_endpoint", "revocation_endpoint", "userinfo_endpoint", "jwks_uri"] as const) {
+        assert.isUndefined(metadata[key])
+        assert.isFalse(key in metadata)
+      }
     }))
 
   it.effect("runs on first use and retries after a failure", () =>
@@ -162,8 +167,17 @@ it.effect("authorize rejects reserved parameters and servers that require PAR", 
     const par = yield* makeClient(() => new Response(), {
       server: { ...server, require_pushed_authorization_requests: true }
     })
-    const reason = yield* failureReason(par.client.authorize({ redirectUri: "https://app.example" }))
-    assert.include(reason.message, "pushed authorization requests")
+    assert.deepInclude(yield* failureReason(par.client.authorize({ redirectUri: "https://app.example" })), {
+      _tag: "Unsupported",
+      endpoint: "authorization"
+    })
+    const noAuth = yield* makeClient(() => new Response(), {
+      server: { issuer, token_endpoint: server.token_endpoint }
+    })
+    assert.deepInclude(yield* failureReason(noAuth.client.authorize({ redirectUri: "https://app.example" })), {
+      _tag: "Unsupported",
+      endpoint: "authorization"
+    })
   }))
 
 describe("callback", () => {
@@ -223,6 +237,14 @@ describe("callback", () => {
       }
       const denied = yield* reject({ error: "access_denied", error_description: "No", state: "state", iss })
       assert.deepInclude(denied, { _tag: "ErrorResponse", endpoint: "authorization", code: "access_denied" })
+      assert.strictEqual(requests.length, 0)
+
+      // `verifyCallback` checks the callback and returns the code without redeeming it.
+      const verified = yield* client.verifyCallback(
+        transaction,
+        `/callback?code=code&state=state&iss=${encodeURIComponent(iss)}`
+      )
+      assert.deepStrictEqual(verified, { code: "code" })
       assert.strictEqual(requests.length, 0)
 
       // Raw `form_post` bodies are passed as `URLSearchParams`.
@@ -379,6 +401,14 @@ it.effect("revoke posts the token and reports failures", () =>
       endpoint: "revocation",
       code: "unsupported_token_type"
     })
+    const withoutRevocation = yield* makeClient(() => new Response(), {
+      server: { issuer, token_endpoint: server.token_endpoint }
+    })
+    assert.deepInclude(yield* failureReason(withoutRevocation.client.revoke("refresh")), {
+      _tag: "Unsupported",
+      endpoint: "revocation"
+    })
+    assert.strictEqual(withoutRevocation.requests.length, 0)
   }))
 
 describe("DPoP", () => {
@@ -392,11 +422,14 @@ describe("DPoP", () => {
         dpop,
         server: { ...server, dpop_signing_alg_values_supported: ["RS256"] }
       })
-      assert.strictEqual(
-        (yield* failureReason(incompatible.client.authorize({ redirectUri: "https://app.example/callback" })))._tag,
-        "RequestFailed"
+      assert.deepInclude(
+        yield* failureReason(incompatible.client.authorize({ redirectUri: "https://app.example/callback" })),
+        { _tag: "Unsupported", endpoint: "authorization" }
       )
-      assert.strictEqual((yield* failureReason(incompatible.client.clientCredentials()))._tag, "RequestFailed")
+      assert.deepInclude(yield* failureReason(incompatible.client.clientCredentials()), {
+        _tag: "Unsupported",
+        endpoint: "token"
+      })
       assert.strictEqual(incompatible.requests.length, 0)
 
       let returnBearer = false

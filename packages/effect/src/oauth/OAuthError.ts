@@ -123,6 +123,25 @@ export class ClientAuthFailed extends Data.TaggedError("ClientAuthFailed")<{
 }
 
 /**
+ * Reason for an operation the authorization server does not support, such as a
+ * missing optional endpoint, required pushed authorization requests, or an
+ * unsupported DPoP algorithm. No HTTP request is sent.
+ *
+ * @stability unstable
+ * @category errors
+ * @since 4.3.0
+ */
+export class Unsupported extends Data.TaggedError("Unsupported")<{
+  readonly endpoint: "discovery" | "authorization" | "token" | "revocation" | "userinfo"
+  readonly description: string
+  readonly cause?: unknown
+}> {
+  override get message(): string {
+    return `${this.endpoint}: ${this.description}`
+  }
+}
+
+/**
  * Union of the reasons carried by `OAuthError`.
  *
  * @stability unstable
@@ -135,6 +154,7 @@ export type OAuthErrorReason =
   | CallbackRejected
   | VerificationFailed
   | ClientAuthFailed
+  | Unsupported
 
 /**
  * Error returned by the `effect/oauth` modules.

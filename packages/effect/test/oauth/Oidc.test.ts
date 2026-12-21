@@ -100,6 +100,14 @@ describe("callback", () => {
       const { client, requests } = yield* setup
       const { transaction } = yield* client.authorize({ redirectUri })
       const { nonce: _, ...withoutNonce } = transaction
+      assert.deepInclude(
+        yield* failureReason(client.verifyCallback(withoutNonce, { code: "code", state: transaction.state })),
+        { _tag: "CallbackRejected", reason: "transactionMismatch" }
+      )
+      assert.deepStrictEqual(
+        yield* client.verifyCallback(transaction, { code: "code", state: transaction.state }),
+        { code: "code" }
+      )
       const reason = yield* failureReason(client.callback(withoutNonce, { code: "code", state: transaction.state }))
       assert.deepInclude(reason, { _tag: "CallbackRejected", reason: "transactionMismatch" })
       assert.strictEqual(requests.length, 0)
@@ -114,9 +122,11 @@ it.effect("algorithms pins accepted ID token signing algorithms", () =>
     const es256Key = yield* Jwk.importPrivate(es256Pair.privateKey, "ES256")
     const es384Key = yield* Jwk.importPrivate(es384Pair.privateKey, "ES384")
     const http = stubHttp(() => Response.json({ keys: [es256Pair.publicKey, es384Pair.publicKey] }))
-    const pinned = yield* Oidc.make({ server, clientId: "client", algorithms: ["ES384"] }).pipe(
+    const algorithms: Array<Jwk.AsymmetricAlgorithm> = ["ES384"]
+    const pinned = yield* Oidc.make({ server, clientId: "client", algorithms }).pipe(
       Effect.provide(Layer.merge(cryptoLayer, http.layer))
     )
+    algorithms.push("ES256")
     const signWith = (signingKey: Jwk.PrivateKey) =>
       Jwt.sign(
         Schema.Record(Schema.String, Schema.Unknown),
@@ -205,6 +215,19 @@ it.effect("userInfo sends the access token and checks the subject", () =>
       "VerificationFailed"
     )
     assert.deepInclude(yield* failureReason(client.userInfo("expired")), { _tag: "RequestFailed", status: 401 })
+
+    const minimal = yield* Oidc.make({
+      server: { issuer, token_endpoint: server.token_endpoint },
+      clientId: "client"
+    }).pipe(Effect.provide(Layer.merge(cryptoLayer, stubHttp(() => new Response()).layer)))
+    assert.deepInclude(yield* failureReason(minimal.userInfo("access")), {
+      _tag: "Unsupported",
+      endpoint: "userinfo"
+    })
+    assert.deepInclude(yield* failureReason(minimal.verifyIdToken("a.b.c")), {
+      _tag: "Unsupported",
+      endpoint: "discovery"
+    })
   }))
 
 it.effect("supports DPoP across authorize, callback, and userInfo with WWW-Authenticate nonce challenge", () =>

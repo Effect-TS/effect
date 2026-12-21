@@ -73,6 +73,7 @@ import {
   readJson,
   requestFailed,
   reservedParameter,
+  unsupported,
   utf8
 } from "./internal/utils.ts"
 import * as OAuthError from "./OAuthError.ts"
@@ -205,6 +206,17 @@ export class Client extends Context.Service<Client, {
     readonly dpop?: Dpop.Signer | undefined
     readonly parameters?: UrlParams.Input | undefined
   }) => Effect.Effect<{ readonly url: URL; readonly transaction: Transaction }, OAuthError.OAuthError>
+  /**
+   * Checks the callback against the transaction and the server and returns the
+   * authorization code without sending a token request. Use this when redeeming
+   * the code yourself, for example with a provider whose token response is not
+   * standard OAuth.
+   */
+  readonly verifyCallback: (
+    transaction: Transaction,
+    params: CallbackInput,
+    options?: { readonly dpop?: Dpop.Signer | undefined }
+  ) => Effect.Effect<{ readonly code: string }, OAuthError.OAuthError>
   /**
    * Checks the callback against the transaction and the server, then redeems
    * the code. A rejected callback sends no token request.
@@ -362,13 +374,18 @@ const discoverWith = Effect.fnUntraced(function*(
     if (!matchesIssuer(isIssuer, issuer, body.issuer as string)) {
       return yield* requestFailed("discovery", "The discovery document is for another issuer", status)
     }
-    return body as AuthorizationServer
+    const normalized: Record<string, unknown> = { ...body }
+    for (const key of nullableEndpoints) {
+      if (normalized[key] === null) delete normalized[key]
+    }
+    return normalized as AuthorizationServer
   }
   return yield* requestFailed("discovery", "The discovery document was not found", status)
 })
 
 const requiredEndpoints = ["issuer", "token_endpoint"]
 const optionalEndpoints = ["authorization_endpoint", "revocation_endpoint", "userinfo_endpoint"]
+const nullableEndpoints = [...optionalEndpoints, "jwks_uri"]
 
 const invalidEndpoint = (server: Readonly<Record<string, unknown>>): string | undefined => {
   const key = [...requiredEndpoints, ...optionalEndpoints.filter((key) => server[key] != null)]
@@ -455,10 +472,10 @@ export const make = Effect.fnUntraced(function*<R = never>(
     const metadata = yield* server
     const url = endpoint === "token" ? metadata.token_endpoint : metadata.revocation_endpoint
     if (url == null) {
-      return yield* requestFailed(endpoint, `The authorization server has no ${endpoint} endpoint`)
+      return yield* unsupported(endpoint, `The authorization server has no ${endpoint} endpoint`)
     }
     if (dpopSigner !== undefined && !supportsDpopAlgorithm(metadata, dpopSigner)) {
-      return yield* requestFailed(
+      return yield* unsupported(
         endpoint,
         `The authorization server does not support DPoP algorithm ${dpopSigner.algorithm}`
       )
@@ -554,19 +571,65 @@ export const make = Effect.fnUntraced(function*<R = never>(
       { dpop: options.dpop }
     )
 
+  const verifyCallback: Client["Service"]["verifyCallback"] = Effect.fnUntraced(
+    function*(transaction, input, callbackOptions) {
+      const params = callbackParams(input)
+      if (params === undefined) return yield* fail(new OAuthError.CallbackRejected({ reason: "invalidUrl" }))
+      const values = new Map<string, string>()
+      for (const [key, value] of params) {
+        if (values.has(key)) return yield* fail(new OAuthError.CallbackRejected({ reason: "duplicateParameter" }))
+        values.set(key, value)
+      }
+      if (values.get("state") !== transaction.state) {
+        return yield* fail(new OAuthError.CallbackRejected({ reason: "stateMismatch" }))
+      }
+      const metadata = yield* server
+      const signer = callbackOptions?.dpop ?? defaultDpop
+      // Bind the transaction to this registration and DPoP key before returning or sending its code.
+      if (
+        transaction.issuer !== metadata.issuer ||
+        transaction.clientId !== clientId ||
+        (transaction.dpopJkt !== undefined && transaction.dpopJkt !== signer?.thumbprint)
+      ) {
+        return yield* fail(new OAuthError.CallbackRejected({ reason: "transactionMismatch" }))
+      }
+      const iss = values.get("iss")
+      if (iss === undefined) {
+        if (metadata.authorization_response_iss_parameter_supported === true) {
+          return yield* fail(new OAuthError.CallbackRejected({ reason: "missingIssuer" }))
+        }
+      } else if (!matchesIssuer(isIssuer, metadata.issuer, iss)) {
+        return yield* fail(new OAuthError.CallbackRejected({ reason: "issuerMismatch" }))
+      }
+      const error = values.get("error")
+      if (error !== undefined) {
+        return yield* fail(
+          new OAuthError.ErrorResponse({
+            endpoint: "authorization",
+            code: error,
+            description: values.get("error_description")
+          })
+        )
+      }
+      const code = values.get("code")
+      if (code === undefined) return yield* fail(new OAuthError.CallbackRejected({ reason: "missingCode" }))
+      return { code }
+    }
+  )
+
   return Client.of({
     server,
     authorize: Effect.fnUntraced(function*(authorizeOptions) {
       const metadata = yield* server
       if (metadata.authorization_endpoint == null) {
-        return yield* requestFailed("authorization", "The authorization server has no authorization endpoint")
+        return yield* unsupported("authorization", "The authorization server has no authorization endpoint")
       }
       if (metadata.require_pushed_authorization_requests === true) {
-        return yield* requestFailed("authorization", "The authorization server requires pushed authorization requests")
+        return yield* unsupported("authorization", "The authorization server requires pushed authorization requests")
       }
       const signer = authorizeOptions.dpop ?? defaultDpop
       if (signer !== undefined && !supportsDpopAlgorithm(metadata, signer)) {
-        return yield* requestFailed(
+        return yield* unsupported(
           "authorization",
           `The authorization server does not support DPoP algorithm ${signer.algorithm}`
         )
@@ -608,52 +671,14 @@ export const make = Effect.fnUntraced(function*<R = never>(
         }
       }
     }),
+    verifyCallback,
     callback: Effect.fnUntraced(function*(transaction, input, callbackOptions) {
-      const params = callbackParams(input)
-      if (params === undefined) return yield* fail(new OAuthError.CallbackRejected({ reason: "invalidUrl" }))
-      const values = new Map<string, string>()
-      for (const [key, value] of params) {
-        if (values.has(key)) return yield* fail(new OAuthError.CallbackRejected({ reason: "duplicateParameter" }))
-        values.set(key, value)
-      }
-      if (values.get("state") !== transaction.state) {
-        return yield* fail(new OAuthError.CallbackRejected({ reason: "stateMismatch" }))
-      }
-      const metadata = yield* server
-      const signer = callbackOptions?.dpop ?? defaultDpop
-      // Bind the transaction to this registration and DPoP key before sending its code and verifier.
-      if (
-        transaction.issuer !== metadata.issuer ||
-        transaction.clientId !== clientId ||
-        (transaction.dpopJkt !== undefined && transaction.dpopJkt !== signer?.thumbprint)
-      ) {
-        return yield* fail(new OAuthError.CallbackRejected({ reason: "transactionMismatch" }))
-      }
-      const iss = values.get("iss")
-      if (iss === undefined) {
-        if (metadata.authorization_response_iss_parameter_supported === true) {
-          return yield* fail(new OAuthError.CallbackRejected({ reason: "missingIssuer" }))
-        }
-      } else if (!matchesIssuer(isIssuer, metadata.issuer, iss)) {
-        return yield* fail(new OAuthError.CallbackRejected({ reason: "issuerMismatch" }))
-      }
-      const error = values.get("error")
-      if (error !== undefined) {
-        return yield* fail(
-          new OAuthError.ErrorResponse({
-            endpoint: "authorization",
-            code: error,
-            description: values.get("error_description")
-          })
-        )
-      }
-      const code = values.get("code")
-      if (code === undefined) return yield* fail(new OAuthError.CallbackRejected({ reason: "missingCode" }))
+      const { code } = yield* verifyCallback(transaction, input, callbackOptions)
       return yield* exchangeCode({
         code,
         codeVerifier: transaction.codeVerifier,
         redirectUri: transaction.redirectUri,
-        dpop: signer
+        dpop: callbackOptions?.dpop ?? defaultDpop
       })
     }),
     exchangeCode,

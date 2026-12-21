@@ -27,6 +27,13 @@ export const requestFailed = (
 ) => fail(new OAuthError.RequestFailed({ endpoint, description, status, cause }))
 
 /** @internal */
+export const unsupported = (
+  endpoint: OAuthError.Unsupported["endpoint"],
+  description: string,
+  cause?: unknown
+) => fail(new OAuthError.Unsupported({ endpoint, description, cause }))
+
+/** @internal */
 export const verificationFailed = (description: string, cause?: unknown) =>
   fail(new OAuthError.VerificationFailed({ description, cause }))
 

@@ -73,6 +73,7 @@ import {
   readJson,
   requestFailed,
   reservedParameter,
+  unsupported,
   utf8,
   verificationFailed
 } from "./internal/utils.ts"
@@ -166,7 +167,7 @@ export type StandardClaims = typeof StandardClaims.Type
  */
 export class Client extends Context.Service<
   Client,
-  Omit<OAuth.Client["Service"], "authorize" | "callback" | "refresh"> & {
+  Omit<OAuth.Client["Service"], "authorize" | "verifyCallback" | "callback" | "refresh"> & {
     /**
      * Builds an OAuth authorization URL with the `openid` scope and a
      * fresh `nonce`. `maxAge` is sent as `max_age` and checked against the
@@ -179,6 +180,15 @@ export class Client extends Context.Service<
       readonly dpop?: Dpop.Signer | undefined
       readonly parameters?: UrlParams.Input | undefined
     }) => Effect.Effect<{ readonly url: URL; readonly transaction: OAuth.Transaction }, OAuthError.OAuthError>
+    /**
+     * Checks the callback (requiring the transaction to carry a `nonce`) and
+     * returns the authorization code without sending a token request.
+     */
+    readonly verifyCallback: (
+      transaction: OAuth.Transaction,
+      params: OAuth.CallbackInput,
+      options?: { readonly dpop?: Dpop.Signer | undefined }
+    ) => Effect.Effect<{ readonly code: string }, OAuthError.OAuthError>
     /**
      * Checks the callback (requiring the transaction to carry a `nonce`) and
      * redeems the code, then requires an ID token issued to the transaction's
@@ -298,7 +308,7 @@ export const make = Effect.fnUntraced(function*<R = never>(
   const digest = yield* Digest.Digest
   const signature = yield* Signature.Signature
   const scope = yield* Effect.scope
-  const idTokenAlgorithms = options.algorithms ?? defaultAlgorithms
+  const idTokenAlgorithms = options.algorithms === undefined ? defaultAlgorithms : [...options.algorithms]
   const audiences = [options.clientId, ...(options.audiences ?? [])]
   const clockTolerance = Duration.toMillis(options.clockTolerance ?? "30 seconds")
   const defaultDpop = options.dpop
@@ -310,11 +320,11 @@ export const make = Effect.fnUntraced(function*<R = never>(
     : yield* cacheSuccess(
       Effect.flatMap(oauth.server, (server) =>
         server.jwks_uri == null
-          ? requestFailed("discovery", "The authorization server has no jwks_uri")
+          ? unsupported("discovery", "The authorization server has no jwks_uri")
           : Jwks.makeRemote({ url: server.jwks_uri }).pipe(
             Effect.provideService(HttpClient.HttpClient, noRedirectHttpClient),
             Effect.provideService(Scope.Scope, scope),
-            Effect.catch((cause) => requestFailed("discovery", "The jwks_uri is not supported", undefined, cause))
+            Effect.catch((cause) => unsupported("discovery", "The jwks_uri is not supported", cause))
           ))
     )
 
@@ -412,6 +422,12 @@ export const make = Effect.fnUntraced(function*<R = never>(
       })
       return { url, transaction: maxAge === undefined ? { ...transaction, nonce } : { ...transaction, nonce, maxAge } }
     }),
+    verifyCallback: Effect.fnUntraced(function*(transaction, params, callbackOptions) {
+      if (transaction.nonce === undefined || transaction.nonce.length === 0) {
+        return yield* fail(new OAuthError.CallbackRejected({ reason: "transactionMismatch" }))
+      }
+      return yield* oauth.verifyCallback(transaction, params, callbackOptions)
+    }),
     callback: Effect.fnUntraced(function*(transaction, params, callbackOptions) {
       if (transaction.nonce === undefined || transaction.nonce.length === 0) {
         return yield* fail(new OAuthError.CallbackRejected({ reason: "transactionMismatch" }))
@@ -438,7 +454,7 @@ export const make = Effect.fnUntraced(function*<R = never>(
     userInfo: Effect.fnUntraced(function*(accessToken, userInfoOptions) {
       const server = yield* oauth.server
       if (server.userinfo_endpoint == null) {
-        return yield* requestFailed("userinfo", "The authorization server has no UserInfo endpoint")
+        return yield* unsupported("userinfo", "The authorization server has no UserInfo endpoint")
       }
       const signer = userInfoOptions?.dpop ?? defaultDpop
       const baseRequest = HttpClientRequest.get(server.userinfo_endpoint, { acceptJson: true })
