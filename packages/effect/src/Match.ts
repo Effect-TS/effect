@@ -65,12 +65,22 @@ type PartialLiteralHandlers<R, Ret, Args extends Array<any>> = {
 }
 
 // Members of `R` whose field `D` can hold a `T` value, narrowed to that part.
-// Members whose field always matches are kept unchanged.
-type NarrowField<R, D extends PropertyKey, T> = R extends Record<D, T> ? R
+// Members whose field always matches are kept unchanged, members without known
+// keys (such as `unknown`) gain the field, and a dynamic field narrows nothing.
+type NarrowField<R, D extends PropertyKey, T> = {} extends Record<D, unknown> ? R : NarrowMember<R, D, T>
+
+type NarrowMember<R, D extends PropertyKey, T> = R extends Record<D, T> ? R
+  : [keyof R] extends [never] ? R & { readonly [K in D]: T }
   : R extends { readonly [K in D]?: infer V } ? D extends keyof R ? [V & T] extends [never] ? never
       : { [K in keyof R]: K extends D ? V & T : R[K] }
     : never
   : never
+
+// Members of `R` that a suffix match handles completely. A dynamic field or
+// suffix, such as `string` or a template literal, handles none.
+type EndsWithHandled<R, D extends PropertyKey, P extends string> = {} extends Record<D, unknown> ? never
+  : {} extends Record<P, unknown> ? never
+  : Extract<R, Record<D, `${string}${P}`>>
 
 // Map keys separately so handler-map unions do not distribute.
 type HandledKeys<P, Keys extends keyof P = keyof P> = {
@@ -1039,10 +1049,12 @@ export const discriminatorStartsWith: <D extends string>(
  * **Details**
  *
  * The handler receives the union members whose field can end with the suffix,
- * with the field narrowed to the matching values. A member counts as handled
- * for `Match.exhaustive` only when every value of its field ends with the
- * suffix, and a suffix typed as `string` handles no members. Values whose
- * field is missing or not a string fall through to later cases.
+ * with the field narrowed to the matching values; `unknown` input is narrowed
+ * to an object with a matching field. A member counts as handled for
+ * `Match.exhaustive` only when every value of its field ends with the suffix,
+ * and a field or suffix that is not a literal, such as `string` or a template
+ * literal type, handles no members. Values whose field is missing or not a
+ * string fall through to later cases.
  *
  * **Example** (Matching discriminator suffixes)
  *
@@ -1086,8 +1098,8 @@ export const discriminatorEndsWith: <D extends string>(
   self: Matcher<I, F, R, A, Pr, Ret, Args>
 ) => Matcher<
   I,
-  Types.AddWithout<F, string extends P ? never : Extract<R, Record<D, `${string}${P}`>>>,
-  Types.ApplyFilters<I, Types.AddWithout<F, string extends P ? never : Extract<R, Record<D, `${string}${P}`>>>>,
+  Types.AddWithout<F, EndsWithHandled<R, D, P>>,
+  Types.ApplyFilters<I, Types.AddWithout<F, EndsWithHandled<R, D, P>>>,
   A | ReturnType<Fn>,
   Pr,
   Ret,
@@ -1353,11 +1365,13 @@ export const tagStartsWith: <
  * **Details**
  *
  * The handler receives the union members whose `_tag` can end with the
- * suffix, with `_tag` narrowed to the matching values. A member counts as
- * handled for `Match.exhaustive` only when every value of its `_tag` ends
- * with the suffix, and a suffix typed as `string` handles no members. Values
- * whose `_tag` is missing or not a string fall through to later cases. Use
- * {@link discriminatorEndsWith} for a different discriminator field.
+ * suffix, with `_tag` narrowed to the matching values; `unknown` input is
+ * narrowed to an object with a matching `_tag`. A member counts as handled for
+ * `Match.exhaustive` only when every value of its `_tag` ends with the
+ * suffix, and a suffix that is not a literal, such as `string` or a template
+ * literal type, handles no members. Values whose `_tag` is missing or not a
+ * string fall through to later cases. Use {@link discriminatorEndsWith} for a
+ * different discriminator field.
  *
  * **Example** (Matching tag suffixes)
  *
@@ -1399,8 +1413,8 @@ export const tagEndsWith: <
   self: Matcher<I, F, R, A, Pr, Ret, Args>
 ) => Matcher<
   I,
-  Types.AddWithout<F, string extends P ? never : Extract<R, Record<"_tag", `${string}${P}`>>>,
-  Types.ApplyFilters<I, Types.AddWithout<F, string extends P ? never : Extract<R, Record<"_tag", `${string}${P}`>>>>,
+  Types.AddWithout<F, EndsWithHandled<R, "_tag", P>>,
+  Types.ApplyFilters<I, Types.AddWithout<F, EndsWithHandled<R, "_tag", P>>>,
   ReturnType<Fn> | A,
   Pr,
   Ret,

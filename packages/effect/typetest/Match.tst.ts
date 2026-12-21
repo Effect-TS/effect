@@ -437,6 +437,34 @@ describe("Match", () => {
     kindDynamic.pipe(Match.orElse((input) => {
       expect(input).type.toBe<Kind>()
     }))
+
+    const templateSuffix = "DatasetId" as `${string}Id`
+    const tagTemplate = Match.type<Id>().pipe(Match.tagEndsWith(templateSuffix, () => 1))
+    // @ts-expect-error Argument of type
+    Match.exhaustive(tagTemplate)
+
+    const field: string = "kind"
+    const fieldDynamic = Match.type<Kind>().pipe(
+      Match.discriminatorEndsWith(field)("Id", (input) => {
+        expect(input).type.toBe<Kind>()
+      })
+    )
+    // @ts-expect-error Argument of type
+    Match.exhaustive(fieldDynamic)
+  })
+
+  it("tagEndsWith and discriminatorEndsWith give unknown input the matched field shape", () => {
+    Match.type<unknown>().pipe(
+      Match.tagEndsWith("Id", (input) => {
+        expect(input).type.toBe<{ readonly _tag: `${string}Id` }>()
+      }),
+      Match.discriminatorEndsWith("kind")("Id", (input) => {
+        expect(input).type.toBe<{ readonly kind: `${string}Id` }>()
+      }),
+      Match.orElse((input) => {
+        expect(input).type.toBe<unknown>()
+      })
+    )
   })
 
   it("tagsExhaustive rejects missing and unknown tags", () => {
