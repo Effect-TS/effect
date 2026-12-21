@@ -94,6 +94,89 @@ describe("Semaphore", () => {
       assert.isFalse(yield* sem.takeIfAvailable(1))
     }))
 
+  describe("a waiter yielding before it can register its wake callback", () => {
+    const queue = Effect.fnUntraced(function*(yieldBeforeWait: boolean) {
+      const tasks: Array<() => void> = []
+      let enqueue = true
+      let shouldYield = yieldBeforeWait
+      const scheduler: Scheduler.Scheduler = {
+        executionMode: "async",
+        makeDispatcher: () => ({
+          scheduleTask(task) {
+            tasks.push(task)
+          },
+          flush() {}
+        }),
+        shouldYield: () => {
+          // Let take enqueue the request, then yield once before it can start waiting.
+          if (enqueue) {
+            enqueue = false
+            return false
+          }
+          if (shouldYield) {
+            shouldYield = false
+            return true
+          }
+          return false
+        }
+      }
+      const sem = yield* Semaphore.make(2)
+      yield* sem.take(1)
+      const large = yield* Effect.forkChild(sem.take(2).pipe(Effect.provideService(Scheduler.Scheduler, scheduler)), {
+        startImmediately: true
+      })
+      assert.lengthOf(tasks, yieldBeforeWait ? 1 : 0)
+      const resume = tasks.shift()
+      yield* sem.release(1).pipe(Effect.provideService(Scheduler.Scheduler, scheduler))
+      const small = yield* Effect.forkChild(sem.take(1), { startImmediately: true })
+      assert.isUndefined(small.pollUnsafe())
+      // Run the release while both permits still count towards the large request.
+      tasks.shift()!()
+      const resumeLarge = () => {
+        resume?.()
+        while (tasks.length > 0) tasks.shift()!()
+      }
+      return { sem, large, small, resumeLarge }
+    })
+
+    it.effect("admits the first waiter if it did not yield", () =>
+      Effect.gen(function*() {
+        const { sem, large, small } = yield* queue(false)
+        assert.isFalse(yield* sem.takeIfAvailable(1))
+        assert.deepStrictEqual(large.pollUnsafe(), Exit.succeed(2))
+        assert.isUndefined(small.pollUnsafe())
+      }))
+
+    it.effect("keeps a new take behind the first waiter", () =>
+      Effect.gen(function*() {
+        const { sem, large, small, resumeLarge } = yield* queue(true)
+        const last = yield* Effect.forkChild(sem.take(1), { startImmediately: true })
+        resumeLarge()
+        assert.deepStrictEqual(large.pollUnsafe(), Exit.succeed(2))
+        assert.isUndefined(small.pollUnsafe())
+        assert.isUndefined(last.pollUnsafe())
+      }))
+
+    for (const method of ["takeIfAvailable", "withPermitsIfAvailable"] as const) {
+      it.effect(`wakes the smaller waiter after ${method} takes one permit`, () =>
+        Effect.gen(function*() {
+          const { sem, large, small, resumeLarge } = yield* queue(true)
+          if (method === "takeIfAvailable") {
+            assert.isTrue(yield* sem.takeIfAvailable(1))
+          } else {
+            const holder = yield* Effect.forkChild(sem.withPermitsIfAvailable(1)(Effect.never), {
+              startImmediately: true
+            })
+            assert.isUndefined(holder.pollUnsafe())
+          }
+          resumeLarge()
+          assert.isUndefined(large.pollUnsafe())
+          assert.deepStrictEqual(small.pollUnsafe(), Exit.succeed(1))
+          assert.isFalse(yield* sem.takeIfAvailable(1))
+        }))
+    }
+  })
+
   it.effect("basic single partition operation", () =>
     Effect.gen(function*() {
       const sem = yield* PartitionedSemaphore.make({ permits: 4 })
