@@ -498,9 +498,7 @@ describe("SqlRunnerStorage", () => {
 
     it.effect("keys advisory shard locks by group, independent of availableShardGroups", () =>
       Effect.gen(function*() {
-        const storageA = yield* SqlRunnerStorage.make({}).pipe(
-          Effect.provide(ShardingConfig.layer({ availableShardGroups: ["default"] }))
-        )
+        const storageA = yield* SqlRunnerStorage.make({})
         const storageB = yield* SqlRunnerStorage.make({}).pipe(
           Effect.provide(ShardingConfig.layer({ availableShardGroups: ["billing", "default"] }))
         )
@@ -512,7 +510,8 @@ describe("SqlRunnerStorage", () => {
       }).pipe(
         // Release the advisory-lock connections before the PostgreSQL layer.
         Effect.scoped,
-        Effect.provide(PgContainer.layerClientDatabase)
+        Effect.provide(PgContainer.layerClientDatabase),
+        Effect.provide(ShardingConfig.layer())
       ), 60_000)
 
     it.effect("releases a frozen runner's advisory shard locks after shardLockExpiration", () => {
