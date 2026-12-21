@@ -2148,7 +2148,11 @@ export interface HelperBase<Msg, Props> {
    *
    * `fn` must depend only on its arguments: helper reads like `h.isRunning`
    * may be stale. Declare `fn` outside the view, since a new function each
-   * render never matches. Entries unused by a render are dropped.
+   * render never matches.
+   *
+   * Entries unused by a render are dropped. Calls in a headless child's
+   * view closure are cached per child and follow its renders, even when
+   * the closure uses the parent's helper.
    *
    * **Example** (Rows built again only when they change)
    *
