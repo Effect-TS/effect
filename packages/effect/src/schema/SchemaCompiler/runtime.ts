@@ -241,9 +241,12 @@ export const singlePass = (
       return cached
     }
     const compile: Compiler = (t) => child(t, true).parse
-    const parse = node._tag === "Arrays" ? makeArrayBase(node, compile, compile) : node.getParser(compile)
+    // Capture the children now. Only fallback and union resolution need a parser.
+    let parse: SchemaIssueParser | undefined
     return {
-      parse,
+      get parse() {
+        return parse ??= node._tag === "Arrays" ? makeArrayBase(node, compile, compile) : node.getParser(compile)
+      },
       child,
       init: () => {
         if (node._tag === "Objects") {
@@ -266,7 +269,7 @@ export const singlePass = (
 
 // On a rejected alternative, record only what the generated code has already
 // read. Materialize issues only when the entire choice fails. A skipped member
-// is undefined. A nested choice with no candidates is null.
+// is undefined.
 type Rejection = readonly [
   node: SchemaAST.AST,
   value: unknown,
@@ -276,7 +279,7 @@ type Rejection = readonly [
     | "check"
     | "sourceCheck"
     | Exit.Failure<unknown, SchemaIssue.Issue>
-    | Array<Rejection | undefined | null>,
+    | Array<Rejection | undefined>,
   ...parents: Array<readonly [SchemaAST.Objects | SchemaAST.Arrays, unknown, PropertyKey]>
 ]
 
@@ -287,11 +290,7 @@ const failParse = (options: SchemaAST.ParseOptions, ...args: Rejection) => {
       issue = new SchemaIssue.MissingKey(node.context?.annotations)
     } else if (Array.isArray(reason)) {
       const union = node as SchemaAST.Union
-      const issues = reason.flatMap((r, i) =>
-        r === undefined ?
-          [] :
-          [r === null ? new SchemaIssue.AnyOf(union.types[i] as SchemaAST.Union, [], value, options) : make(r)]
-      )
+      const issues = reason.flatMap((r) => r === undefined ? [] : [make(r)])
       issue = new SchemaIssue.AnyOf(union, issues, value, options)
     } else if (typeof reason !== "string") {
       issue = InternalSchemaCause.getSchemaIssueOrThrow(reason.cause, "Invalid union failure")
@@ -409,6 +408,7 @@ export const runtime = {
   hasExcessProperties,
   matchesTemplateLiteral: (ast: SchemaAST.TemplateLiteral, input: unknown, options: SchemaAST.ParseOptions) =>
     typeof input === "string" && ast.matchPart(input, options) !== undefined,
+  assignProperty: InternalRecord.assignProperty,
   getCandidateIndex: SchemaAST.getCandidateIndex,
   getIndexSignatureKeys: SchemaAST.getIndexSignatureKeys,
   parameterFromPropertyKey: SchemaAST.parameterFromPropertyKey,

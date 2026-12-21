@@ -444,6 +444,7 @@ describe("Schema compilers: transformations with checked sources", { concurrent:
       const valid = { items: [item], tags: { a: "b" } }
       const inputs = [
         valid,
+        { items: [item], tags: { ["__proto__"]: "kept" } },
         { items: [item, { name: "b", price: "foo" }], tags: {} },
         { items: [item, { name: "b", price: null }], tags: {} },
         { items: [item, {}], tags: {} },
@@ -622,12 +623,14 @@ describe("Schema compilers: transformations with checked sources", { concurrent:
     const struct = Codegen.generate(Schema.Struct({ a: f.DigitsToNumber, b: f.StringToNumber }).ast, "decodeEffect")
     assert.isDefined(struct)
     // Every property is inlined, so the properties are resolved lazily.
-    assert.include(struct, "const p=i=>getProperties()[i]")
-    assert.include(struct, "invalidSource(")
+    assert.notInclude(struct, "const properties=getProperties()")
+    assert.include(struct, "R.getCheckIssues(")
+    assert.include(struct, "R.invalidEncodingChecks(")
 
     const mixed = Codegen.generate(Schema.Struct({ s: f.Checked, n: f.TwoLinks }).ast, "decodeEffect")
     assert.isDefined(mixed)
-    assert.include(mixed, "R.invalidEncodingChecks(p1.type,v1,")
+    assert.include(mixed, "R.invalidEncodingChecks(")
+    assert.include(mixed, ".encoding[1].transformation.decode.transform")
   })
 
   for (const compiler of ["jit", "aot"] as const) {

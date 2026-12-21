@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Speed up compiled Schema decoding and encoding for optional fields and arrays, and reduce bundle sizes for both compilers.
+Speed up Schema decoding, encoding, and validation for arrays, optional fields, transformations, and nested unions in both compilers.
