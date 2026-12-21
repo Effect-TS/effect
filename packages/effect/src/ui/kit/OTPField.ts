@@ -1070,11 +1070,20 @@ export const OTPField = Html.component({
           .attrs({ id: position(index), hidden: "" })
           .children(index + 1 + " of " + length)
     )
-    // A field with no name leaves its slots alone, so a `<label>` keeps
-    // naming the first one until the field finds it.
-    const slotLabel = (index: number) => inherited === undefined ? undefined : inherited + " " + position(index)
     // Set once the root is built, to the ids that name the group.
     let inherited: string | undefined
+    let rootBuilt = false
+    // A field with no name leaves slot 0 alone so `<label for={id}>` keeps
+    // naming it until mount finds it; when `id` is set, slots 2..N fall back
+    // to their hidden position span so SSR / prerendered inputs are never unlabelled.
+    const slotLabel = (index: number) =>
+      !rootBuilt
+        ? undefined
+        : inherited !== undefined
+        ? inherited + " " + position(index)
+        : index > 0 && props.id !== undefined
+        ? position(index)
+        : undefined
     const state = <B extends Attributed<B>>(builder: B): B =>
       builder
         .attrs({
@@ -1233,6 +1242,7 @@ export const OTPField = Html.component({
               ? built
               : { ...built, attrs: { ...built.attrs, id } }
             inherited = own ?? id ?? label
+            rootBuilt = true
             return named(
               checked(root, slotLabel, slots, new Set()) as typeof root,
               label
