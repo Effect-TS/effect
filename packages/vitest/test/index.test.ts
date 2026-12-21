@@ -8,6 +8,7 @@ import {
   expect,
   it,
   layer,
+  makeMethods,
   type TestError
 } from "@effect/vitest"
 import * as testAssert from "@effect/vitest/utils"
@@ -725,4 +726,45 @@ describe("property failures", () => {
       ),
     { fails: true, timeout: 10, arbitrary: { runs: 1, maxDiscards: 0, seed: "property-timeout" } }
   )
+})
+
+describe("makeMethods", () => {
+  it("defers reading it.only until accessed", () => {
+    let onlyReads = 0
+    const registered: Array<string> = []
+    const onlyStub = (name: string) => {
+      registered.push(`only:${name}`)
+    }
+    const stub = Object.assign(
+      (name: string) => {
+        registered.push(`it:${name}`)
+      },
+      {
+        skip: () => {},
+        skipIf: () => () => {},
+        runIf: () => () => {},
+        fails: () => {},
+        for: () => () => {}
+      }
+    )
+    Object.defineProperty(stub, "only", {
+      enumerable: true,
+      configurable: true,
+      get() {
+        onlyReads++
+        return onlyStub
+      }
+    })
+
+    const methods = makeMethods(stub as any)
+    assert.strictEqual(onlyReads, 0)
+
+    methods.effect("normal", () => Effect.void)
+    assert.strictEqual(onlyReads, 0)
+    assert.deepStrictEqual(registered, ["it:normal"])
+
+    methods.effect.only("focused", () => Effect.void)
+    assert.strictEqual(onlyReads, 1)
+    assert.deepStrictEqual(registered, ["it:normal", "only:focused"])
+  })
 })

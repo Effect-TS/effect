@@ -410,15 +410,24 @@ const makeTester = <R, ExtraContext>(
       timeout
     )
 
-  return Object.assign(register(it), {
+  const tester = Object.assign(register(it), {
     skip: register(it.skip),
     skipIf: (condition: unknown) => register(it.skipIf(condition)),
     runIf: (condition: unknown) => register(it.runIf(condition)),
-    only: register(it.only),
     each,
     fails: register(it.fails),
     prop
   })
+
+  // Access `it.only` lazily so runners that forbid reading `.only` in CI
+  // (such as `bun test` with `CI=true`) do not throw on module import.
+  return Object.defineProperty(tester, "only", {
+    enumerable: true,
+    configurable: true,
+    get() {
+      return register(it.only)
+    }
+  }) as Vitest.Vitest.Tester<R, ExtraContext>
 }
 
 const makeProp =
