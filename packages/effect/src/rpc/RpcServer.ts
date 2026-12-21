@@ -695,6 +695,17 @@ export interface InvalidRequest {
  * `onRequest` ends at that point. The reply is sent once the `Deferred`
  * completes, outside the wrapped effect.
  *
+ * `onInvalidRequest` cannot change the reply, so clients always receive a
+ * defect for an invalid request. To send a typed refusal instead, such as
+ * telling an outdated client to upgrade, make the request decodable and fail
+ * with a declared error. For a removed RPC, keep a server-only RPC under its
+ * tag whose handler fails with that error. For an outdated payload, evolve the
+ * payload schema so it still decodes the old shape, for example with a union
+ * of the old and new shapes. Middleware runs for these requests, so callers
+ * are authenticated before anything is disclosed. Older clients can decode
+ * the error only if it was in their exit schema. Declaring it on group
+ * middleware from the start adds it to every RPC's exit schema.
+ *
  * @stability unstable
  * @category running
  * @since 4.0.0
