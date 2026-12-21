@@ -490,16 +490,17 @@ const makeOtlpSpan = (self: SpanImpl): OtlpSpan => {
   }
   let otelStatus: Status
 
-  if (status.exit._tag === "Success") {
+  const cause = status.exit._tag === "Failure" ? Tracer.causeWithoutIgnoredErrors(status.exit.cause) : undefined
+  if (cause === undefined) {
     otelStatus = { code: StatusCode.Unset }
-  } else if (Cause.hasInterruptsOnly(status.exit.cause)) {
+  } else if (Cause.hasInterruptsOnly(cause)) {
     otelStatus = { code: StatusCode.Unset }
     attributes.push({
       key: "effect.fiber.interrupted",
       value: { boolValue: true }
     })
   } else {
-    const errors = Cause.prettyErrors(status.exit.cause, {
+    const errors = Cause.prettyErrors(cause, {
       includeCauseInStack: true
     })
     otelStatus = errors.length > 0
