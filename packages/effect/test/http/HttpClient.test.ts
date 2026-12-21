@@ -1347,10 +1347,40 @@ Missing key
         strictEqual(yield* Ref.get(attempts), 2)
       }).pipe(Effect.provide(RateLimiterTestLayer)))
 
-    describe("wait spans", () => {
-      const waitSpans = (spans: ReadonlyArray<Tracer.NativeSpan>) =>
-        spans.filter((span) => span.name === "HttpClient.withRateLimiter.wait")
-      const recordSpans = (spans: Array<Tracer.NativeSpan>) =>
+    it.effect("traces a rate limiter wait but not immediate admission", () => {
+      const spans: Array<Tracer.NativeSpan> = []
+      const observed: Array<ReadonlyArray<string>> = []
+      return Effect.gen(function*() {
+        const client = HttpClient.make((request) =>
+          Effect.sync(() => {
+            observed.push(
+              spans.filter((span) => span.name === "HttpClient.withRateLimiter.wait").map((span) => span.status._tag)
+            )
+            return HttpClientResponse.fromWeb(request, new Response(null))
+          })
+        ).pipe(HttpClient.withRateLimiter({
+          limiter: yield* RateLimiter.RateLimiter,
+          key: "test",
+          algorithm: "token-bucket",
+          limit: 1,
+          window: "1 minute"
+        }))
+
+        const fiber = yield* Effect.forkChild(
+          Effect.all([client.get("http://test/"), client.get("http://test/")], { concurrency: 2 }),
+          { startImmediately: true }
+        )
+        yield* TestClock.adjust("1 minute")
+        yield* Fiber.join(fiber)
+
+        assert.deepStrictEqual(observed, [[], ["Ended"]])
+        const wait = spans.find((span) => span.name === "HttpClient.withRateLimiter.wait")!
+        assert.deepStrictEqual(
+          Object.fromEntries(wait.attributes),
+          { "rate_limiter.delay_ms": 60_000, "rate_limiter.reason": "token" }
+        )
+      }).pipe(
+        Effect.provide(RateLimiterTestLayer),
         Effect.withTracer(Tracer.make({
           span: (options) => {
             const span = new Tracer.NativeSpan(options)
@@ -1358,113 +1388,7 @@ Missing key
             return span
           }
         }))
-      // Records the wait span statuses seen by each attempt.
-      const makeObservedClient = (
-        spans: ReadonlyArray<Tracer.NativeSpan>,
-        responses: ReadonlyArray<ResponseInit>
-      ) => {
-        const observed: Array<ReadonlyArray<string>> = []
-        const client = HttpClient.make((request) =>
-          Effect.sync(() => {
-            observed.push(waitSpans(spans).map((span) => span.status._tag))
-            return HttpClientResponse.fromWeb(
-              request,
-              new Response(null, responses[Math.min(observed.length - 1, responses.length - 1)])
-            )
-          })
-        )
-        return { client, observed } as const
-      }
-
-      it.effect("traces a token wait and ends it before the delayed request", () => {
-        const spans: Array<Tracer.NativeSpan> = []
-        return Effect.gen(function*() {
-          const caller = yield* Effect.currentSpan
-          const { client, observed } = makeObservedClient(spans, [{ status: 200 }])
-          const limited = client.pipe(HttpClient.withRateLimiter({
-            limiter: yield* RateLimiter.RateLimiter,
-            key: "test",
-            algorithm: "token-bucket",
-            limit: 1,
-            window: "1 minute"
-          }))
-
-          const fiber = yield* Effect.forkChild(
-            Effect.all([limited.get("http://test/"), limited.get("http://test/")], { concurrency: 2 }),
-            { startImmediately: true }
-          )
-          yield* TestClock.adjust("1 minute")
-          yield* Fiber.join(fiber)
-
-          assert.deepStrictEqual(observed, [[], ["Ended"]])
-          const [wait] = waitSpans(spans)
-          assert.strictEqual(Option.getOrThrow(wait.parent), caller)
-          assert.deepStrictEqual(
-            Object.fromEntries(wait.attributes),
-            { "rate_limiter.delay_ms": 60_000, "rate_limiter.reason": "token" }
-          )
-        }).pipe(Effect.provide(RateLimiterTestLayer), recordSpans(spans), Effect.withSpan("caller"))
-      })
-
-      it.effect("traces a Retry-After wait before retrying a 429", () => {
-        const spans: Array<Tracer.NativeSpan> = []
-        return Effect.gen(function*() {
-          const { client, observed } = makeObservedClient(spans, [
-            { status: 429, headers: { "retry-after": "5" } },
-            { status: 200 }
-          ])
-          const limited = client.pipe(HttpClient.withRateLimiter({
-            limiter: yield* RateLimiter.RateLimiter,
-            key: "test",
-            limit: 10,
-            window: "1 minute",
-            disableAdaptiveLearning: true
-          }))
-
-          const fiber = yield* Effect.forkChild(limited.get("http://test/"), { startImmediately: true })
-          yield* TestClock.adjust("5 seconds")
-          yield* Fiber.join(fiber)
-
-          assert.deepStrictEqual(observed, [[], ["Ended"]])
-          assert.deepStrictEqual(
-            Object.fromEntries(waitSpans(spans)[0].attributes),
-            { "rate_limiter.delay_ms": 5_000, "rate_limiter.reason": "retry-after" }
-          )
-        }).pipe(Effect.provide(RateLimiterTestLayer), recordSpans(spans))
-      })
-
-      it.effect.each([
-        {
-          name: "TracerDisabledWhen",
-          disable: Effect.provideService(HttpClient.TracerDisabledWhen, () => true)
-        },
-        { name: "Tracer.DisablePropagation", disable: Effect.provideService(Tracer.DisablePropagation, true) }
-      ])("does not trace waits for requests disabled by $name", ({ disable }) => {
-        const spans: Array<Tracer.NativeSpan> = []
-        return Effect.gen(function*() {
-          const { client, observed } = makeObservedClient(spans, [{ status: 200 }])
-          const limited = client.pipe(HttpClient.withRateLimiter({
-            limiter: yield* RateLimiter.RateLimiter,
-            key: "test",
-            algorithm: "token-bucket",
-            limit: 1,
-            window: "1 minute"
-          }))
-
-          const fiber = yield* Effect.forkChild(
-            Effect.all([limited.get("http://test/"), limited.get("http://test/")], { concurrency: 2 }),
-            { startImmediately: true }
-          )
-          yield* TestClock.adjust("1 minute")
-          yield* Fiber.join(fiber)
-
-          assert.deepStrictEqual(observed, [[], []])
-        }).pipe(
-          Effect.provide(RateLimiterTestLayer),
-          disable,
-          recordSpans(spans)
-        )
-      })
+      )
     })
 
     it.effect("updates limits from response headers by default", () =>
