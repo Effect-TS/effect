@@ -1,9 +1,10 @@
 import { PgliteClient } from "@effect/sql-pglite"
 import { assert, describe, it, layer } from "@effect/vitest"
 import * as Pglite from "@electric-sql/pglite"
-import { Effect, Exit, Layer, Queue, Scope, String } from "effect"
+import { Effect, Exit, Layer, Queue, Schema, Scope, String } from "effect"
 import * as Reactivity from "effect/reactivity/Reactivity"
 import { SqlClient } from "effect/sql/SqlClient"
+import * as SqlSchema from "effect/sql/SqlSchema"
 
 const ClientLayer = PgliteClient.layer()
 
@@ -134,6 +135,23 @@ describe("PgliteClient", { concurrent: false }, () => {
         const sql = yield* PgliteClient.PgliteClient
         const dump = yield* sql.dumpDataDir("none")
         assert.isAbove((dump as Blob).size, 0)
+      }))
+
+    it.effect("decodes int8 (OID 20) consistently as bigint for both small and large values", () =>
+      Effect.gen(function*() {
+        const sql = yield* PgliteClient.PgliteClient
+        const rows = yield* sql<{ small: bigint; large: bigint }>`
+          SELECT 1::bigint AS small, 800000000000000002::bigint AS large
+        `
+        assert.strictEqual(rows[0].small, 1n)
+        assert.strictEqual(rows[0].large, 800000000000000002n)
+
+        const decode = SqlSchema.findOne({
+          Request: Schema.Void,
+          Result: Schema.Struct({ small: Schema.BigInt }),
+          execute: () => sql`SELECT 1::bigint AS small`
+        })
+        assert.deepStrictEqual(yield* decode(), { small: 1n })
       }))
   })
 

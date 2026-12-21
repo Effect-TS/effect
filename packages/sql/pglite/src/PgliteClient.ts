@@ -184,7 +184,14 @@ export const make = (
       : yield* Effect.acquireRelease(
         Effect.tryPromise({
           try: async () => {
-            const pg = new PGlite(options)
+            const pg = new PGlite({
+              ...options,
+              parsers: {
+                // Match @effect/sql-pg by decoding PostgreSQL int8 (OID 20) as bigint consistently.
+                20: BigInt,
+                ...options.parsers
+              }
+            })
             await pg.waitReady
             return pg
           },
