@@ -39,6 +39,45 @@ const addressFor = (entityType: string, executionId: string) =>
     shardId: ShardId.make("default", 0)
   })
 
+const pollUntil = Effect.fnUntraced(function*<A extends Schema.Top, E extends Schema.Top>(
+  workflow: Workflow.Workflow<any, any, A, E>,
+  executionId: string,
+  tag: "Suspended" | "Complete"
+) {
+  const sharding = yield* Sharding.Sharding
+  let result = yield* workflow.poll(executionId)
+  for (let i = 0; i < 2000 && !(Option.isSome(result) && result.value._tag === tag); i++) {
+    yield* Effect.yieldNow
+    yield* TestClock.adjust(1)
+    yield* sharding.pollStorage
+    if (i % 25 === 24) {
+      yield* TestClock.withLive(Effect.sleep("1 millis"))
+    }
+    result = yield* workflow.poll(executionId)
+  }
+  expect(Option.getOrUndefined(result)?._tag).toEqual(tag)
+  return Option.getOrThrow(result)
+})
+
+const waitUntil = Effect.fnUntraced(function*<E, R>(
+  predicate: Effect.Effect<boolean, E, R>,
+  stepMs = 0
+) {
+  const sharding = yield* Sharding.Sharding
+  for (let i = 0; i < 2000; i++) {
+    if (yield* predicate) return
+    yield* Effect.yieldNow
+    if (stepMs > 0) {
+      yield* TestClock.adjust(stepMs)
+    }
+    yield* sharding.pollStorage
+    if (i % 25 === 24) {
+      yield* TestClock.withLive(Effect.sleep("1 millis"))
+    }
+  }
+  expect(yield* predicate).toBe(true)
+})
+
 describe("ClusterWorkflowEngine retention", { concurrent: false }, () => {
   it.effect("retention singleton forgets settled executions older than retention while keeping recent and unretained workflows", () =>
     Effect.gen(function*() {
@@ -92,7 +131,7 @@ describe("ClusterWorkflowEngine retention", { concurrent: false }, () => {
 
         // Past retention: Retained is pruned and reruns on duplicate idempotency key; Unretained stays cached
         yield* TestClock.adjust("6 minutes")
-        expect(Option.isNone(yield* Retained.poll(retainedId))).toBe(true)
+        yield* waitUntil(Effect.map(Retained.poll(retainedId), Option.isNone))
         expect(Option.isSome(yield* Unretained.poll(unretainedId))).toBe(true)
 
         expect(yield* Retained.execute({ id: "a" })).toEqual(2)
@@ -144,7 +183,19 @@ describe("ClusterWorkflowEngine retention", { concurrent: false }, () => {
         const failedId = yield* Mixed.execute({ id: "fail-1", mode: "fail" }, { discard: true })
 
         // Let every suspended workflow persist its Suspended reply
-        yield* TestClock.adjust("1 second")
+        const allSuspendedIds = [...suspendedIds, clockId, failedId]
+        yield* waitUntil(
+          Effect.gen(function*() {
+            for (const id of allSuspendedIds) {
+              const polled = yield* Mixed.poll(id)
+              if (Option.isNone(polled) || polled.value._tag !== "Suspended") {
+                return false
+              }
+            }
+            return true
+          }),
+          1
+        )
 
         // Now complete 3 newer workflows
         const completedIds: Array<string> = []
@@ -197,17 +248,16 @@ describe("ClusterWorkflowEngine retention", { concurrent: false }, () => {
         yield* TestClock.adjust(1)
 
         const executionId = yield* Raced.execute({ id: "race-1" }, { discard: true })
-        yield* TestClock.adjust("1 second")
+        yield* pollUntil(Raced, executionId, "Suspended")
 
         // Complete via Approval while the 5-minute DurableClock is still unprocessed in storage
         yield* DurableDeferred.done(Approval, {
           token: DurableDeferred.tokenFromExecutionId(Approval, { workflow: Raced, executionId }),
           exit: Exit.succeed("approved")
         })
-        yield* TestClock.adjust("1 second")
 
-        const polled = yield* Raced.poll(executionId)
-        expect(Option.getOrUndefined(polled)).toEqual(new Workflow.Complete({ exit: Exit.succeed("approved") }))
+        const polled = yield* pollUntil(Raced, executionId, "Complete")
+        expect(polled).toEqual(new Workflow.Complete({ exit: Exit.succeed("approved") }))
 
         // Confirm the unused future DurableClock row is sitting in storage before pruning
         const clockAddr = addressFor("Workflow/-/DurableClock", executionId)
@@ -288,12 +338,10 @@ describe("ClusterWorkflowEngine retention", { concurrent: false }, () => {
         const childExecId = yield* Child.executionId({ id: "p1" })
         const detachedExecId = yield* DetachedChild.executionId({ id: "p1" })
 
-        yield* TestClock.adjust("5 seconds")
-
         // Child and detached child both finished; parent is suspended on Gate
-        expect(Option.getOrUndefined(yield* Child.poll(childExecId))?._tag).toEqual("Complete")
-        expect(Option.getOrUndefined(yield* DetachedChild.poll(detachedExecId))?._tag).toEqual("Complete")
-        expect(Option.getOrUndefined(yield* Parent.poll(parentExecId))?._tag).toEqual("Suspended")
+        yield* pollUntil(Child, childExecId, "Complete")
+        yield* pollUntil(DetachedChild, detachedExecId, "Complete")
+        yield* pollUntil(Parent, parentExecId, "Suspended")
 
         yield* TestClock.adjust("2 minutes")
         const now1 = yield* Clock.currentTimeMillis
@@ -316,13 +364,13 @@ describe("ClusterWorkflowEngine retention", { concurrent: false }, () => {
           token: DurableDeferred.tokenFromExecutionId(Gate, { workflow: Parent, executionId: parentExecId }),
           exit: Exit.succeed("ok")
         })
-        yield* TestClock.adjust("5 seconds")
 
-        expect(Option.getOrUndefined(yield* Parent.poll(parentExecId))).toEqual(
+        expect(yield* pollUntil(Parent, parentExecId, "Complete")).toEqual(
           new Workflow.Complete({ exit: Exit.succeed("1:ok") })
         )
         expect(childRuns).toEqual(1)
         // Because DetachedChild was pruned before Parent replayed, replaying the detached execute started a new run
+        yield* pollUntil(DetachedChild, detachedExecId, "Complete")
         expect(detachedRuns).toEqual(2)
 
         // Once parent settles, child can now be pruned
@@ -375,12 +423,12 @@ describe("ClusterWorkflowEngine retention", { concurrent: false }, () => {
 
         // First run
         const firstFiber = yield* Reusable.execute({ id: "same-key" }).pipe(Effect.forkChild)
-        yield* TestClock.adjust("1 second")
+        yield* pollUntil(Reusable, executionId, "Suspended")
         yield* DurableDeferred.done(Signal, {
           token: DurableDeferred.tokenFromExecutionId(Signal, { workflow: Reusable, executionId }),
           exit: Exit.succeed("first")
         })
-        yield* TestClock.adjust("1 second")
+        yield* pollUntil(Reusable, executionId, "Complete")
         expect(yield* Fiber.join(firstFiber)).toEqual("1:first")
 
         // At +10s (past 1s requested retention, below 20s clamped safe floor), execution is NOT pruned yet
@@ -389,18 +437,17 @@ describe("ClusterWorkflowEngine retention", { concurrent: false }, () => {
 
         // Advance past the 20s idle eviction bound + interval: entity is reaped and pruned
         yield* TestClock.adjust("20 seconds")
-        expect(Option.isNone(yield* Reusable.poll(executionId))).toBe(true)
+        yield* waitUntil(Effect.map(Reusable.poll(executionId), Option.isNone))
 
         // Second run with the SAME idempotency key on the SAME live runner must NOT observe stale "first"
         const secondFiber = yield* Reusable.execute({ id: "same-key" }).pipe(Effect.forkChild)
-        yield* TestClock.adjust("5 seconds")
-        expect(Option.getOrUndefined(yield* Reusable.poll(executionId))?._tag).toEqual("Suspended")
+        yield* pollUntil(Reusable, executionId, "Suspended")
 
         yield* DurableDeferred.done(Signal, {
           token: DurableDeferred.tokenFromExecutionId(Signal, { workflow: Reusable, executionId }),
           exit: Exit.succeed("second")
         })
-        yield* TestClock.adjust("5 seconds")
+        yield* pollUntil(Reusable, executionId, "Complete")
         expect(yield* Fiber.join(secondFiber)).toEqual("2:second")
         expect(starts).toEqual(2)
       }).pipe(Effect.provide(layer))
@@ -420,8 +467,10 @@ describe("ClusterWorkflowEngine retention", { concurrent: false }, () => {
       )
 
       yield* Effect.gen(function*() {
+        const storage = yield* MessageStorage.MessageStorage
         yield* TestClock.adjust(1)
         const executionId = yield* Simple.executionId({ id: "late-1" })
+        const wfAddr = addressFor(`Workflow/${Simple._tag}`, executionId)
         expect(yield* Simple.execute({ id: "late-1" })).toEqual("done:late-1")
 
         // Age the completed run past 2 minutes, then send a late deferredDone right before pruning
@@ -431,7 +480,13 @@ describe("ClusterWorkflowEngine retention", { concurrent: false }, () => {
           token: DurableDeferred.tokenFromExecutionId(Late, { workflow: Simple, executionId }),
           exit: Exit.succeed("late")
         })
-        yield* TestClock.adjust("1 second")
+        yield* waitUntil(
+          Effect.map(
+            storage.requestsForAddress({ address: wfAddr, tag: "deferred" }),
+            (reqs) => reqs.length > 0
+          ),
+          1
+        )
 
         // The late message is newer than `beforeLate`, so pruning at `beforeLate` must skip it
         expect(
@@ -458,9 +513,11 @@ describe("ClusterWorkflowEngine retention", { concurrent: false }, () => {
   it.effect("protects an already-settled child referenced by a later non-detached parent or detached-then-awaited parent", () =>
     Effect.gen(function*() {
       const GateA = DurableDeferred.make("SecondParentGate", { success: Schema.String })
+      const ReadyToAwait = DurableDeferred.make("ReadyToAwaitPromoted", { success: Schema.Void })
       const GateB = DurableDeferred.make("DetachedThenAwaitedGate", { success: Schema.String })
       let sharedRuns = 0
       let promotedRuns = 0
+      let reachedGateB = false
 
       const SharedChild = Workflow.make("SharedChildWorkflow", {
         payload: { id: Schema.String },
@@ -507,10 +564,11 @@ describe("ClusterWorkflowEngine retention", { concurrent: false }, () => {
         ),
         DetachThenAwaitParent.toLayer((payload) =>
           Effect.gen(function*() {
-            // Start detached, let it settle, then await it non-detached before suspending on GateB
+            // Start detached, wait until test confirms PromotedChild settled, then await non-detached before GateB
             yield* PromotedChild.execute({ id: payload.id }, { detached: true, discard: true })
-            yield* DurableClock.sleep({ name: "wait-child", duration: "10 seconds" })
+            yield* DurableDeferred.await(ReadyToAwait)
             const c = yield* PromotedChild.execute({ id: payload.id })
+            reachedGateB = true
             const g = yield* DurableDeferred.await(GateB)
             return `${c}:${g}`
           })
@@ -528,11 +586,21 @@ describe("ClusterWorkflowEngine retention", { concurrent: false }, () => {
         const detachParentId = yield* DetachThenAwaitParent.execute({ id: "p1" }, { discard: true })
         const promotedId = yield* PromotedChild.executionId({ id: "p1" })
 
-        // Let DetachThenAwaitParent sleep 10s (after PromotedChild settled), await PromotedChild, and suspend on GateB
-        yield* TestClock.adjust("20 seconds")
-        expect(Option.getOrUndefined(yield* SecondParent.poll(secondParentId))?._tag).toEqual("Suspended")
-        expect(Option.getOrUndefined(yield* DetachThenAwaitParent.poll(detachParentId))?._tag).toEqual("Suspended")
-        expect(Option.getOrUndefined(yield* PromotedChild.poll(promotedId))?._tag).toEqual("Complete")
+        // Confirm SecondParent suspended on GateA, PromotedChild settled, and DetachThenAwaitParent suspended on ReadyToAwait
+        yield* pollUntil(SecondParent, secondParentId, "Suspended")
+        yield* pollUntil(PromotedChild, promotedId, "Complete")
+        yield* pollUntil(DetachThenAwaitParent, detachParentId, "Suspended")
+
+        // Release ReadyToAwait so DetachThenAwaitParent awaits the already-settled PromotedChild and suspends on GateB
+        yield* DurableDeferred.done(ReadyToAwait, {
+          token: DurableDeferred.tokenFromExecutionId(ReadyToAwait, {
+            workflow: DetachThenAwaitParent,
+            executionId: detachParentId
+          }),
+          exit: Exit.void
+        })
+        yield* waitUntil(Effect.sync(() => reachedGateB), 1)
+        yield* pollUntil(DetachThenAwaitParent, detachParentId, "Suspended")
 
         // Advance past retention: BOTH children MUST be protected while their non-detached parents are suspended
         yield* TestClock.adjust("2 minutes")
@@ -555,12 +623,11 @@ describe("ClusterWorkflowEngine retention", { concurrent: false }, () => {
           }),
           exit: Exit.succeed("okB")
         })
-        yield* TestClock.adjust("5 seconds")
 
-        expect(Option.getOrUndefined(yield* SecondParent.poll(secondParentId))).toEqual(
+        expect(yield* pollUntil(SecondParent, secondParentId, "Complete")).toEqual(
           new Workflow.Complete({ exit: Exit.succeed("1:okA") })
         )
-        expect(Option.getOrUndefined(yield* DetachThenAwaitParent.poll(detachParentId))).toEqual(
+        expect(yield* pollUntil(DetachThenAwaitParent, detachParentId, "Complete")).toEqual(
           new Workflow.Complete({ exit: Exit.succeed("1:okB") })
         )
         expect(sharedRuns).toEqual(1)
@@ -596,13 +663,10 @@ describe("ClusterWorkflowEngine retention", { concurrent: false }, () => {
         const engine = yield* WorkflowEngine.WorkflowEngine
         yield* TestClock.adjust(1)
         const executionId = yield* Interruptible.execute({ id: "int-1" }, { discard: true })
-        yield* TestClock.adjust("5 seconds")
-        expect(Option.getOrUndefined(yield* Interruptible.poll(executionId))?._tag).toEqual("Suspended")
+        yield* pollUntil(Interruptible, executionId, "Suspended")
 
         yield* engine.interruptUnsafe(Interruptible, executionId)
-        yield* TestClock.adjust("5 seconds")
-        const settled = yield* Interruptible.poll(executionId)
-        expect(Option.getOrUndefined(settled)?._tag).toEqual("Complete")
+        yield* pollUntil(Interruptible, executionId, "Complete")
 
         yield* TestClock.adjust("2 minutes")
         const now = yield* Clock.currentTimeMillis
@@ -653,10 +717,9 @@ describe("ClusterWorkflowEngine retention", { concurrent: false }, () => {
         const midId = yield* Mid.executionId({ id: "g1" })
         const leafId = yield* Leaf.executionId({ id: "g1" })
 
-        yield* TestClock.adjust("15 seconds")
-        expect(Option.getOrUndefined(yield* Grand.poll(grandId))?._tag).toEqual("Suspended")
-        expect(Option.getOrUndefined(yield* Mid.poll(midId))?._tag).toEqual("Complete")
-        expect(Option.getOrUndefined(yield* Leaf.poll(leafId))?._tag).toEqual("Complete")
+        yield* pollUntil(Leaf, leafId, "Complete")
+        yield* pollUntil(Mid, midId, "Complete")
+        yield* pollUntil(Grand, grandId, "Suspended")
 
         yield* TestClock.adjust("2 minutes")
         const now1 = yield* Clock.currentTimeMillis
@@ -670,8 +733,7 @@ describe("ClusterWorkflowEngine retention", { concurrent: false }, () => {
           token: DurableDeferred.tokenFromExecutionId(GrandGate, { workflow: Grand, executionId: grandId }),
           exit: Exit.succeed("done")
         })
-        yield* TestClock.adjust("5 seconds")
-        expect(Option.getOrUndefined(yield* Grand.poll(grandId))).toEqual(
+        expect(yield* pollUntil(Grand, grandId, "Complete")).toEqual(
           new Workflow.Complete({ exit: Exit.succeed("mid(leaf:g1):done") })
         )
 
@@ -703,7 +765,7 @@ describe("ClusterWorkflowEngine retention", { concurrent: false }, () => {
       const layer = Layer.mergeAll(
         WfA.toLayer(() =>
           Effect.gen(function*() {
-            yield* DurableClock.sleep({ name: "clock-a", duration: "1 second" })
+            yield* DurableClock.sleep({ name: "clock-a", duration: "2 minutes" })
             return "a-done"
           })
         ),
@@ -723,9 +785,14 @@ describe("ClusterWorkflowEngine retention", { concurrent: false }, () => {
         const sharedId = "shared-manual-exec-id"
         yield* engine.execute(WfA, { executionId: sharedId, payload: { id: "x" }, discard: true })
         yield* engine.execute(WfB, { executionId: sharedId, payload: { id: "x" }, discard: true })
-        yield* TestClock.adjust("5 seconds")
+        yield* pollUntil(WfA, sharedId, "Suspended")
+        yield* pollUntil(WfB, sharedId, "Suspended")
 
-        expect(Option.getOrUndefined(yield* WfA.poll(sharedId))?._tag).toEqual("Complete")
+        const clockAddr = addressFor("Workflow/-/DurableClock", sharedId)
+        expect(yield* storage.requestsForAddress({ address: clockAddr, tag: "run" })).toHaveLength(2)
+
+        yield* TestClock.adjust("2 minutes")
+        yield* pollUntil(WfA, sharedId, "Complete")
         expect(Option.getOrUndefined(yield* WfB.poll(sharedId))?._tag).toEqual("Suspended")
 
         yield* TestClock.adjust("2 minutes")
@@ -739,7 +806,6 @@ describe("ClusterWorkflowEngine retention", { concurrent: false }, () => {
 
         // WfA is pruned and its clock-a row is gone, while WfB's clock-b row remains untouched
         expect(Option.isNone(yield* WfA.poll(sharedId))).toBe(true)
-        const clockAddr = addressFor("Workflow/-/DurableClock", sharedId)
         const remainingClocks = yield* storage.requestsForAddress({ address: clockAddr, tag: "run" })
         expect(remainingClocks).toHaveLength(1)
         expect((remainingClocks[0].payload as { readonly workflowName: string }).workflowName).toEqual(WfB._tag)

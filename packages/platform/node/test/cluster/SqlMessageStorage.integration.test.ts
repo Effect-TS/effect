@@ -1704,7 +1704,7 @@ describe("SqlMessageStorage", () => {
             if (payload.wait) {
               return yield* DurableDeferred.await(WaitSignal)
             }
-            yield* DurableClock.sleep({ name: "pause", duration: "1 second" })
+            yield* DurableClock.sleep({ name: "pause", duration: "2 minutes" })
             return `ok:${n}`
           })
         ).pipe(
@@ -1726,13 +1726,35 @@ describe("SqlMessageStorage", () => {
 
         yield* Effect.gen(function*() {
           const sql = yield* SqlClient.SqlClient
+          const sharding = yield* Sharding.Sharding
+          const pollOrderUntil = Effect.fnUntraced(function*(executionId: string, tag: "Suspended" | "Complete") {
+            let result = yield* Order.poll(executionId)
+            for (let i = 0; i < 2000 && !(Option.isSome(result) && result.value._tag === tag); i++) {
+              yield* Effect.yieldNow
+              yield* TestClock.adjust(1)
+              yield* sharding.pollStorage
+              if (i % 25 === 24) {
+                yield* TestClock.withLive(Effect.sleep("1 millis"))
+              }
+              result = yield* Order.poll(executionId)
+            }
+            expect(Option.getOrUndefined(result)?._tag).toEqual(tag)
+            return Option.getOrThrow(result)
+          })
           yield* TestClock.adjust(1)
 
           const suspendedId = yield* Order.execute({ id: "suspended", wait: true }, { discard: true })
+          yield* pollOrderUntil(suspendedId, "Suspended")
           const doneFiber = yield* Order.execute({ id: "done", wait: false }).pipe(Effect.forkChild)
-          yield* TestClock.adjust("2 seconds")
-          expect(yield* Fiber.join(doneFiber)).toEqual("ok:2")
           const doneId = yield* Order.executionId({ id: "done", wait: false })
+          yield* pollOrderUntil(doneId, "Suspended")
+          const beforeClockRows = yield* sql<{ entity_type: string }>`
+          SELECT entity_type FROM cluster_messages WHERE entity_id = ${doneId} AND entity_type = 'Workflow/-/DurableClock'
+        `
+          expect(beforeClockRows).toHaveLength(1)
+          yield* TestClock.adjust("2 minutes")
+          yield* pollOrderUntil(doneId, "Complete")
+          expect(yield* Fiber.join(doneFiber)).toEqual("ok:2")
 
           yield* TestClock.adjust("5 minutes")
           const now = yield* Clock.currentTimeMillis
@@ -1753,8 +1775,7 @@ describe("SqlMessageStorage", () => {
           // Also verify WorkflowEngine.interruptUnsafe leaves no unprunable late Interrupt row in SQLite
           const engine = yield* WorkflowEngine.WorkflowEngine
           yield* engine.interruptUnsafe(Order, suspendedId)
-          yield* TestClock.adjust("5 seconds")
-          expect(Option.getOrUndefined(yield* Order.poll(suspendedId))?._tag).toEqual("Complete")
+          yield* pollOrderUntil(suspendedId, "Complete")
 
           yield* TestClock.adjust("5 minutes")
           const now2 = yield* Clock.currentTimeMillis
