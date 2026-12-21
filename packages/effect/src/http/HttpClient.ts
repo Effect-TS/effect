@@ -1288,6 +1288,13 @@ export declare namespace WithRateLimiter {
  * When a response reports the remaining budget, requests wait for the
  * reported reset once that budget is exhausted.
  *
+ * Each wait is traced as a child span named `HttpClient.withRateLimiter.wait`
+ * that ends before the request is attempted. Its `rate_limiter.delay_ms`
+ * attribute holds the scheduled delay and `rate_limiter.reason` holds the
+ * cause: `token` (limiter consume), `budget` (exhausted response budget),
+ * `retry-after` (HTTP `429` retry), or `adaptive`. Requests admitted
+ * immediately, and requests matching `TracerDisabledWhen`, emit no span.
+ *
  * At runtime, omitting `failsWith` leaves limiter failures as `RateLimiterError`.
  * To narrow the inferred error type, specify `"RateLimiterError"` or
  * `"HttpClientError"` explicitly. Each literal adds only its corresponding
@@ -1419,7 +1426,10 @@ export const withRateLimiter: {
     const now = clock.currentTimeMillisUnsafe()
     // requests admitted after the observed one are not reflected in its count
     if (budget.resetAt > now && budget.remaining - (budget.sent - budget.observed) < tokens) {
-      return Effect.flatMap(Effect.sleep(budget.resetAt - now), () => loop(effect, request, retries))
+      return Effect.flatMap(
+        rateLimiterWait(fiber, request, Duration.millis(budget.resetAt - now), "budget"),
+        () => loop(effect, request, retries)
+      )
     }
     // counted at admission, so requests already admitted are sent even if a
     // later response exhausts the budget
@@ -1428,7 +1438,10 @@ export const withRateLimiter: {
     const canRetry = options.times === undefined || retries < options.times
     function retry(retryAfter: Duration.Duration | undefined) {
       return retryAfter
-        ? Effect.flatMap(Effect.sleep(retryAfter), () => loop(effect, request, retries + 1))
+        ? Effect.flatMap(
+          rateLimiterWait(fiber, request, retryAfter, "retry-after"),
+          () => loop(effect, request, retries + 1)
+        )
         : loop(effect, request, retries + 1)
     }
     const inspectResponse = (
@@ -1483,7 +1496,7 @@ export const withRateLimiter: {
           R
         > => {
           const runRequest = (adaptive: RateLimiter.AdaptiveConsumeResult | undefined) => {
-            const request = Effect.matchEffect(effect, {
+            const attempt = Effect.matchEffect(effect, {
               onSuccess(response) {
                 return Effect.flatMap(inspectResponse(response, adaptive), (retryAfter) => {
                   if (response.status !== 429 || !canRetry) return Effect.succeed(response)
@@ -1501,8 +1514,8 @@ export const withRateLimiter: {
               }
             })
             return adaptive === undefined || Duration.isZero(adaptive.delay)
-              ? request
-              : Effect.delay(request, adaptive.delay)
+              ? attempt
+              : Effect.andThen(rateLimiterWait(fiber, request, adaptive.delay, "adaptive"), attempt)
           }
           if (!adaptiveLearningEnabled) {
             return runRequest(undefined)
@@ -1519,17 +1532,35 @@ export const withRateLimiter: {
             ),
             (adaptive) => {
               if (!Duration.isZero(adaptive.delay) && adaptive.phase === "cooldown") {
-                return Effect.flatMap(Effect.sleep(adaptive.delay), runAdaptive)
+                return Effect.flatMap(rateLimiterWait(fiber, request, adaptive.delay, "adaptive"), runAdaptive)
               }
               return runRequest(adaptive)
             }
           )
         }
-        return Duration.isZero(delay) ? runAdaptive() : Effect.flatMap(Effect.sleep(delay), runAdaptive)
+        return Duration.isZero(delay)
+          ? runAdaptive()
+          : Effect.flatMap(rateLimiterWait(fiber, request, delay, "token"), runAdaptive)
       }
     )
   })
 })
+
+const rateLimiterWait = (
+  fiber: Fiber.Fiber<unknown, unknown>,
+  request: HttpClientRequest.HttpClientRequest,
+  delay: Duration.Duration,
+  reason: "budget" | "retry-after" | "adaptive" | "token"
+): Effect.Effect<void> =>
+  Duration.isZero(delay) || fiber.getRef(TracerDisabledWhen)(request)
+    ? Effect.sleep(delay)
+    : Effect.withSpan(Effect.sleep(delay), "HttpClient.withRateLimiter.wait", {
+      attributes: {
+        "rate_limiter.delay_ms": Duration.toMillis(delay),
+        "rate_limiter.reason": reason
+      },
+      captureStackTrace: false
+    })
 
 /**
  * Namespace containing configuration types for `withCircuitBreaker`.
