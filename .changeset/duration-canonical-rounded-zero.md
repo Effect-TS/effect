@@ -1,5 +1,5 @@
 ---
-"effect": patch
+"effect": minor
 ---
 
-Fix `Duration.divide` and `Duration.divideUnsafe` so fractional divisors work on nanosecond-precision durations, instead of returning `None` or `Duration.zero`.
+`Duration.divide` and `Duration.divideUnsafe` now accept fractional divisors for nanosecond-precision durations, returning the result rounded to the nearest nanosecond instead of `None` or `Duration.zero`.

@@ -313,6 +313,7 @@ describe("Duration", () => {
     assertSome(Duration.divide(Duration.nanos(1n), 1.5), Duration.nanos(1n))
     assertSome(Duration.divide(Duration.nanos(3n), -0.5), Duration.nanos(-6n))
     assertSome(Duration.divide(Duration.nanos(9007199254740993n), 0.5), Duration.nanos(18014398509481986n))
+    assertSome(Duration.divide(Duration.nanos(5000000000000000n), 1.5), Duration.nanos(3333333333333333n))
 
     // infinity
     assertSome(Duration.divide(Duration.infinity, 2), Duration.infinity)
@@ -341,7 +342,7 @@ describe("Duration", () => {
 
   it.each([0.0000004, -0.0000004])("allows fractional division after adding %s ms rounded to zero", (ms) => {
     const sum = Duration.sum(Duration.seconds(1), Duration.millis(ms))
-    assertSome(Duration.divide(sum, 0.5), Duration.seconds(2))
+    assertTrue(Equal.equals(Duration.divide(sum, 0.5), Option.some(Duration.seconds(2))))
   })
 
   it("divideUnsafe", () => {
@@ -357,6 +358,7 @@ describe("Duration", () => {
     deepStrictEqual(Duration.divideUnsafe(Duration.nanos(1n), 3), Duration.zero)
     deepStrictEqual(Duration.divideUnsafe(Duration.nanos(1n), 0.5), Duration.nanos(2n))
     deepStrictEqual(Duration.divideUnsafe(Duration.nanos(1n), 1.5), Duration.nanos(1n))
+    deepStrictEqual(Duration.divideUnsafe(Duration.nanos(5000000000000000n), 1.5), Duration.nanos(3333333333333333n))
 
     // infinity
     deepStrictEqual(Duration.divideUnsafe(Duration.infinity, 2), Duration.infinity)

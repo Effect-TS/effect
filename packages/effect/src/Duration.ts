@@ -84,14 +84,9 @@ const toDyadic = (input: number): [numerator: bigint, denominator: bigint] => {
   return [BigInt(input), denominator]
 }
 
-// Integer divisors truncate; fractional divisors round to the nearest nanosecond like `times`.
+// Integer divisors truncate; fractional divisors round exactly to the nearest nanosecond like `times`.
 const divideNanos = (nanos: bigint, by: number): Duration => {
   if (Number.isInteger(by)) return make(nanos / BigInt(by))
-  const nanosNumber = Number(nanos)
-  const scaled = nanosNumber / by
-  if (Number.isSafeInteger(nanosNumber) && Math.abs(scaled) <= Number.MAX_SAFE_INTEGER) {
-    return fromNanosNumber(scaled)
-  }
   const [numerator, denominator] = toDyadic(by)
   return make(
     numerator < bigint0
@@ -493,8 +488,7 @@ const make = (input: number | bigint): Duration => {
     } else if (!Number.isFinite(input)) {
       duration.value = input > 0 ? infinityDurationValue : negativeInfinityDurationValue
     } else if (!Number.isInteger(input)) {
-      const nanos = roundMillisToNanos(input)
-      duration.value = nanos === bigint0 ? zeroDurationValue : { _tag: "Nanos", nanos }
+      duration.value = { _tag: "Nanos", nanos: roundMillisToNanos(input) }
     } else {
       duration.value = { _tag: "Millis", millis: input }
     }
@@ -1434,8 +1428,8 @@ export const clamp: {
  * **Details**
  *
  * Returns `Option.none()` for zero, negative zero, or non-finite divisors.
- * Results are rounded to the nearest nanosecond, except that integer divisors
- * of nanosecond-backed durations truncate toward zero.
+ * For nanosecond-backed durations, integer divisors truncate toward zero and
+ * fractional divisors round to the nearest nanosecond.
  *
  * **Example** (Safely dividing durations)
  *
