@@ -64,7 +64,9 @@
  * on a lone toast or a button, also holds the stack expanded and pauses
  * dismissal timers. A tap or mouse press outside the viewport ends tap
  * expansion. Scrolling outside keeps it active. Tap expansion also ends
- * when a toast closes leaving at most one toast, or `limit` becomes 0.
+ * when the visible stack shrinks to one toast or none, including through a
+ * `limit` change, and a toast revealed in a held toast's place doesn't
+ * inherit the hold.
  * Hover or keyboard focus can still keep the stack expanded.
  *
  * `data-behind` marks the content of every toast but the front one.
@@ -384,7 +386,7 @@ const ToastProviderMessage = UiSchema.TaggedEnum({
   LeftViewport: {},
   FocusedViewport: {},
   BlurredViewport: {},
-  TappedViewport: { stacked: Schema.Boolean },
+  TappedViewport: { id: Schema.NullOr(Schema.String) },
   PressedOutside: {},
   ChangedLimit: {},
   FocusedWindow: {},
@@ -410,12 +412,13 @@ const Entry = Schema.Struct({
 type Entry = typeof Entry.Type
 
 // Toasts are newest first. `focused` tracks keyboard focus in the viewport;
-// `tapped` holds tap expansion; `swiping` contains IDs of toasts being dragged.
+// `tapped` holds tap expansion on a stack or a lone toast; `swiping` contains
+// IDs of toasts being dragged.
 const ToastProviderModel = Schema.Struct({
   toasts: Schema.Array(Entry),
   hovering: Schema.Boolean,
   focused: Schema.Boolean,
-  tapped: Schema.Boolean,
+  tapped: Schema.Union([Schema.Literals(["none", "stack"]), Schema.Struct({ id: Schema.String })]),
   windowFocused: Schema.Boolean,
   visible: Schema.Boolean,
   swiping: Schema.Array(Schema.String)
@@ -562,6 +565,7 @@ const TrackViewport = Mount.makeStream(
     args: {
       id: Schema.String,
       count: Schema.Number,
+      lone: Schema.NullOr(Schema.String),
       hovering: Schema.Boolean,
       tapped: Schema.Boolean,
       topLayer: Schema.Boolean
@@ -571,10 +575,12 @@ const TrackViewport = Mount.makeStream(
     Stream.callback<ToastProviderMessage>((queue) =>
       Effect.gen(function*() {
         const document = node.ownerDocument
-        let { count, hovering, tapped, topLayer } = args
+        let { count, hovering, lone, tapped, topLayer } = args
         // WebKit's click lacks pointerType. An action can also change the
         // stack before the viewport sees the click, so remember it at press time.
-        let press: { readonly down: PointerEvent; readonly outside: boolean; readonly stacked: boolean } | undefined
+        let press:
+          | { readonly down: PointerEvent; readonly outside: boolean; readonly lone: string | null }
+          | undefined
         let unkeep = () => {}
         let focused = false
         const toastRoot = attrSelector(rootAttr, args.id)
@@ -696,11 +702,11 @@ const TrackViewport = Mount.makeStream(
             if (outside) pressedOutside()
             return
           }
-          press = outside && !tapped ? undefined : { down: event, outside, stacked: count > 1 }
+          press = outside && !tapped ? undefined : { down: event, outside, lone }
         }
         const onClick = () => {
           if (press && !press.outside && !tapped) {
-            Queue.offerUnsafe(queue, ToastProviderMessage.TappedViewport({ stacked: press.stacked }))
+            Queue.offerUnsafe(queue, ToastProviderMessage.TappedViewport({ id: press.lone }))
           }
           press = undefined
         }
@@ -792,6 +798,7 @@ const TrackViewport = Mount.makeStream(
         yield* Stream.runForEach(changes, (next) =>
           Effect.sync(() => {
             count = next.count
+            lone = next.lone
             hovering = next.hovering
             tapped = next.tapped
             if (next.topLayer !== topLayer) {
@@ -814,7 +821,7 @@ const attention = [
   HtmlSubscription.onVisibility((visible) => ToastProviderMessage.ChangedVisibility({ visible }))
 ]
 
-const expandedBy = (model: ToastProviderModel): boolean => model.hovering || model.focused || model.tapped
+const expandedBy = (model: ToastProviderModel): boolean => model.hovering || model.focused || model.tapped !== "none"
 
 const pausedBy = (model: ToastProviderModel): boolean =>
   expandedBy(model) || !model.windowFocused || !model.visible ||
@@ -835,6 +842,7 @@ const stop = (id: string) => Command.interrupt(WaitBeforeDismissal, { id })
 // Where each toast sits in the stack: its index from the front, the height
 // of the toasts in front of it, its own height, and whether it's past the
 // limit. A closing toast keeps its place in the list but leaves the count.
+// `lone` is the ID of the only toast within the limit, if there is one.
 const stackOf = (toasts: ReadonlyArray<Entry>, limit: number) => {
   const stack = new Map<
     string,
@@ -846,10 +854,12 @@ const stackOf = (toasts: ReadonlyArray<Entry>, limit: number) => {
     }
   >()
   let visible = 0
+  let lone: string | null = null
   let offset = 0
   toasts.forEach((toast, index) => {
     const ending = toast.transition === "ending"
     const limited = !ending && visible >= limit
+    if (!ending && !limited) lone = visible === 0 ? toast.id : null
     stack.set(toast.id, {
       index: ending ? index : visible,
       offset,
@@ -859,7 +869,7 @@ const stackOf = (toasts: ReadonlyArray<Entry>, limit: number) => {
     offset += toast.height
     if (!ending) visible += 1
   })
-  return { stack, count: visible }
+  return { stack, count: visible, lone }
 }
 
 // `$` in any handler of the provider's `update`: a tag's `$` fits the one
@@ -873,13 +883,17 @@ type ProviderUpdate = Component.Update<
 
 const without = (ids: ReadonlyArray<string>, id: string) => ids.filter((other) => other !== id)
 
-const activeCount = (toasts: ReadonlyArray<Entry>) =>
-  toasts.reduce((count, toast) => toast.transition === "ending" ? count : count + 1, 0)
+// A held lone toast that gains company becomes a held stack. A stack that
+// shrinks to one visible toast releases the hold, as does a held toast that
+// stops showing, whether the close reaches update before or after the tap.
+const holdOf = ({ tapped, toasts }: ToastProviderModel, props: ToastProviderProps): ToastProviderModel["tapped"] => {
+  if (tapped === "none") return tapped
+  const visible = toasts.filter((toast) => toast.transition !== "ending").slice(0, Math.max(props.limit ?? 3, 0))
+  if (visible.length > 1) return "stack"
+  return tapped !== "stack" && visible[0]?.id === tapped.id ? tapped : "none"
+}
 
-const showsAny = (model: ToastProviderModel, props: ToastProviderProps) =>
-  (props.limit ?? 3) > 0 && model.toasts.some((toast) => toast.transition !== "ending")
-
-// Reconcile tap expansion when a prop change hides all toasts.
+// Reconcile tap expansion when a `limit` change grows or shrinks the stack.
 const changedLimit = Subscription.make("changedLimit", Stream.make(ToastProviderMessage.ChangedLimit()))
 
 // The toast `id` while it shows. A closing one only waits for its exit.
@@ -895,10 +909,11 @@ const timer = ($: ProviderUpdate, entry: Entry) =>
     ? (pausedBy($.model) ? [] : [wait(entry, $.props)])
     : [stop(entry.id)]
 
-// End tap expansion once no toast shows, then pause or restart the timers
-// when the combined pause state changes.
+// Reconcile tap expansion, then pause or restart the timers when the
+// combined pause state changes.
 const settle = ($: ProviderUpdate, model: ToastProviderModel) => {
-  const next = model.tapped && !showsAny(model, $.props) ? UiStruct.evolve(model, { tapped: false }) : model
+  const tapped = holdOf(model, $.props)
+  const next = tapped === model.tapped ? model : UiStruct.evolve(model, { tapped })
   const step = $.set(next)
   const paused = pausedBy($.model)
   if (!paused && pausedBy(next)) {
@@ -912,8 +927,9 @@ const settle = ($: ProviderUpdate, model: ToastProviderModel) => {
   return step
 }
 
-// Closing down to one toast releases the tap hold. A direct tap on that
-// toast can still pause it. An empty viewport sends no pointerleave.
+// `settle` releases the tap hold when the close leaves one toast or none.
+// A direct tap on the survivor can still pause it. An empty viewport sends
+// no pointerleave.
 const close = ($: ProviderUpdate, id: string, user: boolean) => {
   const entry = shown($.model, id)
   if (entry === undefined) return $.model
@@ -921,13 +937,12 @@ const close = ($: ProviderUpdate, id: string, user: boolean) => {
     $.model,
     UiStruct.evolve(entry, { transition: "ending", height: 0 })
   )
-  const remaining = activeCount(toasts)
+  const showing = toasts.some((toast) => toast.transition !== "ending")
   const step = settle(
     $,
     UiStruct.evolve($.model, {
       toasts,
-      hovering: remaining > 0 && $.model.hovering,
-      tapped: remaining > 1 && $.model.tapped,
+      hovering: showing && $.model.hovering,
       swiping: without($.model.swiping, id)
     })
   ).run(stop(id))
@@ -1004,7 +1019,7 @@ export const ToastProvider = Html.component({
     toasts: [],
     hovering: false,
     focused: false,
-    tapped: false,
+    tapped: "none",
     windowFocused: true,
     visible: true,
     swiping: []
@@ -1022,7 +1037,7 @@ export const ToastProvider = Html.component({
       const toasts = existing === undefined
         ? [entry, ...$.model.toasts.filter((other) => other.id !== toast.id)]
         : replace($.model, entry)
-      return $.evolve({ toasts }).run(...timer($, entry))
+      return settle($, UiStruct.evolve($.model, { toasts })).run(...timer($, entry))
     },
     // A running timer goes on, unless the update sets a timeout. One starts
     // when the update makes the toast timed, as when a loading toast gets
@@ -1047,13 +1062,10 @@ export const ToastProvider = Html.component({
     LeftViewport: ($) => settle($, UiStruct.evolve($.model, { hovering: false })),
     FocusedViewport: ($) => settle($, UiStruct.evolve($.model, { focused: true })),
     BlurredViewport: ($) => settle($, UiStruct.evolve($.model, { focused: false })),
-    // The action can close a toast before the captured click reaches update.
-    // Don't turn a tap on the old stack into a tap on the lone survivor.
-    TappedViewport: ($, { stacked }) =>
-      stacked && activeCount($.model.toasts) < 2
-        ? $.model
-        : settle($, UiStruct.evolve($.model, { tapped: true })),
-    PressedOutside: ($) => settle($, UiStruct.evolve($.model, { tapped: false })),
+    // `id` is null for a tap on a stack. The action can close a toast before
+    // the captured click reaches update, and `settle` then drops the hold.
+    TappedViewport: ($, { id }) => settle($, UiStruct.evolve($.model, { tapped: id === null ? "stack" : { id } })),
+    PressedOutside: ($) => settle($, UiStruct.evolve($.model, { tapped: "none" })),
     ChangedLimit: ($) => settle($, $.model),
     FocusedWindow: ($) => settle($, UiStruct.evolve($.model, { windowFocused: true })),
     BlurredWindow: ($) => settle($, UiStruct.evolve($.model, { windowFocused: false })),
@@ -1092,11 +1104,10 @@ export const ToastProvider = Html.component({
         })
         : $.model
   },
-  subscriptions: ({ model, props }) =>
-    model.tapped && !showsAny(model, props) ? [...attention, changedLimit] : attention,
+  subscriptions: ({ model, props }) => holdOf(model, props) !== model.tapped ? [...attention, changedLimit] : attention,
   parts: (p, model) => {
     const expanded = expandedBy(model)
-    const { stack, count } = stackOf(model.toasts, p.props.limit ?? 3)
+    const { stack, count, lone } = stackOf(model.toasts, p.props.limit ?? 3)
     const toasts: ReadonlyArray<ToastItem> = model.toasts.map((
       { height: _, transition, ...data }
     ) => ({
@@ -1157,8 +1168,9 @@ export const ToastProvider = Html.component({
           TrackViewport({
             id: owner,
             count,
+            lone,
             hovering: model.hovering,
-            tapped: model.tapped,
+            tapped: model.tapped !== "none",
             topLayer
           })
         )
