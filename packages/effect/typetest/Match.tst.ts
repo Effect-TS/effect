@@ -317,6 +317,62 @@ describe("Match", () => {
     ).type.toBe<Effect.Effect<string | number>>()
   })
 
+  it("tagEndsWith and discriminatorEndsWith narrow handlers and track exhaustiveness by suffix", () => {
+    type Id =
+      | { readonly _tag: "DryadDatasetId"; readonly doi: string }
+      | { readonly _tag: "ZenodoDatasetId"; readonly doi: string }
+      | { readonly _tag: "ArxivPreprintId"; readonly arxivId: string }
+
+    expect(
+      Match.type<Id>().pipe(
+        Match.tagEndsWith("DatasetId", (id) => {
+          expect(id).type.toBe<
+            | { readonly _tag: "DryadDatasetId"; readonly doi: string }
+            | { readonly _tag: "ZenodoDatasetId"; readonly doi: string }
+          >()
+          return id.doi
+        }),
+        Match.tagEndsWith("PreprintId", (id) => {
+          expect(id).type.toBe<{ readonly _tag: "ArxivPreprintId"; readonly arxivId: string }>()
+          return id.arxivId.length
+        }),
+        Match.exhaustive
+      )
+    ).type.toBe<(u: Id) => string | number>()
+
+    const tagIncomplete = Match.type<Id>().pipe(Match.tagEndsWith("DatasetId", (id) => id.doi))
+    // @ts-expect-error Argument of type
+    Match.exhaustive(tagIncomplete)
+
+    type Kind =
+      | { readonly kind: "DryadDatasetId"; readonly doi: string }
+      | { readonly kind: "ArxivPreprintId"; readonly arxivId: string }
+
+    expect(
+      Match.fn((_context: boolean, input: Kind) => input).pipe(
+        Match.discriminatorEndsWith("kind")("DatasetId", (input, context) => {
+          expect(input).type.toBe<{ readonly kind: "DryadDatasetId"; readonly doi: string }>()
+          return context
+        }),
+        Match.discriminatorEndsWith("kind")("PreprintId", (_input, context) => context),
+        Match.exhaustive
+      )
+    ).type.toBe<(context: boolean, input: Kind) => boolean>()
+
+    const kindIncomplete = Match.type<Kind>().pipe(
+      Match.discriminatorEndsWith("kind")("DatasetId", (input) => input.doi)
+    )
+    // @ts-expect-error Argument of type
+    Match.exhaustive(kindIncomplete)
+
+    expect(
+      Match.fn((_context: boolean, event: Id) => event).pipe(
+        Match.tagEndsWith("DatasetId", (_event, context) => context),
+        Match.orElse((_event, context) => !context)
+      )
+    ).type.toBe<(context: boolean, event: Id) => boolean>()
+  })
+
   it("tagsExhaustive rejects missing and unknown tags", () => {
     Match.value(taggedInput).pipe(
       // @ts-expect-error Property 'B' is missing
