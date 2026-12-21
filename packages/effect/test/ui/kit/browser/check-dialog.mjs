@@ -373,13 +373,14 @@ await run("dialog", async ({ browser, expect, failures, url }) => {
     { onHostBox, pressClosed }
   )
 
-  // Count passes over the rows, ignoring style work on the dialog itself.
+  // Count passes over most of the 1,000 rows in dialog.ts, ignoring style work
+  // on the dialog itself.
   await page.goto(url + "dialog.html?scrollArea")
   const cdp = await page.context().newCDPSession(page)
   const passes = []
   cdp.on("Tracing.dataCollected", ({ value }) => {
     for (const event of value) {
-      if (event.name === "UpdateLayoutTree" && event.args.elementCount >= 1000) {
+      if (event.name === "UpdateLayoutTree" && event.args.elementCount >= 500) {
         passes.push(event.args.elementCount)
       }
     }
@@ -404,9 +405,4 @@ await run("dialog", async ({ browser, expect, failures, url }) => {
     await closes()
   }
   await cdp.detach()
-}, {
-  root: import.meta.dirname,
-  // Avoid exhausting Chromium's request limit on repeated loads. Rebuild
-  // the local packages each run so the trace reflects source changes.
-  optimizeDeps: { force: true, include: ["effect", "effect/ui", "effect/ui/html", "effect/ui/kit"] }
-})
+}, { root: import.meta.dirname })

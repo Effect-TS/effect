@@ -33,8 +33,8 @@
  * The mount writes these CSS custom properties directly to inline styles so
  * scrolling does not re-render:
  *
- * - `root`: `--scroll-area-corner-width`, `--scroll-area-corner-height`,
- *   which its style starts at `0px`
+ * - `root`: `--scroll-area-corner-width`, `--scroll-area-corner-height`
+ *   (both start at `0px`)
  * - `viewport`: `--scroll-area-overflow-x-start`, `--scroll-area-overflow-x-end`,
  *   `--scroll-area-overflow-y-start`, `--scroll-area-overflow-y-end`
  * - `scrollbar`: `--scroll-area-thumb-height` (vertical) or
@@ -111,14 +111,12 @@
  * @since 4.2.0
  */
 
-import * as Context from "../../Context.ts"
 import * as Effect from "../../Effect.ts"
 import * as Queue from "../../Queue.ts"
 import * as Schema from "../../Schema.ts"
 import * as Stream from "../../Stream.ts"
 import * as Html from "../html/Html.ts"
-import * as Kernel from "../internal/kernel.ts"
-import { afterCommit } from "../internal/refs.ts"
+import { afterHostCommit } from "../internal/refs.ts"
 import * as Mount from "../Mount.ts"
 import * as UiSchema from "../UiSchema.ts"
 import * as View from "../View.ts"
@@ -148,14 +146,6 @@ const overflowVars = [
   "--scroll-area-overflow-y-start",
   "--scroll-area-overflow-y-end"
 ] as const
-
-const afterHostCommit: Effect.Effect<void> = Effect.contextWith((context) =>
-  Effect.callback<void>((resume) => {
-    const tree = Context.get(context, Kernel.CurrentTree)
-    if (tree === undefined) return resume(Effect.void)
-    afterCommit(tree, () => resume(Effect.void))
-  })
-)
 
 /**
  * The orientation of a scrollbar.
@@ -888,7 +878,9 @@ const TrackScrollArea = Mount.makeStream(
       })
     ).pipe(
       // Registering after a commit that shows a popover restyles its contents a
-      // second time. Measure once the commit has shown the area.
+      // second time. Measure once the commit has shown the area. Waiting here,
+      // not inside the callback, delivers the first measurement before Dialog
+      // picks initial focus.
       Stream.onStart(Effect.andThen(
         Effect.sync(() => registerOverflowVars(root.ownerDocument.defaultView)),
         afterHostCommit
