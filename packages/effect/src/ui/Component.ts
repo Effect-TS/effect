@@ -1926,14 +1926,14 @@ export interface PartsHelper<Msg, Props, V extends View.Elements> {
     decorate: (
       builder: PartBuilder<View.Tags<V, Msg>[K]>,
       ...args: Args
-    ) => View.ElementBuilder<Msg, R2, any, any, any>
+    ) => View.BuilderRef<Msg, R2>
   ): View.Part<PartTag<View.Tags<V, Msg>[K]>, Args, R2>
   /** A part for any element, over the host-neutral builder. */
   part<Args extends ReadonlyArray<any>, R2 = never>(
     decorate: (
       builder: View.ContainerBuilder<Msg>,
       ...args: Args
-    ) => View.ElementBuilder<Msg, R2, any, any, any>
+    ) => View.BuilderRef<Msg, R2>
   ): View.Part<string, Args, R2>
   /**
    * Decorates an existing part, such as a child's, with this component's
@@ -1950,7 +1950,7 @@ export interface PartsHelper<Msg, Props, V extends View.Elements> {
     decorate: (
       builder: BasePartBuilder<View.Tags<V, Msg>, Msg, BaseTag<P>>,
       ...args: BaseArgs<P>
-    ) => View.ElementBuilder<Msg, R2, any, any, any>
+    ) => View.BuilderRef<Msg, R2>
   ): Decorated<P, R2>
   /**
    * Declares a headless child that this component owns, and turns the
