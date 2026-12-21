@@ -3,7 +3,7 @@ import { OpenTuiTest } from "@effect/ui-opentui/testing"
 import { describe, expect, it } from "@effect/vitest"
 import * as OT from "@opentui/core"
 import { createTestRenderer } from "@opentui/core/testing"
-import { Effect, Option, Schema } from "effect"
+import { Cause, Effect, Logger, Option, Schema } from "effect"
 import { Head, UiSchema } from "effect/ui"
 
 const ClipboardMessage = UiSchema.TaggedEnum({
@@ -838,5 +838,54 @@ describe("OpenTuiHost", () => {
       app.root.send(Message.ClearedContent())
       yield* app.settle
       expect(app.captureFrame()).not.toContain("const a = 1")
+    }))
+
+  it.effect("does not throw EditBuffer is destroyed when quitting with a mounted input", () =>
+    Effect.gen(function*() {
+      const Msg = UiSchema.TaggedEnum({
+        Updated: { value: Schema.String },
+        Quit: {}
+      })
+
+      const QuitInput = OpenTui.component({
+        name: "QuitInput",
+        model: Schema.Struct({ query: Schema.String }),
+        message: Msg
+      }).make({
+        init: () => ({ query: "" }),
+        update: {
+          Updated: ($, { value }) => $.evolve({ query: value }),
+          Quit: ($) => $.run(OpenTuiCommand.quit())
+        },
+        subscriptions: () => [
+          OpenTuiSubscription.shortcuts([
+            { key: "q", message: Msg.Quit(), whileTyping: true }
+          ])
+        ],
+        view: (h, model) =>
+          h.box.children(
+            h.input
+              .value(model.query)
+              .focused(true)
+              .on("input", ({ value }) => Msg.Updated({ value }))
+          )
+      })
+
+      const errors: Array<string> = []
+      const captureLogger = Logger.layer([
+        Logger.make(({ cause, logLevel, message }) => {
+          if (logLevel === "Error" || logLevel === "Fatal") {
+            errors.push(`${String(message)} ${Cause.pretty(cause)}`)
+          }
+        })
+      ])
+
+      const app = yield* OpenTuiTest.mount(QuitInput, {}).pipe(
+        Effect.provide(captureLogger)
+      )
+      yield* app.pressKey("q")
+      app.root.send(Msg.Updated({ value: "after-quit" }))
+      yield* app.settle
+      expect(errors).toEqual([])
     }))
 })

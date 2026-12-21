@@ -691,11 +691,13 @@ export const makeHost = (
 
     setAttr(node, name, value) {
       if (node instanceof Slot) return
+      if (node instanceof OT.Renderable && node.isDestroyed) return
       ;(node as unknown as Record<string, unknown>)[name] = value
     },
 
     setProp(node, name, value) {
       if (node instanceof Slot) return
+      if (node instanceof OT.Renderable && node.isDestroyed) return
       if (name === "focused") {
         if (node instanceof OT.Renderable) {
           pendingFocus.set(node, Boolean(value))
