@@ -75,26 +75,19 @@ export interface HashRing<A extends PrimaryKey.PrimaryKey> extends Pipeable, Ite
 export const isHashRing = (u: unknown): u is HashRing<any> => hasProperty(u, TypeId)
 
 /**
- * Creates an empty `HashRing`.
- *
- * **When to use**
- *
- * Use to create an empty weighted consistent-hashing ring with the default or
- * custom virtual-point density.
+ * Creates an empty `HashRing` with an optional base weight.
  *
  * **Details**
  *
- * `baseWeight` controls how many virtual points are added for a node with
- * weight `1`; it defaults to `128` and is clamped to at least `1`. Each node
- * receives `weight * baseWeight` virtual points, rounded, and at least one.
+ * `baseWeight` defaults to `128` and is clamped to at least `1`. The ring
+ * rounds `weight * baseWeight` to the nearest integer and gives each node
+ * at least one virtual point.
  *
  * **Gotchas**
  *
- * A small `baseWeight` limits weight resolution: different weights can round
- * to the same number of virtual points, and a node whose `weight * baseWeight`
- * is below `0.5` still receives one point, so routing can deviate from the
- * configured weights. Rarely, hash collisions between virtual points can also
- * leave a node with no input that {@link get} routes to it.
+ * With `baseWeight: 1`, nodes with weights `0.1` and `1` each get one virtual
+ * point. Use a larger `baseWeight` so {@link get} can better reflect differences
+ * in node weights.
  *
  * @see {@link add} for registering one node after creation
  * @see {@link addMany} for registering several nodes after creation
@@ -139,8 +132,7 @@ const Proto = {
  *
  * **Details**
  *
- * The weight defaults to `1` and is clamped to at least `0.1`. Every
- * registered node receives at least one virtual point for any `baseWeight`.
+ * The weight defaults to `1` and is clamped to at least `0.1`.
  *
  * @stability unstable
  * @category combinators
@@ -220,8 +212,7 @@ function updateTotalWeight<A extends PrimaryKey.PrimaryKey>(self: HashRing<A>) {
  * **Details**
  *
  * Nodes are matched by `PrimaryKey.value`. The weight defaults to `1` and is
- * clamped to at least `0.1`. Every registered node receives at least one
- * virtual point for any `baseWeight`.
+ * clamped to at least `0.1`.
  *
  * **Gotchas**
  *
