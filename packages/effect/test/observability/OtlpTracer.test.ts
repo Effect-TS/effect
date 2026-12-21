@@ -90,6 +90,22 @@ describe("OtlpTracer", () => {
     }).pipe(Effect.provide(layer))
   })
 
+  it.effect("Tracer.ignoreError leaves the span Unset while propagating the failure", () => {
+    const { exports, layer } = capture()
+    const ignored = { _tag: "Ignored", [Tracer.ignoreError]: true } as const
+    const operation = Effect.fn("operation")(function*() {
+      return yield* Effect.fail(ignored)
+    })
+    return Effect.gen(function*() {
+      const result = yield* operation().pipe(Effect.catchTag("Ignored", Effect.succeed))
+      assert.strictEqual(result, ignored)
+      yield* (yield* OtlpExporter.Flusher).flush
+      const span = exports[0].spans[0]
+      assert.deepStrictEqual(span.status, { code: 0 })
+      assert.deepStrictEqual(span.events, [])
+    }).pipe(Effect.provide(layer))
+  })
+
   it.effect("adds the reason tag to exception events for errors with a tagged reason", () => {
     const { exports, layer } = capture()
     class AgentError extends Data.TaggedError("AgentError")<{
