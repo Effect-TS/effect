@@ -37,8 +37,7 @@ import {
   UiSchema,
   View
 } from "effect/ui"
-import { Html, HtmlCommand } from "effect/ui/html"
-import * as hydrateRun from "effect/ui/internal/hydrateRun"
+import { Html, HtmlCommand, HtmlServer } from "effect/ui/html"
 import * as runtime from "effect/ui/internal/runtime"
 import { Locator, Story, TestHost } from "effect/ui/testing"
 import { vi } from "vitest"
@@ -7000,7 +6999,7 @@ describe("Runtime", () => {
       }
     }))
 
-  it.effect("Renderer.mount whose owner a setup callback closes mounts nothing, and cleans up in order", () =>
+  it.effect("Renderer.hydrate whose owner a setup callback closes mounts nothing, and cleans up in order", () =>
     Effect.gen(function*() {
       const host = TestHost.makeHost()
       for (const site of ["Problems", "init", "view", "Layer"] as const) {
@@ -7058,8 +7057,10 @@ describe("Runtime", () => {
             ))
           )
           const mounted = yield* Effect.exit(
-            runtime.mount(App, {}, container, {
-              hydrate: hydrateRun.hydrating({ "~query": "malformed" })
+            Renderer.hydrate(App, {
+              props: {},
+              container,
+              state: { "~query": "malformed" }
             }).pipe(
               Scope.provide(scope),
               Effect.provide(Renderer.layer(host)),
@@ -7108,6 +7109,52 @@ describe("Runtime", () => {
       assert.strictEqual(Locator.textOf(container), "-6+")
       assert.isAbove(testHost.host.commits(), 1)
     })))
+
+  it.effect("Renderer.hydrate restores a keyed root and its child on fresh host nodes", () =>
+    Effect.gen(function*() {
+      const ready = yield* Deferred.make<void>()
+      let gate: Effect.Effect<void> = Effect.void
+      const Child = Component.provide(Counter, Layer.effectDiscard(Effect.suspend(() => gate)))
+      const App = Component.define({
+        name: "App",
+        props: Schema.Struct({ start: Schema.Number }),
+        model: Schema.Number,
+        message: Schema.Never
+      }).make({
+        init: ($) => $.props.start,
+        update: ($) => $.model,
+        view: (h) => Child(h, { key: "child", props: { initial: h.props.start } })
+      })
+      const { state } = yield* HtmlServer.renderToHtml(App, { start: 41 }, { key: "one" })
+      gate = Deferred.await(ready)
+      yield* provideHost(Effect.gen(function*() {
+        const { host } = yield* TestHost.TestHost
+        const container = host.createElement("root", {})
+        const root = yield* Renderer.hydrate(App, { props: { start: 0 }, container, state })
+        assert.strictEqual(root.path, "/App[one]")
+        assert.strictEqual(root.model(), 41)
+        assert.strictEqual(Locator.textOf(container), "-41+")
+
+        yield* Deferred.succeed(ready, undefined)
+        yield* TestHost.settle
+        yield* root.adopted
+        Locator.fire(Locator.get(container, Locator.text("+", { exact: true })), "click")
+        yield* TestHost.settle
+        assert.strictEqual(Locator.textOf(container), "-42+")
+      }))
+    }))
+
+  it.effect("Renderer.hydrate falls back to init when the saved Model fails to decode", () =>
+    Effect.gen(function*() {
+      const { state } = yield* HtmlServer.renderToHtml(Counter, { initial: 41 })
+      const host = TestHost.makeHost()
+      const root = yield* Renderer.hydrate(Counter, {
+        props: { initial: 0 },
+        container: host.createElement("root", {}),
+        state: { ...state, "/Counter": { count: "invalid" } }
+      }).pipe(Effect.provide(Renderer.layer(host)))
+      assert.deepStrictEqual(root.model(), { count: 0 })
+    }))
 
   it.effect("Renderer.instanceAt finds the instance that owns a host node, until it unmounts", () =>
     provideHost(Effect.gen(function*() {
