@@ -373,6 +373,72 @@ describe("Match", () => {
     ).type.toBe<(context: boolean, event: Id) => boolean>()
   })
 
+  it("tagEndsWith and discriminatorEndsWith narrow members whose tag only partly matches", () => {
+    type Input =
+      | { readonly _tag: "DryadDatasetId"; readonly doi: string }
+      | { readonly _tag: "OtherDatasetId" | "OtherError"; readonly message: string }
+
+    Match.type<Input>().pipe(
+      Match.tagEndsWith("DatasetId", (input) => {
+        expect(input).type.toBe<
+          | { readonly _tag: "DryadDatasetId"; readonly doi: string }
+          | { readonly _tag: "OtherDatasetId"; readonly message: string }
+        >()
+      }),
+      Match.orElse((input) => {
+        expect(input).type.toBe<{ readonly _tag: "OtherDatasetId" | "OtherError"; readonly message: string }>()
+      })
+    )
+
+    const tagIncomplete = Match.type<Input>().pipe(Match.tagEndsWith("DatasetId", () => 1))
+    // @ts-expect-error Argument of type
+    Match.exhaustive(tagIncomplete)
+
+    type Kind = { readonly kind: string; readonly value: number }
+
+    Match.type<Kind>().pipe(
+      Match.discriminatorEndsWith("kind")("DatasetId", (input) => {
+        expect(input).type.toBe<{ readonly kind: `${string}DatasetId`; readonly value: number }>()
+      }),
+      Match.orElse((input) => {
+        expect(input).type.toBe<Kind>()
+      })
+    )
+  })
+
+  it("tagEndsWith and discriminatorEndsWith keep members for dynamic string suffixes", () => {
+    type Id =
+      | { readonly _tag: "DryadDatasetId"; readonly doi: string }
+      | { readonly _tag: "ArxivPreprintId"; readonly arxivId: string }
+    const suffix: string = "DatasetId"
+
+    const tagDynamic = Match.type<Id>().pipe(
+      Match.tagEndsWith(suffix, (id) => {
+        expect(id).type.toBe<Id>()
+      })
+    )
+    // @ts-expect-error Argument of type
+    Match.exhaustive(tagDynamic)
+
+    tagDynamic.pipe(Match.orElse((id) => {
+      expect(id).type.toBe<Id>()
+    }))
+
+    type Kind =
+      | { readonly kind: "DryadDatasetId"; readonly doi: string }
+      | { readonly kind: "ArxivPreprintId"; readonly arxivId: string }
+
+    const kindDynamic = Match.type<Kind>().pipe(
+      Match.discriminatorEndsWith("kind")(suffix, () => 1)
+    )
+    // @ts-expect-error Argument of type
+    Match.exhaustive(kindDynamic)
+
+    kindDynamic.pipe(Match.orElse((input) => {
+      expect(input).type.toBe<Kind>()
+    }))
+  })
+
   it("tagsExhaustive rejects missing and unknown tags", () => {
     Match.value(taggedInput).pipe(
       // @ts-expect-error Property 'B' is missing
