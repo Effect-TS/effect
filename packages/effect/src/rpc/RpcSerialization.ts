@@ -297,28 +297,36 @@ export const jsonRpc = (options?: {
     includesFraming: false,
     codecFor: codecForJson,
     supportsControlMessages: options?.strict !== true,
-    makeUnsafe: (parserOptions) => {
-      const strict = options?.strict === true
-      const controlMessages = !strict && (options?.controlMessages ?? true)
-      const batches = new Map<string | number, {
-        readonly size: number
-        readonly responses: Map<string | number, RpcMessage.FromServerEncoded>
-      }>()
-      return {
-        decode: (bytes) => {
-          const decoded: unknown = JSON.parse(
-            typeof bytes === "string" ? bytes : decodeText(bytes)
-          )
-          return decodeJsonRpcRaw(decoded, batches, controlMessages, strict, parserOptions?.onDecodeError)
-        },
-        encode: (response) => {
-          const frames = encodeJsonRpcFrames(response as any, batches, strict)
-          if (frames.length === 0) return undefined
-          return JSON.stringify(frames.length === 1 ? frames[0] : frames.flat())
-        }
-      }
-    }
+    makeUnsafe: (parserOptions) => makeJsonRpcParser(options, parserOptions)
   })
+
+/**
+ * Shares the batch state for JSON-RPC text and already parsed messages.
+ *
+ * @internal
+ */
+export const makeJsonRpcParser = (
+  options: Parameters<typeof jsonRpc>[0],
+  parserOptions: Parameters<RpcSerialization["Service"]["makeUnsafe"]>[0]
+): Parser & { readonly decodeMessage: (message: unknown) => ReadonlyArray<unknown> } => {
+  const strict = options?.strict === true
+  const controlMessages = !strict && (options?.controlMessages ?? true)
+  const batches = new Map<string | number, {
+    readonly size: number
+    readonly responses: Map<string | number, RpcMessage.FromServerEncoded>
+  }>()
+  const decodeMessage = (message: unknown) =>
+    decodeJsonRpcRaw(message, batches, controlMessages, strict, parserOptions?.onDecodeError)
+  return {
+    decodeMessage,
+    decode: (bytes) => decodeMessage(JSON.parse(typeof bytes === "string" ? bytes : decodeText(bytes))),
+    encode: (response) => {
+      const frames = encodeJsonRpcFrames(response as any, batches, strict)
+      if (frames.length === 0) return undefined
+      return JSON.stringify(frames.length === 1 ? frames[0] : frames.flat())
+    }
+  }
+}
 
 /**
  * Creates a newline-delimited JSON-RPC 2.0 serialization for RPC protocol

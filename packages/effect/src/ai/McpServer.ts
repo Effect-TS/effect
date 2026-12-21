@@ -2840,6 +2840,24 @@ export const layerStdio = <
     ))
   ) as any
 
+// A JSON round trip turns -0 into 0 and non-finite numbers into null.
+// Bound the recursive check and leave deeper frames to the text decoder.
+const needsJsonNormalization = (value: unknown, depth: number): boolean => {
+  if (typeof value === "number") return !Number.isFinite(value) || Object.is(value, -0)
+  if (!Predicate.isObjectOrArray(value)) return false
+  if (depth >= 128) return true
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) {
+      if (needsJsonNormalization(value[i], depth + 1)) return true
+    }
+  } else {
+    for (const key in value) {
+      if (Object.hasOwn(value, key) && needsJsonNormalization(value[key], depth + 1)) return true
+    }
+  }
+  return false
+}
+
 const mcpStdioSerialization = (
   protocols: Arr.NonEmptyReadonlyArray<McpProtocol.ProtocolAdapter>
 ): RpcSerialization.RpcSerialization["Service"] => {
@@ -2891,7 +2909,7 @@ const mcpStdioSerialization = (
               const offered = getJsonRpcProtocolVersion(frame)
               selectedProtocol = McpRuntime.selectStatefulProtocol(protocols, offered)
             }
-            decoded.push(...parser.decodeMessage(frame))
+            decoded.push(...parser.decodeMessage(frame, needsJsonNormalization(frame, 0)))
           }
           return decoded
         },
@@ -3284,17 +3302,18 @@ interface McpJsonRpcParser extends RpcSerialization.Parser {
    * Decodes a parsed message or batch. Invalid batch entries become requests
    * answered with `-32600` and `id: null` in the same batch response.
    */
-  readonly decodeMessage: (message: unknown) => ReadonlyArray<unknown>
+  readonly decodeMessage: (message: unknown, normalize?: boolean) => ReadonlyArray<unknown>
 }
 
 function mcpJsonRpcSerialization(options?: {
   readonly contentType?: string | undefined
 }) {
-  const serialization = RpcSerialization.jsonRpc({ ...options, strict: true })
+  const rpcOptions = { ...options, strict: true }
+  const serialization = RpcSerialization.jsonRpc(rpcOptions)
   return {
     ...serialization,
     makeUnsafe: (options?: Parameters<typeof serialization.makeUnsafe>[0]): McpJsonRpcParser => {
-      const parser = serialization.makeUnsafe(options)
+      const parser = RpcSerialization.makeJsonRpcParser(rpcOptions, options)
       const cancelledIds = new Set<string | number>()
       // Placeholder ids of invalid batch entries, written back as `null`. They
       // are fractions, so they never collide with a valid client id.
@@ -3308,8 +3327,10 @@ function mcpJsonRpcSerialization(options?: {
       }
       return {
         decode: parser.decode,
-        decodeMessage: (message) =>
-          parser.decode(JSON.stringify(Array.isArray(message) ? message.map(invalidRequest) : message)),
+        decodeMessage: (message, normalize = true) => {
+          const value = Array.isArray(message) ? message.map(invalidRequest) : message
+          return normalize ? parser.decode(JSON.stringify(value)) : parser.decodeMessage(value)
+        },
         encode: (response) => {
           if (Predicate.isReadonlyObject(response)) {
             const cancelledId = cancelledResponses.get(response)

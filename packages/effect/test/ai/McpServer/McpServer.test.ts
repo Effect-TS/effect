@@ -4202,6 +4202,28 @@ describe("McpServer", () => {
         assertTrue(response.result !== undefined)
       }))
 
+    it.effect("should normalize negative zero and overflowing numbers in stdio tool arguments", () =>
+      Effect.gen(function*() {
+        const fixture = yield* makeMcpStdioHarness(McpProtocol.v2025_06_18)
+        const received: Array<unknown> = []
+        yield* fixture.server.addTool({
+          tool: new McpSchema.Tool({ name: "inspect", inputSchema: { type: "object" } }),
+          annotations: Context.empty(),
+          handle: (payload) => {
+            received.push(payload)
+            return Effect.succeed(new McpSchema.CallToolResult({ content: [] }))
+          }
+        })
+        yield* fixture.initialize()
+        // Sending raw frames keeps the client from normalizing the numbers first.
+        for (const [index, value] of ["-0", "1e400", "1.25"].entries()) {
+          const params = `{"name":"inspect","arguments":{"values":[${value}]}}`
+          yield* fixture.sendChunk(`{"jsonrpc":"2.0","id":${index + 2},"method":"tools/call","params":${params}}\n`)
+          yield* fixture.takeMessage
+        }
+        assert.deepStrictEqual(received, [{ values: [0] }, { values: [null] }, { values: [1.25] }])
+      }))
+
     it.effect("should route a client's elicitation result to the pending tool call", () =>
       Effect.gen(function*() {
         const tools = Toolkit.make(Tool.make("approve", {
