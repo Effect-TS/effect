@@ -774,4 +774,12 @@ describe("Tracer", () => {
         strictEqual(fromExternal.sampled, true)
       }))
   })
+  it("Tracer.causeWithoutIgnoredErrors removes only failures marked as ignored", () => {
+    const kept = Cause.combine(
+      Cause.combine(Cause.fail({ [Tracer.ignoreError]: false }), Cause.fail("unmarked")),
+      Cause.combine(Cause.die({ [Tracer.ignoreError]: true }), Cause.interrupt(1))
+    )
+    const cause = Cause.combine(Cause.fail({ [Tracer.ignoreError]: true }), kept)
+    deepStrictEqual(Tracer.causeWithoutIgnoredErrors(cause).reasons, kept.reasons)
+  })
 })
