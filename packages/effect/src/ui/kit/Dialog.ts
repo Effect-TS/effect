@@ -299,7 +299,7 @@ import {
   showsIn,
   tabbablesIn
 } from "./internal/dom.ts"
-import { methodOf, onPressClick, onScrollbar, trackComposing } from "./internal/interaction.ts"
+import { lateClick, methodOf, onPressClick, onScrollbar, trackComposing } from "./internal/interaction.ts"
 import { type Claim, handOff, join, type Layer, rewatch, type Stack, stackOf, topFor } from "./internal/layers.ts"
 import { blocked, holdLayer, isolate, modalOf, nextLayerOrder } from "./internal/modal.ts"
 import { dialogBox, dialogPortal, inKept, layered, portalStyle, raiseAboveShown } from "./internal/topLayer.ts"
@@ -747,6 +747,7 @@ const TrackDialog = Mount.makeStream(
       }
 
       const onKeyDown = (event: KeyboardEvent) => {
+        if (ignored?.released) ignored = undefined
         if (event.defaultPrevented || !current.open) return
         const target = event.target as Node | null
         if (event.key === "Escape") {
@@ -855,7 +856,7 @@ const TrackDialog = Mount.makeStream(
       const touches = new Set<number>()
       let pressed: string | undefined
       let dismissing: number | undefined
-      let ignored: Node | null = null
+      let ignored: { readonly target: Node; readonly pointerId: number; released: boolean } | undefined
       const listens = (event: Event): boolean => current.open && current.dismissible && topmost("outside-press", event)
       // A touch dismisses on pointerdown, so the dialog's layer, backdrop or
       // viewport has left or stopped taking events before the tap's click,
@@ -872,8 +873,8 @@ const TrackDialog = Mount.makeStream(
         const target = event.target as Node | null
         const out = target !== null && outside(target)
         ignored = target !== null && current.open && !out && !node.contains(target)
-          ? target
-          : null
+          ? { target, pointerId: event.pointerId, released: false }
+          : undefined
         if (event.pointerType === "touch") touches.add(event.pointerId)
         if (
           !listens(event) || !event.isPrimary || event.button !== 0 ||
@@ -913,13 +914,27 @@ const TrackDialog = Mount.makeStream(
       const onPointerEnd = (event: PointerEvent) => {
         touches.delete(event.pointerId)
         if (event.pointerId === dismissing) dismissing = undefined
-        ignored = null
+        const press = ignored
+        if (press?.pointerId === event.pointerId) {
+          // iOS Safari can focus a trigger's ancestor between touch release
+          // and click. Allow one focus move, even if the click never comes.
+          if (
+            event.type === "pointerup" && event.pointerType === "touch" &&
+            current.modal === false && onTrigger(press.target)
+          ) {
+            press.released = true
+            setTimeout(() => {
+              if (ignored === press) ignored = undefined
+            }, lateClick)
+          } else ignored = undefined
+        }
         const target = event.target as Node | null
         if (
           event.type === "pointercancel" || target === null || !outside(target)
         ) pressed = undefined
       }
       const onClick = (event: MouseEvent) => {
+        if (ignored?.released) ignored = undefined
         const pointerType = pressed
         pressed = undefined
         if (!listens(event)) return
@@ -990,6 +1005,8 @@ const TrackDialog = Mount.makeStream(
         }, 0)
       }
       const onFocusIn = (event: FocusEvent) => {
+        const press = ignored
+        if (press?.released) ignored = undefined
         const target = event.target as Node | null
         if (reclaim(target)) return
         focusInside = target !== null && node.contains(target)
@@ -1003,7 +1020,7 @@ const TrackDialog = Mount.makeStream(
         ) return
         if (
           !topmost("focus-out", event) || inDialogAbove(stack, node, target) ||
-          (ignored !== null && target.contains(ignored))
+          (press !== undefined && target.contains(press.target))
         ) return
         // Only the active trigger keeps the dialog open. A press on another
         // one switches to it and is `ignored`.
@@ -1164,6 +1181,7 @@ const TrackDialog = Mount.makeStream(
         if (next.open !== previous.open) rewatch(stack)
         if (previous.open && !next.open) {
           pressed = undefined
+          ignored = undefined
           closing()
         }
         transition.follow(previous, next)
