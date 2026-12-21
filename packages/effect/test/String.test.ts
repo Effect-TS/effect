@@ -660,6 +660,10 @@ describe("String", () => {
     it("leaves lines without margin unchanged", () => {
       strictEqual(S.stripMarginWith("no margin\n  |yes", "|"), "no margin\nyes")
     })
+
+    it("strips a Unicode margin marker without changing line endings", () => {
+      strictEqual(S.stripMarginWith("  📎hello\r\n\t📎world\n  keep", "📎"), "hello\r\nworld\n  keep")
+    })
   })
 
   describe("snakeToCamel", () => {
