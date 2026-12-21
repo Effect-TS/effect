@@ -1,3 +1,5 @@
+/* oxlint-disable typescript/no-unsafe-declaration-merging */
+
 /**
  * Views are values: a tree of element, text and child nodes that a component's
  * `view` returns and a host renders.
@@ -487,6 +489,9 @@ export type Children<Msg, R = any> = ReadonlyArray<
 /**
  * What a view, a child and a fallback may return: a node, or an element
  * builder with no children yet, such as `h.br` or `h.input.value(draft)`.
+ * Builders are nominally branded so values that are not actual builders cannot
+ * be passed here. Use {@link toNode} to convert content without relying on
+ * `instanceof` narrowing.
  *
  * @stability experimental
  * @category models
@@ -494,7 +499,25 @@ export type Children<Msg, R = any> = ReadonlyArray<
  */
 export type Content<Msg, R = never> =
   | Node<Msg, R>
-  | ElementBuilder<Msg, R, any, any>
+  | BuilderRef<Msg, R>
+
+declare const BuilderMsg: unique symbol
+declare const BuilderR: unique symbol
+
+declare abstract class BuilderBrand<out Msg, out R> {
+  protected readonly [BuilderMsg]: Msg
+  protected readonly [BuilderR]: R
+  readonly _tag?: undefined
+}
+
+/**
+ * A nominal reference to an element builder used in content positions.
+ *
+ * @stability experimental
+ * @category models
+ * @since 4.3.0
+ */
+export type BuilderRef<Msg, R = never> = BuilderBrand<Msg, R>
 
 /**
  * The requirements of a tuple of children, collected one at a time, so two
@@ -511,7 +534,7 @@ export type Requirements<T> = 0 extends 1 & T ? any :
   : T extends ReadonlyArray<infer E> ? Requirements<E>
   : T extends Child<infer _Msg, infer R> ? R
   : T extends Element<infer _Msg, infer R> ? R
-  : T extends ElementBuilder<infer _Msg, infer R, any, any> ? R
+  : T extends BuilderRef<infer _Msg, infer R> ? R
   : never
 
 /**
@@ -581,7 +604,9 @@ const pushChild = <Msg>(
 }
 
 /**
- * Whether a value is an element builder.
+ * Whether a value is an element builder. The false branch of this guard does
+ * not narrow {@link Content} to a node because builder references are nominal.
+ * Use {@link toNode} to convert content safely.
  *
  * @stability experimental
  * @category guards
@@ -593,14 +618,15 @@ export const isElementBuilder = (
 
 /**
  * Turns view content into a node: an element builder becomes its element,
- * with the children it holds, and a node is returned as it is.
+ * with the children it holds, and a node is returned as it is. This is the
+ * supported way to narrow content after checking it at runtime.
  *
  * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
 export const toNode = <Msg, R>(content: Content<Msg, R>): Node<Msg, R> =>
-  content instanceof ElementBuilder ? buildWith(content, noChildren) : content
+  content instanceof ElementBuilder ? buildWith(content, noChildren) : content as Node<Msg, R>
 
 /**
  * Builds the element node a builder describes: the children it holds, then
@@ -668,7 +694,7 @@ const elementOf = <Msg, R>(
  */
 export type Forward = (
   node: any
-) => Element<any, any> | ElementBuilder<any, any, any, any>
+) => Element<any, any> | BuilderRef<any, any>
 
 const partForwardLayer = Symbol("partForwardLayer")
 type PartForward = Forward & { readonly [partForwardLayer]?: number }
@@ -1342,6 +1368,14 @@ const escapeId = (value: string): string =>
     (char) => "_" + char.codePointAt(0)!.toString(36) + "_"
   )
 
+export interface ElementBuilder<
+  out Msg,
+  out R = never,
+  in out Handlers = Record<string, unknown>,
+  in out HostNode = unknown,
+  out Tag extends string = string
+> extends BuilderBrand<Msg, R> {}
+
 /**
  * The element builder: `h.el(tag)` and a vocabulary's element names. It
  * holds attributes, properties, handlers, a key, a ref, a mount and the
@@ -1775,7 +1809,7 @@ export class ElementBuilder<
     this: This,
     place: (
       node: WithRequirements<This, never>
-    ) => Element<Msg, R2> | ElementBuilder<Msg, R2, any, any>
+    ) => Element<Msg, R2> | BuilderRef<Msg, R2>
   ): WithRequirements<This, R2>
   forward(place: Forward): unknown {
     return withForward(this, place)
@@ -1907,11 +1941,14 @@ export type Shorthand<
   B extends { readonly children: (...inputs: any) => WithRequirements<B, any> }
 > =
   & Omit<B, never>
+  & BrandOf<B>
   // `_Root` is never inferred. It makes two roots' calls differ, so a union
   // of roots isn't callable instead of inferring `any` requirements.
   & (<const C extends InputsOf<B>, _Root extends B = B>(
     ...inputs: C
   ) => WithRequirements<B, Requirements<C[number]>>)
+
+type BrandOf<B> = B extends BuilderRef<infer Msg, infer R> ? BuilderRef<Msg, R> : never
 
 type InputsOf<B> = B extends {
   readonly children: (

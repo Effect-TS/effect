@@ -174,14 +174,16 @@ describe("Html", () => {
         >()
         // The shorthand and `children` both return the builder, with the children's requirements.
         const needsClock = {} as View.Node<Msg, Clock>
-        expect(h.div("a").class("box").children(needsClock)).type.toBe<
+        const withClock = h.div("a").class("box").children(needsClock)
+        expect(withClock).type.toBe<
           Html.Element<Msg, Clock, Html.EventsOf<"div">, HTMLDivElement, "div">
         >()
+        expect<View.Requirements<typeof withClock>>().type.toBe<Clock>()
         // It is content, not a node: nothing reads its children off it.
         expect(h.div.children("a")).type.toBeAssignableTo<
           View.Content<Msg, never>
         >()
-        expect(h.div.children("a")).type.not.toHaveProperty("_tag")
+        expect(h.div.children("a")).type.not.toBeAssignableTo<View.Node<Msg, never>>()
         // A chained builder isn't callable: only the root is shorthand.
         expect(h.div).type.toBeCallableWith("a")
         expect(h.div("a")).type.not.toBeAssignableTo<
@@ -207,6 +209,24 @@ describe("Html", () => {
         // A builder is a valid child and a valid view without a terminal call.
         expect(h.ul.children).type.toBeCallableWith(h.li, h.li.key("a"))
         return h.div.class("root")
+      }
+    })
+  })
+
+  it("requires nominal builders as content", () => {
+    Html.component({
+      name: "NominalContent",
+      model: Schema.Void,
+      message: Msg
+    }).make({
+      init: () => undefined,
+      update: ($) => $.model,
+      view: (h) => {
+        const spread = { ...h.div }
+        const fake = {} as Omit<View.ElementBuilder<Msg>, never>
+        expect(spread).type.not.toBeAssignableTo<View.Content<Msg, never>>()
+        expect(fake).type.not.toBeAssignableTo<View.Content<Msg, never>>()
+        return h.div
       }
     })
   })
