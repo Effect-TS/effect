@@ -136,20 +136,6 @@ export const makeCommand = <const Name extends string, Input, E, R, ContextInput
     const args: Array<ArgDoc> = []
     const flags: Array<FlagDoc> = []
 
-    for (const arg of config.arguments) {
-      for (const entry of Param.collectEntries(arg)) {
-        const { single } = entry
-        args.push({
-          name: single.name,
-          type: single.typeName ?? Primitive.getTypeName(single.primitiveType),
-          description: single.description,
-          required: entry.required,
-          variadic: entry.variadic !== undefined,
-          ...toHelpDefault(entry)
-        })
-      }
-    }
-
     let usage = commandPath.length > 0 ? commandPath.join(" ") : options.name
     // Only render `<subcommand>` in usage when at least one visible subcommand
     // exists; an all-unlisted subcommand tree should look like a leaf command.
@@ -157,9 +143,28 @@ export const makeCommand = <const Name extends string, Input, E, R, ContextInput
       usage += " <subcommand>"
     }
     usage += " [flags]"
-    for (const arg of args) {
-      const argName = arg.variadic ? `<${arg.name}...>` : `<${arg.name}>`
-      usage += ` ${arg.required ? argName : `[${argName}]`}`
+
+    for (const arg of config.arguments) {
+      // Each argument param fills one position; `orElse` alternatives compete
+      // for it, and it may be omitted when any alternative may be.
+      const names: Array<string> = []
+      let required = true
+      for (const entry of Param.collectEntries(arg)) {
+        const { single } = entry
+        const doc: ArgDoc = {
+          name: single.name,
+          type: single.typeName ?? Primitive.getTypeName(single.primitiveType),
+          description: single.description,
+          required: entry.required,
+          variadic: entry.variadic !== undefined,
+          ...toHelpDefault(entry)
+        }
+        args.push(doc)
+        names.push(doc.variadic ? `<${doc.name}...>` : `<${doc.name}>`)
+        required &&= doc.required
+      }
+      const position = names.join(" | ")
+      usage += " " + (required ? (names.length > 1 ? `(${position})` : position) : `[${position}]`)
     }
 
     for (const option of config.flags) {
@@ -272,8 +277,8 @@ const toHelpDefault = (entry: Param.ParamEntry): { readonly defaultValue: unknow
     case "FileSchema":
       return undefined
     case "Choice": {
-      // A transformed default cannot be mapped back to the key a user types.
-      if (entry.staticDefaultMapped) return undefined
+      // A default for repeated values is a collection, not one parsed choice.
+      if (entry.variadic !== undefined) return undefined
       const key = Primitive.getChoiceKey(primitive, value)
       return key === undefined ? undefined : { defaultValue: key }
     }

@@ -1,5 +1,5 @@
 import { assert, describe, expect, it, vi } from "@effect/vitest"
-import { Config, Context, Effect, FileSystem, Layer, Option, Path, Redacted } from "effect"
+import { Config, Context, Effect, FileSystem, Layer, Option, Path, Redacted, Schema } from "effect"
 import { Argument, CliOutput, Command, Flag, GlobalFlag } from "effect/cli"
 import { toImpl } from "effect/cli/internal/command"
 import { TestConsole, TestTerminal } from "effect/testing"
@@ -182,7 +182,20 @@ describe("Command help output", () => {
       doubled: Flag.ChoiceWithValue("doubled", [["short", 1], ["long", 2]] as const).pipe(
         Flag.map((n) => n * 2),
         Flag.withDefault(2)
-      )
+      ),
+      doubledItems: Flag.ChoiceWithValue("doubled-item", [["short", 1], ["long", 2]] as const).pipe(
+        Flag.map((n) => n * 2),
+        Flag.atLeast(1),
+        Flag.withDefault(2)
+      ),
+      repeatedKey: Flag.ChoiceWithValue("repeated-key", [["foo", 1], ["foo", 2]] as const).pipe(Flag.withDefault(1)),
+      millis: Flag.Int("secs").pipe(Flag.map((s) => s * 1000), Flag.withDefault(5000)),
+      positive: Flag.Int("positive").pipe(Flag.filter((n) => n > 0, () => "positive"), Flag.withDefault(1)),
+      checked: Flag.Int("checked").pipe(
+        Flag.withSchema(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 9 }))),
+        Flag.withDefault(3)
+      ),
+      decoded: Flag.String("decoded").pipe(Flag.withSchema(Schema.NumberFromString), Flag.withDefault(3))
     })
     const help = toImpl(command).buildHelpDoc(["app"])
 
@@ -200,7 +213,13 @@ describe("Command help output", () => {
         ["one-min", "all"],
         ["level", "high"],
         ["unknown-level", undefined],
-        ["doubled", undefined]
+        ["doubled", undefined],
+        ["doubled-item", undefined],
+        ["repeated-key", undefined],
+        ["secs", undefined],
+        ["positive", 1],
+        ["checked", 3],
+        ["decoded", undefined]
       ]
     )
   })
@@ -222,7 +241,12 @@ describe("Command help output", () => {
       help.args!.map((arg) => [arg.name, arg.required, arg.defaultValue]),
       [["source", true, undefined], ["fallback", false, "here"]]
     )
-    assert.strictEqual(help.usage, "app [flags] <source> [<fallback>]")
+    assert.strictEqual(help.usage, "app [flags] [<source> | <fallback>]")
+
+    const required = Command.make("app", {
+      source: Argument.String("path").pipe(Argument.orElse(() => Argument.String("url").pipe(Argument.atLeast(1))))
+    })
+    assert.strictEqual(toImpl(required).buildHelpDoc(["app"]).usage, "app [flags] (<path> | <url...>)")
   })
 
   it("renders only safe scalar defaults", () => {

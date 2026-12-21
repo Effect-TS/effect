@@ -204,8 +204,9 @@ export interface FlagDoc {
    * Static value used when the user omits it, as given to `withDefault`.
    * For choices it is the choice key a user would type. Absent when there is
    * no static default, including effectful, `Config` and prompt fallbacks,
-   * a default shared by `orElse` alternatives, and redacted or file-content
-   * values.
+   * a default shared by `orElse` alternatives, a default whose value passes
+   * through a value-changing `map`, `mapEffect`, `filterMap` or schema, and
+   * redacted or file-content values.
    */
   readonly defaultValue?: unknown
 }
@@ -364,8 +365,9 @@ export interface ArgDoc {
    * Static value used when the user omits it, as given to `withDefault`.
    * For choices it is the choice key a user would type. Absent when there is
    * no static default, including effectful, `Config` and prompt fallbacks,
-   * a default shared by `orElse` alternatives, and redacted or file-content
-   * values.
+   * a default shared by `orElse` alternatives, a default whose value passes
+   * through a value-changing `map`, `mapEffect`, `filterMap` or schema, and
+   * redacted or file-content values.
    */
   readonly defaultValue?: unknown
 }

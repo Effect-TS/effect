@@ -21,6 +21,7 @@ import * as Predicate from "../Predicate.ts"
 import type * as Redacted_ from "../Redacted.ts"
 import * as Result from "../Result.ts"
 import * as Schema from "../Schema.ts"
+import type * as SchemaAST from "../SchemaAST.ts"
 import type { Covariant, NoInfer } from "../Types.ts"
 import * as CliError from "./CliError.ts"
 import type { Environment } from "./Command.ts"
@@ -1894,7 +1895,7 @@ export const filter: {
   self: Param<Kind, A, R>,
   predicate: Predicate.Predicate<A>,
   onFalse: (a: A) => string
-) => filterMap(self, Option.liftPredicate(predicate), onFalse))
+) => preservesValue(filterMap(self, Option.liftPredicate(predicate), onFalse)))
 
 /**
  * Sets a custom metavar (placeholder name) for the param in help documentation.
@@ -2082,12 +2083,19 @@ export const withSchema: {
   schema: Schema.ConstraintCodec<B, A, Environment | R2, unknown>
 ) => {
   const decodeParam = Schema.decodeUnknownEffect(schema)
-  return mapEffect(self, (value) =>
+  const param = mapEffect(self, (value) =>
     Effect.mapError(
       decodeParam(value),
       (error) => invalidValue(self, value, `Schema validation failed: ${error.message}`)
     ))
+  return isCheckOnly(schema.ast) ? preservesValue(param) : param
 })
+
+// A scalar schema without an encoding only runs checks, so decoding returns its
+// input unchanged. Composite and declared schemas may transform nested values.
+const isCheckOnly = (ast: SchemaAST.AST): boolean =>
+  ast.encoding === undefined && ast._tag !== "Arrays" && ast._tag !== "Objects" && ast._tag !== "Union" &&
+  ast._tag !== "Suspend" && ast._tag !== "Declaration"
 
 /**
  * Provides a fallback param to use if this param fails to parse.
@@ -2443,6 +2451,18 @@ export const extractSingleParams = <Kind extends ParamKind, A, R = never>(
 }
 
 /**
+ * `Transform` functions, built by `filter` and check-only `withSchema`,
+ * that return their input unchanged. Tracked by function so the mark survives
+ * `transformSingle`, which rebuilds nodes but reuses `f`.
+ */
+const valuePreserving = new WeakSet<Function>()
+
+const preservesValue = <P>(param: P): P => {
+  valuePreserving.add((param as Transform<ParamKind, unknown, unknown>).f)
+  return param
+}
+
+/**
  * One `Single` parameter together with the facts derived from the combinators
  * on the path from the parameter's root down to it.
  *
@@ -2456,19 +2476,15 @@ export interface ParamEntry {
   readonly fallbacks: ReadonlyArray<Fallback>
   readonly variadic: { readonly min: number | undefined; readonly max: number | undefined } | undefined
   /**
-   * The static `withDefault` value used when this entry is absent, if any.
-   * Empty when an effectful default or `optional` handles absence first,
-   * when the default belongs to an `orElse` composition rather than to this
-   * alternative, when it sits beneath a variadic, or when a zero-minimum
-   * variadic means absence never reaches it.
+   * The static `withDefault` value used when this entry is absent, if it is
+   * a value the primitive itself could produce. Empty when an effectful
+   * default or `optional` handles absence first, when the default belongs to
+   * an `orElse` composition rather than to this alternative, when it sits
+   * beneath a variadic, when a zero-minimum variadic means absence never
+   * reaches it, or when a value-changing `map`, `mapEffect`, `filterMap` or
+   * schema sits between it and the primitive.
    */
   readonly staticDefault: Option.Option<unknown>
-  /**
-   * Whether a `map`, `mapEffect`, `filter` or schema sits between the
-   * static default and the primitive, so the default may not be a value the
-   * primitive itself produces.
-   */
-  readonly staticDefaultMapped: boolean
 }
 
 interface EntryState {
@@ -2477,7 +2493,6 @@ interface EntryState {
   readonly fallbacks: ReadonlyArray<Fallback>
   readonly variadic: ParamEntry["variadic"]
   readonly staticDefault: Option.Option<unknown>
-  readonly staticDefaultMapped: boolean
 }
 
 /**
@@ -2499,20 +2514,19 @@ export const collectEntries = (param: Any): Array<ParamEntry> => {
           required: !state.omittable,
           fallbacks: [...state.fallbacks].reverse(),
           variadic: state.variadic,
-          staticDefault: state.staticDefault,
-          staticDefaultMapped: state.staticDefaultMapped
+          staticDefault: state.staticDefault
         })
         return
       }
       case "Map":
-        return visit((node as Map<ParamKind, unknown, unknown>).param, mapped(state))
+        return visit((node as Map<ParamKind, unknown, unknown>).param, withoutDefault(state))
       case "Transform": {
         const transform = node as Transform<ParamKind, unknown, unknown>
+        const fallback = transform.fallback
         let inner: Any = transform.param
         let next = state
-        if (state.variadic === undefined) {
-          const fallback = transform.fallback
-          if (fallback !== undefined) {
+        if (fallback !== undefined) {
+          if (state.variadic === undefined) {
             next = { ...next, fallbacks: [...next.fallbacks, fallback] }
             // Inner handlers are consulted first, so each one replaces the
             // default seen so far. `withDefault` wraps its own `optional`,
@@ -2520,8 +2534,7 @@ export const collectEntries = (param: Any): Array<ParamEntry> => {
             if (fallback._tag === "Default" || fallback._tag === "DefaultEffect") {
               next = {
                 ...next,
-                staticDefault: fallback._tag === "Default" ? Option.some(fallback.value) : Option.none(),
-                staticDefaultMapped: false
+                staticDefault: fallback._tag === "Default" ? Option.some(fallback.value) : Option.none()
               }
               if (inner._tag === "Optional") {
                 inner = (inner as Optional<ParamKind, unknown>).param
@@ -2529,14 +2542,11 @@ export const collectEntries = (param: Any): Array<ParamEntry> => {
               }
             }
           }
-          // A default for an `orElse` composition is not the default of
-          // any single alternative.
-          if (transform.alternatives.length > 0) {
-            next = { ...next, staticDefault: Option.none() }
-          } else if (fallback === undefined) {
-            // `mapEffect`, `filter` and `withSchema` may change the value.
-            next = mapped(next)
-          }
+        } else if (transform.alternatives.length > 0 || !valuePreserving.has(transform.f)) {
+          // A default for an `orElse` composition is not the default of any
+          // single alternative, and `mapEffect`, `filterMap` and transforming
+          // schemas may change the value.
+          next = withoutDefault(next)
         }
         visit(inner, next)
         for (const alternative of transform.alternatives) {
@@ -2570,14 +2580,13 @@ export const collectEntries = (param: Any): Array<ParamEntry> => {
     omittable: false,
     fallbacks: [],
     variadic: undefined,
-    staticDefault: Option.none(),
-    staticDefaultMapped: false
+    staticDefault: Option.none()
   })
   return entries
 }
 
-const mapped = (state: EntryState): EntryState =>
-  state.variadic === undefined && Option.isSome(state.staticDefault) ? { ...state, staticDefaultMapped: true } : state
+const withoutDefault = (state: EntryState): EntryState =>
+  Option.isSome(state.staticDefault) ? { ...state, staticDefault: Option.none() } : state
 
 /**
  * Alternative parameters do not identify the selected flag or argument for error reporting.
