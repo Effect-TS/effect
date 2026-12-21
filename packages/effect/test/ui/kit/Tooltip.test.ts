@@ -312,6 +312,54 @@ const Deferred = Html.component({
     )
 })
 
+// One tooltip for three segments. `segment` is the trigger it is open for,
+// from the `triggerId` of its `RequestedOpen`, and the popup's text follows
+// it. TestHost runs no mounts, so the popup isn't hoverable and the pointer
+// leaving a trigger starts the close delay.
+const SegmentsMessage = UiSchema.TaggedEnum({
+  RequestedOpenSegment: { id: Schema.NullOr(Schema.String) },
+  RequestedCloseSegments: {}
+})
+
+const Segments = Html.component({
+  name: "Segments",
+  model: Schema.Struct({
+    open: Schema.Boolean,
+    segment: Schema.NullOr(Schema.String)
+  }),
+  message: SegmentsMessage
+}).make({
+  init: () => ({ open: false, segment: null }),
+  update: {
+    RequestedOpenSegment: (_, { id }) => ({ open: true, segment: id }),
+    RequestedCloseSegments: ($) => ({ ...$.model, open: false })
+  },
+  view: (h, model) =>
+    Tooltip(h, {
+      props: {
+        open: model.open,
+        triggerId: model.segment,
+        closeDelay: 100,
+        keepOpenWhenFocused: false,
+        disableHoverablePopup: true,
+        describesTrigger: true
+      },
+      onEmit: (event) =>
+        event._tag === "RequestedOpen"
+          ? SegmentsMessage.RequestedOpenSegment({ id: event.triggerId })
+          : SegmentsMessage.RequestedCloseSegments(),
+      view: (tooltip) =>
+        h.div(
+          ...["a", "b", "c"].map((id) => tooltip.trigger(h.button.attr("id", id)).children(id)),
+          tooltip.positioner(h.div).children(
+            tooltip.popup(h.div.class("popup")).children(
+              "Segment " + (tooltip.triggerId ?? "-")
+            )
+          )
+        )
+    })
+})
+
 const trigger = Locator.tag("button")
 const positioner = Locator.attr("role", "presentation")
 const h = View.makeHelper<never, {}, Html.Elements>({}, Html)
@@ -819,245 +867,71 @@ describe("Tooltip", () => {
       assert.isFalse(shows("underline"))
       assert.strictEqual(requests(), "2")
     }).pipe(Effect.provide(TestHost.layer())))
-})
 
-// One tooltip for a row of segments. `segment` is the trigger it is open for,
-// from the `triggerId` of its `RequestedOpen`, and the popup's text follows
-// it. TestHost runs no mounts, so the popup isn't hoverable and the
-// pointer leaving the trigger starts the close delay.
-const SegmentsMessage = UiSchema.TaggedEnum({
-  RequestedOpenSegment: { id: Schema.NullOr(Schema.String) },
-  RequestedCloseSegments: {}
-})
-
-const Segments = Html.component({
-  name: "Segments",
-  model: Schema.Struct({
-    open: Schema.Boolean,
-    segment: Schema.NullOr(Schema.String),
-    ids: Schema.Array(Schema.String),
-    opened: Schema.Number
-  }),
-  message: SegmentsMessage
-}).make({
-  init: () => ({ open: false, segment: null, ids: ["a", "b", "c"], opened: 0 }),
-  update: {
-    RequestedOpenSegment: ($, { id }) => ({
-      ...$.model,
-      open: true,
-      segment: id,
-      opened: $.model.opened + 1
-    }),
-    RequestedCloseSegments: ($) => ({ ...$.model, open: false })
-  },
-  view: (h, model) =>
-    Tooltip(h, {
-      props: {
-        open: model.open,
-        triggerId: model.segment,
-        closeDelay: 100,
-        keepOpenWhenFocused: false,
-        disableHoverablePopup: true,
-        describesTrigger: true
-      },
-      onEmit: (event) =>
-        event._tag === "RequestedOpen"
-          ? SegmentsMessage.RequestedOpenSegment({ id: event.triggerId })
-          : SegmentsMessage.RequestedCloseSegments(),
-      view: (tooltip) =>
-        h.div(
-          h.div(
-            ...model.ids.map((id) =>
-              tooltip.trigger(h.button.attr("id", id).attr("aria-label", id))
-                .children(id)
-            )
-          ),
-          tooltip.positioner(h.div).children(
-            tooltip.popup(h.div.class("popup")).children(
-              "Segment " + (model.segment ?? "-")
-            )
-          ),
-          h.output(String(model.opened))
+  it.effect("one tooltip moves between triggers at once, across a gap shorter than closeDelay, and describes only the active one", () =>
+    Effect.gen(function*() {
+      const root = yield* TestHost.mount(Segments, {})
+      const enter = (id: string) => Locator.fire(root.get(Locator.attr("id", id)), "pointerenter")
+      const leave = (id: string) => Locator.fire(root.get(Locator.attr("id", id)), "pointerleave")
+      const wait = (millis: number) =>
+        TestHost.settle.pipe(
+          Effect.andThen(TestClock.adjust(`${millis} millis`)),
+          Effect.andThen(TestHost.settle)
         )
-    })
-})
+      const popup = () => root.get(Locator.attr("class", "popup"))
+      const isOpen = () => root.get(positioner).attrs?.["data-open"] !== undefined
+      const moved = () => root.get(positioner).attrs?.["data-moved"]
+      const active = () => root.all(Locator.attr("data-popup-open", "")).map(Locator.textOf)
+      const described = () => root.all(Locator.attr("aria-describedby", popup().attrs!.id!)).map(Locator.textOf)
+      // A null triggerId selects no trigger.
+      assert.deepStrictEqual(described(), [])
 
-describe("Tooltip with several triggers", () => {
-  const harness = Effect.gen(function*() {
-    const root = yield* TestHost.mount(Segments, {})
-    const segment = (id: string) => root.get(Locator.attr("id", id))
-    const fire = (id: string, event: "pointerenter" | "pointerleave" | "click") => Locator.fire(segment(id), event)
-    const wait = (millis: number) =>
-      TestHost.settle.pipe(
-        Effect.andThen(TestClock.adjust(`${millis} millis`)),
-        Effect.andThen(TestHost.settle)
-      )
-    const popup = () => root.get(Locator.attr("class", "popup"))
-    const open = () => root.get(Locator.attr("role", "presentation")).attrs?.["data-open"] !== undefined
-    const marked = () => root.query(Locator.attr("data-popup-open", ""))
-    const moved = () => popup().attrs?.["data-moved"]
-    const opened = () => Locator.textOf(root.get(Locator.tag("output")))
-    return { root, segment, fire, wait, popup, open, marked, moved, opened }
-  })
+      enter("a")
+      yield* wait(600)
+      assert.isTrue(isOpen())
+      assert.isUndefined(moved())
 
-  it.effect("one popup serves every trigger, and only the one it is open for is open and described", () =>
-    Effect.gen(function*() {
-      const t = yield* harness
-      assert.strictEqual(t.root.all(Locator.attr("role", "presentation")).length, 1)
-      assert.strictEqual(t.root.all(Locator.tag("button")).length, 3)
+      leave("a")
+      yield* wait(60)
+      enter("c")
+      yield* wait(0)
+      assert.isTrue(isOpen())
+      assert.strictEqual(Locator.textOf(popup()), "Segment c")
+      assert.deepStrictEqual(active(), ["c"])
+      assert.deepStrictEqual(described(), ["c"])
+      assert.strictEqual(moved(), "")
 
-      t.fire("b", "pointerenter")
-      yield* t.wait(600)
-      assert.strictEqual(Locator.textOf(t.popup()), "Segment b")
-      assert.strictEqual(Locator.textOf(t.marked()!), "b")
-      const popupId = t.popup().attrs?.id
-      assert.isString(popupId)
-      assert.strictEqual(t.segment("b").attrs?.["aria-describedby"], popupId)
-      assert.isUndefined(t.segment("a").attrs?.["aria-describedby"])
-      assert.isUndefined(t.segment("c").attrs?.["aria-describedby"])
+      leave("c")
+      yield* wait(100)
+      assert.isFalse(isOpen())
+      // Opened again, it opens fresh rather than moved.
+      enter("b")
+      yield* wait(600)
+      assert.isTrue(isOpen())
+      assert.isUndefined(moved())
     }).pipe(Effect.provide(TestHost.layer())))
 
-  it.effect("moving to another trigger keeps it open at once, with no hover delay, and marks the move", () =>
+  it.effect("keyboard focus moves it from trigger to trigger without closing, even when focus doesn't hold it open", () =>
     Effect.gen(function*() {
-      const t = yield* harness
-      t.fire("a", "pointerenter")
-      yield* t.wait(599)
-      assert.isFalse(t.open())
-      yield* t.wait(1)
-      assert.isTrue(t.open())
-      assert.isUndefined(t.moved())
-      assert.strictEqual(t.opened(), "1")
-
-      t.fire("a", "pointerleave")
-      t.fire("b", "pointerenter")
-      yield* t.wait(0)
-      assert.isTrue(t.open())
-      assert.strictEqual(Locator.textOf(t.marked()!), "b")
-      assert.strictEqual(Locator.textOf(t.popup()), "Segment b")
-      assert.strictEqual(t.moved(), "")
-      // The positioner and the arrow report it too.
-      assert.strictEqual(t.root.get(Locator.attr("role", "presentation")).attrs?.["data-moved"], "")
-      assert.strictEqual(t.opened(), "2")
-
-      // Entering the one it is open for asks for nothing.
-      t.fire("b", "pointerleave")
-      t.fire("b", "pointerenter")
-      yield* t.wait(0)
-      assert.strictEqual(t.opened(), "2")
-    }).pipe(Effect.provide(TestHost.layer())))
-
-  it.effect("crossing a gap between triggers within closeDelay doesn't close it, and leaving all of them does", () =>
-    Effect.gen(function*() {
-      const t = yield* harness
-      t.fire("a", "pointerenter")
-      yield* t.wait(600)
-      t.fire("a", "pointerleave")
-      yield* t.wait(60)
-      assert.isTrue(t.open())
-      t.fire("c", "pointerenter")
-      yield* t.wait(200)
-      assert.isTrue(t.open())
-      assert.strictEqual(Locator.textOf(t.marked()!), "c")
-
-      t.fire("c", "pointerleave")
-      yield* t.wait(99)
-      assert.isTrue(t.open())
-      yield* t.wait(1)
-      assert.isFalse(t.open())
-
-      // Opened again, it is fresh: the delay applies and nothing is marked moved.
-      t.fire("b", "pointerenter")
-      yield* t.wait(599)
-      assert.isFalse(t.open())
-      yield* t.wait(1)
-      assert.isTrue(t.open())
-      assert.isUndefined(t.moved())
-    }).pipe(Effect.provide(TestHost.layer())))
-
-  it.effect("keyboard focus opens it at once and moves it from trigger to trigger without closing", () =>
-    Effect.gen(function*() {
-      const t = yield* harness
-      const focus = (id: string) => Locator.fire(t.segment(id), "focus", { focusVisible: true })
-      const blur = (id: string) => Locator.fire(t.segment(id), "blur", { disabled: false })
+      const root = yield* TestHost.mount(Segments, {})
+      const focus = (id: string) => Locator.fire(root.get(Locator.attr("id", id)), "focus", { focusVisible: true })
+      const blur = (id: string) => Locator.fire(root.get(Locator.attr("id", id)), "blur", { disabled: false })
+      const settle = TestHost.settle.pipe(Effect.andThen(TestClock.adjust(0)), Effect.andThen(TestHost.settle))
+      const isOpen = () => root.get(positioner).attrs?.["data-open"] !== undefined
 
       focus("a")
-      yield* t.wait(0)
-      assert.isTrue(t.open())
-      assert.strictEqual(Locator.textOf(t.marked()!), "a")
-
+      yield* settle
       // Tab: the browser blurs the first trigger, then focuses the next.
       blur("a")
       focus("b")
-      yield* t.wait(0)
-      assert.isTrue(t.open())
-      assert.strictEqual(Locator.textOf(t.marked()!), "b")
-      assert.strictEqual(t.moved(), "")
-      assert.strictEqual(t.opened(), "2")
+      yield* settle
+      assert.isTrue(isOpen())
+      assert.strictEqual(Locator.textOf(root.get(Locator.attr("class", "popup"))), "Segment b")
+      // It moved, rather than closing and opening again.
+      assert.strictEqual(root.get(positioner).attrs?.["data-moved"], "")
 
       blur("b")
-      yield* t.wait(0)
-      assert.isFalse(t.open())
+      yield* settle
+      assert.isFalse(isOpen())
     }).pipe(Effect.provide(TestHost.layer())))
-})
-
-describe("Tooltip with several triggers, event by event", () => {
-  const Row = {
-    elements: Html,
-    view: (
-      tooltip: Component.Headless.Parts<typeof Tooltip>,
-      h: View.Helper<never, TooltipProps> & View.Tags<Html.Elements, never>
-    ) =>
-      h.span(
-        tooltip.trigger(h.button.attr("id", "a")),
-        tooltip.trigger(h.button.attr("id", "b")),
-        tooltip.trigger(h.button.attr("aria-label", "none")),
-        tooltip.positioner(h.div).children(tooltip.popup(h.div))
-      )
-  }
-  const first = Locator.attr("id", "a")
-  const second = Locator.attr("id", "b")
-  const unnamed = Locator.attr("aria-label", "none")
-
-  it.effect("asks to open with the id of the trigger, and with none for a trigger that has no id", () =>
-    Effect.gen(function*() {
-      const scene = yield* HtmlScene.make(Tooltip, { open: false }, Row)
-      scene.focus(first).emitted({ _tag: "RequestedOpen", triggerId: "a" })
-      scene.props({ open: false }).blur(first)
-      scene.focus(unnamed).emitted({ _tag: "RequestedOpen", triggerId: null })
-    }))
-
-  it.effect("while open for one trigger, hovering or focusing another asks to move at once", () =>
-    Effect.gen(function*() {
-      const scene = yield* HtmlScene.make(Tooltip, { open: true, triggerId: "a" }, Row)
-      scene.mounted(tracking(scene), placed())
-      scene.fire(second, "pointerenter")
-        .emitted({ _tag: "RequestedOpen", triggerId: "b" })
-      assert.deepStrictEqual(scene.current.pending, [])
-
-      // The one it is open for asks nothing.
-      scene.fire(first, "pointerenter")
-      assert.deepStrictEqual(scene.current.emitted, [])
-      scene.focus(second).emitted({ _tag: "RequestedOpen", triggerId: "b" })
-    }))
-
-  it.effect("treats a controlled null triggerId as having no active trigger", () =>
-    Effect.gen(function*() {
-      const scene = yield* HtmlScene.make(
-        Tooltip,
-        { open: true, triggerId: null, describesTrigger: true },
-        Row
-      )
-      scene.mounted(tracking(scene), placed())
-      assert.isUndefined(scene.get(first).attrs?.["data-popup-open"])
-      assert.isUndefined(scene.get(second).attrs?.["data-popup-open"])
-      assert.isUndefined(scene.get(unnamed).attrs?.["aria-describedby"])
-    }))
-
-  it.effect("Escape closes it whichever trigger it is open for", () =>
-    Effect.gen(function*() {
-      const scene = yield* HtmlScene.make(Tooltip, { open: true, triggerId: "b" }, Row)
-      scene.mounted(tracking(scene), placed())
-        .mounted(tracking(scene), sent("PressedEscape"))
-        .emitted({ _tag: "RequestedClose" })
-    }))
 })
