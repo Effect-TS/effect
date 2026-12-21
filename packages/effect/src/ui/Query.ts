@@ -3645,19 +3645,22 @@ const snapshotRun = (def: QueryDef, label: string, decoding: boolean) => {
       return Effect.flatMap(
         Effect.all([
           args(data.args, options),
-          // A patched value is used as it is: a patch that fails `success` is reported as `PatchInvalid`, and a
-          // check of a query result mustn't throw on it. The value `~query` ships keeps its identity, so it can
-          // be referenced and is shared across readers.
+          // A patched value goes through `success` like any other, so its transformed fields are encoded and
+          // decoded. When decoding, one that fails it is kept as it is: a patch that fails `success` is reported
+          // as `PatchInvalid`, and a check of a query result mustn't throw on it. The unpatched value `~query`
+          // ships keeps its identity, so it can be referenced and is shared across readers.
           settledMap(
             result,
             (u) =>
-              data.patched ? Effect.succeed(u) : Effect.flatMap(
-                Effect.context(),
-                (ctx) =>
-                  isShipped(ctx, def, data.argsKey!, result)
-                    ? Effect.succeed(u)
-                    : success(u, options)
-              ),
+              data.patched
+                ? decoding ? Effect.orElseSucceed(success(u, options), () => u) : success(u, options)
+                : Effect.flatMap(
+                  Effect.context(),
+                  (ctx) =>
+                    isShipped(ctx, def, data.argsKey!, result)
+                      ? Effect.succeed(u)
+                      : success(u, options)
+                ),
             (u) => error(u, options)
           ),
           // A failed load more holds a typed error too, which the message log's form carries.
