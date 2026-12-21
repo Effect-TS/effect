@@ -500,7 +500,7 @@ export class OtelSpan implements Tracer.Span {
     }
 
     if (exit._tag === "Failure") {
-      const cause = Tracer.withoutIgnoredErrors(exit.cause)
+      const cause = Tracer.causeWithoutIgnoredErrors(exit.cause)
       if (Cause.hasInterruptsOnly(cause)) {
         this.span.setAttribute("effect.fiber.interrupted", true)
       } else {

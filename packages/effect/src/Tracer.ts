@@ -610,7 +610,7 @@ export type ignoreError = "~effect/Tracer/ignoreError"
  * await Effect.runPromise(request) // => "Show the form again"
  * ```
  *
- * @see {@link withoutIgnoredErrors} for removing marked failures from a `Cause`
+ * @see {@link causeWithoutIgnoredErrors} for removing marked failures from a `Cause`
  *
  * @stability unstable
  * @category annotations
@@ -644,7 +644,7 @@ export const ignoreError: ignoreError = "~effect/Tracer/ignoreError"
  *   Cause.die("boom")
  * )
  *
- * Tracer.withoutIgnoredErrors(cause).reasons.map((reason) => reason._tag) // => ["Die"]
+ * Tracer.causeWithoutIgnoredErrors(cause).reasons.map((reason) => reason._tag) // => ["Die"]
  * ```
  *
  * @see {@link ignoreError} for the marker removed by this function
@@ -653,7 +653,7 @@ export const ignoreError: ignoreError = "~effect/Tracer/ignoreError"
  * @category tracing
  * @since 4.3.0
  */
-export const withoutIgnoredErrors = <E>(cause: Cause.Cause<E>): Cause.Cause<E> => {
+export const causeWithoutIgnoredErrors = <E>(cause: Cause.Cause<E>): Cause.Cause<E> => {
   const reasons = cause.reasons.filter((reason) => !(reason._tag === "Fail" && isIgnoredError(reason.error)))
   return reasons.length === cause.reasons.length ? cause : core.causeFromReasons(reasons)
 }

@@ -430,7 +430,7 @@ const makeOtlpSpan = (self: SpanImpl): OtlpSpan => {
   }
   let otelStatus: Status
 
-  const cause = status.exit._tag === "Failure" ? Tracer.withoutIgnoredErrors(status.exit.cause) : undefined
+  const cause = status.exit._tag === "Failure" ? Tracer.causeWithoutIgnoredErrors(status.exit.cause) : undefined
   if (cause === undefined) {
     otelStatus = { code: StatusCode.Unset }
   } else if (Cause.hasInterruptsOnly(cause)) {
