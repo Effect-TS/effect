@@ -247,6 +247,26 @@ describe("Command help output", () => {
       source: Argument.String("path").pipe(Argument.orElse(() => Argument.String("url").pipe(Argument.atLeast(1))))
     })
     assert.strictEqual(toImpl(required).buildHelpDoc(["app"]).usage, "app [flags] (<path> | <url...>)")
+
+    const shadowed = Command.make("app", {
+      count: Argument.Int("count").pipe(
+        Argument.withDefault(1),
+        Argument.orElse(() => Argument.String("label").pipe(Argument.withDefault("auto")))
+      ),
+      mode: Flag.String("primary").pipe(
+        Flag.orElse(() => Flag.String("secondary").pipe(Flag.optional)),
+        Flag.orElse(() => Flag.String("tertiary").pipe(Flag.withDefault("never")))
+      )
+    })
+    const shadowedHelp = toImpl(shadowed).buildHelpDoc(["app"])
+    assert.deepStrictEqual(
+      shadowedHelp.args!.map((arg) => [arg.name, arg.defaultValue]),
+      [["count", 1], ["label", undefined]]
+    )
+    assert.deepStrictEqual(
+      shadowedHelp.flags.map((flag) => [flag.name, flag.defaultValue]),
+      [["primary", undefined], ["secondary", undefined], ["tertiary", undefined]]
+    )
   })
 
   it("renders only safe scalar defaults", () => {

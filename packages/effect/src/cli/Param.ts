@@ -2493,6 +2493,8 @@ interface EntryState {
   readonly fallbacks: ReadonlyArray<Fallback>
   readonly variadic: ParamEntry["variadic"]
   readonly staticDefault: Option.Option<unknown>
+  /** Whether an earlier `orElse` branch already handles absence. */
+  readonly shadowed: boolean
 }
 
 /**
@@ -2534,7 +2536,9 @@ export const collectEntries = (param: Any): Array<ParamEntry> => {
             if (fallback._tag === "Default" || fallback._tag === "DefaultEffect") {
               next = {
                 ...next,
-                staticDefault: fallback._tag === "Default" ? Option.some(fallback.value) : Option.none()
+                staticDefault: fallback._tag === "Default" && !next.shadowed
+                  ? Option.some(fallback.value)
+                  : Option.none()
               }
               if (inner._tag === "Optional") {
                 inner = (inner as Optional<ParamKind, unknown>).param
@@ -2549,8 +2553,14 @@ export const collectEntries = (param: Any): Array<ParamEntry> => {
           next = withoutDefault(next)
         }
         visit(inner, next)
+        // An alternative is parsed only when every earlier branch reports a
+        // missing value, so once one branch handles absence itself the
+        // defaults of later branches can never apply.
+        let shadowed = next.shadowed || handlesAbsence(inner)
         for (const alternative of transform.alternatives) {
-          visit(alternative(), next)
+          const param = alternative()
+          visit(param, { ...next, shadowed })
+          shadowed ||= handlesAbsence(param)
         }
         return
       }
@@ -2580,9 +2590,36 @@ export const collectEntries = (param: Any): Array<ParamEntry> => {
     omittable: false,
     fallbacks: [],
     variadic: undefined,
-    staticDefault: Option.none()
+    staticDefault: Option.none(),
+    shadowed: false
   })
   return entries
+}
+
+/**
+ * Whether a missing value always parses successfully, through `optional`, a
+ * default or a variadic that accepts no values. `Config` and prompt
+ * fallbacks may still report the value as missing, so they do not count.
+ */
+const handlesAbsence = (param: Any): boolean => {
+  switch (param._tag) {
+    case "Single":
+      return false
+    case "Map":
+      return handlesAbsence((param as Map<ParamKind, unknown, unknown>).param)
+    case "Transform": {
+      const transform = param as Transform<ParamKind, unknown, unknown>
+      const tag = transform.fallback?._tag
+      return tag === "Default" || tag === "DefaultEffect" || handlesAbsence(transform.param) ||
+        transform.alternatives.some((alternative) => handlesAbsence(alternative()))
+    }
+    case "Optional":
+      return true
+    case "Variadic": {
+      const min = Option.getOrUndefined((param as Variadic<ParamKind, unknown>).min)
+      return min === undefined || min <= 0
+    }
+  }
 }
 
 const withoutDefault = (state: EntryState): EntryState =>

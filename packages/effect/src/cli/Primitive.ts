@@ -954,8 +954,9 @@ export const getChoiceKeys = (primitive: Primitive<unknown, unknown>): ReadonlyA
  * @internal
  */
 export const getChoiceKey = (primitive: Primitive<unknown, unknown>, value: unknown): string | undefined => {
-  if (primitive._tag !== "Choice") return undefined
-  for (const [key, choice] of (primitive as any).choiceMap as Map<string, unknown>) {
+  const choiceMap: Map<string, unknown> | undefined = (primitive as any).choiceMap
+  if (primitive._tag !== "Choice" || choiceMap === undefined) return undefined
+  for (const [key, choice] of choiceMap) {
     if (choice === value) return key
   }
   return undefined
