@@ -12,7 +12,7 @@
  * outgoing `HttpClientRequest` calls to DPoP-protected resource servers.
  *
  * @stability unstable
- * @since 4.2.0
+ * @since 4.3.0
  */
 import * as Clock from "../Clock.ts"
 import * as Context from "../Context.ts"
@@ -40,7 +40,7 @@ const methodPattern = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
  *
  * @stability unstable
  * @category models
- * @since 4.2.0
+ * @since 4.3.0
  */
 export interface ProofOptions {
   readonly method: string
@@ -55,7 +55,7 @@ export interface ProofOptions {
  *
  * @stability unstable
  * @category models
- * @since 4.2.0
+ * @since 4.3.0
  */
 export interface Signer {
   readonly [TypeId]: typeof TypeId
@@ -84,7 +84,7 @@ export interface Signer {
  *
  * @stability unstable
  * @category guards
- * @since 4.2.0
+ * @since 4.3.0
  */
 export const isSigner = (u: unknown): u is Signer => Predicate.hasProperty(u, TypeId)
 
@@ -104,6 +104,8 @@ const extractPublicJwk = (jwk: Jwk.PrivateJwk | Jwk.PublicJwk): Jwk.PublicJwk =>
       return { kty: "EC", crv: jwk.crv, x: jwk.x, y: jwk.y }
     case "OKP":
       return { kty: "OKP", crv: jwk.crv, x: jwk.x }
+    case "AKP":
+      return { kty: "AKP", alg: jwk.alg, pub: jwk.pub }
   }
 }
 
@@ -115,9 +117,10 @@ const extractPublicJwk = (jwk: Jwk.PrivateJwk | Jwk.PublicJwk): Jwk.PublicJwk =>
  * Pass `options.publicKey` (a matching `Jwk.PublicKey` or `Jwk.PublicJwk`)
  * when using a non-extractable private key, such as a WebCrypto `CryptoKey`
  * held in IndexedDB. Otherwise, the minimal public JWK coordinates (`kty` plus
- * `n`/`e`, `crv`/`x`/`y`, or `crv`/`x`) are exported from `privateKey` and
- * temporary private JWK material is wiped immediately. Computes the RFC 7638
- * `SHA-256` thumbprint and uses each caller's `Clock` when signing proofs.
+ * `n`/`e`, `crv`/`x`/`y`, `crv`/`x`, or `alg`/`pub`) are exported from
+ * `privateKey` and temporary private JWK material is wiped immediately.
+ * Computes the RFC 7638 `SHA-256` thumbprint and uses each caller's `Clock`
+ * when signing proofs.
  *
  * **Example** (Minting a DPoP proof)
  *
@@ -142,7 +145,7 @@ const extractPublicJwk = (jwk: Jwk.PrivateJwk | Jwk.PublicJwk): Jwk.PublicJwk =>
  *
  * @stability unstable
  * @category constructors
- * @since 4.2.0
+ * @since 4.3.0
  */
 export const make = Effect.fnUntraced(function*(
   privateKey: Jwk.PrivateKey,
@@ -277,7 +280,7 @@ export const make = Effect.fnUntraced(function*(
  *
  * @stability unstable
  * @category constructors
- * @since 4.2.0
+ * @since 4.3.0
  */
 export const generate = Effect.fnUntraced(function*(
   algorithm: Jwk.AsymmetricAlgorithm = "ES256",

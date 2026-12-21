@@ -6,7 +6,7 @@
  * is not built in.
  *
  * @stability unstable
- * @since 4.2.0
+ * @since 4.3.0
  */
 import * as Clock from "../Clock.ts"
 import * as SecureRandom from "../crypto/SecureRandom.ts"
@@ -26,7 +26,7 @@ import * as OAuthError from "./OAuthError.ts"
  *
  * @stability unstable
  * @category models
- * @since 4.2.0
+ * @since 4.3.0
  */
 export interface Request {
   readonly clientId: string
@@ -39,7 +39,7 @@ export interface Request {
  *
  * @stability unstable
  * @category models
- * @since 4.2.0
+ * @since 4.3.0
  */
 export interface Credentials {
   readonly headers?: Readonly<Record<string, string>> | undefined
@@ -61,7 +61,7 @@ export interface Credentials {
  *
  * @stability unstable
  * @category models
- * @since 4.2.0
+ * @since 4.3.0
  */
 export type ClientAuth<R = never> = (request: Request) => Effect.Effect<Credentials, OAuthError.OAuthError, R>
 
@@ -73,7 +73,7 @@ const formEncode = (value: string): string => new URLSearchParams([["", value]])
  *
  * @stability unstable
  * @category constructors
- * @since 4.2.0
+ * @since 4.3.0
  */
 export const none: ClientAuth = (request) => Effect.succeed({ params: { client_id: request.clientId } })
 
@@ -83,7 +83,7 @@ export const none: ClientAuth = (request) => Effect.succeed({ params: { client_i
  *
  * @stability unstable
  * @category constructors
- * @since 4.2.0
+ * @since 4.3.0
  */
 export const secretBasic = (secret: string | Redacted.Redacted<string>): ClientAuth => (request) =>
   Effect.sync(() => ({
@@ -97,7 +97,7 @@ export const secretBasic = (secret: string | Redacted.Redacted<string>): ClientA
  *
  * @stability unstable
  * @category constructors
- * @since 4.2.0
+ * @since 4.3.0
  */
 export const secretPost = (secret: string | Redacted.Redacted<string>): ClientAuth => (request) =>
   Effect.succeed({
@@ -116,7 +116,7 @@ export const secretPost = (secret: string | Redacted.Redacted<string>): ClientAu
  *
  * @stability unstable
  * @category constructors
- * @since 4.2.0
+ * @since 4.3.0
  */
 export const jwt = <K extends Jwk.SigningKey>(key: K, options?: {
   readonly audience?: string | undefined

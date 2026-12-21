@@ -36,7 +36,7 @@
  * ```
  *
  * @stability unstable
- * @since 4.2.0
+ * @since 4.3.0
  */
 import * as Clock from "../Clock.ts"
 import type * as Config from "../Config.ts"
@@ -101,7 +101,7 @@ const IdTokenClaimsSchema = Schema.StructWithRest(
  *
  * @stability unstable
  * @category models
- * @since 4.2.0
+ * @since 4.3.0
  */
 export type IdTokenClaims = typeof IdTokenClaimsSchema.Type
 
@@ -110,7 +110,7 @@ export type IdTokenClaims = typeof IdTokenClaimsSchema.Type
  *
  * @stability unstable
  * @category models
- * @since 4.2.0
+ * @since 4.3.0
  */
 export interface UserInfo {
   readonly sub: string
@@ -123,7 +123,7 @@ export interface UserInfo {
  *
  * @stability unstable
  * @category schemas
- * @since 4.2.0
+ * @since 4.3.0
  */
 export const StandardClaims = Schema.Struct({
   sub: Schema.String,
@@ -152,7 +152,7 @@ export const StandardClaims = Schema.Struct({
  *
  * @stability unstable
  * @category models
- * @since 4.2.0
+ * @since 4.3.0
  */
 export type StandardClaims = typeof StandardClaims.Type
 
@@ -162,7 +162,7 @@ export type StandardClaims = typeof StandardClaims.Type
  *
  * @stability unstable
  * @category services
- * @since 4.2.0
+ * @since 4.3.0
  */
 export class Client extends Context.Service<
   Client,
@@ -247,7 +247,7 @@ export class Client extends Context.Service<
  *
  * @stability unstable
  * @category models
- * @since 4.2.0
+ * @since 4.3.0
  */
 export type Options<R = never> = OAuth.Options<R> & {
   readonly algorithms?: ReadonlyArray<Jwk.AsymmetricAlgorithm> | undefined
@@ -278,7 +278,7 @@ const hashAlgorithm = (alg: string): Digest.Algorithm =>
  *
  * @stability unstable
  * @category constructors
- * @since 4.2.0
+ * @since 4.3.0
  */
 export const make = Effect.fnUntraced(function*<R = never>(
   options: Options<R>
@@ -490,7 +490,7 @@ export const make = Effect.fnUntraced(function*<R = never>(
  *
  * @stability unstable
  * @category layers
- * @since 4.2.0
+ * @since 4.3.0
  */
 export const layer = <R = never>(
   options: Options<R>
@@ -511,7 +511,7 @@ export const layer = <R = never>(
  *
  * @stability unstable
  * @category layers
- * @since 4.2.0
+ * @since 4.3.0
  */
 export const layerConfig = (options: OAuth.ConfigOptions): Layer.Layer<
   Client | OAuth.Client,

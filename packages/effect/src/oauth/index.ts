@@ -9,37 +9,37 @@
  * headers, and every failure is an `OAuthError`.
  *
  * @stability unstable
- * @since 4.2.0
+ * @since 4.3.0
  */
 
 // @barrel
 
 /**
  * @stability unstable
- * @since 4.2.0
+ * @since 4.3.0
  */
 export * as ClientAuth from "./ClientAuth.ts"
 
 /**
  * @stability unstable
- * @since 4.2.0
+ * @since 4.3.0
  */
 export * as Dpop from "./Dpop.ts"
 
 /**
  * @stability unstable
- * @since 4.2.0
+ * @since 4.3.0
  */
 export * as OAuth from "./OAuth.ts"
 
 /**
  * @stability unstable
- * @since 4.2.0
+ * @since 4.3.0
  */
 export * as OAuthError from "./OAuthError.ts"
 
 /**
  * @stability unstable
- * @since 4.2.0
+ * @since 4.3.0
  */
 export * as Oidc from "./Oidc.ts"

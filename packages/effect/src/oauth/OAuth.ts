@@ -39,7 +39,7 @@
  * ```
  *
  * @stability unstable
- * @since 4.2.0
+ * @since 4.3.0
  */
 import * as Clock from "../Clock.ts"
 import type * as Config from "../Config.ts"
@@ -83,7 +83,7 @@ import * as OAuthError from "./OAuthError.ts"
  *
  * @stability unstable
  * @category models
- * @since 4.2.0
+ * @since 4.3.0
  */
 export interface AuthorizationServer {
   readonly issuer: string
@@ -118,7 +118,7 @@ export interface AuthorizationServer {
  *
  * @stability unstable
  * @category schemas
- * @since 4.2.0
+ * @since 4.3.0
  */
 export const Transaction = Schema.Struct({
   issuer: Schema.String,
@@ -137,7 +137,7 @@ export const Transaction = Schema.Struct({
  *
  * @stability unstable
  * @category models
- * @since 4.2.0
+ * @since 4.3.0
  */
 export type Transaction = typeof Transaction.Type
 
@@ -152,7 +152,7 @@ export type Transaction = typeof Transaction.Type
  *
  * @stability unstable
  * @category models
- * @since 4.2.0
+ * @since 4.3.0
  */
 export interface Tokens {
   readonly accessToken: Redacted.Redacted<string>
@@ -176,7 +176,7 @@ export interface Tokens {
  *
  * @stability unstable
  * @category models
- * @since 4.2.0
+ * @since 4.3.0
  */
 export type CallbackInput = URL | string | UrlParams.Input
 
@@ -185,7 +185,7 @@ export type CallbackInput = URL | string | UrlParams.Input
  *
  * @stability unstable
  * @category services
- * @since 4.2.0
+ * @since 4.3.0
  */
 export class Client extends Context.Service<Client, {
   /**
@@ -278,7 +278,7 @@ export class Client extends Context.Service<Client, {
  *
  * @stability unstable
  * @category models
- * @since 4.2.0
+ * @since 4.3.0
  */
 export type Options<R = never> =
   & {
@@ -327,7 +327,7 @@ const errorResponse = (
  *
  * @stability unstable
  * @category discovery
- * @since 4.2.0
+ * @since 4.3.0
  */
 export const discover = (
   issuer: string,
@@ -424,7 +424,7 @@ const callbackParams = (input: CallbackInput): ReadonlyArray<readonly [string, s
  *
  * @stability unstable
  * @category constructors
- * @since 4.2.0
+ * @since 4.3.0
  */
 export const make = Effect.fnUntraced(function*<R = never>(
   options: Options<R>
@@ -701,7 +701,7 @@ export const make = Effect.fnUntraced(function*<R = never>(
  *
  * @stability unstable
  * @category layers
- * @since 4.2.0
+ * @since 4.3.0
  */
 export const layer = <R = never>(
   options: Options<R>
@@ -713,7 +713,7 @@ export const layer = <R = never>(
  *
  * @stability unstable
  * @category models
- * @since 4.2.0
+ * @since 4.3.0
  */
 export interface ConfigOptions {
   readonly issuer: Config.Config<string>
@@ -729,7 +729,7 @@ export interface ConfigOptions {
  *
  * @stability unstable
  * @category layers
- * @since 4.2.0
+ * @since 4.3.0
  */
 export const layerConfig = (
   options: ConfigOptions

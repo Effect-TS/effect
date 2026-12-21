@@ -2232,7 +2232,7 @@ const crossOriginHeaders = ["authorization", "proxy-authorization", "cookie", "b
  *
  * @stability unstable
  * @category redirects
- * @since 4.2.0
+ * @since 4.3.0
  */
 export const FollowRedirectsEnabled = Context.Reference<boolean>("effect/http/HttpClient/FollowRedirectsEnabled", {
   defaultValue: constTrue

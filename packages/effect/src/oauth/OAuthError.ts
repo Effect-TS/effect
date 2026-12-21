@@ -8,7 +8,7 @@
  * Reasons can retain provider descriptions and underlying causes.
  *
  * @stability unstable
- * @since 4.2.0
+ * @since 4.3.0
  */
 import * as Data from "../Data.ts"
 import * as Predicate from "../Predicate.ts"
@@ -26,7 +26,7 @@ const TypeId = "~effect/oauth/OAuthError" as const
  *
  * @stability unstable
  * @category errors
- * @since 4.2.0
+ * @since 4.3.0
  */
 export class RequestFailed extends Data.TaggedError("RequestFailed")<{
   readonly endpoint: "discovery" | "authorization" | "token" | "revocation" | "userinfo"
@@ -47,7 +47,7 @@ export class RequestFailed extends Data.TaggedError("RequestFailed")<{
  *
  * @stability unstable
  * @category errors
- * @since 4.2.0
+ * @since 4.3.0
  */
 export class ErrorResponse extends Data.TaggedError("ErrorResponse")<{
   readonly endpoint: "authorization" | "token" | "revocation"
@@ -72,7 +72,7 @@ export class ErrorResponse extends Data.TaggedError("ErrorResponse")<{
  *
  * @stability unstable
  * @category errors
- * @since 4.2.0
+ * @since 4.3.0
  */
 export class CallbackRejected extends Data.TaggedError("CallbackRejected")<{
   readonly reason:
@@ -94,7 +94,7 @@ export class CallbackRejected extends Data.TaggedError("CallbackRejected")<{
  *
  * @stability unstable
  * @category errors
- * @since 4.2.0
+ * @since 4.3.0
  */
 export class VerificationFailed extends Data.TaggedError("VerificationFailed")<{
   readonly description: string
@@ -111,7 +111,7 @@ export class VerificationFailed extends Data.TaggedError("VerificationFailed")<{
  *
  * @stability unstable
  * @category errors
- * @since 4.2.0
+ * @since 4.3.0
  */
 export class ClientAuthFailed extends Data.TaggedError("ClientAuthFailed")<{
   readonly description: string
@@ -127,7 +127,7 @@ export class ClientAuthFailed extends Data.TaggedError("ClientAuthFailed")<{
  *
  * @stability unstable
  * @category errors
- * @since 4.2.0
+ * @since 4.3.0
  */
 export type OAuthErrorReason =
   | RequestFailed
@@ -160,7 +160,7 @@ export type OAuthErrorReason =
  *
  * @stability unstable
  * @category errors
- * @since 4.2.0
+ * @since 4.3.0
  */
 export class OAuthError extends Data.TaggedError("OAuthError")<{
   readonly reason: OAuthErrorReason
@@ -168,14 +168,14 @@ export class OAuthError extends Data.TaggedError("OAuthError")<{
   /**
    * Marks this value as an `OAuthError` for runtime guards.
    *
-   * @since 4.2.0
+   * @since 4.3.0
    */
   readonly [TypeId] = TypeId
 
   /**
    * The reason's cause, when it has one.
    *
-   * @since 4.2.0
+   * @since 4.3.0
    */
   override readonly cause: unknown = "cause" in this.reason ? this.reason.cause : undefined
 
@@ -189,6 +189,6 @@ export class OAuthError extends Data.TaggedError("OAuthError")<{
  *
  * @stability unstable
  * @category guards
- * @since 4.2.0
+ * @since 4.3.0
  */
 export const isOAuthError = (u: unknown): u is OAuthError => Predicate.hasProperty(u, TypeId)
