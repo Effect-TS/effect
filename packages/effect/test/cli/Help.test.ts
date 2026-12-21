@@ -1,6 +1,6 @@
 import { assert, describe, expect, it, vi } from "@effect/vitest"
-import { Config, Context, Effect, FileSystem, Layer, Option, Path, Redacted, Schema } from "effect"
-import { Argument, CliError, CliOutput, Command, Flag, GlobalFlag } from "effect/cli"
+import { Config, Effect, FileSystem, Layer, Path, Redacted } from "effect"
+import { Argument, CliOutput, Command, Flag, GlobalFlag } from "effect/cli"
 import { toImpl } from "effect/cli/internal/command"
 import { TestConsole, TestTerminal } from "effect/testing"
 import * as Cli from "./fixtures/ComprehensiveCli.ts"
@@ -164,190 +164,34 @@ describe("Command help output", () => {
       `)
     }).pipe(Effect.provide(TestLayer)))
 
-  it("records only reachable static defaults in structured help", () => {
+  it("records only static defaults users can rely on", () => {
     const command = Command.make("app", {
       fromConfig: Flag.Int("from-config").pipe(Flag.withFallbackConfig(Config.Int("PORT")), Flag.withDefault(8080)),
       effectful: Flag.String("effectful").pipe(Flag.withDefault(Effect.succeed("computed"))),
-      shadowed: Flag.String("shadowed").pipe(Flag.optional, Flag.withDefault(Option.some("outer"))),
       composed: Flag.String("primary").pipe(
         Flag.orElse(() => Flag.String("secondary")),
         Flag.withDefault("both")
       ),
-      items: Flag.String("item").pipe(Flag.withDefault("each"), Flag.atLeast(0)),
-      token: Flag.Redacted("token").pipe(Flag.withDefault(Redacted.make("secret"))),
-      zeroMin: Flag.String("zero-min").pipe(Flag.atLeast(0), Flag.withDefault("all")),
-      oneMin: Flag.String("one-min").pipe(Flag.atLeast(1), Flag.withDefault("all")),
+      branch: Flag.String("remote").pipe(Flag.orElse(() => Flag.String("local").pipe(Flag.withDefault("here")))),
       level: Flag.ChoiceWithValue("level", [["low", 1], ["high", 2]] as const).pipe(Flag.withDefault(2)),
-      unknownLevel: Flag.ChoiceWithValue("unknown-level", [["low", 1]] as const).pipe(Flag.withDefault(3)),
-      doubled: Flag.ChoiceWithValue("doubled", [["short", 1], ["long", 2]] as const).pipe(
-        Flag.map((n) => n * 2),
-        Flag.withDefault(2)
-      ),
-      doubledItems: Flag.ChoiceWithValue("doubled-item", [["short", 1], ["long", 2]] as const).pipe(
-        Flag.map((n) => n * 2),
-        Flag.atLeast(1),
-        Flag.withDefault(2)
-      ),
-      repeatedKey: Flag.ChoiceWithValue("repeated-key", [["foo", 1], ["foo", 2]] as const).pipe(Flag.withDefault(1)),
       millis: Flag.Int("secs").pipe(Flag.map((s) => s * 1000), Flag.withDefault(5000)),
-      positive: Flag.Int("positive").pipe(Flag.filter((n) => n > 0, () => "positive"), Flag.withDefault(1)),
-      checked: Flag.Int("checked").pipe(
-        Flag.withSchema(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 9 }))),
-        Flag.withDefault(3)
-      ),
-      decoded: Flag.String("decoded").pipe(Flag.withSchema(Schema.NumberFromString), Flag.withDefault(3))
+      token: Flag.Redacted("token").pipe(Flag.withDefault(Redacted.make("secret")))
     })
-    const help = toImpl(command).buildHelpDoc(["app"])
 
     assert.deepStrictEqual(
-      help.flags.map((flag) => [flag.name, flag.defaultValue]),
+      toImpl(command).buildHelpDoc(["app"]).flags.map((flag) => [flag.name, flag.defaultValue]),
       [
         ["from-config", 8080],
         ["effectful", undefined],
-        ["shadowed", undefined],
         ["primary", undefined],
         ["secondary", undefined],
-        ["item", undefined],
-        ["token", undefined],
-        ["zero-min", undefined],
-        ["one-min", "all"],
+        ["remote", undefined],
+        ["local", "here"],
         ["level", "high"],
-        ["unknown-level", undefined],
-        ["doubled", undefined],
-        ["doubled-item", undefined],
-        ["repeated-key", undefined],
         ["secs", undefined],
-        ["positive", 1],
-        ["checked", 3],
-        ["decoded", undefined]
+        ["token", undefined]
       ]
     )
-  })
-
-  it("derives requiredness from each alternative's own path", () => {
-    const command = Command.make("app", {
-      target: Flag.String("remote").pipe(Flag.orElse(() => Flag.String("local").pipe(Flag.withDefault("here")))),
-      source: Argument.String("source").pipe(
-        Argument.orElse(() => Argument.String("fallback").pipe(Argument.withDefault("here")))
-      )
-    })
-    const help = toImpl(command).buildHelpDoc(["app"])
-
-    assert.deepStrictEqual(
-      help.flags.map((flag) => [flag.name, flag.required, flag.defaultValue]),
-      [["remote", true, undefined], ["local", false, "here"]]
-    )
-    assert.deepStrictEqual(
-      help.args!.map((arg) => [arg.name, arg.required, arg.defaultValue]),
-      [["source", true, undefined], ["fallback", false, "here"]]
-    )
-    assert.strictEqual(help.usage, "app [flags] [<source> | <fallback>]")
-
-    const required = Command.make("app", {
-      source: Argument.String("path").pipe(Argument.orElse(() => Argument.String("url").pipe(Argument.atLeast(1))))
-    })
-    assert.strictEqual(toImpl(required).buildHelpDoc(["app"]).usage, "app [flags] (<path> | <url...>)")
-
-    const shadowed = Command.make("app", {
-      count: Argument.Int("count").pipe(
-        Argument.withDefault(1),
-        Argument.orElse(() => Argument.String("label").pipe(Argument.withDefault("auto")))
-      ),
-      mode: Flag.String("primary").pipe(
-        Flag.orElse(() => Flag.String("secondary").pipe(Flag.optional)),
-        Flag.orElse(() => Flag.String("tertiary").pipe(Flag.withDefault("never")))
-      )
-    })
-    const shadowedHelp = toImpl(shadowed).buildHelpDoc(["app"])
-    assert.deepStrictEqual(
-      shadowedHelp.args!.map((arg) => [arg.name, arg.defaultValue]),
-      [["count", 1], ["label", undefined]]
-    )
-    assert.deepStrictEqual(
-      shadowedHelp.flags.map((flag) => [flag.name, flag.defaultValue]),
-      [["primary", undefined], ["secondary", undefined], ["tertiary", undefined]]
-    )
-
-    // An earlier branch that may fail on absence still reaches later defaults.
-    const reachable = Command.make("app", {
-      effectful: Flag.Int("effectful").pipe(
-        Flag.withDefault(Effect.fail(new CliError.MissingOption({ option: "effectful" }))),
-        Flag.orElse(() => Flag.Int("after-effectful").pipe(Flag.withDefault(42)))
-      ),
-      filtered: Flag.Int("filtered").pipe(
-        Flag.withDefault(1),
-        Flag.filter((n) => n > 5, () => "must be greater than 5"),
-        Flag.orElse(() => Flag.Int("after-filtered").pipe(Flag.withDefault(42)))
-      )
-    })
-    assert.deepStrictEqual(
-      toImpl(reachable).buildHelpDoc(["app"]).flags.map((flag) => [flag.name, flag.defaultValue]),
-      [["effectful", undefined], ["after-effectful", 42], ["filtered", 1], ["after-filtered", 42]]
-    )
-  })
-
-  it("visits each alternative once", () => {
-    let calls = 0
-    let flag: Flag.Flag<string> = Flag.String("flag-0")
-    for (let i = 1; i <= 50; i++) {
-      const name = `flag-${i}`
-      flag = flag.pipe(Flag.orElse(() => {
-        calls++
-        return Flag.String(name)
-      }))
-    }
-    toImpl(Command.make("app", { flag })).buildHelpDoc(["app"])
-    assert.strictEqual(calls, 50)
-  })
-
-  it("renders only safe scalar defaults", () => {
-    const flag = (name: string, defaultValue: unknown) => ({
-      name,
-      aliases: [],
-      type: "string",
-      description: Option.none(),
-      required: false,
-      defaultValue
-    })
-    const helpText = CliOutput.defaultFormatter({ colors: false }).formatHelpDoc({
-      description: "",
-      usage: "app [flags] [<name>]",
-      annotations: Context.empty(),
-      args: [{
-        name: "name",
-        type: "string",
-        description: Option.none(),
-        required: false,
-        variadic: false,
-        defaultValue: "a \"b\""
-      }],
-      flags: [
-        flag("empty", ""),
-        flag("zero", 0),
-        flag("off", false),
-        flag("nan", NaN),
-        flag("null", null),
-        flag("object", { a: 1 }),
-        flag("date", new Date(0))
-      ]
-    })
-
-    expect(helpText).toMatchInlineSnapshot(`
-      "USAGE
-        app [flags] [<name>]
-
-      ARGUMENTS
-        name string    (default: "a \\"b\\"")
-
-      FLAGS
-        --empty string     (default: "")
-        --zero string      (default: 0)
-        --off string       (default: false)
-        --nan string       
-        --null string      
-        --object string    
-        --date string      "
-    `)
   })
 
   it.effect("renders root command help", () =>

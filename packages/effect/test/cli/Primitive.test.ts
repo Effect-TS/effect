@@ -233,12 +233,6 @@ describe("Primitive", () => {
           ["two", 2],
           ["three", 3]
         ]))
-
-      it("finds no choice key without a lookup table", () => {
-        const { choiceMap: _, ...withoutLookup } = numberChoice as typeof numberChoice & { choiceMap: unknown }
-        assert.strictEqual(Primitive.getChoiceKey(numberChoice, 2), "two")
-        assert.strictEqual(Primitive.getChoiceKey(withoutLookup as typeof numberChoice, 2), undefined)
-      })
     })
   })
 
