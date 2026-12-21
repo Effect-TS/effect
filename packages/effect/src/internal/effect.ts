@@ -542,9 +542,6 @@ const AsyncResource: (new(type: string) => AsyncContext) | undefined = (() => {
   }
 })()
 
-const captureAsyncContext = (): AsyncContext | undefined =>
-  AsyncResource === undefined ? undefined : new AsyncResource("effect/Fiber")
-
 /** @internal */
 export const getCurrentFiber = (): Fiber.Fiber<any, any> | undefined => (globalThis as any)[currentFiberTypeId]
 
@@ -649,9 +646,10 @@ export class FiberImpl<A = any, E = any> implements Fiber.Fiber<A, E> {
       ? causeAddInterrupts(this._interruptedCause, cause)
       : cause
     if (this.interruptible) {
-      if (this._running) {
-        this._deferredInterrupt = true
-      } else {
+      // A scheduler may already hold another effect for a parked fiber, so the
+      // fiber acts on the interrupt whichever effect it runs with
+      this._deferredInterrupt = true
+      if (!this._running) {
         this.evaluate(failCause(this._interruptedCause) as any)
       }
     }
@@ -660,6 +658,11 @@ export class FiberImpl<A = any, E = any> implements Fiber.Fiber<A, E> {
     return this._exit
   }
   evaluate(effect: Primitive): void {
+    if ((this.cache as FiberCache).schedulerIsParking) {
+      ;(this.cache.scheduler as Scheduler.ParkingScheduler).resume(this, effect as any)
+    } else this.run(effect)
+  }
+  run(effect: Primitive | Effect.Effect<unknown, unknown>): void {
     if (this._exit) {
       return
     } else if (this._asyncContext !== undefined) {
@@ -669,7 +672,7 @@ export class FiberImpl<A = any, E = any> implements Fiber.Fiber<A, E> {
       try {
         return asyncContext.runInAsyncScope(() => {
           entered = true
-          return this.evaluate(effect)
+          return this.run(effect)
         })
       } catch (error) {
         if (entered) throw error
@@ -680,15 +683,15 @@ export class FiberImpl<A = any, E = any> implements Fiber.Fiber<A, E> {
         // consumers like vitest's detectAsyncLeaks.
         asyncContext.emitDestroy()
       }
-      return this.evaluate(effect)
+      return this.run(effect)
     } else if (this._yielded !== undefined) {
       const yielded = this._yielded as () => void
       this._yielded = undefined
       yielded()
     }
-    const exit = this.runLoop(effect)
+    const exit = this.runLoop(effect as Primitive)
     if (exit === Yield) {
-      this._asyncContext = captureAsyncContext()
+      park(this)
       return
     }
     // the interruptChildren middleware is added in Effect.forkChild, so it can be
@@ -731,6 +734,9 @@ export class FiberImpl<A = any, E = any> implements Fiber.Fiber<A, E> {
     ;(globalThis as any)[currentFiberTypeId] = this
     const prevRunning = this._running
     this._running = true
+    // Take the scheduler setContext gave the fiber while it was suspended, or
+    // while async_hooks entered it
+    if (this.cache !== (this.context as any).cacheRoot._fiberCache) this.setContext(this.context)
     let yielding = false
     let resuming = this._autoYielded
     this._autoYielded = false
@@ -849,19 +855,24 @@ export class FiberImpl<A = any, E = any> implements Fiber.Fiber<A, E> {
     return pipeArguments(this, arguments)
   }
   setContext(context: Context.Context<never>, knownCache?: Fiber.Fiber.Cache): void {
-    const previous = this.context
+    const previousContext = this.context
     this.context = context
-    // Every key cached below opts in to Context caching, so contexts related
-    // only by non-caching adds cannot have changed any of them
-    if (previous !== undefined && Context.hasSameCache(previous, context)) return
     // Contexts sharing a cacheRoot resolve every cached key identically, so
     // the derived cache object is computed once per root and shared by all
     // fibers running with that root (forked fibers reuse the parent's).
     const root: any = (context as any).cacheRoot
-    const cache: Fiber.Fiber.Cache = root._fiberCache ??= knownCache ?? deriveFiberContextCache(previous, context) ??
+    const cache: Fiber.Fiber.Cache = root._fiberCache ??= knownCache ??
+      deriveFiberContextCache(previousContext, context) ??
       makeFiberContextCache(context)
-    if (this.cache?.scheduler !== cache.scheduler) {
+    const previous = this.cache as FiberCache | undefined
+    if (previous?.scheduler !== cache.scheduler) {
       this._dispatcher = undefined
+      // A ParkingScheduler may hold the effect a suspended fiber runs with
+      // next, so the fiber keeps it until it runs
+      if (previous?.schedulerIsParking && !this._running && !this._exit) {
+        this.cache = { ...cache, scheduler: previous.scheduler, schedulerIsParking: true } as FiberCache
+        return
+      }
     }
     this.cache = cache
   }
@@ -888,13 +899,29 @@ const deriveFiberContextCache = (
   if (overlay.key === CurrentStackFrameKey) return { ...cache, stackFrame: overlay.value }
 }
 
+// Where a fiber stops: keeps the async context it resumes in and tells a
+// ParkingScheduler. Out of line, so that `run` stays small enough for V8 to
+// inline it into the callbacks that resume a fiber
+const park = (fiber: FiberImpl): void => {
+  fiber._asyncContext = AsyncResource === undefined ? undefined : new AsyncResource("effect/Fiber")
+  if ((fiber.cache as FiberCache).schedulerIsParking) (fiber.cache.scheduler as Scheduler.ParkingScheduler).park(fiber)
+}
+
+// Decided once per cache, so that a fiber does not check its scheduler each
+// time it parks or resumes
+interface FiberCache extends Fiber.Fiber.Cache {
+  readonly schedulerIsParking: boolean
+}
+
 const makeFiberContextCache = (context: Context.Context<never>): Fiber.Fiber.Cache => {
   // Reading by key keeps the service objects, and the native tracer behind
   // Tracer.Tracer's default, out of bundles that never use them.
   const get = <A>(key: FiberCacheKey): A | undefined => Context.getOrUndefinedUnsafe(context, key)
   const currentTracer = get<Tracer.Tracer>(TracerKey)
-  return {
-    scheduler: get<Scheduler.Scheduler>(SchedulerKey) ?? Scheduler.getDefaultScheduler(),
+  const scheduler = get<Scheduler.Scheduler>(SchedulerKey) ?? Scheduler.getDefaultScheduler()
+  const cache: FiberCache = {
+    scheduler,
+    schedulerIsParking: Scheduler.isParkingScheduler(scheduler),
     tracer: currentTracer,
     tracerContext: currentTracer?.["context"],
     tracerEnabled: get<boolean>(TracerEnabledKey) ?? defaultTracerEnabled,
@@ -907,6 +934,7 @@ const makeFiberContextCache = (context: Context.Context<never>): Fiber.Fiber.Cac
     maxOpsBeforeYield: get<number>(MaxOpsBeforeYieldKey) ?? defaultMaxOpsBeforeYield,
     preventYield: get<boolean>(PreventSchedulerYieldKey) ?? defaultPreventSchedulerYield
   }
+  return cache
 }
 
 const deferredInterruptCont: any = {
@@ -5734,7 +5762,7 @@ export const forkUnsafe = <FA, FE, A, E, R>(
     child.evaluate(effect as any)
   } else {
     // Preserve the fork context rather than the dispatcher's context.
-    child._asyncContext = captureAsyncContext()
+    park(child)
     // Start from the parent's dispatcher; an interrupt that runs first cancels the start.
     child.yieldNow(effect as any, 0, false, parentRuntime.currentDispatcher)
   }
