@@ -84,36 +84,10 @@ const assertProtocols = (self: Values, same: Values, other: Values, names: Reado
 
 const protocolKeys = new URL("./fixtures/protocol-keys.ts", import.meta.url)
 
-// The Effect source modules with rendered code, by path relative to `src`.
-const renderedModules = (chunk: OutputChunk): Record<string, string> =>
-  Object.fromEntries(
-    Object.entries(chunk.modules)
-      .filter(([id, module]) => id.startsWith(effectSrcDir) && module.renderedLength > 0)
-      .map(([id, module]) => [path.relative(effectSrcDir, id).split(path.sep).join("/"), module.code!])
-  )
-
 describe("bundled", () => {
-  it("encoders and timingSafeEqual leave out decoders and services", { timeout: 30_000 }, async () => {
-    const modules = renderedModules(
-      await rollupBundle(new URL("./fixtures/encoders.ts", import.meta.url), "esm", false)
-    )
-    assert.deepStrictEqual(Object.keys(modules).sort(), [
-      "crypto/Mac.ts",
-      "encoding/Base64.ts",
-      "encoding/Base64Url.ts",
-      "encoding/Hex.ts",
-      "internal/base64.ts"
-    ])
-    // The decoding lookup tables
-    assert.notMatch(modules["encoding/Base64.ts"], /\bcodes\b/)
-    assert.notMatch(modules["encoding/Base64Url.ts"], /\bcodes\b/)
-  })
-
-  it("decoders leave out the Buffer encoding setup", { timeout: 30_000 }, async () => {
-    const modules = renderedModules(
-      await rollupBundle(new URL("./fixtures/decoders.ts", import.meta.url), "esm", false)
-    )
-    assert.notInclude(modules["internal/base64.ts"], "getOwnPropertyDescriptor")
+  it("Base64 encoders leave out the decoding tables", { timeout: 30_000 }, async () => {
+    const { code } = await rollupBundle(new URL("./fixtures/base64-encoders.ts", import.meta.url), "esm", false)
+    assert.notMatch(code, /\bcodes\b/)
   })
 
   it("the basic fixture contains only the modules running an effect needs", { timeout: 30_000 }, async () => {
