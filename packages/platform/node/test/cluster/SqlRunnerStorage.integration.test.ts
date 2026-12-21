@@ -572,6 +572,24 @@ describe("SqlRunnerStorage", () => {
       )
     }, 60_000)
 
+    it.effect("opens and closes the advisory lock session with Neki-compatible SQL", () =>
+      Effect.gen(function*() {
+        const queries: Array<RecordedQuery> = []
+        yield* Effect.scoped(SqlRunnerStorage.make({})).pipe(Effect.provide(recordReservedQueries(queries)))
+
+        const statements = queries.flatMap(({ sql }) => sql.split(";"))
+        const routerCalls = ["pg_backend_pid", "pg_advisory_unlock_all"].flatMap((fn) => {
+          const calls = statements.filter((sql) => sql.toLowerCase().includes(fn))
+          assert.isNotEmpty(calls, `expected ${fn} on the lock connection`)
+          return calls
+        })
+        // Neki rejects a SELECT-list subquery alongside a volatile router-only function (NK013, 130).
+        assert.deepStrictEqual(routerCalls.filter((sql) => /(?:\bSELECT|,)\s*\(\s*SELECT\b/i.test(sql)), [])
+      }).pipe(
+        Effect.provide(PgContainer.layerClientDatabase),
+        Effect.provide(ShardingConfig.layer())
+      ), 60_000)
+
     it.effect(
       "restores idle_session_timeout before returning the lock connection to the pool",
       () =>
