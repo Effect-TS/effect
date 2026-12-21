@@ -690,6 +690,63 @@ describe("ToastProvider", { concurrent: false }, () => {
       assert.isNull(byId("t1"))
     }))
 
+  it.effect("a limit change that leaves one visible toast releases a stack's tap hold, but not a lone toast's", () =>
+    Effect.gen(function*() {
+      const { byId, region, root } = yield* mountPage(200, { limit: 3 })
+      const expanded = () => region.hasAttribute("data-expanded")
+      const setLimit = (limit: number) => root.setProps({ timeout: 200, limit })
+      byId("post")!.click()
+      byId("complete")!.click()
+      byId("post")!.click()
+      yield* tick
+      tap(byId("t2")!)
+      yield* tick
+      assert.isTrue(expanded())
+      setLimit(1)
+      yield* tick
+      assert.isFalse(expanded())
+
+      // Under the limit, t2 is alone, so a tap holds it.
+      tap(byId("t2")!)
+      yield* tick
+      assert.isTrue(expanded())
+      setLimit(0)
+      yield* tick
+      assert.isFalse(expanded())
+      setLimit(1)
+      yield* tick
+      tap(byId("t2")!)
+      yield* tick
+      // Revealing t1 turns the hold into a stack's, which a lower limit releases.
+      setLimit(3)
+      yield* tick
+      assert.isTrue(expanded())
+      setLimit(1)
+      yield* tick
+      assert.isFalse(expanded())
+      yield* TestClock.adjust("200 millis")
+      yield* tick
+      assert.isNull(byId("t2"))
+    }))
+
+  for (const action of ["undo", "close"] as const) {
+    it.effect(`with a limit of 1, a revealed toast doesn't inherit the hold after ${action}`, () =>
+      Effect.gen(function*() {
+        const { byId, region } = yield* mountPage(200, { limit: 1 })
+        byId("post")!.click()
+        byId("complete")!.click()
+        byId("post")!.click()
+        yield* tick
+        tap(byId(`${action}-t2`)!)
+        yield* tick
+        assert.isFalse(region.hasAttribute("data-expanded"))
+        assert.isNotNull(byId("t1"))
+        yield* TestClock.adjust("200 millis")
+        yield* tick
+        assert.isNull(byId("t1"))
+      }))
+  }
+
   it.effect("an outside scroll keeps the stack paused until an outside tap ends", () =>
     Effect.gen(function*() {
       const { byId, region } = yield* mountPage(200, { limit: 3 })
