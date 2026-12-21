@@ -515,7 +515,7 @@ declare abstract class BuilderBrand<out Msg, out R> {
  *
  * @stability experimental
  * @category models
- * @since 4.3.0
+ * @since 4.2.2
  */
 export type BuilderRef<Msg, R = never> = BuilderBrand<Msg, R>
 
@@ -1368,6 +1368,14 @@ const escapeId = (value: string): string =>
     (char) => "_" + char.codePointAt(0)!.toString(36) + "_"
   )
 
+/**
+ * Provides the nominal part of an element builder declaration so content
+ * checks stay independent from the builder's full structural API.
+ *
+ * @stability experimental
+ * @category models
+ * @since 4.2.2
+ */
 export interface ElementBuilder<
   out Msg,
   out R = never,
