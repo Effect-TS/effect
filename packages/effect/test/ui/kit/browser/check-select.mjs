@@ -100,4 +100,55 @@ await run("select", async ({ browser, expect, failures, url }) => {
   await page.locator("[data-select-scroll-arrow=down]").waitFor({ state: "detached" })
   const footerKept = await page.evaluate(() => document.getElementById("footer") === globalThis.footer)
   expect(footerKept, "Hiding the down arrow keeps a trailing sibling div", footerKept)
+
+  for (const query of ["aligned", "aligned&rtl", "aligned&edge", "aligned&edge&rtl"]) {
+    await page.goto(url + "select.html?scroll&" + query)
+    await page.locator("#trigger").focus()
+    await page.keyboard.press("Enter")
+    await page.locator(".positioner").waitFor({ state: "visible" })
+    await page.waitForTimeout(100)
+    const geometry = await page.evaluate(() => {
+      const trigger = document.getElementById("trigger").getBoundingClientRect()
+      const positioner = document.querySelector(".positioner").getBoundingClientRect()
+      const value = document.querySelector("[data-select-value]").getBoundingClientRect()
+      const text = document.querySelector("[data-selected] [data-select-item-text]").getBoundingClientRect()
+      return {
+        trigger: { left: trigger.left, right: trigger.right, width: trigger.width },
+        positioner: { left: positioner.left, right: positioner.right, width: positioner.width },
+        value: { left: value.left, right: value.right },
+        text: { left: text.left, right: text.right },
+        width: document.querySelector(".positioner").style.getPropertyValue(
+          "--item-aligned-width"
+        )
+      }
+    })
+    const rtl = query.includes("rtl")
+    const insetAligned = rtl
+      ? Math.abs(geometry.value.right - geometry.text.right) < 1
+      : Math.abs(geometry.value.left - geometry.text.left) < 1
+    if (query.includes("edge")) {
+      expect(
+        geometry.positioner.left >= 5 && geometry.positioner.right <= 795,
+        "An item-aligned popup stays inside the viewport when clamped " + query,
+        geometry
+      )
+    } else {
+      expect(
+        insetAligned,
+        "An item-aligned popup keeps the selected text aligned " + query,
+        geometry
+      )
+      expect(
+        Math.abs((rtl ? geometry.positioner.left : geometry.positioner.right) -
+          (rtl ? geometry.trigger.left : geometry.trigger.right)) < 1,
+        "An item-aligned popup reaches the trigger's trailing edge " + query,
+        geometry
+      )
+    }
+    expect(
+      geometry.width !== "",
+      "An item-aligned popup exposes its measured width " + query,
+      geometry
+    )
+  }
 }, { root: import.meta.dirname })

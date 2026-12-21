@@ -60,6 +60,9 @@
  * Set on the positioner:
  *
  * - `--anchor-width`, `--anchor-height`: the trigger's size
+ * - `--item-aligned-width`: the width needed for an item-aligned popup to
+ *   reach the trigger's trailing edge when the item and trigger text insets
+ *   differ
  * - `--available-width`, `--available-height`: the space between the
  *   trigger and the edge of the collision boundary, for a `max-height`
  *
@@ -922,9 +925,9 @@ const watch = (
         const popupStyle = view.getComputedStyle(list)
         const rtl = positionerStyle.direction === "rtl"
         const triggerRect = anchor.getBoundingClientRect()
-        const positionerRect = node.getBoundingClientRect()
+        let positionerRect = node.getBoundingClientRect()
         const element = scroller()
-        const scrollHeight = element.scrollHeight
+        let scrollHeight = element.scrollHeight
         const borderBottom = parseFloat(popupStyle.borderBottomWidth) || 0
         const [marginTop, marginBottom] = gaps(positionerStyle)
         const minHeight = parseFloat(positionerStyle.minHeight) || 100
@@ -939,7 +942,26 @@ const watch = (
         let textRect: DOMRect | undefined
         if (text !== null && value !== null) {
           const valueRect = value.getBoundingClientRect()
-          textRect = text.getBoundingClientRect()
+          const initialTextRect = text.getBoundingClientRect()
+          const itemInset = rtl
+            ? positionerRect.right - initialTextRect.right
+            : initialTextRect.left - positionerRect.left
+          const triggerInset = rtl
+            ? triggerRect.right - valueRect.right
+            : valueRect.left - triggerRect.left
+          write(
+            node,
+            "--item-aligned-width",
+            Math.max(0, triggerRect.width + itemInset - triggerInset) + "px"
+          )
+        } else {
+          write(node, "--item-aligned-width", triggerRect.width + "px")
+        }
+        positionerRect = node.getBoundingClientRect()
+        scrollHeight = element.scrollHeight
+        textRect = text?.getBoundingClientRect()
+        if (textRect !== undefined && value !== null) {
+          const valueRect = value.getBoundingClientRect()
           left = positionerRect.left + (rtl
             ? valueRect.right - textRect.right
             : valueRect.left - textRect.left)
