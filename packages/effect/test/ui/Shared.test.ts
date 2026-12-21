@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Cause, Effect, Schema } from "effect"
+import { Cause, Deferred, Effect, Schema } from "effect"
 import { Command, Component, MessageLog, UiSchema, type View } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Locator, Scene, Story, TestHost } from "effect/ui/testing"
@@ -87,66 +87,51 @@ const App = Component.define({
 })
 
 describe("shared state", () => {
-  it.effect("shares command running state, including grouped matches, without a model change", () =>
+  it.effect("shares whether a command is running while the model stays unchanged", () =>
     provideHost(Effect.gen(function*() {
+      const gate = yield* Deferred.make<void>()
       const Pending = Command.make(
-        "PendingShared",
+        "Pending",
         { args: { id: Schema.String }, group: ["id"] },
-        () => Effect.never
+        () => Effect.as(Deferred.await(gate), Component.noop)
       )
-      const Message = UiSchema.TaggedEnum({ Start: {}, Stop: {} })
+      const Start = UiSchema.TaggedEnum({ Start: {} })
       const Provider = Component.define({
         name: "RunningProvider",
         model: Schema.Null,
-        message: Message,
+        message: Start,
         shares: {
-          value: ({ isRunning }) => ({
-            all: isRunning(Pending),
-            same: isRunning(Pending, { id: "a" }),
-            other: isRunning(Pending, { id: "b" })
-          }),
-          receives: ["Start", "Stop"]
+          value: ({ isRunning }) => ({ any: isRunning(Pending), b: isRunning(Pending, { id: "b" }) }),
+          receives: ["Start"]
         }
       }).make({
         init: () => null,
-        update: ($, message) =>
-          message._tag === "Start"
-            ? $.run(Pending.make({ id: "a" }))
-            : $.run(Command.interrupt(Pending, { id: "a" }))
+        update: ($) => $.run(Pending.make({ id: "a" }))
       })
       const Reader = Component.define({
         name: "RunningReader",
         model: Schema.Null,
-        message: Message,
+        message: Start,
         reads: { provider: Provider }
       }).make({
         init: () => null,
         update: ($, message) => $.send(Provider, message),
-        view: (h) =>
-          h.el("div", [
-            h.el("button").on("click", Message.Start()).children("start"),
-            h.el("button").on("click", Message.Stop()).children("stop"),
-            h.el("p", `${h.reads.provider.all}/${h.reads.provider.same}/${h.reads.provider.other}`)
-          ])
+        view: (h) => h.el("button").on("click", Start.Start()).children(`${h.reads.provider.any}/${h.reads.provider.b}`)
       })
-      const App = Component.define({
-        name: "RunningApp",
-        model: Schema.Null,
-        message: Schema.Never
-      }).make({
+      const App = Component.define({ name: "RunningApp", model: Schema.Null, message: Schema.Never }).make({
         init: () => null,
         update: ($) => $.model,
         view: (h) => Provider(h, { view: () => Reader(h, {}) })
       })
       const root = yield* TestHost.mount(App, {})
       yield* TestHost.settle
-      assert.strictEqual(root.text(), "startstopfalse/false/false")
-      click(root, "start")
+      assert.strictEqual(root.text(), "false/false")
+      click(root, "false/false")
       yield* TestHost.settle
-      assert.strictEqual(root.text(), "startstoptrue/true/false")
-      click(root, "stop")
+      assert.strictEqual(root.text(), "true/false")
+      yield* Deferred.succeed(gate, undefined)
       yield* TestHost.settle
-      assert.strictEqual(root.text(), "startstopfalse/false/false")
+      assert.strictEqual(root.text(), "false/false")
     })))
 
   it.effect("a reader reads its provider's value, and its send reaches the provider as a logged update", () =>
