@@ -68,6 +68,283 @@ import { OtlpSerialization } from "./OtlpSerialization.ts"
 export type AggregationTemporality = "cumulative" | "delta"
 
 /**
+ * Converts a metric snapshot into OTLP `IMetric` records using cumulative
+ * aggregation temporality.
+ *
+ * **When to use**
+ *
+ * Use when capturing or inspecting metrics in memory without starting the
+ * periodic HTTP exporter in {@link make}.
+ *
+ * @stability unstable
+ * @category conversions
+ * @since 4.2.2
+ */
+export const fromSnapshot = (
+  snapshot: ReadonlyArray<Metric.Metric.Snapshot>,
+  options: {
+    readonly startTimeUnixNano: bigint | string
+    readonly timeUnixNano: bigint | string
+  }
+): Array<IMetric> => {
+  return convertSnapshot(snapshot, String(options.startTimeUnixNano), String(options.timeUnixNano))
+}
+
+const makeDeltaState = (time: string) => ({
+  time,
+  counters: new Map<string, number | bigint>(),
+  histograms: new Map<string, PreviousHistogramState>(),
+  frequencies: new Map<string, Map<string, number>>()
+})
+
+type DeltaState = ReturnType<typeof makeDeltaState>
+
+const convertSnapshot = (
+  snapshot: ReadonlyArray<Metric.Metric.Snapshot>,
+  startTime: string,
+  nowTime: string,
+  delta?: { readonly previous: DeltaState; readonly next: DeltaState }
+): Array<IMetric> => {
+  const metricData: Array<IMetric> = []
+  const metricDataByName = new Map<string, IMetric>()
+  const addMetricData = (data: IMetric) => {
+    metricData.push(data)
+    metricDataByName.set(data.name, data)
+  }
+
+  const isDelta = delta !== undefined
+  const aggregationTemporalityEnum = isDelta
+    ? EAggregationTemporality.AGGREGATION_TEMPORALITY_DELTA
+    : EAggregationTemporality.AGGREGATION_TEMPORALITY_CUMULATIVE
+  const intervalStartTime = isDelta
+    ? delta.previous.time
+    : startTime
+
+  for (let i = 0, len = snapshot.length; i < len; i++) {
+    const state = snapshot[i]
+    const unit = toUcumUnit(state.attributes?.unit ?? state.attributes?.time_unit)
+    const attributes = state.attributes ? OtlpResource.entriesToAttributes(Object.entries(state.attributes)) : []
+    const description = state.description === undefined ? undefined : { description: state.description }
+    const metricKey = isDelta ? makeMetricKey(state.id, state.attributes) : ""
+
+    switch (state.type) {
+      case "Counter": {
+        const currentCount = state.state.count
+        let reportValue: number | bigint = currentCount
+
+        if (isDelta) {
+          const previousCount = delta.previous.counters.get(metricKey)
+          if (previousCount !== undefined) {
+            if (typeof currentCount === "bigint" && typeof previousCount === "bigint") {
+              reportValue = currentCount - previousCount
+              // Handle reset: if current < previous, report current value
+              if (state.state.incremental && reportValue < BigInt(0)) {
+                reportValue = currentCount
+              }
+            } else {
+              const curr = Number(currentCount)
+              const prev = Number(previousCount)
+              reportValue = curr - prev
+              // Handle reset
+              if (state.state.incremental && reportValue < 0) {
+                reportValue = curr
+              }
+            }
+          }
+          delta.next.counters.set(metricKey, currentCount)
+        }
+
+        const dataPoint: INumberDataPoint = {
+          attributes,
+          startTimeUnixNano: intervalStartTime,
+          timeUnixNano: nowTime
+        }
+        if (typeof reportValue === "bigint") {
+          dataPoint.asInt = bigintToInt64(reportValue)
+        } else {
+          dataPoint.asDouble = reportValue
+        }
+        if (metricDataByName.has(state.id)) {
+          metricDataByName.get(state.id)!.sum!.dataPoints.push(dataPoint)
+        } else {
+          addMetricData({
+            name: state.id,
+            ...description,
+            unit,
+            sum: {
+              aggregationTemporality: aggregationTemporalityEnum,
+              isMonotonic: state.state.incremental,
+              dataPoints: [dataPoint]
+            }
+          })
+        }
+        break
+      }
+      case "Gauge": {
+        // Gauges don't have temporality - they always report current value
+        const dataPoint: INumberDataPoint = {
+          attributes,
+          startTimeUnixNano: startTime,
+          timeUnixNano: nowTime
+        }
+        if (typeof state.state.value === "bigint") {
+          dataPoint.asInt = bigintToInt64(state.state.value)
+        } else {
+          dataPoint.asDouble = state.state.value
+        }
+        if (metricDataByName.has(state.id)) {
+          metricDataByName.get(state.id)!.gauge!.dataPoints.push(dataPoint)
+        } else {
+          addMetricData({
+            name: state.id,
+            ...description,
+            unit,
+            gauge: {
+              dataPoints: [dataPoint]
+            }
+          })
+        }
+        break
+      }
+      case "Histogram": {
+        const currentBuckets = {
+          boundaries: [] as Array<number>,
+          counts: [] as Array<number>
+        }
+        let prev = 0
+        for (const [boundary, value] of state.state.buckets) {
+          if (boundary === Number.POSITIVE_INFINITY) break
+          currentBuckets.boundaries.push(boundary)
+          currentBuckets.counts.push(value - prev)
+          prev = value
+        }
+        // Derive overflow from the total count, whether or not boundaries include Infinity.
+        currentBuckets.counts.push(state.state.count - prev)
+
+        let reportCount = state.state.count
+        let reportSum = state.state.sum
+        let reportBucketCounts = currentBuckets.counts
+        let reportExtrema = true
+
+        if (isDelta) {
+          const previousState = delta.previous.histograms.get(metricKey)
+          if (previousState !== undefined) {
+            reportCount = state.state.count - previousState.count
+            reportSum = state.state.sum - previousState.sum
+            reportBucketCounts = currentBuckets.counts.map((c, i) =>
+              Math.max(0, c - (previousState.bucketCounts[i] ?? 0))
+            )
+            // Cumulative extrema cannot describe a later delta interval.
+            reportExtrema = false
+          }
+          delta.next.histograms.set(metricKey, {
+            count: state.state.count,
+            sum: state.state.sum,
+            bucketCounts: currentBuckets.counts.slice()
+          })
+        }
+
+        const dataPoint: IHistogramDataPoint = {
+          attributes,
+          startTimeUnixNano: intervalStartTime,
+          timeUnixNano: nowTime,
+          count: reportCount,
+          ...(reportExtrema ? { min: state.state.min, max: state.state.max } : undefined),
+          sum: reportSum,
+          bucketCounts: reportBucketCounts,
+          explicitBounds: currentBuckets.boundaries
+        }
+
+        if (metricDataByName.has(state.id)) {
+          metricDataByName.get(state.id)!.histogram!.dataPoints.push(dataPoint)
+        } else {
+          addMetricData({
+            name: state.id,
+            ...description,
+            unit,
+            histogram: {
+              aggregationTemporality: aggregationTemporalityEnum,
+              dataPoints: [dataPoint]
+            }
+          })
+        }
+        break
+      }
+      case "Frequency": {
+        const dataPoints: Array<INumberDataPoint> = []
+        const currentOccurrences = isDelta ? new Map<string, number>() : undefined
+
+        for (const [freqKey, value] of state.state.occurrences) {
+          currentOccurrences?.set(freqKey, value)
+          let reportValue = value
+
+          if (isDelta) {
+            const previousOccurrences = delta.previous.frequencies.get(metricKey)
+            if (previousOccurrences !== undefined) {
+              const previousValue = previousOccurrences.get(freqKey) ?? 0
+              reportValue = Math.max(0, value - previousValue)
+            }
+          }
+
+          dataPoints.push({
+            attributes: [...attributes, { key: "key", value: { stringValue: freqKey } }],
+            startTimeUnixNano: intervalStartTime,
+            timeUnixNano: nowTime,
+            asInt: reportValue
+          })
+        }
+
+        if (delta && currentOccurrences) {
+          delta.next.frequencies.set(metricKey, currentOccurrences)
+        }
+
+        if (metricDataByName.has(state.id)) {
+          metricDataByName.get(state.id)!.sum!.dataPoints.push(...dataPoints)
+        } else {
+          addMetricData({
+            name: state.id,
+            ...description,
+            unit,
+            sum: {
+              aggregationTemporality: aggregationTemporalityEnum,
+              isMonotonic: true,
+              dataPoints
+            }
+          })
+        }
+        break
+      }
+      case "Summary": {
+        // Count and sum are lifetime totals, so summaries are always cumulative
+        const dataPoint: ISummaryDataPoint = {
+          attributes,
+          startTimeUnixNano: startTime,
+          timeUnixNano: nowTime,
+          count: state.state.count,
+          sum: state.state.sum,
+          quantileValues: state.state.quantiles.flatMap(([quantile, value]) =>
+            value === undefined ? [] : [{ quantile, value }]
+          )
+        }
+        if (metricDataByName.has(state.id)) {
+          metricDataByName.get(state.id)!.summary!.dataPoints.push(dataPoint)
+        } else {
+          addMetricData({
+            name: state.id,
+            ...description,
+            unit,
+            summary: { dataPoints: [dataPoint] }
+          })
+        }
+        break
+      }
+    }
+  }
+
+  return metricData
+}
+
+/**
  * Starts a scoped OTLP metrics exporter.
  *
  * **Details**
@@ -116,258 +393,17 @@ export const make: (options: {
   const services = yield* Effect.context<never>()
 
   // State for delta temporality tracking
-  let previousExportTimeNanos: bigint = startTimeNanos
-  let previousCounterState = new Map<string, number | bigint>()
-  let previousHistogramState = new Map<string, PreviousHistogramState>()
-  let previousFrequencyState = new Map<string, Map<string, number>>()
+  let previous = temporality === "delta" ? makeDeltaState(startTime) : undefined
   let snapshotSequence = 0
   let committedSnapshotSequence = -1
 
   const snapshot = (): readonly [body: HttpBody, onSuccess: Effect.Effect<void>] => {
     const snapshot = Metric.snapshotUnsafe(services)
     const currentSnapshotSequence = snapshotSequence++
-    const nowNanos = clock.currentTimeNanosUnsafe()
-    const nowTime = String(nowNanos)
-    // Only series in this snapshot carry their delta state forward, so removed
-    // series do not leak state or report a negative delta when recreated.
-    const nextCounterState = new Map<string, number | bigint>()
-    const nextHistogramState = new Map<string, PreviousHistogramState>()
-    const nextFrequencyState = new Map<string, Map<string, number>>()
-    const metricData: Array<IMetric> = []
-    const metricDataByName = new Map<string, IMetric>()
-    const addMetricData = (data: IMetric) => {
-      metricData.push(data)
-      metricDataByName.set(data.name, data)
-    }
-
-    const isDelta = temporality === "delta"
-    const aggregationTemporalityEnum = isDelta
-      ? EAggregationTemporality.AGGREGATION_TEMPORALITY_DELTA
-      : EAggregationTemporality.AGGREGATION_TEMPORALITY_CUMULATIVE
-    const intervalStartTime = isDelta
-      ? String(previousExportTimeNanos)
-      : startTime
-
-    for (let i = 0, len = snapshot.length; i < len; i++) {
-      const state = snapshot[i]
-      const unit = toUcumUnit(state.attributes?.unit ?? state.attributes?.time_unit)
-      const attributes = state.attributes ? OtlpResource.entriesToAttributes(Object.entries(state.attributes)) : []
-      const metricKey = makeMetricKey(state.id, state.attributes)
-
-      switch (state.type) {
-        case "Counter": {
-          const currentCount = state.state.count
-          let reportValue: number | bigint = currentCount
-
-          if (isDelta) {
-            const previousCount = previousCounterState.get(metricKey)
-            if (previousCount !== undefined) {
-              if (typeof currentCount === "bigint" && typeof previousCount === "bigint") {
-                reportValue = currentCount - previousCount
-                // Handle reset: if current < previous, report current value
-                if (state.state.incremental && reportValue < BigInt(0)) {
-                  reportValue = currentCount
-                }
-              } else {
-                const curr = Number(currentCount)
-                const prev = Number(previousCount)
-                reportValue = curr - prev
-                // Handle reset
-                if (state.state.incremental && reportValue < 0) {
-                  reportValue = curr
-                }
-              }
-            }
-            nextCounterState.set(metricKey, currentCount)
-          }
-
-          const dataPoint: INumberDataPoint = {
-            attributes,
-            startTimeUnixNano: intervalStartTime,
-            timeUnixNano: nowTime
-          }
-          if (typeof reportValue === "bigint") {
-            dataPoint.asInt = bigintToInt64(reportValue)
-          } else {
-            dataPoint.asDouble = reportValue
-          }
-          if (metricDataByName.has(state.id)) {
-            metricDataByName.get(state.id)!.sum!.dataPoints.push(dataPoint)
-          } else {
-            addMetricData({
-              name: state.id,
-              description: state.description!,
-              unit,
-              sum: {
-                aggregationTemporality: aggregationTemporalityEnum,
-                isMonotonic: state.state.incremental,
-                dataPoints: [dataPoint]
-              }
-            })
-          }
-          break
-        }
-        case "Gauge": {
-          // Gauges don't have temporality - they always report current value
-          const dataPoint: INumberDataPoint = {
-            attributes,
-            startTimeUnixNano: startTime,
-            timeUnixNano: nowTime
-          }
-          if (typeof state.state.value === "bigint") {
-            dataPoint.asInt = bigintToInt64(state.state.value)
-          } else {
-            dataPoint.asDouble = state.state.value
-          }
-          if (metricDataByName.has(state.id)) {
-            metricDataByName.get(state.id)!.gauge!.dataPoints.push(dataPoint)
-          } else {
-            addMetricData({
-              name: state.id,
-              description: state.description!,
-              unit,
-              gauge: {
-                dataPoints: [dataPoint]
-              }
-            })
-          }
-          break
-        }
-        case "Histogram": {
-          const currentBuckets = {
-            boundaries: [] as Array<number>,
-            counts: [] as Array<number>
-          }
-          let prev = 0
-          for (const [boundary, value] of state.state.buckets) {
-            if (boundary === Number.POSITIVE_INFINITY) break
-            currentBuckets.boundaries.push(boundary)
-            currentBuckets.counts.push(value - prev)
-            prev = value
-          }
-          // Derive overflow from the total count, whether or not boundaries include Infinity.
-          currentBuckets.counts.push(state.state.count - prev)
-
-          let reportCount = state.state.count
-          let reportSum = state.state.sum
-          let reportBucketCounts = currentBuckets.counts
-          let reportExtrema = true
-
-          if (isDelta) {
-            const previousState = previousHistogramState.get(metricKey)
-            if (previousState !== undefined) {
-              reportCount = state.state.count - previousState.count
-              reportSum = state.state.sum - previousState.sum
-              reportBucketCounts = currentBuckets.counts.map((c, i) =>
-                Math.max(0, c - (previousState.bucketCounts[i] ?? 0))
-              )
-              // Cumulative extrema cannot describe a later delta interval.
-              reportExtrema = false
-            }
-            nextHistogramState.set(metricKey, {
-              count: state.state.count,
-              sum: state.state.sum,
-              bucketCounts: currentBuckets.counts.slice()
-            })
-          }
-
-          const dataPoint: IHistogramDataPoint = {
-            attributes,
-            startTimeUnixNano: intervalStartTime,
-            timeUnixNano: nowTime,
-            count: reportCount,
-            ...(reportExtrema ? { min: state.state.min, max: state.state.max } : undefined),
-            sum: reportSum,
-            bucketCounts: reportBucketCounts,
-            explicitBounds: currentBuckets.boundaries
-          }
-
-          if (metricDataByName.has(state.id)) {
-            metricDataByName.get(state.id)!.histogram!.dataPoints.push(dataPoint)
-          } else {
-            addMetricData({
-              name: state.id,
-              description: state.description!,
-              unit,
-              histogram: {
-                aggregationTemporality: aggregationTemporalityEnum,
-                dataPoints: [dataPoint]
-              }
-            })
-          }
-          break
-        }
-        case "Frequency": {
-          const dataPoints: Array<INumberDataPoint> = []
-          const currentOccurrences = new Map<string, number>()
-
-          for (const [freqKey, value] of state.state.occurrences) {
-            currentOccurrences.set(freqKey, value)
-            let reportValue = value
-
-            if (isDelta) {
-              const previousOccurrences = previousFrequencyState.get(metricKey)
-              if (previousOccurrences !== undefined) {
-                const previousValue = previousOccurrences.get(freqKey) ?? 0
-                reportValue = Math.max(0, value - previousValue)
-              }
-            }
-
-            dataPoints.push({
-              attributes: [...attributes, { key: "key", value: { stringValue: freqKey } }],
-              startTimeUnixNano: intervalStartTime,
-              timeUnixNano: nowTime,
-              asInt: reportValue
-            })
-          }
-
-          if (isDelta) {
-            nextFrequencyState.set(metricKey, currentOccurrences)
-          }
-
-          if (metricDataByName.has(state.id)) {
-            metricDataByName.get(state.id)!.sum!.dataPoints.push(...dataPoints)
-          } else {
-            addMetricData({
-              name: state.id,
-              description: state.description!,
-              unit,
-              sum: {
-                aggregationTemporality: aggregationTemporalityEnum,
-                isMonotonic: true,
-                dataPoints
-              }
-            })
-          }
-          break
-        }
-        case "Summary": {
-          // Count and sum are lifetime totals, so summaries are always cumulative
-          const dataPoint: ISummaryDataPoint = {
-            attributes,
-            startTimeUnixNano: startTime,
-            timeUnixNano: nowTime,
-            count: state.state.count,
-            sum: state.state.sum,
-            quantileValues: state.state.quantiles.flatMap(([quantile, value]) =>
-              value === undefined ? [] : [{ quantile, value }]
-            )
-          }
-          if (metricDataByName.has(state.id)) {
-            metricDataByName.get(state.id)!.summary!.dataPoints.push(dataPoint)
-          } else {
-            addMetricData({
-              name: state.id,
-              description: state.description!,
-              unit,
-              summary: { dataPoints: [dataPoint] }
-            })
-          }
-          break
-        }
-      }
-    }
-
+    const nowTime = String(clock.currentTimeNanosUnsafe())
+    // Carry only the series present in this snapshot into the next interval.
+    const delta = previous ? { previous, next: makeDeltaState(nowTime) } : undefined
+    const metricData = convertSnapshot(snapshot, startTime, nowTime, delta)
     const body = serialization.metrics({
       resourceMetrics: [{
         resource,
@@ -377,13 +413,10 @@ export const make: (options: {
         }]
       }]
     })
-    const onSuccess = isDelta
+    const onSuccess = delta
       ? Effect.sync(() => {
         if (currentSnapshotSequence < committedSnapshotSequence) return
-        previousCounterState = nextCounterState
-        previousHistogramState = nextHistogramState
-        previousFrequencyState = nextFrequencyState
-        previousExportTimeNanos = nowNanos
+        previous = delta.next
         committedSnapshotSequence = currentSnapshotSequence
       })
       : Effect.void
@@ -551,8 +584,14 @@ interface PreviousHistogramState {
   readonly bucketCounts: Array<number>
 }
 
-/** Properties of an InstrumentationScope. */
-interface IInstrumentationScope {
+/**
+ * OTLP instrumentation scope metadata for exported metrics.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.2
+ */
+export interface IInstrumentationScope {
   /** InstrumentationScope name */
   name: string
   /** InstrumentationScope version */
@@ -563,8 +602,14 @@ interface IInstrumentationScope {
   droppedAttributesCount?: number
 }
 
-/** Properties of a ResourceMetrics. */
-interface IResourceMetrics {
+/**
+ * Group of OTLP scope metrics associated with a single resource.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.2
+ */
+export interface IResourceMetrics {
   /** ResourceMetrics resource */
   resource: OtlpResource.Resource
   /** ResourceMetrics scopeMetrics */
@@ -572,8 +617,15 @@ interface IResourceMetrics {
   /** ResourceMetrics schemaUrl */
   schemaUrl?: string | undefined
 }
-/** Properties of an IScopeMetrics. */
-interface IScopeMetrics {
+
+/**
+ * Group of OTLP metrics emitted by a single instrumentation scope.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.2
+ */
+export interface IScopeMetrics {
   /** ScopeMetrics scope */
   scope: IInstrumentationScope
   /** ScopeMetrics metrics */
@@ -581,8 +633,15 @@ interface IScopeMetrics {
   /** ScopeMetrics schemaUrl */
   schemaUrl?: string | undefined
 }
-/** Properties of a Metric. */
-interface IMetric {
+
+/**
+ * Single OTLP metric record produced by `OtlpMetrics`.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.2
+ */
+export interface IMetric {
   /** Metric name */
   name: string
   /** Metric description */
@@ -600,13 +659,27 @@ interface IMetric {
   /** Metric summary */
   summary?: ISummary
 }
-/** Properties of a Gauge. */
-interface IGauge {
+
+/**
+ * OTLP gauge metric data.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.2
+ */
+export interface IGauge {
   /** Gauge dataPoints */
   dataPoints: Array<INumberDataPoint>
 }
-/** Properties of a Sum. */
-interface ISum {
+
+/**
+ * OTLP sum metric data.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.2
+ */
+export interface ISum {
   /** Sum dataPoints */
   dataPoints: Array<INumberDataPoint>
   /** Sum aggregationTemporality */
@@ -614,27 +687,55 @@ interface ISum {
   /** Sum isMonotonic */
   isMonotonic: boolean
 }
-/** Properties of a Histogram. */
-interface IHistogram {
+
+/**
+ * OTLP histogram metric data.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.2
+ */
+export interface IHistogram {
   /** Histogram dataPoints */
   dataPoints: Array<IHistogramDataPoint>
   /** Histogram aggregationTemporality */
   aggregationTemporality?: EAggregationTemporality
 }
-/** Properties of an ExponentialHistogram. */
-interface IExponentialHistogram {
+
+/**
+ * OTLP exponential histogram metric data.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.2
+ */
+export interface IExponentialHistogram {
   /** ExponentialHistogram dataPoints */
   dataPoints: Array<IExponentialHistogramDataPoint>
   /** ExponentialHistogram aggregationTemporality */
   aggregationTemporality?: EAggregationTemporality
 }
-/** Properties of a Summary. */
-interface ISummary {
+
+/**
+ * OTLP summary metric data.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.2
+ */
+export interface ISummary {
   /** Summary dataPoints */
   dataPoints: Array<ISummaryDataPoint>
 }
-/** Properties of a NumberDataPoint. */
-interface INumberDataPoint {
+
+/**
+ * OTLP numeric data point for sums and gauges.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.2
+ */
+export interface INumberDataPoint {
   /** NumberDataPoint attributes */
   attributes: Array<KeyValue>
   /** NumberDataPoint startTimeUnixNano */
@@ -650,8 +751,15 @@ interface INumberDataPoint {
   /** NumberDataPoint flags */
   flags?: number
 }
-/** Properties of a HistogramDataPoint. */
-interface IHistogramDataPoint {
+
+/**
+ * OTLP histogram data point.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.2
+ */
+export interface IHistogramDataPoint {
   /** HistogramDataPoint attributes */
   attributes?: Array<KeyValue>
   /** HistogramDataPoint startTimeUnixNano */
@@ -675,8 +783,15 @@ interface IHistogramDataPoint {
   /** HistogramDataPoint max */
   max?: number
 }
-/** Properties of an ExponentialHistogramDataPoint. */
-interface IExponentialHistogramDataPoint {
+
+/**
+ * OTLP exponential histogram data point.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.2
+ */
+export interface IExponentialHistogramDataPoint {
   /** ExponentialHistogramDataPoint attributes */
   attributes?: Array<KeyValue>
   /** ExponentialHistogramDataPoint startTimeUnixNano */
@@ -704,8 +819,15 @@ interface IExponentialHistogramDataPoint {
   /** ExponentialHistogramDataPoint max */
   max?: number
 }
-/** Properties of a SummaryDataPoint. */
-interface ISummaryDataPoint {
+
+/**
+ * OTLP summary data point.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.2
+ */
+export interface ISummaryDataPoint {
   /** SummaryDataPoint attributes */
   attributes?: Array<KeyValue>
   /** SummaryDataPoint startTimeUnixNano */
@@ -721,22 +843,43 @@ interface ISummaryDataPoint {
   /** SummaryDataPoint flags */
   flags?: number
 }
-/** Properties of a ValueAtQuantile. */
-interface IValueAtQuantile {
+
+/**
+ * Quantile value pair inside an {@link ISummaryDataPoint}.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.2
+ */
+export interface IValueAtQuantile {
   /** ValueAtQuantile quantile */
   quantile?: number
   /** ValueAtQuantile value */
   value?: number
 }
-/** Properties of a Buckets. */
-interface IBuckets {
+
+/**
+ * Bucket counts inside an {@link IExponentialHistogramDataPoint}.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.2
+ */
+export interface IBuckets {
   /** Buckets offset */
   offset?: number
   /** Buckets bucketCounts */
   bucketCounts?: Array<number>
 }
-/** Properties of an Exemplar. */
-interface IExemplar {
+
+/**
+ * Exemplar attached to a metric data point.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.2
+ */
+export interface IExemplar {
   /** Exemplar filteredAttributes */
   filteredAttributes?: Array<KeyValue>
   /** Exemplar timeUnixNano */
@@ -750,74 +893,25 @@ interface IExemplar {
   /** Exemplar traceId */
   traceId?: string | Uint8Array
 }
+
 /**
- * AggregationTemporality defines how a metric aggregator reports aggregated
- * values. It describes how those values relate to the time interval over
- * which they are aggregated.
+ * OTLP aggregation temporality enum values.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.2
  */
-const EAggregationTemporality = {
+export const EAggregationTemporality = {
   AGGREGATION_TEMPORALITY_UNSPECIFIED: 0,
-  /** DELTA is an AggregationTemporality for a metric aggregator which reports
-    changes since last report time. Successive metrics contain aggregation of
-    values from continuous and non-overlapping intervals.
-
-    The values for a DELTA metric are based only on the time interval
-    associated with one measurement cycle. There is no dependency on
-    previous measurements like is the case for CUMULATIVE metrics.
-
-    For example, consider a system measuring the number of requests that
-    it receives and reports the sum of these requests every second as a
-    DELTA metric:
-
-    1. The system starts receiving at time=t_0.
-    2. A request is received, the system measures 1 request.
-    3. A request is received, the system measures 1 request.
-    4. A request is received, the system measures 1 request.
-    5. The 1 second collection cycle ends. A metric is exported for the
-        number of requests received over the interval of time t_0 to
-        t_0+1 with a value of 3.
-    6. A request is received, the system measures 1 request.
-    7. A request is received, the system measures 1 request.
-    8. The 1 second collection cycle ends. A metric is exported for the
-        number of requests received over the interval of time t_0+1 to
-        t_0+2 with a value of 2. */
   AGGREGATION_TEMPORALITY_DELTA: 1,
-  /** CUMULATIVE is an AggregationTemporality for a metric aggregator which
-    reports changes since a fixed start time. This means that current values
-    of a CUMULATIVE metric depend on all previous measurements since the
-    start time. Because of this, the sender is required to retain this state
-    in some form. If this state is lost or invalidated, the CUMULATIVE metric
-    values MUST be reset and a new fixed start time following the last
-    reported measurement time sent MUST be used.
-
-    For example, consider a system measuring the number of requests that
-    it receives and reports the sum of these requests every second as a
-    CUMULATIVE metric:
-
-    1. The system starts receiving at time=t_0.
-    2. A request is received, the system measures 1 request.
-    3. A request is received, the system measures 1 request.
-    4. A request is received, the system measures 1 request.
-    5. The 1 second collection cycle ends. A metric is exported for the
-        number of requests received over the interval of time t_0 to
-        t_0+1 with a value of 3.
-    6. A request is received, the system measures 1 request.
-    7. A request is received, the system measures 1 request.
-    8. The 1 second collection cycle ends. A metric is exported for the
-        number of requests received over the interval of time t_0 to
-        t_0+2 with a value of 5.
-    9. The system experiences a fault and loses state.
-    10. The system recovers and resumes receiving at time=t_1.
-    11. A request is received, the system measures 1 request.
-    12. The 1 second collection cycle ends. A metric is exported for the
-        number of requests received over the interval of time t_1 to
-        t_0+1 with a value of 1.
-
-    Note: Even though, when reporting changes since last report time, using
-    CUMULATIVE is valid, it is not recommended. This may cause problems for
-    systems that do not use start_time to determine when the aggregation
-    value was reset (e.g. Prometheus). */
   AGGREGATION_TEMPORALITY_CUMULATIVE: 2
 } as const
 
-type EAggregationTemporality = typeof EAggregationTemporality[keyof typeof EAggregationTemporality]
+/**
+ * Union of OTLP aggregation temporality enum values.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.2
+ */
+export type EAggregationTemporality = typeof EAggregationTemporality[keyof typeof EAggregationTemporality]

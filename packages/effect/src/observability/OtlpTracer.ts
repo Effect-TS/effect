@@ -24,7 +24,7 @@ import type * as HttpClient from "../http/HttpClient.ts"
 import * as Layer from "../Layer.ts"
 import * as Option from "../Option.ts"
 import * as Schema from "../Schema.ts"
-import type * as Scope from "../Scope.ts"
+import type * as EffectScope from "../Scope.ts"
 import * as Tracer from "../Tracer.ts"
 import type { Concurrency, ExtractTag } from "../Types.ts"
 import * as Version from "../Version.ts"
@@ -34,6 +34,78 @@ import type { KeyValue, Resource } from "./OtlpResource.ts"
 import { entriesToAttributes } from "./OtlpResource.ts"
 import * as OtlpResource from "./OtlpResource.ts"
 import { OtlpSerialization } from "./OtlpSerialization.ts"
+
+/**
+ * Creates a `Tracer` that converts each ended sampled span into an
+ * {@link OtlpSpan} and passes it to `onSpan`.
+ *
+ * **When to use**
+ *
+ * Use when you want OTLP span data in memory without the HTTP batch exporter,
+ * such as in tests or custom transports.
+ *
+ * **Details**
+ *
+ * Uses the `startTime`, `endTime`, and event timestamps supplied to the tracer
+ * and its spans, so a caller wrapping this tracer can substitute another clock.
+ *
+ * @stability unstable
+ * @category constructors
+ * @since 4.2.2
+ */
+export const makeTracer = (options: {
+  readonly onSpan: (span: OtlpSpan) => void
+  readonly context?: (<X>(primitive: Tracer.EffectPrimitive<X>, span: Tracer.AnySpan) => X) | undefined
+  /**
+   * Keeps the share of traces given by `ratio`, from 0 to 1, decided from the
+   * trace ID. With `parentBased`, the default, a span with a parent follows
+   * the parent's sampled flag, even when created with `sampled: true`, and
+   * only root spans use `ratio`.
+   *
+   * The sampler only drops spans. A span Effect leaves unsampled, such as one
+   * below `MinimumTraceLevel`, is never exported. Without a sampler, every
+   * span Effect marks as sampled is exported.
+   */
+  readonly sampler?: {
+    readonly ratio: number
+    readonly parentBased?: boolean | undefined
+  } | undefined
+}): Tracer.Tracer => {
+  function exportFn(span: SpanImpl) {
+    if (!span.sampled) return
+    options.onSpan(makeOtlpSpan(span))
+  }
+
+  const sampler = options.sampler
+  const parentBased = sampler?.parentBased ?? true
+  const isSampled = sampler === undefined ? undefined : (span: SpanImpl): boolean => {
+    if (parentBased && Option.isSome(span.parent)) {
+      return span.parent.value.sampled
+    }
+    if (sampler.ratio >= 1) return true
+    if (sampler.ratio <= 0) return false
+    // Like the OpenTelemetry probability sampler, a trace is kept when the last
+    // 56 bits of its ID reach `(1 - ratio) * 2^56`, so every span of a trace
+    // gets the same decision. Only the top 52 of those bits are compared, which
+    // a double holds exactly. A trace ID without hex digits there is kept.
+    const randomness = Number(`0x${span.traceId.slice(-14, -1)}`)
+    return Number.isNaN(randomness) || randomness >= (1 - sampler.ratio) * 2 ** 52
+  }
+
+  return Tracer.make({
+    span(spanOptions) {
+      return new SpanImpl(spanOptions, exportFn, isSampled)
+    },
+    context: options.context ?
+      function(primitive, fiber) {
+        if (fiber.cache.span === undefined) {
+          return primitive["~effect/Effect/evaluate"](fiber)
+        }
+        return options.context!(primitive, fiber.cache.span)
+      } :
+      undefined
+  })
+}
 
 /**
  * Creates a `Tracer` that exports ended sampled spans to an OTLP traces endpoint.
@@ -88,7 +160,7 @@ export const make: (
 ) => Effect.Effect<
   Tracer.Tracer,
   never,
-  Exporter.Flusher | OtlpSerialization | HttpClient.HttpClient | Scope.Scope
+  Exporter.Flusher | OtlpSerialization | HttpClient.HttpClient | EffectScope.Scope
 > = Effect.fnUntraced(function*(options) {
   const otelResource = yield* OtlpResource.fromConfig(options.resource)
   const serialization = yield* OtlpSerialization
@@ -122,39 +194,10 @@ export const make: (
     shutdownTimeout: options.shutdownTimeout ?? Duration.seconds(3)
   })
 
-  function exportFn(span: SpanImpl) {
-    if (!span.sampled) return
-    exporter.push(makeOtlpSpan(span))
-  }
-
-  const sampler = options.sampler
-  const parentBased = sampler?.parentBased ?? true
-  const isSampled = sampler === undefined ? undefined : (span: SpanImpl): boolean => {
-    if (parentBased && Option.isSome(span.parent)) {
-      return span.parent.value.sampled
-    }
-    if (sampler.ratio >= 1) return true
-    if (sampler.ratio <= 0) return false
-    // Like the OpenTelemetry probability sampler, a trace is kept when the last
-    // 56 bits of its ID reach `(1 - ratio) * 2^56`, so every span of a trace
-    // gets the same decision. Only the top 52 of those bits are compared, which
-    // a double holds exactly. A trace ID without hex digits there is kept.
-    const randomness = Number(`0x${span.traceId.slice(-14, -1)}`)
-    return Number.isNaN(randomness) || randomness >= (1 - sampler.ratio) * 2 ** 52
-  }
-
-  return Tracer.make({
-    span(options) {
-      return new SpanImpl(options, exportFn, isSampled)
-    },
-    context: options.context ?
-      function(primitive, fiber) {
-        if (fiber.cache.span === undefined) {
-          return primitive["~effect/Effect/evaluate"](fiber)
-        }
-        return options.context!(primitive, fiber.cache.span)
-      } :
-      undefined
+  return makeTracer({
+    onSpan: (span) => exporter.push(span),
+    sampler: options.sampler,
+    context: options.context
   })
 })
 
@@ -541,12 +584,26 @@ export interface ScopeSpan {
   readonly schemaUrl?: string | undefined
 }
 
-interface Scope {
+/**
+ * OTLP instrumentation scope metadata for exported spans.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.2
+ */
+export interface Scope {
   readonly name: string
   readonly version?: string
 }
 
-interface OtlpSpan {
+/**
+ * Single OTLP span record produced by `OtlpTracer`.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.2
+ */
+export interface OtlpSpan {
   readonly traceId: string
   readonly spanId: string
   readonly parentSpanId: string | undefined
@@ -563,32 +620,67 @@ interface OtlpSpan {
   readonly droppedLinksCount: number
 }
 
-interface Event {
+/**
+ * OTLP span event attached to an {@link OtlpSpan}.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.2
+ */
+export interface Event {
   readonly attributes: Array<KeyValue>
   readonly name: string
   readonly timeUnixNano: string
   readonly droppedAttributesCount: number
 }
 
-interface Link {
+/**
+ * OTLP span link pointing from one span to another.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.2
+ */
+export interface Link {
   readonly attributes: Array<KeyValue>
   readonly spanId: string
   readonly traceId: string
   readonly droppedAttributesCount: number
 }
 
-interface Status {
+/**
+ * OTLP span completion status.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.2
+ */
+export interface Status {
   readonly code: StatusCode
   message?: string
 }
 
-const StatusCode = {
+/**
+ * OTLP span status codes.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.2
+ */
+export const StatusCode = {
   Unset: 0,
   Ok: 1,
   Error: 2
 } as const
 
-type StatusCode = typeof StatusCode[keyof typeof StatusCode]
+/**
+ * Union of OTLP span status codes.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.2
+ */
+export type StatusCode = typeof StatusCode[keyof typeof StatusCode]
 
 const SpanKind = {
   unspecified: 0,

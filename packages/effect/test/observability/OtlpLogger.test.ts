@@ -188,4 +188,38 @@ describe("OtlpLogger", () => {
       )
     }).pipe(Effect.provide(makeTestLayer(httpClient)))
   })
+
+  describe("makeLogger", () => {
+    it.effect("captures OTLP log records in memory with span correlation and custom clock", () => {
+      const records: Array<OtlpLogger.ILogRecord> = []
+      const fixedClock = {
+        ...Clock.Clock.defaultValue(),
+        currentTimeNanosUnsafe: () => 9_000_000_000n
+      }
+      const logger = OtlpLogger.makeLogger({
+        clock: fixedClock,
+        onRecord: (record) => {
+          records.push(record)
+        }
+      })
+      const parent = Tracer.externalSpan({ traceId: "463ac35c9f6413ad", spanId: "0020000000000001" })
+      return Effect.gen(function*() {
+        yield* TestClock.adjust("5 millis")
+        yield* Effect.logWarning("disk full").pipe(
+          Effect.annotateLogs({ host: "node-1" }),
+          Effect.withParentSpan(parent)
+        )
+        assert.lengthOf(records, 1)
+        const [record] = records
+        assert.strictEqual(record.severityText, "Warn")
+        assert.strictEqual(record.severityNumber, OtlpLogger.ESeverityNumber.SEVERITY_NUMBER_WARN)
+        assert.deepStrictEqual(record.body, { stringValue: "disk full" })
+        assert.strictEqual(record.timeUnixNano, "5000000")
+        assert.strictEqual(record.observedTimeUnixNano, "9000000000")
+        assert.strictEqual(record.traceId, "0000000000000000463ac35c9f6413ad")
+        assert.strictEqual(record.spanId, "0020000000000001")
+        assert.isTrue(record.attributes.some((kv) => kv.key === "host" && kv.value.stringValue === "node-1"))
+      }).pipe(Effect.provide(Logger.layer([logger], { mergeWithExisting: false })))
+    })
+  })
 })

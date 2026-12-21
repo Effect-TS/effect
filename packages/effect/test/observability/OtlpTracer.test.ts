@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Cause, ConfigProvider, Effect, Exit, Layer, Tracer } from "effect"
+import { Cause, ConfigProvider, Context, Effect, Exit, Layer, Option, Tracer } from "effect"
 import { HttpClient, HttpClientResponse } from "effect/http"
 import type { HttpClientError } from "effect/http"
 import { OtlpExporter, OtlpSerialization, OtlpTracer } from "effect/observability"
@@ -187,5 +187,69 @@ describe("OtlpTracer", () => {
           assert.include(Cause.pretty(exit.cause), `at ["${variable}"]`)
         }
       }))
+  })
+
+  describe("makeTracer", () => {
+    it.effect("captures ended spans in memory without an HTTP exporter", () => {
+      const spans: Array<OtlpTracer.OtlpSpan> = []
+      const tracer = OtlpTracer.makeTracer({
+        onSpan: (span) => {
+          spans.push(span)
+        }
+      })
+      return Effect.gen(function*() {
+        yield* Effect.void.pipe(
+          Effect.withSpan("child", { attributes: { count: 2 } }),
+          Effect.withSpan("root")
+        )
+        assert.lengthOf(spans, 2)
+        const [child, root] = spans
+        assert.strictEqual(child.name, "child")
+        assert.strictEqual(child.parentSpanId, root.spanId)
+        assert.strictEqual(child.traceId, root.traceId)
+        assert.strictEqual(root.name, "root")
+        assert.isUndefined(root.parentSpanId)
+        assert.isTrue(child.attributes.some((kv) => kv.key === "count" && kv.value.intValue === 2))
+      }).pipe(Effect.provideService(Tracer.Tracer, tracer))
+    })
+
+    it("preserves caller-supplied span and event timestamps", () => {
+      const spans: Array<OtlpTracer.OtlpSpan> = []
+      const tracer = OtlpTracer.makeTracer({
+        onSpan: (span) => {
+          spans.push(span)
+        }
+      })
+      const span = tracer.span({
+        name: "timed",
+        parent: Option.none(),
+        annotations: Context.empty(),
+        links: [],
+        startTime: 1000n,
+        kind: "internal",
+        root: true,
+        sampled: true
+      })
+      span.event("tick", 1500n)
+      span.end(2500n, Exit.void)
+      assert.lengthOf(spans, 1)
+      assert.strictEqual(spans[0].startTimeUnixNano, "1000")
+      assert.strictEqual(spans[0].events[0].timeUnixNano, "1500")
+      assert.strictEqual(spans[0].endTimeUnixNano, "2500")
+    })
+
+    it.effect("drops unsampled spans when configured with sampler", () => {
+      const spans: Array<OtlpTracer.OtlpSpan> = []
+      const tracer = OtlpTracer.makeTracer({
+        onSpan: (span) => {
+          spans.push(span)
+        },
+        sampler: { ratio: 0, parentBased: false }
+      })
+      return Effect.gen(function*() {
+        yield* Effect.void.pipe(Effect.withSpan("dropped"))
+        assert.lengthOf(spans, 0)
+      }).pipe(Effect.provideService(Tracer.Tracer, tracer))
+    })
   })
 })
