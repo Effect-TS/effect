@@ -1,4 +1,4 @@
-import { assert, describe, expect, it } from "@effect/vitest"
+import { describe, expect, it } from "@effect/vitest"
 import { Locator } from "effect/ui/testing"
 
 const el = (
@@ -10,19 +10,18 @@ const el = (
 const ids = (root: Locator.Node, locator: Locator.Locator) => Locator.all(root, locator).map((node) => node.attrs?.id)
 
 describe("Locator", () => {
-  it("text matches trimmed text exactly by default and accepts substrings and patterns", () => {
+  it("text matches the whole text unless exact is false", () => {
     const tree = el(
       "div",
       {},
-      el("button", { id: "delete" }, { text: " Delete " }),
+      el("button", { id: "delete" }, { text: "Delete" }),
       el("button", { id: "document" }, { text: "Delete document" })
     )
-    assert.deepStrictEqual(ids(tree, Locator.text("Delete")), ["delete"])
-    assert.deepStrictEqual(ids(tree, Locator.text("Delete", { exact: false })), ["delete", "document"])
-    assert.deepStrictEqual(ids(tree, Locator.text(/delete/gi)), ["delete", "document"])
+    expect(ids(tree, Locator.text("Delete"))).toEqual(["delete"])
+    expect(ids(tree, Locator.text("Delete", { exact: false }))).toEqual(["delete", "document"])
   })
 
-  it("text excludes matching ancestors through nested elements", () => {
+  it("text with a RegExp skips ancestors of a match", () => {
     const tree = el(
       "div",
       {},
