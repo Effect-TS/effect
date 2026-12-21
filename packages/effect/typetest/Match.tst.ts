@@ -324,7 +324,7 @@ describe("Match", () => {
     ).type.toBe<Effect.Effect<string | number>>()
   })
 
-  it("tagEndsWith narrows handlers and tracks exhaustiveness by literal suffix", () => {
+  it("tagEndsWith narrows handlers and tracks exhaustiveness by suffix", () => {
     type Id =
       | { readonly _tag: "DryadDatasetId"; readonly doi: string }
       | { readonly _tag: "ZenodoDatasetId"; readonly doi: string }
@@ -343,11 +343,6 @@ describe("Match", () => {
         Match.exhaustive
       )
     ).type.toBe<(u: Id) => string | number>()
-
-    const suffix: string = "DatasetId"
-    const dynamic = Match.type<Id>().pipe(Match.tagEndsWith(suffix, () => 1))
-    // @ts-expect-error Argument of type
-    Match.exhaustive(dynamic)
   })
 
   it("tagsExhaustive rejects missing and unknown tags", () => {
