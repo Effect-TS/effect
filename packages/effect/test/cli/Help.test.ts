@@ -1,6 +1,6 @@
 import { assert, describe, expect, it, vi } from "@effect/vitest"
 import { Config, Context, Effect, FileSystem, Layer, Option, Path, Redacted, Schema } from "effect"
-import { Argument, CliOutput, Command, Flag, GlobalFlag } from "effect/cli"
+import { Argument, CliError, CliOutput, Command, Flag, GlobalFlag } from "effect/cli"
 import { toImpl } from "effect/cli/internal/command"
 import { TestConsole, TestTerminal } from "effect/testing"
 import * as Cli from "./fixtures/ComprehensiveCli.ts"
@@ -267,6 +267,37 @@ describe("Command help output", () => {
       shadowedHelp.flags.map((flag) => [flag.name, flag.defaultValue]),
       [["primary", undefined], ["secondary", undefined], ["tertiary", undefined]]
     )
+
+    // An earlier branch that may fail on absence still reaches later defaults.
+    const reachable = Command.make("app", {
+      effectful: Flag.Int("effectful").pipe(
+        Flag.withDefault(Effect.fail(new CliError.MissingOption({ option: "effectful" }))),
+        Flag.orElse(() => Flag.Int("after-effectful").pipe(Flag.withDefault(42)))
+      ),
+      filtered: Flag.Int("filtered").pipe(
+        Flag.withDefault(1),
+        Flag.filter((n) => n > 5, () => "must be greater than 5"),
+        Flag.orElse(() => Flag.Int("after-filtered").pipe(Flag.withDefault(42)))
+      )
+    })
+    assert.deepStrictEqual(
+      toImpl(reachable).buildHelpDoc(["app"]).flags.map((flag) => [flag.name, flag.defaultValue]),
+      [["effectful", undefined], ["after-effectful", 42], ["filtered", 1], ["after-filtered", 42]]
+    )
+  })
+
+  it("visits each alternative once", () => {
+    let calls = 0
+    let flag: Flag.Flag<string> = Flag.String("flag-0")
+    for (let i = 1; i <= 50; i++) {
+      const name = `flag-${i}`
+      flag = flag.pipe(Flag.orElse(() => {
+        calls++
+        return Flag.String(name)
+      }))
+    }
+    toImpl(Command.make("app", { flag })).buildHelpDoc(["app"])
+    assert.strictEqual(calls, 50)
   })
 
   it("renders only safe scalar defaults", () => {
