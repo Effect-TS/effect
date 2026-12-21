@@ -77,10 +77,10 @@ const GlobProto = {
  * `!` negation are not interpreted, but ordinary wildcards still apply within
  * them (for example, `?(a)` matches `x(a)`). Malformed syntax, such as an
  * unclosed `[`, matches literally. Numeric ranges may count down, as in
- * `{3..1}`, but only between non-negative integers without leading zeros;
- * forms such as `{-1..1}`, `{01..03}`, `{1..9..2}` and `{a..c}` stay
- * literal. Braces also stay literal if expansion would exceed 10,000
- * alternatives.
+ * `{3..1}`, but only between non-negative safe integers without leading
+ * zeros; forms such as `{-1..1}`, `{01..03}`, `{1..9..2}` and `{a..c}`
+ * stay literal. Braces also stay literal if expansion would exceed 10,000
+ * alternatives or nest more than 64 groups deep.
  *
  * **Example** (Matching source files)
  *

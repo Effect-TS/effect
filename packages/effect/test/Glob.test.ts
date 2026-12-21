@@ -93,6 +93,16 @@ describe("Glob", () => {
       const nested = "{a,".repeat(100) + "b" + "}".repeat(100)
       assertTrue(Glob.match(Glob.make(nested), nested))
     })
+
+    it("matches braces literally when they nest more than 64 groups deep", () => {
+      const wrap = (depth: number, body: string) => "{a,".repeat(depth) + body + "}".repeat(depth)
+      for (const body of ["{1,2,3}", "{1..3}"]) {
+        assertTrue(Glob.match(Glob.make(wrap(63, body)), "2"))
+        const pattern = wrap(64, body)
+        assertFalse(Glob.match(Glob.make(pattern), "2"))
+        assertTrue(Glob.match(Glob.make(pattern), pattern))
+      }
+    })
   })
 
   it("escape makes special characters literal", () => {

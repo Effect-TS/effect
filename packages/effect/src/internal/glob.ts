@@ -437,9 +437,6 @@ const parseBraceSequence = (
   groups: Map<number, BraceGroup>,
   depth: number
 ): BraceSequence | undefined => {
-  if (depth > maxBraceDepth) {
-    return undefined
-  }
   const parts: Array<BraceSequence[number]> = []
   let text = ""
   for (let i = start; i < end; i++) {
@@ -454,6 +451,9 @@ const parseBraceSequence = (
     if (text !== "") {
       parts.push(text)
       text = ""
+    }
+    if (depth === maxBraceDepth) {
+      return undefined
     }
     if ("from" in group.body) {
       parts.push(group.body)
