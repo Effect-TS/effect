@@ -1,18 +1,18 @@
 {
   "kit-index": {
-    "maxInstantiationsDelta": 3627897,
-    "maxTypesDelta": 528764
+    "maxInstantiationsDelta": 3627900,
+    "maxTypesDelta": 528767
   },
   "context-menu": {
-    "maxInstantiationsDelta": 4161732,
-    "maxTypesDelta": 710088
+    "maxInstantiationsDelta": 4161737,
+    "maxTypesDelta": 710093
   },
   "nested-view": {
-    "maxInstantiationsDelta": 802468,
-    "maxTypesDelta": 314135
+    "maxInstantiationsDelta": 802470,
+    "maxTypesDelta": 314137
   },
   "nested-view-count-10": {
-    "maxInstantiationsDelta": 1114570,
-    "maxTypesDelta": 354563
+    "maxInstantiationsDelta": 1114581,
+    "maxTypesDelta": 354574
   }
 }

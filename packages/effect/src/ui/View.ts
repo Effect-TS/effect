@@ -1,5 +1,3 @@
-/* oxlint-disable typescript/no-unsafe-declaration-merging */
-
 /**
  * Views are values: a tree of element, text and child nodes that a component's
  * `view` returns and a host renders.
@@ -1376,6 +1374,7 @@ const escapeId = (value: string): string =>
  * @category models
  * @since 4.2.2
  */
+// oxlint-disable-next-line typescript/no-unsafe-declaration-merging
 export interface ElementBuilder<
   out Msg,
   out R = never,
@@ -1404,6 +1403,7 @@ export interface ElementBuilder<
  * @category models
  * @since 4.2.0
  */
+// oxlint-disable-next-line typescript/no-unsafe-declaration-merging
 export class ElementBuilder<
   out Msg,
   out R = never,
