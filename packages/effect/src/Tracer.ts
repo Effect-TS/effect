@@ -557,7 +557,7 @@ declare global {
  *
  * Use to type properties keyed by `Tracer.ignoreError` on custom error values.
  *
- * @stability stable
+ * @stability unstable
  * @category annotations
  * @since 4.3.0
  */
@@ -612,7 +612,7 @@ export type ignoreError = "~effect/Tracer/ignoreError"
  *
  * @see {@link withoutIgnoredErrors} for removing marked failures from a `Cause`
  *
- * @stability stable
+ * @stability unstable
  * @category annotations
  * @since 4.3.0
  */
@@ -649,7 +649,7 @@ export const ignoreError: ignoreError = "~effect/Tracer/ignoreError"
  *
  * @see {@link ignoreError} for the marker removed by this function
  *
- * @stability stable
+ * @stability unstable
  * @category tracing
  * @since 4.3.0
  */
