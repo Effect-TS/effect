@@ -10,7 +10,14 @@ import { collectGarbage } from "./utils/gc.ts"
 interface ContextInternals {
   readonly _flat: unknown
   readonly base: unknown
+  readonly cacheRoot: unknown
 }
+
+// Fibers share one cache per cache root
+const hasSameCache = <Services, Services2>(
+  self: Context.Context<Services>,
+  that: Context.Context<Services2>
+): boolean => (self as any as ContextInternals).cacheRoot === (that as any as ContextInternals).cacheRoot
 
 describe("Context", () => {
   const A = Context.Service<number>("ContextTest/A")
@@ -61,9 +68,9 @@ describe("Context", () => {
     })
 
     const source = Context.make(A, 1)
-    assertTrue(Context.hasSameCache(source, Context.add(source, B, 1)))
-    assertTrue(Context.hasSameCache(source, Context.add(source, Ref, 1)))
-    assertFalse(Context.hasSameCache(source, Context.add(source, CachedRef, 1)))
+    assertTrue(hasSameCache(source, Context.add(source, B, 1)))
+    assertTrue(hasSameCache(source, Context.add(source, Ref, 1)))
+    assertFalse(hasSameCache(source, Context.add(source, CachedRef, 1)))
     const context = source.pipe(
       Context.add(Cached, 2),
       Context.add(CachedClass, 3)
@@ -157,7 +164,7 @@ describe("Context", () => {
       strictEqual(Context.getUnsafe(context, keys[i]), i)
     }
     // Rebasing on ordinary keys must not invalidate fiber caches
-    assertTrue(Context.hasSameCache(Context.empty(), context))
+    assertTrue(hasSameCache(Context.empty(), context))
   })
 
   it("rebases a shadowing overlay chain from a cold or warm parent", () => {
@@ -231,13 +238,13 @@ describe("Context", () => {
     const replaced = Context.merge(Context.add(left, B, 2), Context.make(B, 3))
     strictEqual((replaced as unknown as ContextInternals).base, base)
     deepStrictEqual([...replaced.mapUnsafe], [[A.key, 1], [B.key, 3]])
-    assertTrue(Context.hasSameCache(left, replaced))
-    assertFalse(Context.hasSameCache(left, Context.merge(left, Context.make(Cached, 1))))
+    assertTrue(hasSameCache(left, replaced))
+    assertFalse(hasSameCache(left, Context.merge(left, Context.make(Cached, 1))))
     const shallow = Context.makeUnsafe<never>(base, { maxDepth: 1 })
     const overflow = Context.merge(shallow, Context.make(B, 2).pipe(Context.add(Cached, 1)))
-    assertFalse(Context.hasSameCache(shallow, overflow))
+    assertFalse(hasSameCache(shallow, overflow))
     const baseHit = Context.merge(left, Context.make(A, 2).pipe(Context.add(Cached, 1)))
-    assertFalse(Context.hasSameCache(left, baseHit))
+    assertFalse(hasSameCache(left, baseHit))
   })
 
   it("merges a context derived from the left-hand side without copying", () => {
@@ -415,8 +422,8 @@ describe("Context", () => {
     strictEqual(impl._flat, undefined)
     deepStrictEqual([...picked.mapUnsafe], [[C.key, 3]])
     deepStrictEqual([...empty.mapUnsafe], [])
-    assertFalse(Context.hasSameCache(source, picked))
-    assertFalse(Context.hasSameCache(source, empty))
+    assertFalse(hasSameCache(source, picked))
+    assertFalse(hasSameCache(source, empty))
     deepStrictEqual([...source.mapUnsafe], [[A.key, 1], [B.key, 2], [C.key, 3]])
     deepStrictEqual([...Context.pick(C, A)(source).mapUnsafe], [[A.key, 1], [C.key, 3]])
     deepStrictEqual([...Context.omit(B)(source).mapUnsafe], [[A.key, 1], [C.key, 3]])
