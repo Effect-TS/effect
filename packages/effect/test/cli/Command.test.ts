@@ -2247,8 +2247,423 @@ describe("Command", () => {
         const runCmd = Command.runWith(cmd, { version: "1.0.0" })
 
         yield* runCmd(["-avp", "cowsay"])
+        yield* runCmd(["-avp", "- check PR #123"])
 
-        assert.deepStrictEqual(captured, [{ all: true, verbose: true, pkg: "cowsay" }])
+        assert.deepStrictEqual(captured, [
+          { all: true, verbose: true, pkg: "cowsay" },
+          { all: true, verbose: true, pkg: "- check PR #123" }
+        ])
+      }).pipe(Effect.provide(TestLayer)))
+
+    it.effect("should parse leading-dash text values for non-boolean options without triggering help", () =>
+      Effect.gen(function*() {
+        const captured: Array<{ notes: string }> = []
+        const save = Command.make("save", {
+          notes: Flag.String("notes").pipe(Flag.withAlias("m"))
+        }, (config) =>
+          Effect.sync(() => {
+            captured.push(config)
+          }))
+        const root = Command.make("tool").pipe(Command.withSubcommands([save]))
+        const runCmd = Command.runWith(root, { version: "1.0.0" })
+
+        yield* runCmd(["save", "--notes", "- check PR #123"])
+        yield* runCmd(["save", "-m", "- add note about -h flag"])
+        yield* runCmd(["save", "--notes", "- hello world"])
+        yield* runCmd(["save", "--notes", "-- hello world"])
+        yield* runCmd(["save", "--notes", "---"])
+        yield* runCmd(["save", "--notes", "-foo-bar"])
+        yield* runCmd(["save", "--notes=--help"])
+        yield* runCmd(["save", "--notes=-hello"])
+        yield* runCmd(["save", "-m=-h"])
+
+        assert.deepStrictEqual(captured, [
+          { notes: "- check PR #123" },
+          { notes: "- add note about -h flag" },
+          { notes: "- hello world" },
+          { notes: "-- hello world" },
+          { notes: "---" },
+          { notes: "-foo-bar" },
+          { notes: "--help" },
+          { notes: "-hello" },
+          { notes: "-h" }
+        ])
+        assert.isEmpty(yield* TestConsole.logLines)
+      }).pipe(Effect.provide(TestLayer)))
+
+    it.effect("should parse leading-dash text as positional arguments", () =>
+      Effect.gen(function*() {
+        const captured: Array<string> = []
+        const cmd = Command.make("note", {
+          text: Argument.String("text")
+        }, ({ text }) => Effect.sync(() => captured.push(text)))
+
+        yield* Command.runWith(cmd, { version: "1.0.0" })(["- check PR #123"])
+
+        assert.deepStrictEqual(captured, ["- check PR #123"])
+      }).pipe(Effect.provide(TestLayer)))
+
+    it.effect("should not trigger global help or version from invalid short-option clusters", () =>
+      Effect.gen(function*() {
+        let invoked = false
+        const cmd = Command.make("tool", {
+          notes: Flag.String("notes").pipe(Flag.withAlias("m"), Flag.optional),
+          verbose: Flag.Boolean("verbose").pipe(Flag.withDefault(false))
+        }, () =>
+          Effect.sync(() => {
+            invoked = true
+          }))
+        const runCmd = Command.runWith(cmd, { version: "1.0.0" })
+
+        const missingAndCluster = yield* Effect.flip(runCmd(["--notes", "-hello"]))
+        assert.instanceOf(missingAndCluster, CliError.ShowHelp)
+        assert.isTrue(missingAndCluster.errors.some((e) => e._tag === "InvalidValue" && e.option === "notes"))
+        assert.isTrue(missingAndCluster.errors.some((e) => e._tag === "UnrecognizedOption" && e.option === "-hello"))
+
+        const checkCluster = yield* Effect.flip(runCmd(["-check"]))
+        assert.instanceOf(checkCluster, CliError.ShowHelp)
+        assert.deepStrictEqual(
+          checkCluster.errors.map((e) => e._tag === "UnrecognizedOption" ? e.option : e._tag),
+          ["-check"]
+        )
+
+        const singleDashLongTypo = yield* Effect.flip(runCmd(["-verbose"]))
+        assert.instanceOf(singleDashLongTypo, CliError.ShowHelp)
+        assert.strictEqual(singleDashLongTypo.errors.length, 1)
+        assert.instanceOf(singleDashLongTypo.errors[0], CliError.UnrecognizedOption)
+        assert.strictEqual(singleDashLongTypo.errors[0].option, "-verbose")
+        assert.include(singleDashLongTypo.errors[0].suggestions, "--verbose")
+
+        const unknownWithHelp = yield* Effect.flip(runCmd(["-xh"]))
+        assert.instanceOf(unknownWithHelp, CliError.ShowHelp)
+        assert.deepStrictEqual(
+          unknownWithHelp.errors.map((e) => e._tag === "UnrecognizedOption" ? e.option : e._tag),
+          ["-xh"]
+        )
+
+        const valueFlagBeforeHelpInCluster = yield* Effect.flip(runCmd(["-mh"]))
+        assert.instanceOf(valueFlagBeforeHelpInCluster, CliError.ShowHelp)
+        assert.deepStrictEqual(
+          valueFlagBeforeHelpInCluster.errors.map((e) => e._tag === "UnrecognizedOption" ? e.option : e._tag),
+          ["-mh"]
+        )
+
+        // Trailing value-requiring local flag with no value after global -h or -v
+        for (const args of [["--notes", "-hm"], ["-m", "-hm"], ["-hm"], ["--notes", "-vm"], ["-m", "-vm"], ["-vm"]]) {
+          const error = yield* Effect.flip(runCmd(args))
+          assert.instanceOf(error, CliError.ShowHelp)
+          assert.isTrue(
+            error.errors.some((e) => e._tag === "UnrecognizedOption" && (e.option === "-hm" || e.option === "-vm"))
+          )
+        }
+
+        // Valid clusters where the trailing value-requiring local flag receives a value still trigger help
+        for (const args of [["-hm", "hello"], ["-hm=hello"], ["-h", "-m"]]) {
+          const before = (yield* TestConsole.logLines).length
+          yield* runCmd(args)
+          const added = (yield* TestConsole.logLines).slice(before).join("\n")
+          assert.include(added, "USAGE")
+        }
+
+        // Global-trailing value-requiring flag in a cluster still reports InvalidValue
+        const Output = GlobalFlag.Setting("output")({
+          flag: Flag.String("output").pipe(Flag.withAlias("o"), Flag.optional)
+        })
+        const withGlobalOutput = cmd.pipe(Command.withGlobalFlags([Output]))
+        const globalTrailingMissing = yield* Effect.flip(
+          Command.runWith(withGlobalOutput, { version: "1.0.0" })(["-ho"])
+        )
+        assert.instanceOf(globalTrailingMissing, CliError.ShowHelp)
+        assert.isTrue(
+          globalTrailingMissing.errors.some((e) => e._tag === "InvalidValue" && e.option === "output")
+        )
+
+        assert.isFalse(invoked)
+      }).pipe(Effect.provide(TestLayer)))
+
+    it.effect("should reject invalid clusters as a single unrecognized option even when some characters match known flags", () =>
+      Effect.gen(function*() {
+        let invoked = false
+        const cmd = Command.make("tool", {
+          notes: Flag.String("notes").pipe(Flag.withAlias("m"), Flag.optional),
+          verbose: Flag.Boolean("verbose").pipe(Flag.withAlias("v"), Flag.withDefault(false)),
+          output: Flag.String("output").pipe(Flag.withAlias("o"), Flag.optional),
+          target: Argument.String("target").pipe(Argument.optional)
+        }, () =>
+          Effect.sync(() => {
+            invoked = true
+          }))
+        const runCmd = Command.runWith(cmd, { version: "1.0.0" })
+
+        const singleDashVerbose = yield* Effect.flip(runCmd(["-verbose"]))
+        assert.instanceOf(singleDashVerbose, CliError.ShowHelp)
+        assert.strictEqual(singleDashVerbose.errors.length, 1)
+        assert.instanceOf(singleDashVerbose.errors[0], CliError.UnrecognizedOption)
+        assert.strictEqual(singleDashVerbose.errors[0].option, "-verbose")
+        assert.include(singleDashVerbose.errors[0].suggestions, "--verbose")
+
+        const singleDashOutput = yield* Effect.flip(runCmd(["-output", "out.txt"]))
+        assert.instanceOf(singleDashOutput, CliError.ShowHelp)
+        assert.strictEqual(singleDashOutput.errors.length, 1)
+        assert.instanceOf(singleDashOutput.errors[0], CliError.UnrecognizedOption)
+        assert.strictEqual(singleDashOutput.errors[0].option, "-output")
+        assert.include(singleDashOutput.errors[0].suggestions, "--output")
+
+        const notesWithHello = yield* Effect.flip(runCmd(["--notes", "-hello"]))
+        assert.instanceOf(notesWithHello, CliError.ShowHelp)
+        assert.deepStrictEqual(
+          notesWithHello.errors.map((e) =>
+            e._tag === "UnrecognizedOption"
+              ? `UnrecognizedOption:${e.option}`
+              : e._tag === "InvalidValue"
+              ? `InvalidValue:${e.option}`
+              : e._tag
+          ),
+          ["InvalidValue:notes", "UnrecognizedOption:-hello"]
+        )
+
+        const notesWithHelloAndPositional = yield* Effect.flip(runCmd(["--notes", "-hello", "world"]))
+        assert.instanceOf(notesWithHelloAndPositional, CliError.ShowHelp)
+        assert.deepStrictEqual(
+          notesWithHelloAndPositional.errors.map((e) =>
+            e._tag === "UnrecognizedOption"
+              ? `UnrecognizedOption:${e.option}`
+              : e._tag === "InvalidValue"
+              ? `InvalidValue:${e.option}`
+              : e._tag
+          ),
+          ["InvalidValue:notes", "UnrecognizedOption:-hello"]
+        )
+
+        assert.isFalse(invoked)
+      }).pipe(Effect.provide(TestLayer)))
+
+    it.effect("should keep local version flag when an inherited shared flag clusters with a local value flag consuming a subcommand name", () =>
+      Effect.gen(function*() {
+        const captured: Array<{ debug: boolean; version: boolean; file: string }> = []
+        let sub2Invoked = false
+        const root = Command.make("root").pipe(
+          Command.withSharedFlags({
+            debug: Flag.Boolean("debug").pipe(Flag.withAlias("d"), Flag.withDefault(false))
+          })
+        )
+        const sub2 = Command.make("sub2", {}, () =>
+          Effect.sync(() => {
+            sub2Invoked = true
+          }))
+        const sub1 = Command.make("sub1", {
+          version: Flag.Boolean("version").pipe(Flag.withAlias("v"), Flag.withDefault(false)),
+          file: Flag.String("file").pipe(Flag.withAlias("f"))
+        }, ({ file, version }) =>
+          Effect.gen(function*() {
+            const { debug } = yield* root
+            captured.push({ debug, version, file })
+          })).pipe(Command.withSubcommands([sub2]))
+        const cli = root.pipe(Command.withSubcommands([sub1]))
+
+        yield* Command.runWith(cli, { version: "1.0.0" })(["sub1", "-v", "-df", "sub2"])
+
+        assert.deepStrictEqual(captured, [{ debug: true, version: true, file: "sub2" }])
+        assert.isFalse(sub2Invoked)
+        assert.isEmpty(yield* TestConsole.logLines)
+      }).pipe(Effect.provide(TestLayer)))
+
+    it.effect("should not steal local -v as global version when an invalid cluster or unknown option precedes a subcommand", () =>
+      Effect.gen(function*() {
+        let rootInvoked = false
+        let subInvoked = false
+        const sub = Command.make("sub", {}, () =>
+          Effect.sync(() => {
+            subInvoked = true
+          }))
+        const root = Command.make("root", {
+          version: Flag.Boolean("version").pipe(Flag.withAlias("v"), Flag.withDefault(false)),
+          file: Flag.String("file").pipe(Flag.withAlias("f"), Flag.optional)
+        }, () =>
+          Effect.sync(() => {
+            rootInvoked = true
+          })).pipe(Command.withSubcommands([sub]))
+        const runCli = Command.runWith(root, { version: "1.0.0" })
+
+        const invalidClusterBeforeSub = yield* Effect.flip(runCli(["-v", "-xf", "sub"]))
+        assert.instanceOf(invalidClusterBeforeSub, CliError.ShowHelp)
+        assert.isTrue(
+          invalidClusterBeforeSub.errors.some((e) => e._tag === "UnrecognizedOption" && e.option === "-xf")
+        )
+
+        const unknownOptionBeforeSub = yield* Effect.flip(runCli(["-v", "--bogus", "sub"]))
+        assert.instanceOf(unknownOptionBeforeSub, CliError.ShowHelp)
+        assert.isTrue(
+          unknownOptionBeforeSub.errors.some((e) => e._tag === "UnrecognizedOption" && e.option === "--bogus")
+        )
+
+        assert.isFalse(rootInvoked)
+        assert.isFalse(subInvoked)
+        assert.isFalse((yield* TestConsole.logLines).some((line) => String(line).includes("1.0.0")))
+      }).pipe(Effect.provide(TestLayer)))
+
+    it.effect("should report invalid clusters across nested subcommands without flagging ancestor or global flags individually", () =>
+      Effect.gen(function*() {
+        const Quiet = GlobalFlag.Setting("quiet")({
+          flag: Flag.Boolean("quiet").pipe(Flag.withAlias("q"), Flag.withDefault(false))
+        })
+        const root = Command.make("root").pipe(
+          Command.withSharedFlags({
+            recursive: Flag.Boolean("recursive").pipe(Flag.withAlias("r"), Flag.withDefault(false))
+          }),
+          Command.withGlobalFlags([Quiet])
+        )
+        const sub1 = Command.make("sub1").pipe(
+          Command.withSharedFlags({
+            all: Flag.Boolean("all").pipe(Flag.withAlias("a"), Flag.withDefault(false))
+          })
+        )
+        const sub2 = Command.make("sub2", {
+          file: Flag.String("file").pipe(Flag.withAlias("f"), Flag.optional),
+          brief: Flag.Boolean("brief").pipe(Flag.withAlias("b"), Flag.withDefault(false))
+        })
+        const cli = root.pipe(Command.withSubcommands([sub1.pipe(Command.withSubcommands([sub2]))]))
+        const runCli = Command.runWith(cli, { version: "1.0.0" })
+
+        const badValueCluster = yield* Effect.flip(runCli(["sub1", "sub2", "-frq", "out.txt"]))
+        assert.instanceOf(badValueCluster, CliError.ShowHelp)
+        assert.deepStrictEqual(
+          badValueCluster.errors.map((e) => e._tag === "UnrecognizedOption" ? e.option : e._tag),
+          ["-frq"]
+        )
+
+        const badMixedCluster = yield* Effect.flip(runCli(["sub1", "sub2", "-rabx"]))
+        assert.instanceOf(badMixedCluster, CliError.ShowHelp)
+        assert.deepStrictEqual(
+          badMixedCluster.errors.map((e) => e._tag === "UnrecognizedOption" ? e.option : e._tag),
+          ["-rabx"]
+        )
+      }).pipe(Effect.provide(TestLayer)))
+
+    it.effect("should still parse valid clusters cleanly after global or inherited flags are stripped", () =>
+      Effect.gen(function*() {
+        const captured: Array<{ shared: boolean; alpha: string; beta: boolean }> = []
+        const root = Command.make("root").pipe(
+          Command.withSharedFlags({
+            shared: Flag.Boolean("shared").pipe(Flag.withAlias("s"), Flag.withDefault(false))
+          })
+        )
+        const child = Command.make("child", {
+          alpha: Flag.String("alpha").pipe(Flag.withAlias("a"), Flag.withDefault("none")),
+          beta: Flag.Boolean("beta").pipe(Flag.withAlias("b"), Flag.withDefault(false))
+        }, ({ alpha, beta }) =>
+          Effect.gen(function*() {
+            const { shared } = yield* root
+            captured.push({ shared, alpha, beta })
+          }))
+        const cli = root.pipe(Command.withSubcommands([child]))
+        const runCli = Command.runWith(cli, { version: "1.0.0" })
+
+        // Inherited -s stripped before local value flag -a
+        yield* runCli(["child", "-sa", "typed"])
+        // Inherited -s stripped after local boolean -b and before local value flag -a
+        yield* runCli(["child", "-bsa", "typed2"])
+        // Inherited -s stripped after two local booleans
+        const boolChild = Command.make("bool", {
+          alpha: Flag.Boolean("alpha").pipe(Flag.withAlias("a"), Flag.withDefault(false)),
+          beta: Flag.Boolean("beta").pipe(Flag.withAlias("b"), Flag.withDefault(false))
+        }, ({ alpha, beta }) =>
+          Effect.gen(function*() {
+            const { shared } = yield* root
+            captured.push({ shared, alpha: String(alpha), beta })
+          }))
+        const runBoolCli = Command.runWith(root.pipe(Command.withSubcommands([boolChild])), { version: "1.0.0" })
+        yield* runBoolCli(["bool", "-abs"])
+
+        assert.deepStrictEqual(captured, [
+          { shared: true, alpha: "typed", beta: false },
+          { shared: true, alpha: "typed2", beta: true },
+          { shared: true, alpha: "true", beta: true }
+        ])
+
+        // Global -h stripped from clusters with local/inherited flags
+        for (const args of [["bool", "-ah"], ["bool", "-ha"], ["bool", "-abh"]]) {
+          const before = (yield* TestConsole.logLines).length
+          yield* runBoolCli(args)
+          const added = (yield* TestConsole.logLines).slice(before).join("\n")
+          assert.include(added, "USAGE")
+        }
+      }).pipe(Effect.provide(TestLayer)))
+
+    it.effect("should preserve MissingValue errors before genuine flags while keeping standalone and valid clustered help working", () =>
+      Effect.gen(function*() {
+        let invoked = false
+        const cmd = Command.make("tool", {
+          output: Flag.String("output").pipe(Flag.withAlias("o"), Flag.optional),
+          verbose: Flag.Boolean("verbose").pipe(Flag.withAlias("v"), Flag.withDefault(false)),
+          all: Flag.Boolean("all").pipe(Flag.withAlias("a"), Flag.withDefault(false))
+        }, () =>
+          Effect.sync(() => {
+            invoked = true
+          }))
+        const runCmd = Command.runWith(cmd, { version: "1.0.0" })
+
+        const missingBeforeKnown = yield* Effect.flip(runCmd(["--output", "--verbose"]))
+        assert.instanceOf(missingBeforeKnown, CliError.ShowHelp)
+        assert.isTrue(missingBeforeKnown.errors.some((e) => e._tag === "InvalidValue" && e.option === "output"))
+
+        const missingBeforeTypo = yield* Effect.flip(runCmd(["--output", "--verboes"]))
+        assert.instanceOf(missingBeforeTypo, CliError.ShowHelp)
+        assert.isTrue(missingBeforeTypo.errors.some((e) => e._tag === "InvalidValue" && e.option === "output"))
+        assert.isTrue(
+          missingBeforeTypo.errors.some((e) => e._tag === "UnrecognizedOption" && e.option === "--verboes")
+        )
+
+        // Genuine help invocations still succeed and print help
+        for (
+          const args of [["--help"], ["-h"], ["--output", "--help"], ["--output", "-h"], ["-x", "-h"], ["-vh"], ["-ah"]]
+        ) {
+          const before = (yield* TestConsole.logLines).length
+          yield* runCmd(args)
+          const added = (yield* TestConsole.logLines).slice(before).join("\n")
+          assert.include(added, "USAGE")
+        }
+
+        // Valid cluster of global flags (-vh when -v is global version, not local)
+        const globalOnly = Command.make("plain", {}, () =>
+          Effect.sync(() => {
+            invoked = true
+          }))
+        const beforePlain = (yield* TestConsole.logLines).length
+        yield* Command.runWith(globalOnly, { version: "1.0.0" })(["-vh"])
+        assert.include((yield* TestConsole.logLines).slice(beforePlain).join("\n"), "USAGE")
+
+        assert.isFalse(invoked)
+      }).pipe(Effect.provide(TestLayer)))
+
+    it.effect("should not steal shared parent flags from invalid clusters after a subcommand while allowing valid mixed clusters", () =>
+      Effect.gen(function*() {
+        const captured: Array<{ debug: boolean; all: boolean }> = []
+        const root = Command.make("app").pipe(
+          Command.withSharedFlags({
+            debug: Flag.Boolean("debug").pipe(Flag.withAlias("d"), Flag.withDefault(false))
+          })
+        )
+        const save = Command.make("save", {
+          all: Flag.Boolean("all").pipe(Flag.withAlias("a"), Flag.withDefault(false)),
+          message: Flag.String("message").pipe(Flag.withAlias("m"), Flag.optional)
+        }, ({ all }) =>
+          Effect.gen(function*() {
+            const { debug } = yield* root
+            captured.push({ debug, all })
+          }))
+        const cli = root.pipe(Command.withSubcommands([save]))
+        const runCli = Command.runWith(cli, { version: "1.0.0" })
+
+        // Valid mixed cluster combining child local boolean (-a) and parent shared boolean (-d)
+        yield* runCli(["save", "-ad"])
+        assert.deepStrictEqual(captured, [{ debug: true, all: true }])
+
+        // Invalid cluster (-done) after subcommand must not steal -d for the parent
+        const error = yield* Effect.flip(runCli(["save", "-m", "-done"]))
+        assert.instanceOf(error, CliError.ShowHelp)
+        assert.isTrue(error.errors.some((e) => e._tag === "InvalidValue" && e.option === "message"))
+        assert.isTrue(error.errors.some((e) => e._tag === "UnrecognizedOption" && e.option === "-done"))
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should honor -- while still applying parent flags", () =>

@@ -37,19 +37,62 @@ describe("Lexer", () => {
     const result = Lexer.lex(["-vn=3", "-n=4"])
 
     assert.deepStrictEqual(result.tokens, [
-      { _tag: "ShortOption", flag: "v", raw: "-v" },
-      { _tag: "ShortOption", flag: "n", raw: "-n", value: "3" },
+      { _tag: "ShortOption", flag: "v", raw: "-v", cluster: { raw: "-vn=3", index: 0, length: 2 } },
+      { _tag: "ShortOption", flag: "n", raw: "-n", value: "3", cluster: { raw: "-vn=3", index: 1, length: 2 } },
       { _tag: "ShortOption", flag: "n", raw: "-n", value: "4" }
     ])
   })
 
   it("still lexes short options that are not negative numbers", () => {
-    const result = Lexer.lex(["-1a", "-e"])
+    const result = Lexer.lex(["-1a", "-e", "-?"])
 
     assert.deepStrictEqual(result.tokens, [
-      { _tag: "ShortOption", flag: "1", raw: "-1" },
-      { _tag: "ShortOption", flag: "a", raw: "-a" },
-      { _tag: "ShortOption", flag: "e", raw: "-e" }
+      { _tag: "ShortOption", flag: "1", raw: "-1", cluster: { raw: "-1a", index: 0, length: 2 } },
+      { _tag: "ShortOption", flag: "a", raw: "-a", cluster: { raw: "-1a", index: 1, length: 2 } },
+      { _tag: "ShortOption", flag: "e", raw: "-e" },
+      { _tag: "ShortOption", flag: "?", raw: "-?" }
+    ])
+  })
+
+  it("lexes leading-dash strings that cannot be valid options as values", () => {
+    const values = [
+      "- check PR #123",
+      "- add note about -h flag",
+      "- hello world",
+      "- ",
+      "- item 1\n- item 2",
+      "-foo-bar",
+      "-#123",
+      "-=value",
+      "-- hello world",
+      "---",
+      "---foo"
+    ]
+    const result = Lexer.lex(values)
+
+    assert.deepStrictEqual(
+      result.tokens,
+      values.map((value) => ({ _tag: "Value", value }))
+    )
+  })
+
+  it("preserves whitespace inside inline option values", () => {
+    const result = Lexer.lex(["--notes=- check PR #123", "-m=- hello world"])
+
+    assert.deepStrictEqual(result.tokens, [
+      { _tag: "LongOption", name: "notes", raw: "--notes=- check PR #123", value: "- check PR #123" },
+      { _tag: "ShortOption", flag: "m", raw: "-m", value: "- hello world" }
+    ])
+  })
+
+  it("tracks cluster indices separately for repeated adjacent clusters", () => {
+    const result = Lexer.lex(["-ab", "-ab"])
+
+    assert.deepStrictEqual(result.tokens, [
+      { _tag: "ShortOption", flag: "a", raw: "-a", cluster: { raw: "-ab", index: 0, length: 2 } },
+      { _tag: "ShortOption", flag: "b", raw: "-b", cluster: { raw: "-ab", index: 1, length: 2 } },
+      { _tag: "ShortOption", flag: "a", raw: "-a", cluster: { raw: "-ab", index: 0, length: 2 } },
+      { _tag: "ShortOption", flag: "b", raw: "-b", cluster: { raw: "-ab", index: 1, length: 2 } }
     ])
   })
 })

@@ -207,8 +207,8 @@ type LevelResult = LeafResult | SubcommandResult
  * Provides peek/take semantics for single-pass parsing.
  */
 interface TokenCursor {
-  /** View next token without consuming */
-  readonly peek: () => Token | undefined
+  /** View next token (or token at `offset` ahead) without consuming */
+  readonly peek: (offset?: number) => Token | undefined
   /** Consume and return next token */
   readonly take: () => Token | undefined
   /** Get all remaining tokens (does not consume) */
@@ -218,7 +218,7 @@ interface TokenCursor {
 const makeCursor = (tokens: ReadonlyArray<Token>): TokenCursor => {
   let i = 0
   return {
-    peek: () => tokens[i],
+    peek: (offset = 0) => tokens[i + offset],
     take: () => tokens[i++],
     rest: () => tokens.slice(i)
   }
@@ -342,6 +342,7 @@ const createFlagAccumulator = (params: ReadonlyArray<FlagParam>): FlagAccumulato
 
 /** @internal */
 export type FlagToken = Extract<Token, { _tag: "LongOption" | "ShortOption" }>
+type ShortOptionToken = Extract<Token, { _tag: "ShortOption" }>
 /** @internal */
 export type ResolvedFlag = {
   readonly param: FlagParam
@@ -369,6 +370,64 @@ type ConsumedFlagValueWithTokens =
   }
 
 const isFlagToken = (t: Token): t is FlagToken => t._tag === "LongOption" || t._tag === "ShortOption"
+
+const isClusterStart = (token: Token): token is ShortOptionToken =>
+  token._tag === "ShortOption" && token.cluster !== undefined && token.cluster.index === 0
+
+/**
+ * Peeks all tokens belonging to the short-option cluster starting at `first`
+ * (which has already been taken from `cursor`).
+ */
+const peekShortOptionCluster = (
+  first: ShortOptionToken,
+  cursor: TokenCursor
+): ReadonlyArray<ShortOptionToken> => {
+  const clusterMeta = first.cluster
+  if (clusterMeta === undefined || clusterMeta.index !== 0) {
+    return [first]
+  }
+  const cluster: Array<ShortOptionToken> = [first]
+  for (let offset = 0; offset < clusterMeta.length - 1; offset++) {
+    const next = cursor.peek(offset)
+    if (
+      next?._tag !== "ShortOption" ||
+      next.cluster === undefined ||
+      next.cluster.raw !== clusterMeta.raw ||
+      next.cluster.index !== offset + 1 ||
+      next.cluster.length !== clusterMeta.length
+    ) {
+      break
+    }
+    cluster.push(next)
+  }
+  return cluster
+}
+
+const canAppearBeforeClusterEnd = (resolved: ResolvedFlag): boolean =>
+  Primitive.isBoolean(resolved.param.primitiveType) || resolved.param.optionalValue !== undefined
+
+const isValidClusterInRegistries = (
+  cluster: ReadonlyArray<ShortOptionToken>,
+  registries: ReadonlyArray<FlagRegistry>
+): boolean =>
+  cluster.every((member, index) => {
+    const resolved = resolveFromRegistries(member, registries)
+    if (resolved === undefined) return false
+    return index === cluster.length - 1 || canAppearBeforeClusterEnd(resolved)
+  })
+
+const consumeRestOfCluster = (
+  cursor: TokenCursor,
+  clusterLength: number,
+  target?: Array<Token>
+): void => {
+  for (let index = 1; index < clusterLength; index++) {
+    const next = cursor.take()
+    if (next !== undefined && target !== undefined) {
+      target.push(next)
+    }
+  }
+}
 
 const getFlagName = (t: FlagToken): string => t._tag === "LongOption" ? t.name : t.flag
 
@@ -552,39 +611,91 @@ const consumeFlagValueWithTokens = (
 /**
  * Consumes known flags from a token stream.
  * Unrecognized tokens are passed through to remainder.
- * Used for both global flag extraction and npm-style parent flag collection.
+ * Used for npm-style parent flag collection.
  * @internal
  */
 export const consumeKnownFlags = (
   tokens: ReadonlyArray<Token>,
-  registry: FlagRegistry
+  registry: FlagRegistry,
+  command?: Command.Any
 ): { flagMap: FlagMap; remainder: ReadonlyArray<Token>; errors: ReadonlyArray<CliError.InvalidValue> } => {
+  if (registry.params.length === 0) {
+    return { flagMap: {}, remainder: tokens, errors: [] }
+  }
   const flagMap = createEmptyFlagMap(registry.params)
   const remainder: Array<Token> = []
   const errors: Array<CliError.InvalidValue> = []
-  const cursor = makeCursor(tokens)
 
-  for (let t = cursor.take(); t; t = cursor.take()) {
-    if (!isFlagToken(t)) {
-      remainder.push(t)
-      continue
-    }
+  const scan = (
+    levelTokens: ReadonlyArray<Token>,
+    currentCommand: Command.Any | undefined,
+    knownRegistries: ReadonlyArray<FlagRegistry>
+  ): void => {
+    const localRegistry = currentCommand === undefined
+      ? undefined
+      : createFlagRegistry(extractFlagParams(currentCommand))
+    const inheritedRegistry = currentCommand === undefined
+      ? undefined
+      : createFlagRegistry(extractContextFlagParams(currentCommand))
+    const subIndex = currentCommand === undefined ? undefined : buildSubcommandIndex(currentCommand.subcommands)
+    const allKnown = [
+      ...knownRegistries,
+      ...(inheritedRegistry === undefined ? [] : [inheritedRegistry]),
+      ...(localRegistry === undefined ? [] : [localRegistry])
+    ]
+    const cursor = makeCursor(levelTokens)
+    let awaitingFirstValue = true
 
-    const resolved = resolveFlag(t, registry)
-    if (!resolved) {
-      remainder.push(t)
-      continue
-    }
+    for (let t = cursor.take(); t; t = cursor.take()) {
+      if (!isFlagToken(t)) {
+        if (t._tag === "Value" && awaitingFirstValue) {
+          const sub = subIndex?.get(t.value)
+          if (sub !== undefined) {
+            remainder.push(t)
+            scan(cursor.rest(), sub, [
+              ...knownRegistries,
+              ...(inheritedRegistry === undefined ? [] : [inheritedRegistry])
+            ])
+            return
+          }
+          awaitingFirstValue = false
+        }
+        remainder.push(t)
+        continue
+      }
 
-    const consumed = consumeFlagValue(cursor, t, resolved.param, resolved.negated)
-    if (consumed._tag === "Error") {
-      errors.push(consumed.error)
-      continue
-    }
-    if (consumed.value !== undefined) {
-      flagMap[resolved.param.name].push(consumed.value)
+      if (isClusterStart(t)) {
+        const cluster = peekShortOptionCluster(t, cursor)
+        if (cluster.length > 1 && !isValidClusterInRegistries(cluster, allKnown)) {
+          remainder.push(t)
+          consumeRestOfCluster(cursor, cluster.length, remainder)
+          continue
+        }
+      }
+
+      const resolved = resolveFlag(t, registry)
+      if (!resolved) {
+        const known = resolveFromRegistries(t, allKnown)
+        if (known !== undefined) {
+          preserveFlag(remainder, cursor, t, known)
+        } else {
+          remainder.push(t)
+        }
+        continue
+      }
+
+      const consumed = consumeFlagValue(cursor, t, resolved.param, resolved.negated)
+      if (consumed._tag === "Error") {
+        errors.push(consumed.error)
+        continue
+      }
+      if (consumed.value !== undefined) {
+        flagMap[resolved.param.name].push(consumed.value)
+      }
     }
   }
+
+  scan(tokens, command, [registry])
 
   return { flagMap, remainder, errors }
 }
@@ -636,10 +747,17 @@ const localFlagWouldPrecedeSubcommand = (
   consumeFlagValueWithTokens(cursor, token, resolved.param, resolved.negated)
   for (let token = cursor.take(); token; token = cursor.take()) {
     if (isFlagToken(token)) {
-      const known = resolveFromRegistries(token, registries)
-      if (known !== undefined) {
-        consumeFlagValueWithTokens(cursor, token, known.param, known.negated)
+      if (isClusterStart(token)) {
+        const cluster = peekShortOptionCluster(token, cursor)
+        if (cluster.length > 1 && !isValidClusterInRegistries(cluster, registries)) {
+          return false
+        }
       }
+      const known = resolveFromRegistries(token, registries)
+      if (known === undefined) {
+        return false
+      }
+      consumeFlagValueWithTokens(cursor, token, known.param, known.negated)
       continue
     }
 
@@ -679,44 +797,93 @@ export const consumeGlobalFlags = (
     const remainder: Array<Token> = []
     let awaitingFirstValue = true
 
+    const resolveLevelToken = (
+      token: FlagToken,
+      remainingAfterToken: ReadonlyArray<Token>
+    ): { readonly kind: "preserve" | "global"; readonly resolved: ResolvedFlag } | undefined => {
+      const ignored = resolveFromRegistries(token, ignoredRegistries)
+      if (ignored !== undefined) {
+        return { kind: "preserve", resolved: ignored }
+      }
+
+      const inherited = resolveFlag(token, inheritedRegistry)
+      if (inherited !== undefined) {
+        return { kind: "preserve", resolved: inherited }
+      }
+
+      const local = resolveFlag(token, localRegistry)
+      const global = resolveFlag(token, registry)
+      if (local !== undefined) {
+        if (
+          global === undefined || !awaitingFirstValue ||
+          !localFlagWouldPrecedeSubcommand(token, remainingAfterToken, local, subIndex, [
+            ...ignoredRegistries,
+            inheritedRegistry,
+            localRegistry,
+            registry
+          ])
+        ) {
+          return { kind: "preserve", resolved: local }
+        }
+      }
+
+      if (global !== undefined) {
+        return { kind: "global", resolved: global }
+      }
+
+      return undefined
+    }
+
+    const isValidCluster = (
+      cluster: ReadonlyArray<ShortOptionToken>,
+      restAfterFirst: ReadonlyArray<Token>
+    ): boolean => {
+      for (let index = 0; index < cluster.length; index++) {
+        const match = resolveLevelToken(cluster[index], restAfterFirst.slice(index))
+        if (match === undefined) {
+          return false
+        }
+        if (index < cluster.length - 1 && !canAppearBeforeClusterEnd(match.resolved)) {
+          return false
+        }
+        if (
+          index === cluster.length - 1 &&
+          match.kind === "preserve" &&
+          !canAppearBeforeClusterEnd(match.resolved) &&
+          cluster[index].value === undefined &&
+          restAfterFirst[cluster.length - 1]?._tag !== "Value"
+        ) {
+          return false
+        }
+      }
+      return true
+    }
+
     for (let token = cursor.take(); token; token = cursor.take()) {
       if (isFlagToken(token)) {
-        const ignored = resolveFromRegistries(token, ignoredRegistries)
-        if (ignored !== undefined) {
-          preserveFlag(remainder, cursor, token, ignored)
-          continue
-        }
-
-        const inherited = resolveFlag(token, inheritedRegistry)
-        if (inherited !== undefined) {
-          preserveFlag(remainder, cursor, token, inherited)
-          continue
-        }
-
-        const local = resolveFlag(token, localRegistry)
-        const global = resolveFlag(token, registry)
-        if (local !== undefined) {
-          if (
-            global === undefined || !awaitingFirstValue ||
-            !localFlagWouldPrecedeSubcommand(token, cursor.rest(), local, subIndex, [
-              localRegistry,
-              inheritedRegistry,
-              registry
-            ])
-          ) {
-            preserveFlag(remainder, cursor, token, local)
+        if (isClusterStart(token)) {
+          const cluster = peekShortOptionCluster(token, cursor)
+          if (cluster.length > 1 && !isValidCluster(cluster, cursor.rest())) {
+            remainder.push(token)
+            consumeRestOfCluster(cursor, cluster.length, remainder)
             continue
           }
         }
 
-        if (global !== undefined) {
-          const consumed = consumeFlagValueWithTokens(cursor, token, global.param, global.negated)
+        const match = resolveLevelToken(token, cursor.rest())
+        if (match !== undefined) {
+          if (match.kind === "preserve") {
+            preserveFlag(remainder, cursor, token, match.resolved)
+            continue
+          }
+
+          const consumed = consumeFlagValueWithTokens(cursor, token, match.resolved.param, match.resolved.negated)
           if (consumed._tag === "Error") {
             errors.push(consumed.error)
             continue
           }
           if (consumed.value !== undefined) {
-            flagMap[global.param.name].push(consumed.value)
+            flagMap[match.resolved.param.name].push(consumed.value)
           }
           continue
         }
@@ -748,12 +915,7 @@ export const consumeGlobalFlags = (
 /* Error Creation                                                             */
 /* ========================================================================== */
 
-const createUnrecognizedFlagError = (
-  token: FlagToken,
-  params: ReadonlyArray<FlagParam>,
-  commandPath: ReadonlyArray<string>
-): CliError.UnrecognizedOption => {
-  const printable = token._tag === "LongOption" ? `--${token.name}` : `-${token.flag}`
+const collectValidFlagNames = (params: ReadonlyArray<FlagParam>): Array<string> => {
   const validNames: Array<string> = []
 
   for (const p of params) {
@@ -770,11 +932,36 @@ const createUnrecognizedFlagError = (
     }
   }
 
-  const suggestions = suggest(getFlagName(token), validNames)
+  return validNames
+}
+
+const createUnrecognizedFlagError = (
+  token: FlagToken,
+  params: ReadonlyArray<FlagParam>,
+  commandPath: ReadonlyArray<string>
+): CliError.UnrecognizedOption => {
+  const printable = token._tag === "LongOption" ? `--${token.name}` : `-${token.flag}`
+  const suggestions = suggest(getFlagName(token), collectValidFlagNames(params))
     .map((n) => (n.length === 1 ? `-${n}` : `--${n}`))
 
   return new CliError.UnrecognizedOption({
     option: printable,
+    suggestions,
+    command: commandPath
+  })
+}
+
+const createUnrecognizedClusterError = (
+  cluster: ReadonlyArray<ShortOptionToken>,
+  params: ReadonlyArray<FlagParam>,
+  commandPath: ReadonlyArray<string>
+): CliError.UnrecognizedOption => {
+  const clusterFlags = cluster.map((token) => token.flag).join("")
+  const suggestions = suggest(clusterFlags, collectValidFlagNames(params))
+    .map((n) => (n.length === 1 ? `-${n}` : `--${n}`))
+
+  return new CliError.UnrecognizedOption({
+    option: `-${clusterFlags}`,
     suggestions,
     command: commandPath
   })
@@ -842,7 +1029,7 @@ const resolveFirstValue = (
     }
 
     // npm-style: inherited parent flags can appear after subcommand name
-    const tail = consumeKnownFlags(cursor.rest(), inheritedFlagRegistry)
+    const tail = consumeKnownFlags(cursor.rest(), inheritedFlagRegistry, sub)
     state.flags.merge(tail.flagMap)
     state.errors.push(...tail.errors)
 
@@ -978,6 +1165,14 @@ const scanCommandLevel = (
 
   for (let token = cursor.take(); token; token = cursor.take()) {
     if (isFlagToken(token)) {
+      if (isClusterStart(token)) {
+        const cluster = peekShortOptionCluster(token, cursor)
+        if (cluster.length > 1 && !isValidClusterInRegistries(cluster, [context.flagRegistry])) {
+          consumeRestOfCluster(cursor, cluster.length)
+          state.errors.push(createUnrecognizedClusterError(cluster, context.flagRegistry.params, context.commandPath))
+          continue
+        }
+      }
       processFlag(token, cursor, context, state)
       continue
     }
