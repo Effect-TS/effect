@@ -89,14 +89,14 @@ const ScrollPage = Html.component({
         h.div.class(
           "scroll" + (search.has("aligned") ? " aligned" : "") + (search.has("edge") ? " edge" : "")
         ).attr("dir", search.has("rtl") ? "rtl" : "ltr").children(
-          select.trigger(h.button).children(search.has("noValue") ? "Item 60" : select.value(h.span)),
+          select.trigger(h.button).children(select.value(h.span)),
           select.positioner(h.div.class("positioner")).children(
             select.popup(h.div.class("popup")).children(
               select.scrollUpArrow({ element: h.div })?.children("▲"),
               select.list(h.div.class("list")).children(
                 ...scrollItems.map(({ label, value }) =>
                   select.item({ element: h.div, value }).children(
-                    search.has("noText") ? label : select.itemText(h.div).children(label)
+                    select.itemText(h.div).children(label)
                   )
                 )
               ),
