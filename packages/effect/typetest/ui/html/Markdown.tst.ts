@@ -1,5 +1,5 @@
 import { Context, Effect, type Option, type Result, Schema } from "effect"
-import type { Component, View } from "effect/ui"
+import { type Component, View } from "effect/ui"
 import { Html, Markdown, MarkdownParser } from "effect/ui/html"
 import { describe, expect, it } from "tstyche"
 
@@ -10,6 +10,7 @@ class Tracker extends Context.Service<Tracker, { readonly seen: Effect.Effect<vo
   "Tracker"
 ) {}
 
+declare const clockContent: View.Content<never, Clock>
 declare const clockChild: View.Child<never, Clock>
 declare const trackerChild: View.Child<never, Tracker>
 declare const document: Markdown.Document
@@ -50,6 +51,24 @@ describe("Markdown.islandsFor", () => {
     })
 
     expect<IslandsRequirements<typeof islands>>().type.toBe<never>()
+  })
+
+  it("preserves service requirements when islands can return text or outlets", () => {
+    const plain = Markdown.view(h, document, {
+      islands: Markdown.islandsFor(definitions, {
+        Clock: (h, { zone }) => zone === "" ? View.text("none") : h.span.children(zone),
+        Note: (h) => h.hr
+      })
+    })
+    const tracked = Markdown.view(h, document, {
+      islands: Markdown.islandsFor(definitions, {
+        Clock: () => clockContent,
+        Note: () => trackerChild
+      })
+    })
+
+    expect<View.Requirements<typeof plain>>().type.toBe<never>()
+    expect<View.Requirements<typeof tracked>>().type.toBe<Clock | Tracker>()
   })
 
   it("requires a view for every definition", () => {
