@@ -20,7 +20,7 @@ import * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
 import * as Exit from "../Exit.ts"
 import * as Fiber from "../Fiber.ts"
-import { constant, constFalse, constTrue, dual, flow, identity } from "../Function.ts"
+import { constant, constFalse, constTrue, dual, identity } from "../Function.ts"
 import * as Inspectable from "../Inspectable.ts"
 import { getStackTraceLimit, setStackTraceLimit } from "../internal/stackTraceLimit.ts"
 import * as Layer from "../Layer.ts"
@@ -986,6 +986,10 @@ export const retry: {
  * Specifying a `while` predicate allows you to consider other errors as
  * transient, and is ignored in "response-only" mode.
  *
+ * Transient responses and errors share one retry budget: `times` and the
+ * `schedule` count every retry, whichever outcome triggered it. The final
+ * attempt's outcome is returned, either its response or its error.
+ *
  * A `Retry-After` header on a transient response, or on the response of a
  * status code error, sets the minimum delay before the next attempt. `times`
  * does not bound that wait; add `Schedule.while(retryAfterAtMost(max))` to the
@@ -1065,26 +1069,22 @@ export const retryTransient: {
   ): HttpClient.With<E | ES, R1 | R> => {
     const isOnlySchedule = Schedule.isSchedule(options)
     const retryOn = isOnlySchedule ? "errors-and-responses" : options.retryOn ?? "errors-and-responses"
-    const schedule = withRetryAfter(
-      isOnlySchedule ? options : options.schedule ?? Schedule.forever
-    )
-    const times = isOnlySchedule ? undefined : options.times
+    const isRetryableError = retryOn === "response-only"
+      ? constFalse
+      : isOnlySchedule || options.while === undefined
+      ? isTransientError
+      : Predicate.or(isTransientError, options.while)
+    const isRetryableResponse = retryOn === "errors-only" ? constFalse : isTransientResponse
+    // One loop over both outcomes, so responses and errors share `times` and
+    // the schedule.
+    const repeatOptions = {
+      schedule: withRetryAfter(isOnlySchedule ? options : options.schedule ?? Schedule.forever),
+      while: Result.match({ onSuccess: isRetryableResponse, onFailure: isRetryableError }),
+      times: isOnlySchedule ? undefined : options.times
+    }
     return transformResponse(
       self,
-      flow(
-        retryOn === "errors-only" ? identity : Effect.repeat({
-          schedule,
-          times,
-          while: isTransientResponse
-        }),
-        retryOn === "response-only" ? identity : Effect.retry({
-          while: isOnlySchedule || options.while === undefined
-            ? isTransientError
-            : Predicate.or(isTransientError, options.while),
-          schedule,
-          times
-        })
-      )
+      (effect) => Effect.flatMap(Effect.repeat(Effect.result(effect), repeatOptions), Effect.fromResult)
     )
   }
 )
@@ -2666,11 +2666,14 @@ export const retryAfterAtMost = (
   }
 }
 
+// Feeds the response or error inside each `Result` to `schedule`, and lets a
+// `Retry-After` header set the minimum delay.
 const withRetryAfter = <ES, R1>(
   schedule: Schedule.Schedule<unknown, any, ES, R1>
-): Schedule.Schedule<unknown, any, ES, R1> =>
+): Schedule.Schedule<unknown, Result.Result<unknown, unknown>, ES, R1> =>
   Schedule.fromStep(
-    Effect.map(Schedule.toStep(schedule), (step) => (now: number, input: unknown) => {
+    Effect.map(Schedule.toStep(schedule), (step) => (now: number, result: Result.Result<unknown, unknown>) => {
+      const input = Result.merge(result)
       const retryAfter = retryAfterOf(input, now)
       if (retryAfter === undefined) {
         return step(now, input)

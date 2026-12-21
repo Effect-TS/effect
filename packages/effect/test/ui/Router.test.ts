@@ -2514,6 +2514,7 @@ describe("Router.prefetch", { concurrent: false }, () => {
     type HeldRoutes = typeof HeldRoutes.Type
     const pending = new Map<number, Deferred.Deferred<string, string>>()
     let fetches = 0
+    let failedKeyFetches = 0
     class LoadPerson extends Query.Service<LoadPerson>()("test/AwaitPrefetchPerson", {
       args: { id: Schema.Number },
       success: Schema.String,
@@ -2523,6 +2524,7 @@ describe("Router.prefetch", { concurrent: false }, () => {
       static readonly layer = this.toLayer(({ id }) =>
         Effect.suspend(() => {
           fetches++
+          if (id === 2) failedKeyFetches++
           const gate = Deferred.makeUnsafe<string, string>()
           pending.set(id, gate)
           return Deferred.await(gate)
@@ -2553,11 +2555,15 @@ describe("Router.prefetch", { concurrent: false }, () => {
     }).make({
       init: () => ({}),
       update: ($) => $.model,
-      view: (h) =>
-        h.el(
-          "p",
-          AsyncResult.isSuccess(h.queries.person) ? h.queries.person.value : "loading"
-        )
+      view: (h) => {
+        const text = AsyncResult.matchWithError(h.queries.person, {
+          onInitial: () => "loading",
+          onError: (error) => error,
+          onDefect: () => "defect",
+          onSuccess: ({ value }) => value
+        })
+        return h.el("p", text)
+      }
     })
     const Msg = UiSchema.TaggedEnum({
       Requested: { route: HeldRoutes },
@@ -2616,12 +2622,17 @@ describe("Router.prefetch", { concurrent: false }, () => {
       assert.strictEqual(root.text(), "Person 1")
       assert.deepStrictEqual(root.model()?.outcomes, ["ready"])
 
-      // A failure settles the wait.
+      // The destination renders the prefetched error immediately without retrying.
+      const beforeFailure = root.frames().length
       yield* router.push(HeldRoutes.Person({ params: { id: 2 } }))
       yield* TestHost.settle
       yield* Deferred.fail(pending.get(2)!, "boom")
       yield* TestHost.settle
       assert.deepStrictEqual(root.model()?.outcomes, ["ready", "ready"])
+      assert.deepStrictEqual(
+        { frames: root.frames().slice(beforeFailure), fetches: failedKeyFetches },
+        { frames: ["boom"], fetches: 1 }
+      )
 
       // Back to a stale route refetches and waits for it.
       yield* TestClock.adjust("5 seconds")

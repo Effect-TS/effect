@@ -186,7 +186,17 @@ export const json: RpcSerialization["Service"] = RpcSerialization.of({
  * @category serialization
  * @since 4.0.0
  */
-export const makeNdjson = (options?: StreamOptions): RpcSerialization["Service"] => {
+export const makeNdjson = (options?: StreamOptions): RpcSerialization["Service"] => makeNdjsonWith(JSON.parse, options)
+
+/**
+ * Like {@link makeNdjson}, parsing each frame with `parse`.
+ *
+ * @internal
+ */
+export const makeNdjsonWith = (
+  parse: (line: string) => unknown,
+  options?: StreamOptions
+): RpcSerialization["Service"] => {
   const maxBufferSize = options?.maxBufferSize ?? defaultMaxBufferSize
   return RpcSerialization.of({
     contentType: "application/x-ndjson",
@@ -216,7 +226,7 @@ export const makeNdjson = (options?: StreamOptions): RpcSerialization["Service"]
             position = nlIndex + 1
             if (line.length > 0) {
               try {
-                items.push(JSON.parse(line))
+                items.push(parse(line))
               } catch (cause) {
                 if (/^[ \t]*$/.test(line)) continue
                 const error = new NdjsonDecodeError({ cause })

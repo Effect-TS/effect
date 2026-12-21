@@ -4961,6 +4961,42 @@ describe("BrowserHost", { concurrent: false }, () => {
         assert.isTrue(submit.defaultPrevented)
       }).pipe(Effect.scoped))
 
+    it.effect("mounts MathML across integration points and sets and removes xlink:href", () =>
+      Effect.gen(function*() {
+        const Figure = Html.component({
+          name: "Figure",
+          model: Schema.Boolean,
+          message: Schema.Boolean
+        }).make({
+          init: () => true,
+          update: (_, show) => show,
+          view: (h, show) =>
+            h.div(
+              h.el(
+                "math",
+                h.el("mn", "2"),
+                h.el("mtext", h.span("text"), h.el("mglyph"))
+              ),
+              h.el("svg", h.el("use").attr("xlink:href", show ? "#icon" : undefined))
+            )
+        })
+        const app = yield* container
+        const root = yield* BrowserHost.mountEffect(Figure, {}, app)
+        const HTML = "http://www.w3.org/1999/xhtml"
+        const MathML = "http://www.w3.org/1998/Math/MathML"
+        const XLink = "http://www.w3.org/1999/xlink"
+        const math = app.querySelector("math")!
+        const use = app.querySelector("use")!
+        assert.strictEqual(math.namespaceURI, MathML)
+        assert.strictEqual(math.querySelector("mn")!.namespaceURI, MathML)
+        assert.strictEqual(math.querySelector("span")!.namespaceURI, HTML)
+        assert.strictEqual(math.querySelector("mglyph")!.namespaceURI, MathML)
+        assert.strictEqual(use.getAttributeNS(XLink, "href"), "#icon")
+        root.send(false)
+        yield* tick
+        assert.isNull(use.getAttributeNS(XLink, "href"))
+      }))
+
     it.effect("preserves SVG namespaces across descendants, HTML integration points, updates, and bound children", () =>
       Effect.gen(function*() {
         const SVG = "http://www.w3.org/2000/svg"

@@ -1033,15 +1033,16 @@ export const stdio: (options: {
     yield* process.stdout.pipe(
       Stream.decodeText(),
       Stream.runForEach(Effect.fnUntraced(function*(chunk) {
-        buffer += chunk
+        // The buffered prefix contains no newline. Only scan the new chunk.
         let start = 0
         let index: number
-        while ((index = buffer.indexOf("\n", start)) >= 0) {
-          const line = buffer.slice(start, index)
+        while ((index = chunk.indexOf("\n", start)) >= 0) {
+          const line = buffer + chunk.slice(start, index)
+          buffer = ""
           start = index + 1
           if (line.trim() !== "") yield* receive(yield* parseMessage(line, maxBytes))
         }
-        buffer = buffer.slice(start)
+        buffer += chunk.slice(start)
         if (buffer.length > maxBytes) {
           return yield* limitError("MCP message exceeds maxMessageBytes")
         }

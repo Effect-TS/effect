@@ -131,8 +131,8 @@ describe("bound children in the browser", { concurrent: false }, () => {
       })
       const Mover = Html.component({
         name: "Mover",
-        model: Schema.Literals(["html", "svg", "section"]),
-        message: Schema.Literals(["html", "svg", "section"]),
+        model: Schema.Literals(["html", "svg", "section", "math"]),
+        message: Schema.Literals(["html", "svg", "section", "math"]),
         children: () => ({ shape: Component.child(Shape, { key: "s" }) })
       }).make({
         init: () => "html",
@@ -142,7 +142,8 @@ describe("bound children in the browser", { concurrent: false }, () => {
           h.div(
             where === "svg" ? h.el("svg", h.el("g", h.children.shape())) : null,
             where === "html" ? h.p(h.children.shape()) : null,
-            where === "section" ? h.section(h.children.shape()) : null
+            where === "section" ? h.section(h.children.shape()) : null,
+            where === "math" ? h.el("math", h.children.shape()) : null
           )
       })
       const SVG = "http://www.w3.org/2000/svg"
@@ -164,6 +165,9 @@ describe("bound children in the browser", { concurrent: false }, () => {
       root.send("section")
       yield* tick
       assert.strictEqual(app.querySelector("section > a"), back)
+      root.send("math")
+      yield* tick
+      assert.strictEqual(app.querySelector("math > a")!.namespaceURI, "http://www.w3.org/1998/Math/MathML")
       assert.strictEqual(inits, 1)
     }).pipe(Effect.scoped))
 

@@ -772,10 +772,36 @@ describe("McpClient", () => {
         assert.isTrue(yield* Deferred.isDone(exit))
       }))
 
+    it.effect("should assemble fragmented stdio responses and enforce maxMessageBytes", () =>
+      Effect.gen(function*() {
+        const server = yield* connectStdio(McpProtocol.v2025_11_25, { maxMessageBytes: 1024 })
+        const listings = yield* server.client.listTools().pipe(
+          Effect.replicateEffect(2, { concurrency: 2 }),
+          Effect.forkChild
+        )
+        const first = yield* server.receive
+        const second = yield* server.receive
+        assert(isRequest(first) && isRequest(second))
+
+        const response = (id: McpSchema.RequestId) => JSON.stringify({ jsonrpc: "2.0", id, result: { tools: [] } })
+        const a = response(first.id)
+        const b = response(second.id)
+        yield* server.write(a.slice(0, -1))
+        yield* server.write(a.slice(-1) + "\n\n" + b.slice(0, 1))
+        yield* server.write(b.slice(1) + "\n")
+        assert.deepStrictEqual(yield* Fiber.join(listings), [[], []])
+
+        const overflow = yield* server.client.listTools().pipe(Effect.flip, Effect.forkChild)
+        yield* server.receive
+        yield* server.write("{" + " ".repeat(600))
+        yield* server.write(" ".repeat(600))
+        assert.strictEqual((yield* Fiber.join(overflow)).reason._tag, "LimitError")
+      }))
+
     it.effect("should enforce maxMessageBytes in UTF-8 bytes for requests and responses", () =>
       Effect.gen(function*() {
         const maxBytes = 1024
-        const server = yield* connectStdio(McpProtocol.v2025_11_25, maxBytes)
+        const server = yield* connectStdio(McpProtocol.v2025_11_25, { maxMessageBytes: maxBytes })
         const oversized = yield* server.client.callTool({
           tool: slowTool,
           arguments: { text: "界".repeat(350) }
@@ -964,10 +990,11 @@ const scriptedHttp = Effect.fnUntraced(function*(
   return { client, sent }
 })
 
-type ClientProtocol = McpProtocol.ProtocolAdapter<McpClient.ProtocolVersion>
-
 // Connects through `layerStdio` to a controlled process that speaks newline-delimited JSON-RPC.
-const connectStdio = Effect.fnUntraced(function*(protocol: ClientProtocol, maxMessageBytes?: number) {
+const connectStdio = Effect.fnUntraced(function*(
+  protocol: McpProtocol.ProtocolAdapter<McpClient.ProtocolVersion>,
+  options?: { readonly maxMessageBytes?: number }
+) {
   const output = yield* Queue.unbounded<Uint8Array, Cause.Done>()
   const writes = yield* Queue.unbounded<Uint8Array>()
   const exit = yield* Deferred.make<Spawner.ExitCode>()
@@ -992,15 +1019,11 @@ const connectStdio = Effect.fnUntraced(function*(protocol: ClientProtocol, maxMe
   const receive = Queue.take(writes).pipe(
     Effect.map((bytes) => JSON.parse(new TextDecoder().decode(bytes)) as McpSchema.JsonRpcMessage)
   )
-  const send = (message: unknown) => Queue.offer(output, new TextEncoder().encode(JSON.stringify(message) + "\n"))
+  const write = (chunk: string) => Queue.offer(output, new TextEncoder().encode(chunk))
+  const send = (message: unknown) => write(JSON.stringify(message) + "\n")
 
   const building = yield* Layer.build(
-    McpClient.layerStdio({
-      ...clientInfo,
-      command: ChildProcess.make("test-mcp-server"),
-      protocol,
-      maxMessageBytes
-    }).pipe(
+    McpClient.layerStdio({ ...clientInfo, ...options, command: ChildProcess.make("test-mcp-server"), protocol }).pipe(
       Layer.provide(Layer.succeed(Spawner.ChildProcessSpawner, spawner))
     )
   ).pipe(Effect.forkChild)
@@ -1013,7 +1036,7 @@ const connectStdio = Effect.fnUntraced(function*(protocol: ClientProtocol, maxMe
   const client = Context.get(yield* Fiber.join(building), McpClient.McpClient)
   if (legacy) assert.deepStrictEqual(yield* receive, { jsonrpc: "2.0", method: "notifications/initialized" })
 
-  return { client, receive, send, exit }
+  return { client, receive, send, write, exit }
 })
 
 // Connects `McpClient.stdio` to an in-memory `McpServer.layerStdio`.
