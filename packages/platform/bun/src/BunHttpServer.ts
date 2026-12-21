@@ -284,22 +284,45 @@ export const make = Effect.fnUntraced(
           return httpEffect
         }))
 
-        function handler(request: Request, server: BunServer<WebSocketContext>) {
+        function handler(request: Request, server: BunServer<WebSocketContext>): Response | Promise<Response> {
           if (request.method === "CONNECT") {
-            return Promise.resolve(new Response(null, { status: 501 }))
+            return new Response(null, { status: 501 })
           }
-          return new Promise<Response>((resolve, _reject) => {
-            const context = Context.add(
-              services,
-              ServerRequest.HttpServerRequest,
-              new BunServerRequest(request, resolve, removeHost(request.url), server, compressionThreshold)
-            )
-            const fiber = Effect.runForkWith(context)(ownedHttpEffect)
-            request.signal.addEventListener("abort", () => {
+          let syncResponse: Response | undefined
+          let asyncResolve: ((response: Response) => void) | undefined
+          const resolve = (response: Response) => {
+            if (asyncResolve !== undefined) {
+              const fn = asyncResolve
+              asyncResolve = undefined
+              fn(response)
+            } else {
+              syncResponse = response
+            }
+          }
+          const context = Context.add(
+            services,
+            ServerRequest.HttpServerRequest,
+            new BunServerRequest(request, resolve, removeHost(request.url), server, compressionThreshold)
+          )
+          const fiber = Effect.runForkWith(context)(ownedHttpEffect)
+          if (syncResponse !== undefined) {
+            return syncResponse
+          }
+          return new Promise<Response>((resolvePromise) => {
+            const onAbort = () => {
               // Bun aborts the signal when an upgraded WebSocket closes, which is not a client abort.
               if (upgradedSources.has(request)) return
               fiber.interruptUnsafe(parent.id, Error.ClientAbort.annotation)
-            }, { once: true })
+            }
+            asyncResolve = (response) => {
+              request.signal.removeEventListener("abort", onAbort)
+              resolvePromise(response)
+            }
+            if (request.signal.aborted) {
+              onAbort()
+            } else {
+              request.signal.addEventListener("abort", onAbort, { once: true })
+            }
           })
         }
 

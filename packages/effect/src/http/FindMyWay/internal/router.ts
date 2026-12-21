@@ -297,9 +297,11 @@ class RouterImpl<A> implements Router.Router<A> {
     // Cache static routes by normalized path for direct lookup.
     if (params.length === 0) {
       const staticKey = this.escapePercent(pattern.split("::").join(":"))
-      const store = this.staticRoutes[method] ??= new Map()
-      if (!store.has(staticKey)) {
-        store.set(staticKey, currentNode.handlerStorage!.unconstrainedHandler!)
+      if (!/[?#]/.test(staticKey) && !(this.options.useSemicolonDelimiter && staticKey.includes(";"))) {
+        const store = this.staticRoutes[method] ??= new Map()
+        if (!store.has(staticKey)) {
+          store.set(staticKey, currentNode.handlerStorage!.unconstrainedHandler!)
+        }
       }
     } else if (isCleanSingleTrailingParam(path)) {
       // Cache "/prefix/:param" routes for direct prefix matching.
@@ -342,6 +344,17 @@ class RouterImpl<A> implements Router.Router<A> {
 
   find(method: string, path: string): Router.FindResult<A> | undefined {
     this.maxParamLengthExceeded = false
+    const staticStore = this.staticRoutes[method]
+    if (staticStore !== undefined) {
+      const direct = staticStore.get(path)
+      if (direct !== undefined) {
+        return {
+          handler: direct.handler as A,
+          params: direct.createParams(emptyParamsArray),
+          searchParams: QS.parse("")
+        } as const
+      }
+    }
     let currentNode: Node | undefined = this.trees[method]
     if (currentNode === undefined) return undefined
 
@@ -409,8 +422,7 @@ class RouterImpl<A> implements Router.Router<A> {
 
     const maxParamLength = this.options.maxParamLength
 
-    const staticStore = this.staticRoutes[method]
-    if (staticStore !== undefined) {
+    if (!clean && staticStore !== undefined) {
       const handle = staticStore.get(path)
       if (handle !== undefined) {
         return {
