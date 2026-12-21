@@ -4172,6 +4172,110 @@ describe("McpServer", () => {
       }))
   })
 
+  describe("MCP Apps metadata and request identity", () => {
+    it.effect("preserves _meta on registered resources and templates in list responses", () =>
+      Effect.gen(function*() {
+        const itemId = McpSchema.param("id", Schema.String)
+        const registrations = Layer.mergeAll(
+          McpServer.resource({
+            uri: "ui://dashboard/app.html",
+            name: "Dashboard UI",
+            mimeType: "text/html;profile=mcp-app",
+            _meta: { ui: { prefersBorder: true } },
+            content: Effect.succeed("<html></html>")
+          }),
+          McpServer.resource`ui://items/${itemId}`({
+            name: "Item UI",
+            mimeType: "text/html;profile=mcp-app",
+            _meta: { ui: { prefersBorder: false } },
+            content: () => Effect.succeed("<html></html>")
+          })
+        )
+        const harness = yield* makeHttpHarness(
+          registrations.pipe(
+            Layer.provideMerge(makeServerLayer({ name: "ResourceMetaTest", protocols: [McpProtocol.v2025_11_25] }))
+          )
+        )
+        const headers = yield* initializeHttpSession(harness, McpProtocol.v2025_11_25)
+        const listRes = (yield* readMcpHttpResponse(
+          yield* harness.post({ jsonrpc: "2.0", id: 1, method: "resources/list", params: {} }, headers)
+        )) as any
+        assert.deepStrictEqual(listRes.result.resources[0]._meta, { ui: { prefersBorder: true } })
+
+        const templatesRes = (yield* readMcpHttpResponse(
+          yield* harness.post({ jsonrpc: "2.0", id: 2, method: "resources/templates/list", params: {} }, headers)
+        )) as any
+        assert.deepStrictEqual(templatesRes.result.resourceTemplates[0]._meta, { ui: { prefersBorder: false } })
+      }))
+
+    it.effect("exposes requestId and sessionId on McpRequestContext", () =>
+      Effect.gen(function*() {
+        const seen: Array<{ readonly requestId: unknown; readonly sessionId: unknown }> = []
+        const InspectTool = Tool.make("inspect_ctx", {
+          description: "Captures requestId and sessionId",
+          success: Schema.String,
+          dependencies: [McpSchema.McpRequestContext]
+        })
+        const InspectToolkit = Toolkit.make(InspectTool)
+        const InspectHandlers = InspectToolkit.toLayer({
+          inspect_ctx: Effect.fnUntraced(function*() {
+            const ctx = yield* McpSchema.McpRequestContext
+            seen.push({ requestId: ctx.requestId, sessionId: ctx.sessionId })
+            return "ok"
+          })
+        })
+        const harness = yield* makeHttpHarness(
+          McpServer.toolkit(InspectToolkit).pipe(
+            Layer.provide(InspectHandlers),
+            Layer.provideMerge(
+              makeServerLayer({
+                name: "ContextIdTest",
+                protocols: [McpProtocol.v2026_07_28, McpProtocol.v2025_11_25]
+              })
+            )
+          )
+        )
+        const headers = yield* initializeHttpSession(harness, McpProtocol.v2025_11_25)
+        yield* readMcpHttpResponse(
+          yield* harness.post(
+            { jsonrpc: "2.0", id: "req-42", method: "tools/call", params: { name: "inspect_ctx", arguments: {} } },
+            headers
+          )
+        )
+        assert.strictEqual(seen.length, 1)
+        assert.strictEqual(seen[0].requestId, "req-42")
+        assert.strictEqual(seen[0].sessionId, headers["Mcp-Session-Id"])
+
+        // Stateless 2026-07-28 request
+        yield* readMcpHttpResponse(
+          yield* harness.post(
+            {
+              jsonrpc: "2.0",
+              id: 77,
+              method: "tools/call",
+              params: {
+                name: "inspect_ctx",
+                arguments: {},
+                _meta: {
+                  "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                  "io.modelcontextprotocol/clientCapabilities": {},
+                  "io.modelcontextprotocol/clientInfo": { name: "TestClient", version: "1.0.0" }
+                }
+              }
+            },
+            {
+              "mcp-protocol-version": "2026-07-28",
+              "mcp-method": "tools/call",
+              "mcp-name": "inspect_ctx"
+            }
+          )
+        )
+        assert.strictEqual(seen.length, 2)
+        assert.strictEqual(seen[1].requestId, 77)
+        assert.strictEqual(seen[1].sessionId, undefined)
+      }))
+  })
+
   describe("stdio", () => {
     it.effect("should exit successfully when stdin closes after initialization", () =>
       Effect.gen(function*() {

@@ -3278,6 +3278,8 @@ export class McpRequestContext extends Context.Service<McpRequestContext, {
   readonly protocolVersion: string
   readonly clientCapabilities: ClientCapabilities
   readonly clientInfo?: Implementation | undefined
+  readonly requestId?: RequestId | undefined
+  readonly sessionId?: string | undefined
   readonly requestMetadata?:
     | NonNullable<typeof Initialize.payloadSchema.Type["_meta"]>
     | Readonly<Record<string, unknown>>
@@ -3303,6 +3305,8 @@ export class McpServerClient extends Context.Service<McpServerClient, {
   readonly protocolVersion: StatefulProtocolVersion
   readonly clientCapabilities: ClientCapabilities
   readonly clientInfo: Implementation
+  readonly requestId?: RequestId | undefined
+  readonly sessionId?: string | undefined
   readonly initializePayload: typeof Initialize.payloadSchema["Type"]
   readonly requestMetadata?: Readonly<Record<string, unknown>> | undefined
   readonly getClient: Effect.Effect<

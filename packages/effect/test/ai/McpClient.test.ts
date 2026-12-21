@@ -433,6 +433,27 @@ describe("McpClient", () => {
         assert(call !== undefined && "method" in call)
         assert.strictEqual(call.params?.name, "slow")
       }))
+
+    it.effect("should exclude app-only tools whose _meta.ui.visibility omits model", () =>
+      Effect.gen(function*() {
+        const { client } = yield* scriptedHttp((message) => scriptedReply(McpProtocol.v2026_07_28, message))
+        const appOnly = new McpSchema.Tool({
+          name: "dashboard_refresh",
+          inputSchema: { type: "object" },
+          _meta: { ui: { resourceUri: "ui://dashboard/app.html", visibility: ["app"] } }
+        })
+        const both = new McpSchema.Tool({
+          name: "open_dashboard",
+          inputSchema: { type: "object" },
+          _meta: { ui: { resourceUri: "ui://dashboard/app.html", visibility: ["model", "app"] } }
+        })
+        const plain = new McpSchema.Tool({
+          name: "plain_tool",
+          inputSchema: { type: "object" }
+        })
+        const toolkit = yield* McpClient.toolkit(client, { tools: [appOnly, both, plain] })
+        assert.deepStrictEqual(Object.keys(toolkit.tools).sort(), ["open_dashboard", "plain_tool"])
+      }))
   })
 
   // Both supported revisions allow error responses without an ID, e.g. HTTP 400 version rejections.

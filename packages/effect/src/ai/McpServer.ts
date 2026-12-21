@@ -2109,7 +2109,7 @@ const runWithRuntime = Effect.fnUntraced(function*(
     idleTimeToLive: 10000
   })
 
-  const clientMiddleware = McpServerClientMiddleware.of((effect, { client, headers, payload, rpc }) => {
+  const clientMiddleware = McpServerClientMiddleware.of((effect, { client, headers, payload, requestId, rpc }) => {
     const isInitialize = rpc._tag.endsWith("/initialize")
     const session = isInitialize ? undefined : runtime.resolveRequest(client.id, headers)
     if (!isInitialize && !session) {
@@ -2142,11 +2142,17 @@ const runWithRuntime = Effect.fnUntraced(function*(
       clientInfo: initializePayload.clientInfo
     }
     if (clientState !== undefined) clientState.profile = profile
+    const resolvedRequestId: McpSchema.RequestId | undefined = McpRuntime.isRequestId(requestId)
+      ? requestId
+      : undefined
+    const sessionId = headers[MCP_SESSION_ID_HEADER]
     const requestContext = McpRequestContext.of({
       clientId: client.id,
       protocolVersion: profile.protocolVersion,
       clientCapabilities: profile.clientCapabilities,
       clientInfo: profile.clientInfo,
+      requestId: resolvedRequestId,
+      sessionId,
       requestMetadata: initializePayload._meta
     })
     return Effect.provideService(
@@ -2159,6 +2165,8 @@ const runWithRuntime = Effect.fnUntraced(function*(
             protocolVersion: profile.protocolVersion,
             clientCapabilities: profile.clientCapabilities,
             clientInfo: profile.clientInfo,
+            requestId: resolvedRequestId,
+            sessionId,
             initializePayload,
             requestMetadata: Predicate.isReadonlyObject(payload) && Predicate.isReadonlyObject(payload._meta)
               ? payload._meta as Readonly<Record<string, unknown>>
@@ -2366,7 +2374,10 @@ const runWithRuntime = Effect.fnUntraced(function*(
                     : Effect.void
                   return yield* prepared.requestContext === undefined
                     ? handled
-                    : Effect.provideService(handled, McpRequestContext, prepared.requestContext)
+                    : Effect.provideService(handled, McpRequestContext, {
+                      ...prepared.requestContext,
+                      sessionId: headers[MCP_SESSION_ID_HEADER]
+                    })
                 }).pipe(Effect.ignoreCause)
               }
               if (!rpc || isClientNotification) {
@@ -2400,7 +2411,13 @@ const runWithRuntime = Effect.fnUntraced(function*(
               const handled = Effect.provideService(f(clientId, routedRequest), RequestLiveness, liveness)
               return yield* prepared.requestContext === undefined
                 ? handled
-                : Effect.provideService(handled, McpRequestContext, prepared.requestContext)
+                : Effect.provideService(handled, McpRequestContext, {
+                  ...prepared.requestContext,
+                  requestId: request.isNotification !== true && McpRuntime.isRequestId(request.id)
+                    ? request.id
+                    : undefined,
+                  sessionId: headers[MCP_SESSION_ID_HEADER]
+                })
             }).pipe(
               Effect.catch((error) =>
                 request.isNotification
@@ -4132,6 +4149,7 @@ export const registerResource: {
     readonly mimeType?: string | undefined
     readonly audience?: ReadonlyArray<"user" | "assistant"> | undefined
     readonly priority?: number | undefined
+    readonly _meta?: Readonly<Record<string, unknown>> | undefined
     readonly content: Effect.Effect<
       ReadResourceResult | string | Uint8Array,
       E,
@@ -4149,6 +4167,7 @@ export const registerResource: {
     readonly mimeType?: string | undefined
     readonly audience?: ReadonlyArray<"user" | "assistant"> | undefined
     readonly priority?: number | undefined
+    readonly _meta?: Readonly<Record<string, unknown>> | undefined
     readonly completion?: ValidateCompletions<Completions, keyof ResourceCompletions<Schemas>> | undefined
     readonly content: (uri: string, ...params: { readonly [K in keyof Schemas]: Schemas[K]["Type"] }) => Effect.Effect<
       ReadResourceResult | string | Uint8Array,
@@ -4166,6 +4185,7 @@ export const registerResource: {
       readonly mimeType?: string | undefined
       readonly audience?: ReadonlyArray<"user" | "assistant"> | undefined
       readonly priority?: number | undefined
+      readonly _meta?: Readonly<Record<string, unknown>> | undefined
       readonly content: Effect.Effect<ReadResourceResult | string | Uint8Array, any, any>
       readonly annotations?: Context.Context<never> | undefined
     }
@@ -4198,6 +4218,7 @@ export const registerResource: {
     readonly mimeType?: string | undefined
     readonly audience?: ReadonlyArray<"user" | "assistant"> | undefined
     readonly priority?: number | undefined
+    readonly _meta?: Readonly<Record<string, unknown>> | undefined
     readonly completion?:
       | Record<
         string,
@@ -4277,6 +4298,7 @@ export const resource: {
     readonly mimeType?: string | undefined
     readonly audience?: ReadonlyArray<"user" | "assistant"> | undefined
     readonly priority?: number | undefined
+    readonly _meta?: Readonly<Record<string, unknown>> | undefined
     readonly content: Effect.Effect<
       ReadResourceResult | string | Uint8Array,
       E,
@@ -4293,6 +4315,7 @@ export const resource: {
     readonly mimeType?: string | undefined
     readonly audience?: ReadonlyArray<"user" | "assistant"> | undefined
     readonly priority?: number | undefined
+    readonly _meta?: Readonly<Record<string, unknown>> | undefined
     readonly completion?: ValidateCompletions<Completions, keyof ResourceCompletions<Schemas>> | undefined
     readonly content: (uri: string, ...params: { readonly [K in keyof Schemas]: Schemas[K]["Type"] }) => Effect.Effect<
       ReadResourceResult | string | Uint8Array,

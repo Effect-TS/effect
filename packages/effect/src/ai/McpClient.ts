@@ -811,6 +811,14 @@ export type RemoteTool<
   }, Requirements>
   : never
 
+const isModelVisible = (descriptor: McpSchema.Tool): boolean => {
+  const meta = descriptor._meta
+  if (!Predicate.isReadonlyObject(meta)) return true
+  const ui = meta.ui
+  if (!Predicate.isReadonlyObject(ui) || !Array.isArray(ui.visibility)) return true
+  return ui.visibility.includes("model")
+}
+
 /**
  * Binds remote tools using the standard Toolkit implementation.
  *
@@ -876,7 +884,7 @@ export function toolkit(
 ): Effect.Effect<Toolkit.WithHandler<any>, McpClientError> {
   return Effect.gen(function*() {
     const config: ToolkitConfig = typeof options === "string" ? { prefix: options } : options
-    const descriptors = config.tools ?? (yield* client.listTools())
+    const descriptors = (config.tools ?? (yield* client.listTools())).filter(isModelVisible)
     const complete = config.resultMode === "complete"
     const success = complete ? McpSchema.CallToolResult : Schema.String
     const failureMode = config.failureMode ?? "error"
