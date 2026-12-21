@@ -432,7 +432,13 @@ export const toWebHandlerWith = <Provided, R = never, ReqR = Exclude<R, Provided
       response = scopeTransferToStream(response)
     }
     ;(request as any)[resolveSymbol](
-      Response.toWeb(response, { withoutBody, context, signal: (request.source as globalThis.Request).signal })
+      Response.toWeb(response, {
+        withoutBody,
+        context,
+        signal: !withoutBody && response.body._tag === "Stream"
+          ? (request.source as globalThis.Request).signal
+          : undefined
+      })
     )
     return Effect.void
   }, middleware)
@@ -448,14 +454,16 @@ export const toWebHandlerWith = <Provided, R = never, ReqR = Exclude<R, Provided
       reqContext = Context.add(reqContext, HttpServerRequest, httpServerRequest)
       ;(httpServerRequest as any)[resolveSymbol] = resolve
       const fiber = Effect.runForkWith(reqContext)(httpApp as any)
-      const signal = request.signal
-      if (fiber.pollUnsafe() === undefined && signal) {
-        const onAbort = () => fiber.interruptUnsafe(undefined, ClientAbort.annotation)
-        if (signal.aborted) {
-          onAbort()
-        } else {
-          signal.addEventListener("abort", onAbort, { once: true })
-          fiber.addObserver(() => signal.removeEventListener("abort", onAbort))
+      if (fiber.pollUnsafe() === undefined) {
+        const signal = request.signal
+        if (signal) {
+          const onAbort = () => fiber.interruptUnsafe(undefined, ClientAbort.annotation)
+          if (signal.aborted) {
+            onAbort()
+          } else {
+            signal.addEventListener("abort", onAbort, { once: true })
+            fiber.addObserver(() => signal.removeEventListener("abort", onAbort))
+          }
         }
       }
     })

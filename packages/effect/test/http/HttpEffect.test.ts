@@ -772,5 +772,62 @@ describe("HttpEffect", () => {
       const response = await handler(new Request("http://localhost:3000/"))
       strictEqual(response.headers.get("Content-Type"), "text/html; charset=utf-8")
     })
+
+    test("defers request.signal access on synchronous non-streaming responses", async () => {
+      const makeTrackedRequest = () => {
+        const controller = new AbortController()
+        let reads = 0
+        const req = new Request("http://localhost:3000/")
+        Object.defineProperty(req, "signal", {
+          configurable: true,
+          get() {
+            reads++
+            return controller.signal
+          }
+        })
+        return { req, controller, getReads: () => reads }
+      }
+
+      const syncHandler = HttpEffect.toWebHandler(Effect.succeed(HttpServerResponse.text("ok")))
+      const syncReq = makeTrackedRequest()
+      const syncRes = await syncHandler(syncReq.req)
+      strictEqual(syncRes.status, 200)
+      strictEqual(await syncRes.text(), "ok")
+      strictEqual(syncReq.getReads(), 0)
+
+      const emptyHandler = HttpEffect.toWebHandler(Effect.succeed(HttpServerResponse.empty({ status: 204 })))
+      const emptyReq = makeTrackedRequest()
+      const emptyRes = await emptyHandler(emptyReq.req)
+      strictEqual(emptyRes.status, 204)
+      strictEqual(emptyReq.getReads(), 0)
+
+      const streamHandler = HttpEffect.toWebHandler(
+        Effect.succeed(HttpServerResponse.stream(Stream.make(new TextEncoder().encode("chunk"))))
+      )
+      const streamReq = makeTrackedRequest()
+      const streamRes = await streamHandler(streamReq.req)
+      strictEqual(await streamRes.text(), "chunk")
+      assertTrue(streamReq.getReads() > 0)
+
+      let interrupted = false
+      const asyncHandler = HttpEffect.toWebHandler(
+        Effect.interruptible(
+          Effect.never.pipe(
+            Effect.onInterrupt(() =>
+              Effect.sync(() => {
+                interrupted = true
+              })
+            )
+          )
+        )
+      )
+      const asyncReq = makeTrackedRequest()
+      const pending = asyncHandler(asyncReq.req)
+      assertTrue(asyncReq.getReads() > 0)
+      asyncReq.controller.abort()
+      const abortedRes = await pending
+      strictEqual(abortedRes.status, 499)
+      strictEqual(interrupted, true)
+    })
   })
 })

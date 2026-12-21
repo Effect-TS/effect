@@ -1093,13 +1093,8 @@ export const toWeb = (
     readonly signal?: AbortSignal | undefined
   }
 ): Response => {
-  const headers = new globalThis.Headers(response.headers)
-  if (!Cookies.isEmpty(response.cookies)) {
-    const toAdd = Cookies.toSetCookieHeaders(response.cookies)
-    for (const header of toAdd) {
-      headers.append("set-cookie", header)
-    }
-  }
+  const hasCookies = !Cookies.isEmpty(response.cookies)
+  const emptyHeaders = !hasCookies && response.headers === Headers.empty
   const body = response.body
   const outerOmitsBody = omitsBody(response)
   const withoutBody = outerOmitsBody || options?.withoutBody === true
@@ -1108,6 +1103,27 @@ export const toWeb = (
     // HEAD preserves the raw status; an explicit bodyless status overrides it.
     const source = outerOmitsBody ? response : raw
     const omitContentLength = omitsContentLength(source.status)
+    if (emptyHeaders) {
+      if (!withoutBody && !(omitContentLength && raw.headers.has("content-length"))) {
+        return raw
+      }
+      const copy = withoutBody
+        ? new Response(undefined, {
+          status: source.status,
+          statusText: source.statusText as string,
+          headers: raw.headers
+        })
+        : new Response(raw.body, raw)
+      if (omitContentLength) copy.headers.delete("content-length")
+      return copy
+    }
+    const headers = new globalThis.Headers(response.headers)
+    if (hasCookies) {
+      const toAdd = Cookies.toSetCookieHeaders(response.cookies)
+      for (const header of toAdd) {
+        headers.append("set-cookie", header)
+      }
+    }
     if (!withoutBody && headers.keys().next().done && !(omitContentLength && raw.headers.has("content-length"))) {
       return raw
     }
@@ -1121,6 +1137,22 @@ export const toWeb = (
     mergeHeaders(copy.headers, headers)
     if (omitContentLength) copy.headers.delete("content-length")
     return copy
+  }
+  if (emptyHeaders && (withoutBody || body._tag === "Empty")) {
+    if (withoutBody && body._tag === "Raw" && isReadableStream(body.body)) {
+      body.body.cancel().catch(constVoid)
+    }
+    return new Response(undefined, {
+      status: response.status,
+      statusText: response.statusText as string
+    })
+  }
+  const headers = new globalThis.Headers(response.headers)
+  if (hasCookies) {
+    const toAdd = Cookies.toSetCookieHeaders(response.cookies)
+    for (const header of toAdd) {
+      headers.append("set-cookie", header)
+    }
   }
   if (withoutBody) {
     if (body._tag === "Raw" && isReadableStream(body.body)) {
