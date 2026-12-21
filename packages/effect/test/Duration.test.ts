@@ -309,8 +309,10 @@ describe("Duration", () => {
     // nanos
     assertSome(Duration.divide(Duration.nanos(2n), 2), Duration.nanos(1n))
     assertSome(Duration.divide(Duration.nanos(1n), 3), Duration.zero)
-    assertNone(Duration.divide(Duration.nanos(1n), 0.5))
-    assertNone(Duration.divide(Duration.nanos(1n), 1.5))
+    assertSome(Duration.divide(Duration.nanos(1n), 0.5), Duration.nanos(2n))
+    assertSome(Duration.divide(Duration.nanos(1n), 1.5), Duration.nanos(1n))
+    assertSome(Duration.divide(Duration.nanos(3n), -0.5), Duration.nanos(-6n))
+    assertSome(Duration.divide(Duration.nanos(9007199254740993n), 0.5), Duration.nanos(18014398509481986n))
 
     // infinity
     assertSome(Duration.divide(Duration.infinity, 2), Duration.infinity)
@@ -353,8 +355,8 @@ describe("Duration", () => {
     // nanos
     deepStrictEqual(Duration.divideUnsafe(Duration.nanos(2n), 2), Duration.nanos(1n))
     deepStrictEqual(Duration.divideUnsafe(Duration.nanos(1n), 3), Duration.zero)
-    deepStrictEqual(Duration.divideUnsafe(Duration.nanos(1n), 0.5), Duration.zero)
-    deepStrictEqual(Duration.divideUnsafe(Duration.nanos(1n), 1.5), Duration.zero)
+    deepStrictEqual(Duration.divideUnsafe(Duration.nanos(1n), 0.5), Duration.nanos(2n))
+    deepStrictEqual(Duration.divideUnsafe(Duration.nanos(1n), 1.5), Duration.nanos(1n))
 
     // infinity
     deepStrictEqual(Duration.divideUnsafe(Duration.infinity, 2), Duration.infinity)

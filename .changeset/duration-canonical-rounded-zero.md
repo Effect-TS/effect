@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Fix durations that round to zero so they behave like `Duration.zero` in arithmetic and serialize to the same value.
+Fix `Duration.divide` and `Duration.divideUnsafe` so fractional divisors work on nanosecond-precision durations, instead of returning `None` or `Duration.zero`.
