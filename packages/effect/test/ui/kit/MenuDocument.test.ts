@@ -982,14 +982,14 @@ describe("Menu in a document", { concurrent: false }, () => {
       mouse(share, "mouseenter")
       yield* tick
       assert.isTrue(share.hasAttribute("data-highlighted"))
-      share.dispatchEvent(new PointerEvent("pointerleave", { pointerType: "mouse", relatedTarget: paste }))
+      mouse(share, "mouseleave", 0, 0, paste)
       yield* tick
       assert.strictEqual(document.querySelectorAll("[data-highlighted]").length, 1)
       mouse(paste, "mouseenter")
       yield* tick
       assert.isTrue(paste.hasAttribute("data-highlighted"))
       assert.isFalse(share.hasAttribute("data-highlighted"))
-      paste.dispatchEvent(new PointerEvent("pointerleave", { pointerType: "mouse", relatedTarget: byId("menu") }))
+      mouse(paste, "mouseleave", 0, 0, byId("menu"))
       yield* tick
       assert.isFalse(paste.hasAttribute("data-highlighted"))
     }))

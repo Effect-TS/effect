@@ -202,6 +202,18 @@ export const noteKey = (event: Event): void => {
   }
 }
 
+const pointerPayload = (name: string, event: Event, pointer: Html.PointerType | undefined) => {
+  const e = event as PointerEvent
+  return {
+    button: e.button ?? 0,
+    x: e.clientX ?? 0,
+    y: e.clientY ?? 0,
+    ...modifiers(event),
+    pointerId: e.pointerId ?? -1,
+    pointerType: pressedWith(name, event, pointer)
+  }
+}
+
 /**
  * Builds the payload a handler gets: plain data, read from the event and the
  * elements involved.
@@ -223,23 +235,13 @@ export const payloadOf = (
     case "pointermove":
     case "pointerup":
     case "pointercancel":
+      return pointerPayload(name, event, pointer)
     case "pointerenter":
-    case "pointerleave": {
-      const e = event as PointerEvent
-      const payload = {
-        button: e.button ?? 0,
-        x: e.clientX ?? 0,
-        y: e.clientY ?? 0,
-        ...modifiers(event),
-        pointerId: e.pointerId ?? -1,
-        pointerType: pressedWith(name, event, pointer)
-      }
-      if (name === "pointerenter" || name === "pointerleave") {
-        // Keep DOM references out of messages built by spreading the payload.
-        Object.defineProperty(payload, "relatedTarget", { value: e.relatedTarget ?? null })
-      }
-      return payload
-    }
+    case "pointerleave":
+      // Non-enumerable keeps the DOM reference out of messages built by spreading the payload.
+      return Object.defineProperty(pointerPayload(name, event, pointer), "relatedTarget", {
+        value: (event as PointerEvent).relatedTarget ?? null
+      })
     case "keydown":
     case "keyup": {
       const e = event as KeyboardEvent
