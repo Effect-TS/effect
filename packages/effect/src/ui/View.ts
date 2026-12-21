@@ -485,11 +485,14 @@ export type Children<Msg, R = any> = ReadonlyArray<
 >
 
 /**
- * What a view, a child and a fallback may return: a node, or an element
- * builder with no children yet, such as `h.br` or `h.input.value(draft)`.
- * Builders are nominally branded so values that are not actual builders cannot
- * be passed here. Use {@link toNode} to convert content without relying on
- * `instanceof` narrowing.
+ * A node or element builder returned by a view, child or fallback. Pass
+ * builders directly, including callable roots such as `h.div`. Spreading
+ * a builder loses its prototype and produces invalid content.
+ *
+ * **Details**
+ *
+ * Use {@link toNode} when you need a node. To inspect a node without
+ * building anything, narrow with `content._tag !== undefined`.
  *
  * @stability experimental
  * @category models
@@ -509,7 +512,8 @@ declare abstract class BuilderBrand<out Msg, out R> {
 }
 
 /**
- * A nominal reference to an element builder used in content positions.
+ * An element builder's message and service requirements. Use this type
+ * when accepting any builder without accessing its vocabulary or methods.
  *
  * @stability experimental
  * @category models
@@ -602,9 +606,13 @@ const pushChild = <Msg>(
 }
 
 /**
- * Whether a value is an element builder. The false branch of this guard does
- * not narrow {@link Content} to a node because builder references are nominal.
- * Use {@link toNode} to convert content safely.
+ * Checks whether a value is an element builder.
+ *
+ * **Gotchas**
+ *
+ * Like `instanceof ElementBuilder`, this guard exposes the builder methods
+ * in the true branch but leaves {@link Content} unchanged in the false
+ * branch. Use `content._tag !== undefined` to narrow to a node.
  *
  * @stability experimental
  * @category guards
@@ -615,9 +623,8 @@ export const isElementBuilder = (
 ): u is ElementBuilder<unknown, unknown, unknown, unknown> => u instanceof ElementBuilder
 
 /**
- * Turns view content into a node: an element builder becomes its element,
- * with the children it holds, and a node is returned as it is. This is the
- * supported way to narrow content after checking it at runtime.
+ * Converts {@link Content} to a node. Builds an element with the children
+ * its builder holds and returns existing nodes unchanged.
  *
  * @stability experimental
  * @category constructors
@@ -1949,6 +1956,7 @@ export type Shorthand<
   B extends { readonly children: (...inputs: any) => WithRequirements<B, any> }
 > =
   & Omit<B, never>
+  // Omit drops the protected fields that identify a builder.
   & BrandOf<B>
   // `_Root` is never inferred. It makes two roots' calls differ, so a union
   // of roots isn't callable instead of inferring `any` requirements.

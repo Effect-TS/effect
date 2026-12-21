@@ -213,22 +213,21 @@ describe("Html", () => {
     })
   })
 
-  it("requires nominal builders as content", () => {
-    Html.component({
-      name: "NominalContent",
-      model: Schema.Void,
-      message: Msg
-    }).make({
-      init: () => undefined,
-      update: ($) => $.model,
-      view: (h) => {
-        const spread = { ...h.div }
-        const fake = {} as Omit<View.ElementBuilder<Msg>, never>
-        expect(spread).type.not.toBeAssignableTo<View.Content<Msg, never>>()
-        expect(fake).type.not.toBeAssignableTo<View.Content<Msg, never>>()
-        return h.div
-      }
-    })
+  it("accepts builder instances as content and preserves requirements when narrowing", () => {
+    const h = {} as Html.H<Msg>
+    const other = {} as Html.H<"other">
+    expect(h.div).type.toBeAssignableTo<View.Content<Msg>>()
+    expect(h.br).type.toBeAssignableTo<View.Content<Msg>>()
+    expect({ ...h.div }).type.not.toBeAssignableTo<View.Content<Msg>>()
+    expect(h.div).type.not.toBeCallableWith(other.span("text"))
+
+    const content = {} as View.Content<Msg, Clock>
+    expect(View.toNode(content)).type.toBe<View.Node<Msg, Clock>>()
+    if (content._tag !== undefined) {
+      expect(content).type.toBe<View.Node<Msg, Clock>>()
+    } else {
+      expect<View.Requirements<typeof content>>().type.toBe<Clock>()
+    }
   })
 
   it("forward returns the builder's own class, with what it adds in the requirements", () => {
