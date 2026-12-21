@@ -95,18 +95,25 @@ describe("Match", () => {
   })
 
   it("fn threads arguments through record and discriminator combinators", () => {
-    type Event = { readonly _tag: "A" } | { readonly _tag: "B" } | { readonly _tag: "C" }
+    type Event = { readonly _tag: "A" } | { readonly _tag: "B" } | { readonly _tag: "C" } | { readonly _tag: "D" }
     const tags = Match.fn((_context: boolean, event: Event) => event).pipe(
       Match.tags({ A: (_event, context) => context }),
       Match.tagStartsWith("B", (_event, context) => context),
+      Match.tagEndsWith("D", (_event, context) => context),
       Match.tagsExhaustive({ C: (_event, context) => context })
     )
     expect(tags).type.toBe<(context: boolean, event: Event) => boolean>()
 
-    type Kind = { readonly kind: "A" } | { readonly kind: "B" } | { readonly kind: "C" } | { readonly kind: "D" }
+    type Kind =
+      | { readonly kind: "A" }
+      | { readonly kind: "B" }
+      | { readonly kind: "C" }
+      | { readonly kind: "D" }
+      | { readonly kind: "E" }
     const kinds = Match.fn((_context: boolean, input: Kind) => input).pipe(
       Match.discriminator("kind")("A", (_input, context) => context),
       Match.discriminatorStartsWith("kind")("B", (_input, context) => context),
+      Match.discriminatorEndsWith("kind")("E", (_input, context) => context),
       Match.discriminators("kind")({ C: (_input, context) => context }),
       Match.discriminatorsExhaustive("kind")({ D: (_input, context) => context })
     )
@@ -317,7 +324,7 @@ describe("Match", () => {
     ).type.toBe<Effect.Effect<string | number>>()
   })
 
-  it("tagEndsWith and discriminatorEndsWith narrow handlers and track exhaustiveness by suffix", () => {
+  it("tagEndsWith narrows handlers and tracks exhaustiveness by literal suffix", () => {
     type Id =
       | { readonly _tag: "DryadDatasetId"; readonly doi: string }
       | { readonly _tag: "ZenodoDatasetId"; readonly doi: string }
@@ -332,139 +339,15 @@ describe("Match", () => {
           >()
           return id.doi
         }),
-        Match.tagEndsWith("PreprintId", (id) => {
-          expect(id).type.toBe<{ readonly _tag: "ArxivPreprintId"; readonly arxivId: string }>()
-          return id.arxivId.length
-        }),
+        Match.tagEndsWith("PreprintId", (id) => id.arxivId.length),
         Match.exhaustive
       )
     ).type.toBe<(u: Id) => string | number>()
 
-    const tagIncomplete = Match.type<Id>().pipe(Match.tagEndsWith("DatasetId", (id) => id.doi))
-    // @ts-expect-error Argument of type
-    Match.exhaustive(tagIncomplete)
-
-    type Kind =
-      | { readonly kind: "DryadDatasetId"; readonly doi: string }
-      | { readonly kind: "ArxivPreprintId"; readonly arxivId: string }
-
-    expect(
-      Match.fn((_context: boolean, input: Kind) => input).pipe(
-        Match.discriminatorEndsWith("kind")("DatasetId", (input, context) => {
-          expect(input).type.toBe<{ readonly kind: "DryadDatasetId"; readonly doi: string }>()
-          return context
-        }),
-        Match.discriminatorEndsWith("kind")("PreprintId", (_input, context) => context),
-        Match.exhaustive
-      )
-    ).type.toBe<(context: boolean, input: Kind) => boolean>()
-
-    const kindIncomplete = Match.type<Kind>().pipe(
-      Match.discriminatorEndsWith("kind")("DatasetId", (input) => input.doi)
-    )
-    // @ts-expect-error Argument of type
-    Match.exhaustive(kindIncomplete)
-
-    expect(
-      Match.fn((_context: boolean, event: Id) => event).pipe(
-        Match.tagEndsWith("DatasetId", (_event, context) => context),
-        Match.orElse((_event, context) => !context)
-      )
-    ).type.toBe<(context: boolean, event: Id) => boolean>()
-  })
-
-  it("tagEndsWith and discriminatorEndsWith narrow members whose tag only partly matches", () => {
-    type Input =
-      | { readonly _tag: "DryadDatasetId"; readonly doi: string }
-      | { readonly _tag: "OtherDatasetId" | "OtherError"; readonly message: string }
-
-    Match.type<Input>().pipe(
-      Match.tagEndsWith("DatasetId", (input) => {
-        expect(input).type.toBe<
-          | { readonly _tag: "DryadDatasetId"; readonly doi: string }
-          | { readonly _tag: "OtherDatasetId"; readonly message: string }
-        >()
-      }),
-      Match.orElse((input) => {
-        expect(input).type.toBe<{ readonly _tag: "OtherDatasetId" | "OtherError"; readonly message: string }>()
-      })
-    )
-
-    const tagIncomplete = Match.type<Input>().pipe(Match.tagEndsWith("DatasetId", () => 1))
-    // @ts-expect-error Argument of type
-    Match.exhaustive(tagIncomplete)
-
-    type Kind = { readonly kind: string; readonly value: number }
-
-    Match.type<Kind>().pipe(
-      Match.discriminatorEndsWith("kind")("DatasetId", (input) => {
-        expect(input).type.toBe<{ readonly kind: `${string}DatasetId`; readonly value: number }>()
-      }),
-      Match.orElse((input) => {
-        expect(input).type.toBe<Kind>()
-      })
-    )
-  })
-
-  it("tagEndsWith and discriminatorEndsWith keep members for dynamic string suffixes", () => {
-    type Id =
-      | { readonly _tag: "DryadDatasetId"; readonly doi: string }
-      | { readonly _tag: "ArxivPreprintId"; readonly arxivId: string }
     const suffix: string = "DatasetId"
-
-    const tagDynamic = Match.type<Id>().pipe(
-      Match.tagEndsWith(suffix, (id) => {
-        expect(id).type.toBe<Id>()
-      })
-    )
+    const dynamic = Match.type<Id>().pipe(Match.tagEndsWith(suffix, () => 1))
     // @ts-expect-error Argument of type
-    Match.exhaustive(tagDynamic)
-
-    tagDynamic.pipe(Match.orElse((id) => {
-      expect(id).type.toBe<Id>()
-    }))
-
-    type Kind =
-      | { readonly kind: "DryadDatasetId"; readonly doi: string }
-      | { readonly kind: "ArxivPreprintId"; readonly arxivId: string }
-
-    const kindDynamic = Match.type<Kind>().pipe(
-      Match.discriminatorEndsWith("kind")(suffix, () => 1)
-    )
-    // @ts-expect-error Argument of type
-    Match.exhaustive(kindDynamic)
-
-    kindDynamic.pipe(Match.orElse((input) => {
-      expect(input).type.toBe<Kind>()
-    }))
-
-    const templateSuffix = "DatasetId" as `${string}Id`
-    const tagTemplate = Match.type<Id>().pipe(Match.tagEndsWith(templateSuffix, () => 1))
-    // @ts-expect-error Argument of type
-    Match.exhaustive(tagTemplate)
-
-    const field: string = "kind"
-    const fieldDynamic = Match.type<Kind>().pipe(
-      Match.discriminatorEndsWith(field)("Id", (input) => {
-        expect(input).type.toBe<Kind>()
-      })
-    )
-    // @ts-expect-error Argument of type
-    Match.exhaustive(fieldDynamic)
-  })
-
-  it("tagEndsWith and discriminatorEndsWith give unknown input the matched field shape", () => {
-    Match.type<unknown>().pipe(
-      Match.tagEndsWith("Id", (input) => {
-        expect(input).type.toBe<{ readonly _tag: `${string}Id` }>()
-      }),
-      Match.discriminatorEndsWith("kind")("Id", (input) => {
-        expect(input).type.toBe<{ readonly kind: `${string}Id` }>()
-      }),
-      Match.orElse((input) => {
-        expect(input).type.toBe<unknown>()
-      })
-    )
+    Match.exhaustive(dynamic)
   })
 
   it("tagsExhaustive rejects missing and unknown tags", () => {

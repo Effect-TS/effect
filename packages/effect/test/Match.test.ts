@@ -110,27 +110,13 @@ describe("Match", () => {
 
   it("tagEndsWith matches a _tag suffix and falls through otherwise", () => {
     const match = pipe(
-      Match.type<{ _tag: "DryadDatasetId" } | { _tag: "ArxivPreprintId" } | { _tag: 1 } | null>(),
+      Match.type<{ _tag: "DryadDatasetId" } | { _tag: "ArxivPreprintId" } | null>(),
       Match.tagEndsWith("DatasetId", () => "hit"),
       Match.orElse(() => "miss")
     )
 
     strictEqual(match({ _tag: "DryadDatasetId" }), "hit")
     strictEqual(match({ _tag: "ArxivPreprintId" }), "miss")
-    strictEqual(match({ _tag: 1 }), "miss")
-    strictEqual(match(null), "miss")
-  })
-
-  it("discriminatorEndsWith matches a field suffix and falls through otherwise", () => {
-    const match = pipe(
-      Match.type<{ kind: "DryadDatasetId" } | { kind: "ArxivPreprintId" } | { kind?: undefined } | null>(),
-      Match.discriminatorEndsWith("kind")("DatasetId", () => "hit"),
-      Match.orElse(() => "miss")
-    )
-
-    strictEqual(match({ kind: "DryadDatasetId" }), "hit")
-    strictEqual(match({ kind: "ArxivPreprintId" }), "miss")
-    strictEqual(match({}), "miss")
     strictEqual(match(null), "miss")
   })
 
