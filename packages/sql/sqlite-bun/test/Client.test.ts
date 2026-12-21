@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Cause, Deferred, Duration, Effect, Exit, Fiber } from "effect"
 import { Reactivity } from "effect/reactivity"
+import * as SqlClient from "effect/sql/SqlClient"
 import { SqlError } from "effect/sql/SqlError"
 import { TestClock } from "effect/testing"
 import { rejects } from "node:assert/strict"
@@ -236,4 +237,36 @@ describe("Client", () => {
       const error = yield* Effect.flip(Fiber.join(fiber))
       assert.strictEqual(error.reason._tag, "LockTimeoutError")
     }).pipe(Effect.provide(Reactivity.layer)))
+
+  it.effect.skipIf(!isBun)(
+    "configures foreignKeys, safeIntegers default, and onConnect pragmas",
+    () =>
+      Effect.gen(function*() {
+        const { SqliteClient } = yield* Effect.promise(() => import("@effect/sql-sqlite-bun"))
+        const sql = yield* SqliteClient.make({
+          filename: ":memory:",
+          foreignKeys: true,
+          safeIntegers: true,
+          onConnect: (db) => {
+            db.run("PRAGMA temp_store = MEMORY;")
+          }
+        })
+
+        assert.deepStrictEqual(yield* sql`PRAGMA foreign_keys`, [{ foreign_keys: 1n }])
+        assert.deepStrictEqual(yield* sql`PRAGMA temp_store`, [{ temp_store: 2n }])
+
+        // Client-level safeIntegers decodes 64-bit integers as exact bigint without per-call service provision
+        const rows = yield* sql<{ a: bigint; b: bigint }>`
+        SELECT 800000000000000001 AS a, 800000000000000002 AS b
+      `
+        assert.strictEqual(rows[0].a, 800000000000000001n)
+        assert.strictEqual(rows[0].b, 800000000000000002n)
+
+        // Fiber-scoped SqlClient.SafeIntegers explicitly overrides the client default
+        const numberRows = yield* sql<{ n: number }>`SELECT 42 AS n`.pipe(
+          Effect.provideService(SqlClient.SafeIntegers, false)
+        )
+        assert.strictEqual(numberRows[0].n, 42)
+      }).pipe(Effect.provide(Reactivity.layer))
+  )
 })
