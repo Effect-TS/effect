@@ -169,31 +169,41 @@ const waits = new WeakMap<Scheduler.ParkedFiber, (run: () => void) => void>()
 
 const noop = (): void => {}
 
-const schedule = new Scheduler.MixedScheduler().setImmediate
-
-// Dispatches a batch of queued work like MixedScheduler, and keeps the request
-// that queued it running until the batch runs or is cancelled. Otherwise a
-// request that wakes a fiber and responds at once loses the batch's timer, and
-// the dispatcher, which waits on that timer, never runs again.
+// Runs a batch of queued work on a timer, and keeps the request that queued it
+// running until the batch runs or is cancelled. Otherwise a request that wakes
+// a fiber and responds at once loses the batch's timer, and the dispatcher,
+// which waits on that timer, never runs again.
 const dispatch = (f: () => void): () => void => {
   let release!: () => void
   const held = new Promise<void>((resolve) => {
     release = resolve
   })
-  const cancel = schedule(() => {
-    try {
-      f()
-    } finally {
-      release()
+  let timer: ReturnType<typeof setTimeout>
+  try {
+    timer = setTimeout(() => {
+      try {
+        f()
+      } finally {
+        release()
+      }
+    }, 0)
+  } catch {
+    // Workers reject timers in global scope, where no request owns the batch
+    let cancelled = false
+    queueMicrotask(() => {
+      if (!cancelled) f()
+    })
+    return () => {
+      cancelled = true
     }
-  })
+  }
   try {
     waitUntil(held)
   } catch {
-    // No request owns the batch in global scope
+    // The timer still runs the batch
   }
   return () => {
-    cancel()
+    clearTimeout(timer)
     release()
   }
 }

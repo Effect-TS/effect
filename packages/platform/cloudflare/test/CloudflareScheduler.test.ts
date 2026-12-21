@@ -51,6 +51,10 @@ describe("CloudflareScheduler", { concurrent: false }, () => {
     assert.deepStrictEqual(body, { log: [{ store: "owner", io: "owner" }], exited: true, timers: 0 })
   })
 
+  it("runs work queued in global scope", async () => {
+    assert.strictEqual(await (await fetch("/global-scope")).json(), "Success")
+  })
+
   it("wakes Queue, Semaphore and Latch waiters from a request that responds at once", async () => {
     await fetch("/park-waiters")
     await sleep(100)

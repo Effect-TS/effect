@@ -32,6 +32,9 @@ const latch = Latch.makeUnsafe()
 let queue: Queue.Queue<number> | undefined
 let waiters: Array<Fiber.Fiber<unknown>> = []
 
+// Workers reject timers in global scope, so this yield's batch runs in a microtask
+const globalScope = Effect.runFork(Effect.yieldNow, { scheduler })
+
 // The /park request owns a fiber that a /wake request wakes
 export default {
   async fetch(request: Request) {
@@ -72,6 +75,8 @@ export default {
         // Responds without keeping the request running
         await Effect.runPromise(Effect.all([Queue.offer(queue!, 1), semaphore.release(1), latch.open]), { scheduler })
         return new Response("woken")
+      case "/global-scope":
+        return Response.json(globalScope.pollUnsafe()?._tag ?? "pending")
       case "/waiters":
         return Response.json(waiters.map((fiber) => fiber.pollUnsafe()?._tag ?? "pending"))
       case "/log":
