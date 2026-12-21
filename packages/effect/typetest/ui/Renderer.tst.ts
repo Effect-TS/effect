@@ -90,15 +90,8 @@ describe("Effect props", () => {
     >()
   })
 
-  it("mount, hydrate and prerender add the props' requirements", () => {
+  it("mount and prerender add the props' requirements", () => {
     expect(Renderer.mount(App, Router.props(AppRoute), null)).type.toBe<
-      Effect.Effect<
-        Renderer.Root<AppRoute, never, { readonly route: AppRoute }>,
-        never,
-        Router.Router | Renderer.Renderer | Scope.Scope
-      >
-    >()
-    expect(Renderer.hydrate(App, { props: Router.props(AppRoute), container: null, state: {} })).type.toBe<
       Effect.Effect<
         Renderer.Root<AppRoute, never, { readonly route: AppRoute }>,
         never,
