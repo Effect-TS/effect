@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest"
+import { assert, describe, expect, it } from "@effect/vitest"
 import { Locator } from "effect/ui/testing"
 
 const el = (
@@ -10,6 +10,18 @@ const el = (
 const ids = (root: Locator.Node, locator: Locator.Locator) => Locator.all(root, locator).map((node) => node.attrs?.id)
 
 describe("Locator", () => {
+  it("text matches trimmed text exactly by default and accepts substrings and patterns", () => {
+    const tree = el(
+      "div",
+      {},
+      el("button", { id: "delete" }, { text: " Delete " }),
+      el("button", { id: "document" }, { text: "Delete document" })
+    )
+    assert.deepStrictEqual(ids(tree, Locator.text("Delete")), ["delete"])
+    assert.deepStrictEqual(ids(tree, Locator.text("Delete", { exact: false })), ["delete", "document"])
+    assert.deepStrictEqual(ids(tree, Locator.text(/delete/gi)), ["delete", "document"])
+  })
+
   it("className matches one token of class, attr matches the whole value", () => {
     const tree = el(
       "ul",
