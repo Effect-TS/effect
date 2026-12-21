@@ -10,12 +10,13 @@
  * @stability stable
  * @since 2.0.0
  */
+import type * as Cause from "./Cause.ts"
 import * as Context from "./Context.ts"
 import * as Hex from "./encoding/Hex.ts"
 import type * as Exit from "./Exit.ts"
 import type { Fiber } from "./Fiber.ts"
 import { constFalse, type LazyArg } from "./Function.ts"
-import type * as core from "./internal/core.ts"
+import * as core from "./internal/core.ts"
 import type { LogLevel } from "./LogLevel.ts"
 import * as Option from "./Option.ts"
 
@@ -542,6 +543,123 @@ export const externalSpan = (
   sampled: options.sampled ?? true,
   annotations: options.annotations ?? Context.empty()
 })
+
+declare global {
+  interface Error {
+    readonly [ignoreError]?: boolean
+  }
+}
+
+/**
+ * Type-level key for the `Tracer.ignoreError` marker.
+ *
+ * **When to use**
+ *
+ * Use to type properties keyed by `Tracer.ignoreError` on custom error values.
+ *
+ * @stability unstable
+ * @category annotations
+ * @since 4.3.0
+ */
+export type ignoreError = "~effect/Tracer/ignoreError"
+
+/**
+ * Defines the property key that excludes an expected typed failure from span
+ * error telemetry.
+ *
+ * **When to use**
+ *
+ * Use when a typed failure is an expected outcome, such as a business
+ * rejection that callers handle, and should not mark spans as errors or
+ * inflate error rates.
+ *
+ * **Details**
+ *
+ * Set `[Tracer.ignoreError]` to `true` on an error class or object error.
+ * When a span ends with that failure, tracers that honor the marker leave the
+ * span status unset and record no exception event for it. The failure still
+ * propagates unchanged, and the span's `Exit` still contains it.
+ *
+ * Defects, interruptions, and failures without the marker keep their usual
+ * telemetry, including when they appear in the same `Cause` as an ignored
+ * failure.
+ *
+ * **Gotchas**
+ *
+ * The marker belongs to the error value, so it applies to every span the
+ * failure passes through. Primitive failures cannot carry it.
+ *
+ * **Example** (Excluding an expected failure from span errors)
+ *
+ * ```ts import.meta.vitest
+ * import { Data, Effect, Tracer } from "effect"
+ *
+ * class EmailAddressIsAlreadyUsed extends Data.TaggedError("EmailAddressIsAlreadyUsed") {
+ *   override readonly [Tracer.ignoreError] = true
+ * }
+ *
+ * const changeEmailAddress = Effect.fn("Accounts.changeEmailAddress")(function*() {
+ *   return yield* new EmailAddressIsAlreadyUsed()
+ * })
+ *
+ * // The span keeps an unset status, and the failure can still be handled
+ * const request = changeEmailAddress().pipe(
+ *   Effect.catchTag("EmailAddressIsAlreadyUsed", () => Effect.succeed("Show the form again"))
+ * )
+ *
+ * await Effect.runPromise(request) // => "Show the form again"
+ * ```
+ *
+ * @see {@link causeWithoutIgnoredErrors} for removing marked failures from a `Cause`
+ *
+ * @stability unstable
+ * @category annotations
+ * @since 4.3.0
+ */
+export const ignoreError: ignoreError = "~effect/Tracer/ignoreError"
+
+/**
+ * Returns the `Cause` without the failures marked with `Tracer.ignoreError`.
+ *
+ * **When to use**
+ *
+ * Use when implementing a tracer to derive span error status and exception
+ * events from a span's `Exit`, so expected failures are not reported as
+ * errors.
+ *
+ * **Details**
+ *
+ * Only `Fail` reasons whose error has `[Tracer.ignoreError]` set to `true`
+ * are removed. Defects, interruptions, and other failures are kept. The input
+ * is returned unchanged when nothing is removed, and the result is empty when
+ * every reason is removed.
+ *
+ * **Example** (Removing an ignored failure)
+ *
+ * ```ts import.meta.vitest
+ * import { Cause, Tracer } from "effect"
+ *
+ * const cause = Cause.combine(
+ *   Cause.fail({ _tag: "Expected", [Tracer.ignoreError]: true }),
+ *   Cause.die("boom")
+ * )
+ *
+ * Tracer.causeWithoutIgnoredErrors(cause).reasons.map((reason) => reason._tag) // => ["Die"]
+ * ```
+ *
+ * @see {@link ignoreError} for the marker removed by this function
+ *
+ * @stability unstable
+ * @category tracing
+ * @since 4.3.0
+ */
+export const causeWithoutIgnoredErrors = <E>(cause: Cause.Cause<E>): Cause.Cause<E> => {
+  const reasons = cause.reasons.filter((reason) => !(reason._tag === "Fail" && isIgnoredError(reason.error)))
+  return reasons.length === cause.reasons.length ? cause : core.causeFromReasons(reasons)
+}
+
+const isIgnoredError = (u: unknown): boolean =>
+  typeof u === "object" && u !== null && ignoreError in u && u[ignoreError] === true
 
 /**
  * Context reference for disabling trace propagation.
