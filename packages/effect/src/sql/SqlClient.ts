@@ -334,11 +334,13 @@ export declare namespace SqlClient {
     /** Cleanup on the same connection when COMMIT fails. Omit when the driver already ends the transaction. */
     readonly onCommitFailure?: ((conn: Connection.Connection) => Effect.Effect<void, SqlError>) | undefined
     /**
-     * Reports whether a transaction is open. If false, rollback and savepoint
-     * cleanup are skipped, and statements and nested transactions in the
-     * transaction fail instead of running outside it.
+     * Returns `true` while a transaction is open. Otherwise returns `false`,
+     * or the error that ended it, such as a lost connection. Rollback and
+     * savepoint cleanup are then skipped, and statements and nested
+     * transactions in the transaction fail with that error, or a generic one,
+     * instead of running outside it.
      */
-    readonly isTransaction?: ((conn: Connection.Connection) => boolean) | undefined
+    readonly isTransaction?: ((conn: Connection.Connection) => boolean | SqlError) | undefined
     readonly savepoint?: ((name: string) => string) | undefined
     /**
      * SQL to release a nested savepoint after success or a successful rollback.
@@ -372,12 +374,16 @@ const ATTR_DB_OPERATION_NAME = "db.operation.name"
 export const make = Effect.fnUntraced(function*(options: SqlClient.MakeOptions) {
   const transactionService = options.transactionService ?? TransactionConnection(clientIdCounter++)
   const isTransaction = options.isTransaction
-  const endedByDatabase = (conn: Connection.Connection) => isTransaction !== undefined && !isTransaction(conn)
+  // The failure for a transaction the database ended, preferring the driver's error.
+  const endedByDatabase = (conn: Connection.Connection): Effect.Effect<never, SqlError> | undefined => {
+    const open = isTransaction === undefined || isTransaction(conn)
+    return open === true ? undefined : open === false ? transactionEnded : Effect.fail(open)
+  }
   // Check Effect's transaction lifetime before asking the driver: the connection may already be closed.
   const transactionConnection = (transaction: TransactionConnection.Service) =>
-    hasEnded(afterCommitBuffers.get(transaction)) || endedByDatabase(transaction[0])
+    hasEnded(afterCommitBuffers.get(transaction))
       ? transactionEnded
-      : Effect.succeed(transaction[0])
+      : endedByDatabase(transaction[0]) ?? Effect.succeed(transaction[0])
   const getConnection = Effect.flatMap(
     Effect.serviceOption(transactionService),
     Option.match({
@@ -398,7 +404,7 @@ export const make = Effect.fnUntraced(function*(options: SqlClient.MakeOptions) 
     ? (conn: Connection.Connection, sql: string) => conn.execute(sql, [], undefined)
     : unprepared
   const cleanup = isTransaction
-    ? (conn: Connection.Connection, sql: string) => isTransaction(conn) ? unprepared(conn, sql) : Effect.void
+    ? (conn: Connection.Connection, sql: string) => isTransaction(conn) === true ? unprepared(conn, sql) : Effect.void
     : unprepared
   const withTransaction = makeWithTransaction({
     transactionService,
@@ -408,7 +414,7 @@ export const make = Effect.fnUntraced(function*(options: SqlClient.MakeOptions) 
     begin: options.begin ??
       ((conn, statement) => statement === undefined ? control(conn, beginTransaction) : unprepared(conn, statement)),
     // In SQLite, SAVEPOINT outside a transaction starts a new transaction.
-    savepoint: (conn, id) => endedByDatabase(conn) ? transactionEnded : control(conn, savepoint(`effect_sql_${id}`)),
+    savepoint: (conn, id) => endedByDatabase(conn) ?? control(conn, savepoint(`effect_sql_${id}`)),
     releaseSavepoint: releaseSavepoint
       ? (conn, id) => cleanup(conn, releaseSavepoint(`effect_sql_${id}`))
       : undefined,
