@@ -904,11 +904,15 @@ describe("Tooltip", () => {
       leave("c")
       yield* wait(100)
       assert.isFalse(isOpen())
-      // Opened again, it opens fresh rather than moved.
-      enter("b")
-      yield* wait(600)
+      // The consumer can also reopen and move the tooltip directly.
+      root.send(SegmentsMessage.RequestedOpenSegment({ id: "b" }))
+      yield* wait(0)
       assert.isTrue(isOpen())
       assert.isUndefined(moved())
+      root.send(SegmentsMessage.RequestedOpenSegment({ id: "a" }))
+      yield* wait(0)
+      assert.deepStrictEqual(active(), ["a"])
+      assert.strictEqual(moved(), "")
     }).pipe(Effect.provide(TestHost.layer())))
 
   it.effect("keyboard focus moves it from trigger to trigger without closing, even when focus doesn't hold it open", () =>

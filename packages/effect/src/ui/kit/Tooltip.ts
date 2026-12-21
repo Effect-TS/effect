@@ -121,37 +121,17 @@
  *
  * **Several triggers**
  *
- * One tooltip can serve several triggers, such as the segments of a progress
- * bar. Give each trigger an `id` on the builder passed to `trigger`, and draw
- * the popup once. A trigger with an `id` reports it as the `triggerId` of
- * `RequestedOpen`. Store it and pass it back as the `triggerId` prop: the
- * popup is placed against that trigger, only it gets `data-popup-open`, and the
- * consumer draws the content for it. With no `triggerId`, the tooltip uses
- * the one it last asked to open for. A trigger without an `id` can't be told
- * apart, so a tooltip with several triggers needs an `id` on each.
+ * Give each trigger a distinct `id` before passing it to `tooltip.trigger`
+ * and draw the popup once. Use `tooltip.triggerId` to choose its content.
+ * To control selection, store `RequestedOpen.triggerId` and pass it back
+ * as the `triggerId` prop. Pass `null` to clear the selection.
  *
- * While the tooltip is open, hovering or focusing another trigger asks for
- * `RequestedOpen` at once, with no `delay`, and the popup is placed against
- * the new trigger with `data-moved` set. The pointer crossing from one trigger
- * to the next, through a gap shorter than `closeDelay`, keeps it open.
- * Leaving every trigger, or moving focus off the last one, closes it as for
- * one trigger. Moving focus from one trigger to the next doesn't ask to close.
- *
- * To slide the popup from trigger to trigger, transition the positioner's
- * `left` and `top` for `[data-moved]`. A tooltip that opens fresh has no
- * `data-moved`, so it appears where its trigger is instead of sliding from
- * the last place.
- *
- * With `describesTrigger`, only the trigger the tooltip is open for, or last
- * was, has the popup as its description, since the popup holds the text of
- * that trigger. With an omitted `triggerId`, every trigger has it until one
- * is chosen, as with one trigger. Passing `null` selects no trigger. Each
- * trigger still needs its own accessible name.
- *
- * The triggers are found in the tooltip's own tree: an element that has the
- * same `id` but isn't one of its triggers is never taken for one. A trigger
- * that is removed while the tooltip is open leaves it where it is; the
- * consumer closes it, or moves it to another trigger.
+ * While open, hovering or focusing another trigger requests it immediately.
+ * Crossing a gap shorter than `closeDelay` keeps the same popup open.
+ * Only the selected trigger gets `data-popup-open` and, with
+ * `describesTrigger`, the popup's ID in `aria-describedby`. Omit `triggerId`
+ * to let the tooltip remember the last request. Until the first request,
+ * all such triggers share the description, as with a single trigger.
  *
  * On its way from the trigger to the popup, the pointer can cross the
  * triangle between where it left the trigger and the positioner's near edge
@@ -446,7 +426,7 @@ const TooltipMessage = UiSchema.TaggedEnum({
   // turn a newly shown tooltip takes.
   ChangedGroup: { newest: Schema.NullOr(Schema.Number), next: Schema.Number },
   ChangedPlacement: { placement: Positioning.Placement },
-  ChangedProps: { previousShown: Schema.Boolean }
+  ChangedMovement: { moved: Schema.Boolean }
 })
 
 // Only the pointer and focus, which the consumer would never store.
@@ -597,21 +577,22 @@ type TooltipUpdate = Component.Update<
   TooltipProps
 >
 
-// Whether a trigger other than the one the open tooltip is for was reached.
-const movesTo = ($: TooltipUpdate, triggerId: string | null): boolean => {
-  return triggerId !== null && activeOf($.model, $.props) !== triggerId
+// A controlled move takes effect only when the consumer changes triggerId.
+const moveTo = (
+  step: Component.Step<typeof TooltipModel.Type, typeof TooltipMessage.Type, TooltipEvents>,
+  props: TooltipProps,
+  triggerId: string | null,
+  instant: "focus" | null
+) => {
+  const stayed = step.run(Command.interrupt(WaitBeforeClosing))
+  const active = activeOf(step.model, props)
+  if (triggerId === null || active === triggerId) return stayed
+  return stayed.evolve({
+    trigger: triggerId,
+    instant,
+    moved: step.model.moved || (props.triggerId === undefined && active !== null)
+  }).emit(requestedOpenFor(triggerId))
 }
-
-// What an open tooltip records as it asks to go to another trigger, with no
-// delay. It has moved when it was for one: with none chosen yet, it only
-// learns which it is on.
-const movement = (
-  $: TooltipUpdate,
-  triggerId: string | null
-): Partial<typeof TooltipModel.Type> => ({
-  trigger: triggerId,
-  moved: $.model.moved || activeOf($.model, $.props) !== null
-})
 
 // The user closed the tooltip, if it shows. Any wait for `closeDelay` is over.
 const dismiss = ($: TooltipUpdate, instant = $.model.instant) =>
@@ -870,19 +851,9 @@ export const Tooltip = Html.component({
   }),
   update: {
     EnteredTrigger: ($, { triggerId }) => {
-      const entered = $.evolve({
-        onTrigger: true,
-        hoverTrigger: triggerId,
-        moved: shownBy($.props) && $.model.moved
-      })
+      const entered = $.evolve({ onTrigger: true, hoverTrigger: triggerId })
       if ($.props.disabled === true) return entered
-      if (shownBy($.props)) {
-        const stayed = entered.run(Command.interrupt(WaitBeforeClosing))
-        if (!movesTo($, triggerId)) return stayed
-        return stayed.evolve({ ...movement($, triggerId), instant: null }).emit(
-          requestedOpenFor(triggerId)
-        )
-      }
+      if ($.props.open) return moveTo(entered, $.props, triggerId, null)
       // A provider's group is open, or closed less than `timeout` ago.
       if ($.reads.group?.instant === true) {
         return entered.evolve({ instant: "delay", trigger: triggerId }).run(
@@ -907,25 +878,16 @@ export const Tooltip = Html.component({
       hoverableBy($.props) && $.model.inArea
         ? left($, { inArea: false })
         : $.model,
-    ShowedPositioner: ($) => $.evolve({ inArea: false, moved: false }),
+    ShowedPositioner: ($) => $.evolve({ inArea: false }),
     ReturnedToHoverArea: ($) =>
       hoverableBy($.props)
         ? $.evolve({ inArea: true }).run(Command.interrupt(WaitBeforeClosing))
         : $.model,
     FocusedTrigger: ($, { triggerId, visible }) => {
       if (!visible) return $.model
-      const focused = $.evolve({
-        focused: true,
-        moved: shownBy($.props) && $.model.moved
-      })
+      const focused = $.evolve({ focused: true })
       if ($.props.disabled === true) return focused
-      if (shownBy($.props)) {
-        const stayed = focused.run(Command.interrupt(WaitBeforeClosing))
-        if (!movesTo($, triggerId)) return stayed
-        return stayed.evolve({ ...movement($, triggerId), instant: "focus" }).emit(
-          requestedOpenFor(triggerId)
-        )
-      }
+      if ($.props.open) return moveTo(focused, $.props, triggerId, "focus")
       return focused.evolve({ instant: "focus", trigger: triggerId }).run(
         Command.interrupt(WaitBeforeOpening)
       ).emit(requestedOpenFor(triggerId))
@@ -970,12 +932,15 @@ export const Tooltip = Html.component({
         : $.model
     },
     ChangedPlacement: ($, { placement }) => $.evolve({ placement }),
-    ChangedProps: ($, { previousShown }) => !shownBy($.props) || !previousShown ? $.evolve({ moved: false }) : $.model
+    ChangedMovement: ($, { moved }) => $.evolve({ moved })
   },
-  onPropsChange: (props, previous) =>
-    shownBy(props) !== shownBy(previous)
-      ? TooltipMessage.ChangedProps({ previousShown: shownBy(previous) })
-      : undefined,
+  onPropsChange: (props, previous) => {
+    if (!shownBy(previous)) return
+    if (!shownBy(props)) return TooltipMessage.ChangedMovement({ moved: false })
+    if (previous.triggerId != null && props.triggerId != null && previous.triggerId !== props.triggerId) {
+      return TooltipMessage.ChangedMovement({ moved: true })
+    }
+  },
   parts: (p, model) => {
     const shown = shownBy(p.props)
     const placement = model.placement
