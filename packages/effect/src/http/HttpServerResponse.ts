@@ -312,14 +312,18 @@ export const json = (
   options?: Options.WithContentType | undefined
 ): Effect.Effect<HttpServerResponse, Body.HttpBodyError> => {
   const headers = options?.headers ? Headers.fromInput(options.headers) : Headers.empty
-  return Effect.map(Body.json(body, getContentType(options, headers)), (body) =>
-    makeResponse({
-      status: options?.status ?? 200,
-      statusText: options?.statusText,
-      headers,
-      cookies: options?.cookies,
-      body
-    }))
+  const contentType = getContentType(options, headers)
+  return Effect.try({
+    try: () =>
+      makeResponse({
+        status: options?.status ?? 200,
+        statusText: options?.statusText,
+        headers,
+        cookies: options?.cookies,
+        body: Body.jsonUnsafe(body, contentType)
+      }),
+    catch: (cause) => new Body.HttpBodyError({ reason: { _tag: "JsonError" }, cause })
+  })
 }
 
 /**
@@ -345,7 +349,7 @@ export const schemaJson = <A, RE>(
     options?: Options.WithContentType | undefined
   ): Effect.Effect<HttpServerResponse, Body.HttpBodyError, RE> => {
     const headers = options?.headers ? Headers.fromInput(options.headers) : Headers.empty
-    return Effect.map(encode(body, getContentType(options, headers)), (body) =>
+    return Effect.mapEager(encode(body, getContentType(options, headers)), (body) =>
       makeResponse({
         status: options?.status ?? 200,
         statusText: options?.statusText,
