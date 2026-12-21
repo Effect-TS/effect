@@ -1079,6 +1079,10 @@ export const mount: <
  * `init`. The query cache hydrates from `~query` and the Router still
  * determines the current location.
  *
+ * Hydration suppresses events from `init` for each instance whose Model it
+ * restores. If the root falls back to `init`, `onEmit` receives its events
+ * as it does with `mount`.
+ *
  * **Gotchas**
  *
  * Hydration runs Commands from `init` even when the Model decodes, so
