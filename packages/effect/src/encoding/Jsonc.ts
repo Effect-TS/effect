@@ -15,19 +15,36 @@ import * as internal from "../internal/jsonParser.ts"
 import * as Result from "../Result.ts"
 import { EncodingError } from "./EncodingError.ts"
 
-const fail = (input: string): never => {
+/**
+ * Options for {@link parse}.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.2
+ */
+export interface ParseOptions {
+  /**
+   * Allow trailing commas in objects and arrays (as in `tsconfig.json`). Defaults to `false`.
+   */
+  readonly allowTrailingComma?: boolean | undefined
+}
+
+const fail = (input: string, allowTrailingComma: boolean): never => {
   // Native errors differ across engines and may quote the input, so the strict parser
   // locates the error. It accepts exactly what JSON.parse accepts once comments are
   // removed; the final throw only guards against an engine that disagrees.
-  internal.parse(input, "JSONC")
+  internal.parse(input, "JSONC", allowTrailingComma)
   throw internal.syntaxError(input, input.length, "JSONC")
 }
 
 const lineEnd = /[\r\n]/g
 
-const parseUnsafe = (input: string): unknown => {
+const parseUnsafe = (input: string, allowTrailingComma: boolean): unknown => {
   // Ignore one leading BOM without shifting original-input error positions.
   if (input.charCodeAt(0) === 0xfeff) input = " " + input.slice(1)
+  if (allowTrailingComma) {
+    return internal.parse(input, "JSONC", true)
+  }
   let slash = input.indexOf("/")
   let json = input
   if (slash !== -1) {
@@ -57,7 +74,7 @@ const parseUnsafe = (input: string): unknown => {
         index = lineEnd.test(input) ? lineEnd.lastIndex - 1 : input.length
       } else if (next === 42) {
         const end = input.indexOf("*/", slash + 2)
-        if (end === -1) fail(input)
+        if (end === -1) fail(input, false)
         index = end + 2
       } else {
         // Not a comment; JSON.parse rejects it below.
@@ -75,7 +92,7 @@ const parseUnsafe = (input: string): unknown => {
   try {
     return JSON.parse(json)
   } catch {
-    return fail(input)
+    return fail(input, false)
   }
 }
 
@@ -93,7 +110,8 @@ const parseUnsafe = (input: string): unknown => {
  * **Gotchas**
  *
  * Error messages give a 1-based line and column, counted in UTF-16 code units,
- * but do not include the input text. Trailing commas and JSON5 extensions are
+ * but do not include the input text. Trailing commas are disabled by default
+ * and can be enabled with `{ allowTrailingComma: true }`. JSON5 extensions are
  * not accepted. Unlike `JSON.parse`, this function has no reviver.
  *
  * **Example** (Parsing a JSONC document)
@@ -104,15 +122,19 @@ const parseUnsafe = (input: string): unknown => {
  *
  * Jsonc.parse("{ \"port\": 8080 } // comment") // => Result.succeed({ port: 8080 })
  * Result.isFailure(Jsonc.parse("{ \"port\": 8080, }")) // => true
+ * Jsonc.parse("{ \"port\": 8080, }", { allowTrailingComma: true }) // => Result.succeed({ port: 8080 })
  * ```
  *
  * @stability unstable
  * @category decoding
  * @since 4.1.2
  */
-export const parse = (input: string): Result.Result<unknown, EncodingError> => {
+export const parse = (
+  input: string,
+  options?: ParseOptions
+): Result.Result<unknown, EncodingError> => {
   try {
-    return Result.succeed(parseUnsafe(input))
+    return Result.succeed(parseUnsafe(input, options?.allowTrailingComma === true))
   } catch (e) {
     return Result.fail(
       new EncodingError({

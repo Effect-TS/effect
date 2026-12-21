@@ -123,4 +123,53 @@ describe("Jsonc", () => {
   it("locates errors beyond the JavaScript call-stack limit", () => {
     assert.strictEqual(failureMessage("[".repeat(10_000) + "?"), "Invalid JSONC at line 1, column 10001")
   })
+
+  describe("allowTrailingComma", () => {
+    const parseWithTrailingComma = (input: string): unknown =>
+      Result.getOrThrow(Jsonc.parse(input, { allowTrailingComma: true }))
+
+    const failWithTrailingComma = (input: string): string => {
+      const error = Result.getOrThrow(Result.flip(Jsonc.parse(input, { allowTrailingComma: true })))
+      assert.strictEqual(error.kind, "Decode")
+      assert.strictEqual(error.module, "Jsonc")
+      return error.message
+    }
+
+    it("accepts trailing commas in objects, arrays, and before comments", () => {
+      assert.deepStrictEqual(
+        parseWithTrailingComma(`{
+          // tsconfig-style comments + trailing commas
+          "compilerOptions": {
+            "strict": true,
+            "lib": ["ESNext", /* comment */],
+          },
+        }`),
+        { compilerOptions: { strict: true, lib: ["ESNext"] } }
+      )
+      assert.deepStrictEqual(parseWithTrailingComma("[1, 2,]"), [1, 2])
+      assert.deepStrictEqual(parseWithTrailingComma("\uFEFF{\"a\": 1, /* trailing */ }"), { a: 1 })
+      assert.deepStrictEqual(
+        parseWithTrailingComma("{\"__proto__\":{\"polluted\":true},\"a\":1,}"),
+        JSON.parse("{\"__proto__\":{\"polluted\":true},\"a\":1}")
+      )
+    })
+
+    it("still rejects duplicate commas, comma-only containers, unterminated comments, and JSON5 syntax", () => {
+      assert.strictEqual(failWithTrailingComma("[1,,]"), "Invalid JSONC at line 1, column 4")
+      assert.strictEqual(failWithTrailingComma("{\"a\":1,,}"), "Invalid JSONC at line 1, column 8")
+      assert.strictEqual(failWithTrailingComma("[,]"), "Invalid JSONC at line 1, column 2")
+      assert.strictEqual(failWithTrailingComma("{,}"), "Invalid JSONC at line 1, column 2")
+      assert.strictEqual(failWithTrailingComma("{\n/* unterminated"), "Invalid JSONC at line 2, column 16")
+      assert.strictEqual(failWithTrailingComma("{a: 1,}"), "Invalid JSONC at line 1, column 2")
+      assert.strictEqual(failWithTrailingComma("['a',]"), "Invalid JSONC at line 1, column 2")
+      assert.strictEqual(failWithTrailingComma("0x1f"), "Invalid JSONC at line 1, column 2")
+      assert.strictEqual(failWithTrailingComma("NaN"), "Invalid JSONC at line 1, column 1")
+    })
+
+    it("keeps trailing commas disabled when omitted or false", () => {
+      assert.strictEqual(failureMessage("{\"a\":1,}"), "Invalid JSONC at line 1, column 8")
+      const err = Result.getOrThrow(Result.flip(Jsonc.parse("{\"a\":1,}", { allowTrailingComma: false })))
+      assert.strictEqual(err.message, "Invalid JSONC at line 1, column 8")
+    })
+  })
 })
