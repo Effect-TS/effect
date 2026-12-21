@@ -87,6 +87,9 @@ describe("PathFilter", () => {
     assertTrue(PathFilter.excludes(filter, "a/build/x"))
     assertTrue(PathFilter.excludes(filter, ".a//./build/x"))
     assertFalse(PathFilter.excludes(PathFilter.make([PathFilter.exclude("*", { dot: false })]), ".a"))
+    const ranges = PathFilter.make([PathFilter.exclude("dist/api{1..3}.js")])
+    assertTrue(PathFilter.excludes(ranges, "dist/api2.js"))
+    assertFalse(PathFilter.excludes(ranges, "dist/api4.js"))
   })
 
   it("dies on .. paths, bad scopes and non-relative patterns", () => {

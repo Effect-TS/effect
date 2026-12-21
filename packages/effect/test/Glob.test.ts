@@ -25,6 +25,19 @@ const cases: ReadonlyArray<{
   { pattern: "[{a,b}]", matches: ["{", ",", "}", "a", "b"], rejects: ["[a]", "c"] },
   { pattern: "[]{a,b}]", matches: ["]", "{", "b"], rejects: ["[]a]", "c"] },
   { pattern: "{[,]x,b}", matches: [",x", "b"], rejects: ["[", "]x"] },
+  {
+    pattern: "dist/api{1..3}.js",
+    matches: ["dist/api1.js", "dist/api2.js", "dist/api3.js"],
+    rejects: ["dist/api4.js"]
+  },
+  { pattern: "{3..1}{0..1}", matches: ["30", "21", "10"], rejects: ["40", "02", "{3..1}{0..1}"] },
+  { pattern: "{7..7}.{js,ts}", matches: ["7.js", "7.ts"], rejects: ["{7..7}.js"] },
+  { pattern: "{a,{8..10}}", matches: ["a", "8", "9", "10"], rejects: ["7", "11"] },
+  { pattern: "{-1..1}", matches: ["{-1..1}"], rejects: ["0"] },
+  { pattern: "{01..03}", matches: ["{01..03}"], rejects: ["02", "2"] },
+  { pattern: "{1..5..2}", matches: ["{1..5..2}"], rejects: ["3"] },
+  { pattern: "{a..c}", matches: ["{a..c}"], rejects: ["b"] },
+  { pattern: "{1\\..3}", matches: ["{1..3}"], rejects: ["2"] },
   { pattern: "[ab", matches: ["[ab"], rejects: ["a"] },
   { pattern: "\\*.ts", matches: ["*.ts"], rejects: ["a.ts"] },
   { pattern: "!(a)", matches: ["!(a)"], rejects: ["b"] },
@@ -59,6 +72,12 @@ describe("Glob", () => {
       const glob = Glob.make(pattern)
       assertFalse(Glob.match(glob, "a".repeat(20)))
       assertTrue(Glob.match(glob, pattern))
+      assertTrue(Glob.match(Glob.make("{1..100}{1..100}"), "100100"))
+      const ranges = "{1..101}{1..100}"
+      assertFalse(Glob.match(Glob.make(ranges), "11"))
+      assertTrue(Glob.match(Glob.make(ranges), ranges))
+      const huge = `{0..${Number.MAX_SAFE_INTEGER}}`
+      assertTrue(Glob.match(Glob.make(huge), huge))
     })
 
     it("matches repeated wildcards without exponential backtracking", () => {
