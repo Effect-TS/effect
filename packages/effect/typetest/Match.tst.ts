@@ -95,18 +95,25 @@ describe("Match", () => {
   })
 
   it("fn threads arguments through record and discriminator combinators", () => {
-    type Event = { readonly _tag: "A" } | { readonly _tag: "B" } | { readonly _tag: "C" }
+    type Event = { readonly _tag: "A" } | { readonly _tag: "B" } | { readonly _tag: "C" } | { readonly _tag: "D" }
     const tags = Match.fn((_context: boolean, event: Event) => event).pipe(
       Match.tags({ A: (_event, context) => context }),
       Match.tagStartsWith("B", (_event, context) => context),
+      Match.tagEndsWith("D", (_event, context) => context),
       Match.tagsExhaustive({ C: (_event, context) => context })
     )
     expect(tags).type.toBe<(context: boolean, event: Event) => boolean>()
 
-    type Kind = { readonly kind: "A" } | { readonly kind: "B" } | { readonly kind: "C" } | { readonly kind: "D" }
+    type Kind =
+      | { readonly kind: "A" }
+      | { readonly kind: "B" }
+      | { readonly kind: "C" }
+      | { readonly kind: "D" }
+      | { readonly kind: "E" }
     const kinds = Match.fn((_context: boolean, input: Kind) => input).pipe(
       Match.discriminator("kind")("A", (_input, context) => context),
       Match.discriminatorStartsWith("kind")("B", (_input, context) => context),
+      Match.discriminatorEndsWith("kind")("E", (_input, context) => context),
       Match.discriminators("kind")({ C: (_input, context) => context }),
       Match.discriminatorsExhaustive("kind")({ D: (_input, context) => context })
     )
@@ -315,6 +322,27 @@ describe("Match", () => {
         })
       )
     ).type.toBe<Effect.Effect<string | number>>()
+  })
+
+  it("tagEndsWith narrows handlers and tracks exhaustiveness by suffix", () => {
+    type Id =
+      | { readonly _tag: "DryadDatasetId"; readonly doi: string }
+      | { readonly _tag: "ZenodoDatasetId"; readonly doi: string }
+      | { readonly _tag: "ArxivPreprintId"; readonly arxivId: string }
+
+    expect(
+      Match.type<Id>().pipe(
+        Match.tagEndsWith("DatasetId", (id) => {
+          expect(id).type.toBe<
+            | { readonly _tag: "DryadDatasetId"; readonly doi: string }
+            | { readonly _tag: "ZenodoDatasetId"; readonly doi: string }
+          >()
+          return id.doi
+        }),
+        Match.tagEndsWith("PreprintId", (id) => id.arxivId.length),
+        Match.exhaustive
+      )
+    ).type.toBe<(u: Id) => string | number>()
   })
 
   it("tagsExhaustive rejects missing and unknown tags", () => {
