@@ -607,9 +607,7 @@ const pushChild = <Msg>(
  *
  * **Gotchas**
  *
- * Like `instanceof ElementBuilder`, this guard exposes the builder methods
- * in the true branch but leaves {@link Content} unchanged in the false
- * branch. Use `content._tag !== undefined` to narrow to a node.
+ * The false branch doesn't narrow {@link Content} to a node.
  *
  * @stability experimental
  * @category guards

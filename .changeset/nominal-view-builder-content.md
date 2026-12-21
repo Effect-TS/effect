@@ -2,7 +2,4 @@
 "effect": patch
 ---
 
-Speed up type checking for nested `effect/ui` views.
-
-Pass builders directly to `View.Content`. Spreads and structural copies lose the builder prototype and are now rejected.
-Use `View.toNode(content)` or check `content._tag !== undefined` where a negative `instanceof View.ElementBuilder` or `View.isElementBuilder` check previously narrowed content to a node.
+Speed up type checking for nested `effect/ui` views. `View.Content` now rejects spread or structurally copied builders, and a negative `instanceof View.ElementBuilder` check no longer narrows content to a node: use `content._tag !== undefined` or `View.toNode`.
