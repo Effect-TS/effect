@@ -176,7 +176,7 @@ type Emitter = {
   readonly decoderHelpers: Map<SchemaAST.AST, string>
   readonly unionHelpers: Map<SchemaAST.Union, string>
   readonly bindings: Array<Binding>
-  readonly constantIndexes: Map<unknown, number>
+  readonly constants: Map<unknown, string>
   readonly regexConstants: Map<string, RegExp>
   next: number
 }
@@ -195,12 +195,12 @@ const assignProperty = (output: string, key: string, value: string, name: Proper
     : `${output}[${key}]=${value}`
 
 const constant = (emitter: Emitter, value: unknown, reference: string): string => {
-  const cached = emitter.constantIndexes.get(value)
-  if (cached !== undefined) return `C[${cached}]`
-  const index = emitter.bindings.length
+  const cached = emitter.constants.get(value)
+  if (cached !== undefined) return cached
+  const name = `C[${emitter.bindings.length}]`
   emitter.bindings.push({ value, reference })
-  emitter.constantIndexes.set(value, index)
-  return `C[${index}]`
+  emitter.constants.set(value, name)
+  return name
 }
 
 const needsPresenceCheck = (ast: SchemaAST.AST): boolean => {
@@ -329,6 +329,10 @@ const getInlineCheck = (check: SchemaAST.Check<any>, astTag: SchemaAST.AST["_tag
           : `${rx}.test(${input})`
       }
     }
+    case "effect/schema/isStartingWith":
+      return astTag === "String" && Predicate.isObject(payload) && Predicate.isString(payload.startsWith)
+        ? (input) => `${input}.startsWith(${JSON.stringify(payload.startsWith)})`
+        : undefined
     case "effect/schema/isMinLength":
       return length && Predicate.isObject(payload) && Predicate.isNumber(payload.minLength) &&
           Number.isInteger(payload.minLength) && payload.minLength >= 0
@@ -419,7 +423,11 @@ const emitInlineUnionMember = (
       base = "true"
       break
     case "Literal":
-      base = `${input}===${constant(emitter, ast.literal, `${path}.literal`)}`
+      base = `${input}===${
+        typeof ast.literal === "string" && ast.literal.length <= 64
+          ? JSON.stringify(ast.literal)
+          : constant(emitter, ast.literal, `${path}.literal`)
+      }`
       break
     case "UniqueSymbol":
       base = `${input}===${constant(emitter, ast.symbol, `${path}.symbol`)}`
@@ -436,6 +444,48 @@ const emitInlineUnionMember = (
   return checks === undefined
     ? `(${base}&&!K(${constant(emitter, ast, path)},${input},0,o))`
     : `(${base}&&((o!==D&&o.disableChecks)||(${checks})))`
+}
+
+// Keep tag selection local to the union that owns it. Flattening a nested
+// choice here could read a discriminator before an earlier alternative wins.
+const isObjectChoice = (ast: SchemaAST.AST): boolean =>
+  ast._tag === "Objects"
+    ? ast.propertySignatures.length > 0
+    : ast._tag === "Union" && ast.types.length > 0 && ast.types.every(isObjectChoice)
+
+const objectChoice = (ast: SchemaAST.Union, input: string, emitter: Emitter, lines: Array<string>) => {
+  if (
+    ast.options?.mode === "oneOf" || !ast.types.length || ast.types.length > 6 ||
+    !ast.types.every(isObjectChoice)
+  ) return
+  const tags = ast.types.map(SchemaAST.collectSentinels)
+  const key = tags[0][0]?.key
+  if (key === undefined) {
+    if (!tags.every((s) => !s.length)) return
+    const isObject = variable(emitter)
+    lines.push(`const ${isObject}=typeof ${input}==="object"&&${input}!==null&&!Array.isArray(${input})`)
+    return ast.types.map(() => isObject)
+  }
+  if (
+    typeof key !== "string" || SchemaAST.requiresOwnProperty(key) ||
+    !tags.every((s) =>
+      s.length === 1 && s[0].key === key && typeof s[0].literal === "string" && s[0].literal.length <= 64
+    )
+  ) return
+  const tag = variable(emitter)
+  const k = JSON.stringify(key)
+  // Match getCandidateIndex, including the order of the property traps on a proxy.
+  const present = `Object.prototype.hasOwnProperty.call(${input},${k})||${k} in ${input}`
+  lines.push(
+    `const ${tag}=((typeof ${input}==="object"&&${input}!==null)||typeof ${input}==="function")&&(${present})?${input}[${k}]:R.missing`
+  )
+  // Inline only the tags used for routing. Ordinary literals remain bindings so
+  // AOT can share a factory across schemas with different literal values.
+  return tags.map(([s]) => {
+    const literal = JSON.stringify(s.literal)
+    emitter.constants.set(s.literal, literal)
+    return `${tag}===${literal}`
+  })
 }
 
 function emit(
@@ -557,6 +607,65 @@ const emitIndexes = (
     }
     statements.push(`for(let ${index}=0;${index}<${keys}.length;${index}++){${loop.join(";")}}`)
   }
+}
+
+// Write the leading fields together, then add optional keys in declaration order.
+// Detailed decoders must also distinguish a missing key from an invalid value.
+const emitFields = (
+  ast: SchemaAST.Objects,
+  input: string,
+  output: string | undefined,
+  statements: Array<string>,
+  emitter: Emitter,
+  path: string,
+  operation: Operation,
+  detailed?: {
+    readonly missing: (key: string, index: number) => string
+    readonly visit: (
+      type: SchemaAST.AST,
+      input: string,
+      path: string,
+      key: string,
+      lines: Array<string>
+    ) => string | undefined
+  }
+): boolean => {
+  let prefix: Array<string> | undefined = output === undefined ? undefined : []
+  for (let i = 0; i < ast.propertySignatures.length; i++) {
+    const { name, type } = ast.propertySignatures[i]
+    const optional = isOptional(type)
+    if (detailed && (typeof name !== "string" || name === "__proto__" || optional && type.encoding)) return false
+    if (prefix && optional) {
+      statements.push(`const ${output}={${prefix.join(",")}}`)
+      prefix = undefined
+    }
+    const p = `${path}.propertySignatures[${i}]`
+    const key = propertyKey(emitter, name, p + ".name")
+    const v = variable(emitter)
+    const code = [`const ${v}=${input}[${key}]`]
+    if (detailed && optional) code.push(`if(${v}!==R.missing){`)
+    const value = detailed
+      ? detailed.visit(type, v, p + ".type", key, code)
+      : emit(type, v, code, emitter, operation, p + ".type")
+    if (value === undefined) return false
+    if (prefix) {
+      const field = typeof name === "string" && name !== "__proto__" ? key : `[${key}]`
+      prefix.push(`${field}:${value}`)
+    } else if (output !== undefined) code.push(assignProperty(output, key, value, name))
+    if (detailed && optional) code.push("}")
+    const present = propertyPresence(input, key, name)
+    if (optional) statements.push(`if(${present}){${code.join(";")}}`)
+    else {
+      if (detailed || propertyNeedsPresenceCheck(name, type)) {
+        statements.push(
+          `if(!(${present}))${detailed ? detailed.missing(key, i) : "return " + failureExpression(operation)}`
+        )
+      }
+      statements.push(code.join(";"))
+    }
+  }
+  if (prefix) statements.push(`const ${output}={${prefix.join(",")}}`)
+  return true
 }
 
 const emitBase = (
@@ -730,37 +839,7 @@ const emitBase = (
         `if(${indexKeys ?? strict}&&E(${object},${input},${indexKeys ?? "void 0"}))return ${invalid}`
       )
       const output = needsValue ? variable(emitter) : undefined
-      // Flush before optional fields to preserve output key order.
-      let properties: Array<string> | undefined = needsValue ? [] : undefined
-      for (let propertyIndex = 0; propertyIndex < ast.propertySignatures.length; propertyIndex++) {
-        const property = ast.propertySignatures[propertyIndex]
-        const optional = isOptional(property.type)
-        if (properties !== undefined && optional) {
-          statements.push(`const ${output}={${properties.join(",")}}`)
-          properties = undefined
-        }
-        const propertyPath = `${path}.propertySignatures[${propertyIndex}]`
-        const key = propertyKey(emitter, property.name, `${propertyPath}.name`)
-        const value = variable(emitter)
-        const propertyStatements: Array<string> = [`const ${value}=${input}[${key}]`]
-        const decoded = emit(property.type, value, propertyStatements, emitter, operation, `${propertyPath}.type`)
-        if (properties !== undefined) {
-          const outputKey = typeof property.name === "string" && property.name !== "__proto__" ? key : `[${key}]`
-          properties.push(`${outputKey}:${decoded}`)
-        } else if (output !== undefined) {
-          propertyStatements.push(assignProperty(output, key, decoded, property.name))
-        }
-        statements.push(
-          optional
-            ? `if(${propertyPresence(input, key, property.name)}){${propertyStatements.join(";")}}`
-            : `${
-              propertyNeedsPresenceCheck(property.name, property.type)
-                ? `if(!(${propertyPresence(input, key, property.name)}))return ${invalid};`
-                : ""
-            }${propertyStatements.join(";")}`
-        )
-      }
-      if (properties !== undefined) statements.push(`const ${output}={${properties.join(",")}}`)
+      emitFields(ast, input, output, statements, emitter, path, operation)
       if (indexKeys !== undefined) emitIndexes(ast, input, output, statements, emitter, operation, path, indexKeys)
       return output ?? input
     }
@@ -797,6 +876,17 @@ const emitBase = (
         const checks = members.map((entry) => emitInlineUnionMember(entry.ast, input, emitter, entry.path, operation))
         statements.push(`if(!(${checks.join("||")}))return ${invalid}`)
         return input
+      }
+      const choice = objectChoice(ast, input, emitter, statements)
+      if (choice) {
+        const output = variable(emitter)
+        statements.push(`let ${output}=${invalid}`)
+        ast.types.forEach((type, i) => {
+          const decoder = emitDecoderHelper(type, emitter, operation, `${path}.types[${i}]`)
+          statements.push(`if(${output}===${invalid}&&${choice[i]})${output}=${decoder}(${input},o)`)
+        })
+        statements.push(`if(${output}===${invalid})return ${invalid}`)
+        return output
       }
       const candidates = variable(emitter)
       const output = variable(emitter)
@@ -849,18 +939,20 @@ export interface GeneratedOperation {
   readonly bindings: ReadonlyArray<Binding>
 }
 
+const makeEmitter = (): Emitter => ({
+  statements: [],
+  helpers: [],
+  initializers: [],
+  decoderHelpers: new Map(),
+  unionHelpers: new Map(),
+  bindings: [],
+  constants: new Map(),
+  regexConstants: new Map(),
+  next: 0
+})
+
 const emitOperation = (ast: SchemaAST.AST, operation: Operation, path = "ast"): GeneratedOperation => {
-  const emitter: Emitter = {
-    statements: [],
-    helpers: [],
-    initializers: [],
-    decoderHelpers: new Map(),
-    unionHelpers: new Map(),
-    bindings: [],
-    constantIndexes: new Map(),
-    regexConstants: new Map(),
-    next: 0
-  }
+  const emitter = makeEmitter()
   const output = emit(ast, "i", emitter.statements, emitter, operation, path)
   const bindings = {
     K: "getCheckIssues",
@@ -883,7 +975,7 @@ const renderOperation = (emitted: GeneratedOperation): string =>
   `(function(C,R){${emitted.source}})([${emitted.bindings.map((binding) => binding.reference).join(",")}],R)`
 
 /** @internal */
-export function generate(ast: SchemaAST.AST, operation: DecoderOperation): string | undefined {
+export function generate(ast: SchemaAST.AST, operation: DecoderOperation, root = true): string | undefined {
   if (operation === "make") {
     if (!shouldCompileMake(ast)) return undefined
     if (ast._tag === "Objects") {
@@ -905,6 +997,10 @@ export function generate(ast: SchemaAST.AST, operation: DecoderOperation): strin
     return "return " + renderOperation(emitOperation(ast, operation))
   }
   if (operation === "decodeEffect") {
+    if (root) {
+      const single = generateSinglePass(ast)
+      if (single) return single
+    }
     const encoding = emitEncoding(ast)
     if (encoding !== undefined) return encoding
   }
@@ -1002,6 +1098,210 @@ const canInlineEncoding = (ast: SchemaAST.AST): ast is SchemaAST.AST & { readonl
 
 const inlinePropertyHandler =
   `const handle=(state,index,property,present,input,result)=>{let value;if(R.isSameExit(result)){if(!present)return;value=input}else{if(!R.effectIsExit(result))return resume(state,index,result);if(result._tag!=="Success"||(value=result[R.args])===R.missing)return step(state,property,result)}const name=property.name;if(name==="__proto__")Object.defineProperty(state.out,name,{value,writable:true,enumerable:true,configurable:true});else state.out[name]=value}`
+
+// Single-pass synchronous decoding. The error path receives the failed value and
+// its enclosing inputs, so it never needs to repeat a completed conversion.
+/** @internal */
+export const generateSinglePass = (ast: SchemaAST.AST): string | undefined => {
+  if (
+    !(ast._tag === "Arrays" ||
+      ast._tag === "Objects" && ast.propertySignatures.some((p) => !canInlineEncoding(p.type))) ||
+    getEmission(ast) !== "unsupported"
+  ) return
+  const emitter = makeEmitter()
+  // Bound expansion of repeated subtrees. Error paths include the full stack of containers.
+  let budget = 256
+  let converted = false
+  const slots: Array<string> = []
+  const visit = (
+    lines: Array<string>,
+    node: SchemaAST.AST,
+    input: string,
+    path: string,
+    parents: string,
+    depth: number,
+    owner: string,
+    failure: (s: string, empty?: boolean) => string = (s) => `return fail(o,${s})`
+  ): string | undefined => {
+    if (
+      --budget < 0 || depth > 32 || getEncodingChecks(node) || node._tag === "Suspend" || node._tag === "Declaration"
+    ) return
+    const refAst = constant(emitter, node, path)
+    const err = (x: string, reason = "type") => failure(`${refAst},${x},"${reason}"${parents}`)
+    const output = variable(emitter)
+    let slot = owner
+    const capture = (init: boolean) => {
+      slot = variable(emitter)
+      slots.push(slot)
+      lines.push(
+        `if(${slot}===void 0){${slot}=${owner === "root" ? "root" : owner + ".child(" + refAst + ")"}${
+          init ? ";" + slot + ".init()" : ""
+        }}`
+      )
+    }
+    if (node._tag === "Union") {
+      capture(false)
+      if (!node.types.length || node.checks || node.options?.mode === "oneOf" || getEmission(node) === "unsupported") {
+        return
+      }
+      const size = getFacts(node)!.nodes
+      if (size > 64 || size > budget) return
+      budget -= size
+      const members = flattenUnionMembers(node, path)
+      if (
+        members.length &&
+        members.every((m) =>
+          canInlineUnionMember(m.ast, "decode") && !needsPresenceCheck(m.ast) && m.ast._tag !== "Symbol" &&
+          m.ast._tag !== "UniqueSymbol" && (!m.ast.checks || getInlineChecks(m.ast.checks, m.ast._tag))
+        )
+      ) {
+        // Resolve each newly successful alternative once. This preserves which
+        // child registrations are visible if a later call needs the parser.
+        const checks = members.map((m) => {
+          const seen = variable(emitter)
+          slots.push(seen)
+          const guard = emitInlineUnionMember(m.ast, input, emitter, m.path, "decode")
+          return `((${guard})&&(${seen}===true||(${slot}.parse(${input},o),${seen}=true)))`
+        })
+        lines.push(`if(!(${checks.join("||")}))${failure(`${refAst},${input},${slot}.parse(${input},o)${parents}`)}`)
+        return input
+      }
+      const choice = objectChoice(node, input, emitter, lines)
+      if (!choice) return
+      const union = variable(emitter)
+      const errors: Array<string> = []
+      lines.push(`let ${output};${union}:{`)
+      for (let j = 0; j < node.types.length; j++) {
+        const type = node.types[j]
+        const ref = `${path}.types[${j}]`
+        const name = variable(emitter), label = variable(emitter)
+        lines.push(`let ${name};if(${choice[j]}){${label}:{`)
+        const decoded = visit(
+          lines,
+          type,
+          input,
+          ref,
+          "",
+          depth + 1,
+          slot,
+          (args, empty) => `{${name}=${empty ? "null" : `[${args}]`};break ${label}}`
+        )
+        if (!decoded) return
+        lines.push(`${output}=${decoded};break ${union}}}`)
+        errors.push(name)
+      }
+      if (!parents) {
+        lines.push(
+          `if(${errors.map((n) => n + "===void 0").join("&&")})${failure(`${refAst},${input},[]${parents}`, true)}`
+        )
+      }
+      lines.push(`${failure(`${refAst},${input},[${errors.join(",")}]${parents}`)}}`)
+      return output
+    }
+    if (node._tag === "Arrays") {
+      if (node.encoding || node.checks || node.elements.length || node.rest.length !== 1 || isOptional(node.rest[0])) {
+        return
+      }
+      const j = variable(emitter), item = variable(emitter)
+      lines.push(`if(!Array.isArray(${input}))${err(input)}`)
+      capture(true)
+      lines.push(
+        `const ${output}=new Array(${input}.length)`,
+        `for(let ${j}=0;${j}<${output}.length;${j}++){const ${item}=${input}[${j}]`
+      )
+      const decoded = visit(
+        lines,
+        node.rest[0],
+        item,
+        path + ".rest[0]",
+        `,[${refAst},${input},${j}]${parents}`,
+        depth + 1,
+        slot,
+        failure
+      )
+      if (!decoded) return
+      lines.push(`${output}[${j}]=${decoded}}`)
+      return output
+    }
+    if (node._tag === "Objects") {
+      if (node.encoding || node.checks || (!node.propertySignatures.length && !node.indexSignatures.length)) return
+      lines.push(`if(typeof ${input}!=="object"||${input}===null||Array.isArray(${input}))${err(input)}`)
+      capture(true)
+      if (
+        !emitFields(node, input, output, lines, emitter, path, "decode", {
+          missing: (key, index) =>
+            failure(
+              `${refAst}.propertySignatures[${index}].type,R.missing,"type",[${refAst},${input},${key}]${parents}`
+            ),
+          visit: (type, arg, p, key, code) =>
+            visit(code, type, arg, p, `,[${refAst},${input},${key}]${parents}`, depth + 1, slot, failure)
+        })
+      ) return
+      if (node.indexSignatures.length) {
+        const index = node.indexSignatures[0]
+        if (
+          node.propertySignatures.length || node.indexSignatures.length !== 1 || index.parameter._tag !== "String" ||
+          index.parameter.checks || index.parameter.encoding || index.type.encoding
+        ) return
+        const keys = variable(emitter), k = variable(emitter), key = variable(emitter), arg = variable(emitter)
+        lines.push(
+          `const ${keys}=Object.keys(${input});for(let ${k}=0;${k}<${keys}.length;${k}++){const ${key}=${keys}[${k}],${arg}=${input}[${key}];if(${arg}===R.missing)continue`
+        )
+        const decoded = visit(
+          lines,
+          index.type,
+          arg,
+          path + ".indexSignatures[0].type",
+          `,[${refAst},${input},${key}]${parents}`,
+          depth + 1,
+          slot,
+          failure
+        )
+        if (!decoded) return
+        lines.push(
+          `if(${key}==="__proto__")Object.defineProperty(${output},${key},{value:${decoded},writable:true,enumerable:true,configurable:true});else ${output}[${key}]=${decoded}}`
+        )
+      }
+      return output
+    }
+    const test = (a: SchemaAST.AST, x: string, p: string, encoded = false) => {
+      const base = a._tag === "Literal"
+        ? `${x}===${constant(emitter, a.literal, p + ".literal")}`
+        : inlineTypePredicate(a, x, p)
+      if (!base || needsPresenceCheck(a) || a._tag === "Symbol" || a._tag === "UniqueSymbol" || getEncodingChecks(a)) {
+        return false
+      }
+      lines.push(`if(!(${base}))${err(x, encoded ? "source" : "type")}`)
+      if (a.checks) {
+        const checked = emitInlineChecks(a.checks, x, emitter, a._tag)
+        if (!checked) return false
+        lines.push(`if(!(${checked}))${err(x, encoded ? "sourceCheck" : "check")}`)
+      }
+      return true
+    }
+    if (!node.encoding) return test(node, input, path) ? input : undefined
+    const link = node.encoding[0]
+    if (
+      node.encoding.length !== 1 || link.to.encoding || link.transformation._tag !== "Transformation" ||
+      link.transformation.decode._tag !== "Transform" || !test(link.to, input, path + ".encoding[0].to", true)
+    ) return
+    converted = true
+    const transform = constant(
+      emitter,
+      link.transformation.decode.transform,
+      path + ".encoding[0].transformation.decode.transform"
+    )
+    lines.push(`const ${output}=(0,${transform})(${input})`)
+    return test(node, output, path) ? output : undefined
+  }
+  const out = visit(emitter.statements, ast, "i", "ast", "", 0, "root")
+  if (!out || !converted) return
+  return `const D=R.defaultParseOptions,C=[${emitter.bindings.map((b) => b.reference).join(",")}];let ${
+    slots.join(",")
+  };return singlePass(ast,resolve,(root,fail)=>function(i,o,m,d,j){
+    try{${emitter.statements.join(";")};return R.succeed(${out},d,j)}catch(e){return R.die(e)}
+  })`
+}
 
 const emitObject = (ast: SchemaAST.Objects, modeArg: string): string => {
   const initializers: Array<string> = []

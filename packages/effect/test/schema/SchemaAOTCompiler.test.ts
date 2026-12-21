@@ -333,6 +333,20 @@ describe("SchemaAOTCompiler", { concurrent: false }, () => {
     assert.strictEqual(source.match(/function d\d+\(ast,resolve,operation\)/g)?.length, 2)
   })
 
+  it("shares a decoder across roots with different string literals and conversions", async () => {
+    const schemas = ["created", "updated", "removed"].map((kind) =>
+      Schema.Struct({ kind: Schema.Literal(kind), value: Schema.FiniteFromString })
+    )
+    const targets = schemas.map(({ ast }) => ({ ast, operations: ["decode"] as const }))
+    const source = SchemaAOTCompiler.compile(targets)
+    assert.strictEqual(source.match(/function d\d+\(ast,resolve,operation\)/g)?.length, 1)
+    const install = await compileInstaller(...targets)
+    install()
+    const decode = SchemaParser.decodeUnknownSync(schemas[1])
+    assert.deepStrictEqual(decode({ kind: "updated", value: "1" }), { kind: "updated", value: 1 })
+    assert.throws(() => decode({ kind: "created", value: "1" }))
+  })
+
   it("preserves required, optional, and __proto__ property presence checks", () => {
     const schema = Schema.Struct({
       required: Schema.UndefinedOr(Schema.String),

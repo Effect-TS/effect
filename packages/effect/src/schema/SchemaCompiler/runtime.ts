@@ -7,9 +7,12 @@
  * @since 4.0.0
  */
 import * as Effect from "../../Effect.ts"
+import type * as Exit from "../../Exit.ts"
 import { effectIsExit, resolveConcurrency } from "../../internal/effect.ts"
 import * as InternalRecord from "../../internal/record.ts"
+import * as InternalSchemaCause from "../../internal/schema/cause.ts"
 import {
+  hasCustomDecoders,
   lazyParser,
   type Resolve,
   resolve,
@@ -209,6 +212,103 @@ const make = (
   const child = (ast: SchemaAST.AST) => lazyParser(resolve, ast, "makeEffect")
   const field = (ast: SchemaAST.AST) => Interpreter.compileField(ast, child)
   return Interpreter.compile(ast, child, field, makeBase(ast, child, field, generate))
+}
+
+interface Scope {
+  readonly parse: SchemaIssueParser
+  readonly child?: (ast: SchemaAST.AST) => Scope
+  readonly init?: () => void
+}
+
+// Capture child parsers on first use, just as the detailed parser would. A later
+// registration can still affect a union branch that we have not taken.
+/** @internal */
+export const singlePass = (
+  ast: SchemaAST.AST,
+  resolve: Resolve,
+  build: (root: Scope, fail: typeof failParse) => SchemaIssueParser
+): SchemaIssueParser => {
+  const bind = (node: SchemaAST.AST): Scope => {
+    const children = new Map<SchemaAST.AST, Scope>()
+    const child = (t: SchemaAST.AST, fallback = false) => {
+      let cached = children.get(t)
+      if (!cached) {
+        cached = fallback && hasCustomDecoders || t._tag !== "Objects" && t._tag !== "Arrays" && t._tag !== "Union"
+          ? { parse: lazyParser(resolve, t, "parser") } :
+          bind(t)
+        children.set(t, cached)
+      }
+      return cached
+    }
+    const compile: Compiler = (t) => child(t, true).parse
+    const parse = node._tag === "Arrays" ? makeArrayBase(node, compile, compile) : node.getParser(compile)
+    return {
+      parse,
+      child,
+      init: () => {
+        if (node._tag === "Objects") {
+          for (const p of node.propertySignatures) child(p.type)
+          for (const p of node.indexSignatures) {
+            child(SchemaAST.parameterFromPropertyKey(p.parameter))
+            child(p.type)
+          }
+        } else if (node._tag === "Arrays") child(node.rest[0])
+      }
+    }
+  }
+  const root = bind(ast)
+  const fast = build(root, failParse)
+  return (input, options, mode, output, index) =>
+    mode && options === SchemaAST.defaultParseOptions && input !== InternalParser.missing
+      ? fast(input, options, mode, output, index)
+      : root.parse(input, options, mode)
+}
+
+// On a rejected alternative, record only what the generated code has already
+// read. Materialize issues only when the entire choice fails. A skipped member
+// is undefined. A nested choice with no candidates is null.
+type Rejection = readonly [
+  node: SchemaAST.AST,
+  value: unknown,
+  reason:
+    | "type"
+    | "source"
+    | "check"
+    | "sourceCheck"
+    | Exit.Failure<unknown, SchemaIssue.Issue>
+    | Array<Rejection | undefined | null>,
+  ...parents: Array<readonly [SchemaAST.Objects | SchemaAST.Arrays, unknown, PropertyKey]>
+]
+
+const failParse = (options: SchemaAST.ParseOptions, ...args: Rejection) => {
+  const make = ([node, value, reason, ...parents]: Rejection): SchemaIssue.Issue => {
+    let issue: SchemaIssue.Issue
+    if (value === InternalParser.missing) {
+      issue = new SchemaIssue.MissingKey(node.context?.annotations)
+    } else if (Array.isArray(reason)) {
+      const union = node as SchemaAST.Union
+      const issues = reason.flatMap((r, i) =>
+        r === undefined ?
+          [] :
+          [r === null ? new SchemaIssue.AnyOf(union.types[i] as SchemaAST.Union, [], value, options) : make(r)]
+      )
+      issue = new SchemaIssue.AnyOf(union, issues, value, options)
+    } else if (typeof reason !== "string") {
+      issue = InternalSchemaCause.getSchemaIssueOrThrow(reason.cause, "Invalid union failure")
+    } else {
+      const encoded = reason === "source" || reason === "sourceCheck"
+      const source = encoded ? node.encoding![0].to : node
+      issue = reason === "check" || reason === "sourceCheck" ?
+        new SchemaIssue.Composite(source, getCheckIssues(source, value, false, options)!, value, options) :
+        new SchemaIssue.InvalidType(source, value, options)
+      if (encoded) issue = new SchemaIssue.Encoding(node, issue, value, options)
+    }
+    for (const [parent, input, key] of parents) {
+      issue = new SchemaIssue.Composite(parent, [new SchemaIssue.Pointer([key], issue)], input, options)
+    }
+    return issue
+  }
+  return Effect.fail(make(args))
 }
 
 const getCheckIssues = (
