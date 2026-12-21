@@ -175,7 +175,8 @@ export const makeUpgradeHandler = <R, E>(
       const nodeResponse = () => {
         if (nodeResponse_ === undefined) {
           nodeResponse_ = new Http.ServerResponse(nodeRequest)
-          if (upgraded) {
+          if (upgraded || socket.destroyed) {
+            // End without assigning the socket so handleResponse skips HTTP writes.
             nodeResponse_.end()
           } else {
             nodeResponse_.assignSocket(socket as any)
@@ -190,12 +191,23 @@ export const makeUpgradeHandler = <R, E>(
         lazyWss,
         (wss) =>
           Effect.acquireRelease(
-            Effect.async<globalThis.WebSocket>((resume) =>
+            Effect.async<globalThis.WebSocket, Socket.SocketError>((resume) => {
+              // A refused handshake never invokes the callback, so fail on close instead.
+              const onClose = () =>
+                resume(Effect.fail(
+                  new Socket.SocketGenericError({
+                    reason: "Open",
+                    cause: new globalThis.Error("The socket closed before the upgrade")
+                  })
+                ))
+              if (socket.destroyed) return onClose()
+              socket.once("close", onClose)
               wss.handleUpgrade(nodeRequest, socket, head, (ws) => {
+                socket.off("close", onClose)
                 upgraded = true
                 resume(Effect.succeed(ws as any))
               })
-            ),
+            }),
             (ws, exit) =>
               Effect.sync(() => {
                 ws.close(exit._tag === "Success" ? 1000 : Cause.isInterruptedOnly(exit.cause) ? 1001 : 1011)
@@ -391,9 +403,7 @@ const handleResponse = (request: ServerRequest.HttpServerRequest, response: Serv
 
     if (request.method === "HEAD") {
       nodeResponse.writeHead(response.status, headers)
-      return Effect.async<void>((resume) => {
-        nodeResponse.end(() => resume(Effect.void))
-      })
+      return endAndAwait(nodeResponse)
     }
     const body = response.body
     switch (body._tag) {
@@ -422,15 +432,11 @@ const handleResponse = (request: ServerRequest.HttpServerRequest, response: Serv
             Effect.tapErrorCause(handleCause(nodeResponse, response))
           )
         }
-        return Effect.async<void>((resume) => {
-          nodeResponse.end(body.body, () => resume(Effect.void))
-        })
+        return endAndAwait(nodeResponse, body.body)
       }
       case "Uint8Array": {
         nodeResponse.writeHead(response.status, headers)
-        return Effect.async<void>((resume) => {
-          nodeResponse.end(body.body, () => resume(Effect.void))
-        })
+        return endAndAwait(nodeResponse, body.body)
       }
       case "FormData": {
         return Effect.suspend(() => {
@@ -514,6 +520,26 @@ const handleCause = (
       )
     })
   )
+
+// `end`'s callback only runs on `finish`, which a disconnect replaces with `close`.
+// A response that is already destroyed emits neither.
+const endAndAwait = (nodeResponse: Http.ServerResponse, chunk?: unknown): Effect.Effect<void> =>
+  Effect.async<void>((resume) => {
+    if (nodeResponse.destroyed) return resume(Effect.void)
+    let completed = false
+    const done = () => {
+      if (completed) return
+      completed = true
+      nodeResponse.off("close", done)
+      resume(Effect.void)
+    }
+    nodeResponse.once("close", done)
+    if (chunk === undefined) {
+      nodeResponse.end(done)
+    } else {
+      nodeResponse.end(chunk, done)
+    }
+  })
 
 /** @internal */
 export const toIncomingMessage = (self: ServerRequest.HttpServerRequest): Http.IncomingMessage =>

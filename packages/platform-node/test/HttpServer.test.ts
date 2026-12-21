@@ -17,7 +17,7 @@ import {
   Socket,
   UrlParams
 } from "@effect/platform"
-import { NodeHttpServer } from "@effect/platform-node"
+import { NodeHttpServer, NodeHttpServerRequest } from "@effect/platform-node"
 import { assert, describe, expect, it } from "@effect/vitest"
 import { Deferred, Duration, Fiber, Stream } from "effect"
 import * as Cause from "effect/Cause"
@@ -28,6 +28,7 @@ import * as Schema from "effect/Schema"
 import * as Tracer from "effect/Tracer"
 import * as Buffer from "node:buffer"
 import { randomBytes } from "node:crypto"
+import { once } from "node:events"
 import { createConnection } from "node:net"
 
 const Todo = Schema.Struct({
@@ -484,6 +485,26 @@ describe("HttpServer", () => {
       expect(response.status).toEqual(499)
     }).pipe(Effect.provide(NodeHttpServer.layerTest)))
 
+  it.scopedLive("closes the request scope when the client disconnects before the response", () =>
+    Effect.gen(function*() {
+      const started = yield* Deferred.make<void>()
+      const finalized = yield* Deferred.make<void>()
+      yield* Effect.gen(function*() {
+        const response = NodeHttpServerRequest.toServerResponse(yield* HttpServerRequest.HttpServerRequest)
+        yield* Effect.addFinalizer(() => Deferred.succeed(finalized, void 0))
+        const closed = once(response, "close")
+        yield* Deferred.succeed(started, void 0)
+        yield* Effect.promise(() => closed)
+        return HttpServerResponse.text("disconnected")
+      }).pipe(HttpServer.serveEffect())
+
+      const client = yield* HttpClient.HttpClient
+      const fiber = yield* Effect.fork(client.get("/"))
+      yield* Deferred.await(started)
+      yield* Fiber.interrupt(fiber)
+      yield* Deferred.await(finalized)
+    }).pipe(Effect.provide(NodeHttpServer.layerTest)))
+
   it.effect("causeResponse uses client abort when present", () =>
     Effect.gen(function*() {
       const parentFiberId = yield* Effect.fiberId
@@ -821,6 +842,24 @@ describe("HttpServer", () => {
   })
 
   describe("HttpServerRequest.upgrade", () => {
+    it.scoped("fails with an Open error and finalizes the request when ws refuses the upgrade", () =>
+      Effect.gen(function*() {
+        const finalized = yield* Deferred.make<Socket.SocketError>()
+        yield* Effect.gen(function*() {
+          const socket = yield* HttpServerRequest.upgrade
+          const error = yield* Effect.flip(socket.runRaw(constVoid))
+          yield* Effect.addFinalizer(() => Deferred.succeed(finalized, error))
+          return HttpServerResponse.text("upgrade refused", { status: 400 })
+        }).pipe(HttpServer.serveEffect())
+
+        const address = (yield* HttpServer.HttpServer).address
+        assert(address._tag === "TcpAddress")
+        const response = yield* Effect.promise(() => rawUpgradeRequest(address.port, "/ws", "invalid"))
+        assert.match(response, /^HTTP\/1\.1 400/)
+        const error = yield* Deferred.await(finalized)
+        assert.strictEqual(error.reason, "Open")
+      }).pipe(Effect.provide(NodeHttpServer.layerTest)))
+
     it.scoped("preserves middleware state across upgrade requests", () =>
       Effect.gen(function*() {
         const observed: Array<number> = []
@@ -993,13 +1032,13 @@ const parseWebSocketFrames = (
   return { frames, trailing: stream.subarray(offset) }
 }
 
-const upgradeRequest = (path: string): string =>
+const upgradeRequest = (path: string, key = randomBytes(16).toString("base64")): string =>
   [
     `GET ${path} HTTP/1.1`,
     "Host: 127.0.0.1",
     "Upgrade: websocket",
     "Connection: Upgrade",
-    `Sec-WebSocket-Key: ${randomBytes(16).toString("base64")}`,
+    `Sec-WebSocket-Key: ${key}`,
     "Sec-WebSocket-Version: 13",
     "",
     ""
@@ -1067,7 +1106,7 @@ const rawWebSocket = (
     })
   })
 
-const rawUpgradeRequest = (port: number, path: string): Promise<string> =>
+const rawUpgradeRequest = (port: number, path: string, key?: string): Promise<string> =>
   new Promise((resolve, reject) => {
     const socket = createConnection({ host: "127.0.0.1", port })
     const timer = setTimeout(() => {
@@ -1075,7 +1114,7 @@ const rawUpgradeRequest = (port: number, path: string): Promise<string> =>
       reject(new Error("the upgrade request was not answered in time"))
     }, 5000)
     let stream = Buffer.Buffer.alloc(0)
-    socket.on("connect", () => socket.write(upgradeRequest(path)))
+    socket.on("connect", () => socket.write(upgradeRequest(path, key)))
     socket.on("data", (data) => {
       stream = Buffer.Buffer.concat([stream, data])
     })
