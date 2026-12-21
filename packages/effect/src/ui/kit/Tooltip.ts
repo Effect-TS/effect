@@ -801,8 +801,8 @@ export const TooltipProvider = Html.component({
  *
  * **Details**
  *
- * The parts also return `open`, `side` and `align`, resolved, for markup
- * that depends on them. `open` is false while the tooltip is disabled.
+ * The parts also return `open`, `triggerId`, `side` and `align`, resolved, for
+ * markup that depends on them. `open` is false while the tooltip is disabled.
  *
  * Every part takes the consumer's builder and returns it with the part
  * applied, so the consumer goes on chaining and adds the children. The
@@ -1080,6 +1080,7 @@ export const Tooltip = Html.component({
         .forward((node) => node.attr("style", withStyle(node.elementAttrs.style, arrowStyle))))
     return {
       open: shown,
+      triggerId: active,
       side,
       align,
       trigger,

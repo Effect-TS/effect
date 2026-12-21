@@ -103,6 +103,7 @@ describe("Tooltip", () => {
           key: "t",
           props: { open: true, triggerId: "a" },
           view: (tooltip) => {
+            expect(tooltip.triggerId).type.toBe<string | null>()
             expect(tooltip.trigger(h.button.attr("id", "a"))).type.toBe<Button>()
             return tooltip.trigger(h.button)
           }
