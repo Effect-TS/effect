@@ -154,7 +154,6 @@ const makeClient = (options: {
   readonly borrow?: boolean | undefined
   readonly commit?: Effect.Effect<void, SqlError.SqlError> | undefined
   readonly isTransaction?: SqlClient.SqlClient.MakeOptions["isTransaction"]
-  readonly transactionEndedError?: SqlClient.SqlClient.MakeOptions["transactionEndedError"]
   readonly prepareTransactionControls?: boolean | undefined
   readonly release?: Effect.Effect<void> | undefined
   readonly releaseSavepoint?: boolean | undefined
@@ -188,7 +187,6 @@ const makeClient = (options: {
     prepareTransactionControls: options.prepareTransactionControls,
     begin: options.begin,
     isTransaction: options.isTransaction,
-    transactionEndedError: options.transactionEndedError,
     releaseSavepoint: options.releaseSavepoint ? (name) => `RELEASE SAVEPOINT ${name}` : undefined,
     borrower: options.borrow ? (f) => Effect.andThen(record("borrow"), f(connection)) : undefined,
     commit: commit === undefined ? undefined : () => Effect.andThen(record("COMMIT"), commit)
@@ -358,8 +356,7 @@ describe("SqlClient", () => {
         let open = true
         const lost = sqlError("connection lost")
         const { calls, sql } = yield* makeClient({
-          isTransaction: () => open,
-          transactionEndedError: () => driverError ? lost : undefined
+          isTransaction: () => open || (driverError && lost)
         })
         const [statement, nested] = yield* sql.withTransaction(Effect.gen(function*() {
           open = false
