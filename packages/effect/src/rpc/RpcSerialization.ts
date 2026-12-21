@@ -512,7 +512,8 @@ function decodeJsonRpcRaw(
 const isJsonRpcMessage = (u: unknown): u is { [x: PropertyKey]: unknown } =>
   Predicate.isObject(u) && (Object.hasOwn(u, "method") || Object.hasOwn(u, "result") || Object.hasOwn(u, "error"))
 
-const isStrictJsonRpcId = (id: unknown): boolean => id === null || typeof id === "string" || Number.isSafeInteger(id)
+const isStrictJsonRpcId = (id: unknown): boolean =>
+  id === null || typeof id === "string" || (typeof id === "number" && Number.isFinite(id))
 
 const isStrictJsonRpcMessage = (u: unknown): u is { [x: PropertyKey]: unknown } =>
   isJsonRpcMessage(u) &&
