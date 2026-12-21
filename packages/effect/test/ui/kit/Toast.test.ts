@@ -11,7 +11,7 @@ import { holdExits, popovers, resizeObservers, retarget, tick } from "./utils/do
 
 // The first post is a loading toast; Complete turns it into a timed success.
 const PosterMessage = UiSchema.TaggedEnum({
-  ClickedPost: {},
+  ClickedPost: { dismissible: Schema.optional(Schema.Boolean) },
   ClickedDrop: {},
   CompletedUpload: {}
 })
@@ -24,12 +24,13 @@ const Poster = Html.component({
   .make({
     init: () => 0,
     update: {
-      ClickedPost: ($) =>
+      ClickedPost: ($, { dismissible }) =>
         $.set($.model + 1).send(ToastProvider, {
           _tag: "RequestedAdd",
           toast: {
             id: "t" + ($.model + 1),
             title: "Toast",
+            dismissible,
             priority: $.model === 0 ? "high" : "low",
             type: $.model === 0 ? "loading" : "success"
           }
@@ -44,8 +45,10 @@ const Poster = Html.component({
     },
     view: (h) =>
       h.div(
-        h.button.attr("id", "post").on("click", PosterMessage.ClickedPost())
+        h.button.attr("id", "post").on("click", PosterMessage.ClickedPost({}))
           .children("Post"),
+        h.button.attr("id", "pin").on("click", PosterMessage.ClickedPost({ dismissible: false }))
+          .children("Pin"),
         h.button.attr("id", "complete").on(
           "click",
           PosterMessage.CompletedUpload()
@@ -738,6 +741,21 @@ describe("ToastProvider", { concurrent: false }, () => {
       t2.dispatchEvent(down)
       yield* tick
       assert.isTrue(expanded())
+    }))
+
+  it.effect("a toast with dismissible: false ignores Escape and swipes and leaves touch-action alone", () =>
+    Effect.gen(function*() {
+      yield* holdExits
+      const { byId } = yield* mountPage(0, { swipeDirections: ["right"] })
+      byId("pin")!.click()
+      yield* tick
+      const toast = byId("t1")!
+      assert.strictEqual(toast.style.getPropertyValue("touch-action"), "")
+      press(toast, "Escape")
+      drag(toast, 60, 5)
+      release(toast, 60)
+      yield* tick
+      assert.isFalse(toast.hasAttribute("data-ending-style"))
     }))
 
   it.effect("a drag writes its movement and pauses the timers, and a release at 40px or 0.5px/ms in an allowed direction dismisses", () =>
