@@ -925,9 +925,24 @@ const watch = (
         const popupStyle = view.getComputedStyle(list)
         const rtl = positionerStyle.direction === "rtl"
         const triggerRect = anchor.getBoundingClientRect()
-        let positionerRect = node.getBoundingClientRect()
+        let width = triggerRect.width
+        if (text !== null && value !== null) {
+          const initialRect = node.getBoundingClientRect()
+          const textRect = text.getBoundingClientRect()
+          const valueRect = value.getBoundingClientRect()
+          const itemInset = rtl
+            ? initialRect.right - textRect.right
+            : textRect.left - initialRect.left
+          const triggerInset = rtl
+            ? triggerRect.right - valueRect.right
+            : valueRect.left - triggerRect.left
+          width += itemInset - triggerInset
+        }
+        // Sizing the popup can move RTL text and change line wrapping.
+        write(node, "--item-aligned-width", Math.max(0, width) + "px")
+        const positionerRect = node.getBoundingClientRect()
         const element = scroller()
-        let scrollHeight = element.scrollHeight
+        const scrollHeight = element.scrollHeight
         const borderBottom = parseFloat(popupStyle.borderBottomWidth) || 0
         const [marginTop, marginBottom] = gaps(positionerStyle)
         const minHeight = parseFloat(positionerStyle.minHeight) || 100
@@ -942,26 +957,7 @@ const watch = (
         let textRect: DOMRect | undefined
         if (text !== null && value !== null) {
           const valueRect = value.getBoundingClientRect()
-          const initialTextRect = text.getBoundingClientRect()
-          const itemInset = rtl
-            ? positionerRect.right - initialTextRect.right
-            : initialTextRect.left - positionerRect.left
-          const triggerInset = rtl
-            ? triggerRect.right - valueRect.right
-            : valueRect.left - triggerRect.left
-          write(
-            node,
-            "--item-aligned-width",
-            Math.max(0, triggerRect.width + itemInset - triggerInset) + "px"
-          )
-        } else {
-          write(node, "--item-aligned-width", triggerRect.width + "px")
-        }
-        positionerRect = node.getBoundingClientRect()
-        scrollHeight = element.scrollHeight
-        textRect = text?.getBoundingClientRect()
-        if (textRect !== undefined && value !== null) {
-          const valueRect = value.getBoundingClientRect()
+          textRect = text.getBoundingClientRect()
           left = positionerRect.left + (rtl
             ? valueRect.right - textRect.right
             : valueRect.left - textRect.left)

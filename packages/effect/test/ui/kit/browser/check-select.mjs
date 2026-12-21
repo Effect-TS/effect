@@ -101,54 +101,49 @@ await run("select", async ({ browser, expect, failures, url }) => {
   const footerKept = await page.evaluate(() => document.getElementById("footer") === globalThis.footer)
   expect(footerKept, "Hiding the down arrow keeps a trailing sibling div", footerKept)
 
-  for (const query of ["aligned", "aligned&rtl", "aligned&edge", "aligned&edge&rtl"]) {
-    await page.goto(url + "select.html?scroll&" + query)
-    await page.locator("#trigger").focus()
-    await page.keyboard.press("Enter")
-    await page.locator(".positioner").waitFor({ state: "visible" })
-    await page.waitForTimeout(100)
-    const geometry = await page.evaluate(() => {
-      const trigger = document.getElementById("trigger").getBoundingClientRect()
-      const positioner = document.querySelector(".positioner").getBoundingClientRect()
-      const value = document.querySelector("[data-select-value]").getBoundingClientRect()
-      const text = document.querySelector("[data-selected] [data-select-item-text]").getBoundingClientRect()
+  const aligned = async (query) => {
+    await page.goto(url + "select.html?scroll&aligned" + query)
+    await page.locator("#trigger").press("Enter")
+    await page.locator(".positioner").waitFor()
+    return page.evaluate(() => {
+      const rect = (selector) => document.querySelector(selector)?.getBoundingClientRect().toJSON()
       return {
-        trigger: { left: trigger.left, right: trigger.right, width: trigger.width },
-        positioner: { left: positioner.left, right: positioner.right, width: positioner.width },
-        value: { left: value.left, right: value.right },
-        text: { left: text.left, right: text.right },
-        width: document.querySelector(".positioner").style.getPropertyValue(
-          "--item-aligned-width"
-        )
+        trigger: rect("#trigger"),
+        popup: rect(".positioner"),
+        value: rect("[data-select-value]"),
+        text: rect("[data-selected] [data-select-item-text]"),
+        viewport: document.documentElement.clientWidth
       }
     })
-    const rtl = query.includes("rtl")
-    const insetAligned = rtl
-      ? Math.abs(geometry.value.right - geometry.text.right) < 1
-      : Math.abs(geometry.value.left - geometry.text.left) < 1
-    if (query.includes("edge")) {
-      expect(
-        geometry.positioner.left >= 5 && geometry.positioner.right <= 795,
-        "An item-aligned popup stays inside the viewport when clamped " + query,
-        geometry
-      )
-    } else {
-      expect(
-        insetAligned,
-        "An item-aligned popup keeps the selected text aligned " + query,
-        geometry
-      )
-      expect(
-        Math.abs((rtl ? geometry.positioner.left : geometry.positioner.right) -
-          (rtl ? geometry.trigger.left : geometry.trigger.right)) < 1,
-        "An item-aligned popup reaches the trigger's trailing edge " + query,
-        geometry
-      )
-    }
+  }
+
+  for (const dir of ["ltr", "rtl"]) {
+    const query = dir === "rtl" ? "&rtl" : ""
+    const start = dir === "rtl" ? "right" : "left"
+    const end = dir === "rtl" ? "left" : "right"
+    const box = await aligned(query)
     expect(
-      geometry.width !== "",
-      "An item-aligned popup exposes its measured width " + query,
-      geometry
+      Math.abs(box.value[start] - box.text[start]) < 1 && Math.abs(box.popup[end] - box.trigger[end]) < 1,
+      "Unequal text insets keep the text and trailing edges aligned in " + dir,
+      box
+    )
+
+    const edge = await aligned(query + "&edge")
+    expect(
+      edge.trigger.left >= 0 && edge.trigger.right <= edge.viewport &&
+        Math.abs(edge.popup.width - box.popup.width - 64) < 1 &&
+        edge.popup.left >= 5 && edge.popup.right <= edge.viewport - 5,
+      "The wider styled popup stays inside the viewport in " + dir,
+      edge
+    )
+  }
+
+  for (const missing of ["noText", "noValue"]) {
+    const box = await aligned("&rtl&" + missing)
+    expect(
+      Math.abs(box.popup.right - box.trigger.right) < 1 && Math.abs(box.popup.width - box.trigger.width) < 1,
+      "The RTL popup matches the trigger when a text part is missing " + missing,
+      box
     )
   }
 }, { root: import.meta.dirname })

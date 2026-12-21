@@ -7,9 +7,10 @@
       .scroll [popover] { margin: 0; padding: 0; border: 0; overflow: visible; }
       .scroll .list { max-height: var(--available-height); overflow-y: auto; }
       .scroll [role="option"] { line-height: 24px; }
+      .scroll.aligned { margin-inline: 100px; width: 160px; }
       .scroll.aligned #trigger {
         box-sizing: border-box;
-        width: 160px;
+        width: 100%;
         padding: 0;
         text-align: start;
       }
@@ -18,9 +19,10 @@
       .scroll.aligned .positioner {
         min-width: var(--item-aligned-width, var(--anchor-width));
       }
-      .scroll.aligned:not(.edge) { margin-left: 100px; }
-      .scroll.aligned.rtl:not(.edge) { margin-right: 100px; }
-      .scroll.aligned.edge { margin-inline-start: 650px; }
+      .scroll.aligned.edge { margin-inline: auto 0; }
+      .scroll.aligned.edge .positioner {
+        min-width: calc(var(--item-aligned-width) + 64px);
+      }
     </style>
   </head>
   <body>
