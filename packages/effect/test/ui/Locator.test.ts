@@ -22,6 +22,16 @@ describe("Locator", () => {
     assert.deepStrictEqual(ids(tree, Locator.text(/delete/gi)), ["delete", "document"])
   })
 
+  it("text excludes matching ancestors through nested elements", () => {
+    const tree = el(
+      "div",
+      {},
+      el("span", {}, el("button", { id: "delete" }, { text: "Delete" }), { text: " " }),
+      { text: "document" }
+    )
+    expect(ids(tree, Locator.text(/^Delete( document)?$/))).toEqual(["delete"])
+  })
+
   it("className matches one token of class, attr matches the whole value", () => {
     const tree = el(
       "ul",

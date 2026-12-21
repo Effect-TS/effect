@@ -124,20 +124,6 @@ const preorder = (root: Node, visit: (node: Node) => boolean): void => {
   }
 }
 
-/**
- * The elements directly under `node`. A node with children but no tag, such
- * as the content a story shows under a child's slots, is seen through.
- */
-const childElements = (node: Node): ReadonlyArray<Node> => {
-  const out: Array<Node> = []
-  preorder(node, (child) => {
-    if (child === node || child.tag === undefined) return true
-    out.push(child)
-    return false
-  })
-  return out
-}
-
 const LocatorProto = {
   pipe() {
     return pipeArguments(this, arguments)
@@ -188,9 +174,21 @@ export const text = (
     ? (value: string) => value.includes(text)
     : (value: string) => value.trim() === text
   const matches = (node: Node) => test(textOf(node))
+  const hasMatchingDescendant = (node: Node): boolean => {
+    let found = false
+    preorder(node, (child) => {
+      if (child === node || child.tag === undefined) return true
+      if (matches(child)) {
+        found = true
+        return false
+      }
+      return true
+    })
+    return found
+  }
   return where(
     `text ${typeof text === "string" ? JSON.stringify(text) : text}`,
-    (node) => matches(node) && !childElements(node).some(matches)
+    (node) => matches(node) && !hasMatchingDescendant(node)
   )
 }
 
