@@ -69,6 +69,7 @@ export class CronSchedule extends Context.Service<CronSchedule, {
   readonly cron: Cron.Cron
   readonly calculateNextRunFromPrevious: boolean
   readonly skipIfOlderThan: Duration.Duration
+  readonly coalesceMissedRuns: boolean
 }>()("effect/cluster/ClusterCron/CronSchedule") {}
 
 /**
@@ -125,15 +126,59 @@ export const make = <E, R>(options: {
    * Defaults to "1 day".
    */
   readonly skipIfOlderThan?: Duration.Input | undefined
+
+  /**
+   * Controls whether multiple missed runs are collapsed into the single most
+   * recent due occurrence instead of running or skipping older ones.
+   *
+   * **When to use**
+   *
+   * Use for recurring jobs on clusters or single-node runners that may be
+   * offline across several intervals (for example a laptop waking after days of
+   * sleep), where you want the latest missed interval to run once rather than
+   * replaying every missed interval or skipping the stale pending run and
+   * waiting until the next future occurrence.
+   *
+   * **Details**
+   *
+   * Defaults to `false`.
+   *
+   * When `true` and a persisted run wakes after one or more newer scheduled
+   * instants have already passed, the stale run forwards to the latest
+   * scheduled occurrence at or before the current time so storage primary-key
+   * deduplication avoids running the same coalesced instant twice.
+   * `CurrentScheduledTime`, `skipIfOlderThan`, and the log annotation then
+   * evaluate against that coalesced instant. With
+   * `calculateNextRunFromPrevious: true`, the next run is scheduled after that
+   * coalesced instant without overlapping. With
+   * `calculateNextRunFromPrevious: false`, the next run is scheduled from the
+   * completion time as usual.
+   */
+  readonly coalesceMissedRuns?: boolean | undefined
 }): Layer.Layer<never, never, Sharding | Exclude<Exclude<R, CurrentScheduledTime | CronSchedule>, Scope>> => {
   const fromPrevious = options.calculateNextRunFromPrevious === true
+  const coalesceMissedRuns = options.coalesceMissedRuns === true
   const cronSchedule = {
     cron: options.cron,
     calculateNextRunFromPrevious: fromPrevious,
-    skipIfOlderThan: Duration.fromInputUnsafe(options.skipIfOlderThan ?? "1 day")
+    skipIfOlderThan: Duration.fromInputUnsafe(options.skipIfOlderThan ?? "1 day"),
+    coalesceMissedRuns
   }
   const scheduleContext = Context.make(CronSchedule, cronSchedule)
   const nextRun = (after: DateTime.Utc) => DateTime.fromDateUnsafe(Cron.next(cronSchedule.cron, after))
+  const resolveScheduledTime = (dateTime: DateTime.Utc, now: DateTime.Utc): DateTime.Utc => {
+    if (!coalesceMissedRuns || !DateTime.isLessThan(dateTime, now)) {
+      return dateTime
+    }
+    const following = nextRun(dateTime)
+    if (DateTime.isGreaterThan(following, now)) {
+      return dateTime
+    }
+    const candidate = DateTime.fromDateUnsafe(
+      Cron.prev(cronSchedule.cron, DateTime.add(now, { milliseconds: 1 }))
+    )
+    return DateTime.isGreaterThan(candidate, dateTime) ? candidate : dateTime
+  }
 
   const CronEntity = Entity.make(`ClusterCron/${options.name}`, [
     Rpc.make("run", {
@@ -172,8 +217,7 @@ export const make = <E, R>(options: {
   )
 
   const execute = Effect.fnUntraced(
-    function*(dateTime: DateTime.Utc) {
-      const now = yield* DateTime.now
+    function*(dateTime: DateTime.Utc, now: DateTime.Utc) {
       if (DateTime.isLessThan(dateTime, DateTime.subtractDuration(now, cronSchedule.skipIfOlderThan))) {
         return
       }
@@ -196,28 +240,38 @@ export const make = <E, R>(options: {
     let processedRun = false
     return {
       run: (request) => {
-        const dateTime = request.payload.dateTime
+        const scheduledDateTime = request.payload.dateTime
         if (fromPrevious && address.entityId !== executorId) {
           // a run scheduled by an earlier release joins the executor's chain
-          return schedule(dateTime)
+          return schedule(scheduledDateTime)
         }
         processedRun = true
-        return Effect.onExitPrimitive(
-          execute(dateTime).pipe(
-            Effect.tapCause(Effect.logWarning),
-            // interrupted runs are left for the entity manager to replay
-            Effect.catchCauseIf((cause) => !Cause.hasInterrupts(cause), () => Effect.void)
-          ),
-          () =>
-            fromPrevious ? schedule(nextRun(dateTime)) : Effect.flatMap(DateTime.now, (now) => schedule(nextRun(now))),
-          true
-        ).pipe(
-          Effect.annotateLogs({
-            module: "effect/cluster/ClusterCron",
-            name: options.name,
-            dateTime
-          })
-        )
+        return Effect.flatMap(DateTime.now, (now) => {
+          const dateTime = resolveScheduledTime(scheduledDateTime, now)
+          if (DateTime.isGreaterThan(dateTime, scheduledDateTime)) {
+            // forward to the coalesced instant so MessageStorage deduplicates
+            // by primary key against any run already scheduled for that instant
+            return schedule(dateTime)
+          }
+          return Effect.onExitPrimitive(
+            execute(dateTime, now).pipe(
+              Effect.tapCause(Effect.logWarning),
+              // interrupted runs are left for the entity manager to replay
+              Effect.catchCauseIf((cause) => !Cause.hasInterrupts(cause), () => Effect.void)
+            ),
+            () =>
+              fromPrevious
+                ? schedule(nextRun(dateTime))
+                : Effect.flatMap(DateTime.now, (completedAt) => schedule(nextRun(completedAt))),
+            true
+          ).pipe(
+            Effect.annotateLogs({
+              module: "effect/cluster/ClusterCron",
+              name: options.name,
+              dateTime
+            })
+          )
+        })
       },
       start: () =>
         processedRun
