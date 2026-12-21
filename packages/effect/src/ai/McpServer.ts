@@ -40,7 +40,7 @@ import * as Predicate from "../Predicate.ts"
 import * as PubSub from "../PubSub.ts"
 import * as Queue from "../Queue.ts"
 import * as RcMap from "../RcMap.ts"
-import { CurrentLogLevel, Scheduler } from "../References.ts"
+import { CurrentLogLevel, LogToStderr, Scheduler } from "../References.ts"
 import * as Result from "../Result.ts"
 import * as Rpc from "../rpc/Rpc.ts"
 import * as RpcClient from "../rpc/RpcClient.ts"
@@ -2837,7 +2837,8 @@ export const layerStdio = <
     Layer.provide(Layer.succeed(
       RpcSerialization.RpcSerialization,
       mcpStdioSerialization(options.protocols)
-    ))
+    )),
+    Layer.provide(Layer.succeed(LogToStderr, true))
   ) as any
 
 const mcpStdioSerialization = (

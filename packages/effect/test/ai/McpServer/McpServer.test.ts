@@ -13,6 +13,7 @@ import * as Prompt from "effect/ai/Prompt"
 import * as Tool from "effect/ai/Tool"
 import * as Toolkit from "effect/ai/Toolkit"
 import * as Cause from "effect/Cause"
+import * as Console from "effect/Console"
 import * as Context from "effect/Context"
 import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
@@ -4632,6 +4633,101 @@ describe("McpServer", () => {
         const tools = yield* read()
         assert.strictEqual(tools.id, 1)
         assert.isArray(tools.result.tools)
+      }))
+
+    it.effect("routes default logger output to stderr on tool defects and logs", () =>
+      Effect.gen(function*() {
+        const stdin = yield* Queue.unbounded<Uint8Array, Cause.Done>()
+        const stdout = yield* Queue.unbounded<string | Uint8Array>()
+        const encoder = new TextEncoder()
+        const decoder = new TextDecoder()
+        const logCalls: Array<ReadonlyArray<unknown>> = []
+        const errorCalls: Array<ReadonlyArray<unknown>> = []
+        const captureConsole: Console.Console = {
+          ...(yield* Console.Console),
+          log: (...args: ReadonlyArray<unknown>) => {
+            logCalls.push(args)
+          },
+          error: (...args: ReadonlyArray<unknown>) => {
+            errorCalls.push(args)
+          }
+        }
+
+        const BoomTool = Tool.make("boom", {
+          description: "Triggers a defect",
+          success: Schema.String
+        })
+        const LogTool = Tool.make("log_note", {
+          description: "Logs a diagnostic message",
+          success: Schema.String
+        })
+        const DemoToolkit = Toolkit.make(BoomTool, LogTool)
+        const DemoHandlers = DemoToolkit.toLayer({
+          boom: () => Effect.die(new Error("INTERNAL_SECRET_DETAIL")),
+          log_note: () => Effect.logInfo("STDIO_DIAGNOSTIC_NOTE").pipe(Effect.as("ok"))
+        })
+
+        const stdioLayer = Stdio.layerTest({
+          stdin: Stream.fromQueue(stdin),
+          stdout: () => Sink.forEach((chunk) => Queue.offer(stdout, chunk))
+        })
+
+        yield* Layer.launch(
+          McpServer.layerStdio({
+            name: "StdioLoggerTest",
+            version: "1.0.0",
+            protocols: [McpProtocol.v2025_11_25],
+            registrations: McpServer.toolkit(DemoToolkit).pipe(Layer.provide(DemoHandlers))
+          }).pipe(
+            Layer.provide(stdioLayer),
+            Layer.provide(Layer.succeed(Console.Console, captureConsole)),
+            Layer.provide(Logger.layer([Logger.defaultLogger]))
+          )
+        ).pipe(Effect.forkScoped)
+
+        const write = (message: unknown) => Queue.offer(stdin, encoder.encode(`${JSON.stringify(message)}\n`))
+        const read = Effect.fnUntraced(function*() {
+          const chunk = yield* Queue.take(stdout)
+          return JSON.parse(typeof chunk === "string" ? chunk : decoder.decode(chunk))
+        })
+
+        yield* write({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: {
+            protocolVersion: "2025-11-25",
+            capabilities: {},
+            clientInfo: { name: "TestClient", version: "1.0.0" }
+          }
+        })
+        yield* read()
+        yield* write({ jsonrpc: "2.0", method: "notifications/initialized" })
+
+        yield* write({
+          jsonrpc: "2.0",
+          id: 2,
+          method: "tools/call",
+          params: { name: "boom", arguments: {} }
+        })
+        const boomResp = yield* read()
+        assert.strictEqual(boomResp.id, 2)
+        assert.strictEqual(boomResp.result.isError, true)
+
+        yield* write({
+          jsonrpc: "2.0",
+          id: 3,
+          method: "tools/call",
+          params: { name: "log_note", arguments: {} }
+        })
+        const logResp = yield* read()
+        assert.strictEqual(logResp.id, 3)
+
+        assert.strictEqual(logCalls.length, 0)
+        assert.isAbove(errorCalls.length, 0)
+        const stderrText = errorCalls.map((args) => args.map(String).join(" ")).join("\n")
+        assert.include(stderrText, "INTERNAL_SECRET_DETAIL")
+        assert.include(stderrText, "STDIO_DIAGNOSTIC_NOTE")
       }))
   })
 
