@@ -15,7 +15,7 @@ import * as Option from "../Option.ts"
 import type { Command } from "./Command.ts"
 import * as GlobalFlag from "./GlobalFlag.ts"
 import { toImpl } from "./internal/command.ts"
-import type * as Param from "./Param.ts"
+import * as Param from "./Param.ts"
 import * as Primitive from "./Primitive.ts"
 
 /**
@@ -293,7 +293,7 @@ export const resolve = (
   const seen = new Set<string>()
   const addFlags = (params: ReadonlyArray<Param.AnyFlag>, scope: Scope): void => {
     for (const param of params) {
-      for (const entry of collectEntries(param)) {
+      for (const entry of Param.collectEntries(param)) {
         if (entry.single.kind !== "flag") continue
         // Match help: an inherited name already supplied by a nearer scope
         // wins. Globals are deduplicated by identity only, since the parser
@@ -331,7 +331,7 @@ export const resolve = (
 
   const args: Array<Argument> = []
   for (const param of impl.config.arguments) {
-    for (const entry of collectEntries(param)) {
+    for (const entry of Param.collectEntries(param)) {
       if (entry.single.kind !== "argument") continue
       args.push(toArgument(entry))
     }
@@ -389,88 +389,19 @@ const resolveLineage = (
   return lineage
 }
 
-/**
- * One `Single` parameter together with the facts derived from the combinators
- * on the path from the parameter's root down to it.
- */
-interface Entry {
-  readonly single: Param.Single<Param.ParamKind, unknown>
-  readonly required: boolean
-  readonly fallbacks: ReadonlyArray<Fallback>
-  readonly variadic: VariadicBounds | undefined
-}
-
-/**
- * What the combinators above the current node have established, outermost
- * first. Once a variadic has been entered, the nodes beneath it describe each
- * item rather than the parameter, so they no longer change omission facts.
- */
-interface PathState {
-  readonly omittable: boolean
-  /** Outermost first; reversed into consult order when an entry is emitted. */
-  readonly fallbacks: ReadonlyArray<Fallback>
-  readonly variadic: VariadicBounds | undefined
-}
-
-const initialState: PathState = { omittable: false, fallbacks: [], variadic: undefined }
-
-const collectEntries = (param: Param.Any): Array<Entry> => {
-  const entries: Array<Entry> = []
-  const visit = (node: Param.Any, state: PathState): void => {
-    switch (node._tag) {
-      case "Single": {
-        entries.push({
-          single: node as Param.Single<Param.ParamKind, unknown>,
-          required: !state.omittable,
-          fallbacks: [...state.fallbacks].reverse(),
-          variadic: state.variadic
-        })
-        return
-      }
-      case "Map":
-        return visit((node as Param.Map<Param.ParamKind, unknown, unknown>).param, state)
-      case "Transform": {
-        const transform = node as Param.Transform<Param.ParamKind, unknown, unknown>
-        const next = transform.fallback === undefined || state.variadic !== undefined
-          ? state
-          : { ...state, fallbacks: [...state.fallbacks, transform.fallback] }
-        visit(transform.param, next)
-        for (const alternative of transform.alternatives) {
-          visit(alternative(), next)
-        }
-        return
-      }
-      case "Optional": {
-        const optional = node as Param.Optional<Param.ParamKind, unknown>
-        return visit(optional.param, state.variadic !== undefined ? state : { ...state, omittable: true })
-      }
-      case "Variadic": {
-        const variadic = node as Param.Variadic<Param.ParamKind, unknown>
-        if (state.variadic !== undefined) return visit(variadic.param, state)
-        const min = Option.getOrUndefined(variadic.min)
-        return visit(variadic.param, {
-          omittable: state.omittable || min === undefined || min <= 0,
-          fallbacks: state.fallbacks,
-          variadic: { min, max: Option.getOrUndefined(variadic.max) }
-        })
-      }
-    }
-  }
-  visit(param, initialState)
-  return entries
-}
-
-const toArgument = ({ single, ...facts }: Entry): Argument => ({
+const toArgument = ({ single, required, fallbacks, variadic }: Param.ParamEntry): Argument => ({
   name: single.name,
   description: Option.getOrUndefined(single.description),
   type: toType(single.primitiveType),
   typeName: Primitive.getTypeName(single.primitiveType),
   metavar: single.typeName,
   annotations: single.annotations,
-  ...facts
+  required,
+  fallbacks,
+  variadic
 })
 
-const toFlag = (entry: Entry, scope: Scope): Flag => {
+const toFlag = (entry: Param.ParamEntry, scope: Scope): Flag => {
   const { single } = entry
   const isBoolean = Primitive.isBoolean(single.primitiveType)
   return {

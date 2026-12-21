@@ -748,6 +748,40 @@ interface HelpOptions {
 }
 
 /**
+ * Renders a scalar default for help text. Strings are quoted so that empty or
+ * whitespace values stay visible; values without an unambiguous command-line
+ * spelling are omitted.
+ */
+const formatDefault = (value: unknown): string | undefined => {
+  switch (typeof value) {
+    case "string":
+      return JSON.stringify(value)
+    case "number":
+      return Number.isFinite(value) ? String(value) : undefined
+    case "boolean":
+    case "bigint":
+      return String(value)
+    default:
+      return undefined
+  }
+}
+
+const defaultSuffix = (value: unknown): string | undefined => {
+  const formatted = formatDefault(value)
+  return formatted === undefined ? undefined : `(default: ${formatted})`
+}
+
+const withSuffix = (
+  description: Option.Option<string>,
+  suffix: string | undefined,
+  colors: ColorFunctions
+): string => {
+  const text = Option.getOrElse(description, () => "")
+  if (suffix === undefined) return text
+  return text === "" ? colors.dim(suffix) : `${text} ${colors.dim(suffix)}`
+}
+
+/**
  * Internal implementation of help formatting that accepts configurable color functions.
  * @internal
  */
@@ -780,12 +814,11 @@ const formatHelpDocImpl = (doc: HelpDoc, colors: ColorFunctions, options: HelpOp
       const coloredType = colors.dim(arg.type)
       const nameType = `${coloredName} ${coloredType}`
 
-      const optionalSuffix = arg.required ? "" : colors.dim(" (optional)")
-      const description = Option.getOrElse(arg.description, () => "") + optionalSuffix
+      const suffix = defaultSuffix(arg.defaultValue) ?? (arg.required ? undefined : "(optional)")
 
       return {
         left: nameType,
-        right: description
+        right: withSuffix(arg.description, suffix, colors)
       }
     })
 
@@ -800,7 +833,7 @@ const formatHelpDocImpl = (doc: HelpDoc, colors: ColorFunctions, options: HelpOp
       const typePart = flag.type !== "boolean" ? ` ${colors.dim(flag.type)}` : ""
       return {
         left: names + typePart,
-        right: Option.getOrElse(flag.description, () => "")
+        right: withSuffix(flag.description, defaultSuffix(flag.defaultValue), colors)
       }
     })))
     sections.push("")

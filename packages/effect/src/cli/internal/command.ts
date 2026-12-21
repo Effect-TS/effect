@@ -137,15 +137,16 @@ export const makeCommand = <const Name extends string, Input, E, R, ContextInput
     const flags: Array<FlagDoc> = []
 
     for (const arg of config.arguments) {
-      const singles = Param.extractSingleParams(arg)
       const metadata = Param.getParamMetadata(arg)
-      for (const single of singles) {
+      for (const entry of Param.collectEntries(arg)) {
+        const { single } = entry
         args.push({
           name: single.name,
           type: single.typeName ?? Primitive.getTypeName(single.primitiveType),
           description: single.description,
           required: metadata.isRequired,
-          variadic: metadata.isVariadic
+          variadic: metadata.isVariadic,
+          ...toHelpDefault(entry)
         })
       }
     }
@@ -163,13 +164,12 @@ export const makeCommand = <const Name extends string, Input, E, R, ContextInput
     }
 
     for (const option of config.flags) {
-      const singles = Param.extractSingleParams(option)
       const metadata = Param.getParamMetadata(option)
-      for (const single of singles) {
+      for (const entry of Param.collectEntries(option)) {
         // Hidden flags still parse on the command line but are omitted from
         // generated --help output.
-        if (single.hidden) continue
-        flags.push(toFlagDoc(single, metadata))
+        if (entry.single.hidden) continue
+        flags.push(toFlagDoc(entry, metadata))
       }
     }
 
@@ -240,14 +240,15 @@ export const makeCommand = <const Name extends string, Input, E, R, ContextInput
 const noExamples = (): ReadonlyArray<Command.Example> => []
 
 /**
- * Converts a single flag param into a FlagDoc for help display.
+ * Converts a flag param entry into a FlagDoc for help display.
  *
  * @internal
  */
 export const toFlagDoc = (
-  single: Param.Single<typeof Param.flagKind, unknown, unknown>,
-  metadata: ReturnType<typeof Param.getParamMetadata>
+  entry: Param.ParamEntry,
+  metadata: Param.ParamMetadata
 ): FlagDoc => {
+  const { single } = entry
   const formattedAliases = single.aliases.map((alias) => alias.length === 1 ? `-${alias}` : `--${alias}`)
   const type = single.typeName ?? Primitive.getTypeName(single.primitiveType)
   return {
@@ -255,7 +256,32 @@ export const toFlagDoc = (
     aliases: formattedAliases,
     type: single.optionalValue === undefined ? type : `[=${type}]`,
     description: appendChoiceKeys(single.description, Primitive.getChoiceKeys(single.primitiveType)),
-    required: single.primitiveType._tag !== "Boolean" && !metadata.isOptional
+    required: single.primitiveType._tag !== "Boolean" && !metadata.isOptional,
+    ...toHelpDefault(entry)
+  }
+}
+
+/**
+ * The static default reported in help. It is omitted when showing it would
+ * leak a secret, describe file contents rather than the path a user passes,
+ * or show a parsed choice value instead of the choice a user types.
+ */
+const toHelpDefault = (entry: Param.ParamEntry): { readonly defaultValue: unknown } | undefined => {
+  if (Option.isNone(entry.staticDefault) || entry.staticDefault.value === undefined) return undefined
+  const value = entry.staticDefault.value
+  const primitive = entry.single.primitiveType
+  switch (primitive._tag) {
+    case "Redacted":
+    case "FileText":
+    case "FileParse":
+    case "FileSchema":
+      return undefined
+    case "Choice": {
+      const key = Primitive.getChoiceKey(primitive, value)
+      return key === undefined ? undefined : { defaultValue: key }
+    }
+    default:
+      return { defaultValue: value }
   }
 }
 

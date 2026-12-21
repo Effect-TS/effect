@@ -1,5 +1,5 @@
 import { assert, describe, expect, it, vi } from "@effect/vitest"
-import { Effect, FileSystem, Layer, Path } from "effect"
+import { Config, Context, Effect, FileSystem, Layer, Option, Path, Redacted } from "effect"
 import { Argument, CliOutput, Command, Flag, GlobalFlag } from "effect/cli"
 import { toImpl } from "effect/cli/internal/command"
 import { TestConsole, TestTerminal } from "effect/testing"
@@ -112,6 +112,140 @@ describe("Command help output", () => {
     )
   })
 
+  it.effect("renders static defaults", () =>
+    Effect.gen(function*() {
+      const verbose = GlobalFlag.Setting("verbose")({
+        flag: Flag.Boolean("verbose").pipe(Flag.withDescription("Log more"), Flag.withDefault(false))
+      })
+      const serve = Command.make("serve", {
+        dir: Argument.String("dir").pipe(
+          Argument.withDescription("Directory to serve"),
+          Argument.withDefault(".")
+        ),
+        port: Flag.Int("port").pipe(
+          Flag.withDescription("Port to listen on"),
+          Flag.withDefault(8080)
+        ),
+        open: Flag.Boolean("open").pipe(
+          Flag.withDescription("Open a browser"),
+          Flag.withDefault(true)
+        )
+      })
+      const root = Command.make("app").pipe(
+        Command.withSharedFlags({ retries: Flag.Int("retries").pipe(Flag.withDefault(0)) }),
+        Command.withGlobalFlags([verbose]),
+        Command.withSubcommands([serve])
+      )
+
+      yield* Command.runWith(root, { version: "1.0.0" })(["serve", "--help"])
+      const helpText = (yield* TestConsole.logLines).join("\n")
+
+      expect(helpText).toMatchInlineSnapshot(`
+        "USAGE
+          app serve [flags] [<dir>]
+
+        ARGUMENTS
+          dir string    Directory to serve (default: ".")
+
+        FLAGS
+          --port integer    Port to listen on (default: 8080)
+          --open            Open a browser (default: true)
+
+        INHERITED FLAGS
+          --retries integer    (default: 0)
+
+        GLOBAL FLAGS
+          --help, -h                                                          Show help information
+          --version, -v                                                       Show version information
+          --wizard                                                            Start wizard mode for a command
+          --completions <bash|zsh|fish|powershell|sh|pwsh>                    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)
+          --log-level <all|trace|debug|info|warn|warning|error|fatal|none>    Sets the minimum log level (choices: all, trace, debug, info, warn, warning, error, fatal, none)
+          --verbose                                                           Log more (default: false)"
+      `)
+    }).pipe(Effect.provide(TestLayer)))
+
+  it("records only reachable static defaults in structured help", () => {
+    const command = Command.make("app", {
+      fromConfig: Flag.Int("from-config").pipe(Flag.withFallbackConfig(Config.Int("PORT")), Flag.withDefault(8080)),
+      effectful: Flag.String("effectful").pipe(Flag.withDefault(Effect.succeed("computed"))),
+      shadowed: Flag.String("shadowed").pipe(Flag.optional, Flag.withDefault(Option.some("outer"))),
+      composed: Flag.String("primary").pipe(
+        Flag.orElse(() => Flag.String("secondary")),
+        Flag.withDefault("both")
+      ),
+      items: Flag.String("item").pipe(Flag.withDefault("each"), Flag.atLeast(0)),
+      token: Flag.Redacted("token").pipe(Flag.withDefault(Redacted.make("secret"))),
+      level: Flag.ChoiceWithValue("level", [["low", 1], ["high", 2]] as const).pipe(Flag.withDefault(2)),
+      unknownLevel: Flag.ChoiceWithValue("unknown-level", [["low", 1]] as const).pipe(Flag.withDefault(3))
+    })
+    const help = toImpl(command).buildHelpDoc(["app"])
+
+    assert.deepStrictEqual(
+      help.flags.map((flag) => [flag.name, flag.defaultValue]),
+      [
+        ["from-config", 8080],
+        ["effectful", undefined],
+        ["shadowed", undefined],
+        ["primary", undefined],
+        ["secondary", undefined],
+        ["item", undefined],
+        ["token", undefined],
+        ["level", "high"],
+        ["unknown-level", undefined]
+      ]
+    )
+  })
+
+  it("renders only safe scalar defaults", () => {
+    const flag = (name: string, defaultValue: unknown) => ({
+      name,
+      aliases: [],
+      type: "string",
+      description: Option.none(),
+      required: false,
+      defaultValue
+    })
+    const helpText = CliOutput.defaultFormatter({ colors: false }).formatHelpDoc({
+      description: "",
+      usage: "app [flags] [<name>]",
+      annotations: Context.empty(),
+      args: [{
+        name: "name",
+        type: "string",
+        description: Option.none(),
+        required: false,
+        variadic: false,
+        defaultValue: "a \"b\""
+      }],
+      flags: [
+        flag("empty", ""),
+        flag("zero", 0),
+        flag("off", false),
+        flag("nan", NaN),
+        flag("null", null),
+        flag("object", { a: 1 }),
+        flag("date", new Date(0))
+      ]
+    })
+
+    expect(helpText).toMatchInlineSnapshot(`
+      "USAGE
+        app [flags] [<name>]
+
+      ARGUMENTS
+        name string    (default: "a \\"b\\"")
+
+      FLAGS
+        --empty string     (default: "")
+        --zero string      (default: 0)
+        --off string       (default: false)
+        --nan string       
+        --null string      
+        --object string    
+        --date string      "
+    `)
+  })
+
   it.effect("renders root command help", () =>
     Effect.gen(function*() {
       const helpText = yield* runCommand(["--help"])
@@ -124,9 +258,9 @@ describe("Command help output", () => {
           mycli <subcommand> [flags]
 
         FLAGS
-          --debug, -d          Enable debug logging
+          --debug, -d          Enable debug logging (default: false)
           --config, -c file    Path to configuration file
-          --quiet, -q          Suppress non-error output
+          --quiet, -q          Suppress non-error output (default: false)
 
         GLOBAL FLAGS
           --help, -h                                                          Show help information
@@ -469,14 +603,14 @@ describe("Command help output", () => {
           destination file    Destination path
 
         FLAGS
-          --recursive, -r          Copy directories recursively
-          --force, -f              Overwrite existing files
-          --buffer-size integer    Buffer size in KB
+          --recursive, -r          Copy directories recursively (default: false)
+          --force, -f              Overwrite existing files (default: false)
+          --buffer-size integer    Buffer size in KB (default: 64)
 
         INHERITED FLAGS
-          --debug, -d          Enable debug logging
+          --debug, -d          Enable debug logging (default: false)
           --config, -c file    Path to configuration file
-          --quiet, -q          Suppress non-error output
+          --quiet, -q          Suppress non-error output (default: false)
 
         GLOBAL FLAGS
           --help, -h                                                          Show help information
@@ -502,14 +636,14 @@ describe("Command help output", () => {
           files... string    Files to remove
 
         FLAGS
-          --recursive, -r    Remove directories and contents
-          --force, -f        Force removal without prompts
-          --verbose, -v      Explain what is being done
+          --recursive, -r    Remove directories and contents (default: false)
+          --force, -f        Force removal without prompts (default: false)
+          --verbose, -v      Explain what is being done (default: false)
 
         INHERITED FLAGS
-          --debug, -d          Enable debug logging
+          --debug, -d          Enable debug logging (default: false)
           --config, -c file    Path to configuration file
-          --quiet, -q          Suppress non-error output
+          --quiet, -q          Suppress non-error output (default: false)
 
         GLOBAL FLAGS
           --help, -h                                                          Show help information
@@ -532,15 +666,15 @@ describe("Command help output", () => {
           mycli admin users list [flags]
 
         FLAGS
-          --format string    Output format (json, table, csv)
-          --active           Show only active users
-          --verbose, -v      Show detailed information
+          --format string    Output format (json, table, csv) (default: "table")
+          --active           Show only active users (default: false)
+          --verbose, -v      Show detailed information (default: false)
 
         INHERITED FLAGS
-          --debug, -d          Enable debug logging
+          --debug, -d          Enable debug logging (default: false)
           --config, -c file    Path to configuration file
-          --quiet, -q          Suppress non-error output
-          --sudo               Run with elevated privileges
+          --quiet, -q          Suppress non-error output (default: false)
+          --sudo               Run with elevated privileges (default: false)
 
         GLOBAL FLAGS
           --help, -h                                                          Show help information
@@ -568,13 +702,13 @@ describe("Command help output", () => {
 
         FLAGS
           --role string    User role (admin, user, guest)
-          --notify, -n     Send notification email
+          --notify, -n     Send notification email (default: false)
 
         INHERITED FLAGS
-          --debug, -d          Enable debug logging
+          --debug, -d          Enable debug logging (default: false)
           --config, -c file    Path to configuration file
-          --quiet, -q          Suppress non-error output
-          --sudo               Run with elevated privileges
+          --quiet, -q          Suppress non-error output (default: false)
+          --sudo               Run with elevated privileges (default: false)
 
         GLOBAL FLAGS
           --help, -h                                                          Show help information
@@ -600,10 +734,10 @@ describe("Command help output", () => {
           --profile, -p string    Configuration profile to use
 
         INHERITED FLAGS
-          --debug, -d          Enable debug logging
+          --debug, -d          Enable debug logging (default: false)
           --config, -c file    Path to configuration file
-          --quiet, -q          Suppress non-error output
-          --sudo               Run with elevated privileges
+          --quiet, -q          Suppress non-error output (default: false)
+          --sudo               Run with elevated privileges (default: false)
 
         GLOBAL FLAGS
           --help, -h                                                          Show help information
@@ -636,10 +770,10 @@ describe("Command help output", () => {
           --config-file, -f file    Write to specific config file
 
         INHERITED FLAGS
-          --debug, -d             Enable debug logging
+          --debug, -d             Enable debug logging (default: false)
           --config, -c file       Path to configuration file
-          --quiet, -q             Suppress non-error output
-          --sudo                  Run with elevated privileges
+          --quiet, -q             Suppress non-error output (default: false)
+          --sudo                  Run with elevated privileges (default: false)
           --profile, -p string    Configuration profile to use
 
         GLOBAL FLAGS

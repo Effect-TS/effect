@@ -2443,6 +2443,118 @@ export const extractSingleParams = <Kind extends ParamKind, A, R = never>(
 }
 
 /**
+ * One `Single` parameter together with the facts derived from the combinators
+ * on the path from the parameter's root down to it.
+ *
+ * @internal
+ */
+export interface ParamEntry {
+  readonly single: Single<ParamKind, unknown>
+  /** Whether parsing fails when this entry is absent and no fallback on its own path supplies a value. */
+  readonly required: boolean
+  /** Fallbacks on this entry's own path, innermost combinator first. */
+  readonly fallbacks: ReadonlyArray<Fallback>
+  readonly variadic: { readonly min: number | undefined; readonly max: number | undefined } | undefined
+  /**
+   * The static `withDefault` value used when this entry is absent, if any.
+   * Empty when an effectful default or `optional` handles absence first,
+   * when the default belongs to an `orElse` composition rather than to this
+   * alternative, or when it sits beneath a variadic.
+   */
+  readonly staticDefault: Option.Option<unknown>
+}
+
+interface EntryState {
+  readonly omittable: boolean
+  /** Outermost first; reversed into consult order when an entry is emitted. */
+  readonly fallbacks: ReadonlyArray<Fallback>
+  readonly variadic: ParamEntry["variadic"]
+  readonly staticDefault: Option.Option<unknown>
+}
+
+/**
+ * Walks a param from its root to each `Single`, in `extractSingleParams`
+ * order. A combinator applied outside an `orElse` applies to every
+ * alternative; one applied inside a branch applies to that branch only.
+ * Combinators beneath a variadic describe each item and do not change the
+ * entry's omission facts.
+ *
+ * @internal
+ */
+export const collectEntries = (param: Any): Array<ParamEntry> => {
+  const entries: Array<ParamEntry> = []
+  const visit = (node: Any, state: EntryState): void => {
+    switch (node._tag) {
+      case "Single": {
+        entries.push({
+          single: node as Single<ParamKind, unknown>,
+          required: !state.omittable,
+          fallbacks: [...state.fallbacks].reverse(),
+          variadic: state.variadic,
+          staticDefault: state.staticDefault
+        })
+        return
+      }
+      case "Map":
+        return visit((node as Map<ParamKind, unknown, unknown>).param, state)
+      case "Transform": {
+        const transform = node as Transform<ParamKind, unknown, unknown>
+        let inner: Any = transform.param
+        let next = state
+        if (state.variadic === undefined) {
+          const fallback = transform.fallback
+          if (fallback !== undefined) {
+            next = { ...next, fallbacks: [...next.fallbacks, fallback] }
+            // Inner handlers are consulted first, so each one replaces the
+            // default seen so far. `withDefault` wraps its own `optional`,
+            // which must not count as an inner handler.
+            if (fallback._tag === "Default" || fallback._tag === "DefaultEffect") {
+              next = {
+                ...next,
+                staticDefault: fallback._tag === "Default" ? Option.some(fallback.value) : Option.none()
+              }
+              if (inner._tag === "Optional") {
+                inner = (inner as Optional<ParamKind, unknown>).param
+                next = { ...next, omittable: true }
+              }
+            }
+          }
+          // A default for an `orElse` composition is not the default of
+          // any single alternative.
+          if (transform.alternatives.length > 0) {
+            next = { ...next, staticDefault: Option.none() }
+          }
+        }
+        visit(inner, next)
+        for (const alternative of transform.alternatives) {
+          visit(alternative(), next)
+        }
+        return
+      }
+      case "Optional": {
+        const optional = node as Optional<ParamKind, unknown>
+        return visit(
+          optional.param,
+          state.variadic !== undefined ? state : { ...state, omittable: true, staticDefault: Option.none() }
+        )
+      }
+      case "Variadic": {
+        const variadic = node as Variadic<ParamKind, unknown>
+        if (state.variadic !== undefined) return visit(variadic.param, state)
+        const min = Option.getOrUndefined(variadic.min)
+        return visit(variadic.param, {
+          ...state,
+          omittable: state.omittable || min === undefined || min <= 0,
+          variadic: { min, max: Option.getOrUndefined(variadic.max) }
+        })
+      }
+    }
+  }
+  visit(param, { omittable: false, fallbacks: [], variadic: undefined, staticDefault: Option.none() })
+  return entries
+}
+
+/**
  * Alternative parameters do not identify the selected flag or argument for error reporting.
  */
 const invalidValue = <Kind extends ParamKind, A, R>(
