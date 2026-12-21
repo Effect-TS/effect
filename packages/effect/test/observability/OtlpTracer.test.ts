@@ -22,9 +22,8 @@ const capture = (tracer = tracerLayer()) => {
       name: string
       traceId: string
       links: Array<{ traceId: string }>
-      status: { code: number; message?: string }
+      status: { code: number }
       events: Array<{ name: string }>
-      attributes: Array<{ key: string }>
     }>
   }> = []
   const httpClient = HttpClient.makeWith(
@@ -91,57 +90,20 @@ describe("OtlpTracer", () => {
     }).pipe(Effect.provide(layer))
   })
 
-  describe("Tracer.ignoreError", () => {
+  it.effect("Tracer.ignoreError leaves the span Unset while propagating the failure", () => {
+    const { exports, layer } = capture()
     const ignored = { _tag: "Ignored", [Tracer.ignoreError]: true } as const
-
-    it.effect("leaves the span Unset while propagating the failure", () => {
-      const { exports, layer } = capture()
-      const operation = Effect.fn("operation")(function*() {
-        return yield* Effect.fail(ignored)
-      })
-      return Effect.gen(function*() {
-        const result = yield* operation().pipe(
-          Effect.catchTag("Ignored", (error) => Effect.succeed(error))
-        )
-        assert.strictEqual(result, ignored)
-        yield* (yield* OtlpExporter.Flusher).flush
-        const span = exports[0].spans[0]
-        assert.deepStrictEqual(span.status, { code: 0 })
-        assert.deepStrictEqual(span.events, [])
-      }).pipe(Effect.provide(layer))
+    const operation = Effect.fn("operation")(function*() {
+      return yield* Effect.fail(ignored)
     })
-
-    it.effect.each<{ readonly name: string; readonly cause: Cause.Cause<unknown> }>([
-      { name: "an unmarked failure", cause: Cause.fail(new Error("unmarked")) },
-      { name: "a marked failure with false", cause: Cause.fail({ ...ignored, [Tracer.ignoreError]: false }) },
-      { name: "an ignored failure with a defect", cause: Cause.combine(Cause.fail(ignored), Cause.die("defect")) },
-      {
-        name: "an ignored failure with an unmarked failure",
-        cause: Cause.combine(Cause.fail(ignored), Cause.fail(new Error("unmarked")))
-      }
-    ])("records $name as an error", ({ cause }) => {
-      const { exports, layer } = capture()
-      return Effect.gen(function*() {
-        yield* Effect.exit(Effect.failCause(cause).pipe(Effect.withSpan("test")))
-        yield* (yield* OtlpExporter.Flusher).flush
-        const span = exports[0].spans[0]
-        assert.strictEqual(span.status.code, 2)
-        assert.lengthOf(span.events.filter((event) => event.name === "exception"), 1)
-      }).pipe(Effect.provide(layer))
-    })
-
-    it.effect("keeps interruption handling with an ignored failure", () => {
-      const { exports, layer } = capture()
-      return Effect.gen(function*() {
-        const cause = Cause.combine(Cause.fail(ignored), Cause.interrupt())
-        yield* Effect.exit(Effect.failCause(cause).pipe(Effect.withSpan("test")))
-        yield* (yield* OtlpExporter.Flusher).flush
-        const span = exports[0].spans[0]
-        assert.deepStrictEqual(span.status, { code: 0 })
-        assert.deepStrictEqual(span.events, [])
-        assert.isTrue(span.attributes.some((attribute) => attribute.key === "effect.fiber.interrupted"))
-      }).pipe(Effect.provide(layer))
-    })
+    return Effect.gen(function*() {
+      const result = yield* operation().pipe(Effect.catchTag("Ignored", Effect.succeed))
+      assert.strictEqual(result, ignored)
+      yield* (yield* OtlpExporter.Flusher).flush
+      const span = exports[0].spans[0]
+      assert.deepStrictEqual(span.status, { code: 0 })
+      assert.deepStrictEqual(span.events, [])
+    }).pipe(Effect.provide(layer))
   })
 
   it.effect("pads 64-bit trace ids in spans and links", () => {

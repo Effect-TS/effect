@@ -734,28 +734,12 @@ describe("Tracer", () => {
         strictEqual((parent as Span).name, "parent")
       }))
   })
-  describe("Tracer.withoutIgnoredErrors", () => {
-    const ignored = { _tag: "Ignored", [Tracer.ignoreError]: true } as const
-
-    it("returns the cause unchanged when no failure is ignored", () => {
-      const cause = Cause.combine(Cause.fail({ ...ignored, [Tracer.ignoreError]: false }), Cause.die("defect"))
-      strictEqual(Tracer.withoutIgnoredErrors(cause), cause)
-    })
-
-    it("removes only ignored failures", () => {
-      const unmarked = Cause.fail("unmarked")
-      const defect = Cause.die(ignored)
-      const interrupt = Cause.interrupt(1)
-      const cause = Cause.combine(
-        Cause.combine(Cause.fail(ignored), unmarked),
-        Cause.combine(defect, interrupt)
-      )
-      deepStrictEqual(Tracer.withoutIgnoredErrors(cause).reasons, [
-        ...unmarked.reasons,
-        ...defect.reasons,
-        ...interrupt.reasons
-      ])
-      deepStrictEqual(Tracer.withoutIgnoredErrors(Cause.fail(ignored)).reasons, [])
-    })
+  it("Tracer.withoutIgnoredErrors removes only failures marked as ignored", () => {
+    const kept = Cause.combine(
+      Cause.combine(Cause.fail({ [Tracer.ignoreError]: false }), Cause.fail("unmarked")),
+      Cause.combine(Cause.die({ [Tracer.ignoreError]: true }), Cause.interrupt(1))
+    )
+    const cause = Cause.combine(Cause.fail({ [Tracer.ignoreError]: true }), kept)
+    deepStrictEqual(Tracer.withoutIgnoredErrors(cause).reasons, kept.reasons)
   })
 })

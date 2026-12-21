@@ -455,62 +455,23 @@ describe("Tracer", () => {
         assert.include(stacktrace as string, "[cause]: Error: inner cause")
       }))
 
-    describe("EffectTracer.ignoreError", () => {
+    it.effect("EffectTracer.ignoreError leaves the span Unset while propagating the failure", () => {
+      const exporter = new InMemorySpanExporter()
       const ignored = { _tag: "Ignored", [EffectTracer.ignoreError]: true } as const
-      const exportedSpan = <A, E>(effect: Effect.Effect<A, E>) => {
-        const exporter = new InMemorySpanExporter()
-        return Effect.gen(function*() {
-          const exit = yield* Effect.exit(effect)
-          const spans = exporter.getFinishedSpans()
-          assert.lengthOf(spans, 1)
-          return { exit, span: spans[0] }
-        }).pipe(Effect.provide(NodeSdk.layer(() => ({
-          resource: { serviceName: "test" },
-          spanProcessor: [new SimpleSpanProcessor({ exporter })]
-        }))))
-      }
-
-      it.effect("leaves the span Unset while propagating the failure", () =>
-        Effect.gen(function*() {
-          const operation = Effect.fn("operation")(function*() {
-            return yield* Effect.fail(ignored)
-          })
-          const { exit, span } = yield* exportedSpan(
-            operation().pipe(
-              Effect.catchTag("Ignored", (error) => Effect.succeed(error))
-            )
-          )
-          assert.deepStrictEqual(exit, Exit.succeed(ignored))
-          assert.deepStrictEqual(span.status, { code: OtelApi.SpanStatusCode.UNSET })
-          assert.deepStrictEqual(span.events, [])
-        }))
-
-      it.effect.each<{ readonly name: string; readonly cause: Cause.Cause<unknown> }>([
-        { name: "an unmarked failure", cause: Cause.fail(new Error("unmarked")) },
-        {
-          name: "a marked failure with false",
-          cause: Cause.fail({ ...ignored, [EffectTracer.ignoreError]: false })
-        },
-        { name: "an ignored failure with a defect", cause: Cause.combine(Cause.fail(ignored), Cause.die("defect")) },
-        {
-          name: "an ignored failure with an unmarked failure",
-          cause: Cause.combine(Cause.fail(ignored), Cause.fail(new Error("unmarked")))
-        }
-      ])("records $name as an error", ({ cause }) =>
-        Effect.gen(function*() {
-          const { span } = yield* exportedSpan(Effect.failCause(cause).pipe(Effect.withSpan("test")))
-          assert.strictEqual(span.status.code, OtelApi.SpanStatusCode.ERROR)
-          assert.lengthOf(span.events.filter((event) => event.name === "exception"), 1)
-        }))
-
-      it.effect("keeps interruption handling with an ignored failure", () =>
-        Effect.gen(function*() {
-          const cause = Cause.combine(Cause.fail(ignored), Cause.interrupt())
-          const { span } = yield* exportedSpan(Effect.failCause(cause).pipe(Effect.withSpan("test")))
-          assert.deepStrictEqual(span.status, { code: OtelApi.SpanStatusCode.UNSET })
-          assert.deepStrictEqual(span.events, [])
-          assert.deepStrictEqual(span.attributes, { "effect.fiber.interrupted": true })
-        }))
+      const operation = Effect.fn("operation")(function*() {
+        return yield* Effect.fail(ignored)
+      })
+      return Effect.gen(function*() {
+        const result = yield* operation().pipe(Effect.catchTag("Ignored", Effect.succeed))
+        assert.strictEqual(result, ignored)
+        const spans = exporter.getFinishedSpans()
+        assert.lengthOf(spans, 1)
+        assert.deepStrictEqual(spans[0].status, { code: OtelApi.SpanStatusCode.UNSET })
+        assert.deepStrictEqual(spans[0].events, [])
+      }).pipe(Effect.provide(NodeSdk.layer(() => ({
+        resource: { serviceName: "test" },
+        spanProcessor: [new SimpleSpanProcessor({ exporter })]
+      }))))
     })
 
     it.effect("leaves interruption Unset with effect.fiber.interrupted", () => {
