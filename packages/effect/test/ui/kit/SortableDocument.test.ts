@@ -178,4 +178,46 @@ describe("Sortable in a document", { concurrent: false }, () => {
         to: { list: "tiles", index: 13 }
       }])
     }))
+
+  it.effect("horizontal trackDrag keeps a row alone on its line in place, and mirrors lines from right to left", () =>
+    Effect.gen(function*() {
+      const app = yield* container
+      const list = app.appendChild(document.createElement("ul"))
+      list.setAttribute(Sortable.list, "tiles")
+      list.style.direction = "rtl"
+
+      const place = yield* layout
+      // Two lines from the right: a and b, then c alone.
+      place(list, 0, 0, 208, 208)
+      const [a, , c] = ["a", "b", "c"].map((id, i) => {
+        const tile = list.appendChild(document.createElement("li"))
+        tile.setAttribute(Sortable.item, id)
+        place(tile, i % 2 === 0 ? 108 : 0, Math.floor(i / 2) * 108, 100, 100)
+        return tile
+      })
+
+      const ends: Array<Sortable.Event> = []
+      yield* Effect.forkScoped(
+        Stream.runForEach(Sortable.trackDrag(list, { orientation: "horizontal" }), (event) =>
+          Effect.sync(() => {
+            if (event._tag === "Dropped" || event._tag === "Cancelled") ends.push(event)
+          }))
+      )
+      yield* tick
+
+      pointer(c, "pointerdown", 180, 150, "mouse")
+      pointer(c, "pointermove", 190, 150, "mouse")
+      pointer(c, "pointerup", 190, 150, "mouse")
+
+      // Onto the right half of c, which comes before it.
+      pointer(a, "pointerdown", 150, 50, "mouse")
+      pointer(a, "pointermove", 190, 150, "mouse")
+      pointer(a, "pointerup", 190, 150, "mouse")
+      yield* tick
+
+      assert.deepStrictEqual(ends, [
+        { _tag: "Cancelled", id: "c" },
+        { _tag: "Dropped", id: "a", from: { list: "tiles", index: 0 }, to: { list: "tiles", index: 1 } }
+      ])
+    }))
 })

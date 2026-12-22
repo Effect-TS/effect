@@ -52,6 +52,57 @@ interface Box {
 const inside = (rect: Box, x: number, y: number): boolean =>
   x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom
 
+interface Line {
+  readonly index: number
+  readonly middles: Array<number>
+  top: number
+  bottom: number
+}
+
+// The index a row dropped at the point takes in `list`, not counting `row`,
+// the dragged one. Horizontal rows can wrap, so the line nearest the point is
+// found first. `home` is the box `row` left, which keeps its line in place
+// when no other row is on it.
+const indexAt = (list: Element, row: Element, home: Box, x: number, y: number, horizontal: boolean): number => {
+  // Mirrored in a right-to-left list, so later rows are always further along.
+  const sign = horizontal && isRtl(list) ? -1 : 1
+  const at = horizontal ? x * sign : y
+  const lines: Array<Line> = []
+  let count = 0
+  let last = { middle: 0, end: 0, bottom: 0 }
+  for (const other of rowsOf(list)) {
+    const { bottom, left, right, top } = other === row ? home : other.getBoundingClientRect()
+    const middle = horizontal ? sign * (left + right) / 2 : (top + bottom) / 2
+    const start = sign === 1 ? left : -right
+    let line = lines.at(-1)
+    // A row wraps when it goes back along the line, or sits below the last
+    // row without being past its end, as on centered lines.
+    if (
+      line === undefined ||
+      (horizontal && (middle <= last.middle || (start < last.end && (top + bottom) / 2 > last.bottom)))
+    ) {
+      lines.push(line = { index: count, middles: [], top, bottom })
+    }
+    line.top = Math.min(line.top, top)
+    line.bottom = Math.max(line.bottom, bottom)
+    last = { middle, end: sign === 1 ? right : -left, bottom }
+    if (other === row) continue
+    line.middles.push(middle)
+    count++
+  }
+  let index = 0
+  let nearest = Infinity
+  for (const line of lines) {
+    const distance = Math.max(line.top - y, y - line.bottom, 0)
+    // Where lines overlap, as beside a row spanning two, the later one wins.
+    if (distance > nearest) continue
+    nearest = distance
+    const before = line.middles.findIndex((middle) => at < middle)
+    index = line.index + (before === -1 ? line.middles.length : before)
+  }
+  return index
+}
+
 // The topmost element at the point, other than the dragged row, so clipping
 // and anything covering a list count.
 const hitAt = (node: Element, row: Element, x: number, y: number): Element | undefined =>
@@ -229,6 +280,8 @@ export const followDrags = (
     let y = down.clientY
     let base = { x: 0, y: 0 }
     let from: Place = { list: "", index: 0 }
+    // The row's box as the drag started.
+    let box: Box
     const placeNow = (): Place | undefined => {
       const at = listAround(row)
       return row.isConnected && at !== null && owns(node, at) && row.getAttribute(itemAttribute) === id
@@ -241,7 +294,7 @@ export const followDrags = (
     const point = { x, y }
     let frame = 0
 
-    const land = () => {
+    const land = (dx: number, dy: number) => {
       under = hitAt(node, row, x, y)
       const at = listAt(node, under)
       if (at === undefined) {
@@ -249,16 +302,8 @@ export const followDrags = (
         landing = undefined
         return
       }
-      const horizontal = options().horizontal
-      const rtl = horizontal && isRtl(at)
-      let index = 0
-      for (const other of rowsOf(at)) {
-        if (other === row) continue
-        const rect = other.getBoundingClientRect()
-        const middle = horizontal ? rect.left + rect.width / 2 : rect.top + rect.height / 2
-        if (horizontal ? (rtl ? x > middle : x < middle) : y < middle) break
-        index++
-      }
+      const home = { left: box.left - dx, top: box.top - dy, right: box.right - dx, bottom: box.bottom - dy }
+      const index = indexAt(at, row, home, x, y, options().horizontal)
       const to = { list: at.getAttribute(listAttribute)!, index }
       if (landing !== undefined && samePlace(landing, to)) return
       landing = to
@@ -266,11 +311,13 @@ export const followDrags = (
     }
     // Read layout before writing the row's offset.
     const follow = () => {
-      land()
       const now = scrolled(element)
+      const dx = now.x - base.x
+      const dy = now.y - base.y
+      land(dx, dy)
       point.x = x
       point.y = y
-      offset(element, x - down.clientX + now.x - base.x, y - down.clientY + now.y - base.y)
+      offset(element, x - down.clientX + dx, y - down.clientY + dy)
     }
     const scroll = () => {
       frame = 0
@@ -286,7 +333,7 @@ export const followDrags = (
       from = at
       pointers.set(down.pointerId, point)
       landing = from
-      const rect = element.getBoundingClientRect()
+      const rect = box = element.getBoundingClientRect()
       report({
         _tag: "Started",
         id,
