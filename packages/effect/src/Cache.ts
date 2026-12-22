@@ -218,7 +218,7 @@ export const makeWith = <
         (input) => Context.merge(context, input)
       )
     self.map = MutableHashMap.make()
-    self.refreshes = undefined
+    self.refreshes = MutableHashMap.empty()
     self.capacity = options.capacity
     self.timeToLive = options.timeToLive
       ? (exit: Exit.Exit<A, E>, key: Key) => Duration.fromInputUnsafe(options.timeToLive!(exit, key))
@@ -317,14 +317,6 @@ export const make = <
     ...options,
     timeToLive: options.timeToLive !== undefined ? () => options.timeToLive! : defaultTimeToLive
   })
-
-interface CacheInternal<Key, A, E, R> extends Cache<Key, A, E, R> {
-  refreshes?: MutableHashMap.MutableHashMap<Key, RefreshGroup> | undefined
-}
-
-interface RefreshGroup {
-  pending: number
-}
 
 const Proto = {
   ...PipeInspectableProto,
@@ -451,16 +443,18 @@ export const get: {
     })
 )
 
-// Track refreshes separately from the cached value: eviction allows a refresh to
-// publish, but explicit invalidation must still reach it after eviction.
-const trackRefresh = <Key, A, E, R>(self: CacheInternal<Key, A, E, R>, key: Key) => {
-  const refreshes = self.refreshes ??= MutableHashMap.empty<Key, RefreshGroup>()
-  let group = Option.getOrUndefined(MutableHashMap.get(refreshes, key))
-  if (group === undefined) {
-    group = { pending: 0 }
-    MutableHashMap.set(refreshes, key, group)
-  }
-  group.pending++
+// In-flight refreshes of existing keys, counted per key. They are tracked apart
+// from `map` because a refresh still publishes after its key is evicted, but not
+// after its key is invalidated.
+const refreshesOf = <Key, A, E, R>(
+  self: Cache<Key, A, E, R>
+): MutableHashMap.MutableHashMap<Key, { pending: number }> => (self as any).refreshes
+
+const startRefresh = <Key, A, E, R>(self: Cache<Key, A, E, R>, key: Key): () => boolean => {
+  const refreshes = refreshesOf(self)
+  const group = Option.getOrElse(MutableHashMap.get(refreshes, key), () => ({ pending: 0 }))
+  if (group.pending++ === 0) MutableHashMap.set(refreshes, key, group)
+  // Returns false when the key was invalidated after the refresh started.
   return () => {
     if (Option.getOrUndefined(MutableHashMap.get(refreshes, key)) !== group) return false
     if (--group.pending === 0) MutableHashMap.remove(refreshes, key)
@@ -468,9 +462,9 @@ const trackRefresh = <Key, A, E, R>(self: CacheInternal<Key, A, E, R>, key: Key)
   }
 }
 
-const invalidateKey = <Key, A, E, R>(self: CacheInternal<Key, A, E, R>, key: Key) => {
+const invalidateKey = <Key, A, E, R>(self: Cache<Key, A, E, R>, key: Key): void => {
   MutableHashMap.remove(self.map, key)
-  if (self.refreshes !== undefined) MutableHashMap.remove(self.refreshes, key)
+  MutableHashMap.remove(refreshesOf(self), key)
 }
 
 const runLookup = <Key, A, E, R>(
@@ -481,7 +475,7 @@ const runLookup = <Key, A, E, R>(
 ): Effect.Effect<A, E> => {
   const clock = fiber.getRef(effect.ClockRef)
   const entry = new EntryImpl<A, E>(fiber)
-  const finishRefresh = existing ? trackRefresh(self, key) : undefined
+  const finishRefresh = existing ? startRefresh(self, key) : undefined
   entry.onInterrupt = () => removeEntry(self, key, entry)
   let ttl: Duration.Duration | undefined
   // Registered first so it runs before any waiter resumes. It runs after forked children shut
@@ -1316,8 +1310,7 @@ export const refresh: {
 export const invalidateAll = <Key, A, E, R>(self: Cache<Key, A, E, R>): Effect.Effect<void> =>
   effect.sync(() => {
     MutableHashMap.clear(self.map)
-    const refreshes = (self as CacheInternal<Key, A, E, R>).refreshes
-    if (refreshes !== undefined) MutableHashMap.clear(refreshes)
+    MutableHashMap.clear(refreshesOf(self))
   })
 
 /**
