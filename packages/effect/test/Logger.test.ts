@@ -7,6 +7,7 @@ import * as Logger from "effect/Logger"
 import * as References from "effect/References"
 import * as TestClock from "effect/testing/TestClock"
 import * as TestConsole from "effect/testing/TestConsole"
+import * as Tracer from "effect/Tracer"
 
 describe("Logger", () => {
   it.effect("should output logs", () =>
@@ -131,6 +132,68 @@ describe("Logger", () => {
       assert.deepStrictEqual(json[0].message, { name: "Error", message: "boom" })
       assert.strictEqual(json[0].level, "ERROR")
     }))
+
+  describe("structured trace correlation", () => {
+    const captureLogs = Effect.fnUntraced(function*<E, R>(effect: Effect.Effect<void, E, R>) {
+      const logs: Array<object> = []
+      yield* effect.pipe(Effect.provide(Logger.layer([
+        Logger.formatStructured.pipe(Logger.map((output) => void logs.push(output))),
+        Logger.formatJson.pipe(Logger.map((output) => void logs.push(JSON.parse(output))))
+      ])))
+      assert.strictEqual(logs.length, 2)
+      return logs
+    })
+    const parent = Tracer.externalSpan({
+      traceId: "0af7651916cd43dd8448eb211c80319c",
+      spanId: "b7ad6b7169203331"
+    })
+
+    it.effect("includes the IDs of the active span", () =>
+      Effect.gen(function*() {
+        const span = yield* Effect.makeSpan("request")
+        const logs = yield* captureLogs(Effect.log("inside").pipe(Effect.withParentSpan(span)))
+        for (const log of logs) {
+          assert.include(log, { traceId: span.traceId, spanId: span.spanId })
+        }
+      }))
+
+    it.effect("omits the IDs without a span", () =>
+      Effect.gen(function*() {
+        for (const log of yield* captureLogs(Effect.log("outside"))) {
+          assert.notProperty(log, "traceId")
+          assert.notProperty(log, "spanId")
+        }
+      }))
+
+    it.effect("omits the IDs when propagation is disabled without a parent", () =>
+      Effect.gen(function*() {
+        const program = Effect.log("disabled").pipe(Effect.withSpan("root"), Effect.withTracerEnabled(false))
+        for (const log of yield* captureLogs(program)) {
+          assert.notProperty(log, "traceId")
+          assert.notProperty(log, "spanId")
+        }
+      }))
+
+    it.effect("uses the nearest propagating parent when propagation is disabled", () =>
+      Effect.gen(function*() {
+        const program = Effect.log("disabled").pipe(
+          Effect.withSpan("child", { parent }),
+          Effect.withTracerEnabled(false)
+        )
+        for (const log of yield* captureLogs(program)) {
+          assert.include(log, { traceId: parent.traceId, spanId: parent.spanId })
+        }
+      }))
+
+    it.effect("pads 64-bit trace IDs to 128 bits", () =>
+      Effect.gen(function*() {
+        const short = Tracer.externalSpan({ traceId: "8448eb211c80319c", spanId: "b7ad6b7169203331" })
+        const logs = yield* captureLogs(Effect.log("inside").pipe(Effect.withParentSpan(short)))
+        for (const log of logs) {
+          assert.include(log, { traceId: "00000000000000008448eb211c80319c", spanId: short.spanId })
+        }
+      }))
+  })
 
   it.effect("annotateLogsScoped applies annotations only while scoped", () =>
     Effect.gen(function*() {
