@@ -1139,7 +1139,7 @@ const prepareMessages = Effect.fnUntraced(
                       type: "tool_use",
                       id: part.id,
                       name: toolNameMapper.getProviderName(part.name),
-                      input: part.params as any,
+                      input: InternalUtilities.toToolCallInput(part.params) as any,
                       ...(Predicate.isNotUndefined(caller) ? { caller } : undefined)
                     })
                   }
@@ -2771,10 +2771,15 @@ const makeStreamResponse = Effect.fnUntraced(
                     }
                   }
 
-                  const toolParams = yield* Effect.try({
-                    try: () => Tool.unsafeSecureJsonParse(finalParams),
-                    catch: (cause) =>
-                      AiError.make({
+                  let params: unknown
+                  // @effect-diagnostics-next-line tryCatchInEffectGen:off
+                  try {
+                    params = Tool.unsafeSecureJsonParse(finalParams)
+                  } catch (cause) {
+                    // With deferred validation, return arguments that cannot be
+                    // parsed as raw text for the caller to handle
+                    if (options.toolCallValidation !== "deferred" || contentBlock.providerExecuted === true) {
+                      return yield* AiError.make({
                         module: "AnthropicLanguageModel",
                         method: "makeStreamResponse",
                         reason: new AiError.ToolParameterValidationError({
@@ -2782,11 +2787,13 @@ const makeStreamResponse = Effect.fnUntraced(
                           description: `Failed to securely JSON parse tool parameters: ${cause}`
                         })
                       })
-                  })
+                    }
+                    params = finalParams
+                  }
 
-                  const params = contentBlock.providerExecuted === true
-                    ? toolParams
-                    : yield* transformToolCallParams(config, options, contentBlock.name, toolParams)
+                  if (contentBlock.providerExecuted !== true) {
+                    params = yield* transformToolCallParams(config, options, contentBlock.name, params)
+                  }
 
                   parts.push({
                     type: "tool-call",
