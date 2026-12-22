@@ -803,6 +803,7 @@ const MenuModel = Schema.Struct({
   trigger: Schema.NullOr(Schema.String),
   hoverTrigger: Schema.NullOr(Schema.String),
   hoverTriggerId: Schema.NullOr(Schema.String),
+  hoverDelay: Schema.Number,
   hoverCloseDelay: Schema.Number,
   closeDelay: Schema.Number,
   hovering: Schema.Boolean,
@@ -811,7 +812,7 @@ const MenuModel = Schema.Struct({
   stick: Schema.Boolean,
   active: Schema.NullOr(Schema.String),
   activeSource: MenuHighlightReason,
-  // The item the pointer last moved over or pressed, or null since the menu opened or a key moved the highlight.
+  // An item the pointer has moved over or pressed since the menu opened or a key moved the highlight, else null.
   // While null, items that appear or shift under a still pointer don't count as hovered.
   pointer: Schema.NullOr(Schema.String),
   focus: Schema.Number,
@@ -1310,6 +1311,7 @@ const enterTrigger = (
     resting,
     hoverTrigger: message.key,
     hoverTriggerId: message.triggerId,
+    hoverDelay: message.delay,
     hoverCloseDelay: message.closeDelay
   })
   if (disabledOf($)) return $.set(next)
@@ -1322,15 +1324,17 @@ const enterTrigger = (
     : hoverOpen(next, $).run(stay)
 }
 
-const pointAt = ($: MenuUpdate, value: string, model: MenuModel, highlights: boolean) => {
-  if (!$.props.open) return model
-  const next = UiStruct.evolve(model, { pointer: value })
-  return highlights && (next.active !== value || next.activeSource === "none")
-    ? commit($, $.model, UiStruct.evolve(next, { active: value, activeSource: "pointer" }), "pointer")
-    : next
+const pointAt = ($: MenuUpdate, value: string, highlights = $.props.highlightItemOnHover !== false): Base => {
+  if (!$.props.open) return $
+  return highlights && ($.model.active !== value || $.model.activeSource === "none")
+    ? commit(
+      $,
+      $.model,
+      UiStruct.evolve($.model, { pointer: value, active: value, activeSource: "pointer" }),
+      "pointer"
+    )
+    : $.evolve({ pointer: value })
 }
-
-const hoverItem = ($: MenuUpdate, value: string) => pointAt($, value, $.model, $.props.highlightItemOnHover !== false)
 
 const enterSubmenu = ($: MenuUpdate, reason: MenuChangeReason) =>
   commit(
@@ -2717,6 +2721,7 @@ export const Menu = Html.component({
     trigger: null,
     hoverTrigger: null,
     hoverTriggerId: null,
+    hoverDelay: 0,
     hoverCloseDelay: 0,
     closeDelay: 0,
     hovering: false,
@@ -2854,7 +2859,7 @@ export const Menu = Html.component({
         ? activate(next, $, action, "keyboard")
         : next
     },
-    EnteredItem: ($, { value }) => $.model.pointer === null ? $.model : hoverItem($, value),
+    EnteredItem: ($, { value }) => $.model.pointer === null ? $.model : pointAt($, value),
     LeftItem: ($) =>
       $.model.pointer === null || $.model.active === null ||
         $.model.submenus.some((submenu) => submenu.open && submenu.item === $.model.active) ||
@@ -2866,8 +2871,8 @@ export const Menu = Html.component({
           UiStruct.evolve($.model, { active: null, activeSource: "none" }),
           "pointer"
         ),
-    MovedPointer: ($, { value }) => hoverItem($, value),
-    PressedItem: ($, { value }) => pointAt($, value, UiStruct.evolve($.model, { pressedItem: true }), true),
+    MovedPointer: ($, { value }) => pointAt($, value),
+    PressedItem: ($, { value }) => pointAt($, value, true).evolve({ pressedItem: true }),
     ReleasedItem: ($, { action, pointerType }) =>
       $.model.pressing && $.model.releaseAllowed && !$.model.pressedItem &&
         action.kind !== "link"
@@ -2952,8 +2957,8 @@ export const Menu = Html.component({
       })
       if (!$.props.open) {
         // Only the first move starts the delay, so a consumer that declined the open isn't asked again.
-        return $.model.resting && next.hovering && parent.open && parent.pointer === $.props.parentItem
-          ? $.set(next).run(WaitBeforeHoverOpen.make({ delay: $.props.delay ?? MenuTriggerHoverDefault }))
+        return $.model.resting && $.model.hovering && parent.open && parent.pointer === $.props.parentItem
+          ? $.set(next).run(WaitBeforeHoverOpen.make({ delay: $.model.hoverDelay }))
           : next
       }
       if (!parent.open) return dismiss(next, $, parent.reason ?? "none", null)

@@ -391,10 +391,15 @@ const mousedown = (target: Element) => {
     new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 })
   )
 }
+/** Puts a still mouse over `target`, as when `target` renders under it. */
+const rest = (target: Element, y = 0) => {
+  mouse(target, "mouseover", 0, y)
+  mouse(target, "mouseenter", 0, y)
+  mouse(target, "mousemove", 0, y)
+}
 /** Moves the mouse onto `target` and then within it, since entering alone doesn't count as hovering. */
 const hover = (target: Element) => {
-  mouse(target, "mouseover")
-  mouse(target, "mouseenter")
+  rest(target)
   mouse(target, "mousemove", 0, 4)
 }
 const shown = (id: string) => byId(id).matches(":popover-open")
@@ -1140,9 +1145,7 @@ describe("Menu in a document", { concurrent: false }, () => {
       keydown(trigger, "ArrowDown")
       yield* tick
       assert.strictEqual(document.activeElement, item("copy"))
-      mouse(item("paste"), "mouseover", 0, 20)
-      mouse(item("paste"), "mouseenter", 0, 20)
-      mouse(item("paste"), "mousemove", 0, 20)
+      rest(item("paste"), 20)
       yield* tick
       assert.strictEqual(document.activeElement, item("copy"))
       keydown(item("copy"), "ArrowDown")
@@ -1159,9 +1162,7 @@ describe("Menu in a document", { concurrent: false }, () => {
       keydown(byId("trigger"), "ArrowDown")
       yield* tick
       const share = item("share")
-      mouse(share, "mouseover", 0, 20)
-      mouse(share, "mouseenter", 0, 20)
-      mouse(share, "mousemove", 0, 20)
+      rest(share, 20)
       yield* tick
       yield* TestClock.adjust("200 millis")
       yield* tick
