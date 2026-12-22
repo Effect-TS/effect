@@ -905,30 +905,28 @@ export interface ProviderTransformer {
 }
 
 /**
- * Context reference for the `ProviderTransformer` applied to language model
- * requests.
+ * Service tag for the `ProviderTransformer` applied to language model requests.
  *
  * **Details**
  *
- * The default is `undefined`, which sends requests unchanged. The reference is
- * read when a request is made, so it applies to every model used in its scope,
- * including calls from chat sessions, tool handlers, and child fibers.
+ * The service is optional. Requests are sent unchanged when it is not provided.
+ * It is looked up when a request is made, so it applies to every model used in
+ * its scope, including calls from chat sessions, tool handlers, and child
+ * fibers.
  *
  * **Gotchas**
  *
- * Providing this reference directly replaces the active transformer.
+ * Providing this service directly replaces the active transformer.
  *
  * @see {@link layerProviderTransformer} for adding a transformer to the active one
  *
  * @stability experimental
- * @category references
+ * @category services
  * @since 4.3.0
  */
-export const CurrentProviderTransformer: Context.Reference<ProviderTransformer | undefined> = Context.Reference<
-  ProviderTransformer | undefined
->("effect/ai/LanguageModel/CurrentProviderTransformer", {
-  defaultValue: () => undefined
-})
+export class CurrentProviderTransformer extends Context.Service<CurrentProviderTransformer, ProviderTransformer>()(
+  "effect/ai/LanguageModel/CurrentProviderTransformer"
+) {}
 
 /**
  * Creates a layer that installs a `ProviderTransformer` inside the transformer
@@ -942,21 +940,28 @@ export const CurrentProviderTransformer: Context.Reference<ProviderTransformer |
  *   `Layer.mergeAll` is used. Stack transformers with separate
  *   `Effect.provide` calls or `Layer.provideMerge`.
  *
- * @see {@link CurrentProviderTransformer} for the reference this layer sets
+ * @see {@link CurrentProviderTransformer} for the service this layer provides
  *
  * @stability experimental
  * @category layers
  * @since 4.3.0
  */
-export const layerProviderTransformer = (transformer: ProviderTransformer): Layer.Layer<never> =>
+export const layerProviderTransformer = (
+  transformer: ProviderTransformer
+): Layer.Layer<CurrentProviderTransformer> =>
   // The result depends on the surrounding transformer, so it must not be memoized
   Layer.fresh(Layer.effect(
     CurrentProviderTransformer,
-    Effect.map(CurrentProviderTransformer, (outer) =>
-      outer === undefined ? transformer : {
-        generateText: (effect, options) => outer.generateText(transformer.generateText(effect, options), options),
-        streamText: (stream, options) => outer.streamText(transformer.streamText(stream, options), options)
+    Effect.map(
+      Effect.serviceOption(CurrentProviderTransformer),
+      Option.match({
+        onNone: () => transformer,
+        onSome: (outer): ProviderTransformer => ({
+          generateText: (effect, options) => outer.generateText(transformer.generateText(effect, options), options),
+          streamText: (stream, options) => outer.streamText(transformer.streamText(stream, options), options)
+        })
       })
+    )
   ))
 
 /**
@@ -1265,10 +1270,10 @@ export const make: (params: {
       providerOptions.toolCallValidation = "deferred"
     }
 
-    const transformer = yield* CurrentProviderTransformer
-    const request = transformer
+    const transformer = yield* Effect.serviceOption(CurrentProviderTransformer)
+    const request = Option.isSome(transformer)
       ? (options: ProviderOptions) =>
-        transformer.generateText(Effect.suspend(() => params.generateText(options)), options)
+        transformer.value.generateText(Effect.suspend(() => params.generateText(options)), options)
       : params.generateText
 
     const generateWithNonIncrementalFallback = () => {
@@ -1524,9 +1529,10 @@ export const make: (params: {
       providerOptions.toolCallValidation = "deferred"
     }
 
-    const transformer = yield* CurrentProviderTransformer
-    const request = transformer
-      ? (options: ProviderOptions) => transformer.streamText(Stream.suspend(() => params.streamText(options)), options)
+    const transformer = yield* Effect.serviceOption(CurrentProviderTransformer)
+    const request = Option.isSome(transformer)
+      ? (options: ProviderOptions) =>
+        transformer.value.streamText(Stream.suspend(() => params.streamText(options)), options)
       : params.streamText
 
     const streamWithNonIncrementalFallback = () => {
