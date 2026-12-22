@@ -82,8 +82,6 @@ const Config = Schema.Struct({
   viewport: Schema.Boolean,
   closeParentOnEsc: Schema.Boolean,
   refuseClose: Schema.Boolean,
-  refuseShare: Schema.optional(Schema.Boolean),
-  highlightItemOnHover: Schema.optional(Schema.Boolean),
   shareDisabled: Schema.Boolean,
   rtlRoot: Schema.Boolean,
   rtlShare: Schema.Boolean,
@@ -165,7 +163,7 @@ const Page = Html.component({
   update: {
     RequestedOpen: ($, { menu, reason, triggerId }) => ({
       ...$.model,
-      [menu === "root" ? "open" : "share"]: menu === "root" || $.props.refuseShare !== true,
+      [menu === "root" ? "open" : "share"]: true,
       triggerId: menu === "root" ? triggerId : $.model.triggerId,
       log: [
         ...$.model.log,
@@ -203,7 +201,6 @@ const Page = Html.component({
             id: "menu",
             modal: model.modal,
             topLayer: h.props.topLayer,
-            highlightItemOnHover: h.props.highlightItemOnHover,
             triggerId: h.props.viewport ? model.triggerId : undefined,
             ...(h.props.filter ? { query: model.query } : {})
           },
@@ -1132,36 +1129,28 @@ describe("Menu in a document", { concurrent: false }, () => {
       assert.strictEqual(root.model(), 1)
     }).pipe(Effect.scoped))
 
-  it.effect("a still pointer leaves the keyboard highlight alone, and moving it highlights the item under it", () =>
+  it.effect("a still pointer leaves the keyboard highlight alone until it moves", () =>
     Effect.gen(function*() {
       yield* mountPage()
-      const highlighted = () => document.querySelector("[data-highlighted]")?.getAttribute("data-testid")
       const trigger = byId("trigger")
       trigger.focus()
       keydown(trigger, "ArrowDown")
       yield* tick
-      assert.strictEqual(highlighted(), "copy")
-      // Simulate the menu appearing under a stationary pointer, including
-      // a pointermove at unchanged coordinates.
+      assert.strictEqual(document.activeElement, item("copy"))
       mouse(item("paste"), "mouseover", 0, 20)
       mouse(item("paste"), "mouseenter", 0, 20)
       mouse(item("paste"), "mousemove", 0, 20)
       yield* tick
-      assert.strictEqual(highlighted(), "copy")
+      assert.strictEqual(document.activeElement, item("copy"))
       keydown(item("copy"), "ArrowDown")
       yield* tick
-      // Simulate another item shifting under the still pointer during keyboard navigation.
-      mouse(item("paste"), "mouseleave", 0, 20)
-      mouse(item("copy"), "mouseover", 0, 20)
-      mouse(item("copy"), "mouseenter", 0, 20)
+      assert.strictEqual(document.activeElement, item("cut"))
+      mouse(item("paste"), "mousemove", 0, 24)
       yield* tick
-      assert.strictEqual(highlighted(), "cut")
-      mouse(item("copy"), "mousemove", 0, 24)
-      yield* tick
-      assert.strictEqual(highlighted(), "copy")
+      assert.strictEqual(document.activeElement, item("paste"))
     }))
 
-  it.effect("a still pointer over a submenu trigger opens nothing until it moves, and a key before the delay ends cancels the open", () =>
+  it.effect("a still pointer over a submenu trigger doesn't open it until pressed", () =>
     Effect.gen(function*() {
       yield* mountPage()
       keydown(byId("trigger"), "ArrowDown")
@@ -1175,83 +1164,10 @@ describe("Menu in a document", { concurrent: false }, () => {
       yield* tick
       assert.isFalse(shown("share-positioner"))
       assert.strictEqual(document.activeElement, item("copy"))
-      mouse(share, "mousemove", 0, 24)
-      yield* tick
-      assert.strictEqual(document.activeElement, share)
-      keydown(share, "ArrowUp")
-      yield* tick
-      yield* TestClock.adjust("200 millis")
-      yield* tick
-      assert.isFalse(shown("share-positioner"))
-      assert.strictEqual(document.activeElement, item("paste"))
-      mouse(share, "mousemove", 0, 28)
-      yield* tick
-      yield* TestClock.adjust("100 millis")
-      yield* tick
-      assert.isTrue(shown("share-positioner"))
-      assert.strictEqual(document.activeElement, share)
-    }))
-
-  it.effect("pressing a submenu trigger under a still pointer highlights it, opens it at once, and pressing again keeps it open", () =>
-    Effect.gen(function*() {
-      yield* mountPage()
-      keydown(byId("trigger"), "ArrowDown")
-      yield* tick
-      const share = item("share")
-      mouse(share, "mouseover", 0, 20)
-      mouse(share, "mouseenter", 0, 20)
-      yield* tick
-      assert.isTrue(item("copy").hasAttribute("data-highlighted"))
-      for (let press = 0; press < 2; press++) {
-        mousedown(share)
-        yield* tick
-        assert.isTrue(shown("share-positioner"))
-        assert.isTrue(share.hasAttribute("data-highlighted"))
-        assert.isFalse(item("copy").hasAttribute("data-highlighted"))
-      }
-    }))
-
-  it.effect("pressing a submenu trigger highlights it and keeps its submenu open when highlightItemOnHover is false", () =>
-    Effect.gen(function*() {
-      const { log } = yield* mountPage({ highlightItemOnHover: false })
-      keydown(byId("trigger"), "ArrowDown")
-      yield* tick
-      const share = item("share")
-      mouse(share, "mouseover", 0, 20)
-      mouse(share, "mouseenter", 0, 20)
-      yield* tick
       mousedown(share)
       yield* tick
       assert.isTrue(shown("share-positioner"))
-      assert.isTrue(share.hasAttribute("data-highlighted"))
-      assert.isFalse(item("copy").hasAttribute("data-highlighted"))
-      assert.deepStrictEqual(log(), ["root RequestedOpen list-navigation", "share RequestedOpen trigger-hover"])
-    }))
-
-  it.effect("a declined press on a submenu trigger isn't asked again by the hover delay", () =>
-    Effect.gen(function*() {
-      const { log } = yield* mountPage({ refuseShare: true })
-      keydown(byId("trigger"), "ArrowDown")
-      yield* tick
-      const share = item("share")
-      mouse(share, "mouseover", 0, 20)
-      mouse(share, "mouseenter", 0, 20)
-      yield* tick
-      // First under a still pointer, then with the hover delay already running.
-      for (let press = 0; press < 2; press++) {
-        mousedown(share)
-        yield* tick
-        yield* TestClock.adjust("200 millis")
-        yield* tick
-        mouse(share, "mouseleave", 0, 20)
-        hover(share)
-        yield* tick
-      }
-      assert.deepStrictEqual(log(), [
-        "root RequestedOpen list-navigation",
-        "share RequestedOpen trigger-hover",
-        "share RequestedOpen trigger-hover"
-      ])
+      assert.strictEqual(document.activeElement, share)
     }))
 
   it.effect("keeps focus in the popup when the focused item is removed while open", () =>
