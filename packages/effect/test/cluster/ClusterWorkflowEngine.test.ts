@@ -3181,6 +3181,7 @@ describe.concurrent("ClusterWorkflowEngine", () => {
         })),
         Parent.toLayer(Effect.fnUntraced(function*() {
           yield* Child.execute({ id: "finished" })
+          yield* Child.execute({ id: "finished-detached" }, { discard: true, detached: true })
           yield* Child.execute({ id: "started" })
           yield* Child.execute({ id: "detached" }, { discard: true, detached: true })
           yield* Child.execute({ id: "outlives" }, { discard: true })
@@ -3193,7 +3194,9 @@ describe.concurrent("ClusterWorkflowEngine", () => {
       yield* Effect.gen(function*() {
         const driver = yield* MessageStorage.MemoryDriver
         yield* TestClock.adjust(1)
-        yield* pollUntil(Child, yield* Child.execute({ id: "finished" }, { discard: true }), "Complete")
+        for (const id of ["finished", "finished-detached"]) {
+          yield* pollUntil(Child, yield* Child.execute({ id }, { discard: true }), "Complete")
+        }
         const parentId = yield* Parent.execute({}, { discard: true })
 
         // The parent's replay reads its children's results long after they expired.
@@ -3202,12 +3205,12 @@ describe.concurrent("ClusterWorkflowEngine", () => {
           yield* pollUntil(Parent, parentId, "Complete"),
           new Workflow.Complete({ exit: Exit.void })
         )
-        assert.deepStrictEqual(runs, ["finished", "started", "detached"])
+        assert.deepStrictEqual(runs, ["finished", "finished-detached", "started", "detached"])
 
         yield* TestClock.adjust("5 minutes")
         assert(Option.isNone(yield* Parent.poll(parentId)))
         yield* TestClock.adjust("10 minutes")
-        assert.deepStrictEqual(runs, ["finished", "started", "detached", "outlives"])
+        assert.deepStrictEqual(runs, ["finished", "finished-detached", "started", "detached", "outlives"])
         assert.strictEqual(driver.requests.size, 0)
       }).pipe(Effect.provide(layer))
     }))

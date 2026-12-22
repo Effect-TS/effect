@@ -487,13 +487,32 @@ export const makeEncodedStorage: (options?: {
     sql`SELECT 1 FROM ${messagesTableSql} ${updateLock} WHERE id = ${requestId} ${filter} ${forUpdate}`
   // Locks many requests, in the claim query's order. Looking them up by id keeps
   // other requests' rows unlocked. SQLite serializes writers, so needs no locks.
+  // Like every statement that inlines ids, it runs unprepared: MySQL would keep
+  // one prepared statement per set of ids until the server's limit is reached.
   const lockRequests: (ids: Fragment) => Effect.Effect<unknown, SqlError> = sql.onDialectOrElse({
     sqlite: () => () => Effect.void,
     mssql: () => (ids) =>
-      sql`SELECT id FROM ${messagesTableSql} WITH (UPDLOCK, FORCESEEK) WHERE id IN (${ids}) ORDER BY rowid ASC`,
+      sql`SELECT id FROM ${messagesTableSql} WITH (UPDLOCK, FORCESEEK) WHERE id IN (${ids}) ORDER BY rowid ASC`
+        .unprepared,
     mysql: () => (ids) =>
-      sql`SELECT id FROM ${messagesTableSql} FORCE INDEX (id) WHERE id IN (${ids}) ORDER BY rowid ASC FOR UPDATE`,
-    orElse: () => (ids) => sql`SELECT id FROM ${messagesTableSql} WHERE id IN (${ids}) ORDER BY rowid ASC FOR UPDATE`
+      sql`SELECT id FROM ${messagesTableSql} FORCE INDEX (id) WHERE id IN (${ids}) ORDER BY rowid ASC FOR UPDATE`
+        .unprepared,
+    orElse: () => (ids) =>
+      sql`SELECT id FROM ${messagesTableSql} WHERE id IN (${ids}) ORDER BY rowid ASC FOR UPDATE`.unprepared
+  })
+  // mssql can scan the whole table for an address and deadlock on other
+  // addresses' rows, so lookups by address force the address index
+  const addressIndex = sql.onDialectOrElse({
+    mssql: () => sql`WITH (INDEX(${sql(messagesTable + "_address_idx")}))`,
+    orElse: () => emptyFragment
+  })
+  // mssql sends strings as NVARCHAR, and converting a VARCHAR column to compare
+  // it can rule out an index seek. Casting the value allows the seek, and the
+  // second comparison rejects values the cast changed.
+  const columnEquals: (column: string, value: string) => Fragment = sql.onDialectOrElse({
+    mssql: () => (column, value) =>
+      sql`${sql.literal(column)} = CAST(${value} AS VARCHAR(8000)) AND ${sql.literal(column)} = ${value}`,
+    orElse: () => (column, value) => sql`${sql.literal(column)} = ${value}`
   })
   // mssql can scan the clustered index on small tables and deadlock on other
   // requests' rows, so these statements force the request_id indexes
@@ -516,11 +535,11 @@ export const makeEncodedStorage: (options?: {
         sql`
           DELETE r FROM ${repliesTableSql} r WITH (INDEX(${sql(repliesTable + "_request_lookup_idx")}))
           WHERE r.request_id IN (${ids})
-        `,
+        `.unprepared,
         sql`
           DELETE m FROM ${messagesTableSql} m WITH (INDEX(${sql(messagesTable + "_request_id_idx")}))
           WHERE m.request_id IN (${ids})
-        `
+        `.unprepared
       ),
     // A scanning DELETE locks every row it reads and can deadlock. MySQL
     // ignores FORCE INDEX here, so an optimizer hint keeps it on the index.
@@ -530,16 +549,16 @@ export const makeEncodedStorage: (options?: {
         sql`
           DELETE /*+ INDEX(${repliesTableSql} ${sql(repliesTable + "_request_lookup_idx")}) */
           FROM ${repliesTableSql} WHERE request_id IN (${ids})
-        `,
+        `.unprepared,
         sql`
           DELETE /*+ INDEX(${messagesTableSql} ${sql(messagesTable + "_request_id_idx")}) */
           FROM ${messagesTableSql} WHERE request_id IN (${ids})
-        `
+        `.unprepared
       ),
     orElse: () => (ids) =>
       Effect.andThen(
-        sql`DELETE FROM ${repliesTableSql} WHERE request_id IN (${ids})`,
-        sql`DELETE FROM ${messagesTableSql} WHERE request_id IN (${ids})`
+        sql`DELETE FROM ${repliesTableSql} WHERE request_id IN (${ids})`.unprepared,
+        sql`DELETE FROM ${messagesTableSql} WHERE request_id IN (${ids})`.unprepared
       )
   })
   // Gap locks at MySQL's default REPEATABLE READ let a scanning DELETE
@@ -564,13 +583,13 @@ export const makeEncodedStorage: (options?: {
       Effect.flatMap(
         sql<{ id: string | bigint }>`
           SELECT id FROM ${messagesTableSql} WHERE ${eligible} ORDER BY last_reply_id ASC ${limitFragment(limit)}
-        `,
+        `.unprepared,
         (candidates) =>
           candidates.length === 0 ? Effect.succeed(candidates) : sql<{ id: string | bigint }>`
             SELECT id FROM ${messagesTableSql} FORCE INDEX (id)
             WHERE id IN (${sql.literal(candidates.map((row) => String(row.id)).join(","))}) AND ${eligible}
             FOR UPDATE SKIP LOCKED
-          `
+          `.unprepared
       ),
     orElse: () => (eligible, limit) =>
       sql<{ id: string | bigint }>`
@@ -579,7 +598,7 @@ export const makeEncodedStorage: (options?: {
         ORDER BY last_reply_id ASC
         ${limitFragment(limit)}
         ${forUpdateSkipLocked}
-      `
+      `.unprepared
   })
 
   // mssql only limits with OFFSET/FETCH, which requires the ORDER BY that
@@ -602,7 +621,7 @@ export const makeEncodedStorage: (options?: {
       : undefined
   const processedBefore = (entityType: string, cutoff: Snowflake.Snowflake) =>
     sql`
-      entity_type = ${entityType}
+      ${columnEquals("entity_type", entityType)}
       AND kind = ${messageKindRequest}
       AND processed = ${sqlTrue}
       AND last_reply_id < ${sql.literal(String(cutoff))}
@@ -858,11 +877,15 @@ export const makeEncodedStorage: (options?: {
     requestIdForPrimaryKey: (primaryKey) =>
       messageIdForPrimaryKey(primaryKey).pipe(
         Effect.flatMap((messageId) =>
-          sql<{ id: string | bigint }>`SELECT ${idColumn} FROM ${messagesTableSql} WHERE message_id = ${messageId}`
+          sql<{ id: string | bigint }>`SELECT ${idColumn} FROM ${messagesTableSql} WHERE ${
+            columnEquals("message_id", messageId)
+          }`
         ),
         Effect.flatMap((rows) =>
           rows.length === 0 && mayHaveLegacyRow(primaryKey)
-            ? sql<{ id: string | bigint }>`SELECT ${idColumn} FROM ${messagesTableSql} WHERE message_id = ${primaryKey}`
+            ? sql<{ id: string | bigint }>`SELECT ${idColumn} FROM ${messagesTableSql} WHERE ${
+              columnEquals("message_id", primaryKey)
+            }`
             : Effect.succeed(rows)
         ),
         Effect.map((rows) => Option.map(Option.fromNullishOr(rows[0]?.id), Snowflake.Snowflake)),
@@ -898,9 +921,9 @@ export const makeEncodedStorage: (options?: {
     requestsForAddress: ({ address, tag }) =>
       sql<MessageRow & ReplyJoinRow>`
         SELECT ${sql.literal(messageColumns)}
-        FROM ${messagesTableSql} m
-        WHERE m.entity_type = ${address.entityType}
-        AND m.entity_id = ${address.entityId}
+        FROM ${messagesTableSql} m ${addressIndex}
+        WHERE ${columnEquals("m.entity_type", address.entityType)}
+        AND ${columnEquals("m.entity_id", address.entityId)}
         AND m.tag = ${tag}
         AND m.kind = ${messageKindRequest}
       `.pipe(
@@ -1020,9 +1043,9 @@ export const makeEncodedStorage: (options?: {
           (yield* lockRequest(String(options.expectedRequestId))).length === 0
         ) return
         const rows = yield* sql<Pick<MessageRow, "id" | "entity_type" | "entity_id">>`
-          SELECT ${idColumn}, entity_type, entity_id FROM ${messagesTableSql}
-          WHERE entity_type = ${address.entityType}
-          AND entity_id = ${address.entityId}
+          SELECT ${idColumn}, entity_type, entity_id FROM ${messagesTableSql} ${addressIndex}
+          WHERE ${columnEquals("entity_type", address.entityType)}
+          AND ${columnEquals("entity_id", address.entityId)}
           AND kind = ${messageKindRequest}
           ORDER BY rowid ASC
         `
@@ -1081,7 +1104,7 @@ export const makeEncodedStorage: (options?: {
             AND tag = ${tag}
             ORDER BY m.last_reply_id ASC
             ${limitFragment(limit)}
-          `
+          `.unprepared
           for (const row of rows) {
             after = Snowflake.Snowflake(row.last_reply_id)
             // Exact matches are enforced here, as in requestsForAddress. Skipped

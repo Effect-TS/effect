@@ -928,6 +928,54 @@ describe("SqlMessageStorage", () => {
           assert.deepStrictEqual(stored.map(({ requestId }) => requestId), [String(second.requestId)])
         }).pipe(Effect.ensuring(Effect.orDie(truncate))))
 
+      if (label === "mysql") {
+        it.effect("clearAddress does not prepare a statement per address", () =>
+          Effect.gen(function*() {
+            yield* truncate
+            const sql = yield* SqlClient.SqlClient
+            const storage = yield* MessageStorage.MessageStorage
+            const clear = Effect.fnUntraced(function*(entityId: string) {
+              const request = yield* makeRequest({ entityId })
+              yield* storage.saveRequest(request)
+              yield* storage.clearAddress(request.envelope.address, { expectedRequestId: request.envelope.requestId })
+            })
+            const prepared = sql`SHOW SESSION STATUS LIKE 'Com_stmt_prepare'`.unprepared
+            // The transaction keeps every statement on one connection.
+            yield* sql.withTransaction(Effect.gen(function*() {
+              yield* clear("first")
+              const before = yield* prepared
+              yield* clear("second")
+              assert.deepStrictEqual(yield* prepared, before)
+            }))
+          }).pipe(Effect.ensuring(Effect.orDie(truncate))))
+      }
+
+      if (label === "mssql") {
+        it.effect("clearAddress does not wait for writes to another address", () =>
+          Effect.gen(function*() {
+            yield* truncate
+            const sql = yield* SqlClient.SqlClient
+            const storage = yield* MessageStorage.MessageStorage
+            const request = yield* makeRequest({ entityId: "cleared" })
+            yield* storage.saveRequest(request)
+            const saved = yield* Latch.make()
+            const other = yield* storage.saveRequest(yield* makeRequest({ entityId: "other" })).pipe(
+              Effect.andThen(saved.open),
+              Effect.andThen(Effect.never),
+              sql.withTransaction,
+              Effect.forkChild
+            )
+            yield* saved.await
+            yield* storage.clearAddress(request.envelope.address, {
+              expectedRequestId: request.envelope.requestId
+            }).pipe(
+              Effect.timeout("5 seconds"),
+              Effect.ensuring(Fiber.interrupt(other))
+            )
+            assert.deepStrictEqual(yield* sql`SELECT id FROM cluster_messages`, [])
+          }).pipe(TestClock.withLive, Effect.ensuring(Effect.orDie(truncate))), { timeout: 30_000 })
+      }
+
       it.effect("processedRequests pages through a tag's completed requests by reply id", () =>
         Effect.gen(function*() {
           yield* truncate

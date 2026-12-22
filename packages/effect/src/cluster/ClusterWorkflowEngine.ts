@@ -1363,6 +1363,8 @@ export const layer: Layer.Layer<
 )
 
 const retentionBatchSize = 100
+// Each deletion can hold a database connection, so leave some for the runner.
+const retentionConcurrency = 5
 
 /**
  * Creates a layer that registers a singleton deleting a workflow's finished
@@ -1487,9 +1489,11 @@ const clearFinished = Effect.fnUntraced(function*(
     for (const reply of replies) {
       if (isRunSettled(lastExit([reply]))) settled.add(reply.id)
     }
-    for (const { replyId, request } of page) {
-      if (settled.has(String(replyId))) yield* clearExecution(storage, request)
-    }
+    yield* Effect.forEach(
+      page,
+      ({ replyId, request }) => settled.has(String(replyId)) ? clearExecution(storage, request) : Effect.void,
+      { concurrency: retentionConcurrency, discard: true }
+    )
     if (page.length < retentionBatchSize) return
     after = page[page.length - 1].replyId
   }
