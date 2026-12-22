@@ -753,15 +753,8 @@ describe("RpcServer", () => {
       yield* Deferred.await(allHandled)
       yield* Effect.yieldNow
 
-      const completed = yield* Fiber.interrupt(server).pipe(
-        Effect.forkChild,
-        Effect.flatMap((interruption) => Fiber.await(interruption).pipe(Effect.timeoutOption("1 second"))),
-        Effect.forkChild
-      )
-      yield* TestClock.adjust("1 second")
-      const result = yield* Fiber.join(completed)
-      yield* Deferred.succeed(releaseStdout, undefined)
-      assert(Option.isSome(result))
+      // Hangs until the test times out if shutdown waits for stdout.
+      yield* Fiber.interrupt(server)
     }))
 
   it.effect("should exit when stdin ends in a merged layer", () =>

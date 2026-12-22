@@ -21,6 +21,7 @@ import type { LazyArg } from "./Function.ts"
 import { constant, constTrue, constUndefined, dual, identity } from "./Function.ts"
 import * as core from "./internal/core.ts"
 import * as internalEffect from "./internal/effect.ts"
+import { CurrentLaunchFiber } from "./internal/references.ts"
 import { getStackTraceLimit, setStackTraceLimit } from "./internal/stackTraceLimit.ts"
 import * as internalTracer from "./internal/tracer.ts"
 import { type Pipeable, pipeArguments } from "./Pipeable.ts"
@@ -2277,7 +2278,14 @@ export const fresh = <A, E, R>(self: Layer<A, E, R>): Layer<A, E, R> =>
  * @since 2.0.0
  */
 export const launch = <RIn, E, ROut>(self: Layer<ROut, E, RIn>): Effect<never, E, RIn> =>
-  internalEffect.scoped(internalEffect.andThen(build(self), internalEffect.never))
+  core.withFiber((fiber) =>
+    internalEffect.scoped(
+      internalEffect.andThen(
+        internalEffect.provideService(build(self), CurrentLaunchFiber, fiber),
+        internalEffect.never
+      )
+    )
+  )
 
 /**
  * A utility type for creating partial mocks of services in testing.

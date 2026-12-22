@@ -1,5 +1,6 @@
 import * as Context from "../Context.ts"
 import type { ErrorReporter } from "../ErrorReporter.ts"
+import type { Fiber } from "../Fiber.ts"
 import { constTrue, constUndefined } from "../Function.ts"
 import type { LogLevel, Severity } from "../LogLevel.ts"
 import type { ReadonlyRecord } from "../Record.ts"
@@ -24,6 +25,16 @@ export const CurrentErrorReporters = Context.Reference<ReadonlySet<ErrorReporter
 /** @internal */
 export const CurrentStackFrame: Context.Reference<StackFrame | undefined> = Context.Reference<StackFrame | undefined>(
   CurrentStackFrameKey,
+  { defaultValue: constUndefined }
+)
+
+/**
+ * The fiber running the nearest `Layer.launch`.
+ *
+ * @internal
+ */
+export const CurrentLaunchFiber = Context.Reference<Fiber<unknown, unknown> | undefined>(
+  "effect/Layer/CurrentLaunchFiber",
   { defaultValue: constUndefined }
 )
 

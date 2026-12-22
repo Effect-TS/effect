@@ -27,6 +27,7 @@ import * as HttpRouter from "../http/HttpRouter.ts"
 import * as HttpServerRequest from "../http/HttpServerRequest.ts"
 import * as HttpServerResponse from "../http/HttpServerResponse.ts"
 import { reportCauseUnsafe } from "../internal/effect.ts"
+import { CurrentLaunchFiber } from "../internal/references.ts"
 import * as Latch from "../Latch.ts"
 import * as Layer from "../Layer.ts"
 import * as Option from "../Option.ts"
@@ -1809,7 +1810,9 @@ export const toHttpEffectWebsocket: <Rpcs extends Rpc.Any>(
  * The protocol serves a single client with id `0`. When stdout ends, the
  * fiber that created the protocol is interrupted with exit code `0`. When
  * writing to stdout fails, the failure is logged to stderr and the fiber is
- * interrupted with exit code `1`.
+ * interrupted with exit code `1`. If that fiber has already completed, as when
+ * the protocol is built inside `Layer.mergeAll`, the enclosing `Layer.launch`
+ * is interrupted instead.
  *
  * `onStdinEnd` controls what happens when stdin ends. With `"drain"`, the
  * default, in-flight requests run to completion and their responses are
@@ -1824,9 +1827,12 @@ export const toHttpEffectWebsocket: <Rpcs extends Rpc.Any>(
  * With `"drain"`, a request that never completes, such as a long-running
  * tool call, keeps stdout open and the process alive after stdin ends.
  *
- * Only the fiber that creates the protocol is interrupted. If that fiber has
- * already finished, as when the protocol is built inside `Layer.mergeAll`, the
- * application keeps running after stdout ends.
+ * Interrupting the server does not wait for a stalled stdout. Responses that
+ * have not been written yet can be discarded.
+ *
+ * Without an enclosing `Layer.launch`, a protocol created by a fiber that has
+ * already completed has nothing to interrupt, so the application keeps running
+ * after stdout ends.
  *
  * @stability unstable
  * @category protocols
@@ -1843,18 +1849,24 @@ export const makeProtocolStdio = Effect.fnUntraced(function*(options?: {
 
 /**
  * Forks a stdio session in the current scope and interrupts `fiber` when it
- * ends, with exit code `0` on success and `1` on failure.
+ * ends, with exit code `0` on success and `1` on failure. If `fiber` completed
+ * without being interrupted, the `Layer.launch` it built for is interrupted.
  *
  * @internal
  */
-export const forkStdioSession = <E, R>(session: Effect.Effect<void, E, R>, fiber: Fiber.Fiber<unknown, unknown>) =>
-  session.pipe(
+export const forkStdioSession = <E, R>(session: Effect.Effect<void, E, R>, fiber: Fiber.Fiber<unknown, unknown>) => {
+  const launchFiber = fiber.getRef(CurrentLaunchFiber)
+  return session.pipe(
     Effect.onExit((exit) => {
       if (Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)) return Effect.void
-      const interrupt = Fiber.interruptAs(
-        fiber,
-        undefined,
-        Context.make(Runtime.InterruptExitCode, Exit.isSuccess(exit) ? 0 : 1)
+      const annotations = Context.make(Runtime.InterruptExitCode, Exit.isSuccess(exit) ? 0 : 1)
+      const interrupt = Effect.andThen(
+        Fiber.interruptAs(fiber, undefined, annotations),
+        Effect.suspend(() =>
+          launchFiber !== undefined && fiber.pollUnsafe()?._tag === "Success"
+            ? Fiber.interruptAs(launchFiber, undefined, annotations)
+            : Effect.void
+        )
       )
       return Effect.forkDetach(
         Exit.isSuccess(exit)
@@ -1869,6 +1881,7 @@ export const forkStdioSession = <E, R>(session: Effect.Effect<void, E, R>, fiber
     }),
     Effect.forkScoped
   )
+}
 
 /**
  * Creates the stdio `Protocol` together with the effect that writes its
@@ -1887,13 +1900,21 @@ export const makeProtocolWithStdout = Effect.fnUntraced(function*(options?: {
   const serialization = yield* RpcSerialization.RpcSerialization
   const { encodeDefectUnsafe } = defectCodecs(serialization.codecFor)
   const queue = yield* Queue.bounded<Uint8Array | string, Cause.Done>(8)
+  // Open while a server shuts down, which must not wait for room in the queue.
+  const stopped = Latch.makeUnsafe(false)
+  const offer = (encoded: Uint8Array | string) =>
+    Effect.suspend(() =>
+      Queue.offerUnsafe(queue, encoded)
+        ? Effect.void
+        : Effect.raceFirst(Queue.offer(queue, encoded), stopped.await)
+    )
 
   const protocol = yield* Protocol.make(Effect.fnUntraced(function*(writeRequest) {
     const errors: Array<unknown> = []
     const parser = serialization.makeUnsafe({ onDecodeError: (error) => errors.push(error) })
     const write = (response: FromServerEncoded) => {
       const encoded = parser.encode(response)
-      return encoded === undefined ? Effect.void : Queue.offer(queue, encoded)
+      return encoded === undefined ? Effect.void : offer(encoded)
     }
 
     yield* stdio.stdin.pipe(
@@ -1945,7 +1966,14 @@ export const makeProtocolWithStdout = Effect.fnUntraced(function*(options?: {
   }))
 
   return {
-    protocol,
+    protocol: Protocol.of({
+      ...protocol,
+      run: (f) =>
+        Effect.suspend(() => {
+          stopped.closeUnsafe()
+          return Effect.ensuring(protocol.run(f), stopped.open)
+        })
+    }),
     stdout: Stream.fromQueue(queue).pipe(
       Stream.run(stdio.stdout()),
       // Release blocked writers, which would otherwise hold up server shutdown.
@@ -1966,10 +1994,12 @@ export const makeProtocolWithStdout = Effect.fnUntraced(function*(options?: {
  *
  * **Gotchas**
  *
- * The application exits when stdin ends only if the fiber that launched it
- * also builds this layer. Merging it with other layers, as with
- * `Layer.mergeAll`, builds it in a child fiber, and the application keeps
- * running.
+ * `Layer.launch` exits when the session ends, including when this layer is
+ * merged with others. When a merged layer is built another way, such as with
+ * `Effect.provide`, the application keeps running.
+ *
+ * Interrupting the server does not wait for a stalled stdout. Responses that
+ * have not been written yet can be discarded.
  *
  * @stability unstable
  * @category layers

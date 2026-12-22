@@ -2863,10 +2863,10 @@ const layerWithRuntime = <R>(
  * Interrupting the server, as on `SIGTERM`, discards responses that have not
  * been written yet.
  *
- * The application exits when the session ends only if the fiber that launched
- * it also builds this layer. Merging it with other layers, as with
- * `Layer.mergeAll`, builds it in a child fiber, and the application keeps
- * running. Use `runStdio` when completion matters.
+ * `Layer.launch` exits when the session ends, including when this layer is
+ * merged with others. When a merged layer is built another way, such as with
+ * `Effect.provide`, the application keeps running. Use `runStdio` when
+ * completion matters there.
  *
  * @see {@link runStdio} for an effect that completes when the session ends
  * @see {@link layer} for running over an existing `RpcServer.Protocol`
