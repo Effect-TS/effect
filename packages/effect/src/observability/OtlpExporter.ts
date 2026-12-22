@@ -177,17 +177,48 @@ export const layerFlusher: Layer.Layer<Flusher> = Layer.sync(Flusher, () => {
 })
 
 /**
+ * Describes items an exporter dropped without attempting to send them.
+ *
+ * **Details**
+ *
+ * `count` is always at least 1. The `reason` is one of:
+ *
+ * - `"overflow"`: the queue was full. Raise `maxQueueSize` or `concurrency`.
+ * - `"disabled"`: an export failed, which clears the queue and rejects new items
+ *   for 60 seconds.
+ * - `"shutdown"`: items were still queued when shutdown finished, or arrived
+ *   afterwards. Raise `shutdownTimeout` if the queue needs longer to drain.
+ *
+ * Batches that were sent but failed are not reported, because the server may
+ * have accepted them.
+ *
+ * **Gotchas**
+ *
+ * `onDrop` runs synchronously. Do not log or create spans in it through the
+ * same exporter: those items can be dropped too, which calls `onDrop` again.
+ * It should not throw: at shutdown, an error fails the scope close.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.3.0
+ */
+export interface DropEvent {
+  readonly count: number
+  readonly reason: "overflow" | "disabled" | "shutdown"
+}
+
+/**
  * Creates a scoped OTLP batch exporter.
  *
  * **Details**
  *
  * The exporter buffers pending pushed items up to `maxQueueSize` (dropping new
- * arrivals on overflow and notifying `onDrop`), sends FIFO batches of at most
- * `maxBatchSize` with up to `concurrency` exports (including retries) in flight
- * at a time, temporarily disables exporting after unhandled failures, and
- * drains remaining items during scope finalization up to `shutdownTimeout`.
- * `maxQueueSize` bounds only pending queued items, not batches already in
- * flight.
+ * arrivals on overflow), sends FIFO batches of at most `maxBatchSize` with up
+ * to `concurrency` exports (including retries) in flight at a time, temporarily
+ * disables exporting after unhandled failures, and drains remaining items
+ * during scope finalization up to `shutdownTimeout`. `maxQueueSize` bounds only
+ * pending queued items, not batches already in flight. Items dropped before
+ * being sent are reported to `onDrop` with a reason.
  *
  * The export interval starts with the first push and stops once an export
  * empties the buffer, so an idle exporter keeps no timer pending. With
@@ -233,9 +264,10 @@ export const make: (
      */
     readonly concurrency?: Concurrency | undefined
     /**
-     * Synchronous callback invoked when items are dropped due to queue overflow.
+     * Synchronous callback invoked when items are dropped before being sent,
+     * because of queue overflow, a failed export or shutdown.
      */
-    readonly onDrop?: ((count: number) => void) | undefined
+    readonly onDrop?: ((event: DropEvent) => void) | undefined
     readonly exportEmpty?: boolean | undefined
     readonly body: (data: Array<any>) => readonly [body: HttpBody, onSuccess: Effect.Effect<void>]
     /**
@@ -294,6 +326,10 @@ export const make: (
     return false
   }
   const isStopped = () => closed || isDisabled()
+  // Call this after updating state, so a throwing callback cannot corrupt it.
+  const drop = (count: number, reason: DropEvent["reason"]) => {
+    if (count > 0) options.onDrop?.({ count, reason })
+  }
 
   // Progress is counted in items, or in snapshots when `exportsEmpty` is set:
   // `requested` is how far callers asked to drain and `started` is how far the
@@ -362,13 +398,18 @@ export const make: (
       )
     }).pipe(
       Effect.catchCause((cause) => {
+        const dropped = queue.length
         MutableList.clear(queue)
         // Nothing queued or requested will start now. Count it as started so
         // waiters only wait for the exports still in flight.
         requested = started = Math.max(started, requested)
+        // The queue is already empty during cooldown, so nothing was dropped.
         if (isDisabled()) return Effect.void
         disabledUntil = clock.currentTimeMillisUnsafe() + 60_000
-        return Effect.logWarning("Disabling exporter for 60 seconds", cause)
+        return Effect.ensuring(
+          Effect.logWarning("Disabling exporter for 60 seconds", cause),
+          Effect.sync(() => drop(dropped, "disabled"))
+        )
       }),
       Effect.annotateLogs({
         package: "@effect/opentelemetry",
@@ -445,11 +486,13 @@ export const make: (
         Effect.timeoutOption(options.shutdownTimeout),
         Effect.andThen(Effect.sync(() => {
           closed = true
+          const dropped = queue.length
           MutableList.clear(queue)
           notifyWaiters()
           for (const fiber of inFlight.keys()) {
             fiber.interruptUnsafe()
           }
+          drop(dropped, "shutdown")
         }))
       )
     })
@@ -460,12 +503,10 @@ export const make: (
 
   return {
     push(data) {
+      if (closed) return drop(1, "shutdown")
       // With no idle timer, the next push ends the disabled window.
-      if (isStopped()) return
-      if (queue.length >= maxQueueSize) {
-        options.onDrop?.(1)
-        return
-      }
+      if (isDisabled()) return drop(1, "disabled")
+      if (queue.length >= maxQueueSize) return drop(1, "overflow")
       MutableList.append(queue, data)
       if (queue.length >= batchLimit) {
         startWorkers()
