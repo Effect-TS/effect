@@ -3187,7 +3187,13 @@ describe.concurrent("ClusterWorkflowEngine", () => {
           yield* Child.execute({ id: "outlives" }, { discard: true })
           yield* DurableClock.sleep({ name: "nap", duration: "10 minutes" })
         })),
-        ClusterWorkflowEngine.retention({ workflow: Child, retention: "1 minute", interval: "10 seconds" }),
+        ClusterWorkflowEngine.retention({
+          workflow: Child,
+          retention: "1 minute",
+          interval: "10 seconds",
+          batchSize: 2,
+          concurrency: 1
+        }),
         ClusterWorkflowEngine.retention({ workflow: Parent, retention: "1 minute", interval: "10 seconds" })
       ).pipe(Layer.provideMerge(makeTestWorkflowEngine()))
 
@@ -3198,19 +3204,26 @@ describe.concurrent("ClusterWorkflowEngine", () => {
           yield* pollUntil(Child, yield* Child.execute({ id }, { discard: true }), "Complete")
         }
         const parentId = yield* Parent.execute({}, { discard: true })
+        yield* pollUntil(Parent, parentId, "Suspended")
+
+        // Listed after the kept children, which fill the first batches.
+        const unrelatedId = yield* Child.execute({ id: "unrelated" }, { discard: true })
+        yield* pollUntil(Child, unrelatedId, "Complete")
+        yield* TestClock.adjust("2 minutes")
+        assert(Option.isNone(yield* Child.poll(unrelatedId)))
 
         // The parent's replay reads its children's results long after they expired.
-        yield* TestClock.adjust("630 seconds")
+        yield* TestClock.adjust("510 seconds")
         assert.deepStrictEqual(
           yield* pollUntil(Parent, parentId, "Complete"),
           new Workflow.Complete({ exit: Exit.void })
         )
-        assert.deepStrictEqual(runs, ["finished", "finished-detached", "started", "detached"])
+        assert.deepStrictEqual(runs, ["finished", "finished-detached", "started", "detached", "unrelated"])
 
         yield* TestClock.adjust("5 minutes")
         assert(Option.isNone(yield* Parent.poll(parentId)))
         yield* TestClock.adjust("10 minutes")
-        assert.deepStrictEqual(runs, ["finished", "finished-detached", "started", "detached", "outlives"])
+        assert.deepStrictEqual(runs, ["finished", "finished-detached", "started", "detached", "unrelated", "outlives"])
         assert.strictEqual(driver.requests.size, 0)
       }).pipe(Effect.provide(layer))
     }))

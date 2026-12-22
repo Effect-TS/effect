@@ -17,6 +17,7 @@ import * as Effect from "../Effect.ts"
 import * as Exit from "../Exit.ts"
 import * as Fiber from "../Fiber.ts"
 import * as Headers from "../http/Headers.ts"
+import * as Count from "../internal/count.ts"
 import * as Latch from "../Latch.ts"
 import * as Layer from "../Layer.ts"
 import * as Option from "../Option.ts"
@@ -1362,10 +1363,6 @@ export const layer: Layer.Layer<
   Layer.provideMerge(Layer.effect(WorkflowEngine.WorkflowEngine)(make))
 )
 
-const retentionBatchSize = 100
-// Each deletion can hold a database connection, so leave some for the runner.
-const retentionConcurrency = 5
-
 /**
  * Creates a layer that registers a singleton deleting a workflow's finished
  * executions once they are older than `retention`.
@@ -1386,6 +1383,10 @@ const retentionConcurrency = 5
  * so a child is kept until every parent that executed it has finished, however
  * old the child is. Failures are logged and retried on the next interval.
  *
+ * Each cleanup reads `batchSize` finished or suspended executions at a time
+ * (default 100), with their payloads and results, and deletes up to
+ * `concurrency` of them at once (default 5).
+ *
  * The singleton runs in `shardGroup` (default `"default"`), not the workflow's
  * shard group.
  *
@@ -1401,6 +1402,8 @@ const retentionConcurrency = 5
  *   the same idempotency key reads it. So can one that arrived in the 10 seconds
  *   before deletion, while the workflow's entity was still in memory.
  * - Children of a parent that never finishes are never deleted.
+ * - With SQL storage, each concurrent deletion can hold a database connection.
+ *   Keep `concurrency` below the pool size to leave some for the runner.
  * - A parent that first executes an expired child while it is being deleted can
  *   read the old result, then run the child again on its next replay. Set
  *   `retention` well beyond the age at which a new parent might still execute an
@@ -1440,11 +1443,15 @@ export const retention = (options: {
   readonly workflow: Workflow.Any
   readonly retention: Duration.Input
   readonly interval?: Duration.Input | undefined
+  readonly batchSize?: number | undefined
+  readonly concurrency?: number | undefined
   readonly shardGroup?: string | undefined
 }): Layer.Layer<never, never, Sharding.Sharding | MessageStorage> => {
   const entityType = `Workflow/${options.workflow._tag}`
   const retentionMillis = Duration.toMillis(options.retention)
   const interval = options.interval ?? Duration.minutes(10)
+  const batchSize = Count.normalizeNonEmpty(options.batchSize ?? 100)
+  const concurrency = options.concurrency ?? 5
   return Singleton.make(
     `effect/cluster/ClusterWorkflowEngine/retention/${options.workflow._tag}`,
     Effect.gen(function*() {
@@ -1452,7 +1459,7 @@ export const retention = (options: {
       while (true) {
         yield* Effect.sleep(interval)
         const completedBefore = (yield* Clock.currentTimeMillis) - retentionMillis
-        yield* clearFinished(storage, entityType, completedBefore).pipe(
+        yield* clearFinished(storage, { entityType, completedBefore, batchSize, concurrency }).pipe(
           Effect.catchCause((cause) => Effect.logWarning("Workflow retention failed", cause))
         )
       }
@@ -1468,17 +1475,21 @@ export const retention = (options: {
 
 const clearFinished = Effect.fnUntraced(function*(
   storage: MessageStorage["Service"],
-  entityType: string,
-  completedBefore: number
+  options: {
+    readonly entityType: string
+    readonly completedBefore: number
+    readonly batchSize: number
+    readonly concurrency: number
+  }
 ) {
   let after: Snowflake.Snowflake | undefined
   while (true) {
     const page = yield* storage.processedRequests({
-      entityType,
+      entityType: options.entityType,
       tag: "run",
-      completedBefore,
+      completedBefore: options.completedBefore,
       after,
-      limit: retentionBatchSize
+      limit: options.batchSize
     })
     const replies = yield* storage.repliesForUnfiltered(
       page.map(({ request }) => Snowflake.Snowflake(request.requestId))
@@ -1492,9 +1503,9 @@ const clearFinished = Effect.fnUntraced(function*(
     yield* Effect.forEach(
       page,
       ({ replyId, request }) => settled.has(String(replyId)) ? clearExecution(storage, request) : Effect.void,
-      { concurrency: retentionConcurrency, discard: true }
+      { concurrency: options.concurrency, discard: true }
     )
-    if (page.length < retentionBatchSize) return
+    if (page.length < options.batchSize) return
     after = page[page.length - 1].replyId
   }
 })
