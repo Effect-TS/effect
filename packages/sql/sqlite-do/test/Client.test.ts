@@ -436,6 +436,21 @@ describe("Client", () => {
       assert.deepStrictEqual(rows, [{ owner: "B" }])
     }))
 
+  it.effect("clients over the same storage share its transaction", () =>
+    Effect.gen(function*() {
+      const storage = new FakeDurableObjectStorage()
+      const sqlA = yield* makeClient({ storage: storage as unknown as DurableObjectStorage })
+      const sqlB = yield* makeClient({ storage: storage as unknown as DurableObjectStorage })
+      const events: Array<string> = []
+
+      yield* sqlA.withTransaction(Effect.andThen(
+        // The callback can open its own transaction once this one has committed.
+        sqlB.afterCommit(Effect.orDie(sqlB.withTransaction(Effect.sync(() => events.push("afterCommit"))))),
+        Effect.sync(() => events.push("body"))
+      ))
+      assert.deepStrictEqual(events, ["body", "afterCommit"])
+    }))
+
   it.effect("caught nested failure rolls back only inner writes and lets the outer transaction commit", () =>
     Effect.gen(function*() {
       const storage = new FakeDurableObjectStorage()
