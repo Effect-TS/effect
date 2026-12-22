@@ -149,7 +149,7 @@ export abstract class Cursor {
       loadingMore: [],
       viewTransition: undefined,
       ack: { ...engine.noAck, acted: true },
-      shared: engine.withShared(this.state, shared, step)
+      shared: engine.withShared(engine.sharedGiven.get(this.state), shared, step)
     })
     // Settled here, with no onChange message: the step's own prune then has nothing to write.
     const state = engine.pruneKeyed(
@@ -165,7 +165,7 @@ export abstract class Cursor {
     const step = this.name("shared")
     const given = (state: engine.State<any, any, any, any>) =>
       engine.update(state, {
-        shared: engine.withShared(state, [[provider, value]], step)
+        shared: engine.withShared(engine.sharedGiven.get(state), [[provider, value]], step)
       })
     const messages = engine.sharedMessages(this.state, provider, value)
     if (messages.length === 0) {
@@ -554,13 +554,15 @@ export const baseRecord = (state: engine.State<any, any, any, any>) => ({
 })
 
 /**
- * The engine record after `init` with `props`.
+ * The engine record after `init` with `props`, below providers that share the `shared` values. As when
+ * an instance mounts below them, the values are there from the start, so they send no `onChange` message.
  *
  * @internal
  */
 export const initial = (
   component: Component.Any,
-  props: unknown
+  props: unknown,
+  shared?: engine.Fields<any, any, any, any>["shared"]
 ): engine.State<any, any, any, any> => {
   const first = component.init(props)
   const fields: engine.Fields<any, any, any, any> = {
@@ -585,7 +587,8 @@ export const initial = (
     interrupted: [],
     loadingMore: [],
     defaultPrevented: false,
-    ack: engine.noAck
+    ack: engine.noAck,
+    shared
   }
   const empty = engine.record(fields, () => engine.expandedView(fields))
   return engine.apply(empty, first)

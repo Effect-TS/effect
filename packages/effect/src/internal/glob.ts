@@ -352,11 +352,18 @@ const parseClass = (
   return undefined
 }
 
-type BraceSequence = ReadonlyArray<string | ReadonlyArray<BraceSequence>>
+/** An inclusive numeric range such as `{1..3}`, counting in either direction. */
+interface BraceRange {
+  readonly from: number
+  readonly to: number
+}
+
+type BraceSequence = ReadonlyArray<string | ReadonlyArray<BraceSequence> | BraceRange>
 
 interface BraceGroup {
-  readonly commas: ReadonlyArray<number>
   readonly close: number
+  /** The positions of top-level commas, or the endpoints of a numeric range. */
+  readonly body: ReadonlyArray<number> | BraceRange
 }
 
 const expandBraces = (pattern: string): Array<string> => {
@@ -397,12 +404,30 @@ const matchBraceGroups = (chars: ReadonlyArray<string>): Map<number, BraceGroup>
       stack[stack.length - 1]?.commas.push(i)
     } else if (char === "}") {
       const group = stack.pop()
-      if (group !== undefined && group.commas.length > 0) {
-        groups.set(group.open, { commas: group.commas, close: i })
+      if (group === undefined) {
+        continue
+      }
+      const body = group.commas.length > 0 ? group.commas : parseRange(chars, group.open + 1, i)
+      if (body !== undefined) {
+        groups.set(group.open, { close: i, body })
       }
     }
   }
   return groups
+}
+
+// Non-negative integers without leading zeros. Two 16-digit safe integers make
+// the longest body, so longer groups are skipped before joining.
+const numericRange = /^(0|[1-9]\d*)\.\.(0|[1-9]\d*)$/
+
+const parseRange = (chars: ReadonlyArray<string>, start: number, end: number): BraceRange | undefined => {
+  const match = end - start <= 34 ? numericRange.exec(chars.slice(start, end).join("")) : null
+  if (match === null) {
+    return undefined
+  }
+  const from = Number(match[1])
+  const to = Number(match[2])
+  return Number.isSafeInteger(from) && Number.isSafeInteger(to) ? { from, to } : undefined
 }
 
 const parseBraceSequence = (
@@ -412,10 +437,7 @@ const parseBraceSequence = (
   groups: Map<number, BraceGroup>,
   depth: number
 ): BraceSequence | undefined => {
-  if (depth > maxBraceDepth) {
-    return undefined
-  }
-  const parts: Array<string | ReadonlyArray<BraceSequence>> = []
+  const parts: Array<BraceSequence[number]> = []
   let text = ""
   for (let i = start; i < end; i++) {
     const group = groups.get(i)
@@ -426,21 +448,28 @@ const parseBraceSequence = (
       text += chars[i]
       continue
     }
-    const alternatives: Array<BraceSequence> = []
-    let from = i + 1
-    for (const to of [...group.commas, group.close]) {
-      const alternative = parseBraceSequence(chars, from, to, groups, depth + 1)
-      if (alternative === undefined) {
-        return undefined
-      }
-      alternatives.push(alternative)
-      from = to + 1
-    }
     if (text !== "") {
       parts.push(text)
       text = ""
     }
-    parts.push(alternatives)
+    if (depth === maxBraceDepth) {
+      return undefined
+    }
+    if ("from" in group.body) {
+      parts.push(group.body)
+    } else {
+      const alternatives: Array<BraceSequence> = []
+      let from = i + 1
+      for (const to of [...group.body, group.close]) {
+        const alternative = parseBraceSequence(chars, from, to, groups, depth + 1)
+        if (alternative === undefined) {
+          return undefined
+        }
+        alternatives.push(alternative)
+        from = to + 1
+      }
+      parts.push(alternatives)
+    }
     i = group.close
   }
   if (text !== "") {
@@ -454,8 +483,12 @@ const countExpansions = (sequence: BraceSequence): number => {
   for (const part of sequence) {
     if (typeof part !== "string") {
       let sum = 0
-      for (const alternative of part) {
-        sum += countExpansions(alternative)
+      if ("from" in part) {
+        sum = Math.abs(part.to - part.from) + 1
+      } else {
+        for (const alternative of part) {
+          sum += countExpansions(alternative)
+        }
       }
       count *= sum
       if (count > maxExpansions) {
@@ -472,9 +505,18 @@ const expandSequence = (sequence: BraceSequence): Array<string> => {
     if (typeof part === "string") {
       out = out.map((prefix) => prefix + part)
     } else {
-      const alternatives = part.flatMap(expandSequence)
+      const alternatives = "from" in part ? expandRange(part) : part.flatMap(expandSequence)
       out = out.flatMap((prefix) => alternatives.map((alternative) => prefix + alternative))
     }
+  }
+  return out
+}
+
+const expandRange = ({ from, to }: BraceRange): Array<string> => {
+  const step = from <= to ? 1 : -1
+  const out: Array<string> = []
+  for (let n = from; n !== to + step; n += step) {
+    out.push(String(n))
   }
   return out
 }
