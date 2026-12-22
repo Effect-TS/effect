@@ -4067,6 +4067,119 @@ describe("McpServer", () => {
         const afterReconnect = yield* nextResponse(1, 31)
         assert.strictEqual(afterReconnect.exit._tag, "Failure")
       }))
+
+    it.effect("should bound pending updates for a slow client and release waiting callers", () =>
+      Effect.gen(function*() {
+        const delivered: Array<unknown> = []
+        let projected = 0
+        let lookupFails = false
+        const outbound = yield* Queue.unbounded<RpcMessage.FromServerEncoded>()
+        const disconnects = yield* Queue.unbounded<number>()
+        const ready = yield* Deferred.make<
+          (clientId: number, message: RpcMessage.FromClientEncoded) => Effect.Effect<void>
+        >()
+        const release = yield* Deferred.make<void>()
+        const protocol = yield* RpcServer.Protocol.make((write) =>
+          Deferred.succeed(ready, write).pipe(Effect.as({
+            disconnects,
+            send: Effect.fnUntraced(function*(_clientId, message) {
+              if (message._tag === "Request" && message.tag === "notifications/resources/updated") {
+                delivered.push(message.payload)
+                yield* Deferred.await(release)
+              }
+              yield* Queue.offer(outbound, message)
+            }),
+            end: () => Effect.void,
+            clientIds: Effect.suspend(() => lookupFails ? Effect.die("lookup failed") : Effect.succeed(new Set([1]))),
+            initialMessage: Effect.succeedNone,
+            supportsAck: false,
+            supportsTransferables: false,
+            supportsSpanPropagation: false,
+            supportsNotifications: true,
+            codecFor: Schema.toCodecJson as RpcSerialization.CodecFor
+          }))
+        )
+        const server = yield* McpServer.McpServer.make
+        yield* server.addResource({
+          resource: new McpSchema.Resource({ uri: "file:///a", name: "A" }),
+          annotations: Context.empty(),
+          handle: Effect.succeed(McpSchema.ReadResourceResult.make({ contents: [] }))
+        })
+        const serverFiber = yield* McpServer.run({
+          name: "TestServer",
+          version: "1.0.0",
+          protocols: [{
+            ...McpProtocol.v2025_11_25,
+            projectNotification: (notification) => {
+              if (notification._tag === "ResourceUpdated") projected++
+              return McpProtocol.v2025_11_25.projectNotification(notification)
+            }
+          }]
+        }).pipe(
+          Effect.provideService(McpServer.McpServer, server),
+          Effect.provideService(RpcServer.Protocol, protocol),
+          Effect.forkScoped
+        )
+        const write = yield* Deferred.await(ready)
+        const request = Effect.fnUntraced(function*(tag: string, payload: unknown) {
+          yield* write(1, { _tag: "Request", id: tag, tag, payload, headers: [] })
+          assert.deepInclude(yield* Queue.take(outbound), { _tag: "Exit", requestId: tag })
+        })
+        yield* request("initialize", { ...initializePayload, protocolVersion: "2025-11-25" })
+        yield* write(1, {
+          _tag: "Request",
+          id: "",
+          tag: "notifications/initialized",
+          payload: {},
+          headers: [],
+          isNotification: true
+        })
+        yield* request("resources/subscribe", { uri: "file:///a" })
+        yield* request("resources/subscribe", { uri: "file:///b" })
+
+        const update = (uri: string, _meta?: Record<string, unknown>) =>
+          server.notifications["notifications/resources/updated"]({ uri, _meta })
+        for (let index = 0; index < 100; index++) {
+          yield* update("file:///a")
+        }
+        const uris = Array.from({ length: 5 }, (_, index) => `file:///dynamic/${index}`)
+        const churn = Effect.fnUntraced(function*(rounds: number) {
+          for (let round = 0; round < rounds; round++) {
+            for (const uri of uris) {
+              yield* request("resources/subscribe", { uri })
+              // Large updates make retained ones show in the heap after few rounds.
+              yield* update(uri, { padding: new Array(2048).fill(0) })
+            }
+            for (const uri of uris) yield* request("resources/unsubscribe", { uri })
+          }
+        })
+        yield* churn(100)
+        // The blocked send must not retain memory for updates that were removed.
+        // collectGarbage uses Node's V8 flags, unavailable on Bun and Deno.
+        if (process.versions.bun === undefined && process.versions.deno === undefined) {
+          yield* collectGarbage
+          const before = process.memoryUsage().heapUsed
+          yield* churn(100)
+          yield* collectGarbage
+          assert.isBelow(process.memoryUsage().heapUsed - before, 1024 * 1024)
+        }
+        yield* update("file:///b")
+        yield* Deferred.succeed(release, undefined)
+        yield* Queue.takeN(outbound, 3)
+        assert.deepStrictEqual(delivered, [{ uri: "file:///a" }, { uri: "file:///a" }, { uri: "file:///b" }])
+        // Unsubscribing removed the waiting updates instead of skipping them at delivery.
+        assert.strictEqual(projected, 3)
+
+        lookupFails = true
+        yield* update("file:///a")
+        lookupFails = false
+
+        // The caller waits until the server takes the update, or stops.
+        const waiting = yield* Effect.forkChild(update("file:///a"), { startImmediately: true })
+        assert.isUndefined(waiting.pollUnsafe())
+        yield* Fiber.interrupt(serverFiber)
+        yield* Fiber.join(waiting)
+      }))
   })
 
   describe("layerHttp sessionMode stateless", () => {

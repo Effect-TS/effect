@@ -209,6 +209,7 @@ export interface HandlerInstallationOptions {
     McpProtocol.HandlerInstallationContext["markSubscriptionCancelled"]
   >
   readonly terminateSubscription?: NonNullable<McpProtocol.HandlerInstallationContext["terminateSubscription"]>
+  readonly onResourceUnsubscribed?: (uri: string, clientId: number) => void
   readonly defaultLogLevel: LogLevel.LogLevel
   readonly serverInfo: {
     readonly name: string
@@ -823,7 +824,11 @@ export const make = Effect.fnUntraced(function*(
               )
             : stateful.setLogLevel,
           subscribe: stateful.subscribe,
-          unsubscribe: stateful.unsubscribe,
+          unsubscribe: (uri, clientId, headers) =>
+            Effect.tap(
+              stateful.unsubscribe(uri, clientId, headers),
+              () => Effect.sync(() => options.onResourceUnsubscribed?.(uri, clientId))
+            ),
           clientNotification: Effect.fnUntraced(function*(notification, clientId) {
             // HTTP delivery reads clientStates; stateless HTTP keeps no record of the client.
             if (notification._tag === "Initialized" && !statelessHttp) {
