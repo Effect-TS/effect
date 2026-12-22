@@ -23,6 +23,11 @@ class GetUser extends Query.Service<GetUser>()(
       expect(args).type.toBe<{ readonly id: string }>()
       return "30 seconds"
     },
+    failureStaleTime: (failure, args) => {
+      expect(failure).type.toBe<AsyncResult.Failure<User, NotFound>>()
+      expect(args).type.toBe<{ readonly id: string }>()
+      return "10 seconds"
+    },
     refetchInterval: (result, args) => {
       expect(result).type.toBe<
         | AsyncResult.Success<User, NotFound>
@@ -222,6 +227,11 @@ class ListUsers extends Query.InfiniteService<ListUsers>()(
       expect(success).type.toBe<AsyncResult.Success<ReadonlyArray<typeof Page.Type>, NotFound>>()
       expect(args).type.toBe<{ readonly team: string }>()
       return "1 minute"
+    },
+    failureStaleTime: (failure, args) => {
+      expect(failure).type.toBe<AsyncResult.Failure<ReadonlyArray<typeof Page.Type>, NotFound>>()
+      expect(args).type.toBe<{ readonly team: string }>()
+      return "10 seconds"
     },
     reactivityKeys: (args) => {
       expect(args).type.toBe<{ readonly team: string }>()
