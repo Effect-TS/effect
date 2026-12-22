@@ -65,7 +65,8 @@ export const make: (
     readonly maxQueueSize?: number | undefined
     /** Maximum concurrent export requests, or `"unbounded"`. Defaults to `4`. */
     readonly concurrency?: Concurrency | undefined
-    readonly onDrop?: ((count: number) => void) | undefined
+    /** Called synchronously when items are dropped before being sent, with the reason. */
+    readonly onDrop?: ((event: Exporter.DropEvent) => void) | undefined
     readonly shutdownTimeout?: Duration.Input | undefined
     readonly excludeLogSpans?: boolean | undefined
   }
@@ -195,7 +196,8 @@ export const layer = (options: {
   readonly maxQueueSize?: number | undefined
   /** Maximum concurrent export requests, or `"unbounded"`. Defaults to `4`. */
   readonly concurrency?: Concurrency | undefined
-  readonly onDrop?: ((count: number) => void) | undefined
+  /** Called synchronously when items are dropped before being sent, with the reason. */
+  readonly onDrop?: ((event: Exporter.DropEvent) => void) | undefined
   readonly shutdownTimeout?: Duration.Input | undefined
   readonly excludeLogSpans?: boolean | undefined
   readonly mergeWithExisting?: boolean | undefined
@@ -233,7 +235,8 @@ export const layerFromConfig = (options?: {
   readonly headers?: Headers.Input | undefined
   /** Maximum concurrent export requests, or `"unbounded"`. Defaults to `4`. */
   readonly concurrency?: Concurrency | undefined
-  readonly onDrop?: ((count: number) => void) | undefined
+  /** Called synchronously when items are dropped before being sent, with the reason. */
+  readonly onDrop?: ((event: Exporter.DropEvent) => void) | undefined
   readonly excludeLogSpans?: boolean | undefined
   readonly mergeWithExisting?: boolean | undefined
 }): Layer.Layer<Exporter.Flusher, never, HttpClient.HttpClient | OtlpSerialization> =>

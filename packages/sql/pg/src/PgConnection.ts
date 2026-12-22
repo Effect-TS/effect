@@ -263,6 +263,24 @@ export interface PgConnection {
   readonly config: Config
   readonly processId: number
   /**
+   * The transaction status from the latest `ReadyForQuery`: `"I"` when idle,
+   * `"T"` in a transaction block, or `"E"` in a failed transaction block.
+   *
+   * **Details**
+   *
+   * This is a snapshot of shared session state. Reading it does not query the
+   * server, and a closed connection keeps its last reported status.
+   *
+   * **Gotchas**
+   *
+   * Without a pin, statements from other fibers can change the status between
+   * your statement and the read. To observe only your own statements, use `pin`
+   * and read the status from the returned connection before the pin is released.
+   * Hold the pin for the whole transaction, because releasing it with an
+   * unfinished transaction it began closes the session.
+   */
+  readonly transactionStatus: PgProtocol.TransactionStatus
+  /**
    * Reserves the session for exclusive use until the scope closes. Pinning is
    * reentrant. Calls through the returned connection skip the
    * ownership queue, while calls through the original connection wait.
@@ -1080,6 +1098,10 @@ class PinnedPgConnection implements PgConnection {
 
   get processId(): number {
     return this.base.processId
+  }
+
+  get transactionStatus(): PgProtocol.TransactionStatus {
+    return this.base.transactionStatus
   }
 
   readonly query = (sql: string, params?: ReadonlyArray<unknown>, prepare = true): Effect.Effect<Result, SqlError> =>

@@ -44,6 +44,7 @@ import * as Sink from "effect/Sink"
 import * as Stdio from "effect/Stdio"
 import * as Stream from "effect/Stream"
 import * as TestClock from "effect/testing/TestClock"
+import * as TestConsole from "effect/testing/TestConsole"
 import * as Tracer from "effect/Tracer"
 import { collectGarbage } from "../../utils/gc.ts"
 import { makeHeldServerScheduler } from "./TestUtils/McpHeldScheduler.ts"
@@ -755,6 +756,51 @@ describe("McpServer", () => {
       )
       assert.deepInclude(messages.at(-1), { id: 3, result: { content: [] } })
     }))
+
+  for (const transport of ["stdio", "HTTP batch"] as const) {
+    it.effect(`should pass JSON arguments to tools unchanged over ${transport}`, () =>
+      Effect.gen(function*() {
+        const received: Array<unknown> = []
+        const registrations = Layer.effectDiscard(McpServer.McpServer.use((server) =>
+          server.addTool({
+            tool: new McpSchema.Tool({ name: "Inspect", inputSchema: { type: "object" } }),
+            annotations: Context.empty(),
+            handle: (payload) => {
+              received.push(payload.value)
+              return Effect.succeed(new McpSchema.CallToolResult({ content: [] }))
+            }
+          })
+        ))
+        const protocol = McpProtocol.v2025_03_26
+        let send: (frame: string) => Effect.Effect<unknown>
+        if (transport === "stdio") {
+          const fixture = yield* makeMcpStdioHarness(protocol, [protocol], registrations)
+          yield* fixture.initialize()
+          send = (frame) => Effect.andThen(fixture.sendChunk(`${frame}\n`), fixture.takeMessage)
+        } else {
+          const harness = yield* makeHttpHarness(registrations.pipe(Layer.provideMerge(makeServerLayer({
+            name: "RawArguments",
+            protocols: [protocol]
+          }))))
+          const headers = yield* initializeHttpSession(harness, protocol)
+          send = (frame) =>
+            harness.postText(`[${frame}]`, headers).pipe(
+              Effect.flatMap(readMcpHttpResponse),
+              Effect.map((message) => Array.isArray(message) ? message[0] : message)
+            )
+        }
+        const call = (id: number, value: string) =>
+          send(
+            `{"jsonrpc":"2.0","id":${id},"method":"tools/call","params":{"name":"Inspect","arguments":{"value":${value}}}}`
+          )
+
+        assert.deepInclude(yield* call(2, "-0"), { id: 2, result: { content: [] } })
+        assert.nestedPropertyVal(yield* call(3, "1e400"), "error.code", McpSchema.INVALID_PARAMS_ERROR_CODE)
+
+        assert.strictEqual(received.length, 1)
+        assert.isTrue(Object.is(received[0], -0))
+      }))
+  }
 
   for (const transport of ["http", "stdio"] as const) {
     it.effect(`should reject stateless requests inside a legacy ${transport} batch`, () =>
@@ -4229,6 +4275,25 @@ describe("McpServer", () => {
           content: [{ type: "text", text: "true" }],
           isError: false
         })
+      }))
+
+    it.effect("should write tool logs and defects to stderr", () =>
+      Effect.gen(function*() {
+        const tools = Toolkit.make(Tool.make("fail"))
+        const handlers = tools.toLayer({
+          fail: () => Effect.log("tool log").pipe(Effect.andThen(Effect.die("tool defect")))
+        })
+        const fixture = yield* makeMcpStdioHarness(
+          McpProtocol.v2025_06_18,
+          undefined,
+          McpServer.toolkit(tools).pipe(Layer.provide(handlers))
+        )
+        yield* fixture.initialize()
+        yield* fixture.sendRequest("tools/call", { name: "fail", arguments: {} })
+        assert.deepStrictEqual(yield* TestConsole.logLines, [])
+        const stderr = (yield* TestConsole.errorLines).join("\n")
+        assert.include(stderr, "tool log")
+        assert.include(stderr, "tool defect")
       }))
 
     it.effect("should give each layerStdio server its own protocol in one layer graph", () =>
