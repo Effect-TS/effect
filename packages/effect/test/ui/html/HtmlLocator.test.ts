@@ -431,7 +431,7 @@ describe("HtmlLocator", () => {
       ).toEqual(["Theme", "Mute", "Help", "Reset", "Start later"])
     })
 
-    it("aria-labelledby reads names of referenced checkboxes, radios and button inputs", () => {
+    it("aria-labelledby reads names of referenced checkboxes and radios", () => {
       const container = document.createElement("div")
       container.innerHTML = `
         <input id="daily" type="checkbox" aria-label="Daily digest">
@@ -442,9 +442,9 @@ describe("HtmlLocator", () => {
         <label><input id="instant" type="radio"> Instant</label>
         <button aria-labelledby="instant">Toggle</button>
         <button id="edit" aria-labelledby="edit daily">Edit</button>
-        <input id="save" type="submit" value="Save">
-        <input id="note" aria-label="Note" value="Milk">
-        <button aria-labelledby="save note">Toggle</button>
+        <div hidden><label for="monthly">Hidden</label></div>
+        <input id="monthly" type="checkbox" title="Monthly report">
+        <button aria-labelledby="monthly">Toggle</button>
         <input id="cyclic" type="checkbox" aria-labelledby="cycle">
         <button id="cycle" aria-labelledby="cyclic">Fallback</button>`
       expect(
@@ -454,23 +454,12 @@ describe("HtmlLocator", () => {
         "Weekly summary",
         "Instant",
         "Edit Daily digest",
-        "Save",
+        "Monthly report",
         "Fallback"
       ])
       expect(
         HtmlLocator.queryAllByRole(container, "button", { name: "Daily digest" })
       ).toEqual([container.querySelector("button")])
-    })
-
-    it("a button input's value property wins over its attribute", () => {
-      const input: Locator.Node = {
-        tag: "input",
-        attrs: { id: "save", type: "submit", value: "Old" },
-        props: { value: "New" }
-      }
-      const button = el("button", { "aria-labelledby": "save" }, text("Toggle"))
-      const tree = el("div", {}, input, button)
-      expect([HtmlLocator.nameOf(tree, input), HtmlLocator.nameOf(tree, button)]).toEqual(["New", "New"])
     })
 
     it("aria-labelledby excludes hidden descendants of visible targets, but includes hidden targets", () => {
