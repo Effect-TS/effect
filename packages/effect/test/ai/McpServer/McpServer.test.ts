@@ -17,6 +17,7 @@ import * as Context from "effect/Context"
 import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import * as ErrorReporter from "effect/ErrorReporter"
+import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
 import * as FetchHttpClient from "effect/http/FetchHttpClient"
 import * as HttpClient from "effect/http/HttpClient"
@@ -4592,7 +4593,7 @@ describe("McpServer", () => {
           assert.deepStrictEqual(events, ["acquired", "read", "read", "released"])
         }))
 
-      it.effect("should remove what a failed runStdio registration added", () =>
+      it.effect("should register nothing when a runStdio registration fails", () =>
         Effect.gen(function*() {
           const server = yield* McpServer.McpServer
           const events: Array<string> = []
@@ -4635,6 +4636,97 @@ describe("McpServer", () => {
 
           yield* McpServer.runStdio({ ...options, registrations }).pipe(Effect.provide(stdio))
           assert.deepStrictEqual(events.slice(2), ["attempt 2", "attempt 2"])
+        }).pipe(Effect.provide(McpServer.McpServer.layer)))
+
+      it.effect("should publish runStdio registrations only once the whole layer has built", () =>
+        Effect.gen(function*() {
+          const events: Array<string> = []
+          const register = (content: string) =>
+            McpServer.registerResource({
+              uri: "file:///shared.txt",
+              name: "shared",
+              content: Effect.sync(() => {
+                events.push(content)
+                return content
+              })
+            })
+          yield* register("original")
+          const build = Effect.fnUntraced(function*(name: string) {
+            const registered = yield* Deferred.make<void>()
+            const finish = yield* Deferred.make<void, string>()
+            const registrations = Layer.effectDiscard(Effect.gen(function*() {
+              yield* register(name)
+              yield* Deferred.succeed(registered, undefined)
+              yield* Deferred.await(finish)
+            })).pipe(
+              Layer.provideMerge(
+                McpServer.middleware()((effect) =>
+                  Effect.suspend(() => {
+                    events.push(`${name} middleware`)
+                    return effect
+                  })
+                ).layerGlobal
+              )
+            )
+            const fiber = yield* McpServer.runStdio({ ...options, registrations }).pipe(
+              Effect.provide(Stdio.layerTest({ stdin: Stream.empty })),
+              Effect.exit,
+              Effect.forkScoped
+            )
+            yield* Deferred.await(registered)
+            return { finish, fiber }
+          })
+          const read = McpServer.runStdio(options).pipe(
+            Effect.provide(Stdio.layerTest({
+              stdin: Stream.make(encode(
+                initialize,
+                { jsonrpc: "2.0", method: "notifications/initialized" },
+                { jsonrpc: "2.0", id: 2, method: "resources/read", params: { uri: "file:///shared.txt" } }
+              ))
+            })),
+            Effect.andThen(Effect.sync(() => events.splice(0)))
+          )
+
+          const first = yield* build("first")
+          const second = yield* build("second")
+          const third = yield* build("third")
+          assert.deepStrictEqual(yield* read, ["original"])
+          for (const { fiber, finish } of [first, second]) {
+            yield* Deferred.fail(finish, "failed")
+            assert.deepStrictEqual(yield* Fiber.join(fiber), Exit.fail("failed"))
+            assert.deepStrictEqual(yield* read, ["original"])
+          }
+          yield* Deferred.succeed(third.finish, undefined)
+          assert.deepStrictEqual(yield* Fiber.join(third.fiber), Exit.void)
+          assert.deepStrictEqual(yield* read, ["third middleware", "third"])
+        }).pipe(Effect.provide(McpServer.McpServer.layer)))
+
+      it.effect("should fail runStdio when a skill conflicts with a resource added during the build", () =>
+        Effect.gen(function*() {
+          const server = yield* McpServer.McpServer
+          const register = (uri: string) =>
+            McpServer.registerResource({ uri, name: uri, content: Effect.succeed("content") })
+          const registered = yield* Deferred.make<void>()
+          const finish = yield* Deferred.make<void>()
+          const registrations = Layer.effectDiscard(Effect.gen(function*() {
+            yield* register("file:///other.txt")
+            yield* McpServer.registerSkill({
+              uri: "skill://refunds/SKILL.md",
+              files: { "SKILL.md": "---\nname: refunds\ndescription: Process refunds\n---\n" }
+            })
+            yield* Deferred.succeed(registered, undefined)
+            yield* Deferred.await(finish)
+          }))
+          const session = yield* McpServer.runStdio({ ...options, registrations }).pipe(
+            Effect.provide(Stdio.layerTest({ stdin: Stream.empty })),
+            Effect.flip,
+            Effect.forkScoped
+          )
+          yield* Deferred.await(registered)
+          yield* register("skill://refunds/SKILL.md")
+          yield* Deferred.succeed(finish, undefined)
+          assert.isTrue(Cause.isIllegalArgumentError(yield* Fiber.join(session)))
+          assert.deepStrictEqual(server.resources.map(({ resource }) => resource.uri), ["skill://refunds/SKILL.md"])
         }).pipe(Effect.provide(McpServer.McpServer.layer)))
 
       it.effect("should send elicitation completions only to the session of the client", () =>

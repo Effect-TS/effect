@@ -767,15 +767,19 @@ class MiddlewareImpl {
       const { globalMiddleware } = serverState(yield* McpServer)
       yield* Effect.acquireRelease(
         Effect.sync(() => {
-          globalMiddleware.push(...stack)
+          const staged = McpCore.currentStaged()
+          McpCore.write(() => globalMiddleware.push(...stack), staged)
+          return staged
         }),
-        () =>
-          Effect.sync(() => {
-            for (const fn of stack) {
-              const index = globalMiddleware.indexOf(fn)
-              if (index !== -1) globalMiddleware.splice(index, 1)
-            }
-          })
+        (staged) =>
+          Effect.sync(() =>
+            McpCore.write(() => {
+              for (const fn of stack) {
+                const index = globalMiddleware.indexOf(fn)
+                if (index !== -1) globalMiddleware.splice(index, 1)
+              }
+            }, staged)
+          )
       )
     })).pipe(Layer.provide(this.layer))
   }
@@ -1273,7 +1277,12 @@ export class McpServer extends Context.Service<McpServer, {
               message.tag === "notifications/resources/list_changed" ||
               message.tag === "notifications/prompts/list_changed"
             ) {
-              Context.get(fiber.context, McpCore.RegistrationLog)?.listChanges.add(message.tag)
+              const staged = Context.get(fiber.context, McpCore.StagedRegistrations)
+              if (staged?.writes !== undefined) {
+                // Sent once the registrations are published.
+                staged.listChanges.add(message.tag)
+                return acknowledge
+              }
               const revision = ++notificationDelivery.listChangeRevision
               const pending = pendingListChanges.get(message.tag)
               if (pending !== undefined) {
@@ -1300,24 +1309,14 @@ export class McpServer extends Context.Service<McpServer, {
     })
 
     // Checking skill ownership and both writes happen in one synchronous step,
-    // so a skill cannot claim the URI in between. Skill files skip the check.
+    // so a skill cannot claim the URI in between.
     const addResource = (
       options: Parameters<McpServer["Service"]["addResource"]>[0],
-      checkOwnership: boolean
+      isSkillFile: boolean
     ): Effect.Effect<void> =>
       Effect.suspend(() => {
-        if (checkOwnership && internalCore.skills.ownsFile(options.resource.uri)) {
-          return Effect.die(
-            new Cause.IllegalArgumentError(`Resource ${options.resource.uri} is a file of a registered skill`)
-          )
-        }
-        McpCore.setEntryAt(
-          resources,
-          resources.findIndex(({ resource }) => resource.uri === options.resource.uri),
-          options
-        )
         const { invoke, visible } = makeInvoke(options.services, globalMiddleware)
-        internalCore.resources.register({
+        const conflict = internalCore.resources.register({
           descriptor: options.resource,
           visible: visible("resources/list", options.resource.uri),
           isVisible: isEnabled(options.annotations),
@@ -1327,7 +1326,9 @@ export class McpServer extends Context.Service<McpServer, {
               target: options.resource.uri,
               payload: { uri: options.resource.uri }
             })
-        })
+        }, isSkillFile)
+        if (conflict !== undefined) return Effect.die(new Cause.IllegalArgumentError(conflict))
+        McpCore.write(() => McpCore.upsert(resources, options, ({ resource }) => resource.uri === options.resource.uri))
         return notifications.client["notifications/resources/list_changed"]({})
       })
     const service: WithState = {
@@ -1354,12 +1355,15 @@ export class McpServer extends Context.Service<McpServer, {
         return tools
       },
       addTool: Effect.fnUntraced(function*(options) {
-        const { name } = options.tool
-        let index = toolIndex.get(name) ?? -1
-        // A rollback can shift the recorded positions.
-        if (index !== -1 && tools[index]?.tool.name !== name) index = tools.findIndex(({ tool }) => tool.name === name)
-        toolIndex.set(name, index === -1 ? tools.length : index)
-        McpCore.setEntryAt(tools, index, options)
+        McpCore.write(() => {
+          const existingIndex = toolIndex.get(options.tool.name)
+          if (existingIndex === undefined) {
+            toolIndex.set(options.tool.name, tools.length)
+            tools.push(options)
+          } else {
+            tools[existingIndex] = options
+          }
+        })
         const { invoke, visible } = makeInvoke(options.services, globalMiddleware)
         yield* internalCore.tools.register({
           descriptor: withAnnotationTitle(options.tool),
@@ -1431,13 +1435,15 @@ export class McpServer extends Context.Service<McpServer, {
       get resourceTemplates() {
         return resourceTemplates
       },
-      addResource: (options) => addResource(options, true),
+      addResource: (options) => addResource(options, false),
       addResourceTemplate: Effect.fnUntraced(
         function*({ annotations, completions, handle, routerPath, services, template }) {
-          McpCore.setEntryAt(
-            resourceTemplates,
-            resourceTemplates.findIndex(({ template: current }) => current.uriTemplate === template.uriTemplate),
-            { template, annotations }
+          McpCore.write(() =>
+            McpCore.upsert(
+              resourceTemplates,
+              { template, annotations },
+              (current) => current.template.uriTemplate === template.uriTemplate
+            )
           )
           const { invoke, visible } = makeInvoke(services, globalMiddleware)
           const templateMatcher = makeUriMatcher<true>()
@@ -1502,7 +1508,7 @@ export class McpServer extends Context.Service<McpServer, {
         return prompts
       },
       addPrompt: Effect.fnUntraced(function*(options) {
-        McpCore.setEntryAt(prompts, prompts.findIndex(({ prompt }) => prompt.name === options.prompt.name), options)
+        McpCore.write(() => McpCore.upsert(prompts, options, ({ prompt }) => prompt.name === options.prompt.name))
         const { invoke, visible } = makeInvoke(options.services, globalMiddleware)
         yield* internalCore.prompts.register({
           descriptor: options.prompt,
@@ -1580,7 +1586,7 @@ export class McpServer extends Context.Service<McpServer, {
       }),
       [stateKey]: {
         core: internalCore,
-        addSkillFile: (options) => addResource(options, false),
+        addSkillFile: (options) => addResource(options, true),
         notificationDelivery,
         globalMiddleware,
         nextStdioClientId: 0,
@@ -2928,11 +2934,12 @@ export const layerStdio = <
  * Pass registration layers as `registrations` to build them before the server
  * reads its first request. They belong to the registry rather than the session:
  * the same layer value is built once per registry, however many sessions use
- * it, and is released with the registry. If the build fails or is interrupted,
- * what it registered is removed and the next session builds it again. The
- * transport discharges the request-level dependencies it supplies (see
- * `ProvidedServices`); any other `McpRequest` marker stays in the requirements
- * and must be met by MCP middleware.
+ * it, and is released with the registry. What it registers becomes available,
+ * to every session at once, when the whole layer has built. If the build fails
+ * or is interrupted, nothing is registered and the next session builds it
+ * again. The transport discharges the request-level dependencies it supplies
+ * (see `ProvidedServices`); any other `McpRequest` marker stays in the
+ * requirements and must be met by MCP middleware.
  *
  * **Gotchas**
  *
@@ -3019,24 +3026,21 @@ const buildRegistrations = Effect.fnUntraced(function*(registrations: Layer.Laye
   const entry = build
   return yield* entry.lock.withPermit(Effect.suspend(() => {
     if (entry.context !== undefined) return Effect.succeed(entry.context)
-    const log: McpCore.RegistrationLog = { undo: [], listChanges: new Set() }
+    const staged = McpCore.makeStagedRegistrations()
     const buildScope = Scope.forkUnsafe(scope)
-    // A memo map of its own keeps other builds from using layers that a failure rolls back.
+    // A memo map of its own keeps other builds from using layers that a failure releases.
     return Layer.buildWithMemoMap(registrations, Layer.forkMemoMapUnsafe(memoMap), buildScope).pipe(
-      Effect.provideService(McpCore.RegistrationLog, log),
-      Effect.onExit((exit) => {
-        const undo = log.undo!
-        log.undo = undefined
-        if (Exit.isSuccess(exit)) {
-          entry.context = exit.value
-          return Effect.void
-        }
-        // Remove the handlers of layers that did build before releasing the resources they use.
-        for (let i = undo.length - 1; i >= 0; i--) undo[i]()
-        return Effect.forEach(log.listChanges, (tag) => server.notifications[tag]({}), { discard: true }).pipe(
-          Effect.ensuring(Scope.close(buildScope, exit))
+      Effect.provideService(McpCore.StagedRegistrations, staged),
+      Effect.flatMap((context) => {
+        const conflict = McpCore.publish(staged)
+        if (conflict !== undefined) return Effect.fail(new Cause.IllegalArgumentError(conflict))
+        entry.context = context
+        return Effect.forEach(staged.listChanges, (tag) => server.notifications[tag]({}), { discard: true }).pipe(
+          Effect.as(context),
+          Effect.uninterruptible
         )
-      })
+      }),
+      Effect.onExit((exit) => entry.context === undefined ? Scope.close(buildScope, exit) : Effect.void)
     )
   }))
 })
