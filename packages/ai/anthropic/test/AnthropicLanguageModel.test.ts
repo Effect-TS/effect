@@ -589,11 +589,13 @@ describe("AnthropicLanguageModel", () => {
     it.effect("keeps stream open on malformed tool arguments when tool call validation is deferred", () =>
       Effect.gen(function*() {
         const malformedArgs = "{path: \"a\"}"
+        const requests: Array<HttpClientRequest.HttpClientRequest> = []
         const layer = AnthropicClient.layer({ apiKey: Redacted.make("sk-test-key") }).pipe(
           Layer.provide(Layer.succeed(
             HttpClient.HttpClient,
-            makeHttpClient((request) =>
-              Effect.succeed(sseResponse(request, [
+            makeHttpClient((request) => {
+              requests.push(request)
+              return Effect.succeed(sseResponse(request, [
                 {
                   type: "message_start",
                   message: {
@@ -649,7 +651,7 @@ describe("AnthropicLanguageModel", () => {
                 },
                 { type: "message_stop" }
               ]))
-            )
+            })
           ))
         )
         const Read = Tool.make("Read", {
@@ -658,17 +660,19 @@ describe("AnthropicLanguageModel", () => {
         })
         const toolkit = Toolkit.make(Read)
 
-        const parts = yield* LanguageModel.streamText({
-          prompt: "use the tools",
-          toolkit,
-          disableToolCallResolution: true,
-          toolCallValidation: "deferred"
-        }).pipe(
-          Stream.runCollect,
-          Effect.provide(AnthropicLanguageModel.model("claude-sonnet-4-20250514")),
-          Effect.provide(toolkit.toLayer({ Read: () => Effect.succeed("") })),
-          Effect.provide(layer)
-        )
+        const run = (prompt: Prompt.RawInput) =>
+          LanguageModel.streamText({
+            prompt,
+            toolkit,
+            disableToolCallResolution: true,
+            toolCallValidation: "deferred"
+          }).pipe(
+            Stream.runCollect,
+            Effect.provide(AnthropicLanguageModel.model("claude-sonnet-4-20250514")),
+            Effect.provide(toolkit.toLayer({ Read: () => Effect.succeed("") })),
+            Effect.provide(layer)
+          )
+        const parts = yield* run("use the tools")
 
         assert.deepStrictEqual(
           parts.filter((part) => part.type === "tool-call").map(({ id, name, params }) => ({ id, name, params })),
@@ -683,6 +687,14 @@ describe("AnthropicLanguageModel", () => {
         assert.strictEqual(finish.reason, "tool-calls")
         assert.strictEqual(finish.usage.inputTokens.total, 10)
         assert.strictEqual(finish.usage.outputTokens.total, 5)
+
+        // The malformed call can be sent back to the model
+        yield* run(Prompt.fromResponseParts(parts))
+        const body = yield* getRequestBody(requests[1]!)
+        assert.deepStrictEqual(
+          body.messages[0].content.map((block: any) => block.input),
+          [{ INVALID_JSON: malformedArgs }, { path: "b" }]
+        )
       }))
 
     for (const blockType of ["tool_use", "server_tool_use"] as const) {

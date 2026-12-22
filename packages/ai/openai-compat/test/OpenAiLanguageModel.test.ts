@@ -1936,8 +1936,10 @@ describe("OpenAiLanguageModel", () => {
     it.effect("keeps stream open on malformed tool arguments when tool call validation is deferred", () =>
       Effect.gen(function*() {
         const malformedArgs = "{collections: [\"docs\"]}"
-        const client = makeHttpClient((request) =>
-          Effect.succeed(sseResponse(request, [
+        const requests: Array<HttpClientRequest.HttpClientRequest> = []
+        const client = makeHttpClient((request) => {
+          requests.push(request)
+          return Effect.succeed(sseResponse(request, [
             {
               id: "chatcmpl_malformed",
               object: "chat.completion.chunk",
@@ -1984,20 +1986,22 @@ describe("OpenAiLanguageModel", () => {
             },
             "[DONE]"
           ]))
-        )
+        })
 
-        const parts = yield* LanguageModel.streamText({
-          prompt: "use the tools",
-          toolkit: TestToolkit,
-          disableToolCallResolution: true,
-          toolCallValidation: "deferred"
-        }).pipe(
-          Stream.runCollect,
-          Effect.provide(OpenAiLanguageModel.model("gpt-4o-mini")),
-          Effect.provide(TestToolkitLayer),
-          Effect.provide(OpenAiClient.layer({ apiKey: Redacted.make("sk-test-key") })),
-          Effect.provideService(HttpClient.HttpClient, client)
-        )
+        const run = (prompt: Prompt.RawInput) =>
+          LanguageModel.streamText({
+            prompt,
+            toolkit: TestToolkit,
+            disableToolCallResolution: true,
+            toolCallValidation: "deferred"
+          }).pipe(
+            Stream.runCollect,
+            Effect.provide(OpenAiLanguageModel.model("gpt-4o-mini")),
+            Effect.provide(TestToolkitLayer),
+            Effect.provide(OpenAiClient.layer({ apiKey: Redacted.make("sk-test-key") })),
+            Effect.provideService(HttpClient.HttpClient, client)
+          )
+        const parts = yield* run("use the tools")
 
         assert.deepStrictEqual(
           parts.filter((part) => part.type === "tool-call").map(({ id, name, params }) => ({ id, name, params })),
@@ -2014,6 +2018,14 @@ describe("OpenAiLanguageModel", () => {
           assert.strictEqual(finish.usage.inputTokens.total, 10)
           assert.strictEqual(finish.usage.outputTokens.total, 5)
         }
+
+        // The malformed call can be sent back to the model
+        yield* run(Prompt.fromResponseParts(parts))
+        const body = yield* getRequestBody(requests[1])
+        assert.deepStrictEqual(
+          body.messages[0].tool_calls.map((toolCall: any) => JSON.parse(toolCall.function.arguments)),
+          [{ INVALID_JSON: malformedArgs }, { input: "ok" }]
+        )
       }))
 
     it.effect("emits text when streamed tool_calls is null", () =>

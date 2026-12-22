@@ -2818,6 +2818,18 @@ describe("OpenAiLanguageModel", () => {
           strictEqual(finish.usage.inputTokens.total, 10)
           strictEqual(finish.usage.outputTokens.total, 5)
         }
+
+        // The malformed call can be sent back to the model
+        const requests = yield* LanguageModel.generateText({ prompt: Prompt.fromResponseParts(parts) }).pipe(
+          Effect.andThen(MockHttpClient.requests),
+          Effect.provide(OpenAiLanguageModel.model("gpt-4o-mini")),
+          Effect.provide(makeTestLayer())
+        )
+        const body = yield* getRequestBody(requests[0])
+        deepStrictEqual(
+          body.input.map((item: any) => JSON.parse(item.arguments)),
+          [{ INVALID_JSON: malformedArgs }, { input: "b" }]
+        )
       }))
 
     it.effect("waits for the stable streamed web search action before emitting the tool call", () =>
