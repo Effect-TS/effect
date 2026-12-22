@@ -389,6 +389,11 @@ describe("RpcSerialization", () => {
     assert.deepStrictEqual([...first, ...second], [{ ok: 2 }])
     assert.strictEqual(errors.length, 2)
     assert.instanceOf(errors[1], RpcSerialization.NdjsonDecodeError)
+
+    // Text cannot complete a character that was split across byte chunks.
+    parser.decode(new Uint8Array([0xc3]))
+    assert.deepStrictEqual(parser.decode("\n{\"ok\":3}\n"), [{ ok: 3 }])
+    assert.strictEqual(errors.length, 3)
   })
 
   it("ndjson drains an oversized multi-chunk line to newline with one error and recovers", () => {
@@ -897,9 +902,22 @@ describe("RpcSerialization", () => {
           { _tag: "Request", id: 2, tag: "ping", payload: null, headers: [] },
           { _tag: "Request", id: "", tag: "notify", payload: null, headers: [], isNotification: true }
         ])
-        assert.strictEqual(errors.length, 7)
-        assert.instanceOf(errors[5], RpcSerialization.JsonRpcDecodeError)
-        assert.instanceOf(errors[6], RpcSerialization.JsonRpcDecodeError)
+        // Invalid entries are answered in the batch response instead of being reported.
+        assert.strictEqual(errors.length, 5)
+        const invalidRequest = { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } }
+        const encoded = parser.encode({ _tag: "Exit", requestId: 2, exit: { _tag: "Success", value: "pong" } })
+        assert.deepStrictEqual(JSON.parse(encoded as string), [
+          { jsonrpc: "2.0", id: 2, result: "pong" },
+          invalidRequest,
+          invalidRequest
+        ])
+      })
+
+      it(`${name} throws for invalid messages without onDecodeError`, () => {
+        const parser = serialization.makeUnsafe()
+        for (const invalid of [`{"jsonrpc":"1.0","id":1,"method":"ping"}`, "42", "[]", "[1]"]) {
+          assert.throws(() => parser.decode(invalid + delimiter), RpcSerialization.JsonRpcDecodeError)
+        }
       })
     }
 
