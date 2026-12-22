@@ -103,6 +103,33 @@ export interface HttpClientResponse extends HttpIncomingMessage.HttpIncomingMess
    * connection, such as fetch, never produce a `101` and fail the same way.
    */
   readonly upgrade: Effect.Effect<Socket.Socket, Error.HttpClientError>
+  /**
+   * Waits for the body to end and returns the trailer fields sent after it,
+   * such as a checksum or a `grpc-status`.
+   *
+   * **Details**
+   *
+   * - Succeeds with `Some` once the body has been read to its end. The headers
+   *   are empty when the server sent no trailers.
+   * - Succeeds with `None` right away when the backend cannot expose trailers,
+   *   such as fetch.
+   * - Fails with a `DecodeError` when the body closes before its end, including
+   *   when its stream is cancelled or the request's scope closes.
+   *
+   * Trailers can be read any number of times. Interrupting a read does not
+   * affect the body.
+   *
+   * **Gotchas**
+   *
+   * This does not read the body. Waiting for trailers before reading the body
+   * in the same fiber never completes, even when the body is empty.
+   *
+   * Over HTTP/2, Undici reports a stream the server resets with `CANCEL` or
+   * `NO_ERROR` as a normal end. Unless a `content-length` reveals the missing
+   * bytes, the truncated body reads successfully and the trailers are empty, so
+   * treat a missing trailer you expect, such as `grpc-status`, as a failure.
+   */
+  readonly trailers: Effect.Effect<Option.Option<Headers.Headers>, Error.HttpClientError>
 }
 
 /**
@@ -574,6 +601,10 @@ class WebHttpClientResponse extends Inspectable.Class implements HttpClientRespo
         })
       })
     )
+  }
+
+  get trailers(): Effect.Effect<Option.Option<Headers.Headers>> {
+    return Effect.succeedNone
   }
 
   pipe() {
