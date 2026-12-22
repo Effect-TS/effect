@@ -17,7 +17,6 @@ import * as Context from "effect/Context"
 import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import * as ErrorReporter from "effect/ErrorReporter"
-import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
 import * as FetchHttpClient from "effect/http/FetchHttpClient"
 import * as HttpClient from "effect/http/HttpClient"
@@ -41,7 +40,6 @@ import * as Runtime from "effect/Runtime"
 import * as Scheduler from "effect/Scheduler"
 import * as Schema from "effect/Schema"
 import * as SchemaGetter from "effect/SchemaGetter"
-import * as Scope from "effect/Scope"
 import * as Sink from "effect/Sink"
 import * as Stdio from "effect/Stdio"
 import * as Stream from "effect/Stream"
@@ -4055,15 +4053,13 @@ describe("McpServer", () => {
             codecFor: Schema.toCodecJson as RpcSerialization.CodecFor
           }))
         )
-        const scope = yield* Effect.scope
-        const serverScope = yield* Scope.fork(scope)
         const server = yield* McpServer.McpServer.make
         yield* server.addResource({
           resource: new McpSchema.Resource({ uri: "file:///a", name: "A" }),
           annotations: Context.empty(),
           handle: Effect.succeed(McpSchema.ReadResourceResult.make({ contents: [] }))
         })
-        yield* McpServer.run({
+        const serverFiber = yield* McpServer.run({
           name: "TestServer",
           version: "1.0.0",
           protocols: [{
@@ -4076,18 +4072,14 @@ describe("McpServer", () => {
         }).pipe(
           Effect.provideService(McpServer.McpServer, server),
           Effect.provideService(RpcServer.Protocol, protocol),
-          Effect.forkIn(serverScope)
+          Effect.forkScoped
         )
         const write = yield* Deferred.await(ready)
         const request = Effect.fnUntraced(function*(tag: string, payload: unknown) {
           yield* write(1, { _tag: "Request", id: tag, tag, payload, headers: [] })
           assert.deepInclude(yield* Queue.take(outbound), { _tag: "Exit", requestId: tag })
         })
-        yield* request("initialize", {
-          protocolVersion: "2025-11-25",
-          capabilities: {},
-          clientInfo: { name: "TestClient", version: "1.0.0" }
-        })
+        yield* request("initialize", { ...initializePayload, protocolVersion: "2025-11-25" })
         yield* write(1, {
           _tag: "Request",
           id: "",
@@ -4099,7 +4091,8 @@ describe("McpServer", () => {
         yield* request("resources/subscribe", { uri: "file:///a" })
         yield* request("resources/subscribe", { uri: "file:///b" })
 
-        const update = (uri: string) => server.notifications["notifications/resources/updated"]({ uri })
+        const update = (uri: string, _meta?: Record<string, unknown>) =>
+          server.notifications["notifications/resources/updated"]({ uri, _meta })
         for (let index = 0; index < 100; index++) {
           yield* update("file:///a")
         }
@@ -4108,18 +4101,19 @@ describe("McpServer", () => {
           for (let round = 0; round < rounds; round++) {
             for (const uri of uris) {
               yield* request("resources/subscribe", { uri })
-              yield* update(uri)
+              // Large updates make retained ones show in the heap after few rounds.
+              yield* update(uri, { padding: new Array(2048).fill(0) })
             }
             for (const uri of uris) yield* request("resources/unsubscribe", { uri })
           }
         })
-        yield* churn(200)
+        yield* churn(100)
         // The blocked send must not retain memory for updates that were removed.
         // collectGarbage uses Node's V8 flags, unavailable on Bun and Deno.
         if (process.versions.bun === undefined && process.versions.deno === undefined) {
           yield* collectGarbage
           const before = process.memoryUsage().heapUsed
-          yield* churn(1000)
+          yield* churn(100)
           yield* collectGarbage
           assert.isBelow(process.memoryUsage().heapUsed - before, 1024 * 1024)
         }
@@ -4137,7 +4131,7 @@ describe("McpServer", () => {
         // The caller waits until the server takes the update, or stops.
         const waiting = yield* Effect.forkChild(update("file:///a"), { startImmediately: true })
         assert.isUndefined(waiting.pollUnsafe())
-        yield* Scope.close(serverScope, Exit.void)
+        yield* Fiber.interrupt(serverFiber)
         yield* Fiber.join(waiting)
       }))
   })

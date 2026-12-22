@@ -115,7 +115,8 @@ interface QueuedServerNotification {
 }
 
 interface OutboxEntry {
-  readonly send: Effect.Effect<void>
+  readonly queued: QueuedServerNotification
+  readonly protocol: McpProtocol.AnyProtocolAdapter
   // Set when a caller waits for this client's delivery.
   readonly delivered: Deferred.Deferred<void> | undefined
 }
@@ -2535,6 +2536,64 @@ const runWithRuntime = Effect.fnUntraced(function*(
         })
     )
   }
+  const canDeliver = (clientId: number, queued: QueuedServerNotification) =>
+    runtime.canDeliver(
+      clientId,
+      (queued.requestContext?.clientId === clientId ? queued.requestHeaders : undefined) ??
+        clientStates.get(clientId)?.sessionHeaders ?? Headers.empty,
+      queued.notification,
+      defaultLogLevel,
+      queued.listChangeRevision
+    )
+  const send = Effect.fnUntraced(function*(clientId: number, { protocol, queued }: OutboxEntry) {
+    const { notification, requestContext } = queued
+    const projected = yield* protocol.projectNotification(notification)
+    if (projected === undefined) {
+      return
+    }
+    if (
+      notification._tag === "Progress" && protocol.runtime._tag === "Stateless" &&
+      requestContext?.requestMetadata?.progressToken !== notification.progressToken
+    ) {
+      return
+    }
+    if (notification._tag === "LoggingMessage" && protocol.runtime._tag === "Stateless") {
+      const metadata = requestContext?.requestMetadata
+      const level = Predicate.hasProperty(metadata, "io.modelcontextprotocol/logLevel")
+        ? metadata["io.modelcontextprotocol/logLevel"]
+        : undefined
+
+      if (
+        requestContext?.clientId !== clientId ||
+        !isLoggingLevel(level) ||
+        McpSchema.LoggingLevel.literals.indexOf(notification.level) <
+          McpSchema.LoggingLevel.literals.indexOf(level)
+      ) {
+        return
+      }
+    } else if (!canDeliver(clientId, queued)) {
+      return
+    }
+    const rpc = protocol.serverNotificationRpcs.requests.get(projected.tag)
+    if (!rpc) {
+      return
+    }
+    const encoded = yield* protocol.payloadCodecs(rpc).encode(projected.payload)
+    // Projection and encoding can suspend after the request has ended.
+    if (notification._tag === "Progress") {
+      // The disconnect hook may still be scheduled when an interrupted handler resumes delivery.
+      if (!(yield* patchedProtocol.clientIds).has(clientId)) return
+      if (queued.requestLiveness?.active === false) return
+    }
+    yield* patchedProtocol.send(clientId, {
+      _tag: "Request",
+      id: "",
+      tag: projected.tag,
+      payload: encoded,
+      headers: [],
+      isNotification: true
+    })
+  }, (effect) => Effect.ignoreCause(effect))
   const drainOutbox = (clientId: number, outbox: Map<string | QueuedServerNotification, OutboxEntry>) =>
     Effect.gen(function*() {
       while (outbox.size > 0) {
@@ -2545,8 +2604,8 @@ const runWithRuntime = Effect.fnUntraced(function*(
           if (entry === undefined) continue
           outbox.delete(key)
           yield* entry.delivered === undefined
-            ? entry.send
-            : Effect.ensuring(entry.send, Deferred.succeed(entry.delivered, undefined))
+            ? send(clientId, entry)
+            : Effect.ensuring(send(clientId, entry), Deferred.succeed(entry.delivered, undefined))
         }
       }
       outboxes.delete(clientId)
@@ -2562,7 +2621,7 @@ const runWithRuntime = Effect.fnUntraced(function*(
     )
   yield* Queue.take(requestScoped?.notifications ?? notifications).pipe(
     Effect.flatMap(Effect.fnUntraced(function*(queued) {
-      const { delivered, listChangeRevision, notification, targetClientId, requestContext, requestHeaders } = queued
+      const { delivered, listChangeRevision, notification, targetClientId, requestContext } = queued
       let changeKey: string | undefined
       if (McpProtocolInternal.isSubscriptionServerNotification(notification)) {
         changeKey = notification._tag === "ResourceUpdated"
@@ -2606,70 +2665,13 @@ const runWithRuntime = Effect.fnUntraced(function*(
           continue
         }
         const isOrigin = clientId === (targetClientId ?? requestContext?.clientId)
-        const canDeliver = () =>
-          runtime.canDeliver(
-            clientId,
-            (requestContext?.clientId === clientId ? requestHeaders : undefined) ??
-              clientStates.get(clientId)?.sessionHeaders ?? Headers.empty,
-            notification,
-            defaultLogLevel,
-            listChangeRevision
-          )
         // Equivalent changes share a key, so a slow client has at most one of each waiting.
-        const isMergeable = changeKey !== undefined && !isOrigin
-        if (isMergeable && !canDeliver()) {
+        const mergeKey = isOrigin ? undefined : changeKey
+        if (mergeKey !== undefined && !canDeliver(clientId, queued)) {
           continue
         }
         // Await delivery to the explicit target or originating request, not unrelated broadcast recipients.
         hasOriginDelivery ||= isOrigin
-        const send = Effect.gen(function*() {
-          const projected = yield* selectedProtocol.projectNotification(notification)
-          if (projected === undefined) {
-            return
-          }
-          if (
-            notification._tag === "Progress" && selectedProtocol.runtime._tag === "Stateless" &&
-            requestContext?.requestMetadata?.progressToken !== notification.progressToken
-          ) {
-            return
-          }
-          if (notification._tag === "LoggingMessage" && selectedProtocol.runtime._tag === "Stateless") {
-            const metadata = requestContext?.requestMetadata
-            const level = Predicate.hasProperty(metadata, "io.modelcontextprotocol/logLevel")
-              ? metadata["io.modelcontextprotocol/logLevel"]
-              : undefined
-
-            if (
-              requestContext?.clientId !== clientId ||
-              !isLoggingLevel(level) ||
-              McpSchema.LoggingLevel.literals.indexOf(notification.level) <
-                McpSchema.LoggingLevel.literals.indexOf(level)
-            ) {
-              return
-            }
-          } else if (!canDeliver()) {
-            return
-          }
-          const rpc = selectedProtocol.serverNotificationRpcs.requests.get(projected.tag)
-          if (!rpc) {
-            return
-          }
-          const encoded = yield* selectedProtocol.payloadCodecs(rpc).encode(projected.payload)
-          // Projection and encoding can suspend after the request has ended.
-          if (notification._tag === "Progress") {
-            // The disconnect hook may still be scheduled when an interrupted handler resumes delivery.
-            if (!(yield* patchedProtocol.clientIds).has(clientId)) return
-            if (queued.requestLiveness?.active === false) return
-          }
-          yield* patchedProtocol.send(clientId, {
-            _tag: "Request",
-            id: "",
-            tag: projected.tag,
-            payload: encoded,
-            headers: [],
-            isNotification: true
-          })
-        }).pipe(Effect.ignoreCause)
         let outbox = outboxes.get(clientId)
         if (outbox === undefined) {
           outbox = new Map()
@@ -2677,13 +2679,15 @@ const runWithRuntime = Effect.fnUntraced(function*(
           // Each client drains separately so a blocked one cannot hold up another.
           drains.push(drainOutbox(clientId, outbox))
         }
-        outbox.set(isMergeable ? changeKey! : queued, { send, delivered: isOrigin ? delivered : undefined })
+        outbox.set(mergeKey ?? queued, {
+          queued,
+          protocol: selectedProtocol,
+          delivered: isOrigin ? delivered : undefined
+        })
       }
       if (!hasOriginDelivery) yield* Deferred.succeed(delivered, undefined)
-      if (drains.length > 0) {
-        yield* Effect.all(drains, { concurrency: "unbounded", discard: true }).pipe(
-          Effect.forkScoped({ startImmediately: true })
-        )
+      for (const drain of drains) {
+        yield* Effect.forkScoped(drain, { startImmediately: true })
       }
     }, (effect, { delivered }) =>
       // A failed dispatch must not leave its caller waiting.
