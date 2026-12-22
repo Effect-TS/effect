@@ -927,8 +927,9 @@ describe("OtlpExporter", () => {
         )
       }))
 
-    it.effect("ignores full and malformed acknowledgements", () => {
-      const acknowledgements = ["{}", "not json", "{}"]
+    it.effect("ignores full and malformed acknowledgements and truncates long messages", () => {
+      const long = JSON.stringify({ partialSuccess: { rejectedLogRecords: "1", errorMessage: "a".repeat(5000) } })
+      const acknowledgements = ["{}", "not json", long]
       let attempts = 0
       const httpClient = HttpClient.make((request) =>
         Effect.succeed(HttpClientResponse.fromWeb(request, new Response(acknowledgements[attempts++])))
@@ -952,7 +953,7 @@ describe("OtlpExporter", () => {
           yield* flusher.flush
         }
         assert.strictEqual(attempts, acknowledgements.length)
-        assert.deepStrictEqual(logs, [])
+        assert.deepStrictEqual(logs, [["OTLP partial success", { rejected: 1, message: "a".repeat(1024) }]])
       }).pipe(
         Effect.provideService(HttpClient.HttpClient, httpClient),
         Effect.provide([

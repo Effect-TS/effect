@@ -186,7 +186,8 @@ export const layerFlusher: Layer.Layer<Flusher> = Layer.sync(Flusher, () => {
  *
  * When `partialSuccess` is set, a successful response that reports rejected
  * items or carries a collector message is logged as a warning. The batch still
- * counts as delivered and is not retried. Malformed responses are ignored.
+ * counts as delivered and is not retried. Malformed responses are ignored, and
+ * messages are truncated to 1024 characters.
  *
  * @stability unstable
  * @category constructors
@@ -326,7 +327,7 @@ export const make: (
       Effect.flatMap((body) => {
         const { message, rejected } = options.partialSuccess!(new Uint8Array(body))
         return rejected > 0 || message !== ""
-          ? Effect.logWarning("OTLP partial success", { rejected, message })
+          ? Effect.logWarning("OTLP partial success", { rejected, message: message.slice(0, 1024) })
           : Effect.void
       }),
       Effect.ignoreCause
