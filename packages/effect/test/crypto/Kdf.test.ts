@@ -50,6 +50,13 @@ describe("Kdf", () => {
           "derive"
         )
       }
+      for (const algorithm of [Kdf.hkdfSha256, Kdf.pbkdf2Sha256]) {
+        assertReason(
+          yield* Effect.flip(kdf.derive(algorithm, data, { salt: data, length: 32, pepper: data })),
+          "InvalidArgument",
+          "derive"
+        )
+      }
     }).pipe(Effect.provide(Kdf.layerWebCrypto.pipe(Layer.provide(unreachable)))))
 
   it.effect("does not provide Argon2id in the Web Crypto layer", () =>

@@ -87,6 +87,11 @@ describe("NodeCrypto", () => {
           Hex.encode(yield* kdf.derive(argon2id, password, { salt, length: 32 })),
           "16a1a498734609dd01456da406de9f3d9da93e6c86c300a12fc1465214ce4922"
         )
+        // From `argon2id` in @noble/hashes, with the pepper as `key`.
+        assert.strictEqual(
+          Hex.encode(yield* kdf.derive(argon2id, password, { salt, length: 32, pepper: encode("pepper") })),
+          "1dbcce0d6518a74566cb574b76a250428bdb691431c630de0791e47174a49e5d"
+        )
       } else {
         const error = yield* Effect.flip(kdf.derive(argon2id, password, { salt, length: 32 }))
         assert.strictEqual(error.reason._tag, "Unsupported")

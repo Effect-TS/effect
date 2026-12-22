@@ -218,6 +218,11 @@ export class Kdf extends Context.Service<Kdf, {
    *
    * `info` only applies to HKDF; passing it with PBKDF2 or Argon2id fails
    * with an `InvalidArgument` reason.
+   *
+   * `pepper` is Argon2id's optional secret input, mixed into the output and
+   * kept apart from stored hashes. Deriving the same bytes again needs the same
+   * pepper. It only applies to Argon2id; passing it with HKDF or PBKDF2 fails
+   * with an `InvalidArgument` reason. `Password` does not use a pepper.
    */
   readonly derive: (
     algorithm: Algorithm,
@@ -226,6 +231,7 @@ export class Kdf extends Context.Service<Kdf, {
       readonly salt: Uint8Array
       readonly length: number
       readonly info?: Uint8Array | undefined
+      readonly pepper?: Uint8Array | undefined
     }
   ) => Effect.Effect<Uint8Array, CryptoError.CryptoError>
 }>()("effect/crypto/Kdf") {}
@@ -246,6 +252,7 @@ const checkArguments = (
 ): Effect.Effect<never, CryptoError.CryptoError> | undefined => {
   if (algorithm._tag !== "Hkdf" && options.info !== undefined) return invalidArgument("info only applies to HKDF")
   if (algorithm._tag === "Argon2id") return undefined
+  if (options.pepper !== undefined) return invalidArgument("pepper only applies to Argon2id")
   if (algorithm.hash.name === "MD5") return invalidArgument(`${algorithm._tag} needs a SHA hash, not MD5`)
   if (algorithm._tag === "Hkdf") {
     const maxLength = 255 * algorithm.hash.outputLength

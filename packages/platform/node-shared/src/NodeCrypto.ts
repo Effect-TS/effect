@@ -150,6 +150,7 @@ const argon2id = (algorithm: Kdf.Argon2id, secret: Uint8Array, options: DeriveOp
       NodeCrypto.argon2("argon2id", {
         message: secret,
         nonce: options.salt,
+        secret: options.pepper,
         memory: algorithm.memory,
         passes: algorithm.passes,
         parallelism: algorithm.parallelism,
