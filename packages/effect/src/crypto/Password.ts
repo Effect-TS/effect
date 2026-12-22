@@ -162,7 +162,7 @@ const params = (algorithm: Algorithm): string =>
  *
  * ```ts import.meta.vitest
  * import { Effect, Layer } from "effect"
- * import { Digest, Kdf, Password, SecureRandom } from "effect/crypto"
+ * import { Digest, Kdf, Password } from "effect/crypto"
  *
  * const program = Effect.gen(function*() {
  *   const passwords = yield* Password.Password
@@ -171,7 +171,7 @@ const params = (algorithm: Algorithm): string =>
  * })
  *
  * const layer = Password.layer({ algorithm: Kdf.pbkdf2({ hash: Digest.sha256, iterations: 1_000 }) }).pipe(
- *   Layer.provide([Kdf.layerWebCrypto, SecureRandom.layerWebCrypto])
+ *   Layer.provide(Kdf.layerWebCrypto)
  * )
  * const valid = await Effect.runPromise(program.pipe(Effect.provide(layer)))
  * valid // => true
@@ -229,7 +229,7 @@ const toBytes = (password: string | Redacted.Redacted): Uint8Array =>
  */
 export const layer = (options: {
   readonly algorithm: Algorithm
-}): Layer.Layer<Password, never, Kdf.Kdf | SecureRandom.SecureRandom> =>
+}): Layer.Layer<Password, never, Kdf.Kdf> =>
   Layer.effect(
     Password,
     Effect.gen(function*() {
