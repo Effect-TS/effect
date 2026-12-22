@@ -2839,7 +2839,8 @@ Missing key
       yield* Effect.scoped(client.get("https://origin.test/a"))
       yield* Effect.scoped(client.get("https://origin.test/b"))
 
-      assert.strictEqual(signals[0].reason.name, "AbortError")
+      assert.strictEqual(signals[0].reason?.name, "AbortError")
+      assert.strictEqual(signals[1].reason?.name, "AbortError")
       assert.notInclude(signals[0].reason.stack ?? "", "HttpClient")
       assert.notStrictEqual(signals[1].reason, signals[0].reason)
     }))
