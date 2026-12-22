@@ -243,7 +243,7 @@ export const stream = <E, R>(
  * - Succeeds with `None` right away when the backend cannot expose trailers,
  *   such as fetch.
  * - Fails with a `DecodeError` when the body closes before its end, including
- *   when reading it is cancelled or the request's scope closes.
+ *   when its stream is cancelled or the request's scope closes.
  *
  * Trailers can be read any number of times. Interrupting a read does not affect
  * the body.

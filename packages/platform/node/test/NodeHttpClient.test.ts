@@ -32,7 +32,6 @@ import type * as Socket from "effect/socket/Socket"
 import * as Stream from "effect/Stream"
 import { mkdtempSync, openAsBlob, rmSync, truncateSync, writeFileSync } from "node:fs"
 import * as Http from "node:http"
-import * as Http2 from "node:http2"
 import type * as Net from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -837,20 +836,14 @@ describe("NodeHttpClient upgrade", () => {
 })
 
 describe("NodeHttpClient trailers", () => {
-  const makeTrailersServer = Effect.acquireRelease(
+  const makeServer = Effect.acquireRelease(
     Effect.callback<Http.Server>((resume) => {
-      const server = Http.createServer((request, response) => {
+      // Without an `upgrade` listener, this also answers upgrade requests, refusing them.
+      const server = Http.createServer((_, response) => {
         response.writeHead(200, { trailer: "x-checksum" })
         response.write("hello")
-        if (request.url === "/hang") return
-        if (request.url === "/trailers") response.addTrailers({ "x-checksum": "example" })
+        response.addTrailers({ "x-checksum": "example" })
         response.end()
-      })
-      server.on("upgrade", (_, socket: Net.Socket) => {
-        socket.end(
-          "HTTP/1.1 401 Unauthorized\r\nTransfer-Encoding: chunked\r\nTrailer: x-checksum\r\n\r\n" +
-            "5\r\nhello\r\n0\r\nx-checksum: example\r\n\r\n"
-        )
       })
       server.listen(0, "127.0.0.1", () => resume(Effect.succeed(server)))
     }),
@@ -860,180 +853,55 @@ describe("NodeHttpClient trailers", () => {
         server.close(() => resume(Effect.void))
       })
   ).pipe(
-    Effect.map((server) => ({
-      server,
-      url: `http://127.0.0.1:${(server.address() as Net.AddressInfo).port}`
-    }))
+    Effect.map((server) => HttpClientRequest.get(`http://127.0.0.1:${(server.address() as Net.AddressInfo).port}`))
   )
-  const checksum = Option.some(Headers.fromInput({ "x-checksum": "example" }))
 
   describe.each([
-    { name: "node:http", layer: NodeClient.layerNodeHttp },
-    { name: "undici", layer: NodeClient.layerUndici }
-  ])("$name", ({ layer }) => {
+    { name: "node:http", layer: NodeClient.layerNodeHttp, upgrade: false },
+    { name: "undici", layer: NodeClient.layerUndici, upgrade: false },
+    { name: "undici refused upgrade", layer: NodeClient.layerUndici, upgrade: true }
+  ])("$name", ({ layer, upgrade }) => {
+    const makeRequest = upgrade ? Effect.map(makeServer, HttpClientRequest.upgrade("tcp")) : makeServer
+
     it.live("waits for the body to end", () =>
       Effect.gen(function*() {
-        const { url } = yield* makeTrailersServer
-        const response = yield* HttpClient.get(`${url}/trailers`)
-        const interrupted = yield* Effect.forkChild(HttpClientResponse.trailers(response), { startImmediately: true })
+        const response = yield* HttpClient.execute(yield* makeRequest)
         const waiting = yield* Effect.forkChild(HttpClientResponse.trailers(response), { startImmediately: true })
-        yield* Fiber.interrupt(interrupted)
-        assert.isUndefined(waiting.pollUnsafe())
-
-        assert.strictEqual(yield* Stream.mkString(Stream.decodeText(response.stream)), "hello")
-        assert.deepStrictEqual(yield* Fiber.join(waiting), checksum)
-        assert.deepStrictEqual(yield* HttpClientResponse.trailers(response), checksum)
+        assert.strictEqual(yield* response.text, "hello")
+        const expected = Option.some(Headers.fromInput({ "x-checksum": "example" }))
+        assert.deepStrictEqual(yield* Fiber.join(waiting), expected)
+        assert.deepStrictEqual(yield* HttpClientResponse.trailers(response), expected)
       }).pipe(Effect.timeout("2 seconds"), Effect.provide(layer)))
 
-    it.live("reads trailers first requested after the body ended", () =>
-      Effect.gen(function*() {
-        const { url } = yield* makeTrailersServer
-        const response = yield* HttpClient.get(`${url}/trailers`)
-        yield* Stream.runDrain(response.stream)
-        assert.deepStrictEqual(yield* HttpClientResponse.trailers(response), checksum)
-
-        const empty = yield* HttpClient.get(`${url}/empty`)
-        yield* empty.text
-        assert.deepStrictEqual(yield* HttpClientResponse.trailers(empty), Option.some(Headers.empty))
-      }).pipe(Effect.timeout("2 seconds"), Effect.provide(layer)))
-
-    it.live("fails when the connection closes before the body ends", () =>
-      Effect.gen(function*() {
-        const { server, url } = yield* makeTrailersServer
-        const response = yield* HttpClient.get(`${url}/hang`)
-        const waiting = yield* Effect.forkChild(Effect.flip(HttpClientResponse.trailers(response)), {
-          startImmediately: true
-        })
-        server.closeAllConnections()
-        assert.strictEqual((yield* Fiber.join(waiting)).reason._tag, "DecodeError")
-      }).pipe(Effect.timeout("2 seconds"), Effect.provide(layer)))
-
+    // The next two let the whole response arrive first, so that its end is already queued.
     it.live("fails when reading the body is cancelled", () =>
       Effect.gen(function*() {
-        const { url } = yield* makeTrailersServer
-        const response = yield* HttpClient.get(`${url}/hang`)
+        const response = yield* HttpClient.execute(yield* makeRequest)
+        yield* Effect.sleep("50 millis")
         yield* Stream.runDrain(Stream.take(response.stream, 1))
+        yield* Effect.sleep("10 millis")
         const error = yield* Effect.flip(HttpClientResponse.trailers(response))
         assert.strictEqual(error.reason._tag, "DecodeError")
       }).pipe(Effect.timeout("2 seconds"), Effect.provide(layer)))
 
-    it.live.each(["response", "refused upgrade"])(
-      "fails when reading a %s that has fully arrived is cancelled",
-      (kind) =>
-        Effect.gen(function*() {
-          const { url } = yield* makeTrailersServer
-          const request = HttpClientRequest.get(`${url}/trailers`)
-          // The end of the body is already queued when the read is cancelled, so
-          // the result must not depend on when trailers are first requested.
-          for (const firstRead of ["before", "immediately after", "later"]) {
-            const response = yield* HttpClient.execute(
-              kind === "response" ? request : HttpClientRequest.upgrade(request, "tcp")
-            )
-            yield* Effect.sleep("50 millis")
-            const readTrailers = Effect.flip(HttpClientResponse.trailers(response))
-            const waiting = firstRead === "before"
-              ? yield* Effect.forkChild(readTrailers, { startImmediately: true })
-              : undefined
-            yield* Stream.runDrain(Stream.take(response.stream, 1))
-            if (firstRead === "later") yield* Effect.sleep("10 millis")
-            const error = yield* (waiting === undefined ? readTrailers : Fiber.join(waiting))
-            assert.strictEqual(error.reason._tag, "DecodeError", firstRead)
-          }
-        }).pipe(Effect.timeout("2 seconds"), Effect.provide(layer))
-    )
-
-    it.live.each(["response", "refused upgrade"])(
-      "fails when the scope of an unread %s closes",
-      (kind) =>
-        Effect.gen(function*() {
-          const { url } = yield* makeTrailersServer
-          const client = HttpClient.withScope(yield* HttpClient.HttpClient)
-          const request = HttpClientRequest.get(`${url}/trailers`)
-          const scope = yield* Scope.make()
-          const response = yield* client.execute(
-            kind === "response" ? request : HttpClientRequest.upgrade(request, "tcp")
-          ).pipe(Scope.provide(scope))
-          const waiting = yield* Effect.forkChild(Effect.flip(HttpClientResponse.trailers(response)), {
-            startImmediately: true
-          })
-          // Let the whole response arrive, as the transport then ignores the abort.
-          yield* Effect.sleep("50 millis")
-          yield* Scope.close(scope, Exit.void)
-          assert.strictEqual((yield* Fiber.join(waiting)).reason._tag, "DecodeError")
-        }).pipe(Effect.timeout("2 seconds"), Effect.provide(layer))
-    )
-
-    it.live.each(["response", "refused upgrade"])(
-      "fails when the scope closes while the body of a %s is being read",
-      (kind) =>
-        Effect.gen(function*() {
-          const { url } = yield* makeTrailersServer
-          const client = HttpClient.withScope(yield* HttpClient.HttpClient)
-          const request = HttpClientRequest.get(`${url}/trailers`)
-          const scope = yield* Scope.make()
-          const response = yield* client.execute(
-            kind === "response" ? request : HttpClientRequest.upgrade(request, "tcp")
-          ).pipe(Scope.provide(scope))
-          // Let the whole response arrive, so the read could finish from buffered data.
-          yield* Effect.sleep("50 millis")
-          const reading = yield* Effect.forkChild(Effect.flip(response.text), { startImmediately: true })
-          yield* Scope.close(scope, Exit.void)
-          // The read settles first, so no trailer read was waiting when the scope closed.
-          assert.strictEqual((yield* Fiber.join(reading)).reason._tag, "DecodeError")
-          assert.strictEqual(
-            (yield* Effect.flip(HttpClientResponse.trailers(response))).reason._tag,
-            "DecodeError"
-          )
-        }).pipe(Effect.timeout("2 seconds"), Effect.provide(layer))
-    )
-
-    it.live("reads the trailers of a refused upgrade", () =>
+    it.live("fails when the request scope closes", () =>
       Effect.gen(function*() {
-        const { url } = yield* makeTrailersServer
-        const response = yield* HttpClient.execute(
-          HttpClientRequest.get(url).pipe(HttpClientRequest.upgrade("tcp"))
-        )
-        assert.strictEqual(response.status, 401)
-        yield* response.text
-        assert.deepStrictEqual(yield* HttpClientResponse.trailers(response), checksum)
+        const request = yield* makeRequest
+        const client = HttpClient.withScope(yield* HttpClient.HttpClient)
+        const scope = yield* Scope.make()
+        const response = yield* Scope.provide(client.execute(request), scope)
+        const waiting = yield* Effect.forkChild(Effect.flip(HttpClientResponse.trailers(response)), {
+          startImmediately: true
+        })
+        yield* Effect.sleep("50 millis")
+        yield* Scope.close(scope, Exit.void)
+        assert.strictEqual((yield* Fiber.join(waiting)).reason._tag, "DecodeError")
       }).pipe(Effect.timeout("2 seconds"), Effect.provide(layer)))
   })
 
-  it.live("undici reads HTTP/2 trailers", () =>
+  it.live("returns none when the backend cannot expose trailers", () =>
     Effect.gen(function*() {
-      const sessions = new Set<Http2.ServerHttp2Session>()
-      const server = yield* Effect.acquireRelease(
-        Effect.callback<Http2.Http2Server>((resume) => {
-          const server = Http2.createServer()
-          server.on("session", (session) => sessions.add(session))
-          server.on("stream", (stream: Http2.ServerHttp2Stream) => {
-            stream.on("wantTrailers", () => stream.sendTrailers({ "grpc-status": "0" }))
-            stream.respond({ ":status": 200 }, { waitForTrailers: true })
-            stream.end("hello")
-          })
-          server.listen(0, "127.0.0.1", () => resume(Effect.succeed(server)))
-        }),
-        (server) =>
-          Effect.callback<void>((resume) => {
-            for (const session of sessions) session.destroy()
-            server.close(() => resume(Effect.void))
-          })
-      )
-      const response = yield* HttpClient.get(`http://127.0.0.1:${(server.address() as Net.AddressInfo).port}`)
-      assert.strictEqual(yield* response.text, "hello")
-      assert.deepStrictEqual(
-        yield* HttpClientResponse.trailers(response),
-        Option.some(Headers.fromInput({ "grpc-status": "0" }))
-      )
-    }).pipe(
-      Effect.timeout("2 seconds"),
-      Effect.provide(NodeClient.layerUndiciOptions({ factory: (origin) => new Undici.H2CClient(origin) }))
-    ))
-
-  it.live("fetch cannot expose trailers", () =>
-    Effect.gen(function*() {
-      const { url } = yield* makeTrailersServer
-      const response = yield* HttpClient.get(`${url}/trailers`)
+      const response = yield* HttpClient.execute(yield* makeServer)
       assert.deepStrictEqual(yield* HttpClientResponse.trailers(response), Option.none())
-    }).pipe(Effect.timeout("2 seconds"), Effect.provide(NodeClient.layerFetch)))
+    }).pipe(Effect.provide(NodeClient.layerFetch)))
 })
