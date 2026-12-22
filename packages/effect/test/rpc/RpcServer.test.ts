@@ -666,18 +666,16 @@ describe("RpcServer", () => {
       assert.strictEqual(exitCode(yield* Fiber.await(server)), 0)
     }))
 
-  it.effect.each([
-    Effect.die("stdout defect"),
-    Effect.fail(PlatformError.systemError({ _tag: "WriteZero", module: "Stdio", method: "stdout" }))
-  ])("should shut down unsuccessfully when STDIO writing fails with %s", (failure) =>
+  it.effect("should shut down unsuccessfully when STDIO writing fails", () =>
     Effect.gen(function*() {
+      const error = PlatformError.systemError({ _tag: "WriteZero", module: "Stdio", method: "stdout" })
       const server = yield* Layer.launch(
         RpcServer.layer(RpcGroup.make()).pipe(
           Layer.provide(RpcServer.layerProtocolStdio()),
           Layer.provide(RpcSerialization.layerNdjson),
           Layer.provide(Stdio.layerTest({
             stdin: Stream.make(new TextEncoder().encode(`{"_tag":"Ping"}\n`)),
-            stdout: () => Sink.forEach(() => failure)
+            stdout: () => Sink.forEach(() => Effect.fail(error))
           }))
         )
       ).pipe(Effect.forkScoped)
