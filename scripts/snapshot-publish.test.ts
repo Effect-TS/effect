@@ -26,6 +26,10 @@ interface MockServerOptions {
   readonly publishMode: "post-commit-500" | "pre-commit-500-invalidated" | "normal"
   readonly initialPackages?: ReadonlyArray<string>
   readonly initialCursors?: ReadonlyArray<string>
+  /** Answers every request to this endpoint with 403. */
+  readonly forbiddenEndpoint?: "/check" | "/publish"
+  /** Answers every preview lookup with 200 and these headers. */
+  readonly previewHeaders?: Record<string, string>
 }
 
 interface MockServer {
@@ -54,6 +58,15 @@ const startMockPkgPrNewServer = async (options: MockServerOptions): Promise<Mock
   const server = Http.createServer(async (req, res) => {
     const method = req.method ?? "GET"
     const urlPath = decodeURIComponent((req.url ?? "/").split("?")[0])
+
+    if (method === "POST" && urlPath === options.forbiddenEndpoint) {
+      // Drain the payload before responding so the client does not see EPIPE.
+      for await (const _chunk of req) {
+        // discard
+      }
+      sendJson(res, 403, { statusCode: 403, message: "Forbidden" })
+      return
+    }
 
     if (method === "POST" && urlPath === "/check") {
       let raw = ""
@@ -163,6 +176,12 @@ const startMockPkgPrNewServer = async (options: MockServerOptions): Promise<Mock
       return
     }
 
+    if (method === "HEAD" && options.previewHeaders !== undefined) {
+      res.writeHead(200, { ...options.previewHeaders, connection: "close" })
+      res.end()
+      return
+    }
+
     if (method === "GET" || method === "HEAD") {
       const prefix = "/Effect-TS/effect/"
       if (urlPath.startsWith(prefix)) {
@@ -267,7 +286,7 @@ const runCreateSnapshotStep = async (
         number: prNumber,
         pull_request: {
           number: prNumber,
-          head: { sha: headSha, ref: headBranch }
+          head: { sha: headSha, ref: headBranch, repo: { full_name: "Effect-TS/effect" } }
         }
       })
     )
@@ -331,24 +350,31 @@ describe("Snapshot workflow Create snapshot step", () => {
         [500, 404]
       )
       assert.strictEqual(result.exitCode, 0, result.output)
+      assert.notInclude(result.output, "Could not confirm")
     } finally {
       await server.close()
     }
   }, 15_000)
 
-  it("recovers on re-run when /publish returns 409 because all packages already exist for the commit", async () => {
-    const server = await startMockPkgPrNewServer({
-      publishMode: "normal",
-      initialPackages: publicPackages,
-      initialCursors: [String(prNumber), headBranch]
-    })
-    try {
-      const result = await runCreateSnapshotStep(server.url, 2)
-      assert.strictEqual(result.exitCode, 0, result.output)
-    } finally {
-      await server.close()
-    }
-  }, 15_000)
+  it(
+    "recovers on re-run when /publish returns 409 because all packages already exist, and warns about stale refs",
+    async () => {
+      const server = await startMockPkgPrNewServer({
+        publishMode: "normal",
+        initialPackages: publicPackages,
+        initialCursors: [String(prNumber)]
+      })
+      try {
+        const result = await runCreateSnapshotStep(server.url, 2)
+        assert.strictEqual(result.exitCode, 0, result.output)
+        assert.include(result.output, `Could not confirm that snapshots for "${headBranch}"`)
+        assert.notInclude(result.output, `Could not confirm that snapshots for "${prNumber}"`)
+      } finally {
+        await server.close()
+      }
+    },
+    15_000
+  )
 
   it("preserves failure when /publish fails without every package published", async () => {
     const missingServer = await startMockPkgPrNewServer({ publishMode: "pre-commit-500-invalidated" })
@@ -380,4 +406,34 @@ describe("Snapshot workflow Create snapshot step", () => {
       await partialServer.close()
     }
   }, 20_000)
+
+  it.each(
+    [
+      { name: "/check is forbidden", options: { forbiddenEndpoint: "/check" } },
+      { name: "/publish is forbidden", options: { forbiddenEndpoint: "/publish" } },
+      { name: "previews are not identified", options: { previewHeaders: { "content-type": "text/html" } } },
+      {
+        name: "previews belong to another commit",
+        options: {
+          previewHeaders: {
+            "x-commit-key": `Effect-TS:effect:${mergeSha}`,
+            "x-pkg-name-key": publicPackages[0].replace("/", ":")
+          }
+        }
+      }
+    ] as const
+  )("preserves failure on re-run when $name", async ({ options }) => {
+    const server = await startMockPkgPrNewServer({
+      publishMode: "normal",
+      initialPackages: publicPackages,
+      initialCursors: [String(prNumber), headBranch],
+      ...options
+    })
+    try {
+      const result = await runCreateSnapshotStep(server.url, 2)
+      assert.notStrictEqual(result.exitCode, 0, result.output)
+    } finally {
+      await server.close()
+    }
+  }, 15_000)
 })
