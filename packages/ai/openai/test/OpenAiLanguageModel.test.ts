@@ -2725,6 +2725,101 @@ describe("OpenAiLanguageModel", () => {
         )
       }))
 
+    it.effect("keeps stream open on malformed tool arguments when tool call validation is deferred", () =>
+      Effect.gen(function*() {
+        const malformedArgs = "{input: \"a\"}"
+        const streamEvents = [
+          {
+            type: "response.created",
+            sequence_number: 1,
+            response: makeDefaultResponse({ status: "in_progress" })
+          },
+          {
+            type: "response.output_item.added",
+            sequence_number: 2,
+            output_index: 0,
+            item: makeFunctionCall("TestTool", {}, {
+              id: "fc_1",
+              call_id: "call_1",
+              arguments: "",
+              status: "in_progress"
+            })
+          },
+          {
+            type: "response.function_call_arguments.delta",
+            sequence_number: 3,
+            item_id: "fc_1",
+            output_index: 0,
+            delta: malformedArgs
+          },
+          {
+            type: "response.function_call_arguments.done",
+            sequence_number: 4,
+            item_id: "fc_1",
+            output_index: 0,
+            arguments: malformedArgs
+          },
+          {
+            type: "response.output_item.done",
+            sequence_number: 5,
+            output_index: 0,
+            item: makeFunctionCall("TestTool", {}, { id: "fc_1", call_id: "call_1", arguments: malformedArgs })
+          },
+          {
+            type: "response.output_item.added",
+            sequence_number: 6,
+            output_index: 1,
+            item: makeFunctionCall("TestTool", {}, {
+              id: "fc_2",
+              call_id: "call_2",
+              arguments: "",
+              status: "in_progress"
+            })
+          },
+          {
+            type: "response.output_item.done",
+            sequence_number: 7,
+            output_index: 1,
+            item: makeFunctionCall("TestTool", { input: "b" }, { id: "fc_2", call_id: "call_2" })
+          },
+          {
+            type: "response.completed",
+            sequence_number: 8,
+            response: makeDefaultResponse({
+              usage: makeUsage({ input_tokens: 10, output_tokens: 5, total_tokens: 15 })
+            })
+          }
+        ] as unknown as ReadonlyArray<typeof Generated.ResponseStreamEvent.Type>
+
+        const parts = yield* LanguageModel.streamText({
+          prompt: "Use the tools",
+          toolkit: TestToolkit,
+          disableToolCallResolution: true,
+          toolCallValidation: "deferred"
+        }).pipe(
+          Stream.runCollect,
+          Effect.provide(OpenAiLanguageModel.model("gpt-4o-mini")),
+          Effect.provide(makeStreamTestLayer(streamEvents)),
+          Effect.provide(TestToolkitLayer)
+        )
+
+        deepStrictEqual(
+          parts.filter((part) => part.type === "tool-call").map(({ id, name, params }) => ({ id, name, params })),
+          [
+            { id: "call_1", name: "TestTool", params: malformedArgs },
+            { id: "call_2", name: "TestTool", params: { input: "b" } }
+          ]
+        )
+
+        const finish = parts.find((part) => part.type === "finish")
+        assert.isDefined(finish)
+        if (finish?.type === "finish") {
+          strictEqual(finish.reason, "tool-calls")
+          strictEqual(finish.usage.inputTokens.total, 10)
+          strictEqual(finish.usage.outputTokens.total, 5)
+        }
+      }))
+
     it.effect("waits for the stable streamed web search action before emitting the tool call", () =>
       Effect.gen(function*() {
         const toolkit = Toolkit.make(OpenAiTool.WebSearch({}))
