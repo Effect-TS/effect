@@ -285,7 +285,7 @@ HttpApiEndpoint.patch("updateUser", "/user/:id", {
     // text/plain response with a custom status code.
     Schema.String
       .pipe(
-        HttpApiSchema.status(206),
+        HttpApiSchema.status("PartialContent"),
         HttpApiSchema.asText()
       )
   ],
@@ -298,14 +298,14 @@ HttpApiEndpoint.patch("updateUser", "/user/:id", {
     // text/plain error with a custom status code.
     Schema.String
       .pipe(
-        HttpApiSchema.status(404),
+        HttpApiSchema.status("NotFound"),
         HttpApiSchema.asText()
       ),
 
     // Any schema that encodes to `Schema.Void` is treated as "no content".
     // Here it uses a custom status code.
     Schema.Void
-      .pipe(HttpApiSchema.status(401))
+      .pipe(HttpApiSchema.status("Unauthorized"))
   ]
 })
 ```
@@ -1256,7 +1256,7 @@ class Auth extends HttpApiMiddleware.Service<Auth, {
   provides: CurrentUser
 }>()("Auth", {
   error: Schema.String.annotate({
-    httpApiStatus: 401,
+    httpApiStatus: "Unauthorized",
     description: "Auth error"
   }),
   security: { session: sessionCookie }
@@ -1822,7 +1822,7 @@ printf 'abc' | curl -X POST 'http://localhost:3000/stream' --data-binary @- -H "
 
 ## Status Codes
 
-Success responses default to `200 OK`. To use a different status code, annotate the success schema with `HttpApiSchema.status(code)` or set the `httpApiStatus` annotation.
+Success responses default to `200 OK`. To use a different status code, annotate the success schema with `HttpApiSchema.status` or set the `httpApiStatus` annotation. Both accept a status name such as `"Created"` or a numeric code such as `201`.
 
 **Example** (Defining a GET Endpoint with a custom status code)
 
@@ -1844,7 +1844,7 @@ const Api = HttpApi.make("MyApi")
       .add(
         HttpApiEndpoint.get("getUsers", "/users", {
           success: Schema.Array(User)
-            .pipe(HttpApiSchema.status(206))
+            .pipe(HttpApiSchema.status("PartialContent"))
         })
       )
   )
@@ -2007,7 +2007,7 @@ users.headers // => { "x-total-count": 1 }
 Things to know:
 
 - Header values are converted to strings at the HTTP boundary, the same way as request headers, params, and query. `Schema.Int` goes out as `"1"` and decodes back to `1` on the client. `undefined` values are omitted from the response.
-- Status and encoding annotations resolve from the wrapper first, then fall through to the inner schema, so `HttpApiSchema.WithHeaders(User.pipe(HttpApiSchema.status(201)), ...)` responds with `201`.
+- Status and encoding annotations resolve from the wrapper first, then fall through to the inner schema, so `HttpApiSchema.WithHeaders(User.pipe(HttpApiSchema.status("Created")), ...)` responds with `201`.
 - Declared headers are applied after the body is encoded and override headers set by the encoding on collision, including `content-type`.
 - Stream success schemas (`HttpApiSchema.StreamSse`, `HttpApiSchema.StreamUint8Array`) can be wrapped too. Headers are encoded before the response starts streaming, and the client resolves to a value whose `body` is the stream.
 - `WithHeaders` is also allowed on error schemas, in which case the handler fails with the wrapped value. For errors, `encodeToWithHeaders` (below) is usually more convenient because handlers can fail with the domain error directly.
@@ -2545,7 +2545,7 @@ const Api = HttpApi.make("myApi").add(
 
 Things to know:
 
-- Set a custom status or content type with `HttpApiSchema.status(code)` and the `contentType` option, for example `HttpApiSchema.status(206)(HttpApiSchema.StreamUint8Array({ contentType: "application/custom-bytes" }))`.
+- Set a custom status or content type with `HttpApiSchema.status(code)` and the `contentType` option, for example `HttpApiSchema.status("PartialContent")(HttpApiSchema.StreamUint8Array({ contentType: "application/custom-bytes" }))`.
 - `StreamUint8Array` and `StreamNdjson` also take a list of content types for a stream that is sent under more than one, like Docker's `application/vnd.docker.raw-stream` and `application/vnd.docker.multiplexed-stream` logs. The server sends the first entry by default. To send another, wrap the stream in `HttpApiSchema.WithHeaders` with a `"content-type": Schema.Literals([...])` header and return it from the handler. OpenAPI lists the stream under every entry, and the derived client decodes any of them. An empty list, or two entries that match after normalization, throws.
 - Wrap a stream schema with `HttpApiSchema.WithHeaders` to declare typed response headers (see [Setting Response Headers](#setting-response-headers)). The handler returns `HttpApiSchema.withHeaders({ body, headers })` with the stream as `body`, and the client resolves to the same shape.
 - An endpoint may declare at most one streaming success schema, `HEAD` endpoints cannot declare one, and streaming schemas are not supported in error responses.
@@ -2582,7 +2582,7 @@ The handler receives an `upgrade` function that returns the connection, and retu
 import { Effect, Schema } from "effect"
 import { HttpApi, HttpApiBuilder, HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api"
 
-class NotFound extends Schema.TaggedError<NotFound>()("NotFound", {}, { httpApiStatus: 404 }) {}
+class NotFound extends Schema.TaggedError<NotFound>()("NotFound", {}, { httpApiStatus: "NotFound" }) {}
 
 const Api = HttpApi.make("myApi").add(
   HttpApiGroup.make("containers").add(
@@ -2718,11 +2718,11 @@ const User = Schema.Struct({
 const UserNotFound = Schema.Struct({
   _tag: Schema.tag("UserNotFound"),
   message: Schema.String
-}).pipe(HttpApiSchema.status(404))
+}).pipe(HttpApiSchema.status("NotFound"))
 
 const Unauthorized = Schema.Struct({
   _tag: Schema.tag("Unauthorized")
-}).pipe(HttpApiSchema.status(401))
+}).pipe(HttpApiSchema.status("Unauthorized"))
 
 const Api = HttpApi.make("MyApi")
   .add(
@@ -2962,7 +2962,7 @@ class ValidationError extends Schema.TaggedError<ValidationError>()(
 class SchemaErrorHandler extends HttpApiMiddleware.Service<SchemaErrorHandler>()(
   "api/SchemaErrorHandler",
   {
-    error: ValidationError.pipe(HttpApiSchema.status(422))
+    error: ValidationError.pipe(HttpApiSchema.status("UnprocessableEntity"))
   }
 ) {}
 
@@ -3047,7 +3047,7 @@ class Logger extends HttpApiMiddleware.Service<Logger>()("Http/Logger", {
   // default is 500 Internal Server Error with JSON encoding
   error: Schema.String
     .pipe(
-      HttpApiSchema.status(405), // override default status code
+      HttpApiSchema.status("MethodNotAllowed"), // override default status code
       HttpApiSchema.asText() // override default encoding
     )
 }) {}
@@ -3194,7 +3194,7 @@ class Unauthorized extends Schema.TaggedError<Unauthorized>()(
   "Unauthorized",
   {},
   // Specify the HTTP status code for unauthorized errors
-  { httpApiStatus: 401 }
+  { httpApiStatus: "Unauthorized" }
 ) {}
 
 // Define a Context.Tag for the authenticated user
@@ -3253,7 +3253,7 @@ class Unauthorized extends Schema.TaggedError<Unauthorized>()(
   "Unauthorized",
   {},
   // Specify the HTTP status code for unauthorized errors
-  { httpApiStatus: 401 }
+  { httpApiStatus: "Unauthorized" }
 ) {}
 
 class CurrentUser extends Context.Service<CurrentUser, User>()("CurrentUser") {}
@@ -3309,7 +3309,7 @@ class Unauthorized extends Schema.TaggedError<Unauthorized>()(
   "Unauthorized",
   {},
   // Specify the HTTP status code for unauthorized errors
-  { httpApiStatus: 401 }
+  { httpApiStatus: "Unauthorized" }
 ) {}
 
 class CurrentUser extends Context.Service<CurrentUser, User>()("CurrentUser") {}

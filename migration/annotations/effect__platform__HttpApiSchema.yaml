@@ -63,7 +63,7 @@
   note: "Param identity moved out of schema metadata; read endpoint.path and endpoint.params."
 "@effect/platform/HttpApiSchema#getStatus":
   replacement: "effect/SchemaAST#resolveAt"
-  note: "Resolve the httpApiStatus annotation directly, or prefer getStatusSuccess and getStatusError for response logic."
+  note: "Resolve the httpApiStatus annotation directly; it holds a numeric code or a status name, which HttpStatus.fromLiteral converts to a code."
 "@effect/platform/HttpApiSchema#getStatusError":
   replacement: "effect/http-api/HttpApiSchema#getStatusError"
   note: "The helper remains but accepts an AST and defaults to 500."
