@@ -33,6 +33,8 @@ import type { Concurrency } from "../Types.ts"
 import * as Version from "../Version.ts"
 import { IsPartialSuccessLog } from "./internal/otlpPartialSuccess.ts"
 
+const maxAcknowledgementSize = 64 * 1024
+
 // A missing or invalid Retry-After falls back to a fixed delay.
 const retryAfterDelay = (value: string | undefined): Effect.Effect<Duration.Duration> => {
   const retryAfter = value === undefined ? undefined : Headers.parseRetryAfter(value)
@@ -322,17 +324,30 @@ export const make: (
   const armed = yield* Latch.make(exportsEmpty)
   const wake = yield* Latch.make()
 
-  // Reads the whole body even without a decoder, to release the connection. The
-  // batch was already delivered, so nothing here may fail the export.
+  // Reads the body even without a decoder, to release the connection. Ending the
+  // stream early at the size limit cancels it. The batch was already delivered,
+  // so nothing here may fail the export.
   const acknowledge = (response: HttpClientResponse): Effect.Effect<void> =>
-    Stream.limitBytes(response.stream, "64 KiB", () => Stream.die("Oversized acknowledgement")).pipe(
-      Stream.mkUint8Array,
-      Effect.flatMap((body) => {
-        const ack = options.partialSuccess?.(body)
-        return ack && (ack.rejected > 0 || ack.message !== "")
-          ? Effect.logWarning("OTLP partial success", { rejected: ack.rejected, message: ack.message })
-          : Effect.void
-      }),
+    Effect.suspend(() => {
+      let body = new Uint8Array(0)
+      return Effect.andThen(
+        Stream.runForEach(response.stream, (chunk) => {
+          const size = body.length + chunk.length
+          if (size > maxAcknowledgementSize) return Effect.die("Oversized acknowledgement")
+          const next = new Uint8Array(size)
+          next.set(body)
+          next.set(chunk, body.length)
+          body = next
+          return Effect.void
+        }),
+        Effect.suspend(() => {
+          const ack = options.partialSuccess?.(body)
+          return ack && (ack.rejected > 0 || ack.message !== "")
+            ? Effect.logWarning("OTLP partial success", { rejected: ack.rejected, message: ack.message })
+            : Effect.void
+        })
+      )
+    }).pipe(
       Effect.provideService(IsPartialSuccessLog, true),
       Effect.ignoreCause
     )
