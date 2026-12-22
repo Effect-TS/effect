@@ -8280,6 +8280,17 @@ Expected a value between -2147483648 and 2147483647`
         strictEqual(B.aStatic, "value")
       })
     })
+
+    it("only enumerates own fields in for...in", () => {
+      class A extends Schema.Class<A>("A")({ a: Schema.String }) {}
+      const instance = new A({ a: "x" })
+      const keys: Array<string> = []
+      for (const key in instance) {
+        keys.push(key)
+      }
+      assert.deepStrictEqual(keys, ["a"])
+      assert.strictEqual(String(instance), `A({"a":"x"})`)
+    })
   })
 
   describe("TaggedClass", () => {
@@ -8387,6 +8398,16 @@ Expected a value between -2147483648 and 2147483647`
           parseOptions: { onExcessProperty: "error" }
         })
       )
+    })
+
+    it("only enumerates own fields in for...in", () => {
+      class A extends Schema.TaggedClass<A>()("A", { a: Schema.String }) {}
+      const instance = new A({ a: "x" })
+      const keys: Array<string> = []
+      for (const key in instance) {
+        keys.push(key)
+      }
+      assert.deepStrictEqual(keys, ["_tag", "a"])
     })
   })
 
@@ -8556,6 +8577,17 @@ Expected a value between -2147483648 and 2147483647`
       }) {}
       const err = new E({ message: "my message" })
       strictEqual(String(err), `E: my message`)
+    })
+
+    it("does not expose inherited name to for...in enumeration", () => {
+      class E extends Schema.Error<E>("E")({ a: Schema.String }) {}
+      const err = new E({ a: "x" })
+      const keys: Array<string> = []
+      for (const key in err) {
+        keys.push(key)
+      }
+      assert.strictEqual(err.name, "E")
+      assert.isFalse(keys.includes("name"))
     })
   })
 
