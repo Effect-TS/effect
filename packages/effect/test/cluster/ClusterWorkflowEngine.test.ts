@@ -3261,8 +3261,15 @@ describe.concurrent("ClusterWorkflowEngine", () => {
       }))
   }
 
-  for (const replaying of [false, true]) {
-    it.effect(`a remote execute dies when retention deletes its ${replaying ? "replaying" : "first"} run between reply polls`, () =>
+  for (
+    const { name, replaying, retention, work } of [
+      { name: "first run", replaying: false, retention: 5000, work: 4000 },
+      { name: "replaying run", replaying: true, retention: 5000, work: 4000 },
+      // Deleted before the caller first checks that its run is still stored.
+      { name: "short run", replaying: false, retention: 250, work: 100 }
+    ]
+  ) {
+    it.effect(`a remote execute dies when retention deletes its ${name} between reply polls`, () =>
       Effect.gen(function*() {
         const gate = DurableDeferred.make("Gate")
         const workflow = Workflow.make("RetentionRemoteCaller", {
@@ -3274,10 +3281,10 @@ describe.concurrent("ClusterWorkflowEngine", () => {
         const owner = Layer.mergeAll(
           workflow.toLayer(Effect.fnUntraced(function*() {
             if (replaying) yield* DurableDeferred.await(gate)
-            yield* Effect.sleep("4 seconds")
+            yield* Effect.sleep(work)
             runs++
           })),
-          ClusterWorkflowEngine.retention({ workflow, retention: "5 seconds", interval: "1 second" })
+          ClusterWorkflowEngine.retention({ workflow, retention, interval: 100 })
         ).pipe(Layer.provideMerge(makeTestWorkflowEngine()))
         // Shares the owner's storage, but has no shards and polls for replies.
         const remote = ClusterWorkflowEngine.layer.pipe(
@@ -3295,20 +3302,27 @@ describe.concurrent("ClusterWorkflowEngine", () => {
           yield* TestClock.adjust(1)
           const executionId = yield* workflow.execute({}, { discard: true })
           if (replaying) yield* pollUntil(workflow, executionId, "Suspended")
-          const caller = yield* workflow.execute({}).pipe(
+          // Reuse the id: hashing it again is not driven by the test clock.
+          const caller = yield* WorkflowEngine.use((engine) =>
+            engine.execute(workflow, {
+              executionId,
+              payload: {},
+              suspendedRetrySchedule: workflow.suspendedRetrySchedule
+            })
+          ).pipe(
             Effect.provide(Layer.fresh(remote)),
             Effect.exit,
             Effect.forkChild
           )
-          yield* TestClock.adjust("1 second")
           if (replaying) {
             // The caller retries at 2 seconds, while the replay is still running.
+            yield* TestClock.adjust("1 second")
             yield* DurableDeferred.succeed(gate, {
               token: DurableDeferred.tokenFromExecutionId(gate, { workflow, executionId }),
               value: undefined
             })
           }
-          yield* TestClock.adjust("6 seconds")
+          yield* TestClock.adjust(work + 100)
           assert.strictEqual(Option.getOrUndefined(yield* workflow.poll(executionId))?._tag, "Complete")
           assert.isUndefined(caller.pollUnsafe())
 

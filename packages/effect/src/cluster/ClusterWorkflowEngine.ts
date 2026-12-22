@@ -45,6 +45,7 @@ import * as EntityType from "./EntityType.ts"
 import * as Envelope from "./Envelope.ts"
 import * as ClusterAbandon from "./internal/clusterAbandon.ts"
 import { CurrentActivationScope, CurrentRetirementLatch } from "./internal/entityActivation.ts"
+import { RequestPersisted } from "./internal/requestPersisted.ts"
 import * as Message from "./Message.ts"
 import { MessageStorage } from "./MessageStorage.ts"
 import type { WithExitEncoded } from "./Reply.ts"
@@ -941,18 +942,23 @@ export const make = Effect.gen(function*() {
       )
       let runId: Snowflake.Snowflake | undefined
       // A caller on another runner polls storage for the reply, which never
-      // arrives if retention deletes the run between two polls.
+      // arrives if retention deletes the run between two polls. The run's id is
+      // captured when it is stored, as it may be deleted before the first check.
       const failWhenDeleted = Effect.gen(function*() {
         let delay = 1000
         while (true) {
           yield* Effect.sleep(delay)
-          const stored = yield* retryPersistence(storedRunId)
-          runId ??= stored
-          if (stored !== runId) return yield* deleted
+          if (runId === undefined) continue
+          if ((yield* retryPersistence(storedRunId)) !== runId) return yield* deleted
           delay = Math.min(delay * 2, 30_000)
         }
       })
-      const sendAndWait = Effect.raceFirst(send, failWhenDeleted)
+      const sendAndWait = Effect.raceFirst(
+        Effect.provideService(send, RequestPersisted, (requestId) => {
+          runId ??= requestId
+        }),
+        failWhenDeleted
+      )
       return Effect.gen(function*() {
         if (runId === undefined) {
           const result = yield* sendAndWait

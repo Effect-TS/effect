@@ -33,6 +33,7 @@ import type { MalformedMessage, PersistenceError } from "./ClusterError.ts"
 import { AlreadyProcessingMessage, EntityNotAssignedToRunner, MailboxFull, RunnerUnavailable } from "./ClusterError.ts"
 import { Persisted } from "./ClusterSchema.ts"
 import * as Envelope from "./Envelope.ts"
+import { RequestPersisted } from "./internal/requestPersisted.ts"
 import { TransactionNotifications } from "./internal/transactionNotifications.ts"
 import * as Message from "./Message.ts"
 import * as MessageStorage from "./MessageStorage.ts"
@@ -229,11 +230,16 @@ export const make: (
     // received reply.
     //
     // Otherwise, we notify the remote entity and then reply from storage.
+    const onPersisted = Context.get(message.context, RequestPersisted)
     return Effect.flatMap(
       Effect.catchTag(storage.saveRequest(message), "MalformedMessage", Effect.die),
       MessageStorage.SaveResult.$match({
-        Success: () => afterPersist(message, false),
+        Success: () => {
+          onPersisted?.(message.envelope.requestId)
+          return afterPersist(message, false)
+        },
         Duplicate: ({ lastReceivedReply, originalId }) => {
+          onPersisted?.(originalId)
           // If the last received reply is an exit, we can just return it
           // as the response.
           if (Option.isSome(lastReceivedReply) && lastReceivedReply.value._tag === "WithExit") {
