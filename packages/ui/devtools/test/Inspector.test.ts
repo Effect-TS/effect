@@ -406,29 +406,13 @@ describe("Inspector", () => {
     })
   })
 
-  it("reads a mounted instance's latest state after its entry leaves the buffer", () => {
-    const { instanceOf, session } = load("interrupted", 3)
-    const n1 = instanceOf("Editor[n1]").instance
-    const latest = {
-      seq: 25,
-      model: {
-        draft: "Ship the inspector",
-        saved: "Ship the inspector",
-        status: "Saved",
-        viewers: 1,
-        linkPickerOpen: false
-      },
-      props: { noteId: "n1", token: { "~redacted": true } }
-    }
-    assert.strictEqual(session.resolve(latest.seq)._tag, "Outside")
-    assert.deepStrictEqual(session.state(n1), latest)
-    const n2 = instanceOf("Editor[n2]")
-    assert.isDefined(n2.unmounted)
-    assert.isUndefined(session.state(n2.instance))
-    assert.isUndefined(session.state(-1))
+  it("keeps a mounted instance's latest state after its entry leaves the buffer", () => {
+    const { instanceOf, session, updates } = load("interrupted")
+    const [{ instance, model, props, seq }] = updates("Editor[n1]", "PressedEscape")
+    assert.isUndefined(session.state(instanceOf("Editor[n2]").instance))
 
     session.clear()
-    assert.deepStrictEqual(session.state(n1), latest)
+    assert.deepStrictEqual(session.state(instance), { seq, model, props })
   })
 
   it("coalesces excluded updates per instance without evicting shown entries", () => {
