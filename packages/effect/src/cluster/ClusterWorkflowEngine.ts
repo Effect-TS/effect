@@ -45,7 +45,6 @@ import * as EntityType from "./EntityType.ts"
 import * as Envelope from "./Envelope.ts"
 import * as ClusterAbandon from "./internal/clusterAbandon.ts"
 import { CurrentActivationScope, CurrentRetirementLatch } from "./internal/entityActivation.ts"
-import { StoredRequest } from "./internal/storedRequest.ts"
 import * as Message from "./Message.ts"
 import { MessageStorage } from "./MessageStorage.ts"
 import type { WithExitEncoded } from "./Reply.ts"
@@ -251,18 +250,6 @@ export const make = Effect.gen(function*() {
   const runReply = (workflow: Workflow.Any, executionId: string) =>
     requestReply({ workflow, entityType: `Workflow/${workflow._tag}`, executionId, tag: "run", id: "" })
 
-  const decodeRunReply = Effect.fnUntraced(function*(
-    workflow: Workflow.Any,
-    reply: WithExitEncoded<Workflow.ResultEncoded<any, any>>
-  ) {
-    const exitSchema = Schema.toCodecJson(Rpc.exitSchema(ensureEntity(workflow).protocol.requests.get("run")!))
-    const exit = yield* (Schema.decodeUnknownEffect(exitSchema)(reply.exit) as Effect.Effect<
-      Exit.Exit<any, any>,
-      Schema.SchemaError
-    >)
-    return yield* exit
-  })
-
   const resetActivityAttempt = Effect.fnUntraced(
     function*(options: {
       readonly workflow: Workflow.Any
@@ -298,16 +285,8 @@ export const make = Effect.gen(function*() {
     yield* storage.clearAddress(entityAddressFor({ ...options, entityType: ClockEntity.type }))
   })
 
-  const resume = Effect.fnUntraced(function*(
-    workflow: Workflow.Any,
-    executionId: string,
-    mode: WakeMode,
-    pending?: ActivationState
-  ) {
+  const resume = Effect.fnUntraced(function*(workflow: Workflow.Any, executionId: string, mode: WakeMode) {
     const maybeReply = yield* runReply(workflow, executionId)
-    // Before an activation's first run, a stored reply is older than every
-    // result it has cached, so the cache belongs to that run.
-    if (pending && Option.isSome(maybeReply)) pending.runId ??= Snowflake.Snowflake(maybeReply.value.requestId)
 
     const maybeSuspended = Option.filter(maybeReply, isSuspendedReply)
 
@@ -469,13 +448,7 @@ export const make = Effect.gen(function*() {
       })
     ).pipe(Effect.forkScoped({ startImmediately: true }))
     const reply = yield* replyForRequestId(request.requestId)
-    if (Option.isSome(reply)) {
-      if (isSettled(reply.value)) return true
-    } else {
-      // Retention deleted the run, so no reply will arrive.
-      const stored = yield* storage.requestIdForPrimaryKey({ address: request.address, tag: "run", id: "" })
-      if (Option.isNone(stored) || stored.value !== request.requestId) return true
-    }
+    if (Option.isSome(reply) && isSettled(reply.value)) return true
     yield* Fiber.join(waiter)
     return false
   }, Effect.scoped)
@@ -545,31 +518,6 @@ export const make = Effect.gen(function*() {
     retryPersistenceBounded
   )
 
-  const storedDeferred = Effect.fnUntraced(function*(workflow: Workflow.Any, executionId: string, name: string) {
-    const requestId = yield* requestIdFor({
-      workflow,
-      entityType: `Workflow/${workflow._tag}`,
-      executionId,
-      tag: "deferred",
-      id: name
-    })
-    if (Option.isNone(requestId)) {
-      return Option.none<Exit.Exit<unknown, unknown>>()
-    }
-    const reply = yield* replyForRequestId(requestId.value)
-    if (Option.isSome(reply)) {
-      return Option.some(deferredReplyExit(reply.value))
-    }
-    // The first completion saved under the deferred name wins, so a
-    // request the owner has not processed yet already holds the result.
-    const [request] = yield* storage.unprocessedMessagesById([requestId.value])
-    if (request?.envelope._tag === "Request") {
-      return Option.some(decodeDeferredPayload(request.envelope.payload).exit)
-    }
-    // It was processed after the first read, so its reply is stored now.
-    return Option.map(yield* replyForRequestId(requestId.value), deferredReplyExit)
-  })
-
   const engine = WorkflowEngine.makeUnsafe({
     register: (workflow, execute) =>
       Effect.suspend(() => {
@@ -613,8 +561,7 @@ export const make = Effect.gen(function*() {
                 scope: Scope.makeUnsafe(),
                 retired,
                 idle: Latch.makeUnsafe(true),
-                executing: 0,
-                runId: undefined
+                executing: 0
               }
               yield* Scope.addFinalizer(activation, closeRuns(pending, true))
               pendingByActivation.set(activation, pending)
@@ -641,12 +588,12 @@ export const make = Effect.gen(function*() {
             const resumeCurrentRun = (mode: WakeMode) =>
               ensureSuccess(
                 mode === "explicit"
-                  ? Effect.andThen(waitForCurrentRunReply, resume(workflow, executionId, mode, pending))
+                  ? Effect.andThen(waitForCurrentRunReply, resume(workflow, executionId, mode))
                   : resumeGate.withPermitsIfAvailable(1)(waitForCurrentRunReply).pipe(
                     // Release the gate before reset can start another run, so later
                     // completions can wake that replay.
                     Effect.flatMap((waited) =>
-                      Option.isSome(waited) ? resume(workflow, executionId, mode, pending) : Effect.void
+                      Option.isSome(waited) ? resume(workflow, executionId, mode) : Effect.void
                     )
                   )
               )
@@ -662,17 +609,8 @@ export const make = Effect.gen(function*() {
                 Effect.as(reply)
               )
             }
-            // The cache may hold signals of an execution that retention has since
-            // deleted. Awaits read any other missing result from storage.
-            const reloadResults = Effect.gen(function*() {
-              pending.results.clear()
-              const interrupt = yield* retryPersistence(storedDeferred(workflow, executionId, InterruptSignal.name))
-              if (Option.isSome(interrupt)) pending.results.set(InterruptSignal.name, interrupt.value)
-            })
             return {
               run: (request: Entity.Request<any>) => {
-                const reload = pending.runId !== request.requestId && pending.results.size > 0
-                pending.runId = request.requestId
                 // A superseded instance retained by a finalizer no longer needs its wait sets.
                 currentRun?.instance.awaitedDeferreds.clear()
                 currentRun?.instance.completedDeferreds.clear()
@@ -682,7 +620,7 @@ export const make = Effect.gen(function*() {
                 const current = { request, instance, activityAwaits: new Map<string, number>(), completing: false }
                 currentRun = current
                 const parent = payloadParent(request)
-                const run = execute(workflow.payloadSchema.make(request.payload) as object, executionId).pipe(
+                return execute(workflow.payloadSchema.make(request.payload) as object, executionId).pipe(
                   Effect.onExit((exit) => {
                     const suspendOnFailure = Context.get(workflow.annotations, Workflow.SuspendOnFailure)
                     // An annotated cluster abandonment means this owner can no
@@ -760,7 +698,6 @@ export const make = Effect.gen(function*() {
                   // Request middleware and local callers may carry another entity's context.
                   Effect.provideService(CurrentActivationScope, activation)
                 ) as any
-                return reload ? Effect.andThen(reloadResults, run) : run
               },
 
               activity(request: Entity.Request<any>) {
@@ -832,7 +769,7 @@ export const make = Effect.gen(function*() {
                       ? resumeCurrentRun(mode)
                       : currentRun.instance.completedDeferreds.has(payload.name)
                       ? Effect.void
-                      : ensureSuccess(resume(workflow, executionId, mode, pending))
+                      : ensureSuccess(resume(workflow, executionId, mode))
                     : deferredState.deferredDone(executionId, payload.name).pipe(
                       Effect.andThen(resumeCurrentRun(mode))
                     )
@@ -885,7 +822,7 @@ export const make = Effect.gen(function*() {
 
     execute: (workflow, { detached, discard, executionId, parent, payload }) => {
       ensureEntity(workflow)
-      const send = RcMap.get(clients, workflow._tag).pipe(
+      return RcMap.get(clients, workflow._tag).pipe(
         Effect.flatMap((make) => {
           const client = make(executionId)
           // The shard group lets a runner without the parent's workflow address its wake.
@@ -928,36 +865,18 @@ export const make = Effect.gen(function*() {
         parent ? retryPersistence : Effect.orDie,
         Effect.scoped
       )
-      if (parent || discard) return send
-      // Every attempt waits for the run stored by the first one. Retention may
-      // delete that run, and its idempotency key may then start another
-      // execution, whose result does not belong to this caller.
-      const stored: { requestId: Snowflake.Snowflake | undefined } = { requestId: undefined }
-      const storedRunId = Effect.map(
-        requestIdFor({ workflow, entityType: `Workflow/${workflow._tag}`, executionId, tag: "run", id: "" }),
-        Option.getOrUndefined
-      )
-      // The reply never arrives if retention deletes the run before it is read.
-      const failWhenDeleted = Effect.gen(function*() {
-        let delay = 1000
-        while (true) {
-          yield* Effect.sleep(delay)
-          if (stored.requestId === undefined) continue
-          if ((yield* retryPersistence(storedRunId)) !== stored.requestId) {
-            return yield* Effect.die(
-              `${workflow._tag}.execute: execution "${executionId}" was deleted before its result was read`
-            )
-          }
-          delay = Math.min(delay * 2, 30_000)
-        }
-      })
-      return Effect.raceFirst(Effect.provideService(send, StoredRequest, stored), failWhenDeleted)
     },
 
     poll: Effect.fnUntraced(function*(workflow, executionId) {
+      const entity = ensureEntity(workflow)
+      const exitSchema = Schema.toCodecJson(Rpc.exitSchema(entity.protocol.requests.get("run")!))
       const reply = yield* runReply(workflow, executionId)
       if (Option.isNone(reply)) return Option.none()
-      return Option.some(yield* decodeRunReply(workflow, reply.value))
+      const exit = yield* (Schema.decodeUnknownEffect(exitSchema)(reply.value.exit) as Effect.Effect<
+        Exit.Exit<any, any>,
+        Schema.SchemaError
+      >)
+      return Option.some(yield* exit)
     }, Effect.orDie),
 
     interrupt: (workflow, executionId) => Effect.asVoid(interrupt(workflow, executionId)),
@@ -1071,7 +990,28 @@ export const make = Effect.gen(function*() {
           if (exit) {
             return Option.some(exit)
           }
-          return yield* storedDeferred(instance.workflow, instance.executionId, deferred.name)
+          const requestId = yield* requestIdFor({
+            workflow: instance.workflow,
+            entityType: `Workflow/${instance.workflow._tag}`,
+            executionId: instance.executionId,
+            tag: "deferred",
+            id: deferred.name
+          })
+          if (Option.isNone(requestId)) {
+            return Option.none<Exit.Exit<unknown, unknown>>()
+          }
+          const reply = yield* replyForRequestId(requestId.value)
+          if (Option.isSome(reply)) {
+            return Option.some(deferredReplyExit(reply.value))
+          }
+          // The first completion saved under the deferred name wins, so a
+          // request the owner has not processed yet already holds the result.
+          const [request] = yield* storage.unprocessedMessagesById([requestId.value])
+          if (request?.envelope._tag === "Request") {
+            return Option.some(decodeDeferredPayload(request.envelope.payload).exit)
+          }
+          // It was processed after the first read, so its reply is stored now.
+          return Option.map(yield* replyForRequestId(requestId.value), deferredReplyExit)
         })),
         // Uninterruptible exit cleanup reads the interrupt signal, so bound its retries.
         deferred.name === InterruptSignal.name ? retryPersistenceBounded : retryPersistence
@@ -1222,8 +1162,6 @@ interface ActivationState {
   readonly retired: Latch.Latch | undefined
   readonly idle: Latch.Latch
   executing: number
-  // The run that `results` belongs to.
-  runId: Snowflake.Snowflake | undefined
 }
 
 const lastExit = (
@@ -1453,12 +1391,13 @@ const retentionBatchSize = 100
  *
  * - Executing a workflow again with the same idempotency key after deletion
  *   starts a new execution, and polling the old execution returns nothing.
- * - A caller waiting on `execute` from another runner reads the result on its
- *   next `suspendedRetrySchedule` step or `entityReplyPollInterval` poll. If the
- *   execution is deleted first, the call dies, even if its idempotency key has
- *   started another execution, so choose a `retention` longer than both.
+ * - Choose a `retention` of minutes or more. A caller still waiting on `execute`
+ *   reads the result on its next `suspendedRetrySchedule` step (at most 30
+ *   seconds by default) or `entityReplyPollInterval` poll. If the execution is
+ *   deleted first, the caller can run the workflow again or never return.
  * - A signal that arrives after deletion stays stored, and a new execution with
- *   the same idempotency key reads it.
+ *   the same idempotency key reads it. So can one that arrived in the 10 seconds
+ *   before deletion, while the workflow's entity was still in memory.
  * - Children of a parent that never finishes are never deleted.
  * - A parent that first executes an expired child while it is being deleted can
  *   read the old result, then run the child again on its next replay. Set

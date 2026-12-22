@@ -42,7 +42,7 @@ import * as Schedule from "../Schedule.ts"
 import * as Scope from "../Scope.ts"
 import * as Semaphore from "../Semaphore.ts"
 import * as Stream from "../Stream.ts"
-import type { MailboxFull, MalformedMessage, PersistenceError } from "./ClusterError.ts"
+import type { MailboxFull, PersistenceError } from "./ClusterError.ts"
 import { AlreadyProcessingMessage, EntityNotAssignedToRunner } from "./ClusterError.ts"
 import * as ClusterMetrics from "./ClusterMetrics.ts"
 import { Persisted } from "./ClusterSchema.ts"
@@ -60,7 +60,6 @@ import { EntityReaper } from "./internal/entityReaper.ts"
 import { hashString } from "./internal/hash.ts"
 import { ResourceMap } from "./internal/resourceMap.ts"
 import { effectiveInterval } from "./internal/shardLock.ts"
-import { StoredRequest } from "./internal/storedRequest.ts"
 import * as Message from "./Message.ts"
 import * as MessageStorage from "./MessageStorage.ts"
 import * as Reply from "./Reply.ts"
@@ -1355,11 +1354,9 @@ const make = Effect.gen(function*() {
           ? Effect.fail(error)
           : Effect.logDebug("Abandoning outgoing message during shutdown", message.envelope.address)
       }
-      const persist: Effect.Effect<unknown, PersistenceError | MalformedMessage> = message._tag !== "OutgoingRequest"
-        ? storage.saveEnvelope(message)
-        : Context.get(message.context, StoredRequest)?.requestId === undefined
+      const persist = message._tag === "OutgoingRequest"
         ? storage.saveRequest(message)
-        : Effect.void
+        : storage.saveEnvelope(message)
       return Effect.catchTag(persist, "MalformedMessage", Effect.die).pipe(
         Effect.andThen(
           shouldFail
