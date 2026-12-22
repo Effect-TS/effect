@@ -1425,6 +1425,10 @@ const retentionBatchSize = 100
  * - A signal that arrives after deletion stays stored, and a new execution with
  *   the same idempotency key reads it.
  * - Children of a parent that never finishes are never deleted.
+ * - A parent that first executes an expired child while it is being deleted can
+ *   read the old result, then run the child again on its next replay. Set
+ *   `retention` well beyond the age at which a new parent might still execute an
+ *   existing child.
  * - Earlier versions did not record a parent that executed an already finished
  *   child, or a running child with `detached: true`. Such a parent only
  *   protects the child once it replays on this version, so upgrade every runner
