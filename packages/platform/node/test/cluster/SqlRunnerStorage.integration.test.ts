@@ -31,6 +31,7 @@ import {
 } from "effect/cluster"
 import { Migrator, SqlClient, type SqlConnection, SqlError } from "effect/sql"
 import { TestClock } from "effect/testing"
+import { MssqlContainer } from "../fixtures/mssql-utils.ts"
 import { MysqlContainer } from "../fixtures/mysql2-utils.ts"
 import { PgContainer } from "../fixtures/pg-utils.ts"
 
@@ -496,6 +497,24 @@ describe("SqlRunnerStorage", () => {
         Effect.provide(ShardingConfig.layer())
       ), 60_000)
 
+    it.effect("keys advisory shard locks by group, independent of availableShardGroups", () =>
+      Effect.gen(function*() {
+        const storageA = yield* SqlRunnerStorage.make({})
+        const storageB = yield* SqlRunnerStorage.make({}).pipe(
+          Effect.provide(ShardingConfig.layer({ availableShardGroups: ["billing", "default"] }))
+        )
+        const defaultShard = ShardId.make("default", 1)
+        const billingShard = ShardId.make("billing", 1)
+
+        expect(yield* storageA.acquire(runnerAddress1, [defaultShard])).toEqual([defaultShard])
+        expect(yield* storageB.acquire(runnerAddress2, [billingShard, defaultShard])).toEqual([billingShard])
+      }).pipe(
+        // Release the advisory-lock connections before the PostgreSQL layer.
+        Effect.scoped,
+        Effect.provide(PgContainer.layerClientDatabase),
+        Effect.provide(ShardingConfig.layer())
+      ), 60_000)
+
     it.effect("releases a frozen runner's advisory shard locks after shardLockExpiration", () => {
       const shardLockExpiration = lockOperationInterval * 3
       return Effect.gen(function*() {
@@ -571,6 +590,24 @@ describe("SqlRunnerStorage", () => {
         TestClock.withLive
       )
     }, 60_000)
+
+    it.effect("opens and closes the advisory lock session with Neki-compatible SQL", () =>
+      Effect.gen(function*() {
+        const queries: Array<RecordedQuery> = []
+        yield* Effect.scoped(SqlRunnerStorage.make({})).pipe(Effect.provide(recordReservedQueries(queries)))
+
+        const statements = queries.flatMap(({ sql }) => sql.split(";"))
+        const routerCalls = ["pg_backend_pid", "pg_advisory_unlock_all"].flatMap((fn) => {
+          const calls = statements.filter((sql) => sql.toLowerCase().includes(fn))
+          assert.isNotEmpty(calls, `expected ${fn} on the lock connection`)
+          return calls
+        })
+        // Neki rejects a SELECT-list subquery alongside a volatile router-only function (NK013, 130).
+        assert.deepStrictEqual(routerCalls.filter((sql) => /(?:\bSELECT|,)\s*\(\s*SELECT\b/i.test(sql)), [])
+      }).pipe(
+        Effect.provide(PgContainer.layerClientDatabase),
+        Effect.provide(ShardingConfig.layer())
+      ), 60_000)
 
     it.effect(
       "restores idle_session_timeout before returning the lock connection to the pool",
@@ -869,7 +906,8 @@ describe("SqlRunnerStorage", () => {
     registerAdvisorySuites(it, MysqlContainer.client, MysqlContainer.clientForDatabase("unsharded"))
   })
 
-  // sqlite ignores shardLockDisableAdvisory, so one suite suffices.
+  // mssql and sqlite ignore shardLockDisableAdvisory, so one suite suffices.
+  it.layer(makeStorageLayer(MssqlContainer.layerClient), { timeout: 240_000 })("mssql", registerCoreTests)
   it.layer(makeStorageLayer(SqliteLayer), { timeout: 60_000 })("sqlite", registerCoreTests)
 })
 

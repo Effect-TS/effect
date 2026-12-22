@@ -65,6 +65,20 @@ const ApprovalToolkitLayer = ApprovalToolkit.toLayer({
   DynamicApprovalTool: () => Effect.succeed({ result: "dynamic-result" })
 })
 
+const onProviderRequest = (f: (options: LanguageModel.ProviderOptions) => void) =>
+  LanguageModel.layerProviderTransformer({
+    generateText: (effect, options) =>
+      Effect.suspend(() => {
+        f(options)
+        return effect
+      }),
+    streamText: (stream, options) =>
+      Stream.suspend(() => {
+        f(options)
+        return stream
+      })
+  })
+
 describe("LanguageModel", () => {
   const finishPart: Response.FinishPartEncoded = {
     type: "finish",
@@ -1594,6 +1608,91 @@ describe("LanguageModel", () => {
     })
   })
 
+  describe("provider transformer", () => {
+    for (const method of ["generateText", "streamText"] as const) {
+      it.effect(`${method} observes usage before tool handlers and can reject their requests`, () =>
+        Effect.gen(function*() {
+          let finished = false
+          let providerCalls = 0
+          let rejection: string | undefined
+
+          const admit = Effect.suspend(() =>
+            finished
+              ? Effect.fail(AiError.make({
+                module: "LanguageModelTest",
+                method,
+                reason: new AiError.RequestRejectedError({ description: "Over budget" })
+              }))
+              : Effect.void
+          )
+          const observe = <Part extends { readonly type: string }>(parts: ReadonlyArray<Part>) => {
+            finished ||= parts.some((part) => part.type === "finish")
+          }
+          const budget = LanguageModel.layerProviderTransformer({
+            generateText: (effect) =>
+              admit.pipe(Effect.andThen(effect), Effect.tap((parts) => Effect.sync(() => observe(parts)))),
+            streamText: (stream) =>
+              Stream.unwrap(Effect.as(
+                admit,
+                Stream.mapArray(stream, (parts) => {
+                  observe(parts)
+                  return parts
+                })
+              ))
+          })
+          const respond = () => {
+            providerCalls++
+            return [
+              { type: "tool-call" as const, id: "call_1", name: "MyTool", params: { testParam: "a" } },
+              { ...finishPart, reason: "tool-calls" as const }
+            ]
+          }
+          const model = yield* LanguageModel.make({
+            generateText: () => Effect.succeed(respond()),
+            streamText: () => Stream.fromIterable(respond())
+          })
+          const options = { prompt: "", toolkit: MyToolkit }
+
+          yield* (method === "generateText"
+            ? LanguageModel.generateText(options)
+            : Stream.runDrain(LanguageModel.streamText(options))).pipe(
+              Effect.provide(MyToolkit.toLayer({
+                MyTool: () =>
+                  model.generateText({ prompt: "nested" }).pipe(
+                    Effect.catchReason("AiError", "RequestRejectedError", (reason) =>
+                      Effect.sync(() => {
+                        rejection = reason.description
+                      })),
+                    Effect.orDie,
+                    Effect.as({ testSuccess: "done" })
+                  )
+              })),
+              Effect.provideService(LanguageModel.LanguageModel, model),
+              Effect.provide(budget)
+            )
+
+          strictEqual(rejection, "Over budget")
+          strictEqual(providerCalls, 1)
+        }))
+    }
+
+    it.effect("stacks transformers, including repeated uses of one layer", () =>
+      Effect.gen(function*() {
+        const events: Array<string> = []
+        const a = onProviderRequest(() => events.push("a"))
+        const b = onProviderRequest(() => events.push("b"))
+
+        yield* LanguageModel.generateText({ prompt: "" }).pipe(
+          TestUtils.withLanguageModel({ generateText: [finishPart] }),
+          Effect.provide(a),
+          Effect.provide(a),
+          Effect.provide(b)
+        )
+
+        deepStrictEqual(events, ["b", "a", "a"])
+      }))
+  })
+
   describe("provider options", () => {
     it.effect("initialize incremental fields as undefined in generateText", () =>
       Effect.gen(function*() {
@@ -1677,6 +1776,7 @@ describe("LanguageModel", () => {
         ])
 
         const calls: Array<LanguageModel.ProviderOptions> = []
+        const transformed: Array<LanguageModel.ProviderOptions> = []
 
         yield* LanguageModel.generateText({
           prompt: fullPrompt
@@ -1709,7 +1809,8 @@ describe("LanguageModel", () => {
                 previousResponseId: "resp_prev",
                 prompt: incrementalPrompt
               })
-          })
+          }),
+          Effect.provide(onProviderRequest((options) => transformed.push(options)))
         )
 
         strictEqual(calls.length, 2)
@@ -1718,6 +1819,7 @@ describe("LanguageModel", () => {
         strictEqual(calls[1]!.previousResponseId, undefined)
         strictEqual(calls[1]!.incrementalPrompt, undefined)
         deepStrictEqual(calls[1]!.prompt, fullPrompt)
+        deepStrictEqual(transformed, calls)
       }))
 
     it.effect("falls back to full prompt in streamText when incremental request fails", () =>
@@ -1734,6 +1836,7 @@ describe("LanguageModel", () => {
         ])
 
         const calls: Array<LanguageModel.ProviderOptions> = []
+        const transformed: Array<LanguageModel.ProviderOptions> = []
 
         yield* LanguageModel.streamText({
           prompt: fullPrompt
@@ -1767,7 +1870,8 @@ describe("LanguageModel", () => {
                 previousResponseId: "resp_prev",
                 prompt: incrementalPrompt
               })
-          })
+          }),
+          Effect.provide(onProviderRequest((options) => transformed.push(options)))
         )
 
         strictEqual(calls.length, 2)
@@ -1776,6 +1880,7 @@ describe("LanguageModel", () => {
         strictEqual(calls[1]!.previousResponseId, undefined)
         strictEqual(calls[1]!.incrementalPrompt, undefined)
         deepStrictEqual(calls[1]!.prompt, fullPrompt)
+        deepStrictEqual(transformed, calls)
       }))
 
     it.effect("does not retry an incremental stream after emitting a tool call", () =>

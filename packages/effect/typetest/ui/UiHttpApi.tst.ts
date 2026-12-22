@@ -44,7 +44,12 @@ describe("QueryService", () => {
     class GetTodo extends UiHttpApi.QueryService<GetTodo>()("GetTodo", {
       ...target,
       endpoint: "get",
-      staleTime: 0
+      refetchOnVisibility: false,
+      staleTime: (success, args) => {
+        expect(success.value).type.toBe<{ readonly id: number; readonly title: string }>()
+        expect(args.params).type.toBe<{ readonly id: number }>()
+        return 0
+      }
     }) {}
     expect(GetTodo.get).type.toBe<
       (args: {

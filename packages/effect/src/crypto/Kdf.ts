@@ -22,7 +22,9 @@
  */
 import * as Context from "../Context.ts"
 import * as Effect from "../Effect.ts"
+import { dual } from "../Function.ts"
 import * as Layer from "../Layer.ts"
+import type * as Redacted from "../Redacted.ts"
 import * as CryptoError from "./CryptoError.ts"
 import * as Digest from "./Digest.ts"
 import * as internal from "./internal/webCrypto.ts"
@@ -76,13 +78,31 @@ export interface Argon2id {
 }
 
 /**
+ * Argon2id with a pepper, from {@link withPepper}.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.2
+ */
+export interface PepperedArgon2id {
+  // A tag of its own, so that a `Kdf` implementation that predates peppers
+  // rejects this algorithm instead of deriving without the pepper.
+  readonly _tag: "PepperedArgon2id"
+  readonly name: string
+  readonly memory: number
+  readonly passes: number
+  readonly parallelism: number
+  readonly pepper: Redacted.Redacted<Uint8Array>
+}
+
+/**
  * A key derivation algorithm.
  *
  * @stability unstable
  * @category models
  * @since 4.0.0
  */
-export type Algorithm = Hkdf | Pbkdf2 | Argon2id
+export type Algorithm = Hkdf | Pbkdf2 | Argon2id | PepperedArgon2id
 
 /**
  * Builds the HKDF algorithm for a hash.
@@ -187,6 +207,50 @@ export const argon2id = (options?: {
 })
 
 /**
+ * Adds a pepper, Argon2id's optional secret input, to an Argon2id algorithm.
+ *
+ * **When to use**
+ *
+ * Use to mix in a secret that is stored apart from the derived hashes, so that
+ * leaked hashes cannot be guessed against without it, or to reproduce hashes
+ * that another Argon2 library made with a secret.
+ *
+ * **Gotchas**
+ *
+ * - Deriving the same bytes again needs the same pepper.
+ * - `Password` does not accept a peppered algorithm, because its stored hashes
+ *   do not record which pepper they need.
+ * - Deriving with an empty pepper fails with an `InvalidArgument` reason, and
+ *   `Kdf` layers without pepper support fail with an `Unsupported` reason.
+ *
+ * **Example** (Adding a pepper)
+ *
+ * ```ts import.meta.vitest
+ * import { Redacted } from "effect"
+ * import { Kdf } from "effect/crypto"
+ *
+ * const pepper = Redacted.make(new Uint8Array(32).fill(1))
+ * const algorithm = Kdf.withPepper(Kdf.argon2id(), pepper)
+ * algorithm.name // => "argon2id"
+ * ```
+ *
+ * @stability unstable
+ * @category algorithms
+ * @since 4.2.2
+ */
+export const withPepper: {
+  (pepper: Redacted.Redacted<Uint8Array>): (self: Argon2id) => PepperedArgon2id
+  (self: Argon2id, pepper: Redacted.Redacted<Uint8Array>): PepperedArgon2id
+} = dual(
+  2,
+  (self: Argon2id, pepper: Redacted.Redacted<Uint8Array>): PepperedArgon2id => ({
+    ...self,
+    _tag: "PepperedArgon2id",
+    pepper
+  })
+)
+
+/**
  * Service that derives bytes from a secret.
  *
  * **Example** (Deriving a key with HKDF)
@@ -237,6 +301,9 @@ const invalidArgument = (description: string) =>
 
 const isIntegerIn = (n: number, min: number, max: number): boolean => Number.isSafeInteger(n) && n >= min && n <= max
 
+const isArgon2id = (algorithm: Algorithm): algorithm is Argon2id | PepperedArgon2id =>
+  algorithm._tag === "Argon2id" || algorithm._tag === "PepperedArgon2id"
+
 // Checks the arguments before they reach Web Crypto, which takes a 32-bit bit
 // length that some backends wrap instead of rejecting. Node.js aborts the
 // process on PBKDF2 iteration counts above 2^31 - 1.
@@ -245,7 +312,7 @@ const checkArguments = (
   options: DeriveOptions
 ): Effect.Effect<never, CryptoError.CryptoError> | undefined => {
   if (algorithm._tag !== "Hkdf" && options.info !== undefined) return invalidArgument("info only applies to HKDF")
-  if (algorithm._tag === "Argon2id") return undefined
+  if (isArgon2id(algorithm)) return undefined
   if (algorithm.hash.name === "MD5") return invalidArgument(`${algorithm._tag} needs a SHA hash, not MD5`)
   if (algorithm._tag === "Hkdf") {
     const maxLength = 255 * algorithm.hash.outputLength
@@ -296,11 +363,16 @@ export const layerWebCrypto: Layer.Layer<Kdf> = Layer.effect(
         Effect.suspend(() => {
           const failure = checkArguments(algorithm, options)
           if (failure !== undefined) return failure
-          if (algorithm._tag === "Argon2id") {
+          if (isArgon2id(algorithm)) {
             return internal.fail(
               "Kdf",
               "derive",
-              new CryptoError.Unsupported({ description: "Kdf.layerWebCrypto does not provide argon2id" })
+              new CryptoError.Unsupported({
+                // Platform layers that predate peppers send them here.
+                description: algorithm._tag === "Argon2id"
+                  ? "Kdf.layerWebCrypto does not provide argon2id"
+                  : "This Kdf layer does not support a pepper. For NodeCrypto.layerKdf, update its package to match effect"
+              })
             )
           }
           const name = algorithm._tag === "Hkdf" ? "HKDF" : "PBKDF2"

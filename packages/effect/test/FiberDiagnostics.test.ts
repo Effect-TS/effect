@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Cause, Deferred, Effect, Equal, Fiber, FiberDiagnostics, Hash, Result } from "effect"
+import { Cause, Deferred, Effect, Equal, Fiber, FiberDiagnostics, Result } from "effect"
 import { setImmediate } from "effect/Scheduler"
 
 describe("FiberDiagnostics", () => {
@@ -104,18 +104,16 @@ describe("FiberDiagnostics", () => {
       yield* Fiber.interruptAll([first, second])
     }).pipe(Effect.scoped))
 
-  it.effect("compares by identity, so comparing the fibers it sees does not walk what it tracks", () =>
+  it("compares trackers by identity", () => {
+    const diagnostics = FiberDiagnostics.makeUnsafe()
+    assert.isTrue(Equal.equals(diagnostics, diagnostics))
+    assert.isFalse(Equal.equals(diagnostics, FiberDiagnostics.makeUnsafe()))
+  })
+
+  it.effect("distinct fibers tracked by the same supervisor compare unequal", () =>
     Effect.gen(function*() {
-      const diagnostics = FiberDiagnostics.makeUnsafe()
-      const [a, b] = yield* Effect.withSupervisor(
-        Effect.all([Effect.forkDetach(Effect.never), Effect.forkDetach(Effect.never)]),
-        diagnostics
-      )
-      assert.isTrue(Equal.equals(diagnostics, diagnostics))
-      assert.isFalse(Equal.equals(diagnostics, FiberDiagnostics.makeUnsafe()))
-      assert.strictEqual(Hash.hash(diagnostics), Hash.hash(diagnostics))
-      // each fiber's context holds the tracker, which holds both fibers
+      const a = yield* Effect.forkChild(Effect.never)
+      const b = yield* Effect.forkChild(Effect.never)
       assert.isFalse(Equal.equals(a, b))
-      yield* Fiber.interruptAll([a, b])
-    }))
+    }).pipe(Effect.withSupervisor(FiberDiagnostics.makeUnsafe())))
 })

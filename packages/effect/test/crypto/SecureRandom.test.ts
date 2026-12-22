@@ -140,6 +140,7 @@ describe("SecureRandom", () => {
 
   it("provides synchronous functions over globalThis.crypto", () => {
     assert.strictEqual(SecureRandom.randomBytesUnsafe(200_000).length, 200_000)
+    assert.match(SecureRandom.randomHexUnsafe(32), /^[0-9a-f]{64}$/)
     assert.match(SecureRandom.uuidV4Unsafe(), uuidV4Regex)
     assert.match(SecureRandom.uuidV7Unsafe(), uuidV7Regex)
     assert.match(SecureRandom.ulidUnsafe(), ulidRegex)

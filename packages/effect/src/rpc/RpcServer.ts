@@ -33,6 +33,7 @@ import * as Option from "../Option.ts"
 import * as Predicate from "../Predicate.ts"
 import * as Pull from "../Pull.ts"
 import * as Queue from "../Queue.ts"
+import { LogToStderr } from "../References.ts"
 import * as Runtime from "../Runtime.ts"
 import * as Schedule from "../Schedule.ts"
 import * as Schema from "../Schema.ts"
@@ -694,6 +695,17 @@ export interface InvalidRequest {
  * When a handler succeeds with a `Deferred`, the effect wrapped by
  * `onRequest` ends at that point. The reply is sent once the `Deferred`
  * completes, outside the wrapped effect.
+ *
+ * `onInvalidRequest` cannot change the reply, so clients always receive a
+ * defect for an invalid request. To send a typed refusal instead, such as
+ * telling an outdated client to upgrade, make the request decodable and fail
+ * with a declared error. For a removed RPC, keep a server-only RPC under its
+ * tag whose handler fails with that error. For an outdated payload, evolve the
+ * payload schema so it still decodes the old shape, for example with a union
+ * of the old and new shapes. Middleware runs for these requests, so callers
+ * are authenticated before anything is disclosed. Older clients can decode
+ * the error only if it was in their exit schema. Declaring it on group
+ * middleware from the start adds it to every RPC's exit schema.
  *
  * @stability unstable
  * @category running
@@ -1795,7 +1807,9 @@ export const toHttpEffectWebsocket: <Rpcs extends Rpc.Any>(
  * **Details**
  *
  * The protocol serves a single client with id `0`. When stdout ends, the
- * fiber that created the protocol is interrupted.
+ * fiber that created the protocol is interrupted with exit code `0`. When
+ * writing to stdout fails, the failure is logged to stderr and the fiber is
+ * interrupted with exit code `1`.
  *
  * `onStdinEnd` controls what happens when stdin ends. With `"drain"`, the
  * default, in-flight requests run to completion and their responses are
@@ -1810,6 +1824,10 @@ export const toHttpEffectWebsocket: <Rpcs extends Rpc.Any>(
  * With `"drain"`, a request that never completes, such as a long-running
  * tool call, keeps stdout open and the process alive after stdin ends.
  *
+ * Only the fiber that creates the protocol is interrupted. If that fiber has
+ * already finished, as when the protocol is built inside `Layer.mergeAll`, the
+ * application keeps running after stdout ends.
+ *
  * @stability unstable
  * @category protocols
  * @since 4.0.0
@@ -1817,13 +1835,59 @@ export const toHttpEffectWebsocket: <Rpcs extends Rpc.Any>(
 export const makeProtocolStdio = Effect.fnUntraced(function*(options?: {
   readonly onStdinEnd?: "drain" | "interrupt" | undefined
 }) {
+  const { protocol, stdout } = yield* makeProtocolWithStdout(options)
+  yield* forkStdioSession(stdout)
+  return protocol
+})
+
+/**
+ * Forks a stdio session in the current scope and interrupts the calling fiber
+ * when it ends, with exit code `0` on success and `1` on failure.
+ *
+ * @internal
+ */
+export const forkStdioSession = <E, R>(session: Effect.Effect<void, E, R>) =>
+  Effect.withFiber((fiber) =>
+    session.pipe(
+      Effect.onExit((exit) => {
+        if (Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)) return Effect.void
+        const interrupt = Fiber.interruptAs(
+          fiber,
+          undefined,
+          Context.make(Runtime.InterruptExitCode, Exit.isSuccess(exit) ? 0 : 1)
+        )
+        return Effect.forkDetach(
+          Exit.isSuccess(exit)
+            ? interrupt
+            // The interruption hides the failure, and stdout may be what failed.
+            : Effect.logError(exit.cause).pipe(
+              Effect.provideService(LogToStderr, true),
+              Effect.ensuring(interrupt)
+            ),
+          { startImmediately: true }
+        )
+      }),
+      Effect.forkScoped
+    )
+  )
+
+/**
+ * Creates the stdio `Protocol` together with the effect that writes its
+ * responses. `stdout` must be run once. It succeeds when the session ends and
+ * fails when a write fails, which is not retried because the failed chunk has
+ * already left the queue.
+ *
+ * @internal
+ */
+export const makeProtocolWithStdout = Effect.fnUntraced(function*(options?: {
+  readonly onStdinEnd?: "drain" | "interrupt" | undefined
+}) {
   const stdio = yield* Stdio
-  const fiber = Fiber.getCurrent()!
   const serialization = yield* RpcSerialization.RpcSerialization
   const { encodeDefectUnsafe } = defectCodecs(serialization.codecFor)
+  const queue = yield* Queue.bounded<Uint8Array | string, Cause.Done>(8)
 
-  return yield* Protocol.make(Effect.fnUntraced(function*(writeRequest) {
-    const queue = yield* Queue.bounded<Uint8Array | string, Cause.Done>(8)
+  const protocol = yield* Protocol.make(Effect.fnUntraced(function*(writeRequest) {
     const errors: Array<unknown> = []
     const parser = serialization.makeUnsafe({ onDecodeError: (error) => errors.push(error) })
     const write = (response: FromServerEncoded) => {
@@ -1863,21 +1927,6 @@ export const makeProtocolStdio = Effect.fnUntraced(function*(options?: {
       Effect.forkScoped
     )
 
-    yield* Stream.fromQueue(queue).pipe(
-      Stream.run(stdio.stdout()),
-      Effect.retry(Schedule.spaced(500)),
-      Effect.onExit((exit) => {
-        if (Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)) return Effect.void
-        return Effect.forkDetach(
-          Exit.isSuccess(exit)
-            ? Fiber.interruptAs(fiber, undefined, Context.make(Runtime.InterruptExitCode, 0))
-            : Fiber.interrupt(fiber),
-          { startImmediately: true }
-        )
-      }),
-      Effect.forkScoped
-    )
-
     return {
       disconnects: yield* Queue.make<number>(),
       send: (_clientId, response) => write(response),
@@ -1893,6 +1942,15 @@ export const makeProtocolStdio = Effect.fnUntraced(function*(options?: {
       codecFor: serialization.codecFor
     }
   }))
+
+  return {
+    protocol,
+    stdout: Stream.fromQueue(queue).pipe(
+      Stream.run(stdio.stdout()),
+      // Release blocked writers, which would otherwise hold up server shutdown.
+      Effect.ensuring(Queue.shutdown(queue))
+    )
+  }
 })
 
 /**
@@ -1903,7 +1961,7 @@ export const makeProtocolStdio = Effect.fnUntraced(function*(options?: {
  *
  * `onStdinEnd` selects whether in-flight requests are drained (the default)
  * or interrupted when stdin ends. See {@link makeProtocolStdio} for the
- * shutdown sequence of each mode.
+ * shutdown sequence of each mode and when the application exits.
  *
  * @stability unstable
  * @category layers

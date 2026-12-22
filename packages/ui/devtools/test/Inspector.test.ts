@@ -406,6 +406,15 @@ describe("Inspector", () => {
     })
   })
 
+  it("keeps a mounted instance's latest state after its entry leaves the buffer", () => {
+    const { instanceOf, session, updates } = load("interrupted")
+    const [{ instance, model, props, seq }] = updates("Editor[n1]", "PressedEscape")
+    assert.isUndefined(session.state(instanceOf("Editor[n2]").instance))
+
+    session.clear()
+    assert.deepStrictEqual(session.state(instance), { seq, model, props })
+  })
+
   it("coalesces excluded updates per instance without evicting shown entries", () => {
     const base = (instance: number, path: string, component: string) => ({
       session: "s",

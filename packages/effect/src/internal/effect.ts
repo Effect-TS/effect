@@ -582,6 +582,14 @@ export class FiberImpl<A = any, E = any> implements Fiber.Fiber<A, E> {
   get [FiberTypeId](): Fiber.Fiber.Variance<A, E> {
     return fiberVariance
   }
+  // A fiber is a running process, not a value: compare it by identity so
+  // equality never walks its mutable state (stack, context, supervisor, ...)
+  [Equal.symbol](that: unknown): boolean {
+    return this === that
+  }
+  [Hash.symbol](): number {
+    return Hash.number(this.id)
+  }
 
   declare readonly id: number
   declare interruptible: boolean

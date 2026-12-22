@@ -353,6 +353,26 @@ describe("OtlpSerialization", () => {
       }
     }).pipe(Effect.provide(OtlpSerialization.layerJson)))
 
+  it.effect("layerJson decodes partial successes", () =>
+    Effect.gen(function*() {
+      const { partialSuccess } = yield* OtlpSerialization.OtlpSerialization
+      const decode = (ack: unknown) =>
+        partialSuccess!(new TextEncoder().encode(JSON.stringify({ partialSuccess: ack })))
+      for (const field of ["rejectedSpans", "rejectedDataPoints", "rejectedLogRecords"]) {
+        assert.deepStrictEqual(decode({ [field]: "300", errorMessage: "full" }), { rejected: 300, message: "full" })
+      }
+    }).pipe(Effect.provide(OtlpSerialization.layerJson)))
+
+  it.effect("layerProtobuf decodes partial successes", () =>
+    Effect.gen(function*() {
+      const { partialSuccess } = yield* OtlpSerialization.OtlpSerialization
+      // partial_success { rejected: 300, error_message: "full" }
+      assert.deepStrictEqual(
+        partialSuccess!(new Uint8Array([0x0a, 0x09, 0x08, 0xac, 0x02, 0x12, 0x04, 0x66, 0x75, 0x6c, 0x6c])),
+        { rejected: 300, message: "full" }
+      )
+    }).pipe(Effect.provide(OtlpSerialization.layerProtobuf)))
+
   it.effect("layerJson writes bytes as base64", () =>
     Effect.gen(function*() {
       const serialization = yield* OtlpSerialization.OtlpSerialization

@@ -22,6 +22,7 @@ import * as queryCore from "./queryCore.ts"
 import { refsOf } from "./refs.ts"
 import * as schedule from "./schedule.ts"
 import { isNavigation, isOnCommit, Refs } from "./services.ts"
+import * as sharedRun from "./sharedRun.ts"
 
 type Issued =
   | Command.Issued<any, any, never, "Effect">
@@ -103,11 +104,13 @@ class Runs implements Kernel.Runs {
     if (run.held === undefined) return this.stop(run, "layer")
     run.held = undefined
     this.remove(run)
+    sharedRun.refresh(this.inst)
     ended(this.inst, run)
     redraw(this.inst)
   }
   running = (name: string, groupKey: string | undefined): boolean =>
     this.list.some((run) =>
+      !(run.status === "awaiting" && run.held === undefined) &&
       run.command.name === name &&
       (groupKey === undefined || run.command.groupKey === groupKey)
     )
@@ -136,7 +139,7 @@ class Runs implements Kernel.Runs {
       return
     }
   }
-  stop(run: Run, reason: MessageLog.InterruptReason): void {
+  stop(run: Run, reason: MessageLog.InterruptReason, refresh = true): void {
     if (run.done) return
     const inst = this.inst
     if (run.held !== undefined) {
@@ -148,8 +151,9 @@ class Runs implements Kernel.Runs {
       if (closed) {
         run.held = undefined
         this.remove(run)
+        if (refresh) sharedRun.refresh(inst)
         ended(inst, run)
-      } else this.deliver(run)
+      } else this.deliver(run, refresh)
       return
     }
     const fiber = run.fiber
@@ -162,6 +166,7 @@ class Runs implements Kernel.Runs {
       return
     }
     this.remove(run)
+    if (refresh) sharedRun.refresh(inst)
     if (fiber === undefined) run.handle?.finish({ _tag: "Stopped" })
     interrupted(inst, run, reason)
     redraw(inst)
@@ -195,6 +200,7 @@ class Runs implements Kernel.Runs {
       } catch (error) {
         run.handle = undefined
         this.remove(run)
+        sharedRun.refresh(inst)
         return failBegin(inst, command, error)
       }
     }
@@ -337,6 +343,7 @@ class Runs implements Kernel.Runs {
     run.handle?.finish({ _tag: "Stopped" })
     if (run.status === "stopping") {
       this.remove(run)
+      sharedRun.refresh(inst)
       run.cut!(() => interrupted(inst, run, run.reason!))
       if (Exit.isFailure(exit) && Cause.hasDies(exit.cause)) {
         queryCore.report(
@@ -355,6 +362,7 @@ class Runs implements Kernel.Runs {
       command.afterRefetch !== undefined && Exit.isSuccess(exit)
     if (inst.closed || stopped) {
       this.remove(run)
+      sharedRun.refresh(inst)
       if (stopped) {
         if (!inst.closed || run.span !== undefined) {
           interrupted(inst, run, "self")
@@ -388,6 +396,7 @@ class Runs implements Kernel.Runs {
       (Cause.hasDies(exit.cause) || reject === undefined)
     ) {
       this.remove(run)
+      sharedRun.refresh(inst)
       Kernel.fail(
         inst,
         "command",
@@ -401,6 +410,7 @@ class Runs implements Kernel.Runs {
     }
     if (Exit.isSuccess(exit) && command._tag === "Stream") {
       this.remove(run)
+      sharedRun.refresh(inst)
       ended(inst, run)
       redraw(inst)
       this.promote(run)
@@ -417,6 +427,7 @@ class Runs implements Kernel.Runs {
         : command.resolve(exit.value as never, span)
     } catch (error) {
       this.remove(run)
+      sharedRun.refresh(inst)
       Kernel.fail(
         inst,
         "command",
@@ -493,7 +504,7 @@ class Runs implements Kernel.Runs {
       this.deliver(next.value)
     }
   }
-  deliver(run: Run): void {
+  deliver(run: Run, refresh = true): void {
     const inst = this.inst
     const held = run.held!
     run.held = undefined
@@ -502,6 +513,7 @@ class Runs implements Kernel.Runs {
     }
     if (run.done) return
     this.remove(run)
+    if (refresh) sharedRun.refresh(inst)
     ended(inst, run)
     redraw(inst)
   }
@@ -573,7 +585,7 @@ export const issue = (
   const runs = (inst.runs ??= new Runs(inst, cleanupFailed)) as Runs
   const decision = schedule.schedule(entriesOf(runs), command)
   if (command._tag === "Interrupt") {
-    for (const entry of decision.interrupt) runs.stop(entry.value, "interrupt")
+    for (const entry of decision.interrupt) runs.stop(entry.value, "interrupt", false)
     return
   }
   let handle: Query.RunHandle | undefined
@@ -585,7 +597,7 @@ export const issue = (
       return failBegin(inst, command, error)
     }
   }
-  for (const entry of decision.interrupt) runs.stop(entry.value, "switch")
+  for (const entry of decision.interrupt) runs.stop(entry.value, "switch", false)
   const run: Run = {
     command,
     issued,

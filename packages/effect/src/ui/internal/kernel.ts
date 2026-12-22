@@ -349,7 +349,6 @@ export interface Tree {
   readonly context?: Context.Context<any> | undefined
   closing?: Set<Fiber.Fiber<any, any>> | undefined
   building?: Set<{ readonly flush: number }> | undefined
-  flush?: (() => number) | undefined
   builds?: number | undefined
   failedBuild?: number | undefined
   cached?: (() => void) | undefined
@@ -393,6 +392,8 @@ export interface Tree {
   dirty: Array<Instance>
   scheduled: boolean
   flushing: boolean
+  /** How many flushes began after the mount's. A flush that a view transition holds counts again as it resumes. */
+  flushCount: number
   closed: boolean
 }
 
@@ -441,7 +442,7 @@ export class Instance {
   closed = false
   failure: Cause.Cause<unknown> | undefined = undefined
   live = 0
-  lazy: unknown = undefined
+  lazy: View.Lazies | undefined = undefined
   placed: Map<string, Placed> | undefined = undefined
   closers: Array<() => void> | undefined = undefined
   declare runs: Runs | undefined
@@ -989,6 +990,13 @@ export const flush = (
   }
 }
 
+/**
+ * The flush that renders a change made now: the running one, or else the next.
+ *
+ * @internal
+ */
+export const since = (tree: Tree): number => tree.flushing ? tree.flushCount : tree.flushCount + 1
+
 /** @internal */
 export const flushAfter = (tree: Tree, work: () => void): void => {
   tree.scheduled = true
@@ -1001,6 +1009,7 @@ export const flushAfter = (tree: Tree, work: () => void): void => {
 
 const flushNow = (tree: Tree, from: bigint | undefined): void => {
   tree.scheduled = true
+  if (!tree.flushing) tree.flushCount++
   tree.flushing = true
   for (;;) {
     if (tree.closed) return
@@ -2285,6 +2294,7 @@ export const mount = (
     dirty: [],
     scheduled: true,
     flushing: true,
+    flushCount: 0,
     closed: false,
     entered: 1,
     starts: []

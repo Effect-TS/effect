@@ -67,7 +67,8 @@ export const make: (
     readonly maxQueueSize?: number | undefined
     /** Maximum concurrent export requests, or `"unbounded"`. Defaults to `4`. */
     readonly concurrency?: Concurrency | undefined
-    readonly onDrop?: ((count: number) => void) | undefined
+    /** Called synchronously when items are dropped before being sent, with the reason. */
+    readonly onDrop?: ((event: Exporter.DropEvent) => void) | undefined
     readonly context?: (<X>(primitive: Tracer.EffectPrimitive<X>, span: Tracer.AnySpan) => X) | undefined
     readonly shutdownTimeout?: Duration.Input | undefined
     /**
@@ -119,12 +120,67 @@ export const make: (
       }
       return [serialization.traces(data), Effect.void]
     },
+    partialSuccess: serialization.partialSuccess,
     shutdownTimeout: options.shutdownTimeout ?? Duration.seconds(3)
   })
 
+  return makeWith({ onEnd: exporter.push, sampler: options.sampler, context: options.context })
+})
+
+/**
+ * Creates a `Tracer` that passes each sampled span to `onEnd` as an OTLP span.
+ *
+ * **When to use**
+ *
+ * Use to assert on spans in tests, or to send them through your own transport.
+ *
+ * **Details**
+ *
+ * Spans have the same shape as those exported by `make`. `onEnd` runs once per
+ * span, synchronously as the span ends. Nothing is buffered, so the caller
+ * decides how many spans to keep.
+ *
+ * **Gotchas**
+ *
+ * `onEnd` runs on the fiber that ends the span, so it should be fast and must
+ * not throw.
+ *
+ * **Example** (Collecting spans)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, Tracer } from "effect"
+ * import { OtlpTracer } from "effect/observability"
+ *
+ * const spans: Array<OtlpTracer.OtlpSpan> = []
+ * const tracer = OtlpTracer.makeWith({ onEnd: (span) => spans.push(span) })
+ *
+ * const program = Effect.void.pipe(
+ *   Effect.withSpan("child"),
+ *   Effect.withSpan("parent"),
+ *   Effect.provideService(Tracer.Tracer, tracer)
+ * )
+ *
+ * await Effect.runPromise(program)
+ * spans.map((span) => span.name) // => ["child", "parent"]
+ * ```
+ *
+ * @see {@link make} for exporting spans over HTTP
+ * @stability unstable
+ * @category constructors
+ * @since 4.2.2
+ */
+export const makeWith = (options: {
+  readonly onEnd: (span: OtlpSpan) => void
+  readonly context?: (<X>(primitive: Tracer.EffectPrimitive<X>, span: Tracer.AnySpan) => X) | undefined
+  /** Drops spans the same way as the `sampler` option of `make`. */
+  readonly sampler?: {
+    readonly ratio: number
+    readonly parentBased?: boolean | undefined
+  } | undefined
+}): Tracer.Tracer => {
   function exportFn(span: SpanImpl) {
     if (!span.sampled) return
-    exporter.push(makeOtlpSpan(span))
+    options.onEnd(makeOtlpSpan(span))
   }
 
   const sampler = options.sampler
@@ -156,7 +212,7 @@ export const make: (
       } :
       undefined
   })
-})
+}
 
 /**
  * Provides `Tracer.Tracer` using the OTLP tracer created by `make`.
@@ -184,7 +240,8 @@ export const layer: (options: {
   readonly maxQueueSize?: number | undefined
   /** Maximum concurrent export requests, or `"unbounded"`. Defaults to `4`. */
   readonly concurrency?: Concurrency | undefined
-  readonly onDrop?: ((count: number) => void) | undefined
+  /** Called synchronously when items are dropped before being sent, with the reason. */
+  readonly onDrop?: ((event: Exporter.DropEvent) => void) | undefined
   readonly context?: (<X>(primitive: Tracer.EffectPrimitive<X>, span: Tracer.AnySpan) => X) | undefined
   readonly shutdownTimeout?: Duration.Input | undefined
   /**
@@ -244,7 +301,8 @@ export const layerFromConfig = (options?: {
   readonly headers?: Headers.Input | undefined
   /** Maximum concurrent export requests, or `"unbounded"`. Defaults to `4`. */
   readonly concurrency?: Concurrency | undefined
-  readonly onDrop?: ((count: number) => void) | undefined
+  /** Called synchronously when items are dropped before being sent, with the reason. */
+  readonly onDrop?: ((event: Exporter.DropEvent) => void) | undefined
   readonly context?: (<X>(primitive: Tracer.EffectPrimitive<X>, span: Tracer.AnySpan) => X) | undefined
 }): Layer.Layer<Exporter.Flusher, never, HttpClient.HttpClient | OtlpSerialization> =>
   Effect.gen(function*() {
@@ -430,16 +488,17 @@ const makeOtlpSpan = (self: SpanImpl): OtlpSpan => {
   }
   let otelStatus: Status
 
-  if (status.exit._tag === "Success") {
+  const cause = status.exit._tag === "Failure" ? Tracer.causeWithoutIgnoredErrors(status.exit.cause) : undefined
+  if (cause === undefined) {
     otelStatus = { code: StatusCode.Unset }
-  } else if (Cause.hasInterruptsOnly(status.exit.cause)) {
+  } else if (Cause.hasInterruptsOnly(cause)) {
     otelStatus = { code: StatusCode.Unset }
     attributes.push({
       key: "effect.fiber.interrupted",
       value: { boolValue: true }
     })
   } else {
-    const errors = Cause.prettyErrors(status.exit.cause, {
+    const errors = Cause.prettyErrors(cause, {
       includeCauseInStack: true
     })
     otelStatus = errors.length > 0
@@ -545,7 +604,14 @@ interface Scope {
   readonly version?: string
 }
 
-interface OtlpSpan {
+/**
+ * An ended span in OTLP form.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.2
+ */
+export interface OtlpSpan {
   readonly traceId: string
   readonly spanId: string
   readonly parentSpanId: string | undefined
