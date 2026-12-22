@@ -417,8 +417,8 @@ export const parts: (thread: ChatThread) => Option.Option<{
  *
  * Signature checks use the required `Mac` service. Provide
  * `NodeCrypto.layerMac`, `BunCrypto.layerMac`, `DenoCrypto.layerMac`,
- * `BrowserCrypto.layerMac`, or `Mac.layerWebCrypto` with
- * `SecureRandom.layerWebCrypto` for other runtimes such as Workers.
+ * `BrowserCrypto.layerMac`, or `Mac.layerWebCrypto` for other
+ * runtimes such as Workers.
  * Key construction failures are configuration defects; verification errors
  * fail the signature check (401).
  *
@@ -470,8 +470,8 @@ export const layerWebhook = (options: {
  *
  * Signature checks use the required `Mac` service. Provide
  * `NodeCrypto.layerMac`, `BunCrypto.layerMac`, `DenoCrypto.layerMac`,
- * `BrowserCrypto.layerMac`, or `Mac.layerWebCrypto` with
- * `SecureRandom.layerWebCrypto` for other runtimes such as Workers.
+ * `BrowserCrypto.layerMac`, or `Mac.layerWebCrypto` for other
+ * runtimes such as Workers.
  * Key construction failures are configuration defects; verification errors
  * fail the signature check (401).
  *

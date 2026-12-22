@@ -33,7 +33,7 @@ import * as Layer from "effect/Layer"
  * @category layers
  * @since 4.0.0
  */
-export const layerSecureRandom: Layer.Layer<SecureRandom.SecureRandom> = SecureRandom.layerWebCrypto
+export const layerSecureRandom: Layer.Layer<never> = SecureRandom.layerWebCrypto
 
 /**
  * Layer that provides `Digest` on the `WebCrypto` reference.
@@ -156,7 +156,6 @@ export const layerKeyWrap: Layer.Layer<KeyWrap.KeyWrap> = KeyWrap.layerWebCrypto
  * @since 4.0.0
  */
 export const layer: Layer.Layer<
-  | SecureRandom.SecureRandom
   | Digest.Digest
   | Mac.Mac
   | Kdf.Kdf
