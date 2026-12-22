@@ -936,13 +936,16 @@ class PgConnectionImpl implements PgConnection {
   })
 
   // Only the waits are interruptible, so a caller can bound how long it waits
-  // for the connection. The `owner` permit and the unpin live in a child scope:
-  // it closes at once when a wait is interrupted, and it is sequential so the
-  // unpin finishes before `owner` is released, whatever the caller's strategy.
+  // for the connection. The `owner` permit and the unpin live in their own
+  // scope: it closes at once when a wait is interrupted, and it is sequential so
+  // the unpin finishes before `owner` is released, whatever the caller's
+  // strategy. The caller's scope only learns of it once the pin is complete:
+  // closing that scope during a wait must not release `owner` early, as this
+  // fiber would then resume and unpin a connection another pin holds.
   private readonly pinExclusive: Effect.Effect<PinnedPgConnection, never, Scope.Scope> = Effect.uninterruptibleMask(
     (restore) =>
       Effect.flatMap(Effect.scope, (parent) => {
-        const scope = Scope.forkUnsafe(parent, "sequential")
+        const scope = Scope.makeUnsafe("sequential")
         return Effect.onError(
           Effect.flatMap(restore(Scope.provide(this.owner.takeScoped(1), scope)), () =>
             // Holding `owner` stops new submissions; a pipeline already on the
@@ -950,7 +953,10 @@ class PgConnectionImpl implements PgConnection {
             Effect.flatMap(restore(this.waitPipelineIdle), () => {
               this.pinned = true
               const view = new PinnedPgConnection(this)
-              return Effect.as(Scope.addFinalizer(scope, this.unpin(view)), view)
+              return Scope.addFinalizer(scope, this.unpin(view)).pipe(
+                Effect.andThen(Scope.addFinalizerExit(parent, (exit) => Scope.close(scope, exit))),
+                Effect.as(view)
+              )
             })),
           (cause) => Scope.close(scope, Exit.failCause(cause))
         )

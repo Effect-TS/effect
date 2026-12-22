@@ -854,6 +854,41 @@ describe("PgConnection in-process server", () => {
       assert.isTrue(Option.isSome(yield* Fiber.join(repinned)), "timed out pin kept the connection")
     }))
 
+  it.live("keeps the next pin usable when a waiting pin's scope closes", () =>
+    Effect.gen(function*() {
+      let writes = 0
+      const socket: Duplex = new Duplex({
+        read() {},
+        write(_chunk: Buffer, _encoding, callback) {
+          if (++writes === 1) {
+            queueMicrotask(() => socket.push(Buffer.concat([authenticationOk, backendKeyData, readyForQuery])))
+          }
+          callback()
+        }
+      })
+      const connection = yield* PgConnection.make({ username: "test", stream: () => socket, multiplex: true })
+
+      const scope = yield* Scope.make()
+      const start = { startImmediately: true }
+      const query = yield* Effect.forkChild(connection.query("SELECT 1"), start)
+      // Let the first pin reach the pipeline wait, then delay its resumption.
+      const first = yield* Effect.forkChild(
+        Effect.provideService(Scope.provide(connection.pin, scope), Scheduler.MaxOpsBeforeYield, 1),
+        start
+      )
+      for (let i = 0; i < 100; i++) yield* Effect.yieldNow
+      yield* Scope.close(scope, Exit.void)
+
+      const second = yield* Effect.forkChild(Effect.flatMap(connection.pin, (c) => c.query("SELECT 2")), start)
+      socket.push(emptyQueryResult)
+      yield* Fiber.join(query)
+      yield* Fiber.await(first)
+      for (let i = 0; i < 100; i++) yield* Effect.yieldNow
+      socket.push(emptyQueryResult)
+      const result = yield* Fiber.join(second)
+      assert.strictEqual(result.rowCount, 0)
+    }))
+
   describe("TLS servername", () => {
     const cases: ReadonlyArray<{
       readonly name: string
