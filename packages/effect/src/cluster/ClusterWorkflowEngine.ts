@@ -1505,13 +1505,15 @@ const clearFinished = Effect.fnUntraced(function*(
     const replies = yield* storage.repliesForUnfiltered(
       page.map(({ request }) => Snowflake.Snowflake(request.requestId))
     )
+    // Matched by reply id, since an execution listed as suspended may have
+    // finished after the page was read.
     const settled = new Set<string>()
     for (const reply of replies) {
-      if (isRunSettled(lastExit([reply]))) settled.add(reply.requestId)
+      if (isRunSettled(lastExit([reply]))) settled.add(reply.id)
     }
-    for (const { request } of page) {
+    for (const { replyId, request } of page) {
       // SQL collations can match entity types that differ in case.
-      if (settled.has(request.requestId) && request.address.entityType === entityType) {
+      if (settled.has(String(replyId)) && request.address.entityType === entityType) {
         yield* clearExecution(storage, request)
       }
     }
@@ -1533,8 +1535,6 @@ const clearExecution = Effect.fnUntraced(function*(
     })
   const executionId = run.address.entityId
   const self = address(run.address.entityType, executionId)
-  const runId = (address: EntityAddress.EntityAddress) =>
-    storage.requestIdForPrimaryKey({ address, tag: "run", id: "" })
   const parents = (yield* storage.requestsForAddress({ address: self, tag: "parent" })).map(({ payload }) =>
     payload as ParentRef
   )
@@ -1543,16 +1543,19 @@ const clearExecution = Effect.fnUntraced(function*(
   // Not atomic with the deletion: a parent that first executes this child in
   // between reads its result, then runs it again on its next replay.
   for (const parent of parents) {
-    const requestId = yield* runId(address(`Workflow/${parent.workflowName}`, parent.executionId))
+    const requestId = yield* storage.requestIdForPrimaryKey({
+      address: address(`Workflow/${parent.workflowName}`, parent.executionId),
+      tag: "run",
+      id: ""
+    })
     if (Option.isSome(requestId) && !isRunSettled(yield* storedReply(storage, requestId.value))) return
   }
   // An overlapping singleton may have deleted this execution, and its
   // idempotency key may have started another since the page was read.
-  const current = yield* runId(self)
-  if (Option.isNone(current) || String(current.value) !== run.requestId) return
+  const expected = { expectedRequestId: Snowflake.Snowflake(run.requestId) }
   // The run goes last, so an interrupted deletion is retried.
-  yield* storage.clearAddress(address(ClockEntity.type, executionId))
-  yield* storage.clearAddress(self)
+  yield* storage.clearAddress(address(ClockEntity.type, executionId), expected)
+  yield* storage.clearAddress(self, expected)
 })
 
 const payloadShape = (workflow: Workflow.Any): string => {

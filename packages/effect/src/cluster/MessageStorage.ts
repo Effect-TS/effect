@@ -233,9 +233,15 @@ export class MessageStorage extends Context.Service<MessageStorage, {
 
   /**
    * Clear all messages and replies for the provided address.
+   *
+   * **Details**
+   *
+   * With `expectedRequestId`, nothing is cleared unless that request, which may
+   * belong to another address, is still stored.
    */
   readonly clearAddress: (
-    address: EntityAddress
+    address: EntityAddress,
+    options?: { readonly expectedRequestId?: Snowflake.Snowflake | undefined }
   ) => Effect.Effect<void, PersistenceError>
 
   /**
@@ -564,9 +570,16 @@ export type Encoded = {
 
   /**
    * Clear all messages and replies for the provided address.
+   *
+   * **Details**
+   *
+   * With `expectedRequestId`, nothing is cleared unless that request, which may
+   * belong to another address, is still stored. Checking and clearing must be
+   * atomic.
    */
   readonly clearAddress: (
-    address: EntityAddress
+    address: EntityAddress,
+    options?: { readonly expectedRequestId?: Snowflake.Snowflake | undefined }
   ) => Effect.Effect<void, PersistenceError>
 
   /**
@@ -1340,8 +1353,9 @@ export class MemoryDriver extends Context.Service<MemoryDriver>()("effect/cluste
             if (entry) lastRead.delete(entry.envelope)
           }
         }),
-      clearAddress: (address) =>
+      clearAddress: (address, options) =>
         Effect.sync(() => {
+          if (options?.expectedRequestId !== undefined && !requests.has(String(options.expectedRequestId))) return
           for (const [primaryKey, entry] of requestsByPrimaryKey) {
             const envelope = entry.envelope
             const sameAddress = address.entityType === envelope.address.entityType &&

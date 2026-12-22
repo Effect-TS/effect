@@ -1001,7 +1001,12 @@ export const makeEncodedStorage: (options?: {
         ),
 
     clearAddress: Effect.fnUntraced(
-      function*(address) {
+      function*(address, options) {
+        // Locked, so its primary key cannot be saved again until this commits
+        if (
+          options?.expectedRequestId !== undefined &&
+          (yield* lockRequest(String(options.expectedRequestId))).length === 0
+        ) return
         const rows = yield* sql<Pick<MessageRow, "id" | "entity_type" | "entity_id">>`
           SELECT ${idColumn}, entity_type, entity_id FROM ${messagesTableSql}
           WHERE entity_type = ${address.entityType}

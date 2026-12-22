@@ -3074,6 +3074,98 @@ describe.concurrent("ClusterWorkflowEngine", () => {
       }).pipe(Effect.provide(Layer.mergeAll(ParentLayer, ChildLayer).pipe(Layer.provideMerge(TestWorkflowLayer))))
     }))
 
+  it.effect("retention keeps an execution that finished after it was listed as suspended", () =>
+    Effect.gen(function*() {
+      const gate = DurableDeferred.make("Gate", { success: Schema.String })
+      const workflow = Workflow.make("RetentionFreshCompletion", {
+        payload: {},
+        success: Schema.String,
+        idempotencyKey: () => "one"
+      })
+      const resumeSweep = yield* Latch.make()
+      let listed = false
+      const storageLayer = Layer.effect(
+        MessageStorage.MessageStorage,
+        Effect.map(Effect.service(MessageStorage.MessageStorage), (storage) => ({
+          ...storage,
+          processedRequests: (options) =>
+            Effect.tap(storage.processedRequests(options), (page) => {
+              if (page.length === 0) return Effect.void
+              listed = true
+              return resumeSweep.await
+            })
+        }))
+      ).pipe(Layer.provide(MessageStorage.layerMemory))
+      const layer = Layer.mergeAll(
+        workflow.toLayer(() => DurableDeferred.await(gate)),
+        ClusterWorkflowEngine.retention({ workflow, retention: "1 minute", interval: "10 seconds" })
+      ).pipe(Layer.provideMerge(makeTestWorkflowEngine({ storageLayer })))
+
+      yield* Effect.gen(function*() {
+        yield* TestClock.adjust(1)
+        const executionId = yield* workflow.execute({}, { discard: true })
+        yield* pollUntil(workflow, executionId, "Suspended")
+        yield* TestClock.adjust("75 seconds")
+        assert.isTrue(listed)
+        yield* DurableDeferred.succeed(gate, {
+          token: DurableDeferred.tokenFromExecutionId(gate, { workflow, executionId }),
+          value: "fresh"
+        })
+        const complete = yield* pollUntil(workflow, executionId, "Complete")
+        yield* resumeSweep.open
+        yield* TestClock.adjust("1 second")
+        assert.deepStrictEqual(yield* workflow.poll(executionId), Option.some(complete))
+      }).pipe(Effect.provide(layer))
+    }))
+
+  it.effect("an overlapping retention sweep keeps a new execution of the same key", () =>
+    Effect.gen(function*() {
+      const workflow = Workflow.make("RetentionOverlap", {
+        payload: { wait: Schema.Boolean },
+        idempotencyKey: () => "same"
+      })
+      const resumeDeletion = yield* Latch.make()
+      let paused = false
+      const storageLayer = Layer.effect(
+        MessageStorage.MessageStorage,
+        Effect.map(Effect.service(MessageStorage.MessageStorage), (storage) => ({
+          ...storage,
+          clearAddress: (address, options) =>
+            Effect.suspend(() => {
+              const clear = storage.clearAddress(address, options)
+              if (paused) return clear
+              paused = true
+              return Effect.andThen(resumeDeletion.await, clear)
+            })
+        }))
+      ).pipe(Layer.provide(MessageStorage.layerMemory))
+      const layer = Layer.mergeAll(
+        workflow.toLayer(({ wait }) => wait ? DurableClock.sleep({ name: "nap", duration: "1 hour" }) : Effect.void),
+        ClusterWorkflowEngine.retention({ workflow, retention: "1 minute", interval: "70 seconds" }),
+        ClusterWorkflowEngine.retention({
+          workflow,
+          retention: "1 minute",
+          interval: "80 seconds",
+          shardGroup: "workflow"
+        })
+      ).pipe(Layer.provideMerge(makeTestWorkflowEngine({ storageLayer })))
+
+      yield* Effect.gen(function*() {
+        yield* TestClock.adjust(1)
+        const executionId = yield* workflow.execute({ wait: false }, { discard: true })
+        yield* pollUntil(workflow, executionId, "Complete")
+        yield* TestClock.adjust("85 seconds")
+        assert.isTrue(paused)
+        assert.isTrue(Option.isNone(yield* workflow.poll(executionId)))
+        assert.strictEqual(yield* workflow.execute({ wait: true }, { discard: true }), executionId)
+        yield* pollUntil(workflow, executionId, "Suspended")
+        yield* resumeDeletion.open
+        // Only finishes if both the run and its durable clock were kept.
+        yield* TestClock.adjust("1 hour")
+        yield* pollUntil(workflow, executionId, "Complete")
+      }).pipe(Effect.provide(layer))
+    }))
+
   it.effect("retention keeps children until their parent finishes, then deletes every record", () =>
     Effect.gen(function*() {
       const runs: Array<string> = []

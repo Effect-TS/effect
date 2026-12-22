@@ -855,6 +855,27 @@ describe("SqlMessageStorage", () => {
           expect(yield* sql`SELECT id FROM cluster_messages WHERE request_id = ${requestId}`).toEqual([])
         }).pipe(Effect.ensuring(Effect.orDie(truncate))))
 
+      it.effect("clearAddress clears nothing once the expected request is gone", () =>
+        Effect.gen(function*() {
+          yield* truncate
+          const storage = yield* MessageStorage.MessageStorage
+          const save = Effect.gen(function*() {
+            const request = yield* makeRequest({
+              rpc: PrimaryKeyTest,
+              payload: PrimaryKeyTest.payloadSchema.make({ id: 1 })
+            })
+            const result = yield* storage.saveRequest(request)
+            assert.strictEqual(result._tag, "Success")
+            return request.envelope
+          })
+          const first = yield* save
+          yield* storage.clearAddress(first.address, { expectedRequestId: first.requestId })
+          const second = yield* save
+          yield* storage.clearAddress(first.address, { expectedRequestId: first.requestId })
+          const stored = yield* storage.requestsForAddress({ address: first.address, tag: PrimaryKeyTest._tag })
+          assert.deepStrictEqual(stored.map(({ requestId }) => requestId), [String(second.requestId)])
+        }).pipe(Effect.ensuring(Effect.orDie(truncate))))
+
       it.effect("processedRequests pages through a tag's completed requests by reply id", () =>
         Effect.gen(function*() {
           yield* truncate
