@@ -992,7 +992,7 @@ export const schemaBodyJson = <S extends Schema.Constraint>(
       self: HttpClientRequest,
       body: unknown
     ): Effect.Effect<HttpClientRequest, HttpBody.HttpBodyError, S["EncodingServices"]> =>
-      Effect.map(encode(body), (body) => setBody(self, body))
+      Effect.mapEager(encode(body), (body) => setBody(self, body))
   )
 }
 
