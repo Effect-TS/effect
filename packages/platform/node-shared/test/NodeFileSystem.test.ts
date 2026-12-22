@@ -251,6 +251,8 @@ vi.mock("node:fs", async (importOriginal) => {
     close: (_fd: number, callback: (error: null) => void) => callback(null),
     stat,
     fstat: stat,
+    statfs: (_path: string, _options: { bigint: true }, callback: (error: null, stats: object) => void) =>
+      callback(null, state.values),
     write: (
       _fd: number,
       _buffer: Uint8Array,
@@ -332,6 +334,21 @@ describe("NodeFileSystem precision", { concurrent: false }, () => {
       const file = yield* fs.open("precision.bin", { flag: "r+" })
       yield* Effect.flip(file.writeAll(new Uint8Array([1, 2, 3])))
       assert.deepStrictEqual(state.positions, [0, 1, undefined])
+    }).pipe(Effect.provide(NodeFileSystem.layer)))
+
+  it.effect("statfs uses frsize, falls back to bsize, preserves precision, and clamps negative available", () =>
+    Effect.gen(function*() {
+      const fs = yield* FileSystem.FileSystem
+      state.values = { bsize: 1_048_576n, frsize: 4096n, blocks: oversized, bfree: 9n, bavail: 7n }
+      assert.deepStrictEqual(yield* fs.statfs("."), {
+        total: ByteSize.bytes(4096n * oversized),
+        available: ByteSize.bytes(4096n * 7n)
+      })
+      state.values = { bsize: 4096n, blocks: 10n, bfree: 1n, bavail: -1n }
+      assert.deepStrictEqual(yield* fs.statfs("."), {
+        total: ByteSize.bytes(40_960),
+        available: ByteSize.bytes(0)
+      })
     }).pipe(Effect.provide(NodeFileSystem.layer)))
 
   for (const method of ["stat", "fstat"] as const) {
