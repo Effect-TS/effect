@@ -133,6 +133,23 @@ describe("OtlpTracer", () => {
     }).pipe(Effect.provide(layer))
   })
 
+  it.effect("preserves the failure and exports the span when reading the reason tag throws", () => {
+    const { exports, layer } = capture()
+    const error = Object.assign(new Error("boom"), {
+      reason: {
+        get _tag() {
+          throw new Error("unreadable")
+        }
+      }
+    })
+    return Effect.gen(function*() {
+      const result = yield* Effect.fail(error).pipe(Effect.withSpan("test"), Effect.flip)
+      assert.strictEqual(result, error)
+      yield* (yield* OtlpExporter.Flusher).flush
+      assert.strictEqual(exports[0].spans[0].events.length, 1)
+    }).pipe(Effect.provide(layer))
+  })
+
   it.effect("pads 64-bit trace ids in spans and links", () => {
     const { exports, layer } = capture()
     const parent = Tracer.externalSpan({ traceId: "463ac35c9f6413ad", spanId: "0020000000000001" })
