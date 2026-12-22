@@ -939,9 +939,21 @@ describe("OtlpExporter", () => {
         )
       }))
 
-    it.effect("ignores full and malformed acknowledgements and truncates long messages", () => {
-      const long = JSON.stringify({ partialSuccess: { rejectedLogRecords: "1", errorMessage: "a".repeat(5000) } })
-      const acknowledgements = ["{}", "not json", long]
+    it.effect("ignores full, malformed and oversized acknowledgements and truncates long messages", () => {
+      const acknowledgement = (messageLength: number) =>
+        JSON.stringify({ partialSuccess: { rejectedLogRecords: "1", errorMessage: "a".repeat(messageLength) } })
+      let cancelled = false
+      let pulls = 0
+      const oversized = new ReadableStream({
+        pull(controller) {
+          if (pulls++ > 0) return controller.close()
+          controller.enqueue(new TextEncoder().encode(acknowledgement(64 * 1024)))
+        },
+        cancel() {
+          cancelled = true
+        }
+      }, { highWaterMark: 0 })
+      const acknowledgements = ["{}", "not json", oversized, acknowledgement(5000)]
       let attempts = 0
       const httpClient = HttpClient.make((request) =>
         Effect.succeed(HttpClientResponse.fromWeb(request, new Response(acknowledgements[attempts++])))
@@ -965,6 +977,7 @@ describe("OtlpExporter", () => {
           yield* flusher.flush
         }
         assert.strictEqual(attempts, acknowledgements.length)
+        assert.isTrue(cancelled)
         assert.deepStrictEqual(logs, [["OTLP partial success", { rejected: 1, message: "a".repeat(1024) }]])
       }).pipe(
         Effect.provideService(HttpClient.HttpClient, httpClient),
