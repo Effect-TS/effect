@@ -431,6 +431,33 @@ describe("HtmlLocator", () => {
       ).toEqual(["Theme", "Mute", "Help", "Reset", "Start later"])
     })
 
+    it("aria-labelledby reads names of referenced checkboxes and radio buttons", () => {
+      const container = document.createElement("div")
+      container.innerHTML = `
+        <input id="daily" type="checkbox" aria-label="Daily digest">
+        <button aria-labelledby="daily">Toggle</button>
+        <label for="weekly">Weekly summary</label>
+        <input id="weekly" type="checkbox">
+        <button aria-labelledby="weekly">Toggle</button>
+        <label><input id="instant" type="radio"> Instant</label>
+        <button aria-labelledby="instant">Toggle</button>
+        <button id="edit" aria-labelledby="edit daily">Edit</button>
+        <input id="cyclic" type="checkbox" aria-labelledby="cycle">
+        <button id="cycle" aria-labelledby="cyclic">Fallback</button>`
+      expect(
+        HtmlLocator.queryAllByRole(container, "button").map((node) => HtmlLocator.nameOf(container, node))
+      ).toEqual([
+        "Daily digest",
+        "Weekly summary",
+        "Instant",
+        "Edit Daily digest",
+        "Fallback"
+      ])
+      expect(
+        HtmlLocator.queryAllByRole(container, "button", { name: "Daily digest" })
+      ).toEqual([container.querySelector("button")])
+    })
+
     it("accessibleElements lists what has a role and isn't hidden, as it was when read", () => {
       const container = document.createElement("div")
       container.innerHTML = `<nav><span><button>Send</button></span><button hidden>Hidden</button></nav>`
