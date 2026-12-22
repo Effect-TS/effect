@@ -6,6 +6,7 @@ import { Struct } from "effect"
 import * as Context from "effect/Context"
 import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
+import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
 import { flow } from "effect/Function"
 import {
@@ -26,6 +27,7 @@ import * as Layer from "effect/Layer"
 import * as Option from "effect/Option"
 import * as Schedule from "effect/Schedule"
 import * as Schema from "effect/Schema"
+import * as Scope from "effect/Scope"
 import type * as Socket from "effect/socket/Socket"
 import * as Stream from "effect/Stream"
 import { mkdtempSync, openAsBlob, rmSync, truncateSync, writeFileSync } from "node:fs"
@@ -914,6 +916,27 @@ describe("NodeHttpClient trailers", () => {
         const error = yield* Effect.flip(HttpClientResponse.trailers(response))
         assert.strictEqual(error.reason._tag, "DecodeError")
       }).pipe(Effect.timeout("2 seconds"), Effect.provide(layer)))
+
+    it.live.each(["response", "refused upgrade"])(
+      "fails when the scope of an unread %s closes",
+      (kind) =>
+        Effect.gen(function*() {
+          const { url } = yield* makeTrailersServer
+          const client = HttpClient.withScope(yield* HttpClient.HttpClient)
+          const request = HttpClientRequest.get(`${url}/trailers`)
+          const scope = yield* Scope.make()
+          const response = yield* client.execute(
+            kind === "response" ? request : HttpClientRequest.upgrade(request, "tcp")
+          ).pipe(Scope.provide(scope))
+          const waiting = yield* Effect.forkChild(Effect.flip(HttpClientResponse.trailers(response)), {
+            startImmediately: true
+          })
+          // Let the whole response arrive, as the transport then ignores the abort.
+          yield* Effect.sleep("50 millis")
+          yield* Scope.close(scope, Exit.void)
+          assert.strictEqual((yield* Fiber.join(waiting)).reason._tag, "DecodeError")
+        }).pipe(Effect.timeout("2 seconds"), Effect.provide(layer))
+    )
 
     it.live("reads the trailers of a refused upgrade", () =>
       Effect.gen(function*() {

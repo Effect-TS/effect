@@ -243,7 +243,7 @@ export const stream = <E, R>(
  * - Succeeds with `None` right away when the backend cannot expose trailers,
  *   such as fetch.
  * - Fails with a `DecodeError` when the body closes before its end, including
- *   when reading it is cancelled.
+ *   when reading it is cancelled or the request's scope closes.
  *
  * Trailers can be read any number of times. Interrupting a read does not affect
  * the body.
@@ -252,6 +252,11 @@ export const stream = <E, R>(
  *
  * This does not read the body. Waiting for trailers before reading the body in
  * the same fiber never completes, even when the body is empty.
+ *
+ * Over HTTP/2, Undici reports a stream the server resets with `CANCEL` or
+ * `NO_ERROR` as a normal end. Unless a `content-length` reveals the missing
+ * bytes, the truncated body reads successfully and the trailers are empty, so
+ * treat a missing trailer you expect, such as `grpc-status`, as a failure.
  *
  * **Example** (Reading a checksum after a streamed body)
  *
