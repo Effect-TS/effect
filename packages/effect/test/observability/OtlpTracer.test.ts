@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Cause, ConfigProvider, Effect, Exit, Layer, Tracer } from "effect"
+import { Cause, ConfigProvider, Data, Effect, Exit, Layer, Tracer } from "effect"
 import { HttpClient, HttpClientResponse } from "effect/http"
 import type { HttpClientError } from "effect/http"
 import { OtlpExporter, OtlpSerialization, OtlpTracer } from "effect/observability"
@@ -23,7 +23,7 @@ const capture = (tracer = tracerLayer()) => {
       traceId: string
       links: Array<{ traceId: string }>
       status: { code: number }
-      events: Array<{ name: string }>
+      events: Array<{ name: string; attributes: Array<{ key: string; value: { stringValue?: string } }> }>
     }>
   }> = []
   const httpClient = HttpClient.makeWith(
@@ -103,6 +103,33 @@ describe("OtlpTracer", () => {
       const span = exports[0].spans[0]
       assert.deepStrictEqual(span.status, { code: 0 })
       assert.deepStrictEqual(span.events, [])
+    }).pipe(Effect.provide(layer))
+  })
+
+  it.effect("adds the reason tag to the exception event of each error with a tagged reason", () => {
+    const { exports, layer } = capture()
+    class AgentError extends Data.TaggedError("AgentError")<{
+      readonly reason: { readonly _tag: "NonZeroExit"; readonly exitCode: number } | { readonly _tag: "EmptyReply" }
+    }> {}
+    const cause = Cause.fromReasons([
+      Cause.makeFailReason(new AgentError({ reason: { _tag: "NonZeroExit", exitCode: 1 } })),
+      Cause.makeFailReason(new Error("no reason")),
+      Cause.makeDieReason(new AgentError({ reason: { _tag: "EmptyReply" } }))
+    ])
+    return Effect.gen(function*() {
+      yield* Effect.exit(Effect.failCause(cause).pipe(Effect.withSpan("test")))
+      yield* (yield* OtlpExporter.Flusher).flush
+      const standard = ["exception.type", "exception.message", "exception.stacktrace"]
+      assert.deepStrictEqual(
+        exports[0].spans[0].events.map((event) => event.attributes.map((_) => _.key)),
+        [[...standard, "effect.error.reason"], standard, [...standard, "effect.error.reason"]]
+      )
+      assert.deepStrictEqual(
+        exports[0].spans[0].events.map((event) =>
+          event.attributes.find((_) => _.key === "effect.error.reason")?.value.stringValue
+        ),
+        ["NonZeroExit", undefined, "EmptyReply"]
+      )
     }).pipe(Effect.provide(layer))
   })
 

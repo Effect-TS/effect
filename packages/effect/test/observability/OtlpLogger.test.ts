@@ -145,6 +145,15 @@ describe("OtlpLogger", () => {
     }).pipe(Effect.provide(makeTestLayer(httpClient)))
   })
 
+  it.effect("adds the reason tag of the first error", () => {
+    const { httpClient, requests } = capture()
+    return Effect.gen(function*() {
+      yield* Effect.logError("boom", Cause.fail({ _tag: "AgentError", reason: { _tag: "NonZeroExit", exitCode: 1 } }))
+      yield* (yield* OtlpExporter.Flusher).flush
+      assert.deepStrictEqual(attributesOf(requests[0])["effect.error.reason"], { stringValue: "NonZeroExit" })
+    }).pipe(Effect.provide(makeTestLayer(httpClient)))
+  })
+
   it.effect("pads a 64-bit trace id to 32 hex characters", () => {
     const { httpClient, requests } = capture()
     return Effect.gen(function*() {
