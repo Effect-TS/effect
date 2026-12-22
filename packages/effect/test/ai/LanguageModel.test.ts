@@ -1778,6 +1778,37 @@ describe("LanguageModel", () => {
         deepStrictEqual(calls[1]!.prompt, fullPrompt)
       }))
 
+    it.effect("does not start tool handlers when an incremental response chunk has an incomplete finish", () =>
+      Effect.gen(function*() {
+        let handlerCalls = 0
+        const toolCall = { type: "tool-call" as const, name: "MyTool", params: { testParam: "a" } }
+
+        yield* LanguageModel.streamText({ prompt: "hello", toolkit: MyToolkit }).pipe(
+          Stream.runDrain,
+          TestUtils.withLanguageModel({
+            streamText: [
+              { ...toolCall, id: "call_1" },
+              { ...toolCall, id: "call_2" },
+              { ...finishPart, reason: "length" }
+            ]
+          }),
+          Effect.provide(MyToolkit.toLayer({
+            MyTool: () =>
+              Effect.sync(() => {
+                handlerCalls++
+                return { testSuccess: "done" }
+              })
+          })),
+          Effect.provideService(ResponseIdTracker.ResponseIdTracker, {
+            clearUnsafe() {},
+            markParts() {},
+            prepareUnsafe: () => Option.some({ previousResponseId: "resp_prev", prompt: Prompt.make("hello") })
+          })
+        )
+
+        strictEqual(handlerCalls, 0)
+      }))
+
     it.effect("does not retry an incremental stream after emitting a tool call", () =>
       Effect.gen(function*() {
         const prompt = Prompt.make([
