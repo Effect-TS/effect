@@ -757,6 +757,51 @@ describe("McpServer", () => {
       assert.deepInclude(messages.at(-1), { id: 3, result: { content: [] } })
     }))
 
+  for (const transport of ["stdio", "HTTP batch"] as const) {
+    it.effect(`should pass JSON arguments to tools unchanged over ${transport}`, () =>
+      Effect.gen(function*() {
+        const received: Array<unknown> = []
+        const registrations = Layer.effectDiscard(McpServer.McpServer.use((server) =>
+          server.addTool({
+            tool: new McpSchema.Tool({ name: "Inspect", inputSchema: { type: "object" } }),
+            annotations: Context.empty(),
+            handle: (payload) => {
+              received.push(payload.value)
+              return Effect.succeed(new McpSchema.CallToolResult({ content: [] }))
+            }
+          })
+        ))
+        const protocol = McpProtocol.v2025_03_26
+        let send: (frame: string) => Effect.Effect<unknown>
+        if (transport === "stdio") {
+          const fixture = yield* makeMcpStdioHarness(protocol, [protocol], registrations)
+          yield* fixture.initialize()
+          send = (frame) => Effect.andThen(fixture.sendChunk(`${frame}\n`), fixture.takeMessage)
+        } else {
+          const harness = yield* makeHttpHarness(registrations.pipe(Layer.provideMerge(makeServerLayer({
+            name: "RawArguments",
+            protocols: [protocol]
+          }))))
+          const headers = yield* initializeHttpSession(harness, protocol)
+          send = (frame) =>
+            harness.postText(`[${frame}]`, headers).pipe(
+              Effect.flatMap(readMcpHttpResponse),
+              Effect.map((message) => Array.isArray(message) ? message[0] : message)
+            )
+        }
+        const call = (id: number, value: string) =>
+          send(
+            `{"jsonrpc":"2.0","id":${id},"method":"tools/call","params":{"name":"Inspect","arguments":{"value":${value}}}}`
+          )
+
+        assert.deepInclude(yield* call(2, "-0"), { id: 2, result: { content: [] } })
+        assert.nestedPropertyVal(yield* call(3, "1e400"), "error.code", McpSchema.INVALID_PARAMS_ERROR_CODE)
+
+        assert.strictEqual(received.length, 1)
+        assert.isTrue(Object.is(received[0], -0))
+      }))
+  }
+
   for (const transport of ["http", "stdio"] as const) {
     it.effect(`should reject stateless requests inside a legacy ${transport} batch`, () =>
       Effect.gen(function*() {

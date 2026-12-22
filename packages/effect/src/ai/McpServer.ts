@@ -3300,11 +3300,12 @@ interface McpJsonRpcParser extends RpcSerialization.Parser {
 function mcpJsonRpcSerialization(options?: {
   readonly contentType?: string | undefined
 }) {
-  const serialization = RpcSerialization.jsonRpc({ ...options, strict: true })
+  const rpcOptions = { ...options, strict: true }
+  const serialization = RpcSerialization.jsonRpc(rpcOptions)
   return {
     ...serialization,
     makeUnsafe: (options?: Parameters<typeof serialization.makeUnsafe>[0]): McpJsonRpcParser => {
-      const parser = serialization.makeUnsafe(options)
+      const parser = RpcSerialization.makeJsonRpcParser(rpcOptions, options)
       const cancelledIds = new Set<string | number>()
       // Placeholder ids of invalid batch entries, written back as `null`. They
       // are fractions, so they never collide with a valid client id.
@@ -3319,7 +3320,7 @@ function mcpJsonRpcSerialization(options?: {
       return {
         decode: parser.decode,
         decodeMessage: (message) =>
-          parser.decode(JSON.stringify(Array.isArray(message) ? message.map(invalidRequest) : message)),
+          parser.decodeMessage(Array.isArray(message) ? message.map(invalidRequest) : message),
         encode: (response) => {
           if (Predicate.isReadonlyObject(response)) {
             const cancelledId = cancelledResponses.get(response)
