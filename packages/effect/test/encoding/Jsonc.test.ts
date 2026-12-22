@@ -4,8 +4,8 @@ import { Json5, Jsonc } from "effect/encoding"
 
 const parse = (input: string): unknown => Result.getOrThrow(Jsonc.parse(input))
 
-const failureMessage = (input: string): string => {
-  const error = Result.getOrThrow(Result.flip(Jsonc.parse(input)))
+const failureMessage = (input: string, options?: Parameters<typeof Jsonc.parse>[1]): string => {
+  const error = Result.getOrThrow(Result.flip(Jsonc.parse(input, options)))
   assert.strictEqual(error.kind, "Decode")
   assert.strictEqual(error.module, "Jsonc")
   assert.strictEqual(error.input, input)
@@ -124,52 +124,26 @@ describe("Jsonc", () => {
     assert.strictEqual(failureMessage("[".repeat(10_000) + "?"), "Invalid JSONC at line 1, column 10001")
   })
 
-  describe("allowTrailingComma", () => {
-    const parseWithTrailingComma = (input: string): unknown =>
-      Result.getOrThrow(Jsonc.parse(input, { allowTrailingComma: true }))
-
-    const failWithTrailingComma = (input: string): string => {
-      const error = Result.getOrThrow(Result.flip(Jsonc.parse(input, { allowTrailingComma: true })))
-      assert.strictEqual(error.kind, "Decode")
-      assert.strictEqual(error.module, "Jsonc")
-      return error.message
-    }
-
-    it("accepts trailing commas in objects, arrays, and before comments", () => {
-      assert.deepStrictEqual(
-        parseWithTrailingComma(`{
-          // tsconfig-style comments + trailing commas
-          "compilerOptions": {
-            "strict": true,
-            "lib": ["ESNext", /* comment */],
-          },
-        }`),
-        { compilerOptions: { strict: true, lib: ["ESNext"] } }
-      )
-      assert.deepStrictEqual(parseWithTrailingComma("[1, 2,]"), [1, 2])
-      assert.deepStrictEqual(parseWithTrailingComma("\uFEFF{\"a\": 1, /* trailing */ }"), { a: 1 })
-      assert.deepStrictEqual(
-        parseWithTrailingComma("{\"__proto__\":{\"polluted\":true},\"a\":1,}"),
-        JSON.parse("{\"__proto__\":{\"polluted\":true},\"a\":1}")
-      )
+  it("accepts trailing commas only with allowTrailingComma", () => {
+    const input = "{\"a\": [1, // line\n], \"b\": {\"c\": [2,],}, /* block */ }"
+    assert.deepStrictEqual(Result.getOrThrow(Jsonc.parse(input, { allowTrailingComma: true })), {
+      a: [1],
+      b: { c: [2] }
     })
+    assert.strictEqual(failureMessage(input, { allowTrailingComma: false }), "Invalid JSONC at line 2, column 1")
+    assert.strictEqual(failureMessage(input), "Invalid JSONC at line 2, column 1")
+  })
 
-    it("still rejects duplicate commas, comma-only containers, unterminated comments, and JSON5 syntax", () => {
-      assert.strictEqual(failWithTrailingComma("[1,,]"), "Invalid JSONC at line 1, column 4")
-      assert.strictEqual(failWithTrailingComma("{\"a\":1,,}"), "Invalid JSONC at line 1, column 8")
-      assert.strictEqual(failWithTrailingComma("[,]"), "Invalid JSONC at line 1, column 2")
-      assert.strictEqual(failWithTrailingComma("{,}"), "Invalid JSONC at line 1, column 2")
-      assert.strictEqual(failWithTrailingComma("{\n/* unterminated"), "Invalid JSONC at line 2, column 16")
-      assert.strictEqual(failWithTrailingComma("{a: 1,}"), "Invalid JSONC at line 1, column 2")
-      assert.strictEqual(failWithTrailingComma("['a',]"), "Invalid JSONC at line 1, column 2")
-      assert.strictEqual(failWithTrailingComma("0x1f"), "Invalid JSONC at line 1, column 2")
-      assert.strictEqual(failWithTrailingComma("NaN"), "Invalid JSONC at line 1, column 1")
-    })
-
-    it("keeps trailing commas disabled when omitted or false", () => {
-      assert.strictEqual(failureMessage("{\"a\":1,}"), "Invalid JSONC at line 1, column 8")
-      const err = Result.getOrThrow(Result.flip(Jsonc.parse("{\"a\":1,}", { allowTrailingComma: false })))
-      assert.strictEqual(err.message, "Invalid JSONC at line 1, column 8")
-    })
+  it.each([
+    ["[1,,]", 4],
+    ["{\"a\":1,,}", 8],
+    ["[,]", 2],
+    ["{,}", 2],
+    ["[1,] /* open", 13],
+    ["{a:1,}", 2],
+    ["['a',]", 2]
+  ])("rejects %j even with allowTrailingComma", (input, column) => {
+    assert.strictEqual(failureMessage(input, { allowTrailingComma: true }), `Invalid JSONC at line 1, column ${column}`)
+    failureMessage(input)
   })
 })

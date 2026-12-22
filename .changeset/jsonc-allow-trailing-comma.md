@@ -1,5 +1,5 @@
 ---
-"effect": minor
+"effect": patch
 ---
 
-Add an optional `allowTrailingComma` option (defaulting to `false`) to `Jsonc.parse` to allow trailing commas in objects and arrays, including before comments.
+Add an `allowTrailingComma` option to `Jsonc.parse` to accept trailing commas in objects and arrays.
