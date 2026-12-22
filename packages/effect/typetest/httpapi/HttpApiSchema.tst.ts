@@ -16,6 +16,17 @@ describe("HttpApiSchema", () => {
     })
   })
 
+  describe("httpApiStatus annotation", () => {
+    it("accepts status codes and names", () => {
+      expect(Schema.String.annotate).type.toBeCallableWith({ httpApiStatus: 404 })
+      expect(Schema.String.annotate).type.toBeCallableWith({ httpApiStatus: "NotFound" })
+    })
+
+    it("rejects unknown status names", () => {
+      expect(Schema.String.annotate).type.not.toBeCallableWith({ httpApiStatus: "NotFond" })
+    })
+  })
+
   describe("StreamSse", () => {
     it("preserves event and error schemas", () => {
       const Events = Schema.Struct({
