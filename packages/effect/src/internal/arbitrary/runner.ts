@@ -13,7 +13,8 @@ import type {
   ReturnedFalse,
   SampleError,
   SampleOptions,
-  SchemaOptions
+  SchemaOptions,
+  unfold as unfoldArbitrary
 } from "../../Arbitrary.ts"
 import * as Effect from "../../Effect.ts"
 import * as Fiber from "../../Fiber.ts"
@@ -202,6 +203,7 @@ const generateAttempt = <A>(
     shrinks,
     diagnostics,
     diagnosticPath: [],
+    sequencePath: diagnostics !== undefined && generator.hasSequence ? [] : undefined,
     // This is fast-check v4.9.0's run-dependent numeric bias schedule (MIT). It makes short checks edge-heavy while
     // progressively dedicating more attempts to the complete domain, without becoming part of the public API.
     // https://github.com/dubzzz/fast-check/blob/v4.9.0/packages/fast-check/src/check/property/IRawProperty.ts#L92-L95
@@ -247,7 +249,8 @@ export function map<A, B>(self: Arbitrary<A>, f: (value: A) => B): Arbitrary<B> 
       Model.mapGeneration(
         self.gen.generate(state),
         (attempt) => attempt._tag === "Discarded" ? attempt : Model.mapSample(attempt, f)
-      )
+      ),
+    self.gen.hasSequence
   ))
 }
 
@@ -261,7 +264,8 @@ export function filter<A>(self: Arbitrary<A>, predicate: (value: A) => boolean):
         if (!state.shrinks) return predicate(attempt.value) ? attempt : Model.discarded
         const sample = Model.filterSample(attempt, predicate)
         return sample ?? Model.discarded
-      })
+      }),
+    self.gen.hasSequence
   ))
 }
 
@@ -283,20 +287,26 @@ export function filterMap<A, B, X>(
           if (attempt._tag === "Discarded") return attempt
           const result = apply(attempt.value)
           return Option.isSome(result) ? Model.makeSample(result.value) : Model.discarded
-        })
+        }),
+    self.gen.hasSequence
   ))
 }
 
-/** @internal */
-export function array<A>(item: Arbitrary<A>, options?: ArrayOptions): Arbitrary<Array<A>> {
+function lengthBounds(name: string, options?: ArrayOptions) {
   const minimum = options?.minLength ?? 0
   const maximum = options?.maxLength ?? 0xffffffff
   if (
     !Number.isInteger(minimum) || minimum < 0 || minimum > 0xffffffff ||
     !Number.isInteger(maximum) || maximum < minimum || maximum > 0xffffffff
   ) {
-    throw new RangeError("Arbitrary.array: expected 0 <= minLength <= maxLength <= 4294967295 with integer lengths")
+    throw new RangeError(`Arbitrary.${name}: expected 0 <= minLength <= maxLength <= 4294967295 with integer lengths`)
   }
+  return { minimum, maximum }
+}
+
+/** @internal */
+export function array<A>(item: Arbitrary<A>, options?: ArrayOptions): Arbitrary<Array<A>> {
+  const { minimum, maximum } = lengthBounds("array", options)
   const child = item.gen
   const minCost = minimum === 0 ? 0 : minimum * child.minCost
   return make(Model.makeGenerator(minCost, (state) => {
@@ -321,7 +331,124 @@ export function array<A>(item: Arbitrary<A>, options?: ArrayOptions): Arbitrary<
           minimum
         }, state.shrinks)
     )
-  }))
+  }, child.hasSequence))
+}
+
+function recordInsufficientLength(
+  { diagnostics, sequencePath }: Model.GenerationState,
+  minimum: number,
+  length: number
+): void {
+  if (diagnostics === undefined) return
+  const path = sequencePath ?? []
+  for (let i = 0; i < diagnostics.length; i++) {
+    const previous = diagnostics[i]
+    if (
+      previous._tag === "InsufficientLength" && previous.minimum === minimum &&
+      previous.path.length === path.length && previous.path.every((key, index) => key === path[index])
+    ) {
+      if (previous.length < length) diagnostics[i] = { ...previous, length }
+      return
+    }
+  }
+  diagnostics.push({ _tag: "InsufficientLength", path: path.slice(), minimum, length })
+}
+
+const maxUnfoldRejections = 100
+
+/** @internal */
+export function unfold<S, C extends Arbitrary<any>, A>(
+  options: Parameters<typeof unfoldArbitrary<S, C, A>>[0]
+): Arbitrary<Array<A>> {
+  const { initial, choose, step } = options
+  type D = Parameters<typeof step>[1]
+  const { minimum, maximum } = lengthBounds("unfold", options)
+
+  const shrink = (items: ReadonlyArray<Model.Retained<D>>, start = 0): Model.ShrinkPull<Model.Attempt<Array<A>>> =>
+    Arrays.shrinkEdits(
+      items,
+      minimum,
+      (next, nextStart) => {
+        // Compact the fresh edit in place so later edits cannot resurrect skipped decisions.
+        const values: Array<A> = []
+        let current = initial()
+        let ready = false
+        for (const item of next) {
+          if (!ready) {
+            if (choose(current, values.length) === undefined) break
+            ready = true
+          }
+          const result = step(current, item.value, values.length)
+          if (Option.isNone(result)) continue
+          next[values.length] = item
+          values.push(result.value[0])
+          current = result.value[1]
+          ready = false
+        }
+        if (values.length < minimum) return Model.discarded
+        // Dropping a decision can make an earlier shrink viable again, just like a block deletion.
+        const start = values.length < next.length ? 0 : nextStart
+        next.length = values.length
+        const nextShrinks = next.length > minimum || next.some((item) => item.shrinks !== undefined)
+          ? shrink(next, start)
+          : undefined
+        return Model.makeSample(values, nextShrinks)
+      },
+      start
+    )
+
+  return make(Model.makeGenerator(0, (state) => {
+    const length = Model.randomLength(state, minimum, Math.min(maximum, Math.max(minimum, state.size)))
+    if (length === 0) return Model.makeSample([])
+    const decisions: Array<Model.Sample<D>> | undefined = state.shrinks ? [] : undefined
+    const values: Array<A> = []
+    let current = initial()
+    let rejections = 0
+    let child: Model.Generator<D> | undefined
+    const childState = makeGenerationState(state, state.random, 0)
+
+    const loop = (attempt?: Model.Attempt<D>): Model.Generation<Array<A>> => {
+      while (values.length < length && rejections < maxUnfoldRejections) {
+        if (attempt === undefined) {
+          child ??= choose(current, values.length)?.gen
+          if (child === undefined) break
+          childState.budget.remaining = state.budget.remaining + child.minCost
+          const generated = child.generate(childState)
+          if (!Model.isAttempt(generated)) return Model.flatMapGeneration(generated, loop)
+          attempt = generated
+        }
+        if (attempt._tag === "Discarded") {
+          if (values.length < minimum) recordInsufficientLength(state, minimum, values.length)
+          return attempt
+        }
+        const result = step(current, attempt.value, values.length)
+        if (Option.isNone(result)) {
+          rejections++
+        } else {
+          state.budget.remaining = Math.min(state.budget.remaining, childState.budget.remaining)
+          decisions?.push(attempt)
+          values.push(result.value[0])
+          current = result.value[1]
+          child = undefined
+          rejections = 0
+        }
+        attempt = undefined
+      }
+      if (values.length < minimum) {
+        recordInsufficientLength(state, minimum, values.length)
+        return Model.discarded
+      }
+      if (
+        decisions === undefined ||
+        (decisions.length <= minimum && !decisions.some((decision) => decision.shrinks !== undefined))
+      ) {
+        return Model.makeSample(values)
+      }
+      return Model.makeSampleWithLazyShrinks(values, () => shrink(decisions.map(Model.retain)))
+    }
+
+    return loop()
+  }, true))
 }
 
 /** @internal */
@@ -335,14 +462,19 @@ export function all(
     : keys!.map((key) => (input as Record<PropertyKey, Arbitrary<any>>)[key])
   const generators = members.map((member) => member.gen)
   let minCost = 0
-  for (let index = 0; index < generators.length; index++) minCost += generators[index].minCost
+  let hasSequence = false
+  for (let index = 0; index < generators.length; index++) {
+    minCost += generators[index].minCost
+    if (generators[index].hasSequence) hasSequence = true
+  }
   const indexes = generators.map((_, index) => index)
+  const pathKeys = hasSequence ? (keys ?? indexes) : undefined
   return make(Model.makeGenerator(
     minCost,
     (state) => {
       const order = indexes.length < 2 ? undefined : Model.shuffle(state, indexes)
       return Model.mapComputation(
-        Model.generateProduct(generators, state, order, minCost),
+        Model.generateProduct(generators, state, order, minCost, pathKeys),
         (samples) => {
           if (samples === undefined) return Model.discarded
           return Model.productSample(samples, (samples) => {
@@ -355,7 +487,8 @@ export function all(
           })
         }
       )
-    }
+    },
+    hasSequence
   ))
 }
 
@@ -462,7 +595,7 @@ export function flatMap<A, B>(self: Arbitrary<A>, f: (value: A) => Arbitrary<B>)
         return attempt._tag === "Discarded" ? attempt : flatMapSample(source, attempt, f, checkpoint, state, residual)
       })
     })
-  }))
+  }, true))
 }
 
 /** @internal */

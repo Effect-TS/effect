@@ -3645,19 +3645,22 @@ const snapshotRun = (def: QueryDef, label: string, decoding: boolean) => {
       return Effect.flatMap(
         Effect.all([
           args(data.args, options),
-          // A patched value is used as it is: a patch that fails `success` is reported as `PatchInvalid`, and a
-          // check of a query result mustn't throw on it. The value `~query` ships keeps its identity, so it can
-          // be referenced and is shared across readers.
+          // A patched value goes through `success` like any other, so its transformed fields are encoded and
+          // decoded. When decoding, one that fails it is kept as it is: a patch that fails `success` is reported
+          // as `PatchInvalid`, and a check of a query result mustn't throw on it. The unpatched value `~query`
+          // ships keeps its identity, so it can be referenced and is shared across readers.
           settledMap(
             result,
             (u) =>
-              data.patched ? Effect.succeed(u) : Effect.flatMap(
-                Effect.context(),
-                (ctx) =>
-                  isShipped(ctx, def, data.argsKey!, result)
-                    ? Effect.succeed(u)
-                    : success(u, options)
-              ),
+              data.patched
+                ? decoding ? Effect.orElseSucceed(success(u, options), () => u) : success(u, options)
+                : Effect.flatMap(
+                  Effect.context(),
+                  (ctx) =>
+                    isShipped(ctx, def, data.argsKey!, result)
+                      ? Effect.succeed(u)
+                      : success(u, options)
+                ),
             (u) => error(u, options)
           ),
           // A failed load more holds a typed error too, which the message log's form carries.
@@ -4238,6 +4241,11 @@ interface Entry {
    * settles or the entry reverts.
    */
   kept: boolean
+  /**
+   * Holds a bare Failure an unwatched fetch, such as a prefetch, stored. Until its first watcher, the Failure
+   * is fresh for `staleTime` like a Success, so that watcher reads it instead of fetching again.
+   */
+  handoff: boolean
   idle: Idle | undefined
   /** The interval worked out for the current settle. `undefined`: not worked out yet. */
   interval: { readonly ms: number | undefined } | undefined
@@ -4669,7 +4677,7 @@ interface CacheEnv {
   readonly store: (entry: Entry, result: Settled) => void
   /** Saves a Success that isn't stored through `store`, keeping its timestamp. */
   readonly save: (entry: Entry, result: Settled) => void
-  readonly storeFailure: (entry: Entry, cause: Cause.Cause<any>) => boolean
+  readonly storeFailure: (entry: Entry, cause: Cause.Cause<any>, trigger: Trigger) => boolean
   readonly markDefect: (
     entry: Entry,
     cause: Cause.Cause<any>
@@ -5030,7 +5038,7 @@ const listOps: ListOps = {
         }
         stored = true
       } else {
-        stored = env.storeFailure(entry, out.cause!)
+        stored = env.storeFailure(entry, out.cause!, fetch.trigger)
       }
       const server = entry.result
       getExit = server?._tag === "Success"
@@ -5485,6 +5493,7 @@ const buildCache = (
       restarts: 0,
       heldRestart: false,
       kept: false,
+      handoff: false,
       idle: undefined,
       interval: undefined,
       intervalDue: undefined,
@@ -5601,7 +5610,7 @@ const buildCache = (
   const isStale = (entry: Entry): boolean =>
     settleOnce
       ? entry.result === undefined
-      : entry.result === undefined || entry.result._tag === "Failure" ||
+      : entry.result === undefined || (entry.result._tag === "Failure" && !entry.handoff) ||
         entry.invalidated ||
         // A live stream keeps its entry fresh.
         (entry.live === undefined &&
@@ -6047,24 +6056,25 @@ const buildCache = (
     entry.heldRestart = false
     entry.interval = undefined
     entry.hydrated = false
+    entry.handoff = false
     confirmHeld(entry)
     scheduleInterval(entry)
   }
   /**
-   * Stores a fetch's Fails over the entry's last Success, and returns whether it did. An unwatched entry never
-   * holds a Failure with no previous Success, except on the server, so that one isn't stored.
+   * Stores a fetch's Fails over the entry's last Success, and returns whether it did. An unwatched entry only
+   * holds a Failure with no previous Success on the server, or as a prefetch's handoff to its first watcher.
    */
-  const storeFailure = (entry: Entry, cause: Cause.Cause<any>): boolean => {
+  const storeFailure = (entry: Entry, cause: Cause.Cause<any>, trigger: Trigger): boolean => {
     const previous = entry.result
     const previousSuccess = previous === undefined
       ? Option.none<AsyncResult.Success<any, any>>()
       : previous._tag === "Success"
       ? Option.some(previous)
       : previous.previousSuccess
-    if (
-      entry.watchers.size === 0 && !settleOnce && Option.isNone(previousSuccess)
-    ) return false
+    const handoff = entry.watchers.size === 0 && !settleOnce && Option.isNone(previousSuccess)
+    if (handoff && trigger !== "prefetch") return false
     store(entry, AsyncResult.failure(cause, { previousSuccess }))
+    entry.handoff = handoff
     return true
   }
   /** A fetcher's defect is never stored: the previous state stays, marked stale, so a remount fetches fresh. */
@@ -6126,7 +6136,7 @@ const buildCache = (
     } else if (Cause.hasDies(exit.cause)) {
       defect = markDefect(entry, exit.cause)
     } else if (Cause.hasFails(exit.cause)) {
-      stored = storeFailure(entry, failsOnly(exit.cause))
+      stored = storeFailure(entry, failsOnly(exit.cause), fetch.trigger)
     }
     // Otherwise interrupted, such as by the fetcher itself: a revert, never a Failure.
     resumeAll(entry.waiters, callerExit(exit))
@@ -6300,7 +6310,11 @@ const buildCache = (
     const entry = ensureEntry(register(def), args)
     const build = buildOf(fetcher)
     const first = entry.watchers.size === 0
-    const windowed = inWindow(entry)
+    // A fresh handed-off Failure is read like a hydrated one. A stale one goes, as if never stored.
+    const handoff = entry.handoff && !isStale(entry)
+    if (entry.handoff && !handoff) entry.result = undefined
+    entry.handoff = false
+    const windowed = inWindow(entry) || handoff
     if (holds > 0) {
       // Decided at release. The window is read now, as the decision would have been.
       held.add(entry)

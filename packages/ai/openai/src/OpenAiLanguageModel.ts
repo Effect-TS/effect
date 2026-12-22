@@ -1451,7 +1451,6 @@ const makeResponse = Effect.fnUntraced(
         tool.name === "OpenAiWebSearchPreview")
     ) as Tool.AnyProviderDefined | undefined
 
-    let hasToolCalls = false
     const parts: Array<Response.PartEncoded> = []
 
     const createdAt = new Date(rawResponse.created_at * 1000)
@@ -1522,8 +1521,6 @@ const makeResponse = Effect.fnUntraced(
         }
 
         case "function_call": {
-          hasToolCalls = true
-
           const toolName = part.name
 
           const toolParams = yield* Effect.try({
@@ -1825,7 +1822,7 @@ const makeResponse = Effect.fnUntraced(
 
     const finishReason = InternalUtilities.resolveFinishReason(
       rawResponse.incomplete_details?.reason,
-      hasToolCalls
+      parts.some(isApplicationToolCall)
     )
 
     parts.push({
@@ -2312,8 +2309,6 @@ const makeStreamResponse = Effect.fnUntraced(
                 }
                 delete activeToolCalls[event.output_index]
 
-                hasToolCalls = true
-
                 const toolName = event.item.name
                 const toolArgs = event.item.arguments
 
@@ -2632,8 +2627,6 @@ const makeStreamResponse = Effect.fnUntraced(
               Predicate.isNotUndefined(toolCall?.functionCall) &&
               !toolCall.functionCall.emitted
             ) {
-              hasToolCalls = true
-
               const toolParams = yield* Effect.try({
                 try: () => Tool.unsafeSecureJsonParse(event.arguments),
                 catch: (cause) =>
@@ -2806,6 +2799,8 @@ const makeStreamResponse = Effect.fnUntraced(
             break
           }
         }
+
+        hasToolCalls ||= parts.some(isApplicationToolCall)
 
         return parts
       })),
@@ -3205,6 +3200,12 @@ const getPromptCacheBreakpoint = (
   const promptCacheBreakpoint = input.options.openai?.promptCacheBreakpoint
   return Predicate.isNotNullish(promptCacheBreakpoint) ? { prompt_cache_breakpoint: promptCacheBreakpoint } : undefined
 }
+
+// The finish reason must be "tool-calls" whenever the application has a tool
+// call to resolve, which includes provider-defined tools that the application
+// executes, such as apply_patch or shell.
+const isApplicationToolCall = (part: Response.PartEncoded | Response.StreamPartEncoded): boolean =>
+  part.type === "tool-call" && part.providerExecuted !== true
 
 const makeItemIdMetadata = (itemId: string | undefined) => Predicate.isNotUndefined(itemId) ? { itemId } : {}
 

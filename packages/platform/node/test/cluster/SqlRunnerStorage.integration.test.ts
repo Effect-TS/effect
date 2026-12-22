@@ -496,6 +496,24 @@ describe("SqlRunnerStorage", () => {
         Effect.provide(ShardingConfig.layer())
       ), 60_000)
 
+    it.effect("keys advisory shard locks by group, independent of availableShardGroups", () =>
+      Effect.gen(function*() {
+        const storageA = yield* SqlRunnerStorage.make({})
+        const storageB = yield* SqlRunnerStorage.make({}).pipe(
+          Effect.provide(ShardingConfig.layer({ availableShardGroups: ["billing", "default"] }))
+        )
+        const defaultShard = ShardId.make("default", 1)
+        const billingShard = ShardId.make("billing", 1)
+
+        expect(yield* storageA.acquire(runnerAddress1, [defaultShard])).toEqual([defaultShard])
+        expect(yield* storageB.acquire(runnerAddress2, [billingShard, defaultShard])).toEqual([billingShard])
+      }).pipe(
+        // Release the advisory-lock connections before the PostgreSQL layer.
+        Effect.scoped,
+        Effect.provide(PgContainer.layerClientDatabase),
+        Effect.provide(ShardingConfig.layer())
+      ), 60_000)
+
     it.effect("releases a frozen runner's advisory shard locks after shardLockExpiration", () => {
       const shardLockExpiration = lockOperationInterval * 3
       return Effect.gen(function*() {
@@ -571,6 +589,24 @@ describe("SqlRunnerStorage", () => {
         TestClock.withLive
       )
     }, 60_000)
+
+    it.effect("opens and closes the advisory lock session with Neki-compatible SQL", () =>
+      Effect.gen(function*() {
+        const queries: Array<RecordedQuery> = []
+        yield* Effect.scoped(SqlRunnerStorage.make({})).pipe(Effect.provide(recordReservedQueries(queries)))
+
+        const statements = queries.flatMap(({ sql }) => sql.split(";"))
+        const routerCalls = ["pg_backend_pid", "pg_advisory_unlock_all"].flatMap((fn) => {
+          const calls = statements.filter((sql) => sql.toLowerCase().includes(fn))
+          assert.isNotEmpty(calls, `expected ${fn} on the lock connection`)
+          return calls
+        })
+        // Neki rejects a SELECT-list subquery alongside a volatile router-only function (NK013, 130).
+        assert.deepStrictEqual(routerCalls.filter((sql) => /(?:\bSELECT|,)\s*\(\s*SELECT\b/i.test(sql)), [])
+      }).pipe(
+        Effect.provide(PgContainer.layerClientDatabase),
+        Effect.provide(ShardingConfig.layer())
+      ), 60_000)
 
     it.effect(
       "restores idle_session_timeout before returning the lock connection to the pool",
@@ -744,6 +780,9 @@ describe("SqlRunnerStorage", () => {
   })
 
   it.layer(MysqlContainer.layer, { timeout: 120_000 })("mysql", (it) => {
+    // Named locks are server-wide, not per database, and these tests run
+    // concurrently, so each test taking shard locks needs its own prefix.
+    // The advisory suite owns the default prefix.
     // MySQL timeouts are whole seconds; vtgate ignores wait_timeout, so these stay MySQL-only.
     const shardLockExpiration = lockOperationInterval * 3
 
@@ -1035,7 +1074,7 @@ const registerPoolFailureTest = <E, R>(
 ) =>
   it.effect("after a pooled heartbeat fails, an empty refresh waits for the reserved connection", () => {
     const partitioned = makePartitionState()
-    const layer = StorageLayer.pipe(
+    const layer = SqlRunnerStorage.layerWith({ prefix: "pool_failure" }).pipe(
       Layer.provideMerge(wrapReservedConnections(partitioned, true).pipe(Layer.provide(Layer.orDie(client)))),
       Layer.provide(ShardingConfig.layer(partitionConfig))
     )
@@ -1054,9 +1093,9 @@ const registerPoolFailureTest = <E, R>(
       expect(yield* storage.acquire(runnerAddress1, shards)).toEqual(shards)
       const reserved = partitioned.reservedConnections
 
-      yield* sql`ALTER TABLE cluster_runners RENAME TO cluster_runners_moved`
+      yield* sql`ALTER TABLE pool_failure_runners RENAME TO pool_failure_runners_moved`
       assert(Exit.isFailure(yield* storage.refresh(runnerAddress1, withShards ? shards : []).pipe(Effect.exit)))
-      yield* sql`ALTER TABLE cluster_runners_moved RENAME TO cluster_runners`
+      yield* sql`ALTER TABLE pool_failure_runners_moved RENAME TO pool_failure_runners`
       // the pool's failure leaves the lock session and its locks alone
       expect(partitioned.reservedConnections).toEqual(reserved)
       expect(yield* storage.refresh(runnerAddress1, shards, { heartbeat: false })).toEqual(shards)

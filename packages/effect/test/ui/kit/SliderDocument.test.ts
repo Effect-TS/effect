@@ -85,17 +85,17 @@ it.effect("inside a shadow root, a direction change there or above its host move
     const wrapper = shadow.appendChild(document.createElement("div"))
     yield* BrowserHost.mountEffect(Page, {}, wrapper)
     yield* tick
-    const thumb = () => shadow.querySelector(".thumb")!.getAttribute("style")
-    assert.strictEqual(thumb(), "--slider-thumb-position:40%")
+    const thumb = () => shadow.querySelector<HTMLElement>(".thumb")!.style.getPropertyValue("--slider-thumb-position")
+    assert.strictEqual(thumb(), "40%")
     wrapper.style.direction = "rtl"
     yield* tick
-    assert.strictEqual(thumb(), "--slider-thumb-position:60%")
+    assert.strictEqual(thumb(), "60%")
     wrapper.style.removeProperty("direction")
     yield* tick
-    assert.strictEqual(thumb(), "--slider-thumb-position:40%")
+    assert.strictEqual(thumb(), "40%")
     app.style.direction = "rtl"
     yield* tick
-    assert.strictEqual(thumb(), "--slider-thumb-position:60%")
+    assert.strictEqual(thumb(), "60%")
   }).pipe(Effect.scoped))
 
 it.effect("a lost pointer capture or window blur ends a drag with one commit, and later moves and releases change nothing", () =>

@@ -15,7 +15,7 @@
   note: "Compose independently handled commands with Command.withSubcommands instead of parsing a tuple union."
 "@effect/cli/CommandDescriptor#Command.Variance":
   replacement: "Command.Command.Variance"
-  note: "The command variance helper remains conceptually, now tracking input, error, and requirements."
+  note: "Now tracks input, error, handler requirements, and parser requirements."
 "@effect/cli/CommandDescriptor#getBashCompletions":
   replacement: "Completions.generate"
   note: "Completion generation moved to one shell-parameterized function; command conversion is internal."

@@ -113,6 +113,59 @@ describe("AmazonBedrockLanguageModel", () => {
         }))
     }
 
+    it.effect("sends a dynamic tool with its supplied JSON schema", () =>
+      Effect.gen(function*() {
+        const http = makeHttpClient((request) =>
+          Effect.succeed(jsonResponse(request, converseResponse([{ text: "Hi" }])))
+        )
+        const parameters = {
+          type: "object",
+          properties: { q: { type: "string" } },
+          required: ["q"]
+        }
+
+        yield* LanguageModel.generateText({
+          prompt: "Look up effect",
+          toolkit: Toolkit.make(Tool.dynamic("lookup", { parameters })),
+          disableToolCallResolution: true
+        }).pipe(
+          Effect.provide(AmazonBedrockLanguageModel.model(model)),
+          Effect.provide(http.layer)
+        )
+
+        const request = http.requests[0]
+        assertDefined(request)
+        const body = yield* getRequestBody(request)
+        const toolSpec = body.toolConfig.tools[0].toolSpec
+        assert.strictEqual(toolSpec.name, "lookup")
+        assert.deepStrictEqual(toolSpec.inputSchema.json, parameters)
+      }))
+
+    it.effect("rejects provider-defined tools", () =>
+      Effect.gen(function*() {
+        const http = makeHttpClient((request) =>
+          Effect.succeed(jsonResponse(request, converseResponse([{ text: "Hi" }])))
+        )
+        const WebSearch = Tool.providerDefined({
+          id: "test.web_search",
+          customName: "WebSearch",
+          providerName: "web_search"
+        })()
+
+        const error = yield* LanguageModel.generateText({
+          prompt: "Search for effect",
+          toolkit: Toolkit.make(WebSearch),
+          disableToolCallResolution: true
+        }).pipe(
+          Effect.provide(AmazonBedrockLanguageModel.model(model)),
+          Effect.provide(http.layer),
+          Effect.flip
+        )
+
+        assert.strictEqual(error.reason._tag, "InvalidUserInputError")
+        assert.strictEqual(http.requests.length, 0)
+      }))
+
     it.effect("omits the tool configuration when tool choice is none", () =>
       Effect.gen(function*() {
         const http = makeHttpClient((request) =>

@@ -22,7 +22,7 @@ describe("compiled homogeneous Array traversal", () => {
       assert.deepStrictEqual(yield* snapshot(), interpreted)
     }))
 
-  it.effect("resumes without replaying the pending element or rereading its accessor", () =>
+  it.effect("reads each element once per execution across multiple suspensions", () =>
     Effect.gen(function*() {
       const events: Array<string> = []
       const element = Schema.String.pipe(Schema.decode({
@@ -36,18 +36,27 @@ describe("compiled homogeneous Array traversal", () => {
         encode: SchemaGetter.passthrough()
       }))
       const schema = Schema.Array(element)
-      let reads = 0
+      const reads: Array<number> = []
       const input = ["a", "b"]
-      Object.defineProperty(input, "0", {
-        get() {
-          reads++
-          return "a"
-        }
+      input.forEach((value, index) => {
+        Object.defineProperty(input, index, {
+          get() {
+            reads.push(index)
+            return value
+          }
+        })
       })
       SchemaJITCompiler.enable(schema.ast)
-      assert.deepStrictEqual(yield* SchemaParser.decodeUnknownEffect(schema)(input), ["A", "B"])
+      const program = SchemaParser.decodeUnknownEffect(schema)(input)
+      const first = yield* program
+      assert.deepStrictEqual(first, ["A", "B"])
       assert.deepStrictEqual(events, ["a", "b"])
-      assert.strictEqual(reads, 1)
+      assert.deepStrictEqual(reads, [0, 1])
+      const second = yield* program
+      assert.notStrictEqual(first, second)
+      assert.deepStrictEqual(second, ["A", "B"])
+      assert.deepStrictEqual(events, ["a", "b", "a", "b"])
+      assert.deepStrictEqual(reads, [0, 1, 0, 1])
     }))
 
   it("passes missing constructor results to the shared element step", () => {
@@ -69,5 +78,63 @@ describe("compiled homogeneous Array traversal", () => {
         assert.throws(() => make(["a"]), /Schema validation failed/)
       }
     }
+  })
+
+  it.effect("keeps immediate object results on both sides of a suspended element", () =>
+    Effect.gen(function*() {
+      const field = Schema.String.pipe(Schema.decode({
+        decode: SchemaGetter.transformEffect((s) => s === "pause" ? Effect.as(Effect.yieldNow, s) : Effect.succeed(s)),
+        encode: SchemaGetter.passthrough()
+      }))
+      const row = Schema.Struct({ id: Schema.NumberFromString, name: field })
+      const schema = Schema.Array(Schema.Array(row))
+      SchemaJITCompiler.enable(schema.ast)
+      const program = SchemaParser.decodeUnknownEffect(schema)([[
+        { id: "1", name: "before" },
+        { id: "2", name: "pause" },
+        { id: "3", name: "after" }
+      ]])
+      const first = yield* program
+      const second = yield* program
+      assert.deepStrictEqual(first, [[
+        { id: 1, name: "before" },
+        { id: 2, name: "pause" },
+        { id: 3, name: "after" }
+      ]])
+      assert.deepStrictEqual(second, first)
+      assert.notStrictEqual(second[0], first[0])
+    }))
+
+  it("passes converted rows to their checks before storing them", () => {
+    const seen: Array<number> = []
+    const row = Schema.Struct({ id: Schema.FiniteFromString }).check(Schema.makeFilter(({ id }) => {
+      seen.push(id)
+      return id > 0
+    }))
+    const schema = Schema.Array(row)
+    SchemaJITCompiler.enable(schema.ast)
+    const decode = SchemaParser.decodeUnknownExit(schema)
+    assert.strictEqual(decode([{ id: "1" }, { id: "-2" }, { id: "3" }])._tag, "Failure")
+    assert.deepStrictEqual(seen, [1, -2])
+    assert.deepStrictEqual(SchemaParser.decodeUnknownSync(schema)([{ id: "4" }]), [{ id: 4 }])
+    assert.deepStrictEqual(seen, [1, -2, 4])
+  })
+
+  it("keeps the array destination private and accepts an ordinary void success", () => {
+    const element = Schema.Void.pipe(Schema.decode({
+      decode: SchemaGetter.transform(() => undefined),
+      encode: SchemaGetter.passthrough()
+    }))
+    const arities: Array<number> = []
+    SchemaCompiler.set(element.ast, {
+      decodeEffect(...args) {
+        arities.push(args.length)
+        return Effect.void
+      }
+    })
+    const schema = Schema.Array(element)
+    SchemaJITCompiler.enable(schema.ast)
+    assert.deepStrictEqual(SchemaParser.decodeUnknownSync(schema)([1, 2]), [undefined, undefined])
+    assert.deepStrictEqual(arities, [2, 2])
   })
 })

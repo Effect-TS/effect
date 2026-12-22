@@ -15,6 +15,7 @@ import * as Console from "effect/Console"
 import * as Effect from "effect/Effect"
 import type { OpenAPISpec } from "effect/http-api/OpenApi"
 import type * as Schema from "effect/Schema"
+import type * as Stdio from "effect/Stdio"
 import * as OpenApiGenerator from "./OpenApiGenerator.ts"
 import * as OpenApiPatch from "./OpenApiPatch.ts"
 
@@ -102,6 +103,6 @@ const root = Command.make("openapigen", { spec, format, name, patch }).pipe(
  * @category running
  * @since 4.0.0
  */
-export const run: Effect.Effect<void, CliError.CliError, Command.Environment> = Command.run(root, {
+export const run: Effect.Effect<void, CliError.CliError, Command.Environment | Stdio.Stdio> = Command.run(root, {
   version: "0.0.0"
 })

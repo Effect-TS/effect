@@ -3,12 +3,15 @@ import { assert, describe, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
 import * as Sse from "effect/encoding/Sse"
 import * as Exit from "effect/Exit"
-import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiSchema, OpenApi } from "effect/http-api"
+import { HttpApi, HttpApiBuilder, HttpApiEndpoint, HttpApiGroup, HttpApiSchema, OpenApi } from "effect/http-api"
 import type { OpenAPISpec, OpenAPISpecOperation, OpenAPISpecPathItem } from "effect/http-api/OpenApi"
 import * as HttpClient from "effect/http/HttpClient"
 import * as HttpClientRequest from "effect/http/HttpClientRequest"
 import * as HttpClientResponse from "effect/http/HttpClientResponse"
+import * as HttpRouter from "effect/http/HttpRouter"
+import * as HttpServer from "effect/http/HttpServer"
 import type * as JsonSchema from "effect/JsonSchema"
+import * as Layer from "effect/Layer"
 import * as Schema from "effect/Schema"
 import { spawn } from "node:child_process"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
@@ -823,6 +826,42 @@ const cookieParameterSpec: OpenAPISpec = {
   security: [],
   tags: [{ name: "Greeting" }]
 }
+
+const optionalDeepObjectSpec = {
+  openapi: "3.1.0",
+  info: { title: "Optional deepObject", version: "1.0.0" },
+  components: { schemas: {}, securitySchemes: {} },
+  security: [],
+  tags: [],
+  paths: {
+    "/items": {
+      get: {
+        operationId: "listItems",
+        parameters: [
+          {
+            name: "proxy",
+            in: "query",
+            required: false,
+            style: "deepObject",
+            explode: true,
+            schema: {
+              type: "object",
+              required: ["host", "port"],
+              properties: {
+                host: { type: "string" },
+                port: { type: "integer" },
+                username: { type: "string" }
+              }
+            }
+          },
+          { name: "limit", in: "query", required: false, schema: { type: "integer" } },
+          { name: "cursor", in: "query", required: false, schema: { type: ["string", "null"] } }
+        ],
+        responses: { "204": { description: "No content" } }
+      }
+    }
+  }
+} as unknown as OpenAPISpec
 
 describe("OpenApiGenerator", () => {
   describe("schema", () => {
@@ -4247,6 +4286,84 @@ client.getRoomsSse("3,4,5", true, 3, "id")
       ])
     })
 
+    itGeneratedClientsCompile(
+      "requires deepObject fields only when the optional query object is present",
+      optionalDeepObjectSpec,
+      {
+        usage: `declare const client: TestClient
+client.listItems(undefined)
+client.listItems({ params: { limit: 10 } })
+client.listItems({ params: { "proxy[host]": "localhost", "proxy[port]": 8080 } })
+// @ts-expect-error a proxy requires a port
+client.listItems({ params: { "proxy[host]": "localhost" } })
+// @ts-expect-error a proxy requires a host
+client.listItems({ params: { "proxy[port]": 8080 } })
+// @ts-expect-error even an optional proxy field requires a complete proxy
+client.listItems({ params: { "proxy[username]": "alice" } })
+`
+      }
+    )
+
+    it.effect("accepts HttpApi requests that omit an optional deepObject query", () =>
+      Effect.gen(function*() {
+        const { source } = yield* generateHttpApi(optionalDeepObjectSpec)
+        yield* Effect.promise(() =>
+          withGeneratedModule<{
+            TestClient: HttpApi.HttpApi<
+              "TestClient",
+              HttpApiGroup.HttpApiGroup<
+                "default",
+                HttpApiEndpoint.HttpApiEndpoint<"listItems", "GET", "/items", never, Schema.Codec<unknown>>,
+                true
+              >
+            >
+          }>(source, async ({ TestClient }) => {
+            const queries: Array<unknown> = []
+            const { dispose, handler } = HttpRouter.toWebHandler(
+              HttpApiBuilder.layer(TestClient).pipe(
+                Layer.provide(HttpApiBuilder.group(TestClient, "default", (handlers) =>
+                  handlers.handle("listItems", ({ query }) =>
+                    Effect.sync(() => {
+                      queries.push(query)
+                    })))),
+                Layer.provide(HttpServer.layerServices)
+              )
+            )
+            const statuses: Array<number> = []
+            try {
+              for (
+                const query of [
+                  "",
+                  "?limit=10",
+                  "?proxy[host]=localhost&proxy[port]=8080",
+                  "?proxy[host]=localhost",
+                  "?proxy[username]=alice"
+                ]
+              ) {
+                statuses.push((await handler(new Request(`http://api.test/items${query}`))).status)
+              }
+              assert.deepStrictEqual(statuses, [204, 204, 204, 400, 400])
+              assert.deepStrictEqual(
+                OpenApi.fromApi(TestClient).paths["/items"].get?.parameters.map(({ name, required }) => ({
+                  name,
+                  required
+                })),
+                [
+                  { name: "proxy[host]", required: false },
+                  { name: "proxy[port]", required: false },
+                  { name: "proxy[username]", required: false },
+                  { name: "limit", required: false },
+                  { name: "cursor", required: false }
+                ]
+              )
+              assert.deepStrictEqual(queries, [{}, { limit: 10 }, { "proxy[host]": "localhost", "proxy[port]": 8080 }])
+            } finally {
+              await dispose()
+            }
+          })
+        )
+      }))
+
     itGeneratedClientsCompile("types required cookie parameters as operation params", cookieParameterSpec, {
       usage: `declare const client: TestClient
 export const withLocale = client.getGreeting({ params: { locale: "en-US" } })
@@ -4495,6 +4612,107 @@ export const withoutLocale = client.getGreeting({ params: {} })
           operationId: "getUser"
         }
       ]))
+
+    it.effect("warns about request body media types the generated client cannot send", () =>
+      assertRuntimeStableWithWarnings(
+        {
+          openapi: "3.1.0",
+          info: { title: "Skipped request bodies", version: "1.0.0" },
+          paths: {
+            "/upload": {
+              post: {
+                operationId: "upload",
+                requestBody: {
+                  required: true,
+                  content: {
+                    "application/json": { schema: { type: "object" } },
+                    "application/octet-stream": { schema: { type: "string", format: "binary" } }
+                  }
+                },
+                responses: { 204: { description: "No content" } }
+              }
+            },
+            "/import": {
+              post: {
+                operationId: "importXml",
+                requestBody: { required: true, content: { "application/xml": { schema: { type: "string" } } } },
+                responses: { 204: { description: "No content" } }
+              }
+            }
+          },
+          components: { schemas: {}, securitySchemes: {} },
+          security: [],
+          tags: []
+        } as unknown as OpenAPISpec,
+        [
+          { code: "request-body-media-type-skipped", path: "/upload", method: "post", operationId: "upload" },
+          { code: "request-body-media-type-skipped", path: "/import", method: "post", operationId: "importXml" }
+        ]
+      ))
+
+    itGeneratedClientsCompile("emits compilable clients for binary request bodies", {
+      openapi: "3.1.0",
+      info: { title: "Binary request bodies", version: "1.0.0" },
+      paths: {
+        "/parse": {
+          post: {
+            operationId: "parseDocument",
+            requestBody: {
+              required: true,
+              content: {
+                "application/pdf": { schema: { type: "string", format: "binary" } },
+                "application/octet-stream": { schema: { type: "string", format: "binary" } }
+              }
+            },
+            responses: { 204: { description: "No content" } }
+          }
+        },
+        "/archive": {
+          post: {
+            operationId: "postArchive",
+            requestBody: { required: true, content: { "application/zip": {} } },
+            responses: { 204: { description: "No content" } }
+          }
+        },
+        "/images": {
+          put: {
+            operationId: "putImage",
+            requestBody: { content: { "image/*": {} } },
+            responses: { 204: { description: "No content" } }
+          }
+        },
+        "/convert": {
+          post: {
+            operationId: "convert",
+            requestBody: { content: { "application/octet-stream": {} } },
+            responses: { 200: { description: "OK", content: { "application/octet-stream": {} } } }
+          }
+        }
+      },
+      components: { schemas: {}, securitySchemes: {} },
+      security: [],
+      tags: []
+    } as unknown as OpenAPISpec, {
+      usage: `declare const client: TestClient
+declare const bytes: Uint8Array
+
+client.parseDocument({ payload: bytes })
+client.parseDocument({ payload: bytes, contentType: "application/octet-stream" })
+// @ts-expect-error Only declared media types are accepted.
+client.parseDocument({ payload: bytes, contentType: "image/png" })
+client.postArchive({ payload: bytes })
+// @ts-expect-error A single concrete media type omits contentType.
+client.postArchive({ payload: bytes, contentType: "application/zip" })
+client.putImage(undefined)
+client.putImage({ payload: bytes, contentType: "image/png" })
+// @ts-expect-error Wildcard media types require an explicit contentType.
+client.putImage({ payload: bytes })
+// @ts-expect-error Wildcard range only accepts matching media types.
+client.putImage({ payload: bytes, contentType: "application/pdf" })
+client.convertStream()
+client.convertStream({ payload: bytes })
+`
+    })
 
     itGeneratedClientsCompile("emits compilable open objects with optional properties", {
       openapi: "3.1.0",

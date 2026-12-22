@@ -254,7 +254,7 @@ export interface Chat {
     >
     <
       Tools extends Record<string, Tool.Any>,
-      Options extends NoExcessProperties<
+      const Options extends NoExcessProperties<
         LanguageModel.GenerateTextOptions<Tools> & { readonly toolkit: LanguageModel.ToolkitInput<Tools> },
         Options
       >
@@ -344,7 +344,7 @@ export interface Chat {
     >
     <
       Tools extends Record<string, Tool.Any>,
-      Options extends NoExcessProperties<
+      const Options extends NoExcessProperties<
         StreamTextOptions<Tools> & { readonly toolkit: LanguageModel.ToolkitInput<Tools> },
         Options
       >

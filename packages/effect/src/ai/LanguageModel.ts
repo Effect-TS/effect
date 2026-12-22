@@ -130,7 +130,7 @@ export interface LanguageModel {
     // Generic toolkit: preserve caller-supplied `Tools` in helpers like `<Tools>(toolkit: WithHandler<Tools>) => ...`.
     <
       Tools extends Record<string, Tool.Any>,
-      Options extends NoExcessProperties<
+      const Options extends NoExcessProperties<
         GenerateTextOptions<Tools> & { readonly toolkit: ToolkitInput<Tools> },
         Options
       >
@@ -199,7 +199,7 @@ export interface LanguageModel {
     // Generic toolkit: preserve caller-supplied `Tools` in helpers like `<Tools>(toolkit: WithHandler<Tools>) => ...`.
     <
       Tools extends Record<string, Tool.Any>,
-      Options extends NoExcessProperties<
+      const Options extends NoExcessProperties<
         GenerateTextOptions<Tools> & { readonly toolkit: ToolkitInput<Tools> },
         Options
       >
@@ -1919,7 +1919,10 @@ export const generateText: {
   // Generic toolkit: preserve caller-supplied `Tools` in helpers like `<Tools>(toolkit: WithHandler<Tools>) => ...`.
   <
     Tools extends Record<string, Tool.Any>,
-    Options extends NoExcessProperties<GenerateTextOptions<Tools> & { readonly toolkit: ToolkitInput<Tools> }, Options>
+    const Options extends NoExcessProperties<
+      GenerateTextOptions<Tools> & { readonly toolkit: ToolkitInput<Tools> },
+      Options
+    >
   >(
     options: Options & GenerateTextOptions<Tools> & { readonly toolkit: ToolkitInput<Tools> }
   ): Effect.Effect<
@@ -2075,7 +2078,10 @@ export const streamText: {
   // Generic toolkit: preserve caller-supplied `Tools` in helpers like `<Tools>(toolkit: WithHandler<Tools>) => ...`.
   <
     Tools extends Record<string, Tool.Any>,
-    Options extends NoExcessProperties<GenerateTextOptions<Tools> & { readonly toolkit: ToolkitInput<Tools> }, Options>
+    const Options extends NoExcessProperties<
+      GenerateTextOptions<Tools> & { readonly toolkit: ToolkitInput<Tools> },
+      Options
+    >
   >(
     options: Options & GenerateTextOptions<Tools> & { readonly toolkit: ToolkitInput<Tools> }
   ): Stream.Stream<
