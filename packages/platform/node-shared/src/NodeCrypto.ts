@@ -48,7 +48,7 @@ import * as NodeCrypto from "node:crypto"
  * @category layers
  * @since 4.0.0
  */
-export const layerSecureRandom: Layer.Layer<SecureRandom.SecureRandom> = SecureRandom.layerWebCrypto
+export const layerSecureRandom: Layer.Layer<never> = SecureRandom.layerWebCrypto
 
 const nodeHashNames: Record<Digest.Algorithm["name"], string> = {
   "MD5": "md5",
@@ -343,7 +343,6 @@ export const layerKeyWrap: Layer.Layer<KeyWrap.KeyWrap> = KeyWrap.layerWebCrypto
  * @since 4.0.0
  */
 export const layer: Layer.Layer<
-  | SecureRandom.SecureRandom
   | Digest.Digest
   | Mac.Mac
   | Kdf.Kdf

@@ -782,8 +782,8 @@ const encodeAsymmetric = (
  * **Example** (Writing a public key as JWK)
  *
  * ```ts import.meta.vitest
- * import { Effect, Layer } from "effect"
- * import { KeyFormat, SecureRandom, Signature } from "effect/crypto"
+ * import { Effect } from "effect"
+ * import { KeyFormat, Signature } from "effect/crypto"
  *
  * const program = Effect.gen(function*() {
  *   const signature = yield* Signature.Signature
@@ -792,8 +792,7 @@ const encodeAsymmetric = (
  *   return [jwk.kty, jwk.crv]
  * })
  *
- * const layer = Signature.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto))
- * await Effect.runPromise(program.pipe(Effect.provide(layer))) // => ["OKP", "Ed25519"]
+ * await Effect.runPromise(program.pipe(Effect.provide(Signature.layerWebCrypto))) // => ["OKP", "Ed25519"]
  * ```
  *
  * @stability unstable
