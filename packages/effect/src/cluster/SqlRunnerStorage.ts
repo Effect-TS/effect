@@ -434,7 +434,7 @@ const makeStorage = Effect.fnUntraced(function*(options: {
       const values = shardIds.map((shardId) => sql`(${stringLiteral(shardId)}, ${stringLiteral(address)}, ${sqlNow})`)
       return sql`
         MERGE ${locksTableSql} WITH (HOLDLOCK) AS target
-        USING (SELECT * FROM (VALUES ${sql.csv(values)})) AS source (shard_id, address, acquired_at)
+        USING (VALUES ${sql.csv(values)}) AS source (shard_id, address, acquired_at)
         ON target.shard_id = source.shard_id
         WHEN MATCHED AND (target.address = source.address OR DATEDIFF(SECOND, target.acquired_at, ${sqlNow}) > ${expiresSeconds}) THEN
           UPDATE SET address = source.address, acquired_at = source.acquired_at
