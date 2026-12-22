@@ -288,8 +288,16 @@ export const make = Effect.gen(function*() {
     yield* storage.clearAddress(entityAddressFor({ ...options, entityType: ClockEntity.type }))
   })
 
-  const resume = Effect.fnUntraced(function*(workflow: Workflow.Any, executionId: string, mode: WakeMode) {
+  const resume = Effect.fnUntraced(function*(
+    workflow: Workflow.Any,
+    executionId: string,
+    mode: WakeMode,
+    pending?: ActivationState
+  ) {
     const maybeReply = yield* runReply(workflow, executionId)
+    // Before an activation's first run, a stored reply is older than every
+    // result it has cached, so the cache belongs to that run.
+    if (pending && Option.isSome(maybeReply)) pending.runId ??= Snowflake.Snowflake(maybeReply.value.requestId)
 
     const maybeSuspended = Option.filter(maybeReply, isSuspendedReply)
 
@@ -319,11 +327,19 @@ export const make = Effect.gen(function*() {
   // Records that `parent` replays this child's stored result, so `retention`
   // keeps the child until the parent finishes. The reference is saved already
   // answered: it wakes neither workflow. Returns `false` if the child is not
-  // stored.
-  const keepForParent = Effect.fnUntraced(function*(workflow: Workflow.Any, executionId: string, parent: ParentRef) {
+  // stored, or with `settledOnly` if it has not settled.
+  const keepForParent = Effect.fnUntraced(function*(
+    workflow: Workflow.Any,
+    executionId: string,
+    parent: ParentRef,
+    settledOnly: boolean
+  ) {
     const address = entityAddressFor({ workflow, entityType: `Workflow/${workflow._tag}`, executionId })
     const [run] = yield* storage.requestsForAddress({ address, tag: "run" })
     if (!run) return false
+    const requestId = Snowflake.Snowflake(run.requestId)
+    const settled = Effect.map(replyForRequestId(requestId), isRunSettled)
+    if (settledOnly && !(yield* settled)) return false
     const first = payloadParent(run)
     if (first && sameParent(first, parent)) return true
     const reference: ParentRef = { ...parent, detached: true }
@@ -331,7 +347,6 @@ export const make = Effect.gen(function*() {
       const existing = yield* storage.requestIdForPrimaryKey({ address, tag: "parent", id: parentPrimaryKey(ref) })
       if (Option.isSome(existing)) return true
     }
-    const requestId = Snowflake.Snowflake(run.requestId)
     const message = yield* makeOutgoing({ rpc: ParentRpc, address, payload: reference })
     const reply = new Reply.ReplyWithContext<any>({
       reply: new Reply.WithExit({
@@ -344,9 +359,9 @@ export const make = Effect.gen(function*() {
     })
     // Retention only deletes settled runs. Locking an unsettled one could block
     // its reply behind a caller's open transaction.
-    const settled = isRunSettled(yield* replyForRequestId(requestId))
+    const lock = settledOnly || (yield* settled)
     return yield* storage.withTransaction(Effect.gen(function*() {
-      if (settled && !(yield* storage.lockRequest(requestId))) return false
+      if (lock && !(yield* storage.lockRequest(requestId))) return false
       const saved = yield* storage.saveRequest(message)
       if (saved._tag === "Success") yield* storage.saveReply(reply)
       return true
@@ -635,12 +650,12 @@ export const make = Effect.gen(function*() {
             const resumeCurrentRun = (mode: WakeMode) =>
               ensureSuccess(
                 mode === "explicit"
-                  ? Effect.andThen(waitForCurrentRunReply, resume(workflow, executionId, mode))
+                  ? Effect.andThen(waitForCurrentRunReply, resume(workflow, executionId, mode, pending))
                   : resumeGate.withPermitsIfAvailable(1)(waitForCurrentRunReply).pipe(
                     // Release the gate before reset can start another run, so later
                     // completions can wake that replay.
                     Effect.flatMap((waited) =>
-                      Option.isSome(waited) ? resume(workflow, executionId, mode) : Effect.void
+                      Option.isSome(waited) ? resume(workflow, executionId, mode, pending) : Effect.void
                     )
                   )
               )
@@ -658,17 +673,10 @@ export const make = Effect.gen(function*() {
             }
             // The cache may hold signals of an execution that retention has since
             // deleted. Awaits read any other missing result from storage.
-            const reloadResults = Effect.suspend(() => {
+            const reloadResults = Effect.gen(function*() {
               pending.results.clear()
-              return Effect.map(
-                retryPersistence(storedDeferred(workflow, executionId, InterruptSignal.name)),
-                Option.match({
-                  onNone: () => {},
-                  onSome: (exit) => {
-                    pending.results.set(InterruptSignal.name, exit)
-                  }
-                })
-              )
+              const interrupt = yield* retryPersistence(storedDeferred(workflow, executionId, InterruptSignal.name))
+              if (Option.isSome(interrupt)) pending.results.set(InterruptSignal.name, interrupt.value)
             })
             return {
               run: (request: Entity.Request<any>) => {
@@ -833,7 +841,7 @@ export const make = Effect.gen(function*() {
                       ? resumeCurrentRun(mode)
                       : currentRun.instance.completedDeferreds.has(payload.name)
                       ? Effect.void
-                      : ensureSuccess(resume(workflow, executionId, mode))
+                      : ensureSuccess(resume(workflow, executionId, mode, pending))
                     : deferredState.deferredDone(executionId, payload.name).pipe(
                       Effect.andThen(resumeCurrentRun(mode))
                     )
@@ -909,19 +917,20 @@ export const make = Effect.gen(function*() {
           if (!ref || sameParent(ref, { workflowName: workflow._tag, executionId })) {
             return run
           }
-          const keep = keepForParent(workflow, executionId, ref)
-          const register = Effect.gen(function*() {
-            if (detached) return yield* keep
-            // Retention may delete a settled child first, so register for its next run.
-            if (!isRunSettled(yield* runReply(workflow, executionId)) || !(yield* keep)) {
-              // Discarded, so an open transaction or an older runner cannot block it.
-              yield* client.parent(ref, { discard: true })
-            }
-            return true
-          })
-          // A detached run usually stores this parent in its payload, unless
-          // another caller started it first.
-          return Effect.flatMap(register, (kept) => Effect.tap(run, () => kept ? Effect.void : keep))
+          if (detached) {
+            const keep = keepForParent(workflow, executionId, ref, false)
+            // A new detached run stores this parent in its payload, unless
+            // another caller started it first.
+            return Effect.flatMap(keep, (kept) => kept ? run : Effect.tap(run, () => keep))
+          }
+          // A child that has not settled, or that retention deleted, wakes
+          // this parent when its run finishes.
+          const register = Effect.flatMap(
+            keepForParent(workflow, executionId, ref, true),
+            // Discarded, so an open transaction or an older runner cannot block it.
+            (kept) => kept ? Effect.void : client.parent(ref, { discard: true })
+          )
+          return Effect.andThen(register, run)
         }),
         // A failed save inside a workflow would be stored as its result. Top-level
         // calls still fail, so their callers are not blocked during an outage.
