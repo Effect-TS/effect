@@ -4,6 +4,7 @@
   "references": [{ "path": "tsconfig.packages.json" }],
   "include": [
     "./vitest.*.ts",
+    "./examples/ui/native-macos/vitest.config.ts",
     "./packages/**/vitest.*.ts",
     "./bundle/**/*.ts", // Bundle size test files
     "./packages/*/test/**/*.ts",

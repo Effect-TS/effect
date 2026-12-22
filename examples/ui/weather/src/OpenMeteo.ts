@@ -5,8 +5,8 @@ export const WEATHER_API = "https://api.open-meteo.com/v1/forecast"
 
 const GeocodingResult = Schema.Struct({
   name: Schema.String,
-  latitude: Schema.Number,
-  longitude: Schema.Number,
+  latitude: Schema.Finite,
+  longitude: Schema.Finite,
   admin1: Schema.optional(Schema.String)
 })
 
@@ -16,10 +16,10 @@ export const GeocodingResponse = Schema.Struct({
 
 export const WeatherResponse = Schema.Struct({
   current: Schema.Struct({
-    temperature_2m: Schema.Number,
-    relative_humidity_2m: Schema.Number,
-    wind_speed_10m: Schema.Number,
-    weather_code: Schema.Number
+    temperature_2m: Schema.Finite,
+    relative_humidity_2m: Schema.Finite,
+    wind_speed_10m: Schema.Finite,
+    weather_code: Schema.Finite
   })
 })
 

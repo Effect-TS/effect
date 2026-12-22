@@ -8,10 +8,10 @@ import * as OpenMeteo from "./OpenMeteo.ts"
 export const WeatherData = Schema.Struct({
   zipCode: Schema.String,
   location: Schema.String,
-  temperature: Schema.Number,
+  temperature: Schema.Finite,
   description: Schema.String,
-  humidity: Schema.Number,
-  windSpeed: Schema.Number
+  humidity: Schema.Finite,
+  windSpeed: Schema.Finite
 })
 export type WeatherData = typeof WeatherData.Type
 
