@@ -797,6 +797,34 @@ describe("PgConnection in-process server", () => {
       })
   )
 
+  it.live("releases connection ownership when pin is interrupted during acquisition", () =>
+    Effect.gen(function*() {
+      let writes = 0
+      const socket: Duplex = new Duplex({
+        read() {},
+        write(_chunk: Buffer, _encoding, callback) {
+          if (++writes === 1) {
+            queueMicrotask(() => socket.push(Buffer.concat([authenticationOk, backendKeyData, readyForQuery])))
+          }
+          callback()
+        }
+      })
+      const connection = yield* PgConnection.make({ username: "test", stream: () => socket })
+
+      for (let yields = 0; yields < 100; yields++) {
+        const fiber = yield* Effect.forkChild(
+          Effect.provideService(Effect.scoped(connection.pin), Scheduler.MaxOpsBeforeYield, 1)
+        )
+        for (let i = 0; i < yields; i++) {
+          yield* Effect.yieldNow
+        }
+        yield* Fiber.interrupt(fiber)
+
+        const repinned = yield* Effect.scoped(connection.pin).pipe(Effect.timeoutOption("250 millis"))
+        assert.isTrue(Option.isSome(repinned), `pin wedged connection when interrupted after ${yields} yields`)
+      }
+    }))
+
   describe("TLS servername", () => {
     const cases: ReadonlyArray<{
       readonly name: string
