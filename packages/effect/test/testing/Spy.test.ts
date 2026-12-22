@@ -23,7 +23,9 @@ describe("Spy", () => {
 
   it.effect("records one call and three runs on retry, plus interrupted exits", () =>
     Effect.gen(function*() {
-      const load = Spy.effect((id: string) => id === "a" ? Effect.succeed(id) : Effect.fail(`busy ${id}`))
+      const load = Spy.effect((id: string): Effect.Effect<string, string> =>
+        id === "a" ? Effect.succeed(id) : Effect.fail(`busy ${id}`)
+      )
       yield* load("a")
       yield* load("b").pipe(Effect.retry({ times: 2 }), Effect.exit)
 
