@@ -17,6 +17,7 @@ export const CalendarLocale = Schema.Union([
 
 export const CalendarSystem = Schema.Literals(["gregory", "persian"])
 
+// `undefined` is `"gregory"`.
 export type CalendarSystem = typeof CalendarSystem.Type | undefined
 
 const CalendarWeekdayNumber = Schema.Literals([0, 1, 2, 3, 4, 5, 6])
@@ -112,15 +113,17 @@ export const addMonths = (
   // Mean-length months from the middle of this one end near the middle of the
   // target, whatever the lengths in between.
   const middle = addDays(startOfMonth(date, calendar), 15 + Math.round(months * 30.43685))
-  return withDayInMonth(startOfMonth(middle, calendar), dayOfMonth(date, calendar), calendar)
+  return withDayOf(middle, date, calendar)
 }
 
-const withDayInMonth = (
-  monthStart: DateTime.Utc,
-  dayNumber: number,
+// The day of `month`'s month with `day`'s day number, or its last day.
+const withDayOf = (
+  month: DateTime.Utc,
+  day: DateTime.Utc,
   calendar: CalendarSystem
 ): DateTime.Utc => {
-  const date = addDays(monthStart, dayNumber - 1)
+  const monthStart = startOfMonth(month, calendar)
+  const date = addDays(monthStart, dayOfMonth(day, calendar) - 1)
   const start = startOfMonth(date, calendar)
   return sameDay(start, monthStart) ? date : addDays(start, -1)
 }
@@ -325,19 +328,25 @@ export const gridKeyOf = (
   return undefined
 }
 
-const daySteps = {
-  previousDay: -1,
-  nextDay: 1,
-  previousWeek: -7,
-  nextWeek: 7
+const steps: Record<
+  Exclude<CalendarGridKey, "startOfWeek" | "endOfWeek">,
+  { readonly days: number } | { readonly months: number }
+> = {
+  previousDay: { days: -1 },
+  nextDay: { days: 1 },
+  previousWeek: { days: -7 },
+  nextWeek: { days: 7 },
+  previousMonth: { months: -1 },
+  nextMonth: { months: 1 },
+  previousYear: { months: -12 },
+  nextYear: { months: 12 }
 }
 
-const monthSteps = {
-  previousMonth: -1,
-  nextMonth: 1,
-  previousYear: -12,
-  nextYear: 12
-}
+const step = (
+  date: DateTime.Utc,
+  by: typeof steps[keyof typeof steps],
+  calendar: CalendarSystem
+): DateTime.Utc => "days" in by ? addDays(date, by.days) : addMonths(date, by.months, calendar)
 
 export const moveDate = (
   date: DateTime.Utc,
@@ -348,9 +357,7 @@ export const moveDate = (
     ? startOfWeek(date, weekStartsOn)
     : move === "endOfWeek"
     ? endOfWeek(date, weekStartsOn)
-    : move in daySteps
-    ? addDays(date, daySteps[move as keyof typeof daySteps])
-    : addMonths(date, monthSteps[move as keyof typeof monthSteps], calendar)
+    : step(date, steps[move], calendar)
   const clamped = clampDate(raw, min, max)
   // An empty range (`min` after `max`) has no day to move to.
   return isOutOfRange(clamped, min, max) ? date : clamped
@@ -399,12 +406,9 @@ const focusInWindow = (
   shown(context, context.preferred) ??
     (previousFocusedDay === null ? null : clampedShown(
       context,
-      withDayInMonth(
-        startOfMonth(
-          clampDate(previousFocusedDay, context.monthStart, context.monthEnd),
-          context.calendar
-        ),
-        dayOfMonth(previousFocusedDay, context.calendar),
+      withDayOf(
+        clampDate(previousFocusedDay, context.monthStart, context.monthEnd),
+        previousFocusedDay,
         context.calendar
       )
     )) ??

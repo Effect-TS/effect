@@ -378,10 +378,8 @@ const disabledWhileFocused = Subscription.make(
 
 const CalendarRootRef = Renderer.ref("CalendarRoot")
 
-const monthOf = (props: CalendarProps) => startOfMonth(props.month, props.calendar)
-
 const shownOf = (props: CalendarProps) => ({
-  shownMonth: monthOf(props),
+  shownMonth: startOfMonth(props.month, props.calendar),
   shownMonths: monthCount(props.months),
   shownCalendar: props.calendar
 })
@@ -587,14 +585,15 @@ export const Calendar = Html.component({
     FoundDirection: ($, { rtl }) => $.evolve({ rtl })
   },
   subscriptions: ({ model, props }) => {
-    const monthStart = monthOf(props)
-    const months = monthCount(props.months)
+    const { shownMonth, shownMonths } = shownOf(props)
     return [
-      (!sameDay(monthStart, model.shownMonth) ||
-        months !== model.shownMonths) &&
+      // No month starts on the same day in both calendars, so a change of
+      // `calendar` moves the month start too.
+      (!sameDay(shownMonth, model.shownMonth) ||
+        shownMonths !== model.shownMonths) &&
       Subscription.make(
         "syncedMonth",
-        [dateKey(monthStart), months],
+        [dateKey(shownMonth), shownMonths],
         () => Stream.make(CalendarMessage.SyncedMonth())
       ),
       model.focused && props.disabled === true && disabledWhileFocused
