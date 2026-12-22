@@ -935,35 +935,43 @@ class PgConnectionImpl implements PgConnection {
     return reserve === undefined ? this.pinExclusive : Effect.andThen(reserve, this.pinExclusive)
   })
 
+  // Takes the `owner` permit, or nothing if the wait is interrupted. The scope
+  // only guards the claim: on success the caller must release the permit.
+  // `takeIfAvailable` would be cheaper, but lets repeated pins starve queued work.
+  private readonly claimOwner = (
+    restore: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
+  ): Effect.Effect<void> => {
+    const claim = Scope.makeUnsafe()
+    return Effect.onError(
+      restore(Scope.provide(this.owner.takeScoped(1), claim)),
+      (cause) => Scope.close(claim, Exit.failCause(cause))
+    )
+  }
+
   // Only the waits are interruptible, so a caller can bound how long it waits
-  // for the connection. The `owner` permit and the unpin live in their own
-  // scope: it closes at once when a wait is interrupted, and it is sequential so
-  // the unpin finishes before `owner` is released, whatever the caller's
-  // strategy. The caller's scope only learns of it once the pin is complete:
-  // closing that scope during a wait must not release `owner` early, as this
-  // fiber would then resume and unpin a connection another pin holds.
+  // for the connection. The caller's scope only learns of the pin once it is
+  // complete: closing that scope during a wait must not release `owner` early,
+  // as this fiber would then resume and unpin a connection another pin holds.
   private readonly pinExclusive: Effect.Effect<PinnedPgConnection, never, Scope.Scope> = Effect.uninterruptibleMask(
     (restore) =>
-      Effect.flatMap(Effect.scope, (parent) => {
-        const scope = Scope.makeUnsafe("sequential")
-        return Effect.onError(
-          Effect.flatMap(restore(Scope.provide(this.owner.takeScoped(1), scope)), () =>
+      Effect.flatMap(Effect.scope, (scope) =>
+        Effect.flatMap(this.claimOwner(restore), () =>
+          Effect.flatMap(
             // Holding `owner` stops new submissions; a pipeline already on the
             // wire still has to drain before this fiber owns the connection.
-            Effect.flatMap(restore(this.waitPipelineIdle), () => {
+            this.pipelineIsIdle()
+              ? Effect.void
+              : Effect.onInterrupt(restore(this.waitPipelineIdle), () => this.owner.release(1)),
+            () => {
               this.pinned = true
               const view = new PinnedPgConnection(this)
-              return Scope.addFinalizer(scope, this.unpin(view)).pipe(
-                Effect.andThen(Scope.addFinalizerExit(parent, (exit) => Scope.close(scope, exit))),
-                Effect.as(view)
-              )
-            })),
-          (cause) => Scope.close(scope, Exit.failCause(cause))
-        )
-      })
+              return Effect.as(Scope.addFinalizer(scope, this.unpin(view)), view)
+            }
+          )))
   )
 
-  private readonly unpin = (view: PinnedPgConnection): Effect.Effect<void> =>
+  // Releases `owner` last, so the next pin never sees a half-finished unpin.
+  private readonly unpin = (view: PinnedPgConnection): Effect.Effect<unknown> =>
     Effect.flatMap(
       Effect.suspend(() => {
         view.released = true
@@ -987,7 +995,7 @@ class PgConnectionImpl implements PgConnection {
             "PgConnection: Pinned connection released inside a transaction"
           ))
         }
-        return idle ? Effect.asVoid(this.wire.release(1)) : Effect.void
+        return idle ? Effect.andThen(this.wire.release(1), this.owner.release(1)) : this.owner.release(1)
       }
     )
 
