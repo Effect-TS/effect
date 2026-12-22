@@ -1939,14 +1939,23 @@ export const filter: {
     [Symbol.iterator]() {
       const iterator = self[Symbol.iterator]()
       let i = 0
+      let done = false
       return {
         next() {
-          let result = iterator.next()
-          while (!result.done) {
-            if (predicate(result.value, i++)) {
+          while (!done) {
+            const result = iterator.next()
+            if (result.done) {
+              done = true
+            } else if (predicate(result.value, i++)) {
               return { done: false, value: result.value }
             }
-            result = iterator.next()
+          }
+          return { done: true, value: undefined }
+        },
+        return() {
+          if (!done) {
+            done = true
+            iterator.return?.()
           }
           return { done: true, value: undefined }
         }
