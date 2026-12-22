@@ -81,6 +81,8 @@ describe("OtlpMetrics", () => {
       JSON.stringify({ partialSuccess: { rejectedDataPoints: "1", errorMessage: "field limit exceeded" } }),
       "not json",
       "{}",
+      // Never closes, so the flush only finishes if reading stops at the size limit.
+      new ReadableStream({ start: (controller) => controller.enqueue(new Uint8Array(64 * 1024 + 1)) }),
       JSON.stringify({ partialSuccess: { errorMessage: "slow down" } })
     ]
     const logger = Logger.make(({ fiber, message }) => {
@@ -102,7 +104,7 @@ describe("OtlpMetrics", () => {
 
       assert.deepStrictEqual(
         bodies.map((body) => ["alpha", "beta"].map((name) => findMetric(body, name)?.sum?.dataPoints[0].asDouble)),
-        [[1, 1], [0, 0], [0, 0], [0, 0]]
+        [[1, 1], [0, 0], [0, 0], [0, 0], [0, 0]]
       )
       assert.deepStrictEqual(warnings, [
         [["OTLP partial success", { rejected: 1, message: "field limit exceeded" }], "OtlpMetrics"],
