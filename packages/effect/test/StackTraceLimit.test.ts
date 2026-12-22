@@ -85,5 +85,21 @@ describe("stackTraceLimit", () => {
         vi.resetModules()
       }
     })
+
+    it("does not throw when frozen after the module loads", async () => {
+      vi.resetModules()
+      const late = await import("effect/internal/stackTraceLimit")
+      const original = Object.getOwnPropertyDescriptor(Error, "stackTraceLimit")
+      Object.defineProperty(Error, "stackTraceLimit", { value: 10, writable: false, configurable: true })
+      try {
+        late.setStackTraceLimit(0)
+        strictEqual(getLimit(), 10)
+      } finally {
+        if (original !== undefined) {
+          Object.defineProperty(Error, "stackTraceLimit", original)
+        }
+        vi.resetModules()
+      }
+    })
   })
 })

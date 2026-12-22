@@ -2828,7 +2828,7 @@ Missing key
       assert.isTrue(signal.aborted)
     }))
 
-  it.effect("reuses one abort reason across withScope requests", () =>
+  it.effect("aborts withScope requests with separate stackless reasons", () =>
     Effect.gen(function*() {
       const signals: Array<AbortSignal> = []
       const client = HttpClient.make((request, _url, signal) => {
@@ -2840,7 +2840,8 @@ Missing key
       yield* Effect.scoped(client.get("https://origin.test/b"))
 
       assert.strictEqual(signals[0].reason.name, "AbortError")
-      assert.strictEqual(signals[1].reason, signals[0].reason)
+      assert.notInclude(signals[0].reason.stack ?? "", "HttpClient")
+      assert.notStrictEqual(signals[1].reason, signals[0].reason)
     }))
 
   it.effect("withCookiesRef stores same-name cookies set for different paths in one response", () =>

@@ -2429,24 +2429,20 @@ export const layerMergedContext = <E, R>(
 // internal
 // -----------------------------------------------------------------------------
 
-// Creating an abort exception captures a stack trace, so every abort reuses one
-// default reason. It is created without a stack, as the captured frames would
-// keep the first aborted request in memory.
-let abortReason: unknown
+// Capturing a stack trace is most of the cost of an abort, so the runtime's
+// default reason is created without one. A separate controller creates it, so
+// that abort listeners do not run with stack traces disabled.
 const abort = (controller: AbortController | undefined) => {
   if (controller === undefined) return
-  if (abortReason === undefined) {
-    const stackTraceLimit = getStackTraceLimit()
-    setStackTraceLimit(0)
-    try {
-      const source = new AbortController()
-      source.abort()
-      abortReason = source.signal.reason
-    } finally {
-      setStackTraceLimit(stackTraceLimit)
-    }
+  const source = new AbortController()
+  const stackTraceLimit = getStackTraceLimit()
+  setStackTraceLimit(0)
+  try {
+    source.abort()
+  } finally {
+    setStackTraceLimit(stackTraceLimit)
   }
-  controller.abort(abortReason)
+  controller.abort(source.signal.reason)
 }
 
 const responseRegistry = (() => {
