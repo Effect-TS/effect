@@ -1467,7 +1467,7 @@ const retentionBatchSize = 100
  *
  * @stability unstable
  * @category layers
- * @since 4.2.2
+ * @since 4.3.0
  */
 export const retention = (options: {
   readonly workflow: Workflow.Any

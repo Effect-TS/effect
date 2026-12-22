@@ -1,5 +1,5 @@
 ---
-"effect": patch
+"effect": minor
 ---
 
 Add `ClusterWorkflowEngine.retention` to delete a workflow's finished executions once they are older than a given age.

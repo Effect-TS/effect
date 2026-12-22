@@ -421,7 +421,7 @@ export declare namespace SaveResult {
  *
  * @stability unstable
  * @category models
- * @since 4.2.2
+ * @since 4.3.0
  */
 export interface ProcessedRequest {
   readonly request: Envelope.PartialRequestEncoded
