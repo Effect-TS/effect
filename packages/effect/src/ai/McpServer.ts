@@ -57,6 +57,7 @@ import * as Stream from "../Stream.ts"
 import * as Tracer from "../Tracer.ts"
 import type * as Types from "../Types.ts"
 import * as AiError from "./AiError.ts"
+import * as McpApps from "./internal/mcpApps.ts"
 import * as McpCore from "./internal/mcpCore.ts"
 import * as McpProtocolInternal from "./internal/mcpProtocol.ts"
 import * as McpRuntime from "./internal/mcpRuntime.ts"
@@ -392,8 +393,8 @@ export type MiddlewareMethod =
  * `resources/list` and `resources/read` with their own URIs.
  *
  * `headers` are the HTTP request headers. They are empty on stdio, on custom
- * transports and for in-process calls. `sessionId` is the `Mcp-Session-Id`
- * header, so it is `undefined` outside sessionful HTTP.
+ * transports and for in-process calls. `sessionId` is the `sessionId` of
+ * `requestContext`, so it is `undefined` outside sessionful HTTP.
  *
  * @stability unstable
  * @category middleware
@@ -924,7 +925,7 @@ const runMiddleware = <A, E>(
       ...request,
       requestContext: invocation.requestContext,
       headers,
-      sessionId: headers[MCP_SESSION_ID_HEADER]
+      sessionId: invocation.requestContext.sessionId
     }
     const handled = Effect.catchCause(handler, (cause) => Effect.failCause(Cause.annotate(cause, handlerFailure)))
     return middleware.reduce((effect: Effect.Effect<any, any, any>, fn) => fn(effect, options), handled)
@@ -1950,10 +1951,11 @@ const runWithRuntime = Effect.fnUntraced(function*(
   ): Effect.Effect<X, E, R> =>
     Effect.withFiber((fiber) => {
       const method = runtime.methodForInternalTag(request.tag)
+      const { protocolVersion, runtime: protocolRuntime } = runtime.protocolForInternalTag(request.tag)
       const { name, ...spanOptions } = requestSpanOptions(method, request, {
-        protocolVersion: runtime.protocolForInternalTag(request.tag).protocolVersion,
+        protocolVersion,
         networkTransport,
-        sessionId: isHttp
+        sessionId: isHttp && protocolRuntime._tag === "Stateful"
           ? Context.getOrUndefined(fiber.context, HttpServerRequest.HttpServerRequest)?.headers[MCP_SESSION_ID_HEADER]
           : undefined,
         recordToolArguments: fiber.getRef(Toolkit.RecordToolArguments),
@@ -2182,16 +2184,14 @@ const runWithRuntime = Effect.fnUntraced(function*(
       clientInfo: initializePayload.clientInfo
     }
     if (clientState !== undefined) clientState.profile = profile
-    const resolvedRequestId: McpSchema.RequestId | undefined = McpRuntime.isRequestId(requestId)
-      ? requestId
-      : undefined
-    const sessionId = headers[MCP_SESSION_ID_HEADER]
+    // `resolveRequest` has validated the header of a request that has a session.
+    const sessionId = session === undefined ? undefined : headers[MCP_SESSION_ID_HEADER]
     const requestContext = McpRequestContext.of({
       clientId: client.id,
       protocolVersion: profile.protocolVersion,
       clientCapabilities: profile.clientCapabilities,
       clientInfo: profile.clientInfo,
-      requestId: resolvedRequestId,
+      requestId,
       sessionId,
       requestMetadata: initializePayload._meta
     })
@@ -2205,7 +2205,7 @@ const runWithRuntime = Effect.fnUntraced(function*(
             protocolVersion: profile.protocolVersion,
             clientCapabilities: profile.clientCapabilities,
             clientInfo: profile.clientInfo,
-            requestId: resolvedRequestId,
+            requestId,
             sessionId,
             initializePayload,
             requestMetadata: Predicate.isReadonlyObject(payload) && Predicate.isReadonlyObject(payload._meta)
@@ -2414,10 +2414,7 @@ const runWithRuntime = Effect.fnUntraced(function*(
                     : Effect.void
                   return yield* prepared.requestContext === undefined
                     ? handled
-                    : Effect.provideService(handled, McpRequestContext, {
-                      ...prepared.requestContext,
-                      sessionId: headers[MCP_SESSION_ID_HEADER]
-                    })
+                    : Effect.provideService(handled, McpRequestContext, prepared.requestContext)
                 }).pipe(Effect.ignoreCause)
               }
               if (!rpc || isClientNotification) {
@@ -2451,13 +2448,7 @@ const runWithRuntime = Effect.fnUntraced(function*(
               const handled = Effect.provideService(f(clientId, routedRequest), RequestLiveness, liveness)
               return yield* prepared.requestContext === undefined
                 ? handled
-                : Effect.provideService(handled, McpRequestContext, {
-                  ...prepared.requestContext,
-                  requestId: request.isNotification !== true && McpRuntime.isRequestId(request.id)
-                    ? request.id
-                    : undefined,
-                  sessionId: headers[MCP_SESSION_ID_HEADER]
-                })
+                : Effect.provideService(handled, McpRequestContext, prepared.requestContext)
             }).pipe(
               Effect.catch((error) =>
                 request.isNotification
@@ -3851,6 +3842,7 @@ export const registerToolkit: <Tools extends Record<string, Tool.Any>, Names ext
     }
     const annotations = tool.annotations
     const toolMeta = Context.getOrUndefined(annotations, Tool.Meta)
+    const toolUi = annotations.mapUnsafe.get(McpApps.TOOL_UI_KEY)
     const isDeclaredFailure = Schema.is(tool.failureSchema)
     // MCP content is JSON. Failures raised in "error" mode skip the Toolkit's encoding, so they use the JSON codec here.
     const encodeFailureJson = Schema.encodeUnknownEffect(Schema.toCodecJson(tool.failureSchema)) as (
@@ -3930,7 +3922,11 @@ export const registerToolkit: <Tools extends Record<string, Tool.Any>, Names ext
         idempotentHint: Context.get(tool.annotations, Tool.Idempotent),
         openWorldHint: Context.get(tool.annotations, Tool.OpenWorld)
       },
-      _meta: Predicate.isReadonlyObject(toolMeta) ? { ...toolMeta } : toolMeta
+      _meta: toolUi !== undefined
+        ? { ...toolMeta, ui: { ...(toolMeta?.ui as object | undefined), ...toolUi } }
+        : Predicate.isReadonlyObject(toolMeta)
+        ? { ...toolMeta }
+        : toolMeta
     }
     let mcpTool: McpTool
     if (isValidTool(fields)) {

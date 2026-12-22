@@ -1,5 +1,5 @@
 ---
-"effect": minor
+"effect": patch
 ---
 
-Filter app-only tools out of `McpClient.toolkit()`, forward optional `_meta` on registered MCP resources and templates, and expose `requestId` and `sessionId` on `McpRequestContext`.
+Add `McpApps` and the `McpClient` option `extensions: { ui: true }` for MCP Apps, hide app-only tools from `McpClient.toolkit`, accept `_meta` on MCP resources, and expose `requestId` and `sessionId` on `McpRequestContext`.

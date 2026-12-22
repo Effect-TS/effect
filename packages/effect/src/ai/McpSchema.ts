@@ -3269,6 +3269,17 @@ export interface McpReverseClient {
  * Unlike `McpServerClient`, this service does not imply an initialized session
  * or support for server-initiated requests.
  *
+ * `requestId` is the JSON-RPC id chosen by the client, and is `undefined` for
+ * notifications. `sessionId` identifies the HTTP session of the request. It is
+ * `undefined` on transports without sessions, which include every `2026-07-28`
+ * request, and while a session is being initialized.
+ *
+ * **Gotchas**
+ *
+ * Clients choose request ids independently, so two clients can use the same
+ * `requestId` at once. Do not use it alone as a lookup key or for
+ * authorization.
+ *
  * @stability unstable
  * @category services
  * @since 4.0.0

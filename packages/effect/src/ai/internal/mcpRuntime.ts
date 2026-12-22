@@ -527,6 +527,7 @@ export const make = Effect.fnUntraced(function*(
         protocolVersion: profile.protocolVersion,
         clientCapabilities: profile.clientCapabilities,
         clientInfo: profile.clientInfo,
+        requestId: request.isNotification !== true && isRequestId(request.id) ? request.id : undefined,
         requestMetadata: profile.requestMetadata
       })
       return { protocol, profile, requestContext }
