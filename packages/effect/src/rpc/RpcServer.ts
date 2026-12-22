@@ -30,6 +30,7 @@ import { reportCauseUnsafe } from "../internal/effect.ts"
 import * as Latch from "../Latch.ts"
 import * as Layer from "../Layer.ts"
 import * as Option from "../Option.ts"
+import type { PlatformError } from "../PlatformError.ts"
 import * as Predicate from "../Predicate.ts"
 import * as Pull from "../Pull.ts"
 import * as Queue from "../Queue.ts"
@@ -1824,9 +1825,16 @@ export const toHttpEffectWebsocket: <Rpcs extends Rpc.Any>(
  * With `"drain"`, a request that never completes, such as a long-running
  * tool call, keeps stdout open and the process alive after stdin ends.
  *
+ * The session ends when the server using the protocol stops. Responses that
+ * have not been written yet are discarded, so stopping the server does not wait
+ * for a stalled stdout.
+ *
  * Only the fiber that creates the protocol is interrupted. If that fiber has
  * already finished, as when the protocol is built inside `Layer.mergeAll`, the
- * application keeps running after stdout ends.
+ * application keeps running after stdout ends. Use {@link runStdio} when
+ * completion matters.
+ *
+ * @see {@link runStdio} for an effect that completes when the session ends
  *
  * @stability unstable
  * @category protocols
@@ -1886,6 +1894,8 @@ export const makeProtocolWithStdout = Effect.fnUntraced(function*(options?: {
   const serialization = yield* RpcSerialization.RpcSerialization
   const { encodeDefectUnsafe } = defectCodecs(serialization.codecFor)
   const queue = yield* Queue.bounded<Uint8Array | string, Cause.Done>(8)
+  // A server waiting for its turn is not serving the session, so it must not end it.
+  const serving = Semaphore.makeUnsafe(1)
 
   const protocol = yield* Protocol.make(Effect.fnUntraced(function*(writeRequest) {
     const errors: Array<unknown> = []
@@ -1944,10 +1954,15 @@ export const makeProtocolWithStdout = Effect.fnUntraced(function*(options?: {
   }))
 
   return {
-    protocol,
+    protocol: Protocol.of({
+      ...protocol,
+      // The session ends with its server. Shutting the queue down releases
+      // blocked writers, which would otherwise hold up server shutdown.
+      run: (f) => serving.withPermit(Effect.ensuring(protocol.run(f), Queue.shutdown(queue)))
+    }),
     stdout: Stream.fromQueue(queue).pipe(
       Stream.run(stdio.stdout()),
-      // Release blocked writers, which would otherwise hold up server shutdown.
+      // The server can outlive stdout, so release its writers here as well.
       Effect.ensuring(Queue.shutdown(queue))
     )
   }
@@ -1963,6 +1978,14 @@ export const makeProtocolWithStdout = Effect.fnUntraced(function*(options?: {
  * or interrupted when stdin ends. See {@link makeProtocolStdio} for the
  * shutdown sequence of each mode and when the application exits.
  *
+ * **Gotchas**
+ *
+ * Merging this layer with others, as with `Layer.mergeAll` or an array passed
+ * to `Layer.provide`, builds it in a child fiber, and the application keeps
+ * running after the session ends. Use {@link runStdio} when completion matters.
+ *
+ * @see {@link runStdio} for an effect that completes when the session ends
+ *
  * @stability unstable
  * @category layers
  * @since 4.0.0
@@ -1974,6 +1997,89 @@ export const layerProtocolStdio = (options?: {
   never,
   RpcSerialization.RpcSerialization | Stdio
 > => Layer.effect(Protocol, makeProtocolStdio(options))
+
+/**
+ * Runs an RPC server over standard input and output until the session ends.
+ *
+ * **When to use**
+ *
+ * Use when a program needs to know when a stdio session has completed or why it
+ * failed, or to exit when the client closes stdin.
+ *
+ * **Details**
+ *
+ * The effect succeeds once stdin has ended and stdout has finished writing, and
+ * fails with the original `PlatformError` when writing to stdout fails.
+ * `onStdinEnd` selects whether active requests are drained (the default) or
+ * interrupted when stdin ends. In every case the effect waits for the
+ * finalizers of interrupted handlers before it completes.
+ *
+ * stdout is reserved for protocol messages, so `Logger.LogToStderr` is set for
+ * the session.
+ *
+ * **Gotchas**
+ *
+ * With the default `"drain"`, a request that never completes keeps the session
+ * open after the client closes stdin. Interrupting the effect discards responses
+ * that have not been written yet.
+ *
+ * Layers provided to this effect need `Logger.LogToStderr` set separately.
+ *
+ * **Example** (Exiting when the client closes stdin)
+ *
+ * ```ts
+ * import { NodeRuntime, NodeStdio } from "@effect/platform-node"
+ * import { Effect, Schema } from "effect"
+ * import { Rpc, RpcGroup, RpcSerialization, RpcServer } from "effect/rpc"
+ *
+ * const Group = RpcGroup.make(Rpc.make("Ping", { success: Schema.String }))
+ *
+ * const Handlers = Group.toLayer({
+ *   Ping: () => Effect.succeed("pong")
+ * })
+ *
+ * const program = RpcServer.runStdio(Group).pipe(
+ *   Effect.provide([Handlers, RpcSerialization.layerNdjson, NodeStdio.layer])
+ * )
+ *
+ * NodeRuntime.runMain(program)
+ * ```
+ *
+ * @see {@link layerProtocolStdio} for the `Protocol` layer
+ * @see {@link make} for running over an existing `Protocol`
+ *
+ * @stability unstable
+ * @category running
+ * @since 4.2.2
+ */
+export const runStdio = <Rpcs extends Rpc.Any>(
+  group: RpcGroup.RpcGroup<Rpcs>,
+  options?: {
+    readonly disableTracing?: boolean | undefined
+    readonly spanPrefix?: string | undefined
+    readonly spanAttributes?: Record<string, unknown> | undefined
+    readonly concurrency?: number | "unbounded" | undefined
+    readonly disableFatalDefects?: boolean | undefined
+    readonly onInvalidRequest?: ((invalid: InvalidRequest) => Effect.Effect<void>) | undefined
+    readonly onStdinEnd?: "drain" | "interrupt" | undefined
+  }
+): Effect.Effect<
+  void,
+  PlatformError,
+  | RpcSerialization.RpcSerialization
+  | Stdio
+  | Rpc.ToHandler<Rpcs>
+  | Rpc.Middleware<Rpcs>
+  | Rpc.ServicesServer<Rpcs>
+> =>
+  makeProtocolWithStdout(options).pipe(
+    // Racing interrupts both sides together, so a stalled stdout cannot hold up handler cleanup.
+    Effect.flatMap(({ protocol, stdout }) =>
+      Effect.raceFirst(stdout, Effect.provideService(make(group, options), Protocol, protocol))
+    ),
+    Effect.scoped,
+    Effect.provideService(LogToStderr, true)
+  )
 
 /**
  * Creates a server `Protocol` backed by `WorkerRunnerPlatform`, routing worker
