@@ -371,8 +371,8 @@ const buildIndex = <N>(root: N): Index<N> => {
   const modal = topModal(reader, root)
   const walk = (
     node: N,
-    hidden: boolean,
-    rendered: boolean,
+    unrendered: boolean,
+    ariaHidden: boolean,
     inert: boolean,
     open: ReadonlyArray<N>,
     inSection: boolean,
@@ -382,7 +382,7 @@ const buildIndex = <N>(root: N): Index<N> => {
       // A document, a fragment or a structural wrapper isn't indexed, but what it holds is.
       if (reader.text(node) === undefined) {
         for (const child of reader.children(node)) {
-          walk(child, hidden, rendered, inert, open, inSection, shownSummary)
+          walk(child, unrendered, ariaHidden, inert, open, inSection, shownSummary)
         }
       }
       return
@@ -391,18 +391,18 @@ const buildIndex = <N>(root: N): Index<N> => {
     // The topmost modal escapes the inertness around it, not its own.
     const inertHere = reader.flag(node, "inert") ||
       (inert && node !== modal)
-    const isHiddenHere = (hidden && node !== shownSummary) ||
-      isHidden(reader, node)
-    const isRenderedHere = (rendered || node === shownSummary) &&
-      !isUnrendered(reader, node)
+    const unrenderedHere = (unrendered && node !== shownSummary) ||
+      isUnrendered(reader, node)
+    const ariaHiddenHere = ariaHidden ||
+      reader.attr(node, "aria-hidden") === "true"
     const explicit = reader.attr(node, "role")?.trim().split(/\s+/)[0]
     const entry: Entry<N> = {
       node,
       role: explicit !== undefined && explicit !== ""
         ? explicit
         : implicitRole(reader, node, inSection),
-      hidden: isHiddenHere,
-      rendered: isRenderedHere,
+      hidden: unrenderedHere || ariaHiddenHere,
+      rendered: !unrenderedHere,
       inert: inertHere,
       inSection
     }
@@ -421,13 +421,13 @@ const buildIndex = <N>(root: N): Index<N> => {
     const childSection = inSection || sectioning.has(tag)
     const host = isDom(node) &&
       (node as unknown as globalThis.Element).shadowRoot != null
-    const collapsed = !isHiddenHere && isClosedDetails(reader, node)
+    const collapsed = !unrenderedHere && isClosedDetails(reader, node)
     const summary = collapsed ? firstSummary(reader, node) : undefined
     for (const child of reader.children(node)) {
       walk(
         child,
-        isHiddenHere || collapsed,
-        isRenderedHere && !collapsed,
+        unrenderedHere || collapsed,
+        ariaHiddenHere,
         host
           ? slottedInert(
             node as globalThis.Node,
@@ -442,7 +442,7 @@ const buildIndex = <N>(root: N): Index<N> => {
       )
     }
   }
-  walk(root, false, true, modal !== undefined, [], false)
+  walk(root, false, false, modal !== undefined, [], false)
   for (const [label, first] of labels) {
     const target = reader.attr(label, "for")
     const control = target === undefined ? first : index.byId.get(target)
@@ -522,30 +522,29 @@ const buttonValue = <N>(reader: Reader<N>, node: N): string | undefined => {
   return value === undefined ? reader.attr(node, "value") : String(value)
 }
 
+const defaultButtonValue = (type: string): string | undefined =>
+  type === "submit" ? "Submit" : type === "reset" ? "Reset" : undefined
+
 /**
  * The text a checkbox, radio button or button input contributes where it's referenced. Unlike its own name,
- * this leaves out hidden labels and the placeholder, and an empty `value` isn't replaced by a default. Its
- * `aria-labelledby` isn't followed, so references can't cycle. Other inputs contribute nothing.
- *
- * As in Chromium, when a button input has labels but they're empty or hidden, only the text it displays
- * counts: none if it isn't rendered, and an image's `alt`, even an empty one, instead of its `value`.
+ * this leaves out unrendered labels and the placeholder, and an empty `value` isn't replaced by a default.
+ * Its `aria-labelledby` isn't followed, so references can't cycle. Other inputs contribute nothing.
  */
 const referencedInputText = <N>(index: Index<N>, node: N): string => {
   const { reader } = index
   const type = (reader.attr(node, "type") ?? "").toLowerCase()
-  const isButton = type === "button" || type === "submit" || type === "reset" || type === "image"
-  if (!isButton && type !== "checkbox" && type !== "radio") return ""
+  const role = inputRole(type, false)
+  if (role !== "button" && role !== "checkbox" && role !== "radio") return ""
   const labels = index.labels.get(node)
-  const hasText = isButton && (labels === undefined || index.byNode.get(node)!.rendered)
   const alt = type === "image" ? reader.attr(node, "alt") : undefined
-  const value = buttonValue(reader, node) ??
-    (type === "submit" ? "Submit" : type === "reset" ? "Reset" : undefined)
+  const value = role === "button" ? buttonValue(reader, node) ?? defaultButtonValue(type) : undefined
   return [
     reader.attr(node, "aria-label"),
     labels?.filter((label) => index.byNode.get(label)!.rendered)
       .map((label) => contentText(index, label, node, false)).join(" "),
-    hasText ? alt : undefined,
-    hasText && (labels === undefined || alt === undefined) ? value : undefined,
+    // As in Chromium, a labelled button only adds the text it displays: none if it isn't rendered, and an
+    // image's `alt`, even an empty one, instead of its `value`.
+    ...(labels === undefined ? [alt, value] : index.byNode.get(node)!.rendered ? [alt ?? value] : []),
     reader.attr(node, "title")
   ].find((text) => text !== undefined && text.trim() !== "") ?? ""
 }
@@ -592,9 +591,7 @@ const computeName = <N>(index: Index<N>, entry: Entry<N>): string => {
     tag === "input" &&
     (type === "button" || type === "submit" || type === "reset")
   ) {
-    const value = buttonValue(reader, node)
-    if (value !== undefined && value !== "") return normalize(value)
-    return type === "submit" ? "Submit" : type === "reset" ? "Reset" : ""
+    return normalize(buttonValue(reader, node) || defaultButtonValue(type) || "")
   }
   if (tag === "input" && type === "image") {
     return normalize(reader.attr(node, "alt") ?? "")
