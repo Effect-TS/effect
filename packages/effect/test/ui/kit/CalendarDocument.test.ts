@@ -97,7 +97,6 @@ const FieldMessage = UiSchema.TaggedEnum({
 // The parent holds a requested month until `apply` is clicked.
 const FieldPage = Html.component({
   name: "FieldPage",
-  props: Schema.Struct({ month: Schema.DateTimeUtc }),
   model: Schema.Struct({
     calendar: CalendarProps.fields.calendar,
     month: Schema.DateTimeUtc,
@@ -105,7 +104,7 @@ const FieldPage = Html.component({
   }),
   message: FieldMessage
 }).make({
-  init: ({ props }) => ({ month: props.month, requested: props.month }),
+  init: () => ({ month: utc("2026-12-01"), requested: utc("2026-12-01") }),
   update: {
     Switched: ($) => $.evolve({ calendar: "persian" }),
     Applied: ($) => $.evolve({ month: $.model.requested }),
@@ -274,10 +273,10 @@ describe("Calendar in a document", { concurrent: false }, () => {
       yield* landsOnFirst(() => keydown("2026-12-15", "PageUp"))
     }).pipe(Effect.scoped))
 
-  it.effect("a month change keeps focus inside the calendar, unless the user left", () =>
+  it.effect("a month or calendar change keeps focus inside the calendar, unless the user left", () =>
     Effect.gen(function*() {
       yield* blurOnRemoval
-      yield* BrowserHost.mountEffect(FieldPage, { month: utc("2026-12-01") }, yield* container)
+      yield* BrowserHost.mountEffect(FieldPage, {}, yield* container)
       yield* tick
       byId("2026-12-15").focus()
       yield* tick
@@ -289,31 +288,24 @@ describe("Calendar in a document", { concurrent: false }, () => {
       yield* focusLands("2027-01-15")
       assert.isFalse(byId("group").hasAttribute("data-touched"))
 
-      keydown("2027-01-15", "PageDown")
+      // January 31 is alone in the last week of its Gregorian grid.
+      byId("2027-01-31").focus()
+      yield* tick
+      click(byId("switch"))
+      yield* tick
+      yield* focusLands("2027-01-01")
+      assert.isFalse(byId("group").hasAttribute("data-touched"))
+
+      keydown("2027-01-01", "PageDown")
       yield* tick
       byId("apply").focus()
       yield* tick
       assert.isTrue(byId("group").hasAttribute("data-touched"))
       click(byId("apply"))
       yield* tick
-      assert.isNotNull(document.getElementById("2027-02-15"))
-      assert.strictEqual(document.activeElement?.id, "apply")
-    }).pipe(Effect.scoped))
-
-  it.effect("switching the calendar system keeps focus inside the calendar", () =>
-    Effect.gen(function*() {
-      yield* blurOnRemoval
-      // January 31 is alone in the last week of its Gregorian grid.
-      yield* BrowserHost.mountEffect(FieldPage, { month: utc("2027-01-31") }, yield* container)
-      yield* tick
-      byId("2027-01-31").focus()
-      yield* tick
-      click(byId("switch"))
-      yield* tick
-      yield* focusLands("2027-01-31")
       // Bahman 1405 spans January 21 to February 19
       assert.isNotNull(document.getElementById("2027-02-19"))
-      assert.isFalse(byId("group").hasAttribute("data-touched"))
+      assert.strictEqual(document.activeElement?.id, "apply")
     }).pipe(Effect.scoped))
 
   it.effect("rapid keys move from the day just reached, Enter picks it, and a non-focusing click keeps keyboard focus", () =>
