@@ -49,7 +49,7 @@ import * as TestConsole from "effect/testing/TestConsole"
 import * as Tracer from "effect/Tracer"
 import { collectGarbage } from "../../utils/gc.ts"
 import { makeHeldServerScheduler } from "./TestUtils/McpHeldScheduler.ts"
-import { initializeHttpSession, makeHttpHarness } from "./TestUtils/McpHttpHarness.ts"
+import { initializeHttpSession, makeHttpHarness, MCP_ENDPOINT } from "./TestUtils/McpHttpHarness.ts"
 import { makeMcpSseReader, readMcpHttpResponse } from "./TestUtils/McpHttpResponse.ts"
 import { makeServerLayer } from "./TestUtils/McpServerLayer.ts"
 import { makeMcpStdioHarness } from "./TestUtils/McpStdioHarness.ts"
@@ -3720,6 +3720,71 @@ describe("McpServer", () => {
         assert.strictEqual((yield* fixture.takeMessage).method, "notifications/tools/list_changed")
 
         yield* subscription.cancel()
+      }))
+
+    it.effect("should deliver tool list change on the originating HTTP POST when a tool registers another tool", () =>
+      Effect.gen(function*() {
+        const protocol = McpProtocol.v2025_11_25
+        const harness = yield* makeHttpHarness(
+          Layer.effectDiscard(McpServer.McpServer.use((server) =>
+            server.addTool({
+              tool: new McpSchema.Tool({ name: "Register", inputSchema: { type: "object" } }),
+              annotations: Context.empty(),
+              handle: () =>
+                server.addTool({
+                  tool: new McpSchema.Tool({ name: "Dynamic", inputSchema: { type: "object" } }),
+                  annotations: Context.empty(),
+                  handle: () => Effect.succeed(new McpSchema.CallToolResult({ content: [] }))
+                }).pipe(Effect.as(new McpSchema.CallToolResult({ content: [] })))
+            })
+          )).pipe(Layer.provideMerge(makeServerLayer({ name: "HttpDynamicTool", protocols: [protocol] })))
+        )
+
+        const response = yield* Effect.promise(async () => {
+          const post = (body: unknown, headers?: HeadersInit) =>
+            harness.handler(
+              new Request(MCP_ENDPOINT, {
+                method: "POST",
+                headers: {
+                  accept: "application/json, text/event-stream",
+                  "content-type": "application/json",
+                  ...headers
+                },
+                body: JSON.stringify(body)
+              })
+            )
+
+          const init = await post({
+            jsonrpc: "2.0",
+            id: "initialize",
+            method: "initialize",
+            params: {
+              protocolVersion: protocol.protocolVersion,
+              capabilities: {},
+              clientInfo: { name: "test", version: "1.0.0" }
+            }
+          })
+          await init.json()
+          const sessionId = init.headers.get("Mcp-Session-Id")
+          assert.isNotNull(sessionId)
+          const headers = { "Mcp-Session-Id": sessionId, "Mcp-Protocol-Version": protocol.protocolVersion }
+          const initialized = await post({ jsonrpc: "2.0", method: "notifications/initialized" }, headers)
+          assert.strictEqual(initialized.status, 202)
+          return post({
+            jsonrpc: "2.0",
+            id: "register",
+            method: "tools/call",
+            params: { name: "Register" }
+          }, headers)
+        })
+
+        const stream = makeMcpSseReader(response)
+        yield* Effect.addFinalizer(() => stream.cancel)
+        const messages = yield* stream.drain()
+        assert.deepStrictEqual(messages.map((message) => message.method ?? message.id), [
+          "notifications/tools/list_changed",
+          "register"
+        ])
       }))
   })
 
