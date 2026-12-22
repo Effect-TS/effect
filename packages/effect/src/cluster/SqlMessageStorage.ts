@@ -1011,7 +1011,9 @@ export const makeEncodedStorage: (options?: {
         ),
 
     clearAddress: Effect.fnUntraced(
-      function*(address, options) {
+      function*(address: EntityAddress.EntityAddress, options?: {
+        readonly expectedRequestId?: Snowflake.Snowflake | undefined
+      }) {
         // Locked, so its primary key cannot be saved again until this commits
         if (
           options?.expectedRequestId !== undefined &&
@@ -1038,7 +1040,9 @@ export const makeEncodedStorage: (options?: {
         }
       },
       sql.withTransaction,
-      cleanupIsolation,
+      // Only retention passes a request. Interrupts also clear durable clocks,
+      // which must keep working with binlog_format STATEMENT.
+      (effect, _address, options) => options?.expectedRequestId === undefined ? effect : cleanupIsolation(effect),
       Effect.provideService(SqlClient.SafeIntegers, true),
       PersistenceError.refail,
       withTracerDisabled

@@ -872,7 +872,7 @@ export const make = Effect.gen(function*() {
 
     execute: (workflow, { detached, discard, executionId, parent, payload }) => {
       ensureEntity(workflow)
-      return RcMap.get(clients, workflow._tag).pipe(
+      const send = RcMap.get(clients, workflow._tag).pipe(
         Effect.flatMap((make) => {
           const client = make(executionId)
           // The shard group lets a runner without the parent's workflow address its wake.
@@ -915,6 +915,28 @@ export const make = Effect.gen(function*() {
         parent ? retryPersistence : Effect.orDie,
         Effect.scoped
       )
+      if (parent || discard) return send
+      // A waiting caller sends the run again to read its result. Once the run
+      // is stored, a missing run was deleted by retention, and sending it again
+      // would start a new execution.
+      let suspended = false
+      return Effect.suspend(() => {
+        if (!suspended) {
+          return Effect.map(send, (result) => {
+            suspended = (result as Workflow.Result<unknown, unknown>)._tag === "Suspended"
+            return result
+          })
+        }
+        const entityType = `Workflow/${workflow._tag}`
+        return requestIdFor({ workflow, entityType, executionId, tag: "run", id: "" }).pipe(
+          Effect.orDie,
+          Effect.flatMap((requestId) =>
+            Option.isSome(requestId) ? send : Effect.die(
+              `${workflow._tag}.execute: execution "${executionId}" was deleted before its result was read`
+            )
+          )
+        )
+      })
     },
 
     poll: Effect.fnUntraced(function*(workflow, executionId) {
@@ -1422,6 +1444,10 @@ const retentionBatchSize = 100
  *
  * - Executing a workflow again with the same idempotency key after deletion
  *   starts a new execution, and polling the old execution returns nothing.
+ * - A caller waiting on `execute` from another runner reads the result on its
+ *   next `suspendedRetrySchedule` step. If the execution is deleted first, the
+ *   call dies instead of running the workflow again, so choose a `retention`
+ *   longer than any delay in that schedule.
  * - A signal that arrives after deletion stays stored, and a new execution with
  *   the same idempotency key reads it.
  * - Children of a parent that never finishes are never deleted.
@@ -1435,6 +1461,8 @@ const retentionBatchSize = 100
  *   and let suspended parents replay before adding this layer.
  * - Include the layer on every runner that can be assigned `shardGroup`, so it
  *   keeps running when shards move.
+ * - SQL storage on MySQL needs `binlog_format` `ROW` or `MIXED`. Otherwise every
+ *   cleanup fails and is logged.
  *
  * **Example** (Deleting month-old executions)
  *

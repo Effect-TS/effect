@@ -1,7 +1,8 @@
 import { NodeCrypto, NodeFileSystem } from "@effect/platform-node"
+import { MysqlClient } from "@effect/sql-mysql2"
 import { SqliteClient } from "@effect/sql-sqlite-node"
 import { assert, describe, expect, it } from "@effect/vitest"
-import { Effect, Exit, Fiber, FileSystem, Latch, Layer, Option, Schema } from "effect"
+import { Effect, Exit, Fiber, FileSystem, Latch, Layer, Option, Redacted, Schema } from "effect"
 import {
   Entity,
   EntityAddress,
@@ -78,6 +79,17 @@ const waitForMysqlSleep = Effect.gen(function*() {
     yield* Effect.sleep("10 millis")
   }
 }).pipe(Effect.timeout("5 seconds"))
+
+// The global setting only applies to connections opened after it.
+const StatementBinlogLayer = Layer.unwrap(
+  Effect.gen(function*() {
+    const container = yield* MysqlContainer
+    yield* SqlClient.SqlClient.use((sql) => sql`SET GLOBAL binlog_format = 'STATEMENT'`).pipe(
+      Effect.provide(MysqlClient.layer({ url: Redacted.make(container.getConnectionUri(true)) }))
+    )
+    return MysqlContainer.client
+  })
+).pipe(Layer.provide(MysqlContainer.layer), Layer.orDie)
 
 describe("SqlMessageStorage", () => {
   it.effect("preserves ids above 2^53 with a number-returning SQLite driver", () => {
@@ -1464,6 +1476,19 @@ describe("SqlMessageStorage", () => {
         }))
     })
   })
+
+  it.effect("clearAddress works on MySQL with binlog_format STATEMENT", () =>
+    Effect.gen(function*() {
+      const storage = yield* MessageStorage.MessageStorage
+      const request = yield* makeRequest()
+      yield* storage.saveRequest(request)
+      yield* storage.clearAddress(request.envelope.address)
+      const { address, tag } = request.envelope
+      assert.deepStrictEqual(yield* storage.requestsForAddress({ address, tag }), [])
+    }).pipe(
+      Effect.provide(StorageLayer.pipe(Layer.provide(StatementBinlogLayer))),
+      TestClock.withLive
+    ), { timeout: 120_000 })
 
   it.effect("keeps held messages readable while entity layers build", () =>
     Effect.gen(function*() {
