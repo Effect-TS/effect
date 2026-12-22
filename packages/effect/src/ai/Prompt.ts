@@ -11,6 +11,7 @@
  * @since 4.0.0
  */
 import * as Arr from "../Array.ts"
+import * as DateTime from "../DateTime.ts"
 import * as Effect from "../Effect.ts"
 import * as Base64 from "../encoding/Base64.ts"
 import { dual } from "../Function.ts"
@@ -20,6 +21,7 @@ import * as Schema from "../Schema.ts"
 import * as SchemaIssue from "../SchemaIssue.ts"
 import * as SchemaParser from "../SchemaParser.ts"
 import * as SchemaTransformation from "../SchemaTransformation.ts"
+import type * as Types from "../Types.ts"
 import type * as Response from "./Response.ts"
 
 // =============================================================================
@@ -1673,11 +1675,56 @@ export const AssistantMessagePart: Schema.Union<
  * Represents provider-specific options that can be associated with a
  * `AssistantMessage` through module augmentation.
  *
+ * **Details**
+ *
+ * The `"effect/ai"` key is not provider-specific. It holds the details of the
+ * model response the message was created from.
+ *
  * @stability unstable
  * @category options
  * @since 4.0.0
  */
-export interface AssistantMessageOptions extends ProviderOptions {}
+export interface AssistantMessageOptions extends ProviderOptions {
+  /**
+   * Details of the model response this message was created from, as set by
+   * `fromResponseParts`. The built-in providers do not send them to the model.
+   */
+  readonly "effect/ai"?: {
+    /**
+     * The unique identifier of the response.
+     */
+    readonly responseId?: string
+    /**
+     * The identifier of the model that generated the response.
+     */
+    readonly modelId?: string
+    /**
+     * When the response was generated, as an ISO 8601 string.
+     */
+    readonly timestamp?: string
+    /**
+     * The reason the model stopped generating.
+     */
+    readonly finishReason?: Response.FinishReason
+    /**
+     * The tokens used by the request. Counts the provider did not report are
+     * omitted.
+     */
+    readonly usage?: {
+      readonly inputTokens: {
+        readonly uncached?: number
+        readonly total?: number
+        readonly cacheRead?: number
+        readonly cacheWrite?: number
+      }
+      readonly outputTokens: {
+        readonly total?: number
+        readonly text?: number
+        readonly reasoning?: number
+      }
+    }
+  } | null
+}
 
 /**
  * Schema for validation and encoding of assistant messages.
@@ -2202,6 +2249,12 @@ const mergeOptions = (left: ProviderOptions, right: ProviderOptions): ProviderOp
  * as resolved approvals, are placed in a tool message before the assistant
  * message.
  *
+ * **Details**
+ *
+ * The response identifier, model, timestamp, finish reason, and token usage are
+ * stored in the assistant message options under the `"effect/ai"` key. They are
+ * dropped when the response has no assistant content.
+ *
  * **Example** (Creating prompts from response parts)
  *
  * ```ts import.meta.vitest
@@ -2245,6 +2298,7 @@ export const fromResponseParts = (parts: ReadonlyArray<Response.AnyPart>): Promp
   const assistantParts: Array<AssistantMessagePart | undefined> = []
   const toolParts: Array<ToolMessagePart> = []
   const priorToolParts: Array<ToolMessagePart> = []
+  const responseInfo: Types.Mutable<NonNullable<AssistantMessageOptions["effect/ai"]>> = {}
   const toolCallIds = new Set<string>()
   for (const part of parts) {
     if (part.type === "tool-call") {
@@ -2368,6 +2422,22 @@ export const fromResponseParts = (parts: ReadonlyArray<Response.AnyPart>): Promp
         }))
         break
       }
+
+      // Response Metadata Parts (later parts can be partial, so merge them)
+      case "response-metadata": {
+        if (part.id !== undefined) responseInfo.responseId = part.id
+        if (part.modelId !== undefined) responseInfo.modelId = part.modelId
+        if (part.timestamp !== undefined) responseInfo.timestamp = DateTime.formatIso(part.timestamp)
+        break
+      }
+
+      // Finish Parts
+      case "finish": {
+        responseInfo.finishReason = part.reason
+        // Message options must be JSON, so drop the undefined token counts
+        responseInfo.usage = JSON.parse(JSON.stringify(part.usage))
+        break
+      }
     }
   }
 
@@ -2392,7 +2462,10 @@ export const fromResponseParts = (parts: ReadonlyArray<Response.AnyPart>): Promp
   }
 
   if (assistantContent.length > 0) {
-    messages.push(makeMessage("assistant", { content: assistantContent }))
+    messages.push(makeMessage("assistant", {
+      content: assistantContent,
+      ...(Object.keys(responseInfo).length > 0 ? { options: { "effect/ai": responseInfo } } : undefined)
+    }))
   }
 
   if (toolParts.length > 0) {
