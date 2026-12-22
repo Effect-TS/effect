@@ -27,14 +27,20 @@ const toBytes = (input: string | Uint8Array): Uint8Array => typeof input === "st
  *
  * **Details**
  *
+ * - The hash for a given input and seed is the same on every platform and never
+ *   changes between Effect versions. The `unstable` tag covers only the shape of
+ *   the API.
  * - Strings are hashed as UTF-8, without Unicode normalization.
  * - `seed` is the initial hash state, truncated to 32 bits. It defaults to the
  *   standard FNV offset basis, `0x811c9dc5`.
  * - Passing a previous hash as `seed` continues it, so chunked input can be
- *   hashed incrementally.
+ *   hashed incrementally. Bytes can be split anywhere, but strings must not be
+ *   split inside a surrogate pair.
  *
  * **Gotchas**
  *
+ * - This is not a cryptographic hash. Do not use it for security, or where
+ *   untrusted input could be chosen to cause collisions.
  * - Among 10,000 distinct inputs there is about a 1% chance of a collision.
  * - Lone surrogates are encoded as U+FFFD, so strings that differ only in lone
  *   surrogates have the same hash.
@@ -81,16 +87,22 @@ const prime64 = BigInt("0x100000001b3")
  *
  * **Details**
  *
+ * - The hash for a given input and seed is the same on every platform and never
+ *   changes between Effect versions. The `unstable` tag covers only the shape of
+ *   the API.
  * - Strings are hashed as UTF-8, without Unicode normalization.
  * - `seed` is the initial hash state, truncated to 64 bits. It defaults to the
  *   standard FNV offset basis, `0xcbf29ce484222325n`.
  * - Passing a previous hash as `seed` continues it, so chunked input can be
- *   hashed incrementally.
+ *   hashed incrementally. Bytes can be split anywhere, but strings must not be
+ *   split inside a surrogate pair.
  *
  * **Gotchas**
  *
- * Lone surrogates are encoded as U+FFFD, so strings that differ only in lone
- * surrogates have the same hash.
+ * - This is not a cryptographic hash. Do not use it for security, or where
+ *   untrusted input could be chosen to cause collisions.
+ * - Lone surrogates are encoded as U+FFFD, so strings that differ only in lone
+ *   surrogates have the same hash.
  *
  * **Example** (Hashing to 64 bits)
  *
