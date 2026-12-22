@@ -422,7 +422,9 @@ describe("Inspector", () => {
     }
     assert.strictEqual(session.resolve(latest.seq)._tag, "Outside")
     assert.deepStrictEqual(session.state(n1), latest)
-    assert.isUndefined(session.state(instanceOf("Editor[n2]").instance))
+    const n2 = instanceOf("Editor[n2]")
+    assert.isDefined(n2.unmounted)
+    assert.isUndefined(session.state(n2.instance))
     assert.isUndefined(session.state(-1))
 
     session.clear()
