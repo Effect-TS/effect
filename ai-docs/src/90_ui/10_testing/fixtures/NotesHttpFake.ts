@@ -17,13 +17,7 @@ export const NotesHttpFake = (seed: ReadonlyArray<Note>) =>
         if (request.method === "PUT" && request.body._tag === "Uint8Array") {
           notes.set(id, JSON.parse(new TextDecoder().decode(request.body.body)))
         }
-        const all = Array.from(notes.values())
-        const q = url.searchParams.get("q")?.toLowerCase() ?? ""
-        const found = id === ""
-          ? all
-          : id === "search"
-          ? { notes: all.filter((note) => note.title.toLowerCase().includes(q)), pages: 1 }
-          : notes.get(id)
+        const found = id === "" ? Array.from(notes.values()) : notes.get(id)
         return HttpClientResponse.fromWeb(
           request,
           found === undefined

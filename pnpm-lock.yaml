@@ -241,18 +241,9 @@ importers:
         specifier: ^10.6.1
         version: 10.6.1
     devDependencies:
-      '@antithesishq/bombadil':
-        specifier: ^0.9.0
-        version: 0.9.0
-      '@effect/ui-devtools':
-        specifier: workspace:*
-        version: link:../packages/ui/devtools
       '@types/nodemailer':
         specifier: ^8.0.2
         version: 8.0.2
-      vite:
-        specifier: ^8.4.0
-        version: 8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.1)
 
   examples/ui/auth:
     dependencies:
@@ -1802,10 +1793,6 @@ packages:
         optional: true
       pg:
         optional: true
-
-  '@antithesishq/bombadil@0.9.0':
-    resolution: {integrity: sha512-y1AYo/0XdtvEsvRjrffNGDgFPc3+yr0RiAON7aoPkGLUa75bIZqkSYbMCGkvTUOZQlX2t1wXA5nLnFpaQl9X9w==}
-    hasBin: true
 
   '@asamuzakjp/css-color@6.0.7':
     resolution: {integrity: sha512-vC/bk1Lz7Tn/EfU9/apOTBk80/8dyGyWMowPoV1tJ52muDGsDqt2HPT2klrFUiY60MQmQv9q8yIht15JnBgDGw==}
@@ -10386,8 +10373,6 @@ snapshots:
       '@effect/sql-mysql2': 4.1.7(@types/node@26.6.11)(effect@packages+effect)
       '@effect/sql-pg': 4.1.7(effect@packages+effect)
       mysql2: 3.24.6(@types/node@26.6.11)
-
-  '@antithesishq/bombadil@0.9.0': {}
 
   '@asamuzakjp/css-color@6.0.7':
     dependencies:

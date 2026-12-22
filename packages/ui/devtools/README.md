@@ -224,7 +224,7 @@ for (const session of inspector.sessions()) {
 }
 ```
 
-`session.state(instance)` gives a mounted instance's current Model and props, encoded, even after its entries leave the buffer. With an `Inspector` fed synchronously, a browser test can compare them with the page: see the [Bombadil guide](https://github.com/Effect-TS/effect/blob/main/ai-docs/src/90_ui/10_testing/97_bombadil.ts) and [its entry module](https://github.com/Effect-TS/effect/blob/main/ai-docs/src/90_ui/10_testing/96_browser-inspector.ts).
+`session.state(instance)` gives a mounted instance's current Model and props, encoded, even after its entries leave the buffer.
 
 The inspector reads Wire frames only, and the overlay shows only what it reads, so a `Schema.Redacted` value reaches them, and a copied frame, as the encoder's placeholder. The raw entries the overlay keeps to paint the page stay in memory and are only handed to the app's own views. A Subscription's key and deps and the message text of an error have no Schema to mark them, and are sent in clear: see `MessageLog.Wire`.
 
