@@ -431,7 +431,7 @@ describe("HtmlLocator", () => {
       ).toEqual(["Theme", "Mute", "Help", "Reset", "Start later"])
     })
 
-    it("aria-labelledby reads names of referenced controls", () => {
+    it("aria-labelledby reads names of referenced controls and content of other elements", () => {
       const container = document.createElement("div")
       container.innerHTML = `
         <input id="daily" type="checkbox" aria-label="Daily digest">
@@ -445,9 +445,17 @@ describe("HtmlLocator", () => {
         <input id="cyclic" type="checkbox" aria-labelledby="cycle">
         <button id="cycle" aria-labelledby="cyclic">Fallback</button>
         <input id="save" type="submit" value="Save">
-        <span id="draft" title="Draft"></span>
         <input id="note" aria-label="Note" value="Milk">
-        <button aria-labelledby="save draft note">Toggle</button>`
+        <button aria-labelledby="save note">Toggle</button>
+        <figure id="chart"><img alt="Chart"><figcaption>Sales</figcaption></figure>
+        <button aria-labelledby="chart">Open</button>
+        <fieldset id="terms" hidden><legend>Legend</legend>Content</fieldset>
+        <button aria-labelledby="terms">Open</button>
+        <label for="download">Download</label>
+        <progress id="download" value="70" max="100">70</progress>
+        <button aria-labelledby="download">Open</button>
+        <img id="draft" alt="" title="Draft">
+        <button aria-labelledby="draft">Open</button>`
       expect(
         HtmlLocator.queryAllByRole(container, "button").map((node) => HtmlLocator.nameOf(container, node))
       ).toEqual([
@@ -457,7 +465,11 @@ describe("HtmlLocator", () => {
         "Edit Daily digest",
         "Fallback",
         "Save",
-        "Save Draft"
+        "Save",
+        "Chart Sales",
+        "Legend Content",
+        "70",
+        "Open"
       ])
       expect(
         HtmlLocator.queryAllByRole(container, "button", { name: "Daily digest" })

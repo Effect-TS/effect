@@ -502,22 +502,19 @@ const contentText = <N>(
   return phrasing.has(tag) ? inner : ` ${inner} `
 }
 
-/** Whether a control contributes its value, not its name, where it's referenced. */
-const isValueControl = <N>(reader: Reader<N>, node: N): boolean => {
-  const tag = reader.tag(node)
-  return tag === "select" || tag === "textarea" ||
-    (tag === "input" &&
-      !/^(button|checkbox|image|radio|reset|submit)$/i.test(reader.attr(node, "type") ?? ""))
-}
+/** Inputs that hold no text of their own, so where they're referenced they contribute their name. */
+const isNamedInput = <N>(reader: Reader<N>, node: N): boolean =>
+  reader.tag(node) === "input" &&
+  /^(button|checkbox|image|radio|reset|submit)$/i.test(reader.attr(node, "type") ?? "")
 
 const textOfIds = <N>(index: Index<N>, ids: string): string =>
   normalize(
     ids.trim().split(/\s+/).map((id) => {
       const node = index.byId.get(id)
-      // Values aren't read, so a control that would contribute one is left out.
-      return node === undefined || isValueControl(index.reader, node)
-        ? ""
-        : computeName(index, index.byNode.get(node)!, true)
+      if (node === undefined) return ""
+      return isNamedInput(index.reader, node)
+        ? ownName(index, index.byNode.get(node)!)
+        : contentText(index, node, undefined, true)
     }).join(" ")
   )
 
@@ -532,19 +529,22 @@ const firstChildText = <N>(
     : normalize(contentText(index, child, undefined, false))
 }
 
-/**
- * The accessible name of an element, or what it contributes to another's when `referenced` by its
- * `aria-labelledby`. A referenced element doesn't follow its own `aria-labelledby`, so references can't
- * cycle, and it's named by its content whatever its role.
- */
-const computeName = <N>(index: Index<N>, entry: Entry<N>, referenced = false): string => {
-  const { reader } = index
-  const node = entry.node
-  const labelledBy = referenced ? undefined : reader.attr(node, "aria-labelledby")
+const computeName = <N>(index: Index<N>, entry: Entry<N>): string => {
+  const labelledBy = index.reader.attr(entry.node, "aria-labelledby")
   if (labelledBy !== undefined && labelledBy.trim() !== "") {
     const name = textOfIds(index, labelledBy)
     if (name !== "") return name
   }
+  return ownName(index, entry)
+}
+
+/**
+ * The accessible name with `aria-labelledby` left out. Referenced inputs use this, so references aren't
+ * followed further and can't cycle.
+ */
+const ownName = <N>(index: Index<N>, entry: Entry<N>): string => {
+  const { reader } = index
+  const node = entry.node
   const label = reader.attr(node, "aria-label")
   if (label !== undefined && label.trim() !== "") return normalize(label)
   const tag = reader.tag(node)
@@ -584,8 +584,8 @@ const computeName = <N>(index: Index<N>, entry: Entry<N>, referenced = false): s
     const caption = firstChildText(index, node, "figcaption")
     if (caption !== undefined && caption !== "") return caption
   }
-  if (referenced || (entry.role !== undefined && nameFromContent.has(entry.role))) {
-    const content = normalize(contentText(index, node, undefined, referenced))
+  if (entry.role !== undefined && nameFromContent.has(entry.role)) {
+    const content = normalize(contentText(index, node, undefined, false))
     if (content !== "") return content
   }
   const title = reader.attr(node, "title")
