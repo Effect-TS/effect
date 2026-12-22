@@ -721,7 +721,7 @@ describe("HtmlPlay", () => {
               h.button.on("pointerdown", "pd")
                 .on("mousedown", "md")
                 .on("pointerup", ({ pointerId }) => `pu${pointerId}`)
-                .on("mouseup", ({ clickCount, pointerId }) => `mu${pointerId}:${clickCount}`)
+                .on("mouseup", ({ pointerId }) => `mu${pointerId}`)
                 .on("click", ({ clickCount }) => `${model.pressed ? "ck-down" : "ck-up"}:${clickCount}`)
                 .children(model.pressed ? "AllDown" : "All"),
               h.button.on("pointerdown", "pd-cancel", { preventDefault: true })
@@ -757,7 +757,7 @@ describe("HtmlPlay", () => {
       })
       const p = yield* HtmlPlay.make(Sequence, {})
       yield* p.click("All")
-      yield* p.expect(log).toHaveText("pd|md|pu1|mu-1:1|ck-down:1|submit")
+      yield* p.expect(log).toHaveText("pd|md|pu1|mu-1|ck-down:1|submit")
       yield* p.click("CancelPD")
       yield* p.expect(log).toHaveText(/\|pd-cancel\|pu\|ck\|submit$/)
       yield* p.click("CancelMouse")

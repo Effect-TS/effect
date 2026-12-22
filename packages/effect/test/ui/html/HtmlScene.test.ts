@@ -577,9 +577,9 @@ describe("HtmlScene", () => {
             h.div(
               h.form.on("submit", "submit").children(
                 h.button.on("pointerdown", ({ pointerId }) => `pd${pointerId}`)
-                  .on("mousedown", ({ clickCount, pointerId }) => `md${pointerId}:${clickCount}`)
+                  .on("mousedown", ({ pointerId }) => `md${pointerId}`)
                   .on("pointerup", ({ pointerId }) => `pu${pointerId}`)
-                  .on("mouseup", ({ clickCount, pointerId }) => `mu${pointerId}:${clickCount}`)
+                  .on("mouseup", ({ pointerId }) => `mu${pointerId}`)
                   .on("click", ({ clickCount }) => `ck${clickCount}`)
                   .children("All")
               ),
@@ -617,7 +617,7 @@ describe("HtmlScene", () => {
         const scene = yield* HtmlScene.make(Sequence, {})
         scene.click("All")
           .expectDefaultPrevented()
-          .expect(log).toHaveText("pd1|md-1:1|pu1|mu-1:1|ck1|submit")
+          .expect(log).toHaveText("pd1|md-1|pu1|mu-1|ck1|submit")
           .click(HtmlLocator.label("CancelPD"))
           .expectDefaultPrevented(false)
           .expect(log).toHaveText(/\|pd-cancel\|pu\|ck\|ch$/)

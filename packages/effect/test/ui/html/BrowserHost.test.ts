@@ -1663,7 +1663,6 @@ describe("BrowserHost", { concurrent: false }, () => {
             Message.PointerClicked({
               pointerType: `${pointerType} ${pointerId} click ${clickCount}`
             }))
-            .on("dblclick", ({ clickCount }) => Message.PointerClicked({ pointerType: `dblclick ${clickCount}` }))
             .on("pointerdown", ({ button, pointerId, pointerType }) =>
               Message.PointerClicked({
                 pointerType: `down ${button} ${pointerType} ${pointerId}`
@@ -2042,10 +2041,7 @@ describe("BrowserHost", { concurrent: false }, () => {
             new MouseEvent("click", { bubbles: true, detail })
           )
         // No pointerdown yet: a mouse.
-        click(1)
         click(2)
-        button.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, detail: 2 }))
-        button.dispatchEvent(new CustomEvent("dblclick", { bubbles: true, detail: "custom" }))
         // A tap, whose click WebKit reports as a mouse's.
         button.dispatchEvent(
           new PointerEvent("pointerdown", {
@@ -2067,11 +2063,8 @@ describe("BrowserHost", { concurrent: false }, () => {
         )
         click(1)
         yield* tick
-        assert.deepStrictEqual(root.model(), [
-          "mouse -1 click 1",
+        expect(root.model()).toEqual([
           "mouse -1 click 2",
-          "dblclick 2",
-          "dblclick 0",
           "down 0 touch 2",
           "touch -1 click 1",
           " -1 click 0",

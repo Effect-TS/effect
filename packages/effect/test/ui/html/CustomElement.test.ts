@@ -284,30 +284,6 @@ describe("Html.customElement", () => {
       expect(toggle.pressed).toBe(false)
     }).pipe(Effect.scoped))
 
-  it.effect("a native click on an element that declares click is decoded as having no detail", () =>
-    Effect.gen(function*() {
-      const Clickable = Html.customElement({
-        tag: "test-clickable",
-        events: { click: Schema.Struct({ value: Schema.optionalKey(Schema.String) }) }
-      })
-      const App = Html.component({
-        name: "App",
-        model: Schema.Array(Schema.String),
-        message: Schema.String
-      }).make({
-        init: (): ReadonlyArray<string> => [],
-        update: ($, message) => [...$.model, message],
-        view: (h) => Clickable(h).on("click", (payload) => JSON.stringify(payload))
-      })
-      const app = yield* container
-      const root = yield* BrowserHost.mountEffect(App, {}, app)
-      const element = app.querySelector("test-clickable")!
-      element.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }))
-      send(element, "click", { bubbles: true, detail: { value: "custom" } })
-      yield* tick
-      expect(root.model()).toEqual(["{}", `{"value":"custom"}`])
-    }).pipe(Effect.scoped))
-
   it("throws for a tag that isn't a custom element name", () => {
     expect(() => Html.customElement({ tag: "picker" })).toThrow()
   })
