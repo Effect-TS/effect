@@ -124,7 +124,7 @@ await run("menu", async ({ browser, expect, failures, url }) => {
   expect(nested === "menu", "A submenu pick's dialog gives focus back to the root trigger", nested)
 
   // The browser sends `pointerenter` when an item renders under a still mouse, once a key repaints the menu.
-  for (const name of ["Apple", "More"]) {
+  for (const [name, act] of [["Apple", "Moving"], ["More", "Moving"], ["More", "Pressing"]]) {
     await page.goto(url + "menu.html")
     await page.locator("#menu").click()
     const box = await page.getByRole("menuitem", { name }).boundingBox()
@@ -147,9 +147,16 @@ await run("menu", async ({ browser, expect, failures, url }) => {
       document.querySelectorAll("[data-menu-item][aria-expanded=true]").length
     ])
     expect(still[0] === "Banana" && still[1] === 0, "A still mouse over " + name + " leaves the keyboard highlight", still)
-    await page.mouse.move(box.x + 12, box.y + 9)
-    const moved = await page.waitForFunction((name) => document.activeElement.textContent === name, name)
-      .then(() => true, () => false)
-    expect(moved, "Moving the mouse highlights " + name, moved)
+    if (act === "Moving") await page.mouse.move(box.x + 12, box.y + 9)
+    else {
+      await page.mouse.down()
+      await page.mouse.up()
+    }
+    const acted = await page.waitForFunction(([name, opens]) => {
+      const item = document.querySelector("[data-menu-item][data-highlighted]")
+      return item?.textContent === name && document.activeElement === item &&
+        (!opens || item.getAttribute("aria-expanded") === "true")
+    }, [name, name === "More"]).then(() => true, () => false)
+    expect(acted, act + " the mouse highlights " + name + (name === "More" ? " and opens it" : ""), acted)
   }
 }, { root: import.meta.dirname })

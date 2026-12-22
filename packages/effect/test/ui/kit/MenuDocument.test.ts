@@ -1178,4 +1178,23 @@ describe("Menu in a document", { concurrent: false }, () => {
       assert.isTrue(shown("share-positioner"))
       assert.strictEqual(document.activeElement, share)
     }))
+
+  it.effect("pressing a submenu trigger under a still pointer highlights it, opens it at once, and pressing again keeps it open", () =>
+    Effect.gen(function*() {
+      yield* mountPage()
+      keydown(byId("trigger"), "ArrowDown")
+      yield* tick
+      const share = item("share")
+      mouse(share, "mouseover", 0, 20)
+      mouse(share, "mouseenter", 0, 20)
+      yield* tick
+      assert.isTrue(item("copy").hasAttribute("data-highlighted"))
+      for (let press = 0; press < 2; press++) {
+        mousedown(share)
+        yield* tick
+        assert.isTrue(shown("share-positioner"))
+        assert.isTrue(share.hasAttribute("data-highlighted"))
+        assert.isFalse(item("copy").hasAttribute("data-highlighted"))
+      }
+    }))
 })

@@ -376,7 +376,8 @@ export type MenuInteraction = typeof MenuInteraction.Type
  * - `"trigger-press"`: a press, or Enter or Space, on the trigger, or a
  *   right click or a long press on a context trigger
  * - `"trigger-hover"`: the pointer rested on a trigger with `openOnHover`,
- *   or left a menu that hovering opened
+ *   pressed a submenu's trigger that has it, or left a menu that hovering
+ *   opened
  * - `"trigger-focus"`: focus moved to a trigger of a `Menubar` while
  *   another of its menus was open
  * - `"list-navigation"`: ArrowDown or ArrowUp on the trigger, the arrow
@@ -751,7 +752,7 @@ const MenuMessage = UiSchema.TaggedEnum({
   EnteredItem: { value: Schema.String },
   LeftItem: {},
   MovedPointer: { value: Schema.String },
-  PressedItem: {},
+  PressedItem: { value: Schema.String },
   ReleasedItem: { action: ItemAction, pointerType: Schema.String },
   ClickedItem: { action: ItemAction, pointerType: Schema.String },
   CompletedWaitBeforeResetTyping: {},
@@ -808,7 +809,7 @@ const MenuModel = Schema.Struct({
   stick: Schema.Boolean,
   active: Schema.NullOr(Schema.String),
   activeSource: MenuHighlightReason,
-  // The item the pointer last moved over, or null since the menu opened or a key moved the highlight.
+  // The item the pointer last moved over or pressed, or null since the menu opened or a key moved the highlight.
   // While null, items that appear or shift under a still pointer don't count as hovered.
   pointer: Schema.NullOr(Schema.String),
   focus: Schema.Number,
@@ -1317,9 +1318,9 @@ const enterTrigger = (
     : hoverOpen(next, $).run(stay)
 }
 
-const hoverItem = ($: MenuUpdate, value: string) => {
-  if (!$.props.open) return $.model
-  const next = UiStruct.evolve($.model, { pointer: value })
+const hoverItem = ($: MenuUpdate, value: string, model: MenuModel = $.model) => {
+  if (!$.props.open) return model
+  const next = UiStruct.evolve(model, { pointer: value })
   return $.props.highlightItemOnHover !== false && (next.active !== value || next.activeSource === "none")
     ? commit($, $.model, UiStruct.evolve(next, { active: value, activeSource: "pointer" }), "pointer")
     : next
@@ -2810,10 +2811,12 @@ export const Menu = Html.component({
         ? dismiss($.model, $, "trigger-hover", "mouse")
         : $.model,
     CompletedWaitBeforeStickExpires: ($) => $.evolve({ stick: false }),
-    PressedSubmenuTrigger: ($, { pointerType }) =>
-      hoverOf($.props, true)
-        ? $.model
-        : pressTrigger($, methodOf(pointerType), "submenu", null),
+    PressedSubmenuTrigger: ($, { pointerType }) => {
+      if (!hoverOf($.props, true)) return pressTrigger($, methodOf(pointerType), "submenu", null)
+      // A press only skips the hover delay, so the pointer can still cross to the popup and a submenu
+      // that hovering just opened stays open.
+      return $.props.open || disabledOf($) ? $.model : hoverOpen($.model, $)
+    },
     ClickedSubmenuTrigger: ($, { pointerType }) => pressTrigger($, methodOf(pointerType), "submenu", null),
     PressedSubmenuTriggerKey: ($, { key }) => {
       const parent = parentOf($)
@@ -2846,7 +2849,7 @@ export const Menu = Html.component({
           "pointer"
         ),
     MovedPointer: ($, { value }) => hoverItem($, value),
-    PressedItem: ($) => $.evolve({ pressedItem: true }),
+    PressedItem: ($, { value }) => hoverItem($, value, UiStruct.evolve($.model, { pressedItem: true })),
     ReleasedItem: ($, { action, pointerType }) =>
       $.model.pressing && $.model.releaseAllowed && !$.model.pressedItem &&
         action.kind !== "link"
@@ -3549,7 +3552,10 @@ export const Menu = Html.component({
           MenuMessage.LeftItem()
         )
         : base)
-        .on("mousedown", MenuMessage.PressedItem())
+        .on(
+          "mousedown",
+          ({ pointerType }) => pointerType === "touch" ? undefined : MenuMessage.PressedItem({ value })
+        )
         .on(
           "mouseup",
           ({ pointerType }) =>
