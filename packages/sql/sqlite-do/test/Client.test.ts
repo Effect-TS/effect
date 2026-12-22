@@ -420,6 +420,22 @@ describe("Client", () => {
       assert.match(error.message, /Transactions cannot use a connection from a different SQLite client/)
     }))
 
+  it.effect("keeps statements on another client out of an open transaction", () =>
+    Effect.gen(function*() {
+      const storageA = new FakeDurableObjectStorage()
+      const storageB = new FakeDurableObjectStorage()
+      const sqlA = yield* makeClient({ storage: storageA as unknown as DurableObjectStorage })
+      const sqlB = yield* makeClient({ storage: storageB as unknown as DurableObjectStorage })
+
+      yield* sqlA`CREATE TABLE marker (owner TEXT)`
+      yield* sqlB`CREATE TABLE marker (owner TEXT)`
+      yield* sqlA`INSERT INTO marker (owner) VALUES ('A')`
+      yield* sqlB`INSERT INTO marker (owner) VALUES ('B')`
+
+      const rows = yield* sqlA.withTransaction(sqlB`SELECT owner FROM marker`)
+      assert.deepStrictEqual(rows, [{ owner: "B" }])
+    }))
+
   it.effect("caught nested failure rolls back only inner writes and lets the outer transaction commit", () =>
     Effect.gen(function*() {
       const storage = new FakeDurableObjectStorage()
