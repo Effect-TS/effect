@@ -114,6 +114,14 @@ interface QueuedServerNotification {
   readonly requestLiveness?: { active: boolean } | undefined
 }
 
+interface OutboxEntry {
+  readonly send: Effect.Effect<void>
+  // Set when a caller waits for this client's delivery.
+  readonly delivered: Deferred.Deferred<void> | undefined
+}
+
+const resourceUpdatedKey = (uri: string) => `ResourceUpdated:${uri}`
+
 // An enumerable symbol lets object spread and `Object.create` wrappers share state.
 const stateKey = Symbol()
 interface ServerState {
@@ -2060,8 +2068,14 @@ const runWithRuntime = Effect.fnUntraced(function*(
   // Set when stdio stops, before RpcServer interrupts handlers; their interrupts are then treated as cancellations.
   let stdioStopped = false
   const { core, notificationDelivery, notifications } = serverState(server)
+  // Notifications waiting behind another send to the same client, in delivery
+  // order. A client has an outbox only while a fiber is sending to it.
+  const outboxes = new Map<number, Map<string | QueuedServerNotification, OutboxEntry>>()
   const handlers = requestScoped?.handlers ?? (yield* runtime.installHandlers({
     core,
+    onResourceUnsubscribed: (uri, clientId) => {
+      outboxes.get(clientId)?.delete(resourceUpdatedKey(uri))
+    },
     subscribeServerNotifications: PubSub.subscribe(serverNotifications),
     getListChangeRevision: () => notificationDelivery.listChangeRevision,
     ...(!protocol.supportsNotifications || options.allowSubscriptions === false ? {} : {
@@ -2521,17 +2535,31 @@ const runWithRuntime = Effect.fnUntraced(function*(
         })
     )
   }
-  const notificationTails = new Map<number, Deferred.Deferred<void>>()
-  // Changes waiting behind another send to the same client. A newer equivalent
-  // change replaces the waiting one, so a slow client cannot grow the backlog.
-  const waitingChanges = new Map<string, Pick<QueuedServerNotification, "notification" | "listChangeRevision">>()
+  const drainOutbox = (clientId: number, outbox: Map<string | QueuedServerNotification, OutboxEntry>) =>
+    Effect.gen(function*() {
+      // Iteration also visits entries added while a send is in progress.
+      for (const [key, { delivered, send }] of outbox) {
+        outbox.delete(key)
+        yield* delivered === undefined ? send : Effect.ensuring(send, Deferred.succeed(delivered, undefined))
+      }
+      outboxes.delete(clientId)
+    }).pipe(
+      Effect.onInterrupt(() =>
+        Effect.sync(() => {
+          outboxes.delete(clientId)
+          for (const { delivered } of outbox.values()) {
+            if (delivered !== undefined) Deferred.doneUnsafe(delivered, Exit.void)
+          }
+        })
+      )
+    )
   yield* Queue.take(requestScoped?.notifications ?? notifications).pipe(
     Effect.flatMap(Effect.fnUntraced(function*(queued) {
       const { delivered, listChangeRevision, notification, targetClientId, requestContext, requestHeaders } = queued
       let changeKey: string | undefined
       if (McpProtocolInternal.isSubscriptionServerNotification(notification)) {
         changeKey = notification._tag === "ResourceUpdated"
-          ? `${notification._tag}:${notification.uri}`
+          ? resourceUpdatedKey(notification.uri)
           : notification._tag
         yield* PubSub.publish(serverNotifications, { notification, targetClientId, listChangeRevision })
       }
@@ -2549,7 +2577,7 @@ const runWithRuntime = Effect.fnUntraced(function*(
         : targetClientId === undefined
         ? isHttp ? clientStates.keys() : runtime.deliveryClientIds()
         : [targetClientId]
-      const deliveries: Array<Effect.Effect<void>> = []
+      const drains: Array<Effect.Effect<void>> = []
       let hasOriginDelivery = false
       for (const clientId of deliveryClientIds) {
         if (targetClientId !== undefined && clientId !== targetClientId) {
@@ -2571,38 +2599,23 @@ const runWithRuntime = Effect.fnUntraced(function*(
           continue
         }
         const isOrigin = clientId === (targetClientId ?? requestContext?.clientId)
-        const canDeliver = (change: Pick<QueuedServerNotification, "notification" | "listChangeRevision">) =>
+        const canDeliver = () =>
           runtime.canDeliver(
             clientId,
             (requestContext?.clientId === clientId ? requestHeaders : undefined) ??
               clientStates.get(clientId)?.sessionHeaders ?? Headers.empty,
-            change.notification,
+            notification,
             defaultLogLevel,
-            change.listChangeRevision
+            listChangeRevision
           )
-        const latest = { notification, listChangeRevision }
-        // Reserve delivery order before forking so one blocked client cannot hold up another.
-        const previous = notificationTails.get(clientId)
-        const waitingKey = changeKey === undefined || isOrigin ? undefined : `${clientId}:${changeKey}`
-        if (waitingKey !== undefined) {
-          if (!canDeliver(latest)) {
-            continue
-          }
-          const waiting = waitingChanges.get(waitingKey)
-          if (waiting !== undefined) {
-            Object.assign(waiting, latest)
-            continue
-          }
-          if (previous !== undefined) waitingChanges.set(waitingKey, latest)
+        // Equivalent changes share a key, so a slow client has at most one of each waiting.
+        const isMergeable = changeKey !== undefined && !isOrigin
+        if (isMergeable && !canDeliver()) {
+          continue
         }
-        hasOriginDelivery ||= isOrigin
         // Await delivery to the explicit target or originating request, not unrelated broadcast recipients.
-        const completed = isOrigin ? delivered : Deferred.makeUnsafe<void>()
-        notificationTails.set(clientId, completed)
-        const delivery = Effect.gen(function*() {
-          if (previous !== undefined) yield* Deferred.await(previous)
-          if (waitingKey !== undefined) waitingChanges.delete(waitingKey)
-          const { notification } = latest
+        hasOriginDelivery ||= isOrigin
+        const send = Effect.gen(function*() {
           const projected = yield* selectedProtocol.projectNotification(notification)
           if (projected === undefined) {
             return
@@ -2627,7 +2640,7 @@ const runWithRuntime = Effect.fnUntraced(function*(
             ) {
               return
             }
-          } else if (!canDeliver(latest)) {
+          } else if (!canDeliver()) {
             return
           }
           const rpc = selectedProtocol.serverNotificationRpcs.requests.get(projected.tag)
@@ -2649,20 +2662,25 @@ const runWithRuntime = Effect.fnUntraced(function*(
             headers: [],
             isNotification: true
           })
-        }).pipe(
-          Effect.ignoreCause,
-          Effect.ensuring(Effect.sync(() => {
-            Deferred.doneUnsafe(completed, Exit.void)
-            if (notificationTails.get(clientId) === completed) notificationTails.delete(clientId)
-          }))
-        )
-        deliveries.push(delivery)
+        }).pipe(Effect.ignoreCause)
+        let outbox = outboxes.get(clientId)
+        if (outbox === undefined) {
+          outbox = new Map()
+          outboxes.set(clientId, outbox)
+          // Each client drains separately so a blocked one cannot hold up another.
+          drains.push(drainOutbox(clientId, outbox))
+        }
+        outbox.set(isMergeable ? changeKey! : queued, { send, delivered: isOrigin ? delivered : undefined })
       }
       if (!hasOriginDelivery) yield* Deferred.succeed(delivered, undefined)
-      yield* Effect.all(deliveries, { concurrency: "unbounded", discard: true }).pipe(
-        Effect.forkScoped({ startImmediately: true })
-      )
-    })),
+      if (drains.length > 0) {
+        yield* Effect.all(drains, { concurrency: "unbounded", discard: true }).pipe(
+          Effect.forkScoped({ startImmediately: true })
+        )
+      }
+    }, (effect, { delivered }) =>
+      // A failed dispatch must not leave its caller waiting.
+      Effect.onError(effect, () => Deferred.succeed(delivered, undefined)))),
     Effect.ignoreCause,
     Effect.forever,
     Effect.forkScoped

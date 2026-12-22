@@ -4024,9 +4024,11 @@ describe("McpServer", () => {
         assert.strictEqual(afterReconnect.exit._tag, "Failure")
       }))
 
-    it.effect("should coalesce updates for a slow client and release callers when the server stops", () =>
+    it.effect("should bound pending updates for a slow client and release waiting callers", () =>
       Effect.gen(function*() {
         const delivered: Array<unknown> = []
+        let projected = 0
+        let lookupFails = false
         const outbound = yield* Queue.unbounded<RpcMessage.FromServerEncoded>()
         const disconnects = yield* Queue.unbounded<number>()
         const ready = yield* Deferred.make<
@@ -4044,7 +4046,7 @@ describe("McpServer", () => {
               yield* Queue.offer(outbound, message)
             }),
             end: () => Effect.void,
-            clientIds: Effect.succeed(new Set([1])),
+            clientIds: Effect.suspend(() => lookupFails ? Effect.die("lookup failed") : Effect.succeed(new Set([1]))),
             initialMessage: Effect.succeedNone,
             supportsAck: false,
             supportsTransferables: false,
@@ -4061,7 +4063,17 @@ describe("McpServer", () => {
           annotations: Context.empty(),
           handle: Effect.succeed(McpSchema.ReadResourceResult.make({ contents: [] }))
         })
-        yield* McpServer.run({ name: "TestServer", version: "1.0.0", protocols: [McpProtocol.v2025_11_25] }).pipe(
+        yield* McpServer.run({
+          name: "TestServer",
+          version: "1.0.0",
+          protocols: [{
+            ...McpProtocol.v2025_11_25,
+            projectNotification: (notification) => {
+              if (notification._tag === "ResourceUpdated") projected++
+              return McpProtocol.v2025_11_25.projectNotification(notification)
+            }
+          }]
+        }).pipe(
           Effect.provideService(McpServer.McpServer, server),
           Effect.provideService(RpcServer.Protocol, protocol),
           Effect.forkIn(serverScope)
@@ -4091,10 +4103,22 @@ describe("McpServer", () => {
         for (let index = 0; index < 100; index++) {
           yield* update("file:///a")
         }
+        for (let index = 0; index < 100; index++) {
+          const uri = `file:///dynamic/${index}`
+          yield* request("resources/subscribe", { uri })
+          yield* update(uri)
+          yield* request("resources/unsubscribe", { uri })
+        }
         yield* update("file:///b")
         yield* Deferred.succeed(release, undefined)
         yield* Queue.takeN(outbound, 3)
         assert.deepStrictEqual(delivered, [{ uri: "file:///a" }, { uri: "file:///a" }, { uri: "file:///b" }])
+        // Unsubscribing removed the waiting updates instead of skipping them at delivery.
+        assert.strictEqual(projected, 3)
+
+        lookupFails = true
+        yield* update("file:///a")
+        lookupFails = false
 
         // The caller waits until the server takes the update, or stops.
         const waiting = yield* Effect.forkChild(update("file:///a"), { startImmediately: true })
