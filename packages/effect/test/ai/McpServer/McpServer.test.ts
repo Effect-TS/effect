@@ -4021,6 +4021,159 @@ describe("McpServer", () => {
         const afterReconnect = yield* nextResponse(1, 31)
         assert.strictEqual(afterReconnect.exit._tag, "Failure")
       }))
+
+    it.effect("should bound pending resource updates when a producer outpaces delivery", () =>
+      Effect.gen(function*() {
+        const burst = 4_096
+        const maxBuffered = 2_048
+        const activeClientIds = new Set([1])
+        const outbound = yield* Queue.unbounded<RpcMessage.FromServerEncoded>()
+        const disconnects = yield* Queue.unbounded<number>()
+        const writeRequest = yield* Deferred.make<
+          (clientId: number, message: RpcMessage.FromClientEncoded) => Effect.Effect<void>
+        >()
+        const firstDeliveryBlocked = yield* Deferred.make<void>()
+        const releaseDelivery = yield* Deferred.make<void>()
+        const sentinelDelivered = yield* Deferred.make<void>()
+        const clientDisconnected = yield* Deferred.make<void>()
+        const acknowledged = yield* Ref.make(0)
+        const deliveredUpdates = yield* Ref.make(0)
+
+        const protocol = yield* RpcServer.Protocol.make((write) =>
+          Deferred.succeed(writeRequest, write).pipe(
+            Effect.as({
+              disconnects,
+              send: Effect.fnUntraced(function*(clientId, message) {
+                if (!activeClientIds.has(clientId)) return
+                if (message._tag === "Request" && message.tag === "notifications/resources/updated") {
+                  const uri = (message.payload as { readonly uri?: string }).uri
+                  if (uri === "file:///watched") {
+                    yield* Deferred.succeed(firstDeliveryBlocked, undefined)
+                    yield* Deferred.await(releaseDelivery)
+                    yield* Ref.update(deliveredUpdates, (count) => count + 1)
+                    return
+                  }
+                  if (uri === "file:///sentinel") {
+                    yield* Deferred.succeed(sentinelDelivered, undefined)
+                    return
+                  }
+                }
+                yield* Queue.offer(outbound, message)
+              }),
+              end: (clientId) =>
+                Effect.sync(() => {
+                  activeClientIds.delete(clientId)
+                }).pipe(
+                  Effect.andThen(Queue.offer(disconnects, clientId)),
+                  Effect.andThen(Deferred.succeed(clientDisconnected, undefined)),
+                  Effect.asVoid
+                ),
+              clientIds: Effect.sync(() => new Set(activeClientIds)),
+              initialMessage: Effect.succeedNone,
+              supportsAck: false,
+              supportsTransferables: false,
+              supportsSpanPropagation: false,
+              supportsNotifications: true,
+              codecFor: Schema.toCodecJson as RpcSerialization.CodecFor
+            })
+          )
+        )
+
+        const context = yield* Layer.build(
+          Layer.mergeAll(
+            McpServer.resource({
+              uri: "file:///watched",
+              name: "Watched",
+              content: Effect.succeed("watched")
+            }),
+            McpServer.resource({
+              uri: "file:///sentinel",
+              name: "Sentinel",
+              content: Effect.succeed("sentinel")
+            })
+          ).pipe(
+            Layer.provideMerge(
+              McpServer.layer({
+                name: "TestServer",
+                version: "1.0.0",
+                protocols: [McpProtocol.v2025_11_25]
+              }).pipe(Layer.provide(Layer.succeed(RpcServer.Protocol, protocol)))
+            )
+          )
+        )
+        const server = Context.get(context, McpServer.McpServer)
+        const send = yield* Deferred.await(writeRequest)
+        const request = Effect.fnUntraced(function*(id: number, tag: string, payload: unknown) {
+          yield* send(1, { _tag: "Request", id, tag, payload, headers: [] })
+          while (true) {
+            const message = yield* Queue.take(outbound)
+            if (message._tag === "Exit" && message.requestId === id) {
+              assert.strictEqual(message.exit._tag, "Success")
+              return
+            }
+          }
+        })
+
+        yield* request(1, "initialize", {
+          protocolVersion: "2025-11-25",
+          capabilities: {},
+          clientInfo: { name: "TestClient", version: "1.0.0" }
+        })
+        yield* send(1, {
+          _tag: "Request",
+          id: "",
+          tag: "notifications/initialized",
+          payload: {},
+          headers: [],
+          isNotification: true
+        })
+        yield* request(2, "resources/subscribe", { uri: "file:///watched" })
+        yield* request(3, "resources/subscribe", { uri: "file:///sentinel" })
+
+        const waitUntilSettled = Effect.fnUntraced(function*(count: Ref.Ref<number>, target?: number) {
+          let idleYields = 0
+          let previous = yield* Ref.get(count)
+          while (idleYields < 5) {
+            if (target !== undefined && previous >= target) return previous
+            yield* Effect.yieldNow
+            const current = yield* Ref.get(count)
+            if (current === previous) {
+              idleYields++
+            } else {
+              previous = current
+              idleYields = 0
+            }
+          }
+          return previous
+        })
+
+        const producer = yield* Effect.gen(function*() {
+          for (let index = 0; index < burst; index++) {
+            yield* server.notifications["notifications/resources/updated"]({ uri: "file:///watched" })
+            yield* Ref.update(acknowledged, (count) => count + 1)
+          }
+        }).pipe(Effect.forkScoped)
+
+        yield* Deferred.await(firstDeliveryBlocked)
+        const acknowledgedWhileBlocked = yield* waitUntilSettled(acknowledged, burst)
+
+        yield* Deferred.succeed(releaseDelivery, undefined)
+        yield* Fiber.join(producer)
+        yield* waitUntilSettled(deliveredUpdates)
+
+        if (activeClientIds.has(1)) {
+          yield* server.notifications["notifications/resources/updated"]({ uri: "file:///sentinel" })
+          yield* Effect.race(Deferred.await(sentinelDelivered), Deferred.await(clientDisconnected))
+        }
+
+        // Either the server backpressures the producer while delivery is blocked
+        // (limiting acknowledgedWhileBlocked) or bounds buffered deliveries via
+        // coalescing, dropping, or client termination (limiting delivered).
+        const delivered = yield* Ref.get(deliveredUpdates)
+        const bufferedUpdates = Math.min(acknowledgedWhileBlocked, delivered) - 1
+        assert.isAtLeast(delivered, 1)
+        assert.isBelow(bufferedUpdates, maxBuffered)
+      }))
   })
 
   describe("layerHttp sessionMode stateless", () => {
