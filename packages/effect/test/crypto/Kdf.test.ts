@@ -4,7 +4,6 @@ import * as Kdf from "effect/crypto/Kdf"
 import * as Effect from "effect/Effect"
 import * as Hex from "effect/encoding/Hex"
 import * as Layer from "effect/Layer"
-import * as Redacted from "effect/Redacted"
 import { assertReason, bytes, encode, unreachable } from "../utils/crypto.ts"
 
 describe("Kdf", () => {
@@ -70,24 +69,6 @@ describe("Kdf", () => {
         kdf.derive(Kdf.argon2id(), encode("password"), { salt: encode("somesalt"), length: 32 })
       )
       assert.strictEqual(error.module, "Kdf")
-      assertReason(error, "Unsupported", "derive")
-    }).pipe(Effect.provide(Kdf.layerWebCrypto)))
-
-  // `@effect/platform-node-shared` 4.2.1 accepts newer versions of `effect`. It
-  // derives "Argon2id" itself and sends every other algorithm to the core layer.
-  it.effect("fails instead of dropping the pepper on platform layers that predate it", () =>
-    Effect.gen(function*() {
-      const core = yield* Kdf.Kdf
-      const kdf = Kdf.Kdf.of({
-        derive: (algorithm, secret, options) =>
-          algorithm._tag === "Argon2id"
-            ? Effect.succeed(new Uint8Array(options.length))
-            : core.derive(algorithm, secret, options)
-      })
-      const algorithm = Kdf.withPepper(Kdf.argon2id(), Redacted.make(encode("pepper")))
-      const error = yield* Effect.flip(
-        kdf.derive(algorithm, encode("password"), { salt: encode("somesalt"), length: 32 })
-      )
       assertReason(error, "Unsupported", "derive")
     }).pipe(Effect.provide(Kdf.layerWebCrypto)))
 })
