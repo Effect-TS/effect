@@ -918,6 +918,31 @@ describe("NodeHttpClient trailers", () => {
       }).pipe(Effect.timeout("2 seconds"), Effect.provide(layer)))
 
     it.live.each(["response", "refused upgrade"])(
+      "fails when reading a %s that has fully arrived is cancelled",
+      (kind) =>
+        Effect.gen(function*() {
+          const { url } = yield* makeTrailersServer
+          const request = HttpClientRequest.get(`${url}/trailers`)
+          // The end of the body is already queued when the read is cancelled, so
+          // the result must not depend on when trailers are first requested.
+          for (const firstRead of ["before", "immediately after", "later"]) {
+            const response = yield* HttpClient.execute(
+              kind === "response" ? request : HttpClientRequest.upgrade(request, "tcp")
+            )
+            yield* Effect.sleep("50 millis")
+            const readTrailers = Effect.flip(HttpClientResponse.trailers(response))
+            const waiting = firstRead === "before"
+              ? yield* Effect.forkChild(readTrailers, { startImmediately: true })
+              : undefined
+            yield* Stream.runDrain(Stream.take(response.stream, 1))
+            if (firstRead === "later") yield* Effect.sleep("10 millis")
+            const error = yield* (waiting === undefined ? readTrailers : Fiber.join(waiting))
+            assert.strictEqual(error.reason._tag, "DecodeError", firstRead)
+          }
+        }).pipe(Effect.timeout("2 seconds"), Effect.provide(layer))
+    )
+
+    it.live.each(["response", "refused upgrade"])(
       "fails when the scope of an unread %s closes",
       (kind) =>
         Effect.gen(function*() {

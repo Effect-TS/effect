@@ -334,7 +334,11 @@ class UpgradeResponseBody extends Readable {
     this.controller?.resume()
   }
   override _destroy(error: globalThis.Error | null, callback: (error?: globalThis.Error | null) => void) {
-    if (!this.readableEnded) this.controller?.abort(error ?? new globalThis.Error("The response body was destroyed"))
+    if (!this.readableEnded) {
+      // Without an error, an `end` that is already queued would still be emitted.
+      error ??= new globalThis.Error("The response body was destroyed")
+      this.controller?.abort(error)
+    }
     callback(error)
   }
   arrayBuffer(): Promise<ArrayBuffer> {
@@ -662,13 +666,17 @@ const destroyOnAbort = <A extends Readable>(body: A, signal: AbortSignal): A => 
 // keep an abandoned response from being garbage collected and aborted.
 const observeTrailers = (
   body: Readable,
-  source: { readonly trailers: Undici.Dispatcher.ResponseData["headers"] }
+  source: {
+    readonly trailers: Undici.Dispatcher.ResponseData["headers"]
+    readonly aborted?: boolean | undefined
+  }
 ): Deferred.Deferred<Headers.Headers, unknown> => {
   const deferred = Deferred.makeUnsafe<Headers.Headers, unknown>()
   const settle = () =>
     Deferred.doneUnsafe(
       deferred,
-      body.readableEnded
+      // `node:http` can emit `end` after a body was destroyed, but marks it as aborted.
+      body.readableEnded && source.aborted !== true
         ? Effect.succeed(Headers.fromInput(source.trailers))
         : Effect.fail(body.errored ?? new globalThis.Error("The response body closed before its end"))
     )
