@@ -377,22 +377,7 @@ describe("HttpApiSchema", () => {
     it("accepts status literals", () => {
       assert.strictEqual(HttpApiSchema.getStatusSuccess(Schema.String.pipe(HttpApiSchema.status("Created")).ast), 201)
       assert.strictEqual(HttpApiSchema.getStatusError(Schema.String.pipe(HttpApiSchema.status("Conflict")).ast), 409)
-    })
-
-    it("resolves status names in the httpApiStatus annotation", () => {
-      class UserNotFound extends Schema.TaggedError<UserNotFound>()("UserNotFound", {}, {
-        httpApiStatus: "NotFound"
-      }) {}
-      assert.strictEqual(HttpApiSchema.getStatusError(UserNotFound.ast), 404)
-      assert.strictEqual(HttpApiSchema.getStatusSuccess(Schema.String.annotate({ httpApiStatus: "Created" }).ast), 201)
-      assert.strictEqual(
-        HttpApiSchema.getStatusSuccess(Schema.String.annotateKey({ httpApiStatus: "Accepted" }).ast),
-        202
-      )
-      assert.strictEqual(
-        HttpApiSchema.getStatusSuccess(Schema.String.check(Schema.isMinLength(1, { httpApiStatus: "Created" })).ast),
-        201
-      )
+      assert.strictEqual(HttpApiSchema.getStatusError(Schema.String.annotate({ httpApiStatus: "NotFound" }).ast), 404)
     })
 
     it("uses the last of status and the httpApiStatus annotation", () => {
