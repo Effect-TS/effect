@@ -505,19 +505,24 @@ describe("Sink", () => {
       })
   )
 
-  it.effect("completes when a replaced write never calls back", () =>
+  it.effect("reports a final write failure when write has been replaced with an asynchronous wrapper", () =>
     Effect.gen(function*() {
-      const items: Array<unknown> = []
-      const writable = new Writable()
-      writable.write = (chunk: unknown) => {
-        items.push(chunk)
+      const error = new Error("final write failed")
+      const writable = new Writable({
+        write(_chunk, _encoding, callback) {
+          callback(error)
+        }
+      })
+      const write = writable.write.bind(writable) as (...args: Array<unknown>) => boolean
+      writable.write = (...args: Array<unknown>) => {
+        setImmediate(() => write(...args))
         return true
       }
-      yield* Stream.run(
+      const result = yield* Stream.run(
         Stream.make("a"),
         NodeSink.fromWritable({ evaluate: () => writable, onError: (cause) => cause, endOnDone: false })
-      )
-      assert.deepEqual(items, ["a"])
+      ).pipe(Effect.flip)
+      assert.strictEqual(result, error)
     }))
 
   it.effect("should handle non-compliant node streams", () =>

@@ -4747,6 +4747,62 @@ describe("McpServer", () => {
           assert.deepStrictEqual(yield* read, ["third middleware", "third"])
         }).pipe(Effect.provide(McpServer.McpServer.layer)))
 
+      it.effect("should discard what a recovered part of the runStdio registrations registered", () =>
+        Effect.gen(function*() {
+          const server = yield* McpServer.McpServer
+          const events: Array<string> = []
+          const register = (uri: string, content: string) =>
+            McpServer.registerResource({
+              uri,
+              name: uri,
+              content: Effect.sync(() => {
+                events.push(content)
+                return content
+              })
+            })
+          const skill = McpServer.registerSkill({
+            uri: "skill://refunds/SKILL.md",
+            files: { "SKILL.md": "---\nname: refunds\ndescription: Process refunds\n---\n" }
+          })
+          const middleware = McpServer.middleware()((effect) =>
+            Effect.suspend(() => {
+              events.push("middleware")
+              return effect
+            })
+          ).layerGlobal
+          yield* Layer.build(middleware)
+          yield* register("file:///shared.txt", "original")
+
+          const failed = Layer.effectDiscard(Effect.gen(function*() {
+            yield* Effect.addFinalizer(() => Effect.sync(() => events.push("released")))
+            yield* register("file:///shared.txt", "failed")
+            yield* skill
+            return yield* Effect.fail("failed")
+          })).pipe(Layer.provideMerge(Layer.fresh(middleware)))
+          // The fallback registers the same skill, and closes a scope of its own successfully.
+          const fallback = Layer.effectDiscard(
+            Effect.andThen(skill, Effect.scoped(register("file:///fallback.txt", "fallback")))
+          )
+          const read = (uri: string, id: number) => ({ jsonrpc: "2.0", id, method: "resources/read", params: { uri } })
+          yield* McpServer.runStdio({ ...options, registrations: Layer.catch(failed, () => fallback) }).pipe(
+            Effect.provide(Stdio.layerTest({
+              stdin: Stream.make(encode(
+                initialize,
+                { jsonrpc: "2.0", method: "notifications/initialized" },
+                read("file:///shared.txt", 2),
+                read("file:///fallback.txt", 3)
+              ))
+            }))
+          )
+          assert.strictEqual(events[0], "released")
+          assert.sameMembers(events.slice(1), ["middleware", "original", "middleware", "fallback"])
+          assert.deepStrictEqual(server.resources.map(({ resource }) => resource.uri), [
+            "file:///shared.txt",
+            "skill://refunds/SKILL.md",
+            "file:///fallback.txt"
+          ])
+        }).pipe(Effect.provide(McpServer.McpServer.layer)))
+
       it.effect("should fail runStdio when a skill conflicts with a resource added during the build", () =>
         Effect.gen(function*() {
           const server = yield* McpServer.McpServer

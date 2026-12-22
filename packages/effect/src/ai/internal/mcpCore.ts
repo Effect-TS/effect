@@ -8,6 +8,7 @@ import * as Context from "../../Context.ts"
 import * as Data from "../../Data.ts"
 import * as Effect from "../../Effect.ts"
 import * as Fiber from "../../Fiber.ts"
+import * as Scope from "../../Scope.ts"
 import type * as McpProtocol from "../McpProtocol.ts"
 import * as McpSchema from "../McpSchema.ts"
 
@@ -560,12 +561,25 @@ const makeClaims = (): Claims => ({ skills: new Set(), skillFiles: new Set(), re
  */
 export interface StagedRegistrations {
   // `undefined` once published. Later registrations by the same layer then apply directly.
-  writes: Array<() => void> | undefined
-  readonly claims: Claims
-  // Repeats the conflict checks, as the registry can change during the build.
-  readonly conflicts: Array<() => string | undefined>
+  writes: Array<StagedWrite> | undefined
   readonly listChanges: Set<`notifications/${"tools" | "resources" | "prompts"}/list_changed`>
 }
+
+interface StagedWrite {
+  readonly apply: () => void
+  // The scope that owns the handler's resources.
+  readonly scope: Scope.Scope | undefined
+  readonly claim?: {
+    readonly add: (claims: Claims) => void
+    // Repeats the conflict check, as the registry can change during the build.
+    readonly conflict: () => string | undefined
+  } | undefined
+}
+
+// A layer can recover from the failure of a part of it, which has then released its resources. A scope that
+// closed successfully, as with `Effect.scoped`, keeps its registrations.
+const isLive = ({ scope }: StagedWrite): boolean =>
+  scope?.state._tag !== "Closed" || scope.state.exit._tag === "Success"
 
 /**
  * @internal
@@ -580,15 +594,28 @@ export const StagedRegistrations = Context.Reference<StagedRegistrations | undef
  */
 export const makeStagedRegistrations = (): StagedRegistrations => ({
   writes: [],
-  claims: makeClaims(),
-  conflicts: [],
   listChanges: new Set()
 })
 
 /**
+ * Where the current fiber stages its registrations, and the scope that owns
+ * them.
+ *
  * @internal
  */
-export const currentStaged = (): StagedRegistrations | undefined => Fiber.getCurrent()?.getRef(StagedRegistrations)
+export interface Stage {
+  readonly staged: StagedRegistrations
+  readonly scope: Scope.Scope | undefined
+}
+
+/**
+ * @internal
+ */
+export const currentStage = (): Stage | undefined => {
+  const fiber = Fiber.getCurrent()
+  const staged = fiber?.getRef(StagedRegistrations)
+  return staged && { staged, scope: Context.getOrUndefined(fiber!.context, Scope.Scope) }
+}
 
 /**
  * Changes the registry, or stages the change while a `registrations` layer is
@@ -596,25 +623,26 @@ export const currentStaged = (): StagedRegistrations | undefined => Fiber.getCur
  *
  * @internal
  */
-export const write = (apply: () => void, staged = currentStaged()): void => {
-  if (staged?.writes === undefined) apply()
-  else staged.writes.push(apply)
+export const write = (apply: () => void, stage = currentStage(), claim?: StagedWrite["claim"]): void => {
+  if (stage?.staged.writes === undefined) apply()
+  else stage.staged.writes.push({ apply, scope: stage.scope, claim })
 }
 
 /**
- * Applies every staged registration in one synchronous step. When one conflicts
- * with the registry, applies none of them and returns the reason.
+ * Applies the staged registrations in one synchronous step, except those of
+ * parts of the layer that failed. When one conflicts with the registry, applies
+ * none of them and returns the reason.
  *
  * @internal
  */
 export const publish = (staged: StagedRegistrations): string | undefined => {
-  for (const check of staged.conflicts) {
-    const conflict = check()
+  const writes = staged.writes!.filter(isLive)
+  for (const { claim } of writes) {
+    const conflict = claim?.conflict()
     if (conflict !== undefined) return conflict
   }
-  const writes = staged.writes!
   staged.writes = undefined
-  for (const apply of writes) apply()
+  for (const { apply } of writes) apply()
 }
 
 /**
@@ -659,15 +687,17 @@ export const make: Effect.Effect<McpCore> = Effect.sync(() => {
     conflict: (claims: Claims) => string | undefined,
     add: (claims: Claims) => void
   ): string | undefined => {
-    const staged = currentStaged()
-    const isStaging = staged?.writes !== undefined
-    const reason = conflict(claims) ?? (isStaging ? conflict(staged.claims) : undefined)
-    if (reason !== undefined) return reason
-    if (isStaging) {
-      staged.conflicts.push(() => conflict(claims))
-      add(staged.claims)
+    const stage = currentStage()
+    let reason = conflict(claims)
+    if (reason === undefined && stage?.staged.writes !== undefined) {
+      const stagedClaims = makeClaims()
+      for (const staged of stage.staged.writes) {
+        if (staged.claim !== undefined && isLive(staged)) staged.claim.add(stagedClaims)
+      }
+      reason = conflict(stagedClaims)
     }
-    write(() => add(claims), staged)
+    if (reason !== undefined) return reason
+    write(() => add(claims), stage, { add, conflict: () => conflict(claims) })
   }
 
   const filterList = <D>(

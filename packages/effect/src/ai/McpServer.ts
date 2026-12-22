@@ -767,18 +767,18 @@ class MiddlewareImpl {
       const { globalMiddleware } = serverState(yield* McpServer)
       yield* Effect.acquireRelease(
         Effect.sync(() => {
-          const staged = McpCore.currentStaged()
-          McpCore.write(() => globalMiddleware.push(...stack), staged)
-          return staged
+          const stage = McpCore.currentStage()
+          McpCore.write(() => globalMiddleware.push(...stack), stage)
+          return stage
         }),
-        (staged) =>
+        (stage) =>
           Effect.sync(() =>
             McpCore.write(() => {
               for (const fn of stack) {
                 const index = globalMiddleware.indexOf(fn)
                 if (index !== -1) globalMiddleware.splice(index, 1)
               }
-            }, staged)
+            }, stage)
           )
       )
     })).pipe(Layer.provide(this.layer))
@@ -1280,7 +1280,8 @@ export class McpServer extends Context.Service<McpServer, {
               const staged = Context.get(fiber.context, McpCore.StagedRegistrations)
               if (staged?.writes !== undefined) {
                 // Sent once the registrations are published.
-                staged.listChanges.add(message.tag)
+                const { tag } = message
+                McpCore.write(() => staged.listChanges.add(tag))
                 return acknowledge
               }
               const revision = ++notificationDelivery.listChangeRevision
@@ -2950,7 +2951,8 @@ export const layerStdio = <
  * it, and is released with the registry. What it registers becomes available,
  * to every session at once, when the whole layer has built. If the build fails
  * or is interrupted, nothing is registered and the next session builds it
- * again. The transport discharges the request-level dependencies it supplies
+ * again. If the layer recovers from the failure of a part of it, as with
+ * `Layer.catch`, what that part registered is discarded. The transport discharges the request-level dependencies it supplies
  * (see `ProvidedServices`); any other `McpRequest` marker stays in the
  * requirements and must be met by MCP middleware.
  *
