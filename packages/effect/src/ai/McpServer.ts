@@ -121,7 +121,12 @@ interface ServerState {
   // Registers a skill's own file, skipping the check that reserves it for the skill.
   readonly addSkillFile: McpServer["Service"]["addResource"]
   readonly notifications: Queue.Dequeue<QueuedServerNotification>
-  readonly notificationDelivery: { consumers: number; listChangeRevision: number; requestEndpoints: number }
+  readonly notificationDelivery: {
+    consumers: number
+    listChangeRevision: number
+    requestEndpoints: number
+    readonly awaiting: Set<Deferred.Deferred<void>>
+  }
   readonly globalMiddleware: Array<middleware.Fn<any, any, any>>
 }
 type WithState = McpServer["Service"] & { [stateKey]: ServerState }
@@ -1191,10 +1196,22 @@ export class McpServer extends Context.Service<McpServer, {
     }> = []
     const notificationsQueue = yield* Queue.make<QueuedServerNotification>()
     const globalMiddleware: Array<AnyMiddlewareFn> = []
-    const notificationDelivery = { consumers: 0, listChangeRevision: 0, requestEndpoints: 0 }
-    // With only request-scoped endpoints, no long-lived server ever takes from the shared queue.
-    const withoutSharedConsumer = () =>
-      notificationDelivery.consumers === 0 && notificationDelivery.requestEndpoints > 0
+    const notificationDelivery: ServerState["notificationDelivery"] = {
+      consumers: 0,
+      listChangeRevision: 0,
+      requestEndpoints: 0,
+      awaiting: new Set()
+    }
+    // Tracked so that a stopping server can release callers it will never deliver for.
+    const awaitDelivery = (delivered: Deferred.Deferred<void>) =>
+      Effect.suspend(() => {
+        if (notificationDelivery.consumers === 0) return Effect.void
+        notificationDelivery.awaiting.add(delivered)
+        return Effect.ensuring(
+          Deferred.await(delivered),
+          Effect.sync(() => notificationDelivery.awaiting.delete(delivered))
+        )
+      })
     const pendingListChanges = new Map<string, QueuedServerNotification>()
     const dispatcher = (yield* Scheduler).makeDispatcher()
     const notifications = yield* RpcClient.makeNoSerialization(BroadcastServerNotificationRpcs, {
@@ -1234,32 +1251,35 @@ export class McpServer extends Context.Service<McpServer, {
               Queue.offerUnsafe(requestQueue, queued)
               return Effect.andThen(Deferred.await(delivered), acknowledge)
             }
-            if (withoutSharedConsumer()) {
+            const isListChange = message.tag.includes("list_changed")
+            // Without a long-lived server there are no clients to notify. Only list changes
+            // from registrations that run before the server starts are kept.
+            if (notificationDelivery.consumers === 0 && (!isListChange || notificationDelivery.requestEndpoints > 0)) {
               return acknowledge
             }
-            let enqueued = false
-            if (message.tag.includes("list_changed")) {
+            if (isListChange) {
               const revision = ++notificationDelivery.listChangeRevision
               const pending = pendingListChanges.get(message.tag)
               if (pending !== undefined) {
                 // A coalesced change may be newer than an intervening subscription.
                 pending.listChangeRevision = revision
-              } else {
-                queued.listChangeRevision = revision
-                enqueued = true
-                pendingListChanges.set(message.tag, queued)
-                dispatcher.scheduleTask(() => {
-                  pendingListChanges.delete(message.tag)
-                  Queue.offerUnsafe(notificationsQueue, queued)
-                }, 0)
+                return acknowledge
+              }
+              queued.listChangeRevision = revision
+              pendingListChanges.set(message.tag, queued)
+              dispatcher.scheduleTask(() => {
+                pendingListChanges.delete(message.tag)
+                Queue.offerUnsafe(notificationsQueue, queued)
+              }, 0)
+              if (queued.requestContext === undefined) {
+                return acknowledge
               }
             } else {
-              enqueued = true
               Queue.offerUnsafe(notificationsQueue, queued)
             }
-            return enqueued && queued.requestContext !== undefined && notificationDelivery.consumers > 0
-              ? Effect.andThen(Deferred.await(delivered), acknowledge)
-              : acknowledge
+            // Outside a request this only waits for the server to take the notification,
+            // which bounds the queue without letting a slow client block the caller.
+            return Effect.andThen(awaitDelivery(delivered), acknowledge)
           })
         ))
     })
@@ -1299,19 +1319,16 @@ export class McpServer extends Context.Service<McpServer, {
     const service: WithState = {
       notifications: notifications.client,
       notifyElicitationComplete: ({ clientId, elicitationId }) =>
-        withoutSharedConsumer() ? Effect.void : Deferred.make<void>().pipe(
-          Effect.flatMap((delivered) =>
-            Queue.offer(notificationsQueue, {
-              notification: McpCore.ServerNotification.ElicitationComplete({ elicitationId }),
-              targetClientId: clientId,
-              delivered
-            }).pipe(
-              Effect.andThen(
-                Effect.suspend(() => notificationDelivery.consumers > 0 ? Deferred.await(delivered) : Effect.void)
-              )
-            )
-          )
-        ),
+        Effect.suspend(() => {
+          if (notificationDelivery.consumers === 0) return Effect.void
+          const delivered = Deferred.makeUnsafe<void>()
+          Queue.offerUnsafe(notificationsQueue, {
+            notification: McpCore.ServerNotification.ElicitationComplete({ elicitationId }),
+            targetClientId: clientId,
+            delivered
+          })
+          return awaitDelivery(delivered)
+        }),
       get tools() {
         return tools
       },
@@ -2497,15 +2514,25 @@ const runWithRuntime = Effect.fnUntraced(function*(
       }),
       () =>
         Effect.sync(() => {
-          notificationDelivery.consumers--
+          if (--notificationDelivery.consumers > 0) return
+          for (const delivered of notificationDelivery.awaiting) {
+            Deferred.doneUnsafe(delivered, Exit.void)
+          }
         })
     )
   }
   const notificationTails = new Map<number, Deferred.Deferred<void>>()
+  // Changes waiting behind another send to the same client. A newer equivalent
+  // change replaces the waiting one, so a slow client cannot grow the backlog.
+  const waitingChanges = new Map<string, Pick<QueuedServerNotification, "notification" | "listChangeRevision">>()
   yield* Queue.take(requestScoped?.notifications ?? notifications).pipe(
     Effect.flatMap(Effect.fnUntraced(function*(queued) {
       const { delivered, listChangeRevision, notification, targetClientId, requestContext, requestHeaders } = queued
+      let changeKey: string | undefined
       if (McpProtocolInternal.isSubscriptionServerNotification(notification)) {
+        changeKey = notification._tag === "ResourceUpdated"
+          ? `${notification._tag}:${notification.uri}`
+          : notification._tag
         yield* PubSub.publish(serverNotifications, { notification, targetClientId, listChangeRevision })
       }
       const clientIds = yield* patchedProtocol.clientIds
@@ -2543,15 +2570,39 @@ const runWithRuntime = Effect.fnUntraced(function*(
         if (!selectedProtocol) {
           continue
         }
+        const isOrigin = clientId === (targetClientId ?? requestContext?.clientId)
+        const canDeliver = (change: Pick<QueuedServerNotification, "notification" | "listChangeRevision">) =>
+          runtime.canDeliver(
+            clientId,
+            (requestContext?.clientId === clientId ? requestHeaders : undefined) ??
+              clientStates.get(clientId)?.sessionHeaders ?? Headers.empty,
+            change.notification,
+            defaultLogLevel,
+            change.listChangeRevision
+          )
+        const latest = { notification, listChangeRevision }
         // Reserve delivery order before forking so one blocked client cannot hold up another.
         const previous = notificationTails.get(clientId)
-        const isOrigin = clientId === (targetClientId ?? requestContext?.clientId)
+        const waitingKey = changeKey === undefined || isOrigin ? undefined : `${clientId}:${changeKey}`
+        if (waitingKey !== undefined) {
+          if (!canDeliver(latest)) {
+            continue
+          }
+          const waiting = waitingChanges.get(waitingKey)
+          if (waiting !== undefined) {
+            Object.assign(waiting, latest)
+            continue
+          }
+          if (previous !== undefined) waitingChanges.set(waitingKey, latest)
+        }
         hasOriginDelivery ||= isOrigin
         // Await delivery to the explicit target or originating request, not unrelated broadcast recipients.
         const completed = isOrigin ? delivered : Deferred.makeUnsafe<void>()
         notificationTails.set(clientId, completed)
         const delivery = Effect.gen(function*() {
           if (previous !== undefined) yield* Deferred.await(previous)
+          if (waitingKey !== undefined) waitingChanges.delete(waitingKey)
+          const { notification } = latest
           const projected = yield* selectedProtocol.projectNotification(notification)
           if (projected === undefined) {
             return
@@ -2576,16 +2627,7 @@ const runWithRuntime = Effect.fnUntraced(function*(
             ) {
               return
             }
-          } else if (
-            !runtime.canDeliver(
-              clientId,
-              (requestContext?.clientId === clientId ? requestHeaders : undefined) ??
-                clientStates.get(clientId)?.sessionHeaders ?? Headers.empty,
-              notification,
-              defaultLogLevel,
-              listChangeRevision
-            )
-          ) {
+          } else if (!canDeliver(latest)) {
             return
           }
           const rpc = selectedProtocol.serverNotificationRpcs.requests.get(projected.tag)

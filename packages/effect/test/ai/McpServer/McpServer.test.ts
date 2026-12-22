@@ -17,6 +17,7 @@ import * as Context from "effect/Context"
 import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import * as ErrorReporter from "effect/ErrorReporter"
+import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
 import * as FetchHttpClient from "effect/http/FetchHttpClient"
 import * as HttpClient from "effect/http/HttpClient"
@@ -40,6 +41,7 @@ import * as Runtime from "effect/Runtime"
 import * as Scheduler from "effect/Scheduler"
 import * as Schema from "effect/Schema"
 import * as SchemaGetter from "effect/SchemaGetter"
+import * as Scope from "effect/Scope"
 import * as Sink from "effect/Sink"
 import * as Stdio from "effect/Stdio"
 import * as Stream from "effect/Stream"
@@ -4022,104 +4024,59 @@ describe("McpServer", () => {
         assert.strictEqual(afterReconnect.exit._tag, "Failure")
       }))
 
-    it.effect("should bound pending resource updates when a producer outpaces delivery", () =>
+    it.effect("should coalesce updates for a slow client and release callers when the server stops", () =>
       Effect.gen(function*() {
-        const burst = 4_096
-        const maxBuffered = 2_048
-        const activeClientIds = new Set([1])
+        const delivered: Array<unknown> = []
         const outbound = yield* Queue.unbounded<RpcMessage.FromServerEncoded>()
         const disconnects = yield* Queue.unbounded<number>()
-        const writeRequest = yield* Deferred.make<
+        const ready = yield* Deferred.make<
           (clientId: number, message: RpcMessage.FromClientEncoded) => Effect.Effect<void>
         >()
-        const firstDeliveryBlocked = yield* Deferred.make<void>()
-        const releaseDelivery = yield* Deferred.make<void>()
-        const sentinelDelivered = yield* Deferred.make<void>()
-        const clientDisconnected = yield* Deferred.make<void>()
-        const acknowledged = yield* Ref.make(0)
-        const deliveredUpdates = yield* Ref.make(0)
-
+        const release = yield* Deferred.make<void>()
         const protocol = yield* RpcServer.Protocol.make((write) =>
-          Deferred.succeed(writeRequest, write).pipe(
-            Effect.as({
-              disconnects,
-              send: Effect.fnUntraced(function*(clientId, message) {
-                if (!activeClientIds.has(clientId)) return
-                if (message._tag === "Request" && message.tag === "notifications/resources/updated") {
-                  const uri = (message.payload as { readonly uri?: string }).uri
-                  if (uri === "file:///watched") {
-                    yield* Deferred.succeed(firstDeliveryBlocked, undefined)
-                    yield* Deferred.await(releaseDelivery)
-                    yield* Ref.update(deliveredUpdates, (count) => count + 1)
-                    return
-                  }
-                  if (uri === "file:///sentinel") {
-                    yield* Deferred.succeed(sentinelDelivered, undefined)
-                    return
-                  }
-                }
-                yield* Queue.offer(outbound, message)
-              }),
-              end: (clientId) =>
-                Effect.sync(() => {
-                  activeClientIds.delete(clientId)
-                }).pipe(
-                  Effect.andThen(Queue.offer(disconnects, clientId)),
-                  Effect.andThen(Deferred.succeed(clientDisconnected, undefined)),
-                  Effect.asVoid
-                ),
-              clientIds: Effect.sync(() => new Set(activeClientIds)),
-              initialMessage: Effect.succeedNone,
-              supportsAck: false,
-              supportsTransferables: false,
-              supportsSpanPropagation: false,
-              supportsNotifications: true,
-              codecFor: Schema.toCodecJson as RpcSerialization.CodecFor
-            })
-          )
-        )
-
-        const context = yield* Layer.build(
-          Layer.mergeAll(
-            McpServer.resource({
-              uri: "file:///watched",
-              name: "Watched",
-              content: Effect.succeed("watched")
+          Deferred.succeed(ready, write).pipe(Effect.as({
+            disconnects,
+            send: Effect.fnUntraced(function*(_clientId, message) {
+              if (message._tag === "Request" && message.tag === "notifications/resources/updated") {
+                delivered.push(message.payload)
+                yield* Deferred.await(release)
+              }
+              yield* Queue.offer(outbound, message)
             }),
-            McpServer.resource({
-              uri: "file:///sentinel",
-              name: "Sentinel",
-              content: Effect.succeed("sentinel")
-            })
-          ).pipe(
-            Layer.provideMerge(
-              McpServer.layer({
-                name: "TestServer",
-                version: "1.0.0",
-                protocols: [McpProtocol.v2025_11_25]
-              }).pipe(Layer.provide(Layer.succeed(RpcServer.Protocol, protocol)))
-            )
-          )
+            end: () => Effect.void,
+            clientIds: Effect.succeed(new Set([1])),
+            initialMessage: Effect.succeedNone,
+            supportsAck: false,
+            supportsTransferables: false,
+            supportsSpanPropagation: false,
+            supportsNotifications: true,
+            codecFor: Schema.toCodecJson as RpcSerialization.CodecFor
+          }))
         )
-        const server = Context.get(context, McpServer.McpServer)
-        const send = yield* Deferred.await(writeRequest)
-        const request = Effect.fnUntraced(function*(id: number, tag: string, payload: unknown) {
-          yield* send(1, { _tag: "Request", id, tag, payload, headers: [] })
-          while (true) {
-            const message = yield* Queue.take(outbound)
-            if (message._tag === "Exit" && message.requestId === id) {
-              assert.strictEqual(message.exit._tag, "Success")
-              return
-            }
-          }
+        const scope = yield* Effect.scope
+        const serverScope = yield* Scope.fork(scope)
+        const server = yield* McpServer.McpServer.make
+        yield* server.addResource({
+          resource: new McpSchema.Resource({ uri: "file:///a", name: "A" }),
+          annotations: Context.empty(),
+          handle: Effect.succeed(McpSchema.ReadResourceResult.make({ contents: [] }))
         })
-
-        yield* request(1, "initialize", {
+        yield* McpServer.run({ name: "TestServer", version: "1.0.0", protocols: [McpProtocol.v2025_11_25] }).pipe(
+          Effect.provideService(McpServer.McpServer, server),
+          Effect.provideService(RpcServer.Protocol, protocol),
+          Effect.forkIn(serverScope)
+        )
+        const write = yield* Deferred.await(ready)
+        const request = Effect.fnUntraced(function*(tag: string, payload: unknown) {
+          yield* write(1, { _tag: "Request", id: tag, tag, payload, headers: [] })
+          assert.deepInclude(yield* Queue.take(outbound), { _tag: "Exit", requestId: tag })
+        })
+        yield* request("initialize", {
           protocolVersion: "2025-11-25",
           capabilities: {},
           clientInfo: { name: "TestClient", version: "1.0.0" }
         })
-        yield* send(1, {
+        yield* write(1, {
           _tag: "Request",
           id: "",
           tag: "notifications/initialized",
@@ -4127,52 +4084,23 @@ describe("McpServer", () => {
           headers: [],
           isNotification: true
         })
-        yield* request(2, "resources/subscribe", { uri: "file:///watched" })
-        yield* request(3, "resources/subscribe", { uri: "file:///sentinel" })
+        yield* request("resources/subscribe", { uri: "file:///a" })
+        yield* request("resources/subscribe", { uri: "file:///b" })
 
-        const waitUntilSettled = Effect.fnUntraced(function*(count: Ref.Ref<number>, target?: number) {
-          let idleYields = 0
-          let previous = yield* Ref.get(count)
-          while (idleYields < 5) {
-            if (target !== undefined && previous >= target) return previous
-            yield* Effect.yieldNow
-            const current = yield* Ref.get(count)
-            if (current === previous) {
-              idleYields++
-            } else {
-              previous = current
-              idleYields = 0
-            }
-          }
-          return previous
-        })
-
-        const producer = yield* Effect.gen(function*() {
-          for (let index = 0; index < burst; index++) {
-            yield* server.notifications["notifications/resources/updated"]({ uri: "file:///watched" })
-            yield* Ref.update(acknowledged, (count) => count + 1)
-          }
-        }).pipe(Effect.forkScoped)
-
-        yield* Deferred.await(firstDeliveryBlocked)
-        const acknowledgedWhileBlocked = yield* waitUntilSettled(acknowledged, burst)
-
-        yield* Deferred.succeed(releaseDelivery, undefined)
-        yield* Fiber.join(producer)
-        yield* waitUntilSettled(deliveredUpdates)
-
-        if (activeClientIds.has(1)) {
-          yield* server.notifications["notifications/resources/updated"]({ uri: "file:///sentinel" })
-          yield* Effect.race(Deferred.await(sentinelDelivered), Deferred.await(clientDisconnected))
+        const update = (uri: string) => server.notifications["notifications/resources/updated"]({ uri })
+        for (let index = 0; index < 100; index++) {
+          yield* update("file:///a")
         }
+        yield* update("file:///b")
+        yield* Deferred.succeed(release, undefined)
+        yield* Queue.takeN(outbound, 3)
+        assert.deepStrictEqual(delivered, [{ uri: "file:///a" }, { uri: "file:///a" }, { uri: "file:///b" }])
 
-        // Either the server backpressures the producer while delivery is blocked
-        // (limiting acknowledgedWhileBlocked) or bounds buffered deliveries via
-        // coalescing, dropping, or client termination (limiting delivered).
-        const delivered = yield* Ref.get(deliveredUpdates)
-        const bufferedUpdates = Math.min(acknowledgedWhileBlocked, delivered) - 1
-        assert.isAtLeast(delivered, 1)
-        assert.isBelow(bufferedUpdates, maxBuffered)
+        // The caller waits until the server takes the update, or stops.
+        const waiting = yield* Effect.forkChild(update("file:///a"), { startImmediately: true })
+        assert.isUndefined(waiting.pollUnsafe())
+        yield* Scope.close(serverScope, Exit.void)
+        yield* Fiber.join(waiting)
       }))
   })
 
