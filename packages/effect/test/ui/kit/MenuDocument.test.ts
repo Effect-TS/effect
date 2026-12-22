@@ -1112,4 +1112,33 @@ describe("Menu in a document", { concurrent: false }, () => {
       yield* tick
       assert.strictEqual(root.model(), 1)
     }).pipe(Effect.scoped))
+
+  it.effect("a still pointer leaves the keyboard highlight alone, and moving it highlights the item under it", () =>
+    Effect.gen(function*() {
+      yield* mountPage()
+      const highlighted = () => document.querySelector("[data-highlighted]")?.getAttribute("data-testid")
+      const trigger = byId("trigger")
+      trigger.focus()
+      keydown(trigger, "ArrowDown")
+      yield* tick
+      assert.strictEqual(highlighted(), "copy")
+      // Simulate the menu appearing under a stationary pointer, including
+      // a pointermove at unchanged coordinates.
+      mouse(item("paste"), "mouseover", 0, 20)
+      mouse(item("paste"), "mouseenter", 0, 20)
+      mouse(item("paste"), "mousemove", 0, 20)
+      yield* tick
+      assert.strictEqual(highlighted(), "copy")
+      keydown(item("copy"), "ArrowDown")
+      yield* tick
+      // Simulate another item shifting under the still pointer during keyboard navigation.
+      mouse(item("paste"), "mouseleave", 0, 20)
+      mouse(item("copy"), "mouseover", 0, 20)
+      mouse(item("copy"), "mouseenter", 0, 20)
+      yield* tick
+      assert.strictEqual(highlighted(), "cut")
+      mouse(item("copy"), "mousemove", 0, 24)
+      yield* tick
+      assert.strictEqual(highlighted(), "copy")
+    }))
 })
