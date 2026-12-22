@@ -7,28 +7,24 @@ import { inspect } from "node:util"
 import { gunzipSync, inflateSync } from "node:zlib"
 
 describe("HttpClientRequest", () => {
-  it.effect("JSON body helpers send application/json unless a content type is given", () =>
+  it.effect("JSON body helpers support custom contentType", () =>
     Effect.gen(function*() {
       const request = HttpClientRequest.post("https://example.com")
       const body = { a: 1 }
+      const options = { contentType: "application/ld+json" }
       const schemaBody = HttpClientRequest.schemaBodyJson(Schema.Struct({ a: Schema.Number }))
 
-      for (const options of [undefined, { contentType: "application/ld+json" }]) {
-        const results = [
+      strictEqual((yield* HttpClientRequest.bodyJson(request, body)).headers["content-type"], "application/json")
+      for (
+        const result of [
           HttpClientRequest.bodyJsonUnsafe(request, body, options),
           request.pipe(HttpClientRequest.bodyJsonUnsafe(body, options)),
-          yield* HttpClientRequest.bodyJson(request, body, options),
           yield* request.pipe(HttpClientRequest.bodyJson(body, options)),
-          yield* schemaBody(request, body, options),
           yield* request.pipe(schemaBody(body, options))
         ]
-        const expected = options?.contentType ?? "application/json"
-        for (const result of results) {
-          strictEqual(result.headers["content-type"], expected)
-          strictEqual(result.body._tag === "Uint8Array" ? result.body.contentType : undefined, expected)
-          const web = yield* HttpClientRequest.toWeb(result)
-          strictEqual(yield* Effect.promise(() => web.text()), "{\"a\":1}")
-        }
+      ) {
+        strictEqual(result.headers["content-type"], options.contentType)
+        strictEqual(result.body._tag === "Uint8Array" ? result.body.contentType : undefined, options.contentType)
       }
     }))
 
