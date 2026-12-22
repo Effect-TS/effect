@@ -2945,26 +2945,40 @@ describe("AnthropicLanguageModel", () => {
       })
     }
 
-    it.effect("sends defer_loading only for tools that opt in", () =>
+    it.effect("defers tools that opt in only when the request includes tool search", () =>
       Effect.gen(function*() {
         const requests: Array<HttpClientRequest.HttpClientRequest> = []
-        yield* LanguageModel.generateText({
-          prompt: "Which contacts are there?",
-          toolkit: Toolkit.make(
-            ListContacts.annotate(AnthropicTool.DeferLoading, true),
-            Tool.make("Ping", { parameters: Schema.Struct({ host: Schema.String }) }),
-            AnthropicTool.ToolSearchRegex_20251119()
-          ),
-          disableToolCallResolution: true
-        }).pipe(
-          Effect.provide(AnthropicLanguageModel.model("claude-sonnet-4-20250514")),
-          Effect.provide(makeLayer(requests, [{ type: "text", text: "Done" }]))
+        const deferrable = Toolkit.make(
+          ListContacts.annotate(Tool.DeferLoading, true),
+          Tool.dynamic("RemoteTool", { parameters: { type: "object" } }).annotate(Tool.DeferLoading, true),
+          Tool.make("ProviderAnnotated").annotate(AnthropicTool.DeferLoading, true),
+          Tool.make("Ping")
         )
+        for (
+          const toolkit of [
+            Toolkit.merge(deferrable, Toolkit.make(AnthropicTool.ToolSearchRegex_20251119())),
+            Toolkit.merge(deferrable, Toolkit.make(AnthropicTool.ToolSearchBM25_20251119())),
+            deferrable
+          ]
+        ) {
+          yield* LanguageModel.generateText({
+            prompt: "Which contacts are there?",
+            toolkit,
+            disableToolCallResolution: true
+          }).pipe(
+            Effect.provide(AnthropicLanguageModel.model("claude-sonnet-4-20250514")),
+            Effect.provide(makeLayer(requests, [{ type: "text", text: "Done" }]))
+          )
+        }
 
-        const body = yield* getRequestBody(requests[0])
+        const bodies = yield* Effect.forEach(requests, getRequestBody)
         assert.deepStrictEqual(
-          body.tools.map((tool: any) => [tool.name, tool.defer_loading]),
-          [["ListContacts", true], ["Ping", undefined], ["tool_search_tool_regex", undefined]]
+          bodies.map((body) => body.tools.filter((tool: any) => tool.defer_loading).map((tool: any) => tool.name)),
+          [
+            ["ListContacts", "RemoteTool", "ProviderAnnotated"],
+            ["ListContacts", "RemoteTool", "ProviderAnnotated"],
+            []
+          ]
         )
       }))
   })
