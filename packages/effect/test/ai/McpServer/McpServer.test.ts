@@ -4675,30 +4675,29 @@ describe("McpServer", () => {
         // Non-2.0 jsonrpc -> -32600 Invalid Request
         yield* write({ jsonrpc: "1.0", id: 2, method: "ping" })
         const badVersion = yield* read()
-        assert.strictEqual(badVersion.id, null)
-        assert.strictEqual(badVersion.error.code, -32600)
+        assert.isNull(badVersion.id)
+        assert.strictEqual(badVersion.error.code, McpSchema.INVALID_REQUEST_ERROR_CODE)
 
-        // Invalid UTF-8 bytes inside JSON string -> -32700 Parse error
+        // Invalid UTF-8 split across chunks inside a JSON string -> -32700 Parse error
         yield* writeBytes(
           new Uint8Array([
-            ...encoder.encode("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"ping\",\"params\":{\"x\":\""),
-            0xff,
-            0xfe,
-            ...encoder.encode("\"}}\n")
+            ...encoder.encode(`{"jsonrpc":"2.0","id":3,"method":"ping","params":{"x":"`),
+            0xc3
           ])
         )
+        yield* writeBytes(new Uint8Array([0x28, ...encoder.encode(`"}}\n`)]))
         const badUtf8 = yield* read()
-        assert.strictEqual(badUtf8.id, null)
-        assert.strictEqual(badUtf8.error.code, -32700)
+        assert.isNull(badUtf8.id)
+        assert.strictEqual(badUtf8.error.code, McpSchema.PARSE_ERROR_CODE)
 
         // Oversized multi-chunk line -> single -32700 Parse error, clean recovery
         yield* writeBytes(
-          encoder.encode("{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"ping\",\"params\":{\"pad\":\"" + "a".repeat(200))
+          encoder.encode(`{"jsonrpc":"2.0","id":4,"method":"ping","params":{"pad":"${"a".repeat(200)}`)
         )
-        yield* writeBytes(encoder.encode("b".repeat(200) + "\"}}\n"))
+        yield* writeBytes(encoder.encode(`${"b".repeat(200)}"}}\n`))
         const oversized = yield* read()
-        assert.strictEqual(oversized.id, null)
-        assert.strictEqual(oversized.error.code, -32700)
+        assert.isNull(oversized.id)
+        assert.strictEqual(oversized.error.code, McpSchema.PARSE_ERROR_CODE)
 
         // Next valid request succeeds with zero spurious trailing error frames
         yield* write({ jsonrpc: "2.0", id: 5, method: "ping" })

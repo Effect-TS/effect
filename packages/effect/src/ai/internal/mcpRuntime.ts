@@ -102,17 +102,17 @@ export const parseJson = (text: string): unknown => {
 }
 
 /**
- * Whether a JSON-RPC batch entry is invalid: not a request or response, or a
- * request with an invalid id. Each one is answered with `-32600`.
+ * Whether a JSON-RPC message or batch entry is invalid: not a JSON-RPC 2.0
+ * request or response, or a request with an invalid id. Each one is answered
+ * with `-32600`.
  *
  * @internal
  */
-export const isInvalidBatchEntry = (entry: unknown): boolean => {
-  if (!Predicate.isReadonlyObject(entry) || Array.isArray(entry)) return true
-  if (entry.jsonrpc !== "2.0") return true
-  return Object.hasOwn(entry, "method")
-    ? Object.hasOwn(entry, "id") && !isRequestId(entry.id)
-    : !Object.hasOwn(entry, "result") && !Object.hasOwn(entry, "error")
+export const isInvalidMessage = (message: unknown): boolean => {
+  if (!Predicate.isReadonlyObject(message) || Array.isArray(message) || message.jsonrpc !== "2.0") return true
+  return Object.hasOwn(message, "method")
+    ? Object.hasOwn(message, "id") && !isRequestId(message.id)
+    : !Object.hasOwn(message, "result") && !Object.hasOwn(message, "error")
 }
 
 /**
@@ -623,7 +623,7 @@ export const make = Effect.fnUntraced(function*(
             return accept(
               !input.some((message) =>
                 (Predicate.hasProperty(message, "method") && Predicate.hasProperty(message, "id")) ||
-                isInvalidBatchEntry(message)
+                isInvalidMessage(message)
               ),
               false,
               headers[MCP_SESSION_ID_HEADER]
