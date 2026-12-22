@@ -12,6 +12,13 @@ export type Note = typeof Note.Type
 export const NoteSort = Schema.Literals(["asc", "desc"])
 export type NoteSort = typeof NoteSort.Type
 
+// What a search asks for. `page` starts at 1.
+export interface NoteSearch {
+  readonly q: string
+  readonly page: number
+  readonly sort: NoteSort
+}
+
 // One page of search results, and how many pages there are.
 export const NoteResults = Schema.Struct({
   notes: Schema.Array(Note),

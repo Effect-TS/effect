@@ -4,7 +4,7 @@ import { Effect, Schema } from "effect"
 import { Html } from "effect/ui/html"
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
-import { Page } from "./counter-page/Page.ts"
+import { CounterPage } from "../counter-page/CounterPage.ts"
 import { Listing } from "./Listing.ts"
 
 const snippet = (name: string): Snippet => ({
@@ -25,8 +25,8 @@ const CounterListing = Html.component({
   update: ($) => $.model,
   view: (h) =>
     Listing(h, {
-      files: [snippet("Counter.ts"), snippet("Page.ts")],
-      example: Page(h, { key: "example" }),
+      files: [snippet("CounterPage.ts"), snippet("LabeledCounter.ts")],
+      example: CounterPage(h, { key: "example" }),
       whole: true
     })
 })

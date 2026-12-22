@@ -44,7 +44,7 @@ Click "+1", then click the Effect UI button in the bottom-right corner. [DevTool
 
 ### Composing Components
 
-This example builds a `Page` that shows or hides a `Counter`.
+This example builds a `CounterPage` that shows or hides a `LabeledCounter`.
 
 ::Listing{code="counter" example="counter" whole="true"}
 

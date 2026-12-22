@@ -1,27 +1,8 @@
-import { Post, PostsApi } from "#posts/Posts"
-import { Effect, Schema } from "effect"
+import { SearchPosts } from "#posts/SearchPosts"
+import { Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import { Component, Query, UiSchema } from "effect/ui"
+import { Component, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
-
-// A query caches one result per args; attach its fetcher with `toLayer`.
-export class SearchPosts extends Query.Service<SearchPosts>()(
-  "SearchPosts",
-  {
-    args: { search: Schema.String },
-    success: Schema.Array(Post),
-    error: Schema.String,
-    // Stale entries refetch on next use.
-    staleTime: "1 minute"
-  }
-) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function*() {
-      const api = yield* PostsApi
-      return ({ search }) => api.search(search)
-    })
-  )
-}
 
 export const PostsMessage = UiSchema.TaggedEnum({
   UpdatedSearch: { search: Schema.String }

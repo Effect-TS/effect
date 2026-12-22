@@ -5,14 +5,14 @@ import { Html, Markdown } from "effect/ui/html"
 import source, { frontmatter } from "./article.md"
 import { AgentPrompts } from "./components/AgentPrompts.ts"
 import { caption } from "./components/Classes.ts"
-import { Code } from "./components/Code.ts"
-import { Page } from "./components/counter-page/Page.ts"
+import { Code } from "./components/code-listings/Code.ts"
+import { Listing, previewOf } from "./components/code-listings/Listing.ts"
+import { CounterPage } from "./components/counter-page/CounterPage.ts"
 import { Counter } from "./components/Counter.ts"
 import { Architecture } from "./components/diagram/Architecture.ts"
 import { Diagram } from "./components/diagram/Diagram.ts"
 import { Icon } from "./components/Icon.ts"
 import { LauncherPointer } from "./components/LauncherPointer.ts"
-import { Listing, previewOf } from "./components/Listing.ts"
 import { Nav } from "./components/Nav.ts"
 import { AllResults, PerformanceChart } from "./components/PerformanceChart.ts"
 import { Permalink } from "./components/Permalink.ts"
@@ -497,7 +497,7 @@ export const LaunchPage = Html.component({
                   Listing(h, {
                     files: snippets[code],
                     example: example === "counter" &&
-                      Page(h, { key: "example" }),
+                      CounterPage(h, { key: "example" }),
                     whole: whole === "true",
                     caption
                   }),

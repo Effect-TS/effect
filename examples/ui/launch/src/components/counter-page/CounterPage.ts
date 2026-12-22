@@ -1,16 +1,16 @@
 import { Schema } from "effect"
 import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { Counter } from "./Counter.ts"
+import { LabeledCounter } from "./LabeledCounter.ts"
 
-const PageMessage = UiSchema.TaggedEnum({
+const CounterPageMessage = UiSchema.TaggedEnum({
   ClickedToggleCounter: {}
 })
 
-export const Page = Html.component({
-  name: "Page",
+export const CounterPage = Html.component({
+  name: "CounterPage",
   model: Schema.Struct({ isCounterShown: Schema.Boolean }),
-  message: PageMessage
+  message: CounterPageMessage
 }).make({
   init: () => ({ isCounterShown: true }),
   update: {
@@ -23,12 +23,12 @@ export const Page = Html.component({
       .class("counter-page")
       .children(
         h.button
-          .on("click", PageMessage.ClickedToggleCounter())
+          .on("click", CounterPageMessage.ClickedToggleCounter())
           .children(model.isCounterShown ? "Hide counter" : "Show counter"),
         // Calling a Component in the view renders it as a child. The
         // runtime holds its Model until the view stops rendering it.
-        // To render two Counters here, give each one a key.
+        // To render two LabeledCounters here, give each one a key.
         model.isCounterShown &&
-          Counter(h, { props: { label: "Likes" } })
+          LabeledCounter(h, { props: { label: "Likes" } })
       )
 })

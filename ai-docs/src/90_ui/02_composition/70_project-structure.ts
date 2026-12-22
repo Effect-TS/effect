@@ -1,7 +1,8 @@
 /**
  * @title Organizing an Effect UI app
  *
- * Folder layout, subpath imports, and where Commands and Layers live.
+ * Where to put services and queries, how to group components as an app grows,
+ * and where to provide Layers.
  */
 import { Effect, Layer } from "effect"
 import { FetchHttpClient } from "effect/http"
@@ -46,25 +47,51 @@ import { AppRoute } from "../fixtures/routes.ts"
 // (`dashboard/`, `checkout/`, `admin/`, `core/`). If the name matches one
 // of the five fixed folders, rename the code.
 //
-// A service starts a slice unless only one other slice uses it. In that
-// case, put it in that slice and keep the slice's name. For example:
-// `notes/Notes.ts` reads the helper service `notes/NoteDrafts.ts`.
+// A service starts a slice unless only one slice uses it. Keep a helper
+// in its owning slice. In `examples/ui/launch`, only `SearchPosts` calls
+// `PostsApi`, so both live in `posts/`. If Notes gains a private draft
+// store, put it in `notes/NoteDrafts.ts` and keep the name `notes/`.
 //
 // The shared server client is an ordinary slice: `api/ApiClient.ts`, with
 // its connection errors in the same file. This slice holds connection
 // queries such as `api/GetConnectionStatus.ts`, but no app data queries.
-// Wrap the client in a service only when it adds behavior. For example:
-// state, a local copy of data or several calls that belong in one step.
-// Otherwise queries and Commands call the client directly.
+// Queries and Commands call the client directly unless a service adds
+// behavior such as keeping a local copy, translating response statuses
+// into domain errors or coordinating several calls.
 //
 // To place a query, exclude the API client from the services it reads. If
 // the remaining services belong to one slice, put the query there. If none
 // remain, or they span several slices, use the plural of the returned
-// domain type as the slice name.
+// domain type as the slice name. In `examples/ui/domains`,
+// `domains/SearchDomains.ts` reads only `api/ApiClient.ts` and returns
+// a list of `Domain` values. The Play test provides `ApiClient.layerSample`
+// so it runs the real query without a network request.
 //
-// Every component lives in `components/`, regardless of its imports. A
-// component with several files gets a subfolder named after it, in lower
-// case with hyphens (`components/sharing-panel/SharingPanel.ts`).
+// Start with one file per component under `components/`. Keep tests
+// beside it. `Nav.ts` and `Nav.scene.test.ts` can stay at the top level.
+// When the implementation spans files, use a folder named after the
+// component, in lower case with hyphens. In `examples/ui/launch`,
+// `components/counter-page/` holds `CounterPage.ts` and its private
+// child `LabeledCounter.ts`.
+//
+// When `components/` gets hard to scan, group several components that
+// belong to the same part of the UI. Use one level of folders named
+// after that part, in lower case with hyphens. Move tests and private
+// helpers with their components.
+//
+//   components/
+//     code-listings/            the article's code listings
+//       Code.ts
+//       Code.scene.test.ts
+//       Listing.ts
+//     diagram/Diagram.ts
+//     playtest/Playtest.ts
+//     Scrubber.ts               both Diagram and Playtest use it
+//
+// Put a new component in the group that uses it. If two groups need it,
+// move it up to `components/`. A multi-file component keeps its own
+// folder wherever it goes. Group by where the UI is used, regardless of
+// which slices it reads. Services and queries stay in their flat slices.
 //
 // `domain/` starts flat, and grows a subfolder only once it is hard to scan,
 // and only for several files. The subfolder is named after the main type in
@@ -78,10 +105,10 @@ import { AppRoute } from "../fixtures/routes.ts"
 // Slices can import each other without forming cycles: if `orders/`
 // imports `api/`, `api/` must not import `orders/`, even indirectly.
 // `domain/` imports only `domain/` and packages. `kit/` imports no app
-// code, and components and pages can import it. `server/` imports `domain` and the
-// slices' services. Only `App.ts` imports pages. An RPC group or `HttpApi`
-// that a service and the server both import is a Schema, so it goes in
-// `domain/`.
+// code, and components and pages can import it. `server/` imports `domain/`
+// and the slices' services. Only `App.ts` imports pages. An RPC group or
+// `HttpApi` that a service and the server both import is a Schema, so it
+// goes in `domain/`.
 //
 // One subpath import in the app's package.json covers every folder:
 //
@@ -109,8 +136,9 @@ import { AppRoute } from "../fixtures/routes.ts"
 
 // An entry module sits beside these folders (`main.ts`, `server.ts`, the
 // tests). It defines no components and provides platform Layers only: the
-// Router, the HTTP client, logging. The server and a whole-app test swap the
-// HTTP client, never the domain services.
+// Router, the client, logging. The server and a whole-app test can swap
+// the transport (here `HttpClient`, in `domains` the typed `ApiClient`)
+// while keeping the same domain services.
 const Main = Layer.suspend(() => BrowserHost.mount(App, Router.props(AppRoute), document.getElementById("app")!)).pipe(
   Layer.provide([BrowserRouter.layer({ routes: AppRoute }), FetchHttpClient.layer])
 )

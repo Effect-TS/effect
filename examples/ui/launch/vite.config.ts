@@ -29,10 +29,13 @@ const sources: {
 } = {
   intro: [["src/components/Counter.ts", whole]],
   counter: [
-    ["src/components/counter-page/Page.ts", whole],
-    ["src/components/counter-page/Counter.ts", whole]
+    ["src/components/counter-page/CounterPage.ts", whole],
+    ["src/components/counter-page/LabeledCounter.ts", whole]
   ],
-  query: [["src/components/Posts.ts", whole]],
+  query: [
+    ["src/posts/SearchPosts.ts", whole],
+    ["src/components/Posts.ts", whole]
+  ],
   tests: [
     [
       "src/components/Counter.story.test.ts",

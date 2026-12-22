@@ -1,4 +1,4 @@
-import { PostsApi } from "#posts/Posts"
+import { PostsApi } from "#posts/PostsApi"
 import { assert, it } from "@effect/vitest"
 import { Effect, Layer, Schema } from "effect"
 import { TestClock } from "effect/testing"

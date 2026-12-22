@@ -8,17 +8,17 @@ import { DomainsApi } from "#domain/DomainsApi"
 import { Context, Effect, Layer } from "effect"
 import { HttpApiClient } from "effect/http-api"
 
-export class Domains extends Context.Service<Domains, {
-  search(
+export class ApiClient extends Context.Service<ApiClient, {
+  searchDomains(
     search: DomainSearch
   ): Effect.Effect<ReadonlyArray<Domain>, SearchUnavailable>
-}>()("domains/Domains") {
+}>()("api/ApiClient") {
   static readonly layerHttp = Layer.effect(
-    Domains,
+    ApiClient,
     Effect.gen(function*() {
       const client = yield* HttpApiClient.make(DomainsApi)
-      return Domains.of({
-        search: Effect.fn("Domains.search")(
+      return ApiClient.of({
+        searchDomains: Effect.fn("ApiClient.searchDomains")(
           (query) => client.domains.search({ query }),
           Effect.mapError(() => new SearchUnavailable())
         )
@@ -26,7 +26,11 @@ export class Domains extends Context.Service<Domains, {
     })
   )
 
-  static readonly layerSample = Layer.succeed(Domains)(
-    Domains.of({ search: (search) => Effect.sync(() => searchSample(search)) })
+  // Prerendering, static builds and tests use the same catalog as the
+  // development server without making a network request.
+  static readonly layerSample = Layer.succeed(ApiClient)(
+    ApiClient.of({
+      searchDomains: (search) => Effect.sync(() => searchSample(search))
+    })
   )
 }

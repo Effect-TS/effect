@@ -2,7 +2,7 @@ import * as Preview from "#domain/Preview"
 import { type Snippet, textOf } from "#domain/Snippet"
 import type { View } from "effect/ui"
 import type { Html, Markdown } from "effect/ui/html"
-import { caption } from "./Classes.ts"
+import { caption } from "../Classes.ts"
 import { Code } from "./Code.ts"
 
 const listing = [

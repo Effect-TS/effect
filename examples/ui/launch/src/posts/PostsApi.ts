@@ -1,10 +1,5 @@
-import { Context, Effect, Layer, Schema } from "effect"
-
-export const Post = Schema.Struct({
-  id: Schema.String,
-  title: Schema.String
-})
-export type Post = typeof Post.Type
+import type { Post } from "#domain/Post"
+import { Context, Effect, Layer } from "effect"
 
 const posts: ReadonlyArray<Post> = [
   { id: "1", title: "Effect 4.1 release notes" },

@@ -2,18 +2,18 @@ import { Schema } from "effect"
 import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 
-const CounterMessage = UiSchema.TaggedEnum({
+const LabeledCounterMessage = UiSchema.TaggedEnum({
   ClickedDecrement: {},
   ClickedIncrement: {}
 })
 
-export const Counter = Html.component({
-  name: "Counter",
+export const LabeledCounter = Html.component({
+  name: "LabeledCounter",
   // What the parent passes in. init and update read it as $.props
   // and view as h.props.
   props: Schema.Struct({ label: Schema.String }),
   model: Schema.Struct({ count: Schema.Number }),
-  message: CounterMessage
+  message: LabeledCounterMessage
 }).make({
   init: () => ({ count: 0 }),
   update: {
@@ -31,7 +31,7 @@ export const Counter = Html.component({
         h.button
           .class("counter-button")
           .attr("aria-label", "Decrement")
-          .on("click", CounterMessage.ClickedDecrement())
+          .on("click", LabeledCounterMessage.ClickedDecrement())
           .children("-"),
         h.output
           .class("counter-value")
@@ -39,7 +39,7 @@ export const Counter = Html.component({
         h.button
           .class("counter-button")
           .attr("aria-label", "Increment")
-          .on("click", CounterMessage.ClickedIncrement())
+          .on("click", LabeledCounterMessage.ClickedIncrement())
           .children("+")
       )
 })
