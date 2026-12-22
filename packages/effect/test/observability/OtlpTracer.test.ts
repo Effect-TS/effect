@@ -18,7 +18,13 @@ const tracerLayer = (sampler?: Parameters<typeof OtlpTracer.layer>[0]["sampler"]
 const capture = (tracer = tracerLayer()) => {
   const exports: Array<{
     scope: { name: string; version: string }
-    spans: Array<{ name: string; traceId: string; links: Array<{ traceId: string }>; status: { code: number } }>
+    spans: Array<{
+      name: string
+      traceId: string
+      links: Array<{ traceId: string }>
+      status: { code: number }
+      events: Array<{ name: string }>
+    }>
   }> = []
   const httpClient = HttpClient.makeWith(
     Effect.fnUntraced(function*(requestEffect) {
@@ -81,6 +87,22 @@ describe("OtlpTracer", () => {
       yield* Effect.exit(effect.pipe(Effect.withSpan("test")))
       yield* (yield* OtlpExporter.Flusher).flush
       assert.deepStrictEqual(exports[0].spans[0].status, { code: 0 })
+    }).pipe(Effect.provide(layer))
+  })
+
+  it.effect("Tracer.ignoreError leaves the span Unset while propagating the failure", () => {
+    const { exports, layer } = capture()
+    const ignored = { _tag: "Ignored", [Tracer.ignoreError]: true } as const
+    const operation = Effect.fn("operation")(function*() {
+      return yield* Effect.fail(ignored)
+    })
+    return Effect.gen(function*() {
+      const result = yield* operation().pipe(Effect.catchTag("Ignored", Effect.succeed))
+      assert.strictEqual(result, ignored)
+      yield* (yield* OtlpExporter.Flusher).flush
+      const span = exports[0].spans[0]
+      assert.deepStrictEqual(span.status, { code: 0 })
+      assert.deepStrictEqual(span.events, [])
     }).pipe(Effect.provide(layer))
   })
 
