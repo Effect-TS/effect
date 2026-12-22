@@ -2277,8 +2277,10 @@ describe("Command", () => {
         const runCmd = Command.runWith(cmd, { version: "1.0.0" })
 
         yield* runCmd(["-avp", "cowsay"])
+        yield* runCmd(["-avp=cowsay"])
 
-        assert.deepStrictEqual(captured, [{ all: true, verbose: true, pkg: "cowsay" }])
+        const expected = { all: true, verbose: true, pkg: "cowsay" }
+        assert.deepStrictEqual(captured, [expected, expected])
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should honor -- while still applying parent flags", () =>

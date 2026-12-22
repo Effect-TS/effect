@@ -167,11 +167,11 @@ const completer = (dataName: string): string =>
     }
   }
 
-  # As in the CLI lexer, nothing after '--' is an option, and negative numbers
-  # and a lone '-' are values.
+  # As in the CLI lexer, nothing after '--' is an option, and negative numbers,
+  # a lone '-' and text with whitespace before any '=' are values.
   $optionLike = {
     param([string]$word)
-    -not $endOfOptions -and $word -match '^-.' -and $word -notmatch '^-(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$'
+    -not $endOfOptions -and $word -match '^-.' -and $word -notmatch '^-[^=]*\s' -and $word -notmatch '^-(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$'
   }
 
   # A typed value that has no candidates completes to itself, so the engine
