@@ -4112,12 +4112,17 @@ describe("McpServer", () => {
             }
             for (const uri of uris) yield* request("resources/unsubscribe", { uri })
           }
-          yield* collectGarbage
-          return process.memoryUsage().heapUsed
         })
-        const before = yield* churn(200)
+        yield* churn(200)
         // The blocked send must not retain memory for updates that were removed.
-        assert.isBelow((yield* churn(1000)) - before, 1024 * 1024)
+        // collectGarbage uses Node's V8 flags, unavailable on Bun and Deno.
+        if (process.versions.bun === undefined && process.versions.deno === undefined) {
+          yield* collectGarbage
+          const before = process.memoryUsage().heapUsed
+          yield* churn(1000)
+          yield* collectGarbage
+          assert.isBelow(process.memoryUsage().heapUsed - before, 1024 * 1024)
+        }
         yield* update("file:///b")
         yield* Deferred.succeed(release, undefined)
         yield* Queue.takeN(outbound, 3)
