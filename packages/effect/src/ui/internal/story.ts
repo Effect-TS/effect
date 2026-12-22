@@ -319,6 +319,7 @@ const providersBelow = (
   component: { readonly definition: Component.Definition.Any },
   model: unknown,
   props: unknown,
+  running: View.Running | undefined,
   collected?: ReadonlyArray<unknown>
 ): Providers => {
   const definition = component.definition
@@ -331,6 +332,7 @@ const providersBelow = (
         model,
         props,
         sharedLookup(given, providers),
+        running,
         collected
       )
     )
@@ -442,7 +444,8 @@ const sharedDefault = (
     provider.definition,
     provider.init(props).model,
     props,
-    rootShared(given)
+    rootShared(given),
+    undefined
   )
 }
 
@@ -579,7 +582,8 @@ const expandRoot = <Msg>(
   shared: Providers | undefined,
   root: Providers,
   status: ReadonlyMap<string, SlotResult> | undefined,
-  slotStatus: SlotResult | undefined
+  slotStatus: SlotResult | undefined,
+  running: View.Running | undefined
 ): View.Node<Msg, any> => {
   const replaced: Array<View.Child<any, any>> = []
   const placed: Array<Occurrence> = []
@@ -707,7 +711,7 @@ const expandRoot = <Msg>(
           childPath,
           depth + 1,
           own,
-          providersBelow(shared, providers, component, model, node.props),
+          providersBelow(shared, providers, component, model, node.props, running),
           (label) => checkChildPaths(label, tree),
           reads
         )
@@ -877,8 +881,9 @@ export const update = <Props, Model, Msg, Events>(
  */
 export const expandedView = (
   fields: Fields<any, any, any, any>
-): View.Node<any, any> =>
-  expandRoot(
+): View.Node<any, any> => {
+  const running = fields.running ?? runningOf(fields.pending)
+  return expandRoot(
     viewOfFields(
       fields,
       rootShared(fields.shared),
@@ -895,11 +900,14 @@ export const expandedView = (
       fields.component,
       fields.model,
       fields.props,
+      running,
       fields.collected
     ),
     fields.childStatus,
-    fields.slotStatus
+    fields.slotStatus,
+    running
   )
+}
 
 /**
  * The story's component's own view, before its headless children are expanded.
@@ -2526,6 +2534,9 @@ export const rootParts = <Props, Parts>(
 ): Parts => {
   const shared = sharedGiven.get(lookup)
   const given = childModels.get(lookup)
+  const running = "pending" in lookup
+    ? runningOf((lookup as State<any, any, any, any>).pending)
+    : undefined
   const resolve = (
     value: unknown,
     owner: View.Owner,
@@ -2547,7 +2558,7 @@ export const rootParts = <Props, Parts>(
           shared: sharedLookup(shared, providers)
         }),
         at,
-        providersBelow(shared, providers, owned, ownedModel, child.props)
+        providersBelow(shared, providers, owned, ownedModel, child.props, running)
       )
       value = value.parts(parts)
       owner = inner
@@ -2564,7 +2575,7 @@ export const rootParts = <Props, Parts>(
       collected
     }),
     owner,
-    providersBelow(shared, noProviders, component, model, props, collected)
+    providersBelow(shared, noProviders, component, model, props, running, collected)
   )[0] as Parts
 }
 

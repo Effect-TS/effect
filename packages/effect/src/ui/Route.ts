@@ -83,7 +83,13 @@ import * as Option from "../Option.ts"
 import * as Schema from "../Schema.ts"
 import type * as Command from "./Command.ts"
 import { setters } from "./internal/base.ts"
-import { decodeComponent, decodeSearchComponent, encodeSearchComponent, isSafePathSegment } from "./internal/url.ts"
+import {
+  decodeComponent,
+  decodeSearchComponent,
+  encodeComponent,
+  encodeSearchComponent,
+  isSafePathSegment
+} from "./internal/url.ts"
 
 /**
  * Marks a route definition.
@@ -827,10 +833,10 @@ const build = (
           if (isDotOrEmpty(part)) {
             throw new Error(`Route "${route.path}" can't print "${part}" as its :${segment.name} param`)
           }
-          parts.push(encodeURIComponent(part))
+          parts.push(encodeComponent(part))
         } else {
           for (const part of (params["*"] ?? "").split("/")) {
-            if (!isDotOrEmpty(part)) parts.push(encodeURIComponent(part))
+            if (!isDotOrEmpty(part)) parts.push(encodeComponent(part))
           }
         }
       }

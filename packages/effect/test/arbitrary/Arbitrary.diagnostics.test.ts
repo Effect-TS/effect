@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Arbitrary, Effect, Result, Schema } from "effect"
+import { Arbitrary, Effect, Option, Result, Schema, SchemaTransformation } from "effect"
 
 describe("Arbitrary generation diagnostics", () => {
   const pattern = /^(?!0{32})[0-9a-f]{32}$/
@@ -50,6 +50,65 @@ describe("Arbitrary generation diagnostics", () => {
           "The pattern remains a validation filter.\n" +
           "Consider adding a supported pattern to guide generation."
       )
+    }))
+
+  it.effect("reports InsufficientLength with longest prefixes at root and nested all positions", () =>
+    Effect.gen(function*() {
+      const varying = Arbitrary.unfold({
+        initial: () => 0,
+        choose: (n) => n === 0 ? Arbitrary.schema(Schema.Boolean) : Arbitrary.Constant(false),
+        step: (n, extend) => n < 2 ? Option.some([extend, extend ? 1 : 2] as const) : Option.none(),
+        minLength: 3
+      })
+      const rootResult = yield* Arbitrary.checkEffect(varying, () => true, { maxDiscards: 8, seed: 42 })
+      assert.strictEqual(rootResult._tag, "Exhausted")
+      if (rootResult._tag !== "Exhausted") return
+      assert.deepStrictEqual(rootResult.diagnostics, [
+        { _tag: "InsufficientLength", path: [], minimum: 3, length: 2 }
+      ])
+      assert.include(
+        Arbitrary.formatCheckFailure(rootResult)!,
+        "Sequence generation stopped at 2 element(s) before the minimum of 3."
+      )
+
+      let yields = 0
+      const effectfulOne = Arbitrary.schema(
+        Schema.declare<number>((input): input is number => input === 1, {
+          toCodecArbitrary: () =>
+            Schema.link<number>()(
+              Schema.Literal(0),
+              SchemaTransformation.transformEffect<number, 0>({
+                decode: () => {
+                  yields++
+                  return Effect.yieldNow.pipe(Effect.as(1))
+                },
+                encode: () => Effect.succeed(0)
+              })
+            )
+        })
+      )
+      const sequence = (limit: number, item: Arbitrary.Arbitrary<number> = Arbitrary.Constant(1)) =>
+        Arbitrary.unfold({
+          initial: () => 0,
+          choose: (n) => n < limit ? item : undefined,
+          step: (n, delta) => Option.some([n, n + delta]),
+          minLength: 3
+        })
+      const input = Arbitrary.all({
+        prefix: Arbitrary.flatMap(effectfulOne, Arbitrary.Constant),
+        sequences: Arbitrary.all([sequence(1), sequence(2, effectfulOne)])
+      })
+      const result = yield* Arbitrary.checkEffect(input, () => true, { seed: 7, maxDiscards: 20 })
+      assert.isAbove(yields, 0)
+      assert.strictEqual(result._tag, "Exhausted")
+      if (result._tag !== "Exhausted") return
+      assert.sameDeepMembers([...result.diagnostics], [
+        { _tag: "InsufficientLength", path: ["sequences", 0], minimum: 3, length: 1 },
+        { _tag: "InsufficientLength", path: ["sequences", 1], minimum: 3, length: 2 }
+      ])
+      const message = Arbitrary.formatCheckFailure(result)!
+      assert.include(message, "[\"sequences\"][0]")
+      assert.include(message, "[\"sequences\"][1]")
     }))
 
   it.effect("includes an empty diagnostics array for unrelated exhaustion", () =>

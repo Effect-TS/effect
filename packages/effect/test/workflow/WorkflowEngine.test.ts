@@ -549,8 +549,11 @@ describe("WorkflowEngine", () => {
       )
     }))
 
-  const pollUntil = Effect.fnUntraced(function*(
-    workflow: Workflow.Workflow<string, any, any, any>,
+  const pollUntil = Effect.fnUntraced(function*<
+    Success extends Schema.Top,
+    Error extends Schema.Top
+  >(
+    workflow: Workflow.Workflow<string, any, Success, Error>,
     executionId: string,
     tag: "Suspended" | "Complete"
   ) {

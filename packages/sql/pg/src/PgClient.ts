@@ -9,6 +9,7 @@ import * as Config from "effect/Config"
 import * as Context from "effect/Context"
 import type * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
+import type * as Fiber from "effect/Fiber"
 import * as Layer from "effect/Layer"
 import type * as Pool from "effect/Pool"
 import type * as Queue from "effect/Queue"
@@ -384,8 +385,9 @@ const makeImpl = Effect.fnUntraced(function*<R>(
     prepareTransactionControls: true,
     commit,
     onCommitFailure,
-    // A session the server ended has nothing left to roll back.
-    isTransaction: (conn) => connectionInternals((conn as ConnectionImpl).connection).deadError() === undefined,
+    // A session the server ended has nothing left to roll back, and its
+    // statements fail with the error that ended it.
+    isTransaction: (conn) => connectionInternals((conn as ConnectionImpl).connection).deadError() ?? true,
     releaseSavepoint: (name) => `RELEASE SAVEPOINT ${name}`,
     transactionAcquirer,
     compiler,
@@ -393,10 +395,13 @@ const makeImpl = Effect.fnUntraced(function*<R>(
     transformRows
   })
 
+  const textSpanName = (fiber: Fiber.Fiber<unknown, unknown>, sql: string) =>
+    fiber.getRef(Statement.SpanNameGenerator)(spanAttributes, { getQueryText: () => sql })
+
   // Routed and traced as a statement is, without the connection wait time.
   const queryTextValues = (sql: string, params?: ReadonlyArray<unknown>) =>
     Effect.withFiber((fiber) =>
-      Effect.useSpan(fiber.getRef(Statement.SpanNameGenerator)(spanAttributes), { kind: "client" }, (span) => {
+      Effect.useSpan(textSpanName(fiber, sql), { kind: "client" }, (span) => {
         for (const [key, value] of spanAttributes) {
           span.attribute(key, value)
         }

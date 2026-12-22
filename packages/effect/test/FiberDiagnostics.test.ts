@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Cause, Deferred, Effect, Fiber, FiberDiagnostics, Result } from "effect"
+import { Cause, Deferred, Effect, Equal, Fiber, FiberDiagnostics, Result } from "effect"
 import { setImmediate } from "effect/Scheduler"
 
 describe("FiberDiagnostics", () => {
@@ -103,4 +103,17 @@ describe("FiberDiagnostics", () => {
       assert.deepStrictEqual(snapshots[1].map((entry) => entry.fiber), [first, second])
       yield* Fiber.interruptAll([first, second])
     }).pipe(Effect.scoped))
+
+  it("compares trackers by identity", () => {
+    const diagnostics = FiberDiagnostics.makeUnsafe()
+    assert.isTrue(Equal.equals(diagnostics, diagnostics))
+    assert.isFalse(Equal.equals(diagnostics, FiberDiagnostics.makeUnsafe()))
+  })
+
+  it.effect("distinct fibers tracked by the same supervisor compare unequal", () =>
+    Effect.gen(function*() {
+      const a = yield* Effect.forkChild(Effect.never)
+      const b = yield* Effect.forkChild(Effect.never)
+      assert.isFalse(Equal.equals(a, b))
+    }).pipe(Effect.withSupervisor(FiberDiagnostics.makeUnsafe())))
 })

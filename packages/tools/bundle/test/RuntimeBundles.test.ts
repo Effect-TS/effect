@@ -85,6 +85,11 @@ const assertProtocols = (self: Values, same: Values, other: Values, names: Reado
 const protocolKeys = new URL("./fixtures/protocol-keys.ts", import.meta.url)
 
 describe("bundled", () => {
+  it("Base64 encoders leave out the decoding tables", { timeout: 30_000 }, async () => {
+    const { code } = await rollupBundle(new URL("./fixtures/base64-encoders.ts", import.meta.url), "esm", false)
+    assert.notMatch(code, /\bcodes\b/)
+  })
+
   it("the basic fixture contains only the modules running an effect needs", { timeout: 30_000 }, async () => {
     const chunk = await rollupBundle(new URL("../fixtures/basic.ts", import.meta.url), "esm", true)
     const rendered = Object.entries(chunk.modules)
@@ -109,6 +114,8 @@ describe("bundled", () => {
       "internal/fiberCachedKeys.ts",
       "internal/predicate.ts"
     ])
+    const [, formatterModule] = rendered.find(([file]) => file === "Formatter.ts")!
+    assert.notInclude(formatterModule.renderedExports, "formatDiagnostic")
     const [, functionModule] = rendered.find(([file]) => file === "Function.ts")!
     assert.notInclude(functionModule.renderedExports, "dual")
     const [, contextModule] = rendered.find(([file]) => file === "Context.ts")!

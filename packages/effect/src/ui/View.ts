@@ -485,8 +485,14 @@ export type Children<Msg, R = any> = ReadonlyArray<
 >
 
 /**
- * What a view, a child and a fallback may return: a node, or an element
- * builder with no children yet, such as `h.br` or `h.input.value(draft)`.
+ * A node or element builder returned by a view, child or fallback. Pass
+ * builders directly, including callable roots such as `h.div`. Spreading
+ * a builder loses its prototype and produces invalid content.
+ *
+ * **Details**
+ *
+ * Use {@link toNode} when you need a node. To inspect a node without
+ * building anything, narrow with `content._tag !== undefined`.
  *
  * @stability experimental
  * @category models
@@ -494,7 +500,23 @@ export type Children<Msg, R = any> = ReadonlyArray<
  */
 export type Content<Msg, R = never> =
   | Node<Msg, R>
-  | ElementBuilder<Msg, R, any, any>
+  | BuilderRef<Msg, R>
+
+declare abstract class BuilderBrand<out Msg, out R> {
+  protected readonly "~effect/ui/View/BuilderMsg": Msg
+  protected readonly "~effect/ui/View/BuilderR": R
+  readonly _tag?: undefined
+}
+
+/**
+ * An element builder's message and service requirements. Use this type
+ * when accepting any builder without accessing its vocabulary or methods.
+ *
+ * @stability experimental
+ * @category models
+ * @since 4.2.2
+ */
+export type BuilderRef<Msg, R = never> = BuilderBrand<Msg, R>
 
 /**
  * The requirements of a tuple of children, collected one at a time, so two
@@ -511,7 +533,7 @@ export type Requirements<T> = 0 extends 1 & T ? any :
   : T extends ReadonlyArray<infer E> ? Requirements<E>
   : T extends Child<infer _Msg, infer R> ? R
   : T extends Element<infer _Msg, infer R> ? R
-  : T extends ElementBuilder<infer _Msg, infer R, any, any> ? R
+  : T extends BuilderRef<infer _Msg, infer R> ? R
   : never
 
 /**
@@ -581,7 +603,11 @@ const pushChild = <Msg>(
 }
 
 /**
- * Whether a value is an element builder.
+ * Checks whether a value is an element builder.
+ *
+ * **Gotchas**
+ *
+ * The false branch doesn't narrow {@link Content} to a node.
  *
  * @stability experimental
  * @category guards
@@ -592,15 +618,15 @@ export const isElementBuilder = (
 ): u is ElementBuilder<unknown, unknown, unknown, unknown> => u instanceof ElementBuilder
 
 /**
- * Turns view content into a node: an element builder becomes its element,
- * with the children it holds, and a node is returned as it is.
+ * Converts {@link Content} to a node. Builds an element with the children
+ * its builder holds and returns existing nodes unchanged.
  *
  * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
 export const toNode = <Msg, R>(content: Content<Msg, R>): Node<Msg, R> =>
-  content instanceof ElementBuilder ? buildWith(content, noChildren) : content
+  content instanceof ElementBuilder ? buildWith(content, noChildren) : content as Node<Msg, R>
 
 /**
  * Builds the element node a builder describes: the children it holds, then
@@ -668,7 +694,7 @@ const elementOf = <Msg, R>(
  */
 export type Forward = (
   node: any
-) => Element<any, any> | ElementBuilder<any, any, any, any>
+) => Element<any, any> | BuilderRef<any, any>
 
 const partForwardLayer = Symbol("partForwardLayer")
 type PartForward = Forward & { readonly [partForwardLayer]?: number }
@@ -1343,6 +1369,23 @@ const escapeId = (value: string): string =>
   )
 
 /**
+ * Provides the nominal part of an element builder declaration so content
+ * checks stay independent from the builder's full structural API.
+ *
+ * @stability experimental
+ * @category models
+ * @since 4.2.2
+ */
+// oxlint-disable-next-line typescript/no-unsafe-declaration-merging
+export interface ElementBuilder<
+  out Msg,
+  out R = never,
+  in out Handlers = Record<string, unknown>,
+  in out HostNode = unknown,
+  out Tag extends string = string
+> extends BuilderBrand<Msg, R> {}
+
+/**
  * The element builder: `h.el(tag)` and a vocabulary's element names. It
  * holds attributes, properties, handlers, a key, a ref, a mount and the
  * children given so far.
@@ -1362,6 +1405,7 @@ const escapeId = (value: string): string =>
  * @category models
  * @since 4.2.0
  */
+// oxlint-disable-next-line typescript/no-unsafe-declaration-merging
 export class ElementBuilder<
   out Msg,
   out R = never,
@@ -1775,7 +1819,7 @@ export class ElementBuilder<
     this: This,
     place: (
       node: WithRequirements<This, never>
-    ) => Element<Msg, R2> | ElementBuilder<Msg, R2, any, any>
+    ) => Element<Msg, R2> | BuilderRef<Msg, R2>
   ): WithRequirements<This, R2>
   forward(place: Forward): unknown {
     return withForward(this, place)
@@ -1907,11 +1951,15 @@ export type Shorthand<
   B extends { readonly children: (...inputs: any) => WithRequirements<B, any> }
 > =
   & Omit<B, never>
+  // Omit drops the protected fields that identify a builder.
+  & BrandOf<B>
   // `_Root` is never inferred. It makes two roots' calls differ, so a union
   // of roots isn't callable instead of inferring `any` requirements.
   & (<const C extends InputsOf<B>, _Root extends B = B>(
     ...inputs: C
   ) => WithRequirements<B, Requirements<C[number]>>)
+
+type BrandOf<B> = B extends BuilderRef<infer Msg, infer R> ? BuilderRef<Msg, R> : never
 
 type InputsOf<B> = B extends {
   readonly children: (
@@ -2148,7 +2196,11 @@ export interface HelperBase<Msg, Props> {
    *
    * `fn` must depend only on its arguments: helper reads like `h.isRunning`
    * may be stale. Declare `fn` outside the view, since a new function each
-   * render never matches. Entries unused by a render are dropped.
+   * render never matches.
+   *
+   * Entries unused by a render are dropped. Calls in a headless child's
+   * view closure are cached per child and follow its renders, even when
+   * the closure uses the parent's helper.
    *
    * **Example** (Rows built again only when they change)
    *

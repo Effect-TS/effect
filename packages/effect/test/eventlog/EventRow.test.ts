@@ -703,6 +703,8 @@ describe("EventRow", () => {
         replicas.map(() => [Object.fromEntries(expected), Object.fromEntries(expected)])
       )
     }, Effect.scoped),
-    { arbitrary: { runs: 200 } }
+    // Each run builds six replicas, so 200 runs take about 1s on an idle runner.
+    // A loaded CI runner has slowed this file 3-4x, past the default 5s.
+    { arbitrary: { runs: 200 }, timeout: 30000 }
   )
 })

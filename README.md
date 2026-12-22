@@ -1,61 +1,31 @@
-<!-- Use a static Shields badge because pkg.pr.new's dynamic badge times out while counting this repository's releases. -->
-
-[![pkg.pr.new](https://img.shields.io/badge/pkg.pr.new-Effect--TS%2Feffect-black)](https://pkg.pr.new/~/Effect-TS/effect)
-
 # Effect
 
-Effect is a library for building robust, maintainable, type-safe, and production grade applications in TypeScript. It helps you handle the hard problems at scale: typed errors, dependency injection, structured concurrency, scheduling, tracing, and unified schema validation.
+Effect is a comprehensive ecosystem for building reliable, production-grade software in TypeScript. It combines a rich standard library, a powerful runtime, and a growing collection of application frameworks, all built around a single, composable programming model.
 
-> **Effect 4.x is a long-term support (LTS) release.** If you are upgrading from Effect 3.x, follow the [migration guide](MIGRATION.md).
+From everyday data transformations to distributed systems, Effect gives you the tools to tackle complexity at every scale.
 
-## Installation
+Start with a single function or build your entire application with Effect.
+
+[Documentation](https://effect.website) · [API reference](https://effect.website/docs/v4/api/effect) · [Discord](https://discord.gg/effect-ts) · [Issues](https://github.com/Effect-TS/effect/issues)
 
 ```sh
 npm install effect
 ```
 
-## Requirements
+## Explore the ecosystem
 
-- **TypeScript 5.9 or newer.** TypeScript 7 is recommended for the best performance and compatibility with [Effect's TypeScript tooling](https://github.com/Effect-TS/tsgo#installation).
-- **Node.js 22.19 or newer** is the general minimum for running Effect on Node.js.
-- **Strict type-checking:** the `strict` flag must be enabled in your `tsconfig.json`.
-
-## Links
-
-- [Website](https://effect.website): documentation, guides, and news
-- [Discord](https://discord.gg/effect-ts): ask questions, share what you're building, and talk to the core team
-- [Community](https://effect.website/community-hub): meetups and events, or bring Effect to your own
-- [Issues](https://github.com/Effect-TS/effect/issues): bug reports and feature requests
-- [Jobs](https://effect.website/effect-jobs): companies hiring Effect developers
-- Follow us on [X](https://x.com/EffectTS_), [Bluesky](https://bsky.app/profile/effect-ts.bsky.social), and [LinkedIn](https://www.linkedin.com/company/effect-ts)
-
-## Let's talk
-
-Whether your team is considering Effect, rolling it out, or already running it in production, we'd love to hear from you: what you're building, what works, and what you need from Effect next.
-
-- **Talk to the maintainers.** Introduce your team on [Discord](https://discord.gg/effect-ts) or email [contact@effectful.co](mailto:contact@effectful.co). We're happy to connect privately on Slack or Discord for feedback and help with adoption.
-- **Production support.** We're exploring how to better support teams running Effect in production. If your organization has specific support needs, let's discuss them.
-- **Adoption help.** Our [adoption partners](https://effect.website/adoption-partners) offer implementation, consulting, team extension, training, and commercial support.
-
-Feedback from teams using and evaluating Effect directly shapes what we stabilize and build next.
-
-## Long-term support
-
-Teams depend on Effect for systems they expect to run for years. Effect 4.x is a long-term support (LTS) release with the following guarantees:
-
-- At least three years of support, including bug and security fixes.
-- Bug fixes for one year after the next major version is released.
-- Security fixes for two years after the next major version is released.
-
-Stable APIs reserve breaking changes for major releases. APIs marked unstable may change in minor releases, and experimental APIs may change in patch releases.
-
-## Effect v3
-
-The Effect v3 source code is available on the [`v3`](https://github.com/Effect-TS/effect/tree/v3) branch, which is also where issues and pull requests meant for Effect v3 should be targeted. To upgrade, see the [migration guide](MIGRATION.md).
+| Area                | What’s in Effect                                                        |
+| ------------------- | ----------------------------------------------------------------------- |
+| Applications        | HTTP APIs, command-line tools, AI, reactive state, and user interfaces  |
+| Distributed systems | RPC, clustering, durable workflows, and event logs                      |
+| Data and I/O        | SQL, HTTP clients, sockets, file systems, and child processes           |
+| Runtime             | Concurrency, cancellation, resource management, scheduling, and streams |
+| Foundations         | Data structures, schemas, pattern matching, typed errors, and services  |
 
 ## Packages
 
-This monorepo contains the core `effect` package alongside integration packages that extend it. All packages listed below are released together with synchronized versions.
+<details>
+<summary>Browse all packages and API references</summary>
 
 | Package                                                               | Description                                              | API Reference                                                      |
 | --------------------------------------------------------------------- | -------------------------------------------------------- | ------------------------------------------------------------------ |
@@ -103,6 +73,24 @@ This monorepo contains the core `effect` package alongside integration packages 
 | [`@effect/graphql-generator`](packages/tools/graphql-generator)       | Generate Effect code from GraphQL documents              | [docs](https://effect.website/docs/v4/api/graphql-generator)       |
 | [`@effect/dprint`](packages/tools/dprint)                             | dprint plugin that stacks chains and groups imports      | [docs](packages/tools/dprint#readme)                               |
 
+</details>
+
+## Long-term support
+
+Effect 4.x is a long-term support (LTS) release with at least three years of bug and security fixes. After the next major release, we provide bug fixes for one year and security fixes for two years.
+
+Stable APIs reserve breaking changes for major releases. APIs marked unstable may change in minor releases, and experimental APIs may change in patch releases.
+
+## Community and support
+
+- Ask questions on [Discord](https://discord.gg/effect-ts) or [report an issue](https://github.com/Effect-TS/effect/issues).
+- Find [community events](https://effect.website/community-hub) and [jobs](https://effect.website/effect-jobs), or follow Effect on [X](https://x.com/EffectTS_), [Bluesky](https://bsky.app/profile/effect-ts), and [LinkedIn](https://www.linkedin.com/company/effect-ts).
+- [Email the maintainers](mailto:contact@effectful.co) to share feedback or discuss production support. Our [adoption partners](https://effect.website/adoption-partners) offer implementation, consulting, training, and commercial support.
+
+<!-- Use a static Shields badge because pkg.pr.new's dynamic badge times out while counting this repository's releases. -->
+
+[![pkg.pr.new](https://img.shields.io/badge/pkg.pr.new-Effect--TS%2Feffect-black)](https://pkg.pr.new/~/Effect-TS/effect)
+
 ## License
 
-MIT
+[MIT](LICENSE)

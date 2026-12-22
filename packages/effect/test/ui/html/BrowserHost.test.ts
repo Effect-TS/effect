@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { assert, expect, it } from "@effect/vitest"
-import { Cause, Context, Deferred, Effect, Exit, Layer, Option, Scheduler, Schema, Scope, Stream } from "effect"
+import { Cause, Context, Deferred, Effect, Exit, Layer, Option, Queue, Scheduler, Schema, Scope, Stream } from "effect"
 import {
   Command,
   Component,
@@ -31,6 +31,7 @@ import { Case, TestHost } from "effect/ui/testing"
 import { describe, vi } from "vitest"
 import { collectGarbage } from "../utils/gc.ts"
 import { Confirm, ConfirmMessage, Nested } from "./fixtures/confirm.ts"
+import { Dialog } from "./fixtures/headless.ts"
 import { Menu, MenuMessage, ModalMenu, popoverStub, Rows } from "./fixtures/popover.ts"
 import { maxTitle, TodoApp } from "./fixtures/todos.ts"
 
@@ -1311,6 +1312,27 @@ describe("BrowserHost", { concurrent: false }, () => {
           "<div><p>2</p><ul><li>A</li><li class=\"on\">c</li></ul></div>"
         )
       }).pipe(Effect.scoped))
+
+    it.effect("reuses a lazy row in a child view when the parent rerenders", () =>
+      Effect.gen(function*() {
+        const item = { id: 1, label: "a" }
+        const Parent = ItemsDef.make({
+          init: () => ({ items: [], selected: 0, ticks: 0 }),
+          update: ($) => ({ ...$.model, ticks: $.model.ticks + 1 }),
+          view: (h, model) =>
+            Dialog(h, {
+              props: { label: "rows" },
+              view: () => h.div(String(model.ticks), h.ul(h.lazy(row, item, false)))
+            })
+        })
+        built.length = 0
+        const app = yield* container
+        const root = yield* BrowserHost.mountEffect(Parent, {}, app)
+        root.send(LazyMessage.Tick())
+        yield* tick
+        assert.strictEqual(app.textContent, "1a")
+        assert.deepStrictEqual(built, ["a"])
+      }))
 
     it.effect.each([false, true])(
       "patches a node it gives again when the node holds a child, alone: %s",
@@ -4360,6 +4382,63 @@ describe("BrowserHost", { concurrent: false }, () => {
         assert.deepStrictEqual(root.model()?.seen, [1, 2])
       }).pipe(Effect.scoped))
 
+    it.live("a mount the render caused by its own start removes is stopped, and the mounts after it still start", () =>
+      Effect.gen(function*() {
+        let released = 0
+        let started = 0
+        // Reports on start, then follows its args in a fiber it forks, so it can't stop in the step it starts in.
+        const Report = Mount.makeStream(
+          "Report",
+          { args: { on: Schema.Boolean } },
+          (_node: HTMLElement, _args, changes) =>
+            Stream.callback<void>((queue) =>
+              Effect.gen(function*() {
+                Queue.offerUnsafe(queue, undefined)
+                yield* Effect.addFinalizer(() => Effect.sync(() => void released++))
+                yield* Stream.runForEach(changes, () => Effect.void).pipe(Effect.forkScoped)
+              })
+            )
+        )
+        const After = Mount.make("After", { args: {} }, () =>
+          Effect.sync(() => {
+            started++
+            return Component.noop
+          }))
+        const Hide = Mount.make("Hide", { args: {} }, () => Effect.void)
+        const ChildMessage = UiSchema.TaggedEnum({ Reported: {} })
+        const Child = Html.component({
+          name: "Child",
+          model: Schema.Number,
+          message: ChildMessage
+        }).make({
+          init: () => 0,
+          update: { Reported: ($) => $.model + 1 },
+          view: (h) => h.p(h.span.onMount(Report({ on: true }).pipe(Mount.map(() => ChildMessage.Reported()))))
+        })
+        const ParentMessage = UiSchema.TaggedEnum({ Hid: {} })
+        const Parent = Html.component({
+          name: "Parent",
+          model: Schema.Boolean,
+          message: ParentMessage
+        }).make({
+          init: () => true,
+          update: { Hid: () => false },
+          view: (h, shown) =>
+            h.div(
+              // Starts first and hides the child, so the child's report draws this view without it.
+              h.span.onMount(Hide().pipe(Mount.map(() => ParentMessage.Hid()))),
+              shown && Child(h, { key: "child" }),
+              h.span.onMount(After())
+            )
+        })
+        const app = yield* container
+        yield* BrowserHost.mountEffect(Parent, {}, app)
+        yield* tick
+        assert.isNull(app.querySelector("p"))
+        assert.strictEqual(released, 1)
+        assert.strictEqual(started, 1)
+      }).pipe(Effect.scoped))
+
     it.effect("preserves Mount-owned DOM children when replacing or clearing rendered children", () =>
       Effect.gen(function*() {
         const mounted = document.createElement("aside")
@@ -4910,6 +4989,42 @@ describe("BrowserHost", { concurrent: false }, () => {
         app.querySelector("form")!.dispatchEvent(submit)
         assert.isTrue(submit.defaultPrevented)
       }).pipe(Effect.scoped))
+
+    it.effect("mounts MathML across integration points and sets and removes xlink:href", () =>
+      Effect.gen(function*() {
+        const Figure = Html.component({
+          name: "Figure",
+          model: Schema.Boolean,
+          message: Schema.Boolean
+        }).make({
+          init: () => true,
+          update: (_, show) => show,
+          view: (h, show) =>
+            h.div(
+              h.el(
+                "math",
+                h.el("mn", "2"),
+                h.el("mtext", h.span("text"), h.el("mglyph"))
+              ),
+              h.el("svg", h.el("use").attr("xlink:href", show ? "#icon" : undefined))
+            )
+        })
+        const app = yield* container
+        const root = yield* BrowserHost.mountEffect(Figure, {}, app)
+        const HTML = "http://www.w3.org/1999/xhtml"
+        const MathML = "http://www.w3.org/1998/Math/MathML"
+        const XLink = "http://www.w3.org/1999/xlink"
+        const math = app.querySelector("math")!
+        const use = app.querySelector("use")!
+        assert.strictEqual(math.namespaceURI, MathML)
+        assert.strictEqual(math.querySelector("mn")!.namespaceURI, MathML)
+        assert.strictEqual(math.querySelector("span")!.namespaceURI, HTML)
+        assert.strictEqual(math.querySelector("mglyph")!.namespaceURI, MathML)
+        assert.strictEqual(use.getAttributeNS(XLink, "href"), "#icon")
+        root.send(false)
+        yield* tick
+        assert.isNull(use.getAttributeNS(XLink, "href"))
+      }))
 
     it.effect("preserves SVG namespaces across descendants, HTML integration points, updates, and bound children", () =>
       Effect.gen(function*() {
@@ -5502,7 +5617,7 @@ describe("BrowserHost", { concurrent: false }, () => {
         }).pipe(Effect.scoped)
     )
 
-    it.effect("an untouched element lets the later style alias win on mount and keeps the view's exact style text after a patch", () =>
+    it.effect("the later style alias wins on mount and the view replaces its declarations on a patch", () =>
       Effect.gen(function*() {
         const Page = Html.component({
           name: "UntouchedStyle",
@@ -5523,10 +5638,12 @@ describe("BrowserHost", { concurrent: false }, () => {
         const root = yield* BrowserHost.mountEffect(Page, {}, app)
         yield* tick
         const box = app.firstElementChild as HTMLElement
-        expect(box.getAttribute("style")).toBe("color: red; margin-top: 4px")
+        expect(box.style.color).toBe("red")
+        expect(box.style.marginTop).toBe("4px")
         root.send(true)
         yield* tick
-        expect(box.getAttribute("style")).toBe("color: blue; margin-top: 8px")
+        expect(box.style.color).toBe("blue")
+        expect(box.style.marginTop).toBe("8px")
       }).pipe(Effect.scoped))
 
     it.effect("a hydration style mismatch replaces the server's style text", () =>
@@ -5547,7 +5664,7 @@ describe("BrowserHost", { concurrent: false }, () => {
         box.setAttribute("style", "color: red; font-weight: bold")
         yield* HtmlHydrate.hydrateEffect(Page, {}, app, rendered.state)
         yield* tick
-        expect(box.getAttribute("style")).toBe("color: blue")
+        expect(box.style.color).toBe("blue")
         expect(box.style.getPropertyValue("font-weight")).toBe("")
       }).pipe(Effect.scoped))
   })

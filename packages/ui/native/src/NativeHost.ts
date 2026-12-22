@@ -242,6 +242,10 @@ export const make = (options: Options): {
   }
   // The LayoutAnimation config for the next commit that changes the tree.
   let layout: object | undefined
+  let tickPending = false
+  const tick = () => {
+    tickPending = false
+  }
   const commit = () => {
     for (const hook of precommits) hook(view)
     if (root.dirty) {
@@ -257,6 +261,13 @@ export const make = (options: Options): {
         ui.configureNextLayoutAnimation(layout, noop, noop)
       }
       ui.completeRoot(rootTag, set)
+      // Expo can drain promise microtasks outside React Native's RuntimeScheduler
+      // on Android. Fabric mounts pending trees at the end of a scheduler task,
+      // so one native timer covers all commits until that task runs.
+      if (device.os === "android" && !tickPending) {
+        tickPending = true
+        setTimeout(tick, 0)
+      }
     }
     layout = undefined
     for (const hook of commits) hook(view)
