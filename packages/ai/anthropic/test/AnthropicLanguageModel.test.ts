@@ -2973,11 +2973,28 @@ describe("AnthropicLanguageModel", () => {
 
         const bodies = yield* Effect.forEach(requests, getRequestBody)
         assert.deepStrictEqual(
-          bodies.map((body) => body.tools.filter((tool: any) => tool.defer_loading).map((tool: any) => tool.name)),
+          bodies.map((body) => body.tools.map((tool: any) => [tool.name, tool.defer_loading])),
           [
-            ["ListContacts", "RemoteTool", "ProviderAnnotated"],
-            ["ListContacts", "RemoteTool", "ProviderAnnotated"],
-            []
+            [
+              ["ListContacts", true],
+              ["RemoteTool", true],
+              ["ProviderAnnotated", true],
+              ["Ping", undefined],
+              ["tool_search_tool_regex", undefined]
+            ],
+            [
+              ["ListContacts", true],
+              ["RemoteTool", true],
+              ["ProviderAnnotated", true],
+              ["Ping", undefined],
+              ["tool_search_tool_bm25", undefined]
+            ],
+            [
+              ["ListContacts", undefined],
+              ["RemoteTool", undefined],
+              ["ProviderAnnotated", undefined],
+              ["Ping", undefined]
+            ]
           ]
         )
       }))
