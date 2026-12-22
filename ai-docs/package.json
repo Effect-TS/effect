@@ -35,6 +35,9 @@
     "nodemailer": "^10.6.1"
   },
   "devDependencies": {
-    "@types/nodemailer": "^8.0.2"
+    "@antithesishq/bombadil": "^0.9.0",
+    "@effect/ui-devtools": "workspace:*",
+    "@types/nodemailer": "^8.0.2",
+    "vite": "^8.4.0"
   }
 }

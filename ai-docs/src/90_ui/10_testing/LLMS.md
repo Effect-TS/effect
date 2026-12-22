@@ -2,7 +2,8 @@
 
 A `Story` drives `update` with messages, a `Scene` drives the rendered view,
 and a `Play` mounts the tree on `TestHost`. Write mostly Stories and Scenes,
-and a few Plays.
+and a few Plays. For what only a real browser shows, let Bombadil explore the
+whole app in Chromium.
 
 - **[Testing update with a Story](./10_story.ts)**:
   Drive `update` with messages and resolve Commands by hand, with no runtime
@@ -24,3 +25,10 @@ and a few Plays.
 - **[Reading a Play's message log and replaying it](./95_timeline.ts)**:
   Read a Play's timeline, check every render timing, and replay with
   `Story.fromLog`.
+- **[Exposing the Inspector to a browser test](./96_browser-inspector.ts)**:
+  A test-only entry module that feeds the message log to an `Inspector`
+  synchronously, so a tool driving the page can read encoded Models,
+  failures and Command runs.
+- **[Testing the whole app in Chromium with Bombadil](./97_bombadil.ts)**:
+  A Bombadil specification that compares the page with the encoded Model,
+  and checks for failures and Commands that never end.
