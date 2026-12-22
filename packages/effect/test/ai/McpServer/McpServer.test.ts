@@ -4232,17 +4232,21 @@ describe("McpServer", () => {
       Effect.gen(function*() {
         const fixture = yield* makeMcpStdioHarness(McpProtocol.v2025_06_18)
         const initialize = { jsonrpc: "2.0", id: 1, method: "initialize", params: initializePayload }
-        yield* fixture.sendChunk(` \t\n{\n{"id":5}\n${JSON.stringify(initialize)}\n`)
+        yield* fixture.sendChunk(
+          ` \t\n{\n{"id":5}\n{"jsonrpc":"1.0","id":6,"method":"ping"}\n${JSON.stringify(initialize)}\n`
+        )
         assert.deepStrictEqual(yield* fixture.takeMessage, {
           jsonrpc: "2.0",
           id: null,
           error: { code: -32700, message: "Parse error" }
         })
-        assert.deepStrictEqual(yield* fixture.takeMessage, {
-          jsonrpc: "2.0",
+        const invalidRequest = {
+          jsonrpc: "2.0" as const,
           id: null,
           error: { code: -32600, message: "Invalid Request" }
-        })
+        }
+        assert.deepStrictEqual(yield* fixture.takeMessage, invalidRequest)
+        assert.deepStrictEqual(yield* fixture.takeMessage, invalidRequest)
         const response = yield* fixture.takeMessage
         strictEqual(response.id, 1)
         assertTrue(response.result !== undefined)
@@ -4697,6 +4701,20 @@ describe("McpServer", () => {
         const tools = yield* read()
         assert.strictEqual(tools.id, 1)
         assert.isArray(tools.result.tools)
+      }))
+
+    it.effect("should answer a line over maxBufferSize with a parse error and continue with the next line", () =>
+      Effect.gen(function*() {
+        const fixture = yield* makeMcpStdioHarness(McpProtocol.v2025_06_18, undefined, undefined, 256)
+        yield* fixture.initialize()
+        yield* fixture.sendChunk(`{"jsonrpc":"2.0","id":2,"method":"ping","params":{"pad":"${"a".repeat(200)}`)
+        yield* fixture.sendChunk(`${"b".repeat(200)}"}}\n`)
+        assert.deepStrictEqual(yield* fixture.takeMessage, {
+          jsonrpc: "2.0",
+          id: null,
+          error: { code: -32700, message: "Parse error" }
+        })
+        assert.deepStrictEqual((yield* fixture.sendRequest("ping")).result, {})
       }))
   })
 

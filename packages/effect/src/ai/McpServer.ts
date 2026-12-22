@@ -2784,6 +2784,10 @@ const layerWithRuntime = (options: {
  * live in one layer graph as long as each is provided its own `Stdio`. They
  * still share the memoized `McpServer` registry.
  *
+ * `maxBufferSize` limits the bytes of a single input line. The default is
+ * 16 MiB, and `"unbounded"` disables the limit. A longer line is answered with
+ * a `-32700` parse error, and the server continues with the next line.
+ *
  * `onStdinEnd` controls shutdown when the client closes stdin. With
  * `"drain"`, the default, active requests run to completion and their
  * responses are written before the server exits. With `"interrupt"`, queued
@@ -2833,6 +2837,7 @@ export const layerStdio = <
   readonly cacheHints?: CacheHints | undefined
   readonly registrations?: Layer.Layer<RA, RE, RR> | undefined
   readonly onStdinEnd?: "drain" | "interrupt" | undefined
+  readonly maxBufferSize?: number | "unbounded" | undefined
 }): Layer.Layer<
   McpServer | McpRequest.From<"Requires", ProvidedServices<Protocols>>,
   Cause.IllegalArgumentError | RE,
@@ -2845,18 +2850,19 @@ export const layerStdio = <
     Layer.provide(RpcServer.layerProtocolStdio({ onStdinEnd: options.onStdinEnd })),
     Layer.provide(Layer.succeed(
       RpcSerialization.RpcSerialization,
-      mcpStdioSerialization(options.protocols)
+      mcpStdioSerialization(options.protocols, options.maxBufferSize)
     )),
     Layer.provide(Layer.succeed(LogToStderr, true))
   ) as any
 
 const mcpStdioSerialization = (
-  protocols: Arr.NonEmptyReadonlyArray<McpProtocol.ProtocolAdapter>
+  protocols: Arr.NonEmptyReadonlyArray<McpProtocol.ProtocolAdapter>,
+  maxBufferSize: number | "unbounded" | undefined
 ): RpcSerialization.RpcSerialization["Service"] => {
   const serialization = mcpJsonRpcSerialization({
     contentType: "application/json-rpc"
   })
-  const ndjson = RpcSerialization.makeNdjsonWith(McpRuntime.parseJson)
+  const ndjson = RpcSerialization.makeNdjsonWith(McpRuntime.parseJson, { maxBufferSize })
   return RpcSerialization.RpcSerialization.of({
     contentType: serialization.contentType,
     includesFraming: true,
@@ -2887,12 +2893,9 @@ const mcpStdioSerialization = (
                 })
                 continue
               }
-            } else if (
-              Predicate.hasProperty(frame, "method") && Predicate.hasProperty(frame, "id") &&
-              !McpRuntime.isRequestId(frame.id)
-            ) {
-              // Answer with `-32600` and `id: null` before the shared JSON-RPC
-              // decoder normalizes the id.
+            } else if (McpRuntime.isInvalidMessage(frame)) {
+              // Answer with `-32600` and `id: null` before the message can select a
+              // protocol or the shared JSON-RPC decoder normalizes its id.
               const error = new RpcSerialization.JsonRpcDecodeError()
               if (options?.onDecodeError === undefined) throw error
               options.onDecodeError(error)
@@ -3313,7 +3316,7 @@ function mcpJsonRpcSerialization(options?: {
       const invalidIds = new Set<number>()
       let nextInvalidId = 0
       const invalidRequest = (entry: unknown) => {
-        if (!McpRuntime.isInvalidBatchEntry(entry)) return entry
+        if (!McpRuntime.isInvalidMessage(entry)) return entry
         const id = nextInvalidId++ + 0.5
         invalidIds.add(id)
         return { jsonrpc: "2.0", id, method: MCP_INVALID_REQUEST_METHOD }

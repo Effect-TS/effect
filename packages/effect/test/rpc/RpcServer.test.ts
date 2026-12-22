@@ -512,7 +512,7 @@ describe("RpcServer", () => {
           Layer.provide(Stdio.layerTest({
             stdin: Stream.make(new TextEncoder().encode(
               " \t\n42\n{\"id\":5}\n[]\n" +
-                `{"jsonrpc":"2.0","id":1,"method":"hello","params":{}}\n`
+                `[1,{"jsonrpc":"2.0","id":1,"method":"hello","params":{}}]\n[1,2]\n`
             )),
             stdout: () => Sink.forEach((data) => Effect.sync(() => output.push(String(data))))
           }))
@@ -524,7 +524,8 @@ describe("RpcServer", () => {
         invalidRequest,
         invalidRequest,
         invalidRequest,
-        { jsonrpc: "2.0", id: 1, result: "world" }
+        [invalidRequest, invalidRequest],
+        [{ jsonrpc: "2.0", id: 1, result: "world" }, invalidRequest]
       ])
     }))
 
