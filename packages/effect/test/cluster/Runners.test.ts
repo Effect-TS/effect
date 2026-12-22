@@ -266,7 +266,7 @@ describe.concurrent("Runners.makeRpc", () => {
       context: Context.empty(),
       lastReceivedReply: Option.none(),
       respond,
-      annotations: Context.empty()
+      annotations: rpc.annotations
     })
 
   // A hole codec that is observably different from `Schema.toCodecJson`: the
@@ -641,7 +641,7 @@ describe.concurrent("Runners.makeRpc", () => {
     }).pipe(Effect.provide(layerRunners(protocol)))
   })
 
-  it.effect("rewrites interrupt IDs only for persisted duplicates awaiting replies", () => {
+  it.effect("rewrites interrupt IDs only for persisted duplicates whose caller can interrupt", () => {
     const originalId = Snowflake.Snowflake(1n)
     const interrupts: Array<Snowflake.Snowflake> = []
     return Effect.gen(function*() {
@@ -651,14 +651,20 @@ describe.concurrent("Runners.makeRpc", () => {
       const local = request()
       const remote = request()
       const waiting = request()
+      const uninterruptible = makeOutgoingRequest(
+        TestRpcPersisted.annotate(ClusterSchema.Uninterruptible, true),
+        snowflake.nextUnsafe(),
+        () => Effect.void
+      )
       const notify = () => Effect.void
 
       yield* runners.notifyLocal({ message: local, discard: true, notify })
       yield* runners.notify({ message: remote, discard: true, address: Option.some(runnerAddress) })
       yield* runners.notifyLocal({ message: waiting, discard: false, notify }).pipe(Effect.forkScoped)
+      yield* runners.notifyLocal({ message: uninterruptible, discard: false, notify }).pipe(Effect.forkScoped)
       yield* TestClock.adjust(0)
 
-      for (const { envelope: { address, requestId } } of [local, remote, waiting]) {
+      for (const { envelope: { address, requestId } } of [local, remote, waiting, uninterruptible]) {
         yield* runners.notifyLocal({
           message: new Message.OutgoingEnvelope({
             envelope: new Envelope.Interrupt({ id: snowflake.nextUnsafe(), address, requestId }),
@@ -668,7 +674,12 @@ describe.concurrent("Runners.makeRpc", () => {
           notify
         })
       }
-      assert.deepStrictEqual(interrupts, [local.envelope.requestId, remote.envelope.requestId, originalId])
+      assert.deepStrictEqual(interrupts, [
+        local.envelope.requestId,
+        remote.envelope.requestId,
+        originalId,
+        uninterruptible.envelope.requestId
+      ])
     }).pipe(Effect.provide(layerLocalRunners((storage) => ({
       ...storage,
       saveRequest: () =>

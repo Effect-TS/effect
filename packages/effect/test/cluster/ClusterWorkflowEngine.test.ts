@@ -3339,6 +3339,63 @@ describe.concurrent("ClusterWorkflowEngine", () => {
       }))
   }
 
+  it.effect("a retrying execute does not start another run after retention deletes its execution", () =>
+    Effect.gen(function*() {
+      const Gate = DurableDeferred.make("Gate")
+      const Retried = Workflow.make("RetentionRetriedCaller", {
+        payload: {},
+        success: Schema.String,
+        idempotencyKey: () => "one",
+        suspendedRetrySchedule: Schedule.spaced(200)
+      })
+      let saves = 0
+      let activities = 0
+      const storageLayer = Layer.effect(
+        MessageStorage.MessageStorage,
+        Effect.map(MessageStorage.MessageStorage, (storage) => ({
+          ...storage,
+          saveRequest: (request) =>
+            Effect.suspend(() => {
+              const save = storage.saveRequest(request)
+              // Any run saved by the caller's retry lands after the deletion.
+              return request.envelope.tag === "run" && ++saves > 2 ? Effect.delay(save, 800) : save
+            })
+        }))
+      ).pipe(Layer.provide(MessageStorage.layerMemory))
+      const layer = Layer.mergeAll(
+        Retried.toLayer(Effect.fnUntraced(function*() {
+          yield* Activity.make({ name: "work", execute: Effect.sync(() => void activities++) })
+          yield* DurableDeferred.await(Gate)
+          yield* Effect.sleep(200)
+          return "done"
+        })),
+        ClusterWorkflowEngine.retention({ workflow: Retried, retention: 500, interval: 50 })
+      ).pipe(Layer.provideMerge(makeTestWorkflowEngine({ storageLayer, config: { entityMessagePollInterval: 50 } })))
+
+      yield* Effect.gen(function*() {
+        yield* TestClock.adjust(1)
+        const executionId = yield* Retried.execute({}, { discard: true })
+        yield* pollUntil(Retried, executionId, "Suspended")
+        const caller = yield* WorkflowEngine.use((engine) =>
+          engine.execute(Retried, {
+            executionId,
+            payload: {},
+            suspendedRetrySchedule: Retried.suspendedRetrySchedule
+          })
+        ).pipe(Effect.forkChild)
+        yield* TestClock.adjust(100)
+        yield* DurableDeferred.succeed(Gate, {
+          token: DurableDeferred.tokenFromExecutionId(Gate, { workflow: Retried, executionId }),
+          value: undefined
+        })
+        // The caller retries while the run is still replaying.
+        yield* TestClock.adjust("5 seconds")
+        assert.strictEqual(yield* Fiber.join(caller), "done")
+        assert.strictEqual(activities, 1)
+        assert(Option.isNone(yield* Retried.poll(executionId)))
+      }).pipe(Effect.provide(layer))
+    }))
+
   it.effect("an execution started after retention ignores the deleted execution's signals on a live entity", () =>
     Effect.gen(function*() {
       const Gate = DurableDeferred.make("RetentionRerun/Gate", { success: Schema.String })

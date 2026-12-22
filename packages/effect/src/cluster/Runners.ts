@@ -31,9 +31,9 @@ import * as Schema from "../Schema.ts"
 import type { Scope } from "../Scope.ts"
 import type { MalformedMessage, PersistenceError } from "./ClusterError.ts"
 import { AlreadyProcessingMessage, EntityNotAssignedToRunner, MailboxFull, RunnerUnavailable } from "./ClusterError.ts"
-import { Persisted } from "./ClusterSchema.ts"
+import { isUninterruptibleForClient, Persisted } from "./ClusterSchema.ts"
 import * as Envelope from "./Envelope.ts"
-import { RequestPersisted } from "./internal/requestPersisted.ts"
+import { StoredRequest } from "./internal/storedRequest.ts"
 import { TransactionNotifications } from "./internal/transactionNotifications.ts"
 import * as Message from "./Message.ts"
 import * as MessageStorage from "./MessageStorage.ts"
@@ -230,25 +230,34 @@ export const make: (
     // received reply.
     //
     // Otherwise, we notify the remote entity and then reply from storage.
-    const onPersisted = Context.get(message.context, RequestPersisted)
+    const stored = Context.get(message.context, StoredRequest)
     return Effect.flatMap(
-      Effect.catchTag(storage.saveRequest(message), "MalformedMessage", Effect.die),
+      stored?.requestId === undefined
+        ? Effect.catchTag(storage.saveRequest(message), "MalformedMessage", Effect.die)
+        : Effect.succeed(MessageStorage.SaveResult.Duplicate({
+          originalId: stored.requestId,
+          lastReceivedReply: Option.none()
+        })),
       MessageStorage.SaveResult.$match({
         Success: () => {
-          onPersisted?.(message.envelope.requestId)
+          if (stored) stored.requestId = message.envelope.requestId
           return afterPersist(message, false)
         },
         Duplicate: ({ lastReceivedReply, originalId }) => {
-          onPersisted?.(originalId)
+          if (stored) stored.requestId = originalId
           // If the last received reply is an exit, we can just return it
           // as the response.
           if (Option.isSome(lastReceivedReply) && lastReceivedReply.value._tag === "WithExit") {
             return message.respond(lastReceivedReply.value.withRequestId(message.envelope.requestId))
           }
-          // Only a caller awaiting replies needs its follow-up envelopes
-          // rerouted. A discarded call never receives the final reply that
-          // removes the rewrite.
-          if (!discard) {
+          // Only a caller that can send acks or interrupts needs them
+          // rerouted. The final reply removes the rewrite, but a discarded call
+          // never receives one, and an uninterruptible caller can stop waiting
+          // without sending an interrupt.
+          if (
+            !discard &&
+            (RpcSchema.isStreamSchema(rpc.successSchema) || !isUninterruptibleForClient(message.annotations))
+          ) {
             requestIdRewrites.set(message.envelope.requestId, originalId)
           }
           return afterPersist(

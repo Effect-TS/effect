@@ -45,7 +45,7 @@ import * as EntityType from "./EntityType.ts"
 import * as Envelope from "./Envelope.ts"
 import * as ClusterAbandon from "./internal/clusterAbandon.ts"
 import { CurrentActivationScope, CurrentRetirementLatch } from "./internal/entityActivation.ts"
-import { RequestPersisted } from "./internal/requestPersisted.ts"
+import { StoredRequest } from "./internal/storedRequest.ts"
 import * as Message from "./Message.ts"
 import { MessageStorage } from "./MessageStorage.ts"
 import type { WithExitEncoded } from "./Reply.ts"
@@ -929,54 +929,29 @@ export const make = Effect.gen(function*() {
         Effect.scoped
       )
       if (parent || discard) return send
-      // Once its run is stored, a waiting caller reads the result by request id.
-      // Retention may delete the run, and its idempotency key may then start
-      // another execution, whose result does not belong to this caller.
-      const entityType = `Workflow/${workflow._tag}`
+      // Every attempt waits for the run stored by the first one. Retention may
+      // delete that run, and its idempotency key may then start another
+      // execution, whose result does not belong to this caller.
+      const stored: { requestId: Snowflake.Snowflake | undefined } = { requestId: undefined }
       const storedRunId = Effect.map(
-        requestIdFor({ workflow, entityType, executionId, tag: "run", id: "" }),
+        requestIdFor({ workflow, entityType: `Workflow/${workflow._tag}`, executionId, tag: "run", id: "" }),
         Option.getOrUndefined
       )
-      const deleted = Effect.die(
-        `${workflow._tag}.execute: execution "${executionId}" was deleted before its result was read`
-      )
-      let runId: Snowflake.Snowflake | undefined
-      // A caller on another runner polls storage for the reply, which never
-      // arrives if retention deletes the run between two polls. The run's id is
-      // captured when it is stored, as it may be deleted before the first check.
+      // The reply never arrives if retention deletes the run before it is read.
       const failWhenDeleted = Effect.gen(function*() {
         let delay = 1000
         while (true) {
           yield* Effect.sleep(delay)
-          if (runId === undefined) continue
-          if ((yield* retryPersistence(storedRunId)) !== runId) return yield* deleted
+          if (stored.requestId === undefined) continue
+          if ((yield* retryPersistence(storedRunId)) !== stored.requestId) {
+            return yield* Effect.die(
+              `${workflow._tag}.execute: execution "${executionId}" was deleted before its result was read`
+            )
+          }
           delay = Math.min(delay * 2, 30_000)
         }
       })
-      const sendAndWait = Effect.raceFirst(
-        Effect.provideService(send, RequestPersisted, (requestId) => {
-          runId ??= requestId
-        }),
-        failWhenDeleted
-      )
-      return Effect.gen(function*() {
-        if (runId === undefined) {
-          const result = yield* sendAndWait
-          if ((result as Workflow.Result<unknown, unknown>)._tag === "Suspended") {
-            const stored = yield* storedRunId
-            runId ??= stored
-            if (runId === undefined || stored !== runId) return yield* deleted
-          }
-          return result
-        }
-        while (true) {
-          const reply = yield* replyForRequestId(runId)
-          if (Option.isSome(reply)) return yield* decodeRunReply(workflow, reply.value)
-          if ((yield* storedRunId) !== runId) return yield* deleted
-          // The run is replaying. Sending it again waits for its next reply.
-          yield* sendAndWait
-        }
-      }).pipe(Effect.orDie)
+      return Effect.raceFirst(Effect.provideService(send, StoredRequest, stored), failWhenDeleted)
     },
 
     poll: Effect.fnUntraced(function*(workflow, executionId) {
