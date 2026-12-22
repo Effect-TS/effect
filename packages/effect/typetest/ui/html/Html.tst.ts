@@ -921,7 +921,7 @@ describe("HtmlLocator", () => {
   it("DOM queries return elements", () => {
     expect(HtmlLocator.getByRole(document, "button")).type.toBe<HTMLElement>()
     expect(HtmlLocator.accessibleElements(document.body)).type.toBe<
-      ReadonlyArray<HtmlLocator.AccessibleElement<Element>>
+      ReadonlyArray<HtmlLocator.AccessibleElement<HTMLElement>>
     >()
     expect(HtmlLocator.getByRole).type.not.toBeCallableWith(document, "buton")
     expect(HtmlLocator.queryAllByRole(document.body, "button")).type.toBe<

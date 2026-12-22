@@ -350,30 +350,6 @@ describe("HtmlLocator", () => {
   })
 
   describe("names", () => {
-    it("lists every shown element with a role and its name, root included, in document order", () => {
-      const email = el("input", { id: "email" })
-      const send = el("button", {}, text("Send"))
-      const tree = el(
-        "nav",
-        { "aria-label": "Main" },
-        el("button", { hidden: "" }, text("Hidden")),
-        el("label", { for: "email" }, text("Email")),
-        email,
-        el("div", {}, text("Plain")),
-        send
-      )
-      expect(HtmlLocator.accessibleElements(tree)).toEqual([
-        { node: tree, role: "navigation", name: "Main" },
-        { node: email, role: "textbox", name: "Email" },
-        { node: send, role: "button", name: "Send" }
-      ])
-      const container = document.createElement("div")
-      container.innerHTML = `<svg role="img" aria-label="Logo"></svg><button>Go</button>`
-      expect(
-        HtmlLocator.accessibleElements(container).map(({ name, node }) => [node, name])
-      ).toEqual([[container.firstElementChild, "Logo"], [container.lastElementChild, "Go"]])
-    })
-
     it("follow the accessible name order", () => {
       const tree = el(
         "form",
@@ -453,6 +429,30 @@ describe("HtmlLocator", () => {
       expect(
         HtmlLocator.queryAllByRole(container, "button").map((node) => HtmlLocator.nameOf(container, node))
       ).toEqual(["Theme", "Mute", "Help", "Reset", "Start later"])
+    })
+
+    it("accessibleElements lists what has a role and isn't hidden, as it was when read", () => {
+      const container = document.createElement("div")
+      container.innerHTML = `
+        <nav aria-label="Main">
+          <button hidden>Hidden</button>
+          <button inert>Inert</button>
+          <label for="email">Email</label>
+          <input id="email">
+          <button id="send">Send</button>
+          <button id="unnamed"></button>
+        </nav>`
+      const nav = container.querySelector("nav")!
+      const send = container.querySelector("#send")!
+      const elements = HtmlLocator.accessibleElements(nav)
+      send.setAttribute("role", "link")
+      send.textContent = "Sent"
+      expect(elements).toEqual([
+        { node: nav, role: "navigation", name: "Main" },
+        { node: container.querySelector("#email"), role: "textbox", name: "Email" },
+        { node: send, role: "button", name: "Send" },
+        { node: container.querySelector("#unnamed"), role: "button", name: "" }
+      ])
     })
 
     it("getByRole lists what's there when nothing matches", () => {
