@@ -378,6 +378,12 @@ const mousedown = (target: Element) => {
     new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 })
   )
 }
+/** Moves the mouse onto `target` and then within it, since entering alone doesn't count as hovering. */
+const hover = (target: Element) => {
+  mouse(target, "mouseover")
+  mouse(target, "mouseenter")
+  mouse(target, "mousemove", 0, 4)
+}
 const shown = (id: string) => byId(id).matches(":popover-open")
 const popupOf = (positioner: string) => byId(positioner).querySelector<HTMLElement>("[data-menu-popup]")!
 
@@ -556,7 +562,7 @@ describe("Menu in a document", { concurrent: false }, () => {
       assert.strictEqual(document.activeElement, share)
       keydown(share, "ArrowRight")
       yield* tick
-      mouse(item("paste"), "mouseenter")
+      hover(item("paste"))
       yield* tick
       assert.isFalse(shown("share-positioner"))
       keydown(share, "Enter")
@@ -655,7 +661,7 @@ describe("Menu in a document", { concurrent: false }, () => {
       for (const key of ["ArrowRight", "Enter", " "]) keydown(share, key)
       mousedown(share)
       share.click()
-      mouse(share, "mouseenter")
+      hover(share)
       yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 150)))
       yield* tick
       assert.isFalse(shown("share-positioner"))
@@ -980,7 +986,7 @@ describe("Menu in a document", { concurrent: false }, () => {
       mousedown(byId("trigger"))
       yield* tick
       const share = item("share")
-      mouse(share, "mouseenter")
+      hover(share)
       yield* TestClock.adjust("100 millis")
       yield* tick
       assert.isTrue(shown("share-positioner"))
@@ -1041,7 +1047,7 @@ describe("Menu in a document", { concurrent: false }, () => {
       yield* tick
       const share = item("share")
       for (const [index, key] of (["ArrowRight", "Enter", " "] as const).entries()) {
-        mouse(share, "mouseenter")
+        hover(share)
         yield* TestClock.adjust("100 millis")
         yield* tick
         assert.strictEqual(document.activeElement, share)
@@ -1140,5 +1146,36 @@ describe("Menu in a document", { concurrent: false }, () => {
       mouse(item("copy"), "mousemove", 0, 24)
       yield* tick
       assert.strictEqual(highlighted(), "copy")
+    }))
+
+  it.effect("a still pointer over a submenu trigger opens nothing until it moves, and a key before the delay ends cancels the open", () =>
+    Effect.gen(function*() {
+      yield* mountPage()
+      keydown(byId("trigger"), "ArrowDown")
+      yield* tick
+      const share = item("share")
+      mouse(share, "mouseover", 0, 20)
+      mouse(share, "mouseenter", 0, 20)
+      mouse(share, "mousemove", 0, 20)
+      yield* tick
+      yield* TestClock.adjust("200 millis")
+      yield* tick
+      assert.isFalse(shown("share-positioner"))
+      assert.strictEqual(document.activeElement, item("copy"))
+      mouse(share, "mousemove", 0, 24)
+      yield* tick
+      assert.strictEqual(document.activeElement, share)
+      keydown(share, "ArrowUp")
+      yield* tick
+      yield* TestClock.adjust("200 millis")
+      yield* tick
+      assert.isFalse(shown("share-positioner"))
+      assert.strictEqual(document.activeElement, item("paste"))
+      mouse(share, "mousemove", 0, 28)
+      yield* tick
+      yield* TestClock.adjust("100 millis")
+      yield* tick
+      assert.isTrue(shown("share-positioner"))
+      assert.strictEqual(document.activeElement, share)
     }))
 })

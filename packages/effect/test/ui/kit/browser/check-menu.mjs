@@ -122,4 +122,34 @@ await run("menu", async ({ browser, expect, failures, url }) => {
   await page.waitForTimeout(100)
   const nested = await page.evaluate(() => document.activeElement.id)
   expect(nested === "menu", "A submenu pick's dialog gives focus back to the root trigger", nested)
+
+  // The browser sends `pointerenter` when an item renders under a still mouse, once a key repaints the menu.
+  for (const name of ["Apple", "More"]) {
+    await page.goto(url + "menu.html")
+    await page.locator("#menu").click()
+    const box = await page.getByRole("menuitem", { name }).boundingBox()
+    await page.goto(url + "menu.html")
+    await page.mouse.move(box.x + 9, box.y + 9)
+    await page.evaluate(() =>
+      addEventListener("pointerenter", (event) => {
+        if (event.target.matches?.("[data-menu-item]")) globalThis.entered = true
+      }, true)
+    )
+    await page.locator("#menu").focus()
+    await page.keyboard.press("ArrowDown")
+    await page.waitForTimeout(100)
+    await page.keyboard.press("ArrowDown")
+    await page.waitForFunction(() => globalThis.entered)
+    // Longer than the delay before hovering opens a submenu.
+    await page.waitForTimeout(200)
+    const still = await page.evaluate(() => [
+      document.activeElement.textContent,
+      document.querySelectorAll("[data-menu-item][aria-expanded=true]").length
+    ])
+    expect(still[0] === "Banana" && still[1] === 0, "A still mouse over " + name + " leaves the keyboard highlight", still)
+    await page.mouse.move(box.x + 12, box.y + 9)
+    const moved = await page.waitForFunction((name) => document.activeElement.textContent === name, name)
+      .then(() => true, () => false)
+    expect(moved, "Moving the mouse highlights " + name, moved)
+  }
 }, { root: import.meta.dirname })
