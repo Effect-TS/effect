@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Exit, Schema, SchemaAST, SchemaParser } from "effect"
+import { Effect, Exit, Schema, SchemaAST, SchemaParser } from "effect"
 import * as CompilerRegistry from "effect/internal/schema/compilerRegistry"
 import * as SchemaAOTCompiler from "effect/schema/SchemaAOTCompiler"
 import * as SchemaTransformation from "effect/SchemaTransformation"
@@ -23,6 +23,96 @@ async function compileInstaller(...targets: ReadonlyArray<SchemaAOTCompiler.Targ
 }
 
 describe("SchemaAOTCompiler", { concurrent: false }, () => {
+  it("passes the complete array of converted objects to checks in both directions", async () => {
+    const values: Array<ReadonlyArray<number>> = []
+    const row = Schema.Struct({ _tag: Schema.Literal("Success"), id: Schema.NumberFromString })
+    const schema = Schema.Array(row).check(Schema.makeFilter((rows) => {
+      values.push(rows.map((r) => r.id))
+      return rows.every((r) => r.id > 0)
+    }))
+    const install = await compileInstaller(
+      { ast: schema.ast, operations: ["decode"] },
+      { ast: SchemaAST.flip(schema.ast), operations: ["decode"] }
+    )
+    install()
+    const input = [{ _tag: "Success", id: "1" }, { _tag: "Success", id: "2" }] as const
+    const decoded = SchemaParser.decodeUnknownSync(schema)(input)
+    assert.deepStrictEqual(SchemaParser.encodeUnknownSync(schema)(decoded), input)
+    assert.isTrue(Exit.isFailure(SchemaParser.decodeUnknownExit(schema)([{ _tag: "Success", id: "-1" }])))
+    assert.deepStrictEqual(values, [[1, 2], [1, 2], [-1]])
+  })
+
+  it("checks primitive union members in order and honors disabled checks", async () => {
+    const calls: Array<string> = []
+    const member = (name: string) =>
+      Schema.String.check(Schema.makeFilter((value) => {
+        calls.push(name)
+        return value === name
+      }))
+    const schema = Schema.Union([Schema.Literals(["x", "y"]), member("a"), member("b")])
+    const install = await compileInstaller({ ast: schema.ast, operations: ["is", "decode"] })
+    install()
+    const is = Schema.is(schema)
+    assert.isTrue(is("x"))
+    assert.isFalse(is(1))
+    assert.deepStrictEqual(calls, [])
+    assert.isTrue(is("b"))
+    assert.deepStrictEqual(calls, ["a", "b"])
+    calls.length = 0
+    const decode = Schema.decodeUnknownSync(schema)
+    assert.strictEqual(decode("other", { disableChecks: true }), "other")
+    assert.deepStrictEqual(calls, [])
+    assert.strictEqual(decode("a"), "a")
+    assert.deepStrictEqual(calls, ["a"])
+  })
+
+  it("leaves nested user checks and getters on a single detailed pass", async () => {
+    let reads = 0
+    let checks = 0
+    const value = Schema.Struct({
+      name: Schema.String.check(Schema.makeFilter(() => {
+        checks++
+        return false
+      }))
+    })
+    const schema = Schema.Struct({ count: Schema.FiniteFromString, record: Schema.NullOr(value) })
+    const install = await compileInstaller({ ast: schema.ast, operations: ["decode"] })
+    install()
+    const result = Schema.decodeUnknownExit(schema)({
+      count: "1",
+      record: {
+        get name() {
+          reads++
+          return "bad"
+        }
+      }
+    })
+    assert.isTrue(Exit.isFailure(result))
+    assert.strictEqual(reads, 1)
+    assert.strictEqual(checks, 1)
+  })
+
+  it("keeps absent keys, explicit undefined and defaults distinct alongside a conversion", async () => {
+    const schema = Schema.Struct({
+      count: Schema.FiniteFromString,
+      note: Schema.optionalKey(Schema.NonEmptyString),
+      value: Schema.optional(Schema.String),
+      label: Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed("default")))
+    })
+    const install = await compileInstaller(
+      { ast: schema.ast, operations: ["decode"] },
+      { ast: SchemaAST.flip(schema.ast), operations: ["decode"] }
+    )
+    install()
+    const decoded = SchemaParser.decodeUnknownSync(schema)({ count: "3", value: undefined })
+    assert.deepStrictEqual(decoded, { count: 3, value: undefined, label: "default" })
+    assert.deepStrictEqual(SchemaParser.encodeUnknownSync(schema)(decoded), {
+      count: "3",
+      value: undefined,
+      label: "default"
+    })
+  })
+
   it("emits deterministic modules without installing a decoder", () => {
     let checks = 0
     const schema = Schema.Struct({
@@ -241,6 +331,20 @@ describe("SchemaAOTCompiler", { concurrent: false }, () => {
     )
     const source = SchemaAOTCompiler.compile([{ ast: schema.ast, operations: ["decode"] }])
     assert.strictEqual(source.match(/function d\d+\(ast,resolve,operation\)/g)?.length, 2)
+  })
+
+  it("shares a decoder across roots with different string literals and conversions", async () => {
+    const schemas = ["created", "updated", "removed"].map((kind) =>
+      Schema.Struct({ kind: Schema.Literal(kind), value: Schema.FiniteFromString })
+    )
+    const targets = schemas.map(({ ast }) => ({ ast, operations: ["decode"] as const }))
+    const source = SchemaAOTCompiler.compile(targets)
+    assert.strictEqual(source.match(/function d\d+\(ast,resolve,operation\)/g)?.length, 1)
+    const install = await compileInstaller(...targets)
+    install()
+    const decode = SchemaParser.decodeUnknownSync(schemas[1])
+    assert.deepStrictEqual(decode({ kind: "updated", value: "1" }), { kind: "updated", value: 1 })
+    assert.throws(() => decode({ kind: "created", value: "1" }))
   })
 
   it("preserves required, optional, and __proto__ property presence checks", () => {

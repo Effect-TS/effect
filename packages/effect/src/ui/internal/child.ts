@@ -113,7 +113,7 @@ export const expand = (
   if (!isComposed(result)) return content(result)
   return {
     ...result.child,
-    view: (parts) => {
+    view: (parts: unknown) => {
       let merged: unknown
       try {
         merged = result.parts(parts)

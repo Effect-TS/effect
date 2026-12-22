@@ -78,6 +78,15 @@ export interface Base extends Constructor {
    *
    * **Details**
    *
+   * If this client already has a transaction open, the effect runs in a
+   * savepoint of it. When the effect fails, only the savepoint rolls back, and
+   * the outer transaction can continue.
+   *
+   * Wrap a helper whose statements must succeed or fail together in its own
+   * `withTransaction`, even if callers usually open a transaction. Without the
+   * savepoint, a caller that recovers from the helper's failure commits its
+   * partial writes.
+   *
    * Inside the transaction, `Reactivity.invalidate` and `Reactivity.mutation`
    * invalidate once the outermost transaction commits, and not at all if it
    * rolls back.
@@ -110,6 +119,31 @@ export interface Base extends Constructor {
    * doesn't guarantee they run exactly once. Don't retry `ConnectionError`: a
    * `COMMIT` that lost its connection may have committed, and retrying would
    * apply its writes twice.
+   *
+   * **Example** (Making a helper atomic)
+   *
+   * ```ts
+   * import { Effect } from "effect"
+   * import { SqlClient } from "effect/sql"
+   *
+   * const program = Effect.gen(function*() {
+   *   const sql = yield* SqlClient.SqlClient
+   *
+   *   const transfer = Effect.fn("transfer")(function*(from: string, to: string, amount: number) {
+   *     yield* sql`UPDATE accounts SET balance = balance - ${amount} WHERE id = ${from}`
+   *     yield* sql`UPDATE accounts SET balance = balance + ${amount} WHERE id = ${to}`
+   *   }, sql.withTransaction)
+   *
+   *   // Opens a transaction
+   *   yield* transfer("a", "b", 10)
+   *
+   *   // Each transfer runs in a savepoint of the outer transaction
+   *   yield* sql.withTransaction(Effect.andThen(
+   *     transfer("a", "b", 10),
+   *     transfer("b", "c", 10)
+   *   ))
+   * })
+   * ```
    *
    * **Example** (Retrying serialization failures and deadlocks)
    *

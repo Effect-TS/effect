@@ -452,6 +452,13 @@ const makeProto = <
  * deterministic execution IDs derived from the workflow tag and idempotency
  * key.
  *
+ * **Gotchas**
+ *
+ * `tag` identifies stored executions and is part of their execution IDs. After
+ * a rename, existing executions stay under the old tag, and an idempotency key
+ * that was already used starts a new execution. Keep the old workflow
+ * registered until its executions finish.
+ *
  * @stability unstable
  * @category constructors
  * @since 4.0.0
