@@ -1,5 +1,5 @@
 ---
-"@effect/sql-sqlite-bun": minor
+"@effect/sql-sqlite-bun": patch
 ---
 
-Add `foreignKeys`, client-level `safeIntegers`, and `onConnect` configuration options to `SqliteClientConfig`.
+Add a `foreignKeys` option to `SqliteClientConfig` to turn SQLite foreign key enforcement on or off.

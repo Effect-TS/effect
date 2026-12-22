@@ -90,7 +90,7 @@ export const SqliteClient = Context.Service<SqliteClient, SqliteClient & Client.
 )
 
 /**
- * Configuration for a Bun SQLite client, including filename, open mode flags, WAL and busy timeout behavior, span attributes, and query/result name transforms.
+ * Configuration for a Bun SQLite client, including filename, open mode flags, WAL, busy timeout and foreign key behavior, span attributes, and query/result name transforms.
  *
  * @stability unstable
  * @category models
@@ -103,27 +103,22 @@ export interface SqliteClientConfig {
   readonly readwrite?: boolean | undefined
   readonly disableWAL?: boolean | undefined
   /**
-   * Controls `PRAGMA foreign_keys` when opening the connection.
-   * When omitted, SQLite's default (`OFF`) is preserved.
-   */
-  readonly foreignKeys?: boolean | undefined
-  /**
-   * Default safe-integers mode for statements executed by this client.
-   * When `true`, 64-bit integer columns are decoded as `bigint` unless
-   * overridden in fiber context via `SqlClient.SafeIntegers`.
-   */
-  readonly safeIntegers?: boolean | undefined
-  /**
-   * Optional callback invoked once after the SQLite connection is opened and
-   * built-in pragmas (`busy_timeout`, WAL, `foreign_keys`) are configured.
-   */
-  readonly onConnect?: ((db: Database) => void) | undefined
-  /**
    * How long SQLite waits when the database is busy. Defaults to 5 seconds.
    * `Duration.infinity` is clamped to SQLite's maximum timeout.
    * Waiting blocks the event loop because `bun:sqlite` is synchronous.
    */
   readonly busyTimeout?: Duration.Input | undefined
+  /**
+   * Whether SQLite enforces foreign key constraints. When omitted, the
+   * connection keeps SQLite's own default, which is normally off in Bun.
+   *
+   * **Gotchas**
+   *
+   * Migrations run in a transaction, where `PRAGMA foreign_keys` has no effect.
+   * While enforcement is on, dropping a parent table in a migration, such as to
+   * rebuild it, also applies `ON DELETE` actions to the rows that reference it.
+   */
+  readonly foreignKeys?: boolean | undefined
 
   readonly spanAttributes?: Record<string, unknown> | undefined
 
@@ -188,6 +183,9 @@ export const make = (
           catch: (cause) => new SqlError({ reason: classifyError(cause, "Failed to configure database", "connect") })
         })
       yield* exec(`PRAGMA busy_timeout = ${busyTimeout};`)
+      if (options.foreignKeys !== undefined) {
+        yield* exec(`PRAGMA foreign_keys = ${options.foreignKeys ? "ON" : "OFF"}`)
+      }
 
       if (options.disableWAL !== true && !readonly) {
         // Switching to WAL can fail with SQLITE_BUSY without invoking the busy
@@ -210,24 +208,6 @@ export const make = (
         yield* exec(`PRAGMA busy_timeout = ${busyTimeout}`)
       }
 
-      if (options.foreignKeys !== undefined) {
-        yield* exec(`PRAGMA foreign_keys = ${options.foreignKeys ? "ON" : "OFF"};`)
-      }
-
-      if (options.onConnect !== undefined) {
-        const onConnect = options.onConnect
-        yield* Effect.try({
-          try: () => onConnect(db),
-          catch: (cause) => new SqlError({ reason: classifyError(cause, "Failed to run onConnect hook", "connect") })
-        })
-      }
-
-      const defaultSafeIntegers = options.safeIntegers === true
-      const resolveSafeIntegers = (context: Context.Context<never>): boolean =>
-        context.mapUnsafe.has(Client.SafeIntegers.key)
-          ? Context.get(context, Client.SafeIntegers)
-          : defaultSafeIntegers
-
       const prepare = (sql: string, useSafeIntegers: boolean) => {
         const statement = db.query(sql)
         // @ts-ignore bun-types missing safeIntegers method, fixed in https://github.com/oven-sh/bun/pull/26627
@@ -240,7 +220,7 @@ export const make = (
         params: ReadonlyArray<unknown> = []
       ) =>
         Effect.withFiber<Array<any>, SqlError>((fiber) => {
-          const useSafeIntegers = resolveSafeIntegers(fiber.context)
+          const useSafeIntegers = Context.get(fiber.context, Client.SafeIntegers)
           try {
             return Effect.succeed((prepare(sql, useSafeIntegers).all(...(params as any)) ?? []) as Array<any>)
           } catch (cause) {
@@ -253,7 +233,7 @@ export const make = (
         params: ReadonlyArray<unknown> = []
       ) =>
         Effect.withFiber<Array<any>, SqlError>((fiber) => {
-          const useSafeIntegers = resolveSafeIntegers(fiber.context)
+          const useSafeIntegers = Context.get(fiber.context, Client.SafeIntegers)
           try {
             return Effect.succeed((prepare(sql, useSafeIntegers).values(...(params as any)) ?? []) as Array<any>)
           } catch (cause) {
