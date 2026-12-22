@@ -1225,7 +1225,7 @@ const prepareMessages = Effect.fnUntraced(
                   type: "function_call",
                   name: toolName,
                   call_id: part.id,
-                  arguments: JSON.stringify(part.params),
+                  arguments: JSON.stringify(InternalUtilities.toToolCallInput(part.params)),
                   ...(Predicate.isNotNull(id) ? { id } : {}),
                   ...(Predicate.isNotNull(status) ? { status } : {})
                 })
@@ -1523,20 +1523,7 @@ const makeResponse = Effect.fnUntraced(
         case "function_call": {
           const toolName = part.name
 
-          const toolParams = yield* Effect.try({
-            try: () => Tool.unsafeSecureJsonParse(part.arguments),
-            catch: (cause) =>
-              AiError.make({
-                module: "OpenAiLanguageModel",
-                method: "makeResponse",
-                reason: new AiError.ToolParameterValidationError({
-                  toolName,
-                  description: `Faled to securely JSON parse tool parameters: ${cause}`
-                })
-              })
-          })
-
-          const params = yield* transformToolCallParams(config, options, part.name, toolParams)
+          const params = yield* parseToolCallParams(config, options, toolName, part.arguments, "makeResponse")
 
           parts.push({
             type: "tool-call",
@@ -2310,22 +2297,14 @@ const makeStreamResponse = Effect.fnUntraced(
                 delete activeToolCalls[event.output_index]
 
                 const toolName = event.item.name
-                const toolArgs = event.item.arguments
 
-                const toolParams = yield* Effect.try({
-                  try: () => Tool.unsafeSecureJsonParse(toolArgs),
-                  catch: (cause) =>
-                    AiError.make({
-                      module: "OpenAiLanguageModel",
-                      method: "makeStreamResponse",
-                      reason: new AiError.ToolParameterValidationError({
-                        toolName,
-                        description: `Failed securely JSON parse tool parameters: ${cause}`
-                      })
-                    })
-                })
-
-                const params = yield* transformToolCallParams(config, options, toolName, toolParams)
+                const params = yield* parseToolCallParams(
+                  config,
+                  options,
+                  toolName,
+                  event.item.arguments,
+                  "makeStreamResponse"
+                )
 
                 parts.push({
                   type: "tool-params-end",
@@ -2627,20 +2606,13 @@ const makeStreamResponse = Effect.fnUntraced(
               Predicate.isNotUndefined(toolCall?.functionCall) &&
               !toolCall.functionCall.emitted
             ) {
-              const toolParams = yield* Effect.try({
-                try: () => Tool.unsafeSecureJsonParse(event.arguments),
-                catch: (cause) =>
-                  AiError.make({
-                    module: "OpenAiLanguageModel",
-                    method: "makeStreamResponse",
-                    reason: new AiError.ToolParameterValidationError({
-                      toolName: toolCall.name,
-                      description: `Failed securely JSON parse tool parameters: ${cause}`
-                    })
-                  })
-              })
-
-              const params = yield* transformToolCallParams(config, options, toolCall.name, toolParams)
+              const params = yield* parseToolCallParams(
+                config,
+                options,
+                toolCall.name,
+                event.arguments,
+                "makeStreamResponse"
+              )
 
               parts.push({
                 type: "tool-params-end",
@@ -3411,6 +3383,35 @@ const toFinishMetadata = (response: OpenAiSchema.Response): {
 
 const getUsageTokenDetail = (details: unknown, key: string): number | undefined =>
   Predicate.hasProperty(details, key) && typeof details[key] === "number" ? details[key] : undefined
+
+// With deferred validation, return arguments that cannot be parsed as raw text
+// for the caller to handle.
+const parseToolCallParams = Effect.fnUntraced(function*(
+  config: typeof Config.Service,
+  options: LanguageModel.ProviderOptions,
+  toolName: string,
+  text: string,
+  method: string
+): Effect.fn.Return<unknown, AiError.AiError> {
+  let toolParams: unknown
+  // @effect-diagnostics-next-line tryCatchInEffectGen:off
+  try {
+    toolParams = Tool.unsafeSecureJsonParse(text)
+  } catch (cause) {
+    if (options.toolCallValidation === "deferred") {
+      return text
+    }
+    return yield* AiError.make({
+      module: "OpenAiLanguageModel",
+      method,
+      reason: new AiError.ToolParameterValidationError({
+        toolName,
+        description: `Failed to securely JSON parse tool parameters: ${cause}`
+      })
+    })
+  }
+  return yield* transformToolCallParams(config, options, toolName, toolParams)
+})
 
 const transformToolCallParams = Effect.fnUntraced(function*(
   config: typeof Config.Service,

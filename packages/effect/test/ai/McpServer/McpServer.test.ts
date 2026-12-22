@@ -46,6 +46,7 @@ import * as Sink from "effect/Sink"
 import * as Stdio from "effect/Stdio"
 import * as Stream from "effect/Stream"
 import * as TestClock from "effect/testing/TestClock"
+import * as TestConsole from "effect/testing/TestConsole"
 import * as Tracer from "effect/Tracer"
 import { collectGarbage } from "../../utils/gc.ts"
 import { makeHeldServerScheduler } from "./TestUtils/McpHeldScheduler.ts"
@@ -4233,6 +4234,25 @@ describe("McpServer", () => {
         })
       }))
 
+    it.effect("should write tool logs and defects to stderr", () =>
+      Effect.gen(function*() {
+        const tools = Toolkit.make(Tool.make("fail"))
+        const handlers = tools.toLayer({
+          fail: () => Effect.log("tool log").pipe(Effect.andThen(Effect.die("tool defect")))
+        })
+        const fixture = yield* makeMcpStdioHarness(
+          McpProtocol.v2025_06_18,
+          undefined,
+          McpServer.toolkit(tools).pipe(Layer.provide(handlers))
+        )
+        yield* fixture.initialize()
+        yield* fixture.sendRequest("tools/call", { name: "fail", arguments: {} })
+        assert.deepStrictEqual(yield* TestConsole.logLines, [])
+        const stderr = (yield* TestConsole.errorLines).join("\n")
+        assert.include(stderr, "tool log")
+        assert.include(stderr, "tool defect")
+      }))
+
     it.effect("should give each layerStdio server its own protocol in one layer graph", () =>
       Effect.gen(function*() {
         const encoder = new TextEncoder()
@@ -4650,6 +4670,32 @@ describe("McpServer", () => {
 
           yield* McpServer.runStdio({ ...options, registrations }).pipe(Effect.provide(stdio))
           assert.deepStrictEqual(events.slice(2), ["attempt 2", "attempt 2"])
+        }).pipe(Effect.provide(McpServer.McpServer.layer)))
+
+      it.effect("should write runStdio logs to stderr", () =>
+        Effect.gen(function*() {
+          const register = (uri: string) =>
+            McpServer.registerResource({ uri, name: uri, content: Effect.as(Effect.log(`read ${uri}`), "content") })
+          yield* register("file:///caller.txt")
+          const registrations = Layer.effectDiscard(
+            Effect.andThen(Effect.log("registering"), register("file:///registrations.txt"))
+          )
+          const read = (uri: string, id: number) => ({ jsonrpc: "2.0", id, method: "resources/read", params: { uri } })
+          yield* McpServer.runStdio({ ...options, registrations }).pipe(
+            Effect.provide(Stdio.layerTest({
+              stdin: Stream.make(encode(
+                initialize,
+                { jsonrpc: "2.0", method: "notifications/initialized" },
+                read("file:///caller.txt", 2),
+                read("file:///registrations.txt", 3)
+              ))
+            }))
+          )
+          assert.deepStrictEqual(yield* TestConsole.logLines, [])
+          const stderr = (yield* TestConsole.errorLines).join("\n")
+          for (const line of ["registering", "read file:///caller.txt", "read file:///registrations.txt"]) {
+            assert.include(stderr, line)
+          }
         }).pipe(Effect.provide(McpServer.McpServer.layer)))
 
       it.effect("should publish runStdio registrations only once the whole layer has built", () =>
