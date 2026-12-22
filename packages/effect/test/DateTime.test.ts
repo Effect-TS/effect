@@ -80,6 +80,20 @@ describe("DateTime", () => {
       strictEqual(feb.toJSON(), "2023-02-28T00:00:00.000Z")
     })
 
+    it("applies years and months before weeks and days", () => {
+      const start = DateTime.makeUnsafe("2024-01-29T00:00:00Z")
+      const add = (parts: Partial<DateTime.DateTime.PartsForMath>) =>
+        DateTime.formatIsoDateUtc(DateTime.add(start, parts))
+
+      strictEqual(add({ months: 1, days: 1 }), "2024-03-01")
+      strictEqual(add({ months: 1, days: 2 }), "2024-03-02")
+      strictEqual(add({ months: 1, weeks: 1 }), "2024-03-07")
+      strictEqual(add({ years: 1, months: 1, days: 1 }), "2025-03-01")
+
+      const end = DateTime.makeUnsafe("2024-03-01T00:00:00Z")
+      strictEqual(DateTime.formatIsoDateUtc(DateTime.subtract(end, { months: 1, days: 1 })), "2024-01-31")
+    })
+
     it.effect("preserves the named zone when adding calendar units across DST", () =>
       Effect.gen(function*() {
         yield* setTo2024NZ

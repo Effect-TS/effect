@@ -2402,7 +2402,7 @@ export const subtractDuration: {
  * **Details**
  *
  * The time zone is taken into account when adding days, weeks, months, and
- * years.
+ * years. Years and months are applied before weeks and days.
  *
  * **Example** (Adding date and time parts)
  *
