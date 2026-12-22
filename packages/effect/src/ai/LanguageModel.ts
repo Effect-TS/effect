@@ -877,7 +877,11 @@ export interface ProviderOptions {
  *
  * **Gotchas**
  *
- * Retries made by the provider's HTTP client happen inside a single request.
+ * - Retries made by the provider's HTTP client happen inside a single request.
+ * - `streamText` handlers should keep the chunks of the stream intact, for
+ *   example with `Stream.mapArrayEffect`. Operators that split chunks, such as
+ *   `Stream.tap`, can start tool handlers before an incomplete finish in the
+ *   same chunk is seen.
  *
  * @see {@link layerProviderTransformer} for installing a transformer
  * @see {@link AiError.RequestRejectedError} for the error reason to use when refusing a request
@@ -1274,7 +1278,7 @@ export const make: (params: {
     const request = Option.isSome(transformer)
       ? (options: ProviderOptions) =>
         transformer.value.generateText(Effect.suspend(() => params.generateText(options)), options)
-      : params.generateText
+      : (options: ProviderOptions) => params.generateText(options)
 
     const generateWithNonIncrementalFallback = () => {
       const requestOptions: ProviderOptions = {
@@ -1533,7 +1537,7 @@ export const make: (params: {
     const request = Option.isSome(transformer)
       ? (options: ProviderOptions) =>
         transformer.value.streamText(Stream.suspend(() => params.streamText(options)), options)
-      : params.streamText
+      : (options: ProviderOptions) => params.streamText(options)
 
     const streamWithNonIncrementalFallback = () => {
       const requestOptions: ProviderOptions = {

@@ -48,7 +48,17 @@ const layerTokenBudget = (limit: number) =>
           Effect.andThen(request),
           Effect.tap((parts) => Effect.forEach(parts, charge, { discard: true }))
         ),
-      streamText: (request) => Stream.unwrap(Effect.as(admit, Stream.tap(request, charge)))
+      // Charge whole chunks instead of using `Stream.tap`, which would split them.
+      // Tool calls are skipped when their chunk ends with a truncated finish, and
+      // that only works while the chunk stays in one piece.
+      streamText: (request) =>
+        admit.pipe(
+          Effect.as(Stream.mapArrayEffect(
+            request,
+            (parts) => Effect.as(Effect.forEach(parts, charge, { discard: true }), parts)
+          )),
+          Stream.unwrap
+        )
     })
   }))
 

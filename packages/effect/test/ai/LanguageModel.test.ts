@@ -1599,9 +1599,56 @@ describe("LanguageModel", () => {
       const onPart = (part: { readonly type: string }) => part.type === "finish" ? onFinish : Effect.void
       return LanguageModel.layerProviderTransformer({
         generateText: (effect) => admit.pipe(Effect.andThen(effect), Effect.tap(Effect.forEach(onPart))),
-        streamText: (stream) => Stream.unwrap(Effect.as(admit, Stream.tap(stream, onPart)))
+        streamText: (stream) =>
+          Stream.unwrap(Effect.as(
+            admit,
+            Stream.mapArrayEffect(stream, (parts) => Effect.as(Effect.forEach(parts, onPart), parts))
+          ))
       })
     }
+
+    it.effect("calls provider methods on the provider without a transformer", () =>
+      Effect.gen(function*() {
+        class Provider {
+          readonly parts = [finishPart]
+          generateText() {
+            return Effect.succeed(this.parts)
+          }
+          streamText() {
+            return Stream.fromIterable(this.parts)
+          }
+        }
+        const model = yield* LanguageModel.make(new Provider())
+
+        strictEqual((yield* model.generateText({ prompt: "" })).finishReason, "stop")
+        strictEqual((yield* Stream.runCollect(model.streamText({ prompt: "" }))).length, 1)
+      }))
+
+    it.effect("streamText does not start tool handlers when a transformed chunk has an incomplete finish", () =>
+      Effect.gen(function*() {
+        let handlerCalls = 0
+        const toolCall = { type: "tool-call" as const, name: "MyTool", params: { testParam: "a" } }
+
+        yield* LanguageModel.streamText({ prompt: "", toolkit: MyToolkit }).pipe(
+          Stream.runDrain,
+          TestUtils.withLanguageModel({
+            streamText: [{ ...toolCall, id: "call_1" }, { ...toolCall, id: "call_2" }, {
+              ...finishPart,
+              reason: "length"
+            }]
+          }),
+          Effect.provide(MyToolkit.toLayer({
+            MyTool: () =>
+              Effect.sync(() => {
+                handlerCalls++
+                return { testSuccess: "done" }
+              })
+          })),
+          Effect.provide(transformWith(Effect.void, Effect.void))
+        )
+
+        strictEqual(handlerCalls, 0)
+      }))
 
     for (const method of ["generateText", "streamText"] as const) {
       it.effect(`${method} observes usage before tool handlers and can reject their requests`, () =>
