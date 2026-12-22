@@ -376,8 +376,7 @@ export type MenuInteraction = typeof MenuInteraction.Type
  * - `"trigger-press"`: a press, or Enter or Space, on the trigger, or a
  *   right click or a long press on a context trigger
  * - `"trigger-hover"`: the pointer rested on a trigger with `openOnHover`,
- *   pressed a submenu's trigger that has it, or left a menu that hovering
- *   opened
+ *   or left a menu that hovering opened
  * - `"trigger-focus"`: focus moved to a trigger of a `Menubar` while
  *   another of its menus was open
  * - `"list-navigation"`: ArrowDown or ArrowUp on the trigger, the arrow
@@ -2832,14 +2831,10 @@ export const Menu = Html.component({
         ? dismiss($.model, $, "trigger-hover", "mouse")
         : $.model,
     CompletedWaitBeforeStickExpires: ($) => $.evolve({ stick: false }),
-    PressedSubmenuTrigger: ($, { pointerType }) => {
-      if (!hoverOf($.props, true)) return pressTrigger($, methodOf(pointerType), "submenu", null)
-      // A press only skips the hover delay, so the pointer can still cross to the popup and a submenu
-      // that hovering just opened stays open.
-      if ($.props.open || disabledOf($)) return $.model
-      // The press answers the hover, so a consumer that declines it isn't asked again after the delay.
-      return hoverOpen($.model, $).evolve({ hovering: false }).run(Command.interrupt(WaitBeforeHoverClose))
-    },
+    PressedSubmenuTrigger: ($, { pointerType }) =>
+      hoverOf($.props, true)
+        ? $.model
+        : pressTrigger($, methodOf(pointerType), "submenu", null),
     ClickedSubmenuTrigger: ($, { pointerType }) => pressTrigger($, methodOf(pointerType), "submenu", null),
     PressedSubmenuTriggerKey: ($, { key }) => {
       const parent = parentOf($)

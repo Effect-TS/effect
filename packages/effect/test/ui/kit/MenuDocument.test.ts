@@ -1170,8 +1170,10 @@ describe("Menu in a document", { concurrent: false }, () => {
       assert.strictEqual(document.activeElement, item("copy"))
       mousedown(share)
       yield* tick
-      assert.isTrue(shown("share-positioner"))
       assert.strictEqual(document.activeElement, share)
+      yield* TestClock.adjust("100 millis")
+      yield* tick
+      assert.isTrue(shown("share-positioner"))
     }))
 
   it.effect("a declined hover open isn't requested again when the parent menu closes", () =>
