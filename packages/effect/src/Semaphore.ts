@@ -302,7 +302,9 @@ const takePermits = <A, E, R>(
         resume(internal.void)
       } else {
         waiter.resume = resume
-        // A non-blocking take may have left only a smaller request eligible.
+        // That wake budgeted permits for this request. If they were since taken
+        // by a non-blocking caller, pass the wake on to a request that still
+        // fits. One without a callback is already running and re-checks itself.
         if (first?.resume !== undefined) self.releaseUnsafe(fiber, 0)
       }
     }, self))
