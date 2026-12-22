@@ -507,13 +507,15 @@ it.layer(PgContainer.layer, { timeout: "30 seconds" })("PgConnection", (it) => {
   it.effect("reports the transaction status from the latest ReadyForQuery", () =>
     Effect.gen(function*() {
       const connection = yield* makeConnection()
-      assert.strictEqual(connection.transactionStatus, "I")
-      yield* connection.query("BEGIN")
-      assert.strictEqual(connection.transactionStatus, "T")
-      yield* Effect.flip(connection.query("SELECT 1/0"))
-      assert.strictEqual(connection.transactionStatus, "E")
-      yield* connection.query("ROLLBACK")
-      assert.strictEqual(connection.transactionStatus, "I")
+      const pinned = yield* connection.pin
+      const statuses = () => [connection.transactionStatus, pinned.transactionStatus]
+      assert.deepStrictEqual(statuses(), ["I", "I"])
+      yield* pinned.query("BEGIN")
+      assert.deepStrictEqual(statuses(), ["T", "T"])
+      yield* Effect.flip(pinned.query("SELECT 1/0"))
+      assert.deepStrictEqual(statuses(), ["E", "E"])
+      yield* pinned.query("ROLLBACK")
+      assert.deepStrictEqual(statuses(), ["I", "I"])
     }))
 
   it.effect("preserves a stale-plan error in a transaction and reparses after rollback", () =>

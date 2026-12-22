@@ -264,12 +264,20 @@ export interface PgConnection {
   readonly processId: number
   /**
    * The transaction status from the latest `ReadyForQuery`: `"I"` when idle,
-   * `"T"` in a transaction block, and `"E"` in a failed transaction block.
+   * `"T"` in a transaction block, or `"E"` in a failed transaction block.
+   *
+   * **Details**
+   *
+   * This is a snapshot of shared session state. Reading it does not query the
+   * server, and a closed connection keeps its last reported status.
    *
    * **Gotchas**
    *
-   * Statements from other fibers on the same session also update it. Read it
-   * through `pin` to see only the status of your own statements.
+   * Without a pin, statements from other fibers can change the status between
+   * your statement and the read. To observe only your own statements, use `pin`
+   * and read the status from the returned connection before the pin is released.
+   * Hold the pin for the whole transaction, because releasing it with an
+   * unfinished transaction it began closes the session.
    */
   readonly transactionStatus: PgProtocol.TransactionStatus
   /**

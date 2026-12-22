@@ -2,4 +2,4 @@
 "@effect/sql-pg": patch
 ---
 
-Expose `PgConnection.transactionStatus`, the transaction status from the latest `ReadyForQuery`.
+Add `PgConnection.transactionStatus` to read the session's latest PostgreSQL transaction status.
