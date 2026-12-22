@@ -148,6 +148,7 @@ export const mountEffect = <
       ui: global.nativeFabricUIManager,
       rootTag: surface.rootTag,
       device,
+      hasComponent: global.__nativeComponentRegistry__hasComponent,
       onCommit: options?.onCommit
     })
     const services = Context.make(Renderer.Renderer, { host: made.host }).pipe(
