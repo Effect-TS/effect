@@ -30,6 +30,7 @@ import {
   userProp,
   written
 } from "./internal/dom.ts"
+import * as late from "./internal/late.ts"
 import * as markers from "./internal/markers.ts"
 import * as url from "./internal/url.ts"
 
@@ -944,7 +945,7 @@ export const hydrateEffect = <
       props,
       container,
       { ...options, key: state["~key"] },
-      hydrateRun.hydrating(state, adopt)
+      hydrateRun.hydrating(state, adopt, late.open)
     )
   ) as any
 
@@ -1005,6 +1006,12 @@ export const hydrateEffect = <
  * The cache hydrates from the state's `~query` entries. Until `adopted`
  * completes or the Router first navigates, a watch, `get` or `prefetch`
  * over a hydrated entry doesn't fetch, even when it is stale.
+ *
+ * On a page from `HtmlServer.renderToStream`, a query the server is still
+ * fetching stays in its loading state while the response is open, and its
+ * result shows as it arrives, without a fetch. The client fetches what never
+ * came once the page has loaded or the server's deadline has passed, and at
+ * once what is invalidated before that.
  *
  * **Example** (Hydrating a server-rendered app)
  *

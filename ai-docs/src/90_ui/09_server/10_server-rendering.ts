@@ -35,14 +35,21 @@ const ApiClient = Layer.effect(
 // to come from a component's `queries`.
 const Pages = layerHttp(App, {
   routes: AppRoute,
-  // One deadline for the whole render. Whatever misses it renders its loading
-  // state and the browser fetches it after hydration. Size it to the page's
-  // data, not to the slowest possible request.
+  // How long the first HTML waits. Whatever misses it renders its loading
+  // state. Size it to the page's data, not to the slowest possible request.
   budget: "300 millis",
+  // Keeps the response open for the queries that missed the budget and sends
+  // each result as it settles, up to this long after the request. Without it,
+  // the browser starts those fetches again after hydration.
+  deadline: "5 seconds",
   // `head` and the attributes come from the components' `head` and are
   // already escaped. Embed the state with `serializeState`, never
   // `JSON.stringify`, and treat it as public: it holds every settled query.
   // With an `index.html` template, use `HtmlServer.document(template, page)`.
+  //
+  // With `deadline`, the entry must be `async` and come after the state. Any
+  // other module script runs only once the response has ended, so the page would
+  // stay inert until the last result. `HtmlServer.document` does this for you.
   document: (page) =>
     `<!doctype html>
 <html ${page.htmlAttributes}>
@@ -50,13 +57,14 @@ const Pages = layerHttp(App, {
   <body ${page.bodyAttributes}>
     <div id="app">${page.html}</div>
     <script type="application/json" id="state">${HtmlServer.serializeState(page.state)}</script>
-    <script type="module" src="/client.js"></script>
+    <script type="module" async src="/client.js"></script>
   </body>
 </html>`
 }).pipe(
   // Services provided here are built once and shared by every request. For a
   // per-request service, such as the signed-in user, call
-  // `HtmlServer.renderToHtml` from your own route handler instead.
+  // `HtmlServer.renderToHtml`, or `renderToStream` for late results, from your
+  // own route handler instead.
   Layer.provide(ApiClient)
 )
 
