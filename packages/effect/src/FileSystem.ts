@@ -375,6 +375,31 @@ export interface FileSystem {
     path: string
   ) => Effect.Effect<File.Info, PlatformError>
   /**
+   * Get the capacity and available space of the filesystem containing `path`.
+   *
+   * **Details**
+   *
+   * `path` must exist. To check space for a file that has not been created yet,
+   * use its parent directory.
+   *
+   * Deno requires the `--allow-read` and `--allow-sys=statfs` permissions.
+   *
+   * **Gotchas**
+   *
+   * The result is a snapshot, not a reservation, so later writes can still run
+   * out of space.
+   *
+   * Deno and Node before 24.16 do not report the filesystem's fragment size. On
+   * mounts where it differs from the block size, such as Docker Desktop bind
+   * mounts, they can overstate both values, by 256 times in that case.
+   *
+   * Deno cannot report block counts above `Number.MAX_SAFE_INTEGER` exactly, so
+   * it fails with `InvalidData` instead of returning a rounded size.
+   */
+  readonly statfs: (
+    path: string
+  ) => Effect.Effect<StatFs, PlatformError>
+  /**
    * Create a readable `Stream` for the specified `path`.
    *
    * **Details**
@@ -554,6 +579,25 @@ export const FileSystem: Context.Service<FileSystem, FileSystem> = Context.Servi
 export interface DirectoryEntry {
   readonly name: string
   readonly type: File.Type
+}
+
+/**
+ * Capacity and available space of a filesystem.
+ *
+ * **Details**
+ *
+ * `total` is the full capacity. `available` is the space unprivileged users can
+ * write to, which excludes blocks reserved for privileged users.
+ *
+ * @see {@link FileSystem} `statfs`, which returns this information
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.3.0
+ */
+export interface StatFs {
+  readonly total: ByteSize.ByteSize
+  readonly available: ByteSize.ByteSize
 }
 
 /**
@@ -802,6 +846,9 @@ export const makeNoop = (fileSystem: Partial<FileSystem>): FileSystem =>
     },
     stat(path) {
       return Effect.fail(notFound("stat", path))
+    },
+    statfs(path) {
+      return Effect.fail(notFound("statfs", path))
     },
     stream(path) {
       return Stream.fail(notFound("stream", path))
