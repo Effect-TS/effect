@@ -24,12 +24,12 @@ const bodyOf = (request: HttpClientRequest.HttpClientRequest) => {
   return JSON.parse(new TextDecoder().decode(request.body.body))
 }
 
-const makeTestLayer = (httpClient: HttpClient.HttpClient) =>
+const makeTestLayer = (httpClient: HttpClient.HttpClient, mergeWithExisting = false) =>
   OtlpLogger.layer({
     url: "http://localhost:4318/v1/logs",
     resource: { serviceName: "test", serviceVersion: "service-version" },
     exportInterval: "1 hour",
-    mergeWithExisting: false
+    mergeWithExisting
   }).pipe(
     Layer.provide(OtlpSerialization.layerJson),
     Layer.provide(Layer.succeed(HttpClient.HttpClient, httpClient))
@@ -103,6 +103,30 @@ describe("OtlpLogger", () => {
       Effect.provide(OtlpExporter.layerFlusher),
       Effect.provide(OtlpSerialization.layerJson),
       Effect.provideService(HttpClient.HttpClient, httpClient)
+    )
+  })
+
+  it.effect("format returns the records HTTP would export", () => {
+    const { httpClient, requests } = capture()
+    const records: Array<OtlpLogger.LogRecord> = []
+    const collector = Logger.map(OtlpLogger.format(), (record) => {
+      records.push(record)
+    })
+    return Effect.gen(function*() {
+      yield* TestClock.adjust("5 millis")
+      yield* Effect.logError("boom", { a: 1 }, Cause.fail(new Error("failure"))).pipe(
+        Effect.annotateLogs("key", "value"),
+        Effect.withLogSpan("op"),
+        Effect.withParentSpan(Tracer.externalSpan({ traceId: "463ac35c9f6413ad", spanId: "0020000000000001" }))
+      )
+      assert.lengthOf(records, 1)
+      assert.strictEqual(records[0].observedTimeUnixNano, "5000000")
+
+      yield* (yield* OtlpExporter.Flusher).flush
+      assert.deepStrictEqual(JSON.parse(JSON.stringify(records[0])), logRecordOf(requests[0]))
+    }).pipe(
+      Effect.provide(makeTestLayer(httpClient, true)),
+      Effect.provide(Logger.layer([collector]))
     )
   })
 

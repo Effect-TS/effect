@@ -106,14 +106,52 @@ export const make: (
     shutdownTimeout: options.shutdownTimeout ?? Duration.seconds(3)
   })
 
-  const opts = {
-    excludeLogSpans: options.excludeLogSpans ?? false,
-    clock: yield* Clock
-  }
-  return Logger.make((options) => {
-    exporter.push(makeLogRecord(options, opts))
-  })
+  return Logger.map(format(options), exporter.push)
 })
+
+/**
+ * Creates a `Logger` that returns each log entry as an OTLP log record.
+ *
+ * **When to use**
+ *
+ * Use to assert on log records in tests, or with `Logger.map` or
+ * `Logger.batched` to send them through your own transport.
+ *
+ * **Details**
+ *
+ * Records have the same shape as those exported by `make`. The observed time is
+ * read from the `Clock` of the fiber that logs.
+ *
+ * **Example** (Collecting log records)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, Logger } from "effect"
+ * import { OtlpLogger } from "effect/observability"
+ *
+ * const records: Array<OtlpLogger.LogRecord> = []
+ * const logger = Logger.map(OtlpLogger.format(), (record) => {
+ *   records.push(record)
+ * })
+ *
+ * const program = Effect.logInfo("hello").pipe(
+ *   Effect.provide(Logger.layer([logger]))
+ * )
+ *
+ * await Effect.runPromise(program)
+ * records.map((record) => record.body) // => [{ stringValue: "hello" }]
+ * ```
+ *
+ * @see {@link make} for exporting log records over HTTP
+ * @stability unstable
+ * @category constructors
+ * @since 4.2.2
+ */
+export const format = (options?: {
+  readonly excludeLogSpans?: boolean | undefined
+}): Logger.Logger<unknown, LogRecord> => {
+  const excludeLogSpans = options?.excludeLogSpans ?? false
+  return Logger.make((options) => makeLogRecord(options, excludeLogSpans))
+}
 
 /**
  * Layer that installs the OTLP logger created by `make`.
@@ -254,17 +292,14 @@ export interface LogsData {
 
 const nanosPerMilli = BigInt(1_000_000)
 
-const makeLogRecord = (options: Logger.Options<unknown>, opts: {
-  readonly excludeLogSpans: boolean
-  readonly clock: Clock
-}): ILogRecord => {
-  const observedTime = opts.clock.currentTimeNanosUnsafe().toString()
+const makeLogRecord = (options: Logger.Options<unknown>, excludeLogSpans: boolean): LogRecord => {
+  const observedTime = options.fiber.getRef(Clock).currentTimeNanosUnsafe().toString()
   const eventMillis = options.date.getTime()
   const eventTime = (BigInt(eventMillis) * nanosPerMilli).toString()
 
   const attributes: Record<string, unknown> = { ...options.fiber.getRef(CurrentLogAnnotations) }
   attributes["effect.fiberId"] = options.fiber.id
-  if (!opts.excludeLogSpans) {
+  if (!excludeLogSpans) {
     // Outermost spans win duplicate labels.
     for (const [label, startTime] of options.fiber.getRef(CurrentLogSpans)) {
       attributes[`effect.log_span.${label}`] = eventMillis - startTime
@@ -279,7 +314,7 @@ const makeLogRecord = (options: Logger.Options<unknown>, opts: {
 
   const message = Arr.ensure(options.message)
 
-  const logRecord: ILogRecord = {
+  const logRecord: LogRecord = {
     severityNumber: logLevelToSeverityNumber(options.logLevel),
     severityText: options.logLevel,
     timeUnixNano: eventTime,
@@ -323,12 +358,18 @@ interface IScopeLogs {
   /** IScopeLogs scope */
   scope?: IInstrumentationScope
   /** IScopeLogs logRecords */
-  logRecords?: Array<ILogRecord>
+  logRecords?: Array<LogRecord>
   /** IScopeLogs schemaUrl */
   schemaUrl?: string | null
 }
-/** Properties of a LogRecord. */
-interface ILogRecord {
+/**
+ * A log entry in OTLP form.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.2
+ */
+export interface LogRecord {
   /** LogRecord timeUnixNano */
   timeUnixNano: Fixed64
   /** LogRecord observedTimeUnixNano */

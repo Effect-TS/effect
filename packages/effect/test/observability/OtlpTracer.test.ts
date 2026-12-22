@@ -117,6 +117,34 @@ describe("OtlpTracer", () => {
     }).pipe(Effect.provide(layer))
   })
 
+  it.effect("makeWith delivers the spans HTTP would export as they end", () => {
+    const sampler = { ratio: 0.5 }
+    const { exports, layer } = capture(tracerLayer(sampler))
+    const spans: Array<OtlpTracer.OtlpSpan> = []
+    const tracer = OtlpTracer.makeWith({ onEnd: (span) => spans.push(span), sampler })
+    const parent = Tracer.externalSpan({ traceId: "0af7651916cd43dd8448eb211c80319c", spanId: "b7ad6b7169203331" })
+    const unsampled = Tracer.externalSpan({ ...parent, sampled: false })
+    const program = Effect.gen(function*() {
+      yield* Effect.annotateCurrentSpan("key", 1)
+      yield* Effect.currentSpan.pipe(Effect.map((span) => span.event("event", 1n, { a: true })))
+      yield* Effect.void.pipe(Effect.withSpan("dropped", { parent: unsampled }))
+      return yield* Effect.fail(new Error("boom"))
+    }).pipe(
+      Effect.withSpan("test", { parent, kind: "client", links: [{ span: parent, attributes: { b: "c" } }] }),
+      Effect.exit
+    )
+    return Effect.gen(function*() {
+      yield* program.pipe(Effect.provideService(Tracer.Tracer, tracer))
+      assert.deepStrictEqual(spans.map((span) => span.name), ["test"])
+
+      yield* program
+      yield* (yield* OtlpExporter.Flusher).flush
+      const [exported] = exports[0].spans
+      // Span ids are random, so they are the only expected difference.
+      assert.deepStrictEqual(JSON.parse(JSON.stringify({ ...spans[0], spanId: "" })), { ...exported, spanId: "" })
+    }).pipe(Effect.provide(layer))
+  })
+
   describe("sampler", () => {
     it.effect("samples by the last 56 bits of the trace ID", () => {
       const { exportedNames, layer } = capture(tracerLayer({ ratio: 0.5, parentBased: false }))

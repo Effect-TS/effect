@@ -443,6 +443,26 @@ describe("OtlpMetrics", () => {
       }).pipe(Effect.provide(TestLayerDelta), Effect.provideService(Metric.MetricRegistry, new Map())))
   })
 
+  it.effect("snapshot returns the cumulative metrics HTTP would export", () =>
+    Effect.gen(function*() {
+      yield* TestClock.adjust("1 second")
+      yield* Metric.update(Metric.counter("counter", { incremental: true, attributes: { a: "1" } }), 1)
+      yield* Metric.update(Metric.counter("counter", { incremental: true, attributes: { a: "2" } }), 2)
+      yield* Metric.update(Metric.gauge("gauge", { bigint: true }), 3n)
+      yield* Metric.update(Metric.histogram("histogram", { boundaries: [1, 10] }), 5)
+      yield* Metric.update(Metric.frequency("frequency"), "a")
+      yield* Metric.update(Metric.summary("summary", { maxAge: "1 minute", maxSize: 10, quantiles: [0.5] }), 10)
+
+      const metrics = yield* OtlpMetrics.snapshot({ startTime: 0n })
+      const point = metrics.find((metric) => metric.name === "gauge")?.gauge?.dataPoints[0]
+      assert.strictEqual(point?.startTimeUnixNano, "0")
+      assert.strictEqual(point?.timeUnixNano, "1000000000")
+
+      yield* (yield* OtlpExporter.Flusher).flush
+      const [request] = yield* MockHttpClient.requests
+      assert.deepStrictEqual(JSON.parse(JSON.stringify(metrics)), request.resourceMetrics[0].scopeMetrics[0].metrics)
+    }).pipe(Effect.provide(TestLayerCumulative), Effect.provideService(Metric.MetricRegistry, new Map())))
+
   it.effect("maps unit attributes to UCUM", () =>
     Effect.gen(function*() {
       yield* Metric.update(Metric.timer("unit_timer_test", { boundaries: [10, 100] }), Duration.millis(5))
