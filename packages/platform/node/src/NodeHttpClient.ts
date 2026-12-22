@@ -11,6 +11,7 @@
  * @since 4.0.0
  */
 import * as Context from "effect/Context"
+import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
 import { constVoid, flow } from "effect/Function"
@@ -249,6 +250,7 @@ interface UndiciResponseSource {
   readonly statusCode: number
   readonly headers: Undici.Dispatcher.ResponseData["headers"]
   readonly body: Readable & { arrayBuffer(): Promise<ArrayBuffer> }
+  readonly trailers: Undici.Dispatcher.ResponseData["headers"]
   readonly upgraded?: Duplex | undefined
 }
 
@@ -264,6 +266,7 @@ const dispatchUpgrade = (
     let controller: Undici.Dispatcher.DispatchController | undefined
     let body: UpgradeResponseBody | undefined
     let reason: globalThis.Error | undefined
+    const trailers: Undici.Dispatcher.ResponseData["headers"] = {}
     const abort = (error: globalThis.Error) => {
       reason ??= error
       if (body !== undefined) body.destroy(error)
@@ -290,18 +293,19 @@ const dispatchUpgrade = (
           const body = new UpgradeResponseBody(undefined)
           body.push(null)
           // undici has already pushed back the bytes past the response head
-          resume(Effect.succeed({ statusCode, headers, body, upgraded: takeOver(socket, undefined, signal) }))
+          resume(Effect.succeed({ statusCode, headers, body, trailers, upgraded: takeOver(socket, undefined, signal) }))
         },
         onResponseStart(c, statusCode, headers) {
           if (statusCode < 200) return
           body = new UpgradeResponseBody(c)
-          resume(Effect.succeed({ statusCode, headers, body }))
+          resume(Effect.succeed({ statusCode, headers, body, trailers }))
         },
         onResponseData(c, chunk) {
           if (!body!.push(chunk)) c.pause()
         },
-        onResponseEnd() {
+        onResponseEnd(_, fields) {
           done()
+          Object.assign(trailers, fields)
           body!.push(null)
         },
         onResponseError(_, cause) {
@@ -516,6 +520,21 @@ class UndiciResponse extends Inspectable.Class implements HttpClientResponse, Pi
     return upgradeSocket(this, this.source.upgraded)
   }
 
+  private trailersDeferred?: Deferred.Deferred<Headers.Headers, unknown>
+  get trailers(): Effect.Effect<Headers.Headers, Error.HttpClientError> {
+    return Effect.mapError(
+      Effect.suspend(() => Deferred.await(this.trailersDeferred ??= observeTrailers(this.source.body, this.source))),
+      (cause) =>
+        new Error.HttpClientError({
+          reason: new Error.DecodeError({
+            request: this.request,
+            response: this,
+            cause
+          })
+        })
+    )
+  }
+
   toJSON(): unknown {
     return IncomingMessage.inspect(this, {
       _id: "effect/http/HttpClientResponse",
@@ -616,6 +635,36 @@ const upgradeSocket = (
         })
     })
   )
+}
+
+// -----------------------------------------------------------------------------
+// Trailers
+// -----------------------------------------------------------------------------
+
+// Fails with the raw cause, as listeners that build the response's error would
+// keep an abandoned response from being garbage collected and aborted.
+const observeTrailers = (
+  body: Readable,
+  source: { readonly trailers: Undici.Dispatcher.ResponseData["headers"] }
+): Deferred.Deferred<Headers.Headers, unknown> => {
+  const deferred = Deferred.makeUnsafe<Headers.Headers, unknown>()
+  const onEnd = () => Deferred.doneUnsafe(deferred, Effect.succeed(Headers.fromInput(source.trailers)))
+  const onClose = () =>
+    Deferred.doneUnsafe(
+      deferred,
+      Effect.fail(body.errored ?? new globalThis.Error("The response body closed before its end"))
+    )
+  if (body.readableEnded) {
+    onEnd()
+  } else if (body.closed) {
+    onClose()
+  } else {
+    // The first event wins, so cleanup after the end does not lose the trailers.
+    body.once("end", onEnd)
+    body.once("error", onClose)
+    body.once("close", onClose)
+  }
+  return deferred
 }
 
 // -----------------------------------------------------------------------------
@@ -960,6 +1009,14 @@ class NodeHttpResponse extends NodeHttpIncomingMessage<Error.HttpClientError> im
 
   get upgrade(): Effect.Effect<Socket.Socket, Error.HttpClientError> {
     return upgradeSocket(this, this.upgraded)
+  }
+
+  private trailersDeferred?: Deferred.Deferred<Headers.Headers, unknown>
+  get trailers(): Effect.Effect<Headers.Headers, Error.HttpClientError> {
+    return Effect.mapError(
+      Effect.suspend(() => Deferred.await(this.trailersDeferred ??= observeTrailers(this.source, this.source))),
+      this.onError
+    )
   }
 
   cachedCookies?: Cookies.Cookies

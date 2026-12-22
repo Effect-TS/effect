@@ -103,6 +103,12 @@ export interface HttpClientResponse extends HttpIncomingMessage.HttpIncomingMess
    * connection, such as fetch, never produce a `101` and fail the same way.
    */
   readonly upgrade: Effect.Effect<Socket.Socket, Error.HttpClientError>
+  /**
+   * Waits for the body to end and returns the trailer fields. Read it with
+   * `HttpClientResponse.trailers`, which handles backends that leave it out
+   * because they cannot expose trailers.
+   */
+  readonly trailers?: Effect.Effect<Headers.Headers, Error.HttpClientError> | undefined
 }
 
 /**
@@ -220,6 +226,54 @@ export const schemaNoBody = <
 export const stream = <E, R>(
   effect: Effect.Effect<HttpClientResponse, E, R>
 ): Stream.Stream<Uint8Array, Error.HttpClientError | E, R> => Stream.unwrap(Effect.map(effect, (self) => self.stream))
+
+/**
+ * Returns the trailer fields sent after the response body, waiting for the body
+ * to end.
+ *
+ * **When to use**
+ *
+ * Use to read fields a server can only send after a streamed body, such as a
+ * checksum or a `grpc-status`.
+ *
+ * **Details**
+ *
+ * - Succeeds with `Some` once the body has been read to its end. The headers
+ *   are empty when the server sent no trailers.
+ * - Succeeds with `None` right away when the backend cannot expose trailers,
+ *   such as fetch.
+ * - Fails with a `DecodeError` when the body closes before its end, including
+ *   when reading it is cancelled.
+ *
+ * Trailers can be read any number of times. Interrupting a read does not affect
+ * the body.
+ *
+ * **Gotchas**
+ *
+ * This does not read the body. Waiting for trailers before reading the body in
+ * the same fiber never completes, even when the body is empty.
+ *
+ * **Example** (Reading a checksum after a streamed body)
+ *
+ * ```ts
+ * import { Effect, Stream } from "effect"
+ * import { HttpClient, HttpClientResponse } from "effect/http"
+ *
+ * const program = Effect.gen(function*() {
+ *   const response = yield* HttpClient.get("https://example.com/file")
+ *   yield* Stream.runDrain(response.stream)
+ *   return yield* HttpClientResponse.trailers(response)
+ * })
+ * ```
+ *
+ * @stability unstable
+ * @category accessors
+ * @since 4.2.2
+ */
+export const trailers = (
+  self: HttpClientResponse
+): Effect.Effect<Option.Option<Headers.Headers>, Error.HttpClientError> =>
+  self.trailers === undefined ? Effect.succeedNone : Effect.asSome(self.trailers)
 
 /**
  * Pattern matches on a response status, checking exact status handlers before status-class handlers and `orElse`.

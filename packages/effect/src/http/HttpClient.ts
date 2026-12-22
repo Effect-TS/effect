@@ -2563,6 +2563,10 @@ class InterruptibleResponse implements HttpClientResponse.HttpClientResponse, Pi
     return this.applyInterrupt(this.original.upgrade)
   }
 
+  get trailers() {
+    return this.original.trailers
+  }
+
   [WebSourceSymbol]() {
     const source = getWebSource(this.original)
     // A handed-over Web body outlives this wrapper, so collecting it must not abort the request.
