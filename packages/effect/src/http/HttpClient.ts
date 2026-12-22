@@ -2429,20 +2429,18 @@ export const layerMergedContext = <E, R>(
 // internal
 // -----------------------------------------------------------------------------
 
-// Capturing a stack trace is most of the cost of an abort, so the runtime's
-// default reason is created without one. A separate controller creates it, so
-// that abort listeners do not run with stack traces disabled.
+// Capturing a stack trace is most of the cost of an abort, so the reason is
+// created without one. Bun ignores the limit for the reason that `abort()`
+// creates, but not for one created here.
 const abort = (controller: AbortController | undefined) => {
   if (controller === undefined) return
-  const source = new AbortController()
+  // React Native does not provide DOMException
+  if (typeof DOMException === "undefined") return controller.abort()
   const stackTraceLimit = getStackTraceLimit()
   setStackTraceLimit(0)
-  try {
-    source.abort()
-  } finally {
-    setStackTraceLimit(stackTraceLimit)
-  }
-  controller.abort(source.signal.reason)
+  const reason = new DOMException("This operation was aborted", "AbortError")
+  setStackTraceLimit(stackTraceLimit)
+  controller.abort(reason)
 }
 
 const responseRegistry = (() => {
