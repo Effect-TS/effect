@@ -58,4 +58,12 @@ describe("Digest", () => {
         assert.strictEqual(yield* digest.digestHex(Digest.md5, data), expected, `length ${length}`)
       }
     }).pipe(Effect.provide(Digest.layerWebCrypto)))
+
+  it("makeHasher continues after a digest", () => {
+    const data = encode("1234567890".repeat(8))
+    const hasher = Digest.makeHasher(Digest.md5).update(data.subarray(0, 70))
+    const prefix = hasher.digest()
+    assert.strictEqual(Hex.encode(hasher.update(data.subarray(70)).digest()), "57edf4a22be3c955ac49da2e2107b67a")
+    assert.deepStrictEqual(prefix, Digest.digestSync(Digest.md5, data.subarray(0, 70)))
+  })
 })

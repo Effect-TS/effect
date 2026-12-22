@@ -5,6 +5,9 @@
  * Provide {@link layerWebCrypto} to run it on the `WebCrypto` reference,
  * or mock the service with `Layer.mock`.
  *
+ * {@link digestSync} and {@link makeHasher} hash without the service, for
+ * algorithms with a TypeScript implementation. Only {@link md5} has one.
+ *
  * MD5 runs a pure TypeScript implementation vendored from `@noble/hashes`
  * 2.4.0, because WebCrypto does not provide it. Whether the `@noble/hashes`
  * audit covers its MD5 code has not been confirmed. The SHA algorithms run on
@@ -29,13 +32,37 @@ import * as Md5 from "./internal/md5.ts"
 import { WebCrypto } from "./WebCrypto.ts"
 
 /**
+ * Mutable state that hashes bytes chunk by chunk, created with
+ * {@link makeHasher}.
+ *
+ * **Gotchas**
+ *
+ * `digest` does not reset the hasher. Updating it afterwards continues the same
+ * input, so create a new hasher for each separate input.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.3.0
+ */
+export interface Hasher {
+  /**
+   * Adds `data` to the input and returns this same hasher.
+   */
+  readonly update: (data: Uint8Array) => Hasher
+  /**
+   * Computes the digest of all bytes added so far, in a new array.
+   */
+  readonly digest: () => Uint8Array
+}
+
+/**
  * A digest algorithm, such as {@link sha256}.
  *
  * **Details**
  *
- * `name` is the WebCrypto algorithm name. `implementation` is the pure
- * TypeScript code for algorithms that WebCrypto does not provide, which a
- * layer calls when it has no native mapping for `name`.
+ * `name` is the WebCrypto algorithm name. `implementation` creates a pure
+ * TypeScript hasher for algorithms that WebCrypto does not provide, which a
+ * layer uses when it has no native mapping for `name`.
  *
  * @stability unstable
  * @category models
@@ -44,7 +71,23 @@ import { WebCrypto } from "./WebCrypto.ts"
 export interface Algorithm {
   readonly name: "MD5" | "SHA-1" | "SHA-256" | "SHA-384" | "SHA-512"
   readonly outputLength: number
-  readonly implementation: ((data: Uint8Array) => Uint8Array) | undefined
+  readonly implementation: (() => Hasher) | undefined
+}
+
+/**
+ * A digest algorithm with a TypeScript implementation, such as {@link md5}.
+ *
+ * **When to use**
+ *
+ * Use to accept only algorithms that work with {@link digestSync} and
+ * {@link makeHasher}.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.3.0
+ */
+export interface SyncAlgorithm extends Algorithm {
+  readonly implementation: () => Hasher
 }
 
 /**
@@ -59,7 +102,7 @@ export interface Algorithm {
  * @category algorithms
  * @since 4.0.0
  */
-export const md5: Algorithm = { name: "MD5", outputLength: 16, implementation: Md5.md5 }
+export const md5: SyncAlgorithm = { name: "MD5", outputLength: 16, implementation: Md5.makeMd5 }
 
 /**
  * SHA-1, with a 20-byte output.
@@ -109,6 +152,61 @@ export const sha512: Algorithm = { name: "SHA-512", outputLength: 64, implementa
  */
 export const nameSuffix = (hash: Algorithm): string =>
   hash.name.charAt(0) + hash.name.slice(1).toLowerCase().replace("-", "")
+
+/**
+ * Creates a hasher that computes a digest from chunks of input.
+ *
+ * **When to use**
+ *
+ * Use to hash a stream or other chunked input without buffering all of it.
+ *
+ * **Details**
+ *
+ * The hasher always runs the TypeScript implementation, even when the platform
+ * has a faster native one.
+ *
+ * **Example** (Hashing a stream with MD5)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, Stream } from "effect"
+ * import { Digest } from "effect/crypto"
+ * import { Hex } from "effect/encoding"
+ *
+ * const encoder = new TextEncoder()
+ * const body = Stream.make(encoder.encode("a"), encoder.encode("bc"))
+ *
+ * const program = Stream.runFold(
+ *   body,
+ *   () => Digest.makeHasher(Digest.md5),
+ *   (hasher, chunk) => hasher.update(chunk)
+ * ).pipe(Effect.map((hasher) => Hex.encode(hasher.digest())))
+ *
+ * await Effect.runPromise(program) // => "900150983cd24fb0d6963f7d28e17f72"
+ * ```
+ *
+ * @see {@link digestSync} for input that is already in memory
+ *
+ * @stability unstable
+ * @category constructors
+ * @since 4.3.0
+ */
+export const makeHasher = (algorithm: SyncAlgorithm): Hasher => algorithm.implementation()
+
+/**
+ * Computes the digest of `data` synchronously, without the `Digest` service.
+ *
+ * **When to use**
+ *
+ * Use to compute a digest in code that cannot run an Effect.
+ *
+ * @see {@link makeHasher} for input that arrives in chunks
+ *
+ * @stability unstable
+ * @category hashing
+ * @since 4.3.0
+ */
+export const digestSync = (algorithm: SyncAlgorithm, data: Uint8Array): Uint8Array =>
+  makeHasher(algorithm).update(data).digest()
 
 /**
  * Service that computes message digests.
