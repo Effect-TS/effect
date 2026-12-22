@@ -927,9 +927,8 @@ describe("OtlpExporter", () => {
         )
       }))
 
-    it.effect("ignores full, malformed and oversized acknowledgements", () => {
-      const oversized = JSON.stringify({ partialSuccess: { errorMessage: "a".repeat(64 * 1024) } })
-      const acknowledgements = ["{}", "not json", oversized]
+    it.effect("ignores full and malformed acknowledgements", () => {
+      const acknowledgements = ["{}", "not json", "{}"]
       let attempts = 0
       const httpClient = HttpClient.make((request) =>
         Effect.succeed(HttpClientResponse.fromWeb(request, new Response(acknowledgements[attempts++])))

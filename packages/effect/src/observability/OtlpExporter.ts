@@ -28,12 +28,8 @@ import * as MutableList from "../MutableList.ts"
 import * as Result from "../Result.ts"
 import * as Schedule from "../Schedule.ts"
 import * as Scope from "../Scope.ts"
-import * as Stream from "../Stream.ts"
 import type { Concurrency } from "../Types.ts"
 import * as Version from "../Version.ts"
-import { IsPartialSuccessLog } from "./internal/otlpPartialSuccess.ts"
-
-const maxAcknowledgementSize = 64 * 1024
 
 // A missing or invalid Retry-After falls back to a fixed delay.
 const retryAfterDelay = (value: string | undefined): Effect.Effect<Duration.Duration> => {
@@ -190,8 +186,7 @@ export const layerFlusher: Layer.Layer<Flusher> = Layer.sync(Flusher, () => {
  *
  * When `partialSuccess` is set, a successful response that reports rejected
  * items or carries a collector message is logged as a warning. The batch still
- * counts as delivered and is not retried. Responses that are malformed or larger
- * than 64 KiB are ignored. `OtlpLogger` does not export these warnings.
+ * counts as delivered and is not retried. Malformed responses are ignored.
  *
  * @stability unstable
  * @category constructors
@@ -256,8 +251,9 @@ export const make: (
     : Count.normalizeNonEmpty(options.concurrency)
 
   const client = Context.get(services, HttpClient.HttpClient).pipe(
-    HttpClient.filterStatusOk,
+    HttpClient.tap((response) => Effect.ignore(response.arrayBuffer)),
     HttpClient.tapError((error) => error.response ? Effect.ignore(error.response.arrayBuffer) : Effect.void),
+    HttpClient.filterStatusOk,
     HttpClient.transformResponse(Effect.provideService(HttpClient.TracerPropagationEnabled, false)),
     HttpClient.retryTransient({ schedule: policy, times: 3 })
   )
@@ -324,31 +320,15 @@ export const make: (
   const armed = yield* Latch.make(exportsEmpty)
   const wake = yield* Latch.make()
 
-  // Reads the body even without a decoder, to release the connection. Ending the
-  // stream early at the size limit cancels it. The batch was already delivered,
-  // so nothing here may fail the export.
-  const acknowledge = (response: HttpClientResponse): Effect.Effect<void> =>
-    Effect.suspend(() => {
-      let body = new Uint8Array(0)
-      return Effect.andThen(
-        Stream.runForEach(response.stream, (chunk) => {
-          const size = body.length + chunk.length
-          if (size > maxAcknowledgementSize) return Effect.die("Oversized acknowledgement")
-          const next = new Uint8Array(size)
-          next.set(body)
-          next.set(chunk, body.length)
-          body = next
-          return Effect.void
-        }),
-        Effect.suspend(() => {
-          const ack = options.partialSuccess?.(body)
-          return ack && (ack.rejected > 0 || ack.message !== "")
-            ? Effect.logWarning("OTLP partial success", { rejected: ack.rejected, message: ack.message })
-            : Effect.void
-        })
-      )
-    }).pipe(
-      Effect.provideService(IsPartialSuccessLog, true),
+  // The batch was already delivered, so nothing here may fail the export.
+  const warnPartialSuccess = (response: HttpClientResponse): Effect.Effect<void> =>
+    options.partialSuccess === undefined ? Effect.void : response.arrayBuffer.pipe(
+      Effect.flatMap((body) => {
+        const { message, rejected } = options.partialSuccess!(new Uint8Array(body))
+        return rejected > 0 || message !== ""
+          ? Effect.logWarning("OTLP partial success", { rejected, message })
+          : Effect.void
+      }),
       Effect.ignoreCause
     )
 
@@ -362,7 +342,7 @@ export const make: (
         : client.execute(batchRequest)
       return response.pipe(
         Effect.tap(onSuccess),
-        Effect.flatMap(acknowledge),
+        Effect.flatMap(warnPartialSuccess),
         Effect.withTracerEnabled(false)
       )
     }).pipe(

@@ -14,7 +14,7 @@ import {
   References
 } from "effect"
 import { HttpClient, type HttpClientError, HttpClientResponse } from "effect/http"
-import { OtlpExporter, OtlpLogger, OtlpMetrics, OtlpSerialization } from "effect/observability"
+import { OtlpExporter, OtlpMetrics, OtlpSerialization } from "effect/observability"
 import { TestClock } from "effect/testing"
 
 describe("OtlpMetrics", () => {
@@ -74,7 +74,7 @@ describe("OtlpMetrics", () => {
       )
     }))
 
-  it.effect("warns about partial successes without retrying or exporting the warning", () => {
+  it.effect("warns about partial successes without retrying", () => {
     const bodies: Array<OtlpExportRequest> = []
     const warnings: Array<unknown> = []
     const logger = Logger.make(({ fiber, message }) => {
@@ -116,12 +116,6 @@ describe("OtlpMetrics", () => {
           temporality: "delta",
           exportInterval: "1 hour"
         }).pipe(
-          // An exported warning would show up as an extra request.
-          Layer.provideMerge(OtlpLogger.layer({
-            url: "http://localhost:4318/v1/logs",
-            resource: { serviceName: "repro" },
-            exportInterval: "1 hour"
-          })),
           Layer.provide([OtlpSerialization.layerJson, Layer.succeed(HttpClient.HttpClient, client)])
         )
       ),
