@@ -455,6 +455,25 @@ describe("Tracer", () => {
         assert.include(stacktrace as string, "[cause]: Error: inner cause")
       }))
 
+    it.effect("EffectTracer.ignoreError leaves the span Unset while propagating the failure", () => {
+      const exporter = new InMemorySpanExporter()
+      const ignored = { _tag: "Ignored", [EffectTracer.ignoreError]: true } as const
+      const operation = Effect.fn("operation")(function*() {
+        return yield* Effect.fail(ignored)
+      })
+      return Effect.gen(function*() {
+        const result = yield* operation().pipe(Effect.catchTag("Ignored", Effect.succeed))
+        assert.strictEqual(result, ignored)
+        const spans = exporter.getFinishedSpans()
+        assert.lengthOf(spans, 1)
+        assert.deepStrictEqual(spans[0].status, { code: OtelApi.SpanStatusCode.UNSET })
+        assert.deepStrictEqual(spans[0].events, [])
+      }).pipe(Effect.provide(NodeSdk.layer(() => ({
+        resource: { serviceName: "test" },
+        spanProcessor: [new SimpleSpanProcessor({ exporter })]
+      }))))
+    })
+
     it.effect("leaves interruption Unset with effect.fiber.interrupted", () => {
       const exporter = new InMemorySpanExporter()
       return Effect.gen(function*() {

@@ -1428,6 +1428,88 @@ describe("OpenRouterLanguageModel", () => {
         strictEqual(error.reason._tag, "ToolParameterValidationError")
       }))
 
+    it.effect("keeps stream open on malformed tool arguments when tool call validation is deferred", () =>
+      Effect.gen(function*() {
+        const malformedArgs = "{a: \"x\"}"
+        const metadata = {
+          id: "response-1",
+          object: "chat.completion.chunk" as const,
+          model: "openai/gpt-4o-mini",
+          created: 1
+        }
+        const toolkit = Toolkit.make(Tool.make("ProbeTool", {
+          parameters: Schema.Struct({ a: Schema.String }),
+          success: Schema.String
+        }))
+        const run = (prompt: Prompt.RawInput) =>
+          LanguageModel.streamText({
+            prompt,
+            toolkit,
+            disableToolCallResolution: true,
+            toolCallValidation: "deferred"
+          }).pipe(
+            Stream.runCollect,
+            Effect.provide(OpenRouterLanguageModel.model(metadata.model)),
+            Effect.provide(toolkit.toLayer({ ProbeTool: () => Effect.succeed("ok") }))
+          )
+
+        yield* Effect.gen(function*() {
+          const parts = yield* run("call the tool")
+          // Malformed arguments are only known to be complete once the response ends
+          deepStrictEqual(
+            parts.filter((part) => part.type === "tool-call").map(({ id, params }) => ({ id, params })),
+            [
+              { id: "call-2", params: { a: "y" } },
+              { id: "call-1", params: malformedArgs }
+            ]
+          )
+          deepStrictEqual(
+            parts.filter((part) => part.type === "tool-params-end").map((part) => part.id),
+            ["call-2", "call-1"]
+          )
+          const finish = parts.find((part) => part.type === "finish")
+          strictEqual(finish?.reason, "tool-calls")
+          strictEqual(finish?.usage.outputTokens.total, 5)
+
+          // The malformed call can be sent back to the model
+          yield* run(Prompt.fromResponseParts(parts))
+          const requests = yield* MockHttpClient.requests
+          const body = yield* getRequestBody(requests[1])
+          deepStrictEqual(
+            body.messages[0].tool_calls.map((toolCall: any) => JSON.parse(toolCall.function.arguments)),
+            [{ a: "y" }, { INVALID_JSON: malformedArgs }]
+          )
+        }).pipe(Effect.provide(makeStreamTestLayer([
+          {
+            ...metadata,
+            choices: [{
+              index: 0,
+              delta: {
+                tool_calls: [
+                  {
+                    index: 0,
+                    id: "call-1",
+                    type: "function",
+                    function: { name: "ProbeTool", arguments: malformedArgs }
+                  },
+                  {
+                    index: 1,
+                    id: "call-2",
+                    type: "function",
+                    function: { name: "ProbeTool", arguments: "{\"a\":\"y\"}" }
+                  }
+                ]
+              }
+            }]
+          },
+          {
+            ...metadata,
+            choices: [{ index: 0, finish_reason: "tool_calls", delta: {} }],
+            usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 }
+          }
+        ])))
+      }))
+
     it.effect("ignores an empty fragment after a tool call completes", () =>
       Effect.gen(function*() {
         const ProbeTool = Tool.make("ProbeTool", {
