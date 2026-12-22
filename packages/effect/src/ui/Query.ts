@@ -122,7 +122,15 @@ export type StaleTime<Args, A, E> =
   | Duration.Input
   | ((success: AsyncResult.Success<A, E>, args: Args) => Duration.Input)
 
-interface HostRefetchOptions {
+/**
+ * The options that stop a query from refetching on a host signal. The
+ * `UiRpc` and `UiHttpApi` services take them as a query does.
+ *
+ * @stability experimental
+ * @category models
+ * @since 4.2.2
+ */
+export interface HostRefetchOptions {
   /** Refetch stale watched entries when the host becomes visible. Defaults to `true`. */
   readonly refetchOnVisibility?: boolean | undefined
   /** Refetch stale watched entries when the host comes online. Defaults to `true`. */
