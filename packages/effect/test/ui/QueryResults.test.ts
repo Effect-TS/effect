@@ -10,6 +10,7 @@ const User = Schema.Struct({ id: Schema.String, name: Schema.String })
 /** A fresh read, mutation and components per test: the db is closed over. */
 const makeApp = (options?: {
   readonly staleTime?: "30 seconds" | 0 | "Infinity"
+  readonly failureStaleTime?: "1 second"
   readonly interval?: boolean
   readonly debounce?: "300 millis"
   readonly dropPrevious?: boolean
@@ -28,6 +29,7 @@ const makeApp = (options?: {
       success: User,
       error: Schema.String,
       staleTime: options?.staleTime ?? "30 seconds",
+      failureStaleTime: options?.failureStaleTime,
       refetchInterval: options?.interval === true ? "5 seconds" : undefined
     }
   ) {
@@ -662,6 +664,37 @@ describe("Query results", () => {
         )
     })
   }
+
+  it.effect("a fresh Failure survives watcher swaps, reconnects and remounts until it expires", () => {
+    const app = makeApp({ failureStaleTime: "1 second" })
+    return run(
+      app.layer,
+      Effect.gen(function*() {
+        const root = yield* TestHost.mount(app.List, { cards: ["a:9"] })
+        const show = (...cards: Array<string>) => {
+          root.send(app.ListMessage.Set({ cards }))
+          return TestHost.settle
+        }
+        yield* load
+        app.db.names.set("9", "Ann")
+        yield* show("b:9")
+        yield* TestHost.setOnline(false)
+        yield* TestHost.setOnline(true)
+        yield* TestClock.adjust(999)
+        assert.strictEqual(root.text(), "b=failed")
+
+        yield* show()
+        yield* show("c:9")
+        assert.strictEqual(root.text(), "c=failed")
+        yield* show()
+        yield* TestClock.adjust(1)
+        yield* show("d:9")
+        assert.strictEqual(root.text(), "d=loading")
+        yield* load
+        assert.strictEqual(root.text(), "d=Ann")
+      })
+    )
+  })
 
   it.effect("watch: a swap off a bare Failure clears it whether the old watcher is inlined or in a kept child", () => {
     const swap = (extracted: boolean) => {
