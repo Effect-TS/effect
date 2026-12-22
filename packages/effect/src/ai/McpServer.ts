@@ -2902,10 +2902,7 @@ export const layerStdio = <
 > =>
   layerWithRuntime(
     options,
-    (serverOptions, runtime) =>
-      Effect.withFiber((fiber) =>
-        RpcServer.forkStdioSession(runStdioWithRuntime(serverOptions, runtime, options), fiber)
-      )
+    (serverOptions, runtime) => RpcServer.forkStdioLayerSession(runStdioWithRuntime(serverOptions, runtime, options))
   ).pipe(
     Layer.provide(McpRuntime.layer(options.protocols))
   ) as any

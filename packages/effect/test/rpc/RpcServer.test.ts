@@ -801,6 +801,33 @@ describe("RpcServer", () => {
       assert.isUndefined(application.pollUnsafe())
     }))
 
+  it.effect("should keep a launched application running when a STDIO protocol made by a background task ends", () =>
+    Effect.gen(function*() {
+      const startSession = yield* Deferred.make<void>()
+      const endStdin = yield* Deferred.make<void>()
+      const sessionReady = yield* Deferred.make<void>()
+      const session = Effect.gen(function*() {
+        yield* Deferred.await(startSession)
+        // The fiber that makes the protocol completes before the session ends.
+        const protocol = yield* Effect.forkChild(RpcServer.makeProtocolStdio()).pipe(Effect.flatMap(Fiber.join))
+        yield* Deferred.succeed(sessionReady, undefined)
+        return yield* RpcServer.make(RpcGroup.make()).pipe(Effect.provideService(RpcServer.Protocol, protocol))
+      })
+      const application = yield* Layer.launch(
+        Layer.effectDiscard(Effect.forkScoped(session)).pipe(
+          Layer.provide(RpcSerialization.layerNdjson),
+          Layer.provide(Stdio.layerTest({ stdin: Stream.fromEffectDrain(Deferred.await(endStdin)) }))
+        )
+      ).pipe(Effect.forkScoped)
+      // Let the launch finish building before the session starts.
+      yield* TestClock.adjust("1 second")
+      yield* Deferred.succeed(startSession, undefined)
+      yield* Deferred.await(sessionReady)
+      yield* Deferred.succeed(endStdin, undefined)
+      yield* TestClock.adjust("1 second")
+      assert.isUndefined(application.pollUnsafe())
+    }))
+
   it.effect("should deliver every STDIO response when another waiting server is interrupted", () =>
     Effect.gen(function*() {
       const requestCount = 30

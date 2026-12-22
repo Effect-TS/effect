@@ -4492,6 +4492,20 @@ describe("McpServer", () => {
           assert.deepStrictEqual(logs, [[stdoutError, true]])
         }))
 
+      it.effect("should exit Layer.launch when stdin ends and layerStdio is merged with other layers", () =>
+        Effect.gen(function*() {
+          const server = yield* Layer.launch(
+            Layer.mergeAll(
+              McpServer.layerStdio(options).pipe(Layer.provide(Stdio.layerTest({ stdin: Stream.empty }))),
+              Layer.empty
+            )
+          ).pipe(Effect.forkScoped)
+          const codes: Array<number> = []
+          // Hangs until the test times out if the launch keeps running.
+          Runtime.defaultTeardown(yield* Fiber.await(server), (code) => codes.push(code))
+          assert.deepStrictEqual(codes, [0])
+        }))
+
       it.effect("should finish interrupting layerStdio when stdout has stalled", () =>
         Effect.gen(function*() {
           const { saturated, stdio } = yield* makeSaturated

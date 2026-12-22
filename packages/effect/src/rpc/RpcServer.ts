@@ -1810,9 +1810,7 @@ export const toHttpEffectWebsocket: <Rpcs extends Rpc.Any>(
  * The protocol serves a single client with id `0`. When stdout ends, the
  * fiber that created the protocol is interrupted with exit code `0`. When
  * writing to stdout fails, the failure is logged to stderr and the fiber is
- * interrupted with exit code `1`. If that fiber has already completed, as when
- * the protocol is built inside `Layer.mergeAll`, the enclosing `Layer.launch`
- * is interrupted instead.
+ * interrupted with exit code `1`.
  *
  * `onStdinEnd` controls what happens when stdin ends. With `"drain"`, the
  * default, in-flight requests run to completion and their responses are
@@ -1830,10 +1828,9 @@ export const toHttpEffectWebsocket: <Rpcs extends Rpc.Any>(
  * Interrupting the server does not wait for a stalled stdout. Responses that
  * have not been written yet can be discarded.
  *
- * Only a `Layer.launch` that builds the protocol as part of its own layers is
- * interrupted. When a fiber that has already completed created the protocol
- * another way, such as with `Effect.provide`, nothing is interrupted and the
- * application keeps running after stdout ends.
+ * If the fiber that created the protocol has already completed, nothing is
+ * interrupted and the application keeps running after stdout ends. Use
+ * {@link layerProtocolStdio} to stop the enclosing `Layer.launch` instead.
  *
  * @stability unstable
  * @category protocols
@@ -1842,52 +1839,63 @@ export const toHttpEffectWebsocket: <Rpcs extends Rpc.Any>(
 export const makeProtocolStdio = Effect.fnUntraced(function*(options?: {
   readonly onStdinEnd?: "drain" | "interrupt" | undefined
 }) {
-  const fiber = Fiber.getCurrent()!
   const { protocol, stdout } = yield* makeProtocolWithStdout(options)
-  yield* forkStdioSession(stdout, fiber)
+  yield* forkStdioSession(stdout)
   return protocol
 })
 
 /**
- * Forks a stdio session in the current scope and interrupts `fiber` when it
- * ends, with exit code `0` on success and `1` on failure. If `fiber` completed
- * without being interrupted, the `Layer.launch` whose layers it was building is
- * interrupted. A layer built separately inside a launched application, as with
- * `Effect.provide`, does not stop that application.
+ * Forks a stdio session in the current scope and interrupts the current fiber
+ * when it ends, with exit code `0` on success and `1` on failure. If that fiber
+ * completed without being interrupted, `launch` is interrupted instead.
+ */
+const forkStdioSession = <E, R>(session: Effect.Effect<void, E, R>, launch?: Fiber.Fiber<unknown, unknown>) =>
+  Effect.withFiber((fiber) =>
+    session.pipe(
+      Effect.onExit((exit) => {
+        if (Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)) return Effect.void
+        const annotations = Context.make(Runtime.InterruptExitCode, Exit.isSuccess(exit) ? 0 : 1)
+        const interrupt = Effect.andThen(
+          Fiber.interruptAs(fiber, undefined, annotations),
+          Effect.suspend(() =>
+            launch !== undefined && fiber.pollUnsafe()?._tag === "Success"
+              ? Fiber.interruptAs(launch, undefined, annotations)
+              : Effect.void
+          )
+        )
+        return Effect.forkDetach(
+          Exit.isSuccess(exit)
+            ? interrupt
+            // The interruption hides the failure, and stdout may be what failed.
+            : Effect.logError(exit.cause).pipe(
+              Effect.provideService(LogToStderr, true),
+              Effect.ensuring(interrupt)
+            ),
+          { startImmediately: true }
+        )
+      }),
+      Effect.forkScoped
+    )
+  )
+
+/**
+ * Forks the stdio session of a layer that is being built. When the session ends
+ * after the building fiber completed, the `Layer.launch` that the layer is part
+ * of is interrupted.
+ *
+ * Only call this from a layer constructor. Fibers started by a launched
+ * application inherit its launch and memo map, so elsewhere they do not show
+ * that the launch owns the session.
  *
  * @internal
  */
-export const forkStdioSession = <E, R>(session: Effect.Effect<void, E, R>, fiber: Fiber.Fiber<unknown, unknown>) => {
-  const launch = fiber.getRef(CurrentLaunch)
-  const launchFiber = launch?.memoMap === Context.getOrUndefined(fiber.context, Layer.CurrentMemoMap)
-    ? launch?.fiber
-    : undefined
-  return session.pipe(
-    Effect.onExit((exit) => {
-      if (Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)) return Effect.void
-      const annotations = Context.make(Runtime.InterruptExitCode, Exit.isSuccess(exit) ? 0 : 1)
-      const interrupt = Effect.andThen(
-        Fiber.interruptAs(fiber, undefined, annotations),
-        Effect.suspend(() =>
-          launchFiber !== undefined && fiber.pollUnsafe()?._tag === "Success"
-            ? Fiber.interruptAs(launchFiber, undefined, annotations)
-            : Effect.void
-        )
-      )
-      return Effect.forkDetach(
-        Exit.isSuccess(exit)
-          ? interrupt
-          // The interruption hides the failure, and stdout may be what failed.
-          : Effect.logError(exit.cause).pipe(
-            Effect.provideService(LogToStderr, true),
-            Effect.ensuring(interrupt)
-          ),
-        { startImmediately: true }
-      )
-    }),
-    Effect.forkScoped
-  )
-}
+export const forkStdioLayerSession = <E, R>(session: Effect.Effect<void, E, R>) =>
+  Effect.withFiber((fiber) => {
+    const launch = fiber.getRef(CurrentLaunch)
+    // Layers built separately, as with `Effect.provide`, have their own memo map.
+    const isOwned = launch?.memoMap === Context.getOrUndefined(fiber.context, Layer.CurrentMemoMap)
+    return forkStdioSession(session, isOwned ? launch?.fiber : undefined)
+  })
 
 // Opens when the server handling the current request shuts down.
 const ServerStopped = Context.Reference<Latch.Latch | undefined>("effect/rpc/RpcServer/ServerStopped", {
@@ -2035,7 +2043,15 @@ export const layerProtocolStdio = (options?: {
   Protocol,
   never,
   RpcSerialization.RpcSerialization | Stdio
-> => Layer.effect(Protocol, makeProtocolStdio(options))
+> =>
+  Layer.effect(
+    Protocol,
+    Effect.gen(function*() {
+      const { protocol, stdout } = yield* makeProtocolWithStdout(options)
+      yield* forkStdioLayerSession(stdout)
+      return protocol
+    })
+  )
 
 /**
  * Creates a server `Protocol` backed by `WorkerRunnerPlatform`, routing worker

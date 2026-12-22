@@ -30,8 +30,10 @@ export const CurrentStackFrame: Context.Reference<StackFrame | undefined> = Cont
 )
 
 /**
- * The nearest `Layer.launch`. Code it runs inherits this, so compare `memoMap`
- * with `Layer.CurrentMemoMap` to tell whether a layer is part of its build.
+ * The nearest `Layer.launch`. While constructing a layer, compare `memoMap` with
+ * `Layer.CurrentMemoMap` to tell whether the layer is part of its build. Fibers
+ * that the application starts inherit both, so the comparison means nothing
+ * outside a layer constructor.
  *
  * @internal
  */
