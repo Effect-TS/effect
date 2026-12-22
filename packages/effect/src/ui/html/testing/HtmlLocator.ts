@@ -505,6 +505,15 @@ const contentText = <N>(
 }
 
 /**
+ * A button input's `value`. A structural tree's property wins over its attribute, as when rendered. A DOM
+ * button's property only reflects the attribute and can't tell a missing one from an empty one.
+ */
+const buttonValue = <N>(reader: Reader<N>, node: N): string | undefined => {
+  const value = isDom(node) ? undefined : reader.prop(node, "value")
+  return value === undefined ? reader.attr(node, "value") : String(value)
+}
+
+/**
  * The text a checkbox, radio button or button input contributes where it's referenced. Unlike its own name,
  * this leaves out hidden labels and the placeholder, and an empty `value` isn't replaced by a default. Its
  * `aria-labelledby` isn't followed, so references can't cycle. Other inputs contribute nothing.
@@ -515,9 +524,7 @@ const referencedInputText = <N>(index: Index<N>, node: N): string => {
   const isButton = type === "button" || type === "submit" || type === "reset" || type === "image"
   if (!isButton && type !== "checkbox" && type !== "radio") return ""
   const labels = index.labels.get(node)?.filter((label) => !index.byNode.get(label)!.hidden)
-  // Without the attribute, a DOM button's `value` property is always "", so only a structural one says anything.
-  const value = reader.attr(node, "value") ??
-    (isDom(node) ? undefined : reader.prop(node, "value") as string | undefined) ??
+  const value = buttonValue(reader, node) ??
     (type === "submit" ? "Submit" : type === "reset" ? "Reset" : undefined)
   return [
     reader.attr(node, "aria-label"),
@@ -570,8 +577,7 @@ const computeName = <N>(index: Index<N>, entry: Entry<N>): string => {
     tag === "input" &&
     (type === "button" || type === "submit" || type === "reset")
   ) {
-    const value = reader.attr(node, "value") ??
-      (reader.prop(node, "value") as string | undefined)
+    const value = buttonValue(reader, node)
     if (value !== undefined && value !== "") return normalize(value)
     return type === "submit" ? "Submit" : type === "reset" ? "Reset" : ""
   }

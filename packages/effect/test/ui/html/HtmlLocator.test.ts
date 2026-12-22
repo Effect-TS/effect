@@ -484,6 +484,18 @@ describe("HtmlLocator", () => {
       ).toEqual([container.querySelector("button")])
     })
 
+    it("a button input's value property wins over its attribute, directly and through aria-labelledby", () => {
+      const names = (type: string, value: unknown) => {
+        const input: Locator.Node = { tag: "input", attrs: { id: "input", type, value: "Old" }, props: { value } }
+        const button = el("button", { "aria-labelledby": "input" }, text("Toggle"))
+        const tree = el("div", {}, input, button)
+        return [HtmlLocator.nameOf(tree, input), HtmlLocator.nameOf(tree, button)]
+      }
+      expect(names("submit", "New")).toEqual(["New", "New"])
+      expect(names("submit", "")[1]).toBe("Toggle")
+      expect(names("button", 42)).toEqual(["42", "42"])
+    })
+
     it("aria-labelledby excludes hidden descendants of visible targets, but includes hidden targets", () => {
       const hiddenOnly = el("button", { "aria-labelledby": "icon-only" })
       const visibleWithHidden = el("button", { "aria-labelledby": "save-label" })
