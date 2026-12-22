@@ -112,9 +112,10 @@
  * group's label, or at a root named by `aria-label`, which gets an `id` if
  * it has none, and at the slot's hidden position. The position is in English.
  * For another language, give every slot an `aria-label` of its own, such as
- * "Chiffre 2 sur 6". While the group has no name, as in server-rendered HTML
- * whose `<label>` the field hasn't found yet, the first slot is left to its
- * `<label>` and the others are named by their position alone.
+ * "Chiffre 2 sur 6". A field with no name leaves the slots unnamed. Until it
+ * mounts, as in server-rendered HTML, the field can't find a `<label>`, so
+ * the slots after the first have their position as a `title`, which names
+ * only a slot with no `<label>` of its own.
  *
  * In a `Field`, the root takes `field.group`, each slot's element takes
  * `field.member`, and the props take `disabled: field.disabled`. Apply the
@@ -428,6 +429,7 @@ const OTPFieldModel = Schema.Struct({
     settled: Schema.Boolean
   })),
   edits: Schema.Number,
+  inspected: Schema.Boolean,
   label: Schema.NullOr(Schema.String),
   android: Schema.Boolean,
   rtl: Schema.Boolean
@@ -799,20 +801,23 @@ const pressKey = (
 
 type SlotOf<B extends View.PartTarget<"input">> = ReturnType<B["attr"]>
 
-const isNamed = (attrs: View.Element<any, any>["attrs"]): boolean =>
-  attrs["aria-label"] !== undefined || attrs["aria-labelledby"] !== undefined
+type Name = { readonly "aria-labelledby": string } | { readonly title: string }
+
+const keepsOwn = (attrs: View.Element<any, any>["attrs"], name: Name): boolean =>
+  attrs["aria-label"] !== undefined || attrs["aria-labelledby"] !== undefined ||
+  ("title" in name && attrs.title !== undefined)
 
 const named = <N extends View.Element<any, any>>(
   node: N,
-  label: string | undefined
+  name: Name | undefined
 ): N =>
-  label === undefined || isNamed(node.attrs)
+  name === undefined || keepsOwn(node.attrs, name)
     ? node
-    : { ...node, attrs: { ...node.attrs, "aria-labelledby": label } }
+    : { ...node, attrs: { ...node.attrs, ...name } }
 
 const checked = (
   node: View.Node<any, any>,
-  label: (index: number) => string | undefined,
+  name: (index: number) => Name | undefined,
   slots: ReadonlyMap<string, number>,
   drawn: Set<number>
 ): View.Node<any, any> => {
@@ -830,11 +835,11 @@ const checked = (
       )
     }
     drawn.add(index)
-    return named(node, label(index))
+    return named(node, name(index))
   }
   let children: Array<View.Node<any, any>> | undefined
   node.children.forEach((child, at) => {
-    const next = checked(child, label, slots, drawn)
+    const next = checked(child, name, slots, drawn)
     if (next !== child) (children ??= node.children.slice())[at] = next
   })
   return children === undefined ? node : { ...node, children }
@@ -910,6 +915,7 @@ export const OTPField = Html.component({
     composed: null,
     edit: null,
     edits: 0,
+    inspected: false,
     label: null,
     android: false,
     rtl: false
@@ -1032,7 +1038,7 @@ export const OTPField = Html.component({
       $.model.moving > 1
         ? $.evolve({ moving: (moving) => moving - 1 })
         : $.evolve({ moving: 0, target: null }),
-    CompletedInspectFirstSlot: ($, { android, label }) => $.evolve({ android, label }),
+    CompletedInspectFirstSlot: ($, { android, label }) => $.evolve({ inspected: true, android, label }),
     FoundDirection: ($, { rtl }) => $.evolve({ rtl })
   },
   subscriptions: ({ model, props }) => [
@@ -1065,15 +1071,16 @@ export const OTPField = Html.component({
     // of 6". Hidden elements hold the positions, so they join the group's
     // name by id, whether that comes from ids or from text.
     const position = (index: number) => p.id("position", index)
+    const positionText = (index: number) => index + 1 + " of " + length
     const positions = Array.from(
       { length },
       (_, index) =>
         new Html.Element<never>("span")
           .attrs({ id: position(index), hidden: "" })
-          .children(index + 1 + " of " + length)
+          .children(positionText(index))
     )
     // Set once the root is built, since only then is the group's name known.
-    let slotLabel = (_index: number): string | undefined => undefined
+    let slotName = (_index: number): Name | undefined => undefined
     const state = <B extends Attributed<B>>(builder: B): B =>
       builder
         .attrs({
@@ -1194,10 +1201,10 @@ export const OTPField = Html.component({
             : node
           // Only a slot drawn inside another component finds a name here: that component renders after
           // the root is built. The root names the slots among its own children itself.
-          const label = slotLabel(index)
-          return label === undefined || isNamed(typed.elementAttrs)
+          const name = slotName(index)
+          return name === undefined || keepsOwn(typed.elementAttrs, name)
             ? typed
-            : typed.attr("aria-labelledby", label)
+            : typed.attrs(name)
         })
     })
     return {
@@ -1232,18 +1239,18 @@ export const OTPField = Html.component({
               ? built
               : { ...built, attrs: { ...built.attrs, id } }
             const group = own ?? id ?? label
-            // With no group name, as on the server, where the field can't find
-            // its `<label>`, a slot has only its position. The first is left
-            // alone, so the `<label>` keeps naming it.
-            slotLabel = (index) =>
+            // Until the field has looked for its `<label>`, which it never does on the server, a slot
+            // has only its position. That is a `title`, which a `<label>` of the slot's own beats. The
+            // first slot is left alone, so the group's `<label>` keeps naming it.
+            slotName = (index) =>
               group !== undefined
-                ? group + " " + position(index)
-                : index > 0
-                ? position(index)
+                ? { "aria-labelledby": group + " " + position(index) }
+                : index > 0 && !model.inspected
+                ? { title: positionText(index) }
                 : undefined
             return named(
-              checked(root, slotLabel, slots, new Set()) as typeof root,
-              label
+              checked(root, slotName, slots, new Set()) as typeof root,
+              label === undefined ? undefined : { "aria-labelledby": label }
             )
           })
       }),
