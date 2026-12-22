@@ -938,6 +938,30 @@ describe("NodeHttpClient trailers", () => {
         }).pipe(Effect.timeout("2 seconds"), Effect.provide(layer))
     )
 
+    it.live.each(["response", "refused upgrade"])(
+      "fails when the scope closes while the body of a %s is being read",
+      (kind) =>
+        Effect.gen(function*() {
+          const { url } = yield* makeTrailersServer
+          const client = HttpClient.withScope(yield* HttpClient.HttpClient)
+          const request = HttpClientRequest.get(`${url}/trailers`)
+          const scope = yield* Scope.make()
+          const response = yield* client.execute(
+            kind === "response" ? request : HttpClientRequest.upgrade(request, "tcp")
+          ).pipe(Scope.provide(scope))
+          // Let the whole response arrive, so the read could finish from buffered data.
+          yield* Effect.sleep("50 millis")
+          const reading = yield* Effect.forkChild(Effect.flip(response.text), { startImmediately: true })
+          yield* Scope.close(scope, Exit.void)
+          // The read settles first, so no trailer read was waiting when the scope closed.
+          assert.strictEqual((yield* Fiber.join(reading)).reason._tag, "DecodeError")
+          assert.strictEqual(
+            (yield* Effect.flip(HttpClientResponse.trailers(response))).reason._tag,
+            "DecodeError"
+          )
+        }).pipe(Effect.timeout("2 seconds"), Effect.provide(layer))
+    )
+
     it.live("reads the trailers of a refused upgrade", () =>
       Effect.gen(function*() {
         const { url } = yield* makeTrailersServer
