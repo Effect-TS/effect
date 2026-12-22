@@ -17,7 +17,6 @@ import * as Context from "effect/Context"
 import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import * as ErrorReporter from "effect/ErrorReporter"
-import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
 import * as FetchHttpClient from "effect/http/FetchHttpClient"
 import * as HttpClient from "effect/http/HttpClient"
@@ -758,6 +757,51 @@ describe("McpServer", () => {
       )
       assert.deepInclude(messages.at(-1), { id: 3, result: { content: [] } })
     }))
+
+  for (const transport of ["stdio", "HTTP batch"] as const) {
+    it.effect(`should pass JSON arguments to tools unchanged over ${transport}`, () =>
+      Effect.gen(function*() {
+        const received: Array<unknown> = []
+        const registrations = Layer.effectDiscard(McpServer.McpServer.use((server) =>
+          server.addTool({
+            tool: new McpSchema.Tool({ name: "Inspect", inputSchema: { type: "object" } }),
+            annotations: Context.empty(),
+            handle: (payload) => {
+              received.push(payload.value)
+              return Effect.succeed(new McpSchema.CallToolResult({ content: [] }))
+            }
+          })
+        ))
+        const protocol = McpProtocol.v2025_03_26
+        let send: (frame: string) => Effect.Effect<unknown>
+        if (transport === "stdio") {
+          const fixture = yield* makeMcpStdioHarness(protocol, [protocol], registrations)
+          yield* fixture.initialize()
+          send = (frame) => Effect.andThen(fixture.sendChunk(`${frame}\n`), fixture.takeMessage)
+        } else {
+          const harness = yield* makeHttpHarness(registrations.pipe(Layer.provideMerge(makeServerLayer({
+            name: "RawArguments",
+            protocols: [protocol]
+          }))))
+          const headers = yield* initializeHttpSession(harness, protocol)
+          send = (frame) =>
+            harness.postText(`[${frame}]`, headers).pipe(
+              Effect.flatMap(readMcpHttpResponse),
+              Effect.map((message) => Array.isArray(message) ? message[0] : message)
+            )
+        }
+        const call = (id: number, value: string) =>
+          send(
+            `{"jsonrpc":"2.0","id":${id},"method":"tools/call","params":{"name":"Inspect","arguments":{"value":${value}}}}`
+          )
+
+        assert.deepInclude(yield* call(2, "-0"), { id: 2, result: { content: [] } })
+        assert.nestedPropertyVal(yield* call(3, "1e400"), "error.code", McpSchema.INVALID_PARAMS_ERROR_CODE)
+
+        assert.strictEqual(received.length, 1)
+        assert.isTrue(Object.is(received[0], -0))
+      }))
+  }
 
   for (const transport of ["http", "stdio"] as const) {
     it.effect(`should reject stateless requests inside a legacy ${transport} batch`, () =>
@@ -4424,192 +4468,117 @@ describe("McpServer", () => {
       const decode = (chunk: string | Uint8Array) =>
         JSON.parse(typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk))
       const initialize = { jsonrpc: "2.0", id: 1, method: "initialize", params: initializePayload }
-      const stdoutError = PlatformError.systemError({ _tag: "WriteZero", module: "Stdio", method: "stdout" })
+      const initialized = { jsonrpc: "2.0", method: "notifications/initialized" }
 
-      // A session whose first write waits for `finishWrite`, with more replies than the output queue can hold.
-      const makeSaturated = Effect.gen(function*() {
-        const writeStarted = yield* Deferred.make<void>()
-        const finishWrite = yield* Deferred.make<void, PlatformError.PlatformError>()
-        const pings = Array.from({ length: 20 }, (_, i) => ({ jsonrpc: "2.0", id: i + 2, method: "ping" }))
-        return {
-          stdio: Stdio.layerTest({
-            stdin: Stream.make(encode(initialize, ...pings)).pipe(Stream.concat(Stream.never)),
-            stdout: () =>
-              Sink.forEach(() =>
-                Deferred.succeed(writeStarted, undefined).pipe(Effect.andThen(Deferred.await(finishWrite)))
-              )
-          }),
-          saturated: Deferred.await(writeStarted).pipe(
-            Effect.andThen(Effect.repeat(Effect.yieldNow, { times: 50 }))
-          ),
-          fail: Deferred.fail(finishWrite, stdoutError)
-        }
-      })
-
-      for (const onStdinEnd of ["drain", "interrupt"] as const) {
-        it.effect(`should complete runStdio after the final write with onStdinEnd ${onStdinEnd}`, () =>
-          Effect.gen(function*() {
-            const stdin = yield* Queue.unbounded<Uint8Array, Cause.Done>()
-            const writeStarted = yield* Deferred.make<void>()
-            const finishWrite = yield* Deferred.make<void>()
-            const output: Array<unknown> = []
-            const session = yield* McpServer.runStdio({ ...options, onStdinEnd }).pipe(
-              Effect.provide([
-                McpServer.McpServer.layer,
-                Stdio.layerTest({
-                  stdin: Stream.fromQueue(stdin),
-                  stdout: () =>
-                    Sink.forEach((chunk) =>
-                      Deferred.succeed(writeStarted, undefined).pipe(
-                        Effect.andThen(Deferred.await(finishWrite)),
-                        Effect.andThen(Effect.sync(() => output.push(decode(chunk).id)))
-                      )
+      it.effect("should complete runStdio after the final write", () =>
+        Effect.gen(function*() {
+          const writeStarted = yield* Deferred.make<void>()
+          const finishWrite = yield* Deferred.make<void>()
+          const output: Array<unknown> = []
+          const session = yield* McpServer.runStdio(options).pipe(
+            Effect.provide([
+              McpServer.McpServer.layer,
+              Stdio.layerTest({
+                stdin: Stream.make(encode(initialize)),
+                stdout: () =>
+                  Sink.forEach((chunk) =>
+                    Deferred.succeed(writeStarted, undefined).pipe(
+                      Effect.andThen(Deferred.await(finishWrite)),
+                      Effect.andThen(Effect.sync(() => output.push(decode(chunk).id)))
                     )
-                })
-              ]),
-              Effect.forkScoped
-            )
-            yield* Queue.offer(stdin, encode(initialize))
-            yield* Deferred.await(writeStarted)
-            yield* Queue.end(stdin)
-            yield* Effect.repeat(Effect.yieldNow, { times: 50 })
-            assert.isUndefined(session.pollUnsafe())
+                  )
+              })
+            ]),
+            Effect.forkScoped
+          )
+          yield* Deferred.await(writeStarted)
+          yield* Effect.repeat(Effect.yieldNow, { times: 50 })
+          assert.isUndefined(session.pollUnsafe())
 
-            yield* Deferred.succeed(finishWrite, undefined)
-            yield* Fiber.join(session)
-            assert.deepStrictEqual(output, [1])
-          }))
-      }
+          yield* Deferred.succeed(finishWrite, undefined)
+          yield* Fiber.join(session)
+          assert.deepStrictEqual(output, [1])
+        }))
+
+      // A session whose first write is stalled, with more replies than the output queue can hold.
+      const startStalled = Effect.gen(function*() {
+        const writeStarted = yield* Deferred.make<void>()
+        const write = yield* Deferred.make<void, PlatformError.PlatformError>()
+        const pings = Array.from({ length: 20 }, (_, i) => ({ jsonrpc: "2.0", id: i + 2, method: "ping" }))
+        const session = yield* McpServer.runStdio(options).pipe(
+          Effect.provide([
+            McpServer.McpServer.layer,
+            Stdio.layerTest({
+              stdin: Stream.make(encode(initialize, ...pings)).pipe(Stream.concat(Stream.never)),
+              stdout: () =>
+                Sink.forEach(() =>
+                  Deferred.succeed(writeStarted, undefined).pipe(Effect.andThen(Deferred.await(write)))
+                )
+            })
+          ]),
+          Effect.forkScoped
+        )
+        yield* Deferred.await(writeStarted)
+        yield* Effect.repeat(Effect.yieldNow, { times: 50 })
+        return { session, write }
+      })
 
       it.effect("should fail runStdio with the stdout error when replies are blocked", () =>
         Effect.gen(function*() {
-          const { fail, saturated, stdio } = yield* makeSaturated
-          const session = yield* McpServer.runStdio(options).pipe(
-            Effect.provide([McpServer.McpServer.layer, stdio]),
-            Effect.forkScoped
-          )
-          yield* saturated
-          yield* fail
-          strictEqual(yield* Effect.flip(Fiber.join(session)), stdoutError)
+          const { session, write } = yield* startStalled
+          const error = PlatformError.systemError({ _tag: "WriteZero", module: "Stdio", method: "stdout" })
+          yield* Deferred.fail(write, error)
+          strictEqual(yield* Effect.flip(Fiber.join(session)), error)
         }))
 
-      it.effect("should exit Layer.launch with code 1 and log to stderr when stdout fails", () =>
+      it.effect("should finish interrupting runStdio when stdout has stalled", () =>
         Effect.gen(function*() {
-          const { fail, saturated, stdio } = yield* makeSaturated
-          const logs: Array<unknown> = []
-          const logger = Logger.make(({ cause, fiber }) => {
-            logs.push([Cause.squash(cause), fiber.getRef(Logger.LogToStderr)])
-          })
-          const server = yield* Layer.launch(McpServer.layerStdio(options).pipe(Layer.provide(stdio))).pipe(
-            Effect.provide(Logger.layer([logger])),
-            Effect.forkScoped
-          )
-          yield* saturated
-          yield* fail
-          const codes: Array<number> = []
-          Runtime.defaultTeardown(yield* Fiber.await(server), (code) => codes.push(code))
-          assert.deepStrictEqual(codes, [1])
-          assert.deepStrictEqual(logs, [[stdoutError, true]])
+          const { session } = yield* startStalled
+          yield* Fiber.interrupt(session)
         }))
 
-      it.effect("should exit Layer.launch when stdin ends and layerStdio is merged with other layers", () =>
+      it.effect("should complete runStdio sessions independently when they share a registry", () =>
         Effect.gen(function*() {
-          const server = yield* Layer.launch(
-            Layer.mergeAll(
-              McpServer.layerStdio(options).pipe(Layer.provide(Stdio.layerTest({ stdin: Stream.empty }))),
-              Layer.empty
-            )
-          ).pipe(Effect.forkScoped)
-          const codes: Array<number> = []
-          // Hangs until the test times out if the launch keeps running.
-          Runtime.defaultTeardown(yield* Fiber.await(server), (code) => codes.push(code))
-          assert.deepStrictEqual(codes, [0])
-        }))
-
-      it.effect("should finish interrupting layerStdio when stdout has stalled", () =>
-        Effect.gen(function*() {
-          const { saturated, stdio } = yield* makeSaturated
-          const server = yield* Layer.launch(McpServer.layerStdio(options).pipe(Layer.provide(stdio))).pipe(
-            Effect.forkScoped
-          )
-          yield* saturated
-          yield* Fiber.interrupt(server)
-        }))
-
-      it.effect("should keep runStdio sessions independent when they share a registry", () =>
-        Effect.gen(function*() {
-          const server = yield* McpServer.McpServer
-          yield* server.addTool({
-            tool: new McpSchema.Tool({ name: "report", inputSchema: { type: "object" } }),
-            annotations: Context.empty(),
-            handle: () =>
-              server.notifications["notifications/progress"]({ progressToken: "token", progress: 1 }).pipe(
-                Effect.andThen(server.notifications["notifications/tools/list_changed"]({})),
-                Effect.as(new McpSchema.CallToolResult({ content: [] }))
-              )
-          })
-          const release = yield* Deferred.make<void>()
-          const start = Effect.fnUntraced(function*(writeNotification: Effect.Effect<void>) {
+          const start = Effect.gen(function*() {
             const stdin = yield* Queue.unbounded<Uint8Array, Cause.Done>()
-            const output: Array<unknown> = []
             const replies = yield* Queue.unbounded<unknown>()
             const fiber = yield* McpServer.runStdio(options).pipe(
               Effect.provide(Stdio.layerTest({
                 stdin: Stream.fromQueue(stdin),
-                stdout: () =>
-                  Sink.forEach((chunk) => {
-                    const message = decode(chunk)
-                    output.push(message.method ?? message.id)
-                    return message.method === undefined ? Queue.offer(replies, message.id) : writeNotification
-                  })
+                stdout: () => Sink.forEach((chunk) => Queue.offer(replies, decode(chunk).id))
               })),
               Effect.forkScoped
             )
-            yield* Queue.offer(stdin, encode(initialize, { jsonrpc: "2.0", method: "notifications/initialized" }))
-            yield* Queue.take(replies)
-            return { stdin, output, replies, fiber }
+            yield* Queue.offer(stdin, encode(initialize))
+            strictEqual(yield* Queue.take(replies), 1)
+            return { stdin, replies, fiber }
           })
-          const stalled = yield* start(Deferred.await(release))
-          const active = yield* start(Effect.void)
+          const first = yield* start
+          const second = yield* start
 
-          yield* Queue.offer(
-            active.stdin,
-            encode({
-              jsonrpc: "2.0",
-              id: 2,
-              method: "tools/call",
-              params: { name: "report", arguments: {}, _meta: { progressToken: "token" } }
-            })
-          )
-          yield* Queue.take(active.replies)
-          yield* Queue.end(active.stdin)
-          yield* Fiber.join(active.fiber)
-          assert.deepStrictEqual(active.output, [
-            1,
-            "notifications/progress",
-            "notifications/tools/list_changed",
-            2
-          ])
+          yield* Queue.end(first.stdin)
+          yield* Fiber.join(first.fiber)
 
-          yield* Deferred.succeed(release, undefined)
-          yield* Queue.end(stalled.stdin)
-          yield* Fiber.join(stalled.fiber)
-          assert.deepStrictEqual(stalled.output, [1, "notifications/tools/list_changed"])
+          yield* Queue.offer(second.stdin, encode({ jsonrpc: "2.0", id: 2, method: "ping" }))
+          strictEqual(yield* Queue.take(second.replies), 2)
+          yield* Queue.end(second.stdin)
+          yield* Fiber.join(second.fiber)
         }).pipe(Effect.provide(McpServer.McpServer.layer)))
 
-      it.effect("should keep runStdio registrations open until the registry closes", () =>
+      it.effect("should build runStdio registrations once per registry and retry a failed build", () =>
         Effect.gen(function*() {
           const events: Array<string> = []
+          let attempts = 0
           const registrations = Layer.effectDiscard(Effect.gen(function*() {
-            yield* Effect.acquireRelease(
-              Effect.sync(() => events.push("acquired")),
-              () => Effect.sync(() => events.push("released"))
-            )
+            const attempt = ++attempts
+            yield* Effect.log("registering")
+            yield* Effect.addFinalizer(() => Effect.sync(() => events.push(`released ${attempt}`)))
+            if (attempt === 1) return yield* Effect.fail("registration failed")
             yield* McpServer.registerResource({
               uri: "file:///shared.txt",
               name: "shared",
               content: Effect.sync(() => {
-                events.push("read")
+                events.push(`read ${attempt}`)
                 return "shared"
               })
             })
@@ -4618,237 +4587,20 @@ describe("McpServer", () => {
             Effect.provide(Stdio.layerTest({
               stdin: Stream.make(encode(
                 initialize,
-                { jsonrpc: "2.0", method: "notifications/initialized" },
+                initialized,
                 { jsonrpc: "2.0", id: 2, method: "resources/read", params: { uri: "file:///shared.txt" } }
               ))
             }))
           )
-          yield* Effect.andThen(session, session).pipe(Effect.provide(McpServer.McpServer.layer))
-          assert.deepStrictEqual(events, ["acquired", "read", "read", "released"])
-        }))
-
-      it.effect("should register nothing when a runStdio registration fails", () =>
-        Effect.gen(function*() {
-          const server = yield* McpServer.McpServer
-          const events: Array<string> = []
-          const register = (uri: string, content: string) =>
-            McpServer.registerResource({
-              uri,
-              name: uri,
-              content: Effect.sync(() => {
-                events.push(content)
-                return content
-              })
-            })
-          yield* register("file:///replaced.txt", "original")
-          let attempts = 0
-          const registrations = Layer.effectDiscard(Effect.gen(function*() {
-            const attempt = ++attempts
-            yield* Effect.addFinalizer(() =>
-              Effect.sync(() => events.push(`released with ${server.resources.length} resources`))
-            )
-            yield* register("file:///replaced.txt", `attempt ${attempt}`)
-            yield* register("file:///added.txt", `attempt ${attempt}`)
-            if (attempt === 1) return yield* Effect.fail("registration failed")
-          }))
-          const read = (uri: string, id: number) => ({ jsonrpc: "2.0", id, method: "resources/read", params: { uri } })
-          const stdio = Stdio.layerTest({
-            stdin: Stream.make(encode(
-              initialize,
-              { jsonrpc: "2.0", method: "notifications/initialized" },
-              read("file:///replaced.txt", 2),
-              read("file:///added.txt", 3)
-            ))
-          })
-
-          strictEqual(
-            yield* McpServer.runStdio({ ...options, registrations }).pipe(Effect.provide(stdio), Effect.flip),
-            "registration failed"
-          )
-          yield* McpServer.runStdio(options).pipe(Effect.provide(stdio))
-          assert.deepStrictEqual(events, ["released with 1 resources", "original"])
-
-          yield* McpServer.runStdio({ ...options, registrations }).pipe(Effect.provide(stdio))
-          assert.deepStrictEqual(events.slice(2), ["attempt 2", "attempt 2"])
-        }).pipe(Effect.provide(McpServer.McpServer.layer)))
-
-      it.effect("should write runStdio logs to stderr", () =>
-        Effect.gen(function*() {
-          const register = (uri: string) =>
-            McpServer.registerResource({ uri, name: uri, content: Effect.as(Effect.log(`read ${uri}`), "content") })
-          yield* register("file:///caller.txt")
-          const registrations = Layer.effectDiscard(
-            Effect.andThen(Effect.log("registering"), register("file:///registrations.txt"))
-          )
-          const read = (uri: string, id: number) => ({ jsonrpc: "2.0", id, method: "resources/read", params: { uri } })
-          yield* McpServer.runStdio({ ...options, registrations }).pipe(
-            Effect.provide(Stdio.layerTest({
-              stdin: Stream.make(encode(
-                initialize,
-                { jsonrpc: "2.0", method: "notifications/initialized" },
-                read("file:///caller.txt", 2),
-                read("file:///registrations.txt", 3)
-              ))
-            }))
-          )
+          yield* Effect.gen(function*() {
+            strictEqual(yield* Effect.flip(session), "registration failed")
+            yield* session
+            yield* session
+          }).pipe(Effect.provide(McpServer.McpServer.layer))
+          assert.deepStrictEqual(events, ["released 1", "read 2", "read 2", "released 2"])
+          // stdout is reserved for protocol messages
           assert.deepStrictEqual(yield* TestConsole.logLines, [])
-          const stderr = (yield* TestConsole.errorLines).join("\n")
-          for (const line of ["registering", "read file:///caller.txt", "read file:///registrations.txt"]) {
-            assert.include(stderr, line)
-          }
-        }).pipe(Effect.provide(McpServer.McpServer.layer)))
-
-      it.effect("should publish runStdio registrations only once the whole layer has built", () =>
-        Effect.gen(function*() {
-          const events: Array<string> = []
-          const register = (content: string) =>
-            McpServer.registerResource({
-              uri: "file:///shared.txt",
-              name: "shared",
-              content: Effect.sync(() => {
-                events.push(content)
-                return content
-              })
-            })
-          yield* register("original")
-          const build = Effect.fnUntraced(function*(name: string) {
-            const registered = yield* Deferred.make<void>()
-            const finish = yield* Deferred.make<void, string>()
-            const registrations = Layer.effectDiscard(Effect.gen(function*() {
-              yield* register(name)
-              yield* Deferred.succeed(registered, undefined)
-              yield* Deferred.await(finish)
-            })).pipe(
-              Layer.provideMerge(
-                McpServer.middleware()((effect) =>
-                  Effect.suspend(() => {
-                    events.push(`${name} middleware`)
-                    return effect
-                  })
-                ).layerGlobal
-              )
-            )
-            const fiber = yield* McpServer.runStdio({ ...options, registrations }).pipe(
-              Effect.provide(Stdio.layerTest({ stdin: Stream.empty })),
-              Effect.exit,
-              Effect.forkScoped
-            )
-            yield* Deferred.await(registered)
-            return { finish, fiber }
-          })
-          const read = McpServer.runStdio(options).pipe(
-            Effect.provide(Stdio.layerTest({
-              stdin: Stream.make(encode(
-                initialize,
-                { jsonrpc: "2.0", method: "notifications/initialized" },
-                { jsonrpc: "2.0", id: 2, method: "resources/read", params: { uri: "file:///shared.txt" } }
-              ))
-            })),
-            Effect.andThen(Effect.sync(() => events.splice(0)))
-          )
-
-          const first = yield* build("first")
-          const second = yield* build("second")
-          const third = yield* build("third")
-          assert.deepStrictEqual(yield* read, ["original"])
-          for (const { fiber, finish } of [first, second]) {
-            yield* Deferred.fail(finish, "failed")
-            assert.deepStrictEqual(yield* Fiber.join(fiber), Exit.fail("failed"))
-            assert.deepStrictEqual(yield* read, ["original"])
-          }
-          yield* Deferred.succeed(third.finish, undefined)
-          assert.deepStrictEqual(yield* Fiber.join(third.fiber), Exit.void)
-          assert.deepStrictEqual(yield* read, ["third middleware", "third"])
-        }).pipe(Effect.provide(McpServer.McpServer.layer)))
-
-      it.effect("should fail runStdio when a skill conflicts with a resource added during the build", () =>
-        Effect.gen(function*() {
-          const server = yield* McpServer.McpServer
-          const register = (uri: string) =>
-            McpServer.registerResource({ uri, name: uri, content: Effect.succeed("content") })
-          const registered = yield* Deferred.make<void>()
-          const finish = yield* Deferred.make<void>()
-          const registrations = Layer.effectDiscard(Effect.gen(function*() {
-            yield* register("file:///other.txt")
-            yield* McpServer.registerSkill({
-              uri: "skill://refunds/SKILL.md",
-              files: { "SKILL.md": "---\nname: refunds\ndescription: Process refunds\n---\n" }
-            })
-            yield* Deferred.succeed(registered, undefined)
-            yield* Deferred.await(finish)
-          }))
-          const session = yield* McpServer.runStdio({ ...options, registrations }).pipe(
-            Effect.provide(Stdio.layerTest({ stdin: Stream.empty })),
-            Effect.flip,
-            Effect.forkScoped
-          )
-          yield* Deferred.await(registered)
-          yield* register("skill://refunds/SKILL.md")
-          yield* Deferred.succeed(finish, undefined)
-          assert.isTrue(Cause.isIllegalArgumentError(yield* Fiber.join(session)))
-          assert.deepStrictEqual(server.resources.map(({ resource }) => resource.uri), ["skill://refunds/SKILL.md"])
-        }).pipe(Effect.provide(McpServer.McpServer.layer)))
-
-      it.effect("should send elicitation completions only to the session of the client", () =>
-        Effect.gen(function*() {
-          const server = yield* McpServer.McpServer
-          const clientIds: Array<number> = []
-          yield* server.addTool({
-            tool: new McpSchema.Tool({ name: "authorize", inputSchema: { type: "object" } }),
-            annotations: Context.empty(),
-            handle: Effect.fnUntraced(function*() {
-              const { clientId } = yield* McpSchema.McpRequestContext
-              clientIds.push(clientId)
-              yield* server.notifyElicitationComplete({ clientId, elicitationId: "during request" })
-              return new McpSchema.CallToolResult({ content: [] })
-            })
-          })
-          const start = Effect.gen(function*() {
-            const stdin = yield* Queue.unbounded<Uint8Array, Cause.Done>()
-            const replies = yield* Queue.unbounded<unknown>()
-            const completed: Array<unknown> = []
-            const fiber = yield* McpServer.runStdio({ ...options, protocols: [McpProtocol.v2025_11_25] }).pipe(
-              Effect.provide(Stdio.layerTest({
-                stdin: Stream.fromQueue(stdin),
-                stdout: () =>
-                  Sink.forEach((chunk) => {
-                    const message = decode(chunk)
-                    if (message.method === undefined) return Queue.offer(replies, message.id)
-                    completed.push(message.params.elicitationId)
-                    return Effect.void
-                  })
-              })),
-              Effect.forkScoped
-            )
-            yield* Queue.offer(
-              stdin,
-              encode({
-                ...initialize,
-                params: {
-                  ...initializePayload,
-                  protocolVersion: "2025-11-25",
-                  capabilities: { elicitation: { url: {} } }
-                }
-              }, { jsonrpc: "2.0", method: "notifications/initialized" })
-            )
-            yield* Queue.take(replies)
-            return { stdin, replies, completed, fiber }
-          })
-          const other = yield* start
-          const target = yield* start
-          yield* Queue.offer(
-            target.stdin,
-            encode({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "authorize", arguments: {} } })
-          )
-          yield* Queue.take(target.replies)
-          yield* server.notifyElicitationComplete({ clientId: clientIds[0], elicitationId: "after request" })
-          for (const session of [other, target]) {
-            yield* Queue.end(session.stdin)
-            yield* Fiber.join(session.fiber)
-          }
-          assert.deepStrictEqual(target.completed, ["during request", "after request"])
-          assert.deepStrictEqual(other.completed, [])
-        }).pipe(Effect.provide(McpServer.McpServer.layer)))
+        }))
     })
 
     it.effect("should deliver stateless request notifications over stdio", () =>

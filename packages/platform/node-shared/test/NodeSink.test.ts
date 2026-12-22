@@ -478,46 +478,24 @@ describe("Sink", () => {
       assert.strictEqual(destroyed, false)
     }))
 
-  it.effect.each(["a", ""])(
-    "reports a final write failure of %j when the writable stays open",
-    (chunk) =>
-      Effect.gen(function*() {
-        const writing = yield* Deferred.make<(error: Error) => void>()
-        const error = new Error("final write failed")
-        const fiber = yield* Stream.run(
-          Stream.make(chunk),
-          NodeSink.fromWritable({
-            evaluate: () =>
-              new Writable({
-                write(_chunk, _encoding, callback) {
-                  Deferred.doneUnsafe(writing, Effect.succeed(callback))
-                }
-              }),
-            onError: (cause) => cause,
-            endOnDone: false
-          })
-        ).pipe(Effect.forkChild)
-        const failWrite = yield* Deferred.await(writing)
-        yield* Effect.repeat(Effect.yieldNow, { times: 10 })
-        assert.isUndefined(fiber.pollUnsafe())
-        failWrite(error)
-        assert.strictEqual(yield* Effect.flip(Fiber.join(fiber)), error)
-      })
-  )
-
-  it.effect("completes when a replaced write never calls back", () =>
+  it.effect("reports a final write failure when write has been replaced with an asynchronous wrapper", () =>
     Effect.gen(function*() {
-      const items: Array<unknown> = []
-      const writable = new Writable()
-      writable.write = (chunk: unknown) => {
-        items.push(chunk)
+      const error = new Error("final write failed")
+      const writable = new Writable({
+        write(_chunk, _encoding, callback) {
+          callback(error)
+        }
+      })
+      const write = writable.write.bind(writable) as (...args: Array<unknown>) => boolean
+      writable.write = (...args: Array<unknown>) => {
+        setImmediate(() => write(...args))
         return true
       }
-      yield* Stream.run(
+      const result = yield* Stream.run(
         Stream.make("a"),
         NodeSink.fromWritable({ evaluate: () => writable, onError: (cause) => cause, endOnDone: false })
-      )
-      assert.deepEqual(items, ["a"])
+      ).pipe(Effect.flip)
+      assert.strictEqual(result, error)
     }))
 
   it.effect("should handle non-compliant node streams", () =>

@@ -27,10 +27,10 @@ import * as HttpRouter from "../http/HttpRouter.ts"
 import * as HttpServerRequest from "../http/HttpServerRequest.ts"
 import * as HttpServerResponse from "../http/HttpServerResponse.ts"
 import { reportCauseUnsafe } from "../internal/effect.ts"
-import { CurrentLaunch } from "../internal/references.ts"
 import * as Latch from "../Latch.ts"
 import * as Layer from "../Layer.ts"
 import * as Option from "../Option.ts"
+import type { PlatformError } from "../PlatformError.ts"
 import * as Predicate from "../Predicate.ts"
 import * as Pull from "../Pull.ts"
 import * as Queue from "../Queue.ts"
@@ -1828,9 +1828,12 @@ export const toHttpEffectWebsocket: <Rpcs extends Rpc.Any>(
  * Interrupting the server does not wait for a stalled stdout. Responses that
  * have not been written yet can be discarded.
  *
- * If the fiber that created the protocol has already completed, nothing is
- * interrupted and the application keeps running after stdout ends. Use
- * {@link layerProtocolStdio} to stop the enclosing `Layer.launch` instead.
+ * Only the fiber that creates the protocol is interrupted. If that fiber has
+ * already finished, as when the protocol is built inside `Layer.mergeAll`, the
+ * application keeps running after stdout ends. Use {@link runStdio} when
+ * completion matters.
+ *
+ * @see {@link runStdio} for an effect that completes when the session ends
  *
  * @stability unstable
  * @category protocols
@@ -1845,23 +1848,20 @@ export const makeProtocolStdio = Effect.fnUntraced(function*(options?: {
 })
 
 /**
- * Forks a stdio session in the current scope and interrupts the current fiber
- * when it ends, with exit code `0` on success and `1` on failure. If that fiber
- * completed without being interrupted, `launch` is interrupted instead.
+ * Forks a stdio session in the current scope and interrupts the calling fiber
+ * when it ends, with exit code `0` on success and `1` on failure.
+ *
+ * @internal
  */
-const forkStdioSession = <E, R>(session: Effect.Effect<void, E, R>, launch?: Fiber.Fiber<unknown, unknown>) =>
+export const forkStdioSession = <E, R>(session: Effect.Effect<void, E, R>) =>
   Effect.withFiber((fiber) =>
     session.pipe(
       Effect.onExit((exit) => {
         if (Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)) return Effect.void
-        const annotations = Context.make(Runtime.InterruptExitCode, Exit.isSuccess(exit) ? 0 : 1)
-        const interrupt = Effect.andThen(
-          Fiber.interruptAs(fiber, undefined, annotations),
-          Effect.suspend(() =>
-            launch !== undefined && fiber.pollUnsafe()?._tag === "Success"
-              ? Fiber.interruptAs(launch, undefined, annotations)
-              : Effect.void
-          )
+        const interrupt = Fiber.interruptAs(
+          fiber,
+          undefined,
+          Context.make(Runtime.InterruptExitCode, Exit.isSuccess(exit) ? 0 : 1)
         )
         return Effect.forkDetach(
           Exit.isSuccess(exit)
@@ -1878,25 +1878,6 @@ const forkStdioSession = <E, R>(session: Effect.Effect<void, E, R>, launch?: Fib
     )
   )
 
-/**
- * Forks the stdio session of a layer that is being built. When the session ends
- * after the building fiber completed, the `Layer.launch` that the layer is part
- * of is interrupted.
- *
- * Only call this from a layer constructor. Fibers started by a launched
- * application inherit its launch and memo map, so elsewhere they do not show
- * that the launch owns the session.
- *
- * @internal
- */
-export const forkStdioLayerSession = <E, R>(session: Effect.Effect<void, E, R>) =>
-  Effect.withFiber((fiber) => {
-    const launch = fiber.getRef(CurrentLaunch)
-    // Layers built separately, as with `Effect.provide`, have their own memo map.
-    const isOwned = launch?.memoMap === Context.getOrUndefined(fiber.context, Layer.CurrentMemoMap)
-    return forkStdioSession(session, isOwned ? launch?.fiber : undefined)
-  })
-
 // Opens when the server handling the current request shuts down.
 const ServerStopped = Context.Reference<Latch.Latch | undefined>("effect/rpc/RpcServer/ServerStopped", {
   defaultValue: constUndefined
@@ -1912,9 +1893,7 @@ const ServerStopped = Context.Reference<Latch.Latch | undefined>("effect/rpc/Rpc
  */
 export const makeProtocolWithStdout = Effect.fnUntraced(function*(options?: {
   readonly onStdinEnd?: "drain" | "interrupt" | undefined
-  readonly clientId?: number | undefined
 }) {
-  const clientId = options?.clientId ?? 0
   const stdio = yield* Stdio
   const serialization = yield* RpcSerialization.RpcSerialization
   const { encodeDefectUnsafe } = defectCodecs(serialization.codecFor)
@@ -1947,7 +1926,7 @@ export const makeProtocolWithStdout = Effect.fnUntraced(function*(options?: {
         let i = 0
         const requests = decoded.length === 0 ? Effect.void : Effect.whileLoop({
           while: () => i < decoded.length,
-          body: () => writeRequest(clientId, decoded[i++]),
+          body: () => writeRequest(0, decoded[i++]),
           step: constVoid
         })
         if (errors.length === 0) return requests
@@ -1964,7 +1943,7 @@ export const makeProtocolWithStdout = Effect.fnUntraced(function*(options?: {
       Effect.sandbox,
       Effect.tapError(Effect.logError),
       Effect.retry(Schedule.spaced(500)),
-      Effect.andThen(() => options?.onStdinEnd === "interrupt" ? Queue.end(queue) : writeRequest(clientId, constEof)),
+      Effect.andThen(() => options?.onStdinEnd === "interrupt" ? Queue.end(queue) : writeRequest(0, constEof)),
       Effect.forkScoped
     )
 
@@ -1974,7 +1953,7 @@ export const makeProtocolWithStdout = Effect.fnUntraced(function*(options?: {
       end(_clientId) {
         return Queue.end(queue)
       },
-      clientIds: Effect.succeed(new Set([clientId])),
+      clientIds: Effect.succeed(new Set([0])),
       initialMessage: Effect.succeedNone,
       supportsAck: serialization.supportsControlMessages !== false,
       supportsTransferables: false,
@@ -2022,16 +2001,18 @@ export const makeProtocolWithStdout = Effect.fnUntraced(function*(options?: {
  *
  * `onStdinEnd` selects whether in-flight requests are drained (the default)
  * or interrupted when stdin ends. See {@link makeProtocolStdio} for the
- * shutdown sequence of each mode.
+ * shutdown sequence of each mode and when the application exits.
  *
  * **Gotchas**
  *
- * `Layer.launch` exits when the session ends, including when this layer is
- * merged with others. When a merged layer is built another way, such as with
- * `Effect.provide`, the application keeps running.
+ * Merging this layer with others, as with `Layer.mergeAll` or an array passed
+ * to `Layer.provide`, builds it in a child fiber, and the application keeps
+ * running after the session ends. Use {@link runStdio} when completion matters.
  *
  * Interrupting the server does not wait for a stalled stdout. Responses that
  * have not been written yet can be discarded.
+ *
+ * @see {@link runStdio} for an effect that completes when the session ends
  *
  * @stability unstable
  * @category layers
@@ -2043,14 +2024,89 @@ export const layerProtocolStdio = (options?: {
   Protocol,
   never,
   RpcSerialization.RpcSerialization | Stdio
+> => Layer.effect(Protocol, makeProtocolStdio(options))
+
+/**
+ * Runs an RPC server over standard input and output until the session ends.
+ *
+ * **When to use**
+ *
+ * Use when a program needs to know when a stdio session has completed or why it
+ * failed, or to exit when the client closes stdin.
+ *
+ * **Details**
+ *
+ * The effect succeeds once stdin has ended and stdout has finished writing, and
+ * fails with the original `PlatformError` when writing to stdout fails.
+ * `onStdinEnd` selects whether active requests are drained (the default) or
+ * interrupted when stdin ends. In every case the effect waits for the
+ * finalizers of interrupted handlers before it completes.
+ *
+ * stdout is reserved for protocol messages, so `Logger.LogToStderr` is set for
+ * the session.
+ *
+ * **Gotchas**
+ *
+ * With the default `"drain"`, a request that never completes keeps the session
+ * open after the client closes stdin. Interrupting the effect discards responses
+ * that have not been written yet.
+ *
+ * Layers provided to this effect need `Logger.LogToStderr` set separately.
+ *
+ * **Example** (Exiting when the client closes stdin)
+ *
+ * ```ts
+ * import { NodeRuntime, NodeStdio } from "@effect/platform-node"
+ * import { Effect, Schema } from "effect"
+ * import { Rpc, RpcGroup, RpcSerialization, RpcServer } from "effect/rpc"
+ *
+ * const Group = RpcGroup.make(Rpc.make("Ping", { success: Schema.String }))
+ *
+ * const Handlers = Group.toLayer({
+ *   Ping: () => Effect.succeed("pong")
+ * })
+ *
+ * const program = RpcServer.runStdio(Group).pipe(
+ *   Effect.provide([Handlers, RpcSerialization.layerNdjson, NodeStdio.layer])
+ * )
+ *
+ * NodeRuntime.runMain(program)
+ * ```
+ *
+ * @see {@link layerProtocolStdio} for the `Protocol` layer
+ * @see {@link make} for running over an existing `Protocol`
+ *
+ * @stability unstable
+ * @category running
+ * @since 4.2.2
+ */
+export const runStdio = <Rpcs extends Rpc.Any>(
+  group: RpcGroup.RpcGroup<Rpcs>,
+  options?: {
+    readonly disableTracing?: boolean | undefined
+    readonly spanPrefix?: string | undefined
+    readonly spanAttributes?: Record<string, unknown> | undefined
+    readonly concurrency?: number | "unbounded" | undefined
+    readonly disableFatalDefects?: boolean | undefined
+    readonly onInvalidRequest?: ((invalid: InvalidRequest) => Effect.Effect<void>) | undefined
+    readonly onStdinEnd?: "drain" | "interrupt" | undefined
+  }
+): Effect.Effect<
+  void,
+  PlatformError,
+  | RpcSerialization.RpcSerialization
+  | Stdio
+  | Rpc.ToHandler<Rpcs>
+  | Rpc.Middleware<Rpcs>
+  | Rpc.ServicesServer<Rpcs>
 > =>
-  Layer.effect(
-    Protocol,
-    Effect.gen(function*() {
-      const { protocol, stdout } = yield* makeProtocolWithStdout(options)
-      yield* forkStdioLayerSession(stdout)
-      return protocol
-    })
+  makeProtocolWithStdout(options).pipe(
+    // Racing interrupts both sides together, so a stalled stdout cannot hold up handler cleanup.
+    Effect.flatMap(({ protocol, stdout }) =>
+      Effect.raceFirst(stdout, Effect.provideService(make(group, options), Protocol, protocol))
+    ),
+    Effect.scoped,
+    Effect.provideService(LogToStderr, true)
   )
 
 /**

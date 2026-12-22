@@ -100,7 +100,8 @@ write to `stderr` in the server and its registrations. Two cases need care:
 
 To embed a stdio server in a larger program, use `McpServer.runStdio` with the same options. It
 completes when the session ends, fails if writing to `stdout` fails, and handles logs like
-`layerStdio`.
+`layerStdio`. `Layer.launch` only exits at the end of a session when `layerStdio` is not merged with
+other layers.
 
 For stateful HTTP revisions (the 2024 and 2025 adapters), `layerHttp` limits sessions in memory
 with `maxSessions` (default `10_000`; `"unbounded"` disables eviction). At capacity, `initialize` evicts

@@ -21,7 +21,6 @@ import type { LazyArg } from "./Function.ts"
 import { constant, constTrue, constUndefined, dual, identity } from "./Function.ts"
 import * as core from "./internal/core.ts"
 import * as internalEffect from "./internal/effect.ts"
-import { CurrentLaunch } from "./internal/references.ts"
 import { getStackTraceLimit, setStackTraceLimit } from "./internal/stackTraceLimit.ts"
 import * as internalTracer from "./internal/tracer.ts"
 import { type Pipeable, pipeArguments } from "./Pipeable.ts"
@@ -2278,19 +2277,7 @@ export const fresh = <A, E, R>(self: Layer<A, E, R>): Layer<A, E, R> =>
  * @since 2.0.0
  */
 export const launch = <RIn, E, ROut>(self: Layer<ROut, E, RIn>): Effect<never, E, RIn> =>
-  core.withFiber((fiber) => {
-    const memoMap = CurrentMemoMap.forkOrCreate(fiber.context)
-    return internalEffect.scoped(
-      internalEffect.andThen(
-        internalEffect.provideService(
-          internalEffect.flatMap(internalEffect.scope, (scope) => buildWithMemoMap(self, memoMap, scope)),
-          CurrentLaunch,
-          { fiber, memoMap }
-        ),
-        internalEffect.never
-      )
-    )
-  })
+  internalEffect.scoped(internalEffect.andThen(build(self), internalEffect.never))
 
 /**
  * A utility type for creating partial mocks of services in testing.

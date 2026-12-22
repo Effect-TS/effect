@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Fix `RpcServer.layerProtocolStdio` hanging on interruption while stdout is stalled, and `Layer.launch` not exiting when stdin ends if a stdio RPC or MCP server is merged with other layers.
+Add `RpcServer.runStdio`, which completes when a stdio session ends and fails when stdout fails, and fix `RpcServer.layerProtocolStdio` hanging on interruption while stdout is stalled.

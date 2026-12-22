@@ -82,7 +82,6 @@ describe("McpServer", () => {
       expect(McpServer.run).type.toBeCallableWith(serverOptions)
       expect(McpServer.layer).type.toBeCallableWith(serverOptions)
       expect(McpServer.layerStdio).type.toBeCallableWith(serverOptions)
-      expect(McpServer.runStdio).type.toBeCallableWith(serverOptions)
       expect(McpServer.layerHttp).type.toBeCallableWith({
         ...serverOptions,
         path: "/mcp",

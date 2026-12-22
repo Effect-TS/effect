@@ -115,9 +115,8 @@ export const pullIntoWritable = <A, IE, E>(options: {
     const completion = Deferred.makeUnsafe<void>()
     const failure = Deferred.makeUnsafe<never, E>()
     const onError = (error: unknown) => Deferred.doneUnsafe(failure, Effect.failSync(() => options.onError(error)))
-    const flushed = Deferred.makeUnsafe<void>()
+    let flushed: Deferred.Deferred<void> | undefined
     let pendingWrites = 0
-    let upstreamDone = false
     let errorEmitted = false
     const onStreamError = (error: unknown) => {
       errorEmitted = true
@@ -150,7 +149,7 @@ export const pullIntoWritable = <A, IE, E>(options: {
               pendingWrites++
               const success = options.writable.write(chunk[i++], options.encoding as any, (error) => {
                 if (!error) {
-                  if (--pendingWrites === 0 && upstreamDone) Deferred.doneUnsafe(flushed, Effect.void)
+                  if (--pendingWrites === 0 && flushed) Deferred.doneUnsafe(flushed, Effect.void)
                   return
                 }
                 if (options.writable.closed) {
@@ -192,14 +191,9 @@ export const pullIntoWritable = <A, IE, E>(options: {
           return Effect.andThen(Deferred.await(completion), Cause.done(_))
         }) :
         Pull.catchDone((_) => {
-          upstreamDone = true
-          // A `write` replaced on the instance, as when tests capture stdout, may never call back, so only wait
-          // for it while the writable has buffered data or an error to report.
-          const waits = pendingWrites > 0 && (!Object.hasOwn(options.writable, "write") ||
-            options.writable.writableLength > 0 || options.writable.errored)
-          return waits
-            ? Effect.andThen(Deferred.await(flushed), Cause.done(_))
-            : Cause.done(_)
+          if (pendingWrites === 0) return Cause.done(_)
+          flushed = Deferred.makeUnsafe<void>()
+          return Effect.andThen(Deferred.await(flushed), Cause.done(_))
         }),
       Effect.raceFirst(Deferred.await(failure)),
       Effect.ensuring(Effect.sync(() => {

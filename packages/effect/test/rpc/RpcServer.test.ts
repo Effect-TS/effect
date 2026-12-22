@@ -666,18 +666,16 @@ describe("RpcServer", () => {
       assert.strictEqual(exitCode(yield* Fiber.await(server)), 0)
     }))
 
-  it.effect.each([
-    Effect.die("stdout defect"),
-    Effect.fail(PlatformError.systemError({ _tag: "WriteZero", module: "Stdio", method: "stdout" }))
-  ])("should shut down unsuccessfully when STDIO writing fails with %s", (failure) =>
+  it.effect("should shut down unsuccessfully when STDIO writing fails", () =>
     Effect.gen(function*() {
+      const error = PlatformError.systemError({ _tag: "WriteZero", module: "Stdio", method: "stdout" })
       const server = yield* Layer.launch(
         RpcServer.layer(RpcGroup.make()).pipe(
           Layer.provide(RpcServer.layerProtocolStdio()),
           Layer.provide(RpcSerialization.layerNdjson),
           Layer.provide(Stdio.layerTest({
             stdin: Stream.make(new TextEncoder().encode(`{"_tag":"Ping"}\n`)),
-            stdout: () => Sink.forEach(() => failure)
+            stdout: () => Sink.forEach(() => Effect.fail(error))
           }))
         )
       ).pipe(Effect.forkScoped)
@@ -757,76 +755,46 @@ describe("RpcServer", () => {
       yield* Fiber.interrupt(server)
     }))
 
-  it.effect("should exit when stdin ends in a merged layer", () =>
-    Effect.gen(function*() {
-      const server = yield* Layer.launch(
-        Layer.mergeAll(
-          RpcServer.layer(RpcGroup.make()).pipe(
-            Layer.provide(RpcServer.layerProtocolStdio()),
-            Layer.provide(RpcSerialization.layerNdjson),
-            Layer.provide(Stdio.layerTest({ stdin: Stream.empty }))
-          ),
-          Layer.empty
-        )
-      ).pipe(Effect.forkScoped)
-      const exited = yield* Fiber.await(server).pipe(
-        Effect.timeoutOption("1 second"),
-        Effect.forkChild
-      )
-      yield* TestClock.adjust("1 second")
-      const exit = yield* Fiber.join(exited)
-      assert(Option.isSome(exit))
-      assert.strictEqual(exitCode(exit.value), 0)
-    }))
+  describe("runStdio", () => {
+    const group = RpcGroup.make(Rpc.make("ping", { payload: Schema.Struct({}), success: Schema.String }))
+    const request = new TextEncoder().encode(
+      JSON.stringify({ _tag: "Request", id: 1, tag: "ping", payload: {}, headers: [] }) + "\n"
+    )
 
-  it.effect("should keep a launched application running when a separately provided STDIO session ends", () =>
-    Effect.gen(function*() {
-      const endStdin = yield* Deferred.make<void>()
-      const sessionReady = yield* Deferred.make<void>()
-      const session = Deferred.succeed(sessionReady, undefined).pipe(
-        Effect.andThen(Effect.never),
-        Effect.provide(Layer.mergeAll(
-          RpcServer.layer(RpcGroup.make()).pipe(
-            Layer.provide(RpcServer.layerProtocolStdio()),
-            Layer.provide(RpcSerialization.layerNdjson),
-            Layer.provide(Stdio.layerTest({ stdin: Stream.fromEffectDrain(Deferred.await(endStdin)) }))
-          ),
-          Layer.empty
-        ))
-      )
-      const application = yield* Layer.launch(Layer.effectDiscard(Effect.forkScoped(session))).pipe(Effect.forkScoped)
-      yield* Deferred.await(sessionReady)
-      yield* Deferred.succeed(endStdin, undefined)
-      yield* TestClock.adjust("1 second")
-      assert.isUndefined(application.pollUnsafe())
-    }))
-
-  it.effect("should keep a launched application running when a STDIO protocol made by a background task ends", () =>
-    Effect.gen(function*() {
-      const startSession = yield* Deferred.make<void>()
-      const endStdin = yield* Deferred.make<void>()
-      const sessionReady = yield* Deferred.make<void>()
-      const session = Effect.gen(function*() {
-        yield* Deferred.await(startSession)
-        // The fiber that makes the protocol completes before the session ends.
-        const protocol = yield* Effect.forkChild(RpcServer.makeProtocolStdio()).pipe(Effect.flatMap(Fiber.join))
-        yield* Deferred.succeed(sessionReady, undefined)
-        return yield* RpcServer.make(RpcGroup.make()).pipe(Effect.provideService(RpcServer.Protocol, protocol))
-      })
-      const application = yield* Layer.launch(
-        Layer.effectDiscard(Effect.forkScoped(session)).pipe(
-          Layer.provide(RpcSerialization.layerNdjson),
-          Layer.provide(Stdio.layerTest({ stdin: Stream.fromEffectDrain(Deferred.await(endStdin)) }))
+    it.effect("should succeed after writing the response when stdin ends and layers are merged", () =>
+      Effect.gen(function*() {
+        const output: Array<string | Uint8Array> = []
+        yield* RpcServer.runStdio(group).pipe(
+          Effect.provide(Layer.mergeAll(
+            group.toLayerHandler("ping", () => Effect.succeed("pong")),
+            RpcSerialization.layerNdjson,
+            Stdio.layerTest({
+              stdin: Stream.make(request),
+              stdout: () => Sink.forEach((chunk) => Effect.sync(() => output.push(chunk)))
+            })
+          ))
         )
-      ).pipe(Effect.forkScoped)
-      // Let the launch finish building before the session starts.
-      yield* TestClock.adjust("1 second")
-      yield* Deferred.succeed(startSession, undefined)
-      yield* Deferred.await(sessionReady)
-      yield* Deferred.succeed(endStdin, undefined)
-      yield* TestClock.adjust("1 second")
-      assert.isUndefined(application.pollUnsafe())
-    }))
+        assert.strictEqual(output.length, 1)
+        assert.include(String(output[0]), "pong")
+      }))
+
+    it.effect("should fail with the original error when writing to stdout fails", () =>
+      Effect.gen(function*() {
+        const stdoutError = PlatformError.systemError({ _tag: "Unknown", module: "Stdio", method: "stdout" })
+        const error = yield* RpcServer.runStdio(group).pipe(
+          Effect.provide(Layer.mergeAll(
+            group.toLayerHandler("ping", () => Effect.succeed("pong")),
+            RpcSerialization.layerNdjson,
+            Stdio.layerTest({
+              stdin: Stream.make(request).pipe(Stream.concat(Stream.never)),
+              stdout: () => Sink.fail(stdoutError)
+            })
+          )),
+          Effect.flip
+        )
+        assert.strictEqual(error, stdoutError)
+      }))
+  })
 
   it.effect("should deliver every STDIO response when another waiting server is interrupted", () =>
     Effect.gen(function*() {

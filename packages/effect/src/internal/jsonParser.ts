@@ -47,8 +47,8 @@ const set = (object: Record<string, unknown>, key: string, value: unknown): void
   } else object[key] = value
 }
 
-// JSONC only uses the strict mode to locate errors after JSON.parse fails.
-export const parse = (text: string, format: Format): unknown => {
+// JSONC only uses this parser after JSON.parse fails, to locate the error or to accept trailing commas.
+export const parse = (text: string, format: Format, allowTrailingComma: boolean): unknown => {
   const json5 = format === "JSON5"
   const space = json5 ? json5Space : jsoncSpace
   // JSON strings forbid raw characters below U+0020; JSON5 strings only forbid line breaks.
@@ -265,7 +265,7 @@ export const parse = (text: string, format: Format): unknown => {
     if (code !== 0x2c) fail(i)
     i++
     skip()
-    if (!json5 && text.charCodeAt(i) === close) fail(i)
+    if (!allowTrailingComma && text.charCodeAt(i) === close) fail(i)
   }
 
   skip()
