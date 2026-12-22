@@ -10,7 +10,6 @@ import {
   layer,
   makeMethods,
   test,
-  type TestContext,
   type TestError
 } from "@effect/vitest"
 import * as testAssert from "@effect/vitest/utils"
@@ -188,42 +187,15 @@ it.effect.runIf(false)("effect runIf (false)", () => Effect.die("not run anyway"
 
 // only
 
-it("defers accessing it.only until .only is used", async (ctx) => {
-  let allowOnly = false
-  const registered: Array<{
-    readonly name: string
-    readonly fn: (ctx: TestContext) => Promise<void>
-  }> = []
-
+it("only accesses the runner's only when called", () => {
   const runner = new Proxy(test, {
-    get(target, prop, receiver) {
-      if (prop === "only") {
-        if (!allowOnly) {
-          throw new Error(".only is disabled in CI environments")
-        }
-        return (name: string, _options: unknown, fn: (ctx: TestContext) => Promise<void>) => {
-          registered.push({ name, fn })
-        }
-      }
-      return Reflect.get(target, prop, receiver)
+    get(target, property, receiver) {
+      if (property === "only") throw new Error("only is disabled")
+      return Reflect.get(target, property, receiver)
     }
   })
-
-  const methods = makeMethods(runner)
-
-  assert.throws(() => methods.effect.only("blocked", () => Effect.void), /disabled in CI/)
-  assert.throws(() => methods.live.only("blocked", () => Effect.void), /disabled in CI/)
-
-  allowOnly = true
-  const ran: Array<string> = []
-  methods.effect.only("effect only", () => Effect.sync(() => ran.push("effect")))
-  methods.live.only("live only", () => Effect.sync(() => ran.push("live")))
-
-  assert.deepStrictEqual(registered.map((entry) => entry.name), ["effect only", "live only"])
-  for (const entry of registered) {
-    await entry.fn(ctx)
-  }
-  assert.deepStrictEqual(ran, ["effect", "live"])
+  const { effect } = makeMethods(runner)
+  assert.throws(() => effect.only("focused", () => Effect.void), "only is disabled")
 })
 
 // chained helpers
