@@ -7,6 +7,7 @@ import * as Logger from "effect/Logger"
 import * as References from "effect/References"
 import * as TestClock from "effect/testing/TestClock"
 import * as TestConsole from "effect/testing/TestConsole"
+import * as Tracer from "effect/Tracer"
 
 describe("Logger", () => {
   it.effect("should output logs", () =>
@@ -130,6 +131,25 @@ describe("Logger", () => {
       assert.strictEqual(json.length, 1)
       assert.deepStrictEqual(json[0].message, { name: "Error", message: "boom" })
       assert.strictEqual(json[0].level, "ERROR")
+    }))
+
+  it.effect("formatStructured includes the IDs of the nearest propagating span", () =>
+    Effect.gen(function*() {
+      const logs: Array<object> = []
+      const logger = Logger.formatStructured.pipe(Logger.map((output) => void logs.push(output)))
+      const parent = Tracer.externalSpan({ traceId: "8448eb211c80319c", spanId: "b7ad6b7169203331" })
+
+      yield* Effect.gen(function*() {
+        yield* Effect.log("active").pipe(Effect.withParentSpan(parent))
+        yield* Effect.log("disabled").pipe(Effect.withSpan("child", { parent }), Effect.withTracerEnabled(false))
+        yield* Effect.log("none")
+      }).pipe(Effect.provide(Logger.layer([logger])))
+
+      const ids = { traceId: "00000000000000008448eb211c80319c", spanId: "b7ad6b7169203331" }
+      assert.strictEqual(logs.length, 3)
+      assert.include(logs[0], ids)
+      assert.include(logs[1], ids)
+      assert.doesNotHaveAnyKeys(logs[2], ["traceId", "spanId"])
     }))
 
   it.effect("annotateLogsScoped applies annotations only while scoped", () =>

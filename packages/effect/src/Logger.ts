@@ -606,6 +606,11 @@ export const formatLogFmt = effect.loggerMake(format(JSON.stringify, 0))
  * `annotations: { key: "value" }`, `spans: { label: 0 }`, and
  * `fiberId: "#1"`.
  *
+ * When a propagating tracing span is in scope, the entry also contains its
+ * `traceId` and `spanId`, which correspond to the OpenTelemetry log record
+ * fields. Trace IDs are left-padded with zeros to 32 characters to match
+ * exported traces. Both fields are absent when there is no such span.
+ *
  * **Example** (Formatting logs as structured objects)
  *
  * ```ts import.meta.vitest
@@ -638,6 +643,8 @@ export const formatStructured: Logger<unknown, {
   readonly cause: string | undefined
   readonly annotations: Record<string, unknown>
   readonly spans: Record<string, number>
+  readonly traceId?: string
+  readonly spanId?: string
 }> = effect.loggerMake(({ cause, date, fiber, logLevel, message }) => {
   const annotationsObj: Record<string, unknown> = {}
   const spansObj: Record<string, number> = {}
@@ -654,6 +661,7 @@ export const formatStructured: Logger<unknown, {
   }
 
   const messageArr = Array.ensure(message)
+  const span = effect.filterDisablePropagation(fiber.cache.span)
   return {
     message: messageArr.length === 1
       ? effect.structuredMessage(messageArr[0])
@@ -663,7 +671,11 @@ export const formatStructured: Logger<unknown, {
     cause: cause.reasons.length > 0 ? effect.causePretty(cause) : undefined,
     annotations: annotationsObj,
     spans: spansObj,
-    fiberId: formatFiberId(fiber.id)
+    fiberId: formatFiberId(fiber.id),
+    ...(span._tag === "Some" && {
+      traceId: span.value.traceId.padStart(32, "0"),
+      spanId: span.value.spanId
+    })
   }
 })
 
@@ -676,6 +688,9 @@ export const formatStructured: Logger<unknown, {
  * For example, a JSON entry can render as `{"message":["hello"],"level":"INFO",
  * "timestamp":"2025-01-03T14:28:57.508Z","annotations":{"key":"value"},
  * "spans":{"label":0},"fiberId":"#1"}`.
+ *
+ * When a propagating tracing span is in scope, the entry also contains its
+ * `traceId` and `spanId`.
  *
  * **Example** (Formatting logs as JSON)
  *
