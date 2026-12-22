@@ -122,6 +122,8 @@ const completer = (dataName: string): string =>
     $lookup = [hashtable]::new([System.StringComparer]::Ordinal)
     foreach ($flag in $context.flags) {
       foreach ($form in $flag.forms) { $lookup[$form] = $flag }
+      # As in the CLI parser, a one-character name also works as a short flag.
+      if ($flag.name.Length -eq 1) { $lookup['-' + $flag.name] = $flag }
     }
     $lookup
   }

@@ -1159,8 +1159,12 @@ describe("Short flag clusters", () => {
     const descriptor = fromCommand(Command.make("app", {
       all: Flag.Boolean("all").pipe(Flag.withAlias("a")),
       build: Flag.Boolean("build").pipe(Flag.withAlias("b")),
-      check: Flag.Boolean("check").pipe(Flag.withAlias("c"))
+      check: Flag.Boolean("check").pipe(Flag.withAlias("c")),
+      d: Flag.Boolean("d"),
+      env: Flag.Literals("env", ["dev", "prod"]).pipe(Flag.withAlias("e"))
     }))
+
+    assert.deepStrictEqual(replayPowerShell(descriptor, "app -de "), ["dev", "prod"])
 
     const completions = replayPowerShell(descriptor, "app -xa -bc -")
     assert.include(completions, "--all")
