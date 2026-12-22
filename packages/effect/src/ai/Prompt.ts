@@ -1598,7 +1598,9 @@ export const userMessage = (params: MessageConstructorParams<UserMessage>): User
  * @category models
  * @since 4.0.0
  */
-export interface AssistantMessage extends BaseMessage<"assistant", AssistantMessageOptions> {
+export interface AssistantMessage
+  extends BaseMessage<"assistant", AssistantMessageOptions & AssistantMessageResponseOptions>
+{
   /**
    * Array of content parts that make up the assistant's response.
    */
@@ -1627,7 +1629,9 @@ export type AssistantMessagePart =
  * @category models
  * @since 4.0.0
  */
-export interface AssistantMessageEncoded extends BaseMessageEncoded<"assistant", AssistantMessageOptions> {
+export interface AssistantMessageEncoded
+  extends BaseMessageEncoded<"assistant", AssistantMessageOptions & AssistantMessageResponseOptions>
+{
   readonly content: string | ReadonlyArray<AssistantMessagePartEncoded>
 }
 
@@ -1675,19 +1679,29 @@ export const AssistantMessagePart: Schema.Union<
  * Represents provider-specific options that can be associated with a
  * `AssistantMessage` through module augmentation.
  *
+ * @stability unstable
+ * @category options
+ * @since 4.0.0
+ */
+export interface AssistantMessageOptions extends ProviderOptions {}
+
+/**
+ * Options that `fromResponseParts` sets on an `AssistantMessage` to describe the
+ * model response it was created from.
+ *
  * **Details**
  *
- * The `"effect/ai"` key is not provider-specific. It holds the details of the
- * model response the message was created from.
+ * The built-in providers do not send these options to the model.
  *
  * @stability unstable
  * @category options
  * @since 4.0.0
  */
-export interface AssistantMessageOptions extends ProviderOptions {
+// Kept out of `AssistantMessageOptions`, where an optional key conflicts with the
+// JSON index signature unless `exactOptionalPropertyTypes` is enabled.
+export type AssistantMessageResponseOptions = {
   /**
-   * Details of the model response this message was created from, as set by
-   * `fromResponseParts`. The built-in providers do not send them to the model.
+   * Details of the model response this message was created from.
    */
   readonly "effect/ai"?: {
     /**
@@ -2298,7 +2312,7 @@ export const fromResponseParts = (parts: ReadonlyArray<Response.AnyPart>): Promp
   const assistantParts: Array<AssistantMessagePart | undefined> = []
   const toolParts: Array<ToolMessagePart> = []
   const priorToolParts: Array<ToolMessagePart> = []
-  const responseInfo: Types.Mutable<NonNullable<AssistantMessageOptions["effect/ai"]>> = {}
+  const responseInfo: Types.Mutable<NonNullable<AssistantMessageResponseOptions["effect/ai"]>> = {}
   const toolCallIds = new Set<string>()
   for (const part of parts) {
     if (part.type === "tool-call") {
