@@ -431,13 +431,18 @@ export const QueryService = <Self>() =>
   name: Name,
   options:
     & Target<ApiId, Groups, G, E, ClientId>
+    & Query.HostRefetchOptions
     & {
       readonly args?: Args | undefined
       readonly request?:
         | ((args: QueryArgs<Endpoint<Groups, G, E>, Args>["Type"]) => Request<Endpoint<Groups, G, E>>)
         | undefined
       readonly clientError?: CE | undefined
-      readonly staleTime: Duration.Input
+      readonly staleTime: Query.StaleTime<
+        QueryArgs<Endpoint<Groups, G, E>, Args>["Type"],
+        Success<Endpoint<Groups, G, E>>,
+        Error<Endpoint<Groups, G, E>> | CE["Type"]
+      >
       readonly idleTimeToLive?: Duration.Input | undefined
       readonly refetchInterval?:
         | Query.RefetchInterval<
