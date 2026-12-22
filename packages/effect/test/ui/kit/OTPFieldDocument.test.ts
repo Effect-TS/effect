@@ -2,7 +2,7 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Redacted, Schema } from "effect"
 import { MessageLog, UiSchema } from "effect/ui"
-import { BrowserHost, Html } from "effect/ui/html"
+import { BrowserHost, Html, HtmlServer } from "effect/ui/html"
 import { HtmlLocator } from "effect/ui/html/testing"
 import { DirectionProvider, Field, OTPField } from "effect/ui/kit"
 import { container, tick } from "./utils/document.ts"
@@ -402,6 +402,16 @@ describe("OTPField in a document", { concurrent: false }, () => {
       )
       assert.deepStrictEqual(names(), expected)
     }).pipe(Effect.scoped))
+
+  it.effect("server-rendered slots are named by their position until the field finds its label", () =>
+    Effect.gen(function*() {
+      const app = yield* container
+      app.innerHTML = (yield* HtmlServer.renderToHtml(Labelled, {})).html
+      assert.deepStrictEqual(
+        HtmlLocator.queryAllByRole(app, "textbox").map((slot) => HtmlLocator.nameOf(app, slot)),
+        ["Verification code", "Second digit", "3 of 5", "Fourth digit", "5 of 5"]
+      )
+    }))
 
   it.effect("message log Wire entries redact the code and use non-secret settled subscription deps", () =>
     Effect.gen(function*() {

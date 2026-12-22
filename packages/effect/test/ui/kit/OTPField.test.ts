@@ -689,42 +689,4 @@ describe("OTPField", () => {
       )
       assert.notInclude(withoutInputValues, secret)
     }))
-
-  it.effect("server-rendered fields with id name slots 2..N by position while leaving slot 1 for external label for", () =>
-    Effect.gen(function*() {
-      const Page = Html.component({
-        name: "ExternalLabelOtpPage",
-        model: Schema.Struct({}),
-        message: Schema.Never
-      }).make({
-        init: () => ({}),
-        update: ($) => $.model,
-        view: (h) =>
-          h.div.children(
-            h.label.attr("for", "otp-demo").children("Verification code"),
-            OTPField(h, {
-              key: "otp",
-              props: { value: Redacted.make("12"), length: 4, id: "otp-demo", name: "code" },
-              view: (otpField) =>
-                otpField.root(h.div.class("otp")).children(
-                  Array.from(
-                    { length: otpField.length },
-                    (_, index) => otpField.input({ element: h.input, index })
-                  )
-                )
-            })
-          )
-      })
-      const { html } = yield* HtmlServer.renderToHtml(Page, {})
-      const first = html.match(/<input\b[^>]*\bid="otp-demo"[^>]*>/)?.[0] ?? ""
-      assert.isNotEmpty(first)
-      assert.notInclude(first, "aria-labelledby=")
-      for (const index of [1, 2, 3]) {
-        const slotTag = html.match(new RegExp(`<input\\b[^>]*\\bid="otp-demo-${index + 1}"[^>]*>`))?.[0] ?? ""
-        assert.isNotEmpty(slotTag)
-        const labelledBy = slotTag.match(/aria-labelledby="([^"]+)"/)?.[1]
-        assert.isDefined(labelledBy)
-        assert.include(html, `<span id="${labelledBy}" hidden>${index + 1} of 4</span>`)
-      }
-    }))
 })

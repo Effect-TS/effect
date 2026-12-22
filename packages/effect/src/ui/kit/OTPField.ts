@@ -112,7 +112,9 @@
  * group's label, or at a root named by `aria-label`, which gets an `id` if
  * it has none, and at the slot's hidden position. The position is in English.
  * For another language, give every slot an `aria-label` of its own, such as
- * "Chiffre 2 sur 6". A field with no name leaves the slots unnamed.
+ * "Chiffre 2 sur 6". While the group has no name, as in server-rendered HTML
+ * whose `<label>` the field hasn't found yet, the first slot is left to its
+ * `<label>` and the others are named by their position alone.
  *
  * In a `Field`, the root takes `field.group`, each slot's element takes
  * `field.member`, and the props take `disabled: field.disabled`. Apply the
@@ -1070,20 +1072,8 @@ export const OTPField = Html.component({
           .attrs({ id: position(index), hidden: "" })
           .children(index + 1 + " of " + length)
     )
-    // Set once the root is built, to the ids that name the group.
-    let inherited: string | undefined
-    let rootBuilt = false
-    // A field with no name leaves slot 0 alone so `<label for={id}>` keeps
-    // naming it until mount finds it; when `id` is set, slots 2..N fall back
-    // to their hidden position span so SSR / prerendered inputs are never unlabelled.
-    const slotLabel = (index: number) =>
-      !rootBuilt
-        ? undefined
-        : inherited !== undefined
-        ? inherited + " " + position(index)
-        : index > 0 && props.id !== undefined
-        ? position(index)
-        : undefined
+    // Set once the root is built, since only then is the group's name known.
+    let slotLabel = (_index: number): string | undefined => undefined
     const state = <B extends Attributed<B>>(builder: B): B =>
       builder
         .attrs({
@@ -1241,8 +1231,16 @@ export const OTPField = Html.component({
             const root = id === undefined || built.attrs.id === id
               ? built
               : { ...built, attrs: { ...built.attrs, id } }
-            inherited = own ?? id ?? label
-            rootBuilt = true
+            const group = own ?? id ?? label
+            // With no group name, as on the server, where the field can't find
+            // its `<label>`, a slot has only its position. The first is left
+            // alone, so the `<label>` keeps naming it.
+            slotLabel = (index) =>
+              group !== undefined
+                ? group + " " + position(index)
+                : index > 0
+                ? position(index)
+                : undefined
             return named(
               checked(root, slotLabel, slots, new Set()) as typeof root,
               label
