@@ -214,27 +214,39 @@ interface TokenCursor {
   readonly take: () => Token | undefined
   /** Get all remaining tokens (does not consume) */
   readonly rest: () => ReadonlyArray<Token>
-  /** Get all consumed tokens, with clusters split */
-  readonly taken: () => ReadonlyArray<Token>
 }
 
 /**
  * Creates a cursor that splits a short option cluster when it is reached,
- * provided every flag in it resolves in `registries`.
+ * provided every flag in it resolves in `registries`. Consumed tokens are
+ * appended to `taken` when it is given.
  */
-const makeCursor = (tokens: ReadonlyArray<Token>, registries: ReadonlyArray<FlagRegistry> = []): TokenCursor => {
+const makeCursor = (
+  tokens: ReadonlyArray<Token>,
+  registries: ReadonlyArray<FlagRegistry> = [],
+  taken?: Array<Token>
+): TokenCursor => {
   let i = 0
+  // Flags of the current cluster that have not been consumed yet
+  let pending: Array<Token> = []
+  const next = (): Token | undefined => {
+    if (pending.length === 0) {
+      if (i >= tokens.length) return undefined
+      const token = tokens[i++]
+      const flags = splitCluster(token)
+      if (!flags?.every((flag) => resolveFromRegistries(flag, registries) !== undefined)) return token
+      pending = flags
+    }
+    return pending.shift()
+  }
   return {
-    peek: () => tokens[i],
+    peek: () => pending[0] ?? tokens[i],
     take: () => {
-      const flags = i < tokens.length ? splitCluster(tokens[i]) : undefined
-      if (flags?.every((flag) => resolveFromRegistries(flag, registries) !== undefined)) {
-        tokens = [...tokens.slice(0, i), ...flags, ...tokens.slice(i + 1)]
-      }
-      return tokens[i++]
+      const token = next()
+      if (token !== undefined) taken?.push(token)
+      return token
     },
-    rest: () => tokens.slice(i),
-    taken: () => tokens.slice(0, i)
+    rest: () => [...pending, ...tokens.slice(i)]
   }
 }
 
@@ -689,19 +701,19 @@ export const consumeGlobalFlags = (
 } => {
   const flagMap = createEmptyFlagMap(registry.params)
   const splitTokens: Array<Token> = []
+  const remainder: Array<Token> = []
   const errors: Array<CliError.InvalidValue> = []
 
   const consumeLevel = (
     tokens: ReadonlyArray<Token>,
     command: Command.Any,
     ignoredRegistries: ReadonlyArray<FlagRegistry>
-  ): ReadonlyArray<Token> => {
+  ): void => {
     const localRegistry = createFlagRegistry(extractFlagParams(command))
     const inheritedRegistry = createFlagRegistry(extractContextFlagParams(command))
     const subIndex = buildSubcommandIndex(command.subcommands)
     const registries = [...ignoredRegistries, inheritedRegistry, localRegistry, registry]
-    const cursor = makeCursor(tokens, registries)
-    const remainder: Array<Token> = []
+    const cursor = makeCursor(tokens, registries, splitTokens)
     let awaitingFirstValue = true
 
     for (let token = cursor.take(); token; token = cursor.take()) {
@@ -721,10 +733,12 @@ export const consumeGlobalFlags = (
         const local = resolveFlag(token, localRegistry)
         const global = resolveFlag(token, registry)
         if (local !== undefined) {
-          if (
-            global === undefined || !awaitingFirstValue ||
-            !localFlagWouldPrecedeSubcommand(token, cursor.rest(), local, subIndex, registries)
-          ) {
+          if (global !== undefined && awaitingFirstValue) {
+            // Without a subcommand ahead, the first value is an argument, so
+            // later flags at this level need no lookahead.
+            awaitingFirstValue = localFlagWouldPrecedeSubcommand(token, cursor.rest(), local, subIndex, registries)
+          }
+          if (global === undefined || !awaitingFirstValue) {
             preserveFlag(remainder, cursor, token, local)
             continue
           }
@@ -749,22 +763,18 @@ export const consumeGlobalFlags = (
       if (token._tag === "Value" && awaitingFirstValue) {
         const sub = subIndex.get(token.value)
         if (sub !== undefined) {
-          splitTokens.push(...cursor.taken())
           remainder.push(token)
-          remainder.push(...consumeLevel(cursor.rest(), sub, [...ignoredRegistries, inheritedRegistry]))
-          return remainder
+          return consumeLevel(cursor.rest(), sub, [...ignoredRegistries, inheritedRegistry])
         }
         awaitingFirstValue = false
       }
 
       remainder.push(token)
     }
-
-    splitTokens.push(...cursor.taken())
-    return remainder
   }
 
-  return { flagMap, remainder: consumeLevel(tokens, command, []), tokens: splitTokens, errors }
+  consumeLevel(tokens, command, [])
+  return { flagMap, tokens: splitTokens, remainder, errors }
 }
 
 /* ========================================================================== */

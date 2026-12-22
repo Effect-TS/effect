@@ -1154,6 +1154,21 @@ const replayPowerShell = (descriptor: Completions.CommandDescriptor, line: strin
   }
 }
 
+describe("Short flag clusters", () => {
+  it.skipIf(!hasPwsh)("PowerShell replay only splits a cluster of known flags", () => {
+    const descriptor = fromCommand(Command.make("app", {
+      all: Flag.Boolean("all").pipe(Flag.withAlias("a")),
+      build: Flag.Boolean("build").pipe(Flag.withAlias("b")),
+      check: Flag.Boolean("check").pipe(Flag.withAlias("c"))
+    }))
+
+    const completions = replayPowerShell(descriptor, "app -xa -bc -")
+    assert.include(completions, "--all")
+    assert.notInclude(completions, "--build")
+    assert.notInclude(completions, "--check")
+  }, 20_000)
+})
+
 describe("Boolean flags with a custom or disabled negation", () => {
   it("advertise the configured negation name and never the default --no-<flag> form", () => {
     const descriptor = fromCommand(Command.make("app", {

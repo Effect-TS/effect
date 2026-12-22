@@ -97,8 +97,8 @@ const lexToken = (arg: string): Token => {
  *
  * @internal
  */
-export const splitCluster = (token: Token): ReadonlyArray<ShortOption> | undefined => {
-  if (token._tag !== "ShortOption") return undefined
+export const splitCluster = (token: Token): Array<ShortOption> | undefined => {
+  if (token._tag !== "ShortOption" || token.flag.length === 1) return undefined
   const flags = Array.from(token.flag)
   if (flags.length === 1) return undefined
   return flags.map((flag, i) => ({

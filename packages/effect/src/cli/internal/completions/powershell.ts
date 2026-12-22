@@ -223,12 +223,14 @@ const completer = (dataName: string): string =>
 
     if ($isOption) {
       $hasValue = $word.Contains('=')
-      if ($hasValue) {
-        $forms = @($word.Substring(0, $word.IndexOf('=')))
-      } elseif ($word.StartsWith('--')) {
-        $forms = @($word)
+      $name = $word
+      if ($hasValue) { $name = $word.Substring(0, $word.IndexOf('=')) }
+      if ($name.StartsWith('--')) {
+        $forms = @($name)
       } else {
-        $forms = @(foreach ($char in $word.Substring(1).ToCharArray()) { '-' + $char })
+        # As in the CLI parser, a cluster is only split when all its flags are known.
+        $forms = @(foreach ($char in $name.Substring(1).ToCharArray()) { '-' + $char })
+        if (@($forms | Where-Object { -not $lookup.ContainsKey($_) }).Count -gt 0) { $forms = @() }
       }
       foreach ($form in $forms) {
         $pending = $null
