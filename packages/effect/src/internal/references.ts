@@ -2,6 +2,7 @@ import * as Context from "../Context.ts"
 import type { ErrorReporter } from "../ErrorReporter.ts"
 import type { Fiber } from "../Fiber.ts"
 import { constTrue, constUndefined } from "../Function.ts"
+import type { MemoMap } from "../Layer.ts"
 import type { LogLevel, Severity } from "../LogLevel.ts"
 import type { ReadonlyRecord } from "../Record.ts"
 import type { StackFrame } from "../References.ts"
@@ -29,14 +30,14 @@ export const CurrentStackFrame: Context.Reference<StackFrame | undefined> = Cont
 )
 
 /**
- * The fiber running the nearest `Layer.launch`.
+ * The nearest `Layer.launch`. Code it runs inherits this, so compare `memoMap`
+ * with `Layer.CurrentMemoMap` to tell whether a layer is part of its build.
  *
  * @internal
  */
-export const CurrentLaunchFiber = Context.Reference<Fiber<unknown, unknown> | undefined>(
-  "effect/Layer/CurrentLaunchFiber",
-  { defaultValue: constUndefined }
-)
+export const CurrentLaunch = Context.Reference<
+  { readonly fiber: Fiber<unknown, unknown>; readonly memoMap: MemoMap } | undefined
+>("effect/Layer/CurrentLaunch", { defaultValue: constUndefined })
 
 /** @internal */
 export const TracerEnabled: Context.Reference<boolean> = Context.Reference<boolean>(TracerEnabledKey, {

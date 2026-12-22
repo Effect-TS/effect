@@ -21,13 +21,13 @@ import * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
 import * as Exit from "../Exit.ts"
 import * as Fiber from "../Fiber.ts"
-import { constant, constTrue, constVoid, identity } from "../Function.ts"
+import { constant, constTrue, constUndefined, constVoid, identity } from "../Function.ts"
 import * as Headers from "../http/Headers.ts"
 import * as HttpRouter from "../http/HttpRouter.ts"
 import * as HttpServerRequest from "../http/HttpServerRequest.ts"
 import * as HttpServerResponse from "../http/HttpServerResponse.ts"
 import { reportCauseUnsafe } from "../internal/effect.ts"
-import { CurrentLaunchFiber } from "../internal/references.ts"
+import { CurrentLaunch } from "../internal/references.ts"
 import * as Latch from "../Latch.ts"
 import * as Layer from "../Layer.ts"
 import * as Option from "../Option.ts"
@@ -1830,9 +1830,10 @@ export const toHttpEffectWebsocket: <Rpcs extends Rpc.Any>(
  * Interrupting the server does not wait for a stalled stdout. Responses that
  * have not been written yet can be discarded.
  *
- * Without an enclosing `Layer.launch`, a protocol created by a fiber that has
- * already completed has nothing to interrupt, so the application keeps running
- * after stdout ends.
+ * Only a `Layer.launch` that builds the protocol as part of its own layers is
+ * interrupted. When a fiber that has already completed created the protocol
+ * another way, such as with `Effect.provide`, nothing is interrupted and the
+ * application keeps running after stdout ends.
  *
  * @stability unstable
  * @category protocols
@@ -1850,12 +1851,17 @@ export const makeProtocolStdio = Effect.fnUntraced(function*(options?: {
 /**
  * Forks a stdio session in the current scope and interrupts `fiber` when it
  * ends, with exit code `0` on success and `1` on failure. If `fiber` completed
- * without being interrupted, the `Layer.launch` it built for is interrupted.
+ * without being interrupted, the `Layer.launch` whose layers it was building is
+ * interrupted. A layer built separately inside a launched application, as with
+ * `Effect.provide`, does not stop that application.
  *
  * @internal
  */
 export const forkStdioSession = <E, R>(session: Effect.Effect<void, E, R>, fiber: Fiber.Fiber<unknown, unknown>) => {
-  const launchFiber = fiber.getRef(CurrentLaunchFiber)
+  const launch = fiber.getRef(CurrentLaunch)
+  const launchFiber = launch?.memoMap === Context.getOrUndefined(fiber.context, Layer.CurrentMemoMap)
+    ? launch?.fiber
+    : undefined
   return session.pipe(
     Effect.onExit((exit) => {
       if (Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)) return Effect.void
@@ -1883,6 +1889,11 @@ export const forkStdioSession = <E, R>(session: Effect.Effect<void, E, R>, fiber
   )
 }
 
+// Opens when the server handling the current request shuts down.
+const ServerStopped = Context.Reference<Latch.Latch | undefined>("effect/rpc/RpcServer/ServerStopped", {
+  defaultValue: constUndefined
+})
+
 /**
  * Creates the stdio `Protocol` together with the effect that writes its
  * responses. `stdout` must be run once. It succeeds when the session ends and
@@ -1900,14 +1911,14 @@ export const makeProtocolWithStdout = Effect.fnUntraced(function*(options?: {
   const serialization = yield* RpcSerialization.RpcSerialization
   const { encodeDefectUnsafe } = defectCodecs(serialization.codecFor)
   const queue = yield* Queue.bounded<Uint8Array | string, Cause.Done>(8)
-  // Open while a server shuts down, which must not wait for room in the queue.
-  const stopped = Latch.makeUnsafe(false)
   const offer = (encoded: Uint8Array | string) =>
-    Effect.suspend(() =>
-      Queue.offerUnsafe(queue, encoded)
-        ? Effect.void
-        : Effect.raceFirst(Queue.offer(queue, encoded), stopped.await)
-    )
+    Effect.withFiber((fiber) => {
+      if (Queue.offerUnsafe(queue, encoded)) return Effect.void
+      // Server shutdown must not wait for room in the queue.
+      const stopped = fiber.getRef(ServerStopped)
+      const write = Queue.offer(queue, encoded)
+      return stopped ? Effect.raceFirst(write, stopped.await) : write
+    })
 
   const protocol = yield* Protocol.make(Effect.fnUntraced(function*(writeRequest) {
     const errors: Array<unknown> = []
@@ -1970,8 +1981,21 @@ export const makeProtocolWithStdout = Effect.fnUntraced(function*(options?: {
       ...protocol,
       run: (f) =>
         Effect.suspend(() => {
-          stopped.closeUnsafe()
-          return Effect.ensuring(protocol.run(f), stopped.open)
+          const stopped = Latch.makeUnsafe(false)
+          // Handler contexts are cached by request context, so reuse it.
+          let previous: Context.Context<never> | undefined
+          let current!: Context.Context<never>
+          const addStopped = (context: Context.Context<never>) => {
+            if (context !== previous) {
+              previous = context
+              current = Context.add(context, ServerStopped, stopped)
+            }
+            return current
+          }
+          return Effect.ensuring(
+            protocol.run((clientId, request) => Effect.updateContext(f(clientId, request), addStopped)),
+            stopped.open
+          )
         })
     }),
     stdout: Stream.fromQueue(queue).pipe(

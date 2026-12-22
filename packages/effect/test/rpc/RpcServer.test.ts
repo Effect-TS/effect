@@ -779,6 +779,71 @@ describe("RpcServer", () => {
       assert.strictEqual(exitCode(exit.value), 0)
     }))
 
+  it.effect("should keep a launched application running when a separately provided STDIO session ends", () =>
+    Effect.gen(function*() {
+      const endStdin = yield* Deferred.make<void>()
+      const sessionReady = yield* Deferred.make<void>()
+      const session = Deferred.succeed(sessionReady, undefined).pipe(
+        Effect.andThen(Effect.never),
+        Effect.provide(Layer.mergeAll(
+          RpcServer.layer(RpcGroup.make()).pipe(
+            Layer.provide(RpcServer.layerProtocolStdio()),
+            Layer.provide(RpcSerialization.layerNdjson),
+            Layer.provide(Stdio.layerTest({ stdin: Stream.fromEffectDrain(Deferred.await(endStdin)) }))
+          ),
+          Layer.empty
+        ))
+      )
+      const application = yield* Layer.launch(Layer.effectDiscard(Effect.forkScoped(session))).pipe(Effect.forkScoped)
+      yield* Deferred.await(sessionReady)
+      yield* Deferred.succeed(endStdin, undefined)
+      yield* TestClock.adjust("1 second")
+      assert.isUndefined(application.pollUnsafe())
+    }))
+
+  it.effect("should deliver every STDIO response when another waiting server is interrupted", () =>
+    Effect.gen(function*() {
+      const requestCount = 30
+      const allHandled = yield* Deferred.make<void>()
+      const releaseStdout = yield* Deferred.make<void>()
+      let handled = 0
+      let written = 0
+      const group = RpcGroup.make(Rpc.make("ping", { payload: Schema.Struct({}), success: Schema.String }))
+      const requests = Array.from(
+        { length: requestCount },
+        (_, i) => JSON.stringify({ _tag: "Request", id: i + 1, tag: "ping", payload: {}, headers: [] })
+      ).join("\n") + "\n"
+      yield* Effect.gen(function*() {
+        yield* Effect.forkScoped(RpcServer.make(group))
+        yield* Deferred.await(allHandled)
+        const waiting = yield* Effect.forkScoped(RpcServer.make(group))
+        yield* TestClock.adjust("1 second")
+        yield* Fiber.interrupt(waiting)
+        // Let blocked writes settle before stdout makes room for them.
+        yield* TestClock.adjust("1 second")
+        yield* Deferred.succeed(releaseStdout, undefined)
+        yield* TestClock.adjust("1 second")
+        assert.strictEqual(written, requestCount)
+      }).pipe(Effect.provide(
+        Layer.mergeAll(
+          group.toLayerHandler("ping", () =>
+            Effect.suspend(() =>
+              ++handled === requestCount
+                ? Deferred.succeed(allHandled, undefined).pipe(Effect.as("pong"))
+                : Effect.succeed("pong")
+            )),
+          RpcServer.layerProtocolStdio()
+        ).pipe(
+          Layer.provide(RpcSerialization.layerNdjson),
+          Layer.provide(Stdio.layerTest({
+            stdin: Stream.make(new TextEncoder().encode(requests)).pipe(Stream.concat(Stream.never)),
+            stdout: () =>
+              Sink.forEach(() => Deferred.await(releaseStdout).pipe(Effect.andThen(Effect.sync(() => written++))))
+          }))
+        )
+      ))
+    }))
+
   it.effect("should accept cancellation of an active request and reject new requests when client input has ended", () =>
     Effect.gen(function*() {
       const entered = yield* Deferred.make<void>()
