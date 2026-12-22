@@ -636,6 +636,32 @@ describe("transition", () => {
   })
 })
 
+describe("shared", () => {
+  it("types each value by its provider in check and explore", () => {
+    const Locale = Component.define({
+      name: "Locale",
+      model: Schema.Null,
+      message: Schema.Never,
+      shares: { value: () => "en-US" as string }
+    }).make({ init: () => null, update: ($) => $.model })
+    const Zoom = Component.define({
+      name: "Zoom",
+      model: Schema.Null,
+      message: Schema.Never,
+      shares: { value: () => 1 as number }
+    }).make({ init: () => null, update: ($) => $.model })
+    const search = { messages: [SearchMessage.Start()], depth: 1 }
+
+    expect(Story.check).type.toBeCallableWith(SearchBox, {}, { shared: [[Locale, "fr"], [Zoom, 2]] })
+    expect(Story.check).type.not.toBeCallableWith(SearchBox, {}, { shared: [[Locale, "fr"], [Zoom, "2"]] })
+    expect(Story.explore).type.toBeCallableWith(SearchBox, {}, { ...search, shared: [[Locale, "fr"], [Zoom, 2]] })
+    expect(Story.explore).type.not.toBeCallableWith(SearchBox, {}, {
+      ...search,
+      shared: [[Locale, "fr"], [Zoom, "2"]]
+    })
+  })
+})
+
 describe("Story.fromLog", () => {
   it("replays a mounted log entry without a cast", () => {
     const log = [] as ReadonlyArray<MessageLog.Entry>

@@ -397,16 +397,15 @@ export const endKeptSharing = (story: State<any, any, any, any>): State<any, any
   }, story)
 
 /**
- * The values `story` was given, with `entries` set over them.
+ * The values given `before`, with `entries` set over them.
  *
  * @internal
  */
 export const withShared = (
-  story: State<any, any, any, any>,
+  before: Providers | undefined,
   entries: ReadonlyArray<readonly [Component.Shared.Provider, unknown]>,
   step: string
 ): Providers | undefined => {
-  const before = sharedGiven.get(story)
   if (entries.length === 0) return before
   const given = new Map(before)
   for (const [provider, value] of entries) {
@@ -420,6 +419,9 @@ export const withShared = (
   return given
 }
 
+const giveShared = (provider: string): string =>
+  `Give it with .shared(${provider}, value), or in Story.check and Story.explore with the option shared: [[${provider}, value]]`
+
 /**
  * What `provider` shares with no instance of it in the story: from `init` with no props, if it takes none.
  * It stands above the story, so it reads only the given values.
@@ -432,12 +434,16 @@ const sharedDefault = (
   const props = {}
   if (typeof provider !== "function") {
     throw new MissingShared(
-      `Scene: the scene reads the shared state of ${name} by its key, so there is no provider to start and no default. Give it with .shared(key, value)`
+      `No value for the shared state of ${name}: it's read by its key, so there is no provider to start and no default. ${
+        giveShared("key")
+      }`
     )
   }
   if (!Schema.is(provider.props)(props)) {
     throw new MissingShared(
-      `Scene: the scene reads the shared state of ${name}, whose props aren't all optional, so it has no default. Give it with .shared(${name}, value)`
+      `No value for the shared state of ${name}: its props aren't all optional, so it has no default. ${
+        giveShared(name)
+      }`
     )
   }
   return sharedReads.providerValue(

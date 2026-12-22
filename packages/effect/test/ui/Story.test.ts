@@ -1,7 +1,7 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Cause, Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import { Command, Component, Query, Route, Router, Subscription, UiSchema, View } from "effect/ui"
+import { Command, Component, Head, Query, Route, Router, Subscription, UiSchema, View } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Locator, Scene, Story } from "effect/ui/testing"
 import {
@@ -1838,6 +1838,94 @@ Story.start(FilterList, {})
         depth: 1,
         transition: ({ after, before }) => after === before + 1
       })
+    })
+  })
+
+  describe("shared values in check and explore", () => {
+    const LocaleProvider = Component.define({
+      name: "LocaleProvider",
+      props: Schema.Struct({ locale: Schema.String }),
+      model: Schema.Null,
+      message: Schema.Never,
+      shares: { schema: Schema.String, value: ($) => $.props.locale }
+    }).make({ init: () => null, update: ($) => $.model })
+
+    const Clicked = UiSchema.TaggedEnum({ Clicked: {} })
+    const Greeting = Component.define({
+      name: "Greeting",
+      model: Schema.Struct({ clicks: Schema.Int }),
+      message: Clicked,
+      reads: { locale: LocaleProvider }
+    }).make({
+      init: () => ({ clicks: 0 }),
+      update: ($) => $.evolve({ clicks: $.model.clicks + $.reads.locale.length }),
+      head: ({ reads }) => [Head.title(reads.locale)],
+      view: (h, model) => h.el("button", `${h.reads.locale}: ${model.clicks}`)
+    })
+
+    // Holds after `init` only, so the failing story shows what the first update read.
+    const unclicked = (story: Story.ExploredRecord<typeof Greeting>) => {
+      assert.deepStrictEqual(Story.head(story), [Head.title("en-US")])
+      return story.model.clicks === 0
+    }
+    const steps = `Story.start(Greeting, {})
+  .shared(LocaleProvider, "en-US")
+  .send({"_tag":"Clicked"})
+
+  model: {"clicks":5}`
+
+    it("explore starts from the given values and reports them", () => {
+      assert.throws(
+        () =>
+          Story.explore(Greeting, {}, {
+            shared: [[LocaleProvider, "en-US"]],
+            messages: [Clicked.Clicked()],
+            depth: 2,
+            invariant: unclicked
+          }),
+        `Story.explore: the invariant returned false:\n\n${steps}`
+      )
+    })
+
+    it.effect("check starts every story from the given values and reports them", () =>
+      Effect.gen(function*() {
+        const message = yield* defect(
+          Story.check(Greeting, {}, {
+            seed: 1,
+            shared: [[LocaleProvider, "en-US"]],
+            invariant: unclicked
+          })
+        )
+        assert.include(message, steps)
+      }))
+
+    it("a value that differs from the provider's default sends no onChange, and init's Command stays pending", () => {
+      const Theme = Component.define({
+        name: "Theme",
+        model: Schema.Null,
+        message: Schema.Never,
+        shares: { schema: Schema.String, value: () => "light" }
+      }).make({ init: () => null, update: ($) => $.model })
+      const Message = UiSchema.TaggedEnum({ ThemeChanged: {}, Loaded: {} })
+      const Load = Command.make("themed/Load", {}, () => Effect.succeed(Message.Loaded()))
+      const Themed = Component.define({
+        name: "Themed",
+        model: Schema.Struct({ changes: Schema.Int }),
+        message: Message,
+        reads: { theme: { provider: Theme, onChange: () => Message.ThemeChanged() } }
+      }).make({
+        init: ($) => $.set({ changes: 0 }).run(Load.make({})),
+        update: ($, message) => message._tag === "ThemeChanged" ? { changes: $.model.changes + 1 } : $.model,
+        view: (h) => h.el("p", h.reads.theme)
+      })
+      const { closed } = Story.explore(Themed, {}, {
+        shared: [[Theme, "dark"]],
+        messages: [],
+        commands: [[Load, { success: [Message.Loaded()] }]],
+        depth: 2,
+        invariant: (story) => story.model.changes === 0
+      })
+      assert.isTrue(closed)
     })
   })
 })
