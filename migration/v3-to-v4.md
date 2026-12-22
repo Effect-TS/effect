@@ -4,7 +4,7 @@
 
 Base: `cab7f2e3493e4a3dceda27cb1b6d28c4599cb939` (`cab7f2e3493e4a3dceda27cb1b6d28c4599cb939`)
 
-Head: `c57469400116baa814bac49ef92ca894a71ecd6b` (`c57469400116baa814bac49ef92ca894a71ecd6b`)
+Head: `58d06c654e706acb6448bafbd5d38a016dcf646c` (`58d06c654e706acb6448bafbd5d38a016dcf646c`)
 
 This file is generated from the API diff and `migration/annotations/*.yaml`.
 
@@ -7200,7 +7200,7 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `HttpApiSchema.getParam` -> `none`: Param identity moved out of schema metadata; read endpoint.path and endpoint.params.
 
-- `HttpApiSchema.getStatus` -> `effect/SchemaAST#resolveAt`: Resolve the httpApiStatus annotation directly, or prefer getStatusSuccess and getStatusError for response logic.
+- `HttpApiSchema.getStatus` -> `effect/SchemaAST#resolveAt`: Resolve the httpApiStatus annotation directly; it holds a numeric code or a status name, which HttpStatus.fromLiteral converts to a code.
 
 - `HttpApiSchema.getStatusError` -> `effect/http-api/HttpApiSchema#getStatusError`: The helper remains but accepts an AST and defaults to 500.
 
@@ -11215,8 +11215,6 @@ FastCheck.nat({ max: 0xffff }).map(String.fromCharCode)
 - `FastCheck.double`: TODO: needs guidance
 
 - `FastCheck.emailAddress`: TODO: needs guidance
-
-- `FastCheck.falsy`: TODO: needs guidance
 
 - `FastCheck.float`: TODO: needs guidance
 
