@@ -6,7 +6,7 @@ import * as internal from "./webCrypto.ts"
 export const webCryptoDigest = (crypto: Crypto, algorithm: Algorithm, data: Uint8Array): Effect.Effect<Uint8Array> => {
   const implementation = algorithm.implementation
   if (implementation !== undefined) {
-    return Effect.sync(() => implementation(data))
+    return Effect.sync(() => implementation().update(data).digest())
   }
   return Effect.suspend(() => {
     const subtle = crypto?.subtle
