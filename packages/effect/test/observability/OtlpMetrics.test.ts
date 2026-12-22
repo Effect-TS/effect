@@ -318,6 +318,29 @@ describe("OtlpMetrics", () => {
         assert.deepStrictEqual([histogramPoint?.count, histogramPoint?.sum], [1, 7])
       }).pipe(Effect.provide(TestLayerDelta), Effect.provideService(Metric.MetricRegistry, new Map())))
 
+    it.effect("reports a series recreated between exports from zero", () =>
+      Effect.gen(function*() {
+        const histogram = Metric.histogram("delta_reset_histogram_test", { boundaries: [10] })
+        const frequency = Metric.frequency("delta_reset_frequency_test")
+
+        yield* Effect.all([Metric.update(histogram, 5), Metric.update(histogram, 5), Metric.update(histogram, 5)])
+        yield* Effect.all([Metric.update(frequency, "a"), Metric.update(frequency, "a"), Metric.update(frequency, "b")])
+        yield* triggerExport
+        yield* Metric.remove(histogram)
+        yield* Metric.remove(frequency)
+        yield* Metric.update(histogram, 7)
+        yield* Metric.update(frequency, "a")
+        yield* triggerExport
+
+        const last = (yield* MockHttpClient.requests).at(-1)!
+        const point = findMetric(last, "delta_reset_histogram_test")?.histogram?.dataPoints[0]
+        assert.deepStrictEqual(
+          [point?.count, point?.sum, point?.bucketCounts, point?.min, point?.max],
+          [1, 7, [1, 0], 7, 7]
+        )
+        assert.strictEqual(findFrequencyValue(last, "delta_reset_frequency_test", "a"), 1)
+      }).pipe(Effect.provide(TestLayerDelta), Effect.provideService(Metric.MetricRegistry, new Map())))
+
     it.effect("reports histogram count and sum deltas across export intervals", () =>
       Effect.gen(function*() {
         const metricName = "delta_histogram_test"
