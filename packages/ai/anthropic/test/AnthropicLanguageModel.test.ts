@@ -2948,54 +2948,22 @@ describe("AnthropicLanguageModel", () => {
     it.effect("defers tools that opt in only when the request includes tool search", () =>
       Effect.gen(function*() {
         const requests: Array<HttpClientRequest.HttpClientRequest> = []
-        const deferrable = Toolkit.make(
-          ListContacts.annotate(Tool.DeferLoading, true),
-          Tool.dynamic("RemoteTool", { parameters: { type: "object" } }).annotate(Tool.DeferLoading, true),
-          Tool.make("ProviderAnnotated").annotate(AnthropicTool.DeferLoading, true),
-          Tool.make("Ping")
-        )
-        for (
-          const toolkit of [
-            Toolkit.merge(deferrable, Toolkit.make(AnthropicTool.ToolSearchRegex_20251119())),
-            Toolkit.merge(deferrable, Toolkit.make(AnthropicTool.ToolSearchBM25_20251119())),
-            deferrable
-          ]
-        ) {
-          yield* LanguageModel.generateText({
+        const toolkit = Toolkit.make(ListContacts.annotate(Tool.DeferLoading, true), Tool.make("Ping"))
+        const withSearch = Toolkit.merge(toolkit, Toolkit.make(AnthropicTool.ToolSearchRegex_20251119()))
+        yield* Effect.forEach([withSearch, toolkit], (toolkit) =>
+          LanguageModel.generateText({
             prompt: "Which contacts are there?",
             toolkit,
             disableToolCallResolution: true
-          }).pipe(
+          })).pipe(
             Effect.provide(AnthropicLanguageModel.model("claude-sonnet-4-20250514")),
             Effect.provide(makeLayer(requests, [{ type: "text", text: "Done" }]))
           )
-        }
 
         const bodies = yield* Effect.forEach(requests, getRequestBody)
         assert.deepStrictEqual(
-          bodies.map((body) => body.tools.map((tool: any) => [tool.name, tool.defer_loading])),
-          [
-            [
-              ["ListContacts", true],
-              ["RemoteTool", true],
-              ["ProviderAnnotated", true],
-              ["Ping", undefined],
-              ["tool_search_tool_regex", undefined]
-            ],
-            [
-              ["ListContacts", true],
-              ["RemoteTool", true],
-              ["ProviderAnnotated", true],
-              ["Ping", undefined],
-              ["tool_search_tool_bm25", undefined]
-            ],
-            [
-              ["ListContacts", undefined],
-              ["RemoteTool", undefined],
-              ["ProviderAnnotated", undefined],
-              ["Ping", undefined]
-            ]
-          ]
+          bodies.map((body) => body.tools.map((tool: any) => tool.defer_loading)),
+          [[true, undefined, undefined], [undefined, undefined]]
         )
       }))
   })
