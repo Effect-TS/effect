@@ -524,8 +524,8 @@ class UndiciResponse extends Inspectable.Class implements HttpClientResponse, Pi
     return upgradeSocket(this, this.source.upgraded)
   }
 
-  private trailersDeferred?: Deferred.Deferred<Headers.Headers, unknown>
-  get trailers(): Effect.Effect<Headers.Headers, Error.HttpClientError> {
+  private trailersDeferred?: Deferred.Deferred<Option.Option<Headers.Headers>, unknown>
+  get trailers(): Effect.Effect<Option.Option<Headers.Headers>, Error.HttpClientError> {
     return Effect.mapError(
       Effect.suspend(() => Deferred.await(this.trailersDeferred ??= observeTrailers(this.source.body, this.source))),
       (cause) =>
@@ -670,14 +670,14 @@ const observeTrailers = (
     readonly trailers: Undici.Dispatcher.ResponseData["headers"]
     readonly aborted?: boolean | undefined
   }
-): Deferred.Deferred<Headers.Headers, unknown> => {
-  const deferred = Deferred.makeUnsafe<Headers.Headers, unknown>()
+): Deferred.Deferred<Option.Option<Headers.Headers>, unknown> => {
+  const deferred = Deferred.makeUnsafe<Option.Option<Headers.Headers>, unknown>()
   const settle = () =>
     Deferred.doneUnsafe(
       deferred,
       // `node:http` can emit `end` after a body was destroyed, but marks it as aborted.
       body.readableEnded && source.aborted !== true
-        ? Effect.succeed(Headers.fromInput(source.trailers))
+        ? Effect.succeedSome(Headers.fromInput(source.trailers))
         : Effect.fail(body.errored ?? new globalThis.Error("The response body closed before its end"))
     )
   if (body.readableEnded || body.closed) {
@@ -1035,8 +1035,8 @@ class NodeHttpResponse extends NodeHttpIncomingMessage<Error.HttpClientError> im
     return upgradeSocket(this, this.upgraded)
   }
 
-  private trailersDeferred?: Deferred.Deferred<Headers.Headers, unknown>
-  get trailers(): Effect.Effect<Headers.Headers, Error.HttpClientError> {
+  private trailersDeferred?: Deferred.Deferred<Option.Option<Headers.Headers>, unknown>
+  get trailers(): Effect.Effect<Option.Option<Headers.Headers>, Error.HttpClientError> {
     return Effect.mapError(
       Effect.suspend(() => Deferred.await(this.trailersDeferred ??= observeTrailers(this.source, this.source))),
       this.onError

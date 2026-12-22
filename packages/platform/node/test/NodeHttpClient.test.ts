@@ -866,11 +866,11 @@ describe("NodeHttpClient trailers", () => {
     it.live("waits for the body to end", () =>
       Effect.gen(function*() {
         const response = yield* HttpClient.execute(yield* makeRequest)
-        const waiting = yield* Effect.forkChild(HttpClientResponse.trailers(response), { startImmediately: true })
+        const waiting = yield* Effect.forkChild(response.trailers, { startImmediately: true })
         assert.strictEqual(yield* response.text, "hello")
         const expected = Option.some(Headers.fromInput({ "x-checksum": "example" }))
         assert.deepStrictEqual(yield* Fiber.join(waiting), expected)
-        assert.deepStrictEqual(yield* HttpClientResponse.trailers(response), expected)
+        assert.deepStrictEqual(yield* response.trailers, expected)
       }).pipe(Effect.timeout("2 seconds"), Effect.provide(layer)))
 
     // The next two let the whole response arrive first, so that its end is already queued.
@@ -880,7 +880,7 @@ describe("NodeHttpClient trailers", () => {
         yield* Effect.sleep("50 millis")
         yield* Stream.runDrain(Stream.take(response.stream, 1))
         yield* Effect.sleep("10 millis")
-        const error = yield* Effect.flip(HttpClientResponse.trailers(response))
+        const error = yield* Effect.flip(response.trailers)
         assert.strictEqual(error.reason._tag, "DecodeError")
       }).pipe(Effect.timeout("2 seconds"), Effect.provide(layer)))
 
@@ -890,7 +890,7 @@ describe("NodeHttpClient trailers", () => {
         const client = HttpClient.withScope(yield* HttpClient.HttpClient)
         const scope = yield* Scope.make()
         const response = yield* Scope.provide(client.execute(request), scope)
-        const waiting = yield* Effect.forkChild(Effect.flip(HttpClientResponse.trailers(response)), {
+        const waiting = yield* Effect.forkChild(Effect.flip(response.trailers), {
           startImmediately: true
         })
         yield* Effect.sleep("50 millis")
@@ -902,6 +902,6 @@ describe("NodeHttpClient trailers", () => {
   it.live("returns none when the backend cannot expose trailers", () =>
     Effect.gen(function*() {
       const response = yield* HttpClient.execute(yield* makeServer)
-      assert.deepStrictEqual(yield* HttpClientResponse.trailers(response), Option.none())
+      assert.deepStrictEqual(yield* response.trailers, Option.none())
     }).pipe(Effect.provide(NodeClient.layerFetch)))
 })
