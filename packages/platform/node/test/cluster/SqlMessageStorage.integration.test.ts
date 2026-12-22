@@ -855,39 +855,6 @@ describe("SqlMessageStorage", () => {
           expect(yield* sql`SELECT id FROM cluster_messages WHERE request_id = ${requestId}`).toEqual([])
         }).pipe(Effect.ensuring(Effect.orDie(truncate))))
 
-      it.effect("lockRequest waits for its holder, then sees its writes", () =>
-        Effect.gen(function*() {
-          yield* truncate
-          const storage = yield* MessageStorage.MessageStorage
-          const request = yield* makeRequest()
-          const other = yield* makeRequest({ entityId: "2" })
-          const written = yield* makeRequest({
-            rpc: PrimaryKeyTest,
-            payload: PrimaryKeyTest.payloadSchema.make({ id: 1 })
-          })
-          yield* storage.saveRequest(request)
-          yield* storage.saveRequest(other)
-          const locked = yield* Latch.make()
-          const holder = yield* storage.lockRequest(request.envelope.requestId).pipe(
-            Effect.andThen(locked.open),
-            Effect.andThen(Effect.sleep("500 millis")),
-            Effect.andThen(storage.saveRequest(written)),
-            storage.withTransaction,
-            Effect.forkChild
-          )
-          yield* locked.await
-          const seen = yield* storage.lockRequest(request.envelope.requestId).pipe(
-            Effect.andThen(storage.requestsForAddress({ address: request.envelope.address, tag: PrimaryKeyTest._tag })),
-            storage.withTransaction
-          )
-          yield* Fiber.join(holder)
-          assert.strictEqual(seen.length, 1)
-
-          yield* storage.clearAddress(request.envelope.address)
-          assert.isFalse(yield* storage.withTransaction(storage.lockRequest(request.envelope.requestId)))
-          assert.isTrue(yield* storage.withTransaction(storage.lockRequest(other.envelope.requestId)))
-        }).pipe(TestClock.withLive, Effect.ensuring(Effect.orDie(truncate))), { timeout: 30_000 })
-
       it.effect("processedRequests pages through a tag's completed requests by reply id", () =>
         Effect.gen(function*() {
           yield* truncate

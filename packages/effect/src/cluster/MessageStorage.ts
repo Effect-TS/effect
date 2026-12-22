@@ -279,17 +279,6 @@ export class MessageStorage extends Context.Service<MessageStorage, {
   }) => Effect.Effect<Array<ProcessedRequest>, PersistenceError>
 
   /**
-   * Locks a stored request until the surrounding `withTransaction` ends,
-   * returning `false` if it is no longer stored.
-   *
-   * **Details**
-   *
-   * Another transaction locking the same request waits, then sees every write
-   * made under the lock. Replies to the request wait too.
-   */
-  readonly lockRequest: (requestId: Snowflake.Snowflake) => Effect.Effect<boolean, PersistenceError>
-
-  /**
    * Wraps requests in storage transactions.
    *
    * `WithExit` replies and discarded sends saved in a transaction notify after
@@ -621,13 +610,6 @@ export type Encoded = {
   }) => Effect.Effect<Array<ProcessedRequest>, PersistenceError>
 
   /**
-   * Locks a stored request until the surrounding `withTransaction` ends,
-   * returning `false` if it is no longer stored. Reads made after acquiring the
-   * lock must see every write committed by its previous holder.
-   */
-  readonly lockRequest: (requestId: Snowflake.Snowflake) => Effect.Effect<boolean, PersistenceError>
-
-  /**
    * Used to wrap requests with transactions.
    */
   readonly withTransaction: <A, E, R>(
@@ -942,7 +924,6 @@ export const makeEncoded: (encoded: Encoded) => Effect.Effect<
     clearAddress: encoded.clearAddress,
     deleteProcessed: encoded.deleteProcessed,
     processedRequests: encoded.processedRequests,
-    lockRequest: encoded.lockRequest,
     resetShards: (shardIds) => {
       const shards = Array.from(shardIds, (id) => id.toString())
       if (!Arr.isArrayNonEmpty(shards)) return Effect.void
@@ -1078,7 +1059,6 @@ export const noop: MessageStorage["Service"] = Effect.runSync(make({
   clearAddress: () => Effect.void,
   deleteProcessed: () => Effect.succeed(0),
   processedRequests: () => Effect.succeed([]),
-  lockRequest: () => Effect.succeed(false),
   resetShards: () => Effect.void,
   withTransaction: identity
 }))
@@ -1429,8 +1409,6 @@ export class MemoryDriver extends Context.Service<MemoryDriver>()("effect/cluste
           }
           return out.sort((a, b) => a.replyId < b.replyId ? -1 : 1).slice(0, limit)
         }),
-      // Memory has no transaction isolation, so there is nothing to lock.
-      lockRequest: (requestId) => Effect.sync(() => requests.has(String(requestId))),
       resetShards: (shardIds) =>
         Effect.sync(() => {
           const shards = new Set(shardIds)

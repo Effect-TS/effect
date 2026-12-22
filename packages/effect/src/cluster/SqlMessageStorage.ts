@@ -1065,13 +1065,6 @@ export const makeEncodedStorage: (options?: {
       )
     },
 
-    lockRequest: (requestId) =>
-      lockRequest(String(requestId)).pipe(
-        Effect.map((rows) => rows.length > 0),
-        PersistenceError.refail,
-        withTracerDisabled
-      ),
-
     resetShards: (shardIds) =>
       resetUnprocessed(sql`shard_id IN (${sql.literal(shardIds.map(wrapString).join(","))})`).pipe(
         Effect.asVoid,
