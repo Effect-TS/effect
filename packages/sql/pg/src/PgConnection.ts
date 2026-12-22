@@ -936,49 +936,54 @@ class PgConnectionImpl implements PgConnection {
   })
 
   // Only the waits are interruptible, so a caller can bound how long it waits
-  // for the connection without leaking the `owner` permit.
-  private readonly pinExclusive: Effect.Effect<PinnedPgConnection, never, Scope.Scope> = Effect.acquireRelease(
-    Effect.uninterruptibleMask((restore) =>
-      Effect.flatMap(restore(this.owner.take(1)), () =>
-        // Holding `owner` stops new submissions; a pipeline already on the wire
-        // still has to drain before this fiber owns the connection.
-        Effect.map(
-          Effect.onInterrupt(restore(this.waitPipelineIdle), () => this.owner.release(1)),
-          () => {
-            this.pinned = true
-            return new PinnedPgConnection(this)
-          }
-        ))
-    ),
-    (view) =>
-      Effect.flatMap(
-        Effect.suspend(() => {
-          view.released = true
-          this.pinned = false
-          // An `UNLISTEN` that took the wire before the release is bounded by its
-          // own timeout, so wait for it rather than treating it as leaked work.
-          return view.unlistening > 0 ? Effect.as(this.wire.take(1), true) : this.wire.takeIfAvailable(1)
-        }),
-        (idle) => {
-          // Retire rather than wait indefinitely for leaked work to finish.
-          if (!idle || view.listeners > 0) {
-            this.fatal(connectionQueryError(
-              new Error("Pinned connection released with work outstanding"),
-              "PgConnection: Pinned connection released with work outstanding"
-            ))
-          } else if (view.startedIdle && this.transactionStatus !== "I") {
-            // An unfinished transaction the pin began would leak into the next
-            // checkout; transactions open before the pin belong to the caller.
-            this.fatal(connectionQueryError(
-              new Error("Pinned connection released inside a transaction"),
-              "PgConnection: Pinned connection released inside a transaction"
-            ))
-          }
-          return idle ? Effect.andThen(this.wire.release(1), this.owner.release(1)) : this.owner.release(1)
-        }
-      ),
-    { interruptible: true }
+  // for the connection. The `owner` permit and the unpin live in a child scope:
+  // it closes at once when a wait is interrupted, and it is sequential so the
+  // unpin finishes before `owner` is released, whatever the caller's strategy.
+  private readonly pinExclusive: Effect.Effect<PinnedPgConnection, never, Scope.Scope> = Effect.uninterruptibleMask(
+    (restore) =>
+      Effect.flatMap(Effect.scope, (parent) => {
+        const scope = Scope.forkUnsafe(parent, "sequential")
+        return Effect.onError(
+          Effect.flatMap(restore(Scope.provide(this.owner.takeScoped(1), scope)), () =>
+            // Holding `owner` stops new submissions; a pipeline already on the
+            // wire still has to drain before this fiber owns the connection.
+            Effect.flatMap(restore(this.waitPipelineIdle), () => {
+              this.pinned = true
+              const view = new PinnedPgConnection(this)
+              return Effect.as(Scope.addFinalizer(scope, this.unpin(view)), view)
+            })),
+          (cause) => Scope.close(scope, Exit.failCause(cause))
+        )
+      })
   )
+
+  private readonly unpin = (view: PinnedPgConnection): Effect.Effect<void> =>
+    Effect.flatMap(
+      Effect.suspend(() => {
+        view.released = true
+        this.pinned = false
+        // An `UNLISTEN` that took the wire before the release is bounded by its
+        // own timeout, so wait for it rather than treating it as leaked work.
+        return view.unlistening > 0 ? Effect.as(this.wire.take(1), true) : this.wire.takeIfAvailable(1)
+      }),
+      (idle) => {
+        // Retire rather than wait indefinitely for leaked work to finish.
+        if (!idle || view.listeners > 0) {
+          this.fatal(connectionQueryError(
+            new Error("Pinned connection released with work outstanding"),
+            "PgConnection: Pinned connection released with work outstanding"
+          ))
+        } else if (view.startedIdle && this.transactionStatus !== "I") {
+          // An unfinished transaction the pin began would leak into the next
+          // checkout; transactions open before the pin belong to the caller.
+          this.fatal(connectionQueryError(
+            new Error("Pinned connection released inside a transaction"),
+            "PgConnection: Pinned connection released inside a transaction"
+          ))
+        }
+        return idle ? Effect.asVoid(this.wire.release(1)) : Effect.void
+      }
+    )
 
   private readonly run = (
     encode: EncodeCycle,

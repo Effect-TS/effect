@@ -825,6 +825,35 @@ describe("PgConnection in-process server", () => {
       }
     }))
 
+  it.effect("releases connection ownership when a pin times out before its scope closes", () =>
+    Effect.gen(function*() {
+      let writes = 0
+      const socket: Duplex = new Duplex({
+        read() {},
+        write(_chunk: Buffer, _encoding, callback) {
+          if (++writes === 1) {
+            queueMicrotask(() => socket.push(Buffer.concat([authenticationOk, backendKeyData, readyForQuery])))
+          }
+          callback()
+        }
+      })
+      const connection = yield* PgConnection.make({ username: "test", stream: () => socket, multiplex: true })
+
+      // The unanswered query keeps the pin waiting for the pipeline to drain.
+      const query = yield* Effect.forkChild(connection.query("SELECT 1"), { startImmediately: true })
+      const pin = yield* Effect.forkChild(Effect.timeoutOption(connection.pin, "1 second"), { startImmediately: true })
+      yield* TestClock.adjust("1 second")
+      assert.isTrue(Option.isNone(yield* Fiber.join(pin)))
+
+      socket.push(emptyQueryResult)
+      yield* Fiber.join(query)
+      const repinned = yield* Effect.forkChild(Effect.timeoutOption(connection.pin, "1 second"), {
+        startImmediately: true
+      })
+      yield* TestClock.adjust("1 second")
+      assert.isTrue(Option.isSome(yield* Fiber.join(repinned)), "timed out pin kept the connection")
+    }))
+
   describe("TLS servername", () => {
     const cases: ReadonlyArray<{
       readonly name: string
