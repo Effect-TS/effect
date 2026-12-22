@@ -577,10 +577,10 @@ describe("HtmlScene", () => {
             h.div(
               h.form.on("submit", "submit").children(
                 h.button.on("pointerdown", ({ pointerId }) => `pd${pointerId}`)
-                  .on("mousedown", ({ detail, pointerId }) => `md${pointerId}:${detail}`)
+                  .on("mousedown", ({ clickCount, pointerId }) => `md${pointerId}:${clickCount}`)
                   .on("pointerup", ({ pointerId }) => `pu${pointerId}`)
-                  .on("mouseup", ({ detail, pointerId }) => `mu${pointerId}:${detail}`)
-                  .on("click", ({ detail }) => `ck${detail}`)
+                  .on("mouseup", ({ clickCount, pointerId }) => `mu${pointerId}:${clickCount}`)
+                  .on("click", ({ clickCount }) => `ck${clickCount}`)
                   .children("All")
               ),
               h.input.attrs({ type: "checkbox", "aria-label": "CancelPD" })

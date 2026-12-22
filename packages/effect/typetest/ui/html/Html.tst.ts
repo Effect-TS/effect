@@ -361,9 +361,6 @@ describe("Html", () => {
         expect(h.button.on).type.toBeCallableWith("click", (
           { shift }: Html.PointerPayload
         ) => shift ? undefined : Msg.Mounted())
-        expect(h.button.on).type.toBeCallableWith("click", (
-          { detail }: { readonly detail: number }
-        ) => detail > 1 ? undefined : Msg.Mounted())
         expect(h.input.on).type.toBeCallableWith(
           "compositionend",
           ({ value }: Html.CompositionPayload) => Msg.Typed({ value })

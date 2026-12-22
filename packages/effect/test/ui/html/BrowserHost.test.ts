@@ -1659,11 +1659,11 @@ describe("BrowserHost", { concurrent: false }, () => {
               h.input.attr("aria-label", "First"),
               h.input.attr("aria-label", "Second")
             ),
-          h.button.on("click", ({ detail, pointerId, pointerType }) =>
+          h.button.on("click", ({ clickCount, pointerId, pointerType }) =>
             Message.PointerClicked({
-              pointerType: `${pointerType} ${pointerId} click ${detail}`
+              pointerType: `${pointerType} ${pointerId} click ${clickCount}`
             }))
-            .on("dblclick", ({ detail }) => Message.PointerClicked({ pointerType: `dblclick ${detail}` }))
+            .on("dblclick", ({ clickCount }) => Message.PointerClicked({ pointerType: `dblclick ${clickCount}` }))
             .on("pointerdown", ({ button, pointerId, pointerType }) =>
               Message.PointerClicked({
                 pointerType: `down ${button} ${pointerType} ${pointerId}`

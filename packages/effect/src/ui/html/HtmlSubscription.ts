@@ -62,6 +62,7 @@ export interface DocumentEvents {
   readonly mousedown: Html.ClickPayload
   readonly mouseup: Html.ClickPayload
   readonly click: Html.ClickPayload
+  readonly dblclick: Html.ClickPayload
   readonly pointerup: Html.PointerPayload
   readonly pointercancel: Html.PointerPayload
 }

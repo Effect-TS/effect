@@ -24,8 +24,6 @@ const pressedWith = (
   return (name.startsWith("pointer") ? own : last ?? own) ?? "mouse"
 }
 
-const clicks: ReadonlySet<string> = new Set(["click", "dblclick", "mousedown", "mouseup"])
-
 const fieldsOf = (
   form: HTMLFormElement,
   submitter: HTMLElement | null
@@ -236,8 +234,9 @@ export const payloadOf = (
         pointerId: e.pointerId ?? -1,
         pointerType: pressedWith(name, event, pointer)
       }
+      if (name === "contextmenu" || name.startsWith("pointer")) return payload
       // A `CustomEvent` of the same name carries any `detail`, and a plain `Event` none.
-      return clicks.has(name) ? { ...payload, detail: typeof e.detail === "number" ? e.detail : 0 } : payload
+      return { ...payload, clickCount: typeof e.detail === "number" ? e.detail : 0 }
     }
     case "keydown":
     case "keyup": {

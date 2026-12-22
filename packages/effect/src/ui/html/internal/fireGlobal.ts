@@ -12,8 +12,8 @@ import * as defaults from "./defaults.ts"
 export type Listener = (payload: unknown, preventDefault: () => void) => void
 
 const key = defaults.keyPayload("", undefined)
-const click = defaults.clickPayload
-const mouse = defaults.mousePayload
+const { click, mouse } = defaults
+const dblclick = { ...mouse, clickCount: 2 }
 const blur = { within: false }
 const scroll = { top: 0, left: 0 }
 const resize = { width: 0, height: 0 }
@@ -54,6 +54,8 @@ export const fire = (
     ? mouse
     : event === "click"
     ? click
+    : event === "dblclick"
+    ? dblclick
     : pointerEvents.has(event)
     ? scene.pointer
     : undefined

@@ -309,16 +309,27 @@ export interface PointerPayload {
 }
 
 /**
- * The payload of `click`, `dblclick`, `mousedown` and `mouseup`. `detail` is
- * the number of consecutive clicks, including the current press or release.
- * A click from the keyboard or `HTMLElement.click()` has a count of 0.
+ * The payload of `click`, `dblclick`, `mousedown` and `mouseup`: a
+ * `PointerPayload` with `clickCount`, the number of clicks in quick
+ * succession at the same place, this one included.
+ *
+ * **Details**
+ *
+ * `clickCount` is the DOM event's `detail`. A double-click sends `click` with
+ * 1, `click` with 2, then `dblclick` with 2. A click from the keyboard or a
+ * script has 0.
+ *
+ * **Gotchas**
+ *
+ * The browser counts any click that soon follows another, so a handler that
+ * ignores `clickCount > 1` also ignores a deliberate quick second click.
  *
  * @stability experimental
  * @category events
  * @since 4.2.2
  */
 export interface ClickPayload extends PointerPayload {
-  readonly detail: number
+  readonly clickCount: number
 }
 
 /**
