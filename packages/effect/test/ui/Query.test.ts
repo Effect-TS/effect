@@ -2061,6 +2061,38 @@ describe("Query", () => {
       { discard: true }
     ))
 
+  it.effect("an expired failed prefetch over a saved value refetches on its first watch", () => {
+    let online = true
+    class GetNotes extends Query.Service<GetNotes>()("notes/Prefetched", {
+      success: Schema.String,
+      error: Schema.String,
+      staleTime: "30 seconds",
+      persist: true
+    }) {
+      static readonly layer = this.toLayer(() =>
+        Effect.suspend(() => online ? Effect.succeed("ok") : Effect.fail("offline"))
+      )
+    }
+    return Effect.gen(function*() {
+      const session = yield* persisted(GetNotes.layer)
+      yield* GetNotes.get({}).pipe(Effect.provide(session))
+      yield* Effect.gen(function*() {
+        const cache = Query.internals(yield* Query.Cache)
+        cache.hydrate({})
+        online = false
+        yield* GetNotes.prefetch({})
+        yield* flush
+        cache.closeWindow()
+        assert.strictEqual((yield* GetNotes.peek({}))._tag, "Failure")
+        online = true
+        yield* advance("30 seconds")
+        yield* Effect.forkChild(Stream.runDrain(GetNotes.changes({})))
+        yield* flush
+        assert.strictEqual((yield* GetNotes.peek({}))._tag, "Success")
+      }).pipe(Effect.provide(session))
+    }).pipe(Effect.provide(KeyValueStore.layerMemory))
+  })
+
   it.effect("the startup read only prunes its own entries, and keeps one it can't read", () => {
     class GetNotes extends Query.Service<GetNotes>()("notes/Store", {
       success: Schema.String,
