@@ -163,18 +163,16 @@ const makeImporter = () => {
  * **Example** (Resolving a key by `kid`)
  *
  * ```ts import.meta.vitest
- * import { Effect, Layer } from "effect"
- * import { SecureRandom, Signature } from "effect/crypto"
+ * import { Effect } from "effect"
+ * import { Signature } from "effect/crypto"
  * import { Jwk, Jwks } from "effect/jose"
- *
- * const layer = Signature.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto))
  *
  * const kid = await Effect.runPromise(Effect.gen(function*() {
  *   const pair = yield* Jwk.generateKeyPair({ algorithm: "ES256", kid: "signing-1" })
  *   const jwks = yield* Jwks.makeLocal({ keys: [pair.publicKey] })
  *   const key = yield* jwks.resolve({ algorithm: "ES256", kid: "signing-1" })
  *   return key.kid
- * }).pipe(Effect.provide(layer)))
+ * }).pipe(Effect.provide(Signature.layerWebCrypto)))
  * kid // => "signing-1"
  * ```
  *
