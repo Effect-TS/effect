@@ -39,16 +39,12 @@ const maxResponseSize = 64 * 1024
 // stream early, which cancels the rest of the response.
 const readBody = (response: HttpClientResponse) =>
   Effect.suspend(() => {
-    let body = new Uint8Array(0)
-    return Stream.runForEach(response.stream, (chunk) => {
-      const size = body.length + chunk.length
-      if (size > maxResponseSize) return Effect.die("Oversized OTLP response")
-      const next = new Uint8Array(size)
-      next.set(body)
-      next.set(chunk, body.length)
-      body = next
-      return Effect.void
-    }).pipe(Effect.map(() => body))
+    let size = 0
+    return Stream.mkUint8Array(Stream.map(response.stream, (chunk) => {
+      size += chunk.length
+      if (size > maxResponseSize) throw new Error("Oversized OTLP response")
+      return chunk
+    }))
   })
 
 // A missing or invalid Retry-After falls back to a fixed delay.
