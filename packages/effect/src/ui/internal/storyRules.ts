@@ -12,6 +12,13 @@ import * as engine from "./story.ts"
 
 type Update = Transition<unknown, unknown>
 
+/**
+ * The `shared` option: the values providers above the story share.
+ *
+ * @internal
+ */
+export type Shared = ReadonlyArray<readonly [Component.Shared.Provider, unknown]>
+
 /** @internal */
 export interface Rules {
   /** The component to start stories from: with a `transition` rule, one that records its `update` calls. */
@@ -106,6 +113,23 @@ export const step = (
     return { reason: `the step threw: ${messageOf(error)}` }
   }
 }
+
+/**
+ * The first lines of a report: the story's start, and a `shared` step for each value it started from.
+ *
+ * @internal
+ */
+export const startLines = (
+  component: Component.Any,
+  props: string,
+  shared: Shared = []
+): Array<string> => [
+  `Story.start(${component.definition.name}, ${props})`,
+  ...shared.map(([provider, value]) => {
+    const { name, sharesSchema } = keyOf(provider)
+    return `.shared(${name}, ${engine.show(sharesSchema, value)})`
+  })
+]
 
 /**
  * The end of a report: the failing `update` call, if any, the Model and what's pending.
