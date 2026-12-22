@@ -2745,6 +2745,10 @@ type SharesValue<Model, Props, SO, SOpt, SA, SV, Rp> = (
       readonly model: Model
       readonly props: Props
       readonly reads: SharesReads<SO, SOpt, SA>
+      readonly isRunning: <Args, G extends string>(
+        command: Command.Definition<Args, any, boolean, any, G>,
+        ...group: Command.GroupArg<Args, G>
+      ) => boolean
     }
     & CollectedHelpers<Rp>
 ) => SV
@@ -2907,6 +2911,10 @@ export interface Definition<
           readonly model: Model
           readonly props: Props
           readonly reads: SharedValues<SR>
+          readonly isRunning: <Args, G extends string>(
+            command: Command.Definition<Args, any, boolean, any, G>,
+            ...group: Command.GroupArg<Args, G>
+          ) => boolean
         }
         & CollectedHelpers<Rp>
     ) => SV)
@@ -3441,6 +3449,10 @@ export declare namespace Definition {
         readonly props: any
         readonly reads: any
         readonly collected: any
+        readonly isRunning: <Args, G extends string>(
+          command: Command.Definition<Args, any, boolean, any, G>,
+          ...group: Command.GroupArg<Args, G>
+        ) => boolean
       }) => unknown)
       | undefined
     /** The Schema of what the component shares, or `undefined` when its `shares` gives none. */
