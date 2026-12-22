@@ -108,6 +108,79 @@ describe("HttpClient generation", () => {
       ))
   )
 
+  it.effect("sends binary payloads with their declared content types", () =>
+    Effect.gen(function*() {
+      const binary = { schema: { type: "string", format: "binary" } } as const
+      const spec = {
+        openapi: "3.1.0",
+        info: { title: "Documents", version: "1.0.0" },
+        components: { schemas: { Thumbnail: { type: "string", format: "binary" } }, securitySchemes: {} },
+        security: [],
+        tags: [],
+        paths: {
+          "/parse": {
+            post: {
+              operationId: "parseDocument",
+              parameters: [],
+              tags: ["Documents"],
+              security: [],
+              requestBody: {
+                required: true,
+                content: { "application/pdf": binary, "application/octet-stream": binary }
+              },
+              responses: { "200": { description: "OK" } }
+            }
+          },
+          "/thumbnail": {
+            post: {
+              operationId: "uploadThumbnail",
+              parameters: [],
+              tags: ["Documents"],
+              security: [],
+              requestBody: {
+                content: { "application/x-thumbnail": { schema: { $ref: "#/components/schemas/Thumbnail" } } }
+              },
+              responses: { "204": { description: "No content" } }
+            }
+          }
+        }
+      } as unknown as OpenAPISpec
+      const generator = yield* OpenApiGenerator.OpenApiGenerator
+      const source = yield* generator.generate(spec, { name: "TestClient", format: "httpclient" })
+      const make = yield* Effect.promise(() =>
+        loadClient<{
+          parseDocument: (options: { payload: Uint8Array; contentType?: string }) => Effect.Effect<unknown>
+          uploadThumbnail: (options: { payload?: Uint8Array } | undefined) => Effect.Effect<unknown>
+        }>(source)
+      )
+      const sent: Array<readonly [string, string, Uint8Array | undefined, string | undefined]> = []
+      const client = make(
+        HttpClient.make((request) => {
+          const path = new URL(request.url).pathname
+          sent.push([
+            path,
+            request.body._tag,
+            request.body._tag === "Uint8Array" ? request.body.body : undefined,
+            request.headers["content-type"]
+          ])
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(request, new Response(null, { status: path === "/thumbnail" ? 204 : 200 }))
+          )
+        }).pipe(HttpClient.mapRequest(HttpClientRequest.prependUrl("https://example.com")))
+      )
+      const payload = new Uint8Array([0, 128, 255])
+      yield* client.parseDocument({ payload })
+      yield* client.parseDocument({ payload, contentType: "application/octet-stream" })
+      yield* client.uploadThumbnail(undefined)
+      yield* client.uploadThumbnail({ payload })
+      assert.deepStrictEqual(sent, [
+        ["/parse", "Uint8Array", payload, "application/pdf"],
+        ["/parse", "Uint8Array", payload, "application/octet-stream"],
+        ["/thumbnail", "Empty", undefined, undefined],
+        ["/thumbnail", "Uint8Array", payload, "application/x-thumbnail"]
+      ])
+    }).pipe(Effect.provide(OpenApiGenerator.layerTransformerSchema)))
+
   it.effect("returns only the body when a nullable response config is undefined", () =>
     Effect.gen(function*() {
       const spec: OpenAPISpec = {

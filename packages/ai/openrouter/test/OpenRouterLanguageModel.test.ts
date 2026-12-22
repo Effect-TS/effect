@@ -116,6 +116,53 @@ describe("OpenRouterLanguageModel", () => {
       }))
   })
 
+  it.effect("generateObject requests and decodes tuples as arrays for Gemini", () =>
+    Effect.gen(function*() {
+      const response = yield* LanguageModel.generateObject({
+        prompt: "Return a tuple",
+        schema: Schema.Struct({ items: Schema.Tuple([Schema.String, Schema.Number]) })
+      }).pipe(Effect.provide(OpenRouterLanguageModel.model("google/gemini-3.8-flash")))
+
+      const requests = yield* MockHttpClient.requests
+      const body = yield* getRequestBody(requests[0])
+      strictEqual(body.response_format.json_schema.schema.properties.items.type, "array")
+      deepStrictEqual(response.value, { items: ["x", 1] })
+    }).pipe(Effect.provide(makeTestLayer({
+      body: {
+        model: "google/gemini-3.8-flash",
+        choices: [{
+          finish_reason: "stop",
+          index: 0,
+          message: { role: "assistant", content: JSON.stringify({ items: ["x", 1] }) }
+        }]
+      }
+    }))))
+
+  it.effect("generateObject requests and decodes root unions for Anthropic", () =>
+    Effect.gen(function*() {
+      const response = yield* LanguageModel.generateObject({
+        prompt: "Return a shape",
+        schema: Schema.Union([
+          Schema.Struct({ kind: Schema.Literal("circle"), radius: Schema.Number }),
+          Schema.Struct({ kind: Schema.Literal("square"), side: Schema.Number })
+        ])
+      }).pipe(Effect.provide(OpenRouterLanguageModel.model("anthropic/claude-sonnet-4.5")))
+
+      const requests = yield* MockHttpClient.requests
+      const body = yield* getRequestBody(requests[0])
+      strictEqual(body.response_format.json_schema.schema.anyOf.length, 2)
+      deepStrictEqual(response.value, { kind: "square", side: 2 })
+    }).pipe(Effect.provide(makeTestLayer({
+      body: {
+        model: "anthropic/claude-sonnet-4.5",
+        choices: [{
+          finish_reason: "stop",
+          index: 0,
+          message: { role: "assistant", content: JSON.stringify({ kind: "square", side: 2 }) }
+        }]
+      }
+    }))))
+
   describe("strictJsonSchema", () => {
     for (
       const [model, strict] of [

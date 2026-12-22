@@ -23,6 +23,10 @@ const base = {
 }
 
 describe("Head and HtmlHead", () => {
+  it("accepts only standard fetch priorities on links", () => {
+    expect<HtmlHead.LinkAttributes["fetchpriority"]>().type.toBe<"high" | "low" | "auto" | undefined>()
+  })
+
   it("a host-neutral component contributes only Head's entries", () => {
     expect(Neutral.make).type.toBeCallableWith({
       ...base,

@@ -1,4 +1,3 @@
-import * as Cause from "../../Cause.ts"
 import * as Effect from "../../Effect.ts"
 import type * as Exit from "../../Exit.ts"
 import type * as Option from "../../Option.ts"
@@ -14,63 +13,54 @@ type ApplyTransformation = (
   options: SchemaAST.ParseOptions
 ) => Effect.Effect<unknown, SchemaIssue.Issue, unknown>
 
-const flatMapTransformation = (
-  result: Effect.Effect<unknown, SchemaIssue.Issue, unknown>,
-  current: unknown,
-  f: (value: unknown) => Effect.Effect<unknown, SchemaIssue.Issue, unknown>
-): Effect.Effect<unknown, SchemaIssue.Issue, unknown> =>
-  InternalParser.isSameExit(result) ? f(current) : Effect.flatMapEager(result, f)
+const passthrough: ApplyTransformation = (result, current) =>
+  InternalParser.isSameExit(result) ? InternalParser.succeed(current) : result
 
-function compileTransformation(transformation: SchemaAST.Link["transformation"]): ApplyTransformation {
-  const apply = compileTransformationUnsafe(transformation)
+// Only a suspended result needs a continuation that captures this parse's options.
+function fromGetter(apply: Parser): ApplyTransformation {
   return (result, current, options) => {
     try {
-      return apply(result, current, options)
+      if (InternalParser.isSameExit(result)) return apply(current, options)
+      if (effectIsExit(result)) return result._tag === "Failure" ? result : apply(result.value, options)
+      return Effect.flatMap(result, (value) => apply(value, options))
     } catch (error) {
       return Effect.die(error)
     }
   }
 }
 
-function compileTransformationUnsafe(transformation: SchemaAST.Link["transformation"]): ApplyTransformation {
+function compileTransformation({ transformation }: SchemaAST.Link): ApplyTransformation {
   if (transformation._tag === "Middleware") {
     return (result, current, options) => {
-      const transformed = InternalParser.isSameExit(result)
-        ? transformation.decode(InternalParser.succeed(InternalParser.toOption(current)), options)
-        : transformation.decode(Effect.mapEager(result, InternalParser.toOption), options)
-      return fromOptionalEffect(transformed)
+      try {
+        const wrapped = InternalParser.isSameExit(result)
+          ? InternalParser.succeed(InternalParser.toOption(current))
+          : Effect.mapEager(result, InternalParser.toOption)
+        return fromOptionalEffect(transformation.decode(wrapped, options))
+      } catch (error) {
+        return Effect.die(error)
+      }
     }
   }
 
   const getter = transformation.decode
   switch (getter._tag) {
     case "Passthrough":
-      return (result, current) => InternalParser.isSameExit(result) ? InternalParser.succeed(current) : result
-    case "Transform": {
-      const transform = (value: unknown) =>
-        value === InternalParser.missing
-          ? InternalParser.missingExit
-          : InternalParser.succeed(getter.transform(value))
-      return (result, current) => flatMapTransformation(result, current, transform)
-    }
-    case "TransformOptional": {
-      const transform = (value: unknown) =>
-        InternalParser.fromOptionExit(getter.transform(InternalParser.toOption(value)))
-      return (result, current) => flatMapTransformation(result, current, transform)
-    }
+      return passthrough
+    case "Transform":
+      return fromGetter((value) =>
+        value === InternalParser.missing ? InternalParser.missingExit : InternalParser.succeed(getter.transform(value))
+      )
+    case "TransformOptional":
+      return fromGetter((value) => InternalParser.fromOptionExit(getter.transform(InternalParser.toOption(value))))
     case "TransformEffect":
-      return (result, current, options) =>
-        flatMapTransformation(result, current, (value) =>
-          value === InternalParser.missing
-            ? InternalParser.missingExit
-            : getter.transform(value, options))
+      return fromGetter((value, options) =>
+        value === InternalParser.missing ? InternalParser.missingExit : getter.transform(value, options)
+      )
     case "TransformOptionalEffect":
-      return (result, current, options) =>
-        flatMapTransformation(
-          result,
-          current,
-          (value) => fromOptionalEffect(getter.transform(InternalParser.toOption(value), options))
-        )
+      return fromGetter((value, options) =>
+        fromOptionalEffect(getter.transform(InternalParser.toOption(value), options))
+      )
   }
 }
 
@@ -83,16 +73,18 @@ export const wrapEncoding = (
   ast: SchemaAST.AST,
   input: unknown,
   options: SchemaAST.ParseOptions,
-  effect: Effect.Effect<unknown, SchemaIssue.Issue, unknown>
+  effect: Effect.Effect<unknown, SchemaIssue.Issue, unknown>,
+  mode?: InternalParser.Mode
 ): Effect.Effect<unknown, SchemaIssue.Issue, unknown> =>
-  Effect.catchCause(
+  // Only synchronous codecs supply an eager mapper. Unions and replayable effects
+  // must resume after the current stack unwinds.
+  (mode || Effect.mapError)(
     effect,
-    (cause) =>
-      Effect.failCauseSync(() => Cause.map(cause, (issue) => new SchemaIssue.Encoding(ast, issue, input, options)))
+    (issue) => new SchemaIssue.Encoding(ast, issue, input, options)
   )
 
 function makeConstructorParser(descriptor: SchemaAST.ConstructorDescriptor, compile: Compiler): Parser {
-  const transform = compileTransformation(descriptor.link.transformation)
+  const transform = compileTransformation(descriptor.link)
   let sourceParser: Parser
   return (input, options) => {
     if (input === InternalParser.missing) return InternalParser.missingExit
@@ -102,29 +94,38 @@ function makeConstructorParser(descriptor: SchemaAST.ConstructorDescriptor, comp
   }
 }
 
-function withDefault(ast: SchemaAST.AST, parser: Parser): Parser {
-  const defaultValue = ast.context!.constructorDefault!
-  return (input, options) => {
-    if (input !== InternalParser.missing && input !== undefined) return parser(input, options)
-    const result = defaultValue
-    if (effectIsExit(result) && result._tag === "Success") {
-      const local = parser((result as InternalParser.Success<unknown>)[InternalParser.args], options)
-      return InternalParser.isSameExit(local) ? result : local
-    }
-    return Effect.flatMapEager(
-      wrapEncoding(ast, input, options, result),
-      (value) => {
-        const local = parser(value, options)
-        return InternalParser.isSameExit(local) ? InternalParser.succeed(value) : local
-      }
-    )
+function parsePending(
+  result: Effect.Effect<unknown, SchemaIssue.Issue, unknown>,
+  parser: Parser,
+  options: SchemaAST.ParseOptions
+) {
+  return Effect.flatMapEager(result, (value) => passthrough(parser(value, options), value, options))
+}
+
+function parseTransformed(
+  ast: SchemaAST.AST,
+  input: unknown,
+  options: SchemaAST.ParseOptions,
+  result: Effect.Effect<unknown, SchemaIssue.Issue, unknown>,
+  parser: Parser,
+  mode?: InternalParser.Mode
+) {
+  if (effectIsExit(result) && result._tag === "Success") {
+    const local = parser((result as InternalParser.Success<unknown, SchemaIssue.Issue>)[InternalParser.args], options)
+    return InternalParser.isSameExit(local) ? result : local
   }
+  return parsePending(wrapEncoding(ast, input, options, result, mode), parser, options)
 }
 
 /** @internal */
 export function compileField(ast: SchemaAST.AST, compile: Compiler): Parser {
   const parser = compile(ast)
-  return ast.context?.constructorDefault === undefined ? parser : withDefault(ast, parser)
+  const defaultValue = ast.context?.constructorDefault
+  if (defaultValue === undefined) return parser
+  return (input, options) =>
+    input === InternalParser.missing || input === undefined
+      ? parseTransformed(ast, input, options, defaultValue, parser)
+      : parser(input, options)
 }
 
 /** @internal */
@@ -148,107 +149,74 @@ export function compile(
     : base ?? ast.getParser(compile, compileField)
   const checks = ast.checks
   const links = ast.encoding
-  const transformations = links?.map((link) => compileTransformation(link.transformation))
   const encodingChecks = (ast as any).encodingChecks
   if (!links && !checks && !encodingChecks) {
     return parser
   }
   let encodingParsers: ReadonlyArray<Parser> | undefined
-  const parseChecks: Parser = (input, options) => {
-    // Keep lazy child compilation outside the callback exception boundary.
-    let result = parser(input, options)
-    try {
-      if (encodingChecks && !options.disableChecks) {
-        if (effectIsExit(result)) {
-          if (result._tag === "Success") {
-            const output = InternalParser.isSameExit(result)
-              ? input
-              : (result as InternalParser.Success<unknown, SchemaIssue.Issue>)[InternalParser.args]
-            if (input !== InternalParser.missing && output !== InternalParser.missing) {
-              const issues = SchemaAST.collectIssues(encodingChecks, input, undefined, ast, options)
-              if (issues) {
-                result = Effect.fail(new SchemaIssue.Composite(ast, issues, input, options))
-              }
-            }
-          }
-        } else {
-          result = Effect.flatMap(result, (value) => {
-            if (input !== InternalParser.missing && value !== InternalParser.missing) {
-              const issues = SchemaAST.collectIssues(encodingChecks, input, undefined, ast, options)
-              if (issues) {
-                return Effect.fail(new SchemaIssue.Composite(ast, issues, input, options))
-              }
-            }
-            return Effect.succeed(value)
-          })
-        }
-      }
-
-      if (checks && !options.disableChecks) {
-        if (effectIsExit(result)) {
-          if (result._tag === "Success") {
-            const value = InternalParser.isSameExit(result)
-              ? input
-              : (result as InternalParser.Success<unknown, SchemaIssue.Issue>)[InternalParser.args]
-            if (value === InternalParser.missing) return result
-            const issues = SchemaAST.collectIssues(checks, value, undefined, ast, options)
-            if (issues) {
-              result = Effect.fail(new SchemaIssue.Composite(ast, issues, value, options))
-            }
-          }
-        } else {
-          result = Effect.flatMap(result, (value) => {
-            if (value !== InternalParser.missing) {
-              const issues = SchemaAST.collectIssues(checks, value, undefined, ast, options)
-              if (issues) {
-                return Effect.fail(new SchemaIssue.Composite(ast, issues, value, options))
-              }
-            }
-            return Effect.succeed(value)
-          })
-        }
-      }
-
-      return result
-    } catch (error) {
-      return Effect.die(error)
+  const singleCheck = !encodingChecks && checks?.length === 1 && checks[0]._tag === "Filter" ? checks[0] : undefined
+  const validate = singleCheck
+    ? (_: unknown, value: unknown, options: SchemaAST.ParseOptions) => {
+      if (value === InternalParser.missing) return
+      const issue = singleCheck.run(value, ast, options)
+      if (!issue) return
+      const filter = new SchemaIssue.Filter(singleCheck, issue, value, options)
+      return Effect.fail(new SchemaIssue.Composite(ast, [filter], value, options))
     }
-  }
+    : (input: unknown, value: unknown, options: SchemaAST.ParseOptions) => {
+      if (value === InternalParser.missing) return
+      if (encodingChecks && input !== InternalParser.missing) {
+        const issues = SchemaAST.collectIssues(encodingChecks, input, undefined, ast, options)
+        if (issues) return Effect.fail(new SchemaIssue.Composite(ast, issues, input, options))
+      }
+      if (checks) {
+        const issues = SchemaAST.collectIssues(checks, value, undefined, ast, options)
+        if (issues) return Effect.fail(new SchemaIssue.Composite(ast, issues, value, options))
+      }
+    }
+  const parseChecks: Parser = checks || encodingChecks ?
+    (input, options) => {
+      // Checks need parsed values even inside a guard. Keep child compilation outside the try block.
+      const result = parser(input, options)
+      try {
+        if (options.disableChecks) return result
+        if (result === InternalParser.sameExit) return validate(input, input, options) ?? result
+        if (!effectIsExit(result)) {
+          return Effect.flatMap(result, (value) => validate(input, value, options) ?? Effect.succeed(value))
+        }
+        // A parser from another copy of Effect can return its own unchanged-input marker.
+        return result._tag === "Failure"
+          ? result
+          : validate(input, InternalParser.isSameExit(result) ? input : result.value, options) ?? result
+      } catch (error) {
+        return Effect.die(error)
+      }
+    } :
+    parser
   const parseLocal = specialize === undefined ? parseChecks : specialize(parseChecks)
   if (!links) {
     return parseLocal
   }
-  return (
-    input: unknown,
-    options: SchemaAST.ParseOptions
-  ) => {
+  const transformations = links.map(compileTransformation)
+  return (input, options, mode) => {
     const parsers = encodingParsers ??= links.map((link) => compile(link.to))
     let current = input
     let result = parsers[parsers.length - 1](input, options)
-    for (let i = links.length - 1; i >= 0; i--) {
-      result = transformations![i](result, current, options)
-      if (i !== 0) {
-        const next = parsers[i - 1]
-        if ((result as Exit.Exit<unknown, unknown>)._tag === "Success") {
-          current = (result as InternalParser.Success<unknown, SchemaIssue.Issue>)[InternalParser.args]
-          result = next(current, options)
-        } else {
-          result = Effect.flatMapEager(result, (value) => {
-            const nextResult = next(value, options)
-            return InternalParser.isSameExit(nextResult) ? InternalParser.succeed(value) : nextResult
-          })
-        }
+    for (let i = links.length - 1; i > 0; i--) {
+      const next = parsers[i - 1]
+      const transformation = transformations[i]
+      if (result === InternalParser.sameExit && transformation === passthrough) {
+        result = next(current, options)
+        continue
+      }
+      result = transformation(result, current, options)
+      if ((result as Exit.Exit<unknown, unknown>)._tag === "Success") {
+        current = (result as InternalParser.Success<unknown, SchemaIssue.Issue>)[InternalParser.args]
+        result = next(current, options)
+      } else {
+        result = parsePending(result, next, options)
       }
     }
-    if ((result as Exit.Exit<unknown, unknown>)._tag === "Success") {
-      const value = (result as InternalParser.Success<unknown, SchemaIssue.Issue>)[InternalParser.args]
-      const local = parseLocal(value, options)
-      return InternalParser.isSameExit(local) ? result : local
-    }
-    result = wrapEncoding(ast, input, options, result)
-    return Effect.flatMapEager(result, (value) => {
-      const local = parseLocal(value, options)
-      return InternalParser.isSameExit(local) ? InternalParser.succeed(value) : local
-    })
+    return parseTransformed(ast, input, options, transformations[0](result, current, options), parseLocal, mode)
   }
 }

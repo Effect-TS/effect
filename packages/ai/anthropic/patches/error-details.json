@@ -1,0 +1,266 @@
+[
+  {
+    "op": "add",
+    "path": "/components/schemas/ErrorDetails",
+    "value": {
+      "type": "object",
+      "properties": {
+        "error_code": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  {
+    "op": "add",
+    "path": "/components/schemas/InvalidRequestError/properties/details",
+    "value": {
+      "anyOf": [
+        {
+          "$ref": "#/components/schemas/ErrorDetails"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  {
+    "op": "add",
+    "path": "/components/schemas/AuthenticationError/properties/details",
+    "value": {
+      "anyOf": [
+        {
+          "$ref": "#/components/schemas/ErrorDetails"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  {
+    "op": "add",
+    "path": "/components/schemas/BillingError/properties/details",
+    "value": {
+      "anyOf": [
+        {
+          "$ref": "#/components/schemas/ErrorDetails"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  {
+    "op": "add",
+    "path": "/components/schemas/PermissionError/properties/details",
+    "value": {
+      "anyOf": [
+        {
+          "$ref": "#/components/schemas/ErrorDetails"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  {
+    "op": "add",
+    "path": "/components/schemas/NotFoundError/properties/details",
+    "value": {
+      "anyOf": [
+        {
+          "$ref": "#/components/schemas/ErrorDetails"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  {
+    "op": "add",
+    "path": "/components/schemas/RateLimitError/properties/details",
+    "value": {
+      "anyOf": [
+        {
+          "$ref": "#/components/schemas/ErrorDetails"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  {
+    "op": "add",
+    "path": "/components/schemas/GatewayTimeoutError/properties/details",
+    "value": {
+      "anyOf": [
+        {
+          "$ref": "#/components/schemas/ErrorDetails"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  {
+    "op": "add",
+    "path": "/components/schemas/APIError/properties/details",
+    "value": {
+      "anyOf": [
+        {
+          "$ref": "#/components/schemas/ErrorDetails"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  {
+    "op": "add",
+    "path": "/components/schemas/OverloadedError/properties/details",
+    "value": {
+      "anyOf": [
+        {
+          "$ref": "#/components/schemas/ErrorDetails"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  {
+    "op": "add",
+    "path": "/components/schemas/BetaInvalidRequestError/properties/details",
+    "value": {
+      "anyOf": [
+        {
+          "$ref": "#/components/schemas/ErrorDetails"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  {
+    "op": "add",
+    "path": "/components/schemas/BetaAuthenticationError/properties/details",
+    "value": {
+      "anyOf": [
+        {
+          "$ref": "#/components/schemas/ErrorDetails"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  {
+    "op": "add",
+    "path": "/components/schemas/BetaBillingError/properties/details",
+    "value": {
+      "anyOf": [
+        {
+          "$ref": "#/components/schemas/ErrorDetails"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  {
+    "op": "add",
+    "path": "/components/schemas/BetaPermissionError/properties/details",
+    "value": {
+      "anyOf": [
+        {
+          "$ref": "#/components/schemas/ErrorDetails"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  {
+    "op": "add",
+    "path": "/components/schemas/BetaNotFoundError/properties/details",
+    "value": {
+      "anyOf": [
+        {
+          "$ref": "#/components/schemas/ErrorDetails"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  {
+    "op": "add",
+    "path": "/components/schemas/BetaRateLimitError/properties/details",
+    "value": {
+      "anyOf": [
+        {
+          "$ref": "#/components/schemas/ErrorDetails"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  {
+    "op": "add",
+    "path": "/components/schemas/BetaGatewayTimeoutError/properties/details",
+    "value": {
+      "anyOf": [
+        {
+          "$ref": "#/components/schemas/ErrorDetails"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  {
+    "op": "add",
+    "path": "/components/schemas/BetaAPIError/properties/details",
+    "value": {
+      "anyOf": [
+        {
+          "$ref": "#/components/schemas/ErrorDetails"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  {
+    "op": "add",
+    "path": "/components/schemas/BetaOverloadedError/properties/details",
+    "value": {
+      "anyOf": [
+        {
+          "$ref": "#/components/schemas/ErrorDetails"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  }
+]

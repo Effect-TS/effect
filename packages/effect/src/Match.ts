@@ -931,6 +931,7 @@ export const whenFilter: <
  *
  * @see {@link discriminators} for defining several discriminator handlers at once
  * @see {@link discriminatorStartsWith} for matching string discriminator values by prefix
+ * @see {@link discriminatorEndsWith} for matching string discriminator values by suffix
  *
  * @stability stable
  * @category defining patterns
@@ -990,6 +991,7 @@ export const discriminator: <D extends string>(
  * ```
  *
  * @see {@link discriminator} for matching exact discriminator values
+ * @see {@link discriminatorEndsWith} for matching string discriminator values by suffix
  *
  * @stability stable
  * @category defining patterns
@@ -1017,6 +1019,71 @@ export const discriminatorStartsWith: <D extends string>(
   Ret,
   Args
 > = internal.discriminatorStartsWith
+
+/**
+ * Matches values where a specified field ends with a given suffix.
+ *
+ * **When to use**
+ *
+ * Use to match string discriminator values that share a common suffix, such as
+ * `"DryadDatasetId"` and `"ZenodoDatasetId"`, with a single handler.
+ *
+ * **Details**
+ *
+ * Instead of checking for exact matches, this helper matches values that share
+ * a common suffix. The handler receives the union members whose field ends with
+ * the suffix, and those members count as handled for `Match.exhaustive`.
+ * Values whose field is missing or not a string fall through to later cases.
+ *
+ * **Example** (Matching discriminator suffixes)
+ *
+ * ```ts import.meta.vitest
+ * import { Match } from "effect"
+ *
+ * type Id =
+ *   | { kind: "DryadDatasetId"; doi: string }
+ *   | { kind: "ZenodoDatasetId"; doi: string }
+ *   | { kind: "ArxivPreprintId"; arxivId: string }
+ *
+ * const describe = Match.type<Id>().pipe(
+ *   Match.discriminatorEndsWith("kind")("DatasetId", (id) => `dataset ${id.doi}`),
+ *   Match.discriminatorEndsWith("kind")("PreprintId", (id) => `preprint ${id.arxivId}`),
+ *   Match.exhaustive
+ * )
+ *
+ * describe({ kind: "ZenodoDatasetId", doi: "10.5281/zenodo.1" }) // => "dataset 10.5281/zenodo.1"
+ * describe({ kind: "ArxivPreprintId", arxivId: "2401.00001" }) // => "preprint 2401.00001"
+ * ```
+ *
+ * @see {@link discriminator} for matching exact discriminator values
+ * @see {@link discriminatorStartsWith} for matching string discriminator values by prefix
+ *
+ * @stability stable
+ * @category defining patterns
+ * @since 4.3.0
+ */
+export const discriminatorEndsWith: <D extends string>(
+  field: D
+) => <
+  R,
+  P extends string,
+  Ret,
+  Fn extends (_: Extract<R, Record<D, `${string}${P}`>>, ...args: Args) => Ret,
+  Args extends Array<any> = []
+>(
+  pattern: P,
+  f: Fn
+) => <I, F, A, Pr>(
+  self: Matcher<I, F, R, A, Pr, Ret, Args>
+) => Matcher<
+  I,
+  Types.AddWithout<F, Extract<R, Record<D, `${string}${P}`>>>,
+  Types.ApplyFilters<I, Types.AddWithout<F, Extract<R, Record<D, `${string}${P}`>>>>,
+  A | ReturnType<Fn>,
+  Pr,
+  Ret,
+  Args
+> = internal.discriminatorEndsWith
 
 /**
  * Matches values based on a field that serves as a discriminator, mapping each
@@ -1239,6 +1306,8 @@ export const tag: <
  * match({ _tag: "A.A" }) // => 1
  * ```
  *
+ * @see {@link tagEndsWith} for matching `_tag` values by suffix
+ *
  * @stability stable
  * @category defining patterns
  * @since 4.0.0
@@ -1263,6 +1332,69 @@ export const tagStartsWith: <
   Ret,
   Args
 > = internal.tagStartsWith
+
+/**
+ * Matches values where the `_tag` field ends with a given suffix.
+ *
+ * **When to use**
+ *
+ * Use to handle every `_tag` that shares a common suffix, such as
+ * `"DryadDatasetId"` and `"ZenodoDatasetId"`, with a single handler.
+ *
+ * **Details**
+ *
+ * The handler receives the union members whose `_tag` ends with the suffix,
+ * and those members count as handled for `Match.exhaustive`. Values whose
+ * `_tag` is missing or not a string fall through to later cases. Use
+ * {@link discriminatorEndsWith} for a different discriminator field.
+ *
+ * **Example** (Matching tag suffixes)
+ *
+ * ```ts import.meta.vitest
+ * import { Match } from "effect"
+ *
+ * type Id =
+ *   | { _tag: "DryadDatasetId"; doi: string }
+ *   | { _tag: "ZenodoDatasetId"; doi: string }
+ *   | { _tag: "ArxivPreprintId"; arxivId: string }
+ *
+ * const describe = Match.type<Id>().pipe(
+ *   Match.tagEndsWith("DatasetId", (id) => `dataset ${id.doi}`),
+ *   Match.tagEndsWith("PreprintId", (id) => `preprint ${id.arxivId}`),
+ *   Match.exhaustive
+ * )
+ *
+ * describe({ _tag: "DryadDatasetId", doi: "10.5061/dryad.1" }) // => "dataset 10.5061/dryad.1"
+ * describe({ _tag: "ArxivPreprintId", arxivId: "2401.00001" }) // => "preprint 2401.00001"
+ * ```
+ *
+ * @see {@link tag} for matching exact `_tag` values
+ * @see {@link tagStartsWith} for matching `_tag` values by prefix
+ *
+ * @stability stable
+ * @category defining patterns
+ * @since 4.3.0
+ */
+export const tagEndsWith: <
+  R,
+  P extends string,
+  Ret,
+  Fn extends (_: Extract<R, Record<"_tag", `${string}${P}`>>, ...args: Args) => Ret,
+  Args extends Array<any> = []
+>(
+  pattern: P,
+  f: Fn
+) => <I, F, A, Pr>(
+  self: Matcher<I, F, R, A, Pr, Ret, Args>
+) => Matcher<
+  I,
+  Types.AddWithout<F, Extract<R, Record<"_tag", `${string}${P}`>>>,
+  Types.ApplyFilters<I, Types.AddWithout<F, Extract<R, Record<"_tag", `${string}${P}`>>>>,
+  ReturnType<Fn> | A,
+  Pr,
+  Ret,
+  Args
+> = internal.tagEndsWith
 
 /**
  * Matches values based on their `_tag` field, mapping each tag to a

@@ -182,6 +182,60 @@ describe("OpenAiLanguageModel", () => {
       }))
   })
 
+  describe("finish reasons for completed tool calls", () => {
+    const call = { id: "item_1", call_id: "call_1", status: "completed" } as const
+    it.effect.each(
+      [
+        {
+          item: { ...call, type: "apply_patch_call", operation: { type: "delete_file", path: "old.txt" } },
+          reason: "tool-calls"
+        },
+        {
+          item: {
+            ...call,
+            type: "shell_call",
+            environment: null,
+            action: { commands: ["ls"], timeout_ms: null, max_output_length: null }
+          },
+          reason: "tool-calls"
+        },
+        {
+          item: { ...call, type: "local_shell_call", action: { type: "exec", command: ["ls"], env: {} } },
+          reason: "tool-calls"
+        },
+        { item: makeWebSearchCall(), reason: "stop" }
+      ] as const
+    )("reports $reason for $item.type", ({ item, reason }) =>
+      Effect.gen(function*() {
+        const options = {
+          prompt: "Use the tool",
+          toolkit: Toolkit.make(
+            OpenAiTool.ApplyPatch({}),
+            OpenAiTool.Shell({}),
+            OpenAiTool.LocalShell({}),
+            OpenAiTool.WebSearch({})
+          ),
+          disableToolCallResolution: true
+        } as const
+        const response = makeDefaultResponse({ output: [item] })
+        const result = yield* LanguageModel.generateText(options).pipe(
+          Effect.provide(OpenAiLanguageModel.model("gpt-4o-mini")),
+          Effect.provide(makeTestLayer({ body: response }))
+        )
+        const parts = yield* LanguageModel.streamText(options).pipe(
+          Stream.runCollect,
+          Effect.provide(OpenAiLanguageModel.model("gpt-4o-mini")),
+          Effect.provide(makeStreamTestLayer([
+            { type: "response.output_item.added", sequence_number: 0, output_index: 0, item },
+            { type: "response.output_item.done", sequence_number: 1, output_index: 0, item },
+            { type: "response.completed", sequence_number: 2, response }
+          ]))
+        )
+
+        deepStrictEqual([result.finishReason, parts.find((part) => part.type === "finish")?.reason], [reason, reason])
+      }))
+  })
+
   describe("generateText", () => {
     describe("message preparation", () => {
       it.effect("forwards prompt cache, safety configuration and text breakpoints", () =>

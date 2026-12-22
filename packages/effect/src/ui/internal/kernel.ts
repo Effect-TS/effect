@@ -441,7 +441,7 @@ export class Instance {
   closed = false
   failure: Cause.Cause<unknown> | undefined = undefined
   live = 0
-  lazy: unknown = undefined
+  lazy: View.Lazies | undefined = undefined
   placed: Map<string, Placed> | undefined = undefined
   closers: Array<() => void> | undefined = undefined
   declare runs: Runs | undefined
@@ -1583,6 +1583,7 @@ export const settle = (
   wake(owner.tree)
   const old = rec.kids![0]!
   const outer = slot
+  const from = born.length
   slot = at
   try {
     if (
@@ -1615,8 +1616,9 @@ export const settle = (
     unplace(host, parentNode, old)
     release(owner, old)
   } catch (error) {
-    fail(owner, "view", Cause.die(error))
+    fail(owner, "view", Cause.die(error), undefined, from)
   } finally {
+    born.length = from
     slot = outer
   }
 }

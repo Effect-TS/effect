@@ -105,6 +105,20 @@ describe("Schema", () => {
   })
 
   describe("SchemaError", () => {
+    it.effect("keeps the original issue on deferred decoding and encoding failures", () =>
+      Effect.gen(function*() {
+        const issue = new SchemaIssue.InvalidValue()
+        const fail = SchemaGetter.transformEffect<string, string>(() => Effect.suspend(() => Effect.fail(issue)))
+        const schema = Schema.String.pipe(Schema.decodeTo(Schema.String, { decode: fail, encode: fail }))
+        for (const parse of [Schema.decodeUnknownEffect(schema), Schema.encodeUnknownEffect(schema)]) {
+          const error = yield* Effect.flip(parse("bad", { reportInput: true }))
+          assertTrue(error instanceof Schema.SchemaError)
+          assertTrue(error.issue._tag === "Encoding")
+          strictEqual(error.issue.input, "bad")
+          strictEqual(error.issue.issue, issue)
+        }
+      }))
+
     it("serializes as a tagged formatted message", () => {
       const schema = Schema.Struct({ profile: Schema.Struct({ email: Schema.String }) })
       const result = Schema.decodeUnknownResult(schema)({ profile: { email: null } })
@@ -909,6 +923,21 @@ Missing key
         []
       )
       deepStrictEqual(ast.propertySignatures.map((propertySignature) => propertySignature.name), ["a", "b", "a"])
+    })
+
+    it("clears an earlier default when a later signature omits the same field", () => {
+      const schema = Schema.make<Schema.Codec<unknown>>(
+        new SchemaAST.Objects([
+          new SchemaAST.PropertySignature(
+            "a",
+            Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed("x"))).ast
+          ),
+          new SchemaAST.PropertySignature("a", Schema.optionalKey(Schema.Number).ast)
+        ], [])
+      )
+      const decode = Schema.decodeUnknownSync(schema)
+      deepStrictEqual(decode({}), {})
+      deepStrictEqual(decode({}, { errors: "all" }), {})
     })
 
     describe("onExcessProperty", () => {

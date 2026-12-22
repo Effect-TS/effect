@@ -257,69 +257,21 @@ const encodeBytes = (bytes: Uint8Array): string => {
     const encoded = base64.encodeBuffer(bytes, "base64")
     if (encoded !== undefined) return encoded
   }
-  // Below ~128 bytes, appending to a string beats filling a byte array and decoding it once.
-  return length < 128 ? encodeShort(bytes) : encodeLong(bytes)
-}
-
-const encodeShort = (bytes: Uint8Array): string => {
-  const length = bytes.length
-  let result = ""
-  let i: number
-  for (i = 2; i < length; i += 3) {
-    result += alphabet[bytes[i - 2] >> 2]
-    result += alphabet[((bytes[i - 2] & 0x03) << 4) | (bytes[i - 1] >> 4)]
-    result += alphabet[((bytes[i - 1] & 0x0f) << 2) | (bytes[i] >> 6)]
-    result += alphabet[bytes[i] & 0x3f]
-  }
-  if (i === length + 1) {
-    result += alphabet[bytes[i - 2] >> 2]
-    result += alphabet[(bytes[i - 2] & 0x03) << 4]
-    result += "=="
-  }
-  if (i === length) {
-    result += alphabet[bytes[i - 2] >> 2]
-    result += alphabet[((bytes[i - 2] & 0x03) << 4) | (bytes[i - 1] >> 4)]
-    result += alphabet[(bytes[i - 1] & 0x0f) << 2]
-    result += "="
-  }
-  return result
-}
-
-const encodeLong = (bytes: Uint8Array): string => {
-  const length = bytes.length
-  const result = new Uint8Array(Math.ceil(length / 3) * 4)
-  let i: number
-  let j = 0
-  for (i = 2; i < length; i += 3, j += 4) {
-    result[j] = alphabetCodes[bytes[i - 2] >> 2]
-    result[j + 1] = alphabetCodes[((bytes[i - 2] & 0x03) << 4) | (bytes[i - 1] >> 4)]
-    result[j + 2] = alphabetCodes[((bytes[i - 1] & 0x0f) << 2) | (bytes[i] >> 6)]
-    result[j + 3] = alphabetCodes[bytes[i] & 0x3f]
-  }
-  if (i === length + 1) {
-    result[j] = alphabetCodes[bytes[i - 2] >> 2]
-    result[j + 1] = alphabetCodes[(bytes[i - 2] & 0x03) << 4]
-    result[j + 2] = paddingCode
-    result[j + 3] = paddingCode
-  }
-  if (i === length) {
-    result[j] = alphabetCodes[bytes[i - 2] >> 2]
-    result[j + 1] = alphabetCodes[((bytes[i - 2] & 0x03) << 4) | (bytes[i - 1] >> 4)]
-    result[j + 2] = alphabetCodes[(bytes[i - 1] & 0x0f) << 2]
-    result[j + 3] = paddingCode
-  }
-  return decoder.decode(result)
+  return base64.encodeJs(bytes, alphabet, alphabetCodes, true)
 }
 
 const encoder = new TextEncoder()
 const decoder = new TextDecoder("utf-8", { ignoreBOM: true })
 const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 const alphabetCodes = encoder.encode(alphabet)
-const paddingCode = "=".charCodeAt(0)
 const invalidCharacter = /[^A-Za-z0-9+/=]/
-const codes = new Uint8Array(123).fill(255)
-for (let i = 0; i < alphabet.length; i++) codes[alphabet.charCodeAt(i)] = i
-codes["=".charCodeAt(0)] = 0
+// Built inside a pure call so that bundles without a decoder drop it.
+const codes = /* @__PURE__ */ (() => {
+  const codes = new Uint8Array(123).fill(255)
+  for (let i = 0; i < alphabet.length; i++) codes[alphabet.charCodeAt(i)] = i
+  codes["=".charCodeAt(0)] = 0
+  return codes
+})()
 
 const getCode = (charCode: number): number => {
   if (charCode >= codes.length || codes[charCode] === 255) {

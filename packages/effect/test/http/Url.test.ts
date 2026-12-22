@@ -1,67 +1,66 @@
 import { describe, it } from "@effect/vitest"
-import { Cause, Redacted, Result } from "effect"
-
+import { Cause, Redacted } from "effect"
 import { Url, UrlParams } from "effect/http"
+import { Assert } from "effect/testing"
 import { vi } from "vitest"
-import {
-  assertFailure,
-  assertInstanceOf,
-  assertSuccess,
-  assertTrue,
-  deepStrictEqual,
-  strictEqual
-} from "../utils/assert.ts"
 
 describe("Url", () => {
-  const testURL = new URL("https://example.com/test")
+  const originalHref = "https://example.com/test"
+  const testURL = new URL(originalHref)
 
-  const expectUrl = (updatedUrl: URL, expected: string) => {
-    assertTrue(updatedUrl !== testURL)
-    assertTrue(updatedUrl.toString() !== testURL.toString())
-    strictEqual(updatedUrl.toString(), expected)
-  }
+  const assertUrl = Assert.helper((url: URL, expected: string) => {
+    Assert.instanceOf(url, URL)
+    Assert.strictEquals(url.href, expected)
+  })
+
+  const expectUrl = Assert.helper((updated: URL, expected: string, input = testURL, href = originalHref) => {
+    Assert.notStrictEquals(updated, input)
+    Assert.strictEquals(input.href, href)
+    assertUrl(updated, expected)
+  })
 
   describe("make", () => {
     it("accepts absolute URLs in opaque-origin documents", () => {
       vi.stubGlobal("location", { origin: "null", pathname: "srcdoc", href: "about:srcdoc" })
       try {
-        assertSuccess(
-          Url.make("https://example.com/api", UrlParams.empty, undefined),
-          new URL("https://example.com/api")
-        )
+        const result = Url.make("https://example.com/api", UrlParams.empty, undefined)
+        Assert.isSuccess(result)
+        assertUrl(result.success, "https://example.com/api")
       } finally {
         vi.unstubAllGlobals()
       }
     })
 
     it("appends query parameters and hash", () => {
-      assertSuccess(
-        Url.make(
-          "https://example.com/test?existing=true",
-          UrlParams.fromInput([["foo", "bar"], ["foo", "baz"]]),
-          "section"
-        ),
-        new URL("https://example.com/test?existing=true&foo=bar&foo=baz#section")
+      const result = Url.make(
+        "https://example.com/test?existing=true",
+        UrlParams.fromInput([["foo", "bar"], ["foo", "baz"]]),
+        "section"
       )
+      Assert.isSuccess(result)
+      assertUrl(result.success, "https://example.com/test?existing=true&foo=bar&foo=baz#section")
     })
 
     it("fails when the URL cannot be constructed", () => {
       const result = Url.make("http://%", UrlParams.empty, undefined)
 
-      assertTrue(Result.isFailure(result))
-      assertInstanceOf(result.failure, Url.UrlError)
+      Assert.isFailure(result)
+      Assert.instanceOf(result.failure, Url.UrlError)
     })
   })
 
   describe("fromString", () => {
     it("parses absolute URLs", () => {
-      const url = Url.fromString(testURL.toString())
-      assertSuccess(url, testURL)
+      const url = Url.fromString(originalHref)
+      Assert.isSuccess(url)
+      assertUrl(url.success, originalHref)
     })
 
-    it("resolves relative URLs against a base URL", () => {
+    it("rejects a relative URL without a base", () => {
       const error = Url.fromString("??")
-      assertFailure(error, new Cause.IllegalArgumentError("Invalid URL: \"??\""))
+      Assert.isFailure(error)
+      Assert.instanceOf(error.failure, Cause.IllegalArgumentError)
+      Assert.strictEquals(error.failure.message, "Invalid URL: \"??\"")
     })
   })
 
@@ -121,18 +120,21 @@ describe("Url", () => {
   })
 
   it("modifyUrlParams", () => {
-    expectUrl(Url.modifyUrlParams(testURL, UrlParams.append("key", "value")), "https://example.com/test?key=value")
+    expectUrl(
+      Url.modifyUrlParams(testURL, UrlParams.append("key", "value")),
+      "https://example.com/test?key=value"
+    )
   })
 
   it("urlParams", () => {
     const params = Url.urlParams(new URL("https://example.com?foo=bar&baz=qux"))
-    deepStrictEqual(params, UrlParams.fromInput([["foo", "bar"], ["baz", "qux"]]))
+    Assert.equals(params, UrlParams.fromInput([["foo", "bar"], ["baz", "qux"]]))
   })
 
   it("setUrlParams", () => {
-    const url = new URL("https://example.com/?foo=bar&a=b")
+    const href = "https://example.com/?foo=bar&a=b"
+    const url = new URL(href)
     const newParams = UrlParams.fromInput([["foo", "bar2"], ["baz", "qux"]])
-    const updatedUrl = Url.setUrlParams(url, newParams)
-    expectUrl(updatedUrl, "https://example.com/?foo=bar2&baz=qux")
+    expectUrl(Url.setUrlParams(url, newParams), "https://example.com/?foo=bar2&baz=qux", url, href)
   })
 })
