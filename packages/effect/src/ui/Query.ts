@@ -1892,22 +1892,8 @@ export class DuplicateName extends Data.TaggedClass("DuplicateName")<{
 }> {}
 
 /**
- * A `staleTime` function threw `error`. The entry is immediately stale.
- *
- * @stability experimental
- * @category problems
- * @since 4.2.2
- */
-export class StaleTimeThrew extends Data.TaggedClass("StaleTimeThrew")<{
-  readonly message: string
-  readonly query: string
-  readonly logKey: string
-  readonly error: unknown
-}> {}
-
-/**
- * A `staleTime` function returned a negative or invalid duration. The entry
- * is immediately stale.
+ * A `staleTime` function threw, or returned a negative or invalid duration.
+ * The entry is immediately stale. `error` says which.
  *
  * @stability experimental
  * @category problems
@@ -1917,6 +1903,7 @@ export class StaleTimeInvalid extends Data.TaggedClass("StaleTimeInvalid")<{
   readonly message: string
   readonly query: string
   readonly logKey: string
+  readonly error: unknown
 }> {}
 
 /**
@@ -2142,7 +2129,6 @@ export class ReactivityMissing extends Data.TaggedClass("ReactivityMissing")<{
  */
 export type Problem =
   | DuplicateName
-  | StaleTimeThrew
   | StaleTimeInvalid
   | IntervalThrew
   | IntervalInvalid
@@ -5555,8 +5541,9 @@ const buildCache = (
       argsKey,
       args,
       logKey: undefined,
-      result: undefined,
-      settledAt: 0,
+      // A saved Success is stale from the start, as a seed is. Its `staleTime` is first evaluated at the next settle.
+      result: saved,
+      settledAt: saved === undefined ? 0 : now(),
       staleMs: 0,
       invalidated: saved !== undefined,
       removed: false,
@@ -5602,7 +5589,6 @@ const buildCache = (
     let byKey = index.get(def.name)
     if (byKey === undefined) index.set(def.name, byKey = new Map())
     byKey.set(argsKey, entry)
-    if (saved !== undefined) setResult(entry, saved, now())
     if (adopting && def.persist) unrestored.add(entry)
     return entry
   }
@@ -5687,33 +5673,21 @@ const buildCache = (
     if (typeof staleTime === "number") return staleTime
     // A failed prefetch has no Success to determine its handoff lifetime.
     if (result._tag === "Failure") return 0
-    let input: Duration.Input
     try {
-      input = staleTime(result, entry.args)
+      return nonNegative(name, "staleTime", staleTime(result, entry.args))
     } catch (error) {
       const logKey = logKeyOf(entry)
       report(
-        new StaleTimeThrew({
+        new StaleTimeInvalid({
           query: name,
           logKey,
           error,
-          message: "[Query] staleTime of " + quote(name) + " threw at " + logKey + ". The entry is stale."
+          message: "[Query] staleTime of " + quote(name) + " threw or returned an invalid duration at " + logKey +
+            ". The entry is stale."
         })
       )
       return 0
     }
-    const duration = Duration.fromInput(input)
-    if (Option.isSome(duration) && !Duration.isNegative(duration.value)) return Duration.toMillis(duration.value)
-    const logKey = logKeyOf(entry)
-    report(
-      new StaleTimeInvalid({
-        query: name,
-        logKey,
-        message: "[Query] staleTime of " + quote(name) + " returned a negative or invalid duration at " + logKey +
-          ". The entry is stale."
-      })
-    )
-    return 0
   }
   const setResult = (entry: Entry, result: Settled, settledAt: number): void => {
     entry.result = result
@@ -7300,7 +7274,8 @@ const buildCache = (
       const saved = savedOf(entry.def, entry.argsKey)
       if (saved === undefined) continue
       if (result === undefined) {
-        setResult(entry, saved, now())
+        entry.result = saved
+        entry.settledAt = now()
         entry.invalidated = true
       } else {
         entry.result = AsyncResult.failure(result.cause, {
@@ -7482,13 +7457,10 @@ const buildCache = (
     const existing = lookup(def, data.argsKey)
     if (existing?.result !== undefined) return false
     const entry = existing ?? ensureEntry(def, data.args, data.argsKey)
-    setResult(
-      entry,
-      AsyncResult.success(data.result.value, {
-        timestamp: data.result.timestamp
-      }),
-      now()
-    )
+    entry.result = AsyncResult.success(data.result.value, {
+      timestamp: data.result.timestamp
+    })
+    entry.settledAt = now()
     entry.invalidated = true
     afterQuiet(entry)
     return true
@@ -7519,7 +7491,8 @@ const buildCache = (
   }
   const listen = (
     signal: Signal,
-    trigger: "visibility" | "connectivity"
+    trigger: "visibility" | "connectivity",
+    edge: number
   ): () => void => {
     let last = signal.get()
     return signal.subscribe((value) => {
@@ -7528,12 +7501,12 @@ const buildCache = (
       if (disposed || settleOnce) return
       if (trigger === "visibility" && was && !value) persistence?.flush()
       if (was || !value) return
-      pendingEdges |= trigger === "visibility" ? visibilityEdge : connectivityEdge
+      pendingEdges |= edge
       if (!paused()) edgePass(trigger)
     })
   }
-  const offVisibility = listen(visibility, "visibility")
-  const offConnectivity = listen(connectivity, "connectivity")
+  const offVisibility = listen(visibility, "visibility", visibilityEdge)
+  const offConnectivity = listen(connectivity, "connectivity", connectivityEdge)
 
   // -- the service ------------------------------------------------------------
   const self: CacheInternals = {

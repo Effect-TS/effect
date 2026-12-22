@@ -668,7 +668,7 @@ describe("Query", () => {
       const args = { id: "1" }
       yield* watch(GetUser.changes(args))
       yield* advance(10)
-      const [threw] = yield* TestQuery.expectProblem("StaleTimeThrew")
+      const [threw] = yield* TestQuery.expectProblem("StaleTimeInvalid")
       assert.strictEqual(threw.error, error)
       assert.isTrue((yield* TestQuery.entry(GetUser, args))?.stale)
       yield* GetUser.prefetch(args)
@@ -1838,7 +1838,7 @@ describe("Query", () => {
         yield* Fiber.interrupt(fiber)
 
         assert.strictEqual(calls, 2)
-        assert.deepStrictEqual(evaluations, ["inbox/draft", "inbox/draft"])
+        assert.deepStrictEqual(evaluations, ["inbox/draft"])
         assert.strictEqual(seen.length, 2)
         assert(AsyncResult.isSuccess(seen[0]))
         assert.deepStrictEqual(seen[0].value, ["draft", "todo"])
