@@ -40,7 +40,7 @@ import * as Predicate from "../Predicate.ts"
 import * as PubSub from "../PubSub.ts"
 import * as Queue from "../Queue.ts"
 import * as RcMap from "../RcMap.ts"
-import { CurrentLogLevel, Scheduler } from "../References.ts"
+import { CurrentLogLevel, LogToStderr, Scheduler } from "../References.ts"
 import * as Result from "../Result.ts"
 import * as Rpc from "../rpc/Rpc.ts"
 import * as RpcClient from "../rpc/RpcClient.ts"
@@ -2798,7 +2798,16 @@ const layerWithRuntime = (options: {
  * stopping the server does not report a client disconnect. In either mode,
  * stopping the server abandons the requests it interrupts without replying.
  *
+ * stdout is reserved for protocol messages. The layer sets `Logger.LogToStderr`
+ * for the server and its `registrations`, so the default logger and the TTY
+ * pretty logger write to stderr.
+ *
  * **Gotchas**
+ *
+ * Direct `Console.log` calls and loggers built with `Logger.withConsoleLog`,
+ * such as `Logger.consoleJson`, still write to stdout and corrupt the protocol
+ * stream. Use `Logger.withConsoleError` instead. Layers provided to this layer
+ * from outside need `Logger.LogToStderr` set separately.
  *
  * With the default `"drain"`, a tool handler that never completes keeps the
  * process alive after the client closes stdin. Use `onStdinEnd: "interrupt"`
@@ -2842,7 +2851,8 @@ export const layerStdio = <
     Layer.provide(Layer.succeed(
       RpcSerialization.RpcSerialization,
       mcpStdioSerialization(options.protocols, options.maxBufferSize)
-    ))
+    )),
+    Layer.provide(Layer.succeed(LogToStderr, true))
   ) as any
 
 const mcpStdioSerialization = (
@@ -3293,11 +3303,12 @@ interface McpJsonRpcParser extends RpcSerialization.Parser {
 function mcpJsonRpcSerialization(options?: {
   readonly contentType?: string | undefined
 }) {
-  const serialization = RpcSerialization.jsonRpc({ ...options, strict: true })
+  const rpcOptions = { ...options, strict: true }
+  const serialization = RpcSerialization.jsonRpc(rpcOptions)
   return {
     ...serialization,
     makeUnsafe: (options?: Parameters<typeof serialization.makeUnsafe>[0]): McpJsonRpcParser => {
-      const parser = serialization.makeUnsafe(options)
+      const parser = RpcSerialization.makeJsonRpcParser(rpcOptions, options)
       const cancelledIds = new Set<string | number>()
       // Placeholder ids of invalid batch entries, written back as `null`. They
       // are fractions, so they never collide with a valid client id.
@@ -3312,7 +3323,7 @@ function mcpJsonRpcSerialization(options?: {
       return {
         decode: parser.decode,
         decodeMessage: (message) =>
-          parser.decode(JSON.stringify(Array.isArray(message) ? message.map(invalidRequest) : message)),
+          parser.decodeMessage(Array.isArray(message) ? message.map(invalidRequest) : message),
         encode: (response) => {
           if (Predicate.isReadonlyObject(response)) {
             const cancelledId = cancelledResponses.get(response)

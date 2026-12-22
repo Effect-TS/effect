@@ -42,6 +42,7 @@ const idle = {
   composed: null,
   edit: null,
   edits: 0,
+  inspected: true,
   label: null,
   android: false,
   rtl: false
