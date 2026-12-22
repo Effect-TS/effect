@@ -49,7 +49,7 @@ import * as TestConsole from "effect/testing/TestConsole"
 import * as Tracer from "effect/Tracer"
 import { collectGarbage } from "../../utils/gc.ts"
 import { makeHeldServerScheduler } from "./TestUtils/McpHeldScheduler.ts"
-import { initializeHttpSession, makeHttpHarness, MCP_ENDPOINT } from "./TestUtils/McpHttpHarness.ts"
+import { initializeHttpSession, makeHttpHarness } from "./TestUtils/McpHttpHarness.ts"
 import { makeMcpSseReader, readMcpHttpResponse } from "./TestUtils/McpHttpResponse.ts"
 import { makeServerLayer } from "./TestUtils/McpServerLayer.ts"
 import { makeMcpStdioHarness } from "./TestUtils/McpStdioHarness.ts"
@@ -3740,43 +3740,14 @@ describe("McpServer", () => {
           )).pipe(Layer.provideMerge(makeServerLayer({ name: "HttpDynamicTool", protocols: [protocol] })))
         )
 
-        const response = yield* Effect.promise(async () => {
-          const post = (body: unknown, headers?: HeadersInit) =>
-            harness.handler(
-              new Request(MCP_ENDPOINT, {
-                method: "POST",
-                headers: {
-                  accept: "application/json, text/event-stream",
-                  "content-type": "application/json",
-                  ...headers
-                },
-                body: JSON.stringify(body)
-              })
-            )
-
-          const init = await post({
-            jsonrpc: "2.0",
-            id: "initialize",
-            method: "initialize",
-            params: {
-              protocolVersion: protocol.protocolVersion,
-              capabilities: {},
-              clientInfo: { name: "test", version: "1.0.0" }
-            }
-          })
-          await init.json()
-          const sessionId = init.headers.get("Mcp-Session-Id")
-          assert.isNotNull(sessionId)
-          const headers = { "Mcp-Session-Id": sessionId, "Mcp-Protocol-Version": protocol.protocolVersion }
-          const initialized = await post({ jsonrpc: "2.0", method: "notifications/initialized" }, headers)
-          assert.strictEqual(initialized.status, 202)
-          return post({
-            jsonrpc: "2.0",
-            id: "register",
-            method: "tools/call",
-            params: { name: "Register" }
-          }, headers)
-        })
+        // No macrotask passes before the call, so the startup registration is still pending.
+        const headers = yield* initializeHttpSession(harness, protocol)
+        const response = yield* harness.post({
+          jsonrpc: "2.0",
+          id: "register",
+          method: "tools/call",
+          params: { name: "Register" }
+        }, headers)
 
         const stream = makeMcpSseReader(response)
         yield* Effect.addFinalizer(() => stream.cancel)

@@ -2694,10 +2694,13 @@ const runWithRuntime = Effect.fnUntraced(function*(
       }
     }, (effect, { origins }) =>
       // Release callers with no outbox delivery, including when dispatch fails.
-      Effect.ensuring(effect, Effect.sync(() => {
-        for (const delivered of origins.values()) Deferred.doneUnsafe(delivered, Exit.void)
-        origins.clear()
-      })))),
+      Effect.ensuring(
+        effect,
+        Effect.sync(() => {
+          for (const delivered of origins.values()) Deferred.doneUnsafe(delivered, Exit.void)
+          origins.clear()
+        })
+      ))),
     Effect.ignoreCause,
     Effect.forever,
     Effect.forkScoped
