@@ -48,7 +48,7 @@ const makeExporter = (
     readonly maxBatchSize?: number | "disabled"
     readonly maxQueueSize?: number | undefined
     readonly concurrency?: number | "unbounded" | undefined
-    readonly onDrop?: ((count: number) => void) | undefined
+    readonly onDrop?: ((event: OtlpExporter.DropEvent) => void) | undefined
     readonly shutdownTimeout?: Duration.Input
     readonly body?: (data: Array<any>) => HttpBody.HttpBody
     readonly headers?: Headers.Input | undefined
@@ -354,6 +354,27 @@ describe("OtlpExporter", () => {
       assert.strictEqual(yield* Ref.get(interrupted), 1)
     }))
 
+  it.effect("completes shutdown cleanup when onDrop throws", () =>
+    Effect.gen(function*() {
+      const scope = yield* Scope.make()
+      const { httpClient, interrupted, started } = yield* makeControlledHttpClient(1)
+      const exporter = yield* makeExporter(httpClient, {
+        concurrency: 1,
+        onDrop: () => {
+          throw new Error("boom")
+        }
+      }).pipe(Scope.provide(scope))
+
+      exporter.push({ value: 1 })
+      yield* Deferred.await(started[0])
+      exporter.push({ value: 2 })
+
+      const closeFiber = yield* Effect.forkChild(Scope.close(scope, Exit.void))
+      yield* TestClock.adjust("1 second")
+      assert.isTrue(Exit.hasDies(yield* Fiber.await(closeFiber)))
+      assert.strictEqual(yield* Ref.get(interrupted), 1)
+    }))
+
   it.effect("does not initiate or wait for delivery when disabled", () =>
     Effect.gen(function*() {
       const scope = yield* Scope.make()
@@ -368,7 +389,7 @@ describe("OtlpExporter", () => {
         }),
         Effect.succeed as HttpClient.HttpClient.Preprocess<HttpClientError.HttpClientError, never>
       )
-      let dropped = 0
+      const dropped: Array<OtlpExporter.DropEvent> = []
       const flusher = yield* OtlpExporter.Flusher
       const exporter = yield* OtlpExporter.make({
         label: "OtlpExporterTest",
@@ -378,9 +399,7 @@ describe("OtlpExporter", () => {
         maxBatchSize: 1,
         maxQueueSize: 4,
         concurrency: 1,
-        onDrop: (count) => {
-          dropped += count
-        },
+        onDrop: (event) => dropped.push(event),
         body: () => [HttpBody.empty, Effect.void],
         shutdownTimeout: "1 second"
       }).pipe(
@@ -406,7 +425,7 @@ describe("OtlpExporter", () => {
 
       yield* Scope.close(scope, Exit.void)
       assert.strictEqual(yield* Ref.get(attempts), 1)
-      assert.strictEqual(dropped, 0)
+      assert.deepStrictEqual(dropped, [{ count: 1, reason: "disabled" }, { count: 1, reason: "disabled" }])
     }).pipe(Effect.provide(OtlpExporter.layerFlusher)))
 
   for (const phase of ["before", "during"] as const) {
@@ -420,7 +439,6 @@ describe("OtlpExporter", () => {
         const interruptedA = yield* Ref.make(0)
         const batches: Array<Array<number>> = []
         let requestIndex = 0
-        let dropped = 0
 
         const httpClient = HttpClient.makeWith(
           Effect.fnUntraced(function*(requestEffect) {
@@ -449,9 +467,6 @@ describe("OtlpExporter", () => {
           maxBatchSize: 1,
           maxQueueSize: 4,
           concurrency: 2,
-          onDrop: (count) => {
-            dropped += count
-          },
           body(data) {
             batches.push(data.map((item) => item.value))
             return [HttpBody.empty, Effect.void]
@@ -510,7 +525,6 @@ describe("OtlpExporter", () => {
           assert.strictEqual(yield* Ref.get(interruptedA), 0)
         }
         assert.deepStrictEqual(batches, [[1], [2]])
-        assert.strictEqual(dropped, 0)
       }).pipe(Effect.provide(OtlpExporter.layerFlusher)))
   }
 
@@ -544,14 +558,12 @@ describe("OtlpExporter", () => {
         Effect.succeed as HttpClient.HttpClient.Preprocess<HttpClientError.HttpClientError, never>
       )
 
-      let dropped = 0
+      const dropped: Array<OtlpExporter.DropEvent> = []
       const exporter = yield* makeExporter(httpClient, {
         maxBatchSize: 2,
         maxQueueSize: 3,
         concurrency: 2,
-        onDrop: (count) => {
-          dropped += count
-        },
+        onDrop: (event) => dropped.push(event),
         body(data) {
           batches.push(data.map((item) => item.value))
           return HttpBody.empty
@@ -572,7 +584,7 @@ describe("OtlpExporter", () => {
       exporter.push({ value: 7 })
       exporter.push({ value: 8 })
       exporter.push({ value: 9 })
-      assert.strictEqual(dropped, 2)
+      assert.deepStrictEqual(dropped, [{ count: 1, reason: "overflow" }, { count: 1, reason: "overflow" }])
       assert.isFalse(yield* Deferred.isDone(started[2]))
 
       // Batch 0 returns 500 and enters 1s retry backoff; slot stays occupied so [5, 6] cannot start
@@ -596,7 +608,7 @@ describe("OtlpExporter", () => {
       yield* Scope.close(scope, Exit.void)
       assert.deepStrictEqual(batches, [[1, 2], [3, 4], [5, 6], [7]])
       assert.strictEqual(maxInFlight, 2)
-      assert.strictEqual(dropped, 2)
+      assert.deepStrictEqual(dropped, [{ count: 1, reason: "overflow" }, { count: 1, reason: "overflow" }])
     }))
 
   it.effect("serializes overlapping timer and threshold exports when concurrency is 1", () =>
@@ -675,15 +687,13 @@ describe("OtlpExporter", () => {
         }),
         Effect.succeed as HttpClient.HttpClient.Preprocess<HttpClientError.HttpClientError, never>
       )
-      let dropped = 0
+      const dropped: Array<OtlpExporter.DropEvent> = []
       const exporter = yield* makeExporter(httpClient, {
         maxBatchSize: 1,
         maxQueueSize: 4,
         concurrency: 2,
         shutdownTimeout: "40 millis",
-        onDrop: (count) => {
-          dropped += count
-        },
+        onDrop: (event) => dropped.push(event),
         body(data) {
           batches.push(data.map((item) => item.value))
           return HttpBody.empty
@@ -695,6 +705,7 @@ describe("OtlpExporter", () => {
       yield* Deferred.await(started[0])
       yield* Deferred.await(started[1])
       exporter.push({ value: 3 })
+      exporter.push({ value: 4 })
 
       const closeFiber = yield* Effect.forkChild(Scope.close(scope, Exit.void))
       yield* TestClock.adjust("40 millis")
@@ -705,7 +716,8 @@ describe("OtlpExporter", () => {
       yield* Deferred.succeed(gate, undefined)
       yield* yieldNowN(5)
       assert.deepStrictEqual(batches, [[1], [2]])
-      assert.strictEqual(dropped, 0)
+      exporter.push({ value: 5 })
+      assert.deepStrictEqual(dropped, [{ count: 2, reason: "shutdown" }, { count: 1, reason: "shutdown" }])
     }))
 
   it.effect("normalizes fractional maxBatchSize and NaN limits without wedging or unbounding", () =>
@@ -729,7 +741,7 @@ describe("OtlpExporter", () => {
         const bounded = yield* makeExporter(httpClient, {
           maxBatchSize: "disabled",
           maxQueueSize: Number.NaN,
-          onDrop: (count) => {
+          onDrop: ({ count }) => {
             dropped += count
           }
         })
@@ -1226,7 +1238,7 @@ describe("OtlpExporter", () => {
               exportInterval: "1 hour",
               maxBatchSize: "disabled",
               maxQueueSize: 2,
-              onDrop: (count) => {
+              onDrop: ({ count }) => {
                 dropped += count
               },
               exportEmpty: true,

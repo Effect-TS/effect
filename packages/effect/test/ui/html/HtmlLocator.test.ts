@@ -455,7 +455,12 @@ describe("HtmlLocator", () => {
         <progress id="download" value="70" max="100">70</progress>
         <button aria-labelledby="download">Open</button>
         <img id="draft" alt="" title="Draft">
-        <button aria-labelledby="draft">Open</button>`
+        <button aria-labelledby="draft">Open</button>
+        <div hidden><label for="muted">Muted</label></div>
+        <input id="muted" type="checkbox" placeholder="Missing">
+        <button aria-labelledby="muted">Toggle</button>
+        <input id="blank" type="submit" value="">
+        <button aria-labelledby="blank">Toggle</button>`
       expect(
         HtmlLocator.queryAllByRole(container, "button").map((node) => HtmlLocator.nameOf(container, node))
       ).toEqual([
@@ -469,11 +474,57 @@ describe("HtmlLocator", () => {
         "Chart Sales",
         "Legend Content",
         "70",
-        "Open"
+        "Open",
+        "Toggle",
+        "Submit",
+        "Toggle"
       ])
       expect(
         HtmlLocator.queryAllByRole(container, "button", { name: "Daily digest" })
       ).toEqual([container.querySelector("button")])
+    })
+
+    it("aria-labelledby excludes hidden descendants of visible targets, but includes hidden targets", () => {
+      const hiddenOnly = el("button", { "aria-labelledby": "icon-only" })
+      const visibleWithHidden = el("button", { "aria-labelledby": "save-label" })
+      const hiddenTarget = el("button", { "aria-labelledby": "hidden-label" })
+      const mixed = el("button", { "aria-labelledby": "save-label hidden-label" })
+      const hiddenAncestor = el("button", { "aria-labelledby": "nested-label" })
+      const inertTarget = el("button", { "aria-labelledby": "inert-label" })
+      const tree = el(
+        "div",
+        {},
+        el("span", { id: "icon-only" }, el("span", { "aria-hidden": "true" }, text("star"))),
+        el("span", { id: "save-label" }, text("Save "), el("span", { "aria-hidden": "true" }, text("star"))),
+        el(
+          "span",
+          { id: "hidden-label", "aria-hidden": "true" },
+          el("span", { "aria-hidden": "true" }, text("draft"))
+        ),
+        el(
+          "div",
+          { hidden: "" },
+          el("span", { id: "nested-label" }, el("span", { "aria-hidden": "true" }, text("nested")))
+        ),
+        el(
+          "span",
+          { id: "inert-label", inert: "" },
+          text("Open "),
+          el("span", { "aria-hidden": "true" }, text("star"))
+        ),
+        hiddenOnly,
+        visibleWithHidden,
+        hiddenTarget,
+        mixed,
+        hiddenAncestor,
+        inertTarget
+      )
+      expect(
+        [hiddenOnly, visibleWithHidden, hiddenTarget, mixed, hiddenAncestor, inertTarget].map((node) =>
+          HtmlLocator.nameOf(tree, node)
+        )
+      ).toEqual(["", "Save", "draft", "Save draft", "nested", "Open"])
+      expect(HtmlLocator.queryAllByRole(tree, "button", { name: "star" })).toEqual([])
     })
 
     it("accessibleElements lists what has a role and isn't hidden, as it was when read", () => {

@@ -224,6 +224,7 @@ interface Entry<N> {
   readonly node: N
   readonly role: string | undefined
   readonly hidden: boolean
+  readonly inert: boolean
   readonly inSection: boolean
 }
 
@@ -393,7 +394,8 @@ const buildIndex = <N>(root: N): Index<N> => {
       role: explicit !== undefined && explicit !== ""
         ? explicit
         : implicitRole(reader, node, inSection),
-      hidden: isHiddenHere || inertHere,
+      hidden: isHiddenHere,
+      inert: inertHere,
       inSection
     }
     entries.push(entry)
@@ -502,19 +504,42 @@ const contentText = <N>(
   return phrasing.has(tag) ? inner : ` ${inner} `
 }
 
-/** Inputs that hold no text of their own, so where they're referenced they contribute their name. */
-const isNamedInput = <N>(reader: Reader<N>, node: N): boolean =>
-  reader.tag(node) === "input" &&
-  /^(button|checkbox|image|radio|reset|submit)$/i.test(reader.attr(node, "type") ?? "")
+/**
+ * The text a checkbox, radio button or button input contributes where it's referenced. Unlike its own name,
+ * this leaves out hidden labels and the placeholder, and an empty `value` isn't replaced by a default. Its
+ * `aria-labelledby` isn't followed, so references can't cycle. Other inputs contribute nothing.
+ */
+const referencedInputText = <N>(index: Index<N>, node: N): string => {
+  const { reader } = index
+  const type = (reader.attr(node, "type") ?? "").toLowerCase()
+  const isButton = type === "button" || type === "submit" || type === "reset" || type === "image"
+  if (!isButton && type !== "checkbox" && type !== "radio") return ""
+  const labels = index.labels.get(node)?.filter((label) => !index.byNode.get(label)!.hidden)
+  // Without the attribute, a DOM button's `value` property is always "", so only a structural one says anything.
+  const value = reader.attr(node, "value") ??
+    (isDom(node) ? undefined : reader.prop(node, "value") as string | undefined) ??
+    (type === "submit" ? "Submit" : type === "reset" ? "Reset" : undefined)
+  return [
+    reader.attr(node, "aria-label"),
+    labels?.map((label) => contentText(index, label, node, false)).join(" "),
+    type === "image" ? reader.attr(node, "alt") : undefined,
+    isButton ? value : undefined,
+    reader.attr(node, "title")
+  ].find((text) => text !== undefined && text.trim() !== "") ?? ""
+}
 
+/**
+ * The text of the elements `ids` refers to. Hidden parts count only when the referenced element is itself
+ * hidden. An inert one is still visible, so its hidden parts are left out.
+ */
 const textOfIds = <N>(index: Index<N>, ids: string): string =>
   normalize(
     ids.trim().split(/\s+/).map((id) => {
       const node = index.byId.get(id)
       if (node === undefined) return ""
-      return isNamedInput(index.reader, node)
-        ? ownName(index, index.byNode.get(node)!)
-        : contentText(index, node, undefined, true)
+      return index.reader.tag(node) === "input"
+        ? referencedInputText(index, node)
+        : contentText(index, node, undefined, index.byNode.get(node)!.hidden)
     }).join(" ")
   )
 
@@ -530,21 +555,13 @@ const firstChildText = <N>(
 }
 
 const computeName = <N>(index: Index<N>, entry: Entry<N>): string => {
-  const labelledBy = index.reader.attr(entry.node, "aria-labelledby")
+  const { reader } = index
+  const node = entry.node
+  const labelledBy = reader.attr(node, "aria-labelledby")
   if (labelledBy !== undefined && labelledBy.trim() !== "") {
     const name = textOfIds(index, labelledBy)
     if (name !== "") return name
   }
-  return ownName(index, entry)
-}
-
-/**
- * The accessible name with `aria-labelledby` left out. Referenced inputs use this, so references aren't
- * followed further and can't cycle.
- */
-const ownName = <N>(index: Index<N>, entry: Entry<N>): string => {
-  const { reader } = index
-  const node = entry.node
   const label = reader.attr(node, "aria-label")
   if (label !== undefined && label.trim() !== "") return normalize(label)
   const tag = reader.tag(node)
@@ -673,7 +690,7 @@ const select = <N>(
     : matcher(typeof name === "string" ? normalize(name) : name)
   for (const entry of index.entries) {
     if (entry.role !== role) continue
-    if (entry.hidden && options?.hidden !== true) continue
+    if ((entry.hidden || entry.inert) && options?.hidden !== true) continue
     if (
       options?.checked !== undefined &&
       isChecked(index.reader, entry.node) !== options.checked
@@ -743,7 +760,7 @@ export const getByRole: {
 const accessible = <N>(index: Index<N>): ReadonlyArray<AccessibleElement<N>> => {
   const out: Array<AccessibleElement<N>> = []
   for (const entry of index.entries) {
-    if (entry.role === undefined || entry.hidden) continue
+    if (entry.role === undefined || entry.hidden || entry.inert) continue
     out.push({ node: entry.node, role: entry.role, name: computeName(index, entry) })
   }
   return out
