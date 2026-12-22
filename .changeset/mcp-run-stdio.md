@@ -1,5 +1,6 @@
 ---
 "effect": patch
+"@effect/platform-node-shared": patch
 ---
 
-Add `McpServer.runStdio`, which completes when a stdio session ends and fails when stdout fails. `McpServer.layerStdio`, `RpcServer.makeProtocolStdio` and `RpcServer.layerProtocolStdio` now log a stdout failure to stderr and exit with code 1 instead of retrying, which could lose a response and still exit with code 0.
+Add `McpServer.runStdio`, which completes when a stdio session ends and fails when stdout fails, and stop MCP servers that share a registry from receiving each other's progress and log notifications or missing list changes. A stdout failure in `McpServer.layerStdio`, `RpcServer.makeProtocolStdio` or `RpcServer.layerProtocolStdio` is now logged to stderr and exits with code 1 instead of being retried, and interrupting `McpServer.layerStdio` discards responses that have not been written yet. `NodeStdio` and `NodeSink` with `endOnDone: false` now wait for their final writes and report their failures.

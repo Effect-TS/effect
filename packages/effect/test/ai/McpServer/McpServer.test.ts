@@ -4501,47 +4501,96 @@ describe("McpServer", () => {
           yield* Fiber.interrupt(server)
         }))
 
-      it.effect("should complete runStdio sessions independently when they share a registry", () =>
+      it.effect("should keep runStdio sessions independent when they share a registry", () =>
         Effect.gen(function*() {
-          yield* McpServer.registerResource({
-            uri: "file:///shared.txt",
-            name: "shared",
-            content: Effect.succeed("shared")
+          const server = yield* McpServer.McpServer
+          yield* server.addTool({
+            tool: new McpSchema.Tool({ name: "report", inputSchema: { type: "object" } }),
+            annotations: Context.empty(),
+            handle: () =>
+              server.notifications["notifications/progress"]({ progressToken: "token", progress: 1 }).pipe(
+                Effect.andThen(server.notifications["notifications/tools/list_changed"]({})),
+                Effect.as(new McpSchema.CallToolResult({ content: [] }))
+              )
           })
-          const start = Effect.gen(function*() {
+          const release = yield* Deferred.make<void>()
+          const start = Effect.fnUntraced(function*(writeNotification: Effect.Effect<void>) {
             const stdin = yield* Queue.unbounded<Uint8Array, Cause.Done>()
-            const stdout = yield* Queue.unbounded<string | Uint8Array>()
+            const output: Array<unknown> = []
+            const replies = yield* Queue.unbounded<unknown>()
             const fiber = yield* McpServer.runStdio(options).pipe(
               Effect.provide(Stdio.layerTest({
                 stdin: Stream.fromQueue(stdin),
-                stdout: () => Sink.forEach((chunk) => Queue.offer(stdout, chunk))
+                stdout: () =>
+                  Sink.forEach((chunk) => {
+                    const message = decode(chunk)
+                    output.push(message.method ?? message.id)
+                    return message.method === undefined ? Queue.offer(replies, message.id) : writeNotification
+                  })
               })),
               Effect.forkScoped
             )
-            yield* Queue.offer(stdin, encode(initialize))
-            yield* Queue.take(stdout)
-            return { stdin, stdout, fiber }
+            yield* Queue.offer(stdin, encode(initialize, { jsonrpc: "2.0", method: "notifications/initialized" }))
+            yield* Queue.take(replies)
+            return { stdin, output, replies, fiber }
           })
-          const first = yield* start
-          const second = yield* start
-
-          yield* Queue.end(first.stdin)
-          yield* Fiber.join(first.fiber)
+          const stalled = yield* start(Deferred.await(release))
+          const active = yield* start(Effect.void)
 
           yield* Queue.offer(
-            second.stdin,
-            encode(
-              { jsonrpc: "2.0", method: "notifications/initialized" },
-              { jsonrpc: "2.0", id: 2, method: "resources/read", params: { uri: "file:///shared.txt" } }
-            )
+            active.stdin,
+            encode({
+              jsonrpc: "2.0",
+              id: 2,
+              method: "tools/call",
+              params: { name: "report", arguments: {}, _meta: { progressToken: "token" } }
+            })
           )
-          assert.deepInclude(decode(yield* Queue.take(second.stdout)), {
-            id: 2,
-            result: { contents: [{ uri: "file:///shared.txt", text: "shared" }] }
-          })
-          yield* Queue.end(second.stdin)
-          yield* Fiber.join(second.fiber)
+          yield* Queue.take(active.replies)
+          yield* Queue.end(active.stdin)
+          yield* Fiber.join(active.fiber)
+          assert.deepStrictEqual(active.output, [
+            1,
+            "notifications/progress",
+            "notifications/tools/list_changed",
+            2
+          ])
+
+          yield* Deferred.succeed(release, undefined)
+          yield* Queue.end(stalled.stdin)
+          yield* Fiber.join(stalled.fiber)
+          assert.deepStrictEqual(stalled.output, [1, "notifications/tools/list_changed"])
         }).pipe(Effect.provide(McpServer.McpServer.layer)))
+
+      it.effect("should keep runStdio registrations open until the registry closes", () =>
+        Effect.gen(function*() {
+          const events: Array<string> = []
+          const registrations = Layer.effectDiscard(Effect.gen(function*() {
+            yield* Effect.acquireRelease(
+              Effect.sync(() => events.push("acquired")),
+              () => Effect.sync(() => events.push("released"))
+            )
+            yield* McpServer.registerResource({
+              uri: "file:///shared.txt",
+              name: "shared",
+              content: Effect.sync(() => {
+                events.push("read")
+                return "shared"
+              })
+            })
+          })).pipe(Layer.provide(McpServer.McpServer.layer))
+          const session = McpServer.runStdio({ ...options, registrations }).pipe(
+            Effect.provide(Stdio.layerTest({
+              stdin: Stream.make(encode(
+                initialize,
+                { jsonrpc: "2.0", method: "notifications/initialized" },
+                { jsonrpc: "2.0", id: 2, method: "resources/read", params: { uri: "file:///shared.txt" } }
+              ))
+            }))
+          )
+          yield* Effect.andThen(session, session).pipe(Effect.provide(McpServer.McpServer.layer))
+          assert.deepStrictEqual(events, ["acquired", "read", "read", "released"])
+        }))
     })
 
     it.effect("should deliver stateless request notifications over stdio", () =>

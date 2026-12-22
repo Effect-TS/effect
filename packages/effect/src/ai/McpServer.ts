@@ -121,15 +121,19 @@ interface ServerState {
   readonly core: McpCore.McpCore
   // Registers a skill's own file, skipping the check that reserves it for the skill.
   readonly addSkillFile: McpServer["Service"]["addResource"]
-  readonly notifications: Queue.Dequeue<QueuedServerNotification>
-  readonly notificationDelivery: { consumers: number; listChangeRevision: number; requestEndpoints: number }
+  readonly notificationDelivery: {
+    // One queue per running server, so servers sharing the registry deliver independently.
+    readonly servers: Set<Queue.Queue<QueuedServerNotification>>
+    listChangeRevision: number
+  }
   readonly globalMiddleware: Array<middleware.Fn<any, any, any>>
+  // Registration layers a transport builds for this registry.
+  readonly registrations: { readonly memoMap: Layer.MemoMap; readonly scope: Scope.Scope }
 }
 type WithState = McpServer["Service"] & { [stateKey]: ServerState }
 const serverState = (server: McpServer["Service"]): ServerState => (server as WithState)[stateKey]
 
-// Request-scoped HTTP servers deliver a request's own notifications through
-// that request's server instead of the shared notification queue.
+// The queue of the server handling the current request.
 const RequestNotificationQueue = Context.Reference<Queue.Queue<QueuedServerNotification> | undefined>(
   "effect/ai/McpServer/RequestNotificationQueue",
   { defaultValue: () => undefined }
@@ -1173,6 +1177,7 @@ export class McpServer extends Context.Service<McpServer, {
    */
   static readonly make = Effect.gen(function*() {
     const internalCore = yield* McpCore.make
+    const memoMap = Layer.CurrentMemoMap.forkOrCreate(yield* Effect.context<never>(), { fresh: [McpServer.layer] })
     const toolIndex = new Map<string, number>()
     const tools = Arr.empty<{
       readonly tool: McpTool
@@ -1190,12 +1195,27 @@ export class McpServer extends Context.Service<McpServer, {
       readonly prompt: Prompt
       readonly annotations: Context.Context<never>
     }> = []
-    const notificationsQueue = yield* Queue.make<QueuedServerNotification>()
     const globalMiddleware: Array<AnyMiddlewareFn> = []
-    const notificationDelivery = { consumers: 0, listChangeRevision: 0, requestEndpoints: 0 }
-    // With only request-scoped endpoints, no long-lived server ever takes from the shared queue.
-    const withoutSharedConsumer = () =>
-      notificationDelivery.consumers === 0 && notificationDelivery.requestEndpoints > 0
+    const notificationDelivery: ServerState["notificationDelivery"] = { servers: new Set(), listChangeRevision: 0 }
+    // Client IDs are only unique within a server, so the request's details stay with the server handling it.
+    const broadcast = (
+      queued: QueuedServerNotification,
+      requestQueue: Queue.Queue<QueuedServerNotification> | undefined
+    ) => {
+      const { listChangeRevision, notification, targetClientId } = queued
+      let acknowledged = false
+      for (const queue of notificationDelivery.servers) {
+        const isOrigin = requestQueue === undefined || queue === requestQueue
+        acknowledged ||= isOrigin
+        Queue.offerUnsafe(
+          queue,
+          isOrigin
+            ? queued
+            : { notification, targetClientId, listChangeRevision, delivered: Deferred.makeUnsafe<void>() }
+        )
+      }
+      if (!acknowledged) Deferred.doneUnsafe(queued.delivered, Exit.void)
+    }
     const pendingListChanges = new Map<string, QueuedServerNotification>()
     const dispatcher = (yield* Scheduler).makeDispatcher()
     const notifications = yield* RpcClient.makeNoSerialization(BroadcastServerNotificationRpcs, {
@@ -1227,16 +1247,14 @@ export class McpServer extends Context.Service<McpServer, {
                 exit: Exit.void
               })
             )
-            // A request-scoped endpoint delivers its request's own progress and logs on that request's response.
             const requestQueue = Context.get(fiber.context, RequestNotificationQueue)
             if (
               requestQueue !== undefined && queued.requestContext !== undefined && isRequestNotification(notification)
             ) {
-              Queue.offerUnsafe(requestQueue, queued)
-              return Effect.andThen(Deferred.await(delivered), acknowledge)
-            }
-            if (withoutSharedConsumer()) {
-              return acknowledge
+              // The queue rejects notifications once its server has stopped.
+              return Queue.offerUnsafe(requestQueue, queued)
+                ? Effect.andThen(Deferred.await(delivered), acknowledge)
+                : acknowledge
             }
             let enqueued = false
             if (message.tag.includes("list_changed")) {
@@ -1251,14 +1269,14 @@ export class McpServer extends Context.Service<McpServer, {
                 pendingListChanges.set(message.tag, queued)
                 dispatcher.scheduleTask(() => {
                   pendingListChanges.delete(message.tag)
-                  Queue.offerUnsafe(notificationsQueue, queued)
+                  broadcast(queued, requestQueue)
                 }, 0)
               }
             } else {
               enqueued = true
-              Queue.offerUnsafe(notificationsQueue, queued)
+              broadcast(queued, requestQueue)
             }
-            return enqueued && queued.requestContext !== undefined && notificationDelivery.consumers > 0
+            return enqueued && queued.requestContext !== undefined
               ? Effect.andThen(Deferred.await(delivered), acknowledge)
               : acknowledge
           })
@@ -1300,19 +1318,15 @@ export class McpServer extends Context.Service<McpServer, {
     const service: WithState = {
       notifications: notifications.client,
       notifyElicitationComplete: ({ clientId, elicitationId }) =>
-        withoutSharedConsumer() ? Effect.void : Deferred.make<void>().pipe(
-          Effect.flatMap((delivered) =>
-            Queue.offer(notificationsQueue, {
-              notification: McpCore.ServerNotification.ElicitationComplete({ elicitationId }),
-              targetClientId: clientId,
-              delivered
-            }).pipe(
-              Effect.andThen(
-                Effect.suspend(() => notificationDelivery.consumers > 0 ? Deferred.await(delivered) : Effect.void)
-              )
-            )
-          )
-        ),
+        Effect.withFiber((fiber) => {
+          const delivered = Deferred.makeUnsafe<void>()
+          broadcast({
+            notification: McpCore.ServerNotification.ElicitationComplete({ elicitationId }),
+            targetClientId: clientId,
+            delivered
+          }, Context.get(fiber.context, RequestNotificationQueue))
+          return Deferred.await(delivered)
+        }),
       get tools() {
         return tools
       },
@@ -1553,11 +1567,18 @@ export class McpServer extends Context.Service<McpServer, {
       [stateKey]: {
         core: internalCore,
         addSkillFile: (options) => addResource(options, false),
-        notifications: notificationsQueue,
         notificationDelivery,
-        globalMiddleware
+        globalMiddleware,
+        registrations: { memoMap, scope: yield* Effect.scope }
       }
     }
+    // Registrations that provide `McpServer.layer` themselves must reach this registry. Seeding it also keeps
+    // them from holding the registry's own layer open.
+    yield* memoMap.getOrElseMemoize(
+      McpServer.layer,
+      service[stateKey].registrations.scope,
+      () => Effect.succeed(Context.make(McpServer, McpServer.of(service)))
+    )
     return McpServer.of(service)
   })
 
@@ -1898,7 +1919,7 @@ const runWithRuntime = Effect.fnUntraced(function*(
   runtime: McpRuntime.ServerRuntimeShape,
   transport: "custom" | "http" | "stdio",
   requestScoped?: {
-    readonly notifications: Queue.Dequeue<QueuedServerNotification>
+    readonly notifications: Queue.Queue<QueuedServerNotification>
     readonly handlers: Context.Context<never>
   }
 ) {
@@ -2043,7 +2064,18 @@ const runWithRuntime = Effect.fnUntraced(function*(
   let writeFromClient!: (clientId: number, message: RpcMessage.FromClientEncoded) => Effect.Effect<void>
   // Set when stdio stops, before RpcServer interrupts handlers; their interrupts are then treated as cancellations.
   let stdioStopped = false
-  const { core, notificationDelivery, notifications } = serverState(server)
+  const { core, notificationDelivery } = serverState(server)
+  // Request-scoped servers deliver their request's own notifications, but no broadcasts.
+  const notifications = requestScoped?.notifications ?? (yield* Effect.acquireRelease(
+    Effect.tap(
+      Queue.make<QueuedServerNotification>(),
+      (queue) => Effect.sync(() => notificationDelivery.servers.add(queue))
+    ),
+    (queue) => {
+      notificationDelivery.servers.delete(queue)
+      return Queue.shutdown(queue)
+    }
+  ))
   const handlers = requestScoped?.handlers ?? (yield* runtime.installHandlers({
     core,
     subscribeServerNotifications: PubSub.subscribe(serverNotifications),
@@ -2398,7 +2430,10 @@ const runWithRuntime = Effect.fnUntraced(function*(
                 })
                 activeRequests.set(clientId, requests)
               }
-              const handled = Effect.provideService(f(clientId, routedRequest), RequestLiveness, liveness)
+              const handled = f(clientId, routedRequest).pipe(
+                Effect.provideService(RequestLiveness, liveness),
+                Effect.provideService(RequestNotificationQueue, notifications)
+              )
               return yield* prepared.requestContext === undefined
                 ? handled
                 : Effect.provideService(handled, McpRequestContext, prepared.requestContext)
@@ -2491,19 +2526,8 @@ const runWithRuntime = Effect.fnUntraced(function*(
     })
   }
 
-  if (requestScoped === undefined) {
-    yield* Effect.acquireRelease(
-      Effect.sync(() => {
-        notificationDelivery.consumers++
-      }),
-      () =>
-        Effect.sync(() => {
-          notificationDelivery.consumers--
-        })
-    )
-  }
   const notificationTails = new Map<number, Deferred.Deferred<void>>()
-  yield* Queue.take(requestScoped?.notifications ?? notifications).pipe(
+  yield* Queue.take(notifications).pipe(
     Effect.flatMap(Effect.fnUntraced(function*(queued) {
       const { delivered, listChangeRevision, notification, targetClientId, requestContext, requestHeaders } = queued
       if (McpProtocolInternal.isSubscriptionServerNotification(notification)) {
@@ -2811,6 +2835,9 @@ const layerWithRuntime = <R>(
  * process alive after the client closes stdin. Use `onStdinEnd: "interrupt"`
  * to stop the server when the client goes away.
  *
+ * Interrupting the server, as on `SIGTERM`, discards responses that have not
+ * been written yet.
+ *
  * The application exits when the session ends only if the fiber that launched
  * it also builds this layer. Merging it with other layers, as with
  * `Layer.mergeAll`, builds it in a child fiber, and the application keeps
@@ -2880,7 +2907,9 @@ export const layerStdio = <
  * several sessions can share one registry when each has its own `Stdio`.
  *
  * Pass registration layers as `registrations` to build them before the server
- * reads its first request. The transport discharges the request-level
+ * reads its first request. They belong to the registry rather than the session:
+ * a layer is built once per registry, however many sessions use it, and is
+ * released with the registry. The transport discharges the request-level
  * dependencies it supplies (see `ProvidedServices`); any other `McpRequest`
  * marker stays in the requirements and must be met by MCP middleware.
  *
@@ -2951,10 +2980,21 @@ export const runStdio = <
   Effect.gen(function*() {
     const cacheHints = yield* normalizeCacheHints(options.cacheHints)
     const runtime = yield* McpRuntime.make(options.protocols)
-    yield* runStdioWithRuntime({ ...options, cacheHints }, runtime, options)
-  }).pipe(
-    Effect.provide(options.registrations ?? Layer.empty)
-  ) as any
+    const session = runStdioWithRuntime({ ...options, cacheHints }, runtime, options)
+    yield* options.registrations === undefined
+      ? session
+      : Effect.provideContext(session, yield* buildRegistrations(options.registrations))
+  }) as any
+
+// The handlers stay in the registry after the session ends, so the registry owns their resources.
+const buildRegistrations = Effect.fnUntraced(function*(registrations: Layer.Layer<any, any, any>) {
+  const { memoMap, scope } = serverState(yield* McpServer).registrations
+  // A separate scope lets a failed build be released and retried.
+  const buildScope = yield* Scope.fork(scope)
+  return yield* Layer.buildWithMemoMap(registrations, memoMap, buildScope).pipe(
+    Effect.onExit((exit) => Exit.isFailure(exit) ? Scope.close(buildScope, exit) : Effect.void)
+  )
+})
 
 const runStdioWithRuntime = Effect.fnUntraced(function*(
   options: Parameters<typeof runWithRuntime>[0],
@@ -3249,15 +3289,6 @@ export const layerHttpRequestScoped = <
       defaultLogLevel: yield* CurrentLogLevel,
       serverInfo: serverOptions
     }) as Effect.Effect<Context.Context<never>>)
-    yield* Effect.acquireRelease(
-      Effect.sync(() => {
-        notificationDelivery.requestEndpoints++
-      }),
-      () =>
-        Effect.sync(() => {
-          notificationDelivery.requestEndpoints--
-        })
-    )
     // Each POST runs its own RPC server in the request scope, so no fiber,
     // timer, or queue consumer outlives the request that created it.
     yield* addMcpHttpRoutes(
@@ -3272,7 +3303,7 @@ export const layerHttpRequestScoped = <
           Effect.provideService(McpServer, server),
           Effect.forkScoped({ startImmediately: true })
         )
-        return yield* Effect.provideService(httpEffect, RequestNotificationQueue, notifications)
+        return yield* httpEffect
       })
     )
   })).pipe(
