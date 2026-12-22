@@ -1430,11 +1430,12 @@ export const make: (params: {
       let emitted = false
       return requestOptions.incrementalPrompt
         ? params.streamText(requestOptions).pipe(
-          Stream.tap((part) =>
-            Effect.sync(() => {
-              if (part.type !== "response-metadata") emitted = true
-            })
-          ),
+          // Keep chunks intact so that an incomplete finish is seen before the
+          // tool calls that arrived with it are resolved.
+          Stream.mapArray((parts) => {
+            if (parts.some((part) => part.type !== "response-metadata")) emitted = true
+            return parts
+          }),
           Stream.catchReason(
             "AiError",
             "InvalidRequestError",
