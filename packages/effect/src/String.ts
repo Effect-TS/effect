@@ -1177,7 +1177,7 @@ export const linesWithSeparators = (s: string): LinesIterator => linesSeparated(
 
 /**
  * Strips a leading margin prefix from every line using the supplied margin
- * character.
+ * marker.
  *
  * **Example** (Stripping custom margins)
  *
@@ -1195,6 +1195,8 @@ export const stripMarginWith: {
   (marginChar: string): (self: string) => string
   (self: string, marginChar: string): string
 } = dual(2, (self: string, marginChar: string): string => {
+  if (marginChar.length === 0) return self
+
   let out = ""
 
   for (const line of linesWithSeparators(self)) {
@@ -1204,8 +1206,8 @@ export const stripMarginWith: {
       index = index + 1
     }
 
-    const stripped = index < line.length && line.charAt(index) === marginChar
-      ? line.substring(index + 1)
+    const stripped = line.startsWith(marginChar, index)
+      ? line.substring(index + marginChar.length)
       : line
 
     out = out + stripped
@@ -1527,8 +1529,8 @@ const CONFIG_SPLIT_REGEXP = [SPLIT_LOWER_UPPER_REGEXP, SPLIT_UPPER_UPPER_REGEXP]
 const STRIP_REGEXP = /[^\p{L}\p{M}\p{N}]+/gu
 
 const pascalCaseTransform = (input: string): string => {
-  const firstChar = input.charAt(0)
-  const lowerChars = input.substring(1).toLowerCase()
+  const [firstChar = ""] = input
+  const lowerChars = input.slice(firstChar.length).toLowerCase()
   return `${firstChar.toUpperCase()}${lowerChars}`
 }
 

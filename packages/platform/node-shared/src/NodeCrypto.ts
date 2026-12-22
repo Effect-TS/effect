@@ -32,6 +32,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom"
 import * as Signature from "effect/crypto/Signature"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
+import * as Redacted from "effect/Redacted"
 import * as NodeCrypto from "node:crypto"
 
 /**
@@ -127,8 +128,14 @@ const isIntegerIn = (n: number, min: number, max: number): boolean => Number.isS
 type DeriveOptions = Parameters<Kdf.Kdf["Service"]["derive"]>[2]
 
 // The RFC 9106 bounds, checked before `node:crypto`, which throws on them.
-const argon2Problem = (algorithm: Kdf.Argon2id, options: DeriveOptions): string | undefined => {
+const argon2Problem = (
+  algorithm: Kdf.Argon2id | Kdf.PepperedArgon2id,
+  pepper: Uint8Array | undefined,
+  options: DeriveOptions
+): string | undefined => {
   if (options.info !== undefined) return "info only applies to HKDF"
+  // Argon2 derives the same bytes with an empty pepper as with none.
+  if (pepper?.length === 0) return "pepper must not be empty"
   const uint32 = (n: number) => isIntegerIn(n, 1, 0xffff_ffff)
   if (!uint32(algorithm.passes) || !isIntegerIn(algorithm.parallelism, 1, 0xff_ffff)) {
     return "passes must be between 1 and 2^32 - 1 and parallelism between 1 and 2^24 - 1"
@@ -140,9 +147,10 @@ const argon2Problem = (algorithm: Kdf.Argon2id, options: DeriveOptions): string 
   return isIntegerIn(options.length, 4, 0xffff_ffff) ? undefined : "length must be between 4 and 2^32 - 1 bytes"
 }
 
-const argon2id = (algorithm: Kdf.Argon2id, secret: Uint8Array, options: DeriveOptions) =>
+const argon2id = (algorithm: Kdf.Argon2id | Kdf.PepperedArgon2id, secret: Uint8Array, options: DeriveOptions) =>
   Effect.callback<Uint8Array, CryptoError.CryptoError>((resume) => {
-    const problem = argon2Problem(algorithm, options)
+    const pepper = algorithm._tag === "PepperedArgon2id" ? Redacted.value(algorithm.pepper) : undefined
+    const problem = argon2Problem(algorithm, pepper, options)
     if (problem !== undefined) return resume(kdfFailure(new CryptoError.InvalidArgument({ description: problem })))
     // Checked at call time, since Node.js added `argon2` in 24.7.
     if (typeof NodeCrypto.argon2 !== "function") return resume(argon2Unsupported())
@@ -150,6 +158,7 @@ const argon2id = (algorithm: Kdf.Argon2id, secret: Uint8Array, options: DeriveOp
       NodeCrypto.argon2("argon2id", {
         message: secret,
         nonce: options.salt,
+        secret: pepper,
         memory: algorithm.memory,
         passes: algorithm.passes,
         parallelism: algorithm.parallelism,
@@ -184,7 +193,9 @@ export const layerKdf: Layer.Layer<Kdf.Kdf> = Layer.effect(
     const core = yield* Kdf.Kdf
     return Kdf.Kdf.of({
       derive: (algorithm, secret, options) =>
-        algorithm._tag === "Argon2id" ? argon2id(algorithm, secret, options) : core.derive(algorithm, secret, options)
+        algorithm._tag === "Argon2id" || algorithm._tag === "PepperedArgon2id"
+          ? argon2id(algorithm, secret, options)
+          : core.derive(algorithm, secret, options)
     })
   })
 ).pipe(Layer.provide(Kdf.layerWebCrypto))

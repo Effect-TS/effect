@@ -608,7 +608,7 @@ export const make = Effect.fnUntraced(function*({ model, config: providerConfig 
   )
 
   return yield* LanguageModel.make({
-    codecTransformer: toCodecOpenAI,
+    codecTransformer,
     generateText: Effect.fnUntraced(
       function*(options) {
         const config = yield* makeConfig

@@ -1,8 +1,7 @@
 import { assert, describe, expect, it, vi } from "@effect/vitest"
-import { Effect, FileSystem, Layer, Path, Stdio } from "effect"
+import { Effect, FileSystem, Layer, Path } from "effect"
 import { Argument, CliOutput, Command, Flag, GlobalFlag } from "effect/cli"
 import { toImpl } from "effect/cli/internal/command"
-import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import { TestConsole, TestTerminal } from "effect/testing"
 import * as Cli from "./fixtures/ComprehensiveCli.ts"
 import * as TestActions from "./services/TestActions.ts"
@@ -24,9 +23,7 @@ const TestLayer = Layer.mergeAll(
   FileSystemLayer,
   PathLayer,
   TerminalLayer,
-  CliOutputLayer,
-  Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, ChildProcessSpawner.make(() => Effect.die("Not implemented"))),
-  Stdio.layerTest({})
+  CliOutputLayer
 )
 
 const runCommand = Effect.fnUntraced(

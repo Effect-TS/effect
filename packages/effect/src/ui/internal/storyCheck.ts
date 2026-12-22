@@ -36,11 +36,17 @@ export interface Options extends Arbitrary.CheckOptions {
   readonly commands?:
     | ReadonlyArray<readonly [Command.Definition.Any, Results]>
     | undefined
+  readonly shared?: rules.Shared | undefined
   readonly transition?: ((update: any) => boolean | void) | undefined
   readonly invariant?: ((story: any) => boolean | void) | undefined
 }
 
 type Story = Cursor & { readonly [step: string]: any }
+
+type Start = (
+  component: Component.Any,
+  shared: ReturnType<typeof engine.withShared>
+) => Story
 
 type Step =
   | { readonly _tag: "Message"; readonly message: unknown }
@@ -72,10 +78,11 @@ interface Failure extends rules.Problem {
 }
 
 interface Context {
-  readonly start: (component: Component.Any) => Story
+  readonly start: Start
   /** None for `Schema.Never`, which makes settle-only scripts. */
   readonly messages: Source | undefined
   readonly commands: ReadonlyMap<string, Results>
+  readonly shared: rules.Shared | undefined
   readonly rules: rules.Rules
 }
 
@@ -274,11 +281,12 @@ const runScript = (
 ): Effect.Effect<boolean, Failure> =>
   Effect.gen(function*() {
     // A defect in `init` fails every run alike: there is nothing to shrink.
-    const story = ctx.start(ctx.rules.component)
+    const story = ctx.start(
+      ctx.rules.component,
+      engine.withShared(undefined, ctx.shared ?? [], "Story.check")
+    )
     const component = story.state.component
-    const lines = [
-      `Story.start(${component.definition.name}, ${show(component.props, story.state.props)})`
-    ]
+    const lines = rules.startLines(component, show(component.props, story.state.props), ctx.shared)
     const failed = (problem: rules.Problem): Effect.Effect<never, Failure> =>
       Effect.fail({ ...problem, lines, state: story.state })
     const attempt = (f: () => void): rules.Problem | undefined =>
@@ -370,10 +378,10 @@ const report = (
 export const check = (
   site: Function,
   component: Component.Any,
-  start: (component: Component.Any) => Story,
+  start: Start,
   options: Options = {}
 ): Effect.Effect<void> => {
-  const where = callSite(site)
+  const where = callSite(site, check)
   const messages = options.messages ?? (component.message as Schema.Top)
   const ctx: Context = {
     start,
@@ -383,6 +391,7 @@ export const check = (
         [definition, results]
       ) => [Command.nameOf(definition), results])
     ),
+    shared: options.shared,
     rules: rules.make(component, options)
   }
   return Effect.flatMap(

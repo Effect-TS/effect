@@ -377,6 +377,7 @@ describe("HttpApiSchema", () => {
     it("accepts status literals", () => {
       assert.strictEqual(HttpApiSchema.getStatusSuccess(Schema.String.pipe(HttpApiSchema.status("Created")).ast), 201)
       assert.strictEqual(HttpApiSchema.getStatusError(Schema.String.pipe(HttpApiSchema.status("Conflict")).ast), 409)
+      assert.strictEqual(HttpApiSchema.getStatusError(Schema.String.annotate({ httpApiStatus: "NotFound" }).ast), 404)
     })
 
     it("uses the last of status and the httpApiStatus annotation", () => {

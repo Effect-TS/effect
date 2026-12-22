@@ -44,10 +44,10 @@ import type { ShardId } from "../ShardId.ts"
 import type { Sharding } from "../Sharding.ts"
 import { ShardingConfig } from "../ShardingConfig.ts"
 import * as Snowflake from "../Snowflake.ts"
+import type { ActiveTeardowns } from "./activeTeardowns.ts"
 import * as ClusterAbandon from "./clusterAbandon.ts"
 import { CurrentActivationScope, CurrentRetirementLatch } from "./entityActivation.ts"
 import { EntityReaper } from "./entityReaper.ts"
-import { acquireEntity, releaseEntity } from "./interruptors.ts"
 import { ResourceMap } from "./resourceMap.ts"
 import { ResourceRef } from "./resourceRef.ts"
 
@@ -170,6 +170,8 @@ export const make = Effect.fnUntraced(function*<
      * final reply of a persisted request.
      */
     readonly isShardOwned: (shardId: ShardId) => Effect.Effect<boolean>
+    /** Teardowns in progress on the owning `Sharding` instance. */
+    readonly activeTeardowns: ActiveTeardowns
   }
 ) {
   const config = yield* ShardingConfig
@@ -294,7 +296,7 @@ export const make = Effect.fnUntraced(function*<
     yield* Scope.addFinalizer(
       scope,
       Effect.sync(() => {
-        releaseEntity(address)
+        options.activeTeardowns.releaseEntity(address)
         mailboxSeries?.remove()
         residentMailboxes.delete(activeRequests)
       })
@@ -657,7 +659,7 @@ export const make = Effect.fnUntraced(function*<
 
         return server.write
       }),
-      address
+      (release) => options.activeTeardowns.aroundEntity(address, release)
     )
 
     // Forward interrupts remembered after their request was replayed, which
@@ -742,7 +744,7 @@ export const make = Effect.fnUntraced(function*<
           activeServers.delete(address.entityId)
         }
         closeLatches.closing = true
-        acquireEntity(address)
+        options.activeTeardowns.acquireEntity(address)
         retired.openUnsafe()
         drainingServers.set(address.entityId, state)
         return Effect.raceFirst(

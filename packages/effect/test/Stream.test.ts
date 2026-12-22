@@ -1102,6 +1102,22 @@ describe("Stream", () => {
         deepStrictEqual(events, ["ensuring", Exit.interrupt()])
       }))
 
+    it.effect("run - restores upstream failures when interrupted during sink cleanup", () =>
+      Effect.gen(function*() {
+        const cleanupStarted = yield* Deferred.make<void>()
+        const finishCleanup = yield* Deferred.make<void>()
+        const sink = Sink.drain.pipe(
+          Sink.onExit(() =>
+            Deferred.succeed(cleanupStarted, void 0).pipe(Effect.andThen(Deferred.await(finishCleanup)))
+          )
+        )
+        const fiber = yield* Stream.fail("StreamError").pipe(Stream.run(sink), Effect.forkChild)
+        yield* Deferred.await(cleanupStarted)
+        fiber.interruptUnsafe()
+        yield* Deferred.succeed(finishCleanup, void 0)
+        assertExitFailure(yield* Fiber.await(fiber), Cause.combine(Cause.fail("StreamError"), Cause.interrupt()))
+      }))
+
     it.effect("pipeThrough - upstream failures bypass sink error handlers", () =>
       Effect.gen(function*() {
         const sink = Sink.forEach((n: number) => n > 10 ? Effect.fail("SinkError" as const) : Effect.void)

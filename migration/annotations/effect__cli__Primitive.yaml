@@ -26,7 +26,7 @@
   replacement: "mustExist?: boolean"
   note: "Use true for yes and omit for either; no cannot be represented exactly because false permits existing paths."
 "@effect/cli/Primitive#Primitive.ValueType":
-  replacement: "P extends Primitive.Primitive<infer A> ? A : never"
+  replacement: "[P] extends [Primitive.Primitive.Variance<infer A>] ? A : never"
   note: "The named helper was removed; infer the value with a local conditional type."
 "@effect/cli/Primitive#Primitive.Variance":
   replacement: "Primitive.Primitive.Variance"

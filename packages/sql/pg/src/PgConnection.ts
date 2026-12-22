@@ -603,9 +603,15 @@ class PgConnectionImpl implements PgConnection {
   private readonly dispatch = (message: PgProtocol.BackendMessage<unknown>): void => {
     if (this.deadWith !== undefined) return
     switch (message._tag) {
-      case "ErrorResponse":
+      case "ErrorResponse": {
+        const severity = message.fields.severityUnlocalized ?? message.fields.severity
+        // A terminating backend will never send ReadyForQuery.
+        if (this.consumer !== undefined && (severity === "FATAL" || severity === "PANIC")) {
+          return this.fatal(queryResponseError(message.fields))
+        }
         if (message.fields.code === queryCanceledCode) this.cancelPending = false
         break
+      }
       case "ReadyForQuery": {
         this.transactionStatus = message.status
         if (!this.cancelPending) break
@@ -1904,9 +1910,7 @@ class QueryMachine implements Consumer {
         // Every phase drains the same way: the backend skips the rest of the
         // cycle and sends `ReadyForQuery` after the `Sync` that closes it, so
         // a statement it refused to parse leaves the session usable.
-        this.failure = new SqlError({
-          reason: classifyFields(message.fields, "PgConnection: Query failed", "query")
-        })
+        this.failure = queryResponseError(message.fields)
         this.phase = "error"
         return
       }
@@ -2219,9 +2223,7 @@ const streamRows = (
           phase = "complete"
           return
         case "ErrorResponse": {
-          failure = new SqlError({
-            reason: classifyFields(message.fields, "PgConnection: Query failed", "query")
-          })
+          failure = queryResponseError(message.fields)
           phase = "error"
           return
         }
@@ -2703,6 +2705,9 @@ const connect = (
   })
 
 const ignoreError = (_: Error) => {}
+
+const queryResponseError = (fields: PgProtocol.ErrorFields): SqlError =>
+  new SqlError({ reason: classifyFields(fields, "PgConnection: Query failed", "query") })
 
 const classifyFields = (
   fields: PgProtocol.ErrorFields,

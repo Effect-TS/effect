@@ -259,9 +259,9 @@ describe("Statement", () => {
 
       const received: Array<ReadonlyArray<readonly [string, unknown]>> = []
       yield* Effect.andThen(runStatements, sql.withTransaction(Effect.void)).pipe(
-        Effect.provideService(Statement.SpanNameGenerator, (spanAttributes) => {
+        Effect.provideService(Statement.SpanNameGenerator, (spanAttributes, { getQueryText }) => {
           received.push(spanAttributes)
-          return "sql.execute"
+          return getQueryText()
         }),
         Effect.withTracer(tracer)
       )
@@ -276,9 +276,9 @@ describe("Statement", () => {
           ["app_staging", "app_staging", "db.internal"],
           ["app_staging", "app_staging", "db.internal"],
           ["app_staging", "app_staging", "db.internal"],
-          ["sql.execute", "app_staging", "db.internal"],
-          ["sql.execute", "app_staging", "db.internal"],
-          ["sql.execute", "app_staging", "db.internal"],
+          ["select 1", "app_staging", "db.internal"],
+          ["select 1", "app_staging", "db.internal"],
+          ["select 1", "app_staging", "db.internal"],
           ["sql.transaction", "app_staging", "db.internal"],
           ["BEGIN app_staging", "app_staging", "db.internal"],
           ["COMMIT app_staging", "app_staging", "db.internal"]

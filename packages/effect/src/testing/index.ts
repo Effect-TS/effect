@@ -9,6 +9,12 @@
  * @stability unstable
  * @since 4.2.2
  */
+export * as Assert from "./Assert.ts"
+
+/**
+ * @stability unstable
+ * @since 4.2.2
+ */
 export * as Spy from "./Spy.ts"
 
 /**

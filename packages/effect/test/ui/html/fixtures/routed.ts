@@ -12,7 +12,7 @@ export const AppRoute = Route.union({
   Home: Route.make("/"),
   Person: Route.make("/people/:id", { params: { id: Schema.Number } }),
   Search: Route.make("/search", { search: { q: Schema.String } }),
-  Slow: Route.make("/slow"),
+  Slow: Route.make("/slow", { search: { tab: Schema.optional(Schema.String) } }),
   NotFound: Route.make("/*")
 })
 export type AppRoute = typeof AppRoute.Type
