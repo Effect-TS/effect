@@ -3261,6 +3261,70 @@ describe.concurrent("ClusterWorkflowEngine", () => {
       }))
   }
 
+  for (const replaying of [false, true]) {
+    it.effect(`a remote execute dies when retention deletes its ${replaying ? "replaying" : "first"} run between reply polls`, () =>
+      Effect.gen(function*() {
+        const gate = DurableDeferred.make("Gate")
+        const workflow = Workflow.make("RetentionRemoteCaller", {
+          payload: {},
+          idempotencyKey: () => "one",
+          suspendedRetrySchedule: Schedule.spaced("2 seconds")
+        })
+        let runs = 0
+        const owner = Layer.mergeAll(
+          workflow.toLayer(Effect.fnUntraced(function*() {
+            if (replaying) yield* DurableDeferred.await(gate)
+            yield* Effect.sleep("4 seconds")
+            runs++
+          })),
+          ClusterWorkflowEngine.retention({ workflow, retention: "5 seconds", interval: "1 second" })
+        ).pipe(Layer.provideMerge(makeTestWorkflowEngine()))
+        // Shares the owner's storage, but has no shards and polls for replies.
+        const remote = ClusterWorkflowEngine.layer.pipe(
+          Layer.provideMerge(Sharding.layer),
+          Layer.provide(Runners.layerNoop),
+          Layer.provide(RunnerStorage.layerMemory),
+          Layer.provide(RunnerHealth.layerNoop),
+          Layer.provide(ShardingConfig.layer({
+            runnerAddress: Option.none(),
+            entityReplyPollInterval: "30 seconds"
+          }))
+        )
+
+        yield* Effect.gen(function*() {
+          yield* TestClock.adjust(1)
+          const executionId = yield* workflow.execute({}, { discard: true })
+          if (replaying) yield* pollUntil(workflow, executionId, "Suspended")
+          const caller = yield* workflow.execute({}).pipe(
+            Effect.provide(Layer.fresh(remote)),
+            Effect.exit,
+            Effect.forkChild
+          )
+          yield* TestClock.adjust("1 second")
+          if (replaying) {
+            // The caller retries at 2 seconds, while the replay is still running.
+            yield* DurableDeferred.succeed(gate, {
+              token: DurableDeferred.tokenFromExecutionId(gate, { workflow, executionId }),
+              value: undefined
+            })
+          }
+          yield* TestClock.adjust("6 seconds")
+          assert.strictEqual(Option.getOrUndefined(yield* workflow.poll(executionId))?._tag, "Complete")
+          assert.isUndefined(caller.pollUnsafe())
+
+          yield* TestClock.adjust("2 minutes")
+          assert(Option.isNone(yield* workflow.poll(executionId)))
+          const exit = caller.pollUnsafe()
+          assert(exit && Exit.isSuccess(exit), "caller must stop waiting")
+          assert.include(
+            String(Result.getOrThrow(Exit.findDefect(exit.value))),
+            "was deleted before its result was read"
+          )
+          assert.strictEqual(runs, 1)
+        }).pipe(Effect.provide(owner))
+      }))
+  }
+
   it.effect("an execution started after retention ignores the deleted execution's signals on a live entity", () =>
     Effect.gen(function*() {
       const Gate = DurableDeferred.make("RetentionRerun/Gate", { success: Schema.String })

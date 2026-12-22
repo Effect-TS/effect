@@ -940,12 +940,26 @@ export const make = Effect.gen(function*() {
         `${workflow._tag}.execute: execution "${executionId}" was deleted before its result was read`
       )
       let runId: Snowflake.Snowflake | undefined
+      // A caller on another runner polls storage for the reply, which never
+      // arrives if retention deletes the run between two polls.
+      const failWhenDeleted = Effect.gen(function*() {
+        let delay = 1000
+        while (true) {
+          yield* Effect.sleep(delay)
+          const stored = yield* retryPersistence(storedRunId)
+          runId ??= stored
+          if (stored !== runId) return yield* deleted
+          delay = Math.min(delay * 2, 30_000)
+        }
+      })
+      const sendAndWait = Effect.raceFirst(send, failWhenDeleted)
       return Effect.gen(function*() {
         if (runId === undefined) {
-          const result = yield* send
+          const result = yield* sendAndWait
           if ((result as Workflow.Result<unknown, unknown>)._tag === "Suspended") {
-            runId = yield* storedRunId
-            if (runId === undefined) return yield* deleted
+            const stored = yield* storedRunId
+            runId ??= stored
+            if (runId === undefined || stored !== runId) return yield* deleted
           }
           return result
         }
@@ -954,7 +968,7 @@ export const make = Effect.gen(function*() {
           if (Option.isSome(reply)) return yield* decodeRunReply(workflow, reply.value)
           if ((yield* storedRunId) !== runId) return yield* deleted
           // The run is replaying. Sending it again waits for its next reply.
-          yield* send
+          yield* sendAndWait
         }
       }).pipe(Effect.orDie)
     },
@@ -1459,9 +1473,9 @@ const retentionBatchSize = 100
  * - Executing a workflow again with the same idempotency key after deletion
  *   starts a new execution, and polling the old execution returns nothing.
  * - A caller waiting on `execute` from another runner reads the result on its
- *   next `suspendedRetrySchedule` step. If the execution is deleted first, the
- *   call dies, even if its idempotency key has started another execution, so
- *   choose a `retention` longer than any delay in that schedule.
+ *   next `suspendedRetrySchedule` step or `entityReplyPollInterval` poll. If the
+ *   execution is deleted first, the call dies, even if its idempotency key has
+ *   started another execution, so choose a `retention` longer than both.
  * - A signal that arrives after deletion stays stored, and a new execution with
  *   the same idempotency key reads it.
  * - Children of a parent that never finishes are never deleted.
