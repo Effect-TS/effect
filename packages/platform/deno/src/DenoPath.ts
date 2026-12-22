@@ -64,6 +64,17 @@ const fileUrlOps = (impl: {
     })
 })
 
+// On Windows, `@std/path/posix` does not recognize the working directory as an
+// absolute path. Match Node by using forward slashes and dropping the drive.
+const resolvePosix: typeof DenoPathPosix.resolve = (...segments) => {
+  const resolved = DenoPathPosix.resolve(...segments)
+  if (DenoPathPosix.isAbsolute(resolved)) {
+    return resolved
+  }
+  const cwd = DenoPathPosix.resolve().replaceAll("\\", "/").replace(/^[a-z]:/i, "")
+  return DenoPathPosix.resolve(cwd, ...segments)
+}
+
 /**
  * A {@linkplain Layer.Layer | layer} that provides POSIX path operations.
  *
@@ -74,8 +85,9 @@ const fileUrlOps = (impl: {
 export const layerPosix: Layer.Layer<Path.Path> = Layer.succeed(Path.Path)(
   Path.make({
     ...DenoPathPosix,
+    resolve: resolvePosix,
     sep: DenoPathPosix.SEPARATOR,
-    ...fileUrlOps(DenoPathPosix)
+    ...fileUrlOps({ ...DenoPathPosix, resolve: resolvePosix })
   })
 )
 

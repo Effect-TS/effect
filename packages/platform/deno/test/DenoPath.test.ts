@@ -1,15 +1,11 @@
 import * as DenoFileSystem from "@effect/platform-deno/DenoFileSystem"
 import * as DenoPath from "@effect/platform-deno/DenoPath"
-import { assert, it } from "@effect/vitest"
+import { assert, it, vi } from "@effect/vitest"
 import { Effect, Path } from "effect"
 import * as MigratorFileSystem from "effect/sql/MigratorFileSystem"
+import { pathToFileURL } from "node:url"
 
-const cwdFileUrl = (relativePath: string): string => {
-  const segments = Deno.cwd().replaceAll("\\", "/").split("/").filter((s) => s.length > 0)
-  const encoded = segments.map((s, i) => (i === 0 && /^[A-Za-z]:$/.test(s) ? s : encodeURIComponent(s)))
-  const base = encoded.length === 0 ? "file:///" : `file:///${encoded.join("/")}/`
-  return new URL(relativePath, base).href
-}
+const cwdFileUrl = (relativePath: string, windows?: boolean): string => pathToFileURL(relativePath, { windows }).href
 
 it.layer(DenoPath.layer)("Integration", (it) => {
   it.effect("runs the demo program", () =>
@@ -68,12 +64,24 @@ it.layer(DenoPath.layerPosix)("POSIX file URLs", (it) => {
 
       assert.strictEqual(
         (yield* path.toFileUrl("repro-migrations/1_init.ts")).href,
-        cwdFileUrl("repro-migrations/1_init.ts")
+        cwdFileUrl("repro-migrations/1_init.ts", false)
       )
       assert.strictEqual(
         (yield* path.toFileUrl("./repro-migrations/")).href,
-        cwdFileUrl("repro-migrations/")
+        cwdFileUrl("repro-migrations/", false)
       )
+    }))
+
+  it.effect("resolves relative paths against a Windows working directory", () =>
+    Effect.gen(function*() {
+      yield* Effect.acquireRelease(
+        Effect.sync(() => vi.spyOn(globalThis.process, "cwd").mockReturnValue("C:\\Users\\me")),
+        (spy) => Effect.sync(() => spy.mockRestore())
+      )
+      const path = yield* Path.Path
+
+      assert.strictEqual(path.resolve("../file.txt"), "/Users/file.txt")
+      assert.strictEqual((yield* path.toFileUrl("./repro-migrations/")).href, "file:///Users/me/repro-migrations/")
     }))
 })
 
@@ -95,15 +103,15 @@ it.layer(DenoPath.layerWin32)("Windows file URLs", (it) => {
 
       assert.strictEqual(
         (yield* path.toFileUrl("repro-migrations\\1_init.ts")).href,
-        cwdFileUrl("repro-migrations/1_init.ts")
+        cwdFileUrl("repro-migrations/1_init.ts", true)
       )
       assert.strictEqual(
         (yield* path.toFileUrl(".\\repro-migrations\\")).href,
-        cwdFileUrl("repro-migrations/")
+        cwdFileUrl("repro-migrations/", true)
       )
       assert.strictEqual(
         (yield* path.toFileUrl("./repro-migrations/")).href,
-        cwdFileUrl("repro-migrations/")
+        cwdFileUrl("repro-migrations/", true)
       )
     }))
 })
