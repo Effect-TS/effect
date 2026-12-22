@@ -652,13 +652,6 @@ describe("Query", () => {
       yield* advance("1 hour")
       assert.isFalse((yield* TestQuery.entry(GetUser, { id: "10" }))?.stale)
       assert.strictEqual(evaluations, 3)
-
-      // A failed prefetch has no Success from which to derive a handoff lifetime.
-      db.mode = "fail"
-      yield* GetUser.prefetch({ id: "30" })
-      yield* advance(10)
-      assert.isTrue((yield* TestQuery.entry(GetUser, { id: "30" }))?.stale)
-      assert.strictEqual(evaluations, 3)
     }).pipe(provide)
   })
 

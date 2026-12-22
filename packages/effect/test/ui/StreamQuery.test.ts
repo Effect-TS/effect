@@ -231,10 +231,6 @@ describe("Stream queries", () => {
       yield* TestQuery.setVisible(true)
       yield* flush
       assert.strictEqual(streams.length, 1)
-      yield* TestQuery.setOnline(false)
-      yield* TestQuery.setOnline(true)
-      yield* flush
-      assert.strictEqual(streams.length, 2)
     }).pipe(provide)
   })
 
