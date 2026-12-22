@@ -79,11 +79,9 @@ export const layerJson = Layer.succeed(OtlpSerialization, {
   logs: (logs) => jsonBody(logs),
   partialSuccess: (body) => {
     const ack = JSON.parse(new TextDecoder().decode(body)).partialSuccess
-    // OTLP/JSON writes int64 as a string, but numbers are accepted too.
-    const rejected = ack?.rejectedSpans ?? ack?.rejectedDataPoints ?? ack?.rejectedLogRecords
     return {
-      rejected: typeof rejected === "string" || typeof rejected === "number" ? Number(rejected) || 0 : 0,
-      message: typeof ack?.errorMessage === "string" ? ack.errorMessage : ""
+      rejected: Number(ack?.rejectedSpans ?? ack?.rejectedDataPoints ?? ack?.rejectedLogRecords ?? 0),
+      message: ack?.errorMessage ?? ""
     }
   }
 })

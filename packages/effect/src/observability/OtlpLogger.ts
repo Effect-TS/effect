@@ -27,7 +27,6 @@ import type * as Scope from "../Scope.ts"
 import type { Concurrency } from "../Types.ts"
 import * as Version from "../Version.ts"
 import * as OtlpEnv from "./internal/otlpEnv.ts"
-import { IsPartialSuccessLog } from "./internal/otlpPartialSuccess.ts"
 import * as Exporter from "./OtlpExporter.ts"
 import type { AnyValue, Fixed64, KeyValue, Resource } from "./OtlpResource.ts"
 import * as OtlpResource from "./OtlpResource.ts"
@@ -41,9 +40,6 @@ import { OtlpSerialization } from "./OtlpSerialization.ts"
  * The logger serializes records with the configured resource, sends them
  * through the OTLP exporter, and requires `Scope` so pending records can be
  * flushed on shutdown.
- *
- * Warnings that OTLP exporters log for partial successes are not exported, so
- * that they cannot cause further exports. Other loggers still receive them.
  *
  * @stability unstable
  * @category constructors
@@ -117,7 +113,6 @@ export const make: (
     clock: yield* Clock
   }
   return Logger.make((options) => {
-    if (options.fiber.getRef(IsPartialSuccessLog)) return
     exporter.push(makeLogRecord(options, opts))
   })
 })

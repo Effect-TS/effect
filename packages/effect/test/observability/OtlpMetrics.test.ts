@@ -14,7 +14,7 @@ import {
   References
 } from "effect"
 import { HttpClient, type HttpClientError, HttpClientResponse } from "effect/http"
-import { OtlpExporter, OtlpLogger, OtlpMetrics, OtlpSerialization } from "effect/observability"
+import { OtlpExporter, OtlpMetrics, OtlpSerialization } from "effect/observability"
 import { TestClock } from "effect/testing"
 
 describe("OtlpMetrics", () => {
@@ -74,35 +74,35 @@ describe("OtlpMetrics", () => {
       )
     }))
 
-  it.effect("warns about partial successes without retrying or exporting the warning", () => {
+  it.effect("warns about partial successes without retrying", () => {
     const bodies: Array<OtlpExportRequest> = []
     const warnings: Array<unknown> = []
+    const acknowledgements = [
+      JSON.stringify({ partialSuccess: { rejectedDataPoints: "1", errorMessage: "field limit exceeded" } }),
+      "not json",
+      "{}",
+      JSON.stringify({ partialSuccess: { errorMessage: "slow down" } })
+    ]
     const logger = Logger.make(({ fiber, message }) => {
       warnings.push([message, fiber.getRef(References.CurrentLogAnnotations).module])
     })
     const client = HttpClient.make((request) => {
       assert(request.body._tag === "Uint8Array")
       bodies.push(JSON.parse(new TextDecoder().decode(request.body.body)))
-      return Effect.succeed(HttpClientResponse.fromWeb(
-        request,
-        Response.json(
-          bodies.length === 1
-            ? { partialSuccess: { rejectedDataPoints: "1", errorMessage: "field limit exceeded" } }
-            : { partialSuccess: { errorMessage: "slow down" } }
-        )
-      ))
+      return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(acknowledgements[bodies.length - 1])))
     })
     return Effect.gen(function*() {
       yield* Metric.update(Metric.counter("alpha"), 1)
       yield* Metric.update(Metric.counter("beta"), 1)
       const { flush } = yield* OtlpExporter.Flusher
-      yield* flush
-      yield* TestClock.adjust("1 second")
-      yield* flush
+      for (const _ of acknowledgements) {
+        yield* flush
+        yield* TestClock.adjust("1 second")
+      }
 
       assert.deepStrictEqual(
         bodies.map((body) => ["alpha", "beta"].map((name) => findMetric(body, name)?.sum?.dataPoints[0].asDouble)),
-        [[1, 1], [0, 0]]
+        [[1, 1], [0, 0], [0, 0], [0, 0]]
       )
       assert.deepStrictEqual(warnings, [
         [["OTLP partial success", { rejected: 1, message: "field limit exceeded" }], "OtlpMetrics"],
@@ -116,12 +116,6 @@ describe("OtlpMetrics", () => {
           temporality: "delta",
           exportInterval: "1 hour"
         }).pipe(
-          // An exported warning would show up as an extra request.
-          Layer.provideMerge(OtlpLogger.layer({
-            url: "http://localhost:4318/v1/logs",
-            resource: { serviceName: "repro" },
-            exportInterval: "1 hour"
-          })),
           Layer.provide([OtlpSerialization.layerJson, Layer.succeed(HttpClient.HttpClient, client)])
         )
       ),
