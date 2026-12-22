@@ -16,7 +16,7 @@ Set `AWS_REGION` with either `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` (pl
 import { AmazonBedrockClient, AmazonBedrockLanguageModel } from "@effect/ai-amazon-bedrock"
 import { Effect, Layer } from "effect"
 import { LanguageModel } from "effect/ai"
-import { Digest, Mac, SecureRandom } from "effect/crypto"
+import { Digest, Mac } from "effect/crypto"
 import { FetchHttpClient } from "effect/http"
 
 const Sonnet = AmazonBedrockLanguageModel.layer({
@@ -26,7 +26,7 @@ const Sonnet = AmazonBedrockLanguageModel.layer({
   Layer.provide([
     FetchHttpClient.layer,
     Digest.layerWebCrypto,
-    Mac.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto))
+    Mac.layerWebCrypto
   ])
 )
 

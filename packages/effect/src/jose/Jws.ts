@@ -201,12 +201,10 @@ const verifySignature = Effect.fnUntraced(function*(
  *
  * ```ts import.meta.vitest
  * import { Effect, Layer, Redacted } from "effect"
- * import { Mac, SecureRandom, Signature } from "effect/crypto"
+ * import { Mac, Signature } from "effect/crypto"
  * import { Jwk, Jws } from "effect/jose"
  *
- * const layer = Layer.mergeAll(Mac.layerWebCrypto, Signature.layerWebCrypto).pipe(
- *   Layer.provide(SecureRandom.layerWebCrypto)
- * )
+ * const layer = Layer.mergeAll(Mac.layerWebCrypto, Signature.layerWebCrypto)
  *
  * const payload = await Effect.runPromise(Effect.gen(function*() {
  *   // Fixed public example material; generate application secrets securely.
