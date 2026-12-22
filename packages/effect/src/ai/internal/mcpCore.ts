@@ -4,12 +4,8 @@
 
 import * as Arr from "../../Array.ts"
 import * as Cause from "../../Cause.ts"
-import * as Context from "../../Context.ts"
 import * as Data from "../../Data.ts"
 import * as Effect from "../../Effect.ts"
-import * as Fiber from "../../Fiber.ts"
-import type * as Layer from "../../Layer.ts"
-import * as Scope from "../../Scope.ts"
 import type * as McpProtocol from "../McpProtocol.ts"
 import * as McpSchema from "../McpSchema.ts"
 
@@ -263,8 +259,8 @@ export interface ResourceTemplateRegistration {
  * @internal
  */
 export interface Resources {
-  // Returns the reason when the URI is a file of a registered skill, which only that skill may serve.
-  readonly register: (registration: ResourceRegistration, isSkillFile: boolean) => string | undefined
+  // Synchronous, so a caller can check skill ownership and register in one step.
+  readonly register: (registration: ResourceRegistration) => void
   readonly registerTemplate: (registration: ResourceTemplateRegistration) => Effect.Effect<void>
   readonly list: (
     invocation: McpInvocation
@@ -356,6 +352,8 @@ export interface Skills {
   // Fails when the skill's directory overlaps another skill's, or one of its
   // files is already registered as a resource.
   readonly register: (registration: SkillRegistration) => Effect.Effect<void, Cause.IllegalArgumentError>
+  // Whether `uri` is a file of a registered skill, which only that skill may serve.
+  readonly ownsFile: (uri: string) => boolean
   readonly list: (invocation: McpInvocation) => Effect.Effect<ReadonlyArray<Skill>, RequestRejected>
   readonly get: (uri: string, invocation: McpInvocation) => Effect.Effect<Skill, SkillNotFound | RequestRejected>
   readonly readDirectory: (
@@ -540,155 +538,6 @@ export interface McpCore {
  */
 export type Visible = (invocation: McpInvocation) => Effect.Effect<boolean, RequestRejected>
 
-/**
- * The URIs that skills and resources must not both use.
- *
- * @internal
- */
-export interface Claims {
-  readonly skills: Set<string>
-  readonly skillFiles: Set<string>
-  readonly resources: Set<string>
-}
-
-const makeClaims = (): Claims => ({ skills: new Set(), skillFiles: new Set(), resources: new Set() })
-
-/**
- * The registrations made while a `registrations` layer is built. No client sees
- * them until the whole layer has built, so no request can reach a handler whose
- * resources a failing build releases.
- *
- * @internal
- */
-export interface StagedRegistrations {
-  // `undefined` once published. Later registrations by the same layer then apply directly.
-  writes: Array<StagedWrite> | undefined
-  readonly listChanges: Set<`notifications/${"tools" | "resources" | "prompts"}/list_changed`>
-}
-
-interface StagedWrite {
-  readonly apply: () => void
-  // The scopes that can own the handler's resources, innermost first.
-  readonly scopes: ReadonlyArray<Scope.Scope>
-  readonly claim?: {
-    readonly add: (claims: Claims) => void
-    // Repeats the conflict check, as the registry can change during the build.
-    readonly conflict: () => string | undefined
-  } | undefined
-}
-
-// A layer can recover from the failure of a part of it, which has then released its resources. A scope that
-// closed successfully, as with `Effect.scoped`, leaves the decision to the scope around it. An open scope ends
-// the search, as a shared layer outlives the failure of the layer that built it first.
-const isLive = ({ scopes }: StagedWrite): boolean => {
-  for (const { state } of scopes) {
-    if (state._tag !== "Closed") return true
-    if (state.exit._tag === "Failure") return false
-  }
-  return true
-}
-
-/**
- * @internal
- */
-export const makeStagedRegistrations = (): StagedRegistrations => ({
-  writes: [],
-  listChanges: new Set()
-})
-
-/**
- * Where the current fiber stages its registrations, and the scopes that can
- * own them, innermost first.
- *
- * @internal
- */
-export interface Stage {
-  readonly staged: StagedRegistrations
-  readonly scopes: ReadonlyArray<Scope.Scope>
-}
-
-/**
- * @internal
- */
-export const CurrentStage = Context.Reference<Stage | undefined>(
-  "effect/ai/McpCore/CurrentStage",
-  { defaultValue: () => undefined }
-)
-
-/**
- * @internal
- */
-export const currentStage = (): Stage | undefined => {
-  const fiber = Fiber.getCurrent()
-  const stage = fiber?.getRef(CurrentStage)
-  const scope = stage && Context.getOrUndefined(fiber!.context, Scope.Scope)
-  return scope ? { staged: stage.staged, scopes: [scope, ...stage.scopes] } : stage
-}
-
-/**
- * Adds the scope of each layer built with the memo map to the current stage.
- * `Effect.scoped` replaces the `Scope` service, which would otherwise hide the
- * layer around it.
- *
- * @internal
- */
-export const trackLayerScopes = (memoMap: Layer.MemoMap): Layer.MemoMap => {
-  const self: Layer.MemoMap = {
-    "~effect/Layer/MemoMap": "~effect/Layer/MemoMap",
-    get: (layer, scope) => memoMap.get(layer, scope),
-    getOrElseMemoize: (layer, scope, build) =>
-      memoMap.getOrElseMemoize(layer, scope, (_, layerScope) =>
-        Effect.suspend(() => {
-          const stage = currentStage()
-          return Effect.provideService(
-            build(self, layerScope),
-            CurrentStage,
-            stage && { staged: stage.staged, scopes: [layerScope, ...stage.scopes] }
-          )
-        }))
-  }
-  return self
-}
-
-/**
- * Changes the registry, or stages the change while a `registrations` layer is
- * built.
- *
- * @internal
- */
-export const write = (apply: () => void, stage = currentStage(), claim?: StagedWrite["claim"]): void => {
-  if (stage?.staged.writes === undefined) apply()
-  else stage.staged.writes.push({ apply, scopes: stage.scopes, claim })
-}
-
-/**
- * Applies the staged registrations in one synchronous step, except those of
- * parts of the layer that failed. When one conflicts with the registry, applies
- * none of them and returns the reason.
- *
- * @internal
- */
-export const publish = (staged: StagedRegistrations): string | undefined => {
-  const writes = staged.writes!.filter(isLive)
-  for (const { claim } of writes) {
-    const conflict = claim?.conflict()
-    if (conflict !== undefined) return conflict
-  }
-  staged.writes = undefined
-  for (const { apply } of writes) apply()
-}
-
-/**
- * Replaces the first entry that matches, or appends the entry.
- *
- * @internal
- */
-export const upsert = <A>(entries: Array<A>, entry: A, matches: (current: A) => boolean): void => {
-  const index = entries.findIndex(matches)
-  if (index === -1) entries.push(entry)
-  else entries[index] = entry
-}
-
 // Whether one skill directory contains the other, or both are the same.
 const skillsOverlap = (a: string, b: string): boolean => {
   const rootA = a.slice(0, -"/SKILL.md".length)
@@ -706,7 +555,7 @@ export const make: Effect.Effect<McpCore> = Effect.sync(() => {
   const resourceTemplateRegistrations: Array<ResourceTemplateRegistration> = []
   const promptRegistrations = new Map<string, PromptRegistration>()
   const skillRegistrations = new Map<string, SkillRegistration>()
-  const claims = makeClaims()
+  const skillFiles = new Set<string>()
   const completionRegistrations = new Map<
     string,
     (
@@ -714,24 +563,6 @@ export const make: Effect.Effect<McpCore> = Effect.sync(() => {
       invocation: McpInvocation
     ) => Effect.Effect<CompletionResult, McpSchema.InvalidParams | McpSchema.InternalError | RequestRejected>
   >()
-
-  // Claims URIs unless they conflict with the registry or the build in progress.
-  const claim = (
-    conflict: (claims: Claims) => string | undefined,
-    add: (claims: Claims) => void
-  ): string | undefined => {
-    const stage = currentStage()
-    let reason = conflict(claims)
-    if (reason === undefined && stage?.staged.writes !== undefined) {
-      const stagedClaims = makeClaims()
-      for (const staged of stage.staged.writes) {
-        if (staged.claim !== undefined && isLive(staged)) staged.claim.add(stagedClaims)
-      }
-      reason = conflict(stagedClaims)
-    }
-    if (reason !== undefined) return reason
-    write(() => add(claims), stage, { add, conflict: () => conflict(claims) })
-  }
 
   const filterList = <D>(
     registrations: Iterable<{
@@ -754,11 +585,11 @@ export const make: Effect.Effect<McpCore> = Effect.sync(() => {
   const tools: Tools = {
     register: (registration) =>
       Effect.sync(() => {
-        write(() => registrations.set(registration.descriptor.name, registration))
+        registrations.set(registration.descriptor.name, registration)
       }),
     registerSource: (source) =>
       Effect.sync(() => {
-        write(() => toolSources.push(source))
+        toolSources.push(source)
       }),
     list: (invocation) => {
       const registered = filterList(registrations.values(), invocation)
@@ -806,25 +637,24 @@ export const make: Effect.Effect<McpCore> = Effect.sync(() => {
   }
 
   const resources: Resources = {
-    register: (registration, isSkillFile) => {
-      const { uri } = registration.descriptor
-      const conflict = claim(
-        ({ skillFiles }) =>
-          !isSkillFile && skillFiles.has(uri) ? `Resource ${uri} is a file of a registered skill` : undefined,
-        ({ resources }) => resources.add(uri)
-      )
-      if (conflict !== undefined) return conflict
-      write(() => upsert(resourceRegistrations, registration, (entry) => entry.descriptor.uri === uri))
+    register: (registration) => {
+      const index = resourceRegistrations.findIndex((entry) => entry.descriptor.uri === registration.descriptor.uri)
+      if (index === -1) {
+        resourceRegistrations.push(registration)
+      } else {
+        resourceRegistrations[index] = registration
+      }
     },
     registerTemplate: (registration) =>
       Effect.sync(() => {
-        write(() =>
-          upsert(
-            resourceTemplateRegistrations,
-            registration,
-            (entry) => entry.descriptor.uriTemplate === registration.descriptor.uriTemplate
-          )
+        const index = resourceTemplateRegistrations.findIndex(
+          (entry) => entry.descriptor.uriTemplate === registration.descriptor.uriTemplate
         )
+        if (index === -1) {
+          resourceTemplateRegistrations.push(registration)
+        } else {
+          resourceTemplateRegistrations[index] = registration
+        }
       }),
     list: (invocation) => filterList(resourceRegistrations, invocation),
     listTemplates: (invocation) => filterList(resourceTemplateRegistrations, invocation),
@@ -846,7 +676,7 @@ export const make: Effect.Effect<McpCore> = Effect.sync(() => {
   const prompts: Prompts = {
     register: (registration) =>
       Effect.sync(() => {
-        write(() => promptRegistrations.set(registration.descriptor.name, registration))
+        promptRegistrations.set(registration.descriptor.name, registration)
       }),
     list: (invocation) => filterList(promptRegistrations.values(), invocation),
     get: Effect.fnUntraced(function*(name, args, invocation) {
@@ -861,7 +691,7 @@ export const make: Effect.Effect<McpCore> = Effect.sync(() => {
   const completions: Completions = {
     register: (key, complete) =>
       Effect.sync(() => {
-        write(() => completionRegistrations.set(key, complete))
+        completionRegistrations.set(key, complete)
       }),
     complete: Effect.fnUntraced(function*(request, invocation) {
       const key = request.reference.type === "prompt"
@@ -885,24 +715,21 @@ export const make: Effect.Effect<McpCore> = Effect.sync(() => {
     register: (registration) =>
       Effect.suspend(() => {
         const { uri, resources } = registration.entry
+        const fail = (reason: string) => Effect.fail(new Cause.IllegalArgumentError(`Skill ${uri}: ${reason}`))
+        for (const other of skillRegistrations.keys()) {
+          if (skillsOverlap(uri, other)) return fail(`its directory overlaps the skill ${other}`)
+        }
         const files = resources === "dynamic" ? [] : resources.map((resource) => resource.uri)
-        const conflict = claim(
-          (claims) => {
-            for (const other of claims.skills) {
-              if (skillsOverlap(uri, other)) return `Skill ${uri}: its directory overlaps the skill ${other}`
-            }
-            const file = files.find((file) => claims.resources.has(file))
-            return file === undefined ? undefined : `Skill ${uri}: ${file} is already registered as a resource`
-          },
-          (claims) => {
-            claims.skills.add(uri)
-            for (const file of files) claims.skillFiles.add(file)
+        for (const file of files) {
+          if (resourceRegistrations.some((entry) => entry.descriptor.uri === file)) {
+            return fail(`${file} is already registered as a resource`)
           }
-        )
-        if (conflict !== undefined) return Effect.fail(new Cause.IllegalArgumentError(conflict))
-        write(() => skillRegistrations.set(uri, registration))
+        }
+        skillRegistrations.set(uri, registration)
+        for (const file of files) skillFiles.add(file)
         return Effect.void
       }),
+    ownsFile: (uri) => skillFiles.has(uri),
     list: (invocation) =>
       filterList(
         Array.from(skillRegistrations.values(), (registration) => ({

@@ -1835,39 +1835,40 @@ export const toHttpEffectWebsocket: <Rpcs extends Rpc.Any>(
 export const makeProtocolStdio = Effect.fnUntraced(function*(options?: {
   readonly onStdinEnd?: "drain" | "interrupt" | undefined
 }) {
-  const fiber = Fiber.getCurrent()!
   const { protocol, stdout } = yield* makeProtocolWithStdout(options)
-  yield* forkStdioSession(stdout, fiber)
+  yield* forkStdioSession(stdout)
   return protocol
 })
 
 /**
- * Forks a stdio session in the current scope and interrupts `fiber` when it
- * ends, with exit code `0` on success and `1` on failure.
+ * Forks a stdio session in the current scope and interrupts the calling fiber
+ * when it ends, with exit code `0` on success and `1` on failure.
  *
  * @internal
  */
-export const forkStdioSession = <E, R>(session: Effect.Effect<void, E, R>, fiber: Fiber.Fiber<unknown, unknown>) =>
-  session.pipe(
-    Effect.onExit((exit) => {
-      if (Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)) return Effect.void
-      const interrupt = Fiber.interruptAs(
-        fiber,
-        undefined,
-        Context.make(Runtime.InterruptExitCode, Exit.isSuccess(exit) ? 0 : 1)
-      )
-      return Effect.forkDetach(
-        Exit.isSuccess(exit)
-          ? interrupt
-          // The interruption hides the failure, and stdout may be what failed.
-          : Effect.logError(exit.cause).pipe(
-            Effect.provideService(LogToStderr, true),
-            Effect.ensuring(interrupt)
-          ),
-        { startImmediately: true }
-      )
-    }),
-    Effect.forkScoped
+export const forkStdioSession = <E, R>(session: Effect.Effect<void, E, R>) =>
+  Effect.withFiber((fiber) =>
+    session.pipe(
+      Effect.onExit((exit) => {
+        if (Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)) return Effect.void
+        const interrupt = Fiber.interruptAs(
+          fiber,
+          undefined,
+          Context.make(Runtime.InterruptExitCode, Exit.isSuccess(exit) ? 0 : 1)
+        )
+        return Effect.forkDetach(
+          Exit.isSuccess(exit)
+            ? interrupt
+            // The interruption hides the failure, and stdout may be what failed.
+            : Effect.logError(exit.cause).pipe(
+              Effect.provideService(LogToStderr, true),
+              Effect.ensuring(interrupt)
+            ),
+          { startImmediately: true }
+        )
+      }),
+      Effect.forkScoped
+    )
   )
 
 /**
@@ -1881,7 +1882,6 @@ export const forkStdioSession = <E, R>(session: Effect.Effect<void, E, R>, fiber
 export const makeProtocolWithStdout = Effect.fnUntraced(function*(options?: {
   readonly onStdinEnd?: "drain" | "interrupt" | undefined
 }) {
-  const clientId = 0
   const stdio = yield* Stdio
   const serialization = yield* RpcSerialization.RpcSerialization
   const { encodeDefectUnsafe } = defectCodecs(serialization.codecFor)
@@ -1906,7 +1906,7 @@ export const makeProtocolWithStdout = Effect.fnUntraced(function*(options?: {
         let i = 0
         const requests = decoded.length === 0 ? Effect.void : Effect.whileLoop({
           while: () => i < decoded.length,
-          body: () => writeRequest(clientId, decoded[i++]),
+          body: () => writeRequest(0, decoded[i++]),
           step: constVoid
         })
         if (errors.length === 0) return requests
@@ -1923,7 +1923,7 @@ export const makeProtocolWithStdout = Effect.fnUntraced(function*(options?: {
       Effect.sandbox,
       Effect.tapError(Effect.logError),
       Effect.retry(Schedule.spaced(500)),
-      Effect.andThen(() => options?.onStdinEnd === "interrupt" ? Queue.end(queue) : writeRequest(clientId, constEof)),
+      Effect.andThen(() => options?.onStdinEnd === "interrupt" ? Queue.end(queue) : writeRequest(0, constEof)),
       Effect.forkScoped
     )
 
@@ -1933,7 +1933,7 @@ export const makeProtocolWithStdout = Effect.fnUntraced(function*(options?: {
       end(_clientId) {
         return Queue.end(queue)
       },
-      clientIds: Effect.succeed(new Set([clientId])),
+      clientIds: Effect.succeed(new Set([0])),
       initialMessage: Effect.succeedNone,
       supportsAck: serialization.supportsControlMessages !== false,
       supportsTransferables: false,
@@ -1961,14 +1961,7 @@ export const makeProtocolWithStdout = Effect.fnUntraced(function*(options?: {
  *
  * `onStdinEnd` selects whether in-flight requests are drained (the default)
  * or interrupted when stdin ends. See {@link makeProtocolStdio} for the
- * shutdown sequence of each mode.
- *
- * **Gotchas**
- *
- * The application exits when stdin ends only if the fiber that launched it
- * also builds this layer. Merging it with other layers, as with
- * `Layer.mergeAll`, builds it in a child fiber, and the application keeps
- * running.
+ * shutdown sequence of each mode and when the application exits.
  *
  * @stability unstable
  * @category layers
