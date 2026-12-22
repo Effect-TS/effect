@@ -436,6 +436,8 @@ describe("HtmlLocator", () => {
       const visibleWithHidden = el("button", { "aria-labelledby": "save-label" })
       const hiddenTarget = el("button", { "aria-labelledby": "hidden-label" })
       const mixed = el("button", { "aria-labelledby": "save-label hidden-label" })
+      const hiddenAncestor = el("button", { "aria-labelledby": "nested-label" })
+      const inertTarget = el("button", { "aria-labelledby": "inert-label" })
       const tree = el(
         "div",
         {},
@@ -446,14 +448,29 @@ describe("HtmlLocator", () => {
           { id: "hidden-label", "aria-hidden": "true" },
           el("span", { "aria-hidden": "true" }, text("draft"))
         ),
+        el(
+          "div",
+          { hidden: "" },
+          el("span", { id: "nested-label" }, el("span", { "aria-hidden": "true" }, text("nested")))
+        ),
+        el(
+          "span",
+          { id: "inert-label", inert: "" },
+          text("Open "),
+          el("span", { "aria-hidden": "true" }, text("star"))
+        ),
         hiddenOnly,
         visibleWithHidden,
         hiddenTarget,
-        mixed
+        mixed,
+        hiddenAncestor,
+        inertTarget
       )
       expect(
-        [hiddenOnly, visibleWithHidden, hiddenTarget, mixed].map((node) => HtmlLocator.nameOf(tree, node))
-      ).toEqual(["", "Save", "draft", "Save draft"])
+        [hiddenOnly, visibleWithHidden, hiddenTarget, mixed, hiddenAncestor, inertTarget].map((node) =>
+          HtmlLocator.nameOf(tree, node)
+        )
+      ).toEqual(["", "Save", "draft", "Save draft", "nested", "Open"])
       expect(HtmlLocator.queryAllByRole(tree, "button", { name: "star" })).toEqual([])
     })
 
