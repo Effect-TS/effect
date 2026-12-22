@@ -715,6 +715,77 @@ describe("RpcServer", () => {
       }])
     }))
 
+  it.effect("should finish interrupting when STDIO stdout stalls with queued responses", () =>
+    Effect.gen(function*() {
+      const requestCount = 30
+      const writeStarted = yield* Deferred.make<void>()
+      const releaseStdout = yield* Deferred.make<void>()
+      const allHandled = yield* Deferred.make<void>()
+      let handled = 0
+      const group = RpcGroup.make(Rpc.make("ping", { payload: Schema.Struct({}), success: Schema.String }))
+      const requests = Array.from(
+        { length: requestCount },
+        (_, i) => JSON.stringify({ _tag: "Request", id: i + 1, tag: "ping", payload: {}, headers: [] })
+      ).join("\n") + "\n"
+      const server = yield* Layer.launch(
+        RpcServer.layer(group).pipe(
+          Layer.provide(group.toLayerHandler("ping", () =>
+            Effect.suspend(() =>
+              ++handled === requestCount
+                ? Deferred.succeed(allHandled, undefined).pipe(Effect.as("pong"))
+                : Effect.succeed("pong")
+            ))),
+          Layer.provide(RpcServer.layerProtocolStdio()),
+          Layer.provide(RpcSerialization.layerNdjson),
+          Layer.provide(Stdio.layerTest({
+            stdin: Stream.make(new TextEncoder().encode(requests)).pipe(Stream.concat(Stream.never)),
+            stdout: () =>
+              Sink.forEach(() =>
+                Deferred.succeed(writeStarted, undefined).pipe(
+                  Effect.andThen(Deferred.await(releaseStdout))
+                )
+              )
+          }))
+        )
+      ).pipe(Effect.forkScoped)
+      yield* Effect.addFinalizer(() => Deferred.succeed(releaseStdout, undefined))
+      yield* Deferred.await(writeStarted)
+      yield* Deferred.await(allHandled)
+      yield* Effect.yieldNow
+
+      const completed = yield* Fiber.interrupt(server).pipe(
+        Effect.forkChild,
+        Effect.flatMap((interruption) => Fiber.await(interruption).pipe(Effect.timeoutOption("1 second"))),
+        Effect.forkChild
+      )
+      yield* TestClock.adjust("1 second")
+      const result = yield* Fiber.join(completed)
+      yield* Deferred.succeed(releaseStdout, undefined)
+      assert(Option.isSome(result))
+    }))
+
+  it.effect("should exit when stdin ends in a merged layer", () =>
+    Effect.gen(function*() {
+      const server = yield* Layer.launch(
+        Layer.mergeAll(
+          RpcServer.layer(RpcGroup.make()).pipe(
+            Layer.provide(RpcServer.layerProtocolStdio()),
+            Layer.provide(RpcSerialization.layerNdjson),
+            Layer.provide(Stdio.layerTest({ stdin: Stream.empty }))
+          ),
+          Layer.empty
+        )
+      ).pipe(Effect.forkScoped)
+      const exited = yield* Fiber.await(server).pipe(
+        Effect.timeoutOption("1 second"),
+        Effect.forkChild
+      )
+      yield* TestClock.adjust("1 second")
+      const exit = yield* Fiber.join(exited)
+      assert(Option.isSome(exit))
+      assert.strictEqual(exitCode(exit.value), 0)
+    }))
+
   it.effect("should accept cancellation of an active request and reject new requests when client input has ended", () =>
     Effect.gen(function*() {
       const entered = yield* Deferred.make<void>()
