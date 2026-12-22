@@ -58,4 +58,24 @@ describe("Digest", () => {
         assert.strictEqual(yield* digest.digestHex(Digest.md5, data), expected, `length ${length}`)
       }
     }).pipe(Effect.provide(Digest.layerWebCrypto)))
+
+  it("digestSync computes MD5 without the service", () => {
+    assert.strictEqual(Hex.encode(Digest.digestSync(Digest.md5, encode("abc"))), "900150983cd24fb0d6963f7d28e17f72")
+  })
+
+  it("makeHasher digests all bytes added so far", () => {
+    const data = new Uint8Array(NodeCrypto.randomBytes(200))
+    for (const chunkSize of [1, 55, 63, 64, 65, 200]) {
+      const hasher = Digest.makeHasher(Digest.md5)
+      for (let end = 0; end <= data.length; end += chunkSize) {
+        hasher.update(data.subarray(Math.max(0, end - chunkSize), end))
+        const expected = NodeCrypto.createHash("md5").update(data.subarray(0, end)).digest("hex")
+        const digest = hasher.digest()
+        assert.strictEqual(Hex.encode(digest), expected, `chunk size ${chunkSize}, length ${end}`)
+        // A caller that mutates one digest must not affect the next one.
+        digest.fill(0)
+        assert.strictEqual(Hex.encode(hasher.digest()), expected, `chunk size ${chunkSize}, length ${end}`)
+      }
+    }
+  })
 })
