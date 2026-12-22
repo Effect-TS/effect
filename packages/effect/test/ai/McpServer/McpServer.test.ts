@@ -13,6 +13,7 @@ import * as Prompt from "effect/ai/Prompt"
 import * as Tool from "effect/ai/Tool"
 import * as Toolkit from "effect/ai/Toolkit"
 import * as Cause from "effect/Cause"
+import * as Console from "effect/Console"
 import * as Context from "effect/Context"
 import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
@@ -4632,6 +4633,100 @@ describe("McpServer", () => {
         const tools = yield* read()
         assert.strictEqual(tools.id, 1)
         assert.isArray(tools.result.tools)
+      }))
+
+    it.effect("should route default logger output to stderr so stdout stays valid NDJSON", () =>
+      Effect.gen(function*() {
+        const stdin = yield* Queue.unbounded<Uint8Array, Cause.Done>()
+        const stdout: Array<string> = []
+        const stderr: Array<string> = []
+        const initialized = yield* Deferred.make<void>()
+        const encoder = new TextEncoder()
+        const decoder = new TextDecoder()
+
+        const baseConsole = yield* Console.Console
+        const stdioConsole: Console.Console = {
+          ...baseConsole,
+          log: (...args) => {
+            stdout.push(`${args.map(String).join(" ")}\n`)
+          },
+          error: (...args) => {
+            stderr.push(`${args.map(String).join(" ")}\n`)
+          }
+        }
+
+        const tools = Toolkit.make(
+          Tool.make("log", { success: Schema.String }),
+          Tool.make("defect", { success: Schema.String })
+        )
+        const handlers = tools.toLayer({
+          log: () => Effect.logInfo("tool diagnostic log").pipe(Effect.as("ok")),
+          defect: () => Effect.die(new Error("tool defect boom"))
+        })
+
+        const server = yield* Layer.launch(
+          McpServer.layerStdio({
+            name: "TestServer",
+            version: "1.0.0",
+            protocols: [McpProtocol.v2025_06_18],
+            registrations: McpServer.toolkit(tools).pipe(Layer.provide(handlers))
+          }).pipe(Layer.provide(Stdio.layerTest({
+            stdin: Stream.fromQueue(stdin),
+            stdout: () =>
+              Sink.forEach((chunk) =>
+                Effect.sync(() => {
+                  stdout.push(typeof chunk === "string" ? chunk : decoder.decode(chunk))
+                }).pipe(Effect.andThen(Deferred.succeed(initialized, undefined)))
+              ),
+            stderr: () =>
+              Sink.forEach((chunk) =>
+                Effect.sync(() => {
+                  stderr.push(typeof chunk === "string" ? chunk : decoder.decode(chunk))
+                })
+              )
+          })))
+        ).pipe(
+          Effect.provideService(Console.Console, stdioConsole),
+          Effect.forkScoped
+        )
+
+        const write = (message: unknown) => Queue.offer(stdin, encoder.encode(`${JSON.stringify(message)}\n`))
+        yield* write({ jsonrpc: "2.0", id: 1, method: "initialize", params: initializePayload })
+        yield* Deferred.await(initialized)
+        yield* write({ jsonrpc: "2.0", method: "notifications/initialized" })
+        yield* write({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "log", arguments: {} } })
+        yield* write({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "defect", arguments: {} } })
+        yield* Queue.end(stdin)
+        yield* Fiber.await(server)
+
+        const frames = stdout.join("").split("\n").filter((line) => line.length > 0).map((line) =>
+          JSON.parse(line) as {
+            readonly jsonrpc: string
+            readonly id?: number
+            readonly result?: {
+              readonly isError?: boolean
+              readonly content?: ReadonlyArray<{ readonly text?: string }>
+            }
+          }
+        )
+        assert.deepStrictEqual(
+          frames.map((frame) => ({ jsonrpc: frame.jsonrpc, id: frame.id })).sort((a, b) => (a.id ?? 0) - (b.id ?? 0)),
+          [
+            { jsonrpc: "2.0", id: 1 },
+            { jsonrpc: "2.0", id: 2 },
+            { jsonrpc: "2.0", id: 3 }
+          ]
+        )
+        const logResponse = frames.find((frame) => frame.id === 2)
+        const defectResponse = frames.find((frame) => frame.id === 3)
+        assert.strictEqual(logResponse?.result?.isError, false)
+        assert.strictEqual(logResponse?.result?.content?.[0]?.text, "ok")
+        assert.strictEqual(defectResponse?.result?.isError, true)
+        assert.strictEqual(defectResponse?.result?.content?.[0]?.text, INTERNAL_TOOL_ERROR_MESSAGE)
+
+        const stderrText = stderr.join("")
+        assert.include(stderrText, "tool diagnostic log")
+        assert.include(stderrText, "tool defect boom")
       }))
   })
 
