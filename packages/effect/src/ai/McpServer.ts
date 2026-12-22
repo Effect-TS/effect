@@ -2537,10 +2537,17 @@ const runWithRuntime = Effect.fnUntraced(function*(
   }
   const drainOutbox = (clientId: number, outbox: Map<string | QueuedServerNotification, OutboxEntry>) =>
     Effect.gen(function*() {
-      // Iteration also visits entries added while a send is in progress.
-      for (const [key, { delivered, send }] of outbox) {
-        outbox.delete(key)
-        yield* delivered === undefined ? send : Effect.ensuring(send, Deferred.succeed(delivered, undefined))
+      while (outbox.size > 0) {
+        // Copy the keys, as a Map iterator held during a blocked send retains
+        // every table the Map has outgrown, even after its entries are deleted.
+        for (const key of Array.from(outbox.keys())) {
+          const entry = outbox.get(key)
+          if (entry === undefined) continue
+          outbox.delete(key)
+          yield* entry.delivered === undefined
+            ? entry.send
+            : Effect.ensuring(entry.send, Deferred.succeed(entry.delivered, undefined))
+        }
       }
       outboxes.delete(clientId)
     }).pipe(

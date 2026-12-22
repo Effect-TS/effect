@@ -4103,12 +4103,21 @@ describe("McpServer", () => {
         for (let index = 0; index < 100; index++) {
           yield* update("file:///a")
         }
-        for (let index = 0; index < 100; index++) {
-          const uri = `file:///dynamic/${index}`
-          yield* request("resources/subscribe", { uri })
-          yield* update(uri)
-          yield* request("resources/unsubscribe", { uri })
-        }
+        const uris = Array.from({ length: 5 }, (_, index) => `file:///dynamic/${index}`)
+        const churn = Effect.fnUntraced(function*(rounds: number) {
+          for (let round = 0; round < rounds; round++) {
+            for (const uri of uris) {
+              yield* request("resources/subscribe", { uri })
+              yield* update(uri)
+            }
+            for (const uri of uris) yield* request("resources/unsubscribe", { uri })
+          }
+          yield* collectGarbage
+          return process.memoryUsage().heapUsed
+        })
+        const before = yield* churn(200)
+        // The blocked send must not retain memory for updates that were removed.
+        assert.isBelow((yield* churn(1000)) - before, 1024 * 1024)
         yield* update("file:///b")
         yield* Deferred.succeed(release, undefined)
         yield* Queue.takeN(outbound, 3)
