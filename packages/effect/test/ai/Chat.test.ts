@@ -150,13 +150,12 @@ describe("Chat", () => {
       const chat = yield* Chat.empty
 
       yield* chat.streamText({ prompt: "hi" }).pipe(
-        Stream.take(3),
+        Stream.take(2),
         Stream.runDrain,
         TestUtils.withLanguageModel({
           streamText: () =>
             Stream.fromIterable(
               [
-                { type: "response-metadata", id: "resp_1", modelId: "model-a" },
                 { type: "text-start", id: "t1" },
                 { type: "text-delta", id: "t1", delta: "Hello" },
                 { type: "text-end", id: "t1" }
@@ -169,66 +168,10 @@ describe("Chat", () => {
         yield* Ref.get(chat.history),
         Prompt.make([
           { role: "user", content: "hi" },
-          {
-            role: "assistant",
-            content: [{ type: "text", text: "Hello" }],
-            options: { "effect/ai": { responseId: "resp_1", modelId: "model-a" } }
-          }
+          { role: "assistant", content: [{ type: "text", text: "Hello" }] }
         ])
       )
     }))
-
-  it.effect("persists the response details of each round on its assistant message", () =>
-    Effect.gen(function*() {
-      const { provide } = withRounds([
-        [
-          { type: "response-metadata", id: "resp_1", modelId: "model-a", timestamp: "2026-12-12T10:00:00.000Z" },
-          ...lookupRound("call-1")
-        ],
-        [
-          { type: "response-metadata", id: "resp_2", modelId: "model-a", timestamp: "2026-12-12T10:00:05.000Z" },
-          // A provider fallback reports only the new model
-          { type: "response-metadata", modelId: "model-b" },
-          { type: "text-start", id: "t1" },
-          { type: "text-delta", id: "t1", delta: "Done" },
-          { type: "text-end", id: "t1" },
-          {
-            type: "finish",
-            reason: "stop",
-            usage: { inputTokens: { total: 5, cacheRead: undefined }, outputTokens: { total: 2 } }
-          }
-        ]
-      ])
-      const persistence = yield* Chat.Persistence
-      const chat = yield* persistence.getOrCreate("1")
-      yield* chat.streamText({ prompt: "Look it up", toolkit: LoopToolkit, maxSteps: 2 }).pipe(
-        Stream.runDrain,
-        provide
-      )
-
-      const restored = yield* persistence.get("1")
-      assert.deepStrictEqual(
-        (yield* Ref.get(restored.history)).content.map((message) => [message.role, message.options["effect/ai"]]),
-        [
-          ["user", undefined],
-          ["assistant", {
-            responseId: "resp_1",
-            modelId: "model-a",
-            timestamp: "2026-12-12T10:00:00.000Z",
-            finishReason: "tool-calls",
-            usage: { inputTokens: {}, outputTokens: {} }
-          }],
-          ["tool", undefined],
-          ["assistant", {
-            responseId: "resp_2",
-            modelId: "model-b",
-            timestamp: "2026-12-12T10:00:05.000Z",
-            finishReason: "stop",
-            usage: { inputTokens: { total: 5 }, outputTokens: { total: 2 } }
-          }]
-        ]
-      )
-    }).pipe(Effect.provide([LoopToolkitLayer, PersistenceLayer])))
 
   describe("streamText step loop", () => {
     it.effect("continues with tool results until a round needs no tools", () =>
@@ -471,10 +414,17 @@ describe("Chat", () => {
 
       yield* chat.generateText({ prompt: "test user message" }).pipe(
         TestUtils.withLanguageModel({
-          generateText: [{
-            type: "text",
-            text: "test assistant message"
-          }]
+          generateText: [
+            { type: "response-metadata", id: "resp_1", modelId: "model-a", timestamp: "2026-12-12T10:00:00.000Z" },
+            // A provider fallback reports only the new model
+            { type: "response-metadata", modelId: "model-b" },
+            { type: "text", text: "test assistant message" },
+            {
+              type: "finish",
+              reason: "stop",
+              usage: { inputTokens: { total: 5, cacheRead: undefined }, outputTokens: { total: 2 } }
+            }
+          ]
         })
       )
 
@@ -487,7 +437,20 @@ describe("Chat", () => {
       const options = { [Chat.Persistence.key]: { messageId: "msg_abc123" } }
       const expectedHistory = Prompt.make([
         { role: "user", content: [{ type: "text", text: "test user message" }], options },
-        { role: "assistant", content: [{ type: "text", text: "test assistant message" }], options }
+        {
+          role: "assistant",
+          content: [{ type: "text", text: "test assistant message" }],
+          options: {
+            ...options,
+            "effect/ai": {
+              responseId: "resp_1",
+              modelId: "model-b",
+              timestamp: "2026-12-12T10:00:00.000Z",
+              finishReason: "stop",
+              usage: { inputTokens: { total: 5 }, outputTokens: { total: 2 } }
+            }
+          }
+        }
       ])
 
       assert.deepStrictEqual(chatHistory, expectedHistory)
