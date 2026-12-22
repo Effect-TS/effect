@@ -28,9 +28,8 @@
  *
  * `root`, `heading`, `previous`, `next` and `grid` take the consumer's
  * builder and return it. `weekday({ element, index })` takes the column index
- * (`0` to `6`), `cell({ element, date })` takes the cell's date, and
- * `day({ element, date, unavailable? })` takes the day's date and an optional
- * `unavailable` flag. No part adds markup.
+ * (`0` to `6`), and `cell({ element, date })` and `day({ element, date })`
+ * take the day's date. No part adds markup.
  *
  * Inside a `Field`, apply `field.group` to `root`, `field.member` to each
  * `day`, and pass `disabled: field.disabled`.
@@ -68,11 +67,13 @@
  * - Enter and Space activate the focused day natively
  *
  * Unavailable days stay focusable with `aria-disabled="true"`, are not
- * skipped by arrow keys, and emit nothing when pressed. Days outside `min`
- * and `max` are natively `disabled`, and keyboard navigation clamps to the
- * range. Moves between shown months stay in the calendar. Moves that leave
- * them emit `RequestedMonth` with the first month shifted the least that
- * shows the target; if the consumer leaves `month` unchanged, focus stays
+ * skipped by arrow keys, and emit nothing when pressed. When unfocused, the
+ * tab stop skips unavailable days to the nearest available shown day after it
+ * (or before it), unless the day is `value` or none are available. Days
+ * outside `min` and `max` are natively `disabled`, and keyboard navigation
+ * clamps to the range. Moves between shown months stay in the calendar. Moves
+ * that leave them emit `RequestedMonth` with the first month shifted the least
+ * that shows the target; if the consumer leaves `month` unchanged, focus stays
  * where it was. When `month` or `months` changes while a day has focus,
  * focus moves through `root` to the new tab stop without leaving the
  * calendar, unless the focused day is still shown in the same grid. Keep the
@@ -213,6 +214,7 @@ import {
   inWindow,
   isCopy,
   isOutOfRange,
+  makeUnavailable,
   monthCount,
   moveDate,
   normalizeOptional,
@@ -252,6 +254,9 @@ export type CalendarWeekday = CalendarWeekdayName
  *   another zoned `DateTime`.
  * - `min` and `max`: optional inclusive date bounds. Days outside the range
  *   are natively `disabled` and keyboard focus clamps to the bounds.
+ * - `unavailable`: optional list of unavailable dates. Unavailable days
+ *   carry `aria-disabled="true"` and `data-unavailable` and emit nothing when
+ *   pressed.
  * - `firstDayOfWeek`: `0` (Sunday) to `6` (Saturday). Defaults to the
  *   locale's first day via `Intl.Locale#getWeekInfo` (including a `-u-fw-`
  *   extension), or Monday (`1`) when unavailable.
@@ -312,7 +317,6 @@ export type CalendarEvents = typeof CalendarEvents.Type
 const CalendarMessage = UiSchema.TaggedEnum({
   ClickedDay: {
     date: Schema.DateTimeUtc,
-    unavailable: Schema.Boolean,
     keyboard: Schema.Boolean
   },
   ClickedStep: { months: Schema.Literals([-1, 1]) },
@@ -354,7 +358,8 @@ const contextOf = (
   preferred: normalizeOptional(props.value),
   today: toDay(props.today),
   min: normalizeOptional(props.min),
-  max: normalizeOptional(props.max)
+  max: normalizeOptional(props.max),
+  unavailable: makeUnavailable(props.unavailable)
 })
 
 const settled = ($: CalendarUpdate) => $.model.pendingFocus === null ? $.model : $.evolve({ pendingFocus: null })
@@ -464,7 +469,7 @@ export const Calendar = Html.component({
     rtl: false
   }),
   update: {
-    ClickedDay: ($, { date, keyboard, unavailable }) => {
+    ClickedDay: ($, { date, keyboard }) => {
       const context = contextOf($.props)
       const { max, min } = context
       if ($.props.disabled === true || isOutOfRange(date, min, max)) {
@@ -481,7 +486,7 @@ export const Calendar = Html.component({
       ) {
         return $.model
       }
-      if (unavailable || $.props.readOnly === true) return settled($)
+      if (context.unavailable(date) || $.props.readOnly === true) return settled($)
       return $.evolve({ pendingFocus: null, pickedDay: date })
         .emit(CalendarEvents.Picked({ date }))
     },
@@ -570,11 +575,7 @@ export const Calendar = Html.component({
     const { max, min, monthStart, preferred: value, today, weekStartsOn } = context
     const weekdays = weekdayNames(props.locale, weekStartsOn)
     const phase = syncMonthPhase(model, context)
-    const tabStop = tabStopOf(
-      phase.focusedDay,
-      phase.focused ? null : model.pickedDay,
-      context
-    )
+    const tabStop = tabStopOf(phase.focusedDay, model.pickedDay, phase.focused, context)
     const fullDate = fullDateFormatter(props.locale)
     const isSelected = (date: DateTime.Utc) => value !== null && sameDay(date, value)
     const state = {
@@ -628,16 +629,11 @@ export const Calendar = Html.component({
 
     const dayPart = p.part(
       "button",
-      (
-        b,
-        date: DateTime.Utc,
-        key: string,
-        unavailable: boolean,
-        gridMonth: DateTime.Utc
-      ) => {
+      (b, date: DateTime.Utc, key: string, gridMonth: DateTime.Utc) => {
         // Duplicate outside days get neither a ref nor a tab stop.
         const copy = isCopy(context, gridMonth, date)
         const dayDisabled = disabled || copy || isOutOfRange(date, min, max)
+        const unavailable = context.unavailable(date)
         const isToday = sameDay(date, today)
         const isFocused = !dayDisabled &&
           phase.focused &&
@@ -667,7 +663,6 @@ export const Calendar = Html.component({
             (payload) =>
               CalendarMessage.ClickedDay({
                 date,
-                unavailable,
                 keyboard: payload?.pointerType === ""
               }),
             unavailable ? { preventDefault: "always" } : undefined
@@ -718,21 +713,14 @@ export const Calendar = Html.component({
         day: View.wrapPart(
           dayPart,
           <B extends Keyed<"button">>(
-            { date, element, unavailable }: {
+            { date, element }: {
               readonly element: B
               readonly date: DateTime.DateTime
-              readonly unavailable?: boolean | undefined
             }
           ): ReturnType<B["attr"]> => {
             const day = toDay(date)
             const key = dateKey(day)
-            return dayPart(
-              element.key(key),
-              day,
-              key,
-              unavailable === true,
-              month
-            )
+            return dayPart(element.key(key), day, key, month)
           }
         )
       }

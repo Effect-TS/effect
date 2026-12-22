@@ -7,6 +7,7 @@
 import * as Cause from "../../Cause.ts"
 import * as Effect from "../../Effect.ts"
 import * as Exit from "../../Exit.ts"
+import { frames, setStack } from "../../internal/tracer.ts"
 import { pipeArguments } from "../../Pipeable.ts"
 import * as AsyncResult from "../../reactivity/AsyncResult.ts"
 import type * as Scope from "../../Scope.ts"
@@ -493,7 +494,7 @@ export const scoped = <S extends Cursor>(
   make: Function,
   begin: () => S
 ): Effect.Effect<S, never, Scope.Scope> => {
-  const site = callSite(make)
+  const site = callSite(make, scoped)
   return Effect.acquireRelease(
     Effect.sync(begin),
     (steps, exit) =>
@@ -504,10 +505,16 @@ export const scoped = <S extends Cursor>(
 }
 
 /** @internal */
-export const callSite = (fn: Function): Error => {
+export const callSite = (boundary: Function, fallback?: Function): Error => {
   const site = new Error()
-  ;(Error as { captureStackTrace?: (target: object, fn: Function) => void })
-    .captureStackTrace?.(site, fn)
+  const { captureStackTrace } = Error as { captureStackTrace?: (target: object, fn: Function) => void }
+  if (captureStackTrace !== undefined) {
+    captureStackTrace(site, boundary)
+    // Bun can tail-call through a host method, leaving only the error header.
+    if (fallback !== undefined && !frames(site)) {
+      captureStackTrace(site, fallback)
+    }
+  }
   return site
 }
 
@@ -516,8 +523,9 @@ export const atSite = <A>(site: Error, f: () => A): A => {
   try {
     return f()
   } catch (error) {
-    if (error instanceof Error && site.stack !== undefined) {
-      error.stack = `${error.name}: ${error.message}\n${site.stack.split("\n").slice(1).join("\n")}`
+    const trace = frames(site)
+    if (error instanceof Error && trace) {
+      setStack(error, `${error.name}: ${error.message}${trace}`)
     }
     throw error
   }

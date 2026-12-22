@@ -1,3 +1,4 @@
+import { memoize } from "effect/Function"
 import type * as Schema from "effect/Schema"
 import * as MessageLog from "effect/ui/MessageLog"
 import type * as Inspector from "../Inspector.ts"
@@ -49,13 +50,33 @@ type Emit = (
 const isObject = (value: Schema.Json): value is Schema.JsonObject =>
   typeof value === "object" && value !== null && !Array.isArray(value)
 
+const makePlaceholderCheck = (): (value: Schema.Json) => boolean => {
+  const holds = (value: Schema.Json): boolean => typeof value === "object" && value !== null && holdsObject(value)
+  const holdsObject = memoize((value: Schema.JsonObject | ReadonlyArray<Schema.Json>): boolean => {
+    if (MessageLog.isPlaceholder(value)) return true
+    if (Array.isArray(value)) {
+      for (let i = 0; i < value.length; i++) {
+        if (holds(value[i])) return true
+      }
+      return false
+    }
+    for (const key in value) {
+      if (Object.hasOwn(value, key) && holds((value as Schema.JsonObject)[key])) return true
+    }
+    return false
+  })
+  return holds
+}
+
 const walk = (
   before: Schema.Json,
   after: Schema.Json,
   path: Array<string | number>,
+  holdsPlaceholder: (value: Schema.Json) => boolean,
   emit: Emit
 ): boolean => {
-  if (MessageLog.isPlaceholder(before) || MessageLog.isPlaceholder(after)) {
+  if (before === after && !holdsPlaceholder(before)) return false
+  if (MessageLog.isPlaceholder(before) || (before !== after && MessageLog.isPlaceholder(after))) {
     return emit("unknown", before, after)
   }
   if (Array.isArray(before) && Array.isArray(after)) {
@@ -66,7 +87,7 @@ const walk = (
         ? emit("added", undefined, after[index])
         : index >= after.length
         ? emit("removed", before[index], undefined)
-        : walk(before[index], after[index], path, emit)
+        : walk(before[index], after[index], path, holdsPlaceholder, emit)
       path.pop()
       if (stop) return true
     }
@@ -76,7 +97,7 @@ const walk = (
     for (const key of Object.keys(before)) {
       path.push(key)
       const stop = Object.hasOwn(after, key)
-        ? walk(before[key], after[key], path, emit)
+        ? walk(before[key], after[key], path, holdsPlaceholder, emit)
         : emit("removed", before[key], undefined)
       path.pop()
       if (stop) return true
@@ -90,15 +111,16 @@ const walk = (
     }
     return false
   }
-  return before !== after && emit("changed", before, after)
+  return emit("changed", before, after)
 }
 
 const compare = (
   before: Schema.Json,
-  after: Schema.Json
+  after: Schema.Json,
+  holdsPlaceholder: (value: Schema.Json) => boolean
 ): boolean | "unknown" => {
   let unknown = false
-  const changed = walk(before, after, [], (kind) => {
+  const changed = walk(before, after, [], holdsPlaceholder, (kind) => {
     if (kind !== "unknown") return true
     unknown = true
     return false
@@ -112,7 +134,7 @@ export const diff = (
 ): ReadonlyArray<Inspector.Change> => {
   const changes: Array<Inspector.Change> = []
   const path: Array<string | number> = []
-  walk(before, after, path, (kind, from, to) => {
+  walk(before, after, path, makePlaceholderCheck(), (kind, from, to) => {
     changes.push({
       kind,
       path: path.slice(),
@@ -155,6 +177,7 @@ const makeSession = (
   const roots = new Set<InstanceState>()
   const byPath = new Map<string, Array<InstanceState>>()
   const active = new Set<InstanceState>()
+  const holdsPlaceholder = makePlaceholderCheck()
   let app: string | undefined
   let last = -Infinity
   // Instance numbers grow, so one above `settled` mounted since the last shown entry.
@@ -359,11 +382,11 @@ const makeSession = (
           previous.set(
             seq,
             before !== undefined && "model" in before
-              ? { seq: inst.state, changed: compare(before.model, entry.model) }
+              ? { seq: inst.state, changed: compare(before.model, entry.model, holdsPlaceholder) }
               : inst.baseline?.seq === inst.state
               ? {
                 ...inst.baseline,
-                changed: compare(inst.baseline.model, entry.model)
+                changed: compare(inst.baseline.model, entry.model, holdsPlaceholder)
               }
               : { seq: inst.state }
           )

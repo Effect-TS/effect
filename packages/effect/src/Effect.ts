@@ -9077,7 +9077,7 @@ export const withSpan: {
   <Args extends ReadonlyArray<any>>(
     name: string,
     options?:
-      | SpanOptionsNoTrace
+      | SpanOptions
       | ((...args: NoInfer<Args>) => SpanOptionsNoTrace)
       | undefined,
     traceOptions?: TraceOptions | undefined
@@ -9204,11 +9204,11 @@ export const withParentSpan: {
 export const request: {
   <A extends Request.Any, EX = never, RX = never>(
     resolver: RequestResolver<A> | Effect<RequestResolver<A>, EX, RX>
-  ): (self: A) => Effect<Request.Success<A>, Request.Error<A> | EX, Request.Services<A> | RX>
+  ): (self: A) => Effect<Request.Success<A>, Request.Error<A> | NoInfer<EX>, Request.Services<A> | NoInfer<RX>>
   <A extends Request.Any, EX = never, RX = never>(
     self: A,
     resolver: RequestResolver<A> | Effect<RequestResolver<A>, EX, RX>
-  ): Effect<Request.Success<A>, Request.Error<A> | EX, Request.Services<A> | RX>
+  ): Effect<Request.Success<A>, Request.Error<A> | NoInfer<EX>, Request.Services<A> | NoInfer<RX>>
 } = internalRequest.request
 
 /**

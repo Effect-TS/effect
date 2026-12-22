@@ -1,7 +1,7 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { Component, Head, type MessageLog } from "effect/ui"
-import { TestHost } from "effect/ui/testing"
+import { Story, TestHost } from "effect/ui/testing"
 import { Tiny } from "./fixtures/vocabulary.ts"
 
 const node = (
@@ -272,6 +272,122 @@ describe("Head", () => {
       yield* TestHost.settle
       assert.strictEqual(root.head().title, "Note b")
     }).pipe(Effect.scoped, Effect.provide(TestHost.layer())))
+
+  it.effect("head resolves shadowed, optional and hosted providers even when view ignores them", () =>
+    Effect.gen(function*() {
+      const Locale = Component.define({
+        name: "Locale",
+        props: Schema.Struct({ title: Schema.String }),
+        model: Schema.Null,
+        message: Schema.Never,
+        shares: ({ props }) => ({ title: props.title })
+      }).make({
+        init: () => null,
+        update: ($) => $.model
+      })
+      const Suffix = Component.define({
+        name: "Suffix",
+        props: Schema.Struct({ value: Schema.String }),
+        model: Schema.Null,
+        message: Schema.Never,
+        shares: ({ props }) => props.value
+      }).make({
+        init: () => null,
+        update: ($) => $.model
+      })
+      const Page = Component.define({
+        name: "Page",
+        model: Schema.Null,
+        message: Schema.Never,
+        reads: {
+          locale: Locale,
+          suffix: { provider: Suffix, optional: true }
+        }
+      }).make({
+        init: () => null,
+        update: ($) => $.model,
+        head: ({ reads }) => [
+          Head.title(reads.suffix ? `${reads.locale.title} · ${reads.suffix}` : reads.locale.title)
+        ],
+        view: (h) => h.text("static")
+      })
+      const App = Component.define({
+        name: "App",
+        model: Schema.Struct({
+          inner: Schema.NullOr(Schema.String),
+          suffix: Schema.NullOr(Schema.String)
+        }),
+        message: Schema.Struct({
+          inner: Schema.NullOr(Schema.String),
+          suffix: Schema.NullOr(Schema.String)
+        })
+      }).make({
+        init: () => ({ inner: null, suffix: null }),
+        update: (_, next) => next,
+        view: (h, model) => {
+          const inner = model.inner === null
+            ? Page(h, { key: "page", props: {} })
+            : Locale(h, {
+              key: "inner",
+              props: { title: model.inner },
+              view: () => Page(h, { key: "page", props: {} })
+            })
+          return model.suffix === null
+            ? inner
+            : Suffix(h, {
+              key: "suffix",
+              props: { value: model.suffix },
+              view: () => inner
+            })
+        }
+      }).pipe(Component.provide([{ provider: Locale, props: () => ({ title: "Hosted" }) }]))
+      const root = yield* TestHost.mount(App, {})
+      yield* TestHost.settle
+      assert.strictEqual(root.text(), "static")
+      assert.strictEqual(root.head().title, "Hosted")
+      root.send({ inner: "Shadowed", suffix: "App" })
+      yield* TestHost.settle
+      assert.strictEqual(root.head().title, "Shadowed · App")
+      root.send({ inner: "Updated", suffix: "App" })
+      yield* TestHost.settle
+      assert.strictEqual(root.head().title, "Updated · App")
+    }).pipe(Effect.scoped, Effect.provide(TestHost.layer())))
+
+  it("Story.head resolves declared reads from provider defaults and .shared overrides", () => {
+    const Locale = Component.define({
+      name: "Locale",
+      model: Schema.String,
+      message: Schema.Never,
+      shares: ({ model }) => ({ title: model })
+    }).make({
+      init: () => "Default",
+      update: ($) => $.model
+    })
+    const RequiredProps = Component.define({
+      name: "RequiredProps",
+      props: Schema.Struct({ needed: Schema.String }),
+      model: Schema.Null,
+      message: Schema.Never,
+      shares: ({ props }) => props.needed
+    }).make({
+      init: () => null,
+      update: ($) => $.model
+    })
+    const Page = Component.define({
+      name: "Page",
+      model: Schema.Null,
+      message: Schema.Never,
+      reads: { locale: Locale, unused: RequiredProps }
+    }).make({
+      init: () => null,
+      update: ($) => $.model,
+      head: ({ reads }) => [Head.title(reads.locale.title)],
+      view: (h) => h.text(h.reads.locale.title)
+    })
+    assert.deepStrictEqual(Story.head(Page, null), [Head.title("Default")])
+    const story = Story.start(Page, {}).shared(Locale, { title: "Override" }).current
+    assert.deepStrictEqual(Story.head(story), [Head.title("Override")])
+  })
 
   it.effect("a component with a head that mounts after the first render sets it, and unmounting clears it", () =>
     Effect.gen(function*() {

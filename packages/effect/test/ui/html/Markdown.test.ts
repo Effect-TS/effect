@@ -1,12 +1,13 @@
 import { assert, describe, expect, it } from "@effect/vitest"
-import { Context, Effect, Layer, Schema } from "effect"
+import { Context, Effect, Layer, Result, Schema } from "effect"
 import { Command, UiSchema } from "effect/ui"
 import { Html, HtmlServer, Markdown, MarkdownParser } from "effect/ui/html"
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
 import { vi } from "vitest"
 
-const { parseMarkdown } = MarkdownParser
+const parseMarkdown = (source: string, options?: MarkdownParser.Options) =>
+  Result.getOrThrow(MarkdownParser.parseMarkdown(source, options))
 
 const lines = (...sourceLines: ReadonlyArray<string>): string => sourceLines.join("\n")
 

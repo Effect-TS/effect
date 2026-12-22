@@ -672,6 +672,17 @@ const declarations = (style = ""): Record<string, string> => {
 /** Custom properties keep their case; other dashed names ignore case. */
 const styleProperty = (name: string): string => name.includes("-") ? written(name) : cssProperty(name)
 
+const checkDisabled = (expected = true) =>
+  scene.single((node, root) => {
+    const disabled = isDisabled(
+      node,
+      [...(pathIn(root, node) ?? [])].reverse()
+    )
+    return disabled === expected
+      ? undefined
+      : `it is ${disabled ? "disabled" : "enabled"}`
+  })
+
 /** @internal */
 export const matchers = {
   ...scene.matchers,
@@ -695,16 +706,8 @@ export const matchers = {
             : "unchecked"
         }`
     }),
-  toBeDisabled: (expected = true) =>
-    scene.single((node, root) => {
-      const disabled = isDisabled(
-        node,
-        [...(pathIn(root, node) ?? [])].reverse()
-      )
-      return disabled === expected
-        ? undefined
-        : `it is ${disabled ? "disabled" : "enabled"}`
-    }),
+  toBeDisabled: checkDisabled,
+  toBeEnabled: () => checkDisabled(false),
   toHaveAccessibleName: (expected: string | RegExp) =>
     scene.single((node, root) => {
       const name = HtmlLocator.nameOf(root, node)

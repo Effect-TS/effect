@@ -1006,6 +1006,19 @@ describe("Array", () => {
     ).type.toBe<[string, ...Array<string>]>()
   })
 
+  it("chop preserves non-emptiness when the element type changes", () => {
+    const ns: Array.NonEmptyReadonlyArray<number> = [1, 2]
+    const take = ([head, ...tail]: Array.NonEmptyReadonlyArray<number>) => [String(head), tail] as const
+    const piped = pipe(ns, Array.chop(take))
+
+    expect(Array.chop(ns, take)).type.toBe<Array.NonEmptyArray<string>>()
+    expect(piped).type.toBe<Array.NonEmptyArray<string>>()
+    // @ts-expect-error Property 'toFixed' does not exist on type 'string'
+    void piped[0].toFixed(2)
+    // Called outside pipe, S cannot be inferred from `self`, so non-emptiness is lost (as with Array.map)
+    expect(Array.chop(take)(ns)).type.toBe<Array<string>>()
+  })
+
   it("chunksOf", () => {
     // Array
     expect(Array.chunksOf(strings, 10)).type.toBe<Array<[string, ...Array<string>]>>()

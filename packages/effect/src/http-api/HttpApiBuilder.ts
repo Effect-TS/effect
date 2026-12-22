@@ -783,7 +783,7 @@ function buildPayloadDecoders(
       })
       return
     }
-    const schema = Schema.Union(schemas)
+    const schema = schemas.length === 1 ? schemas[0] : Schema.Union(schemas)
     const decode = Schema.decodeUnknownEffect(
       encoding._tag === "FormUrlEncoded" ? Schema.toCodecArrayFromSingle(schema) : schema,
       options

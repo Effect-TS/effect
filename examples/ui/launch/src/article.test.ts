@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { DateTime, Option, Schema } from "effect"
+import { DateTime, Option, Result } from "effect"
 import { MarkdownParser } from "effect/ui/html"
 import { readFileSync } from "node:fs"
 import { toMarkdown } from "./domain/ArticleText.ts"
@@ -15,9 +15,11 @@ const indexHtml = readFileSync(
   new URL("../index.html", import.meta.url),
   "utf8"
 )
-const parsed = MarkdownParser.parseMarkdownWithFrontmatter(
-  source,
-  { islands: Islands, frontmatter: Frontmatter }
+const parsed = Result.getOrThrow(
+  MarkdownParser.parseMarkdownWithFrontmatter(
+    source,
+    { islands: Islands, frontmatter: Frontmatter }
+  )
 )
 
 describe("article", () => {
@@ -35,8 +37,7 @@ describe("article", () => {
   })
 
   it("keeps frontmatter dates valid and in sync with index.html", () => {
-    const raw = Option.getOrThrow(parsed.frontmatter)
-    const meta = Schema.decodeUnknownSync(Frontmatter)(raw)
+    const meta = Option.getOrThrow(parsed.frontmatter)
     assert.isTrue(
       DateTime.isGreaterThanOrEqualTo(meta.updated, meta.published)
     )

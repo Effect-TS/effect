@@ -1145,11 +1145,13 @@ export class VoidElement<
    * Declarations written through `element.style` (such as from `onMount`)
    * whose value or priority differs from the previous view's survive when the
    * view's style text changes and win over the view on the same property,
-   * except shorthands set to a `var()` value. A Content Security Policy must
-   * allow inline style attributes (for example,
-   * `style-src-attr 'unsafe-inline'`). Values are not
-   * parsed: a semicolon can start another declaration. Do not pass untrusted
-   * input as a raw value.
+   * except shorthands set to a `var()` value.
+   *
+   * `BrowserHost` applies both `style` and `attr("style", text)` through the
+   * CSS object model, so they work under `style-src-attr 'none'` and the
+   * browser can normalize the style text. Server-rendered HTML still requires
+   * a policy that allows inline style attributes. Only use trusted CSS values.
+   * A semicolon in a value can start another declaration.
    *
    * **Example** (Defining inline styles)
    *
@@ -1342,10 +1344,24 @@ export class VoidElement<
    * layer or light dismiss: `open` sets a `dialog`'s `open` attribute or
    * clears another element's `hidden`.
    *
+   * `source` is the id of the element the popover shows from, such as the
+   * button that opens it, looked up in the popover's document or shadow root
+   * each time it shows. The browser then puts the popover just after that
+   * element in Tab order and anchors it there. Tab order stays document
+   * order when no element has that id, in a browser without
+   * `showPopover({ source })`, or without the Popover API. When `source`
+   * changes or is removed while the popover shows, the host shows it again,
+   * keeping focus, once no layer it showed above the popover still shows.
+   *
    * @since 4.2.0
    */
-  popover(mode: PopoverMode, open: boolean): this {
-    return this.attr("popover", mode).prop("popoverOpen", open)
+  popover(
+    mode: PopoverMode,
+    open: boolean,
+    options?: { readonly source?: string | undefined } | undefined
+  ): this {
+    const popover = this.attr("popover", mode).prop("popoverOpen", open)
+    return options?.source === undefined ? popover : popover.prop("popoverSource", options.source)
   }
   /**
    * Makes this element a drag source carrying `data`, strings by type such
@@ -2371,7 +2387,8 @@ export interface CustomElementBuilder<
   popover(
     this: Undeclared<P, "popover">,
     mode: PopoverMode,
-    open: boolean
+    open: boolean,
+    options?: { readonly source?: string | undefined } | undefined
   ): this
   draggable(
     this: Undeclared<P, "draggable">,

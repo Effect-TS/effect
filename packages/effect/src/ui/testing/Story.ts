@@ -890,15 +890,17 @@ export const parts = <Props, Events, Parts, R, Rcv>(
 }
 
 /**
- * One instance's head entries for a Model and props, or for the Model,
- * props and queries of a story's or a scene's record: what its `head` option returns, or none without one.
+ * One instance's head entries for a Model and props, or for the Model, props,
+ * queries and shared reads of a story's or a scene's record: what its `head`
+ * option returns, or none without one.
  * The entries are typed by the component's vocabulary. The fold across the
  * tree is a `Play`'s.
  *
  * **Details**
  *
- * Given a component, every query result is empty: each query opens at the
- * args it returns for the Model and props, as on a first render. The props
+ * Given a component, every query result is empty and declared `reads`
+ * resolve lazily to their providers' defaults: each query opens at the args
+ * it returns for the Model, props and reads, as on a first render. The props
  * may be left out when the component takes none.
  *
  * **Example** (A page's title)

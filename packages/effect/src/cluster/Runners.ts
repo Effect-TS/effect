@@ -18,6 +18,7 @@ import * as Fiber from "../Fiber.ts"
 import * as Latch from "../Latch.ts"
 import * as Layer from "../Layer.ts"
 import * as Option from "../Option.ts"
+import * as Predicate from "../Predicate.ts"
 import * as Queue from "../Queue.ts"
 import * as RcMap from "../RcMap.ts"
 import * as Rpc from "../rpc/Rpc.ts"
@@ -196,7 +197,8 @@ export const make: (
 
   function notifyWith<E>(
     message: Message.Outgoing<any>,
-    afterPersist: (message: Message.Outgoing<any>, isDuplicate: boolean) => Effect.Effect<void, E>
+    afterPersist: (message: Message.Outgoing<any>, isDuplicate: boolean) => Effect.Effect<void, E>,
+    discard = false
   ): Effect.Effect<void, E | PersistenceError> {
     const rpc = message.rpc as any as Rpc.AnyWithProps
     const persisted = Context.get(rpc.annotations, Persisted)
@@ -237,7 +239,12 @@ export const make: (
           if (Option.isSome(lastReceivedReply) && lastReceivedReply.value._tag === "WithExit") {
             return message.respond(lastReceivedReply.value.withRequestId(message.envelope.requestId))
           }
-          requestIdRewrites.set(message.envelope.requestId, originalId)
+          // Only a caller awaiting replies needs its follow-up envelopes
+          // rerouted. A discarded call never receives the final reply that
+          // removes the rewrite.
+          if (!discard) {
+            requestIdRewrites.set(message.envelope.requestId, originalId)
+          }
           return afterPersist(
             new Message.OutgoingRequest({
               ...message,
@@ -498,7 +505,7 @@ export const make: (
         return options.notify(options_).pipe(
           Effect.andThen(replyFromStorage(message))
         )
-      })
+      }, discard)
     },
     notifyLocal(options) {
       const message = options.message
@@ -519,7 +526,7 @@ export const make: (
           notifyEntity(message),
           options.storageOnly ? replyFromStorage(message) : replyFromStorageWithWake(message)
         )
-      })
+      }, options.discard)
     }
   })
 })
@@ -622,6 +629,11 @@ export class Rpcs extends RpcGroup.make(
  */
 export interface RpcClient extends RpcClient_.FromGroup<typeof Rpcs, RpcClientError> {}
 
+const isFrameTooLarge = (error: RpcClientError): boolean =>
+  error.reason._tag === "SocketReadError"
+    ? Predicate.isTagged(error.reason.cause, "MaxBufferSizeExceeded")
+    : error.reason._tag === "SocketCloseError" && error.reason.code === 1009
+
 /**
  * Builds a runner RPC client from the current `RpcClient.Protocol`, using the
  * `Runners` span prefix with tracing disabled.
@@ -652,6 +664,10 @@ export const makeRpc: Effect.Effect<
 > = Effect.gen(function*() {
   const clientProtocol = yield* RpcClientProtocol
   const snowflakeGen = yield* Snowflake.Generator
+
+  // Retrying an oversized frame would fail again, so it is a defect.
+  const onClientError = (address: RunnerAddress) => (error: RpcClientError) =>
+    isFrameTooLarge(error) ? Effect.die(error) : Effect.fail(new RunnerUnavailable({ address }))
 
   const clients = yield* RcMap.make({
     lookup: (address: RunnerAddress) =>
@@ -692,14 +708,17 @@ export const makeRpc: Effect.Effect<
             })
           ),
           Effect.scoped,
-          Effect.catchTag("RpcClientError", () => Effect.fail(new RunnerUnavailable({ address })))
+          Effect.catchTag("RpcClientError", onClientError(address))
         )
       }
       // Persisted requests can recover their reply from storage via the
       // `RunnerUnavailable` path, volatile requests receive the defect as their reply.
       const respondDefect = (defect: unknown) =>
         isPersisted
-          ? Effect.fail(new RunnerUnavailable({ address }))
+          ? Effect.andThen(
+            Effect.logWarning("Persisted request failed, recovering its reply from storage", defect),
+            Effect.fail(new RunnerUnavailable({ address }))
+          )
           : message.respond(
             new Reply.WithExit({
               id: snowflakeGen.nextUnsafe(),
@@ -732,7 +751,7 @@ export const makeRpc: Effect.Effect<
                     )
                   ),
                   Effect.flatMap(message.respond),
-                  Effect.catchTag("RpcClientError", () => Effect.fail(new RunnerUnavailable({ address }))),
+                  Effect.catchTag("RpcClientError", onClientError(address)),
                   Effect.catchDefect(respondDefect)
                 ),
               onFailure: respondMalformed
@@ -757,7 +776,7 @@ export const makeRpc: Effect.Effect<
                     Effect.forever,
                     Effect.provideContext(message.context),
                     Effect.catchTag("Done", (_) => Effect.void),
-                    Effect.catchTag("RpcClientError", () => Effect.fail(new RunnerUnavailable({ address }))),
+                    Effect.catchTag("RpcClientError", onClientError(address)),
                     Effect.catchDefect(respondDefect)
                   )
                 })
@@ -787,10 +806,18 @@ export const makeRpc: Effect.Effect<
               persisted: isPersisted
             }))
         }),
-        Effect.scoped,
-        Effect.catchTag("RpcClientError", () => Effect.fail(new RunnerUnavailable({ address: address.value })))
+        Effect.scoped
       )
-      return isPersisted ? Effect.ignore(notify) : notify
+      // The message is stored, so a failed wake-up is ignored.
+      return isPersisted
+        ? notify.pipe(
+          Effect.catchTag("RpcClientError", (error) =>
+            isFrameTooLarge(error)
+              ? Effect.logWarning("Persisted message wake-up exceeded the frame size limit", error)
+              : Effect.void),
+          Effect.ignore
+        )
+        : Effect.catchTag(notify, "RpcClientError", onClientError(address.value))
     },
     onRunnerUnavailable: (address) => RcMap.invalidate(clients, address)
   })

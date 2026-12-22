@@ -177,6 +177,32 @@ describe("Query snapshots", () => {
     assert.isTrue(Query.snapshotData(decoded)?.result?.waiting)
   })
 
+  it("encodes and decodes transformed fields in patched snapshots for page state and the message log", () => {
+    class GetRow extends Query.Service<GetRow>()("rows/GetRow", {
+      args: { id: Schema.String },
+      success: Schema.Struct({ id: Schema.String, createdAt: Schema.DateFromString }),
+      error: Schema.Never,
+      staleTime: 0
+    }) {}
+    const createdAt = "2026-01-01T00:00:00.000Z"
+    const patched = Query.makeSnapshot(
+      Query.defOf(GetRow),
+      "row",
+      at,
+      AsyncResult.success({ id: "1", createdAt: new Date(createdAt) }),
+      true
+    )
+    for (const log of [false, true]) {
+      const schema = Query.snapshotSchema(GetRow, "row", log) as Schema.Codec<unknown, unknown>
+      const json = Schema.toCodecJson(schema)
+      const encoded = Schema.encodeUnknownSync(json)(patched) as ReadonlyArray<unknown>
+      assert.deepStrictEqual(encoded[2], { id: "1", createdAt })
+      const decoded = Query.snapshotData(Schema.decodeUnknownSync(json)(encoded))
+      assert.isTrue(decoded?.patched)
+      assert.deepStrictEqual(AsyncResult.getOrThrow(decoded!.result!), { id: "1", createdAt: new Date(createdAt) })
+    }
+  })
+
   it("accepts a patched value as it is, so make doesn't throw on a value PatchInvalid reported", () => {
     const patched = Query.makeSnapshot(
       def,
@@ -429,7 +455,7 @@ describe("Query hydration", () => {
         Effect.forkScoped
       )
       yield* advance(1)
-      query.invalidate([Users])
+      yield* query.invalidate(Users)
       yield* advance(10)
       assert.deepStrictEqual(yield* fetchLog, ["invalidation"])
       // The raw entry of a query the cache never saw is gone: registering it later finds nothing.

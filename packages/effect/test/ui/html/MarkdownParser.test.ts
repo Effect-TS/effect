@@ -1,12 +1,23 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Option, Schema } from "effect"
+import { deepStrictEqual } from "@effect/vitest/utils"
+import { DateTime, Effect, Option, Result, Schema } from "effect"
 import { Markdown, MarkdownParser } from "effect/ui/html"
 
-const { parseMarkdown, parseMarkdownLenient, parseMarkdownWithFrontmatter } = MarkdownParser
+const { parseMarkdownLenient } = MarkdownParser
+
+const parseMarkdown = (source: string, options?: MarkdownParser.Options) =>
+  Result.getOrThrow(MarkdownParser.parseMarkdown(source, options))
+
+const parseMarkdownWithFrontmatter = <
+  F extends MarkdownParser.FrontmatterDefinition | undefined = undefined
+>(
+  source: string,
+  options?: MarkdownParser.Options<F>
+) => Result.getOrThrow(MarkdownParser.parseMarkdownWithFrontmatter(source, options))
 
 const lines = (...sourceLines: ReadonlyArray<string>): string => sourceLines.join("\n")
 
-describe("parseMarkdown", () => {
+describe("parseMarkdown", { concurrent: false }, () => {
   it("parses GFM strikethrough and tables with column alignments", () => {
     const row = (...cells: ReadonlyArray<string>) => ({
       _tag: "TableRow",
@@ -581,7 +592,7 @@ describe("parseMarkdown", () => {
   })
 })
 
-describe("parseMarkdownWithFrontmatter", () => {
+describe("parseMarkdownWithFrontmatter", { concurrent: false }, () => {
   const options: MarkdownParser.Options = {
     frontmatter: Schema.Struct({
       title: Schema.String,
@@ -670,6 +681,22 @@ describe("parseMarkdownWithFrontmatter", () => {
       .toThrowError(
         /Unknown frontmatter field "author" \(line 3\)\. Allowed fields: title, date\./
       )
+
+    const NonEnumerable = Schema.Struct(
+      Object.defineProperty({ title: Schema.String }, "draft", {
+        value: Schema.NumberFromString.check(Schema.isFinite())
+      })
+    )
+    const source = lines("---", "title: A", "draft: bad", "---")
+    const results: ReadonlyArray<Result.Result<unknown, MarkdownParser.ParseError>> = [
+      MarkdownParser.parseMarkdown(source, { frontmatter: NonEnumerable }),
+      MarkdownParser.parseMarkdownWithFrontmatter(source, { frontmatter: NonEnumerable })
+    ]
+    for (const result of results) {
+      const error = Option.getOrThrow(Result.getFailure(result))
+      expect(error).toMatchObject({ _tag: "ParseError", line: 3 })
+      expect(error.message).toBe("Unknown frontmatter field \"draft\" (line 3). Allowed fields: title.")
+    }
   })
 
   it("rejects frontmatter values that fail the schema or miss required fields", () => {
@@ -697,6 +724,60 @@ describe("parseMarkdownWithFrontmatter", () => {
     )
   })
 
+  it("decodes frontmatter transformations and defaults in strict and lenient parsing", () => {
+    const Post = Schema.Struct({
+      title: Schema.Trim.pipe(Schema.withDecodingDefaultKey(Effect.succeed("Untitled"))),
+      order: Schema.NumberFromString.check(Schema.isFinite()).pipe(
+        Schema.withDecodingDefault(Effect.succeed("0"))
+      ),
+      published: Schema.optionalKey(Schema.DateTimeUtcFromString)
+    })
+    const source = lines("---", "title: \"  Hello  \"", "order: 3", "published: 2026-08-01", "---", "", "Body.")
+    const expected = Option.some({
+      title: "Hello",
+      order: 3,
+      published: DateTime.makeUnsafe("2026-08-01")
+    })
+
+    expect(parseMarkdownWithFrontmatter(source, { frontmatter: Post }).frontmatter).toStrictEqual(expected)
+    expect(parseMarkdownLenient(source, { frontmatter: Post })).toMatchObject({
+      frontmatter: expected,
+      problems: []
+    })
+    expect(parseMarkdownWithFrontmatter(lines("---", "---"), { frontmatter: Post }).frontmatter)
+      .toStrictEqual(Option.some({ title: "Untitled", order: 0 }))
+
+    const invalid = parseMarkdownLenient(
+      lines("---", "title: Hello", "order: bad", "---", "", "# Heading"),
+      { frontmatter: Post }
+    )
+    expect(invalid.frontmatter).toStrictEqual(Option.none())
+    expect(invalid.document.blocks.map((block) => block._tag)).toStrictEqual(["Heading"])
+    expect(invalid.problems.map((problem) => problem.line)).toStrictEqual([3])
+  })
+
+  it("returns the parse as a success and the first problem as a ParseError failure", () => {
+    const Post = { frontmatter: Schema.Struct({ order: Schema.NumberFromString.check(Schema.isFinite()) }) }
+    const valid = lines("---", "order: 3", "---", "", "Body.")
+    const invalid = lines("---", "order: bad", "---", "", "<br>")
+    const document = { blocks: [{ _tag: "Paragraph", content: [{ _tag: "Text", value: "Body." }] }] }
+
+    expect(MarkdownParser.parseMarkdown(valid, Post)).toStrictEqual(Result.succeed(document))
+    expect(MarkdownParser.parseMarkdownWithFrontmatter(valid, Post)).toStrictEqual(
+      Result.succeed({ document, frontmatter: Option.some({ order: 3 }) })
+    )
+    const failures: ReadonlyArray<Result.Result<unknown, MarkdownParser.ParseError>> = [
+      MarkdownParser.parseMarkdown(invalid, Post),
+      MarkdownParser.parseMarkdownWithFrontmatter(invalid, Post)
+    ]
+    for (const result of failures) {
+      const error = Option.getOrThrow(Result.getFailure(result))
+      expect(error).toBeInstanceOf(MarkdownParser.ParseError)
+      expect(error).toMatchObject({ _tag: "ParseError", line: 2 })
+      expect(error.message).toMatch(/^Invalid frontmatter \(line 2\)/)
+    }
+  })
+
   it("rejects a non-Struct frontmatter schema", () => {
     const malformed = {
       frontmatter: Schema.String
@@ -720,7 +801,7 @@ describe("parseMarkdownWithFrontmatter", () => {
   })
 })
 
-describe("parseMarkdownLenient", () => {
+describe("parseMarkdownLenient", { concurrent: false }, () => {
   it("keeps unsupported constructs as source text and reports each one by line", () => {
     const source = lines(
       "---",
@@ -792,60 +873,72 @@ describe("parseMarkdownLenient", () => {
     expect(() => Markdown.encodeDocument(document)).not.toThrow()
   })
 
-  it("parses long runs of one construct in linear time", () => {
-    // These lengths make quadratic regressions exceed the default timeout.
+  // A quadratic regression exceeds the default timeout. Each family gets its own
+  // budget, which keeps headroom on loaded CI runners and names the regressing family.
+  describe("parses long runs of one construct in linear time", () => {
     const n = 200_000
     const text = (value: string) => ({ _tag: "Text", value })
-    const link = (url: string, value: string) => ({ _tag: "Link", url, title: Option.none(), content: [text(value)] })
+    const link = (url: string, ...content: ReadonlyArray<object>) => ({
+      _tag: "Link",
+      url,
+      title: Option.none(),
+      content
+    })
     const repeat = (count: number, ...nodes: ReadonlyArray<object>) => Array.from({ length: count }, () => nodes).flat()
     const paragraph = (content: ReadonlyArray<object>) => [{ _tag: "Paragraph", content }]
-    const prose = (source: string) => [source, paragraph([text(source)])] as const
     const spaces = " ".repeat(n)
+    // expect(...).toStrictEqual costs more than parsing documents this large.
+    const expectBlocks = (source: string, blocks: ReadonlyArray<object>) =>
+      deepStrictEqual<ReadonlyArray<object>>(parseMarkdownLenient(source).document.blocks, blocks)
+    const expectProse = (source: string) => expectBlocks(source, paragraph([text(source)]))
     // Catch repeated scans of open brackets and emphasis delimiters for each link.
     const open = "[".repeat(2 * n)
     const stars = "*a ".repeat(n / 2)
-    // Catch repeated indentation scans across nested list items.
-    const lists = Array.from({ length: 99 }, (_, depth) => "  ".repeat(depth) + "-").join("\n")
-    let nested: ReadonlyArray<object> = paragraph([text("a" + "\nb".repeat(1500))])
-    for (let depth = 0; depth < 99; depth++) {
-      nested = [{
-        _tag: "List",
-        isOrdered: false,
-        startNumber: Option.none(),
-        items: [{ _tag: "ListItem", checked: Option.none(), blocks: nested }]
-      }]
-    }
-    const cases: ReadonlyArray<readonly [source: string, blocks: ReadonlyArray<object>]> = [
-      prose("a".repeat(n)),
-      ["# a" + spaces + "b", [{ _tag: "Heading", level: 1, content: [text("a" + spaces + "b")] }]],
-      [
-        "    a" + "\n".repeat(n) + "    b",
-        [{ _tag: "CodeBlock", language: Option.none(), meta: Option.none(), value: "a" + "\n".repeat(n) + "b" }]
-      ],
-      prose("a\n-|-" + spaces + "x"),
-      prose("a|b|c\n-|-\n".repeat(n / 10) + "end"),
-      prose("www._".repeat(n / 5) + "x"),
-      prose("awww.".repeat(n / 5)),
-      ["www.a" + ";".repeat(n), paragraph([link("http://www.a", "www.a"), text(";".repeat(n))])],
-      [
+
+    it("block runs and nested lists", () => {
+      expectProse("a".repeat(n))
+      expectBlocks("# a" + spaces + "b", [{ _tag: "Heading", level: 1, content: [text("a" + spaces + "b")] }])
+      expectBlocks("    a" + "\n".repeat(n) + "    b", [
+        { _tag: "CodeBlock", language: Option.none(), meta: Option.none(), value: "a" + "\n".repeat(n) + "b" }
+      ])
+      expectProse("a\n-|-" + spaces + "x")
+      expectProse("a|b|c\n-|-\n".repeat(n / 10) + "end")
+      // Catch repeated indentation scans across nested list items.
+      const lists = Array.from({ length: 99 }, (_, depth) => "  ".repeat(depth) + "-").join("\n")
+      let nested: ReadonlyArray<object> = paragraph([text("a" + "\nb".repeat(1500))])
+      for (let depth = 0; depth < 99; depth++) {
+        nested = [{
+          _tag: "List",
+          isOrdered: false,
+          startNumber: Option.none(),
+          items: [{ _tag: "ListItem", checked: Option.none(), blocks: nested }]
+        }]
+      }
+      expectBlocks(lists + " a" + ("\n" + " ".repeat(4000) + "b").repeat(1500), nested)
+    })
+
+    it("autolinks", () => {
+      expectProse("www._".repeat(n / 5) + "x")
+      expectProse("awww.".repeat(n / 5))
+      expectBlocks("www.a" + ";".repeat(n), paragraph([link("http://www.a", text("www.a")), text(";".repeat(n))]))
+      expectBlocks(
         open + "http://a<".repeat(n / 20),
-        paragraph([text(open), ...repeat(n / 20, link("http://a", "http://a"), text("<"))])
-      ],
-      [open + "[a](u)".repeat(n / 20), paragraph([text(open), ...repeat(n / 20, link("u", "a"))])],
-      [
-        stars + "[](u)".repeat(n / 4),
-        paragraph([text(stars), ...repeat(n / 4, { _tag: "Link", url: "u", title: Option.none(), content: [] })])
-      ],
-      prose("[a](b".repeat(n / 5)),
-      prose("x " + "<!--<?<![CDATA[<!a".repeat(n / 8)),
-      prose("x <br>\n".repeat(n / 7) + "x"),
-      prose(":a{".repeat(n / 3)),
-      prose("x ::a{".repeat(n / 6) + "\"}"),
-      [lists + " a" + ("\n" + " ".repeat(4000) + "b").repeat(1500), nested]
-    ]
-    for (const [source, blocks] of cases) {
-      expect(parseMarkdownLenient(source).document.blocks).toStrictEqual(blocks)
-    }
+        paragraph([text(open), ...repeat(n / 20, link("http://a", text("http://a")), text("<"))])
+      )
+    })
+
+    it("brackets and emphasis", () => {
+      expectBlocks(open + "[a](u)".repeat(n / 20), paragraph([text(open), ...repeat(n / 20, link("u", text("a")))]))
+      expectBlocks(stars + "[](u)".repeat(n / 4), paragraph([text(stars), ...repeat(n / 4, link("u"))]))
+      expectProse("[a](b".repeat(n / 5))
+    })
+
+    it("HTML and islands", () => {
+      expectProse("x " + "<!--<?<![CDATA[<!a".repeat(n / 8))
+      expectProse("x <br>\n".repeat(n / 7) + "x")
+      expectProse(":a{".repeat(n / 3))
+      expectProse("x ::a{".repeat(n / 6) + "\"}")
+    })
   })
 
   it("keeps nesting past 100 levels as text, reports its line, and round-trips the document", () => {

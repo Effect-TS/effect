@@ -83,9 +83,8 @@
  * Focus already inside the popup stays. Opened by touch, it focuses the popup
  * instead of the first field, so the on-screen keyboard doesn't open, but
  * still focuses an `initialFocus` element. `initialFocus: false` leaves focus
- * where it is unless `modal: true`, which focuses the popup because the
- * background is inert. When the focused element inside is removed or hidden,
- * focus moves to the popup.
+ * where it is unless `modal: true`, which focuses the popup.
+ * If the focused element disappears, focus moves to the popup.
  *
  * As soon as the close starts, focus moves to the `finalFocus` element,
  * unless the dialog closed because focus left it, or because a press outside
@@ -98,9 +97,8 @@
  * focused. The popup is `inert` while the dialog closes, so during the exit
  * transition Tab skips it and screen readers don't reach it. Tab stays
  * inside a dialog with `modal: true` or `modal: "trap-focus"`. With `modal: true`,
- * the dialog also takes focus back when an outside press or script focuses
- * an ancestor of its portal. These ancestors can't be `inert` without
- * disabling the dialog too. It also takes back focus a script moves from
+ * the dialog takes focus back when an outside press or script focuses the
+ * page, including an ancestor of its portal. It also takes back focus moved from
  * the page or a popup iframe into an iframe behind it. Focus returns
  * to the last focused element in the dialog's own document, or to the popup.
  * It does not return to a field inside a popup iframe. When focus leaves a
@@ -113,14 +111,22 @@
  *
  * **Modes**
  *
- * - `modal: true`, the default: the page behind is `inert`, so it takes no
- *   presses or focus and is hidden from screen readers and find-in-page, and
- *   it doesn't scroll. Focus stays inside.
+ * - `modal: true`, the default, keeps focus inside, blocks presses on the
+ *   page and locks scrolling. It hides the background from screen readers
+ *   with `aria-hidden` and makes background iframes, objects and embeds
+ *   `inert`. If a touch enters an embedded document in an unrelated shadow
+ *   tree, only that shadow host becomes `inert` after focus leaves the page.
+ *   Browser Find can still reach background text outside inert regions.
  * - `modal: "trap-focus"`: focus stays inside and the page is hidden from
  *   screen readers with `aria-hidden`, but the page behind still scrolls and
  *   takes clicks.
  * - `modal: false`: the page stays usable, and the dialog asks to close when
- *   focus leaves it.
+ *   focus leaves it, including out of the page or to another of its
+ *   triggers. In Tab order the popup follows the trigger it is open for,
+ *   wherever its portal is drawn, in browsers where `showPopover` takes a
+ *   `source` (Chrome 133+, Firefox 144+, Safari 26+). It keeps document
+ *   order when drawn in place, in older browsers, and when it opens with
+ *   neither a trigger press nor `triggerId`.
  *
  * The popup has `aria-modal="true"` in the first two modes. Live regions, such
  * as the toasts, are never hidden, and what the page adds while the dialog is
@@ -293,9 +299,9 @@ import {
   showsIn,
   tabbablesIn
 } from "./internal/dom.ts"
-import { methodOf, onPressClick, onScrollbar, trackComposing } from "./internal/interaction.ts"
+import { lateClick, methodOf, onPressClick, onScrollbar, trackComposing } from "./internal/interaction.ts"
 import { type Claim, handOff, join, type Layer, rewatch, type Stack, stackOf, topFor } from "./internal/layers.ts"
-import { blocked, holdLayer, modalOf, nextLayerOrder } from "./internal/modal.ts"
+import { blocked, holdLayer, isolate, modalOf, nextLayerOrder } from "./internal/modal.ts"
 import { dialogBox, dialogPortal, inKept, layered, portalStyle, raiseAboveShown } from "./internal/topLayer.ts"
 import { frameOf, settling, statusOf, transitionAttrs } from "./internal/transition.ts"
 
@@ -641,14 +647,14 @@ const TrackDialog = Mount.makeStream(
             : root.querySelector<HTMLElement>(controls))
       }
       let trigger = findTrigger()
+      const activeTrigger = () => findTrigger() ?? trigger
       const active = focusedNow()
       const activeRing = ringFor(args.openMethod, active)
       let focusInside = node.contains(active)
       let lastFocused: HTMLElement | null = focusInside
         ? active as HTMLElement
         : null
-      // The element inside an open shadow root, not its host, since a popup
-      // there records its blocked return from that element.
+      // Restore focus to the element inside an open shadow root, not its host.
       const beforeOf = (focused: Element | null): HTMLElement | null => {
         const inner = deepest(focused)
         return isHTMLElement(inner) && !node.contains(focused) ? inner : null
@@ -660,7 +666,9 @@ const TrackDialog = Mount.makeStream(
       let returns: BlockedReturns | undefined
       const collectBlocked = () => {
         returns?.stop()
-        returns = before === null ? undefined : collectBlockedReturns(before)
+        returns = current.modal === true
+          ? collectBlockedReturns((target) => blocked(node, target))
+          : undefined
         if (returns !== undefined) frame(returns.stop)
       }
       collectBlocked()
@@ -690,7 +698,6 @@ const TrackDialog = Mount.makeStream(
         const root = popup()
         if (from !== root && root.contains(from)) return
         if (!current.initialFocus) {
-          // The page behind a modal is inert, so focus can't stay there.
           if (current.modal === true) return handOff(root, visible)
           const focused = focusedNow()
           if (focused === null || !node.contains(focused)) return
@@ -728,7 +735,7 @@ const TrackDialog = Mount.makeStream(
           scroll: modal,
           touch: false,
           hide: [],
-          mode: modal ? "inert" : current.modal === false ? "keep" : "hide"
+          mode: modal ? "modal" : current.modal === false ? "keep" : "hide"
         })
         if (modal) {
           node.addEventListener("touchmove", onTouchMove, { passive: false })
@@ -740,6 +747,7 @@ const TrackDialog = Mount.makeStream(
       }
 
       const onKeyDown = (event: KeyboardEvent) => {
+        if (ignored?.released) ignored = undefined
         if (event.defaultPrevented || !current.open) return
         const target = event.target as Node | null
         if (event.key === "Escape") {
@@ -749,11 +757,26 @@ const TrackDialog = Mount.makeStream(
           send(DialogMessage.PressedEscape())
           return
         }
-        if (
-          event.key !== "Tab" || current.modal === false ||
-          !topmost("focus", event)
-        ) return
+        if (event.key !== "Tab" || !topmost("focus", event)) return
         const focused = focusedNow()
+        if (current.modal === false) {
+          if (
+            event.ctrlKey || event.altKey || event.metaKey ||
+            focused !== null && inOtherLayer(stack, node, focused)
+          ) return
+          // Tab out of the page sends no `focusin`.
+          if (node.contains(focused) || activeTrigger()?.contains(focused)) {
+            setTimeout(() => {
+              const now = focusedNow()
+              if (
+                current.open && current.dismissible &&
+                (now === null || now === document.body) &&
+                topmost("focus-out")
+              ) send(DialogMessage.FocusedOutside())
+            }, 0)
+          }
+          return
+        }
         if (
           focused !== null && focused !== document.body &&
           !node.contains(focused) &&
@@ -833,7 +856,7 @@ const TrackDialog = Mount.makeStream(
       const touches = new Set<number>()
       let pressed: string | undefined
       let dismissing: number | undefined
-      let ignored: Node | null = null
+      let ignored: { readonly target: Node; readonly pointerId: number; released: boolean } | undefined
       const listens = (event: Event): boolean => current.open && current.dismissible && topmost("outside-press", event)
       // A touch dismisses on pointerdown, so the dialog's layer, backdrop or
       // viewport has left or stopped taking events before the tap's click,
@@ -850,8 +873,8 @@ const TrackDialog = Mount.makeStream(
         const target = event.target as Node | null
         const out = target !== null && outside(target)
         ignored = target !== null && current.open && !out && !node.contains(target)
-          ? target
-          : null
+          ? { target, pointerId: event.pointerId, released: false }
+          : undefined
         if (event.pointerType === "touch") touches.add(event.pointerId)
         if (
           !listens(event) || !event.isPrimary || event.button !== 0 ||
@@ -891,13 +914,27 @@ const TrackDialog = Mount.makeStream(
       const onPointerEnd = (event: PointerEvent) => {
         touches.delete(event.pointerId)
         if (event.pointerId === dismissing) dismissing = undefined
-        ignored = null
+        const press = ignored
+        if (press?.pointerId === event.pointerId) {
+          // iOS Safari can focus a trigger's ancestor between touch release
+          // and click. Allow one focus move, even if the click never comes.
+          if (
+            event.type === "pointerup" && event.pointerType === "touch" &&
+            current.modal === false && onTrigger(press.target)
+          ) {
+            press.released = true
+            setTimeout(() => {
+              if (ignored === press) ignored = undefined
+            }, lateClick)
+          } else ignored = undefined
+        }
         const target = event.target as Node | null
         if (
           event.type === "pointercancel" || target === null || !outside(target)
         ) pressed = undefined
       }
       const onClick = (event: MouseEvent) => {
+        if (ignored?.released) ignored = undefined
         const pointerType = pressed
         pressed = undefined
         if (!listens(event)) return
@@ -921,7 +958,6 @@ const TrackDialog = Mount.makeStream(
         handoff = true
         queueMicrotask(() => (handoff = false))
       }
-      // Takes focus back from what `inert` misses, and reports whether it did.
       const reclaim = (target: Node | null): boolean => {
         if (!current.open || target === null || !blocked(node, target)) {
           return false
@@ -957,8 +993,20 @@ const TrackDialog = Mount.makeStream(
           focused = activeOf(inner)
         }
       }
-      const onBlur = () => queueMicrotask(follow)
+      const onBlur = () => {
+        if (focusedNow()?.localName === "iframe") return queueMicrotask(follow)
+        // A touch can move focus into a frame in an unrelated shadow tree only
+        // after the window blurs, without a `pointerover` here. Once it has,
+        // make that host inert so later taps stay out, then reclaim focus.
+        setTimeout(() => {
+          if (signal.aborted) return
+          isolate(node, focusedNow())
+          follow()
+        }, 0)
+      }
       const onFocusIn = (event: FocusEvent) => {
+        const press = ignored
+        if (press?.released) ignored = undefined
         const target = event.target as Node | null
         if (reclaim(target)) return
         focusInside = target !== null && node.contains(target)
@@ -972,11 +1020,13 @@ const TrackDialog = Mount.makeStream(
         ) return
         if (
           !topmost("focus-out", event) || inDialogAbove(stack, node, target) ||
-          (ignored !== null && target.contains(ignored))
+          (press !== undefined && target.contains(press.target))
         ) return
-        if (current.dismissible && !onTrigger(target)) {
-          send(DialogMessage.FocusedOutside())
-        }
+        // Only the active trigger keeps the dialog open. A press on another
+        // one switches to it and is `ignored`.
+        if (
+          current.dismissible && activeTrigger()?.contains(target) !== true
+        ) send(DialogMessage.FocusedOutside())
       }
 
       const recover = () =>
@@ -1028,12 +1078,22 @@ const TrackDialog = Mount.makeStream(
           popupId
         } = current
         const focused = focusedNow() as HTMLElement | null
-        const away = !held && focused !== null && focused !== document.body &&
+        const focusedOutside = focused !== null && focused !== document.body &&
           !node.contains(focused)
+        // A parent popup can recover focus as its child is removed. Check the
+        // parent's tree since the detached child sees only the shadow host.
+        if (
+          held && focusedOutside &&
+          !parents.some((parent) => {
+            const active = rootOf(parent.node).activeElement
+            return active !== null && parent.node.contains(active) &&
+              parent.node.getAttribute("data-dialog-portal") === active.id
+          })
+        ) return
         // Focus in another layer stays there. Still inside this one, also in a
         // `Dismissal` layer mounted in the popup, it is this dialog's to return.
         if (
-          focused !== null && !node.contains(focused) &&
+          focusedOutside &&
           stack.layers.some((other) =>
             !other.escapeOnly && other.open() && other.node.contains(focused) &&
             !parents.includes(other)
@@ -1043,13 +1103,15 @@ const TrackDialog = Mount.makeStream(
           if (focusInside && node.contains(focused)) focused?.blur()
           return
         }
+        const away = !held && focusedOutside
         const marked = closedByFocusOut || (closedByOutsidePress && away)
           ? null
           : byAttribute(rootOf(node), "data-final-focus", popupId)
         if (marked != null && focusable(marked)) return handOff(marked, visible)
-        if (away) return
-        // A popup item that opened this dialog couldn't return focus to its
-        // trigger, because this dialog made the page inert first.
+        // Focus that left, also out of the page, stays there.
+        if (away || closedByFocusOut) return
+        // A popup item that opened this dialog may have left its trigger
+        // for the dialog to focus on close.
         const back = [trigger, before, ...returns?.backs ?? [], ...[...visited].reverse()].find((
           element
         ) => element != null && !node.contains(element) && focusable(element))
@@ -1089,9 +1151,9 @@ const TrackDialog = Mount.makeStream(
         current = next
         if (next.mounted && !previous.mounted) shows()
         if (next.open && next.triggerId !== previous.triggerId) {
-          trigger = findTrigger() ?? trigger
+          trigger = activeTrigger()
         }
-        // Focus left on the page moves in once the page turns inert.
+        // Focus left on the page moves in when switching to modal mode.
         if (
           next.open && previous.open &&
           (next.initialFocus && !previous.initialFocus ||
@@ -1101,6 +1163,16 @@ const TrackDialog = Mount.makeStream(
           const focused = focusedNow()
           opening(focused, ringFor(current.openMethod, focused))
         }
+        // Remember where to return focus before hiding the page blurs it.
+        if (!previous.open && next.open) {
+          const focused = focusedNow()
+          before = beforeOf(focused) ?? before
+          collectBlocked()
+          opening(focused, ringFor(current.openMethod, focused))
+          send(DialogMessage.ShowedPortal())
+          page.takeRecords()
+          added = new WeakSet()
+        }
         if (next.open !== previous.open || next.modal !== previous.modal) hold()
         // A mode change with focus already in an iframe sends no new `blur`.
         if (next.modal !== previous.modal && node.contains(focusedNow())) {
@@ -1109,15 +1181,8 @@ const TrackDialog = Mount.makeStream(
         if (next.open !== previous.open) rewatch(stack)
         if (previous.open && !next.open) {
           pressed = undefined
+          ignored = undefined
           closing()
-        } else if (!previous.open && next.open) {
-          send(DialogMessage.ShowedPortal())
-          page.takeRecords()
-          added = new WeakSet()
-          const focused = focusedNow()
-          before = beforeOf(focused) ?? before
-          collectBlocked()
-          opening(focused, ringFor(current.openMethod, focused))
         }
         transition.follow(previous, next)
       }
@@ -1510,10 +1575,12 @@ export const Dialog = Html.component({
     )
 
     const portalPart = p.part("div", (b) => {
+      // A non-modal popup follows its trigger in Tab order.
       const dialog = layered(
         b.attr("data-dialog-portal", popupId),
         topLayer,
-        shown
+        shown,
+        modal === false ? activeTrigger ?? undefined : undefined
       )
         .forward((node) =>
           node.attr(

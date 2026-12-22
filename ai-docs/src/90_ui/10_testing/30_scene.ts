@@ -37,7 +37,7 @@ describe("NoteEditor", () => {
         .expectExact(SaveNote)
         // `h.isRunning(SaveNote)` is derived from the pending Commands.
         .expect(HtmlLocator.role("button", { name: "Saving…" }))
-        .toBeDisabled(false)
+        .toBeEnabled()
         .resolve(SaveNote, NoteEditorMessage.SucceededSaveNote({ note: edited }))
         .emitted(NoteEditorEvents.Saved({ note: edited }))
         .expect(save).toBeDisabled()

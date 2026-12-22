@@ -602,14 +602,7 @@ const queryClass = (def: QueryDef) => {
       )
     }
     static invalidate(args?: unknown) {
-      return withCache((cache, context) =>
-        Effect.sync(() => {
-          const span = Context.getOrUndefined(context, Tracer.ParentSpan)
-          cache.invalidate([
-            args === undefined ? QueryService : entryTarget(QueryService, args)
-          ], { byHand: true, parent: span && queryCore.spanContextOf(span) })
-        })
-      )
+      return Cache.use((cache) => cache.invalidate(args === undefined ? QueryService : entryTarget(QueryService, args)))
     }
     static changes(args: unknown) {
       return Stream.fromChannel(
@@ -1588,6 +1581,31 @@ export interface EntryTarget<R extends Query.Any = Query.Any> {
 export type Target = Query.Any | EntryTarget | Tag
 
 /**
+ * Invalidates whole queries, single entries or every query listing a `Tag`
+ * in the `Query.Cache` of the calling Effect.
+ *
+ * **When to use**
+ *
+ * Use when no Command declares the change, such as after a server push, or
+ * to invalidate a `Tag` without importing the queries that list it.
+ *
+ * **Details**
+ *
+ * A watched entry that is hit refetches at once, a fetch in flight is
+ * restarted, and any other entry refetches the next time it's asked for. An
+ * entry hit by several targets is invalidated once. On a per-request server
+ * cache it does nothing and reports `InvalidateIgnored`.
+ *
+ * @see {@link Cache} for invalidating from a service without requiring `Query.Cache`
+ *
+ * @stability experimental
+ * @category utils
+ * @since 4.2.2
+ */
+export const invalidate = (...targets: ReadonlyArray<Target>): Effect.Effect<void, never, Cache> =>
+  Cache.use((cache) => cache.invalidate(...targets))
+
+/**
  * An optimistic patch, built by a query's `patch` or `patchAll`. It is a
  * pure function from a server value to the value to show.
  *
@@ -2119,12 +2137,50 @@ export const Problems: Context.Reference<(problem: Problem.Any) => void> = query
 /**
  * The cache service used by queries.
  *
+ * **Details**
+ *
+ * `invalidate` works as `Query.invalidate` on this cache, so a service that
+ * captures the cache in its Layer can invalidate without requiring it.
+ *
+ * **Gotchas**
+ *
+ * A Layer captures the cache in context where it's built. A service listed
+ * beside `Query.layer()` in `Component.provide` gets the cache above it;
+ * build it with `Layer.provideMerge(Query.layer())` to get the new one.
+ *
+ * **Example** (Invalidating a tag from a service)
+ *
+ * ```ts
+ * import { Context, Effect, Layer } from "effect"
+ * import { Query } from "effect/ui"
+ *
+ * const Artifacts = Query.Tag("artifacts")
+ *
+ * class History extends Context.Service<History, {
+ *   readonly artifactsChanged: Effect.Effect<void>
+ * }>()("app/History") {
+ *   static readonly layer = Layer.effect(
+ *     History,
+ *     Effect.gen(function*() {
+ *       const cache = yield* Query.Cache
+ *       return { artifactsChanged: cache.invalidate(Artifacts) }
+ *     })
+ *   )
+ * }
+ * ```
+ *
  * @stability experimental
  * @category services
  * @since 4.2.0
  */
 export class Cache extends Context.Service<Cache, {
   readonly "~effect/ui/Query/Cache": "~effect/ui/Query/Cache"
+  /**
+   * Invalidates targets in this cache, as `Query.invalidate` does.
+   *
+   * @since 4.2.2
+   */
+  readonly invalidate: (...targets: ReadonlyArray<Target>) => Effect.Effect<void>
 }>()("effect/ui/Query/Cache") {}
 
 /**
@@ -3271,16 +3327,10 @@ interface CacheInternals {
   /** A list's reset: drops the pages after the first, then invalidates. */
   readonly reset: (def: QueryDef, args: unknown) => void
   /**
-   * One synchronous batch: an entry hit twice restarts once. `byHand` is a
-   * query's own `invalidate`, which a settle-once cache reports and ignores.
+   * `Query.Cache`'s `invalidate`: one batch, so an entry hit twice restarts
+   * once, under the caller's span. A settle-once cache reports and ignores it.
    */
-  readonly invalidate: (
-    targets: ReadonlyArray<Target>,
-    options?: {
-      readonly byHand?: boolean | undefined
-      readonly parent?: queryCore.SpanContext | undefined
-    } | undefined
-  ) => void
+  readonly invalidate: (...targets: ReadonlyArray<Target>) => Effect.Effect<void>
   /**
    * Begins a run at issue: registers its patches, which are live from now on.
    * Throws, registering nothing, when a patch throws on first application.
@@ -3595,19 +3645,22 @@ const snapshotRun = (def: QueryDef, label: string, decoding: boolean) => {
       return Effect.flatMap(
         Effect.all([
           args(data.args, options),
-          // A patched value is used as it is: a patch that fails `success` is reported as `PatchInvalid`, and a
-          // check of a query result mustn't throw on it. The value `~query` ships keeps its identity, so it can
-          // be referenced and is shared across readers.
+          // A patched value goes through `success` like any other, so its transformed fields are encoded and
+          // decoded. When decoding, one that fails it is kept as it is: a patch that fails `success` is reported
+          // as `PatchInvalid`, and a check of a query result mustn't throw on it. The unpatched value `~query`
+          // ships keeps its identity, so it can be referenced and is shared across readers.
           settledMap(
             result,
             (u) =>
-              data.patched ? Effect.succeed(u) : Effect.flatMap(
-                Effect.context(),
-                (ctx) =>
-                  isShipped(ctx, def, data.argsKey!, result)
-                    ? Effect.succeed(u)
-                    : success(u, options)
-              ),
+              data.patched
+                ? decoding ? Effect.orElseSucceed(success(u, options), () => u) : success(u, options)
+                : Effect.flatMap(
+                  Effect.context(),
+                  (ctx) =>
+                    isShipped(ctx, def, data.argsKey!, result)
+                      ? Effect.succeed(u)
+                      : success(u, options)
+                ),
             (u) => error(u, options)
           ),
           // A failed load more holds a typed error too, which the message log's form carries.
@@ -4188,6 +4241,11 @@ interface Entry {
    * settles or the entry reverts.
    */
   kept: boolean
+  /**
+   * Holds a bare Failure an unwatched fetch, such as a prefetch, stored. Until its first watcher, the Failure
+   * is fresh for `staleTime` like a Success, so that watcher reads it instead of fetching again.
+   */
+  handoff: boolean
   idle: Idle | undefined
   /** The interval worked out for the current settle. `undefined`: not worked out yet. */
   interval: { readonly ms: number | undefined } | undefined
@@ -4619,7 +4677,7 @@ interface CacheEnv {
   readonly store: (entry: Entry, result: Settled) => void
   /** Saves a Success that isn't stored through `store`, keeping its timestamp. */
   readonly save: (entry: Entry, result: Settled) => void
-  readonly storeFailure: (entry: Entry, cause: Cause.Cause<any>) => boolean
+  readonly storeFailure: (entry: Entry, cause: Cause.Cause<any>, trigger: Trigger) => boolean
   readonly markDefect: (
     entry: Entry,
     cause: Cause.Cause<any>
@@ -4980,7 +5038,7 @@ const listOps: ListOps = {
         }
         stored = true
       } else {
-        stored = env.storeFailure(entry, out.cause!)
+        stored = env.storeFailure(entry, out.cause!, fetch.trigger)
       }
       const server = entry.result
       getExit = server?._tag === "Success"
@@ -5435,6 +5493,7 @@ const buildCache = (
       restarts: 0,
       heldRestart: false,
       kept: false,
+      handoff: false,
       idle: undefined,
       interval: undefined,
       intervalDue: undefined,
@@ -5551,7 +5610,7 @@ const buildCache = (
   const isStale = (entry: Entry): boolean =>
     settleOnce
       ? entry.result === undefined
-      : entry.result === undefined || entry.result._tag === "Failure" ||
+      : entry.result === undefined || (entry.result._tag === "Failure" && !entry.handoff) ||
         entry.invalidated ||
         // A live stream keeps its entry fresh.
         (entry.live === undefined &&
@@ -5997,24 +6056,25 @@ const buildCache = (
     entry.heldRestart = false
     entry.interval = undefined
     entry.hydrated = false
+    entry.handoff = false
     confirmHeld(entry)
     scheduleInterval(entry)
   }
   /**
-   * Stores a fetch's Fails over the entry's last Success, and returns whether it did. An unwatched entry never
-   * holds a Failure with no previous Success, except on the server, so that one isn't stored.
+   * Stores a fetch's Fails over the entry's last Success, and returns whether it did. An unwatched entry only
+   * holds a Failure with no previous Success on the server, or as a prefetch's handoff to its first watcher.
    */
-  const storeFailure = (entry: Entry, cause: Cause.Cause<any>): boolean => {
+  const storeFailure = (entry: Entry, cause: Cause.Cause<any>, trigger: Trigger): boolean => {
     const previous = entry.result
     const previousSuccess = previous === undefined
       ? Option.none<AsyncResult.Success<any, any>>()
       : previous._tag === "Success"
       ? Option.some(previous)
       : previous.previousSuccess
-    if (
-      entry.watchers.size === 0 && !settleOnce && Option.isNone(previousSuccess)
-    ) return false
+    const handoff = entry.watchers.size === 0 && !settleOnce && Option.isNone(previousSuccess)
+    if (handoff && trigger !== "prefetch") return false
     store(entry, AsyncResult.failure(cause, { previousSuccess }))
+    entry.handoff = handoff
     return true
   }
   /** A fetcher's defect is never stored: the previous state stays, marked stale, so a remount fetches fresh. */
@@ -6076,7 +6136,7 @@ const buildCache = (
     } else if (Cause.hasDies(exit.cause)) {
       defect = markDefect(entry, exit.cause)
     } else if (Cause.hasFails(exit.cause)) {
-      stored = storeFailure(entry, failsOnly(exit.cause))
+      stored = storeFailure(entry, failsOnly(exit.cause), fetch.trigger)
     }
     // Otherwise interrupted, such as by the fetcher itself: a revert, never a Failure.
     resumeAll(entry.waiters, callerExit(exit))
@@ -6250,7 +6310,11 @@ const buildCache = (
     const entry = ensureEntry(register(def), args)
     const build = buildOf(fetcher)
     const first = entry.watchers.size === 0
-    const windowed = inWindow(entry)
+    // A fresh handed-off Failure is read like a hydrated one. A stale one goes, as if never stored.
+    const handoff = entry.handoff && !isStale(entry)
+    if (entry.handoff && !handoff) entry.result = undefined
+    entry.handoff = false
+    const windowed = inWindow(entry) || handoff
     if (holds > 0) {
       // Decided at release. The window is read now, as the decision would have been.
       held.add(entry)
@@ -6637,14 +6701,11 @@ const buildCache = (
       }
     }
   }
-  const invalidate: CacheInternals["invalidate"] = (
-    targets,
-    invalidateOptions
-  ) => {
-    if (disposed) return
-    registerTargets(targets)
-    if (settleOnce) {
-      if (invalidateOptions?.byHand === true) {
+  const invalidate: CacheInternals["invalidate"] = (...targets) =>
+    Effect.withFiberSucceed((fiber) => {
+      if (disposed || targets.length === 0) return
+      registerTargets(targets)
+      if (settleOnce) {
         const named = targets.find((target) => isQuery(target) || target._tag === "Entry")
         const query = named === undefined
           ? undefined
@@ -6659,14 +6720,14 @@ const buildCache = (
               " was called on a per-request server cache, where it does nothing."
           })
         )
+        return
       }
-      return
-    }
-    const parent = invalidateOptions?.parent
-    for (const entry of resolve(compileTargets(targets))) {
-      invalidateEntry(entry, "invalidation", parent)
-    }
-  }
+      const span = Context.getOrUndefined(fiber.context, Tracer.ParentSpan)
+      const parent = span && queryCore.spanContextOf(span)
+      for (const entry of resolve(compileTargets(targets))) {
+        invalidateEntry(entry, "invalidation", parent)
+      }
+    })
 
   // -- runs, patches and writes -----------------------------------------------
   /** The check made when a run's patches stop being live on an entry: a refetch that was held back. */

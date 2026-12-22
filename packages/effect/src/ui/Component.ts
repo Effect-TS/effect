@@ -1436,7 +1436,7 @@ export declare namespace Mountable {
       | undefined
     /** The message for changed props, from the new and previous props: the `onPropsChange` of `make`. */
     readonly onPropsChange: ((props: Props, previous: Props) => unknown) | undefined
-    /** The instance's head entries, a pure function of its Model, props and queries. */
+    /** The instance's head entries, a pure function of its Model, props, queries and reads. */
     readonly head:
       | ((
         model: any,
@@ -1926,14 +1926,14 @@ export interface PartsHelper<Msg, Props, V extends View.Elements> {
     decorate: (
       builder: PartBuilder<View.Tags<V, Msg>[K]>,
       ...args: Args
-    ) => View.ElementBuilder<Msg, R2, any, any, any>
+    ) => View.BuilderRef<Msg, R2>
   ): View.Part<PartTag<View.Tags<V, Msg>[K]>, Args, R2>
   /** A part for any element, over the host-neutral builder. */
   part<Args extends ReadonlyArray<any>, R2 = never>(
     decorate: (
       builder: View.ContainerBuilder<Msg>,
       ...args: Args
-    ) => View.ElementBuilder<Msg, R2, any, any, any>
+    ) => View.BuilderRef<Msg, R2>
   ): View.Part<string, Args, R2>
   /**
    * Decorates an existing part, such as a child's, with this component's
@@ -1950,7 +1950,7 @@ export interface PartsHelper<Msg, Props, V extends View.Elements> {
     decorate: (
       builder: BasePartBuilder<View.Tags<V, Msg>, Msg, BaseTag<P>>,
       ...args: BaseArgs<P>
-    ) => View.ElementBuilder<Msg, R2, any, any, any>
+    ) => View.BuilderRef<Msg, R2>
   ): Decorated<P, R2>
   /**
    * Declares a headless child that this component owns, and turns the
@@ -2617,21 +2617,30 @@ const HeadlessProto = Object.assign(Object.create(Function.prototype), {
     queries: unknown,
     _: unknown,
     shared: SharedLookup | undefined,
-    inst: { readonly at: { readonly v: View.Child<any, any> } } & View.Owner
+    inst: Kernel.Instance
   ) {
-    return View.toNode(
-      childCore.expand(
-        (this as any).parts(model, props, {
-          owner: inst,
-          running,
-          queries,
-          shared,
-          collected: (inst as unknown as Kernel.Instance).providing?.collected
-        }),
-        inst.at.v.view!,
-        failed
-      )
-    )
+    const parts = (this as any).parts(model, props, {
+      owner: inst,
+      running,
+      queries,
+      shared,
+      collected: inst.providing?.collected
+    })
+    const view = (inst.at!.v as View.Child<any, any>).view!
+    // The closure uses the parent's helper, but its lazy calls live for the child's
+    // renders. A virtual list can scroll through many rows while its parent is idle.
+    const parent = inst.parent!
+    const saved = parent.lazy
+    parent.lazy = inst.lazy
+    try {
+      inst.lazy?.begin()
+      const node = View.toNode(childCore.expand(parts, view, failed))
+      inst.lazy = parent.lazy
+      inst.lazy?.end()
+      return node
+    } finally {
+      parent.lazy = saved
+    }
   }
 })
 
@@ -2736,6 +2745,10 @@ type SharesValue<Model, Props, SO, SOpt, SA, SV, Rp> = (
       readonly model: Model
       readonly props: Props
       readonly reads: SharesReads<SO, SOpt, SA>
+      readonly isRunning: <Args, G extends string>(
+        command: Command.Definition<Args, any, boolean, any, G>,
+        ...group: Command.GroupArg<Args, G>
+      ) => boolean
     }
     & CollectedHelpers<Rp>
 ) => SV
@@ -2845,8 +2858,17 @@ type DispatchedByTag<Msg> = [Msg] extends [{ readonly _tag: string }]
  *
  * `onPropsChange` receives changed props and the previous props, and returns
  * a message for `update`, or `undefined` to send none. `update` sees the new
- * props before the instance syncs and renders. Equal props and mounting send
- * nothing; `init` reads the first props.
+ * props before the instance syncs and renders. Equal props and a fresh mount
+ * send nothing; `init` reads the first props.
+ *
+ * A component with `onPropsChange` saves its props with its Model, for
+ * hydration and history. An instance that adopts that Model under other props
+ * gets `onPropsChange(props, saved)`: its message reaches `update` after
+ * `init`'s Commands are issued and before the first render. Props that don't
+ * convert to JSON synchronously, or hold a `Schema.Redacted`, aren't saved,
+ * and the instance adopts without comparing them. A failed or asynchronous
+ * encode logs a warning once per component. Saved props that no longer
+ * decode synchronously are ignored.
  *
  * @stability experimental
  * @category models
@@ -2889,6 +2911,10 @@ export interface Definition<
           readonly model: Model
           readonly props: Props
           readonly reads: SharedValues<SR>
+          readonly isRunning: <Args, G extends string>(
+            command: Command.Definition<Args, any, boolean, any, G>,
+            ...group: Command.GroupArg<Args, G>
+          ) => boolean
         }
         & CollectedHelpers<Rp>
     ) => SV)
@@ -3016,7 +3042,7 @@ export interface Definition<
           | undefined
         readonly head?:
           | ((
-            $: Current<Model, Props, QueryResults<L>>
+            $: Current<Model, Props, QueryResults<L>> & { readonly reads: SharedValues<SR> }
           ) => ReadonlyArray<View.HeadEntry<never>>)
           | undefined
       }
@@ -3087,7 +3113,7 @@ export interface Definition<
           | undefined
         readonly head?:
           | ((
-            $: Current<Model, Props, QueryResults<L>>
+            $: Current<Model, Props, QueryResults<L>> & { readonly reads: SharedValues<SR> }
           ) => ReadonlyArray<View.HeadEntry<V>>)
           | undefined
       }
@@ -3152,7 +3178,7 @@ export interface Definition<
           | undefined
         readonly head?:
           | ((
-            $: Current<Model, Props, QueryResults<L>>
+            $: Current<Model, Props, QueryResults<L>> & { readonly reads: SharedValues<SR> }
           ) => ReadonlyArray<View.HeadEntry<V>>)
           | undefined
       }
@@ -3215,7 +3241,7 @@ export interface Definition<
           | undefined
         readonly head?:
           | ((
-            $: Current<Model, Props, QueryResults<L>>
+            $: Current<Model, Props, QueryResults<L>> & { readonly reads: SharedValues<SR> }
           ) => ReadonlyArray<View.HeadEntry<V>>)
           | undefined
       }
@@ -3334,7 +3360,7 @@ export interface Hosted<
           | undefined
         readonly head?:
           | ((
-            $: Current<Model, Props, QueryResults<L>>
+            $: Current<Model, Props, QueryResults<L>> & { readonly reads: SharedValues<SR> }
           ) => ReadonlyArray<View.HeadEntry<V>>)
           | undefined
       }
@@ -3423,6 +3449,10 @@ export declare namespace Definition {
         readonly props: any
         readonly reads: any
         readonly collected: any
+        readonly isRunning: <Args, G extends string>(
+          command: Command.Definition<Args, any, boolean, any, G>,
+          ...group: Command.GroupArg<Args, G>
+        ) => boolean
       }) => unknown)
       | undefined
     /** The Schema of what the component shares, or `undefined` when its `shares` gives none. */
@@ -3886,15 +3916,23 @@ export interface DefineOptions<
    * that entry again starts from them. `false` saves nothing, so the instance starts from `init`,
    * even from an entry an older build saved it in; the components below it are saved and restored
    * as usual. A function returns the Model to save from the current Model and props. It runs
-   * when the Router saves, not on Back, so a field it clears is never written to `history.state`.
-   * One that throws leaves the instance out, with a warning logged once per component.
+   * when the Router saves. If it throws, the Router skips the instance and warns once per component.
    *
    * **Details**
+   *
+   * Clearing a field only removes it from this instance's saved Model. A child with `onPropsChange`
+   * saves its own props in `history.state`, even when the parent clears the field, has `restore: false`
+   * or holds a `Schema.Redacted` in its Model. Hold the prop in `Schema.Redacted` to keep it out of
+   * both history and server state. Giving the child `restore: false` keeps it out of history only.
+   * The server still saves the child's props.
    *
    * Leave out what depends on a Command an `update` started, such as a timer or a request, and
    * what only the DOM knew, such as hover, focus or a measurement: restore replays `init`'s
    * Commands only. Hydration doesn't read it: the server sends the whole Model. To leave out
    * one query's result, give its `queries` entry `restore: false`.
+   *
+   * A component with `onPropsChange` saves its props beside the Model. Restored under other
+   * props, the instance gets `onPropsChange`'s message before it renders.
    */
   readonly restore?:
     | false
@@ -4110,11 +4148,11 @@ export interface Define<V extends View.Elements> {
  * and the message log use it. A component is a function, so its own `name`
  * is the function's and doesn't carry it.
  *
- * `props` and `events` are optional. `subscriptions`, `head` and a query's
- * `args` each get one object: `{ model, props, queries }`. `subscriptions`
- * returns keyed Streams run while their key is listed, and falsy entries are
- * skipped. Two entries with one key fail the instance. `elements` supplies
- * an element vocabulary for this component; without it, `h` is host-neutral
+ * `props` and `events` are optional. `subscriptions` gets
+ * `{ model, props, queries }`; `head` and a query's `args` also get `reads`.
+ * `subscriptions` returns keyed Streams run while their key is listed, and
+ * falsy entries are skipped. Two entries with one key fail the instance.
+ * `elements` supplies an element vocabulary for this component; without it, `h` is host-neutral
  * (`el` and `text`). For HTML or OpenTUI components, prefer `Html.component`
  * or `OpenTui.component`.
  *
@@ -4165,12 +4203,12 @@ export interface Define<V extends View.Elements> {
  * `head` returns the instance's head entries, typed by the component's
  * vocabulary: `Head.title`, `Head.titleTemplate` and `Head.reduce` on any
  * vocabulary, and `HtmlHead`'s on `Html`. It's a pure function of the
- * Model, the props and the queries' results, like a view. On every flush that
- * changed a view, the runtime folds the head of the placed tree, a child's
- * `fallback` content included, with the root vocabulary's merge (see
- * `Head`). A `Head.reduce` or `HtmlHead.reduce` entry maps the folded
- * head of the instance and everything its view placed: a layout derives an
- * `og:title` from the title that won, say. The root's result is final.
+ * Model, the props, the queries' results and the declared `reads`, like a
+ * view. On every flush that changed a view, the runtime folds the head of the
+ * placed tree, a child's `fallback` content included, with the root
+ * vocabulary's merge (see `Head`). A `Head.reduce` or `HtmlHead.reduce`
+ * entry maps the folded head of the instance and everything its view placed:
+ * a layout derives an `og:title` from the title that won, say. The root's result is final.
  *
  * `update` is a function over the whole message type, or a record with a
  * function for every `_tag` of the message, which gets a `$` for that tag's
@@ -4694,7 +4732,7 @@ const finish = (
       >)
       | undefined
     readonly head?:
-      | (($: Current<any, any, any>) => ReadonlyArray<unknown>)
+      | (($: Current<any, any, any> & { readonly reads: any }) => ReadonlyArray<unknown>)
       | undefined
   }
 ): Any => {
@@ -4872,8 +4910,10 @@ const finish = (
             .filter((entry) => !!entry),
       head: head === undefined
         ? undefined
-        : (model: unknown, props: unknown, results?: Results, shared?: SharedRecord | SharedLookup) =>
-          head({ model, props, queries: open(model, props, results, shared) }),
+        : (model: unknown, props: unknown, results?: Results, shared?: SharedRecord | SharedLookup) => {
+          const record = readsOf(shared)
+          return head({ model, props, queries: open(model, props, results, record), reads: record })
+        },
       elements,
       layer: undefined,
       layerKeys: undefined,
@@ -4942,14 +4982,15 @@ export interface LocalOption {
 
 /**
  * `C` with `ROut` provided and `RIn` required instead. Name, Model and message
- * are kept, so paths and story tests don't change.
+ * are kept, so paths and story tests don't change. `Query.Cache` is left out
+ * of `RIn`: the runtime supplies it wherever a provided Layer is built.
  *
  * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
 export type Provided<C, ROut, RIn> = C extends unknown
-  ? Requiring<C, Exclude<Requirements<C>, Exclude<ROut, RuntimeService>> | RIn>
+  ? Requiring<C, Exclude<Requirements<C>, Exclude<ROut, RuntimeService>> | Exclude<RIn, Query.Cache>>
   : never
 
 // `C` requiring `R` instead, with everything else kept. Callers distribute over `C` first, so each member of a
@@ -4970,8 +5011,8 @@ type Requiring<C, R> = C extends Component<
 /**
  * Services that a Layer given to `provide` cannot remove from a component's
  * requirements because the runtime owns them or reads them once at mount.
- * `Query.Cache` is excluded: `Query.layer()` can supply a cache to a
- * component subtree.
+ * `Query.Cache` is one of them through `Command.FrameworkService`, though
+ * `Query.layer()` still supplies a cache to a component subtree at runtime.
  *
  * @stability experimental
  * @category utility types
@@ -5183,7 +5224,6 @@ const hostProviders = (component: Any & Kernel.Runnable, entries: ReadonlyArray<
     ...component,
     hosts,
     "~sync": hosts.some(([, props]) => props !== undefined) ? hostedRun.sync : component["~sync"],
-    "~decode": hostedRun.decode,
     "~restore": hostedRun.restore,
     "~first": hostedRun.first
   })
@@ -5675,8 +5715,9 @@ export type HostedRequirements<Ps extends ReadonlyArray<unknown>, Above = never,
 /**
  * The result of `provide(C, list)`. Removes shared-state requirements satisfied by
  * listed providers and service requirements guaranteed by listed Layers, except
- * `RuntimeService`. Retains unmet requirements of the host, providers and Layers;
- * providers can read earlier entries in the list.
+ * `RuntimeService`. Retains unmet requirements of the host, providers and Layers,
+ * except `Query.Cache`, which the runtime supplies; providers can read earlier
+ * entries in the list.
  *
  * @stability experimental
  * @category utility types
@@ -5690,7 +5731,7 @@ type ListRequirements<R, L> = L extends unknown ?
       Exclude<R, ProvidedBy<Providers<L>>> | HostedRequirements<Providers<L>>,
       Exclude<LayersProvide<L>, RuntimeService>
     >
-    | ProvideInput.Services<L>
+    | Exclude<ProvideInput.Services<L>, Query.Cache>
   : never
 
 // Count only guaranteed services: spreads may be empty, and union entries supply only common outputs.

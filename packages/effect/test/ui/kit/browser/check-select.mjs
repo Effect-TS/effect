@@ -100,4 +100,41 @@ await run("select", async ({ browser, expect, failures, url }) => {
   await page.locator("[data-select-scroll-arrow=down]").waitFor({ state: "detached" })
   const footerKept = await page.evaluate(() => document.getElementById("footer") === globalThis.footer)
   expect(footerKept, "Hiding the down arrow keeps a trailing sibling div", footerKept)
+
+
+  // The selected item's text is inset farther than the trigger's value.
+  for (const dir of ["ltr", "rtl"]) {
+    const [start, end] = dir === "rtl" ? ["right", "left"] : ["left", "right"]
+    const open = async (query) => {
+      await page.goto(url + "select.html?scroll&aligned&" + dir + query)
+      await page.locator("#trigger").press("Enter")
+      await page.locator(".positioner").waitFor()
+      return page.evaluate(() => {
+        const rect = (selector) => document.querySelector(selector).getBoundingClientRect().toJSON()
+        return {
+          trigger: rect("#trigger"),
+          popup: rect(".positioner"),
+          value: rect("[data-select-value]"),
+          text: rect("[data-selected] [data-select-item-text]"),
+          viewport: document.documentElement.clientWidth
+        }
+      })
+    }
+
+    const box = await open("")
+    expect(
+      Math.abs(box.value[start] - box.text[start]) < 1 && Math.abs(box.popup[end] - box.trigger[end]) < 1,
+      "The aligned popup reaches the trigger's trailing edge in " + dir,
+      box
+    )
+
+    // The styled popup is 64px wider and the trigger sits at the viewport edge.
+    const edge = await open("&edge")
+    expect(
+      Math.abs(edge.popup.width - box.popup.width - 64) < 1 && edge.popup.left >= 0 &&
+        edge.popup.right <= edge.viewport,
+      "The styled popup stays inside the viewport in " + dir,
+      edge
+    )
+  }
 }, { root: import.meta.dirname })

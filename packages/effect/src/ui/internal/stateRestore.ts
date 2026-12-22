@@ -7,7 +7,7 @@ import type * as Command from "../Command.ts"
 import type * as Component from "../Component.ts"
 import { TypeId as FeatureId } from "../Feature.ts"
 import type * as View from "../View.ts"
-import { runCodec } from "./codecRun.ts"
+import { propsToSave, runCodec } from "./codecRun.ts"
 import * as Kernel from "./kernel.ts"
 import * as lazy from "./lazy.ts"
 import { segment } from "./paths.ts"
@@ -15,7 +15,7 @@ import type * as componentQueries from "./queries.ts"
 import * as queryCore from "./queryCore.ts"
 import type * as services from "./services.ts"
 import { readersPrefix, restored as release } from "./sharedRun.ts"
-import { type Decoded, decodePage, encodePage, type Hosted, stateCodecOf } from "./stateCodec.ts"
+import { type Decoded, decodeHosted, decodePage, encodePage, type Hosted, stateCodecOf } from "./stateCodec.ts"
 
 /** @internal */
 export type Saved = Record<string, unknown>
@@ -196,7 +196,8 @@ export const make = (options: Options): StateRestore => {
           component,
           model,
           savedResults(component, inst.results as never),
-          inst.providing?.collected
+          inst.providing?.collected,
+          propsToSave(inst)
         )
       )
     )
@@ -261,7 +262,8 @@ export const make = (options: Options): StateRestore => {
           Effect.mapEager(
             codec.encode(
               restore(decoded.model, (held.rec.v as View.Child<any, any>).props),
-              savedResults(component, decoded.results)
+              savedResults(component, decoded.results),
+              decoded.savedProps && propsToSave(inst, decoded.savedProps.value, held.owner)
             ),
             (state) => ({ state, reported: found.reported })
           ))
@@ -309,7 +311,7 @@ export const make = (options: Options): StateRestore => {
     // A host with `restore: false` starts fresh, but still waits for its providers' saved state.
     const found = component.definition.restore === false ? undefined : restoreAt(path)
     const current = entry()
-    const hosted = current && (component as unknown as Kernel.Runnable)["~decode"]?.(path, current, true)
+    const hosted = current && decodeHosted(component as unknown as Kernel.Runnable, path, current, true)
     if (found === undefined && hosted === undefined) return undefined
     const own = found &&
       Effect.map(Effect.exit(decodePage(component, found.state, found.reported)), (exit): Hosted => [[path, exit]])
@@ -385,7 +387,8 @@ export const make = (options: Options): StateRestore => {
         commands: first.commands.filter((command) => !(command as Command.Data).skipOnRestore),
         events: [],
         lists: first.lists,
-        sends: first.sends
+        sends: first.sends,
+        savedProps: exit.value.savedProps
       }
     },
     restored: (inst) => restored.has(inst),

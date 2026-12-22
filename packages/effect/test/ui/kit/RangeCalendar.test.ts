@@ -48,6 +48,9 @@ const Stay = Html.component({
           value: model.value,
           month: utc(1),
           today: utc(26),
+          unavailable: h.props.unavailable === undefined
+            ? undefined
+            : [utc(h.props.unavailable)],
           locale: "en-US",
           disabled: model.locked && h.props.lock === "disabled",
           readOnly: model.locked && h.props.lock === "readOnly"
@@ -84,8 +87,7 @@ const Stay = Html.component({
                             "data-range-end": "x",
                             "data-in-range": "x"
                           }),
-                          date,
-                          unavailable: day === h.props.unavailable
+                          date
                         }).children(String(day))
                       )
                     })

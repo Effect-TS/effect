@@ -12,21 +12,47 @@ import * as submit from "./submit.ts"
 import * as url from "./url.ts"
 
 /** @internal */
+export const HTML = "http://www.w3.org/1999/xhtml"
+
+/** @internal */
 export const SVG = "http://www.w3.org/2000/svg"
 
 /** @internal */
-export const inSvg = (parent: globalThis.Node | undefined): boolean => {
-  if ((parent as globalThis.Element | undefined)?.namespaceURI !== SVG) return false
-  const name = (parent as globalThis.Element).localName
-  return name !== "foreignObject" && name !== "desc" && name !== "title"
+export const MathML = "http://www.w3.org/1998/Math/MathML"
+
+/**
+ * The namespace the HTML parser gives a `tag` element under `parent`, or
+ * `undefined` for HTML. Mirrors `namespaceOf` in `server.ts`, except that
+ * `annotation-xml` children stay MathML: browsers don't render them, so the
+ * encoding check isn't worth its bytes.
+ *
+ * @internal
+ */
+export const namespaceIn = (parent: globalThis.Node | undefined, tag: string): string | undefined => {
+  const element = parent as globalThis.Element | undefined
+  const name = element?.localName
+  switch (element?.namespaceURI) {
+    case SVG:
+      if (name !== "foreignObject" && name !== "desc" && name !== "title") return SVG
+      break
+    case MathML:
+      if (
+        !(name === "mi" || name === "mo" || name === "mn" || name === "ms" || name === "mtext") || tag === "mglyph" ||
+        tag === "malignmark"
+      ) {
+        // Text integration points hold HTML, except for these two MathML elements.
+        return MathML
+      }
+  }
+  return tag === "svg" ? SVG : tag === "math" ? MathML : undefined
 }
 
 // An element fits under `parent` if its namespace is the one `createElement` would give it there.
 /** @internal */
 export const fits = (parent: globalThis.Node, node: globalThis.Node): boolean =>
   node.nodeType !== 1 ||
-  ((node as globalThis.Element).localName === "svg" || inSvg(parent)) ===
-    ((node as globalThis.Element).namespaceURI === SVG)
+  (node as globalThis.Element).namespaceURI ===
+    (namespaceIn(parent, (node as globalThis.Element).localName) ?? HTML)
 
 /** @internal */
 export const attributeOf = (
@@ -322,12 +348,37 @@ export const makeHost = (
     if (current !== false) closeDialog(dialog, true)
     if (want === "modal") {
       keepingScroll(() => dialog.showModal())
+      raised(dialog)
       // A reopen before the browser's `close` arrived keeps its hold.
       if (!modals.has(dialog)) modals.set(dialog, modalHolds.hold(dialog))
       modalPseudo ??= matches(dialog, ":modal")
     } else dialog.show()
     showingsOf(dialog).push({ byHost: false, closed: false })
     shown.add(dialog)
+  }
+
+  // What the host put in the top layer, bottom up. A popover moving to a new
+  // source waits for those above it. Commits drop closed and removed layers.
+  const layers = new Set<globalThis.Element>()
+  const pruneLayers = () => {
+    for (const layer of layers) {
+      if (!layer.isConnected || !(matches(layer, ":popover-open") || matches(layer, ":modal"))) {
+        layers.delete(layer)
+      }
+    }
+  }
+  const raised = (element: globalThis.Element) => {
+    layers.delete(element)
+    layers.add(element)
+  }
+  const coveringLayer = (element: globalThis.Element) => {
+    pruneLayers()
+    let after = false
+    for (const layer of layers) {
+      if (after) return layer
+      if (layer === element) after = true
+    }
+    return undefined
   }
 
   const popoversToShow = new Set<HTMLElement>()
@@ -369,6 +420,16 @@ export const makeHost = (
     element.removeAttribute("popover")
     element.toggleAttribute(name, (want === true) === (name === "open"))
   }
+  // Each popover's source id, and the open popovers whose source changed.
+  const popoverSources = new WeakMap<globalThis.Node, string>()
+  const popoversToMove = new Set<HTMLElement>()
+  const showPopover = (element: HTMLElement) => {
+    const id = popoverSources.get(element)
+    const root = element.getRootNode() as globalThis.Document | globalThis.ShadowRoot
+    const source = id === undefined ? null : root.getElementById(id)
+    keepingScroll(() => source === null ? element.showPopover() : element.showPopover({ source }))
+    raised(element)
+  }
   const applyPopover = (element: HTMLElement, want: unknown, now?: boolean) => {
     if (want !== true) {
       popoversToShow.delete(element)
@@ -377,7 +438,30 @@ export const makeHost = (
     else if (
       element.isConnected && element.hasAttribute("popover") &&
       !matches(element, ":popover-open")
-    ) keepingScroll(() => element.showPopover())
+    ) showPopover(element)
+  }
+  // Shows a popover again from its new source, keeping focus. Showing raises
+  // it, so it waits for a layer above it to toggle. Returns whether it's done.
+  const movePopover = (element: HTMLElement): boolean => {
+    if (!element.isConnected || !matches(element, ":popover-open")) return true
+    const above = coveringLayer(element)
+    if (above !== undefined) {
+      above.addEventListener("toggle", movePopovers, { once: true })
+      return false
+    }
+    let focused = document.activeElement
+    while (focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement
+    element.hidePopover()
+    showPopover(element)
+    if (focused?.isConnected && !focused.matches(":focus")) (focused as HTMLElement).focus({ preventScroll: true })
+    return true
+  }
+
+  const movePopovers = () => {
+    if (held) return
+    for (const element of popoversToMove) {
+      if (movePopover(element)) popoversToMove.delete(element)
+    }
   }
 
   const restoreNode = (node: globalThis.Node) => {
@@ -877,7 +961,8 @@ export const makeHost = (
       }
     },
     createElement(tag, _props, parent) {
-      if (tag === "svg" || inSvg(parent)) return document.createElementNS(SVG, tag)
+      const namespace = namespaceIn(parent, tag)
+      if (namespace !== undefined) return document.createElementNS(namespace, tag)
       const element = document.createElement(tag)
       if (tag.length === 4 && tag.toLowerCase() === "form") form(element)
       return element
@@ -914,37 +999,59 @@ export const makeHost = (
       ) {
         value = undefined
       }
-      if (
-        normalized !== "style" || element.style === undefined ||
-        element.getAttribute("style") === (previous ?? null)
-      ) {
+      // The HTML parser puts `xlink:href` on SVG and MathML elements in the XLink namespace.
+      if (normalized === "xlink:href" && element.namespaceURI !== HTML) {
+        const XLink = "http://www.w3.org/1999/xlink"
+        if (value === undefined) element.removeAttributeNS(XLink, "href")
+        else element.setAttributeNS(XLink, normalized, value)
+        return
+      }
+      // A control named "style" can shadow the form's native getter.
+      const style = normalized === "style"
+        ? Reflect.get(Object.getPrototypeOf(element) as HTMLElement, "style", element)
+        : undefined
+      if (style === undefined) {
         if (value === undefined) element.removeAttribute(normalized)
         else element.setAttribute(normalized, value)
         return
       }
-      const style = element.style
-      const before = scratch ??= document.createElement("div").style
-      before.cssText = previous ?? ""
-      const kept: Array<string> = []
-      for (let index = 0; index < style.length; index++) {
-        const property = style[index]!
-        const own = style.getPropertyValue(property)
-        const priority = style.getPropertyPriority(property)
-        if (
-          own !== before.getPropertyValue(property) ||
-          priority !== before.getPropertyPriority(property)
-        ) {
-          kept.push(property, own, priority)
+      // CSSOM writes work under style-src-attr 'none'. The browser normalizes
+      // the text, so compare declarations to find changes made outside the view.
+      let kept: Array<string> | undefined
+      if (style.length > 0) {
+        const before = scratch ??= document.createElement("div").style
+        before.cssText = previous ?? ""
+        for (let index = 0; index < style.length; index++) {
+          const property = style[index]!
+          const own = style.getPropertyValue(property)
+          const priority = style.getPropertyPriority(property)
+          if (
+            own !== before.getPropertyValue(property) ||
+            priority !== before.getPropertyPriority(property)
+          ) {
+            ;(kept ??= []).push(property, own, priority)
+          }
         }
       }
       if (value === undefined) element.removeAttribute("style")
-      else element.setAttribute("style", value)
-      for (let index = 0; index < kept.length; index += 3) {
-        style.setProperty(kept[index]!, kept[index + 1]!, kept[index + 2])
+      else style.cssText = value
+      if (kept !== undefined) {
+        for (let index = 0; index < kept.length; index += 3) {
+          style.setProperty(kept[index]!, kept[index + 1]!, kept[index + 2])
+        }
       }
     },
     setProp(node, name, value) {
       const element = node as any
+      if (name === "popoverSource") {
+        const id = typeof value === "string" ? value : undefined
+        if (id === popoverSources.get(node)) return
+        if (id === undefined) popoverSources.delete(node)
+        else popoverSources.set(node, id)
+        // The browser reads the source only when the popover shows.
+        if (matches(element, ":popover-open")) popoversToMove.add(element)
+        return
+      }
       if (
         name === "popoverOpen" &&
         (inPlace.has(node) || !element.showPopover || !element.hidePopover)
@@ -1099,6 +1206,8 @@ export const makeHost = (
           popoversToShow.add(element)
         } else applyPopover(element, false)
       }
+      pruneLayers()
+      movePopovers()
       if (popoversToShow.size > 0) {
         const popovers = inOrder([...popoversToShow])
         popoversToShow.clear()
@@ -1148,6 +1257,8 @@ export const makeHost = (
       listening.clear()
       moves = undefined
       flushing?.clear()
+      popoversToMove.clear()
+      layers.clear()
       endTargets()
       restore?.clear()
       // Keep `shown` so node removal still closes dialogs. After disposal,

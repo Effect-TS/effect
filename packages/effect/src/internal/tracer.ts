@@ -19,13 +19,25 @@ export const addSpanStackTrace = <A extends Tracer.TraceOptions>(
   if (limit === 0 && options?.captureStackTrace !== true) {
     return { ...options, captureStackTrace: false } as A
   }
+  let traceError: globalThis.Error
   setStackTraceLimit(3)
-  const traceError = new Error()
-  setStackTraceLimit(limit)
+  try {
+    traceError = new Error()
+  } finally {
+    setStackTraceLimit(limit)
+  }
   return {
     ...options,
     captureStackTrace: spanCleaner(() => traceError.stack)
   } as A
+}
+
+const errorHeader = /^Error(?:: )?(?:\r?\n|$)/
+
+/** Select a one-based frame from a message-free Error, preserving indentation for Atom labels. @internal */
+export const stackLine = (stack: string, line: number): string | undefined => {
+  const lines = stack.split(/\r?\n/, line + 1)
+  return lines[errorHeader.test(stack) ? line : line - 1]
 }
 
 /** @internal */
@@ -35,12 +47,56 @@ export const makeStackCleaner = (line: number) => (stack: () => string | undefin
     if (cache !== undefined) return cache
     const trace = stack()
     if (!trace) return undefined
-    const lines = trace.split("\n")
-    if (lines[line] !== undefined) {
-      cache = lines[line].trim()
-      return cache
-    }
+    cache = stackLine(trace, line)?.trim()
+    return cache
   }
 }
 
 const spanCleaner = makeStackCleaner(3)
+
+/** @internal */
+export type CallSite = Pick<Error, "stack">
+
+/** @internal */
+export const captureSite = (boundary: Function): CallSite => {
+  if (getStackTraceLimit() === 0) return {}
+  try {
+    const { captureStackTrace } = Error as ErrorConstructor & {
+      captureStackTrace?: (target: object, boundary: Function) => void
+    }
+    if (typeof captureStackTrace === "function") {
+      const site: CallSite = Object.create(Error.prototype)
+      captureStackTrace(site, boundary)
+      return site
+    }
+  } catch {
+    // Native capture is optional.
+  }
+  return new Error()
+}
+
+const read = (site: CallSite): string | undefined => {
+  try {
+    const stack = site.stack
+    return typeof stack === "string" ? stack : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** @internal */
+export const frames = (site: CallSite): string => {
+  const stack = read(site)
+  if (!stack) return ""
+  const trace = stack.replace(errorHeader, "")
+  return trace ? "\n" + trace : ""
+}
+
+/** @internal */
+export const setStack = (error: Error, stack: string): void => {
+  try {
+    error.stack = stack
+  } catch {
+    // Ignore read-only or throwing stack setters.
+  }
+}

@@ -1,6 +1,6 @@
-import { Context, type Effect, Schema } from "effect"
-import type { Component, View } from "effect/ui"
-import { Html, Markdown } from "effect/ui/html"
+import { Context, Effect, type Option, type Result, Schema } from "effect"
+import { type Component, View } from "effect/ui"
+import { Html, Markdown, MarkdownParser } from "effect/ui/html"
 import { describe, expect, it } from "tstyche"
 
 class Clock extends Context.Service<Clock, { readonly now: Effect.Effect<number> }>()(
@@ -10,6 +10,7 @@ class Tracker extends Context.Service<Tracker, { readonly seen: Effect.Effect<vo
   "Tracker"
 ) {}
 
+declare const clockContent: View.Content<never, Clock>
 declare const clockChild: View.Child<never, Clock>
 declare const trackerChild: View.Child<never, Tracker>
 declare const document: Markdown.Document
@@ -50,6 +51,24 @@ describe("Markdown.islandsFor", () => {
     })
 
     expect<IslandsRequirements<typeof islands>>().type.toBe<never>()
+  })
+
+  it("preserves service requirements when islands can return text or outlets", () => {
+    const plain = Markdown.view(h, document, {
+      islands: Markdown.islandsFor(definitions, {
+        Clock: (h, { zone }) => zone === "" ? View.text("none") : h.span.children(zone),
+        Note: (h) => h.hr
+      })
+    })
+    const tracked = Markdown.view(h, document, {
+      islands: Markdown.islandsFor(definitions, {
+        Clock: () => clockContent,
+        Note: () => trackerChild
+      })
+    })
+
+    expect<View.Requirements<typeof plain>>().type.toBe<never>()
+    expect<View.Requirements<typeof tracked>>().type.toBe<Clock | Tracker>()
   })
 
   it("requires a view for every definition", () => {
@@ -104,6 +123,45 @@ describe("Markdown.islandsFor", () => {
   it("lets inline islands need the services named in explicit type arguments", () => {
     expect(Markdown.view<never, Clock>).type.toBeCallableWith(h, document, {
       inlineIslands: Markdown.islandsFor({ Seen: Schema.Struct({}) }, { Seen: () => clockChild })
+    })
+  })
+})
+
+describe("MarkdownParser types", () => {
+  const Page = Schema.Struct({
+    title: Schema.String,
+    order: Schema.NumberFromString.pipe(Schema.withDecodingDefaultKey(Effect.succeed("0"))),
+    subtitle: Schema.optionalKey(Schema.String)
+  })
+
+  it("infers strict Result and decoded frontmatter types, defaults to Option<never>, and rejects invalid schemas", () => {
+    type Strict<A> = Result.Result<MarkdownParser.Parsed<A>, MarkdownParser.ParseError>
+    const maybePage = Page as typeof Page | undefined
+    const options: MarkdownParser.Options = { frontmatter: Page }
+    const lenient: MarkdownParser.LenientParsed = MarkdownParser.parseMarkdownLenient("", { frontmatter: Page })
+
+    expect(MarkdownParser.parseMarkdown("", options))
+      .type.toBe<Result.Result<Markdown.Document, MarkdownParser.ParseError>>()
+    expect(MarkdownParser.parseMarkdownWithFrontmatter("", { frontmatter: Page }))
+      .type.toBe<Strict<Schema.Schema.Type<typeof Page>>>()
+    expect(MarkdownParser.parseMarkdownLenient("", { frontmatter: Page }).frontmatter)
+      .type.toBe<Option.Option<Schema.Schema.Type<typeof Page>>>()
+    expect(MarkdownParser.parseMarkdownWithFrontmatter("", { frontmatter: maybePage }))
+      .type.toBe<Strict<Schema.Schema.Type<typeof Page>>>()
+    expect(MarkdownParser.parseMarkdownWithFrontmatter("")).type.toBe<Strict<never>>()
+    expect(MarkdownParser.parseMarkdownLenient("", {}).frontmatter).type.toBe<Option.Option<never>>()
+    expect(MarkdownParser.parseMarkdownWithFrontmatter("", options)).type.toBeAssignableTo<Strict<unknown>>()
+    expect(lenient.frontmatter).type.toBe<Option.Option<unknown>>()
+
+    expect(MarkdownParser.parseMarkdownWithFrontmatter).type.not.toBeCallableWith("", {
+      frontmatter: Schema.Record(Schema.String, Schema.String)
+    })
+    expect(MarkdownParser.parseMarkdownWithFrontmatter).type.not.toBeCallableWith("", {
+      frontmatter: Schema.Struct({
+        title: Schema.String.pipe(
+          Schema.withDecodingDefaultKey(Clock.use((clock) => Effect.map(clock.now, String)))
+        )
+      })
     })
   })
 })

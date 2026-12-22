@@ -14,6 +14,20 @@ import * as Socket from "effect/socket/Socket"
  */
 export * from "@effect/platform-node-shared/NodeWS"
 
+// Copies a rejected upgrade's status onto the handshake error. Unhandled,
+// "unexpected-response" still emits `false`, so `ws` aborts the handshake.
+class StatusWebSocket extends WebSocket {
+  #status: number | undefined
+  override emit(event: string | symbol, ...args: Array<any>): boolean {
+    if (event === "unexpected-response") {
+      this.#status = args[1].statusCode
+    } else if (event === "error" && this.#status !== undefined) {
+      args[0].status = this.#status
+    }
+    return super.emit(event, ...args)
+  }
+}
+
 /**
  * Provides a `Socket.WebSocketConstructor` backed by the `ws` package.
  *
@@ -21,7 +35,25 @@ export * from "@effect/platform-node-shared/NodeWS"
  *
  * Supports handshake headers alongside subprotocols, and pauses reads once
  * buffered frames reach the `Socket.fromWebSocket` `highWaterMark` (64 KiB by
- * default).
+ * default). A rejected upgrade fails with a `SocketOpenError` carrying the
+ * HTTP `status`.
+ *
+ * **Gotchas**
+ *
+ * `NodeSocket.layerWebSocket` already provides Node's global `WebSocket`, so
+ * providing this layer to it has no effect. Use `Socket.layerWebSocket`.
+ *
+ * **Example** (Connecting with the `ws` package)
+ *
+ * ```ts
+ * import { NodeWS } from "@effect/platform-node"
+ * import { Layer } from "effect"
+ * import { Socket } from "effect/socket"
+ *
+ * const SocketLive = Socket.layerWebSocket("ws://localhost:3000").pipe(
+ *   Layer.provide(NodeWS.layerWebSocketConstructor)
+ * )
+ * ```
  *
  * @stability unstable
  * @category layers
@@ -31,7 +63,7 @@ export const layerWebSocketConstructor: Layer.Layer<
   Socket.WebSocketConstructor
 > = Layer.succeed(Socket.WebSocketConstructor)((url, options) => {
   if (options === undefined || typeof options === "string" || Array.isArray(options)) {
-    return new WebSocket(url, options)
+    return new StatusWebSocket(url, options)
   }
-  return new WebSocket(url, options.protocols, { headers: options.headers })
+  return new StatusWebSocket(url, options.protocols, { headers: options.headers })
 })

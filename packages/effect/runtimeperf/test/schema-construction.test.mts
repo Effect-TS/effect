@@ -30,6 +30,7 @@ describe("schema construction attribution", () => {
     assert.equal(classify([effect, option, make]), "make-option")
     assert.equal(classify([effect, make]), "make-effect")
     assert.equal(classify([make]), "schema-object")
+    assert.equal(classify([frame("makeStruct", "src/internal/schema/make.ts")]), "schema-object")
   })
   it("excludes profiler setup and includes GC only between construction samples", () => {
     const node = (id: number, callFrame: Runtime.CallFrame, children: Array<number> = []): Profiler.ProfileNode => ({

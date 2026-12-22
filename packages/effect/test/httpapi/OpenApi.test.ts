@@ -175,6 +175,30 @@ describe("OpenApi", () => {
     ])
   })
 
+  it("documents the properties of every member of a union parameter schema", () => {
+    const Api = HttpApi.make("Api").add(
+      HttpApiGroup.make("test").add(
+        HttpApiEndpoint.get("search", "/search", {
+          query: Schema.Union([
+            Schema.Struct({
+              kind: Schema.Literal("text"),
+              text: Schema.String,
+              limit: Schema.optionalKey(Schema.String)
+            }),
+            Schema.Struct({ kind: Schema.Literal("tag"), tag: Schema.String, text: Schema.optionalKey(Schema.Never) })
+          ])
+        })
+      )
+    )
+
+    assert.deepStrictEqual(OpenApi.fromApi(Api).paths["/search"]?.get?.parameters, [
+      { name: "kind", in: "query", required: true, schema: { type: "string", enum: ["text", "tag"] } },
+      { name: "text", in: "query", required: false, schema: { type: "string" } },
+      { name: "limit", in: "query", required: false, schema: { type: "string" } },
+      { name: "tag", in: "query", required: false, schema: { type: "string" } }
+    ])
+  })
+
   it("does not apply JSON codecs to parameters when codecs are disabled", () => {
     const OpaqueString = Schema.declare((input): input is string => typeof input === "string", {
       toCodecJson: () => Schema.link<string>()(Schema.String, SchemaTransformation.passthrough())

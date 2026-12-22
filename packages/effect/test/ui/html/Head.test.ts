@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { assert } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { Head, UiSchema } from "effect/ui"
 import { BrowserHost, Html, HtmlHead, HtmlHydrate, HtmlServer } from "effect/ui/html"
@@ -172,6 +173,18 @@ describe("BrowserHost head", { concurrent: false }, () => {
       expect(target.documentElement.hasAttribute("data-eui")).toBe(false)
       expect(target.body.hasAttribute("data-eui")).toBe(false)
       expect(warnings).toEqual([])
+    }
+  })
+
+  it("renders, updates and removes the fetch priority of an image preload", async () => {
+    const preload = { rel: "preload", as: "image", href: "/lead.webp" }
+    const rendered = await render([HtmlHead.link({ ...preload, fetchpriority: "high" })])
+    assert.include(rendered.head, "fetchpriority=\"high\"")
+
+    const { apply } = sync()
+    for (const fetchpriority of ["high", "low", undefined] as const) {
+      apply(head(HtmlHead.link({ ...preload, fetchpriority })))
+      assert.strictEqual(document.head.querySelector("link")?.getAttribute("fetchpriority"), fetchpriority ?? null)
     }
   })
 
@@ -446,6 +459,68 @@ describe("BrowserHost head", { concurrent: false }, () => {
       const created = document.head.querySelector("style[data-eui]") as HTMLStyleElement
       expect(created.textContent).toBe(".late{opacity:1}")
       expect(created.nonce).toBe("n0nce")
+    }))))
+
+  it("resolves scoped provider reads in head during SSR and hydrates cleanly", () =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const Locale = Html.component({
+        name: "Locale",
+        props: Schema.Struct({ title: Schema.String }),
+        model: Schema.Null,
+        message: Schema.Never,
+        shares: ({ props }) => ({ title: props.title })
+      }).make({
+        init: () => null,
+        update: ($) => $.model
+      })
+      const Page = Html.component({
+        name: "Page",
+        model: Schema.Null,
+        message: Schema.Never,
+        reads: { locale: Locale }
+      }).make({
+        init: () => null,
+        update: ($) => $.model,
+        head: ({ reads }) => [Head.title(reads.locale.title)],
+        view: (h) => h.p(h.reads.locale.title)
+      })
+      const App = Html.component({
+        name: "App",
+        model: Schema.String,
+        message: Schema.String
+      }).make({
+        init: () => "Home",
+        update: (_, title) => title,
+        view: (h, title) =>
+          Locale(h, {
+            key: "locale",
+            props: { title },
+            view: () => Page(h, { key: "page", props: {} })
+          })
+      })
+
+      const rendered = yield* HtmlServer.renderToHtml(App, {})
+      expect(rendered.head).toBe("<title data-eui>Home</title>")
+      document.head.innerHTML = rendered.head
+
+      const app = yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          const element = document.body.appendChild(document.createElement("div"))
+          element.innerHTML = rendered.html
+          return element
+        }),
+        (element) => Effect.sync(() => element.remove())
+      )
+
+      const root = yield* HtmlHydrate.hydrateEffect(App, {}, app, rendered.state)
+      yield* root.adopted
+      yield* tick
+      expect(document.title).toBe("Home")
+
+      root.send("Accueil")
+      yield* tick
+      expect(document.title).toBe("Accueil")
+      expect(app.textContent).toBe("Accueil")
     }))))
 })
 

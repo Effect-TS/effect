@@ -86,10 +86,12 @@
  * press them. Escape asks the popover to close, wherever focus is. When the
  * popover opens by a press, focus moves to the `initialFocus` element, or
  * else to the first element in the popup that Tab reaches, or else to the
- * popup. Tab leaves the popup for the page, and the popover then asks to
- * close with `focus-out`. As a close starts with focus in the popup, focus
- * goes back to the trigger, and the popup is `inert` through its exit.
- * `Dialog` describes the rest, which is the same here.
+ * popup. In Tab order the popup follows its trigger, wherever the portal is
+ * drawn, except where `Dialog` says it can't. When focus leaves the popup, including for another trigger or out
+ * of the page, the popover asks to close with `focus-out`. As a close starts
+ * with focus in the popup, focus goes back to the trigger, and the popup is
+ * `inert` through its exit. `Dialog` describes the rest, which is the same
+ * here.
  *
  * **Modes**
  *

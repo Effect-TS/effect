@@ -12,6 +12,7 @@ import type * as Subscription from "../Subscription.ts"
 import type * as Kernel from "./kernel.ts"
 import type * as prefetchWalk from "./prefetch.ts"
 import type * as routeRun from "./routeRun.ts"
+import type { Hosted } from "./stateCodec.ts"
 
 /** @internal */
 export const Renderer = Context.Service<RendererShape, RendererShape>(
@@ -170,6 +171,8 @@ export interface RootHooks {
     declared: { readonly declaration: Prefetch }
   ) => () => void
   readonly kernel?: typeof routeRun.make | undefined
+  /** Before a host mounts as a root, decodes what history saved of its providers, or `undefined` when it saved none. */
+  readonly restoreHosted?: ((host: Kernel.Runnable, path: string) => Effect.Effect<Hosted> | undefined) | undefined
 }
 
 /** @internal */

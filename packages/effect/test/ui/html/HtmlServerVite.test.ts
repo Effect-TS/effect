@@ -9,18 +9,37 @@ import type { AddressInfo } from "node:net"
 import * as os from "node:os"
 import * as path from "node:path"
 import { pathToFileURL } from "node:url"
-import { createBuilder, createServer, type InlineConfig, type Plugin } from "vite"
+import { createBuilder, createServer, DevEnvironment, type InlineConfig, type Plugin } from "vite"
 import type { Gates } from "./fixtures/vite/src/entry.lifecycle.ts"
 
 const fixtureRoot = path.join(import.meta.dirname, "fixtures", "vite")
+
+// Vite only externalizes workspace `.ts` exports in dev SSR when each exact
+// specifier is listed; missing an entry falls back to transforming all of `effect`.
+const effectExternals = [
+  "effect",
+  "effect/Context",
+  "effect/Effect",
+  "effect/http",
+  "effect/http/HttpMiddleware",
+  "effect/http/HttpRouter",
+  "effect/reactivity",
+  "effect/ui",
+  "effect/ui/html",
+  "effect/ui/html/HtmlServer",
+  "effect/ui/html/HtmlServerHttp"
+]
 
 const config = (overrides: InlineConfig = {}): InlineConfig => ({
   root: fixtureRoot,
   configFile: false,
   logLevel: "silent",
   resolve: { tsconfigPaths: true },
+  optimizeDeps: { noDiscovery: true },
+  ssr: { external: effectExternals },
   plugins: [plugin({ entry: "/src/entry.server.ts" })],
-  ...overrides
+  ...overrides,
+  server: { preTransformRequests: false, ...overrides.server }
 })
 
 const deferred = () => {
@@ -66,6 +85,44 @@ describe("HtmlServerVite.plugin", () => {
         const restarted = await get("/")
         expect(restarted.status).toBe(200)
         expect(await restarted.text()).toContain("<h1>Home</h1>")
+      } finally {
+        await server.close()
+      }
+    },
+    60_000
+  )
+
+  it(
+    "leaves dev page requests to a plugin that runs ssr and still transforms the document",
+    async () => {
+      // Stands in for `@cloudflare/vite-plugin`: a non-runnable `ssr` and a middleware that answers pages.
+      const worker: Plugin = {
+        name: "worker",
+        config: () => ({
+          environments: {
+            ssr: {
+              dev: { createEnvironment: (name, config) => new DevEnvironment(name, config, { hot: false }) }
+            }
+          }
+        }),
+        configureServer: (server) => () => {
+          server.middlewares.use((_, response, next) => {
+            server.environments.ssr.transformRequest("virtual:effect/ui/document").then(
+              (document) => response.end(document!.code),
+              next
+            )
+          })
+        }
+      }
+      const server = await createServer(config({
+        server: { port: 0, strictPort: false, ws: false },
+        plugins: [plugin({ entry: "/src/entry.server.ts" }), worker]
+      }))
+      await server.listen()
+      try {
+        const home = await fetch(server.resolvedUrls!.local[0]!)
+        expect(home.status).toBe(200)
+        expect(await home.text()).toContain("/@vite/client")
       } finally {
         await server.close()
       }

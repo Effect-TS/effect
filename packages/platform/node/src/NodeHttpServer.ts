@@ -139,11 +139,17 @@ export interface Options extends Net.ListenOptions {
    * `highWaterMark` is not forwarded. It sets how many inbound bytes may wait
    * for a reader pull before the connection is paused (64 KiB by default).
    *
+   * `closeTimeout` is how many milliseconds a peer gets to answer a close
+   * frame before its connection is destroyed. It defaults to 500 instead of
+   * `ws`'s 30000, so a half-open connection does not hold its socket or delay
+   * shutdown.
+   *
    * @stability unstable
    */
   readonly websocket?:
     | Omit<NodeWS.ServerOptions, "noServer" | "server" | "host" | "port" | "path"> & {
       readonly highWaterMark?: number | undefined
+      readonly closeTimeout?: number | undefined
     }
     | undefined
 }
@@ -260,8 +266,9 @@ export const make = Effect.fnUntraced(function*(
   const boundAddress = yield* effectAddress
 
   const { highWaterMark, ...wsOptions } = options.websocket ?? {}
+  const serverOptions = { ...wsOptions, closeTimeout: wsOptions.closeTimeout ?? closeGracePeriod, noServer: true }
   const wss = yield* Effect.acquireRelease(
-    Effect.sync(() => new NodeWS.WebSocketServer({ ...wsOptions, noServer: true })),
+    Effect.sync(() => new NodeWS.WebSocketServer(serverOptions)),
     (wss) =>
       Effect.callback<void>((resume) => {
         wss.close(() => resume(Effect.void))
@@ -1161,7 +1168,8 @@ const withoutConnectionHeaders = (
 // Unread request body discarded after the response to keep the connection alive. Past this it closes.
 const maxDrainBytes = 256 * 1024
 
-// Time the client gets to read the response after the FIN, before a destroy can reset the connection.
+// Time the client gets to read the response after the FIN, or to answer a WebSocket close frame,
+// before a destroy can reset the connection.
 const closeGracePeriod = 500
 
 // Decided when the headers are written, while `Connection: close` can still be sent. A streaming

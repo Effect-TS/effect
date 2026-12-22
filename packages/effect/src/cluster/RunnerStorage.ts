@@ -61,11 +61,20 @@ export class RunnerStorage extends Context.Service<RunnerStorage, {
   ) => Effect.Effect<Array<ShardId.ShardId>, PersistenceError>
 
   /**
-   * Refresh the locks owned by the given runner.
+   * Refresh the locks owned by the given runner and write its heartbeat,
+   * returning the shards still locked. `Sharding` treats a successful empty
+   * refresh as proof that lock storage has recovered, so once a lock operation
+   * or a refresh has failed, an empty refresh must not be cheaper than a
+   * non-empty one.
+   *
+   * With `heartbeat: false` only the locks are refreshed. `Sharding` passes
+   * it when checking a shard before storing a persisted reply, so wrappers
+   * must forward `options`.
    */
   readonly refresh: (
     address: RunnerAddress,
-    shardIds: Iterable<ShardId.ShardId>
+    shardIds: Iterable<ShardId.ShardId>,
+    options?: { readonly heartbeat?: boolean | undefined }
   ) => Effect.Effect<Array<ShardId.ShardId>, PersistenceError>
 
   /**
@@ -122,11 +131,12 @@ export interface Encoded {
 
   /**
    * Refresh the lock on the given shards, returning the shards that were
-   * successfully locked.
+   * successfully locked. `options` follows `RunnerStorage.refresh`.
    */
   readonly refresh: (
     address: string,
-    shardIds: Array<string>
+    shardIds: Array<string>,
+    options?: { readonly heartbeat?: boolean | undefined }
   ) => Effect.Effect<ReadonlyArray<string>, PersistenceError>
 
   /**
@@ -182,8 +192,8 @@ export const makeEncoded = (encoded: Encoded) =>
         Effect.map((shards) => shards.map(ShardId.fromString))
       )
     },
-    refresh: (address, shardIds) =>
-      encoded.refresh(encodeRunnerAddress(address), Array.from(shardIds, (id) => id.toString())).pipe(
+    refresh: (address, shardIds, options) =>
+      encoded.refresh(encodeRunnerAddress(address), Array.from(shardIds, (id) => id.toString()), options).pipe(
         Effect.map((shards) => shards.map(ShardId.fromString))
       ),
     release(address, shardId) {

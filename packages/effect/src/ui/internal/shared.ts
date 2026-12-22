@@ -6,6 +6,8 @@
  */
 import * as Schema from "../../Schema.ts"
 import type * as Component from "../Component.ts"
+import type * as View from "../View.ts"
+import * as commandKey from "./commandKey.ts"
 
 /** @internal */
 export interface Read {
@@ -102,6 +104,8 @@ export const values = (
 /** @internal */
 export const noReports: ReadonlyArray<never> = []
 
+const notRunning: View.Running = () => false
+
 const reportSchemas = new WeakMap<object, Schema.Codec<any, any>>()
 
 /** @internal */
@@ -122,12 +126,18 @@ export const providerValue = (
   model: unknown,
   props: unknown,
   lookup: Component.SharedLookup | undefined,
+  running: View.Running | undefined,
   collected: ReadonlyArray<unknown> = noReports
 ): unknown =>
   definition.shares!({
     model,
     props,
     reads: values(definition.name, readsOf(definition), lookup),
+    isRunning: (command, ...group) =>
+      (running ?? notRunning)(
+        commandKey.nameOf(command),
+        commandKey.groupKeyOf(command, group[0])
+      ),
     collected
   })
 

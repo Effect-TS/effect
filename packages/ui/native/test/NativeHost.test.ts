@@ -1,9 +1,12 @@
 import * as Native from "@effect/ui-native/Native"
 import * as NativeHost from "@effect/ui-native/NativeHost"
+import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
+import * as Stream from "effect/Stream"
 import * as Renderer from "effect/ui/Renderer"
+import * as Subscription from "effect/ui/Subscription"
 import * as UiSchema from "effect/ui/UiSchema"
-import { assert, describe, it } from "vitest"
+import { assert, describe, it, vi } from "vitest"
 import * as FakeFabric from "./utils/FakeFabric.ts"
 
 const Message = UiSchema.TaggedEnum({
@@ -75,6 +78,63 @@ const setup = async () => {
 const touch = FakeFabric.touch
 
 describe("NativeHost", () => {
+  it("displays a one-shot promise update on idle Android", { concurrent: false }, async () => {
+    let finish!: () => void
+    const digest = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    const Status = UiSchema.TaggedEnum({ Done: {} })
+    const App = Native.component({
+      name: "App",
+      model: Schema.Struct({ done: Schema.Boolean }),
+      message: Status
+    }).make({
+      init: () => ({ done: false }),
+      update: { Done: ($) => $.evolve({ done: true }) },
+      subscriptions: () => [
+        Subscription.make("digest", Stream.fromEffect(Effect.as(Effect.promise(() => digest), Status.Done())))
+      ],
+      view: (h, model) => h.text.children(model.done ? "done" : "waiting")
+    })
+    const { close, printed } = await FakeFabric.mount((root) => Renderer.mount(App, {}, root))
+    let displayed = printed()
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    try {
+      // Expo drains promise microtasks outside React Native's RuntimeScheduler.
+      finish()
+      await new Promise<void>((resolve) => setImmediate(resolve))
+
+      // Fabric mounts pending commits only at the end of a native task.
+      if (vi.getTimerCount() > 0) {
+        await vi.runOnlyPendingTimersAsync()
+        displayed = printed()
+      }
+      assert.strictEqual(printed(), "<RCTText>done</>")
+      assert.strictEqual(displayed, "<RCTText>done</>")
+    } finally {
+      vi.useRealTimers()
+      await close()
+    }
+  })
+
+  it("requests one native task for pending Android commits and none for unchanged trees", { concurrent: false }, () => {
+    const { host, root } = NativeHost.make({ ui: FakeFabric.make().ui, rootTag: 1, device: FakeFabric.device() })
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    try {
+      const view = host.createElement("view", {})
+      host.insertBefore(root, view, undefined)
+      host.commit!()
+      host.remove(view)
+      host.commit!()
+      assert.strictEqual(vi.getTimerCount(), 1)
+      vi.runOnlyPendingTimers()
+      host.commit!()
+      assert.strictEqual(vi.getTimerCount(), 0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("presses the nearest view with a press handler, unless cancelled or outside it", async () => {
     const { fabric, find, printed, settle } = await setup()
     const label = find(FakeFabric.byText("Count 0"))

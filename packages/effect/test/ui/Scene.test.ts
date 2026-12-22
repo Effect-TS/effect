@@ -870,7 +870,7 @@ describe("Scene", () => {
         message: Schema.Never
       }).make({ init: () => initialGrid, update: ($) => $.model, view })
 
-    it.effect("passes on stable reuse with defaulted shared reads and throws when h.lazy is never called", () =>
+    it.effect("passes on stable reuse with defaulted reads and shared first args, and throws without h.lazy", () =>
       Effect.gen(function*() {
         const ThemeDef = Component.define({
           name: "Theme",
@@ -935,6 +935,21 @@ describe("Scene", () => {
           .expect(Locator.tag("span")).toHaveText("none")
           .expect(Locator.tag("li")).toHaveCount(3)
 
+        Scene.start(
+          grid((h, model) =>
+            h.div(
+              model.rows.map((row) =>
+                h.div(
+                  h.lazy(nameCell, row),
+                  h.lazy(hoursCell, row, model.shifts, model.weekStart),
+                  h.lazy(hoursCell, row, model.shifts, "alt")
+                )
+              )
+            )
+          ),
+          {}
+        ).expectLazyReused()
+
         assert.throws(
           () => Scene.start(grid((h) => h.p("plain")), {}).expectLazyReused(),
           /Scene\.expectLazyReused:.*h\.lazy/i
@@ -983,6 +998,8 @@ describe("Scene", () => {
       )
       assert.match(arity, /optCell.*argument 1\b/i)
 
+      let tick = 0
+      const cell = (h: Html.H<never>, _key: unknown, a: number, b: number) => h.li(`${a}:${b}`)
       const cases: ReadonlyArray<
         readonly [
           (
@@ -997,13 +1014,30 @@ describe("Scene", () => {
             h.div(
               model.rows.map((row) =>
                 h.div(
-                  h.lazy(nameCell, row),
-                  h.lazy(hoursCell, row, model.shifts, model.weekStart)
+                  h.lazy(hoursCell, row, model.shifts, model.weekStart),
+                  h.lazy(hoursCell, row, [...model.shifts], "alt")
                 )
               )
             ),
-          /hoursCell.*first argument.*(shared|already|used)/i
+          /hoursCell.*argument 1\b/i
         ],
+        [
+          (h) => h.ul(h.lazy(cell, Number.NaN, Number.NaN, tick++)),
+          /cell: argument 2 changed$/i
+        ],
+        // Either earlier call is one argument away, so neither is named, in either order.
+        ...[[0, 1], [1, 0]].map(([a, b]) => {
+          let render = 0
+          return [
+            (h: Html.H<never>) =>
+              h.ul(
+                render++ % 2 === 1
+                  ? [h.lazy(cell, "g", a!, b!), h.lazy(cell, "g", b!, a!)]
+                  : h.lazy(cell, "g", 0, 0)
+              ),
+            /cell: no entry for these arguments$/i
+          ] as const
+        }),
         [
           (h, model) => {
             const rowView = (h: Html.H<never>, row: typeof Row.Type) => h.li(row.id)

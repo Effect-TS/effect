@@ -473,7 +473,7 @@ export const open = (
       if (!active) return undefined
       const next = restore.init(inst, first)
       return restore.restored(inst)
-        ? { model: next.model, commands: [], events: [] }
+        ? { model: next.model, commands: [], events: [], savedProps: next.savedProps }
         : next
     },
     restored: restore.restored,

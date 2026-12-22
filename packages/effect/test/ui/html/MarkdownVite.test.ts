@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Schema } from "effect"
+import { Effect, Schema } from "effect"
 import { Markdown, MarkdownParser } from "effect/ui/html"
 import type * as MarkdownVite from "effect/ui/html/MarkdownVite"
 import { markdown } from "effect/ui/html/MarkdownVite"
@@ -50,6 +50,43 @@ describe("markdown", () => {
       .toContain(
         "export const frontmatter = undefined"
       )
+  })
+
+  it("validates transforming frontmatter schemas and emits JSON-safe raw string fields", () => {
+    const Page = Schema.Struct({
+      title: Schema.String,
+      order: Schema.NumberFromString.check(Schema.isFinite()),
+      id: Schema.BigIntFromString,
+      draft: Schema.BooleanLiterals.pipe(
+        Schema.withDecodingDefaultKey(Effect.succeed("false"))
+      )
+    })
+    const plugin = markdown({ frontmatter: Page })
+    const compiled = plugin.transform(
+      lines("---", "title: Hello", "order: 3", "id: 9007199254740993", "---", "", "# Hello"),
+      "/site/src/content/hello.md"
+    )
+
+    expect(compiled?.code.split("\n")[1]).toBe(
+      "export const frontmatter = {\"title\":\"Hello\",\"order\":\"3\",\"id\":\"9007199254740993\"}"
+    )
+    expect(() =>
+      plugin.transform(
+        lines("---", "title: Hello", "order: bad", "id: 1", "---"),
+        "/site/src/content/bad.md"
+      )
+    ).toThrowError(/Invalid frontmatter \(line 3\)/)
+    const NonEnumerable = Schema.Struct(
+      Object.defineProperty({ title: Schema.String }, "draft", {
+        value: Schema.NumberFromString.check(Schema.isFinite())
+      })
+    )
+    expect(() =>
+      markdown({ frontmatter: NonEnumerable }).transform(
+        lines("---", "title: A", "draft: bad", "---"),
+        "/site/src/content/non-enum.md"
+      )
+    ).toThrowError("Unknown frontmatter field \"draft\" (line 3). Allowed fields: title.")
   })
 
   it("leaves non-markdown modules untouched", () => {

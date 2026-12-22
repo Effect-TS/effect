@@ -941,9 +941,9 @@ describe("RpcSerialization", () => {
       Effect.gen(function*() {
         const serialization = yield* RpcSerialization.RpcSerialization
         assert.deepStrictEqual(serialization.makeUnsafe().decode(uvarint(16 * 1024 * 1024)), [])
-        assert.throws(
+        assertMaxBufferSizeExceeded(
           () => serialization.makeUnsafe().decode(uvarint(16 * 1024 * 1024 + 1)),
-          /frame within maxFrameSize/
+          16 * 1024 * 1024
         )
       }).pipe(Effect.provide(RpcSerialization.layerSchemaBinary())))
 
@@ -951,8 +951,16 @@ describe("RpcSerialization", () => {
       Effect.gen(function*() {
         const serialization = yield* RpcSerialization.RpcSerialization
         assert.deepStrictEqual(serialization.makeUnsafe().decode(uvarint(4)), [])
-        assert.throws(() => serialization.makeUnsafe().decode(uvarint(5)), /frame within maxFrameSize/)
+        assertMaxBufferSizeExceeded(() => serialization.makeUnsafe().decode(uvarint(5)), 4)
       }).pipe(Effect.provide(RpcSerialization.layerSchemaBinary({ maxFrameSize: 4 }))))
+
+    it.effect("rejects an oversized frame header read together with a complete frame", () =>
+      Effect.gen(function*() {
+        const parser = (yield* RpcSerialization.RpcSerialization).makeUnsafe()
+        const ping = parser.encode({ _tag: "Ping" }) as Uint8Array
+        // The peer may send nothing more, so this cannot wait for the next read.
+        assertMaxBufferSizeExceeded(() => parser.decode(new Uint8Array([...ping, ...uvarint(33)])), 32)
+      }).pipe(Effect.provide(RpcSerialization.layerSchemaBinary({ maxFrameSize: 32 }))))
 
     it.effect("layerSchemaBinary allows an unbounded maxFrameSize", () =>
       Effect.gen(function*() {
