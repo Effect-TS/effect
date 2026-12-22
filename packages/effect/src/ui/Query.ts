@@ -4472,8 +4472,6 @@ interface Entry {
    * settles or the entry reverts.
    */
   kept: boolean
-  /** A failed prefetch at the default failureStaleTime. Only the first watcher can consume it. */
-  handoff: boolean
   idleCancel: (() => void) | undefined
   /** Last unsubscribe sets the deadline even when a fetch or patch delays the timer. */
   idleDeadline: number | undefined
@@ -4542,6 +4540,10 @@ const runBody = <A, E, R>(
       }
     )
   })
+
+/** At a `failureStaleTime` of zero, only a failed prefetch has a lifetime. Its first watcher consumes it. */
+const isHandoff = (entry: Entry): boolean =>
+  entry.result?._tag === "Failure" && entry.def.failureStaleTime === 0 && entry.staleMs > 0
 
 const isBareFailure = (result: Settled | undefined): boolean =>
   result !== undefined && result._tag === "Failure" &&
@@ -5755,7 +5757,6 @@ const buildCache = (
       restarts: 0,
       heldRestart: false,
       kept: false,
-      handoff: false,
       idleCancel: undefined,
       idleDeadline: undefined,
       wasWatched: false,
@@ -5886,15 +5887,12 @@ const buildCache = (
 
   // -- state ------------------------------------------------------------------
   const evaluateStaleTime = (entry: Entry, result: Settled): number => {
-    const { name, staleTime, failureStaleTime } = entry.def
+    const { name } = entry.def
     const field = result._tag === "Success" ? "staleTime" : "failureStaleTime"
+    const lifetime: number | ((result: any, args: any) => Duration.Input) = entry.def[field]
+    if (typeof lifetime === "number") return lifetime
     try {
-      if (result._tag === "Success") {
-        if (typeof staleTime === "number") return staleTime
-        return nonNegative(name, field, staleTime(result, entry.args))
-      }
-      if (typeof failureStaleTime === "number") return failureStaleTime
-      return nonNegative(name, field, failureStaleTime(result, entry.args))
+      return nonNegative(name, field, lifetime(result, entry.args))
     } catch (error) {
       const logKey = logKeyOf(entry)
       report(
@@ -5909,10 +5907,15 @@ const buildCache = (
       return 0
     }
   }
-  const setResult = (entry: Entry, result: Settled, settledAt: number, staleMs?: number): void => {
+  const setResult = (
+    entry: Entry,
+    result: Settled,
+    settledAt: number,
+    staleMs = evaluateStaleTime(entry, result)
+  ): void => {
     entry.result = result
     entry.settledAt = settledAt
-    entry.staleMs = staleMs ?? evaluateStaleTime(entry, result)
+    entry.staleMs = staleMs
     entry.interval = undefined
   }
   const isStale = (entry: Entry): boolean =>
@@ -6388,29 +6391,33 @@ const buildCache = (
     entry.restarts = 0
     entry.heldRestart = false
     entry.hydrated = false
-    entry.handoff = false
     confirmHeld(entry)
     scheduleInterval(entry)
   }
   /** Stores a fetch's Fails over the entry's last Success, and returns whether it did. */
   const storeFailure = (entry: Entry, cause: Cause.Cause<any>, fetch: FetchRec): boolean => {
     const previous = entry.result
-    const previousSuccess = previous === undefined
-      ? Option.none<AsyncResult.Success<any, any>>()
-      : previous._tag === "Success"
-      ? Option.some(previous)
-      : previous.previousSuccess
-    const unwatched = entry.watchers.size === 0 && !settleOnce && Option.isNone(previousSuccess)
+    const result = AsyncResult.failure(cause, {
+      previousSuccess: previous === undefined
+        ? Option.none<AsyncResult.Success<any, any>>()
+        : previous._tag === "Success"
+        ? Option.some(previous)
+        : previous.previousSuccess
+    })
     const { staleTime, failureStaleTime } = entry.def
-    if (unwatched && failureStaleTime === 0) {
-      // A failed prefetch can still hand its Failure to one watcher.
-      if (fetch.trigger !== "prefetch" || (fetch.invalidation !== undefined && entry.def.clearOnInvalidate)) return false
-      store(entry, AsyncResult.failure(cause), typeof staleTime === "number" ? staleTime : 0)
-      entry.handoff = true
-      return true
+    const unwatched = entry.watchers.size === 0 && !settleOnce && isBareFailure(result)
+    const handoff = unwatched && failureStaleTime === 0
+    // A clearing invalidation can restart a prefetch with its original trigger. The next watcher must retry.
+    if (
+      handoff && (fetch.trigger !== "prefetch" || (fetch.invalidation !== undefined && entry.def.clearOnInvalidate))
+    ) {
+      return false
     }
-    const result = AsyncResult.failure(cause, { previousSuccess })
-    const staleMs = settleOnce ? 0 : evaluateStaleTime(entry, result)
+    const staleMs = handoff
+      ? typeof staleTime === "number" ? staleTime : 0
+      : settleOnce
+      ? 0
+      : evaluateStaleTime(entry, result)
     if (unwatched && fetch.trigger !== "prefetch" && staleMs === 0) {
       // A function can stop caching a previously retained Failure.
       entry.result = undefined
@@ -6679,11 +6686,9 @@ const buildCache = (
     // Discard an expired bare Failure before the first watcher can read it.
     const staleFailure = shouldDropFailure(entry)
     if (first && staleFailure) entry.result = undefined
-    const windowed = inWindow(entry) || (entry.handoff && !staleFailure)
-    if (entry.handoff) {
-      entry.handoff = false
-      entry.staleMs = 0
-    }
+    const handoff = isHandoff(entry)
+    const windowed = inWindow(entry) || (handoff && !isStale(entry))
+    if (handoff) entry.staleMs = 0
     if (holds > 0) {
       // Decided at release. The window is read now, as the decision would have been.
       held.add(entry)
@@ -6956,7 +6961,7 @@ const buildCache = (
         return settledEffect(result)
       }
       if (entry.live?.reconnecting) return getStored(entry, build)
-      if (result !== undefined && !entry.handoff && !isStale(entry)) {
+      if (result !== undefined && !isHandoff(entry) && !isStale(entry)) {
         resetIdle(entry)
         return settledEffect(result)
       }
@@ -7075,7 +7080,6 @@ const buildCache = (
         // The next walk still loads as many pages as the list held.
         if (entry.def.list) entry.target = Math.max(entry.target ?? 0, entry.def.list.ops.heldPages(entry).length)
         entry.result = undefined
-        entry.handoff = false
       }
     }
     if (entry.result === undefined && entry.fetch === undefined && owner === undefined) return
