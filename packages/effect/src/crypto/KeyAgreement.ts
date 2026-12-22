@@ -243,8 +243,8 @@ const invalidPeer = (description: string, cause?: unknown) =>
  * **Example** (Agreeing on a secret with X25519)
  *
  * ```ts import.meta.vitest
- * import { Effect, Layer } from "effect"
- * import { KeyAgreement, SecureRandom } from "effect/crypto"
+ * import { Effect } from "effect"
+ * import { KeyAgreement } from "effect/crypto"
  *
  * const program = Effect.gen(function*() {
  *   const keyAgreement = yield* KeyAgreement.KeyAgreement
@@ -255,8 +255,7 @@ const invalidPeer = (description: string, cause?: unknown) =>
  *   return aliceSecret.every((byte, i) => byte === bobSecret[i])
  * })
  *
- * const layer = KeyAgreement.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto))
- * await Effect.runPromise(program.pipe(Effect.provide(layer))) // => true
+ * await Effect.runPromise(program.pipe(Effect.provide(KeyAgreement.layerWebCrypto))) // => true
  * ```
  *
  * @stability unstable
@@ -303,7 +302,7 @@ export class KeyAgreement extends Context.Service<KeyAgreement, {
  * @category layers
  * @since 4.0.0
  */
-export const layerWebCrypto: Layer.Layer<KeyAgreement, never, SecureRandom.SecureRandom> = Layer.effect(
+export const layerWebCrypto: Layer.Layer<KeyAgreement> = Layer.effect(
   KeyAgreement,
   Effect.gen(function*() {
     const random = yield* SecureRandom.SecureRandom

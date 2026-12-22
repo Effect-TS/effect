@@ -2,9 +2,10 @@
  * Cryptographically secure randomness: random bytes, hexadecimal strings,
  * uniform integers, shuffles, UUIDv4, UUIDv7, and ULIDs.
  *
- * The {@link SecureRandom} service is built from one `randomBytes` primitive
- * with {@link make}. {@link layerWebCrypto} draws from `getRandomValues` on
- * the `WebCrypto` reference. The `*Unsafe` functions draw synchronously from
+ * The {@link SecureRandom} reference works without a layer: its default draws
+ * from `getRandomValues` on the `WebCrypto` reference. Replace it with a
+ * service built from one `randomBytes` primitive with {@link make}, for example
+ * to seed a test. The `*Unsafe` functions draw synchronously from
  * `globalThis.crypto` for code that cannot use a service, such as constructors
  * and model defaults.
  *
@@ -19,9 +20,12 @@
  * @stability unstable
  * @since 4.0.0
  */
+import { Clock } from "../Clock.ts"
 import * as Context from "../Context.ts"
 import * as Effect from "../Effect.ts"
 import * as Hex from "../encoding/Hex.ts"
+import type { Fiber } from "../Fiber.ts"
+import { withFiberSucceed } from "../internal/core.ts"
 import * as Ulid from "../internal/ulid.ts"
 import * as Uuid from "../internal/uuid.ts"
 import * as Layer from "../Layer.ts"
@@ -53,9 +57,11 @@ export interface UuidGenerator {
  * @category services
  * @since 4.0.0
  */
-export class SecureRandom extends Context.Service<SecureRandom, {
+export interface SecureRandom {
   /**
    * Generates `size` cryptographically secure random bytes.
+   *
+   * **Gotchas**
    *
    * A negative or non-integer size dies with a `RangeError`.
    */
@@ -91,6 +97,8 @@ export class SecureRandom extends Context.Service<SecureRandom, {
    * Generates a UUIDv7 from the `Clock` timestamp, as a lowercase hyphenated
    * string or, with `format: "bytes"`, the 16 UUID bytes.
    *
+   * **Details**
+   *
    * Every UUIDv7 from this service sorts after the previous one, as a string
    * and as bytes. Within a millisecond, a 42-bit counter seeded from random
    * bytes orders them. If the `Clock` moves back, the last timestamp is kept,
@@ -99,6 +107,8 @@ export class SecureRandom extends Context.Service<SecureRandom, {
    * maximum timestamp, 2^48 − 1 ms (in the year 10889), which overflow cannot
    * advance. There is no ordering between separate services, processes or
    * workers.
+   *
+   * **Gotchas**
    *
    * Consecutive UUIDv7s reveal their generation order, so never use them as
    * secrets. Uniqueness between generators is probabilistic: each UUID has 32
@@ -111,17 +121,80 @@ export class SecureRandom extends Context.Service<SecureRandom, {
    * Generates a ULID from the `Clock` timestamp: 26 uppercase Crockford
    * base32 characters.
    *
+   * **Details**
+   *
    * Every ULID from this service sorts after the previous one, using the ULID
    * spec's monotonic mode: within a millisecond, the 80-bit random part is
    * incremented. If the `Clock` moves back, the last timestamp is kept, and if
    * the random part overflows, the timestamp advances by 1 ms. The ordering
    * ends at the maximum timestamp, 2^48 − 1 ms (in the year 10889), which
    * overflow cannot advance. There is no ordering between separate services,
-   * processes or workers. Consecutive ULIDs reveal their generation order, so
-   * never use them as secrets.
+   * processes or workers.
+   *
+   * **Gotchas**
+   *
+   * Consecutive ULIDs reveal their generation order, so never use them as
+   * secrets.
    */
   readonly ulid: Effect.Effect<string>
-}>()("effect/crypto/SecureRandom") {}
+}
+
+/**
+ * Reference to the `SecureRandom` service, defaulting to `getRandomValues` on
+ * the `WebCrypto` reference.
+ *
+ * **When to use**
+ *
+ * Use to generate secrets, tokens, and identifiers without providing a layer,
+ * or to replace the randomness of a program, such as with a seeded service in
+ * tests.
+ *
+ * **Details**
+ *
+ * The default reads the `WebCrypto` reference on every call, so it follows a
+ * `Crypto` object provided to the calling effect. Without `getRandomValues`,
+ * calls die: there is no insecure fallback.
+ *
+ * **Gotchas**
+ *
+ * - The default service is shared by the whole process, and so is the ordering
+ *   of its UUIDv7s and ULIDs. Their timestamps never go back, so under
+ *   `TestClock` they can be ahead of the `Clock`. Provide a new service from
+ *   {@link make} in tests that check timestamps.
+ * - A `WebCrypto` provided only to another layer, such as `Mac.layerWebCrypto`,
+ *   does not reach the default when that layer generates keys. Provide it to the
+ *   whole program, or also provide {@link layerWebCrypto} to that layer.
+ *
+ * **Example** (Replacing the default in a test)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect } from "effect"
+ * import { SecureRandom } from "effect/crypto"
+ *
+ * const program = Effect.gen(function*() {
+ *   const random = yield* SecureRandom.SecureRandom
+ *   return yield* random.uuidV4()
+ * })
+ *
+ * const uuid = await Effect.runPromise(program)
+ * uuid.length // => 36
+ *
+ * const fixed = SecureRandom.make((size) => new Uint8Array(size).fill(7))
+ * await Effect.runPromise(
+ *   program.pipe(Effect.provideService(SecureRandom.SecureRandom, fixed))
+ * ) // => "07070707-0707-4707-8707-070707070707"
+ * ```
+ *
+ * @see {@link make} for building a replacement
+ * @see {@link layerWebCrypto} for binding the service to one `Crypto` object
+ * @stability unstable
+ * @category references
+ * @since 4.0.0
+ */
+export const SecureRandom: Context.Reference<SecureRandom> = Context.Reference<SecureRandom>(
+  "effect/crypto/SecureRandom",
+  { defaultValue: () => makeWith((size, fiber) => fillRandom(fiber.getRef(WebCrypto), size)) }
+)
 
 const checkSize = (size: number): void => {
   if (!Number.isSafeInteger(size) || size < 0) {
@@ -220,20 +293,26 @@ const makeUuid = (
  * @category constructors
  * @since 4.0.0
  */
-export const make = (randomBytes: (size: number) => Uint8Array): SecureRandom["Service"] => {
-  const randomBytesChecked = (size: number): Uint8Array => {
-    checkSize(size)
-    return randomBytes(size)
-  }
-  const draw = () => randomBytes(7)
+export const make = (randomBytes: (size: number) => Uint8Array): SecureRandom =>
+  // Hides the fiber, which `node:crypto`'s `randomBytes` would take as a callback.
+  makeWith((size) => randomBytes(size))
+
+// The source receives the calling fiber, so the default service, which is
+// created once and cached, can still read the current `WebCrypto` reference.
+const makeWith = (source: (size: number, fiber: Fiber<unknown, unknown>) => Uint8Array): SecureRandom => {
   const uuidV7 = Uuid.makeV7Monotonic()
   const ulid = Ulid.makeMonotonic()
-  const ulidRandomBytes = () => randomBytes(10)
   return {
-    randomBytes: (size) => Effect.sync(() => randomBytesChecked(size)),
-    intBetween: (min, max, options) => Effect.sync(() => intBetweenUnsafe(min, max, options?.halfOpen ?? false, draw)),
+    randomBytes: (size) =>
+      withFiberSucceed((fiber) => {
+        checkSize(size)
+        return source(size, fiber)
+      }),
+    intBetween: (min, max, options) =>
+      withFiberSucceed((fiber) => intBetweenUnsafe(min, max, options?.halfOpen ?? false, () => source(7, fiber))),
     shuffle: <A>(elements: Iterable<A>) =>
-      Effect.sync(() => {
+      withFiberSucceed((fiber) => {
+        const draw = () => source(7, fiber)
         const buffer = Array.from(elements)
         for (let i = buffer.length - 1; i >= 1; i--) {
           const index = intBetweenUnsafe(0, i, false, draw)
@@ -245,15 +324,18 @@ export const make = (randomBytes: (size: number) => Uint8Array): SecureRandom["S
       }),
     uuidV4:
       ((options?: { readonly format?: "string" | "bytes" | undefined }) =>
-        Effect.sync(() => makeUuid(Uuid.v4Bytes, randomBytes, options?.format))) as UuidGenerator,
-    uuidV7:
-      ((options?: { readonly format?: "string" | "bytes" | undefined }) =>
-        Effect.clockWith((clock) =>
-          Effect.sync(() =>
-            makeUuid((bytes) => uuidV7(clock.currentTimeMillisUnsafe(), bytes), randomBytes, options?.format)
-          )
+        withFiberSucceed((fiber) =>
+          makeUuid(Uuid.v4Bytes, (size) => source(size, fiber), options?.format)
         )) as UuidGenerator,
-    ulid: Effect.clockWith((clock) => Effect.sync(() => ulid(clock.currentTimeMillisUnsafe(), ulidRandomBytes)))
+    uuidV7: ((options?: { readonly format?: "string" | "bytes" | undefined }) =>
+      withFiberSucceed((fiber) =>
+        makeUuid(
+          (bytes) => uuidV7(fiber.getRef(Clock).currentTimeMillisUnsafe(), bytes),
+          (size) => source(size, fiber),
+          options?.format
+        )
+      )) as UuidGenerator,
+    ulid: withFiberSucceed((fiber) => ulid(fiber.getRef(Clock).currentTimeMillisUnsafe(), () => source(10, fiber)))
   }
 }
 
@@ -270,6 +352,12 @@ const fillRandom = (crypto: Crypto, size: number): Uint8Array => {
  * Layer that provides `SecureRandom` from `getRandomValues` on the `WebCrypto`
  * reference.
  *
+ * **When to use**
+ *
+ * Use to bind the service to the `Crypto` object the layer is built with, or to
+ * give a program its own UUIDv7 and ULID ordering. Otherwise the default of
+ * {@link SecureRandom} needs no layer.
+ *
  * **Details**
  *
  * Requests above the 65,536-byte `getRandomValues` limit are filled in chunks.
@@ -280,7 +368,7 @@ const fillRandom = (crypto: Crypto, size: number): Uint8Array => {
  * @category layers
  * @since 4.0.0
  */
-export const layerWebCrypto: Layer.Layer<SecureRandom> = Layer.effect(
+export const layerWebCrypto: Layer.Layer<never> = Layer.effect(
   SecureRandom,
   WebCrypto.use((crypto) => Effect.succeed(make((size) => fillRandom(crypto, size))))
 )
