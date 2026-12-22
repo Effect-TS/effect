@@ -8,6 +8,7 @@ import * as Context from "../../Context.ts"
 import * as Data from "../../Data.ts"
 import * as Effect from "../../Effect.ts"
 import * as Fiber from "../../Fiber.ts"
+import type * as Layer from "../../Layer.ts"
 import * as Scope from "../../Scope.ts"
 import type * as McpProtocol from "../McpProtocol.ts"
 import * as McpSchema from "../McpSchema.ts"
@@ -567,8 +568,8 @@ export interface StagedRegistrations {
 
 interface StagedWrite {
   readonly apply: () => void
-  // The scope that owns the handler's resources.
-  readonly scope: Scope.Scope | undefined
+  // The scopes that can own the handler's resources, innermost first.
+  readonly scopes: ReadonlyArray<Scope.Scope>
   readonly claim?: {
     readonly add: (claims: Claims) => void
     // Repeats the conflict check, as the registry can change during the build.
@@ -577,17 +578,15 @@ interface StagedWrite {
 }
 
 // A layer can recover from the failure of a part of it, which has then released its resources. A scope that
-// closed successfully, as with `Effect.scoped`, keeps its registrations.
-const isLive = ({ scope }: StagedWrite): boolean =>
-  scope?.state._tag !== "Closed" || scope.state.exit._tag === "Success"
-
-/**
- * @internal
- */
-export const StagedRegistrations = Context.Reference<StagedRegistrations | undefined>(
-  "effect/ai/McpCore/StagedRegistrations",
-  { defaultValue: () => undefined }
-)
+// closed successfully, as with `Effect.scoped`, leaves the decision to the scope around it. An open scope ends
+// the search, as a shared layer outlives the failure of the layer that built it first.
+const isLive = ({ scopes }: StagedWrite): boolean => {
+  for (const { state } of scopes) {
+    if (state._tag !== "Closed") return true
+    if (state.exit._tag === "Failure") return false
+  }
+  return true
+}
 
 /**
  * @internal
@@ -598,23 +597,57 @@ export const makeStagedRegistrations = (): StagedRegistrations => ({
 })
 
 /**
- * Where the current fiber stages its registrations, and the scope that owns
- * them.
+ * Where the current fiber stages its registrations, and the scopes that can
+ * own them, innermost first.
  *
  * @internal
  */
 export interface Stage {
   readonly staged: StagedRegistrations
-  readonly scope: Scope.Scope | undefined
+  readonly scopes: ReadonlyArray<Scope.Scope>
 }
+
+/**
+ * @internal
+ */
+export const CurrentStage = Context.Reference<Stage | undefined>(
+  "effect/ai/McpCore/CurrentStage",
+  { defaultValue: () => undefined }
+)
 
 /**
  * @internal
  */
 export const currentStage = (): Stage | undefined => {
   const fiber = Fiber.getCurrent()
-  const staged = fiber?.getRef(StagedRegistrations)
-  return staged && { staged, scope: Context.getOrUndefined(fiber!.context, Scope.Scope) }
+  const stage = fiber?.getRef(CurrentStage)
+  const scope = stage && Context.getOrUndefined(fiber!.context, Scope.Scope)
+  return scope ? { staged: stage.staged, scopes: [scope, ...stage.scopes] } : stage
+}
+
+/**
+ * Adds the scope of each layer built with the memo map to the current stage.
+ * `Effect.scoped` replaces the `Scope` service, which would otherwise hide the
+ * layer around it.
+ *
+ * @internal
+ */
+export const trackLayerScopes = (memoMap: Layer.MemoMap): Layer.MemoMap => {
+  const self: Layer.MemoMap = {
+    "~effect/Layer/MemoMap": "~effect/Layer/MemoMap",
+    get: (layer, scope) => memoMap.get(layer, scope),
+    getOrElseMemoize: (layer, scope, build) =>
+      memoMap.getOrElseMemoize(layer, scope, (_, layerScope) =>
+        Effect.suspend(() => {
+          const stage = currentStage()
+          return Effect.provideService(
+            build(self, layerScope),
+            CurrentStage,
+            stage && { staged: stage.staged, scopes: [layerScope, ...stage.scopes] }
+          )
+        }))
+  }
+  return self
 }
 
 /**
@@ -625,7 +658,7 @@ export const currentStage = (): Stage | undefined => {
  */
 export const write = (apply: () => void, stage = currentStage(), claim?: StagedWrite["claim"]): void => {
   if (stage?.staged.writes === undefined) apply()
-  else stage.staged.writes.push({ apply, scope: stage.scope, claim })
+  else stage.staged.writes.push({ apply, scopes: stage.scopes, claim })
 }
 
 /**

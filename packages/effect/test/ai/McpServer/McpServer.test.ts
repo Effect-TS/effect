@@ -4773,31 +4773,50 @@ describe("McpServer", () => {
           yield* Layer.build(middleware)
           yield* register("file:///shared.txt", "original")
 
+          // Built first by the layer that fails, but also used by one that does not.
+          const kept = Layer.effectDiscard(register("file:///kept.txt", "kept"))
+          const keptIsShared = yield* Deferred.make<void>()
           const failed = Layer.effectDiscard(Effect.gen(function*() {
             yield* Effect.addFinalizer(() => Effect.sync(() => events.push("released")))
             yield* register("file:///shared.txt", "failed")
+            // Closing a scope of its own successfully does not detach a registration from the layer.
+            yield* Effect.scoped(register("file:///shared.txt", "failed in a nested scope"))
             yield* skill
+            yield* Deferred.await(keptIsShared)
             return yield* Effect.fail("failed")
-          })).pipe(Layer.provideMerge(Layer.fresh(middleware)))
+          })).pipe(Layer.provideMerge([Layer.fresh(middleware), kept]))
           // The fallback registers the same skill, and closes a scope of its own successfully.
           const fallback = Layer.effectDiscard(
             Effect.andThen(skill, Effect.scoped(register("file:///fallback.txt", "fallback")))
           )
           const read = (uri: string, id: number) => ({ jsonrpc: "2.0", id, method: "resources/read", params: { uri } })
-          yield* McpServer.runStdio({ ...options, registrations: Layer.catch(failed, () => fallback) }).pipe(
+          const registrations = Layer.mergeAll(
+            Layer.catch(failed, () => fallback),
+            Layer.effectDiscard(Deferred.succeed(keptIsShared, undefined)).pipe(Layer.provide(kept))
+          )
+          yield* McpServer.runStdio({ ...options, registrations }).pipe(
             Effect.provide(Stdio.layerTest({
               stdin: Stream.make(encode(
                 initialize,
                 { jsonrpc: "2.0", method: "notifications/initialized" },
                 read("file:///shared.txt", 2),
-                read("file:///fallback.txt", 3)
+                read("file:///fallback.txt", 3),
+                read("file:///kept.txt", 4)
               ))
             }))
           )
           assert.strictEqual(events[0], "released")
-          assert.sameMembers(events.slice(1), ["middleware", "original", "middleware", "fallback"])
+          assert.sameMembers(events.slice(1), [
+            "middleware",
+            "original",
+            "middleware",
+            "fallback",
+            "middleware",
+            "kept"
+          ])
           assert.deepStrictEqual(server.resources.map(({ resource }) => resource.uri), [
             "file:///shared.txt",
+            "file:///kept.txt",
             "skill://refunds/SKILL.md",
             "file:///fallback.txt"
           ])
@@ -4831,66 +4850,79 @@ describe("McpServer", () => {
           assert.deepStrictEqual(server.resources.map(({ resource }) => resource.uri), ["skill://refunds/SKILL.md"])
         }).pipe(Effect.provide(McpServer.McpServer.layer)))
 
-      it.effect("should send elicitation completions only to the session of the client", () =>
-        Effect.gen(function*() {
-          const server = yield* McpServer.McpServer
-          const clientIds: Array<number> = []
-          yield* server.addTool({
-            tool: new McpSchema.Tool({ name: "authorize", inputSchema: { type: "object" } }),
-            annotations: Context.empty(),
-            handle: Effect.fnUntraced(function*() {
-              const { clientId } = yield* McpSchema.McpRequestContext
-              clientIds.push(clientId)
-              yield* server.notifyElicitationComplete({ clientId, elicitationId: "during request" })
-              return new McpSchema.CallToolResult({ content: [] })
-            })
-          })
-          const start = Effect.gen(function*() {
-            const stdin = yield* Queue.unbounded<Uint8Array, Cause.Done>()
-            const replies = yield* Queue.unbounded<unknown>()
-            const completed: Array<unknown> = []
-            const fiber = yield* McpServer.runStdio({ ...options, protocols: [McpProtocol.v2025_11_25] }).pipe(
-              Effect.provide(Stdio.layerTest({
-                stdin: Stream.fromQueue(stdin),
-                stdout: () =>
-                  Sink.forEach((chunk) => {
-                    const message = decode(chunk)
-                    if (message.method === undefined) return Queue.offer(replies, message.id)
-                    completed.push(message.params.elicitationId)
-                    return Effect.void
-                  })
-              })),
-              Effect.forkScoped
-            )
-            yield* Queue.offer(
-              stdin,
-              encode({
-                ...initialize,
-                params: {
-                  ...initializePayload,
-                  protocolVersion: "2025-11-25",
-                  capabilities: { elicitation: { url: {} } }
-                }
-              }, { jsonrpc: "2.0", method: "notifications/initialized" })
-            )
-            yield* Queue.take(replies)
-            return { stdin, replies, completed, fiber }
-          })
-          const other = yield* start
-          const target = yield* start
-          yield* Queue.offer(
-            target.stdin,
-            encode({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "authorize", arguments: {} } })
+      const elicitationOptions = { ...options, protocols: [McpProtocol.v2025_11_25] } as const
+      it.effect.each([
+        { transport: "runStdio", serveOther: McpServer.runStdio(elicitationOptions) },
+        {
+          transport: "a custom transport",
+          serveOther: McpServer.run(elicitationOptions).pipe(
+            Effect.provide(RpcServer.layerProtocolStdio()),
+            Effect.provide(RpcSerialization.layerNdJsonRpc())
           )
-          yield* Queue.take(target.replies)
-          yield* server.notifyElicitationComplete({ clientId: clientIds[0], elicitationId: "after request" })
-          for (const session of [other, target]) {
-            yield* Queue.end(session.stdin)
-            yield* Fiber.join(session.fiber)
-          }
-          assert.deepStrictEqual(target.completed, ["during request", "after request"])
-          assert.deepStrictEqual(other.completed, [])
-        }).pipe(Effect.provide(McpServer.McpServer.layer)))
+        }
+      ])(
+        "should send elicitation completions only to the session of the client next to $transport",
+        ({ serveOther }) =>
+          Effect.gen(function*() {
+            const server = yield* McpServer.McpServer
+            const clientIds: Array<number> = []
+            yield* server.addTool({
+              tool: new McpSchema.Tool({ name: "authorize", inputSchema: { type: "object" } }),
+              annotations: Context.empty(),
+              handle: Effect.fnUntraced(function*() {
+                const { clientId } = yield* McpSchema.McpRequestContext
+                clientIds.push(clientId)
+                yield* server.notifyElicitationComplete({ clientId, elicitationId: "during request" })
+                return new McpSchema.CallToolResult({ content: [] })
+              })
+            })
+            const start = Effect.fnUntraced(function*(serve: typeof serveOther) {
+              const stdin = yield* Queue.unbounded<Uint8Array, Cause.Done>()
+              const replies = yield* Queue.unbounded<unknown>()
+              const completed: Array<unknown> = []
+              const fiber = yield* serve.pipe(
+                Effect.provide(Stdio.layerTest({
+                  stdin: Stream.fromQueue(stdin),
+                  stdout: () =>
+                    Sink.forEach((chunk) => {
+                      const message = decode(chunk)
+                      if (message.method === undefined) return Queue.offer(replies, message.id)
+                      completed.push(message.params.elicitationId)
+                      return Effect.void
+                    })
+                })),
+                Effect.forkScoped
+              )
+              yield* Queue.offer(
+                stdin,
+                encode({
+                  ...initialize,
+                  params: {
+                    ...initializePayload,
+                    protocolVersion: "2025-11-25",
+                    capabilities: { elicitation: { url: {} } }
+                  }
+                }, { jsonrpc: "2.0", method: "notifications/initialized" })
+              )
+              yield* Queue.take(replies)
+              return { stdin, replies, completed, fiber }
+            })
+            const other = yield* start(serveOther)
+            const target = yield* start(McpServer.runStdio(elicitationOptions))
+            yield* Queue.offer(
+              target.stdin,
+              encode({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "authorize", arguments: {} } })
+            )
+            yield* Queue.take(target.replies)
+            yield* server.notifyElicitationComplete({ clientId: clientIds[0], elicitationId: "after request" })
+            for (const session of [other, target]) {
+              yield* Queue.end(session.stdin)
+              yield* Fiber.await(session.fiber)
+            }
+            assert.deepStrictEqual(target.completed, ["during request", "after request"])
+            assert.deepStrictEqual(other.completed, [])
+          }).pipe(Effect.provide(McpServer.McpServer.layer))
+      )
     })
 
     it.effect("should deliver stateless request notifications over stdio", () =>

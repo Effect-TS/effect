@@ -1880,9 +1880,8 @@ export const forkStdioSession = <E, R>(session: Effect.Effect<void, E, R>, fiber
  */
 export const makeProtocolWithStdout = Effect.fnUntraced(function*(options?: {
   readonly onStdinEnd?: "drain" | "interrupt" | undefined
-  readonly clientId?: number | undefined
 }) {
-  const clientId = options?.clientId ?? 0
+  const clientId = 0
   const stdio = yield* Stdio
   const serialization = yield* RpcSerialization.RpcSerialization
   const { encodeDefectUnsafe } = defectCodecs(serialization.codecFor)

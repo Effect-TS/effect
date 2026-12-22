@@ -128,9 +128,8 @@ interface ServerState {
     listChangeRevision: number
   }
   readonly globalMiddleware: Array<middleware.Fn<any, any, any>>
-  // Every stdio session has a single client. Giving each its own ID, counting down from 0, lets a
-  // notification sent outside a request reach the right session.
-  nextStdioClientId: number
+  // Whether a server has used the registry, and the last client ID given to a client of a later one.
+  readonly clientIds: { used: boolean; last: number }
   // Registration layers a transport builds for this registry.
   readonly registrations: {
     readonly memoMap: Layer.MemoMap
@@ -1277,7 +1276,7 @@ export class McpServer extends Context.Service<McpServer, {
               message.tag === "notifications/resources/list_changed" ||
               message.tag === "notifications/prompts/list_changed"
             ) {
-              const staged = Context.get(fiber.context, McpCore.StagedRegistrations)
+              const staged = Context.get(fiber.context, McpCore.CurrentStage)?.staged
               if (staged?.writes !== undefined) {
                 // Sent once the registrations are published.
                 const { tag } = message
@@ -1337,7 +1336,7 @@ export class McpServer extends Context.Service<McpServer, {
       notifyElicitationComplete: ({ clientId, elicitationId }) =>
         Effect.withFiber((fiber) => {
           const requestQueue = Context.get(fiber.context, RequestNotificationQueue)
-          // Servers of other transports can reuse the client ID of a request, so its own server delivers to it.
+          // The server of a request-scoped endpoint is not in the set, so it has to be reached through its request.
           const queues = requestQueue !== undefined &&
               Context.getOrUndefined(fiber.context, McpRequestContext)?.clientId === clientId
             ? [requestQueue]
@@ -1590,7 +1589,7 @@ export class McpServer extends Context.Service<McpServer, {
         addSkillFile: (options) => addResource(options, true),
         notificationDelivery,
         globalMiddleware,
-        nextStdioClientId: 0,
+        clientIds: { used: false, last: 0 },
         registrations: { memoMap, scope: yield* Effect.scope, builds: new WeakMap() }
       }
     }
@@ -1926,6 +1925,65 @@ export const run: (options: {
   return yield* runWithRuntime({ ...options, cacheHints }, runtime, "custom")
 })
 
+// Every transport numbers its clients itself, but a client ID must name one client across all servers of a
+// registry, as `notifyElicitationComplete` takes it without a request. The first server keeps the IDs of its
+// transport. Clients of later servers get negative IDs, which are never reused.
+const withRegistryClientIds = Effect.fnUntraced(function*(
+  protocol: RpcServer.Protocol["Service"],
+  ids: ServerState["clientIds"],
+  isRequestScoped: boolean
+) {
+  if (!ids.used && !isRequestScoped) {
+    ids.used = true
+    return protocol
+  }
+  const toRegistry = new Map<number, number>()
+  const toTransport = new Map<number, number>()
+  const disconnects = yield* Queue.make<number>()
+  yield* Queue.take(protocol.disconnects).pipe(
+    Effect.flatMap((transportId) => {
+      const id = toRegistry.get(transportId)
+      if (id === undefined) return Effect.void
+      toRegistry.delete(transportId)
+      toTransport.delete(id)
+      return Queue.offer(disconnects, id)
+    }),
+    Effect.forever,
+    Effect.forkScoped({ startImmediately: true })
+  )
+  return RpcServer.Protocol.of({
+    ...protocol,
+    disconnects,
+    run: (f) =>
+      protocol.run((transportId, message) => {
+        let id = toRegistry.get(transportId)
+        if (id === undefined) {
+          // Transports can still interrupt the requests of a client that has disconnected.
+          if (message._tag === "Interrupt") return Effect.void
+          id = --ids.last
+          toRegistry.set(transportId, id)
+          toTransport.set(id, transportId)
+        }
+        return f(id, message)
+      }),
+    send: (id, response, transferables) => {
+      const transportId = toTransport.get(id)
+      return transportId === undefined ? Effect.void : protocol.send(transportId, response, transferables)
+    },
+    end: (id) => {
+      const transportId = toTransport.get(id)
+      return transportId === undefined ? Effect.void : protocol.end(transportId)
+    },
+    clientIds: Effect.map(protocol.clientIds, (transportIds) => {
+      const connected = new Set<number>()
+      for (const [id, transportId] of toTransport) {
+        if (transportIds.has(transportId)) connected.add(id)
+      }
+      return connected
+    })
+  })
+})
+
 const runWithRuntime = Effect.fnUntraced(function*(
   options: {
     readonly name: string
@@ -1945,8 +2003,12 @@ const runWithRuntime = Effect.fnUntraced(function*(
     readonly handlers: Context.Context<never>
   }
 ) {
-  const protocol = yield* RpcServer.Protocol
   const server = yield* McpServer
+  const protocol = yield* withRegistryClientIds(
+    yield* RpcServer.Protocol,
+    serverState(server).clientIds,
+    requestScoped !== undefined
+  )
   const defaultLogLevel = yield* CurrentLogLevel
   const isHttp = transport === "http"
   const networkTransport = isHttp ? "tcp" : transport === "stdio" ? "pipe" : undefined
@@ -2951,8 +3013,8 @@ export const layerStdio = <
  * it, and is released with the registry. What it registers becomes available,
  * to every session at once, when the whole layer has built. If the build fails
  * or is interrupted, nothing is registered and the next session builds it
- * again. If the layer recovers from the failure of a part of it, as with
- * `Layer.catch`, what that part registered is discarded. The transport
+ * again. If the layer recovers from the failure of a layer it is made of, as
+ * with `Layer.catch`, what that layer registered is discarded. The transport
  * discharges the request-level dependencies it supplies (see
  * `ProvidedServices`); any other `McpRequest` marker stays in the requirements
  * and must be met by MCP middleware.
@@ -2962,6 +3024,11 @@ export const layerStdio = <
  * With the default `"drain"`, a tool handler that never completes keeps the
  * session open after the client closes stdin. Interrupting the effect discards
  * responses that have not been written yet.
+ *
+ * Avoid wrapping a registration in `Effect.scoped` inside `registrations`. If
+ * the code around it then fails and is recovered within a single effect, a
+ * `Layer.fresh` or a nested `Effect.provide`, the registration is kept even
+ * though the resources of its handler may have been released.
  *
  * **Example** (Registering a resource before serving a session)
  *
@@ -3045,8 +3112,12 @@ const buildRegistrations = Effect.fnUntraced(function*(registrations: Layer.Laye
     const staged = McpCore.makeStagedRegistrations()
     const buildScope = Scope.forkUnsafe(scope)
     // A memo map of its own keeps other builds from using layers that a failure releases.
-    return Layer.buildWithMemoMap(registrations, Layer.forkMemoMapUnsafe(memoMap), buildScope).pipe(
-      Effect.provideService(McpCore.StagedRegistrations, staged),
+    return Layer.buildWithMemoMap(
+      registrations,
+      McpCore.trackLayerScopes(Layer.forkMemoMapUnsafe(memoMap)),
+      buildScope
+    ).pipe(
+      Effect.provideService(McpCore.CurrentStage, { staged, scopes: [] }),
       Effect.flatMap((context) => {
         const conflict = McpCore.publish(staged)
         if (conflict !== undefined) return Effect.fail(new Cause.IllegalArgumentError(conflict))
@@ -3069,8 +3140,7 @@ const runStdioWithRuntime = Effect.fnUntraced(function*(
     readonly onStdinEnd?: "drain" | "interrupt" | undefined
   }
 ) {
-  const clientId = serverState(yield* McpServer).nextStdioClientId--
-  const { protocol, stdout } = yield* RpcServer.makeProtocolWithStdout({ ...stdio, clientId }).pipe(
+  const { protocol, stdout } = yield* RpcServer.makeProtocolWithStdout(stdio).pipe(
     Effect.provideService(RpcSerialization.RpcSerialization, mcpStdioSerialization(stdio.protocols))
   )
   // Racing interrupts both sides together, so a stalled stdout cannot hold up handler cleanup.
