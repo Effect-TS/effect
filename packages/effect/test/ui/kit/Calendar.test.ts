@@ -348,6 +348,10 @@ describe("Calendar", () => {
       // Labels use the grid's Gregorian months, in the locale's digits
       const fa = yield* makeScene(baseProps({ locale: "fa-IR" }))
       fa.parts((cal) => assert.include(cal.months[0].title, "۲۰۲۶"))
+      // Japanese dates write the day as "26日"; a zoned date keeps its own day
+      const ja = yield* makeScene(baseProps({ locale: "ja-JP" }))
+      const zoned = DateTime.makeZonedUnsafe("2026-11-27T02:00:00Z", { timeZone: "America/Los_Angeles" })
+      ja.parts((cal) => assert.strictEqual(cal.dayNumber(zoned), "26"))
 
       const h = V.makeHelper<never, {}, Html.Elements>({}, Html)
       const p = Story.parts(Calendar, {
@@ -735,9 +739,10 @@ describe("Calendar", () => {
 
       // 30 Esfand 1403, the last day of a leap year
       const scene = yield* makeScene(persian({ month: utc("2025-03-20"), today: utc("2025-03-20") }))
-      scene.parts(({ months: [month] }) => {
+      scene.parts(({ dayNumber, months: [month] }) => {
         assert.strictEqual(iso(month.month), "2025-02-19")
         assert.strictEqual(month.title, "۱۴۰۳ اسفند")
+        assert.strictEqual(dayNumber(utc("2025-03-20")), "۳۰")
       })
       owns(scene, dayLoc("2025-03-20"), {
         "aria-label": "۱۴۰۳ اسفند ۳۰, پنجشنبه",

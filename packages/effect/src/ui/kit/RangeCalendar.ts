@@ -20,7 +20,7 @@
  *
  * Use each entry of `months` for its own `heading`, `grid`, `cell` and
  * `day`, as in `Calendar`. The parts take the same arguments and add no
- * markup. The parts object also exposes `weekdays` and
+ * markup. The parts object also exposes `weekdays`, `dayNumber` and
  * `anchor`: the first day of a range in progress, or `null`.
  *
  * Inside a `Field`, apply `field.group` to `root`, `field.member` to each
@@ -116,7 +116,7 @@
  *                   ...week.map((date) =>
  *                     month.cell({ element: h.td, date }).children(
  *                       month.day({ element: h.button, date }).children(
- *                         String(DateTime.getPartUtc(date, "day"))
+ *                         rangeCalendar.dayNumber(date)
  *                       )
  *                     )
  *                   )

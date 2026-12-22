@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Add a `calendar` prop to `Calendar` and `RangeCalendar`; `calendar: "persian"` shows and navigates Jalali months.
+Add `calendar: "persian"` to `Calendar` and `RangeCalendar` for Jalali months, and a localized `dayNumber(date)` to their parts and `DatePicker`'s.

@@ -19,8 +19,9 @@
  * | `cell`     | `<td>` inside the grid body |
  * | `day`      | `<button>` inside each `cell` |
  *
- * `root`, `previous`, `next`, `weekday` and `weekdays` (short and long names
- * in display order) are shared. The nonempty `months` array holds each
+ * `root`, `previous`, `next`, `weekday`, `weekdays` (short and long names in
+ * display order) and `dayNumber(date)` (the localized day of the month, to
+ * draw inside `day`) are shared. The nonempty `months` array holds each
  * month's `month` (its normalized first day), `title` (localized month and
  * year), `weeks` (`DateTime.Utc[][]`, whole weeks) and
  * its `heading`, `grid`, `cell` and `day` parts. Use each month's `heading`
@@ -99,24 +100,8 @@
  * language nor the direction: pass a `locale` such as `"fa-IR"`, whose week
  * starts on Saturday, and set the direction as below.
  *
- * Your view draws the day numbers, and `DateTime.getPartUtc(date, "day")` is
- * the Gregorian one. Format them with the same calendar instead.
- *
- * **Example** (Formatting Jalali day numbers)
- *
- * ```ts import.meta.vitest
- * import { DateTime } from "effect"
- *
- * const dayNumber = new Intl.DateTimeFormat("fa-IR", {
- *   calendar: "persian",
- *   day: "numeric",
- *   timeZone: "UTC"
- * })
- *
- * const nowruz = DateTime.makeUnsafe("2026-03-21T00:00:00Z")
- *
- * DateTime.formatIntl(nowruz, dayNumber) // => "۱"
- * ```
+ * Draw the day numbers with `dayNumber`: `DateTime.getPartUtc(date, "day")`
+ * is the Gregorian day.
  *
  * **Usage**
  *
@@ -188,7 +173,7 @@
  *                       ...week.map((date) =>
  *                         month.cell({ element: h.td, date }).children(
  *                           month.day({ element: h.button, date }).children(
- *                             String(DateTime.getPartUtc(date, "day"))
+ *                             calendar.dayNumber(date)
  *                           )
  *                         )
  *                       )
@@ -239,6 +224,7 @@ import {
   dateKey,
   firstDayOfWeek,
   focusDay,
+  formatDayNumber,
   formatMonthTitle,
   fullDateFormatter,
   gridKeyOf,
@@ -293,9 +279,9 @@ export type CalendarWeekday = CalendarWeekdayName
  * - `firstDayOfWeek`: `0` (Sunday) to `6` (Saturday). Defaults to the
  *   locale's first day via `Intl.Locale#getWeekInfo` (including a `-u-fw-`
  *   extension), or Monday (`1`) when unavailable.
- * - `locale`: BCP 47 locale tag or tags for month titles, weekday names and
- *   day labels. Defaults to the runtime's default locale. Its own calendar is
- *   ignored: labels use `calendar`.
+ * - `locale`: BCP 47 locale tag or tags for month titles, weekday names, day
+ *   numbers and day labels. Defaults to the runtime's default locale. Its own
+ *   calendar is ignored: labels use `calendar`.
  * - `disabled`: disables every button and suppresses all interaction.
  * - `readOnly`: allows focus, keyboard navigation and month requests while
  *   suppressing `Picked`.
@@ -456,8 +442,8 @@ const navigate = ($: CalendarUpdate, move: CalendarGridKey) => {
  *
  * **Details**
  *
- * The parts object also exposes `weekdays`, and each entry of `months` its
- * `month`, `title` and `weeks`.
+ * The parts object also exposes `weekdays` and `dayNumber`, and each entry of
+ * `months` its `month`, `title` and `weeks`.
  *
  * Each part's owned attributes win over values the consumer set on the
  * builder before applying the part, including attributes a state leaves
@@ -770,6 +756,7 @@ export const Calendar = Html.component({
         )
       ] as const,
       weekdays,
+      dayNumber: (date: DateTime.DateTime): string => formatDayNumber(date, props.locale, context.calendar),
       root: p.part((b) => {
         const root = b.attrs({ tabindex: "-1", ...state }).ref(CalendarRootRef)
         return p.reads.direction !== undefined ? root : root.onMount(

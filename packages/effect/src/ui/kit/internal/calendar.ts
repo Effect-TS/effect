@@ -3,7 +3,7 @@ import * as Schema from "../../../Schema.ts"
 import * as Command from "../../Command.ts"
 import * as Html from "../../html/Html.ts"
 import * as HtmlCommand from "../../html/HtmlCommand.ts"
-import { cached, type Locale } from "./number.ts"
+import { cached, formatNumber, type Locale } from "./number.ts"
 
 export const CalendarDate = Schema.Union([
   Schema.DateTimeUtc,
@@ -298,6 +298,13 @@ export const formatMonthTitle = (
     monthStart,
     formatterOf(locale, { calendar, month: "long", year: "numeric" })
   )
+
+// A date format would add a suffix in some locales, such as "21日".
+export const formatDayNumber = (
+  date: DateTime.DateTime,
+  locale: Locale,
+  calendar: CalendarSystem
+): string => formatNumber(dayOfMonth(toDay(date), calendar), locale)
 
 export const fullDateFormatter = (
   locale: Locale,
