@@ -756,6 +756,55 @@ describe("McpServer", () => {
       assert.deepInclude(messages.at(-1), { id: 3, result: { content: [] } })
     }))
 
+  for (const transport of ["stdio", "HTTP", "HTTP batch"] as const) {
+    it.effect(`should pass JSON arguments to tools unchanged over ${transport}`, () =>
+      Effect.gen(function*() {
+        const received: Array<unknown> = []
+        const registrations = Layer.effectDiscard(McpServer.McpServer.use((server) =>
+          server.addTool({
+            tool: new McpSchema.Tool({ name: "Inspect", inputSchema: { type: "object" } }),
+            annotations: Context.empty(),
+            handle: (payload) => {
+              received.push(payload.value)
+              return Effect.succeed(new McpSchema.CallToolResult({ content: [] }))
+            }
+          })
+        ))
+        const protocol = McpProtocol.v2025_03_26
+        let send: (frame: string) => Effect.Effect<unknown>
+        if (transport === "stdio") {
+          const fixture = yield* makeMcpStdioHarness(protocol, [protocol], registrations)
+          yield* fixture.initialize()
+          send = (frame) => Effect.andThen(fixture.sendChunk(`${frame}\n`), fixture.takeMessage)
+        } else {
+          const harness = yield* makeHttpHarness(registrations.pipe(Layer.provideMerge(makeServerLayer({
+            name: "RawArguments",
+            protocols: [protocol]
+          }))))
+          const headers = yield* initializeHttpSession(harness, protocol)
+          send = (frame) =>
+            harness.postText(transport === "HTTP" ? frame : `[${frame}]`, headers).pipe(
+              Effect.flatMap(readMcpHttpResponse),
+              Effect.map((message) => Array.isArray(message) ? message[0] : message)
+            )
+        }
+        // Raw text keeps the client from changing the values first.
+        const call = (id: number, value: string) =>
+          send(
+            `{"jsonrpc":"2.0","id":${id},"method":"tools/call","params":{"name":"Inspect","arguments":{"value":${value}}}}`
+          )
+        const nested = "[".repeat(200) + "]".repeat(200)
+
+        assert.deepInclude(yield* call(2, "-0"), { id: 2, result: { content: [] } })
+        assert.deepInclude(yield* call(3, nested), { id: 3, result: { content: [] } })
+        assert.nestedPropertyVal(yield* call(4, "1e400"), "error.code", McpSchema.INVALID_PARAMS_ERROR_CODE)
+
+        assert.strictEqual(received.length, 2)
+        assert.isTrue(Object.is(received[0], -0))
+        assert.strictEqual(JSON.stringify(received[1]), nested)
+      }))
+  }
+
   for (const transport of ["http", "stdio"] as const) {
     it.effect(`should reject stateless requests inside a legacy ${transport} batch`, () =>
       Effect.gen(function*() {
@@ -4200,28 +4249,6 @@ describe("McpServer", () => {
         const response = yield* fixture.takeMessage
         strictEqual(response.id, 1)
         assertTrue(response.result !== undefined)
-      }))
-
-    it.effect("should normalize negative zero and overflowing numbers in stdio tool arguments", () =>
-      Effect.gen(function*() {
-        const fixture = yield* makeMcpStdioHarness(McpProtocol.v2025_06_18)
-        const received: Array<unknown> = []
-        yield* fixture.server.addTool({
-          tool: new McpSchema.Tool({ name: "inspect", inputSchema: { type: "object" } }),
-          annotations: Context.empty(),
-          handle: (payload) => {
-            received.push(payload)
-            return Effect.succeed(new McpSchema.CallToolResult({ content: [] }))
-          }
-        })
-        yield* fixture.initialize()
-        // Sending raw frames keeps the client from normalizing the numbers first.
-        for (const [index, value] of ["-0", "1e400", "1.25"].entries()) {
-          const params = `{"name":"inspect","arguments":{"values":[${value}]}}`
-          yield* fixture.sendChunk(`{"jsonrpc":"2.0","id":${index + 2},"method":"tools/call","params":${params}}\n`)
-          yield* fixture.takeMessage
-        }
-        assert.deepStrictEqual(received, [{ values: [0] }, { values: [null] }, { values: [1.25] }])
       }))
 
     it.effect("should route a client's elicitation result to the pending tool call", () =>

@@ -301,7 +301,8 @@ export const jsonRpc = (options?: {
   })
 
 /**
- * Shares the batch state for JSON-RPC text and already parsed messages.
+ * Creates the {@link jsonRpc} parser, which can also decode a message that has
+ * already been parsed. Both decoders share the same batch state.
  *
  * @internal
  */
