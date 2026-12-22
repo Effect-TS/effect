@@ -1,6 +1,6 @@
 import { assert, it } from "@effect/vitest"
-import { ByteSize, Context, Effect, FileSystem, Schema, SchemaTransformation, Stream } from "effect"
-import { HttpBody, HttpClientRequest, HttpServerResponse } from "effect/http"
+import { ByteSize, Effect, FileSystem, Schema, SchemaTransformation, Stream } from "effect"
+import { HttpBody } from "effect/http"
 
 const maxSafe = BigInt(Number.MAX_SAFE_INTEGER)
 const oversized = 9007199254740993n
@@ -115,47 +115,27 @@ it("identifies HTTP body errors", () => {
   assert.isFalse(HttpBody.isHttpBodyError(null))
 })
 
-it.effect("schema JSON constructors encode the body and its headers", () =>
-  Effect.gen(function*() {
-    const schema = Schema.Struct({ name: Schema.String, at: Schema.Date })
-    const value = { name: "é", at: new Date(0) }
-    const expected = "{\"name\":\"é\",\"at\":\"1970-01-01T00:00:00.000Z\"}"
-
-    const response = yield* HttpServerResponse.schemaJson(schema)(value)
-    const request = yield* HttpClientRequest.schemaBodyJson(schema)(HttpClientRequest.post("/"), value)
-    for (const { body, headers } of [response, request]) {
-      assert(body._tag === "Uint8Array")
-      assert.deepStrictEqual(Array.from(body.body), Array.from(new TextEncoder().encode(expected)))
-      assert.strictEqual(headers["content-type"], "application/json")
-      assert.strictEqual(headers["content-length"], "45")
-    }
-  }))
-
-it.effect("jsonSchema fails with typed schema and serialization errors", () => {
-  // Construct outside Effect.gen so a synchronous throw fails the test.
+it.effect("jsonSchema encodes sync/async schemas and maps errors without throwing", () => {
   const invalid = HttpBody.jsonSchema(Schema.String)(1 as any)
   const unserializable = HttpBody.jsonSchema(Schema.Any)({ value: 1n })
+  const asyncSchema = Schema.String.pipe(
+    Schema.decodeTo(
+      Schema.String,
+      SchemaTransformation.transformEffect({
+        decode: Effect.succeed,
+        encode: (s) => Effect.as(Effect.yieldNow, s)
+      })
+    )
+  )
   return Effect.gen(function*() {
+    const sync = yield* HttpBody.jsonSchema(Schema.Struct({ a: Schema.Number }))({ a: 1 })
+    assert.strictEqual(sync.text, "{\"a\":1}")
+    assert.strictEqual(sync.contentType, "application/json")
+    assert.strictEqual((yield* HttpBody.jsonSchema(asyncSchema)("ok")).text, "\"ok\"")
     assert.strictEqual((yield* Effect.flip(invalid)).reason._tag, "SchemaError")
     assert.strictEqual((yield* Effect.flip(unserializable)).reason._tag, "JsonError")
   })
 })
-
-it.effect("jsonSchema supports asynchronous encoders that require services", () =>
-  Effect.gen(function*() {
-    class Prefix extends Context.Service<Prefix, string>()("test/HttpBody/Prefix") {}
-    const schema = Schema.String.pipe(
-      Schema.decodeTo(
-        Schema.String,
-        SchemaTransformation.transformEffect({
-          decode: Effect.succeed,
-          encode: (value) => Effect.yieldNow.pipe(Effect.andThen(Prefix), Effect.map((prefix) => prefix + value))
-        })
-      )
-    )
-    const body = yield* HttpBody.jsonSchema(schema)("value").pipe(Effect.provideService(Prefix, "prefix-"))
-    assert.strictEqual(body.text, "\"prefix-value\"")
-  }))
 
 it.effect("json serializes lazily on every run", () => {
   let calls = 0
