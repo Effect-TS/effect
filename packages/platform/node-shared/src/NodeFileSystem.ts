@@ -642,6 +642,27 @@ const statFactory = (method: string, nodeStatFn: typeof NFS.stat) => {
 const stat = statFactory("stat", NFS.stat)
 const lstat = statFactory("lstat", NFS.lstat)
 
+// == statfs
+
+const statfs = ((): FileSystem.FileSystem["statfs"] => {
+  const nodeStatfs = effectify(
+    NFS.statfs,
+    handleErrnoException("FileSystem", "statfs"),
+    handleBadArgument("statfs")
+  )
+  return (path) =>
+    Effect.map(nodeStatfs(path, { bigint: true }), (stats) => {
+      // Block counts are in `frsize` units. The types always declare it, but Node
+      // before 24.16 does not report it.
+      const unit = stats.frsize ?? stats.bsize
+      return {
+        total: ByteSize.bytes(unit * toUint64(stats.blocks)),
+        // FreeBSD reports a negative count once reserved blocks are in use.
+        available: ByteSize.bytes(unit * BI.max(stats.bavail, BigInt(0)))
+      }
+    })
+})()
+
 // == symlink
 
 const symlink = (() => {
@@ -782,6 +803,7 @@ const makeFileSystem = Effect.map(Effect.serviceOption(FileSystem.WatchBackend),
     remove,
     rename,
     stat,
+    statfs,
     symlink,
     truncate,
     utimes,
