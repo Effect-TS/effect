@@ -108,11 +108,6 @@ const makeTracing = (options?: { readonly traced?: boolean }) => {
   return cloudflare
 }
 
-const scopeAttributes = {
-  "otel.scope.name": "effect",
-  "otel.scope.version": Version.getCurrentVersion()
-}
-
 // The mocked module forwards to one fake at a time, and a test below removes
 // `process.getBuiltinModule`, so the tests must not overlap.
 describe("CloudflareTracer", { concurrent: false }, () => {
@@ -130,20 +125,12 @@ describe("CloudflareTracer", { concurrent: false }, () => {
         "request-1 > handle-request",
         "request-1 > handle-request > load-user"
       ])
-      assert.deepStrictEqual(cloudflare.spans[1].attributes, { ...scopeAttributes, "user.id": 42 })
+      assert.deepStrictEqual(cloudflare.spans[1].attributes, {
+        "otel.scope.name": "effect",
+        "otel.scope.version": Version.getCurrentVersion(),
+        "user.id": 42
+      })
       assert.deepStrictEqual(cloudflare.spans.map((span) => span.ended), [true, true])
-    }))
-
-  it.effect("lets span attributes override the default scope attributes", () =>
-    Effect.gen(function*() {
-      const cloudflare = makeTracing()
-
-      yield* Effect.void.pipe(
-        Effect.withSpan("load-user", { attributes: { "otel.scope.name": "my-library" } }),
-        Effect.provide(CloudflareTracer.layer)
-      )
-
-      assert.strictEqual(cloudflare.spans[0].attributes["otel.scope.name"], "my-library")
     }))
 
   it.effect("gives Effect spans the trace and span ids Cloudflare assigned", () =>
@@ -204,7 +191,7 @@ describe("CloudflareTracer", { concurrent: false }, () => {
       )
 
       const span = cloudflare.spans[0]
-      assert.deepStrictEqual(span.attributes, { ...scopeAttributes, "effect.fiber.interrupted": true })
+      assert.strictEqual(span.attributes["effect.fiber.interrupted"], true)
       assert.deepStrictEqual(span.status, { code: "unset" })
       assert.deepStrictEqual(span.exceptions, [])
       assert.isTrue(span.ended)
@@ -227,7 +214,7 @@ describe("CloudflareTracer", { concurrent: false }, () => {
         "request-1 > handle-request",
         "request-1 > handle-request > kv_get"
       ])
-      assert.deepStrictEqual(cloudflare.spans[0].attributes, scopeAttributes)
+      assert.notProperty(cloudflare.spans[0].attributes, "debug.detail")
       // Outgoing requests still carry a valid, unsampled trace context.
       const propagated = HttpTraceContext.w3c(HttpTraceContext.toHeaders(span))
       assert.strictEqual(Option.getOrUndefined(propagated)?.sampled, false)

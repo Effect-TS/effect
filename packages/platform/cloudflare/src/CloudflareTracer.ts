@@ -142,6 +142,14 @@ export const make = (): Tracer.Tracer => {
     }
   }
 
+  const version = Version.getCurrentVersion()
+  const startSpan = (name: string): TracingSpan => {
+    const span = tracing.startSpan(name)
+    span.setAttribute("otel.scope.name", "effect")
+    span.setAttribute("otel.scope.version", version)
+    return span
+  }
+
   return Tracer.make({
     span(options) {
       const parent = Option.isSome(options.parent) && options.parent.value instanceof CloudflareSpan
@@ -196,13 +204,6 @@ export const make = (): Tracer.Tracer => {
  * @since 4.1.5
  */
 export const layer: Layer.Layer<never> = Layer.sync(Tracer.Tracer, make)
-
-const startSpan = (name: string): TracingSpan => {
-  const span = tracing.startSpan(name)
-  span.setAttribute("otel.scope.name", "effect")
-  span.setAttribute("otel.scope.version", Version.getCurrentVersion())
-  return span
-}
 
 // Cloudflare gives spans it does not record all-zero ids.
 const isValidId = (id: string | undefined): id is string => id !== undefined && /[^0]/.test(id)
