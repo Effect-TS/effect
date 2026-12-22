@@ -482,6 +482,14 @@ describe("ConfigProvider", () => {
       await assertSuccess(provider, ["A", "B", "C"], ConfigProvider.makeValue("value1"))
     })
 
+    it("finds the container for a path segment that contains _", async () => {
+      const env = { MY_APP_API_KEY: "value1" }
+      const provider = ConfigProvider.fromEnv({ env })
+
+      await assertSuccess(provider, ["MY_APP"], ConfigProvider.makeRecord(new Set(["API"])))
+      await assertSuccess(provider, ["MY_APP", "API_KEY"], ConfigProvider.makeValue("value1"))
+    })
+
     it("array: dense numeric children yield an Array node", async () => {
       const env = { A_0: "value1", A_1: "value2" }
       const provider = ConfigProvider.fromEnv({ env })

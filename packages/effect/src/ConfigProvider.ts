@@ -1004,7 +1004,9 @@ function nodeAtEnv(
   const key = path.map(String).join("_")
   const leafValue = emptyStringAsMissing(Object.hasOwn(env, key) ? env[key] : undefined, preserveEmptyStrings)
 
-  const trieNode = trieNodeAt(trie, path)
+  // Segments containing "_" span several trie levels, so an unset name is split like the variable names
+  const trieNode = trieNodeAt(trie, path) ??
+    (leafValue === undefined ? trieNodeAt(trie, key.split("_")) : undefined)
   const children = trieNode?.children ? Object.keys(trieNode.children) : []
 
   if (children.length === 0) {
