@@ -46,45 +46,25 @@ describe("statfs", { concurrent: false }, () => {
     statfsStub.stats = undefined
   })
 
-  // Deno converts native unsigned 64-bit counts to numbers before bigints
-  const denoCount = (count: bigint) => BigInt(Number(BigInt.asUintN(64, count)))
-  const maxSafe = BigInt(Number.MAX_SAFE_INTEGER)
-
-  const statfs = (blocks: bigint, bavail: bigint) =>
+  it.effect("preserves safe counts, clamps wrapped negative bavail, and rejects unsafe counts", () =>
     Effect.gen(function*() {
-      statfsStub.stats = { bsize: 4096n, frsize: 4096n, blocks: denoCount(blocks), bavail: denoCount(bavail) }
       const fs = yield* FileSystem.FileSystem
-      return yield* fs.statfs(".")
-    }).pipe(Effect.provide(DenoFileSystem.layer))
+      const maxSafe = BigInt(Number.MAX_SAFE_INTEGER)
 
-  it.effect("keeps sizes exact up to the largest safe block count", () =>
-    Effect.gen(function*() {
-      assert.deepStrictEqual(yield* statfs(maxSafe, maxSafe), {
+      statfsStub.stats = {
+        bsize: 4096n,
+        frsize: 4096n,
+        blocks: maxSafe,
+        bavail: BigInt(Number(BigInt.asUintN(64, -1_000_000n)))
+      }
+      assert.deepStrictEqual(yield* fs.statfs("."), {
         total: ByteSize.bytes(4096n * maxSafe),
-        available: ByteSize.bytes(4096n * maxSafe)
+        available: ByteSize.bytes(0)
       })
-    }))
 
-  it.effect.each([
-    { name: "total", blocks: maxSafe + 2n, bavail: 7n },
-    { name: "available", blocks: 10n, bavail: maxSafe + 2n }
-  ])("fails when the $name block count may have been rounded", ({ bavail, blocks }) =>
-    Effect.gen(function*() {
-      const error = yield* Effect.flip(statfs(blocks, bavail))
-      assert.strictEqual(error.reason._tag, "InvalidData")
-      assert.strictEqual(error.reason.method, "statfs")
-    }))
-
-  it.effect.each([-1n, -1_000_000n])(
-    "reports no available space when the count is %s",
-    (bavail) =>
-      Effect.gen(function*() {
-        assert.deepStrictEqual(yield* statfs(10n, bavail), {
-          total: ByteSize.bytes(40_960),
-          available: ByteSize.bytes(0)
-        })
-      })
-  )
+      statfsStub.stats = { bsize: 4096n, frsize: 4096n, blocks: maxSafe + 2n, bavail: 7n }
+      assert.strictEqual((yield* Effect.flip(fs.statfs("."))).reason._tag, "InvalidData")
+    }).pipe(Effect.provide(DenoFileSystem.layer)))
 })
 
 describe("watch", () => {

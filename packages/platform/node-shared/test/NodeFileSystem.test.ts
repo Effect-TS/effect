@@ -336,24 +336,19 @@ describe("NodeFileSystem precision", { concurrent: false }, () => {
       assert.deepStrictEqual(state.positions, [0, 1, undefined])
     }).pipe(Effect.provide(NodeFileSystem.layer)))
 
-  it.effect.each<{ readonly name: string; readonly values: Record<string, bigint>; readonly unit: bigint }>([
-    { name: "frsize when it differs from bsize", values: { bsize: 1_048_576n, frsize: 4096n }, unit: 4096n },
-    { name: "bsize when frsize is missing", values: { bsize: 4096n }, unit: 4096n }
-  ])("statfs counts blocks in $name", ({ unit, values }) =>
+  it.effect("statfs uses frsize, falls back to bsize, preserves precision, and clamps negative available", () =>
     Effect.gen(function*() {
-      state.values = { ...values, blocks: oversized, bfree: 9n, bavail: 7n }
       const fs = yield* FileSystem.FileSystem
+      state.values = { bsize: 1_048_576n, frsize: 4096n, blocks: oversized, bfree: 9n, bavail: 7n }
       assert.deepStrictEqual(yield* fs.statfs("."), {
-        total: ByteSize.bytes(unit * oversized),
-        available: ByteSize.bytes(unit * 7n)
+        total: ByteSize.bytes(4096n * oversized),
+        available: ByteSize.bytes(4096n * 7n)
       })
-    }).pipe(Effect.provide(NodeFileSystem.layer)))
-
-  it.effect("statfs reports no available space when the count is negative", () =>
-    Effect.gen(function*() {
-      state.values = { bsize: 4096n, frsize: 4096n, blocks: 10n, bfree: 1n, bavail: -1n }
-      const fs = yield* FileSystem.FileSystem
-      assert.strictEqual((yield* fs.statfs(".")).available, ByteSize.bytes(0))
+      state.values = { bsize: 4096n, blocks: 10n, bfree: 1n, bavail: -1n }
+      assert.deepStrictEqual(yield* fs.statfs("."), {
+        total: ByteSize.bytes(40_960),
+        available: ByteSize.bytes(0)
+      })
     }).pipe(Effect.provide(NodeFileSystem.layer)))
 
   for (const method of ["stat", "fstat"] as const) {
