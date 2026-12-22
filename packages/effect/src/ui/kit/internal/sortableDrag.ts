@@ -53,52 +53,80 @@ const inside = (rect: Box, x: number, y: number): boolean =>
   x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom
 
 interface Line {
-  readonly index: number
-  readonly middles: Array<number>
+  // Where along the line the row lands, settled by the first row past the point.
+  index: number
+  settled: boolean
+  // Whether the point is on one of the line's rows.
+  hit: boolean
   top: number
   bottom: number
 }
 
-// The index a row dropped at the point takes in `list`, not counting `row`,
-// the dragged one. Horizontal rows can wrap, so the line nearest the point is
-// found first. `home` is the box `row` left, which keeps its line in place
-// when no other row is on it.
-const indexAt = (list: Element, row: Element, home: Box, x: number, y: number, horizontal: boolean): number => {
+const verticalIndex = (rows: Array<Element>, row: Element, y: number): number => {
+  let index = 0
+  for (const other of rows) {
+    if (other === row) continue
+    const { bottom, top } = other.getBoundingClientRect()
+    if (y < (top + bottom) / 2) break
+    index++
+  }
+  return index
+}
+
+// Horizontal rows can wrap, so this finds the line at the point, or else the
+// nearest one, and the index along it. `home` is the box `row` takes up in the
+// layout, which keeps its line in place when no other row is on it.
+const horizontalIndex = (
+  rows: Array<Element>,
+  row: Element,
+  home: Box,
+  x: number,
+  y: number,
+  rtl: boolean
+): number => {
   // Mirrored in a right-to-left list, so later rows are always further along.
-  const sign = horizontal && isRtl(list) ? -1 : 1
-  const at = horizontal ? x * sign : y
+  const sign = rtl ? -1 : 1
   const lines: Array<Line> = []
   let count = 0
   let last = { middle: 0, end: 0, bottom: 0 }
-  for (const other of rowsOf(list)) {
-    const { bottom, left, right, top } = other === row ? home : other.getBoundingClientRect()
-    const middle = horizontal ? sign * (left + right) / 2 : (top + bottom) / 2
-    const start = sign === 1 ? left : -right
+  for (const other of rows) {
+    const rect = other === row ? home : other.getBoundingClientRect()
+    // A hidden row counts, but isn't on any line.
+    if (rect.left === rect.right) {
+      if (other !== row) count++
+      continue
+    }
+    const { bottom, top } = rect
+    const middle = sign * (rect.left + rect.right) / 2
     let line = lines.at(-1)
     // A row wraps when it goes back along the line, or sits below the last
     // row without being past its end, as on centered lines.
     if (
-      line === undefined ||
-      (horizontal && (middle <= last.middle || (start < last.end && (top + bottom) / 2 > last.bottom)))
+      line === undefined || middle <= last.middle ||
+      ((rtl ? -rect.right : rect.left) < last.end && (top + bottom) / 2 > last.bottom)
     ) {
-      lines.push(line = { index: count, middles: [], top, bottom })
+      if (line?.hit) return line.index
+      lines.push(line = { index: count, settled: false, hit: false, top, bottom })
     }
     line.top = Math.min(line.top, top)
     line.bottom = Math.max(line.bottom, bottom)
-    last = { middle, end: sign === 1 ? right : -left, bottom }
-    if (other === row) continue
-    line.middles.push(middle)
-    count++
+    line.hit ||= inside(rect, x, y)
+    last = { middle, end: rtl ? -rect.left : rect.right, bottom }
+    if (other !== row) {
+      count++
+      if (x * sign < middle) line.settled = true
+      else if (!line.settled) line.index = count
+    }
+    if (line.hit && line.settled) return line.index
   }
   let index = 0
   let nearest = Infinity
   for (const line of lines) {
     const distance = Math.max(line.top - y, y - line.bottom, 0)
-    // Where lines overlap, as beside a row spanning two, the later one wins.
+    // In a gap beside a row spanning several lines, the later line is closer.
     if (distance > nearest) continue
     nearest = distance
-    const before = line.middles.findIndex((middle) => at < middle)
-    index = line.index + (before === -1 ? line.middles.length : before)
+    index = line.index
   }
   return index
 }
@@ -132,6 +160,18 @@ const scrolled = (node: Element): { x: number; y: number } => {
   for (let at = above(node); at !== null; at = above(at)) {
     x += at.scrollLeft
     y += at.scrollTop
+  }
+  return { x, y }
+}
+
+// Where the layout puts `node`, whatever its transforms and scrolling. Only
+// good for telling how far the layout moved it. SVG elements have no offsets.
+const laidOut = (node: Element): { x: number; y: number } => {
+  let x = 0
+  let y = 0
+  for (let at: Partial<HTMLElement> | null | undefined = node as HTMLElement; at; at = at.offsetParent as HTMLElement) {
+    x += at.offsetLeft ?? 0
+    y += at.offsetTop ?? 0
   }
   return { x, y }
 }
@@ -280,8 +320,9 @@ export const followDrags = (
     let y = down.clientY
     let base = { x: 0, y: 0 }
     let from: Place = { list: "", index: 0 }
-    // The row's box as the drag started.
+    // The row's box and place in the layout as the drag started.
     let box: Box
+    let origin = base
     const placeNow = (): Place | undefined => {
       const at = listAround(row)
       return row.isConnected && at !== null && owns(node, at) && row.getAttribute(itemAttribute) === id
@@ -294,7 +335,18 @@ export const followDrags = (
     const point = { x, y }
     let frame = 0
 
-    const land = (dx: number, dy: number) => {
+    // The box the row would have now if it hadn't been dragged: its first one,
+    // moved with any scrolling and with layout changes such as a resize.
+    const homeNow = (): Box => {
+      const now = scrolled(element)
+      const at = laidOut(element)
+      const { height, width } = element.getBoundingClientRect()
+      const left = box.left + base.x - now.x + at.x - origin.x
+      const top = box.top + base.y - now.y + at.y - origin.y
+      return { left, top, right: left + width, bottom: top + height }
+    }
+
+    const land = () => {
       under = hitAt(node, row, x, y)
       const at = listAt(node, under)
       if (at === undefined) {
@@ -302,8 +354,10 @@ export const followDrags = (
         landing = undefined
         return
       }
-      const home = { left: box.left - dx, top: box.top - dy, right: box.right - dx, bottom: box.bottom - dy }
-      const index = indexAt(at, row, home, x, y, options().horizontal)
+      const rows = rowsOf(at)
+      const index = options().horizontal
+        ? horizontalIndex(rows, row, homeNow(), x, y, isRtl(at))
+        : verticalIndex(rows, row, y)
       const to = { list: at.getAttribute(listAttribute)!, index }
       if (landing !== undefined && samePlace(landing, to)) return
       landing = to
@@ -311,13 +365,11 @@ export const followDrags = (
     }
     // Read layout before writing the row's offset.
     const follow = () => {
+      land()
       const now = scrolled(element)
-      const dx = now.x - base.x
-      const dy = now.y - base.y
-      land(dx, dy)
       point.x = x
       point.y = y
-      offset(element, x - down.clientX + dx, y - down.clientY + dy)
+      offset(element, x - down.clientX + now.x - base.x, y - down.clientY + now.y - base.y)
     }
     const scroll = () => {
       frame = 0
@@ -330,6 +382,7 @@ export const followDrags = (
       if (at === undefined) return false
       self.phase = "dragging"
       base = scrolled(element)
+      origin = laidOut(element)
       from = at
       pointers.set(down.pointerId, point)
       landing = from

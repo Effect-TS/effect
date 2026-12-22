@@ -220,4 +220,54 @@ describe("Sortable in a document", { concurrent: false }, () => {
         { _tag: "Dropped", id: "a", from: { list: "tiles", index: 0 }, to: { list: "tiles", index: 1 } }
       ])
     }))
+
+  it.effect("horizontal trackDrag follows a grid resized during the drag, and drops onto a tile spanning lines", () =>
+    Effect.gen(function*() {
+      const app = yield* container
+      const list = app.appendChild(document.createElement("ul"))
+      list.setAttribute(Sortable.list, "tiles")
+      const tiles = Array.from({ length: 5 }, (_, i) => {
+        const tile = list.appendChild(document.createElement("li"))
+        tile.setAttribute(Sortable.item, `tile-${i}`)
+        return tile
+      })
+
+      const place = yield* layout
+      // Three columns after 20px of padding, where tile 0 spans both lines:
+      // 0 1 2
+      // 0 3 4
+      const lay = (width: number) => {
+        place(list, 0, 0, 20 + 3 * width, 200)
+        place(tiles[0], 20, 0, width, 200)
+        tiles.slice(1).forEach((tile, i) => place(tile, 20 + width * (1 + i % 2), 100 * Math.floor(i / 2), width, 100))
+      }
+      lay(200)
+
+      const drops: Array<Sortable.Event> = []
+      yield* Effect.forkScoped(
+        Stream.runForEach(Sortable.trackDrag(list, { orientation: "horizontal" }), (event) =>
+          Effect.sync(() => {
+            if (event._tag === "Dropped") drops.push(event)
+          }))
+      )
+      yield* tick
+
+      // Into the padding before tile 0, once the columns are half as wide.
+      pointer(tiles[1], "pointerdown", 300, 50, "mouse")
+      pointer(tiles[1], "pointermove", 310, 50, "mouse")
+      lay(100)
+      pointer(tiles[1], "pointermove", 10, 50, "mouse")
+      pointer(tiles[1], "pointerup", 10, 50, "mouse")
+
+      // Onto the lower left of tile 0, beside the second line.
+      pointer(tiles[4], "pointerdown", 270, 150, "mouse")
+      pointer(tiles[4], "pointermove", 40, 150, "mouse")
+      pointer(tiles[4], "pointerup", 40, 150, "mouse")
+      yield* tick
+
+      assert.deepStrictEqual(drops, [
+        { _tag: "Dropped", id: "tile-1", from: { list: "tiles", index: 1 }, to: { list: "tiles", index: 0 } },
+        { _tag: "Dropped", id: "tile-4", from: { list: "tiles", index: 4 }, to: { list: "tiles", index: 0 } }
+      ])
+    }))
 })

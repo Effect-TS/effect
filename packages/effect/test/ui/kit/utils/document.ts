@@ -164,6 +164,11 @@ export const layout = Effect.acquireRelease(
     ) => {
       const rect = { left, top, width, height, x: left, y: top, right: left + width, bottom: top + height }
       element.getBoundingClientRect = () => ({ ...rect, toJSON: () => rect }) as DOMRect
+      Object.defineProperties(element, {
+        offsetParent: { configurable: true, value: null },
+        offsetLeft: { configurable: true, value: left },
+        offsetTop: { configurable: true, value: top }
+      })
       placed.add(element)
     }
   }),
