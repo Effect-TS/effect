@@ -362,7 +362,8 @@ export interface TableRow {
 }
 
 /**
- * A GFM table.
+ * A GFM table. In a parsed document, every body row has as many cells as the
+ * header row, and `alignments` has one entry per column.
  *
  * @stability experimental
  * @category models
