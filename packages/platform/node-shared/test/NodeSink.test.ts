@@ -478,29 +478,32 @@ describe("Sink", () => {
       assert.strictEqual(destroyed, false)
     }))
 
-  it.effect("reports a final write failure when the writable stays open", () =>
-    Effect.gen(function*() {
-      const writing = yield* Deferred.make<(error: Error) => void>()
-      const error = new Error("final write failed")
-      const fiber = yield* Stream.run(
-        Stream.make("a"),
-        NodeSink.fromWritable({
-          evaluate: () =>
-            new Writable({
-              write(_chunk, _encoding, callback) {
-                Deferred.doneUnsafe(writing, Effect.succeed(callback))
-              }
-            }),
-          onError: (cause) => cause,
-          endOnDone: false
-        })
-      ).pipe(Effect.forkChild)
-      const failWrite = yield* Deferred.await(writing)
-      yield* Effect.repeat(Effect.yieldNow, { times: 10 })
-      assert.isUndefined(fiber.pollUnsafe())
-      failWrite(error)
-      assert.strictEqual(yield* Effect.flip(Fiber.join(fiber)), error)
-    }))
+  it.effect.each(["a", ""])(
+    "reports a final write failure of %j when the writable stays open",
+    (chunk) =>
+      Effect.gen(function*() {
+        const writing = yield* Deferred.make<(error: Error) => void>()
+        const error = new Error("final write failed")
+        const fiber = yield* Stream.run(
+          Stream.make(chunk),
+          NodeSink.fromWritable({
+            evaluate: () =>
+              new Writable({
+                write(_chunk, _encoding, callback) {
+                  Deferred.doneUnsafe(writing, Effect.succeed(callback))
+                }
+              }),
+            onError: (cause) => cause,
+            endOnDone: false
+          })
+        ).pipe(Effect.forkChild)
+        const failWrite = yield* Deferred.await(writing)
+        yield* Effect.repeat(Effect.yieldNow, { times: 10 })
+        assert.isUndefined(fiber.pollUnsafe())
+        failWrite(error)
+        assert.strictEqual(yield* Effect.flip(Fiber.join(fiber)), error)
+      })
+  )
 
   it.effect("completes when a replaced write never calls back", () =>
     Effect.gen(function*() {

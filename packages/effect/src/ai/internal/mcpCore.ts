@@ -4,8 +4,13 @@
 
 import * as Arr from "../../Array.ts"
 import * as Cause from "../../Cause.ts"
+import * as Context from "../../Context.ts"
 import * as Data from "../../Data.ts"
 import * as Effect from "../../Effect.ts"
+import * as Exit from "../../Exit.ts"
+import * as Fiber from "../../Fiber.ts"
+import { scopeAddFinalizerUnsafe } from "../../internal/effect.ts"
+import * as Scope from "../../Scope.ts"
 import type * as McpProtocol from "../McpProtocol.ts"
 import * as McpSchema from "../McpSchema.ts"
 
@@ -538,6 +543,86 @@ export interface McpCore {
  */
 export type Visible = (invocation: McpInvocation) => Effect.Effect<boolean, RequestRejected>
 
+/**
+ * The registrations made while a `registrations` layer is built. `undo` is
+ * `undefined` once the build has ended.
+ *
+ * @internal
+ */
+export interface RegistrationLog {
+  undo: Array<() => void> | undefined
+  readonly listChanges: Set<`notifications/${"tools" | "resources" | "prompts"}/list_changed`>
+}
+
+/**
+ * @internal
+ */
+export const RegistrationLog = Context.Reference<RegistrationLog | undefined>(
+  "effect/ai/McpCore/RegistrationLog",
+  { defaultValue: () => undefined }
+)
+
+/**
+ * Runs `undo` when the `registrations` layer being built fails.
+ *
+ * @internal
+ */
+export const onRollback = (undo: () => void): void => {
+  const fiber = Fiber.getCurrent()
+  const log = fiber?.getRef(RegistrationLog)
+  if (log?.undo === undefined) return
+  let done = false
+  const undoOnce = () => {
+    if (done) return
+    done = true
+    undo()
+  }
+  log.undo.push(undoOnce)
+  // A failing layer closes its scope before the whole build ends, so remove its handlers before the
+  // resources they use.
+  const scope = Context.getOrUndefined(fiber!.context, Scope.Scope)
+  if (scope !== undefined) {
+    scopeAddFinalizerUnsafe(scope, {}, (exit) =>
+      Effect.sync(() => {
+        if (log.undo !== undefined && Exit.isFailure(exit)) undoOnce()
+      }))
+  }
+}
+
+// Entries whose build failed. Another build may have replaced one, and must not restore it.
+const rolledBack = new WeakSet<object>()
+
+const setEntry = <A extends object>(entries: Map<string, A>, key: string, entry: A): void => {
+  const previous = entries.get(key)
+  entries.set(key, entry)
+  rolledBack.delete(entry)
+  onRollback(() => {
+    rolledBack.add(entry)
+    if (entries.get(key) !== entry) return
+    if (previous === undefined || rolledBack.has(previous)) entries.delete(key)
+    else entries.set(key, previous)
+  })
+}
+
+/**
+ * Replaces the entry at `index`, or appends it when `index` is `-1`.
+ *
+ * @internal
+ */
+export const setEntryAt = <A extends object>(entries: Array<A>, index: number, entry: A): void => {
+  const previous = index === -1 ? undefined : entries[index]
+  if (index === -1) entries.push(entry)
+  else entries[index] = entry
+  rolledBack.delete(entry)
+  onRollback(() => {
+    rolledBack.add(entry)
+    const current = entries.indexOf(entry)
+    if (current === -1) return
+    if (previous === undefined || rolledBack.has(previous)) entries.splice(current, 1)
+    else entries[current] = previous
+  })
+}
+
 // Whether one skill directory contains the other, or both are the same.
 const skillsOverlap = (a: string, b: string): boolean => {
   const rootA = a.slice(0, -"/SKILL.md".length)
@@ -585,11 +670,11 @@ export const make: Effect.Effect<McpCore> = Effect.sync(() => {
   const tools: Tools = {
     register: (registration) =>
       Effect.sync(() => {
-        registrations.set(registration.descriptor.name, registration)
+        setEntry(registrations, registration.descriptor.name, registration)
       }),
     registerSource: (source) =>
       Effect.sync(() => {
-        toolSources.push(source)
+        setEntryAt(toolSources, -1, source)
       }),
     list: (invocation) => {
       const registered = filterList(registrations.values(), invocation)
@@ -637,24 +722,21 @@ export const make: Effect.Effect<McpCore> = Effect.sync(() => {
   }
 
   const resources: Resources = {
-    register: (registration) => {
-      const index = resourceRegistrations.findIndex((entry) => entry.descriptor.uri === registration.descriptor.uri)
-      if (index === -1) {
-        resourceRegistrations.push(registration)
-      } else {
-        resourceRegistrations[index] = registration
-      }
-    },
+    register: (registration) =>
+      setEntryAt(
+        resourceRegistrations,
+        resourceRegistrations.findIndex((entry) => entry.descriptor.uri === registration.descriptor.uri),
+        registration
+      ),
     registerTemplate: (registration) =>
       Effect.sync(() => {
-        const index = resourceTemplateRegistrations.findIndex(
-          (entry) => entry.descriptor.uriTemplate === registration.descriptor.uriTemplate
+        setEntryAt(
+          resourceTemplateRegistrations,
+          resourceTemplateRegistrations.findIndex(
+            (entry) => entry.descriptor.uriTemplate === registration.descriptor.uriTemplate
+          ),
+          registration
         )
-        if (index === -1) {
-          resourceTemplateRegistrations.push(registration)
-        } else {
-          resourceTemplateRegistrations[index] = registration
-        }
       }),
     list: (invocation) => filterList(resourceRegistrations, invocation),
     listTemplates: (invocation) => filterList(resourceTemplateRegistrations, invocation),
@@ -676,7 +758,7 @@ export const make: Effect.Effect<McpCore> = Effect.sync(() => {
   const prompts: Prompts = {
     register: (registration) =>
       Effect.sync(() => {
-        promptRegistrations.set(registration.descriptor.name, registration)
+        setEntry(promptRegistrations, registration.descriptor.name, registration)
       }),
     list: (invocation) => filterList(promptRegistrations.values(), invocation),
     get: Effect.fnUntraced(function*(name, args, invocation) {
@@ -691,7 +773,7 @@ export const make: Effect.Effect<McpCore> = Effect.sync(() => {
   const completions: Completions = {
     register: (key, complete) =>
       Effect.sync(() => {
-        completionRegistrations.set(key, complete)
+        setEntry(completionRegistrations, key, complete)
       }),
     complete: Effect.fnUntraced(function*(request, invocation) {
       const key = request.reference.type === "prompt"
@@ -725,8 +807,9 @@ export const make: Effect.Effect<McpCore> = Effect.sync(() => {
             return fail(`${file} is already registered as a resource`)
           }
         }
-        skillRegistrations.set(uri, registration)
+        setEntry(skillRegistrations, uri, registration)
         for (const file of files) skillFiles.add(file)
+        onRollback(() => files.forEach((file) => skillFiles.delete(file)))
         return Effect.void
       }),
     ownsFile: (uri) => skillFiles.has(uri),

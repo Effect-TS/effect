@@ -1880,7 +1880,9 @@ export const forkStdioSession = <E, R>(session: Effect.Effect<void, E, R>, fiber
  */
 export const makeProtocolWithStdout = Effect.fnUntraced(function*(options?: {
   readonly onStdinEnd?: "drain" | "interrupt" | undefined
+  readonly clientId?: number | undefined
 }) {
+  const clientId = options?.clientId ?? 0
   const stdio = yield* Stdio
   const serialization = yield* RpcSerialization.RpcSerialization
   const { encodeDefectUnsafe } = defectCodecs(serialization.codecFor)
@@ -1905,7 +1907,7 @@ export const makeProtocolWithStdout = Effect.fnUntraced(function*(options?: {
         let i = 0
         const requests = decoded.length === 0 ? Effect.void : Effect.whileLoop({
           while: () => i < decoded.length,
-          body: () => writeRequest(0, decoded[i++]),
+          body: () => writeRequest(clientId, decoded[i++]),
           step: constVoid
         })
         if (errors.length === 0) return requests
@@ -1922,7 +1924,7 @@ export const makeProtocolWithStdout = Effect.fnUntraced(function*(options?: {
       Effect.sandbox,
       Effect.tapError(Effect.logError),
       Effect.retry(Schedule.spaced(500)),
-      Effect.andThen(() => options?.onStdinEnd === "interrupt" ? Queue.end(queue) : writeRequest(0, constEof)),
+      Effect.andThen(() => options?.onStdinEnd === "interrupt" ? Queue.end(queue) : writeRequest(clientId, constEof)),
       Effect.forkScoped
     )
 
@@ -1932,7 +1934,7 @@ export const makeProtocolWithStdout = Effect.fnUntraced(function*(options?: {
       end(_clientId) {
         return Queue.end(queue)
       },
-      clientIds: Effect.succeed(new Set([0])),
+      clientIds: Effect.succeed(new Set([clientId])),
       initialMessage: Effect.succeedNone,
       supportsAck: serialization.supportsControlMessages !== false,
       supportsTransferables: false,

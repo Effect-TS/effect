@@ -52,6 +52,7 @@ import * as RpcServer from "../rpc/RpcServer.ts"
 import * as Schema from "../Schema.ts"
 import * as SchemaAST from "../SchemaAST.ts"
 import * as Scope from "../Scope.ts"
+import * as Semaphore from "../Semaphore.ts"
 import type { Stdio } from "../Stdio.ts"
 import * as Stream from "../Stream.ts"
 import * as Tracer from "../Tracer.ts"
@@ -127,8 +128,18 @@ interface ServerState {
     listChangeRevision: number
   }
   readonly globalMiddleware: Array<middleware.Fn<any, any, any>>
+  // Every stdio session has a single client. Giving each its own ID, counting down from 0, lets a
+  // notification sent outside a request reach the right session.
+  nextStdioClientId: number
   // Registration layers a transport builds for this registry.
-  readonly registrations: { readonly memoMap: Layer.MemoMap; readonly scope: Scope.Scope }
+  readonly registrations: {
+    readonly memoMap: Layer.MemoMap
+    readonly scope: Scope.Scope
+    readonly builds: WeakMap<Layer.Layer<any, any, any>, {
+      readonly lock: Semaphore.Semaphore
+      context: Context.Context<any> | undefined
+    }>
+  }
 }
 type WithState = McpServer["Service"] & { [stateKey]: ServerState }
 const serverState = (server: McpServer["Service"]): ServerState => (server as WithState)[stateKey]
@@ -1197,12 +1208,12 @@ export class McpServer extends Context.Service<McpServer, {
     }> = []
     const globalMiddleware: Array<AnyMiddlewareFn> = []
     const notificationDelivery: ServerState["notificationDelivery"] = { servers: new Set(), listChangeRevision: 0 }
-    // Client IDs are only unique within a server, so the request's details stay with the server handling it.
+    // The request's details stay with the server handling it.
     const broadcast = (
       queued: QueuedServerNotification,
       requestQueue: Queue.Queue<QueuedServerNotification> | undefined
     ) => {
-      const { listChangeRevision, notification, targetClientId } = queued
+      const { listChangeRevision, notification } = queued
       let acknowledged = false
       for (const queue of notificationDelivery.servers) {
         const isOrigin = requestQueue === undefined || queue === requestQueue
@@ -1211,7 +1222,7 @@ export class McpServer extends Context.Service<McpServer, {
           queue,
           isOrigin
             ? queued
-            : { notification, targetClientId, listChangeRevision, delivered: Deferred.makeUnsafe<void>() }
+            : { notification, listChangeRevision, delivered: Deferred.makeUnsafe<void>() }
         )
       }
       if (!acknowledged) Deferred.doneUnsafe(queued.delivered, Exit.void)
@@ -1257,7 +1268,12 @@ export class McpServer extends Context.Service<McpServer, {
                 : acknowledge
             }
             let enqueued = false
-            if (message.tag.includes("list_changed")) {
+            if (
+              message.tag === "notifications/tools/list_changed" ||
+              message.tag === "notifications/resources/list_changed" ||
+              message.tag === "notifications/prompts/list_changed"
+            ) {
+              Context.get(fiber.context, McpCore.RegistrationLog)?.listChanges.add(message.tag)
               const revision = ++notificationDelivery.listChangeRevision
               const pending = pendingListChanges.get(message.tag)
               if (pending !== undefined) {
@@ -1295,12 +1311,11 @@ export class McpServer extends Context.Service<McpServer, {
             new Cause.IllegalArgumentError(`Resource ${options.resource.uri} is a file of a registered skill`)
           )
         }
-        const existingIndex = resources.findIndex(({ resource }) => resource.uri === options.resource.uri)
-        if (existingIndex === -1) {
-          resources.push(options)
-        } else {
-          resources[existingIndex] = options
-        }
+        McpCore.setEntryAt(
+          resources,
+          resources.findIndex(({ resource }) => resource.uri === options.resource.uri),
+          options
+        )
         const { invoke, visible } = makeInvoke(options.services, globalMiddleware)
         internalCore.resources.register({
           descriptor: options.resource,
@@ -1319,25 +1334,32 @@ export class McpServer extends Context.Service<McpServer, {
       notifications: notifications.client,
       notifyElicitationComplete: ({ clientId, elicitationId }) =>
         Effect.withFiber((fiber) => {
-          const delivered = Deferred.makeUnsafe<void>()
-          broadcast({
-            notification: McpCore.ServerNotification.ElicitationComplete({ elicitationId }),
-            targetClientId: clientId,
-            delivered
-          }, Context.get(fiber.context, RequestNotificationQueue))
-          return Deferred.await(delivered)
+          const requestQueue = Context.get(fiber.context, RequestNotificationQueue)
+          // Servers of other transports can reuse the client ID of a request, so its own server delivers to it.
+          const queues = requestQueue !== undefined &&
+              Context.getOrUndefined(fiber.context, McpRequestContext)?.clientId === clientId
+            ? [requestQueue]
+            : Array.from(notificationDelivery.servers)
+          return Effect.forEach(queues, (queue) => {
+            const delivered = Deferred.makeUnsafe<void>()
+            const accepted = Queue.offerUnsafe(queue, {
+              notification: McpCore.ServerNotification.ElicitationComplete({ elicitationId }),
+              targetClientId: clientId,
+              delivered
+            })
+            return accepted ? Deferred.await(delivered) : Effect.void
+          }, { discard: true })
         }),
       get tools() {
         return tools
       },
       addTool: Effect.fnUntraced(function*(options) {
-        const existingIndex = toolIndex.get(options.tool.name)
-        if (existingIndex === undefined) {
-          toolIndex.set(options.tool.name, tools.length)
-          tools.push(options)
-        } else {
-          tools[existingIndex] = options
-        }
+        const { name } = options.tool
+        let index = toolIndex.get(name) ?? -1
+        // A rollback can shift the recorded positions.
+        if (index !== -1 && tools[index]?.tool.name !== name) index = tools.findIndex(({ tool }) => tool.name === name)
+        toolIndex.set(name, index === -1 ? tools.length : index)
+        McpCore.setEntryAt(tools, index, options)
         const { invoke, visible } = makeInvoke(options.services, globalMiddleware)
         yield* internalCore.tools.register({
           descriptor: withAnnotationTitle(options.tool),
@@ -1412,14 +1434,11 @@ export class McpServer extends Context.Service<McpServer, {
       addResource: (options) => addResource(options, true),
       addResourceTemplate: Effect.fnUntraced(
         function*({ annotations, completions, handle, routerPath, services, template }) {
-          const existingIndex = resourceTemplates.findIndex(({ template: current }) =>
-            current.uriTemplate === template.uriTemplate
+          McpCore.setEntryAt(
+            resourceTemplates,
+            resourceTemplates.findIndex(({ template: current }) => current.uriTemplate === template.uriTemplate),
+            { template, annotations }
           )
-          if (existingIndex === -1) {
-            resourceTemplates.push({ template, annotations })
-          } else {
-            resourceTemplates[existingIndex] = { template, annotations }
-          }
           const { invoke, visible } = makeInvoke(services, globalMiddleware)
           const templateMatcher = makeUriMatcher<true>()
           templateMatcher.add(routerPath, true)
@@ -1483,12 +1502,7 @@ export class McpServer extends Context.Service<McpServer, {
         return prompts
       },
       addPrompt: Effect.fnUntraced(function*(options) {
-        const existingIndex = prompts.findIndex(({ prompt }) => prompt.name === options.prompt.name)
-        if (existingIndex === -1) {
-          prompts.push(options)
-        } else {
-          prompts[existingIndex] = options
-        }
+        McpCore.setEntryAt(prompts, prompts.findIndex(({ prompt }) => prompt.name === options.prompt.name), options)
         const { invoke, visible } = makeInvoke(options.services, globalMiddleware)
         yield* internalCore.prompts.register({
           descriptor: options.prompt,
@@ -1569,7 +1583,8 @@ export class McpServer extends Context.Service<McpServer, {
         addSkillFile: (options) => addResource(options, false),
         notificationDelivery,
         globalMiddleware,
-        registrations: { memoMap, scope: yield* Effect.scope }
+        nextStdioClientId: 0,
+        registrations: { memoMap, scope: yield* Effect.scope, builds: new WeakMap() }
       }
     }
     // Registrations that provide `McpServer.layer` themselves must reach this registry. Seeding it also keeps
@@ -2073,7 +2088,11 @@ const runWithRuntime = Effect.fnUntraced(function*(
     ),
     (queue) => {
       notificationDelivery.servers.delete(queue)
-      return Queue.shutdown(queue)
+      // Release callers waiting on notifications this server never took.
+      return Effect.flatMap(Queue.clear(queue), (unsent) => {
+        for (const { delivered } of unsent) Deferred.doneUnsafe(delivered, Exit.void)
+        return Queue.shutdown(queue)
+      })
     }
   ))
   const handlers = requestScoped?.handlers ?? (yield* runtime.installHandlers({
@@ -2908,10 +2927,12 @@ export const layerStdio = <
  *
  * Pass registration layers as `registrations` to build them before the server
  * reads its first request. They belong to the registry rather than the session:
- * a layer is built once per registry, however many sessions use it, and is
- * released with the registry. The transport discharges the request-level
- * dependencies it supplies (see `ProvidedServices`); any other `McpRequest`
- * marker stays in the requirements and must be met by MCP middleware.
+ * the same layer value is built once per registry, however many sessions use
+ * it, and is released with the registry. If the build fails or is interrupted,
+ * what it registered is removed and the next session builds it again. The
+ * transport discharges the request-level dependencies it supplies (see
+ * `ProvidedServices`); any other `McpRequest` marker stays in the requirements
+ * and must be met by MCP middleware.
  *
  * **Gotchas**
  *
@@ -2988,12 +3009,36 @@ export const runStdio = <
 
 // The handlers stay in the registry after the session ends, so the registry owns their resources.
 const buildRegistrations = Effect.fnUntraced(function*(registrations: Layer.Layer<any, any, any>) {
-  const { memoMap, scope } = serverState(yield* McpServer).registrations
-  // A separate scope lets a failed build be released and retried.
-  const buildScope = yield* Scope.fork(scope)
-  return yield* Layer.buildWithMemoMap(registrations, memoMap, buildScope).pipe(
-    Effect.onExit((exit) => Exit.isFailure(exit) ? Scope.close(buildScope, exit) : Effect.void)
-  )
+  const server = yield* McpServer
+  const { builds, memoMap, scope } = serverState(server).registrations
+  let build = builds.get(registrations)
+  if (build === undefined) {
+    build = { lock: Semaphore.makeUnsafe(1), context: undefined }
+    builds.set(registrations, build)
+  }
+  const entry = build
+  return yield* entry.lock.withPermit(Effect.suspend(() => {
+    if (entry.context !== undefined) return Effect.succeed(entry.context)
+    const log: McpCore.RegistrationLog = { undo: [], listChanges: new Set() }
+    const buildScope = Scope.forkUnsafe(scope)
+    // A memo map of its own keeps other builds from using layers that a failure rolls back.
+    return Layer.buildWithMemoMap(registrations, Layer.forkMemoMapUnsafe(memoMap), buildScope).pipe(
+      Effect.provideService(McpCore.RegistrationLog, log),
+      Effect.onExit((exit) => {
+        const undo = log.undo!
+        log.undo = undefined
+        if (Exit.isSuccess(exit)) {
+          entry.context = exit.value
+          return Effect.void
+        }
+        // Remove the handlers of layers that did build before releasing the resources they use.
+        for (let i = undo.length - 1; i >= 0; i--) undo[i]()
+        return Effect.forEach(log.listChanges, (tag) => server.notifications[tag]({}), { discard: true }).pipe(
+          Effect.ensuring(Scope.close(buildScope, exit))
+        )
+      })
+    )
+  }))
 })
 
 const runStdioWithRuntime = Effect.fnUntraced(function*(
@@ -3004,7 +3049,8 @@ const runStdioWithRuntime = Effect.fnUntraced(function*(
     readonly onStdinEnd?: "drain" | "interrupt" | undefined
   }
 ) {
-  const { protocol, stdout } = yield* RpcServer.makeProtocolWithStdout(stdio).pipe(
+  const clientId = serverState(yield* McpServer).nextStdioClientId--
+  const { protocol, stdout } = yield* RpcServer.makeProtocolWithStdout({ ...stdio, clientId }).pipe(
     Effect.provideService(RpcSerialization.RpcSerialization, mcpStdioSerialization(stdio.protocols))
   )
   // Racing interrupts both sides together, so a stalled stdout cannot hold up handler cleanup.

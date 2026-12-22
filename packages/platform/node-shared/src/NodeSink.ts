@@ -193,8 +193,11 @@ export const pullIntoWritable = <A, IE, E>(options: {
         }) :
         Pull.catchDone((_) => {
           upstreamDone = true
-          // A replaced `write`, as when tests capture stdout, may never call back, but it also buffers nothing.
-          return pendingWrites > 0 && (options.writable.writableLength > 0 || options.writable.errored)
+          // A `write` replaced on the instance, as when tests capture stdout, may never call back, so only wait
+          // for it while the writable has buffered data or an error to report.
+          const waits = pendingWrites > 0 && (!Object.hasOwn(options.writable, "write") ||
+            options.writable.writableLength > 0 || options.writable.errored)
+          return waits
             ? Effect.andThen(Deferred.await(flushed), Cause.done(_))
             : Cause.done(_)
         }),
