@@ -2,7 +2,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { Cause, Clock, Effect, Layer, Logger, Tracer } from "effect"
 import { HttpClient, HttpClientResponse } from "effect/http"
 import type { HttpClientError, HttpClientRequest } from "effect/http"
-import { OtlpExporter, OtlpLogger, OtlpSerialization, OtlpTracer } from "effect/observability"
+import { OtlpExporter, OtlpLogger, OtlpSerialization } from "effect/observability"
 import { TestClock } from "effect/testing"
 import * as Version from "effect/Version"
 
@@ -74,44 +74,6 @@ describe("OtlpLogger", () => {
         )
       ),
       Effect.provide(Logger.layer([observer], { mergeWithExisting: false }))
-    )
-  })
-
-  it.effect("does not export partial success warnings of other exporters", () => {
-    const requests: Array<HttpClientRequest.HttpClientRequest> = []
-    const httpClient = HttpClient.make((request) => {
-      requests.push(request)
-      return Effect.succeed(
-        HttpClientResponse.fromWeb(request, Response.json({ partialSuccess: { rejectedSpans: "1" } }))
-      )
-    })
-    const messages: Array<unknown> = []
-    const observer = Logger.make(({ message }) => {
-      messages.push(message)
-    })
-    return Effect.gen(function*() {
-      const { flush } = yield* OtlpExporter.Flusher
-      yield* Effect.void.pipe(Effect.withSpan("span"))
-      yield* flush
-      yield* flush
-      assert.deepStrictEqual(messages, [["OTLP partial success", { rejected: 1, message: "" }]])
-      assert.deepStrictEqual(requests.map((request) => request.url), ["http://localhost:4318/v1/traces"])
-    }).pipe(
-      Effect.provide(
-        OtlpTracer.layer({
-          url: "http://localhost:4318/v1/traces",
-          resource: { serviceName: "test" },
-          exportInterval: "1 hour"
-        }).pipe(
-          Layer.provideMerge(OtlpLogger.layer({
-            url: "http://localhost:4318/v1/logs",
-            resource: { serviceName: "test" },
-            exportInterval: "1 hour"
-          })),
-          Layer.provide([OtlpSerialization.layerJson, Layer.succeed(HttpClient.HttpClient, httpClient)])
-        )
-      ),
-      Effect.provide(Logger.layer([observer]))
     )
   })
 

@@ -14,7 +14,7 @@ import {
   References
 } from "effect"
 import { HttpClient, type HttpClientError, HttpClientResponse } from "effect/http"
-import { OtlpExporter, OtlpMetrics, OtlpSerialization } from "effect/observability"
+import { OtlpExporter, OtlpLogger, OtlpMetrics, OtlpSerialization } from "effect/observability"
 import { TestClock } from "effect/testing"
 
 describe("OtlpMetrics", () => {
@@ -74,7 +74,7 @@ describe("OtlpMetrics", () => {
       )
     }))
 
-  it.effect("warns about a partial success without retrying rejected deltas", () => {
+  it.effect("warns about partial successes without retrying or exporting the warning", () => {
     const bodies: Array<OtlpExportRequest> = []
     const warnings: Array<unknown> = []
     const logger = Logger.make(({ fiber, message }) => {
@@ -88,7 +88,7 @@ describe("OtlpMetrics", () => {
         Response.json(
           bodies.length === 1
             ? { partialSuccess: { rejectedDataPoints: "1", errorMessage: "field limit exceeded" } }
-            : {}
+            : { partialSuccess: { errorMessage: "slow down" } }
         )
       ))
     })
@@ -105,7 +105,8 @@ describe("OtlpMetrics", () => {
         [[1, 1], [0, 0]]
       )
       assert.deepStrictEqual(warnings, [
-        [["OTLP partial success", { rejected: 1, message: "field limit exceeded" }], "OtlpMetrics"]
+        [["OTLP partial success", { rejected: 1, message: "field limit exceeded" }], "OtlpMetrics"],
+        [["OTLP partial success", { rejected: 0, message: "slow down" }], "OtlpMetrics"]
       ])
     }).pipe(
       Effect.provide(
@@ -115,6 +116,12 @@ describe("OtlpMetrics", () => {
           temporality: "delta",
           exportInterval: "1 hour"
         }).pipe(
+          // An exported warning would show up as an extra request.
+          Layer.provideMerge(OtlpLogger.layer({
+            url: "http://localhost:4318/v1/logs",
+            resource: { serviceName: "repro" },
+            exportInterval: "1 hour"
+          })),
           Layer.provide([OtlpSerialization.layerJson, Layer.succeed(HttpClient.HttpClient, client)])
         )
       ),

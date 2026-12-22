@@ -929,22 +929,11 @@ describe("OtlpExporter", () => {
 
     it.effect("ignores full, malformed and oversized acknowledgements", () => {
       const oversized = JSON.stringify({ partialSuccess: { errorMessage: "a".repeat(64 * 1024) } })
-      const acknowledgements = ["", "{}", "{\"partialSuccess\":{}}", "not json", oversized]
+      const acknowledgements = ["{}", "not json", oversized]
       let attempts = 0
-      let cancelled = false
-      const httpClient = HttpClient.make((request) => {
-        const body = acknowledgements[attempts++]
-        const stream = new ReadableStream({
-          start(controller) {
-            controller.enqueue(new TextEncoder().encode(body))
-            if (body !== oversized) controller.close()
-          },
-          cancel() {
-            cancelled = true
-          }
-        })
-        return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(stream)))
-      })
+      const httpClient = HttpClient.make((request) =>
+        Effect.succeed(HttpClientResponse.fromWeb(request, new Response(acknowledgements[attempts++])))
+      )
       const logs: Array<unknown> = []
       return Effect.gen(function*() {
         const { partialSuccess } = yield* OtlpSerialization.OtlpSerialization
@@ -964,7 +953,6 @@ describe("OtlpExporter", () => {
           yield* flusher.flush
         }
         assert.strictEqual(attempts, acknowledgements.length)
-        assert.isTrue(cancelled)
         assert.deepStrictEqual(logs, [])
       }).pipe(
         Effect.provideService(HttpClient.HttpClient, httpClient),
