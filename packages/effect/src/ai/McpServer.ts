@@ -2952,9 +2952,10 @@ export const layerStdio = <
  * to every session at once, when the whole layer has built. If the build fails
  * or is interrupted, nothing is registered and the next session builds it
  * again. If the layer recovers from the failure of a part of it, as with
- * `Layer.catch`, what that part registered is discarded. The transport discharges the request-level dependencies it supplies
- * (see `ProvidedServices`); any other `McpRequest` marker stays in the
- * requirements and must be met by MCP middleware.
+ * `Layer.catch`, what that part registered is discarded. The transport
+ * discharges the request-level dependencies it supplies (see
+ * `ProvidedServices`); any other `McpRequest` marker stays in the requirements
+ * and must be met by MCP middleware.
  *
  * **Gotchas**
  *
