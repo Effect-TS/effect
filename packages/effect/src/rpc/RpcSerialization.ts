@@ -229,59 +229,77 @@ export const makeNdjsonWith = (
       let size = 0
       // whether to drop input up to the next newline, after rejecting a line
       let skipping = false
-      const fail = (error: unknown): void => {
+      const utf8 = () => decoder ??= new TextDecoder("utf-8", { fatal: true })
+      // Rejects the current line, and drops the rest of it when it is incomplete.
+      const reject = (error: unknown, incomplete: boolean): void => {
+        skipping = incomplete
         decoder = undefined
         line = ""
         size = 0
         if (onDecodeError === undefined) throw error
         onDecodeError(error)
       }
+      const parseFrame = (frame: string, items: Array<unknown>): void => {
+        try {
+          items.push(parse(frame))
+        } catch (cause) {
+          // skip blank lines, including the `\r` of a CRLF line ending
+          if (/^[ \t\r]*$/.test(frame)) return
+          reject(new NdjsonDecodeError({ cause }), false)
+        }
+      }
       return ({
         decode: (data) => {
           const items: Array<unknown> = []
-          let position = 0
-          while (position < data.length) {
-            // Frame bytes before decoding them, so invalid UTF-8 only rejects its
-            // own line. No multibyte character contains a newline byte.
-            const newline = typeof data === "string" ? data.indexOf("\n", position) : data.indexOf(10, position)
+          // whether the complete lines of a byte chunk can still be decoded together
+          let bulk = typeof data !== "string"
+          // Frame bytes before decoding them, so invalid UTF-8 only rejects its
+          // own line. No multibyte character contains a newline byte.
+          for (let start = 0, end = 0; start < data.length; start = end + 1) {
+            const newline = typeof data === "string" ? data.indexOf("\n", start) : data.indexOf(10, start)
             const incomplete = newline === -1
-            const end = incomplete ? data.length : newline
-            const start = position
-            position = end + 1
+            end = incomplete ? data.length : newline
             if (skipping) {
               skipping = incomplete
               continue
             }
+            if (bulk && typeof data !== "string" && size === 0 && !incomplete) {
+              bulk = false
+              const last = data.lastIndexOf(10)
+              if (last > end && !isBufferSizeExceeded(last - start, maxBufferSize)) {
+                let text: string | undefined
+                try {
+                  text = utf8().decode(data.subarray(start, last))
+                } catch {
+                  // one of the lines is invalid, so decode each line to find it
+                  decoder = undefined
+                }
+                if (text !== undefined) {
+                  end = last
+                  for (const frame of text.split("\n")) parseFrame(frame, items)
+                  continue
+                }
+              }
+            }
             size += end - start
             if (isBufferSizeExceeded(size, maxBufferSize)) {
-              skipping = incomplete
-              fail(new MaxBufferSizeExceeded({ maxBufferSize }))
+              reject(new MaxBufferSizeExceeded({ maxBufferSize }), incomplete)
               continue
             }
             try {
               line += typeof data === "string"
                 // flush the decoder, as text cannot complete a character split across byte chunks
                 ? (decoder?.decode() ?? "") + data.slice(start, end)
-                : (decoder ??= new TextDecoder("utf-8", { fatal: true })).decode(
-                  data.subarray(start, end),
-                  { stream: incomplete }
-                )
+                : utf8().decode(data.subarray(start, end), { stream: incomplete })
             } catch (cause) {
-              skipping = incomplete
-              fail(new NdjsonDecodeError({ cause }))
+              reject(new NdjsonDecodeError({ cause }), incomplete)
               continue
             }
             if (incomplete) break
             const frame = line
             line = ""
             size = 0
-            // also skips the `\r` of a CRLF line ending
-            if (/^[ \t\r]*$/.test(frame)) continue
-            try {
-              items.push(parse(frame))
-            } catch (cause) {
-              fail(new NdjsonDecodeError({ cause }))
-            }
+            parseFrame(frame, items)
           }
           return items
         },
@@ -443,19 +461,17 @@ function decodeJsonRpcRaw(
   strict: boolean,
   onDecodeError: ((error: unknown) => void) | undefined
 ) {
-  const reject = (error: JsonRpcDecodeError) => {
-    if (onDecodeError !== undefined) onDecodeError(error)
-    else if (strict) throw error
-  }
-  // Without a handler, non-strict parsers decode every object and skip the rest.
+  // Without a handler, strict parsers throw, while non-strict parsers decode
+  // every object and skip the rest.
+  const reject = onDecodeError ?? (strict ? raise : undefined)
   const isMessage = strict
     ? isStrictJsonRpcMessage
-    : onDecodeError === undefined
+    : reject === undefined
     ? Predicate.isObject
     : isJsonRpcMessage
   if (Array.isArray(decoded)) {
     if (decoded.length === 0) {
-      reject(new JsonRpcDecodeError())
+      reject?.(new JsonRpcDecodeError())
       return []
     }
     const batch = {
@@ -467,7 +483,7 @@ function decodeJsonRpcRaw(
     for (let i = 0; i < decoded.length; i++) {
       const item = decoded[i]
       if (!isMessage(item)) {
-        if (strict || onDecodeError !== undefined) batch.invalidEntries++
+        if (reject !== undefined) batch.invalidEntries++
         continue
       }
       const message = decodeJsonRpcMessage(item as unknown as JsonRpcMessage, controlMessages, strict)
@@ -480,13 +496,17 @@ function decodeJsonRpcRaw(
     // Requests answer the invalid entries with their batch response. Without
     // any, the error is the only response.
     if (batch.size === 0 && batch.invalidEntries > 0) {
-      reject(new JsonRpcDecodeError({ cause: { invalidEntries: batch.invalidEntries } }))
+      reject?.(new JsonRpcDecodeError({ cause: { invalidEntries: batch.invalidEntries } }))
     }
     return messages
   }
   if (isMessage(decoded)) return [decodeJsonRpcMessage(decoded as unknown as JsonRpcMessage, controlMessages, strict)]
-  reject(new JsonRpcDecodeError())
+  reject?.(new JsonRpcDecodeError())
   return []
+}
+
+const raise = (error: unknown): never => {
+  throw error
 }
 
 // Accept null results, but do not let inherited properties identify a message.
@@ -586,8 +606,8 @@ function encodeJsonRpcRaw(
     batches.delete(response.requestId)
     batch.responses.set(response.requestId, response)
     if (batch.size === batch.responses.size) {
-      return Array.from(batch.responses.values(), (response) => encodeJsonRpcMessage(response, strict)!)
-        .concat(invalidRequests(batch.invalidEntries))
+      const responses = Array.from(batch.responses.values(), (response) => encodeJsonRpcMessage(response, strict)!)
+      return batch.invalidEntries === 0 ? responses : responses.concat(invalidRequests(batch.invalidEntries))
     }
     return undefined
   }
