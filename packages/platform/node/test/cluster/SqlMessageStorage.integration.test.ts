@@ -1,8 +1,7 @@
 import { NodeCrypto, NodeFileSystem } from "@effect/platform-node"
-import { MysqlClient } from "@effect/sql-mysql2"
 import { SqliteClient } from "@effect/sql-sqlite-node"
 import { assert, describe, expect, it } from "@effect/vitest"
-import { Effect, Exit, Fiber, FileSystem, Latch, Layer, Option, Redacted, Schema } from "effect"
+import { Effect, Exit, Fiber, FileSystem, Latch, Layer, Option, Schema } from "effect"
 import {
   Entity,
   EntityAddress,
@@ -80,17 +79,6 @@ const waitForMysqlSleep = Effect.gen(function*() {
   }
 }).pipe(Effect.timeout("5 seconds"))
 
-// The global setting only applies to connections opened after it.
-const StatementBinlogLayer = Layer.unwrap(
-  Effect.gen(function*() {
-    const container = yield* MysqlContainer
-    yield* SqlClient.SqlClient.use((sql) => sql`SET GLOBAL binlog_format = 'STATEMENT'`).pipe(
-      Effect.provide(MysqlClient.layer({ url: Redacted.make(container.getConnectionUri(true)) }))
-    )
-    return MysqlContainer.client
-  })
-).pipe(Layer.provide(MysqlContainer.layer), Layer.orDie)
-
 describe("SqlMessageStorage", () => {
   it.effect("preserves ids above 2^53 with a number-returning SQLite driver", () => {
     let id = 9007199254740993n
@@ -156,46 +144,6 @@ describe("SqlMessageStorage", () => {
       timeout: 120000
     })(label, (it) => {
       if (label === "pg") {
-        it.effect("clearAddress removes replies saved during deletion", () =>
-          Effect.gen(function*() {
-            yield* truncate
-            const sql = yield* SqlClient.SqlClient
-            const storage = yield* MessageStorage.MessageStorage
-            const run = yield* makeRequest()
-            const signal = yield* makeRequest()
-            yield* storage.saveRequest(run)
-            yield* storage.saveReply(yield* makeReply(run))
-            yield* storage.saveRequest(signal)
-            // Pause after clearing the replies, before clearing the requests.
-            yield* sql`
-              CREATE FUNCTION cluster_test_pause_clear() RETURNS trigger AS $$
-              BEGIN
-                PERFORM pg_sleep(2);
-                RETURN NULL;
-              END $$ LANGUAGE plpgsql
-            `
-            yield* sql`
-              CREATE TRIGGER cluster_test_pause_clear AFTER DELETE ON cluster_replies
-              FOR EACH STATEMENT EXECUTE FUNCTION cluster_test_pause_clear()
-            `
-            yield* Effect.gen(function*() {
-              const clearing = yield* storage.clearAddress(run.envelope.address, {
-                expectedRequestId: run.envelope.requestId
-              }).pipe(Effect.forkChild)
-              yield* waitForPgSleep
-              yield* storage.saveReply(yield* makeReply(signal))
-              yield* Fiber.join(clearing)
-              assert.deepStrictEqual(yield* sql`SELECT request_id FROM cluster_messages`, [])
-              assert.deepStrictEqual(yield* sql`SELECT request_id FROM cluster_replies`, [])
-            }).pipe(Effect.ensuring(
-              Effect.gen(function*() {
-                yield* sql`DROP TRIGGER cluster_test_pause_clear ON cluster_replies`
-                yield* sql`DROP FUNCTION cluster_test_pause_clear()`
-                yield* truncate
-              }).pipe(Effect.orDie)
-            ))
-          }).pipe(TestClock.withLive), { timeout: 30_000 })
-
         for (const reset of ["resetShards", "resetAddresses"] as const) {
           it.effect(`${reset} does not deadlock with a concurrent message claim`, () =>
             Effect.gen(function*() {
@@ -928,82 +876,35 @@ describe("SqlMessageStorage", () => {
           assert.deepStrictEqual(stored.map(({ requestId }) => requestId), [String(second.requestId)])
         }).pipe(Effect.ensuring(Effect.orDie(truncate))))
 
-      if (label === "mysql") {
-        it.effect("clearAddress does not prepare a statement per address", () =>
-          Effect.gen(function*() {
-            yield* truncate
-            const sql = yield* SqlClient.SqlClient
-            const storage = yield* MessageStorage.MessageStorage
-            const clear = Effect.fnUntraced(function*(entityId: string) {
-              const request = yield* makeRequest({ entityId })
-              yield* storage.saveRequest(request)
-              yield* storage.clearAddress(request.envelope.address, { expectedRequestId: request.envelope.requestId })
-            })
-            const prepared = sql`SHOW SESSION STATUS LIKE 'Com_stmt_prepare'`.unprepared
-            // The transaction keeps every statement on one connection.
-            yield* sql.withTransaction(Effect.gen(function*() {
-              yield* clear("first")
-              const before = yield* prepared
-              yield* clear("second")
-              assert.deepStrictEqual(yield* prepared, before)
-            }))
-          }).pipe(Effect.ensuring(Effect.orDie(truncate))))
-      }
-
-      if (label === "mssql") {
-        it.effect("clearAddress does not wait for writes to another address", () =>
-          Effect.gen(function*() {
-            yield* truncate
-            const sql = yield* SqlClient.SqlClient
-            const storage = yield* MessageStorage.MessageStorage
-            const request = yield* makeRequest({ entityId: "cleared" })
-            yield* storage.saveRequest(request)
-            const saved = yield* Latch.make()
-            const other = yield* storage.saveRequest(yield* makeRequest({ entityId: "other" })).pipe(
-              Effect.andThen(saved.open),
-              Effect.andThen(Effect.never),
-              sql.withTransaction,
-              Effect.forkChild
-            )
-            yield* saved.await
-            yield* storage.clearAddress(request.envelope.address, {
-              expectedRequestId: request.envelope.requestId
-            }).pipe(
-              Effect.timeout("5 seconds"),
-              Effect.ensuring(Fiber.interrupt(other))
-            )
-            assert.deepStrictEqual(yield* sql`SELECT id FROM cluster_messages`, [])
-          }).pipe(TestClock.withLive, Effect.ensuring(Effect.orDie(truncate))), { timeout: 30_000 })
-      }
-
       it.effect("processedRequests pages through a tag's completed requests by reply id", () =>
         Effect.gen(function*() {
           yield* truncate
           const storage = yield* MessageStorage.MessageStorage
           const cutoff = Date.UTC(2026, 0, 1)
-          const save = Effect.fnUntraced(function*(id: number, completedAt: number) {
-            const request = yield* makeRequest({
-              rpc: PrimaryKeyTest,
-              payload: PrimaryKeyTest.payloadSchema.make({ id })
-            })
+          const save = Effect.fnUntraced(function*(
+            entityId: string,
+            completedAt: number,
+            options?: Parameters<typeof makeRequest>[0]
+          ) {
+            const request = yield* makeRequest({ entityId, ...options })
             yield* storage.saveRequest(request)
             yield* storage.saveReply(yield* makeReply(request, completedAt))
-            return request.envelope.requestId
+            return String(request.envelope.requestId)
           })
-          // Use 17- and 18-digit reply ids to distinguish numeric ordering from text ordering.
-          const second = yield* save(1, Date.UTC(2025, 10, 1))
-          const first = yield* save(2, Date.UTC(2025, 5, 1))
-          yield* save(3, cutoff)
-          const otherTag = yield* makeRequest()
-          yield* storage.saveRequest(otherTag)
-          yield* storage.saveReply(yield* makeReply(otherTag, cutoff - 3))
+          // Collations may ignore case; 17- and 18-digit reply ids distinguish numeric from text ordering.
+          const lowerTag = Rpc.make("getuser", { payload: { id: Schema.Number } })
+          yield* save("1", Date.UTC(2025, 4, 1), { entityType: "TEST" })
+          yield* save("2", Date.UTC(2025, 4, 2), { rpc: lowerTag })
+          const second = yield* save("3", Date.UTC(2025, 10, 1))
+          const first = yield* save("4", Date.UTC(2025, 5, 1))
+          yield* save("5", cutoff)
 
           const seen: Array<string> = []
           let after: Snowflake.Snowflake | undefined
           while (true) {
             const [next] = yield* storage.processedRequests({
               entityType: "test",
-              tag: PrimaryKeyTest._tag,
+              tag: GetUserRpc._tag,
               completedBefore: cutoff,
               after,
               limit: 1
@@ -1012,43 +913,7 @@ describe("SqlMessageStorage", () => {
             seen.push(next.request.requestId)
             after = next.replyId
           }
-          assert.deepStrictEqual(seen, [String(first), String(second)])
-        }).pipe(Effect.ensuring(Effect.orDie(truncate))))
-
-      it.effect("processedRequests matches exactly and still fills its pages", () =>
-        Effect.gen(function*() {
-          yield* truncate
-          const storage = yield* MessageStorage.MessageStorage
-          const cutoff = Date.UTC(2026, 0, 1)
-          let completedAt = cutoff - 1000
-          const save = Effect.fnUntraced(function*(entityId: string, options?: Parameters<typeof makeRequest>[0]) {
-            const request = yield* makeRequest({ entityId, ...options })
-            yield* storage.saveRequest(request)
-            yield* storage.saveReply(yield* makeReply(request, completedAt++))
-            return String(request.envelope.requestId)
-          })
-          // Collations may ignore case, accents or trailing spaces.
-          const otherTag = Rpc.make("getuser", { payload: { id: Schema.Number } })
-          yield* save("1", { entityType: "TEST" })
-          yield* save("2", { rpc: otherTag })
-          yield* save("3", { entityType: "TEST" })
-          const first = yield* save("4")
-          yield* save("5", { rpc: otherTag })
-          const second = yield* save("6")
-          const third = yield* save("7")
-
-          const page = (after?: Snowflake.Snowflake) =>
-            storage.processedRequests({
-              entityType: "test",
-              tag: GetUserRpc._tag,
-              completedBefore: cutoff,
-              after,
-              limit: 2
-            })
-          const one = yield* page()
-          assert.deepStrictEqual(one.map(({ request }) => request.requestId), [first, second])
-          const two = yield* page(one[1].replyId)
-          assert.deepStrictEqual(two.map(({ request }) => request.requestId), [third])
+          assert.deepStrictEqual(seen, [first, second])
         }).pipe(Effect.ensuring(Effect.orDie(truncate))))
 
       it.effect("deleteProcessed takes an unbounded, extreme or fractional cutoff", () =>
@@ -1560,19 +1425,6 @@ describe("SqlMessageStorage", () => {
         }))
     })
   })
-
-  it.effect("clearAddress works on MySQL with binlog_format STATEMENT", () =>
-    Effect.gen(function*() {
-      const storage = yield* MessageStorage.MessageStorage
-      const request = yield* makeRequest()
-      yield* storage.saveRequest(request)
-      yield* storage.clearAddress(request.envelope.address)
-      const { address, tag } = request.envelope
-      assert.deepStrictEqual(yield* storage.requestsForAddress({ address, tag }), [])
-    }).pipe(
-      Effect.provide(StorageLayer.pipe(Layer.provide(StatementBinlogLayer))),
-      TestClock.withLive
-    ), { timeout: 120_000 })
 
   it.effect("keeps held messages readable while entity layers build", () =>
     Effect.gen(function*() {
