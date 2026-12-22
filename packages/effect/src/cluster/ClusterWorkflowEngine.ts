@@ -8,6 +8,7 @@
  * @since 4.0.0
  */
 import * as Cause from "../Cause.ts"
+import * as Clock from "../Clock.ts"
 import * as Context from "../Context.ts"
 import * as DateTime from "../DateTime.ts"
 import * as Deferred from "../Deferred.ts"
@@ -48,7 +49,9 @@ import * as Message from "./Message.ts"
 import { MessageStorage } from "./MessageStorage.ts"
 import type { WithExitEncoded } from "./Reply.ts"
 import * as Reply from "./Reply.ts"
+import * as ShardId from "./ShardId.ts"
 import * as Sharding from "./Sharding.ts"
+import * as Singleton from "./Singleton.ts"
 import * as Snowflake from "./Snowflake.ts"
 
 /**
@@ -184,7 +187,7 @@ export const make = Effect.gen(function*() {
     readonly executionId: string
   }) => entityAddress(options.entityType, options.executionId, shardGroupFor(options.workflow, options.executionId))
 
-  const sendDiscard = Effect.fnUntraced(function*(options: {
+  const makeOutgoing = Effect.fnUntraced(function*(options: {
     readonly rpc: Rpc.AnyWithProps
     readonly address: EntityAddress.EntityAddress
     readonly payload: unknown
@@ -201,21 +204,24 @@ export const make = Effect.gen(function*() {
       spanId: span.spanId,
       sampled: span.sampled
     })
-    yield* sharding.sendOutgoing(
-      new Message.OutgoingRequest({
-        envelope,
-        context: Context.empty() as Context.Context<any>,
-        lastReceivedReply: Option.none(),
-        rpc: options.rpc,
-        respond: () => Effect.void,
-        annotations: Context.get(options.rpc.annotations, ClusterSchema.Dynamic)(
-          options.rpc.annotations,
-          envelope as any
-        )
-      }),
-      true
-    )
+    return new Message.OutgoingRequest({
+      envelope,
+      context: Context.empty() as Context.Context<any>,
+      lastReceivedReply: Option.none(),
+      rpc: options.rpc,
+      respond: () => Effect.void,
+      annotations: Context.get(options.rpc.annotations, ClusterSchema.Dynamic)(
+        options.rpc.annotations,
+        envelope as any
+      )
+    })
   })
+
+  const sendDiscard = (options: {
+    readonly rpc: Rpc.AnyWithProps
+    readonly address: EntityAddress.EntityAddress
+    readonly payload: unknown
+  }) => Effect.flatMap(makeOutgoing(options), (message) => sharding.sendOutgoing(message, true))
 
   const requestIdFor = Effect.fnUntraced(function*(options: {
     readonly workflow: Workflow.Any
@@ -228,14 +234,7 @@ export const make = Effect.gen(function*() {
     return yield* storage.requestIdForPrimaryKey({ address, tag: options.tag, id: options.id })
   })
 
-  const replyForRequestId = Effect.fnUntraced(function*(requestId: Snowflake.Snowflake) {
-    const replies = yield* storage.repliesForUnfiltered([requestId])
-    const last = replies[replies.length - 1]
-    if (last && last._tag === "WithExit") {
-      return Option.some(last as WithExitEncoded<Workflow.ResultEncoded<any, any>>)
-    }
-    return Option.none<WithExitEncoded<Workflow.ResultEncoded<any, any>>>()
-  })
+  const replyForRequestId = (requestId: Snowflake.Snowflake) => storedReply(storage, requestId)
 
   const requestReply = Effect.fnUntraced(function*(options: {
     readonly workflow: Workflow.Any
@@ -317,6 +316,43 @@ export const make = Effect.gen(function*() {
         pending.results.has(InterruptSignal.name)
     })
 
+  // Records that `parent` replays this child's stored result, so `retention`
+  // keeps the child until the parent finishes. The reference is saved already
+  // answered: it wakes neither workflow. Returns `false` if the child is not
+  // stored.
+  const keepForParent = Effect.fnUntraced(function*(workflow: Workflow.Any, executionId: string, parent: ParentRef) {
+    const address = entityAddressFor({ workflow, entityType: `Workflow/${workflow._tag}`, executionId })
+    const [run] = yield* storage.requestsForAddress({ address, tag: "run" })
+    if (!run) return false
+    const first = payloadParent(run)
+    if (first && sameParent(first, parent)) return true
+    const reference: ParentRef = { ...parent, detached: true }
+    for (const ref of [parent, reference]) {
+      const existing = yield* storage.requestIdForPrimaryKey({ address, tag: "parent", id: parentPrimaryKey(ref) })
+      if (Option.isSome(existing)) return true
+    }
+    const requestId = Snowflake.Snowflake(run.requestId)
+    const message = yield* makeOutgoing({ rpc: ParentRpc, address, payload: reference })
+    const reply = new Reply.ReplyWithContext<any>({
+      reply: new Reply.WithExit({
+        id: yield* sharding.getSnowflake,
+        requestId: message.envelope.requestId,
+        exit: Exit.void
+      }),
+      context: message.context,
+      rpc: ParentRpc
+    })
+    // Retention only deletes settled runs. Locking an unsettled one could block
+    // its reply behind a caller's open transaction.
+    const settled = isRunSettled(yield* replyForRequestId(requestId))
+    return yield* storage.withTransaction(Effect.gen(function*() {
+      if (settled && !(yield* storage.lockRequest(requestId))) return false
+      const saved = yield* storage.saveRequest(message)
+      if (saved._tag === "Success") yield* storage.saveReply(reply)
+      return true
+    }))
+  })
+
   const sendResumeParent = Effect.fnUntraced(function*(parent: ParentRef, child: ParentRef) {
     // Parents saved before `shardGroup` existed, or in the default group, omit it.
     const workflow = workflows.get(parent.workflowName)
@@ -325,6 +361,8 @@ export const make = Effect.gen(function*() {
       parent.executionId,
       parent.shardGroup ?? (workflow ? shardGroupFor(workflow, parent.executionId) : "default")
     )
+    // Retention deleted the finished parent, and would never delete this wake.
+    if (Option.isNone(yield* storage.requestIdForPrimaryKey({ address, tag: "run", id: "" }))) return
     const requestId = yield* storage.requestIdForPrimaryKey({
       address,
       tag: "resume",
@@ -425,7 +463,13 @@ export const make = Effect.gen(function*() {
       })
     ).pipe(Effect.forkScoped({ startImmediately: true }))
     const reply = yield* replyForRequestId(request.requestId)
-    if (Option.isSome(reply) && isSettled(reply.value)) return true
+    if (Option.isSome(reply)) {
+      if (isSettled(reply.value)) return true
+    } else {
+      // Retention deleted the run, so no reply will arrive.
+      const stored = yield* storage.requestIdForPrimaryKey({ address: request.address, tag: "run", id: "" })
+      if (Option.isNone(stored) || stored.value !== request.requestId) return true
+    }
     yield* Fiber.join(waiter)
     return false
   }, Effect.scoped)
@@ -495,6 +539,31 @@ export const make = Effect.gen(function*() {
     retryPersistenceBounded
   )
 
+  const storedDeferred = Effect.fnUntraced(function*(workflow: Workflow.Any, executionId: string, name: string) {
+    const requestId = yield* requestIdFor({
+      workflow,
+      entityType: `Workflow/${workflow._tag}`,
+      executionId,
+      tag: "deferred",
+      id: name
+    })
+    if (Option.isNone(requestId)) {
+      return Option.none<Exit.Exit<unknown, unknown>>()
+    }
+    const reply = yield* replyForRequestId(requestId.value)
+    if (Option.isSome(reply)) {
+      return Option.some(deferredReplyExit(reply.value))
+    }
+    // The first completion saved under the deferred name wins, so a
+    // request the owner has not processed yet already holds the result.
+    const [request] = yield* storage.unprocessedMessagesById([requestId.value])
+    if (request?.envelope._tag === "Request") {
+      return Option.some(decodeDeferredPayload(request.envelope.payload).exit)
+    }
+    // It was processed after the first read, so its reply is stored now.
+    return Option.map(yield* replyForRequestId(requestId.value), deferredReplyExit)
+  })
+
   const engine = WorkflowEngine.makeUnsafe({
     register: (workflow, execute) =>
       Effect.suspend(() => {
@@ -538,7 +607,8 @@ export const make = Effect.gen(function*() {
                 scope: Scope.makeUnsafe(),
                 retired,
                 idle: Latch.makeUnsafe(true),
-                executing: 0
+                executing: 0,
+                runId: undefined
               }
               yield* Scope.addFinalizer(activation, closeRuns(pending, true))
               pendingByActivation.set(activation, pending)
@@ -586,8 +656,24 @@ export const make = Effect.gen(function*() {
                 Effect.as(reply)
               )
             }
+            // The cache may hold signals of an execution that retention has since
+            // deleted. Awaits read any other missing result from storage.
+            const reloadResults = Effect.suspend(() => {
+              pending.results.clear()
+              return Effect.map(
+                retryPersistence(storedDeferred(workflow, executionId, InterruptSignal.name)),
+                Option.match({
+                  onNone: () => {},
+                  onSome: (exit) => {
+                    pending.results.set(InterruptSignal.name, exit)
+                  }
+                })
+              )
+            })
             return {
               run: (request: Entity.Request<any>) => {
+                const reload = pending.runId !== request.requestId && pending.results.size > 0
+                pending.runId = request.requestId
                 // A superseded instance retained by a finalizer no longer needs its wait sets.
                 currentRun?.instance.awaitedDeferreds.clear()
                 currentRun?.instance.completedDeferreds.clear()
@@ -596,10 +682,8 @@ export const make = Effect.gen(function*() {
                 })
                 const current = { request, instance, activityAwaits: new Map<string, number>(), completing: false }
                 currentRun = current
-                const parent = (request.payload as any)[payloadParentKey] as
-                  | (ParentRef & { readonly detached?: boolean })
-                  | undefined
-                return execute(workflow.payloadSchema.make(request.payload) as object, executionId).pipe(
+                const parent = payloadParent(request)
+                const run = execute(workflow.payloadSchema.make(request.payload) as object, executionId).pipe(
                   Effect.onExit((exit) => {
                     const suspendOnFailure = Context.get(workflow.annotations, Workflow.SuspendOnFailure)
                     // An annotated cluster abandonment means this owner can no
@@ -614,6 +698,7 @@ export const make = Effect.gen(function*() {
                       current.completing = true
                       const parents = (yield* storage.requestsForAddress({ address, tag: "parent" }))
                         .map((registration) => registration.payload as ParentRef)
+                        .filter((ref) => !ref.detached)
                       // Registrations are unique by parent; only an older caller's payload parent can repeat one.
                       if (parent && !parent.detached && !parents.some((ref) => sameParent(ref, parent))) {
                         parents.push(parent)
@@ -676,6 +761,7 @@ export const make = Effect.gen(function*() {
                   // Request middleware and local callers may carry another entity's context.
                   Effect.provideService(CurrentActivationScope, activation)
                 ) as any
+                return reload ? Effect.andThen(reloadResults, run) : run
               },
 
               activity(request: Entity.Request<any>) {
@@ -766,6 +852,7 @@ export const make = Effect.gen(function*() {
 
               parent: (request: Entity.Request<any>) => {
                 const ref = request.payload as ParentRef
+                if (ref.detached) return Effect.void
                 // The exiting run may have listed parents before this
                 // registration; wait for its reply, then wake.
                 if (currentRun?.completing) {
@@ -819,15 +906,22 @@ export const make = Effect.gen(function*() {
               payload,
             { discard }
           )
-          if (!ref || detached || sameParent(ref, { workflowName: workflow._tag, executionId })) {
+          if (!ref || sameParent(ref, { workflowName: workflow._tag, executionId })) {
             return run
           }
-          // Discarded, so an open transaction or an older runner cannot block it.
-          const register = Effect.flatMap(
-            runReply(workflow, executionId),
-            (reply) => isRunSettled(reply) ? Effect.void : client.parent(ref, { discard: true })
-          )
-          return Effect.andThen(register, run)
+          const keep = keepForParent(workflow, executionId, ref)
+          const register = Effect.gen(function*() {
+            if (detached) return yield* keep
+            // Retention may delete a settled child first, so register for its next run.
+            if (!isRunSettled(yield* runReply(workflow, executionId)) || !(yield* keep)) {
+              // Discarded, so an open transaction or an older runner cannot block it.
+              yield* client.parent(ref, { discard: true })
+            }
+            return true
+          })
+          // A detached run usually stores this parent in its payload, unless
+          // another caller started it first.
+          return Effect.flatMap(register, (kept) => Effect.tap(run, () => kept ? Effect.void : keep))
         }),
         // A failed save inside a workflow would be stored as its result. Top-level
         // calls still fail, so their callers are not blocked during an outage.
@@ -959,28 +1053,7 @@ export const make = Effect.gen(function*() {
           if (exit) {
             return Option.some(exit)
           }
-          const requestId = yield* requestIdFor({
-            workflow: instance.workflow,
-            entityType: `Workflow/${instance.workflow._tag}`,
-            executionId: instance.executionId,
-            tag: "deferred",
-            id: deferred.name
-          })
-          if (Option.isNone(requestId)) {
-            return Option.none<Exit.Exit<unknown, unknown>>()
-          }
-          const reply = yield* replyForRequestId(requestId.value)
-          if (Option.isSome(reply)) {
-            return Option.some(deferredReplyExit(reply.value))
-          }
-          // The first completion saved under the deferred name wins, so a
-          // request the owner has not processed yet already holds the result.
-          const [request] = yield* storage.unprocessedMessagesById([requestId.value])
-          if (request?.envelope._tag === "Request") {
-            return Option.some(decodeDeferredPayload(request.envelope.payload).exit)
-          }
-          // It was processed after the first read, so its reply is stored now.
-          return Option.map(yield* replyForRequestId(requestId.value), deferredReplyExit)
+          return yield* storedDeferred(instance.workflow, instance.executionId, deferred.name)
         })),
         // Uninterruptible exit cleanup reads the interrupt signal, so bound its retries.
         deferred.name === InterruptSignal.name ? retryPersistenceBounded : retryPersistence
@@ -1131,7 +1204,21 @@ interface ActivationState {
   readonly retired: Latch.Latch | undefined
   readonly idle: Latch.Latch
   executing: number
+  // The run that `results` belongs to.
+  runId: Snowflake.Snowflake | undefined
 }
+
+const lastExit = (
+  replies: ReadonlyArray<Reply.Encoded>
+): Option.Option<WithExitEncoded<Workflow.ResultEncoded<any, any>>> => {
+  const last = replies[replies.length - 1]
+  return last && last._tag === "WithExit"
+    ? Option.some(last as WithExitEncoded<Workflow.ResultEncoded<any, any>>)
+    : Option.none()
+}
+
+const storedReply = (storage: MessageStorage["Service"], requestId: Snowflake.Snowflake) =>
+  Effect.map(storage.repliesForUnfiltered([requestId]), lastExit)
 
 const isSuspendedReply = (reply: WithExitEncoded<Workflow.ResultEncoded<any, any>>) =>
   reply.exit._tag === "Success" && reply.exit.value._tag === "Suspended"
@@ -1175,22 +1262,31 @@ const ResumeRpc = Rpc.make("resume", { payload: ResumePayload })
 const ParentRefSchema = Schema.Struct({
   workflowName: Schema.String,
   executionId: Schema.String,
-  shardGroup: Schema.optional(Schema.String)
+  shardGroup: Schema.optional(Schema.String),
+  // Only keeps the child from retention; the child does not wake this parent.
+  detached: Schema.optional(Schema.Boolean)
 })
 type ParentRef = typeof ParentRefSchema.Type
 
 // The shard group only routes the wake, so it is not part of a parent's identity.
 const sameParent = (a: ParentRef, b: ParentRef) => a.workflowName === b.workflowName && a.executionId === b.executionId
 
+// Length-prefixed so an execution id containing a separator cannot collide. A
+// detached reference must not stand in for a later registration that wakes.
+const parentPrimaryKey = (parent: ParentRef) =>
+  `${parent.detached ? "detached:" : ""}${parent.workflowName.length}:${parent.workflowName}:${parent.executionId}`
+
 const ParentRpc = Rpc.make("parent", {
   payload: ParentRefSchema.fields,
-  // Length-prefixed so an execution id containing a separator cannot collide.
-  primaryKey: (parent) => `${parent.workflowName.length}:${parent.workflowName}:${parent.executionId}`
+  primaryKey: parentPrimaryKey
 })
   .annotate(ClusterSchema.Persisted, true)
   .annotate(ClusterSchema.Uninterruptible, "server")
 
 const payloadParentKey = "~effect/cluster/ClusterWorkflowEngine/payloadParentKey"
+
+const payloadParent = (run: { readonly payload: unknown }) =>
+  (run.payload as any)[payloadParentKey] as ParentRef | undefined
 
 // Workflow state is durable, so an idle entity (completed or suspended) can
 // be released quickly and is rebuilt from storage when the next message
@@ -1203,10 +1299,7 @@ const makeWorkflowEntity = (workflow: Workflow.Any) =>
     Rpc.make("run", {
       payload: {
         ...workflow.payloadSchema.fields,
-        [payloadParentKey]: Schema.optional(Schema.Struct({
-          ...ParentRefSchema.fields,
-          detached: Schema.optional(Schema.Boolean)
-        }))
+        [payloadParentKey]: Schema.optional(ParentRefSchema)
       },
       primaryKey: () => "",
       success: Workflow.Result({
@@ -1299,7 +1392,7 @@ const InterruptSignal = DurableDeferred.make("Workflow/InterruptSignal")
  * idempotency key after deleting rows can return stale results or leave requests
  * unanswered. Give each test unique idempotency keys instead of clearing storage,
  * or stop every runner sharing the store and wait for their scopes to close
- * before clearing it.
+ * before clearing it. Use `retention` to delete finished executions safely.
  *
  * @stability unstable
  * @category layers
@@ -1312,6 +1405,163 @@ export const layer: Layer.Layer<
 > = ClockEntityLayer.pipe(
   Layer.provideMerge(Layer.effect(WorkflowEngine.WorkflowEngine)(make))
 )
+
+const retentionBatchSize = 100
+
+/**
+ * Creates a layer that registers a singleton deleting a workflow's finished
+ * executions once they are older than `retention`.
+ *
+ * **When to use**
+ *
+ * Use when a workflow would otherwise keep the messages and replies of every
+ * execution it has ever run.
+ *
+ * **Details**
+ *
+ * Every `interval` (default 10 minutes), the singleton deletes each execution
+ * that succeeded, failed or was interrupted more than `retention` ago, with its
+ * activities, deferred results and durable clocks. Suspended executions are
+ * kept, including ones parked by `Workflow.SuspendOnFailure`.
+ *
+ * A parent workflow reads its children's stored results each time it replays,
+ * so a child is kept until every parent that executed it has finished, however
+ * old the child is. Failures are logged and retried on the next interval.
+ *
+ * The singleton runs in `shardGroup` (default `"default"`), not the workflow's
+ * shard group.
+ *
+ * **Gotchas**
+ *
+ * - Executing a workflow again with the same idempotency key after deletion
+ *   starts a new execution, and polling the old execution returns nothing.
+ * - A signal that arrives after deletion stays stored, and a new execution with
+ *   the same idempotency key reads it.
+ * - Children of a parent that never finishes are never deleted.
+ * - Earlier versions did not record a parent that executed an already finished
+ *   child, or a running child with `detached: true`. Such a parent only
+ *   protects the child once it replays on this version, so upgrade every runner
+ *   and let suspended parents replay before adding this layer.
+ * - Include the layer on every runner that can be assigned `shardGroup`, so it
+ *   keeps running when shards move.
+ * - On MySQL before 8.0.20 and on MariaDB, set the transaction isolation level
+ *   to READ COMMITTED, or a deletion can deadlock with a concurrent reply.
+ *
+ * **Example** (Deleting month-old executions)
+ *
+ * ```ts
+ * import { Effect, Layer, Schema } from "effect"
+ * import { ClusterWorkflowEngine } from "effect/cluster"
+ * import { Workflow } from "effect/workflow"
+ *
+ * const SendInvoice = Workflow.make("SendInvoice", {
+ *   payload: { id: Schema.String },
+ *   idempotencyKey: ({ id }) => id
+ * })
+ *
+ * export const SendInvoiceLive = Layer.mergeAll(
+ *   SendInvoice.toLayer(() => Effect.void),
+ *   ClusterWorkflowEngine.retention({ workflow: SendInvoice, retention: "30 days" })
+ * )
+ * ```
+ *
+ * @stability unstable
+ * @category layers
+ * @since 4.2.2
+ */
+export const retention = (options: {
+  readonly workflow: Workflow.Any
+  readonly retention: Duration.Input
+  readonly interval?: Duration.Input | undefined
+  readonly shardGroup?: string | undefined
+}): Layer.Layer<never, never, Sharding.Sharding | MessageStorage> => {
+  const entityType = `Workflow/${options.workflow._tag}`
+  const retentionMillis = Duration.toMillis(options.retention)
+  const interval = options.interval ?? Duration.minutes(10)
+  return Singleton.make(
+    `effect/cluster/ClusterWorkflowEngine/retention/${options.workflow._tag}`,
+    Effect.gen(function*() {
+      const storage = yield* MessageStorage
+      while (true) {
+        yield* Effect.sleep(interval)
+        const completedBefore = (yield* Clock.currentTimeMillis) - retentionMillis
+        yield* clearFinished(storage, entityType, completedBefore).pipe(
+          Effect.catchCause((cause) => Effect.logWarning("Workflow retention failed", cause))
+        )
+      }
+    }).pipe(
+      Effect.annotateLogs({
+        module: "effect/cluster/ClusterWorkflowEngine",
+        workflow: options.workflow._tag
+      })
+    ),
+    { shardGroup: options.shardGroup }
+  )
+}
+
+const clearFinished = Effect.fnUntraced(function*(
+  storage: MessageStorage["Service"],
+  entityType: string,
+  completedBefore: number
+) {
+  let after: Snowflake.Snowflake | undefined
+  while (true) {
+    const page = yield* storage.processedRequests({
+      entityType,
+      tag: "run",
+      completedBefore,
+      after,
+      limit: retentionBatchSize
+    })
+    const replies = yield* storage.repliesForUnfiltered(
+      page.map(({ request }) => Snowflake.Snowflake(request.requestId))
+    )
+    const settled = new Set<string>()
+    for (const reply of replies) {
+      if (isRunSettled(lastExit([reply]))) settled.add(reply.requestId)
+    }
+    for (const { request } of page) {
+      // SQL collations can match entity types that differ in case.
+      if (settled.has(request.requestId) && request.address.entityType === entityType) {
+        yield* clearExecution(storage, request)
+      }
+    }
+    if (page.length < retentionBatchSize) return
+    after = page[page.length - 1].replyId
+  }
+})
+
+const clearExecution = (storage: MessageStorage["Service"], run: Envelope.PartialRequestEncoded) => {
+  // Storage matches these addresses by type and id, so any shard works.
+  const address = (entityType: string, executionId: string) =>
+    EntityAddress.make({
+      entityType: EntityType.make(entityType),
+      entityId: EntityId.make(executionId),
+      shardId: ShardId.make(run.address.shardId.group, run.address.shardId.id)
+    })
+  const executionId = run.address.entityId
+  const self = address(run.address.entityType, executionId)
+  return storage.withTransaction(Effect.gen(function*() {
+    // `keepForParent` takes the same lock, so no parent can start relying on
+    // the result between this check and the deletion.
+    if (!(yield* storage.lockRequest(Snowflake.Snowflake(run.requestId)))) return
+    const parents = (yield* storage.requestsForAddress({ address: self, tag: "parent" })).map(({ payload }) =>
+      payload as ParentRef
+    )
+    const first = payloadParent(run)
+    if (first) parents.push(first)
+    for (const parent of parents) {
+      const requestId = yield* storage.requestIdForPrimaryKey({
+        address: address(`Workflow/${parent.workflowName}`, parent.executionId),
+        tag: "run",
+        id: ""
+      })
+      if (Option.isSome(requestId) && !isRunSettled(yield* storedReply(storage, requestId.value))) return
+    }
+    yield* storage.clearAddress(self)
+    yield* storage.clearAddress(address(ClockEntity.type, executionId))
+  }))
+}
 
 const payloadShape = (workflow: Workflow.Any): string => {
   try {

@@ -3074,6 +3074,237 @@ describe.concurrent("ClusterWorkflowEngine", () => {
       }).pipe(Effect.provide(Layer.mergeAll(ParentLayer, ChildLayer).pipe(Layer.provideMerge(TestWorkflowLayer))))
     }))
 
+  for (
+    const scenario of [
+      { name: "a child it started", startFirst: false, finishFirst: false, detached: false },
+      { name: "a child that had already finished", startFirst: true, finishFirst: true, detached: false },
+      { name: "a detached child it started", startFirst: false, finishFirst: false, detached: true },
+      { name: "a detached child that was already running", startFirst: true, finishFirst: false, detached: true },
+      { name: "a detached child that had already finished", startFirst: true, finishFirst: true, detached: true }
+    ]
+  ) {
+    it.effect(`retention keeps ${scenario.name} until the parent finishes`, () =>
+      Effect.gen(function*() {
+        let childRuns = 0
+        let parentRuns = 0
+        const ChildGate = DurableDeferred.make("RetainedChild/Gate")
+        const ParentGate = DurableDeferred.make("RetainedParent/Gate")
+        const Child = Workflow.make("RetainedChild", {
+          payload: {},
+          success: Schema.Number,
+          idempotencyKey: () => "child"
+        })
+        const Parent = Workflow.make("RetainedParent", {
+          payload: {},
+          success: Schema.Union([Schema.Number, Schema.String]),
+          idempotencyKey: () => "parent"
+        })
+        const layer = Layer.mergeAll(
+          Child.toLayer(Effect.fnUntraced(function*() {
+            childRuns++
+            yield* DurableDeferred.await(ChildGate)
+            return 42
+          })),
+          Parent.toLayer(Effect.fnUntraced(function*() {
+            parentRuns++
+            const result = scenario.detached
+              ? yield* Child.execute({}, { discard: true, detached: true })
+              : yield* Child.execute({})
+            yield* DurableDeferred.await(ParentGate)
+            return result
+          })),
+          ClusterWorkflowEngine.retention({ workflow: Child, retention: "1 minute", interval: "10 seconds" }),
+          ClusterWorkflowEngine.retention({ workflow: Parent, retention: "1 minute", interval: "10 seconds" })
+        ).pipe(Layer.provideMerge(makeTestWorkflowEngine()))
+
+        yield* Effect.gen(function*() {
+          const driver = yield* MessageStorage.MemoryDriver
+          const childId = yield* Child.executionId({})
+          const finishChild = Effect.gen(function*() {
+            yield* pollUntil(Child, childId, "Suspended")
+            yield* DurableDeferred.succeed(ChildGate, {
+              token: DurableDeferred.tokenFromExecutionId(ChildGate, { workflow: Child, executionId: childId }),
+              value: void 0
+            })
+            yield* pollUntil(Child, childId, "Complete")
+          })
+          yield* TestClock.adjust(1)
+          if (scenario.startFirst) yield* Child.execute({}, { discard: true })
+          if (scenario.finishFirst) yield* finishChild
+          const parentId = yield* Parent.execute({}, { discard: true })
+          yield* pollUntil(Parent, parentId, "Suspended")
+          if (!scenario.finishFirst) yield* finishChild
+          const childRunsBefore = childRuns
+          // Let the child's wake replay the parent before measuring its next replay.
+          yield* TestClock.adjust("10 seconds")
+
+          yield* TestClock.adjust("3 minutes")
+          assert(Option.isSome(yield* Child.poll(childId)), "an unfinished parent must keep its child")
+
+          const parentRunsBefore = parentRuns
+          yield* DurableDeferred.succeed(ParentGate, {
+            token: DurableDeferred.tokenFromExecutionId(ParentGate, { workflow: Parent, executionId: parentId }),
+            value: void 0
+          })
+          assert.deepStrictEqual(
+            yield* pollUntil(Parent, parentId, "Complete"),
+            new Workflow.Complete({ exit: Exit.succeed(scenario.detached ? childId : 42) })
+          )
+          assert.isAbove(parentRuns, parentRunsBefore)
+          assert.strictEqual(childRuns, childRunsBefore, "the parent's replay must not run its child again")
+
+          // The parent has finished, so the child goes before the parent expires.
+          yield* TestClock.adjust("30 seconds")
+          assert(Option.isNone(yield* Child.poll(childId)))
+          assert(Option.isSome(yield* Parent.poll(parentId)))
+          yield* TestClock.adjust("2 minutes")
+          assert.strictEqual(driver.requests.size, 0)
+        }).pipe(Effect.provide(layer))
+      }))
+  }
+
+  it.effect("retention deletes finished executions with their clocks and keeps suspended ones", () =>
+    Effect.gen(function*() {
+      const attempts: Array<string> = []
+      const Gate = DurableDeferred.make("RetentionStates/Gate")
+      const States = Workflow.make("RetentionStates", {
+        payload: { id: Schema.Literals(["success", "failure", "interrupted", "waiting"]) },
+        error: Schema.String,
+        idempotencyKey: ({ id }) => id
+      })
+      const Parked = Workflow.make("RetentionParked", {
+        payload: {},
+        error: Schema.String,
+        idempotencyKey: () => "parked"
+      }).annotate(Workflow.SuspendOnFailure, true)
+      const layer = Layer.mergeAll(
+        States.toLayer(Effect.fnUntraced(function*({ id }) {
+          yield* Activity.make({ name: "attempt", execute: Effect.sync(() => attempts.push(id)) })
+          if (id === "interrupted" || id === "waiting") return yield* DurableDeferred.await(Gate)
+          yield* DurableClock.sleep({ name: "nap", duration: "1 minute", inMemoryThreshold: 0 })
+          if (id === "failure") return yield* Effect.fail("boom")
+        })),
+        Parked.toLayer(() => Effect.fail("boom")),
+        ClusterWorkflowEngine.retention({ workflow: States, retention: "10 minutes", interval: "1 minute" }),
+        ClusterWorkflowEngine.retention({ workflow: Parked, retention: "10 minutes", interval: "1 minute" })
+      ).pipe(Layer.provideMerge(makeTestWorkflowEngine()))
+
+      yield* Effect.gen(function*() {
+        const driver = yield* MessageStorage.MemoryDriver
+        yield* TestClock.adjust(1)
+        const execute = (id: typeof States.payloadSchema.Type["id"]) => States.execute({ id }, { discard: true })
+        const success = yield* execute("success")
+        const failure = yield* execute("failure")
+        const interrupted = yield* execute("interrupted")
+        const waiting = yield* execute("waiting")
+        const parked = yield* Parked.execute({}, { discard: true })
+        yield* pollUntil(States, interrupted, "Suspended")
+        yield* States.interrupt(interrupted)
+        yield* TestClock.adjust("2 minutes")
+        for (const id of [success, failure, interrupted]) yield* pollUntil(States, id, "Complete")
+
+        yield* TestClock.adjust("5 minutes")
+        for (const id of [success, failure, interrupted]) assert(Option.isSome(yield* States.poll(id)))
+
+        yield* TestClock.adjust("10 minutes")
+        for (const id of [success, failure, interrupted]) assert(Option.isNone(yield* States.poll(id)))
+        yield* pollUntil(States, waiting, "Suspended")
+        yield* pollUntil(Parked, parked, "Suspended")
+        assert.deepStrictEqual(
+          new Set(driver.journal.map((envelope) => envelope.address.entityId as string)),
+          new Set([waiting, parked])
+        )
+
+        // The idempotency key starts a new execution.
+        assert.strictEqual(attempts.filter((id) => id === "success").length, 1)
+        yield* execute("success")
+        yield* TestClock.adjust("2 minutes")
+        yield* pollUntil(States, success, "Complete")
+        assert.strictEqual(attempts.filter((id) => id === "success").length, 2)
+      }).pipe(Effect.provide(layer))
+    }))
+
+  it.effect("an execution started after retention ignores the deleted execution's signals on a live entity", () =>
+    Effect.gen(function*() {
+      const First = DurableDeferred.make("RetentionRerun/First", { success: Schema.String })
+      const Second = DurableDeferred.make("RetentionRerun/Second", { success: Schema.String })
+      const Rerun = Workflow.make("RetentionRerun", {
+        payload: {},
+        success: Schema.String,
+        idempotencyKey: () => "one"
+      })
+      const layer = Layer.mergeAll(
+        Rerun.toLayer(Effect.fnUntraced(function*() {
+          return `${yield* DurableDeferred.await(First)}:${yield* DurableDeferred.await(Second)}`
+        })),
+        // Delete well within the entity's idle time, so its activation is reused.
+        ClusterWorkflowEngine.retention({ workflow: Rerun, retention: "1 second", interval: "1 second" })
+      ).pipe(Layer.provideMerge(makeTestWorkflowEngine()))
+
+      yield* Effect.gen(function*() {
+        yield* TestClock.adjust(1)
+        const executionId = yield* Rerun.executionId({})
+        const signal = (deferred: typeof First, value: string) =>
+          DurableDeferred.succeed(deferred, {
+            token: DurableDeferred.tokenFromExecutionId(deferred, { workflow: Rerun, executionId }),
+            value
+          })
+        yield* Rerun.execute({}, { discard: true })
+        yield* pollUntil(Rerun, executionId, "Suspended")
+        yield* signal(First, "old")
+        yield* signal(Second, "old")
+        yield* pollUntil(Rerun, executionId, "Complete")
+        yield* TestClock.adjust("3 seconds")
+        assert(Option.isNone(yield* Rerun.poll(executionId)))
+
+        // A signal sent after the deletion belongs to the next execution.
+        yield* signal(Second, "late")
+        yield* TestClock.adjust(10)
+        yield* Rerun.execute({}, { discard: true })
+        yield* pollUntil(Rerun, executionId, "Suspended")
+        yield* signal(First, "new")
+        assert.deepStrictEqual(
+          yield* pollUntil(Rerun, executionId, "Complete"),
+          new Workflow.Complete({ exit: Exit.succeed("new:late") })
+        )
+        yield* TestClock.adjust("1 minute")
+        const driver = yield* MessageStorage.MemoryDriver
+        assert.strictEqual(driver.requests.size, 0, "every request must be answered and deleted")
+      }).pipe(Effect.provide(layer))
+    }))
+
+  it.effect("a child finishing after retention deleted its parent leaves no wake behind", () =>
+    Effect.gen(function*() {
+      const Gate = DurableDeferred.make("RetentionOutlives/Gate")
+      const Child = Workflow.make("RetentionOutlivesChild", { payload: {}, idempotencyKey: () => "child" })
+      const Parent = Workflow.make("RetentionOutlivesParent", { payload: {}, idempotencyKey: () => "parent" })
+      const layer = Layer.mergeAll(
+        Child.toLayer(() => DurableDeferred.await(Gate)),
+        Parent.toLayer(() => Effect.asVoid(Child.execute({}, { discard: true }))),
+        ClusterWorkflowEngine.retention({ workflow: Child, retention: "1 minute", interval: "10 seconds" }),
+        ClusterWorkflowEngine.retention({ workflow: Parent, retention: "1 minute", interval: "10 seconds" })
+      ).pipe(Layer.provideMerge(makeTestWorkflowEngine()))
+
+      yield* Effect.gen(function*() {
+        const driver = yield* MessageStorage.MemoryDriver
+        yield* TestClock.adjust(1)
+        const parentId = yield* Parent.execute({}, { discard: true })
+        yield* pollUntil(Parent, parentId, "Complete")
+        const childId = yield* Child.executionId({})
+        yield* pollUntil(Child, childId, "Suspended")
+        yield* TestClock.adjust("2 minutes")
+        assert(Option.isNone(yield* Parent.poll(parentId)))
+
+        yield* DurableDeferred.succeed(Gate, {
+          token: DurableDeferred.tokenFromExecutionId(Gate, { workflow: Child, executionId: childId }),
+          value: void 0
+        })
+        yield* pollUntil(Child, childId, "Complete")
+        yield* TestClock.adjust("2 minutes")
+        assert.strictEqual(driver.requests.size, 0)
+      }).pipe(Effect.provide(layer))
+    }))
+
   it.effect("reacquires shards after a forced release abandons a parent waking from its child", () =>
     Effect.gen(function*() {
       let storageDown = false

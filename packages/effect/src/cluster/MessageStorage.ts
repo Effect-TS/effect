@@ -262,6 +262,34 @@ export class MessageStorage extends Context.Service<MessageStorage, {
   }) => Effect.Effect<number, PersistenceError>
 
   /**
+   * Retrieves up to `limit` of an entity type's completed requests for an RPC
+   * tag, ordered by the id of their `WithExit` reply.
+   *
+   * **Details**
+   *
+   * Requests are selected by completion time as in `deleteProcessed`. To read
+   * the next page, pass the last `replyId` as `after`.
+   */
+  readonly processedRequests: (options: {
+    readonly entityType: string
+    readonly tag: string
+    readonly completedBefore: number
+    readonly after?: Snowflake.Snowflake | undefined
+    readonly limit: number
+  }) => Effect.Effect<Array<ProcessedRequest>, PersistenceError>
+
+  /**
+   * Locks a stored request until the surrounding `withTransaction` ends,
+   * returning `false` if it is no longer stored.
+   *
+   * **Details**
+   *
+   * Another transaction locking the same request waits, then sees every write
+   * made under the lock. Replies to the request wait too.
+   */
+  readonly lockRequest: (requestId: Snowflake.Snowflake) => Effect.Effect<boolean, PersistenceError>
+
+  /**
    * Wraps requests in storage transactions.
    *
    * `WithExit` replies and discarded sends saved in a transaction notify after
@@ -385,6 +413,19 @@ export declare namespace SaveResult {
   export interface Constructor extends Data.TaggedEnum.WithGenerics<1> {
     readonly taggedEnum: SaveResult<this["A"] extends Rpc.Any ? this["A"] : never>
   }
+}
+
+/**
+ * A completed request returned by `MessageStorage.processedRequests`, with the
+ * id of its `WithExit` reply.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.2
+ */
+export interface ProcessedRequest {
+  readonly request: Envelope.PartialRequestEncoded
+  readonly replyId: Snowflake.Snowflake
 }
 
 /**
@@ -561,6 +602,30 @@ export type Encoded = {
     readonly completedBefore: number
     readonly limit: number
   }) => Effect.Effect<number, PersistenceError>
+
+  /**
+   * Retrieves up to `limit` of an entity type's completed requests for an RPC
+   * tag, ordered by the id of their `WithExit` reply.
+   *
+   * **Details**
+   *
+   * Requests are selected by completion time as in `deleteProcessed`. Only
+   * requests whose reply id is greater than `after` are returned.
+   */
+  readonly processedRequests: (options: {
+    readonly entityType: string
+    readonly tag: string
+    readonly completedBefore: number
+    readonly after?: Snowflake.Snowflake | undefined
+    readonly limit: number
+  }) => Effect.Effect<Array<ProcessedRequest>, PersistenceError>
+
+  /**
+   * Locks a stored request until the surrounding `withTransaction` ends,
+   * returning `false` if it is no longer stored. Reads made after acquiring the
+   * lock must see every write committed by its previous holder.
+   */
+  readonly lockRequest: (requestId: Snowflake.Snowflake) => Effect.Effect<boolean, PersistenceError>
 
   /**
    * Used to wrap requests with transactions.
@@ -876,6 +941,8 @@ export const makeEncoded: (encoded: Encoded) => Effect.Effect<
     resetAddresses: (addresses) => addresses.length === 0 ? Effect.void : encoded.resetAddresses(addresses),
     clearAddress: encoded.clearAddress,
     deleteProcessed: encoded.deleteProcessed,
+    processedRequests: encoded.processedRequests,
+    lockRequest: encoded.lockRequest,
     resetShards: (shardIds) => {
       const shards = Array.from(shardIds, (id) => id.toString())
       if (!Arr.isArrayNonEmpty(shards)) return Effect.void
@@ -1010,6 +1077,8 @@ export const noop: MessageStorage["Service"] = Effect.runSync(make({
   resetAddresses: () => Effect.void,
   clearAddress: () => Effect.void,
   deleteProcessed: () => Effect.succeed(0),
+  processedRequests: () => Effect.succeed([]),
+  lockRequest: () => Effect.succeed(false),
   resetShards: () => Effect.void,
   withTransaction: identity
 }))
@@ -1311,6 +1380,7 @@ export class MemoryDriver extends Context.Service<MemoryDriver>()("effect/cluste
             unprocessed.delete(envelope)
             lastRead.delete(envelope)
             if (envelope._tag === "Request") {
+              for (const reply of requests.get(envelope.requestId)?.replies ?? []) replyIds.delete(reply.id)
               requests.delete(envelope.requestId)
             }
             journal.splice(i, 1)
@@ -1344,6 +1414,23 @@ export class MemoryDriver extends Context.Service<MemoryDriver>()("effect/cluste
           }
           return deleted.size
         }),
+      processedRequests: ({ after, completedBefore, entityType, limit, tag }) =>
+        Effect.sync(() => {
+          const out: Array<ProcessedRequest> = []
+          for (const { envelope, replies } of requests.values()) {
+            if (
+              envelope._tag !== "Request" || envelope.tag !== tag || envelope.address.entityType !== entityType
+            ) continue
+            const exit = replies.find((reply) => reply._tag === "WithExit")
+            if (!exit) continue
+            const replyId = Snowflake.Snowflake(exit.id)
+            if (Snowflake.timestamp(replyId) >= completedBefore || (after !== undefined && replyId <= after)) continue
+            out.push({ request: envelope, replyId })
+          }
+          return out.sort((a, b) => a.replyId < b.replyId ? -1 : 1).slice(0, limit)
+        }),
+      // Memory has no transaction isolation, so there is nothing to lock.
+      lockRequest: (requestId) => Effect.sync(() => requests.has(String(requestId))),
       resetShards: (shardIds) =>
         Effect.sync(() => {
           const shards = new Set(shardIds)

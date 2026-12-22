@@ -19,7 +19,8 @@
  * plaintext, byte-compatible with rows written by previous versions.
  *
  * Do not delete rows directly while a runner is live. Use `MessageRetention` to
- * delete completed requests of ordinary entities, and see
+ * delete completed requests of ordinary entities, and
+ * `ClusterWorkflowEngine.retention` to delete finished workflow executions. See
  * `ClusterWorkflowEngine.layer` for resetting workflow storage between tests.
  *
  * On MySQL, `deleteProcessed` needs MySQL 8.0.1+ or MariaDB 10.6+ for
@@ -577,6 +578,25 @@ export const makeEncodedStorage: (options?: {
     mssql: () => (limit: number) => sql.literal(`OFFSET 0 ROWS FETCH NEXT ${Math.floor(limit)} ROWS ONLY`),
     orElse: () => (limit: number) => sql.literal(`LIMIT ${Math.floor(limit)}`)
   })
+  // The first id a reply completed at `completedBefore` could have. No signed
+  // snowflake id is below `undefined`, which also covers -Infinity and NaN.
+  const replyIdCutoff = (completedBefore: number): Snowflake.Snowflake | undefined =>
+    completedBefore > Snowflake.constEpochMillis - 2 ** 41
+      // Reply timestamps are whole milliseconds, so round up. Every signed
+      // snowflake id is below the cap, which also covers Infinity.
+      ? Snowflake.make({
+        timestamp: Math.min(Math.ceil(completedBefore), Snowflake.constEpochMillis + 2 ** 41),
+        machineId: MachineId.make(0),
+        sequence: 0
+      })
+      : undefined
+  const processedBefore = (entityType: string, cutoff: Snowflake.Snowflake) =>
+    sql`
+      entity_type = ${entityType}
+      AND kind = ${messageKindRequest}
+      AND processed = ${sqlTrue}
+      AND last_reply_id < ${sql.literal(String(cutoff))}
+    `
   const groupAddresses = (addresses: ReadonlyArray<EntityAddress.EntityAddress>) => {
     const byShard = new Map<string, Map<string, Array<EntityAddress.EntityAddress>>>()
     for (const address of addresses) {
@@ -980,49 +1000,37 @@ export const makeEncodedStorage: (options?: {
           withTracerDisabled
         ),
 
-    clearAddress: (address) =>
-      sql`
-        DELETE FROM ${repliesTableSql}
-        WHERE request_id IN (
-          SELECT id FROM ${messagesTableSql}
+    clearAddress: Effect.fnUntraced(
+      function*(address) {
+        const rows = yield* sql<Pick<MessageRow, "id" | "entity_type" | "entity_id">>`
+          SELECT ${idColumn}, entity_type, entity_id FROM ${messagesTableSql}
           WHERE entity_type = ${address.entityType}
           AND entity_id = ${address.entityId}
-        )
-      `.pipe(
-        Effect.andThen(
-          sql`
-            DELETE FROM ${messagesTableSql}
-            WHERE entity_type = ${address.entityType}
-            AND entity_id = ${address.entityId}
-          `
-        ),
-        sql.withTransaction,
-        Effect.asVoid,
-        PersistenceError.refail,
-        withTracerDisabled
-      ),
+          AND kind = ${messageKindRequest}
+        `
+        // Exact matches are enforced here, as in requestsForAddress
+        const ids = rows
+          .filter((row) => row.entity_type === address.entityType && row.entity_id === address.entityId)
+          .map((row) => String(row.id))
+        // Deleting by request id stays on the indexes, so it does not lock
+        // other addresses' rows
+        for (const chunk of Arr.chunksOf(ids, 1000)) {
+          yield* deleteRequests(sql.literal(chunk.join(",")))
+        }
+      },
+      sql.withTransaction,
+      cleanupIsolation,
+      Effect.provideService(SqlClient.SafeIntegers, true),
+      PersistenceError.refail,
+      withTracerDisabled
+    ),
 
     deleteProcessed: Effect.fnUntraced(
       function*({ completedBefore, entityType, limit }) {
-        // No signed snowflake id is at or before this. Also covers -Infinity and NaN.
-        if (!(completedBefore > Snowflake.constEpochMillis - 2 ** 41)) return 0
-        // Reply timestamps are whole milliseconds, so round up. Every signed
-        // snowflake id is below the cap, which also covers Infinity.
-        const cutoff = Snowflake.make({
-          timestamp: Math.min(Math.ceil(completedBefore), Snowflake.constEpochMillis + 2 ** 41),
-          machineId: MachineId.make(0),
-          sequence: 0
-        })
+        const cutoff = replyIdCutoff(completedBefore)
+        if (cutoff === undefined) return 0
         // Locked so a concurrent clearReplies cannot reset them first
-        const rows = yield* lockDeletable(
-          sql`
-            entity_type = ${entityType}
-            AND kind = ${messageKindRequest}
-            AND processed = ${sqlTrue}
-            AND last_reply_id < ${sql.literal(String(cutoff))}
-          `,
-          limit
-        )
+        const rows = yield* lockDeletable(processedBefore(entityType, cutoff), limit)
         if (rows.length === 0) return 0
         const ids = sql.literal(rows.map((row) => String(row.id)).join(","))
         yield* deleteRequests(ids)
@@ -1034,6 +1042,35 @@ export const makeEncodedStorage: (options?: {
       PersistenceError.refail,
       withTracerDisabled
     ),
+
+    processedRequests: ({ after, completedBefore, entityType, limit, tag }) => {
+      const cutoff = replyIdCutoff(completedBefore)
+      if (cutoff === undefined) return Effect.succeed([])
+      return sql<MessageRow & ReplyJoinRow & { readonly last_reply_id: string | bigint }>`
+        SELECT ${sql.literal(messageColumns)}
+        FROM ${messagesTableSql} m
+        WHERE ${processedBefore(entityType, cutoff)}
+        ${after === undefined ? emptyFragment : sql`AND last_reply_id > ${sql.literal(String(after))}`}
+        AND tag = ${tag}
+        ORDER BY last_reply_id ASC
+        ${limitFragment(limit)}
+      `.pipe(
+        Effect.map(Arr.map((row) => ({
+          request: messageFromRow(row).envelope as Envelope.PartialRequestEncoded,
+          replyId: Snowflake.Snowflake(row.last_reply_id)
+        }))),
+        Effect.provideService(SqlClient.SafeIntegers, true),
+        PersistenceError.refail,
+        withTracerDisabled
+      )
+    },
+
+    lockRequest: (requestId) =>
+      lockRequest(String(requestId)).pipe(
+        Effect.map((rows) => rows.length > 0),
+        PersistenceError.refail,
+        withTracerDisabled
+      ),
 
     resetShards: (shardIds) =>
       resetUnprocessed(sql`shard_id IN (${sql.literal(shardIds.map(wrapString).join(","))})`).pipe(
