@@ -144,6 +144,46 @@ describe("SqlMessageStorage", () => {
       timeout: 120000
     })(label, (it) => {
       if (label === "pg") {
+        it.effect("clearAddress removes replies saved during deletion", () =>
+          Effect.gen(function*() {
+            yield* truncate
+            const sql = yield* SqlClient.SqlClient
+            const storage = yield* MessageStorage.MessageStorage
+            const run = yield* makeRequest()
+            const signal = yield* makeRequest()
+            yield* storage.saveRequest(run)
+            yield* storage.saveReply(yield* makeReply(run))
+            yield* storage.saveRequest(signal)
+            // Pause after clearing the replies, before clearing the requests.
+            yield* sql`
+              CREATE FUNCTION cluster_test_pause_clear() RETURNS trigger AS $$
+              BEGIN
+                PERFORM pg_sleep(2);
+                RETURN NULL;
+              END $$ LANGUAGE plpgsql
+            `
+            yield* sql`
+              CREATE TRIGGER cluster_test_pause_clear AFTER DELETE ON cluster_replies
+              FOR EACH STATEMENT EXECUTE FUNCTION cluster_test_pause_clear()
+            `
+            yield* Effect.gen(function*() {
+              const clearing = yield* storage.clearAddress(run.envelope.address, {
+                expectedRequestId: run.envelope.requestId
+              }).pipe(Effect.forkChild)
+              yield* waitForPgSleep
+              yield* storage.saveReply(yield* makeReply(signal))
+              yield* Fiber.join(clearing)
+              assert.deepStrictEqual(yield* sql`SELECT request_id FROM cluster_messages`, [])
+              assert.deepStrictEqual(yield* sql`SELECT request_id FROM cluster_replies`, [])
+            }).pipe(Effect.ensuring(
+              Effect.gen(function*() {
+                yield* sql`DROP TRIGGER cluster_test_pause_clear ON cluster_replies`
+                yield* sql`DROP FUNCTION cluster_test_pause_clear()`
+                yield* truncate
+              }).pipe(Effect.orDie)
+            ))
+          }).pipe(TestClock.withLive), { timeout: 30_000 })
+
         for (const reset of ["resetShards", "resetAddresses"] as const) {
           it.effect(`${reset} does not deadlock with a concurrent message claim`, () =>
             Effect.gen(function*() {
@@ -890,8 +930,9 @@ describe("SqlMessageStorage", () => {
             yield* storage.saveReply(yield* makeReply(request, completedAt))
             return request.envelope.requestId
           })
-          const second = yield* save(1, cutoff - 1)
-          const first = yield* save(2, cutoff - 2)
+          // Use 17- and 18-digit reply ids to distinguish numeric ordering from text ordering.
+          const second = yield* save(1, Date.UTC(2025, 10, 1))
+          const first = yield* save(2, Date.UTC(2025, 5, 1))
           yield* save(3, cutoff)
           const otherTag = yield* makeRequest()
           yield* storage.saveRequest(otherTag)

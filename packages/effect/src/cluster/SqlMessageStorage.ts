@@ -485,6 +485,16 @@ export const makeEncodedStorage: (options?: {
   // does not match the filter.
   const lockRequest = (requestId: string, filter: Fragment = emptyFragment) =>
     sql`SELECT 1 FROM ${messagesTableSql} ${updateLock} WHERE id = ${requestId} ${filter} ${forUpdate}`
+  // Locks many requests, in the claim query's order. Looking them up by id keeps
+  // other requests' rows unlocked. SQLite serializes writers, so needs no locks.
+  const lockRequests: (ids: Fragment) => Effect.Effect<unknown, SqlError> = sql.onDialectOrElse({
+    sqlite: () => () => Effect.void,
+    mssql: () => (ids) =>
+      sql`SELECT id FROM ${messagesTableSql} WITH (UPDLOCK, FORCESEEK) WHERE id IN (${ids}) ORDER BY rowid ASC`,
+    mysql: () => (ids) =>
+      sql`SELECT id FROM ${messagesTableSql} FORCE INDEX (id) WHERE id IN (${ids}) ORDER BY rowid ASC FOR UPDATE`,
+    orElse: () => (ids) => sql`SELECT id FROM ${messagesTableSql} WHERE id IN (${ids}) ORDER BY rowid ASC FOR UPDATE`
+  })
   // mssql can scan the clustered index on small tables and deadlock on other
   // requests' rows, so these statements force the request_id indexes
   const markAcksProcessed: (requestId: string) => Effect.Effect<unknown, SqlError> = sql.onDialectOrElse({
@@ -1012,6 +1022,7 @@ export const makeEncodedStorage: (options?: {
           WHERE entity_type = ${address.entityType}
           AND entity_id = ${address.entityId}
           AND kind = ${messageKindRequest}
+          ORDER BY rowid ASC
         `
         // Exact matches are enforced here, as in requestsForAddress
         const ids = rows
@@ -1020,7 +1031,10 @@ export const makeEncodedStorage: (options?: {
         // Deleting by request id stays on the indexes, so it does not lock
         // other addresses' rows
         for (const chunk of Arr.chunksOf(ids, 1000)) {
-          yield* deleteRequests(sql.literal(chunk.join(",")))
+          const requestIds = sql.literal(chunk.join(","))
+          // Locked so a concurrent saveReply cannot leave a reply behind
+          yield* lockRequests(requestIds)
+          yield* deleteRequests(requestIds)
         }
       },
       sql.withTransaction,
@@ -1051,13 +1065,14 @@ export const makeEncodedStorage: (options?: {
     processedRequests: ({ after, completedBefore, entityType, limit, tag }) => {
       const cutoff = replyIdCutoff(completedBefore)
       if (cutoff === undefined) return Effect.succeed([])
+      // Qualified, as messageColumns aliases last_reply_id to text on SQLite
       return sql<MessageRow & ReplyJoinRow & { readonly last_reply_id: string | bigint }>`
         SELECT ${sql.literal(messageColumns)}
         FROM ${messagesTableSql} m
         WHERE ${processedBefore(entityType, cutoff)}
         ${after === undefined ? emptyFragment : sql`AND last_reply_id > ${sql.literal(String(after))}`}
         AND tag = ${tag}
-        ORDER BY last_reply_id ASC
+        ORDER BY m.last_reply_id ASC
         ${limitFragment(limit)}
       `.pipe(
         Effect.map(Arr.map((row) => ({
