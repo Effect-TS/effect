@@ -3786,6 +3786,57 @@ describe("McpServer", () => {
           "register"
         ])
       }))
+
+    it.effect("should deliver a coalesced tool list change on every originating HTTP POST", () =>
+      Effect.gen(function*() {
+        const protocol = McpProtocol.v2025_11_25
+        const bothStarted = yield* Deferred.make<void>()
+        let started = 0
+        const addTool = (
+          server: McpServer.McpServer["Service"],
+          name: string,
+          handle: Effect.Effect<void>
+        ) =>
+          server.addTool({
+            tool: new McpSchema.Tool({ name, inputSchema: { type: "object" } }),
+            annotations: Context.empty(),
+            handle: () => Effect.as(handle, new McpSchema.CallToolResult({ content: [] }))
+          })
+        const harness = yield* makeHttpHarness(
+          Layer.effectDiscard(McpServer.McpServer.use((server) =>
+            Effect.forEach(["First", "Second"], (name) =>
+              addTool(
+                server,
+                name,
+                Effect.gen(function*() {
+                  if (++started === 2) yield* Deferred.succeed(bothStarted, undefined)
+                  yield* Deferred.await(bothStarted)
+                  yield* addTool(server, `${name}Dynamic`, Effect.void)
+                })
+              ), { discard: true })
+          )).pipe(Layer.provideMerge(makeServerLayer({ name: "HttpCoalescedTools", protocols: [protocol] })))
+        )
+        const headers = yield* initializeHttpSession(harness, protocol)
+
+        const received = yield* Effect.forEach(["First", "Second"], (name) =>
+          Effect.gen(function*() {
+            const response = yield* harness.post({
+              jsonrpc: "2.0",
+              id: name,
+              method: "tools/call",
+              params: { name }
+            }, headers)
+            const stream = makeMcpSseReader(response)
+            yield* Effect.addFinalizer(() => stream.cancel)
+            const messages = yield* stream.drain()
+            return messages.map((message) => message.method ?? message.id)
+          }), { concurrency: "unbounded" })
+
+        assert.deepStrictEqual(received, [
+          ["notifications/tools/list_changed", "First"],
+          ["notifications/tools/list_changed", "Second"]
+        ])
+      }))
   })
 
   describe("resources", () => {

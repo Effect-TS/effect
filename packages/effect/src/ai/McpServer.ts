@@ -109,7 +109,9 @@ interface QueuedServerNotification {
   readonly notification: McpCore.ServerNotification
   listChangeRevision?: number | undefined
   readonly targetClientId?: number | undefined
-  readonly delivered: Deferred.Deferred<void>
+  // Coalesced list changes can have several origins. Outside a request, the
+  // undefined key waits only for dispatch, never for a particular client.
+  readonly origins: Map<number | undefined, Deferred.Deferred<void>>
   readonly requestContext?: McpRequestContext["Service"] | undefined
   readonly requestHeaders?: Headers.Headers | undefined
   readonly requestLiveness?: { active: boolean } | undefined
@@ -135,7 +137,7 @@ interface ServerState {
     consumers: number
     listChangeRevision: number
     requestEndpoints: number
-    readonly awaiting: Set<Deferred.Deferred<void>>
+    readonly awaiting: Set<() => void>
   }
   readonly globalMiddleware: Array<middleware.Fn<any, any, any>>
   // Where `runStdio` builds its `registrations`, so they live as long as the registry.
@@ -1220,10 +1222,12 @@ export class McpServer extends Context.Service<McpServer, {
     const awaitDelivery = (delivered: Deferred.Deferred<void>) =>
       Effect.suspend(() => {
         if (notificationDelivery.consumers === 0) return Effect.void
-        notificationDelivery.awaiting.add(delivered)
+        // Each waiter can be interrupted independently, even when sharing a delivery.
+        const release = () => Deferred.doneUnsafe(delivered, Exit.void)
+        notificationDelivery.awaiting.add(release)
         return Effect.ensuring(
           Deferred.await(delivered),
-          Effect.sync(() => notificationDelivery.awaiting.delete(delivered))
+          Effect.sync(() => notificationDelivery.awaiting.delete(release))
         )
       })
     const pendingListChanges = new Map<string, QueuedServerNotification>()
@@ -1231,71 +1235,69 @@ export class McpServer extends Context.Service<McpServer, {
     const notifications = yield* RpcClient.makeNoSerialization(BroadcastServerNotificationRpcs, {
       spanPrefix: "McpServer/Notifications",
       onFromClient: (options) =>
-        Deferred.make<void>().pipe(Effect.flatMap((delivered) =>
-          Effect.withFiber((fiber): Effect.Effect<void> => {
-            const message = options.message
-            if (message._tag !== "Request") {
-              return Effect.void
-            }
-            const notification = toInternalServerNotification(message)
-            if (notification === undefined) {
-              return Effect.void
-            }
-            const queued: QueuedServerNotification = {
-              notification,
-              delivered,
-              requestLiveness: Context.get(fiber.context, RequestLiveness),
-              requestContext: Context.getOrUndefined(fiber.context, McpRequestContext),
-              requestHeaders: Context.getOrUndefined(fiber.context, HttpServerRequest.HttpServerRequest)?.headers
-            }
-            // write resumes the caller synchronously, so defer it until delivery completes.
-            const acknowledge = Effect.suspend(() =>
-              notifications.write({
-                clientId: 0,
-                requestId: message.id,
-                _tag: "Exit",
-                exit: Exit.void
-              })
-            )
-            // A request-scoped endpoint delivers its request's own progress and logs on that request's response.
-            const requestQueue = Context.get(fiber.context, RequestNotificationQueue)
-            if (
-              requestQueue !== undefined && queued.requestContext !== undefined && isRequestNotification(notification)
-            ) {
-              Queue.offerUnsafe(requestQueue, queued)
-              return Effect.andThen(Deferred.await(delivered), acknowledge)
-            }
-            const isListChange = message.tag.includes("list_changed")
-            // Without a long-lived server there are no clients to notify. Only list changes
-            // from registrations that run before the server starts are kept.
-            if (notificationDelivery.consumers === 0 && (!isListChange || notificationDelivery.requestEndpoints > 0)) {
-              return acknowledge
-            }
-            if (isListChange) {
-              const revision = ++notificationDelivery.listChangeRevision
-              const pending = pendingListChanges.get(message.tag)
-              if (pending !== undefined) {
-                // A coalesced change may be newer than an intervening subscription.
-                pending.listChangeRevision = revision
-                return acknowledge
-              }
-              queued.listChangeRevision = revision
+        Effect.withFiber((fiber): Effect.Effect<void> => {
+          const message = options.message
+          if (message._tag !== "Request") {
+            return Effect.void
+          }
+          const notification = toInternalServerNotification(message)
+          if (notification === undefined) {
+            return Effect.void
+          }
+          const requestContext = Context.getOrUndefined(fiber.context, McpRequestContext)
+          const pending = pendingListChanges.get(message.tag)
+          const queued: QueuedServerNotification = pending ?? {
+            notification,
+            origins: new Map(),
+            requestLiveness: Context.get(fiber.context, RequestLiveness),
+            requestContext,
+            requestHeaders: Context.getOrUndefined(fiber.context, HttpServerRequest.HttpServerRequest)?.headers
+          }
+          // write resumes the caller synchronously, so defer it until delivery completes.
+          const acknowledge = Effect.suspend(() =>
+            notifications.write({
+              clientId: 0,
+              requestId: message.id,
+              _tag: "Exit",
+              exit: Exit.void
+            })
+          )
+          // A request-scoped endpoint delivers its request's own progress and logs on that request's response.
+          const requestQueue = Context.get(fiber.context, RequestNotificationQueue)
+          if (requestQueue !== undefined && requestContext !== undefined && isRequestNotification(notification)) {
+            const delivered = Deferred.makeUnsafe<void>()
+            queued.origins.set(requestContext.clientId, delivered)
+            Queue.offerUnsafe(requestQueue, queued)
+            return Effect.andThen(Deferred.await(delivered), acknowledge)
+          }
+          const isListChange = message.tag.includes("list_changed")
+          // Without a long-lived server there are no clients to notify. Only list changes
+          // from registrations that run before the server starts are kept.
+          if (notificationDelivery.consumers === 0 && (!isListChange || notificationDelivery.requestEndpoints > 0)) {
+            return acknowledge
+          }
+          if (isListChange) {
+            // A coalesced change may be newer than an intervening subscription.
+            queued.listChangeRevision = ++notificationDelivery.listChangeRevision
+            if (pending === undefined) {
               pendingListChanges.set(message.tag, queued)
               dispatcher.scheduleTask(() => {
                 pendingListChanges.delete(message.tag)
                 Queue.offerUnsafe(notificationsQueue, queued)
               }, 0)
-              if (queued.requestContext === undefined) {
-                return acknowledge
-              }
-            } else {
-              Queue.offerUnsafe(notificationsQueue, queued)
             }
-            // Outside a request this only waits for the server to take the notification,
-            // which bounds the queue without letting a slow client block the caller.
-            return Effect.andThen(awaitDelivery(delivered), acknowledge)
-          })
-        ))
+            if (requestContext === undefined) return acknowledge
+          }
+          // A coalesced change is delivered by the pending notification, so the request awaits that one.
+          const clientId = requestContext?.clientId
+          let delivered = queued.origins.get(clientId)
+          if (delivered === undefined) {
+            delivered = Deferred.makeUnsafe<void>()
+            queued.origins.set(clientId, delivered)
+          }
+          if (!isListChange) Queue.offerUnsafe(notificationsQueue, queued)
+          return Effect.andThen(awaitDelivery(delivered), acknowledge)
+        })
     })
 
     // Checking skill ownership and both writes happen in one synchronous step,
@@ -1339,7 +1341,7 @@ export class McpServer extends Context.Service<McpServer, {
           Queue.offerUnsafe(notificationsQueue, {
             notification: McpCore.ServerNotification.ElicitationComplete({ elicitationId }),
             targetClientId: clientId,
-            delivered
+            origins: new Map([[clientId, delivered]])
           })
           return awaitDelivery(delivered)
         }),
@@ -2536,9 +2538,7 @@ const runWithRuntime = Effect.fnUntraced(function*(
       () =>
         Effect.sync(() => {
           if (--notificationDelivery.consumers > 0) return
-          for (const delivered of notificationDelivery.awaiting) {
-            Deferred.doneUnsafe(delivered, Exit.void)
-          }
+          for (const release of notificationDelivery.awaiting) release()
         })
     )
   }
@@ -2627,7 +2627,7 @@ const runWithRuntime = Effect.fnUntraced(function*(
     )
   yield* Queue.take(requestScoped?.notifications ?? notifications).pipe(
     Effect.flatMap(Effect.fnUntraced(function*(queued) {
-      const { delivered, listChangeRevision, notification, targetClientId, requestContext } = queued
+      const { origins, listChangeRevision, notification, targetClientId, requestContext } = queued
       let changeKey: string | undefined
       if (McpProtocolInternal.isSubscriptionServerNotification(notification)) {
         changeKey = notification._tag === "ResourceUpdated"
@@ -2650,7 +2650,6 @@ const runWithRuntime = Effect.fnUntraced(function*(
         ? isHttp ? clientStates.keys() : runtime.deliveryClientIds()
         : [targetClientId]
       const drains: Array<Effect.Effect<void>> = []
-      let hasOriginDelivery = false
       for (const clientId of deliveryClientIds) {
         if (targetClientId !== undefined && clientId !== targetClientId) {
           continue
@@ -2670,14 +2669,12 @@ const runWithRuntime = Effect.fnUntraced(function*(
         if (!selectedProtocol) {
           continue
         }
-        const isOrigin = clientId === (targetClientId ?? requestContext?.clientId)
+        const delivered = origins.get(clientId)
         // Equivalent changes share a key, so a slow client has at most one of each waiting.
-        const mergeKey = isOrigin ? undefined : changeKey
+        const mergeKey = delivered === undefined ? changeKey : undefined
         if (mergeKey !== undefined && !canDeliver(clientId, queued)) {
           continue
         }
-        // Await delivery to the explicit target or originating request, not unrelated broadcast recipients.
-        hasOriginDelivery ||= isOrigin
         let outbox = outboxes.get(clientId)
         if (outbox === undefined) {
           outbox = new Map()
@@ -2688,16 +2685,19 @@ const runWithRuntime = Effect.fnUntraced(function*(
         outbox.set(mergeKey ?? queued, {
           queued,
           protocol: selectedProtocol,
-          delivered: isOrigin ? delivered : undefined
+          delivered
         })
+        if (delivered !== undefined) origins.delete(clientId)
       }
-      if (!hasOriginDelivery) yield* Deferred.succeed(delivered, undefined)
       for (const drain of drains) {
         yield* Effect.forkScoped(drain, { startImmediately: true })
       }
-    }, (effect, { delivered }) =>
-      // A failed dispatch must not leave its caller waiting.
-      Effect.onError(effect, () => Deferred.succeed(delivered, undefined)))),
+    }, (effect, { origins }) =>
+      // Release callers with no outbox delivery, including when dispatch fails.
+      Effect.ensuring(effect, Effect.sync(() => {
+        for (const delivered of origins.values()) Deferred.doneUnsafe(delivered, Exit.void)
+        origins.clear()
+      })))),
     Effect.ignoreCause,
     Effect.forever,
     Effect.forkScoped
