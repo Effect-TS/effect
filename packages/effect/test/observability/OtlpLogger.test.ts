@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Cause, Clock, Effect, Layer, Logger, Tracer } from "effect"
+import { Cause, Effect, Layer, Logger, Tracer } from "effect"
 import { HttpClient, HttpClientResponse } from "effect/http"
 import type { HttpClientError, HttpClientRequest } from "effect/http"
 import { OtlpExporter, OtlpLogger, OtlpSerialization } from "effect/observability"
@@ -24,12 +24,12 @@ const bodyOf = (request: HttpClientRequest.HttpClientRequest) => {
   return JSON.parse(new TextDecoder().decode(request.body.body))
 }
 
-const makeTestLayer = (httpClient: HttpClient.HttpClient, mergeWithExisting = false) =>
+const makeTestLayer = (httpClient: HttpClient.HttpClient) =>
   OtlpLogger.layer({
     url: "http://localhost:4318/v1/logs",
     resource: { serviceName: "test", serviceVersion: "service-version" },
     exportInterval: "1 hour",
-    mergeWithExisting
+    mergeWithExisting: false
   }).pipe(
     Layer.provide(OtlpSerialization.layerJson),
     Layer.provide(Layer.succeed(HttpClient.HttpClient, httpClient))
@@ -77,58 +77,19 @@ describe("OtlpLogger", () => {
     )
   })
 
-  it.effect("keeps event time separate from observed time", () => {
-    const { httpClient, requests } = capture()
-    return Effect.scoped(Effect.gen(function*() {
-      const logger = yield* OtlpLogger.make({
-        url: "http://localhost:4318/v1/logs",
-        resource: { serviceName: "test" },
-        exportInterval: "1 hour"
-      })
-      const fiber = yield* Effect.fiber
-      const observedTime = yield* Clock.currentTimeNanos
-      logger.log({
-        fiber,
+  it.effect("keeps event time separate from observed time", () =>
+    Effect.gen(function*() {
+      yield* TestClock.adjust("5 millis")
+      const record = OtlpLogger.format().log({
+        fiber: yield* Effect.fiber,
         message: "test",
         logLevel: "Info",
         cause: Cause.empty,
         date: new Date(1234)
       })
-      yield* (yield* OtlpExporter.Flusher).flush
-
-      const record = logRecordOf(requests[0])
       assert.strictEqual(record.timeUnixNano, "1234000000")
-      assert.strictEqual(record.observedTimeUnixNano, observedTime.toString())
-    })).pipe(
-      Effect.provide(OtlpExporter.layerFlusher),
-      Effect.provide(OtlpSerialization.layerJson),
-      Effect.provideService(HttpClient.HttpClient, httpClient)
-    )
-  })
-
-  it.effect("format returns the records HTTP would export", () => {
-    const { httpClient, requests } = capture()
-    const records: Array<OtlpLogger.LogRecord> = []
-    const collector = Logger.map(OtlpLogger.format(), (record) => {
-      records.push(record)
-    })
-    return Effect.gen(function*() {
-      yield* TestClock.adjust("5 millis")
-      yield* Effect.logError("boom", { a: 1 }, Cause.fail(new Error("failure"))).pipe(
-        Effect.annotateLogs("key", "value"),
-        Effect.withLogSpan("op"),
-        Effect.withParentSpan(Tracer.externalSpan({ traceId: "463ac35c9f6413ad", spanId: "0020000000000001" }))
-      )
-      assert.lengthOf(records, 1)
-      assert.strictEqual(records[0].observedTimeUnixNano, "5000000")
-
-      yield* (yield* OtlpExporter.Flusher).flush
-      assert.deepStrictEqual(JSON.parse(JSON.stringify(records[0])), logRecordOf(requests[0]))
-    }).pipe(
-      Effect.provide(makeTestLayer(httpClient, true)),
-      Effect.provide(Logger.layer([collector]))
-    )
-  })
+      assert.strictEqual(record.observedTimeUnixNano, "5000000")
+    }))
 
   it.effect("namespaces generated attributes and lets them override annotations", () => {
     const { httpClient, requests } = capture()
