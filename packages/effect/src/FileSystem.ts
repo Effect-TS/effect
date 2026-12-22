@@ -389,9 +389,12 @@ export interface FileSystem {
    * The result is a snapshot, not a reservation, so later writes can still run
    * out of space.
    *
-   * Runtimes that do not report the filesystem's fragment size, such as Node
-   * before 24.16, can overstate both values on mounts where it differs from the
-   * block size, such as Docker Desktop bind mounts.
+   * Deno and Node before 24.16 do not report the filesystem's fragment size. On
+   * mounts where it differs from the block size, such as Docker Desktop bind
+   * mounts, they can overstate both values, by 256 times in that case.
+   *
+   * Deno cannot report block counts above `Number.MAX_SAFE_INTEGER` exactly, so
+   * it fails with `InvalidData` instead of returning a rounded size.
    */
   readonly statfs: (
     path: string
@@ -590,7 +593,7 @@ export interface DirectoryEntry {
  *
  * @stability unstable
  * @category models
- * @since 4.0.0
+ * @since 4.3.0
  */
 export interface StatFs {
   readonly total: ByteSize.ByteSize

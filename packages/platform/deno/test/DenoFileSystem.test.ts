@@ -1,12 +1,25 @@
 import * as DenoFileSystem from "@effect/platform-deno/DenoFileSystem"
 import { assert, describe, it } from "@effect/vitest"
+import * as ByteSize from "effect/ByteSize"
 import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
 import * as FileSystem from "effect/FileSystem"
 import * as Option from "effect/Option"
 import * as Stream from "effect/Stream"
-import { afterEach } from "vitest"
+import type * as NFS from "node:fs/promises"
+import { afterEach, vi } from "vitest"
 import { testLayer } from "../../../effect/test/FileSystem.test-utils.ts"
+
+const statfsStub = vi.hoisted(() => ({ stats: undefined as Record<string, bigint> | undefined }))
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof NFS>()
+  return {
+    ...actual,
+    statfs: (path: string, options: { bigint: true }) =>
+      statfsStub.stats === undefined ? actual.statfs(path, options) : Promise.resolve(statfsStub.stats)
+  }
+})
 
 describe("FileSystem", () =>
   testLayer(DenoFileSystem.layer, {
@@ -26,6 +39,52 @@ describe("stat", () => {
       assert.strictEqual(info.dev, BigInt(native.dev))
       assert.deepStrictEqual(info.ino, Option.map(Option.fromNullishOr(native.ino), BigInt))
     }).pipe(Effect.provide(DenoFileSystem.layer)))
+})
+
+describe("statfs", { concurrent: false }, () => {
+  afterEach(() => {
+    statfsStub.stats = undefined
+  })
+
+  // Deno converts native unsigned 64-bit counts to numbers before bigints
+  const denoCount = (count: bigint) => BigInt(Number(BigInt.asUintN(64, count)))
+  const maxSafe = BigInt(Number.MAX_SAFE_INTEGER)
+
+  const statfs = (blocks: bigint, bavail: bigint) =>
+    Effect.gen(function*() {
+      statfsStub.stats = { bsize: 4096n, frsize: 4096n, blocks: denoCount(blocks), bavail: denoCount(bavail) }
+      const fs = yield* FileSystem.FileSystem
+      return yield* fs.statfs(".")
+    }).pipe(Effect.provide(DenoFileSystem.layer))
+
+  it.effect("keeps sizes exact up to the largest safe block count", () =>
+    Effect.gen(function*() {
+      assert.deepStrictEqual(yield* statfs(maxSafe, maxSafe), {
+        total: ByteSize.bytes(4096n * maxSafe),
+        available: ByteSize.bytes(4096n * maxSafe)
+      })
+    }))
+
+  it.effect.each([
+    { name: "total", blocks: maxSafe + 2n, bavail: 7n },
+    { name: "available", blocks: 10n, bavail: maxSafe + 2n }
+  ])("fails when the $name block count may have been rounded", ({ bavail, blocks }) =>
+    Effect.gen(function*() {
+      const error = yield* Effect.flip(statfs(blocks, bavail))
+      assert.strictEqual(error.reason._tag, "InvalidData")
+      assert.strictEqual(error.reason.method, "statfs")
+    }))
+
+  it.effect.each([-1n, -1_000_000n])(
+    "reports no available space when the count is %s",
+    (bavail) =>
+      Effect.gen(function*() {
+        assert.deepStrictEqual(yield* statfs(10n, bavail), {
+          total: ByteSize.bytes(40_960),
+          available: ByteSize.bytes(0)
+        })
+      })
+  )
 })
 
 describe("watch", () => {

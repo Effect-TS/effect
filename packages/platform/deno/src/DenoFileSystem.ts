@@ -6,6 +6,7 @@
  */
 import { copy as denoCopy, walk } from "@std/fs"
 import { relative } from "@std/path"
+import * as BI from "effect/BigInt"
 import * as ByteSize from "effect/ByteSize"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
@@ -437,15 +438,34 @@ const stat: FileSystem.FileSystem["stat"] = (path) =>
     makeFileInfo
   )
 
+const maxSafeCount = BigInt(Number.MAX_SAFE_INTEGER)
+
 // Deno has no native `statfs`
 const statfs: FileSystem.FileSystem["statfs"] = (path) =>
-  Effect.map(
+  Effect.flatMap(
     tryPromise("statfs", path, () => NFS.statfs(path, { bigint: true })),
-    (stats) => ({
-      // Block counts are in `frsize` units
-      total: ByteSize.bytes(stats.frsize * stats.blocks),
-      available: ByteSize.bytes(stats.frsize * stats.bavail)
-    })
+    (stats) => {
+      // A negative count, which means reserved blocks are in use, arrives as an
+      // unsigned 64-bit integer.
+      const bavail = BI.max(BigInt.asIntN(64, stats.bavail), BigInt(0))
+      // Deno converts counts to numbers before bigints, so larger ones may have
+      // been rounded.
+      if (stats.blocks > maxSafeCount || bavail > maxSafeCount) {
+        return Effect.fail(PlatformError.systemError({
+          _tag: "InvalidData",
+          module: "FileSystem",
+          method: "statfs",
+          pathOrDescriptor: path,
+          description: "Block count exceeds the range Deno can report exactly"
+        }))
+      }
+      // Block counts are in `frsize` units. Deno currently copies `bsize` into
+      // it, which overstates sizes on mounts where the two differ.
+      return Effect.succeed({
+        total: ByteSize.bytes(stats.frsize * stats.blocks),
+        available: ByteSize.bytes(stats.frsize * bavail)
+      })
+    }
   )
 
 const symlink: FileSystem.FileSystem["symlink"] = (target, path) =>
