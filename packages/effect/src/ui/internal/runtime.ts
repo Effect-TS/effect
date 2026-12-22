@@ -7,12 +7,14 @@ import * as Clock from "../../Clock.ts"
 import * as Context from "../../Context.ts"
 import * as Duration from "../../Duration.ts"
 import * as Effect from "../../Effect.ts"
-import type * as Exit from "../../Exit.ts"
+import * as Exit from "../../Exit.ts"
 import * as Fiber from "../../Fiber.ts"
+import * as Queue from "../../Queue.ts"
 import * as AsyncResult from "../../reactivity/AsyncResult.ts"
 import * as Scheduler from "../../Scheduler.ts"
 import type * as SchemaIssue from "../../SchemaIssue.ts"
 import * as Scope from "../../Scope.ts"
+import * as Stream from "../../Stream.ts"
 import * as Command from "../Command.ts"
 import type * as Component from "../Component.ts"
 import type * as Query from "../Query.ts"
@@ -1038,6 +1040,9 @@ const onScheduler = (
  * waiting for provided Layers and the per-request cache's fetches until
  * nothing is in flight or the budget runs out, then serialising it once.
  *
+ * With a `tailBudget`, fetches still in flight keep running in a child of
+ * `scope`, and `streamed` emits each as it settles, for up to `tailBudget`.
+ *
  * @internal
  */
 export const prerender = (
@@ -1045,6 +1050,8 @@ export const prerender = (
   rootProps: unknown,
   options: {
     readonly budget: Duration.Input
+    readonly tailBudget?: Duration.Input | undefined
+    readonly scope?: Scope.Scope | undefined
     readonly elements: ReadonlyArray<string> | "any"
     readonly key?: string | undefined
     readonly static?: boolean | undefined
@@ -1053,13 +1060,15 @@ export const prerender = (
     readonly onFinish?: ((cache: queryCore.Cache) => void) | undefined
     readonly onUnencoded?: ((path: string, cause: Cause.Cause<SchemaIssue.Issue>) => void) | undefined
   }
-): Effect.Effect<Renderer.Prerendered<any>> =>
-  withProps(rootProps, (props) =>
-    Effect.acquireUseRelease(
-      Scope.make("sequential"),
+): Effect.Effect<Renderer.Prerendered<any> & { readonly streamed: Stream.Stream<Renderer.State> }> =>
+  withProps(rootProps, (props) => {
+    let streaming = false
+    return Effect.acquireUseRelease(
+      options.scope === undefined ? Scope.make("sequential") : Scope.fork(options.scope, "sequential"),
       Effect.fnUntraced(function*(scope) {
         const budget = Duration.fromInputUnsafe(options.budget)
-        const started = !Duration.isZero(budget)
+        const tailBudget = Duration.fromInputUnsafe(options.tailBudget ?? 0)
+        const started = !Duration.isZero(budget) || !Duration.isZero(tailBudget)
         const ctx = Context.add(
           yield* Effect.context<never>(),
           Scope.Scope,
@@ -1082,7 +1091,7 @@ export const prerender = (
         )
         yield* Scope.addFinalizer(scope, made.close)
         const root = made.root
-        if (started) {
+        if (!Duration.isZero(budget)) {
           yield* Effect.raceFirst(
             Effect.callback<void>((resume) => {
               made.idle!.when(() => resume(Effect.void))
@@ -1092,7 +1101,15 @@ export const prerender = (
         }
         const cache = root.freeze()
         if (cache !== undefined) options.onFinish?.(cache)
-        const query = cache === undefined ? {} : cache.dehydrate()
+        const settled = yield* Queue.unbounded<Renderer.State, Cause.Done>()
+        const { pending, query } = cache === undefined
+          ? { query: {}, pending: {} }
+          : Duration.isZero(tailBudget)
+          ? { query: cache.dehydrate(), pending: {} }
+          : cache.dehydrateStreaming(
+            (query) => Queue.offerUnsafe(settled, { "~query": query }),
+            () => Queue.endUnsafe(settled)
+          )
         const instance = root.instance as unknown as Kernel.Instance
         const snap = serialize.snapshot(instance, made.deferred, cache?.shipped)
         const nodes: Array<Renderer.ServerNode> = []
@@ -1106,18 +1123,29 @@ export const prerender = (
           options.includeProps === true
             ? yield* serialize.encodeProps(instance, props, ctx)
             : undefined,
-          options.onUnencoded
+          options.onUnencoded,
+          pending
         )
+        streaming = Object.keys(pending).length > 0
+        let streamed: Stream.Stream<Renderer.State> = Stream.empty
+        if (streaming) {
+          streamed = Stream.interruptWhen(
+            Stream.fromQueue(settled),
+            Effect.andThen(Effect.sleep(tailBudget), Scope.close(scope, Exit.void))
+          )
+        }
         return {
           nodes,
           state,
           model: root.model(),
           head: headOf(root),
-          failures
+          failures,
+          streamed
         }
       }),
-      (scope, exit) => Scope.close(scope, exit)
-    ))
+      (scope, exit) => streaming && Exit.isSuccess(exit) ? Effect.void : Scope.close(scope, exit)
+    )
+  })
 
 /** @internal */
 export const headOf = (root: Root): unknown => {
