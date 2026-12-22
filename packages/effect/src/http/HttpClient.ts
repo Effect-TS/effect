@@ -48,7 +48,7 @@ import * as HttpMethod from "./HttpMethod.ts"
 import * as TraceContext from "./HttpTraceContext.ts"
 import { type ClientPath, CurrentClientPath, urlTemplate, withoutTemplate } from "./internal/clientPath.ts"
 import * as tracing from "./internal/tracing.ts"
-import { completedFetches, getWebSource, RequestScope, WebSourceSymbol } from "./internal/webResponse.ts"
+import { getWebSource, WebSourceSymbol } from "./internal/webResponse.ts"
 import * as Url from "./Url.ts"
 import * as UrlParams from "./UrlParams.ts"
 
@@ -724,12 +724,7 @@ export const make = (
             // Register the abort before dispatch, so a scope that is already
             // closed aborts the signal before the transport sees it
             : Effect.flatMap(
-              Scope.addFinalizer(
-                scope,
-                Effect.sync(() => {
-                  if (!completedFetches.has(controller.signal)) controller.abort()
-                })
-              ),
+              Scope.addFinalizer(scope, Effect.sync(() => abort(controller))),
               () => f(request, url, controller.signal, fiber as any)
             )
         const exchange = (
@@ -751,7 +746,7 @@ export const make = (
               },
               onFailure: (cause) => {
                 if (Cause.hasInterrupts(cause)) {
-                  controller.abort()
+                  abort(controller)
                 }
                 Error.addFailureRedactedNames(cause, urlParamsRedactedNames, redactedPath)
                 return Effect.failCause(cause)
@@ -2131,8 +2126,8 @@ export const withCookiesRef: {
 )
 
 /**
- * Attaches every request the client sends to the current `Scope` so closing
- * the scope aborts pending requests and open response bodies.
+ * Attaches every request the client sends to the current `Scope`, and aborts
+ * them when the scope closes.
  *
  * **When to use**
  *
@@ -2149,15 +2144,11 @@ export const withCookiesRef: {
  * `withScope` is on. Reusing one request, or one response effect,
  * concurrently under different scopes gives each execution its own owner.
  *
- * A request sent after the scope has closed is aborted before the transport
+ * Closing the scope aborts pending requests and open response bodies. A
+ * request sent after the scope has closed is aborted before the transport
  * starts it. Interrupting a request before its response arrives still aborts
- * it, so a `timeout` that fires before then releases the connection. Closing
- * the scope releases any response body that is still open.
- *
- * When `FetchHttpClient` uses `globalThis.fetch` for a request without a body,
- * closing the scope skips aborting the request if Effect has fully read the
- * response body. Provide `FetchHttpClient.Fetch` explicitly if a custom fetch
- * implementation needs the abort signal even after the response is consumed.
+ * it, so a `timeout` that fires before then releases the connection. Once a
+ * response is returned, its body is released only when the scope closes.
  *
  * **Gotchas**
  *
@@ -2319,7 +2310,7 @@ export const followRedirects: {
               )
               // Abort the discarded response to release its connection without reading the body
               return Effect.andThen(
-                Effect.sync(() => responseControllers.get(response)?.abort()),
+                Effect.sync(() => abort(responseControllers.get(response))),
                 // A redirect hop is a new request, so it does not get the endpoint's url.template
                 Effect.updateService(
                   loop(Effect.succeed(nextRequest), redirects + 1),
@@ -2438,11 +2429,31 @@ export const layerMergedContext = <E, R>(
 // internal
 // -----------------------------------------------------------------------------
 
+// Creating an abort exception captures a stack trace, so every abort reuses one
+// default reason. It is created without a stack, as the captured frames would
+// keep the first aborted request in memory.
+let abortReason: unknown
+const abort = (controller: AbortController | undefined) => {
+  if (controller === undefined) return
+  if (abortReason === undefined) {
+    const stackTraceLimit = getStackTraceLimit()
+    setStackTraceLimit(0)
+    try {
+      const source = new AbortController()
+      source.abort()
+      abortReason = source.signal.reason
+    } finally {
+      setStackTraceLimit(stackTraceLimit)
+    }
+  }
+  controller.abort(abortReason)
+}
+
 const responseRegistry = (() => {
   if ("FinalizationRegistry" in globalThis && globalThis.FinalizationRegistry) {
     const registry = new FinalizationRegistry((controller: AbortController) => {
       try {
-        controller.abort()
+        abort(controller)
       } catch {
         // Runtimes such as workerd disallow aborting I/O outside its request context.
       }
@@ -2460,7 +2471,7 @@ const responseRegistry = (() => {
   const timers = new WeakMap<HttpClientResponse.HttpClientResponse, any>()
   return {
     register(response: HttpClientResponse.HttpClientResponse, controller: AbortController) {
-      timers.set(response, setTimeout(() => controller.abort(), 5000))
+      timers.set(response, setTimeout(() => abort(controller), 5000))
     },
     unregister(response: HttpClientResponse.HttpClientResponse) {
       const timer = timers.get(response)
@@ -2470,6 +2481,10 @@ const responseRegistry = (() => {
     }
   }
 })()
+
+const RequestScope = Context.Reference<Scope.Scope | undefined>("effect/http/HttpClient/RequestScope", {
+  defaultValue: () => undefined
+})
 
 const responseControllers = new WeakMap<HttpClientResponse.HttpClientResponse, AbortController>()
 
@@ -2514,7 +2529,7 @@ class InterruptibleResponse implements HttpClientResponse.HttpClientResponse, Pi
         effect,
         () =>
           Effect.sync(() => {
-            this.controller.abort()
+            abort(this.controller)
           })
       )
     })
@@ -2586,7 +2601,7 @@ class InterruptibleResponse implements HttpClientResponse.HttpClientResponse, Pi
       return Stream.ensuring(
         this.original.stream,
         Effect.sync(() => {
-          this.controller.abort()
+          abort(this.controller)
         })
       )
     })

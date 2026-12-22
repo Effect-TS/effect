@@ -26,7 +26,7 @@ import * as Error from "./HttpClientError.ts"
 import * as HttpClientRequest from "./HttpClientRequest.ts"
 import * as HttpIncomingMessage from "./HttpIncomingMessage.ts"
 import * as internalUrlParams from "./internal/urlParams.ts"
-import { completedFetches, FetchSignal, getWebSource, WebSourceSymbol } from "./internal/webResponse.ts"
+import { getWebSource, WebSourceSymbol } from "./internal/webResponse.ts"
 import * as UrlParams from "./UrlParams.ts"
 
 /**
@@ -443,7 +443,6 @@ class WebHttpClientResponse extends Inspectable.Class implements HttpClientRespo
 
   readonly request: HttpClientRequest.HttpClientRequest
   private readonly source: globalThis.Response
-  declare readonly [FetchSignal]?: AbortSignal
 
   constructor(
     request: HttpClientRequest.HttpClientRequest,
@@ -500,7 +499,7 @@ class WebHttpClientResponse extends Inspectable.Class implements HttpClientRespo
   }
 
   get stream(): Stream.Stream<Uint8Array, Error.HttpClientError> {
-    const stream = this.source.body
+    return this.source.body
       ? Stream.fromReadableStream({
         evaluate: () => this.source.body!,
         onError: (cause) =>
@@ -521,12 +520,6 @@ class WebHttpClientResponse extends Inspectable.Class implements HttpClientRespo
           })
         })
       )
-    const signal = this[FetchSignal]
-    if (signal === undefined) return stream
-    // A second read of a canceled stream sees EOF even if the first read stopped early.
-    return Stream.suspend(() =>
-      this.source.bodyUsed ? stream : Stream.onEnd(stream, Effect.sync(() => completedFetches.add(signal)))
-    )
   }
 
   get json(): Effect.Effect<Schema.Json, Error.HttpClientError> {
@@ -564,9 +557,10 @@ class WebHttpClientResponse extends Inspectable.Class implements HttpClientRespo
       }))
   }
 
-  private readBody<A>(read: () => Promise<A>): Effect.Effect<A, Error.HttpClientError> {
-    const effect = Effect.tryPromise({
-      try: read,
+  private formDataBody?: Effect.Effect<FormData, Error.HttpClientError>
+  get formData(): Effect.Effect<FormData, Error.HttpClientError> {
+    return this.formDataBody ??= Effect.tryPromise({
+      try: () => this.source.formData(),
       catch: (cause) =>
         new Error.HttpClientError({
           reason: new Error.DecodeError({
@@ -575,23 +569,26 @@ class WebHttpClientResponse extends Inspectable.Class implements HttpClientRespo
             cause
           })
         })
-    })
-    const signal = this[FetchSignal]
-    const tracked = signal === undefined ? effect : Effect.map(effect, (value) => {
-      completedFetches.add(signal)
-      return value
-    })
-    return tracked.pipe(Effect.cached, Effect.runSync)
-  }
-
-  private formDataBody?: Effect.Effect<FormData, Error.HttpClientError>
-  get formData(): Effect.Effect<FormData, Error.HttpClientError> {
-    return this.formDataBody ??= this.readBody(() => this.source.formData())
+    }).pipe(Effect.cached, Effect.runSync)
   }
 
   private arrayBufferBody?: Effect.Effect<ArrayBuffer, Error.HttpClientError>
   get arrayBuffer(): Effect.Effect<ArrayBuffer, Error.HttpClientError> {
-    return this.arrayBufferBody ??= this.readBody(() => this.source.arrayBuffer())
+    if (this.arrayBufferBody) {
+      return this.arrayBufferBody
+    }
+    this.arrayBufferBody = Effect.tryPromise({
+      try: () => this.source.arrayBuffer(),
+      catch: (cause) =>
+        new Error.HttpClientError({
+          reason: new Error.DecodeError({
+            request: this.request,
+            response: this,
+            cause
+          })
+        })
+    }).pipe(Effect.cached, Effect.runSync)
+    return this.arrayBufferBody
   }
 
   get upgrade(): Effect.Effect<Socket.Socket, Error.HttpClientError> {

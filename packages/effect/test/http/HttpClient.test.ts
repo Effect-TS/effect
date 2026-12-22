@@ -2828,6 +2828,21 @@ Missing key
       assert.isTrue(signal.aborted)
     }))
 
+  it.effect("reuses one abort reason across withScope requests", () =>
+    Effect.gen(function*() {
+      const signals: Array<AbortSignal> = []
+      const client = HttpClient.make((request, _url, signal) => {
+        signals.push(signal)
+        return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null)))
+      }).pipe(HttpClient.withScope)
+
+      yield* Effect.scoped(client.get("https://origin.test/a"))
+      yield* Effect.scoped(client.get("https://origin.test/b"))
+
+      assert.strictEqual(signals[0].reason.name, "AbortError")
+      assert.strictEqual(signals[1].reason, signals[0].reason)
+    }))
+
   it.effect("withCookiesRef stores same-name cookies set for different paths in one response", () =>
     Effect.gen(function*() {
       const jar = yield* Ref.make<ReadonlyArray<Cookies.Cookie>>([])
