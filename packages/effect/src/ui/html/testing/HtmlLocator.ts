@@ -224,6 +224,7 @@ interface Entry<N> {
   readonly node: N
   readonly role: string | undefined
   readonly hidden: boolean
+  readonly inert: boolean
   readonly inSection: boolean
 }
 
@@ -393,7 +394,8 @@ const buildIndex = <N>(root: N): Index<N> => {
       role: explicit !== undefined && explicit !== ""
         ? explicit
         : implicitRole(reader, node, inSection),
-      hidden: isHiddenHere || inertHere,
+      hidden: isHiddenHere,
+      inert: inertHere,
       inSection
     }
     entries.push(entry)
@@ -502,11 +504,15 @@ const contentText = <N>(
   return phrasing.has(tag) ? inner : ` ${inner} `
 }
 
+/**
+ * The text of the elements `ids` refers to. Hidden parts count only when the referenced element is itself
+ * hidden. An inert one is still visible, so its hidden parts are left out.
+ */
 const textOfIds = <N>(index: Index<N>, ids: string): string =>
   normalize(
     ids.trim().split(/\s+/).map((id) => {
       const node = index.byId.get(id)
-      return node === undefined ? "" : contentText(index, node, undefined, true)
+      return node === undefined ? "" : contentText(index, node, undefined, index.byNode.get(node)!.hidden)
     }).join(" ")
   )
 
@@ -657,7 +663,7 @@ const select = <N>(
     : matcher(typeof name === "string" ? normalize(name) : name)
   for (const entry of index.entries) {
     if (entry.role !== role) continue
-    if (entry.hidden && options?.hidden !== true) continue
+    if ((entry.hidden || entry.inert) && options?.hidden !== true) continue
     if (
       options?.checked !== undefined &&
       isChecked(index.reader, entry.node) !== options.checked
@@ -727,7 +733,7 @@ export const getByRole: {
 const accessible = <N>(index: Index<N>): ReadonlyArray<AccessibleElement<N>> => {
   const out: Array<AccessibleElement<N>> = []
   for (const entry of index.entries) {
-    if (entry.role === undefined || entry.hidden) continue
+    if (entry.role === undefined || entry.hidden || entry.inert) continue
     out.push({ node: entry.node, role: entry.role, name: computeName(index, entry) })
   }
   return out

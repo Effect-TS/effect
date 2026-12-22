@@ -41,7 +41,7 @@ import * as Predicate from "../Predicate.ts"
 import * as PubSub from "../PubSub.ts"
 import * as Queue from "../Queue.ts"
 import * as RcMap from "../RcMap.ts"
-import { CurrentLogLevel, Scheduler } from "../References.ts"
+import { CurrentLogLevel, LogToStderr, Scheduler } from "../References.ts"
 import * as Result from "../Result.ts"
 import * as Rpc from "../rpc/Rpc.ts"
 import * as RpcClient from "../rpc/RpcClient.ts"
@@ -2854,7 +2854,16 @@ const layerWithRuntime = <R>(
  * `Layer.launch` exits with code `0`. When writing to stdout fails, the failure
  * is logged to stderr and the exit code is `1`.
  *
+ * stdout is reserved for protocol messages. The layer sets `Logger.LogToStderr`
+ * for the server and its `registrations`, so the default logger and the TTY
+ * pretty logger write to stderr.
+ *
  * **Gotchas**
+ *
+ * Direct `Console.log` calls and loggers built with `Logger.withConsoleLog`,
+ * such as `Logger.consoleJson`, still write to stdout and corrupt the protocol
+ * stream. Use `Logger.withConsoleError` instead. Layers provided to this layer
+ * from outside need `Logger.LogToStderr` set separately.
  *
  * With the default `"drain"`, a tool handler that never completes keeps the
  * process alive after the client closes stdin. Use `onStdinEnd: "interrupt"`
@@ -2907,7 +2916,8 @@ export const layerStdio = <
         RpcServer.forkStdioSession(runStdioWithRuntime(serverOptions, runtime, options), fiber)
       )
   ).pipe(
-    Layer.provide(McpRuntime.layer(options.protocols))
+    Layer.provide(McpRuntime.layer(options.protocols)),
+    Layer.provide(Layer.succeed(LogToStderr, true))
   ) as any
 
 /**
@@ -2930,6 +2940,9 @@ export const layerStdio = <
  * before the server starts. Fork the effect to keep registering while it runs,
  * and await the fiber for completion. Each call is an independent session, and
  * several sessions can share one registry when each has its own `Stdio`.
+ *
+ * As with `layerStdio`, `Logger.LogToStderr` is set for the session and its
+ * `registrations`, because stdout is reserved for protocol messages.
  *
  * Pass registration layers as `registrations` to build them before the server
  * reads its first request. They belong to the registry rather than the session:
@@ -3012,7 +3025,7 @@ export const runStdio = <
     yield* options.registrations === undefined
       ? session
       : Effect.provideContext(session, yield* buildRegistrations(options.registrations))
-  }) as any
+  }).pipe(Effect.provideService(LogToStderr, true)) as any
 
 // The handlers stay in the registry after the session ends, so the registry owns their resources.
 const buildRegistrations = Effect.fnUntraced(function*(registrations: Layer.Layer<any, any, any>) {
