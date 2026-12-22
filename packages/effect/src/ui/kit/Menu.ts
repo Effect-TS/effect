@@ -519,7 +519,7 @@ export type MenuFilterMode = typeof MenuFilterMode.Type
  * - `orientation`: `"vertical"`, the default, moves with ArrowDown and
  *   ArrowUp, and `"horizontal"` with ArrowRight and ArrowLeft.
  * - `highlightItemOnHover`: moving the pointer highlights the item it's over.
- *   True when left out.
+ *   True when left out. Pressing an item highlights it either way.
  * - `closeParentOnEsc`: in a submenu, Escape closes the whole menu and not
  *   only the submenu. False when left out.
  * - `openOnHover`: the pointer resting on the trigger for `delay`
@@ -1318,13 +1318,15 @@ const enterTrigger = (
     : hoverOpen(next, $).run(stay)
 }
 
-const hoverItem = ($: MenuUpdate, value: string, model: MenuModel = $.model) => {
+const pointAt = ($: MenuUpdate, value: string, model: MenuModel, highlights: boolean) => {
   if (!$.props.open) return model
   const next = UiStruct.evolve(model, { pointer: value })
-  return $.props.highlightItemOnHover !== false && (next.active !== value || next.activeSource === "none")
+  return highlights && (next.active !== value || next.activeSource === "none")
     ? commit($, $.model, UiStruct.evolve(next, { active: value, activeSource: "pointer" }), "pointer")
     : next
 }
+
+const hoverItem = ($: MenuUpdate, value: string) => pointAt($, value, $.model, $.props.highlightItemOnHover !== false)
 
 const enterSubmenu = ($: MenuUpdate, reason: MenuChangeReason) =>
   commit(
@@ -2815,7 +2817,9 @@ export const Menu = Html.component({
       if (!hoverOf($.props, true)) return pressTrigger($, methodOf(pointerType), "submenu", null)
       // A press only skips the hover delay, so the pointer can still cross to the popup and a submenu
       // that hovering just opened stays open.
-      return $.props.open || disabledOf($) ? $.model : hoverOpen($.model, $)
+      if ($.props.open || disabledOf($)) return $.model
+      // The press answers the hover, so a consumer that declines it isn't asked again after the delay.
+      return hoverOpen($.model, $).evolve({ hovering: false }).run(Command.interrupt(WaitBeforeHoverClose))
     },
     ClickedSubmenuTrigger: ($, { pointerType }) => pressTrigger($, methodOf(pointerType), "submenu", null),
     PressedSubmenuTriggerKey: ($, { key }) => {
@@ -2849,7 +2853,7 @@ export const Menu = Html.component({
           "pointer"
         ),
     MovedPointer: ($, { value }) => hoverItem($, value),
-    PressedItem: ($, { value }) => hoverItem($, value, UiStruct.evolve($.model, { pressedItem: true })),
+    PressedItem: ($, { value }) => pointAt($, value, UiStruct.evolve($.model, { pressedItem: true }), true),
     ReleasedItem: ($, { action, pointerType }) =>
       $.model.pressing && $.model.releaseAllowed && !$.model.pressedItem &&
         action.kind !== "link"
