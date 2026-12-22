@@ -1594,6 +1594,135 @@ describe("LanguageModel", () => {
     })
   })
 
+  describe("provider transformer", () => {
+    const transformWith = (admit: Effect.Effect<void, AiError.AiError>, onFinish: Effect.Effect<void>) => {
+      const onPart = (part: { readonly type: string }) => part.type === "finish" ? onFinish : Effect.void
+      return LanguageModel.layerProviderTransformer({
+        generateText: (effect) => admit.pipe(Effect.andThen(effect), Effect.tap(Effect.forEach(onPart))),
+        streamText: (stream) => Stream.unwrap(Effect.as(admit, Stream.tap(stream, onPart)))
+      })
+    }
+
+    for (const method of ["generateText", "streamText"] as const) {
+      it.effect(`${method} observes usage before tool handlers and can reject their requests`, () =>
+        Effect.gen(function*() {
+          let finished = false
+          let providerCalls = 0
+          let rejection: string | undefined
+
+          const budget = transformWith(
+            Effect.suspend(() =>
+              finished
+                ? Effect.fail(AiError.make({
+                  module: "LanguageModelTest",
+                  method,
+                  reason: new AiError.RequestRejectedError({ description: "Over budget" })
+                }))
+                : Effect.void
+            ),
+            Effect.sync(() => {
+              finished = true
+            })
+          )
+          const parts = [
+            { type: "tool-call" as const, id: "call_1", name: "MyTool", params: { testParam: "a" } },
+            { ...finishPart, reason: "tool-calls" as const }
+          ]
+          const respond = () => {
+            providerCalls++
+            return parts
+          }
+          const model = yield* LanguageModel.make({
+            generateText: () => Effect.succeed(respond()),
+            streamText: () => Stream.fromIterable(respond())
+          })
+          const options = { prompt: "", toolkit: MyToolkit }
+
+          yield* (method === "generateText"
+            ? LanguageModel.generateText(options)
+            : Stream.runDrain(LanguageModel.streamText(options))).pipe(
+              Effect.provide(MyToolkit.toLayer({
+                MyTool: () =>
+                  model.generateText({ prompt: "nested" }).pipe(
+                    Effect.catchReason("AiError", "RequestRejectedError", (reason) =>
+                      Effect.sync(() => {
+                        rejection = reason.description
+                      })),
+                    Effect.orDie,
+                    Effect.as({ testSuccess: "done" })
+                  )
+              })),
+              Effect.provideService(LanguageModel.LanguageModel, model),
+              Effect.provide(budget)
+            )
+
+          strictEqual(rejection, "Over budget")
+          strictEqual(providerCalls, 1)
+        }))
+
+      it.effect(`${method} transforms the incremental fallback as a separate request`, () =>
+        Effect.gen(function*() {
+          const fallbacks: Array<boolean | undefined> = []
+          const invalidRequest = AiError.make({
+            module: "LanguageModelTest",
+            method,
+            reason: new AiError.InvalidRequestError({})
+          })
+
+          yield* (method === "generateText"
+            ? LanguageModel.generateText({ prompt: "hello" })
+            : Stream.runDrain(LanguageModel.streamText({ prompt: "hello" }))).pipe(
+              TestUtils.withLanguageModel({
+                generateText: (options) =>
+                  options.incrementalFallback ? Effect.succeed([finishPart]) : Effect.fail(invalidRequest),
+                streamText: (options) => options.incrementalFallback ? [finishPart] : Stream.fail(invalidRequest)
+              }),
+              Effect.provideService(ResponseIdTracker.ResponseIdTracker, {
+                clearUnsafe() {},
+                markParts() {},
+                prepareUnsafe: () => Option.some({ previousResponseId: "resp_prev", prompt: Prompt.make("hello") })
+              }),
+              Effect.provide(LanguageModel.layerProviderTransformer({
+                generateText: (effect, options) => {
+                  fallbacks.push(options.incrementalFallback)
+                  return effect
+                },
+                streamText: (stream, options) => {
+                  fallbacks.push(options.incrementalFallback)
+                  return stream
+                }
+              }))
+            )
+
+          deepStrictEqual(fallbacks, [undefined, true])
+        }))
+    }
+
+    it.effect("stacks transformers, including repeated uses of one layer", () =>
+      Effect.gen(function*() {
+        const events: Array<string> = []
+        const record = (name: string) =>
+          transformWith(
+            Effect.sync(() => {
+              events.push(`${name}:start`)
+            }),
+            Effect.sync(() => {
+              events.push(`${name}:finish`)
+            })
+          )
+        const a = record("a")
+
+        yield* LanguageModel.generateText({ prompt: "" }).pipe(
+          TestUtils.withLanguageModel({ generateText: [finishPart] }),
+          Effect.provide(a),
+          Effect.provide(record("b")),
+          Effect.provide(a)
+        )
+
+        deepStrictEqual(events, ["a:start", "b:start", "a:start", "a:finish", "b:finish", "a:finish"])
+      }))
+  })
+
   describe("provider options", () => {
     it.effect("initialize incremental fields as undefined in generateText", () =>
       Effect.gen(function*() {

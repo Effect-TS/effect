@@ -18,6 +18,7 @@ import * as Effect from "../Effect.ts"
 import * as FiberSet from "../FiberSet.ts"
 import { constFalse, identity, pipe } from "../Function.ts"
 import type * as JsonSchema from "../JsonSchema.ts"
+import * as Layer from "../Layer.ts"
 import * as Option from "../Option.ts"
 import * as Predicate from "../Predicate.ts"
 import * as Queue from "../Queue.ts"
@@ -31,7 +32,6 @@ import type { Concurrency, Mutable, NoExcessProperties } from "../Types.ts"
 import * as AiError from "./AiError.ts"
 import { defaultIdGenerator, IdGenerator } from "./IdGenerator.ts"
 import * as InternalCodecTransformer from "./internal/codec-transformer.ts"
-import { guardEffect, guardStream } from "./internal/tokenBudget.ts"
 import * as Prompt from "./Prompt.ts"
 import * as Response from "./Response.ts"
 import * as ResponseIdTracker from "./ResponseIdTracker.ts"
@@ -856,6 +856,110 @@ export interface ProviderOptions {
 }
 
 /**
+ * Wraps every request a language model sends to its provider.
+ *
+ * **When to use**
+ *
+ * Use to apply a policy across providers, such as token budgets, cost tracking,
+ * rate limiting, or caching.
+ *
+ * **Details**
+ *
+ * Each handler receives the provider request, which has not started, and the
+ * options it will be sent with. It can observe the encoded response parts,
+ * replace them, or fail without running the request.
+ *
+ * - `generateText` also handles `generateObject` requests.
+ * - Handlers run before response decoding and tool execution, so usage is seen
+ *   even when decoding fails.
+ * - The full-prompt retry of a rejected incremental request is a separate
+ *   request, with `options.incrementalFallback` set to `true`.
+ *
+ * **Gotchas**
+ *
+ * Retries made by the provider's HTTP client happen inside a single request.
+ *
+ * @see {@link layerProviderTransformer} for installing a transformer
+ * @see {@link AiError.RequestRejectedError} for the error reason to use when refusing a request
+ *
+ * @stability experimental
+ * @category models
+ * @since 4.3.0
+ */
+export interface ProviderTransformer {
+  /**
+   * Wraps a request that returns the complete response.
+   */
+  readonly generateText: (
+    effect: Effect.Effect<Array<Response.PartEncoded>, AiError.AiError, IdGenerator>,
+    options: ProviderOptions
+  ) => Effect.Effect<Array<Response.PartEncoded>, AiError.AiError, IdGenerator>
+
+  /**
+   * Wraps a request that streams the response.
+   */
+  readonly streamText: (
+    stream: Stream.Stream<Response.StreamPartEncoded, AiError.AiError, IdGenerator>,
+    options: ProviderOptions
+  ) => Stream.Stream<Response.StreamPartEncoded, AiError.AiError, IdGenerator>
+}
+
+/**
+ * Context reference for the `ProviderTransformer` applied to language model
+ * requests.
+ *
+ * **Details**
+ *
+ * The default is `undefined`, which sends requests unchanged. The reference is
+ * read when a request is made, so it applies to every model used in its scope,
+ * including calls from chat sessions, tool handlers, and child fibers.
+ *
+ * **Gotchas**
+ *
+ * Providing this reference directly replaces the active transformer.
+ *
+ * @see {@link layerProviderTransformer} for adding a transformer to the active one
+ *
+ * @stability experimental
+ * @category references
+ * @since 4.3.0
+ */
+export const CurrentProviderTransformer: Context.Reference<ProviderTransformer | undefined> = Context.Reference<
+  ProviderTransformer | undefined
+>("effect/ai/LanguageModel/CurrentProviderTransformer", {
+  defaultValue: () => undefined
+})
+
+/**
+ * Creates a layer that installs a `ProviderTransformer` inside the transformer
+ * that is already active, if there is one.
+ *
+ * **Gotchas**
+ *
+ * - Provide the layer to the program that calls the model. Providing it only to
+ *   a model's layer has no effect.
+ * - Merged layers do not see each other, so only the last transformer in a
+ *   `Layer.mergeAll` is used. Stack transformers with separate
+ *   `Effect.provide` calls or `Layer.provideMerge`.
+ *
+ * @see {@link CurrentProviderTransformer} for the reference this layer sets
+ *
+ * @stability experimental
+ * @category layers
+ * @since 4.3.0
+ */
+export const layerProviderTransformer = (transformer: ProviderTransformer): Layer.Layer<never> =>
+  // The result depends on the surrounding transformer, so it must not be memoized
+  Layer.fresh(Layer.effect(
+    CurrentProviderTransformer,
+    Effect.map(CurrentProviderTransformer, (outer) =>
+      outer === undefined ? transformer : {
+        generateText: (effect, options) => outer.generateText(transformer.generateText(effect, options), options),
+        streamText: (stream, options) => outer.streamText(transformer.streamText(stream, options), options)
+      })
+  ))
+
+/**
  * Creates a LanguageModel service from provider-specific text generation and
  * streaming implementations.
  *
@@ -913,11 +1017,6 @@ export const make: (params: {
   readonly supportsSystemMessagesInHistory?: Effect.Effect<boolean> | undefined
 }) => Effect.Effect<LanguageModel> = Effect.fnUntraced(function*(params) {
   const codecTransformer = params.codecTransformer ?? defaultCodecTransformer
-
-  // Every provider request goes through these, so token budgets apply to all of them
-  const requestText = (options: ProviderOptions) => guardEffect(Effect.suspend(() => params.generateText(options)))
-  const requestStream = (options: ProviderOptions) =>
-    guardStream(Stream.suspend(() => params.streamText(options)))
 
   const parentSpanTransformer = yield* Effect.serviceOption(
     CurrentSpanTransformer
@@ -1166,6 +1265,12 @@ export const make: (params: {
       providerOptions.toolCallValidation = "deferred"
     }
 
+    const transformer = yield* CurrentProviderTransformer
+    const request = transformer
+      ? (options: ProviderOptions) =>
+        transformer.generateText(Effect.suspend(() => params.generateText(options)), options)
+      : params.generateText
+
     const generateWithNonIncrementalFallback = () => {
       const requestOptions: ProviderOptions = {
         ...providerOptions
@@ -1179,10 +1284,10 @@ export const make: (params: {
         incrementalFallback: true
       }
       return requestOptions.incrementalPrompt
-        ? requestText(requestOptions).pipe(
-          Effect.catchReason("AiError", "InvalidRequestError", (_) => requestText(fallbackOptions))
+        ? request(requestOptions).pipe(
+          Effect.catchReason("AiError", "InvalidRequestError", (_) => request(fallbackOptions))
         )
-        : requestText(requestOptions)
+        : request(requestOptions)
     }
 
     // Check for pending approvals that need resolution
@@ -1419,6 +1524,11 @@ export const make: (params: {
       providerOptions.toolCallValidation = "deferred"
     }
 
+    const transformer = yield* CurrentProviderTransformer
+    const request = transformer
+      ? (options: ProviderOptions) => transformer.streamText(Stream.suspend(() => params.streamText(options)), options)
+      : params.streamText
+
     const streamWithNonIncrementalFallback = () => {
       const requestOptions: ProviderOptions = {
         ...providerOptions
@@ -1435,7 +1545,7 @@ export const make: (params: {
       // response-metadata part must not disable the full-prompt fallback.
       let emitted = false
       return requestOptions.incrementalPrompt
-        ? requestStream(requestOptions).pipe(
+        ? request(requestOptions).pipe(
           Stream.tap((part) =>
             Effect.sync(() => {
               if (part.type !== "response-metadata") emitted = true
@@ -1444,10 +1554,10 @@ export const make: (params: {
           Stream.catchReason(
             "AiError",
             "InvalidRequestError",
-            (_, error) => emitted ? Stream.fail(error) : requestStream(fallbackOptions)
+            (_, error) => emitted ? Stream.fail(error) : request(fallbackOptions)
           )
         )
-        : requestStream(requestOptions)
+        : request(requestOptions)
     }
 
     // Check for pending approvals that need resolution
