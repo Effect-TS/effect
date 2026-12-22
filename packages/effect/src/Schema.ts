@@ -17357,7 +17357,7 @@ function makeClass<
   identifier: string,
   struct: S,
   annotations: Annotations.Declaration<Self, readonly [S]> | undefined,
-  proto: ((identifier: string) => object) | undefined
+  proto: (identifier: string) => PropertyDescriptorMap
 ): any {
   const ClassTypeId = `~effect/Schema/Class/${identifier}` // HMR support
   type To = declareConstructor<Self, S["Encoded"], readonly [S]>
@@ -17459,9 +17459,8 @@ function makeClass<
     }
   }
 
-  if (proto !== undefined) {
-    Object.assign(out.prototype, proto(identifier))
-  }
+  // Descriptors keep these members out of `for...in`, like native class methods.
+  Object.defineProperties(out.prototype, proto(identifier))
 
   return out
 }
@@ -17622,8 +17621,12 @@ export const Class: {
     struct,
     annotations,
     (identifier) => ({
-      toString() {
-        return `${identifier}(${format({ ...this })})`
+      toString: {
+        value(this: object) {
+          return `${identifier}(${format({ ...this })})`
+        },
+        writable: true,
+        configurable: true
       }
     })
   )
@@ -17745,7 +17748,7 @@ export const Error: {
     struct,
     annotations,
     (identifier) => ({
-      name: identifier
+      name: { value: identifier, writable: true, configurable: true }
     })
   )
   return self
