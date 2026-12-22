@@ -44,6 +44,7 @@ import * as Sink from "effect/Sink"
 import * as Stdio from "effect/Stdio"
 import * as Stream from "effect/Stream"
 import * as TestClock from "effect/testing/TestClock"
+import * as TestConsole from "effect/testing/TestConsole"
 import * as Tracer from "effect/Tracer"
 import { collectGarbage } from "../../utils/gc.ts"
 import { makeHeldServerScheduler } from "./TestUtils/McpHeldScheduler.ts"
@@ -4229,6 +4230,25 @@ describe("McpServer", () => {
           content: [{ type: "text", text: "true" }],
           isError: false
         })
+      }))
+
+    it.effect("should write tool logs and defects to stderr", () =>
+      Effect.gen(function*() {
+        const tools = Toolkit.make(Tool.make("fail"))
+        const handlers = tools.toLayer({
+          fail: () => Effect.log("tool log").pipe(Effect.andThen(Effect.die("tool defect")))
+        })
+        const fixture = yield* makeMcpStdioHarness(
+          McpProtocol.v2025_06_18,
+          undefined,
+          McpServer.toolkit(tools).pipe(Layer.provide(handlers))
+        )
+        yield* fixture.initialize()
+        yield* fixture.sendRequest("tools/call", { name: "fail", arguments: {} })
+        assert.deepStrictEqual(yield* TestConsole.logLines, [])
+        const stderr = (yield* TestConsole.errorLines).join("\n")
+        assert.include(stderr, "tool log")
+        assert.include(stderr, "tool defect")
       }))
 
     it.effect("should give each layerStdio server its own protocol in one layer graph", () =>
