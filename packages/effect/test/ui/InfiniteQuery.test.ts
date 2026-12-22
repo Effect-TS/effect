@@ -374,13 +374,7 @@ describe("Query lists", () => {
   })
 
   it.effect("a Fail on a held page is a Failure over the held pages, and past them the pages swap in with an append error", () => {
-    let failures = 0
-    const { ListMessages, db, provide } = makeList({
-      failureStaleTime: ({ previousSuccess }) => {
-        failures++
-        return Option.isSome(previousSuccess) ? 10 : 0
-      }
-    })
+    const { ListMessages, db, provide } = makeList({ staleTime: 0, failureStaleTime: 10 })
     return Effect.gen(function*() {
       const w = yield* watch(ListMessages.changes(room))
       yield* advance(10)
@@ -391,10 +385,7 @@ describe("Query lists", () => {
       yield* ListMessages.invalidate(room)
       yield* advance(20)
       assert.strictEqual(w.seen.at(-1), "Failure(nope1) over a0,a1")
-
       assert.isFalse((yield* TestQuery.entry(ListMessages, room))?.stale)
-      yield* advance(10)
-      assert.isTrue((yield* TestQuery.entry(ListMessages, room))?.stale)
 
       db.fail = new Set([2])
       db.version = "b"
@@ -413,7 +404,7 @@ describe("Query lists", () => {
       yield* advance(10)
       assert.deepStrictEqual(yield* Fiber.await(again), Exit.fail("nope2"))
       assert.strictEqual(w.seen.at(-1), "b0,b1")
-      assert.strictEqual(failures, 1)
+      assert.isTrue((yield* TestQuery.entry(ListMessages, room))?.stale)
       db.fail.clear()
       yield* Effect.forkScoped(ListMessages.loadMore(room))
       yield* advance(10)

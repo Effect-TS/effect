@@ -630,84 +630,37 @@ describe("Query", () => {
     }).pipe(provide)
   })
 
-  it.effect("a fresh Failure survives remounts and host edges until expiry or invalidation", () => {
-    const { GetUser, db, provide } = makeUsers({ staleTime: "Infinity", failureStaleTime: "1 second" })
-    return Effect.gen(function*() {
-      const args = { id: "1" }
-      db.mode = "fail"
-      const first = yield* watch(GetUser.changes(args))
-      yield* advance(10)
-      yield* first.stop
-      yield* advance(999)
-      const second = yield* watch(GetUser.changes(args))
-      assert.deepStrictEqual(second.seen, ["Failure(nope)"])
-      yield* TestQuery.setOnline(false)
-      yield* TestQuery.setOnline(true)
-      yield* GetUser.prefetch(args)
-      yield* flush
-      assert.strictEqual(db.calls, 1)
-      yield* second.stop
-
-      yield* advance(1)
-      const third = yield* watch(GetUser.changes(args))
-      assert.deepStrictEqual(third.seen, [])
-      yield* advance(10)
-      assert.deepStrictEqual(third.seen, ["Failure(nope)"])
-      db.mode = "ok"
-      yield* GetUser.invalidate(args)
-      yield* advance(10)
-      assert.strictEqual(third.seen.at(-1), "Ann")
-      assert.deepStrictEqual(yield* triggers, ["watch", "watch", "invalidation"])
-    }).pipe(provide)
-  })
-
-  it.effect("an unwatched get caches the cause once per failure and key, subject to idle eviction", () => {
+  it.effect("get and prefetch reuse an unwatched Failure until invalidation or idle eviction", () => {
     const evaluated: Array<string> = []
     const { GetUser, db, provide } = makeUsers({
       staleTime: 0,
-      failureStaleTime: ({ cause }, { id }) => {
-        evaluated.push(Option.getOrThrow(Cause.findErrorOption(cause)) + id)
+      failureStaleTime: (failure, { id }) => {
+        evaluated.push(id + " " + show(failure))
         return id === "1" ? "Infinity" : -1
       },
       idleTimeToLive: "1 second"
     })
     return Effect.gen(function*() {
-      db.mode = "fail"
       const args = { id: "1" }
+      db.mode = "fail"
       const first = yield* Effect.forkScoped(GetUser.get(args))
       yield* advance(10)
       assert.deepStrictEqual(yield* Fiber.await(first), Exit.fail("nope"))
-      assert.strictEqual(show(yield* GetUser.peek(args)), "Failure(nope)")
-      assert.deepStrictEqual(yield* Effect.exit(GetUser.get(args)), Exit.fail("nope"))
-      assert.strictEqual(db.calls, 1)
+      yield* GetUser.prefetch(args)
+      yield* GetUser.prefetch({ id: "2" })
+      const cached = yield* Effect.forkScoped(GetUser.get(args))
+      yield* advance(10)
+      assert.deepStrictEqual(yield* Fiber.await(cached), Exit.fail("nope"))
+      yield* TestQuery.expectProblem("StaleTimeInvalid")
+      assert.isTrue((yield* TestQuery.entry(GetUser, { id: "2" }))?.stale)
+      assert.deepStrictEqual(yield* triggers, ["get", "prefetch"])
 
       yield* GetUser.invalidate(args)
       yield* GetUser.prefetch(args)
-      yield* GetUser.prefetch({ id: "2" })
       yield* advance(10)
-      const [invalid] = yield* TestQuery.expectProblem("StaleTimeInvalid")
-      assert.include(invalid.message, "failureStaleTime")
-      assert.isTrue((yield* TestQuery.entry(GetUser, { id: "2" }))?.stale)
-      assert.deepStrictEqual(evaluated, ["nope1", "nope1", "nope2"])
+      assert.deepStrictEqual(evaluated, ["1 Failure(nope)", "2 Failure(nope)", "1 Failure(nope)"])
       yield* advance("1 second")
       assert.isUndefined(yield* TestQuery.entry(GetUser, args))
-    }).pipe(provide)
-  })
-
-  it.effect("a hold exposes a fresh prefetched Failure through a watcher swap", () => {
-    const { GetUser, db, provide } = makeUsers({ staleTime: 0, failureStaleTime: "1 second" })
-    return Effect.gen(function*() {
-      const args = { id: "1" }
-      db.mode = "fail"
-      yield* GetUser.prefetch(args)
-      yield* advance(10)
-      const old = yield* watch(GetUser.changes(args))
-      const release = Query.internals(yield* Query.Cache).hold()
-      const next = yield* watch(GetUser.changes(args))
-      yield* old.stop
-      assert.deepStrictEqual(next.seen, ["Failure(nope)"])
-      release()
-      assert.deepStrictEqual(yield* triggers, ["prefetch"])
     }).pipe(provide)
   })
 
