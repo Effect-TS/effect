@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Route default logger output to `stderr` in `McpServer.layerStdio` so tool defects and error logs do not corrupt the NDJSON JSON-RPC stream on `stdout`.
+Fix default logger output corrupting the `McpServer.layerStdio` protocol stream by writing it to stderr.

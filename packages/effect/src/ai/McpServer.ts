@@ -2794,7 +2794,16 @@ const layerWithRuntime = (options: {
  * stopping the server does not report a client disconnect. In either mode,
  * stopping the server abandons the requests it interrupts without replying.
  *
+ * stdout is reserved for protocol messages. The layer sets `Logger.LogToStderr`
+ * for the server and its `registrations`, so the default logger and the TTY
+ * pretty logger write to stderr.
+ *
  * **Gotchas**
+ *
+ * Direct `Console.log` calls and loggers built with `Logger.withConsoleLog`,
+ * such as `Logger.consoleJson`, still write to stdout and corrupt the protocol
+ * stream. Use `Logger.withConsoleError` instead. Layers provided to this layer
+ * from outside need `Logger.LogToStderr` set separately.
  *
  * With the default `"drain"`, a tool handler that never completes keeps the
  * process alive after the client closes stdin. Use `onStdinEnd: "interrupt"`
