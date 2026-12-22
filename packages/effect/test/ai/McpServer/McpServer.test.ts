@@ -4633,6 +4633,78 @@ describe("McpServer", () => {
         assert.strictEqual(tools.id, 1)
         assert.isArray(tools.result.tools)
       }))
+
+    it.effect("enforces maxBufferSize, fatal UTF-8, and strict jsonrpc 2.0 on stdio without desync", () =>
+      Effect.gen(function*() {
+        const stdin = yield* Queue.unbounded<Uint8Array, Cause.Done>()
+        const stdout = yield* Queue.unbounded<string | Uint8Array>()
+        const encoder = new TextEncoder()
+        const decoder = new TextDecoder()
+        const stdioLayer = Stdio.layerTest({
+          stdin: Stream.fromQueue(stdin),
+          stdout: () => Sink.forEach((chunk) => Queue.offer(stdout, chunk))
+        })
+        yield* Layer.launch(
+          McpServer.layerStdio({
+            name: "StrictStdioTest",
+            version: "1.0.0",
+            protocols: [McpProtocol.v2025_11_25],
+            maxBufferSize: 256
+          }).pipe(Layer.provide(stdioLayer))
+        ).pipe(Effect.forkScoped)
+
+        const writeBytes = (bytes: Uint8Array) => Queue.offer(stdin, bytes)
+        const write = (message: unknown) => writeBytes(encoder.encode(`${JSON.stringify(message)}\n`))
+        const read = Effect.fnUntraced(function*() {
+          const chunk = yield* Queue.take(stdout)
+          return JSON.parse(typeof chunk === "string" ? chunk : decoder.decode(chunk))
+        })
+
+        yield* write({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: {
+            protocolVersion: "2025-11-25",
+            capabilities: {},
+            clientInfo: { name: "TestClient", version: "1.0.0" }
+          }
+        })
+        assert.strictEqual((yield* read()).id, 1)
+
+        // Non-2.0 jsonrpc -> -32600 Invalid Request
+        yield* write({ jsonrpc: "1.0", id: 2, method: "ping" })
+        const badVersion = yield* read()
+        assert.isNull(badVersion.id)
+        assert.strictEqual(badVersion.error.code, McpSchema.INVALID_REQUEST_ERROR_CODE)
+
+        // Invalid UTF-8 split across chunks inside a JSON string -> -32700 Parse error
+        yield* writeBytes(
+          new Uint8Array([
+            ...encoder.encode(`{"jsonrpc":"2.0","id":3,"method":"ping","params":{"x":"`),
+            0xc3
+          ])
+        )
+        yield* writeBytes(new Uint8Array([0x28, ...encoder.encode(`"}}\n`)]))
+        const badUtf8 = yield* read()
+        assert.isNull(badUtf8.id)
+        assert.strictEqual(badUtf8.error.code, McpSchema.PARSE_ERROR_CODE)
+
+        // Oversized multi-chunk line -> single -32700 Parse error, clean recovery
+        yield* writeBytes(
+          encoder.encode(`{"jsonrpc":"2.0","id":4,"method":"ping","params":{"pad":"${"a".repeat(200)}`)
+        )
+        yield* writeBytes(encoder.encode(`${"b".repeat(200)}"}}\n`))
+        const oversized = yield* read()
+        assert.isNull(oversized.id)
+        assert.strictEqual(oversized.error.code, McpSchema.PARSE_ERROR_CODE)
+
+        // Next valid request succeeds with zero spurious trailing error frames
+        yield* write({ jsonrpc: "2.0", id: 5, method: "ping" })
+        const ok = yield* read()
+        assert.strictEqual(ok.id, 5)
+        assert.deepStrictEqual(ok.result, {})
+      }))
   })
 
   // https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/mcp.md
