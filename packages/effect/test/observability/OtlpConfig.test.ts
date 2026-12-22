@@ -113,7 +113,7 @@ describe("Otlp.layerFromConfig", () => {
         OTEL_BSP_SCHEDULE_DELAY: "3600000",
         OTEL_BSP_MAX_EXPORT_BATCH_SIZE: "10",
         OTEL_BSP_MAX_QUEUE_SIZE: "2"
-      }, (count) => {
+      }, ({ count }) => {
         dropped += count
       }))
     )
@@ -169,7 +169,7 @@ class MockHttpClient extends Context.Service<MockHttpClient, {
   )
 }
 
-const testLayer = (env: Record<string, string>, onDrop?: (count: number) => void) =>
+const testLayer = (env: Record<string, string>, onDrop?: (event: OtlpExporter.DropEvent) => void) =>
   Otlp.layerFromConfig({ loggerMergeWithExisting: false, onDrop }).pipe(
     Layer.provide(OtlpSerialization.layerJson),
     Layer.provideMerge(HttpClientLayer),
