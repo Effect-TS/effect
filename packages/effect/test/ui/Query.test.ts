@@ -48,6 +48,7 @@ const show = (result: Seen): string =>
 // A query whose fetcher takes 10 ms and does what `db.mode` says.
 const makeUsers = (options: {
   readonly staleTime: Query.StaleTime<{ readonly id: string }, User, string>
+  readonly failureStaleTime?: Query.FailureStaleTime<{ readonly id: string }, User, string>
   readonly refetchOnVisibility?: boolean
   readonly refetchOnConnectivity?: boolean
   readonly idleTimeToLive?: Duration.Input
@@ -592,7 +593,7 @@ describe("Query", () => {
   })
 
   it.effect("a failed prefetch is handed to its first watcher while fresh", () => {
-    const { GetUser, db, provide } = makeUsers({ staleTime: "30 seconds" })
+    const { GetUser, db, provide } = makeUsers({ staleTime: "30 seconds", failureStaleTime: 0 })
     return Effect.gen(function*() {
       db.mode = "fail"
       yield* GetUser.prefetch({ id: "1" })
@@ -626,6 +627,87 @@ describe("Query", () => {
       yield* advance(10)
       assert.deepStrictEqual(third.seen, ["Ann"])
       assert.strictEqual(db.calls, 4)
+    }).pipe(provide)
+  })
+
+  it.effect("a fresh Failure survives remounts and host edges until expiry or invalidation", () => {
+    const { GetUser, db, provide } = makeUsers({ staleTime: "Infinity", failureStaleTime: "1 second" })
+    return Effect.gen(function*() {
+      const args = { id: "1" }
+      db.mode = "fail"
+      const first = yield* watch(GetUser.changes(args))
+      yield* advance(10)
+      yield* first.stop
+      yield* advance(999)
+      const second = yield* watch(GetUser.changes(args))
+      assert.deepStrictEqual(second.seen, ["Failure(nope)"])
+      yield* TestQuery.setOnline(false)
+      yield* TestQuery.setOnline(true)
+      yield* GetUser.prefetch(args)
+      yield* flush
+      assert.strictEqual(db.calls, 1)
+      yield* second.stop
+
+      yield* advance(1)
+      const third = yield* watch(GetUser.changes(args))
+      assert.deepStrictEqual(third.seen, [])
+      yield* advance(10)
+      assert.deepStrictEqual(third.seen, ["Failure(nope)"])
+      db.mode = "ok"
+      yield* GetUser.invalidate(args)
+      yield* advance(10)
+      assert.strictEqual(third.seen.at(-1), "Ann")
+      assert.deepStrictEqual(yield* triggers, ["watch", "watch", "invalidation"])
+    }).pipe(provide)
+  })
+
+  it.effect("an unwatched get caches the cause once per failure and key, subject to idle eviction", () => {
+    const evaluated: Array<string> = []
+    const { GetUser, db, provide } = makeUsers({
+      staleTime: 0,
+      failureStaleTime: ({ cause }, { id }) => {
+        evaluated.push(Option.getOrThrow(Cause.findErrorOption(cause)) + id)
+        return id === "1" ? "Infinity" : -1
+      },
+      idleTimeToLive: "1 second"
+    })
+    return Effect.gen(function*() {
+      db.mode = "fail"
+      const args = { id: "1" }
+      const first = yield* Effect.forkScoped(GetUser.get(args))
+      yield* advance(10)
+      assert.deepStrictEqual(yield* Fiber.await(first), Exit.fail("nope"))
+      assert.strictEqual(show(yield* GetUser.peek(args)), "Failure(nope)")
+      assert.deepStrictEqual(yield* Effect.exit(GetUser.get(args)), Exit.fail("nope"))
+      assert.strictEqual(db.calls, 1)
+
+      yield* GetUser.invalidate(args)
+      yield* GetUser.prefetch(args)
+      yield* GetUser.prefetch({ id: "2" })
+      yield* advance(10)
+      const [invalid] = yield* TestQuery.expectProblem("StaleTimeInvalid")
+      assert.include(invalid.message, "failureStaleTime")
+      assert.isTrue((yield* TestQuery.entry(GetUser, { id: "2" }))?.stale)
+      assert.deepStrictEqual(evaluated, ["nope1", "nope1", "nope2"])
+      yield* advance("1 second")
+      assert.isUndefined(yield* TestQuery.entry(GetUser, args))
+    }).pipe(provide)
+  })
+
+  it.effect("a hold exposes a fresh prefetched Failure through a watcher swap", () => {
+    const { GetUser, db, provide } = makeUsers({ staleTime: 0, failureStaleTime: "1 second" })
+    return Effect.gen(function*() {
+      const args = { id: "1" }
+      db.mode = "fail"
+      yield* GetUser.prefetch(args)
+      yield* advance(10)
+      const old = yield* watch(GetUser.changes(args))
+      const release = Query.internals(yield* Query.Cache).hold()
+      const next = yield* watch(GetUser.changes(args))
+      yield* old.stop
+      assert.deepStrictEqual(next.seen, ["Failure(nope)"])
+      release()
+      assert.deepStrictEqual(yield* triggers, ["prefetch"])
     }).pipe(provide)
   })
 
@@ -1665,6 +1747,7 @@ describe("Query", () => {
   it("a definition and a cache throw on durations that can't be meant", () => {
     const define = (options: {
       readonly staleTime?: Duration.Input
+      readonly failureStaleTime?: Duration.Input
       readonly idleTimeToLive?: Duration.Input
       readonly refetchInterval?: Duration.Input
     }) =>
@@ -1680,6 +1763,7 @@ describe("Query", () => {
       define({ staleTime: -1 }),
       `[Query] "Bad": staleTime can't be negative`
     )
+    assert.throws(define({ failureStaleTime: -1 }), "failureStaleTime can't be negative")
     assert.throws(
       define({ staleTime: "-Infinity" }),
       "staleTime can't be negative"

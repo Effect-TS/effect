@@ -346,6 +346,9 @@ interface QueryOptions<R, Args extends Query.Service.NoServices | Schema.Struct.
   extends StreamOptions<R, Args, CE>
 {
   readonly staleTime: Query.StaleTime<QueryArgs<R, Args>["Type"], Success<R>, Error<R> | CE["Type"]>
+  readonly failureStaleTime?:
+    | Query.FailureStaleTime<QueryArgs<R, Args>["Type"], Success<R>, Error<R> | CE["Type"]>
+    | undefined
   readonly refetchInterval?:
     | Query.RefetchInterval<QueryArgs<R, Args>["Type"], Success<R>, Error<R> | CE["Type"]>
     | undefined
