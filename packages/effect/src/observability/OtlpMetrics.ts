@@ -255,12 +255,11 @@ export const make: (options: {
 
           if (isDelta) {
             const previousState = previousHistogramState.get(metricKey)
-            if (previousState !== undefined) {
+            // A bucket that shrank means the series was reset, so report it from zero.
+            if (previousState?.bucketCounts.every((count, i) => currentBuckets.counts[i] >= count)) {
               reportCount = state.state.count - previousState.count
               reportSum = state.state.sum - previousState.sum
-              reportBucketCounts = currentBuckets.counts.map((c, i) =>
-                Math.max(0, c - (previousState.bucketCounts[i] ?? 0))
-              )
+              reportBucketCounts = currentBuckets.counts.map((c, i) => c - previousState.bucketCounts[i])
               // Cumulative extrema cannot describe a later delta interval.
               reportExtrema = false
             }
@@ -299,19 +298,20 @@ export const make: (options: {
         }
         case "Frequency": {
           const dataPoints: Array<INumberDataPoint> = []
-          const currentOccurrences = new Map<string, number>()
-
-          for (const [freqKey, value] of state.state.occurrences) {
-            currentOccurrences.set(freqKey, value)
-            let reportValue = value
-
-            if (isDelta) {
-              const previousOccurrences = previousFrequencyState.get(metricKey)
-              if (previousOccurrences !== undefined) {
-                const previousValue = previousOccurrences.get(freqKey) ?? 0
-                reportValue = Math.max(0, value - previousValue)
+          const currentOccurrences = new Map(state.state.occurrences)
+          let previousOccurrences = isDelta ? previousFrequencyState.get(metricKey) : undefined
+          if (previousOccurrences !== undefined) {
+            for (const [freqKey, previousValue] of previousOccurrences) {
+              // A count that shrank means the series was reset, so report it from zero.
+              if ((currentOccurrences.get(freqKey) ?? 0) < previousValue) {
+                previousOccurrences = undefined
+                break
               }
             }
+          }
+
+          for (const [freqKey, value] of currentOccurrences) {
+            const reportValue = value - (previousOccurrences?.get(freqKey) ?? 0)
 
             dataPoints.push({
               attributes: [...attributes, { key: "key", value: { stringValue: freqKey } }],
