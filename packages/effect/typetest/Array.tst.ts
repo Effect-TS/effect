@@ -808,6 +808,9 @@ describe("Array", () => {
     // Array + empty literal
     expect(Array.appendAll(numbers, [])).type.toBe<Array<number>>()
     expect(pipe(numbers, Array.appendAll([]))).type.toBe<Array<number>>()
+
+    // Array + possibly empty literal
+    expect(pipe(numbers, Array.appendAll(hole<boolean>() ? [0] : []))).type.toBe<Array<number>>()
   })
 
   it("zip", () => {
