@@ -1119,12 +1119,6 @@ export const add: {
       return shifted
     }
     return mutate(shifted, (date) => {
-      if (parts.days) {
-        date.setUTCDate(date.getUTCDate() + parts.days)
-      }
-      if (parts.weeks) {
-        date.setUTCDate(date.getUTCDate() + parts.weeks * 7)
-      }
       if (parts.months) {
         const day = date.getUTCDate()
         date.setUTCMonth(date.getUTCMonth() + parts.months + 1, 0)
@@ -1143,6 +1137,12 @@ export const add: {
         if (day < date.getUTCDate()) {
           date.setUTCDate(day)
         }
+      }
+      if (parts.days) {
+        date.setUTCDate(date.getUTCDate() + parts.days)
+      }
+      if (parts.weeks) {
+        date.setUTCDate(date.getUTCDate() + parts.weeks * 7)
       }
     })
   }
