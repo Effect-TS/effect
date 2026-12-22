@@ -3212,42 +3212,54 @@ describe.concurrent("ClusterWorkflowEngine", () => {
       }).pipe(Effect.provide(layer))
     }))
 
-  it.effect("a waiting execute does not run the workflow again after retention deletes it", () =>
-    Effect.gen(function*() {
-      let runs = 0
-      const Expired = Workflow.make("RetentionWaitingCaller", {
-        payload: {},
-        idempotencyKey: () => "one",
-        suspendedRetrySchedule: Schedule.spaced("30 seconds")
-      })
-      const layer = Layer.mergeAll(
-        Expired.toLayer(Effect.fnUntraced(function*() {
-          yield* DurableClock.sleep({ name: "nap", duration: "1 second", inMemoryThreshold: 0 })
-          yield* Activity.make({ name: "work", execute: Effect.sync(() => runs++) })
-        })),
-        ClusterWorkflowEngine.retention({ workflow: Expired, retention: "1 second", interval: "1 second" })
-      ).pipe(Layer.provideMerge(makeTestWorkflowEngine({
-        // Callers on runners that do not own the shard only wake on their schedule.
-        shardingLayer: Layer.effect(
-          Sharding.Sharding,
-          Effect.map(Sharding.Sharding, (sharding) => ({ ...sharding, hasShardId: () => false }))
-        ).pipe(Layer.provide(Sharding.layer))
-      })))
+  for (const reuseKey of [false, true]) {
+    it.effect(`a waiting execute dies after retention deletes its execution${reuseKey ? " and its key is reused" : ""}`, () =>
+      Effect.gen(function*() {
+        const runs: Array<string> = []
+        const Expired = Workflow.make("RetentionWaitingCaller", {
+          payload: { value: Schema.String },
+          success: Schema.String,
+          idempotencyKey: () => "one",
+          suspendedRetrySchedule: Schedule.spaced("30 seconds")
+        })
+        const layer = Layer.mergeAll(
+          Expired.toLayer(Effect.fnUntraced(function*({ value }) {
+            yield* DurableClock.sleep({ name: "nap", duration: "1 second", inMemoryThreshold: 0 })
+            yield* Activity.make({ name: "work", execute: Effect.sync(() => runs.push(value)) })
+            return value
+          })),
+          ClusterWorkflowEngine.retention({ workflow: Expired, retention: "10 seconds", interval: "1 second" })
+        ).pipe(Layer.provideMerge(makeTestWorkflowEngine({
+          // Callers on runners that do not own the shard only wake on their schedule.
+          shardingLayer: Layer.effect(
+            Sharding.Sharding,
+            Effect.map(Sharding.Sharding, (sharding) => ({ ...sharding, hasShardId: () => false }))
+          ).pipe(Layer.provide(Sharding.layer))
+        })))
 
-      yield* Effect.gen(function*() {
-        yield* TestClock.adjust(1)
-        const caller = yield* Expired.execute({}).pipe(
-          Effect.exit,
-          Effect.forkChild
-        )
-        yield* TestClock.adjust("20 seconds")
-        assert.strictEqual(runs, 1)
-        yield* TestClock.adjust("40 seconds")
-        const exit = yield* Fiber.join(caller)
-        assert.include(String(Result.getOrThrow(Exit.findDefect(exit))), "was deleted before its result was read")
-        assert.strictEqual(runs, 1)
-      }).pipe(Effect.provide(layer))
-    }))
+        yield* Effect.gen(function*() {
+          yield* TestClock.adjust(1)
+          const caller = yield* Expired.execute({ value: "original" }).pipe(Effect.exit, Effect.forkChild)
+          yield* TestClock.adjust("22 seconds")
+          const expected = ["original"]
+          if (reuseKey) {
+            const executionId = yield* Expired.execute({ value: "replacement" }, { discard: true })
+            expected.push("replacement")
+            // The caller wakes while the replacement's result is stored.
+            yield* TestClock.adjust("6 seconds")
+            assert.deepStrictEqual(
+              yield* Expired.poll(executionId),
+              Option.some(new Workflow.Complete({ exit: Exit.succeed("replacement") }))
+            )
+          }
+          assert.deepStrictEqual(runs, expected)
+          yield* TestClock.adjust("40 seconds")
+          const exit = yield* Fiber.join(caller)
+          assert.include(String(Result.getOrThrow(Exit.findDefect(exit))), "was deleted before its result was read")
+          assert.deepStrictEqual(runs, expected)
+        }).pipe(Effect.provide(layer))
+      }))
+  }
 
   it.effect("an execution started after retention ignores the deleted execution's signals on a live entity", () =>
     Effect.gen(function*() {

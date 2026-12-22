@@ -967,6 +967,42 @@ describe("SqlMessageStorage", () => {
           assert.deepStrictEqual(seen, [String(first), String(second)])
         }).pipe(Effect.ensuring(Effect.orDie(truncate))))
 
+      it.effect("processedRequests matches exactly and still fills its pages", () =>
+        Effect.gen(function*() {
+          yield* truncate
+          const storage = yield* MessageStorage.MessageStorage
+          const cutoff = Date.UTC(2026, 0, 1)
+          let completedAt = cutoff - 1000
+          const save = Effect.fnUntraced(function*(entityId: string, options?: Parameters<typeof makeRequest>[0]) {
+            const request = yield* makeRequest({ entityId, ...options })
+            yield* storage.saveRequest(request)
+            yield* storage.saveReply(yield* makeReply(request, completedAt++))
+            return String(request.envelope.requestId)
+          })
+          // Collations may ignore case, accents or trailing spaces.
+          const otherTag = Rpc.make("getuser", { payload: { id: Schema.Number } })
+          yield* save("1", { entityType: "TEST" })
+          yield* save("2", { rpc: otherTag })
+          yield* save("3", { entityType: "TEST" })
+          const first = yield* save("4")
+          yield* save("5", { rpc: otherTag })
+          const second = yield* save("6")
+          const third = yield* save("7")
+
+          const page = (after?: Snowflake.Snowflake) =>
+            storage.processedRequests({
+              entityType: "test",
+              tag: GetUserRpc._tag,
+              completedBefore: cutoff,
+              after,
+              limit: 2
+            })
+          const one = yield* page()
+          assert.deepStrictEqual(one.map(({ request }) => request.requestId), [first, second])
+          const two = yield* page(one[1].replyId)
+          assert.deepStrictEqual(two.map(({ request }) => request.requestId), [third])
+        }).pipe(Effect.ensuring(Effect.orDie(truncate))))
+
       it.effect("deleteProcessed takes an unbounded, extreme or fractional cutoff", () =>
         Effect.gen(function*() {
           yield* truncate

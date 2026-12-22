@@ -274,7 +274,8 @@ export class MessageStorage extends Context.Service<MessageStorage, {
    * **Details**
    *
    * Requests are selected by completion time as in `deleteProcessed`. To read
-   * the next page, pass the last `replyId` as `after`.
+   * the next page, pass the last `replyId` as `after`. Only the last page has
+   * fewer than `limit` requests.
    */
   readonly processedRequests: (options: {
     readonly entityType: string
@@ -612,7 +613,9 @@ export type Encoded = {
    * **Details**
    *
    * Requests are selected by completion time as in `deleteProcessed`. Only
-   * requests whose reply id is greater than `after` are returned.
+   * requests whose reply id is greater than `after` are returned. Match
+   * `entityType` and `tag` exactly, and return fewer than `limit` requests only
+   * when no more match.
    */
   readonly processedRequests: (options: {
     readonly entityType: string

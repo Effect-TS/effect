@@ -1066,28 +1066,38 @@ export const makeEncodedStorage: (options?: {
       withTracerDisabled
     ),
 
-    processedRequests: ({ after, completedBefore, entityType, limit, tag }) => {
-      const cutoff = replyIdCutoff(completedBefore)
-      if (cutoff === undefined) return Effect.succeed([])
-      // Qualified, as messageColumns aliases last_reply_id to text on SQLite
-      return sql<MessageRow & ReplyJoinRow & { readonly last_reply_id: string | bigint }>`
-        SELECT ${sql.literal(messageColumns)}
-        FROM ${messagesTableSql} m
-        WHERE ${processedBefore(entityType, cutoff)}
-        ${after === undefined ? emptyFragment : sql`AND last_reply_id > ${sql.literal(String(after))}`}
-        AND tag = ${tag}
-        ORDER BY m.last_reply_id ASC
-        ${limitFragment(limit)}
-      `.pipe(
-        Effect.map(Arr.map((row) => ({
-          request: messageFromRow(row).envelope as Envelope.PartialRequestEncoded,
-          replyId: Snowflake.Snowflake(row.last_reply_id)
-        }))),
-        Effect.provideService(SqlClient.SafeIntegers, true),
-        PersistenceError.refail,
-        withTracerDisabled
-      )
-    },
+    processedRequests: Effect.fnUntraced(
+      function*({ after, completedBefore, entityType, limit, tag }) {
+        const out: Array<MessageStorage.ProcessedRequest> = []
+        const cutoff = replyIdCutoff(completedBefore)
+        if (cutoff === undefined) return out
+        while (out.length < limit) {
+          // Qualified, as messageColumns aliases last_reply_id to text on SQLite
+          const rows = yield* sql<MessageRow & ReplyJoinRow & { readonly last_reply_id: string | bigint }>`
+            SELECT ${sql.literal(messageColumns)}
+            FROM ${messagesTableSql} m
+            WHERE ${processedBefore(entityType, cutoff)}
+            ${after === undefined ? emptyFragment : sql`AND last_reply_id > ${sql.literal(String(after))}`}
+            AND tag = ${tag}
+            ORDER BY m.last_reply_id ASC
+            ${limitFragment(limit)}
+          `
+          for (const row of rows) {
+            after = Snowflake.Snowflake(row.last_reply_id)
+            // Exact matches are enforced here, as in requestsForAddress. Skipped
+            // rows are replaced from the next page, so only the last page is short.
+            if (row.entity_type !== entityType || row.tag !== tag) continue
+            out.push({ request: messageFromRow(row).envelope as Envelope.PartialRequestEncoded, replyId: after })
+            if (out.length === limit) break
+          }
+          if (rows.length < limit) break
+        }
+        return out
+      },
+      Effect.provideService(SqlClient.SafeIntegers, true),
+      PersistenceError.refail,
+      withTracerDisabled
+    ),
 
     resetShards: (shardIds) =>
       resetUnprocessed(sql`shard_id IN (${sql.literal(shardIds.map(wrapString).join(","))})`).pipe(

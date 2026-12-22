@@ -250,6 +250,18 @@ export const make = Effect.gen(function*() {
   const runReply = (workflow: Workflow.Any, executionId: string) =>
     requestReply({ workflow, entityType: `Workflow/${workflow._tag}`, executionId, tag: "run", id: "" })
 
+  const decodeRunReply = Effect.fnUntraced(function*(
+    workflow: Workflow.Any,
+    reply: WithExitEncoded<Workflow.ResultEncoded<any, any>>
+  ) {
+    const exitSchema = Schema.toCodecJson(Rpc.exitSchema(ensureEntity(workflow).protocol.requests.get("run")!))
+    const exit = yield* (Schema.decodeUnknownEffect(exitSchema)(reply.exit) as Effect.Effect<
+      Exit.Exit<any, any>,
+      Schema.SchemaError
+    >)
+    return yield* exit
+  })
+
   const resetActivityAttempt = Effect.fnUntraced(
     function*(options: {
       readonly workflow: Workflow.Any
@@ -916,39 +928,41 @@ export const make = Effect.gen(function*() {
         Effect.scoped
       )
       if (parent || discard) return send
-      // A waiting caller sends the run again to read its result. Once the run
-      // is stored, a missing run was deleted by retention, and sending it again
-      // would start a new execution.
-      let suspended = false
-      return Effect.suspend(() => {
-        if (!suspended) {
-          return Effect.map(send, (result) => {
-            suspended = (result as Workflow.Result<unknown, unknown>)._tag === "Suspended"
-            return result
-          })
+      // Once its run is stored, a waiting caller reads the result by request id.
+      // Retention may delete the run, and its idempotency key may then start
+      // another execution, whose result does not belong to this caller.
+      const entityType = `Workflow/${workflow._tag}`
+      const storedRunId = Effect.map(
+        requestIdFor({ workflow, entityType, executionId, tag: "run", id: "" }),
+        Option.getOrUndefined
+      )
+      const deleted = Effect.die(
+        `${workflow._tag}.execute: execution "${executionId}" was deleted before its result was read`
+      )
+      let runId: Snowflake.Snowflake | undefined
+      return Effect.gen(function*() {
+        if (runId === undefined) {
+          const result = yield* send
+          if ((result as Workflow.Result<unknown, unknown>)._tag === "Suspended") {
+            runId = yield* storedRunId
+            if (runId === undefined) return yield* deleted
+          }
+          return result
         }
-        const entityType = `Workflow/${workflow._tag}`
-        return requestIdFor({ workflow, entityType, executionId, tag: "run", id: "" }).pipe(
-          Effect.orDie,
-          Effect.flatMap((requestId) =>
-            Option.isSome(requestId) ? send : Effect.die(
-              `${workflow._tag}.execute: execution "${executionId}" was deleted before its result was read`
-            )
-          )
-        )
-      })
+        while (true) {
+          const reply = yield* replyForRequestId(runId)
+          if (Option.isSome(reply)) return yield* decodeRunReply(workflow, reply.value)
+          if ((yield* storedRunId) !== runId) return yield* deleted
+          // The run is replaying. Sending it again waits for its next reply.
+          yield* send
+        }
+      }).pipe(Effect.orDie)
     },
 
     poll: Effect.fnUntraced(function*(workflow, executionId) {
-      const entity = ensureEntity(workflow)
-      const exitSchema = Schema.toCodecJson(Rpc.exitSchema(entity.protocol.requests.get("run")!))
       const reply = yield* runReply(workflow, executionId)
       if (Option.isNone(reply)) return Option.none()
-      const exit = yield* (Schema.decodeUnknownEffect(exitSchema)(reply.value.exit) as Effect.Effect<
-        Exit.Exit<any, any>,
-        Schema.SchemaError
-      >)
-      return Option.some(yield* exit)
+      return Option.some(yield* decodeRunReply(workflow, reply.value))
     }, Effect.orDie),
 
     interrupt: (workflow, executionId) => Effect.asVoid(interrupt(workflow, executionId)),
@@ -1446,8 +1460,8 @@ const retentionBatchSize = 100
  *   starts a new execution, and polling the old execution returns nothing.
  * - A caller waiting on `execute` from another runner reads the result on its
  *   next `suspendedRetrySchedule` step. If the execution is deleted first, the
- *   call dies instead of running the workflow again, so choose a `retention`
- *   longer than any delay in that schedule.
+ *   call dies, even if its idempotency key has started another execution, so
+ *   choose a `retention` longer than any delay in that schedule.
  * - A signal that arrives after deletion stays stored, and a new execution with
  *   the same idempotency key reads it.
  * - Children of a parent that never finishes are never deleted.
@@ -1540,10 +1554,7 @@ const clearFinished = Effect.fnUntraced(function*(
       if (isRunSettled(lastExit([reply]))) settled.add(reply.id)
     }
     for (const { replyId, request } of page) {
-      // SQL collations can match entity types that differ in case.
-      if (settled.has(String(replyId)) && request.address.entityType === entityType) {
-        yield* clearExecution(storage, request)
-      }
+      if (settled.has(String(replyId))) yield* clearExecution(storage, request)
     }
     if (page.length < retentionBatchSize) return
     after = page[page.length - 1].replyId
