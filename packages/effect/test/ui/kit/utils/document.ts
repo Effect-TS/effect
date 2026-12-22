@@ -236,9 +236,10 @@ export const mouse = (
   target: Element,
   type: "mouseover" | "mouseenter" | "mouseleave" | "mousemove",
   clientX = 0,
-  clientY = 0
+  clientY = 0,
+  relatedTarget: EventTarget | null = null
 ) => {
-  const init = { clientX, clientY, bubbles: type === "mouseover" || type === "mousemove" }
+  const init = { clientX, clientY, relatedTarget, bubbles: type === "mouseover" || type === "mousemove" }
   target.dispatchEvent(
     new PointerEvent(type.replace("mouse", "pointer"), {
       ...init,

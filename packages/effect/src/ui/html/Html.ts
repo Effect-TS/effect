@@ -292,6 +292,10 @@ export type PointerType = "mouse" | "touch" | "pen" | ""
  * `pointerId` tells the pointers of a multi-touch apart, and is `-1` for an
  * event that carries none, such as a `mousedown` or a click from the keyboard.
  *
+ * On `pointerenter` and `pointerleave`, `relatedTarget` is where the pointer
+ * came from or went, or `null` when unknown. Read it in the handler. It's
+ * non-enumerable so spreading the payload into a message leaves it out.
+ *
  * @stability experimental
  * @category events
  * @since 4.2.0
@@ -306,6 +310,7 @@ export interface PointerPayload {
   readonly meta: boolean
   readonly pointerId: number
   readonly pointerType: PointerType
+  readonly relatedTarget?: EventTarget | null | undefined
 }
 
 /**
