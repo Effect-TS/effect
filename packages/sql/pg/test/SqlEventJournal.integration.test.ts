@@ -55,6 +55,10 @@ const waitUntilBlockedBy = Effect.fnUntraced(function*<A, E>(holder: number, cou
 const TestLayer = Layer.merge(PgContainer.layerClient, PgContainer.layer)
 
 it.layer(TestLayer, { timeout: "30 seconds" })("SqlEventJournal", (it) => {
+  it("runs sequentially so multi-connection tests cannot starve PgPool", (ctx) => {
+    assert.isFalse(ctx.task.concurrent ?? false)
+  })
+
   it.effect("round-trips a local entry", () =>
     Effect.gen(function*() {
       const journal = yield* SqlEventJournal.make({
