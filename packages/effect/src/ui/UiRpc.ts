@@ -330,7 +330,9 @@ type QueryArgs<R, Args extends Query.Service.NoServices | Schema.Struct.Fields> 
 
 type CommandIn<R, In> = [In] extends [never] ? Schema.Struct<ArgsFields<R>> : In
 
-interface StreamOptions<R, Args extends Query.Service.NoServices | Schema.Struct.Fields, CE> {
+interface StreamOptions<R, Args extends Query.Service.NoServices | Schema.Struct.Fields, CE>
+  extends Query.HostRefetchOptions
+{
   readonly args?: Args | undefined
   readonly request?: ((args: QueryArgs<R, Args>["Type"]) => Request<R>) | undefined
   readonly clientError?: CE | undefined
@@ -343,7 +345,7 @@ interface StreamOptions<R, Args extends Query.Service.NoServices | Schema.Struct
 interface QueryOptions<R, Args extends Query.Service.NoServices | Schema.Struct.Fields, CE extends Schema.Top>
   extends StreamOptions<R, Args, CE>
 {
-  readonly staleTime: Duration.Input
+  readonly staleTime: Query.StaleTime<QueryArgs<R, Args>["Type"], Success<R>, Error<R> | CE["Type"]>
   readonly refetchInterval?:
     | Query.RefetchInterval<QueryArgs<R, Args>["Type"], Success<R>, Error<R> | CE["Type"]>
     | undefined

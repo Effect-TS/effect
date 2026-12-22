@@ -431,6 +431,93 @@ describe("HtmlLocator", () => {
       ).toEqual(["Theme", "Mute", "Help", "Reset", "Start later"])
     })
 
+    it("aria-labelledby reads names of referenced checkboxes and radios", () => {
+      const container = document.createElement("div")
+      container.innerHTML = `
+        <input id="daily" type="checkbox" aria-label="Daily digest">
+        <button aria-labelledby="daily">Toggle</button>
+        <label for="weekly">Weekly summary</label>
+        <input id="weekly" type="checkbox">
+        <button aria-labelledby="weekly">Toggle</button>
+        <label><input id="instant" type="radio"> Instant</label>
+        <button aria-labelledby="instant">Toggle</button>
+        <button id="edit" aria-labelledby="edit daily">Edit</button>
+        <div hidden><label for="monthly">Hidden</label></div>
+        <input id="monthly" type="checkbox" title="Monthly report">
+        <button aria-labelledby="monthly">Toggle</button>
+        <input id="cyclic" type="checkbox" aria-labelledby="cycle">
+        <button id="cycle" aria-labelledby="cyclic">Fallback</button>`
+      expect(
+        Array.from(container.querySelectorAll("button"), (node) => HtmlLocator.nameOf(container, node))
+      ).toEqual([
+        "Daily digest",
+        "Weekly summary",
+        "Instant",
+        "Edit Daily digest",
+        "Monthly report",
+        "Fallback"
+      ])
+      expect(
+        HtmlLocator.queryAllByRole(container, "button", { name: "Daily digest" })
+      ).toEqual([container.querySelector("button")])
+    })
+
+    it("aria-labelledby excludes hidden descendants of visible targets, but includes hidden targets", () => {
+      const hiddenOnly = el("button", { "aria-labelledby": "icon-only" })
+      const visibleWithHidden = el("button", { "aria-labelledby": "save-label" })
+      const hiddenTarget = el("button", { "aria-labelledby": "hidden-label" })
+      const mixed = el("button", { "aria-labelledby": "save-label hidden-label" })
+      const hiddenAncestor = el("button", { "aria-labelledby": "nested-label" })
+      const inertTarget = el("button", { "aria-labelledby": "inert-label" })
+      const tree = el(
+        "div",
+        {},
+        el("span", { id: "icon-only" }, el("span", { "aria-hidden": "true" }, text("star"))),
+        el("span", { id: "save-label" }, text("Save "), el("span", { "aria-hidden": "true" }, text("star"))),
+        el(
+          "span",
+          { id: "hidden-label", "aria-hidden": "true" },
+          el("span", { "aria-hidden": "true" }, text("draft"))
+        ),
+        el(
+          "div",
+          { hidden: "" },
+          el("span", { id: "nested-label" }, el("span", { "aria-hidden": "true" }, text("nested")))
+        ),
+        el(
+          "span",
+          { id: "inert-label", inert: "" },
+          text("Open "),
+          el("span", { "aria-hidden": "true" }, text("star"))
+        ),
+        hiddenOnly,
+        visibleWithHidden,
+        hiddenTarget,
+        mixed,
+        hiddenAncestor,
+        inertTarget
+      )
+      expect(
+        [hiddenOnly, visibleWithHidden, hiddenTarget, mixed, hiddenAncestor, inertTarget].map((node) =>
+          HtmlLocator.nameOf(tree, node)
+        )
+      ).toEqual(["", "Save", "draft", "Save draft", "nested", "Open"])
+      expect(HtmlLocator.queryAllByRole(tree, "button", { name: "star" })).toEqual([])
+    })
+
+    it("accessibleElements lists what has a role and isn't hidden, as it was when read", () => {
+      const container = document.createElement("div")
+      container.innerHTML = `<nav><span><button>Send</button></span><button hidden>Hidden</button></nav>`
+      const nav = container.querySelector("nav")!
+      const send = container.querySelector("button")!
+      const elements = HtmlLocator.accessibleElements(nav)
+      send.textContent = "Sent"
+      expect(elements).toEqual([
+        { node: nav, role: "navigation", name: "" },
+        { node: send, role: "button", name: "Send" }
+      ])
+    })
+
     it("getByRole lists what's there when nothing matches", () => {
       const tree = el(
         "div",

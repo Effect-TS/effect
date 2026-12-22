@@ -36,11 +36,12 @@ import type * as JsonSchema from "../JsonSchema.ts"
 import * as Latch from "../Latch.ts"
 import * as Layer from "../Layer.ts"
 import * as Option from "../Option.ts"
+import type { PlatformError } from "../PlatformError.ts"
 import * as Predicate from "../Predicate.ts"
 import * as PubSub from "../PubSub.ts"
 import * as Queue from "../Queue.ts"
 import * as RcMap from "../RcMap.ts"
-import { CurrentLogLevel, Scheduler } from "../References.ts"
+import { CurrentLogLevel, LogToStderr, Scheduler } from "../References.ts"
 import * as Result from "../Result.ts"
 import * as Rpc from "../rpc/Rpc.ts"
 import * as RpcClient from "../rpc/RpcClient.ts"
@@ -108,11 +109,22 @@ interface QueuedServerNotification {
   readonly notification: McpCore.ServerNotification
   listChangeRevision?: number | undefined
   readonly targetClientId?: number | undefined
-  readonly delivered: Deferred.Deferred<void>
+  // Coalesced list changes can have several origins. Outside a request, the
+  // undefined key waits only for dispatch, never for a particular client.
+  readonly origins: Map<number | undefined, Deferred.Deferred<void>>
   readonly requestContext?: McpRequestContext["Service"] | undefined
   readonly requestHeaders?: Headers.Headers | undefined
   readonly requestLiveness?: { active: boolean } | undefined
 }
+
+interface OutboxEntry {
+  readonly queued: QueuedServerNotification
+  readonly protocol: McpProtocol.AnyProtocolAdapter
+  // Set when a caller waits for this client's delivery.
+  readonly delivered: Deferred.Deferred<void> | undefined
+}
+
+const resourceUpdatedKey = (uri: string) => `ResourceUpdated:${uri}`
 
 // An enumerable symbol lets object spread and `Object.create` wrappers share state.
 const stateKey = Symbol()
@@ -121,8 +133,15 @@ interface ServerState {
   // Registers a skill's own file, skipping the check that reserves it for the skill.
   readonly addSkillFile: McpServer["Service"]["addResource"]
   readonly notifications: Queue.Dequeue<QueuedServerNotification>
-  readonly notificationDelivery: { consumers: number; listChangeRevision: number; requestEndpoints: number }
+  readonly notificationDelivery: {
+    consumers: number
+    listChangeRevision: number
+    requestEndpoints: number
+    readonly awaiting: Set<() => void>
+  }
   readonly globalMiddleware: Array<middleware.Fn<any, any, any>>
+  // Where `runStdio` builds its `registrations`, so they live as long as the registry.
+  readonly registrations: { readonly memoMap: Layer.MemoMap; readonly scope: Scope.Scope }
 }
 type WithState = McpServer["Service"] & { [stateKey]: ServerState }
 const serverState = (server: McpServer["Service"]): ServerState => (server as WithState)[stateKey]
@@ -1172,6 +1191,8 @@ export class McpServer extends Context.Service<McpServer, {
    */
   static readonly make = Effect.gen(function*() {
     const internalCore = yield* McpCore.make
+    const memoMap = Layer.CurrentMemoMap.forkOrCreate(yield* Effect.context<never>(), { fresh: [McpServer.layer] })
+    const scope = yield* Effect.scope
     const toolIndex = new Map<string, number>()
     const tools = Arr.empty<{
       readonly tool: McpTool
@@ -1191,77 +1212,92 @@ export class McpServer extends Context.Service<McpServer, {
     }> = []
     const notificationsQueue = yield* Queue.make<QueuedServerNotification>()
     const globalMiddleware: Array<AnyMiddlewareFn> = []
-    const notificationDelivery = { consumers: 0, listChangeRevision: 0, requestEndpoints: 0 }
-    // With only request-scoped endpoints, no long-lived server ever takes from the shared queue.
-    const withoutSharedConsumer = () =>
-      notificationDelivery.consumers === 0 && notificationDelivery.requestEndpoints > 0
+    const notificationDelivery: ServerState["notificationDelivery"] = {
+      consumers: 0,
+      listChangeRevision: 0,
+      requestEndpoints: 0,
+      awaiting: new Set()
+    }
+    // Tracked so that a stopping server can release callers it will never deliver for.
+    const awaitDelivery = (delivered: Deferred.Deferred<void>) =>
+      Effect.suspend(() => {
+        if (notificationDelivery.consumers === 0) return Effect.void
+        // Each waiter can be interrupted independently, even when sharing a delivery.
+        const release = () => Deferred.doneUnsafe(delivered, Exit.void)
+        notificationDelivery.awaiting.add(release)
+        return Effect.ensuring(
+          Deferred.await(delivered),
+          Effect.sync(() => notificationDelivery.awaiting.delete(release))
+        )
+      })
     const pendingListChanges = new Map<string, QueuedServerNotification>()
     const dispatcher = (yield* Scheduler).makeDispatcher()
     const notifications = yield* RpcClient.makeNoSerialization(BroadcastServerNotificationRpcs, {
       spanPrefix: "McpServer/Notifications",
       onFromClient: (options) =>
-        Deferred.make<void>().pipe(Effect.flatMap((delivered) =>
-          Effect.withFiber((fiber): Effect.Effect<void> => {
-            const message = options.message
-            if (message._tag !== "Request") {
-              return Effect.void
+        Effect.withFiber((fiber): Effect.Effect<void> => {
+          const message = options.message
+          if (message._tag !== "Request") {
+            return Effect.void
+          }
+          const notification = toInternalServerNotification(message)
+          if (notification === undefined) {
+            return Effect.void
+          }
+          const requestContext = Context.getOrUndefined(fiber.context, McpRequestContext)
+          const pending = pendingListChanges.get(message.tag)
+          const queued: QueuedServerNotification = pending ?? {
+            notification,
+            origins: new Map(),
+            requestLiveness: Context.get(fiber.context, RequestLiveness),
+            requestContext,
+            requestHeaders: Context.getOrUndefined(fiber.context, HttpServerRequest.HttpServerRequest)?.headers
+          }
+          // write resumes the caller synchronously, so defer it until delivery completes.
+          const acknowledge = Effect.suspend(() =>
+            notifications.write({
+              clientId: 0,
+              requestId: message.id,
+              _tag: "Exit",
+              exit: Exit.void
+            })
+          )
+          // A request-scoped endpoint delivers its request's own progress and logs on that request's response.
+          const requestQueue = Context.get(fiber.context, RequestNotificationQueue)
+          if (requestQueue !== undefined && requestContext !== undefined && isRequestNotification(notification)) {
+            const delivered = Deferred.makeUnsafe<void>()
+            queued.origins.set(requestContext.clientId, delivered)
+            Queue.offerUnsafe(requestQueue, queued)
+            return Effect.andThen(Deferred.await(delivered), acknowledge)
+          }
+          const isListChange = message.tag.includes("list_changed")
+          // Without a long-lived server there are no clients to notify. Only list changes
+          // from registrations that run before the server starts are kept.
+          if (notificationDelivery.consumers === 0 && (!isListChange || notificationDelivery.requestEndpoints > 0)) {
+            return acknowledge
+          }
+          if (isListChange) {
+            // A coalesced change may be newer than an intervening subscription.
+            queued.listChangeRevision = ++notificationDelivery.listChangeRevision
+            if (pending === undefined) {
+              pendingListChanges.set(message.tag, queued)
+              dispatcher.scheduleTask(() => {
+                pendingListChanges.delete(message.tag)
+                Queue.offerUnsafe(notificationsQueue, queued)
+              }, 0)
             }
-            const notification = toInternalServerNotification(message)
-            if (notification === undefined) {
-              return Effect.void
-            }
-            const queued: QueuedServerNotification = {
-              notification,
-              delivered,
-              requestLiveness: Context.get(fiber.context, RequestLiveness),
-              requestContext: Context.getOrUndefined(fiber.context, McpRequestContext),
-              requestHeaders: Context.getOrUndefined(fiber.context, HttpServerRequest.HttpServerRequest)?.headers
-            }
-            // write resumes the caller synchronously, so defer it until delivery completes.
-            const acknowledge = Effect.suspend(() =>
-              notifications.write({
-                clientId: 0,
-                requestId: message.id,
-                _tag: "Exit",
-                exit: Exit.void
-              })
-            )
-            // A request-scoped endpoint delivers its request's own progress and logs on that request's response.
-            const requestQueue = Context.get(fiber.context, RequestNotificationQueue)
-            if (
-              requestQueue !== undefined && queued.requestContext !== undefined && isRequestNotification(notification)
-            ) {
-              Queue.offerUnsafe(requestQueue, queued)
-              return Effect.andThen(Deferred.await(delivered), acknowledge)
-            }
-            if (withoutSharedConsumer()) {
-              return acknowledge
-            }
-            let enqueued = false
-            if (message.tag.includes("list_changed")) {
-              const revision = ++notificationDelivery.listChangeRevision
-              const pending = pendingListChanges.get(message.tag)
-              if (pending !== undefined) {
-                // A coalesced change may be newer than an intervening subscription.
-                pending.listChangeRevision = revision
-              } else {
-                queued.listChangeRevision = revision
-                enqueued = true
-                pendingListChanges.set(message.tag, queued)
-                dispatcher.scheduleTask(() => {
-                  pendingListChanges.delete(message.tag)
-                  Queue.offerUnsafe(notificationsQueue, queued)
-                }, 0)
-              }
-            } else {
-              enqueued = true
-              Queue.offerUnsafe(notificationsQueue, queued)
-            }
-            return enqueued && queued.requestContext !== undefined && notificationDelivery.consumers > 0
-              ? Effect.andThen(Deferred.await(delivered), acknowledge)
-              : acknowledge
-          })
-        ))
+            if (requestContext === undefined) return acknowledge
+          }
+          // A coalesced change is delivered by the pending notification, so the request awaits that one.
+          const clientId = requestContext?.clientId
+          let delivered = queued.origins.get(clientId)
+          if (delivered === undefined) {
+            delivered = Deferred.makeUnsafe<void>()
+            queued.origins.set(clientId, delivered)
+          }
+          if (!isListChange) Queue.offerUnsafe(notificationsQueue, queued)
+          return Effect.andThen(awaitDelivery(delivered), acknowledge)
+        })
     })
 
     // Checking skill ownership and both writes happen in one synchronous step,
@@ -1299,19 +1335,16 @@ export class McpServer extends Context.Service<McpServer, {
     const service: WithState = {
       notifications: notifications.client,
       notifyElicitationComplete: ({ clientId, elicitationId }) =>
-        withoutSharedConsumer() ? Effect.void : Deferred.make<void>().pipe(
-          Effect.flatMap((delivered) =>
-            Queue.offer(notificationsQueue, {
-              notification: McpCore.ServerNotification.ElicitationComplete({ elicitationId }),
-              targetClientId: clientId,
-              delivered
-            }).pipe(
-              Effect.andThen(
-                Effect.suspend(() => notificationDelivery.consumers > 0 ? Deferred.await(delivered) : Effect.void)
-              )
-            )
-          )
-        ),
+        Effect.suspend(() => {
+          if (notificationDelivery.consumers === 0) return Effect.void
+          const delivered = Deferred.makeUnsafe<void>()
+          Queue.offerUnsafe(notificationsQueue, {
+            notification: McpCore.ServerNotification.ElicitationComplete({ elicitationId }),
+            targetClientId: clientId,
+            origins: new Map([[clientId, delivered]])
+          })
+          return awaitDelivery(delivered)
+        }),
       get tools() {
         return tools
       },
@@ -1554,7 +1587,8 @@ export class McpServer extends Context.Service<McpServer, {
         addSkillFile: (options) => addResource(options, false),
         notifications: notificationsQueue,
         notificationDelivery,
-        globalMiddleware
+        globalMiddleware,
+        registrations: { memoMap, scope }
       }
     }
     return McpServer.of(service)
@@ -2043,8 +2077,14 @@ const runWithRuntime = Effect.fnUntraced(function*(
   // Set when stdio stops, before RpcServer interrupts handlers; their interrupts are then treated as cancellations.
   let stdioStopped = false
   const { core, notificationDelivery, notifications } = serverState(server)
+  // Notifications waiting behind another send to the same client, in delivery
+  // order. A client has an outbox only while a fiber is sending to it.
+  const outboxes = new Map<number, Map<string | QueuedServerNotification, OutboxEntry>>()
   const handlers = requestScoped?.handlers ?? (yield* runtime.installHandlers({
     core,
+    onResourceUnsubscribed: (uri, clientId) => {
+      outboxes.get(clientId)?.delete(resourceUpdatedKey(uri))
+    },
     subscribeServerNotifications: PubSub.subscribe(serverNotifications),
     getListChangeRevision: () => notificationDelivery.listChangeRevision,
     ...(!protocol.supportsNotifications || options.allowSubscriptions === false ? {} : {
@@ -2514,15 +2554,102 @@ const runWithRuntime = Effect.fnUntraced(function*(
       }),
       () =>
         Effect.sync(() => {
-          notificationDelivery.consumers--
+          if (--notificationDelivery.consumers > 0) return
+          for (const release of notificationDelivery.awaiting) release()
         })
     )
   }
-  const notificationTails = new Map<number, Deferred.Deferred<void>>()
+  const canDeliver = (clientId: number, queued: QueuedServerNotification) =>
+    runtime.canDeliver(
+      clientId,
+      (queued.requestContext?.clientId === clientId ? queued.requestHeaders : undefined) ??
+        clientStates.get(clientId)?.sessionHeaders ?? Headers.empty,
+      queued.notification,
+      defaultLogLevel,
+      queued.listChangeRevision
+    )
+  const send = Effect.fnUntraced(function*(clientId: number, { protocol, queued }: OutboxEntry) {
+    const { notification, requestContext } = queued
+    const projected = yield* protocol.projectNotification(notification)
+    if (projected === undefined) {
+      return
+    }
+    if (
+      notification._tag === "Progress" && protocol.runtime._tag === "Stateless" &&
+      requestContext?.requestMetadata?.progressToken !== notification.progressToken
+    ) {
+      return
+    }
+    if (notification._tag === "LoggingMessage" && protocol.runtime._tag === "Stateless") {
+      const metadata = requestContext?.requestMetadata
+      const level = Predicate.hasProperty(metadata, "io.modelcontextprotocol/logLevel")
+        ? metadata["io.modelcontextprotocol/logLevel"]
+        : undefined
+
+      if (
+        requestContext?.clientId !== clientId ||
+        !isLoggingLevel(level) ||
+        McpSchema.LoggingLevel.literals.indexOf(notification.level) <
+          McpSchema.LoggingLevel.literals.indexOf(level)
+      ) {
+        return
+      }
+    } else if (!canDeliver(clientId, queued)) {
+      return
+    }
+    const rpc = protocol.serverNotificationRpcs.requests.get(projected.tag)
+    if (!rpc) {
+      return
+    }
+    const encoded = yield* protocol.payloadCodecs(rpc).encode(projected.payload)
+    // Projection and encoding can suspend after the request has ended.
+    if (notification._tag === "Progress") {
+      // The disconnect hook may still be scheduled when an interrupted handler resumes delivery.
+      if (!(yield* patchedProtocol.clientIds).has(clientId)) return
+      if (queued.requestLiveness?.active === false) return
+    }
+    yield* patchedProtocol.send(clientId, {
+      _tag: "Request",
+      id: "",
+      tag: projected.tag,
+      payload: encoded,
+      headers: [],
+      isNotification: true
+    })
+  }, (effect) => Effect.ignoreCause(effect))
+  const drainOutbox = (clientId: number, outbox: Map<string | QueuedServerNotification, OutboxEntry>) =>
+    Effect.gen(function*() {
+      while (outbox.size > 0) {
+        // Copy the keys, as a Map iterator held during a blocked send retains
+        // every table the Map has outgrown, even after its entries are deleted.
+        for (const key of Array.from(outbox.keys())) {
+          const entry = outbox.get(key)
+          if (entry === undefined) continue
+          outbox.delete(key)
+          yield* entry.delivered === undefined
+            ? send(clientId, entry)
+            : Effect.ensuring(send(clientId, entry), Deferred.succeed(entry.delivered, undefined))
+        }
+      }
+      outboxes.delete(clientId)
+    }).pipe(
+      Effect.onInterrupt(() =>
+        Effect.sync(() => {
+          outboxes.delete(clientId)
+          for (const { delivered } of outbox.values()) {
+            if (delivered !== undefined) Deferred.doneUnsafe(delivered, Exit.void)
+          }
+        })
+      )
+    )
   yield* Queue.take(requestScoped?.notifications ?? notifications).pipe(
     Effect.flatMap(Effect.fnUntraced(function*(queued) {
-      const { delivered, listChangeRevision, notification, targetClientId, requestContext, requestHeaders } = queued
+      const { origins, listChangeRevision, notification, targetClientId, requestContext } = queued
+      let changeKey: string | undefined
       if (McpProtocolInternal.isSubscriptionServerNotification(notification)) {
+        changeKey = notification._tag === "ResourceUpdated"
+          ? resourceUpdatedKey(notification.uri)
+          : notification._tag
         yield* PubSub.publish(serverNotifications, { notification, targetClientId, listChangeRevision })
       }
       const clientIds = yield* patchedProtocol.clientIds
@@ -2539,8 +2666,7 @@ const runWithRuntime = Effect.fnUntraced(function*(
         : targetClientId === undefined
         ? isHttp ? clientStates.keys() : runtime.deliveryClientIds()
         : [targetClientId]
-      const deliveries: Array<Effect.Effect<void>> = []
-      let hasOriginDelivery = false
+      const drains: Array<Effect.Effect<void>> = []
       for (const clientId of deliveryClientIds) {
         if (targetClientId !== undefined && clientId !== targetClientId) {
           continue
@@ -2560,84 +2686,38 @@ const runWithRuntime = Effect.fnUntraced(function*(
         if (!selectedProtocol) {
           continue
         }
-        // Reserve delivery order before forking so one blocked client cannot hold up another.
-        const previous = notificationTails.get(clientId)
-        const isOrigin = clientId === (targetClientId ?? requestContext?.clientId)
-        hasOriginDelivery ||= isOrigin
-        // Await delivery to the explicit target or originating request, not unrelated broadcast recipients.
-        const completed = isOrigin ? delivered : Deferred.makeUnsafe<void>()
-        notificationTails.set(clientId, completed)
-        const delivery = Effect.gen(function*() {
-          if (previous !== undefined) yield* Deferred.await(previous)
-          const projected = yield* selectedProtocol.projectNotification(notification)
-          if (projected === undefined) {
-            return
-          }
-          if (
-            notification._tag === "Progress" && selectedProtocol.runtime._tag === "Stateless" &&
-            requestContext?.requestMetadata?.progressToken !== notification.progressToken
-          ) {
-            return
-          }
-          if (notification._tag === "LoggingMessage" && selectedProtocol.runtime._tag === "Stateless") {
-            const metadata = requestContext?.requestMetadata
-            const level = Predicate.hasProperty(metadata, "io.modelcontextprotocol/logLevel")
-              ? metadata["io.modelcontextprotocol/logLevel"]
-              : undefined
-
-            if (
-              requestContext?.clientId !== clientId ||
-              !isLoggingLevel(level) ||
-              McpSchema.LoggingLevel.literals.indexOf(notification.level) <
-                McpSchema.LoggingLevel.literals.indexOf(level)
-            ) {
-              return
-            }
-          } else if (
-            !runtime.canDeliver(
-              clientId,
-              (requestContext?.clientId === clientId ? requestHeaders : undefined) ??
-                clientStates.get(clientId)?.sessionHeaders ?? Headers.empty,
-              notification,
-              defaultLogLevel,
-              listChangeRevision
-            )
-          ) {
-            return
-          }
-          const rpc = selectedProtocol.serverNotificationRpcs.requests.get(projected.tag)
-          if (!rpc) {
-            return
-          }
-          const encoded = yield* selectedProtocol.payloadCodecs(rpc).encode(projected.payload)
-          // Projection and encoding can suspend after the request has ended.
-          if (notification._tag === "Progress") {
-            // The disconnect hook may still be scheduled when an interrupted handler resumes delivery.
-            if (!(yield* patchedProtocol.clientIds).has(clientId)) return
-            if (queued.requestLiveness?.active === false) return
-          }
-          yield* patchedProtocol.send(clientId, {
-            _tag: "Request",
-            id: "",
-            tag: projected.tag,
-            payload: encoded,
-            headers: [],
-            isNotification: true
-          })
-        }).pipe(
-          Effect.ignoreCause,
-          Effect.ensuring(Effect.sync(() => {
-            Deferred.doneUnsafe(completed, Exit.void)
-            if (notificationTails.get(clientId) === completed) notificationTails.delete(clientId)
-          }))
-        )
-        deliveries.push(delivery)
+        const delivered = origins.get(clientId)
+        // Equivalent changes share a key, so a slow client has at most one of each waiting.
+        const mergeKey = delivered === undefined ? changeKey : undefined
+        if (mergeKey !== undefined && !canDeliver(clientId, queued)) {
+          continue
+        }
+        let outbox = outboxes.get(clientId)
+        if (outbox === undefined) {
+          outbox = new Map()
+          outboxes.set(clientId, outbox)
+          // Each client drains separately so a blocked one cannot hold up another.
+          drains.push(drainOutbox(clientId, outbox))
+        }
+        outbox.set(mergeKey ?? queued, {
+          queued,
+          protocol: selectedProtocol,
+          delivered
+        })
+        if (delivered !== undefined) origins.delete(clientId)
       }
-      if (!hasOriginDelivery) yield* Deferred.succeed(delivered, undefined)
-      yield* Effect.all(deliveries, { concurrency: "unbounded", discard: true }).pipe(
-        Effect.forkScoped({ startImmediately: true })
-      )
-    })),
+      for (const drain of drains) {
+        yield* Effect.forkScoped(drain, { startImmediately: true })
+      }
+    }, (effect, { origins }) =>
+      // Release callers with no outbox delivery, including when dispatch fails.
+      Effect.ensuring(
+        effect,
+        Effect.sync(() => {
+          for (const delivered of origins.values()) Deferred.doneUnsafe(delivered, Exit.void)
+          origins.clear()
+        })
+      ))),
     Effect.ignoreCause,
     Effect.forever,
     Effect.forkScoped
@@ -2765,7 +2845,7 @@ const layerWithRuntime = (options: {
   readonly cacheHints?: CacheHints | undefined
   readonly allowSubscriptions?: boolean | undefined
   readonly registrations?: Layer.Layer<any, any, any> | undefined
-}, transport: "custom" | "http" | "stdio") =>
+}, transport: "custom" | "http") =>
   Layer.effectDiscard(
     Effect.gen(function*() {
       const cacheHints = yield* normalizeCacheHints(options.cacheHints)
@@ -2801,6 +2881,10 @@ const layerWithRuntime = (options: {
  * live in one layer graph as long as each is provided its own `Stdio`. They
  * still share the memoized `McpServer` registry.
  *
+ * `maxBufferSize` limits the bytes of a single input line. The default is
+ * 16 MiB, and `"unbounded"` disables the limit. A longer line is answered with
+ * a `-32700` parse error, and the server continues with the next line.
+ *
  * `onStdinEnd` controls shutdown when the client closes stdin. With
  * `"drain"`, the default, active requests run to completion and their
  * responses are written before the server exits. With `"interrupt"`, queued
@@ -2811,12 +2895,34 @@ const layerWithRuntime = (options: {
  * stopping the server does not report a client disconnect. In either mode,
  * stopping the server abandons the requests it interrupts without replying.
  *
+ * When the session ends, the fiber that built the layer is interrupted, so
+ * `Layer.launch` exits with code `0`. When writing to stdout fails, the failure
+ * is logged to stderr and the exit code is `1`.
+ *
+ * stdout is reserved for protocol messages. The layer sets `Logger.LogToStderr`
+ * for the server and its `registrations`, so the default logger and the TTY
+ * pretty logger write to stderr.
+ *
  * **Gotchas**
+ *
+ * Direct `Console.log` calls and loggers built with `Logger.withConsoleLog`,
+ * such as `Logger.consoleJson`, still write to stdout and corrupt the protocol
+ * stream. Use `Logger.withConsoleError` instead. Layers provided to this layer
+ * from outside need `Logger.LogToStderr` set separately.
  *
  * With the default `"drain"`, a tool handler that never completes keeps the
  * process alive after the client closes stdin. Use `onStdinEnd: "interrupt"`
  * to stop the server when the client goes away.
  *
+ * Interrupting the server, as on `SIGTERM`, discards responses that have not
+ * been written yet.
+ *
+ * The application exits when the session ends only if the fiber that launched
+ * it also builds this layer. Merging it with other layers, as with
+ * `Layer.mergeAll`, builds it in a child fiber, and the application keeps
+ * running. Use `runStdio` when completion matters.
+ *
+ * @see {@link runStdio} for an effect that completes when the session ends
  * @see {@link layer} for running over an existing `RpcServer.Protocol`
  * @see {@link layerHttp} for the single-endpoint HTTP transport
  *
@@ -2841,6 +2947,7 @@ export const layerStdio = <
   readonly cacheHints?: CacheHints | undefined
   readonly registrations?: Layer.Layer<RA, RE, RR> | undefined
   readonly onStdinEnd?: "drain" | "interrupt" | undefined
+  readonly maxBufferSize?: number | "unbounded" | undefined
 }): Layer.Layer<
   McpServer | McpRequest.From<"Requires", ProvidedServices<Protocols>>,
   Cause.IllegalArgumentError | RE,
@@ -2848,22 +2955,158 @@ export const layerStdio = <
   | RegistrationServices<RR>
   | McpRequest.From<"Requires", RemainingRequestServices<RR, ProvidedServices<Protocols>>>
 > =>
-  layerWithRuntime(options, "stdio").pipe(
-    Layer.provide(McpRuntime.layer(options.protocols)),
-    Layer.provide(RpcServer.layerProtocolStdio({ onStdinEnd: options.onStdinEnd })),
-    Layer.provide(Layer.succeed(
-      RpcSerialization.RpcSerialization,
-      mcpStdioSerialization(options.protocols)
-    ))
+  Layer.effectDiscard(Effect.flatMap(makeStdioSession(options), RpcServer.forkStdioSession)).pipe(
+    Layer.provide(options.registrations ?? Layer.empty),
+    Layer.provideMerge(McpServer.layer),
+    Layer.provide(Layer.succeed(LogToStderr, true))
   ) as any
 
+/**
+ * Runs an MCP server over standard input and output until the session ends.
+ *
+ * **When to use**
+ *
+ * Use to embed a stdio server in a larger program that needs to know when the
+ * session has completed or why it failed.
+ *
+ * **Details**
+ *
+ * The effect succeeds once stdin has ended and stdout has finished writing, and
+ * fails with the original `PlatformError` when writing to stdout fails. It
+ * waits for the finalizers of interrupted handlers before it completes.
+ * `onStdinEnd`, `maxBufferSize`, logging and request-level dependencies work as
+ * in `layerStdio`.
+ *
+ * The `McpServer` registry comes from the caller, so tools can be registered
+ * before the server starts. Fork the effect to keep registering while it runs.
+ * Several sessions can share one registry when each has its own `Stdio`.
+ *
+ * `registrations` are built before the server reads its first request. They
+ * belong to the registry rather than the session: the same layer value is built
+ * once per registry and released with it.
+ *
+ * **Gotchas**
+ *
+ * If `registrations` fails to build, whatever it registered before failing
+ * stays in the registry.
+ *
+ * Sessions that share a registry also share its notifications, so one session
+ * can receive a notification meant for another.
+ *
+ * **Example** (Registering a resource before serving a session)
+ *
+ * ```ts
+ * import { NodeRuntime, NodeStdio } from "@effect/platform-node"
+ * import { Effect } from "effect"
+ * import { McpProtocol, McpServer } from "effect/ai"
+ *
+ * const program = Effect.gen(function*() {
+ *   yield* McpServer.registerResource({
+ *     uri: "file:///readme.txt",
+ *     name: "readme",
+ *     content: Effect.succeed("Hello")
+ *   })
+ *
+ *   yield* McpServer.runStdio({
+ *     name: "Demo",
+ *     version: "1.0.0",
+ *     protocols: [McpProtocol.v2025_11_25]
+ *   })
+ * }).pipe(
+ *   Effect.provide([McpServer.McpServer.layer, NodeStdio.layer])
+ * )
+ *
+ * NodeRuntime.runMain(program)
+ * ```
+ *
+ * @see {@link layerStdio} for the layer form
+ * @see {@link run} for running over an existing `RpcServer.Protocol`
+ *
+ * @stability unstable
+ * @category running
+ * @since 4.2.2
+ */
+export const runStdio = <
+  const Protocols extends Arr.NonEmptyReadonlyArray<McpProtocol.ProtocolAdapter>,
+  RA = never,
+  RE = never,
+  RR = never
+>(options: {
+  readonly name: string
+  readonly version: string
+  readonly instructions?: string | undefined
+  readonly description?: string | undefined
+  readonly websiteUrl?: string | undefined
+  readonly icons?: ReadonlyArray<McpSchema.Icon> | undefined
+  readonly protocols: Protocols
+  readonly extensions?: ServerExtensions | undefined
+  readonly cacheHints?: CacheHints | undefined
+  readonly registrations?: Layer.Layer<RA, RE, RR> | undefined
+  readonly onStdinEnd?: "drain" | "interrupt" | undefined
+  readonly maxBufferSize?: number | "unbounded" | undefined
+}): Effect.Effect<
+  void,
+  Cause.IllegalArgumentError | PlatformError | RE,
+  | McpServer
+  | Stdio
+  | RegistrationServices<RR>
+  | McpRequest.From<"Requires", RemainingRequestServices<RR, ProvidedServices<Protocols>>>
+> =>
+  Effect.gen(function*() {
+    const session = yield* makeStdioSession(options)
+    yield* options.registrations === undefined
+      ? session
+      : Effect.provideContext(session, yield* buildRegistrations(options.registrations))
+  }).pipe(Effect.provideService(LogToStderr, true)) as any
+
+// The handlers stay in the registry after the session ends, so the registry owns their resources.
+const buildRegistrations = Effect.fnUntraced(function*(registrations: Layer.Layer<any, any, any>) {
+  const server = yield* McpServer
+  const { memoMap, scope } = serverState(server).registrations
+  // Registrations that provide `McpServer.layer` themselves must reach this registry.
+  yield* memoMap.getOrElseMemoize(McpServer.layer, scope, () => Effect.succeed(Context.make(McpServer, server)))
+  return yield* Layer.buildWithMemoMap(registrations, memoMap, scope)
+})
+
+// Validates the options before returning the session, so `layerStdio` can fail its build with invalid ones.
+const makeStdioSession = Effect.fnUntraced(function*(
+  options: Omit<Parameters<typeof runWithRuntime>[0], "cacheHints"> & {
+    readonly protocols: Arr.NonEmptyReadonlyArray<McpProtocol.ProtocolAdapter>
+    readonly cacheHints?: CacheHints | undefined
+    readonly onStdinEnd?: "drain" | "interrupt" | undefined
+    readonly maxBufferSize?: number | "unbounded" | undefined
+  }
+) {
+  const cacheHints = yield* normalizeCacheHints(options.cacheHints)
+  const runtime = yield* McpRuntime.make(options.protocols)
+  return RpcServer.makeProtocolWithStdout(options).pipe(
+    Effect.provideService(
+      RpcSerialization.RpcSerialization,
+      mcpStdioSerialization(options.protocols, options.maxBufferSize)
+    ),
+    // Racing interrupts both sides together, so a stalled stdout cannot hold up handler cleanup.
+    Effect.flatMap(({ protocol, stdout }) =>
+      Effect.raceFirst(
+        stdout,
+        Effect.provideService(
+          runWithRuntime({ ...options, cacheHints }, runtime, "stdio"),
+          RpcServer.Protocol,
+          protocol
+        )
+      )
+    ),
+    Effect.scoped
+  )
+})
+
 const mcpStdioSerialization = (
-  protocols: Arr.NonEmptyReadonlyArray<McpProtocol.ProtocolAdapter>
+  protocols: Arr.NonEmptyReadonlyArray<McpProtocol.ProtocolAdapter>,
+  maxBufferSize: number | "unbounded" | undefined
 ): RpcSerialization.RpcSerialization["Service"] => {
   const serialization = mcpJsonRpcSerialization({
     contentType: "application/json-rpc"
   })
-  const ndjson = RpcSerialization.makeNdjsonWith(McpRuntime.parseJson)
+  const ndjson = RpcSerialization.makeNdjsonWith(McpRuntime.parseJson, { maxBufferSize })
   return RpcSerialization.RpcSerialization.of({
     contentType: serialization.contentType,
     includesFraming: true,
@@ -2894,12 +3137,9 @@ const mcpStdioSerialization = (
                 })
                 continue
               }
-            } else if (
-              Predicate.hasProperty(frame, "method") && Predicate.hasProperty(frame, "id") &&
-              !McpRuntime.isRequestId(frame.id)
-            ) {
-              // Answer with `-32600` and `id: null` before the shared JSON-RPC
-              // decoder normalizes the id.
+            } else if (McpRuntime.isInvalidMessage(frame)) {
+              // Answer with `-32600` and `id: null` before the message can select a
+              // protocol or the shared JSON-RPC decoder normalizes its id.
               const error = new RpcSerialization.JsonRpcDecodeError()
               if (options?.onDecodeError === undefined) throw error
               options.onDecodeError(error)
@@ -3241,6 +3481,7 @@ const addMcpHttpRoutes = Effect.fnUntraced(function*(
         if (admission._tag === "Rejected") {
           return admission.response
         }
+        const dispatch = Effect.provideService(httpEffect, AdmittedHttpMessage, Result.getOrUndefined(parsed))
         const toResponse = (response: HttpServerResponse.HttpServerResponse) => {
           // Completed responses may already contain notifications followed by the result.
           const hasMultipleMessages = response.body._tag === "Uint8Array" &&
@@ -3251,11 +3492,11 @@ const addMcpHttpRoutes = Effect.fnUntraced(function*(
         }
         if (admission.acknowledge) {
           return yield* Effect.catchCause(
-            Effect.map(httpEffect, toResponse),
+            Effect.map(dispatch, toResponse),
             () => Effect.succeed(HttpServerResponse.empty({ status: 202 }))
           )
         }
-        return yield* Effect.flatMap(httpEffect, (response) => {
+        return yield* Effect.flatMap(dispatch, (response) => {
           if (response.body._tag !== "Uint8Array" || response.body.body.length > 0) {
             return Effect.succeed(toResponse(response))
           }
@@ -3270,6 +3511,11 @@ const addMcpHttpRoutes = Effect.fnUntraced(function*(
   )
 })
 
+// HTTP admission parses the body, so the RPC decoder reads that message instead of the text.
+const AdmittedHttpMessage = Context.Reference<unknown>("effect/ai/McpServer/AdmittedHttpMessage", {
+  defaultValue: () => undefined
+})
+
 const mcpHttpSerialization: RpcSerialization.RpcSerialization["Service"] = (() => {
   const serialization = mcpJsonRpcSerialization()
   return RpcSerialization.RpcSerialization.of({
@@ -3279,13 +3525,8 @@ const mcpHttpSerialization: RpcSerialization.RpcSerialization["Service"] = (() =
     supportsControlMessages: serialization.supportsControlMessages,
     makeUnsafe: () => {
       const parser = serialization.makeUnsafe()
-      let decoder: TextDecoder | undefined
       return {
-        decode: (data) => {
-          const text = typeof data === "string" ? data : (decoder ??= new TextDecoder()).decode(data)
-          // HTTP admission has already rejected single messages with invalid ids.
-          return /^\s*\[/.test(text) ? parser.decodeMessage(McpRuntime.parseJson(text)) : parser.decode(text)
-        },
+        decode: () => parser.decodeMessage(Context.get(Fiber.getCurrent()!.context, AdmittedHttpMessage)),
         encode: (response) => {
           const encoded = parser.encode(response)
           // Preserve message boundaries when the HTTP transport joins buffered chunks.
@@ -3307,18 +3548,19 @@ interface McpJsonRpcParser extends RpcSerialization.Parser {
 function mcpJsonRpcSerialization(options?: {
   readonly contentType?: string | undefined
 }) {
-  const serialization = RpcSerialization.jsonRpc({ ...options, strict: true })
+  const rpcOptions = { ...options, strict: true }
+  const serialization = RpcSerialization.jsonRpc(rpcOptions)
   return {
     ...serialization,
     makeUnsafe: (options?: Parameters<typeof serialization.makeUnsafe>[0]): McpJsonRpcParser => {
-      const parser = serialization.makeUnsafe(options)
+      const parser = RpcSerialization.makeJsonRpcParser(rpcOptions, options)
       const cancelledIds = new Set<string | number>()
       // Placeholder ids of invalid batch entries, written back as `null`. They
       // are fractions, so they never collide with a valid client id.
       const invalidIds = new Set<number>()
       let nextInvalidId = 0
       const invalidRequest = (entry: unknown) => {
-        if (!McpRuntime.isInvalidBatchEntry(entry)) return entry
+        if (!McpRuntime.isInvalidMessage(entry)) return entry
         const id = nextInvalidId++ + 0.5
         invalidIds.add(id)
         return { jsonrpc: "2.0", id, method: MCP_INVALID_REQUEST_METHOD }
@@ -3326,7 +3568,7 @@ function mcpJsonRpcSerialization(options?: {
       return {
         decode: parser.decode,
         decodeMessage: (message) =>
-          parser.decode(JSON.stringify(Array.isArray(message) ? message.map(invalidRequest) : message)),
+          parser.decodeMessage(Array.isArray(message) ? message.map(invalidRequest) : message),
         encode: (response) => {
           if (Predicate.isReadonlyObject(response)) {
             const cancelledId = cancelledResponses.get(response)

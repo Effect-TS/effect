@@ -39,7 +39,16 @@ const target = { group: TodoRpcs, client: TodosClient } as const
 describe("QueryService", () => {
   it("derives args from a void, struct or other payload, with decoded types", () => {
     class Health extends UiRpc.QueryService<Health>()("Health", { ...target, tag: "Health", staleTime: 0 }) {}
-    class GetTodo extends UiRpc.QueryService<GetTodo>()("GetTodo", { ...target, tag: "GetTodo", staleTime: 0 }) {}
+    class GetTodo extends UiRpc.QueryService<GetTodo>()("GetTodo", {
+      ...target,
+      tag: "GetTodo",
+      refetchOnVisibility: false,
+      staleTime: (success, args) => {
+        expect(success.value).type.toBe<{ readonly id: number; readonly title: string }>()
+        expect(args).type.toBe<{ readonly id: number; readonly full?: boolean }>()
+        return 0
+      }
+    }) {}
     class Echo
       extends UiRpc.QueryService<Echo>()("Echo", { group: TodoRpcs, client: FlatClient, tag: "Echo", staleTime: 0 })
     {}
@@ -125,7 +134,11 @@ describe("client", () => {
 
 describe("StreamService", () => {
   it("derives the element and stream errors, and rejects a non-streaming RPC", () => {
-    class WatchTodo extends UiRpc.StreamService<WatchTodo>()("WatchTodo", { ...target, tag: "WatchTodo" }) {}
+    class WatchTodo extends UiRpc.StreamService<WatchTodo>()("WatchTodo", {
+      ...target,
+      tag: "WatchTodo",
+      refetchOnConnectivity: false
+    }) {}
     expect(WatchTodo.changes({ id: 1 })).type.toBe<
       Stream.Stream<
         AsyncResult.AsyncResult<Todo, TodoNotFound | UiRpc.UiRpcError>,

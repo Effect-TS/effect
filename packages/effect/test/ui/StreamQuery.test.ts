@@ -42,6 +42,7 @@ interface NoteStream {
 }
 
 const makeNotes = (options: {
+  readonly refetchOnVisibility?: boolean
   readonly idleTimeToLive?: Duration.Input
   readonly refetchInterval?: Duration.Input
   readonly persist?: boolean
@@ -216,6 +217,20 @@ describe("Stream queries", () => {
         (yield* TestQuery.fetches).map((fetch) => fetch.trigger),
         ["watch", "reconnect"]
       )
+    }).pipe(provide)
+  })
+
+  it.effect("a completed stream can opt out of reopening on visibility", () => {
+    const { GetNote, provide, streams } = makeNotes({ refetchOnVisibility: false })
+    return Effect.gen(function*() {
+      yield* watch(GetNote.changes({ id: "1" }))
+      streams[0].emit("done")
+      streams[0].end()
+      yield* flush
+      yield* TestQuery.setVisible(false)
+      yield* TestQuery.setVisible(true)
+      yield* flush
+      assert.strictEqual(streams.length, 1)
     }).pipe(provide)
   })
 

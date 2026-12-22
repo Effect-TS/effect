@@ -1651,6 +1651,11 @@ export function endsWith(actual: string, suffix: string, message?: string): void
   }
 }
 
+// Iterators are one-shot: callers snapshot them before reporting, so the
+// failure message does not print an already-consumed iterator.
+const isIterator = (iterable: Iterable<unknown>): boolean =>
+  Predicate.hasProperty(iterable, "next") && Predicate.isFunction(iterable.next)
+
 const requireIterable = (boundary: Function, assertion: string, actual: unknown, message: string | undefined): void => {
   if (!Predicate.isIterable(actual)) fatal(boundary, { assertion, label: message, actual, expectation: "an iterable" })
 }
@@ -1709,7 +1714,7 @@ export function containsAll<A>(actual: Iterable<A> & object, expected: Iterable<
   requireCollection(containsAll, "containsAll", expected, message)
   if (actual === expected) return
   const required = Array.from(expected)
-  if (Predicate.isIterator(expected)) expected = required
+  if (isIterator(expected)) expected = required
   if (required.length === 0) return
   let missing = HashSet.fromIterable(required)
   for (const element of actual) {
@@ -1843,8 +1848,8 @@ export function sameMembers<A>(actual: Iterable<A>, expected: Iterable<A>, messa
   requireIterable(sameMembers, "sameMembers", expected, message)
   if (actual === expected) return
   const actualItems = Array.from(actual)
-  if (Predicate.isIterator(actual)) actual = actualItems
-  if (Predicate.isIterator(expected)) expected = Array.from(expected)
+  if (isIterator(actual)) actual = actualItems
+  if (isIterator(expected)) expected = Array.from(expected)
   // Pop the earliest matching index so excess items stay in input order.
   const indices = HashMap.mutate(HashMap.empty<A, Array<number>>(), (map) => {
     for (let i = actualItems.length - 1; i >= 0; i--) {
