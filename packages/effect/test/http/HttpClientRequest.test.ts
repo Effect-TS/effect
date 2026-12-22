@@ -1,12 +1,37 @@
 import { describe, expectTypeOf, it } from "@effect/vitest"
 import { assertFalse, assertNone, assertSome, assertTrue, deepStrictEqual, strictEqual } from "@effect/vitest/utils"
-import { ByteSize, Effect, FileSystem, Formatter, Redacted, Stream } from "effect"
+import { ByteSize, Effect, FileSystem, Formatter, Redacted, Schema, Stream } from "effect"
 import { Headers, HttpBody, HttpClientRequest } from "effect/http"
 import * as Option from "effect/Option"
 import { inspect } from "node:util"
 import { gunzipSync, inflateSync } from "node:zlib"
 
 describe("HttpClientRequest", () => {
+  it.effect("JSON body helpers send application/json unless a content type is given", () =>
+    Effect.gen(function*() {
+      const request = HttpClientRequest.post("https://example.com")
+      const body = { a: 1 }
+      const schemaBody = HttpClientRequest.schemaBodyJson(Schema.Struct({ a: Schema.Number }))
+
+      for (const options of [undefined, { contentType: "application/ld+json" }]) {
+        const results = [
+          HttpClientRequest.bodyJsonUnsafe(request, body, options),
+          request.pipe(HttpClientRequest.bodyJsonUnsafe(body, options)),
+          yield* HttpClientRequest.bodyJson(request, body, options),
+          yield* request.pipe(HttpClientRequest.bodyJson(body, options)),
+          yield* schemaBody(request, body, options),
+          yield* request.pipe(schemaBody(body, options))
+        ]
+        const expected = options?.contentType ?? "application/json"
+        for (const result of results) {
+          strictEqual(result.headers["content-type"], expected)
+          strictEqual(result.body._tag === "Uint8Array" ? result.body.contentType : undefined, expected)
+          const web = yield* HttpClientRequest.toWeb(result)
+          strictEqual(yield* Effect.promise(() => web.text()), "{\"a\":1}")
+        }
+      }
+    }))
+
   describe("compressBody", () => {
     const url = "https://example.com"
     const text = "hello compression ".repeat(100)
