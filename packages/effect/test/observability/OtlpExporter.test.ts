@@ -8,6 +8,7 @@ import {
   Exit,
   Fiber,
   Layer,
+  Logger,
   Metric,
   Option,
   Ref,
@@ -925,6 +926,55 @@ describe("OtlpExporter", () => {
           )
         )
       }))
+
+    it.effect("ignores full, malformed and oversized acknowledgements", () => {
+      const oversized = JSON.stringify({ partialSuccess: { errorMessage: "a".repeat(64 * 1024) } })
+      const acknowledgements = ["", "{}", "{\"partialSuccess\":{}}", "not json", oversized]
+      let attempts = 0
+      let cancelled = false
+      const httpClient = HttpClient.make((request) => {
+        const body = acknowledgements[attempts++]
+        const stream = new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode(body))
+            if (body !== oversized) controller.close()
+          },
+          cancel() {
+            cancelled = true
+          }
+        })
+        return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(stream)))
+      })
+      const logs: Array<unknown> = []
+      return Effect.gen(function*() {
+        const { partialSuccess } = yield* OtlpSerialization.OtlpSerialization
+        const exporter = yield* OtlpExporter.make({
+          label: "OtlpExporterTest",
+          url: "http://localhost:4318/v1/logs",
+          headers: undefined,
+          exportInterval: "1 hour",
+          maxBatchSize: 10,
+          body: () => [HttpBody.empty, Effect.void],
+          partialSuccess,
+          shutdownTimeout: "1 second"
+        })
+        const flusher = yield* OtlpExporter.Flusher
+        for (const _ of acknowledgements) {
+          exporter.push({})
+          yield* flusher.flush
+        }
+        assert.strictEqual(attempts, acknowledgements.length)
+        assert.isTrue(cancelled)
+        assert.deepStrictEqual(logs, [])
+      }).pipe(
+        Effect.provideService(HttpClient.HttpClient, httpClient),
+        Effect.provide([
+          OtlpExporter.layerFlusher,
+          OtlpSerialization.layerJson,
+          Logger.layer([Logger.make(({ message }) => logs.push(message))])
+        ])
+      )
+    })
 
     it.effect("does not export empty payloads when batching is disabled", () =>
       Effect.gen(function*() {

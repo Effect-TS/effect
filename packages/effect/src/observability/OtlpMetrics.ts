@@ -401,6 +401,7 @@ export const make: (options: {
     exportEmpty: true,
     exportInterval: options.exportInterval ?? Duration.seconds(10),
     body: snapshot,
+    partialSuccess: serialization.partialSuccess,
     shutdownTimeout: options.shutdownTimeout ?? Duration.seconds(3)
   })
 })

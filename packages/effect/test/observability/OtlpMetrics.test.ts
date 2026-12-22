@@ -1,5 +1,18 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Array, Context, Deferred, Duration, Effect, Fiber, Layer, Metric, Predicate, Ref } from "effect"
+import {
+  Array,
+  Context,
+  Deferred,
+  Duration,
+  Effect,
+  Fiber,
+  Layer,
+  Logger,
+  Metric,
+  Predicate,
+  Ref,
+  References
+} from "effect"
 import { HttpClient, type HttpClientError, HttpClientResponse } from "effect/http"
 import { OtlpExporter, OtlpMetrics, OtlpSerialization } from "effect/observability"
 import { TestClock } from "effect/testing"
@@ -60,6 +73,55 @@ describe("OtlpMetrics", () => {
         findMetric(first, "repro_counter")?.sum?.dataPoints[0].startTimeUnixNano
       )
     }))
+
+  it.effect("warns about a partial success without retrying rejected deltas", () => {
+    const bodies: Array<OtlpExportRequest> = []
+    const warnings: Array<unknown> = []
+    const logger = Logger.make(({ fiber, message }) => {
+      warnings.push([message, fiber.getRef(References.CurrentLogAnnotations).module])
+    })
+    const client = HttpClient.make((request) => {
+      assert(request.body._tag === "Uint8Array")
+      bodies.push(JSON.parse(new TextDecoder().decode(request.body.body)))
+      return Effect.succeed(HttpClientResponse.fromWeb(
+        request,
+        Response.json(
+          bodies.length === 1
+            ? { partialSuccess: { rejectedDataPoints: "1", errorMessage: "field limit exceeded" } }
+            : {}
+        )
+      ))
+    })
+    return Effect.gen(function*() {
+      yield* Metric.update(Metric.counter("alpha"), 1)
+      yield* Metric.update(Metric.counter("beta"), 1)
+      const { flush } = yield* OtlpExporter.Flusher
+      yield* flush
+      yield* TestClock.adjust("1 second")
+      yield* flush
+
+      assert.deepStrictEqual(
+        bodies.map((body) => ["alpha", "beta"].map((name) => findMetric(body, name)?.sum?.dataPoints[0].asDouble)),
+        [[1, 1], [0, 0]]
+      )
+      assert.deepStrictEqual(warnings, [
+        [["OTLP partial success", { rejected: 1, message: "field limit exceeded" }], "OtlpMetrics"]
+      ])
+    }).pipe(
+      Effect.provide(
+        OtlpMetrics.layer({
+          url: "http://localhost:4318/v1/metrics",
+          resource: { serviceName: "repro" },
+          temporality: "delta",
+          exportInterval: "1 hour"
+        }).pipe(
+          Layer.provide([OtlpSerialization.layerJson, Layer.succeed(HttpClient.HttpClient, client)])
+        )
+      ),
+      Effect.provide(Logger.layer([logger])),
+      Effect.provideService(Metric.MetricRegistry, new Map())
+    )
+  })
 
   it.effect("serializes overlapping flushes and sends a fresh delta snapshot", () =>
     Effect.scoped(Effect.gen(function*() {

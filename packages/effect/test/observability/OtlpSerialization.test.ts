@@ -353,6 +353,33 @@ describe("OtlpSerialization", () => {
       }
     }).pipe(Effect.provide(OtlpSerialization.layerJson)))
 
+  it.effect("decodes partial successes", () =>
+    Effect.gen(function*() {
+      const json = (yield* OtlpSerialization.OtlpSerialization.pipe(Effect.provide(OtlpSerialization.layerJson)))
+        .partialSuccess!
+      const protobuf =
+        (yield* OtlpSerialization.OtlpSerialization.pipe(Effect.provide(OtlpSerialization.layerProtobuf)))
+          .partialSuccess!
+      const text = (value: unknown) => new TextEncoder().encode(JSON.stringify(value))
+
+      assert.deepStrictEqual(json(text({ partialSuccess: { rejectedSpans: "2" } })), { rejected: 2, message: "" })
+      assert.deepStrictEqual(json(text({ partialSuccess: { rejectedLogRecords: 3, errorMessage: "full" } })), {
+        rejected: 3,
+        message: "full"
+      })
+      assert.deepStrictEqual(json(text({ partialSuccess: { errorMessage: "slow down" } })), {
+        rejected: 0,
+        message: "slow down"
+      })
+
+      assert.deepStrictEqual(protobuf(new Uint8Array()), { rejected: 0, message: "" })
+      // partial_success { rejected: 300, error_message: "full" }
+      assert.deepStrictEqual(
+        protobuf(new Uint8Array([0x0a, 0x09, 0x08, 0xac, 0x02, 0x12, 0x04, 0x66, 0x75, 0x6c, 0x6c])),
+        { rejected: 300, message: "full" }
+      )
+    }))
+
   it.effect("layerJson writes bytes as base64", () =>
     Effect.gen(function*() {
       const serialization = yield* OtlpSerialization.OtlpSerialization

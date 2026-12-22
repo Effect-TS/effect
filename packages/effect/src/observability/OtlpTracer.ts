@@ -119,6 +119,7 @@ export const make: (
       }
       return [serialization.traces(data), Effect.void]
     },
+    partialSuccess: serialization.partialSuccess,
     shutdownTimeout: options.shutdownTimeout ?? Duration.seconds(3)
   })
 
