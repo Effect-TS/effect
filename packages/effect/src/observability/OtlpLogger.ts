@@ -104,6 +104,7 @@ export const make: (
       }),
       Effect.void
     ],
+    partialSuccess: serialization.partialSuccess,
     shutdownTimeout: options.shutdownTimeout ?? Duration.seconds(3)
   })
 
