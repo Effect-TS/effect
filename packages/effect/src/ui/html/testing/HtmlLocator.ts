@@ -505,6 +505,22 @@ const contentText = <N>(
 }
 
 /**
+ * The name a checkbox or radio button contributes where it's referenced, as it has no text of its own. Its
+ * `aria-labelledby` isn't followed, so references can't cycle. Other inputs contribute nothing.
+ */
+const referencedInputText = <N>(index: Index<N>, node: N): string => {
+  const { reader } = index
+  const type = (reader.attr(node, "type") ?? "").toLowerCase()
+  if (type !== "checkbox" && type !== "radio") return ""
+  return [
+    reader.attr(node, "aria-label"),
+    index.labels.get(node)?.filter((label) => !index.byNode.get(label)!.hidden)
+      .map((label) => contentText(index, label, node, false)).join(" "),
+    reader.attr(node, "title")
+  ].find((text) => text !== undefined && text.trim() !== "") ?? ""
+}
+
+/**
  * The text of the elements `ids` refers to. Hidden parts count only when the referenced element is itself
  * hidden. An inert one is still visible, so its hidden parts are left out.
  */
@@ -512,7 +528,10 @@ const textOfIds = <N>(index: Index<N>, ids: string): string =>
   normalize(
     ids.trim().split(/\s+/).map((id) => {
       const node = index.byId.get(id)
-      return node === undefined ? "" : contentText(index, node, undefined, index.byNode.get(node)!.hidden)
+      if (node === undefined) return ""
+      return index.reader.tag(node) === "input"
+        ? referencedInputText(index, node)
+        : contentText(index, node, undefined, index.byNode.get(node)!.hidden)
     }).join(" ")
   )
 

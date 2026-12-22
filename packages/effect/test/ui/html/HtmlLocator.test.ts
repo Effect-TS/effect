@@ -431,6 +431,37 @@ describe("HtmlLocator", () => {
       ).toEqual(["Theme", "Mute", "Help", "Reset", "Start later"])
     })
 
+    it("aria-labelledby reads names of referenced checkboxes and radios", () => {
+      const container = document.createElement("div")
+      container.innerHTML = `
+        <input id="daily" type="checkbox" aria-label="Daily digest">
+        <button aria-labelledby="daily">Toggle</button>
+        <label for="weekly">Weekly summary</label>
+        <input id="weekly" type="checkbox">
+        <button aria-labelledby="weekly">Toggle</button>
+        <label><input id="instant" type="radio"> Instant</label>
+        <button aria-labelledby="instant">Toggle</button>
+        <button id="edit" aria-labelledby="edit daily">Edit</button>
+        <div hidden><label for="monthly">Hidden</label></div>
+        <input id="monthly" type="checkbox" title="Monthly report">
+        <button aria-labelledby="monthly">Toggle</button>
+        <input id="cyclic" type="checkbox" aria-labelledby="cycle">
+        <button id="cycle" aria-labelledby="cyclic">Fallback</button>`
+      expect(
+        Array.from(container.querySelectorAll("button"), (node) => HtmlLocator.nameOf(container, node))
+      ).toEqual([
+        "Daily digest",
+        "Weekly summary",
+        "Instant",
+        "Edit Daily digest",
+        "Monthly report",
+        "Fallback"
+      ])
+      expect(
+        HtmlLocator.queryAllByRole(container, "button", { name: "Daily digest" })
+      ).toEqual([container.querySelector("button")])
+    })
+
     it("aria-labelledby excludes hidden descendants of visible targets, but includes hidden targets", () => {
       const hiddenOnly = el("button", { "aria-labelledby": "icon-only" })
       const visibleWithHidden = el("button", { "aria-labelledby": "save-label" })
