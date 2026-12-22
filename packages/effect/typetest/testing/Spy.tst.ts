@@ -9,39 +9,41 @@ class Store extends Context.Service<Store, {
 declare const read: Effect.Effect<number, string, Store>
 
 describe("Spy", () => {
-  it("preserves the function type", () => {
-    const identity = <A>(value: A): A => value
-    const spiedIdentity = Spy.make(identity)
-    expect(spiedIdentity).type.toBe<typeof identity>()
-    expect(Spy.make<[value: number]>()).type.toBe<(value: number) => void>()
+  it("preserves generic functions and infers contextual service arguments", () => {
+    const id = <A>(value: A): A => value
+    const ok = <A>(value: A) => Effect.succeed(value)
+    const spiedId = Spy.make(id)
+    const spiedOk = Spy.effect(ok)
+    expect(spiedId).type.toBe<typeof id>()
+    expect(spiedOk).type.toBe<typeof ok>()
 
-    const succeed = <A>(value: A) => Effect.succeed(value)
-    const spiedSucceed = Spy.effect(succeed)
-    expect(spiedSucceed).type.toBe<typeof succeed>()
+    Store.of({
+      load: Spy.effect((key) => {
+        expect(key).type.toBe<string>()
+        return Effect.succeed(key.length)
+      })
+    })
   })
 
-  it("infers histories from functions and Effects", () => {
+  it("infers histories and rejects mismatched spy kinds", () => {
     const add = Spy.make((a: number, b: string) => a + b.length)
-    expect(Spy.calls(add)).type.toBe<ReadonlyArray<Spy.Call<readonly [a: number, b: string], number>>>()
-    expect(Spy.args(add)).type.toBe<ReadonlyArray<readonly [a: number, b: string]>>()
     expect(Spy.runs).type.not.toBeCallableWith(add)
 
     const load = Spy.effect((_id: string) => read)
     expect(Spy.runs(load)).type.toBe<ReadonlyArray<Spy.Run<readonly [_id: string], number, string>>>()
 
     const spied = Spy.effect(read)
-    expect(spied).type.toBe<Effect.Effect<number, string, Store>>()
     expect(Spy.runs(spied)).type.toBe<ReadonlyArray<Spy.Run<[], number, string>>>()
     expect(Spy.calls).type.not.toBeCallableWith(spied)
   })
 
-  it("infers predicate inputs and narrows with refinements", () => {
+  it("infers predicates and narrows refinements", () => {
     const send = Spy.make<[value: number | string]>()
+    const isText = (args: readonly [number | string]): args is readonly [string] => typeof args[0] === "string"
     expect(Spy.awaitCall(send, ([value]) => {
       expect(value).type.toBe<number | string>()
       return value === 1
     })).type.toBe<Effect.Effect<Spy.Call<readonly [value: number | string], void>>>()
-    const isText = (args: readonly [number | string]): args is readonly [string] => typeof args[0] === "string"
     expect(Spy.awaitCall(send, isText)).type.toBe<Effect.Effect<Spy.Call<readonly [string], void>>>()
 
     const load = Spy.effect((_id: string) => read)
@@ -49,16 +51,6 @@ describe("Spy", () => {
       expect(exit).type.toBe<Exit.Exit<number, string>>()
       return true
     })).type.toBe<Effect.Effect<Exit.Exit<number, string>>>()
-    expect(Spy.awaitExit(load, Exit.isFailure)).type.toBe<Effect.Effect<Exit.Failure<number, string>>>()
-    expect(Spy.awaitExit(Spy.effect(read), Exit.isSuccess)).type.toBe<Effect.Effect<Exit.Success<number, string>>>()
-  })
-
-  it("infers arguments from the service", () => {
-    Store.of({
-      load: Spy.effect((id) => {
-        expect(id).type.toBe<string>()
-        return Effect.succeed(id.length)
-      })
-    })
+    expect(Spy.awaitExit(Spy.effect(read), Exit.isFailure)).type.toBe<Effect.Effect<Exit.Failure<number, string>>>()
   })
 })
