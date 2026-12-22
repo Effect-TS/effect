@@ -427,13 +427,10 @@ describe("Client", () => {
       const sqlA = yield* makeClient({ storage: storageA as unknown as DurableObjectStorage })
       const sqlB = yield* makeClient({ storage: storageB as unknown as DurableObjectStorage })
 
-      yield* sqlA`CREATE TABLE marker (owner TEXT)`
       yield* sqlB`CREATE TABLE marker (owner TEXT)`
-      yield* sqlA`INSERT INTO marker (owner) VALUES ('A')`
       yield* sqlB`INSERT INTO marker (owner) VALUES ('B')`
 
-      const rows = yield* sqlA.withTransaction(sqlB`SELECT owner FROM marker`)
-      assert.deepStrictEqual(rows, [{ owner: "B" }])
+      assert.deepStrictEqual(yield* sqlA.withTransaction(sqlB`SELECT owner FROM marker`), [{ owner: "B" }])
     }))
 
   it.effect("clients over the same storage share its transaction", () =>
@@ -444,7 +441,6 @@ describe("Client", () => {
       const events: Array<string> = []
 
       yield* sqlA.withTransaction(Effect.andThen(
-        // The callback can open its own transaction once this one has committed.
         sqlB.afterCommit(Effect.orDie(sqlB.withTransaction(Effect.sync(() => events.push("afterCommit"))))),
         Effect.sync(() => events.push("body"))
       ))
