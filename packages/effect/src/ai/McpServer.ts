@@ -3234,6 +3234,7 @@ const addMcpHttpRoutes = Effect.fnUntraced(function*(
         if (admission._tag === "Rejected") {
           return admission.response
         }
+        const dispatch = Effect.provideService(httpEffect, AdmittedHttpMessage, Result.getOrUndefined(parsed))
         const toResponse = (response: HttpServerResponse.HttpServerResponse) => {
           // Completed responses may already contain notifications followed by the result.
           const hasMultipleMessages = response.body._tag === "Uint8Array" &&
@@ -3244,11 +3245,11 @@ const addMcpHttpRoutes = Effect.fnUntraced(function*(
         }
         if (admission.acknowledge) {
           return yield* Effect.catchCause(
-            Effect.map(httpEffect, toResponse),
+            Effect.map(dispatch, toResponse),
             () => Effect.succeed(HttpServerResponse.empty({ status: 202 }))
           )
         }
-        return yield* Effect.flatMap(httpEffect, (response) => {
+        return yield* Effect.flatMap(dispatch, (response) => {
           if (response.body._tag !== "Uint8Array" || response.body.body.length > 0) {
             return Effect.succeed(toResponse(response))
           }
@@ -3263,6 +3264,11 @@ const addMcpHttpRoutes = Effect.fnUntraced(function*(
   )
 })
 
+// HTTP admission parses the body, so the RPC decoder reads that message instead of the text.
+const AdmittedHttpMessage = Context.Reference<unknown>("effect/ai/McpServer/AdmittedHttpMessage", {
+  defaultValue: () => undefined
+})
+
 const mcpHttpSerialization: RpcSerialization.RpcSerialization["Service"] = (() => {
   const serialization = mcpJsonRpcSerialization()
   return RpcSerialization.RpcSerialization.of({
@@ -3272,13 +3278,8 @@ const mcpHttpSerialization: RpcSerialization.RpcSerialization["Service"] = (() =
     supportsControlMessages: serialization.supportsControlMessages,
     makeUnsafe: () => {
       const parser = serialization.makeUnsafe()
-      let decoder: TextDecoder | undefined
       return {
-        decode: (data) => {
-          const text = typeof data === "string" ? data : (decoder ??= new TextDecoder()).decode(data)
-          // HTTP admission has already rejected single messages with invalid ids.
-          return /^\s*\[/.test(text) ? parser.decodeMessage(McpRuntime.parseJson(text)) : parser.decode(text)
-        },
+        decode: () => parser.decodeMessage(Context.get(Fiber.getCurrent()!.context, AdmittedHttpMessage)),
         encode: (response) => {
           const encoded = parser.encode(response)
           // Preserve message boundaries when the HTTP transport joins buffered chunks.
