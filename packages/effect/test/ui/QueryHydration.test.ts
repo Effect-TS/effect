@@ -476,7 +476,7 @@ describe("Query hydration", () => {
       args: {},
       success: Schema.Number,
       error: Schema.Never,
-      staleTime: "Infinity"
+      staleTime: ({ value }) => value === 1 ? "Infinity" : 0
     }) {
       static readonly layer = this.toLayer(() => Effect.succeed(2))
     }

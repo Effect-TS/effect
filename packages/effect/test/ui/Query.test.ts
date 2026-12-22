@@ -47,7 +47,9 @@ const show = (result: Seen): string =>
 
 // A query whose fetcher takes 10 ms and does what `db.mode` says.
 const makeUsers = (options: {
-  readonly staleTime: Duration.Input
+  readonly staleTime: Query.StaleTime<{ readonly id: string }, User, string>
+  readonly refetchOnVisibility?: boolean
+  readonly refetchOnConnectivity?: boolean
   readonly idleTimeToLive?: Duration.Input
   readonly refetchInterval?: Query.RefetchInterval<
     { readonly id: string },
@@ -627,6 +629,66 @@ describe("Query", () => {
     }).pipe(provide)
   })
 
+  it.effect("staleTime is evaluated once per Success with its own arguments", () => {
+    let evaluations = 0
+    const { GetUser, db, provide } = makeUsers({
+      staleTime: ({ value }, { id }) => {
+        evaluations++
+        return value.name === "Ann" ? Number(id) : "Infinity"
+      }
+    })
+    return Effect.gen(function*() {
+      yield* GetUser.prefetch({ id: "10" })
+      yield* GetUser.prefetch({ id: "20" })
+      yield* advance(10)
+      yield* advance(10)
+      assert.isTrue((yield* TestQuery.entry(GetUser, { id: "10" }))?.stale)
+      assert.isFalse((yield* TestQuery.entry(GetUser, { id: "20" }))?.stale)
+      assert.strictEqual(evaluations, 2)
+
+      db.name = "Bob"
+      yield* watch(GetUser.changes({ id: "10" }))
+      yield* advance(10)
+      yield* advance("1 hour")
+      assert.isFalse((yield* TestQuery.entry(GetUser, { id: "10" }))?.stale)
+      assert.strictEqual(evaluations, 3)
+
+      // A failed prefetch has no Success from which to derive a handoff lifetime.
+      db.mode = "fail"
+      yield* GetUser.prefetch({ id: "30" })
+      yield* advance(10)
+      assert.isTrue((yield* TestQuery.entry(GetUser, { id: "30" }))?.stale)
+      assert.strictEqual(evaluations, 3)
+    }).pipe(provide)
+  })
+
+  it.effect("a thrown or negative staleTime is reported and stays stale until the next settle", () => {
+    const error = new Error("bad staleTime")
+    let attempts = 0
+    const { GetUser, provide } = makeUsers({
+      staleTime: () => {
+        if (++attempts === 1) throw error
+        return attempts === 2 ? -1 : "Infinity"
+      }
+    })
+    return Effect.gen(function*() {
+      const args = { id: "1" }
+      yield* watch(GetUser.changes(args))
+      yield* advance(10)
+      const [threw] = yield* TestQuery.expectProblem("StaleTimeThrew")
+      assert.strictEqual(threw.error, error)
+      assert.isTrue((yield* TestQuery.entry(GetUser, args))?.stale)
+      yield* GetUser.prefetch(args)
+      yield* advance(10)
+      const [invalid] = yield* TestQuery.expectProblem("StaleTimeInvalid")
+      assert.strictEqual(invalid.logKey, `{"id":"1"}`)
+      assert.isTrue((yield* TestQuery.entry(GetUser, args))?.stale)
+      yield* GetUser.prefetch(args)
+      yield* advance(10)
+      assert.isFalse((yield* TestQuery.entry(GetUser, args))?.stale)
+    }).pipe(provide)
+  })
+
   it.effect("a host edge refetches stale watched entries once both signals are true", () => {
     const { GetUser, db, provide } = makeUsers({ staleTime: "30 seconds" })
     return Effect.gen(function*() {
@@ -663,9 +725,45 @@ describe("Query", () => {
     }).pipe(provide)
   })
 
+  for (const disabled of ["visibility", "connectivity"] as const) {
+    it.effect(`opting out of ${disabled} skips only that edge and preserves a pending rise of the other signal`, () => {
+      const { GetUser, provide } = makeUsers({
+        staleTime: 0,
+        refetchOnVisibility: disabled !== "visibility",
+        refetchOnConnectivity: disabled !== "connectivity"
+      })
+      const [skip, allow] = disabled === "visibility"
+        ? [TestQuery.setVisible, TestQuery.setOnline]
+        : [TestQuery.setOnline, TestQuery.setVisible]
+      return Effect.gen(function*() {
+        yield* watch(GetUser.changes({ id: "1" }))
+        yield* advance(10)
+        yield* allow(false)
+        yield* allow(true)
+        yield* advance(10)
+        yield* skip(false)
+        yield* allow(false)
+        yield* allow(true)
+        assert.strictEqual((yield* triggers).length, 2)
+        yield* skip(true)
+        yield* advance(10)
+        // The pending rise was consumed by that pass.
+        yield* skip(false)
+        yield* skip(true)
+        assert.deepStrictEqual(yield* triggers, [
+          "watch",
+          disabled === "visibility" ? "connectivity" : "visibility",
+          disabled
+        ])
+      }).pipe(provide)
+    })
+  }
+
   it.effect("the interval polls a watched entry, pauses while hidden and re-arms after a revert", () => {
     const { GetUser, db, provide } = makeUsers({
-      staleTime: "Infinity",
+      staleTime: 0,
+      refetchOnVisibility: false,
+      refetchOnConnectivity: false,
       refetchInterval: "5 seconds"
     })
     return Effect.gen(function*() {
@@ -1700,11 +1798,15 @@ describe("Query", () => {
     const Notes = Schema.Array(Schema.String)
     let online = true
     let calls = 0
+    const evaluations: Array<string> = []
     class GetNotes extends Query.Service<GetNotes>()("notes/GetNotes", {
       args: { folder: Schema.String },
       success: Notes,
       error: Schema.String,
-      staleTime: "30 seconds",
+      staleTime: ({ value }, { folder }) => {
+        evaluations.push(folder + "/" + value[0])
+        return "Infinity"
+      },
       persist: true
     }) {
       static readonly layer = this.toLayer(() => {
@@ -1743,6 +1845,7 @@ describe("Query", () => {
         yield* Fiber.interrupt(fiber)
 
         assert.strictEqual(calls, 2)
+        assert.deepStrictEqual(evaluations, ["inbox/draft", "inbox/draft"])
         assert.strictEqual(seen.length, 2)
         assert(AsyncResult.isSuccess(seen[0]))
         assert.deepStrictEqual(seen[0].value, ["draft", "todo"])
