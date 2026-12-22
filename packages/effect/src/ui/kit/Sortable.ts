@@ -205,7 +205,8 @@ export type Event = typeof Event.Type
  *
  * - `disabled`: no drag starts, and one in progress is cancelled.
  * - `orientation`: how rows are laid out in a list, `"vertical"` by
- *   default. A horizontal list follows its CSS `direction`.
+ *   default. A horizontal list follows its CSS `direction` and can wrap
+ *   onto several lines, as in a grid.
  *
  * @stability experimental
  * @category schemas
