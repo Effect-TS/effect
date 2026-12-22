@@ -1,10 +1,14 @@
 {
   "kit-index": {
-    "maxInstantiationsDelta": 3179219,
-    "maxTypesDelta": 512424
+    "maxInstantiationsDelta": 3187131,
+    "maxTypesDelta": 455151
   },
   "context-menu": {
-    "maxInstantiationsDelta": 3514600,
-    "maxTypesDelta": 643511
+    "maxInstantiationsDelta": 3704760,
+    "maxTypesDelta": 635368
+  },
+  "nested-view-count-10": {
+    "maxInstantiationsDelta": 540859,
+    "maxTypesDelta": 216573
   }
 }

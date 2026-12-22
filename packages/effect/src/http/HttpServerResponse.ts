@@ -1414,6 +1414,10 @@ class ServerHttpClientResponse extends Inspectable.Class implements HttpClientRe
     )
   }
 
+  get trailers(): Effect.Effect<Option.Option<Headers.Headers>> {
+    return Effect.succeedNone
+  }
+
   pipe() {
     return pipeArguments(this, arguments)
   }
