@@ -208,16 +208,12 @@ type LevelResult = LeafResult | SubcommandResult
  * Provides peek/take semantics for single-pass parsing.
  */
 interface TokenCursor {
-  /** View next token without consuming */
+  /** View next token without consuming. A cluster is only split once taken. */
   readonly peek: () => Token | undefined
   /** Consume and return next token */
   readonly take: () => Token | undefined
   /** Get all remaining tokens (does not consume) */
   readonly rest: () => ReadonlyArray<Token>
-  /** Number of input tokens read so far, counting a cluster as one token */
-  readonly position: () => number
-  /** Create an independent cursor at the current position for lookahead */
-  readonly fork: () => TokenCursor
 }
 
 /**
@@ -228,16 +224,16 @@ interface TokenCursor {
 const makeCursor = (
   tokens: ReadonlyArray<Token>,
   registries: ReadonlyArray<FlagRegistry> = [],
-  taken?: Array<Token>,
-  position = 0,
-  // The current cluster, and the index of its next flag
-  cluster: ReadonlyArray<Token> = [],
-  clusterIndex = 0
+  taken?: Array<Token>
 ): TokenCursor => {
+  let i = 0
+  // The flags of the cluster being read, and the index of the next one
+  let cluster: ReadonlyArray<Token> = []
+  let clusterIndex = 0
   const next = (): Token | undefined => {
     if (clusterIndex < cluster.length) return cluster[clusterIndex++]
-    if (position >= tokens.length) return undefined
-    const token = tokens[position++]
+    if (i >= tokens.length) return undefined
+    const token = tokens[i++]
     const flags = splitCluster(token)
     if (!flags?.every((flag) => resolveFromRegistries(flag, registries) !== undefined)) return token
     cluster = flags
@@ -245,15 +241,13 @@ const makeCursor = (
     return flags[0]
   }
   return {
-    peek: () => cluster[clusterIndex] ?? tokens[position],
+    peek: () => cluster[clusterIndex] ?? tokens[i],
     take: () => {
       const token = next()
       if (token !== undefined) taken?.push(token)
       return token
     },
-    rest: () => [...cluster.slice(clusterIndex), ...tokens.slice(position)],
-    position: () => position,
-    fork: () => makeCursor(tokens, registries, undefined, position, cluster, clusterIndex)
+    rest: () => cluster.slice(clusterIndex).concat(tokens.slice(i))
   }
 }
 
@@ -661,17 +655,14 @@ const preserveFlag = (
   remainder.push(...consumed.tokens)
 }
 
-/**
- * Looks past a local flag for the first value at this command level. Returns
- * the cursor position after that value if it selects a subcommand.
- */
-const findSubcommandPosition = (
-  cursor: TokenCursor,
+const localFlagWouldPrecedeSubcommand = (
   token: FlagToken,
+  remainingTokens: ReadonlyArray<Token>,
   resolved: ResolvedFlag,
   subIndex: Map<string, Command<string, unknown, unknown, unknown, unknown>>,
   registries: ReadonlyArray<FlagRegistry>
-): number | undefined => {
+): boolean => {
+  const cursor = makeCursor(remainingTokens, registries)
   consumeFlagValueWithTokens(cursor, token, resolved.param, resolved.negated)
   for (let token = cursor.take(); token; token = cursor.take()) {
     if (isFlagToken(token)) {
@@ -682,9 +673,11 @@ const findSubcommandPosition = (
       continue
     }
 
-    return subIndex.has(token.value) ? cursor.position() : undefined
+    if (token._tag === "Value") {
+      return subIndex.has(token.value)
+    }
   }
-  return undefined
+  return false
 }
 
 /**
@@ -723,7 +716,6 @@ export const consumeGlobalFlags = (
     const registries = [...ignoredRegistries, inheritedRegistry, localRegistry, registry]
     const cursor = makeCursor(tokens, registries, splitTokens)
     let awaitingFirstValue = true
-    let subcommandPosition = 0
 
     for (let token = cursor.take(); token; token = cursor.take()) {
       if (isFlagToken(token)) {
@@ -742,15 +734,10 @@ export const consumeGlobalFlags = (
         const local = resolveFlag(token, localRegistry)
         const global = resolveFlag(token, registry)
         if (local !== undefined) {
-          // A lookahead result holds for every flag before the subcommand it
-          // found. If it found none, the first value is an argument, so later
-          // flags at this level need no lookahead.
-          if (global !== undefined && awaitingFirstValue && cursor.position() >= subcommandPosition) {
-            const found = findSubcommandPosition(cursor.fork(), token, local, subIndex, registries)
-            awaitingFirstValue = found !== undefined
-            subcommandPosition = found ?? 0
-          }
-          if (global === undefined || !awaitingFirstValue) {
+          if (
+            global === undefined || !awaitingFirstValue ||
+            !localFlagWouldPrecedeSubcommand(token, cursor.rest(), local, subIndex, registries)
+          ) {
             preserveFlag(remainder, cursor, token, local)
             continue
           }

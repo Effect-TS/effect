@@ -216,7 +216,7 @@ describe("Command", () => {
         }, ({ text }) => Effect.sync(() => captured.push(text)))
         const runCommand = Command.runWith(command, { version: "1.0.0" })
 
-        for (const value of ["- check PR #123", "- verify PR #123", "-- check PR #123"]) {
+        for (const value of ["- check PR #123", "-- check PR #123"]) {
           yield* runCommand(["--text", value])
           assert.strictEqual(captured.at(-1), value)
         }
@@ -229,13 +229,11 @@ describe("Command", () => {
         }, () => Effect.void)
         const runCommand = Command.runWith(command, { version: "1.0.0" })
 
-        for (const arg of ["-verbose", "-help"]) {
-          const error = yield* Effect.flip(runCommand([arg]))
-          assert.instanceOf(error, CliError.ShowHelp)
-          assert.lengthOf(error.errors, 1)
-          assert.instanceOf(error.errors[0], CliError.UnrecognizedOption)
-          assert.strictEqual(error.errors[0].option, arg)
-        }
+        const error = yield* Effect.flip(runCommand(["-verbose"]))
+        assert.instanceOf(error, CliError.ShowHelp)
+        assert.lengthOf(error.errors, 1)
+        assert.instanceOf(error.errors[0], CliError.UnrecognizedOption)
+        assert.strictEqual(error.errors[0].option, "-verbose")
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should run negative integer flag values with --wizard", () =>

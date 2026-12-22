@@ -99,6 +99,7 @@ const lexToken = (arg: string): Token => {
  */
 export const splitCluster = (token: Token): Array<ShortOption> | undefined => {
   if (token._tag !== "ShortOption" || token.flag.length === 1) return undefined
+  // Split by code point, so a single astral character is not a cluster.
   const flags = Array.from(token.flag)
   if (flags.length === 1) return undefined
   return flags.map((flag, i) => ({
