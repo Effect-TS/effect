@@ -174,7 +174,9 @@ export const makeWith = <
         (input) => Context.merge(context, omitParentSpan(input))
       )
     const map = MutableHashMap.empty<Key, Entry<A, E>>()
+    const refreshes = MutableHashMap.empty<Key, Set<Scope.Closeable>>()
     self.state = { _tag: "Open", map }
+    self.refreshes = refreshes
     self.capacity = options.capacity
     self.timeToLive = options.timeToLive
       ? (exit: Exit.Exit<A, E>, key: Key) => Duration.fromInputUnsafe(options.timeToLive!(exit, key))
@@ -184,7 +186,7 @@ export const makeWith = <
         scope,
         core.withFiber((fiber) => {
           self.state = { _tag: "Closed" }
-          return invalidateAllImpl(fiber, map)
+          return invalidateAllImpl(fiber, map, refreshes)
         })
       ),
       self
@@ -406,6 +408,55 @@ const checkCapacity = <K, A, E>(
   return effect.fiberAwaitAll(fibers)
 }
 
+// In-flight refreshes of existing keys, tracked per key. They are kept apart
+// from `map` because a refresh still publishes after its key is evicted, but
+// not after its key is invalidated.
+const refreshesOf = <Key, A, E, R>(
+  self: ScopedCache<Key, A, E, R>
+): MutableHashMap.MutableHashMap<Key, Set<Scope.Closeable>> => (self as any).refreshes
+
+const startRefresh = <Key, A, E, R>(
+  self: ScopedCache<Key, A, E, R>,
+  key: Key,
+  scope: Scope.Closeable
+): () => boolean => {
+  const refreshes = refreshesOf(self)
+  const oexisting = MutableHashMap.get(refreshes, key)
+  const group = Option.getOrElse(oexisting, () => new Set<Scope.Closeable>())
+  if (Option.isNone(oexisting)) MutableHashMap.set(refreshes, key, group)
+  group.add(scope)
+  // Returns false when the key was invalidated after the refresh started.
+  return () => {
+    group.delete(scope)
+    if (Option.getOrUndefined(MutableHashMap.get(refreshes, key)) !== group) return false
+    if (group.size === 0) MutableHashMap.remove(refreshes, key)
+    return true
+  }
+}
+
+const cancelRefresh = <Key, A, E, R>(
+  self: ScopedCache<Key, A, E, R>,
+  key: Key
+): Array<Scope.Closeable> => {
+  const refreshes = refreshesOf(self)
+  const group = Option.getOrUndefined(MutableHashMap.get(refreshes, key))
+  if (group === undefined) return []
+  MutableHashMap.remove(refreshes, key)
+  return Array.from(group)
+}
+
+const closeScopes = (
+  parent: Fiber.Fiber<unknown, unknown>,
+  scopes: ReadonlyArray<Scope.Closeable>
+): Effect.Effect<void> => {
+  if (scopes.length === 0) return effect.void
+  const fibers = Arr.empty<Fiber.Fiber<void>>()
+  for (const scope of scopes) {
+    fibers.push(effect.forkUnsafe(parent as any, Scope.close(scope, effect.exitVoid), true, true))
+  }
+  return effect.flatMap(effect.fiberAwaitAll(fibers), Exit.asVoidAll)
+}
+
 /**
  * Reads an existing unexpired cache entry without running the lookup function.
  *
@@ -608,7 +659,9 @@ export const has: {
  *
  * **Details**
  *
- * If the key is absent, this is a no-op.
+ * In-flight refreshes for this key still return their results to callers
+ * without updating the cache, and the scopes created for them are closed.
+ * If the key has no entry and no refresh in flight, this is a no-op.
  *
  * **Gotchas**
  *
@@ -627,16 +680,17 @@ export const invalidate: {
   <Key, A, E, R>(self: ScopedCache<Key, A, E, R>, key: Key): Effect.Effect<void>
 } = dual(2, <Key, A, E, R>(self: ScopedCache<Key, A, E, R>, key: Key): Effect.Effect<void> =>
   effect.uninterruptible(
-    effect.suspend(() => {
+    core.withFiber((fiber) => {
       if (self.state._tag === "Closed") {
         return effect.interrupt
       }
       const oentry = MutableHashMap.get(self.state.map, key)
-      if (Option.isNone(oentry)) {
-        return effect.void
+      const scopes = cancelRefresh(self, key)
+      if (Option.isSome(oentry)) {
+        MutableHashMap.remove(self.state.map, key)
+        scopes.unshift(oentry.value.scope)
       }
-      MutableHashMap.remove(self.state.map, key)
-      return Scope.close(oentry.value.scope, effect.exitVoid)
+      return closeScopes(fiber, scopes)
     })
   ))
 
@@ -653,6 +707,9 @@ export const invalidate: {
  *
  * Returns `true` only when a successful cached value matches and is removed. It
  * returns `false` for absent, expired, failed, or non-matching entries.
+ * If the entry is invalidated, in-flight refreshes for this key still return
+ * their results to callers without updating the cache, and the scopes created
+ * for them are closed.
  *
  * **Gotchas**
  *
@@ -686,7 +743,9 @@ export const invalidateWhen: {
                   return effect.succeed(false)
                 }
                 MutableHashMap.remove(self.state.map, key)
-                return effect.as(Scope.close(entry.scope, effect.exitVoid), true)
+                const scopes = cancelRefresh(self, key)
+                scopes.unshift(entry.scope)
+                return effect.as(closeScopes(fiber, scopes), true)
               }
               return effect.succeed(false)
             }),
@@ -707,8 +766,10 @@ export const invalidateWhen: {
  *
  * **Details**
  *
- * It will always invoke the lookup function to construct a new value,
- * overwriting any existing value for that key.
+ * It always invokes the lookup function to replace the cached value.
+ * If the key is invalidated during the refresh, the caller still receives
+ * the lookup result, but the refresh leaves the cache unchanged and closes
+ * the scope it created.
  *
  * @see {@link get} for reusing an unexpired entry before running the lookup
  * @see {@link invalidate} for removing an entry without recomputing it
@@ -729,8 +790,10 @@ export const refresh: {
       const fiber = Fiber.getCurrent()!
       const scope = Scope.makeUnsafe()
       const deferred = Deferred.makeUnsafe<A, E>()
+      const finishRefresh = startRefresh(self, key, scope)
       const exit = yield* effect.exit(effect.suspend(() => restore(Scope.provide(self.lookup(key), scope))))
       Deferred.doneUnsafe(deferred, exit)
+      const finished = finishRefresh()
       if (effect.exitHasInterrupts(exit)) {
         yield* Scope.close(scope, exit)
         return yield* exit
@@ -739,6 +802,10 @@ export const refresh: {
       if (self.state._tag === "Closed") {
         yield* Scope.close(scope, effect.exitVoid)
         return yield* effect.interrupt
+      }
+      if (!finished) {
+        yield* Scope.close(scope, effect.exitVoid)
+        return yield* exit
       }
       const ttl = self.timeToLive(exit, key)
       const entry: Entry<A, E> = {
@@ -768,6 +835,8 @@ export const refresh: {
  *
  * **Details**
  *
+ * In-flight refreshes for every key still return their results to callers
+ * without updating the cache, and the scopes created for them are closed.
  * If the cache is closed, the effect is interrupted.
  *
  * @see {@link invalidate} for removing one cached entry
@@ -781,21 +850,23 @@ export const invalidateAll = <Key, A, E, R>(self: ScopedCache<Key, A, E, R>): Ef
     if (self.state._tag === "Closed") {
       return effect.interrupt
     }
-    return invalidateAllImpl(parent, self.state.map)
+    return invalidateAllImpl(parent, self.state.map, refreshesOf(self))
   })
 
 const invalidateAllImpl = <Key, A, E>(
   parent: Fiber.Fiber<unknown, unknown>,
-  map: MutableHashMap.MutableHashMap<Key, Entry<A, E>>
+  map: MutableHashMap.MutableHashMap<Key, Entry<A, E>>,
+  refreshes: MutableHashMap.MutableHashMap<Key, Set<Scope.Closeable>>
 ): Effect.Effect<void> => {
   // Detach the batch before finalizers can reenter the cache.
   const entries = Array.from(MutableHashMap.values(map))
   MutableHashMap.clear(map)
-  const fibers = Arr.empty<Fiber.Fiber<void>>()
-  for (const entry of entries) {
-    fibers.push(effect.forkUnsafe(parent as any, Scope.close(entry.scope, effect.exitVoid), true, true))
+  const scopes = entries.map((entry) => entry.scope)
+  for (const group of MutableHashMap.values(refreshes)) {
+    for (const scope of group) scopes.push(scope)
   }
-  return effect.flatMap(effect.fiberAwaitAll(fibers), Exit.asVoidAll)
+  MutableHashMap.clear(refreshes)
+  return closeScopes(parent, scopes)
 }
 
 /**
