@@ -646,8 +646,8 @@ export const elements = <IE = never, Done = unknown>(
  * **Gotchas**
  *
  * - Pass the bytes of an HTTP response or file rather than its text. Bytes in
- *   an encoding other than UTF-8 then fail, while reading them as text can
- *   silently replace characters.
+ *   an encoding other than UTF-8 or US-ASCII then fail, while reading them as
+ *   text can silently replace characters.
  * - `maxElementSize` counts characters and does not bound memory: a document
  *   with many small elements can take many times its size. Limit the size of
  *   untrusted input before parsing it.
