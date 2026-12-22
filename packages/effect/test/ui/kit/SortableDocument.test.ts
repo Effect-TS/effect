@@ -71,6 +71,35 @@ const Board = Html.component({
       .children(model.columns.map((column) => Column(h, { key: column.id, props: column })))
 })
 
+// A horizontal list of tiles followed by `trackDrag`, with how each drag ended.
+const tileList = Effect.fnUntraced(function*(ids: ReadonlyArray<string>) {
+  const app = yield* container
+  const list = app.appendChild(document.createElement("ul"))
+  list.setAttribute(Sortable.list, "tiles")
+  const tiles = ids.map((id) => {
+    const tile = list.appendChild(document.createElement("li"))
+    tile.setAttribute(Sortable.item, id)
+    return tile
+  })
+  const place = yield* layout
+  const ends: Array<Sortable.Event> = []
+  yield* Effect.forkScoped(
+    Stream.runForEach(Sortable.trackDrag(list, { orientation: "horizontal" }), (event) =>
+      Effect.sync(() => {
+        if (event._tag === "Dropped" || event._tag === "Cancelled") ends.push(event)
+      }))
+  )
+  yield* tick
+  return { ends, list, place, tiles }
+})
+
+// A mouse drag of `tile` from one point to another, released there.
+const drag = (tile: Element, from: readonly [number, number], to: readonly [number, number]) => {
+  pointer(tile, "pointerdown", ...from, "mouse")
+  pointer(tile, "pointermove", ...to, "mouse")
+  pointer(tile, "pointerup", ...to, "mouse")
+}
+
 describe("Sortable in a document", { concurrent: false }, () => {
   it.effect("TrackDrag moves rows between lists drawn by separate components, and a release at the start cancels", () =>
     Effect.gen(function*() {
@@ -141,37 +170,17 @@ describe("Sortable in a document", { concurrent: false }, () => {
 
   it.effect("horizontal trackDrag drops onto the target row of a wrapped grid", () =>
     Effect.gen(function*() {
-      const app = yield* container
-      const list = app.appendChild(document.createElement("ul"))
-      list.setAttribute(Sortable.list, "tiles")
-
-      const place = yield* layout
+      const { ends, list, place, tiles } = yield* tileList(Array.from({ length: 20 }, (_, i) => `tile-${i}`))
       // 20 tiles (100x100px, 8px gap) wrapped across 4 rows of 6 columns:
       // 0-5, 6-11, 12-17, 18-19.
       place(list, 0, 0, 640, 424)
-      const tiles = Array.from({ length: 20 }, (_, i) => {
-        const tile = list.appendChild(document.createElement("li"))
-        tile.setAttribute(Sortable.item, `tile-${i}`)
-        place(tile, (i % 6) * 108, Math.floor(i / 6) * 108, 100, 100)
-        return tile
-      })
-
-      const drops: Array<Sortable.Event> = []
-      yield* Effect.forkScoped(
-        Stream.runForEach(Sortable.trackDrag(list, { orientation: "horizontal" }), (event) =>
-          Effect.sync(() => {
-            if (event._tag === "Dropped") drops.push(event)
-          }))
-      )
-      yield* tick
+      tiles.forEach((tile, i) => place(tile, (i % 6) * 108, Math.floor(i / 6) * 108, 100, 100))
 
       // Drag tile 0 onto the left half of tile 14 (third row, third column).
-      pointer(tiles[0], "pointerdown", 50, 50, "mouse")
-      pointer(tiles[14], "pointermove", 230, 260, "mouse")
-      pointer(tiles[14], "pointerup", 230, 260, "mouse")
+      drag(tiles[0], [50, 50], [230, 260])
       yield* tick
 
-      assert.deepStrictEqual(drops, [{
+      assert.deepStrictEqual(ends, [{
         _tag: "Dropped",
         id: "tile-0",
         from: { list: "tiles", index: 0 },
@@ -181,38 +190,17 @@ describe("Sortable in a document", { concurrent: false }, () => {
 
   it.effect("horizontal trackDrag keeps a row alone on its line in place, and mirrors lines from right to left", () =>
     Effect.gen(function*() {
-      const app = yield* container
-      const list = app.appendChild(document.createElement("ul"))
-      list.setAttribute(Sortable.list, "tiles")
+      const { ends, list, place, tiles: [a, b, c] } = yield* tileList(["a", "b", "c"])
       list.style.direction = "rtl"
-
-      const place = yield* layout
       // Two lines from the right: a and b, then c alone.
       place(list, 0, 0, 208, 208)
-      const [a, , c] = ["a", "b", "c"].map((id, i) => {
-        const tile = list.appendChild(document.createElement("li"))
-        tile.setAttribute(Sortable.item, id)
-        place(tile, i % 2 === 0 ? 108 : 0, Math.floor(i / 2) * 108, 100, 100)
-        return tile
-      })
+      place(a, 108, 0, 100, 100)
+      place(b, 0, 0, 100, 100)
+      place(c, 108, 108, 100, 100)
 
-      const ends: Array<Sortable.Event> = []
-      yield* Effect.forkScoped(
-        Stream.runForEach(Sortable.trackDrag(list, { orientation: "horizontal" }), (event) =>
-          Effect.sync(() => {
-            if (event._tag === "Dropped" || event._tag === "Cancelled") ends.push(event)
-          }))
-      )
-      yield* tick
-
-      pointer(c, "pointerdown", 180, 150, "mouse")
-      pointer(c, "pointermove", 190, 150, "mouse")
-      pointer(c, "pointerup", 190, 150, "mouse")
-
+      drag(c, [180, 150], [190, 150])
       // Onto the right half of c, which comes before it.
-      pointer(a, "pointerdown", 150, 50, "mouse")
-      pointer(a, "pointermove", 190, 150, "mouse")
-      pointer(a, "pointerup", 190, 150, "mouse")
+      drag(a, [150, 50], [190, 150])
       yield* tick
 
       assert.deepStrictEqual(ends, [
@@ -223,16 +211,7 @@ describe("Sortable in a document", { concurrent: false }, () => {
 
   it.effect("horizontal trackDrag follows a grid resized during the drag, and drops onto a tile spanning lines", () =>
     Effect.gen(function*() {
-      const app = yield* container
-      const list = app.appendChild(document.createElement("ul"))
-      list.setAttribute(Sortable.list, "tiles")
-      const tiles = Array.from({ length: 5 }, (_, i) => {
-        const tile = list.appendChild(document.createElement("li"))
-        tile.setAttribute(Sortable.item, `tile-${i}`)
-        return tile
-      })
-
-      const place = yield* layout
+      const { ends, list, place, tiles } = yield* tileList(Array.from({ length: 5 }, (_, i) => `tile-${i}`))
       // Three columns after 20px of padding, where tile 0 spans both lines:
       // 0 1 2
       // 0 3 4
@@ -243,15 +222,6 @@ describe("Sortable in a document", { concurrent: false }, () => {
       }
       lay(200)
 
-      const drops: Array<Sortable.Event> = []
-      yield* Effect.forkScoped(
-        Stream.runForEach(Sortable.trackDrag(list, { orientation: "horizontal" }), (event) =>
-          Effect.sync(() => {
-            if (event._tag === "Dropped") drops.push(event)
-          }))
-      )
-      yield* tick
-
       // Into the padding before tile 0, once the columns are half as wide.
       pointer(tiles[1], "pointerdown", 300, 50, "mouse")
       pointer(tiles[1], "pointermove", 310, 50, "mouse")
@@ -260,12 +230,10 @@ describe("Sortable in a document", { concurrent: false }, () => {
       pointer(tiles[1], "pointerup", 10, 50, "mouse")
 
       // Onto the lower left of tile 0, beside the second line.
-      pointer(tiles[4], "pointerdown", 270, 150, "mouse")
-      pointer(tiles[4], "pointermove", 40, 150, "mouse")
-      pointer(tiles[4], "pointerup", 40, 150, "mouse")
+      drag(tiles[4], [270, 150], [40, 150])
       yield* tick
 
-      assert.deepStrictEqual(drops, [
+      assert.deepStrictEqual(ends, [
         { _tag: "Dropped", id: "tile-1", from: { list: "tiles", index: 1 }, to: { list: "tiles", index: 0 } },
         { _tag: "Dropped", id: "tile-4", from: { list: "tiles", index: 4 }, to: { list: "tiles", index: 0 } }
       ])

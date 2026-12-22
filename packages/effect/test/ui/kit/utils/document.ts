@@ -140,9 +140,9 @@ export const focusVisibility = Effect.acquireRelease(
 
 /**
  * Lays elements out for pointer hit tests, which happy-dom can't compute.
- * `place` sets an element's box, and `elementsFromPoint` returns every
- * placed element containing the point, later in the document first, as an
- * unpositioned layout paints them.
+ * `place` sets an element's box, and its offsets as if it had no offset
+ * parent. `elementsFromPoint` returns every placed element containing the
+ * point, later in the document first, as an unpositioned layout paints them.
  */
 export const layout = Effect.acquireRelease(
   Effect.sync(() => {
