@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest"
+import { assert, describe, expect, it } from "@effect/vitest"
 import { deepStrictEqual } from "@effect/vitest/utils"
 import { DateTime, Effect, Option, Result, Schema } from "effect"
 import { Markdown, MarkdownParser } from "effect/ui/html"
@@ -288,6 +288,51 @@ describe("parseMarkdown", { concurrent: false }, () => {
         value: "code"
       }
     ])
+  })
+
+  it("pads short table body rows with empty cells and drops excess cells", () => {
+    const source = lines(
+      "| a | b | c |",
+      "| :--- | :---: | ---: |",
+      "| 1 |",
+      "| 1 | 2 | 3 | 4 |"
+    )
+    const text = (value: string): ReadonlyArray<Markdown.Inline> => [{ _tag: "Text", value }]
+    const expected: ReadonlyArray<Markdown.Block> = [
+      {
+        _tag: "Table",
+        alignments: ["Left", "Center", "Right"],
+        headerRow: {
+          _tag: "TableRow",
+          cells: [
+            { _tag: "TableCell", content: text("a") },
+            { _tag: "TableCell", content: text("b") },
+            { _tag: "TableCell", content: text("c") }
+          ]
+        },
+        bodyRows: [
+          {
+            _tag: "TableRow",
+            cells: [
+              { _tag: "TableCell", content: text("1") },
+              { _tag: "TableCell", content: [] },
+              { _tag: "TableCell", content: [] }
+            ]
+          },
+          {
+            _tag: "TableRow",
+            cells: [
+              { _tag: "TableCell", content: text("1") },
+              { _tag: "TableCell", content: text("2") },
+              { _tag: "TableCell", content: text("3") }
+            ]
+          }
+        ]
+      }
+    ]
+
+    assert.deepStrictEqual(parseMarkdown(source).blocks, expected)
+    assert.deepStrictEqual(parseMarkdownLenient(source).document.blocks, expected)
   })
 
   it("round-trips through the JSON wire form", () => {
