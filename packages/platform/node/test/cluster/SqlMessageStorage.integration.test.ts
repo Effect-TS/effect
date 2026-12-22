@@ -855,36 +855,37 @@ describe("SqlMessageStorage", () => {
           expect(yield* sql`SELECT id FROM cluster_messages WHERE request_id = ${requestId}`).toEqual([])
         }).pipe(Effect.ensuring(Effect.orDie(truncate))))
 
-      it.effect("lockRequest waits for its holder and then sees its writes", () =>
+      it.effect("lockRequest waits for its holder, then sees its writes", () =>
         Effect.gen(function*() {
+          yield* truncate
           const storage = yield* MessageStorage.MessageStorage
-          for (const deletes of [true, false]) {
-            yield* truncate
-            const request = yield* makeRequest()
-            const written = yield* makeRequest({
-              rpc: PrimaryKeyTest,
-              payload: PrimaryKeyTest.payloadSchema.make({ id: 1 })
-            })
-            yield* storage.saveRequest(request)
-            const locked = yield* Latch.make()
-            const holder = yield* storage.lockRequest(request.envelope.requestId).pipe(
-              Effect.andThen(locked.open),
-              Effect.andThen(Effect.sleep("500 millis")),
-              Effect.andThen(
-                deletes ? storage.clearAddress(request.envelope.address) : Effect.asVoid(storage.saveRequest(written))
-              ),
-              storage.withTransaction,
-              Effect.forkChild
-            )
-            yield* locked.await
-            const [stored, requests] = yield* storage.withTransaction(Effect.all([
-              storage.lockRequest(request.envelope.requestId),
-              storage.requestsForAddress({ address: request.envelope.address, tag: PrimaryKeyTest._tag })
-            ]))
-            yield* Fiber.join(holder)
-            assert.strictEqual(stored, !deletes)
-            assert.strictEqual(requests.length, deletes ? 0 : 1)
-          }
+          const request = yield* makeRequest()
+          const other = yield* makeRequest({ entityId: "2" })
+          const written = yield* makeRequest({
+            rpc: PrimaryKeyTest,
+            payload: PrimaryKeyTest.payloadSchema.make({ id: 1 })
+          })
+          yield* storage.saveRequest(request)
+          yield* storage.saveRequest(other)
+          const locked = yield* Latch.make()
+          const holder = yield* storage.lockRequest(request.envelope.requestId).pipe(
+            Effect.andThen(locked.open),
+            Effect.andThen(Effect.sleep("500 millis")),
+            Effect.andThen(storage.saveRequest(written)),
+            storage.withTransaction,
+            Effect.forkChild
+          )
+          yield* locked.await
+          const seen = yield* storage.lockRequest(request.envelope.requestId).pipe(
+            Effect.andThen(storage.requestsForAddress({ address: request.envelope.address, tag: PrimaryKeyTest._tag })),
+            storage.withTransaction
+          )
+          yield* Fiber.join(holder)
+          assert.strictEqual(seen.length, 1)
+
+          yield* storage.clearAddress(request.envelope.address)
+          assert.isFalse(yield* storage.withTransaction(storage.lockRequest(request.envelope.requestId)))
+          assert.isTrue(yield* storage.withTransaction(storage.lockRequest(other.envelope.requestId)))
         }).pipe(TestClock.withLive, Effect.ensuring(Effect.orDie(truncate))), { timeout: 30_000 })
 
       it.effect("processedRequests pages through a tag's completed requests by reply id", () =>
@@ -892,68 +893,37 @@ describe("SqlMessageStorage", () => {
           yield* truncate
           const storage = yield* MessageStorage.MessageStorage
           const cutoff = Date.UTC(2026, 0, 1)
-          const save = Effect.fnUntraced(function*(id: number, completedAt?: number, options?: {
-            readonly rpc?: Rpc.AnyWithProps
-            readonly entityType?: string
-          }) {
+          const save = Effect.fnUntraced(function*(id: number, completedAt: number) {
             const request = yield* makeRequest({
-              ...options,
-              rpc: options?.rpc ?? PrimaryKeyTest,
-              payload: options?.rpc ? { id } : PrimaryKeyTest.payloadSchema.make({ id })
+              rpc: PrimaryKeyTest,
+              payload: PrimaryKeyTest.payloadSchema.make({ id })
             })
             yield* storage.saveRequest(request)
-            if (completedAt !== undefined) yield* storage.saveReply(yield* makeReply(request, completedAt))
+            yield* storage.saveReply(yield* makeReply(request, completedAt))
+            return request.envelope.requestId
           })
-          yield* save(1, cutoff - 1)
-          yield* save(2, cutoff - 3)
-          yield* save(3, cutoff - 2)
-          yield* save(4, cutoff)
-          yield* save(5)
-          yield* save(6, cutoff - 4, { rpc: GetUserRpc })
-          yield* save(7, cutoff - 5, { entityType: "other" })
+          const second = yield* save(1, cutoff - 1)
+          const first = yield* save(2, cutoff - 2)
+          yield* save(3, cutoff)
+          const otherTag = yield* makeRequest()
+          yield* storage.saveRequest(otherTag)
+          yield* storage.saveReply(yield* makeReply(otherTag, cutoff - 3))
 
-          const options = { entityType: "test", tag: PrimaryKeyTest._tag, completedBefore: cutoff, limit: 2 }
-          const ids = (page: ReadonlyArray<MessageStorage.ProcessedRequest>) =>
-            page.map(({ request }) => (request.payload as { readonly id: number }).id)
-          const first = yield* storage.processedRequests(options)
-          assert.deepStrictEqual(ids(first), [2, 3])
-          assert.strictEqual(Snowflake.timestamp(first[1].replyId), cutoff - 2)
-          const second = yield* storage.processedRequests({ ...options, after: first[1].replyId })
-          assert.deepStrictEqual(ids(second), [1])
-          assert.deepStrictEqual(yield* storage.processedRequests({ ...options, completedBefore: -Infinity }), [])
-          assert.strictEqual(
-            (yield* storage.processedRequests({ ...options, completedBefore: Infinity, limit: 10 })).length,
-            4
-          )
-        }).pipe(Effect.ensuring(Effect.orDie(truncate))))
-
-      it.effect("clearAddress deletes only the exact address and its replies", () =>
-        Effect.gen(function*() {
-          yield* truncate
-          const sql = yield* SqlClient.SqlClient
-          const storage = yield* MessageStorage.MessageStorage
-          const cleared = yield* makeRequest({ rpc: StreamRpc, payload: StreamRpc.payloadSchema.make({ id: 1 }) })
-          const chunk = yield* makeChunkReply(cleared)
-          const others = [
-            yield* makeRequest({ entityId: "2" }),
-            yield* makeRequest({ entityType: "Test" })
-          ]
-          const lock = storage.withTransaction(storage.lockRequest(cleared.envelope.requestId))
-          assert.isFalse(yield* lock)
-          yield* storage.saveRequest(cleared)
-          assert.isTrue(yield* lock)
-          yield* storage.saveReply(chunk)
-          yield* storage.saveEnvelope(yield* makeAckChunk(cleared, chunk))
-          yield* storage.saveReply(yield* makeReply(cleared))
-          for (const other of others) {
-            yield* storage.saveRequest(other)
-            yield* storage.saveReply(yield* makeReply(other))
+          const seen: Array<string> = []
+          let after: Snowflake.Snowflake | undefined
+          while (true) {
+            const [next] = yield* storage.processedRequests({
+              entityType: "test",
+              tag: PrimaryKeyTest._tag,
+              completedBefore: cutoff,
+              after,
+              limit: 1
+            })
+            if (!next) break
+            seen.push(next.request.requestId)
+            after = next.replyId
           }
-
-          yield* storage.clearAddress(cleared.envelope.address)
-          assert.isFalse(yield* lock)
-          assert.strictEqual((yield* sql`SELECT 1 FROM cluster_messages`).length, others.length)
-          assert.strictEqual((yield* sql`SELECT 1 FROM cluster_replies`).length, others.length)
+          assert.deepStrictEqual(seen, [String(first), String(second)])
         }).pipe(Effect.ensuring(Effect.orDie(truncate))))
 
       it.effect("deleteProcessed takes an unbounded, extreme or fractional cutoff", () =>

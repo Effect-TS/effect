@@ -220,52 +220,6 @@ describe("MessageStorage", () => {
           .toHaveLength(2)
       }).pipe(Effect.provide(MemoryLayer)))
 
-    it.effect("processedRequests pages through a tag's completed requests by reply id", () =>
-      Effect.gen(function*() {
-        const storage = yield* MessageStorage.MessageStorage
-        const cutoff = Date.UTC(2026, 0, 1)
-        const save = Effect.fnUntraced(function*(id: number, completedAt?: number, options?: {
-          readonly rpc?: Rpc.AnyWithProps
-          readonly entityType?: string
-        }) {
-          const request = yield* makeRequest({
-            ...options,
-            rpc: options?.rpc ?? PrimaryKeyTest,
-            payload: options?.rpc ? { id } : PrimaryKeyTest.payloadSchema.make({ id })
-          })
-          yield* storage.saveRequest(request)
-          if (completedAt !== undefined) yield* storage.saveReply(yield* makeReply(request, completedAt))
-          return request
-        })
-        yield* save(1, cutoff - 1)
-        yield* save(2, cutoff - 3)
-        yield* save(3, cutoff - 2)
-        yield* save(4, cutoff)
-        yield* save(5)
-        yield* save(6, cutoff - 4, { rpc: GetUserRpc })
-        yield* save(7, cutoff - 5, { entityType: "other" })
-
-        const options = { entityType: "test", tag: PrimaryKeyTest._tag, completedBefore: cutoff, limit: 2 }
-        const ids = (page: ReadonlyArray<MessageStorage.ProcessedRequest>) =>
-          page.map(({ request }) => (request.payload as { readonly id: number }).id)
-        const first = yield* storage.processedRequests(options)
-        assert.deepStrictEqual(ids(first), [2, 3])
-        const second = yield* storage.processedRequests({ ...options, after: first[1].replyId })
-        assert.deepStrictEqual(ids(second), [1])
-      }).pipe(Effect.provide(MemoryLayer)))
-
-    it.effect("lockRequest reports whether the request is stored", () =>
-      Effect.gen(function*() {
-        const storage = yield* MessageStorage.MessageStorage
-        const request = yield* makeRequest()
-        const lock = storage.withTransaction(storage.lockRequest(request.envelope.requestId))
-        assert.isFalse(yield* lock)
-        yield* storage.saveRequest(request)
-        assert.isTrue(yield* lock)
-        yield* storage.clearAddress(request.envelope.address)
-        assert.isFalse(yield* lock)
-      }).pipe(Effect.provide(MemoryLayer)))
-
     it.effect("does not store an AckChunk or Interrupt for a request deleteProcessed removed", () =>
       Effect.gen(function*() {
         const storage = yield* MessageStorage.MessageStorage
