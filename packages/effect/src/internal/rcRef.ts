@@ -98,7 +98,8 @@ export const make = <A, E, R>(options: {
         if (state._tag === "Acquired") return Scope.close(state.scope, Exit.void)
         if (state._tag === "Acquiring") {
           if (state.fiber !== Fiber.getCurrent()) return Fiber.interrupt(state.fiber)
-          // An acquisition closing its own owner scope cannot await its own exit.
+          // `acquire` is closing its own ref. Waiting for its fiber to exit
+          // would deadlock, so only request the interruption.
           state.fiber.interruptUnsafe(state.fiber.id)
         }
         return Effect.void
@@ -131,15 +132,13 @@ const getState = <A, E>(
       // Acquire on a detached fiber so the acquisition is shared by every
       // caller and only interrupted once all of them have been interrupted.
       const fiber = new FiberImpl<State.Acquired<A>, E>(Fiber.getCurrent()!.context)
+      // The caller that starts the acquisition counts as its first awaiter.
       const acquiring: State.Acquiring<A> = {
         _tag: "Acquiring",
         fiber,
-        // The caller that starts the acquisition counts as its first awaiter.
         awaiters: 1,
         acquired: undefined
       }
-      // Publish the fiber before evaluating acquire, which can synchronously
-      // resume another get or close the owner scope.
       self.state = acquiring
       const scope = Scope.makeUnsafe()
       const acquire = Effect.provideContext(
@@ -170,6 +169,8 @@ const getState = <A, E>(
           return Scope.close(scope, exit)
         })
       )
+      // Start the fiber only after publishing it, as `acquire` can synchronously
+      // resume fibers that use the ref.
       fiber.evaluate(acquire as any)
       return awaitAcquiring(self, acquiring, restore)
     }

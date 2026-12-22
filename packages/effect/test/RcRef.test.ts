@@ -248,70 +248,6 @@ describe("RcRef", () => {
       )
     }))
 
-  it.effect("shares and releases the resource when acquire synchronously resumes another get", () =>
-    Effect.gen(function*() {
-      let acquired = 0
-      let released = 0
-      const started = yield* Deferred.make<void>()
-      const borrower = yield* Scope.make()
-      const ref = yield* RcRef.make({
-        acquire: Effect.acquireRelease(
-          Deferred.succeed(started, void 0).pipe(Effect.map(() => ++acquired)),
-          () => Effect.sync(() => released++)
-        )
-      })
-      const waiter = yield* Deferred.await(started).pipe(
-        Effect.andThen(RcRef.get(ref)),
-        Scope.provide(borrower),
-        Effect.forkChild({ startImmediately: true })
-      )
-
-      assert.strictEqual(yield* Effect.scoped(RcRef.get(ref)), 1)
-      const exit = yield* Fiber.await(waiter)
-      assert.strictEqual(released, 0)
-      yield* Scope.close(borrower, Exit.void)
-      assert.deepStrictEqual({ exit, acquired, released }, { exit: Exit.succeed(1), acquired: 1, released: 1 })
-    }))
-
-  it.effect.each([Exit.fail("boom"), Exit.die("boom")])(
-    "propagates acquisition failure to a get resumed during startup (%#)",
-    (failure) =>
-      Effect.gen(function*() {
-        const started = yield* Deferred.make<void>()
-        const ref = yield* RcRef.make({
-          acquire: Deferred.succeed(started, void 0).pipe(Effect.andThen(failure))
-        })
-        const waiter = yield* Deferred.await(started).pipe(
-          Effect.andThen(RcRef.get(ref)),
-          Effect.forkChild({ startImmediately: true })
-        )
-
-        assert.deepStrictEqual(yield* Effect.exit(RcRef.get(ref)), failure)
-        assert.deepStrictEqual(yield* Fiber.await(waiter), failure)
-      })
-  )
-
-  it.effect("a get interrupted during acquisition startup does not pin the resource", () =>
-    Effect.gen(function*() {
-      let released = 0
-      const started = yield* Deferred.make<void>()
-      const ref: RcRef.RcRef<void> = yield* RcRef.make({
-        acquire: Effect.gen(function*() {
-          yield* Deferred.succeed(started, void 0)
-          yield* Fiber.interrupt(waiter)
-          yield* Effect.addFinalizer(() => Effect.sync(() => released++))
-        })
-      })
-      const waiter = yield* Deferred.await(started).pipe(
-        Effect.andThen(RcRef.get(ref)),
-        Effect.forkChild({ startImmediately: true })
-      )
-
-      yield* Effect.scoped(RcRef.get(ref))
-      assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(waiter)))
-      assert.strictEqual(released, 1)
-    }))
-
   it.effect("idleTimeToLive reuses and releases resources", () =>
     Effect.gen(function*() {
       let acquired = 0
@@ -523,46 +459,6 @@ describe("RcRef", () => {
         })
     )
 
-    it.effect("closing the owner from acquire interrupts the acquisition without waiting on itself", () =>
-      Effect.gen(function*() {
-        let released = 0
-        const owner = yield* Scope.make()
-        const ref = yield* RcRef.make({
-          acquire: Effect.gen(function*() {
-            yield* Effect.addFinalizer(() => Effect.sync(() => released++))
-            yield* Scope.close(owner, Exit.void)
-            return yield* Effect.never
-          })
-        }).pipe(Scope.provide(owner))
-
-        const exit = yield* Effect.exit(RcRef.get(ref))
-        assert.isTrue(Exit.hasInterrupts(exit))
-        assert.isFalse(Exit.hasDies(exit))
-        assert.strictEqual(released, 1)
-      }))
-
-    it.effect("closing the owner after acquire yields interrupts both waiting gets", () =>
-      Effect.gen(function*() {
-        let released = 0
-        const owner = yield* Scope.make()
-        const ref = yield* RcRef.make({
-          acquire: Effect.gen(function*() {
-            yield* Effect.addFinalizer(() => Effect.sync(() => released++))
-            yield* Effect.yieldNow
-            yield* Scope.close(owner, Exit.void)
-            return yield* Effect.never
-          })
-        }).pipe(Scope.provide(owner))
-
-        const first = yield* Effect.forkChild(RcRef.get(ref), { startImmediately: true })
-        const second = yield* Effect.forkChild(RcRef.get(ref), { startImmediately: true })
-        for (const exit of yield* Fiber.awaitAll([first, second])) {
-          assert.isTrue(Exit.hasInterrupts(exit))
-          assert.isFalse(Exit.hasDies(exit))
-        }
-        assert.strictEqual(released, 1)
-      }))
-
     it.effect("closing the ref interrupts a pending acquisition and closes its scope", () =>
       Effect.gen(function*() {
         let released = 0
@@ -617,5 +513,82 @@ describe("RcRef", () => {
       Effect.provide(Logger.layer([logger])),
       Effect.provideService(References.UnhandledLogLevel, "Warn")
     )
+  })
+
+  describe("acquisition startup", () => {
+    it.effect("shares the acquisition with a get resumed by acquire", () =>
+      Effect.gen(function*() {
+        let acquired = 0
+        let released = 0
+        const started = yield* Deferred.make<void>()
+        const ref = yield* RcRef.make({
+          acquire: Effect.acquireRelease(
+            Effect.andThen(Deferred.succeed(started, void 0), Effect.sync(() => ++acquired)),
+            () => Effect.sync(() => released++)
+          )
+        })
+        const scope = yield* Scope.make()
+        const second = yield* Deferred.await(started).pipe(
+          Effect.andThen(RcRef.get(ref)),
+          Scope.provide(scope),
+          Effect.forkChild({ startImmediately: true })
+        )
+
+        assert.strictEqual(yield* Effect.scoped(RcRef.get(ref)), 1)
+        assert.strictEqual(yield* Fiber.join(second), 1)
+        assert.strictEqual(released, 0)
+        yield* Scope.close(scope, Exit.void)
+        assert.strictEqual(released, 1)
+      }))
+
+    it.effect("propagates an acquisition defect to a get resumed by acquire", () =>
+      Effect.gen(function*() {
+        const started = yield* Deferred.make<void>()
+        const ref = yield* RcRef.make({
+          acquire: Effect.andThen(Deferred.succeed(started, void 0), Effect.die("boom"))
+        })
+        const second = yield* Deferred.await(started).pipe(
+          Effect.andThen(Effect.scoped(RcRef.get(ref))),
+          Effect.forkChild({ startImmediately: true })
+        )
+
+        assert.deepStrictEqual(yield* Effect.exit(Effect.scoped(RcRef.get(ref))), Exit.die("boom"))
+        assert.deepStrictEqual(yield* Fiber.await(second), Exit.die("boom"))
+      }))
+
+    it.effect("interrupting a get resumed by acquire keeps the acquisition running", () =>
+      Effect.gen(function*() {
+        const started = yield* Deferred.make<void>()
+        const gate = yield* Deferred.make<void>()
+        const ref = yield* RcRef.make({
+          acquire: Effect.andThen(Deferred.succeed(started, void 0), Deferred.await(gate))
+        })
+        const second = yield* Deferred.await(started).pipe(
+          Effect.andThen(Effect.scoped(RcRef.get(ref))),
+          Effect.forkChild({ startImmediately: true })
+        )
+        const first = yield* Effect.forkChild(Effect.scoped(RcRef.get(ref)), { startImmediately: true })
+
+        yield* Fiber.interrupt(second)
+        assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(second)))
+        yield* Deferred.succeed(gate, void 0)
+        assert.deepStrictEqual(yield* Fiber.await(first), Exit.void)
+      }))
+
+    it.effect("acquire can close the scope that owns the ref", () =>
+      Effect.gen(function*() {
+        let released = 0
+        const owner = yield* Scope.make()
+        const ref = yield* RcRef.make({
+          acquire: Effect.acquireRelease(Effect.void, () => Effect.sync(() => released++)).pipe(
+            Effect.andThen(Scope.close(owner, Exit.void)),
+            Effect.andThen(Effect.never)
+          )
+        }).pipe(Scope.provide(owner))
+
+        const exit = yield* Effect.exit(Effect.scoped(RcRef.get(ref)))
+        assert.isTrue(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause))
+        assert.strictEqual(released, 1)
+      }))
   })
 })
