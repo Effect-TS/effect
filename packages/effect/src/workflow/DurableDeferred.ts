@@ -82,6 +82,13 @@ export interface AnyWithProps {
  * Creates a named durable deferred with optional success and error schemas for
  * persisted completion.
  *
+ * **Gotchas**
+ *
+ * `name` identifies the stored result within an execution. After a rename,
+ * in-flight executions wait for a new completion, and tokens issued earlier
+ * still complete the old name. Keep the name stable, and make sure changed
+ * schemas still decode stored results.
+ *
  * @stability unstable
  * @category constructors
  * @since 4.0.0

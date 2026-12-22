@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Cause, Effect, Schema } from "effect"
-import { Component, MessageLog, UiSchema, type View } from "effect/ui"
+import { Cause, Deferred, Effect, Schema } from "effect"
+import { Command, Component, MessageLog, UiSchema, type View } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Locator, Scene, Story, TestHost } from "effect/ui/testing"
 import { defect } from "./utils/scoped.ts"
@@ -87,6 +87,53 @@ const App = Component.define({
 })
 
 describe("shared state", () => {
+  it.effect("shares whether a command is running while the model stays unchanged", () =>
+    provideHost(Effect.gen(function*() {
+      const gate = yield* Deferred.make<void>()
+      const Pending = Command.make(
+        "Pending",
+        { args: { id: Schema.String }, group: ["id"] },
+        () => Effect.as(Deferred.await(gate), Component.noop)
+      )
+      const Start = UiSchema.TaggedEnum({ Start: {} })
+      const Provider = Component.define({
+        name: "RunningProvider",
+        model: Schema.Null,
+        message: Start,
+        shares: {
+          value: ({ isRunning }) => ({ any: isRunning(Pending), b: isRunning(Pending, { id: "b" }) }),
+          receives: ["Start"]
+        }
+      }).make({
+        init: () => null,
+        update: ($) => $.run(Pending.make({ id: "a" }))
+      })
+      const Reader = Component.define({
+        name: "RunningReader",
+        model: Schema.Null,
+        message: Start,
+        reads: { provider: Provider }
+      }).make({
+        init: () => null,
+        update: ($, message) => $.send(Provider, message),
+        view: (h) => h.el("button").on("click", Start.Start()).children(`${h.reads.provider.any}/${h.reads.provider.b}`)
+      })
+      const App = Component.define({ name: "RunningApp", model: Schema.Null, message: Schema.Never }).make({
+        init: () => null,
+        update: ($) => $.model,
+        view: (h) => Provider(h, { view: () => Reader(h, {}) })
+      })
+      const root = yield* TestHost.mount(App, {})
+      yield* TestHost.settle
+      assert.strictEqual(root.text(), "false/false")
+      click(root, "false/false")
+      yield* TestHost.settle
+      assert.strictEqual(root.text(), "true/false")
+      yield* Deferred.succeed(gate, undefined)
+      yield* TestHost.settle
+      assert.strictEqual(root.text(), "false/false")
+    })))
+
   it.effect("a reader reads its provider's value, and its send reaches the provider as a logged update", () =>
     provideHost(Effect.gen(function*() {
       const root = yield* TestHost.mount(App, {})

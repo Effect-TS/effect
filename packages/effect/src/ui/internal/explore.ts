@@ -175,7 +175,7 @@ export const explore = (
   at: (state: State) => Story,
   component: Component.Any,
   props: unknown,
-  options: ExploreOptions<any, ReadonlyArray<ExploredCommand>>
+  options: ExploreOptions<any, ReadonlyArray<ExploredCommand>, ReadonlyArray<Component.Shared.Provider>>
 ): Explored =>
   atSite(callSite(site, explore), () => {
     const depth = count("depth", options.depth, 0)
@@ -389,11 +389,13 @@ export const explore = (
       return moves
     }
 
-    const first = at(initial(checks.component, props))
+    const first = at(initial(
+      checks.component,
+      props,
+      engine.withShared(undefined, options.shared ?? [], "Story.explore")
+    ))
     const root = visit(undefined, first, {
-      lines: () => [
-        `Story.start(${component.definition.name}, ${show(component.props, props)})`
-      ],
+      lines: () => rules.startLines(component, show(component.props, props), options.shared),
       run: () => {}
     })
     const seen = MutableHashSet.make(keyOf(first.state))
