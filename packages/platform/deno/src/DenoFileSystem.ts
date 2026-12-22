@@ -13,6 +13,7 @@ import * as Layer from "effect/Layer"
 import * as Option from "effect/Option"
 import * as PlatformError from "effect/PlatformError"
 import * as Stream from "effect/Stream"
+import * as NFS from "node:fs/promises"
 import { handleError } from "./internal/error.ts"
 
 const tryPromise = <A>(
@@ -436,6 +437,17 @@ const stat: FileSystem.FileSystem["stat"] = (path) =>
     makeFileInfo
   )
 
+// Deno has no native `statfs`
+const statfs: FileSystem.FileSystem["statfs"] = (path) =>
+  Effect.map(
+    tryPromise("statfs", path, () => NFS.statfs(path, { bigint: true })),
+    (stats) => ({
+      // Block counts are in `frsize` units
+      total: ByteSize.bytes(stats.frsize * stats.blocks),
+      available: ByteSize.bytes(stats.frsize * stats.bavail)
+    })
+  )
+
 const symlink: FileSystem.FileSystem["symlink"] = (target, path) =>
   tryPromise("symlink", target, () => Deno.symlink(target, path))
 
@@ -543,6 +555,7 @@ const makeFileSystem = Effect.map(Effect.serviceOption(FileSystem.WatchBackend),
     remove,
     rename,
     stat,
+    statfs,
     symlink,
     truncate,
     utimes,

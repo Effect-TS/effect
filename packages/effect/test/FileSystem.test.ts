@@ -97,6 +97,13 @@ const pendingInline = (d00: Effect.Effect<never, PlatformError.PlatformError>) =
 }
 
 describe("FileSystem", () => {
+  it.effect("makeNoop fails statfs with NotFound", () =>
+    Effect.gen(function*() {
+      const error = yield* Effect.flip(FileSystem.makeNoop({}).statfs("missing"))
+      assert.strictEqual(error.reason._tag, "NotFound")
+      assert.strictEqual(error.reason.method, "statfs")
+    }))
+
   describe("derived glob", () => {
     it.effect("traverses directories whose readLink reports that they are not links", () =>
       Effect.gen(function*() {
