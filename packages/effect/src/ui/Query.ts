@@ -1851,7 +1851,8 @@ export interface Signal {
  * Becoming visible refetches stale watched entries unless the query sets
  * `refetchOnVisibility: false`. The cache waits until the host is also
  * online. Intervals pause while hidden and any due polls run on return.
- * A custom host can provide the signal with `makeSignal`.
+ * The cache reads the signal once, when it's built. A custom host can
+ * provide it with `makeSignal`.
  *
  * @stability experimental
  * @category references
@@ -1868,8 +1869,8 @@ export const Visibility: Context.Reference<Signal> = queryCore.Visibility
  * Coming online refetches stale watched entries unless the query sets
  * `refetchOnConnectivity: false`. The cache waits until the host is also
  * visible. Intervals pause while offline and any due polls run on return.
- * Being offline never blocks an explicit fetch. A custom host can provide
- * the signal with `makeSignal`.
+ * Being offline never blocks an explicit fetch. The cache reads the signal
+ * once, when it's built. A custom host can provide it with `makeSignal`.
  *
  * @stability experimental
  * @category references
@@ -5671,7 +5672,7 @@ const buildCache = (
   const evaluateStaleTime = (entry: Entry, result: Settled): number => {
     const { name, staleTime } = entry.def
     if (typeof staleTime === "number") return staleTime
-    // A failed prefetch has no Success to determine its handoff lifetime.
+    // Only a prefetch's handoff reads a Failure's lifetime, and the function has no Success to ask.
     if (result._tag === "Failure") return 0
     try {
       return nonNegative(name, "staleTime", staleTime(result, entry.args))
@@ -5693,6 +5694,7 @@ const buildCache = (
     entry.result = result
     entry.settledAt = settledAt
     entry.staleMs = evaluateStaleTime(entry, result)
+    entry.interval = undefined
   }
   const isStale = (entry: Entry): boolean =>
     settleOnce
@@ -5914,16 +5916,19 @@ const buildCache = (
     }
     return ms === Infinity ? undefined : ms
   }
-  const fireInterval = (entry: Entry): void => {
-    // Paused: the due time stays, and the edge pass picks it up.
-    if (paused() || entry.watchers.size === 0) return
+  /** A time trigger: an interval that fired, or a host edge. */
+  const refetch = (entry: Entry, trigger: "interval" | "visibility" | "connectivity"): void => {
     if (entry.fetch !== undefined) {
       // During a list's append it is owed. During a walk it is dropped, as during any fetch.
-      if (entry.fetch.append) entry.owed ??= "interval"
+      if (entry.fetch.append) entry.owed ??= trigger
       return
     }
     const build = survivingBuild(entry)
-    if (build !== undefined) ensureFetch(entry, "interval", build)
+    if (build !== undefined) ensureFetch(entry, trigger, build)
+  }
+  const fireInterval = (entry: Entry): void => {
+    // Paused: the due time stays, and the edge pass picks it up.
+    if (!paused() && entry.watchers.size > 0) refetch(entry, "interval")
   }
   const armInterval = (entry: Entry): void => {
     if (entry.intervalCancel !== undefined) entry.intervalCancel()
@@ -6140,7 +6145,6 @@ const buildCache = (
     entry.invalidated = false
     entry.restarts = 0
     entry.heldRestart = false
-    entry.interval = undefined
     entry.hydrated = false
     entry.handoff = false
     confirmHeld(entry)
@@ -7473,16 +7477,11 @@ const buildCache = (
     const edges = pendingEdges
     pendingEdges = 0
     for (const entry of allEntries()) {
-      if (entry.watchers.size === 0 || (entry.fetch !== undefined && !entry.fetch.append)) continue
+      if (entry.watchers.size === 0) continue
       if (((edges & entry.def.refetchEdges) !== 0 && isStale(entry)) || intervalElapsed(entry)) {
-        if (entry.fetch !== undefined) {
-          entry.owed ??= trigger
-          continue
-        }
-        const build = survivingBuild(entry)
-        if (build !== undefined) ensureFetch(entry, trigger, build)
+        refetch(entry, trigger)
       } else if (
-        entry.intervalDue !== undefined && entry.intervalCancel === undefined
+        entry.fetch === undefined && entry.intervalDue !== undefined && entry.intervalCancel === undefined
       ) {
         // Not due yet: it sleeps for the remainder.
         armInterval(entry)
