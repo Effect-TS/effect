@@ -21,7 +21,7 @@ import * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
 import * as Exit from "../Exit.ts"
 import * as Fiber from "../Fiber.ts"
-import { constant, constTrue, constUndefined, constVoid, identity } from "../Function.ts"
+import { constant, constTrue, constVoid, identity } from "../Function.ts"
 import * as Headers from "../http/Headers.ts"
 import * as HttpRouter from "../http/HttpRouter.ts"
 import * as HttpServerRequest from "../http/HttpServerRequest.ts"
@@ -1825,8 +1825,9 @@ export const toHttpEffectWebsocket: <Rpcs extends Rpc.Any>(
  * With `"drain"`, a request that never completes, such as a long-running
  * tool call, keeps stdout open and the process alive after stdin ends.
  *
- * Interrupting the server does not wait for a stalled stdout. Responses that
- * have not been written yet can be discarded.
+ * The session ends when the server using the protocol stops. Responses that
+ * have not been written yet are discarded, so stopping the server does not wait
+ * for a stalled stdout.
  *
  * Only the fiber that creates the protocol is interrupted. If that fiber has
  * already finished, as when the protocol is built inside `Layer.mergeAll`, the
@@ -1878,11 +1879,6 @@ export const forkStdioSession = <E, R>(session: Effect.Effect<void, E, R>) =>
     )
   )
 
-// Opens when the server handling the current request shuts down.
-const ServerStopped = Context.Reference<Latch.Latch | undefined>("effect/rpc/RpcServer/ServerStopped", {
-  defaultValue: constUndefined
-})
-
 /**
  * Creates the stdio `Protocol` together with the effect that writes its
  * responses. `stdout` must be run once. It succeeds when the session ends and
@@ -1898,21 +1894,15 @@ export const makeProtocolWithStdout = Effect.fnUntraced(function*(options?: {
   const serialization = yield* RpcSerialization.RpcSerialization
   const { encodeDefectUnsafe } = defectCodecs(serialization.codecFor)
   const queue = yield* Queue.bounded<Uint8Array | string, Cause.Done>(8)
-  const offer = (encoded: Uint8Array | string) =>
-    Effect.withFiber((fiber) => {
-      if (Queue.offerUnsafe(queue, encoded)) return Effect.void
-      // Server shutdown must not wait for room in the queue.
-      const stopped = fiber.getRef(ServerStopped)
-      const write = Queue.offer(queue, encoded)
-      return stopped ? Effect.raceFirst(write, stopped.await) : write
-    })
+  // A server waiting for its turn is not serving the session, so it must not end it.
+  const serving = Semaphore.makeUnsafe(1)
 
   const protocol = yield* Protocol.make(Effect.fnUntraced(function*(writeRequest) {
     const errors: Array<unknown> = []
     const parser = serialization.makeUnsafe({ onDecodeError: (error) => errors.push(error) })
     const write = (response: FromServerEncoded) => {
       const encoded = parser.encode(response)
-      return encoded === undefined ? Effect.void : offer(encoded)
+      return encoded === undefined ? Effect.void : Queue.offer(queue, encoded)
     }
 
     yield* stdio.stdin.pipe(
@@ -1966,28 +1956,13 @@ export const makeProtocolWithStdout = Effect.fnUntraced(function*(options?: {
   return {
     protocol: Protocol.of({
       ...protocol,
-      run: (f) =>
-        Effect.suspend(() => {
-          const stopped = Latch.makeUnsafe(false)
-          // Handler contexts are cached by request context, so reuse it.
-          let previous: Context.Context<never> | undefined
-          let current!: Context.Context<never>
-          const addStopped = (context: Context.Context<never>) => {
-            if (context !== previous) {
-              previous = context
-              current = Context.add(context, ServerStopped, stopped)
-            }
-            return current
-          }
-          return Effect.ensuring(
-            protocol.run((clientId, request) => Effect.updateContext(f(clientId, request), addStopped)),
-            stopped.open
-          )
-        })
+      // The session ends with its server. Shutting the queue down releases
+      // blocked writers, which would otherwise hold up server shutdown.
+      run: (f) => serving.withPermit(Effect.ensuring(protocol.run(f), Queue.shutdown(queue)))
     }),
     stdout: Stream.fromQueue(queue).pipe(
       Stream.run(stdio.stdout()),
-      // Release blocked writers, which would otherwise hold up server shutdown.
+      // The server can outlive stdout, so release its writers here as well.
       Effect.ensuring(Queue.shutdown(queue))
     )
   }
@@ -2008,9 +1983,6 @@ export const makeProtocolWithStdout = Effect.fnUntraced(function*(options?: {
  * Merging this layer with others, as with `Layer.mergeAll` or an array passed
  * to `Layer.provide`, builds it in a child fiber, and the application keeps
  * running after the session ends. Use {@link runStdio} when completion matters.
- *
- * Interrupting the server does not wait for a stalled stdout. Responses that
- * have not been written yet can be discarded.
  *
  * @see {@link runStdio} for an effect that completes when the session ends
  *

@@ -713,30 +713,38 @@ describe("RpcServer", () => {
       }])
     }))
 
+  const PingGroup = RpcGroup.make(Rpc.make("ping", { payload: Schema.Struct({}), success: Schema.String }))
+  const pingRequests = (count: number) =>
+    new TextEncoder().encode(
+      Array.from(
+        { length: count },
+        (_, i) => JSON.stringify({ _tag: "Request", id: i + 1, tag: "ping", payload: {}, headers: [] }) + "\n"
+      ).join("")
+    )
+  // Completes `allHandled` once `count` requests have been handled.
+  const countingPing = (count: number, allHandled: Deferred.Deferred<void>) => {
+    let handled = 0
+    return PingGroup.toLayerHandler("ping", () =>
+      Effect.suspend(() =>
+        ++handled === count
+          ? Deferred.succeed(allHandled, undefined).pipe(Effect.as("pong"))
+          : Effect.succeed("pong")
+      ))
+  }
+
   it.effect("should finish interrupting when STDIO stdout stalls with queued responses", () =>
     Effect.gen(function*() {
       const requestCount = 30
       const writeStarted = yield* Deferred.make<void>()
       const releaseStdout = yield* Deferred.make<void>()
       const allHandled = yield* Deferred.make<void>()
-      let handled = 0
-      const group = RpcGroup.make(Rpc.make("ping", { payload: Schema.Struct({}), success: Schema.String }))
-      const requests = Array.from(
-        { length: requestCount },
-        (_, i) => JSON.stringify({ _tag: "Request", id: i + 1, tag: "ping", payload: {}, headers: [] })
-      ).join("\n") + "\n"
       const server = yield* Layer.launch(
-        RpcServer.layer(group).pipe(
-          Layer.provide(group.toLayerHandler("ping", () =>
-            Effect.suspend(() =>
-              ++handled === requestCount
-                ? Deferred.succeed(allHandled, undefined).pipe(Effect.as("pong"))
-                : Effect.succeed("pong")
-            ))),
+        RpcServer.layer(PingGroup).pipe(
+          Layer.provide(countingPing(requestCount, allHandled)),
           Layer.provide(RpcServer.layerProtocolStdio()),
           Layer.provide(RpcSerialization.layerNdjson),
           Layer.provide(Stdio.layerTest({
-            stdin: Stream.make(new TextEncoder().encode(requests)).pipe(Stream.concat(Stream.never)),
+            stdin: Stream.make(pingRequests(requestCount)).pipe(Stream.concat(Stream.never)),
             stdout: () =>
               Sink.forEach(() =>
                 Deferred.succeed(writeStarted, undefined).pipe(
@@ -755,21 +763,47 @@ describe("RpcServer", () => {
       yield* Fiber.interrupt(server)
     }))
 
+  it.effect("should deliver every STDIO response when another waiting server is interrupted", () =>
+    Effect.gen(function*() {
+      const requestCount = 30
+      const allHandled = yield* Deferred.make<void>()
+      const releaseStdout = yield* Deferred.make<void>()
+      let written = 0
+      yield* Effect.gen(function*() {
+        yield* Effect.forkScoped(RpcServer.make(PingGroup))
+        yield* Deferred.await(allHandled)
+        const waiting = yield* Effect.forkScoped(RpcServer.make(PingGroup))
+        yield* TestClock.adjust("1 second")
+        yield* Fiber.interrupt(waiting)
+        // Let blocked writes settle before stdout makes room for them.
+        yield* TestClock.adjust("1 second")
+        yield* Deferred.succeed(releaseStdout, undefined)
+        yield* TestClock.adjust("1 second")
+        assert.strictEqual(written, requestCount)
+      }).pipe(Effect.provide(
+        Layer.mergeAll(countingPing(requestCount, allHandled), RpcServer.layerProtocolStdio()).pipe(
+          Layer.provide(RpcSerialization.layerNdjson),
+          Layer.provide(Stdio.layerTest({
+            stdin: Stream.make(pingRequests(requestCount)).pipe(Stream.concat(Stream.never)),
+            stdout: () =>
+              Sink.forEach(() => Deferred.await(releaseStdout).pipe(Effect.andThen(Effect.sync(() => written++))))
+          }))
+        )
+      ))
+    }))
+
   describe("runStdio", () => {
-    const group = RpcGroup.make(Rpc.make("ping", { payload: Schema.Struct({}), success: Schema.String }))
-    const request = new TextEncoder().encode(
-      JSON.stringify({ _tag: "Request", id: 1, tag: "ping", payload: {}, headers: [] }) + "\n"
-    )
+    const pingHandler = PingGroup.toLayerHandler("ping", () => Effect.succeed("pong"))
 
     it.effect("should succeed after writing the response when stdin ends and layers are merged", () =>
       Effect.gen(function*() {
         const output: Array<string | Uint8Array> = []
-        yield* RpcServer.runStdio(group).pipe(
+        yield* RpcServer.runStdio(PingGroup).pipe(
           Effect.provide(Layer.mergeAll(
-            group.toLayerHandler("ping", () => Effect.succeed("pong")),
+            pingHandler,
             RpcSerialization.layerNdjson,
             Stdio.layerTest({
-              stdin: Stream.make(request),
+              stdin: Stream.make(pingRequests(1)),
               stdout: () => Sink.forEach((chunk) => Effect.sync(() => output.push(chunk)))
             })
           ))
@@ -781,12 +815,12 @@ describe("RpcServer", () => {
     it.effect("should fail with the original error when writing to stdout fails", () =>
       Effect.gen(function*() {
         const stdoutError = PlatformError.systemError({ _tag: "Unknown", module: "Stdio", method: "stdout" })
-        const error = yield* RpcServer.runStdio(group).pipe(
+        const error = yield* RpcServer.runStdio(PingGroup).pipe(
           Effect.provide(Layer.mergeAll(
-            group.toLayerHandler("ping", () => Effect.succeed("pong")),
+            pingHandler,
             RpcSerialization.layerNdjson,
             Stdio.layerTest({
-              stdin: Stream.make(request).pipe(Stream.concat(Stream.never)),
+              stdin: Stream.make(pingRequests(1)).pipe(Stream.concat(Stream.never)),
               stdout: () => Sink.fail(stdoutError)
             })
           )),
@@ -795,49 +829,6 @@ describe("RpcServer", () => {
         assert.strictEqual(error, stdoutError)
       }))
   })
-
-  it.effect("should deliver every STDIO response when another waiting server is interrupted", () =>
-    Effect.gen(function*() {
-      const requestCount = 30
-      const allHandled = yield* Deferred.make<void>()
-      const releaseStdout = yield* Deferred.make<void>()
-      let handled = 0
-      let written = 0
-      const group = RpcGroup.make(Rpc.make("ping", { payload: Schema.Struct({}), success: Schema.String }))
-      const requests = Array.from(
-        { length: requestCount },
-        (_, i) => JSON.stringify({ _tag: "Request", id: i + 1, tag: "ping", payload: {}, headers: [] })
-      ).join("\n") + "\n"
-      yield* Effect.gen(function*() {
-        yield* Effect.forkScoped(RpcServer.make(group))
-        yield* Deferred.await(allHandled)
-        const waiting = yield* Effect.forkScoped(RpcServer.make(group))
-        yield* TestClock.adjust("1 second")
-        yield* Fiber.interrupt(waiting)
-        // Let blocked writes settle before stdout makes room for them.
-        yield* TestClock.adjust("1 second")
-        yield* Deferred.succeed(releaseStdout, undefined)
-        yield* TestClock.adjust("1 second")
-        assert.strictEqual(written, requestCount)
-      }).pipe(Effect.provide(
-        Layer.mergeAll(
-          group.toLayerHandler("ping", () =>
-            Effect.suspend(() =>
-              ++handled === requestCount
-                ? Deferred.succeed(allHandled, undefined).pipe(Effect.as("pong"))
-                : Effect.succeed("pong")
-            )),
-          RpcServer.layerProtocolStdio()
-        ).pipe(
-          Layer.provide(RpcSerialization.layerNdjson),
-          Layer.provide(Stdio.layerTest({
-            stdin: Stream.make(new TextEncoder().encode(requests)).pipe(Stream.concat(Stream.never)),
-            stdout: () =>
-              Sink.forEach(() => Deferred.await(releaseStdout).pipe(Effect.andThen(Effect.sync(() => written++))))
-          }))
-        )
-      ))
-    }))
 
   it.effect("should accept cancellation of an active request and reject new requests when client input has ended", () =>
     Effect.gen(function*() {
