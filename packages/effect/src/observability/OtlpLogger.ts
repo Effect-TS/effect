@@ -106,7 +106,13 @@ export const make: (
     shutdownTimeout: options.shutdownTimeout ?? Duration.seconds(3)
   })
 
-  return Logger.map(format(options), exporter.push)
+  const opts = {
+    excludeLogSpans: options.excludeLogSpans ?? false,
+    clock: yield* Clock
+  }
+  return Logger.make((options) => {
+    exporter.push(makeLogRecord(options, opts))
+  })
 })
 
 /**
@@ -150,7 +156,12 @@ export const format = (options?: {
   readonly excludeLogSpans?: boolean | undefined
 }): Logger.Logger<unknown, LogRecord> => {
   const excludeLogSpans = options?.excludeLogSpans ?? false
-  return Logger.make((options) => makeLogRecord(options, excludeLogSpans))
+  return Logger.make((options) =>
+    makeLogRecord(options, {
+      excludeLogSpans,
+      clock: options.fiber.getRef(Clock)
+    })
+  )
 }
 
 /**
@@ -292,14 +303,17 @@ export interface LogsData {
 
 const nanosPerMilli = BigInt(1_000_000)
 
-const makeLogRecord = (options: Logger.Options<unknown>, excludeLogSpans: boolean): LogRecord => {
-  const observedTime = options.fiber.getRef(Clock).currentTimeNanosUnsafe().toString()
+const makeLogRecord = (options: Logger.Options<unknown>, opts: {
+  readonly excludeLogSpans: boolean
+  readonly clock: Clock
+}): LogRecord => {
+  const observedTime = opts.clock.currentTimeNanosUnsafe().toString()
   const eventMillis = options.date.getTime()
   const eventTime = (BigInt(eventMillis) * nanosPerMilli).toString()
 
   const attributes: Record<string, unknown> = { ...options.fiber.getRef(CurrentLogAnnotations) }
   attributes["effect.fiberId"] = options.fiber.id
-  if (!excludeLogSpans) {
+  if (!opts.excludeLogSpans) {
     // Outermost spans win duplicate labels.
     for (const [label, startTime] of options.fiber.getRef(CurrentLogSpans)) {
       attributes[`effect.log_span.${label}`] = eventMillis - startTime
