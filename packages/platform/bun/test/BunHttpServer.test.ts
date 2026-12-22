@@ -534,6 +534,27 @@ describe("BunHttpServer", () => {
       yield* Effect.promise(() => aborted)
     }).pipe(Effect.provide(BunHttpServer.layerTest)), 5000)
 
+  it.live("sends the first response when middleware re-runs the handler", () =>
+    Effect.gen(function*() {
+      const attempts = new Map<string, number>()
+      yield* HttpServer.serveEffect(
+        Effect.gen(function*() {
+          const { url } = yield* HttpServerRequest.HttpServerRequest
+          if (url === "/async") yield* Effect.sleep(1)
+          const attempt = (attempts.get(url) ?? 0) + 1
+          attempts.set(url, attempt)
+          return attempt === 1 ? yield* Effect.die("boom") : HttpServerResponse.text("ok")
+        }),
+        (app) => Effect.catchCause(app, () => app)
+      )
+      const server = yield* HttpServer.HttpServer
+      const url = NetAddress.formatUrlUnsafe(server.address)
+
+      assert.strictEqual((yield* fetchResponse(`${url}/sync`)).status, 500)
+      assert.strictEqual((yield* fetchResponse(`${url}/async`)).status, 500)
+      assert.strictEqual(attempts.get("/sync"), 2)
+    }).pipe(Effect.provide(BunHttpServer.layerTest)))
+
   it.effect("answers CONNECT with 501 without running the app", () =>
     Effect.gen(function*() {
       let calls = 0

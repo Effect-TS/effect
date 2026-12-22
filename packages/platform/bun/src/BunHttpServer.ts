@@ -290,7 +290,8 @@ export const make = Effect.fnUntraced(
           }
           let response: Response | undefined
           let resolve = (value: Response) => {
-            response = value
+            // Only the first response counts, as with a Promise.
+            response ??= value
           }
           const context = Context.add(
             services,
