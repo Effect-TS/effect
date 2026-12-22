@@ -11,7 +11,6 @@
  * @since 4.0.0
  */
 import * as Context from "effect/Context"
-import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
 import { constVoid, flow } from "effect/Function"
@@ -35,7 +34,7 @@ import type * as Socket from "effect/socket/Socket"
 import * as Stream from "effect/Stream"
 import type * as Http from "node:http"
 import type * as Https from "node:https"
-import { type Duplex, Readable } from "node:stream"
+import { addAbortSignal, type Duplex, finished, Readable } from "node:stream"
 import * as Consumers from "node:stream/consumers"
 import { http, https } from "./internal/http.ts"
 import { NodeHttpIncomingMessage } from "./NodeHttpIncomingMessage.ts"
@@ -267,10 +266,10 @@ const dispatchUpgrade = (
     let body: UpgradeResponseBody | undefined
     let reason: globalThis.Error | undefined
     const trailers: Undici.Dispatcher.ResponseData["headers"] = {}
+    // Only reached before the response starts, as its body then handles the abort.
     const abort = (error: globalThis.Error) => {
       reason ??= error
-      if (body !== undefined) body.destroy(error)
-      else controller?.abort(error)
+      controller?.abort(error)
     }
     const onAbort = () => abort(signal.reason)
     const fail = (cause: unknown) =>
@@ -524,19 +523,16 @@ class UndiciResponse extends Inspectable.Class implements HttpClientResponse, Pi
     return upgradeSocket(this, this.source.upgraded)
   }
 
-  private trailersDeferred?: Deferred.Deferred<Option.Option<Headers.Headers>, unknown>
+  private trailersEffect?: Effect.Effect<Option.Option<Headers.Headers>, Error.HttpClientError>
   get trailers(): Effect.Effect<Option.Option<Headers.Headers>, Error.HttpClientError> {
-    return Effect.mapError(
-      Effect.suspend(() => Deferred.await(this.trailersDeferred ??= observeTrailers(this.source.body, this.source))),
-      (cause) =>
-        new Error.HttpClientError({
-          reason: new Error.DecodeError({
-            request: this.request,
-            response: this,
-            cause
-          })
+    return this.trailersEffect ??= awaitTrailers(this.source.body, this.source, (cause) =>
+      new Error.HttpClientError({
+        reason: new Error.DecodeError({
+          request: this.request,
+          response: this,
+          cause
         })
-    )
+      })).pipe(Effect.cached, Effect.runSync)
   }
 
   toJSON(): unknown {
@@ -646,50 +642,34 @@ const upgradeSocket = (
 // -----------------------------------------------------------------------------
 
 // Aborting a request does not stop a body that has already arrived in full, so
-// without this a read could still finish after the abort.
-const destroyOnAbort = <A extends Readable>(body: A, signal: AbortSignal): A => {
-  body.on("error", noopErrorHandler)
-  const onAbort = () => {
-    // The client aborts every streamed request, so an abort after the end is not a failure.
-    if (!body.readableEnded) body.destroy(signal.reason)
-  }
-  if (signal.aborted) {
-    onAbort()
-  } else {
-    signal.addEventListener("abort", onAbort, { once: true })
-    body.once("close", () => signal.removeEventListener("abort", onAbort))
-  }
-  return body
-}
+// without this a read could still finish after the abort. The signal is ignored
+// once the body has ended, as the client aborts every streamed request.
+const destroyOnAbort = <A extends Readable>(body: A, signal: AbortSignal): A =>
+  addAbortSignal(signal, body.on("error", noopErrorHandler))
 
-// Fails with the raw cause, as listeners that build the response's error would
-// keep an abandoned response from being garbage collected and aborted.
-const observeTrailers = (
+// Only listens to the body while trailers are being awaited, so an abandoned
+// response can still be garbage collected and aborted.
+const awaitTrailers = <E>(
   body: Readable,
   source: {
     readonly trailers: Undici.Dispatcher.ResponseData["headers"]
     readonly aborted?: boolean | undefined
-  }
-): Deferred.Deferred<Option.Option<Headers.Headers>, unknown> => {
-  const deferred = Deferred.makeUnsafe<Option.Option<Headers.Headers>, unknown>()
-  const settle = () =>
-    Deferred.doneUnsafe(
-      deferred,
-      // `node:http` can emit `end` after a body was destroyed, but marks it as aborted.
-      body.readableEnded && source.aborted !== true
-        ? Effect.succeedSome(Headers.fromInput(source.trailers))
-        : Effect.fail(body.errored ?? new globalThis.Error("The response body closed before its end"))
-    )
-  if (body.readableEnded || body.closed) {
-    settle()
-  } else {
-    // The first event wins, so cleanup after the end does not lose the trailers.
-    body.once("end", settle)
-    body.once("error", settle)
-    body.once("close", settle)
-  }
-  return deferred
-}
+  },
+  onError: (cause: unknown) => E
+): Effect.Effect<Option.Option<Headers.Headers>, E> =>
+  Effect.callback((resume) => {
+    const cleanup = finished(body, { readable: true, writable: false }, (cause) => {
+      cleanup()
+      resume(
+        // A destroyed body still emits an `end` that was already queued. The Undici
+        // bodies fail instead, and `node:http` marks the response as aborted.
+        cause == null && source.aborted !== true
+          ? Effect.succeedSome(Headers.fromInput(source.trailers))
+          : Effect.fail(onError(cause ?? new globalThis.Error("The response body closed before its end")))
+      )
+    })
+    return Effect.sync(cleanup)
+  })
 
 // -----------------------------------------------------------------------------
 // node:http
@@ -1035,11 +1015,11 @@ class NodeHttpResponse extends NodeHttpIncomingMessage<Error.HttpClientError> im
     return upgradeSocket(this, this.upgraded)
   }
 
-  private trailersDeferred?: Deferred.Deferred<Option.Option<Headers.Headers>, unknown>
+  private trailersEffect?: Effect.Effect<Option.Option<Headers.Headers>, Error.HttpClientError>
   get trailers(): Effect.Effect<Option.Option<Headers.Headers>, Error.HttpClientError> {
-    return Effect.mapError(
-      Effect.suspend(() => Deferred.await(this.trailersDeferred ??= observeTrailers(this.source, this.source))),
-      this.onError
+    return this.trailersEffect ??= awaitTrailers(this.source, this.source, this.onError).pipe(
+      Effect.cached,
+      Effect.runSync
     )
   }
 

@@ -2563,6 +2563,7 @@ class InterruptibleResponse implements HttpClientResponse.HttpClientResponse, Pi
     return this.applyInterrupt(this.original.upgrade)
   }
 
+  // Does not read the body, so interrupting it must not abort the request.
   get trailers() {
     return this.original.trailers
   }
