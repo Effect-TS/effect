@@ -39,7 +39,7 @@ export function parse(input: string) {
   // v8 has a better optimization for initializing functions compared to Object
   const result = new Empty()
 
-  if (typeof input !== "string" || input.length === 0) {
+  if (typeof input !== "string") {
     return result
   }
 

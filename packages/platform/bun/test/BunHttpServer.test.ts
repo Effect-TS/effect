@@ -485,6 +485,55 @@ describe("BunHttpServer", () => {
       assert.strictEqual(response.status, 413)
     }).pipe(Effect.provide(BunHttpServer.layerTest)))
 
+  it.live("listens for client aborts only while a request is suspended", () =>
+    Effect.gen(function*() {
+      const listeners = new Set<unknown>()
+      let registered = 0
+      const suspended = yield* Deferred.make<void>()
+      const interrupted = yield* Deferred.make<void>()
+      yield* HttpServer.serveEffect(Effect.gen(function*() {
+        const request = yield* HttpServerRequest.HttpServerRequest
+        const signal = (request.source as Request).signal
+        const add = signal.addEventListener.bind(signal)
+        const remove = signal.removeEventListener.bind(signal)
+        signal.addEventListener = (type: string, listener: any, options?: any) => {
+          registered++
+          listeners.add(listener)
+          add(type, listener, options)
+        }
+        signal.removeEventListener = (type: string, listener: any, options?: any) => {
+          listeners.delete(listener)
+          remove(type, listener, options)
+        }
+        if (request.url === "/suspended") {
+          yield* Effect.sleep(1)
+        } else if (request.url === "/aborted") {
+          yield* Deferred.succeed(suspended, undefined)
+          return yield* Effect.never.pipe(
+            Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined)),
+            Effect.interruptible
+          )
+        }
+        return HttpServerResponse.text("ok")
+      }))
+      const server = yield* HttpServer.HttpServer
+      const url = NetAddress.formatUrlUnsafe(server.address)
+
+      assert.strictEqual(yield* fetchText(`${url}/sync`), "ok")
+      assert.strictEqual(registered, 0)
+
+      assert.strictEqual(yield* fetchText(`${url}/suspended`), "ok")
+      assert.strictEqual(registered, 1)
+      assert.strictEqual(listeners.size, 0)
+
+      const controller = new AbortController()
+      const aborted = fetch(`${url}/aborted`, { signal: controller.signal }).catch(() => undefined)
+      yield* Deferred.await(suspended)
+      controller.abort()
+      yield* Deferred.await(interrupted).pipe(Effect.timeout("2 seconds"))
+      yield* Effect.promise(() => aborted)
+    }).pipe(Effect.provide(BunHttpServer.layerTest)), 5000)
+
   it.effect("answers CONNECT with 501 without running the app", () =>
     Effect.gen(function*() {
       let calls = 0
@@ -928,43 +977,4 @@ describe("BunHttpServer", () => {
       assert.strictEqual(response.status, 501)
       assert.include(yield* Effect.promise(() => response.text()), "Bun.serve only supports WebSocket upgrades")
     }))
-
-  it.effect(
-    "serves synchronous responses over keep-alive and interrupts async handlers on abort",
-    () =>
-      Effect.gen(function*() {
-        const interrupted = yield* Deferred.make<void>()
-        const started = yield* Deferred.make<void>()
-        const server = yield* BunHttpServer.make({ hostname: "127.0.0.1", port: 0 })
-        yield* server.serve(Effect.gen(function*() {
-          const request = yield* HttpServerRequest.HttpServerRequest
-          if (request.url === "/sync") {
-            return HttpServerResponse.text("ok-sync")
-          }
-          return yield* Effect.interruptible(
-            Deferred.succeed(started, undefined).pipe(
-              Effect.andThen(Effect.never),
-              Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined))
-            )
-          )
-        }))
-        const port = (server.address as NetAddress.InetAddress).port
-
-        // Multiple sequential sync requests over keep-alive
-        for (let i = 0; i < 5; i++) {
-          const res = yield* Effect.promise(() => fetch(`http://127.0.0.1:${port}/sync`))
-          assert.strictEqual(res.status, 200)
-          assert.strictEqual(yield* Effect.promise(() => res.text()), "ok-sync")
-        }
-
-        // Async request interrupted on client abort
-        const controller = new AbortController()
-        const pending = fetch(`http://127.0.0.1:${port}/async`, { signal: controller.signal }).catch(() => undefined)
-        yield* Deferred.await(started)
-        controller.abort()
-        yield* Deferred.await(interrupted)
-        yield* Effect.promise(() => pending)
-      }).pipe(Effect.timeout("5 seconds")),
-    10000
-  )
 })

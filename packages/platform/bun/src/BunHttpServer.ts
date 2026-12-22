@@ -286,43 +286,42 @@ export const make = Effect.fnUntraced(
 
         function handler(request: Request, server: BunServer<WebSocketContext>): Response | Promise<Response> {
           if (request.method === "CONNECT") {
-            return new Response(null, { status: 501 })
+            return Promise.resolve(new Response(null, { status: 501 }))
           }
-          let syncResponse: Response | undefined
-          let asyncResolve: ((response: Response) => void) | undefined
-          const resolve = (response: Response) => {
-            if (asyncResolve !== undefined) {
-              const fn = asyncResolve
-              asyncResolve = undefined
-              fn(response)
-            } else {
-              syncResponse = response
-            }
+          let response: Response | undefined
+          let resolve = (value: Response) => {
+            response = value
           }
           const context = Context.add(
             services,
             ServerRequest.HttpServerRequest,
-            new BunServerRequest(request, resolve, removeHost(request.url), server, compressionThreshold)
+            new BunServerRequest(
+              request,
+              // `modify` copies this callback, so it must look up the current `resolve`.
+              (value) => resolve(value),
+              removeHost(request.url),
+              server,
+              compressionThreshold
+            )
           )
           const fiber = Effect.runForkWith(context)(ownedHttpEffect)
-          if (syncResponse !== undefined) {
-            return syncResponse
-          }
-          return new Promise<Response>((resolvePromise) => {
+          // Middleware can still be running after the response is ready, so this follows the fiber.
+          if (fiber.pollUnsafe() === undefined) {
+            const signal = request.signal
             const onAbort = () => {
               // Bun aborts the signal when an upgraded WebSocket closes, which is not a client abort.
               if (upgradedSources.has(request)) return
               fiber.interruptUnsafe(parent.id, Error.ClientAbort.annotation)
             }
-            asyncResolve = (response) => {
-              request.signal.removeEventListener("abort", onAbort)
-              resolvePromise(response)
-            }
-            if (request.signal.aborted) {
+            if (signal.aborted) {
               onAbort()
             } else {
-              request.signal.addEventListener("abort", onAbort, { once: true })
+              signal.addEventListener("abort", onAbort, { once: true })
+              fiber.addObserver(() => signal.removeEventListener("abort", onAbort))
             }
+          }
+          return response ?? new Promise<Response>((resume) => {
+            resolve = resume
           })
         }
 
