@@ -3,7 +3,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { DateTime, Effect, Schema } from "effect"
 import { type Component, UiSchema, type View } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
-import { Calendar, Field } from "effect/ui/kit"
+import { Calendar, CalendarProps, Field } from "effect/ui/kit"
 import { byId, click, container, tick } from "./utils/document.ts"
 
 const utc = (iso: string) => DateTime.makeUnsafe(iso + "T00:00:00Z")
@@ -90,20 +90,24 @@ const Page = Html.component({
 
 const FieldMessage = UiSchema.TaggedEnum({
   Applied: {},
+  Switched: {},
   RequestedMonth: { month: Schema.DateTimeUtc }
 })
 
 // The parent holds a requested month until `apply` is clicked.
 const FieldPage = Html.component({
   name: "FieldPage",
+  props: Schema.Struct({ month: Schema.DateTimeUtc }),
   model: Schema.Struct({
+    calendar: CalendarProps.fields.calendar,
     month: Schema.DateTimeUtc,
     requested: Schema.DateTimeUtc
   }),
   message: FieldMessage
 }).make({
-  init: () => ({ month: utc("2026-12-01"), requested: utc("2026-12-01") }),
+  init: ({ props }) => ({ month: props.month, requested: props.month }),
   update: {
+    Switched: ($) => $.evolve({ calendar: "persian" }),
     Applied: ($) => $.evolve({ month: $.model.requested }),
     RequestedMonth: ($, { month }) => $.evolve({ requested: month })
   },
@@ -113,12 +117,17 @@ const FieldPage = Html.component({
         "click",
         FieldMessage.Applied()
       ),
+      h.button.attrs({ id: "switch", type: "button" }).on(
+        "click",
+        FieldMessage.Switched()
+      ),
       Field(h, {
         view: (field) =>
           Calendar(h, {
             props: {
               value: null,
               month: model.month,
+              calendar: model.calendar,
               today: utc("2026-12-15"),
               locale: "en-US"
             },
@@ -268,7 +277,7 @@ describe("Calendar in a document", { concurrent: false }, () => {
   it.effect("a month change keeps focus inside the calendar, unless the user left", () =>
     Effect.gen(function*() {
       yield* blurOnRemoval
-      yield* BrowserHost.mountEffect(FieldPage, {}, yield* container)
+      yield* BrowserHost.mountEffect(FieldPage, { month: utc("2026-12-01") }, yield* container)
       yield* tick
       byId("2026-12-15").focus()
       yield* tick
@@ -289,6 +298,22 @@ describe("Calendar in a document", { concurrent: false }, () => {
       yield* tick
       assert.isNotNull(document.getElementById("2027-02-15"))
       assert.strictEqual(document.activeElement?.id, "apply")
+    }).pipe(Effect.scoped))
+
+  it.effect("switching the calendar system keeps focus inside the calendar", () =>
+    Effect.gen(function*() {
+      yield* blurOnRemoval
+      // January 31 is alone in the last week of its Gregorian grid.
+      yield* BrowserHost.mountEffect(FieldPage, { month: utc("2027-01-31") }, yield* container)
+      yield* tick
+      byId("2027-01-31").focus()
+      yield* tick
+      click(byId("switch"))
+      yield* tick
+      yield* focusLands("2027-01-31")
+      // Bahman 1405 spans January 21 to February 19
+      assert.isNotNull(document.getElementById("2027-02-19"))
+      assert.isFalse(byId("group").hasAttribute("data-touched"))
     }).pipe(Effect.scoped))
 
   it.effect("rapid keys move from the day just reached, Enter picks it, and a non-focusing click keeps keyboard focus", () =>

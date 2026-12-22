@@ -380,14 +380,22 @@ const CalendarRootRef = Renderer.ref("CalendarRoot")
 
 const monthOf = (props: CalendarProps) => startOfMonth(props.month, props.calendar)
 
+const shownOf = (props: CalendarProps) => ({
+  shownMonth: monthOf(props),
+  shownMonths: monthCount(props.months),
+  shownCalendar: props.calendar
+})
+
 const contextOf = (
   props: CalendarProps,
-  monthStart = monthOf(props),
-  months = monthCount(props.months)
+  { shownCalendar, shownMonth, shownMonths }: Pick<
+    CalendarUpdate["model"],
+    "shownMonth" | "shownMonths" | "shownCalendar"
+  > = shownOf(props)
 ) => ({
-  ...windowOf(monthStart, months, props.calendar),
-  months,
-  calendar: props.calendar,
+  ...windowOf(shownMonth, shownMonths, shownCalendar),
+  months: shownMonths,
+  calendar: shownCalendar,
   weekStartsOn: props.firstDayOfWeek ?? firstDayOfWeek(props.locale),
   preferred: normalizeOptional(props.value),
   today: toDay(props.today),
@@ -494,8 +502,7 @@ export const Calendar = Html.component({
   init: ({ props }) => ({
     focusedDay: null,
     focused: false,
-    shownMonth: monthOf(props),
-    shownMonths: monthCount(props.months),
+    ...shownOf(props),
     pendingFocus: null,
     pickedDay: null,
     rtl: false
@@ -557,9 +564,8 @@ export const Calendar = Html.component({
       if (!shouldFocus || date === null) {
         return $.evolve({
           ...phase,
-          shownMonth: context.monthStart,
-          pickedDay: null,
-          shownMonths: context.months
+          ...shownOf($.props),
+          pickedDay: null
         })
       }
       // Focus the stable root before replacing the day to avoid focus
@@ -576,8 +582,7 @@ export const Calendar = Html.component({
         focusedDay: date,
         pendingFocus: null,
         pickedDay: null,
-        shownMonth: monthOf($.props),
-        shownMonths: monthCount($.props.months)
+        ...shownOf($.props)
       }).run(focusDay(date)),
     FoundDirection: ($, { rtl }) => $.evolve({ rtl })
   },
@@ -601,14 +606,12 @@ export const Calendar = Html.component({
     const readOnly = props.readOnly === true
     const rtl = rightToLeft(p.reads.direction, model.rtl)
     // Keep the focused day mounted until focus moves to the root.
-    const context = model.focused
-      ? contextOf(props, model.shownMonth, model.shownMonths)
-      : contextOf(props)
+    const context = contextOf(props, model.focused ? model : undefined)
     const { max, min, monthStart, preferred: value, today, weekStartsOn } = context
     const weekdays = weekdayNames(props.locale, weekStartsOn)
     const phase = syncMonthPhase(model, context)
     const tabStop = tabStopOf(phase.focusedDay, model.pickedDay, phase.focused, context)
-    const fullDate = fullDateFormatter(props.locale, props.calendar)
+    const fullDate = fullDateFormatter(props.locale, context.calendar)
     const isSelected = (date: DateTime.Utc) => value !== null && sameDay(date, value)
     const state = {
       "data-disabled": flag(disabled),
@@ -719,13 +722,13 @@ export const Calendar = Html.component({
     )
 
     const monthParts = (index: number) => {
-      const month = addMonths(monthStart, index, props.calendar)
-      const grid = windowOf(month, 1, props.calendar)
+      const month = addMonths(monthStart, index, context.calendar)
+      const grid = windowOf(month, 1, context.calendar)
       // Keyed by slot, so `aria-live` stays on the same element.
       const headingId = p.id("heading", index)
       return {
         month,
-        title: formatMonthTitle(month, props.locale, props.calendar),
+        title: formatMonthTitle(month, props.locale, context.calendar),
         weeks: weeksOfMonth(grid, weekStartsOn),
         heading: p.part((b) =>
           b.attrs({

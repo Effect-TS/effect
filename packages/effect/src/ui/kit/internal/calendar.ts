@@ -61,6 +61,7 @@ export const CalendarGridModel = Schema.Struct({
   focused: Schema.Boolean,
   shownMonth: Schema.DateTimeUtc,
   shownMonths: Schema.Number,
+  shownCalendar: Schema.optional(CalendarSystem),
   pendingFocus: Schema.NullOr(Schema.DateTimeUtc),
   pickedDay: Schema.NullOr(Schema.DateTimeUtc),
   // The root's CSS `direction` is right-to-left.
