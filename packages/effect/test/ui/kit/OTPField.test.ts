@@ -689,4 +689,52 @@ describe("OTPField", () => {
       )
       assert.notInclude(withoutInputValues, secret)
     }))
+
+  it.effect("server-rendered OTPField with an external label names slots 2..N by position while leaving slot 1 for the label", () =>
+    Effect.gen(function*() {
+      const Page = Html.component({
+        name: "ExternalLabelPage",
+        model: Schema.Struct({}),
+        message: Schema.Never
+      }).make({
+        init: () => ({}),
+        update: ($) => $.model,
+        view: (h) =>
+          h.div(
+            h.label.attr("for", "otp-demo").children("Verification code"),
+            OTPField(h, {
+              key: "otp",
+              props: { value: Redacted.make("12"), length: 4, id: "otp-demo" },
+              view: (otpField) =>
+                otpField.root(h.div).children(
+                  Array.from(
+                    { length: otpField.length },
+                    (_, index) => otpField.input({ element: h.input, index })
+                  )
+                )
+            })
+          )
+      })
+      const { html } = yield* HtmlServer.renderToHtml(Page, {})
+      const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+      const slotTag = (id: string) => {
+        const match = html.match(new RegExp(`<input\\b[^>]*\\bid="${escapeRegExp(id)}"[^>]*>`))
+        assert.isNotNull(match, `expected input with id="${id}"`)
+        return match![0]
+      }
+
+      assert.notInclude(slotTag("otp-demo"), "aria-labelledby=")
+
+      for (const index of [1, 2, 3]) {
+        const tag = slotTag(`otp-demo-${index + 1}`)
+        const labelledBy = tag.match(/\baria-labelledby="([^"]+)"/)?.[1]
+        assert.isDefined(labelledBy, `expected slot ${index + 1} to have aria-labelledby`)
+        const span = html.match(
+          new RegExp(`<span\\b[^>]*\\bid="${escapeRegExp(labelledBy!)}"[^>]*>([^<]*)</span>`)
+        )
+        assert.isNotNull(span, `expected hidden position span for slot ${index + 1}`)
+        assert.include(span![0], " hidden")
+        assert.strictEqual(span![1], `${index + 1} of 4`)
+      }
+    }))
 })
