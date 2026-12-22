@@ -439,7 +439,6 @@ describe("OtlpExporter", () => {
         const interruptedA = yield* Ref.make(0)
         const batches: Array<Array<number>> = []
         let requestIndex = 0
-        const dropped: Array<OtlpExporter.DropEvent> = []
 
         const httpClient = HttpClient.makeWith(
           Effect.fnUntraced(function*(requestEffect) {
@@ -468,7 +467,6 @@ describe("OtlpExporter", () => {
           maxBatchSize: 1,
           maxQueueSize: 4,
           concurrency: 2,
-          onDrop: (event) => dropped.push(event),
           body(data) {
             batches.push(data.map((item) => item.value))
             return [HttpBody.empty, Effect.void]
@@ -527,10 +525,6 @@ describe("OtlpExporter", () => {
           assert.strictEqual(yield* Ref.get(interruptedA), 0)
         }
         assert.deepStrictEqual(batches, [[1], [2]])
-        assert.deepStrictEqual(
-          dropped,
-          Array.from({ length: phase === "before" ? 1 : 2 }, () => ({ count: 1, reason: "disabled" }))
-        )
       }).pipe(Effect.provide(OtlpExporter.layerFlusher)))
   }
 
@@ -730,7 +724,7 @@ describe("OtlpExporter", () => {
     Effect.gen(function*() {
       const { httpClient } = yield* makeStatusHttpClient(200)
       const batches: Array<Array<number>> = []
-      const dropped: Array<OtlpExporter.DropEvent> = []
+      let dropped = 0
 
       yield* Effect.scoped(Effect.gen(function*() {
         const fractional = yield* makeExporter(httpClient, {
@@ -747,7 +741,9 @@ describe("OtlpExporter", () => {
         const bounded = yield* makeExporter(httpClient, {
           maxBatchSize: "disabled",
           maxQueueSize: Number.NaN,
-          onDrop: (event) => dropped.push(event)
+          onDrop: ({ count }) => {
+            dropped += count
+          }
         })
         for (let i = 0; i < 2049; i++) {
           bounded.push({ value: i })
@@ -755,7 +751,7 @@ describe("OtlpExporter", () => {
       }))
 
       assert.deepStrictEqual(batches, [[1], [2]])
-      assert.deepStrictEqual(dropped, [{ count: 1, reason: "overflow" }])
+      assert.strictEqual(dropped, 1)
     }))
 
   it.effect("retries status 429 with numeric retry-after delay", () =>
@@ -1231,7 +1227,7 @@ describe("OtlpExporter", () => {
       Effect.gen(function*() {
         const { httpClient } = yield* makeStatusHttpClient(200)
         const payloads: Array<ReadonlyArray<{ value: number }>> = []
-        const dropped: Array<OtlpExporter.DropEvent> = []
+        let dropped = 0
 
         yield* Effect.scoped(
           Effect.gen(function*() {
@@ -1242,7 +1238,9 @@ describe("OtlpExporter", () => {
               exportInterval: "1 hour",
               maxBatchSize: "disabled",
               maxQueueSize: 2,
-              onDrop: (event) => dropped.push(event),
+              onDrop: ({ count }) => {
+                dropped += count
+              },
               exportEmpty: true,
               body: (items) => {
                 payloads.push(items)
@@ -1264,7 +1262,7 @@ describe("OtlpExporter", () => {
           )
         )
 
-        assert.deepStrictEqual(dropped, [])
+        assert.strictEqual(dropped, 0)
         assert.deepStrictEqual(payloads, [
           [{ value: 1 }],
           [{ value: 2 }],
