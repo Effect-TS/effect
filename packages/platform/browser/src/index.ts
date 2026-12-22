@@ -43,6 +43,12 @@ export * as BrowserSocket from "./BrowserSocket.ts"
 
 /**
  * @stability unstable
+ * @since 4.2.2
+ */
+export * as BrowserStorageManager from "./BrowserStorageManager.ts"
+
+/**
+ * @stability unstable
  * @since 4.0.0
  */
 export * as BrowserStream from "./BrowserStream.ts"
@@ -106,9 +112,3 @@ export * as IndexedDbVersion from "./IndexedDbVersion.ts"
  * @since 4.0.0
  */
 export * as Permissions from "./Permissions.ts"
-
-/**
- * @stability unstable
- * @since 4.2.2
- */
-export * as StorageManager from "./StorageManager.ts"

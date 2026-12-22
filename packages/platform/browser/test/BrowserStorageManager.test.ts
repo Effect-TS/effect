@@ -1,8 +1,9 @@
-import * as StorageManager from "@effect/platform-browser/StorageManager"
+import * as BrowserStorageManager from "@effect/platform-browser/BrowserStorageManager"
 import { afterEach, assert, describe, it, vi } from "@effect/vitest"
 import * as Effect from "effect/Effect"
+import * as StorageManager from "effect/persistence/StorageManager"
 
-describe("StorageManager", { concurrent: false }, () => {
+describe("BrowserStorageManager", { concurrent: false }, () => {
   afterEach(() => {
     vi.unstubAllGlobals()
   })
@@ -20,7 +21,7 @@ describe("StorageManager", { concurrent: false }, () => {
       assert.deepStrictEqual(yield* storage.estimate, { usage: 10, quota: 100 })
       assert.isFalse(yield* storage.persist)
       assert.isTrue(yield* storage.persisted)
-    }).pipe(Effect.provide(StorageManager.layer)))
+    }).pipe(Effect.provide(BrowserStorageManager.layer)))
 
   it.effect("fails when the browser rejects or lacks the API", () =>
     Effect.gen(function*() {
@@ -34,5 +35,5 @@ describe("StorageManager", { concurrent: false }, () => {
       vi.stubGlobal("navigator", {})
       const unavailable = yield* Effect.flip(storage.persist)
       assert.strictEqual(unavailable._tag, "StorageManagerError")
-    }).pipe(Effect.provide(StorageManager.layer)))
+    }).pipe(Effect.provide(BrowserStorageManager.layer)))
 })
