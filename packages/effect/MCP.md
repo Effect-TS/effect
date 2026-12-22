@@ -94,6 +94,10 @@ implementation. Finally, a logging layer is added with
 This is essential when using stdio, as any output to `stdout` would interfere with the protocol
 communication.
 
+To embed a stdio server in a larger program, use `McpServer.runStdio` with the same options. It
+completes when the session ends and fails if writing to `stdout` fails. `Layer.launch` only exits at
+the end of a session when `layerStdio` is not merged with other layers.
+
 For stateful HTTP revisions (the 2024 and 2025 adapters), `layerHttp` limits sessions in memory
 with `maxSessions` (default `10_000`; `"unbounded"` disables eviction). At capacity, `initialize` evicts
 the least recently used idle sessions to make room; requests with evicted ids receive `404`.
