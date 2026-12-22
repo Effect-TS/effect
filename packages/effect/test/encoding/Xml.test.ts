@@ -676,6 +676,35 @@ describe("Xml", () => {
       }))
   })
 
+  it.effect("parses whole documents", () =>
+    Effect.gen(function*() {
+      const xml = "<r xmlns='urn:r'>é</r>"
+      const options = { namespaces: "strict" } as const
+      const [root] = yield* elements(xml, ["*"], options)
+      assert.deepStrictEqual(Xml.parse(xml, options), Result.succeed(root))
+      assert.deepStrictEqual(Xml.parse(textEncoder.encode(xml), options), Result.succeed(root))
+
+      const kind = (input: string | Uint8Array, options?: Xml.ElementsOptions) =>
+        Result.getOrThrow(Result.flip(Xml.parse(input, options))).kind
+      // Unlike `elements` with `Stream.runHead`, check the input after the root
+      for (const xml of ["<a>1</a><b/>", "<a>1</a>junk", "<a>1</a><"]) assert.strictEqual(kind(xml), "Syntax", xml)
+      assert.strictEqual(kind(textEncoder.encode("<?xml version='1.0' encoding='ISO-8859-1'?><a/>")), "Unsupported")
+      assert.strictEqual(kind("<a>1</a>", { maxElementSize: 1 }), "Limit")
+    }))
+
+  it("reads direct children and descendant text", () => {
+    const xml = "<r xmlns:x='urn:x'>1<b><a>2</a></b><x:a>3</x:a><a>4</a></r>"
+    const root = Result.getOrThrow(Xml.parse(xml, { namespaces: "strict" }))
+    assert.strictEqual(Xml.text(root), "1234")
+    assert.deepStrictEqual(Xml.children(root, "{*}a").map(Xml.text), ["3", "4"])
+    assertSome(Xml.child(root, "a"), Xml.children(root, "a")[0])
+    assertNone(Xml.child(root, "c"))
+    // Throw rather than report no match when names were not resolved
+    const plain = Result.getOrThrow(Xml.parse("<a/>"))
+    assert.throws(() => Xml.child(plain, "{*}a"), /localName/)
+    assert.throws(() => Xml.children(plain, "{*}a"), /localName/)
+  })
+
   describe("toEvents", () => {
     it("preserves child order, attributes and empty text nodes", () => {
       const element: Xml.Element = {

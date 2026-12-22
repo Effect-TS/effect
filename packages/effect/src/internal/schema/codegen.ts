@@ -1,13 +1,9 @@
 import * as Predicate from "../../Predicate.ts"
 import type { CompiledDecoder } from "../../schema/SchemaCompiler.ts"
-import type { runtime } from "../../schema/SchemaCompiler/runtime.ts"
 import * as SchemaAST from "../../SchemaAST.ts"
 
 const getEncodingChecks = (ast: SchemaAST.AST): SchemaAST.Checks | undefined =>
   "encodingChecks" in ast ? ast.encodingChecks : undefined
-const getExpectedKeys = (ast: SchemaAST.Objects): ReadonlyArray<PropertyKey> =>
-  ast.propertySignatures.map((p) => typeof p.name === "number" ? String(p.name) : p.name)
-
 const isOptional = (ast: SchemaAST.AST): boolean => ast.context?.isOptional ?? false
 
 const maxGeneratedDepth = 256
@@ -175,9 +171,9 @@ type Emitter = {
   readonly initializers: Array<string>
   readonly decoderHelpers: Map<SchemaAST.AST, string>
   readonly unionHelpers: Map<SchemaAST.Union, string>
-  readonly bindings: Array<Binding>
-  readonly constantIndexes: Map<unknown, number>
-  readonly regexConstants: Map<string, RegExp>
+  readonly bindings: Array<string>
+  readonly constants: Map<unknown, string>
+  readonly regexConstants: Map<string, string>
   next: number
 }
 
@@ -191,16 +187,23 @@ const propertyPresence = (input: string, key: string, name: PropertyKey): string
 
 const assignProperty = (output: string, key: string, value: string, name: PropertyKey): string =>
   name === "__proto__"
-    ? `Object.defineProperty(${output},${key},{value:${value},writable:true,enumerable:true,configurable:true})`
+    ? `R.assignProperty(${output},${key},${value})`
     : `${output}[${key}]=${value}`
 
-const constant = (emitter: Emitter, value: unknown, reference: string): string => {
-  const cached = emitter.constantIndexes.get(value)
-  if (cached !== undefined) return `C[${cached}]`
+// Both compilers bind constants from the supplied AST. Only the reference
+// belongs in the generated source.
+const bind = (emitter: Emitter, reference: string): string => {
   const index = emitter.bindings.length
-  emitter.bindings.push({ value, reference })
-  emitter.constantIndexes.set(value, index)
+  emitter.bindings.push(reference)
   return `C[${index}]`
+}
+
+const constant = (emitter: Emitter, value: unknown, reference: string): string => {
+  const cached = emitter.constants.get(value)
+  if (cached !== undefined) return cached
+  const name = bind(emitter, reference)
+  emitter.constants.set(value, name)
+  return name
 }
 
 const needsPresenceCheck = (ast: SchemaAST.AST): boolean => {
@@ -269,11 +272,15 @@ const emitLiterals = (
       `${input}===${value === null ? "null" : value === undefined ? "void 0" : constant(emitter, value, reference)}`
     ).join("||")
   }
-  const values = constant(emitter, new Set(references.keys()), `new Set([${[...references.values()].join(",")}])`)
+  const values = bind(emitter, `new Set([${[...references.values()].join(",")}])`)
   return `${values}.has(${input})`
 }
 
 type InlineCheck = (input: string, emitter: Emitter) => string
+
+const bound = (value: unknown, op: ">" | ">=", negate: "!" | "" = ""): InlineCheck | undefined =>
+  Number.isFinite(value) ? (input) => `${negate}(${input}${op}${value})` : undefined
+const validLength = (n: unknown): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0
 
 const getInlineCheck = (check: SchemaAST.Check<any>, astTag: SchemaAST.AST["_tag"]): InlineCheck | undefined => {
   if (check._tag === "FilterGroup") return getInlineChecks(check.checks, astTag)
@@ -290,26 +297,14 @@ const getInlineCheck = (check: SchemaAST.Check<any>, astTag: SchemaAST.AST["_tag
     case "effect/schema/isInt":
       return number && payload === null ? (input) => `Number.isSafeInteger(${input})` : undefined
     case "effect/schema/isGreaterThan":
-      return number && Predicate.isObject(payload) && Predicate.isNumber(payload.exclusiveMinimum) &&
-          Number.isFinite(payload.exclusiveMinimum)
-        ? (input) => `(${input}>${payload.exclusiveMinimum})`
-        : undefined
+      return number && Predicate.isObject(payload) ? bound(payload.exclusiveMinimum, ">") : undefined
     case "effect/schema/isGreaterThanOrEqualTo":
-      return number && Predicate.isObject(payload) && Predicate.isNumber(payload.minimum) &&
-          Number.isFinite(payload.minimum)
-        ? (input) => `(${input}>=${payload.minimum})`
-        : undefined
+      return number && Predicate.isObject(payload) ? bound(payload.minimum, ">=") : undefined
     case "effect/schema/isLessThan":
-      // Order.Number places NaN below finite numbers; negate the opposite comparison to preserve that order.
-      return number && Predicate.isObject(payload) && Predicate.isNumber(payload.exclusiveMaximum) &&
-          Number.isFinite(payload.exclusiveMaximum)
-        ? (input) => `!(${input}>=${payload.exclusiveMaximum})`
-        : undefined
+      // Order.Number places NaN below finite numbers. Negate the opposite comparison.
+      return number && Predicate.isObject(payload) ? bound(payload.exclusiveMaximum, ">=", "!") : undefined
     case "effect/schema/isLessThanOrEqualTo":
-      return number && Predicate.isObject(payload) && Predicate.isNumber(payload.maximum) &&
-          Number.isFinite(payload.maximum)
-        ? (input) => `!(${input}>${payload.maximum})`
-        : undefined
+      return number && Predicate.isObject(payload) ? bound(payload.maximum, ">", "!") : undefined
     case "effect/schema/isPattern": {
       if (
         astTag !== "String" || !Predicate.isObject(payload) || !Predicate.isString(payload.source) ||
@@ -329,20 +324,20 @@ const getInlineCheck = (check: SchemaAST.Check<any>, astTag: SchemaAST.AST["_tag
           : `${rx}.test(${input})`
       }
     }
+    case "effect/schema/isStartingWith":
+      return astTag === "String" && Predicate.isObject(payload) && Predicate.isString(payload.startsWith)
+        ? (input) => `${input}.startsWith(${JSON.stringify(payload.startsWith)})`
+        : undefined
     case "effect/schema/isMinLength":
-      return length && Predicate.isObject(payload) && Predicate.isNumber(payload.minLength) &&
-          Number.isInteger(payload.minLength) && payload.minLength >= 0
+      return length && Predicate.isObject(payload) && validLength(payload.minLength)
         ? (input) => `(${input}.length>=${payload.minLength})`
         : undefined
     case "effect/schema/isMaxLength":
-      return length && Predicate.isObject(payload) && Predicate.isNumber(payload.maxLength) &&
-          Number.isInteger(payload.maxLength) && payload.maxLength >= 0
+      return length && Predicate.isObject(payload) && validLength(payload.maxLength)
         ? (input) => `(${input}.length<=${payload.maxLength})`
         : undefined
     case "effect/schema/isBetweenLength":
-      return length && Predicate.isObject(payload) && Predicate.isNumber(payload.minimum) &&
-          Number.isInteger(payload.minimum) && payload.minimum >= 0 && Predicate.isNumber(payload.maximum) &&
-          Number.isInteger(payload.maximum) && payload.maximum >= 0
+      return length && Predicate.isObject(payload) && validLength(payload.minimum) && validLength(payload.maximum)
         ? (input) => `(${input}.length>=${payload.minimum}&&${input}.length<=${payload.maximum})`
         : undefined
     default:
@@ -358,13 +353,13 @@ const getInlineChecks = (checks: SchemaAST.Checks, astTag: SchemaAST.AST["_tag"]
 }
 
 const regexConstant = (emitter: Emitter, source: string, flags: string): string => {
-  const cacheKey = `${flags}\0${source}`
-  let cached = emitter.regexConstants.get(cacheKey)
+  const expression = `new RegExp(${JSON.stringify(source)},${JSON.stringify(flags)})`
+  let cached = emitter.regexConstants.get(expression)
   if (cached === undefined) {
-    cached = new RegExp(source, flags)
-    emitter.regexConstants.set(cacheKey, cached)
+    cached = bind(emitter, expression)
+    emitter.regexConstants.set(expression, cached)
   }
-  return constant(emitter, cached, `new RegExp(${JSON.stringify(source)},${JSON.stringify(flags)})`)
+  return cached
 }
 
 const emitInlineChecks = (
@@ -400,9 +395,10 @@ const flattenUnionMembers = (
 
 const canInlineUnionMember = (ast: SchemaAST.AST, operation: Operation): boolean => {
   if (ast.encoding !== undefined || getEncodingChecks(ast) !== undefined) return false
-  if (ast.checks !== undefined && getInlineChecks(ast.checks, ast._tag) === undefined) return false
   return ast._tag === "Enum" ||
-    (ast._tag === "Void" ? operation === "is" : inlineTypePredicate(ast, "i", "ast") !== undefined)
+    (ast._tag === "Void"
+      ? operation === "is" && ast.checks === undefined
+      : inlineTypePredicate(ast, "i", "ast") !== undefined)
 }
 
 const emitInlineUnionMember = (
@@ -413,26 +409,59 @@ const emitInlineUnionMember = (
   operation: Operation
 ): string => {
   let base: string
-  switch (ast._tag) {
-    case "Void":
-      base = "true"
-      break
-    case "Literal":
-      base = `${input}===${constant(emitter, ast.literal, `${path}.literal`)}`
-      break
-    case "UniqueSymbol":
-      base = `${input}===${constant(emitter, ast.symbol, `${path}.symbol`)}`
-      break
-    case "Enum": {
-      base = `(${emitLiterals(literalReferences(ast, path)!, input, emitter, operation === "is")})`
-      break
-    }
-    default:
-      base = inlineTypePredicate(ast, input, path)!
-  }
+  if (ast._tag === "Void") base = "true"
+  else if (ast._tag === "Enum") {
+    base = `(${emitLiterals(literalReferences(ast, path)!, input, emitter, operation === "is")})`
+  } else if (ast._tag === "Literal" && typeof ast.literal === "string" && ast.literal.length <= 64) {
+    base = `${input}===${JSON.stringify(ast.literal)}`
+  } else base = inlineTypePredicate(ast, input, path, emitter)!
   if (ast.checks === undefined) return base
-  const checks = emitInlineChecks(ast.checks, input, emitter, ast._tag)!
-  return `(${base}&&((o!==D&&o.disableChecks)||(${checks})))`
+  const checks = emitInlineChecks(ast.checks, input, emitter, ast._tag)
+  return checks === undefined
+    ? `(${base}&&!K(${constant(emitter, ast, path)},${input},0,o))`
+    : `(${base}&&((o!==D&&o.disableChecks)||(${checks})))`
+}
+
+// Keep tag selection local to the union that owns it. Flattening a nested
+// choice here could read a discriminator before an earlier alternative wins.
+const isObjectChoice = (ast: SchemaAST.AST): boolean =>
+  ast._tag === "Objects"
+    ? ast.propertySignatures.length > 0
+    : ast._tag === "Union" && ast.types.length > 0 && ast.types.every(isObjectChoice)
+
+const objectChoice = (ast: SchemaAST.Union, input: string, emitter: Emitter, lines: Array<string>) => {
+  if (
+    ast.options?.mode === "oneOf" || !ast.types.length || ast.types.length > 6 ||
+    !ast.types.every(isObjectChoice)
+  ) return
+  const tags = ast.types.map(SchemaAST.collectSentinels)
+  const key = tags[0][0]?.key
+  if (key === undefined) {
+    if (!tags.every((s) => !s.length)) return
+    const isObject = variable(emitter)
+    lines.push(`const ${isObject}=typeof ${input}==="object"&&${input}!==null&&!Array.isArray(${input})`)
+    return ast.types.map(() => isObject)
+  }
+  if (
+    typeof key !== "string" || SchemaAST.requiresOwnProperty(key) ||
+    !tags.every((s) =>
+      s.length === 1 && s[0].key === key && typeof s[0].literal === "string" && s[0].literal.length <= 64
+    )
+  ) return
+  const tag = variable(emitter)
+  const k = JSON.stringify(key)
+  // Match getCandidateIndex, including the order of the property traps on a proxy.
+  const present = `Object.prototype.hasOwnProperty.call(${input},${k})||${k} in ${input}`
+  lines.push(
+    `const ${tag}=((typeof ${input}==="object"&&${input}!==null)||typeof ${input}==="function")&&(${present})?${input}[${k}]:R.missing`
+  )
+  // Inline only the tags used for routing. Ordinary literals remain bindings so
+  // AOT can share a factory across schemas with different literal values.
+  return tags.map(([s]) => {
+    const literal = JSON.stringify(s.literal)
+    emitter.constants.set(s.literal, literal)
+    return `${tag}===${literal}`
+  })
 }
 
 function emit(
@@ -498,11 +527,7 @@ const emitIndexes = (
 ): void => {
   const fixedKeys = output === undefined || ast.propertySignatures.length === 0
     ? undefined
-    : constant(
-      emitter,
-      new Set(getExpectedKeys(ast)),
-      `new Set(${runtimeReference("getExpectedKeys")}(${path}))`
-    )
+    : bind(emitter, `new Set(R.getExpectedKeys(${path}))`)
   for (let signatureIndex = 0; signatureIndex < ast.indexSignatures.length; signatureIndex++) {
     const signature = ast.indexSignatures[signatureIndex]
     const signaturePath = `${path}.indexSignatures[${signatureIndex}]`
@@ -538,14 +563,13 @@ const emitIndexes = (
         loop,
         emitter,
         operation,
-        `${runtimeReference("parameterFromPropertyKey")}(${signaturePath}.parameter)`
+        `R.parameterFromPropertyKey(${signaturePath}.parameter)`
       )
     const value = variable(emitter)
     loop.push(`const ${value}=${input}[${key}]`)
     const decoded = emit(signature.type, value, loop, emitter, operation, `${signaturePath}.type`)
     if (output !== undefined) {
-      const assign =
-        `if(${decodedKey}==="__proto__")Object.defineProperty(${output},${decodedKey},{value:${decoded},writable:true,enumerable:true,configurable:true});else ${output}[${decodedKey}]=${decoded}`
+      const assign = `R.assignProperty(${output},${decodedKey},${decoded})`
       loop.push(
         fixedKeys === undefined
           ? assign
@@ -554,6 +578,65 @@ const emitIndexes = (
     }
     statements.push(`for(let ${index}=0;${index}<${keys}.length;${index}++){${loop.join(";")}}`)
   }
+}
+
+// Write the leading fields together, then add optional keys in declaration order.
+// Detailed decoders must also distinguish a missing key from an invalid value.
+const emitFields = (
+  ast: SchemaAST.Objects,
+  input: string,
+  output: string | undefined,
+  statements: Array<string>,
+  emitter: Emitter,
+  path: string,
+  operation: Operation,
+  detailed?: {
+    readonly missing: (key: string, index: number) => string
+    readonly visit: (
+      type: SchemaAST.AST,
+      input: string,
+      path: string,
+      key: string,
+      lines: Array<string>
+    ) => string | undefined
+  }
+): boolean => {
+  let prefix: Array<string> | undefined = output === undefined ? undefined : []
+  for (let i = 0; i < ast.propertySignatures.length; i++) {
+    const { name, type } = ast.propertySignatures[i]
+    const optional = isOptional(type)
+    if (detailed && (typeof name !== "string" || name === "__proto__" || optional && type.encoding)) return false
+    if (prefix && optional) {
+      statements.push(`const ${output}={${prefix.join(",")}}`)
+      prefix = undefined
+    }
+    const p = `${path}.propertySignatures[${i}]`
+    const key = propertyKey(emitter, name, p + ".name")
+    const v = variable(emitter)
+    const code = [`const ${v}=${input}[${key}]`]
+    if (detailed && optional) code.push(`if(${v}!==R.missing){`)
+    const value = detailed
+      ? detailed.visit(type, v, p + ".type", key, code)
+      : emit(type, v, code, emitter, operation, p + ".type")
+    if (value === undefined) return false
+    if (prefix) {
+      const field = typeof name === "string" && name !== "__proto__" ? key : `[${key}]`
+      prefix.push(`${field}:${value}`)
+    } else if (output !== undefined) code.push(assignProperty(output, key, value, name))
+    if (detailed && optional) code.push("}")
+    const present = propertyPresence(input, key, name)
+    if (optional) statements.push(`if(${present}){${code.join(";")}}`)
+    else {
+      if (detailed || propertyNeedsPresenceCheck(name, type)) {
+        statements.push(
+          `if(!(${present}))${detailed ? detailed.missing(key, i) : "return " + failureExpression(operation)}`
+        )
+      }
+      statements.push(code.join(";"))
+    }
+  }
+  if (prefix) statements.push(`const ${output}={${prefix.join(",")}}`)
+  return true
 }
 
 const emitBase = (
@@ -567,56 +650,14 @@ const emitBase = (
   const needsValue = operation === "decode"
   const invalid = failureExpression(operation)
   switch (ast._tag) {
-    case "Null":
-      statements.push(`if(${input}!==null)return ${invalid}`)
-      return input
-    case "Undefined":
-      statements.push(`if(${input}!==void 0)return ${invalid}`)
-      return input
     case "Void":
       return "void 0"
-    case "Never":
-      statements.push(`return ${invalid}`)
-      return input
-    case "Any":
-    case "Unknown":
-      return input
-    case "ObjectKeyword":
-      statements.push(
-        `if((${input}===null||typeof ${input}!=="object")&&typeof ${input}!=="function")return ${invalid}`
-      )
-      return input
     case "Enum": {
       // Small enum comparisons help guards; retain Set lookups when decoding objects.
       const predicate = emitLiterals(literalReferences(ast, path)!, input, emitter, operation === "is")
       statements.push(`if(!(${predicate}))return ${invalid}`)
       return input
     }
-    case "UniqueSymbol": {
-      const value = constant(emitter, ast.symbol, `${path}.symbol`)
-      statements.push(`if(${input}!==${value})return ${invalid}`)
-      return input
-    }
-    case "Literal": {
-      const value = constant(emitter, ast.literal, `${path}.literal`)
-      statements.push(`if(${input}!==${value})return ${invalid}`)
-      return input
-    }
-    case "String":
-      statements.push(`if(typeof ${input}!=="string")return ${invalid}`)
-      return input
-    case "Number":
-      statements.push(`if(typeof ${input}!=="number")return ${invalid}`)
-      return input
-    case "Boolean":
-      statements.push(`if(typeof ${input}!=="boolean")return ${invalid}`)
-      return input
-    case "Symbol":
-      statements.push(`if(typeof ${input}!=="symbol")return ${invalid}`)
-      return input
-    case "BigInt":
-      statements.push(`if(typeof ${input}!=="bigint")return ${invalid}`)
-      return input
     case "TemplateLiteral": {
       const template = constant(emitter, ast, path)
       statements.push(`if(!T(${template},${input},o))return ${invalid}`)
@@ -644,64 +685,29 @@ const emitBase = (
           })
           return needsValue ? `[${elements.join(",")}]` : input
         }
-        const output = needsValue ? variable(emitter) : undefined
-        if (output !== undefined) statements.push(`const ${output}=new Array(${length})`)
-        for (let index = 0; index < elementLength; index++) {
-          const value = variable(emitter)
-          const elementStatements: Array<string> = [`const ${value}=${input}[${index}]`]
-          const decoded = emit(
-            ast.elements[index],
-            value,
-            elementStatements,
-            emitter,
-            operation,
-            `${path}.elements[${index}]`
-          )
-          if (output !== undefined) elementStatements.push(`${output}[${index}]=${decoded}`)
-          statements.push(
-            index < minimumElementLength
-              ? elementStatements.join(";")
-              : `if(${index}<${length}){${elementStatements.join(";")}}`
-          )
-        }
-        return output ?? input
+      } else {
+        statements.push(`if(${length}<${minimumElementLength + tailLength})return ${invalid}`)
       }
-      statements.push(`if(${length}<${minimumElementLength + tailLength})return ${invalid}`)
       const output = needsValue ? variable(emitter) : undefined
       if (output !== undefined) statements.push(`const ${output}=new Array(${length})`)
-      for (let index = 0; index < elementLength; index++) {
+      const element = (type: SchemaAST.AST, index: string | number, ref: string) => {
         const value = variable(emitter)
-        const elementStatements: Array<string> = [`const ${value}=${input}[${index}]`]
-        const decoded = emit(
-          ast.elements[index],
-          value,
-          elementStatements,
-          emitter,
-          operation,
-          `${path}.elements[${index}]`
-        )
-        if (output !== undefined) elementStatements.push(`${output}[${index}]=${decoded}`)
-        statements.push(
-          index < minimumElementLength
-            ? elementStatements.join(";")
-            : `if(${index}<${length}){${elementStatements.join(";")}}`
-        )
+        const code = [`const ${value}=${input}[${index}]`]
+        const decoded = emit(type, value, code, emitter, operation, ref)
+        if (output !== undefined) code.push(`${output}[${index}]=${decoded}`)
+        return code.join(";")
       }
-      const index = variable(emitter)
-      const restStatements: Array<string> = []
-      const value = variable(emitter)
-      restStatements.push(`const ${value}=${input}[${index}]`)
-      const decoded = emit(ast.rest[0], value, restStatements, emitter, operation, `${path}.rest[0]`)
-      if (output !== undefined) restStatements.push(`${output}[${index}]=${decoded}`)
-      statements.push(
-        `for(let ${index}=${elementLength};${index}<${length}-${tailLength};${index}++){${restStatements.join(";")}}`
-      )
-      for (let index = 0; index < tailLength; index++) {
-        const inputIndex = `${length}-${tailLength - index}`
-        const value = variable(emitter)
-        statements.push(`const ${value}=${input}[${inputIndex}]`)
-        const decoded = emit(ast.rest[index + 1], value, statements, emitter, operation, `${path}.rest[${index + 1}]`)
-        if (output !== undefined) statements.push(`${output}[${inputIndex}]=${decoded}`)
+      ast.elements.forEach((type, index) => {
+        const code = element(type, index, `${path}.elements[${index}]`)
+        statements.push(index < minimumElementLength ? code : `if(${index}<${length}){${code}}`)
+      })
+      if (ast.rest.length) {
+        const index = variable(emitter)
+        const body = element(ast.rest[0], index, `${path}.rest[0]`)
+        statements.push(`for(let ${index}=${elementLength};${index}<${length}-${tailLength};${index}++){${body}}`)
+        for (let i = 1; i < ast.rest.length; i++) {
+          statements.push(element(ast.rest[i], `${length}-${ast.rest.length - i}`, `${path}.rest[${i}]`))
+        }
       }
       return output ?? input
     }
@@ -727,37 +733,7 @@ const emitBase = (
         `if(${indexKeys ?? strict}&&E(${object},${input},${indexKeys ?? "void 0"}))return ${invalid}`
       )
       const output = needsValue ? variable(emitter) : undefined
-      // Flush before optional fields to preserve output key order.
-      let properties: Array<string> | undefined = needsValue ? [] : undefined
-      for (let propertyIndex = 0; propertyIndex < ast.propertySignatures.length; propertyIndex++) {
-        const property = ast.propertySignatures[propertyIndex]
-        const optional = isOptional(property.type)
-        if (properties !== undefined && optional) {
-          statements.push(`const ${output}={${properties.join(",")}}`)
-          properties = undefined
-        }
-        const propertyPath = `${path}.propertySignatures[${propertyIndex}]`
-        const key = propertyKey(emitter, property.name, `${propertyPath}.name`)
-        const value = variable(emitter)
-        const propertyStatements: Array<string> = [`const ${value}=${input}[${key}]`]
-        const decoded = emit(property.type, value, propertyStatements, emitter, operation, `${propertyPath}.type`)
-        if (properties !== undefined) {
-          const outputKey = typeof property.name === "string" && property.name !== "__proto__" ? key : `[${key}]`
-          properties.push(`${outputKey}:${decoded}`)
-        } else if (output !== undefined) {
-          propertyStatements.push(assignProperty(output, key, decoded, property.name))
-        }
-        statements.push(
-          optional
-            ? `if(${propertyPresence(input, key, property.name)}){${propertyStatements.join(";")}}`
-            : `${
-              propertyNeedsPresenceCheck(property.name, property.type)
-                ? `if(!(${propertyPresence(input, key, property.name)}))return ${invalid};`
-                : ""
-            }${propertyStatements.join(";")}`
-        )
-      }
-      if (properties !== undefined) statements.push(`const ${output}={${properties.join(",")}}`)
+      emitFields(ast, input, output, statements, emitter, path, operation)
       if (indexKeys !== undefined) emitIndexes(ast, input, output, statements, emitter, operation, path, indexKeys)
       return output ?? input
     }
@@ -783,7 +759,7 @@ const emitBase = (
             }
           }
           const entries = [...counts].map(([value, count]) => `[${references.get(value)},${count}]`)
-          const lookup = constant(emitter, counts, `new Map([${entries.join(",")}])`)
+          const lookup = bind(emitter, `new Map([${entries.join(",")}])`)
           statements.push(`if(${lookup}.get(${input})!==1)return ${invalid}`)
         } else {
           statements.push(`if(!(${emitLiterals(references, input, emitter)}))return ${invalid}`)
@@ -794,6 +770,17 @@ const emitBase = (
         const checks = members.map((entry) => emitInlineUnionMember(entry.ast, input, emitter, entry.path, operation))
         statements.push(`if(!(${checks.join("||")}))return ${invalid}`)
         return input
+      }
+      const choice = objectChoice(ast, input, emitter, statements)
+      if (choice) {
+        const output = variable(emitter)
+        statements.push(`let ${output}=${invalid}`)
+        ast.types.forEach((type, i) => {
+          const decoder = emitDecoderHelper(type, emitter, operation, `${path}.types[${i}]`)
+          statements.push(`if(${output}===${invalid}&&${choice[i]})${output}=${decoder}(${input},o)`)
+        })
+        statements.push(`if(${output}===${invalid})return ${invalid}`)
+        return output
       }
       const candidates = variable(emitter)
       const output = variable(emitter)
@@ -808,87 +795,61 @@ const emitBase = (
         `const ${candidates}=${select}(${input},false)`,
         `let ${output}=${invalid},${candidate},${decoder}`
       )
-      if (ast.options?.mode !== "oneOf") {
-        statements.push(
-          `for(let ${index}=0;${index}<${candidates}.length;${index}++){${decoder}=${decoders}[${candidates}[${index}]];${candidate}=${decoder}(${input},o);if(${candidate}!==${invalid}){${output}=${candidate};break}}`
-        )
-        statements.push(`if(${output}===${invalid})return ${invalid}`)
-      } else {
-        const successes = variable(emitter)
-        statements.push(`let ${successes}=0`)
-        statements.push(
-          `for(let ${index}=0;${index}<${candidates}.length;${index}++){${decoder}=${decoders}[${candidates}[${index}]];${candidate}=${decoder}(${input},o);if(${candidate}!==${invalid}){if(++${successes}>1)return ${invalid};${output}=${candidate}}}`
-        )
-        statements.push(`if(${successes}!==1)return ${invalid}`)
-      }
+      const one = ast.options?.mode === "oneOf"
+      const onMatch = one
+        ? `if(${output}!==${invalid})return ${invalid};${output}=${candidate}`
+        : `${output}=${candidate};break`
+      statements.push(
+        `for(let ${index}=0;${index}<${candidates}.length;${index}++){${decoder}=${decoders}[${candidates}[${index}]];${candidate}=${decoder}(${input},o);if(${candidate}!==${invalid}){${onMatch}}}`,
+        `if(${output}===${invalid})return ${invalid}`
+      )
       return output
     }
-    default:
-      throw new Error(`Unsupported Schema AST: ${ast._tag}`)
+    default: {
+      const test = inlineTypePredicate(ast, input, path, emitter)
+      if (test === undefined) throw new Error(`Unsupported Schema AST: ${ast._tag}`)
+      if (test !== "true") statements.push(`if(!(${test}))return ${invalid}`)
+      return input
+    }
   }
 }
 
-/** @internal */
-export interface Binding {
-  readonly value: unknown
-  readonly reference: string
-}
+const makeEmitter = (): Emitter => ({
+  statements: [],
+  helpers: [],
+  initializers: [],
+  decoderHelpers: new Map(),
+  unionHelpers: new Map(),
+  bindings: [],
+  constants: new Map(),
+  regexConstants: new Map(),
+  next: 0
+})
 
-/** @internal */
-export const runtimeReference = (name: keyof typeof runtime): string => `R.${name}`
-
-const runtimeBindings = (aliases: Readonly<Record<string, keyof typeof runtime>>): string =>
-  `const {${Object.entries(aliases).map(([alias, name]) => `${name}:${alias}`).join(",")}}=R;`
-
-/** @internal */
-export interface GeneratedOperation {
-  readonly source: string
-  readonly bindings: ReadonlyArray<Binding>
-}
-
-const emitOperation = (ast: SchemaAST.AST, operation: Operation, path = "ast"): GeneratedOperation => {
-  const emitter: Emitter = {
-    statements: [],
-    helpers: [],
-    initializers: [],
-    decoderHelpers: new Map(),
-    unionHelpers: new Map(),
-    bindings: [],
-    constantIndexes: new Map(),
-    regexConstants: new Map(),
-    next: 0
-  }
+const emitOperation = (ast: SchemaAST.AST, operation: Operation, path = "ast"): string => {
+  const emitter = makeEmitter()
   const output = emit(ast, "i", emitter.statements, emitter, operation, path)
-  const bindings = {
-    K: "getCheckIssues",
-    T: "matchesTemplateLiteral",
-    U: "getCandidateIndex",
-    G: "getIndexSignatureKeys",
-    D: "defaultParseOptions",
-    E: "hasExcessProperties"
-  } as const
-  const source = `"use strict";${runtimeBindings(operation === "decode" ? { I: "invalid", ...bindings } : bindings)}${
+  const source = `"use strict";const {${
+    operation === "decode" ? "invalid:I," : ""
+  }getCheckIssues:K,matchesTemplateLiteral:T,getCandidateIndex:U,getIndexSignatureKeys:G,defaultParseOptions:D,hasExcessProperties:E}=R;${
     emitter.helpers.join(";")
   };${emitter.initializers.join(";")};return function(i,o){${emitter.statements.join(";")};return ${output}}`
-  return { source, bindings: emitter.bindings }
+  return `(function(C,R){${source}})([${emitter.bindings.join(",")}],R)`
 }
 
 /** @internal */
 export type DecoderOperation = keyof CompiledDecoder
 
-const renderOperation = (emitted: GeneratedOperation): string =>
-  `(function(C,R){${emitted.source}})([${emitted.bindings.map((binding) => binding.reference).join(",")}],R)`
-
 /** @internal */
-export function generate(ast: SchemaAST.AST, operation: DecoderOperation): string | undefined {
+export function generate(ast: SchemaAST.AST, operation: DecoderOperation, root = true): string | undefined {
   if (operation === "make") {
     if (!shouldCompileMake(ast)) return undefined
     if (ast._tag === "Objects") {
       return `if(ast.propertySignatures.some(p=>resolve(p.type).compiled!==void 0))return;return ${
-        renderOperation(emitOperation(ast, "decode"))
+        emitOperation(ast, "decode")
       }`
     }
-    const element = renderOperation(emitOperation(ast.rest[0], "decode", "ast.rest[0]"))
+    const element = emitOperation(ast.rest[0], "decode", "ast.rest[0]")
     return `const e=resolve(ast.rest[0]),m=e.compiled===void 0?${element}:e.make;if(m===void 0)return;` +
       "return function(i,o){if(i===R.missing)return R.missing;if(!Array.isArray(i))return R.invalid;" +
       "const out=new Array(i.length);for(let x=0;x<i.length;x++){const v=m(i[x],o);" +
@@ -899,39 +860,33 @@ export function generate(ast: SchemaAST.AST, operation: DecoderOperation): strin
     if (!shouldCompileParser(ast)) return undefined
     const emission = getEmission(ast)
     if (emission === "unsupported" || operation === "is" && emission !== "is") return undefined
-    return "return " + renderOperation(emitOperation(ast, operation))
+    return "return " + emitOperation(ast, operation)
   }
   if (operation === "decodeEffect") {
+    if (root) {
+      const single = generateSinglePass(ast)
+      if (single) return single
+    }
     const encoding = emitEncoding(ast)
     if (encoding !== undefined) return encoding
   }
   const object = ast._tag === "Objects" && ast.propertySignatures.length > 0 &&
       ast.indexSignatures.length === 0 && ast.propertySignatures.length <= maxGeneratedNodes
-    ? emitObject(ast)
+    ? emitObject(ast, operation === "decodeEffect" ? ",m" : "")
     : "undefined"
-  const array = ast._tag === "Arrays" && ast.elements.length === 0 && ast.rest.length === 1
-    ? emitArray()
-    : "undefined"
-  if (operation === "makeEffect") return `return R.make(ast,resolve,${object},${array})`
+  if (operation === "makeEffect") return `return R.make(ast,resolve,${object})`
   const checkpoint = ast.encoding !== undefined && getEmission(ast, 0, true) !== "unsupported"
-    ? `()=>${renderOperation(emitOperation(ast, "decode"))}`
+    ? `()=>${emitOperation(ast, "decode")}`
     : "undefined"
-  return `return R.decode(ast,resolve,${object},${getEmission(ast) !== "unsupported"},${checkpoint},${array})`
+  return `return R.decode(ast,resolve,${object},${getEmission(ast) !== "unsupported"},${checkpoint})`
 }
 
-const emitArray = (): string =>
-  `function({getElement,step,resume}){return function(s,input,index=0,end=input.length){
-    const parser=getElement();let r,t,value;
-    for(;index<end;index++){
-      const item=input[index];r=parser(item,s.options);
-      if(R.isSameExit(r)&&item!==R.missing){s.output[index]=item;continue}
-      if(!R.effectIsExit(r))return resume(s,item,index,r,end);
-      if(r._tag==="Success"&&(value=R.isSameExit(r)?item:r[R.args])!==R.missing){s.output[index]=value}
-      else{t=step(s,item,r,index);if(t)return t}
-    }
-  }}`
-
-const inlineTypePredicate = (ast: SchemaAST.AST, input: string, path: string): string | undefined => {
+const inlineTypePredicate = (
+  ast: SchemaAST.AST,
+  input: string,
+  path: string,
+  emitter?: Emitter
+): string | undefined => {
   switch (ast._tag) {
     case "Null":
       return `${input}===null`
@@ -945,21 +900,17 @@ const inlineTypePredicate = (ast: SchemaAST.AST, input: string, path: string): s
     case "ObjectKeyword":
       return `((${input}!==null&&typeof ${input}==="object")||typeof ${input}==="function")`
     case "UniqueSymbol":
-      return `${input}===${path}.symbol`
+      return `${input}===${emitter ? constant(emitter, ast.symbol, path + ".symbol") : path + ".symbol"}`
     case "Literal":
-      return `${input}===${path}.literal`
+      return `${input}===${emitter ? constant(emitter, ast.literal, path + ".literal") : path + ".literal"}`
     case "String":
-      return `typeof ${input}==="string"`
     case "Number":
-      return `typeof ${input}==="number"`
     case "Boolean":
-      return `typeof ${input}==="boolean"`
     case "Symbol":
-      return `typeof ${input}==="symbol"`
     case "BigInt":
-      return `typeof ${input}==="bigint"`
+      return `typeof ${input}==="${ast._tag.toLowerCase()}"`
     case "TemplateLiteral":
-      // Its parser reports structured issues, not an InvalidType failure.
+      // Its parser reports structured issues.
       return undefined
     default:
       return undefined
@@ -986,10 +937,10 @@ const emitEncoding = (ast: SchemaAST.AST): string | undefined => {
   const sourceChecks = link.to.checks === undefined
     ? ""
     : "const issues=R.getCheckIssues(from,i,false,o);" +
-      "if(issues!==void 0)return R.invalidEncodingChecks(ast,i,issues,o);"
-  return `const transform=ast.encoding[0].transformation.decode.transform,from=ast.encoding[0].to;return function(i,o){try{
+      "if(issues!==void 0)return R.invalidEncodingChecks(ast,i,issues,o,m);"
+  return `const transform=ast.encoding[0].transformation.decode.transform,from=ast.encoding[0].to;return function(i,o,m){try{
     if(i===R.missing)return R.missingExit;
-    if(!(${source}))return R.invalidEncoding(ast,1,i,i,o);
+    if(!(${source}))return R.invalidEncoding(ast,1,i,i,o,m);
     ${sourceChecks}const value=transform(i);
     if(value===R.missing)return R.missingExit;
     if(!(${target}))return R.invalidEncoding(ast,0,i,value,o);
@@ -1012,10 +963,216 @@ const canInlineEncoding = (ast: SchemaAST.AST): ast is SchemaAST.AST & { readonl
     (link.transformation.decode._tag === "Passthrough" || link.transformation.decode._tag === "Transform")
   )
 
-const inlinePropertyHandler =
-  `const handle=(state,index,property,present,input,result)=>{let value;if(R.isSameExit(result)){if(!present)return;value=input}else{if(!R.effectIsExit(result))return resume(state,index,result);if(result._tag!=="Success"||(value=result[R.args])===R.missing)return step(state,property,result)}const name=property.name;if(name==="__proto__")Object.defineProperty(state.out,name,{value,writable:true,enumerable:true,configurable:true});else state.out[name]=value}`
+// Share cold failure handling across all fields. An omitted link delegates to
+// the field parser, -1 reports a source check, and other indexes identify the
+// failed conversion. Never run a completed conversion again.
+const inlinePropertyHandler = "const handle=(state,index,present,input,link,value)=>{" +
+  "const property=getProperties()[index],{options:o,mode:m}=state;" +
+  "let result=link===void 0?property.parser(input,o,m):" +
+  "link<0?R.invalidEncodingChecks(property.type,input,value,o,m):" +
+  "value===R.missing?R.missingExit:R.invalidEncoding(property.type,link,input,value,o,m);" +
+  "if(!R.effectIsExit(result))return resume(state,index,result);" +
+  "if(R.isSameExit(result)){if(!present)return;result=R.succeed(input)}" +
+  "return step(state,property,result)}"
 
-const emitObject = (ast: SchemaAST.Objects): string => {
+// Single-pass synchronous decoding. The error path receives the failed value and
+// its enclosing inputs, so it never needs to repeat a completed conversion.
+/** @internal */
+export const generateSinglePass = (ast: SchemaAST.AST): string | undefined => {
+  if (
+    !(ast._tag === "Arrays" ||
+      ast._tag === "Objects" && ast.propertySignatures.some((p) => !canInlineEncoding(p.type))) ||
+    getEmission(ast) !== "unsupported"
+  ) return
+  const emitter = makeEmitter()
+  // Bound expansion of repeated subtrees. Error paths include the full stack of containers.
+  let budget = 256
+  let converted = false
+  const slots: Array<string> = []
+  const visit = (
+    lines: Array<string>,
+    node: SchemaAST.AST,
+    input: string,
+    path: string,
+    parents: string,
+    depth: number,
+    owner: string,
+    failure: (s: string) => string = (s) => `return fail(o,${s})`
+  ): string | undefined => {
+    if (
+      --budget < 0 || depth > 32 || getEncodingChecks(node) || node._tag === "Suspend" || node._tag === "Declaration"
+    ) return
+    const refAst = constant(emitter, node, path)
+    const err = (x: string, reason = "type") => failure(`${refAst},${x},"${reason}"${parents}`)
+    const output = variable(emitter)
+    let slot = owner
+    const capture = (init: boolean) => {
+      slot = variable(emitter)
+      slots.push(slot)
+      lines.push(
+        `if(${slot}===void 0){${slot}=${owner === "root" ? "root" : owner + ".child(" + refAst + ")"}${
+          init ? ";" + slot + ".init()" : ""
+        }}`
+      )
+    }
+    if (node._tag === "Union") {
+      capture(false)
+      if (!node.types.length || node.checks || node.options?.mode === "oneOf" || getEmission(node) === "unsupported") {
+        return
+      }
+      const size = getFacts(node)!.nodes
+      if (size > 64 || size > budget) return
+      budget -= size
+      const members = flattenUnionMembers(node, path)
+      if (
+        members.length &&
+        members.every((m) =>
+          canInlineUnionMember(m.ast, "decode") && !needsPresenceCheck(m.ast) && m.ast._tag !== "Symbol" &&
+          m.ast._tag !== "UniqueSymbol" && (!m.ast.checks || getInlineChecks(m.ast.checks, m.ast._tag))
+        )
+      ) {
+        // Resolve each newly successful alternative once. This preserves which
+        // child registrations are visible if a later call needs the parser.
+        const checks = members.map((m) => {
+          const seen = variable(emitter)
+          slots.push(seen)
+          const guard = emitInlineUnionMember(m.ast, input, emitter, m.path, "decode")
+          return `((${guard})&&(${seen}===true||(${slot}.parse(${input},o),${seen}=true)))`
+        })
+        lines.push(`if(!(${checks.join("||")}))${failure(`${refAst},${input},${slot}.parse(${input},o)${parents}`)}`)
+        return input
+      }
+      const choice = objectChoice(node, input, emitter, lines)
+      if (!choice) return
+      const union = variable(emitter)
+      const errors: Array<string> = []
+      lines.push(`let ${output};${union}:{`)
+      for (let j = 0; j < node.types.length; j++) {
+        const type = node.types[j]
+        const ref = `${path}.types[${j}]`
+        const name = variable(emitter), label = variable(emitter)
+        lines.push(`let ${name};if(${choice[j]}){${label}:{`)
+        const decoded = visit(
+          lines,
+          type,
+          input,
+          ref,
+          "",
+          depth + 1,
+          slot,
+          (args) => `{${name}=[${args}];break ${label}}`
+        )
+        if (!decoded) return
+        lines.push(`${output}=${decoded};break ${union}}}`)
+        errors.push(name)
+      }
+      lines.push(`${failure(`${refAst},${input},[${errors.join(",")}]${parents}`)}}`)
+      return output
+    }
+    if (node._tag === "Arrays") {
+      if (node.encoding || node.checks || node.elements.length || node.rest.length !== 1 || isOptional(node.rest[0])) {
+        return
+      }
+      const j = variable(emitter), item = variable(emitter)
+      lines.push(`if(!Array.isArray(${input}))${err(input)}`)
+      capture(true)
+      lines.push(
+        `const ${output}=new Array(${input}.length)`,
+        `for(let ${j}=0;${j}<${output}.length;${j}++){const ${item}=${input}[${j}]`
+      )
+      const decoded = visit(
+        lines,
+        node.rest[0],
+        item,
+        path + ".rest[0]",
+        `,[${refAst},${input},${j}]${parents}`,
+        depth + 1,
+        slot,
+        failure
+      )
+      if (!decoded) return
+      lines.push(`${output}[${j}]=${decoded}}`)
+      return output
+    }
+    if (node._tag === "Objects") {
+      if (node.encoding || node.checks || (!node.propertySignatures.length && !node.indexSignatures.length)) return
+      lines.push(`if(typeof ${input}!=="object"||${input}===null||Array.isArray(${input}))${err(input)}`)
+      capture(true)
+      if (
+        !emitFields(node, input, output, lines, emitter, path, "decode", {
+          missing: (key, index) =>
+            failure(
+              `${refAst}.propertySignatures[${index}].type,R.missing,"type",[${refAst},${input},${key}]${parents}`
+            ),
+          visit: (type, arg, p, key, code) =>
+            visit(code, type, arg, p, `,[${refAst},${input},${key}]${parents}`, depth + 1, slot, failure)
+        })
+      ) return
+      if (node.indexSignatures.length) {
+        const index = node.indexSignatures[0]
+        if (
+          node.propertySignatures.length || node.indexSignatures.length !== 1 || index.parameter._tag !== "String" ||
+          index.parameter.checks || index.parameter.encoding || index.type.encoding
+        ) return
+        const keys = variable(emitter), k = variable(emitter), key = variable(emitter), arg = variable(emitter)
+        lines.push(
+          `const ${keys}=Object.keys(${input});for(let ${k}=0;${k}<${keys}.length;${k}++){const ${key}=${keys}[${k}],${arg}=${input}[${key}];if(${arg}===R.missing)continue`
+        )
+        const decoded = visit(
+          lines,
+          index.type,
+          arg,
+          path + ".indexSignatures[0].type",
+          `,[${refAst},${input},${key}]${parents}`,
+          depth + 1,
+          slot,
+          failure
+        )
+        if (!decoded) return
+        lines.push(
+          `R.assignProperty(${output},${key},${decoded})}`
+        )
+      }
+      return output
+    }
+    const test = (a: SchemaAST.AST, x: string, p: string, encoded = false) => {
+      const base = inlineTypePredicate(a, x, p, emitter)
+      if (!base || needsPresenceCheck(a) || a._tag === "Symbol" || a._tag === "UniqueSymbol" || getEncodingChecks(a)) {
+        return false
+      }
+      lines.push(`if(!(${base}))${err(x, encoded ? "source" : "type")}`)
+      if (a.checks) {
+        const checked = emitInlineChecks(a.checks, x, emitter, a._tag)
+        if (!checked) return false
+        lines.push(`if(!(${checked}))${err(x, encoded ? "sourceCheck" : "check")}`)
+      }
+      return true
+    }
+    if (!node.encoding) return test(node, input, path) ? input : undefined
+    const link = node.encoding[0]
+    if (
+      node.encoding.length !== 1 || link.to.encoding || link.transformation._tag !== "Transformation" ||
+      link.transformation.decode._tag !== "Transform" || !test(link.to, input, path + ".encoding[0].to", true)
+    ) return
+    converted = true
+    const transform = constant(
+      emitter,
+      link.transformation.decode.transform,
+      path + ".encoding[0].transformation.decode.transform"
+    )
+    lines.push(`const ${output}=(0,${transform})(${input})`)
+    return test(node, output, path) ? output : undefined
+  }
+  const out = visit(emitter.statements, ast, "i", "ast", "", 0, "root")
+  if (!out || !converted) return
+  return `const D=R.defaultParseOptions,C=[${emitter.bindings.join(",")}];let ${
+    slots.join(",")
+  };return singlePass(ast,resolve,(root,fail)=>function(i,o,m,d,j){
+    try{${emitter.statements.join(";")};return R.succeed(${out},d,j)}catch(e){return R.die(e)}
+  })`
+}
+
+const emitObject = (ast: SchemaAST.Objects, modeArg: string): string => {
   const initializers: Array<string> = []
   const transforms = new Map<object, string>()
   const bindTransform = (transform: object, path: string): string => {
@@ -1028,128 +1185,72 @@ const emitObject = (ast: SchemaAST.Objects): string => {
     return name
   }
   let usesInlinePropertyHandler = false
-  let usesInlinePropertyFailure = false
-  let usesInlineSourceFailure = false
   const lazyProperties = ast.propertySignatures.every((property) =>
     typeof property.name !== "symbol" && canInlineEncoding(property.type)
   )
-  if (lazyProperties) initializers.push("const p=i=>getProperties()[i]")
   const statements = [
     "if(i===R.missing)return R.missingExit",
     "if(o.errors===\"all\"||o.onExcessProperty!==void 0||(o.concurrency!==void 0&&o.concurrency!==1))return fallback(i,o)",
     "if(typeof i!==\"object\"||i===null||Array.isArray(i))return R.invalidType(ast,i,o)",
     lazyProperties ? "const out={}" : "const properties=getProperties(),out={}",
-    "const state={ast,input:i,out,options:o,issues:void 0}",
-    "let r,t,value"
+    "const state={ast,input:i,out,options:o,issues:void 0,mode:m}",
+    "let r,t,prop,h,v"
   ]
   ast.propertySignatures.forEach((property, index) => {
     const key = typeof property.name === "symbol" ? `properties[${index}].name` : JSON.stringify(String(property.name))
     const present = propertyPresence("i", key, property.name)
-    const handle =
-      `if(R.isSameExit(r)){if(h${index}){${assignProperty("out", key, `v${index}`, property.name)}}}else{` +
-      `if(!R.effectIsExit(r))return resume(state,${index},r);` +
-      `if(r._tag==="Success"&&(value=r[R.args])!==R.missing){${assignProperty("out", key, "value", property.name)}}` +
-      `else{t=step(state,p${index},r);if(t)return t}}`
     const propertyPath = `ast.propertySignatures[${index}].type`
     if (canInlineEncoding(property.type)) {
       usesInlinePropertyHandler = true
-      const descriptor = lazyProperties ? `p(${index})` : `p${index}`
-      const handleInline = `t=handle(state,${index},${descriptor},h${index},v${index},r);if(t)return t`
       const links = property.type.encoding
-      const sourceAst = links[links.length - 1].to
-      const sourcePath = `${propertyPath}.encoding[${links.length - 1}].to`
-      const source = inlineTypePredicate(sourceAst, `v${index}`, sourcePath)!
-      const sourceChecks = sourceAst.checks !== undefined
-      if (sourceChecks) initializers.push(`const s${index}=${sourcePath}`)
-      const checkSource = sourceChecks ? `const c${index}=R.getCheckIssues(s${index},v${index},false,o);` : ""
-      // Share cold diagnostics without adding a call to the successful path.
-      if (lazyProperties && links.length === 1 && property.name !== "__proto__") {
-        usesInlinePropertyFailure = true
-        const transformation = links[0].transformation
-        let decoded = `v${index}`
-        if (transformation._tag === "Transformation" && transformation.decode._tag === "Transform") {
-          const transform = bindTransform(
-            transformation.decode.transform,
-            `${propertyPath}.encoding[0].transformation.decode.transform`
-          )
-          decoded = `${transform}(v${index})`
-        }
-        const predicate = inlineTypePredicate(property.type, `x${index}`, propertyPath)!
-        let run = `const x${index}=${decoded};` +
-          `if(x${index}!==R.missing&&(${predicate})){out[${key}]=x${index}}` +
-          `else{t=invalid(state,${index},h${index},v${index},x${index},o);if(t)return t}`
-        if (sourceChecks) {
-          usesInlineSourceFailure = true
-          run = `${checkSource}if(c${index}===void 0){${run}}` +
-            `else{t=invalidSource(state,${index},h${index},v${index},c${index},o);if(t)return t}`
-        }
-        statements.push(
-          `const h${index}=${present},v${index}=h${index}?i[${key}]:R.missing`,
-          `if(v${index}!==R.missing&&(${source})){${run}}` +
-            `else{t=fallbackProperty(state,${index},h${index},v${index},o);if(t)return t}`
-        )
-        return
-      }
-      const fast: Array<string> = [`let x${index}=v${index};r=void 0;l${index}:{`]
-      if (sourceChecks) {
-        fast.push(
-          `${checkSource}if(c${index}!==void 0){r=R.invalidEncodingChecks(${descriptor}.type,v${index},c${index},o);break l${index}}`
-        )
-      }
-      for (let linkIndex = links.length - 1; linkIndex >= 0; linkIndex--) {
-        const transformation = links[linkIndex].transformation
-        if (transformation._tag === "Transformation" && transformation.decode._tag === "Transform") {
-          const transform = bindTransform(
-            transformation.decode.transform,
-            `${propertyPath}.encoding[${linkIndex}].transformation.decode.transform`
-          )
-          fast.push(`x${index}=${transform}(x${index})`)
-        }
-        const targetPath = linkIndex === 0
-          ? propertyPath
-          : `${propertyPath}.encoding[${linkIndex - 1}].to`
-        const target = linkIndex === 0 ? property.type : links[linkIndex - 1].to
-        const predicate = inlineTypePredicate(target, `x${index}`, targetPath)!
-        fast.push(
-          `if(x${index}===R.missing){r=R.missingExit;break l${index}}else if(!(${predicate})){r=R.invalidEncoding(${descriptor}.type,${linkIndex},v${index},x${index},o);break l${index}}`
-        )
-      }
-      fast.push(
-        `};if(r!==void 0){${handleInline}}else{${assignProperty("out", key, `x${index}`, property.name)}}`
-      )
-      const run = `if(v${index}!==R.missing&&(${source})){${
-        fast.join(";")
-      }}else{r=${descriptor}.parser(v${index},o);${handleInline}}`
+      const last = links.length - 1
+      const source = links[last].to
+      const sourcePath = `${propertyPath}.encoding[${last}].to`
+      const fail = (args = "") => `{t=handle(state,${index},h,v${args});if(t)return t;break field}`
       statements.push(
-        lazyProperties
-          ? `const h${index}=${present},v${index}=h${index}?i[${key}]:R.missing`
-          : `const p${index}=properties[${index}],h${index}=${present},v${index}=h${index}?i[${key}]:R.missing`,
-        run
+        `field:{const h=${present},v=h?i[${key}]:R.missing`,
+        `if(v===R.missing||!(${inlineTypePredicate(source, "v", sourcePath)}))${fail()}`
       )
+      if (source.checks) {
+        initializers.push(`const s${index}=${sourcePath}`)
+        statements.push(`const issues=R.getCheckIssues(s${index},v,false,o);if(issues!==void 0)${fail(",-1,issues")}`)
+      }
+      let arg = "v"
+      for (let j = last; j >= 0; j--) {
+        const transformation = links[j].transformation
+        if (transformation._tag === "Transformation" && transformation.decode._tag === "Transform") {
+          const transform = bindTransform(
+            transformation.decode.transform,
+            `${propertyPath}.encoding[${j}].transformation.decode.transform`
+          )
+          statements.push(`const x${j}=${transform}(${arg})`)
+          arg = `x${j}`
+        }
+        const target = j === 0 ? property.type : links[j - 1].to
+        const targetPath = j === 0 ? propertyPath : `${propertyPath}.encoding[${j - 1}].to`
+        const predicate = inlineTypePredicate(target, arg, targetPath)
+        statements.push(`if(${arg}===R.missing||!(${predicate}))${fail("," + j + "," + arg)}`)
+      }
+      statements.push(assignProperty("out", key, arg, property.name) + "}")
     } else {
+      // Still run the field parser. Defaults and custom decoders can produce a value for a missing key.
+      // A missing optional result needs no deletion unless an earlier field wrote the same key.
+      const needsStep = isOptional(property.type) ? ` if(r!==R.missingExit||${key} in out)` : ""
       statements.push(
-        `const p${index}=properties[${index}],h${index}=${present},v${index}=h${index}?i[${key}]:R.missing`,
-        `r=p${index}.parser(v${index},o)`,
-        handle
+        `prop=properties[${index}];r=prop.parser((h=${present})?(v=i[${key}]):R.missing,o${modeArg})`,
+        `if(!R.effectIsExit(r))return resume(state,${index},r)`,
+        `if(R.isSameExit(r)?h:r._tag==="Success"&&(v=r[R.args])!==R.missing){${
+          assignProperty("out", key, "v", property.name)
+        }}` +
+          `else${needsStep}{t=step(state,prop,r);if(t)return t}`
       )
     }
   })
-  statements.push("return R.succeed(out)")
+  statements.push("return R.succeed(out,d,j)")
   if (usesInlinePropertyHandler) {
     initializers.unshift(inlinePropertyHandler)
   }
-  if (usesInlinePropertyFailure) {
-    initializers.push(
-      "const invalid=(state,index,present,input,output,o)=>{const property=p(index);return handle(state,index,property,present,input,output===R.missing?R.missingExit:R.invalidEncoding(property.type,0,input,output,o))}",
-      "const fallbackProperty=(state,index,present,input,o)=>{const property=p(index);return handle(state,index,property,present,input,property.parser(input,o))}"
-    )
-  }
-  if (usesInlineSourceFailure) {
-    initializers.push(
-      "const invalidSource=(state,index,present,input,issues,o)=>{const property=p(index);return handle(state,index,property,present,input,R.invalidEncodingChecks(property.type,input,issues,o))}"
-    )
-  }
-  return `function({ast,getProperties,fallback,resume,step}){${initializers.join(";")};return function(i,o){try{${
+  return `function({ast,getProperties,fallback,resume,step}){${initializers.join(";")};return function(i,o,m,d,j){try{${
     statements.join(";")
   }}catch(e){return R.die(e)}}}`
 }

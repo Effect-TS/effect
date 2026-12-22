@@ -165,8 +165,13 @@ export function makeIs<T>(ast: SchemaAST.AST): <I>(input: I) => input is I & T {
 /** @internal */
 export function _is<T>(ast: SchemaAST.AST) {
   const typeAST = SchemaAST.toType(ast)
-  let guard: (<I>(input: I) => input is I & T) | undefined
-  return <I>(input: I): input is I & T => (guard ??= makeIs<T>(typeAST))(input)
+  // Resolve on first use so a compiler can still be installed. Replacing the
+  // initializer avoids a branch on every subsequent call to a small guard.
+  let guard: <I>(input: I) => input is I & T = <I>(input: I): input is I & T => {
+    guard = makeIs<T>(typeAST)
+    return guard(input)
+  }
+  return <I>(input: I): input is I & T => guard(input)
 }
 
 /** @internal */
@@ -958,7 +963,7 @@ const getValue = (value: unknown): Effect.Effect<any, SchemaIssue.Issue> => {
 export function run<T, R>(ast: SchemaAST.AST, mode?: InternalParser.Mode, parser?: Parser) {
   return (input: unknown, options?: SchemaAST.ParseOptions): Effect.Effect<T, SchemaIssue.Issue, R> => {
     parser ??= CompilerRegistry.resolve(ast).parser
-    const result = mode !== undefined && options === undefined && !CompilerRegistry.compilerAdaptersEnabled
+    const result = mode !== undefined && options === undefined && !CompilerRegistry.hasCustomDecoders
       ? parser(input, SchemaAST.defaultParseOptions, mode)
       : parser(input, options ?? SchemaAST.defaultParseOptions)
     return parserResult<T, R>(result, input)
@@ -1050,7 +1055,7 @@ function makeSyncEntry<T>(
   const decode = entry.decode
   let detailed: ((input: unknown, options?: SchemaAST.ParseOptions) => T) | undefined
   const run = decode === undefined
-    ? (input: unknown, parseOptions = SchemaAST.defaultParseOptions): T =>
+    ? (input: unknown, parseOptions?: SchemaAST.ParseOptions): T =>
       (detailed ??= makeDetailedSync<T>(entry))(input, parseOptions)
     : (input: unknown, parseOptions = SchemaAST.defaultParseOptions): T => {
       if (input === InternalParser.missing) {
@@ -1072,7 +1077,7 @@ function makeSyncEntry<T>(
 function makeDetailedSync<T>(
   entry: CompilerRegistry.Entry
 ): (input: unknown, options?: SchemaAST.ParseOptions) => T {
-  return asSync(run<T, never>(entry.ast, undefined, entry.decodeEffect))
+  return asSync(run<T, never>(entry.ast, Effect.mapErrorEager, entry.decodeEffect))
 }
 
 function asSync<T, E>(
@@ -1162,7 +1167,10 @@ export interface Parser {
   (
     input: unknown,
     options: SchemaAST.ParseOptions,
-    mode?: InternalParser.Mode
+    mode?: InternalParser.Mode,
+    // Only the compiled array loop supplies a destination for a completed element.
+    output?: Array<unknown>,
+    index?: number
   ): Effect.Effect<unknown, SchemaIssue.Issue, any>
 }
 
