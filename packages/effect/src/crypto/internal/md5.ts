@@ -7,9 +7,9 @@
  * helpers it uses from `src/utils.ts` and `src/_u64.ts`.
  *
  * Changes from upstream: merged into one file, removed the `Hash` interface,
- * cloning, input assertions, and `destroy` bookkeeping, and exposed only a
- * one-shot `md5(data)` function. The compression function and padding are
- * unchanged.
+ * input assertions, and `finished` and `destroy` bookkeeping, merged the
+ * cloning helpers into `clone`, and exposed only a `makeMd5()` hasher that
+ * digests a clone. The compression function and padding are unchanged.
  *
  * The MIT License (MIT)
  *
@@ -35,6 +35,7 @@
  *
  * @internal
  */
+import type { Hasher } from "../Digest.ts"
 
 // utils.ts
 const createView = (arr: Uint8Array): DataView => new DataView(arr.buffer, arr.byteOffset, arr.byteLength)
@@ -164,7 +165,26 @@ class MD5 {
     buffer.fill(0)
     return out
   }
+  clone(): MD5 {
+    const to = new MD5()
+    to.set(...this.get())
+    to.length = this.length
+    to.pos = this.pos
+    to.buffer.set(this.buffer)
+    return to
+  }
 }
 
 /** @internal */
-export const md5 = (data: Uint8Array): Uint8Array => new MD5().update(data).digest()
+export const makeMd5 = (): Hasher => {
+  const state = new MD5()
+  const hasher: Hasher = {
+    update(data) {
+      state.update(data)
+      return hasher
+    },
+    // `MD5.digest` clears its state, so it runs on a clone.
+    digest: () => state.clone().digest()
+  }
+  return hasher
+}

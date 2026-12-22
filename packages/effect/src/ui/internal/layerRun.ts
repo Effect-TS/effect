@@ -189,7 +189,7 @@ const counted = (
   env: Kernel.Env,
   scope: Scope.Scope
 ) => {
-  const stamp = { flush: tree.flush?.() ?? 0 }
+  const stamp = { flush: Kernel.since(tree) }
   const building = tree.building ??= new Set()
   building.add(stamp)
   const done = () => building.delete(stamp)

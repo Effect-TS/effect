@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
-import { expect, it } from "@effect/vitest"
-import { Clock, Context, Effect, Exit, Layer, Schema, Scope } from "effect"
+import { assert, expect, it } from "@effect/vitest"
+import { Clock, Context, Effect, Exit, Layer, Schema, Scope, Stream } from "effect"
 import { Command, MessageLog, Mount, Renderer, Route, Router, UiSchema } from "effect/ui"
 import { BrowserHost, BrowserRouter, Html } from "effect/ui/html"
 import { HtmlLocator } from "effect/ui/html/testing"
@@ -495,4 +495,84 @@ describe("view transitions", { concurrent: false }, () => {
       expect(app.textContent).toBe("went")
       expect(reports).toEqual([{ phase: "flush", duration: 4.3, budget: 4 }])
     }).pipe(Effect.scoped))
+
+  it.effect("settles an immediate redirect rendered by a deferred view transition callback", () =>
+    Effect.gen(function*() {
+      const transitions = yield* fakeTransitions()
+      const GuardRoute = Route.union({
+        Home: Route.make("/"),
+        Private: Route.make("/private"),
+        Login: Route.make("/login")
+      })
+      const GuardApp = Html.component({
+        name: "GuardApp",
+        props: Schema.Struct({ route: GuardRoute }),
+        model: GuardRoute,
+        message: GuardRoute
+      }).make({
+        init: ($) => $.props.route,
+        update: ($, route) =>
+          route._tag === "Private"
+            ? $.set(route).viewTransition().run(
+              Router.replace(GuardRoute, GuardRoute.Login()).pipe(Command.asNoop)
+            )
+            : $.set(route),
+        subscriptions: ({ model: route }) => [
+          Router.subscription(GuardRoute, route, (next) => next)
+        ],
+        view: (h, route) =>
+          GuardRoute.match(route, {
+            Home: () => h.main(h.h1("Home")),
+            Private: () => h.main(h.h1("Private")),
+            Login: () => h.main(h.h1("Login"), h.button.attr("autofocus", "").children("Sign in"))
+          })
+      })
+
+      window.history.replaceState(null, "", "/")
+      const app = yield* Effect.acquireRelease(
+        Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+        (element) => Effect.sync(() => element.remove())
+      )
+      const context = yield* Layer.build(BrowserRouter.layer({ routes: GuardRoute }))
+      const router = Context.get(context, Router.Router)
+      const settled: Array<string> = []
+      yield* Stream.runForEach(router.settled, (done) =>
+        Effect.sync(() => {
+          settled.push(done.location.url)
+        })).pipe(Effect.forkScoped)
+
+      yield* Effect.flatMap(
+        Router.currentRoute(GuardRoute),
+        (route) => BrowserHost.mountEffect(GuardApp, { route }, app)
+      ).pipe(Effect.provideContext(context))
+      yield* tick
+      assert.deepStrictEqual(settled, ["/"])
+
+      window.scrollTo(0, 420)
+      yield* router.push(GuardRoute.Private())
+      yield* tick
+      assert.strictEqual(transitions.started.length, 1)
+
+      transitions.started[0]!.update()
+      yield* tick
+
+      assert.deepStrictEqual(
+        {
+          pathname: window.location.pathname,
+          heading: app.querySelector("h1")?.textContent,
+          scrollY: window.scrollY,
+          announced: document.querySelector("[aria-live=polite]")?.textContent,
+          focused: document.activeElement === app.querySelector("button"),
+          settled
+        },
+        {
+          pathname: "/login",
+          heading: "Login",
+          scrollY: 0,
+          announced: "Login",
+          focused: true,
+          settled: ["/", "/login"]
+        }
+      )
+    }))
 })
