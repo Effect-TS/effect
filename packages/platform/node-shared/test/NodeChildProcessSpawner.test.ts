@@ -457,6 +457,23 @@ ${proxyProcessSource}`
       }).pipe(Effect.scoped, Effect.provide(proxyServices({ args: ["--input-type=module", "-e", program] })))
     }).pipe(Effect.provide(NodeFileSystem.layer), Effect.scoped))
 
+  it.live("closes a proxied output socket when the consumer stops reading early", () =>
+    Effect.gen(function*() {
+      const attach = vi.spyOn(ProxiedProcess.prototype, "attach")
+      yield* Effect.addFinalizer(() => Effect.sync(() => attach.mockRestore()))
+
+      yield* Effect.scoped(Effect.gen(function*() {
+        const handle = yield* ChildProcess.make(process.execPath, [
+          "-e",
+          "process.stdout.write(Buffer.alloc(1024 * 1024))"
+        ], { stdin: "ignore", stderr: "ignore" })
+        assert.isTrue(Option.isSome(yield* Stream.runHead(handle.stdout)))
+      }))
+
+      const stdout = attach.mock.calls[0][1]
+      assert.isTrue(stdout.destroyed)
+    }).pipe(Effect.provide(ProxyServices)))
+
   it("fails a spawn whose exit is lost while its stdio sockets are pending", () => {
     const released: Array<number> = []
     const child = new ProxiedProcess({ ref() {}, unref() {}, release: (id) => released.push(id) }, 7, [true, true])

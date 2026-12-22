@@ -861,7 +861,13 @@ const makeWith = Effect.fnUntraced(function*(
             Effect.all([Scope.close(inputScope, exit), releaseProcess(childProcess, exitSignal)], {
               concurrency: "unbounded",
               discard: true
-            })
+            }).pipe(Effect.ensuring(Effect.sync(() => {
+              // An unread socket can stay paused before EOF. The caller may still
+              // read after exit, so close it only when the command scope ends.
+              if (isReferenced && childProcess instanceof ProxyProcesses.ProxiedProcess && !childProcess.lost) {
+                for (const socket of childProcess.stdio) socket?.destroy()
+              }
+            })))
         )
 
         const pid = ProcessId(childProcess.pid!)
