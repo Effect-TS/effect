@@ -806,6 +806,8 @@ const MenuModel = Schema.Struct({
   hoverCloseDelay: Schema.Number,
   closeDelay: Schema.Number,
   hovering: Schema.Boolean,
+  // The pointer is over this submenu's trigger but hasn't moved, so the hover delay hasn't started.
+  resting: Schema.Boolean,
   stick: Schema.Boolean,
   active: Schema.NullOr(Schema.String),
   activeSource: MenuHighlightReason,
@@ -1302,15 +1304,17 @@ const enterTrigger = (
         { group: true }
       )
   }
+  const resting = pointerRests($)
   const next = UiStruct.evolve($.model, {
     hovering: true,
+    resting,
     hoverTrigger: message.key,
     hoverTriggerId: message.triggerId,
     hoverCloseDelay: message.closeDelay
   })
   if (disabledOf($)) return $.set(next)
   if (!props.open) {
-    return pointerRests($) ? $.set(next) : $.set(next).run(WaitBeforeHoverOpen.make({ delay: message.delay }))
+    return resting ? $.set(next) : $.set(next).run(WaitBeforeHoverOpen.make({ delay: message.delay }))
   }
   const stay = Command.interrupt(WaitBeforeHoverClose)
   return opensFor($.model, props, message.key, message.triggerId)
@@ -2716,6 +2720,7 @@ export const Menu = Html.component({
     hoverCloseDelay: 0,
     closeDelay: 0,
     hovering: false,
+    resting: false,
     stick: false,
     active: props.open && props.openMethod !== "keyboard" ? autoHighlighted(props) : null,
     activeSource: "none",
@@ -2942,11 +2947,12 @@ export const Menu = Html.component({
       if ($.props.parentItem === undefined) return $.model
       const next = UiStruct.evolve($.model, {
         rtl: parent.rtl,
-        parentTopLayer: parent.topLayer
+        parentTopLayer: parent.topLayer,
+        resting: $.model.hovering && parent.pointer === null
       })
       if (!$.props.open) {
-        // The pointer entered the trigger while still, and has now moved.
-        return next.hovering && parent.pointer === $.props.parentItem
+        // Only the first move starts the delay, so a consumer that declined the open isn't asked again.
+        return $.model.resting && next.hovering && parent.open && parent.pointer === $.props.parentItem
           ? $.set(next).run(WaitBeforeHoverOpen.make({ delay: $.props.delay ?? MenuTriggerHoverDefault }))
           : next
       }

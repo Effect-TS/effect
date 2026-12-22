@@ -82,6 +82,8 @@ const Config = Schema.Struct({
   viewport: Schema.Boolean,
   closeParentOnEsc: Schema.Boolean,
   refuseClose: Schema.Boolean,
+  refuseShare: Schema.optional(Schema.Boolean),
+  highlightItemOnHover: Schema.optional(Schema.Boolean),
   shareDisabled: Schema.Boolean,
   rtlRoot: Schema.Boolean,
   rtlShare: Schema.Boolean,
@@ -163,7 +165,7 @@ const Page = Html.component({
   update: {
     RequestedOpen: ($, { menu, reason, triggerId }) => ({
       ...$.model,
-      [menu === "root" ? "open" : "share"]: true,
+      [menu === "root" ? "open" : "share"]: menu === "root" || $.props.refuseShare !== true,
       triggerId: menu === "root" ? triggerId : $.model.triggerId,
       log: [
         ...$.model.log,
@@ -201,6 +203,7 @@ const Page = Html.component({
             id: "menu",
             modal: model.modal,
             topLayer: h.props.topLayer,
+            highlightItemOnHover: h.props.highlightItemOnHover,
             triggerId: h.props.viewport ? model.triggerId : undefined,
             ...(h.props.filter ? { query: model.query } : {})
           },
@@ -1150,9 +1153,9 @@ describe("Menu in a document", { concurrent: false }, () => {
       assert.strictEqual(document.activeElement, item("paste"))
     }))
 
-  it.effect("a still pointer over a submenu trigger doesn't open it until pressed", () =>
+  it.effect("a still pointer over a submenu trigger doesn't open it until pressed, even without hover highlighting", () =>
     Effect.gen(function*() {
-      yield* mountPage()
+      yield* mountPage({ highlightItemOnHover: false })
       keydown(byId("trigger"), "ArrowDown")
       yield* tick
       const share = item("share")
@@ -1168,6 +1171,26 @@ describe("Menu in a document", { concurrent: false }, () => {
       yield* tick
       assert.isTrue(shown("share-positioner"))
       assert.strictEqual(document.activeElement, share)
+    }))
+
+  it.effect("a declined hover open isn't requested again when the parent menu closes", () =>
+    Effect.gen(function*() {
+      const { log } = yield* mountPage({ refuseShare: true })
+      keydown(byId("trigger"), "ArrowDown")
+      yield* tick
+      hover(item("share"))
+      yield* tick
+      yield* TestClock.adjust("100 millis")
+      yield* tick
+      keydown(item("share"), "Escape")
+      yield* tick
+      yield* TestClock.adjust("100 millis")
+      yield* tick
+      assert.deepStrictEqual(log(), [
+        "root RequestedOpen list-navigation",
+        "share RequestedOpen trigger-hover",
+        "root RequestedClose escape-key"
+      ])
     }))
 
   it.effect("keeps focus in the popup when the focused item is removed while open", () =>
