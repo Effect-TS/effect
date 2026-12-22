@@ -34,7 +34,7 @@ import type * as Socket from "effect/socket/Socket"
 import * as Stream from "effect/Stream"
 import type * as Http from "node:http"
 import type * as Https from "node:https"
-import { type Duplex, Readable } from "node:stream"
+import { addAbortSignal, type Duplex, finished, Readable } from "node:stream"
 import * as Consumers from "node:stream/consumers"
 import { http, https } from "./internal/http.ts"
 import { NodeHttpIncomingMessage } from "./NodeHttpIncomingMessage.ts"
@@ -249,6 +249,7 @@ interface UndiciResponseSource {
   readonly statusCode: number
   readonly headers: Undici.Dispatcher.ResponseData["headers"]
   readonly body: Readable & { arrayBuffer(): Promise<ArrayBuffer> }
+  readonly trailers: Undici.Dispatcher.ResponseData["headers"]
   readonly upgraded?: Duplex | undefined
 }
 
@@ -264,10 +265,11 @@ const dispatchUpgrade = (
     let controller: Undici.Dispatcher.DispatchController | undefined
     let body: UpgradeResponseBody | undefined
     let reason: globalThis.Error | undefined
+    const trailers: Undici.Dispatcher.ResponseData["headers"] = {}
+    // Only reached before the response starts, as its body then handles the abort.
     const abort = (error: globalThis.Error) => {
       reason ??= error
-      if (body !== undefined) body.destroy(error)
-      else controller?.abort(error)
+      controller?.abort(error)
     }
     const onAbort = () => abort(signal.reason)
     const fail = (cause: unknown) =>
@@ -287,21 +289,22 @@ const dispatchUpgrade = (
         },
         onRequestUpgrade(_, statusCode, headers, socket) {
           done()
-          const body = new UpgradeResponseBody(undefined)
+          const body = destroyOnAbort(new UpgradeResponseBody(undefined), signal)
           body.push(null)
           // undici has already pushed back the bytes past the response head
-          resume(Effect.succeed({ statusCode, headers, body, upgraded: takeOver(socket, undefined, signal) }))
+          resume(Effect.succeed({ statusCode, headers, body, trailers, upgraded: takeOver(socket, undefined, signal) }))
         },
         onResponseStart(c, statusCode, headers) {
           if (statusCode < 200) return
-          body = new UpgradeResponseBody(c)
-          resume(Effect.succeed({ statusCode, headers, body }))
+          done()
+          body = destroyOnAbort(new UpgradeResponseBody(c), signal)
+          resume(Effect.succeed({ statusCode, headers, body, trailers }))
         },
         onResponseData(c, chunk) {
           if (!body!.push(chunk)) c.pause()
         },
-        onResponseEnd() {
-          done()
+        onResponseEnd(_, fields) {
+          Object.assign(trailers, fields)
           body!.push(null)
         },
         onResponseError(_, cause) {
@@ -330,7 +333,11 @@ class UpgradeResponseBody extends Readable {
     this.controller?.resume()
   }
   override _destroy(error: globalThis.Error | null, callback: (error?: globalThis.Error | null) => void) {
-    if (!this.readableEnded) this.controller?.abort(error ?? new globalThis.Error("The response body was destroyed"))
+    if (!this.readableEnded) {
+      // Without an error, an `end` that is already queued would still be emitted.
+      error ??= new globalThis.Error("The response body was destroyed")
+      this.controller?.abort(error)
+    }
     callback(error)
   }
   arrayBuffer(): Promise<ArrayBuffer> {
@@ -516,6 +523,18 @@ class UndiciResponse extends Inspectable.Class implements HttpClientResponse, Pi
     return upgradeSocket(this, this.source.upgraded)
   }
 
+  private trailersEffect?: Effect.Effect<Option.Option<Headers.Headers>, Error.HttpClientError>
+  get trailers(): Effect.Effect<Option.Option<Headers.Headers>, Error.HttpClientError> {
+    return this.trailersEffect ??= awaitTrailers(this.source.body, this.source, (cause) =>
+      new Error.HttpClientError({
+        reason: new Error.DecodeError({
+          request: this.request,
+          response: this,
+          cause
+        })
+      })).pipe(Effect.cached, Effect.runSync)
+  }
+
   toJSON(): unknown {
     return IncomingMessage.inspect(this, {
       _id: "effect/http/HttpClientResponse",
@@ -617,6 +636,40 @@ const upgradeSocket = (
     })
   )
 }
+
+// -----------------------------------------------------------------------------
+// Response bodies
+// -----------------------------------------------------------------------------
+
+// Aborting a request does not stop a body that has already arrived in full, so
+// without this a read could still finish after the abort. The signal is ignored
+// once the body has ended, as the client aborts every streamed request.
+const destroyOnAbort = <A extends Readable>(body: A, signal: AbortSignal): A =>
+  addAbortSignal(signal, body.on("error", noopErrorHandler))
+
+// Only listens to the body while trailers are being awaited, so an abandoned
+// response can still be garbage collected and aborted.
+const awaitTrailers = <E>(
+  body: Readable,
+  source: {
+    readonly trailers: Undici.Dispatcher.ResponseData["headers"]
+    readonly aborted?: boolean | undefined
+  },
+  onError: (cause: unknown) => E
+): Effect.Effect<Option.Option<Headers.Headers>, E> =>
+  Effect.callback((resume) => {
+    const cleanup = finished(body, { readable: true, writable: false }, (cause) => {
+      cleanup()
+      resume(
+        // A destroyed body still emits an `end` that was already queued. The Undici
+        // bodies fail instead, and `node:http` marks the response as aborted.
+        cause == null && source.aborted !== true
+          ? Effect.succeedSome(Headers.fromInput(source.trailers))
+          : Effect.fail(onError(cause ?? new globalThis.Error("The response body closed before its end")))
+      )
+    })
+    return Effect.sync(cleanup)
+  })
 
 // -----------------------------------------------------------------------------
 // node:http
@@ -880,13 +933,13 @@ const waitForResponse = (nodeRequest: Http.ClientRequest, request: HttpClientReq
 
     function onResponse(response: Http.IncomingMessage) {
       nodeRequest.off("error", onError)
-      resume(Effect.succeed([response]))
+      resume(Effect.succeed([destroyOnAbort(response, signal)]))
     }
     nodeRequest.on("response", onResponse)
 
     function onUpgrade(response: Http.IncomingMessage, socket: Duplex, head: Buffer) {
       nodeRequest.off("error", onError)
-      resume(Effect.succeed([response, takeOver(socket, head, signal)]))
+      resume(Effect.succeed([destroyOnAbort(response, signal), takeOver(socket, head, signal)]))
     }
     nodeRequest.on("upgrade", onUpgrade)
 
@@ -960,6 +1013,14 @@ class NodeHttpResponse extends NodeHttpIncomingMessage<Error.HttpClientError> im
 
   get upgrade(): Effect.Effect<Socket.Socket, Error.HttpClientError> {
     return upgradeSocket(this, this.upgraded)
+  }
+
+  private trailersEffect?: Effect.Effect<Option.Option<Headers.Headers>, Error.HttpClientError>
+  get trailers(): Effect.Effect<Option.Option<Headers.Headers>, Error.HttpClientError> {
+    return this.trailersEffect ??= awaitTrailers(this.source, this.source, this.onError).pipe(
+      Effect.cached,
+      Effect.runSync
+    )
   }
 
   cachedCookies?: Cookies.Cookies

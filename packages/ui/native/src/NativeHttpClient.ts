@@ -474,6 +474,10 @@ class Response extends Inspectable.Class implements HttpClientResponse.HttpClien
     )
   }
 
+  get trailers(): Effect.Effect<Option.Option<Headers.Headers>> {
+    return Effect.succeedNone
+  }
+
   toJSON(): unknown {
     return HttpIncomingMessage.inspect(this, {
       _id: "HttpClientResponse",
