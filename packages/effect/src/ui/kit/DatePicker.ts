@@ -177,7 +177,8 @@ import {
   isOutOfRange,
   monthCount,
   normalizeOptional,
-  startOfMonth
+  startOfMonth,
+  windowOf
 } from "./internal/calendar.ts"
 import { isElement } from "./internal/dom.ts"
 import { trackComposing } from "./internal/interaction.ts"
@@ -326,10 +327,10 @@ type DatePickerUpdate = Component.Update<
 const pick = ($: DatePickerUpdate, date: DateTime.Utc | null) => {
   const picked = $.emit(DatePickerEvents.Picked({ date }))
   return date === null ||
-      inWindow({
-        monthStart: startOfMonth($.props.month),
-        months: monthCount($.props.months)
-      }, date)
+      inWindow(
+        windowOf(startOfMonth($.props.month), monthCount($.props.months)),
+        date
+      )
     ? picked
     : picked.emit(
       DatePickerEvents.RequestedMonth({ month: startOfMonth(date) })

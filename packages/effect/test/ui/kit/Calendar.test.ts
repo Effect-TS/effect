@@ -728,6 +728,53 @@ describe("Calendar", () => {
       )
     }))
 
+  it.effect("calendar: \"persian\" shows and navigates Jalali months over the same UTC dates", () =>
+    Effect.gen(function*() {
+      const persian = (extra: Partial<CalendarProps> = {}) =>
+        baseProps({ calendar: "persian", locale: "fa-IR", value: null, ...extra })
+
+      // 30 Esfand 1403, the last day of a leap year
+      const scene = yield* makeScene(persian({ month: utc("2025-03-20"), today: utc("2025-03-20") }))
+      scene.parts(({ months: [month], weekdays }) => {
+        assert.strictEqual(iso(month.month), "2025-02-19")
+        assert.strictEqual(month.title, "۱۴۰۳ اسفند")
+        assert.strictEqual(weekdays[0]!.long, "شنبه")
+        assert.strictEqual(iso(month.weeks[0]![0]!), "2025-02-15")
+        assert.strictEqual(iso(month.weeks.at(-1)![6]!), "2025-03-21")
+      })
+      owns(scene, dayLoc("2025-03-20"), {
+        "aria-label": "۱۴۰۳ اسفند ۳۰, پنجشنبه",
+        "data-outside-month": undefined
+      })
+      owns(scene, dayLoc("2025-03-21"), { "data-outside-month": "" })
+
+      const requests = (month: string) => CalendarEvents.RequestedMonth({ month: utc(month) })
+      scene.click(loc("prev")).emitted(requests("2025-01-20"))
+      scene.click(loc("next")).emitted(requests("2025-03-21"))
+      scene.focus(dayLoc("2025-03-20"))
+      scene.keydown(dayLoc("2025-03-20"), "PageUp").emitted(requests("2025-01-20"))
+      scene.keydown(dayLoc("2025-03-20"), "PageDown").emitted(requests("2025-03-21"))
+      // Esfand 1404 has 29 days
+      scene.keydown(dayLoc("2025-03-20"), "PageDown", { shift: true }).emitted(requests("2026-02-20"))
+      syncMonth(scene, persian({ month: utc("2026-02-20") }))
+      assert.deepStrictEqual(focused(scene), ["2026-03-20"])
+
+      // Switching the calendar moves the grid to the month of the same date
+      syncMonth(scene, persian({ month: utc("2026-02-20"), calendar: "gregory" }))
+      scene.parts(({ months: [month] }) => assert.strictEqual(iso(month.month), "2026-02-01"))
+      assert.deepStrictEqual(focused(scene), ["2026-02-20"])
+
+      // Bounds inside Farvardin 1405, which spans March 21 to April 20
+      const bounded = yield* makeScene(
+        persian({ month: utc("2026-04-01"), min: utc("2026-03-25"), max: utc("2026-04-15") })
+      )
+      owns(bounded, loc("prev"), { disabled: "" })
+      owns(bounded, loc("next"), { disabled: "" })
+      owns(bounded, dayLoc("2026-03-24"), { disabled: "" })
+      owns(bounded, dayLoc("2026-03-25"), { disabled: undefined, tabindex: "0" })
+      owns(bounded, dayLoc("2026-04-16"), { disabled: "" })
+    }))
+
   it.effect("shows multiple consecutive months with one tab stop, disabled duplicate outside days, and cross-grid keyboard navigation", () =>
     Effect.gen(function*() {
       const dayIn = (monthIndex: number, date: string) => loc(`day-${monthIndex}-${date}`)
