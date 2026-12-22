@@ -36,6 +36,7 @@ import type * as JsonSchema from "../JsonSchema.ts"
 import * as Latch from "../Latch.ts"
 import * as Layer from "../Layer.ts"
 import * as Option from "../Option.ts"
+import type { PlatformError } from "../PlatformError.ts"
 import * as Predicate from "../Predicate.ts"
 import * as PubSub from "../PubSub.ts"
 import * as Queue from "../Queue.ts"
@@ -137,6 +138,8 @@ interface ServerState {
     readonly awaiting: Set<Deferred.Deferred<void>>
   }
   readonly globalMiddleware: Array<middleware.Fn<any, any, any>>
+  // Where `runStdio` builds its `registrations`, so they live as long as the registry.
+  readonly registrations: { readonly memoMap: Layer.MemoMap; readonly scope: Scope.Scope }
 }
 type WithState = McpServer["Service"] & { [stateKey]: ServerState }
 const serverState = (server: McpServer["Service"]): ServerState => (server as WithState)[stateKey]
@@ -1186,6 +1189,8 @@ export class McpServer extends Context.Service<McpServer, {
    */
   static readonly make = Effect.gen(function*() {
     const internalCore = yield* McpCore.make
+    const memoMap = Layer.CurrentMemoMap.forkOrCreate(yield* Effect.context<never>(), { fresh: [McpServer.layer] })
+    const scope = yield* Effect.scope
     const toolIndex = new Map<string, number>()
     const tools = Arr.empty<{
       readonly tool: McpTool
@@ -1580,7 +1585,8 @@ export class McpServer extends Context.Service<McpServer, {
         addSkillFile: (options) => addResource(options, false),
         notifications: notificationsQueue,
         notificationDelivery,
-        globalMiddleware
+        globalMiddleware,
+        registrations: { memoMap, scope }
       }
     }
     return McpServer.of(service)
@@ -2819,7 +2825,7 @@ const layerWithRuntime = (options: {
   readonly cacheHints?: CacheHints | undefined
   readonly allowSubscriptions?: boolean | undefined
   readonly registrations?: Layer.Layer<any, any, any> | undefined
-}, transport: "custom" | "http" | "stdio") =>
+}, transport: "custom" | "http") =>
   Layer.effectDiscard(
     Effect.gen(function*() {
       const cacheHints = yield* normalizeCacheHints(options.cacheHints)
@@ -2869,6 +2875,10 @@ const layerWithRuntime = (options: {
  * stopping the server does not report a client disconnect. In either mode,
  * stopping the server abandons the requests it interrupts without replying.
  *
+ * When the session ends, the fiber that built the layer is interrupted, so
+ * `Layer.launch` exits with code `0`. When writing to stdout fails, the failure
+ * is logged to stderr and the exit code is `1`.
+ *
  * stdout is reserved for protocol messages. The layer sets `Logger.LogToStderr`
  * for the server and its `registrations`, so the default logger and the TTY
  * pretty logger write to stderr.
@@ -2884,6 +2894,15 @@ const layerWithRuntime = (options: {
  * process alive after the client closes stdin. Use `onStdinEnd: "interrupt"`
  * to stop the server when the client goes away.
  *
+ * Interrupting the server, as on `SIGTERM`, discards responses that have not
+ * been written yet.
+ *
+ * The application exits when the session ends only if the fiber that launched
+ * it also builds this layer. Merging it with other layers, as with
+ * `Layer.mergeAll`, builds it in a child fiber, and the application keeps
+ * running. Use `runStdio` when completion matters.
+ *
+ * @see {@link runStdio} for an effect that completes when the session ends
  * @see {@link layer} for running over an existing `RpcServer.Protocol`
  * @see {@link layerHttp} for the single-endpoint HTTP transport
  *
@@ -2916,15 +2935,149 @@ export const layerStdio = <
   | RegistrationServices<RR>
   | McpRequest.From<"Requires", RemainingRequestServices<RR, ProvidedServices<Protocols>>>
 > =>
-  layerWithRuntime(options, "stdio").pipe(
-    Layer.provide(McpRuntime.layer(options.protocols)),
-    Layer.provide(RpcServer.layerProtocolStdio({ onStdinEnd: options.onStdinEnd })),
-    Layer.provide(Layer.succeed(
-      RpcSerialization.RpcSerialization,
-      mcpStdioSerialization(options.protocols, options.maxBufferSize)
-    )),
+  Layer.effectDiscard(Effect.flatMap(makeStdioSession(options), RpcServer.forkStdioSession)).pipe(
+    Layer.provide(options.registrations ?? Layer.empty),
+    Layer.provideMerge(McpServer.layer),
     Layer.provide(Layer.succeed(LogToStderr, true))
   ) as any
+
+/**
+ * Runs an MCP server over standard input and output until the session ends.
+ *
+ * **When to use**
+ *
+ * Use to embed a stdio server in a larger program that needs to know when the
+ * session has completed or why it failed.
+ *
+ * **Details**
+ *
+ * The effect succeeds once stdin has ended and stdout has finished writing, and
+ * fails with the original `PlatformError` when writing to stdout fails. It
+ * waits for the finalizers of interrupted handlers before it completes.
+ * `onStdinEnd`, `maxBufferSize`, logging and request-level dependencies work as
+ * in `layerStdio`.
+ *
+ * The `McpServer` registry comes from the caller, so tools can be registered
+ * before the server starts. Fork the effect to keep registering while it runs.
+ * Several sessions can share one registry when each has its own `Stdio`.
+ *
+ * `registrations` are built before the server reads its first request. They
+ * belong to the registry rather than the session: the same layer value is built
+ * once per registry and released with it.
+ *
+ * **Gotchas**
+ *
+ * If `registrations` fails to build, whatever it registered before failing
+ * stays in the registry.
+ *
+ * Sessions that share a registry also share its notifications, so one session
+ * can receive a notification meant for another.
+ *
+ * **Example** (Registering a resource before serving a session)
+ *
+ * ```ts
+ * import { NodeRuntime, NodeStdio } from "@effect/platform-node"
+ * import { Effect } from "effect"
+ * import { McpProtocol, McpServer } from "effect/ai"
+ *
+ * const program = Effect.gen(function*() {
+ *   yield* McpServer.registerResource({
+ *     uri: "file:///readme.txt",
+ *     name: "readme",
+ *     content: Effect.succeed("Hello")
+ *   })
+ *
+ *   yield* McpServer.runStdio({
+ *     name: "Demo",
+ *     version: "1.0.0",
+ *     protocols: [McpProtocol.v2025_11_25]
+ *   })
+ * }).pipe(
+ *   Effect.provide([McpServer.McpServer.layer, NodeStdio.layer])
+ * )
+ *
+ * NodeRuntime.runMain(program)
+ * ```
+ *
+ * @see {@link layerStdio} for the layer form
+ * @see {@link run} for running over an existing `RpcServer.Protocol`
+ *
+ * @stability unstable
+ * @category running
+ * @since 4.2.2
+ */
+export const runStdio = <
+  const Protocols extends Arr.NonEmptyReadonlyArray<McpProtocol.ProtocolAdapter>,
+  RA = never,
+  RE = never,
+  RR = never
+>(options: {
+  readonly name: string
+  readonly version: string
+  readonly instructions?: string | undefined
+  readonly description?: string | undefined
+  readonly websiteUrl?: string | undefined
+  readonly icons?: ReadonlyArray<McpSchema.Icon> | undefined
+  readonly protocols: Protocols
+  readonly extensions?: ServerExtensions | undefined
+  readonly cacheHints?: CacheHints | undefined
+  readonly registrations?: Layer.Layer<RA, RE, RR> | undefined
+  readonly onStdinEnd?: "drain" | "interrupt" | undefined
+  readonly maxBufferSize?: number | "unbounded" | undefined
+}): Effect.Effect<
+  void,
+  Cause.IllegalArgumentError | PlatformError | RE,
+  | McpServer
+  | Stdio
+  | RegistrationServices<RR>
+  | McpRequest.From<"Requires", RemainingRequestServices<RR, ProvidedServices<Protocols>>>
+> =>
+  Effect.gen(function*() {
+    const session = yield* makeStdioSession(options)
+    yield* options.registrations === undefined
+      ? session
+      : Effect.provideContext(session, yield* buildRegistrations(options.registrations))
+  }).pipe(Effect.provideService(LogToStderr, true)) as any
+
+// The handlers stay in the registry after the session ends, so the registry owns their resources.
+const buildRegistrations = Effect.fnUntraced(function*(registrations: Layer.Layer<any, any, any>) {
+  const server = yield* McpServer
+  const { memoMap, scope } = serverState(server).registrations
+  // Registrations that provide `McpServer.layer` themselves must reach this registry.
+  yield* memoMap.getOrElseMemoize(McpServer.layer, scope, () => Effect.succeed(Context.make(McpServer, server)))
+  return yield* Layer.buildWithMemoMap(registrations, memoMap, scope)
+})
+
+// Validates the options before returning the session, so `layerStdio` can fail its build with invalid ones.
+const makeStdioSession = Effect.fnUntraced(function*(
+  options: Omit<Parameters<typeof runWithRuntime>[0], "cacheHints"> & {
+    readonly protocols: Arr.NonEmptyReadonlyArray<McpProtocol.ProtocolAdapter>
+    readonly cacheHints?: CacheHints | undefined
+    readonly onStdinEnd?: "drain" | "interrupt" | undefined
+    readonly maxBufferSize?: number | "unbounded" | undefined
+  }
+) {
+  const cacheHints = yield* normalizeCacheHints(options.cacheHints)
+  const runtime = yield* McpRuntime.make(options.protocols)
+  return RpcServer.makeProtocolWithStdout(options).pipe(
+    Effect.provideService(
+      RpcSerialization.RpcSerialization,
+      mcpStdioSerialization(options.protocols, options.maxBufferSize)
+    ),
+    // Racing interrupts both sides together, so a stalled stdout cannot hold up handler cleanup.
+    Effect.flatMap(({ protocol, stdout }) =>
+      Effect.raceFirst(
+        stdout,
+        Effect.provideService(
+          runWithRuntime({ ...options, cacheHints }, runtime, "stdio"),
+          RpcServer.Protocol,
+          protocol
+        )
+      )
+    ),
+    Effect.scoped
+  )
+})
 
 const mcpStdioSerialization = (
   protocols: Arr.NonEmptyReadonlyArray<McpProtocol.ProtocolAdapter>,
