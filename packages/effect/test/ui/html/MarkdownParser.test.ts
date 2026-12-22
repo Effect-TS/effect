@@ -335,6 +335,21 @@ describe("parseMarkdown", { concurrent: false }, () => {
     assert.deepStrictEqual(parseMarkdownLenient(source).document.blocks, expected)
   })
 
+  it("ends a table at the row that exceeds the document's padding limit", () => {
+    // Each body row is missing 999 cells, so 65 rows fit in the limit of 65,536.
+    const table = lines("|a".repeat(1000), "|-".repeat(1000), ...Array<string>(40).fill("| x |"))
+    const { document, problems } = parseMarkdownLenient(lines(table, "", table))
+
+    assert.deepStrictEqual(
+      document.blocks.map((block) => block._tag === "Table" ? block.bodyRows.length : block),
+      [40, 25, {
+        _tag: "Paragraph",
+        content: [{ _tag: "Text", value: Array<string>(15).fill("| x |").join("\n") }]
+      }]
+    )
+    assert.deepStrictEqual(problems.map((problem) => problem.line), [71])
+  })
+
   it("round-trips through the JSON wire form", () => {
     const document = parseMarkdown(
       lines(
