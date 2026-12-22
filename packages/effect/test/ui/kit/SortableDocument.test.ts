@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { assert, describe, it } from "@effect/vitest"
-import { Effect, Schema } from "effect"
+import { Effect, Schema, Stream } from "effect"
 import { Mount, UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { Sortable } from "effect/ui/kit"
@@ -138,4 +138,44 @@ describe("Sortable in a document", { concurrent: false }, () => {
       activate(movedA, "touch")
       assert.strictEqual(clicks, 0)
     }).pipe(Effect.scoped))
+
+  it.effect("horizontal trackDrag drops onto the target row of a wrapped grid", () =>
+    Effect.gen(function*() {
+      const app = yield* container
+      const list = app.appendChild(document.createElement("ul"))
+      list.setAttribute(Sortable.list, "tiles")
+
+      const place = yield* layout
+      // 20 tiles (100x100px, 8px gap) wrapped across 4 rows of 6 columns:
+      // 0-5, 6-11, 12-17, 18-19.
+      place(list, 0, 0, 640, 424)
+      const tiles = Array.from({ length: 20 }, (_, i) => {
+        const tile = list.appendChild(document.createElement("li"))
+        tile.setAttribute(Sortable.item, `tile-${i}`)
+        place(tile, (i % 6) * 108, Math.floor(i / 6) * 108, 100, 100)
+        return tile
+      })
+
+      const drops: Array<Sortable.Event> = []
+      yield* Effect.forkScoped(
+        Stream.runForEach(Sortable.trackDrag(list, { orientation: "horizontal" }), (event) =>
+          Effect.sync(() => {
+            if (event._tag === "Dropped") drops.push(event)
+          }))
+      )
+      yield* tick
+
+      // Drag tile 0 onto the left half of tile 14 (third row, third column).
+      pointer(tiles[0], "pointerdown", 50, 50, "mouse")
+      pointer(tiles[14], "pointermove", 230, 260, "mouse")
+      pointer(tiles[14], "pointerup", 230, 260, "mouse")
+      yield* tick
+
+      assert.deepStrictEqual(drops, [{
+        _tag: "Dropped",
+        id: "tile-0",
+        from: { list: "tiles", index: 0 },
+        to: { list: "tiles", index: 13 }
+      }])
+    }))
 })
