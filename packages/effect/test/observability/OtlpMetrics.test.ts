@@ -505,6 +505,15 @@ describe("OtlpMetrics", () => {
       }).pipe(Effect.provide(TestLayerDelta), Effect.provideService(Metric.MetricRegistry, new Map())))
   })
 
+  it.effect("snapshot covers the interval from startTime to now", () =>
+    Effect.gen(function*() {
+      yield* TestClock.adjust("1 second")
+      yield* Metric.update(Metric.counter("counter"), 1)
+      const [metric] = yield* OtlpMetrics.snapshot({ startTime: 5n })
+      const point = metric.sum?.dataPoints[0]
+      assert.deepStrictEqual([point?.startTimeUnixNano, point?.timeUnixNano], ["5", "1000000000"])
+    }).pipe(Effect.provideService(Metric.MetricRegistry, new Map())))
+
   it.effect("maps unit attributes to UCUM", () =>
     Effect.gen(function*() {
       yield* Metric.update(Metric.timer("unit_timer_test", { boundaries: [10, 100] }), Duration.millis(5))

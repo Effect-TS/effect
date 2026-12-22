@@ -78,7 +78,8 @@ describe("Chat", () => {
           { role: "user", content: "Look it up" },
           {
             role: "assistant",
-            content: [{ type: "tool-call", id: "call-1", name: "Lookup", params: { key: "a" } }]
+            content: [{ type: "tool-call", id: "call-1", name: "Lookup", params: { key: "a" } }],
+            options: { "effect/ai": { finishReason: "tool-calls", usage: { inputTokens: {}, outputTokens: {} } } }
           },
           {
             role: "tool",
@@ -413,10 +414,17 @@ describe("Chat", () => {
 
       yield* chat.generateText({ prompt: "test user message" }).pipe(
         TestUtils.withLanguageModel({
-          generateText: [{
-            type: "text",
-            text: "test assistant message"
-          }]
+          generateText: [
+            { type: "response-metadata", id: "resp_1", modelId: "model-a", timestamp: "2026-12-12T10:00:00.000Z" },
+            // A provider fallback reports only the new model
+            { type: "response-metadata", modelId: "model-b" },
+            { type: "text", text: "test assistant message" },
+            {
+              type: "finish",
+              reason: "stop",
+              usage: { inputTokens: { total: 5, cacheRead: undefined }, outputTokens: { total: 2 } }
+            }
+          ]
         })
       )
 
@@ -429,7 +437,20 @@ describe("Chat", () => {
       const options = { [Chat.Persistence.key]: { messageId: "msg_abc123" } }
       const expectedHistory = Prompt.make([
         { role: "user", content: [{ type: "text", text: "test user message" }], options },
-        { role: "assistant", content: [{ type: "text", text: "test assistant message" }], options }
+        {
+          role: "assistant",
+          content: [{ type: "text", text: "test assistant message" }],
+          options: {
+            ...options,
+            "effect/ai": {
+              responseId: "resp_1",
+              modelId: "model-b",
+              timestamp: "2026-12-12T10:00:00.000Z",
+              finishReason: "stop",
+              usage: { inputTokens: { total: 5 }, outputTokens: { total: 2 } }
+            }
+          }
+        }
       ])
 
       assert.deepStrictEqual(chatHistory, expectedHistory)

@@ -125,18 +125,20 @@ describe("OtlpLogger", () => {
       })
       const fiber = yield* Effect.fiber
       const observedTime = yield* Clock.currentTimeNanos
-      logger.log({
+      const entry: Logger.Options<unknown> = {
         fiber,
         message: "test",
         logLevel: "Info",
         cause: Cause.empty,
         date: new Date(1234)
-      })
+      }
+      logger.log(entry)
       yield* (yield* OtlpExporter.Flusher).flush
 
       const record = logRecordOf(requests[0])
       assert.strictEqual(record.timeUnixNano, "1234000000")
       assert.strictEqual(record.observedTimeUnixNano, observedTime.toString())
+      assert.deepStrictEqual(OtlpLogger.format().log(entry), record)
     })).pipe(
       Effect.provide(OtlpExporter.layerFlusher),
       Effect.provide(OtlpSerialization.layerJson),
