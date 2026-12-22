@@ -35,15 +35,14 @@ export function classify(stack: ReadonlyArray<Frame>): Category {
   const centralMake = stack.findIndex((frame) =>
     inFile(frame, "/src/internal/schema/make.ts") && frame.functionName === "make"
   )
-  // V8 can inline SchemaParser.make and omit its frame. In these fixtures,
-  // central make has no getter-bearing options: its only eager AST/Function
-  // subtree is toType, including the WeakMap memoizer in Function.ts.
+  // Older revisions eagerly called toType inside make. V8 may omit the
+  // inlined SchemaParser.make frame in profiles from those revisions.
   if (
     centralMake > 0 &&
     stack.slice(0, centralMake).some((frame) => inFile(frame, "/src/SchemaAST.ts") || inFile(frame, "/src/Function.ts"))
   ) return "type-projection"
   if (stack.some((frame) => inFile(frame, "/src/SchemaAST.ts"))) return "ast"
-  if (centralMake >= 0) {
+  if (stack.some((frame) => inFile(frame, "/src/internal/schema/make.ts"))) {
     return "schema-object"
   }
   if (stack.some((frame) => frame.url.includes("/packages/effect/src/"))) return "schema-api"

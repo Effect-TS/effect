@@ -331,19 +331,20 @@ export const focusFinal = (
   const marked = byAttribute(root, "data-final-focus", popupId)
   const back = marked ?? fallback
   if (back !== null && (marked !== null || lost)) {
-    const from = activeOf(root)
-    focusWith(back, safeRing(back, ringFor(method, from)))
-    // A modal dialog opened in the same render already made the page inert.
-    if (from !== null && from !== back && activeOf(root) === from) {
-      for (const collector of collectors) {
-        if (collector.from === from) collector.backs.push(back)
+    // A dialog opening from this popup may already have hidden the trigger.
+    // Let it return focus on close without first focusing the hidden page.
+    for (const collector of collectors) {
+      if (collector.blocks(back)) {
+        collector.backs.push(back)
+        return
       }
     }
+    focusWith(back, safeRing(back, ringFor(method, activeOf(root))))
   }
 }
 
 const collectors = new Set<{
-  readonly from: Element
+  readonly blocks: (target: HTMLElement) => boolean
   readonly backs: Array<HTMLElement>
 }>()
 
@@ -353,12 +354,12 @@ export interface BlockedReturns {
 }
 
 /**
- * Collects popup focus targets blocked by an opening modal dialog making the
- * page inert. The dialog uses these targets when it closes. Call `stop` to
+ * Collects popup focus targets blocked by an opening modal dialog.
+ * The dialog uses these targets when it closes. Call `stop` to
  * stop collecting; the collected targets remain available in `backs`.
  */
-export const collectBlockedReturns = (from: Element): BlockedReturns => {
-  const collector = { from, backs: [] }
+export const collectBlockedReturns = (blocks: (target: HTMLElement) => boolean): BlockedReturns => {
+  const collector = { blocks, backs: [] }
   collectors.add(collector)
   return { backs: collector.backs, stop: () => collectors.delete(collector) }
 }

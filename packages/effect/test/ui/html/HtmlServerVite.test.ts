@@ -14,13 +14,32 @@ import type { Gates } from "./fixtures/vite/src/entry.lifecycle.ts"
 
 const fixtureRoot = path.join(import.meta.dirname, "fixtures", "vite")
 
+// Vite only externalizes workspace `.ts` exports in dev SSR when each exact
+// specifier is listed; missing an entry falls back to transforming all of `effect`.
+const effectExternals = [
+  "effect",
+  "effect/Context",
+  "effect/Effect",
+  "effect/http",
+  "effect/http/HttpMiddleware",
+  "effect/http/HttpRouter",
+  "effect/reactivity",
+  "effect/ui",
+  "effect/ui/html",
+  "effect/ui/html/HtmlServer",
+  "effect/ui/html/HtmlServerHttp"
+]
+
 const config = (overrides: InlineConfig = {}): InlineConfig => ({
   root: fixtureRoot,
   configFile: false,
   logLevel: "silent",
   resolve: { tsconfigPaths: true },
+  optimizeDeps: { noDiscovery: true },
+  ssr: { external: effectExternals },
   plugins: [plugin({ entry: "/src/entry.server.ts" })],
-  ...overrides
+  ...overrides,
+  server: { preTransformRequests: false, ...overrides.server }
 })
 
 const deferred = () => {

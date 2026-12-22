@@ -334,11 +334,13 @@ export declare namespace SqlClient {
     /** Cleanup on the same connection when COMMIT fails. Omit when the driver already ends the transaction. */
     readonly onCommitFailure?: ((conn: Connection.Connection) => Effect.Effect<void, SqlError>) | undefined
     /**
-     * Reports whether a transaction is open. If false, rollback and savepoint
-     * cleanup are skipped, and statements and nested transactions in the
-     * transaction fail instead of running outside it.
+     * Returns `true` while a transaction is open. Otherwise returns `false`,
+     * or the error that ended it, such as a lost connection. Rollback and
+     * savepoint cleanup are then skipped, and statements and nested
+     * transactions in the transaction fail with that error, or a generic one,
+     * instead of running outside it.
      */
-    readonly isTransaction?: ((conn: Connection.Connection) => boolean) | undefined
+    readonly isTransaction?: ((conn: Connection.Connection) => boolean | SqlError) | undefined
     readonly savepoint?: ((name: string) => string) | undefined
     /**
      * SQL to release a nested savepoint after success or a successful rollback.
@@ -372,12 +374,16 @@ const ATTR_DB_OPERATION_NAME = "db.operation.name"
 export const make = Effect.fnUntraced(function*(options: SqlClient.MakeOptions) {
   const transactionService = options.transactionService ?? TransactionConnection(clientIdCounter++)
   const isTransaction = options.isTransaction
-  const endedByDatabase = (conn: Connection.Connection) => isTransaction !== undefined && !isTransaction(conn)
+  // The failure for a transaction the database ended, preferring the driver's error.
+  const endedByDatabase = (conn: Connection.Connection): Effect.Effect<never, SqlError> | undefined => {
+    const open = isTransaction === undefined || isTransaction(conn)
+    return open === true ? undefined : open === false ? transactionEnded : Effect.fail(open)
+  }
   // Check Effect's transaction lifetime before asking the driver: the connection may already be closed.
   const transactionConnection = (transaction: TransactionConnection.Service) =>
-    hasEnded(afterCommitBuffers.get(transaction)) || endedByDatabase(transaction[0])
+    hasEnded(afterCommitBuffers.get(transaction))
       ? transactionEnded
-      : Effect.succeed(transaction[0])
+      : endedByDatabase(transaction[0]) ?? Effect.succeed(transaction[0])
   const getConnection = Effect.flatMap(
     Effect.serviceOption(transactionService),
     Option.match({
@@ -398,7 +404,7 @@ export const make = Effect.fnUntraced(function*(options: SqlClient.MakeOptions) 
     ? (conn: Connection.Connection, sql: string) => conn.execute(sql, [], undefined)
     : unprepared
   const cleanup = isTransaction
-    ? (conn: Connection.Connection, sql: string) => isTransaction(conn) ? unprepared(conn, sql) : Effect.void
+    ? (conn: Connection.Connection, sql: string) => isTransaction(conn) === true ? unprepared(conn, sql) : Effect.void
     : unprepared
   const withTransaction = makeWithTransaction({
     transactionService,
@@ -408,7 +414,7 @@ export const make = Effect.fnUntraced(function*(options: SqlClient.MakeOptions) 
     begin: options.begin ??
       ((conn, statement) => statement === undefined ? control(conn, beginTransaction) : unprepared(conn, statement)),
     // In SQLite, SAVEPOINT outside a transaction starts a new transaction.
-    savepoint: (conn, id) => endedByDatabase(conn) ? transactionEnded : control(conn, savepoint(`effect_sql_${id}`)),
+    savepoint: (conn, id) => endedByDatabase(conn) ?? control(conn, savepoint(`effect_sql_${id}`)),
     releaseSavepoint: releaseSavepoint
       ? (conn, id) => cleanup(conn, releaseSavepoint(`effect_sql_${id}`))
       : undefined,
@@ -764,26 +770,23 @@ export const makeWithTransaction = <I, S>(options: {
                   return effect
                 }
               )
-            const connOption = Context.getOption(services, options.transactionService)
-            const conn: Effect.Effect<readonly [Scope.Closeable | undefined, S], SqlError> = connOption._tag === "Some"
+            const parent = Context.getOrUndefined(services, options.transactionService)
+            // Only a top-level transaction owns a connection scope.
+            const scope = parent === undefined ? Scope.makeUnsafe() : undefined
+            const conn: Effect.Effect<S, SqlError> = scope === undefined
               // Checked under the savepoint permit: the parent can end while we wait.
-              ? Effect.map(
-                Effect.suspend(() => activeTransactionConnection(connOption.value)),
-                (conn) => [undefined, conn] as const
+              ? Effect.suspend(() => activeTransactionConnection(parent!))
+              : Scope.provide(options.acquireConnection(restore), scope).pipe(
+                Effect.provideService(Tracer.ParentSpan, span),
+                Effect.map((conn) => {
+                  if (waitedClock !== undefined) recordConnectionWait(span, waitedClock)
+                  return conn
+                })
               )
-              : Effect.flatMap(Scope.make(), (scope) =>
-                Scope.provide(options.acquireConnection(restore), scope).pipe(
-                  Effect.provideService(Tracer.ParentSpan, span),
-                  Effect.map((conn) => {
-                    if (waitedClock !== undefined) recordConnectionWait(span, waitedClock)
-                    return [scope, conn] as const
-                  }),
-                  Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause)))
-                ))
-            const id = connOption._tag === "Some" ? connOption.value[1] + 1 : 0
+            const id = parent === undefined ? 0 : parent[1] + 1
             const buffer: AfterCommitBuffer = {
               callbacks: [],
-              parent: connOption._tag === "Some" ? afterCommitBuffers.get(connOption.value) : undefined,
+              parent: parent === undefined ? undefined : afterCommitBuffers.get(parent),
               open: true
             }
             let committed = false
@@ -793,9 +796,7 @@ export const makeWithTransaction = <I, S>(options: {
                 : control("SAVEPOINT", options.savepoint(conn, id))
             const transaction = Effect.flatMap(
               conn,
-              (
-                [scope, conn]
-              ) =>
+              (conn) =>
                 start(conn).pipe(
                   Effect.flatMap(() => {
                     const level = [conn, id] as const
@@ -859,14 +860,17 @@ export const makeWithTransaction = <I, S>(options: {
                       },
                       true
                     )
-                  }),
-                  scope
-                    ? (eff) => Effect.onExitPrimitive(eff, (exit) => Scope.close(scope, exit), true)
-                    : identity
+                  })
                 )
             )
+            // Closing the scope wraps acquiring the connection and building the
+            // transaction on it, so a failed acquisition or a defect thrown by
+            // `begin` still releases the connection.
+            const owned = scope === undefined
+              ? transaction
+              : Effect.onExitPrimitive(transaction, (exit) => Scope.close(scope, exit), true)
             // Runs once the connection is released, whether or not that succeeded.
-            const settled = Effect.onExitPrimitive(transaction, () => {
+            const settled = Effect.onExitPrimitive(owned, () => {
               if (!committed || buffer.callbacks.length === 0) {
                 return undefined
               }
@@ -931,6 +935,49 @@ export const TransactionConnection = (
 /**
  * Context reference used by SQL integrations to opt in to safe integer
  * handling; defaults to `false`.
+ *
+ * **When to use**
+ *
+ * Use when SQLite integers, such as `INTEGER PRIMARY KEY` IDs used as
+ * pagination cursors, can exceed `Number.MAX_SAFE_INTEGER` and must be read
+ * exactly.
+ *
+ * **Details**
+ *
+ * `@effect/sql-sqlite-bun` and `@effect/sql-sqlite-node` read it for each
+ * query and, when it is `true`, return every integer column as a `bigint`.
+ * Other drivers ignore it.
+ *
+ * **Gotchas**
+ *
+ * A row type such as `sql<{ id: bigint }>` converts nothing. Without this
+ * reference, `@effect/sql-sqlite-bun` silently reads `9007199254740993` as
+ * the `number` `9007199254740992`, and `@effect/sql-sqlite-node` fails with
+ * a `SqlError`. Precision is lost at the read that returns the row, so
+ * enabling it only for later queries can't recover the value: a cursor taken
+ * from that row runs `WHERE id < 9007199254740992` and skips the row with that
+ * ID. Provide it around every query that produces a cursor, including the
+ * first page.
+ *
+ * **Example** (Paginating by exact SQLite IDs)
+ *
+ * Call `pageBefore(undefined)` for the first page and pass the last row's
+ * `id` to read each next page.
+ *
+ * ```ts
+ * import { Effect } from "effect"
+ * import { SqlClient } from "effect/sql"
+ *
+ * const pageBefore = Effect.fnUntraced(function*(cursor: bigint | undefined) {
+ *   const sql = yield* SqlClient.SqlClient
+ *   return yield* sql<{ readonly id: bigint }>`
+ *     SELECT id FROM events
+ *     WHERE ${sql.and(cursor === undefined ? [] : [sql`id < ${cursor}`])}
+ *     ORDER BY id DESC
+ *     LIMIT 100
+ *   `
+ * }, Effect.provideService(SqlClient.SafeIntegers, true))
+ * ```
  *
  * @stability unstable
  * @category services

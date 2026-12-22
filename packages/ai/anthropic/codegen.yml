@@ -42,6 +42,10 @@ patches:
   - '[{"op":"remove","path":"/components/schemas/RefusalCategory/anyOf"},{"op":"add","path":"/components/schemas/RefusalCategory/type","value":"string"},{"op":"remove","path":"/components/schemas/BetaRefusalCategory/anyOf"},{"op":"add","path":"/components/schemas/BetaRefusalCategory/type","value":"string"}]'
   # Read JSON Lines batch results as bytes; the generator cannot decode application/x-jsonl (#10107)
   - '[{"op":"replace","path":"/paths/~1v1~1messages~1batches~1{message_batch_id}~1results/get/responses/200/content/application~1x-jsonl/schema","value":{"type":"string","format":"binary"}},{"op":"replace","path":"/paths/~1v1~1messages~1batches~1{message_batch_id}~1results?beta=true/get/responses/200/content/application~1x-jsonl/schema","value":{"type":"string","format":"binary"}}]'
+  # Keep `error.details` on the shared error envelope. Upstream declares it only on the inline
+  # per-status envelopes, which collapseErrorResponses drops, and as closed unions of `error_code`
+  # constants. Accept any `error_code`, so codes added after this spec still decode.
+  - patches/error-details.json
 # Decode every error envelope and let the status code decide the error, as released.
 collapseErrorResponses: true
 # Released schemas that no operation references: stream events, batch results, memory tool

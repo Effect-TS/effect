@@ -23,6 +23,10 @@
  * bare `#` stays in the URL and scrolls to the top. Both work the same in a
  * root mounted inside a shadow root, open or closed.
  *
+ * Set `data-scroll="false"` on a link, GET form or enclosing element to
+ * preserve the scroll position, even for a hash link. The closest explicit
+ * `"true"` or `"false"` wins. This leaves focus and announcements unchanged.
+ *
  * Once a navigation settles, the router scrolls, announces the page in a
  * polite live region and moves focus. Settlement waits for the receiving
  * root to flush, Layer builds begun since navigation and state decoding to
@@ -42,8 +46,13 @@
  * a saved position is restored.
  * A quiet navigation (see `Router.Settled`), such as `Router.patchSearch`,
  * stays on the page: nothing is announced and focus stays. Back and forward
- * still restore the saved position, and a `patchSearch` given
- * `{ scroll: true }` scrolls to the top.
+ * restore each entry's saved position even when both URLs are identical.
+ * A `patchSearch` given `{ scroll: true }` scrolls to the top.
+ *
+ * Push entries through the Router so it can save the position you leave.
+ * To position the page yourself, navigate with `{ scroll: false }` first,
+ * then scroll.
+ * Calling `history.pushState` directly fires no event to notify the Router.
  *
  * A `popstate` with `hasUAVisualTransition: true` suppresses a second view
  * transition for the browser-animated traversal.
@@ -110,6 +119,7 @@
  * @since 4.2.0
  */
 import * as Context from "../../Context.ts"
+import type * as Duration from "../../Duration.ts"
 import * as Effect from "../../Effect.ts"
 import type * as Fiber from "../../Fiber.ts"
 import * as Layer from "../../Layer.ts"
@@ -121,9 +131,6 @@ import { decodeComponent } from "../internal/url.ts"
 import type * as Route from "../Route.ts"
 import * as Router from "../Router.ts"
 import * as submit from "./internal/submit.ts"
-
-/** Fixed hover and focus delay before reporting link intent. */
-const intentDelay = "50 millis"
 
 /**
  * The least time between two same-page replaces. WebKit throws after 100
@@ -153,7 +160,7 @@ const withKey = (state: unknown, key: string): unknown => ({ ...(state as object
 const newKey = () => Math.random().toString(36).slice(2)
 
 /**
- * The options of `layer`.
+ * Options for `layer` and `layerHash`.
  *
  * @stability experimental
  * @category models
@@ -168,6 +175,12 @@ export interface Options {
    * as with an i18n prefix like `/en`.
    */
   readonly base?: string | ((segment: string) => boolean) | undefined
+  /**
+   * How long a link must stay hovered or focused before the router reports
+   * intent to `Router.prefetch`. Defaults to 50 ms. Set to `"Infinity"` to
+   * disable hover and focus intent. Touch always reports intent immediately.
+   */
+  readonly intentDelay?: Duration.Input | undefined
   /** Scroll to the top, a `#hash` or the saved position after a navigation or reload. Defaults to `true`. */
   readonly scroll?: boolean | undefined
   /** Announce each navigation in a live region. Defaults to `true`. */
@@ -195,8 +208,8 @@ export interface Options {
  * claim is released when the Layer's Scope closes.
  *
  * Reports link intent to `Router.prefetch` declarations through `intent`
- * after 50 ms of hover or focus on the Effect `Clock`, or immediately on
- * touch. Only links a click would follow count.
+ * after `intentDelay` (50 ms by default) of hover or focus on the Effect
+ * `Clock`, or immediately on touch. Only links a click would follow count.
  *
  * Replaces that stay on the page, such as a `Router.patchSearch` per
  * keystroke, are written to `window.history` at most once per 200 ms on the
@@ -251,6 +264,7 @@ const make = (
     yield* Effect.addFinalizer(() => Effect.sync(() => claimed.delete(document)))
 
     const { routes } = options
+    const intentDelay = options.intentDelay ?? "50 millis"
     const scroll = options.scroll !== false
     const announce = options.announce !== false
     const focus = options.focus !== false
@@ -295,10 +309,10 @@ const make = (
     const positions = new Map<string, Position>()
     /** The positions in `sessionStorage` when this document loaded. */
     const stored = scroll ? readSaved() : new Map<string, Position>()
-    const savedPosition = (): Position | undefined => {
-      const key = keyOf(history.state)
-      return key === undefined ? undefined : positions.get(key) ?? stored.get(key)
-    }
+    const savedPosition = (key = keyOf(history.state)): Position | undefined =>
+      key === undefined ? undefined : positions.get(key) ?? stored.get(key)
+    /** A push can change the current key before a pending Back or Forward restores its entry. */
+    let pendingPop: { key: string | undefined; position: Position | undefined } | undefined
     /** The current entry's key, which `history.state` no longer holds once back or forward has left it. */
     let activeKey: string | undefined
     /** Tracks the current entry's key, giving one to an entry written without, as by an earlier version. */
@@ -318,7 +332,7 @@ const make = (
       reloading.abort()
     }
     const save = () => {
-      if (activeKey === undefined) return
+      if (activeKey === undefined || activeKey === pendingPop?.key) return
       positions.delete(activeKey)
       // A position not restored yet is still the entry's.
       positions.set(activeKey, reloaded ?? { x: window.scrollX, y: window.scrollY })
@@ -455,19 +469,18 @@ const make = (
 
     const onSettled = (settled: Router.Settled) => {
       const { action, hash } = settled.location
+      const destination = settled.scrollLocation ?? settled.location
+      const popped = destination.action === "pop" ? pendingPop : undefined
+      pendingPop = undefined
+      // A hash link can take over scrolling before Back or Forward settles.
+      const shouldScroll = scroll && settled.scroll && (destination.action !== "pop" || popped !== undefined)
       const restored = reloaded
       dropReloaded()
-      if (action === "initial") {
-        // Otherwise the browser owns scroll and focus on load, and the late `#hash` watcher keeps waiting.
-        if (restored !== undefined) restoreScroll(restored)
-        return
-      }
-      stopPending()
+      // Keep waiting for a late initial hash target until a navigation settles.
+      if (action !== "initial") stopPending()
+      if (!settled.scroll && restored !== undefined) restoreScroll(restored)
       if (settled.quiet) {
-        // Within the page: no announcement and no focus move, and scroll only for a pop or when asked.
-        if (scroll && settled.scroll) {
-          restoreScroll(action === "pop" ? savedPosition() : undefined)
-        } else if (restored !== undefined) restoreScroll(restored)
+        if (shouldScroll) restoreScroll(popped?.position)
         return
       }
       const container = settled.container as Element
@@ -478,9 +491,9 @@ const make = (
       const hashTarget = focus && action === "push" && !inFragment
         ? target(hash)
         : null
-      if (scroll) {
-        if (action === "pop") restoreScroll(savedPosition())
-        else scrollTo(inFragment ? "" : hash)
+      if (shouldScroll) {
+        if (popped !== undefined) restoreScroll(popped.position)
+        else scrollTo(inFragment ? "" : destination.hash)
       }
       if (focus) {
         if (autofocus !== null) focusOn(autofocus)
@@ -593,16 +606,21 @@ const make = (
       onHash: (hash, action) => {
         stopPending()
         if (!scroll) return
+        pendingPop = undefined
         const saved = action === "pop" ? savedPosition() : undefined
         if (saved !== undefined) restoreScroll(saved)
         else scrollTo(hash)
       },
-      onLeave: () => {
+      onLeave: (_, preserveScroll) => {
         // An entry outside the routes changes neither the location nor calls the hooks above.
         stopRestoring()
         if (!scroll) return
         save()
-        dropReloaded()
+        if (popping) {
+          const key = keyOf(history.state)
+          pendingPop = { key, position: savedPosition(key) }
+        }
+        if (!preserveScroll) dropReloaded()
       },
       onBlocked
     })
@@ -655,7 +673,19 @@ const make = (
     }
     const parsed = (href: string | undefined) =>
       href !== undefined && Option.isSome(routes.parse(href)) ? href : undefined
-    const follow = (event: Event, url: URL | undefined, external: boolean) => {
+    /** A submit event stops at its shadow root, so continue the lookup at the host. */
+    const scrollOf = (element: Element): boolean | undefined => {
+      while (true) {
+        // A named form control can shadow the form's own methods.
+        const prototype = Object.getPrototypeOf(element) as Element
+        const nearest = prototype.closest.call(element, "[data-scroll=true], [data-scroll=false]")
+        if (nearest !== null) return submit.attribute(nearest, "data-scroll") === "true"
+        const root = prototype.getRootNode.call(element)
+        if (!(root instanceof view.ShadowRoot)) return undefined
+        element = root.host
+      }
+    }
+    const follow = (event: Event, element: Element, url: URL | undefined, external: boolean) => {
       if (url === undefined) return
       const href = (!external && parsed(local(url))) ||
         // Report native navigation attempts as absolute URLs.
@@ -665,7 +695,7 @@ const make = (
           : undefined)
       if (href === undefined) return
       event.preventDefault()
-      Effect.runSync(router.navigate(href))
+      Effect.runSync(router.navigate(href, { scroll: scrollOf(element) }))
     }
     /** The nearest anchor with an `href` on the event's path. */
     const anchorOf = (event: Event): Element | undefined =>
@@ -703,15 +733,14 @@ const make = (
       if (anchor === undefined) return
       flushHistory()
       const seq = router.location().seq
-      follow(event, urlOf(anchor), isExternal(anchor))
+      follow(event, anchor, urlOf(anchor), isExternal(anchor))
       const next = router.location().seq
       // A click that starts no navigation must not replace a pending navigation's link.
       if (next !== seq) followed = { link: anchor, seq: next }
     }
 
     // --- intent ------------------------------------------------------------
-    // Hover and focus count after 50 ms on the Effect Clock, touch at once. Moving between elements
-    // inside one anchor neither cancels nor restarts the wait.
+    // Moving between elements inside one anchor neither cancels nor restarts the wait.
     const intentContext = yield* Effect.context<never>()
     let intended: Element | undefined
     let waiting: Fiber.Fiber<void> | undefined
@@ -778,7 +807,7 @@ const make = (
         search.append(name, typeof value === "string" ? value : value.name)
       }
       url.search = search.toString()
-      follow(event, url, external)
+      follow(event, form, url, external)
     }
     const handled = new WeakSet<Event>()
     const begin = (event: Event) => {

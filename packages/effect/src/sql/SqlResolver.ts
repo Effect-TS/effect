@@ -199,7 +199,7 @@ export const grouped = <Req extends Schema.Constraint, Res extends Schema.Constr
   >({
     key: transactionKey,
     resolver: Effect.fnUntraced(function*(entries) {
-      const [inputs] = yield* partitionRequests(entries, options.Request)
+      const [inputs, encodedEntries] = yield* partitionRequests(entries, options.Request)
       if (!Arr.isArrayNonEmpty(inputs)) return
       const resultMap = MutableHashMap.empty<K, Arr.NonEmptyArray<Res["Type"]>>()
       const results = yield* options.execute(inputs).pipe(
@@ -218,8 +218,8 @@ export const grouped = <Req extends Schema.Constraint, Res extends Schema.Constr
           group.value.push(result)
         }
       }
-      for (let i = 0, len = entries.length; i < len; i++) {
-        const entry = entries[i]
+      for (let i = 0, len = encodedEntries.length; i < len; i++) {
+        const entry = encodedEntries[i]
         const key = options.RequestGroupKey(entry.request.payload)
         const result = MutableHashMap.get(resultMap, key)
         entry.completeUnsafe(
@@ -323,13 +323,13 @@ const void_ = <Req extends Schema.Constraint, _, E, R>(
   >({
     key: transactionKey,
     resolver: Effect.fnUntraced(function*(entries) {
-      const [inputs] = yield* partitionRequests(entries, options.Request)
+      const [inputs, encodedEntries] = yield* partitionRequests(entries, options.Request)
       if (!Arr.isArrayNonEmpty(inputs)) return
       yield* options.execute(inputs).pipe(
         Effect.provideContext(entries[0].context)
       )
-      for (let i = 0; i < entries.length; i++) {
-        entries[i].completeUnsafe(Exit.void)
+      for (let i = 0; i < encodedEntries.length; i++) {
+        encodedEntries[i].completeUnsafe(Exit.void)
       }
     })
   })
@@ -403,10 +403,11 @@ const partitionRequestsById = function*<In, A, E, R, InE>(
   }
 
   const encode = Schema.encodeEffect(schema)
-  for (const [, entry] of byIdMap) {
+  for (const [id, entry] of byIdMap) {
     yield* Effect.provideContext(
       Effect.matchCauseEager(encode(entry.request.payload), {
         onFailure(cause) {
+          MutableHashMap.remove(byIdMap, id)
           entry.completeUnsafe(Exit.failCause(cause))
         },
         onSuccess(value) {

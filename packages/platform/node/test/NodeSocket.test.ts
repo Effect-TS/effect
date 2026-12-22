@@ -140,6 +140,35 @@ describe("Socket", { concurrent: false }, () => {
       assert.isTrue(Exit.isSuccess(exit))
     }))
 
+  it.live("releases a WebSocket that does not answer the close frame", () =>
+    Effect.gen(function*() {
+      const server = yield* NodeSocketServer.makeWebSocket({ host: "127.0.0.1", port: 0 })
+      assert.strictEqual(server.address._tag, "InetAddressV4")
+      if (server.address._tag !== "InetAddressV4") return
+      const port = server.address.port
+      const paused = yield* Deferred.make<void>()
+      const released = yield* Deferred.make<void>()
+      yield* server.run((socket) =>
+        Effect.gen(function*() {
+          const conn = Option.getOrThrow(yield* Effect.serviceOption(Socket.WebSocket))
+          conn.addEventListener("close", () => Deferred.doneUnsafe(released, Exit.void))
+          yield* socket.reader
+          yield* Deferred.await(paused)
+        }).pipe(Effect.scoped)
+      ).pipe(Effect.forkScoped)
+      const client = yield* Effect.acquireRelease(
+        Effect.callback<NodeWS.WebSocket, Error>((resume) => {
+          const ws = new NodeWS.WebSocket(`ws://127.0.0.1:${port}`)
+          ws.on("open", () => resume(Effect.succeed(ws)))
+          ws.on("error", (error) => resume(Effect.fail(error)))
+        }),
+        (ws) => Effect.sync(() => ws.terminate())
+      )
+      client.pause() // Do not receive or answer the close frame.
+      yield* Deferred.succeed(paused, undefined)
+      yield* Deferred.await(released).pipe(Effect.timeout("2 seconds"))
+    }))
+
   it.effect("open", () =>
     Effect.gen(function*() {
       const server = yield* makeServer

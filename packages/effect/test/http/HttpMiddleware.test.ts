@@ -613,7 +613,13 @@ describe("HttpMiddleware", () => {
   describe("forwarded headers", () => {
     const trustedProxies = [IpNetwork.fromStringUnsafe("10.0.0.0/8")]
     const observe = Effect.fnUntraced(
-      function*(middleware: HttpMiddleware.HttpMiddleware, peer: string, headers: Record<string, string>) {
+      function*(
+        middleware: (
+          app: Effect.Effect<HttpServerResponse.HttpServerResponse, never, HttpServerRequest.HttpServerRequest>
+        ) => Effect.Effect<HttpServerResponse.HttpServerResponse, never, HttpServerRequest.HttpServerRequest>,
+        peer: string,
+        headers: Record<string, string>
+      ) {
         const app = middleware(
           HttpServerRequest.HttpServerRequest.use((request) =>
             Effect.succeed(HttpServerResponse.jsonUnsafe({

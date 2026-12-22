@@ -67,6 +67,8 @@ export interface GenerationState {
   readonly random: GenerationRandom
   readonly diagnostics: Array<GenerationDiagnostic> | undefined
   readonly diagnosticPath: ReadonlyArray<PropertyKey>
+  // Schema diagnostics stay relative to the schema, even inside Arbitrary.all.
+  readonly sequencePath?: Array<PropertyKey> | undefined
   readonly budget: {
     remaining: number
   }
@@ -76,6 +78,7 @@ export interface GenerationState {
 export interface Generator<A> {
   readonly minCost: number
   readonly generate: (state: GenerationState) => Generation<A>
+  readonly hasSequence?: boolean | undefined
 }
 
 /** @internal */
@@ -395,8 +398,12 @@ export const filterSample = <A>(self: Sample<A>, predicate: (value: A) => boolea
     : undefined
 
 /** @internal */
-export function makeGenerator<A>(minCost: number, generate: Generator<A>["generate"]): Generator<A> {
-  return { minCost, generate }
+export function makeGenerator<A>(
+  minCost: number,
+  generate: Generator<A>["generate"],
+  hasSequence?: boolean
+): Generator<A> {
+  return { minCost, generate, hasSequence }
 }
 
 /** @internal */
@@ -419,11 +426,13 @@ export function generateProduct(
   children: ReadonlyArray<Generator<any>>,
   state: GenerationState,
   order: ReadonlyArray<number> | undefined,
-  initialReserved: number
+  initialReserved: number,
+  keys?: ReadonlyArray<PropertyKey>
 ): Computation<Array<Sample<any>> | undefined> {
   let reserved = initialReserved
   if (reserved > state.budget.remaining) return undefined
   const out = new Array<Sample<any>>(children.length)
+  const sequencePath = keys === undefined ? undefined : state.sequencePath
   let index = 0
   const loop = (): Computation<Array<Sample<any>> | undefined> => {
     while (index < children.length) {
@@ -431,13 +440,17 @@ export function generateProduct(
       index++
       const child = children[childIndex]
       reserved -= child.minCost
+      const pushPath = sequencePath !== undefined && child.hasSequence === true
+      if (pushPath) sequencePath.push(keys![childIndex])
       const generated = generateWithReservedBudget(child, state, reserved)
       if (isAttempt(generated)) {
+        if (pushPath) sequencePath.pop()
         if (generated._tag === "Discarded") return undefined
         out[childIndex] = generated
         continue
       }
       return Effect.flatMapEager(generated, (attempt) => {
+        if (pushPath) sequencePath.pop()
         if (attempt._tag === "Discarded") return Effect.succeed(undefined)
         out[childIndex] = attempt
         return toEffect(loop())

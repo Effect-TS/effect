@@ -431,6 +431,19 @@ describe("HtmlLocator", () => {
       ).toEqual(["Theme", "Mute", "Help", "Reset", "Start later"])
     })
 
+    it("accessibleElements lists what has a role and isn't hidden, as it was when read", () => {
+      const container = document.createElement("div")
+      container.innerHTML = `<nav><span><button>Send</button></span><button hidden>Hidden</button></nav>`
+      const nav = container.querySelector("nav")!
+      const send = container.querySelector("button")!
+      const elements = HtmlLocator.accessibleElements(nav)
+      send.textContent = "Sent"
+      expect(elements).toEqual([
+        { node: nav, role: "navigation", name: "" },
+        { node: send, role: "button", name: "Send" }
+      ])
+    })
+
     it("getByRole lists what's there when nothing matches", () => {
       const tree = el(
         "div",

@@ -930,7 +930,10 @@ export interface SchemaStore<S extends Schema.Constraint> {
  * @category converting
  * @since 4.0.0
  */
-export const toSchemaStore = <S extends Schema.Constraint>(self: KeyValueStore, schema: S): SchemaStore<S> => {
+export const toSchemaStore: {
+  <S extends Schema.Constraint>(schema: S): (self: KeyValueStore) => SchemaStore<S>
+  <S extends Schema.Constraint>(self: KeyValueStore, schema: S): SchemaStore<S>
+} = dual(2, <S extends Schema.Constraint>(self: KeyValueStore, schema: S): SchemaStore<S> => {
   const serializer = Schema.toCodecJson(schema)
   const jsonSchema = Schema.fromJsonString(serializer)
   const decode = Schema.decodeEffect(jsonSchema)
@@ -974,7 +977,7 @@ export const toSchemaStore = <S extends Schema.Constraint>(self: KeyValueStore, 
     has: self.has,
     isEmpty: self.isEmpty
   }
-}
+})
 
 /**
  * Provides a `KeyValueStore` backed by a Web `Storage` instance such as

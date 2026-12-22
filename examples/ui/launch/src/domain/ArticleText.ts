@@ -1,4 +1,4 @@
-import { Option, Schema } from "effect"
+import { Option, Result, Schema } from "effect"
 import { MarkdownParser } from "effect/ui/html"
 import { byline, Frontmatter, Islands } from "./Island.ts"
 import { modules } from "./KitModules.ts"
@@ -120,13 +120,13 @@ export const toMarkdown = (source: string, snippets: Snippets) => {
         throw new Error(`No text for the island "${name}"`)
     }
   }
-  const meta = Schema.decodeUnknownSync(Frontmatter)(
-    Option.getOrThrow(
+  const meta = Option.getOrThrow(
+    Result.getOrThrow(
       MarkdownParser.parseMarkdownWithFrontmatter(source, {
         islands: Islands,
         frontmatter: Frontmatter
-      }).frontmatter
-    )
+      })
+    ).frontmatter
   )
   const dates = byline(meta).map(({ label, text }) => `${label} ${text}`)
   return source.replace(
