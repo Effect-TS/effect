@@ -502,11 +502,22 @@ const contentText = <N>(
   return phrasing.has(tag) ? inner : ` ${inner} `
 }
 
+/** Whether a control contributes its value, not its name, where it's referenced. */
+const isValueControl = <N>(reader: Reader<N>, node: N): boolean => {
+  const tag = reader.tag(node)
+  return tag === "select" || tag === "textarea" ||
+    (tag === "input" &&
+      !/^(button|checkbox|image|radio|reset|submit)$/i.test(reader.attr(node, "type") ?? ""))
+}
+
 const textOfIds = <N>(index: Index<N>, ids: string): string =>
   normalize(
     ids.trim().split(/\s+/).map((id) => {
       const node = index.byId.get(id)
-      return node === undefined ? "" : contentText(index, node, undefined, true)
+      // Values aren't read, so a control that would contribute one is left out.
+      return node === undefined || isValueControl(index.reader, node)
+        ? ""
+        : computeName(index, index.byNode.get(node)!, true)
     }).join(" ")
   )
 
@@ -521,10 +532,15 @@ const firstChildText = <N>(
     : normalize(contentText(index, child, undefined, false))
 }
 
-const computeName = <N>(index: Index<N>, entry: Entry<N>): string => {
+/**
+ * The accessible name of an element, or what it contributes to another's when `referenced` by its
+ * `aria-labelledby`. A referenced element doesn't follow its own `aria-labelledby`, so references can't
+ * cycle, and it's named by its content whatever its role.
+ */
+const computeName = <N>(index: Index<N>, entry: Entry<N>, referenced = false): string => {
   const { reader } = index
   const node = entry.node
-  const labelledBy = reader.attr(node, "aria-labelledby")
+  const labelledBy = referenced ? undefined : reader.attr(node, "aria-labelledby")
   if (labelledBy !== undefined && labelledBy.trim() !== "") {
     const name = textOfIds(index, labelledBy)
     if (name !== "") return name
@@ -568,8 +584,8 @@ const computeName = <N>(index: Index<N>, entry: Entry<N>): string => {
     const caption = firstChildText(index, node, "figcaption")
     if (caption !== undefined && caption !== "") return caption
   }
-  if (entry.role !== undefined && nameFromContent.has(entry.role)) {
-    const content = normalize(contentText(index, node, undefined, false))
+  if (referenced || (entry.role !== undefined && nameFromContent.has(entry.role))) {
+    const content = normalize(contentText(index, node, undefined, referenced))
     if (content !== "") return content
   }
   const title = reader.attr(node, "title")
