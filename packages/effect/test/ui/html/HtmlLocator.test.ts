@@ -460,7 +460,16 @@ describe("HtmlLocator", () => {
         <input id="muted" type="checkbox" placeholder="Missing">
         <button aria-labelledby="muted">Toggle</button>
         <input id="blank" type="submit" value="">
-        <button aria-labelledby="blank">Toggle</button>`
+        <button aria-labelledby="blank">Toggle</button>
+        <label hidden><input id="labelled" type="submit" value="Send">Label</label>
+        <button aria-labelledby="labelled">Toggle</button>
+        <input id="unlabelled" type="submit" value="Send" hidden>
+        <button aria-labelledby="unlabelled">Toggle</button>
+        <div aria-hidden="true"><label><input id="rendered" type="checkbox">Rendered</label></div>
+        <button aria-labelledby="rendered">Toggle</button>
+        <label for="picture"></label>
+        <input id="picture" type="image" alt="" value="Send">
+        <button aria-labelledby="picture">Toggle</button>`
       expect(
         HtmlLocator.queryAllByRole(container, "button").map((node) => HtmlLocator.nameOf(container, node))
       ).toEqual([
@@ -477,6 +486,11 @@ describe("HtmlLocator", () => {
         "Open",
         "Toggle",
         "Submit",
+        "Toggle",
+        "Toggle",
+        "Send",
+        "Rendered",
+        "",
         "Toggle"
       ])
       expect(
