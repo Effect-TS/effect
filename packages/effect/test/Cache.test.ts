@@ -1279,8 +1279,162 @@ describe("Cache", () => {
             assert.strictEqual(yield* Fiber.join(first), 1)
             assert.strictEqual(yield* Fiber.join(second), 2)
             assert.strictEqual(lookups(), 2)
+            assert.strictEqual(yield* Cache.get(cache, "k"), 2)
           })
       )
+
+      it.effect.each(
+        [
+          ["invalidate", (cache: Cache.Cache<string, number>, _value: number) => Cache.invalidate(cache, "k")],
+          [
+            "invalidateWhen",
+            (cache: Cache.Cache<string, number>, value: number) =>
+              Effect.gen(function*() {
+                assert.isTrue(yield* Cache.invalidateWhen(cache, "k", (v) => v === value))
+              })
+          ],
+          ["invalidateAll", (cache: Cache.Cache<string, number>, _value: number) => Cache.invalidateAll(cache)]
+        ] as const
+      )(
+        "in-flight refresh does not publish after %s",
+        ([, invalidate]) =>
+          Effect.gen(function*() {
+            const gates: Array<{ started: Latch.Latch; gate: Deferred.Deferred<number> }> = []
+            let lookups = 0
+            const cache = yield* Cache.make<string, number>({
+              capacity: 10,
+              lookup: () =>
+                Effect.suspend(() => {
+                  const next = ++lookups
+                  const pending = gates.shift()
+                  return pending
+                    ? pending.started.open.pipe(Effect.andThen(Deferred.await(pending.gate)))
+                    : Effect.succeed(next)
+                })
+            })
+
+            // Reply-then-read: stale refresh finishes before any post-invalidation read
+            yield* Cache.set(cache, "k", 0)
+            const started1 = yield* Latch.make()
+            const gate1 = yield* Deferred.make<number>()
+            gates.push({ started: started1, gate: gate1 })
+            const refresh1 = yield* Cache.refresh(cache, "k").pipe(Effect.forkChild({ startImmediately: true }))
+            yield* started1.await
+            yield* invalidate(cache, 0)
+            yield* Deferred.succeed(gate1, 10)
+            assert.strictEqual(yield* Fiber.join(refresh1), 10)
+            assert.deepStrictEqual(yield* Cache.getOption(cache, "k"), Option.none())
+
+            // Read-then-reply: a post-invalidation read populates the key before stale refresh finishes
+            assert.strictEqual(yield* Cache.get(cache, "k"), 2)
+            const started2 = yield* Latch.make()
+            const gate2 = yield* Deferred.make<number>()
+            gates.push({ started: started2, gate: gate2 })
+            const refresh2 = yield* Cache.refresh(cache, "k").pipe(Effect.forkChild({ startImmediately: true }))
+            yield* started2.await
+            yield* invalidate(cache, 2)
+            assert.strictEqual(yield* Cache.get(cache, "k"), 4)
+            yield* Deferred.succeed(gate2, 20)
+            assert.strictEqual(yield* Fiber.join(refresh2), 20)
+            assert.deepStrictEqual(yield* Cache.getOption(cache, "k"), Option.some(4))
+          })
+      )
+
+      it.effect("overlapping refreshes respect invalidateWhen and post-invalidation refresh still publishes", () =>
+        Effect.gen(function*() {
+          const started1 = yield* Latch.make()
+          const gate1 = yield* Deferred.make<number>()
+          const started2 = yield* Latch.make()
+          const gate2 = yield* Deferred.make<number>()
+          const started3 = yield* Latch.make()
+          const gate3 = yield* Deferred.make<number>()
+          const started4 = yield* Latch.make()
+          const gate4 = yield* Deferred.make<number>()
+          const calls = [
+            started1.open.pipe(Effect.andThen(Deferred.await(gate1))),
+            started2.open.pipe(Effect.andThen(Deferred.await(gate2))),
+            started3.open.pipe(Effect.andThen(Deferred.await(gate3))),
+            started4.open.pipe(Effect.andThen(Deferred.await(gate4)))
+          ]
+          const cache = yield* Cache.make<string, number>({
+            capacity: 10,
+            lookup: () => calls.shift()!
+          })
+
+          yield* Cache.set(cache, "k", 0)
+          const r1 = yield* Cache.refresh(cache, "k").pipe(Effect.forkChild({ startImmediately: true }))
+          yield* started1.await
+          const r2 = yield* Cache.refresh(cache, "k").pipe(Effect.forkChild({ startImmediately: true }))
+          yield* started2.await
+
+          assert.isFalse(yield* Cache.invalidateWhen(cache, "k", (v) => v === 999))
+          yield* Deferred.succeed(gate1, 1)
+          assert.strictEqual(yield* Fiber.join(r1), 1)
+          assert.deepStrictEqual(yield* Cache.getSuccess(cache, "k"), Option.some(1))
+
+          const r3 = yield* Cache.refresh(cache, "k").pipe(Effect.forkChild({ startImmediately: true }))
+          yield* started3.await
+          assert.isTrue(yield* Cache.invalidateWhen(cache, "k", (v) => v === 1))
+
+          yield* Cache.set(cache, "k", 10)
+          const r4 = yield* Cache.refresh(cache, "k").pipe(Effect.forkChild({ startImmediately: true }))
+          yield* started4.await
+
+          yield* Deferred.succeed(gate2, 2)
+          yield* Deferred.succeed(gate3, 3)
+          assert.strictEqual(yield* Fiber.join(r2), 2)
+          assert.strictEqual(yield* Fiber.join(r3), 3)
+          assert.deepStrictEqual(yield* Cache.getSuccess(cache, "k"), Option.some(10))
+
+          yield* Deferred.succeed(gate4, 4)
+          assert.strictEqual(yield* Fiber.join(r4), 4)
+          assert.deepStrictEqual(yield* Cache.getSuccess(cache, "k"), Option.some(4))
+        }))
+
+      it.effect("in-flight refresh does not publish after eviction and invalidate", () =>
+        Effect.gen(function*() {
+          const started = yield* Latch.make()
+          const gate = yield* Deferred.make<number>()
+          const cache = yield* Cache.make<string, number>({
+            capacity: 1,
+            lookup: () => started.open.pipe(Effect.andThen(Deferred.await(gate)))
+          })
+
+          yield* Cache.set(cache, "a", 1)
+          const refresh = yield* Cache.refresh(cache, "a").pipe(Effect.forkChild({ startImmediately: true }))
+          yield* started.await
+          yield* Cache.set(cache, "b", 99)
+          assert.isFalse(yield* Cache.has(cache, "a"))
+          yield* Cache.invalidate(cache, "a")
+
+          yield* Deferred.succeed(gate, 2)
+          assert.strictEqual(yield* Fiber.join(refresh), 2)
+          assert.isFalse(yield* Cache.has(cache, "a"))
+          assert.deepStrictEqual(yield* Cache.getSuccess(cache, "b"), Option.some(99))
+        }))
+
+      it.effect("zero-TTL refresh does not remove a post-invalidation entry", () =>
+        Effect.gen(function*() {
+          const started = yield* Latch.make()
+          const gate = yield* Deferred.make<number, string>()
+          const cache = yield* Cache.makeWith(
+            (_key: string) => started.open.pipe(Effect.andThen(Deferred.await(gate))),
+            {
+              capacity: 1,
+              timeToLive: (exit) => Exit.isFailure(exit) ? 0 : "1 hour"
+            }
+          )
+
+          yield* Cache.set(cache, "key", 1)
+          const refresh = yield* Cache.refresh(cache, "key").pipe(Effect.forkChild({ startImmediately: true }))
+          yield* started.await
+          yield* Cache.invalidate(cache, "key")
+          yield* Cache.set(cache, "key", 99)
+          yield* Deferred.fail(gate, "error")
+
+          assert.deepStrictEqual(yield* Fiber.await(refresh), Exit.fail("error"))
+          assert.deepStrictEqual(yield* Cache.getSuccess(cache, "key"), Option.some(99))
+        }))
     })
 
     describe("invalidateAll", () => {
