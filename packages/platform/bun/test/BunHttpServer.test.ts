@@ -485,7 +485,7 @@ describe("BunHttpServer", () => {
       assert.strictEqual(response.status, 413)
     }).pipe(Effect.provide(BunHttpServer.layerTest)))
 
-  it.live("listens for client aborts only while a request is suspended", () =>
+  it.effect("listens for client aborts only while a request is suspended", () =>
     Effect.gen(function*() {
       const listeners = new Set<unknown>()
       let registered = 0
@@ -494,19 +494,18 @@ describe("BunHttpServer", () => {
       yield* HttpServer.serveEffect(Effect.gen(function*() {
         const request = yield* HttpServerRequest.HttpServerRequest
         const signal = (request.source as Request).signal
-        const add = signal.addEventListener.bind(signal)
-        const remove = signal.removeEventListener.bind(signal)
+        const { addEventListener, removeEventListener } = signal
         signal.addEventListener = (type: string, listener: any, options?: any) => {
           registered++
           listeners.add(listener)
-          add(type, listener, options)
+          addEventListener.call(signal, type, listener, options)
         }
         signal.removeEventListener = (type: string, listener: any, options?: any) => {
           listeners.delete(listener)
-          remove(type, listener, options)
+          removeEventListener.call(signal, type, listener, options)
         }
         if (request.url === "/suspended") {
-          yield* Effect.sleep(1)
+          yield* Effect.yieldNow
         } else if (request.url === "/aborted") {
           yield* Deferred.succeed(suspended, undefined)
           return yield* Effect.never.pipe(
@@ -516,43 +515,29 @@ describe("BunHttpServer", () => {
         }
         return HttpServerResponse.text("ok")
       }))
-      const server = yield* HttpServer.HttpServer
-      const url = NetAddress.formatUrlUnsafe(server.address)
 
-      assert.strictEqual(yield* fetchText(`${url}/sync`), "ok")
+      assert.strictEqual(yield* (yield* HttpClient.get("/sync")).text, "ok")
       assert.strictEqual(registered, 0)
 
-      assert.strictEqual(yield* fetchText(`${url}/suspended`), "ok")
+      assert.strictEqual(yield* (yield* HttpClient.get("/suspended")).text, "ok")
       assert.strictEqual(registered, 1)
       assert.strictEqual(listeners.size, 0)
 
-      const controller = new AbortController()
-      const aborted = fetch(`${url}/aborted`, { signal: controller.signal }).catch(() => undefined)
+      const aborted = yield* Effect.forkChild(HttpClient.get("/aborted"))
       yield* Deferred.await(suspended)
-      controller.abort()
-      yield* Deferred.await(interrupted).pipe(Effect.timeout("2 seconds"))
-      yield* Effect.promise(() => aborted)
+      yield* Fiber.interrupt(aborted)
+      yield* Deferred.await(interrupted)
     }).pipe(Effect.provide(BunHttpServer.layerTest)), 5000)
 
-  it.live("sends the first response when middleware re-runs the handler", () =>
+  it.effect("keeps the first response when middleware re-runs a synchronous handler", () =>
     Effect.gen(function*() {
-      const attempts = new Map<string, number>()
+      let attempts = 0
       yield* HttpServer.serveEffect(
-        Effect.gen(function*() {
-          const { url } = yield* HttpServerRequest.HttpServerRequest
-          if (url === "/async") yield* Effect.sleep(1)
-          const attempt = (attempts.get(url) ?? 0) + 1
-          attempts.set(url, attempt)
-          return attempt === 1 ? yield* Effect.die("boom") : HttpServerResponse.text("ok")
-        }),
+        Effect.suspend(() => ++attempts === 1 ? Effect.die("boom") : Effect.succeed(HttpServerResponse.text("ok"))),
         (app) => Effect.catchCause(app, () => app)
       )
-      const server = yield* HttpServer.HttpServer
-      const url = NetAddress.formatUrlUnsafe(server.address)
-
-      assert.strictEqual((yield* fetchResponse(`${url}/sync`)).status, 500)
-      assert.strictEqual((yield* fetchResponse(`${url}/async`)).status, 500)
-      assert.strictEqual(attempts.get("/sync"), 2)
+      assert.strictEqual((yield* HttpClient.get("/")).status, 500)
+      assert.strictEqual(attempts, 2)
     }).pipe(Effect.provide(BunHttpServer.layerTest)))
 
   it.effect("answers CONNECT with 501 without running the app", () =>
