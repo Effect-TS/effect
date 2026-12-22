@@ -52,4 +52,4 @@ jobs:
           pnpm build
       - name: Create snapshot
         id: snapshot
-        run: pnpm exec pkg-pr-new publish --pnpm --comment=off ./packages/* ./packages/atom/* ./packages/ai/* ./packages/chat/* ./packages/platform/* ./packages/sql/* ./packages/tools/* ./packages/ui/*
+        run: node scripts/snapshot-publish.ts ./packages/* ./packages/atom/* ./packages/ai/* ./packages/chat/* ./packages/platform/* ./packages/sql/* ./packages/tools/* ./packages/ui/*

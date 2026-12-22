@@ -15,37 +15,11 @@ const publicPackages = ["@effect-snapshot-test/pkg-a", "@effect-snapshot-test/pk
 
 const readCreateSnapshotCommand = (): string => {
   const workflow = Fs.readFileSync(Path.join(repoRoot, ".github/workflows/snapshot.yml"), "utf8")
-  const lines = workflow.split("\n")
-  const stepIndex = lines.findIndex((line) => /^\s*-\s+name:\s*Create snapshot\s*$/.test(line))
-  if (stepIndex === -1) {
-    throw new Error("Could not find 'Create snapshot' step in .github/workflows/snapshot.yml")
+  const match = /- name: Create snapshot\n(?: +id: .*\n)? +run: (\w.*)/.exec(workflow)
+  if (match === null) {
+    throw new Error("Could not find the 'Create snapshot' command in .github/workflows/snapshot.yml")
   }
-  const stepIndent = lines[stepIndex].search(/\S/)
-  for (let i = stepIndex + 1; i < lines.length; i++) {
-    const line = lines[i]
-    if (line.trim() !== "" && line.search(/\S/) <= stepIndent) break
-    const match = /^(\s*)run:\s*(.*)$/.exec(line)
-    if (match === null) continue
-    const value = match[2].trim()
-    if (!/^[|>][-+]?$/.test(value)) return value
-    const blockLines: Array<string> = []
-    let blockIndent: number | undefined
-    for (let j = i + 1; j < lines.length; j++) {
-      const next = lines[j]
-      if (next.trim() === "") {
-        blockLines.push("")
-        continue
-      }
-      const indent = next.search(/\S/)
-      if (indent <= match[1].length) break
-      if (blockIndent === undefined) {
-        blockIndent = indent
-      }
-      blockLines.push(next.slice(Math.min(blockIndent, indent)))
-    }
-    return blockLines.join("\n").trimEnd()
-  }
-  throw new Error("Could not find 'run' command for 'Create snapshot' step in .github/workflows/snapshot.yml")
+  return match[1]
 }
 
 interface MockServerOptions {
