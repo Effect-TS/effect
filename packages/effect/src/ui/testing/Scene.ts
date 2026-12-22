@@ -55,8 +55,8 @@
  * })
  *
  * Effect.gen(function*() {
- *   const s = yield* Scene.make(TodoItem, { id: "t1" })
- *   s.click("save")
+ *   const scene = yield* Scene.make(TodoItem, { id: "t1" })
+ *   scene.click("save")
  *     .expect(Locator.text("saving")).toExist()
  *     .expectExact(SaveTodo.make({ id: "t1" }))
  *     .resolve(SaveTodo, Message.CompletedSaveTodo())

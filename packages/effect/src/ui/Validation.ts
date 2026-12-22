@@ -726,7 +726,7 @@ const add = <A>(names: ReadonlyArray<A>, name: A): ReadonlyArray<A> => names.inc
  * **Gotchas**
  *
  * - Derived errors aren't in the Model or the MessageLog. Read them in a test
- *   with `validate(s.model.form)`.
+ *   with `validate(story.model.form)`.
  * - A check is typed to never fail. A failed result, from a defect, keeps the
  *   field `Validating`: map a fetch that can fail to errors first.
  * - The values are what the controls hold, not a parsed value. Parse them

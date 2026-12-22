@@ -67,4 +67,4 @@ export const OpenNotes = Html.component({
 
 // `NoteEditor` provides its own `SaveNote` Layer, so `OpenNotes` requires
 // nothing it doesn't use. A Scene names a child by component, then key:
-// `s.childEmit(NoteEditor, "n1:0", event)`.
+// `scene.childEmit(NoteEditor, "n1:0", event)`.

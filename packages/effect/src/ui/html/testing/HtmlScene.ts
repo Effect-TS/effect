@@ -58,8 +58,8 @@
  * })
  *
  * Effect.gen(function*() {
- *   const s = yield* HtmlScene.make(Weather, {})
- *   s.type(HtmlLocator.label("Zip code"), "90210")
+ *   const scene = yield* HtmlScene.make(Weather, {})
+ *   scene.type(HtmlLocator.label("Zip code"), "90210")
  *     // A submit button submits its form, with the fields read from the view.
  *     .click(HtmlLocator.role("button", { name: "Get Weather" }))
  *     .expectExact(FetchWeather.make({ zip: "90210" }))

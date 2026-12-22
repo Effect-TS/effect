@@ -25,9 +25,9 @@ const save = HtmlLocator.role("button", { name: "Save" })
 describe("NoteEditor", () => {
   it.effect("saves the draft and tells its parent", () =>
     Effect.gen(function*() {
-      const s = yield* HtmlScene.make(NoteEditor, { note })
+      const scene = yield* HtmlScene.make(NoteEditor, { note })
       // `type` sends the `input` event the browser host would send.
-      s.type(body, edited.body)
+      scene.type(body, edited.body)
         // A field's value is a property, not an attribute: `toHaveValue`
         // reads it.
         .expect(body).toHaveValue(edited.body)
@@ -45,21 +45,21 @@ describe("NoteEditor", () => {
 
   it.effect("saves on Ctrl+S instead of opening the browser's save dialog", () =>
     Effect.gen(function*() {
-      const s = yield* HtmlScene.make(NoteEditor, { note })
-      s.type(body, edited.body).keydown(body, "s", { ctrl: true })
+      const scene = yield* HtmlScene.make(NoteEditor, { note })
+      scene.type(body, edited.body).keydown(body, "s", { ctrl: true })
       // Whether the last interaction cancelled the browser's default. The
       // next step resets it.
-      assert.isTrue(s.defaultPrevented)
-      s.expectExact(SaveNote)
+      assert.isTrue(scene.defaultPrevented)
+      scene.expectExact(SaveNote)
         .resolve(SaveNote, NoteEditorMessage.SucceededSaveNote({ note: edited }))
         .emitted(NoteEditorEvents.Saved({ note: edited }))
     }))
 
   it.effect("shows why a save failed", () =>
     Effect.gen(function*() {
-      const s = yield* HtmlScene.make(NoteEditor, { note })
+      const scene = yield* HtmlScene.make(NoteEditor, { note })
       // `submit` submits the form that holds the element.
-      s.type(body, edited.body)
+      scene.type(body, edited.body)
         .submit(body)
         .resolve(
           SaveNote,

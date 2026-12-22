@@ -153,8 +153,8 @@ describe("SidebarToggle", () => {
   it.effect("shows the sidebar's state and toggles it", () =>
     Effect.gen(function*() {
       const toggle = HtmlLocator.role("button", { name: "Sidebar" })
-      const s = yield* HtmlScene.make(SidebarToggle, {})
-      s.shared(Sidebar, { collapsed: true })
+      const scene = yield* HtmlScene.make(SidebarToggle, {})
+      scene.shared(Sidebar, { collapsed: true })
         .expect(toggle).toHaveAttribute("aria-expanded", "false")
         .click(toggle)
         .sent(Sidebar, SidebarMessage.Toggled())
@@ -165,8 +165,8 @@ describe("SidebarToggle", () => {
 describe("Sidebar", () => {
   it.effect("collapses on Toggled", () =>
     Effect.gen(function*() {
-      const s = yield* Story.make(Sidebar, {})
-      s.send(SidebarMessage.Toggled())
-      assert.isTrue(s.model.collapsed)
+      const story = yield* Story.make(Sidebar, {})
+      story.send(SidebarMessage.Toggled())
+      assert.isTrue(story.model.collapsed)
     }))
 })

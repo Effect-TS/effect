@@ -19,7 +19,7 @@ import { AppRoute } from "../fixtures/routes.ts"
 // The page provides its own Layers with `Component.provide` in its module, so
 // they travel into its chunk. `"SearchPage"` is the child's path segment,
 // needed before the module arrives; a `Scene` names the child by this lazy
-// value, as in `s.childEmit(SearchPage, event)`.
+// value, as in `scene.childEmit(SearchPage, event)`.
 const SearchPage = Component.lazy(
   "SearchPage",
   () => import("#pages/search/SearchPage").then((module) => module.SearchPage)
