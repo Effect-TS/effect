@@ -909,6 +909,9 @@ describe("HtmlLocator", () => {
     expect(HtmlLocator.getByRole(tree, "textbox") === tree.children[1]).type
       .toBe<boolean>()
     expect(HtmlLocator.nameOf(tree, tree.children[1]!)).type.toBe<string>()
+    expect(HtmlLocator.accessibleElements(tree)).type.toBe<
+      ReadonlyArray<HtmlLocator.AccessibleElement<Locator.Node>>
+    >()
     expect(HtmlLocator.value(tree.children[1])).type.toBe<string | undefined>()
     expect(HtmlLocator.checked(tree.children[1])).type.toBe<
       boolean | undefined
@@ -917,6 +920,9 @@ describe("HtmlLocator", () => {
 
   it("DOM queries return elements", () => {
     expect(HtmlLocator.getByRole(document, "button")).type.toBe<HTMLElement>()
+    expect(HtmlLocator.accessibleElements(document.body)).type.toBe<
+      ReadonlyArray<HtmlLocator.AccessibleElement<HTMLElement>>
+    >()
     expect(HtmlLocator.getByRole).type.not.toBeCallableWith(document, "buton")
     expect(HtmlLocator.queryAllByRole(document.body, "button")).type.toBe<
       ReadonlyArray<HTMLElement>
