@@ -1619,6 +1619,8 @@ const watch = (
       }
     }
 
+    const focusLost = () => document.activeElement === null || document.activeElement === document.body
+
     let before: HTMLElement | null = null
     const returnTo = () => current.context ? before : trigger()
     const siblingOpened = (own: HTMLElement | null) => {
@@ -1661,8 +1663,7 @@ const watch = (
       leftAt = null
       unblockParent()
       const focused = document.activeElement
-      const lost = focused === null || focused === document.body ||
-        node.contains(focused)
+      const lost = focusLost() || node.contains(focused)
       if (current.finalFocus && (lost || !current.focusLeft)) {
         const target = returnTo()
         const restore = () => focusFinal(document, current.popupId, target, lost, current.closeMethod)
@@ -2034,6 +2035,14 @@ const watch = (
         closing()
       } else if (!previous.open && next.open) {
         opening()
+      } else if (
+        next.open && next.active === null && previous.active !== null &&
+        input() === null && focusLost() &&
+        document.getElementById(previous.active) === null
+      ) {
+        // The focused item was removed, so its popup takes the keys and its ring. An item still in the document
+        // lost focus to something else, such as a dialog opening over the menu.
+        focusWith(popup(), previous.scroll)
       } else if (
         next.open &&
         (entered || next.active !== previous.active ||

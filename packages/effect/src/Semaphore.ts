@@ -297,10 +297,15 @@ const takePermits = <A, E, R>(
     internal.onExitUnsafe(fiber, remove)
     const wait = restore(internal.callbackNoSignal<void>((resume) => {
       // The fiber may have yielded since the last check, missing a wake.
-      if (firstAvailableWaiter(self) === waiter) {
+      const first = firstAvailableWaiter(self)
+      if (first === waiter) {
         resume(internal.void)
       } else {
         waiter.resume = resume
+        // That wake budgeted permits for this request. If they were since taken
+        // by a non-blocking caller, pass the wake on to a request that still
+        // fits. One without a callback is already running and re-checks itself.
+        if (first?.resume !== undefined) self.releaseUnsafe(fiber, 0)
       }
     }, self))
     // Claim the permits, let `onAcquire` guard them, then end the wait span,

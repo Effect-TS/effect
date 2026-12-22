@@ -101,7 +101,8 @@ const Message = UiSchema.TaggedEnum({
   RequestedClose: { menu: Schema.String, reason: Schema.String },
   Picked: { menu: Schema.String, value: Schema.String },
   RequestedQuery: { query: Schema.String },
-  ChangedModal: { modal: Schema.Boolean }
+  ChangedModal: { modal: Schema.Boolean },
+  RemovedItem: { value: Schema.String }
 })
 
 const Submenu = Html.component({
@@ -147,6 +148,7 @@ const Page = Html.component({
     triggerId: Schema.NullOr(Schema.String),
     share: Schema.Boolean,
     query: Schema.String,
+    removed: Schema.Array(Schema.String),
     log: Schema.Array(Schema.String)
   }),
   message: Message
@@ -157,6 +159,7 @@ const Page = Html.component({
     triggerId: null,
     share: false,
     query: "",
+    removed: [],
     log: []
   }),
   update: {
@@ -184,7 +187,8 @@ const Page = Html.component({
       log: [...$.model.log, menu + " Picked " + value]
     }),
     RequestedQuery: ($, { query }) => ({ ...$.model, query }),
-    ChangedModal: ($, { modal }) => ({ ...$.model, modal })
+    ChangedModal: ($, { modal }) => ({ ...$.model, modal }),
+    RemovedItem: ($, { value }) => ({ ...$.model, removed: [...$.model.removed, value] })
   },
   view: (h, model) =>
     DirectionProvider(h, {
@@ -193,9 +197,9 @@ const Page = Html.component({
         Menu(h, {
           props: {
             open: model.open,
-            items: h.props.shareDisabled
+            items: (h.props.shareDisabled
               ? items.map((item) => item.value === "share" ? { ...item, disabled: true } : item)
-              : items,
+              : items).filter((item) => !model.removed.includes(item.value)),
             id: "menu",
             modal: model.modal,
             topLayer: h.props.topLayer,
@@ -245,18 +249,24 @@ const Page = Html.component({
                   h.props.filter
                     ? menu.input(h.input.attr("data-testid", "input"))
                     : null,
-                  menu.item({
-                    element: h.div.attr("data-testid", "copy"),
-                    value: "copy"
-                  }).children("Copy"),
-                  menu.item({
-                    element: h.div.attr("data-testid", "cut"),
-                    value: "cut"
-                  }).children("Cut"),
-                  menu.item({
-                    element: h.div.attr("data-testid", "paste"),
-                    value: "paste"
-                  }).children("Paste"),
+                  !model.removed.includes("copy")
+                    ? menu.item({
+                      element: h.div.attr("data-testid", "copy"),
+                      value: "copy"
+                    }).children("Copy")
+                    : null,
+                  !model.removed.includes("cut")
+                    ? menu.item({
+                      element: h.div.attr("data-testid", "cut"),
+                      value: "cut"
+                    }).children("Cut")
+                    : null,
+                  !model.removed.includes("paste")
+                    ? menu.item({
+                      element: h.div.attr("data-testid", "paste"),
+                      value: "paste"
+                    }).children("Paste")
+                    : null,
                   h.props.separateShareMenu && model.open && Submenu(h, {
                     props: { parentItem: "share", value: "email" },
                     onEmit: (value) => Message.Picked({ menu: "share", value })
@@ -1241,6 +1251,35 @@ describe("Menu in a document", { concurrent: false }, () => {
         "root RequestedOpen list-navigation",
         "share RequestedOpen trigger-hover",
         "share RequestedOpen trigger-hover"
+      ])
+    }))
+
+  it.effect("keeps focus in the popup when the focused item is removed while open", () =>
+    Effect.gen(function*() {
+      const { log, root } = yield* mountPage()
+      const trigger = byId("trigger")
+      trigger.focus()
+      keydown(trigger, "ArrowDown")
+      yield* tick
+      keydown(item("copy"), "ArrowDown")
+      yield* tick
+      keydown(item("cut"), "ArrowDown")
+      yield* tick
+      assert.strictEqual(document.activeElement, item("paste"))
+      root.send(Message.RemovedItem({ value: "paste" }))
+      yield* tick
+      assert.isTrue(shown("positioner"))
+      assert.strictEqual(document.activeElement, popupOf("positioner"))
+      keydown(document.activeElement!, "ArrowDown")
+      yield* tick
+      assert.strictEqual(document.activeElement, item("copy"))
+      keydown(document.activeElement!, "Enter")
+      yield* tick
+      assert.isFalse(shown("positioner"))
+      assert.deepStrictEqual(log(), [
+        "root RequestedOpen list-navigation",
+        "root Picked copy",
+        "root RequestedClose item-press"
       ])
     }))
 })

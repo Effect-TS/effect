@@ -331,8 +331,10 @@ export interface GenerateTextOptions<Tools extends Record<string, Tool.Any>> {
    *
    * `"deferred"` returns model-generated calls with `unknown` parameters for
    * the caller to validate, including undeclared names and calls without a
-   * toolkit. Provider-executed calls and other response parts remain validated.
-   * Providers must support this option to return undeclared tool calls.
+   * toolkit. When the model emits arguments that are not valid JSON, `params` is
+   * the raw argument text. Provider-executed calls and other response parts
+   * remain validated. Providers must support this option to return undeclared
+   * tool calls.
    *
    * Has no effect when resolution is enabled; `Toolkit` validates parameters
    * according to each tool's `failureMode`.
@@ -849,7 +851,8 @@ export interface ProviderOptions {
 
   /**
    * Defaults to `"strict"`. With `"deferred"`, return calls to tools absent
-   * from `tools` with unchanged parameters instead of `ToolNotFoundError`.
+   * from `tools` with unchanged parameters instead of `ToolNotFoundError`, and
+   * return arguments that are not valid JSON as raw text.
    */
   readonly toolCallValidation?: "strict" | "deferred" | undefined
 }
