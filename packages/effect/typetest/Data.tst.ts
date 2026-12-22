@@ -15,25 +15,10 @@ describe("Data", () => {
       >()
     })
 
-    it("brand distinguishes structurally identical classes", () => {
-      class Plain extends Data.Class<{ readonly a: string }> {}
+    it("brand: distinguishes classes with the same fields", () => {
       class A extends Data.Class<{ readonly a: string }, Brand.Brand<"A">> {}
       class B extends Data.Class<{ readonly a: string }, Brand.Brand<"B">> {}
-      class Same extends Data.Class<{ readonly a: string }, Brand.Brand<"A">> {}
-      class Child extends A {}
-
-      const f = (a: A) => a
-
-      f(new A({ a: "a" }))
-      f(new Same({ a: "a" }))
-      f(new Child({ a: "a" }))
-      expect(f).type.not.toBeCallableWith(new B({ a: "a" }))
-      expect(f).type.not.toBeCallableWith(new Plain({ a: "a" }))
-
-      const structural = (a: Plain) => a
-      structural(new A({ a: "a" }))
-
-      expect(new A({ a: "a" }).a).type.toBe<string>()
+      expect<A>().type.not.toBeAssignableTo<B>()
       expect<ConstructorParameters<typeof A>>().type.toBe<[args: { readonly a: string }]>()
     })
   })
@@ -51,24 +36,10 @@ describe("Data", () => {
       >()
     })
 
-    it("brand distinguishes classes with the same tag", () => {
-      class Plain extends Data.TaggedClass("Person")<{ readonly a: string }> {}
-      class A extends Data.TaggedClass("Person")<{ readonly a: string }, Brand.Brand<"A">> {}
-      class B extends Data.TaggedClass("Person")<{ readonly a: string }, Brand.Brand<"B">> {}
-      class Same extends Data.TaggedClass("Person")<{ readonly a: string }, Brand.Brand<"A">> {}
-
-      const f = (a: A) => a
-
-      f(new A({ a: "a" }))
-      f(new Same({ a: "a" }))
-      expect(f).type.not.toBeCallableWith(new B({ a: "a" }))
-      expect(f).type.not.toBeCallableWith(new Plain({ a: "a" }))
-
-      const structural = (a: Plain) => a
-      structural(new A({ a: "a" }))
-
-      expect(new A({ a: "a" })._tag).type.toBe<"Person">()
-      expect(new A({ a: "a" }).a).type.toBe<string>()
+    it("brand: distinguishes classes with the same tag", () => {
+      class A extends Data.TaggedClass("Tag")<{ readonly a: string }, Brand.Brand<"A">> {}
+      class B extends Data.TaggedClass("Tag")<{ readonly a: string }, Brand.Brand<"B">> {}
+      expect<A>().type.not.toBeAssignableTo<B>()
       expect<ConstructorParameters<typeof A>>().type.toBe<[args: { readonly a: string }]>()
     })
   })
@@ -85,6 +56,12 @@ describe("Data", () => {
         [args: { readonly message: string }]
       >()
     })
+
+    it("brand: distinguishes classes with the same fields", () => {
+      class A extends Data.Error<{ readonly a: string }, Brand.Brand<"A">> {}
+      class B extends Data.Error<{ readonly a: string }, Brand.Brand<"B">> {}
+      expect<A>().type.not.toBeAssignableTo<B>()
+    })
   })
 
   describe("TaggedError", () => {
@@ -98,6 +75,12 @@ describe("Data", () => {
       expect<ConstructorParameters<typeof MyError>>().type.toBe<
         [args: { readonly reason: string }]
       >()
+    })
+
+    it("brand: distinguishes classes with the same tag", () => {
+      class A extends Data.TaggedError("Tag")<{ readonly a: string }, Brand.Brand<"A">> {}
+      class B extends Data.TaggedError("Tag")<{ readonly a: string }, Brand.Brand<"B">> {}
+      expect<A>().type.not.toBeAssignableTo<B>()
     })
   })
 

@@ -27,9 +27,9 @@ import type { Unify } from "./Unify.ts"
  * **Details**
  *
  * Extend `Class` with a type parameter to declare fields. The second optional
- * type parameter can be used to add nominal brands. The constructor accepts
- * those fields as a single object argument. When there are no fields the
- * argument is optional. Instances are `Readonly` and `Pipeable`.
+ * type parameter can be used to add nominal brands. The constructor accepts the
+ * fields as a single object argument. When there are no fields the argument is
+ * optional. Instances are `Readonly` and `Pipeable`.
  *
  * **Example** (Defining a value class)
  *
@@ -41,20 +41,19 @@ import type { Unify } from "./Unify.ts"
  * Equal.equals(new Person({ name: "Mike" }), new Person({ name: "Mike" })) // => true
  * ```
  *
- * **Example** (Adding a nominal brand)
+ * **Example** (Distinguishing classes with identical fields)
  *
  * ```ts import.meta.vitest
- * import { Brand, Data } from "effect"
+ * import { type Brand, Data } from "effect"
  *
- * class User extends Data.Class<{ readonly id: string }, Brand.Brand<"User">> {}
- * class Admin extends Data.Class<{ readonly id: string }, Brand.Brand<"Admin">> {}
+ * class User extends Data.Class<{ readonly id: number }, Brand.Brand<"User">> {}
+ * class Account extends Data.Class<{ readonly id: number }, Brand.Brand<"Account">> {}
  *
- * const acceptUser = (user: User) => user.id
+ * const getUserId = (user: User) => user.id
  *
- * acceptUser(new User({ id: "1" })) // => "1"
- * // User and Admin stay distinct even though both have `id: string`.
- * // @ts-expect-error
- * acceptUser(new Admin({ id: "1" }))
+ * getUserId(new User({ id: 1 })) // => 1
+ * // @ts-expect-error Account is not assignable to User
+ * getUserId(new Account({ id: 1 }))
  * ```
  *
  * @see {@link TaggedClass} — adds a `_tag` field
@@ -64,7 +63,7 @@ import type { Unify } from "./Unify.ts"
  * @category constructors
  * @since 2.0.0
  */
-export const Class: new<A extends Record<string, any> = {}, Brand extends {} = {}>(
+export const Class: new<A extends Record<string, any> = {}, Brand = {}>(
   args: Types.VoidIfEmpty<{ readonly [P in keyof A]: A[P] }>
 ) => Readonly<A> & Pipeable.Pipeable & Brand = class extends Pipeable.Class {
   constructor(props: object | undefined) {
@@ -101,26 +100,6 @@ export const Class: new<A extends Record<string, any> = {}, Brand extends {} = {
  * new Person({ name: "Mike" })._tag // => "Person"
  * ```
  *
- * **Example** (Adding a nominal brand)
- *
- * ```ts import.meta.vitest
- * import { Brand, Data } from "effect"
- *
- * class User extends Data.TaggedClass("Person")<{
- *   readonly name: string
- * }, Brand.Brand<"User">> {}
- * class Admin extends Data.TaggedClass("Person")<{
- *   readonly name: string
- * }, Brand.Brand<"Admin">> {}
- *
- * const acceptUser = (user: User) => user._tag
- *
- * acceptUser(new User({ name: "Mike" })) // => "Person"
- * // The shared tag does not make differently branded classes assignable.
- * // @ts-expect-error
- * acceptUser(new Admin({ name: "Mike" }))
- * ```
- *
  * @see {@link Class} — without a `_tag`
  * @see {@link TaggedError} — tagged error variant
  * @see {@link TaggedEnum} — multi-variant unions
@@ -131,7 +110,7 @@ export const Class: new<A extends Record<string, any> = {}, Brand extends {} = {
  */
 export const TaggedClass = <Tag extends string>(
   tag: Tag
-): new<A extends Record<string, any> = {}, Brand extends {} = {}>(
+): new<A extends Record<string, any> = {}, Brand = {}>(
   args: Types.VoidIfEmpty<{ readonly [P in keyof A as P extends "_tag" ? never : P]: A[P] }>
 ) => Readonly<A> & { readonly _tag: Tag } & Pipeable.Pipeable & Brand =>
   class extends Class {
@@ -736,7 +715,8 @@ function taggedMatch<
  * Extends `Cause.YieldableError`, so instances can be yielded inside
  * `Effect.gen` to fail the enclosing effect. Fields are passed as a single
  * object; when there are no fields the argument is optional. If a `message`
- * field is provided, it becomes the error's `.message`.
+ * field is provided, it becomes the error's `.message`. The second optional
+ * type parameter can be used to add nominal brands.
  *
  * **Example** (Defining a yieldable error)
  *
@@ -762,9 +742,9 @@ function taggedMatch<
  * @category constructors
  * @since 2.0.0
  */
-export const Error: new<A extends Record<string, any> = {}>(
+export const Error: new<A extends Record<string, any> = {}, Brand = {}>(
   args: Types.VoidIfEmpty<{ readonly [P in keyof A]: A[P] }>
-) => Cause.YieldableError & Readonly<A> = core.Error
+) => Cause.YieldableError & Readonly<A> & Brand = core.Error as any
 
 /**
  * Creates a tagged error class with a `_tag` discriminator.
@@ -778,7 +758,8 @@ export const Error: new<A extends Record<string, any> = {}>(
  * Like {@link Error}, but instances also carry a `readonly _tag` property,
  * enabling `Effect.catchTag` and `Effect.catchTags` for tag-based recovery.
  * The `_tag` is excluded from the constructor argument. Yielding an instance
- * inside `Effect.gen` fails the effect with this error.
+ * inside `Effect.gen` fails the effect with this error. The second optional type
+ * parameter can be used to add nominal brands.
  *
  * **Example** (Recovering by tag)
  *
@@ -814,6 +795,6 @@ export const Error: new<A extends Record<string, any> = {}>(
  */
 export const TaggedError: <Tag extends string>(
   tag: Tag
-) => new<A extends Record<string, any> = {}>(
+) => new<A extends Record<string, any> = {}, Brand = {}>(
   args: Types.VoidIfEmpty<{ readonly [P in keyof A as P extends "_tag" ? never : P]: A[P] }>
-) => Cause.YieldableError & { readonly _tag: Tag } & Readonly<A> = core.TaggedError as any
+) => Cause.YieldableError & { readonly _tag: Tag } & Readonly<A> & Brand = core.TaggedError as any
