@@ -134,6 +134,18 @@ describe("CloudflareTracer", { concurrent: false }, () => {
       assert.deepStrictEqual(cloudflare.spans.map((span) => span.ended), [true, true])
     }))
 
+  it.effect("lets span attributes override the default scope attributes", () =>
+    Effect.gen(function*() {
+      const cloudflare = makeTracing()
+
+      yield* Effect.void.pipe(
+        Effect.withSpan("load-user", { attributes: { "otel.scope.name": "my-library" } }),
+        Effect.provide(CloudflareTracer.layer)
+      )
+
+      assert.strictEqual(cloudflare.spans[0].attributes["otel.scope.name"], "my-library")
+    }))
+
   it.effect("gives Effect spans the trace and span ids Cloudflare assigned", () =>
     Effect.gen(function*() {
       makeTracing()
