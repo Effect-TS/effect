@@ -133,10 +133,16 @@ export interface AnyWithProps {
  *
  * **Gotchas**
  *
- * Only completed activity results are memoized. If the activity suspends while
- * awaiting child workflows or a durable clock, its body runs again when the
- * parent workflow replays. Side effects before the suspension can repeat;
- * make those side effects idempotent.
+ * - Only completed activity results are memoized. If the activity suspends while
+ *   awaiting child workflows or a durable clock, its body runs again when the
+ *   parent workflow replays. Side effects before the suspension can repeat;
+ *   make those side effects idempotent.
+ * - `name` identifies the stored result within an execution. Changing it makes
+ *   in-flight executions run a completed activity again. Treat it like a
+ *   database column name: refactor the code around it, but keep the string.
+ * - Changed schemas must still decode results that are already stored. For
+ *   incompatible changes, use a new workflow tag and keep the old workflow
+ *   registered until its executions finish.
  *
  * @stability unstable
  * @category constructors

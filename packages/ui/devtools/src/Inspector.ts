@@ -319,6 +319,15 @@ export interface Session {
   readonly instanceCount: () => number
   /** The summary of one instance, by its `instance` number. */
   readonly summary: (instance: number) => Summary | undefined
+  /**
+   * The encoded Model and props of a mounted instance's last state entry, and
+   * that entry's `seq`. They stay after the entry leaves the buffer or
+   * `clear` empties it. `undefined` for an instance that unmounted or that
+   * the session doesn't know.
+   */
+  readonly state: (instance: number) =>
+    | { readonly seq: number; readonly model: Schema.Json; readonly props: Schema.Json }
+    | undefined
   /** The instances with a Command record or a `latest` entry, latest first, and those with no `latest` last. */
   readonly active: () => ReadonlyArray<Summary>
   /** The instances whose `parent` is `instance`, in the order they were first seen. With no `instance`, those with no `parent`. */

@@ -467,6 +467,10 @@ class ClientResponseImpl extends IncomingMessageImpl<HttpClientError.HttpClientE
     )
   }
 
+  get trailers(): Effect.Effect<Option.Option<Headers.Headers>> {
+    return Effect.succeedNone
+  }
+
   override toString(): string {
     return `ClientResponse(${this.status})`
   }
