@@ -109,7 +109,8 @@ static NSHashTable<EffectUIKeyboardView *> *keyboardViews;
   UIViewAnimationOptions curve = [info[UIKeyboardAnimationCurveUserInfoKey] unsignedIntegerValue] << 16;
   [UIView animateWithDuration:duration
                         delay:0
-                      options:curve | UIViewAnimationOptionAllowUserInteraction
+                      options:curve | UIViewAnimationOptionAllowUserInteraction |
+                          UIViewAnimationOptionBeginFromCurrentState
                    animations:^{
                      for (EffectUIKeyboardView *view in keyboardViews) [view place];
                    }
