@@ -6,8 +6,9 @@
  * (`[a: 1]`), flow mapping keys without values (`{a, b: 1}`), multiline plain
  * and quoted scalars (inside flow collections too), block scalars, anchors
  * and aliases on values, YAML 1.1 merge keys (`<<`), document streams, and the
- * `%YAML 1.2` directive. Plain scalars resolve with the YAML 1.2 core schema. Parsing
- * returns a `Result` that fails with an `EncodingError`.
+ * `%YAML 1.2` directive. Plain scalars resolve with the YAML 1.2 core schema, or
+ * stay strings with the failsafe schema. Parsing returns a `Result` that fails
+ * with an `EncodingError`.
  *
  * Unlike YAML 1.2, the closing bracket of a multiline flow collection may sit
  * at its parent's indentation.
@@ -271,6 +272,9 @@ const directiveIndicatorError = "Plain scalars cannot start with '%'"
 
 const coreTags = new Set(["!!str", "!!int", "!!float", "!!bool", "!!null", "!!seq", "!!map"])
 
+// YAML 1.2.2 §10.1: the failsafe schema only knows strings, sequences and mappings.
+const failsafeTags = new Set(["!!str", "!!seq", "!!map"])
+
 // The tag token at the start of `text`, which must be a core tag.
 const readTag = (text: string, fail: (message: string) => never): string => {
   // A verbatim tag (`!<...>`) may contain `,`, so it is read whole.
@@ -374,8 +378,10 @@ const resolveTag = (
   tag: string,
   value: unknown,
   plain: string | undefined,
-  fail: (message: string) => never
+  fail: (message: string) => never,
+  failsafe: boolean
 ): unknown => {
+  if (failsafe && !failsafeTags.has(tag)) fail(`Tag ${tag} is not part of the YAML failsafe schema`)
   const collection = typeof value === "object" && value !== null
   if (tag === "!!seq" || tag === "!!map") {
     if (!collection || Array.isArray(value) !== (tag === "!!seq")) fail(`Node does not match the YAML tag ${tag}`)
@@ -515,20 +521,21 @@ const parseDoubleQuoted = (input: string): string => {
   return output
 }
 
-const parseScalar = (input: string): unknown => {
+// YAML 1.2.2 §10.1: with the failsafe schema, plain scalars and empty nodes are strings.
+const parseScalar = (input: string, failsafe: boolean): unknown => {
   const value = trimWhite(input)
-  if (value.length === 0) return null
+  if (value.length === 0) return failsafe ? "" : null
   if (value.startsWith("\"") && value.endsWith("\"")) {
     return parseDoubleQuoted(value)
   }
   if (value.startsWith("'") && value.endsWith("'")) {
     return value.slice(1, -1).replace(/''/g, "'")
   }
-  return resolvePlain(value)
+  return failsafe ? value : resolvePlain(value)
 }
 
 const parseKey = (input: string): string => {
-  const value = parseScalar(input)
+  const value = parseScalar(input, false)
   return value === null || value === undefined ? "" : String(value)
 }
 
@@ -564,6 +571,8 @@ class FlowParser {
   private afterJsonNode = false
   // Block collections already open around this flow collection.
   private readonly blockDepth: number
+  // Whether scalars resolve with the failsafe schema.
+  private readonly failsafe: boolean
   private index = 0
   private depth = 0
   // Source text of the last plain scalar, which a scalar tag resolves against.
@@ -575,7 +584,8 @@ class FlowParser {
     merges: MergeBudget,
     nextLine: (quoted: boolean) => string | undefined,
     blockDepth: number,
-    comment: boolean
+    comment: boolean,
+    failsafe: boolean
   ) {
     this.line = input
     this.anchors = anchors
@@ -583,6 +593,7 @@ class FlowParser {
     this.nextLine = nextLine
     this.blockDepth = blockDepth
     this.comment = comment
+    this.failsafe = failsafe
   }
 
   parse(): unknown {
@@ -604,7 +615,7 @@ class FlowParser {
       this.afterJsonNode = true
       return collection
     }
-    if (character === "\"" || character === "'") return parseScalar(this.readQuoted(character))
+    if (character === "\"" || character === "'") return parseScalar(this.readQuoted(character), this.failsafe)
     if (character === "*") {
       this.index++
       const name = this.readUntil(isFlowAliasEnd)
@@ -626,7 +637,7 @@ class FlowParser {
     if (character === "!") return this.parseTaggedValue(false)
     const text = this.readPlain(isFlowPlainEnd)
     this.plainText = text
-    return parseScalar(text)
+    return parseScalar(text, this.failsafe)
   }
 
   // A tag, optionally followed by an anchor, then the node it applies to.
@@ -648,7 +659,7 @@ class FlowParser {
     if (this.peek() === "*") this.fail("An alias cannot have a tag")
     this.plainText = undefined
     const node = this.parseValue()
-    const value = resolveTag(tag, node, this.plainText, fail)
+    const value = resolveTag(tag, node, this.plainText, fail, this.failsafe)
     if (anchor !== undefined) this.anchors.set(anchor, value)
     return value
   }
@@ -752,7 +763,7 @@ class FlowParser {
     const fail = (message: string) => this.fail(message)
     const text = this.parseKey()
     this.skipWhitespace()
-    let value: unknown = null
+    let value: unknown = this.failsafe ? "" : null
     if (!isFlowPlainEnd(this.peek().charCodeAt(0))) {
       this.expect(":")
       value = this.parseValue()
@@ -981,10 +992,16 @@ class YamlParser {
   private depth = 0
   // Source text of the last plain scalar, which a scalar tag resolves against.
   private plainText: string | undefined
+  // Whether scalars resolve with the failsafe schema.
+  private readonly failsafe: boolean
+  // The value of an empty node: `null` in the core schema, `""` in the failsafe schema.
+  private readonly empty: unknown
 
-  constructor(lines: Array<Line>) {
+  constructor(lines: Array<Line>, failsafe: boolean) {
     this.lines = lines
     this.documentEnd = lines.length
+    this.failsafe = failsafe
+    this.empty = failsafe ? "" : null
   }
 
   private lineAt(index: number): Line | undefined {
@@ -1088,7 +1105,7 @@ class YamlParser {
   private parseNode(indent: number, parentIndent = indent - 1, allowIndentless = false): unknown {
     this.skipIgnored()
     const line = this.lineAt(this.index)
-    if (line === undefined) return null
+    if (line === undefined) return this.empty
     if (line.indent !== indent) this.fail(line, `Expected indentation of ${indent} spaces`)
     if (isExplicitKey(line.text)) this.fail(line, explicitKeyError)
     if (isSequenceEntry(line.text)) return this.parseSequence(indent)
@@ -1229,7 +1246,7 @@ class YamlParser {
     const node = empty
       ? this.parseBlockValue(parentIndent, allowIndentless)
       : this.parseValue(rest, parentIndent, allowIndentless)
-    const value = tag === undefined ? node : resolveTag(tag, node, this.plainText, fail)
+    const value = tag === undefined ? node : resolveTag(tag, node, this.plainText, fail, this.failsafe)
     // Recorded once the whole node, with its tag, is resolved.
     if (anchor !== undefined) this.anchors.set(anchor, value)
     return value
@@ -1272,12 +1289,12 @@ class YamlParser {
   private parseBlockValue(parentIndent: number, allowIndentless: boolean): unknown {
     this.skipIgnored()
     const next = this.lineAt(this.index)
-    if (next === undefined) return null
+    if (next === undefined) return this.empty
     if (next.indent > parentIndent) return this.parseNode(next.indent, parentIndent, allowIndentless)
     if (allowIndentless && next.indent === parentIndent && isSequenceEntry(next.text)) {
       return this.parseSequence(parentIndent)
     }
-    return null
+    return this.empty
   }
 
   private parseFlowValue(text: string, parentIndent: number): unknown {
@@ -1301,7 +1318,8 @@ class YamlParser {
         return next.raw.slice(next.indent)
       },
       this.depth,
-      this.lines[this.index - 1].comment
+      this.lines[this.index - 1].comment,
+      this.failsafe
     ).parse()
   }
 
@@ -1328,7 +1346,7 @@ class YamlParser {
       terminated = comment !== -1
     }
     this.plainText = output
-    return parseScalar(output)
+    return parseScalar(output, this.failsafe)
   }
 
   private parseQuotedValue(value: string, parentIndent: number): unknown {
@@ -1342,7 +1360,7 @@ class YamlParser {
         if (!isSeparationOnly(rest) && !/^[ \t]+#/.test(rest)) {
           throw new SyntaxError("Unexpected content after quoted YAML scalar")
         }
-        return parseScalar(output + line.slice(0, end + 1))
+        return parseScalar(output + line.slice(0, end + 1), this.failsafe)
       }
       if (quote === "\"" && endsWithEscape(line)) {
         output += line.slice(0, -1)
@@ -1467,12 +1485,35 @@ class YamlParser {
   }
 }
 
-const decode = <A>(input: string, f: (parser: YamlParser) => A): Result.Result<A, EncodingError> => {
+/**
+ * Options for {@link parse} and {@link parseAll}.
+ *
+ * **Details**
+ *
+ * `schema` selects how untagged plain scalars resolve. The `"core"` schema
+ * (the default) decodes booleans, nulls and numbers. The `"failsafe"` schema
+ * keeps every scalar a string, including empty nodes, and only accepts the
+ * `!!str`, `!!seq` and `!!map` tags. Use it when the input is read as
+ * text, such as front matter whose fields a schema decodes later.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.3.0
+ */
+export interface ParseOptions {
+  readonly schema?: "core" | "failsafe" | undefined
+}
+
+const decode = <A>(
+  input: string,
+  options: ParseOptions | undefined,
+  f: (parser: YamlParser) => A
+): Result.Result<A, EncodingError> => {
   try {
     const raws = (input.includes("\r") ? input.replace(/\r\n?/g, "\n") : input).split("\n")
     const lines = new Array<Line>(raws.length)
     for (let index = 0; index < raws.length; index++) lines[index] = makeLine(raws[index], index + 1)
-    return Result.succeed(f(new YamlParser(lines)))
+    return Result.succeed(f(new YamlParser(lines, options?.schema === "failsafe")))
   } catch (e) {
     return Result.fail(
       new EncodingError({
@@ -1500,7 +1541,9 @@ const decode = <A>(input: string, f: (parser: YamlParser) => A): Result.Result<A
  * string, `012` is the number `12`, and `1_000` and `0X1F` are strings.
  * Numbers use JavaScript number semantics, so integers beyond
  * `Number.MAX_SAFE_INTEGER` lose precision; quote such values to keep them
- * exact as strings.
+ * exact as strings. With `{ schema: "failsafe" }`, every scalar stays a
+ * string as written, an empty node is `""`, and only the `!!str`, `!!seq`
+ * and `!!map` tags are accepted; an empty document is still `null`.
  *
  * The core schema's shorthand tags resolve against the scalar as written, so
  * `!!str 0x10` is the string `"0x10"` and `!!int "42"` is the number `42`.
@@ -1526,6 +1569,7 @@ const decode = <A>(input: string, f: (parser: YamlParser) => A): Result.Result<A
  * Result.isFailure(Yaml.parse("a: 1\n---\nb: 2")) // => true
  * Yaml.parse("port: !!str 8080") // => Result.succeed({ port: "8080" })
  * Result.isFailure(Yaml.parse("port: !custom 8080")) // => true
+ * Yaml.parse("port: 8080", { schema: "failsafe" }) // => Result.succeed({ port: "8080" })
  * ```
  *
  * @see {@link parseAll} for parsing a stream of documents
@@ -1534,8 +1578,8 @@ const decode = <A>(input: string, f: (parser: YamlParser) => A): Result.Result<A
  * @category decoding
  * @since 4.0.0
  */
-export const parse = (input: string): Result.Result<unknown, EncodingError> =>
-  decode(input, (parser) => parser.parseStream(1)[0] ?? null)
+export const parse = (input: string, options?: ParseOptions): Result.Result<unknown, EncodingError> =>
+  decode(input, options, (parser) => parser.parseStream(1)[0] ?? null)
 
 /**
  * Parses a YAML stream into one JavaScript value per document.
@@ -1552,7 +1596,7 @@ export const parse = (input: string): Result.Result<unknown, EncodingError> =>
  * followed by `---`. Other YAML versions and other directives, including
  * `%TAG`, fail.
  *
- * Each document is parsed like {@link parse}.
+ * Each document is parsed like {@link parse}, with the same `options`.
  *
  * **Example** (Parsing a document stream)
  *
@@ -1569,8 +1613,8 @@ export const parse = (input: string): Result.Result<unknown, EncodingError> =>
  * @category decoding
  * @since 4.0.0
  */
-export const parseAll = (input: string): Result.Result<Array<unknown>, EncodingError> =>
-  decode(input, (parser) => parser.parseStream())
+export const parseAll = (input: string, options?: ParseOptions): Result.Result<Array<unknown>, EncodingError> =>
+  decode(input, options, (parser) => parser.parseStream())
 
 // Escape YAML 1.2 non-printables (§5.1), BOM (§5.4), and YAML 1.1 line/paragraph separators.
 const isNonPrintableCode = (code: number): boolean =>
