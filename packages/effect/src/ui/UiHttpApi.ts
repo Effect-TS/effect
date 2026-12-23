@@ -17,7 +17,7 @@
  * import { HttpApi, HttpApiClient, HttpApiEndpoint, HttpApiGroup } from "effect/http-api"
  * import { UiHttpApi } from "effect/ui"
  *
- * class TodoNotFound extends Schema.TaggedError<TodoNotFound>()("TodoNotFound", {}, { httpApiStatus: "NotFound" }) {}
+ * class TodoNotFound extends Schema.TaggedError<TodoNotFound>()("TodoNotFound", {}, { httpApiStatus: 404 }) {}
  * const Todo = Schema.Struct({ id: Schema.Int, title: Schema.String })
  *
  * const Api = HttpApi.make("Api").add(

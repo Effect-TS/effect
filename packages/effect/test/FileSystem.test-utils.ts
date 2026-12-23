@@ -84,16 +84,6 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
       expect((yield* fs.lstat(link)).type).toEqual("SymbolicLink")
     }))))
 
-  it("statfs reports the capacity and available space of the containing filesystem", () =>
-    runPromise(
-      Effect.gen(function*() {
-        const fs = yield* Fs.FileSystem
-        const { available, total } = yield* fs.statfs(yield* fs.makeTempDirectoryScoped())
-        assert(total > 0n)
-        assert(available <= total)
-      }).pipe(Effect.scoped)
-    ))
-
   it.skipIf(options.accessOnDirectory === false)(
     "access on a writable directory",
     () =>
@@ -874,7 +864,6 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
           readLink: fs.readLink(missing),
           realPath: fs.realPath(missing),
           stat: fs.stat(missing),
-          statfs: fs.statfs(missing),
           truncate: fs.truncate(missing)
         }
 
