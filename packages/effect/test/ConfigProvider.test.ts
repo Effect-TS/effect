@@ -588,11 +588,25 @@ describe("ConfigProvider", () => {
       const env = { A_B: "value1", A_B_C: "value2" }
       const provider = ConfigProvider.fromEnv({ env })
 
-      await assertSuccess(provider, ["A_B"], ConfigProvider.makeValue("value1"))
+      await assertSuccess(provider, ["A_B"], ConfigProvider.makeRecord(new Set(["C"]), "value1"))
       await assertSuccess(provider, ["A"], ConfigProvider.makeRecord(new Set(["B"])))
       await assertSuccess(provider, ["A", "B"], ConfigProvider.makeRecord(new Set(["C"]), "value1"))
       await assertSuccess(provider, ["A", "B", "C"], ConfigProvider.makeValue("value2"))
     })
+
+    it.effect("resolves container nodes under path segments containing underscores", () =>
+      Effect.gen(function*() {
+        const provider = ConfigProvider.fromEnv({
+          env: {
+            MY_APP_API_KEY: "k",
+            MY_LIST_0: "a",
+            MY_LIST_1: "b"
+          }
+        })
+
+        deepStrictEqual(yield* provider.load(["MY_APP"]), ConfigProvider.makeRecord(new Set(["API"])))
+        deepStrictEqual(yield* provider.load(["MY_LIST"]), ConfigProvider.makeArray(2))
+      }))
 
     it("numeric index: string and number segments should resolve the same", async () => {
       const env = { A_0: "value1" }

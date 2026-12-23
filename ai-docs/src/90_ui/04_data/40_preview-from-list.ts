@@ -4,7 +4,7 @@
  * Show a clicked note's title while its detail query loads. A shared
  * `UiAtom` holds the preview outside the detail query's cache.
  */
-import { Note } from "#domain/Note"
+import { Note } from "#domain/notes/Note"
 import { GetNote } from "#notes/queries/GetNote"
 import { ListNotes } from "#notes/queries/ListNotes"
 import { Notes } from "#notes/services/Notes"

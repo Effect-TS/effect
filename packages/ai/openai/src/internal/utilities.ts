@@ -15,10 +15,11 @@ export const escapeJSONDelta = (delta: string): string => JSON.stringify(delta).
 /** @internal */
 export const resolveFinishReason = (
   finishReason: string | null | undefined,
-  hasToolCalls: boolean
+  hasToolCalls: boolean,
+  hasRefusal: boolean
 ): Response.FinishReason => {
   if (finishReason == null) {
-    return hasToolCalls ? "tool-calls" : "stop"
+    return hasToolCalls ? "tool-calls" : hasRefusal ? "content-filter" : "stop"
   }
   const reason = Object.hasOwn(finishReasonMap, finishReason) ? finishReasonMap[finishReason] : undefined
   if (reason == null) {

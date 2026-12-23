@@ -150,6 +150,42 @@ describe("NativeHost", () => {
     assert.include(printed(), "<RCTText>Count 1</>")
   })
 
+  it("presses a view when getBoundingClientRect is offset from touch page coordinates", async () => {
+    const { close, fabric, find, root, settle } = await setup()
+    const button = find((n) => n.props.padding === 8)
+    const label = button.children[0]!
+    fabric.place(button, [0, 100, 300, 100])
+    fabric.place(label, [16, 170, 120, 20])
+    // Android Fabric includes viewportOffset in getBoundingClientRect while
+    // touch pageX/pageY stay relative to the root view.
+    const rawRect = fabric.ui.getBoundingClientRect
+    fabric.ui.getBoundingClientRect = (node, includeTransform) => {
+      const rect = rawRect(node, includeTransform)
+      return rect == null ? rect : [rect[0]!, rect[1]! - 58, rect[2]!, rect[3]!]
+    }
+    const payload = (
+      pageX: number,
+      pageY: number,
+      locationX: number,
+      locationY: number,
+      down: boolean
+    ) => {
+      const touch = { pageX, pageY, locationX, locationY }
+      return { touches: down ? [touch] : [], changedTouches: [touch] }
+    }
+
+    fabric.emit(label, "topTouchStart", payload(50, 185, 34, 15, true))
+    fabric.emit(label, "topTouchEnd", payload(50, 185, 34, 15, false))
+    await settle()
+    assert.strictEqual(root.model()!.count, 1)
+
+    fabric.emit(label, "topTouchStart", payload(50, 185, 34, 15, true))
+    fabric.emit(label, "topTouchEnd", payload(50, 225, 34, 55, false))
+    await settle()
+    assert.strictEqual(root.model()!.count, 1)
+    await close()
+  })
+
   it("leaves a press to a scroll view that drags under it or is coasting", async () => {
     const { fabric, find, printed, settle } = await setup()
     const row = find(FakeFabric.byText("Row"))

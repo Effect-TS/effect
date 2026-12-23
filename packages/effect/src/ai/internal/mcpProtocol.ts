@@ -92,6 +92,8 @@ export const invocationFromClient = (
     protocolVersion: request.protocolVersion,
     clientCapabilities: request.clientCapabilities,
     clientInfo: request.clientInfo,
+    requestId: request.requestId,
+    sessionId: request.sessionId,
     requestMetadata: request.requestMetadata
   }),
   serverClient: request

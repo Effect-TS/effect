@@ -659,16 +659,17 @@ describe("Tooltip in a document", { concurrent: false }, () => {
       const root = yield* mountPage()
       rects.set("trigger", { x: 400, y: 300, width: 100, height: 40 })
       document.dispatchEvent(new Event("scroll"))
+      yield* tick
       assert.strictEqual(style("top"), "340px")
       assert.strictEqual(style("padding-top"), "8px")
       assert.strictEqual(style("padding-bottom"), "")
-      yield* tick
       assert.strictEqual(byId("positioner").getAttribute("data-side"), "bottom")
 
       root.send(Message.Closed())
       yield* tick
       rects.set("trigger", { x: 0, y: 0, width: 100, height: 40 })
       document.dispatchEvent(new Event("scroll"))
+      yield* tick
       assert.strictEqual(style("top"), "340px")
 
       rects.set("trigger", { x: 400, y: 700, width: 100, height: 40 })

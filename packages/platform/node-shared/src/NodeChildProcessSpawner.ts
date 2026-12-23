@@ -29,6 +29,9 @@
  * cleanup waits only for the leader's exit. Descendants that outlive the
  * leader are left running.
  *
+ * Release then closes the stdio of referenced children. Output stays readable
+ * after a child exits, but must be read before its scope closes.
+ *
  * POSIX cleanup targets a numeric process-group ID. If the group disappears
  * and its ID is reused before cleanup, an unrelated group may be signalled.
  *
@@ -63,7 +66,7 @@ import * as Scope from "effect/Scope"
 import * as Sink from "effect/Sink"
 import * as Stream from "effect/Stream"
 import * as NodeChildProcess from "node:child_process"
-import { PassThrough, type Writable } from "node:stream"
+import { PassThrough, type Readable, type Writable } from "node:stream"
 import { buildSpawnOptions, type SpawnedProcess, type SpawnProcess } from "./internal/nodeChildProcessSpawner.ts"
 import * as ProxyProcesses from "./internal/proxyProcess.ts"
 import { handleErrnoException } from "./internal/utils.ts"
@@ -155,6 +158,17 @@ const handleInputErrors = (writable: Writable): void => {
   const onError = () => {}
   writable.on("error", onError)
   writable.once("close", () => writable.off("error", onError))
+}
+
+// Buffers output so it stays readable after the child exits. `pipe` does not
+// forward errors or a close before EOF, which would leave readers waiting.
+const bufferOutput = (readable: Readable): PassThrough => {
+  const passThrough = new PassThrough()
+  readable.on("error", (error) => passThrough.destroy(error))
+  readable.once("close", () => {
+    if (!readable.readableEnded) passThrough.destroy()
+  })
+  return readable.pipe(passThrough)
 }
 
 /** Node has recorded the leader's exit, after which its PID may be reused by an unrelated process. */
@@ -470,15 +484,13 @@ const makeWith = Effect.fnUntraced(function*(
       }
       let stream: Stream.Stream<Uint8Array, PlatformError.PlatformError> = Stream.empty
       if (nodeStream && "read" in nodeStream) {
-        const passThrough = new PassThrough()
+        const passThrough = bufferOutput(nodeStream)
         // Retain errors raised before anyone reads, e.g. a failed write on a
         // duplex fd, so they neither go uncaught nor leave later readers hanging
         let error: unknown = undefined
         passThrough.on("error", (cause) => {
           error ??= cause
         })
-        nodeStream.on("error", (cause) => passThrough.destroy(cause))
-        nodeStream.pipe(passThrough)
         const onError = (cause: unknown) => toPlatformError(`fromReadable(fd${fd})`, toError(cause), command)
         stream = Stream.suspend(() =>
           error === undefined
@@ -569,9 +581,7 @@ const makeWith = Effect.fnUntraced(function*(
   } => {
     let stdout = childProcess.stdout ?
       (() => {
-        const passThrough = new PassThrough()
-        childProcess.stdout!.on("error", (error) => passThrough.destroy(error))
-        childProcess.stdout!.pipe(passThrough)
+        const passThrough = bufferOutput(childProcess.stdout!)
         return NodeStream.fromReadable({
           evaluate: () => passThrough,
           onError: (error) => toPlatformError("fromReadable(stdout)", toError(error), command)
@@ -580,9 +590,7 @@ const makeWith = Effect.fnUntraced(function*(
       Stream.empty
     let stderr = childProcess.stderr ?
       (() => {
-        const passThrough = new PassThrough()
-        childProcess.stderr!.on("error", (error) => passThrough.destroy(error))
-        childProcess.stderr!.pipe(passThrough)
+        const passThrough = bufferOutput(childProcess.stderr!)
         return NodeStream.fromReadable({
           evaluate: () => passThrough,
           onError: (error) => toPlatformError("fromReadable(stderr)", toError(error), command)
@@ -861,7 +869,12 @@ const makeWith = Effect.fnUntraced(function*(
             Effect.all([Scope.close(inputScope, exit), releaseProcess(childProcess, exitSignal)], {
               concurrency: "unbounded",
               discard: true
-            })
+            }).pipe(Effect.ensuring(Effect.sync(() => {
+              // Unread output keeps its stream open after the child exits. This
+              // includes lost children, since closing their stdio needs no PID.
+              if (!isReferenced) return
+              for (const stream of childProcess.stdio) stream?.destroy()
+            })))
         )
 
         const pid = ProcessId(childProcess.pid!)

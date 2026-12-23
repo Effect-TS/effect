@@ -60,6 +60,22 @@ export interface UIManager {
     node: unknown,
     includeTransform: boolean
   ): ReadonlyArray<number> | null | undefined
+  /**
+   * Calls back synchronously with the node's bounds. `pageX` and `pageY` are
+   * relative to the root view, as a touch's are, whereas
+   * `getBoundingClientRect` adds the root view's own offset.
+   */
+  measure(
+    node: unknown,
+    callback: (
+      x: number,
+      y: number,
+      width: number,
+      height: number,
+      pageX: number,
+      pageY: number
+    ) => void
+  ): void
   sendAccessibilityEvent(node: unknown, eventType: string): void
   /**
    * Marks the node as the JS responder, which stops native views inside it

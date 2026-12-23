@@ -505,6 +505,21 @@ const pathIn = (
   return undefined
 }
 
+/**
+ * What a simulated `click` sends: `scene.pointer`, as a single click.
+ *
+ * @internal
+ */
+export const click: Html.ClickPayload = { ...scene.pointer, clickCount: 1 }
+
+/**
+ * What a simulated click's `mousedown` and `mouseup` send: `click`, without a
+ * pointer id, as a browser's mouse events.
+ *
+ * @internal
+ */
+export const mouse: Html.ClickPayload = { ...click, pointerId: -1 }
+
 /** @internal */
 export const inputPayload = (
   node: Locator.Node,

@@ -37,8 +37,8 @@ import { getSingletonRegistration } from "./internal/singletonRegistry.ts"
 import { makeSingletonRuntime } from "./internal/singletonRuntime.ts"
 import { ensureSingletonStorage, loadSingletonState, rememberSingletonName } from "./internal/singletonStorage.ts"
 import type { WorkflowStub } from "./internal/workflowRegistry.ts"
-import { makeWorkflowRuntime } from "./internal/workflowRuntime.ts"
-import { earliestClockWakeUp, ensureWorkflowStorage, isComplete, loadExecution } from "./internal/workflowStorage.ts"
+import { expiresAt, makeWorkflowRuntime } from "./internal/workflowRuntime.ts"
+import { earliestClockWakeUp, isComplete, loadExecution, openWorkflowStorage } from "./internal/workflowStorage.ts"
 
 /**
  * The native Durable Object capabilities a cluster program is built from.
@@ -238,9 +238,8 @@ export interface ClusterWorkflowRunOptions {
 
 /**
  * How a workflow resume was requested. `"explicit"` (the default) always
- * replays the execution; `"automatic"`, used for a child's completion wake,
- * leaves an execution suspended by `Workflow.SuspendOnFailure` parked until
- * an explicit resume.
+ * replays the execution; `"automatic"` leaves an execution suspended by
+ * `Workflow.SuspendOnFailure` parked until an explicit resume.
  *
  * @stability experimental
  * @category models
@@ -279,10 +278,11 @@ export type ClusterWorkflowProgram = {
  *
  * Run the returned Effect once per Durable Object activation, after the
  * Worker application (the workflow handler registrations) is initialized. It
- * ensures the workflow tables and re-arms the single alarm from the earliest
- * pending clock before returning the handler object. The host class must be
- * exported from the Worker entry as `ClusterWorkflow`; child and parent
- * workflow delivery resolves that export through `state.exports`.
+ * upgrades any stored workflow tables and re-arms the single alarm from the
+ * earliest pending clock, or from the expiry of a completed execution, before
+ * returning the handler object. The host class must be exported from the Worker
+ * entry as `ClusterWorkflow`; child and parent workflow delivery resolves that
+ * export through `state.exports`.
  *
  * @stability experimental
  * @category constructors
@@ -291,8 +291,8 @@ export type ClusterWorkflowProgram = {
 export const makeClusterWorkflowProgram = Effect.fnUntraced(function*(state: DurableObjectProgramState) {
   const clock = yield* Clock.Clock
   const sql = state.storage.sql
-  ensureWorkflowStorage(sql)
-  let stored: ReturnType<typeof loadExecution>
+  const hasTables = openWorkflowStorage(sql)
+  const stored = hasTables ? loadExecution(sql) : undefined
   let name: string | undefined
   if (state.id.name !== undefined) {
     if (decodeName(state.id.name) === undefined) {
@@ -302,7 +302,6 @@ export const makeClusterWorkflowProgram = Effect.fnUntraced(function*(state: Dur
   } else {
     // An alarm wake carries no `id.name`; recover it from the stored
     // execution so due clocks still fire after eviction.
-    stored = loadExecution(sql)
     name = stored === undefined ? undefined : encodeName(stored.workflowName, stored.executionId)
   }
   let runtime: ReturnType<typeof makeWorkflowRuntime> | undefined
@@ -315,6 +314,7 @@ export const makeClusterWorkflowProgram = Effect.fnUntraced(function*(state: Dur
       name,
       sql,
       alarm: state.storage,
+      deleteAll: () => state.storage.deleteAll(),
       now: () => clock.currentTimeMillisUnsafe(),
       waitUntil: (promise) => state.waitUntil(promise),
       getStub: (stubName) => {
@@ -327,9 +327,9 @@ export const makeClusterWorkflowProgram = Effect.fnUntraced(function*(state: Dur
     })
     return runtime
   }
-  const wakeUp = earliestClockWakeUp(sql)
-  if (wakeUp !== undefined && !isComplete((stored ?? loadExecution(sql))?.result)) {
-    yield* armAlarm(state.storage, wakeUp)
+  if (hasTables) {
+    const wakeUp = isComplete(stored?.result) ? expiresAt(stored) : earliestClockWakeUp(sql)
+    if (wakeUp !== undefined) yield* armAlarm(state.storage, wakeUp)
   }
   const program: ClusterWorkflowProgram = {
     run: (payload, options) => Effect.promise(() => getRuntime().run(payload, options)),

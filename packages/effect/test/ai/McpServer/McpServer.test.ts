@@ -4419,6 +4419,51 @@ describe("McpServer", () => {
       }))
   })
 
+  it.effect("identifies the request and its HTTP session, ignoring a session header on 2026-07-28", () =>
+    Effect.gen(function*() {
+      const seen: Array<unknown> = []
+      const record = McpServer.middleware((effect, { requestContext, sessionId }) => {
+        seen.push([requestContext.requestId, requestContext.sessionId, sessionId])
+        return effect
+      })
+      const toolkit = Toolkit.make(Tool.make("inspect", { success: Schema.String }))
+      const harness = yield* makeHttpHarness(
+        McpServer.toolkit(toolkit).pipe(
+          Layer.provide(record.layer),
+          Layer.provide(toolkit.toLayer({ inspect: () => Effect.succeed("ok") })),
+          Layer.provideMerge(
+            makeServerLayer({ name: "IdentityTest", protocols: [McpProtocol.v2026_07_28, McpProtocol.v2025_11_25] })
+          )
+        )
+      )
+      const headers = yield* initializeHttpSession(harness, McpProtocol.v2025_11_25)
+      const sessionId = headers["Mcp-Session-Id"]
+      const params = { name: "inspect", arguments: {} }
+      yield* readMcpHttpResponse(
+        yield* harness.post({ jsonrpc: "2.0", id: "stateful", method: "tools/call", params }, headers)
+      )
+      yield* readMcpHttpResponse(
+        yield* harness.post({
+          jsonrpc: "2.0",
+          id: 77,
+          method: "tools/call",
+          params: {
+            ...params,
+            _meta: {
+              "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+              "io.modelcontextprotocol/clientCapabilities": {}
+            }
+          }
+        }, {
+          "Mcp-Session-Id": sessionId,
+          "Mcp-Protocol-Version": "2026-07-28",
+          "Mcp-Method": "tools/call",
+          "Mcp-Name": "inspect"
+        })
+      )
+      assert.deepStrictEqual(seen, [["stateful", sessionId, sessionId], [77, undefined, undefined]])
+    }))
+
   describe("stdio", () => {
     it.effect("should exit successfully when stdin closes after initialization", () =>
       Effect.gen(function*() {

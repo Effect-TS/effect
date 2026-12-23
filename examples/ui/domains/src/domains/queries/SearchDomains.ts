@@ -1,7 +1,7 @@
-import { Domain, DomainSearch, SearchUnavailable } from "#domain/Domain"
+import { ApiClient } from "#api/services/ApiClient"
+import { Domain, DomainSearch, SearchUnavailable } from "#domain/domains/Domain"
 import { Schema } from "effect"
 import { Query } from "effect/ui"
-import { Domains } from "../services/Domains.ts"
 
 export class SearchDomains extends Query.Service<SearchDomains>()(
   "domains/SearchDomains",
@@ -13,6 +13,6 @@ export class SearchDomains extends Query.Service<SearchDomains>()(
   }
 ) {
   static readonly layer = this.toLayer(
-    Domains.useSync((domains) => domains.search)
+    ApiClient.useSync((api) => api.searchDomains)
   )
 }

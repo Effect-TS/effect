@@ -383,7 +383,9 @@ class SemaphoreImpl implements Semaphore {
 
   releaseUnsafe(fiber: Fiber<any, any>, n: number): number {
     this.taken -= n
-    if (this.waiters.size > 0) {
+    // Only schedule a wake when a queued request may fit. The bound alone cannot
+    // detect an empty queue, since the permits can also be `Infinity`.
+    if (this.waiters.size > 0 && this.free >= this.waiterPermitsLowerBound) {
       fiber.currentDispatcher.scheduleTask(() => {
         // Wake every queued request that fits in the free permits. Waiters
         // that were already woken still count against the budget, since they

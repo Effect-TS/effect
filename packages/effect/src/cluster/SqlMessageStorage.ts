@@ -454,10 +454,9 @@ export const makeEncodedStorage: (options?: {
   })
   const sqlNow = sql.literal(sqlNowString)
 
-  const wrapString = sql.onDialectOrElse({
-    mssql: () => (s: string) => `N'${s}'`,
-    orElse: () => (s: string) => `'${s}'`
-  })
+  // Not N'' on mssql: comparing the VARCHAR shard_id with NVARCHAR can prevent
+  // index seeks
+  const wrapString = (s: string) => `'${s}'`
   const forUpdate = sql.onDialectOrElse({
     mssql: () => sql.literal(""),
     sqlite: () => sql.literal(""),
@@ -473,6 +472,13 @@ export const makeEncodedStorage: (options?: {
   const skipLockedHint = sql.onDialectOrElse({
     mssql: () => sql.literal("WITH (UPDLOCK, READPAST, REPEATABLEREAD)"),
     orElse: () => sql.literal("")
+  })
+  // saveReply locks a row before its index entries, the reverse of the claim
+  // query, so waiting for it can deadlock. The shard index keeps the claim from
+  // locking other runners' messages, which their claims would then skip.
+  const claimHint = sql.onDialectOrElse({
+    mssql: () => sql`WITH (UPDLOCK, READPAST, READCOMMITTEDLOCK, ROWLOCK, INDEX(${sql(messagesTable + "_shard_idx")}))`,
+    orElse: () => emptyFragment
   })
   const forUpdateSkipLocked = sql.onDialectOrElse({
     mssql: () => sql.literal(""),
@@ -652,7 +658,7 @@ export const makeEncodedStorage: (options?: {
     orElse: () => (shardIds: ReadonlyArray<string>, now: number, filters: UnprocessedFilters) =>
       sql<MessageJoinRow>`
         SELECT ${messageJoinColumns}
-        FROM ${messagesTableSql} m ${updateLock}
+        FROM ${messagesTableSql} m ${claimHint}
         LEFT JOIN ${repliesTableSql} r ON r.id = m.last_reply_id
         WHERE m.shard_id IN (${sql.literal(shardIds.map(wrapString).join(","))})
         ${filters.addressFilter}

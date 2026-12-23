@@ -4,7 +4,7 @@
  * A note title editor: Schemas, `init`/`update`/`view`, a `Command.Service`
  * save and a `BrowserHost` mount.
  */
-import { Note } from "#domain/Note"
+import { Note } from "#domain/notes/Note"
 import { Notes } from "#notes/services/Notes"
 import { Effect, Layer, Schema } from "effect"
 import { FetchHttpClient } from "effect/http"

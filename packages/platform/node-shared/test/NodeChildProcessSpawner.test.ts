@@ -457,6 +457,23 @@ ${proxyProcessSource}`
       }).pipe(Effect.scoped, Effect.provide(proxyServices({ args: ["--input-type=module", "-e", program] })))
     }).pipe(Effect.provide(NodeFileSystem.layer), Effect.scoped))
 
+  it.live("closes the stdio of a command whose exit status was lost with its scope", () =>
+    Effect.gen(function*() {
+      const pid = yield* proxyPid
+      const handle = yield* Effect.scoped(Effect.gen(function*() {
+        // More than the streams and socket buffer, so EOF is not reached
+        const handle = yield* ChildProcess.make("head", ["-c", String(2 * 1024 * 1024), "/dev/zero"], {
+          stdin: "ignore",
+          stderr: "ignore"
+        })
+        process.kill(pid, "SIGKILL")
+        yield* Effect.flip(handle.exitCode)
+        return handle
+      }))
+      const error = yield* Stream.runDrain(handle.stdout).pipe(Effect.timeout("2 seconds"), Effect.flip)
+      assert.strictEqual(error._tag, "PlatformError")
+    }).pipe(Effect.provide(ProxyServices)))
+
   it("fails a spawn whose exit is lost while its stdio sockets are pending", () => {
     const released: Array<number> = []
     const child = new ProxiedProcess({ ref() {}, unref() {}, release: (id) => released.push(id) }, 7, [true, true])
@@ -999,6 +1016,38 @@ describe.skipIf(process.platform === "win32")("process group cleanup", () => {
         assert.isBelow(releaseMillis, 3_000)
       }).pipe(Effect.ensuring(killDescendant(descendantPid)))
     }).pipe(Effect.scoped, Effect.provide(NodeServices)))
+})
+
+describe.skipIf(process.platform === "win32")("unread output", { concurrent: false }, () => {
+  it.live.each(
+    [
+      ["layer", NodeServices],
+      ["layerProxyProcess", Layer.orDie(ProxyServices)]
+    ] as const
+  )("stays readable after exit until the scope closes (%s)", ([_, services]) =>
+    Effect.gen(function*() {
+      const openPipes = () => process.getActiveResourcesInfo().filter((name) => name === "PipeWrap").length
+      // More than Node buffers for a paused stream, so EOF is not reached
+      const size = 136 * 1024
+      const before = openPipes()
+      const handle = yield* Effect.scoped(Effect.gen(function*() {
+        const handle = yield* ChildProcess.make(process.execPath, [
+          "-e",
+          `for (const fd of [1, 2, 3]) require("node:fs").writeSync(fd, Buffer.alloc(${size}))`
+        ], { stdin: "ignore", additionalFds: { fd3: { type: "output" } } })
+        assert.strictEqual(yield* handle.exitCode, 0)
+        const read = yield* Stream.runFold(handle.stdout, () => 0, (total, chunk) => total + chunk.length)
+        assert.strictEqual(read, size)
+        return handle
+      }))
+
+      for (const output of [handle.stderr, handle.getOutputFd(3)]) {
+        const error = yield* Stream.runDrain(output).pipe(Effect.timeout("2 seconds"), Effect.flip)
+        assert.strictEqual(error._tag, "PlatformError")
+      }
+      // Handles finish closing on a later turn of the event loop
+      while (openPipes() > before) yield* Effect.sleep("10 millis")
+    }).pipe(Effect.timeout("4 seconds"), Effect.provide(services)))
 })
 
 it.live("scope release returns when stdout is unread and backpressured", () =>

@@ -1,4 +1,4 @@
-import { findPerson } from "#domain/Person"
+import { findPerson } from "#domain/people/Person"
 import { AppRoute } from "#routes"
 import { Option } from "effect"
 import type { Html } from "effect/ui/html"

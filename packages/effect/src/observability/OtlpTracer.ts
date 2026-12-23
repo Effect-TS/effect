@@ -29,6 +29,7 @@ import * as Tracer from "../Tracer.ts"
 import type { Concurrency, ExtractTag } from "../Types.ts"
 import * as Version from "../Version.ts"
 import * as OtlpEnv from "./internal/otlpEnv.ts"
+import * as OtlpError from "./internal/otlpError.ts"
 import * as Exporter from "./OtlpExporter.ts"
 import type { KeyValue, Resource } from "./OtlpResource.ts"
 import { entriesToAttributes } from "./OtlpResource.ts"
@@ -42,6 +43,10 @@ import { OtlpSerialization } from "./OtlpSerialization.ts"
  *
  * Spans are batched using the configured interval and batch size, serialized
  * with `OtlpSerialization`, and flushed when the surrounding `Scope` closes.
+ *
+ * Each error in a failed span is recorded as an `exception` event. When the
+ * error has a tagged `reason`, as used by `Effect.catchReason`, the event
+ * includes the reason's `_tag` as `effect.error.reason`.
  *
  * @stability unstable
  * @category constructors
@@ -505,30 +510,35 @@ const makeOtlpSpan = (self: SpanImpl): OtlpSpan => {
       ? { code: StatusCode.Error, message: errors[0].message }
       : { code: StatusCode.Unset }
     for (const error of errors) {
+      const exceptionAttributes: Array<KeyValue> = [
+        {
+          "key": "exception.type",
+          "value": {
+            "stringValue": error.name
+          }
+        },
+        {
+          "key": "exception.message",
+          "value": {
+            "stringValue": error.message
+          }
+        },
+        {
+          "key": "exception.stacktrace",
+          "value": {
+            "stringValue": error.stack ?? "No stack trace available"
+          }
+        }
+      ]
+      const reason = OtlpError.reasonTag(error)
+      if (reason !== undefined) {
+        exceptionAttributes.push({ key: OtlpError.reasonAttribute, value: { stringValue: reason } })
+      }
       events.push({
         name: "exception",
         timeUnixNano: String(status.endTime),
         droppedAttributesCount: 0,
-        attributes: [
-          {
-            "key": "exception.type",
-            "value": {
-              "stringValue": error.name
-            }
-          },
-          {
-            "key": "exception.message",
-            "value": {
-              "stringValue": error.message
-            }
-          },
-          {
-            "key": "exception.stacktrace",
-            "value": {
-              "stringValue": error.stack ?? "No stack trace available"
-            }
-          }
-        ]
+        attributes: exceptionAttributes
       })
     }
   }
