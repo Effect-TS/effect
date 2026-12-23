@@ -1349,27 +1349,24 @@ export const merge: {
   const impl = self as ContextImpl<Services>
   if (impl.overlay === undefined && impl.base.size === 0) return that as any
   const other = that as any as ContextImpl<R1>
-  // Older copies of Effect use the context itself as the root, which would
-  // retain replaced services.
-  let cacheRoot: CacheRoot | undefined = isContext(impl.cacheRoot) ? undefined : impl.cacheRoot
   // When `that` is `self`, or was derived from it by adding services, share its
   // storage. Checked before reading `mapUnsafe`, which can copy `that`. The
   // context is still new, as `Effect.updateContext` skips restoring the same
   // reference. Overlays from older copies of Effect can hold replaced services,
   // so those contexts are copied. Older copies may also not know every
-  // fiber-cached key, so the root comes from `self` rather than `that`.
+  // fiber-cached key and leave a stale root on either side, so use a new one.
   if (impl.base === other.base && other.depth <= impl.maxDepth && !isContext(other.cacheRoot)) {
     let overlay = other.overlay
-    while (overlay !== undefined && overlay !== impl.overlay) {
-      if (fiberCachedKeys.has(overlay.key)) cacheRoot = undefined
-      overlay = overlay.parent
-    }
+    while (overlay !== undefined && overlay !== impl.overlay) overlay = overlay.parent
     if (overlay === impl.overlay) {
-      return makeOverlay(cacheRoot, other.base, other.overlay, other.depth, impl.maxDepth)
+      return makeOverlay(undefined, other.base, other.overlay, other.depth, impl.maxDepth)
     }
   }
   const right = that.mapUnsafe
   if (right.size === 0) return self as any
+  // Older copies of Effect use the context itself as the root, which would
+  // retain replaced services.
+  let cacheRoot: CacheRoot | undefined = isContext(impl.cacheRoot) ? undefined : impl.cacheRoot
   if (right.size <= impl.maxDepth) {
     let overlay = impl.overlay
     let depth = impl.depth
