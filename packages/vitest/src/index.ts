@@ -235,6 +235,9 @@ export declare namespace Vitest {
  * expected `Option.some({ a: 1 })` doesn't match `Option.some({ a: 1, b: 2 })`.
  * Use `Option.some(expect.objectContaining({ a: 1 }))` for a partial match.
  *
+ * `toEqual` doesn't ignore `undefined` properties inside `Equal` values, so
+ * `Option.some({ a: 1, b: undefined })` doesn't equal `Option.some({ a: 1 })`.
+ *
  * @stability unstable
  * @category utils
  * @since 4.0.0

@@ -179,37 +179,72 @@ export type TestContext = TestConsole.TestConsole | TestClock.TestClock
 
 const TestEnv = Layer.mergeAll(TestConsole.layer, TestClock.layer())
 
+// The internal fields of these depend on how the value was built and used.
+const collectionContents = (u: unknown): Array<unknown> | undefined =>
+  HashMap.isHashMap(u) || HashSet.isHashSet(u) || Chunk.isChunk(u) ? Array.from<unknown>(u) : undefined
+
 const hasAsymmetricMatcher = (root: unknown): boolean => {
   // A `Set` also iterates the values added during the loop, each only once.
   const values = new Set([root])
   for (const value of values) {
-    if (typeof value !== "object" || value === null) continue
+    if (typeof value !== "object" || value === null || ArrayBuffer.isView(value)) continue
     if ("asymmetricMatch" in value) return true
-    const children: Iterable<unknown> = value instanceof Map || value instanceof Set ? value : Object.values(value)
+    const children: Iterable<unknown> = value instanceof Map || value instanceof Set
+      ? value
+      // Vitest also compares symbol keys and the non-enumerable `Error.cause`.
+      : collectionContents(value) ?? Reflect.ownKeys(value).map((key) => value[key as keyof typeof value])
     for (const child of children) values.add(child)
   }
   return false
 }
 
-// The internal fields of these depend on how the value was built and used.
-const collectionContents = (u: unknown) => {
-  if (HashMap.isHashMap(u)) return new Map(u)
-  if (HashSet.isHashSet(u)) return new Set(u)
-  if (Chunk.isChunk(u)) return Array.from(u)
+// Pairs each value with a different one. A matcher can match several values, so
+// an earlier pair moves to another match when a later value needs its place.
+const matchUnordered = (
+  self: Array<unknown>,
+  that: Array<unknown>,
+  equals: (a: unknown, b: unknown) => boolean
+): boolean => {
+  if (self.length !== that.length) return false
+  const matches: Array<Array<number>> = []
+  const pairedWith = new Map<number, number>()
+  const pair = (i: number, visited: Set<number>): boolean =>
+    matches[i].some((j) => {
+      if (visited.has(j)) return false
+      visited.add(j)
+      const current = pairedWith.get(j)
+      if (current !== undefined && !pair(current, visited)) return false
+      pairedWith.set(j, i)
+      return true
+    })
+  return self.every((a, i) => {
+    matches.push(that.flatMap((b, j) => equals(a, b) ? [j] : []))
+    return pair(i, new Set())
+  })
 }
 
 type EqualityTester = Parameters<typeof V.expect.addEqualityTesters>[0][number]
 
-const equalTester: EqualityTester = function(a, b, customTesters) {
-  if (!Equal.isEqual(a) || !Equal.isEqual(b)) return undefined
-  if (Equal.equals(a, b)) return true
-  // `Equal.equals` doesn't evaluate asymmetric matchers such as `expect.any`,
-  // so Vitest compares the values that contain one. Other values must not reach
-  // Vitest: it would find two different `Redacted` values equal.
-  if (!hasAsymmetricMatcher(a) && !hasAsymmetricMatcher(b)) return false
-  const contents = collectionContents(a)
-  return contents && this.equals(contents, collectionContents(b), customTesters)
-}
+// `this.equals` starts a new comparison, which loses Vitest's cycle tracking.
+// `parents` holds the pairs of collections that are being compared.
+const makeEqualTester = (parents: ReadonlyArray<readonly [unknown, unknown]>): EqualityTester =>
+  function tester(a, b, customTesters) {
+    if (!Equal.isEqual(a) || !Equal.isEqual(b)) return undefined
+    if (parents.some((parent) => parent[0] === a && parent[1] === b)) return true
+    if (Equal.equals(a, b)) return true
+    // `Equal.equals` doesn't evaluate asymmetric matchers such as `expect.any`,
+    // so Vitest compares the values that contain one. Other values must not reach
+    // Vitest: it would find two different `Redacted` values equal.
+    if (!hasAsymmetricMatcher(a) && !hasAsymmetricMatcher(b)) return false
+    const self = collectionContents(a)
+    const that = collectionContents(b)
+    if (!self || !that) return undefined
+    const nested = makeEqualTester([...parents, [a, b]])
+    const testers = customTesters.map((t) => t === tester ? nested : t)
+    const equals = (a: unknown, b: unknown) => this.equals(a, b, testers)
+    if (Chunk.isChunk(a)) return Chunk.isChunk(b) && equals(self, that)
+    return HashMap.isHashMap(a) === HashMap.isHashMap(b) && !Chunk.isChunk(b) && matchUnordered(self, that, equals)
+  }
 
 let equalTesterAdded = false
 
@@ -219,7 +254,7 @@ export const addEqualityTesters = () => {
   // can call this.
   if (equalTesterAdded) return
   equalTesterAdded = true
-  V.expect.addEqualityTesters([equalTester])
+  V.expect.addEqualityTesters([makeEqualTester([])])
 }
 
 /** @internal */
