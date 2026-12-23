@@ -1387,4 +1387,46 @@ describe("VirtualList in a document", { concurrent: false }, () => {
         }))
       }
     }))
+
+  it.effect("keeps the visible row in place when a row above shrinks and clamps the scroll", () =>
+    Effect.gen(function*() {
+      const { notify } = yield* browserResizeObservers
+      for (const order of ["resize", "scroll"] as const) {
+        for (const followEnd of [{ threshold: 10 }, undefined] as const) {
+          yield* Effect.scoped(Effect.gen(function*() {
+            const tall = { index: 30, size: 220 }
+            const { events, item, next, relayout, scrollTo } = yield* Steps([
+              { count: 40, followEnd },
+              { count: 45, followEnd }
+            ], { tall })
+            const viewport = document.querySelector<HTMLElement>(".viewport")!
+            const limit = () => viewport.scrollHeight - viewport.clientHeight
+            scrollTo(limit())
+            yield* tick
+            scrollTo(limit() - 40)
+            yield* tick
+            assert.strictEqual(item(34).getBoundingClientRect().top, 20)
+            assert.strictEqual(events.at(-1)?.atEnd, false)
+            events.length = 0
+
+            tall.size = 20
+            if (order === "scroll") {
+              relayout()
+              notify(item(30))
+            } else {
+              notify(item(30))
+              relayout()
+            }
+            yield* tick
+
+            assert.strictEqual(item(34).getBoundingClientRect().top, 20)
+            assert.deepStrictEqual(events.filter((event) => event.atEnd), [])
+
+            yield* next
+            assert.strictEqual(item(34).getBoundingClientRect().top, 20)
+            assert.deepStrictEqual(events.filter((event) => event.atEnd), [])
+          }))
+        }
+      }
+    }))
 })
