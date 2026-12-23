@@ -30,7 +30,10 @@ const close = (server) =>
 
 const runViewer = () =>
   new Promise((resolve) => {
+    // The check leads its own process group, so a timeout can also kill the
+    // server and terminal app. They hold its stderr open, which delays "close".
     const child = spawn(process.execPath, [check, ...args], {
+      detached: true,
       stdio: ["ignore", "pipe", "pipe"]
     })
     let stdout = ""
@@ -53,7 +56,12 @@ const runViewer = () =>
     })
     const timer = setTimeout(() => {
       timedOut = true
-      child.kill()
+      try {
+        process.kill(-child.pid, "SIGKILL")
+      } catch (error) {
+        // The whole group has already exited.
+        if (error?.code !== "ESRCH") throw error
+      }
     }, 30_000)
     child.once("error", (error) => {
       finish({

@@ -47,17 +47,20 @@ const line = (child, pattern) =>
     child.stdout.setEncoding("utf8")
     child.stdout.on("data", read)
     child.on("close", closed)
+    if (child.exitCode !== null || child.signalCode !== null) closed()
   })
 
-// The OS picks the port, because any fixed one may be in use.
-const server = spawn(bin, ["--port", "0"], {
-  stdio: ["ignore", "pipe", "inherit"]
-})
-let terminal
+// Chromium starts first, so a failed launch leaves no server behind.
 const browser = await chromium.launch(
   executablePath === undefined ? undefined : { executablePath }
 )
+let server
+let terminal
 try {
+  // The OS picks the port, because any fixed one may be in use.
+  server = spawn(bin, ["--port", "0"], {
+    stdio: ["ignore", "pipe", "inherit"]
+  })
   const [, url] = await line(server, /Effect UI DevTools: (\S+)\n/)
   terminal = spawn(process.execPath, [
     "--experimental-ffi",
@@ -67,6 +70,8 @@ try {
   ], {
     stdio: ["pipe", "pipe", "inherit"]
   })
+  // Writing to an exited app fails here; `line` reports the exit.
+  terminal.stdin.on("error", () => {})
   terminal.stdin.write("ab\n")
   await line(terminal, /Hello ab/)
 
@@ -116,7 +121,7 @@ try {
 } finally {
   await browser.close()
   terminal?.kill()
-  server.kill()
+  server?.kill()
 }
 for (const failure of failures) console.log(failure)
 console.log(
