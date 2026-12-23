@@ -2,6 +2,9 @@
 "effect": minor
 ---
 
-Allow `RequestResolver.persisted` with requests that declare an error schema, and reject requests whose error type cannot hold the `PersistenceError` or `SchemaError` a failed store read produces.
+Allow `RequestResolver.persisted` with requests that declare an error schema, and log store failures instead of failing requests with them.
 
-Migration: a `Persistable.Class` that overrides `requestError` without `PersistenceError | SchemaError` (for example `requestError: never`) no longer type-checks with `persisted`. Remove the override to restore the default persistence errors, or include both errors in it.
+### Breaking changes
+
+- Requests no longer fail with `PersistenceError` when a `persisted` store read fails; the underlying resolver runs instead. Remove handlers for that error.
+- `Persistable.Class` no longer adds `PersistenceError | SchemaError` to the request error. If your resolver fails with them itself, declare them in the `error` schema or set `requestError: PersistenceError | SchemaError`.

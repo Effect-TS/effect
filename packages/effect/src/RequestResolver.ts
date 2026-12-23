@@ -19,7 +19,7 @@ import * as Effect from "./Effect.ts"
 import * as Exit from "./Exit.ts"
 import type * as Fiber from "./Fiber.ts"
 import { constTrue, dual, identity } from "./Function.ts"
-import { exitSucceed } from "./internal/core.ts"
+import { causeFail, exitSucceed } from "./internal/core.ts"
 import * as Count from "./internal/count.ts"
 import * as effect from "./internal/effect.ts"
 import * as internal from "./internal/request.ts"
@@ -30,7 +30,6 @@ import * as Persistence from "./persistence/Persistence.ts"
 import { type Pipeable, pipeArguments } from "./Pipeable.ts"
 import { hasProperty } from "./Predicate.ts"
 import type * as Request from "./Request.ts"
-import type * as Schema from "./Schema.ts"
 import type { Scope } from "./Scope.ts"
 import * as Tracer from "./Tracer.ts"
 import type * as Types from "./Types.ts"
@@ -1279,11 +1278,15 @@ export const withCache: {
  * can be written back to the store. Creating the persisted resolver requires
  * `Persistence.Persistence` and `Scope`.
  *
- * A failed store read fails the pending requests with a `PersistenceError` or
- * `SchemaError`, so the error type of every request handled by the resolver
- * must include both. `Persistable.Class` adds them by default, alongside its
- * declared error schema. A failed store write does not change results that
- * were already delivered.
+ * The store never adds errors to a request. When a read fails, the failure is
+ * logged as a warning and the whole batch runs through the underlying resolver.
+ * When a write fails, the failure is logged as a warning and the results are
+ * delivered without being stored.
+ *
+ * **Gotchas**
+ *
+ * While the store is unavailable, every request reaches the underlying
+ * resolver.
  *
  * @see {@link withCache} for in-memory resolver caching that does not require persistable request values or a persistence store
  * @see {@link asCache} for exposing resolver results through a `Cache` instead of returning another resolver
@@ -1294,17 +1297,11 @@ export const withCache: {
  */
 export const persisted: {
   <A extends Request.Any & Persistable.Any>(
-    options:
-      & {
-        readonly storeId: string
-        readonly timeToLive?: ((exit: Request.Result<A>, request: A) => Duration.Input) | undefined
-        readonly staleWhileRevalidate?: ((exit: Request.Result<A>, request: A) => boolean) | undefined
-      }
-      & (false extends
-        (A extends any ? [Persistence.PersistenceError | Schema.SchemaError] extends [Request.Error<A>] ? true
-          : false
-          : never) ? "The request error must include PersistenceError and SchemaError"
-        : unknown)
+    options: {
+      readonly storeId: string
+      readonly timeToLive?: ((exit: Request.Result<A>, request: A) => Duration.Input) | undefined
+      readonly staleWhileRevalidate?: ((exit: Request.Result<A>, request: A) => boolean) | undefined
+    }
   ): (self: RequestResolver<A>) => Effect.Effect<
     RequestResolver<A>,
     never,
@@ -1312,17 +1309,11 @@ export const persisted: {
   >
   <A extends Request.Any & Persistable.Any>(
     self: RequestResolver<A>,
-    options:
-      & {
-        readonly storeId: string
-        readonly timeToLive?: ((exit: Request.Result<A>, request: A) => Duration.Input) | undefined
-        readonly staleWhileRevalidate?: ((exit: Request.Result<A>, request: A) => boolean) | undefined
-      }
-      & (false extends
-        (A extends any ? [Persistence.PersistenceError | Schema.SchemaError] extends [Request.Error<A>] ? true
-          : false
-          : never) ? "The request error must include PersistenceError and SchemaError"
-        : unknown)
+    options: {
+      readonly storeId: string
+      readonly timeToLive?: ((exit: Request.Result<A>, request: A) => Duration.Input) | undefined
+      readonly staleWhileRevalidate?: ((exit: Request.Result<A>, request: A) => boolean) | undefined
+    }
   ): Effect.Effect<
     RequestResolver<A>,
     never,
@@ -1343,15 +1334,18 @@ export const persisted: {
       ...self,
       runAll: Effect.fnUntraced(function*(entries, key) {
         const results = yield* (store.getMany(Iterable.map(entries, (_) => _.request)).pipe(
+          Effect.catch((error) =>
+            Effect.as(
+              Effect.logWarning("RequestResolver.persisted: store read failed, resolving without it", causeFail(error)),
+              []
+            )
+          ),
           Effect.provideContext(entries[0].context)
-        ) as Effect.Effect<
-          Array<Exit.Exit<unknown, unknown> | undefined>,
-          Request.Error<A>
-        >)
+        ) as Effect.Effect<Array<Exit.Exit<unknown, unknown> | undefined>>)
         const leftover: Array<Request.Entry<A>> = []
         const toPersist = new Map<A, Request.Result<A>>()
         const completed = new Set<Request.Entry<A>>()
-        for (let i = 0; i < results.length; i++) {
+        for (let i = 0; i < entries.length; i++) {
           const entry = entries[i]
           const exit = results[i]
           if (
@@ -1383,8 +1377,9 @@ export const persisted: {
           return Effect.void
         })
         yield* (store.setMany(toPersist).pipe(
+          Effect.ignore({ log: "Warn", message: "RequestResolver.persisted: store write failed" }),
           Effect.provideContext(entries[0].context)
-        ) as Effect.Effect<void, Request.Error<A>>)
+        ) as Effect.Effect<void>)
       })
     })
   })
