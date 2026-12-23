@@ -954,7 +954,6 @@ const TrackSwipe = Mount.makeStream(
         registerSwipeVars(view)
         let args: TrackSwipeArgs = initial
         let gesture: Gesture | null = null
-        let held: Gesture | null = null
         let pending: number | null = null
         let touch: TouchState | null = null
         let lastPointer = ""
@@ -1107,6 +1106,9 @@ const TrackSwipe = Mount.makeStream(
           gesture = null
           touch = null
           g.stop?.()
+          // Before the render that takes the release, or a layout read in its
+          // commit moves the popup with no transition.
+          g.thaw?.()
         }
         const release = (time: number) => {
           const g = gesture
@@ -1118,7 +1120,6 @@ const TrackSwipe = Mount.makeStream(
             ? Math.max(duration, minVelocityDuration)
             : 0
           const last = releaseVelocity(g.velocity, g.movement, time)
-          held = g
           pending = args.releases + 1
           send(DrawerMessage.ReleasedSwipe({
             direction: g.intended,
@@ -1138,7 +1139,6 @@ const TrackSwipe = Mount.makeStream(
           if (g === null) return
           end(g)
           if (!g.active) return
-          g.thaw?.()
           rest()
           progress(null)
           send(DrawerMessage.CancelledSwipe())
@@ -1151,8 +1151,6 @@ const TrackSwipe = Mount.makeStream(
           })
         const decided = () => {
           pending = null
-          held?.thaw?.()
-          held = null
           progress(null)
           if (!args.dismissed) return rest()
           if (args.open) takeBack()
@@ -1380,9 +1378,7 @@ const TrackSwipe = Mount.makeStream(
             Effect.sync(() => {
               listening.abort()
               observer?.disconnect()
-              const g = gesture ?? held
-              g?.stop?.()
-              g?.thaw?.()
+              if (gesture !== null) end(gesture)
               writeProgress(document, { ...args, open: false }, null)
             })
         )

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { assert, describe, it } from "@effect/vitest"
-import { Effect, Schema } from "effect"
-import { UiSchema } from "effect/ui"
+import { Effect, Schema, Stream } from "effect"
+import { Component, Mount, UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { Drawer, DrawerProvider } from "effect/ui/kit"
 import { container, holdExits, inIframe, popovers, retarget, tick, visualViewport } from "./utils/document.ts"
@@ -37,6 +37,30 @@ const Message = UiSchema.TaggedEnum({
   Snapped: { snapPoint: Schema.Union([Schema.Number, Schema.String]) },
   Settled: { open: Schema.Boolean }
 })
+
+// Keeps the popup's state in the commit that changes the args, as a mount that
+// reads layout there finds it.
+const ReadPopup = Mount.make(
+  "ReadPopup",
+  { args: { open: Schema.Boolean, snapPoint: Schema.Unknown } },
+  (node: HTMLElement, _args, changes) =>
+    changes.pipe(
+      Stream.runForEach(() =>
+        Effect.sync(() => {
+          const popup = node.closest<HTMLElement>("[data-drawer-popup]")!
+          node.setAttribute(
+            "data-read",
+            JSON.stringify({
+              offset: popup.style.getPropertyValue("--drawer-snap-point-offset"),
+              ending: popup.hasAttribute("data-ending-style"),
+              transition: popup.style.transition
+            })
+          )
+        })
+      ),
+      Effect.as(Component.noop)
+    )
+)
 
 const Page = Html.component({
   name: "Page",
@@ -102,7 +126,9 @@ const Page = Html.component({
             drawer.backdrop(h.div.attr("id", "backdrop")),
             drawer.viewport(h.div.attr("id", "viewport")).children(
               drawer.popup(h.div.attr("id", "popup")).children(
-                h.p.attr("id", "handle").children("Handle"),
+                h.p.attr("id", "handle").onMount(
+                  ReadPopup({ open: model.open, snapPoint: model.snapPoint })
+                ).children("Handle"),
                 drawer.content(h.div.attr("id", "content")).children("Text"),
                 h.button.attr("id", "button").children("Go"),
                 h.div.attr("role", "menuitem").children(
@@ -422,6 +448,32 @@ describe("Drawer in a document", { concurrent: false }, () => {
       assert.isTrue(root.model()!.open)
       assert.strictEqual(movement(), "0px")
       assert.isNull(popup().getAttribute("data-swipe-dismiss"))
+    }))
+
+  it.effect("gives the popup its transition back before the commit that snaps or closes it, for a mount that reads layout there", () =>
+    Effect.gen(function*() {
+      yield* holdExits
+      yield* mount({ snapPoints: [0.5, 1] })
+      sized(popup(), 300, 800)
+      sized(document.getElementById("viewport")!, 300, 800)
+      const handle = document.getElementById("handle")!
+      const read = () => JSON.parse(handle.getAttribute("data-read")!)
+
+      drag(handle, [10, 500], [10, 502])
+      yield* tick
+      assert.strictEqual(popup().style.getPropertyValue("--drawer-snap-point-offset"), "400px")
+      pointer(document, "pointermove", 10, 150)
+      pointer(document, "pointerup", 10, 150, 0)
+      yield* tick
+      const snapped = read()
+
+      drag(handle, [10, 10], [10, 700])
+      pointer(document, "pointerup", 10, 700, 0)
+      yield* tick
+      assert.deepStrictEqual([snapped, read()], [
+        { offset: "0px", ending: false, transition: "" },
+        { offset: "0px", ending: true, transition: "" }
+      ])
     }))
 
   it.effect("claims a touch with nothing to scroll, lets a scrolled list scroll, and hands off at its top edge", () =>
