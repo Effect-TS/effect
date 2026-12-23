@@ -1328,6 +1328,15 @@ describe("Dialog in a document", { concurrent: false }, () => {
       assert.strictEqual(document.activeElement?.id, "b-field")
     }))
 
+  it.effect("closing the upper of two modal dialogs keeps focus in the lower one, not on the trigger it hides", () =>
+    Effect.gen(function*() {
+      const { app } = yield* mountPage({ siblings: true, b: true })
+      assert.strictEqual(document.activeElement?.id, "b-field")
+      escape()
+      yield* tick
+      assert.isTrue(app.querySelector(".popup-a")!.contains(document.activeElement))
+    }))
+
   it.effect("a dialog reopened during its exit takes focus back from the page and finishes entering", () =>
     Effect.gen(function*() {
       yield* holdExits
