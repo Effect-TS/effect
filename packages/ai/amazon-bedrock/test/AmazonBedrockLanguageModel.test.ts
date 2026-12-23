@@ -494,7 +494,7 @@ describe("AmazonBedrockLanguageModel", () => {
           Effect.succeed(jsonResponse(request, converseResponse([{ text: "Hi" }])))
         )
         const bedrock = AmazonBedrockLanguageModel.model(model)
-        const longName = `${"a".repeat(195)} bcde`
+        const longName = `${"a".repeat(195)} bcdef`
         const document = (fileName?: string, mediaType = "application/pdf") =>
           Prompt.filePart({ mediaType, data: new Uint8Array([0x25, 0x50, 0x44, 0x46]), fileName })
         const documentNames = Effect.fnUntraced(function*(prompt: Prompt.Prompt) {
