@@ -487,7 +487,8 @@ export const makeEncodedStorage: (options?: {
   })
   // Writes to a request's replies lock its row first, in deleteProcessed's
   // order, so they cannot deadlock. An empty result means it was deleted, or
-  // does not match the filter.
+  // does not match the filter. They also write its other messages before its
+  // replies, as an mssql claim reads replies while it holds message locks.
   const lockRequest = (requestId: string, filter: Fragment = emptyFragment) =>
     sql`SELECT 1 FROM ${messagesTableSql} ${updateLock} WHERE id = ${requestId} ${filter} ${forUpdate}`
   // mssql can scan the clustered index on small tables and deadlock on other
@@ -506,15 +507,16 @@ export const makeEncodedStorage: (options?: {
       `
   })
   const deleteRequests: (ids: Fragment) => Effect.Effect<unknown, SqlError> = sql.onDialectOrElse({
+    // Messages first, for the reason given on lockRequest
     mssql: () => (ids) =>
       Effect.andThen(
         sql`
-          DELETE r FROM ${repliesTableSql} r WITH (INDEX(${sql(repliesTable + "_request_lookup_idx")}))
-          WHERE r.request_id IN (${ids})
-        `,
-        sql`
           DELETE m FROM ${messagesTableSql} m WITH (INDEX(${sql(messagesTable + "_request_id_idx")}))
           WHERE m.request_id IN (${ids})
+        `,
+        sql`
+          DELETE r FROM ${repliesTableSql} r WITH (INDEX(${sql(repliesTable + "_request_lookup_idx")}))
+          WHERE r.request_id IN (${ids})
         `
       ),
     // A scanning DELETE locks every row it reads and can deadlock. MySQL
@@ -535,6 +537,36 @@ export const makeEncodedStorage: (options?: {
       Effect.andThen(
         sql`DELETE FROM ${repliesTableSql} WHERE request_id IN (${ids})`,
         sql`DELETE FROM ${messagesTableSql} WHERE request_id IN (${ids})`
+      )
+  })
+  const deleteAddress: (
+    address: EntityAddress.EntityAddress
+  ) => Effect.Effect<unknown, SqlError> = sql.onDialectOrElse({
+    // Messages first, as in deleteRequests
+    mssql: () => (address) =>
+      sql`
+        DECLARE @deleted TABLE (id BIGINT PRIMARY KEY);
+        DELETE FROM ${messagesTableSql}
+        OUTPUT deleted.id INTO @deleted
+        WHERE entity_type = ${address.entityType} AND entity_id = ${address.entityId};
+        DELETE r FROM ${repliesTableSql} r WITH (INDEX(${sql(repliesTable + "_request_lookup_idx")}))
+        WHERE r.request_id IN (SELECT id FROM @deleted);
+      `,
+    orElse: () => (address) =>
+      Effect.andThen(
+        sql`
+          DELETE FROM ${repliesTableSql}
+          WHERE request_id IN (
+            SELECT id FROM ${messagesTableSql}
+            WHERE entity_type = ${address.entityType}
+            AND entity_id = ${address.entityId}
+          )
+        `,
+        sql`
+          DELETE FROM ${messagesTableSql}
+          WHERE entity_type = ${address.entityType}
+          AND entity_id = ${address.entityId}
+        `
       )
   })
   // Gap locks at MySQL's default REPEATABLE READ let a scanning DELETE
@@ -743,8 +775,8 @@ export const makeEncodedStorage: (options?: {
                 Effect.succeed([]) :
                 envelope._tag === "Interrupt" ?
                 insertRow :
-                sql`UPDATE ${repliesTableSql} SET acked = ${sqlTrue} WHERE id = ${envelope.replyId}`.pipe(
-                  Effect.andThen(markAcksProcessed(envelope.requestId)),
+                markAcksProcessed(envelope.requestId).pipe(
+                  Effect.andThen(sql`UPDATE ${repliesTableSql} SET acked = ${sqlTrue} WHERE id = ${envelope.replyId}`),
                   Effect.andThen(insertRow)
                 )
             ),
@@ -821,10 +853,10 @@ export const makeEncodedStorage: (options?: {
         // Lock and check the current reply before mutating any of the request family.
         const current = yield* lockRequest(id, stamped)
         if (expectedReplyId !== undefined && current.length === 0) return
-        yield* sql`DELETE FROM ${repliesTableSql} WHERE request_id = ${id} AND kind = 0`
         yield* sql`DELETE FROM ${messagesTableSql} WHERE request_id = ${id} AND kind = ${messageKindInterrupt} ${stamped}`
         yield* sql`UPDATE ${messagesTableSql} SET processed = ${sqlFalse}, last_reply_id = NULL, last_read = NULL
           WHERE request_id = ${id} ${stamped}`
+        yield* sql`DELETE FROM ${repliesTableSql} WHERE request_id = ${id} AND kind = 0`
       },
       sql.withTransaction,
       PersistenceError.refail,
@@ -987,21 +1019,7 @@ export const makeEncodedStorage: (options?: {
         ),
 
     clearAddress: (address) =>
-      sql`
-        DELETE FROM ${repliesTableSql}
-        WHERE request_id IN (
-          SELECT id FROM ${messagesTableSql}
-          WHERE entity_type = ${address.entityType}
-          AND entity_id = ${address.entityId}
-        )
-      `.pipe(
-        Effect.andThen(
-          sql`
-            DELETE FROM ${messagesTableSql}
-            WHERE entity_type = ${address.entityType}
-            AND entity_id = ${address.entityId}
-          `
-        ),
+      deleteAddress(address).pipe(
         sql.withTransaction,
         Effect.asVoid,
         PersistenceError.refail,
