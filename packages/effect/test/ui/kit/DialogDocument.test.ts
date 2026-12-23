@@ -1724,6 +1724,50 @@ describe("Dialog in a document", { concurrent: false }, () => {
       }
     }))
 
+  it.effect("a modal focuses its field when frames run before the closing one hears of its close", () =>
+    Effect.gen(function*() {
+      const queued: Array<FrameRequestCallback> = []
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          const original = window.requestAnimationFrame
+          window.requestAnimationFrame = (callback) => queued.push(callback)
+          return original
+        }),
+        (original) => Effect.sync(() => (window.requestAnimationFrame = original))
+      )
+      const turns = Effect.promise(async () => {
+        for (let i = 0; i < 10; i++) await new Promise((resolve) => setTimeout(resolve, 0))
+      })
+      const frame = () => {
+        for (const callback of queued.splice(0)) callback(performance.now())
+      }
+      const shown = (id: string) =>
+        Effect.promise(async () => {
+          while (document.getElementById(id) === null) await Promise.resolve()
+        })
+      for (const reversed of [false, true]) {
+        for (const early of [0, 1, 2, 3]) {
+          yield* Effect.scoped(Effect.gen(function*() {
+            yield* popovers
+            const app = yield* container
+            yield* BrowserHost.mountEffect(Handover, { reversed, finalMark: false }, app)
+            yield* turns
+            byId("trigger").focus()
+            click(byId("trigger"))
+            yield* shown("edit")
+            click(byId("edit"))
+            yield* shown("name")
+            for (let i = 0; i < early; i++) frame()
+            for (let i = 0; i < 6; i++) {
+              yield* turns
+              frame()
+            }
+            assert.strictEqual(document.activeElement?.id, "name", `reversed ${reversed}, ${early} early frames`)
+          }))
+        }
+      }
+    }))
+
   it.effect("disposing an open dialog leaves focus where the next view puts it", () =>
     Effect.gen(function*() {
       const page = yield* container
