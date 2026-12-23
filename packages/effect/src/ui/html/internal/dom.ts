@@ -82,8 +82,6 @@ const restoring: ReadonlySet<string> = new Set([
   "close"
 ])
 
-const composingEvents = ["compositionstart", "beforeinput", "focusin"]
-
 const dropTargetEvents: ReadonlySet<string> = new Set([
   "dragenter",
   "dragleave",
@@ -185,6 +183,9 @@ const canonicalAttrs = (
 }
 
 const ignore = () => {}
+
+// A form control named "style" or "elements" shadows its form's native getter.
+const native = (node: object, name: string): any => Reflect.get(Object.getPrototypeOf(node), name, node)
 
 type Node = globalThis.Node & {
   moveBefore?: ParentNode["moveBefore"]
@@ -531,8 +532,7 @@ export const makeHost = (
   const onReset = (event: Event) => {
     const form = event.composedPath()[0] as globalThis.Node
     if (event.currentTarget !== container && container.contains(form)) return
-    // A control named "elements" can shadow the form's native getter.
-    const controls: HTMLFormControlsCollection | undefined = Reflect.get(Object.getPrototypeOf(form), "elements", form)
+    const controls: HTMLFormControlsCollection | undefined = native(form, "elements")
     if (controls === undefined) return
     const before = compositionEvents
     // A handler can still cancel the reset. One that goes through clears the
@@ -547,8 +547,12 @@ export const makeHost = (
       }
     })
   }
-  const listenReset = () => {
+  const listenControlled = () => {
     if (resetRoot !== undefined) return
+    for (const event of restoring) listen(event)
+    listen("compositionstart")
+    listen("beforeinput")
+    listen("focusin")
     resetRoot = container.isConnected ? container.getRootNode() : document
     resetRoot.addEventListener("reset", onReset, true)
     container.addEventListener("reset", onReset, true)
@@ -1041,10 +1045,7 @@ export const makeHost = (
         else element.setAttributeNS(XLink, normalized, value)
         return
       }
-      // A control named "style" can shadow the form's native getter.
-      const style = normalized === "style"
-        ? Reflect.get(Object.getPrototypeOf(element) as HTMLElement, "style", element)
-        : undefined
+      const style = normalized === "style" ? native(element, "style") : undefined
       if (style === undefined) {
         if (value === undefined) element.removeAttribute(normalized)
         else element.setAttribute(normalized, value)
@@ -1116,9 +1117,7 @@ export const makeHost = (
             written.set(node, values = new Map())
           }
           owned.add(node)
-          for (const event of restoring) listen(event)
-          for (const event of composingEvents) listen(event)
-          listenReset()
+          listenControlled()
           if (popover) {
             value = value === true
             const mode = element.getAttribute("popover")

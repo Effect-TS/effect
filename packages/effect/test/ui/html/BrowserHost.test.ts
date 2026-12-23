@@ -576,21 +576,20 @@ describe("BrowserHost", { concurrent: false }, () => {
       const form = field.form!
       const compose = () => {
         field.focus()
-        field.setSelectionRange(1, 4)
         field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }))
         field.value = "fkad"
-        field.setSelectionRange(3, 3)
-        field.dispatchEvent(
-          new InputEvent("input", {
-            bubbles: true,
-            isComposing: true,
-            inputType: "insertCompositionText",
-            data: "ka"
-          })
-        )
+        field.dispatchEvent(new InputEvent("input", { bubbles: true, isComposing: true }))
       }
       return { root, field, form, compose }
     })
+
+    it.effect("a form around the container is reset to what the Model says", () =>
+      Effect.gen(function*() {
+        const { field, form } = yield* mountComposingForm(true)
+        form.reset()
+        yield* tick
+        assert.strictEqual(field.value, "fixed")
+      }))
 
     for (const outer of [false, true]) {
       it.effect(
@@ -598,11 +597,6 @@ describe("BrowserHost", { concurrent: false }, () => {
         () =>
           Effect.gen(function*() {
             const { compose, field, form, root } = yield* mountComposingForm(outer)
-            if (outer) {
-              form.reset()
-              yield* tick
-              assert.strictEqual(field.value, "fixed")
-            }
             compose()
             yield* tick
             assert.strictEqual(field.value, "fkad")
@@ -642,8 +636,6 @@ describe("BrowserHost", { concurrent: false }, () => {
         const sibling = yield* mountComposingForm()
         const scope = yield* Scope.make()
         const { compose, field, form } = yield* mountComposingForm().pipe(Scope.provide(scope))
-        // Happy DOM doesn't let a control named "elements" shadow the form's property, as browsers do.
-        Object.defineProperty(sibling.form, "elements", { value: sibling.field })
         compose()
         field.setSelectionRange(1, 3)
         // The other root's form leaves this composition alone, and gets its own value back.
@@ -658,6 +650,16 @@ describe("BrowserHost", { concurrent: false }, () => {
         form.reset()
         yield* tick
         assert.strictEqual(field.value, "")
+      }))
+
+    it.effect("a form with a control named elements is reset to what the Model says", () =>
+      Effect.gen(function*() {
+        const { field, form } = yield* mountComposingForm()
+        // Happy DOM doesn't let a control named "elements" shadow the form's property, as browsers do.
+        Object.defineProperty(form, "elements", { value: field })
+        form.reset()
+        yield* tick
+        assert.strictEqual(field.value, "fixed")
       }))
 
     it.effect("a controlled field recovers when removed and reinserted during composition", () =>
