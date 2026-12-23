@@ -730,5 +730,20 @@ describe("Match", () => {
         Match.exhaustive
       )
     ).type.toBe<(u: TaggedOptional) => string>()
+
+    class PrivateOptional {
+      readonly _tag = "PrivateOptional"
+      readonly nickname?: string
+      private readonly secret = "secret"
+      reveal() {
+        return this.secret
+      }
+    }
+    expect(
+      Match.type<PrivateOptional>().pipe(
+        Match.tag("PrivateOptional", () => "a"),
+        Match.exhaustive
+      )
+    ).type.toBe<(u: PrivateOptional) => string>()
   })
 })
