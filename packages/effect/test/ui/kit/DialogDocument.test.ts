@@ -1385,7 +1385,7 @@ describe("Dialog in a document", { concurrent: false }, () => {
       )
     }))
 
-  it.effect("focus an app moves into the popup as it shows, also to a slotted field, stays after the opening frame", () =>
+  it.effect("the first opening frame clears data-starting-style and preserves focus redirected to a slotted field", () =>
     Effect.gen(function*() {
       yield* popovers
       const host = yield* container
@@ -1425,14 +1425,19 @@ describe("Dialog in a document", { concurrent: false }, () => {
             document.removeEventListener("focusin", drop, true)
           })
       )
-      // The browser focuses the `autofocus` field as the portal shows.
       yield* mountPage(
-        { marked: true },
+        { a: false, marked: true },
         shadow.appendChild(document.createElement("div"))
       )
+      // The browser focuses the `autofocus` field as the portal shows.
+      shadow.getElementById("trigger")!.click()
+      yield* tick
+      const popup = shadow.querySelector(".popup-a")!
+      assert.strictEqual(popup.getAttribute("data-starting-style"), "")
       assert.strictEqual(document.activeElement, projected)
       for (const f of queued.splice(0)) f(performance.now())
       yield* tick
+      assert.isNull(popup.getAttribute("data-starting-style"))
       assert.strictEqual(document.activeElement, projected)
     }))
 
