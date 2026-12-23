@@ -2822,47 +2822,42 @@ export const timeoutOrElse: {
     if (!Duration.isFinite(duration)) return self
     if (Duration.isZero(duration)) return suspend(options.orElse)
     const timeoutSymbol = Symbol()
-    return catchCause(
-      suspend(() => {
-        const parent = Fiber.getCurrent()!
-        const clock = parent.getRef(Clock)
-        const durationMs = Duration.toMillis(duration)
-        let deadline: number | undefined = undefined
-        const latch = Latch.makeUnsafe(false)
-        return merge(
-          transformPull(self, (pull, _scope) =>
-            Effect.suspend(() => {
-              deadline = clock.currentTimeMillisUnsafe() + durationMs
-              latch.openUnsafe()
-              return pull
-            }).pipe(
-              Effect.map((arr) => {
-                latch.closeUnsafe()
-                deadline = undefined
-                return arr
-              }),
-              Effect.succeed
-            )),
-          fromEffectDrain(Effect.gen(function*() {
-            while (true) {
-              yield* latch.await
-              if (deadline === undefined) continue
-              yield* Effect.sleep(deadline - clock.currentTimeMillisUnsafe())
-              if (deadline === undefined) continue
-              const remaining = deadline - clock.currentTimeMillisUnsafe()
-              if (remaining > 0) continue
-              return yield* Effect.die(timeoutSymbol)
-            }
-          })),
-          { haltStrategy: "left" }
-        )
-      }),
-      (cause): Stream<B, E | E2, R2> => {
-        const isTimeout = cause.reasons.find((r) => r._tag === "Die" && r.defect === timeoutSymbol)
-        if (isTimeout) return options.orElse()
-        return failCause(cause as Cause.Cause<E>)
-      }
-    )
+    return suspend(() => {
+      const parent = Fiber.getCurrent()!
+      const clock = parent.getRef(Clock)
+      const durationMs = Duration.toMillis(duration)
+      let deadline: number | undefined = undefined
+      const latch = Latch.makeUnsafe(false)
+      const source = transformPull(self, (pull, _scope) =>
+        Effect.suspend(() => {
+          deadline = clock.currentTimeMillisUnsafe() + durationMs
+          latch.openUnsafe()
+          return pull
+        }).pipe(
+          Effect.map((arr) => {
+            latch.closeUnsafe()
+            deadline = undefined
+            return arr
+          }),
+          Effect.succeed
+        ))
+      // Ends with a value, not a defect: a defect stays in the cause if the fiber is interrupted while the source closes
+      const timer = Channel.fromEffectDone(Effect.gen(function*() {
+        while (true) {
+          yield* latch.await
+          if (deadline === undefined) continue
+          yield* Effect.sleep(deadline - clock.currentTimeMillisUnsafe())
+          if (deadline === undefined) continue
+          const remaining = deadline - clock.currentTimeMillisUnsafe()
+          if (remaining > 0) continue
+          return timeoutSymbol
+        }
+      }))
+      return fromChannel(Channel.concatWith(
+        Channel.merge(toChannel(source), timer, { haltStrategy: "either" }),
+        (done) => toChannel(done === timeoutSymbol ? options.orElse() : empty)
+      ))
+    })
   }
 )
 
