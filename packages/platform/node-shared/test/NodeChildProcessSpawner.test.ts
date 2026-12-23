@@ -41,6 +41,12 @@ const proxyServices = (options?: Parameters<typeof NodeChildProcessSpawner.layer
 
 const ProxyServices = proxyServices()
 
+const countPipeWraps = () => process.getActiveResourcesInfo().filter((resource) => resource === "PipeWrap").length
+
+const settleHandles = Effect.callback<void>((resume) => {
+  setImmediate(() => setImmediate(() => resume(Effect.void)))
+})
+
 // The process supervision tests count processes by name, so the suites must
 // not run at the same time
 describe("shared suite", { concurrent: false }, () => {
@@ -456,6 +462,55 @@ ${proxyProcessSource}`
         assert.strictEqual(readError._tag, "PlatformError")
       }).pipe(Effect.scoped, Effect.provide(proxyServices({ args: ["--input-type=module", "-e", program] })))
     }).pipe(Effect.provide(NodeFileSystem.layer), Effect.scoped))
+
+  it.live("releases stdio handles on scope close after early stop and after proxy loss", () =>
+    Effect.gen(function*() {
+      const script =
+        "const fs = require('node:fs'); fs.writeSync(1, 'first\\n'); process.stdin.once('data', () => { fs.writeSync(1, 'second\\n'); process.exit(0) })"
+
+      // Ensure the proxy process is running before taking the baseline count.
+      yield* proxyPid
+      yield* settleHandles
+      const before = countPipeWraps()
+
+      // Early stop on a normal proxied command.
+      yield* Effect.scoped(Effect.gen(function*() {
+        const handle = yield* ChildProcess.make(process.execPath, ["-e", script], { stderr: "ignore" })
+        assert.isTrue(Option.isSome(yield* Stream.runHead(handle.stdout)))
+        yield* Stream.run(Stream.make(new TextEncoder().encode("go\n")), handle.stdin)
+        assert.strictEqual(yield* handle.exitCode, 0)
+      }))
+      yield* settleHandles
+      const afterEarlyStop = countPipeWraps()
+
+      // Early stop on a command whose proxy process exits before scope close.
+      const pid = Option.getOrThrow(yield* currentPid)
+      yield* Effect.scoped(Effect.gen(function*() {
+        const handle = yield* ChildProcess.make(process.execPath, ["-e", script], { stderr: "ignore" })
+        yield* Effect.addFinalizer(() => killDescendant(-handle.pid))
+        assert.isTrue(Option.isSome(yield* Stream.runHead(handle.stdout)))
+        process.kill(pid, "SIGKILL")
+        assert.strictEqual((yield* Effect.flip(handle.exitCode))._tag, "PlatformError")
+        yield* Stream.run(Stream.make(new TextEncoder().encode("go\n")), handle.stdin)
+        while (isAlive(handle.pid)) yield* Effect.sleep("10 millis")
+      }))
+      while (Option.isSome(yield* currentPid) || isAlive(pid)) yield* Effect.sleep("10 millis")
+      // Restart a fresh proxy so the proxy IPC PipeWrap count matches `afterEarlyStop`.
+      yield* proxyPid
+      yield* settleHandles
+      const afterProxyLoss = countPipeWraps()
+
+      assert.deepStrictEqual(
+        {
+          earlyStopLeaked: afterEarlyStop - before,
+          proxyLossLeaked: afterProxyLoss - afterEarlyStop
+        },
+        {
+          earlyStopLeaked: 0,
+          proxyLossLeaked: 0
+        }
+      )
+    }).pipe(Effect.provide(ProxyServices)))
 
   it("fails a spawn whose exit is lost while its stdio sockets are pending", () => {
     const released: Array<number> = []
@@ -999,6 +1054,104 @@ describe.skipIf(process.platform === "win32")("process group cleanup", () => {
         assert.isBelow(releaseMillis, 3_000)
       }).pipe(Effect.ensuring(killDescendant(descendantPid)))
     }).pipe(Effect.scoped, Effect.provide(NodeServices)))
+})
+
+describe("stdio cleanup on scope close", { concurrent: false }, () => {
+  for (
+    const [spawner, services] of [
+      ["direct", NodeServices],
+      ...(process.platform === "win32" ? [] : [["proxied", ProxyServices] as const])
+    ] as const
+  ) {
+    it.live(`releases unread stdio handles on scope close (${spawner})`, () =>
+      Effect.gen(function*() {
+        const unreadBytes = 160 * 1024
+        const runUnread = [
+          Effect.scoped(Effect.gen(function*() {
+            const handle = yield* ChildProcess.make(process.execPath, [
+              "-e",
+              `const fs = require('node:fs'); fs.writeSync(2, 'ready\\n'); fs.writeSync(1, Buffer.alloc(${unreadBytes}))`
+            ], { stdin: "ignore" })
+            assert.isTrue(Option.isSome(yield* Stream.runHead(handle.stderr)))
+            yield* Effect.timeoutOption(handle.exitCode, "100 millis")
+          })),
+          Effect.scoped(Effect.gen(function*() {
+            const handle = yield* ChildProcess.make(process.execPath, [
+              "-e",
+              `const fs = require('node:fs'); fs.writeSync(1, 'ready\\n'); fs.writeSync(2, Buffer.alloc(${unreadBytes}))`
+            ], { stdin: "ignore" })
+            assert.isTrue(Option.isSome(yield* Stream.runHead(handle.stdout)))
+            yield* Effect.timeoutOption(handle.exitCode, "100 millis")
+          })),
+          ...(process.platform === "win32"
+            ? []
+            : [
+              Effect.scoped(Effect.gen(function*() {
+                const handle = yield* ChildProcess.make(process.execPath, [
+                  "-e",
+                  `const fs = require('node:fs'); fs.writeSync(1, 'ready\\n'); fs.writeSync(3, Buffer.alloc(${unreadBytes}))`
+                ], { stdin: "ignore", stderr: "ignore", additionalFds: { fd3: { type: "output" } } })
+                assert.isTrue(Option.isSome(yield* Stream.runHead(handle.stdout)))
+                yield* Effect.timeoutOption(handle.exitCode, "100 millis")
+              }))
+            ]),
+          Effect.scoped(Effect.gen(function*() {
+            const handle = yield* ChildProcess.make(process.execPath, [
+              "-e",
+              `require('node:fs').writeSync(1, Buffer.alloc(${unreadBytes}))`
+            ], { stdin: "ignore", stderr: "ignore" }).pipe(
+              ChildProcess.pipeTo(ChildProcess.make(process.execPath, [
+                "-e",
+                "require('node:fs').writeSync(2, 'ready\\n'); process.stdin.pipe(process.stdout)"
+              ]))
+            )
+            assert.isTrue(Option.isSome(yield* Stream.runHead(handle.stderr)))
+            yield* Effect.timeoutOption(handle.exitCode, "200 millis")
+          }))
+        ]
+
+        yield* settleHandles
+        const before = countPipeWraps()
+        for (const effect of runUnread) {
+          yield* effect
+        }
+        yield* settleHandles
+        assert.strictEqual(countPipeWraps(), before)
+      }).pipe(Effect.provide(services)))
+
+    it.live(
+      `keeps buffered output readable after exitCode and preserves unrefed stdio after scope close (${spawner})`,
+      () =>
+        Effect.gen(function*() {
+          // 72 KiB exceeds PassThrough's 64 KiB highWaterMark so unread bytes remain in the stdio handle after exit.
+          const payloadSize = 72 * 1024
+          const bytesRead = yield* Effect.scoped(Effect.gen(function*() {
+            const handle = yield* ChildProcess.make(process.execPath, [
+              "-e",
+              `require('node:fs').writeSync(1, Buffer.alloc(${payloadSize}, 97))`
+            ], { stdin: "ignore", stderr: "ignore" })
+            assert.strictEqual(yield* handle.exitCode, 0)
+            const chunks = yield* Stream.runCollect(handle.stdout)
+            return chunks.reduce((total, chunk) => total + chunk.byteLength, 0)
+          }))
+          assert.strictEqual(bytesRead, payloadSize)
+
+          const scope = yield* Scope.make()
+          const handle = yield* Scope.provide(scope)(ChildProcess.make(process.execPath, [
+            "-e",
+            "process.stdin.once('data', (chunk) => { process.stdout.write('got:' + chunk.toString()); process.exit(0) })"
+          ], { stderr: "ignore" }))
+          yield* Effect.addFinalizer(() => Effect.ignore(handle.kill({ killSignal: "SIGKILL" })))
+          // @effect-diagnostics-next-line floatingEffect:off
+          yield* Scope.provide(scope)(handle.unref)
+          yield* Scope.close(scope, Exit.void)
+
+          yield* Stream.run(Stream.make(new TextEncoder().encode("alive\n")), handle.stdin)
+          assert.strictEqual(yield* Stream.mkString(Stream.decodeText(handle.stdout)), "got:alive\n")
+          assert.strictEqual(yield* handle.exitCode, 0)
+        }).pipe(Effect.scoped, Effect.provide(services))
+    )
+  }
 })
 
 it.live("scope release returns when stdout is unread and backpressured", () =>
