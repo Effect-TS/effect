@@ -56,6 +56,7 @@ const release = (fields: object) =>
     releaseVelocityY: 0,
     width: 300,
     height: 200,
+    caught: 0,
     reversed: false,
     ...fields
   })
@@ -193,6 +194,47 @@ describe("Drawer", () => {
           release({ direction: "up", deltaY: -590, height: 800 })
         )
         .emitted(snapped(1))
+    }))
+
+  it.effect("a swipe that caught the popup below its snap point still flicks to the next, and dismisses only by its own distance", () =>
+    Effect.gen(function*() {
+      const caught = { direction: "up", caught: 150, height: 800 }
+      const scene = yield* Scene.make(Drawer, {
+        open: true,
+        snapPoints: [0.25, 0.5, 1],
+        snapToSequentialPoints: true
+      }, standIn)
+      scene.expectMount(tracked(scene)).expectMount(trackedArea(scene))
+        .mounted(tracked(scene), measured)
+        .expectMount(tracked(scene))
+        .mounted(tracked(scene), release({ ...caught, deltaY: -20 }))
+      assert.deepStrictEqual(scene.current.emitted, [])
+      scene.expectMount(tracked(scene))
+        .mounted(tracked(scene), release({ ...caught, deltaY: -50, velocityY: -1, releaseVelocityY: -1 }))
+        .emitted(snapped(0.5))
+        .expectMount(tracked(scene))
+        .mounted(tracked(scene), release({ caught: 50, deltaY: 100, releaseVelocityY: 1, height: 800 }))
+        .emitted(swiped)
+      // 50 px are left to its edge, not the 100 of the swipe alone.
+      assert.include(scene.get(popup).attrs?.style ?? "", "--drawer-swipe-strength:0.1;")
+    }))
+
+  it.effect("a flick up during the move to the tallest snap point doesn't turn it back with snapToSequentialPoints", () =>
+    Effect.gen(function*() {
+      const scene = yield* Scene.make(Drawer, {
+        open: true,
+        snapPoints: [0.5, 1],
+        snapPoint: 1,
+        snapToSequentialPoints: true
+      }, standIn)
+      scene.expectMount(tracked(scene)).expectMount(trackedArea(scene))
+        .mounted(tracked(scene), measured)
+        .expectMount(tracked(scene))
+        .mounted(
+          tracked(scene),
+          release({ direction: "up", caught: 380, deltaY: -50, velocityY: -1, releaseVelocityY: -1, height: 800 })
+        )
+      assert.deepStrictEqual(scene.current.emitted, [])
     }))
 
   it.effect("snapTrigger moves to the next snap point and wraps, and snapStatus is a live region", () =>
