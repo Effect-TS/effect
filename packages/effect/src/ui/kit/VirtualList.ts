@@ -991,9 +991,10 @@ const TrackVirtualList = Mount.makeStream(
         }
 
         const onScroll = () => {
-          // Already-seen scrolls and input-free shifts (e.g. a regrown clamp) go through sync.
+          // Already-seen scrolls, clamps and input-free shifts (e.g. a regrown clamp) go through sync.
           if (
             scrollTop() === seen ||
+            (!Virtualizer.same(scrollTop(), seen) && !moved()) ||
             (!input && args.threshold !== null && gap <= args.threshold)
           ) {
             sync()

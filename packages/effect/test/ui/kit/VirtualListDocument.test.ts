@@ -1236,10 +1236,10 @@ describe("VirtualList in a document", { concurrent: false }, () => {
   it.effect("keeps the first visible item when a row above shrinks and clamps a scroll up from the end", () =>
     Effect.gen(function*() {
       const { notify } = yield* browserResizeObservers
-      for (const wheel of [true, false]) {
+      for (const [wheel, scrollFirst] of [[true, false], [false, false], [true, true], [false, true]]) {
         yield* Effect.scoped(Effect.gen(function*() {
           const tall = { index: 30, size: 220 }
-          const { events, item, scrollTo, scrollTop } = yield* Steps(
+          const { events, item, relayout, scrollTo, scrollTop } = yield* Steps(
             [{ count: 40, followEnd: { threshold: 10 } }],
             { tall }
           )
@@ -1259,6 +1259,11 @@ describe("VirtualList in a document", { concurrent: false }, () => {
 
           tall.size = 20
           assert.isBelow(limit(), offset)
+          // The clamp's scroll event can come before the resize is seen.
+          if (scrollFirst) {
+            scrollTop()
+            relayout()
+          }
           notify(item(30))
           yield* tick
           assert.closeTo(item(34).getBoundingClientRect().top, before, 1)
