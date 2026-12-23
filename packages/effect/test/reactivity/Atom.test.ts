@@ -5,6 +5,7 @@ import {
   Context,
   Deferred,
   Effect,
+  Equivalence,
   Fiber,
   Hash,
   Latch,
@@ -1460,6 +1461,46 @@ describe("Atom", { concurrent: false }, () => {
     assert.strictEqual(r.get(derived), "2b")
     assert.strictEqual(count, 2)
   })
+
+  it.each([false, true])(
+    "does not rebuild a remounted atom in a batch when its withEquality dependency is unchanged (mountFirst: %s)",
+    (mountFirst) => {
+      const registry = AtomRegistry.make()
+      const source = Atom.make(["a"])
+      const ids = Atom.make((get) => [...get(source)]).pipe(
+        Atom.withEquality(Equivalence.Array(Equivalence.String))
+      )
+      let rebuilds = 0
+      const inner = Atom.make((get) => {
+        rebuilds += 1
+        return get(ids)
+      })
+      const outer = Atom.make((get) => {
+        if (mountFirst) {
+          get.mount(inner)
+          get(source)
+        } else {
+          get(source)
+          get.mount(inner)
+        }
+        return {}
+      })
+
+      try {
+        registry.mount(outer)
+        assert.strictEqual(rebuilds, 1)
+
+        Atom.batch(() => registry.set(source, ["a"]))
+        assert.strictEqual(rebuilds, 1)
+
+        Atom.batch(() => registry.set(source, ["b"]))
+        assert.strictEqual(rebuilds, 2)
+        assert.deepStrictEqual(registry.get(inner), ["b"])
+      } finally {
+        registry.dispose()
+      }
+    }
+  )
 
   it.effect("retains method-form dependencies added during a batch rebuild", () =>
     Effect.gen(function*() {
