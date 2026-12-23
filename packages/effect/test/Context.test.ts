@@ -252,6 +252,17 @@ describe("Context", () => {
     deepStrictEqual([...extended.mapUnsafe], [[A.key, 2], [B.key, 2]])
   })
 
+  it("merge does not share the storage of a context from an older copy of Effect", () => {
+    const base = new Map([[A.key, 1]])
+    const legacy = Context.makeUnsafe<never>(base) as unknown as ContextInternals & Context.Context<never>
+    // Older copies use the context as its own root, and can overlay a key twice
+    Object.assign(legacy, { cacheRoot: legacy })
+
+    const merged = Context.merge(legacy, legacy)
+    assertTrue((merged as unknown as ContextInternals).base !== base)
+    deepStrictEqual([...merged.mapUnsafe], [[A.key, 1]])
+  })
+
   it.effect.skipIf(process.versions.bun !== undefined || process.versions.deno !== undefined)(
     "merge does not retain a replaced service",
     () =>

@@ -1313,8 +1313,11 @@ export const getOption: {
  * {@link makeUnsafe}) and none of `that`'s keys is in that map. Otherwise
  * `self` is copied, so a replaced service is not kept alive.
  *
- * When `that` is `self`, or was derived from it by adding services within
- * `maxDepth`, the result shares `that`'s storage.
+ * As an exception, when `that` is `self`, or still extends the map and overlays
+ * of `self`, the result shares `that`'s storage. A service in the shared map is
+ * then kept alive even if `that` replaces it. A context derived from `self`
+ * with {@link add} stops extending it when an overlay of `self` is replaced,
+ * `maxDepth` is exceeded, or repeated reads flatten either context.
  *
  * **Example** (Merging two contexts)
  *
@@ -1349,18 +1352,13 @@ export const merge: {
   // When `that` is `self`, or was derived from it by adding services, share its
   // storage. Checked before reading `mapUnsafe`, which can copy `that`. The
   // context is still new, as `Effect.updateContext` skips restoring the same
-  // reference.
-  if (impl.base === other.base && other.depth <= impl.maxDepth) {
+  // reference. Older copies of Effect use the context itself as the root, and
+  // their overlays can hold replaced services, so those contexts are copied.
+  if (impl.base === other.base && other.depth <= impl.maxDepth && !isContext(other.cacheRoot)) {
     let overlay = other.overlay
     while (overlay !== undefined && overlay !== impl.overlay) overlay = overlay.parent
     if (overlay === impl.overlay) {
-      return makeOverlay(
-        isContext(other.cacheRoot) ? undefined : other.cacheRoot,
-        other.base,
-        other.overlay,
-        other.depth,
-        impl.maxDepth
-      )
+      return makeOverlay(other.cacheRoot, other.base, other.overlay, other.depth, impl.maxDepth)
     }
   }
   const right = that.mapUnsafe
