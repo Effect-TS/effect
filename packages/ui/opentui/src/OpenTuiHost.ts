@@ -17,6 +17,7 @@ import type * as AsyncResult from "effect/reactivity/AsyncResult"
 import type * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
 import type * as Component from "effect/ui/Component"
+import * as Mount from "effect/ui/Mount"
 import * as Renderer from "effect/ui/Renderer"
 import type * as View from "effect/ui/View"
 import * as OpenTui from "./OpenTui.ts"
@@ -902,12 +903,12 @@ export const makeHost = (
     runsMounts: ({ mount, node }, send, changes) =>
       isDestroyed(node)
         ? Effect.interrupt
-        : mount.run(
-          node as never,
-          mount.args,
-          Stream.filter(changes, () => !isDestroyed(node)),
+        : Mount.run((() => mount) as unknown as Mount.Factory<unknown, unknown, HostNode>, {
+          node,
+          args: mount.args,
+          changes: Stream.filter(changes, () => !isDestroyed(node)),
           send
-        ) as Effect.Effect<void>,
+        }) as Effect.Effect<void>,
 
     visible: (node) => shown(node, renderer.root),
 
