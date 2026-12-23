@@ -1,5 +1,11 @@
 # @effect/platform-node-shared
 
+## 0.61.3
+
+### Patch Changes
+
+- [#12019](https://github.com/Effect-TS/effect/pull/12019) [`46d885b`](https://github.com/Effect-TS/effect/commit/46d885bbd45a1b2679fe08e3fb54e39ca2853ac5) Thanks @Magminder! - Avoid quadratic copying in `NodeStream.toUint8Array` by joining chunks once when the stream ends, and release stream listeners and chunks once reading finishes.
+
 ## 0.61.2
 
 ### Patch Changes
