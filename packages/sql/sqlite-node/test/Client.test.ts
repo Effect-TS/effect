@@ -1,7 +1,7 @@
 import { NodeFileSystem } from "@effect/platform-node"
 import { SqliteClient } from "@effect/sql-sqlite-node"
 import { assert, describe, it } from "@effect/vitest"
-import { Cause, Deferred, Duration, Effect, Exit, Fiber, FileSystem, Option, References } from "effect"
+import { Cause, Deferred, Duration, Effect, Exit, Fiber, FileSystem, Option, References, Stream } from "effect"
 import { Reactivity } from "effect/reactivity"
 import { ConnectionError, SqlError } from "effect/sql/SqlError"
 import { TestClock } from "effect/testing"
@@ -157,6 +157,43 @@ describe("Client", { concurrent: false }, () => {
         { id: 1, name: "hello" },
         { id: 2, name: "world" }
       ])
+    }))
+
+  it.effect("streams rows", () =>
+    Effect.gen(function*() {
+      const sql = yield* SqliteClient.make({
+        filename: ":memory:",
+        transformResultNames: (name) => name.toUpperCase()
+      }).pipe(Effect.provide(Reactivity.layer))
+      yield* sql`CREATE TABLE test AS WITH RECURSIVE n(id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM n WHERE id < 200) SELECT id FROM n`
+
+      const select = sql<{ ID: number }>`SELECT id FROM test WHERE id >= ${1}`
+      const rows = yield* select.stream.pipe(
+        Stream.tap(({ ID }) => ID === 1 ? Effect.asVoid(select) : Effect.void),
+        Stream.runCollect,
+        sql.withTransaction
+      )
+      assert.strictEqual(rows.length, 200)
+      assert.deepStrictEqual(rows[0], { ID: 1 })
+
+      const drop = sql`DROP TABLE test`
+      yield* sql`SELECT id FROM test`.stream.pipe(
+        Stream.tap(() => Effect.flip(drop)),
+        Stream.runHead,
+        sql.withTransaction
+      )
+      yield* drop
+    }))
+
+  // Deno's node:sqlite ends iteration instead of throwing on a row error.
+  it.effect.skipIf("Deno" in globalThis)("maps stream row errors to SqlError", () =>
+    Effect.gen(function*() {
+      const sql = yield* SqliteClient.make({ filename: ":memory:" }).pipe(Effect.provide(Reactivity.layer))
+      const error = yield* sql`SELECT json(v) FROM (SELECT '1' AS v UNION ALL SELECT '{')`.stream.pipe(
+        Stream.runCollect,
+        Effect.flip
+      )
+      assert.instanceOf(error, SqlError)
     }))
 
   for (const mode of ["unprepared", "valuesUnprepared"] as const) {

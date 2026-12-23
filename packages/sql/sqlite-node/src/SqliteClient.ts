@@ -8,14 +8,16 @@
  * writable connections use `BEGIN IMMEDIATE` to avoid read-to-write lock
  * upgrades, which serializes them behind other writers even when they only
  * read. Clients opened with `readonly: true` are unaffected. Busy waits block
- * the Node.js event loop because `node:sqlite` is synchronous. Database backup
- * and extension loading are supported; streaming queries and `updateValues`
- * are not.
+ * the Node.js event loop because `node:sqlite` is synchronous. Database backup,
+ * extension loading, and streaming queries are supported; `updateValues` is
+ * not. Streams read rows synchronously in chunks and hold the connection and
+ * SQLite's read lock until they end.
  *
  * @stability unstable
  * @since 4.0.0
  */
 import * as Cache from "effect/Cache"
+import * as Cause from "effect/Cause"
 import * as Clock from "effect/Clock"
 import * as Config from "effect/Config"
 import * as Context from "effect/Context"
@@ -309,8 +311,39 @@ export const make = (
           const effect = Effect.flatMap(prepare(sql), (statement) => runStatement(statement, params ?? [], false))
           return transformRows ? Effect.map(effect, transformRows) : effect
         },
-        executeStream(_sql, _params) {
-          return Stream.die("executeStream not implemented")
+        executeStream(sql, params, transformRows) {
+          return Effect.withFiber<Stream.Stream<any>, SqlError, Scope.Scope>((fiber) => {
+            const useSafeIntegers = Context.get(fiber.context, Client.SafeIntegers)
+            return Effect.acquireRelease(
+              // A dedicated statement keeps queries on the cached statement from
+              // resetting this iterator.
+              Effect.map(prepare(sql), (statement) => {
+                statement.setReadBigInts(useSafeIntegers)
+                return statement.iterate(...(params as Array<any>))
+              }),
+              // Ending the iterator resets the statement, releasing SQLite's read
+              // lock. Ignore failures from an already closed database so they
+              // cannot replace the stream's exit.
+              (iterator) =>
+                Effect.sync(() => {
+                  try {
+                    iterator.return?.()
+                  } catch {
+                    // ignore
+                  }
+                })
+            ).pipe(Effect.map((iterator) => Stream.fromIteratorSucceed(iterator, 128)))
+          }).pipe(
+            Stream.unwrap,
+            Stream.catchCauseFilter(
+              Cause.findDefect,
+              (defect) =>
+                Stream.fail(new SqlError({ reason: classifyError(defect, "Failed to execute statement", "execute") }))
+            ),
+            transformRows
+              ? Stream.mapArray((chunk) => transformRows(chunk) as any)
+              : identity
+          )
         },
         backup(destination) {
           return Effect.suspend(() => {
