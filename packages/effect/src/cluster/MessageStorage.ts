@@ -18,6 +18,7 @@ import * as Data from "../Data.ts"
 import * as Effect from "../Effect.ts"
 import * as Exit from "../Exit.ts"
 import { constFalse, identity } from "../Function.ts"
+import * as Count from "../internal/count.ts"
 import * as Latch from "../Latch.ts"
 import * as Layer from "../Layer.ts"
 import * as Option from "../Option.ts"
@@ -233,9 +234,15 @@ export class MessageStorage extends Context.Service<MessageStorage, {
 
   /**
    * Clear all messages and replies for the provided address.
+   *
+   * **Details**
+   *
+   * With `expectedRequestId`, nothing is cleared unless that request, which may
+   * belong to another address, is still stored.
    */
   readonly clearAddress: (
-    address: EntityAddress
+    address: EntityAddress,
+    options?: { readonly expectedRequestId?: Snowflake.Snowflake | undefined }
   ) => Effect.Effect<void, PersistenceError>
 
   /**
@@ -260,6 +267,24 @@ export class MessageStorage extends Context.Service<MessageStorage, {
     readonly completedBefore: number
     readonly limit: number
   }) => Effect.Effect<number, PersistenceError>
+
+  /**
+   * Retrieves up to `limit` of an entity type's completed requests for an RPC
+   * tag, ordered by the id of their `WithExit` reply.
+   *
+   * **Details**
+   *
+   * Requests are selected by completion time as in `deleteProcessed`. To read
+   * the next page, pass the last `replyId` as `after`. Only the last page has
+   * fewer than `limit` requests.
+   */
+  readonly processedRequests: (options: {
+    readonly entityType: string
+    readonly tag: string
+    readonly completedBefore: number
+    readonly after?: Snowflake.Snowflake | undefined
+    readonly limit: number
+  }) => Effect.Effect<Array<ProcessedRequest>, PersistenceError>
 
   /**
    * Wraps requests in storage transactions.
@@ -385,6 +410,19 @@ export declare namespace SaveResult {
   export interface Constructor extends Data.TaggedEnum.WithGenerics<1> {
     readonly taggedEnum: SaveResult<this["A"] extends Rpc.Any ? this["A"] : never>
   }
+}
+
+/**
+ * A completed request returned by `MessageStorage.processedRequests`, with the
+ * id of its `WithExit` reply.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.3.0
+ */
+export interface ProcessedRequest {
+  readonly request: Envelope.PartialRequestEncoded
+  readonly replyId: Snowflake.Snowflake
 }
 
 /**
@@ -534,9 +572,16 @@ export type Encoded = {
 
   /**
    * Clear all messages and replies for the provided address.
+   *
+   * **Details**
+   *
+   * With `expectedRequestId`, nothing is cleared unless that request, which may
+   * belong to another address, is still stored. Checking and clearing must be
+   * atomic.
    */
   readonly clearAddress: (
-    address: EntityAddress
+    address: EntityAddress,
+    options?: { readonly expectedRequestId?: Snowflake.Snowflake | undefined }
   ) => Effect.Effect<void, PersistenceError>
 
   /**
@@ -561,6 +606,25 @@ export type Encoded = {
     readonly completedBefore: number
     readonly limit: number
   }) => Effect.Effect<number, PersistenceError>
+
+  /**
+   * Retrieves up to `limit` of an entity type's completed requests for an RPC
+   * tag, ordered by the id of their `WithExit` reply.
+   *
+   * **Details**
+   *
+   * Requests are selected by completion time as in `deleteProcessed`. Only
+   * requests whose reply id is greater than `after` are returned. Match
+   * `entityType` and `tag` exactly, and return fewer than `limit` requests only
+   * when no more match.
+   */
+  readonly processedRequests: (options: {
+    readonly entityType: string
+    readonly tag: string
+    readonly completedBefore: number
+    readonly after?: Snowflake.Snowflake | undefined
+    readonly limit: number
+  }) => Effect.Effect<Array<ProcessedRequest>, PersistenceError>
 
   /**
    * Used to wrap requests with transactions.
@@ -875,7 +939,14 @@ export const makeEncoded: (encoded: Encoded) => Effect.Effect<
     resetRequests: (requestIds) => requestIds.length === 0 ? Effect.void : encoded.resetRequests(requestIds),
     resetAddresses: (addresses) => addresses.length === 0 ? Effect.void : encoded.resetAddresses(addresses),
     clearAddress: encoded.clearAddress,
-    deleteProcessed: encoded.deleteProcessed,
+    deleteProcessed: (options) => {
+      const limit = Count.normalize(options.limit)
+      return limit === 0 ? Effect.succeed(0) : encoded.deleteProcessed({ ...options, limit })
+    },
+    processedRequests: (options) => {
+      const limit = Count.normalize(options.limit)
+      return limit === 0 ? Effect.succeed([]) : encoded.processedRequests({ ...options, limit })
+    },
     resetShards: (shardIds) => {
       const shards = Array.from(shardIds, (id) => id.toString())
       if (!Arr.isArrayNonEmpty(shards)) return Effect.void
@@ -1010,6 +1081,7 @@ export const noop: MessageStorage["Service"] = Effect.runSync(make({
   resetAddresses: () => Effect.void,
   clearAddress: () => Effect.void,
   deleteProcessed: () => Effect.succeed(0),
+  processedRequests: () => Effect.succeed([]),
   resetShards: () => Effect.void,
   withTransaction: identity
 }))
@@ -1291,8 +1363,9 @@ export class MemoryDriver extends Context.Service<MemoryDriver>()("effect/cluste
             if (entry) lastRead.delete(entry.envelope)
           }
         }),
-      clearAddress: (address) =>
+      clearAddress: (address, options) =>
         Effect.sync(() => {
+          if (options?.expectedRequestId !== undefined && !requests.has(String(options.expectedRequestId))) return
           for (const [primaryKey, entry] of requestsByPrimaryKey) {
             const envelope = entry.envelope
             const sameAddress = address.entityType === envelope.address.entityType &&
@@ -1311,6 +1384,7 @@ export class MemoryDriver extends Context.Service<MemoryDriver>()("effect/cluste
             unprocessed.delete(envelope)
             lastRead.delete(envelope)
             if (envelope._tag === "Request") {
+              for (const reply of requests.get(envelope.requestId)?.replies ?? []) replyIds.delete(reply.id)
               requests.delete(envelope.requestId)
             }
             journal.splice(i, 1)
@@ -1343,6 +1417,22 @@ export class MemoryDriver extends Context.Service<MemoryDriver>()("effect/cluste
             journal.splice(i, 1)
           }
           return deleted.size
+        }),
+      processedRequests: ({ after, completedBefore, entityType, limit, tag }) =>
+        Effect.sync(() => {
+          const out: Array<ProcessedRequest> = []
+          for (const { envelope, replies } of requests.values()) {
+            if (
+              envelope._tag !== "Request" || envelope.tag !== tag || envelope.address.entityType !== entityType
+            ) continue
+            const exit = replies.find((reply) => reply._tag === "WithExit")
+            if (!exit) continue
+            const replyId = Snowflake.Snowflake(exit.id)
+            // Negated so that a NaN cutoff matches nothing, as in deleteProcessed
+            if (!(Snowflake.timestamp(replyId) < completedBefore) || (after !== undefined && replyId <= after)) continue
+            out.push({ request: envelope, replyId })
+          }
+          return out.sort((a, b) => a.replyId < b.replyId ? -1 : 1).slice(0, limit)
         }),
       resetShards: (shardIds) =>
         Effect.sync(() => {
