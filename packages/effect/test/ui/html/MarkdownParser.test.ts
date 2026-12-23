@@ -698,15 +698,148 @@ describe("parseMarkdownWithFrontmatter", { concurrent: false }, () => {
     ])
   })
 
-  it("rejects entries that are not flat key: value pairs", () => {
+  it("reads the block as YAML with lists, comments, folded scalars and quoted escapes", () => {
+    const Post = Schema.Struct({
+      title: Schema.String,
+      summary: Schema.String,
+      quote: Schema.String,
+      tags: Schema.Array(Schema.String),
+      flow: Schema.Array(Schema.String),
+      count: Schema.NumberFromString.check(Schema.isFinite()),
+      author: Schema.Struct({ name: Schema.String })
+    })
+    const { document, frontmatter } = parseMarkdownWithFrontmatter(
+      lines(
+        "---",
+        "# shown on the index",
+        "title: 'It''s here' # TODO shorter",
+        "summary: >",
+        "  Folded",
+        "  text",
+        "quote: \"Say \\\"hi\\\"\"",
+        "tags:",
+        "  - effect",
+        "  - ui",
+        "flow: [effect, ui]",
+        "count: 3",
+        "author:",
+        "  name: Ada",
+        "---",
+        "",
+        "Body."
+      ),
+      { frontmatter: Post }
+    )
+
+    expect(frontmatter).toStrictEqual(
+      Option.some({
+        title: "It's here",
+        summary: "Folded text\n",
+        quote: "Say \"hi\"",
+        tags: ["effect", "ui"],
+        flow: ["effect", "ui"],
+        count: 3,
+        author: { name: "Ada" }
+      })
+    )
+    expect(document.blocks.map((block) => block._tag)).toStrictEqual(["Paragraph"])
+  })
+
+  it("keeps scalars as the strings written in the block", () => {
+    const Post = Schema.Struct({
+      id: Schema.String,
+      draft: Schema.String,
+      published: Schema.String,
+      note: Schema.String,
+      tags: Schema.Array(Schema.String)
+    })
+    const source = lines(
+      "---",
+      "id: 9007199254740993",
+      "draft: yes",
+      "published: 2026-08-01",
+      "note:",
+      "tags: [1, ~, true]",
+      "---"
+    )
+
+    expect(parseMarkdownWithFrontmatter(source, { frontmatter: Post }).frontmatter).toStrictEqual(
+      Option.some({
+        id: "9007199254740993",
+        draft: "yes",
+        published: "2026-08-01",
+        note: "",
+        tags: ["1", "~", "true"]
+      })
+    )
+    expect(() =>
+      parseMarkdownWithFrontmatter(lines("---", "count: 3", "---"), {
+        frontmatter: Schema.Struct({ count: Schema.Number })
+      })
+    )
+      .toThrowError(/Invalid frontmatter \(line 2\)/)
+    expect(
+      parseMarkdownWithFrontmatter(lines("---", "# only a comment", "", "---"), {
+        frontmatter: Schema.Struct({ title: Schema.optionalKey(Schema.String) })
+      }).frontmatter
+    ).toStrictEqual(Option.some({}))
+  })
+
+  it("reports invalid YAML at its line and keeps body line numbers after the block", () => {
+    const Post = { frontmatter: Schema.Struct({ title: Schema.String, tags: Schema.Array(Schema.String) }) }
+    const invalid = lines("---", "title: Post", "tags:", "\t- a", "---", "", "<br>")
+
+    expect(() => parseMarkdownWithFrontmatter(invalid, Post)).toThrowError(
+      "Invalid frontmatter (line 4). Tabs cannot be used for YAML indentation."
+    )
+    const lenient = parseMarkdownLenient(invalid, Post)
+    expect(lenient.frontmatter).toStrictEqual(Option.none())
+    expect(lenient.problems.map((problem) => problem.line)).toStrictEqual([4, 7])
+
+    expect(() => parseMarkdownWithFrontmatter(lines("---", "title: Post", "tags: [a, b", "---"), Post))
+      .toThrowError("Invalid frontmatter (line 3). Expected ','.")
     expect(() =>
       parseMarkdownWithFrontmatter(
-        lines("---", "tags:", "  - one", "---"),
+        lines("---", "title: Post", "tags: [a, b]", "extra:", "  - [c", "---"),
+        Post
+      )
+    ).toThrowError(/^Invalid frontmatter \(line 4\)\. Expected/)
+    // The parser stops at the first error, so two entries failing alike report the first.
+    expect(() => parseMarkdownWithFrontmatter(lines("---", "title: Post", "tags: [a", "extra: [b", "---"), Post))
+      .toThrowError("Invalid frontmatter (line 3). Expected ','.")
+    // An anchor from an earlier entry stays in scope while the failing entry is located.
+    expect(() => parseMarkdownWithFrontmatter(lines("---", "title: &t Post", "tags: [*t", "---"), Post))
+      .toThrowError("Invalid frontmatter (line 3). Expected ','.")
+    // Valid entries before the failing one, including one that only parses with the anchor
+    // from the entry above it, and entries after it that fail alike, do not move the line.
+    expect(() =>
+      parseMarkdownWithFrontmatter(
+        lines("---", "title: &t Post", "alias: *t", "tags: [a, b]", "extra: [c", "more: [d", "---"),
+        Post
+      )
+    ).toThrowError("Invalid frontmatter (line 5). Expected ','.")
+    expect(() => parseMarkdownWithFrontmatter(lines("---", "title: Post", "tags:", "  - a", "---", "", "<br>"), Post))
+      .toThrowError(/\(line 7\)/)
+  })
+
+  it("rejects frontmatter that is not a mapping", () => {
+    expect(() => parseMarkdownWithFrontmatter(lines("---", "- a", "- b", "---"), options)).toThrowError(
+      "Invalid frontmatter (line 2). Frontmatter must be a YAML mapping of fields."
+    )
+    expect(() => parseMarkdownWithFrontmatter(lines("---", "just text", "---"), options)).toThrowError(
+      /must be a YAML mapping/
+    )
+  })
+
+  it("points unknown fields with YAML values and quoted keys at their lines", () => {
+    expect(() =>
+      parseMarkdownWithFrontmatter(
+        lines("---", "title: Post", "tags:", "  - a", "\"author\": Ada", "---"),
         options
       )
-    ).toThrowError(
-      /flat `key: value` pairs/
-    )
+    ).toThrowError(/Unknown frontmatter field "tags" \(line 3\)/)
+    expect(() => parseMarkdownWithFrontmatter(lines("---", "title: Post", "\"author\": Ada", "---"), options))
+      .toThrowError(/Unknown frontmatter field "author" \(line 3\)/)
   })
 
   it("parses field names shared with Object.prototype members", () => {
@@ -727,7 +860,7 @@ describe("parseMarkdownWithFrontmatter", { concurrent: false }, () => {
         options
       )
     ).toThrowError(
-      /Duplicate frontmatter field "title"/
+      "Invalid frontmatter (line 3). Duplicate key 'title'."
     )
   })
 

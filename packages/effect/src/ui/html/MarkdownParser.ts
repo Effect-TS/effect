@@ -58,7 +58,8 @@ export interface Problem {
 export class ParseError extends Data.TaggedError("ParseError")<Problem> {}
 
 /**
- * The frontmatter schema: a struct over string fields.
+ * The frontmatter schema: a struct over the frontmatter fields. Field values
+ * are the strings written in the block, or lists and mappings of them.
  *
  * @stability experimental
  * @category models
@@ -78,10 +79,13 @@ export type FrontmatterDefinition = Markdown.IslandDefinition
  * isn't listed for its position, an attribute its schema doesn't declare, or
  * a value its schema rejects is a problem. With neither, any island parses.
  *
- * With `frontmatter`, a leading `---` block of flat `key: value` lines is
- * decoded with the schema and left out of the document. Without it, a
- * frontmatter block is a problem. Strict parsing fails with the first problem;
- * lenient parsing returns diagnostics and recovers the document.
+ * With `frontmatter`, a leading `---` block of YAML is decoded with the
+ * schema and left out of the document. The block is read with the YAML
+ * failsafe schema: every scalar is the string written in the file, so
+ * `count: 3` decodes with `Schema.NumberFromString`, and lists and nested
+ * mappings hold strings. Without `frontmatter`, a frontmatter block is a
+ * problem. Strict parsing fails with the first problem; lenient parsing
+ * returns diagnostics and recovers the document.
  *
  * @stability experimental
  * @category models

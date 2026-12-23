@@ -1,3 +1,4 @@
+import * as Yaml from "../../../encoding/Yaml.ts"
 import * as Option from "../../../Option.ts"
 import * as Result from "../../../Result.ts"
 import * as Schema from "../../../Schema.ts"
@@ -2032,47 +2033,83 @@ const splitFrontmatter = (
 /** @internal */
 export const hasFrontmatter = (source: string): boolean => splitFrontmatter(stripBom(source)) !== undefined
 
-const frontmatterEntry = /^([A-Za-z][A-Za-z0-9_-]*):(.*)$/
+// The YAML parser reports block lines as `at line N`, counted from the line after the fence,
+// and errors inside flow collections as `at flow offset N`.
+const yamlErrorLine = / at line (\d+)$/
+const yamlErrorPosition = / at (?:line|flow offset) \d+$/
 
-const unquote = (value: string): string =>
-  value.length >= 2 && (value[0] === "\"" || value[0] === "'") &&
-    value.endsWith(value[0])
-    ? value.slice(1, -1)
-    : value
+// A top-level `key:` line of the frontmatter block, with a plain or quoted key.
+const frontmatterKey = /^(?:"([^"]*)"|'([^']*)'|([^\s"'#-][^:]*?))[ \t]*:(?:[ \t]|$)/
 
+// The frontmatter line of a YAML error, or `undefined` when it cannot be placed. An error
+// without a line is located by parsing the block up to the end of each top-level entry in
+// turn: the parser stops at the first error, so the first prefix that fails the same way
+// ends with the entry holding it, and earlier entries keep their anchors in scope.
+const yamlErrorLineOf = (lines: ReadonlyArray<string>, message: string): number | undefined => {
+  const position = yamlErrorLine.exec(message)
+  if (position !== null) {
+    return Number(position[1]) + 1
+  }
+  const detail = message.replace(yamlErrorPosition, "")
+  let start = -1
+  for (let index = 0; index <= lines.length; index++) {
+    const boundary = index === lines.length || frontmatterKey.test(lines[index])
+    if (boundary && start !== -1) {
+      const prefix = Yaml.parse(lines.slice(0, index).join("\n"), { schema: "failsafe" })
+      if (Result.isFailure(prefix) && prefix.failure.message.replace(yamlErrorPosition, "") === detail) {
+        const prefixPosition = yamlErrorLine.exec(prefix.failure.message)
+        return prefixPosition === null ? start + 2 : Number(prefixPosition[1]) + 1
+      }
+    }
+    if (boundary) {
+      start = index
+    }
+  }
+  return undefined
+}
+
+const isMapping = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+
+// Frontmatter is YAML read with the failsafe schema, so every scalar stays the string
+// written in the file and the field schema decides how to decode it.
 const parseFrontmatterLines = (
   lines: ReadonlyArray<string>
 ): Result.Result<
   {
-    readonly values: Readonly<Record<string, string>>
+    readonly values: Readonly<Record<string, unknown>>
     readonly fieldLines: ReadonlyMap<string, number>
   },
   MarkdownParser.Problem
 > => {
-  const values: Record<string, string> = {}
+  const parsed = Yaml.parse(lines.join("\n"), { schema: "failsafe" })
+  if (Result.isFailure(parsed)) {
+    const detail = parsed.failure.message.replace(yamlErrorPosition, "")
+    const line = yamlErrorLineOf(lines, parsed.failure.message)
+    if (line === undefined) {
+      return Result.fail({
+        line: 1,
+        message: `Invalid frontmatter (line 1). The frontmatter block is not valid YAML: ${detail}.`
+      })
+    }
+    return Result.fail({ line, message: `Invalid frontmatter (line ${line}). ${detail}.` })
+  }
+  const values = parsed.success ?? {}
+  if (!isMapping(values)) {
+    return Result.fail({
+      line: 2,
+      message: "Invalid frontmatter (line 2). Frontmatter must be a YAML mapping of fields."
+    })
+  }
   const fieldLines = new Map<string, number>()
   for (let index = 0; index < lines.length; index++) {
-    const text = lines[index]
-    if (text.trim() === "") {
-      continue
+    const key = frontmatterKey.exec(lines[index])
+    if (key !== null) {
+      const name = key[1] ?? key[2] ?? key[3]
+      if (!fieldLines.has(name)) {
+        fieldLines.set(name, index + 2)
+      }
     }
-    const line = index + 2
-    const entry = frontmatterEntry.exec(text)
-    if (entry === null) {
-      return Result.fail({
-        line,
-        message:
-          `Invalid frontmatter entry (line ${line}). Frontmatter supports flat \`key: value\` pairs of strings only. Nesting, lists, and multi-line values are not supported.`
-      })
-    }
-    if (Object.hasOwn(values, entry[1])) {
-      return Result.fail({
-        line,
-        message: `Duplicate frontmatter field "${entry[1]}" (line ${line}).`
-      })
-    }
-    values[entry[1]] = unquote(entry[2].trim())
-    fieldLines.set(entry[1], line)
   }
   return Result.succeed({ values, fieldLines })
 }
@@ -2129,7 +2166,7 @@ const fieldDecoders = new WeakMap<
 
 const decodeFields = (
   schema: Markdown.IslandDefinition,
-  values: Readonly<Record<string, string>>
+  values: Readonly<Record<string, unknown>>
 ): Result.Result<unknown, FieldProblem> => {
   for (const name in values) {
     if (Object.hasOwn(values, name) && !Object.prototype.propertyIsEnumerable.call(schema.fields, name)) {
@@ -2192,7 +2229,7 @@ const islandCheck = (
 
 interface ParsedFrontmatter<A = unknown> {
   readonly decoded: A
-  readonly raw: Readonly<Record<string, string>>
+  readonly raw: Readonly<Record<string, unknown>>
 }
 
 const parseFrontmatter = (

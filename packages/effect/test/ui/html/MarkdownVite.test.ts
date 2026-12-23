@@ -52,6 +52,33 @@ describe("markdown", () => {
       )
   })
 
+  it("emits list and nested frontmatter fields read as YAML", () => {
+    const options: MarkdownParser.Options = {
+      frontmatter: Schema.Struct({
+        title: Schema.String,
+        tags: Schema.Array(Schema.String),
+        author: Schema.Struct({ name: Schema.String })
+      })
+    }
+
+    expect(
+      transform(
+        lines("---", "title: My Post", "tags:", "  - effect", "  - ui", "author: {name: Ada}", "---", "", "# Title"),
+        "/site/src/content/post.md",
+        options
+      )?.code.split("\n")[1]
+    ).toBe(
+      "export const frontmatter = {\"title\":\"My Post\",\"tags\":[\"effect\",\"ui\"],\"author\":{\"name\":\"Ada\"}}"
+    )
+    expect(() =>
+      transform(
+        lines("---", "title: My Post", "tags: [effect", "---"),
+        "/site/src/content/bad.md",
+        options
+      )
+    ).toThrowError(/^Invalid frontmatter \(line 3\)\./)
+  })
+
   it("validates transforming frontmatter schemas and emits JSON-safe raw string fields", () => {
     const Page = Schema.Struct({
       title: Schema.String,
