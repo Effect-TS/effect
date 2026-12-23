@@ -9,11 +9,12 @@
  * hold the connection until storage completes. A failed or interrupted nested
  * transaction rolls back only itself, unless the failure reaches the parent.
  *
- * A storage transaction covers every statement on its storage, so while one
- * client has a transaction open, statements and transactions on other clients
- * over the same storage wait for it. A stream that is already open keeps
- * reading, and can return the transaction's uncommitted rows. SQL that runs on
- * the storage without a client does not wait.
+ * A storage is one connection, shared by every client created over it. A
+ * transaction or `reserve` holds it until it finishes, so statements,
+ * transactions and reservations on all of those clients wait for it. A stream
+ * holds it only to execute its statement: an open stream does not block other
+ * statements, and can return the uncommitted rows of a later transaction. SQL
+ * that runs on the storage without a client does not wait.
  *
  * Fibers that inherit the transaction context must finish their transaction
  * work before the transaction exits; later use can bypass the connection
@@ -44,7 +45,7 @@ import * as Layer from "effect/Layer"
 import * as Reactivity from "effect/reactivity/Reactivity"
 import * as Rec from "effect/Record"
 import * as Scheduler from "effect/Scheduler"
-import * as Scope from "effect/Scope"
+import type * as Scope from "effect/Scope"
 import * as Semaphore from "effect/Semaphore"
 import * as Client from "effect/sql/SqlClient"
 import type { Connection } from "effect/sql/SqlConnection"
@@ -125,52 +126,26 @@ type TransactionService = Client.SqlClient["transactionService"]
 
 let storageIdCounter = 0
 
-// Taking and releasing permits schedules the wakes of waiters. As a timer, a wake
-// could still be pending when another client's transaction opens, and workerd
-// would then block the timers of the transaction body. Microtasks always run.
-const wakeInMicrotask = Effect.provideService(Scheduler.Scheduler, new Scheduler.MixedScheduler("sync"))
-
-interface Lock {
-  readonly withPermit: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
-  /** Holds the permit until the scope closes. */
-  readonly lease: Effect.Effect<void, never, Scope.Scope>
-}
-
-// A one-permit semaphore that is only reachable through `wakeInMicrotask`.
-const makeLock = (): Lock => {
-  const semaphore = Semaphore.makeUnsafe(1)
-  return {
-    withPermit: (effect) => wakeInMicrotask(semaphore.withPermit(effect)),
-    // Takes the permit into a scope of its own, so that its release runs under
-    // `wakeInMicrotask` too. `takeScoped` cannot lose the permit if it is
-    // interrupted.
-    lease: Effect.flatMap(
-      Effect.acquireRelease(Scope.make(), (scope, exit) => wakeInMicrotask(Scope.close(scope, exit))),
-      (scope) => wakeInMicrotask(Scope.provide(semaphore.takeScoped(1), scope))
-    )
-  }
-}
-
-interface SharedState {
+interface StorageState {
   readonly transactionService: TransactionService
-  /** Held by the open transaction, and by other statements only while they execute. */
-  readonly transactionLock: Lock
+  /** Held by the open transaction or reservation, and by other statements while they execute. */
+  readonly semaphore: Semaphore.Semaphore
 }
 
-// Shared by clients over the same storage, because a transaction covers every
-// statement on its storage, whichever client runs it.
-const sharedStates = new WeakMap<SqlStorage, SharedState>()
+// A storage is one connection, whichever client uses it, so its clients share
+// the state that a client of another driver keeps to itself.
+const storageStates = new WeakMap<SqlStorage, StorageState>()
 
-const sharedStateFor = (storage: SqlStorage): SharedState => {
-  let state = sharedStates.get(storage)
+const storageStateFor = (storage: SqlStorage): StorageState => {
+  let state = storageStates.get(storage)
   if (state === undefined) {
     state = {
       transactionService: Context.Service(
         `@effect/sql-sqlite-do/SqliteClient/SqliteTransaction/${storageIdCounter++}`
       ),
-      transactionLock: makeLock()
+      semaphore: Semaphore.makeUnsafe(1)
     }
-    sharedStates.set(storage, state)
+    storageStates.set(storage, state)
   }
   return state
 }
@@ -314,9 +289,12 @@ export const make = (
       return yield* Effect.die("SqliteClient.make requires either a Durable Object storage or sql storage")
     }
     const sqlStorage = db
-    const { transactionLock, transactionService } = sharedStateFor(sqlStorage)
+    const { semaphore, transactionService } = storageStateFor(sqlStorage)
 
-    const makeConnection = Effect.gen(function*() {
+    // `permit` wraps the execution of each statement, which is synchronous.
+    const makeConnection = (
+      permit: <A>(statement: Effect.Effect<A, SqlError>) => Effect.Effect<A, SqlError>
+    ) => {
       function* readRows(cursor: SqlStorageCursor<any>) {
         const columns = cursor.columnNames
         for (const result of cursor.raw()) {
@@ -332,22 +310,8 @@ export const make = (
       const statementError = (cause: unknown) =>
         new SqlError({ reason: classifyError(cause, "Failed to execute statement", "execute") })
 
-      // Executes under the transaction lock, which keeps the statement out of
-      // another client's open transaction. Execution is synchronous, so open
-      // streams and reservations never hold the lock, and a transaction on
-      // another client can run inside them.
-      const run = <A>(
-        sql: string,
-        params: ReadonlyArray<unknown>,
-        read: (cursor: SqlStorageCursor<any>) => A
-      ): Effect.Effect<A, SqlError> => {
-        const statement = Effect.try({ try: () => read(sqlStorage.exec(sql, ...params)), catch: statementError })
-        return Effect.withFiber((fiber) =>
-          Context.getOrUndefined(fiber.context, transactionService) === undefined
-            ? transactionLock.withPermit(statement)
-            : statement
-        )
-      }
+      const run = <A>(sql: string, params: ReadonlyArray<unknown>, read: (cursor: SqlStorageCursor<any>) => A) =>
+        permit(Effect.try({ try: () => read(sqlStorage.exec(sql, ...params)), catch: statementError }))
 
       const runStatement = (sql: string, params: ReadonlyArray<unknown>) =>
         run(sql, params, (cursor) => Array.from(readRows(cursor)))
@@ -385,7 +349,7 @@ export const make = (
             : runStatement(sql, params)
         },
         executeStream(sql, params, transformRows) {
-          // Executes here rather than on the first pull, which is outside the lock.
+          // Only the execution is under the permit. The rows are read without it.
           return Stream.unwrap(
             run(sql, params, (cursor) => Stream.fromIteratorSucceed(readRows(cursor), 128))
           ).pipe(
@@ -396,21 +360,18 @@ export const make = (
           )
         }
       })
-    })
+    }
 
-    const connectionLock = makeLock()
-    const connection = yield* makeConnection
-
-    // Streams and reservations hold the permit until their scope closes.
-    const connectionLease = Effect.as(connectionLock.lease, connection)
-    // `reserve` uses this directly. Inside a transaction it must not wait for the
-    // permit, whose holder can be waiting for that transaction to end.
-    const acquirer = Effect.withFiber<Connection, SqlError, Scope.Scope>((fiber) => {
+    // Transactions and reservations hold the permit until their scope closes.
+    const connection = makeConnection(identity)
+    const lease = Effect.as(semaphore.takeScoped(1), connection)
+    // Every other statement takes the permit itself.
+    const shared = makeConnection(semaphore.withPermit)
+    // Inside a transaction the permit is already held, whichever client opened it.
+    const reserve = Effect.withFiber<Connection, SqlError, Scope.Scope>((fiber) => {
       const transaction = Context.getOrUndefined(fiber.context, transactionService)
-      return transaction === undefined ? connectionLease : Client.activeTransactionConnection(transaction)
+      return transaction === undefined ? lease : Client.activeTransactionConnection(transaction)
     })
-    // Takes the lock last, so waiting for this client never blocks other clients.
-    const transactionAcquirer = Effect.tap(connectionLease, () => transactionLock.lease)
 
     const spanAttributes = Object.entries({
       [ATTR_DB_SYSTEM_NAME]: "sqlite",
@@ -419,8 +380,9 @@ export const make = (
 
     const client = (yield* Client.make({
       driver: "sqlite-do",
-      acquirer,
-      borrower: (f) => connectionLock.withPermit(f(connection)),
+      acquirer: Effect.succeed(shared),
+      borrower: (f) => f(shared),
+      transactionAcquirer: reserve,
       compiler,
       transactionService,
       spanAttributes,
@@ -431,13 +393,7 @@ export const make = (
       [TypeId]: TypeId as TypeId,
       config: options,
       withTransaction: options.storage
-        ? makeStorageBackedWithTransaction(
-          options.storage,
-          connection,
-          transactionAcquirer,
-          transactionService,
-          spanAttributes
-        )
+        ? makeStorageBackedWithTransaction(options.storage, connection, lease, transactionService, spanAttributes)
         : makeUnsupportedWithTransaction(
           "Transactions require Durable Object storage; pass ctx.storage as the storage option"
         )

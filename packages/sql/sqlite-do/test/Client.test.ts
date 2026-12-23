@@ -260,10 +260,11 @@ describe("Client", () => {
       assert.deepStrictEqual(rows, [{ id: 1, name: "hello" }])
     }))
 
-  it.effect("statements wait for reservations and interrupted waiters do not leak the permit", () =>
+  it.effect("statements on every client wait for reservations and interrupted waiters do not leak the permit", () =>
     Effect.gen(function*() {
       const db = new FakeSqlStorage()
       const sql = yield* makeClient({ db: db as unknown as SqlStorage })
+      const other = yield* makeClient({ db: db as unknown as SqlStorage })
       const reserved = yield* Deferred.make<void>()
       const release = yield* Deferred.make<void>()
 
@@ -281,7 +282,7 @@ describe("Client", () => {
       yield* Fiber.interrupt(interrupted)
       assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(interrupted)))
 
-      const query = yield* sql`SELECT * FROM test`.pipe(Effect.forkChild({ startImmediately: true }))
+      const query = yield* other`SELECT * FROM test`.pipe(Effect.forkChild({ startImmediately: true }))
       assert.isUndefined(query.pollUnsafe())
       yield* Deferred.succeed(release, void 0)
       yield* Fiber.join(reservation)
@@ -515,7 +516,7 @@ describe("Client", () => {
       ])
     }))
 
-  it.effect("allows queries and transactions on another client over the same storage while a stream is open", () =>
+  it.effect("allows queries and transactions on every client over the same storage while a stream is open", () =>
     Effect.gen(function*() {
       const storage = new FakeDurableObjectStorage()
       const sqlA = yield* makeClient({ storage: storage as unknown as DurableObjectStorage })
@@ -528,7 +529,7 @@ describe("Client", () => {
         Stream.mapEffect((row: any) =>
           Effect.andThen(
             sqlB.withTransaction(sqlB`INSERT INTO test (name) VALUES ('world')`),
-            sqlB`SELECT * FROM test WHERE id = ${row.id + 1}`
+            sqlA`SELECT * FROM test WHERE id = ${row.id + 1}`
           )
         ),
         Stream.runCollect
