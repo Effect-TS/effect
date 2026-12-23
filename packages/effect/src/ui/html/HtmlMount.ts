@@ -4,7 +4,8 @@
  *
  * `OnScreen` reports whether an element is on screen, so a component can
  * open a Query, load an image or start an animation only for the rows the
- * user can see.
+ * user can see. `Size` reports an element's size, so a canvas or a chart can
+ * fill its container.
  *
  * **Example** (Loading a row's data while it's on screen)
  *
@@ -145,3 +146,109 @@ export const onScreen = (
  * @since 4.3.0
  */
 export const OnScreen = Mount.makeStream("OnScreen", { args: OnScreenArgs }, onScreen)
+
+/**
+ * Returns a stream of the width and height of `node`'s content box, in CSS
+ * pixels: its size once observed, then each size it changes to.
+ *
+ * **Details**
+ *
+ * An element takes one mount. To combine `Size` with other behavior, merge
+ * this stream with your own inside a `Mount.makeStream` body.
+ *
+ * @see {@link Size} for the mount, and which sizes it reports
+ *
+ * @stability experimental
+ * @category mounts
+ * @since 4.3.0
+ */
+export const size = (
+  node: Element
+): Stream.Stream<{ readonly width: number; readonly height: number }> =>
+  Stream.callback((queue) => {
+    const Observer = node.ownerDocument.defaultView?.ResizeObserver
+    if (Observer === undefined) {
+      return Effect.void
+    }
+    return Effect.acquireRelease(
+      Effect.sync(() => {
+        const observer = new Observer(([entry]) => {
+          // `contentBoxSize` swaps width and height in vertical writing modes.
+          const { height, width } = entry.contentRect
+          Queue.offerUnsafe(queue, { width, height })
+        })
+        observer.observe(node)
+        return observer
+      }),
+      (observer) => Effect.sync(() => observer.disconnect())
+    )
+  })
+
+/**
+ * Reports the width and height of an element's content box, in CSS pixels.
+ * Attach it with `onMount` and map the size to a component message.
+ *
+ * **When to use**
+ *
+ * Use when a component needs its container's size as numbers, such as a
+ * canvas or a chart that fills it. Unlike the window's `resize` event, it
+ * also follows changes that leave the window alone, such as a sidebar opening.
+ *
+ * **Details**
+ *
+ * It reports the element's size once it starts, then again each time the
+ * width or height changes. Sizes can be fractional and ignore CSS transforms.
+ * An element with `display: none` reports a width and height of 0, and so
+ * does an inline text element such as a `span`.
+ *
+ * Where the page has no `ResizeObserver`, it reports nothing.
+ *
+ * In a `Scene`, report a size with
+ * `mounted(HtmlMount.Size, { width: 640, height: 360 })`.
+ *
+ * **Gotchas**
+ *
+ * Observe an element whose size doesn't depend on what you draw from the
+ * report. A canvas sized from a parent that grows to fit it can resize that
+ * parent on every report, without end. Give the parent a size of its own, or
+ * take the canvas out of its layout with `position: absolute`.
+ *
+ * **Example** (Filling a container with a chart)
+ *
+ * ```ts import.meta.vitest
+ * import { Mount, UiSchema } from "effect/ui"
+ * import { Html, HtmlMount } from "effect/ui/html"
+ * import { HtmlScene } from "effect/ui/html/testing"
+ * import { Locator } from "effect/ui/testing"
+ * import { Effect, Schema } from "effect"
+ *
+ * const Size = Schema.Struct({ width: Schema.Number, height: Schema.Number })
+ * const ChartMessage = UiSchema.TaggedEnum({ Resized: { size: Size } })
+ *
+ * const Chart = Html.component({
+ *   name: "Chart",
+ *   model: Size,
+ *   message: ChartMessage
+ * }).make({
+ *   init: () => ({ width: 0, height: 0 }),
+ *   update: { Resized: (_, { size }) => size },
+ *   view: (h, { width, height }) =>
+ *     h.div
+ *       .onMount(HtmlMount.Size().pipe(Mount.map((size) => ChartMessage.Resized({ size }))))
+ *       .children(`${width} × ${height}`)
+ * })
+ *
+ * Effect.gen(function*() {
+ *   const s = yield* HtmlScene.make(Chart, {})
+ *   s.mounted(HtmlMount.Size, { width: 640, height: 360 })
+ *     .expect(Locator.text("640 × 360")).toExist()
+ * }).pipe(Effect.scoped, Effect.runSync)
+ * ```
+ *
+ * @see {@link size} for the stream on its own, to merge into another mount
+ *
+ * @stability experimental
+ * @category mounts
+ * @since 4.3.0
+ */
+export const Size = Mount.makeStream("Size", {}, size)
