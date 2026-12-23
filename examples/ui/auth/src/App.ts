@@ -2,14 +2,14 @@ import { Console, Effect, Option, Schema } from "effect"
 import { Command, Component, Head, Router, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { LoggedInLayout } from "./components/LoggedInLayout.ts"
-import { Session } from "./domain/Session.ts"
+import { Session } from "./domain/session/Session.ts"
 import { DashboardPage } from "./pages/dashboard/DashboardPage.ts"
 import { HomePage } from "./pages/HomePage.ts"
 import { LoginPage } from "./pages/login/LoginPage.ts"
 import { NotFound } from "./pages/NotFound.ts"
 import { SettingsPage } from "./pages/settings/SettingsPage.ts"
 import { AppRoute, LoggedInRoute, LoggedOutRoute } from "./routes.ts"
-import { SessionStore } from "./session/SessionStore.ts"
+import { SessionStore } from "./session/services/SessionStore.ts"
 
 export const AppModel = UiSchema.TaggedEnum({
   LoggedOut: { route: LoggedOutRoute },

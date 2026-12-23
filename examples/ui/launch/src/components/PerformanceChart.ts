@@ -9,7 +9,7 @@ import {
   script,
   summary,
   value
-} from "#domain/Results"
+} from "#domain/results/Results"
 import { Schema } from "effect"
 import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"

@@ -3,7 +3,7 @@
  *
  * How to name messages, events, Commands, mounts and a component's Schemas.
  */
-import { Note } from "#domain/Note"
+import { Note } from "#domain/notes/Note"
 import { Effect, Schema } from "effect"
 import { Command, Mount, UiSchema } from "effect/ui"
 

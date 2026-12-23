@@ -1,4 +1,4 @@
-import { FileTreeEntry, formatFileSize } from "#domain/FileTree"
+import { FileTreeEntry, formatFileSize } from "#domain/file-tree/FileTree"
 import { AppRoute } from "#routes"
 import type { Html } from "effect/ui/html"
 

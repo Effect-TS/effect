@@ -3,7 +3,7 @@
  *
  * Scenes of parents: `loaded` query results, `childEmit` and slot content.
  */
-import type { Note } from "#domain/Note"
+import type { Note } from "#domain/notes/Note"
 import { Collapsible } from "#kit/Collapsible"
 import { NoteEditor, NoteEditorEvents } from "#notes/components/NoteEditor"
 import { NotePageNoDeps } from "#pages/notes/NotePage"

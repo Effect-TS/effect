@@ -1,4 +1,4 @@
-import { Note, NotesTag } from "#domain/Note"
+import { Note, NotesTag } from "#domain/notes/Note"
 import { Effect, Layer, Schema, Stream } from "effect"
 import { Command, Component, Subscription, UiSchema, UiStruct } from "effect/ui"
 import { Html } from "effect/ui/html"

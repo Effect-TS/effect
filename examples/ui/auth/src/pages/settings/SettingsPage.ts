@@ -1,4 +1,4 @@
-import type { Session } from "#domain/Session"
+import type { Session } from "#domain/session/Session"
 import type { Html } from "effect/ui/html"
 import { Button } from "effect/ui/kit"
 
