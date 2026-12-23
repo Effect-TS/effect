@@ -460,17 +460,19 @@ ${proxyProcessSource}`
   it.live("closes the stdio of a command whose exit status was lost with its scope", () =>
     Effect.gen(function*() {
       const pid = yield* proxyPid
-      const command = yield* Effect.scoped(Effect.gen(function*() {
-        // Blocks on its unread output until the application closes the socket
-        const handle = yield* ChildProcess.make("yes", { stdin: "ignore", stderr: "ignore" })
+      const handle = yield* Effect.scoped(Effect.gen(function*() {
+        // More than the streams and socket buffer, so EOF is not reached
+        const handle = yield* ChildProcess.make("head", ["-c", String(2 * 1024 * 1024), "/dev/zero"], {
+          stdin: "ignore",
+          stderr: "ignore"
+        })
         process.kill(pid, "SIGKILL")
         yield* Effect.flip(handle.exitCode)
-        assert.isTrue(isAlive(handle.pid))
-        return handle.pid
+        return handle
       }))
-      yield* Effect.addFinalizer(() => killDescendant(command))
-      while (isAlive(command)) yield* Effect.sleep("10 millis")
-    }).pipe(Effect.scoped, Effect.timeout("3 seconds"), Effect.provide(ProxyServices)))
+      const error = yield* Stream.runDrain(handle.stdout).pipe(Effect.timeout("2 seconds"), Effect.flip)
+      assert.strictEqual(error._tag, "PlatformError")
+    }).pipe(Effect.provide(ProxyServices)))
 
   it("fails a spawn whose exit is lost while its stdio sockets are pending", () => {
     const released: Array<number> = []
