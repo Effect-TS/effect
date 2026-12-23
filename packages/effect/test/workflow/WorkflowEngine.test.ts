@@ -1589,6 +1589,105 @@ describe("WorkflowEngine", () => {
       }).pipe(Effect.provide(layer))
     }))
 
+  it.effect("layerMemory resumes an exhausted Activity.retry of concurrent activities without interrupting siblings", () =>
+    Effect.gen(function*() {
+      const releaseSibling = yield* Latch.make()
+      const secondFailed = yield* Latch.make()
+      let broken = true
+      const events: Array<string> = []
+      const step = (name: string, before: Effect.Effect<void>) =>
+        Activity.make({
+          name,
+          error: Schema.String,
+          execute: Effect.gen(function*() {
+            yield* before
+            events.push(`${name}/${yield* Activity.CurrentAttempt}`)
+            if (broken) return yield* Effect.fail("boom")
+          })
+        }).pipe(Effect.exit)
+      const workflow = Workflow.make("WorkflowEngine/SuspendOnFailureRetryConcurrent", {
+        payload: { id: Schema.String },
+        error: Schema.String,
+        idempotencyKey: ({ id }) => id
+      }).annotate(Workflow.SuspendOnFailure, true)
+      const layer = workflow.toLayer(() =>
+        Effect.all([
+          Activity.make({
+            name: "sibling",
+            execute: Effect.sync(() => events.push("sibling/start")).pipe(
+              Effect.andThen(releaseSibling.await),
+              Effect.andThen(Effect.sync(() => events.push("sibling/end")))
+            )
+          }),
+          // "first" completes last when it runs, but first when it is replayed.
+          Effect.all([
+            step("first", secondFailed.await),
+            step("second", Effect.void).pipe(Effect.tap(secondFailed.open))
+          ], { concurrency: "unbounded" }).pipe(
+            Effect.flatMap(([first, second]) => Effect.andThen(first, second)),
+            Activity.retry({ times: 0 })
+          )
+        ], { concurrency: "unbounded", discard: true })
+      ).pipe(Layer.provideMerge(WorkflowEngine.layerMemory))
+
+      yield* Effect.gen(function*() {
+        const executionId = yield* workflow.execute({ id: "a" }, { discard: true })
+        yield* TestClock.adjust(1)
+        yield* releaseSibling.open
+        const suspended = yield* pollUntil(workflow, executionId, "Suspended")
+        assert.isTrue(suspended._tag === "Suspended" && suspended.failed)
+
+        broken = false
+        yield* workflow.resume(executionId)
+        yield* pollUntil(workflow, executionId, "Complete")
+        assert.deepStrictEqual(events, [
+          "sibling/start",
+          "second/1",
+          "first/1",
+          "sibling/end",
+          "first/2",
+          "second/2"
+        ])
+      }).pipe(Effect.provide(layer))
+    }))
+
+  it.effect("layerMemory does not start Activity.retry over for a failure outside its activities", () =>
+    Effect.gen(function*() {
+      let valid = false
+      const attempts: Array<number> = []
+      const workflow = Workflow.make("WorkflowEngine/SuspendOnFailureRetryUnrelated", {
+        payload: { id: Schema.String },
+        error: Schema.String,
+        idempotencyKey: ({ id }) => id
+      }).annotate(Workflow.SuspendOnFailure, true)
+      const layer = workflow.toLayer(() =>
+        Activity.make({
+          name: "step",
+          error: Schema.String,
+          execute: Effect.gen(function*() {
+            const attempt = yield* Activity.CurrentAttempt
+            attempts.push(attempt)
+            if (attempt === 1) return yield* Effect.fail("boom")
+          })
+        }).pipe(
+          Effect.andThen(Effect.suspend(() => valid ? Effect.void : Effect.fail("invalid"))),
+          Activity.retry({ times: 1 })
+        )
+      ).pipe(Layer.provideMerge(WorkflowEngine.layerMemory))
+
+      yield* Effect.gen(function*() {
+        const executionId = yield* workflow.execute({ id: "a" }, { discard: true })
+        yield* pollUntil(workflow, executionId, "Suspended")
+        yield* workflow.resume(executionId)
+        yield* pollUntil(workflow, executionId, "Suspended")
+
+        valid = true
+        yield* workflow.resume(executionId)
+        yield* pollUntil(workflow, executionId, "Complete")
+        assert.deepStrictEqual(attempts, [1, 2])
+      }).pipe(Effect.provide(layer))
+    }))
+
   it.effect("layerMemory fails an exhausted Activity.retry inside finalizers under SuspendOnFailure", () =>
     Effect.gen(function*() {
       const attempts: Array<string> = []
