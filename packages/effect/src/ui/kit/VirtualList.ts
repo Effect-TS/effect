@@ -592,13 +592,15 @@ const TrackVirtualList = Mount.makeStream(
         // Record the clamp so subsequent scrolls count as movement. Content that
         // partly regrew leaves the clamp above the end, where it reads the same as
         // a script's scroll, so while following the end a move back by up to the
-        // viewport's size counts as a clamp.
+        // viewport's size counts as a clamp. A held scrollbar or text selection can
+        // scroll long after its press, so `:active` counts as input too.
         const moved = () => {
           const top = scrollTop()
           const max = extent()
           const user = !Virtualizer.same(top, seen) &&
             (max >= range || top > seen ||
-              (top < max - 1.5 && (input || !following() || seen - top > box().height)))
+              (top < max - 1.5 &&
+                (input || scroller().matches(":active") || !following() || seen - top > box().height)))
           if (!user) look()
           return user
         }
@@ -931,8 +933,8 @@ const TrackVirtualList = Mount.makeStream(
             const key = (event as Partial<KeyboardEvent>).key
             return key === undefined || scrollKeys.has(key)
           }
-          return event.type === "pointerdown" &&
-            event.target === (viewport ?? document.documentElement)
+          // A press or release on the scroller itself, such as on its scrollbar.
+          return event.target === (viewport ?? document.documentElement)
         }
 
         const markInput = () => {
@@ -1039,6 +1041,10 @@ const TrackVirtualList = Mount.makeStream(
               target.addEventListener(type, unpin, options)
             }
             target.addEventListener(scrollInputEvent, markInput, options)
+            // A scrollbar can be released before the list sees its last scroll.
+            target.addEventListener("pointerup", (event) => {
+              if (isScrollInput(event)) markInput()
+            }, options)
             // The browser scrolls to what keyboard focus reaches, even from outside the viewport.
             target.addEventListener("focusin", (event) => {
               if (focusVisible(event.target as Element)) markInput()

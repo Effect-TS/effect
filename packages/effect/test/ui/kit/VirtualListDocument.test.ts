@@ -1386,7 +1386,19 @@ describe("VirtualList in a document", { concurrent: false }, () => {
         document.querySelector(".viewport")!.scrollTop = 180
       }
       const jump = () => void (document.querySelector(".viewport")!.scrollTop = 100)
-      for (const [scroll, top] of [[bar, 180], [focus, 180], [jump, 100]] as const) {
+      // A native scrollbar's press can be long over by the time it scrolls.
+      const hold = () => {
+        const viewport = document.querySelector(".viewport")!
+        const matches = viewport.matches.bind(viewport)
+        viewport.matches = ((selector: string) => selector === ":active" || matches(selector)) as typeof matches
+        viewport.scrollTop = 180
+      }
+      const release = () => {
+        const viewport = document.querySelector(".viewport")!
+        viewport.scrollTop = 180
+        viewport.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }))
+      }
+      for (const [scroll, top] of [[bar, 180], [hold, 180], [release, 180], [focus, 180], [jump, 100]] as const) {
         yield* Effect.scoped(Effect.gen(function*() {
           const tall = { index: 5, size: 273 }
           const { events, item, scrollTo, scrollTop } = yield* Steps(
