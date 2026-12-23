@@ -6223,12 +6223,12 @@ describe("Effect", () => {
     it.effect("accesses the source iterator as for...of does", () =>
       Effect.gen(function*() {
         const log: Array<string> = []
-        const source: Iterable<Effect.Effect<number>> = {
+        const source = (done: boolean): Iterable<Effect.Effect<number>> => ({
           [Symbol.iterator]: () => ({
             next: () => ({
               get done() {
                 log.push("done")
-                return false
+                return done
               },
               get value() {
                 log.push("value")
@@ -6240,20 +6240,23 @@ describe("Effect", () => {
               return () => ({ done: true as const, value: undefined })
             }
           })
-        }
+        })
         const accesses = (effect: Effect.Effect<unknown, unknown>) =>
           Effect.exit(effect).pipe(Effect.map(() => log.splice(0)))
 
-        const expected = ["done", "value", "return"]
-        assert.deepStrictEqual(yield* accesses(Effect.forEach(source, () => Effect.fail("boom"))), expected)
-        assert.deepStrictEqual(yield* accesses(Effect.head(Effect.succeed(source))), expected)
-        assert.deepStrictEqual(yield* accesses(Effect.findFirst(source, () => Effect.succeed(true))), expected)
-        assert.deepStrictEqual(
-          yield* accesses(Effect.findFirstFilter(source, () => Effect.succeed(Result.succeed(1)))),
-          expected
-        )
-        // Reads one effect ahead
-        assert.deepStrictEqual(yield* accesses(Effect.firstSuccessOf(source)), ["done", "value", ...expected])
+        const consumers: ReadonlyArray<
+          (source: Iterable<Effect.Effect<number>>) => Effect.Effect<unknown, unknown>
+        > = [
+          Effect.forEach(() => Effect.fail("boom")),
+          (source) => Effect.head(Effect.succeed(source)),
+          Effect.findFirst(() => Effect.succeed(true)),
+          Effect.findFirstFilter(() => Effect.succeed(Result.succeed(1))),
+          Effect.firstSuccessOf
+        ]
+        for (const consume of consumers) {
+          assert.deepStrictEqual(yield* accesses(consume(source(false))), ["done", "value", "return"])
+          assert.deepStrictEqual(yield* accesses(consume(source(true))), ["done"])
+        }
       }))
 
     it.effect("all closes a generator source when an effect fails", () =>

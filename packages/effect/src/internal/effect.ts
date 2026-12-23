@@ -3580,11 +3580,13 @@ export const firstSuccessOf = <Eff extends Effect.Effect<any, any, any>>(
     if (!cursor.next()) {
       return die(new Error("Received an empty collection of effects"))
     }
-    function loop(current: Eff): Eff {
-      if (!cursor.next()) return current
-      const next = cursor.value
-      return catch_(current, (_) => loop(next)) as any
-    }
+    // Advances only after a failure, so unused fallbacks are never read
+    const loop = (current: Eff): Eff =>
+      catchCauseFilter(
+        current,
+        findRecoverableError as any,
+        (_, cause) => cursor.next() ? loop(cursor.value) : failCause(cause)
+      ) as any
     return loop(cursor.value)
   })
 
@@ -5016,8 +5018,8 @@ export const validate: {
 export interface Cursor<A, L = unknown> {
   /** The current element, once `next` returns `true`. */
   value: A
-  /** The return value, once `next` returns `false`. */
-  leftover: L
+  /** The final result, once `next` returns `false`. `for...of` never reads its value. */
+  end: IteratorReturnResult<L>
   readonly next: () => boolean
   readonly close: () => void
 }
@@ -5031,12 +5033,12 @@ export const makeCursor = <A, L>(iterator: Iterator<A, L>): Cursor<A, L> => {
   let open = true
   const self: Cursor<A, L> = {
     value: undefined as A,
-    leftover: undefined as L,
+    end: undefined as any,
     next() {
       open = false
       const result = iterator.next()
       if (result.done) {
-        self.leftover = result.value
+        self.end = result
         return false
       }
       self.value = result.value

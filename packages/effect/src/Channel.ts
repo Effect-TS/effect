@@ -738,7 +738,7 @@ export const fromIterator = <A, L>(iterator: LazyArg<Iterator<A, L>>): Channel<A
   fromIteratorWith(
     iterator,
     (cursor, next) =>
-      Effect.suspend((): Pull.Pull<A, never, L> => next() ? Effect.succeed(cursor.value) : Cause.done(cursor.leftover))
+      Effect.suspend((): Pull.Pull<A, never, L> => next() ? Effect.succeed(cursor.value) : Cause.done(cursor.end.value))
   )
 
 // Closes the iterator with the channel scope. The finalizer is removed once the
@@ -870,13 +870,18 @@ export const fromIteratorArray = <A, L>(
   const size = Count.normalizeNonEmpty(chunkSize)
   return fromIteratorWith(iterator, (cursor, next) => {
     let done = false
+    let leftover: L
     return Effect.suspend((): Pull.Pull<Arr.NonEmptyReadonlyArray<A>, never, L> => {
       const buffer: Array<A> = []
       while (!done && buffer.length < size) {
-        if (next()) buffer.push(cursor.value)
-        else done = true
+        if (next()) {
+          buffer.push(cursor.value)
+        } else {
+          done = true
+          leftover = cursor.end.value
+        }
       }
-      return Arr.isArrayNonEmpty(buffer) ? Effect.succeed(buffer) : Cause.done(cursor.leftover)
+      return Arr.isArrayNonEmpty(buffer) ? Effect.succeed(buffer) : Cause.done(leftover)
     })
   })
 }
